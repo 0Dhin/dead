@@ -50,14 +50,15 @@ are corrections rather than guesses.
   forward" had been sitting 985 px from its "W"), and a clipped list must still
   SCROLL or its tail is unreachable — the rail showed four of six categories on
   a phone and Keybinds and HUD could not be reached by any input.
-- **The brand mark heads the tab row** — `[mark] DEAD | HOME LOADOUT …` — and
-  the icon is the design system compressed: three stacked rules at the three
-  RANKS. It began as a button floating in the frame's corner and read as a
-  second system sharing the screen: the menu had to step its header aside for
-  it, which cost the pages width. `menuMarkSlot()` is now the one function both
-  the button panel and the header read, so the mark does not move when the menu
-  opens — the tab row unfolds out of it. It is the logo slot; `paintMenuIcon`
-  is the only thing that draws there.
+- **The menu button is its own object in the frame's corner**, and the icon is
+  the design system compressed: three stacked rules at the three RANKS. It is
+  the logo slot; `paintMenuIcon` is the only thing that draws there. It was
+  briefly moved INTO the menu's header (with the panel taken near-full-bleed so
+  the mark landed near the corner) and moved back: an inset panel with a curve
+  reads as a surface standing in the world where a full-bleed one reads as a
+  page, and the curve needs margin to curve into. The menu steps its header
+  aside when the two would collide — measured from the real overlap, not a
+  breakpoint.
 - **The reticle is PINNED out of the drift**, and that was a correctness bug:
   the drift rotates its group about the camera, so the crosshair was sliding
   away from the point the sim shoots at. `PanelOpts.drift: false` is a second,
@@ -68,9 +69,6 @@ are corrections rather than guesses.
   while turning. Now 0.011 (~0.6°) with a 44 px margin, and
   `driftThrowFraction()` is exported so the layout suite asserts the
   relationship rather than waiting for someone to notice.
-- **The menu is near-full-bleed** (`MENU_FILL` 0.96). Two complaints, one
-  cause: the pages carried dead margin, and since the brand mark sits at the
-  menu's header origin the same margin held the button away from the corner.
 - **The HUD barely scales; the menu fills the screen.** They are read in
   opposite ways — a menu deliberately, a readout at the edge of vision — so the
   HUD takes a heavily damped share of `uiScale` (0.3) and stays sized against

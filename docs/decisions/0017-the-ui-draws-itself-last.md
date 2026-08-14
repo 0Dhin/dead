@@ -205,14 +205,21 @@ already sitting at a 28 px margin walks off the edge while you turn. It is
 0.011 now (~0.6°), the margin is 44, and `driftThrowFraction()` is exported so
 a layout can assert the relationship instead of discovering it by watching.
 
-**The menu is near-full-bleed** (`MENU_FILL` 0.88 → 0.96), which was two
-complaints with one cause: the pages carried a lot of dead margin, and the
-brand mark sits at the menu's own header origin, so the same margin was holding
-the button away from the corner and leaving it floating over the game. Not 1.0
-— a sliver of world past every edge is what keeps the menu reading as something
-laid over the game rather than as a scene change. The bow eased with it, since
-the curvature that reads as a screen on an inset panel reads as a warp once the
-edges reach the frame.
+**The menu went near-full-bleed (`MENU_FILL` 0.96) and was REVERTED to 0.88**,
+along with the mark moving into the header and back out again. Both moves were
+aimed at a real complaint — the button floated awkwardly over the game, and the
+pages carried dead margin — but taking them together cost the thing the design
+is FOR: an inset panel with a curve reads as a surface standing in the world,
+and a full-bleed one reads as a page. The curve in particular needs margin to
+curve into; at 0.96 the bow had to be eased to 0.2 to stop reading as a warp,
+by which point it was barely a curve at all.
+
+So the panel is inset again, the bow is back to 0.3, and the button is once
+more its own object in the frame's corner with the header stepping aside for it
+when they would collide (`MenuShell.headerInset`, measured rather than a
+breakpoint). Recorded because the intermediate state was better in two
+respects and worse in the one that matters, and that is the kind of trade worth
+being able to look up rather than rediscover.
 
 ## Consequences
 

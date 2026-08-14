@@ -9,7 +9,6 @@ import {
   rowCapacity,
   rowsIn,
   controlRow,
-  menuMarkSlot,
 } from '../../content/ui/layout/menu.view'
 import { MENU_FILL, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
 import { ammoLayout, vitalsLayout, HUD_MARGIN, HUD_SIZE } from '../../content/ui/layout/hud.view'
@@ -302,46 +301,6 @@ describe('a list longer than its window stays reachable', () => {
   })
 })
 
-describe('the brand mark heads the tab row', () => {
-  it('sits inside the header and never under a tab', () => {
-    // The mark used to float in the FRAME's corner while the menu was centred
-    // inside it, so the two were separate objects that had to negotiate — the
-    // header stepped aside by a measured inset, which cost the pages width and
-    // still read as two systems sharing a screen. It is one slot now, and this
-    // asserts it stays one.
-    for (const [fw, fh] of SIZES) {
-      const { w, h } = menuResponsive(fw, fh)
-      const c = menuChrome(w, h, TABS)
-      expect(contains(c.header, c.mark), `mark escapes the header at ${fw}×${fh}`).toBe(true)
-      expect(c.mark.w).toBe(c.mark.h)
-      for (const [i, t] of c.tabs.entries()) {
-        expect(overlaps(c.mark, t), `mark overlaps tab ${i} at ${fw}×${fh}`).toBe(false)
-      }
-      // …and the tabs still fit the header after the mark takes its slot.
-      const last = c.tabs[c.tabs.length - 1]
-      expect(last.x + last.w, `tabs overflow the header at ${fw}×${fh}`).toBeLessThanOrEqual(
-        c.header.x + c.header.w + 1,
-      )
-    }
-  })
-
-  it('lands the button on exactly the slot the header reserves', () => {
-    // The button is a separate panel — it must be, it is up while the menu is
-    // not — so if the two ever disagreed the mark would JUMP as the menu
-    // opened. One function answers for both.
-    for (const [fw, fh] of SIZES) {
-      const { w, h, scale } = menuResponsive(fw, fh)
-      const c = menuChrome(w, h, TABS)
-      const slot = menuMarkSlot(fw, fh)
-      const headerFrameX = (fw - w * scale) / 2 + c.mark.x * scale
-      const headerFrameY = (fh - h * scale) / 2 + c.mark.y * scale
-      expect(slot.x, `x disagrees at ${fw}×${fh}`).toBeCloseTo(headerFrameX, 3)
-      expect(slot.y, `y disagrees at ${fw}×${fh}`).toBeCloseTo(headerFrameY, 3)
-      expect(slot.size).toBe(c.mark.w)
-      expect(slot.scale).toBe(scale)
-    }
-  })
-})
 
 describe('the drift cannot carry a readout off the frame', () => {
   it('stays well inside the HUD margin, at every size', () => {
@@ -361,5 +320,42 @@ describe('the drift cannot carry a readout off the frame', () => {
   it('is still large enough to be a parallax rather than nothing', () => {
     // The other failure mode: tuned to zero it is not subtle, it is absent.
     expect(driftThrowFraction().y * 1080).toBeGreaterThan(3)
+  })
+})
+
+describe('the header steps aside for the corner button', () => {
+  it('keeps the tabs inside the header at every inset it could be given', () => {
+    // The button lives in the FRAME's corner and the menu is centred inside it,
+    // so on a narrow screen the panel's left edge creeps under the button and
+    // the header indents to clear it. The indent is measured at runtime from
+    // the real overlap, so what matters here is that NO plausible value breaks
+    // the row — an inset that pushed a tab off the end would be invisible until
+    // somebody opened the menu on that exact window.
+    for (const [fw, fh] of SIZES) {
+      const { w, h } = menuResponsive(fw, fh)
+      for (const inset of [0, 20, 60, 120, 200]) {
+        const c = menuChrome(w, h, TABS, inset)
+        expect(contains(c.headerFull, c.header), `header escapes at ${fw}×${fh} inset ${inset}`).toBe(true)
+        const last = c.tabs[c.tabs.length - 1]
+        expect(last.x + last.w, `tabs overflow at ${fw}×${fh} inset ${inset}`).toBeLessThanOrEqual(
+          c.header.x + c.header.w + 1,
+        )
+        for (let i = 1; i < c.tabs.length; i++) {
+          expect(overlaps(c.tabs[i - 1], c.tabs[i]), `tabs overlap at ${fw}×${fh} inset ${inset}`).toBe(false)
+        }
+      }
+    }
+  })
+
+  it('leaves the panel inset enough for its curve to have somewhere to go', () => {
+    // The menu is an inset panel, not full-bleed. Taking the fill to 0.96 was
+    // tried and reverted: the curve is the whole reason this is geometry rather
+    // than DOM, and it needs margin to curve into.
+    expect(MENU_FILL).toBeLessThanOrEqual(0.9)
+    for (const [fw, fh] of SIZES) {
+      const { w, h, scale } = menuResponsive(fw, fh)
+      expect(fh - h * scale, `no vertical margin at ${fw}×${fh}`).toBeGreaterThan(16)
+      expect(fw - w * scale, `no horizontal margin at ${fw}×${fh}`).toBeGreaterThan(16)
+    }
   })
 })

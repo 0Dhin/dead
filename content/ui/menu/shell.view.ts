@@ -27,9 +27,10 @@ import {
   controlRow,
   type MenuChrome,
 } from '../layout/menu.view'
-import { menuResponsive } from '../layout/scale.view'
+import { menuResponsive, uiScale } from '../layout/scale.view'
 import { isFocusable, type MenuRow, type TabModel } from './tabs.view'
 import { INK, INK_FAINT, SPACE, TYPE } from '../tokens.view'
+import { BUTTON_MARGIN, MENU_BUTTON_SIZE } from '../hud/menu-button.view'
 import { label, name, railFill, row as rowChrome, rule, sectionHead, title, value } from '../paint/chrome.view'
 import { drawClipped, line, outline } from '@schizo/ui'
 import { font } from '../tokens.view'
@@ -82,11 +83,7 @@ export class MenuShell {
         // a bend costs legibility on a number you read mid-fight; the menu is
         // read standing still, and the bend is what makes it feel like a thing
         // in the world rather than a page.
-        // Eased off with the fill: the same curvature that reads as a screen
-        // on an inset panel reads as a warped picture once the panel reaches
-        // the frame edges, because the bend is then happening in the viewer's
-        // periphery rather than safely inside the composition.
-        bow: 0.2,
+        bow: 0.3,
         pitch: -2,
         responsive: menuResponsive,
       })
@@ -408,17 +405,30 @@ export class MenuShell {
   }
 
 
+  /**
+   * How far the header must step aside for the menu button, in design px.
+   *
+   * The button sits in the FRAME's top-left corner and the menu is centred in
+   * the frame, so on a narrow screen the panel's left edge creeps under the
+   * button and the wordmark ends up beneath it. Rather than a breakpoint, this
+   * measures the actual overlap: zero on any screen wide enough that the panel
+   * starts to the right of the button, and exactly enough on one that is not.
+   */
+  private headerInset(designW: number): number {
+    const p = this.panel
+    if (!p) return 0
+    const panelLeftFrame = (window.innerWidth - designW * p.scale) / 2
+    const buttonRightFrame = (BUTTON_MARGIN + MENU_BUTTON_SIZE) * uiScale(window.innerHeight)
+    return Math.max(0, (buttonRightFrame - panelLeftFrame) / p.scale + SPACE.s3)
+  }
+
   private paint(ctx: CanvasRenderingContext2D, w: number, h: number, device: DeviceKind): void {
     const tab = this.activeTab
-    const chrome = menuChrome(w, h, this.tabs.length)
+    const chrome = menuChrome(w, h, this.tabs.length, this.headerInset(w))
 
-    // --- header: one row — mark, wordmark, tabs, sharing a baseline.
-    //
-    // Nothing is painted in `chrome.mark`: the menu BUTTON occupies that slot,
-    // as its own panel, landing on exactly these coordinates. Drawing the icon
-    // here as well would double it the moment the menu opened.
+    // --- header: one row — wordmark, then tabs, sharing a baseline.
     const headBase = chrome.header.y + chrome.header.h / 2 + TYPE.title / 2 - 3
-    title(ctx, 'DEAD', chrome.mark.x + chrome.mark.w + SPACE.s3, headBase, INK)
+    title(ctx, 'DEAD', chrome.header.x, headBase, INK)
     chrome.tabs.forEach((r, i) => {
       const on = i === this.tab
       if (this.focusId === `tab:${i}`) outline(ctx, r, INK, 1, 2)
@@ -427,7 +437,9 @@ export class MenuShell {
       // That is the entire selection vocabulary — there is no hue to spend.
       if (on) rule(ctx, rect(r.x, r.y + r.h, r.w, 0), 'section')
     })
-    rule(ctx, rect(chrome.header.x, chrome.header.y + chrome.header.h, chrome.header.w, 0), 'group')
+    // The separator spans the WHOLE panel, not the stepped-aside header — a rule
+    // that started where the wordmark does would read as a mistake.
+    rule(ctx, rect(chrome.headerFull.x, chrome.headerFull.y + chrome.headerFull.h, chrome.headerFull.w, 0), 'group')
 
     // --- rail, windowed
     const railCap = tab.rail.length > 0 ? rowCapacity(chrome.rail) : 0

@@ -25,7 +25,6 @@ import { hit, panelAt, rect } from '@schizo/ui'
 import { uiSurface } from '../surface.view'
 import { HUD_MARGIN, HUD_SIZE, PITCH_BOTTOM, YAW_LEFT, YAW_RIGHT } from '../layout/hud.view'
 import { uiScale } from '../layout/scale.view'
-import { menuMarkSlot } from '../layout/menu.view'
 import { settings } from '../settings/store.view'
 import { buildSettings } from '../settings/schema.view'
 import { crossRev, paintCrosshair } from './crosshair.view'
@@ -34,7 +33,7 @@ import { ammoRev, paintAmmo, paintSpeed } from './ammo.view'
 import { paintNotice } from './notice.view'
 import { paintStats, statsRev } from './stats.view'
 import { DamageWash, paintHitTick } from './damage.view'
-import { menuIconRev, paintMenuIcon } from './menu-button.view'
+import { BUTTON_MARGIN, MENU_BUTTON_SIZE, menuIconRev, paintMenuIcon } from './menu-button.view'
 import { MenuShell } from '../menu/shell.view'
 import { emptyTab, homeTab, settingsTab, type TabModel } from '../menu/tabs.view'
 import type { MenuCameraRig } from '../menu/character.view'
@@ -184,17 +183,18 @@ export class ColdLightHud implements Hud {
       drift: false,
       responsive: centred,
     })
-    // The brand mark, and the way in. It lands on EXACTLY the slot the menu's
-    // header reserves for it (`menuMarkSlot`), so opening the menu unfolds the
-    // tab row out from the button rather than making the mark jump — and the
-    // pages keep their full width, because nothing has to dodge anything.
+    // The way in, in the frame's own corner — OUTSIDE the menu, not part of
+    // its header. The menu steps its header aside for it when the two would
+    // collide (`MenuShell.headerInset`), which keeps the pages an inset panel
+    // with room for their curve.
     this.button = s.panel({
-      cssW: 56,
-      cssH: 56,
+      cssW: MENU_BUTTON_SIZE,
+      cssH: MENU_BUTTON_SIZE,
       anchor: 'top-left',
-      responsive: (fw, fh) => {
-        const m = menuMarkSlot(fw, fh)
-        return { w: m.size, h: m.size, scale: m.scale, offset: [m.x, m.y] }
+      yaw: YAW_LEFT,
+      responsive: (_fw, fh) => {
+        const k = uiScale(fh)
+        return { scale: k, offset: [BUTTON_MARGIN * k, BUTTON_MARGIN * k] }
       },
     })
     this.vitals = s.panel({
@@ -227,11 +227,11 @@ export class ColdLightHud implements Hud {
       cssH: HUD_SIZE.stats.h,
       anchor: 'top-left',
       yaw: YAW_LEFT,
-      // Below the mark, which owns the top of the frame.
-      responsive: (fw, fh) => {
+      // Below the button, which owns the corner.
+      responsive: (_fw, fh) => {
         const k = hudScaleAt(fh) * settings.hudScale()
-        const m = menuMarkSlot(fw, fh)
-        return { scale: k, offset: [HUD_MARGIN * k, m.y + m.size * m.scale + HUD_MARGIN * k] }
+        const below = (BUTTON_MARGIN * 2 + MENU_BUTTON_SIZE) * uiScale(fh)
+        return { scale: k, offset: [HUD_MARGIN * k, below] }
       },
     })
     this.notice.visible = false
