@@ -22,10 +22,17 @@ export const HUD_SIZE = {
   stats: { w: 320, h: 210 },
 } as const
 
-/** Inset from the frame edge. Generous — the outer thirds of an angled panel
- *  are read at a shallow angle, and anything in the last few pixels is being
- *  read edge-on. */
-export const HUD_MARGIN = 28
+/**
+ * Inset from the frame edge, in design px.
+ *
+ * Generous for two reasons. The outer thirds of an angled panel are read at a
+ * shallow angle, so anything in the last few pixels is being read edge-on —
+ * and the readouts DRIFT, so a margin is also the headroom the drift moves
+ * inside. At 28 they were close enough to the edge that the lag carried them
+ * off it while turning; the margin has to be comfortably larger than the
+ * drift's own throw.
+ */
+export const HUD_MARGIN = 44
 
 /**
  * The angle, in degrees.

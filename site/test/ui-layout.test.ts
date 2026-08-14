@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contains, overlaps, type Dir } from '@schizo/ui'
+import { contains, driftThrowFraction, overlaps, type Dir } from '@schizo/ui'
 import {
   MAX_ROW_W,
   clampOffset,
@@ -12,7 +12,8 @@ import {
   menuMarkSlot,
 } from '../../content/ui/layout/menu.view'
 import { MENU_FILL, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
-import { ammoLayout, vitalsLayout, HUD_SIZE } from '../../content/ui/layout/hud.view'
+import { ammoLayout, vitalsLayout, HUD_MARGIN, HUD_SIZE } from '../../content/ui/layout/hud.view'
+import { hudScaleAt } from '../../content/ui/hud/hud.view'
 
 /**
  * The layout contract, asserted at every window size instead of at the one the
@@ -339,5 +340,26 @@ describe('the brand mark heads the tab row', () => {
       expect(slot.size).toBe(c.mark.w)
       expect(slot.scale).toBe(scale)
     }
+  })
+})
+
+describe('the drift cannot carry a readout off the frame', () => {
+  it('stays well inside the HUD margin, at every size', () => {
+    // The reported failure. The drift rotates its group about the camera, so
+    // its screen-space throw is a fixed FRACTION of the frame — and at the
+    // original 0.035 rad that was ~3.7 % of the height, against a 28 px margin.
+    // On anything but a very tall window the readouts walked off the edge while
+    // turning. The margin has to be comfortably larger than the throw.
+    const t = driftThrowFraction()
+    for (const [, fh] of SIZES) {
+      const marginPx = HUD_MARGIN * hudScaleAt(fh)
+      expect(t.y * fh, `vertical drift vs margin at height ${fh}`).toBeLessThan(marginPx * 0.5)
+      expect(t.x * fh, `horizontal drift vs margin at height ${fh}`).toBeLessThan(marginPx * 0.5)
+    }
+  })
+
+  it('is still large enough to be a parallax rather than nothing', () => {
+    // The other failure mode: tuned to zero it is not subtle, it is absent.
+    expect(driftThrowFraction().y * 1080).toBeGreaterThan(3)
   })
 })

@@ -5,7 +5,7 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-14.** On `dev`, ahead of `main`. **621 tests** passing across
+**2026-08-14.** On `dev`, ahead of `main`. **623 tests** passing across
 six suites (+5 opt-in skipped), typecheck + check clean, goldens
 byte-identical, golden-parity 18/18, CONTENT `7e7e4ee2a323eeb9` — **unmoved by
 the UI work, which is the proof it stayed out of the sim** — **protocol v7**
@@ -58,6 +58,19 @@ are corrections rather than guesses.
   the button panel and the header read, so the mark does not move when the menu
   opens — the tab row unfolds out of it. It is the logo slot; `paintMenuIcon`
   is the only thing that draws there.
+- **The reticle is PINNED out of the drift**, and that was a correctness bug:
+  the drift rotates its group about the camera, so the crosshair was sliding
+  away from the point the sim shoots at. `PanelOpts.drift: false` is a second,
+  static group — anything the player aims or measures with lives there.
+- **The drift angle was four times too big.** A root rotation's screen throw is
+  very nearly the angle in radians as a fraction of the frame, so 0.035 rad was
+  ~3.7 % of the height against a 28 px margin: readouts walked off the edge
+  while turning. Now 0.011 (~0.6°) with a 44 px margin, and
+  `driftThrowFraction()` is exported so the layout suite asserts the
+  relationship rather than waiting for someone to notice.
+- **The menu is near-full-bleed** (`MENU_FILL` 0.96). Two complaints, one
+  cause: the pages carried dead margin, and since the brand mark sits at the
+  menu's header origin the same margin held the button away from the corner.
 - **The HUD barely scales; the menu fills the screen.** They are read in
   opposite ways — a menu deliberately, a readout at the edge of vision — so the
   HUD takes a heavily damped share of `uiScale` (0.3) and stays sized against

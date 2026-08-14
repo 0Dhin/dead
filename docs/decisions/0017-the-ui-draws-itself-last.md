@@ -185,6 +185,35 @@ a large display. The readouts take a heavily damped share (0.3) — enough that 
 4K panel does not get a postage stamp, nowhere near enough to change what the
 HUD feels like where it was already right.
 
+## Addendum — the drift was four times too big, and the reticle was riding it
+
+*(2026-08-14, third live pass.)*
+
+**The crosshair was inside the drift group**, which is a correctness bug rather
+than a cosmetic one. The drift rotates its group about the camera, which slides
+every panel in it across the screen — intended parallax for a readout in the
+corner, and for the reticle it means the mark you aim with drifts away from the
+point the sim actually shoots at. `PanelOpts.drift: false` puts a panel in a
+second, static group; the reticle and its hit tick live there. Anything the
+player aims or measures with is pinned.
+
+**And the angle was far too large.** The screen-space throw of a root rotation
+is `DIST · tan(a)` against a visible height of `2 · DIST · tan(FOV/2)` — the
+distance cancels, so the angle in radians is very nearly the fraction of the
+frame it moves. At 0.035 rad that is ~3.7 % of the height, and a readout
+already sitting at a 28 px margin walks off the edge while you turn. It is
+0.011 now (~0.6°), the margin is 44, and `driftThrowFraction()` is exported so
+a layout can assert the relationship instead of discovering it by watching.
+
+**The menu is near-full-bleed** (`MENU_FILL` 0.88 → 0.96), which was two
+complaints with one cause: the pages carried a lot of dead margin, and the
+brand mark sits at the menu's own header origin, so the same margin was holding
+the button away from the corner and leaving it floating over the game. Not 1.0
+— a sliver of world past every edge is what keeps the menu reading as something
+laid over the game rather than as a scene change. The bow eased with it, since
+the curvature that reads as a screen on an inset panel reads as a warp once the
+edges reach the frame.
+
 ## Consequences
 
 - **The whole graph is built once** (ADR 0011, generalised again). The

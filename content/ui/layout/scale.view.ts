@@ -53,8 +53,21 @@ const MIN_SCALE = 1
  *  cartoon one. */
 const MAX_SCALE = 2.4
 
-/** Fraction of the viewport the menu fills. */
-export const MENU_FILL = 0.88
+/**
+ * Fraction of the viewport the menu fills.
+ *
+ * Near-full-bleed, and that is two decisions in one number. The pages had a
+ * lot of dead margin at 0.88 — 6 % a side is ~96 px on a 1600 frame, before
+ * the panel's own padding — and the brand mark sits at the menu's own header
+ * origin, so the SAME margin was pushing the button away from the corner and
+ * leaving it floating awkwardly over the game.
+ *
+ * Pulling the fill in fixes both at once: the pages get their space back and
+ * the mark lands where a corner button belongs. It is deliberately not 1.0 —
+ * a sliver of world showing past every edge is what keeps the menu reading as
+ * a thing laid over the game rather than as a scene change.
+ */
+export const MENU_FILL = 0.96
 
 /**
  * Design width is capped even when the screen is wider.

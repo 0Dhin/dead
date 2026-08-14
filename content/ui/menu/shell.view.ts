@@ -82,7 +82,11 @@ export class MenuShell {
         // a bend costs legibility on a number you read mid-fight; the menu is
         // read standing still, and the bend is what makes it feel like a thing
         // in the world rather than a page.
-        bow: 0.3,
+        // Eased off with the fill: the same curvature that reads as a screen
+        // on an inset panel reads as a warped picture once the panel reaches
+        // the frame edges, because the bend is then happening in the viewer's
+        // periphery rather than safely inside the composition.
+        bow: 0.2,
         pitch: -2,
         responsive: menuResponsive,
       })

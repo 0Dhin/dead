@@ -56,7 +56,7 @@ import type { MenuCameraRig } from '../menu/character.view'
  * ordinary sizes, where it is within a few percent of its old fixed size.
  */
 const HUD_SCALE_DAMP = 0.3
-const hudScaleAt = (fh: number): number => 1 + (uiScale(fh) - 1) * HUD_SCALE_DAMP
+export const hudScaleAt = (fh: number): number => 1 + (uiScale(fh) - 1) * HUD_SCALE_DAMP
 
 /**
  * A readout anchored to a frame edge.
@@ -172,12 +172,16 @@ export class ColdLightHud implements Hud {
   private build(): void {
     const s = this.surface
     if (!s) return
-    // Flat, centred, no yaw: the reticle is the one mark whose position must
-    // be exact, and an angled quad moves where its centre projects.
+    // Flat, centred, no yaw, and PINNED OUT OF THE DRIFT. The reticle is the
+    // one mark whose position must be exact: the drift rotates its group about
+    // the camera, which slides a panel across the screen, and a crosshair that
+    // slides is a crosshair that no longer marks where the sim shoots. The hit
+    // tick rides this panel for the same reason — it points at a bearing.
     this.crosshair = s.panel({
       cssW: HUD_SIZE.crosshair.w,
       cssH: HUD_SIZE.crosshair.h,
       anchor: 'center',
+      drift: false,
       responsive: centred,
     })
     // The brand mark, and the way in. It lands on EXACTLY the slot the menu's

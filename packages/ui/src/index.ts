@@ -30,7 +30,7 @@ export { beginPaint, line, ruleTop, ruleLeft, fill, outline, segments, segmentsF
 
 export { UiSurface } from './surface/scene'
 export { Panel, type PanelOpts, type PanelLayout, type Anchor } from './surface/panel'
-export { Drift } from './surface/drift'
+export { Drift, driftThrowFraction, MAX_YAW as DRIFT_MAX_YAW, MAX_PITCH as DRIFT_MAX_PITCH } from './surface/drift'
 export { panelMaterial, configurePanelTexture, type PanelMaterialOpts } from './surface/material'
 
 export { panelAt, type PanelHit } from './route/pointer'

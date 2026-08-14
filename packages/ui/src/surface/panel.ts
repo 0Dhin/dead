@@ -77,6 +77,17 @@ export interface PanelOpts {
    * UI that looks designed on a laptop and lost on a 4K display.
    */
   readonly responsive?: (frameW: number, frameH: number) => PanelLayout
+  /**
+   * Ride the look drift, or stay pinned. Default true.
+   *
+   * **The reticle must be false, and it is a correctness matter rather than a
+   * taste one.** The drift rotates its whole group about the camera, which
+   * moves a panel across the screen — for a readout in the corner that is the
+   * intended parallax, and for the crosshair it means the mark you aim with
+   * slides away from the point the sim actually shoots at. Anything the player
+   * aims or measures with is pinned.
+   */
+  readonly drift?: boolean
 }
 
 /** What {@link PanelOpts.responsive} may re-derive. Omitted fields keep the

@@ -70,9 +70,11 @@ function anchorFractions(a: Anchor): { fx: number; fy: number } {
 export class UiSurface {
   readonly scene = new THREE.Scene()
   readonly camera = new THREE.PerspectiveCamera(FOV, 2, 0.1, 100)
-  /** Everything hangs off this, so the drift rotates the whole set together —
-   *  panels never move relative to one another. */
+  /** Drifting panels hang off this, so the lag rotates the whole set together
+   *  and they never move relative to one another. */
   readonly root = new THREE.Group()
+  /** …and panels that must not move at all hang off this one. */
+  readonly pinned = new THREE.Group()
   /** Fades the entire UI. One write hides everything. */
   readonly alpha: UniformNode<'float', number> = uniform(1)
   /** Multiplies the world behind the UI. 1 = untouched. */
@@ -106,6 +108,7 @@ export class UiSurface {
       typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
     this.drift = new Drift(this.reducedMotion)
     this.scene.add(this.root)
+    this.scene.add(this.pinned)
   }
 
   /** Add a panel. It is placed immediately, so a panel created after the first
@@ -113,7 +116,7 @@ export class UiSurface {
   panel(opts: PanelOpts): Panel {
     const p = new Panel(opts, this.alpha, this.scanPhase)
     this.panels.push(p)
-    this.root.add(p.mesh)
+    ;(opts.drift === false ? this.pinned : this.root).add(p.mesh)
     this.layoutPanel(p)
     return p
   }

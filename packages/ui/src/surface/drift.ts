@@ -14,11 +14,38 @@
  * "settles hard" is a property of the maths instead of a tuning problem.
  */
 
-/** Radians the panel root may lag behind the look, per axis. About 2°. Past
- *  ~4° the panels visibly swim and the effect stops being subliminal, which is
- *  the entire value of it. */
-const MAX_YAW = 0.035
-const MAX_PITCH = 0.026
+/**
+ * Radians the panel root may lag behind the look, per axis.
+ *
+ * **Measured, not guessed, and the first values were four times too big.** The
+ * root rotates about the camera at the panels' distance, so the screen-space
+ * throw is `DIST · tan(angle)` against a visible height of `2 · DIST ·
+ * tan(FOV/2)` — the angle in radians is very nearly the fraction of the frame
+ * it moves, divided by 0.93. At the original 0.035 rad that is ~3.7 % of the
+ * frame height, which on a readout already sitting at the margin is enough to
+ * push it off the edge while you turn. It read exactly as reported: the HUD
+ * swimming and going off screen.
+ *
+ * ~0.6° instead. The parallax is still there when you look for it, and that is
+ * the whole point of the effect — it is meant to be subliminal.
+ */
+export const MAX_YAW = 0.011
+export const MAX_PITCH = 0.008
+
+/**
+ * How far the drift can carry a panel, as a fraction of the frame's HEIGHT.
+ *
+ * Exported so a layout can assert its margins are bigger than this rather than
+ * discovering it by watching a readout slide off the edge. The maths is the
+ * surface's own: a rotation of `a` about the camera moves a panel at `DIST` by
+ * `DIST · tan(a)`, against a visible height of `2 · DIST · tan(FOV/2)` — the
+ * distance cancels, which is why this needs no arguments.
+ */
+const HALF_FOV_TAN = Math.tan((50 * Math.PI) / 360)
+export const driftThrowFraction = (): { x: number; y: number } => ({
+  x: Math.tan(MAX_YAW) / (2 * HALF_FOV_TAN),
+  y: Math.tan(MAX_PITCH) / (2 * HALF_FOV_TAN),
+})
 
 /** How fast the lag catches up, in 1/s. At 9 the offset is ~63% gone after
  *  110 ms and imperceptible by ~350 ms — fast enough to read as "stopped" the
