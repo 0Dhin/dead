@@ -25,28 +25,57 @@ export const HUD_SIZE = {
 /**
  * Inset from the frame edge, in design px.
  *
- * Generous for two reasons. The outer thirds of an angled panel are read at a
- * shallow angle, so anything in the last few pixels is being read edge-on —
- * and the readouts DRIFT, so a margin is also the headroom the drift moves
- * inside. At 28 they were close enough to the edge that the lag carried them
- * off it while turning; the margin has to be comfortably larger than the
- * drift's own throw.
+ * **A tilted panel does not stay inside its own footprint, and the margin has
+ * to pay for that.** Yawing by `a` brings the near half of a panel
+ * `(w/2)·sin(a)` closer to the camera, and since projected size goes as `1/z`
+ * that half is magnified — its outer edge moves further out than the layout
+ * says. Measured on the health readout at 16°: a 44 px margin rendered as
+ * about 14, which is not clipped but reads as nearly clipped.
+ *
+ * The arithmetic, for the next time an angle moves: at `DIST` 10 with a
+ * 300-design-px panel the near edge gains ~5 %, which on a readout centred
+ * ~590 px off-axis is ~30 px of outward drift. 60 leaves ~30 visible, which is
+ * a margin you can see.
  */
-export const HUD_MARGIN = 44
+export const HUD_MARGIN = 60
 
 /**
- * The angle, in degrees.
+ * The angle, in degrees — **the whole effect, now that nothing moves.**
  *
  * Left-hand panels take a POSITIVE yaw and right-hand ones a negative yaw,
  * which turns each panel's OUTER edge toward the player and its inner edge
- * away. The set then reads as a shallow cockpit wrapped around them rather
- * than as a handful of stickers at random angles — the same concave reading
- * The Division's HUD uses, and the reason its angle looks deliberate.
+ * away. The set reads as a shallow cockpit wrapped around them rather than as
+ * a handful of stickers at random angles — the same concave reading The
+ * Division's HUD uses, and the reason its angle looks deliberate.
+ *
+ * Pushed from 9° to 16°. At 9 the tilt worked subliminally while a damped
+ * look-lag carried the visible half of the effect; with that lag gone (ADR
+ * 0017's addendum) the angle has to carry it alone, and it can — a static
+ * angle reads as PLACEMENT, which is what makes a readout feel mounted in the
+ * scene rather than stuck on the glass.
+ *
+ * Not further, and the limit is legibility rather than taste: past ~20° the
+ * far edge of a panel is read at a shallow enough angle that tracked micro-caps
+ * begin to mush, which is the ancestor's whole lesson about type on geometry.
  */
-export const YAW_LEFT = 9
-export const YAW_RIGHT = -9
-/** Bottom panels sit below eye line, so they tilt back a little to face it. */
-export const PITCH_BOTTOM = -5
+export const YAW_LEFT = 16
+export const YAW_RIGHT = -16
+/** Bottom panels sit below eye line, so they tilt back to face it. */
+export const PITCH_BOTTOM = -10
+
+/**
+ * How much the readouts bow.
+ *
+ * The menu has had a curve from the start and the readouts were flat, so they
+ * were tilted but not *curved glass* — and the chromatic fringe, which only
+ * exists on a bend, never applied to them at all. A gentle bow gives them the
+ * same material as the menu, so the interface reads as one system seen from
+ * different angles rather than as two treatments.
+ *
+ * Gentler than the menu's 0.3: these are small panels read at a glance, and a
+ * curve costs a little legibility at the ends of every line.
+ */
+export const HUD_BOW = 0.22
 
 export interface VitalsLayout {
   readonly label: Rect

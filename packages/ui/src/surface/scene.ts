@@ -26,7 +26,6 @@ import * as THREE from 'three'
 import type { Node, UniformNode } from 'three/webgpu'
 import { mix, pass, screenUV, uniform, vec4 } from 'three/tsl'
 import { Panel, type Anchor, type PanelOpts } from './panel'
-import { Drift } from './drift'
 
 /** Distance from the fixed camera. Arbitrary but fixed — everything else is
  *  derived from it. */
@@ -70,11 +69,16 @@ function anchorFractions(a: Anchor): { fx: number; fy: number } {
 export class UiSurface {
   readonly scene = new THREE.Scene()
   readonly camera = new THREE.PerspectiveCamera(FOV, 2, 0.1, 100)
-  /** Drifting panels hang off this, so the lag rotates the whole set together
-   *  and they never move relative to one another. */
+  /**
+   * Everything hangs off this, and it NEVER MOVES.
+   *
+   * There used to be a second, rotating group: a damped lag on the look, so
+   * the panels swung a little as the player turned. It is the motion The
+   * Division is praised for and it did not survive contact with this game —
+   * see ADR 0017's addendum. The angle is what carries the effect; the
+   * movement only made a readout hard to find.
+   */
   readonly root = new THREE.Group()
-  /** …and panels that must not move at all hang off this one. */
-  readonly pinned = new THREE.Group()
   /** Fades the entire UI. One write hides everything. */
   readonly alpha: UniformNode<'float', number> = uniform(1)
   /** Multiplies the world behind the UI. 1 = untouched. */
@@ -92,7 +96,6 @@ export class UiSurface {
   readonly tint: UniformNode<'float', number> = uniform(0)
   readonly tintColor = uniform(new THREE.Color(1, 1, 1))
   readonly scanPhase: UniformNode<'float', number> = uniform(0)
-  readonly drift: Drift
 
   private readonly panels: Panel[] = []
   private passNode: ReturnType<typeof pass> | null = null
@@ -106,9 +109,7 @@ export class UiSurface {
   constructor() {
     this.reducedMotion =
       typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
-    this.drift = new Drift(this.reducedMotion)
     this.scene.add(this.root)
-    this.scene.add(this.pinned)
   }
 
   /** Add a panel. It is placed immediately, so a panel created after the first
@@ -116,7 +117,7 @@ export class UiSurface {
   panel(opts: PanelOpts): Panel {
     const p = new Panel(opts, this.alpha, this.scanPhase)
     this.panels.push(p)
-    ;(opts.drift === false ? this.pinned : this.root).add(p.mesh)
+    this.root.add(p.mesh)
     this.layoutPanel(p)
     return p
   }
@@ -178,13 +179,11 @@ export class UiSurface {
 
   /**
    * Advance the things that move without a repaint — the scan drift and the
-   * look lag. Separate from painting because it happens every frame and the
+   * menu's dim. Separate from painting because it happens every frame and the
    * repaint does not, which is the whole point of them being uniforms.
    */
-  tick(dt: number, yaw: number, pitch: number): void {
+  tick(dt: number): void {
     if (!this.reducedMotion) this.scanPhase.value = (this.scanPhase.value + dt * SCAN_SPEED) % 1
-    const d = this.drift.update(dt, yaw, pitch)
-    this.root.rotation.set(d.pitch, d.yaw, 0)
     // The dim eases rather than snapping — a menu that blacks the world out on
     // the frame it opens reads as a load screen.
     const k = 1 - Math.exp(-9 * Math.max(0, dt))

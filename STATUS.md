@@ -59,16 +59,21 @@ are corrections rather than guesses.
   page, and the curve needs margin to curve into. The menu steps its header
   aside when the two would collide — measured from the real overlap, not a
   breakpoint.
-- **The reticle is PINNED out of the drift**, and that was a correctness bug:
-  the drift rotates its group about the camera, so the crosshair was sliding
-  away from the point the sim shoots at. `PanelOpts.drift: false` is a second,
-  static group — anything the player aims or measures with lives there.
-- **The drift angle was four times too big.** A root rotation's screen throw is
-  very nearly the angle in radians as a fraction of the frame, so 0.035 rad was
-  ~3.7 % of the height against a 28 px margin: readouts walked off the edge
-  while turning. Now 0.011 (~0.6°) with a 44 px margin, and
-  `driftThrowFraction()` is exported so the layout suite asserts the
-  relationship rather than waiting for someone to notice.
+- **THE SURFACE NEVER MOVES.** The drift — a damped lag on the look, the
+  reference's own signature — is removed. It was hiding a correctness bug (the
+  reticle rode it, so the mark you aim with slid off the point the sim shoots
+  at), it was four times too large (a root rotation's screen throw is very
+  nearly the angle in radians as a fraction of the frame), and reduced to a
+  sixth it was still wrong — because a readout that moves is a readout you have
+  to re-find, every time you turn.
+- **The ANGLE was the effect all along**, and it is now doing the whole job:
+  9° → 16° yaw, −10° pitch, and the readouts gained the menu's bow so they are
+  curved glass rather than tilted stickers. A tilt reads as PLACEMENT; motion
+  only ever read as unreliability.
+- **A tilted panel does not stay inside its own footprint.** Yawing brings the
+  near half closer and projected size goes as 1/z, so that half magnifies
+  outward — at 16° a 44 px margin rendered as ~14. `HUD_MARGIN` is 60, and the
+  arithmetic is written down where the constant lives.
 - **The HUD barely scales; the menu fills the screen.** They are read in
   opposite ways — a menu deliberately, a readout at the edge of vision — so the
   HUD takes a heavily damped share of `uiScale` (0.3) and stays sized against

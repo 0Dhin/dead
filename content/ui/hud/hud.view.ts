@@ -23,7 +23,7 @@ import type { Hud, HudControls, HudState, SettingSpec } from '@schizo/client'
 import type { Panel, PanelLayout, UiSurface } from '@schizo/ui'
 import { hit, panelAt, rect } from '@schizo/ui'
 import { uiSurface } from '../surface.view'
-import { HUD_MARGIN, HUD_SIZE, PITCH_BOTTOM, YAW_LEFT, YAW_RIGHT } from '../layout/hud.view'
+import { HUD_BOW, HUD_MARGIN, HUD_SIZE, PITCH_BOTTOM, YAW_LEFT, YAW_RIGHT } from '../layout/hud.view'
 import { uiScale } from '../layout/scale.view'
 import { settings } from '../settings/store.view'
 import { buildSettings } from '../settings/schema.view'
@@ -171,16 +171,14 @@ export class ColdLightHud implements Hud {
   private build(): void {
     const s = this.surface
     if (!s) return
-    // Flat, centred, no yaw, and PINNED OUT OF THE DRIFT. The reticle is the
-    // one mark whose position must be exact: the drift rotates its group about
-    // the camera, which slides a panel across the screen, and a crosshair that
-    // slides is a crosshair that no longer marks where the sim shoots. The hit
-    // tick rides this panel for the same reason — it points at a bearing.
+    // FLAT, centred, square-on — the one panel that takes no angle at all.
+    // Everything else is tilted into the scene; the reticle is the mark the
+    // player aims with, and an angled quad moves where its centre projects.
+    // The hit tick rides this panel for the same reason: it points at a bearing.
     this.crosshair = s.panel({
       cssW: HUD_SIZE.crosshair.w,
       cssH: HUD_SIZE.crosshair.h,
       anchor: 'center',
-      drift: false,
       responsive: centred,
     })
     // The way in, in the frame's own corner — OUTSIDE the menu, not part of
@@ -192,6 +190,7 @@ export class ColdLightHud implements Hud {
       cssH: MENU_BUTTON_SIZE,
       anchor: 'top-left',
       yaw: YAW_LEFT,
+      bow: HUD_BOW,
       responsive: (_fw, fh) => {
         const k = uiScale(fh)
         return { scale: k, offset: [BUTTON_MARGIN * k, BUTTON_MARGIN * k] }
@@ -203,6 +202,7 @@ export class ColdLightHud implements Hud {
       anchor: 'bottom-left',
       yaw: YAW_LEFT,
       pitch: PITCH_BOTTOM,
+      bow: HUD_BOW,
       responsive: edgeReadout(1, -1),
     })
     this.corner = s.panel({
@@ -211,6 +211,7 @@ export class ColdLightHud implements Hud {
       anchor: 'bottom-right',
       yaw: YAW_RIGHT,
       pitch: PITCH_BOTTOM,
+      bow: HUD_BOW,
       responsive: edgeReadout(-1, -1),
     })
     this.notice = s.panel({
@@ -227,6 +228,7 @@ export class ColdLightHud implements Hud {
       cssH: HUD_SIZE.stats.h,
       anchor: 'top-left',
       yaw: YAW_LEFT,
+      bow: HUD_BOW,
       // Below the button, which owns the corner.
       responsive: (_fw, fh) => {
         const k = hudScaleAt(fh) * settings.hudScale()
@@ -280,8 +282,9 @@ export class ColdLightHud implements Hud {
     input.suspended = menuOpen
     if (this.cameraRig) this.cameraRig.target = menuOpen && this.menu?.activeTab.id === 'home' ? 1 : 0
 
-    // --- the surface's own motion: the scan drift and the look lag.
-    s.tick(state.dt, input.yaw, input.pitch)
+    // --- the surface's own motion: the scan drift and the menu's dim. The
+    //     panels themselves never move (ADR 0017's addendum).
+    s.tick(state.dt)
 
     // A HUD-scale change is a RESIZE, not a rebuild. The first version disposed
     // the surface and rebuilt every panel, which quietly broke the menu: the

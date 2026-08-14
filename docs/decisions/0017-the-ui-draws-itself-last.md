@@ -99,12 +99,10 @@ to toe every panel IN toward the centre of the frame — outer edge nearer, inne
 edge further — so the whole reads as a shallow cockpit wrapped around the
 player. Left panels take a positive yaw, right panels a negative one.
 
-**The drift** is one number per axis: a first-order lag on the look, clamped to
-about 2°, applied opposite the turn. First-order and not a spring, deliberately
-— any spring worth the name overshoots, and an overlay that bounces past its
-rest angle when you stop turning reads as broken rather than as inertial. An
-exponential lag cannot overshoot by construction, so "settles hard" is a
-property of the maths instead of a tuning problem.
+**The drift** was one number per axis: a first-order lag on the look, applied
+opposite the turn, so the panels swung a little as the player looked around.
+**It has been removed** — see the addendum below. The angle survived it and
+turned out to be carrying the whole effect.
 
 ## Addendum — sizing is a fraction, not a number of pixels
 
@@ -185,25 +183,38 @@ a large display. The readouts take a heavily damped share (0.3) — enough that 
 4K panel does not get a postage stamp, nowhere near enough to change what the
 HUD feels like where it was already right.
 
-## Addendum — the drift was four times too big, and the reticle was riding it
+## Addendum — the drift is gone; the ANGLE was the effect all along
 
-*(2026-08-14, third live pass.)*
+*(2026-08-14, third and fourth live passes.)*
 
-**The crosshair was inside the drift group**, which is a correctness bug rather
-than a cosmetic one. The drift rotates its group about the camera, which slides
-every panel in it across the screen — intended parallax for a readout in the
-corner, and for the reticle it means the mark you aim with drifts away from the
-point the sim actually shoots at. `PanelOpts.drift: false` puts a panel in a
-second, static group; the reticle and its hit tick live there. Anything the
-player aims or measures with is pinned.
+The drift was the reference's signature — the thing HUDS+GUIS praised, the
+reason this record opens with it — and it is removed. Three findings, in the
+order they arrived:
 
-**And the angle was far too large.** The screen-space throw of a root rotation
-is `DIST · tan(a)` against a visible height of `2 · DIST · tan(FOV/2)` — the
-distance cancels, so the angle in radians is very nearly the fraction of the
-frame it moves. At 0.035 rad that is ~3.7 % of the height, and a readout
-already sitting at a 28 px margin walks off the edge while you turn. It is
-0.011 now (~0.6°), the margin is 44, and `driftThrowFraction()` is exported so
-a layout can assert the relationship instead of discovering it by watching.
+1. **The reticle was riding it**, which is a correctness bug rather than a
+   cosmetic one: the drift rotates its group about the camera, so the mark the
+   player aims with was sliding away from the point the sim actually shoots at.
+2. **The angle was four times too large.** A root rotation's screen throw is
+   `DIST · tan(a)` over `2 · DIST · tan(FOV/2)` — the distance cancels, so the
+   angle in radians is very nearly the fraction of the frame it moves. 0.035
+   rad is ~3.7 % of the height, which walks a readout off a 28 px margin.
+3. **Reduced to a sixth of that, it was still wrong** — not because it was too
+   big but because it was motion at all. A readout that moves is a readout you
+   have to re-find, and the cost is paid every time the player turns, which in
+   this game is constantly.
+
+**What survives is the tilt**, and that is the useful lesson: the angle and the
+drift were always two mechanisms, and the interesting one is the static half. A
+tilt reads as PLACEMENT — the readout is mounted somewhere in the scene — where
+motion only ever reads as the readout being unreliable. With the lag gone the
+angle went 9° → 16° and the readouts gained the menu's bow, so they are curved
+glass rather than tilted stickers.
+
+**A tilted panel does not stay inside its own footprint**, and that is the trap
+to remember when an angle moves. Yawing by `a` brings the near half
+`(w/2)·sin(a)` closer, and projected size goes as `1/z`, so that half magnifies
+outward. At 16° the health readout's 44 px margin rendered as about 14. The
+margin pays for the tilt: `HUD_MARGIN` is 60.
 
 **The menu went near-full-bleed (`MENU_FILL` 0.96) and was REVERTED to 0.88**,
 along with the mark moving into the header and back out again. Both moves were
