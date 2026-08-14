@@ -13,6 +13,42 @@ Ceilings worth knowing: static assets cap at 25 MiB PER FILE. A model or
 audio file over that is the signal for an R2 asset store, not for
 splitting files.
 
+## Now: main ships itself to dead.dhin.dev
+
+The game is live at **https://dead.dhin.dev**. Nobody deploys it by hand:
+**Cloudflare Workers Builds** watches `main` on `0Dhin/dead` and runs
+
+```
+build:  npm run green && npm run build
+deploy: npx wrangler deploy
+```
+
+`npm run green` is the repo's own bar — typecheck, check, then the full
+suite — and it runs BEFORE the build, so the gate is real: a red push
+fails the build and the deploy never happens. The live site can only ever
+be a commit that was green. Non-`main` branches take the stock
+`npx wrangler versions upload` instead, which yields a preview URL without
+touching production.
+
+Two consequences of that shape worth remembering:
+
+- **`/wrangler.jsonc` is at the repo root, not in `site/`.** Workers Builds
+  reads the Worker name from the config in the directory it installs in,
+  and that has to be the directory holding `package.json` and the lockfile.
+  One config at the root serves both, and keeps the dashboard on the stock
+  `npx wrangler deploy` with no `-c` path to drift.
+- **The custom domain is config, not a dashboard click.** The
+  `routes: [{ pattern: "dead.dhin.dev", custom_domain: true }]` entry makes
+  wrangler own the DNS record and the certificate — a fresh account
+  reproduces the whole deployment from this file. `dhin.dev` and
+  `www.dhin.dev` belong to an unrelated worker; a subdomain custom domain
+  neither reads nor disturbs them.
+
+Node: the build image defaults to 24.x, which satisfies `engines.node`.
+There is deliberately no `.node-version` file — it would also retarget
+local toolchains, and pinning belongs in a `NODE_VERSION` build variable
+if it is ever needed.
+
 ## Now: matches run on the Node entry
 
 `npm run dev:server` (tsx `site/server.ts`) + tabs at `?net=match`. That

@@ -13,12 +13,13 @@
     "dev:server": "tsx site/server.ts",
     "typecheck": "npm run typecheck --workspaces --if-present && tsc -p site/tsconfig.json",
     "check": "node packages/engine/src/check/main.ts",
+    "green": "npm run typecheck && npm run check && npm test",
     "guard:off": "touch .claude/guard-off && echo 'content-altitude guard OFF — framework writes will not ask. npm run guard:on to restore.'",
     "guard:on": "rm -f .claude/guard-off && echo 'content-altitude guard ON.'",
     "dev": "vite site",
     "build": "vite build site",
-    "preview": "vite build site && wrangler dev -c site/wrangler.jsonc",
-    "deploy": "vite build site && wrangler deploy -c site/wrangler.jsonc"
+    "preview": "vite build site && wrangler dev",
+    "deploy": "vite build site && wrangler deploy"
   },
   "devDependencies": {
     "@dimforge/rapier3d-deterministic": "^0.19.3",

@@ -1,0 +1,52 @@
+{
+  // Cloudflare deployment for the SOLO site (site/config.ts → NET: 'solo').
+  //
+  // There is no Worker script and no backend here on purpose. A solo game is
+  // the sim running in the player's browser, so the whole deployment is static
+  // files — and on Workers, "Requests to static assets are free and unlimited."
+  //
+  // A match deployment adds `main`, a Durable Object binding, and the hub.
+  // Nothing in the content changes — that is the Authority seam's job.
+  // See docs/platform.md.
+  //
+  //   npm run build   → site/dist/
+  //   npm run preview → wrangler dev, serving dist exactly as production will
+  //   npm run deploy  → ships it by hand (needs `npx wrangler login` first,
+  //                     interactive, yours). Normally you don't: Workers
+  //                     Builds deploys every green push to main.
+  //
+  // WHY THIS FILE IS AT THE REPO ROOT and not in site/ beside the thing it
+  // deploys: Workers Builds resolves the Worker name from the wrangler config
+  // in its configured root directory, and that root directory also has to be
+  // where `npm ci` runs — which is here, where package.json and the lockfile
+  // live. One config at the root satisfies both, and lets the dashboard keep
+  // the stock `npx wrangler deploy` with no -c flag to drift out of sync.
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "dead",
+  "compatibility_date": "2026-08-01",
+
+  // The game's address. `custom_domain` puts the hostname under wrangler's
+  // ownership: deploy creates the DNS record and the cert itself, so there
+  // is nothing to click in the dashboard and the domain is versioned here
+  // with everything else. dhin.dev's apex and www point at a DIFFERENT
+  // worker — a subdomain custom domain is independent of both, and deploy
+  // will refuse rather than steal a hostname another worker holds.
+  "routes": [
+    { "pattern": "dead.dhin.dev", "custom_domain": true }
+  ],
+
+  "assets": {
+    // Relative to THIS file, so the root move makes it site/dist, not dist.
+    "directory": "./site/dist",
+    // One HTML entry, client-side everything: unknown paths serve index.html
+    // rather than a 404, so deep links and reloads land in the game.
+    "not_found_handling": "single-page-application"
+  },
+
+  // Worth knowing before assets grow: static assets cap at 25 MiB PER FILE
+  // (100,000 files per version). A model or audio file over that ceiling is
+  // the signal to move to a shared R2 asset store rather than to start
+  // splitting files.
+
+  "observability": { "enabled": true }
+}

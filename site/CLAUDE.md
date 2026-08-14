@@ -13,7 +13,8 @@ Everything else is machinery, and the guard hook will ask a human:
   it is the Durable-Object seam (docs/platform.md)
 - `vite.config.ts` / `vitest.config.ts` / `tsconfig.json` — remember the
   subpath-before-barrel alias ordering and `dedupe: ['three']`
-- `wrangler.jsonc` — the deploy shape
+- the deploy shape lives at the REPO ROOT (`/wrangler.jsonc`), not here —
+  Workers Builds reads it from the directory it installs in ([docs/platform.md](../docs/platform.md))
 - `test/` — site-level content tests; fine to extend alongside content,
   but they pin behavior, so removals deserve eyes
 
