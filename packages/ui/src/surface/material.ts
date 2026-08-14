@@ -9,33 +9,32 @@
 
 import * as THREE from 'three'
 import { MeshBasicNodeMaterial, type UniformNode } from 'three/webgpu'
-import { texture, uniform, uv, vec2, vec3 } from 'three/tsl'
-
-/**
- * How far colour splits at a panel's outer edge, in UV.
- *
- * Tiny on purpose: at a fraction of a pixel it reads as curved glass, and one
- * pixel further it reads as a broken display. It grows with the square of the
- * distance from centre, because that is where the surface is actually bent —
- * a uniform split would be a filter over the panel rather than a property of
- * its shape.
- */
-const CHROMA = 0.0015
+import { texture, uv, vec2, vec3 } from 'three/tsl'
 
 /** Scanline strength. Deliberately barely there: this is a cue you notice only
  *  when it stops, which is what separates texture from ornament. */
 const SCAN = 0.02
-/** Panel pixels per scanline. The pitch is the whole ballgame — too fine and
- *  it aliases into broad moiré bands, and the curve makes that worse at the
- *  ends where the effective frequency is already highest. Well under the
- *  sampling limit, always. */
-const SCAN_PITCH = 7
 
 export interface PanelMaterialOpts {
   readonly map: THREE.Texture
-  /** The panel's own height in CSS px — sets the scanline pitch so the lines
-   *  are the same size on every panel rather than stretching with it. */
-  readonly cssH: number
+  /**
+   * Chromatic split at the panel's outer edge, in UV.
+   *
+   * A UNIFORM, not a constant, and that is the fix for a bug that only a big
+   * screen shows. UV is a fraction of the panel, so a fixed value is a fixed
+   * fraction — which is a fraction of a pixel on a small panel and several
+   * pixels on a large one. When the menu started filling the viewport instead
+   * of sitting at a fixed 1100px, every label grew a visible red/cyan ghost:
+   * not "curved glass" but "broken display", and worse, actual COLOUR in an
+   * interface whose whole argument is that it has none.
+   *
+   * The panel drives it from its own width so the split is a constant number
+   * of PIXELS at any size.
+   */
+  readonly chroma: UniformNode<'float', number>
+  /** Scanlines per unit V — driven by the panel's live height so the lines
+   *  stay the same size rather than stretching with it. */
+  readonly scanScale: UniformNode<'float', number>
   /** Shared across every panel of a surface, so one write hides them all. */
   readonly alpha: UniformNode<'float', number>
   /** Drives the scan drift. Shared for the same reason. */
@@ -67,7 +66,7 @@ export function panelMaterial(o: PanelMaterialOpts): MeshBasicNodeMaterial {
 
   const uvw = uv()
   const line = uvw.y
-    .mul(o.cssH / SCAN_PITCH)
+    .mul(o.scanScale)
     .add(o.scanPhase)
     .mul(Math.PI * 2)
     .sin()
@@ -79,7 +78,7 @@ export function panelMaterial(o: PanelMaterialOpts): MeshBasicNodeMaterial {
     // much a fragment splits depends on where it sits on the bend, which is
     // why this can only exist on geometry.
     const outX = uvw.x.sub(0.5).mul(2).abs()
-    const shift = outX.mul(outX).mul(CHROMA)
+    const shift = outX.mul(outX).mul(o.chroma)
     const off = vec2(shift.mul(uvw.x.sub(0.5).sign()), 0)
     const r = texture(o.map, uvw.add(off))
     const g = texture(o.map, uvw)
@@ -122,4 +121,3 @@ export function configurePanelTexture(t: THREE.Texture, anisotropy: number): voi
   t.magFilter = THREE.LinearFilter
 }
 
-export { uniform }

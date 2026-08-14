@@ -7,7 +7,6 @@
  * asserts a whole control scheme in a millisecond.
  */
 
-import { Buttons } from '@schizo/engine'
 import { ContextStack, type ActionSpec, type DeviceKind } from './actions'
 import { bindingLabel, type Binding, type Bindings } from './bindings'
 import type { GamepadReader } from './gamepad'
@@ -150,6 +149,3 @@ export class ActionMap {
   }
 }
 
-/** Re-exported so a world can name bits without importing the engine barrel
- *  twice — the binding table is the one content file that needs them. */
-export { Buttons }

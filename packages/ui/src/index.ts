@@ -29,7 +29,7 @@ export { type TextStyle, measureText, drawText, drawClipped } from './paint/text
 export { beginPaint, line, ruleTop, ruleLeft, fill, outline, segments, segmentsFractional } from './paint/canvas'
 
 export { UiSurface } from './surface/scene'
-export { Panel, type PanelOpts, type Anchor } from './surface/panel'
+export { Panel, type PanelOpts, type PanelLayout, type Anchor } from './surface/panel'
 export { Drift } from './surface/drift'
 export { panelMaterial, configurePanelTexture, type PanelMaterialOpts } from './surface/material'
 

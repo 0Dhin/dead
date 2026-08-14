@@ -32,7 +32,7 @@ export function setNum(key: string, v: number): void {
   writeSetting(key, String(v))
 }
 
-export function bool(key: string, fallback: boolean): boolean {
+function bool(key: string, fallback: boolean): boolean {
   const raw = readSetting(key)
   if (raw === null) return fallback
   return raw === '1' || raw === 'true'

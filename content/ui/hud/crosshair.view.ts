@@ -8,7 +8,7 @@
  * ever was, and it is device-aware for free.
  */
 
-import { line, type Rect } from '@schizo/ui'
+import { line } from '@schizo/ui'
 import { CROSS } from '../layout/hud.view'
 import { INK, INK_DIM } from '../tokens.view'
 import { label } from '../paint/chrome.view'
@@ -66,4 +66,3 @@ export function crossRev(d: CrossData): number {
   return h
 }
 
-export type { Rect }

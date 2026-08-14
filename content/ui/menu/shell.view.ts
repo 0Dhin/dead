@@ -17,12 +17,23 @@
 
 import { NavRepeat, panelAt, rect, stickDir, type Dir, type FocusGraph, type Panel, type Rect, type UiSurface } from '@schizo/ui'
 import type { ActionMap, Binding, DeviceKind } from '@schizo/client'
-import { bindingLabel } from '@schizo/client'
-import { menuChrome, menuFocus, menuSize, rowCapacity, rowsIn, controlRow, type MenuChrome } from '../layout/menu.view'
+import {
+  clampOffset,
+  menuChrome,
+  menuFocus,
+  readableColumn,
+  rowCapacity,
+  rowsIn,
+  controlRow,
+  type MenuChrome,
+} from '../layout/menu.view'
+import { menuResponsive, uiScale } from '../layout/scale.view'
 import { isFocusable, type MenuRow, type TabModel } from './tabs.view'
 import { INK, INK_FAINT, SPACE, TYPE } from '../tokens.view'
+import { HUD_MARGIN } from '../layout/hud.view'
+import { MENU_BUTTON_SIZE } from '../hud/menu-button.view'
 import { label, name, railFill, row as rowChrome, rule, sectionHead, title, value } from '../paint/chrome.view'
-import { drawClipped, outline } from '@schizo/ui'
+import { drawClipped, line, outline } from '@schizo/ui'
 import { font } from '../tokens.view'
 
 export class MenuShell {
@@ -35,6 +46,19 @@ export class MenuShell {
   private graph: FocusGraph | null = null
   private rowRects: Rect[] = []
   private rows: readonly MenuRow[] = []
+  /**
+   * First VISIBLE index of each list.
+   *
+   * Without these the layout's clip rule silently ate content: the Keybinds
+   * category is sixteen rows, eleven fit on a desktop and four on a landscape
+   * phone, and the rest were simply not drawn and not reachable by any input.
+   * "Nothing reflows" means a row never MOVES under the player — it does not
+   * mean a row may be unreachable.
+   */
+  private rowOffset = 0
+  private railOffset = 0
+  /** Rail rows actually drawn — the window size navigation scrolls against. */
+  private railCount = 0
   private readonly nav = new NavRepeat()
   /** Non-null while a rebind row is waiting for the next input. */
   private capturing: string | null = null
@@ -51,16 +75,18 @@ export class MenuShell {
   private ensure(): Panel {
     if (!this.panel) {
       this.panel = this.surface.panel({
-        cssW: 1100,
-        cssH: 660,
+        // Placeholders: `responsive` re-derives all three from the viewport on
+        // every resize, so these only matter for the frame before the first one.
+        cssW: 1200,
+        cssH: 700,
         anchor: 'center',
         // The one bowed surface in the game. The HUD readouts are flat because
         // a bend costs legibility on a number you read mid-fight; the menu is
         // read standing still, and the bend is what makes it feel like a thing
         // in the world rather than a page.
-        bow: 0.55,
+        bow: 0.3,
         pitch: -2,
-        sizer: menuSize,
+        responsive: menuResponsive,
       })
       this.panel.visible = false
     }
@@ -142,6 +168,8 @@ export class MenuShell {
   private moveTab(dir: number): void {
     this.tab = (this.tab + dir + this.tabs.length) % this.tabs.length
     this.railIndex = 0
+    this.rowOffset = 0
+    this.railOffset = 0
     this.focusId = null
     this.nav.reset()
     this.bump()
@@ -154,12 +182,27 @@ export class MenuShell {
     // it. That is the console convention and it is what makes a slider usable
     // with a stick at all — there is no second axis to drag.
     if ((dir === 'left' || dir === 'right') && this.focusId?.startsWith('row:')) {
-      const idx = Number(this.focusId.slice(4))
-      const r = this.rows[idx]
+      const r = this.rows[this.rowOffset + Number(this.focusId.slice(4))]
       if (r?.kind === 'control' && this.adjust(r.control, dir === 'right' ? 1 : -1)) {
         this.bump()
         return
       }
+    }
+    // At the edge of a WINDOWED list, scroll rather than wrap.
+    //
+    // Wrapping is right when the whole list is on screen and actively wrong
+    // when it is not: it jumps the player back to the top past content they
+    // have never seen. Caught live — the rail showed four of six categories on
+    // a landscape phone, holding DOWN cycled those four forever, and Keybinds
+    // and HUD were unreachable by any input. Both lists need this; the first
+    // cut only gave it to the rows.
+    if (dir === 'down' || dir === 'up') {
+      const scrolled = this.focusId?.startsWith('row:')
+        ? this.scrollList(dir, Number(this.focusId.slice(4)), this.rowRects.length, this.rows.length, 'row')
+        : this.focusId?.startsWith('rail:')
+          ? this.scrollList(dir, Number(this.focusId.slice(5)), this.railCount, this.activeTab.rail.length, 'rail')
+          : false
+      if (scrolled) return
     }
     const from = this.focusId ?? g.first()
     if (from === null) return
@@ -168,13 +211,40 @@ export class MenuShell {
       this.focusId = next
       this.focusRect = g.node(next)?.rect ?? null
       if (next.startsWith('rail:')) {
-        this.railIndex = Number(next.slice(5))
-        // Changing category rebuilds the rows under the cursor, so the focus
-        // has to be re-seated against the new graph next paint.
-        this.focusId = next
+        this.railIndex = this.railOffset + Number(next.slice(5))
+        // A new category is a new list: start it at the top rather than at
+        // whatever offset the last one happened to be scrolled to.
+        this.rowOffset = 0
       }
       this.bump()
     }
+  }
+
+  /**
+   * Step a windowed list by one when focus is already at its edge.
+   *
+   * Returns true if it scrolled, in which case focus stays on the same VISIBLE
+   * row and the content under it changes — which is what makes a long list feel
+   * like it is moving past a fixed cursor rather than the cursor racing away.
+   */
+  private scrollList(dir: Dir, visible: number, shown: number, total: number, which: 'row' | 'rail'): boolean {
+    const offset = which === 'row' ? this.rowOffset : this.railOffset
+    let next = offset
+    if (dir === 'down' && visible >= shown - 1 && offset + shown < total) next = offset + 1
+    else if (dir === 'up' && visible <= 0 && offset > 0) next = offset - 1
+    else return false
+
+    if (which === 'row') {
+      this.rowOffset = next
+    } else {
+      this.railOffset = next
+      // The rail's SELECTION follows its focus, so scrolling it also changes
+      // which category is showing — and a new category starts at the top.
+      this.railIndex = next + visible
+      this.rowOffset = 0
+    }
+    this.bump()
+    return true
   }
 
   private adjust(c: import('../settings/schema.view').Control, dir: number): boolean {
@@ -204,12 +274,12 @@ export class MenuShell {
   private activate(): void {
     if (!this.focusId) return
     if (this.focusId.startsWith('rail:')) {
-      this.railIndex = Number(this.focusId.slice(5))
+      this.railIndex = this.railOffset + Number(this.focusId.slice(5))
+      this.rowOffset = 0
       this.bump()
       return
     }
-    const idx = Number(this.focusId.slice(4))
-    const r = this.rows[idx]
+    const r = this.rows[this.rowOffset + Number(this.focusId.slice(4))]
     if (!r) return
     if (r.kind === 'action') {
       r.run()
@@ -321,7 +391,7 @@ export class MenuShell {
 
   /** Everything that can change what is drawn, as one number. */
   private revOf(device: DeviceKind): number {
-    let h = (this.rev * 31 + this.tab) * 31 + this.railIndex
+    let h = ((this.rev * 31 + this.tab) * 31 + this.railIndex) * 31 + this.rowOffset * 131 + this.railOffset
     h = (h * 31 + (device === 'pad' ? 1 : 0)) | 0
     for (const s of [this.focusId ?? '', this.capturing ?? '']) {
       for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
@@ -335,31 +405,55 @@ export class MenuShell {
     return h
   }
 
+  /**
+   * How far the header must step aside for the menu button, in design px.
+   *
+   * The button sits in the FRAME's top-left and the menu is centred in the
+   * frame, so on a narrow screen the panel's left edge creeps under the
+   * button and the wordmark ends up beneath it. Rather than a breakpoint,
+   * this measures the actual overlap: zero on any screen wide enough that the
+   * panel starts to the right of the button, and exactly enough on one that
+   * is not.
+   */
+  private headerInset(designW: number): number {
+    const p = this.panel
+    if (!p) return 0
+    const panelLeftFrame = (window.innerWidth - designW * p.scale) / 2
+    const buttonRightFrame = (HUD_MARGIN + MENU_BUTTON_SIZE) * uiScale(window.innerHeight)
+    return Math.max(0, (buttonRightFrame - panelLeftFrame) / p.scale + SPACE.s3)
+  }
+
   private paint(ctx: CanvasRenderingContext2D, w: number, h: number, device: DeviceKind): void {
     const tab = this.activeTab
-    const chrome = menuChrome(w, h, this.tabs.length)
+    const chrome = menuChrome(w, h, this.tabs.length, this.headerInset(w))
 
-    // --- header: the wordmark and the tabs
-    title(ctx, 'DEAD', chrome.header.x, chrome.header.y + TYPE.title, INK)
+    // --- header: one row — wordmark, then tabs, sharing a baseline.
+    const headBase = chrome.header.y + chrome.header.h / 2 + TYPE.title / 2 - 3
+    title(ctx, 'DEAD', chrome.header.x, headBase, INK)
     chrome.tabs.forEach((r, i) => {
       const on = i === this.tab
-      const focused = this.focusId === `tab:${i}`
-      if (focused) outline(ctx, r, INK, 1, 2)
-      label(ctx, this.tabs[i].label, r.x + SPACE.s2, r.y + TYPE.label + 4, on ? INK : INK_FAINT)
+      if (this.focusId === `tab:${i}`) outline(ctx, r, INK, 1, 2)
+      label(ctx, this.tabs[i].label, r.x + SPACE.s2, chrome.header.y + chrome.header.h / 2 + 4, on ? INK : INK_FAINT)
       // The live tab is marked by a full-ink rule under it and weight above.
       // That is the entire selection vocabulary — there is no hue to spend.
       if (on) rule(ctx, rect(r.x, r.y + r.h, r.w, 0), 'section')
     })
-    rule(ctx, rect(chrome.header.x, chrome.header.y + chrome.header.h, chrome.header.w, 0), 'group')
+    // The separator spans the WHOLE panel, not the stepped-aside header — a
+    // rule that started where the wordmark does would read as a mistake.
+    rule(ctx, rect(chrome.headerFull.x, chrome.headerFull.y + chrome.headerFull.h, chrome.headerFull.w, 0), 'group')
 
-    // --- rail
-    const railRects = tab.rail.length > 0 ? rowsIn(chrome.rail, tab.rail.length) : []
+    // --- rail, windowed
+    const railCap = tab.rail.length > 0 ? rowCapacity(chrome.rail) : 0
+    this.railOffset = clampOffset(this.railOffset, this.railIndex, railCap, tab.rail.length)
+    const railShown = tab.rail.slice(this.railOffset, this.railOffset + railCap)
+    const railRects = rowsIn(chrome.rail, railShown.length)
+    this.railCount = railRects.length
     railRects.forEach((r, i) => {
-      const on = i === this.railIndex
-      const focused = this.focusId === `rail:${i}`
-      const state = rowChrome(ctx, r, { selected: on, focused })
-      name(ctx, tab.rail[i], r.x + SPACE.s3, r.y + r.h / 2 + 5, r.w - SPACE.s4, state)
+      const abs = this.railOffset + i
+      const state = rowChrome(ctx, r, { selected: abs === this.railIndex, focused: this.focusId === `rail:${i}` })
+      name(ctx, railShown[i], r.x + SPACE.s3, r.y + r.h / 2 + 5, r.w - SPACE.s4, state)
     })
+    moreMark(ctx, chrome.rail, this.railOffset > 0, this.railOffset + railCap < tab.rail.length)
 
     // --- content column, minus the character well
     let content = chrome.content
@@ -384,14 +478,19 @@ export class MenuShell {
       )
     }
 
-    const capacity = rowCapacity(content)
-    const shown = this.rows.slice(0, capacity)
-    this.rowRects = rowsIn(content, shown.length)
+    // Bounded to a readable measure. The panel fills the screen; a row does
+    // not — see `MAX_ROW_W`.
+    const column = readableColumn(content)
+    const capacity = rowCapacity(column)
+    this.rowOffset = Math.max(0, Math.min(this.rowOffset, this.rows.length - capacity))
+    const shown = this.rows.slice(this.rowOffset, this.rowOffset + capacity)
+    this.rowRects = rowsIn(column, shown.length)
     shown.forEach((r, i) => {
       const rr = this.rowRects[i]
       if (!rr) return
       this.paintRow(ctx, rr, r, i, device)
     })
+    moreMark(ctx, column, this.rowOffset > 0, this.rowOffset + shown.length < this.rows.length)
 
     // --- footer: the prompts, resolved for the ACTIVE device
     this.paintFooter(ctx, chrome, device)
@@ -516,4 +615,18 @@ function valueText(
   }
 }
 
-export { bindingLabel }
+/**
+ * "There is more this way" — a short centred rule at the edge of a windowed
+ * list.
+ *
+ * An arrow or a chevron would be the obvious glyph and neither exists anywhere
+ * else in this language; a rule fragment does, so the mark reads as part of
+ * the same system rather than as an icon borrowed from a web page. Faint,
+ * because it is a hint about the list rather than a control.
+ */
+function moreMark(ctx: CanvasRenderingContext2D, col: Rect, above: boolean, below: boolean): void {
+  const w = 26
+  const x = col.x + (col.w - w) / 2
+  if (above) line(ctx, x, col.y - 5, x + w, col.y - 5, INK_FAINT, 1)
+  if (below) line(ctx, x, col.y + col.h + 3, x + w, col.y + col.h + 3, INK_FAINT, 1)
+}

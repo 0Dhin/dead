@@ -12,9 +12,10 @@
  * is the first thing built to test it (PLAN.md §2).
  */
 
+// Exactly what `site/` wires, and nothing else. A barrel is an import
+// SURFACE, not an inventory of everything the folder happens to contain —
+// re-exporting the tokens here would offer the site a way to reach into the
+// look, which is the coupling the folder exists to prevent.
 export { ColdLightHud } from './hud/hud.view'
 export { MenuCameraRig } from './menu/character.view'
 export { DEAD_SCHEME } from './bindings.view'
-export { uiSurface, surfaceIfBuilt } from './surface.view'
-export { settings, KEY, DEFAULTS, resetAll } from './settings/store.view'
-export * from './tokens.view'

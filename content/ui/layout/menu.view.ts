@@ -21,48 +21,101 @@ import {
   type FocusGraph,
   type Rect,
 } from '@schizo/ui'
-import { SPACE, TYPE } from '../tokens.view'
+import { SPACE } from '../tokens.view'
 
-/** How much of the frame the menu takes, and the bounds it stops growing at.
+/**
+ * Chrome sizes at the reference design height, and how they shrink below it.
  *
- *  Bounded above because a settings list stretched across an ultrawide is a
- *  200-character measure with the label at one end and its value at the other,
- *  and bounded below because there is a size past which the type is simply too
- *  small to sit on an angled surface (see the note on the type scale). */
-export function menuSize(frameW: number, frameH: number): { w: number; h: number } {
-  return {
-    w: Math.max(760, Math.min(1360, frameW * 0.86)),
-    h: Math.max(520, Math.min(860, frameH * 0.84)),
-  }
-}
-
+ * The menu's design space is a fraction of the viewport (see `scale.view.ts`),
+ * so on a mobile-landscape viewport it is genuinely SHORT — around 340 design
+ * pixels tall against 720 on a desktop. Fixed chrome would then eat it: a 56 px
+ * header and a 34 px footer are 13 % of a tall menu and 26 % of a short one,
+ * and the content column that is left holds two rows.
+ *
+ * So the chrome is proportional below the reference and fixed above it. It
+ * never grows past its design value — a taller screen should buy more ROWS,
+ * not a taller title bar.
+ */
+const REF_DESIGN_H = 700
 const PAD = SPACE.s4
 const HEADER_H = 56
 const FOOTER_H = 34
 const RAIL_W = 210
-export const ROW_H = 40
-export const TAB_W = 128
+const ROW_H = 40
+const TAB_W = 128
+/**
+ * Room reserved for the wordmark, at the head of the tab row.
+ *
+ * The header is ONE row — wordmark, then tabs — and that is not only a
+ * compaction. Stacked, the two collapse onto each other the moment the header
+ * shrinks: on a landscape phone the band is 35 design px and "DEAD" was drawn
+ * straight through the HOME tab. One row cannot overlap itself.
+ */
+const WORDMARK_W = 88
+/** Chrome never shrinks past this, or the header stops being a header. */
+const MIN_CHROME_K = 0.62
+
+const chromeScale = (h: number): number => Math.max(MIN_CHROME_K, Math.min(1, h / REF_DESIGN_H))
 
 export interface MenuChrome {
   readonly body: Rect
+  /** The header AFTER stepping aside for the menu button. */
   readonly header: Rect
+  /** The full header band, for rules that should span the panel. */
+  readonly headerFull: Rect
   readonly tabs: readonly Rect[]
   readonly rail: Rect
   readonly content: Rect
   readonly footer: Rect
 }
 
-export function menuChrome(w: number, h: number, tabCount: number): MenuChrome {
-  const all = rect(PAD, PAD, w - PAD * 2, h - PAD * 2)
-  const [header, belowHeader] = splitTop(all, HEADER_H, SPACE.s3)
-  const [footer, aboveFooter] = splitBottom(belowHeader, FOOTER_H, SPACE.s3)
-  const [rail, content] = splitLeft(aboveFooter, RAIL_W, SPACE.s4)
+export function menuChrome(w: number, h: number, tabCount: number, headerInset = 0): MenuChrome {
+  const k = chromeScale(h)
+  const pad = Math.round(PAD * k)
+  const headerH = Math.round(HEADER_H * k)
+  const footerH = Math.round(FOOTER_H * k)
+  const gap = Math.round(SPACE.s3 * k)
+  // The rail also gives ground on a narrow design space — six category names
+  // do not need 210 px, and the content column needs every pixel it can get.
+  const railW = Math.round(Math.min(RAIL_W, Math.max(140, w * 0.2)))
+
+  const all = rect(pad, pad, w - pad * 2, h - pad * 2)
+  const [headerFull, belowHeader] = splitTop(all, headerH, gap)
+  // The menu button lives in the FRAME's corner and the menu is centred in it,
+  // so on a narrow screen the two overlap — the panel's left edge creeps
+  // inside the button. The caller measures the actual overlap and the header
+  // steps aside by exactly that much: zero indent on a wide screen, and the
+  // wordmark never sits under the button on a small one.
+  const header = rect(headerFull.x + headerInset, headerFull.y, Math.max(1, headerFull.w - headerInset), headerFull.h)
+  const [footer, aboveFooter] = splitBottom(belowHeader, footerH, gap)
+  const [rail, content] = splitLeft(aboveFooter, railW, SPACE.s4)
   // Tabs are laid left to right from a FIXED width rather than sharing the
   // header equally: an equal share would resize every tab when a sixth is
-  // added, moving all five the player already knows.
-  const tabStrip = rect(header.x, header.y + HEADER_H - TYPE.title - SPACE.s2, TAB_W * tabCount, TYPE.title + SPACE.s2)
+  // added, moving all five the player already knows. It IS capped by the
+  // header, or a sixth tab on a narrow screen runs off the edge.
+  const tabsLeft = header.x + WORDMARK_W
+  const tabRoom = Math.max(1, header.x + header.w - tabsLeft)
+  const tabW = Math.min(TAB_W, tabRoom / Math.max(1, tabCount))
+  const tabStrip = rect(tabsLeft, header.y, tabW * tabCount, header.h)
   const tabs = tabCount > 0 ? cols(tabStrip, tabCount, 0) : []
-  return { body: all, header, tabs, rail, content, footer }
+  return { body: all, header, headerFull, tabs, rail, content, footer }
+}
+
+/**
+ * The widest a row may be, regardless of how wide the panel is.
+ *
+ * A row is a LABEL and its VALUE, and the pair has to be read as a pair. Left
+ * unbounded on a wide screen they end up a thousand pixels apart — measured on
+ * the Keybinds tab at 1563px, "Move forward" sat 985 px from its "W" — and the
+ * eye stops connecting them. The panel keeps filling the screen; the row stops
+ * growing, and the leftover width becomes the quiet margin that makes the
+ * column read as a column.
+ */
+export const MAX_ROW_W = 780
+
+/** Bound a content column to a readable measure, left-aligned. */
+export function readableColumn(r: Rect): Rect {
+  return rect(r.x, r.y, Math.min(r.w, MAX_ROW_W), r.h)
 }
 
 /** Rows down a column, fixed height, top-aligned. Overflow is CLIPPED — the
@@ -135,4 +188,22 @@ export function controlRow(r: Rect): { label: Rect; value: Rect } {
   const valueW = Math.min(300, Math.max(140, r.w * 0.42))
   const [value, label] = splitRight(r, valueW, SPACE.s3)
   return { label, value }
+}
+
+/**
+ * Keep a windowed list's offset such that `index` is visible.
+ *
+ * Minimal movement, deliberately: the window follows the selection only when
+ * the selection would otherwise leave it, so navigating WITHIN the visible
+ * rows never scrolls anything. A list that recentres on every step is much
+ * harder to read than one that sits still until it has to move.
+ *
+ * Pure, and here rather than in the shell, because "can the player actually
+ * reach the last row" is exactly the kind of question that should be answered
+ * by a test rather than by scrolling to the bottom by hand.
+ */
+export function clampOffset(offset: number, index: number, capacity: number, total: number): number {
+  if (capacity <= 0 || total <= capacity) return 0
+  const max = total - capacity
+  return Math.max(0, Math.min(max, index < offset ? index : index >= offset + capacity ? index - capacity + 1 : offset))
 }

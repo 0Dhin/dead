@@ -30,9 +30,3 @@ export function uiSurface(): UiSurface {
 export function surfaceIfBuilt(): UiSurface | null {
   return surface
 }
-
-/** Test-only: drop the singleton so a suite can build a fresh one. */
-export function resetSurface(): void {
-  surface?.dispose()
-  surface = null
-}

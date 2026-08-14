@@ -11,7 +11,7 @@
  * run); this file supplies the LOOK. The package never names a colour.
  */
 
-import { drawClipped, drawText, line, measureText, outline, ruleTop, segmentsFractional, type Rect } from '@schizo/ui'
+import { drawClipped, drawText, line, outline, ruleTop, segmentsFractional, type Rect } from '@schizo/ui'
 import {
   font,
   INK,
@@ -173,9 +173,3 @@ export function meter(ctx: CanvasRenderingContext2D, r: Rect, frac: number, cell
   segmentsFractional(ctx, r, cells, frac, tone, 'rgba(242, 246, 248, 0.10)', 2)
 }
 
-/** Width of a label, for laying a value out beside one. */
-export function labelWidth(ctx: CanvasRenderingContext2D, text: string): number {
-  return measureText(ctx, text.toUpperCase(), { font: font('label', 'strong'), fill: INK_DIM, tracking: TRACKING })
-}
-
-export { INK, INK_DIM, INK_FAINT }

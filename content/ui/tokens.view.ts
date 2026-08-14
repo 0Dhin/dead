@@ -89,9 +89,9 @@ export const RULE = {
 // there is nothing to download, nothing to block the first frame on, and
 // nothing to fail when the tab is offline.
 
-export const FONT_UI =
+const FONT_UI =
   '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "Helvetica Neue", Arial, sans-serif'
-export const FONT_MONO =
+const FONT_MONO =
   'ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace'
 
 /**
@@ -138,7 +138,6 @@ export const WEIGHT = { normal: 400, medium: 500, strong: 700 } as const
  *  letter-spacing property worth relying on, so `@schizo/ui`'s text painter
  *  spaces tracked runs per glyph and this is the scale it uses. */
 export const TRACKING = 0.16
-export const TRACKING_DISPLAY = 0.06
 
 // --- Space. The PRIMARY hierarchy lever ----------------------------------
 //
@@ -162,14 +161,6 @@ export const SPACE = {
 /** Square. A radius would be the first thing that made this look like a web
  *  page rather than an instrument. */
 export const RADIUS = 0
-export const HAIRLINE = 1
-
-// --- Motion --------------------------------------------------------------
-
-/** Seconds. One duration for state changes; the drift spring has its own
- *  constants because it is inertia rather than a transition. */
-export const DUR_FAST = 0.09
-export const DUR = 0.18
 
 // --- Composed helpers ----------------------------------------------------
 //

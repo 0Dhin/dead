@@ -8,16 +8,23 @@
  * softened by the graphics preset's render scale (that scales the SCENE pass;
  * FSR1 upscales before the grade, and this composites after).
  *
- * The one thing here that is not a panel is the damage wash, and the reason is
- * in `damage.ts`: an edge gradient covers the whole frame, and rasterising a
+ * Every panel is RESPONSIVE: its footprint is a fraction of the viewport
+ * rather than a fixed number of pixels, so the interface reads the same on a
+ * laptop and on a 4K display. `layout/scale.view.ts` owns that policy; nothing
+ * here invents its own.
+ *
+ * The one thing that is not a panel is the damage wash, and the reason is in
+ * `damage.view.ts`: an edge gradient covers the whole frame, and rasterising a
  * megapixel of it per frame of a decay is not a thing to do when a uniform
  * says it for free.
  */
 
 import type { Hud, HudControls, HudState, SettingSpec } from '@schizo/client'
-import type { Panel, UiSurface } from '@schizo/ui'
+import type { Panel, PanelLayout, UiSurface } from '@schizo/ui'
+import { hit, panelAt, rect } from '@schizo/ui'
 import { uiSurface } from '../surface.view'
 import { HUD_MARGIN, HUD_SIZE, PITCH_BOTTOM, YAW_LEFT, YAW_RIGHT } from '../layout/hud.view'
+import { uiScale } from '../layout/scale.view'
 import { settings } from '../settings/store.view'
 import { buildSettings } from '../settings/schema.view'
 import { crossRev, paintCrosshair } from './crosshair.view'
@@ -26,9 +33,30 @@ import { ammoRev, paintAmmo, paintSpeed } from './ammo.view'
 import { paintNotice } from './notice.view'
 import { paintStats, statsRev } from './stats.view'
 import { DamageWash, paintHitTick } from './damage.view'
+import { MENU_BUTTON_SIZE, menuIconRev, paintMenuIcon } from './menu-button.view'
 import { MenuShell } from '../menu/shell.view'
 import { emptyTab, homeTab, settingsTab, type TabModel } from '../menu/tabs.view'
 import type { MenuCameraRig } from '../menu/character.view'
+
+/**
+ * A readout anchored to a frame edge.
+ *
+ * The margin scales with everything else, which is easy to forget and obvious
+ * once wrong: a 28px inset is generous on a laptop and a hairline on a 4K
+ * panel, so a HUD that scaled its panels but not its margins drifts into the
+ * corner exactly as the screen gets bigger.
+ */
+const edgeReadout =
+  (sx: number, sy: number) =>
+  (_fw: number, fh: number): PanelLayout => {
+    const s = uiScale(fh) * settings.hudScale()
+    return { scale: s, offset: [HUD_MARGIN * s * sx, HUD_MARGIN * s * sy] }
+  }
+
+/** The reticle scales with the screen but NOT with HUD scale: a magnified
+ *  crosshair covers the thing you are aiming at, which is the opposite of what
+ *  a bigger HUD is for. */
+const centred = (_fw: number, fh: number): PanelLayout => ({ scale: uiScale(fh) })
 
 export class ColdLightHud implements Hud {
   private surface: UiSurface | null = null
@@ -42,9 +70,17 @@ export class ColdLightHud implements Hud {
   private corner: Panel | null = null
   private notice: Panel | null = null
   private stats: Panel | null = null
+  private button: Panel | null = null
+  private buttonHover = false
 
   /** Facts the HOME tab reads. Refreshed each frame from `HudState`. */
-  private facts = { hp: 0, max: 100, ammo: null as { mag: number; size: number } | null, peers: null as number | null, fps: 60 }
+  private facts = {
+    hp: 0,
+    max: 100,
+    ammo: null as { mag: number; size: number } | null,
+    peers: null as number | null,
+    fps: 60,
+  }
   private lastScale = 0
 
   /** Set by the site so the menu can drive the portrait framing. Optional —
@@ -64,7 +100,11 @@ export class ColdLightHud implements Hud {
 
     const tabs: TabModel[] = [
       homeTab(() => this.facts),
-      emptyTab('loadout', 'Loadout', 'No gear slots are declared yet. The back and head slots exist and nothing fills them.'),
+      emptyTab(
+        'loadout',
+        'Loadout',
+        'No gear slots are declared yet. The back and head slots exist and nothing fills them.',
+      ),
       emptyTab('map', 'Map', 'No map yet.'),
       emptyTab('progression', 'Progression', 'No progression yet.'),
       settingsTab(() => buildSettings(this.specs, c.input.actions)),
@@ -76,61 +116,93 @@ export class ColdLightHud implements Hud {
     this.resize()
     window.addEventListener('resize', () => this.resize())
 
-    // Claim clicks that land on a panel, so they do not also grab pointer lock
-    // (ADR 0018). Without this, clicking a settings toggle recaptures the
-    // pointer and shuts the menu behind itself.
+    const canvas = c.view.renderer.domElement
+    // Hover, so the one clickable thing on screen responds to being pointed at.
+    // Only while UNLOCKED: under pointer lock there is no cursor to hover with,
+    // and raycasting every mousemove during play would be pure waste.
+    canvas.addEventListener('mousemove', (e) => {
+      if (c.input.locked) return
+      const over = this.buttonAt(e.clientX, e.clientY)
+      if (over !== this.buttonHover) this.buttonHover = over
+    })
+
+    // Claim clicks that land on the UI, so they do not also grab pointer lock
+    // (ADR 0018). Without this, clicking a control recaptures the pointer and
+    // shuts the screen the player just opened.
     c.input.onPointer = (x, y) => {
-      const rect = c.view.renderer.domElement.getBoundingClientRect()
-      if (this.menu?.open) return this.menu.pointer(x, y, rect)
-      // In play, a click on a HUD panel is still a click on the world — the
-      // reticle is under the crosshair panel, and consuming it would make the
-      // gun stop firing.
+      if (c.input.locked) return false
+      if (this.buttonAt(x, y)) {
+        this.menu?.toggle()
+        return true
+      }
+      if (this.menu?.open) return this.menu.pointer(x, y, canvas.getBoundingClientRect())
       return false
     }
+  }
+
+  /** Is this client point over the menu button? */
+  private buttonAt(clientX: number, clientY: number): boolean {
+    const s = this.surface
+    const b = this.button
+    const c = this.controlsRef
+    if (!s || !b || !b.visible || !c) return false
+    const h = panelAt(s, clientX, clientY, c.view.renderer.domElement.getBoundingClientRect())
+    return h !== null && h.panel === b && hit(rect(0, 0, b.cssW, b.cssH), h.x, h.y)
   }
 
   private build(): void {
     const s = this.surface
     if (!s) return
-    const k = settings.hudScale()
-    this.lastScale = k
     // Flat, centred, no yaw: the reticle is the one mark whose position must
     // be exact, and an angled quad moves where its centre projects.
     this.crosshair = s.panel({
       cssW: HUD_SIZE.crosshair.w,
       cssH: HUD_SIZE.crosshair.h,
       anchor: 'center',
+      responsive: centred,
+    })
+    this.button = s.panel({
+      cssW: MENU_BUTTON_SIZE,
+      cssH: MENU_BUTTON_SIZE,
+      anchor: 'top-left',
+      yaw: YAW_LEFT,
+      responsive: edgeReadout(1, 1),
     })
     this.vitals = s.panel({
       cssW: HUD_SIZE.vitals.w,
       cssH: HUD_SIZE.vitals.h,
-      scale: k,
       anchor: 'bottom-left',
-      offset: [HUD_MARGIN, -HUD_MARGIN],
       yaw: YAW_LEFT,
       pitch: PITCH_BOTTOM,
+      responsive: edgeReadout(1, -1),
     })
     this.corner = s.panel({
       cssW: HUD_SIZE.ammo.w,
       cssH: HUD_SIZE.ammo.h,
-      scale: k,
       anchor: 'bottom-right',
-      offset: [-HUD_MARGIN, -HUD_MARGIN],
       yaw: YAW_RIGHT,
       pitch: PITCH_BOTTOM,
+      responsive: edgeReadout(-1, -1),
     })
     this.notice = s.panel({
       cssW: HUD_SIZE.notice.w,
       cssH: HUD_SIZE.notice.h,
       anchor: 'bottom',
-      offset: [0, -HUD_MARGIN - 70],
+      responsive: (_fw, fh) => {
+        const k = uiScale(fh) * settings.hudScale()
+        return { scale: k, offset: [0, -(HUD_MARGIN + HUD_SIZE.ammo.h) * k] }
+      },
     })
     this.stats = s.panel({
       cssW: HUD_SIZE.stats.w,
       cssH: HUD_SIZE.stats.h,
       anchor: 'top-left',
-      offset: [HUD_MARGIN, HUD_MARGIN],
       yaw: YAW_LEFT,
+      // Below the menu button, which owns the corner.
+      responsive: (_fw, fh) => {
+        const k = uiScale(fh) * settings.hudScale()
+        return { scale: k, offset: [HUD_MARGIN * k, (HUD_MARGIN * 2 + MENU_BUTTON_SIZE) * k] }
+      },
     })
     this.notice.visible = false
     this.stats.visible = false
@@ -140,6 +212,7 @@ export class ColdLightHud implements Hud {
     const c = this.controlsRef
     if (!this.surface || !c) return
     const r = c.view.renderer
+    this.lastScale = settings.hudScale()
     this.surface.resize(
       window.innerWidth,
       window.innerHeight,
@@ -168,7 +241,7 @@ export class ColdLightHud implements Hud {
     const device = input.device.kind
 
     // --- the menu owns input while it is open, and the sim gets a NEUTRAL
-    //     frame rather than silence (see shell.ts).
+    //     frame rather than silence (see shell.view.ts).
     const menuOpen = this.menu?.update(state.dt, map) ?? false
     if (menuOpen !== map.contexts.has('menu')) {
       if (menuOpen) map.contexts.push('menu')
@@ -179,6 +252,13 @@ export class ColdLightHud implements Hud {
 
     // --- the surface's own motion: the scan drift and the look lag.
     s.tick(state.dt, input.yaw, input.pitch)
+
+    // A HUD-scale change is a RESIZE, not a rebuild. The first version disposed
+    // the surface and rebuilt every panel, which quietly broke the menu: the
+    // shell holds its own panel reference and `dispose()` cleared the list out
+    // from under it. Scale is responsive now, so re-running the layout is all
+    // it takes.
+    if (settings.hudScale() !== this.lastScale) this.resize()
 
     // --- damage
     const dmg = this.damage
@@ -201,12 +281,11 @@ export class ColdLightHud implements Hud {
       fps: state.stats?.fps ?? this.facts.fps,
     }
 
-    // A HUD-scale change rebuilds the panels. Rare, and cheaper than carrying
-    // a scale factor through every layout function forever.
-    if (settings.hudScale() !== this.lastScale) {
-      s.dispose()
-      this.build()
-      this.resize()
+    // --- the menu button. The one control that is up in BOTH states, because
+    //     it is the way in and the way back out.
+    if (this.button) {
+      const st = { hover: this.buttonHover && !input.locked, active: menuOpen }
+      this.button.paint(menuIconRev(st), (ctx, w, h) => paintMenuIcon(ctx, w, h, st))
     }
 
     // --- the readouts. Everything below hides while the menu is up: two
@@ -220,10 +299,13 @@ export class ColdLightHud implements Hud {
         state: state.cursor,
         promptKey: state.cursor === 'interact' ? map.glyph('interact', device) : '',
       }
-      this.crosshair.paint(crossRev(cross) * 31 + (tick ? Math.round(tick.alpha * 20) * 9 + tick.octant : 0), (ctx, w, h) => {
-        paintCrosshair(ctx, w, h, cross)
-        if (tick) paintHitTick(ctx, w, h, tick)
-      })
+      this.crosshair.paint(
+        crossRev(cross) * 31 + (tick ? Math.round(tick.alpha * 20) * 9 + tick.octant : 0),
+        (ctx, w, h) => {
+          paintCrosshair(ctx, w, h, cross)
+          if (tick) paintHitTick(ctx, w, h, tick)
+        },
+      )
     }
     if (this.vitals) {
       const show = showHud && state.health !== null && state.health.hp < state.health.max

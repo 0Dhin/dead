@@ -11,7 +11,7 @@
  * has no shapes — a rule above the text says the same thing in one line.
  */
 
-import { INK_DIM, RULE, TYPE } from '../tokens.view'
+import { INK_DIM, TYPE } from '../tokens.view'
 import { rule } from '../paint/chrome.view'
 import { drawClipped, rect } from '@schizo/ui'
 import { font } from '../tokens.view'
@@ -27,4 +27,3 @@ export function paintNotice(ctx: CanvasRenderingContext2D, w: number, h: number,
   })
 }
 
-export { RULE }

@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { contains, overlaps, type Dir } from '@schizo/ui'
-import { menuChrome, menuFocus, menuSize, rowCapacity, rowsIn, controlRow } from '../../content/ui/layout/menu.view'
+import {
+  MAX_ROW_W,
+  clampOffset,
+  menuChrome,
+  menuFocus,
+  readableColumn,
+  rowCapacity,
+  rowsIn,
+  controlRow,
+} from '../../content/ui/layout/menu.view'
+import { MENU_FILL, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
 import { ammoLayout, vitalsLayout, HUD_SIZE } from '../../content/ui/layout/hud.view'
 
 /**
@@ -33,10 +43,62 @@ const SIZES: Array<[number, number]> = [
 const DIRS: Dir[] = ['up', 'down', 'left', 'right']
 const TABS = 5
 
+describe('the menu sizes itself to the screen', () => {
+  it('fills the viewport it is given, at every size', () => {
+    // The first cut declared sizes in CSS px and clamped them, which is a fixed
+    // PHYSICAL size: on a 2560-wide display the menu occupied barely half the
+    // width and looked lost. It now fills a fixed fraction, so it reads the
+    // same on a laptop and on a 4K panel.
+    for (const [fw, fh] of SIZES) {
+      const { w, h, scale } = menuResponsive(fw, fh)
+      expect(h * scale, `height fill at ${fw}×${fh}`).toBeCloseTo(fh * MENU_FILL, 0)
+      const onScreenW = w * scale
+      // Width fills too, unless the design-width cap bit — which it should only
+      // do on genuinely wide screens, never on 16:9.
+      if (onScreenW < fw * MENU_FILL - 1) {
+        expect(fw / fh, `width capped on a non-wide screen at ${fw}×${fh}`).toBeGreaterThan(2)
+      }
+      expect(onScreenW, `overflows width at ${fw}×${fh}`).toBeLessThanOrEqual(fw)
+    }
+  })
+
+  it('never asks for a design space taller than the screen', () => {
+    // The old minimum height was 520 CSS px. A mobile-landscape viewport is
+    // 390 tall, so the menu was taller than the screen and hung off both edges
+    // — the failure that made "support mobile landscape" impossible.
+    for (const [fw, fh] of SIZES) {
+      const { w, h, scale } = menuResponsive(fw, fh)
+      expect(h * scale, `taller than the viewport at ${fw}×${fh}`).toBeLessThanOrEqual(fh)
+      expect(w * scale).toBeLessThanOrEqual(fw)
+    }
+  })
+
+  it('never renders a label below its design size', () => {
+    // The floor on `uiScale` is 1 for exactly this reason: an 11px tracked
+    // micro-cap at 0.47 scale is 5 physical pixels, which is not small type,
+    // it is no type at all. A short screen gets fewer rows, not smaller ones.
+    for (const [, fh] of SIZES) {
+      expect(uiScale(fh), `scale at height ${fh}`).toBeGreaterThanOrEqual(1)
+    }
+  })
+
+  it('still fits its chrome on a mobile-landscape viewport', () => {
+    // 844×390 is an iPhone in landscape — the smallest thing we support.
+    const { w, h } = menuResponsive(844, 390)
+    const c = menuChrome(w, h, TABS)
+    expect(contains({ x: 0, y: 0, w, h }, c.content)).toBe(true)
+    // And it must have room for something. A menu that fits perfectly and
+    // holds no rows is not a menu.
+    expect(rowCapacity(c.content), 'no room for any row in landscape').toBeGreaterThanOrEqual(3)
+    for (let i = 1; i < c.tabs.length; i++) expect(overlaps(c.tabs[i - 1], c.tabs[i])).toBe(false)
+    expect(c.tabs[TABS - 1].x + c.tabs[TABS - 1].w).toBeLessThanOrEqual(c.header.x + c.header.w + 1)
+  })
+})
+
 describe('the menu fits, at every size', () => {
   it('keeps every region inside the panel', () => {
     for (const [fw, fh] of SIZES) {
-      const { w, h } = menuSize(fw, fh)
+      const { w, h } = menuResponsive(fw, fh)
       const c = menuChrome(w, h, TABS)
       const panel = { x: 0, y: 0, w, h }
       for (const [label, r] of [
@@ -57,7 +119,7 @@ describe('the menu fits, at every size', () => {
     // safe while nothing overlaps: two overlapping quads would have the later
     // one overwrite rather than blend.
     for (const [fw, fh] of SIZES) {
-      const { w, h } = menuSize(fw, fh)
+      const { w, h } = menuResponsive(fw, fh)
       const c = menuChrome(w, h, TABS)
       const regions = [c.rail, c.content, c.footer]
       for (let i = 0; i < regions.length; i++) {
@@ -76,7 +138,7 @@ describe('the menu fits, at every size', () => {
     // move a control the player reads by position. Ask for far more rows than
     // fit and the surplus must simply not be returned.
     for (const [fw, fh] of SIZES) {
-      const { w, h } = menuSize(fw, fh)
+      const { w, h } = menuResponsive(fw, fh)
       const c = menuChrome(w, h, TABS)
       const rows = rowsIn(c.content, 200)
       expect(rows.length).toBe(rowCapacity(c.content))
@@ -85,11 +147,27 @@ describe('the menu fits, at every size', () => {
     }
   })
 
+  it('never lets a label and its value drift out of reading range', () => {
+    // Measured on the Keybinds tab at 1563px wide: "Move forward" sat 985 px
+    // from its "W". The pair stopped reading as a pair. The panel still fills
+    // the screen; the row is bounded.
+    for (const [fw, fh] of SIZES) {
+      const { w, h } = menuResponsive(fw, fh)
+      const c = menuChrome(w, h, TABS)
+      const column = readableColumn(c.content)
+      expect(column.w, `row too wide at ${fw}×${fh}`).toBeLessThanOrEqual(MAX_ROW_W)
+      expect(contains(c.content, column)).toBe(true)
+      const { label, value } = controlRow(rowsIn(column, 1)[0])
+      // The gap between the end of the label cell and the start of the value.
+      expect(value.x - (label.x + label.w), `gap at ${fw}×${fh}`).toBeLessThan(80)
+    }
+  })
+
   it('splits a control row into a label and a value that do not collide', () => {
     for (const [fw, fh] of SIZES) {
-      const { w, h } = menuSize(fw, fh)
+      const { w, h } = menuResponsive(fw, fh)
       const c = menuChrome(w, h, TABS)
-      const rows = rowsIn(c.content, 3)
+      const rows = rowsIn(readableColumn(c.content), 3)
       for (const r of rows) {
         const { label, value } = controlRow(r)
         expect(overlaps(label, value), `label/value collide at ${fw}×${fh}`).toBe(false)
@@ -103,7 +181,7 @@ describe('the menu fits, at every size', () => {
 describe('the menu is fully navigable, at every size', () => {
   it('never dead-ends and never strands a control', () => {
     for (const [fw, fh] of SIZES) {
-      const { w, h } = menuSize(fw, fh)
+      const { w, h } = menuResponsive(fw, fh)
       const c = menuChrome(w, h, TABS)
       const rail = rowsIn(c.rail, 6)
       const rows = rowsIn(c.content, Math.min(9, rowCapacity(c.content)))
@@ -143,7 +221,7 @@ describe('the menu is fully navigable, at every size', () => {
   it('stays navigable when a category is empty and its rows are disabled', () => {
     // Empty settings categories are drawn and MARKED rather than hidden, so
     // this shape is normal rather than exotic.
-    const { w, h } = menuSize(1920, 1080)
+    const { w, h } = menuResponsive(1920, 1080)
     const c = menuChrome(w, h, TABS)
     const rail = rowsIn(c.rail, 6)
     const rows = rowsIn(c.content, 5)
@@ -183,5 +261,41 @@ describe('the HUD readouts fit their panels', () => {
     const a = ammoLayout(HUD_SIZE.ammo.w, HUD_SIZE.ammo.h)
     const v = vitalsLayout(HUD_SIZE.vitals.w, HUD_SIZE.vitals.h)
     expect(a.mag.h).toBeGreaterThan(v.value.h)
+  })
+})
+
+describe('a list longer than its window stays reachable', () => {
+  it('follows the selection without recentring on every step', () => {
+    // The window moves ONLY when the selection would otherwise leave it.
+    expect(clampOffset(0, 2, 4, 10)).toBe(0)
+    expect(clampOffset(0, 3, 4, 10)).toBe(0)
+    expect(clampOffset(0, 4, 4, 10)).toBe(1)
+    expect(clampOffset(3, 2, 4, 10)).toBe(2)
+    // Nothing to scroll when it all fits.
+    expect(clampOffset(0, 5, 8, 6)).toBe(0)
+  })
+
+  it('reaches every item, walking down one at a time', () => {
+    // The failure this pins was found live: the category rail showed four of
+    // six on a landscape phone, holding DOWN cycled those four forever, and
+    // Keybinds and HUD could not be reached by any input at all.
+    for (const [total, capacity] of [
+      [6, 4],
+      [16, 4],
+      [16, 11],
+      [3, 8],
+    ] as const) {
+      let offset = 0
+      const seen = new Set<number>()
+      for (let index = 0; index < total; index++) {
+        offset = clampOffset(offset, index, capacity, total)
+        expect(index, `item ${index} of ${total} is outside a ${capacity}-row window`).toBeGreaterThanOrEqual(offset)
+        expect(index).toBeLessThan(offset + Math.max(capacity, total <= capacity ? total : capacity))
+        seen.add(index)
+      }
+      expect(seen.size).toBe(total)
+      // And the window never runs off the end of the list.
+      expect(offset + capacity).toBeLessThanOrEqual(Math.max(total, capacity))
+    }
   })
 })

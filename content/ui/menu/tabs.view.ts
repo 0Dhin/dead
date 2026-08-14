@@ -102,4 +102,3 @@ export function settingsTab(categories: () => readonly Category[]): TabModel {
   }
 }
 
-export type { Control }

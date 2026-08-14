@@ -5,7 +5,7 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-14.** On `dev`, ahead of `main`. **612 tests** passing across
+**2026-08-14.** On `dev`, ahead of `main`. **619 tests** passing across
 six suites (+5 opt-in skipped), typecheck + check clean, goldens
 byte-identical, golden-parity 18/18, CONTENT `7e7e4ee2a323eeb9` — **unmoved by
 the UI work, which is the proof it stayed out of the sim** — **protocol v7**
@@ -40,6 +40,20 @@ are corrections rather than guesses.
   way from the rest — the rule is a gate, not a comment. Hierarchy is carried by
   a wide type scale (11/13/16/22/40), three weights, three rule ranks, and
   spacing. A pleasant side effect: it is colourblind-safe by construction.
+- **Sizing is a FRACTION of the viewport, not a number of pixels** (ADR 0017's
+  addendum). Declaring panels in CSS px is a fixed PHYSICAL size: the menu
+  occupied half the width of a 2560 display, and its 520 px minimum height was
+  taller than a landscape phone. A design space plus a height-driven scale
+  fixes both, and the scale floor is 1 — a short screen gets fewer rows, never
+  smaller type. Two things that only showed once it filled the screen: a row
+  needs a bounded measure even when the panel does not (`MAX_ROW_W`; "Move
+  forward" had been sitting 985 px from its "W"), and a clipped list must still
+  SCROLL or its tail is unreachable — the rail showed four of six categories on
+  a phone and Keybinds and HUD could not be reached by any input.
+- **A menu button, top-left**, and the icon is the design system compressed:
+  three stacked rules at the three RANKS. It is the placeholder for a logo, and
+  `paintMenuIcon` is the only thing that draws, so swapping an SVG in touches
+  nothing else.
 - **Three things the live pass corrected**, each of which reads as plausible on
   paper: the damage wash at `FLOOR_MAX` 0.55 put ~95 % pure red over everything
   outside a small central hole (now 0.22, and suppressed behind the menu); the

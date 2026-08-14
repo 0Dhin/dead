@@ -106,6 +106,59 @@ rest angle when you stop turning reads as broken rather than as inertial. An
 exponential lag cannot overshoot by construction, so "settles hard" is a
 property of the maths instead of a tuning problem.
 
+## Addendum — sizing is a fraction, not a number of pixels
+
+*(2026-08-14, after the first live pass.)*
+
+The first cut declared every panel in CSS pixels and clamped them
+(`clamp(760px, 86vw, 1360px)`). CSS pixels map 1:1 to screen pixels here, so
+that is a **fixed physical size**, and it fails at both ends. On a 2560-wide
+display the menu sat in the middle occupying barely half the width and looked
+lost; on a mobile-landscape viewport 390 px tall the minimum height of 520 was
+taller than the screen and hung off both edges.
+
+The model is now a **design space plus a scale factor** (`layout/scale.view.ts`).
+Layout is always computed in design pixels, so a row is the same shape
+everywhere and the type scale never needs re-tuning per device; the panel's
+FOOTPRINT is magnified to fill a fixed fraction of the viewport.
+
+Three things about it are load-bearing:
+
+- **The scale is driven by HEIGHT.** Readability is bounded by how many rows fit
+  and how tall the type is; width only decides how much air sits between a
+  label and its value. Driving off width would make an ultrawide scale type up
+  as though it were a bigger screen, when it is exactly as tall as the 16:9 one
+  beside it.
+- **The floor is 1.** Below the reference height the UI does not shrink — it
+  shows fewer rows at full size. Scaling down is the intuitive move and it is
+  wrong: an 11 px tracked micro-cap at 0.47 scale is five physical pixels,
+  which is not small type, it is no type at all.
+- **`PanelOpts.scale` magnifies the footprint and leaves the coordinate space
+  alone.** The obvious alternative — scaling `cssW`/`cssH` — gives the layout
+  more ROOM at the same type size, so a readout gets emptier rather than
+  bigger, and every fixed offset inside it drifts from the edge it was measured
+  against.
+
+Two consequences fell out that a fixed size had hidden:
+
+- **A row needs a bounded measure even when the panel does not.** Filling the
+  screen put "Move forward" 985 px from its "W" on the Keybinds tab, and the
+  pair stopped reading as a pair. The panel keeps filling; the row stops at
+  `MAX_ROW_W` and the leftover becomes margin.
+- **A list longer than its window must still be reachable.** Clipping was
+  always the rule — nothing reflows — but clipping without scrolling meant the
+  category rail showed four of six on a landscape phone and Keybinds and HUD
+  could not be reached by any input. Both lists window and follow the
+  selection, with a rule fragment at the edge for "there is more this way".
+
+**The chromatic fringe had the same class of bug.** It was a constant in UV,
+which is a fraction of the panel — sub-pixel on a small one and several pixels
+on a large one. Once the menu filled the viewport every label grew a visible
+red/cyan ghost: not "curved glass" but "broken display", and worse, actual
+colour in an interface whose whole argument is that it has none. It is driven
+from the panel's live width now, so the split is a constant number of pixels at
+any size.
+
 ## Consequences
 
 - **The whole graph is built once** (ADR 0011, generalised again). The

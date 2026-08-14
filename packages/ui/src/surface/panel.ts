@@ -14,6 +14,7 @@
 
 import * as THREE from 'three'
 import type { UniformNode } from 'three/webgpu'
+import { uniform } from 'three/tsl'
 import { configurePanelTexture, panelMaterial } from './material'
 
 export type Anchor =
@@ -50,16 +51,6 @@ export interface PanelOpts {
    *  fringe; flat ones do not, because there is no bend to describe. */
   readonly bow?: number
   /**
-   * Re-derive the panel's CSS size from the frame's, on every resize.
-   *
-   * Most panels want a fixed size — a magazine readout is the same size on
-   * every monitor, because it is sized against the player's eye rather than
-   * the window. A full-screen surface is the exception: a menu that stayed
-   * 1280 wide would hang off the sides of a smaller window, and one that
-   * stayed 1280 wide on a 4K display would sit in the middle looking lost.
-   */
-  readonly sizer?: (frameW: number, frameH: number) => { w: number; h: number }
-  /**
    * Magnify the panel on screen WITHOUT changing its coordinate space.
    *
    * This is what a "HUD scale" setting must do, and the obvious alternative is
@@ -72,6 +63,32 @@ export interface PanelOpts {
    * costs resolution nowhere.
    */
   readonly scale?: number
+  /**
+   * Re-derive size, magnification and offset from the frame, on every resize.
+   *
+   * ONE hook rather than three, because they are one decision: a responsive
+   * panel that recomputed its size but not its margin drifts away from the
+   * edge it was measured against, and one that recomputed its scale but not
+   * its size fills a different fraction of every monitor. Whatever it omits
+   * keeps the static value declared above.
+   *
+   * This is where an interface stops being a fixed number of pixels and starts
+   * being a fraction of somebody's screen — which is the difference between a
+   * UI that looks designed on a laptop and lost on a 4K display.
+   */
+  readonly responsive?: (frameW: number, frameH: number) => PanelLayout
+}
+
+/** What {@link PanelOpts.responsive} may re-derive. Omitted fields keep the
+ *  panel's static values. */
+export interface PanelLayout {
+  /** Design-space size in CSS px — the coordinates the layout works in. */
+  readonly w?: number
+  readonly h?: number
+  /** Footprint magnification; does not touch the coordinate space. */
+  readonly scale?: number
+  /** CSS px from the anchor, in FRAME space. */
+  readonly offset?: readonly [number, number]
 }
 
 /** Bow at the ends as a fraction of the panel's half-WIDTH, and at the top and
@@ -84,6 +101,22 @@ export interface PanelOpts {
 const CURVE_X = 0.13
 const CURVE_Y = 0.3
 
+/**
+ * How far colour splits at the panel's edge, in PIXELS of its own canvas.
+ *
+ * Sub-pixel on purpose. Below about half a pixel the split reads as the edge
+ * of a mark softening — which is what curved glass does — and above it, it
+ * reads as chromatic fringing, which is what a broken monitor does. It is also
+ * the only place hue enters this interface at all, so it has to stay under the
+ * threshold where a viewer can name the colour.
+ */
+const CHROMA_PX = 0.35
+/** Panel pixels per scanline. The pitch is the whole ballgame — too fine and
+ *  it aliases into broad moiré bands, and the curve makes that worse at the
+ *  ends where the effective frequency is already highest. Well under the
+ *  sampling limit, always. */
+const SCAN_PITCH = 7
+
 const SEG_BOWED = 48
 const SEG_BOWED_Y = 8
 
@@ -92,12 +125,16 @@ export class Panel {
   readonly canvas: HTMLCanvasElement
   readonly ctx: CanvasRenderingContext2D
   readonly opts: PanelOpts
-  /** The panel's live coordinate space. Equal to `opts.cssW/cssH` unless a
-   *  `sizer` is re-deriving it from the frame. Read these, not `opts`. */
+  /** The panel's LIVE geometry. Equal to the static `opts` values unless
+   *  `responsive` is re-deriving them from the frame. Read these, not `opts`. */
   cssW: number
   cssH: number
+  scale: number
+  offset: readonly [number, number]
   private readonly texture: THREE.CanvasTexture
   private geom: THREE.BufferGeometry
+  private readonly chroma: UniformNode<'float', number> = uniform(0)
+  private readonly scanScale: UniformNode<'float', number> = uniform(1)
   private dpr = 1
   /** `rev` of the state at the last paint. Anything else means a repaint is
    *  due — which is what makes a still frame cost nothing. */
@@ -107,6 +144,8 @@ export class Panel {
     this.opts = opts
     this.cssW = opts.cssW
     this.cssH = opts.cssH
+    this.scale = opts.scale ?? 1
+    this.offset = opts.offset ?? [0, 0]
     this.canvas = document.createElement('canvas')
     const c = this.canvas.getContext('2d')
     if (!c) throw new Error('@schizo/ui: a panel needs a 2D context')
@@ -118,7 +157,8 @@ export class Panel {
       this.geom,
       panelMaterial({
         map: this.texture,
-        cssH: opts.cssH,
+        chroma: this.chroma,
+        scanScale: this.scanScale,
         alpha,
         scanPhase,
         bowed: (opts.bow ?? 0) > 0,
@@ -208,7 +248,12 @@ export class Panel {
 
     // The backing canvas carries the magnification too, so a scaled-up panel
     // is drawn at more device pixels rather than being stretched.
-    this.dpr = Math.max(1, Math.min(3, dpr)) * (this.opts.scale ?? 1)
+    // Both are re-derived from the LIVE size, or a responsive panel's fringe
+    // and scanlines stretch with it.
+    this.chroma.value = CHROMA_PX / Math.max(1, this.cssW)
+    this.scanScale.value = this.cssH / SCAN_PITCH
+
+    this.dpr = Math.max(1, Math.min(3, dpr)) * this.scale
     const pw = Math.round(this.cssW * this.dpr)
     const ph = Math.round(this.cssH * this.dpr)
     const resized = this.canvas.width !== pw || this.canvas.height !== ph

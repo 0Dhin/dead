@@ -137,27 +137,28 @@ export class UiSurface {
 
   private layoutPanel(p: Panel): void {
     const u = this.worldPerCssPx
-    // A responsive panel re-derives its own coordinate space from the frame
-    // before anything is measured against it.
-    if (p.opts.sizer) {
-      const s = p.opts.sizer(this.frameW, this.frameH)
-      p.cssW = Math.max(1, Math.round(s.w))
-      p.cssH = Math.max(1, Math.round(s.h))
+    // A responsive panel re-derives its geometry from the frame before
+    // anything is measured against it.
+    if (p.opts.responsive) {
+      const r = p.opts.responsive(this.frameW, this.frameH)
+      if (r.w !== undefined) p.cssW = Math.max(1, Math.round(r.w))
+      if (r.h !== undefined) p.cssH = Math.max(1, Math.round(r.h))
+      if (r.scale !== undefined) p.scale = Math.max(0.05, r.scale)
+      if (r.offset !== undefined) p.offset = r.offset
     }
     const { fx, fy } = anchorFractions(p.opts.anchor)
-    const [ox, oy] = p.opts.offset ?? [0, 0]
+    const [ox, oy] = p.offset
     // The panel's own anchor corner lands on the frame's, plus the offset.
-    const magPx = p.opts.scale ?? 1
+    const magPx = p.scale
     const leftPx = fx * this.frameW + ox - fx * p.cssW * magPx
     const topPx = fy * this.frameH + oy - fy * p.cssH * magPx
     const centreX = leftPx + (p.cssW * magPx) / 2
     const centreY = topPx + (p.cssH * magPx) / 2
 
     // `scale` magnifies the footprint only — the panel's own coordinate space
-    // is untouched, so its layout is identical at every HUD scale.
-    const mag = p.opts.scale ?? 1
-    const w = p.cssW * u * mag
-    const h = p.cssH * u * mag
+    // is untouched, so its layout is identical at every scale.
+    const w = p.cssW * u * magPx
+    const h = p.cssH * u * magPx
     // Pushed BACK by exactly the bulge, so the NEAREST part of a bowed panel —
     // its corners, where both curve terms peak — lands at DIST. The sign is not
     // cosmetic: the other way round the corners sit at DIST − bulge, and since

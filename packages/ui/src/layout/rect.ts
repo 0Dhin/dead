@@ -26,17 +26,6 @@ export const rect = (x: number, y: number, w: number, h: number): Rect => ({ x, 
 
 export const EMPTY: Rect = { x: 0, y: 0, w: 0, h: 0 }
 
-/** Is this point inside? Half-open on the far edges, so abutting rectangles
- *  never both claim the same pixel — which is what makes `overlaps` and the
- *  hit test agree. */
-export function hit(r: Rect, px: number, py: number): boolean {
-  return px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h
-}
-
-export function overlaps(a: Rect, b: Rect): boolean {
-  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
-}
-
 /**
  * Sub-pixel slack for fit tests.
  *
@@ -48,6 +37,31 @@ export function overlaps(a: Rect, b: Rect): boolean {
  * pixel is far below anything that can be drawn and far above IEEE drift.
  */
 const FIT_EPS = 1e-3
+
+/** Is this point inside? Half-open on the far edges, so abutting rectangles
+ *  never both claim the same pixel — which is what makes `overlaps` and the
+ *  hit test agree. */
+export function hit(r: Rect, px: number, py: number): boolean {
+  return px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h
+}
+
+/**
+ * Do these two overlap by an amount anyone could see?
+ *
+ * Slack for the same reason `contains` has it, and it took a real false alarm
+ * to notice the asymmetry: laying five tabs across a strip, the fourth's right
+ * edge came out 1.1e-13 PAST the fifth's left edge, because `(x + 3w) + w` and
+ * `x + 4w` are not the same float. A strict comparison called that an overlap
+ * and failed the layout suite over a ten-trillionth of a pixel.
+ */
+export function overlaps(a: Rect, b: Rect): boolean {
+  return (
+    a.x + FIT_EPS < b.x + b.w &&
+    b.x + FIT_EPS < a.x + a.w &&
+    a.y + FIT_EPS < b.y + b.h &&
+    b.y + FIT_EPS < a.y + a.h
+  )
+}
 
 /** Is `inner` fully inside `outer`? Zero-size rects count as contained — an
  *  absent instrument is not an overflow. */
