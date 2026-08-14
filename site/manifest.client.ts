@@ -1,0 +1,31 @@
+/**
+ * HAND-WRITTEN (this kit has no codegen): the browser-side manifest —
+ * views (which may import three/assets) + the optional camera/hud
+ * overrides, beside the sim defs. Keyed by the same registry names as
+ * manifest.sim.ts.
+ */
+import type { Views } from '@schizo/client/def'
+import { views as props_views } from '../content/props'
+import deagle_view from '../content/weapons/deagle/view'
+import pawn_view from '../content/pawn/view'
+import rifle_view from '../content/weapons/rifle/view'
+import trailer_view from '../content/vehicles/trailer/view'
+import truck_view from '../content/vehicles/truck/view'
+import wisp_view from '../content/creatures/wisp/view'
+import zombie_view from '../content/creatures/zombie/view'
+
+export const views: Views = {
+  ...props_views,
+  deagle: deagle_view,
+  pawn: pawn_view,
+  rifle: rifle_view,
+  trailer: trailer_view,
+  truck: truck_view,
+  wisp: wisp_view,
+  zombie: zombie_view,
+}
+
+export const camera = undefined
+export const hud = undefined
+
+export { defs, bootstrap } from './manifest.sim'

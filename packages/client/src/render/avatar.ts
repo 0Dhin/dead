@@ -1,0 +1,835 @@
+import * as THREE from 'three'
+import { geomHalfExtents, BODY, deriveBodyDims, type EntityInst, type SimWorld } from '@schizo/engine'
+import type { RigDef, Views } from '../def'
+import { morphRig } from './rig/morph'
+import { WIELD_BONE, type AttachFrame, type RigRenderer } from './rig'
+
+/**
+ * VRM avatars (ViewDef.avatar): a skinned humanoid draped over the POSED
+ * prim skeleton. The rig driver keeps computing exactly what it always has
+ * (the golden digests never move); this layer retargets the posed bone WORLD
+ * transforms onto the VRM's normalized humanoid bones each frame:
+ *
+ *   rest correspondence is defined in the BODY frame — the fy bone's rest
+ *   orientation there is its BoneDef.rot chain; a normalized VRM bone's is
+ *   identity. So per bone:
+ *     target_world = qBody ∘ faceFix ∘ (qBody⁻¹ ∘ q_fyWorld ∘ chain⁻¹)
+ *   and the node's local rotation = parentWorld⁻¹ ∘ target_world.
+ *
+ * Same-proportioned avatars track the animation exactly; different
+ * proportions inherit rotation-true poses with foot-contact drift (the
+ * normalized-bone trade every retargeter makes). Spring bones (hair/cloth)
+ * run via vrm.update. The prim rig hides once the avatar binds; first
+ * person hides the avatar instead.
+ */
+
+export interface AvatarSkin {
+  /** .vrm asset URL (vite `?url` import, or a user-dropped blob URL). */
+  src: string
+  /** fy rig bone → VRM humanoid bone. Defaults cover the stock biped. */
+  boneMap?: Record<string, string>
+  /** Manual scale TRIM multiplied on top of the auto-fit (the VRM is scaled to
+   *  the pawn's body height by default). 1 / omitted = pure auto-fit; use this
+   *  only to nudge an avatar whose mesh runs tall/short of its skeleton. */
+  scale?: number
+  /** Extra yaw (rad) if an avatar's authoring convention faces backwards —
+   *  three-vrm normalizes VRM0/VRM1 facing, so the default is 0. */
+  faceYaw?: number
+  /** Manual TRIM on the measured gear fit (see `measureGearScale`), for the
+   *  case the measurement cannot cover: how far a pack stands off a back is
+   *  set by torso DEPTH, and no humanoid bone reports it, so the fit borrows
+   *  the lateral span. Raise this if gear sits too tight on a barrel-chested
+   *  avatar, lower it if it floats off a slim one. 1 / omitted = pure fit. */
+  gearFit?: number
+}
+
+/** The stock biped's bones → VRM humanoid names (VRM 1.0 vocabulary). */
+export const DEFAULT_VRM_BONE_MAP: Record<string, string> = {
+  pelvis: 'hips',
+  belly: 'spine',
+  chest: 'chest',
+  neck: 'neck',
+  head: 'head',
+  // NOTE the shoulders are deliberately absent. The prim rig's `shoulderL/R`
+  // are decorative CAPS — parented to the chest, with no children, because the
+  // arm hangs off the chest too. A VRM's `leftShoulder` is a real joint with a
+  // positional offset to the upper arm, so driving it from the cap can only
+  // DISPLACE where the arm starts: it cannot help the arm's orientation,
+  // because `leftUpperArm`'s world rotation is set absolutely on the next line
+  // regardless of its parent. Driving it therefore swung the arm root into the
+  // torso and the arms read as glued to the body with no shoulder line.
+  // Left at their bind rest, the VRM's own shoulders keep the arm roots
+  // anatomically placed and the upper arm carries all the motion — which is
+  // what every retargeter does when the source rig has no true shoulder joint.
+  armL: 'leftUpperArm',
+  foreArmL: 'leftLowerArm',
+  handL: 'leftHand',
+  armR: 'rightUpperArm',
+  foreArmR: 'rightLowerArm',
+  handR: 'rightHand',
+  thighL: 'leftUpperLeg',
+  shinL: 'leftLowerLeg',
+  footL: 'leftFoot',
+  thighR: 'rightUpperLeg',
+  shinR: 'rightLowerLeg',
+  footR: 'rightFoot',
+  indexL: 'leftIndexProximal',
+  indexR: 'rightIndexProximal',
+  fingersL: 'leftMiddleProximal',
+  fingersR: 'rightMiddleProximal',
+  thumbL: 'leftThumbProximal',
+  thumbR: 'rightThumbProximal',
+}
+
+/**
+ * Uniform scale that fits a VRM of measured standing height `vrmHeight` to the
+ * canonical BODY height, times an optional manual trim. Pure so the fit law is
+ * unit-tested without three.js/VRM. A zero/degenerate measurement falls back to
+ * no fit (just the trim), so a mesh that fails to measure isn't crushed.
+ */
+export function avatarFitScale(vrmHeight: number, manualScale = 1, bodyHeight = BODY.capsuleHeight): number {
+  const fit = vrmHeight > 1e-3 ? bodyHeight / vrmHeight : 1
+  return manualScale * fit
+}
+
+/** The slice of three-vrm's VRM object this layer touches (injectable). */
+export interface VrmLike {
+  scene: THREE.Object3D
+  humanoid: { getNormalizedBoneNode(name: string): THREE.Object3D | null }
+  update(dt: number): void
+}
+
+type VrmLoader = (src: string) => Promise<VrmLike>
+
+/** One retargeted bone, fully resolved at bind — the per-frame loop does no
+ *  name lookups and allocates nothing. `c` is the constant correction C:
+ *  maps the VRM bone's local limb axis onto the fy bone's, so matching the
+ *  fy bone's world ROTATION makes the VRM limb point the right DIRECTION
+ *  (the two skeletons use different bone-local axes — fy arm is -Y, a VRM
+ *  arm is +X). */
+interface AvatarTarget {
+  fyName: string
+  node: THREE.Object3D
+  c: THREE.Quaternion | null
+  hips: boolean
+  /** `c⁻¹`, precomputed, for the bones we publish an `AttachFrame` for: the
+   *  node's world rotation is `faceFix ∘ primWorld ∘ c`, so right-multiplying
+   *  by this recovers a rotation in the PRIM bone's basis. Null when this bone
+   *  is not published (most of the skeleton — see `attachBonesOf`). */
+  cInv: THREE.Quaternion | null
+}
+
+/**
+ * Bones whose drawn world frame gets published to the rig (`avatarBones`) so
+ * things attached to the character ride the AVATAR instead of the prim under
+ * it. The prim bone and the avatar's are far apart on a stylised body — 0.30 m
+ * at the chest on the stock VRM, which is a backpack floating clear of a back.
+ *
+ * ASKED of the entity rather than listed here. A hard-coded set would be a
+ * second copy of what `EntityDef.slots` already says, and the copy is what
+ * rots: add a slot on a new bone and gear silently keeps hanging off the prim
+ * skeleton, with nothing to notice it. This way a def that mounts to `armL`
+ * gets `armL` published because it asked for it.
+ */
+function attachBonesOf(ent: EntityInst): Set<string> {
+  const out = new Set<string>([WIELD_BONE])
+  for (const slot in ent.def.slots) {
+    const bone = ent.def.slots[slot].bone
+    if (bone !== undefined) out.add(bone)
+  }
+  return out
+}
+
+/**
+ * Per-axis rescale for each gear bone's `SlotDef.boneOffset`, from the two
+ * skeletons' own measurements.
+ *
+ * The offsets are authored as *this body's surface + the item's clearance*
+ * (`PLAYER_SLOTS` spells the arithmetic out: the holster's 0.21 is "pelvis
+ * half-width 0.17 + the gun's thin half ~0.03"). Moving the socket to the
+ * avatar's bone without touching the offset therefore hangs gear at the PRIM's
+ * width off an avatar of a different one — 0.21 m out from a hip that is only
+ * 0.11 m wide is a holster floating in the air beside the leg.
+ *
+ * Each axis takes the span that actually governs it — the same "scale by
+ * dimension, not by taste" rule as ADR 0007's morph table:
+ *
+ * | bone | x, z | y |
+ * |---|---|---|
+ * | pelvis (holsters) | leg-root separation | hips→neck |
+ * | chest (pack, sling) | shoulder separation | hips→neck |
+ * | head (hats) | crown above the head bone | same |
+ *
+ * DEPTH (z) has no skeletal span to measure — no humanoid bone sits at the
+ * front or back of a torso — so it borrows the lateral one. Bodies do not
+ * generally narrow without also getting shallower, and being a little wrong on
+ * how tightly a pack hugs is a far smaller error than the one this removes.
+ *
+ * A missing measurement scales by 1 rather than by a guess, and an avatar
+ * proportioned like the prim gets exactly 1 on every axis — so the authored
+ * numbers survive untouched, which is the same identity property the morph
+ * rides on.
+ */
+function measureGearScale(
+  vrm: VrmLike,
+  map: Record<string, string>,
+  rig: RigDef,
+  restOf: (name: string) => THREE.Quaternion,
+  fitted: THREE.Box3,
+  skin: AvatarSkin,
+): Map<string, THREE.Vector3> {
+  const out = new Map<string, THREE.Vector3>()
+  // Prim bone REST positions: each pivot is in its parent's frame, so it turns
+  // by the parent's rest rotation before it adds (identity down the torso, but
+  // the rule is the rule).
+  const seen = new Map<string, THREE.Vector3>()
+  const primPos = (name: string): THREE.Vector3 => {
+    const hit = seen.get(name)
+    if (hit) return hit
+    const p = new THREE.Vector3()
+    const bone = rig.bones[name]
+    if (bone) {
+      const piv = new THREE.Vector3(bone.pivot[0], bone.pivot[1], bone.pivot[2])
+      if (bone.parent) p.copy(primPos(bone.parent)).add(piv.applyQuaternion(restOf(bone.parent)))
+      else p.copy(piv)
+    }
+    seen.set(name, p)
+    return p
+  }
+  const avatarPos = (fyName: string): THREE.Vector3 | null => {
+    const node = map[fyName] ? vrm.humanoid.getNormalizedBoneNode(map[fyName]) : null
+    return node ? node.getWorldPosition(new THREE.Vector3()) : null
+  }
+  /** avatar span ÷ prim span, or 1 when either is unmeasurable. */
+  const ratio = (a: number, b: number): number =>
+    Number.isFinite(a) && Number.isFinite(b) && a > 1e-4 && b > 1e-4 ? a / b : 1
+
+  const span = (l: string, r: string, at: (n: string) => THREE.Vector3 | null): number => {
+    const a = at(l)
+    const b = at(r)
+    return a && b ? a.distanceTo(b) : NaN
+  }
+  const lateralChest = ratio(span('armL', 'armR', avatarPos), span('armL', 'armR', primPos))
+  const lateralHip = ratio(span('thighL', 'thighR', avatarPos), span('thighL', 'thighR', primPos))
+  const torso = ratio(
+    (avatarPos('neck')?.y ?? NaN) - (avatarPos('pelvis')?.y ?? NaN),
+    primPos('neck').y - primPos('pelvis').y,
+  )
+  // A hat clears the CROWN, and a stylised avatar's crown is nowhere near
+  // where its head bone is — measure the mesh, not the skeleton.
+  const headBone = avatarPos('head')
+  const primHead = rig.bones.head
+  const primCrown = primHead
+    ? primHead.offset[1] + geomHalfExtents(primHead.geom)[1]
+    : NaN
+  const crown = ratio(headBone ? fitted.max.y - headBone.y : NaN, primCrown)
+
+  const trim = skin.gearFit ?? 1
+  out.set('pelvis', new THREE.Vector3(lateralHip, torso, lateralHip).multiplyScalar(trim))
+  out.set('chest', new THREE.Vector3(lateralChest, torso, lateralChest).multiplyScalar(trim))
+  out.set('head', new THREE.Vector3(crown, crown, crown).multiplyScalar(trim))
+  // The wield hand is a rigid remap of a whole transform, not an offset — it
+  // has no `boneOffset` to rescale, so it must stay exactly 1. Any OTHER bone a
+  // def mounts gear to gets no entry and therefore no proportion fit: it still
+  // rides the avatar's bone (the part that matters), just with the authored
+  // offset. Measuring a span for an arbitrary bone would be guesswork.
+  out.set(WIELD_BONE, new THREE.Vector3(1, 1, 1))
+  return out
+}
+
+interface AvatarInst {
+  vrm: VrmLike
+  /** The frames this avatar publishes to `rig.avatarBones` (same map object
+   *  the rig holds), rewritten in place each retarget. */
+  attach: Map<string, AttachFrame>
+  targets: AvatarTarget[]
+  faceFix: THREE.Quaternion
+  faceYaw: number
+  /**
+   * Vertical correction applied to the hips, in metres (ADR: see `bind`).
+   *
+   * The hips ride the prim pelvis EXACTLY, and the avatar is fitted by total
+   * HEIGHT while keeping its own limb proportions — so a VRM whose legs are a
+   * different fraction of its height than the prim's stands with its feet off
+   * the floor. That is the "foot-contact drift" this file's header names, and
+   * it reads as the character hovering or sinking. This is its correction:
+   * how far the VRM's hips sit above its soles MINUS how far the prim's sit
+   * above its own, measured once in the bind pose. Negative for the common
+   * case of an avatar with shorter legs than the prim — it hangs DOWN.
+   *
+   * Get the sign backwards and the error doubles instead of cancelling: the
+   * stock avatar (hips 0.715 of a 1.75 m fit, where the prim's are 0.905)
+   * floated 0.38 m, which is what "the character hovers, pokes out the top of
+   * its selection box, and holds its gun below its hand" all were.
+   */
+  hipOffsetY: number
+}
+
+/** One fetch+parse per src, shared by every pawn wearing it. Parsing a VRM
+ *  is the expensive half of avatar pop-in — each parse builds its own
+ *  geometry and compiles its own MToon node materials into fresh WebGPU
+ *  pipelines, and N pawns in the stock world used to do all of it N times
+ *  over for the same file. The cache holds one pristine TEMPLATE per src
+ *  (never added to the scene, never posed) and every instance — including
+ *  the first — is a clone of it: `SkeletonUtils.clone` shares geometry and
+ *  materials (so pipelines compile once), while each clone gets its own
+ *  `VRMHumanoid` proxy rig and its own rebuilt spring-bone joints, so every
+ *  pawn still poses and sways independently. */
+/** The slice of a parsed three-vrm VRM (plus the modules that made it) the
+ *  clone step needs — the injectable seam that lets a node test drive the
+ *  real clone code with real three-vrm classes and no GLTFLoader/fetch. */
+export type VrmTemplate = {
+  vrm: {
+    scene: THREE.Object3D
+    humanoid: {
+      rawHumanBones: Record<string, { node?: THREE.Object3D | null } | undefined>
+      normalizedHumanBonesRoot: THREE.Object3D
+    }
+    springBoneManager?: {
+      joints: Set<{
+        bone: THREE.Object3D
+        child: THREE.Object3D | null
+        settings: { gravityDir: THREE.Vector3 } & Record<string, unknown>
+        colliderGroups: Array<{ colliders: Array<THREE.Object3D & { shape: unknown }> }>
+        center: THREE.Object3D | null
+      }>
+    }
+  }
+  mod: typeof import('@pixiv/three-vrm')
+  SkeletonUtils: typeof import('three/addons/utils/SkeletonUtils.js')
+}
+
+const parseVrm = async (src: string): Promise<VrmTemplate> => {
+  const [{ GLTFLoader }, vrmMod, { MToonNodeMaterial }, SkeletonUtils] = await Promise.all([
+    import('three/addons/loaders/GLTFLoader.js'),
+    import('@pixiv/three-vrm'),
+    import('@pixiv/three-vrm/nodes'),
+    import('three/addons/utils/SkeletonUtils.js'),
+  ])
+  const loader = new GLTFLoader()
+  // MToon must load as its NODE material — the GLSL MToonMaterial cannot
+  // compile under WebGPURenderer (schizo ADR 0015: there is no WebGL to fall back
+  // to). three-vrm + three move as a pinned pair for exactly this seam.
+  loader.register(
+    (parser) =>
+      new vrmMod.VRMLoaderPlugin(parser, {
+        mtoonMaterialPlugin: new vrmMod.MToonMaterialLoaderPlugin(parser, {
+          materialType: MToonNodeMaterial,
+        }),
+      }),
+  )
+  const gltf = await loader.loadAsync(src)
+  const vrm = gltf.userData.vrm as VrmTemplate['vrm']
+  vrmMod.VRMUtils.combineSkeletons?.(vrm.scene)
+  return { vrm, mod: vrmMod, SkeletonUtils }
+}
+
+export const makeSharedVrmLoader = (parse: (src: string) => Promise<VrmTemplate> = parseVrm): VrmLoader => {
+  const templates = new Map<string, Promise<VrmTemplate>>()
+
+  return async (src) => {
+    let tpl = templates.get(src)
+    if (!tpl) {
+      tpl = parse(src)
+      // A failed parse must not poison the cache — the sticky-failure
+      // behavior belongs to bind()'s per-entity `pending` set, not to the
+      // shared template (a transient network error would otherwise brick
+      // the src for every later pawn in the session).
+      tpl.catch(() => templates.delete(src))
+      templates.set(src, tpl)
+    }
+    const { vrm: template, mod, SkeletonUtils } = await tpl
+
+    const scene = SkeletonUtils.clone(template.scene)
+    // Node correspondence by zip traversal: clone preserves structure and
+    // child order exactly, so index i in both walks is the same node.
+    const src2clone = new Map<THREE.Object3D, THREE.Object3D>()
+    const a: THREE.Object3D[] = []
+    const b: THREE.Object3D[] = []
+    template.scene.traverse((n) => a.push(n))
+    scene.traverse((n) => b.push(n))
+    if (a.length !== b.length) throw new Error('VRM clone diverged from template')
+    a.forEach((n, i) => src2clone.set(n, b[i]))
+
+    // The clone carries a dead copy of the template's normalized proxy rig
+    // (plain Object3Ds — VRMHumanoid's internals stayed with the template).
+    // Drop it and build this instance its OWN humanoid on the clone's raw
+    // bones: the constructor derives the whole normalized↔raw transfer from
+    // the bones' rest state, which the never-posed template guarantees.
+    src2clone.get(template.humanoid.normalizedHumanBonesRoot)?.removeFromParent()
+    const bones: Record<string, { node: THREE.Object3D }> = {}
+    for (const [name, bone] of Object.entries(template.humanoid.rawHumanBones)) {
+      const node = bone?.node && src2clone.get(bone.node)
+      if (node) bones[name] = { node }
+    }
+    const humanoid = new mod.VRMHumanoid(bones as ConstructorParameters<typeof mod.VRMHumanoid>[0])
+    scene.add(humanoid.normalizedHumanBonesRoot)
+
+    // Spring bones re-join per clone: same shapes and settings, this clone's
+    // nodes. New colliders parent under the cloned collider nodes at
+    // identity, inheriting their authored transforms.
+    let springs: { update(dt: number): void } | null = null
+    const tm = template.springBoneManager
+    if (tm && tm.joints.size > 0) {
+      const manager = new mod.VRMSpringBoneManager()
+      const colliderOf = new Map<THREE.Object3D, InstanceType<typeof mod.VRMSpringBoneCollider>>()
+      const cloneCollider = (c: THREE.Object3D & { shape: unknown }) => {
+        let made = colliderOf.get(c)
+        if (!made) {
+          made = new mod.VRMSpringBoneCollider(c.shape as ConstructorParameters<typeof mod.VRMSpringBoneCollider>[0])
+          ;(src2clone.get(c) ?? scene).add(made)
+          colliderOf.set(c, made)
+        }
+        return made
+      }
+      for (const j of tm.joints) {
+        const bone = src2clone.get(j.bone)
+        if (!bone) continue
+        const joint = new mod.VRMSpringBoneJoint(
+          bone,
+          j.child ? (src2clone.get(j.child) ?? null) : null,
+          { ...j.settings, gravityDir: j.settings.gravityDir.clone() },
+          j.colliderGroups.map((g) => ({ colliders: g.colliders.map(cloneCollider) })),
+        )
+        if (j.center) joint.center = src2clone.get(j.center) ?? null
+        manager.addJoint(joint)
+      }
+      // The joints capture their rest axes from world matrices — mirror the
+      // library's own load order (updateMatrixWorld THEN setInitState), or
+      // every re-joined strand flips π on its first update.
+      scene.updateMatrixWorld(true)
+      manager.setInitState()
+      springs = manager
+    }
+
+    return {
+      scene,
+      humanoid,
+      update: (dt: number) => {
+        humanoid.update()
+        springs?.update(dt)
+      },
+    }
+  }
+}
+
+const defaultLoader: VrmLoader = makeSharedVrmLoader()
+
+export class AvatarSync {
+  private instances = new Map<number, AvatarInst>()
+  private pending = new Set<number>()
+  private qB = new THREE.Quaternion()
+  private qParent = new THREE.Quaternion()
+  private qC = new THREE.Quaternion()
+  private vA = new THREE.Vector3()
+  private mA = new THREE.Matrix4()
+
+  constructor(
+    private scene: THREE.Scene,
+    private views: Views,
+    private rig: RigRenderer,
+    private loader: VrmLoader = defaultLoader,
+  ) {}
+
+  /** Dev-console seam (kept on purpose, not dead): the loaded VRM for an
+   *  entity, reached via `window.__schizo.avatars.debugVrm(id)` to inspect
+   *  bones/materials live while tuning a retarget. */
+  debugVrm(entityId: number): VrmLike | null {
+    return this.instances.get(entityId)?.vrm ?? null
+  }
+
+  /** Call after the rig frame (needs this frame's bone worlds) and after
+   *  the app's first-person toggle (it re-hides the prim rig itself). */
+  frame(world: SimWorld, dt: number, firstPersonEntity: number | null): void {
+    for (const ent of world.entities.values()) {
+      const view = this.views[ent.defName]
+      if (!view?.avatar || !view.rig) continue
+      if (!this.instances.has(ent.id) && !this.pending.has(ent.id)) {
+        this.pending.add(ent.id)
+        void this.bind(world, ent, view.avatar)
+      }
+    }
+    for (const [id, inst] of this.instances) {
+      const ent = world.entities.get(id)
+      if (!ent) {
+        inst.vrm.scene.removeFromParent()
+        this.instances.delete(id)
+        this.rig.replacedEntities.delete(id)
+        this.rig.avatarBones.delete(id)
+        continue
+      }
+      // The avatar REPLACES the prim body — a separate set from
+      // `hiddenEntities`, which means "first person" and carries two
+      // exceptions (the gun-arm viewmodel, the ragdoll's own body) that must
+      // not resurrect a prim under a VRM. First person hides the avatar
+      // itself instead, below.
+      this.rig.replacedEntities.add(id)
+      inst.vrm.scene.visible = id !== firstPersonEntity
+      this.retarget(world, ent, inst)
+      inst.vrm.update(dt)
+    }
+  }
+
+  private async bind(world: SimWorld, ent: EntityInst, skin: AvatarSkin): Promise<void> {
+    let vrm: VrmLike
+    try {
+      vrm = await this.loader(skin.src)
+    } catch (err) {
+      // Leave `pending` SET on purpose: a failed URL fails identically every
+      // frame, and retrying it at 60 Hz would bury the console and hammer the
+      // network. The cost is that the failure is sticky for the session —
+      // which is what a renamed or missing .vrm looks like: prims, forever,
+      // with one error at the top of the log. Say so in the message.
+      console.error(
+        `avatar failed to load (${skin.src}) — keeping the prim rig for this session; ` +
+          'fix the path and reload:',
+        err,
+      )
+      return
+    }
+    if (!world.entities.has(ent.id)) {
+      this.pending.delete(ent.id)
+      return
+    }
+    const rigDef = this.views[ent.defName]!.rig!
+    const map = skin.boneMap ?? DEFAULT_VRM_BONE_MAP
+
+    // Which mapped fy bones are children of which (for the limb-axis pass).
+    const fyChildren = new Map<string, string[]>()
+    for (const name of Object.keys(map)) {
+      const bone = rigDef.bones[name]
+      if (bone?.parent && map[bone.parent]) {
+        ;(fyChildren.get(bone.parent) ?? fyChildren.set(bone.parent, []).get(bone.parent)!).push(name)
+      }
+    }
+
+    // Each fy bone's REST world rotation — the composition of `BoneDef.rot`
+    // down its parent chain. Identity for most of the biped; the hands carry a
+    // 90° yaw ("thumbs forward") and the thumbs their own splay. Needed to
+    // express a world reference direction in a bone's own rest frame.
+    const fyRest = new Map<string, THREE.Quaternion>()
+    const restOf = (name: string): THREE.Quaternion => {
+      const hit = fyRest.get(name)
+      if (hit) return hit
+      const bone = rigDef.bones[name]
+      const q = new THREE.Quaternion()
+      if (bone) {
+        if (bone.parent) q.copy(restOf(bone.parent))
+        if (bone.rot) q.multiply(new THREE.Quaternion(bone.rot[0], bone.rot[1], bone.rot[2], bone.rot[3]))
+      }
+      fyRest.set(name, q)
+      return q
+    }
+
+    /**
+     * The correction for one bone, with its ROLL pinned.
+     *
+     * `setFromUnitVectors` alone gives the SHORTEST arc between two limb
+     * directions, which says nothing about rotation ABOUT that limb — so the
+     * roll came out arbitrary. On an upper arm that puts the elbow's bend
+     * plane wherever the arc happened to land; on a forearm it twists the
+     * wrist; and the fingers inherit both. That is one cause behind "the arms
+     * are stiff", "the wrists point wrong" and "the fingers are strange".
+     *
+     * The fix is the one this file already uses for the HAND (which pins its
+     * roll with the thumb), generalised: align a whole FRAME rather than a
+     * direction. The second reference is the body's forward axis, expressed in
+     * each skeleton's own rest frame — available for every bone, unlike a
+     * thumb. Where the limb runs nearly parallel to it the frame is
+     * ill-conditioned, and we fall back to the old shortest-arc rather than
+     * amplify noise.
+     */
+    const pinnedC = (fyName: string, fyDir: THREE.Vector3, vrmDir: THREE.Vector3): THREE.Quaternion => {
+      const FWD = new THREE.Vector3(0, 0, -1)
+      // Forward in each bone's own rest frame. A normalized VRM bone's rest
+      // world rotation is identity by definition, so its frame IS the world's.
+      const fySec = FWD.clone().applyQuaternion(restOf(fyName).clone().invert())
+      const vrmSec = FWD.clone()
+      // Orthogonalise each against its own limb axis.
+      const fyPerp = fySec.addScaledVector(fyDir, -fySec.dot(fyDir))
+      const vrmPerp = vrmSec.addScaledVector(vrmDir, -vrmSec.dot(vrmDir))
+      if (fyPerp.lengthSq() < 1e-4 || vrmPerp.lengthSq() < 1e-4) {
+        return new THREE.Quaternion().setFromUnitVectors(vrmDir, fyDir)
+      }
+      fyPerp.normalize()
+      vrmPerp.normalize()
+      const mf = new THREE.Matrix4().makeBasis(fyDir, fyPerp, new THREE.Vector3().crossVectors(fyDir, fyPerp))
+      const mv = new THREE.Matrix4().makeBasis(vrmDir, vrmPerp, new THREE.Vector3().crossVectors(vrmDir, vrmPerp))
+      return new THREE.Quaternion()
+        .setFromRotationMatrix(mf)
+        .multiply(new THREE.Quaternion().setFromRotationMatrix(mv).invert())
+    }
+
+    // Per bone, the correction C mapping the VRM bone's local child-direction
+    // onto the fy bone's. We match world ROTATIONS at pose time; C makes that
+    // also match limb DIRECTIONS despite the skeletons' differing local axes.
+    const correction = new Map<string, THREE.Quaternion>()
+    const af = new THREE.Vector3()
+    const av = new THREE.Vector3()
+    const wp = new THREE.Vector3()
+    const wc = new THREE.Vector3()
+    const qi = new THREE.Quaternion()
+    for (const [fyName, vrmName] of Object.entries(map)) {
+      const bone = rigDef.bones[fyName]
+      const node = vrm.humanoid.getNormalizedBoneNode(vrmName)
+      if (!bone || !node) continue
+      const kids = fyChildren.get(fyName) ?? []
+      // Primary child: the one whose pivot best continues this bone's own axis
+      // (so at a branch — chest → neck/arms — we follow the spine, not an arm).
+      const bdir = af.set(bone.offset[0], bone.offset[1], bone.offset[2])
+      const blen = bdir.length()
+      if (kids.length === 0 || blen < 1e-4) {
+        // Leaf bone → identity by default. EXCEPT finger/thumb tips: those
+        // point wrong (splayed thumb, weird fingers) without a direction
+        // correction, since their VRM local axis differs from fy's. Scoped to
+        // fingers BY NAME so the SHOULDER stubs (also leaves) stay identity —
+        // correcting those rotates the arm into the body (learned the hard way).
+        if (blen >= 1e-4 && /Thumb|Index|Middle|Ring|Little/.test(vrmName)) {
+          const child = node.children.find((c) => c.position.lengthSq() > 1e-8)
+          if (child) {
+            correction.set(fyName, pinnedC(fyName, bdir.normalize(), av.copy(child.position).normalize()))
+            continue
+          }
+        }
+        correction.set(fyName, new THREE.Quaternion())
+        continue
+      }
+      bdir.multiplyScalar(1 / blen)
+      let best = kids[0]
+      let bestDot = -Infinity
+      for (const k of kids) {
+        const p = rigDef.bones[k].pivot
+        const d = av.set(p[0], p[1], p[2])
+        if (d.lengthSq() < 1e-9) continue
+        const dot = d.normalize().dot(bdir)
+        if (dot > bestDot) { bestDot = dot; best = k }
+      }
+      const pf = rigDef.bones[best].pivot
+      af.set(pf[0], pf[1], pf[2])
+      const childNode = map[best] ? vrm.humanoid.getNormalizedBoneNode(map[best]) : null
+      if (af.lengthSq() < 1e-9 || !childNode) {
+        correction.set(fyName, new THREE.Quaternion())
+        continue
+      }
+      // VRM child direction in THIS node's local frame.
+      if (childNode.parent === node) {
+        av.copy(childNode.position)
+      } else {
+        childNode.getWorldPosition(wc)
+        node.getWorldPosition(wp)
+        av.copy(wc).sub(wp).applyQuaternion(node.getWorldQuaternion(qi).invert())
+      }
+      if (av.lengthSq() < 1e-9) {
+        correction.set(fyName, new THREE.Quaternion())
+        continue
+      }
+      av.normalize()
+      af.normalize()
+
+      // A HAND needs its ROLL pinned or the wrist twists. Use the THUMB as a
+      // second reference — real anatomy, not an axis-convention guess: align
+      // BOTH the middle-finger direction (av→af above) AND the thumb
+      // direction, which fixes the palm orientation. Scoped to hands only
+      // (a bone with a mapped *Thumb* child); every other bone keeps the
+      // baseline direction-only correction below, so arms/legs are untouched.
+      const thumbChild = kids.find((k) => map[k]?.includes('Thumb'))
+      const thumbNode = thumbChild ? vrm.humanoid.getNormalizedBoneNode(map[thumbChild]) : null
+      if (thumbChild && thumbNode) {
+        const tp = rigDef.bones[thumbChild].pivot
+        const fyThumb = new THREE.Vector3(tp[0], tp[1], tp[2])
+        const vrmThumb = new THREE.Vector3()
+        if (thumbNode.parent === node) {
+          vrmThumb.copy(thumbNode.position)
+        } else {
+          thumbNode.getWorldPosition(wc)
+          node.getWorldPosition(wp)
+          vrmThumb.copy(wc).sub(wp).applyQuaternion(node.getWorldQuaternion(qi).invert())
+        }
+        // Y = thumb component perpendicular to the limb; Z completes the frame.
+        const yF = fyThumb.addScaledVector(af, -fyThumb.dot(af))
+        const yV = vrmThumb.addScaledVector(av, -vrmThumb.dot(av))
+        if (yF.lengthSq() > 1e-6 && yV.lengthSq() > 1e-6) {
+          yF.normalize()
+          yV.normalize()
+          const mf = new THREE.Matrix4().makeBasis(af, yF, new THREE.Vector3().crossVectors(af, yF))
+          const mv = new THREE.Matrix4().makeBasis(av, yV, new THREE.Vector3().crossVectors(av, yV))
+          const qf = new THREE.Quaternion().setFromRotationMatrix(mf)
+          const qv = new THREE.Quaternion().setFromRotationMatrix(mv)
+          correction.set(fyName, qf.multiply(qv.invert())) // C: vrm frame → fy frame
+          continue
+        }
+      }
+      correction.set(fyName, pinnedC(fyName, af, av))
+    }
+
+    // Auto-fit: scale the VRM so its measured standing height matches the
+    // canonical BODY height, so a VRM authored at any scale lands at the
+    // pawn's size. Since the hips ride the pelvis and seating pins the hips
+    // (SeatDef.riderHalf), a fitted avatar sits at the right place instead of
+    // clipping the roof. The VRM keeps its OWN limb proportions
+    // (uniform fit only), so its hands are approximate against exact world
+    // contact points — the prim rig is exact, the avatar is close. skin.scale
+    // is a manual trim multiplied on top. Measured before we pose/add it, in
+    // the bind pose (≈ standing height).
+    vrm.scene.updateMatrixWorld(true)
+    const bbox = new THREE.Box3().setFromObject(vrm.scene, true)
+    const vrmH = bbox.max.y - bbox.min.y
+    // …to THIS body's height (ADR 0007), not the canonical adult's: a sized
+    // pawn wearing an avatar fitted to 1.75 m would stand in a capsule of a
+    // different size, which is the roof-clipping bug this fit exists to stop,
+    // reintroduced one level up.
+    vrm.scene.scale.setScalar(
+      avatarFitScale(vrmH, skin.scale ?? 1, deriveBodyDims(ent.morph).capsuleHeight),
+    )
+    // The avatar's meshes stay at the scene origin; we drive it to the pawn by
+    // posing its BONES (hips → pawn position). Three.js frustum-culls skinned
+    // meshes from their static bind-pose bounds at the scene origin, so it
+    // would cull the avatar whenever the camera looks away from world-origin
+    // (the "avatar vanishes in certain views" bug). Disable culling on the
+    // avatar's objects — it's one character, always worth drawing.
+    // Foot contact. The fit above matches total HEIGHT; legs are whatever
+    // fraction of it this avatar was authored with. Since the hips are pinned
+    // to the prim pelvis exactly, any difference in that fraction shows up as
+    // the whole character hovering above the floor or sunk into it. Measure
+    // both hip-above-sole heights in the bind pose and carry the difference.
+    vrm.scene.updateMatrixWorld(true)
+    const fitted = new THREE.Box3().setFromObject(vrm.scene, true)
+    const hipsNode = vrm.humanoid.getNormalizedBoneNode('hips')
+    let hipOffsetY = 0
+    if (hipsNode && Number.isFinite(fitted.min.y)) {
+      const vrmHip = new THREE.Vector3()
+      hipsNode.getWorldPosition(vrmHip)
+      const vrmHipAboveSole = vrmHip.y - fitted.min.y
+      // The prim's: its pelvis bone sits `pivot.y` above the body centre, and
+      // the centre sits `capsuleHalf` above the soles — both size-scaled.
+      const d = deriveBodyDims(ent.morph)
+      const pelvisPivotY = (rigDef.bones.pelvis?.pivot[1] ?? 0) * d.heightFactor
+      // The hips are DRIVEN to the prim pelvis, so the avatar's soles land at
+      // (primPelvis + offset) − vrmHipAboveSole. Setting that to the prim's own
+      // sole plane (primPelvis − primHipAboveSole) gives the offset below.
+      // Sign matters and reads backwards at a glance: an avatar with SHORTER
+      // legs than the prim needs its hips pulled DOWN, because pinning short
+      // legs to a tall hip is precisely what leaves it hanging in the air.
+      // Both heights are measured legs-straight — the VRM in its bind pose, the
+      // prim at rest — so they are comparable; the live pelvis then dips with
+      // the stance and the avatar dips with it, which is what we want.
+      const raw = vrmHipAboveSole - (d.capsuleHalf + pelvisPivotY)
+      // Degenerate measurements fall back to NO correction rather than to a
+      // broken one — an unmeasurable mesh gives min.y = +Infinity, and an
+      // infinite hip offset is a character that vanishes rather than one that
+      // hovers. (The site's avatar test caught exactly that.) The clamp bounds
+      // it to a quarter of the body: past that the avatar is not merely
+      // differently proportioned, it is the wrong rig, and silently dragging
+      // it into place would hide that.
+      const limit = d.capsuleHeight * 0.25
+      hipOffsetY = Number.isFinite(raw) ? Math.max(-limit, Math.min(limit, raw)) : 0
+    }
+    vrm.scene.traverse((o) => { o.frustumCulled = false })
+    this.scene.add(vrm.scene)
+    this.pending.delete(ent.id)
+    // Resolve the retarget list once: bone-map entries whose VRM node exists,
+    // with their correction baked in — retarget() just walks this array.
+    const gearScale = measureGearScale(vrm, map, morphRig(rigDef, ent.morph), restOf, fitted, skin)
+    const attachBones = attachBonesOf(ent)
+    const targets: AvatarTarget[] = []
+    const attach = new Map<string, AttachFrame>()
+    for (const [fyName, vrmName] of Object.entries(map)) {
+      const node = vrm.humanoid.getNormalizedBoneNode(vrmName)
+      if (!node) continue
+      const c = correction.get(fyName) ?? null
+      let cInv: THREE.Quaternion | null = null
+      if (attachBones.has(fyName)) {
+        cInv = c ? c.clone().invert() : new THREE.Quaternion()
+        attach.set(fyName, {
+          primPos: new THREE.Vector3(),
+          pos: new THREE.Vector3(),
+          rot: new THREE.Quaternion(),
+          scale: gearScale.get(fyName) ?? new THREE.Vector3(1, 1, 1),
+        })
+      }
+      targets.push({ fyName, node, c, hips: vrmName === 'hips', cInv })
+    }
+    // Published to the rig, which reads it when it draws a wielded weapon.
+    // Allocated ONCE here and rewritten in place per retarget — the rig holds
+    // this exact map, so a per-frame rebuild would allocate for every avatar
+    // in the world every frame for no gain.
+    if (attach.size > 0) this.rig.avatarBones.set(ent.id, attach)
+    this.instances.set(ent.id, {
+      vrm,
+      attach,
+      targets,
+      faceFix: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), skin.faceYaw ?? 0),
+      faceYaw: skin.faceYaw ?? 0,
+      hipOffsetY,
+    })
+  }
+
+  private retarget(world: SimWorld, ent: EntityInst, inst: AvatarInst): void {
+    const bones = this.rig.boneWorldOf(ent.id)
+    if (!bones) return
+
+    for (const tgt of inst.targets) {
+      const worldM = bones.get(tgt.fyName)
+      if (!worldM) continue
+      const node = tgt.node
+      // The fy bone world (already faces where the pawn faces), turned so the
+      // VRM bone's own local limb axis lands where fy's does: qFyWorld ∘ C.
+      this.qB.setFromRotationMatrix(worldM)
+      if (tgt.c) this.qB.multiply(tgt.c)
+      if (inst.faceYaw) this.qB.premultiply(inst.faceFix) // optional whole-body yaw
+      // node local = parentWorld⁻¹ ∘ target_world
+      node.parent!.getWorldQuaternion(this.qParent).invert()
+      node.quaternion.copy(this.qParent.multiply(this.qB))
+      node.updateMatrixWorld()
+
+      // Publish the drawn frame for anything that attaches to this bone. The
+      // node's world rotation is `faceFix ∘ primWorld ∘ c`, so undoing `c`
+      // leaves it in the prim bone's basis and the rig can swap one for the
+      // other without knowing anything about VRMs. Read AFTER updateMatrixWorld
+      // above, or it would publish last frame's pose.
+      if (tgt.cInv) {
+        const slot = inst.attach.get(tgt.fyName)
+        if (slot) {
+          slot.primPos.setFromMatrixPosition(worldM)
+          node.getWorldPosition(slot.pos)
+          // rot = (nodeWorld ∘ c⁻¹) ∘ primWorld⁻¹ — the avatar bone's rotation
+          // put back in the prim's basis, then referred to the prim's own.
+          node.getWorldQuaternion(slot.rot).multiply(tgt.cInv)
+          slot.rot.multiply(this.qC.setFromRotationMatrix(worldM).invert())
+        }
+      }
+
+      if (tgt.hips) {
+        // Hips ride the pelvis bone's world position, lifted or dropped by
+        // this avatar's own leg-proportion difference so its FEET land where
+        // the prim's do (see AvatarInst.hipOffsetY) — but ONLY while the body
+        // is standing on those legs.
+        //
+        // The correction assumes the prim's pelvis is a leg's length above the
+        // floor; that assumption is the entire reason "my legs are shorter,
+        // drop me" is the right answer. Where the pelvis is placed by
+        // something OTHER than legs, subtracting a leg-length difference from
+        // it just buries the avatar. Both cases measured on the stock VRM,
+        // both were shipping:
+        //
+        //   ragdoll — the pelvis is wherever physics left it, already resting
+        //     on the ground. Settled on its back the prim pelvis sits at 0.109
+        //     and the avatar's hips were dragged to −0.081: a body half under
+        //     the world, which is what "the ragdoll is halfway through the
+        //     ground" was. Fades on the doll blend's own eased weight, so it
+        //     releases with the crash and returns as the character gets up.
+        //   seated — the pelvis is pinned to the seat mount. The truck seats a
+        //     rider at hip 1.011 and the avatar sat at 0.820, 0.19 m down
+        //     through the cushion. No ease: entering a seat is a hard pose
+        //     switch in the rig too, so matching it is what avoids a slide.
+        const seated = world.ownerSeatOf(ent) !== null
+        const onLegs = seated ? 0 : 1 - this.rig.ragdollBlendOf(ent.id)
+        this.vA.setFromMatrixPosition(worldM)
+        this.vA.y += inst.hipOffsetY * onLegs
+        this.mA.copy(node.parent!.matrixWorld).invert()
+        node.position.copy(this.vA.applyMatrix4(this.mA))
+        node.updateMatrixWorld()
+      }
+    }
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "name": "dead",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "npm run test -w @schizo/engine && npm run test -w @schizo/client && npm run test -w @schizo/body && npm run test -w @schizo/server && vitest run -c site/vitest.config.ts",
+    "dev:server": "tsx site/server.ts",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p site/tsconfig.json",
+    "check": "node packages/engine/src/check/main.ts",
+    "guard:off": "touch .claude/guard-off && echo 'content-altitude guard OFF — framework writes will not ask. npm run guard:on to restore.'",
+    "guard:on": "rm -f .claude/guard-off && echo 'content-altitude guard ON.'",
+    "dev": "vite site",
+    "build": "vite build site",
+    "preview": "vite build site && wrangler dev -c site/wrangler.jsonc",
+    "deploy": "vite build site && wrangler deploy -c site/wrangler.jsonc"
+  },
+  "devDependencies": {
+    "@dimforge/rapier3d-deterministic": "^0.19.3",
+    "@types/node": "^24.0.0",
+    "@types/three": "^0.185.0",
+    "@types/ws": "^8.18.0",
+    "three": "^0.185.0",
+    "tsx": "^4.19.0",
+    "typescript": "~5.9.0",
+    "vite": "^8.1.4",
+    "vitest": "^4.1.10",
+    "wrangler": "^4.119.0",
+    "ws": "^8.18.0"
+  }
+}

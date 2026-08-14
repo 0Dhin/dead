@@ -1,0 +1,44 @@
+# docs/ — the map
+
+Each document answers exactly one question, and each fact lives in exactly
+one place. (That is how a predecessor's STATUS.md reached 113 KB and
+stopped being read.)
+
+| Doc | Answers | Grows? |
+|---|---|---|
+| [../CLAUDE.md](../CLAUDE.md) | How do I work on this? | No — stays ~100 lines |
+| [../ASSETS.md](../ASSETS.md) | What are the bundled binaries, and may I reuse them? | With the assets |
+| [RULES.md](RULES.md) | What must not break? | Slowly, only via an ADR |
+| [architecture.md](architecture.md) | Where does code live? What are the seams? | With the code — the map stays complete |
+| [RECIPES.md](RECIPES.md) | How do I add a thing / flip to match / ship? | With the kinds of changes we make |
+| [netcode.md](netcode.md) | How does multiplayer work? | With the netcode |
+| [determinism.md](determinism.md) | Why dSin, and what it buys | Rarely |
+| [ragdoll.md](ragdoll.md) | The active ragdoll: design + findings | With the doll |
+| [decisions/0007](decisions/0007-bodies-come-in-sizes.md) | Characters come in sizes: the body model, and what scales by which factor | With the body model |
+| [animation.md](animation.md) | The anim lanes and the rig contract | With the rig |
+| [combat-feel.md](combat-feel.md) | AAA gun feel + Euphoria-class hit reactions: what we have, what to build, in what order | Until built, then findings graduate |
+| [getup.md](getup.md) | Standing back up from a ragdoll: what's wrong now (measured), what the research says, the phased plan | Until it's built, then it becomes the record |
+| [horde.md](horde.md) | Hordes at scale: the measured walls (the crush curve), what L4D + crowd tech teach, the phased plan to L4D-class hordes on proc-gen ground | Until built, then findings graduate to STATUS/ADRs |
+| [horde-procgen.md](horde-procgen.md) | What does being fully procedural (bodies, skeletons, animation) buy the horde? Why does nothing run on the GPU, and what could? What to build next, ranked by what a player feels. A research pass over horde.md, nothing built | Until acted on, then findings graduate |
+| [../site/studio/](../site/studio/) | The anim studio — scrub any scenario in the real renderer (`npm run dev`, then `/studio/anim/`). Dev only; never shipped | With the scenarios |
+| [conventions.md](conventions.md) | House style: tunables, comments, file size | Rarely |
+| [platform.md](platform.md) | Cloudflare: what ships now, the DO recipe + spike numbers | With the platform |
+| [performance.md](performance.md) | Budgets and the frame | With the budgets |
+| [glossary.md](glossary.md) | What words mean here | With the vocabulary |
+| [decisions/](decisions/) | Why is this the way it is? | Always — ADRs, cited from code |
+| [../PLAN.md](../PLAN.md) | What is left to do, in what order? | With the backlog — intentions only, never facts |
+| [../STATUS.md](../STATUS.md) | Where are we right now? | **Never** — replaced, not appended |
+
+## The briefs that load where you stand
+
+`CLAUDE.md` files are not part of the table above because they are not read
+front-to-back — each one loads when something is edited in its directory, and
+says what that altitude demands. There are five besides the root:
+
+| File | Loads when you are editing | Says |
+|---|---|---|
+| [../content/CLAUDE.md](../content/CLAUDE.md) | `content/` | the safe zone — how a thing is a folder, and the two rules the checker holds you to |
+| [../packages/CLAUDE.md](../packages/CLAUDE.md) | `packages/` | ⚠ outside the safe zone — raise your altitude before editing the machinery |
+| [../packages/engine/CLAUDE.md](../packages/engine/CLAUDE.md) | `packages/engine/` | the determinism domain, and why the engine never learns a def name |
+| [../packages/client/src/render/CLAUDE.md](../packages/client/src/render/CLAUDE.md) | the renderer | the render systems' shared lifecycle, the TSL traps, the golden contract |
+| [../site/CLAUDE.md](../site/CLAUDE.md) | `site/` | ⚠ mostly outside the safe zone — the three recipe files are the exception |

@@ -1,0 +1,447 @@
+import type { SettingSpec } from '../api'
+import type { CursorState } from '../render/aim'
+
+/**
+ * Where a {@link SettingSpec}'s pick is remembered. Exported because the HUD
+ * is not the only reader: a world that has to ACT on its own setting before
+ * the HUD mounts (a graphics preset, which must be applied before the first
+ * frame) needs the same value, and a magic string duplicated across the
+ * content/framework boundary is the kind of coupling that rots quietly.
+ *
+ * Storage access throws outright in a sandboxed iframe or a locked-down
+ * profile, so both are best-effort — a lost graphics preference must not take
+ * the HUD, or the world, down with it.
+ */
+export function readSetting(key: string): string | null {
+  try {
+    return localStorage.getItem(`schizo.setting.${key}`)
+  } catch {
+    return null
+  }
+}
+
+export function writeSetting(key: string, value: string): void {
+  try {
+    localStorage.setItem(`schizo.setting.${key}`, value)
+  } catch {
+    /* no persistence available — the pick still applies for this session */
+  }
+}
+
+/**
+ * A remembered pick, read back as an index into `count` options, or
+ * `fallback` when there is nothing valid remembered.
+ *
+ * Exists because the obvious spelling is WRONG in a way nothing reports:
+ * `Number(readSetting(key))` is **0** for an absent setting, not `NaN`, so an
+ * `Number.isInteger(…)` guard passes and an ABSENT pick silently resolves to
+ * the FIRST option. Both readers had it — a fresh profile booted the world's
+ * graphics at the cheapest preset instead of its declared default, and the
+ * sidebar highlighted that choice, so the two agreed and neither looked
+ * broken. Parse through here, or write that bug for a third time.
+ */
+export function readSettingIndex(key: string, count: number, fallback: number): number {
+  const raw = readSetting(key)
+  if (raw === null || raw.trim() === '') return fallback
+  const n = Number(raw)
+  return Number.isInteger(n) && n >= 0 && n < count ? n : fallback
+}
+
+export interface HudStats {
+  fps: number
+  tick: number
+  bodies: number
+  entities: number
+  drawCalls: number
+  /** GPU frame time in ms via timestamp-query; null until the first resolve
+   *  (or forever, on adapters without the feature). */
+  gpuMs: number | null
+  /** Camera zoom internals — dist eases toward target; collided = the
+   *  collision clamp currently pinning the view (null when clear); clipEnt =
+   *  the entity doing the pinning. */
+  /** Camera internals from CameraRig.debug() plus the app's own aim/clip/
+   *  lock facts. The zoom fields are the default rig's; a custom rig's debug
+   *  payload may lack them (the stats line degrades gracefully). */
+  cam: Record<string, unknown> & {
+    aiming: boolean
+    clipEnt: number | null
+    /** Pointer-lock state as the input layer sees it — when the camera "dies",
+     *  UNLOCKED here means the browser dropped capture (events gated off). */
+    locked: boolean
+    target?: number
+    dist?: number
+    collided?: number | null
+  }
+  online: {
+    clientId: number
+    peers: number
+    behind: number
+    playout: number
+    held: number
+    /** A fresh-snapshot request is in flight (behind/desync recovery). */
+    resyncing: boolean
+    /** Snapshots re-imported this session — >0 means recovery fired. */
+    resyncs: number
+    /** Predictor corrections so far — climbing while you stand still means
+     *  the authority keeps disagreeing with the local pawn. */
+    corrections: number
+    netSim: { lagMs: number; jitterMs: number; lossPct: number }
+  } | null
+}
+
+/**
+ * Minimal HUD: just a center crosshair on screen. Everything else (stats,
+ * controls) lives in a left sidebar hidden behind a settings button — toggle
+ * with the button or the ` key. Barebones on purpose; grow it as needed.
+ */
+export class DomHud {
+  private stats!: HTMLDivElement
+  private help!: HTMLDivElement
+  private sidebar!: HTMLDivElement
+  private cross!: HTMLDivElement
+  private crossState: CursorState = 'none'
+  private open = false
+  private wheel!: HTMLDivElement
+  private wheelText: string | null = null
+  private speed!: HTMLDivElement
+  private speedVal: number | null = null
+  private vig!: HTMLDivElement
+  private hitdir!: HTMLDivElement
+  private health!: HTMLDivElement
+  private healthVal: number | null = null
+  private vigFloor = 0
+  private vigApplied = 0
+  private ammo!: HTMLDivElement
+  private ammoKey: number | null = null
+  private setSlot!: HTMLDivElement
+
+  constructor() {
+    const style = document.createElement('style')
+    style.textContent = `
+      .hud { position: fixed; font: 12px/1.5 ui-monospace, monospace; color: #dfe8ee;
+             text-shadow: 0 1px 2px rgba(0,0,0,.7); user-select: none; z-index: 10; pointer-events: none; }
+
+      /* Settings toggle — always present, clickable, top-left. */
+      .hud-gear { top: 10px; left: 10px; width: 28px; height: 28px; display: flex;
+                  align-items: center; justify-content: center; font-size: 15px;
+                  background: rgba(10,14,18,.55); border-radius: 6px; cursor: pointer;
+                  pointer-events: auto; z-index: 20; transition: background .12s; }
+      .hud-gear:hover { background: rgba(24,30,36,.85); }
+
+      /* Left sidebar — slides in when open; holds stats + controls. */
+      .hud-side { top: 0; left: 0; height: 100%; width: 240px; box-sizing: border-box;
+                  padding: 48px 16px 16px; background: rgba(10,14,18,.9);
+                  border-right: 1px solid rgba(255,255,255,.06);
+                  transform: translateX(-100%); transition: transform .18s ease;
+                  pointer-events: auto; overflow-y: auto; z-index: 15; }
+      .hud-side.open { transform: translateX(0); }
+      .hud-side h3 { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .1em;
+                     text-transform: uppercase; color: #8fa3af; }
+      .hud-side .stats { white-space: pre; margin: 0 0 18px; }
+      .hud-side .help { color: #aeb9c1; line-height: 1.7; }
+
+      /* Settings rows — a label over a strip of choices. Segmented rather
+         than a <select> so the whole range is readable at a glance while
+         you sweep it against the fps counter beside it. */
+      .hud-set { margin: 0 0 14px; }
+      .hud-set .lbl { color: #8fa3af; margin-bottom: 4px; }
+      .hud-set .row { display: flex; gap: 4px; }
+      .hud-set button { flex: 1; padding: 4px 0; font: inherit; color: #aeb9c1;
+                        background: rgba(255,255,255,.05); border: 1px solid transparent;
+                        border-radius: 4px; cursor: pointer; transition: background .12s, color .12s; }
+      .hud-set button:hover { background: rgba(255,255,255,.11); }
+      .hud-set button.on { background: rgba(125,196,255,.16); border-color: rgba(125,196,255,.4); color: #dff0ff; }
+
+      /* Reactive crosshair: a constant dot; corner brackets fade/spread in
+         when the aim probe reports a target (--s = spread, color = state). */
+      .hud-cross { top: 50%; left: 50%; width: 0; height: 0; color: #fff; --s: 4px; }
+      .hud-cross .dot { position: absolute; left: -2px; top: -2px; width: 4px; height: 4px;
+                        border-radius: 50%; background: #fff; opacity: .8; }
+      .hud-cross .c { position: absolute; left: -3px; top: -3px; width: 6px; height: 6px; opacity: 0;
+                      transition: transform 90ms ease-out, opacity 90ms ease-out;
+                      transform: translate(calc(var(--dx) * var(--s)), calc(var(--dy) * var(--s))); }
+      .hud-cross .tl { --dx: -1; --dy: -1; border-top: 2px solid currentColor; border-left: 2px solid currentColor; }
+      .hud-cross .tr { --dx: 1; --dy: -1; border-top: 2px solid currentColor; border-right: 2px solid currentColor; }
+      .hud-cross .bl { --dx: -1; --dy: 1; border-bottom: 2px solid currentColor; border-left: 2px solid currentColor; }
+      .hud-cross .br { --dx: 1; --dy: 1; border-bottom: 2px solid currentColor; border-right: 2px solid currentColor; }
+      .hud-cross .key { position: absolute; left: -4px; top: 12px; font-weight: bold; font-size: 11px;
+                        color: currentColor; opacity: 0; transition: opacity 90ms; }
+      .cross-beam { color: #7dc4ff; --s: 10px; }
+      .cross-carry { color: #7dff9a; --s: 7px; }
+      .cross-interact { color: #ffe36a; --s: 10px; }
+      .cross-holding { color: #fff; --s: 5px; }
+      .cross-beam .c, .cross-carry .c, .cross-interact .c { opacity: 1; }
+      .cross-holding .c { opacity: .85; }
+      .cross-interact .key { opacity: 1; }
+
+      /* Wheel-claim pill: the place palette and beam reach silently repurpose
+         the wheel (and non-grab tools repurpose LMB) — with the mode status
+         hidden in the closed sidebar, a claimed wheel reads as "zoom randomly
+         broke". Name the claimant and the way back, bottom-center. */
+      .hud-wheel { bottom: 48px; left: 50%; transform: translateX(-50%); padding: 5px 12px;
+                   background: rgba(10,14,18,.7); border: 1px solid rgba(255,255,255,.1);
+                   border-radius: 6px; display: none; color: #b9c6cf; }
+      .hud-wheel.show { display: block; }
+
+      /* Speedometer: minimal in-vehicle readout, bottom-right, driving only. */
+      .hud-speed { right: 20px; bottom: 20px; display: none; text-align: right;
+                   color: #eef4f8; font-variant-numeric: tabular-nums; }
+      .hud-speed.show { display: block; }
+      .hud-speed .n { font-size: 26px; font-weight: 600; line-height: 1; }
+      .hud-speed .u { font-size: 11px; color: #8fa3af; letter-spacing: .08em; margin-left: 3px; }
+
+      /* Damage feedback, grounded: a red edge vignette — brief
+         pulse per hit, persistent floor as health drains — a hit-direction
+         tick around the crosshair, and a health number that only appears once
+         you're actually hurt (full health shows NOTHING). */
+      .hud-vig { inset: 0; opacity: 0; transition: opacity .5s ease-out;
+                 background: radial-gradient(ellipse at center, transparent 52%, rgba(140,10,8,.6) 100%); }
+      .hud-hitdir { top: 50%; left: 50%; width: 0; height: 0; opacity: 0;
+                    transition: opacity .6s ease-out; }
+      .hud-hitdir .bar { position: absolute; left: -23px; top: -1.5px; width: 46px; height: 3px;
+                         border-radius: 2px; background: rgba(214, 60, 44, .9);
+                         transform: translateY(-64px); }
+      .hud-health { left: 20px; bottom: 20px; display: none; color: #eef4f8;
+                    font-variant-numeric: tabular-nums; }
+      .hud-health.show { display: block; }
+      .hud-health .n { font-size: 22px; font-weight: 600; line-height: 1; }
+      .hud-health .u { font-size: 11px; color: #8fa3af; letter-spacing: .08em; margin-left: 3px; }
+
+      /* Ammo: wielding only, bottom-right (the speedometer's
+         spot — you can't drive and wield). Dims while the mag swaps. */
+      .hud-ammo { right: 20px; bottom: 20px; display: none; text-align: right;
+                  color: #eef4f8; font-variant-numeric: tabular-nums; }
+      .hud-ammo.show { display: block; }
+      .hud-ammo.reloading { opacity: .45; }
+      .hud-ammo .n { font-size: 22px; font-weight: 600; line-height: 1; }
+      .hud-ammo .u { font-size: 11px; color: #8fa3af; margin-left: 3px; }
+    `
+    document.head.appendChild(style)
+
+    this.buildCross()
+    this.buildSidebar()
+    this.wheel = this.el('hud hud-wheel')
+    this.speed = this.el('hud hud-speed')
+    this.speed.innerHTML = `<span class="n">0</span><span class="u">km/h</span>`
+    this.vig = this.el('hud hud-vig')
+    this.hitdir = this.el('hud hud-hitdir')
+    this.hitdir.innerHTML = `<span class="bar"></span>`
+    this.health = this.el('hud hud-health')
+    this.health.innerHTML = `<span class="n">100</span><span class="u">hp</span>`
+    this.ammo = this.el('hud hud-ammo')
+    this.ammo.innerHTML = `<span class="n">7</span><span class="u">/7</span>`
+  }
+
+  /** Ammo readout — null hides it (nothing wielded). */
+  setAmmo(a: { mag: number; size: number; reloading: boolean } | null): void {
+    const key = a === null ? null : a.mag * 1000 + a.size + (a.reloading ? 500000 : 0)
+    if (key === this.ammoKey) return
+    this.ammoKey = key
+    this.ammo.classList.toggle('show', a !== null)
+    this.ammo.classList.toggle('reloading', a?.reloading ?? false)
+    if (a !== null) {
+      ;(this.ammo.firstElementChild as HTMLElement).textContent = String(a.mag)
+      ;(this.ammo.lastElementChild as HTMLElement).textContent = `/${a.size}`
+    }
+  }
+
+  /**
+   * Health readout + low-health vignette floor. Hidden at
+   * full health on purpose — the HUD only speaks up once you're hurt. The
+   * floor eases via the vignette's CSS transition; damagePulse layers its
+   * spike on top.
+   */
+  setHealth(h: { hp: number; max: number } | null): void {
+    const val = h !== null && h.hp < h.max ? Math.ceil(h.hp) : null
+    this.vigFloor = h === null ? 0 : Math.min(0.85, Math.pow(Math.max(0, 1 - h.hp / h.max), 1.6))
+    if (val !== this.healthVal) {
+      this.healthVal = val
+      this.health.classList.toggle('show', val !== null)
+      if (val !== null) (this.health.firstElementChild as HTMLElement).textContent = String(val)
+    }
+    if (Math.abs(this.vigFloor - this.vigApplied) > 0.004) {
+      this.vigApplied = this.vigFloor
+      this.vig.style.opacity = String(this.vigFloor)
+    }
+  }
+
+  /** One hit landed: spike the vignette (decays back to the health floor via
+   *  the CSS transition) and flash the direction tick — `octant` is body-
+   *  local, 0 = ahead, clockwise, which matches screen space because the
+   *  pawn faces the camera look. */
+  damagePulse(octant: number): void {
+    const v = this.vig
+    v.style.transition = 'none'
+    v.style.opacity = String(Math.min(1, this.vigFloor + 0.4))
+    void v.offsetWidth // commit the spike before re-arming the decay
+    v.style.transition = 'opacity .5s ease-out'
+    v.style.opacity = String(this.vigFloor)
+    const d = this.hitdir
+    d.style.transform = `rotate(${octant * 45}deg)`
+    d.style.transition = 'none'
+    d.style.opacity = '1'
+    void d.offsetWidth
+    d.style.transition = 'opacity .6s ease-out'
+    d.style.opacity = '0'
+  }
+
+  /** In-vehicle speedometer (km/h). null hides it (out of vehicle); no-ops when
+   *  the rounded value is unchanged. */
+  setSpeed(kmh: number | null): void {
+    if (kmh === this.speedVal) return
+    this.speedVal = kmh
+    this.speed.classList.toggle('show', kmh !== null)
+    if (kmh !== null) (this.speed.firstElementChild as HTMLElement).textContent = String(kmh)
+  }
+
+  /** Bottom pill naming whatever claimed the wheel/mouse away from its default
+   *  (tool mode, beam reach) — null hides it. Set every frame; no-ops when
+   *  unchanged. */
+  setWheelHint(text: string | null): void {
+    if (text === this.wheelText) return
+    this.wheelText = text
+    this.wheel.classList.toggle('show', text !== null)
+    if (text !== null) this.wheel.textContent = text
+  }
+
+  private buildSidebar(): void {
+    const gear = this.el('hud hud-gear')
+    gear.textContent = '⚙'
+    gear.title = 'Settings (`)'
+    gear.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.toggle()
+    })
+
+    this.sidebar = this.el('hud hud-side')
+    const title = document.createElement('h3')
+    title.textContent = 'schizo'
+    // Settings sit ABOVE the stats on purpose: the reason to open this panel
+    // is usually to change something and watch the fps line react to it.
+    this.setSlot = document.createElement('div')
+    this.stats = document.createElement('div')
+    this.stats.className = 'stats'
+    this.help = document.createElement('div')
+    this.help.className = 'help'
+    this.sidebar.append(title, this.setSlot, this.stats, this.help)
+
+    // ` toggles the sidebar, whether pointer-locked or not. Page-lifetime
+    // listener by design — the app has no teardown path.
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Backquote') {
+        e.preventDefault()
+        this.toggle()
+      }
+    })
+  }
+
+  private toggle(): void {
+    this.open = !this.open
+    this.sidebar.classList.toggle('open', this.open)
+  }
+
+  /**
+   * Render the world's declared choices into the sidebar (ADR 0016). The HUD
+   * owns the widget and the remembering; the world owns what a pick MEANS —
+   * `onSelect` fires once here with the restored index so the world starts in
+   * the state the player last left it, not in its own default.
+   *
+   * `localStorage` is best-effort: a sandboxed iframe or a locked-down
+   * profile throws on access, and losing a graphics preference is not worth
+   * taking the HUD down for.
+   */
+  setSettings(specs: SettingSpec[]): void {
+    this.setSlot.replaceChildren()
+    for (const spec of specs) {
+      let index = readSettingIndex(spec.key, spec.options.length, spec.initial)
+
+      const wrap = document.createElement('div')
+      wrap.className = 'hud-set'
+      const lbl = document.createElement('div')
+      lbl.className = 'lbl'
+      lbl.textContent = spec.label
+      const row = document.createElement('div')
+      row.className = 'row'
+      const buttons = spec.options.map((option, i) => {
+        const b = document.createElement('button')
+        b.textContent = option
+        b.addEventListener('click', () => {
+          if (i === index) return
+          index = i
+          for (const [j, other] of buttons.entries()) other.classList.toggle('on', j === index)
+          writeSetting(spec.key, String(i))
+          spec.onSelect(i, option)
+        })
+        row.appendChild(b)
+        return b
+      })
+      buttons[index]?.classList.add('on')
+      wrap.append(lbl, row)
+      this.setSlot.appendChild(wrap)
+      spec.onSelect(index, spec.options[index] ?? '')
+    }
+  }
+
+  private buildCross(): void {
+    this.cross = this.el('hud hud-cross')
+    const span = (className: string, text = ''): void => {
+      const s = document.createElement('span')
+      s.className = className
+      s.textContent = text
+      this.cross.appendChild(s)
+    }
+    span('dot')
+    for (const corner of ['tl', 'tr', 'bl', 'br']) span(`c ${corner}`)
+    span('key', 'E')
+  }
+
+  setCursor(state: CursorState): void {
+    if (state === this.crossState) return
+    this.crossState = state
+    this.cross.className = `hud hud-cross cross-${state}`
+  }
+
+  setHelp(text: string): void {
+    this.help.textContent = text
+  }
+
+  private el(className: string): HTMLDivElement {
+    const d = document.createElement('div')
+    d.className = className
+    document.body.appendChild(d)
+    return d
+  }
+
+
+  update(s: HudStats): void {
+    let text =
+      `fps      ${s.fps.toFixed(0)}\n` +
+      `tick     ${s.tick}\n` +
+      `entities ${s.entities}\n` +
+      `bodies   ${s.bodies}\n` +
+      `draws    ${s.drawCalls}${s.gpuMs !== null ? ` · gpu ${s.gpuMs.toFixed(2)}ms` : ''}\n` +
+      (typeof s.cam.dist === 'number' && typeof s.cam.target === 'number'
+        ? `cam      ${s.cam.dist.toFixed(1)}→${s.cam.target.toFixed(1)}`
+        : 'cam      custom rig') +
+      (typeof s.cam.collided === 'number'
+        ? ` · clipped ${s.cam.collided.toFixed(2)}${s.cam.clipEnt !== null ? ` by ent ${s.cam.clipEnt}` : ''}`
+        : '') +
+      (s.cam.aiming ? ' · aim' : '') +
+      (s.cam.locked ? '' : ' · UNLOCKED') + '\n'
+    if (s.online) {
+      const ns = s.online.netSim
+      text +=
+        `net      client ${s.online.clientId} · ${s.online.peers} online\n` +
+        `behind   ${s.online.behind}t · playout ${s.online.playout}t · held ${s.online.held} · corr ${s.online.corrections}\n` +
+        (ns.lagMs || ns.jitterMs || ns.lossPct
+          ? `netsim   ${ns.lagMs}ms ±${ns.jitterMs}ms · ${ns.lossPct}% loss\n`
+          : '') +
+        (s.online.resyncing
+          ? `sync     RESYNCING…`
+          : `sync     ok${s.online.resyncs > 0 ? ` (${s.online.resyncs} resyncs)` : ''}`)
+    } else {
+      text += `net      offline (local sim)`
+    }
+    this.stats.textContent = text
+  }
+}

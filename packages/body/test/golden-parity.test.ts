@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest'
+import * as THREE from 'three'
+import { STOCK_MOVES } from '@schizo/client/moves'
+import { Registry } from '@schizo/engine'
+import { entities } from '../../engine/test/fixtures'
+import { views as fixtureViews } from '../../engine/test/fixtures/views'
+import { buildStage } from '@schizo/stage'
+import { fixturePack } from '../../client/test/fixture-pack'
+import { sampleBones } from '../../client/test/golden-util'
+import { SCENARIOS, type Scenario } from '@schizo/stage'
+import { DEFAULT_PAWN_TUNING, pawnEntity, pawnView } from '../src'
+import { deagle } from './fixtures/weapons/deagle'
+import { rifle } from './fixtures/weapons/rifle'
+
+/**
+ * Golden parity: the SHIPPED pawn (`pawnEntity(DEFAULT_PAWN_TUNING)`) must
+ * pose indistinguishably from the frozen fy fixture the golden digests pin —
+ * closing the coverage asymmetry where invariant 4 protected only the frozen
+ * copy while the package every world actually imports drifted unpinned.
+ *
+ * Method: run every studio scenario twice through the same stage harness —
+ * once with the frozen fixture (the goldens' world), once with the live pawn
+ * def + view swapped in — and compare bone transforms along the timeline.
+ * Runs are SEQUENTIAL, never interleaved: each boot reseeds the stage's
+ * pinned Math.random, and interleaving would split the cosmetic-jitter
+ * stream between the two rigs, failing parity spuriously.
+ *
+ * CONTRACT — re-scoped at schizo ADR 0026 R2, exercising the deliberate-divergence
+ * clause below: parity is the 4-decimal HUMAN contract (sampleBones) with a
+ * one-rounding-step tolerance, not raw digests. The standing doll gives the
+ * live pawn nine real ghosted bodies the fixture doesn't have, and Rapier's
+ * contact bookkeeping is ULP-sensitive to moving neighbors: 15 of 18
+ * scenarios still match BIT-FOR-BIT, but the contact-heavy three (hang ×2,
+ * wield+fire) drift up to exactly one last-digit rounding flip — solver
+ * noise, not behavior (measured at R2; a real pose regression moves bones
+ * ≥1e-2). The raw byte contract lives where it stays provable: the
+ * golden-pose / golden-scenarios digests on the fixture world, untouched.
+ *
+ * When the pawn package deliberately diverges from the fixture (a feel
+ * change), this test is the conscious casualty: re-scope it to the still-
+ * shared scenarios or retire it with an ADR line — never loosen digests.
+ */
+
+const liveRegistry = (): Registry => {
+  const r = new Registry()
+  for (const [name, def] of Object.entries(entities))
+    r.register(name, name === 'player' ? pawnEntity(DEFAULT_PAWN_TUNING, { wield: true }) : def)
+  // The wield+fire scenario stages the frozen weapon fixtures (same defs the
+  // stage's default registry adds — there is no live/frozen weapon pair).
+  r.register('deagle', deagle)
+  r.register('rifle', rifle)
+  return r
+}
+// The shipped pawn's moves are declared by content (ADR 0005); a test that
+// stages `pawnView()` directly has to say so, or the traversal scenarios have
+// no traversal.
+const livePawn = pawnView()
+const liveViews = {
+  ...fixtureViews,
+  player: { ...livePawn, rig: { ...livePawn.rig!, moves: STOCK_MOVES } },
+}
+
+/** One rounding step of the 4-decimal contract (~0.1 mm / 0.0001 rad) —
+ *  admits the measured solver noise, two orders under a real regression.
+ *  The epsilon-over covers the float error of the rounding itself. */
+const TOLERANCE = 1.0001e-4
+
+/** Sample cadence: every 30th tick + the final tick — dense enough that a
+ *  divergence names its onset window, cheap enough to run all scenarios. */
+const sampleTicks = (s: Scenario): number[] => {
+  const out: number[] = []
+  for (let t = 0; t < s.ticks; t += 30) out.push(t)
+  if (!out.includes(s.ticks - 1)) out.push(s.ticks - 1)
+  return out
+}
+
+async function runSamples(s: Scenario, live: boolean): Promise<Record<string, Record<string, number[]>>> {
+  const stage = await buildStage(
+    s,
+    new THREE.Scene(),
+    live ? { registry: liveRegistry(), views: liveViews } : fixturePack(),
+  )
+  const ticks = sampleTicks(s)
+  const out: Record<string, Record<string, number[]>> = {}
+  const last = ticks[ticks.length - 1]
+  for (let t = 0; t <= last; t++) {
+    stage.stepOne(t)
+    if (ticks.includes(t)) out[`t${t}`] = sampleBones(stage.rig, stage.pawnId)
+  }
+  stage.dispose()
+  return out
+}
+
+describe('shipped pawn ≡ frozen fixture (golden parity)', () => {
+  // Knockdown scenarios are studio-only and cannot be compared here: they
+  // ragdoll the pawn, and the frozen fixture has no doll at all (it still
+  // uses the pre-0027 op swap). Parity is a claim about the SHARED pose
+  // pipeline, and a scenario the fixture cannot physically perform is
+  // outside it. They earn their coverage in the body package's own get-up
+  // suites instead.
+  for (const scenario of SCENARIOS.filter((s) => s.group !== 'Knockdown')) {
+    it(`${scenario.name} — bone parity within one rounding step`, async () => {
+      const fixture = await runSamples(scenario, false)
+      const live = await runSamples(scenario, true)
+      for (const [tick, bones] of Object.entries(fixture)) {
+        for (const [bone, comps] of Object.entries(bones)) {
+          const got = live[tick]?.[bone]
+          expect(got, `${scenario.name} ${tick} ${bone} missing on the live rig`).toBeDefined()
+          for (let c = 0; c < comps.length; c++) {
+            const d = Math.abs(comps[c] - got![c])
+            if (d > TOLERANCE) {
+              expect.fail(
+                `${scenario.name} ${tick} ${bone}[${c}]: fixture=${comps[c]} live=${got![c]} (Δ ${d} > ${TOLERANCE})`,
+              )
+            }
+          }
+        }
+      }
+    })
+  }
+})

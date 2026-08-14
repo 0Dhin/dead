@@ -1,0 +1,85 @@
+# Decisions — the ADR index
+
+Every non-obvious call gets a numbered record here, cited from code
+(`// ADR 0002: …`). This list stays complete.
+
+## Two numbering systems — read this before following a citation
+
+Citations come in two forms, and the prefix is what tells them apart:
+
+- **`ADR 0002`** (bare) — *this* repo. The table below.
+- **`schizo ADR 0018`** (repo-prefixed) — an **ancestor's** ADR, carried
+  over with the code it explains. The cited ones live in
+  [`ancestors/`](ancestors/).
+
+The numbers overlap and mean different things: this repo's 0007 is
+"bodies come in sizes"; schizo's 0007 is the vehicle kit. Always read the
+prefix. A bare number never refers to an ancestor.
+
+## Prehistory
+
+This kit distills three earlier attempts. Their ADRs are its prehistory:
+
+- **fy** — the game whose repo shape this kit copies; determinism,
+  sim/view split, copy-portability all born there.
+- **tapestry** — fy inverted into a framework; entity folders as copy
+  units, WebGPU-only, the vehicle-kit extraction and its revert (the
+  two-consumer lesson).
+- **schizo** — tapestry re-aimed at the authoritative model; the active
+  ragdoll, one body. Its PLAN.md v4 is the blueprint this kit executed.
+
+Those repos are not public. Every ancestor ADR this codebase actually
+cites has been copied into [`ancestors/`](ancestors/) so the citation
+resolves without them — 21 records, unedited, each with a header saying
+what it is. Their internal paths and commands are the ancestor's; the
+*decision* is what carried over.
+
+## This repo
+
+| # | Title |
+|---|---|
+| [0001](0001-distilled-from-schizo.md) | Distilled from schizo: one site, packages or content, no codegen |
+| [0002](0002-authoritative-server.md) | The authoritative server, and what survived of authority |
+| [0003](0003-the-world-is-content.md) | The world is just another content folder |
+| [0004](0004-no-learned-motion-in-the-sim.md) | No learned motion in the sim domain; bake offline or not at all |
+| [0005](0005-moves-are-declared-not-named.md) | Movement states declare what they suppress; the driver stops naming them |
+| [0006](0006-tone-is-replicated.md) | Muscle tone is replicated, not re-guessed by the renderer |
+| [0007](0007-bodies-come-in-sizes.md) | Bodies come in sizes: the per-region morph returns |
+| [0008](0008-the-proximity-sense.md) | The proximity sense: `ctx.nearby`, so a body can brace before impact |
+| [0009](0009-the-doll-hibernates.md) | The doll hibernates: an audience-aware LOD for the standing doll |
+| [0010](0010-creature-lod-is-distance-not-capability.md) | Creature LOD is DISTANCE, not capability |
+| [0011](0011-a-light-is-built-once-and-dimmed.md) | A light is built ONCE and dimmed, never added and removed |
+| [0012](0012-the-horde-is-not-a-sum-of-creatures.md) | The horde is not a sum of creatures: depth LOD and the attack budget |
+| [0013](0013-flow-over-procedural-ground.md) | Flow over procedural ground |
+| [0014](0014-the-drawn-gun-rides-the-drawn-hand.md) | The drawn gun rides the drawn hand (wield contact; aim-true ballistics carry the truth) |
+| [0015](0015-a-limb-is-a-row-in-a-table.md) | A limb is a row in a table: dismemberment without a mesh pipeline |
+| [0016](0016-the-look-reacts-but-the-pipeline-is-built-once.md) | The look reacts, but the pipeline is built once |
+
+## Ancestors (cited from this codebase)
+
+Copied in unedited from the ancestor repos named above. Cite them **with
+the prefix** — `schizo ADR 0026`, never `ADR 0026`.
+
+| # | Title |
+|---|---|
+| [schizo 0001](ancestors/schizo-0001-sim-view-def-split.md) | Sim/view def split: ops-vs-draw is the rule |
+| [schizo 0002](ancestors/schizo-0002-pawn-is-world-content.md) | The pawn is world content |
+| [schizo 0004](ancestors/schizo-0004-anim-v1-shape.md) | The v1 animation shape |
+| [schizo 0006](ancestors/schizo-0006-body-morph-size-mechanic.md) | Body morph as a size mechanic |
+| [schizo 0009](ancestors/schizo-0009-humanoid-profile-is-modules-not-data.md) | The humanoid profile is modules, not data |
+| [schizo 0010](ancestors/schizo-0010-take-on-interact.md) | Take on interact |
+| [schizo 0011](ancestors/schizo-0011-world-content-hash.md) | The world content hash |
+| [schizo 0012](ancestors/schizo-0012-script-state-publication.md) | Script state publication |
+| [schizo 0013](ancestors/schizo-0013-hub-driven-lane.md) | The hub-driven lane, and the six-lane entity contract |
+| [schizo 0014](ancestors/schizo-0014-hit-op.md) | The hit op |
+| [schizo 0015](ancestors/schizo-0015-webgpu-only-rendering.md) | WebGPU-only rendering |
+| [schizo 0016](ancestors/schizo-0016-tsl-world-materials.md) | TSL world materials |
+| [schizo 0017](ancestors/schizo-0017-world-owned-environment.md) | The world owns its environment |
+| [schizo 0018](ancestors/schizo-0018-entity-folders-are-copy-portable.md) | Entity folders are copy-portable |
+| [schizo 0020](ancestors/schizo-0020-vehicle-kit-returns-to-world-content.md) | The vehicle kit returns to world content |
+| [schizo 0021](ancestors/schizo-0021-surface-tags.md) | Surface tags |
+| [schizo 0022](ancestors/schizo-0022-tire-grip-model.md) | The tire grip model |
+| [schizo 0024](ancestors/schizo-0024-procedural-skin-over-the-prim-rig.md) | Procedural skin over the prim rig |
+| [schizo 0025](ancestors/schizo-0025-one-body-prim-and-vrm.md) | One body: prim and VRM |
+| [schizo 0026](ancestors/schizo-0026-active-ragdoll-one-pose-pipeline.md) | The active ragdoll: one pose pipeline |
+| [schizo 0027](ancestors/schizo-0027-the-ragdoll-is-the-doll.md) | The ragdoll is the doll |

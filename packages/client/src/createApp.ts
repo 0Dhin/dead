@@ -1,0 +1,1061 @@
+import { DT, TICK_RATE, Registry, SimWorld, bodyIdOf, qAxisAngle, qConj, qFromYawPitch, qMul, qNorm, qRotate, resolveFactory, vAdd, vScale, type V3 } from '@schizo/engine'
+import { AnimFlags, AnimState, Buttons, deriveBodyDims, verifyReplay, type BodyMorph, type Replay } from '@schizo/engine'
+import { DEFAULT_INTERACTION, defaultHelpText, type CameraFrame, type SchizoApp, type SchizoAppOptions } from './api'
+import { PrimPools, type CustomPoolMaterial } from './render/pools'
+import { LampSync } from './render/lamps'
+import { SpinSync } from './render/spin'
+import { WheelSync } from './render/wheels'
+import { AudioSync } from './render/audio'
+import { EmitterSync } from './render/emitters'
+import { VehicleFxState } from './render/vehicleFx'
+import { SkidSync } from './render/skids'
+import { hullSlip } from './render/vehicleSlip'
+import { AvatarSync } from './render/avatar'
+import { ModelSync } from './render/models'
+import { makeView, defaultEnvironment } from './render/view'
+import { InputController } from './input/input'
+import { DefaultHud } from './ui/default-hud'
+import { ToolController, type ToolActions } from './tools/tool'
+import { grabTool } from './tools/grab'
+import { PlaceTool } from './tools/place'
+import { deleteTool } from './tools/delete'
+import { DefaultCameraRig } from './render/default-camera'
+import { CameraJuice, WALLRUN_CAM_ROLL, DRIFT_ROLL_GAIN, DRIFT_ROLL_MAX } from './render/camera'
+import { AimSystem, type HeldInfo } from './render/aim'
+import { RigRenderer } from './render/rig'
+import { ShotFX } from './render/fx'
+import { pawnStateOf, weaponStateOf, wieldedWeaponOf } from './pawn-state'
+import type { OnlineGame } from './net/session'
+import { LocalAuthority, RemoteAuthority, type Authority } from './net/authority'
+
+// Remote-shot tracer cap (m): how far a derived tracer flies when its probe
+// ray hits nothing. Purely visual — the shooter's replica already applied the
+// real ballistics; this only has to read right at spectator distances.
+const REMOTE_TRACER_RANGE = 120
+
+// Rightward component of a hit's from-octant (pawn-state
+// lastHit) — drives the victim's yaw kick away from the source.
+const HIT_OCT_RIGHT = [0, 0.7071, 1, 0.7071, 0, -0.7071, -1, -0.7071]
+
+/**
+ * Wire a full schizo client: registry, render pools/rigs/lamps/spin/wheels,
+ * input, tools, camera + HUD (defaults or the world's overrides), the online
+ * session (or the ?offline local sequencer with the same op mirrors the hub
+ * runs), and the frame loop. This is fy's app.ts inverted into a library:
+ * the world supplies defs/views/pawn/bootstrap; the framework supplies
+ * everything else.
+ */
+export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp> {
+  const views = opts.views ?? {}
+  const pawnOpts = opts.pawn
+  const interaction = pawnOpts?.interaction ?? DEFAULT_INTERACTION
+  const protectedDefs = opts.protectedDefs ?? ['ground', ...(pawnOpts ? [pawnOpts.def] : [])]
+  // Crash-out policy, validated at the door (mirrors createHub). Default
+  // null since schizo ADR 0027: crashes resolve on the pawn's own standing doll,
+  // so no crash-out entity exists to demand; a world that still wants the
+  // legacy swap names its def explicitly.
+  const ragdollDef = pawnOpts ? (pawnOpts.ragdollDef ?? null) : null
+  if (ragdollDef !== null && !(ragdollDef in opts.defs)) {
+    throw new Error(
+      `pawn.ragdollDef '${ragdollDef}' is not in this world's defs. Register it, ` +
+        `point ragdollDef at the right name, or set ragdollDef: null to disable crash-out.`,
+    )
+  }
+
+  const registry = new Registry()
+  for (const [name, def] of Object.entries(opts.defs)) registry.register(name, def)
+
+  const view = await makeView(opts.mount)
+  // The world owns the look (sky/fog/lights/grid): its hook runs against the
+  // live view before the first frame, or the stock environment fills in.
+  // Whatever it RETURNS is the live handle (ADR 0016): `update` runs each
+  // frame before the draw, `settings` goes into the HUD sidebar. A hook that
+  // returns nothing is a static look, which is the common case.
+  const environment = (opts.environment ?? defaultEnvironment)(view) || null
+  const pools = new PrimPools(view.scene)
+  const rig = new RigRenderer(
+    pools,
+    views,
+    pawnOpts ? { half: pawnOpts.capsuleHalf, halfCrouched: pawnOpts.capsuleHalfCrouched } : undefined,
+  )
+  // The scene arg turns on real beams for lamp groups that declare one
+  // (ViewDef.lamps → LampBeam); tint-only groups don't touch it.
+  const lamps = new LampSync(pools, views, view.scene)
+  const models = new ModelSync(view.scene, views, pools)
+  const avatars = new AvatarSync(view.scene, views, rig)
+  const audio = new AudioSync(view.scene, views, view.camera)
+  const spins = new SpinSync(pools, views)
+  const wheels = new WheelSync(pools, views)
+  const vehicleFx = new VehicleFxState(views)
+  const emitters = new EmitterSync(view.scene, views, view.camera)
+  const skids = new SkidSync(view.scene, views, view.camera)
+  const input = new InputController(view.renderer.domElement)
+  const hud = opts.hud === null ? null : (opts.hud ?? new DefaultHud())
+  hud?.mount(opts.mount ?? document.body)
+  // Read once, after mount: the world declares what it wants offered, the HUD
+  // decides how to draw it, and the framework stays ignorant of what any of
+  // it means (ADR 0016). A HUD with no settings support just drops them.
+  if (environment?.settings?.length) hud?.settings?.(environment.settings)
+  const cameraRig = opts.camera ?? new DefaultCameraRig()
+  const helpText = opts.help ?? defaultHelpText
+
+  // schizo ADR 0016: a view's material factory gives that def's prims their own
+  // (still instanced) pools. The def module keeps the factory type loose to
+  // stay three-free; this is the render layer, so it narrows.
+  const materialViews = new Map<string, CustomPoolMaterial>()
+  // Per-part material overrides (tyres/rims): defName → part → pool material.
+  const partMaterialViews = new Map<string, Map<string, CustomPoolMaterial>>()
+  for (const [name, v] of Object.entries(views)) {
+    if (v.material) materialViews.set(name, { key: name, make: v.material as CustomPoolMaterial['make'] })
+    if (v.partMaterial) {
+      // Dedupe by factory REFERENCE so parts sharing one factory (all four
+      // wheels → `tireMaterial`) share ONE pool; each distinct factory gets a
+      // stable per-def key.
+      const byFactory = new Map<() => unknown, CustomPoolMaterial>()
+      const byPart = new Map<string, CustomPoolMaterial>()
+      let i = 0
+      for (const [part, make] of Object.entries(v.partMaterial)) {
+        let cpm = byFactory.get(make)
+        if (!cpm) {
+          cpm = { key: `${name}:pm${i++}`, make: make as CustomPoolMaterial['make'] }
+          byFactory.set(make, cpm)
+        }
+        byPart.set(part, cpm)
+      }
+      partMaterialViews.set(name, byPart)
+    }
+  }
+
+  // `world` is assigned before first render either way; hooks capture it lazily.
+  let world: SimWorld
+  const wirePools = (w: SimWorld): void => {
+    // rec.defName, not an entities lookup: onBodyAdded fires BEFORE the
+    // entity registers on both the spawn and snapshot paths.
+    w.onBodyAdded = (rec) =>
+      pools.add(rec, partMaterialViews.get(rec.defName)?.get(rec.part) ?? materialViews.get(rec.defName))
+    w.onBodyRemoved = (rec) => pools.remove(rec)
+  }
+
+  // --- Which Authority owns this world. 'solo' (the default) never touches
+  // the session module: the import below is DYNAMIC so a solo game's bundle
+  // does not contain the netcode at all. `?offline` still forces solo on a
+  // match game, for debugging without a hub.
+  const netMode = opts.net ?? 'solo'
+  const urlParams = new URLSearchParams(location.search)
+  // ?smoothdebug probe state — permanently available, URL-gated.
+  const smoothDebug = urlParams.has('smoothdebug')
+  // ?rigdebug probe — wield-pairing gates + animState edges.
+  rig.debugPairing = urlParams.has('rigdebug')
+  let smoothPrevClock: number | null = null
+  let smoothPrevCorrections = 0
+  let online: OnlineGame | null = null
+  if (netMode === 'match' && urlParams.get('offline') === null) {
+    // DEFAULT_PORT rides this same dynamic module on purpose: importing it
+    // statically would pull @schizo/engine/net — the whole wire — back into
+    // every solo bundle for the sake of one integer.
+    const { connectOnline, DEFAULT_PORT } = await import('./net/session')
+    const serverUrl = urlParams.get('server') ?? `ws://${location.hostname}:${DEFAULT_PORT}`
+    const netSim = {
+      lagMs: Number(urlParams.get('lag') ?? 0),
+      jitterMs: Number(urlParams.get('jitter') ?? 0),
+      lossPct: Number(urlParams.get('loss') ?? 0),
+    }
+    // Send the pawn's chosen spawn params in the hello, so
+    // the HUB spawns the pawn at the right size — online the hub owns the spawn,
+    // so the offline spawnParams merge (below) never reaches it.
+    //
+    // Retry UNTIL THE HUB ANSWERS. ?net=match is an explicit ask for a
+    // match: falling back to a silently-playable offline world gave two
+    // players two parallel universes ("we see different things happening" —
+    // they did). A hub restart takes seconds; a banner + patience beats a
+    // wrong world. ?offline remains the explicit escape hatch.
+    const bootBanner = (text: string): void => {
+      let el = document.getElementById('schizo-net-banner') as HTMLDivElement | null
+      if (!el) {
+        el = document.createElement('div')
+        el.id = 'schizo-net-banner'
+        el.style.cssText =
+          'position:fixed;top:0;left:0;right:0;z-index:100;padding:10px 16px;' +
+          'background:#b91c1c;color:#fff;font:600 15px/1.4 system-ui,sans-serif;' +
+          'text-align:center;letter-spacing:.02em;pointer-events:none;'
+        document.body.appendChild(el)
+      }
+      el.textContent = text
+    }
+    for (let attempt = 0; !online; attempt++) {
+      if (attempt > 0) {
+        bootBanner(`MATCH SERVER UNREACHABLE — retrying (${attempt})… start the hub, or add ?offline to play solo.`)
+        await new Promise((r) => setTimeout(r, 2000))
+      }
+      online = await connectOnline(serverUrl, registry, netSim, wirePools, pawnOpts?.spawnParams, opts.worldHash)
+    }
+    document.getElementById('schizo-net-banner')?.remove()
+  }
+
+  // --- The Authority seam (net/authority.ts). Everything past this line talks
+  // to ONE interface: solo runs the sim in this tab, a match runs it in the
+  // hub, and no gameplay code below can tell the difference. Keeping solo on
+  // this path is what makes `net: 'match'` a swap rather than a port.
+  const auth: Authority = online
+    ? new RemoteAuthority(online)
+    : await LocalAuthority.create({
+        registry,
+        seed: 7,
+        bootstrap: opts.bootstrap,
+        wireWorld: wirePools,
+        pawn: pawnOpts
+          ? { def: pawnOpts.def, spawnPos: pawnOpts.spawnPos, spawnParams: pawnOpts.spawnParams, identity: pawnOpts.identity }
+          : undefined,
+        ragdollDef,
+        // ?record — capture the session as a verifiable Replay. Read it with
+        // `__schizo.replay()` in the console; a bug report becomes a file.
+        record: urlParams.has('record'),
+        worldHash: opts.worldHash,
+      })
+  world = auth.world
+  const clientId = auth.clientId
+  // null in pawnless (spectator) games: nothing spawns for the local client.
+  const playerId = auth.playerId
+
+  // --- Tools: every action is an op; only the sequencer differs.
+  const placeTool = new PlaceTool(view.scene, opts.defs, views)
+  const tools = new ToolController(opts.tools ?? [grabTool(), placeTool, deleteTool(protectedDefs)])
+  const juice = new CameraJuice()
+  // Crosshair probe + highlight (reactive crosshair, hover tint, brackets).
+  const aim = new AimSystem(view.scene, pools, interaction)
+  // Muzzle flash + tracer for the local pawn's shots.
+  const fx = new ShotFX(view.scene, audio.listener)
+  let lastShotSeen = 0
+  // Victim feedback: last-seen tick of a hit landed on OUR
+  // pawn — the edge kicks the camera. Seeded high-water on first read so a
+  // join/resync never replays an old hit.
+  let lastHitSeen = -1
+  // Remote guns' last-seen action seq (the fire one-shot lane), keyed by
+  // entity id — a fresh sighting records without flashing (joining mid-match
+  // must not replay an old shot).
+  const shotSeqSeen = new Map<number, number>()
+  // Only BEAM holds use the reach wheel — carry mode rides a fixed anchor
+  // and ignores reach, so routing its wheel to reach just eats the zoom.
+  const isBeamHolding = (): boolean => {
+    if (playerId === null) return false
+    const ent = world.entities.get(playerId)
+    return pawnStateOf(ent).held?.mode === 'beam'
+  }
+  // Wheel priority: tool claim → beam reach → camera zoom. While driving
+  // the tools are inactive, so the wheel always zooms (as the HUD says).
+  input.onWheel = (dir) => {
+    if (drivingId === null && tools.handleWheel(dir)) return true
+    if (drivingId === null && isBeamHolding()) return false
+    cameraRig.zoom?.(dir)
+    return true
+  }
+  // Transient one-liner in the help row (server rejections, hitch events).
+  let notice = ''
+  let noticeUntil = 0
+  const showNotice = (text: string): void => {
+    notice = text
+    noticeUntil = performance.now() + 4000
+  }
+  // PERSISTENT full-width banner for connection truth. A 4 s notice was the
+  // only sign a tab had dropped to offline-local, after which it kept taking
+  // input as a parallel universe — two such tabs literally show two different
+  // games. Connection state must be unmissable.
+  const showBanner = (text: string): void => {
+    let el = document.getElementById('schizo-net-banner') as HTMLDivElement | null
+    if (!el) {
+      el = document.createElement('div')
+      el.id = 'schizo-net-banner'
+      el.style.cssText =
+        'position:fixed;top:0;left:0;right:0;z-index:100;padding:10px 16px;' +
+        'background:#b91c1c;color:#fff;font:600 15px/1.4 system-ui,sans-serif;' +
+        'text-align:center;letter-spacing:.02em;pointer-events:none;'
+      document.body.appendChild(el)
+    }
+    el.textContent = text
+  }
+  if (auth.session) {
+    auth.session.onServerNotice = showNotice
+    auth.session.onClosed = () => {
+      // Rejoin by reload: the boot path retries the hub 3× over ~6 s, so a
+      // hub restart heals itself; a hub that stays down lands in offline
+      // mode WITH the banner below — never silently.
+      showBanner('CONNECTION LOST — rejoining…')
+      setTimeout(() => location.reload(), 1500)
+    }
+  }
+
+  const toolActions: ToolActions = {
+    spawn(def, pos, rot, params) {
+      auth.spawn(def, pos, rot, params)
+    },
+    despawn(id) {
+      auth.despawn(id)
+    },
+    joint(kind, a, b, anchorA, anchorB, axis) {
+      auth.joint(kind, a, b, anchorA, anchorB, axis)
+    },
+    freeze(id, on) {
+      auth.freeze(id, on)
+    },
+  }
+
+  // Runtime defs (prefab ops from the op lane / late-join baseline) land in
+  // the place palette on every replica — no tool creates them here, but a
+  // peer's might, and placed prefabs must work everywhere.
+  const paletteAdd = (name: string): void =>
+    placeTool.addPrefab(name, resolveFactory(registry.get(name).parts, {}))
+  world.reconfigure({
+    onDefAdded: (name) => paletteAdd(name),
+  })
+  for (const name of Object.keys(registry.runtimeDefs())) paletteAdd(name)
+
+  // Tool rays start at the camera, not the eye: with the framing offset the
+  // pawn no longer marks screen center, so this keeps the crosshair exact.
+  const aimRay = (): { origin: V3; dir: V3 } => ({
+    origin: [view.camera.position.x, view.camera.position.y, view.camera.position.z],
+    dir: qRotate(qFromYawPitch(input.yaw, input.pitch), [0, 0, -1]),
+  })
+  document.addEventListener('keydown', (e) => {
+    if (!input.locked) return
+    // Keyboard zoom (-/= like map apps): a fallback that goes STRAIGHT to the
+    // camera, bypassing the whole wheel pipeline (palette/beam claims, wheel
+    // event delivery — which has wedged under pointer lock on Wayland). If
+    // the wheel ever dies again, these still zoom, and whether they work
+    // splits "events lost" from "camera stuck" in one keypress.
+    if (e.code === 'Minus') return cameraRig.zoom?.(1)
+    if (e.code === 'Equal') return cameraRig.zoom?.(-1)
+    if (e.code === 'KeyH' && drivingId !== null) {
+      tryUnhitch()
+      return
+    }
+    // X (recover) while hitched: the vehicle's recover script refuses to
+    // teleport a jointed rig (it would leave the trailer behind and yank the
+    // hitch), so say why nothing happened. Don't return — X still feeds the
+    // input frame. (This hint sat on F from before recover moved to X, which
+    // had it firing on the headlight key — a toggle that works fine hitched.)
+    if (e.code === 'KeyX' && drivingId !== null && hitchJointId !== null) {
+      showNotice('unhitch first — press H')
+    }
+    tools.handleKey(e.code)
+  })
+  // While a weapon is wielded the gun owns the mouse — LMB fires, G tosses —
+  // so tools (place/delete/…) are suspended whatever the tool mode, and the
+  // fire/toss buttons must reach the pawn script. One source of truth for both
+  // the tool-click guard and the button strip below.
+  const pawnWieldingNow = () =>
+    playerId !== null && ((world.entities.get(playerId)?.animFlags ?? 0) & AnimFlags.WIELD) !== 0
+
+  // First gesture unlocks WebAudio (autoplay policy) — any click will do.
+  view.renderer.domElement.addEventListener('mousedown', () => audio.resume())
+  // Keyboard counts as the user gesture too — kills the autoplay warning for
+  // key-first sessions (studio scrubbing, ?avatar viewing).
+  document.addEventListener('keydown', () => audio.resume(), { once: true })
+  view.renderer.domElement.addEventListener('mousedown', (e) => {
+    if (!input.locked || e.button !== 0 || tools.activeId === 'grab' || drivingId !== null || pawnWieldingNow())
+      return
+    if (playerId === null) return
+    const { origin, dir } = aimRay()
+    tools.click(world, origin, dir, playerId, toolActions)
+  })
+
+  // Per-tick smoothing of the aim-corrected look, scaled by (1 − weight) so it
+  // only softens the near-wall fade band and is a NO-OP at range (zero aim lag).
+  // Set to 1 to disable the smooth (keep the fade). Runs at sim-tick cadence.
+  const AIM_CORRECT_SMOOTH = 0.35
+  // TRUE modular wrap to [-π, π] — not a single-step one. The correction's
+  // atan2 yaw is wrapped while the mouse yaw ACCUMULATES (2π per net full
+  // turn); a single ±2π step only covers deltas within 3π, so past one net
+  // turn a residual 2πk survived into the weighted blend and the sampled yaw
+  // landed BETWEEN two representations a full turn apart — the pawn faced
+  // (and ran) a genuinely wrong direction, worse the longer the session.
+  const wrapPi = (a: number): number => a - Math.round(a / (Math.PI * 2)) * Math.PI * 2
+  let aimYaw = Number.NaN
+  let aimPitch = Number.NaN
+
+  // Grab/throw only reach the pawn script in grab mode — or, while wielding,
+  // as the fire/toss channel (GRAB=fire, THROW=toss) regardless of tool mode.
+  const sampleFrame = () => {
+    const f = input.sample()
+    if (tools.activeId !== 'grab' && !pawnWieldingNow()) f.buttons &= ~(Buttons.GRAB | Buttons.THROW)
+    // Aim correction: re-derive look angles as eye→crosshair-point, so the
+    // sim's eye ray lands exactly where the crosshair shows despite the
+    // camera's shoulder offset. Faded toward the raw mouse yaw as the crosshair
+    // nears a wall (c.weight), where the parallax correction is unstable and
+    // snaps the facing back and forth; a light (1−weight)-scaled smooth eases
+    // the fade band. Skipped while driving — the pawn's eye isn't the aim frame.
+    if (drivingId === null && playerId !== null) {
+      const c = aim.correction(playerEyePos(1))
+      if (c) {
+        const targetYaw = f.yaw + wrapPi(c.yaw - f.yaw) * c.weight
+        const targetPitch = f.pitch + (c.pitch - f.pitch) * c.weight
+        const sm = AIM_CORRECT_SMOOTH + (1 - AIM_CORRECT_SMOOTH) * c.weight // → 1 (instant) at range
+        if (Number.isNaN(aimYaw)) {
+          aimYaw = targetYaw
+          aimPitch = targetPitch
+        } else {
+          aimYaw += wrapPi(targetYaw - aimYaw) * sm
+          aimPitch += (targetPitch - aimPitch) * sm
+        }
+        f.yaw = aimYaw
+        f.pitch = aimPitch
+      } else {
+        aimYaw = Number.NaN // re-engage snaps to the current raw yaw, no stale lag
+      }
+    }
+    return f
+  }
+
+  // Driving = possessing any entity other than my pawn.
+  let drivingId: number | null = null
+  const detectDriving = (): void => {
+    drivingId = null
+    for (const ent of world.entities.values()) {
+      if (ent.possessedBy === clientId && ent.id !== playerId) {
+        drivingId = ent.id
+        return
+      }
+    }
+  }
+  // A hideRider drives-seat is a BODY DOUBLE — the crash/death ragdoll: the
+  // possessed entity REPLACES your body rather than carrying it. Camera
+  // follow and tool lockout still apply (you ARE that tumbling thing), but
+  // driving-flavored HUD (speedometer, drive help) must stay off: a corpse
+  // showing km/h reads as a bug, because it is one (combat ledger, HIT-3
+  // follow-up).
+  const bodyDoubleRide = (): boolean => {
+    if (drivingId === null) return false
+    const ent = world.entities.get(drivingId)
+    return ent?.def.seats?.[ent.possessedSeat]?.hideRider === true
+  }
+
+  // Tow hitch: back the driven vehicle's tow ball under a trailer coupler at a
+  // crawl and it clunks on by itself — no key, no label; H unhitches. The op
+  // couples the vehicle's `hitch` point to the nearest `hitchBall` entity with
+  // a SPHERICAL (ball) joint at the TRUE authored anchors, `mate` seating the
+  // trailer exactly onto the ball first (see the joint op) — so the coupling is
+  // visibly mated AND born satisfied. Both sides are DEF CAPABILITIES (not def
+  // names), so a new tow vehicle or trailer works here untouched (schizo ADR 0010).
+  //
+  // Spherical, not revolute: a real hitch IS a ball. An unhitched trailer rests
+  // nose-down on its tongue, so at connect time its axes never align with the
+  // truck's — a revolute would constrain that tilt and the solver would correct
+  // the whole pitch error in one step, kicking both bodies airborne.
+  const HITCH_COUPLE = 0.6 // m ball-to-coupler — forgiving capture zone: the mate carries the last bit so a rough back-up still clunks on
+  const HITCH_REARM = 1.2 // m — after unhitch, pull the ball this far away before it can couple again (stays above the couple zone)
+  const HITCH_MAX_SPEED = 2.5 // crawl-ish — you back onto a coupler; a gentle roll-up still takes
+  let hitchJointId: number | null = null
+  let hitchArmed = true
+  // Nearest hitchBall within the re-arm radius (the widest distance the logic
+  // cares about) for the driven vehicle — null when not driving a hitch vehicle
+  // or nothing is near.
+  // The hull-root part a hitch/hitchBall anchor lives in: the def's named
+  // `part`, else the entity's FIRST part (like the camera-focus code) — never
+  // a hardcoded 'chassis', so a differently-rooted tow vehicle needs no edit.
+  const firstPart = (ent: { partIds: Map<string, number> }): string => ent.partIds.keys().next().value!
+  const hitchTarget = (): { id: number; d: number; ballLocal: V3; ballPart: string } | null => {
+    if (drivingId === null) return null
+    const tower = world.entities.get(drivingId)
+    const hitch = tower?.def.hitch
+    if (!tower || !hitch) return null
+    const trec = world.bodies.get(tower.partIds.get(hitch.part ?? firstPart(tower))!)?.rb
+    if (!trec) return null
+    const tt = trec.translation(), tq = trec.rotation()
+    const hw = vAdd([tt.x, tt.y, tt.z], qRotate([tq.x, tq.y, tq.z, tq.w], hitch.anchor))
+    let best: { id: number; d: number; ballLocal: V3; ballPart: string } | null = null
+    let bestD = HITCH_REARM
+    for (const ent of world.entities.values()) {
+      const ball = ent.def.hitchBall
+      if (!ball || ent.id === tower.id) continue
+      const ballPart = ball.part ?? firstPart(ent)
+      const rec = world.bodies.get(ent.partIds.get(ballPart)!)?.rb
+      if (!rec) continue
+      const bt = rec.translation(), bq = rec.rotation()
+      const bw = vAdd([bt.x, bt.y, bt.z], qRotate([bq.x, bq.y, bq.z, bq.w], ball.anchor))
+      const d = Math.hypot(hw[0] - bw[0], hw[1] - bw[1], hw[2] - bw[2])
+      if (d < bestD) { bestD = d; best = { id: ent.id, d, ballLocal: ball.anchor, ballPart } }
+    }
+    return best
+  }
+  // Runs every frame while driving: couples when armed, in the zone, and slow.
+  const autoHitch = (): void => {
+    if (drivingId === null || hitchJointId !== null) return
+    const tower = world.entities.get(drivingId)
+    const hitch = tower?.def.hitch
+    if (!tower || !hitch) return
+    const best = hitchTarget()
+    // Hysteresis: an unhitch disarms; only clearing the re-arm radius re-arms,
+    // so dropping a trailer doesn't instantly pick it back up.
+    if (best === null) {
+      hitchArmed = true
+      return
+    }
+    if (!hitchArmed || best.d > HITCH_COUPLE) return
+    const trec = world.bodies.get(tower.partIds.get(hitch.part ?? firstPart(tower))!)!.rb
+    const lv = trec.linvel()
+    if (Math.hypot(lv.x, lv.y, lv.z) > HITCH_MAX_SPEED) return
+    const a = { ent: drivingId, part: hitch.part ?? firstPart(tower) }
+    const b = { ent: best.id, part: best.ballPart }
+    hitchJointId = auth.hitch(a, b, hitch.anchor, best.ballLocal)
+    showNotice('trailer hitched')
+  }
+  const tryUnhitch = (): void => {
+    if (hitchJointId === null) return
+    auth.unjoint(hitchJointId)
+    hitchJointId = null
+    hitchArmed = false
+    showNotice('unhitched')
+  }
+
+  // Crouch lowers the eye: the sim's ray snaps, but the camera/aim eye eases
+  // so the view dips instead of popping.
+  const EYE_H = pawnOpts?.eyeHeight ?? 1.6
+  const EYE_H_CROUCHED = pawnOpts?.eyeHeightCrouched ?? 1.1
+  let camEyeH = EYE_H
+  // The eye offset is a LENGTH, so it belongs to the body wearing it
+  // (ADR 0007). `pawnOpts` is built once at app setup from the base tuning and
+  // cannot know a morph, so held at 1 a 1.8× character's first-person camera
+  // sits inside its own chest — measured looking at one. Cached against the
+  // morph OBJECT, which is stable per entity and literally shared by every
+  // canonical body, so this costs one lookup and no allocation for the
+  // overwhelmingly common case.
+  let camEyeMorph: BodyMorph | null = null
+  let camEyeScale = 1
+  let camCrouchScale = 1
+  let camClipEnt: number | null = null // entity currently clipping the camera (stats line)
+  const camAttached = new Set<number>() // pawn attachments the camera ray skips (reused per frame)
+  // Mantle weight: the camera's vertical follow lags the climb, then
+  // catches up — mass instead of elevator. Near-instant outside climbs.
+  let camLagY = Number.NaN
+  const playerEyePos = (alpha: number): V3 => {
+    const rec = playerId !== null ? world.bodies.get(bodyIdOf(playerId, 0)) : undefined
+    if (!rec) return [0, 2, 8]
+    return [
+      rec.prevPos[0] + (rec.currPos[0] - rec.prevPos[0]) * alpha,
+      rec.prevPos[1] + (rec.currPos[1] - rec.prevPos[1]) * alpha + camEyeH,
+      rec.prevPos[2] + (rec.currPos[2] - rec.prevPos[2]) * alpha,
+    ]
+  }
+
+  const appHandle: SchizoApp = {
+    world,
+    playerId,
+    clientId,
+    input,
+    scene: view.scene,
+  }
+  // Dev console handle — introspect the live sim (window.__schizo.world etc.);
+  // `online` exposes net diagnostics + a manual resync() trigger. `renderer`/
+  // `camera` are the render objects (not on the typed handle); `cameraRig` is
+  // the swappable rig.
+  ;(window as unknown as Record<string, unknown>).__schizo = {
+    ...appHandle,
+    // ?record dev handles. `replay()` snapshots the session so far;
+    // `verify(rec)` re-runs it in a fresh world and reports whether every
+    // checkpoint matched — so 'is this reproducible?' is answerable in the
+    // console, on the machine that saw the bug, before anyone files anything.
+    replay: () => (auth instanceof LocalAuthority ? auth.replay() : null),
+    verify: (rec: Replay) => verifyReplay(rec, registry, { worldHash: opts.worldHash }),
+    renderer: view.renderer,
+    camera: view.camera,
+    aim,
+    cameraRig,
+    online,
+    rig,
+    avatars,
+    models,
+  }
+
+  // --- Frame loop. Local mode steps here; online mode steps in the session.
+  let last = performance.now()
+  let fps = 60
+  let hudTimer = 0
+  let lastHelp = ''
+  let lastStats: import('./ui/hud').HudStats | null = null
+
+  // --- Refocus glide. The first frame after a tab regains visibility runs a
+  // CATCH-UP: the session steps the whole hidden-time debt at once, so every
+  // moving body teleports ~half a second forward in one frame — "the world
+  // jumps every time I switch windows". The bodies' visual error banks (the
+  // machinery applyEntityState already uses for authoritative corrections)
+  // turn that teleport into a glide: capture poses before the catch-up frame,
+  // bank the deltas after, and pools.frame decays them smoothly. Capped per
+  // body — a genuine teleport (resync, respawn) should still snap, not slide
+  // across the map.
+  const GLIDE_CAP = 5 // m — a sprint covers ~4 m in a half-second catch-up; beyond this the move was a teleport and should snap
+  let refocusPending = false
+  const preGlide = new Map<number, { pos: V3; rot: [number, number, number, number] }>()
+  if (typeof document !== 'undefined')
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) refocusPending = true
+    })
+
+  function frame(now: number): void {
+    const dt = Math.min((now - last) / 1000, 0.25)
+    last = now
+    fps = fps * 0.95 + (dt > 0 ? 1 / dt : 60) * 0.05
+
+    const gliding = refocusPending
+    if (gliding) {
+      refocusPending = false
+      preGlide.clear()
+      for (const [id, rec] of world.bodies) {
+        if (rec.fixed) continue
+        preGlide.set(id, {
+          pos: [rec.currPos[0], rec.currPos[1], rec.currPos[2]],
+          rot: [rec.currRot[0], rec.currRot[1], rec.currRot[2], rec.currRot[3]],
+        })
+      }
+    }
+
+    const alpha = auth.step(dt, sampleFrame)
+
+    if (gliding) {
+      // The LOCAL pawn snaps with its camera — you expect to have kept
+      // moving; it is the world around you that must not tear.
+      const ownParts = new Set(
+        playerId !== null ? world.entities.get(playerId)?.partIds.values() ?? [] : [],
+      )
+      for (const [id, pre] of preGlide) {
+        if (ownParts.has(id)) continue
+        const rec = world.bodies.get(id)
+        if (!rec) continue
+        const dx = pre.pos[0] - rec.currPos[0]
+        const dy = pre.pos[1] - rec.currPos[1]
+        const dz = pre.pos[2] - rec.currPos[2]
+        const d = Math.hypot(dx, dy, dz)
+        if (d < 1e-4 || d > GLIDE_CAP) continue
+        rec.errPos[0] += dx
+        rec.errPos[1] += dy
+        rec.errPos[2] += dz
+        rec.errRot = qNorm(qMul(pre.rot, qConj(rec.currRot)))
+      }
+      preGlide.clear()
+    }
+    const online = auth.session
+    if (online) {
+      // ?smoothdebug: surface render time-base discontinuities and
+      // correction traffic — the evidence lane for jitter reports. A
+      // "time-base jump" is the whole scene warping within one frame; the
+      // clock slew should keep this silent outside genuine stalls.
+      if (smoothDebug) {
+        const cNow = online.clockNow()
+        if (smoothPrevClock !== null) {
+          const jump = cNow - smoothPrevClock - dt * TICK_RATE
+          if (Math.abs(jump) > 0.5) console.warn(`[smooth] time-base jump ${jump.toFixed(2)} ticks`)
+        }
+        smoothPrevClock = cNow
+        const cc = online.clockCorrections()
+        if (cc.count !== smoothPrevCorrections) {
+          smoothPrevCorrections = cc.count
+          console.log(`[smooth] clock correction #${cc.count}: ${cc.last.toFixed(2)} ticks (slewing)`)
+        }
+        let maxErr = 0
+        let maxId = -1
+        for (const [id, rec] of world.bodies) {
+          const e = rec.errPos
+          const m = Math.hypot(e[0], e[1], e[2])
+          if (m > maxErr) {
+            maxErr = m
+            maxId = id
+          }
+        }
+        if (maxErr > 0.05) {
+          // Name the culprit: banks are anonymous by default, and the live
+          // "constant twitching" hunt needed the owning entity + part.
+          const rec = world.bodies.get(maxId)
+          const p = rec ? rec.rb.translation() : null
+          const tag = rec
+            ? `${rec.defName}#${rec.entityId}.${rec.part} @ ${p!.x.toFixed(1)},${p!.y.toFixed(1)},${p!.z.toFixed(1)}`
+            : `body ${maxId}`
+          console.log(`[smooth] max error-bank ${maxErr.toFixed(3)} m (${tag})`)
+        }
+      }
+    }
+
+    // Camera position (one frame stale — the rig draws before the camera
+    // moves) feeds the rig's distance LOD; a 25 m gate cannot feel a frame.
+    rig.frame(world, alpha, dt, [view.camera.position.x, view.camera.position.y, view.camera.position.z])
+    spins.frame(world) // before pools.frame — overrides are read by writeMatrix
+    wheels.frame(world, dt)
+    pools.frame(alpha, world.bodies.values(), dt)
+    models.frame(world, alpha) // after pools — shares its interpolation + spin overrides
+    lamps.frame(world, alpha) // alpha: a beam samples the pose its lens is drawn at
+    vehicleFx.frame(world, dt) // FIRST: shared per-vehicle slip + tire-heat, read below
+    emitters.frame(world, dt, vehicleFx) // burnout smoke + exhaust + backfire, heat-driven
+    skids.frame(world, dt, vehicleFx) // ground skid marks, world-space, heat-darkened
+    detectDriving()
+
+    const pawnEnt = playerId !== null ? world.entities.get(playerId) : undefined
+    const pawnFlags = pawnEnt?.animFlags ?? 0
+    const pawnState = pawnEnt?.animState ?? AnimState.NORMAL
+    const pawnCrouched = (pawnFlags & AnimFlags.CROUCH) !== 0
+    const pawnWielding = (pawnFlags & AnimFlags.WIELD) !== 0
+    const pawnAiming = (pawnFlags & AnimFlags.AIM) !== 0 && drivingId === null
+    if (pawnEnt !== undefined && pawnEnt.morph !== camEyeMorph) {
+      camEyeMorph = pawnEnt.morph
+      const d = deriveBodyDims(pawnEnt.morph)
+      camEyeScale = d.eyeFactor
+      camCrouchScale = d.crouchFactor
+      // The orbit's zoom range is a set of lengths too: without this a giant
+      // frames its own chest where a normal pawn frames head-to-toe.
+      cameraRig.setBodyScale?.(d.heightFactor)
+    }
+    camEyeH +=
+      ((pawnCrouched ? EYE_H_CROUCHED * camCrouchScale : EYE_H * camEyeScale) - camEyeH) *
+      Math.min(1, dt * 10)
+
+    // --- Camera juice: an FOV punch on launch/sprint plus a landing dip +
+    // shake, all derived from the pawn's own velocity (skipped while driving a
+    // vehicle). Applied to the FOV target and the orbit focus below.
+    let juiceOut = { fovAdd: 0, offX: 0, offY: 0, offZ: 0 }
+    let vehLatSlip = 0 // hull sideways-slide speed while driving (feeds the drift-lean)
+    if (drivingId === null && pawnEnt) {
+      const pb = world.bodies.get(pawnEnt.partIds.get('body') ?? -1)
+      if (pb) {
+        const jvy = (pb.currPos[1] - pb.prevPos[1]) / DT
+        const jvx = (pb.currPos[0] - pb.prevPos[0]) / DT
+        const jvz = (pb.currPos[2] - pb.prevPos[2]) / DT
+        const jq = qFromYawPitch(input.yaw, input.pitch)
+        juiceOut = juice.update(jvy, Math.hypot(jvx, jvz), dt, qRotate(jq, [1, 0, 0]), qRotate(jq, [0, 1, 0]))
+      }
+    } else if (drivingId !== null) {
+      // Vehicle juice: a speed-scaled FOV widen (reads as pace) + the hull's
+      // lateral slip that banks the camera into a drift below. Derived from the
+      // driven hull's velocity — no launch/dip/shake (those are on-foot).
+      const dent = world.entities.get(drivingId)
+      const hullId = dent?.partIds.values().next().value as number | undefined
+      const hb = hullId !== undefined ? world.bodies.get(hullId) : undefined
+      if (hb) {
+        const lv = hb.rb.linvel()
+        const hs = hullSlip([lv.x, lv.y, lv.z], hb.currRot)
+        juiceOut = { fovAdd: juice.driveVehicle(hs.speed), offX: 0, offY: 0, offZ: 0 }
+        vehLatSlip = hs.lateralSlip
+      }
+    }
+
+    // --- Wall-run: the camera tilts a few degrees AWAY from the face (+roll
+    // tips the head left — away from a right-side wall). Render-only.
+    // Camera roll: a drift-LEAN into the slide while driving (banks toward the
+    // hull's sideways slide — GTA-style; sign is a feel call, confirm live), or
+    // the wall-run tilt on foot. Both ease via the orbit's ROLL_EASE.
+    const roll =
+      drivingId !== null
+        ? Math.max(-DRIFT_ROLL_MAX, Math.min(DRIFT_ROLL_MAX, -vehLatSlip * DRIFT_ROLL_GAIN))
+        : pawnState === AnimState.WALLRUN
+          ? (pawnFlags & AnimFlags.WALLRUN_L) !== 0
+            ? -WALLRUN_CAM_ROLL
+            : WALLRUN_CAM_ROLL
+          : 0
+
+    // --- Aim-down-sights: calmer mouse (the rig handles shoulder pull + FOV).
+    input.sensScale = pawnAiming ? 0.55 : 1
+
+    // --- Shots: the wielded weapon records each shot in ITS state; flash it,
+    // trace it, and kick the camera (recoil the player actually fights).
+    const weaponEnt = wieldedWeaponOf(world, pawnEnt)
+    const shot = weaponStateOf(weaponEnt)
+    const shotTick = shot.shotTick ?? 0
+    if (weaponEnt && shot.shotFrom && shot.shotTo && shotTick > lastShotSeen) {
+      lastShotSeen = shotTick
+      // The ray is cast from the PINNED weapon (replicated truth), but when
+      // the wielder draws as an avatar the weapon is DRAWN on the avatar's
+      // hand — so the flash and the tracer's near end move with it, or the
+      // shot leaves thin air beside the barrel. Only the origin: `shotTo` is
+      // the real impact and must not move. No-op without an avatar.
+      fx.shot(rig.remapPoint(weaponEnt.id, shot.shotFrom), shot.shotTo)
+      // Exact impact burst from the authoritative ray: spray back
+      // along the shot line; red on flesh (the sequenced-hit target class).
+      if (shot.shotHit) {
+        const bx = shot.shotFrom[0] - shot.shotTo[0]
+        const by = shot.shotFrom[1] - shot.shotTo[1]
+        const bz = shot.shotFrom[2] - shot.shotTo[2]
+        const bl = Math.hypot(bx, by, bz) || 1
+        fx.impact(shot.shotTo, [bx / bl, by / bl, bz / bl], shot.shotHit === 2 ? 'flesh' : 'dust')
+      }
+      input.addLook((Math.random() - 0.5) * 0.006, 0.017)
+    }
+    // --- Taking a hit: OUR pawn's onHit records the landed
+    // hit; the tick edge jolts the view away from the source (+yaw = left,
+    // so a right-side octant kicks left) with a pitch flick scaled by the
+    // damage. The flinch itself is the rig's (replicated); this kick is the
+    // one part only the victim feels — the aim punch they fight.
+    let hudHitPulse: number | null = null
+    const hitInfo = pawnStateOf(pawnEnt).lastHit
+    if (hitInfo) {
+      if (lastHitSeen < 0) lastHitSeen = hitInfo.tick // first sighting: record, don't replay
+      if (hitInfo.tick > lastHitSeen) {
+        lastHitSeen = hitInfo.tick
+        const right = HIT_OCT_RIGHT[hitInfo.octant] ?? 0
+        const punch = Math.min(1.6, Math.max(0.5, hitInfo.amount / 30))
+        input.addLook(right * 0.011 * punch, 0.013 * punch)
+        hudHitPulse = hitInfo.octant // one HUD damage pulse this frame
+      }
+    }
+    // --- Remote shots: every OTHER wielder's gun announces each shot on the
+    // action one-shot lane (animActionSeq — already streamed per entity; a
+    // dropped packet drops a flash, never desyncs). The exact hit point never
+    // rides the wire; this replica derives the flash from what it has: muzzle
+    // from the gun's derived pin pose, direction from the wielder's streamed
+    // yaw + eased aim pitch (the same frame the engine pins the gun with),
+    // endpoint from a render-only probe ray. The local gun skips — its exact
+    // shot (script state) flashed above.
+    for (const id of shotSeqSeen.keys()) {
+      if (!world.entities.has(id)) shotSeqSeen.delete(id) // despawned guns
+    }
+    for (const ent of world.entities.values()) {
+      if (!ent.def.wieldable) continue
+      const seen = shotSeqSeen.get(ent.id)
+      shotSeqSeen.set(ent.id, ent.animActionSeq)
+      if (seen === undefined || ent.animActionSeq === seen) continue
+      if (weaponEnt && ent.id === weaponEnt.id) continue
+      const gunBody = world.bodies.get(ent.partIds.values().next().value ?? -1)
+      if (!gunBody) continue
+      const muzzle = vAdd(
+        [gunBody.currPos[0], gunBody.currPos[1], gunBody.currPos[2]],
+        qRotate(gunBody.currRot, ent.def.wieldable.muzzle),
+      )
+      // The wielder: the pawn wielding for this gun's authority-holder (the
+      // rig's mapping — st.weapon is LOCAL-only script state and reads null
+      // for remote pawns, but the WIELD flag + holder both replicate).
+      const holder = world.effectiveHolder(ent)
+      if (holder === null) continue
+      for (const p of world.entities.values()) {
+        if (p.def.wieldable || (p.animFlags & AnimFlags.WIELD) === 0 || p.owner !== holder) continue
+        const pb = world.bodies.get(p.partIds.values().next().value ?? -1)
+        if (!pb) break
+        const look = qMul(pb.currRot, qAxisAngle([1, 0, 0], p.aimPitch))
+        const dir = qRotate(look, [0, 0, -1])
+        const hit = world.raycast(muzzle, dir, REMOTE_TRACER_RANGE, ent.id, undefined, {
+          excludeSensors: true,
+          exclude: p.id,
+        })
+        // Same origin remap as the local shot above — a remote pawn wearing an
+        // avatar draws its gun on the avatar's hand too. The probe ray keeps
+        // the PINNED muzzle: it is standing in for the authoritative shot.
+        fx.shot(rig.remapPoint(ent.id, muzzle), hit ? hit.point : vAdd(muzzle, vScale(dir, REMOTE_TRACER_RANGE)))
+        // Derived impact burst: the probe ray is this replica's best
+        // guess at the hit — cosmetic, so close-enough is enough.
+        if (hit) fx.impact(hit.point, vScale(dir, -1), hit.body.hittable() ? 'flesh' : 'dust')
+        break
+      }
+    }
+    fx.frame(dt)
+
+    // --- Camera focus: pawn eye or the driven vehicle's hull.
+    let focusEntity = playerId ?? -1
+    let focus: V3 = playerEyePos(alpha)
+    let minDist = 0
+    if (drivingId !== null) {
+      const ent = world.entities.get(drivingId)
+      const chassis = ent ? world.bodies.get(ent.partIds.values().next().value ?? -1) : undefined
+      if (chassis) {
+        focusEntity = drivingId
+        focus = [
+          chassis.prevPos[0] + (chassis.currPos[0] - chassis.prevPos[0]) * alpha,
+          chassis.prevPos[1] + (chassis.currPos[1] - chassis.prevPos[1]) * alpha + 1.6,
+          chassis.prevPos[2] + (chassis.currPos[2] - chassis.prevPos[2]) * alpha,
+        ]
+        minDist = 3.5
+      }
+    }
+    const pawnClimbing =
+      drivingId === null && (pawnState === AnimState.MANTLE || pawnState === AnimState.VAULT)
+    camLagY = Number.isNaN(camLagY)
+      ? focus[1]
+      : camLagY + (focus[1] - camLagY) * Math.min(1, dt * (pawnClimbing ? 6.5 : 40))
+    focus[1] = camLagY
+    // Landing dip + shake ride the focus (consistent for camera, aim ray, render).
+    focus[0] += juiceOut.offX
+    focus[1] += juiceOut.offY
+    focus[2] += juiceOut.offZ
+
+    // The camera must IGNORE the pawn's own attachments: the wielded/holstered
+    // gun and a beam/carried prop are pinned to the pawn, so a collide hit on
+    // them travels WITH the focus and wedges the view at point-blank no matter
+    // where you go (the holstered gun sits at the rear waist — pitch up and
+    // the back-ray finds it). Skip through them; real geometry still clips.
+    const attached = camAttached
+    attached.clear()
+    if (drivingId === null && pawnEnt) {
+      const ps = pawnStateOf(pawnEnt)
+      if (ps.weapon?.entityId !== undefined) attached.add(ps.weapon.entityId)
+      if (ps.held?.ref?.entityId !== undefined) attached.add(ps.held.ref.entityId)
+    }
+    const collide = (o: V3, d: V3, m: number): number | null => {
+      let traveled = 0
+      let from = o
+      for (let hop = 0; hop < 4; hop++) {
+        const hit = world.raycast(from, d, m - traveled, focusEntity, undefined, { excludeSensors: true })
+        if (!hit) break
+        if (!attached.has(hit.ref.entityId)) {
+          camClipEnt = hit.ref.entityId // who pinned the camera — the stats line names it
+          return traveled + hit.distance
+        }
+        traveled += hit.distance + 0.02 // step just past the attachment and keep casting
+        from = [o[0] + d[0] * traveled, o[1] + d[1] * traveled, o[2] + d[2] * traveled]
+      }
+      camClipEnt = null
+      return null
+    }
+    const camFrame: CameraFrame = {
+      focus,
+      yaw: input.yaw,
+      pitch: input.pitch,
+      dt,
+      minDist,
+      aiming: pawnAiming,
+      roll,
+      fovAdd: juiceOut.fovAdd,
+      collide,
+    }
+    const { firstPerson } = cameraRig.update(view.camera, camFrame)
+
+    // Your own pawn only renders when the camera is outside it. Rigged
+    // pawns: the rig owns the part visuals (permanently hidden), so first
+    // person hides the RIG instead of toggling part visibility.
+    if (pawnEnt && playerId !== null) {
+      if (views[pawnEnt.defName]?.rig) {
+        if (firstPerson) rig.hiddenEntities.add(playerId)
+        else rig.hiddenEntities.delete(playerId)
+      } else {
+        for (const bodyId of pawnEnt.partIds.values()) {
+          if (firstPerson) pools.hide(bodyId)
+          else pools.unhide(bodyId)
+        }
+      }
+    }
+
+    // Avatars retarget AFTER the fp toggle above — a bound avatar re-hides
+    // the prim rig (idempotent) and hides ITSELF in first person instead.
+    avatars.frame(world, dt, firstPerson && playerId !== null ? playerId : null)
+    audio.frame(world, dt, vehicleFx)
+
+    if (drivingId === null && playerId !== null) {
+      const { origin: go, dir: gd } = aimRay()
+      tools.frame(world, go, gd, playerId)
+    }
+
+    // --- Cursor: probe what the crosshair is on, then show it — reactive
+    // crosshair (HUD) plus tint/brackets on the target itself.
+    const heldInfo =
+      drivingId === null ? ((pawnStateOf(pawnEnt).held as HeldInfo | null | undefined) ?? null) : null
+    if (playerId !== null) {
+      aim.frame(world, view.camera, input.yaw, input.pitch, playerId, playerEyePos(1), alpha, {
+        // Wielding owns LMB (fire) — don't promise grabs the pawn won't do.
+        grab: drivingId === null && tools.activeId === 'grab' && input.locked && !pawnWielding,
+        interact: drivingId === null && input.locked,
+        held: heldInfo,
+      })
+    }
+    // A refused gear action (Q with no fitting free slot, E-wear with no fit)
+    // beats the other hints for a moment — silence reads as a dead button.
+    const gearDeniedRecently =
+      drivingId === null &&
+      pawnEnt !== undefined &&
+      world.tick - (pawnStateOf(pawnEnt).gearDenied ?? -999) < 90
+    autoHitch()
+    const wheelHint =
+      drivingId !== null ? null
+      : gearDeniedRecently ? 'no free slot fits that — stow or drop something first'
+      : tools.activeId === 'place' ? 'place tool — wheel cycles the palette · 1 = grab mode'
+      : tools.activeId !== 'grab' ? `${tools.activeId} tool — 1 = grab mode`
+      : heldInfo?.mode === 'beam' ? 'wheel: reach — release LMB to zoom'
+      : null
+    // Minimal speedometer: km/h from the driven hull's velocity, shown only
+    // while in a VEHICLE (hidden the instant you exit — and never for a
+    // body-double ride like the death ragdoll).
+    let speedKmh: number | null = null
+    if (drivingId !== null && !bodyDoubleRide()) {
+      const drivenEnt = world.entities.get(drivingId)
+      // The hull root is the first part (same as the camera focus) — no
+      // assumption that a vehicle names it 'chassis'.
+      const chassis = drivenEnt && world.bodies.get(drivenEnt.partIds.values().next().value ?? -1)
+      const lv = chassis?.rb.linvel()
+      speedKmh = lv ? Math.round(Math.hypot(lv.x, lv.z) * 3.6) : 0
+    }
+
+    // The world's look gets its frame BEFORE the draw — a vignette driven off
+    // this frame's health has to be on the uniform the draw reads, not one
+    // frame behind it. Same facts the HUD gets below, which is why `psHud`
+    // is read here and shared rather than re-derived (ADR 0016).
+    const psHud = pawnStateOf(pawnEnt)
+    const healthHud =
+      psHud.health !== undefined ? { hp: psHud.health, max: psHud.t?.MAX_HEALTH ?? 100 } : null
+    environment?.update?.({
+      dt,
+      world,
+      playerId,
+      health: healthHud,
+      hitPulse: hudHitPulse,
+      aiming: pawnAiming,
+    })
+
+    view.render()
+
+    hudTimer += dt
+    if (hudTimer > 0.25) {
+      hudTimer = 0
+      void view.renderer.resolveTimestampsAsync()
+      const fresh = performance.now() < noticeUntil ? `${notice}   ·   ` : ''
+      const pawnHanging = pawnState === AnimState.HANG || pawnState === AnimState.MANTLE
+      // Steady-state hint from the world (or the fy default); the app owns the
+      // transient notice prefix.
+      lastHelp =
+        fresh +
+        helpText({
+          driving: drivingId !== null && !bodyDoubleRide(), // a ragdoll ride is not driving
+          hitched: hitchJointId !== null,
+          hanging: pawnHanging,
+          wielding: pawnWielding,
+          toolStatus: tools.statusLine(),
+        })
+      lastStats = {
+        fps,
+        tick: world.tick,
+        bodies: world.bodies.size,
+        entities: world.entities.size,
+        // WebGPURenderer: `.calls` is cumulative since app start; the
+        // per-frame number lives in `.drawCalls`.
+        drawCalls: view.renderer.info.render.drawCalls,
+        // Kick the async timestamp resolve each stats refresh (4 Hz) and show
+        // whatever the last one produced — a quarter-second-stale GPU time is
+        // fine for a HUD; per-frame awaiting would stall the loop for nothing.
+        gpuMs: view.renderer.info.render.timestamp > 0 ? view.renderer.info.render.timestamp : null,
+        cam: { ...(cameraRig.debug?.() ?? {}), aiming: pawnAiming, clipEnt: camClipEnt, locked: input.locked },
+        online: online
+          ? {
+              clientId,
+              peers: online.peers.size,
+              behind: online.behindTicks(),
+              playout: online.playoutTicks(),
+              held: online.heldCount(),
+              resyncing: online.resyncing(),
+              resyncs: online.resyncCount(),
+              corrections: online.corrections(),
+              netSim: online.netSim,
+            }
+          : null,
+      }
+    } else {
+      lastStats = null // stats refresh at 4Hz; the HUD keeps its last render
+    }
+    const magHud = weaponStateOf(weaponEnt)
+    hud?.frame({
+      cursor: playerId !== null ? aim.state : 'none',
+      wheelHint,
+      speedKmh,
+      help: lastHelp,
+      stats: lastStats,
+      health: healthHud,
+      hitPulse: hudHitPulse,
+      ammo:
+        weaponEnt && magHud.mag !== undefined
+          ? { mag: magHud.mag, size: magHud.magSize ?? magHud.mag, reloading: (magHud.reload ?? 0) > 0 }
+          : null,
+    })
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+
+  return appHandle
+}

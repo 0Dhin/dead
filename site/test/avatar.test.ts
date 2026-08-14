@@ -1,0 +1,476 @@
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three'
+import { AnimFlags, DEFAULT_MORPH, DT, LocalSequencer, Registry, SimWorld, box, deriveBodyDims, qIdent } from '@schizo/engine'
+import { AvatarSync, PrimPools, RigRenderer, fitGearOffset, type VrmLike } from '@schizo/client'
+import { pawnView } from '@schizo/body'
+import { registerAll } from './fixtures'
+
+/**
+ * The VRM retarget contract, headless with a FAKE humanoid (three-vrm's
+ * loader is upstream's to test): the avatar binds over the posed prim rig,
+ * the prim rig hides, the hips node lands on the pelvis bone's world
+ * position, and mapped bones get finite, non-degenerate rotations.
+ */
+
+beforeAll(() => {
+  vi.spyOn(Math, 'random').mockReturnValue(0.5)
+})
+
+// --- The fake avatar's proportions. Deliberately SHORT-LEGGED relative to the
+// prim (hips at 0.375 of height, where the prim's sit at 0.905/1.75 ≈ 0.517),
+// because that is the case the hip correction exists for and the case whose
+// sign is easy to get backwards. A fake with no mesh measures as an EMPTY box
+// (min.y = +Infinity), which trips the degenerate guard and silently exercises
+// nothing — so this one carries geometry.
+const FAKE_H = 1.6 // total mesh height (m), spanning y ∈ [0, 1.6]
+const FAKE_HIP_Y = 0.6 // hips above the sole in the fake's own bind pose
+
+/** Normalized-humanoid stand-in: parent-chained nodes, rest = identity. */
+const makeFakeVrm = (): VrmLike & { updates: number } => {
+  const root = new THREE.Group()
+  const skin = new THREE.Mesh(new THREE.BoxGeometry(0.4, FAKE_H, 0.25))
+  skin.position.y = FAKE_H / 2
+  root.add(skin)
+  const bones = new Map<string, THREE.Object3D>()
+  const chain: Array<[string, string | null]> = [
+    ['hips', null], ['spine', 'hips'], ['chest', 'spine'], ['neck', 'chest'], ['head', 'neck'],
+    ['leftShoulder', 'chest'], ['leftUpperArm', 'leftShoulder'], ['leftLowerArm', 'leftUpperArm'], ['leftHand', 'leftLowerArm'],
+    ['rightShoulder', 'chest'], ['rightUpperArm', 'rightShoulder'], ['rightLowerArm', 'rightUpperArm'], ['rightHand', 'rightLowerArm'],
+    ['leftUpperLeg', 'hips'], ['leftLowerLeg', 'leftUpperLeg'], ['leftFoot', 'leftLowerLeg'],
+    ['rightUpperLeg', 'hips'], ['rightLowerLeg', 'rightUpperLeg'], ['rightFoot', 'rightLowerLeg'],
+  ]
+  for (const [name, parent] of chain) {
+    const node = new THREE.Object3D()
+    node.name = name
+    if (name === 'hips') node.position.y = FAKE_HIP_Y
+    ;(parent ? bones.get(parent)! : root).add(node)
+    bones.set(name, node)
+  }
+  const fake = {
+    scene: root,
+    humanoid: { getNormalizedBoneNode: (n: string) => bones.get(n) ?? null },
+    updates: 0,
+    update(_dt: number) {
+      fake.updates++
+    },
+  }
+  return fake
+}
+
+describe('VRM avatar retarget', () => {
+  it('binds over the prim rig, tracks the pelvis, poses mapped bones', async () => {
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const fake = makeFakeVrm()
+    const avatars = new AvatarSync(scene, views, rig, async () => fake)
+
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+
+    for (let t = 0; t < 130; t++) {
+      world.step()
+      rig.frame(world, 1, DT)
+      avatars.frame(world, DT, null)
+    }
+    await new Promise((r) => setTimeout(r, 0)) // let the fake "load" resolve
+    world.step()
+    rig.frame(world, 1, DT)
+    avatars.frame(world, DT, null)
+
+    // Bound: the prim body is REPLACED, spring-bone update ticking.
+    //
+    // `replacedEntities`, not `hiddenEntities` — the distinction is the whole
+    // point. `hiddenEntities` means "first person", and the rig's write-out
+    // carves two exceptions out of it FOR first person: the gun arm stays as a
+    // viewmodel, and a ragdoll shows your own crumpling body. While the avatar
+    // used that set, both exceptions fired in THIRD person too, so a wielding
+    // character drew a prim arm holding the gun beside its avatar and a
+    // ragdolling one drew the whole prim body inside the VRM.
+    expect(rig.replacedEntities.has(pawn)).toBe(true)
+    expect(rig.hiddenEntities.has(pawn), 'avatar must not claim the fp set').toBe(false)
+    expect(fake.updates).toBeGreaterThan(0)
+
+    // Hips ride the pelvis bone's world position — horizontally exactly, and
+    // vertically offset by this avatar's own leg-proportion difference so its
+    // FEET land where the prim's do rather than hovering (hipOffsetY).
+    const pelvis = rig.boneWorldOf(pawn)!.get('pelvis')!
+    const want = new THREE.Vector3().setFromMatrixPosition(pelvis)
+    const hips = fake.humanoid.getNormalizedBoneNode('hips')!
+    const got = hips.getWorldPosition(new THREE.Vector3())
+    expect(Math.hypot(got.x - want.x, got.z - want.z), 'hips track the pelvis in plan').toBeLessThan(0.01)
+
+    // …and vertically the SOLES coincide, which is the invariant that matters
+    // and the one whose sign reads backwards. Derived here from the fake's
+    // declared proportions rather than from the implementation, so this is an
+    // independent check and not a restatement:
+    //   fit scale s   = capsuleHeight / FAKE_H          (avatar fitted by height)
+    //   avatar sole   = hipsWorldY − FAKE_HIP_Y·s
+    //   prim sole     = pelvisWorldY − (capsuleHalf + pelvis pivot.y)
+    // A short-legged avatar must therefore hang its hips BELOW the prim pelvis.
+    // Pinned the other way it stands in the air — which is exactly what shipped:
+    // the avatar floated by twice the proportion gap, poked out the top of the
+    // selection box, and held its wielded gun a hand's width below the muzzle.
+    const dims = deriveBodyDims(DEFAULT_MORPH)
+    const s = dims.capsuleHeight / FAKE_H
+    const avatarSole = got.y - FAKE_HIP_Y * s
+    const primSole = want.y - (dims.capsuleHalf + (pawnView().rig!.bones.pelvis?.pivot[1] ?? 0))
+    expect(avatarSole, 'avatar soles land on the prim sole plane').toBeCloseTo(primSole, 6)
+    expect(got.y, 'short legs hang BELOW the prim pelvis, never above').toBeLessThan(want.y)
+
+    // Mapped limbs got finite, normalized rotations (no NaN, no zeros).
+    for (const name of ['leftUpperArm', 'rightUpperLeg', 'head']) {
+      const q = fake.humanoid.getNormalizedBoneNode(name)!.quaternion
+      expect(Number.isFinite(q.x + q.y + q.z + q.w)).toBe(true)
+      expect(Math.abs(q.length() - 1)).toBeLessThan(1e-3)
+    }
+
+    // First person hides the avatar scene, not the world.
+    avatars.frame(world, DT, pawn)
+    expect(fake.scene.visible).toBe(false)
+    avatars.frame(world, DT, null)
+    expect(fake.scene.visible).toBe(true)
+  })
+
+  it('drops the leg-length correction while ragdolling, so the avatar stays out of the floor', async () => {
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const fake = makeFakeVrm()
+    const avatars = new AvatarSync(scene, views, rig, async () => fake)
+
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    for (let t = 0; t < 200; t++) { world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null) }
+    await new Promise((r) => setTimeout(r, 0))
+    for (let t = 0; t < 3; t++) { world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null) }
+
+    const bone = (n: string) => fake.humanoid.getNormalizedBoneNode(n)!.getWorldPosition(new THREE.Vector3())
+    const primPelvis = () => new THREE.Vector3().setFromMatrixPosition(rig.boneWorldOf(pawn)!.get('pelvis')!)
+
+    // Standing, the correction is ON and pulls the short-legged fake's hips
+    // well below the prim pelvis — that is the whole point of it.
+    const standing = primPelvis().y - bone('hips').y
+    expect(standing, 'standing: the correction applies').toBeGreaterThan(0.1)
+
+    // Knock it flat. High impulse, low damage: a knockdown, not a kill, so the
+    // release side gets exercised too.
+    const ent = world.entities.get(pawn)!
+    const c = world.bodies.get(ent.partIds.get('body')!)!.currPos
+    world.step([{ seq: 900, op: {
+      t: 'hit', target: pawn, part: 'body',
+      point: [c[0], c[1] + 0.35, c[2] + 0.3], dir: [0, 0, -1],
+      amount: 5, impulse: 2600, kind: 'bullet', source: 99,
+    } }])
+
+    // Sampled every tick rather than at one chosen moment, so the assert does
+    // not depend on guessing when the body settles.
+    let sawRagdoll = 0
+    let worstResidual = 0
+    let deepest = Infinity
+    let deepestRag = Infinity
+    for (let t = 0; t < 400; t++) {
+      world.step()
+      rig.frame(world, 1, DT)
+      avatars.frame(world, DT, null)
+      const rag = rig.ragdollBlendOf(pawn)
+      sawRagdoll = Math.max(sawRagdoll, rag)
+      const low = Math.min(bone('leftFoot').y, bone('rightFoot').y, bone('hips').y, bone('head').y)
+      deepest = Math.min(deepest, low)
+      // The correction must fade in exact proportion to how much the pose has
+      // become physics — asserted as the LAW, every tick, rather than as a
+      // threshold at one chosen moment. At rag = 1 the pelvis is a physical
+      // position and the hips sit exactly on it; in between they interpolate.
+      worstResidual = Math.max(
+        worstResidual,
+        Math.abs(Math.abs(bone('hips').y - primPelvis().y) - standing * (1 - rag)),
+      )
+      if (rag > 0.99) deepestRag = Math.min(deepestRag, low)
+    }
+    expect(sawRagdoll, 'the pawn really did ragdoll').toBeGreaterThan(0.99)
+    expect(worstResidual, 'the correction fades exactly with the doll blend').toBeLessThan(1e-6)
+
+    // …and the whole point: no drawn bone ends up under the world. Left as a
+    // separate assert from the one above because it is the SYMPTOM — a body
+    // half through the floor — and it should keep failing even if someone
+    // reintroduces the sink by a different route than the hip offset.
+    expect(deepestRag, 'no avatar bone below the ground while limp').toBeGreaterThan(-0.02)
+    expect(deepest, 'nor at any point in the knockdown').toBeGreaterThan(-0.02)
+  })
+
+  it('drops the same correction when SEATED, so a rider sits on the seat', async () => {
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const fake = makeFakeVrm()
+    const avatars = new AvatarSync(scene, views, rig, async () => fake)
+
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const veh = seq.spawn('truck', [0, 0.4, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [5, 2, 5], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    for (let t = 0; t < 200; t++) { world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null) }
+    await new Promise((r) => setTimeout(r, 0))
+    for (let t = 0; t < 3; t++) { world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null) }
+
+    const hips = () => fake.humanoid.getNormalizedBoneNode('hips')!.getWorldPosition(new THREE.Vector3())
+    const primPelvis = () => new THREE.Vector3().setFromMatrixPosition(rig.boneWorldOf(pawn)!.get('pelvis')!)
+    expect(primPelvis().y - hips().y, 'standing: the correction applies').toBeGreaterThan(0.1)
+
+    // The server's enter-seat op triple.
+    seq.submit({ t: 'possess', id: pawn, client: null, seat: '' })
+    seq.submit({ t: 'ghost', id: pawn, on: true })
+    seq.submit({ t: 'possess', id: veh, client: 1, seat: 'driver' })
+    world.step(seq.drain())
+    for (let t = 0; t < 120; t++) { world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null) }
+
+    expect(world.ownerSeatOf(world.entities.get(pawn)!), 'the pawn really is seated').not.toBeNull()
+    // A seated pelvis is pinned to the SEAT MOUNT, not held up by legs, so the
+    // leg-length correction means nothing there and only buries the rider in
+    // the cushion — the truck seats a hip at ~1.01 and the stock avatar sat
+    // 0.19 m under it.
+    expect(Math.abs(hips().y - primPelvis().y), 'seated: hips sit ON the pelvis').toBeLessThan(1e-6)
+  })
+
+  it('rebuilds a slot offset for BODY SIZE too, on both sides of the wire', async () => {
+    // A slot offset is a length on a body (ADR 0007) and nothing was scaling
+    // it — on either side. Measured before the fix: a 1.8x wearer holstered
+    // its pistol 0.096 m INSIDE its own hip, a 0.65x one wore it floating
+    // 0.099 m clear, and the sim pinned both at the canonical spot regardless
+    // of a capsule ranging from 0.57 to 1.57 half-height.
+    const pelvis = pawnView().rig!.bones.pelvis
+    const HALF_W = 0.17 // the pelvis box's authored half-width
+    const CLEARANCE = 0.21 - HALF_W // …and the gun's own thin half, per PLAYER_SLOTS
+    const out = new THREE.Vector3()
+
+    for (const s of [0.65, 1, 1.8]) {
+      // A morphed bone is the authored one with its geometry scaled; that ratio
+      // IS the body's size, so the fit needs no separate table to consult.
+      const grown = { ...pelvis, geom: box(0.34 * s, 0.17 * s, 0.22 * s), offset: [0, 0.055 * s, 0] as [number, number, number] }
+      fitGearOffset([0.21, -0.02, 0.13], pelvis, grown, null, out)
+      expect(out.x, `holster hugs a ${s}x hip, keeping its own clearance`).toBeCloseTo(HALF_W * s + CLEARANCE, 6)
+    }
+    // Identity is exactly the authored number, untouched — the property the
+    // whole morph rides on, and the reason the goldens do not move.
+    fitGearOffset([0.21, -0.02, 0.13], pelvis, pelvis, null, out)
+    expect(out.toArray()).toEqual([0.21, -0.02, 0.13])
+
+    // …and the SIM pin scales with the body too, so the physics body is not
+    // left inside the torso it hangs off.
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1, { morph: { height: 1.8, girth: 1.8 } })
+    const gun = seq.spawn('deagle', [0.4, 1, 0.3], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    seq.submit({ t: 'gear', id: pawn, slot: 'hipR', item: gun })
+    world.step(seq.drain())
+    for (let t = 0; t < 200; t++) world.step()
+
+    const ent = world.entities.get(pawn)!
+    const dims = deriveBodyDims(ent.morph)
+    const body = world.bodies.get(ent.partIds.get('body')!)!
+    const gunBody = world.bodies.get(world.entities.get(gun)!.partIds.values().next().value!)!
+    const lateral = gunBody.currPos[0] - body.currPos[0]
+    expect(dims.radiusFactor, 'the giant really is 1.8x').toBeCloseTo(1.8, 6)
+    expect(lateral, 'the pinned holster rides out with the hip').toBeCloseTo(0.26 * dims.radiusFactor, 4)
+  })
+
+  it('rebuilds a slot offset for an avatar: the body moves, the clearance does not', () => {
+    // The hat slot, spelled out. The prim head box reaches 0.2375 above its
+    // own pivot (offset 0.12 + half-height 0.1175) and the authored y is 0.28,
+    // so 0.0425 of that is HAT, not head.
+    const head = pawnView().rig!.bones.head
+    const out = new THREE.Vector3()
+    const SURFACE = 0.12 + 0.1175
+    const CLEARANCE = 0.28 - SURFACE
+
+    // An avatar proportioned like the prim changes nothing at all — the same
+    // identity property the morph rides on (ADR 0007).
+    fitGearOffset([0, 0.28, -0.03], head, head, new THREE.Vector3(1, 1, 1), out)
+    expect(out.toArray()).toEqual([0, 0.28, -0.03])
+
+    // A big-headed avatar (the stock VRM measures 1.95× here) lifts the hat by
+    // the whole growth of the HEAD and not a millimetre more. Scaling the
+    // authored 0.28 instead would give 0.547 and float it 4 cm clear.
+    fitGearOffset([0, 0.28, -0.03], head, head, new THREE.Vector3(1.9533, 1.9533, 1.9533), out)
+    expect(out.y).toBeCloseTo(SURFACE * 1.9533 + CLEARANCE, 6)
+    expect(out.y - SURFACE * 1.9533, 'the hat keeps its own thickness').toBeCloseTo(CLEARANCE, 6)
+    expect(out.y).toBeLessThan(0.28 * 1.9533)
+
+    // …and z is NOT a clearance: 0.03 is a nudge inside a head 0.13 deep, so
+    // it takes the plain proportion. Shifting it by a surface it never touched
+    // would fling the hat off the back of the head.
+    expect(out.z).toBeCloseTo(-0.03 * 1.9533, 6)
+
+    // Mirrored slots stay mirrored (hipL is hipR negated).
+    const pelvis = pawnView().rig!.bones.pelvis
+    const r = new THREE.Vector3()
+    const l = new THREE.Vector3()
+    const ratio = new THREE.Vector3(0.7126, 0.8568, 0.7126)
+    fitGearOffset([0.21, -0.02, 0.13], pelvis, pelvis, ratio, r)
+    fitGearOffset([-0.21, -0.02, 0.13], pelvis, pelvis, ratio, l)
+    expect(l.x).toBeCloseTo(-r.x, 9)
+    expect(r.x, 'holster hugs a narrower hip, keeping its 0.04 of gun').toBeCloseTo(0.17 * 0.7126 + 0.04, 6)
+  })
+
+  it('hangs worn gear off the AVATAR bone, not the prim one', async () => {
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = {
+      pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } },
+      deagle: { rig: { pose: 'static' as const, hideParts: ['body'], bones: {
+        barrel: { geom: box(0.05, 0.05, 0.3), pivot: [0, 0, 0] as [number, number, number], offset: [0, 0, 0] as [number, number, number] },
+      } } },
+    }
+    const rig = new RigRenderer(pools, views)
+    const fake = makeFakeVrm()
+    const avatars = new AvatarSync(scene, views, rig, async () => fake)
+
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
+    const gun = seq.spawn('deagle', [0.3, 1, 0.2], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    // HOLSTER it — the replicated gear op, the same one the pawn's Q does.
+    seq.submit({ t: 'gear', id: pawn, slot: 'hipR', item: gun })
+    world.step(seq.drain())
+
+    for (let t = 0; t < 140; t++) { world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null) }
+    await new Promise((r) => setTimeout(r, 0))
+    for (let t = 0; t < 3; t++) { world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null) }
+    expect(world.entities.get(pawn)!.gear.hipR, 'the gun is holstered').toBe(gun)
+
+    // The holster socket rides the avatar's pelvis. Same measurement as the
+    // wield test: re-run the write-out with the avatar's frame withdrawn, at
+    // dt = 0 so nothing else can move, and the difference is the remap alone.
+    const af = rig.avatarBones.get(pawn)?.get('pelvis')
+    expect(af, 'the avatar publishes its gear bones').toBeDefined()
+    rig.frame(world, 1, 0)
+    const withAvatar = new THREE.Vector3().setFromMatrixPosition(rig.boneWorldOf(gun)!.get('barrel')!)
+    rig.avatarBones.delete(pawn)
+    rig.frame(world, 1, 0)
+    const withPrim = new THREE.Vector3().setFromMatrixPosition(rig.boneWorldOf(gun)!.get('barrel')!)
+
+    // It moved, and it moved TOWARD the avatar's pelvis: the short-legged fake
+    // carries its hips well below the prim's, and a holster that stayed on the
+    // prim bone would hang in the air above the character's hip.
+    expect(withAvatar.distanceTo(withPrim), 'the holster actually moved').toBeGreaterThan(0.02)
+    expect(withAvatar.distanceTo(af!.pos)).toBeLessThan(withPrim.distanceTo(af!.pos))
+  })
+
+  it('draws a wielded weapon on the AVATAR hand, not the prim one', async () => {
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    // A minimal static skin for the gun — enough that the rig DRAWS it, which
+    // is the path the remap lives on (a wielded weapon is a rigged entity
+    // posed from its own body, not a pooled prim).
+    const views = {
+      pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } },
+      deagle: { rig: { pose: 'static' as const, hideParts: ['body'], bones: {
+        barrel: { geom: box(0.05, 0.05, 0.3), pivot: [0, 0, 0] as [number, number, number], offset: [0, 0, 0] as [number, number, number] },
+      } } },
+    }
+    const rig = new RigRenderer(pools, views)
+    const fake = makeFakeVrm()
+    const avatars = new AvatarSync(scene, views, rig, async () => fake)
+
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
+    const gun = seq.spawn('deagle', [0.3, 1, 0.2], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+
+    // Wield, straight from the replicated facts the rig derives on: the pawn
+    // carries the WIELD flag, the weapon's authority holder is that client.
+    // `world.wieldPairs()` — the one shared pairing rule — does the rest.
+    const pawnEnt = world.entities.get(pawn)!
+    const gunEnt = world.entities.get(gun)!
+    for (let t = 0; t < 140; t++) {
+      world.step()
+      pawnEnt.animFlags |= AnimFlags.WIELD // the pawn script rewrites these
+      gunEnt.authHolder = 1                // every tick — set them after it
+      rig.frame(world, 1, DT)
+      avatars.frame(world, DT, null)
+    }
+    await new Promise((r) => setTimeout(r, 0))
+    for (let t = 0; t < 3; t++) {
+      world.step()
+      pawnEnt.animFlags |= AnimFlags.WIELD // the pawn script rewrites these
+      gunEnt.authHolder = 1                // every tick — set them after it
+      rig.frame(world, 1, DT)
+      avatars.frame(world, DT, null)
+    }
+    expect(world.wieldPairs().get(1)?.weapon.id, 'the pawn is wielding the gun').toBe(gun)
+
+    // The avatar published a hand delta, and it is the real proportion gap —
+    // not a rounding artefact. (Fake: hips 0.375 of height against the prim's
+    // 0.517, so its whole arm hangs lower.)
+    const af = rig.avatarBones.get(pawn)?.get('handR')
+    expect(af, 'the avatar publishes its wield hand').toBeDefined()
+    const delta = af!.pos.clone().sub(af!.primPos)
+    expect(delta.length(), 'a real gap, not float noise').toBeGreaterThan(0.02)
+
+    // The drawn gun moved by exactly that delta. Measured by re-running the
+    // write-out with the avatar's published frame withdrawn — same sim state,
+    // same tick, the ONLY difference being whether the remap had anything to
+    // apply. Anything else (comparing against the sim body, say) would also
+    // fold in the bone's own pivot and prove less.
+    // One more write-out FIRST, so the remap consumes the delta just asserted
+    // rather than the previous frame's. (The rig draws before the retarget, so
+    // in the live loop it is always one frame behind — see `AttachFrame`. Here
+    // that would show up as ~3e-5 of slop and muddy an otherwise exact claim.)
+    rig.frame(world, 1, 0)
+    const drawnWith = new THREE.Vector3().setFromMatrixPosition(rig.boneWorldOf(gun)!.get('barrel')!)
+    rig.avatarBones.delete(pawn)
+    rig.frame(world, 1, 0) // dt = 0: no clock advances, so the ONLY difference
+                           // between the two write-outs is the remap itself
+    const drawnWithout = new THREE.Vector3().setFromMatrixPosition(rig.boneWorldOf(gun)!.get('barrel')!)
+    const moved = drawnWith.clone().sub(drawnWithout)
+    expect(moved.length(), 'the gun actually moved, and by the hand gap').toBeGreaterThan(0.02)
+    expect(moved.x, 'gun follows the avatar hand in x').toBeCloseTo(delta.x, 6)
+    expect(moved.y, 'gun follows the avatar hand in y').toBeCloseTo(delta.y, 6)
+    expect(moved.z, 'gun follows the avatar hand in z').toBeCloseTo(delta.z, 6)
+  })
+})

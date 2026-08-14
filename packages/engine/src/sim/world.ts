@@ -1,0 +1,3500 @@
+import type * as RAPIER from '@dimforge/rapier3d-deterministic-compat'
+import { initPhysics, type RapierModule } from './physics'
+import { initHash, hashBytes } from '../util/hash'
+import { rngNext } from '../util/rng'
+import { base64ToBytes, bytesToBase64 } from '../util/base64'
+import { ByteWriter } from '../util/bytes'
+import {
+  AnimFlags,
+  AnimState,
+  axisV3,
+  geomBoundRadius,
+  geomHalfExtents,
+  resolveFactory,
+  type EntityDef,
+  type JointDef,
+  type PartDef,
+  type PrefabData,
+  type PrimGeom,
+  type SeatPosture,
+  type SpawnParams,
+} from '../entity/def'
+import type { Registry } from '../entity/registry'
+import type { EntityStateMsg } from '../net/state'
+import { neutralInput, type InputFrame } from '../entity/input'
+import type { BodyCap, Ctx, ExternalBodyRef, MotorCap, NearbyBody, PeerBody, RaycastHit, WielderCtx } from '../entity/ctx'
+import { FlowField, type FlowObstacle } from './flow'
+import type { HitInfo, Op, OpEnvelope } from './ops'
+import { DEFAULT_MORPH, deriveBodyDims, normalizeMorph, scaleSlotAnchor, type BodyMorph, type PartialMorph } from '../body'
+import {
+  UNIT_LANES_FULL,
+  qAxisAngle,
+  qConj,
+  qIdent,
+  qMul,
+  qNorm,
+  qToRotVec,
+  qRotate,
+  vAdd,
+  vCross,
+  vScale,
+  vSub,
+  type Q4,
+  type V3,
+} from '../math'
+
+export const TICK_RATE = 60
+export const DT = 1 / TICK_RATE
+
+const DEFAULT_PALETTE = [0xd9d9d9, 0x8899aa, 0x99aa88]
+
+/** Per-tick ease of a remote entity's aim pitch toward the streamed value —
+ *  turns the 20Hz (STATE_SEND_INTERVAL_TICKS) wire steps into smooth 60Hz aim
+ *  for the derived gun pin + rig head. First-order → ~1-tick lag, negligible on
+ *  top of the playout delay. Render-only, not hashed. */
+const AIM_SMOOTH = 0.5
+
+/**
+ * Ticks a part's transform must have been bit-identical (`BodyRec.still`)
+ * before `collectOwnedStates` stops sending it — see the trim there.
+ *
+ * It has to comfortably exceed the snapshot cadence
+ * (STATE_SEND_INTERVAL_TICKS, 3), because the guarantee being bought is
+ * "the replica has already received the pose this part settled at". At 12
+ * ticks a settling part rides four more snapshots before it goes quiet, so
+ * a single dropped packet cannot leave a replica holding a stale pose.
+ */
+const STREAM_STILL_HOLD = 12
+
+/**
+ * Identical-transform ticks before the still pass hints `BodyRec.asleep` on
+ * its own (explicit sleeps hint immediately). Bit-identical readback in
+ * practice means the island already sleeps — the margin exists for the rare
+ * still-but-awake dynamic body, and the hint is attempted exactly ONCE per
+ * stillness run (`still ===` the threshold, not `>=`) so a failed verify
+ * can never oscillate into paying MORE wasm calls than the plain reads.
+ */
+const STILL_ASLEEP_HINT = 4
+
+/**
+ * Entity ids below SCRIPT_ID_BASE are allocated by the sequencer (local or
+ * server). Ids at/above it are allocated deterministically inside the sim for
+ * script-driven spawns: every replica runs the same scripts at the same tick,
+ * so they all allocate the same ids — no network round-trip needed.
+ */
+export const SCRIPT_ID_BASE = 1 << 20
+
+export interface SimConfig {
+  registry: Registry
+  gravity?: V3
+  seed?: number
+  /**
+   * Rapier solver iterations (default DEFAULT_SOLVER_ITERATIONS; Rapier's own
+   * default is 4). Impulse joints are soft constraints — at 4 iterations a
+   * chassis hanging on wheels through revolutes visibly sags and cambers
+   * under load. Part of the determinism domain: must be identical on every
+   * replica.
+   */
+  solverIterations?: number
+  /** Which client this replica is (0/undefined = pure observer, e.g. server). */
+  localClient?: number
+  /**
+   * THE authoritative replica (the hub). One override does all the work:
+   * `effectiveHolder` answers `localClient` for every entity, so every
+   * script runs here (possessed pawns step with their client's freshest
+   * `setInput` frame), remote-derivation and derived-placement passes skip
+   * (the owning scripts ran locally), and `collectOwnedStates` collects the
+   * whole awake world — which is exactly what the snapshot lane broadcasts.
+   */
+  authoritative?: boolean
+  /** Local optimistic take happened — session should submit a claim request. */
+  onLocalTake?: (entityId: number) => void
+  /** Held-script spawns/despawns route HERE when set (the hub wires these
+   *  for its hubDriven entities — sequenced ops every replica applies).
+   *  Unset (clients), a held script's spawn/despawn is refused loudly:
+   *  its replica-local pendingScriptOps would exist nowhere else (F2). */
+  onHeldScriptSpawn?: (def: string, at: { pos: V3; rot: Q4; params?: SpawnParams }, owner: number) => void
+  onHeldScriptDespawn?: (entityId: number) => void
+  /** A held island rested — session should submit a rest request. */
+  /** A held island slept → publish exact poses AND the holder's script
+   * state + rng for the release (schizo ADR 0012): non-holders froze
+   *  their copies at the claim tick, and the released NEUTRAL script runs
+   *  everywhere — resuming on divergent state forks the world. */
+  onLocalRest?: (
+    entityId: number,
+    parts: Array<{ pos: V3; rot: Q4 }>,
+    state?: Record<string, unknown>,
+    rng?: number,
+  ) => void
+  /** A local script asked to seat this replica's client in an entity. */
+  onLocalSeatRequest?: (entityId: number, seat: string) => void
+  /** A local script asked to leave its seat (back to the pawn). */
+  onLocalUnseat?: () => void
+  /** A local script asked to wear/stow an item in a slot (item null = clear). */
+  onLocalGearRequest?: (wearerId: number, slot: string, itemId: number | null) => void
+  /** A local script took a hard hit — ask the hub for the ragdoll swap.
+   *  opts: exact crash velocity + the death marker (see Ctx.ragdoll). */
+  onLocalRagdoll?: (opts?: { vel?: V3; deadTicks?: number; wound?: number }) => void
+  /** A local script landed a hit on an entity it doesn't hold (ctx.requestHit)
+   *  — ask the hub to sequence the hit op so the TARGET's authority reacts. */
+  onLocalHitRequest?: (req: HitInfo) => void
+  /** A local script wants to break a part off itself (crash panel) — ask the
+   *  hub for the detach op. entityId is the script's own entity. */
+  onLocalDetach?: (entityId: number, joint: string) => void
+  /** A runtime def was registered (defineDef op / baseline import) — palette hook. */
+  onDefAdded?: (name: string) => void
+}
+
+/** Serializable creation data of a runtime weld/hinge joint — kept so
+ *  save-as-prefab can convert it into a def joint. */
+export interface WorldJointOp {
+  kind: 'fixed' | 'revolute' | 'spherical'
+  aPart: string
+  bPart: string
+  anchorA: V3
+  anchorB: V3
+  /** A-local hinge axis (computed at creation). */
+  axis?: V3
+}
+
+/** Ticks an entire held entity must sleep before release-to-neutral. */
+export const REST_RELEASE_TICKS = 30
+
+/** The kill floor: any dynamic body below this Y is parked in place — zero
+ *  velocity, put to sleep. Worlds are finite and floors can be tunneled by
+ *  fast debris (measured live: a crash-detached truck mirror at y = −4.6e6 m
+ *  after ~16 min of free fall at ~9.5 km/s — never sleeping, so its 81-part
+ *  entity streamed at 20 Hz forever and every replica banked 100–370 m of
+ *  error per packet time-yanking it). −256 sits far under any legitimate
+ *  play space (the stock floor's top is y = 0) while catching every escapee
+ *  within ~7 s of falling. A pure function of position applied at the same
+ *  tick everywhere — deterministic by construction. */
+export const KILL_FLOOR_Y = -256
+
+/** Rapier solver iterations when SimConfig doesn't override (see the
+ *  solverIterations doc above; restore paths must mirror init paths). */
+export const DEFAULT_SOLVER_ITERATIONS = 16
+
+export const bodyIdOf = (entityId: number, partIdx: number): number => (entityId << 8) | partIdx
+
+/** Rapier InteractionGroups packing: high 16 = membership, low 16 = filter.
+ *  `>>> 0` forces unsigned — (0xffff << 16) is negative in JS and wasm-bindgen
+ *  wants a u32. ONE definition for the spawn path and the runtime mutator. */
+const packGroups = (group: number, collidesWith: number): number =>
+  (((group & 0xffff) << 16) | (collidesWith & 0xffff)) >>> 0
+
+// Raw-API enums, pinned by the compat build (rapier_wasm3d.d.ts). The typed
+// wrapper exposes neither spherical motors nor spherical limits, so the
+// muscle primitive (schizo ADR 0026) reaches the raw layer — same precedent as the
+// live-joint revolute limits below. AngX..AngZ are the three angular axes.
+const RAW_ANG_X = 3 // RawJointAxis.AngX (AngY = 4, AngZ = 5)
+/** What `JointData.spherical` builds at the RAW layer in this build. Probed,
+ *  not assumed: the compat wasm reports our spherical joints as GENERIC (6),
+ *  not Spherical (5) — a plain-Spherical guard silently rejected every real
+ *  joint (the R0 spike caught it: motors "worked" and nothing moved). Both
+ *  accepted; both carry three free angular axes for the per-axis motors. */
+const RAW_SPHERICAL = 5 // RawJointType.Spherical
+const RAW_GENERIC = 6 // RawJointType.Generic — JointData.spherical lands here
+/** RawMotorModel.AccelerationBased — gains are then rad/s² per rad of error,
+ *  i.e. MASS-INDEPENDENT, which is the whole premise of the muscle gains in
+ *  `@schizo/body`'s muscle.ts (one number per region, not one per segment
+ *  mass). It happens to be this build's default, so nothing was visibly
+ *  wrong; but "correct because the vendor's default agrees with us" is not a
+ *  contract, and a default flip would silently re-scale every muscle. Set it
+ *  explicitly at joint creation instead. */
+const RAW_MOTOR_ACCEL = 0
+
+/**
+ * The raw joint API. The typed wrapper has no spherical motors and no
+ * per-axis limits at all on this build (`SphericalImpulseJoint` and
+ * `GenericImpulseJoint` are EMPTY classes — not merely missing a method), so
+ * every spherical path has to reach through here. This is the one place that
+ * cast lives; it used to be re-declared inline at five call sites, which is
+ * how one of them came to call a method that does not exist on the joints it
+ * was aimed at (see `deriveRemoteState`).
+ */
+interface RawJoints {
+  jointType(h: number): number
+  jointSetLimits(h: number, axis: number, min: number, max: number): void
+  jointConfigureMotorModel(h: number, axis: number, model: number): void
+  jointConfigureMotorPosition(h: number, axis: number, t: number, s: number, d: number): void
+  jointConfigureMotorVelocity(h: number, axis: number, t: number, f: number): void
+}
+const rawJoints = (set: unknown): RawJoints => (set as { raw: RawJoints }).raw
+/** True for the joints that carry three free angular axes (see RAW_GENERIC). */
+const isSpherical = (raw: RawJoints, handle: number): boolean => {
+  const jt = raw.jointType(handle)
+  return jt === RAW_SPHERICAL || jt === RAW_GENERIC
+}
+
+export const entityIdOf = (bodyId: number): number => bodyId >>> 8
+
+/** Rapier InteractionGroups for a shape query that belongs to every group and
+ *  collides with every group: membership 0xffff in the high half, filter
+ *  0xffff in the low half. It matches everything EXCEPT colliders whose own
+ *  filter is 0 — the things that collide with nothing and are therefore not
+ *  physically there. See `nearby`. */
+const QUERY_ALL_INTERACTING = 0xffffffff
+
+/**
+ * Cell size of the peer index, in metres. Sized against the crowd radius it
+ * serves (0.9 m base, morph-scaled to ~1.3 for a giant) so a separation query
+ * touches a 2×2 block of cells: bigger cells scan more bodies per query,
+ * smaller ones scan more cells for the same answer.
+ */
+const PEER_CELL = 2
+
+/**
+ * Mass floor of the heavy index — the set `nearby`'s `minMass` filter answers
+ * from. Sits above every creature capsule (a body model is ~75 kg) and every
+ * carryable prop (`CARRY_MAX_MASS` 30), below any vehicle part worth bracing
+ * against. A query asking for LESS than this cannot be served from the index
+ * (it would be missing members) and correctly falls back to the broadphase.
+ */
+const HEAVY_MASS = 150
+
+/** Spatial hash of a cell coordinate. `Math.imul` rather than `*` because the
+ *  products overflow 32 bits and must do so IDENTICALLY everywhere — a float
+ *  multiply would round differently once the mantissa ran out. */
+const peerHash = (cx: number, cz: number, mask: number): number =>
+  (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) & mask
+
+/** Serialized world: Rapier snapshot + the entity layer. JSON-safe. */
+export interface WorldState {
+  tick: number
+  seed: number
+  scriptNextId: number
+  pendingScriptOps: Op[]
+  rapier: string
+  worldJoints: Array<{ jointId: number; a: number; b: number; handle: number; op?: WorldJointOp }>
+  /** Runtime (save-as-prefab) defs — absent in older saves. */
+  defs?: Record<string, PrefabData>
+  entities: Array<{
+    id: number
+    def: string
+    params: SpawnParams
+    owner: number
+    possessedBy: number | null
+    possessedSeat: string
+    /** Absent in pre-multi-seat saves — treated as {}. */
+    occupants?: Record<string, number>
+    /** Absent in pre-gear saves — treated as {}. */
+    gear?: Record<string, number>
+    authHolder: number | null
+    authSeq: number
+    state: Record<string, unknown>
+    rngState: number
+    bodyHandles: Array<{ part: string; handle: number }>
+    jointHandles: Array<{ name: string; handle: number }>
+  }>
+}
+
+export interface BodyRec {
+  id: number
+  entityId: number
+  /** The owning entity's registry def name — def-static, carried here so
+   *  render systems (per-def material pools, schizo ADR 0016) can resolve the def
+   *  at onBodyAdded time, which fires BEFORE the entity lands in
+   *  `entities` on both the spawn and snapshot-restore paths. */
+  defName: string
+  part: string
+  geom: PrimGeom
+  geomRot: Q4
+  color: number
+  fixed: boolean
+  sensor: boolean
+  /**
+   * Live collision filter is EMPTY (`PartDef.collidesWith: 0`, or a runtime
+   * `setCollisionGroups(_, 0)`): the body interacts with NOTHING, so rays
+   * skip it too — Rapier's own ray-vs-group semantics, which the predicate
+   * raycast path otherwise bypasses. A group-ghosted body (a standing doll,
+   * schizo ADR 0026 R2) must not eat shots and probes meant for tangible bodies.
+   * Distinct from `sensor`, which stays raycastable by design.
+   */
+  ghosted: boolean
+  /** Def-static visual surface tag (PartDef.surface) — carried here like
+   *  `color` so a raycast can report it (RaycastHit.surface) without a def
+   *  lookup. Render-only consumer (vehicle tire marks / dust); never hashed. */
+  surface?: string
+  /**
+   * Last collision-group word and friction WRITTEN through the part
+   * capability, so a re-assertion of the value already on the collider costs
+   * nothing (see `setCollisionGroups` / `setFriction`).
+   *
+   * The regime derivations re-assert these EVERY tick on purpose — remembering
+   * is not an option, because a snapshot import can bring back a differently
+   * configured collider under a script that thinks it has already set it. That
+   * discipline is right and stays; this just stops it paying the wasm call
+   * when the value has not moved.
+   *
+   * Safe against exactly the hazard the discipline exists for, and
+   * STRUCTURALLY rather than by anyone remembering: `importState` builds fresh
+   * `BodyRec`s, so an imported body arrives with no cache and the next derive
+   * writes for real. Direct collider writes elsewhere in this file clear it by
+   * hand — grep `groupBits = undefined`.
+   */
+  groupBits?: number
+  frictionSet?: number
+  /**
+   * Rapier's computed mass, cached. Mass is derived from a body's colliders
+   * and changes only when they do (creation, a capsule reshape, a snapshot
+   * restore), so re-reading it per body per tick to answer "is anything heavy
+   * near me" was thousands of wasm calls for an answer that had not moved.
+   * Read by the heavy index behind `nearby`'s `minMass` filter.
+   */
+  mass: number
+  /** `mass` has been read on a tick later than the body's first — see the
+   *  comment where it is set. Until then the heavy index refreshes it. */
+  massFresh: boolean
+  /** The `stepEpoch` this body was created on, so the refresh above can tell
+   *  "later than its first tick" without a clock. */
+  bornEpoch: number
+  /** Live Rapier body type — creation + the three setBodyType sites keep it
+   *  true. Read by the per-tick body passes so 10k+ bodies stop paying an
+   *  isDynamic() wasm call each to answer a question that almost never
+   *  changes. Restore mirrors init from the LIVE body (the `sensor` rule). */
+  dynamic: boolean
+  /**
+   * "Probably asleep — verify with ONE wasm call before trusting." Set where
+   * WE sleep a body (hibernate grant via the cap, kill floor, rest op) and
+   * when a still run reaches STILL_ASLEEP_HINT; cleared by cap.wake, the rest
+   * op's wake, and any observation that the body is actually awake — so a
+   * contact- or joint-woken body self-heals on the next still pass. The one
+   * mover that does NOT wake what it moves (pinParts, wake:false by design)
+   * clears the hint by hand; keep that invariant if another wake-false
+   * transform write ever appears.
+   */
+  asleep: boolean
+  /**
+   * Cached script capabilities for this body, keyed by the entity acting
+   * through them (`via` decides authority-taking, everything else reads live
+   * state through `ref()`). A crowd's proximity queries were building a
+   * ~25-closure BodyCap per RESULT per tick — measured 2026-08-12: memoizing
+   * this was −64% of a 60-zombie crush tick and −37% at 800 spread. Safe for
+   * the same STRUCTURAL reason as `groupBits`: `importState` builds fresh
+   * BodyRecs, so a resynced body arrives with no cache, and despawn drops the
+   * rec — a cap can never outlive the body it wraps. WeakMap so a despawned
+   * via-entity's entry is GC-able, and never iterated (determinism-safe).
+   */
+  caps?: WeakMap<EntityInst, BodyCap>
+  capNeutral?: BodyCap
+  /** Def-local part placement — the rider mount-snap re-applies the def layout. */
+  localPos: V3
+  localRot: Q4
+  rb: RAPIER.RigidBody
+  // Double-buffered transforms for render interpolation.
+  prevPos: V3
+  prevRot: Q4
+  currPos: V3
+  currRot: Q4
+  // Visual error offsets banked when remote authoritative state is applied;
+  // the renderer adds these (decaying) so corrections never pop.
+  errPos: V3
+  errRot: Q4
+  /**
+   * Ticks the transform has been EXACTLY unchanged (a sleeping island reads
+   * back bit-identical floats) — maintained by the post-step interpolation
+   * copy, consumed by the render pools: a still body with a written matrix
+   * and an empty error bank composes to the bits the slot already holds, so
+   * the per-frame lerp/slerp/compose is skipped. A horde's worth of parked
+   * doll parts made this loop a measured frame cost. Self-healing: any real
+   * move (physics, teleport, stream re-seat) resets it through the compare.
+   */
+  still: number
+  /** The pools wrote this body's matrix while `still` ≥ 1 — the skip is
+   *  valid only after the constant pose has actually landed in the buffer.
+   *  Render-owned (set in pools.frame), like the errPos decay. */
+  stillWritten: boolean
+}
+
+export class EntityInst {
+  possessedBy: number | null = null
+  possessedSeat = ''
+  /**
+   * Who sits where — real SeatDef seats only (control possession of a pawn
+   * has no SeatDef and no entry here). The `drives` seat's occupant is also
+   * possessedBy; everyone else is a passenger riding a mount.
+   */
+  occupants: Record<string, number> = {}
+  /** What's worn where: slot name → item entity id (op-replicated, hashed).
+   *  The worn item's pose is DERIVED from this on every replica (the gear pin
+   *  pass) — it never streams. See EntityDef.slots / AttachSpec. */
+  gear: Record<string, number> = {}
+  partIds = new Map<string, number>()
+  joints = new Map<string, RAPIER.ImpulseJoint>()
+  /** Serializable PRNG state — survives export/import and authority handoff. */
+  rngState = 0
+  /** Confirmed authority (from the ordered op stream). */
+  authHolder: number | null = null
+  authSeq = 0
+  /** Local optimistic take, awaiting server confirmation. */
+  optimisticMine = false
+  restTicks = 0
+  restPending = false
+  /** Sim tick a prediction correction last shifted this entity's bodies —
+   *  replica-local, never serialized. Scripts read it via ctx.wasCorrected
+   *  to disarm Δv-based impact detectors for that one tick: a reconcile
+   *  snap is not a physical hit (the forged-stagger fix). */
+  correctedAtTick = -1
+  /**
+   * Replicated animation intent — base pose (AnimState), modifier bits
+   * (AnimFlags), one-shot action (AnimAction) + its trigger sequence, and aim
+   * pitch (rad). Written by the holder's script via ctx.setAnim/triggerAnim,
+   * carried on the state stream, read only by the render-side rig — never by
+   * sim logic, never hashed. (WIELD/CROUCH/AIM are also read by the replica
+   * derived-pin pass in step(), which is render-adjacent, not authority sim.)
+   */
+  animState = 0
+  animFlags = 0
+  animAction = 0
+  animActionSeq = 0
+  /**
+   * Replicated muscle TONE, as six packed unit lanes (math.ts) — written by
+   * the holder's script via `ctx.setTone`, carried on the state stream, read
+   * only by the render-side rig.
+   *
+   * OPAQUE here on purpose: the engine no more knows that lane 2 is a left
+   * arm than it knows what `animFlags` bit 3 means. A character's script owns
+   * the region vocabulary (`@schizo/body`'s muscle.ts for the stock humanoid)
+   * and its rig names the lane per drawn bone, so this stays one more
+   * render-intent number rather than the engine learning about anatomy.
+   *
+   * Defaults to every lane at 1 = "fully toned" = the rig owns the pose
+   * completely, which is what an entity with no muscles at all should say.
+   */
+  animTone = UNIT_LANES_FULL
+  /** Eased aim pitch the derivations use (gun pin, rig head). On a NON-holder
+   *  it eases toward aimPitchWire each tick so remote aim is smooth 60Hz, not
+   *  20Hz-stepped; on the holder it's the live value from its own script. */
+  aimPitch = 0
+  /** The last streamed aim pitch — the ease target on remotes. */
+  aimPitchWire = 0
+  ctx!: Ctx
+
+  /** Resolved crouch-fold collider spec (def.foldCollider run through the spawn
+   *  params). The
+   *  derive path reads this, not the def, so it never re-resolves per tick. */
+  readonly foldCollider?: { flag: number; stand: number; fold: number }
+
+  /** Resolved rider capsule half-height (def.riderHalf run through spawn params)
+   *  — this entity's OWN half when it rides a seat. The seat pin reads it to
+   *  size-shift the mount (see SeatDef.riderHalf), so the engine needs no
+   *  body-model knowledge; a rider def without it → no size shift. */
+  readonly riderHalf?: number
+
+  /**
+   * This body's size & shape (ADR 0007), resolved once from the `morph` spawn
+   * param. Authoritative SIM state, not decoration: it sizes the capsule, the
+   * mass and the doll, so it has to ride the spawn op where every replica and
+   * every late joiner sees the same value.
+   *
+   * Every entity has one because the common case costs nothing — no `morph`
+   * param means the shared `DEFAULT_MORPH` reference, not a fresh identity
+   * object — and a branch-free read beats an optional here. A crate's morph is
+   * the identity, which is exactly as meaningful as a crate's arm reach: read
+   * this only for entities that ARE bodies. Dims are deliberately NOT stored
+   * beside it; `deriveBodyDims` memoizes per morph object (morphs never mutate
+   * after spawn), so per-tick readers like the gear pin cost a WeakMap hit and
+   * a world of props pays nothing for a measurement it will never read.
+   */
+  readonly morph: BodyMorph
+
+  constructor(
+    public readonly id: number,
+    public readonly defName: string,
+    public readonly def: EntityDef,
+    public readonly params: SpawnParams,
+    public state: Record<string, unknown>,
+    public owner: number,
+  ) {
+    this.foldCollider = def.foldCollider ? resolveFactory(def.foldCollider, params) : undefined
+    this.riderHalf = def.riderHalf !== undefined ? resolveFactory(def.riderHalf, params) : undefined
+    const m = params.morph
+    this.morph = m === undefined ? DEFAULT_MORPH : normalizeMorph(m as PartialMorph)
+  }
+}
+
+export class SimWorld {
+  /** Stream-puppet samples (def.streamPuppet): the last two applied part
+   *  states per entity, so deriveRemoteState can place a script-less doll
+   *  ALONG the stream between packets instead of letting gravity collapse
+   *  what the authority says is rising. */
+  private puppetTrack = new Map<number, {
+    prevTick: number
+    prev: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }>
+    currTick: number
+    curr: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }>
+    /** The root collider's packed groups saved while the derived RAGDOLL
+     *  ghost holds (restored when the pawn stands). */
+    rootGroups?: number
+    /** Per-part packed groups saved while the RAGDOLL crash groups hold. */
+    partGroups?: number[]
+    /** Parts switched to kinematic while RAGDOLL-puppeted — they push the
+     *  world (a solid corpse, as on the hub) but cannot be pushed (no
+     *  teleport-into-solver energy pump). */
+    kinematic?: boolean
+  }>()
+
+  tick = 0
+  readonly entities = new Map<number, EntityInst>()
+  readonly bodies = new Map<number, BodyRec>()
+  private colliderToBody = new Map<number, number>()
+  /**
+   * Narrow-phase contact filter honoring EntityDef.selfCollide === false: drop
+   * any contact whose two colliders belong to the same entity INSTANCE. Only
+   * colliders of flagged entities carry the FILTER_CONTACT_PAIRS hook bit, so
+   * Rapier invokes this for just their candidate pairs — everyone else never
+   * reaches it. Pure function of colliderToBody, so it's deterministic and
+   * identical on every replica; nothing about it goes on the wire.
+   */
+  private readonly physicsHooks: RAPIER.PhysicsHooks = {
+    filterContactPair: (c1: number, c2: number): RAPIER.SolverFlags | null => {
+      const b1 = this.colliderToBody.get(c1)
+      const b2 = this.colliderToBody.get(c2)
+      return b1 !== undefined && b2 !== undefined && entityIdOf(b1) === entityIdOf(b2)
+        ? null
+        : this.R.SolverFlags.COMPUTE_IMPULSE
+    },
+    // Sensors keep default behavior — the intersection hook bit is never set.
+    filterIntersectionPair: () => true,
+  }
+  /** Reverse gear index: worn item id → who wears it where. Maintained by the
+   *  gear op / import / despawn; read by the stream skip, rest skip, and pin. */
+  private wornBy = new Map<number, { wearer: number; slot: string }>()
+  private inputs = new Map<number, InputFrame>()
+  private neutral = neutralInput()
+  private scriptNextId = SCRIPT_ID_BASE
+  private pendingScriptOps: Op[] = []
+  /** Runtime inter-entity joints (weld/hinge tools). */
+  private worldJoints = new Map<
+    number,
+    { joint: RAPIER.ImpulseJoint; a: number; b: number; op?: WorldJointOp }
+  >()
+
+  onBodyAdded: ((rec: BodyRec) => void) | null = null
+  onBodyRemoved: ((rec: BodyRec) => void) | null = null
+
+  /**
+   * Required for physicsHooks to run AT ALL: the JS glue only routes hooks
+   * into wasm on the stepWithEvents path — world.step(undefined, hooks)
+   * silently drops them (verified in rapier.mjs). autoDrain keeps it empty;
+   * no collider sets ActiveEvents, so nothing is ever collected anyway.
+   */
+  private eventQueue: RAPIER.EventQueue
+
+  private constructor(
+    private R: RapierModule,
+    public world: RAPIER.World,
+    private cfg: SimConfig,
+  ) {
+    this.eventQueue = new R.EventQueue(true)
+  }
+
+  static async create(cfg: SimConfig): Promise<SimWorld> {
+    const R = await initPhysics()
+    await initHash()
+    const g = cfg.gravity ?? [0, -9.81, 0]
+    const world = new R.World({ x: g[0], y: g[1], z: g[2] })
+    world.timestep = DT
+    world.numSolverIterations = cfg.solverIterations ?? DEFAULT_SOLVER_ITERATIONS
+    return new SimWorld(R, world, cfg)
+  }
+
+  /** Release the WASM-side physics world (bodies/colliders/joints included).
+   *  The SimWorld must not be touched afterward. Anything that churns worlds
+   *  (the anim studio's scrub resets, world-per-case tests) must call this —
+   *  the wasm heap only grows, and GC of the JS wrapper never frees the
+   *  rust-side memory, so abandoned worlds are a hard leak. */
+  dispose(): void {
+    this.world.free()
+    this.eventQueue.free() // wasm-owned like the world — leaks per studio reset otherwise
+  }
+
+  setInput(client: number, frame: InputFrame): void {
+    this.inputs.set(client, frame)
+  }
+
+  /** Bind replica identity + authority hooks (e.g. once the server assigns us a client id). */
+  reconfigure(
+    patch: Pick<
+      SimConfig,
+      | 'localClient'
+      | 'onLocalTake'
+      | 'onLocalRest'
+      | 'onLocalSeatRequest'
+      | 'onLocalUnseat'
+      | 'onLocalGearRequest'
+      | 'onLocalRagdoll'
+      | 'onLocalHitRequest'
+      | 'onLocalDetach'
+      | 'onDefAdded'
+    >,
+  ): void {
+    Object.assign(this.cfg, patch)
+  }
+
+  /** Advance one fixed tick: ops → scripts → physics. */
+  step(envelopes?: OpEnvelope[]): void {
+    // Stale every per-tick index that rebuilds on demand (the peer index).
+    this.stepEpoch++
+    if (envelopes && envelopes.length > 0) {
+      const sorted = [...envelopes].sort((a, b) => a.seq - b.seq)
+      for (const env of sorted) this.applyOp(env.op)
+    }
+    // Script-driven ops queued during the previous tick — identical on every
+    // replica, so they apply locally with deterministic ids.
+    if (this.pendingScriptOps.length > 0) {
+      const sops = this.pendingScriptOps
+      this.pendingScriptOps = []
+      for (const op of sops) this.applyOp(op)
+    }
+    // Every op that can move a client between seats has now been applied, so
+    // the seat index is rebuilt exactly once here and read O(1) all tick.
+    this.rebuildSeatIndex()
+    // The flow field's budgeted expansion (ADR 0013) — only if it exists.
+    if (this.flowField) this.flow().tick()
+    const me = this.cfg.localClient ?? 0
+    for (const ent of this.entities.values()) {
+      if (!ent.def.onTick) continue
+      // Scripts run on the authority holder only. Neutral entities run
+      // everywhere — they're deterministic, so every replica agrees.
+      const holder = this.effectiveHolder(ent)
+      if (holder !== null && holder !== me) continue
+      try {
+        ent.def.onTick(ent.ctx)
+      } catch (err) {
+        console.error(`script error in ${ent.defName}#${ent.id} onTick:`, err)
+      }
+    }
+    // Derive per-tick remote state for non-holders BEFORE the step: ease aim
+    // pitch (smooth 60Hz, not 20Hz steps) and fold the crouch collider from the
+    // replicated flag (ADR 0006). Entities we own were driven above.
+    this.deriveRemoteState(me)
+    this.world.step(this.eventQueue, this.physicsHooks)
+    // The kill floor (constant above): park escapees where they are. Sleep
+    // stops the stream (anyAwake) and the local churn; zeroed velocity means
+    // an improbable later wake resumes at rest, not at terminal velocity.
+    // Kinematic (stream-puppeted) parts are exempt — their pose belongs to
+    // the stream that drives them.
+    for (const rec of this.bodies.values()) {
+      // `asleep` is trusted un-verified here: a sleeping body cannot be
+      // falling, and a stale hint is cleared by the still pass below this
+      // same tick — the check is merely deferred one tick, for a net that
+      // exists to catch multi-second free-falls.
+      if (!rec.dynamic || rec.asleep) continue
+      const rb = rec.rb
+      if (rb.isSleeping()) continue
+      if (rb.translation().y < KILL_FLOOR_Y) {
+        rb.setLinvel({ x: 0, y: 0, z: 0 }, false)
+        rb.setAngvel({ x: 0, y: 0, z: 0 }, false)
+        rb.sleep()
+        rec.asleep = true
+      }
+    }
+    this.tick++
+    if (me !== 0) this.authorityPass(me)
+    // Derived-state placement: on replicas that don't run the owning script,
+    // pin riders / wielded weapons / worn gear to what WE see, never the
+    // owner's laggy stream. Runs right after the step + authority pass so the
+    // pins win each tick. (Extracted from step() — same three passes.)
+    this.applyDerivedPlacements(me)
+    for (const rec of this.bodies.values()) {
+      if (rec.fixed) continue
+      // Sleeping fast path: a verified-asleep body cannot have moved, so the
+      // two transform reads + seven compares below collapse to one boolean
+      // wasm call. Verification is NOT optional — every mover wakes what it
+      // moves (or clears the hint by hand: pinParts), so isSleeping() false
+      // here is exactly "something moved this body"; fall through and track.
+      // still must already be > 0 so prev/curr hold the settled pose.
+      if (rec.asleep && rec.still > 0) {
+        if (rec.rb.isSleeping()) {
+          rec.still++
+          continue
+        }
+        rec.asleep = false
+      }
+      const t = rec.rb.translation()
+      const r = rec.rb.rotation()
+      // Stillness bookkeeping for the render pools' matrix skip (see
+      // BodyRec.still). Exact-equality on the read-back floats: a sleeping
+      // body reproduces them bit-for-bit; anything that moved — solver,
+      // teleport, stream re-seat — misses and resets. At still ≥ 1 the
+      // window is already prev == curr == rb, so the copy itself can skip.
+      const same =
+        t.x === rec.currPos[0] && t.y === rec.currPos[1] && t.z === rec.currPos[2] &&
+        r.x === rec.currRot[0] && r.y === rec.currRot[1] && r.z === rec.currRot[2] && r.w === rec.currRot[3]
+      if (same && rec.still > 0) {
+        rec.still++
+        // Once per stillness run (===, see the constant), dynamic bodies only:
+        // an at-rest kinematic puppet never sleeps and would verify-fail every
+        // tick forever.
+        if (rec.dynamic && rec.still === STILL_ASLEEP_HINT) rec.asleep = true
+        continue
+      }
+      rec.still = same ? 1 : 0
+      if (!same) rec.stillWritten = false
+      rec.prevPos[0] = rec.currPos[0]; rec.prevPos[1] = rec.currPos[1]; rec.prevPos[2] = rec.currPos[2]
+      rec.prevRot[0] = rec.currRot[0]; rec.prevRot[1] = rec.currRot[1]; rec.prevRot[2] = rec.currRot[2]; rec.prevRot[3] = rec.currRot[3]
+      rec.currPos[0] = t.x; rec.currPos[1] = t.y; rec.currPos[2] = t.z
+      rec.currRot[0] = r.x; rec.currRot[1] = r.y; rec.currRot[2] = r.z; rec.currRot[3] = r.w
+    }
+  }
+
+  /**
+   * Pin every derived-placement entity for this tick — riders to their seat,
+   * wielded weapons to their onDerivePlacement pose, worn gear to its slot — on
+   * replicas that don't run the owning script (the holder pins them itself). All
+   * three suppress error-smoothing via pinParts so no replica eases toward the
+   * stale streamed body.
+   */
+  private applyDerivedPlacements(me: number): void {
+    // Riders are derived state: pin flagged entities whose owner is seated
+    // to the mount, on replicas that don't run their script. Their owner's
+    // stream lags OUR view of the vehicle by the playout delay — trusting
+    // it drags the rider out of the seat at speed (and back when stopped).
+    for (const ent of this.entities.values()) {
+      if (!ent.def.ridesOwnerSeat) continue
+      const holder = this.effectiveHolder(ent)
+      if (holder === null || holder === me) continue // script-side rides it
+      const seat = this.ownerSeatRecOf(ent)
+      if (!seat) continue
+      this.pinParts(ent.partIds.values(), seat.pos, seat.rot, seat.vel, true, seat.rec)
+    }
+    // Wielded weapons are derived the same way: on a NON-holder, pin the weapon
+    // to the pose its onDerivePlacement computes from the wielder pawn WE see —
+    // not the streamed body, which a remote replica would physics-simulate
+    // between packets (gravity sag + the pin's fake velocity → jitter). The
+    // holder pins it itself via onUse. WHICH weapon rides WHICH hand is the
+    // shared `wieldPairs` rule — the same answer the render rig
+    // reads, so the pin and the reaching arms can never disagree.
+    for (const { weapon: ent, pawn } of this.wieldPairs().values()) {
+      if (!ent.def.onDerivePlacement) continue
+      const holder = this.effectiveHolder(ent)
+      if (holder === null || holder === me) continue // holder's onUse pins it
+      const prec = this.bodies.get(pawn.partIds.values().next().value ?? -1)
+      if (!prec) continue
+      const pt = prec.rb.translation()
+      const pr = prec.rb.rotation()
+      const yawQ: Q4 = [pr.x, pr.y, pr.z, pr.w]
+      const wc: WielderCtx = {
+        eye: [0, 0, 0],
+        fwd: [0, 0, 0],
+        look: qMul(yawQ, qAxisAngle([1, 0, 0], pawn.aimPitch)),
+        bodyPos: [pt.x, pt.y, pt.z],
+        yaw: yawQ,
+        vel: [0, 0, 0],
+        crouched: (pawn.animFlags & AnimFlags.CROUCH) !== 0,
+        wielder: pawn.id,
+        use: false,
+        aim: (pawn.animFlags & AnimFlags.AIM) !== 0,
+        drop: false,
+      }
+      let pose: { pos: V3; rot: Q4 }
+      try {
+        pose = ent.def.onDerivePlacement(ent.ctx, wc)
+      } catch (err) {
+        console.error(`script error in ${ent.defName}#${ent.id} onDerivePlacement:`, err)
+        continue
+      }
+      // The derived pose is used verbatim (no localPos compose) — a wielded
+      // item is one body pinned exactly where onDerivePlacement put it.
+      // errFrom = the wielder: the gun eases through packet corrections in
+      // lockstep with the hands that hold it.
+      this.pinParts(ent.partIds.values(), pose.pos, pose.rot, [0, 0, 0], false, prec)
+    }
+    // Worn gear is derived state (the rider-pin sibling): EVERY replica —
+    // including the wearer's own — pins each geared item to its wearer's slot
+    // anchor. The gear map is op-replicated, the wearer's body streams anyway,
+    // so the item itself costs zero bandwidth (its stream is skipped/dropped).
+    for (const ent of this.entities.values()) {
+      const slotDefs = ent.def.slots
+      if (!slotDefs) continue
+      let wrec: BodyRec | undefined // lazily resolved — only wearers with gear pay
+      for (const slot in ent.gear) {
+        const sd = slotDefs[slot]
+        const item = this.entities.get(ent.gear[slot])
+        if (!sd || !item) continue
+        wrec ??= this.bodies.get(ent.partIds.values().next().value ?? -1)
+        if (!wrec) break
+        const wt = wrec.rb.translation()
+        const wq = wrec.rb.rotation()
+        const wRot: Q4 = [wq.x, wq.y, wq.z, wq.w]
+        const crouched = (ent.animFlags & AnimFlags.CROUCH) !== 0
+        const authored = crouched && sd.anchorCrouched ? sd.anchorCrouched : sd.anchor
+        // A slot anchor is a spot ON A BODY, so it scales with that body
+        // (ADR 0007): laterally and fore-aft with the shell, vertically with
+        // height. Left authored, a 1.8× wearer holsters its pistol 0.096 m
+        // INSIDE its own hip and a 0.65× one wears it floating 0.099 m clear.
+        // At identity every factor is exactly 1 and this is bit-identical, so
+        // the goldens do not move. The ITEM's own `attach.offset` is added
+        // after and deliberately does NOT scale — a pistol is the same pistol
+        // whoever wears it.
+        const anchor = scaleSlotAnchor(authored, deriveBodyDims(ent.morph))
+        const att = item.def.attach
+        const local: V3 = att?.offset ? vAdd(anchor, att.offset) : anchor
+        const base = vAdd([wt.x, wt.y, wt.z], qRotate(wRot, local))
+        let rot: Q4 = wRot
+        if (sd.rot) rot = qMul(rot, sd.rot)
+        if (att?.rot) rot = qMul(rot, att.rot)
+        rot = qNorm(rot)
+        const wv = wrec.rb.linvel()
+        this.pinParts(item.partIds.values(), base, rot, [wv.x, wv.y, wv.z], true, wrec)
+      }
+    }
+  }
+
+  /**
+   * THE wielder↔weapon pairing: which held wieldable rides which
+   * client's hand, from REPLICATED inputs only — confirmed-or-own
+   * authority (effectiveHolder), the WIELD/HOLSTER flags, and the
+   * op-replicated gear map. ONE rule, three consumers: the sim derive-pin
+   * pass, the stream-drop guard, and the render rig's arm maps — so "gun
+   * pinned to the hand but arms refusing to reach" is impossible by
+   * construction (they read the same answer). Exclusions, mirrored from
+   * the rig's hard-won rules: WORN items live on a body slot (no hand
+   * reaches, the gear pin owns them); a HOLSTERING wielder's weapons are
+   * mid-stow (no hand); seats-def entities never contribute flags (their
+   * animFlags carry per-def lamp namespaces, not the pawn vocabulary).
+   * First qualifying weapon per client in entity order wins — ambiguity
+   * exists only while a client holds several non-worn wieldables (the
+   * swap window), and both sides of the render agree on the winner.
+   */
+  wieldPairs(): Map<number, { weapon: EntityInst; pawn: EntityInst }> {
+    const wielding = new Map<number, EntityInst>()
+    const holstering = new Set<number>()
+    for (const e of this.entities.values()) {
+      if (e.def.wieldable || e.def.seats) continue
+      if ((e.animFlags & AnimFlags.WIELD) !== 0 && !wielding.has(e.owner)) wielding.set(e.owner, e)
+      if ((e.animFlags & AnimFlags.HOLSTER) !== 0) holstering.add(e.owner)
+    }
+    const pairs = new Map<number, { weapon: EntityInst; pawn: EntityInst }>()
+    for (const e of this.entities.values()) {
+      if (!e.def.wieldable) continue
+      if (this.wornBy.has(e.id)) continue
+      const holder = this.effectiveHolder(e)
+      if (holder === null || holstering.has(holder)) continue
+      const pawn = wielding.get(holder)
+      if (!pawn || pairs.has(holder)) continue
+      pairs.set(holder, { weapon: e, pawn })
+    }
+    return pairs
+  }
+
+  /**
+   * Pin an entity's parts to a derived anchor (rider seat / wielded pose / gear
+   * slot). The pinned item never eases toward its OWN laggy stream — instead it
+   * INHERITS the anchor body's visual error bank (`errFrom`) so it rides
+   * through packet corrections in lockstep with the body it's attached to,
+   * rather than snapping while that body eases. `composeLocal` folds each
+   * part's local offset onto the anchor (riders + gear); a wielded body uses
+   * the anchor pose VERBATIM. This is the one shared inner loop behind the
+   * three derived-placement passes in step() — a fourth derived kind (mount,
+   * tow-rope) reuses it, not a 4th copy.
+   */
+  private pinParts(
+    partIds: Iterable<number>,
+    anchorPos: V3,
+    anchorRot: Q4,
+    vel: V3,
+    composeLocal: boolean,
+    errFrom?: BodyRec,
+  ): void {
+    for (const bodyId of partIds) {
+      const rec = this.bodies.get(bodyId)
+      if (!rec || rec.fixed) continue
+      const p = composeLocal ? vAdd(anchorPos, qRotate(anchorRot, rec.localPos)) : anchorPos
+      const q = composeLocal ? qNorm(qMul(anchorRot, rec.localRot)) : anchorRot
+      rec.rb.setTranslation({ x: p[0], y: p[1], z: p[2] }, false)
+      rec.rb.setRotation({ x: q[0], y: q[1], z: q[2], w: q[3] }, false)
+      rec.rb.setLinvel({ x: vel[0], y: vel[1], z: vel[2] }, false)
+      rec.rb.setAngvel({ x: 0, y: 0, z: 0 }, false)
+      // The one transform writer that deliberately does NOT wake its target:
+      // a pinned body is being MOVED, so the sleep hint must not stand or the
+      // still pass would skip the very reads that track the pin.
+      rec.asleep = false
+      if (errFrom) {
+        // Inherit the ANCHOR's decaying visual error bank: the pin
+        // pose tracks the anchor's post-correction sim body, so without
+        // this the pinned item SNAPS through a packet correction while the
+        // body it rides eases — the remote gun-vs-hands jitter. SET (never
+        // add) a BY-VALUE copy each pin: the renderer decays both banks
+        // with the same curve between pins (equal magnitude → same rate
+        // branch) and each pin re-syncs them; aliasing the arrays would
+        // double-decay the shared copy in pools.frame. Render-only fields
+        // (the pools.ts exception) — never hashed, never on the wire.
+        // Known approximation: the copied errRot rotates about the item's
+        // own centre, not the anchor's (~cm-scale transient at grip
+        // radius, decaying). The exact form composes the anchor's error
+        // rotation around the anchor centre — build it only if this shows.
+        rec.errPos[0] = errFrom.errPos[0]
+        rec.errPos[1] = errFrom.errPos[1]
+        rec.errPos[2] = errFrom.errPos[2]
+        rec.errRot = [errFrom.errRot[0], errFrom.errRot[1], errFrom.errRot[2], errFrom.errRot[3]]
+      } else {
+        rec.errPos[0] = 0; rec.errPos[1] = 0; rec.errPos[2] = 0
+        rec.errRot = qIdent()
+      }
+    }
+  }
+
+  /** Resize a capsule body's collider to `total` height (radius preserved),
+   *  waking it to re-resolve contacts. Shared by ctx.setCapsuleHeight (the
+   *  holder eases the fold) and deriveRemoteState (non-holders derive it).
+   *  Collider dims are not hashed (ADR 0006). */
+  setCapsuleShape(rec: BodyRec, total: number): void {
+    if (rec.geom.kind !== 'capsule' || rec.rb.numColliders() === 0) return
+    const radius = rec.geom.r
+    const hh = Math.max(0, total / 2 - radius) // cylinder half-height, mirrors the capsule() helper
+    if (hh === rec.geom.hh) return // already this size — skip the shape swap + wake (called every tick)
+    // Fresh geom object — never mutate: BodyRec.geom aliases the shared def prim.
+    rec.geom = { kind: 'capsule', hh, r: radius }
+    rec.rb.collider(0).setShape(this.R.ColliderDesc.capsule(hh, radius).shape)
+    rec.rb.wakeUp() // the smaller/larger collider must re-resolve its contacts
+    rec.massFresh = false // the shape changed, so the cached mass did too
+  }
+
+  /**
+   * Per-tick derivation for entities held by ANOTHER replica (our own are driven
+   * by their script + authority). Runs before the physics step. Nothing hashed:
+   * - **Aim pitch**: ease `aimPitch` toward the streamed `aimPitchWire`, turning
+   *   the 20Hz wire steps into smooth 60Hz aim for the derived gun pin + rig head.
+   * - **Crouch collider** (ADR 0006): SNAP the fold from the replicated flag —
+   *   snapped, not eased, so every replica has an identical collider at a tick
+   *   (a frame-timing ease would diverge a neutral prop resting on the pawn).
+   */
+  private deriveRemoteState(me: number): void {
+    for (const ent of this.entities.values()) {
+      const holder = this.effectiveHolder(ent)
+      if (holder === null || holder === me) continue // neutral / owned
+      ent.aimPitch += (ent.aimPitchWire - ent.aimPitch) * AIM_SMOOTH
+      // Stream puppet (def.streamPuppet): place a script-less doll ALONG the
+      // stream between packets — the muscles that hold it up run only where
+      // the script does, so left dynamic it collapses for 3 ticks and the
+      // next packet yanks it back (a whole get-up of ~1 m sawtooth, live).
+      // Parts beyond the FIRST puppet whenever tone < full; ALL parts while
+      // RAGDOLL (the capsule is ghosted-following there anyway). Capped
+      // extrapolation past the newest sample; stream velocities throughout.
+      if (ent.def.streamPuppet) {
+        const track = this.puppetTrack.get(ent.id)
+        const isRag = ent.animState === AnimState.RAGDOLL
+        // Seated riders are derived, not streamed — their stream is dropped
+        // (applyEntityState's ridesOwnerSeat return), so the track is stale;
+        // the mount-snap pass owns their placement entirely.
+        const seated = ent.def.ridesOwnerSeat === true && this.ownerSeatOf(ent) !== null
+        // Derive the RAGDOLL capsule ghost, exactly like the crouch fold
+        // above: hub-side the holder's script ghosts the capsule for the
+        // tumble, but no script runs here — and an UN-ghosted capsule being
+        // puppeted along the stream gets teleported INTO whatever stands
+        // beside it every tick. The solver ejects the bystander, the
+        // ejection trips ITS crash detector, the new local-only ragdoll adds
+        // more contacts — the shove explosion, measured live at 250 km of
+        // error bank. Membership stays, filter zeroes (the canonical ghost);
+        // the def-authored groups come back the tick the pawn stands.
+        if (track) {
+          const rootRec = this.bodies.get(ent.partIds.values().next().value ?? -1)
+          if (rootRec && !rootRec.fixed) {
+            if (isRag && track.rootGroups === undefined) {
+              // ENGAGE: ghost the capsule (hub-side the script did), give the
+              // doll parts the crash-regime groups the def supplies (solid
+              // corpse, as on the hub), and make EVERY puppeted part
+              // KINEMATIC — it pushes bystanders exactly like the hub's
+              // copy, but nothing can push IT, so teleporting it along the
+              // stream cannot pump energy into the solver.
+              track.rootGroups = rootRec.rb.collider(0).collisionGroups()
+              for (let i = 0; i < rootRec.rb.numColliders(); i++)
+                rootRec.rb.collider(i).setCollisionGroups(track.rootGroups & 0xffff0000)
+              rootRec.groupBits = undefined // wrote the collider behind the cap
+              // Mirror the flag the holder-side script write would have set:
+              // nearby() skips ghosted bodies, and an unflagged ghost made a
+              // replica's crowd force repel a corpse the hub walks through.
+              rootRec.ghosted = true
+              const sp = ent.def.streamPuppet
+              const rag = typeof sp === 'object' ? sp : null
+              track.partGroups = []
+              track.kinematic = true
+              let pi = 0
+              for (const bodyId of ent.partIds.values()) {
+                const i = pi++
+                const rec = this.bodies.get(bodyId)
+                if (!rec || rec.fixed) { track.partGroups.push(-1); continue }
+                rec.rb.setBodyType(this.R.RigidBodyType.KinematicPositionBased, true)
+                rec.dynamic = false
+                if (i === 0 || !rag) { track.partGroups.push(-1); continue }
+                track.partGroups.push(rec.rb.collider(0).collisionGroups())
+                const bits = ((rag.ragdollGroup & 0xffff) << 16) | (rag.ragdollFilter & 0xffff)
+                for (let c = 0; c < rec.rb.numColliders(); c++) rec.rb.collider(c).setCollisionGroups(bits)
+                rec.groupBits = undefined // wrote the collider behind the cap
+              }
+            } else if (!isRag && track.rootGroups !== undefined) {
+              // RELEASE: def-authored groups and dynamics come back the tick
+              // the pawn stands; the regular regimes own it from here.
+              for (let i = 0; i < rootRec.rb.numColliders(); i++)
+                rootRec.rb.collider(i).setCollisionGroups(track.rootGroups)
+              rootRec.groupBits = undefined // wrote the collider behind the cap
+              rootRec.ghosted = (track.rootGroups & 0xffff) === 0
+              track.rootGroups = undefined
+              let pi = 0
+              for (const bodyId of ent.partIds.values()) {
+                const i = pi++
+                const rec = this.bodies.get(bodyId)
+                if (!rec || rec.fixed) continue
+                if (track.kinematic) {
+                  rec.rb.setBodyType(this.R.RigidBodyType.Dynamic, true)
+                  rec.dynamic = true
+                }
+                const saved = track.partGroups?.[i] ?? -1
+                if (saved >= 0) {
+                  for (let c = 0; c < rec.rb.numColliders(); c++) rec.rb.collider(c).setCollisionGroups(saved)
+                  rec.groupBits = undefined // wrote the collider behind the cap
+                }
+              }
+              track.partGroups = undefined
+              track.kinematic = undefined
+            }
+          }
+        }
+        // The puppet drives EVERY part of a live remote pawn, at every tone —
+        // not just the downed one. At full tone the doll parts are dynamic
+        // bodies NOTHING drives between packets (muscles run only where the
+        // script does, at any tone), and walking is the worst case: feet
+        // oscillate at stride frequency, so the between-packet coast misses
+        // by half a stride and every packet teleport-yanks them back — 0.2 to
+        // 0.7 m of error bank 20×/s on whichever player is MOVING (the
+        // "one player is still twitching" live log, named by the bank probe).
+        if (track && !seated) {
+          const span = Math.max(1, track.currTick - track.prevTick)
+          // Play the stream prev→curr as INTERPOLATION, held at the newest
+          // sample past t=1 — never extrapolated. Interpolation makes sample
+          // swaps continuous by construction (the old segment's endpoint IS
+          // the new segment's start); the hold makes LATE swaps continuous
+          // too (extrapolating past the sample meant the next packet
+          // snapped the overshoot back — a 0.25 m yank on a sprinting foot
+          // whenever the application gap ran a tick long; the continuity
+          // test measures all three regimes). Costs one send interval
+          // (~50 ms) of extra remote latency, and a stream that dies simply
+          // freezes at its last pose. Smooth-and-slightly-late beats yanked.
+          let t = Math.min((this.tick - track.currTick) / span, 1)
+          // A TELEPORT-class segment (respawn, a scripted setTranslation)
+          // must SNAP, not play: interpolating it streaks the body across
+          // the map, and the playback-slope velocity below would turn it
+          // into a physical battering ram (a 1.2 m hub-side reseat became a
+          // 24 m/s capsule on the replica — measured as a 206 m explosion
+          // in the bystander test). Root-segment length classifies it.
+          const r0p = track.prev[0]
+          const r0c = track.curr[0]
+          const tdx = r0c !== undefined && r0p !== undefined ? r0c.pos[0] - r0p.pos[0] : 0
+          const tdy = r0c !== undefined && r0p !== undefined ? r0c.pos[1] - r0p.pos[1] : 0
+          const tdz = r0c !== undefined && r0p !== undefined ? r0c.pos[2] - r0p.pos[2] : 0
+          const teleport = tdx * tdx + tdy * tdy + tdz * tdz > 4 // > 2 m root jump
+          if (teleport) t = 1
+          // Rotation rides the same clock (nlerp — samples are 50 ms apart,
+          // well inside nlerp's small-angle regime).
+          const rt = t
+          let idx = 0
+          for (const bodyId of ent.partIds.values()) {
+            const i = idx++
+            const p = track.prev[i]
+            const c = track.curr[i]
+            const rec = this.bodies.get(bodyId)
+            if (!p || !c || !rec || rec.fixed) continue
+            // Kinematic parts take next-pose targets (the solver derives
+            // their contact velocities from the motion itself); dynamic
+            // ones teleport.
+            const px = p.pos[0] + (c.pos[0] - p.pos[0]) * t
+            const py = p.pos[1] + (c.pos[1] - p.pos[1]) * t
+            const pz = p.pos[2] + (c.pos[2] - p.pos[2]) * t
+            const sgn = p.rot[0] * c.rot[0] + p.rot[1] * c.rot[1] + p.rot[2] * c.rot[2] + p.rot[3] * c.rot[3] < 0 ? -1 : 1
+            const rot = qNorm([
+              p.rot[0] + (sgn * c.rot[0] - p.rot[0]) * rt,
+              p.rot[1] + (sgn * c.rot[1] - p.rot[1]) * rt,
+              p.rot[2] + (sgn * c.rot[2] - p.rot[2]) * rt,
+              p.rot[3] + (sgn * c.rot[3] - p.rot[3]) * rt,
+            ])
+            if (track.kinematic) {
+              rec.rb.setNextKinematicTranslation({ x: px, y: py, z: pz })
+              rec.rb.setNextKinematicRotation({ x: rot[0], y: rot[1], z: rot[2], w: rot[3] })
+              continue
+            }
+            rec.rb.setTranslation({ x: px, y: py, z: pz }, true)
+            rec.rb.setRotation({ x: rot[0], y: rot[1], z: rot[2], w: rot[3] }, true)
+            // Velocity = the PLAYBACK slope, not the sample's own linvel:
+            // the solver integrates the body one dt past the placed pose
+            // before the next placement, and the sample velocity is a full
+            // interval ahead of the interpolated motion — at a foot-swing
+            // reversal that mismatch spiked the per-tick step by ~0.15 m.
+            // The slope is the velocity of the motion the body is actually
+            // performing, so contacts and the integration both agree. On a
+            // teleport segment the slope is meaningless — the sample's own
+            // velocity is the truth there.
+            const vs = TICK_RATE / span
+            if (teleport) {
+              rec.rb.setLinvel({ x: c.linvel[0], y: c.linvel[1], z: c.linvel[2] }, true)
+            } else {
+              rec.rb.setLinvel({
+                x: (c.pos[0] - p.pos[0]) * vs,
+                y: (c.pos[1] - p.pos[1]) * vs,
+                z: (c.pos[2] - p.pos[2]) * vs,
+              }, true)
+            }
+            rec.rb.setAngvel({ x: c.angvel[0], y: c.angvel[1], z: c.angvel[2] }, true)
+          }
+        }
+      }
+      const fc = ent.foldCollider
+      if (fc) {
+        const rec = this.bodies.get(ent.partIds.values().next().value ?? -1)
+        if (rec) this.setCapsuleShape(rec, (ent.animFlags & fc.flag) !== 0 ? fc.fold : fc.stand)
+      }
+      // Motor-held articulations freeze between stream snaps (see
+      // EntityDef.remoteHoldJoints): the holder's script isn't running here,
+      // so without this the joints' DOFs run free and flop under load until
+      // the next packet yanks them back (the remote steered-wheel thrash).
+      // Raw Rapier semantics: velocity-motor factor 0 = UNLIMITED force —
+      // a hard velocity-0 hold. Snaps (setRotation) still own all motion.
+      for (const name of ent.def.remoteHoldJoints ?? []) {
+        const j = ent.joints.get(name)
+        if (!j) continue
+        const typed = j as unknown as { configureMotorVelocity?: (t: number, f: number) => void }
+        if (typed.configureMotorVelocity !== undefined) {
+          typed.configureMotorVelocity(0, 0) // revolute / prismatic
+          continue
+        }
+        // SPHERICAL joints have no typed motor API whatsoever here, so the
+        // optional-call form this loop used to be silently did nothing — and
+        // did nothing on precisely the joints where floppiness shows most (a
+        // pawn's shoulders and hips are spherical; only its spine, neck and
+        // knees are revolute). A remote doll therefore free-swung between
+        // 20 Hz snapshots no matter what the def declared. Same raw per-axis
+        // path the muscle primitive uses.
+        const raw = rawJoints(this.world.impulseJoints)
+        if (!isSpherical(raw, j.handle)) continue
+        raw.jointConfigureMotorVelocity(j.handle, RAW_ANG_X, 0, 0)
+        raw.jointConfigureMotorVelocity(j.handle, RAW_ANG_X + 1, 0, 0)
+        raw.jointConfigureMotorVelocity(j.handle, RAW_ANG_X + 2, 0, 0)
+      }
+    }
+  }
+
+  /**
+   * Canonical state digest: every bit of simulation-relevant state (body
+   * dynamics + entity/script layer), and nothing else. Raw Rapier snapshot
+   * bytes are NOT hashed — they contain internal bookkeeping (broadphase
+   * counters etc.) that differs harmlessly after a snapshot restore while
+   * the trajectory stays bit-identical (verified empirically over 1200
+   * ticks). Replicas with equal digests are behaviorally identical.
+   */
+  hash(): string {
+    const w = new ByteWriter(8192)
+    w.u32(this.tick)
+    const bodyIds = [...this.bodies.keys()].sort((a, b) => a - b)
+    for (const id of bodyIds) {
+      const rec = this.bodies.get(id)!
+      w.u32(id)
+      if (rec.fixed) continue
+      const t = rec.rb.translation()
+      const q = rec.rb.rotation()
+      const lv = rec.rb.linvel()
+      const av = rec.rb.angvel()
+      w.f64(t.x); w.f64(t.y); w.f64(t.z)
+      w.f64(q.x); w.f64(q.y); w.f64(q.z); w.f64(q.w)
+      w.f64(lv.x); w.f64(lv.y); w.f64(lv.z)
+      w.f64(av.x); w.f64(av.y); w.f64(av.z)
+      w.u8(rec.rb.isSleeping() ? 1 : 0)
+    }
+    const entityIds = [...this.entities.keys()].sort((a, b) => a - b)
+    for (const id of entityIds) {
+      const ent = this.entities.get(id)!
+      w.u32(id)
+      w.u32(ent.rngState)
+      w.i32(ent.possessedBy ?? -1)
+      const seatNames = Object.keys(ent.occupants).sort()
+      w.u8(seatNames.length)
+      for (const s of seatNames) {
+        w.utf8(s)
+        w.i32(ent.occupants[s])
+      }
+      const slotNames = Object.keys(ent.gear).sort()
+      w.u8(slotNames.length)
+      for (const s of slotNames) {
+        w.utf8(s)
+        w.i32(ent.gear[s])
+      }
+      w.i32(ent.owner)
+      w.utf8(JSON.stringify(ent.state))
+    }
+    w.u32(this.scriptNextId)
+    return hashBytes(w.finish())
+  }
+
+  /** Every non-fixed part of this entity is asleep (a missing body counts
+   *  as asleep — despawn edges). The rest release's definition of "at
+   *  rest". */
+  private allPartsSleeping(ent: EntityInst): boolean {
+    for (const bodyId of ent.partIds.values()) {
+      const rec = this.bodies.get(bodyId)
+      if (rec && !rec.fixed && !rec.rb.isSleeping()) return false
+    }
+    return true
+  }
+
+  /** If ent's OWNER occupies a seat somewhere, that mount's world transform.
+   *  `posture` is the seat's render tag (default 'chair') — the pin below
+   *  ignores it; the rig picks a sitting pose from it. Public face of
+   *  ownerSeatRecOf, WITHOUT the mount's BodyRec — `ctx.ownerSeat` rides
+   *  this, and the sandbox never hands scripts raw body records. */
+  ownerSeatOf(ent: EntityInst): { pos: V3; rot: Q4; vel: V3; hideRider: boolean; posture: SeatPosture } | null {
+    const s = this.ownerSeatRecOf(ent)
+    if (!s) return null
+    const { rec: _rec, ...pub } = s
+    return pub
+  }
+
+  /**
+   * WHO IS SITTING WHERE, by client (ADR 0010) — rebuilt once per tick (step, right
+   * after the ops that could change it) and read O(1) by `ownerSeatRecOf`.
+   *
+   * That lookup used to SCAN every entity, and every entity carrying a
+   * standing doll asks it every tick (`driveDoll`), so the cost was
+   * quadratic in the population: measured at 200 zombies it was 200 scans of
+   * a 201-entity map per tick — **0.40 ms, 10 % of the whole sim tick**, and
+   * it grew as the square. It was also the one cost the doll LOD could not
+   * touch: a hibernating doll still has to ask whether it is seated, because
+   * that is part of deciding whether it may hibernate at all.
+   *
+   * Seats are keyed by CLIENT (an occupant is a client id), and clients are
+   * few — one solo, a handful online — so the index is tiny however large the
+   * world gets. Rebuilt wholesale rather than maintained incrementally: seat
+   * state changes through ops, snapshot restores and despawns, and a
+   * once-per-tick rebuild is correct through all of them by construction
+   * (restore paths must mirror init paths — the package rule this would
+   * otherwise be the exception to).
+   */
+  private seatIndex = new Map<number, { ent: EntityInst; seatName: string }>()
+
+  /**
+   * Lazy per-def id index behind ctx.entityIds — the seatIndex lesson again:
+   * every thinking zombie was scanning the whole entity map to find the one
+   * pawn (~75 full scans/tick at horde 200). A def's id list only changes
+   * when an entity spawns or despawns, so the cache keys on a revision
+   * counter bumped at the three `entities` mutation sites (spawn, despawn,
+   * import) — NOT on the tick, because ops of step N+1 share step N's
+   * post-increment tick value and a tick-keyed cache would serve them stale.
+   * Iteration order (= insertion order) is what the raw scan produced, so
+   * replicas agree; callers get a copy because the raw scan handed out a
+   * fresh array and someone may be sorting it.
+   */
+  private defIndex = new Map<string, number[]>()
+  private defIndexRev = -1
+  private entitiesRev = 0
+
+  /** The flow field (ADR 0013): built only if something sets goals — a world
+   *  with no horde pays nothing. Rasterized lazily from fixed colliders on
+   *  the same revision the def index keys on. */
+  private flowField: FlowField | undefined
+  private flowRasterRev = -1
+
+  private flow(): FlowField {
+    if (!this.flowField) this.flowField = new FlowField()
+    if (this.flowRasterRev !== this.entitiesRev) {
+      this.flowRasterRev = this.entitiesRev
+      const obstacles: FlowObstacle[] = []
+      for (const rec of this.bodies.values()) {
+        if (!rec.fixed || rec.sensor) continue
+        obstacles.push({ pos: [...rec.currPos], rot: [...rec.currRot], geom: rec.geom })
+      }
+      this.flowField.raster(obstacles, this.entitiesRev)
+    }
+    return this.flowField
+  }
+
+  // --- The peer index (ctx.peers): one spatial hash per tick over the root
+  // bodies of `repelPeers` entities, so a crowd's separation queries stop
+  // being N physics broadphase round trips. Flat typed arrays, rebuilt in
+  // place, zero per-tick allocation (docs/performance.md). Lazily: a world
+  // whose scripts never ask pays nothing.
+  /** Bumped once per `step`, so the index rebuilds at most once a tick. */
+  private stepEpoch = 0
+  private peerEpoch = -1
+  private peerCount = 0
+  private peerCap = 0
+  private peerId = new Int32Array(0)
+  private peerPos = new Float64Array(0) // x,y,z per peer
+  private peerExt = new Float64Array(0) // horiz,vert half-extent per peer
+  private peerMaxHoriz = 0
+  private peerItems = new Int32Array(0) // peer indices, bucket-major
+  private peerStart = new Int32Array(0) // bucket → first index in peerItems
+  private peerCursor = new Int32Array(0) // scatter cursor, reused
+  private peerStamp = new Int32Array(0) // last query that emitted this peer
+  private peerQuery = 0
+  private peerMask = 0
+  private peerPool: PeerBody[] = []
+  private peerOut: PeerBody[] = []
+
+  // --- The heavy index: bodies at or above HEAVY_MASS, rebuilt lazily per
+  // tick. A list, not a grid — in any world there are a handful of them, and
+  // a linear scan of ten beats a spatial structure over ten.
+  private heavyEpoch = -1
+  private heavyIds: number[] = []
+
+  entityIdsByDef(def?: string): number[] {
+    if (this.defIndexRev !== this.entitiesRev) {
+      this.defIndex.clear()
+      this.defIndexRev = this.entitiesRev
+    }
+    const key = def ?? ''
+    let ids = this.defIndex.get(key)
+    if (ids === undefined) {
+      ids = []
+      for (const [id, e] of this.entities) {
+        if (def === undefined || e.defName === def) ids.push(id)
+      }
+      this.defIndex.set(key, ids)
+    }
+    return ids.slice()
+  }
+
+  private rebuildSeatIndex(): void {
+    this.seatIndex.clear()
+    for (const ent of this.entities.values()) {
+      // Almost every entity has no occupants; this is the whole cost.
+      for (const seatName in ent.occupants) {
+        this.seatIndex.set(ent.occupants[seatName], { ent, seatName })
+      }
+    }
+  }
+
+  private ownerSeatRecOf(
+    ent: EntityInst,
+  ): { pos: V3; rot: Q4; vel: V3; hideRider: boolean; posture: SeatPosture; rec: BodyRec } | null {
+    const at = this.seatIndex.get(ent.owner)
+    if (at === undefined || at.ent.id === ent.id) return null
+    const other = at.ent
+    const seat = other.def.seats?.[at.seatName]
+    if (!seat) return null
+    const rec = this.bodies.get(other.partIds.get(seat.part) ?? -1)
+    if (!rec) return null
+    const t = rec.rb.translation()
+    const q = rec.rb.rotation()
+    const lv = rec.rb.linvel()
+    const rot: Q4 = [q.x, q.y, q.z, q.w]
+    // Size-adaptive seat: shift the mount along the seat's up-axis so a
+    // rider sits on its BOTTOM, not its centre. The rider declares
+    // its own capsule half (def.riderHalf, resolved at spawn — a pawn's is
+    // its STANDING half, robust to a crouch-folded capsule); the seat was
+    // tuned for SeatDef.riderHalf, so the shift is their difference. Either
+    // side absent → no shift (equal halves net to 0 the same way). The
+    // engine holds no body model here.
+    let mount = seat.mount
+    if (seat.riderHalf !== undefined && ent.riderHalf !== undefined) {
+      mount = [mount[0], mount[1] + (ent.riderHalf - seat.riderHalf), mount[2]]
+    }
+    return {
+      pos: vAdd([t.x, t.y, t.z], qRotate(rot, mount)),
+      rot,
+      vel: [lv.x, lv.y, lv.z],
+      hideRider: seat.hideRider === true,
+      posture: seat.posture ?? 'chair',
+      rec,
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Authority (Fiedler takes, server-arbitrated)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Replace an entity's script state (+ optionally rng) IN PLACE. The ctx
+   * captured `ent.state` by reference at build time (buildCtx), so
+   * assigning a fresh object would orphan the script's view — it would
+   * keep mutating a ghost while hashes/snapshots read the new object
+   * (found by the dog leaver-handoff test). Every remote-sourced
+   * state install (rest op, hub entState) must come through here.
+   */
+  setEntityState(entityId: number, state: Record<string, unknown>, rng?: number): void {
+    const ent = this.entities.get(entityId)
+    if (!ent) return
+    for (const k of Object.keys(ent.state)) delete ent.state[k]
+    Object.assign(ent.state, structuredClone(state))
+    if (rng !== undefined) ent.rngState = rng
+  }
+
+  effectiveHolder(ent: EntityInst): number | null {
+    // The authoritative replica holds everything — see SimConfig.authoritative.
+    if (this.cfg.authoritative) return this.cfg.localClient ?? 0
+    if (ent.optimisticMine) return this.cfg.localClient ?? null
+    if (ent.possessedBy !== null) return ent.possessedBy
+    return ent.authHolder
+  }
+
+  /** Optimistic local take: act as holder now, ask the server to confirm. */
+  takeAuthority(entityId: number): void {
+    const me = this.cfg.localClient
+    if (!me) return
+    const ent = this.entities.get(entityId)
+    if (!ent) return
+    const holder = this.effectiveHolder(ent)
+    if (holder === me) return
+    // Never steal a possessed entity — the possessor's grip is absolute.
+    if (ent.possessedBy !== null && ent.possessedBy !== me) return
+    ent.optimisticMine = true
+    ent.restTicks = 0
+    ent.restPending = false
+    this.cfg.onLocalTake?.(entityId)
+  }
+
+  /** Per-tick holder-side duties: island takes spread, rested islands release. */
+  private authorityPass(me: number): void {
+    for (const ent of this.entities.values()) {
+      if (this.effectiveHolder(ent) !== me) continue
+
+      // Island propagation: touching a neutral dynamic entity takes it.
+      for (const bodyId of ent.partIds.values()) {
+        const rec = this.bodies.get(bodyId)
+        if (!rec || rec.fixed || rec.rb.isSleeping()) continue
+        for (let i = 0, n = rec.rb.numColliders(); i < n; i++) {
+          this.world.contactPairsWith(rec.rb.collider(i), (other) => {
+            const otherBodyId = this.colliderToBody.get(other.handle)
+            if (otherBodyId === undefined) return
+            const otherEnt = this.entities.get(entityIdOf(otherBodyId))
+            if (!otherEnt || otherEnt.id === ent.id) return
+            const otherRec = this.bodies.get(otherBodyId)
+            if (!otherRec || otherRec.fixed) return
+            if (this.effectiveHolder(otherEnt) === null) this.takeAuthority(otherEnt.id)
+          })
+        }
+      }
+
+      // Joints are island edges too: a welded/hinged neighbor comes along.
+      for (const wj of this.worldJoints.values()) {
+        const other = wj.a === ent.id ? wj.b : wj.b === ent.id ? wj.a : null
+        if (other === null) continue
+        const otherEnt = this.entities.get(other)
+        if (otherEnt && this.effectiveHolder(otherEnt) === null) this.takeAuthority(other)
+      }
+
+      // Rest release: whole entity asleep long enough → exact state + neutral.
+      // Worn items never release — their body derives from the wearer's
+      // streamed pose, so neutral (cross-checked) state would false-desync.
+      if (ent.possessedBy !== null || ent.restPending || this.wornBy.has(ent.id)) continue
+      if (!this.allPartsSleeping(ent)) {
+        ent.restTicks = 0
+        continue
+      }
+      if (++ent.restTicks >= REST_RELEASE_TICKS) {
+        ent.restPending = true
+        const parts: Array<{ pos: V3; rot: Q4 }> = []
+        for (const bodyId of ent.partIds.values()) {
+          const rec = this.bodies.get(bodyId)!
+          const t = rec.rb.translation()
+          const q = rec.rb.rotation()
+          parts.push({ pos: [t.x, t.y, t.z], rot: [q.x, q.y, q.z, q.w] })
+        }
+        this.cfg.onLocalRest?.(ent.id, parts, structuredClone(ent.state), ent.rngState)
+      }
+    }
+  }
+
+  /**
+   * Apply a remote holder's snapshot for one entity. Physics gets the exact
+   * remote state; the visual delta is banked into error offsets so the
+   * renderer can bleed it off smoothly.
+   */
+  applyEntityState(
+    entityId: number,
+    sender: number,
+    parts: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }>,
+    animFlags = 0,
+    aimPitch = 0,
+    animState = 0,
+    animAction = 0,
+    animActionSeq = 0,
+    // Defaults to fully-toned: a caller that does not carry tone yields a
+    // remote whose rig owns its pose completely, which is the pre-tone
+    // behaviour and the safe way to degrade.
+    animTone = UNIT_LANES_FULL,
+  ): void {
+    const ent = this.entities.get(entityId)
+    if (!ent) return
+    // A worn item is fully derived (the gear pin pass) — drop any stream for
+    // it, exactly like a seated rider's (a stale stream fights the pin).
+    if (this.wornBy.has(entityId)) return
+    const me = this.cfg.localClient ?? 0
+    const holder = this.effectiveHolder(ent)
+    // The server (sender 0) is the only snapshot source. Everything applies
+    // EXCEPT what this replica itself predicts: its own pawn (the predictor
+    // corrects that separately) and its optimistic interaction holds.
+    if (holder === me) return
+    ent.animState = animState
+    ent.animFlags = animFlags
+    ent.animAction = animAction
+    ent.animActionSeq = animActionSeq
+    ent.animTone = animTone
+    ent.aimPitchWire = aimPitch // remote eases ent.aimPitch toward this each tick (deriveRemoteState)
+    // Seated riders are derived, not streamed — the sender's view of the
+    // vehicle lags ours; the mount-snap pass in step() owns their placement.
+    if (ent.def.ridesOwnerSeat && this.ownerSeatOf(ent) !== null) return
+    // Same for a wielded item on a derive-pinning replica: the pin
+    // pass owns its placement AND its inherited error bank; letting its own
+    // stream land first would bank a stream-derived error that renders for
+    // a frame before the next pin overwrites it — a one-frame gun flicker.
+    // Drop EXACTLY what the pin pass pins — the shared `wieldPairs` rule.
+    // (v4: the server is the only sender, so the predicate keys on WHOSE
+    // pawn wields it — pinned here whenever that pawn's script runs
+    // elsewhere — instead of on the packet's sender.)
+    if (ent.def.wieldable && ent.def.onDerivePlacement) {
+      for (const pair of this.wieldPairs().values()) {
+        if (pair.weapon === ent && this.effectiveHolder(pair.pawn) !== me) return
+      }
+    }
+    if (ent.def.streamPuppet) {
+      const track = this.puppetTrack.get(entityId)
+      if (track) {
+        if (track.currTick === this.tick) {
+          // A same-tick burst (catch-up drain applying two packets at once)
+          // must EXTEND the playing segment, not shift it: shifting collapsed
+          // the span to ~1 tick and raced the interpolation through a whole
+          // sample interval in one step — the residual limb jump the
+          // continuity test caught. Extending plays the doubled content over
+          // one normal span: 2× speed, still continuous.
+          track.curr = parts
+        } else {
+          track.prevTick = track.currTick
+          track.prev = track.curr
+          track.currTick = this.tick
+          track.curr = parts
+        }
+      } else {
+        this.puppetTrack.set(entityId, { prevTick: this.tick, prev: parts, currTick: this.tick, curr: parts })
+      }
+      // The puppet is the SOLE writer for a streamed puppet's parts: it
+      // places them along the interpolated stream every tick
+      // (deriveRemoteState). Teleporting them here too re-introduced the
+      // per-packet sawtooth the puppet exists to remove — and banked it as
+      // render error 20×/s (the live "one player keeps twitching" logs were
+      // exactly these banks, worst on a sprinting pawn's feet).
+      return
+    }
+    let idx = 0
+    for (const bodyId of ent.partIds.values()) {
+      const p = parts[idx++]
+      const rec = this.bodies.get(bodyId)
+      if (!rec || !p || rec.fixed) continue
+      const old = rec.rb.translation()
+      const oldRot = rec.rb.rotation()
+      rec.errPos[0] += old.x - p.pos[0]
+      rec.errPos[1] += old.y - p.pos[1]
+      rec.errPos[2] += old.z - p.pos[2]
+      rec.errRot = qNorm(qMul([oldRot.x, oldRot.y, oldRot.z, oldRot.w], qConj(p.rot)))
+      rec.rb.setTranslation({ x: p.pos[0], y: p.pos[1], z: p.pos[2] }, true)
+      rec.rb.setRotation({ x: p.rot[0], y: p.rot[1], z: p.rot[2], w: p.rot[3] }, true)
+      rec.rb.setLinvel({ x: p.linvel[0], y: p.linvel[1], z: p.linvel[2] }, true)
+      rec.rb.setAngvel({ x: p.angvel[0], y: p.angvel[1], z: p.angvel[2] }, true)
+    }
+  }
+
+  /**
+   * Prediction correction for the locally-possessed pawn: shift every part
+   * by the server↔prediction delta measured at a PAST tick, preserving the
+   * motion predicted since — and bank the visual error so the render eases
+   * toward the corrected pose instead of popping. Velocities are optional:
+   * the predictor passes the server's only when the velocity itself
+   * diverged hard (a server-side knock the prediction never saw).
+   */
+  applyPredictedCorrection(
+    entityId: number,
+    deltas: Array<{ dp: V3; dr: Q4 }>,
+    vels?: Array<{ linvel: V3; angvel: V3 } | null>,
+  ): void {
+    const ent = this.entities.get(entityId)
+    if (!ent) return
+    // Stamp for ctx.wasCorrected: the entity's script (which runs first in
+    // the NEXT step, before tick++) disarms its Δv impact detector for the
+    // one tick this shift lands on. Replica-local by construction — the
+    // authoritative replica never takes corrections.
+    ent.correctedAtTick = this.tick
+    let idx = 0
+    for (const bodyId of ent.partIds.values()) {
+      const d = deltas[idx]
+      const v = vels?.[idx]
+      idx++
+      const rec = this.bodies.get(bodyId)
+      if (!rec || !d || rec.fixed) continue
+      const t = rec.rb.translation()
+      const q = rec.rb.rotation()
+      const cur: Q4 = [q.x, q.y, q.z, q.w]
+      const pos: V3 = [t.x + d.dp[0], t.y + d.dp[1], t.z + d.dp[2]]
+      const rot = qNorm(qMul(d.dr, cur))
+      rec.errPos[0] -= d.dp[0]
+      rec.errPos[1] -= d.dp[1]
+      rec.errPos[2] -= d.dp[2]
+      rec.errRot = qNorm(qMul(cur, qConj(rot)))
+      rec.rb.setTranslation({ x: pos[0], y: pos[1], z: pos[2] }, true)
+      rec.rb.setRotation({ x: rot[0], y: rot[1], z: rot[2], w: rot[3] }, true)
+      if (v) {
+        rec.rb.setLinvel({ x: v.linvel[0], y: v.linvel[1], z: v.linvel[2] }, true)
+        rec.rb.setAngvel({ x: v.angvel[0], y: v.angvel[1], z: v.angvel[2] }, true)
+      }
+    }
+  }
+
+  /** Held entities with awake bodies — what this replica must stream. On
+   *  the authoritative replica that is the whole awake world (the snapshot
+   *  lane). Returns the wire shape directly (net/state.ts EntityStateMsg). */
+  collectOwnedStates(): EntityStateMsg[] {
+    const me = this.cfg.localClient ?? 0
+    if (!me && !this.cfg.authoritative) return []
+    const out: EntityStateMsg[] = []
+    for (const ent of this.entities.values()) {
+      if (this.effectiveHolder(ent) !== me) continue
+      // Never stream what a replica derives: worn items are pinned by the
+      // gear pass on every replica — sending their state is pure waste.
+      if (this.wornBy.has(ent.id)) continue
+      let anyAwake = false
+      const recs: BodyRec[] = []
+      for (const bodyId of ent.partIds.values()) {
+        const rec = this.bodies.get(bodyId)!
+        if (!rec.fixed && !rec.rb.isSleeping()) anyAwake = true
+        recs.push(rec)
+      }
+      // TRAILING SETTLED PARTS ARE DROPPED. The receiver applies parts
+      // POSITIONALLY and leaves any it wasn't sent alone (applyEntityState),
+      // so a shorter list means "these are exactly as you last saw them" —
+      // no protocol change, no per-part mask.
+      //
+      // A part qualifies once its transform has been bit-identical for
+      // STREAM_STILL_HOLD ticks, which is several snapshots: the replica has
+      // certainly already received the pose it settled at. Sleeping alone is
+      // not enough — a body that slept a tick ago may have moved since its
+      // last packet, and would then be stale on the replica forever.
+      //
+      // The motivating case is a hibernating standing doll (ADR 0009): 13 of
+      // an NPC's 14 parts are parked asleep while its capsule walks on, and
+      // its tone word is all-1, so replicas draw it from the rig and never
+      // read those bodies at all. Measured at 200 zombies: 741 B/entity and
+      // 2.83 MiB/s per client, almost all of it doll parts nobody looks at.
+      // Nothing here knows what a doll is — the rule is "settled tails are
+      // already known", which is true of any entity.
+      let keep = recs.length
+      while (keep > 1 && recs[keep - 1].still >= STREAM_STILL_HOLD) keep--
+      const parts: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }> = []
+      for (let i = 0; i < keep; i++) {
+        const rec = recs[i]
+        const t = rec.rb.translation()
+        const q = rec.rb.rotation()
+        const lv = rec.rb.linvel()
+        const av = rec.rb.angvel()
+        parts.push({
+          pos: [t.x, t.y, t.z],
+          rot: [q.x, q.y, q.z, q.w],
+          linvel: [lv.x, lv.y, lv.z],
+          angvel: [av.x, av.y, av.z],
+        })
+      }
+      if (anyAwake)
+        out.push({
+          entityId: ent.id,
+          state: ent.animState,
+          flags: ent.animFlags,
+          action: ent.animAction,
+          actionSeq: ent.animActionSeq,
+          aimPitch: ent.aimPitch,
+          tone: ent.animTone,
+          parts,
+        })
+    }
+    return out
+  }
+
+  // -------------------------------------------------------------------------
+  // Ops
+  // -------------------------------------------------------------------------
+
+  private applyOp(op: Op): void {
+    switch (op.t) {
+      case 'spawn':
+        this.spawnEntity(op)
+        break
+      case 'despawn':
+        this.despawnEntity(op.id)
+        break
+      case 'possess': {
+        const ent = this.entities.get(op.id)
+        if (!ent) break
+        const sd = ent.def.seats?.[op.seat]
+        if (op.client !== null) {
+          if (sd) ent.occupants[op.seat] = op.client
+          // A drives seat — or possession without any SeatDef (pawn control,
+          // seat 'pilot') — routes input and takes the unbreakable authority
+          // grip. Passenger seats only record occupancy.
+          if (!sd || sd.drives === true) {
+            ent.possessedBy = op.client
+            ent.possessedSeat = op.seat
+            ent.authHolder = op.client
+            ent.authSeq++
+            ent.optimisticMine = op.client === (this.cfg.localClient ?? 0)
+          }
+          ent.def.onPossess?.(ent.ctx, op.client, op.seat)
+        } else if (op.seat === '') {
+          // Vacate everything (pawn unpossess, disconnect sweep).
+          ent.occupants = {}
+          ent.possessedBy = null
+          ent.possessedSeat = ''
+        } else {
+          // Exit placement (SeatDef.exit): before the seat empties, plant the
+          // vacating rider at the seat's authored exit point — un-ghosting a
+          // rider AT the mount left it buried in the vehicle (the truck-cab
+          // stuck-exit bug). Runs inside op application, so every replica
+          // computes the same placement from the same state (the respawn-
+          // teleport precedent, schizo ADR 0014 era). The rider is still ghosted
+          // here (the ghost-off op follows in the unseat sequence), so the
+          // teleport itself never pops colliders through geometry.
+          const vacated = ent.occupants[op.seat]
+          const exitSeat = ent.def.seats?.[op.seat]
+          if (vacated !== undefined && exitSeat?.exit) {
+            const seatRec = this.bodies.get(ent.partIds.get(exitSeat.part) ?? -1)
+            let rider: EntityInst | null = null
+            for (const e of this.entities.values()) {
+              if (e.def.ridesOwnerSeat && e.owner === vacated) { rider = e; break }
+            }
+            if (seatRec && rider) {
+              const t = seatRec.rb.translation()
+              const q = seatRec.rb.rotation()
+              const lv = seatRec.rb.linvel()
+              const p = vAdd([t.x, t.y, t.z], qRotate([q.x, q.y, q.z, q.w], exitSeat.exit))
+              const root = this.bodies.get(rider.partIds.values().next().value ?? -1)
+              const r0 = root?.rb.translation()
+              // Delta-shift every rider part (a rider is one capsule today,
+              // but the mechanism shouldn't assume it), inherit the seat
+              // part's velocity (matches the ride pin), and snap the render
+              // interpolation window so there's no cross-cab swoosh.
+              if (r0) {
+                const d: V3 = [p[0] - r0.x, p[1] - r0.y, p[2] - r0.z]
+                for (const bodyId of rider.partIds.values()) {
+                  const rec = this.bodies.get(bodyId)
+                  if (!rec) continue
+                  const bt = rec.rb.translation()
+                  const np: V3 = [bt.x + d[0], bt.y + d[1], bt.z + d[2]]
+                  rec.rb.setTranslation({ x: np[0], y: np[1], z: np[2] }, true)
+                  rec.rb.setLinvel({ x: lv.x, y: lv.y, z: lv.z }, true)
+                  rec.rb.setAngvel({ x: 0, y: 0, z: 0 }, true)
+                  rec.prevPos = [...np]
+                  rec.currPos = [...np]
+                }
+              }
+            }
+          }
+          delete ent.occupants[op.seat]
+          if (ent.possessedSeat === op.seat) {
+            ent.possessedBy = null
+            ent.possessedSeat = ''
+          }
+        }
+        break
+      }
+      case 'claim': {
+        const ent = this.entities.get(op.id)
+        if (!ent) break
+        const meNow = this.cfg.localClient ?? 0
+        if (op.seq <= ent.authSeq) {
+          // A losing/late claim. If it was OURS, our optimistic take lost the
+          // race — clear it or we'd stream forever and reject the real
+          // holder's stream (permanent divergence).
+          if (op.holder === meNow && ent.optimisticMine && ent.authHolder !== meNow) {
+            ent.optimisticMine = false
+          }
+          break
+        }
+        ent.authSeq = op.seq
+        ent.authHolder = op.holder
+        const me = meNow
+        if (ent.optimisticMine && op.holder !== me) {
+          // Our optimistic take lost the race — the holder's stream will
+          // correct us through the usual error-smoothing path.
+          ent.optimisticMine = false
+        }
+        ent.restTicks = 0
+        ent.restPending = false
+        break
+      }
+      case 'joint': {
+        const entA = this.entities.get(op.a.ent)
+        const entB = this.entities.get(op.b.ent)
+        const recA = entA ? this.bodies.get(entA.partIds.get(op.a.part) ?? -1) : undefined
+        const recB = entB ? this.bodies.get(entB.partIds.get(op.b.part) ?? -1) : undefined
+        if (!recA || !recB || this.worldJoints.has(op.jointId)) break
+        // Mate on connect (see the op): rigidly LEVEL entity B about its anchor
+        // (keep yaw — kill pitch/roll) and carry it so anchorB lands exactly on
+        // anchorA's world point, then create the joint at zero error — visibly
+        // seated AND nothing to snap. Leveling matters as much as the carry: a
+        // trailer rests nose-down on its tongue, and translating that tilt up
+        // to the hitch lifts its wheels ~20 cm off the ground — the whole rear
+        // then free-falls back, a bounce. Levelled, its wheels land back at
+        // authored ground height by construction and the settle is millimetres.
+        // Whole-assembly rigid transform, so B's internal joints stay
+        // satisfied. Guarded: never teleport a possessed ride or a B already
+        // jointed to a third body (the carry would violate THAT joint instead).
+        if (op.mate && entB!.possessedBy === null) {
+          const bJointed = [...this.worldJoints.values()].some((wj) => wj.a === op.b.ent || wj.b === op.b.ent)
+          if (!bJointed) {
+            const ta = recA.rb.translation(), qa = recA.rb.rotation()
+            const tb = recB.rb.translation(), qb = recB.rb.rotation()
+            const qbQ: Q4 = [qb.x, qb.y, qb.z, qb.w]
+            const hw = vAdd([ta.x, ta.y, ta.z], qRotate([qa.x, qa.y, qa.z, qa.w], op.anchorA))
+            const bw = vAdd([tb.x, tb.y, tb.z], qRotate(qbQ, op.anchorB))
+            // B's yaw-only heading — half-angle sqrt construction, no atan2
+            // (this is the determinism domain). Degenerate nose (pointing
+            // straight up/down) keeps identity.
+            let yawQ: Q4 = [0, 0, 0, 1]
+            const nose = qRotate(qbQ, [0, 0, -1])
+            const hl = Math.sqrt(nose[0] * nose[0] + nose[2] * nose[2])
+            if (hl > 1e-4) {
+              const cosT = -nose[2] / hl
+              const sinSign = Math.sign(-nose[0]) || 1
+              yawQ = [0, sinSign * Math.sqrt(Math.max(0, (1 - cosT) / 2)), 0, Math.sqrt(Math.max(0, (1 + cosT) / 2))]
+            }
+            const dq = qNorm(qMul(yawQ, qConj(qbQ)))
+            for (const pid of entB!.partIds.values()) {
+              const rec = this.bodies.get(pid)
+              if (!rec || rec.fixed) continue
+              const p = rec.rb.translation()
+              const q = rec.rb.rotation()
+              // Rotate about the ball point (its own fixed point), then land
+              // the ball on the hitch: pos' = hitch + dq·(pos − ball).
+              const np = vAdd(hw, qRotate(dq, vSub([p.x, p.y, p.z], bw)))
+              const nq = qMul(dq, [q.x, q.y, q.z, q.w])
+              rec.rb.setTranslation({ x: np[0], y: np[1], z: np[2] }, true)
+              rec.rb.setRotation({ x: nq[0], y: nq[1], z: nq[2], w: nq[3] }, true)
+              rec.rb.setLinvel({ x: 0, y: 0, z: 0 }, true)
+              rec.rb.setAngvel({ x: 0, y: 0, z: 0 }, true)
+            }
+          }
+        }
+        const R = this.R
+        const aA = { x: op.anchorA[0], y: op.anchorA[1], z: op.anchorA[2] }
+        const aB = { x: op.anchorB[0], y: op.anchorB[1], z: op.anchorB[2] }
+        let data: RAPIER.JointData
+        let localAxis: V3 | undefined
+        if (op.kind === 'fixed') {
+          const qa = recA.rb.rotation()
+          const qb = recB.rb.rotation()
+          const rel = qNorm(qMul(qConj([qa.x, qa.y, qa.z, qa.w]), [qb.x, qb.y, qb.z, qb.w]))
+          data = R.JointData.fixed(aA, { x: rel[0], y: rel[1], z: rel[2], w: rel[3] }, aB, { x: 0, y: 0, z: 0, w: 1 })
+        } else if (op.kind === 'spherical') {
+          // Ball joint (the tow hitch): position-only, so unlike fixed/revolute
+          // it constrains NO orientation — two arbitrarily-tilted bodies couple
+          // without any born-in error for the solver to correct violently.
+          data = R.JointData.spherical(aA, aB)
+        } else {
+          // Rapier's revolute uses ONE axis in both local frames; with
+          // grid-snapped building both bodies are usually axis-aligned, so
+          // A-local is a good shared frame. Misaligned bodies snap slightly.
+          const ax = op.axis ?? [0, 1, 0]
+          const qa = recA.rb.rotation()
+          localAxis = qRotate(qConj([qa.x, qa.y, qa.z, qa.w]), ax)
+          data = R.JointData.revolute(aA, aB, { x: localAxis[0], y: localAxis[1], z: localAxis[2] })
+        }
+        const joint = this.world.createImpulseJoint(data, recA.rb, recB.rb, true)
+        // Welded/hinged parts touch by construction — contacts would fight
+        // the joint forever.
+        joint.setContactsEnabled(false)
+        this.worldJoints.set(op.jointId, {
+          joint,
+          a: op.a.ent,
+          b: op.b.ent,
+          // Kept so save-as-prefab can turn this into a def joint later.
+          op: { kind: op.kind, aPart: op.a.part, bPart: op.b.part, anchorA: op.anchorA, anchorB: op.anchorB, axis: localAxis },
+        })
+        break
+      }
+      case 'unjoint': {
+        const wj = this.worldJoints.get(op.jointId)
+        if (!wj) break
+        this.world.removeImpulseJoint(wj.joint, true)
+        this.worldJoints.delete(op.jointId)
+        break
+      }
+      case 'detach': {
+        // Break a part off: drop its intra-entity joint so it becomes a loose
+        // body of the same entity. Apply-time guard (idempotent) — a
+        // same-window double request just no-ops on the second, identically
+        // on every replica. The part's body + partIds entry stay (structural),
+        // so it keeps streaming; it's simply no longer held on. schizo ADR 0014.
+        const ent = this.entities.get(op.id)
+        const j = ent?.joints.get(op.joint)
+        if (!ent || !j) break
+        const b1 = j.body1()
+        const b2 = j.body2()
+        this.world.removeImpulseJoint(j, true)
+        ent.joints.delete(op.joint)
+        b1.wakeUp() // a settled/asleep panel must wake to fall away
+        b2.wakeUp()
+        break
+      }
+      case 'hit': {
+        // Dispatch mirrors the onTick predicate exactly: the target's
+        // authority runs the handler; a NEUTRAL target runs it on every
+        // replica — the op lands at one tick boundary everywhere, so a
+        // deterministic handler (impulse, state math) stays converged.
+        // Apply-time guard: a target that despawned between the shooter's
+        // request and this tick just no-ops, identically everywhere.
+        const ent = this.entities.get(op.target)
+        if (!ent || !ent.def.onHit) break
+        const holder = this.effectiveHolder(ent)
+        if (holder !== null && holder !== (this.cfg.localClient ?? 0)) break
+        const { t: _t, target: _target, ...ev } = op
+        try {
+          ent.def.onHit(ent.ctx, ev)
+        } catch (err) {
+          console.error(`script error in ${ent.defName}#${ent.id} onHit:`, err)
+        }
+        break
+      }
+      case 'defineDef': {
+        this.cfg.registry.registerRuntime(op.name, op.data)
+        this.cfg.onDefAdded?.(op.name)
+        break
+      }
+      case 'freeze': {
+        const ent = this.entities.get(op.id)
+        if (!ent) break
+        for (const bodyId of ent.partIds.values()) {
+          const rec = this.bodies.get(bodyId)
+          if (!rec) continue
+          rec.rb.setBodyType(op.on ? this.R.RigidBodyType.Fixed : this.R.RigidBodyType.Dynamic, true)
+          rec.fixed = op.on
+          rec.dynamic = !op.on
+        }
+        break
+      }
+      case 'ghost': {
+        const ent = this.entities.get(op.id)
+        if (!ent) break
+        this.setEntitySensor(ent, op.on)
+        break
+      }
+      case 'gear': {
+        const ent = this.entities.get(op.id)
+        if (!ent) break
+        if (op.item !== null) {
+          const item = this.entities.get(op.item)
+          // APPLY-time guards, not just request-time: ops execute ticks after
+          // the hub validated them, so two same-window requests (two clients
+          // E-ing one hat) can both pass validGear. Slot taken or item already
+          // worn ANYWHERE → this op no-ops identically on every replica.
+          if (!item || ent.gear[op.slot] !== undefined || this.wornBy.has(op.item)) break
+          ent.gear[op.slot] = op.item
+          this.wornBy.set(op.item, { wearer: op.id, slot: op.slot })
+          // Worn = held by the wearer's owner: keeps the item out of the
+          // neutral cross-check (its body derives from the wearer's STREAMED
+          // pose, which legitimately differs per replica) and marks it taken.
+          // The authSeq bump is the same defense possession uses — an
+          // in-flight claim ordered before this wear must not steal it.
+          item.authHolder = ent.owner
+          item.authSeq++
+          item.optimisticMine = ent.owner === (this.cfg.localClient ?? 0)
+          // Sensor state is part of the op (not a paired ghost op): a racing
+          // gear op that no-ops must not leave a permanently ghosted item.
+          this.setEntitySensor(item, true)
+        } else {
+          const prev = ent.gear[op.slot]
+          delete ent.gear[op.slot]
+          if (prev !== undefined) {
+            // Scoped delete: only drop the reverse mapping (and the sensor)
+            // if it points at THIS wearer+slot — never at another wearer's.
+            const worn = this.wornBy.get(prev)
+            if (worn && worn.wearer === op.id && worn.slot === op.slot) {
+              this.wornBy.delete(prev)
+              const item = this.entities.get(prev)
+              if (item) this.setEntitySensor(item, false)
+            }
+          }
+          // The item stays held by the wearer's owner at the drop spot; the
+          // normal rest flow releases it to neutral once it settles.
+        }
+        break
+      }
+      case 'rest': {
+        const ent = this.entities.get(op.id)
+        if (!ent || op.seq < ent.authSeq) break
+        ent.authSeq = op.seq
+        ent.authHolder = null
+        ent.optimisticMine = false
+        ent.restTicks = 0
+        ent.restPending = false
+        // The holder's script state + rng ride the release: every
+        // replica resumes the now-neutral script from ONE truth instead of
+        // its claim-tick copy. Applied at an op boundary → deterministic.
+        // IN PLACE via setEntityState — the ctx aliases ent.state.
+        if (op.state !== undefined) this.setEntityState(op.id, op.state, op.rng)
+        else if (op.rng !== undefined) ent.rngState = op.rng
+        let idx = 0
+        for (const bodyId of ent.partIds.values()) {
+          const p = op.parts[idx++]
+          const rec = this.bodies.get(bodyId)
+          if (!rec || !p || rec.fixed) continue
+          rec.rb.setTranslation({ x: p.pos[0], y: p.pos[1], z: p.pos[2] }, false)
+          rec.rb.setRotation({ x: p.rot[0], y: p.rot[1], z: p.rot[2], w: p.rot[3] }, false)
+          rec.rb.setLinvel({ x: 0, y: 0, z: 0 }, false)
+          rec.rb.setAngvel({ x: 0, y: 0, z: 0 }, false)
+          if (op.awake) {
+            rec.rb.wakeUp()
+            rec.asleep = false
+          } else {
+            rec.rb.sleep()
+            rec.asleep = true
+            // The op just MOVED the part (wake:false above) — the still pass
+            // must take one read to land the op pose in prev/curr before the
+            // sleep hint may skip those reads, or the render holds the
+            // pre-release pose until something wakes the body.
+            rec.still = 0
+          }
+        }
+        break
+      }
+      default:
+        // Exhaustiveness: a new Op variant with no case above is a COMPILE
+        // error, not a silent no-op — a dropped structural op desyncs replicas.
+        op satisfies never
+    }
+  }
+
+  private spawnEntity(op: Extract<Op, { t: 'spawn' }>): void {
+    if (this.entities.has(op.id)) {
+      console.error(`spawn: entity ${op.id} already exists`)
+      return
+    }
+    const def = this.cfg.registry.get(op.def)
+    const params = op.params ?? {}
+    const parts = resolveFactory(def.parts, params)
+    const joints = def.joints ? resolveFactory(def.joints, params) : {}
+    const state = def.state ? structuredClone(resolveFactory(def.state, params)) : {}
+    const ent = new EntityInst(op.id, op.def, def, params, state, op.owner)
+    ent.rngState = ((this.cfg.seed ?? 1) ^ Math.imul(op.id, 0x9e3779b1)) >>> 0
+
+    const rot = qNorm(op.rot)
+    let idx = 0
+    for (const [name, part] of Object.entries(parts)) {
+      const bodyId = bodyIdOf(op.id, idx++)
+      this.createPartBody(ent, bodyId, name, part, op.pos, rot, params)
+      ent.partIds.set(name, bodyId)
+      if (op.vel && !part.fixed) {
+        this.bodies.get(bodyId)!.rb.setLinvel({ x: op.vel[0], y: op.vel[1], z: op.vel[2] }, true)
+      }
+    }
+    for (const [name, joint] of Object.entries(joints)) {
+      const j = this.createJoint(ent, joint)
+      if (j) ent.joints.set(name, j)
+    }
+    ent.ctx = this.buildCtx(ent)
+    this.entities.set(op.id, ent)
+    this.entitiesRev++
+  }
+
+  /** Toggle an entity's colliders to sensors (ghost op, gear wear/clear). */
+  private setEntitySensor(ent: EntityInst, on: boolean): void {
+    for (const bodyId of ent.partIds.values()) {
+      const rec = this.bodies.get(bodyId)
+      if (!rec) continue
+      for (let i = 0, n = rec.rb.numColliders(); i < n; i++) {
+        rec.rb.collider(i).setSensor(on)
+      }
+      rec.sensor = on
+    }
+  }
+
+  private despawnEntity(id: number): void {
+    const ent = this.entities.get(id)
+    if (!ent) return
+    // Gear bookkeeping, both directions. A despawning WEARER sheds its worn
+    // items (un-sensor them so they drop solid); a despawning worn ITEM is
+    // cleared from its wearer's slot.
+    for (const slot in ent.gear) {
+      const itemId = ent.gear[slot]
+      this.wornBy.delete(itemId)
+      const item = this.entities.get(itemId)
+      if (!item) continue
+      this.setEntitySensor(item, false)
+    }
+    const worn = this.wornBy.get(id)
+    if (worn) {
+      const wearer = this.entities.get(worn.wearer)
+      if (wearer) delete wearer.gear[worn.slot]
+      this.wornBy.delete(id)
+    }
+    for (const [jointId, wj] of this.worldJoints) {
+      if (wj.a === id || wj.b === id) {
+        this.world.removeImpulseJoint(wj.joint, true)
+        this.worldJoints.delete(jointId)
+      }
+    }
+    for (const j of ent.joints.values()) this.world.removeImpulseJoint(j, true)
+    for (const bodyId of ent.partIds.values()) {
+      const rec = this.bodies.get(bodyId)
+      if (!rec) continue
+      for (let i = 0, n = rec.rb.numColliders(); i < n; i++) {
+        this.colliderToBody.delete(rec.rb.collider(i).handle)
+      }
+      this.world.removeRigidBody(rec.rb)
+      this.bodies.delete(bodyId)
+      this.onBodyRemoved?.(rec)
+    }
+    this.entities.delete(id)
+    this.entitiesRev++
+  }
+
+  // -------------------------------------------------------------------------
+  // Body / joint construction
+  // -------------------------------------------------------------------------
+
+  private createPartBody(
+    ent: EntityInst,
+    bodyId: number,
+    name: string,
+    part: PartDef,
+    entPos: V3,
+    entRot: Q4,
+    params: SpawnParams,
+  ): void {
+    const R = this.R
+    const pos = vAdd(entPos, qRotate(entRot, part.pos ?? [0, 0, 0]))
+    const rot = qNorm(qMul(entRot, part.rot ?? qIdent()))
+
+    let desc = part.fixed ? R.RigidBodyDesc.fixed() : R.RigidBodyDesc.dynamic()
+    desc = desc
+      .setTranslation(pos[0], pos[1], pos[2])
+      .setRotation({ x: rot[0], y: rot[1], z: rot[2], w: rot[3] })
+    if (part.gravityScale !== undefined) desc = desc.setGravityScale(part.gravityScale)
+    if (part.linearDamping !== undefined) desc = desc.setLinearDamping(part.linearDamping)
+    if (part.angularDamping !== undefined) desc = desc.setAngularDamping(part.angularDamping)
+    if (part.extraMass !== undefined) desc = desc.setAdditionalMass(part.extraMass)
+    if (part.lockRotations) desc = desc.lockRotations()
+    if (part.lockTranslations) desc = desc.lockTranslations()
+    if (part.ccd) desc = desc.setCcdEnabled(true)
+    const rb = this.world.createRigidBody(desc)
+
+    let col = this.colliderDescFor(part.geometry)
+      .setDensity(part.density ?? 1)
+      .setFriction(part.friction ?? 0.6)
+      .setRestitution(part.restitution ?? 0.1)
+    if (part.frictionCombine !== undefined) {
+      col = col.setFrictionCombineRule(
+        part.frictionCombine === 'min' ? R.CoefficientCombineRule.Min
+        : part.frictionCombine === 'multiply' ? R.CoefficientCombineRule.Multiply
+        : part.frictionCombine === 'max' ? R.CoefficientCombineRule.Max
+        : R.CoefficientCombineRule.Average,
+      )
+    }
+    const geomRot = part.geomRot ?? qIdent()
+    if (part.geomRot) col = col.setRotation({ x: geomRot[0], y: geomRot[1], z: geomRot[2], w: geomRot[3] })
+    if (part.sensor) col = col.setSensor(true)
+    // Collision groups (schizo ADR 0026): def gives the spawn-time baseline; a
+    // one-sided spec defaults the other side to "everything".
+    if (part.group !== undefined || part.collidesWith !== undefined) {
+      col = col.setCollisionGroups(packGroups(part.group ?? 0xffff, part.collidesWith ?? 0xffff))
+    }
+    const collider = this.world.createCollider(col, rb)
+    this.colliderToBody.set(collider.handle, bodyId)
+    // selfCollide:false — the hook bit routes this collider's candidate pairs
+    // through physicsHooks, which drops the same-entity ones.
+    if (ent.def.selfCollide === false) collider.setActiveHooks(this.R.ActiveHooks.FILTER_CONTACT_PAIRS)
+
+    const rec: BodyRec = {
+      id: bodyId,
+      entityId: ent.id,
+      defName: ent.defName,
+      part: name,
+      geom: part.geometry,
+      geomRot,
+      color: this.resolveColor(ent.def, part, params),
+      fixed: part.fixed ?? false,
+      dynamic: !(part.fixed ?? false),
+      asleep: false,
+      mass: rb.mass(),
+      // Not trustworthy yet, and nothing may touch physics to make it so:
+      // Rapier folds `setAdditionalMass` (PartDef.extraMass — most of a
+      // vehicle panel's weight) in at the next step, so `mass()` here is the
+      // collider's own (measured on the truck: a 225 kg bed floor reads 9 kg,
+      // a 690 kg chassis 529). Forcing a recompute at creation DOES fix the
+      // number and moves a golden — it changes when the properties land, and
+      // the first tick integrates differently. So the cache is refreshed on
+      // the first tick after this one instead; see `massFresh`.
+      massFresh: false,
+      bornEpoch: this.stepEpoch,
+      sensor: part.sensor ?? false,
+      ghosted: ((part.collidesWith ?? 0xffff) & 0xffff) === 0,
+      surface: part.surface,
+      localPos: [...(part.pos ?? [0, 0, 0])],
+      localRot: [...(part.rot ?? qIdent())],
+      rb,
+      prevPos: [...pos],
+      prevRot: [...rot],
+      currPos: [...pos],
+      currRot: [...rot],
+      errPos: [0, 0, 0],
+      errRot: qIdent(),
+      still: 0,
+      stillWritten: false,
+    }
+    this.bodies.set(bodyId, rec)
+    this.onBodyAdded?.(rec)
+  }
+
+  private colliderDescFor(g: PrimGeom): RAPIER.ColliderDesc {
+    const R = this.R
+    switch (g.kind) {
+      case 'box': return R.ColliderDesc.cuboid(g.he[0], g.he[1], g.he[2])
+      case 'sphere': return R.ColliderDesc.ball(g.r)
+      case 'cylinder':
+        // roundCylinder INFLATES by the border radius — deflate the core so
+        // the physical shape matches the hh/r the renderer draws.
+        return g.br
+          ? R.ColliderDesc.roundCylinder(g.hh - g.br, g.r - g.br, g.br)
+          : R.ColliderDesc.cylinder(g.hh, g.r)
+      case 'capsule': return R.ColliderDesc.capsule(g.hh, g.r)
+      case 'cone': return R.ColliderDesc.cone(g.hh, g.r)
+    }
+  }
+
+  private resolveColor(def: EntityDef, part: PartDef, params: SpawnParams): number {
+    const c = part.color
+    if (typeof c === 'number') return c
+    if (c && typeof c === 'object') {
+      const colors = params.colors as number[] | undefined
+      return colors?.[c.slot] ?? def.colorSlots?.[c.slot] ?? DEFAULT_PALETTE[c.slot % DEFAULT_PALETTE.length]
+    }
+    return DEFAULT_PALETTE[0]
+  }
+
+  private createJoint(ent: EntityInst, def: JointDef): RAPIER.ImpulseJoint | null {
+    const R = this.R
+    const recA = this.bodies.get(ent.partIds.get(def.a) ?? -1)
+    const recB = this.bodies.get(ent.partIds.get(def.b) ?? -1)
+    if (!recA || !recB) {
+      console.error(`joint references unknown parts: ${def.a} / ${def.b}`)
+      return null
+    }
+    const aA = { x: def.anchorA[0], y: def.anchorA[1], z: def.anchorA[2] }
+    const aB = { x: def.anchorB[0], y: def.anchorB[1], z: def.anchorB[2] }
+    let data: RAPIER.JointData
+    switch (def.kind) {
+      case 'fixed': {
+        // Lock the CURRENT relative orientation: R_a * frame1 == R_b * frame2.
+        const rel = qNorm(qMul(qConj(recA.currRot), recB.currRot))
+        data = R.JointData.fixed(aA, { x: rel[0], y: rel[1], z: rel[2], w: rel[3] }, aB, { x: 0, y: 0, z: 0, w: 1 })
+        break
+      }
+      case 'revolute': {
+        const ax = axisV3(def.axis)
+        data = R.JointData.revolute(aA, aB, { x: ax[0], y: ax[1], z: ax[2] })
+        // NOTE: no limits here on purpose. This build's revolute JointData
+        // DROPS limitsEnabled (probed: no axis is enabled after create), so
+        // the assignment that used to sit here was dead — the live-joint
+        // re-apply below is what actually holds a revolute's limits. The
+        // prismatic case keeps its version because there it does work.
+        break
+      }
+      case 'prismatic': {
+        const ax = axisV3(def.axis)
+        data = R.JointData.prismatic(aA, aB, { x: ax[0], y: ax[1], z: ax[2] })
+        if (def.limits) {
+          ;(data as unknown as { limitsEnabled: boolean; limits: [number, number] }).limitsEnabled = true
+          ;(data as unknown as { limitsEnabled: boolean; limits: [number, number] }).limits = def.limits
+        }
+        break
+      }
+      case 'spherical':
+        data = R.JointData.spherical(aA, aB)
+        break
+    }
+    const joint = this.world.createImpulseJoint(data, recA.rb, recB.rb, true)
+    // Spherical per-axis limits (the anatomical cone, schizo ADR 0026) go through
+    // the raw layer — the typed wrapper has no spherical-limit surface at
+    // all, like the revolute case below but with an axis parameter.
+    if (def.kind === 'spherical') {
+      const raw = rawJoints(this.world.impulseJoints)
+      // Pin the motor model rather than inheriting it (see RAW_MOTOR_ACCEL).
+      raw.jointConfigureMotorModel(joint.handle, RAW_ANG_X, RAW_MOTOR_ACCEL)
+      raw.jointConfigureMotorModel(joint.handle, RAW_ANG_X + 1, RAW_MOTOR_ACCEL)
+      raw.jointConfigureMotorModel(joint.handle, RAW_ANG_X + 2, RAW_MOTOR_ACCEL)
+      const lim = def.limits
+      if (lim?.x) raw.jointSetLimits(joint.handle, RAW_ANG_X, lim.x[0], lim.x[1])
+      if (lim?.y) raw.jointSetLimits(joint.handle, RAW_ANG_X + 1, lim.y[0], lim.y[1])
+      if (lim?.z) raw.jointSetLimits(joint.handle, RAW_ANG_X + 2, lim.z[0], lim.z[1])
+    }
+    // Contact impulses fighting a joint on overlapping parts is the classic
+    // "wheel pops out of the wheel well" instability — off unless asked for.
+    joint.setContactsEnabled(def.contacts ?? false)
+    // The compat build's JointData.revolute IGNORES the limitsEnabled/limits
+    // fields — its intoRaw wires them only for prismatic (verified in
+    // rapier.mjs). Revolute limits must go onto the LIVE joint, or a hinged
+    // panel swings clean through its stops. Prismatic keeps the data path
+    // (proven working by the suspension travel stops).
+    if (def.kind === 'revolute' && def.limits) {
+      ;(joint as RAPIER.RevoluteImpulseJoint).setLimits(def.limits[0], def.limits[1])
+    }
+    return joint
+  }
+
+  // -------------------------------------------------------------------------
+  // Capabilities (the ctx a script sees)
+  // -------------------------------------------------------------------------
+
+  private capFor(bodyId: number, via?: EntityInst): BodyCap {
+    // Memoized per (body, via) on the rec — `via` decides authority-taking
+    // (maybeTake below), everything else reads live state through `ref()`,
+    // so one cap serves every call for the pair. See BodyRec.caps for the
+    // measurement and the structural safety argument (the groupBits rule).
+    const rec0 = this.bodies.get(bodyId)
+    if (rec0) {
+      const hit = via ? rec0.caps?.get(via) : rec0.capNeutral
+      if (hit) return hit
+    }
+    const world = this
+    const ref = (): BodyRec | undefined => world.bodies.get(bodyId)
+    const ent = this.entities.get(entityIdOf(bodyId))
+    const partName = rec0?.part ?? ''
+    // Physical interaction from an entity I hold takes authority over the
+    // target (Fiedler rule 1). Neutral scripts run everywhere, so their
+    // interactions must NOT take — every replica already agrees on them.
+    const maybeTake = (): void => {
+      const me = world.cfg.localClient
+      if (!me || !via || via.id === entityIdOf(bodyId)) return
+      if (world.effectiveHolder(via) === me) world.takeAuthority(entityIdOf(bodyId))
+    }
+    const cap: BodyCap = {
+      ref: { entityId: entityIdOf(bodyId), part: partName },
+      position: () => {
+        const r = ref()
+        return r ? [r.rb.translation().x, r.rb.translation().y, r.rb.translation().z] : [0, 0, 0]
+      },
+      rotation: () => {
+        const r = ref()
+        if (!r) return qIdent()
+        const q = r.rb.rotation()
+        return [q.x, q.y, q.z, q.w]
+      },
+      velocity: () => {
+        const r = ref()
+        if (!r) return [0, 0, 0]
+        const v = r.rb.linvel()
+        return [v.x, v.y, v.z]
+      },
+      angvel: () => {
+        const r = ref()
+        if (!r) return [0, 0, 0]
+        const v = r.rb.angvel()
+        return [v.x, v.y, v.z]
+      },
+      mass: () => ref()?.rb.mass() ?? 0,
+      isDynamic: () => ref()?.rb.isDynamic() ?? false,
+      partCount: () => ent?.partIds.size ?? 1,
+      jointed: () => {
+        const id = entityIdOf(bodyId)
+        for (const wj of world.worldJoints.values()) {
+          if (wj.a === id || wj.b === id) return true
+        }
+        return false
+      },
+      wieldable: () => ent?.def.wieldable ?? null,
+      attach: () => ent?.def.attach ?? null,
+      hittable: () => ent?.def.onHit !== undefined,
+      repelsPeers: () => ent?.def.repelPeers === true,
+      // Client-relative — safe only from a possessed script (runs on one
+      // client), mirroring maybeTake's `effectiveHolder(via) === me` test.
+      heldByOther: () => {
+        const me = world.cfg.localClient
+        if (!me) return false
+        const h = ent ? world.effectiveHolder(ent) : null
+        return h !== null && h !== me
+      },
+      boundRadius: () => {
+        const r = ref()
+        return r ? geomBoundRadius(r.geom) : 0.3
+      },
+      pointToWorld(local: V3): V3 {
+        const r = ref()
+        if (!r) return local
+        const t = r.rb.translation()
+        const q = r.rb.rotation()
+        return vAdd([t.x, t.y, t.z], qRotate([q.x, q.y, q.z, q.w], local))
+      },
+      pointToLocal(point: V3): V3 {
+        const r = ref()
+        if (!r) return point
+        const t = r.rb.translation()
+        const q = r.rb.rotation()
+        return qRotate(qConj([q.x, q.y, q.z, q.w]), vSub(point, [t.x, t.y, t.z]))
+      },
+      velocityAt(point: V3): V3 {
+        const r = ref()
+        if (!r) return [0, 0, 0]
+        const lv = r.rb.linvel()
+        const av = r.rb.angvel()
+        const t = r.rb.translation()
+        return vAdd([lv.x, lv.y, lv.z], vCross([av.x, av.y, av.z], vSub(point, [t.x, t.y, t.z])))
+      },
+      applyImpulse: (imp: V3) => {
+        maybeTake()
+        ref()?.rb.applyImpulse({ x: imp[0], y: imp[1], z: imp[2] }, true)
+      },
+      applyTorqueImpulse: (t: V3) => {
+        ref()?.rb.applyTorqueImpulse({ x: t[0], y: t[1], z: t[2] }, true)
+      },
+      applyImpulseAt: (imp: V3, p: V3) => {
+        maybeTake()
+        ref()?.rb.applyImpulseAtPoint({ x: imp[0], y: imp[1], z: imp[2] }, { x: p[0], y: p[1], z: p[2] }, true)
+      },
+      setVelocity: (v: V3) => {
+        maybeTake()
+        ref()?.rb.setLinvel({ x: v[0], y: v[1], z: v[2] }, true)
+      },
+      setAngvel: (v: V3) => {
+        maybeTake()
+        ref()?.rb.setAngvel({ x: v[0], y: v[1], z: v[2] }, true)
+      },
+      setPosition: (p: V3) => {
+        maybeTake()
+        ref()?.rb.setTranslation({ x: p[0], y: p[1], z: p[2] }, true)
+      },
+      setRotation: (q: Q4) => {
+        maybeTake()
+        ref()?.rb.setRotation({ x: q[0], y: q[1], z: q[2], w: q[3] }, true)
+      },
+      setCapsuleHeight: (total: number) => {
+        maybeTake()
+        const r = ref()
+        if (r) world.setCapsuleShape(r, total)
+      },
+      setFriction: (f: number) => {
+        maybeTake()
+        const r = ref()
+        if (!r) return
+        if (r.frictionSet === f) return // already there — see BodyRec.frictionSet
+        for (let i = 0; i < r.rb.numColliders(); i++) r.rb.collider(i).setFriction(f)
+        r.frictionSet = f
+      },
+      setCollisionGroups: (group: number, collidesWith: number) => {
+        const r = ref()
+        if (!r) return
+        const bits = packGroups(group, collidesWith)
+        // The hot one: a ragdolling doll re-asserts this on all thirteen parts
+        // every tick, and a horde being driven through is dozens of them at
+        // once. Skipping the no-op keeps the every-tick derive honest and free.
+        if (r.groupBits === bits) return
+        for (let i = 0; i < r.rb.numColliders(); i++) r.rb.collider(i).setCollisionGroups(bits)
+        r.groupBits = bits
+        r.ghosted = (collidesWith & 0xffff) === 0
+      },
+      setLockedMotion: (rotations: boolean, translations: boolean) => {
+        const r = ref()
+        if (!r) return
+        // No wake: regime derivations run every tick, and waking here would
+        // keep a settled doll's island permanently hot.
+        r.rb.lockRotations(rotations, false)
+        r.rb.lockTranslations(translations, false)
+      },
+      dampAngular(f: number): void {
+        maybeTake()
+        const r = ref()
+        if (!r) return
+        const av = r.rb.angvel()
+        r.rb.setAngvel({ x: av.x * f, y: av.y * f, z: av.z * f }, true)
+      },
+      wake: () => {
+        maybeTake()
+        const r = ref()
+        if (!r) return
+        r.rb.wakeUp()
+        r.asleep = false
+      },
+      // No maybeTake: sleeping a body is a cost decision, not an interaction —
+      // it must never steal authority over the target.
+      sleep: () => {
+        const r = ref()
+        if (!r) return
+        r.rb.sleep()
+        r.asleep = true
+      },
+    }
+    // Cache only a fully-resolved cap: in the onBodyAdded window (body exists,
+    // entity not yet landed — see BodyRec.defName) `ent` is undefined and the
+    // cap must stay a throwaway or it would answer wieldable/partCount wrong
+    // forever.
+    if (rec0 && ent) {
+      if (via) (rec0.caps ??= new WeakMap()).set(via, cap)
+      else rec0.capNeutral = cap
+    }
+    return cap
+  }
+
+  private buildCtx(ent: EntityInst): Ctx {
+    const world = this
+    const partCaps = new Map<string, BodyCap>()
+    return {
+      id: ent.id,
+      get tick() {
+        return world.tick
+      },
+      state: ent.state,
+      params: ent.params,
+      part(name: string): BodyCap {
+        let cap = partCaps.get(name)
+        if (!cap) {
+          const bodyId = ent.partIds.get(name)
+          if (bodyId === undefined) throw new Error(`${ent.defName}: unknown part '${name}'`)
+          cap = world.capFor(bodyId, ent)
+          partCaps.set(name, cap)
+        }
+        return cap
+      },
+      body(ref: ExternalBodyRef): BodyCap | null {
+        const other = world.entities.get(ref.entityId)
+        const bodyId = other?.partIds.get(ref.part)
+        return bodyId !== undefined ? world.capFor(bodyId, ent) : null
+      },
+      motor(jointName: string): MotorCap {
+        // Motor commands wake the joint's bodies — Rapier configures motors
+        // on sleeping islands without waking them, which reads as "the car
+        // won't start".
+        const wake = (j: unknown): void => {
+          const joint = j as { body1?: () => { wakeUp(): void }; body2?: () => { wakeUp(): void } }
+          joint.body1?.()?.wakeUp()
+          joint.body2?.()?.wakeUp()
+        }
+        return {
+          velocity(target: number, factor = 1): void {
+            const j = ent.joints.get(jointName)
+            if (!j) return
+            // Rapier reads a velocity-motor factor of 0 as UNLIMITED force —
+            // `velocity(0, 0)` is an infinite-strength brake, not "motor off"
+            // (measured: it hard-locked a towed trailer's wheels; and once an
+            // axis motor is touched there is NO un-configure in this build —
+            // configureMotor(0,0,0,0) stays locked). Honor the intuitive
+            // contract instead: factor <= 0 means "exert nothing" via an
+            // epsilon max force (measured to free a previously locked wheel).
+            const f = factor > 0 ? factor : 1e-9
+            ;(j as unknown as { configureMotorVelocity?: (t: number, f: number) => void })
+              .configureMotorVelocity?.(target, f)
+            if (target !== 0) wake(j)
+          },
+          targetAngle(target: number, stiffness = 1000, damping = 100): void {
+            const j = ent.joints.get(jointName)
+            if (!j) return
+            ;(j as unknown as { configureMotorPosition?: (t: number, s: number, d: number) => void })
+              .configureMotorPosition?.(target, stiffness, damping)
+            if (target !== 0) wake(j)
+          },
+          trackRotation(target: Q4, stiffness = 1000, damping = 100): void {
+            const j = ent.joints.get(jointName)
+            if (!j) return
+            // The muscle primitive (schizo ADR 0026): decompose the desired relative
+            // rotation to the joint's angular axes (trig-free rotation
+            // vector) and drive the solver's implicit per-axis motors — the
+            // typed wrapper exposes no spherical motors, so this reaches the
+            // raw layer. Spherical joints only; anything else no-ops (its
+            // single-axis motor is `targetAngle`).
+            const raw = rawJoints(world.world.impulseJoints)
+            if (!isSpherical(raw, j.handle)) return
+            const rv = qToRotVec(qNorm(target))
+            // Stiffness 0 must RELAX, not brake: a zeroed position motor is
+            // still a motor, and this build cannot un-configure one — the
+            // epsilon keeps it effectively free (same gotcha as `velocity`).
+            // The DAMPING has to go with it. Zeroing stiffness alone leaves a
+            // pure damper, which is a hard velocity brake, not a limp joint:
+            // at the default damping of 100 an arm spun to 4 rad/s stopped
+            // dead inside a second. `muscle.ts` never tripped over this only
+            // because its damping is 2·√(k·tone), which reaches 0 with tone.
+            const relax = stiffness <= 0
+            const s = relax ? 1e-9 : stiffness
+            const d = relax ? 0 : damping
+            raw.jointConfigureMotorPosition(j.handle, RAW_ANG_X, rv[0], s, d)
+            raw.jointConfigureMotorPosition(j.handle, RAW_ANG_X + 1, rv[1], s, d)
+            raw.jointConfigureMotorPosition(j.handle, RAW_ANG_X + 2, rv[2], s, d)
+            if (!relax) wake(j)
+          },
+        }
+      },
+      input(): InputFrame {
+        if (ent.possessedBy === null) return world.neutral
+        return world.inputs.get(ent.possessedBy) ?? world.neutral
+      },
+      possessor: () => ent.possessedBy,
+      raycast(
+        origin: V3,
+        dir: V3,
+        maxDist: number,
+        opts?: { includeSelf?: boolean; excludeSensors?: boolean; exclude?: number },
+      ): RaycastHit | null {
+        return world.raycast(origin, dir, maxDist, opts?.includeSelf ? undefined : ent.id, ent, {
+          excludeSensors: opts?.excludeSensors,
+          exclude: opts?.exclude,
+        })
+      },
+      nearby(center: V3, radius: number, opts?: { minMass?: number }): NearbyBody[] {
+        return world.nearby(center, radius, ent.id, ent, opts)
+      },
+      peers(center: V3, radius: number): readonly PeerBody[] {
+        return world.peers(center, radius, ent.id)
+      },
+      setFlowGoals(goals: V3[]): void {
+        world.flow().setGoals(goals)
+      },
+      flowAt(pos: V3): [number, number] | null {
+        return world.flowField ? world.flow().dirAt(pos[0], pos[2]) : null
+      },
+      flowReaches(pos: V3): boolean {
+        return world.flowField ? world.flow().reachable(pos[0], pos[2]) : false
+      },
+      wasCorrected(): boolean {
+        return ent.correctedAtTick === world.tick
+      },
+      interact(target: ExternalBodyRef): void {
+        const other = world.entities.get(target.entityId)
+        if (!other || !other.def.onInteract) return
+        // Take-on-interact (def opt-in): same guard as maybeTake — only a
+        // script this client HOLDS may take, so a neutral script's interact
+        // never claims. The handler below then runs on the new holder, the
+        // single writer whose script state and poses stream from here on.
+        const me = world.cfg.localClient
+        if (other.def.takeOnInteract && me && world.effectiveHolder(ent) === me) {
+          world.takeAuthority(other.id)
+        }
+        try {
+          other.def.onInteract(other.ctx, { entityId: ent.id, part: '' })
+        } catch (err) {
+          console.error(`script error in ${other.defName}#${other.id} onInteract:`, err)
+        }
+      },
+      useWielded(item: ExternalBodyRef, w: WielderCtx): void {
+        const it = world.entities.get(item.entityId)
+        if (!it || !it.def.onUse) return
+        // Wielding = holding: take authority so the item (pinned by its onUse
+        // below) STREAMS to remote viewers. Without this the weapon stays
+        // neutral, each replica simulates it loose, and it never rides the
+        // wielder's hand on anyone else's screen. (No-op once already held.)
+        world.takeAuthority(it.id)
+        try {
+          it.def.onUse(it.ctx, w)
+        } catch (err) {
+          console.error(`script error in ${it.defName}#${it.id} onUse:`, err)
+        }
+      },
+      requestSeat(seat: string): void {
+        world.cfg.onLocalSeatRequest?.(ent.id, seat)
+      },
+      requestGear(slot: string, item: ExternalBodyRef | null): void {
+        world.cfg.onLocalGearRequest?.(ent.id, slot, item?.entityId ?? null)
+      },
+      gear: () => ent.gear as Readonly<Record<string, number>>,
+      unseat(): void {
+        world.cfg.onLocalUnseat?.()
+      },
+      ragdoll(opts?: { vel?: V3; deadTicks?: number; wound?: number }): void {
+        world.cfg.onLocalRagdoll?.(opts)
+      },
+      requestHit(target: ExternalBodyRef, hit): void {
+        world.cfg.onLocalHitRequest?.({
+          target: target.entityId,
+          part: target.part,
+          point: hit.point,
+          dir: hit.dir,
+          amount: hit.amount,
+          impulse: hit.impulse ?? 0,
+          kind: hit.kind ?? 'hit',
+          source: hit.source ?? ent.id,
+        })
+      },
+      requestDetach(joint: string): void {
+        world.cfg.onLocalDetach?.(ent.id, joint)
+      },
+      hasJoint: (name: string): boolean => ent.joints.has(name),
+      ownerSeat: () => world.ownerSeatOf(ent),
+      seatOccupant: (seat: string): number | null => ent.occupants[seat] ?? null,
+      spawn(defName: string, at: { pos: V3; rot?: Q4; params?: SpawnParams }): void {
+        // Op-confirmed hold check (never optimisticMine — that flag is
+        // replica-local and would fork the decision itself): a held
+        // script's pendingScriptOps apply on THIS replica only, so the
+        // spawn either routes through the sequencer (hub-driven — the hub
+        // wires onHeldScriptSpawn) or is refused loudly (finding F2).
+        if (ent.authHolder !== null || ent.possessedBy !== null) {
+          if (world.cfg.onHeldScriptSpawn) {
+            world.cfg.onHeldScriptSpawn(defName, { pos: at.pos, rot: at.rot ?? qIdent(), params: at.params }, ent.owner)
+          } else {
+            console.error(
+              `script spawn REFUSED: ${ent.defName}#${ent.id} is held — a held script's local spawn ` +
+                `exists on no other replica. Route through the hub (hubDriven) or spawn while neutral.`,
+            )
+          }
+          return
+        }
+        world.pendingScriptOps.push({
+          t: 'spawn',
+          id: world.scriptNextId++,
+          def: defName,
+          pos: at.pos,
+          rot: at.rot ?? qIdent(),
+          params: at.params,
+          owner: ent.owner,
+        })
+      },
+      despawn(): void {
+        if (ent.authHolder !== null || ent.possessedBy !== null) {
+          if (world.cfg.onHeldScriptDespawn) world.cfg.onHeldScriptDespawn(ent.id)
+          else
+            console.error(
+              `script despawn REFUSED: ${ent.defName}#${ent.id} is held — route through the hub (hubDriven).`,
+            )
+          return
+        }
+        world.pendingScriptOps.push({ t: 'despawn', id: ent.id })
+      },
+      entityIds(def?: string): number[] {
+        return world.entityIdsByDef(def)
+      },
+      setAnim(state: number, flags: number, aimPitch = 0): void {
+        ent.animState = state
+        ent.animFlags = flags
+        ent.aimPitch = aimPitch
+      },
+      setTone(packed: number): void {
+        // Opaque lanes — see EntityInst.animTone. The engine relays; the
+        // script owns what a lane means and the rig owns what to do with it.
+        ent.animTone = packed >>> 0
+      },
+      triggerAnim(action: number): void {
+        // Bump the sequence so the rig sees an edge even for the same action
+        // twice in a row; wraps in a byte to match the wire field.
+        ent.animAction = action
+        ent.animActionSeq = (ent.animActionSeq + 1) & 0xff
+      },
+      rng: () => {
+        const r = rngNext(ent.rngState)
+        ent.rngState = r.state
+        return r.value
+      },
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Save-as-prefab
+  // -------------------------------------------------------------------------
+
+  /**
+   * Serialize the weld/hinge island containing rootId into a JSON-safe
+   * runtime definition. Pure structure only (v1): members must have no
+   * handlers, no seats, and no fixed parts. Member def joints are inlined;
+   * runtime weld/hinge joints become def joints. Colors are baked as the
+   * player sees them. Capture-time math may use plain Math — the result
+   * travels as op DATA; only op application is in the determinism domain.
+   */
+  buildPrefab(rootId: number): { data: PrefabData } | { error: string } {
+    const root = this.entities.get(rootId)
+    if (!root) return { error: 'no such entity' }
+
+    // BFS the runtime-joint island.
+    const seen = new Set<number>([rootId])
+    const members: EntityInst[] = []
+    const queue = [rootId]
+    while (queue.length > 0) {
+      const id = queue.shift()!
+      const ent = this.entities.get(id)
+      if (!ent) continue
+      members.push(ent)
+      for (const wj of this.worldJoints.values()) {
+        const other = wj.a === id ? wj.b : wj.b === id ? wj.a : null
+        if (other !== null && !seen.has(other)) {
+          seen.add(other)
+          queue.push(other)
+        }
+      }
+    }
+
+    for (const m of members) {
+      if (m.def.onTick || m.def.onInteract || m.def.onPossess || m.def.seats) {
+        return { error: `${m.defName} is scripted — prefabs are pure structure` }
+      }
+      const parts = resolveFactory(m.def.parts, m.params)
+      for (const p of Object.values(parts)) {
+        if (p.fixed) return { error: `${m.defName} has fixed parts` }
+      }
+    }
+
+    // Origin: root's first part position + yaw-only rotation, so a leaning
+    // build spawns leaning and the place tool's R-key yaw applies naturally.
+    const rootRec = this.bodies.get(root.partIds.values().next().value ?? -1)
+    if (!rootRec) return { error: 'root has no body' }
+    const rt = rootRec.rb.translation()
+    const rq = rootRec.rb.rotation()
+    const fwd = qRotate([rq.x, rq.y, rq.z, rq.w], [0, 0, -1])
+    // Prefab capture runs once on the authoring client and bakes the yaw into
+    // the replicated def, so it is never re-derived per replica.
+    const yaw = Math.atan2(-fwd[0], -fwd[2]) // det-ok: baked into the replicated def, not re-derived
+    const invOrigin = qConj(qAxisAngle([0, 1, 0], yaw))
+    const origin: V3 = [rt.x, rt.y, rt.z]
+
+    const parts: Record<string, PartDef> = {}
+    const joints: Record<string, JointDef> = {}
+    const partName = new Map<string, string>() // "entityId:part" → prefab part name
+    members.forEach((m, i) => {
+      const defParts = resolveFactory(m.def.parts, m.params)
+      for (const [name, bodyId] of m.partIds) {
+        const rec = this.bodies.get(bodyId)!
+        const t = rec.rb.translation()
+        const q = rec.rb.rotation()
+        const nn = `e${i}_${name}`
+        partName.set(`${m.id}:${name}`, nn)
+        parts[nn] = {
+          ...defParts[name],
+          pos: qRotate(invOrigin, vSub([t.x, t.y, t.z], origin)),
+          rot: qNorm(qMul(invOrigin, [q.x, q.y, q.z, q.w])),
+          color: rec.color, // baked — the prefab looks like what was built
+        }
+      }
+      // Inline the member's own def joints (e.g. a seesaw's hinge). Their
+      // anchors/axes are part-local and stay valid at any arrangement.
+      const defJoints = m.def.joints ? resolveFactory(m.def.joints, m.params) : {}
+      for (const [jn, jd] of Object.entries(defJoints)) {
+        joints[`e${i}_${jn}`] = {
+          ...jd,
+          a: partName.get(`${m.id}:${jd.a}`)!,
+          b: partName.get(`${m.id}:${jd.b}`)!,
+        }
+      }
+    })
+    if (Object.keys(parts).length > 64) return { error: 'too many parts (max 64)' }
+
+    // Runtime weld/hinge joints inside the island → def joints.
+    let wi = 0
+    for (const wj of this.worldJoints.values()) {
+      if (!seen.has(wj.a) || !seen.has(wj.b)) continue
+      if (!wj.op) return { error: 'a joint here predates prefabs — re-weld it' }
+      const a = partName.get(`${wj.a}:${wj.op.aPart}`)
+      const b = partName.get(`${wj.b}:${wj.op.bPart}`)
+      if (!a || !b) return { error: 'joint references a missing part' }
+      joints[`w${wi++}`] =
+        wj.op.kind === 'revolute'
+          ? { kind: 'revolute', a, b, anchorA: wj.op.anchorA, anchorB: wj.op.anchorB, axis: wj.op.axis ?? [0, 1, 0] }
+          : { kind: wj.op.kind, a, b, anchorA: wj.op.anchorA, anchorB: wj.op.anchorB }
+    }
+
+    return { data: { parts, ...(Object.keys(joints).length > 0 ? { joints } : {}) } }
+  }
+
+  // -------------------------------------------------------------------------
+  // Export / import — the late-join baseline. Rapier's snapshot preserves
+  // body/joint handles bit-exactly; the entity layer re-links to them, so an
+  // imported world continues bit-identically to the world it was taken from.
+  // -------------------------------------------------------------------------
+
+  exportState(): WorldState {
+    return {
+      tick: this.tick,
+      seed: this.cfg.seed ?? 1,
+      scriptNextId: this.scriptNextId,
+      pendingScriptOps: this.pendingScriptOps,
+      rapier: bytesToBase64(this.world.takeSnapshot()),
+      worldJoints: [...this.worldJoints.entries()].map(([jointId, wj]) => ({
+        jointId,
+        a: wj.a,
+        b: wj.b,
+        handle: wj.joint.handle,
+        op: wj.op,
+      })),
+      defs: this.cfg.registry.runtimeDefs(),
+      entities: [...this.entities.values()].map((ent) => ({
+        id: ent.id,
+        def: ent.defName,
+        params: ent.params,
+        owner: ent.owner,
+        possessedBy: ent.possessedBy,
+        possessedSeat: ent.possessedSeat,
+        occupants: { ...ent.occupants },
+        gear: { ...ent.gear },
+        authHolder: ent.authHolder,
+        authSeq: ent.authSeq,
+        state: ent.state,
+        rngState: ent.rngState,
+        bodyHandles: [...ent.partIds.entries()].map(([part, bodyId]) => ({
+          part,
+          handle: this.bodies.get(bodyId)!.rb.handle,
+        })),
+        jointHandles: [...ent.joints.entries()].map(([name, j]) => ({ name, handle: j.handle })),
+      })),
+    }
+  }
+
+  /**
+   * Resync teardown: drop every current entity/body so a snapshot can build
+   * clean. Bodies announce their removal FIRST — the client render pools free
+   * each instance by id, and the re-import re-adds them (same id scheme, so a
+   * pool round-trips cleanly). The rapier world itself is freed wholesale by
+   * the import right after — no per-body rapier cleanup here.
+   */
+  private clearForImport(): void {
+    for (const rec of this.bodies.values()) this.onBodyRemoved?.(rec)
+    this.entities.clear()
+    this.entitiesRev++
+    this.bodies.clear()
+    this.colliderToBody.clear()
+    this.worldJoints.clear()
+    this.wornBy.clear()
+    // Stale stream samples must not survive a re-import: the puppet would
+    // place re-created parts at PRE-resync poses until the next packet.
+    this.puppetTrack.clear()
+  }
+
+  /**
+   * Import a full authoritative snapshot (fires onBodyAdded per body). On a
+   * LIVE world this is a RESYNC: everything current tears down first — each
+   * body announces its removal so render pools/instances stay coherent —
+   * then the snapshot builds up exactly like a fresh import. This is the
+   * mid-session recovery lane for a client hopelessly behind the clock (sim
+   * debt, a long tab-hide) or hash-desynced: one import heals ALL
+   * accumulated divergence instead of grinding through a tick backlog.
+   *
+   * `preserveLocalHeldState` (schizo ADR 0012 — set on the client resync
+   * path): keep OUR script state + rng for entities we possess or hold
+   * CONFIRMED. The snapshot's copies of those froze when we claimed (the
+   * hub never runs a held script), so a plain import wipes the holder's
+   * own progress — your equipped weapon, a commanded NPC's mode. Never
+   * applied to `optimisticMine` (an unconfirmed take may be neutral in
+   * the snapshot — resurrecting our copy onto a neutral entity would fork
+   * every replica's script input), and only where the SNAPSHOT agrees we
+   * are possessor/holder. Physics still snaps to the hub's truth; the
+   * holder's script state is authoritative anyway — nothing else reads it.
+   */
+  importState(s: WorldState, opts?: { preserveLocalHeldState?: boolean }): void {
+    const me = this.cfg.localClient
+    const preserved = new Map<number, { state: Record<string, unknown>; rng: number }>()
+    if (opts?.preserveLocalHeldState && me) {
+      for (const [id, ent] of this.entities) {
+        if (ent.possessedBy === me || ent.authHolder === me) {
+          preserved.set(id, { state: structuredClone(ent.state), rng: ent.rngState })
+        }
+      }
+    }
+    if (this.entities.size > 0 || this.tick !== 0) this.clearForImport()
+    const R = this.R
+    // The replaced world is a live wasm allocation — replacing the ref
+    // without freeing leaks it per import.
+    this.world.free()
+    this.world = R.World.restoreSnapshot(base64ToBytes(s.rapier))
+    this.world.timestep = DT
+    // Like timestep: never let a snapshot restore resurrect Rapier defaults.
+    this.world.numSolverIterations = this.cfg.solverIterations ?? DEFAULT_SOLVER_ITERATIONS
+    this.tick = s.tick
+    this.cfg.seed = s.seed
+    this.scriptNextId = s.scriptNextId
+    this.pendingScriptOps = structuredClone(s.pendingScriptOps)
+
+    // Runtime defs must exist before any entity that references them.
+    for (const [name, data] of Object.entries(s.defs ?? {})) {
+      this.cfg.registry.registerRuntime(name, data)
+      this.cfg.onDefAdded?.(name)
+    }
+
+    const rbByHandle = new Map<number, RAPIER.RigidBody>()
+    this.world.bodies.forEach((rb: RAPIER.RigidBody) => rbByHandle.set(rb.handle, rb))
+    const jointByHandle = new Map<number, RAPIER.ImpulseJoint>()
+    this.world.impulseJoints.forEach((j: RAPIER.ImpulseJoint) => jointByHandle.set(j.handle, j))
+    for (const wj of s.worldJoints ?? []) {
+      const joint = jointByHandle.get(wj.handle)
+      if (joint) this.worldJoints.set(wj.jointId, { joint, a: wj.a, b: wj.b, op: wj.op })
+    }
+
+    for (const rec of s.entities) {
+      const def = this.cfg.registry.get(rec.def)
+      const params = rec.params ?? {}
+      const parts = resolveFactory(def.parts, params)
+      const ent = new EntityInst(rec.id, rec.def, def, params, structuredClone(rec.state), rec.owner)
+      ent.possessedBy = rec.possessedBy
+      ent.possessedSeat = rec.possessedSeat
+      ent.occupants = { ...(rec.occupants ?? {}) }
+      ent.gear = { ...(rec.gear ?? {}) }
+      for (const [slot, itemId] of Object.entries(ent.gear)) {
+        this.wornBy.set(itemId, { wearer: ent.id, slot })
+      }
+      ent.authHolder = rec.authHolder
+      ent.authSeq = rec.authSeq
+      ent.rngState = rec.rngState
+      // The resync carve-out (doc above): only where the snapshot AGREES
+      // we are the possessor/holder — a hold the hub since reassigned or
+      // released takes the snapshot's truth like everything else.
+      const kept = preserved.get(rec.id)
+      if (kept && (rec.possessedBy === me || rec.authHolder === me)) {
+        ent.state = kept.state
+        ent.rngState = kept.rng
+      }
+      const handleOf = new Map(rec.bodyHandles.map((b) => [b.part, b.handle]))
+      let idx = 0
+      for (const [name, part] of Object.entries(parts)) {
+        const bodyId = bodyIdOf(rec.id, idx++)
+        const handle = handleOf.get(name)
+        const rb = handle !== undefined ? rbByHandle.get(handle) : undefined
+        if (!rb) throw new Error(`importState: missing body for ${rec.def}#${rec.id}.${name}`)
+        const t = rb.translation()
+        const q = rb.rotation()
+        const bodyRec: BodyRec = {
+          id: bodyId,
+          entityId: rec.id,
+          defName: rec.def,
+          part: name,
+          geom: part.geometry,
+          geomRot: part.geomRot ?? qIdent(),
+          color: this.resolveColor(def, part, params),
+          fixed: part.fixed ?? false,
+          // Same live-body rule as `sensor`/`ghosted` below: type and sleep
+          // state ride the Rapier snapshot (a restored hibernating horde
+          // arrives with its parts already asleep — hint them for free).
+          dynamic: rb.isDynamic(),
+          asleep: rb.isSleeping(),
+          // A restored body's mass properties ride inside the Rapier snapshot,
+          // so this one is true as read.
+          mass: rb.mass(),
+          massFresh: true,
+          bornEpoch: this.stepEpoch,
+          // The LIVE collider, not the def: runtime sensor toggles (ghost op —
+          // seated pawns, worn gear) survive inside the Rapier snapshot, and
+          // re-reading the def here would desync our flag from the physics.
+          sensor: rb.numColliders() > 0 ? rb.collider(0).isSensor() : (part.sensor ?? false),
+          // Same live-collider rule as `sensor`: group state rides the Rapier
+          // snapshot, so a runtime-ghosted body restores ray-invisible too.
+          ghosted: rb.numColliders() > 0
+            ? (rb.collider(0).collisionGroups() & 0xffff) === 0
+            : ((part.collidesWith ?? 0xffff) & 0xffff) === 0,
+          surface: part.surface,
+          localPos: [...(part.pos ?? [0, 0, 0])],
+          localRot: [...(part.rot ?? qIdent())],
+          rb,
+          prevPos: [t.x, t.y, t.z],
+          prevRot: [q.x, q.y, q.z, q.w],
+          currPos: [t.x, t.y, t.z],
+          currRot: [q.x, q.y, q.z, q.w],
+          errPos: [0, 0, 0],
+          errRot: qIdent(),
+          still: 0,
+          stillWritten: false,
+        }
+        for (let i = 0, n = rb.numColliders(); i < n; i++) {
+          this.colliderToBody.set(rb.collider(i).handle, bodyId)
+          // Restore mirrors init: the hook bit is pure def state (never toggled
+          // at runtime, unlike the sensor flag above), so re-applying it here
+          // also upgrades snapshots taken before the def gained the flag.
+          if (def.selfCollide === false) rb.collider(i).setActiveHooks(this.R.ActiveHooks.FILTER_CONTACT_PAIRS)
+        }
+        this.bodies.set(bodyId, bodyRec)
+        ent.partIds.set(name, bodyId)
+        this.onBodyAdded?.(bodyRec)
+      }
+      for (const jh of rec.jointHandles) {
+        const j = jointByHandle.get(jh.handle)
+        if (j) ent.joints.set(jh.name, j)
+      }
+      ent.ctx = this.buildCtx(ent)
+      this.entities.set(rec.id, ent)
+      this.entitiesRev++
+    }
+
+    // Purge orphaned physics bodies: parts that existed in the SAVED defs
+    // but not the current ones (e.g. a deleted pawn part) restore into the
+    // Rapier world with no owning entity — nothing would ever remove them,
+    // and they'd accrete across def-changing upgrades and re-serialize into
+    // every baseline and autosave.
+    const claimed = new Set<number>()
+    for (const rec of this.bodies.values()) claimed.add(rec.rb.handle)
+    const orphans: RAPIER.RigidBody[] = []
+    this.world.bodies.forEach((rb: RAPIER.RigidBody) => {
+      if (!claimed.has(rb.handle)) orphans.push(rb)
+    })
+    for (const rb of orphans) this.world.removeRigidBody(rb)
+    // The seat index is derived state, so it must be rebuilt here for the
+    // same reason solver iterations are re-applied: a restore path has to
+    // mirror the init path, and a render can land between the restore and
+    // the next step (which would otherwise read a stale rider as unseated).
+    this.rebuildSeatIndex()
+  }
+
+  /** Validate a gear request against defs + current gear — the ONE rule set
+   *  the hub and the offline mirror both apply (slot exists, item attachable,
+   *  tags fit, slot free, item not already worn). */
+  validGear(id: number, slot: string, item: number | null): boolean {
+    const ent = this.entities.get(id)
+    const sd = ent?.def.slots?.[slot]
+    if (!ent || !sd) return false
+    if (item === null) return ent.gear[slot] !== undefined
+    const it = this.entities.get(item)
+    const att = it?.def.attach
+    if (!it || !att) return false
+    if (ent.gear[slot] !== undefined) return false // slot taken
+    if (this.wornBy.has(item)) return false // already worn somewhere
+    return att.fits.some((f) => sd.accepts.includes(f))
+  }
+
+  raycast(
+    origin: V3,
+    dir: V3,
+    maxDist: number,
+    excludeEntityId?: number,
+    via?: EntityInst,
+    opts?: { excludeSensors?: boolean; exclude?: number },
+  ): RaycastHit | null {
+    const R = this.R
+    const d = vScale(dir, 1) // defensive copy
+    const ray = new R.Ray({ x: origin[0], y: origin[1], z: origin[2] }, { x: d[0], y: d[1], z: d[2] })
+    const hit = this.world.castRayAndGetNormal(
+      ray,
+      maxDist,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (collider: RAPIER.Collider) => {
+        const bid = this.colliderToBody.get(collider.handle)
+        if (bid === undefined) return false
+        if (excludeEntityId !== undefined && entityIdOf(bid) === excludeEntityId) return false
+        if (opts?.exclude !== undefined && entityIdOf(bid) === opts.exclude) return false
+        const rec = this.bodies.get(bid)
+        // Group-ghosted bodies (empty collision filter) are not part of the
+        // tangible world — rays skip them unconditionally (see BodyRec.ghosted).
+        if (rec?.ghosted) return false
+        if (opts?.excludeSensors && rec?.sensor) return false
+        return true
+      },
+    )
+    if (!hit) return null
+    const dist = (hit as unknown as { timeOfImpact?: number; toi?: number }).timeOfImpact
+      ?? (hit as unknown as { toi?: number }).toi
+      ?? 0
+    const bid = this.colliderToBody.get(hit.collider.handle)
+    if (bid === undefined) return null
+    return {
+      // rec.part is the same name partIds keys — carried since creation, so
+      // naming a hit no longer spreads the entity's part table per ray.
+      ref: { entityId: entityIdOf(bid), part: this.bodies.get(bid)?.part ?? '' },
+      body: this.capFor(bid, via),
+      point: vAdd(origin, vScale(d, dist)),
+      normal: [hit.normal.x, hit.normal.y, hit.normal.z],
+      distance: dist,
+      surface: this.bodies.get(bid)?.surface,
+    }
+  }
+
+  /**
+   * The proximity sense (ADR 0008): bodies whose colliders intersect the
+   * sphere. Same tangibility rules as `raycast` (ghosted and sensor bodies
+   * are not part of the tangible world), deduplicated per BODY, and sorted by
+   * body id — Rapier's intersection callback order is an implementation
+   * detail, and two replicas iterating threats in different orders would
+   * diverge the moment a script breaks a tie by "first seen".
+   */
+  nearby(
+    center: V3,
+    radius: number,
+    excludeEntityId?: number,
+    via?: EntityInst,
+    opts?: { minMass?: number },
+  ): NearbyBody[] {
+    // A mass-filtered query is answered from the heavy index instead of the
+    // broadphase, and that is not a micro-optimisation — it is the difference
+    // between O(bodies near me) and O(heavy things in the world).
+    //
+    // The anticipation brace (ADR 0008) is the caller that proved it: it asks
+    // "is a vehicle bearing down on me" every tick, and in a crush that query
+    // walked back **239 capsules** to find zero vehicles — 31 % of a
+    // 240-zombie tick spent handing a doll the whole crowd so it could reject
+    // all of it by mass. The predicate cannot help: the cost IS the broadphase
+    // walk and its callback per candidate, so the only fix is not to ask.
+    const minMass = opts?.minMass
+    if (minMass !== undefined && minMass >= HEAVY_MASS) {
+      return this.heavyNearby(center, radius, minMass, excludeEntityId, via)
+    }
+    const R = this.R
+    const found = new Set<number>()
+    this.world.intersectionsWithShape(
+      { x: center[0], y: center[1], z: center[2] },
+      { x: 0, y: 0, z: 0, w: 1 },
+      new R.Ball(radius),
+      (collider: RAPIER.Collider) => {
+        const bid = this.colliderToBody.get(collider.handle)
+        if (bid === undefined) return true
+        if (excludeEntityId !== undefined && entityIdOf(bid) === excludeEntityId) return true
+        const rec = this.bodies.get(bid)
+        if (rec?.ghosted || rec?.sensor) return true
+        found.add(bid)
+        return true // keep scanning — we want the whole set
+      },
+      undefined,
+      // Skip colliders that collide with NOTHING, in the broadphase, before
+      // they ever cross back into JS. Rapier's group test for a query is
+      // (queryFilter & colliderMembership) && (colliderFilter & queryMembership),
+      // so a query that is a member of everything and collides with everything
+      // drops exactly the `collidesWith: 0` set — which is every part of an
+      // upright standing doll (muscle.ts: ghosted, and ray-invisible for the
+      // same reason). Those parts are not physically present, so no proximity
+      // sense should ever have been reporting them; the JS `ghosted` test
+      // below was already trying to say so, one WASM round trip too late.
+      //
+      // This is the difference between a proximity query being O(bodies) and
+      // O(bodies × 14). Measured, 60 zombies packed into a 3.5 m crush: 481.5
+      // candidate colliders per query and 58,300 callbacks per tick, down to
+      // 38.1 per query — 92.5 → 74.7 ms/tick, and the deeper the crowd the
+      // more it matters. See ADR 0012.
+      QUERY_ALL_INTERACTING,
+    )
+    return [...found]
+      .sort((a, b) => a - b)
+      .filter((bid) => {
+        if (minMass === undefined) return true
+        const rec = this.bodies.get(bid)
+        return rec !== undefined && this.massOf(rec) >= minMass
+      })
+      .map((bid) => ({
+        ref: { entityId: entityIdOf(bid), part: this.bodies.get(bid)?.part ?? '' },
+        body: this.capFor(bid, via),
+      }))
+  }
+
+  /**
+   * This body's mass, refreshing the cache if it has never been read on a tick
+   * later than the body's first. Both `minMass` paths go through here, so
+   * neither can answer from a half-built number (see `BodyRec.massFresh`).
+   */
+  private massOf(rec: BodyRec): number {
+    if (!rec.massFresh) {
+      rec.mass = rec.rb.mass()
+      if (this.stepEpoch > rec.bornEpoch) rec.massFresh = true
+    }
+    return rec.mass
+  }
+
+  /**
+   * Bodies at or above `minMass` whose collider box reaches the query sphere,
+   * sorted by body id — same contract as `nearby`, from the heavy index.
+   *
+   * Rebuilt at most once a tick, and only when something asks: a JS pass over
+   * the body map rejecting on a cached float, which at horde scale is a few
+   * thousand compares against the thousands of wasm calls it replaces.
+   */
+  private heavyNearby(
+    center: V3,
+    radius: number,
+    minMass: number,
+    excludeEntityId?: number,
+    via?: EntityInst,
+  ): NearbyBody[] {
+    if (this.heavyEpoch !== this.stepEpoch) {
+      this.heavyEpoch = this.stepEpoch
+      this.heavyIds.length = 0
+      for (const rec of this.bodies.values()) {
+        // Same tangibility rules as the broadphase path: `nearby` has never
+        // reported a ghosted or sensor body. FIXED bodies are deliberately
+        // kept — the broadphase path returns them too (the ground is heavy),
+        // and `minMass` answers about mass alone. A caller that also wants
+        // momentum tests `isDynamic` itself, as the brace does.
+        // Mass alone — no dynamic test. `minMass` means exactly "mass at or
+        // above this" on BOTH paths, or the two would answer differently and
+        // the filter would be a lie. Callers that also want momentum say so
+        // themselves (the brace tests `isDynamic`).
+        if (rec.ghosted || rec.sensor || this.massOf(rec) < HEAVY_MASS) continue
+        this.heavyIds.push(rec.id)
+      }
+      this.heavyIds.sort((a, b) => a - b)
+    }
+    const out: NearbyBody[] = []
+    for (const bid of this.heavyIds) {
+      const rec = this.bodies.get(bid)
+      if (!rec || this.massOf(rec) < minMass) continue
+      if (excludeEntityId !== undefined && entityIdOf(bid) === excludeEntityId) continue
+      // CONSERVATIVE by construction: the bounding sphere, which is
+      // rotation-invariant, so this can admit a body whose exact shape sits
+      // just outside the query and can never miss one that is inside. That
+      // direction is the whole point — the peer index's tighter per-axis test
+      // is safe only because a peer capsule is locked upright, while a heavy
+      // body is a vehicle panel at whatever angle it crashed at, and a brace
+      // that MISSED the truck bearing down on it would be a real bug where a
+      // slightly early one is not. Callers work from true positions anyway
+      // (the brace computes distance and time-to-contact for itself).
+      const reach = radius + geomBoundRadius(rec.geom)
+      const dx = rec.currPos[0] - center[0]
+      const dy = rec.currPos[1] - center[1]
+      const dz = rec.currPos[2] - center[2]
+      if (dx * dx + dy * dy + dz * dz > reach * reach) continue
+      out.push({ ref: { entityId: entityIdOf(bid), part: rec.part }, body: this.capFor(bid, via) })
+    }
+    return out
+  }
+
+  /** Size the peer arrays for `need` entries. Contents are rebuilt from
+   *  scratch every tick, so growing never has to preserve them. */
+  private growPeers(need: number): void {
+    let cap = this.peerCap === 0 ? 64 : this.peerCap
+    while (cap < need) cap <<= 1
+    this.peerCap = cap
+    this.peerId = new Int32Array(cap)
+    this.peerPos = new Float64Array(cap * 3)
+    this.peerExt = new Float64Array(cap * 2)
+    this.peerItems = new Int32Array(cap)
+    this.peerStamp = new Int32Array(cap)
+  }
+
+  /**
+   * Rebuild the peer index for this tick: collect, bucket, counting-sort.
+   *
+   * Positions come from `BodyRec.currPos`, not a wasm read — the still pass
+   * mirrors every body's transform there at the end of each step, so during
+   * the next script loop it holds exactly what `translation()` would return,
+   * and building the whole index costs no boundary crossings at all. The one
+   * exception, and it is deliberate: a body an OP moved earlier this same tick
+   * (a respawn, a rest release, a resync) reads one tick stale here — the same
+   * on every replica, and a crowd force is the last consumer that would care.
+   */
+  private buildPeerIndex(): void {
+    this.peerEpoch = this.stepEpoch
+    let n = 0
+    for (const ent of this.entities.values()) if (ent.def.repelPeers === true) n++
+    if (n > this.peerCap) this.growPeers(n)
+
+    let count = 0
+    let maxH = 0
+    for (const ent of this.entities.values()) {
+      if (ent.def.repelPeers !== true) continue
+      // The ROOT body (part index 0) is the crowd's body — the walking
+      // capsule. The parts hanging off it are a doll, and a doll has never
+      // been what a separation force pushes.
+      const rec = this.bodies.get(bodyIdOf(ent.id, 0))
+      // Same tangibility rules as `nearby`, and for the same reason: a ghosted
+      // or sensor body is not physically present (a seated pawn parked inside
+      // a cab, a ragdolling capsule following its pelvis), and a fixed one
+      // cannot be pushed anyway.
+      if (!rec || rec.fixed || rec.ghosted || rec.sensor) continue
+      const e = geomHalfExtents(rec.geom) // [x, y, z] half extents
+      this.peerId[count] = ent.id
+      this.peerPos[count * 3] = rec.currPos[0]
+      this.peerPos[count * 3 + 1] = rec.currPos[1]
+      this.peerPos[count * 3 + 2] = rec.currPos[2]
+      const horiz = Math.max(e[0], e[2])
+      this.peerExt[count * 2] = horiz
+      this.peerExt[count * 2 + 1] = e[1]
+      if (horiz > maxH) maxH = horiz
+      count++
+    }
+    this.peerCount = count
+    this.peerMaxHoriz = maxH
+
+    let nb = 64
+    while (nb < count * 2) nb <<= 1
+    if (nb !== this.peerMask + 1) {
+      this.peerMask = nb - 1
+      this.peerStart = new Int32Array(nb + 1)
+      this.peerCursor = new Int32Array(nb + 1)
+    } else this.peerStart.fill(0)
+
+    // Counting sort into buckets: one pass to count, a prefix sum, one to
+    // scatter. `peerItems` ends up bucket-major, so a query walks a
+    // contiguous run per bucket.
+    for (let i = 0; i < count; i++) {
+      const b = peerHash(
+        Math.floor(this.peerPos[i * 3]! / PEER_CELL),
+        Math.floor(this.peerPos[i * 3 + 2]! / PEER_CELL),
+        this.peerMask,
+      )
+      this.peerStart[b + 1]!++
+    }
+    for (let b = 1; b <= this.peerMask + 1; b++) this.peerStart[b]! += this.peerStart[b - 1]!
+    this.peerCursor.set(this.peerStart)
+    for (let i = 0; i < count; i++) {
+      const b = peerHash(
+        Math.floor(this.peerPos[i * 3]! / PEER_CELL),
+        Math.floor(this.peerPos[i * 3 + 2]! / PEER_CELL),
+        this.peerMask,
+      )
+      this.peerItems[this.peerCursor[b]!++] = i
+    }
+  }
+
+  /**
+   * The crowd sense (`ctx.peers`) — peers near a point, sorted by entity id.
+   *
+   * The range test is per-axis against each peer's own half-extents rather
+   * than one bounding sphere: a body is ~2.7× taller than it is wide, and a
+   * sphere test would let a crowd force reach a pawn standing on the rafters
+   * a metre overhead. It is the collider's box, so slightly more generous than
+   * the exact capsule-vs-sphere `nearby` runs — every extra it admits is
+   * outside the caller's own falloff radius horizontally, where a separation
+   * force is already zero.
+   */
+  peers(center: V3, radius: number, excludeEntityId?: number): readonly PeerBody[] {
+    if (this.peerEpoch !== this.stepEpoch) this.buildPeerIndex()
+    const out = this.peerOut
+    let k = 0
+    const n = this.peerCount
+    if (n > 0 && radius > 0) {
+      // The stamp lives in an Int32Array, so it has to be reset before it
+      // wraps: past 2^31 queries a stored stamp goes negative, the compare
+      // below can never match, the dedupe silently stops and a peer reachable
+      // from two sweep cells is emitted twice — the separation force doubles.
+      // It is ~25 h of continuous sim at horde scale, which a hub reaches, and
+      // it is replica-LOCAL and unserialized, so two replicas would cross it
+      // at different moments and drift apart.
+      if (this.peerQuery >= 0x7ffffffe) {
+        this.peerQuery = 0
+        this.peerStamp.fill(0)
+      }
+      const stamp = ++this.peerQuery
+      // Expand the cell sweep by the widest peer: a body whose CENTRE sits in
+      // the next cell can still reach into this radius.
+      const reach = radius + this.peerMaxHoriz
+      const cx0 = Math.floor((center[0] - reach) / PEER_CELL)
+      const cx1 = Math.floor((center[0] + reach) / PEER_CELL)
+      const cz0 = Math.floor((center[2] - reach) / PEER_CELL)
+      const cz1 = Math.floor((center[2] + reach) / PEER_CELL)
+      for (let cx = cx0; cx <= cx1; cx++) {
+        for (let cz = cz0; cz <= cz1; cz++) {
+          const b = peerHash(cx, cz, this.peerMask)
+          const end = this.peerStart[b + 1]!
+          for (let s = this.peerStart[b]!; s < end; s++) {
+            const i = this.peerItems[s]!
+            // Two cells of ours can hash to one bucket, and a bucket holds
+            // foreign cells besides — the stamp makes a peer emit once, the
+            // distance test below rejects the strangers.
+            if (this.peerStamp[i] === stamp) continue
+            this.peerStamp[i] = stamp
+            const id = this.peerId[i]!
+            if (id === excludeEntityId) continue
+            const px = this.peerPos[i * 3]!
+            const py = this.peerPos[i * 3 + 1]!
+            const pz = this.peerPos[i * 3 + 2]!
+            if (Math.abs(py - center[1]) > radius + this.peerExt[i * 2 + 1]!) continue
+            const dx = px - center[0]
+            const dz = pz - center[2]
+            const rh = radius + this.peerExt[i * 2]!
+            if (dx * dx + dz * dz > rh * rh) continue
+            const slot = (this.peerPool[k] ??= { entityId: 0, x: 0, y: 0, z: 0 })
+            slot.entityId = id
+            slot.x = px
+            slot.y = py
+            slot.z = pz
+            out[k++] = slot
+          }
+        }
+      }
+    }
+    out.length = k
+    // Sorted by ENTITY id, which for root bodies (part index 0) is the same
+    // order `nearby` produces by body id — `bodyIdOf` shifts the entity id up
+    // and ORs the part index in. Replicas must sum a crowd force in one order
+    // or they drift apart a float at a time. Insertion sort: k is a handful,
+    // and it does not allocate the way `Array.sort` with a closure does.
+    for (let i = 1; i < k; i++) {
+      const v = out[i]!
+      let j = i - 1
+      while (j >= 0 && out[j]!.entityId > v.entityId) {
+        out[j + 1] = out[j]!
+        j--
+      }
+      out[j + 1] = v
+    }
+    return out
+  }
+}

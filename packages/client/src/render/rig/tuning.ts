@@ -1,0 +1,586 @@
+/**
+ * Rig tuning — the render-feel constants, pose tables, and small pure helpers
+ * the procedural biped is built from. Pure data + math: no THREE, no state,
+ * safe to tweak (feel-test in the running playground; the golden digests pin
+ * the defaults). The driver that reads these lives in `../rig.ts`; the
+ * per-instance mutable state is in `./types.ts`.
+ */
+
+import { smoothstep, type V3 } from '@schizo/engine'
+
+export type Euler3 = { x: number; y: number; z: number }
+
+// --- Biped gait tuning (render feel — safe to tweak).
+// Sign conventions (character faces -Z): +X pitch swings a hanging limb
+// (thigh/arm) FORWARD — but tips an UPWARD bone (belly/chest/head) BACKWARD,
+// it's the same rotation seen from the other end. Forward torso lean is
+// NEGATIVE x. Knee bend is NEGATIVE shin pitch; +Z roll leans LEFT.
+export const WALK_REF = 2.5 // speed of a relaxed walk
+export const RUN_REF = 7 // speed at which the gait reaches full run
+export const SPRINT_REF = 11 // …and full sprint (matches player SPRINT_SPEED) — sprintFrac drives the extra punch
+export const STRIDE_WALK = 1.5 // meters per full gait cycle at walk (2 steps, 1.75m adult)
+export const STRIDE_RUN = 3.2 // …and at full run (~180 steps/min cadence)
+export const SWING_MAX = 0.95 // thigh swing amplitude at full run (rad)
+export const KNEE_BASE = 0.08 // resting knee softness
+export const KNEE_SWING = 1.05 // knee bend while the leg swings through
+export const KNEE_PHASE = 0.55 // knee bend leads the thigh swing (rad)
+export const FOOT_LEVEL = 0.75 // how strongly feet counter thigh+shin to stay level
+export const TOE_OFF = 0.5 // plantar flex at push-off
+export const HEEL_UP = 0.35 // toes-up at heel strike
+export const ARM_SWING = 0.75 // upper-arm swing vs leg swing, counter-phased
+// Self-intersection guards: bones have no collision, so the driver clamps.
+// (+Z roll moves a hanging limb toward +X, the character's RIGHT.)
+export const ARM_SPLAY = 0.1 // arms hang slightly OUT (L: -z, R: +z) — clear of the chest
+export const MIDLINE_HAND = 0.05 // hands never cross the body midline (chest space)
+// A dynamic body this heavy counts as a WALL for the stagger's brace/touch
+// (hands on the bonnet, palm on the door). Between the heaviest carryable
+// prop (30 kg) and the lightest vehicle (~800): a shove from a crate stays a
+// stumble; a shove from a truck gets hands on it.
+export const BRACE_VEHICLE_MASS = 300
+// Near guard for an arm's two-bone solve: a hand target closer than this to the
+// shoulder is clamped out, because the solve is ill-conditioned as d → 0. Named
+// because FOUR arm passes need it and an unnamed 0.15 in each is exactly how the
+// legs got body-scaled (`0.2 * inst.body.leg`) while the arms did not. Multiply
+// by `inst.body.arm` at every site — it is a length on a limb (ADR 0007).
+export const ARM_MIN_D = 0.15
+export const MIDLINE_FOOT = 0.06 // feet never cross the body midline (pelvis space)
+export const ELBOW_BASE = 0.3 // relaxed elbow bend
+export const ELBOW_RUN = 0.85 // extra carry at full run
+export const PELVIS_YAW = 0.1 // pelvis rotates toward the leading leg
+export const PELVIS_ROLL = 0.07 // weight shift over the stance leg
+export const TORSO_COUNTER = 1.1 // shoulders counter-rotate vs pelvis (fraction)
+export const HEAD_STABLE = 0.6 // head cancels this fraction of torso motion
+export const BOB = 0.045 // pelvis bob amplitude at full swing (m)
+export const LEAN = 0.26 // forward torso lean at full run (rad)
+export const BANK = 0.09 // body roll into turns (rad per rad/s of yaw rate)
+/** The SMOOTHED ROOT PATH (docs/animation.md; KIMODO's representation uses "a
+ *  smoothed root that emulates paths drawn in practical animation tools").
+ *
+ *  Banking off `yawRate` alone LAGS: that value is eased at dt·10, so the body
+ *  starts rolling after the turn has already happened. A person commits weight
+ *  into a curve BEFORE the heading change finishes — the lean is what makes
+ *  the turn, not a reaction to it.
+ *
+ *  So the rig keeps a slow EMA of the travel direction, and the angle between
+ *  the LIVE heading and that smoothed path is a lead indicator: it moves the
+ *  instant the curve starts, while the eased yaw rate is still catching up.
+ *  4/s ≈ 250 ms of memory — long enough to lag a turn, short enough that a
+ *  corridor of straight running collapses it back to zero. */
+export const PATH_SMOOTH = 4
+/** Below this the travel direction is noise, not a path (m/s). */
+export const PATH_MIN_SPEED = 0.6
+/** Roll per radian of lead. Deliberately under the reactive term: this is
+ *  anticipation, not a second bank. */
+export const BANK_LEAD = 0.22
+export const GROUND_RAY = 1.35 // grounded probe length from the body center (bottom at 0.875)
+export const GROUNDED_DIST = 1.05 // …counts as grounded within this
+export const HOVER_VY = 1.5 // airborne with |vy| below this long enough = flying
+export const HOVER_AFTER = 0.45 // long enough that a held jump's apex hang can't trigger it
+// --- Landing absorb. A two-phase envelope (fast compress → eased recover with
+// a small spring rebound) whose DEPTH scales with impact severity: a flat jump
+// lands light (a knee dip), a big drop lands hard (deep knee + hip fold +
+// forward lean + a hand plant). The compress TIMING is ~fixed regardless of
+// height (biomechanics: peak impact ~50ms after contact); only the depth grows.
+export const SOFT_VY = 4 // |vy| at/below this barely absorbs (a light step-down)
+export const HARD_VY = 11 // |vy| at/above this is a full-severity crash-absorb
+export const LAND_COMPRESS = 0.06 // s to reach the deepest absorb (roughly fixed)
+export const LAND_RECOVER = 0.4 // s to settle back out (heavier read = slower)
+export const LAND_OVERSHOOT = 0.14 // spring rebound past neutral on recover (0..1)
+export const LAND_DIP = 0.12 // pelvis dip at a MID landing (m) — the knee absorb
+export const LAND_DIP_HARD = 0.16 // extra pelvis dip added at full severity (m)
+export const LAND_LEAN_HARD = 0.5 // forward torso fold at a hard land (rad, ×sev)
+export const LAND_PELVIS_PITCH = 0.22 // hip hinge (pelvis tips forward) hard land (rad)
+export const LAND_HAND_SEV = 0.6 // severity above which a hand plants on the ground
+export const LAND_HAND_FWD = 0.42 // hand-plant probe: meters forward of the pelvis
+export const LAND_HAND_SIDE = 0.18 // …and to the plant (right) side
+export const EASE_TAU = 14 // 1/s — pose blending speed between states
+
+/** Landing absorb envelope: seconds since touchdown → absorb weight. A fast
+ *  compress to 1, then an eased recover to 0 with a small spring rebound (dips
+ *  slightly below 0 = a pop back up past neutral — nothing stops instantly).
+ *  Multiply by severity for depth. Zero once the recover completes. */
+export const landAbsorb = (clock: number): number => {
+  if (clock < 0 || clock >= LAND_COMPRESS + LAND_RECOVER) return 0
+  if (clock < LAND_COMPRESS) return smoothstep(clock / LAND_COMPRESS) // squash in
+  const r = (clock - LAND_COMPRESS) / LAND_RECOVER // 0..1 across the recover
+  // Two beats: deepest → a spring pop past neutral (−overshoot) → settle to 0.
+  if (r < 0.6) return 1 - (1 + LAND_OVERSHOOT) * smoothstep(r / 0.6)
+  return -LAND_OVERSHOOT * (1 - smoothstep((r - 0.6) / 0.4))
+}
+
+// --- Foot-plant IK: feet are WORLD-LOCKED during stance (zero slide by
+// construction), swing arcs to a raycast-predicted landing (slopes, crates),
+// two-bone IK bends the knee to reach, the pelvis drops when a leg runs out
+// of reach, and idle steps-when-needed (turn in place = actual steps).
+export const STANCE_WALK = 0.6 // stance fraction of the gait cycle at a walk
+export const STANCE_RUN = 0.34 // …at a run (shorter contact, airborne gaps)
+// Ankle height above the sole (0.039H). Scaled by the body's LEG factor at the
+// use site, and it HAS to be: the authored anatomy reaches this target with
+// about a millimetre of margin — a 0.927 m hip over a 0.860 m leg chain needs
+// 0.859 — so a body whose legs grew while this did not simply cannot reach the
+// floor. The two-bone IK clamps and the foot hangs in the air. Measured before
+// the fix: a 1.8× character's leg fell 5.3 cm short and it floated visibly.
+export const ANKLE_H = 0.068
+export const CLEARANCE = 0.05 // base swing-arc foot clearance (m)
+export const PLANT_RAY = 1.6 // ground probe below the hip for plants
+export const IDLE_STEP_DIST = 0.26 // planted foot this far from home → take a step
+export const IDLE_STEP_TIME = 0.24 // idle repositioning step duration (s)
+// Foot-plant robustness (these fix the legs "going crazy" near walls/objects and
+// while carrying). Each is disabled by setting it out of range: FOOT_MAX_RISE
+// huge → never reject a hit; BRACE_LEG_GATE > 1 → never clamp the swing.
+export const FOOT_MAX_RISE = 0.5 // m — ignore plant hits this far ABOVE the pawn's
+// ground (a carried prop, a wall top, a high ledge) — planting there flings the leg
+export const BRACE_LEG_GATE = 0.25 // brace weight above which the swing foot is kept
+// forward-of-hip: running into a wall bounces the velocity, which would aim the
+// swing BEHIND the hip and kick the leg back — the wall-ahead brace gates it so
+// backpedal (no wall ahead) is untouched
+// Reach management — the leg is ~0.86m under a ~0.87m hip, so raw plants
+// overstretch instantly. Humans fix this with the foot ROCKER (heel-strike
+// and toe-off extend the effective leg at both ends of stance) plus a slight
+// walking crouch; plants also RELEASE early when they run out of reach.
+export const SPREAD_MAX = 0.36 // farthest a plant may lead the hip horizontally
+export const WALK_SINK = 0.045 // pelvis lowers while moving (reach headroom)
+// A fast run rides LOWER (deeper stance-knee bend) and drives the swing knee
+// HIGHER (foot tucks up in recovery) — scaled by run/sprint so the walk, which
+// already reads fine, is untouched. These fight the "legs too straight" look.
+export const RUN_SINK = 0.055 // extra pelvis drop at full run (m) — stance knees bend
+export const RUN_LIFT = 0.11 // extra swing-foot lift at full run (m) — high-knee drive
+export const RUN_TUCK = 0.28 // mid-swing pull of the foot toward the hip — the shin folds (heel to hip), a driven recovery
+export const ROCKER_TOE = 0.13 // ankle rise rolling onto the toes in late stance
+export const ROCKER_HEEL = 0.03 // small ankle rise at heel strike (toes up)
+
+export const fract = (x: number): number => x - Math.floor(x)
+
+/** Push-off extension pose (static — hoisted out of the per-frame path). */
+export const LAUNCH_POSE: Record<string, number> = {
+  thighL: -0.5, thighR: -0.42, shinL: -0.08, shinR: -0.08,
+  footL: -0.55, footR: -0.55, armL: -1.5, armR: -1.5,
+  foreArmL: 0.15, foreArmR: 0.15, belly: -0.04, chest: -0.06,
+}
+
+/** The gather the launch COILS through before springing to LAUNCH_POSE — knees
+ *  up, arms cocked back-down, a slight fold — so the push-off reads explosive.
+ *  Visual only: the jump impulse already fired the same tick (zero latency). */
+export const LAUNCH_COIL: Record<string, number> = {
+  thighL: 0.72, thighR: 0.72, shinL: -1.15, shinR: -1.15,
+  footL: 0.15, footR: 0.15, armL: 0.2, armR: 0.2,
+  foreArmL: 0.6, foreArmR: 0.6, belly: -0.03, chest: -0.05,
+}
+export const LAUNCH_DUR = 0.2 // launch burst duration (s): coil (first ~28%) → spring
+export const LAUNCH_LEAD = 0.14 // lead leg extends a hair more than the trail (anti-twin)
+
+// --- Apex: hold a clearer, tucked silhouette through the hang-time the sim
+// grants (player APEX_HANG). Exaggerated past physical accuracy — the "float".
+export const APEX_VEL = 2.2 // |vy| below which the apex tuck fades in
+export const APEX_TUCK = 0.3 // knees pull up / shins fold at the apex (rad)
+export const APEX_ARM = 0.28 // arms compose down from the launch throw (rad)
+export const APEX_CURL = -0.05 // a slight forward gather in the spine (rad)
+
+// --- Static stance pose tables. applyPose COPIES per bone — targets are
+// mutated downstream (overlays, bank), so bones must never share objects.
+export type PoseTable = Record<string, Partial<Euler3>>
+
+/** Car/truck driver — upright in the seat: thighs forward into the footwell,
+ *  shins down to the pedals, feet angled onto them, hands raised onto the
+ *  wheel. Seated gates OFF foot IK and every arm pass, so this table IS the
+ *  whole seated look (legs + hands-on-wheel and all). */
+export const SEATED_POSE: PoseTable = {
+  pelvis: {},
+  thighL: { x: 1.2 }, thighR: { x: 1.2 },
+  shinL: { x: -0.75 }, shinR: { x: -0.75 },
+  footL: { x: -0.2 }, footR: { x: -0.2 },
+  armL: { x: 0.9, z: -0.1 }, armR: { x: 0.9, z: 0.1 },
+  foreArmL: { x: 0.7 }, foreArmR: { x: 0.7 },
+  belly: { x: 0.03 }, chest: { x: 0.04 }, head: {},
+}
+
+/** Ledge sit (truck bed, wall edges): butt ON the surface, legs straight out
+ *  ahead — no footwell, so the chair pose reads wrong here. Torso leans back
+ *  a touch (+x tips upright bones BACK), arms relaxed just off the lap. */
+export const LEDGE_SIT: PoseTable = {
+  pelvis: {},
+  thighL: { x: 1.5 }, thighR: { x: 1.5 },
+  shinL: { x: -0.15 }, shinR: { x: -0.15 },
+  footL: { x: 0.4 }, footR: { x: 0.4 },
+  armL: { x: 0.35, z: -0.15 }, armR: { x: 0.35, z: 0.15 },
+  foreArmL: { x: 0.35 }, foreArmR: { x: 0.35 },
+  belly: { x: 0.05 }, chest: { x: 0.08 }, head: { x: -0.04 },
+}
+
+/** The stock posture names. The engine's `SeatDef.posture` is an OPEN string
+ *  (it holds no posture knowledge); the client owns the known set here, and an
+ *  unrecognized tag falls back to the default sit at the read site. Add a
+ *  posture: extend this union, add a table above, add one entry below. */
+export type PostureName = 'chair' | 'ledge'
+
+/** Seat posture → the sitting pose table it applies. The rig picks by the
+ *  occupied SeatDef's `posture` (default 'chair'). */
+export const POSTURE_POSES: Record<PostureName, PoseTable> = {
+  chair: SEATED_POSE,
+  ledge: LEDGE_SIT,
+}
+
+// --- Ledge climb (mantle) and speed vault. Both moves are DROPPABLE
+// (ADR 0005), so their private feel lives beside them — `HANG_POSE`,
+// `CLIMB_RISE` and `CLIMB_HAND_RELEASE` in `states/hang.ts`, `VAULT_LAND_SEV`
+// in `states/vault.ts`. What is left here is the pair that cannot follow,
+// because each is a sim↔render SHARED number with exactly one definition:
+// `pawn-coupling.test.ts` pins CLIMB_HANG to the pawn's HANG_DROP and
+// VAULT_DUR to its VAULT_TICKS·DT. The pin drops the body and the pose has to
+// reach the lip it was dropped at; the scripted vault curve and the vault pose
+// have to agree on how long a vault takes. Keep them in sync — or rather, keep
+// them pinned, because the test does.
+export const CLIMB_HANG = 1.0 // body center below the lip at the hang (≈ HANG_DROP)
+export const VAULT_DUR = 0.5 // seconds the vault pose takes to cross (≈ VAULT_TICKS/60)
+
+// --- M2 "the reach": while airborne the gaze (and, near a grabbable ledge, the
+// hands) lead toward intent — the Uncharted affordance telegraph. Derived from a
+// local render probe that mirrors the hang geometry; no stream, no grab decision.
+export const REACH_RANGE = 1.3 // forward probe for a grabbable lip ahead (m)
+export const REACH_HEAD = 0.7 // how strongly the gaze turns to the target (0..1)
+export const REACH_ARM = -1.45 // arm pitch reaching up toward the lip (rad, up)
+export const REACH_ARM_SPLAY = 0.12 // hands spread on the reach (L −z, R +z)
+export const REACH_FOREARM = 0.15 // forearm extension on the reach (near-straight)
+
+/** Flight: superman-lite — swept arms, trailing legs, forward intent. */
+export const HOVER_POSE: PoseTable = {
+  pelvis: {},
+  thighL: { x: -0.2 }, thighR: { x: -0.32 },
+  shinL: { x: -0.18 }, shinR: { x: -0.1 },
+  footL: { x: 0.35 }, footR: { x: 0.35 },
+  armL: { x: -0.95, z: -0.28 }, armR: { x: -0.95, z: 0.28 },
+  foreArmL: { x: 0.2 }, foreArmR: { x: 0.2 },
+  belly: { x: 0.22 }, chest: { x: 0.28 }, head: { x: -0.4 },
+}
+
+/**
+ * RAGDOLL limp angles (schizo ADR 0027) for the bones the doll does NOT track.
+ *
+ * In a ragdoll the write-out blend owns every TRACKED bone, and the FK
+ * dispatch runs no locomotion pose — so an untracked bone gets no target at
+ * all, and the easing loop only walks bones present in the target map. The
+ * result was that they held whatever angle the crash interrupted, for the
+ * whole tumble (measured 2026-08: a drawn ankle frozen at exactly 10.124°
+ * across 280 ticks while its knee swung to 111°).
+ *
+ * These are the DEAD-WEIGHT angles a slack joint hangs at. Anything the rig
+ * has but this table omits eases to 0, which is its rest pose — so the table
+ * only needs the joints whose limp pose ISN'T rest. `buildRagdollLimp` skips
+ * doll-tracked bones, so adding a doll part automatically retires its entry
+ * here (physics takes over) with no edit.
+ *
+ * Signs follow the house rule: +x on a hanging bone pitches it forward, so a
+ * plantarflexed (pointed) ankle is NEGATIVE, and a lolling head is negative
+ * on the upward-bone neck.
+ */
+export const RAGDOLL_LIMP: PoseTable = {
+  neck: { x: -0.25 }, // the head lolls off a slack neck
+  foreArmL: { x: 0.3 }, foreArmR: { x: 0.3 }, // a dead elbow never locks straight
+  footL: { x: -0.4 }, footR: { x: -0.4 }, // ankles point — the corpse-toe read
+}
+
+/** The limp target set for one rig: every bone the doll does not track, at
+ *  its RAGDOLL_LIMP angle or rest. Bone topology is fixed per rig def, so the
+ *  driver builds this ONCE per instance and reuses it (docs/performance.md —
+ *  no per-frame allocation in the pose path). */
+export const buildRagdollLimp = (
+  bones: Record<string, unknown>,
+  tracked: Record<string, unknown> | undefined,
+): PoseTable => {
+  const out: PoseTable = {}
+  for (const name of Object.keys(bones)) {
+    if (tracked?.[name] !== undefined) continue // physics owns this bone
+    out[name] = RAGDOLL_LIMP[name] ?? {}
+  }
+  return out
+}
+
+export function applyPose(t: Record<string, Partial<Euler3>>, table: PoseTable): void {
+  for (const k of Object.keys(table)) t[k] = { ...table[k] }
+}
+
+// --- Hand poses: x-curl per segment (palm keeps the old whole-hand curl
+// slot; thumbs curl inside their splayed base frame). A hand IS its pose —
+// these four numbers are the entire vocabulary, blended like any stance.
+export interface HandPose {
+  palm: number
+  index: number
+  fingers: number
+  thumb: number
+}
+export const HAND_RELAX: HandPose = { palm: 0.08, index: 0.35, fingers: 0.5, thumb: 0.2 }
+export const HAND_OPEN: HandPose = { palm: 0.1, index: 0.06, fingers: 0.08, thumb: 0.12 }
+export const HAND_PISTOL: HandPose = { palm: 0, index: 0.12, fingers: 1.32, thumb: 0.65 }
+export const HAND_POINT: HandPose = { palm: 0.1, index: 0.04, fingers: 1.25, thumb: 0.55 }
+
+/** First-person: the gun arm renders even while the rig is hidden. */
+export const FP_ARM_BONES = new Set(['foreArmR', 'handR', 'indexR', 'fingersR', 'thumbR'])
+
+/** Arm bones the standing-doll blend must treat as ONE unit. Busy arms (a
+ *  wielded gun, a carried prop) sit the blend out so the grip survives a hit
+ *  — and the whole chain has to sit out together. Blending a forearm toward
+ *  the doll while its upper arm stays on the IK solution tears the arm open
+ *  at the elbow, which is exactly what happened the moment forearms became
+ *  doll parts and this list still only named `armL`/`armR`. */
+export const DOLL_ARM_BONES = new Set(['armL', 'armR', 'foreArmL', 'foreArmR'])
+
+/** Wrist cone: how far the conformed palm may rotate off the forearm. */
+export const WRIST_MAX = 1.5
+/** Wrist cone while conforming to a WEAPON GRIP (ADR 0014). A hand on a
+ *  grip articulates far past a flat wall-plant, and the gun now draws glued
+ *  to the hand — so whatever this clamp bleeds rotates the GUN, not just
+ *  the wrist: the aimed rifle measured 40–57° of skyward muzzle under
+ *  WRIST_MAX. Wide, not infinite — a transition frame with a genuinely
+ *  impossible chain still gets bounded instead of spinning the hand. */
+export const GRIP_WRIST_MAX = 2.4
+
+/** Palm pivot: the grip/plant contact sits this far off the wrist joint, in the
+ *  hand's local frame — the fleshy palm center (a small lift +y, slight reach
+ *  +z), not the wrist bone. Every hand anchor (wield / hang / vault / plant /
+ *  wall-run) offsets its target by it, quaternion-rotated into world. One knob:
+ *  nudge the whole grip here, not at six call sites. */
+export const PALM_PIVOT_OFFSET: V3 = [0, 0.0425, 0.025]
+
+// --- Environmental wall avoidance (the Uncharted / AC move): lateral probes
+// find static walls beside the character and the WHOLE body skirts them — the
+// torso leans and blades AWAY, the hips roll weight onto the far leg, the head
+// keeps a wary eye, and a free hand wards/braces on the surface. Proximity-
+// driven, so the body reacts even while the hands are busy (wielding). Purely
+// derived (probes + IK per replica, zero netcode) — every replica avoids the
+// same wall for free, the same trick as the foot plants.
+export const TOUCH_ENGAGE = 0.72 // wall distance that starts avoidance (m, from center)
+export const TOUCH_RELEASE = 0.9 // …the wider band that keeps one alive (hysteresis)
+export const TOUCH_RAY = 1.0
+export const TOUCH_MAX_SPEED = 8.5 // a run (7) still reacts; a sprint (11) straightens up
+export const TOUCH_EASE = 5 // hand-ward engage/disengage weight (1/s) — casual, not snappy
+export const TOUCH_AVOID_EASE = 6 // body-avoid engage/disengage weight (1/s) — a hair snappier
+export const TOUCH_FOLLOW = 8 // contact point trail speed (1/s) — the drag sells the hand
+export const TOUCH_LEAD = 0.12 // seconds of travel the touch leads the body
+export const TOUCH_WALL_NY = 0.4 // |normal.y| below this counts as a wall — also
+// the wallrun's palm probe, one of the few driver numbers a move borrows (moves.ts)
+
+// Whole-body avoid magnitudes — scaled by the eased avoid weight. Kept modest so
+// the body SKIRTS, not moonwalks, past every wall. Sign convention: +z rolls an
+// upright bone LEFT, +y yaws it LEFT — so a wall on the RIGHT is avoided LEFT.
+export const TOUCH_LEAN_AWAY = 0.14 // torso ROLL away from the wall at full weight (rad ~8°)
+export const TOUCH_BELLY_SHARE = 0.4 // belly takes 40% of the torso lean/blade, chest the rest
+export const TOUCH_BLADE = 0.1 // torso YAW that eases the near shoulder back off the wall (rad)
+export const TOUCH_HIP_ROLL = 0.07 // pelvis rolls weight onto the FAR leg — the skirt (rad)
+export const TOUCH_LOOK = 0.14 // sustained head yaw — a wary eye toward the skirted wall (rad)
+export const TOUCH_GLANCE = 0.18 // extra head yaw on first noticing the wall (rad, transient)
+
+// --- Frontal wall brace (walking / running straight into a wall): a FORWARD
+// probe finds a wall dead ahead with no reachable lip (the pawn isn't climbing —
+// low obstacles auto-vault, grabbable tops auto-grab), and the free hand(s)
+// plant flat on it while the torso pulls up; a run into it adds a brief absorb.
+// The forward sibling of the lateral avoid — derived (probe + IK), zero netcode.
+export const BRACE_RAY = 1.1 // forward probe length (m, from body center)
+export const BRACE_ENGAGE = 0.62 // wall distance ahead that starts a brace (m)
+export const BRACE_RELEASE = 0.8 // …the wider band that keeps one alive (hysteresis)
+export const BRACE_NEAR = 0.42 // distance at which the brace is full — ≈ pressed against it
+export const BRACE_EASE = 7 // engage/disengage weight (1/s) — hands come up promptly
+export const BRACE_FOLLOW = 12 // contact-point trail speed (1/s)
+export const BRACE_PROBE_H = 0.5 // probe + plant height above body center — chest/shoulder
+export const BRACE_CROUCH_DROP = 0.125 // hands plant this much LOWER at full crouch, ON TOP of
+// the ~0.28m the body center (the probe origin) already sinks with the crouch collider — so a
+// crouched brace still reaches the wall at chest height, not up in the air
+export const BRACE_CROUCH_RELAX = 0.7 // fraction the torso pull-up relaxes at full crouch — a
+// crouched brace stays folded instead of standing up off the wall
+export const BRACE_HAND_SPREAD = 0.22 // half-distance between the two braced palms (m)
+export const BRACE_TORSO_BACK = 0.1 // chest pitch back OFF the wall at full brace (rad)
+export const BRACE_LOOK = 0.08 // head tuck toward the wall / the planting hands (rad)
+export const BRACE_HIT_SPEED = 4.0 // approach speed above which a sudden stall is a slam (m/s)
+export const BRACE_HIT_DROP = 2.5 // one-frame fwd-speed drop that triggers the slam (m/s)
+export const BRACE_HIT_FOLD = 0.32 // forward torso jackknife on a running slam (rad)
+export const BRACE_HIT_DECAY = 0.45 // slam-absorb decay time (s)
+
+/**
+ * Stance-dependent gait parameters. The gait machinery (phase, plants,
+ * rocker, arm counter-swing) is stance-agnostic; a stance changes HOW it
+ * moves through these numbers. Crouch-walk etc. are parameter sets, not
+ * new animations — blend tunings, not code paths.
+ */
+export interface GaitTuning {
+  /** Limb swing amplitude multiplier (thighs, arms, bob inherit). */
+  swingScale: number
+  /** Gait cycle length multiplier. */
+  strideScale: number
+  /** Resting knee softness. */
+  kneeBase: number
+  /** Forward torso lean: floor + extra at full run. */
+  leanBase: number
+  leanRun: number
+}
+
+// Distinct gaits blended by speed: a relaxed walk vs a driving run. The base
+// swing/stride already scale with speed; these shape the ENDS — a walk with
+// shorter, softer steps and an upright carriage, a run with longer strides,
+// a touch more knee, and a stronger forward lean.
+export const GAIT_WALK: GaitTuning = {
+  swingScale: 0.85,
+  strideScale: 0.9,
+  kneeBase: KNEE_BASE,
+  leanBase: 0.03,
+  leanRun: LEAN,
+}
+export const GAIT_RUN: GaitTuning = {
+  swingScale: 1.05,
+  strideScale: 1.08,
+  kneeBase: KNEE_BASE + 0.02,
+  leanBase: 0.07,
+  leanRun: LEAN,
+}
+
+// --- Velocity stability: the rig derives velocity from the tick-to-tick position
+// delta, which WOBBLES (magnitude + direction) when the pawn presses/slides on a
+// wall — physics stick-slip. That wobble spikes the momentum lean and flips the
+// gait/lean direction, so strafing into a wall can snap the body a direction and
+// back. A short EMA on the horizontal velocity + a clamp on the felt-acceleration
+// spike absorb it. TO DISABLE (roll back the fix without reverting): set
+// VEL_SMOOTH to a huge value (→ raw velocity) and VEL_ACCEL_CLAMP likewise.
+export const VEL_SMOOTH = 22 // 1/s — EMA rate for the derived horizontal velocity (~45ms)
+export const VEL_ACCEL_CLAMP = 40 // m/s² — cap on the felt-acceleration spike into the lean
+
+// --- Momentum & weight: the rig leans INTO acceleration and rocks BACK with a
+// brief settle on a hard stop, so starts/stops carry weight instead of snapping.
+export const ACCEL_EASE = 6 // 1/s — how fast the felt acceleration tracks the real one
+export const ACCEL_LEAN = 0.014 // torso lean per m/s² of felt accel (rad)
+export const ACCEL_LEAN_MAX = 0.24 // clamp on the momentum lean (rad)
+export const SETTLE_DECEL = 9 // deceleration (m/s²) past which a stop plants a settle
+export const SETTLE_TIME = 0.34 // settle absorb duration (s)
+export const SETTLE_DIP = 0.06 // pelvis drop at full settle (m) — the leg IK bends the knees to absorb
+
+// --- Sprint punch: above RUN_REF, extra lean + arm drive + stride (7→11).
+export const SPRINT_LEAN = 0.12 // extra forward lean at full sprint (rad)
+export const SPRINT_ARM = 0.35 // extra arm drive at full sprint (fraction)
+export const SPRINT_STRIDE = 0.25 // extra stride at full sprint (fraction)
+
+// --- Turning: the head leads the turn (looks where you're going); the torso banks.
+export const TURN_LEAD = 0.14 // head yaw into the turn per rad/s of yaw rate
+export const TURN_LEAD_MAX = 0.38 // clamp on the head turn-lead (rad)
+
+// --- Backpedal: careful and upright — shorter steps, a glance back over a shoulder.
+export const BACK_SWING = 0.72 // swing scale while backpedaling (shorter, careful)
+export const BACK_GLANCE = 0.16 // head yaw glancing back while backpedaling (rad)
+
+// --- Strafe: lean into the side-step.
+export const STRAFE_LEAN = 0.13 // torso roll into the strafe direction (rad)
+// Sideways walking reads as WEIGHTED alternating steps (not "both legs at once")
+// when each swing foot LIFTS clearly and the body ROCKS over the planted foot.
+// The base gait keeps its clean 0.5-out-of-phase alternation; these just make it
+// visible. Both scale with the lateral fraction, so forward/diagonal is untouched.
+export const STRAFE_LIFT = 0.09 // extra swing-foot clearance while strafing (m) — each step lifts, so you SEE it alternate (crouch's own swing lift is ~nil)
+export const STRAFE_SWAY = 0.05 // lateral pelvis rock over the stance foot while strafing (m). Flip the sign if the body rocks toward the LIFTING foot instead of the planted one
+
+// --- Idle breaks: occasional larger shifts break the loop so idle reads alive.
+export const IDLE_BREAK_MIN = 7 // seconds between idle breaks (min)
+export const IDLE_BREAK_MAX = 15 // …and max
+export const IDLE_BREAK_DUR = 2.6 // seconds an idle break plays
+
+// --- Recoil reaction: a shot kicks a brief upper-body reaction that recovers.
+// Holder-view (the shot tick is the wielder's local state; remote replicas see
+// the steady gun). Tune per feel.
+export const RECOIL_TIME = 0.22 // reaction duration (s)
+export const RECOIL_CHEST = 0.05 // chest tips BACK (rad) at the peak
+export const RECOIL_HEAD = 0.035 // head rides back a touch
+export const RECOIL_ELBOW = 0.18 // elbows bend to absorb (rad) — the gun rises via its own recoil pin
+
+// --- Flinch: the directional hit reaction. Every replica
+// poses it from the action lane's flinch block (octant + zone in the id) —
+// the victim's sim computed those on its own authority. GROUNDED amplitudes:
+// a read, not a launch; the impulse knock and the stagger carry the weight.
+export const FLINCH_TIME = 0.38 // s: sharp jerk, linear recover (recoil envelope)
+export const FLINCH_CHEST = 0.16 // rad: torso pitch off a dead-ahead hit (+x tips back)
+export const FLINCH_LEAN = 0.12 // rad: torso rolls AWAY from a side hit
+export const FLINCH_TWIST = 0.14 // rad: the hit-side shoulder twists back
+export const FLINCH_HEAD = 0.1 // rad: the head rides the jerk
+export const FLINCH_HEAD_TURN = 0.25 // rad: glance TOWARD the hit (0 when it came from behind)
+export const FLINCH_HEAD_ZONE = 1.8 // head-zone hits snap the head this much harder (torso halves)
+export const FLINCH_LEG_DIP = 0.1 // rad: leg-zone pelvis hinge — the foot IK reads it as a buckle
+
+// --- Standing-doll blend (schizo ADR 0026 R2 / ADR 0006): the weight is
+// `1 − tone`, read off the sim's replicated tone word rather than any
+// envelope of ours. These two are the only render-side numbers left in it,
+// and neither is a duration — the sim owns how long a reaction lasts.
+export const TONE_EASE = 26 // 1/s: smooths the 20 Hz, 4-bit tone staircase on
+// the RISE only (a dip is taken on the frame it lands). ~1.5 frames of lag at
+// 60 fps — under the 3-tick snapshot spacing it exists to hide.
+export const TONE_EPS = 1e-4 // tone this close to 1 counts as fully toned, and
+// the blend is skipped outright. Not a feel number: 4-bit lanes decode 15 to
+// exactly 1, so this only absorbs the ease's asymptotic approach to it.
+
+// --- Threat glance (schizo ADR 0026 R4) — doll rigs only: the physical blend
+// replaced the FK flinch (whose head-turn read as "who did that?"), so the
+// look-at comes back as its own LONGER envelope, peaking after the jerk.
+export const GLANCE_TIME = 1.3 // s: sin-bell — snaps in behind the flinch, releases slow
+export const GLANCE_YAW = 0.5 // rad: head turn toward the hit's octant (nil from dead behind)
+export const GLANCE_CHEST = 0.14 // rad: the chest lends a share of the turn
+export const GLANCE_DOWN = 0.22 // rad: a LEG hit glances DOWN at the wound instead
+
+/** Crouch-walk: short careful steps, knees never straighten, strong lean.
+ *  This tuning governs the STEPS; the prowl SHAPE (blade, asymmetric arms,
+ *  head-up) is the CROUCH_* constants below + the overlay in rig.ts. */
+export const GAIT_CROUCH: GaitTuning = {
+  swingScale: 0.55,
+  strideScale: 0.6, // short, deliberate steps
+  kneeBase: 0.6, // deeper coil — the knees stay well bent through the cycle
+  leanBase: 0.38, // strong forward lean — carries the torso low and the shoulders ahead of the legs
+  leanRun: 0.12,
+}
+
+// --- Crouch stance SHAPE (render feel, all derived — safe to tweak).
+// The Uncharted move: a coiled, BLADED prowl, not a squared-up tactical squat.
+// The torso folds AND twists so one shoulder leads and drops back; the low-side
+// arm hangs long with the hand trailing near the ground (dipping on the gait
+// beat); the other arm tucks up by the chest; the head stays up and level to
+// lead with the eyes. Flip CROUCH_LOW_SIDE to mirror the whole asymmetry.
+export const CROUCH_DROP = 0.105 // EXTRA pelvis fold at full crouch (m), on top of the ~0.28m the body center now sinks with the crouch collider — together ~0.38m of pelvis drop. EYE_HEIGHT_CROUCHED + the deagle crouched anchors track the same total
+export const CROUCH_LOW_SIDE: 'L' | 'R' = 'L' // which hand hangs low (L clears a right-hand gun)
+export const CROUCH_FOLD = 0.24 // forward fold at the belly (rad) — deeper, sits the body lower
+export const CROUCH_FOLD_CHEST = 0.17 // …the chest takes a bit less
+export const CROUCH_HEAD_UP = 0.28 // head counter-fold: stay level-eyed and alert under the fold
+// Blade = the TOTAL world shoulder twist off the travel line, DISTRIBUTED down
+// the spine so the HIPS share it: the pelvis turn feeds the leg IK, planting a
+// committed, turned stance (the low side's hip trails with its arm) instead of
+// square hips under a bladed torso. Shares below; belly takes the remainder.
+export const CROUCH_BLADE = 0.46 // total shoulder twist (rad)
+export const CROUCH_PELVIS_BLADE = 0.28 // …share carried by the pelvis (turns the stance)
+export const CROUCH_CHEST_BLADE = 0.42 // …share carried by the chest (belly = the rest)
+export const CROUCH_LEAN = 0.12 // chest roll toward the low side (rad) — that shoulder dips to the hand
+export const CROUCH_PELVIS_LEAN = 0.05 // pelvis roll toward the low side — weight settles on the trailing hip
+export const CROUCH_HEAD_COUNTER = 0.7 // fraction of the blade/lean the head cancels to stay square on target
+export const CROUCH_SWAY = 0.05 // extra hip roll over the base gait — the prowl weight-shift
+// Gun in hand relaxes the stylistic spine twist/roll: the weapon pins to the
+// YAW frame (hip/aim anchors), so a bladed-away gun shoulder makes the wield arm
+// reach a mismatched target. Aiming squares up further (its own aim-stance blade
+// takes over) and lifts the torso toward the sight line.
+export const CROUCH_ARMED_UNBLADE = 0.7 // holding a gun cancels this much of the prowl twist/roll
+export const CROUCH_AIM_UNBLADE = 0.5 // …aiming cancels this much more (summed, clamped to full)
+export const CROUCH_AIM_UNFOLD = 0.35 // aiming lifts the torso this fraction toward the sight line
+// Low ("trailing") arm — long, hung slightly FORWARD of vertical and splayed
+// OUT so it clears the swinging thigh; a forward-biased gait swing trails it.
+export const CROUCH_LOW_ARM = 0.2 // shoulder pitch (rad) — forward of straight-down, ahead of the leg
+export const CROUCH_LOW_ELBOW = 0.12 // near-straight elbow — a long hang
+export const CROUCH_LOW_SPLAY = 0.22 // shoulder out from the body so the arm clears the thigh
+export const CROUCH_LOW_SWING = 0.13 // fore/aft sway (< base, so the hand never swings back into the leg)
+// High ("tucked") arm — elbow up, forearm raised toward the chest: coiled, ready.
+export const CROUCH_HIGH_ARM = 0.26 // shoulder pitch (rad, forward)
+export const CROUCH_HIGH_ELBOW = 0.9 // strong elbow bend — forearm up by the chest
+export const CROUCH_HIGH_SPLAY = 0.04 // tucked slightly inward
+
+/** Blend two gait tunings. Below-threshold w returns `a` UNTOUCHED (the
+ *  tables are shared constants); otherwise fills `out` (pass per-caller
+ *  scratch on the frame path — no allocation) or a fresh object. */
+export const mixTuning = (a: GaitTuning, b: GaitTuning, w: number, out?: GaitTuning): GaitTuning => {
+  if (w < 0.001) return a
+  const o = out ?? ({} as GaitTuning)
+  o.swingScale = a.swingScale + (b.swingScale - a.swingScale) * w
+  o.strideScale = a.strideScale + (b.strideScale - a.strideScale) * w
+  o.kneeBase = a.kneeBase + (b.kneeBase - a.kneeBase) * w
+  o.leanBase = a.leanBase + (b.leanBase - a.leanBase) * w
+  o.leanRun = a.leanRun + (b.leanRun - a.leanRun) * w
+  return o
+}
+
+export const DEFAULT_BONE_COLOR = 0x9aa4ad
+

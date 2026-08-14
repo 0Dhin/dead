@@ -1,0 +1,803 @@
+import {
+  Registry,
+  SimWorld,
+  TICK_RATE,
+  colorForClient,
+  driveSeatOf,
+  gearOps,
+  qIdent,
+  ragdollOps,
+  seatEnterOps,
+  unseatOps,
+  PILOT_SEAT,
+  type EntityDef,
+  type InputFrame,
+  type Op,
+  type Q4,
+  type SpawnParams,
+  type SpawnSubmitter,
+  type V3,
+  type WorldState,
+} from '@schizo/engine'
+import {
+  NetDriver,
+  ENGINE_VERSION,
+  OP_STAMP_MARGIN_TICKS,
+  PROTOCOL_VERSION,
+  STATE_SEND_INTERVAL_TICKS,
+  decodeClientMsg,
+  decodeStatePacket,
+  encodeMsg,
+  encodeStatePacket,
+  type ClientMsg,
+  type ScheduledOp,
+  type ServerMsg,
+} from '@schizo/engine/net'
+import { contentStamp } from './stamp'
+
+/**
+ * The authoritative hub (v4): OWNS the world and is the single source of
+ * truth. Clients send one input frame per tick; the hub runs every script
+ * itself (SimConfig.authoritative — possessed pawns step with their
+ * client's freshest frame), sequences structural ops at its own next tick,
+ * and broadcasts binary snapshots of the awake world at ~20 Hz. Clients
+ * predict locally and reconcile from the snapshots — there is no desync
+ * detection because there is nothing to detect: divergence is healed
+ * continuously by the stream.
+ *
+ * RUNTIME-AGNOSTIC by construction: no `node:` imports, no sockets, no
+ * filesystem, no wall clock of its own. The embedder owns all three —
+ *   - transport: call {@link Hub.connection} per socket and feed it bytes;
+ *   - clock: call {@link Hub.pump} with a monotonic `nowMs` (a Node
+ *     setInterval, a Durable Object alarm loop, or a test's hand-cranked
+ *     counter — the loop runs N fixed-DT substeps from a wall-clock
+ *     accumulator, so an imprecise timer still yields a uniform sim);
+ *   - persistence: a {@link HubPersist} adapter (fs in Node, storage in a
+ *     DO, absent in tests).
+ * The same createHub therefore runs under `site/server.ts` (ws), inside a
+ * Durable Object, and inside vitest with a loopback transport.
+ *
+ * Interaction ownership (the one nuance): clients still `reqClaim` the
+ * entities they physically interact with. The hub keeps simulating them —
+ * the claim only marks `authHolder` so (a) the HOLDER's replica drops the
+ * hub's snapshots for them (its prediction owns the feel of a grabbed
+ * crate) and (b) the validated `reqRest` lane may publish the holder's
+ * exact rested pose — the ONE place a client writes world state, the same
+ * lane solo uses.
+ */
+
+const CLIENT_TIMEOUT_MS = 8000
+/** Catch-up bound per pump: past this the hub is hopeless behind (a paused
+ *  laptop, a hibernated DO) — jump the clock instead of grinding. */
+const MAX_CATCHUP_TICKS = 120
+
+export interface SaveFile {
+  version: 1
+  /** Content stamp of the registry the save was written against. Colliders/
+   *  joints are baked into the physics snapshot, so a def change makes the
+   *  save unloadable in ways that surface as physics chaos — the stamp turns
+   *  that into a clean refusal at boot (migrations are out of scope: reset). */
+  stamp?: string
+  /** The world content hash (site CONTENT) the save was written under — the
+   *  BEHAVIOR twin of `stamp`: shapes can match while scripts changed. */
+  behavior?: string
+  counters: { nextSeq: number; nextEntityId: number; nextJointId: number; nextDefId?: number }
+  state: WorldState
+}
+
+/** Persistence adapter — the embedder owns the medium (fs, DO storage). */
+export interface HubPersist {
+  load(): SaveFile | null
+  write(save: SaveFile): void
+  autosaveSec?: number
+}
+
+export interface HubConfig {
+  /** The world's sim defs (its manifest.sim) — never its views. */
+  defs: Record<string, EntityDef>
+  /** Seeds a fresh world (no save / fresh=true). The curated scene. */
+  bootstrap?: (s: SpawnSubmitter) => void
+  /** Def spawned + possessed for each joining client; null = spectator hub. */
+  pawnDef: string | null
+  /** Legacy crash-swap def (schizo ADR 0027 made null the norm). */
+  ragdollDef?: string | null
+  /** Defs reqDespawn refuses. The pawn def is implicitly protected. */
+  protectedDefs?: string[]
+  /** Where a client's pawn spawns. Default: the golden-angle circle. */
+  spawnPoint?: (clientId: number) => V3
+  /** Server-assigned spawn params for a client's pawn, merged OVER the
+   *  client's chosen params so a peer can't override its identity. */
+  identity?: (clientId: number) => SpawnParams
+  /** World seed (default 7). */
+  seed?: number
+  /** The world content stamp (site CONTENT). When set, the hello door
+   *  refuses clients carrying a different one, and saves gate on it too. */
+  worldHash?: string
+  persist?: HubPersist | null
+  /** Ignore an existing save and bootstrap fresh (FRESH=1). */
+  fresh?: boolean
+  log?: (line: string) => void
+}
+
+/** One connected socket, from the embedder's transport. */
+export interface HubConnection {
+  message(data: string | Uint8Array | ArrayBuffer): void
+  closed(): void
+}
+
+export interface Hub {
+  world: SimWorld
+  /** Wire one socket: the embedder feeds inbound data and close events;
+   *  the hub replies through the provided callbacks. */
+  connection(send: (data: string | Uint8Array) => void, close: () => void): HubConnection
+  /** Advance the sim to the wall clock. Call at ≥ tick rate; an imprecise
+   *  or bursty caller is fine — the accumulator substeps. */
+  pump(nowMs: number): void
+  stop(): void
+  clientCount(): number
+}
+
+interface Client {
+  id: number
+  send: (data: string | Uint8Array) => void
+  close: () => void
+  color: number
+  joinTick: number
+  pawnId: number
+  lastSeenMs: number
+  lastRagdollMs: number
+  /** Seat/ragdoll flows debounce: ops are in flight until this time. */
+  flowBusyUntilMs: number
+  /** reqResync rate limit — exportState serializes the whole world. */
+  lastResyncMs: number
+  /** Highest input tick seen — ordering/dup-drop for the input lane. */
+  inputTick: number
+  /** Stamped input frames awaiting their tick (PLAN's input-tick exactness:
+   *  a frame applies AT the tick the client SIMULATED it for, so the hub's
+   *  pawn steps with the same inputs at the same ticks as the client's
+   *  prediction — mouse-look changes every frame, and applying it even one
+   *  tick early diverges the two and rubber-bands the mover). */
+  inputQueue: Map<number, InputFrame>
+}
+
+export async function createHub(config: HubConfig): Promise<Hub> {
+  const log = config.log ?? ((line: string) => console.log(line))
+  const pawnDef = config.pawnDef
+  const protectedDefs = new Set([...(config.protectedDefs ?? []), ...(pawnDef ? [pawnDef] : [])])
+  const spawnPoint =
+    config.spawnPoint ??
+    ((id: number): V3 => {
+      const angle = (id * 2.399963) % (Math.PI * 2)
+      return [8 * Math.cos(angle), 3, 8 * Math.sin(angle) + 6]
+    })
+  const identity = config.identity ?? ((): SpawnParams => ({}))
+
+  const registry = new Registry()
+  for (const [name, def] of Object.entries(config.defs)) registry.register(name, def)
+  const stamp = contentStamp(config.defs)
+  // Def-name policy is validated AT CREATE (ADR 0005's spirit): an unknown
+  // def here would otherwise throw mid-tick — pawnDef on the first join.
+  const ragdollDef = pawnDef === null ? null : (config.ragdollDef ?? null)
+  for (const [what, name] of [['pawnDef', pawnDef], ['ragdollDef', ragdollDef]] as const) {
+    if (name !== null && !(name in config.defs)) {
+      throw new Error(`${what} '${name}' is not in this world's defs.`)
+    }
+  }
+  const world = await SimWorld.create({
+    registry,
+    seed: config.seed ?? 7,
+    localClient: 0,
+    authoritative: true,
+    // Script spawns/despawns from ANY script route through the sequencer
+    // here — every client applies them as ordered ops.
+    onHeldScriptSpawn: (def, at, owner) =>
+      scheduleAndBroadcast({ t: 'spawn', id: nextEntityId++, def, pos: at.pos, rot: at.rot, params: at.params, owner }),
+    onHeldScriptDespawn: (entityId) => scheduleAndBroadcast({ t: 'despawn', id: entityId }),
+    // A HELD script landed a hit (ctx.requestHit — a hub-driven NPC's melee):
+    // sequence it exactly as a client's reqHit, same validation, so the
+    // target's authority reacts everywhere. The sibling of the spawn route
+    // above — schizo ADR 0013's lane owns its combat verbs the same way it owns
+    // its spawns. Without this wire the hub's own scripts' hits were silent
+    // no-ops (onLocalHitRequest was only ever set client-side).
+    onLocalHitRequest: (req) => {
+      const target = world.entities.get(req.target)
+      if (!target || !target.def.onHit) return
+      if (!(req.amount >= 0) || !(req.impulse >= 0)) return
+      scheduleAndBroadcast({ t: 'hit', ...req })
+    },
+    // …and a HELD script breaking a part off ITSELF (ctx.requestDetach — a
+    // zombie losing an arm, ADR 0015). Third of the same family, and it had
+    // the same hole: `onLocalDetach` was only ever set client-side, where it
+    // gates on the requester holding the entity, so a hub-driven creature's
+    // request reached nobody in match mode and nothing in solo either.
+    //
+    // No holder check here, deliberately: `ctx.requestDetach` can only ever
+    // name the calling entity's OWN joint (world.ts passes `ent.id`), and the
+    // hub is the authority for every script it runs. The `id` is still
+    // re-validated, because ops apply ticks after the call and the entity may
+    // have despawned in between — and `applyOp` is idempotent about a joint
+    // that is already gone.
+    onLocalDetach: (entityId, joint) => {
+      if (!world.entities.get(entityId)) return
+      scheduleAndBroadcast({ t: 'detach', id: entityId, joint })
+    },
+  })
+  const driver = new NetDriver(world)
+  // Input-tick exactness: before each tick steps, apply every client's frame
+  // stamped FOR that tick; older queued frames (skipped by a catch-up burst)
+  // apply in order so none is lost, and the map stays small by sweeping them.
+  driver.onPreStep = (tick) => {
+    for (const c of clients.values()) {
+      if (c.inputQueue.size === 0) continue
+      for (const [t, frame] of [...c.inputQueue].sort((a, b) => a[0] - b[0])) {
+        if (t > tick) break
+        world.setInput(c.id, frame)
+        c.inputQueue.delete(t)
+      }
+    }
+  }
+
+  let nextSeq = 0
+  let nextEntityId = 1
+  let nextJointId = 1
+  let nextDefId = 1
+  let nextClientId = 1
+  let clockTick = 0
+  /** Wall time of the latest pump — the hub's only clock (injected). */
+  let now = 0
+
+  const clients = new Map<number, Client>()
+
+  const hubClaimPending = new Set<number>()
+  driver.onPostStep = (tick) => {
+    // Hub-driven entities: claim holder 0 for any that aren't (fresh
+    // spawns, save loads). The pending set spans the claim op's flight
+    // time so the 30-tick scan doesn't double-claim.
+    if (tick % 30 === 0) {
+      for (const ent of world.entities.values()) {
+        if (!ent.def.hubDriven || ent.possessedBy !== null) continue
+        if (ent.authHolder === 0) {
+          hubClaimPending.delete(ent.id)
+          continue
+        }
+        if (hubClaimPending.has(ent.id)) continue
+        hubClaimPending.add(ent.id)
+        scheduleAndBroadcast({ t: 'claim', id: ent.id, holder: 0, seq: ent.authSeq + 1 })
+      }
+    }
+    // THE SNAPSHOT LANE: the whole awake world (authoritative
+    // collectOwnedStates), every Nth tick, to everyone. Tick ≠ snapshot —
+    // the sim runs at tick rate, the wire at ~20 Hz, clients interpolate.
+    if (tick % STATE_SEND_INTERVAL_TICKS === 0) {
+      const bytes = encodeStatePacket(0, tick, world)
+      if (bytes && bytes.length > 9) {
+        for (const c of clients.values()) c.send(bytes)
+      }
+    }
+  }
+
+  // Monotonic exec-tick floor: replicas apply ops strictly by tick, so a
+  // later op must never be scheduled before an earlier one.
+  let lastExecTick = 0
+  function scheduleAndBroadcast(op: Op, execTick?: number): ScheduledOp {
+    const scheduled: ScheduledOp = {
+      seq: nextSeq++,
+      execTick: Math.max(execTick ?? 0, world.tick + OP_STAMP_MARGIN_TICKS, lastExecTick),
+      op,
+    }
+    lastExecTick = scheduled.execTick
+    driver.scheduleOp(scheduled)
+    broadcast({ t: 'op', op: scheduled })
+    return scheduled
+  }
+
+  function broadcast(msg: ServerMsg, except?: number): void {
+    const data = encodeMsg(msg)
+    for (const c of clients.values()) {
+      if (c.id !== except) c.send(data)
+    }
+  }
+
+  function send(c: Client, msg: ServerMsg): void {
+    c.send(encodeMsg(msg))
+  }
+
+  // --- Load the persisted world, or bootstrap a fresh one at tick 1.
+  const persist = config.persist ?? null
+  const save = persist && !config.fresh ? persist.load() : null
+  if (save && save.stamp !== stamp) {
+    throw new Error(
+      `save was written against different content (stamp ${save.stamp ?? 'none'} ≠ ${stamp}). ` +
+        `Content changed since the save. Start fresh (FRESH=1) or delete the save file.`,
+    )
+  }
+  if (save && config.worldHash !== undefined && save.behavior !== undefined && save.behavior !== config.worldHash) {
+    throw new Error(
+      `save was written by different entity behavior (content ${save.behavior} ≠ ${config.worldHash}). ` +
+        `Script state in the save no longer matches the scripts. Start fresh (FRESH=1) or delete the save file.`,
+    )
+  }
+  if (save) {
+    world.importState(save.state)
+    nextSeq = save.counters.nextSeq
+    nextEntityId = save.counters.nextEntityId
+    nextJointId = save.counters.nextJointId
+    nextDefId = save.counters.nextDefId ?? 1
+    // Sanitize: every client from the previous run is gone. Pawns despawn,
+    // holds and seats clear (safe to mutate directly — no replicas yet).
+    for (const ent of world.entities.values()) {
+      const transientMount = Object.values(ent.def.seats ?? {}).some((s) => s.despawnOnExit === true)
+      if ((pawnDef !== null && ent.defName === pawnDef) || transientMount) {
+        driver.scheduleOp({ seq: nextSeq++, execTick: world.tick + 2, op: { t: 'despawn', id: ent.id } })
+        continue
+      }
+      ent.possessedBy = null
+      ent.possessedSeat = ''
+      ent.occupants = {}
+      ent.optimisticMine = false
+      ent.authHolder = null
+    }
+    log(`loaded world (tick ${world.tick}, ${world.entities.size} entities)`)
+  } else {
+    config.bootstrap?.({
+      spawn(def, pos, rot, owner, params) {
+        const id = nextEntityId++
+        driver.scheduleOp({ seq: nextSeq++, execTick: 1, op: { t: 'spawn', id, def, pos, rot, params, owner } })
+        return id
+      },
+    })
+  }
+  const BASE_TICK = world.tick
+
+  function saveWorld(): void {
+    if (!persist) return
+    persist.write({
+      version: 1,
+      stamp,
+      behavior: config.worldHash,
+      counters: { nextSeq, nextEntityId, nextJointId, nextDefId },
+      state: world.exportState(),
+    })
+  }
+
+  // --- Join / leave --------------------------------------------------------
+
+  function handleHello(
+    sendRaw: (data: string | Uint8Array) => void,
+    close: () => void,
+    msg: Extract<ClientMsg, { t: 'hello' }>,
+  ): Client | null {
+    const refuse = (message: string): null => {
+      sendRaw(encodeMsg({ t: 'error', message }))
+      close()
+      return null
+    }
+    if (msg.version !== PROTOCOL_VERSION)
+      return refuse(`protocol mismatch (server ${PROTOCOL_VERSION}, client ${msg.version})`)
+    // Same protocol ≠ same sim: an engine (or rapier) version skew changes
+    // trajectories while every message still parses. Refuse at the door.
+    if (msg.engine !== ENGINE_VERSION)
+      return refuse(`engine mismatch (server ${ENGINE_VERSION}, client ${msg.engine}) — update the @schizo packages together`)
+    // Same engine ≠ same WORLD: entity behavior lives in world code, and a
+    // hub/client build skew (an un-restarted hub after a sim edit, a stale
+    // tab) diverges within seconds while parsing everything fine. Gate when
+    // both sides carry the content stamp; a missing side passes — additive.
+    if (config.worldHash !== undefined && msg.world !== undefined && msg.world !== config.worldHash)
+      return refuse(
+        `world content mismatch (hub ${config.worldHash}, client ${msg.world}) — hub and client run ` +
+          `different builds of this world; restart the server and reload every tab`,
+      )
+
+    const id = nextClientId++
+    const color = colorForClient(id)
+    const joinTick = world.tick + 2
+    // Spectator hubs (pawnDef null) join with pawnId -1 — the client maps
+    // it to "no local pawn" and free-flies.
+    const pawnId = pawnDef !== null ? nextEntityId++ : -1
+
+    const client: Client = {
+      id,
+      send: sendRaw,
+      close,
+      color,
+      joinTick,
+      pawnId,
+      lastSeenMs: now,
+      lastRagdollMs: 0,
+      flowBusyUntilMs: 0,
+      lastResyncMs: 0,
+      inputTick: -1,
+      inputQueue: new Map(),
+    }
+
+    broadcast({ t: 'join', client: id, color })
+    if (pawnDef !== null) {
+      // The client's chosen spawn params fill in first; the server's
+      // identity (colors) is applied OVER them.
+      const params = { ...msg.params, ...identity(id) }
+      const spawnOp = scheduleAndBroadcast(
+        { t: 'spawn', id: pawnId, def: pawnDef, pos: spawnPoint(id), rot: qIdent(), params, owner: id },
+        joinTick,
+      )
+      scheduleAndBroadcast({ t: 'possess', id: pawnId, client: id, seat: PILOT_SEAT }, spawnOp.execTick)
+    }
+
+    const state = world.exportState()
+    const ops = driver.exportPendingOps()
+    clients.set(id, client)
+
+    send(client, {
+      t: 'welcome',
+      clientId: id,
+      color,
+      joinTick,
+      pawnId,
+      clockTick,
+      state,
+      ops,
+      peers: [...clients.values()].map((c) => ({ client: c.id, color: c.color })),
+    })
+    log(`client ${id} joined (tick ${joinTick}, ${clients.size} online)`)
+    return client
+  }
+
+  function dropClient(c: Client, reason: string): void {
+    if (!clients.has(c.id)) return
+    clients.delete(c.id)
+    broadcast({ t: 'leave', client: c.id })
+    // Vacate seats first (vehicles must not stay occupied by a ghost), then
+    // release everything the leaver held with OUR exact state — the hub is
+    // the truth; a bare claim(null) would leave replicas on their own
+    // jitter-delayed view.
+    for (const ent of world.entities.values()) {
+      let despawnAfter = false
+      for (const [seatName, who] of Object.entries(ent.occupants)) {
+        if (who === c.id) {
+          scheduleAndBroadcast({ t: 'possess', id: ent.id, client: null, seat: seatName })
+          if (ent.def.seats?.[seatName]?.despawnOnExit === true) despawnAfter = true
+        }
+      }
+      if (despawnAfter) {
+        scheduleAndBroadcast({ t: 'despawn', id: ent.id })
+        continue
+      }
+      if (ent.authHolder === c.id) {
+        const parts = [...ent.partIds.values()].map((bodyId) => {
+          const rec = world.bodies.get(bodyId)!
+          const t = rec.rb.translation()
+          const q = rec.rb.rotation()
+          return { pos: [t.x, t.y, t.z] as V3, rot: [q.x, q.y, q.z, q.w] as Q4 }
+        })
+        scheduleAndBroadcast({
+          t: 'rest', id: ent.id, seq: ent.authSeq + 1, parts, awake: true,
+          state: structuredClone(ent.state), rng: ent.rngState,
+        })
+      }
+    }
+    if (c.pawnId >= 0) {
+      scheduleAndBroadcast({ t: 'possess', id: c.pawnId, client: null, seat: '' })
+      scheduleAndBroadcast({ t: 'despawn', id: c.pawnId })
+    }
+    try {
+      c.close()
+    } catch {
+      /* already closed */
+    }
+    log(`client ${c.id} left (${reason}, ${clients.size} online)`)
+  }
+
+  // --- Per-client messages -------------------------------------------------
+
+  function handleMsg(c: Client, msg: ClientMsg): void {
+    switch (msg.t) {
+      case 'input': {
+        // THE player→sim channel. Frames are STAMPED with the tick the
+        // client simulated them for and BUFFERED to apply exactly there
+        // (driver.onPreStep below) — latest-wins smeared one frame across
+        // whole ticks, which diverged prediction on every mouse-look
+        // change. A frame for an already-stepped tick falls back to
+        // apply-now (a late client keeps moving); a lost frame just means
+        // the previous one holds, as before.
+        if (msg.tick <= c.inputTick) return // dup/reorder — drop
+        c.inputTick = msg.tick
+        if (msg.tick <= world.tick) world.setInput(c.id, msg.frame)
+        else c.inputQueue.set(msg.tick, msg.frame)
+        break
+      }
+      case 'reqSpawn': {
+        try {
+          registry.get(msg.def)
+        } catch {
+          send(c, { t: 'error', message: `unknown def: ${msg.def}` })
+          return
+        }
+        if (!msg.pos.every(Number.isFinite)) return
+        scheduleAndBroadcast({
+          t: 'spawn', id: nextEntityId++, def: msg.def,
+          pos: msg.pos, rot: msg.rot, params: msg.params, owner: c.id,
+        })
+        break
+      }
+      case 'reqDespawn': {
+        const ent = world.entities.get(msg.id)
+        if (!ent) return
+        // Protected defs are not deletable — losing the ground drops
+        // everything into the void (and it autosaves that way).
+        if (protectedDefs.has(ent.defName)) return
+        // Unseat everyone first — despawning an occupied vehicle would
+        // strand its riders as ghosted pawns with dangling seat state.
+        for (const [seatName, who] of Object.entries(ent.occupants)) {
+          scheduleAndBroadcast({ t: 'possess', id: ent.id, client: null, seat: seatName })
+          const rider = clients.get(who)
+          if (!rider || rider.pawnId < 0) continue
+          scheduleAndBroadcast({ t: 'ghost', id: rider.pawnId, on: false })
+          if (ent.def.seats?.[seatName]?.drives) {
+            scheduleAndBroadcast({ t: 'possess', id: rider.pawnId, client: who, seat: PILOT_SEAT })
+          }
+        }
+        scheduleAndBroadcast({ t: 'despawn', id: msg.id })
+        break
+      }
+      case 'reqClaim': {
+        // Interaction ownership (see the class comment): mark the hold so
+        // the holder's replica predicts it snapshot-free. The hub keeps
+        // simulating it regardless.
+        const ent = world.entities.get(msg.id)
+        if (!ent) return
+        // Possession is an unbreakable grip; everything else goes to the taker.
+        if (ent.possessedBy !== null && ent.possessedBy !== c.id) return
+        if (ent.authHolder === c.id) return
+        scheduleAndBroadcast({ t: 'claim', id: msg.id, holder: c.id, seq: ent.authSeq + 1 })
+        break
+      }
+      case 'reqRest': {
+        const ent = world.entities.get(msg.id)
+        if (!ent || ent.authHolder !== c.id || ent.possessedBy !== null) return
+        if (msg.parts.length !== ent.partIds.size) return
+        // The holder's exact rested pose + script state, released to
+        // neutral — the one validated client write (bounded: only what it
+        // holds, only at rest). One shared truth beats a per-replica fork.
+        scheduleAndBroadcast({ t: 'rest', id: msg.id, seq: ent.authSeq, parts: msg.parts, state: msg.state, rng: msg.rng })
+        break
+      }
+      case 'reqResync': {
+        // A hopelessly-behind client asks for a fresh snapshot — the
+        // welcome payload minus identity. Rate-limited: exportState
+        // serializes the whole world.
+        if (now - c.lastResyncMs < 5000) {
+          send(c, { t: 'error', message: 'resync rate-limited — retrying shortly' })
+          return
+        }
+        c.lastResyncMs = now
+        log(`client ${c.id} resync (tick ${world.tick})`)
+        send(c, { t: 'resync', clockTick, state: world.exportState(), ops: driver.exportPendingOps() })
+        break
+      }
+      case 'reqJoint': {
+        const entA = world.entities.get(msg.a.ent)
+        const entB = world.entities.get(msg.b.ent)
+        if (!entA || !entB || msg.a.ent === msg.b.ent) return
+        if (!entA.partIds.has(msg.a.part) || !entB.partIds.has(msg.b.part)) return
+        scheduleAndBroadcast({
+          t: 'joint', jointId: nextJointId++, kind: msg.kind,
+          a: msg.a, b: msg.b, anchorA: msg.anchorA, anchorB: msg.anchorB, axis: msg.axis, mate: msg.mate,
+        })
+        break
+      }
+      case 'reqUnjoint': {
+        scheduleAndBroadcast({ t: 'unjoint', jointId: msg.jointId })
+        break
+      }
+      case 'reqFreeze': {
+        const ent = world.entities.get(msg.id)
+        if (!ent || ent.possessedBy !== null) return
+        scheduleAndBroadcast({ t: 'freeze', id: msg.id, on: msg.on })
+        break
+      }
+      case 'reqSeat': {
+        // Seat/ragdoll flows are multi-op sequences with in-flight delay —
+        // guards read EXECUTED state, so debounce until the last flow lands
+        // (otherwise crash+E in one tick can grant two seats).
+        if (c.pawnId < 0) return // spectators don't sit
+        if (now < c.flowBusyUntilMs) return
+        const ent = world.entities.get(msg.id)
+        if (!ent) return
+        const sd = ent.def.seats?.[msg.seat]
+        if (!sd) return
+        if (ent.occupants[msg.seat] !== undefined) return // seat taken
+        if (sd.drives && ent.possessedBy !== null) return
+        // One seat per client, anywhere — no seat-hopping without unseating.
+        for (const e of world.entities.values()) {
+          for (const who of Object.values(e.occupants)) if (who === c.id) return
+        }
+        // Choreography lives in flows.ts, shared with the solo mirror.
+        for (const op of seatEnterOps({ pawnId: c.pawnId, targetId: msg.id, seat: msg.seat, client: c.id, drives: sd.drives === true }))
+          scheduleAndBroadcast(op)
+        c.flowBusyUntilMs = now + 350
+        break
+      }
+      case 'reqUnseat': {
+        if (c.pawnId < 0) return
+        if (now < c.flowBusyUntilMs) return
+        for (const ent of world.entities.values()) {
+          for (const [seatName, who] of Object.entries(ent.occupants)) {
+            if (who !== c.id) continue
+            const sd = ent.def.seats?.[seatName]
+            for (const op of unseatOps({ pawnId: c.pawnId, targetId: ent.id, seatName, client: c.id, drives: sd?.drives === true, despawnOnExit: sd?.despawnOnExit === true }))
+              scheduleAndBroadcast(op)
+            c.flowBusyUntilMs = now + 350
+            return
+          }
+        }
+        break
+      }
+      case 'reqGear': {
+        // Fit rules live in ONE place (world.validGear) — the solo mirror
+        // applies the same. Only the wearer's own possessor may dress.
+        const wearer = world.entities.get(msg.id)
+        if (!wearer || wearer.possessedBy !== c.id) return
+        if (!world.validGear(msg.id, msg.slot, msg.item)) return
+        for (const op of gearOps({ wearerId: msg.id, slot: msg.slot, item: msg.item })) scheduleAndBroadcast(op)
+        return
+      }
+      case 'reqRagdoll': {
+        if (ragdollDef === null) return // crash-out disabled (schizo ADR 0027 norm)
+        if (c.pawnId < 0) return
+        if (now < c.flowBusyUntilMs) return
+        const pawn = world.entities.get(c.pawnId)
+        // Only a walking, unseated pawn can crash out — and not in a spam loop.
+        if (!pawn || pawn.possessedBy !== c.id) return
+        for (const e of world.entities.values()) {
+          for (const who of Object.values(e.occupants)) if (who === c.id) return
+        }
+        if (now - c.lastRagdollMs < 1500) return
+        c.lastRagdollMs = now
+        const rec = world.bodies.get(pawn.partIds.values().next().value ?? -1)
+        if (!rec) return
+        const t = rec.rb.translation()
+        const q = rec.rb.rotation()
+        const lv = rec.rb.linvel()
+        const rag = nextEntityId++
+        // The requester's own velocity (when sent) beats our snapshot-stale
+        // view — a killing shot's knock carries into the tumble.
+        const vel: V3 = msg.vel ?? [lv.x, lv.y, lv.z]
+        const params = {
+          ...identity(c.id),
+          ...(msg.deadTicks ? { deadTicks: msg.deadTicks } : {}),
+          ...(msg.wound !== undefined ? { wound: msg.wound } : {}),
+        }
+        for (const op of ragdollOps({ pawnId: c.pawnId, ragId: rag, client: c.id, pos: [t.x, t.y, t.z], rot: [q.x, q.y, q.z, q.w], vel, ragdollDef, driveSeat: driveSeatOf(registry.get(ragdollDef)), params }))
+          scheduleAndBroadcast(op)
+        c.flowBusyUntilMs = now + 350
+        break
+      }
+      case 'reqHit': {
+        // A shot landed on the shooter's replica — sequence it so the
+        // target's script reacts everywhere. Light
+        // validation: target exists + opts in via onHit; amount/impulse
+        // must be sane non-negatives (a negative amount would HEAL, and
+        // NaN would poison script state — `>= 0` rejects both).
+        const target = world.entities.get(msg.target)
+        if (!target || !target.def.onHit) return
+        if (!(msg.amount >= 0) || !(msg.impulse >= 0)) return
+        const { t: _t, ...info } = msg
+        scheduleAndBroadcast({ t: 'hit', ...info })
+        break
+      }
+      case 'reqDetach': {
+        // A crash panel breaks off. The requester must hold the entity —
+        // the same gate as any physical interaction. Idempotent op.
+        const ent = world.entities.get(msg.id)
+        if (!ent || ent.authHolder !== c.id) return
+        scheduleAndBroadcast({ t: 'detach', id: msg.id, joint: msg.joint })
+        break
+      }
+      case 'reqDefineDef': {
+        const res = world.buildPrefab(msg.root)
+        if ('error' in res) {
+          send(c, { t: 'error', message: `prefab: ${res.error}` })
+          return
+        }
+        scheduleAndBroadcast({ t: 'defineDef', name: `prefab_${nextDefId++}`, data: res.data })
+        break
+      }
+      case 'bye':
+        // Graceful pagehide: seats vacate, holds rest, the pawn despawns
+        // NOW — no ghost until the timeout sweep.
+        dropClient(c, 'bye')
+        break
+      case 'ping':
+      case 'hello':
+        break
+    }
+  }
+
+  // --- The pump: clock, substeps, broadcasts, sweeps -----------------------
+
+  let t0: number | null = null
+  let lastClockBroadcast = 0
+  let lastTimeoutSweep = 0
+  let lastSaveMs = 0
+  const autosaveMs = (persist?.autosaveSec ?? 30) * 1000
+
+  function pump(nowMs: number): void {
+    now = nowMs
+    if (t0 === null) {
+      t0 = nowMs
+      lastTimeoutSweep = nowMs
+      lastSaveMs = nowMs
+    }
+    // Wall-clock accumulator → fixed-DT substeps. Don't trust the timer:
+    // a DO's setInterval wakes at whatever rate it feels like; the target
+    // is derived from elapsed time so the sim stays real-time and uniform.
+    const target = BASE_TICK + Math.floor(((nowMs - t0) / 1000) * TICK_RATE)
+    if (target > clockTick) clockTick = target
+    if (clockTick - world.tick > MAX_CATCHUP_TICKS) {
+      // Hopelessly behind (paused process, hibernated isolate): jump the
+      // baseline instead of grinding — connected clients resync off the
+      // clock broadcasts and snapshots either way.
+      t0 = nowMs - ((world.tick - BASE_TICK + MAX_CATCHUP_TICKS) / TICK_RATE) * 1000
+      clockTick = world.tick + MAX_CATCHUP_TICKS
+      log(`clock jumped: sim was ${target - world.tick} ticks behind`)
+    }
+    driver.clockTick = clockTick
+    driver.tryStep(MAX_CATCHUP_TICKS)
+
+    if (clockTick - lastClockBroadcast >= 30) {
+      lastClockBroadcast = clockTick
+      broadcast({ t: 'clock', clockTick })
+    }
+    if (nowMs - lastTimeoutSweep > 2000) {
+      lastTimeoutSweep = nowMs
+      for (const c of [...clients.values()]) {
+        if (nowMs - c.lastSeenMs > CLIENT_TIMEOUT_MS) dropClient(c, 'timeout')
+      }
+    }
+    if (persist && nowMs - lastSaveMs > autosaveMs) {
+      lastSaveMs = nowMs
+      saveWorld()
+    }
+  }
+
+  function connection(sendRaw: (data: string | Uint8Array) => void, close: () => void): HubConnection {
+    let me: Client | null = null
+    return {
+      message(data: string | Uint8Array | ArrayBuffer): void {
+        if (me) me.lastSeenMs = now
+        if (typeof data !== 'string') {
+          // v4 clients send no binary; tolerate and ignore (an old client's
+          // state packet, a probe). decodeStatePacket bounds the parse.
+          decodeStatePacket(data instanceof Uint8Array ? data : new Uint8Array(data))
+          return
+        }
+        let msg: ClientMsg
+        try {
+          msg = decodeClientMsg(data)
+        } catch {
+          close()
+          return
+        }
+        if (!me) {
+          if (msg.t === 'hello') me = handleHello(sendRaw, close, msg)
+          return
+        }
+        handleMsg(me, msg)
+      },
+      closed(): void {
+        if (me) dropClient(me, 'disconnected')
+      },
+    }
+  }
+
+  function stop(): void {
+    saveWorld()
+    for (const c of [...clients.values()]) dropClient(c, 'hub stopping')
+  }
+
+  log(
+    `schizo hub created (tick ${TICK_RATE}Hz, protocol v${PROTOCOL_VERSION}, engine ${ENGINE_VERSION}, ` +
+      `stamp ${stamp}${config.worldHash ? `, world ${config.worldHash}` : ''})`,
+  )
+
+  return { world, connection, pump, stop, clientCount: () => clients.size }
+}

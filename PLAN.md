@@ -1,0 +1,147 @@
+# PLAN — what is left to do
+
+**This file holds intentions, never facts.** No measurements, no results, no
+"why" — those live in [STATUS.md](STATUS.md) (where we are) and in the doc
+that owns each subject. That split is deliberate: the previous PLAN.md carried
+its own version of the numbers, drifted out of step with STATUS and
+`docs/horde.md`, and had to be deleted. A line here is a checkbox and a
+pointer. If you want to know what a thing costs or why it is shaped that way,
+follow the link.
+
+Ordered by what gates what, not by size.
+
+---
+
+## 0 — The gate on everything
+
+- [ ] **The live pre-flight.** Nothing since the horde plan's phase 1 has been
+      seen on a screen. Until it has, every item in §3 and §4 is a guess.
+      → [docs/horde.md](docs/horde.md) part 6, and STATUS's **Owed to eyes**
+      for the full list of what needs looking at.
+
+## 1 — Multiplayer, which is where the horde work was heading
+
+- [ ] **Hordes in a match** — horde plan phase 6, deliberately not started.
+      Two halves: interest management (`collectOwnedStates` grows a per-client
+      filter — phase 2's active set already IS the natural interest set), and
+      quantizing the single-part common case, which is joint-safe by
+      construction where the 13-part pawn was not. Wants its own netcode ADR.
+      → [docs/horde.md](docs/horde.md) phase 6
+- [ ] **Joint-safe part quantization for the PAWN.** Protocol v7 retreated to
+      exact f32 after v6 blew up live on jointed assemblies. Re-attempting it
+      means kinematic remote bodies or assembly-relative encoding — an ADR's
+      worth of design, not a codec tweak.
+      → `packages/engine/src/net/state.ts`, the post-mortem at the top
+- [ ] **Play it over the real internet.** Everything is localhost-verified.
+      RTT, jitter and loss have never been in the loop.
+
+## 2 — Ship it
+
+- [ ] **First deploy.** `npx wrangler login` + `npm run deploy` — the solo site
+      as static assets. *Done when: a stranger can open a URL.*
+- [ ] **The MatchDO.** ~100 lines over the recipe: hibernatable sockets →
+      `hub.connection`, alarm loop → `hub.pump`, `ctx.storage` → `HubPersist`,
+      plus the rapier-workerd shim. *Done when: two tabs anywhere join it.*
+      → [docs/platform.md](docs/platform.md)
+- [ ] **A second site**, and this is the one that actually tests the kit. Copy
+      it, delete the content folders, build a different game. The altitude
+      rule, copy-portability and the `@schizo/*` boundary are all hypotheses
+      until something else is built on them.
+
+## 3 — The game
+
+- [ ] **Decide the zombie-model question.** A four-way choice was researched
+      and deferred: a VRM breaks dismemberment, a GLB keeps it, and the
+      reserved `RigRenderer.skinnedBones` seam is the path that gets both.
+      → STATUS, "The pawn"
+- [ ] **Combat feel, in the doc's own order** — real gun recordings first
+      (content-only, ranked the single biggest available win), then muzzle
+      light + shell casings + slide cycling, then hitmarker/kill confirm +
+      honest crosshair bloom, then decals + surface-kind impacts, then weapon
+      inertia + a rifle recoil pattern, then manual reload + its animation.
+      → [docs/combat-feel.md](docs/combat-feel.md)
+- [ ] **The shove verb.** `STAGGER_IMPULSE`'s middle escalation shelf is
+      unreachable by any shipped weapon, so a whole tier of reaction has never
+      fired in play. Content, not framework.
+- [ ] **A backpack and/or hat folder** — the `back`/`head` gear slots and the
+      avatar gear fit accept tags no content declares.
+- [ ] **A non-humanoid creature**, so `pose: 'custom'` has a consumer. The
+      extension point is fully built and entirely unproven — nothing in this
+      repo uses it. → [docs/animation.md](docs/animation.md)
+
+## 4 — The horde beyond phase 5
+
+All of these are gated on §0 telling us which half of the frame is actually
+the wall. → [docs/horde-procgen.md](docs/horde-procgen.md) part 6 has them
+ranked by what a player would notice, with the dependencies made explicit.
+
+- [ ] **GPU per-instance culling / indirect draw** — funds the two below
+- [ ] **A render-only far horde on the GPU** — "endless" you can see
+- [ ] **Far-tier pose in a compute shader**
+- [ ] **Far-tier bone LOD** past 50 m — needs eyes before it needs code
+- [ ] **The `setEnabled` probe** (five lines), then its phase only if the
+      probe holds and the sweep still says the sim is the wall
+- [ ] **Update-range instance uploads** — measure before building
+- [ ] **Phase 2's two leftovers:** wanderers as sector COUNTS, and spawn
+      visibility as a real occlusion test rather than a distance
+
+## 5 — The body
+
+- [ ] **Rise-phase heel squaring** — the side entry hands the shared rise a
+      worse stance than the supine one, through the same exit clip. Suspect:
+      yaw drift at entry hand-off. Wants the studio's eyes before more
+      numbers. → [getup.md §14](docs/getup.md)
+- [ ] **The knees/seated intermediate** — the production shape shipped games
+      use, and the most promising lever left on the residual forward lean.
+      → [getup.md §6](docs/getup.md)
+- [ ] **Getting up against a wall** — explicitly out of scope so far, and
+      named by both Rockstar and Respawn as the hardest case.
+- [ ] **A real grasp joint + wrists** — ragdoll.md calls this the biggest
+      remaining visual ceiling. Today a hand plants a render pin, not a
+      constraint.
+- [ ] **Toe contact points** — feet are single boxes, so the prone press-up
+      pivots flat-footed. An anatomy change (ADR 0004).
+- [ ] **Two one-number feel calls, after the pre-flight:**
+      `DOLL_RECOVER_TICKS` (a struck arm's tone recovers faster than the arm
+      settles) and `STAGGER_TONE`.
+- [ ] **Studio feel tuning** — the seated rise carries more of the body than
+      it should late in the fold.
+
+Four measured-but-unsolved body problems are NOT tasks here because none has
+an agreed fix — they are written up in STATUS's **Open, measured**: limbs
+tunnelling thin obstacles (CCD measured and rejected), settled muscles being
+inert, the avatar hip correction applied along world Y, and a big body's rise
+being more violent than proportional.
+
+## 6 — Debt
+
+- [ ] **`engine/src/sim/world.ts` is 3,500 lines** against the 1,700 the house
+      style names. The next subsystem it grows should arrive as a new file.
+      → [docs/conventions.md](docs/conventions.md)
+- [ ] **`content/pawn/body.vrm` has no recorded provenance**, and there is no
+      LICENSE file. Both block sharing the repo with anyone, and both need the
+      owner rather than an agent. → [ASSETS.md](ASSETS.md)
+- [ ] **No soak/bot harness.** Headless clients driving load and hash-checking
+      is how the ancestor found an O(N²) fanout melt at ~40 clients.
+- [ ] **Delete the pre-0027 swap plumbing** — dormant since the ragdoll became
+      the doll. An ADR rather than a cleanup, because `reqRagdoll` is a wire
+      message.
+
+---
+
+## Explicitly not planned
+
+- **Accounts / cloud saves / matchmaking / a portal.** Local-first keeps the
+  door open; build it when a game needs it, not to have it.
+- **A CLI, codegen, or a scaffolder.** "Copy the repo" is the scaffolder — a
+  generator would be a second definition of the folder shape, free to drift
+  from the checked one.
+- Eight horde techniques were researched and declined on the record, from
+  impostors to ORCA. → [horde-procgen.md](docs/horde-procgen.md) part 7.
+
+## The standing gates
+
+Every change: `npm test` · `npm run typecheck` · `npm run check` green;
+goldens byte-identical unless deliberately re-baselined; the determinism
+canary stays the loudest test in the repo. Feel-relevant work is feel-tested
+in the running site — tests don't feel.

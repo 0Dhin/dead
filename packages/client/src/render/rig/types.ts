@@ -1,0 +1,407 @@
+import * as THREE from 'three'
+import { AnimAction, UNIT_LANES, type EntityInst } from '@schizo/engine'
+import type { CustomRigCtx, RigDef } from '../../def'
+import { STANCE_WALK, type Euler3, type PoseTable } from './tuning'
+
+/**
+ * Per-rig-instance mutable state: the eased pose, the foot-plant/arm-IK
+ * bookkeeping, and the per-state clocks — ONE sub-object per movement state
+ * (its `states/` module is the only writer; the driver reads the blends for
+ * its gates). One `RigInst` per visible character; the driver in `../rig.ts`
+ * advances it every frame; `mkRigInst` below is the ONE init recipe.
+ */
+
+export interface FootState {
+  planted: boolean
+  plant: THREE.Vector3
+  normal: THREE.Vector3
+  lift: THREE.Vector3
+  /** Idle repositioning step: 0..1 while stepping, -1 when not. */
+  stepT: number
+  /** World ankle target for the solver. */
+  target: THREE.Vector3
+  hasTarget: boolean
+  /** Where in the cycle this foot lifted (early when reach ran out). */
+  swingFrom: number
+  released: boolean
+  prevU: number
+}
+
+export const mkFoot = (): FootState => ({
+  planted: false,
+  plant: new THREE.Vector3(),
+  normal: new THREE.Vector3(0, 1, 0),
+  lift: new THREE.Vector3(),
+  stepT: -1,
+  target: new THREE.Vector3(),
+  hasTarget: false,
+  swingFrom: STANCE_WALK,
+  released: false,
+  prevU: 0,
+})
+
+export interface TouchState {
+  side: 'L' | 'R'
+  /** Body-avoid weight (proximity — engages even with no free hand). */
+  avoid: number
+  /** Hand-ward weight (only when a hand is free to reach the wall). */
+  blend: number
+  /** Closeness 0..1 (0 at reach's edge, 1 pressed close) — drives brace firmness. */
+  close: number
+  /** Eased world contact point + surface normal (toward the character). */
+  point: THREE.Vector3
+  normal: THREE.Vector3
+  /** Eased finger-tilt tangent — palm roll can't snap on starts/stops. */
+  tangent: THREE.Vector3
+  /** First-contact head glance, seconds remaining. */
+  glance: number
+}
+
+export interface BraceState {
+  /** Eased brace weight — hands plant on a wall dead ahead. */
+  blend: number
+  /** Eased world contact point + surface normal (toward the character). */
+  point: THREE.Vector3
+  normal: THREE.Vector3
+  /** Running-slam absorb 0..1 (decays) — a fast approach that stalls on the wall. */
+  hit: number
+  /** Last frame's forward speed — to detect the slam (a sudden drop). */
+  prevFwd: number
+}
+
+/** Ledge hang + mantle (`states/hang.ts`). */
+export interface HangState {
+  /** Climber feet: wall at knee height → toes braced on it (eased + want). */
+  braced: number
+  bracedWant: boolean
+  /** Mantle beats (0 pull → 1 stand), height-based progress up the climb. */
+  mantlePhase: number
+  /** Lip memory from hangArms — the phase driver reads last frame's probe, and
+   *  the edge (x/z) persists through the mantle so the hands keep pressing on
+   *  it as the body climbs past (grip → press-up, never thrown overhead). */
+  lipX: number
+  lipY: number
+  lipZ: number
+  lipHit: boolean
+}
+
+/** Wall-run (`states/wallrun.ts`): eased weight, the latched side (true =
+ *  face on the LEFT — the flag drops with the state, so the fade-out needs a
+ *  memory), and the eased wall contact the palm rides. */
+export interface WallrunState {
+  blend: number
+  left: boolean
+  point: THREE.Vector3
+  normal: THREE.Vector3
+}
+
+/** M2 "the reach" (`states/air.ts`): eased weight + the last grabbable-lip
+ *  target found while airborne (the gaze/hands lead toward it — Uncharted
+ *  affordance telegraph). */
+export interface ReachState {
+  blend: number
+  hit: boolean
+  x: number
+  y: number
+  z: number
+}
+
+/** Landing absorb: seconds since touchdown (drives the envelope), the impact
+ *  severity 0..1 (depth), and the eased hand-plant arm-IK weight. */
+export interface LandState {
+  clock: number
+  sev: number
+  plantBlend: number
+}
+
+/** Idle breaks: seconds until the next, the play clock (0..1, -1 idle), and
+ *  which break is playing. */
+export interface IdleBreakState {
+  next: number
+  t: number
+  kind: number
+}
+
+/** Triggered one-shot: last seen trigger sequence, the action currently
+ *  playing, and its local clock (0..1 while playing, -1 idle). */
+export interface ActionState {
+  seen: number
+  id: number
+  t: number
+}
+
+/** Directional hit reaction: the flinch block of the action
+ *  lane decodes here (engine `decodeFlinch`); the overlay poses off it. */
+export interface FlinchState {
+  /** Body-local octant the hit came FROM (0 = ahead, clockwise). */
+  oct: number
+  /** 0 = head, 1 = chest, 2 = legs. */
+  zone: number
+  /** Local clock (0..1 while reacting, -1 idle). */
+  t: number
+  /** Threat-glance clock (0..1, -1 idle) — the LONGER envelope (R4): after
+   *  the physical jerk, the head turns toward where the hit came from.
+   *  Doll rigs only (their write-out blend replaced the FK flinch that
+   *  used to carry the head-turn). */
+  glanceT: number
+}
+
+/**
+ * The posed entity's own body scale (ADR 0007) — its capsule half-heights in
+ * metres, plus the factors the rig's metre-valued tuning multiplies by.
+ *
+ * Every factor is EXACTLY 1 for the canonical body, so the driver multiplies
+ * unconditionally and a default pawn's poses are byte-identical. Which factor
+ * a constant takes is the whole content of the thing: a stride is a LEG, a
+ * wall probe is a RADIUS, a reach is an ARM, a bob is a HEIGHT. Scaling a
+ * reach by height gives a long-armed body hands that stop short of the ledge
+ * it can visibly touch.
+ */
+export interface BodyScale {
+  half: number
+  halfCrouched: number
+  /** Total-height scale — bob, dip, crouch drop, ground probes. */
+  height: number
+  /** Leg-length scale — stride, step clearance, foot-plant spread and reach. */
+  leg: number
+  /** Arm-reach scale — hand plants, wall touches, ledge grips. */
+  arm: number
+  /** Capsule-radius scale — anything measured off the body's SHELL, which is
+   *  a girth question and not a height one. */
+  radius: number
+}
+
+/**
+ * One character's own walk (`RigDef.signature`, docs/horde-procgen.md A5).
+ *
+ * Everything here is a MULTIPLIER or an OFFSET on the shared gait, never a
+ * second gait: the machine stays one machine, which is the same rule the
+ * crouch-walk follows (a parameter set, not a new path).
+ */
+export interface GaitSig {
+  /** rad added to the gait phase at birth — the one that matters most. Without
+   *  it a crowd at one speed puts the same foot down on the same frame. */
+  phase: number
+  /** Stride length multiplier: some bodies take shorter steps than others. */
+  stride: number
+  /**
+   * A permanent slight favour of one leg. Signed: `> 0` the LEFT leg is the
+   * weak one, `< 0` the right; magnitude is how pronounced. Small by default —
+   * this is a personal hitch, not an injury. The injured version is the doll's
+   * tone lane, which is physical and comes from being shot.
+   */
+  limp: number
+}
+
+/** The plain walk: no offset, no favour, exactly the gait as authored. Shared
+ *  and frozen, so every def that does not ask for a signature multiplies by 1
+ *  and the golden digests cannot move. */
+export const GAIT_PLAIN: GaitSig = Object.freeze({ phase: 0, stride: 1, limp: 0 })
+
+/**
+ * This entity's signature, derived from its id alone — no state, no wire, and
+ * the same answer on every replica because the id is already replicated.
+ *
+ * Irrational fractions of the id, the same trick `world.ts` uses to place
+ * morphs: a crowd fed by an incrementing counter never falls into a visible
+ * pattern and no two neighbours match.
+ */
+const fr = (n: number): number => n - Math.floor(n)
+export const gaitSigOf = (id: number): GaitSig => ({
+  phase: fr(id * 0.618033988749895) * Math.PI * 2,
+  // ±12 %: enough that two bodies side by side are visibly out of step within
+  // a few strides, small enough that nobody reads it as a different creature.
+  stride: 0.88 + 0.24 * fr(id * 0.754877666246693),
+  // Most bodies are near-even; a minority have a real hitch. Cubing a uniform
+  // draw is what makes that a minority instead of everybody limping a little.
+  limp: (fr(id * 0.569840290998053) * 2 - 1) ** 3 * 0.5,
+})
+
+export interface RigInst {
+  ent: EntityInst
+  rig: RigDef
+  /** Posed at least once — the driver's distance-LOD stride may only skip a
+   *  rig whose bones already hold a real pose (fresh ones are zero-scaled
+   *  virtuals; a skipped first pose would leave them invisible for frames). */
+  posed: boolean
+  /**
+   * DETAIL TIER for this frame: true once the body is outside the LOD's near
+   * band. Set by the driver, read by `pose()` to drop the passes whose cost
+   * is RAYCASTS — the ground probe (strided, see `groundAge`) and foot-plant
+   * IK. Measured at 500 characters, raycasts were the single largest line in
+   * the render frame (~1.4 M calls at ~2.4 µs), and a body 25 m away needs
+   * neither: its feet are a few pixels and its gait carries them fine.
+   * Always false without a LOD center, so the goldens never see this path.
+   */
+  far: boolean
+  /** Last ground-probe answer and how many more poses may reuse it (far
+   *  bodies only; near ones probe every pose exactly as before). */
+  groundedCache: boolean
+  groundAge: number
+  /** Seconds banked by distance-LOD frames this rig SKIPPED, handed to the
+   *  next real pose as part of its `dt`. Every time-integrated quantity in
+   *  the driver — gait phase above all, but also the velocity EMA, the land
+   *  and recoil clocks, the blink — advances by the dt it is given, so a
+   *  strided rig paid one frame of dt for four frames of travel: the legs
+   *  cycled at quarter speed under a body sliding at full speed. That is the
+   *  "far zombies' legs lag behind them" read. Banking makes a strided pose
+   *  cover the time it actually spans, so the gait is merely SAMPLED coarsely
+   *  instead of running slow. Always 0 without a LOD center (the goldens). */
+  lodDt: number
+  /** Body-size scale for the metre-valued tuning (see BodyScale). */
+  body: BodyScale
+  /** Bone names, parents before children. */
+  order: string[]
+  vids: Map<string, number>
+  boneWorld: Map<string, THREE.Matrix4>
+  /** Static rigs only (pose: 'static'): per-bone LOCAL matrices, composed
+   *  once on first pose — a static bone's local never changes, only its
+   *  root (the body, or a worn item's socket) does. Cached as locals, not
+   *  collapsed chains, so the per-frame chain multiply keeps its exact
+   *  order and the numbers stay bit-identical to the uncached path. */
+  staticLocals?: Map<string, THREE.Matrix4>
+  /** This frame's squash-and-stretch factor per bone (bone-local Y). The
+   *  pools take it as an instance scale; a procedural skin reads it back
+   *  through `RigRenderer.boneSquashOf` and folds it into the bone matrix. */
+  squash: Record<string, number>
+  /** Eased local rotation per animated bone (YXZ euler). */
+  angles: Record<string, Euler3>
+  /** pose:'custom' driver scratch — allocated on first frame, reused. */
+  customCtx?: CustomRigCtx
+  phase: number
+  /** This character's own walk (`RigDef.signature`) — see `GaitSig`. Shared
+   *  frozen identity object for every def that does not ask, so the goldens'
+   *  path allocates nothing and multiplies by exactly 1. */
+  sig: GaitSig
+  idle: number
+  prevYaw: number
+  yawRate: number
+  /** EMA-smoothed horizontal velocity (m/s) — absorbs wall-contact wobble. */
+  svx: number
+  svz: number
+  /** The SMOOTHED ROOT PATH's heading (unit, xz). A slow EMA of the travel
+   *  direction — the curve an animator would draw through the footprints,
+   *  rather than the direction of this instant's velocity. The live heading
+   *  LEADS it through a turn, and that lead is the anticipation signal. */
+  phx: number
+  phz: number
+  /** Life pass: blink cycle + hover detection. */
+  nextBlink: number
+  hoverTime: number
+  /** Landing absorb (driver-owned; `states/vault.ts` hands it the vault exit). */
+  land: LandState
+  /** Launch burst: clock + which leg was swinging forward at liftoff (the
+   *  stride-leap lead), and the airborne edge detection. */
+  launchTimer: number
+  prevAirborne: boolean
+  prevVy: number
+  /** Foot-plant IK state. */
+  footL: FootState
+  footR: FootState
+  ikBlend: number
+  leadLeft: boolean
+  /** Arm IK weight (carrying / beam-pointing) + hysteresis on the target. */
+  carryBlend: number
+  carryId: number
+  /** Wielded-weapon arm IK weight + eased aim-stance weight (AnimFlags). */
+  wieldBlend: number
+  aimBlend: number
+  /**
+   * Smoothed per-region muscle tone, read off the replicated tone word
+   * (`ctx.setTone`). One lane per `ToneLane`; the standing-doll blend weight
+   * is `1 − tone[lane]`.
+   *
+   * Smoothed ASYMMETRICALLY, and that asymmetry is the whole point: a dip is
+   * taken instantly (a hit must read as a jerk on the frame it lands) while a
+   * recovery eases (the wire samples at 20 Hz and quantizes to 4 bits, so the
+   * rise arrives as a staircase that would otherwise shimmer). Exactly the
+   * shape the sim's own tone has — min-composed down, gradual up.
+   */
+  tone: Float32Array
+  /** Eased AnimState.RAGDOLL weight (schizo ADR 0027): full-body blend to the
+   *  doll — pelvis included — while the doll owns the body. Snaps in with
+   *  the crash, releases slower as the muscles pull back to standing. */
+  ragBlend: number
+  /** Recoil: last-seen weapon shot tick + the reaction clock (0..1, -1 idle). */
+  recoilSeen: number
+  recoilT: number
+  /** Directional hit reaction: octant/zone decoded from the
+   *  action lane's flinch block + the local clock (0..1, -1 idle). */
+  flinch: FlinchState
+  /** Environmental touch (one free hand on a nearby wall). */
+  touch: TouchState
+  /** Frontal wall brace (hands plant on a wall dead ahead). */
+  brace: BraceState
+  /** Hang/mantle/vault arms-ownership weight — snappy in (it's a catch), soft
+   *  out. THE `busy` gate every other arm pass consults. */
+  climbBlend: number
+  hang: HangState
+  wallrun: WallrunState
+  /** Speed-vault clock (the motion is too brief for geometric phasing). */
+  vaultT: number
+  reach: ReachState
+  /** Eased crouch weight (from replicated AnimFlags). */
+  crouch: number
+  /** Momentum: last frame's speed, the eased felt acceleration (lean into
+   *  starts / rock back on stops), and the decaying stop-settle weight. */
+  prevSpeed: number
+  accel: number
+  settle: number
+  idleBreak: IdleBreakState
+  action: ActionState
+  hiddenPartIds: number[]
+  /** Chest parent chain (root → armL.parent), resolved once on first use —
+   *  bone topology never changes per instance (PoseCtx.buildChestFrame). */
+  chestChain?: string[]
+  /** RAGDOLL limp targets for the bones the doll doesn't track, built once
+   *  on the first ragdoll frame (`buildRagdollLimp`) — same
+   *  resolved-once-per-instance rule as `chestChain`. */
+  limp?: PoseTable
+}
+
+/** The ONE `RigInst` init recipe (the driver's `add()` calls this): every
+ *  clock idle, every blend zero. The action lane seeds the seen sequence so
+ *  a rig created mid-emote doesn't replay it. */
+export function mkRigInst(
+  ent: EntityInst,
+  rig: RigDef,
+  body: BodyScale,
+  order: string[],
+  vids: Map<string, number>,
+  boneWorld: Map<string, THREE.Matrix4>,
+  hiddenPartIds: number[],
+): RigInst {
+  return {
+    ent, rig, body, order, vids, boneWorld, posed: false, lodDt: 0,
+    far: false, groundedCache: true, groundAge: 0, squash: {},
+    angles: {}, phase: 0, sig: GAIT_PLAIN, idle: 0, prevYaw: 0, yawRate: 0, svx: 0, svz: 0, phx: 0, phz: 0,
+    nextBlink: 1 + Math.random() * 3, hoverTime: 0,
+    land: { clock: 99, sev: 0, plantBlend: 0 },
+    launchTimer: 0, prevAirborne: false, prevVy: 0,
+    footL: mkFoot(), footR: mkFoot(), ikBlend: 0, leadLeft: true,
+    carryBlend: 0, carryId: 0, wieldBlend: 0, aimBlend: 0, ragBlend: 0,
+    // Fully toned: an instance starts with the rig owning its pose outright,
+    // so the very first frame blends nothing (a doll that has not been
+    // streamed yet must never yank a fresh character toward part origins).
+    tone: Float32Array.from({ length: UNIT_LANES }, () => 1),
+    recoilSeen: 0, recoilT: -1,
+    flinch: { oct: 0, zone: 1, t: -1, glanceT: -1 },
+    touch: {
+      side: 'R', avoid: 0, blend: 0, close: 0, point: new THREE.Vector3(),
+      normal: new THREE.Vector3(1, 0, 0), tangent: new THREE.Vector3(), glance: 0,
+    },
+    brace: {
+      blend: 0, point: new THREE.Vector3(), normal: new THREE.Vector3(0, 0, 1),
+      hit: 0, prevFwd: 0,
+    },
+    climbBlend: 0,
+    hang: { braced: 0, bracedWant: false, mantlePhase: 0, lipX: 0, lipY: 0, lipZ: 0, lipHit: false },
+    wallrun: { blend: 0, left: false, point: new THREE.Vector3(), normal: new THREE.Vector3(1, 0, 0) },
+    vaultT: 0,
+    reach: { blend: 0, hit: false, x: 0, y: 0, z: 0 },
+    crouch: 0, prevSpeed: 0, accel: 0, settle: 0,
+    idleBreak: { next: 5, t: -1, kind: 0 },
+    action: { seen: ent.animActionSeq, id: AnimAction.NONE, t: -1 },
+    hiddenPartIds,
+  }
+}

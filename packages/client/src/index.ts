@@ -1,0 +1,61 @@
+// @schizo/client — the browser runtime: rendering, procedural animation,
+// tools, camera/HUD defaults, and the online session, composed by
+// createSchizoApp. The three-free def types live in `@schizo/client/def`
+// (importable from node tooling); everything here may touch three/DOM.
+
+export * from './def'
+export * from './api'
+export { createSchizoApp } from './createApp'
+
+// Swappable-surface defaults + building blocks for custom ones.
+export { DefaultCameraRig } from './render/default-camera'
+export { OrbitCamera, CameraJuice, WALLRUN_CAM_ROLL } from './render/camera'
+export { DefaultHud } from './ui/default-hud'
+export { DomHud, readSetting, readSettingIndex, writeSetting } from './ui/hud'
+export { ToolController } from './tools/tool'
+export type { Tool, ToolActions } from './tools/tool'
+export { grabTool } from './tools/grab'
+export { PlaceTool, buildPalette, type PaletteItem } from './tools/place'
+export { deleteTool } from './tools/delete'
+
+// Render internals — exposed for tests, custom visuals, and the anim system's
+// M5 generalization; interfaces below this line are less stable.
+export { PrimPools, entityBounds, sampleBodyPose } from './render/pools'
+export { RigRenderer, fitGearOffset, type AttachFrame } from './render/rig'
+export { LampSync } from './render/lamps'
+export { ModelSync } from './render/models'
+export { AudioSync, emitterFrame, type EmitterSignals } from './render/audio'
+export { AvatarSync, DEFAULT_VRM_BONE_MAP, type AvatarSkin, type VrmLike } from './render/avatar'
+export { SpinSync } from './render/spin'
+export { WheelSync } from './render/wheels'
+export { AimSystem, type CursorState, type HeldInfo } from './render/aim'
+export {
+  makeView,
+  defaultEnvironment,
+  defaultLights,
+  defaultGrid,
+  type View,
+  type Environment,
+  type ScenePass,
+} from './render/view'
+export {
+  makeSky,
+  makeSkyUniforms,
+  resolveSky,
+  skyGradientNode,
+  sunNode,
+  cloudsNode,
+  type Sky,
+  type SkyPalette,
+  type SkyUniforms,
+  type ResolvedSky,
+} from './render/sky'
+export { InputController } from './input/input'
+// The Authority seam (ADR 0002). `Authority` is the interface every
+// game talks to; the two implementations are chosen by `net` in the config.
+export type { Authority } from './net/authority'
+// TYPE-only on purpose: exporting `connectOnline` as a VALUE here put the
+// whole session — and the netcode behind it — into every game's bundle,
+// including solo games that never dial a hub. createApp imports it
+// dynamically instead, so a solo build does not ship it at all.
+export type { OnlineGame } from './net/session'

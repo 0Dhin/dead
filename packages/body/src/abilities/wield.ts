@@ -1,0 +1,122 @@
+import {
+  Buttons,
+  type BodyCap,
+  type Ctx,
+  type ExternalBodyRef,
+  type InputFrame,
+  type Q4,
+  type V3,
+} from '@schizo/engine'
+import { PLAYER_SLOTS, type PlayerState } from '../state'
+import { openSlotFor, pinHip } from '../shared'
+
+/**
+ * Wield + draw: delegate the equipped weapon's behavior to its own onUse
+ * (pin, aim, draw, fire, toss). The pawn owns the wielder frame, which weapon
+ * (st.weapon), and — via the driver's setAnim — the WIELD/AIM anim flags; the
+ * item owns how it is used. Q stows into the first fitting slot; Q/aim with
+ * empty hands draws a stowed wieldable back out.
+ *
+ * Returns `aiming` (the driver folds it into the anim-flags call).
+ */
+export const runWield = (
+  ctx: Ctx,
+  st: PlayerState,
+  body: BodyCap,
+  inp: InputFrame,
+  pressed: (b: number) => boolean,
+  look: Q4,
+  fwd: V3,
+  yawQ: Q4,
+  eye: V3,
+  crouched: boolean,
+): boolean => {
+  const { STOW_TIMEOUT_TICKS, TOSS_DRAW_LOCK_TICKS } = st.t
+  let aiming = false
+  const gun = st.weapon ? ctx.body(st.weapon) : null
+  if (st.weapon && !gun) {
+    st.weapon = null // weapon despawned under us
+    st.stowing = null
+  }
+  if (gun && st.weapon) {
+    const wantAim = (inp.buttons & Buttons.AIM) !== 0
+    if (st.stowing !== null) {
+      // Stow in flight: Q asked the hub to gear the weapon into a slot. Hold
+      // the transitional pin AT THE TARGET SLOT until ctx.gear() confirms —
+      // then the engine's gear pin owns the item and the hands are free. A
+      // silent hub reject would soft-lock the weapon, so a deadline reverts
+      // to the hand.
+      if (ctx.gear()[st.stowing] === st.weapon.entityId) {
+        st.lastGearSlot = st.stowing
+        st.stowing = null
+        st.weapon = null
+      } else if (ctx.tick - st.stowT > STOW_TIMEOUT_TICKS) {
+        st.stowing = null
+        st.gearDenied = ctx.tick
+      } else {
+        pinHip(gun, body.position(), yawQ, body.velocity(), true, PLAYER_SLOTS[st.stowing]?.anchor)
+      }
+    } else {
+      // Q stows into the first open slot that FITS the weapon (a pistol
+      // takes a hip; the rifle only ever the back sling). Nothing fitting
+      // free → it stays in hand and the HUD gets a "no fitting slot" beat.
+      if (pressed(Buttons.HOLSTER)) {
+        const slot = openSlotFor(gun, ctx.gear())
+        if (slot !== null) {
+          st.stowing = slot
+          st.stowT = ctx.tick
+          ctx.requestGear(slot, st.weapon)
+          pinHip(gun, body.position(), yawQ, body.velocity(), true, PLAYER_SLOTS[slot]?.anchor)
+        } else st.gearDenied = ctx.tick
+      }
+      if (st.stowing === null) {
+        aiming = wantAim
+        const drop = pressed(Buttons.THROW)
+        ctx.useWielded(st.weapon, {
+          eye,
+          fwd,
+          look,
+          bodyPos: body.position(),
+          yaw: yawQ,
+          vel: body.velocity(),
+          crouched,
+          wielder: ctx.id,
+          use: (inp.buttons & Buttons.GRAB) !== 0,
+          aim: aiming,
+          drop,
+          light: pressed(Buttons.LIGHT),
+        })
+        if (drop) {
+          st.weapon = null // the item tossed itself; back to bare hands
+          // The replicated gear map is stale for ~RTT — an immediate draw
+          // would "re-equip" the flying gun and reel it back to the hand.
+          st.drawLockUntil = ctx.tick + TOSS_DRAW_LOCK_TICKS
+        }
+      }
+    }
+  }
+  // Draw: Q (or aiming — the seamless combat move) with empty hands pulls a
+  // stowed wieldable back out. Prefer the last-stowed slot, then scan. The
+  // engine's gear pin holds the weapon at the slot until the clear op lands;
+  // the fresh-equip draw sweep then animates it from the hip/back for free.
+  if (
+    st.weapon === null &&
+    ctx.tick >= st.drawLockUntil &&
+    (pressed(Buttons.HOLSTER) || (inp.buttons & Buttons.AIM) !== 0)
+  ) {
+    const worn = ctx.gear()
+    const tryDraw = (slot: string): boolean => {
+      const id = worn[slot]
+      if (id === undefined) return false
+      const ref: ExternalBodyRef = { entityId: id, part: 'body' } // gear items are single-part 'body' by convention
+      if (!ctx.body(ref)?.wieldable()) return false
+      ctx.requestGear(slot, null)
+      st.weapon = ref
+      return true
+    }
+    if (!(st.lastGearSlot !== null && tryDraw(st.lastGearSlot))) {
+      for (const slot of Object.keys(PLAYER_SLOTS)) if (tryDraw(slot)) break
+    }
+  }
+  return aiming
+}

@@ -1,0 +1,160 @@
+# Performance
+
+This is a real-time multiplayer game: two hot paths dominate, and the scaling
+ceiling is architectural, not micro. Optimize with that order in mind.
+
+## The budgets
+
+- **Sim: 60Hz fixed tick.** Every entity's `onTick` + one Rapier step must fit in
+  ~16.6ms, and the *server* runs the sim too (its own replica, plus every held
+  client's world). Per-tick work is multiplied by entity count and, on the hub,
+  by client count.
+- **Render: per frame, per rig.** `rig.ts`'s `pose()` runs for every visible
+  character every frame (60–144Hz). Arm-IK, chest-frame builds, and probe
+  raycasts here are the render hot path.
+
+## The two hot loops
+
+1. **`SimWorld.step()`** ([`sim/world.ts`](../packages/engine/src/sim/world.ts)) —
+   op application, the per-entity script loop, the authority/island pass, Rapier
+   step, hashing. Work added inside the per-entity loop scales with world size.
+2. **`RigRenderer.pose()`** ([`render/rig.ts`](../packages/client/src/render/rig.ts)) —
+   procedural animation. Overlay systems (wield, carry, wall-touch, hang, vault)
+   each add IK solves and raycasts; they compound.
+
+## Allocation discipline
+
+The hot loops run thousands of times per second — per-iteration allocations feed
+the GC and stutter frames.
+
+- **Reuse scratch objects.** The rig's per-frame temporaries (vectors, quats,
+  matrices, the chest-frame cache) live on ONE shared `PoseCtx`
+  ([`render/rig/ctx.ts`](../packages/client/src/render/rig/ctx.ts)); state
+  modules receive it by reference — never a per-module copy. Three.js
+  convention is the same: reuse temp vectors. Don't `new Vector3()` / build
+  fresh arrays inside `pose()` or per contact.
+- **Don't rebuild what didn't change.** Cache per-frame intermediates
+  (e.g. a chest frame used by several overlays) instead of recomputing them for
+  each overlay in the same frame.
+- **Gate raycasts on their precondition.** A probe that only matters while
+  hanging shouldn't fire during the mantle/fade-out; a wall-touch that's engaged
+  needn't probe the far side every frame. Cheapest check first.
+- **Pool GPU resources.** Effects that recur (tracers, flashes) should reuse one
+  geometry/material, not allocate-and-dispose per event.
+
+## Known perf cleanup (from the code review)
+
+Applied: `buildChestFrame` is cached per pose pass (`chestBuilt`); `ShotFX`
+pools its tracers; the static-skin path composes each bone's constant LOCAL
+matrix once (`RigInst.staticLocals` — the chain multiply keeps its order, so
+the numbers are bit-identical and the goldens cannot move); the weapons snap
+`aimW`/`recoil` to their limits once the geometric ease is within 1e-4 —
+honest framing: the pin math still runs every tick while wielded (the holder
+moves), so the snap only ends the sub-normal-float tail and makes the rest
+state exactly 0/1, not a measurable frame win.
+
+## The real ceiling: everyone simulates everything
+
+The 100-client fleet test found the bottleneck is **not** the hub — it's that
+every client simulates the entire world. That's the wall between 100 and 2000
+clients. The designed answer is **regions** — spatial partitioning into
+independent deterministic worlds with interest-managed subscriptions —
+deliberately NOT built yet: flat worlds are fine at this scale, and the seam
+(what the snapshot collects) is one function when it is not. Note the two are
+the same seam — [horde.md](horde.md) phase 6 reaches it first, for hordes
+rather than for client count. Micro-optimizing the tick buys
+headroom; regions change the asymptote. Keep per-entity tick cost low, but
+don't mistake it for the fix.
+
+## Measuring
+
+- The HUD shows fps, tick, body/entity counts, draw calls, and real GPU frame
+  time (`gpu X.XXms`, via WebGPU timestamp-query where the adapter has it) —
+  watch draw calls when adding visuals (instancing should keep them flat;
+  note each active impact burst is 12 sprite draws) and gpu ms when adding
+  materials or post passes.
+- **Read it in a FOCUSED window, or not at all.** A backgrounded tab has
+  `document.hidden` true: rAF is paused, the sim stops, and
+  `renderer.info.render.timestamp` keeps reporting whatever partial frame was
+  last forced. Measured that way the HIGH graphics preset read *cheaper* than
+  MEDIUM, which is the tell. Screenshot capture forces a real frame, so
+  automation can verify what the GPU DRAWS without being able to say what it
+  COSTS.
+- Graphics presets (`content/world/quality.view.ts`) change what the frame
+  costs by design, so a perf claim has to name the tier it was taken at.
+  Sweep with `?gfx=off|low|medium|high` alongside `?horde=N`.
+
+### What the presets cost
+
+Measured 2026-08-13 on real hardware (Chrome/WebGPU, 144 Hz panel, DPR 1.07),
+`?horde=200` standing at spawn. **Switched IN PLACE via the ` sidebar**, not
+by reloading — see the method note below for why that matters. Median GPU ms
+over 5 s, forward sweep then reverse:
+
+| preset | gpu ms | draws | Δ over off |
+|---|---|---|---|
+| off | 1.11 | 9 | — |
+| low | 1.51 | 18 | +0.40 |
+| medium | ~3.3 † | 31 | +2.2 |
+| high | ~4.5 † | 43 | +3.4 |
+
+† Both figures are INFERRED, not measured — 2.4 measured before volumetrics
+plus the 0.9 measured for them, plus DoF's 1.2 on HIGH — and the window kept
+losing focus before either could be taken directly. Re-measure both.
+
+Broken down, because the breakdown **contradicted the plan** and moved an
+effect between tiers:
+
+| line | gpu ms | note |
+|---|---|---|
+| mist · bloom · grade · local contrast · vignette · grain | ~0.8 | the whole filmic layer, together |
+| ambient occlusion (GTAO, half res) | **~0.3** | assumed to be the expensive one; it is not |
+| volumetric lighting (quarter res, 16 steps) | **~0.9**, +4 draws | measured on HIGH: 4.19–4.72 with, ~3.4 without |
+| depth of field (autofocused) | **~1.2**, +12 draws | one effect, more than everything else combined |
+
+Volumetric cost is set by (pixels × steps) and **not** by scene complexity —
+the pass draws one box, not two hundred zombies. The volume is deliberately
+small (70 m), which the dense mist pays for: nobody can see past it anyway,
+so a fixed step count buys dense steps. Quality and cost move the same way,
+which is not how this usually goes.
+
+Depth of field is the one line that costs real money, and it is paid every
+frame whether or not you are aiming, because the graph cannot be rebuilt on a
+keypress (ADR 0016) — a gather blur at `bokehScale` 0 costs what it costs at
+1. It lives in HIGH alone for that reason.
+
+It was briefly removed and brought back. The version that existed then focused
+at a FIXED distance, so aiming softened any enemy standing further away than
+the guess; widening the window to fix that left it blurring only what fog
+already hid, which made it look like a millisecond spent on nothing. Both
+problems were the fixed plane. The focus now tracks a per-frame camera
+raycast, which lets the sharp window be tight enough to read.
+
+All of it sits inside a frame whose CPU half is 7–12 ms at this count — the
+sim is still the wall, and the post stack is not close to being it.
+
+Two GTAO knobs were tried and rejected on measurement: `samples` 16→8 made no
+difference at all (3.15/3.34/3.47/3.67 against 3.60/3.21), and
+`useTemporalFiltering` is a quality option, not a cost one.
+
+**Method, because two obvious approaches both lie:**
+
+- **Do not compare across reloads.** The pawn stands still and gets eaten,
+  and a dead-and-ragdolling pawn cost 18 fps on the SAME preset (108.7 → 90.1
+  at `off`) — as large as the entire preset range. Switch tiers in the
+  sidebar within one page load instead; `gpuMs` then reproduces within
+  ±0.1 ms.
+- **Do not use fps.** It is vsync-capped (144 here), so `off` and `low` are
+  pinned to the panel and the reading says nothing about headroom. `gpuMs` is
+  the only preset-sensitive number.
+- **`?horde=500` is not measurable this way at all.** Three medium runs
+  minutes apart read 30.4 / 53.5 / 49.8 fps and 5.51 / 4.00 / 4.13 gpu ms —
+  the crush's own variance swamps any preset delta, and `high` even read
+  *cheaper* than `medium` once. What is solid at 500: the frame is 19–33 ms
+  with only 4–5.5 ms of it GPU. Whatever limits 500, it is not the post stack.
+- No soak/bot harness was ported to this kit yet. The ancestor's soak bots
+  (headless clients driving load + hash-checking) are how fy found its O(N²)
+  fanout melt at ~40 clients — rebuild that shape against `site/server.ts`
+  when multiplayer load matters.
+- Chrome DevTools performance profiles the render loop; the sim loop is plain JS
+  and profiles cleanly there too.

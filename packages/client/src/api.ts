@@ -1,0 +1,300 @@
+import type * as THREE from 'three'
+import type { EntityDef, InputFrame, SimWorld, SpawnParams, SpawnSubmitter, V3 } from '@schizo/engine'
+import type { Views } from './def'
+import type { NetMode } from './config'
+import type { CursorState } from './render/aim'
+// Type-only, and type-only in the other direction too (view.ts imports
+// EnvFrame/SettingSpec from here) — the cycle erases at compile time.
+import type { Environment, View } from './render/view'
+import type { Tool } from './tools/tool'
+
+/**
+ * The composition API — the swappable surfaces of a schizo client.
+ *
+ * `createSchizoApp` wires the frame loop, sim session (online or offline),
+ * render pools, rigs, and tools; these interfaces are the slots a world can
+ * replace: the camera (world/camera.ts), the HUD (world/hud.ts), the tool
+ * set, and the interaction policy (what the pawn can grab/reach — code, so
+ * it ships with the pawn machinery, not as config data).
+ */
+
+// ---------------------------------------------------------------------------
+// Camera
+// ---------------------------------------------------------------------------
+
+/** Everything the app derives for the camera each frame. A custom rig can
+ *  consume as much or as little as it wants; the default shoulder camera
+ *  uses all of it. */
+export interface CameraFrame {
+  /** Eased focus point: pawn eye (crouch-eased, climb-lagged, juice-offset)
+   *  or the driven vehicle's hull + lift. */
+  focus: V3
+  yaw: number
+  pitch: number
+  dt: number
+  /** 0 on foot; >0 forces third person (vehicles). */
+  minDist: number
+  /** Aim-down-sights is held (RMB with a wielded weapon). */
+  aiming: boolean
+  /** Camera roll target (rad) — wall-run tilt; 0 otherwise. */
+  roll: number
+  /** FOV addition from movement juice (launch punch, sprint widen). */
+  fovAdd: number
+  /** Raycast to the first obstruction: distance along dir within maxDist, or
+   *  null. Already skips the focused entity and pawn attachments. */
+  collide: (origin: V3, dir: V3, maxDist: number) => number | null
+}
+
+export interface CameraRig {
+  /** Position/orient the camera for this frame. Owns FOV. Returns whether
+   *  the view is first-person (the app hides the local pawn's visuals). */
+  update(camera: THREE.PerspectiveCamera, frame: CameraFrame): { firstPerson: boolean }
+  /** Wheel zoom (dir +1 out, -1 in); omit if the rig doesn't zoom. */
+  zoom?(dir: number): void
+  /** The followed character's body scale (ADR 0007) — 1 is the canonical
+   *  adult. The app calls this when the character changes. Every orbit
+   *  distance is a LENGTH, so a rig that ignores it frames a 1.8× character's
+   *  chest where it frames a normal pawn head-to-toe. Omit if the rig's
+   *  framing is genuinely size-agnostic (a fixed overhead cam). */
+  setBodyScale?(scale: number): void
+  /** Live internals for the HUD stats line / dev console. */
+  debug?(): Record<string, unknown>
+}
+
+// ---------------------------------------------------------------------------
+// HUD
+// ---------------------------------------------------------------------------
+
+export type { HudStats } from './ui/hud'
+import type { HudStats } from './ui/hud'
+
+/** One frame of HUD-relevant state. `help` and `stats` refresh at ~4Hz (the
+ *  app carries the last value between refreshes); the rest is per-frame. */
+export interface HudState {
+  cursor: CursorState
+  wheelHint: string | null
+  speedKmh: number | null
+  help: string
+  stats: HudStats | null
+  /** The local pawn's health, when it exposes one — drives
+   *  the low-health vignette + readout. null: no pawn / no health system. */
+  health: { hp: number; max: number } | null
+  /** Set ONLY on the frame a hit lands on the local pawn: the body-local
+   *  octant it came from (0 = ahead, clockwise) — one damage pulse. */
+  hitPulse: number | null
+  /** The wielded weapon's magazine; null = nothing wielded
+   *  or the weapon keeps no ammo. */
+  ammo: { mag: number; size: number; reloading: boolean } | null
+}
+
+/**
+ * A named choice a world wants in the HUD's settings sidebar. The framework
+ * knows NOTHING about what one means — it renders the labels, remembers the
+ * pick under `schizo.setting.<key>`, and calls back. That is deliberate: the
+ * graphics presets this exists for are a property of the LOOK, which is
+ * content (ADR 0016), and a framework that enumerated them would have to
+ * learn what fog and bloom are.
+ */
+export interface SettingSpec {
+  /** localStorage key suffix — stable across releases, or players lose their
+   *  pick. */
+  key: string
+  label: string
+  /** Choice labels, in order; the index is what `onSelect` receives. */
+  options: string[]
+  /** Index chosen when nothing is remembered yet. */
+  initial: number
+  /** Called once at mount with the restored (or initial) index, and again on
+   *  every pick. The world does the work; the HUD only reports the choice. */
+  onSelect(index: number, option: string): void
+}
+
+export interface Hud {
+  /** Called once with the app's DOM container. */
+  mount(parent: HTMLElement): void
+  frame(state: HudState): void
+  /** Called once after `mount`, with whatever the world's environment asked
+   *  to expose. Optional — a custom HUD that offers no settings just omits
+   *  it, and the specs go unrendered. */
+  settings?(specs: SettingSpec[]): void
+}
+
+// ---------------------------------------------------------------------------
+// Environment
+// ---------------------------------------------------------------------------
+
+/**
+ * What a world's environment may react to, once per frame, before the draw
+ * (ADR 0016). Every field here is already a local at the `hud.frame(…)` call
+ * site — this is the same curated "what the app knows now", without the HUD's
+ * presentation shape, because a look that responds to being bitten needs the
+ * same facts a health bar does.
+ *
+ * The contract on the receiving end is the render domain's usual one: DERIVE,
+ * never mutate (S3). Nothing handed over here may be written to.
+ */
+export interface EnvFrame {
+  /** Seconds since the previous frame, as the app's loop clamped it. */
+  dt: number
+  /** The live world, for a look that derives from it (reading the ground
+   *  under the player, finding the entity that owns the pacing). READ-ONLY
+   *  by contract — and `world.tick` is on it, so this struct does not carry
+   *  a second copy. */
+  world: SimWorld
+  /** The local pawn's entity id; null while spectating or not yet spawned.
+   *  Carried rather than derived because it cannot be: in a match every pawn
+   *  looks alike from the world map, so this is the only thing that says
+   *  which one is YOU. */
+  playerId: number | null
+  /** The local pawn's health, when it keeps one — null: no pawn, or a pawn
+   *  with no health system. */
+  health: { hp: number; max: number } | null
+  /** Set ONLY on the frame a hit lands on the local pawn: the body-local
+   *  octant it came from (0 = ahead, clockwise). */
+  hitPulse: number | null
+  /** Aiming down sights (and not driving). */
+  aiming: boolean
+}
+
+/** What the app knows each refresh when it builds the help line — enough for a
+ *  world to write its own control hints without a new state stream. The app
+ *  prepends any transient notice (server rejections, hitch events) to whatever
+ *  the formatter returns; `help` supplies only the steady-state hint. */
+export interface HelpContext {
+  /** Driving a vehicle (hull possessed). */
+  driving: boolean
+  /** A hitched trailer is attached (only meaningful while `driving`). */
+  hitched: boolean
+  /** Hanging or mantling a ledge. */
+  hanging: boolean
+  /** A weapon is wielded (aim/fire prompts apply). */
+  wielding: boolean
+  /** The active tool's status line — the on-foot prompt leads with it. */
+  toolStatus: string
+}
+
+/** Control hints for the STOCK pawn's own moves — on-foot and hanging (both
+ *  always-on). A world layers its content controls (vehicles, weapons) on top
+ *  via `SchizoAppOptions.help`, delegating here for the on-foot case; see the
+ *  playground's `help` for the pattern. */
+export function defaultHelpText(ctx: HelpContext): string {
+  return ctx.hanging
+    ? 'A/D shimmy · W mantle · Space leap (hold A/D/S to aim it) · S drop'
+    : `${ctx.toolStatus}  ·  Space jump · Shift sprint · Ctrl crouch · X fly · LMB grab · wheel zoom · E interact`
+}
+
+// ---------------------------------------------------------------------------
+// Interaction policy — code the pawn machinery exports, not config data.
+// ---------------------------------------------------------------------------
+
+export interface InteractionPolicy {
+  /** Max grab-beam distance (m) — the cursor and the pawn ray must agree. */
+  grabRange: number
+  /** Max E-interact distance (m). */
+  interactRange: number
+  /** Can this raycast hit be picked UP (carried) rather than beamed? Must
+   *  mirror the pawn script's own rule or the cursor promises the wrong
+   *  action. */
+  canCarry(hit: import('@schizo/engine').RaycastHit): boolean
+}
+
+/** Permissive fallback for worlds without a pawn policy: everything dynamic
+ *  beams, nothing carries (carry rules are pawn tuning, not framework's). */
+export const DEFAULT_INTERACTION: InteractionPolicy = {
+  grabRange: 4.5,
+  interactRange: 3.0,
+  canCarry: () => false,
+}
+
+// ---------------------------------------------------------------------------
+// The app options
+// ---------------------------------------------------------------------------
+
+export interface PawnOptions {
+  /** Registry name the OFFLINE sequencer spawns/possesses for the local
+   *  client (online, the hub decides). */
+  def: string
+  /** Def the pawn crash-swaps into on the OFFLINE legacy ragdoll flow.
+   *  Default null since schizo ADR 0027 — crashes resolve on the pawn's own
+   *  standing doll, no swap entity — so only a world that still wants the
+   *  legacy flow names one. Validated at app creation; matches
+   *  HubConfig.ragdollDef, which owns the online policy. */
+  ragdollDef?: string | null
+  /** Camera eye height above the pawn body center, standing / crouched. */
+  eyeHeight: number
+  eyeHeightCrouched: number
+  /** Foot-plant ground fallback: capsule half-heights (standing/crouched). */
+  capsuleHalf: number
+  capsuleHalfCrouched: number
+  /** Offline spawn position. */
+  spawnPos?: V3
+  /** Extra spawn params merged into the local pawn spawn
+   *  (size mechanic) so the local player starts tall/short/fat. Online, the
+   *  hub owns spawn params; this is the offline-mirror path. */
+  spawnParams?: SpawnParams
+  /** Server-assigned identity (e.g. outfit colors) for the OFFLINE pawn spawn,
+   *  mirroring the hub's `HubConfig.identity`. Omit for the def's fallback
+   *  colors; a humanoid world passes `humanoidIdentity` from
+   *  `@schizo/body/identity`. */
+  identity?: (clientId: number) => SpawnParams
+  interaction?: InteractionPolicy
+}
+
+export interface SchizoAppOptions {
+  /** Sim defs, keyed by registry name (the world's sim manifest). */
+  defs: Record<string, EntityDef>
+  /** View defs, keyed by the same names (the world's client manifest). */
+  views?: Views
+  /** The manifest's gen-time `worldHash` — sent in the hello so the hub
+   *  refuses a hub/client WORLD-CODE skew at the door (mixed builds parse
+   *  fine and then desync; schizo ADR 0011). Omit and the door check is skipped. */
+  worldHash?: string
+  /** Which Authority owns the world — see {@link NetMode}. Default `'solo'`.
+   *  In `'solo'` the session module is never imported, so it never ships. */
+  net?: NetMode
+  /** Curated starting scene. Seeds the local authority (and, in a match, the
+   *  hub reads the same bootstrap so both start from one truth). */
+  bootstrap?: (s: SpawnSubmitter) => void
+  /** The local player; null = spectator (no spawn, free camera). */
+  pawn: PawnOptions | null
+  /** Defs the delete tool refuses to remove (the hub enforces its own list
+   *  server-side; this only shapes the local tool). */
+  protectedDefs?: string[]
+  camera?: CameraRig
+  hud?: Hud | null
+  /** Builds the scene environment (sky/fog/lights/skybox/…) against the live
+   *  view; omit for the stock `defaultEnvironment`. Runs once, after scene
+   *  creation and before the first frame. Call
+   *  `defaultEnvironment(view, palette?)` inside for the stock look — a
+   *  `SkyPalette` retunes it, and the returned `Environment` handle keeps
+   *  everything live-mutable (schizo ADR 0017) — compose the exported sky/light/
+   *  grid parts yourself, or skip it all for none.
+   *
+   *  RETURN the handle to get the two live seams: `update(EnvFrame)` runs
+   *  every frame before the draw, and `settings` puts named choices in the
+   *  HUD sidebar (ADR 0016). Returning nothing is still fine — a static look
+   *  needs neither. */
+  environment?: (view: View) => Environment | void
+  /** Control-hint formatter for the HUD help line; omit for `defaultHelpText`
+   *  (fy vocabulary). The app prepends transient notices to what it returns. */
+  help?: (ctx: HelpContext) => string
+  /** Replaces the default grab/place/delete set entirely when given. */
+  tools?: Tool[]
+  /** DOM element to mount into (default: document.body). Honored by both the
+   *  canvas and the HUD. */
+  mount?: HTMLElement
+}
+
+/** Handle returned by createSchizoApp — the dev-console surface. */
+export interface SchizoApp {
+  world: SimWorld
+  playerId: number | null
+  clientId: number
+  /** Live input frame source (yaw/pitch/buttons) — read-only use. */
+  input: { yaw: number; pitch: number; locked: boolean; sample(): InputFrame }
+  /** The render scene — add/remove environment or bespoke visuals post-hoc.
+   *  (The `environment` hook is the pre-first-frame path; this is the same
+   *  scene for later mutation.) The renderer/camera aren't on the composition
+   *  API — reach them via the `environment` hook's `View` or `window.__schizo`. */
+  scene: THREE.Scene
+}

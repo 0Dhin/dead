@@ -1,0 +1,112 @@
+import { createSchizoApp } from '@schizo/client'
+import { normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/engine'
+import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
+import { bootstrap, camera, defs, hud, views } from './manifest.client'
+import { CONTENT, NET } from './config'
+import { PAWN_TUNING } from '../content/pawn/tuning'
+import { environment } from '../content/world/environment.view'
+import { worldHelp } from '../content/world/help.view'
+
+const q = new URLSearchParams(location.search)
+
+// --- Dev toggle: force the net mode per-tab without editing config.ts.
+//   ?net=match  → dial the hub (run `npm run dev:server` first)
+//   ?net=solo   → in-process authority, zero netcode fetched
+const netParam = q.get('net')
+const net = netParam === 'match' || netParam === 'solo' ? netParam : NET
+
+// --- Dev toggle: drape a VRM over the pawn to test the avatar retarget.
+//   ?avatar               → load public/avatar.vrm
+//   ?avatar=/mine.vrm     → load a specific file from public/
+//   &scale=1.1            → uniform fit scale (proportion tuning)
+//   &faceYaw=3.14159      → extra yaw if the avatar faces the wrong way
+// The avatar retargets the SAME animation the prim rig computes, so walk /
+// run / jump / crouch / vault to see it across states. A missing/broken file
+// logs an error and falls back to the prim rig. No ?avatar = the stock pawn.
+let worldViews = views
+if (q.has('avatar') && views.pawn) {
+  const src = q.get('avatar') || '/avatar.vrm'
+  const scale = q.has('scale') ? Number(q.get('scale')) : undefined
+  const faceYaw = q.has('faceYaw') ? Number(q.get('faceYaw')) : undefined
+  worldViews = { ...views, pawn: { ...views.pawn, avatar: { src, scale, faceYaw } } }
+  console.log(`[schizo] pawn avatar: ${src}${scale ? ` scale=${scale}` : ''}`)
+}
+
+// --- Dev toggle: spawn the pawn at a different SIZE (ADR 0007).
+//   ?morph=1.4            → uniform: 1.4× tall AND wide
+//   ?morph=tall           → a named preset (see below)
+//   ?morph={"height":1.6,"arm":{"len":1.4}}  → the full per-region morph
+// It rides `spawnParams`, which is the same path a hub-spawned pawn takes, so
+// this is a real sized body and not a viewer trick — the capsule, the mass,
+// the doll and the drawn skeleton all come from it. Every axis is clamped to
+// MORPH_RANGE, so a nonsense value is harmless.
+const MORPH_PRESETS: Record<string, PartialMorph> = {
+  // A uniform giant/child asks for BOTH axes: `height` lengthens and `girth`
+  // widens, independently, so height alone gives a stretched body.
+  giant: { height: 1.8, girth: 1.6 },
+  tall: { height: 1.25, girth: 1.1 },
+  short: { height: 0.8, girth: 0.95 },
+  child: { height: 0.65, girth: 0.7, head: { len: 1.15, wid: 1.15 } },
+  // …and the shapes only a PER-REGION morph can make, which is the whole
+  // argument for having one.
+  lanky: { arm: { len: 1.3 }, leg: { len: 1.25 }, torso: { wid: 0.85 } },
+  stocky: { girth: 1.35, leg: { len: 0.85 }, arm: { len: 0.9 } },
+}
+let spawnParams: SpawnParams | undefined
+const morphParam = q.get('morph')
+if (morphParam !== null) {
+  let morph: PartialMorph | undefined
+  const uniform = Number(morphParam)
+  if (Number.isFinite(uniform) && morphParam.trim() !== '') morph = { height: uniform, girth: uniform }
+  else if (MORPH_PRESETS[morphParam]) morph = MORPH_PRESETS[morphParam]
+  else {
+    try {
+      morph = JSON.parse(morphParam) as PartialMorph
+    } catch {
+      console.warn(`[schizo] ?morph="${morphParam}" is not a number, a preset (${Object.keys(MORPH_PRESETS).join('/')}) or JSON — ignored`)
+    }
+  }
+  if (morph) {
+    spawnParams = { morph }
+    console.log('[schizo] pawn morph:', JSON.stringify(normalizeMorph(morph)))
+  }
+}
+
+// --- Dev toggle: sweep the horde size against the fps counter.
+//   ?horde=400            → 400 zombies total, curated pack included
+// The ring grows with the count (content/world/world.ts), so this changes how
+// MANY there are without also changing how packed they are. Open the debug
+// sidebar with ` to read fps / draws / gpu ms while you sweep.
+//
+// SOLO ONLY, and refused rather than half-applied in a match: the hub seeds
+// the world there and the client never runs `bootstrap` at all, so honouring
+// this would silently mean one number in the tab and another in the world.
+let worldBootstrap = bootstrap
+const hordeParam = q.has('horde') ? Number(q.get('horde')) : NaN
+if (Number.isFinite(hordeParam) && hordeParam >= 0) {
+  if (net === 'match') {
+    console.warn('[schizo] ?horde is solo-only — the hub seeds a match. Ignored.')
+  } else {
+    const horde = Math.min(2000, Math.round(hordeParam)) // a typo shouldn't hang the tab
+    worldBootstrap = (s) => bootstrap(s, { horde })
+    console.log(`[schizo] horde: ${horde}`)
+  }
+}
+
+void createSchizoApp({
+  defs,
+  views: worldViews,
+  net,
+  worldHash: CONTENT, // hello door gate: refuse a hub running different world code
+  bootstrap: worldBootstrap,
+  // This site's pawn def is the stock machinery; a custom character points
+  // `def` at any registered def and supplies its own options here.
+  // `identity` assigns the outfit colors locally in solo; in a match the hub
+  // owns it and this mirrors what the hub would have picked.
+  pawn: { ...pawnAppOptions(PAWN_TUNING), def: 'pawn', identity: humanoidIdentity, spawnParams },
+  protectedDefs: ['ground', 'pawn'],
+  camera,
+  hud,
+  help: worldHelp,
+  environment,
+})

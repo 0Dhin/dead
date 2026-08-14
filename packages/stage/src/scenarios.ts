@@ -1,0 +1,398 @@
+import { Buttons, neutralInput, type InputFrame, type SimWorld, type V3 } from '@schizo/engine'
+
+/**
+ * A scenario is fy's unit of "an animation": a stage layout plus a pure
+ * `tick → InputFrame` script into a REAL offline sim. (The shape comes from
+ * fy's own anim-editor plan, which is not carried into this repo — only the
+ * ADRs the code cites are, see docs/decisions/README.md. Nothing here depends
+ * on reading it.)
+ * Purity is the scrub contract — same tick must always produce the same
+ * frame, so scripts branch on `t` only, never on captured mutable state.
+ *
+ * Climb/wallrun geometry is frozen crates (the `size` spawn param + a freeze
+ * op) — no new content defs for the tool. The trigger-dependent scripts
+ * (vault/hang/wallrun) are best-effort until feel-checked in the studio;
+ * tuning them is editing THIS file, which is the point.
+ */
+
+export interface StageProp {
+  def: string
+  pos: V3
+  /** Spawn param for defs that take one (crate size). */
+  size?: number
+  /** Freeze after spawn — walls/obstacles must not be shoved by the pawn. */
+  freeze?: boolean
+}
+
+export interface Scenario {
+  name: string
+  group: 'Ground' | 'Air' | 'Climb' | 'Rides' | 'Gear' | 'Actions' | 'Knockdown'
+  /** Timeline length in sim ticks (60/s). */
+  ticks: number
+  /** Pawn spawn; default drops just above the floor at the origin. */
+  spawnPos?: V3
+  props?: StageProp[]
+  /** Which tuning groups this scenario exercises — the Tune tab's context
+   *  filter (case-insensitive substring match on the `// ---` group titles).
+   *  What you're watching is what you're offered to tune. */
+  tuning?: string[]
+  /** Named beats — timeline markers (▲, hover for the label, click to jump).
+   *  Display-only, unlike the clip keyframe ◆s, which are editable. */
+  beats?: Array<{ t: number; label: string }>
+  /** Boot the pawn straight into a NAMED seat of props[prop] — for postures
+   *  the E-flow can't reach (interact always fills the driver seat first). */
+  seatIn?: { prop: number; seat: string }
+  input(t: number): InputFrame
+  /**
+   * A deterministic per-tick side effect, run just before the world steps.
+   *
+   * Input alone cannot express "and now get hit by a truck", which is exactly
+   * what the ragdoll and get-up scenarios need. Like `input`, this MUST be a
+   * pure function of `t` — the scrub contract is reset-and-replay, so a hook
+   * that branches on captured mutable state desynchronises the moment you
+   * drag the timeline backwards.
+   */
+  at?(world: SimWorld, pawnId: number, t: number): void
+}
+
+/** Base frame: settled fall-in is part of every timeline (tick 0 = spawn). */
+const f = (mut?: (fr: InputFrame) => void): InputFrame => {
+  const fr = neutralInput()
+  mut?.(fr)
+  return fr
+}
+
+const fwd = (speed: number, buttons = 0) =>
+  f((fr) => {
+    fr.move = [0, 0, -speed]
+    fr.buttons = buttons
+  })
+
+export const SCENARIOS: Scenario[] = [
+  // --- Ground -------------------------------------------------------------
+  {
+    name: 'idle',
+    tuning: ['gait', 'idle breaks', 'momentum'],
+    group: 'Ground',
+    ticks: 420, // long enough for an idle break (IDLE_BREAK_MIN at 7s)
+    input: () => f(),
+  },
+  {
+    name: 'walk → run → sprint',
+    beats: [{ t: 90, label: 'walk' }, { t: 260, label: 'run' }, { t: 430, label: 'sprint' }],
+    tuning: ['gait', 'foot-plant', 'sprint', 'momentum', 'velocity'],
+    group: 'Ground',
+    ticks: 600,
+    input: (t) => {
+      if (t < 90) return f() // settle in
+      if (t < 260) return fwd(0.35) // analog walk
+      if (t < 430) return fwd(1) // full run
+      return fwd(1, Buttons.BOOST) // sprint punch
+    },
+  },
+  {
+    name: 'strafe box',
+    tuning: ['gait', 'strafe', 'backpedal', 'foot-plant', 'turning'],
+    group: 'Ground',
+    ticks: 540,
+    input: (t) => {
+      if (t < 60) return f()
+      const leg = Math.floor((t - 60) / 120) % 4
+      // right → back → left → forward: covers strafe sway both sides + backpedal.
+      const moves: [number, number, number][] = [[1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1]]
+      return f((fr) => (fr.move = moves[leg]))
+    },
+  },
+  {
+    name: 'turn in place',
+    beats: [{ t: 60, label: 'turn' }],
+    tuning: ['gait', 'turning', 'foot-plant', 'idle breaks'],
+    group: 'Ground',
+    ticks: 420, // idle repositioning steps — the yaw drags the feet around
+    input: (t) => f((fr) => (fr.yaw = t < 60 ? 0 : ((t - 60) / 300) * Math.PI * 2)),
+  },
+  {
+    name: 'crouch walk',
+    beats: [{ t: 60, label: 'crouch' }, { t: 150, label: 'prowl' }],
+    tuning: ['crouch', 'gait', 'foot-plant'],
+    group: 'Ground',
+    ticks: 420,
+    input: (t) => {
+      if (t < 60) return f()
+      if (t < 150) return f((fr) => (fr.buttons = Buttons.CROUCH)) // settle into the prowl
+      return f((fr) => {
+        fr.move = [0, 0, -0.6]
+        fr.buttons = Buttons.CROUCH
+      })
+    },
+  },
+  {
+    name: 'stop settle',
+    beats: [{ t: 60, label: 'sprint' }, { t: 240, label: 'stop' }],
+    tuning: ['momentum', 'gait', 'sprint'],
+    group: 'Ground',
+    ticks: 360, // sprint → dead stop: the momentum rock + settle dip
+    input: (t) => (t < 60 ? f() : t < 240 ? fwd(1, Buttons.BOOST) : f()),
+  },
+
+  // --- Air ----------------------------------------------------------------
+  {
+    name: 'jump arc',
+    beats: [{ t: 150, label: 'jump' }],
+    tuning: ['apex', 'landing', 'gait'],
+    group: 'Air',
+    ticks: 300,
+    input: (t) => {
+      if (t < 90) return f()
+      if (t < 150) return fwd(1)
+      if (t === 150) return fwd(1, Buttons.JUMP)
+      return fwd(1)
+    },
+  },
+  {
+    name: 'hover',
+    beats: [{ t: 60, label: 'fly' }, { t: 130, label: 'hold' }],
+    tuning: ['gait'],
+    group: 'Air',
+    ticks: 360, // fly up, then hold still — the rig's hover detect kicks in
+    input: (t) => {
+      if (t === 60) return f((fr) => (fr.buttons = Buttons.FLY_TOGGLE))
+      if (t > 60 && t < 130) return f((fr) => (fr.move = [0, 1, 0]))
+      return f()
+    },
+  },
+  {
+    name: 'hard land',
+    beats: [{ t: 95, label: 'impact' }],
+    tuning: ['landing'],
+    group: 'Air',
+    ticks: 300, // long fall → full-severity absorb + hand plant + recovery
+    spawnPos: [0, 12, 0],
+    input: () => f(),
+  },
+
+  // --- Climb (frozen-crate geometry; feel-check the trigger timings) -------
+  {
+    name: 'vault',
+    beats: [{ t: 120, label: 'vault' }],
+    tuning: ['speed vault', 'landing', 'sprint'],
+    group: 'Climb',
+    ticks: 360,
+    props: [{ def: 'crate', pos: [0, 0.55, -8], size: 1.1, freeze: true }],
+    input: (t) => (t < 60 ? f() : fwd(1, Buttons.BOOST)), // sprint straight at the low box
+  },
+  {
+    name: 'hang + mantle',
+    beats: [{ t: 150, label: 'leap' }, { t: 165, label: 'catch' }, { t: 380, label: 'mantle' }],
+    tuning: ['ledge', 'reach', 'apex'],
+    group: 'Climb',
+    ticks: 540,
+    // 2.6m: the lip sits inside the grab window at the jump's apex (a 3m
+    // face is uncatchable — feet peak ~0.59, window tops out at 2.15).
+    props: [{ def: 'crate', pos: [0, 1.3, -7.5], size: 2.6, freeze: true }],
+    input: (t) => {
+      if (t < 60) return f()
+      if (t < 150) return fwd(1)
+      if (t === 150) return fwd(1, Buttons.JUMP) // leap at the face → the reach → grab
+      if (t < 165) return fwd(1)
+      if (t < 380) return f() // release W BEFORE hangHold expires — dangle, breathe
+      if (t < 440) return fwd(1) // W: mantle up and over
+      return f() // stand on top (don't walk off the far side)
+    },
+  },
+  {
+    name: 'hang shimmy',
+    beats: [{ t: 150, label: 'leap' }, { t: 210, label: 'shimmy R' }, { t: 320, label: 'shimmy L' }],
+    tuning: ['ledge', 'reach'],
+    group: 'Climb',
+    ticks: 540,
+    props: [{ def: 'crate', pos: [0, 1.3, -7.5], size: 2.6, freeze: true }],
+    input: (t) => {
+      if (t < 60) return f()
+      if (t < 150) return fwd(1)
+      if (t === 150) return fwd(1, Buttons.JUMP)
+      if (t < 165) return fwd(1) // release W before hangHold expires — no early mantle
+      if (t < 210) return f()
+      const leg = Math.floor((t - 210) / 110) % 2 // shimmy right, then left
+      return f((fr) => (fr.move = [leg === 0 ? 1 : -1, 0, 0]))
+    },
+  },
+  {
+    name: 'wallrun R',
+    beats: [{ t: 130, label: 'leap' }, { t: 144, label: 'engage' }],
+    tuning: ['wall-run', 'sprint'],
+    group: 'Climb',
+    ticks: 420,
+    // The lane matters: the engage probe reaches 0.75m sideways, so the run-up
+    // hugs the face (x=0.45 vs the 0.9 wall plane — in reach, no rubbing).
+    // Drifting into the wall instead cuts the corner into the row's FRONT face
+    // and wall-slide bleeds the sprint below the engage speed. JUMP stays HELD
+    // after the leap: the tap gives the short hop (~0.6m), under the 0.9m
+    // engage clearance — the full-apex held jump is the move.
+    spawnPos: [0.45, 2.2, 9], // far enough back that the engage lands at the row's START
+    props: [
+      { def: 'crate', pos: [2.4, 1.5, -6], size: 3.0, freeze: true },
+      { def: 'crate', pos: [2.4, 1.5, -9], size: 3.0, freeze: true },
+      { def: 'crate', pos: [2.4, 1.5, -12], size: 3.0, freeze: true },
+    ],
+    input: (t) => {
+      if (t < 60) return f()
+      if (t < 130) return fwd(1, Buttons.BOOST) // build sprint speed along the wall
+      if (t < 200) return f((fr) => {
+        fr.move = [0.15, 0, -1] // leap at 130 (held — no re-edge), press the face
+        fr.buttons = Buttons.BOOST | Buttons.JUMP
+      })
+      return f((fr) => {
+        fr.move = [0.15, 0, -1]
+        fr.buttons = Buttons.BOOST
+      })
+    },
+  },
+
+  // --- Rides (needs the stage's offline mirror — seats flow as ops). One
+  // scenario per SITTING POSTURE so the gizmo arms the right pose table:
+  // the truck seat shows the upright chair (SEATED_POSE), the truck bed the
+  // LEDGE_SIT. Driving starts by pressing E — onInteract takes the driver seat.
+  {
+    name: 'truck seat',
+    beats: [{ t: 104, label: 'sit (E)' }],
+    tuning: [],
+    group: 'Rides',
+    ticks: 420,
+    props: [{ def: 'truck', pos: [0, 0.7, -6] }],
+    input: (t) => {
+      if (t < 60) return f()
+      if (t < 100) return fwd(0.5) // stroll up to the truck
+      if (t === 104) return f((fr) => {
+        // E, looking at the cab/body — a tall solid target; the driver seat
+        // is taken by onInteract regardless of which solid part the ray hits.
+        fr.buttons = Buttons.INTERACT
+        fr.pitch = -0.2
+      })
+      return f() // sit: SEATED_POSE (chair) drives the rig
+    },
+  },
+  {
+    name: 'truck bed seat',
+    tuning: [],
+    group: 'Rides',
+    ticks: 300,
+    props: [{ def: 'truck', pos: [0, 0.7, -6] }],
+    // The E-flow always takes the driver seat, so boot directly into the bed
+    // bench — this scenario exists to author/pin the LEDGE_SIT posture.
+    seatIn: { prop: 0, seat: 'bedL' },
+    input: () => f(),
+  },
+  // --- Gear ---------------------------------------------------------------
+  // (Restored 2026-07-19 with the weapons port — the stage registers the
+  // deagle from the pawn package's frozen weapon fixtures.)
+  {
+    name: 'wield + fire',
+    tuning: ['recoil', 'gait'],
+    group: 'Gear',
+    ticks: 540,
+    props: [{ def: 'deagle', pos: [0, 0.3, -2.5] }],
+    beats: [
+      { t: 94, label: 'equip' },
+      { t: 250, label: 'aim' },
+      { t: 310, label: 'fire ×3' },
+      { t: 430, label: 'stow' },
+    ],
+    input: (t) => {
+      if (t < 60) return f()
+      if (t < 90) return fwd(0.5) // stroll to the parked deagle
+      if (t === 94) return f((fr) => {
+        fr.buttons = Buttons.INTERACT // E, looking steeply down (floor gun)
+        fr.pitch = -1.1
+      })
+      if (t < 160) return f() // the draw sweep plays
+      if (t < 250) return fwd(0.5) // gun walk
+      if (t === 310 || t === 335 || t === 360) return f((fr) => (fr.buttons = Buttons.AIM | Buttons.GRAB)) // shots
+      if (t < 420) return f((fr) => (fr.buttons = Buttons.AIM)) // aim stance
+      if (t === 430) return f((fr) => (fr.buttons = Buttons.HOLSTER)) // Q → hip
+      return f()
+    },
+  },
+
+  // --- Actions --------------------------------------------------------------
+  {
+    name: 'wave',
+    tuning: ['idle breaks'],
+    group: 'Actions',
+    ticks: 300,
+    input: (t) => (t === 90 ? f((fr) => (fr.buttons = Buttons.EMOTE)) : f()),
+  },
+  {
+    name: 'wave strafing',
+    tuning: ['strafe', 'gait'],
+    group: 'Actions',
+    ticks: 360, // the action layers OVER the gait — both must read
+    input: (t) => {
+      const base = (fr: InputFrame): void => {
+        fr.move = [t < 60 ? 0 : 0.7, 0, 0]
+      }
+      if (t === 120) return f((fr) => {
+        base(fr)
+        fr.buttons = Buttons.EMOTE
+      })
+      return f(base)
+    },
+  },
+
+  // --- Knockdown -------------------------------------------------------------
+  // The get-up cases. `at` throws the pawn, because input cannot express
+  // "and now get hit by a truck", and the whole point of these is to watch
+  // the body arrive in a particular orientation and stand back up from it.
+  //
+  // Deliberately one per LANDING rather than one per throw: what the get-up
+  // branches on is how the body ends up lying, so that is what the scenario
+  // list has to make it easy to compare.
+  ...([
+    ['knockdown back', [0, 0, 9], [0, 0, 0]],
+    ['knockdown front', [0, 0, -9], [0, 0, 0]],
+    ['knockdown side', [9, 0, 0], [0, 0, 0]],
+    ['knockdown tumble', [6, 2, -6], [0, 14, 0]],
+    ['knockdown heavy', [0, -2, 0], [10, 0, 4]],
+  ] as [string, V3, V3][]).map(([name, vel, spin]): Scenario => ({
+    name,
+    group: 'Knockdown',
+    ticks: 540, // long enough for tumble + settle + the whole rise
+    tuning: ['getup', 'stagger', 'doll'],
+    beats: [{ t: 30, label: 'thrown' }],
+    input: () => f(),
+    at: (world, pawnId, t) => {
+      if (t !== 30) return
+      const ent = world.entities.get(pawnId)
+      if (!ent) return
+      ent.ctx.part('body').setVelocity(vel)
+      crashPawn(ent)
+      ent.ctx.part('pelvis').setAngvel(spin)
+    },
+  })),
+]
+
+/**
+ * Put the pawn into RAGDOLL from a scenario.
+ *
+ * The stage lives in the client package and must not import `@schizo/body`
+ * (the client knows nothing about any particular character), so this reaches
+ * the pawn the way any other script would: through the entity's own state.
+ * `dollCrash` is what the pawn's own Δv detector calls; setting the same
+ * fields is the studio's equivalent of being hit by something.
+ */
+function crashPawn(ent: { state: unknown; ctx: { part(n: string): { velocity(): V3 } } }): void {
+  const st = ent.state as { doll?: { mode: number; bh: unknown; ragTicks: number; settle: number } }
+  if (!st.doll || st.doll.mode === 1) return
+  st.doll.mode = 1
+  st.doll.ragTicks = 0
+  st.doll.settle = 90
+  // A fresh behaviour state, shaped like body/src/behaviors.ts's — the studio
+  // cannot import it, so this mirrors its initial values. If that struct
+  // gains a field this hands it `undefined`, which the behaviour seeds on its
+  // first tick anyway (`seeded`), so the failure mode is benign.
+  st.doll.bh = {
+    phase: 0, phaseTicks: 0, writhePhase: 0, settleBeat: 55,
+    seeded: false, still: 0, roll: 0, gp: 0, from: null, anchor: null,
+    mirror: false, rate: 1,
+  }
+}

@@ -1,0 +1,111 @@
+# dead — agent & contributor guide
+
+A game starter kit: Three.js WebGPU + deterministic Rapier + an active
+ragdoll + authoritative multiplayer, in the simplest shape we know —
+**packages** (the machinery), **content** (the things, folder-per-thing,
+copy-portable, including the world itself), **site** (the one thin shell).
+Distilled from fy → tapestry → schizo (docs/decisions/0001). Those repos
+are not public; every ancestor ADR this code cites is copied into
+docs/decisions/ancestors/, so citations resolve without them.
+
+**Read [docs/RULES.md](docs/RULES.md) before writing sim code.** The
+determinism rules are not style preferences — violating them desyncs
+multiplayer silently, with no error message.
+
+## The altitude rule — read this first
+
+**`content/` is the safe zone.** Creating and changing things there (plus
+the three recipe files — `site/manifest.sim.ts`, `site/manifest.client.ts`,
+`site/config.ts` — and docs) is the normal, frictionless workflow.
+
+**Everything else is the framework**, and edits there are deliberately
+high-friction: a committed guard hook asks a HUMAN to approve any file
+write outside the safe zone, with a warning. (For a planned stretch of
+framework work, `npm run guard:off` stands it down and `npm run guard:on`
+restores it — `npm run check` reminds you on every run meanwhile. The
+altitude rule still holds while it is off; it just stops asking.) Do not route around it, and
+do not treat the prompt as noise — before proposing a framework edit,
+answer three questions in your own reasoning: *could this be content
+instead? which seam does it hang off ([docs/architecture.md](docs/architecture.md))?
+which gates does it touch (determinism, goldens, CONTENT stamp,
+runtime-agnostic server)?* The A-rules in [docs/RULES.md](docs/RULES.md)
+are the contract; `packages/CLAUDE.md` and `site/CLAUDE.md` brief you when
+you're standing there.
+
+## Commands
+
+```bash
+npm test            # engine + client + body + server + site suites
+npm run typecheck   # tsc across packages + the site
+npm run check       # determinism / portability / CONTENT stamp — the linter
+npm run dev         # solo site on vite (WebGPU browser needed)
+npm run dev:server  # the match hub; then open ?net=match tabs
+npm run build       # site/dist — static, deployable
+npm run preview     # serve the build through workerd, as production will
+```
+
+Multiplayer locally: `npm run dev:server` + two tabs at
+`localhost:5173/?net=match`. **Green means all three:** `npm test`,
+`npm run typecheck`, `npm run check`.
+
+## The five things that will bite you
+
+1. **No `Math.sin`/`atan2`/`Date.now`/`Math.random` in sim code.** Use
+   `dSin`/`dCos`, `ctx.tick`, `ctx.rng`. The check catches it; the desync
+   it prevents would not have announced itself. (D1–D3)
+2. **Edited sim code? `npm run check` will demand a new CONTENT stamp.**
+   Paste it — and restart `dev:server` + reload tabs; the hello door
+   refuses stale builds on purpose. (N4–N5)
+3. **Sim must not import view.** No `three`, no `*.view.ts`, no assets
+   from `entity.ts` or anything it reaches. One direction, forever. (S1)
+4. **Content imports only `@schizo/*` + its own folder.** Reaching into a
+   sibling folder or the site breaks copy-portability and fails the
+   check — share via a category `kit.ts` beside the folders. (P1–P3)
+5. **The goldens are byte-exact.** A refactor that flips
+   `golden-pose`/`golden-scenarios` changed behavior, full stop; only a
+   deliberate feel change re-baselines (`vitest -u`), and says so. (G1–G2)
+
+## Where to look
+
+| Question | Doc |
+|---|---|
+| What must not break? | [docs/RULES.md](docs/RULES.md) |
+| Where does code live? The seams? | [docs/architecture.md](docs/architecture.md) |
+| How do I add a thing / flip to match / ship? | [docs/RECIPES.md](docs/RECIPES.md) |
+| How does multiplayer work? | [docs/netcode.md](docs/netcode.md) |
+| Why is this weird thing this way? | [docs/decisions/](docs/decisions/) — cited from code |
+| Cloudflare, now and next? | [docs/platform.md](docs/platform.md) |
+| Where are we right now? | [STATUS.md](STATUS.md) — the present only |
+| What is left to do? | [PLAN.md](PLAN.md) — the backlog, pointers only |
+
+Start at [docs/README.md](docs/README.md) if you're new — it's the map.
+
+## Working here
+
+**Before sim code:** the determinism domain is D1–D7; deterministic
+equivalents live in `engine/src/math.ts`.
+
+**Before adding a thing:** the recipe is a folder + 2 manifest lines + a
+CONTENT re-stamp. If you're editing the engine to add content, you're at
+the wrong altitude.
+
+**When you finish a change:**
+
+- [ ] `npm test` · `npm run typecheck` · `npm run check` all green
+- [ ] New invariant? It has a test. (A rule in a comment rots.)
+- [ ] Non-obvious decision? ADR written and cited from the code.
+- [ ] New source folder? [docs/architecture.md](docs/architecture.md)'s map lists it.
+- [ ] [STATUS.md](STATUS.md) reflects *now* — replace, don't append.
+- [ ] Visual change? **Look at it on real hardware** — headless GPU is
+      SwiftShader and lies. Feel-relevant change? Feel-test it live;
+      tests don't feel. Say so plainly when you haven't.
+
+## Conventions
+
+- Tunables are `SCREAMING_CASE` at the top of the file, each with a
+  *why-this-value* comment. One definition for any sim↔render shared
+  number. Comments say why, not what. ([docs/conventions.md](docs/conventions.md))
+- Sim code is headless and vitest-testable in node. View code is
+  `view.ts`/`*.view.ts` and exempt from the determinism domain.
+- `packages/server` stays runtime-agnostic (no `node:`, no sockets, no
+  clock of its own); `site/server.ts` is the only file that touches ws/fs.

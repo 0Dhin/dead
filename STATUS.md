@@ -1,0 +1,671 @@
+# STATUS — where we are right now
+
+*(Replaced, never appended. History lives in git; why lives in
+docs/decisions/. This file had grown to 1400 lines and four internal
+contradictions before the 2026-08-14 review cut it back — if it is drifting
+that way again, cut it again.)*
+
+**2026-08-14.** On `main` (= `dev` = `origin`). **553 tests** passing across
+five suites (+5 opt-in skipped), typecheck + check clean, goldens
+byte-identical, golden-parity 18/18, CONTENT `7e7e4ee2a323eeb9`, **protocol
+v7** (exact-f32 parts — the v6 quantization was reverted; see net/state.ts).
+
+> **The largest owed item in the repo is EYES.** Everything from the horde
+> plan's phase 2 onward — the Director, the loiter, the flow field, the
+> population geography, dismemberment, wound gait, the gun poses, the
+> flashlight, the whole post stack and the new sky — is headless-green and
+> mostly unwatched. See **Owed to eyes** below; it front-runs everything.
+
+---
+
+## The look: a night with a frame around it
+
+Four systems, one picture. The palette gets the geometry; everything past it
+is the frame, and the frame is where the horror is.
+
+### The post stack ([ADR 0016](docs/decisions/0016-the-look-reacts-but-the-pipeline-is-built-once.md))
+
+Four presets (`off` / `low` / `medium` / `high`) in the ` sidebar, remembered,
+plus `?gfx=` for a sweep. **It is content** — `content/world/post.view.ts` +
+`quality.view.ts`. The only framework work was the two things content
+genuinely could not reach, both hanging off the `Environment` handle ADR 0017
+already made the live seam: `update(EnvFrame)` each frame before the draw, and
+`settings` in the sidebar. `site/main.ts` was not touched.
+
+**The rule is ADR 0011's, generalized from materials to the pipeline:** build
+the graph once per tier, drive everything reactive with uniforms. A damage
+flash that added a node would stall on exactly the frame you got hit.
+
+- **The mist is two fog terms and the second is load-bearing.**
+  `exponentialHeightFogFactor` fogs by depth BELOW a height, so above it it
+  contributes *nothing* — the warehouse roof would sit at 200 m in perfect
+  clarity. A gentler `densityFogFactor` puts the aerial haze back. Pinned by
+  `mistFactor()`, the same arithmetic in plain JS. The factor reads the
+  FRAGMENT's height, so a body dissolves from the ground up: at 40 m its feet
+  are at 0.91 and its head at 0.51, and the head only crosses 0.9 near 72 m.
+  The 92 m horde ring is past 0.97 at every height a body occupies.
+- **The frame answers you.** Health is a rubber band, not a state (the pawn
+  regenerates, so the world closes in and opens back up); a hit spikes the
+  vignette and the fringe for 0.45 s; and the vignette + local contrast ride
+  the **Director's own intensity**, so the picture tightens through a build-up
+  and opens in the relax valley. That replaced a `nominalPop` crowd term which
+  was a static proxy for exactly this signal, written before anyone noticed
+  the real one was being computed one folder over.
+- **The post vignette is BLACK and carries no red.** `DomHud` already owns the
+  red wash and the directional tick, which a full-screen effect cannot
+  express. The HUD says what happened and from where; the frame says what it
+  feels like.
+- **Left 4 Dead's fourth filmic effect** is local contrast, and we had three.
+  It is an unsharp on luminance expressed as a *ratio*, which is what lets a
+  detail signal measured on the linear scene texture be applied to the
+  tone-mapped image — a ratio is exposure-invariant where a difference would
+  be swamped in the shadows, which is where this world lives. Two more of
+  Valve's rules we were getting wrong: **grain now fades out of bright areas**
+  (uniform grain "causes players to tire of it fast"; ours stays additive so
+  it still works in the blacks, and the gate takes it off the headlights), and
+  **the vignette desaturates** as well as darkening, on the same falloff.
+- **Two bugs that only real hardware could find**, both of which assemble
+  perfectly headless: r185's `chromaticAberration` documents a screen-centre
+  default for `center = null` and never implements it (null → shader input →
+  the entire graph dies at build, i.e. a black screen), and GTAO turned the
+  plaza grid into dark dashes because line geometry has no normals and the
+  MRT wrote garbage. Fixed at the source with a per-material `mrtNode`.
+
+**Costs** (docs/performance.md has the full table and the method): the whole
+filmic layer is ~0.8 ms together, AO is **~0.3 ms** (budgeted as the expensive
+one; it is not, so it moved DOWN to MEDIUM), volumetrics ~0.9 ms, and depth of
+field is **~1.2 ms and twelve draw calls** — more than everything else
+combined, paid every frame whether or not you are aiming because the graph
+cannot be rebuilt on a keypress. DoF is the only thing HIGH adds. All of it
+sits inside a frame whose CPU half is 7–12 ms: **the sim is still the wall.**
+
+### The fog has two halves
+
+What we had was ABSORPTION — what light loses reaching your eye. What was
+missing is the fog **lighting up**, and in a world whose entire lighting
+argument is "the headlights are the only warm thing on screen", the beam was
+lighting surfaces and nothing in between. That is why the mist read as a
+filter over the picture rather than as air in it.
+
+**Cheap half** (no new passes): the ground density is modulated by drifting
+world-space noise, so the mist pools and moves; and the fog colour leans
+toward the moon as you look toward it, which is most of what "the air glows
+near the light" looks like for one dot product.
+
+**Real half** — `content/world/volumetric.view.ts`. `VolumeNodeMaterial`
+(first-party, r185) raymarches a camera-following **70 m** volume and
+evaluates the REAL lighting model at every step, so lights scatter through the
+mist with their own shadow maps cutting shafts out of it. Notably this is the
+node `GodraysNode` could not be: that one branches on `isPointLight` /
+`isDirectionalLight` only and silently does nothing for a `SpotLight`, which
+is what every local light in this game is.
+
+**~0.9 ms and 4 draws**, in MEDIUM rather than HIGH — fog is this game's whole
+aesthetic, and putting its best expression behind the top preset would mean
+almost nobody saw it. Verified on real hardware with a beam pinned on: the
+cone reads through the mist, bodies standing in it separate from the dark, and
+the ones outside stay silhouettes. Two things make it affordable: the pass
+draws ONE BOX regardless of how many zombies exist, and the volume is small
+because our own mist already hides everything past it — so a fixed step count
+buys dense steps. Quality and cost move the same way for once.
+
+**Spot lights only, and that is a hard constraint rather than a taste.**
+`VolumetricLightingModel.direct()` returns early unless
+`light.distance !== undefined`, and `DirectionalLight` has no such property —
+so the moon *cannot* scatter. It was briefly added on a measurement that read
+"below the noise floor"; the measurement was real but the reading was wrong,
+because it measured free by doing nothing. Directional inscattering is in the
+game cheaply through the absorption term's sunward tint instead.
+
+### The night is BotW's, the frame is L4D's
+
+**Breath of the Wild supplies the colour language, Left 4 Dead supplies the
+frame.**
+
+- **The sky is alive** — `night-sky.view.ts`, the repo's first Tier-2 sky
+  recomposition (schizo ADR 0017): a procedural starfield that twinkles and
+  fades at the horizon, a moon drawn at landmark size (2.6°, past the bloom
+  threshold so it glows), clouds occluding both because the stars ride under
+  the same cloud mix as the moon. Same live uniforms, so `setSunDir` still
+  moves everything at once.
+- **The blues are luminous, not crushed.** The palette's chroma came up, the
+  horizon band now GLOWS so silhouettes stage against it — the BotW read and
+  classic horror staging in one move — and global saturation walked 0.5 → 0.7.
+  At 0.5 the night was underexposed grey, which is generic horror, not either
+  reference; the cel ramp under all of this was built on "shadows read as
+  color, not darkness".
+- **The grade is a SPLIT TONE.** Offset (the shadows) pulls red and green down
+  hard and blue barely at all, so the darks fall toward blue-black rather than
+  grey — grey darks are what make a night scene read as underexposed daylight.
+  Slope (the highlights) leaves red alone and trims blue. Cold world, warm
+  light: the two ends of the picture disagree, which is what stops a dark
+  frame reading as a flat one. The split is free and the crush is not — a
+  first pass pushed offset and power harder too and simply produced a darker
+  picture at a moment when readability was the complaint.
+- **Selective saturation**, the one deliberately artistic move: a flat
+  desaturation drains blood, ember eyes and brake lights along with everything
+  else. So the world drains and RED DOES NOT. The result is a near-monochrome
+  blue-grey night where the only saturated thing on screen is the thing trying
+  to kill you. Costs a dot product and a mix.
+
+**The look pass has NOT been seen on real hardware** — the browser extension
+dropped before it, and this is a pure look change, so that flag matters more
+than usual (C3).
+
+### The lights, and why they are cheap
+
+27 fps at 200 zombies with the beams on was the reading that started this. The
+cost model is the part worth remembering: **every shadow-casting light
+re-renders the WHOLE instance set**, because the prim pools set
+`frustumCulled = false` — a bounding sphere over world-spanning instances is
+meaningless. Three casters meant four full geometry passes per frame.
+
+- **ONE headlight beam, not two.** A `beam` is built per PART, so both lenses
+  put two shadow-casting spots 1.4 m apart in the scene. It also looked
+  *worse*: each cone is ~31 m across at 20 m, so the pair overlapped and each
+  one lit the other's shadow — two half-shadows with a small dark core, where
+  the night wants one long black silhouette. `headlights.test.ts` fails if
+  someone puts the pair back.
+- **The moon's shadow map is a tier lever now** (2048² at MEDIUM, ~4.4 cm per
+  texel over the ±45 m box, clear of the ~7 cm where coarse texels self-shadow
+  into stripes). The BOX is untouched on purpose: it is centred on the origin,
+  so shrinking it would take the warehouse's long shadow with it.
+- **`LampBeam.decay` 1.15** against three's physical 2 — on an inverse square
+  the tarmac at the bumper burns out while 40 m ahead is nearly black, which
+  is a photograph of a headlight rather than something you can drive by.
+- **The headlight toggle no longer freezes the game.** `LampSync` used to add
+  and remove spotlights as their group went active, and a WebGPU pipeline is
+  compiled against the scene's **light count** — so every press recompiled
+  every material in the world (the 1–2 s stall). Beams are now built when
+  their entity is first drawn, lit or not, and live until despawn; on/off is
+  `intensity` plus a frozen shadow map, and `BEAM_WARM_FRAMES` (8) gets the
+  depth pipelines compiled during load rather than under the first keypress.
+- **The zombies' eyes went 0xb01818 → 0xff2a2a.** Bone colours are lit by the
+  scene like any surface (no per-bone emissive channel), so under a 0.22 fill
+  the old red was simply black. They now hold a dull ember and FLARE when a
+  beam crosses a face.
+
+---
+
+## The horde
+
+`?horde=N` (solo only) sweeps the size against the fps readout without a
+rebuild and a CONTENT re-stamp per number. **The world ships 100** — halved
+from 200 when the post stack landed, because the horde is the CPU lever and
+the post stack is the GPU one, and sim+rig falls 8.5 → 5.9 ms.
+
+### Its cost, measured
+
+Swept on real hardware (Chrome/WebGPU), standing at spawn, ms per frame —
+**this table predates the query-layer work below and the post stack, and
+awaits a live re-sweep:**
+
+| zombies | sim | rig | GPU | sim+rig |
+|---|---|---|---|---|
+| 100 | 4.4 | 1.4 | 1.6 | 5.9 |
+| 200 | 6.4 | 2.1 | 4.0 | 8.5 |
+| 500 | 11.6 | 7.0 | 7.0 | 18.5 |
+| 800 | 17.7 | 7.0 | 8.1 | 24.7 |
+
+**This repo's standing assumption was backwards.** "Render is the larger half
+at ~200" is RETRACTED: sim beats rig beats GPU at every size measured, and the
+GPU never passes 8 ms even at 800 bodies and 1.45 M triangles. The rig LOD is
+doing its share and can be seen doing it: at 200, `rig.frame` costs 2.1 ms
+with a `lodCenter` and 23.4 ms without.
+
+### The crush is not the count ([ADR 0012](docs/decisions/0012-the-horde-is-not-a-sum-of-creatures.md))
+
+60 zombies packed ~3.5 m across cost **91.7 ms/tick** while the SAME 60 spread
+on the ring cost 4.1. Never the count; always the crowding — and 97 % of it
+was the awake doll (13 bodies, 12 motored joints).
+
+**Why ADR 0009's distance LOD could not touch it** is the part worth
+remembering. Every radius is satisfied when the mob is standing on you, so the
+policy says "keep all of them" exactly when that is unaffordable. And the veto
+had already fired anyway: `busy` included `st.seen === 1`, true of every
+creature that can see you — with the sleep radius dropped 20 m → 1.5 m, **0 of
+60 dolls even REQUESTED hibernation**. No tuning could have reached this; the
+shape of the policy was wrong.
+
+- **A doll also sleeps when it is HIDDEN** (`CreatureLod.hideRanks`) — a
+  creature behind 2 other bodies cannot be seen whatever its distance, and the
+  count is FREE because the sight ray already stepped past exactly those
+  bodies. Hysteresis on depth as on distance, with a clamp at 1: at
+  `hideRanks: 1` the eased threshold would be 0, `>= 0` is true of everything,
+  and a doll that slept could never wake.
+- **An ATTACK BUDGET** (`claimAttack`/`holdAttack`): a crush measured 8 of 60
+  winding up at once, and eight simultaneous 0.4 s telegraphs are a wall
+  rather than eight warnings. Two subtleties, both found by measuring: capping
+  *starts per tick* caps nothing (a 24-tick windup lets 24 ticks of starts be
+  in the air — a budget of 2 measured 12), and the token must be declared
+  BEFORE any early return or a cancelled swipe goes uncounted. Difficulty is
+  unchanged; the hits just stop arriving in a clump.
+- **They encircle instead of queueing**, each taking a slot off the direct
+  line, easing out over the last few metres so the ring closes instead of
+  orbiting. A crowd that flows around you interpenetrates less, and
+  interpenetration is what makes every query in a pile expensive.
+- **The crowd query stopped seeing sleeping dolls.** Each 0.9 m separation
+  query handed back 481 candidate colliders and 58,300 WASM→JS callbacks/tick,
+  and `crowdSep` discards all of them. `world.nearby` now passes Rapier a
+  `filterGroups` mask so colliders that collide with NOTHING are dropped in
+  the broadphase — **481.5 → 38.1 per query**.
+
+**60 packed: 91.7 → 14.7 ms/tick (6.3×).** Watched live at 40 dragged into the
+player's face: 10 dolls awake of 40, exactly 2 mid-windup, bodies drawing
+correctly, and it still killed the player. Legible, not defanged.
+
+### The query layer stopped allocating
+
+Profiled headless at 800 mostly-hibernating zombies: the zombie brains'
+SENSING out-cost the entire Rapier step — `raycast` 22 %, `nearby` 22 %,
+`capFor` 21 %, `entityIds` full-world scans 4 %, GC + closure creation ~19 %
+serving them. **The wall was never mostly physics; it was the JS wrapped
+around the queries.** Three engine levers (`6200744`), each measured by
+monkey-patching a live world before being built for real:
+
+- **Caps cached on the rec** (`BodyRec.caps`/`capNeutral`) — `capFor` built a
+  ~25-closure BodyCap per call, per proximity result, per ray hit. Safe the
+  way `groupBits` is safe (importState builds fresh recs, despawn drops them).
+- **A per-def id index behind `ctx.entityIds`**, keyed on an entities REVISION
+  counter, not the tick: ops of step N+1 share step N's post-increment tick
+  value, and a tick-keyed cache serves them stale.
+- **Sleepers stop paying wasm** (`BodyRec.dynamic`/`asleep`). `asleep` is a
+  HINT verified with one `isSleeping()` before it is trusted; `pinParts`, the
+  one mover that deliberately does not wake its target, clears it by hand.
+
+| headless ms/tick | before | after |
+|---|---|---|
+| 200 at rest | 9.9 | **5.2** (−48 %) |
+| 800 at rest | 33.6 | **15.0** (−55 %) |
+| 60-zombie crush | 10.4 | **3.2** (−70 %) |
+
+**NOT re-measured live** — node/tsx numbers; the browser baseline ran ~0.6× of
+them. After these, the profile says the next ceilings in order: Rapier's own
+step (~800 awake walking capsules), the ground-ray/wall-probe wrapper churn in
+far thinks, and the settled-quiet-tumble sleep.
+
+### The plan, phases 0–5 ([docs/horde.md](docs/horde.md))
+
+**horde.md has the full ledger, each phase carrying its measured results.**
+The short version:
+
+- **0 — the bench is a citizen** (`site/test/horde-bench.test.ts`, opt-in;
+  `rest`/`crush`/`dynamic`/`driving` scenes, `HORDE_PROF=<path>` for a
+  cpuprofile). Two traps it defends against, both of which produced wrong
+  numbers first: a crush **dissolves** during a long warmup unless the pawn is
+  pinned and healed (240 packed read 10.1 vs 16.5 ms), and **the machine
+  drifts** — the same commit measured 13.1 and 17.0 ms an hour apart, so
+  baseline and candidate must be run BACK TO BACK.
+- **1 — the crush curve halved** (crush 240 16.01 → **7.90**, crush 400 25.84
+  → **12.54**), by `ctx.peers` (one spatial hash per tick over root bodies,
+  built from `BodyRec.currPos` so it costs no wasm calls), the gaze on a
+  cadence, and `nearby(..., { minMass })`.
+- **2 — the Director** (`content/creatures/director/`): a bodyless, hub-driven
+  entity that MAINTAINS a population instead of placing one, on L4D's
+  four-state pacing (BUILD_UP → SUSTAIN → PEAK_FADE → RELAX), which moves the
+  RATE and never what a zombie is. ~0.3 ms at 800. **Pacing reads PRESSURE
+  where L4D reads damage** — a script cannot read another entity's state, so
+  it counts bodies on you through the phase-1 crowd index.
+- **3 became the LOITER** after the obvious mechanism measured impossible:
+  **Rapier wakes any translated body on the next step, even with
+  `wakeUp: false` and even ghosted**. A hibernated wanderer rests 8–20 s
+  between 3–8 s legs — one zero-velocity write then silence. Gated on
+  hibernation, after the ungated version parked 59 awake dolls in the pawn's
+  wake band and DOUBLED rest-200. Honest win: rest-800 −8 %, awake bodies
+  2.4k → ~950; the plan's ≤ 6 ms at 800 is RETIRED as unreachable while far
+  bodies stay physical.
+- **4 — the flow field** (ADR 0013): sparse 1 m raster from static colliders,
+  budgeted multi-goal BFS, 8-neighbour descent that cannot cut a masonry
+  corner. Cost invisible at 200 and 800. The L4D invariant — nowhere a pawn
+  can stand that a zombie cannot reach — is now a TEST.
+- **5 — the hidden-body render tax.** Zero-writes latch once (was 2,800/frame
+  at 200), instanceMatrix uploads are dirty-tracked, all-hidden pools go
+  `visible = false`. Goldens byte-identical. Fps effect **unwatched**.
+- **6 (interest management + single-part quantization) is deliberately NOT
+  started** — gated on the live pre-flight.
+
+**The phase-2 regression is the lesson worth keeping:** the Director shipped a
+5× regression at 800 (12.9 → 65.0 ms/tick) and it went unnoticed for three
+commits, because phase 2 was verified at 200 and the fault only appears at
+scale. The tell was in the bench output all along, in the `hib` column (367 of
+745 hibernating where it should be 794 of 800). The worst of the three causes:
+**the trail veto ate the horde** — ADR 0009 lets a `seen` mark hold a doll
+awake, which is right for a few investigators and catastrophic once the
+Director MARKS its spawns (378 awake dolls instead of 6).
+
+Three more Director bugs, every one found by watching it live while six green
+tests said it was fine: nothing retired (`st.seen` cleared only on ARRIVAL, so
+a crowd that watched you once was forever ineligible); nothing spawned (it
+counted the WORLD's zombies, not the ACTIVE SET inside the band); and they
+milled (placed correctly and told nothing — forty seconds later the nearest
+was still 35 m out). **Test the systems that decide WHEN by moving the player,
+not by asserting a return value.**
+
+### The horde is a PLACE, it comes apart, and no two walk alike
+
+[docs/horde-procgen.md](docs/horde-procgen.md) asks what GENERATED characters
+and animation buy at scale, and why nothing runs on the GPU. Its Part 6 ranks
+work by what a player would feel; the top three have landed and **none has
+been seen on real hardware**.
+
+**Population is a property of PLACE.** L4D's idea with the bookkeeping
+deleted: their wanderers are an integer per nav area. Ours does not have to be
+*stored* at all — a generated character is a seed, so a sector's population is
+a pure function of where that ground is (`creatures/kit.ts` `sectorPop`). No
+ledger object, nothing to serialize, nothing to leak. `target` stops being a
+quota and becomes a **ceiling**: thin ground settles at 60 where thick fills
+to 120. **Two octaves, and the second is load-bearing** — per-sector white
+noise reads as uniform, because a 95 m band averages ~110 independent draws,
+so a 128 m district sets the mood and a 16 m sector jitters inside it (**3.4×
+near-field spread**; walking 400 m north swings the 40 m count 23 → 64). The
+per-spot sector gate does NOT work alone: bodies vacate their birth sectors
+within a minute, so the TOTAL has to be bounded where bodies ARE. Depletion is
+deliberately not built — killing here is a 10 s dirt nap and a rise.
+
+**Limbs come off** ([ADR 0015](docs/decisions/0015-a-limb-is-a-row-in-a-table.md)).
+A drawn limb is a row in the rig's bone table, a physical one is a row in the
+doll's part table, and the joint between them is the `detach` op that already
+existed for the truck's bumper — so dismemberment is a table edit rather than
+a mesh pipeline. A part whose joint is gone becomes DEBRIS: out of the doll's
+layout, un-ghosted so it lands, and its **tone lane pinned at 0** — which is
+the entire render half, because the rig blends a tracked bone toward its doll
+part by 1 − tone. Nothing in the renderer learned what a severed limb is. The
+limb comes from GEOMETRY, not `hit.part`: an upright doll is ray-invisible, so
+a bullet hits the capsule. Whole limbs only; a lethal headshot always
+decapitates. **It is the horde's only permanent progress** — you cannot kill
+them for good; you can take them apart.
+
+Three traps, all hit first ([ADR 0015](docs/decisions/0015-a-limb-is-a-row-in-a-table.md)
+has them in full): a detach is an **OP**, so a limb treated as debris the tick
+it ASKED left at **~400 m/s** while the joint was still holding; the hibernate
+guard had to learn about severed lanes, or one lost arm keeps that body's doll
+awake for life on exactly the bodies a player shoots at; and `onLocalDetach`
+was wired for nobody who needed it — the same hole `onLocalHitRequest` had,
+for the third time.
+
+**A ruined leg drags, and every body walks differently.** The same ledger read
+as a gradient instead of a threshold: a damaged leg drags before it comes off
+and never stops after — **13.3 m against 5.9 m** over 600 ticks. Nothing new
+crosses the wire; the drag IS the doll's tone lane capped at `SLACK_LEG`. And
+the crowd stopped marching in lockstep: every rig started its gait phase at 0
+and integrated the same dt, so a hundred zombies at one speed put the same
+foot down on the same frame — the strongest "these are copies" tell a horde
+has. `RigDef.signature` derives phase offset, stride (±12 %) and a personal
+limp from the entity id alone. **Opt-in per def**, because keying on `ent.id`
+globally would give the goldens' pawn a nonzero phase and move every digest.
+
+### The field is packs, and the density is its own knob
+
+The field was one golden-angle sunflower over the whole map — even coverage,
+which is exactly what reads as EMPTY. The spiral now places **pack centres**
+(`PACK_SIZE` 7, `PACK_SPREAD` 3.5 m), each with a huddle on a spiral of its
+own, rotated per pack. Median nearest-neighbour distance **fell to 2.2 m** —
+shoulder to shoulder, still clear of `CROWD_RADIUS` 0.9. Free, as it happens:
+200 in packs is 6.73 ms/tick against 7.41 for the even spread.
+
+**`DENSITY_REF` (2026-08-14 review).** `R_OUT` used to normalize on
+`HORDE_DEFAULT`, which made the field's DENSITY move one-for-one with the
+shipped COUNT — so halving the default to 100 silently pushed pack centres
+from a measured 14.0 m apart to 27.1 m, re-opening the "far too spread apart"
+report the packs exist to answer, and made `?horde=200` a 90 m field where
+every recorded sweep used 58 m. The reference is now pinned at 170
+independently of the default: count and spacing are two knobs, and
+`horde.test.ts` sweeps the pack gap at 100/200/500/800 so neither can move the
+other again.
+
+### Other horde facts worth keeping
+
+- **"They hit us in fly mode."** Every range in the zombie brain is
+  HORIZONTAL — `√(dx² + dz²)` with no vertical term — which is right for
+  walking toward someone on a ramp and flatly wrong for hitting them. A pawn
+  hovering 30 m up read as distance ZERO to the crowd underneath.
+  `SWIPE_LIFT` (2.0 m) gates the windup and the strike; it is **not** a sight
+  limit, so they still gather below. Confirmed live: 0 windup-ticks at 30 m,
+  634 at ground level.
+- **Only STATIC geometry conceals.** The sight ray used to stop on the first
+  hit of any kind, so riding the truck made you invisible to the whole map and
+  the horde was blind to itself (the front rank ate the rays). A dynamic hit
+  is now stepped past, `SIGHT_HOPS` deep.
+- **The wire ceiling is gone.** `collectOwnedStates` drops TRAILING parts whose
+  transform has been bit-identical for `STREAM_STILL_HOLD` (12 ticks — several
+  snapshots, so the replica has certainly received the pose they settled at).
+  No protocol change: the receiver already applies parts positionally.
+  **741 → 65 B/entity · 144.7 → 12.7 KiB per snapshot · 2.83 → 0.25 MiB/s per
+  client (11×).**
+- **The floating limb, and the leash.** A doll is thirteen bodies held by
+  twelve joints, and a hard enough impulse blows them apart — measured on a
+  horde being driven through, a **forearm 151 m from its own pelvis**.
+  Pre-existing, not the crowd LOD: with `hideRanks: 0` the separation is
+  *worse*. `leashDoll` hauls any part past twice its rest reach back and
+  strips the outward velocity, and it runs BEFORE the dormancy early-return,
+  because a doll that blows apart and then goes dormant stays blown apart. At
+  the truck's top speed (14 m/s): 0 of 800 frames show a floating limb; at
+  boost (22 m/s), 294 of 800 remain. A velocity clamp was tried for the
+  residual and REVERTED — at 30 m/s it provably never fired and yet still
+  moved `corpse-pose`'s settled arms.
+- **Driving cost, and the three levers.** ~0.12 ms/tick per ragdolling body,
+  six times a hibernating one, each lasting the full 10 s dirt nap. The
+  collider cache took the 200-zombie baseline 9.9 → 6.5 ms/tick; the quiet
+  tumble (`DollState.quiet`, budgeted and distance-gated, re-derived every
+  tick and never latched) took 40 simultaneous ragdolls 11.70 → 8.17.
+  **What did NOT improve:** the marginal cost of a ragdoll is still ~0.12 ms
+  even with 53 of 59 quiet — the behaviour stack was not the bulk of it;
+  thirteen dynamic bodies colliding with the world is.
+- **The wake twitch is fixed.** A hibernating doll parks with tone 1, so the
+  tick it woke, the zombie's slack caps slammed tone to 0.55 and made the doll
+  45 % visible while its arms were still being hauled from the rest layout
+  into the shamble. The caps now ease in over `WAKE_EASE` (26 ticks).
+
+---
+
+## The pawn, the guns, the truck
+
+### The pawn
+
+Settled machinery, documented where it lives — [ragdoll.md](docs/ragdoll.md),
+[getup.md](docs/getup.md), ADRs 0004–0008. What is worth carrying here:
+
+- **A 13-part / 12-joint / 24-DOF active ragdoll** with per-region muscle TONE
+  replicated in three bytes ([ADR 0006](docs/decisions/0006-tone-is-replicated.md)),
+  guarded in **both** directions. **Bodies come in sizes**
+  ([ADR 0007](docs/decisions/0007-bodies-come-in-sizes.md)): one `morph` spawn
+  param sizes capsule, mass, tuning, doll, get-up, skeleton, camera framing,
+  IK guards and gear anchors — and an identity morph is byte-exact, so the
+  goldens pin every refactor. `?morph=` presets for live testing.
+- **Euphoria-class hit reactions** are all in ([combat-feel.md](docs/combat-feel.md)
+  Part 2) — wound clutch, leg buckle, vehicle band, reaction identity, the
+  mortal beat, the protect-the-head curl, and anticipation (arms up 4.69 m
+  before an 8 m/s vehicle arrives). Measured headless; **none watched.**
+- **The stock pawn wears a VRM** (`content/pawn/body.vrm`) — swapped
+  2026-08-13 and **not yet seen on screen**. The previous "SeedonHusk" file is
+  preserved byte-identical as `body-dhin.vrm`; the new file's ASSETS.md
+  provenance row is deliberately BLANK and wants filling before the repo stops
+  being private.
+- **A VRM would break dismemberment** (researched, not built): the retarget is
+  rotation-only, so a severed arm's bone rotates but stays on the shoulder,
+  and `replacedEntities` suppresses every prim so the fallen piece is drawn by
+  nobody. Avatars also have no distance LOD and cannot be instanced (~200 draw
+  calls at horde 200 vs ~1). `ViewDef.model` (GLB) is per-PART rigid binding
+  so it KEEPS dismemberment by construction. The path that gets both is the
+  reserved-and-empty `RigRenderer.skinnedBones` seam (schizo ADR 0024).
+  **A four-way choice was offered and deferred.**
+- **Multiplayer is hardened through a live two-player arc** and the fixes are
+  in [netcode.md](docs/netcode.md). The two worth remembering: the predictor
+  must shift its in-flight history after every correction (un-shifted, a
+  gain-≥1 loop compounded banks 0.3 m → tens of km under sustained contact),
+  and reconcile snaps disarm the pawn's Δv detector (`ctx.wasCorrected` — 885
+  local-only stagger ticks against zero on the hub before it). Untested beyond
+  localhost: real-internet RTT, and the crowd-shove FEEL.
+
+### Guns
+
+- **The skyward rifle is dead.** The drawn rifle sat **57° above the sim pin**
+  during aimed fire on the move (`site/test/gun-pose.test.ts` measured it).
+  ADR 0014's addendum has the three fixes — the grip wrist cone, elbow absorb
+  before the wrist conform, and a gated support-hand IK refinement. Divergence
+  is now ≤ ~6° everywhere, zero frames over 30° (was 94).
+- **The gun is IN the hand — ADR 0014.** It used to float **1.9 cm out of the
+  hand walking, 3.8 cm aiming, 9.0 cm during recoil**. The static pass now
+  inverts the grip socket off the wielder's real posed `handR`, and
+  `remapPoint` publishes the exact sim→drawn delta so muzzle FX ride the drawn
+  barrel. Contact is an invariant (`wield-contact.test.ts`: < 1 mm).
+  Ballistics stay aim-true — the crosshair is truth; the weapon is theatre.
+- **Point-shoot hip-fire** on both guns (firing un-aimed raises the gun and
+  aligns the muzzle to the look, within ~4°), and the rifle's ready carry is
+  genuinely **two-handed** (the off hand went from 15 cm off the wood to
+  0.3 cm walking).
+- **An F-toggled flashlight on both guns**: a `light` latch in the gun's own
+  state (OFF at spawn, persists through stow/drop — a tossed lit gun keeps
+  lighting where it lands), thrown by LampSync as ONE narrow shadow-casting
+  beam per gun. Cost pass: **512² shadow maps** (¼ the fill; the blob softens,
+  which IS the spook), and a **holstered lit gun stops throwing its beam** — a
+  worn torch pointed a full uncullable depth pass into its wearer's back.
+  Verified the WebGPU node renderer honors `shadow.autoUpdate`, so an OFF beam
+  was already free. Known caveat: with a VRM bound, the beam parks at the SIM
+  gun pose, not the remapped drawn one.
+- **F is the LIGHTS key everywhere.** It was triple-booked (toss / throw /
+  headlights): a new `Buttons.LIGHT` bit rides F, **THROW moved to G**, and
+  the vehicle headlight latch reads LIGHT. The "unhitch first" notice moved
+  from F to X, where recover actually lives.
+
+### The truck
+
+- **The driver fits**, and the cause was a body mismatch rather than physics:
+  the cab was dimensioned around the PRIM skeleton while the player is drawn
+  as a VRM whose crown sits **1.036 m above its hips** against the prim's
+  ~0.79. Fixed at the roofline (`CAB_LIFT` 0.26, one knob), not by sinking the
+  seat. **Watched live.** The body was then reproportioned to match, from one
+  shoulder line (`SHOULDER` 1.67) that the beltline, hood, grille, fenders,
+  lights, mirrors and taillights all derive from; the skin was closed (flank
+  uncovered-runs 37 → 6, 5 of the 6 correct open air) and the shutlines
+  aligned on one `SKIN` plane.
+- **⚠ Truck stability is CHAOTIC.** Sub-kilo mass changes flip the drift and
+  weave guards, and the response is non-monotonic (rise 0.063 at 8, 0.117 at
+  6, 0.006 at 4 — a ~20 Hz oscillator). Two closures TOGETHER put the drift
+  through its guard while either alone was fine. Every knob records its full
+  sweep and says to RE-SWEEP rather than nudge. Best measured margins: slip
+  0.375 · level 0.990 · rise 0.0004 · |vy| 0.300.
+- **`site/test/blueprint.test.ts`** draws the truck's real spawned bodies as a
+  to-scale orthographic blueprint (`BLUEPRINT_OUT=/tmp/t.svg npx vitest run
+  site/test/blueprint.test.ts`, skipped without the env var). Built because a
+  minimised Chrome pauses rAF — and it turned out to be the better instrument
+  for judging proportion anyway.
+- **The truck is silent** — both placeholder synth loops are gone, pending
+  real recordings. Re-adding is an `audio: {}` block in the truck's view.
+- Zombies can claw a driver through the cab — deliberate for now: parking in a
+  horde should hurt. Say so if it reads wrong.
+
+---
+
+## Owed to eyes
+
+**Nothing since the horde plan's phase 1 has been seen on a screen.** The
+Chrome window was hidden through those sessions — `document.hidden` parks rAF
+and the app cannot even boot in that state — so every live probe failed. This
+is the repo's largest debt and it front-runs all new work.
+
+**The pre-flight** ([docs/horde.md](docs/horde.md) part 6), in order:
+
+1. The `?horde=N` fps sweep with the ` sidebar, and the `?gfx=` preset sweep
+   beside it. **Restart `dev:server` and hard-reload first — the stamp moved.**
+2. Play the Director: is it endless? are spawns ever witnessed? does the relax
+   valley arrive? Does the frame tightening give a wave away before it lands —
+   the risk the Director↔vignette coupling introduces?
+3. The loiter's look — a crowd at rest, or a field of statues?
+   (`REST_MIN`/`REST_JITTER` in `zombie/entity.ts` are the dials.)
+4. Waves routing around the warehouse; a boost drive-through.
+5. A two-player localhost match.
+
+**And the things only eyes can judge, added since:** whether a limp reads at
+prim scale · whether an arm coming off reads in fog at night · whether the
+density geography is legible while walking · the new rifle carry and the
+hip-braced stock against the VRM torso · flashlight angle/intensity/decay
+(first guesses) · gun-in-hand while sprinting/aiming/firing · the tossed-gun
+handoff · the new VRM avatar anywhere at all · aim DoF · the damage ramp while
+actually moving · headlights through the mist · whether MEDIUM is too dark to
+fight in · **whether the field is too sparse at the shipped 100** · wrists and
+fingers on a walk cycle · a holstered gun on a hip at canonical and giant · a
+sized body in motion, above all the get-up.
+
+**Read [docs/performance.md](docs/performance.md) before taking a number.**
+Three obvious ways to measure this all lie plausibly: a backgrounded tab
+reports noise (HIGH read *cheaper* than MEDIUM that way), reloading between
+settings is not an A/B (a dead-and-ragdolling pawn cost 18 fps on the SAME
+preset — as large as the entire preset range), and fps is useless at all
+because it is vsync-capped. Switch settings in the sidebar within one page
+load and read `gpuMs`; it reproduces to ±0.1 ms.
+
+---
+
+## What is next
+
+**[PLAN.md](PLAN.md) is the backlog** — every open item, ordered by what gates
+what, one line each with a pointer to the doc that owns it. It holds no facts
+and no numbers on purpose; this file holds those. The split is what stops the
+two contradicting each other, which is exactly how the previous PLAN.md died.
+
+The short version: **the live pre-flight above gates everything**, and the
+work behind it is multiplayer hordes, then shipping (deploy → MatchDO → a
+second site), then the game itself.
+
+## Open, measured
+
+- **Ragdoll limbs can tunnel thin obstacles.** 5/20 crashes against a 0.18 m
+  panel put a limb through it; 1/20 left the whole right arm on the far side —
+  the reported "arm stuck in the object". CCD is measured and **rejected**: it
+  tears the hip 0.430 m open in ordinary tumbles and breaks the get-up
+  ([ragdoll.md §10](docs/ragdoll.md) has the table). The real fix is a swept
+  test that respects the constraint chain.
+- **A SETTLED body's muscles are ~inert.** A commanded knee fold at 4× gain
+  moves a settled shin 9 mm, while the same motors demonstrably reach their
+  targets in a TUMBLE. The shot-while-down press, the death clutch and the
+  settled writhe are all gated on this. Suspects: Rapier sleep despite wake
+  calls; solver warm-start at rest.
+- **The avatar hip correction is applied along world Y** where it was derived
+  along the body's axis — identical upright, differs only under a wallrun's
+  32° tilt. Rotating it into the pelvis frame has its own failure mode through
+  a get-up, so it is named rather than guessed at.
+- **A big body's rise is more violent than proportional**: the get-up
+  interrupt guard has 1.02× of margin at 1.8× against 2.0× at 1×. Fixing it
+  means smoothing the rise — feel work, on hardware.
+- **Still open from phase 2:** spawn visibility as a real occlusion test
+  rather than a distance.
+- **Never measured:** bloom at full res; solo fps beyond ~300 zombies live; no
+  soak/bot harness has been ported to this kit (the ancestor's soak bots are
+  how fy found its O(N²) fanout melt at ~40 clients — rebuild that shape
+  against `site/server.ts`).
+
+## Deliberately not done, with reasons
+
+- **The ground-probe cache and the settled quiet-tumble sleep** — targets were
+  met without them, and the `driving` bench scene prices the tumble lever
+  honestly: 200 zombies driven through cost 14.1 ms/tick with a peak of 10
+  simultaneous ragdolls, ~10 % of that tick. Real, but not the wall.
+- **Capability opt-outs on creature LOD** ([ADR 0010](docs/decisions/0010-creature-lod-is-distance-not-capability.md))
+  — measured and declined. The passes serving seats / wielding / gear already
+  gate on def SHAPE and cost 0.08 ms/frame at 500 creatures all together. A
+  flag vocabulary would be a second source of truth for what the def says.
+- **`renderer.shadowMap.type` is `PCFSoftShadowMap`**, the most expensive
+  filter three offers, and dropping the moon's `castShadow` entirely at night
+  would delete a whole full-scene depth pass. Both change the baseline look,
+  so neither was taken unilaterally.
+- **Accounts / cloud saves / matchmaking / a portal.** Local-first design
+  keeps the door open; build it when a game needs it, not to have it.
+- **A CLI, codegen, or a scaffolder.** "Copy the repo" is the scaffolder —
+  that is what copy-portability buys, and a generator would be a second
+  definition of the folder shape that could drift from the checked one.
+- Smaller standing ones, each with its reason at its own site: the pre-0027
+  swap plumbing (an ADR, not a cleanup — `reqRagdoll` is a wire message), the
+  two stagger-entry behaviours (feel changes), merging the `Grip.FOOT_*` bits
+  with the step windows (they answer for different things; the seam between
+  them is a test instead), and velocity-integrated root motion (ADR 0004 —
+  open-loop where our latched anchors are self-correcting).
+
+## Known-honest gaps
+
+- The `grip` friction experiment was a **negative result** and is recorded as
+  one in [getup.md §13](docs/getup.md) — the sliding it was meant to fix did
+  not exist, and the attempted fix measured worse. The channel was kept for
+  what it does do; the friction application was removed.
+- The content-altitude guard has a temporary off switch (`npm run guard:off` /
+  `guard:on`, RULES A6); `npm run check` names it on every run while thrown.

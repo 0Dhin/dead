@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/content-guard.mjs",
+            "timeout": 10,
+            "statusMessage": "content-altitude guard"
+          }
+        ]
+      }
+    ]
+  }
+}

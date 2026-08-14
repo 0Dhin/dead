@@ -1,0 +1,195 @@
+import * as THREE from 'three'
+import { DT, LocalSequencer, PILOT_SEAT, Registry, SimWorld, gearOps, qIdent, seatEnterOps, unseatOps } from '@schizo/engine'
+import { humanoidIdentity } from '@schizo/body/identity'
+import { PrimPools, RigRenderer } from '@schizo/client'
+import type { Views } from '@schizo/client/def'
+import type { Scenario } from './scenarios'
+
+/**
+ * The puppet stage: a REAL offline sim (same boot as `?offline` in app.ts)
+ * plus the real rig/pools, driven by a scenario's input script. No netcode,
+ * no HUD, no tools — and nothing here is imported by the game (the
+ * editor-guard test enforces it).
+ *
+ * Scrub model (plan §4): `stepTo(t)` = reset + replay 0..t. A reset boots a
+ * FRESH SimWorld through the same op sequence — `importState` is fresh-world
+ * only (late-join baseline), and determinism makes re-running the ops
+ * identical anyway: same seed + same ops → the same world, every time. The
+ * rig replays deterministically too (golden test's replay case), with
+ * Math.random pinned to a reseeded PRNG below. Old bodies are unhooked from
+ * the pools explicitly — a discarded world never emits removal events.
+ */
+
+const CLIENT = 1
+const RNG_SEED = 0x5eed
+
+/** Editor-global: cosmetic jitter (blink, idle breaks) must scrub
+ *  deterministically, so the studio owns Math.random. Reseeded per reset. */
+const mulberry32 = (seed: number) => (): number => {
+  seed |= 0
+  seed = (seed + 0x6d2b79f5) | 0
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+let rand = mulberry32(RNG_SEED)
+Math.random = () => rand()
+
+export interface Stage {
+  /** Reassigned by reset() — always read through the stage, never capture. */
+  world: SimWorld
+  rig: RigRenderer
+  pools: PrimPools
+  pawnId: number
+  scenario: Scenario
+  /** Advance one timeline tick (deterministic: fixed DT, alpha 1). */
+  stepOne(t: number): void
+  /** Jump the stage to timeline tick t: reset + replay. `onTick` fires after
+   *  every replayed tick — the ghost capture rides it. */
+  stepTo(t: number, onTick?: (tick: number) => void): Promise<void>
+  /** Back to timeline tick 0 (loop restarts ride this too). */
+  reset(): Promise<void>
+  /** Free the wasm-side world — the stage is dead after this (scenario switch). */
+  dispose(): void
+}
+
+/**
+ * `pack` is the content the harness stages — a registry of defs and their
+ * views — and it is REQUIRED. The stage does not pick.
+ *
+ * It used to default to the engine's frozen test fixtures, which is how a
+ * package meant to be shared with a dev tool ended up importing two other
+ * packages' `test/` directories. Every caller but one was already passing its
+ * own registry anyway (the pawn package stages the LIVE pawn def against the
+ * same scenarios, which is exactly what golden-parity compares), so the
+ * default was serving a single test and coupling everything else.
+ */
+export async function buildStage(
+  scenario: Scenario,
+  scene: THREE.Scene,
+  pack: { registry: Registry; views: Views },
+): Promise<Stage> {
+  const pools = new PrimPools(scene)
+  const rig = new RigRenderer(pools, pack.views)
+
+  let pawnId = 0
+  let seq = new LocalSequencer()
+  const boot = async (): Promise<SimWorld> => {
+    rand = mulberry32(RNG_SEED)
+    const world = await SimWorld.create({ registry: pack.registry, seed: 7, localClient: CLIENT })
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const propIds = (scenario.props ?? []).map((p) =>
+      seq.spawn(p.def, p.pos, qIdent(), 0, p.size !== undefined ? { size: p.size } : undefined),
+    )
+    pawnId = seq.spawn('player', scenario.spawnPos ?? [0, 2.2, 0], qIdent(), CLIENT, {
+      ...humanoidIdentity(CLIENT),
+    })
+    seq.submit({ t: 'possess', id: pawnId, client: CLIENT, seat: PILOT_SEAT })
+    world.step(seq.drain())
+    // Freeze AFTER the spawns exist — walls and obstacles must not be shoved.
+    ;(scenario.props ?? []).forEach((p, i) => {
+      if (p.freeze) seq.submit({ t: 'freeze', id: propIds[i], on: true })
+    })
+    // seatIn: boot the pawn straight into a named seat (same op triple the
+    // mirror's E-flow would emit — deterministic, so backward scrub replays it).
+    if (scenario.seatIn) {
+      const target = propIds[scenario.seatIn.prop]
+      const sd = world.entities.get(target)?.def.seats?.[scenario.seatIn.seat]
+      if (sd) {
+        for (const op of seatEnterOps({ pawnId, targetId: target, seat: scenario.seatIn.seat, client: CLIENT, drives: sd.drives === true })) seq.submit(op)
+      }
+    }
+    world.step(seq.drain())
+    // The offline mirror (same as ?offline in app.ts): seats, gear, claims
+    // and rests all flow as ops through the local sequencer — without these
+    // hooks a scenario can't sit in a truck or equip a weapon.
+    const s = seq
+    const pawn = pawnId
+    world.reconfigure({
+      onLocalTake: (id) => {
+        const ent = world.entities.get(id)
+        if (ent) s.submit({ t: 'claim', id, holder: CLIENT, seq: ent.authSeq + 1 })
+      },
+      onLocalRest: (id, parts) => {
+        const ent = world.entities.get(id)
+        if (ent) s.submit({ t: 'rest', id, seq: ent.authSeq, parts })
+      },
+      onLocalSeatRequest: (id, seat) => {
+        const ent = world.entities.get(id)
+        const sd = ent?.def.seats?.[seat]
+        if (!ent || !sd) return
+        if (ent.occupants[seat] !== undefined) return
+        if (sd.drives && ent.possessedBy !== null) return
+        for (const op of seatEnterOps({ pawnId: pawn, targetId: id, seat, client: CLIENT, drives: sd.drives === true })) s.submit(op)
+      },
+      onLocalUnseat: () => {
+        for (const ent of world.entities.values()) {
+          for (const [seatName, who] of Object.entries(ent.occupants)) {
+            if (who !== CLIENT) continue
+            const sd = ent.def.seats?.[seatName]
+            for (const op of unseatOps({ pawnId: pawn, targetId: ent.id, seatName, client: CLIENT, drives: sd?.drives === true, despawnOnExit: sd?.despawnOnExit === true })) s.submit(op)
+            return
+          }
+        }
+      },
+      onLocalGearRequest: (id, slot, item) => {
+        if (world.validGear(id, slot, item)) for (const op of gearOps({ wearerId: id, slot, item })) s.submit(op)
+      },
+    })
+    return world
+  }
+
+  const stage: Stage = {
+    world: await boot(),
+    rig,
+    pools,
+    pawnId,
+    scenario,
+    stepOne(t) {
+      scenario.at?.(stage.world, stage.pawnId, t)
+      stage.world.setInput(CLIENT, scenario.input(t))
+      stage.world.step(seq.drain()) // mirror hooks queue ops between ticks
+      rig.frame(stage.world, 1, DT)
+      // Write the instance matrices too. Every user of this stage until the
+      // studio read bone transforms and never looked at a pixel, so nothing
+      // noticed the draw was frozen at spawn — including, memorably, the
+      // hide that `rig.frame` had just requested for the pawn's capsule,
+      // which is consulted HERE and nowhere else.
+      pools.frame(1, stage.world.bodies.values(), DT)
+    },
+    async reset() {
+      // The old world is abandoned, not stepped — unhook its render side by
+      // hand, then FREE it: each Rapier world lives on the wasm heap, which
+      // only grows, so an undisposed world per wrap/scrub crashes the tab
+      // within minutes (this was the studio's "scrubbing crashes it" bug).
+      for (const rec of stage.world.bodies.values()) pools.remove(rec)
+      rig.reset()
+      stage.world.dispose()
+      stage.world = await boot()
+      stage.pawnId = pawnId
+    },
+    dispose() {
+      for (const rec of stage.world.bodies.values()) pools.remove(rec)
+      rig.reset()
+      stage.world.dispose()
+      // …and take the pool meshes out of the SCENE. A stage owns render
+      // objects as well as a physics world, and only the world was being
+      // freed: the studio switches scenario by disposing a stage and booting
+      // the next one into the same scene, and the old stage's instanced
+      // meshes stayed behind, frozen at their last frame, drawn over the top
+      // of the new one.
+      pools.dispose()
+    },
+    async stepTo(t, onTick) {
+      await stage.reset()
+      for (let i = 0; i <= t; i++) {
+        stage.stepOne(i)
+        onTick?.(i)
+      }
+    },
+  }
+  return stage
+}

@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest'
+import { emitterFrame } from '@schizo/client'
+
+/**
+ * The audio decision core, headless (WebAudio plumbing is the browser's):
+ * loop gain/rate derive from replicated facts, one-shots fire on EDGES of
+ * the anim-intent lanes — never on level, so a held flag plays once.
+ *
+ * The engine-loop case used to read the TRUCK's own spec, which coupled a
+ * framework contract to one item's taste in sounds — and broke the day the
+ * truck went deliberately silent (its placeholder loops were the wrong
+ * sounds; see its view.ts). The spec below is the same shape the truck's
+ * was, so the contract stays pinned and content stays free.
+ */
+
+describe('audio emitters (derived state)', () => {
+  it('an engine loop idles silent, wakes with a driver, revs with speed', () => {
+    const em = {
+      src: 'engine.wav',
+      part: 'chassis',
+      drive: (s: { possessed: boolean; speed: number }) => ({
+        gain: s.possessed ? 0.35 + Math.min(0.65, s.speed / 18) : 0,
+        rate: 0.8 + Math.min(1.1, s.speed / 14),
+      }),
+    }
+    const prev = { flags: 0, actionSeq: 0 }
+    const base = { animFlags: 0, animState: 0, maxWheelSlip: 0 }
+
+    const parked = emitterFrame(em, { ...base, speed: 0, possessed: false }, 0, 0, prev)
+    expect(parked.drive!.gain).toBe(0)
+
+    const idling = emitterFrame(em, { ...base, speed: 0, possessed: true }, 0, 0, prev)
+    expect(idling.drive!.gain).toBeGreaterThan(0.2)
+
+    const cruising = emitterFrame(em, { ...base, speed: 12, possessed: true }, 0, 0, prev)
+    expect(cruising.drive!.gain).toBeGreaterThan(idling.drive!.gain)
+    expect(cruising.drive!.rate).toBeGreaterThan(idling.drive!.rate)
+  })
+
+  it('one-shots fire on flag RISE and action seq bumps only', () => {
+    const em = { src: 'x.wav', onFlag: 1 << 2, onAction: 3 }
+    const prev = { flags: 0, actionSeq: 0 }
+    const s = (flags: number) => ({ speed: 0, possessed: false, animFlags: flags, animState: 0, maxWheelSlip: 0 })
+
+    expect(emitterFrame(em, s(0), 0, 0, prev).fire).toBe(false)
+    expect(emitterFrame(em, s(1 << 2), 0, 0, prev).fire).toBe(true) // rise
+    expect(emitterFrame(em, s(1 << 2), 0, 0, prev).fire).toBe(false) // held — no retrigger
+    expect(emitterFrame(em, s(0), 0, 0, prev).fire).toBe(false) // fall
+    expect(emitterFrame(em, s(0), 1, 3, prev).fire).toBe(true) // action seq bump, matching id
+    expect(emitterFrame(em, s(0), 1, 3, prev).fire).toBe(false) // same seq — no retrigger
+    expect(emitterFrame(em, s(0), 2, 9, prev).fire).toBe(false) // bump, different action
+  })
+
+  it('an onAction ARRAY matches any of its ids (the flinch block — HIT-4)', () => {
+    const em = { src: 'hurt.wav', onAction: [8, 9, 10, 11] }
+    const prev = { flags: 0, actionSeq: 0 }
+    const s = { speed: 0, possessed: false, animFlags: 0, animState: 0, maxWheelSlip: 0 }
+
+    expect(emitterFrame(em, s, 1, 9, prev).fire).toBe(true) // in the block
+    expect(emitterFrame(em, s, 2, 11, prev).fire).toBe(true) // another member
+    expect(emitterFrame(em, s, 3, 12, prev).fire).toBe(false) // outside it
+    expect(emitterFrame(em, s, 3, 9, prev).fire).toBe(false) // no seq bump — silent
+  })
+})

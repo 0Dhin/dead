@@ -1,0 +1,213 @@
+import * as THREE from 'three'
+import {
+  clamp,
+  qFromYawPitch,
+  qRotate,
+  smoothstep,
+  vAdd,
+  vDot,
+  vLen,
+  vScale,
+  vSub,
+  type ExternalBodyRef,
+  type SimWorld,
+  type V3,
+  geomHalfExtents,
+} from '@schizo/engine'
+import type { InteractionPolicy } from '../api'
+import { sampleBodyPose, type PrimPools } from './pools'
+
+/**
+ * The single source of truth for "what is the crosshair on": one camera-ray
+ * probe per frame feeds (a) input aim correction, so the pawn's eye ray
+ * converges on exactly the crosshair point, (b) the reactive crosshair state,
+ * and (c) the target highlight (instance tint + OBB brackets). Classification
+ * mirrors the pawn script's ray and rules through the InteractionPolicy the
+ * pawn machinery exports (grabRange, canCarry, interactRange), so what the
+ * cursor promises is what the sim does on the action tick.
+ */
+
+export type CursorState = 'none' | 'beam' | 'carry' | 'interact' | 'holding'
+
+const AIM_FAR = 100
+/** Below this eye→point distance the correction aims backwards — skip it. */
+const MIN_CORRECT_DIST = 1.2
+// Fade the aim-true correction OUT as the crosshair nears a wall. Close in, the
+// eye→point parallax is huge and hypersensitive to camera/position jitter, so the
+// corrected yaw snaps the pawn's facing back and forth (worst with an off-center
+// camera; a centered camera has no offset, hence no correction, hence no glitch).
+// Below FADE_NEAR we use the raw mouse yaw; above FADE_FAR, full aim-true; smooth
+// between. TO ROLL BACK without reverting: set FADE_NEAR = FADE_FAR = 0 (→ weight
+// always 1 = original always-on correction).
+const FADE_NEAR = 2.5 // m — crosshair distance below which correction fully fades out
+const FADE_FAR = 5.0 // m — …and above which it's fully applied
+const BRACKET_PAD = 0.06
+
+const BRACKET_COLORS: Partial<Record<CursorState, number>> = {
+  beam: 0x7dc4ff,
+  carry: 0x7dff9a,
+  interact: 0xffe36a,
+  holding: 0xffffff,
+}
+
+/** Hover pop: lerp each channel 45% toward white. */
+const brighten = (c: number): number => {
+  const up = (ch: number): number => Math.round(ch + (255 - ch) * 0.45)
+  return (up((c >> 16) & 0xff) << 16) | (up((c >> 8) & 0xff) << 8) | up(c & 0xff)
+}
+
+const bodyIdFor = (world: SimWorld, ref: ExternalBodyRef): number | null =>
+  world.entities.get(ref.entityId)?.partIds.get(ref.part) ?? null
+
+export interface HeldInfo {
+  mode: 'beam' | 'carry'
+  ref: ExternalBodyRef
+}
+
+export class AimSystem {
+  state: CursorState = 'none'
+  /** World point under the crosshair (camera ray), for aim correction. */
+  private aimPoint: V3 | null = null
+  /** Is the crosshair point a DYNAMIC body (a gun/prop/crate)? Then never fade
+   *  the correction — the pawn's grab/interact/fire ray must land on it. Only
+   *  static walls fade (that's where the near-wall yaw oscillation lives). */
+  private aimDynamic = false
+  private camDir: V3 = [0, 0, -1]
+  private brackets: THREE.LineSegments
+  private bracketMat: THREE.LineBasicMaterial
+  private tinted: number | null = null
+  private tPos = new THREE.Vector3()
+  private tQuat = new THREE.Quaternion()
+  private tGeomQuat = new THREE.Quaternion()
+
+  constructor(
+    scene: THREE.Scene,
+    private pools: PrimPools,
+    private policy: InteractionPolicy,
+  ) {
+    this.bracketMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 })
+    this.brackets = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+      this.bracketMat,
+    )
+    this.brackets.visible = false
+    scene.add(this.brackets)
+  }
+
+  /**
+   * Look angles that aim the eye at the crosshair point (what shooters call
+   * aim correction). Null when degenerate — caller keeps the raw angles.
+   */
+  correction(eye: V3): { yaw: number; pitch: number; weight: number } | null {
+    if (!this.aimPoint) return null
+    const to = vSub(this.aimPoint, eye)
+    const len = vLen(to)
+    if (len < MIN_CORRECT_DIST || vDot(to, this.camDir) < len * 0.3) return null
+    // Fade weight: 0 near a STATIC wall (use raw mouse yaw — stable), 1 at range
+    // (full aim-true). Kills the parallax oscillation exactly where it's unstable.
+    // A DYNAMIC crosshair target (a gun/prop) never fades — the pawn's grab/
+    // interact/fire ray must converge on it, or you can't pick it up.
+    const weight = this.aimDynamic
+      ? 1
+      : smoothstep(clamp((len - FADE_NEAR) / (FADE_FAR - FADE_NEAR), 0, 1))
+    return {
+      yaw: Math.atan2(-to[0], -to[2]),
+      pitch: Math.asin(clamp(to[1] / len, -1, 1)),
+      weight,
+    }
+  }
+
+  /** Per-frame: probe, classify, drive the highlight. Call after the camera is posed. */
+  frame(
+    world: SimWorld,
+    camera: THREE.PerspectiveCamera,
+    yaw: number,
+    pitch: number,
+    playerId: number,
+    eye: V3,
+    alpha: number,
+    opts: { grab: boolean; interact: boolean; held: HeldInfo | null },
+  ): void {
+    this.camDir = qRotate(qFromYawPitch(yaw, pitch), [0, 0, -1])
+    const origin: V3 = [camera.position.x, camera.position.y, camera.position.z]
+    const camHit = world.raycast(origin, this.camDir, AIM_FAR, playerId, undefined, {
+      excludeSensors: true,
+    })
+    this.aimPoint = camHit ? camHit.point : vAdd(origin, vScale(this.camDir, AIM_FAR))
+    this.aimDynamic = camHit ? camHit.body.isDynamic() : false
+
+    let state: CursorState = 'none'
+    let targetBody: number | null = null
+    let tint = false
+
+    if (opts.held) {
+      state = 'holding'
+      targetBody = bodyIdFor(world, opts.held.ref)
+      tint = true
+    } else if (opts.grab || opts.interact) {
+      // Mirror the sim: on the action tick the pawn raycasts eye→(corrected
+      // yaw/pitch), so classify with that exact ray, not the camera ray.
+      const to = vSub(this.aimPoint, eye)
+      const len = vLen(to)
+      const aimDir = len > 1e-3 ? vScale(to, 1 / len) : this.camDir
+      const hit = world.raycast(eye, aimDir, this.policy.grabRange, playerId, undefined, {
+        excludeSensors: true,
+      })
+      if (hit) {
+        const grabbable = opts.grab && hit.body.isDynamic()
+        const targetDef = world.entities.get(hit.ref.entityId)?.def
+        const interactable =
+          opts.interact &&
+          hit.distance <= this.policy.interactRange &&
+          (targetDef?.onInteract != null || targetDef?.wieldable != null)
+        // Weapons read as interact (E equips) even though they'd also carry.
+        if (interactable && targetDef?.wieldable != null) state = 'interact'
+        else if (grabbable && this.policy.canCarry(hit)) state = 'carry'
+        else if (interactable) state = 'interact'
+        else if (grabbable) state = 'beam'
+        if (state !== 'none') {
+          targetBody = bodyIdFor(world, hit.ref)
+          tint = state !== 'interact'
+        }
+      }
+    }
+
+    this.state = state
+    this.setTint(world, tint ? targetBody : null)
+    this.poseBrackets(world, targetBody, alpha, state)
+  }
+
+  private setTint(world: SimWorld, bodyId: number | null): void {
+    if (this.tinted === bodyId) return
+    if (this.tinted !== null) {
+      const rec = world.bodies.get(this.tinted)
+      if (rec) this.pools.setColor(this.tinted, rec.color)
+      this.tinted = null
+    }
+    if (bodyId !== null) {
+      const rec = world.bodies.get(bodyId)
+      if (rec) {
+        this.tinted = bodyId
+        this.pools.setColor(bodyId, brighten(rec.color))
+      }
+    }
+  }
+
+  private poseBrackets(world: SimWorld, bodyId: number | null, alpha: number, state: CursorState): void {
+    const rec = bodyId !== null ? world.bodies.get(bodyId) : undefined
+    if (!rec) {
+      this.brackets.visible = false
+      return
+    }
+    sampleBodyPose(rec, alpha, this.tPos, this.tQuat)
+    this.tQuat.multiply(
+      this.tGeomQuat.set(rec.geomRot[0], rec.geomRot[1], rec.geomRot[2], rec.geomRot[3]),
+    )
+    const he = geomHalfExtents(rec.geom)
+    this.brackets.position.copy(this.tPos)
+    this.brackets.quaternion.copy(this.tQuat)
+    this.brackets.scale.set(he[0] * 2 + BRACKET_PAD, he[1] * 2 + BRACKET_PAD, he[2] * 2 + BRACKET_PAD)
+    this.bracketMat.color.setHex(BRACKET_COLORS[state] ?? 0xffffff)
+    this.brackets.visible = true
+  }
+}

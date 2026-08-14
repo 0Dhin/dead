@@ -1,0 +1,404 @@
+// The post stack, headlessly (ADR 0016). Node CONSTRUCTION is pure JS — no
+// GPU is touched until a renderer compiles the graph — which is the same
+// property `client/test/sky.test.ts` leans on, and it buys three real things:
+// every tier's graph is proven to BUILD, the uniforms are proven to survive a
+// tier switch, and the mist curve's numbers are pinned rather than asserted
+// in a comment.
+//
+// What this cannot cover: whether any of it LOOKS right. Headless GPU is
+// SwiftShader and lies (C3); the tone is verified on real hardware or not at
+// all.
+import { describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three'
+import type { View } from '@schizo/client'
+import { pass, uniform } from 'three/tsl'
+import {
+  POST_REST,
+  REACT_TUNING,
+  applyPost,
+  driveUniforms,
+  initialDrive,
+  makePostUniforms,
+  mistFactor,
+  reactTo,
+  restFor,
+  type PostDrive,
+} from '../../content/world/post.view'
+import { QUALITY, QUALITY_NAMES } from '../../content/world/quality.view'
+import { makeVolumetrics } from '../../content/world/volumetric.view'
+
+/** The sky facts the mist reads: a baked horizon colour plus the sky's live
+ *  sun uniforms, which the inscattering term follows. */
+function stubMistEnv() {
+  return {
+    fogColor: new THREE.Color(0x1b2a42),
+    sunDir: uniform(new THREE.Vector3(0, 1, 0)),
+    sunColor: uniform(new THREE.Color(0xaec4e8)),
+  }
+}
+
+/** Everything `applyPost` actually touches: the scene and camera it passes to
+ *  `pass()`, the pass handle it swaps, and the three pipeline fields it
+ *  writes. A RenderPipeline needs a renderer, and a renderer needs a GPU —
+ *  but nothing here does. */
+function stubView(): View {
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.05, 2000)
+  return {
+    scene,
+    camera,
+    scenePass: pass(scene, camera),
+    post: { outputColorTransform: true, outputNode: null, needsUpdate: false },
+    renderer: {},
+    render: () => {},
+  } as unknown as View
+}
+
+describe('applyPost', () => {
+  it('builds a graph for every tier', () => {
+    const mistEnv = stubMistEnv()
+    for (const name of QUALITY_NAMES) {
+      const view = stubView()
+      const u = makePostUniforms()
+      // WITH the volumetrics handle: passing null would skip the raymarch
+      // branch entirely and quietly leave the most complex node in the stack
+      // untested. The volume mesh and material construct without a GPU like
+      // everything else here.
+      const vol = makeVolumetrics(view)
+      expect(() => applyPost(view, QUALITY[name], u, mistEnv, vol), name).not.toThrow()
+      expect(view.post.outputNode, name).toBeTruthy()
+      expect(view.post.needsUpdate, name).toBe(true)
+      vol.dispose()
+    }
+  })
+
+  it('hands the output transform back to the pipeline only at OFF', () => {
+    // Everything above OFF calls renderOutput() itself, mid-chain, because
+    // FSR1 and the grain want display space and the bloom threshold wants
+    // linear. Getting this backwards is a double-gamma'd frame, not an error.
+    const mistEnv = stubMistEnv()
+    const off = stubView()
+    applyPost(off, QUALITY.off, makePostUniforms(), mistEnv)
+    expect(off.post.outputColorTransform).toBe(true)
+
+    for (const name of ['low', 'medium', 'high'] as const) {
+      const view = stubView()
+      applyPost(view, QUALITY[name], makePostUniforms(), mistEnv)
+      expect(view.post.outputColorTransform, name).toBe(false)
+    }
+  })
+
+  it('swaps the scene pass and frees the old one', () => {
+    // MSAA is a render-target property, so a tier change has no option but a
+    // fresh pass(); leaving the old one attached leaks its render target.
+    const view = stubView()
+    const first = view.scenePass
+    const freed = vi.spyOn(first, 'dispose')
+    applyPost(view, QUALITY.high, makePostUniforms(), stubMistEnv())
+    expect(view.scenePass).not.toBe(first)
+    expect(freed, 'the replaced pass is disposed, not orphaned').toHaveBeenCalled()
+  })
+
+  it('frees the VOLUMETRIC pass on a tier switch too', () => {
+    // The same leak, one layer down and easier to miss: the raymarch pass is
+    // rebuilt with the graph, so a player walking up and down the graphics
+    // menu stranded a quarter-res render target on every step. `Volumetrics`
+    // owns it for exactly that reason.
+    const view = stubView()
+    const u = makePostUniforms()
+    const mistEnv = stubMistEnv()
+    const vol = makeVolumetrics(view)
+
+    // Every PassNode shares one prototype, so this catches the volumetric
+    // pass without needing a handle on it. Baseline first: the scene pass is
+    // disposed on every call and would otherwise be counted as the fix.
+    applyPost(view, QUALITY.medium, u, mistEnv, vol)
+    const proto = Object.getPrototypeOf(view.scenePass) as { dispose(): void }
+    const freed = vi.spyOn(proto, 'dispose')
+
+    applyPost(view, QUALITY.medium, u, mistEnv, vol)
+    // Two: the outgoing scene pass, and the outgoing volumetric pass.
+    expect(freed).toHaveBeenCalledTimes(2)
+
+    freed.mockRestore()
+    vol.dispose()
+  })
+
+  it('does not build a volumetric pass on tiers that do not raymarch', () => {
+    // The volume, its material and its dials are built unconditionally (ADR
+    // 0016 — a lazy build puts a pipeline compile on a menu click). The PASS
+    // is the part that must not exist when the tier cannot use it.
+    const view = stubView()
+    const vol = makeVolumetrics(view)
+    const build = vi.spyOn(vol, 'buildNode')
+    applyPost(view, QUALITY.low, makePostUniforms(), stubMistEnv(), vol)
+    expect(build).not.toHaveBeenCalled()
+    applyPost(view, QUALITY.medium, makePostUniforms(), stubMistEnv(), vol)
+    expect(build).toHaveBeenCalledOnce()
+    vol.dispose()
+  })
+
+  it('mists above OFF and leaves the stock linear band at OFF', () => {
+    const mistEnv = stubMistEnv()
+    const off = stubView()
+    applyPost(off, QUALITY.off, makePostUniforms(), mistEnv)
+    expect(off.scene.fogNode).toBeNull()
+
+    const med = stubView()
+    applyPost(med, QUALITY.medium, makePostUniforms(), mistEnv)
+    expect(med.scene.fogNode).toBeTruthy()
+  })
+
+  it('keeps the SAME uniforms across a tier switch', () => {
+    // The point of building uniforms once: changing preset mid-fight must not
+    // make the vignette forget it was halfway through a damage spike.
+    const view = stubView()
+    const u = makePostUniforms()
+    const mistEnv = stubMistEnv()
+    applyPost(view, QUALITY.medium, u, mistEnv)
+    u.vignette.value = 0.88
+    applyPost(view, QUALITY.low, u, mistEnv)
+    expect(u.vignette.value).toBe(0.88)
+  })
+})
+
+describe('makePostUniforms', () => {
+  it('starts at the documented resting look', () => {
+    const u = makePostUniforms()
+    expect(u.vignette.value).toBe(POST_REST.vignette)
+    expect(u.saturation.value).toBe(POST_REST.saturation)
+    expect(u.mistDensity.value).toBe(POST_REST.mistDensity)
+    expect(u.mistHeight.value).toBe(POST_REST.mistHeight)
+    // Not fringing — the one that must start at zero, or the world boots
+    // mid-effect.
+    expect(u.aberration.value).toBe(0)
+  })
+})
+
+describe('restFor', () => {
+  it('stops fringing on the tiers that do not carry it', () => {
+    expect(restFor(QUALITY.high).aberration).toBe(POST_REST.aberration)
+    expect(restFor(QUALITY.medium).aberration).toBe(0) // damage-only
+    expect(restFor(QUALITY.off).aberration).toBe(0)
+  })
+
+  it('stops grain on the tiers that do not carry it', () => {
+    expect(restFor(QUALITY.medium).grain).toBe(POST_REST.grain)
+    expect(restFor(QUALITY.low).grain).toBe(0)
+  })
+})
+
+describe('reactTo', () => {
+  // `focusTarget` widened off POST_REST's literal type — `as const` would
+  // otherwise pin every override in this file to 55.
+  const calm = {
+    dt: 1 / 60,
+    wound: 0,
+    hit: false,
+    tension: 0,
+    aiming: false,
+    focusTarget: POST_REST.focus as number,
+  }
+  const REST = { aberration: 0, grain: POST_REST.grain }
+  const ALWAYS = { aberration: POST_REST.aberration, grain: POST_REST.grain }
+
+  /** Run n frames of the same input — the curves are integrators, so a single
+   *  step says almost nothing about where they settle. */
+  function run(input: Partial<typeof calm>, frames: number, rest = REST): PostDrive {
+    let d = initialDrive()
+    for (let i = 0; i < frames; i++) d = reactTo({ ...calm, ...input }, d, rest)
+    return d
+  }
+
+  it('sits at rest when nothing is happening', () => {
+    const d = run({}, 120)
+    expect(d.vignette).toBe(POST_REST.vignette)
+    expect(d.saturation).toBe(POST_REST.saturation)
+    expect(d.aberration).toBe(0)
+    expect(d.aim).toBeCloseTo(0, 3)
+  })
+
+  it('closes in and drains the colour as health goes', () => {
+    const hurt = run({ wound: 1 }, 1)
+    expect(hurt.vignette).toBeGreaterThan(POST_REST.vignette)
+    expect(hurt.saturation).toBeLessThan(POST_REST.saturation)
+    // The world drains hard, and it is ALLOWED to now: this is the GLOBAL
+    // term, and red no longer depends on it. `selectiveSaturation` holds
+    // blood, ember eyes and brake lights at their own (boosted) level however
+    // far this falls, which is why the old "must stay above 0.3 so blood
+    // reads" floor moved down with it. Still non-zero — a fully monochrome
+    // frame is a different game.
+    expect(hurt.saturation).toBeGreaterThan(0.15)
+
+    // And it is a RUBBER BAND, not a state: the pawn regenerates, so full
+    // health has to return the frame to exactly its resting look.
+    const healed = reactTo({ ...calm, wound: 0 }, hurt, REST)
+    expect(healed.vignette).toBe(POST_REST.vignette)
+    expect(healed.saturation).toBe(POST_REST.saturation)
+  })
+
+  it('spikes on a hit and clears within HIT_DECAY', () => {
+    let d = reactTo({ ...calm, hit: true }, initialDrive(), REST)
+    expect(d.hit).toBe(1)
+    expect(d.vignette).toBeCloseTo(POST_REST.vignette + REACT_TUNING.vigHit, 5)
+    expect(d.aberration).toBeCloseTo(REACT_TUNING.caHit, 5)
+
+    // One decay window of 60 Hz frames later, gone.
+    const frames = Math.ceil(REACT_TUNING.hitDecay * 60) + 1
+    for (let i = 0; i < frames; i++) d = reactTo(calm, d, REST)
+    expect(d.hit).toBe(0)
+    expect(d.vignette).toBe(POST_REST.vignette)
+    expect(d.aberration).toBe(0)
+  })
+
+  it('returns aberration to the tier rest, not to zero', () => {
+    // HIGH fringes always; a hit has to decay back to that, not past it.
+    let d = reactTo({ ...calm, hit: true }, initialDrive(), ALWAYS)
+    for (let i = 0; i < 60; i++) d = reactTo(calm, d, ALWAYS)
+    expect(d.aberration).toBeCloseTo(POST_REST.aberration, 5)
+  })
+
+  it('follows the Director in, and hardens the picture with it', () => {
+    // A mood, not a proximity alarm: after a single frame it has barely
+    // moved, and it takes seconds to arrive.
+    const oneFrame = run({ tension: 1 }, 1)
+    expect(oneFrame.tension).toBeLessThan(0.02)
+
+    // One time-constant in, an exponential ease is ~63% of the way there —
+    // pin the SHAPE, since that is what "slowly" actually means here.
+    const oneTau = run({ tension: 1 }, Math.round(REACT_TUNING.tensionEase * 60))
+    expect(oneTau.tension).toBeCloseTo(1 - Math.exp(-1), 2)
+
+    const settled = run({ tension: 1 }, 60 * 20)
+    expect(settled.tension).toBeCloseTo(1, 2)
+    expect(settled.vignette).toBeCloseTo(POST_REST.vignette + REACT_TUNING.vigTension, 2)
+    // …and the fourth filmic effect climbs with it — the world gets grittier
+    // as the fight does, rather than being uniformly gritty.
+    expect(settled.localContrast).toBeCloseTo(POST_REST.localContrast + REACT_TUNING.lcTension, 2)
+  })
+
+  it('relaxes the frame back out when the Director does', () => {
+    // The valley is the point of the pacing model — a vignette that only ever
+    // tightened would be a difficulty meter, not a rhythm.
+    let d = run({ tension: 1 }, 60 * 20)
+    for (let i = 0; i < 60 * 20; i++) d = reactTo(calm, d, REST)
+    expect(d.tension).toBeCloseTo(0, 2)
+    expect(d.vignette).toBeCloseTo(POST_REST.vignette, 3)
+    expect(d.localContrast).toBeCloseTo(POST_REST.localContrast, 3)
+  })
+
+  it('racks the focus toward what the probe sees, and does not snap', () => {
+    // The bug this replaced: a FIXED focal plane blurred any enemy standing
+    // further away than the guess. The plane now follows the probe, so the
+    // subject is sharp wherever it is.
+    const near = run({ focusTarget: 6 }, 60 * 2)
+    expect(near.focus).toBeCloseTo(6, 1)
+    const far = run({ focusTarget: 45 }, 60 * 2)
+    expect(far.focus).toBeCloseTo(45, 1)
+
+    // …but it RACKS rather than cuts. One frame after a 6 m → 45 m change it
+    // has barely moved; a lens that teleported would read as a glitch.
+    let d = near
+    const oneFrame = reactTo({ ...calm, focusTarget: 45 }, d, REST)
+    expect(oneFrame.focus).toBeLessThan(10)
+    // One time-constant in, ~63% of the way — the shape of the rack.
+    d = near
+    for (let i = 0; i < Math.round(REACT_TUNING.focusEase * 60); i++) {
+      d = reactTo({ ...calm, focusTarget: 45 }, d, REST)
+    }
+    expect(d.focus).toBeCloseTo(6 + (45 - 6) * (1 - Math.exp(-1)), 0)
+  })
+
+  it('never blinds you completely', () => {
+    // Everything at once — dying, at the Director's peak, and just bitten.
+    const worst = run({ wound: 1, hit: true, tension: 1 }, 60 * 10)
+    expect(worst.vignette).toBeLessThanOrEqual(REACT_TUNING.vigMax)
+  })
+
+  it('relieves the frame while aiming, and puts it back', () => {
+    // Aiming used to engage depth of field, which blurred the enemy you were
+    // aiming at. It now does the opposite: the vignette eases and the grain
+    // thins, so looking down the sights opens your view instead of narrowing
+    // it.
+    const aimed = run({ aiming: true }, 60) // 1 s >> AIM_RAMP
+    expect(aimed.aim).toBeGreaterThan(0.99)
+    expect(aimed.vignette).toBeCloseTo(POST_REST.vignette * (1 - REACT_TUNING.aimVignetteRelief), 3)
+    expect(aimed.grain).toBeCloseTo(POST_REST.grain * (1 - REACT_TUNING.aimGrainRelief), 3)
+
+    let d = aimed
+    for (let i = 0; i < 60; i++) d = reactTo(calm, d, REST)
+    expect(d.aim).toBeLessThan(0.01)
+    expect(d.vignette).toBeCloseTo(POST_REST.vignette, 2)
+  })
+
+  it('is frame-rate independent', () => {
+    // The eased terms integrate, so 30 Hz and 120 Hz must arrive together —
+    // otherwise the look changes with the machine, which is the one thing a
+    // graphics preset is supposed to prevent.
+    let slow = initialDrive()
+    for (let i = 0; i < 30; i++) slow = reactTo({ ...calm, dt: 1 / 30, aiming: true }, slow, REST)
+    let fast = initialDrive()
+    for (let i = 0; i < 120; i++) fast = reactTo({ ...calm, dt: 1 / 120, aiming: true }, fast, REST)
+    expect(slow.aim).toBeCloseTo(fast.aim, 3)
+  })
+})
+
+describe('driveUniforms', () => {
+  it('writes the drive onto the live handles', () => {
+    const u = makePostUniforms()
+    driveUniforms(u, { ...initialDrive(), vignette: 0.8, aberration: 0.2, saturation: 0.4, grain: 0.01 })
+    expect(u.vignette.value).toBe(0.8)
+    expect(u.aberration.value).toBe(0.2)
+    expect(u.saturation.value).toBe(0.4)
+    expect(u.grain.value).toBe(0.01)
+  })
+})
+
+describe('the mist curve', () => {
+  // The numbers MIST_DENSITY's comment claims. Pinned here so a retune has to
+  // move them deliberately rather than quietly invalidating the prose.
+  it('swallows the ground at horde range', () => {
+    expect(mistFactor(25, 0, 0.011, 3.5, 0.0075)).toBeCloseTo(0.6, 1)
+    expect(mistFactor(40, 0, 0.011, 3.5, 0.0075)).toBeCloseTo(0.91, 1)
+  })
+
+  it('dissolves a body from the ground UP, not all at once', () => {
+    // The factor reads the FRAGMENT's height (`positionWorld.y`), so a
+    // standing body is fogged unevenly — and that gradient is the effect.
+    // Pinned because the prose used to quote the y = 0 numbers as if they
+    // were what you see at head height, which overstates the fade by half.
+    const FEET = 0
+    const HEAD = 1.7
+    expect(mistFactor(40, FEET)).toBeCloseTo(0.91, 2)
+    expect(mistFactor(40, HEAD)).toBeCloseTo(0.51, 2)
+    // …and the head only catches up further out.
+    expect(mistFactor(72, HEAD)).toBeGreaterThan(0.9)
+  })
+
+  it('leaves the horde ring (92 m) entirely inside the fade', () => {
+    // At every height a body occupies, not just at its feet — this is the
+    // claim that "the pack arrives out of nothing" rests on.
+    expect(mistFactor(92, 0)).toBeGreaterThan(0.99)
+    expect(mistFactor(92, 1.7)).toBeGreaterThan(0.97)
+  })
+
+  it('keeps the roof worth climbing', () => {
+    // Above MIST_HEIGHT the ground term contributes nothing at all, so the
+    // aerial term is the only thing standing between a rooftop and a
+    // perfectly clear 200 m view. It has to be doing real work.
+    const roof = mistFactor(150, 8)
+    expect(roof).toBeGreaterThan(0.5) // hazy…
+    expect(roof).toBeLessThan(0.9) // …but you can still see the plaza
+    expect(mistFactor(150, 8)).toBeLessThan(mistFactor(150, 0))
+  })
+
+  it('is clear at the camera and monotonic with distance', () => {
+    expect(mistFactor(0, 0)).toBe(0)
+    let previous = -1
+    for (const d of [1, 5, 10, 20, 40, 80, 160]) {
+      const f = mistFactor(d, 0)
+      expect(f).toBeGreaterThan(previous)
+      previous = f
+    }
+  })
+})

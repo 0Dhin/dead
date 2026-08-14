@@ -1,0 +1,34 @@
+import { defineConfig } from 'vite'
+import { fileURLToPath } from 'node:url'
+
+const r = (p: string) => fileURLToPath(new URL(p, import.meta.url))
+
+export default defineConfig({
+  resolve: {
+    alias: {
+      // Subpath before the barrel: the wire lives at @schizo/engine/net.
+      '@schizo/engine/net': r('../packages/engine/src/net/index.ts'),
+      '@schizo/engine': r('../packages/engine/src/index.ts'),
+      '@schizo/client/def': r('../packages/client/src/def.ts'),
+      '@schizo/client/anim': r('../packages/client/src/anim.ts'),
+      '@schizo/client/moves': r('../packages/client/src/moves.ts'),
+      '@schizo/client/config': r('../packages/client/src/config.ts'),
+      '@schizo/client/materials': r('../packages/client/src/materials.ts'),
+      '@schizo/client': r('../packages/client/src/index.ts'),
+      // Subpaths before the barrel — the env-neutral identity/tuning modules
+      // must not fall through to the pawn index.
+      '@schizo/body/identity': r('../packages/body/src/identity.ts'),
+      '@schizo/body/tuning': r('../packages/body/src/tuning.ts'),
+      '@schizo/body': r('../packages/body/src/index.ts'),
+      // Dev-only: the studio stages the same scenarios the goldens do. Nothing
+      // in the game entry reaches it, so it never enters the build.
+      '@schizo/stage': r('../packages/stage/src/index.ts'),
+    },
+    // One three instance, always — two break `instanceof` checks and double
+    // the bundle. Required wherever @schizo/client is bundled.
+    dedupe: ['three'],
+  },
+  server: {
+    fs: { allow: [r('..')] },
+  },
+})

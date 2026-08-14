@@ -1,0 +1,882 @@
+import * as THREE from 'three'
+import type { View } from '@schizo/client'
+import type { Node, UniformNode } from 'three/webgpu'
+import {
+  cdl,
+  exponentialHeightFogFactor,
+  densityFogFactor,
+  float,
+  fog,
+  cameraPosition,
+  luminance,
+  mix,
+  mrt,
+  mx_fractal_noise_float,
+  normalView,
+  output,
+  pass,
+  positionWorld,
+  rand,
+  renderOutput,
+  screenSize,
+  screenUV,
+  time,
+  uniform,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl'
+import { bloom } from 'three/addons/tsl/display/BloomNode.js'
+import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js'
+import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js'
+import { ao } from 'three/addons/tsl/display/GTAONode.js'
+import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js'
+import { hasPostChain, type Quality } from './quality.view'
+import { type Volumetrics } from './volumetric.view'
+
+/**
+ * The post stack — the FRAME around the night, and the half of horror a
+ * palette cannot express (ADR 0016).
+ *
+ * The stack is rebuilt exactly once per quality tier and never again. Every
+ * effect that responds to play is already in the graph with a uniform driven
+ * to its resting value, because adding a node on a gameplay event recompiles
+ * the pipeline on the frame it fires — ADR 0011's headlight stall, moved from
+ * materials to the pipeline. `post.view.ts` therefore owns two things and
+ * keeps them apart: `makePostUniforms()` (the live handles, built ONCE and
+ * outliving every tier switch) and `applyPost()` (the graph, thrown away and
+ * rebuilt).
+ *
+ * ORDER IS LOAD-BEARING, and getting it wrong looks like a washed-out picture
+ * rather than an error:
+ *
+ *   scene ─▸ CA ─▸ ×AO ─▸ +volumetric ─▸ +bloom │ renderOutput │ ─▸ FSR1 ─▸ grade ─▸ selective sat ─▸ local contrast ─▸ DoF ─▸ vignette ─▸ grain
+ *   ───────────────── linear HDR ─────────────────┤ tone + sRGB  ├─────────────────────── display space ───────────────────────
+ *
+ * AO multiplies light, so it belongs in linear. Bloom's threshold (1.15) was
+ * dialled against the LINEAR pass and would move under a grade. FSR1 and the
+ * grain want display space, and a crush applied to linear HDR is not the
+ * crush anyone means. So the world takes the output transform off the
+ * pipeline (`outputColorTransform = false`) and calls `renderOutput()` itself,
+ * mid-chain.
+ */
+
+// ---------------------------------------------------------------------------
+// Tunables
+// ---------------------------------------------------------------------------
+
+// --- Bloom (unchanged from the framework's stock values, restated here
+//     because this stack now owns them). Mist-glow on HDR emitters ONLY:
+//     lit albedo tops out ~1.1 in the linear pass, so 1.15 keeps every wall
+//     crisp and only the muzzle flash, the tracers and the moon disc bloom.
+const BLOOM_STRENGTH = 0.35
+const BLOOM_RADIUS = 0.3
+const BLOOM_THRESHOLD = 1.15
+
+// --- Mist. TWO fog terms, because one is not enough and the failure is
+//     invisible until you climb something.
+//
+//     `exponentialHeightFogFactor` fogs by how far a fragment sits BELOW a
+//     height, so above that height it contributes exactly nothing — a
+//     warehouse roof would sit at 200 m in perfect clarity with no aerial
+//     perspective at all. The height term makes the ground mist; a gentler
+//     `densityFogFactor` puts the distance haze back over everything. They
+//     combine as transmittances (1 − (1−a)(1−b)), which is what two
+//     independent absorbers actually do.
+//
+//     Measured against the factor curve rather than guessed, and the numbers
+//     are quoted AT THE FRAGMENT'S OWN HEIGHT, which is what the term reads
+//     (`positionWorld.y`) — not at the eye. At y = 0 the ground term reaches
+//     0.60 at 25 m and 0.91 at 40 m, so a body's FEET are gone by 40 m; its
+//     head (y ≈ 1.7) is at 0.51 there and only crosses 0.9 near 72 m. That
+//     gradient is the effect — a shape dissolves from the ground up — and it
+//     is why the horde ring (92 m, ~0.98 even at head height) arrives out of
+//     nothing. The aerial term alone leaves ~150 m visible from the roof —
+//     hazy, not blind, which is the point of climbing.
+const MIST_DENSITY = 0.011
+const MIST_HEIGHT = 3.5 // m — waist-to-shoulder on the plaza, ankle-deep upstairs
+const MIST_AERIAL = 0.0075 // the distance haze that survives above MIST_HEIGHT
+
+// --- Banks. Uniform density is the tell that fog is a filter rather than
+//     weather: real mist pools, thins, and drifts. Two octaves of fractal
+//     noise in world XZ modulate the ground term, sliding with `DRIFT` while
+//     `CHURN` slowly reshapes them, so the pattern is never a photograph
+//     sliding sideways.
+//
+//     HONEST LIMIT: this is sampled at the FRAGMENT's world position, not
+//     along the view ray, so it varies across surfaces rather than through
+//     the air. It reads as patchy fog and is a large improvement on flat, but
+//     genuine banks hanging in space are the volumetric pass's job — that one
+//     samples density per raymarch step (see `volumetricScattering`).
+const MIST_NOISE_SCALE = 0.012 // ≈ 80 m features
+const MIST_NOISE_AMOUNT = 0.55 // ±55% swing on the ground density
+const MIST_DRIFT = 0.9 // how fast the pattern slides
+const MIST_CHURN = 0.02 // …and how fast the shapes themselves change
+
+// --- Inscattering, the cheap half. Absorption alone describes what light
+//     LOSES on the way to your eye; it never describes the fog lighting up.
+//     Without some of that, mist reads as a grey sheet no matter how well
+//     the density is tuned. This is the flat approximation: the fog colour
+//     leans toward the moon's colour as you look toward it, which is most of
+//     what "the air glows near the light" looks like, for a dot product.
+//     Per-light scattering with real shadows is the volumetric pass.
+const MIST_SUN_POWER = 4 // tightness of the glow around the moon
+const MIST_SUN_STRENGTH = 0.5
+
+// --- Grade (ASC CDL, applied AFTER the tone map, in display space), and it
+//     is a SPLIT TONE. Offset (the shadows) pulls red and
+//     green down hard and blue barely at all, so the darks fall toward
+//     blue-black rather than toward grey — grey darks are what make a night
+//     scene read as "underexposed daylight". Slope (the highlights) leaves
+//     red alone and trims blue, so anything genuinely LIT comes back warm.
+//     Cold world, warm light: the two ends of the picture disagree, which is
+//     what stops a dark frame reading as a flat one.
+//     The SPLIT is free; the CRUSH is not. An earlier pass pushed offset and
+//     power harder as well, and the result was simply a darker picture at a
+//     moment when readability was already the complaint. The split costs no
+//     brightness — it moves colour, not level — so the direction is pushed
+//     and the overall crush is left where it was.
+const GRADE_SLOPE: [number, number, number] = [1.08, 1.0, 0.94]
+const GRADE_OFFSET: [number, number, number] = [-0.048, -0.036, -0.012]
+const GRADE_POWER: [number, number, number] = [1.1, 1.08, 1.02]
+
+// --- Saturation, and it is SELECTIVE — the one deliberately artistic move in
+//     the grade.
+//
+//     A flat desaturation drains everything equally, including the three
+//     things in this world that are supposed to hurt: blood, the zombies'
+//     eyes, and brake lights. So the world drains and RED DOES NOT. Anything
+//     where red genuinely dominates the other channels keeps its colour (and
+//     a little more); everything else falls toward cold grey.
+//
+//     The result is a night that stays BLUE (the Breath of the Wild half —
+//     colour survives the dark) while the hottest colour on screen is still
+//     always the thing that wants to kill you (the Left 4 Dead half). Costs
+//     a dot product and a mix.
+/** Base saturation for the world. This went 0.65 → 0.5 → 0.7, and the walk
+ *  back is the Breath of the Wild half of the look asserting itself: at 0.5
+ *  the night read as underexposed grey, which is generic horror, not either
+ *  reference. BotW's night is a LUMINOUS blue — the colour survives the
+ *  dark — and the cel ramp under all of this was built on exactly that rule
+ *  ("shadows read as color, not darkness"). 0.7 keeps the L4D drain
+ *  legible while letting the blues stay blues. Red rides its own protected
+ *  channel below either way. */
+const GRADE_SATURATION = 0.7
+/** …and what red is allowed to keep. Above 1 on purpose: an ember eye should
+ *  read hotter than the scene it sits in. */
+const GRADE_SATURATION_RED = 1.25
+/** How sharply "red" is decided. The measure is red's dominance over the
+ *  brighter of the other two channels, so a warm grey wall stays grey and
+ *  only genuine reds qualify. */
+const GRADE_RED_GAIN = 6
+
+// --- Vignette. `INNER`/`OUTER` are the radius (in half-heights from centre,
+//     aspect-corrected) where the darkening starts and finishes, so the
+//     falloff is a circle on any window shape rather than an ellipse on a
+//     wide one.
+const VIG_INNER = 0.55
+const VIG_OUTER = 1.35
+/** Resting strength — 0.65 means the corners sit at 35% brightness. This is
+ *  the "darkness as a mechanic" number: the horde arrives in your periphery
+ *  and the periphery is where the frame is dimmest. */
+const VIG_REST = 0.65
+/**
+ * …and the periphery DESATURATES as well as darkening. Straight out of
+ * Source's `postprocess_controller`, whose vignette knob is
+ * `SetVignetteBlurStrength` — "the strength of the desaturated blur on the
+ * vignette". We take the desaturated half and skip the blur: blurring the
+ * ring properly needs the FINAL image in a texture, which is a render-target
+ * round trip for an effect nobody consciously notices, while the
+ * desaturation is a luminance mix we are already one dot product away from.
+ * The read is the same either way — the edges of your vision stop carrying
+ * information before they stop carrying light.
+ */
+const VIG_DESAT = 0.55
+
+// This vignette is BLACK, and deliberately carries no red. `DomHud` already
+// draws a red edge wash keyed to health and a directional tick keyed to the
+// hit octant — information a full-screen post effect cannot express, since
+// it does not know which way the bite came from. So the two split cleanly:
+//
+//   the HUD says WHAT happened (red, and from where)
+//   the frame says what it FEELS like (the walls closing, the colour going)
+//
+// Layering a second red wash under the first was the first version and it
+// read as a screen-wide error state rather than as damage.
+
+// --- Chromatic aberration. The node scales each channel's UV from the
+//     centre, so this is 0 in the middle and maximal at the corners. 0.06
+//     resting is ~2 px of fringe at 1080p — felt, not seen.
+const CA_REST = 0.06
+
+// --- Grain. Deliberately NOT `three`'s FilmNode: that one is MULTIPLICATIVE
+//     (`base + base*noise`), so it scales with luminance and does nothing in
+//     the blacks — which is exactly where a near-black gradient bands into
+//     stripes, and exactly where this world spends most of its pixels. Ours
+//     is additive and signed, so it works hardest where there is nothing.
+const GRAIN_REST = 0.035
+/**
+ * …and it FADES OUT of bright areas, which is Valve's rule and their stated
+ * reason: applying film grain uniformly "causes players to tire of it fast",
+ * so in Left 4 Dead it is "prevalent in very dark areas with lots of
+ * shadows, and as an area gets brighter the grain fades into the background,
+ * disappearing entirely in very bright areas". The point of it is to imply
+ * more detail in the darkness than is actually there — over a lit surface
+ * that already has detail, it is just noise on top of the picture.
+ *
+ * Full grain below `FULL` luminance, none above `NONE`. The plaza at night
+ * sits mostly under 0.15, so this keeps the effect where it earns its place
+ * and takes it off the headlights, the muzzle flash and the moon.
+ */
+const GRAIN_DARK_FULL = 0.1
+const GRAIN_DARK_NONE = 0.55
+
+// --- Local contrast — the FOURTH of Left 4 Dead's filmic effects, and the
+//     one we were missing. Valve's art direction names exactly four: colour
+//     correction, film grain, vignette, and local contrast. The first three
+//     set the mood; this one is what makes the picture read as *gritty*
+//     rather than merely dark, because it puts edge definition back into
+//     material that a crushed grade has flattened.
+//
+//     Implemented as an unsharp mask on LUMINANCE, expressed as a RATIO
+//     (centre / neighbourhood) rather than a difference. That is what makes
+//     it free to apply in the wrong colour space: a ratio is
+//     exposure-invariant, so a detail signal measured on the linear scene
+//     texture can be applied to the tone-mapped image without knowing the
+//     transfer curve between them. A difference could not — it would be
+//     swamped in the shadows, which is where this world lives.
+//
+//     Four diagonal taps, and they are FREE of a render target: they sample
+//     the scene pass's own texture, and `convertToTexture` returns a texture
+//     node unchanged. That is also why the chain samples the scene texture
+//     for everything lens-like before anything computes on it.
+const LC_RADIUS_PX = 2.5 // the neighbourhood, in pixels — small = detail, large = haloing
+const LC_STRENGTH = 0.35
+/** Clamp on the ratio, so a hard edge (a headlight against black) cannot
+ *  produce the white halo that gives cheap sharpening away. */
+const LC_RATIO_MIN = 0.5
+const LC_RATIO_MAX = 2
+/** Guard for the divide where both terms are ~0 (most of this frame). */
+const LC_EPS = 0.004
+
+// --- Aiming does three things, and together they read as CONCENTRATION:
+//     the vignette eases back, the grain thins, and the world outside the
+//     focal plane goes soft. The first two open your view; the third is the
+//     depth of field below.
+const AIM_VIGNETTE_RELIEF = 0.35 // fraction of the vignette lifted at full aim
+const AIM_GRAIN_RELIEF = 0.5
+const AIM_RAMP = 0.15 // s — part of the raise, not a snap
+
+// --- Depth of field, AUTOFOCUSED.
+//
+//     The first version fixed the focus at a guessed distance and blurred
+//     everything outside it, which meant pressing aim softened the enemy you
+//     were aiming at whenever they stood further away than the guess. That is
+//     the whole reason a fixed focal plane cannot work in a game: the subject
+//     moves, so the focus has to follow it.
+//
+//     It now follows. `environment.view.ts` casts one ray per frame down the
+//     camera's own look direction and reports what it hits; `reactTo` eases
+//     the focus toward that distance the way a lens racks rather than
+//     snapping, and this drives `focusDistance`. Because the plane tracks the
+//     target, the sharp window can be TIGHT — which is what makes the effect
+//     read at all. The old one had to be wide enough to cover everything it
+//     might be wrong about, and a depth of field that is never wrong about
+//     anything is also never visible.
+const DOF_FOCUS_MIN = 2 // m — closer than this is your own hands
+const DOF_FOCUS_MAX = 55 // …and past this the fog owns the picture anyway
+/** Seconds for the focus to rack. Long enough to read as a lens hunting,
+ *  short enough that a snap-aim onto a close target is sharp by the time the
+ *  gun is up (AIM_RAMP is 0.15). */
+const DOF_FOCUS_EASE = 0.18
+/** Metres either side of the focal plane before something is fully soft.
+ *  Tight, because autofocus earns the right to be. */
+const DOF_FOCAL_LENGTH = 9
+const DOF_BOKEH = 2.6 // artistic scale at full aim
+
+/**
+ * The probe's range, exported because the two halves of the autofocus live in
+ * two files: the CURVE is here (`reactTo` racks toward whatever it is handed)
+ * and the PROBE is in `environment.view.ts`, which needs the same clamp to
+ * decide how far to cast and what a miss reports. One definition for a number
+ * two files share (docs/conventions.md) — the alternative is a second copy of
+ * 2 and 55 that drifts the first time either is retuned.
+ */
+export const FOCUS_RANGE = { min: DOF_FOCUS_MIN, max: DOF_FOCUS_MAX } as const
+
+// --- FSR1 sharpening: 0 = maximum, 2 = none. 0.35 puts back the edges a
+//     0.85 render scale ate without haloing the cel bands, which is what a
+//     harder setting does to flat-shaded geometry.
+const FSR_SHARPNESS = 0.35
+
+// --- GTAO. Half resolution: the effect is low-frequency by nature and the
+//     full-res version is not visibly better on flat cel shading, while the
+//     scene pass here is already carrying an extra MRT attachment.
+const AO_RESOLUTION_SCALE = 0.5
+//     Two knobs on this node were tried and rejected, both MEASURED rather
+//     than reasoned about, so nobody has to try them again:
+//
+//     · `samples` (default 16) → 8. Four runs at 8 read 3.15/3.34/3.47/3.67
+//       gpu ms against 16's 3.60/3.21 — no difference at all next to a
+//       run-to-run spread of half a millisecond. Halving the sample count is
+//       a quality cut in exchange for nothing, so the default stands.
+//     · `useTemporalFiltering` reads like a performance option and is not:
+//       it rotates the sample direction per frame to improve QUALITY, and
+//       its own docs warn it "introduces typical TAA artifacts like ghosting
+//       and temporal instabilities". On two hundred walking bodies that is
+//       shimmer, bought with nothing.
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+/** `@types/three` models 'color' uniforms as float-only in arithmetic; at
+ *  runtime a color IS a vec3 — the same typings gap `sky.ts` and `cel.ts`
+ *  document, papered over at exactly one seam per file. */
+type FloatTsl = ReturnType<typeof float>
+type Vec4Tsl = Node<'vec4'>
+/** The scene pass's own texture node — kept as its real type, not flattened
+ *  to `Vec4Tsl`, because the lens effects need `.sample()` on it. */
+type SceneTex = ReturnType<ReturnType<typeof pass>['getTextureNode']>
+type Vec3Tsl = Node<'vec3'>
+const asFloat = (n: unknown): FloatTsl => n as FloatTsl
+const asVec3 = (n: unknown): Vec3Tsl => n as Vec3Tsl
+const asVec4 = (n: unknown): Vec4Tsl => n as Vec4Tsl
+
+/**
+ * What the mist needs to know about the light in the sky. The colour is a
+ * plain `THREE.Color` because it is baked at build time (it is the sky's
+ * horizon, glued there by `resolveSky`); the direction and light colour are
+ * the sky's LIVE uniforms, so a world that drives time-of-day gets the fog's
+ * inscattering following the sun for free.
+ */
+export interface MistEnv {
+  fogColor: THREE.Color
+  /** Unit, pointing TOWARD the light. */
+  sunDir: unknown
+  sunColor: unknown
+}
+
+type FloatU = UniformNode<'float', number>
+
+/**
+ * The live handles — built ONCE, and deliberately outliving every graph the
+ * tiers build over them. That is what lets a player change quality mid-fight
+ * without the vignette forgetting it was halfway through a damage spike.
+ */
+export interface PostUniforms {
+  /** Edge darkening, 0…1. Rests at `VIG_REST`; climbs as health drains, as
+   *  the ground thickens, and in a spike on every hit. */
+  vignette: FloatU
+  /** Chromatic fringe strength. */
+  aberration: FloatU
+  /** Local-contrast strength — climbs with the Director's intensity, so the
+   *  picture hardens as the fight does. */
+  localContrast: FloatU
+  /** Additive grain amplitude, before the darkness gate. */
+  grain: FloatU
+  /** Metres to the focal plane — driven by the autofocus probe. */
+  dofFocus: FloatU
+  /** 0 = pinned sharp, 1 = full bokeh. The aim ramp lives here. */
+  dofBokeh: FloatU
+  /** Post-grade saturation — drops as you are hurt, so the world literally
+   *  loses its colour. */
+  saturation: FloatU
+  /** Ground-mist density, and the height it pools below. */
+  mistDensity: FloatU
+  mistHeight: FloatU
+  /** The distance haze that survives above `mistHeight`. */
+  mistAerial: FloatU
+}
+
+export function makePostUniforms(): PostUniforms {
+  return {
+    vignette: uniform(VIG_REST),
+    aberration: uniform(0),
+    localContrast: uniform(LC_STRENGTH),
+    grain: uniform(GRAIN_REST),
+    dofFocus: uniform(DOF_FOCUS_MAX),
+    dofBokeh: uniform(0),
+    saturation: uniform(GRADE_SATURATION),
+    mistDensity: uniform(MIST_DENSITY),
+    mistHeight: uniform(MIST_HEIGHT),
+    mistAerial: uniform(MIST_AERIAL),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The pieces
+// ---------------------------------------------------------------------------
+
+/**
+ * Edge falloff, and the periphery losing its colour with it (see VIG_DESAT).
+ * Written here rather than imported because three has no vignette node.
+ */
+function vignetteNode(color: Vec4Tsl, u: PostUniforms): Vec4Tsl {
+  const d = screenUV.sub(0.5)
+  // ×2 puts 1.0 at the short edge; aspect-correcting x keeps the ring round
+  // on a wide monitor. `screenSize` is fed by the renderer, so this needs no
+  // uniform and no resize listener — which also keeps this whole module
+  // constructible without a window, and therefore testable in node.
+  const aspect = screenSize.x.div(screenSize.y)
+  const r = vec3(d.x.mul(aspect), d.y, 0).length().mul(2)
+  const falloff = r.smoothstep(VIG_INNER, VIG_OUTER)
+  const dark = color.rgb.mul(falloff.mul(u.vignette).oneMinus())
+  const grey = asFloat(luminance(dark))
+  // The desaturation rides the SAME falloff as the darkening, so the two
+  // arrive together instead of describing two different rings.
+  return vec4(mix(dark, vec3(grey, grey, grey), falloff.mul(VIG_DESAT)), color.a)
+}
+
+/**
+ * Signed additive grain, gated to the DARK (see GRAIN_DARK_FULL). `time`
+ * moves the hash every frame so it reads as film rather than as dirt on the
+ * lens. Additive rather than multiplicative — the amplitude must not fall
+ * away in the blacks, because implying detail in the blacks is the whole job;
+ * the gate takes it off the highlights instead, which is the opposite end and
+ * the one Valve found players tire of.
+ */
+function grainNode(color: Vec4Tsl, u: PostUniforms): Vec4Tsl {
+  const n = rand(screenUV.add(time).fract()).sub(0.5)
+  const lum = asFloat(luminance(color.rgb))
+  const gate = lum.smoothstep(GRAIN_DARK_FULL, GRAIN_DARK_NONE).oneMinus()
+  return vec4(color.rgb.add(n.mul(u.grain).mul(gate)), color.a)
+}
+
+/**
+ * Selective saturation: the world drains, red survives. See
+ * GRADE_SATURATION_RED. `sat` is the live (health-driven) global amount, so
+ * bleeding out still greys the picture — it just cannot grey the blood.
+ */
+function selectiveSaturation(color: Vec4Tsl, sat: FloatU): Vec4Tsl {
+  const grey = asFloat(luminance(color.rgb))
+  // Red's dominance over the BRIGHTER of the other two channels: a warm grey
+  // has red ≈ green, so it scores ~0 and stays grey. Only genuine reds pass.
+  const redness = asFloat(color.r.sub(color.g.max(color.b)).max(0).mul(GRADE_RED_GAIN).clamp(0, 1))
+  const amount = mix(sat, float(GRADE_SATURATION_RED), redness)
+  return vec4(mix(vec3(grey, grey, grey), color.rgb, amount), color.a)
+}
+
+/**
+ * The local-contrast detail signal: centre luminance over its neighbourhood,
+ * as a ratio (see LC_RADIUS_PX for why a ratio and not a difference).
+ * Sampled off the SCENE texture, which costs no render target, and returned
+ * separately so the caller can apply it after the tone map where it belongs.
+ */
+function localContrastRatio(tex: SceneTex): FloatTsl {
+  const step = vec2(1, 1).div(screenSize).mul(LC_RADIUS_PX)
+  const at = (dx: number, dy: number): FloatTsl =>
+    asFloat(luminance(tex.sample(screenUV.add(vec2(step.x.mul(dx), step.y.mul(dy)))).rgb))
+  const neighbourhood = at(-1, -1).add(at(1, -1)).add(at(-1, 1)).add(at(1, 1)).mul(0.25)
+  const centre = at(0, 0)
+  return asFloat(centre.add(LC_EPS).div(neighbourhood.add(LC_EPS)).clamp(LC_RATIO_MIN, LC_RATIO_MAX))
+}
+
+/**
+ * The mist's factor at a distance, in plain JS — the same arithmetic
+ * `mistNode` hands to the GPU, kept here so the numbers in `MIST_DENSITY`'s
+ * comment are pinned by a test instead of asserted by a comment. 0 = clear,
+ * 1 = the fog colour and nothing else.
+ *
+ * `y` is the FRAGMENT's world height, not the camera's: the ground term only
+ * fogs what sits BELOW `mistHeight`, which is the whole reason the aerial term
+ * exists. `distance` stands in for `viewZ` — equal down the camera axis, and
+ * a little shorter off it, which no number here turns on.
+ *
+ * TWO deliberate omissions, so the pin stays a pin rather than a second
+ * implementation: the drifting `banks` term (this is the curve at banks = 1,
+ * which is its mean — the noise is zero-mean by construction) and the sunward
+ * tint, which moves COLOUR and never the factor.
+ */
+export function mistFactor(
+  distance: number,
+  y: number,
+  density = MIST_DENSITY,
+  height = MIST_HEIGHT,
+  aerialDensity = MIST_AERIAL,
+): number {
+  const below = Math.max(height - y, 0)
+  const ground = 1 - Math.exp(-Math.pow(density * below * distance, 2))
+  const aerial = 1 - Math.exp(-Math.pow(aerialDensity * distance, 2))
+  return 1 - (1 - ground) * (1 - aerial)
+}
+
+/**
+ * The mist. Two absorbers combined as transmittances — see MIST_DENSITY for
+ * why one is not enough. Assigned to `scene.fogNode`, which r185's
+ * `NodeManager.getFogNode` prefers over the `THREE.Fog` object; setting it
+ * back to `null` restores the stock linear band, which is what the OFF tier
+ * wants.
+ */
+function mistNode(u: PostUniforms, env: MistEnv): Vec4Tsl {
+  // Banks: two octaves in world XZ, sliding and churning. `.max()` keeps a
+  // thin floor so a trough can never open a clear corridor through the fog,
+  // which would show the horde at a distance the design says you cannot see.
+  const drift = time.mul(MIST_DRIFT * MIST_NOISE_SCALE)
+  const p = positionWorld.xz.mul(MIST_NOISE_SCALE)
+  const n = asFloat(
+    mx_fractal_noise_float(vec3(p.x.add(drift), p.y.add(drift.mul(0.6)), time.mul(MIST_CHURN)), 2, 2, 0.5),
+  )
+  const banks = n.mul(MIST_NOISE_AMOUNT).add(1).max(0.15)
+
+  const ground = asFloat(exponentialHeightFogFactor(u.mistDensity.mul(banks), u.mistHeight))
+  const aerial = asFloat(densityFogFactor(u.mistAerial))
+  const combined = ground.oneMinus().mul(aerial.oneMinus()).oneMinus()
+
+  // …and the colour leans toward the moon as you look toward it.
+  const toFrag = positionWorld.sub(cameraPosition).normalize()
+  const sunward = asFloat(toFrag.dot(asVec3(env.sunDir)).max(0).pow(MIST_SUN_POWER))
+  const flat = vec3(env.fogColor.r, env.fogColor.g, env.fogColor.b)
+  const lit = mix(flat, asVec3(env.sunColor), sunward.mul(MIST_SUN_STRENGTH))
+  return asVec4(fog(lit, combined))
+}
+
+// ---------------------------------------------------------------------------
+// The stack
+// ---------------------------------------------------------------------------
+
+/**
+ * Build the post graph for a tier, against uniforms that already exist.
+ *
+ * Replaces `view.scenePass` and disposes the previous one — MSAA is a
+ * render-target property rather than a live uniform, so a tier that changes
+ * it has no option but a fresh `pass()`, and the old one's render target
+ * leaks if nobody frees it. Rare by construction: this runs at boot and on a
+ * menu click, never on a gameplay path (ADR 0016).
+ *
+ * Touches the GRAPH and the scene's fog, and nothing else — `pixelRatio` is
+ * the caller's to apply. That is not fastidiousness: it is what keeps this
+ * module free of `window`, and therefore buildable in a headless test for
+ * every tier.
+ */
+export function applyPost(
+  view: View,
+  q: Quality,
+  u: PostUniforms,
+  env: MistEnv,
+  vol: Volumetrics | null = null,
+): void {
+  const previous = view.scenePass
+
+  const scenePass = pass(view.scene, view.camera, { samples: q.msaa })
+  scenePass.setResolutionScale(q.renderScale)
+  view.scenePass = scenePass
+
+  // Ground mist, or back to the stock linear band. Changing this invalidates
+  // the scene's material cache key — another reason it belongs to a tier
+  // switch and not to a frame.
+  view.scene.fogNode = q.mist ? mistNode(u, env) : null
+
+  if (!hasPostChain(q)) {
+    // The OFF escape hatch: the scene pass composited straight out, with the
+    // pipeline's own tone map and colour transform. Nothing to get wrong.
+    view.post.outputColorTransform = true
+    view.post.outputNode = scenePass
+    view.post.needsUpdate = true
+    previous.dispose()
+    return
+  }
+
+  // AO reads normals, so the scene pass has to hand them over. One geometry
+  // pass, not two: the r185 example runs a dedicated depth+normal PRE-pass so
+  // AO can land on the ambient term only, and that costs a second full
+  // submission — which this world cannot spend, because every instanced pool
+  // sets `frustumCulled = false` and re-submits every zombie alive. Multiplying
+  // AO over the lit colour instead is what GTAONode's own docblock shows, and
+  // it dirties direct light a little. Watch the flat cel bands for it.
+  if (q.ao) scenePass.setMRT(mrt({ output, normal: normalView }))
+  else scenePass.setMRT(null)
+
+  // EVERYTHING LENS-LIKE RIDES THE SCENE TEXTURE, and that ordering is a
+  // performance decision, not a stylistic one. `convertToTexture` returns a
+  // texture node UNCHANGED but materialises anything computed into a fresh
+  // render target — so `chromaticAberration` late in the chain silently cost
+  // a full-screen write-and-read every frame, to fringe an image that at
+  // MEDIUM is not being fringed at all most of the time. Sampling the scene
+  // texture instead costs three extra taps and no target. Bloom is happy
+  // either side: it evaluates its input inline rather than converting it.
+  //
+  // It is also the physically honest order. Aberration is a LENS effect: it
+  // happens on the way in, before the sensor blooms and long before anyone
+  // grades the result.
+  const sceneTex = scenePass.getTextureNode()
+  let color =
+    q.aberration !== 'off'
+      ? // Centre passed EXPLICITLY. r185 documents `center = null` as "uses
+        // screen center (0.5, 0.5)" and then never implements the fallback —
+        // the null reaches a `setLayout` shader input and the whole graph
+        // dies at BUILD time with "Cannot read properties of null (reading
+        // 'build')", which is a black screen and a console trace, not an
+        // exception you can catch. Constructing the node headlessly
+        // succeeds, so only real hardware finds this (C3, the hard way).
+        asVec4(chromaticAberration(sceneTex, u.aberration, vec2(0.5, 0.5)))
+      : asVec4(sceneTex)
+  // Measured off the scene texture for free, applied after the tone map.
+  const detail = q.localContrast ? localContrastRatio(sceneTex) : null
+
+  if (q.ao) {
+    const aoPass = ao(scenePass.getTextureNode('depth'), scenePass.getTextureNode('normal'), view.camera)
+    aoPass.resolutionScale = AO_RESOLUTION_SCALE
+    color = asVec4(color.mul(vec4(vec3(aoPass.getTextureNode().r), 1)))
+  }
+
+  // Inscattering, ADDED — light the air is sending you, on top of the light
+  // the surfaces are. It goes in after AO (fog hanging in the air is not
+  // occluded by a screen-space term measured on surfaces) and before bloom,
+  // so a bright shaft blooms like any other bright thing.
+  if (q.volumetric && vol !== null) {
+    color = asVec4(color.add(vol.buildNode(view, asFloat(scenePass.getTextureNode('depth')))))
+  }
+
+  // Linear HDR, and the last thing that may be: the bloom threshold was
+  // dialled here and a grade upstream of it would move what blooms.
+  if (q.bloom) color = asVec4(color.add(bloom(color, BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD)))
+
+  // ── tone map + sRGB. Everything below is display space. ──
+  view.post.outputColorTransform = false
+  let node = asVec4(renderOutput(color))
+
+  if (q.upscale) node = asVec4(fsr1(node, FSR_SHARPNESS))
+
+  if (q.grade) {
+    const slope = vec3(GRADE_SLOPE[0], GRADE_SLOPE[1], GRADE_SLOPE[2])
+    const offset = vec3(GRADE_OFFSET[0], GRADE_OFFSET[1], GRADE_OFFSET[2])
+    const power = vec3(GRADE_POWER[0], GRADE_POWER[1], GRADE_POWER[2])
+    // Saturation is NOT cdl's job any more — `selectiveSaturation` below
+    // needs to see the graded colour to decide what counts as red, so cdl
+    // runs neutral (1) and the drain happens after.
+    node = asVec4(cdl(node, slope, offset, power, float(1)))
+    node = selectiveSaturation(node, u.saturation)
+  }
+
+  // Local contrast lands AFTER the grade, because the grade is what flattens
+  // the material this is putting back. `pow` of a ratio is the whole effect:
+  // >1 where the pixel is brighter than its neighbourhood, <1 where darker.
+  if (detail !== null) node = vec4(node.rgb.mul(detail.pow(u.localContrast)), node.a)
+
+  // Depth of field last of the display-space effects that need a texture:
+  // the focal plane is driven by the autofocus probe, so what you are looking
+  // at is what stays sharp.
+  if (q.dof) {
+    const bokeh = u.dofBokeh.mul(DOF_BOKEH)
+    node = asVec4(dof(node, scenePass.getViewZNode(), u.dofFocus, DOF_FOCAL_LENGTH, bokeh))
+  }
+
+  if (q.vignette) node = vignetteNode(node, u)
+
+  // Grain last, so nothing downstream smooths it back out.
+  if (q.grain) node = grainNode(node, u)
+
+  view.post.outputNode = node
+  view.post.needsUpdate = true
+  previous.dispose()
+}
+
+/** The resting values a tier implies, for the uniforms whose rest depends on
+ *  the tier rather than on play. Called on every tier switch so a step down
+ *  to a tier without always-on aberration actually stops fringing. */
+export function restFor(q: Quality): { aberration: number; grain: number } {
+  return {
+    aberration: q.aberration === 'always' ? CA_REST : 0,
+    grain: q.grain ? GRAIN_REST : 0,
+  }
+}
+
+/** Exported for the tests — the resting look, so a retune shows up as a diff
+ *  in a pinned number rather than as a shrug. */
+export const POST_REST = {
+  vignette: VIG_REST,
+  saturation: GRADE_SATURATION,
+  aberration: CA_REST,
+  localContrast: LC_STRENGTH,
+  grain: GRAIN_REST,
+  mistDensity: MIST_DENSITY,
+  mistHeight: MIST_HEIGHT,
+  focus: DOF_FOCUS_MAX,
+} as const
+
+// ---------------------------------------------------------------------------
+// The reaction
+// ---------------------------------------------------------------------------
+
+// --- How the frame answers what is happening to you. All of this drives
+//     UNIFORMS and nothing else — the graph does not change shape when you
+//     get bitten (ADR 0016).
+
+/** Matches the curve `DomHud.setHealth` has always used for its red wash, so
+ *  the two damage responses ramp together instead of arriving separately. */
+const WOUND_CURVE = 1.6
+/** Added to the vignette at zero health. Modest on purpose: the walls closing
+ *  in should be felt before it is noticed, and the HUD's red is the part that
+ *  shouts. */
+const VIG_WOUND = 0.22
+/**
+ * Added at the Director's full intensity — the frame closing in as the fight
+ * builds, and opening again in the relax valley.
+ *
+ * This is the Left 4 Dead lesson, and the signal was already here: the
+ * Director keeps a 0…1 `intensity` that rises with how many bodies are
+ * pressing and decays through quiet, which is Booth's emotional-intensity
+ * estimator with pressure substituted for damage. It already shapes the
+ * spawn rate. Having the PICTURE agree with it costs one uniform, and it is
+ * what Valve means by the Director creating mood through "emotional cues"
+ * rather than only through population.
+ *
+ * Modest, deliberately: the vignette must not announce the wave before the
+ * wave arrives, or the Director's surprise is spent on a filter.
+ */
+const VIG_TENSION = 0.14
+/** The spike on a hit, on top of everything else. */
+const VIG_HIT = 0.18
+/** Hard ceiling. Above ~0.92 the periphery is gone entirely and you cannot
+ *  see the thing that is eating you, which stops being tension. */
+const VIG_MAX = 0.92
+
+/** Seconds for a hit spike to fall back to nothing. Linear rather than
+ *  exponential: a hit should land and clear, not smear. */
+const HIT_DECAY = 0.45
+/** Fringe added by a fresh hit and by being badly hurt. */
+const CA_HIT = 0.3
+const CA_WOUND = 0.1
+/** How much colour a dying player loses, as a fraction of the resting grade.
+ *  0.45 takes saturation from GRADE_SATURATION (0.7) to ~0.385 at zero health
+ *  — grey, not monochrome, and `selectiveSaturation` holds red at its own
+ *  level regardless, so blood still reads however far this falls. */
+const DESAT_WOUND = 0.45
+/** …and the same intensity hardens the picture. Local contrast is the
+ *  "gritty" dial, so tying it to the fight makes the world get harsher as it
+ *  gets worse, rather than being uniformly harsh. */
+const LC_TENSION = 0.25
+/** Seconds the tension term takes to follow the Director. The Director's own
+ *  intensity already moves slowly (a peak is ~30 s of pressure), so this is
+ *  only smoothing the STATE transitions — without it, PEAK_FADE → RELAX
+ *  would step the vignette. */
+const TENSION_EASE = 1.2
+
+/** The driven half of the look — outputs plus the two values that have to
+ *  survive between frames. */
+export interface PostDrive {
+  vignette: number
+  aberration: number
+  localContrast: number
+  saturation: number
+  grain: number
+  /** Metres to the focal plane, eased toward what the probe sees. */
+  focus: number
+  /** Carried: the eased aim ramp, 0 = hip … 1 = fully aimed. */
+  aim: number
+  /** Carried: the decaying hit envelope, 1 on impact → 0 after HIT_DECAY. */
+  hit: number
+  /** Carried: the eased tension term, chasing the Director's intensity. */
+  tension: number
+}
+
+export function initialDrive(): PostDrive {
+  return {
+    vignette: VIG_REST,
+    aberration: 0,
+    localContrast: LC_STRENGTH,
+    saturation: GRADE_SATURATION,
+    grain: GRAIN_REST,
+    focus: DOF_FOCUS_MAX,
+    aim: 0,
+    hit: 0,
+    tension: 0,
+  }
+}
+
+/** What the frame is reacting TO, already reduced to plain numbers — no
+ *  engine types, so this stays a pure function of five floats and is
+ *  testable without a world. */
+export interface ReactInput {
+  dt: number
+  /** 0 = untouched, 1 = dead. */
+  wound: number
+  /** True only on the frame a hit lands. */
+  hit: boolean
+  /** The Director's intensity, 0 = quiet … 1 = peak. */
+  tension: number
+  aiming: boolean
+  /** Metres to whatever the camera is looking at — the autofocus probe's
+   *  answer, already clamped by the caller. */
+  focusTarget: number
+}
+
+/** Exponential approach — frame-rate independent, unlike `a += (b-a)*k`. */
+function ease(current: number, target: number, dt: number, tau: number): number {
+  return current + (target - current) * (1 - Math.exp(-dt / tau))
+}
+
+const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v)
+
+/**
+ * One frame of reaction: previous state plus what is happening, in; the
+ * uniform values, out. Pure, so the curves are pinned by a test rather than
+ * by squinting at the screen — which matters because most of these only
+ * happen when you are too busy to evaluate them.
+ *
+ * `rest` is the tier's resting values (`restFor`), because a tier without
+ * always-on aberration must still fringe on a hit and must return to zero
+ * rather than to `CA_REST` — and a tier without grain must stay at zero
+ * however hard you aim.
+ */
+export function reactTo(
+  inp: ReactInput,
+  prev: PostDrive,
+  rest: { aberration: number; grain: number },
+): PostDrive {
+  const wound = Math.pow(clamp01(inp.wound), WOUND_CURVE)
+  const hit = inp.hit ? 1 : Math.max(0, prev.hit - inp.dt / HIT_DECAY)
+  const tension = ease(prev.tension, clamp01(inp.tension), inp.dt, TENSION_EASE)
+  const aim = ease(prev.aim, inp.aiming ? 1 : 0, inp.dt, AIM_RAMP)
+  // Rack the focus rather than cutting to it — see DOF_FOCUS_EASE.
+  const focus = ease(prev.focus, inp.focusTarget, inp.dt, DOF_FOCUS_EASE)
+  // Aiming RELIEVES the frame — see AIM_VIGNETTE_RELIEF. Applied last, as a
+  // multiplier, so it lifts whatever the damage and the Director have piled
+  // on rather than fighting them for the same number.
+  const vignette = Math.min(VIG_MAX, VIG_REST + wound * VIG_WOUND + tension * VIG_TENSION + hit * VIG_HIT)
+  return {
+    vignette: vignette * (1 - aim * AIM_VIGNETTE_RELIEF),
+    aberration: rest.aberration + hit * CA_HIT + wound * CA_WOUND,
+    localContrast: LC_STRENGTH + tension * LC_TENSION,
+    saturation: GRADE_SATURATION * (1 - wound * DESAT_WOUND),
+    grain: rest.grain * (1 - aim * AIM_GRAIN_RELIEF),
+    focus,
+    aim,
+    hit,
+    tension,
+  }
+}
+
+/** Copy a drive onto the live uniforms. Separate from `reactTo` so the maths
+ *  stays testable without a GPU and the writing stays trivial. */
+export function driveUniforms(u: PostUniforms, d: PostDrive): void {
+  u.vignette.value = d.vignette
+  u.aberration.value = d.aberration
+  u.localContrast.value = d.localContrast
+  u.saturation.value = d.saturation
+  u.grain.value = d.grain
+  u.dofFocus.value = d.focus
+  u.dofBokeh.value = d.aim
+}
+
+/** Exported for the tests — the reaction's shape, so a retune is a visible
+ *  diff. */
+export const REACT_TUNING = {
+  woundCurve: WOUND_CURVE,
+  vigWound: VIG_WOUND,
+  vigTension: VIG_TENSION,
+  vigHit: VIG_HIT,
+  vigMax: VIG_MAX,
+  hitDecay: HIT_DECAY,
+  caHit: CA_HIT,
+  desatWound: DESAT_WOUND,
+  lcTension: LC_TENSION,
+  tensionEase: TENSION_EASE,
+  aimRamp: AIM_RAMP,
+  aimVignetteRelief: AIM_VIGNETTE_RELIEF,
+  aimGrainRelief: AIM_GRAIN_RELIEF,
+  focusEase: DOF_FOCUS_EASE,
+  focusMin: DOF_FOCUS_MIN,
+  focusMax: DOF_FOCUS_MAX,
+} as const

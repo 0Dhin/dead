@@ -1,0 +1,25 @@
+node_modules/
+dist/
+*.local
+.DS_Store
+*.tsbuildinfo
+
+# Runtime saves
+site/data/
+
+# Test avatars (usually licensed) dropped into the site
+site/public/*.vrm
+
+# Per-person Claude Code overrides (the committed .claude/settings.json is
+# the shared guard — see docs/RULES.md A-rules)
+.claude/settings.local.json
+# …and the content-altitude guard's temporary off switch (npm run guard:off).
+# Ignored on purpose: OFF is a local state someone chose for an afternoon of
+# framework work, never something that travels. A fresh clone gets the guard.
+.claude/guard-off
+
+# scratch
+/tmp/
+
+# wrangler/miniflare local state (caches, observability traces)
+.wrangler/

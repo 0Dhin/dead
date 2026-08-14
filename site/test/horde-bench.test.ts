@@ -1,0 +1,285 @@
+import { describe, it } from 'vitest'
+import { LocalSequencer, Registry, SimWorld, qIdent } from '@schizo/engine'
+import { bootstrap } from '../../content/world/world'
+import { defs } from '../manifest.sim'
+
+/**
+ * THE HORDE BENCH — the instrument every phase of [docs/horde.md](../../docs/horde.md)
+ * is measured with, and the reason that plan can say "measure first" and mean
+ * it. Not a test: a dev tool, like `blueprint.test.ts`, and OPT-IN for the
+ * same reason — it takes minutes and `npm test` must stay fast.
+ *
+ *   HORDE_BENCH=1 npx vitest run site/test/horde-bench.test.ts
+ *   HORDE_BENCH=1 HORDE_SCENE=crush HORDE_N=240 npx vitest run site/test/horde-bench.test.ts
+ *   HORDE_BENCH=1 HORDE_SCENE=crush HORDE_N=240 HORDE_PROF=/tmp/crush.cpuprofile \
+ *     npx vitest run site/test/horde-bench.test.ts
+ *
+ * Knobs: `HORDE_SCENE` (rest|crush|dynamic|driving|all, default all) · `HORDE_N`
+ * (comma-separated counts; defaults per scene) · `HORDE_WARMUP` / `HORDE_MEASURE`
+ * ticks · `HORDE_PROF` writes a V8 cpuprofile of the MEASURE window only.
+ *
+ * THREE SCENES, because they fail differently:
+ *
+ *  · **rest** — the shipped world (`bootstrap`, packs and all) with a pawn at
+ *    spawn. The far-field case: almost everything hibernating, and the number
+ *    that tells you what a big map costs when nobody is being chased.
+ *  · **crush** — N zombies converged on one possessed pawn (ADR 0012's own
+ *    scenario). The case the player reports as lag, and the one that scales
+ *    SUPER-linearly: per-zombie cost rises with density because the proximity
+ *    queries each see a denser neighbourhood.
+ *  · **dynamic** — the shipped world with the pawn WALKED through the horde
+ *    ring on a sinusoid, so hibernate/wake, sight acquisition and the LOD
+ *    transitions all cycle. Catches anything that is only cheap while nothing
+ *    changes regime — a static bench cannot see a wake-path regression.
+ *  · **driving** — the truck swept back and forth THROUGH the ring at speed,
+ *    with the pawn riding alongside. The only scene that makes ragdolls, and
+ *    it exists because the other three all measure `rag: 0`: a body being
+ *    bowled over costs ~6x a hibernating one and lasts a 10 s dirt nap, so a
+ *    horde you drive through is a different workload from a horde you stand
+ *    in. Reports PEAK ragdolls as well as the count at the end.
+ *
+ * THE POPULATION IS LIVE IN THREE OF THE FOUR SCENES. `rest`, `dynamic` and
+ * `driving` go through `bootstrap`, which spawns the Director — so bodies
+ * retire and respawn inside the measured window and "rest 800" means "800
+ * MAINTAINED", not "the 800 that were placed". `crush` hand-spawns without
+ * one. The `zombies` / `hib` / `rag` columns exist so that is visible: a
+ * count that does not match N is the first thing to explain, and reading it
+ * is how a 5x regression was eventually caught.
+ *
+ * READ THE NUMBERS AS RATIOS, not as frames. This is node, and the browser has
+ * measured ~0.55-0.65x of these ms; what carries across is the shape of the
+ * curve and the size of a win.
+ */
+
+type Scene = 'rest' | 'crush' | 'dynamic' | 'driving'
+
+const WARMUP = Number(process.env.HORDE_WARMUP ?? 900) // past the hibernation settle
+const MEASURE = Number(process.env.HORDE_MEASURE ?? 600) // 10 s of sim
+const DEFAULT_N: Record<Scene, number[]> = {
+  rest: [200, 800],
+  crush: [60, 120, 240, 400],
+  dynamic: [200],
+  driving: [200],
+}
+
+interface Stats {
+  scene: Scene
+  n: number
+  zombies: number
+  hibernating: number
+  ragdolling: number
+  peakRag: number
+  bodies: number
+  mean: number
+  p50: number
+  p95: number
+  min: number
+}
+
+const build = async (scene: Scene, n: number): Promise<{ world: SimWorld; pawnId: number }> => {
+  const registry = new Registry()
+  for (const [name, def] of Object.entries(defs)) registry.register(name, def)
+  const world = await SimWorld.create({ registry, seed: 7, localClient: 1 })
+  const seq = new LocalSequencer()
+  let pawnId: number
+  if (scene === 'crush') {
+    // A mob already on top of you — a golden-angle disc so it is a crowd and
+    // not a queue, which is what makes the depth LOD (ADR 0012) the thing
+    // under test rather than the distance LOD.
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    pawnId = seq.spawn('pawn', [0, 0.9, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawnId, client: 1, seat: '' } as never)
+    for (let i = 0; i < n; i++) {
+      const r = 0.5 * Math.sqrt(i + 1)
+      const a = i * 2.399963229728653
+      seq.spawn('zombie', [Math.cos(a) * r, 0.9, Math.sin(a) * r], qIdent(), 0)
+    }
+  } else {
+    bootstrap(seq, { horde: n })
+    pawnId = seq.spawn('pawn', [0, 0.9, scene === 'dynamic' ? 30 : 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawnId, client: 1, seat: '' } as never)
+  }
+  world.step(seq.drain())
+  return { world, pawnId }
+}
+
+const run = async (scene: Scene, n: number): Promise<Stats> => {
+  const { world, pawnId } = await build(scene, n)
+  const pawnEnt = world.entities.get(pawnId)!
+  const pawnBody = world.bodies.get(pawnEnt.partIds.get('body')!)!
+
+  // The dynamic scene drives the pawn by placing it: a bench must not depend
+  // on the input/prediction stack to move a body, and a placed capsule still
+  // wakes every LOD gate that a walked one does.
+  //
+  // The crush scene PINS the pawn instead, and keeps it alive. Both are load
+  // bearing, and the first version of this bench had neither: left to itself a
+  // crush dissolves — the mob shoves the pawn out of the pile, kills it, loses
+  // its mark and wanders off, so a long warmup measured a DISPERSING crowd
+  // (240 packed read 10.1 ms after 900 ticks against 17.0 after 300). What we
+  // want to hold steady is the thing that hurts: N bodies packed around a
+  // point, pressing, indefinitely. Pinning the mark is how a bench says that.
+  const pawnSt = pawnEnt.state as { health: number; t: { MAX_HEALTH: number } }
+
+  // The driving scene needs the truck's bodies as ONE assembly: it is pushed
+  // by writing every part's velocity (so it keeps its speed through a pile
+  // instead of grinding to a halt on the first body), and rewound by shifting
+  // every part rigidly, which is the only way to move a jointed thing without
+  // tearing its joints apart.
+  const truckRecs: { rb: { setLinvel: (v: object, w: boolean) => void; setTranslation: (p: object, w: boolean) => void; translation: () => { x: number; y: number; z: number } } }[] = []
+  if (scene === 'driving') {
+    for (const ent of world.entities.values()) {
+      if (ent.defName !== 'truck') continue
+      for (const bid of ent.partIds.values()) {
+        const rec = world.bodies.get(bid)
+        if (rec && !rec.fixed) truckRecs.push(rec as never)
+      }
+    }
+  }
+  const SWEEP_SPEED = 14 // m/s — the truck's own top speed, the honest worst case
+  const SWEEP_FROM = -70
+  const SWEEP_TO = 70
+
+  const walk = (tick: number): void => {
+    if (scene === 'dynamic') {
+      const r = 30 + 25 * Math.sin(tick / 300)
+      const a = tick / 900
+      pawnBody.rb.setTranslation({ x: r * Math.cos(a), y: 0.9, z: r * Math.sin(a) }, true)
+    } else if (scene === 'crush') {
+      pawnBody.rb.setTranslation({ x: 0, y: 0.9, z: 0 }, true)
+      pawnSt.health = pawnSt.t.MAX_HEALTH
+    } else if (scene === 'driving' && truckRecs.length > 0) {
+      const head = truckRecs[0]!.rb.translation()
+      if (head.x > SWEEP_TO) {
+        // Rewound as a rigid body, along a fresh lane through the ring.
+        const dz = ((tick / 97) % 9) * 6 - 24
+        for (const rec of truckRecs) {
+          const p = rec.rb.translation()
+          rec.rb.setTranslation({ x: p.x - (SWEEP_TO - SWEEP_FROM), y: p.y, z: p.z + dz }, true)
+        }
+      }
+      for (const rec of truckRecs) rec.rb.setLinvel({ x: SWEEP_SPEED, y: 0, z: 0 }, true)
+      // The pawn rides alongside: the corpses it makes must be NEAR someone,
+      // or the crowd LOD quietly turns them off and the scene measures the
+      // cheap case instead of the expensive one.
+      pawnBody.rb.setTranslation({ x: head.x - 6, y: 0.9, z: head.z + 3 }, true)
+      pawnSt.health = pawnSt.t.MAX_HEALTH
+    }
+  }
+
+  for (let t = 1; t <= WARMUP; t++) {
+    walk(t)
+    world.step()
+  }
+
+  const prof = process.env.HORDE_PROF
+  let session: import('node:inspector').Session | undefined
+  if (prof) {
+    const { Session } = await import('node:inspector')
+    session = new Session()
+    session.connect()
+    // Start AFTER warmup: the settling ticks are a different workload and
+    // would smear the profile of the steady state we are asking about.
+    await new Promise((r) => session!.post('Profiler.enable', r))
+    await new Promise((r) => session!.post('Profiler.setSamplingInterval', { interval: 100 }, r))
+    await new Promise((r) => session!.post('Profiler.start', r))
+  }
+
+  const samples: number[] = []
+  let peakRag = 0
+  for (let t = 1; t <= MEASURE; t++) {
+    walk(WARMUP + t)
+    const a = performance.now()
+    world.step()
+    samples.push(performance.now() - a)
+    // Peak matters more than the final count: ragdolls retire on a 10 s
+    // timer, so what a driving scene costs is how many are down AT ONCE.
+    if (scene === 'driving' && t % 10 === 0) {
+      let rag = 0
+      for (const ent of world.entities.values()) {
+        if (ent.defName !== 'zombie') continue
+        if ((ent.state as { doll?: { mode?: number } }).doll?.mode === 1) rag++
+      }
+      if (rag > peakRag) peakRag = rag
+    }
+  }
+  // Mean from the SAMPLES, not from a wall-clock span around the loop: the
+  // span also contains `walk()` (which in `driving` writes every truck part's
+  // velocity) and the ragdoll census, so the headline number and the
+  // percentiles beside it would be measuring different things.
+
+  if (session && prof) {
+    const { writeFileSync } = await import('node:fs')
+    const profile = await new Promise<unknown>((resolve) =>
+      session!.post('Profiler.stop', (_e, res) => resolve((res as { profile: unknown }).profile)),
+    )
+    writeFileSync(prof, JSON.stringify(profile))
+    out(`  profile → ${prof}\n`)
+  }
+
+  let zombies = 0
+  let hibernating = 0
+  let ragdolling = 0
+  for (const ent of world.entities.values()) {
+    if (ent.defName !== 'zombie') continue
+    zombies++
+    const st = ent.state as { doll?: { hibernating?: boolean; mode?: number } }
+    if (st.doll?.hibernating) hibernating++
+    if (st.doll?.mode === 1) ragdolling++
+  }
+
+  const sorted = [...samples].sort((a, b) => a - b)
+  return {
+    scene,
+    n,
+    zombies,
+    hibernating,
+    ragdolling,
+    peakRag,
+    bodies: world.bodies.size,
+    mean: samples.reduce((a, b) => a + b, 0) / MEASURE,
+    p50: sorted[MEASURE >> 1]!,
+    p95: sorted[Math.floor(MEASURE * 0.95)]!,
+    min: sorted[0]!,
+  }
+}
+
+const f = (x: number): string => x.toFixed(2).padStart(6)
+
+/** Straight to stdout: vitest intercepts `console.log` and a bench whose
+ *  numbers never reach the terminal is not an instrument. */
+const out = (s: string): void => void process.stdout.write(s)
+
+const report = (rows: Stats[]): void => {
+  out(
+    `\n| scene | N | zombies | hib | rag | peak | bodies | mean | p50 | p95 | min |\n` +
+      `|---|---|---|---|---|---|---|---|---|---|---|\n` +
+      rows
+        .map(
+          (r) =>
+            `| ${r.scene} | ${r.n} | ${r.zombies} | ${r.hibernating} | ${r.ragdolling} | ${r.peakRag} | ` +
+            `${r.bodies} | **${f(r.mean)}** | ${f(r.p50)} | ${f(r.p95)} | ${f(r.min)} |`,
+        )
+        .join('\n') +
+      `\n\nms/tick · ${WARMUP} warmup + ${MEASURE} measured ticks · node (browser ≈ 0.6x)\n`,
+  )
+}
+
+const scenes = ((): Scene[] => {
+  const s = process.env.HORDE_SCENE
+  if (!s || s === 'all') return ['rest', 'crush', 'dynamic', 'driving']
+  return s.split(',') as Scene[]
+})()
+
+const counts = (scene: Scene): number[] =>
+  process.env.HORDE_N ? process.env.HORDE_N.split(',').map(Number) : DEFAULT_N[scene]
+
+describe.skipIf(!process.env.HORDE_BENCH)('horde bench', () => {
+  for (const scene of scenes) {
+    it(`${scene}: ${counts(scene).join(', ')}`, { timeout: 30 * 60_000 }, async () => {
+      const rows: Stats[] = []
+      for (const n of counts(scene)) rows.push(await run(scene, n))
+      report(rows)
+    })
+  }
+})

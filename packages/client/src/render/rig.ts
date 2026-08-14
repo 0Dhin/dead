@@ -1,0 +1,2021 @@
+import * as THREE from 'three'
+import {
+  AnimFlags,
+  AnimState,
+  DT,
+  carryAnchorFor,
+  decodeFlinch,
+  ease,
+  geomBoundRadius,
+  smoothstep,
+  UNIT_LANES,
+  unitLane,
+  deriveBodyDims,
+  type BodyRec,
+  type EntityInst,
+  type Q4,
+  type RaycastHit,
+  type SimWorld,
+  type V3,
+  geomHalfExtents,
+} from '@schizo/engine'
+import type { BoneDef, CustomRigCtx, RigDef, Views } from '../def'
+import { weaponStateOf } from '../pawn-state'
+import { sampleBodyPose, type PrimPools } from './pools'
+import {
+  ACCEL_EASE, BANK, BANK_LEAD, BOB, PATH_MIN_SPEED, PATH_SMOOTH,
+  BRACE_VEHICLE_MASS, BRACE_CROUCH_DROP, BRACE_EASE, BRACE_ENGAGE, BRACE_FOLLOW, BRACE_HAND_SPREAD, BRACE_HIT_DECAY,
+  BRACE_HIT_DROP, BRACE_HIT_SPEED, BRACE_NEAR,
+  BRACE_PROBE_H, BRACE_RAY, BRACE_RELEASE,
+  CROUCH_DROP,
+  DEFAULT_BONE_COLOR, EASE_TAU,
+  DOLL_ARM_BONES, FP_ARM_BONES, GAIT_CROUCH, GAIT_RUN, GAIT_WALK, GROUNDED_DIST, GROUND_RAY,
+  HAND_OPEN, HAND_PISTOL, HAND_POINT, HAND_RELAX,
+  HOVER_AFTER, HOVER_POSE, HOVER_VY, IDLE_BREAK_DUR, IDLE_BREAK_MAX,
+  IDLE_BREAK_MIN, LAND_DIP, LAND_DIP_HARD,
+  LAUNCH_DUR,
+  LAND_COMPRESS, LAND_RECOVER, LAND_HAND_SEV, LAND_HAND_FWD, LAND_HAND_SIDE, SOFT_VY, HARD_VY, landAbsorb,
+  ARM_MIN_D, MIDLINE_HAND, PALM_PIVOT_OFFSET,
+  FLINCH_TIME, GLANCE_TIME, TONE_EASE, TONE_EPS,
+  GRIP_WRIST_MAX, RECOIL_ELBOW, RECOIL_TIME,
+  POSTURE_POSES, RUN_REF, SEATED_POSE, SETTLE_DECEL, SETTLE_DIP, SETTLE_TIME,
+  SPRINT_REF, SPRINT_STRIDE,
+  STRIDE_RUN,
+  STRIDE_WALK, SWING_MAX, TOUCH_AVOID_EASE, TOUCH_EASE, TOUCH_ENGAGE, TOUCH_FOLLOW, TOUCH_LEAD, TOUCH_MAX_SPEED,
+  TOUCH_RAY, TOUCH_RELEASE, TOUCH_WALL_NY, VEL_ACCEL_CLAMP, VEL_SMOOTH, WALK_REF,
+  applyPose, buildRagdollLimp, mixTuning,
+  type Euler3, type GaitTuning, type HandPose, type PostureName,
+} from './rig/tuning'
+import { blendAngle, solveTwoBone } from './rig/ik'
+import { PoseCtx } from './rig/ctx'
+import { NO_MOVES, moveFrame } from './rig/moves'
+import { decayReach, reachOverlay } from './rig/states/air'
+import {
+  aimPitchOverlay, aimStanceOverlay, crouchOverlay, flinchOverlay, hardLandOverlay,
+  momentumOverlay, recoilOverlay, threatGlanceOverlay, wallAvoidOverlay, wallBraceOverlay,
+} from './rig/overlays'
+
+/** Shared zero vector for optional-offset fallbacks (hot path: no allocs). */
+const ZERO3: V3 = [0, 0, 0]
+/** mixTuning scratch for the walk→run→crouch chain (hot path: no allocs).
+ *  A feeds the inner mix, B the outer — never aliased. */
+const GAIT_MIX_A: GaitTuning = { swingScale: 0, strideScale: 0, kneeBase: 0, leanBase: 0, leanRun: 0 }
+const GAIT_MIX_B: GaitTuning = { swingScale: 0, strideScale: 0, kneeBase: 0, leanBase: 0, leanRun: 0 }
+import { ACTIONS } from './rig/actions'
+import { airTargets, gaitTargets, idleTargets } from './rig/poses'
+import { gaitSigOf, mkRigInst, type BodyScale, type BraceState, type RigInst } from './rig/types'
+import { morphRig } from './rig/morph'
+import { footPlant, type CapsuleDims } from './rig/foot-ik'
+
+/**
+ * The rigid move from where a PRIM bone is to where the AVATAR draws the same
+ * bone: `p ↦ pos + rot·(p − primPos)`. Filled by `AvatarSync`, read by the rig.
+ *
+ * All three fields are published together from ONE retarget, which is the
+ * point of shipping a transform rather than two positions to subtract. The rig
+ * writes the drawn weapon out during `rig.frame` and the retarget runs after
+ * it, so the delta the rig reads is always one frame old; if it instead paired
+ * a fresh prim bone with a stale avatar bone, the result would be a WRONG
+ * delta rather than a late one, and it would depend on entity iteration order.
+ *
+ * One frame late is cheap here because what actually gets applied is a DELTA,
+ * not a position — `pos + (af.pos − af.primPos)` once the algebra settles — and
+ * a delta is very nearly fixed in the bone's own frame, so it changes only as
+ * fast as that bone ROTATES. At 0.136 m and a brisk 5 rad/s flick that is ~1 cm
+ * for one frame at 60 Hz, against the 13.6 cm it exists to remove, and exactly
+ * zero whenever the bone is steady. The alternative is splitting `rig.frame`
+ * into pose and write-out passes, which is a real restructuring of a
+ * golden-pinned file for a centimetre.
+ *
+ * Zero-initialised is deliberately a NO-OP (`p − 0`, rotated by identity,
+ * `+ 0`), which is what makes the one frame between an avatar binding and its
+ * first retarget harmless rather than a pop through the origin.
+ */
+export interface AttachFrame {
+  /** Where the prim bone was when this delta was published. */
+  primPos: THREE.Vector3
+  /** …and where the avatar drew the same bone. */
+  pos: THREE.Vector3
+  /** Prim basis → avatar basis. `faceFix` in practice: the retarget already
+   *  makes the drawn limb point where the prim's does, so all that is left is
+   *  the optional whole-body yaw. Computed rather than assumed. */
+  rot: THREE.Quaternion
+  /**
+   * Per-axis factor for a WORN item's `SlotDef.boneOffset`, in the prim bone's
+   * axes. Moving the socket onto the avatar's bone is only half the job: those
+   * offsets are authored as *body surface + item clearance* — the holster's
+   * `x: 0.21` is spelled out in its own comment as "pelvis half-width 0.17 +
+   * the gun's thin half ~0.03" — so an avatar built to different proportions
+   * needs the body half of that number rebuilt, or the pack floats off a
+   * narrower back and the holster hangs beside a narrower hip.
+   *
+   * Measured from the two skeletons, never guessed, and exactly `1,1,1` when
+   * the avatar's proportions match the prim's — so an avatar built to this
+   * body's measurements gets the authored numbers untouched.
+   */
+  scale: THREE.Vector3
+}
+
+/**
+ * Apply an `AttachFrame` in place: `p ↦ pos + rot·(p − primPos)`, and rotate
+ * the frame with it. Shared by the wielded-weapon root, the muzzle point and
+ * the worn-item socket so the three cannot drift apart — they are the same
+ * rigid move, and the only reason there are three call sites is that they
+ * arrive carrying different things.
+ */
+/** The bone a wielded weapon rides. `wieldArm` solves the RIGHT arm to the
+ *  grip, so this is not a choice so much as the other half of that one.
+ *  Exported for `avatar.ts`, which publishes this bone's drawn frame — one
+ *  definition, or the two halves of the decision could drift. */
+export const WIELD_BONE = 'handR'
+
+function applyAttach(af: AttachFrame, pos: THREE.Vector3, rot: THREE.Quaternion | null): void {
+  pos.sub(af.primPos).applyQuaternion(af.rot).add(af.pos)
+  rot?.premultiply(af.rot)
+}
+
+/**
+ * Rebuild a worn slot's `boneOffset` for the body actually being drawn — the
+ * wearer's morphed SIZE (`authored` vs `drawn` bone geometry) composed with the
+ * avatar's proportions (`avatarRatio`), through one law, because a giant
+ * wearing a VRM needs both and neither is a special case of the other.
+ *
+ * These offsets are two things added together, and `PLAYER_SLOTS` says so in
+ * its own comments: **where this body's surface is**, plus **how far the item
+ * stands off it**. The holster's `x: 0.21` is "pelvis half-width 0.17 + the
+ * gun's thin half ~0.03"; the pack's `z: 0.2` is "chest half-depth 0.12 + the
+ * straps reaching ~0.085"; the hat's `y: 0.28` is the head box's crown at
+ * 0.2375 plus 0.0425 of hat.
+ *
+ * Only the first half belongs to the body. Scaling the whole number by the
+ * avatar's proportion would shrink the item's clearance too — on the stock VRM
+ * (crown ratio 1.95) that puts the hat 4 cm above the head it should be
+ * sitting on. So the surface MOVES and the clearance is carried across
+ * unchanged:
+ *
+ *     offset' = offset + sign(offset) · primSurface · (ratio − 1)
+ *
+ * …but only on axes where the offset actually clears the surface. A component
+ * smaller than the bone's own half-extent is not a clearance at all — it is a
+ * nudge inside the silhouette, like the hat's `z: −0.03` tucking back into a
+ * head 0.13 deep — and those take the plain proportion instead. Shifting them
+ * by a surface they never touched would fling the hat off the back of the head.
+ *
+ * `ratio = 1` (an avatar proportioned like the prim, or an unmeasurable one)
+ * leaves every component exactly as authored, on both branches.
+ *
+ * Exported because it is a FIT LAW, not plumbing — the same reason
+ * `avatarFitScale` is. It is worth pinning on its own, without a world.
+ */
+export function fitGearOffset(
+  off: V3,
+  authored: BoneDef | undefined,
+  drawn: BoneDef | undefined,
+  avatarRatio: THREE.Vector3 | null,
+  out: THREE.Vector3,
+): void {
+  const a = authored && authored.geom ? geomHalfExtents(authored.geom) : null
+  const d = drawn && drawn.geom ? geomHalfExtents(drawn.geom) : null
+  for (let i = 0; i < 3; i++) {
+    const o = off[i]
+    const av = avatarRatio ? avatarRatio.getComponent(i) : 1
+    if (o === 0 || !a || !authored) {
+      out.setComponent(i, o * av)
+      continue
+    }
+    const sgn = o < 0 ? -1 : 1
+    // The bone's own skin along this axis, measured from its pivot.
+    const surface = Math.abs(authored.offset[i] + sgn * a[i])
+    // Two scalings compose into one ratio: the MORPH (this body's size against
+    // the authored one) and then the AVATAR (the drawn skin's proportions
+    // against this body's). A giant in a VRM needs both, and neither is a
+    // special case of the other.
+    const morphed = d && drawn ? Math.abs(drawn.offset[i] + sgn * d[i]) : surface
+    const k = (surface > 1e-6 ? morphed / surface : 1) * av
+    out.setComponent(i, Math.abs(o) > surface ? o + sgn * surface * (k - 1) : o * k)
+  }
+}
+
+/**
+ * Render-side procedural rigs: prim bones posed every frame from state every
+ * replica already has (interpolated body transform, per-tick velocity, seat
+ * occupancy). No sim, no netcode, no determinism concerns — animation is
+ * derived state. Bones draw through the same instanced pools as bodies.
+ *
+ * This file is the DRIVER: instance lifecycle, per-frame setup and state
+ * classification, the blend lifecycle, the FK dispatch, the ordered arm-pass
+ * chain, foot-plant IK, and the write-out. The pieces it composes live in
+ * `rig/` — tuning constants + pose tables (`tuning.ts`), per-instance state
+ * (`types.ts`), the shared scratch + pose toolkit (`ctx.ts`), two-bone IK
+ * (`ik.ts`), the FK locomotion generators (`poses.ts`), the movement-state
+ * modules (`states/hang|vault|wallrun|air.ts` — schizo ADR 0009: one module per
+ * whole-body AnimState; a new state is a new module + a few deliberate
+ * insertions here, never another inline block), the always-on body-language
+ * overlays (`overlays.ts`), and the triggered-action registry (`actions.ts`).
+ */
+// --- Distance LOD (the horde work, ADR 0009's render half; ADR 0010 for why
+// detail is banded by DISTANCE rather than declared per creature). Past the gate a
+// biped's full procedural pose runs on a stride instead of every frame, and
+// the stride RAMPS with distance rather than stepping straight to its
+// coarsest: measured at 200 zombies, flat-4 saved 5.5 ms/frame but a body
+// just past the gate is still big enough on screen to read its 4-frame
+// position quantization as a micro-stutter. A body only re-poses when the
+// pose is written, so the stride is also the position update rate.
+const RIG_LOD_NEAR = 25 // m — inside this, every frame (the whole fight is here)
+const RIG_LOD_FAR = 50 // m — the band boundary
+const RIG_LOD_STRIDE_MID = 2 // 25–50 m: every other frame (~2.5 cm of travel)
+const RIG_LOD_STRIDE_FAR = 4 // beyond 50 m: every 4th (a few pixels tall)
+/** Poses a FAR body may reuse its last ground answer for before probing
+ *  again. Raycasts dominate the render frame at horde scale; "is there floor
+ *  under me" is stable over a handful of frames for a body that far away, and
+ *  a wrong answer costs at most a few frames of the wrong locomotion branch
+ *  on a body a few pixels tall. Near bodies never reuse. */
+const GROUND_RECHECK = 8
+
+export class RigRenderer {
+  private instances = new Map<number, RigInst>()
+  /** Entities whose rig is not drawn (own pawn in first person). */
+  readonly hiddenEntities = new Set<number>()
+  /**
+   * Entities whose body is drawn by ANOTHER backend — a VRM avatar
+   * (`render/avatar.ts`). Their prims never draw, unconditionally.
+   *
+   * Deliberately NOT `hiddenEntities`, which the avatar used to reuse. That
+   * set means "first person", and the write-out has two exceptions carved out
+   * of it FOR first person: the gun arm stays as a viewmodel, and a RAGDOLL
+   * shows your own crumpling body. Both exceptions fired for any avatar-bound
+   * pawn in THIRD person too, so a wielding character drew a prim arm holding
+   * the gun beside its avatar, and a ragdolling one drew the entire prim body
+   * inside the VRM. The two meanings had been conflated; this separates them.
+   */
+  readonly replacedEntities = new Set<number>()
+  /** Bones a procedural skin draws instead of the pools — their prim
+   *  instances are suppressed. Per ENTITY, not per def: a skin binds per
+   *  character.
+   *
+   *  RESERVED, and empty in this kit: the procedural-skin backend
+   *  (schizo ADR 0024) was never ported, so nothing writes this map and both
+   *  read sites always fall through to "draw every bone as a prim". Kept as
+   *  the seam a skin backend would fill — the rig needs no other change to
+   *  gain one. The two backends that DO ship are prim pools and the VRM
+   *  avatar (`avatar.ts`, which fills `avatarBones` the same way). */
+  readonly skinnedBones = new Map<number, ReadonlySet<string>>()
+  /**
+   * Avatar bone frames — the world frame of the bone a VRM actually DRAWS,
+   * expressed in the prim bone's own basis so the two are interchangeable.
+   * Owned by `AvatarSync` (which fills it at bind and rewrites it each
+   * retarget); the rig only reads it, the same arrangement as `skinnedBones`.
+   *
+   * It exists because a wielded weapon is a SIM-pinned body, and the sim pins
+   * it where the PRIM hand reaches. An avatar keeps its own limb proportions,
+   * so its hand is somewhere else entirely — 0.136 m away on the stock VRM,
+   * whose arm spans 0.427 m against the prim's 0.585 — and the weapon hung in
+   * space beside it. The drawn weapon now rides the drawn hand (ADR 0007).
+   */
+  readonly avatarBones = new Map<number, ReadonlyMap<string, AttachFrame>>()
+  /** Wielded weapon → the pawn whose drawn hand it should ride, when that pawn
+   *  draws as an avatar. Rebuilt each frame. Worn gear needs no such map: it
+   *  already knows its wearer and its bone through `wornMeta` + `SlotDef`. */
+  private attachHost = new Map<number, number>()
+  /** Scratch for a worn item's avatar-remapped socket (see `avatarSocket`). */
+  private mSocket = new THREE.Matrix4()
+  /** Wielded gun id → this frame's sim→drawn rigid delta (ADR 0014): the
+   *  static pass writes it when it glues the drawn gun to the drawn hand;
+   *  `remapPoint` applies it so muzzle FX leave the barrel the player SEES.
+   *  Entries go stale by frameNo when a gun stops being wielded and are
+   *  dropped with the instance. */
+  private wieldDelta = new Map<number, { m: THREE.Matrix4; frameNo: number }>()
+  /** One shared per-frame pass: first loose entity each client holds. */
+  private heldByOwner = new Map<number, EntityInst>()
+  /** …and the weapon each client wields (pinned by their pawn script). */
+  private wieldedByOwner = new Map<number, EntityInst>()
+  /** ?rigdebug: name the exact pairing gate that leaves a wielding
+   *  pawn's arms hanging, and stamp every pawn's animState edges — one
+   *  glance attributes "gun in hand, arms down" / "moves but won't animate"
+   *  instead of a guessing session. URL-gated, permanently available. */
+  debugPairing = false
+  private dbgAnimState = new Map<number, number>()
+  private dbgUnpaired = new Set<number>()
+  /** Clients whose pawn has a stow IN FLIGHT (HOLSTER flag) this frame —
+   *  the traveling weapon is excluded from the hand passes so the hands stay
+   *  free while it rides to its slot (once geared, wornIds takes over). */
+  private holsteringOwners = new Set<number>()
+  /** Entities currently worn in someone's gear slot this frame — never
+   *  hand-classified (a worn hat is authority-held forever; without this it
+   *  would read as carried and block real carries). */
+  private wornIds = new Set<number>()
+  /** …and who wears each, for the render SOCKETS: a worn item draws riding
+   *  its wearer's BONE (SlotDef.bone), not its physics body — the capsule
+   *  can't lean/bob/turn its head; the rig does. */
+  private wornMeta = new Map<number, { wearer: EntityInst; slot: string }>()
+
+  /** Per-frame scratch + the shared geometry toolkit (rig/ctx.ts) — one
+   *  instance, handed to state modules by reference. */
+  private ctx = new PoseCtx()
+
+  /** Frame counter for the distance-LOD stride (staggered by entity id so a
+   *  far crowd re-poses in rotation, never in lockstep). */
+  private frameNo = 0
+
+  constructor(
+    private pools: PrimPools,
+    /** The world's ViewDefs, keyed by registry name — rigs live here (M1
+     *  sim/view split), not on the sim def the entity instance carries. */
+    private views: Views,
+    /** The local biped capsule half-heights for the foot-plant ground
+     *  fallback. Defaults match fy's 1.75m/1.2m pawn; a world with a
+     *  different pawn supplies its own via the app options. */
+    private bipedDims: CapsuleDims = { half: 0.875, halfCrouched: 0.6 },
+  ) {}
+
+  /** This entity's rig, from its ViewDef (same registry name as the sim def). */
+  private rigOf(ent: EntityInst): RigDef | undefined {
+    return this.views[ent.defName]?.rig
+  }
+
+  /** Which distance band this body is in: 0 near (full detail, every frame),
+   *  1 the mid band, 2 the far field. Distance reads the body's raw sim
+   *  transform — a frame of interpolation error cannot matter to a 25 m gate.
+   *  Band 0 for a body with no `body` part, which is the conservative answer. */
+  private lodBand(world: SimWorld, inst: RigInst, center: V3): 0 | 1 | 2 {
+    const bid = inst.ent.partIds.get('body')
+    if (bid === undefined) return 0
+    const rec = world.bodies.get(bid)
+    if (!rec) return 0
+    const dx = rec.currPos[0] - center[0]
+    const dy = rec.currPos[1] - center[1]
+    const dz = rec.currPos[2] - center[2]
+    const d2 = dx * dx + dy * dy + dz * dz
+    if (d2 < RIG_LOD_NEAR * RIG_LOD_NEAR) return 0
+    return d2 < RIG_LOD_FAR * RIG_LOD_FAR ? 1 : 2
+  }
+
+  /**
+   * Sync instances with the world, then pose everything. Call per frame.
+   *
+   * `lodCenter` (optional — the camera position) turns on the distance LOD:
+   * a biped farther than RIG_LOD_DIST re-poses every RIG_LOD_STRIDE-th
+   * frame instead of every frame — the full procedural pose (FK, foot-IK
+   * probes, arm passes) is the render side's per-character cost, and a
+   * horde pays it 200-fold. Between strides the bones hold their last WORLD
+   * pose; at shamble speed that lags the capsule by centimetres, invisible
+   * past the gate. Omitting the parameter (the golden tests do) keeps every
+   * rig full-rate, byte-for-byte.
+   */
+  frame(world: SimWorld, alpha: number, dt: number, lodCenter?: V3): void {
+    this.frameNo++
+    this.heldByOwner.clear()
+    this.wieldedByOwner.clear()
+    // Pass 1: register new rigs, and gather the worn/holstering exclusions.
+    // Everything here derives from REPLICATED facts (gear ops, animFlags) —
+    // never the wielder's LOCAL-only st.weapon. (Reading st.weapon here left
+    // remote pawns treating the gun as CARRIED — both hands reaching for it,
+    // not gripping. The rig must derive only from replicated state:
+    // transforms, animFlags, aimPitch, authority.)
+    const holstering = this.holsteringOwners
+    const worn = this.wornIds
+    holstering.clear()
+    worn.clear()
+    this.wornMeta.clear()
+    for (const ent of world.entities.values()) {
+      if (this.rigOf(ent) && !this.instances.has(ent.id)) this.add(ent)
+      // WORN items occupy a body slot, not a hand — exclude them from the
+      // hand passes below or a permanently-authority-held hat/holstered gun
+      // would register as carried/wielded forever. gear replicates (op lane).
+      for (const slot in ent.gear) {
+        worn.add(ent.gear[slot])
+        this.wornMeta.set(ent.gear[slot], { wearer: ent, slot })
+      }
+      if (ent.def.seats) continue
+      if (!ent.def.wieldable && (ent.animFlags & AnimFlags.HOLSTER) !== 0) holstering.add(ent.owner)
+    }
+    // Pass 2: the wield arm's weapon comes from THE shared pairing rule,
+    // `world.wieldPairs()` — the exact map the sim derive-pin pass
+    // reads, so a gun pinned to the hand with arms refusing to reach is
+    // impossible by construction. Any other held entity → the carry arms
+    // (a carried, not equipped, gun reaches the hands like a crate).
+    // Players/ragdolls get neither. All inputs replicate, so every replica
+    // agrees.
+    this.attachHost.clear()
+    for (const [owner, pair] of world.wieldPairs()) {
+      this.wieldedByOwner.set(owner, pair.weapon)
+      this.attachHost.set(pair.weapon.id, pair.pawn.id)
+    }
+    for (const ent of world.entities.values()) {
+      if (ent.def.seats) continue
+      if (worn.has(ent.id)) continue // on a body slot — no hand reaches for it
+      const holder = world.effectiveHolder(ent)
+      if (holder === null) continue
+      if (ent.def.wieldable) {
+        if (this.wieldedByOwner.get(holder) === ent) continue // the wield arm owns it
+        if (holstering.has(holder)) continue // stowed — no hand reaches for it
+        if (!this.heldByOwner.has(holder)) this.heldByOwner.set(holder, ent)
+        continue
+      }
+      if (this.rigOf(ent)) continue // players/ragdolls are not carry-armed
+      if (!this.heldByOwner.has(holder)) this.heldByOwner.set(holder, ent)
+    }
+    if (this.debugPairing) this.debugReport(world)
+    for (const [id, inst] of this.instances) {
+      if (!world.entities.has(id)) {
+        this.drop(inst)
+        this.instances.delete(id)
+      }
+    }
+    // Animated rigs FIRST, static skins second: a worn item's socket reads its
+    // wearer's boneWorld, which must be this frame's — the instance map is in
+    // spawn order and items usually predate their wearer.
+    for (const inst of this.instances.values()) {
+      if (inst.rig.pose === 'custom') this.poseCustom(world, inst, alpha, dt)
+      else if (inst.rig.pose !== 'static') {
+        // Distance decides two things: how OFTEN this body re-poses (the
+        // stride) and how much DETAIL that pose carries (inst.far, read by
+        // pose() to drop the raycast-backed passes). Without a LOD center
+        // both are off — band 0, far false — so the goldens are untouched.
+        const band = lodCenter !== undefined ? this.lodBand(world, inst, lodCenter) : 0
+        // DETAIL is cut only in the FAR field (band 2, past RIG_LOD_FAR), not
+        // the moment a body crosses the near gate. Both detail cuts have a
+        // transition: foot IK re-acquires its plants, and the cached ground
+        // answer is re-probed. At 25 m a body is still big enough for that to
+        // register as a hitch when it walks toward you; at 50 m it is a few
+        // pixels. The STRIDE still steps at 25 — sampling the pose less often
+        // has no engage/disengage edge to see.
+        inst.far = band === 2
+        // A skipped frame BANKS its dt (RigInst.lodDt) rather than dropping
+        // it: the pose is sampled coarsely out there, but every clock it
+        // integrates still advances in real time.
+        if (
+          band > 0 &&
+          inst.posed &&
+          (this.frameNo + inst.ent.id) % (band === 1 ? RIG_LOD_STRIDE_MID : RIG_LOD_STRIDE_FAR) !== 0
+        ) {
+          inst.lodDt += dt
+          continue
+        }
+        this.pose(world, inst, alpha, dt + inst.lodDt)
+        inst.lodDt = 0
+        inst.posed = true
+      }
+    }
+    for (const inst of this.instances.values()) {
+      if (inst.rig.pose === 'static') this.pose(world, inst, alpha, dt)
+    }
+  }
+
+  /** Read-only view of a rig's posed bone world matrices — the VRM avatar
+   *  retarget and the golden tests sample bones through this one seam. */
+  boneWorldOf(entityId: number): ReadonlyMap<string, THREE.Matrix4> | null {
+    return this.instances.get(entityId)?.boneWorld ?? null
+  }
+
+  /**
+   * How much of this entity's drawn pose is the physics DOLL rather than the
+   * rig (0..1, eased — schizo ADR 0027). Read by the avatar retarget, which has to
+   * switch off a correction that is only true of a body standing on its legs.
+   */
+  ragdollBlendOf(entityId: number): number {
+    return this.instances.get(entityId)?.ragBlend ?? 0
+  }
+
+  /** The frontal brace weight (0..1) — read-only, for tests: the vehicle
+   *  exception is a gate on this blend, and physics-noise metrics on drawn
+   *  hands cannot isolate it (the doll's own stagger catch-arms dominate). */
+  braceBlendOf(entityId: number): number {
+    return this.instances.get(entityId)?.brace.blend ?? 0
+  }
+
+  /** This entity's rig — the bone table actually drawn and IK-solved
+   *  for it, not the shared def. A procedural skin builds from this so a
+   *  tall/short pawn's mesh matches its own proportions. */
+  rigDefOf(entityId: number): RigDef | null {
+    return this.instances.get(entityId)?.rig ?? null
+  }
+
+  /** Per-bone squash-and-stretch factor this frame (bone-local Y). The prim
+   *  path applies it as an instance scale; a skin has to apply the same thing
+   *  to its bone matrix or the trunk stops breathing when the mesh binds. */
+  boneSquashOf(entityId: number): Readonly<Record<string, number>> | null {
+    return this.instances.get(entityId)?.squash ?? null
+  }
+
+  /** The ?rigdebug pass. Two feeds, both edge-triggered so the
+   *  console stays readable: (1) a rigged pawn's animState transitions,
+   *  stamped with tick + speed + the WALLRUN_L side bit — if a wallrun
+   *  moves but never logs a WALLRUN edge HERE, the script never entered
+   *  the state (own-pawn reality); if the holder's log shows the edge and
+   *  a remote viewer's doesn't, it's a replication gap. (2) a pawn
+   *  wielding with NO paired weapon — every wieldable is named with the
+   *  exact gate that excluded it ('holder-null' on a remote = the stuck
+   * unconfirmed-claim signature the retry exists to kill). */
+  private debugReport(world: SimWorld): void {
+    for (const ent of world.entities.values()) {
+      if (!this.rigOf(ent)) continue
+      const prev = this.dbgAnimState.get(ent.id)
+      if (prev !== ent.animState) {
+        this.dbgAnimState.set(ent.id, ent.animState)
+        const name = (v: number | undefined): string =>
+          Object.entries(AnimState).find(([, n]) => n === v)?.[0] ?? String(v)
+        const rec = world.bodies.get(ent.partIds.values().next().value ?? -1)
+        const v = rec?.rb.linvel()
+        const speed = v ? Math.hypot(v.x, v.z).toFixed(1) : '?'
+        const side = (ent.animFlags & AnimFlags.WALLRUN_L) !== 0 ? ' L' : ''
+        console.info(
+          `[rigdebug] #${ent.id} c${ent.owner} ${name(prev)}→${name(ent.animState)}${side} @${world.tick} v=${speed}`,
+        )
+      }
+      if ((ent.animFlags & AnimFlags.WIELD) === 0 || ent.def.wieldable || ent.def.seats) continue
+      const paired = this.wieldedByOwner.has(ent.owner)
+      if (paired) {
+        if (this.dbgUnpaired.delete(ent.owner))
+          console.info(`[rigdebug] c${ent.owner} wield pairing RECOVERED @${world.tick}`)
+        continue
+      }
+      if (this.dbgUnpaired.has(ent.owner)) continue
+      this.dbgUnpaired.add(ent.owner)
+      const why: string[] = []
+      for (const w of world.entities.values()) {
+        if (!w.def.wieldable) continue
+        const holder = world.effectiveHolder(w)
+        const gate = this.wornIds.has(w.id) ? 'worn-excluded'
+          : holder === null ? 'holder-null'
+          : holder !== ent.owner ? `held-by-c${holder}`
+          : this.holsteringOwners.has(holder) ? 'holster-excluded'
+          : 'pairable?!'
+        why.push(`#${w.id}=${gate}`)
+      }
+      console.warn(
+        `[rigdebug] c${ent.owner} WIELDs but NO weapon paired @${world.tick} — ${why.join(' ') || 'no wieldables in world'}`,
+      )
+    }
+  }
+
+  /** Drop every instance (releases virtuals, unhides parts) — for callers
+   *  that rebuild the world wholesale (importState): entity objects are
+   *  replaced, so instances must rebind to fresh ones on the next `frame()`. */
+  reset(): void {
+    for (const inst of this.instances.values()) this.drop(inst)
+    this.instances.clear()
+  }
+
+  private add(ent: EntityInst): void {
+    // This character's own skeleton (ADR 0007). `morphRig` returns the shared
+    // rig OBJECT unchanged at the identity morph, so the overwhelmingly common
+    // default pawn allocates nothing here and draws byte-identically; a sized
+    // one gets a scaled copy, once, at setup. Scaling the RigDef rather than
+    // the drawn output is what keeps the arm IK honest: the solver reads limb
+    // lengths off these very pivots, so it solves against the same skeleton
+    // the FK draws and the hands land on the true world point at any size.
+    const rig = morphRig(this.rigOf(ent)!, ent.morph)
+    const dims = deriveBodyDims(ent.morph)
+    // The metre-valued tuning (stride, grounded probe, bob/dip, foot plant)
+    // reads these; at identity every factor is exactly 1.
+    const body: BodyScale = {
+      half: this.bipedDims.half * dims.heightFactor,
+      halfCrouched: this.bipedDims.halfCrouched * dims.crouchFactor,
+      height: dims.heightFactor,
+      leg: dims.legFactor,
+      arm: dims.armFactor,
+      radius: dims.radiusFactor,
+    }
+    // Parents-first order (bone trees are tiny — repeated passes are fine).
+    const order: string[] = []
+    const placed = new Set<string>()
+    const names = Object.keys(rig.bones)
+    while (order.length < names.length) {
+      let progressed = false
+      for (const n of names) {
+        if (placed.has(n)) continue
+        const p = rig.bones[n].parent
+        if (p === undefined || placed.has(p)) {
+          order.push(n)
+          placed.add(n)
+          progressed = true
+        }
+      }
+      if (!progressed) break // cyclic/missing parent — render what we can
+    }
+    const vids = new Map<string, number>()
+    const boneWorld = new Map<string, THREE.Matrix4>()
+    for (const n of order) {
+      vids.set(n, this.pools.acquireVirtual(rig.bones[n].geom, this.boneColor(ent, n)))
+      boneWorld.set(n, new THREE.Matrix4())
+    }
+    const hiddenPartIds: number[] = []
+    for (const part of rig.hideParts) {
+      const bodyId = ent.partIds.get(part)
+      if (bodyId !== undefined) {
+        this.pools.hide(bodyId)
+        hiddenPartIds.push(bodyId)
+      }
+    }
+    const inst = mkRigInst(ent, rig, body, order, vids, boneWorld, hiddenPartIds)
+    if (rig.signature === true) {
+      // This character's OWN walk, from its id (rig/types.ts `gaitSigOf`). The
+      // phase is seeded rather than added later because it is a starting
+      // condition, not a modifier: a crowd that begins in step and is nudged
+      // apart still shows the moment it was in step.
+      inst.sig = gaitSigOf(ent.id)
+      inst.phase = inst.sig.phase
+    }
+    this.instances.set(ent.id, inst)
+  }
+
+  private drop(inst: RigInst): void {
+    for (const vid of inst.vids.values()) this.pools.releaseVirtual(vid)
+    for (const bodyId of inst.hiddenPartIds) this.pools.unhide(bodyId)
+    this.hiddenEntities.delete(inst.ent.id)
+    this.replacedEntities.delete(inst.ent.id)
+    this.wieldDelta.delete(inst.ent.id)
+  }
+
+  private boneColor(ent: EntityInst, bone: string): number {
+    return this.boneColorOf(ent, this.rigOf(ent)!.bones[bone])
+  }
+
+  /** A bone's resolved colour for this entity (colour slots applied) — the
+   *  pools take it per instance; a skin bakes it into vertex colours. */
+  boneColorOf(ent: EntityInst, bone: BoneDef): number {
+    const c = bone.color
+    if (typeof c === 'number') return c
+    if (c && typeof c === 'object') {
+      const colors = ent.params.colors as number[] | undefined
+      return colors?.[c.slot] ?? ent.def.colorSlots?.[c.slot] ?? DEFAULT_BONE_COLOR
+    }
+    return DEFAULT_BONE_COLOR
+  }
+
+  /**
+   * `pose: 'custom'` — the creature escape hatch. The world's driver (an
+   * anim/*.view.ts module in the entity's own folder) writes local eulers
+   * into inst.angles; this runs the same FK-compose + instanced write-out
+   * the built-in paths use, from the same interpolated root. A deliberately
+   * PARALLEL loop: the biped driver in pose() stays byte-identical (the
+   * golden digests pin it).
+   */
+  private poseCustom(world: SimWorld, inst: RigInst, alpha: number, dt: number): void {
+    const { ent, rig } = inst
+    const rec = world.bodies.get(ent.partIds.values().next().value ?? -1)
+    if (!rec) return
+    const hidden = this.hiddenEntities.has(ent.id)
+    for (const name of inst.order) inst.angles[name] ??= { x: 0, y: 0, z: 0 }
+    const c = (inst.customCtx ??= (() => {
+      const ctx: CustomRigCtx = {
+        world, ent, dt: 0, angles: inst.angles, bobY: 0, swayX: 0,
+        // Typed part-motion read (def.ts contract): resolves against the
+        // ctx's LIVE world/ent, so it stays correct across importState swaps.
+        partMotion(part?: string) {
+          const w = ctx.world as SimWorld
+          const e = ctx.ent as EntityInst
+          const id = part !== undefined ? e.partIds.get(part) : e.partIds.values().next().value
+          const r = w.bodies.get(id ?? -1)
+          if (!r) return null
+          return {
+            pos: [r.currPos[0], r.currPos[1], r.currPos[2]] as V3,
+            rot: [r.currRot[0], r.currRot[1], r.currRot[2], r.currRot[3]] as Q4,
+            vel: [
+              (r.currPos[0] - r.prevPos[0]) / DT,
+              (r.currPos[1] - r.prevPos[1]) / DT,
+              (r.currPos[2] - r.prevPos[2]) / DT,
+            ] as V3,
+          }
+        },
+        // Typed anim-intent read (def.ts contract): the same replicated
+        // lanes the biped reads directly off `ent` — surfaced so custom
+        // drivers don't cast the escape hatch.
+        intent() {
+          const e = ctx.ent as EntityInst
+          return { state: e.animState, flags: e.animFlags, action: e.animAction, actionSeq: e.animActionSeq }
+        },
+      }
+      return ctx
+    })())
+    c.world = world
+    c.dt = dt
+    c.bobY = 0
+    c.swayX = 0
+    rig.driver?.(c)
+
+    sampleBodyPose(rec, alpha, this.ctx.vA, this.ctx.qB)
+    this.ctx.mRoot.compose(this.ctx.vA, this.ctx.qB, this.ctx.vS.set(1, 1, 1))
+    const skinned = this.skinnedBones.get(ent.id)
+    for (const name of inst.order) {
+      const bone = rig.bones[name]
+      const parentWorld = bone.parent ? inst.boneWorld.get(bone.parent)! : this.ctx.mRoot
+      this.ctx.boneLocal(bone, inst.angles[name], bone.parent ? 0 : c.swayX, bone.parent ? 0 : c.bobY, this.ctx.mLocal)
+      const worldM = inst.boneWorld.get(name)!
+      worldM.multiplyMatrices(parentWorld, this.ctx.mLocal)
+      this.ctx.vB.set(bone.offset[0], bone.offset[1], bone.offset[2]).applyMatrix4(worldM)
+      this.ctx.qA.setFromRotationMatrix(worldM)
+      this.pools.setVirtual(
+        inst.vids.get(name)!,
+        [this.ctx.vB.x, this.ctx.vB.y, this.ctx.vB.z] as V3,
+        [this.ctx.qA.x, this.ctx.qA.y, this.ctx.qA.z, this.ctx.qA.w] as Q4,
+        hidden || skinned?.has(name) === true,
+      )
+    }
+  }
+
+  /**
+   * Re-anchor a wielded weapon's drawn transform from the PRIM hand it was
+   * pinned to onto the AVATAR hand actually on screen — a rigid frame change,
+   * applied in place to `pos`/`rot`. No-op (and free) for every entity that is
+   * not a wielded weapon, and for every wielder without a bound avatar, which
+   * is the whole world in the default kit.
+   *
+   * The sim pins the weapon where the prim hand reaches, and must keep doing
+   * so: the pin is replicated truth and the shot ray is cast from it. Only the
+   * DRAWING moves. That divergence is the deliberate trade — the alternative,
+   * bending the avatar's arm to the pinned grip, cannot work on an avatar
+   * whose arm is shorter than the reach it is being asked to cover, and the
+   * stock VRM's is by 0.158 m (ADR 0007). `fx.shot` re-anchors the muzzle
+   * through `remapPoint` so the flash and tracer leave the drawn barrel.
+   */
+  private remapToAvatarHand(entId: number, pos: THREE.Vector3, rot: THREE.Quaternion): void {
+    const host = this.attachHost.get(entId)
+    const af = host !== undefined && this.avatarBones.get(host)?.get(WIELD_BONE)
+    if (af) applyAttach(af, pos, rot)
+  }
+
+  /** The same rigid remap, for a world POINT belonging to a wielded weapon —
+   *  the muzzle, so the flash and tracer leave the DRAWN barrel instead of the
+   *  pinned one. A gun glued to the hand (ADR 0014) publishes its EXACT
+   *  sim→drawn delta each frame — avatar remap folded in — so that wins;
+   *  the attach-frame path remains for socket-less wieldables. Returns `p`
+   *  itself when there is nothing to remap, so that path allocates nothing. */
+  remapPoint(entId: number, p: V3): V3 {
+    const d = this.wieldDelta.get(entId)
+    if (d && this.frameNo - d.frameNo <= 1) {
+      this.ctx.vT.set(p[0], p[1], p[2]).applyMatrix4(d.m)
+      return [this.ctx.vT.x, this.ctx.vT.y, this.ctx.vT.z]
+    }
+    const host = this.attachHost.get(entId)
+    const af = host !== undefined && this.avatarBones.get(host)?.get(WIELD_BONE)
+    if (!af) return p
+    applyAttach(af, this.ctx.vT.set(p[0], p[1], p[2]), null)
+    return [this.ctx.vT.x, this.ctx.vT.y, this.ctx.vT.z]
+  }
+
+  /** The socket a WORN item hangs off: the wearer's prim bone, moved onto the
+   *  bone the avatar actually draws. Returns the avatar's `AttachFrame` (whose
+   *  `scale` the caller needs for the offset) or null when the wearer draws as
+   *  prims, which leaves `out` untouched and the authored behaviour exact. */
+  private avatarSocket(wearerId: number, bone: string, boneM: THREE.Matrix4, out: THREE.Matrix4): AttachFrame | null {
+    const af = this.avatarBones.get(wearerId)?.get(bone)
+    if (!af) return null
+    this.ctx.vB.setFromMatrixPosition(boneM)
+    this.ctx.qC.setFromRotationMatrix(boneM)
+    applyAttach(af, this.ctx.vB, this.ctx.qC)
+    out.compose(this.ctx.vB, this.ctx.qC, this.ctx.vS.set(1, 1, 1))
+    return af
+  }
+
+  private pose(world: SimWorld, inst: RigInst, alpha: number, dt: number): void {
+    const { ent, rig } = inst
+    const rec = world.bodies.get(ent.partIds.values().next().value ?? -1)
+    if (!rec) return
+
+    // Static skins (weapons, decorated props): bones ride the body rigidly —
+    // none of the locomotion machinery below runs.
+    if (rig.pose === 'static') {
+      let hide = this.hiddenEntities.has(ent.id)
+      // WORN items draw riding the wearer's BONE socket, not the physics body:
+      // the sim pins the body to the rigid capsule (replication truth), but
+      // the capsule can't lean, bob, fold, or turn its head — the rig does.
+      // Socketed, a hat turns with the head and a pack rides the run lean;
+      // remote views also inherit the wearer's error smoothing for free.
+      const wornM = this.wornMeta.get(ent.id)
+      const winst = wornM ? this.instances.get(wornM.wearer.id) : undefined
+      const sd = wornM ? wornM.wearer.def.slots?.[wornM.slot] : undefined
+      const boneM = winst && sd?.bone !== undefined ? winst.boneWorld.get(sd.bone) : undefined
+      // Hidden wearer hides its gear (own FP body, a ragdolled pawn) — on the
+      // fallback path too, or a socket-less worn item would float visibly at
+      // the capsule anchor of an invisible wearer.
+      if (wornM) {
+        hide ||=
+          this.hiddenEntities.has(wornM.wearer.id) ||
+          (world.ownerSeatOf(wornM.wearer)?.hideRider ?? false)
+      }
+      if (wornM && sd && boneM && winst) {
+        // A wearer drawn as an avatar hangs its gear off the bone the AVATAR
+        // draws, not the prim one underneath — the two are 0.30 m apart at the
+        // chest on the stock VRM, which is a backpack floating clear of the
+        // back. Must run BEFORE the offset composition below: it borrows the
+        // same vB/qC scratch. Null (no avatar) leaves the authored path exact.
+        const af = this.avatarSocket(wornM.wearer.id, sd.bone!, boneM, this.mSocket)
+        const socket = af ? this.mSocket : boneM
+        // The whenWorn variant swaps the socket while its trigger slot is
+        // occupied (a slung rifle straps to the pack's side instead of the
+        // bare back). Its rot is self-contained — no attach.rot composition.
+        const alt = sd.whenWorn
+        const useAlt = alt !== undefined && wornM.wearer.gear[alt.slot] !== undefined
+        const off = useAlt ? alt.boneOffset : sd.boneOffset ?? ZERO3 // module const — no per-frame allocation
+        // …and the offset is rebuilt for the body actually being drawn: this
+        // wearer's SIZE first (a slot offset is a length on a body — ADR 0007 —
+        // and at 1.8× the authored 0.21 lands 0.096 INSIDE the hip), then the
+        // avatar's proportions on top. `winst.rig` is the morphed skeleton,
+        // `rigOf` the authored one; equal when neither applies, and the fit is
+        // then exactly the authored number.
+        fitGearOffset(off, this.rigOf(wornM.wearer)?.bones[sd.bone!], winst.rig.bones[sd.bone!], af?.scale ?? null, this.ctx.vB)
+        if (useAlt) {
+          if (alt.boneRot) this.ctx.qB.set(alt.boneRot[0], alt.boneRot[1], alt.boneRot[2], alt.boneRot[3])
+          else this.ctx.qB.identity()
+        } else {
+          if (sd.boneRot) this.ctx.qB.set(sd.boneRot[0], sd.boneRot[1], sd.boneRot[2], sd.boneRot[3])
+          else this.ctx.qB.identity()
+          const att = ent.def.attach
+          if (att?.rot) this.ctx.qB.multiply(this.ctx.qC.set(att.rot[0], att.rot[1], att.rot[2], att.rot[3]))
+        }
+        this.ctx.mLocal.compose(this.ctx.vB, this.ctx.qB, this.ctx.vS.set(1, 1, 1))
+        this.ctx.mRoot.multiplyMatrices(socket, this.ctx.mLocal)
+      } else {
+        sampleBodyPose(rec, alpha, this.ctx.vA, this.ctx.qB)
+        // WIELDED: the drawn gun rides the drawn HAND (ADR 0014). The sim pin
+        // stays replication truth — the shot ray casts from it — but the drawn
+        // body leans, bobs, and absorbs prediction error the pin never sees,
+        // and the arm chain clamps (reach, wrist cone, midline), so a gun
+        // drawn at the pin floats out of the hand that "holds" it. Worn gear
+        // solved this by drawing on the wearer's BONE (above); this is the
+        // same move for the wield pair: invert the grip socket off the
+        // wielder's REAL posed handR (animated rigs draw before static skins —
+        // frame() ordering — so the matrix is this frame's), blended by the
+        // wielder's arm engagement so equip and stow still travel. Aim stays
+        // honest because the BALLISTICS are aim-true (kit.fireShot converges
+        // on the crosshair): the drawn gun may diverge, the shot cannot.
+        const hostId = this.attachHost.get(ent.id)
+        const winst = hostId !== undefined ? this.instances.get(hostId) : undefined
+        const wspec = ent.def.wieldable
+        const grip = wspec?.grip
+        const gripRot = wspec?.gripRot
+        const handM = winst?.posed ? winst.boneWorld.get(WIELD_BONE) : undefined
+        if (handM && winst && grip && gripRot && winst.wieldBlend > 0.001) {
+          const wb = winst.wieldBlend
+          // Streamed pose's inverse FIRST — the delta below maps sim → drawn.
+          this.mSocket.compose(this.ctx.vA, this.ctx.qB, this.ctx.vS.set(1, 1, 1)).invert()
+          // wrist = grip + palmPivot·palmRot (reachArm's relation), inverted
+          // off the posed hand to recover the gun frame that puts the grip
+          // exactly in the palm.
+          this.ctx.qD.setFromRotationMatrix(handM)
+          this.ctx.vT.setFromMatrixPosition(handM)
+          this.ctx.vT.addScaledVector(
+            this.ctx.vG.set(PALM_PIVOT_OFFSET[0], PALM_PIVOT_OFFSET[1], PALM_PIVOT_OFFSET[2]).applyQuaternion(this.ctx.qD),
+            -winst.body.arm,
+          )
+          this.ctx.qD.multiply(this.ctx.qC.set(gripRot[0], gripRot[1], gripRot[2], gripRot[3]).invert())
+          this.ctx.vT.sub(this.ctx.vG.set(grip[0], grip[1], grip[2]).applyQuaternion(this.ctx.qD))
+          this.ctx.vA.lerp(this.ctx.vT, wb)
+          this.ctx.qB.slerp(this.ctx.qD, wb)
+          this.remapToAvatarHand(ent.id, this.ctx.vA, this.ctx.qB)
+          this.ctx.mRoot.compose(this.ctx.vA, this.ctx.qB, this.ctx.vS.set(1, 1, 1))
+          let d = this.wieldDelta.get(ent.id)
+          if (!d) this.wieldDelta.set(ent.id, (d = { m: new THREE.Matrix4(), frameNo: 0 }))
+          d.m.copy(this.ctx.mRoot).multiply(this.mSocket)
+          d.frameNo = this.frameNo
+        } else {
+          this.remapToAvatarHand(ent.id, this.ctx.vA, this.ctx.qB)
+          this.ctx.mRoot.compose(this.ctx.vA, this.ctx.qB, this.ctx.vS.set(1, 1, 1))
+        }
+      }
+      // A static bone's local matrix has no animation inputs — compose each
+      // one once and reuse it every frame (performance.md's known cleanup).
+      // Only the root moves: the body for a free-lying item, the socket for
+      // a worn one.
+      let locals = inst.staticLocals
+      if (!locals) {
+        locals = inst.staticLocals = new Map()
+        for (const name of inst.order) {
+          const m = new THREE.Matrix4()
+          this.ctx.boneLocal(rig.bones[name], undefined, 0, 0, m)
+          locals.set(name, m)
+        }
+      }
+      for (const name of inst.order) {
+        const bone = rig.bones[name]
+        const parentWorld = bone.parent ? inst.boneWorld.get(bone.parent)! : this.ctx.mRoot
+        const worldM = inst.boneWorld.get(name)!
+        worldM.multiplyMatrices(parentWorld, locals.get(name)!)
+        this.ctx.vB.set(bone.offset[0], bone.offset[1], bone.offset[2]).applyMatrix4(worldM)
+        this.ctx.qA.setFromRotationMatrix(worldM)
+        this.pools.setVirtual(
+          inst.vids.get(name)!,
+          [this.ctx.vB.x, this.ctx.vB.y, this.ctx.vB.z] as V3,
+          [this.ctx.qA.x, this.ctx.qA.y, this.ctx.qA.z, this.ctx.qA.w] as Q4,
+          hide,
+        )
+      }
+      return
+    }
+
+    const seat = world.ownerSeatOf(ent)
+    // hideRider seats (ragdolls) replace the rider's visual entirely.
+    const hidden = this.hiddenEntities.has(ent.id) || (seat?.hideRider ?? false)
+
+    // Root transform: THE shared body-sampling convention (pools.ts).
+    sampleBodyPose(rec, alpha, this.ctx.vA, this.ctx.qB)
+
+    // Locomotion state, derived per tick from replicated data only.
+    const vy = (rec.currPos[1] - rec.prevPos[1]) / DT
+    // Raw tick-to-tick HORIZONTAL velocity from the position delta — then EMA-
+    // smoothed. Pressing/sliding on a wall makes the raw delta wobble in
+    // magnitude AND direction (physics stick-slip), which spikes the momentum
+    // lean and flips the gait/lean direction; the EMA absorbs that so strafing
+    // into a wall doesn't snap the body a direction and back. Everything below
+    // reads the smoothed vx/vz/speed. (vy stays raw — jump/land dynamics use it.)
+    // VEL_SMOOTH huge → effectively raw (rollback without reverting).
+    const rvx = (rec.currPos[0] - rec.prevPos[0]) / DT
+    const rvz = (rec.currPos[2] - rec.prevPos[2]) / DT
+    const vsk = dt > 0 ? Math.min(1, dt * VEL_SMOOTH) : 1
+    inst.svx += (rvx - inst.svx) * vsk
+    inst.svz += (rvz - inst.svz) * vsk
+    const vx = inst.svx
+    const vz = inst.svz
+    const speed = Math.sqrt(vx * vx + vz * vz)
+    // The smoothed root PATH: a slow EMA of the travel direction. Held (not
+    // decayed) below walking pace, so stopping does not spin the remembered
+    // path around while the last of the velocity noise bleeds off.
+    if (speed > PATH_MIN_SPEED) {
+      const psk = dt > 0 ? Math.min(1, dt * PATH_SMOOTH) : 1
+      inst.phx += (vx / speed - inst.phx) * psk
+      inst.phz += (vz / speed - inst.phz) * psk
+      const pl = Math.sqrt(inst.phx * inst.phx + inst.phz * inst.phz)
+      if (pl > 1e-4) {
+        inst.phx /= pl
+        inst.phz /= pl
+      }
+    }
+    const seated = seat !== null
+    // Grounded by probe, not velocity guess — walking reads grounded even
+    // over bumps, and sustained low-|vy| air is recognizably FLIGHT.
+    // Probe distances scale with body height — a tall pawn's feet are farther
+    // below its centre, so a fixed threshold would read a standing giant as
+    // airborne (and gate the whole locomotion-vs-air branch wrong).
+    // Both are measured from the body CENTRE, so they are body heights
+    // (ADR 0007) — the sim's own pair scales the same way. Held fixed, a body
+    // taller than the probe can never be grounded: a 1.8× character's centre
+    // sits 1.575 m up against a 1.35 m ray, so the rig believed it was
+    // AIRBORNE while it stood on the floor — foot IK off, air pose on, and
+    // after HOVER_AFTER it read as hovering. That is what "the giant floats"
+    // was. Nothing in the sim was wrong; the renderer could not see the ground.
+    // Far bodies REUSE the last answer for a few poses instead of probing
+    // every one. This ray is the rig's most expensive line at horde scale —
+    // measured at 500 characters, raycasts were the largest single item in
+    // the frame — and "is there floor under me" does not change between two
+    // poses of a body 30 m away. Near bodies probe every pose, unchanged.
+    let grounded: boolean
+    if (inst.far && inst.groundAge > 0) {
+      inst.groundAge--
+      grounded = inst.groundedCache
+    } else {
+      const groundRay = GROUND_RAY * inst.body.height
+      const ray = world.raycast([rec.currPos[0], rec.currPos[1], rec.currPos[2]], [0, -1, 0], groundRay, ent.id, undefined, {
+        excludeSensors: true, // ghosted pawns parked at mounts are not floors
+      })
+      grounded = ray !== null && ray.distance <= GROUNDED_DIST * inst.body.height
+      inst.groundedCache = grounded
+      inst.groundAge = inst.far ? GROUND_RECHECK : 0
+    }
+    // Auto step-up: the pawn briefly rises in front of the obstacle (over the
+    // low floor), which would read as airborne → a jump pose. The STEP flag
+    // pins it grounded so the gait + foot-plant IK run and it STEPS onto the
+    // object (lead foot on top, trailing foot pushing off) instead.
+    const stepping = (ent.animFlags & AnimFlags.STEP) !== 0 && !seated
+    const airborne = !seated && !grounded && !stepping
+    // Which movement module owns this tick, and what it declares it switches
+    // off (rig/moves.ts). Everything below reads THIS instead of naming states.
+    const mv = moveFrame(rig.moves ?? NO_MOVES, ent.animState)
+    // A low-|vy| WALL-RUN is not a hover — its pose owns the body below.
+    inst.hoverTime = airborne && Math.abs(vy) < HOVER_VY && !mv.blocksHover ? inst.hoverTime + dt : 0
+    const hovering = inst.hoverTime > HOVER_AFTER
+    // Landing absorb: a severity-graded, two-phase envelope played from the
+    // touchdown clock. Severity (from impact |vy|) sets the DEPTH — a flat jump
+    // lands light, a big drop lands hard (deep knee + hip fold + a hand plant
+    // below). landF is the arms-catch / torso-absorb weight the gait & idle
+    // poses read; hardLand drives the severity-only overlays (clamps the pop).
+    if (inst.prevAirborne && !airborne && inst.prevVy < -SOFT_VY) {
+      inst.land.sev = Math.min(1, (Math.abs(inst.prevVy) - SOFT_VY) / (HARD_VY - SOFT_VY))
+      inst.land.clock = 0
+    }
+    inst.land.clock += dt
+    const landEnv = landAbsorb(inst.land.clock) // −overshoot..1 (spring rebound past 0)
+    const landF = landEnv * (0.5 + 0.5 * inst.land.sev)
+    const hardLand = Math.max(0, landEnv) * inst.land.sev
+    // Blink cycle (render-side randomness is fine — nothing sim-side).
+    inst.nextBlink -= dt
+    if (inst.nextBlink < -0.12) inst.nextBlink = 2 + Math.random() * 3.5
+    const eyeSquash = inst.nextBlink < 0 ? 0.12 : 1
+
+    // Movement decomposed in the BODY frame — the gait swings along travel,
+    // so backpedaling reverses the cycle and strafing swings legs sideways.
+    this.ctx.vB.set(0, 0, -1).applyQuaternion(this.ctx.qB) // facing (yaw only — pawn is rotation-locked)
+    const faceX = this.ctx.vB.x // captured now — vB is scratch and gets reused below
+    const faceZ = this.ctx.vB.z
+    const yaw = Math.atan2(-this.ctx.vB.x, -this.ctx.vB.z)
+    const fwdSpeed = vx * this.ctx.vB.x + vz * this.ctx.vB.z
+    const latSpeed = vx * -this.ctx.vB.z + vz * this.ctx.vB.x // + = rightward travel
+    // Banking into turns: wrap-aware yaw rate, softly smoothed.
+    let dyaw = yaw - inst.prevYaw
+    if (dyaw > Math.PI) dyaw -= Math.PI * 2
+    if (dyaw < -Math.PI) dyaw += Math.PI * 2
+    inst.prevYaw = yaw
+    if (dt > 0) inst.yawRate = ease(inst.yawRate, dyaw / dt, dt, 10)
+    // How far the LIVE travel heading has swung off the smoothed path — the
+    // lead. Same angle convention as `yaw` above, so it adds to `yawRate`'s
+    // contribution rather than fighting it.
+    let pathLead = 0
+    if (speed > PATH_MIN_SPEED && (inst.phx !== 0 || inst.phz !== 0)) {
+      pathLead = Math.atan2(-vx / speed, -vz / speed) - Math.atan2(-inst.phx, -inst.phz)
+      if (pathLead > Math.PI) pathLead -= Math.PI * 2
+      if (pathLead < -Math.PI) pathLead += Math.PI * 2
+    }
+
+    // Recoil: a new shot (shotTick edge) on the wielded weapon kicks a brief
+    // upper-body reaction that recovers. Holder-view — the shot tick is the
+    // wielder's LOCAL script state (remote replicas see the steady gun).
+    const wieldedGun = this.wieldedByOwner.get(ent.owner)
+    const shotTick = weaponStateOf(wieldedGun).shotTick ?? 0
+    if (shotTick > inst.recoilSeen) inst.recoilT = 0
+    inst.recoilSeen = shotTick
+    if (inst.recoilT >= 0) {
+      inst.recoilT += dt / RECOIL_TIME
+      if (inst.recoilT >= 1) inst.recoilT = -1
+    }
+    const recoilK = inst.recoilT >= 0 ? 1 - inst.recoilT : 0 // sharp kick, linear recover
+
+    const runFrac = Math.min(Math.max((speed - WALK_REF) / (RUN_REF - WALK_REF), 0), 1)
+    // Sprint punch above the run reference (7→11): extra lean/arm/stride.
+    const sprintFrac = Math.min(Math.max((speed - RUN_REF) / (SPRINT_REF - RUN_REF), 0), 1)
+    // Momentum: the FELT acceleration (eased) leans the torso into a start and
+    // rocks it back on a stop; a hard deceleration plants a decaying settle
+    // (knee absorb) so pulling up from a sprint reads with weight.
+    // Clamp the felt-acceleration spike so a residual velocity wobble (or a
+    // snapshot-cadence step divided by a render-frame dt) can't jerk the
+    // momentum lean. VEL_ACCEL_CLAMP huge → unclamped (rollback).
+    const rawAccel = dt > 0 ? (speed - inst.prevSpeed) / dt : 0
+    const felt = Math.max(-VEL_ACCEL_CLAMP, Math.min(VEL_ACCEL_CLAMP, rawAccel))
+    inst.prevSpeed = speed
+    inst.accel = ease(inst.accel, felt, dt, ACCEL_EASE)
+    if (-inst.accel > SETTLE_DECEL) inst.settle = 1
+    inst.settle = Math.max(0, inst.settle - dt / SETTLE_TIME)
+    // Crouch weight from the replicated intent — grounded stances only; a
+    // jump or takeoff unfolds it.
+    const wantCrouch = (ent.animFlags & AnimFlags.CROUCH) !== 0 && !seated && !airborne && !hovering
+    inst.crouch = ease(inst.crouch, wantCrouch ? 1 : 0, dt, 10)
+    const cr = inst.crouch
+    // Aim-stance weight (replicated intent) — used by the pose overlay below
+    // and the wield arm IK, eased here so both agree.
+    inst.aimBlend = ease(inst.aimBlend, (ent.animFlags & AnimFlags.AIM) !== 0 ? 1 : 0, dt, 10)
+    // Hang/mantle/vault: the catch snaps in (dt·16 — it IS a catch), lets
+    // go soft. The vault runs on its own short clock; the mantle's beats
+    // (pull → over → plant) key off body height vs the remembered lip.
+    // RAGDOLL (schizo ADR 0027): the doll owns the whole body. The blend below
+    // reads every DollTrack at the eased ragBlend weight (pelvis included —
+    // the root rotation IS the tumble); FK, IK and the arm passes sit out.
+    const ragdolling = ent.animState === AnimState.RAGDOLL
+    inst.ragBlend = ease(inst.ragBlend, ragdolling ? 1 : 0, dt, ragdolling ? 12 : 5)
+    // A move that owns the body owns the overlay, action, plant and reach
+    // exclusions too — THE single gate they all consult, now declared by the
+    // module rather than listed here (rig/moves.ts, ADR 0005).
+    const climbing = mv.ownsBody
+    inst.climbBlend = ease(inst.climbBlend, climbing ? 1 : 0, dt, climbing ? 16 : 8)
+    // Every registered module updates EVERY frame, active or not — blends have
+    // to decay after exit, which is the bug the old hand-written call list kept
+    // reintroducing.
+    for (const m of rig.moves ?? NO_MOVES) {
+      m.update?.(inst, ent, dt, this.ctx, m === mv.active)
+    }
+    // Hard-landing hand-plant weight: the near hand posts on the ground on a
+    // heavy touchdown (superhero absorb), easing in on the compress and
+    // releasing through the first half of the recover (the hand pushes off).
+    // Free hands only — a wield/carry owns the arm (last frame's blend is fine).
+    const wantPlant =
+      inst.land.sev >= LAND_HAND_SEV &&
+      inst.land.clock < LAND_COMPRESS + LAND_RECOVER * 0.5 &&
+      !airborne && !hovering && !climbing &&
+      inst.wieldBlend < 0.1 && inst.carryBlend < 0.1
+    inst.land.plantBlend = ease(inst.land.plantBlend, wantPlant ? 1 : 0, dt, 14)
+    decayReach(inst, dt, airborne, climbing)
+    // Triggered one-shot: the authority bumps animActionSeq when it fires an
+    // action; latch the change and start our own clock. Every replica plays it
+    // derived from the id — no bone data on the wire, drop-tolerant. The
+    // flinch block is intercepted here: it drives the overlay
+    // below, not a clip, so a hit never cancels a playing emote.
+    if (ent.animActionSeq !== inst.action.seen) {
+      inst.action.seen = ent.animActionSeq
+      const fl = decodeFlinch(ent.animAction)
+      if (fl) {
+        inst.flinch.oct = fl.octant
+        inst.flinch.zone = fl.zone
+        inst.flinch.t = 0
+        inst.flinch.glanceT = 0
+      } else {
+        inst.action.id = ent.animAction
+        inst.action.t = 0
+      }
+    }
+    if (inst.flinch.t >= 0) {
+      inst.flinch.t += dt / FLINCH_TIME
+      if (inst.flinch.t >= 1) inst.flinch.t = -1
+    }
+    const flinchK = inst.flinch.t >= 0 ? 1 - inst.flinch.t : 0 // sharp jerk, linear recover
+    // The threat glance (R4): a sin-bell on its own longer clock — peaks
+    // once the physical jerk is releasing. Doll rigs only (the FK flinch
+    // that carried the head-turn is theirs no longer).
+    if (inst.flinch.glanceT >= 0) {
+      inst.flinch.glanceT += dt / GLANCE_TIME
+      if (inst.flinch.glanceT >= 1) inst.flinch.glanceT = -1
+    }
+    const glanceK =
+      rig.doll !== undefined && inst.flinch.glanceT >= 0 ? Math.sin(Math.PI * inst.flinch.glanceT) : 0
+    // Gait: relaxed WALK → driving RUN by speed, then folded toward the crouch.
+    const tune = mixTuning(mixTuning(GAIT_WALK, GAIT_RUN, runFrac, GAIT_MIX_A), GAIT_CROUCH, cr, GAIT_MIX_B)
+    // Stride length scales with leg length, so a long-legged pawn covers more
+    // ground per cycle (its legs don't cycle frantically) and a short one takes
+    // proportionally shorter steps (no moon-walk glide).
+    // …and the stride length scales with LEG length (ADR 0007), so a
+    // long-legged pawn covers more ground per cycle instead of cycling its
+    // legs frantically, and a short one takes proportionally shorter steps
+    // instead of moon-walking. Mirrors the sim's DRIVE_STRIDE, which takes
+    // the same factor — the drawn gait and the doll's must agree.
+    const stride =
+      (STRIDE_WALK + runFrac * (STRIDE_RUN - STRIDE_WALK)) *
+      (1 + sprintFrac * SPRINT_STRIDE) * tune.strideScale * inst.body.leg * inst.sig.stride
+    inst.phase += (speed * dt * Math.PI * 2) / stride
+    inst.idle += dt
+    // Idle breaks: while genuinely idle, count down to an occasional larger
+    // shift, play it over its duration, then reschedule. Moving cancels it.
+    const canIdle = speed < 0.25 && !seated && !airborne && !hovering && inst.climbBlend < 0.02 && !mv.ownsBody
+    const reschedule = (): number => IDLE_BREAK_MIN + Math.random() * (IDLE_BREAK_MAX - IDLE_BREAK_MIN)
+    if (!canIdle) {
+      inst.idleBreak.t = -1 // moving / not idle — hold a fresh countdown for next time
+      if (inst.idleBreak.next <= 0) inst.idleBreak.next = reschedule()
+    } else if (inst.idleBreak.t >= 0) {
+      inst.idleBreak.t += dt / IDLE_BREAK_DUR // playing a break
+      if (inst.idleBreak.t >= 1) {
+        inst.idleBreak.t = -1
+        inst.idleBreak.next = reschedule()
+      }
+    } else {
+      inst.idleBreak.next -= dt // waiting for the next break
+      if (inst.idleBreak.next <= 0) {
+        inst.idleBreak.t = 0
+        inst.idleBreak.kind = Math.floor(Math.random() * 3) // render-side rng is fine
+      }
+    }
+    const swing = Math.min(speed / RUN_REF, 1.25) * SWING_MAX * tune.swingScale
+    const swingN = Math.min(swing / SWING_MAX, 1)
+    const fwdFrac = speed > 0.01 ? fwdSpeed / speed : 1
+    const latFrac = speed > 0.01 ? latSpeed / speed : 0
+
+    // Launch burst: full-body extension in the first beats of a jump. The
+    // stride lead comes from where the legs VISIBLY are (pose continuity —
+    // no mid-air scissor snap); a dominant-lateral jump leads with the leg
+    // on the travel side instead.
+    if (!inst.prevAirborne && airborne && vy > 1.5) {
+      inst.launchTimer = LAUNCH_DUR
+      inst.leadLeft =
+        Math.abs(latFrac) > Math.abs(fwdFrac)
+          ? latFrac < 0
+          : (inst.angles.thighL?.x ?? 0) >= (inst.angles.thighR?.x ?? 0)
+    }
+    inst.launchTimer = Math.max(0, inst.launchTimer - dt)
+    const launchF = inst.launchTimer / LAUNCH_DUR
+    inst.prevAirborne = airborne
+    inst.prevVy = vy
+
+    // Per-bone local rotation targets (YXZ euler). The driver owns the
+    // bone-name contract; unknown bones (face…) just follow their parent.
+    let swayX = 0 // idle weight-shift: pelvis translates laterally at the root
+    let breathSquash = 1
+    const t: Record<string, Partial<Euler3>> = {}
+    // Reactive roll (the realized yaw rate) PLUS anticipatory roll (the path
+    // lead). The second term is what makes the body commit into a curve
+    // instead of reporting one that already happened.
+    const bank =
+      Math.max(-0.35, Math.min(0.35, inst.yawRate * BANK + pathLead * BANK_LEAD)) *
+      Math.min(1, speed / WALK_REF)
+    if (ragdolling) {
+      // The write-out blend owns every TRACKED bone. The rest (neck, hands,
+      // plus whatever the doll has no part for) get an explicit LIMP target
+      // here — without one they receive no target at all, and the easing loop
+      // below only walks bones present in `t`, so they held their last
+      // pre-crash angle for the entire tumble (measured: an ankle frozen at
+      // exactly 10.124° across 280 ticks while its knee swung to 111°).
+      // Built once per instance; doll-tracked bones are skipped, so adding a
+      // doll part retires its entry automatically.
+      applyPose(t, inst.limp ?? (inst.limp = buildRagdollLimp(rig.bones, rig.doll)))
+    } else if (seated) {
+      // The seat's posture tag (default 'chair') picks the sitting pose — an
+      // upright chair vs a ledge sit. Posture is an OPEN string (engine
+      // holds no posture knowledge); an unknown tag falls back to the default sit.
+      const seatPose = POSTURE_POSES[(seat!.posture ?? 'chair') as PostureName] ?? SEATED_POSE
+      applyPose(t, seatPose)
+    } else if (mv.ownsBody) {
+      mv.active!.targets?.(t, inst, ent)
+    } else if (mv.active?.overGait) {
+      // The run gait keeps PUMPING (real speed along the face drives it)
+      // inside the whole-skeleton root tilt applied at mRoot below; the move
+      // shapes the body onto the face over it.
+      gaitTargets(t, tune, inst.phase, swing, swingN, fwdFrac, latFrac, runFrac, sprintFrac, landF, bank, inst.sig)
+      mv.active.targets?.(t, inst, ent)
+    } else if (hovering) {
+      applyPose(t, HOVER_POSE)
+      t.chest!.z = bank
+    } else if (airborne) {
+      airTargets(t, inst, vy, speed, fwdFrac, latFrac, launchF, bank)
+    } else if (speed > 0.25) {
+      gaitTargets(t, tune, inst.phase, swing, swingN, fwdFrac, latFrac, runFrac, sprintFrac, landF, bank, inst.sig)
+    } else {
+      const idle = idleTargets(t, inst, landF)
+      swayX = idle.swayX
+      breathSquash = idle.breathSquash
+    }
+
+    // The airborne reach/gaze telegraph (states/air.ts) — no whole-body
+    // state may own the pose (hanging owns the hands, the tilt owns a run).
+    if (airborne && !climbing && !mv.active) {
+      reachOverlay(this.ctx, world, t, inst, ent.id, faceX, faceZ, vx, vy, vz, dt)
+    }
+
+    // Body-language overlays (rig/overlays.ts), layered in fixed order — the
+    // gates HERE are the cross-state contract: what folds under crouch, what
+    // a hang/vault owns, whose hands are busy. Change a gate consciously.
+    if (cr > 0.01) crouchOverlay(t, inst, cr, swingN)
+    if (!seated && !airborne && !hovering && !climbing) {
+      momentumOverlay(t, inst, cr, fwdFrac, latFrac)
+    }
+    if (hardLand > 0.001 && !seated && !airborne && !hovering && !climbing) {
+      hardLandOverlay(t, hardLand)
+    }
+    if (recoilK > 0.001 && !seated && !climbing) recoilOverlay(t, recoilK)
+    // Flinch runs even airborne (you CAN be shot mid-jump) — only a seat or a
+    // climb owns the torso harder than a hit does. A rig with standing-doll
+    // tracks takes the PHYSICAL flinch instead (the write-out blend below):
+    // same lane, same envelope — the doll's streamed bodies act it out.
+    if (flinchK > 0.001 && !seated && !climbing && !rig.doll) flinchOverlay(t, inst.flinch, flinchK)
+    if (glanceK > 0.001 && !seated && !climbing) threatGlanceOverlay(t, inst.flinch, glanceK)
+    // Air poses own the head; a hanging head stays on the player's look.
+    if ((!airborne && !hovering) || mv.keepsAim) aimPitchOverlay(t, ent.aimPitch)
+    if (inst.aimBlend > 0.01 && !seated && !airborne && !hovering) {
+      aimStanceOverlay(t, inst.aimBlend, ent.aimPitch)
+    }
+    if (inst.touch.avoid > 0.01 && !seated && !airborne && !hovering) wallAvoidOverlay(t, inst)
+    if (
+      (inst.brace.blend > 0.01 || inst.brace.hit > 0.01) &&
+      !seated && !airborne && !hovering && !climbing
+    ) {
+      wallBraceOverlay(t, inst, cr)
+    }
+
+    // Action overlay: an emote/one-shot writes bone targets OVER the active
+    // Hands relax as the BASE, before actions: the relax pass REPLACES the
+    // four hand-bone targets wholesale, so it must not run after an action
+    // that posed them (a clip's hand/finger keys were silently stomped —
+    // "why can't I rotate the hand while waving"). Holds (carry/wield/beam)
+    // still override in post-IK — a one-time grip must not linger.
+    this.handTargets(t, 'L', HAND_RELAX)
+    this.handTargets(t, 'R', HAND_RELAX)
+
+    // pose (wave while walking — the legs keep striding). Grounded normal
+    // stances only; a hang/vault/seat/air pose owns the whole body, so an
+    // action in progress is cancelled if the state leaves normal locomotion.
+    if (inst.action.t >= 0) {
+      const def = ACTIONS[inst.action.id]
+      const canAct = def !== undefined && !seated && !climbing && !airborne && !hovering
+      if (canAct) {
+        inst.action.t += dt / def.duration
+        if (inst.action.t >= 1) inst.action.t = -1
+        else def.apply(t, inst.action.t, Math.sin(inst.action.t * Math.PI))
+      } else {
+        inst.action.t = -1
+      }
+    }
+
+    // Ease every animated bone toward its target — no pops between states.
+    // Air poses snap ~2× faster so launch → tuck → reach read as distinct
+    // beats instead of mushing together on short hops.
+    const k = 1 - Math.exp(-(airborne && !hovering ? EASE_TAU * 2.2 : EASE_TAU) * dt)
+    for (const name of Object.keys(t)) {
+      const cur = inst.angles[name] ?? (inst.angles[name] = { x: 0, y: 0, z: 0 })
+      const tgt = t[name]
+      cur.x += ((tgt.x ?? 0) - cur.x) * k
+      cur.y += ((tgt.y ?? 0) - cur.y) * k
+      cur.z += ((tgt.z ?? 0) - cur.z) * k
+    }
+
+    // Pelvis bob rides the gait at double frequency; landing dips it hard;
+    // crouch carries the whole pelvis down and lets the leg IK bend to reach.
+    // The wall-run keeps the gait bob — the root is TILTED there, so the same
+    // bob reads as the stride kicking the body off the face and back.
+    // Vertical amplitudes scale with body height (a giant's bob/dip/crouch-drop
+    // is proportionally as tall as a default pawn's, not a fixed few cm that
+    // read as stiff on a big body or exaggerated on a small one).
+    const vAmp = inst.body.height
+    let bobY =
+      (!seated && (!airborne || mv.keepsBob) ? BOB * vAmp * swing * (0.5 - 0.5 * Math.cos(2 * inst.phase)) : 0) -
+      LAND_DIP * vAmp * Math.max(0, landF) - // knee absorb (the leg IK bends to reach the dip)
+      LAND_DIP_HARD * vAmp * hardLand - // …deeper on a hard landing
+      SETTLE_DIP * vAmp * inst.settle - // stop-settle knee absorb (the leg IK bends to reach)
+      CROUCH_DROP * vAmp * cr
+
+    // Wall-run root tilt (states/wallrun.ts): mutates vA/qB in place — must
+    // stay immediately before the mRoot.compose below.
+    for (const m of rig.moves ?? NO_MOVES) m.rootTilt?.(this.ctx, inst)
+    this.ctx.mRoot.compose(this.ctx.vA, this.ctx.qB, this.ctx.vS.set(1, 1, 1))
+
+    // ------------------------------------------------------------------
+    // Foot-plant IK: grounded only; the FK pose owns air/hover/seats.
+    // ------------------------------------------------------------------
+    // Foot-plant IK is raycast-backed and pins feet to the exact floor —
+    // invisible past the near band, so the far field lets the gait carry the
+    // feet (the same path an airborne body takes). ikBlend eases it back in
+    // when a body walks close again, so there is no pop at the boundary.
+    const wantIK = !seated && !airborne && !hovering && !ragdolling && !inst.far && rig.bones.thighL !== undefined
+    inst.ikBlend = ease(inst.ikBlend, wantIK ? 1 : 0, dt, 24)
+    if (!wantIK) {
+      inst.footL.planted = inst.footR.planted = false
+      inst.footL.hasTarget = inst.footR.hasTarget = false
+      inst.footL.stepT = inst.footR.stepT = -1
+    }
+    if (wantIK && inst.ikBlend > 0.01) {
+      ;({ swayX, bobY } = footPlant(this.ctx, world, inst, dt, runFrac, sprintFrac, speed, latFrac, swingN, cr, stride, vx, vz, faceX, faceZ, swayX, bobY))
+    }
+
+    // ------------------------------------------------------------------
+    // Arm IK — carrying and beam-pointing, fully DERIVED: a loose body
+    // authority-held by this character's owner near the chest anchor is
+    // being CARRIED (hands reach to its sides); any other held body gets a
+    // pointing lead arm along the beam. Zero netcode: authority replicates
+    // and the object's position streams.
+    // ------------------------------------------------------------------
+    if (!seated && !ragdolling && rig.bones.armL?.parent && rig.bones.foreArmL && rig.bones.handL) {
+      // Every arm overlay below solves against the chest frame, and they all
+      // see the SAME spine angles + sway/bob (only arm/hand bones change hands
+      // from here on). Build it lazily once this pass; the rest reuse it.
+      this.ctx.chestBuilt = false
+      // Hanging owns BOTH hands (hook the lip); a vault owns the plant
+      // hand. Everything below (wield/carry/beam/touch) waits its turn.
+      if (inst.climbBlend > 0.02 && mv.ownsArms) mv.active!.arms?.(this.ctx, world, inst, swayX, bobY)
+      const busy = inst.climbBlend > 0.3
+      // Wielded weapon first, then carry/beam — each owns arms via the
+      // hoisted passes below (same file: they share this.heldByOwner etc).
+      const gunRec = this.wieldArm(world, inst, alpha, dt, busy, recoilK, swayX, bobY)
+      const { heldRec, carried } = this.carryArms(world, inst, alpha, dt, busy, gunRec, swayX, bobY)
+
+      // Whatever hand is left free may reach for a nearby wall: wield owns
+      // the right arm, a carry owns both, the beam points with the right.
+      const freeL = !busy && !(heldRec !== undefined && carried)
+      const freeR = !busy && gunRec === undefined && heldRec === undefined
+      this.wallTouch(
+        world, inst, rec,
+        freeL, freeR, grounded,
+        vx, vz, speed, swingN, cr, swayX, bobY, dt,
+      )
+      // Frontal brace: a wall dead ahead with no reachable lip (not climbing).
+      // AFTER the lateral ward so a brace wins the hands at an inside corner.
+      this.wallBrace(
+        world, inst, rec,
+        freeL, freeR, grounded && !climbing && !hovering,
+        fwdSpeed, cr, swayX, bobY, dt,
+      )
+      // A move's own free-hand overlay — the wall-run's palm riding the face
+      // as it rushes past. Last of the wall overlays; while running, ward and
+      // brace are gated grounded. Self-gated on the module's blend, so it
+      // eases out after the state ends instead of cutting.
+      for (const m of rig.moves ?? NO_MOVES) {
+        m.freeArm?.(this.ctx, world, inst, rec, freeL, freeR, vx, vz, swayX, bobY, dt)
+      }
+      // Hard landing: the near hand posts on the ground (superhero absorb) —
+      // last so it wins the arm over a wall-touch on a heavy touchdown.
+      if (inst.land.plantBlend > 0.02) this.plantArms(world, inst, swayX, bobY)
+    }
+
+    // Standing-doll blend weight (schizo ADR 0026 R2, the cohesion contract):
+    // drawn bone = slerp(rig, doll, 1 − tone), parents-first so descendants
+    // ride blended ancestors. The tone is the SIM's, replicated (ctx.setTone)
+    // rather than guessed — this used to be a decaying render-side flinch
+    // envelope times a per-zone per-bone table, plus a second table for the
+    // stagger flag, both hand-tuned to approximate a number the sim already
+    // knew. They drifted from it by construction: the envelope ran a fixed
+    // 0.38 s while the sim's recovery is a per-WORLD dial, and a shot arm
+    // (the biggest, slowest reaction) was still 13 % deviated when the
+    // envelope hit zero, so its settle was replaced by a linear fade.
+    //
+    // Gates are unchanged, and at tone 1 the weight is exactly 0, so the
+    // write-out below is untouched byte-for-byte (the goldens pin that).
+    // Busy arms keep their solved grip: a wielded gun must stay gripped
+    // through a chest hit, so the arm chains sit the blend out (the biped
+    // driver owns the bone-name contract — this is its call to make).
+    // A rig with no doll never leaves rest tone, so it skips the lane work
+    // entirely rather than easing six values toward the 1 they already hold —
+    // this runs per visible character per frame, and most characters in most
+    // games have no doll at all.
+    const dollGate = rig.doll !== undefined && !seated && !climbing
+    let dollSlack = false
+    if (rig.doll !== undefined) {
+      for (let i = 0; i < UNIT_LANES; i++) {
+        // Off-gate (seated, climbing) reads as fully toned: the rig takes its
+        // pose back. Eased rather than cut, so boarding a seat mid-flinch
+        // releases the blend over a few frames instead of snapping.
+        const want = dollGate ? unitLane(ent.animTone, i) : 1
+        // Down instantly, up eased — see RigInst.tone. A hit has to jerk on
+        // the frame it lands; the recovery arrives as a 20 Hz, 4-bit staircase.
+        const v = want < inst.tone[i] ? want : ease(inst.tone[i], want, dt, TONE_EASE)
+        inst.tone[i] = v
+        // The skip that keeps a fully-toned body byte-identical: below this
+        // the blend is not merely weighted 0, it never runs.
+        if (v < 1 - TONE_EPS) dollSlack = true
+      }
+    }
+    // The RAGDOLL lane (schizo ADR 0027): full weight on every track while the
+    // doll owns the body; the slow ease-out rides the muscles pulling the
+    // body back to standing so the handback is a motion, not a cut.
+    const dollR = rig.doll !== undefined && !seated && inst.ragBlend > 0.005 ? inst.ragBlend : 0
+    const dollArmsBusy = (inst.wieldBlend > 0.1 || inst.carryBlend > 0.1) && dollR < 0.5
+
+    // First person hides the rig — except the gun arm while wielding, the
+    // classic viewmodel (the streamed gun otherwise floats with no hand) —
+    // and except a RAGDOLL: your own crumpling body is the whole show
+    // (schizo ADR 0027 — the old swap's visible double, without the double).
+    // Never while seated: a hideRider seat freezes wieldBlend at ~1 because
+    // the arm block above is skipped, so a severed forearm would draw.
+    const replaced = this.replacedEntities.has(ent.id)
+    const fpArm = hidden && !seated && inst.wieldBlend > 0.3
+    const showRagdoll = inst.ragBlend > 0.3
+    // Bones a procedural skin would draw for us — their prims stay dark,
+    // but the pose above still ran. Always empty in this kit (see the
+    // `skinnedBones` declaration): no skin backend was ported.
+    const skinned = this.skinnedBones.get(ent.id)
+    for (const name of inst.order) {
+      const bone = rig.bones[name]
+      const parentWorld = bone.parent ? inst.boneWorld.get(bone.parent)! : this.ctx.mRoot
+      this.ctx.boneLocal(bone, inst.angles[name], swayX, bobY, this.ctx.mLocal)
+      const worldM = inst.boneWorld.get(name)!
+      worldM.multiplyMatrices(parentWorld, this.ctx.mLocal)
+
+      // The doll blend: pos-lerp + rot-slerp this bone's world toward its
+      // tracked part's interpolated pose ∘ rest offset. Tone and the RAGDOLL
+      // lane combine by max — a tumble owns every bone outright regardless of
+      // what the muscles are doing, and a hit mid-stumble simply means a
+      // deeper dip, which the sim's own min-composed tone already expresses.
+      if (dollSlack || dollR > 0) {
+        const track = rig.doll![name]
+        if (track !== undefined && !(dollArmsBusy && DOLL_ARM_BONES.has(name))) {
+          const f = Math.max((1 - inst.tone[track.region]) * (track.weight ?? 1), dollR)
+          const drec = f > 0 ? world.bodies.get(ent.partIds.get(track.part) ?? -1) : undefined
+          if (drec) {
+            sampleBodyPose(drec, alpha, this.ctx.vDoll, this.ctx.qDoll)
+            this.ctx.vDoll.add(
+              this.ctx.vDoll2.set(track.offset[0], track.offset[1], track.offset[2]).applyQuaternion(this.ctx.qDoll),
+            )
+            this.ctx.vDoll2.setFromMatrixPosition(worldM).lerp(this.ctx.vDoll, f)
+            this.ctx.qDoll2.setFromRotationMatrix(worldM).slerp(this.ctx.qDoll, f)
+            worldM.compose(this.ctx.vDoll2, this.ctx.qDoll2, this.ctx.vS.set(1, 1, 1))
+          }
+        }
+      }
+
+      // Instance = bone world ∘ offset; pools apply prim scale.
+      this.ctx.vB.set(bone.offset[0], bone.offset[1], bone.offset[2]).applyMatrix4(worldM)
+      this.ctx.qA.setFromRotationMatrix(worldM)
+      // Squash & stretch: the trunk stretches on launch, squashes on landing.
+      const squash =
+        name === 'eyeL' || name === 'eyeR'
+          ? eyeSquash
+          : name === 'belly' || name === 'chest'
+            ? (1 + 0.07 * launchF - 0.09 * landF) * breathSquash
+            : 1
+      inst.squash[name] = squash
+      this.pools.setVirtual(
+        inst.vids.get(name)!,
+        [this.ctx.vB.x, this.ctx.vB.y, this.ctx.vB.z] as V3,
+        [this.ctx.qA.x, this.ctx.qA.y, this.ctx.qA.z, this.ctx.qA.w] as Q4,
+        // `replaced` is absolute: another backend owns this body, so no
+        // first-person exception may bring a prim back.
+        replaced ||
+          (hidden && !showRagdoll && !(fpArm && FP_ARM_BONES.has(name))) ||
+          skinned?.has(name) === true,
+        squash,
+      )
+    }
+  }
+
+  /**
+   * Wielded-weapon arm IK (hoisted from pose() verbatim): grip-socket reach,
+   * wrist conformance, pistol fingers, two-handed support as the aim raises,
+   * recoil elbow absorb. Returns the gun body so the carry pass can tell a
+   * busy lead arm from free hands.
+   */
+  private wieldArm(
+    world: SimWorld, inst: RigInst, alpha: number, dt: number,
+    busy: boolean, recoilK: number, swayX: number, bobY: number,
+  ): BodyRec | undefined {
+    const rig = inst.rig
+    const ent = inst.ent
+    // Wielded weapon first: the owner's pawn script pins it to a hand
+    // anchor (hip at rest, out along the look ray while aiming), so the
+    // lead arm just reaches for the streamed body — the aim pose falls out
+    // of where the weapon IS. Same derived-state trick as carrying.
+    const wielded =
+      !busy && (ent.animFlags & AnimFlags.WIELD) !== 0 ? this.wieldedByOwner.get(ent.owner) : undefined
+    const gunRec = wielded ? world.bodies.get(wielded.partIds.values().next().value ?? -1) : undefined
+    inst.wieldBlend = ease(inst.wieldBlend, gunRec ? 1 : 0, dt, 10)
+    if (gunRec && wielded && inst.wieldBlend > 0.02) {
+      const w = inst.wieldBlend
+      const spec = wielded.def.wieldable
+      // (The aim-stance twist rides the pose targets above — by the time
+      // we solve the arm, the eased chest already blades toward the aim.)
+      this.ctx.buildChestFrame(inst, rig, swayX, bobY)
+
+      // Grip socket in world: palm-center point, and (if the weapon
+      // defines one) the hand orientation the palm conforms to.
+      sampleBodyPose(gunRec, alpha, this.ctx.vT, this.ctx.qD)
+      const grip = spec?.grip
+      if (grip) this.ctx.vT.add(this.ctx.vG.set(grip[0], grip[1], grip[2]).applyQuaternion(this.ctx.qD))
+      const socket = spec?.gripRot
+      if (socket) {
+        // Desired hand world rotation — and from it, the WRIST point the
+        // arm chain must reach (the palm pivot rides above the grip).
+        this.ctx.qC.set(socket[0], socket[1], socket[2], socket[3]).premultiply(this.ctx.qD)
+        this.ctx.vT.add(this.ctx.vG.set(PALM_PIVOT_OFFSET[0], PALM_PIVOT_OFFSET[1], PALM_PIVOT_OFFSET[2]).multiplyScalar(inst.body.arm).applyQuaternion(this.ctx.qC))
+      }
+      this.ctx.vT.applyMatrix4(this.ctx.mChestInv)
+      this.ctx.vT.x = Math.max(this.ctx.vT.x, MIDLINE_HAND * inst.body.radius)
+      const armDef = rig.bones.armR
+      const ik = solveTwoBone(
+        this.ctx.vT.x - armDef.pivot[0],
+        this.ctx.vT.y - armDef.pivot[1],
+        this.ctx.vT.z - armDef.pivot[2],
+        -rig.bones.foreArmR.pivot[1], -rig.bones.handR.pivot[1],
+        1, -0.3, 1.5, ARM_MIN_D * inst.body.arm, inst.body.arm,
+      )
+      blendAngle(inst.angles, 'armR', w, ik.pitch, ik.roll)
+      blendAngle(inst.angles, 'foreArmR', w, ik.bend)
+      // Recoil absorb BEFORE the wrist conform: the elbow gives a touch on
+      // the kick and the wrist then re-conforms against the bent forearm.
+      // The gun rides the hand now (ADR 0014), so a post-conform elbow bend
+      // rotated the whole weapon skyward instead of reading as absorb.
+      if (recoilK > 0.001) {
+        const fR = inst.angles.foreArmR
+        if (fR) fR.x += RECOIL_ELBOW * recoilK * w
+      }
+
+      if (socket) {
+        // Wrist conformance: the palm lands exactly on the socket frame
+        // (this.ctx.qC), solved against the forearm the IK just placed —
+        // under the GRIP cone, not the anatomical wall-touch one (see
+        // GRIP_WRIST_MAX: what this clamp bleeds now rotates the GUN).
+        this.ctx.conformHand(inst, rig, 'R', w, GRIP_WRIST_MAX)
+      } else {
+        blendAngle(inst.angles, 'handR', w, 0.3) // no socket: soft wrap
+      }
+      // Pistol fingers; the index leaves the guard for the trigger as the
+      // aim raises (discipline at the carry, on the trigger when aiming).
+      blendAngle(inst.angles, 'indexR', w, HAND_PISTOL.index + inst.aimBlend * 0.2)
+      blendAngle(inst.angles, 'fingersR', w, HAND_PISTOL.fingers)
+      blendAngle(inst.angles, 'thumbR', w, HAND_PISTOL.thumb)
+
+      // Support hand (two-handed aim): the OFF (left) arm reaches the weapon's
+      // support socket as the aim raises — a braced two-handed grip — and
+      // releases to a relaxed one-hand carry at rest, unless the weapon
+      // declares a resting support (WieldSpec.supportRest: a rifle's ready
+      // carry keeps both hands on through walk and sprint). Mirrors the
+      // primary solve; no midline clamp (both hands meet at the centered
+      // weapon).
+      const support = spec?.support
+      const supportW = w * Math.max(inst.aimBlend, spec?.supportRest ?? 0)
+      if (support && supportW > 0.02) {
+        if (grip && socket) {
+          // The gun DRAWS glued to the lead hand (ADR 0014, the static-pass
+          // conform), so the off hand must reach for it THERE — aiming at the
+          // sim pin instead hands the off hand the lead arm's whole reach
+          // shortfall as float. Predict the drawn hand by replaying the lead
+          // arm's just-blended FK chain (same boneLocal the draw loop runs),
+          // then invert the grip socket to recover the drawn gun frame.
+          this.ctx.mWield.copy(this.ctx.mChest)
+          this.ctx.boneLocal(rig.bones.armR, inst.angles.armR, 0, 0, this.ctx.mLocal)
+          this.ctx.mWield.multiply(this.ctx.mLocal)
+          this.ctx.boneLocal(rig.bones.foreArmR, inst.angles.foreArmR, 0, 0, this.ctx.mLocal)
+          this.ctx.mWield.multiply(this.ctx.mLocal)
+          this.ctx.boneLocal(rig.bones.handR, inst.angles.handR, 0, 0, this.ctx.mLocal)
+          this.ctx.mWield.multiply(this.ctx.mLocal)
+          this.ctx.qD.setFromRotationMatrix(this.ctx.mWield)
+          this.ctx.vT.setFromMatrixPosition(this.ctx.mWield)
+          // wrist = grip + palmPivot·palmRot (reachArm's relation), inverted:
+          this.ctx.vT.addScaledVector(
+            this.ctx.vG.set(PALM_PIVOT_OFFSET[0], PALM_PIVOT_OFFSET[1], PALM_PIVOT_OFFSET[2]).applyQuaternion(this.ctx.qD),
+            -inst.body.arm,
+          )
+          this.ctx.qD.multiply(this.ctx.qC.set(socket[0], socket[1], socket[2], socket[3]).invert())
+          this.ctx.vT.sub(this.ctx.vG.set(grip[0], grip[1], grip[2]).applyQuaternion(this.ctx.qD))
+        } else {
+          sampleBodyPose(gunRec, alpha, this.ctx.vT, this.ctx.qD)
+        }
+        this.ctx.vT.add(this.ctx.vG.set(support[0], support[1], support[2]).applyQuaternion(this.ctx.qD))
+        const sSocket = spec?.supportRot
+        if (sSocket) {
+          this.ctx.qC.set(sSocket[0], sSocket[1], sSocket[2], sSocket[3]).premultiply(this.ctx.qD)
+          this.ctx.vT.add(this.ctx.vG.set(PALM_PIVOT_OFFSET[0], PALM_PIVOT_OFFSET[1], PALM_PIVOT_OFFSET[2]).multiplyScalar(inst.body.arm).applyQuaternion(this.ctx.qC))
+        }
+        this.ctx.vT.applyMatrix4(this.ctx.mChestInv)
+        const armL = rig.bones.armL
+        const ikL = solveTwoBone(
+          this.ctx.vT.x - armL.pivot[0],
+          this.ctx.vT.y - armL.pivot[1],
+          this.ctx.vT.z - armL.pivot[2],
+          -rig.bones.foreArmL.pivot[1], -rig.bones.handL.pivot[1],
+          1, -0.5, 2.1, ARM_MIN_D * inst.body.arm, inst.body.arm, // roll far inward: a forend grip crosses the midline (hip-braced rifle measured 5.7cm short at rollMax 1.6)
+        )
+        blendAngle(inst.angles, 'armL', supportW, ikL.pitch, ikL.roll)
+        blendAngle(inst.angles, 'foreArmL', supportW, ikL.bend)
+        // One refinement pass for the cross-body reach: solveTwoBone's
+        // pitch/roll split is approximate (roll = asin(x/d)), which leaves a
+        // forend grip across the midline ~5 cm short of the wood (measured,
+        // hip-braced rifle). FK the solved chain, mirror the miss onto the
+        // target, solve again. Gated at 1 cm so a reach the split already
+        // lands (the near-midline aimed pose — the goldens) keeps its bytes.
+        this.ctx.boneLocal(rig.bones.armL, inst.angles.armL, 0, 0, this.ctx.mWield)
+        this.ctx.boneLocal(rig.bones.foreArmL, inst.angles.foreArmL, 0, 0, this.ctx.mLocal)
+        this.ctx.mWield.multiply(this.ctx.mLocal)
+        const hpv = rig.bones.handL.pivot
+        this.ctx.vG.set(hpv[0], hpv[1], hpv[2]).applyMatrix4(this.ctx.mWield)
+        const rex = this.ctx.vT.x - this.ctx.vG.x
+        const rey = this.ctx.vT.y - this.ctx.vG.y
+        const rez = this.ctx.vT.z - this.ctx.vG.z
+        if (rex * rex + rey * rey + rez * rez > 1e-4) {
+          const ik2 = solveTwoBone(
+            this.ctx.vT.x + rex - armL.pivot[0],
+            this.ctx.vT.y + rey - armL.pivot[1],
+            this.ctx.vT.z + rez - armL.pivot[2],
+            -rig.bones.foreArmL.pivot[1], -rig.bones.handL.pivot[1],
+            1, -0.5, 2.1, ARM_MIN_D * inst.body.arm, inst.body.arm,
+          )
+          blendAngle(inst.angles, 'armL', supportW, ik2.pitch, ik2.roll)
+          blendAngle(inst.angles, 'foreArmL', supportW, ik2.bend)
+          // boneLocal clobbered qC — rebuild the palm target for the conform.
+          if (sSocket) this.ctx.qC.set(sSocket[0], sSocket[1], sSocket[2], sSocket[3]).premultiply(this.ctx.qD)
+        }
+        // Same order as the lead arm: elbow absorb, THEN the conform.
+        if (recoilK > 0.001) {
+          const fL = inst.angles.foreArmL
+          if (fL) fL.x += RECOIL_ELBOW * recoilK * supportW
+        }
+        if (sSocket) this.ctx.conformHand(inst, rig, 'L', supportW, GRIP_WRIST_MAX)
+        else blendAngle(inst.angles, 'handL', supportW, 0.3)
+        blendAngle(inst.angles, 'indexL', supportW, HAND_PISTOL.fingers)
+        blendAngle(inst.angles, 'fingersL', supportW, HAND_PISTOL.fingers)
+        blendAngle(inst.angles, 'thumbL', supportW, HAND_PISTOL.thumb)
+      }
+    }
+    return gunRec
+  }
+
+  /**
+   * Carry / beam-point arm IK (hoisted from pose() verbatim): the carry
+   * anchor hysteresis, plausibility gates for the beam, and the two-hand /
+   * lead-arm solve. Returns what it classified so the wall passes know which
+   * hands stayed free.
+   */
+  private carryArms(
+    world: SimWorld, inst: RigInst, alpha: number, dt: number,
+    busy: boolean, gunRec: BodyRec | undefined, swayX: number, bobY: number,
+  ): { heldRec: BodyRec | undefined; carried: boolean } {
+    const rig = inst.rig
+    const ent = inst.ent
+    // A wielded weapon owns the lead arm — carry/beam only with free hands.
+    const held = busy || gunRec ? undefined : this.heldByOwner.get(ent.owner) // one shared pass, O(1) here
+    let heldRec: BodyRec | undefined
+    let carried = false
+    if (held && held.id !== ent.id) {
+      const r = world.bodies.get(held.partIds.values().next().value ?? -1)
+      if (r && !r.fixed) {
+        heldRec = r
+        if (held.partIds.size === 1) {
+          // Carry anchor: SAME size-adaptive formula as the pawn script
+          // (carryAnchorFor — single source), with enter/stay hysteresis
+          // so spring lag during sprints can't flicker the pose.
+          const anchor = carryAnchorFor(geomBoundRadius(r.geom))
+          this.ctx.vG.set(anchor[0], anchor[1], anchor[2]).applyQuaternion(this.ctx.qB).add(this.ctx.vA)
+          const dx = r.currPos[0] - this.ctx.vG.x
+          const dy = r.currPos[1] - this.ctx.vG.y
+          const dz = r.currPos[2] - this.ctx.vG.z
+          const rr = inst.carryId === held.id ? 0.95 : 0.6
+          carried = dx * dx + dy * dy + dz * dz < rr * rr
+        }
+        if (!carried) {
+          // Beam-point only when it plausibly reads as held: in front of
+          // the character, within beam range, and actually moving —
+          // authority also lingers on merely-bumped props, and pointing
+          // at those reads as a broken rig.
+          const ox = r.currPos[0] - this.ctx.vA.x
+          const oy = r.currPos[1] - this.ctx.vA.y
+          const oz = r.currPos[2] - this.ctx.vA.z
+          this.ctx.vN.set(0, 0, -1).applyQuaternion(this.ctx.qB)
+          const dist = Math.sqrt(ox * ox + oy * oy + oz * oz)
+          const front = dist > 0.01 ? (ox * this.ctx.vN.x + oy * this.ctx.vN.y + oz * this.ctx.vN.z) / dist : 0
+          const ovx = (r.currPos[0] - r.prevPos[0]) / DT
+          const ovy = (r.currPos[1] - r.prevPos[1]) / DT
+          const ovz = (r.currPos[2] - r.prevPos[2]) / DT
+          const objSpeed = Math.sqrt(ovx * ovx + ovy * ovy + ovz * ovz)
+          if (dist > 30 || front < 0.25 || objSpeed < 0.6) heldRec = undefined
+        }
+      }
+    }
+    inst.carryId = carried && held ? held.id : 0
+    inst.carryBlend = ease(inst.carryBlend, heldRec ? 1 : 0, dt, 12)
+    if (heldRec && inst.carryBlend > 0.02) {
+      this.ctx.buildChestFrame(inst, rig, swayX, bobY)
+
+      // Interpolated object pose (shared convention) + hand spread.
+      sampleBodyPose(heldRec, alpha, this.ctx.vT, this.ctx.qA)
+      const gh = geomHalfExtents(heldRec.geom)
+      const halfW = carried ? Math.min(0.45, Math.max(0.08, Math.max(gh[0], gh[2]))) + 0.045 : 0
+      this.ctx.vN.set(1, 0, 0).applyQuaternion(this.ctx.qB) // pawn right axis
+
+      const L1 = -rig.bones.foreArmL.pivot[1]
+      const L2 = -rig.bones.handL.pivot[1]
+      const w = inst.carryBlend * (carried ? 1 : 0.85)
+      for (const side of ['L', 'R'] as const) {
+        if (!carried && side === 'L') continue // far point: lead arm only
+        const armDef = rig.bones[`arm${side}`]
+        const sgn = side === 'L' ? -1 : 1
+        this.ctx.vG.copy(this.ctx.vT).addScaledVector(this.ctx.vN, sgn * halfW)
+        this.ctx.vG.applyMatrix4(this.ctx.mChestInv)
+        // Hands never cross the midline — arms can't pass through the chest.
+        if (side === 'L') this.ctx.vG.x = Math.min(this.ctx.vG.x, -MIDLINE_HAND * inst.body.radius)
+        else this.ctx.vG.x = Math.max(this.ctx.vG.x, MIDLINE_HAND * inst.body.radius)
+        // Per-side roll: wide outward, small inward (never into the torso).
+        const ik = solveTwoBone(
+          this.ctx.vG.x - armDef.pivot[0],
+          this.ctx.vG.y - armDef.pivot[1],
+          this.ctx.vG.z - armDef.pivot[2],
+          L1, L2, 1, // elbows bend FORWARD (opposite of knees)
+          side === 'L' ? -1.5 : -0.3,
+          side === 'L' ? 0.3 : 1.5,
+          ARM_MIN_D * inst.body.arm,
+          inst.body.arm,
+        )
+        blendAngle(inst.angles, `arm${side}`, w, ik.pitch, ik.roll)
+        blendAngle(inst.angles, `foreArm${side}`, w, ik.bend)
+        // Carried props get flat palms pressed on the sides; the beam
+        // points — index out, the rest curled.
+        this.ctx.blendHandPose(inst, side, w, carried ? HAND_OPEN : HAND_POINT)
+      }
+    }
+    return { heldRec, carried }
+  }
+
+  /** Per-frame hand pose target (pre-easing) — the resting default. */
+  private handTargets(t: Record<string, Partial<Euler3>>, side: 'L' | 'R', p: HandPose): void {
+    t[`hand${side}`] = { x: p.palm }
+    t[`index${side}`] = { x: p.index }
+    t[`fingers${side}`] = { x: p.fingers }
+    t[`thumb${side}`] = { x: p.thumb }
+  }
+
+  /**
+   * Hard-landing hand-plant: the right hand posts on the ground down-and-forward
+   * of the pelvis (the "superhero" absorb), palm-down. Probed straight down from
+   * a point ahead of the body; weight is the eased plantBlend. Same derived IK as
+   * the vault plant — probe + solve on every replica, zero netcode.
+   */
+  private plantArms(world: SimWorld, inst: RigInst, swayX: number, bobY: number): void {
+    const rig = inst.rig
+    const w = inst.land.plantBlend
+    if (w < 0.02 || !rig.bones.armR) return
+    this.ctx.vN.setFromMatrixColumn(this.ctx.mRoot, 2).negate()
+    this.ctx.vN.y = 0
+    if (this.ctx.vN.lengthSq() < 1e-4) return
+    this.ctx.vN.normalize()
+    const fx = this.ctx.vN.x
+    const fz = this.ctx.vN.z
+    // Plant point: forward of the pelvis and a hair to the (right) plant side.
+    const hx = this.ctx.vA.x + fx * LAND_HAND_FWD - fz * LAND_HAND_SIDE
+    const hz = this.ctx.vA.z + fz * LAND_HAND_FWD + fx * LAND_HAND_SIDE
+    const g = world.raycast([hx, this.ctx.vA.y + 0.3, hz], [0, -1, 0], 1.6, inst.ent.id, undefined, {
+      excludeSensors: true,
+    })
+    if (!g || g.normal[1] < 0.6) return
+    this.ctx.buildChestFrame(inst, rig, swayX, bobY)
+    // Palm DOWN on the ground: fingertips forward (−y_h), palm to the up-normal.
+    this.ctx.vB.set(fz, 0, -fx)
+    this.ctx.vG.set(-fx, 0, -fz)
+    this.ctx.vN.set(0, 1, 0)
+    this.ctx.mLocal.makeBasis(this.ctx.vB, this.ctx.vG, this.ctx.vN)
+    this.ctx.qC.setFromRotationMatrix(this.ctx.mLocal)
+    this.ctx.reachArm(inst, rig, 'R', g.point[0], g.point[1] + 0.015, g.point[2], w, -0.3, 1.5)
+    this.ctx.conformHand(inst, rig, 'R', w, 1.9)
+    blendAngle(inst.angles, 'indexR', w, HAND_OPEN.index)
+    blendAngle(inst.angles, 'fingersR', w, HAND_OPEN.fingers)
+    blendAngle(inst.angles, 'thumbR', w, HAND_OPEN.thumb)
+  }
+
+  /**
+   * Wall avoidance (the Uncharted / AC move). Probes for a nearby static wall
+   * beside the character and drives two things: a proximity `avoid` weight that
+   * the whole-body skirt reads (see the body overlay above — works even with no
+   * free hand), and, when a hand IS free, a ward/brace where the palm conforms
+   * flat to the surface with the contact point trailing the body. Pure derived
+   * state: probes + IK on every replica, zero netcode, same trick as foot plants.
+   */
+  private wallTouch(
+    world: SimWorld, inst: RigInst, rec: BodyRec,
+    freeL: boolean, freeR: boolean, ok: boolean,
+    vx: number, vz: number, speed: number, swingN: number,
+    cr: number, swayX: number, bobY: number, dt: number,
+  ): void {
+    const t = inst.touch
+    const rig = inst.rig
+    if (rig.bones.armL?.parent === undefined) return
+    // Probe both free sides at chest height (drops with the crouch).
+    const ox = rec.currPos[0]
+    const oy = rec.currPos[1] + 0.4 - cr * 0.3
+    const oz = rec.currPos[2]
+    this.ctx.vB.setFromMatrixColumn(this.ctx.mRoot, 0) // pawn right axis (unit, flat)
+    let side: 'L' | 'R' | null = null
+    let hit: RaycastHit | null = null
+    // Probe BOTH sides whenever grounded — NOT gated on a free hand — so the
+    // body skirts a nearby wall even while the hands are busy (wielding). A
+    // free hand adds the ward/brace on top (below).
+    if (ok && speed < TOUCH_MAX_SPEED) {
+      const probe = (sx: number): RaycastHit | null =>
+        world.raycast([ox, oy, oz], [this.ctx.vB.x * sx, 0, this.ctx.vB.z * sx], TOUCH_RAY * inst.body.arm, inst.ent.id, undefined, {
+          excludeSensors: true,
+        })
+      // A live avoidance holds on through the wider release band (hysteresis);
+      // dynamic bodies are excluded — skirting a crate that then moves reads
+      // broken.
+      const staggering = (inst.ent.animFlags & AnimFlags.STAGGER) !== 0
+      const valid = (h: RaycastHit | null, engaged: boolean): boolean =>
+        h !== null &&
+        h.distance < (engaged ? TOUCH_RELEASE : TOUCH_ENGAGE) * inst.body.radius &&
+        Math.abs(h.normal[1]) < TOUCH_WALL_NY &&
+        // …or a VEHICLE while staggering — the side-ward palm on the door
+        // panel; same exception as wallBrace, same two gates.
+        (!h.body.isDynamic() || (staggering && h.body.mass() > BRACE_VEHICLE_MASS))
+      const hL = probe(-1)
+      const hR = probe(1)
+      const vL = valid(hL, t.side === 'L' && t.avoid > 0.1)
+      const vR = valid(hR, t.side === 'R' && t.avoid > 0.1)
+      if (vL && vR) side = hL!.distance <= hR!.distance ? 'L' : 'R'
+      else if (vL) side = 'L'
+      else if (vR) side = 'R'
+      hit = side === 'L' ? hL : side === 'R' ? hR : null
+    }
+    // Switching sides fades the old avoidance out before the new one engages.
+    if (side !== null && side !== t.side) {
+      if (t.avoid < 0.06) t.side = side
+      else {
+        side = null
+        hit = null
+      }
+    }
+    // Presence fades across the top of the speed band instead of gating, so
+    // breaking into a sprint STRAIGHTENS the body rather than toggling it.
+    const presence =
+      side !== null && hit !== null ? Math.min(1, Math.max(0, (TOUCH_MAX_SPEED - speed) / 1.2)) : 0
+    // Body-avoid needs no free hand; the ward/brace weight does.
+    const handFree = side === 'L' ? freeL : side === 'R' ? freeR : false
+    if (t.avoid < 0.06 && presence > 0.01) t.glance = 0.8 // just noticed the wall — glance
+    t.glance = Math.max(0, t.glance - dt)
+    t.avoid = ease(t.avoid, presence, dt, TOUCH_AVOID_EASE)
+    t.blend = ease(t.blend, handFree ? presence : 0, dt, TOUCH_EASE)
+    if (presence > 0.01 && hit) {
+      // Contact target: led ahead along travel (projected onto the wall),
+      // riding the gait with a whisper of bob plus a slow height wander so
+      // a long wall never reads as a laser line. The eased point TRAILS the
+      // target — that drag is what reads as touching rather than tracking.
+      this.ctx.vN.set(hit.normal[0], hit.normal[1], hit.normal[2])
+      const vdotn = vx * this.ctx.vN.x + vz * this.ctx.vN.z
+      this.ctx.vG.set(vx - this.ctx.vN.x * vdotn, 0, vz - this.ctx.vN.z * vdotn).multiplyScalar(TOUCH_LEAD)
+      if (this.ctx.vG.length() > 0.35) this.ctx.vG.setLength(0.35)
+      this.ctx.vT.set(
+        hit.point[0] + this.ctx.vG.x,
+        hit.point[1] +
+          Math.sin(inst.phase * 2) * 0.015 * swingN +
+          Math.sin(inst.idle * 0.6 + (t.side === 'L' ? 2.1 : 0)) * 0.035,
+        hit.point[2] + this.ctx.vG.z,
+      )
+      if (t.avoid < 0.06) {
+        t.point.copy(this.ctx.vT)
+        t.normal.copy(this.ctx.vN)
+      } else {
+        t.point.lerp(this.ctx.vT, Math.min(1, dt * TOUCH_FOLLOW))
+        t.normal.lerp(this.ctx.vN, Math.min(1, dt * TOUCH_FOLLOW)).normalize()
+      }
+      // Finger tilt follows travel through its own ease — palm roll can't
+      // snap when the body starts or stops.
+      this.ctx.vG.set((vx - this.ctx.vN.x * vdotn) * 0.12, 0, (vz - this.ctx.vN.z * vdotn) * 0.12)
+      if (this.ctx.vG.length() > 0.9) this.ctx.vG.setLength(0.9)
+      t.tangent.lerp(this.ctx.vG, Math.min(1, dt * 6))
+    }
+    // Closeness: fingertips-only at reach's edge, full flat palm close in.
+    // Stored on the state (the body overlay reads it too); needs t.point, so
+    // it's computed here whether or not a hand is free.
+    const dx = t.point.x - ox
+    const dz = t.point.z - oz
+    // Closeness runs across the SAME scaled band the engage test used, or a
+    // big body reads as pressed against a wall it is still a stride from.
+    const tRel = TOUCH_RELEASE * inst.body.radius
+    t.close = Math.min(1, Math.max(0, (tRel - Math.sqrt(dx * dx + dz * dz)) / (tRel - 0.55 * inst.body.radius)))
+    if (t.blend < 0.02) return // no free hand → body avoid is updated; skip the hand ward
+    // Smoothstepped weight: the ward eases INTO the contact and settles,
+    // rather than lerping linearly onto it.
+    const w = smoothstep(t.blend)
+    const s = t.side
+    const c = t.close
+
+    this.ctx.buildChestFrame(inst, rig, swayX, bobY)
+    // Fingers tilt toward the eased travel tangent as the palm lands.
+    this.ctx.handOnWall(inst, rig, s, t.point, t.normal, t.tangent.x, t.tangent.z, c, w)
+  }
+
+  /**
+   * Frontal wall brace: probe straight ahead; if a wall with no reachable lip
+   * is close in front (the caller gates out climbing states), the free hand(s)
+   * plant flat on it — BOTH when both are free (a run brace), one near-center
+   * when the other is busy (wielding/carrying). The torso pull-up + running-slam
+   * absorb ride the pose targets (see the wall-brace body-language block).
+   * Derived: probe + IK per replica, zero netcode — the sibling of the ward.
+   */
+  private wallBrace(
+    world: SimWorld, inst: RigInst, rec: BodyRec,
+    freeL: boolean, freeR: boolean, ok: boolean,
+    fwdSpeed: number, cr: number, swayX: number, bobY: number, dt: number,
+  ): void {
+    const b = inst.brace
+    const rig = inst.rig
+    if (rig.bones.armL?.parent === undefined) return
+    // Probe from chest/shoulder height along facing, DROPPING with the crouch so
+    // the braced hands land at the (lowered) chest, not up in the air. The pawn
+    // is yaw-locked, so mRoot's Z column is horizontal; forward is its negation.
+    const ox = rec.currPos[0]
+    const oy = rec.currPos[1] + (BRACE_PROBE_H - cr * BRACE_CROUCH_DROP) * inst.body.height
+    const oz = rec.currPos[2]
+    this.ctx.vG.setFromMatrixColumn(this.ctx.mRoot, 2)
+    const fLen = Math.sqrt(this.ctx.vG.x * this.ctx.vG.x + this.ctx.vG.z * this.ctx.vG.z) || 1
+    const fx = -this.ctx.vG.x / fLen
+    const fz = -this.ctx.vG.z / fLen
+    let hit: RaycastHit | null = null
+    if (ok && fwdSpeed > -0.1) {
+      const h = world.raycast([ox, oy, oz], [fx, 0, fz], BRACE_RAY * inst.body.arm, inst.ent.id, undefined, {
+        excludeSensors: true,
+      })
+      const engaged = b.blend > 0.1
+      // Static geometry as always — plus THE VEHICLE EXCEPTION (combat-feel
+      // 3/5): while the pawn is staggering, a massive dynamic body counts as
+      // a wall too, which is the GTA IV read the whole internet still
+      // praises — shoved by a car, the hands go to the bonnet and push. Mass
+      // gates it to vehicles (a truck is ~2000 kg; the heaviest carryable
+      // crate is 30), the replicated STAGGER flag gates it to the stumble,
+      // and both gates keep the goldens byte-identical (nothing golden
+      // staggers). Derived per replica: probe + IK, zero netcode.
+      const staggering = (inst.ent.animFlags & AnimFlags.STAGGER) !== 0
+      if (
+        h !== null &&
+        h.distance < (engaged ? BRACE_RELEASE : BRACE_ENGAGE) * inst.body.radius &&
+        Math.abs(h.normal[1]) < TOUCH_WALL_NY &&
+        (!h.body.isDynamic() || (staggering && h.body.mass() > BRACE_VEHICLE_MASS))
+      ) {
+        hit = h
+      }
+    }
+    const target = hit
+      ? Math.min(1, Math.max(0, (BRACE_RELEASE * inst.body.radius - hit.distance) / ((BRACE_RELEASE - BRACE_NEAR) * inst.body.radius)))
+      : 0
+    // A running slam: a fast approach that suddenly stalls against the wall.
+    if (hit && b.prevFwd > BRACE_HIT_SPEED && fwdSpeed < b.prevFwd - BRACE_HIT_DROP) b.hit = 1
+    b.prevFwd = fwdSpeed
+    b.hit = Math.max(0, b.hit - dt / BRACE_HIT_DECAY)
+    b.blend = ease(b.blend, target, dt, BRACE_EASE)
+    if (hit) {
+      this.ctx.vN.set(hit.normal[0], hit.normal[1], hit.normal[2])
+      this.ctx.vT.set(hit.point[0], hit.point[1], hit.point[2])
+      if (b.blend < 0.06) {
+        b.point.copy(this.ctx.vT)
+        b.normal.copy(this.ctx.vN)
+      } else {
+        b.point.lerp(this.ctx.vT, Math.min(1, dt * BRACE_FOLLOW))
+        b.normal.lerp(this.ctx.vN, Math.min(1, dt * BRACE_FOLLOW)).normalize()
+      }
+    }
+    if (b.blend < 0.02) return
+    const w = smoothstep(b.blend)
+    this.ctx.buildChestFrame(inst, rig, swayX, bobY)
+    // Both palms when both hands are free (the run brace); a single hand plants
+    // near-center when the other is busy. Fingers up (zero tangent), full palm.
+    const both = freeL && freeR
+    const spread = BRACE_HAND_SPREAD * inst.body.radius
+    if (freeL) this.braceHand(inst, rig, 'L', b, both ? -spread : -spread * 0.4, w)
+    if (freeR) this.braceHand(inst, rig, 'R', b, both ? spread : spread * 0.4, w)
+  }
+
+  /** One braced palm: contact = the brace point offset along the wall by `off`
+   *  (the surface lateral axis = up × normal), then the shared hand-on-wall IK. */
+  private braceHand(inst: RigInst, rig: RigDef, s: 'L' | 'R', b: BraceState, off: number, w: number): void {
+    this.ctx.vP.set(0, 1, 0).cross(b.normal)
+    if (this.ctx.vP.lengthSq() < 1e-4) this.ctx.vP.set(1, 0, 0)
+    else this.ctx.vP.normalize()
+    this.ctx.vP.multiplyScalar(off).add(b.point)
+    this.ctx.handOnWall(inst, rig, s, this.ctx.vP, b.normal, 0, 0, 1, w)
+  }
+
+}

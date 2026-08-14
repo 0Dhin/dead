@@ -1,0 +1,64 @@
+# Architecture — where code lives, and the seams
+
+Open the repo and it's **packages or content**:
+
+```
+dead/
+├── packages/     the machinery (imported by name: @schizo/*)
+├── content/      the things — folder-per-thing, copy-portable, incl. the world
+├── site/         the one thin shell that hosts them (vite root)
+└── docs/         one question per document — see docs/README.md
+```
+
+Both the browser client and the hub embed the SAME deterministic
+`SimWorld`; the hub is the one that owns it (docs/netcode.md).
+
+## The map — this list must stay complete
+
+| Where | What | Rule |
+|---|---|---|
+| `packages/engine` | sim core: SimWorld, ops, entity def/ctx, det math, replay, the wire (`/net`), the check script (`src/check/`) | generic mechanisms only — no entity-specific branches |
+| `packages/client` | `createSchizoApp`: WebGPU/TSL render, pools, rigs, avatars, audio, tools, camera/HUD slots, the Authority seam + session + predictor (`src/net/`) | **derives** from replicated state; never mutates the sim |
+| `packages/body` | character machinery: pawn assembly, movement/abilities, the active ragdoll (muscle/drive/behaviors/doll) and the get-up (getup.ts — classification, the roll, the authored sequence, the pins), the humanoid rig views | registers no entity — the site assembles its own pawn |
+| `packages/server` | `createHub`: the authoritative hub, runtime-agnostic (no node:, no ws, no fs, injected clock/transport/persistence) + `testkit.ts` (loopback Mirror) | policy from config, never def names hardcoded |
+| `packages/stage` | the offline scenario harness (`buildStage` + `scenarios.ts`): a real `SimWorld` + real `RigRenderer` driven by a scripted input timeline, scrubbed by reset-and-replay | ONE harness for two consumers — the goldens digest it, the studio draws it, so a watched scenario is a pinned scenario. Never imported by the game |
+| `content/` | one folder per thing (`entity.ts` sim + `view.ts` render + assets), single-file categories (`props.ts`), category kits beside the folders (`vehicles/kit.ts`, `creatures/kit.ts`), **and the world itself** (`content/world/`) | copy-portable units (schizo ADR 0018 — checked): imports only `@schizo/*` + own siblings |
+| `content/world/` | the curated scene: `world.ts` (bootstrap, spawns by def name), `environment.view.ts` (palette + lights + the per-frame reaction), `post.view.ts` (the post stack and its uniforms), `volumetric.view.ts` (raymarched light scattering — the inscattering half of the fog), `quality.view.ts` (the graphics presets), `help.view.ts` | just another content folder — passes the same portability check |
+| `site/` | `index.html` + `main.ts` (the app), `config.ts` (WS_PORT/NET/CONTENT/SEED/PERSIST), the HAND-WRITTEN manifests, `server.ts` (the only node:/ws file), tool configs, `test/`, `public/`, `data/` (runtime saves), `studio/` (the dev-only anim studio over `@schizo/stage`, never shipped) | the site may read content; content never imports the site |
+| `docs/` | the discipline layer | each doc answers one question |
+| `.claude/` | the committed content-altitude guard: a hook that makes any agent file-write outside `content/`+docs+recipe files require human approval | A-rules in RULES.md; editing the guard prompts too |
+
+## The one-way seams
+
+- **sim → view, never back.** `entity.ts` + everything it reaches is the
+  determinism domain; `view.ts`/`*.view.ts` is the render domain. Enforced
+  as an import-graph rule by `npm run check`.
+- **content → packages, never site.** A content folder that imports the
+  site (or another entity's folder) fails the check — that's what makes a
+  folder copyable into another site built on this kit.
+- **client derives.** Render systems read replicated state; nothing in
+  `packages/client` writes the sim outside the intent lanes.
+
+## The seams worth knowing (extension points)
+
+| Seam | Where | Hangs off it |
+|---|---|---|
+| `EntityDef` | `engine/src/entity/def.ts` | every thing: parts, joints, seats, scripts, wieldable, hubDriven |
+| The `ctx` contract | `engine/src/entity/ctx.ts` | everything a script may touch — no three, no sockets, no clock |
+| The op set | `engine/src/sim/ops.ts` | structural change; `applyOp` is exhaustive — a new variant is a compile error |
+| `Authority` | `client/src/net/authority.ts` | solo/match as a swap, not a rewrite |
+| `HubConfig` + `HubPersist` | `server/src/hub.ts` | the site's policy: pawn def, identity, seed, saves, the door |
+| Flow builders | `engine/src/entity/flows.ts` | seat/gear/unseat/ragdoll choreography, shared by hub and solo mirror |
+| The body model | `engine/src/body.ts` | how big a character is (ADR 0007) — one `morph` spawn param sizes the capsule, the mass, the doll, the get-up, the skeleton, the seat mount and the VRM fit |
+| Views + manifests | `site/manifest.client.ts` | what draws, camera/HUD overrides |
+| Environment | `content/world/environment.view.ts` | the look — retune, recompose, or replace. The returned `Environment` handle carries `update(EnvFrame)` (per frame, before the draw) and `settings` (named choices in the ` sidebar) — ADR 0016 |
+| The post stack | `View.post` + `View.scenePass` | a world rebuilds `post.outputNode` for its own chain; graphics presets are content, not framework |
+
+When adding a feature, ask which seam it hangs off before writing a new
+one. The engine never knows what a "pawn" or a "truck" is.
+
+## Adding a folder
+
+A new source folder gets a row in the map above — same change, same
+commit. (fy enforced this with a docs linter; here it is culture until it
+rots once, then it becomes a check.)

@@ -1,0 +1,262 @@
+// Minimal deterministic math over plain arrays. Only +,-,*,/ and sqrt are used
+// in simulation paths — all IEEE 754-exact, safe for the determinism domain.
+
+export type V3 = [number, number, number]
+export type Q4 = [number, number, number, number] // x, y, z, w
+
+export const v3 = (x = 0, y = 0, z = 0): V3 => [x, y, z]
+export const qIdent = (): Q4 => [0, 0, 0, 1]
+
+export const vAdd = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+export const vSub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+export const vScale = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s]
+export const vDot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+export const vCross = (a: V3, b: V3): V3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+]
+export const vLen = (a: V3): number => Math.sqrt(vDot(a, a))
+export const vNorm = (a: V3): V3 => {
+  const l = vLen(a)
+  return l > 1e-12 ? vScale(a, 1 / l) : [0, 0, 0]
+}
+export const vClampLen = (a: V3, max: number): V3 => {
+  const l = vLen(a)
+  return l > max ? vScale(a, max / l) : a
+}
+export const vLerp = (a: V3, b: V3, t: number): V3 => [
+  a[0] + (b[0] - a[0]) * t,
+  a[1] + (b[1] - a[1]) * t,
+  a[2] + (b[2] - a[2]) * t,
+]
+
+// ---------------------------------------------------------------------------
+// Deterministic trig. Math.sin/cos are implementation-defined per spec and
+// may differ across JS engines by ULPs — fatal for spawn-time part placement
+// (inside the determinism domain). These use only IEEE-exact ops (+,*,round)
+// with fdlibm polynomial coefficients, so they are bit-identical everywhere.
+// Accuracy ~1e-15 over sane angle ranges. ALWAYS use these in sim/def code.
+// ---------------------------------------------------------------------------
+
+const PIO2_HI = 1.57079632679489655800e0
+const PIO2_LO = 6.12323399573676603587e-17
+const INV_PIO2 = 6.36619772367581382433e-1
+
+const S1 = -1.66666666666666324348e-1
+const S2 = 8.33333333332248946124e-3
+const S3 = -1.98412698298579493134e-4
+const S4 = 2.75573137070700676789e-6
+const S5 = -2.50507602534068634195e-8
+const S6 = 1.58969099521155010221e-10
+
+const C1 = 4.16666666666666019037e-2
+const C2 = -1.38888888888741095749e-3
+const C3 = 2.48015872894767294178e-5
+const C4 = -2.75573143513906633035e-7
+const C5 = 2.08757232129817482790e-9
+const C6 = -1.13596475577881948265e-11
+
+const sinPoly = (r: number): number => {
+  const z = r * r
+  return r + r * z * (S1 + z * (S2 + z * (S3 + z * (S4 + z * (S5 + z * S6)))))
+}
+const cosPoly = (r: number): number => {
+  const z = r * r
+  return 1 - z * 0.5 + z * z * (C1 + z * (C2 + z * (C3 + z * (C4 + z * (C5 + z * C6)))))
+}
+
+/** Deterministic sine (bit-identical across engines/platforms). */
+export const dSin = (x: number): number => {
+  const n = Math.round(x * INV_PIO2)
+  const r = x - n * PIO2_HI - n * PIO2_LO
+  switch (((n % 4) + 4) % 4) {
+    case 0: return sinPoly(r)
+    case 1: return cosPoly(r)
+    case 2: return -sinPoly(r)
+    default: return -cosPoly(r)
+  }
+}
+
+/** Deterministic cosine (bit-identical across engines/platforms). */
+export const dCos = (x: number): number => {
+  const n = Math.round(x * INV_PIO2)
+  const r = x - n * PIO2_HI - n * PIO2_LO
+  switch (((n % 4) + 4) % 4) {
+    case 0: return cosPoly(r)
+    case 1: return -sinPoly(r)
+    case 2: return -cosPoly(r)
+    default: return sinPoly(r)
+  }
+}
+
+export const qMul = (a: Q4, b: Q4): Q4 => [
+  a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+  a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+  a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+]
+
+/** Rotation of `b` in `a`'s frame: conj(a) ∘ b — the relative-orientation
+ *  read every derived-pose system needs (steering yaw, wheel spin). */
+export const qRel = (a: Q4, b: Q4): Q4 => [
+  a[3] * b[0] - a[0] * b[3] - (a[1] * b[2] - a[2] * b[1]),
+  a[3] * b[1] - a[1] * b[3] - (a[2] * b[0] - a[0] * b[2]),
+  a[3] * b[2] - a[2] * b[3] - (a[0] * b[1] - a[1] * b[0]),
+  a[3] * b[3] + a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+]
+
+export const qRotate = (q: Q4, v: V3): V3 => {
+  const qv: V3 = [q[0], q[1], q[2]]
+  const t = vScale(vCross(qv, v), 2)
+  return vAdd(vAdd(v, vScale(t, q[3])), vCross(qv, t))
+}
+
+export const qAxisAngle = (axis: V3, angle: number): Q4 => {
+  const h = angle * 0.5
+  const s = dSin(h)
+  return [axis[0] * s, axis[1] * s, axis[2] * s, dCos(h)]
+}
+
+/** Yaw around world Y, then pitch around local X (FPS-style look). */
+export const qFromYawPitch = (yaw: number, pitch: number): Q4 =>
+  qMul(qAxisAngle([0, 1, 0], yaw), qAxisAngle([1, 0, 0], pitch))
+
+export const qConj = (q: Q4): Q4 => [-q[0], -q[1], -q[2], q[3]]
+
+/**
+ * asin(x)/x as a polynomial in x², twelve terms — coefficients (2n−1)!! over
+ * 2ⁿ·n!·(2n+1), written as exact integer ratios so they fold identically on
+ * every engine.
+ *
+ * Used ONLY for x² ≤ ½, where the truncated tail costs 2.6e-6 relative at
+ * worst (the value AT the crossover; it falls off fast below). The series
+ * converges far too slowly near the x → 1 pole to be usable there, which is
+ * exactly what `qToRotVec` splits branches to avoid — and ½ is the balanced
+ * crossover, since it is the only split where BOTH branches see x² ≤ ½.
+ */
+const asinOverX = (x2: number): number =>
+  1 + x2 * (1 / 6 + x2 * (3 / 40 + x2 * (15 / 336 + x2 * (105 / 3456
+    + x2 * (945 / 42240 + x2 * (10395 / 599040 + x2 * (135135 / 9676800
+    + x2 * (2027025 / 175472640 + x2 * (34459425 / 3530096640
+    + x2 * (654729075 / 78033715200 + x2 * (13749310575 / 1880240947200)))))))))))
+
+/**
+ * Rotation VECTOR (axis × angle, rad) of a UNIT quaternion, deterministically:
+ * direction from the vector part (exact), magnitude θ = 2·asin(|v|) built from
+ * the polynomial above — no banned transcendentals (schizo ADR 0026), IEEE-exact
+ * throughout, `Math.sqrt` being exact and explicitly allowed.
+ *
+ * Two branches, because one series cannot cover the range. Writing
+ * h = |v| = sin(θ/2) and w = |q.w| = cos(θ/2):
+ *
+ *   h² ≤ ½ (θ ≤ 90°)   θ = 2·asin(h)          — the series in h², no divide,
+ *                                               so the rest pose is exact
+ *   h² > ½ (θ > 90°)   θ = π − 2·asin(w)      — the SAME series, in w², which
+ *                                               is small here and converges
+ *
+ * The old single-branch form clamped h² at 0.94 to stay off the pole, which
+ * capped |rv| at 2.5675 rad — so **no target beyond ~147° was commandable at
+ * all**, and the doll's own authored 2.9 rad shoulder cone was 0.351 rad
+ * (20°) out of reach. Error ran 2.05 % at 130° and 18.3 % at 180°, against a
+ * docstring promising "<0.3 % out to ~130°" (the real figure was ~103°). The
+ * split form is accurate to ~1e-5 across the whole range.
+ *
+ * sign(w) picks the short way around; w == 0 (exactly 180°) keeps the vector
+ * part's own direction — either way around is correct there.
+ *
+ * NOTE for callers: this is the exact magnitude, but Rapier drives a spherical
+ * joint through three INDEPENDENT per-axis motors, and that decomposition is
+ * only faithful for modest rotations. Keep authored muscle targets inside
+ * |rv| ≲ 1.5 rad; past that the axes stop composing and the settled pose
+ * drifts from the commanded one regardless of how exact this function is.
+ */
+export const qToRotVec = (q: Q4): V3 => {
+  const sgn = q[3] < 0 ? -1 : 1
+  const h2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] // sin²(θ/2)
+  let s: number // θ / |v| — the scale that turns the vector part into the rotvec
+  if (h2 <= 0.5) {
+    s = 2 * asinOverX(h2)
+  } else {
+    const w2 = q[3] * q[3] // cos²(θ/2) — small on this branch
+    s = (Math.PI - 2 * Math.sqrt(w2) * asinOverX(w2)) / Math.sqrt(h2)
+  }
+  const k = sgn * s
+  return [q[0] * k, q[1] * k, q[2] * k]
+}
+
+/** Normalized quaternion lerp (shortest path) — good enough for pin/pose blends. */
+export const qNlerp = (a: Q4, b: Q4, t: number): Q4 => {
+  const s = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0 ? -1 : 1
+  return qNorm([
+    a[0] + (b[0] * s - a[0]) * t,
+    a[1] + (b[1] * s - a[1]) * t,
+    a[2] + (b[2] * s - a[2]) * t,
+    a[3] + (b[3] * s - a[3]) * t,
+  ])
+}
+
+export const qNorm = (q: Q4): Q4 => {
+  const l = Math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+  return l > 1e-12 ? [q[0] / l, q[1] / l, q[2] / l, q[3] / l] : [0, 0, 0, 1]
+}
+
+export const clamp = (x: number, lo: number, hi: number): number =>
+  x < lo ? lo : x > hi ? hi : x
+
+/** Smoothstep (Hermite): 0→1 ease with zero slope at both ends. Input is
+ *  clamped to [0,1], so it is a no-op for in-range t (the raw cubic). The
+ *  one home for the ease every blend/draw/anchor reaches for — don't inline
+ *  `t*t*(3-2*t)` again. */
+export const smoothstep = (t: number): number => {
+  const x = t < 0 ? 0 : t > 1 ? 1 : t
+  return x * x * (3 - 2 * x)
+}
+
+/** Rate-limited exponential approach — THE blend-clock idiom (rig weights,
+ *  camera eases): move `cur` toward `target` by the fraction `dt·rate`,
+ *  clamped so a long frame lands exactly on the target instead of
+ *  overshooting. Frame-rate-dependent by design (fy feel; a true
+ *  `1−exp(−rate·dt)` would re-tune every constant). The one home — don't
+ *  inline `b += (t − b) * Math.min(1, dt * k)` again. */
+export const ease = (cur: number, target: number, dt: number, rate: number): number =>
+  cur + (target - cur) * Math.min(1, dt * rate)
+
+// ---------------------------------------------------------------------------
+// Packed unit lanes — several 0..1 scalars in one integer word.
+//
+// The engine relays some render intent it deliberately does not interpret
+// (`animFlags` is opaque bits; `animTone` is opaque lanes). When a script has
+// a HANDFUL of unit scalars to replicate — a per-region muscle tone, a set of
+// blend weights — sending a byte each is wasteful and adding a field per
+// scalar bakes the script's vocabulary into the wire. These pack six of them
+// into 24 bits, which is one `u24` on the state lane.
+//
+// FOUR bits per lane is deliberate. It is coarse (1/15 steps), and it is
+// enough because the consumer eases toward the received value anyway: the
+// snapshot lane runs at 20 Hz, so the reader is already smoothing a 3-tick
+// staircase and the quantization disappears into the same ease. What matters
+// far more than resolution is that the ENDPOINTS are exact — 15 decodes to
+// exactly 1 and 0 to exactly 0, so "fully toned" means a blend weight of
+// precisely zero and the golden digests stay byte-identical.
+// ---------------------------------------------------------------------------
+
+/** Lanes in a packed unit word (4 bits each, 24 bits total). */
+export const UNIT_LANES = 6
+/** A word with every lane at 1 — the neutral/rest value. */
+export const UNIT_LANES_FULL = 0xffffff
+
+/** Pack up to `UNIT_LANES` scalars (clamped to 0..1) into one 24-bit word. */
+export const packUnitLanes = (v: readonly number[]): number => {
+  let out = 0
+  for (let i = 0; i < UNIT_LANES; i++) {
+    const x = v[i] ?? 0
+    const q = Math.round((x < 0 ? 0 : x > 1 ? 1 : x) * 15)
+    out |= q << (i * 4)
+  }
+  return out >>> 0
+}
+
+/** Read one lane back as 0..1 — exact at both ends (0 → 0, 15 → 1). */
+export const unitLane = (packed: number, i: number): number =>
+  ((packed >>> (i * 4)) & 0xf) / 15
