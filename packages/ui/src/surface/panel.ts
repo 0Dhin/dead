@@ -138,22 +138,6 @@ const CHROMA_PX = 0.35
  *  sampling limit, always. */
 const SCAN_PITCH = 7
 
-/**
- * How far the marks fade out at the rim, in panel pixels.
- *
- * The second half of "more extreme edges, still readable", and the half that
- * costs nothing: a mark that dissolves as it approaches the edge reads as a
- * surface curving away out of the light, where the same edge drawn at full
- * strength reads as a picture that has been cropped. It is drama applied to
- * the FRAME rather than to the type.
- *
- * The ancestor reasoned its way to the same place from the other direction —
- * its console reserved a margin precisely because "the surface fades out at
- * its left and right edges, and an instrument inside that falloff is an
- * instrument the player cannot read". Ten pixels sits comfortably inside every
- * padding this design already keeps.
- */
-const RIM_FADE_PX = 10
 
 // Denser than a parabola needs. The profile is now cubic, so nearly all of
 // its bend happens in the outer third — a coarse grid would facet exactly
@@ -176,8 +160,6 @@ export class Panel {
   private geom: THREE.BufferGeometry
   private readonly chroma: UniformNode<'float', number> = uniform(0)
   private readonly scanScale: UniformNode<'float', number> = uniform(1)
-  private readonly rimU: UniformNode<'float', number> = uniform(0.01)
-  private readonly rimV: UniformNode<'float', number> = uniform(0.01)
   private dpr = 1
   /** `rev` of the state at the last paint. Anything else means a repaint is
    *  due — which is what makes a still frame cost nothing. */
@@ -202,8 +184,6 @@ export class Panel {
         map: this.texture,
         chroma: this.chroma,
         scanScale: this.scanScale,
-        rimU: this.rimU,
-        rimV: this.rimV,
         alpha,
         scanPhase,
         bowed: (opts.bow ?? 0) > 0,
@@ -300,11 +280,6 @@ export class Panel {
     // and scanlines stretch with it.
     this.chroma.value = CHROMA_PX / Math.max(1, this.cssW)
     this.scanScale.value = this.cssH / SCAN_PITCH
-    // A constant number of pixels at any panel size — the same reasoning the
-    // chromatic split needed. A fixed UV fade would swallow a small readout
-    // whole and be invisible on the menu.
-    this.rimU.value = Math.min(0.25, RIM_FADE_PX / Math.max(1, this.cssW))
-    this.rimV.value = Math.min(0.25, RIM_FADE_PX / Math.max(1, this.cssH))
 
     this.dpr = Math.max(1, Math.min(3, dpr)) * this.scale
     const pw = Math.round(this.cssW * this.dpr)
