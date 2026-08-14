@@ -277,13 +277,29 @@ tilt reaches through, scale with `tan(FOV/2)`. A wider angle buys stronger
 foreshortening and a deeper-reading curve on exactly the same layout: a 24 mm
 lens instead of a 50 mm, pointed at the same set.
 
-That makes it the cheapest artistic lever in the whole interface — one number,
-no layout risk, instantly reversible — and it is now sweepable with `?uifov=`
-like `?gfx` and `?horde`. The default moved 50 → 80: at 50 the panels were
-tilted and curved and the picture barely said so; at 110 the wordmark starts
-reading as DISTORTED rather than as foreshortened, which is the line
-perspective must not cross. It is clamped at 115 because past about 120 the
-near corners of a tilted panel pass behind the camera and the quad inverts.
+It is sweepable with `?uifov=` now, like `?gfx` and `?horde`, and clamped at
+115 because past about 120 the near corners of a tilted panel pass behind the
+camera and the quad inverts.
+
+**The default was moved to 80 and moved straight back to 50.** Widening it did
+exactly what the maths says and still looked worse, which is the useful result:
+
+**The only cue this surface has for being curved is the distortion of its own
+content.** A curved glass panel in a film interface reads as glass because of
+specular, a rim highlight, thickness, and what refracts behind it. This one has
+none of those — it is flat emissive marks on an invisible surface. So the
+moment the bend gets strong enough to notice, the thing you notice is a sagging
+baseline and a rotated wordmark, and those read as a rendering fault rather
+than as a point of view.
+
+That is the third attempt at "more dramatic" to land worse — after a stronger
+bow coefficient and after depth parallax — and three failures with one shape
+between them is a finding rather than three accidents. **The ceiling is not in
+any of these numbers.** Geometry distortion alone is being asked to carry an
+effect that normally rests on material, and it cannot. Anything further here
+starts with giving the surface a material — a rim highlight keyed to the
+surface normal is the cheapest honest version — and only then spends more
+geometry.
 
 ## Consequences
 

@@ -46,16 +46,26 @@ import { Panel, type Anchor, type PanelOpts } from './panel'
  */
 const DIST = 10
 /**
- * 80°, chosen by sweeping `?uifov=` against the menu and looking.
+ * **50°, and widening it was tried and reverted.**
  *
- * 50 was the stock three default and it under-sold the geometry: the panels
- * were tilted and curved and the picture barely said so. 110 is legible but
- * the wordmark starts reading as DISTORTED rather than as foreshortened, which
- * is the line — perspective should look like a point of view, never like a
- * warp filter. 80 is where the header rule takes a visible arc and the tab row
- * leans, while every glyph still sits naturally.
+ * The sweep is real and the maths behind it holds — a wider angle does buy
+ * stronger foreshortening on an untouched layout. It still looked worse, and
+ * the reason is worth writing down because it applies to every future attempt
+ * at "more dramatic" here:
+ *
+ * **The only cue this surface has for being curved is the distortion of its
+ * own content.** A curved glass panel in a film interface reads as glass
+ * because of specular, a rim highlight, thickness, and what refracts behind
+ * it. This one has none of those — it is flat emissive marks on an invisible
+ * surface. So the moment the bend gets strong enough to notice, the thing you
+ * notice is a sagging baseline and a rotated wordmark, and those read as a
+ * rendering fault rather than as a point of view.
+ *
+ * Which means the ceiling is not in this number. Turning it up harder cannot
+ * work; the effect needs MATERIAL cues before it can afford more geometry.
+ * `?uifov=` remains for sweeping when that changes.
  */
-export const DEFAULT_FOV = 80
+export const DEFAULT_FOV = 50
 
 /** How far the world is dimmed behind an open menu, as a multiplier.
  *
