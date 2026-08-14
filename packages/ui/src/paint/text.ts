@@ -30,7 +30,7 @@ function sizeOf(font: string): number {
   return m ? Number(m[1]) : 12
 }
 
-export function measureText(ctx: CanvasRenderingContext2D, text: string, style: TextStyle): number {
+function measureText(ctx: CanvasRenderingContext2D, text: string, style: TextStyle): number {
   ctx.font = style.font
   const base = ctx.measureText(text).width
   if (!style.tracking || text.length === 0) return base

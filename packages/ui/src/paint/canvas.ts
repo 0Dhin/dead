@@ -7,18 +7,6 @@
 
 import type { Rect } from '../layout/rect'
 
-/**
- * Point the context at a fresh frame at `dpr` scale.
- *
- * `setTransform` rather than `scale`, because `scale` compounds: calling it
- * once per repaint on a long-lived context grows the transform without bound
- * and the panel silently zooms out of its own texture over a few minutes.
- */
-export function beginPaint(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: number): void {
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  ctx.clearRect(0, 0, w, h)
-}
-
 /** A crisp 1px-family line. Canvas strokes straddle the path, so an integer
  *  coordinate puts half the line in each neighbouring pixel and a hairline
  *  comes out as two grey rows. Offsetting odd widths by half a pixel is what
@@ -44,11 +32,6 @@ export function line(
 /** A horizontal rule across a rect's top edge — the design's rank device. */
 export function ruleTop(ctx: CanvasRenderingContext2D, r: Rect, color: string, width = 1): void {
   line(ctx, r.x, r.y, r.x + r.w, r.y, color, width)
-}
-
-/** A vertical rule down a rect's leading edge — the selected marker. */
-export function ruleLeft(ctx: CanvasRenderingContext2D, r: Rect, color: string, width = 2): void {
-  line(ctx, r.x, r.y, r.x, r.y + r.h, color, width)
 }
 
 export function fill(ctx: CanvasRenderingContext2D, r: Rect, color: string): void {

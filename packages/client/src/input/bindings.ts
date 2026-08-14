@@ -13,7 +13,7 @@
  * game's identity; this file is the mechanism that reads one.
  */
 
-import type { ActionSpec, DeviceKind } from './actions'
+import type { ActionSpec } from './actions'
 
 export type BindDevice = 'key' | 'mouse' | 'pad' | 'padAxis' | 'wheel'
 
@@ -38,12 +38,8 @@ export type BindingTable = Readonly<Record<string, readonly Binding[]>>
 
 const STORE_KEY = 'schizo.setting.bindings'
 
-export function sameBinding(a: Binding, b: Binding): boolean {
+function sameBinding(a: Binding, b: Binding): boolean {
   return a.device === b.device && a.code === b.code && (a.sign ?? 0) === (b.sign ?? 0)
-}
-
-export function deviceKindOf(b: Binding): DeviceKind {
-  return b.device === 'pad' || b.device === 'padAxis' ? 'pad' : 'kbm'
 }
 
 /** Xbox-style names by `Gamepad.buttons` index — the standard mapping every

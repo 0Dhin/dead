@@ -29,7 +29,7 @@ export interface PadTuning {
   invertY: boolean
 }
 
-export const defaultPadTuning = (): PadTuning => ({
+const defaultPadTuning = (): PadTuning => ({
   deadzone: DEFAULT_DEADZONE,
   curve: DEFAULT_CURVE,
   lookSens: 1,

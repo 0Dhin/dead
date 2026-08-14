@@ -83,6 +83,14 @@ Sim-domain engine edits change the CONTENT stamp — check will tell you.
 via TSL node factories (`ViewDef.material`); everything draws through the
 instanced pools.
 
+## Add a HUD readout, a menu tab, a setting, or a keybind
+
+All four are content, and all four have a worked recipe in
+[ui.md](ui.md) — plus the constraints that bite (panels must not overlap,
+nothing reflows, a tilted panel grows past its own margin). The one that
+is *not* content: a genuinely new sim verb needs a new `Buttons` bit, which
+is engine altitude and moves the stamp.
+
 ## Make a design call
 
 Non-obvious decision → an ADR in [decisions/](decisions/), cited from the

@@ -19,18 +19,6 @@
 import { fill, line, rect } from '@schizo/ui'
 import { INK, INK_DIM, INK_FAINT, RAIL } from '../tokens.view'
 
-/** Design px. Comfortably past the ~44 px touch target a landscape phone
- *  wants, and the panel scales with everything else so that holds anywhere. */
-export const MENU_BUTTON_SIZE = 46
-/**
- * Its own inset from the frame corner, smaller than `HUD_MARGIN`.
- *
- * The readouts need a wide margin because they DRIFT and the margin is the
- * headroom that motion moves inside. The button is a corner affordance and
- * wants to read as being IN the corner, so it sits closer in.
- */
-export const BUTTON_MARGIN = 28
-
 /**
  * Bar geometry as a FRACTION of the slot, not a fixed size.
  *

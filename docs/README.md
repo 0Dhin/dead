@@ -12,6 +12,7 @@ stopped being read.)
 | [architecture.md](architecture.md) | Where does code live? What are the seams? | With the code — the map stays complete |
 | [RECIPES.md](RECIPES.md) | How do I add a thing / flip to match / ship? | With the kinds of changes we make |
 | [netcode.md](netcode.md) | How does multiplayer work? | With the netcode |
+| [ui.md](ui.md) | How do I add a readout, tab, setting or keybind? What bites? | With the UI |
 | [determinism.md](determinism.md) | Why dSin, and what it buys | Rarely |
 | [ragdoll.md](ragdoll.md) | The active ragdoll: design + findings | With the doll |
 | [decisions/0007](decisions/0007-bodies-come-in-sizes.md) | Characters come in sizes: the body model, and what scales by which factor | With the body model |

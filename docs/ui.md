@@ -1,0 +1,282 @@
+# The UI — how to work with it
+
+COLD LIGHT: bone-white marks on angled glass, drawn **in the scene** rather
+than in the document, composited onto the end of the world's post chain.
+
+This is the working guide — how to add things and what will bite you. For *why*
+it is shaped this way, read
+[ADR 0017](decisions/0017-the-ui-draws-itself-last.md) (the surface) and
+[ADR 0018](decisions/0018-bindings-are-client-side-and-contextual.md) (input and
+focus). Both carry addenda recording what was tried and reverted, which is
+usually the faster read before proposing a change.
+
+---
+
+## The split: package vs content
+
+Two homes, and there is one question that decides which:
+
+> **Does the file name a colour, a panel, a tab, a readout, or a key?**
+> Then it is content. If it only knows rectangles, textures, focus and events,
+> it is the package.
+
+| | |
+|---|---|
+| **`packages/ui`** (`@schizo/ui`) | The mechanism. `UiSurface`, `Panel`, `Rect`, `FocusGraph`, text/canvas primitives, pointer and directional-nav routing. Knows nothing about dead. |
+| **`content/ui`** | dead's identity. Tokens, the combat HUD, the menu and its tabs, the settings schema, the default bindings. |
+
+The package is a hypothesis being tested: copy this repo, delete `content/`, and
+you should still have a working in-scene UI system with no opinion about how it
+looks. Keep it that way — the moment `@schizo/ui` names a colour, it stops
+being reusable and becomes a second definition of somebody's look.
+
+```
+content/ui/
+├── kit.view.ts          the ONLY thing site/ imports
+├── tokens.view.ts       the look: ink, type, rules, space, state
+├── bindings.view.ts     dead's control scheme
+├── surface.view.ts      the one UiSurface, lazily built
+├── layout/              PURE ARITHMETIC — no canvas, no three
+│   ├── scale.view.ts      how the UI sizes itself to a screen
+│   ├── hud.view.ts        readout rects, the angle, the margins
+│   └── menu.view.ts       menu chrome, focus graph, list windowing
+├── paint/chrome.view.ts the design's vocabulary as canvas draws
+├── hud/                 the combat readouts + the dev panel
+├── menu/                the shell, its tabs, the character camera
+└── settings/            the settings model, separate from its painting
+```
+
+Every file is `*.view.ts`. That is not decoration: `npm run check` classifies
+content by **filename**, and anything not named `.view.ts` is treated as sim
+code — where `three`, `@schizo/client` and `Math.random` are all banned.
+
+---
+
+## Recipes
+
+### Add a readout to the HUD
+
+1. **Rects** in `layout/hud.view.ts` — a pure function returning `Rect`s. No
+   canvas here; this is the half that gets tested.
+2. **A painter** in `hud/` — `paint…(ctx, w, h, data)` plus a `…Rev(data)` that
+   folds everything visible into one number with `hash()`.
+3. **A panel** in `hud/hud.view.ts`: `s.panel({ … })`, then paint it in `frame()`.
+4. **A size** in `HUD_SIZE`, and a line in `site/test/ui-layout.test.ts`
+   asserting it fits.
+
+```ts
+// layout/hud.view.ts
+export function shieldLayout(w: number, h: number) {
+  const [head, rest] = splitTop(rect(0, 0, w, h), TYPE.label + SPACE.s2, SPACE.s2)
+  return { label: head, meter: rect(rest.x, rest.y, rest.w, 14) }
+}
+
+// hud/hud.view.ts — inside build()
+this.shield = s.panel({
+  cssW: HUD_SIZE.shield.w,
+  cssH: HUD_SIZE.shield.h,
+  anchor: 'bottom-left',
+  yaw: YAW_LEFT,          // left panels take a POSITIVE yaw; right, negative
+  pitch: PITCH_BOTTOM,
+  bow: HUD_BOW,
+  // `edgeReadout(sx, sy)` — local to hud.view.ts. It puts the panel a scaled
+  // HUD_MARGIN in from the named corner, and scaling the margin WITH the panel
+  // is the part that is easy to forget: a HUD that scales its panels but not
+  // its margins drifts into the corner exactly as the screen gets bigger.
+  responsive: edgeReadout(1, -1),
+})
+
+// …and inside frame()
+this.shield.paint(shieldRev(d), (ctx, w, h) => paintShield(ctx, w, h, d))
+```
+
+### Add a menu tab
+
+`menu/tabs.view.ts`. Every tab reduces to the same two lists — an optional
+**rail** of categories and a list of **rows** — so the shell has one thing to
+lay out, navigate and paint. A tab that wanted its own layout would need its
+own focus graph, and a second focus graph is a second chance to strand a
+control somewhere only a mouse can reach.
+
+```ts
+export function lootTab(items: () => readonly Item[]): TabModel {
+  return {
+    id: 'loot',
+    label: 'Loot',
+    rail: [],                 // empty rail ⇒ the tab uses the full width
+    rows: (_rail) => items().map((i) => ({
+      kind: 'info', label: i.name, value: String(i.qty),
+    })),
+  }
+}
+```
+
+`rows` is a **function of the selected rail index**, called every frame — it
+reads live state rather than caching a snapshot, and the `rev` decides whether
+any of it gets rasterised. Four row kinds: `info` and `note` are read-only,
+`control` and `action` are focusable (`isFocusable`), and the shell builds its
+focus graph from that predicate alone. A fifth kind would need a fifth answer
+to "what does Left/Right do to it".
+Then add it to the `tabs` array in `hud/hud.view.ts`. Empty tabs use
+`emptyTab(id, label, note)` — **build them and mark them, never hide them**: a
+tab that appears the day its first feature lands moves every tab beside it.
+
+### Add a setting
+
+`settings/schema.view.ts` for the control, `settings/store.view.ts` for the key
+and default. Three rules the file enforces:
+
+- **Name the key once**, in `KEY`. A magic string duplicated between a reader
+  and a writer is the classic way a setting stops persisting.
+- **Every key gets a default and a reader.** `ui-settings.test.ts` asserts the
+  three lists match — a key with no default reads `undefined` on a fresh
+  profile, and a default with no reader is a value nothing can apply.
+- **Graphics settings are NOT declared here.** They come from the
+  `SettingSpec[]` the world's environment declares (ADR 0016), which is the same
+  list the dev panel reads its tier from. Two sources would disagree.
+
+### Add or rebind an action
+
+`content/ui/bindings.view.ts`, spreading `STOCK_ACTIONS`/`STOCK_BINDINGS`
+rather than copying them — a duplicated table is a second definition of the
+common verbs, free to drift from the one the kit tests.
+
+```ts
+export const DEAD_SCHEME: ControlScheme = {
+  actions: [
+    ...STOCK_ACTIONS,
+    // A UI action: NO bit, so it has no path into InputFrame at all.
+    { id: 'inspect', label: 'Inspect', contexts: ['gameplay'], mode: 'tap' },
+  ],
+  defaults: {
+    ...STOCK_BINDINGS,
+    inspect: [{ device: 'key', code: 'KeyN' }, { device: 'pad', code: 3 }],
+  },
+}
+```
+
+`ActionSpec` is `{ id, label, bit?, contexts, mode }` plus two optionals worth
+knowing: `glyph` (per-device prompt symbol) and `fixed` (hidden from the
+rebinding screen — dev verbs, and the menu navigation a player could otherwise
+unbind and strand themselves behind). `mode` is `hold | tap | repeat`.
+
+**The `bit` is the altitude line.** An action with one reaches the sim; one
+without *cannot*, by construction — that is the enforcement behind "opening
+the menu must not make you jump", and it is why rebinding is provably outside
+the determinism domain. So:
+
+- **Binding an existing verb** — content, no stamp. `Buttons` already has it.
+- **A genuinely new sim verb** — a new bit in `packages/engine/src/entity/input.ts`,
+  which is framework altitude and *does* move the CONTENT stamp. Read
+  [CLAUDE.md](../CLAUDE.md)'s altitude rule before you go there, and check the
+  verb isn't already one of the existing bits under a different name.
+
+---
+
+## What will bite you
+
+**Nothing reflows, and nothing may be unreachable.** A panel that grew to fit
+its content would move a control the player reads by position. So over-long
+values *clip* (`drawClipped`) and long lists *window* (`clampOffset` + the
+scroll-at-the-edge path in the shell). Clipping without windowing is the trap:
+it silently ate eleven of sixteen keybind rows and they were reachable by no
+input at all.
+
+**Panels must not overlap.** The pass writes straight alpha with `NoBlending`,
+so two overlapping quads would have the later one *overwrite* rather than blend.
+`ui-layout.test.ts` asserts it rather than trusting it.
+
+**`HudState.stats` is null on most frames.** It refreshes at 4 Hz and the app
+expects the HUD to carry the last value. Gating a panel's *visibility* on it
+makes the panel visible one frame in fifteen — which on screen is never.
+
+**A suspended frame is NEUTRAL, never silence.** The hub holds a client's last
+input frame, so a modal screen that merely stops sending while W is held walks
+the pawn forever. Invisible in solo.
+
+**A tilted panel does not stay inside its own footprint.** Yawing brings the
+near half `(w/2)·sin(a)` closer, and projected size goes as `1/z`, so that half
+magnifies outward. At 16° a 44 px margin rendered as about 14. The margin pays
+for the tilt.
+
+**Three ways to make a panel look dim, none of which is the ink.**
+`NoColorSpace` on the texture, `NoBlending` on the material, `toneMapped:
+false`. Each is a boundary between display-referred and linear, and crossing
+any of them wrongly halves your mid-tones. All three are commented at their
+own call sites.
+
+**Rebinding cannot desync**, so do not treat the input layer as sim-adjacent.
+Only `InputFrame` crosses the wire and the engine carries `Buttons` bits
+opaquely; a binding decides which physical input sets which bit and nothing
+else. `npm run check` refusing to demand a new CONTENT stamp is the proof.
+
+---
+
+## Sizing, and why it works the way it does
+
+`layout/scale.view.ts` owns one policy that both surfaces read.
+
+Layout is computed in **design pixels**; a panel's *footprint* is then
+magnified to fill a fraction of the viewport. So a row is the same shape on
+every screen and the type scale never needs re-tuning per device.
+
+- **Scale is driven by HEIGHT.** Readability is bounded by how many rows fit and
+  how tall the type is. Width only decides how much air sits between a label and
+  its value.
+- **The floor is 1.** Below the reference height the UI does not shrink — it
+  shows fewer rows at full size. An 11 px tracked micro-cap at 0.47 scale is
+  five physical pixels, which is not small type, it is no type.
+- **`PanelOpts.scale` magnifies the footprint and leaves the coordinate space
+  alone.** Scaling `cssW`/`cssH` instead gives the layout more *room* at the
+  same type size, so a readout gets emptier rather than bigger.
+
+Supported: large desktop down to **mobile landscape**. Portrait is explicitly
+not supported.
+
+---
+
+## The look, and the one rule that is a gate
+
+`tokens.view.ts` is the single source of truth. Bone-white, and **no hue
+anywhere in the chrome** — because `content/world/post.view.ts` drains the world
+and deliberately spares red, so the only saturated thing on screen is the thing
+trying to kill you. An accent would compete with the one signal the renderer
+works hardest to protect.
+
+`site/test/ui-tokens.test.ts` fails if a chrome token gains chroma, or leans a
+different way from the rest. The rule is a gate, not a comment.
+
+Hierarchy is therefore carried by four levers, none of them colour: a wide type
+scale (11/13/16/22/40), three weights, three rule ranks, and spacing. A pleasant
+side effect: it is colourblind-safe by construction.
+
+**Before reaching for a fifth lever**, read ADR 0017's addenda. Three separate
+attempts to make the surface more dramatic — a stronger bow, depth parallax, a
+wider lens — all landed worse, for one shared reason: the only cue this surface
+has for being *curved* is the distortion of its own content, and past a
+threshold that reads as a rendering fault rather than as a point of view.
+Anything further starts with giving the surface a **material** (a rim highlight
+keyed to the normal is the cheapest honest version), not with more geometry.
+
+---
+
+## Testing
+
+| Suite | Pins |
+|---|---|
+| `packages/ui/test/focus.test.ts` | No dead ends; every node reaches every other |
+| `packages/ui/test/rect.test.ts` | Splits lose no space; nothing goes negative |
+| `packages/client/test/actions.test.ts` | Every key still sets the bit it always did |
+| `site/test/ui-layout.test.ts` | Fits, no overlap, navigable — at ten window sizes |
+| `site/test/ui-tokens.test.ts` | No chroma in chrome; the type scale can carry rank |
+| `site/test/ui-settings.test.ts` | Schema round-trips; no orphan keys |
+
+The layout and focus suites are the valuable ones, because they check things
+**looking cannot**: an unreachable control is invisible to a mouse user, and a
+panel that clips at one window size looks perfect at another.
+
+**And they are not a substitute for eyes.** Every visual change in this UI's
+history that mattered was found on screen: the damage wash flooding the frame,
+the drift carrying readouts off the edge, the fringe putting colour into an
+achromatic design, the post graph being built before the HUD existed. Run it,
+press `` ` ``, open the menu, and look.

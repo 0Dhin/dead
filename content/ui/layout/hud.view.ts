@@ -40,6 +40,21 @@ export const HUD_SIZE = {
 export const HUD_MARGIN = 60
 
 /**
+ * The brand mark in the frame's corner: its size, and its own inset.
+ *
+ * Here rather than beside its painter because both the HUD (which places it)
+ * and the MENU (which steps its header aside for it) need the numbers — and
+ * with them next to the painter those two folders imported each other, which
+ * is a cycle for two integers.
+ *
+ * Its margin is smaller than `HUD_MARGIN`: the readouts sit further in because
+ * they are tilted and a tilt magnifies a panel outward past its own footprint,
+ * while a corner affordance simply wants to read as being IN the corner.
+ */
+export const MENU_BUTTON_SIZE = 46
+export const BUTTON_MARGIN = 28
+
+/**
  * The angle, in degrees — **the whole effect, now that nothing moves.**
  *
  * Left-hand panels take a POSITIVE yaw and right-hand ones a negative yaw,

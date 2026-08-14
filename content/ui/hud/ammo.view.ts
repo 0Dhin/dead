@@ -12,6 +12,7 @@
 
 import { SPACE, TYPE, INK, INK_DIM, INK_FAINT } from '../tokens.view'
 import { hero, label, value } from '../paint/chrome.view'
+import { hash } from '@schizo/ui'
 import { ammoLayout } from '../layout/hud.view'
 
 export interface AmmoData {
@@ -32,7 +33,7 @@ export function paintAmmo(ctx: CanvasRenderingContext2D, w: number, h: number, d
 }
 
 export function ammoRev(d: AmmoData): number {
-  return d.mag * 1000 + d.size + (d.reloading ? 500000 : 0)
+  return hash(d.mag, d.size, d.reloading)
 }
 
 export function paintSpeed(ctx: CanvasRenderingContext2D, w: number, h: number, kmh: number): void {

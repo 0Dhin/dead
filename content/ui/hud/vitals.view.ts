@@ -15,6 +15,7 @@
 
 import { SPACE, TYPE, INK, INK_DIM } from '../tokens.view'
 import { bigValue, label, meter } from '../paint/chrome.view'
+import { hash } from '@schizo/ui'
 import { vitalsLayout } from '../layout/hud.view'
 
 /** Ten cells, which is what you can count without counting. */
@@ -36,5 +37,5 @@ export function paintVitals(ctx: CanvasRenderingContext2D, w: number, h: number,
 export function vitalsRev(d: VitalsData): number {
   // Rounded, because health regenerates continuously: keying the repaint on
   // the raw float would rasterise this panel on every frame of every heal.
-  return Math.ceil(d.hp) * 1000 + Math.round(d.max)
+  return hash(Math.ceil(d.hp), Math.round(d.max))
 }

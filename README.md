@@ -68,6 +68,9 @@ and paste the new CONTENT stamp it prints. Full recipes in
   today, Durable-Object-ready — numbers and recipe in
   [docs/platform.md](docs/platform.md)). Clients predict; determinism
   makes prediction exact when nothing surprises it.
+- **UI** — COLD LIGHT: an in-scene interface on angled glass, composited
+  after the world's grade so nothing in the look can reach it. Bone-white and
+  achromatic by rule. Working guide: [docs/ui.md](docs/ui.md).
 - **Hosting** — solo sites deploy as free static assets on Cloudflare
   (`npm run deploy` after `npx wrangler login`).
 

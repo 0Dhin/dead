@@ -27,7 +27,7 @@
  * the measurement is unchanged: it is still one page load.
  */
 
-import { rect, type Rect } from '@schizo/ui'
+import { hash, rect, type Rect } from '@schizo/ui'
 import { INK, INK_DIM, INK_FAINT, SPACE, THREAT, TYPE } from '../tokens.view'
 import { hero, label, rule, value } from '../paint/chrome.view'
 import type { HudStats } from '@schizo/client'
@@ -156,15 +156,20 @@ export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, 
  */
 export function statsRev(d: DevInfo): number {
   const s = d.stats
-  let h =
-    Math.round(s.fps) * 1_000_003 +
-    Math.round((s.gpuMs ?? -1) * 100) * 7919 +
-    s.drawCalls * 1009 +
-    s.entities * 31 +
-    s.bodies +
-    (s.cam.locked ? 1 : 0) * 7 +
-    (d.unfocused ? 1 : 0) * 13 +
-    (s.online ? s.online.peers * 101 + s.online.behind + s.online.corrections * 3 : -1)
-  for (let i = 0; i < d.tier.length; i++) h = (h * 31 + d.tier.charCodeAt(i)) | 0
-  return h
+  return hash(
+    d.tier,
+    d.unfocused,
+    // Rounded: keying on a raw fps or a raw gpu reading repaints every frame
+    // forever, which is exactly what a `rev` exists to prevent.
+    Math.round(s.fps),
+    s.gpuMs === null ? null : Math.round(s.gpuMs * 100),
+    s.drawCalls,
+    s.entities,
+    s.bodies,
+    s.cam.locked,
+    s.online?.peers ?? null,
+    s.online?.behind ?? null,
+    s.online?.corrections ?? null,
+    s.online?.resyncing ?? null,
+  )
 }

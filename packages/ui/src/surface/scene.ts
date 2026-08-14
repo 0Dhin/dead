@@ -63,9 +63,8 @@ const DIST = 10
  *
  * Which means the ceiling is not in this number. Turning it up harder cannot
  * work; the effect needs MATERIAL cues before it can afford more geometry.
- * `?uifov=` remains for sweeping when that changes.
  */
-export const DEFAULT_FOV = 50
+const FOV = 50
 
 /** How far the world is dimmed behind an open menu, as a multiplier.
  *
@@ -141,8 +140,8 @@ export class UiSurface {
   private dimTarget = 1
   private readonly reducedMotion: boolean
 
-  constructor(private readonly fov = DEFAULT_FOV) {
-    this.camera = new THREE.PerspectiveCamera(fov, 2, 0.1, 100)
+  constructor() {
+    this.camera = new THREE.PerspectiveCamera(FOV, 2, 0.1, 100)
     this.reducedMotion =
       typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
     this.scene.add(this.root)
@@ -162,7 +161,7 @@ export class UiSurface {
    *  conversion happens — see the note in `panel.ts` about one texel being one
    *  screen pixel. */
   private get worldPerCssPx(): number {
-    return (2 * DIST * Math.tan((this.fov * Math.PI) / 360)) / Math.max(1, this.frameH)
+    return (2 * DIST * Math.tan((FOV * Math.PI) / 360)) / Math.max(1, this.frameH)
   }
 
   resize(cssWidth: number, cssHeight: number, dpr: number, maxAnisotropy = 4): void {

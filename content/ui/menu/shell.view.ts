@@ -15,7 +15,7 @@
  * is invisible in single player, where nothing is holding anything.
  */
 
-import { NavRepeat, panelAt, rect, stickDir, type Dir, type FocusGraph, type Panel, type Rect, type UiSurface } from '@schizo/ui'
+import { NavRepeat, hash, panelAt, rect, stickDir, type Dir, type FocusGraph, type Panel, type Rect, type UiSurface } from '@schizo/ui'
 import type { ActionMap, Binding, DeviceKind } from '@schizo/client'
 import {
   clampOffset,
@@ -30,7 +30,7 @@ import {
 import { menuResponsive, uiScale } from '../layout/scale.view'
 import { isFocusable, type MenuRow, type TabModel } from './tabs.view'
 import { INK, INK_FAINT, SPACE, TYPE } from '../tokens.view'
-import { BUTTON_MARGIN, MENU_BUTTON_SIZE } from '../hud/menu-button.view'
+import { BUTTON_MARGIN, MENU_BUTTON_SIZE } from '../layout/hud.view'
 import { label, name, railFill, row as rowChrome, rule, sectionHead, title, value } from '../paint/chrome.view'
 import { drawClipped, line, outline } from '@schizo/ui'
 import { font } from '../tokens.view'
@@ -390,18 +390,21 @@ export class MenuShell {
 
   /** Everything that can change what is drawn, as one number. */
   private revOf(device: DeviceKind): number {
-    let h = ((this.rev * 31 + this.tab) * 31 + this.railIndex) * 31 + this.rowOffset * 131 + this.railOffset
-    h = (h * 31 + (device === 'pad' ? 1 : 0)) | 0
-    for (const s of [this.focusId ?? '', this.capturing ?? '']) {
-      for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
-    }
-    // Values change under the menu without any input — a control the player is
-    // not touching (fps, health) still has to repaint when it moves.
-    for (const r of this.rows) {
-      const s = r.kind === 'info' ? r.value : r.kind === 'control' ? valueText(r.control, device, this.map) : ''
-      for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
-    }
-    return h
+    return hash(
+      this.rev,
+      this.tab,
+      this.railIndex,
+      this.rowOffset,
+      this.railOffset,
+      device,
+      this.focusId,
+      this.capturing,
+      // Values change under the menu without any input — a control the player
+      // is not touching (fps, health) still has to repaint when it moves.
+      ...this.rows.map((r) =>
+        r.kind === 'info' ? r.value : r.kind === 'control' ? valueText(r.control, device, this.map) : '',
+      ),
+    )
   }
 
 

@@ -277,11 +277,8 @@ tilt reaches through, scale with `tan(FOV/2)`. A wider angle buys stronger
 foreshortening and a deeper-reading curve on exactly the same layout: a 24 mm
 lens instead of a 50 mm, pointed at the same set.
 
-It is sweepable with `?uifov=` now, like `?gfx` and `?horde`, and clamped at
-115 because past about 120 the near corners of a tilted panel pass behind the
-camera and the quad inverts.
-
-**The default was moved to 80 and moved straight back to 50.** Widening it did
+**It was swept from 50 to 110 and moved straight back to 50**, and the sweep
+itself has been deleted rather than left in as a knob nobody should turn. Widening it did
 exactly what the maths says and still looked worse, which is the useful result:
 
 **The only cue this surface has for being curved is the distortion of its own

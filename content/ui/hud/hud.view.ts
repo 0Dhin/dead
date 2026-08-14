@@ -28,9 +28,18 @@ import {
   type SettingSpec,
 } from '@schizo/client'
 import type { Panel, PanelLayout, UiSurface } from '@schizo/ui'
-import { hit, panelAt, rect } from '@schizo/ui'
+import { hash, hit, panelAt, rect } from '@schizo/ui'
 import { uiSurface } from '../surface.view'
-import { HUD_BOW, HUD_MARGIN, HUD_SIZE, PITCH_BOTTOM, YAW_LEFT, YAW_RIGHT } from '../layout/hud.view'
+import {
+  BUTTON_MARGIN,
+  HUD_BOW,
+  HUD_MARGIN,
+  HUD_SIZE,
+  MENU_BUTTON_SIZE,
+  PITCH_BOTTOM,
+  YAW_LEFT,
+  YAW_RIGHT,
+} from '../layout/hud.view'
 import { uiScale } from '../layout/scale.view'
 import { settings } from '../settings/store.view'
 import { buildSettings } from '../settings/schema.view'
@@ -40,7 +49,7 @@ import { ammoRev, paintAmmo, paintSpeed } from './ammo.view'
 import { paintNotice } from './notice.view'
 import { paintStats, statsRev, type DevInfo } from './stats.view'
 import { DamageWash, paintHitTick } from './damage.view'
-import { BUTTON_MARGIN, MENU_BUTTON_SIZE, menuIconRev, paintMenuIcon } from './menu-button.view'
+import { menuIconRev, paintMenuIcon } from './menu-button.view'
 import { MenuShell } from '../menu/shell.view'
 import { emptyTab, homeTab, settingsTab, type TabModel } from '../menu/tabs.view'
 import type { MenuCameraRig } from '../menu/character.view'
@@ -62,7 +71,7 @@ import type { MenuCameraRig } from '../menu/character.view'
  * ordinary sizes, where it is within a few percent of its old fixed size.
  */
 const HUD_SCALE_DAMP = 0.3
-export const hudScaleAt = (fh: number): number => 1 + (uiScale(fh) - 1) * HUD_SCALE_DAMP
+const hudScaleAt = (fh: number): number => 1 + (uiScale(fh) - 1) * HUD_SCALE_DAMP
 
 /**
  * A readout anchored to a frame edge.
@@ -416,11 +425,7 @@ export class ColdLightHud implements Hud {
     if (this.notice) {
       const text = state.wheelHint ?? ''
       this.notice.visible = showHud && text !== ''
-      if (this.notice.visible) {
-        let rev = 0
-        for (let i = 0; i < text.length; i++) rev = (rev * 31 + text.charCodeAt(i)) | 0
-        this.notice.paint(rev, (ctx, w, h) => paintNotice(ctx, w, h, text))
-      }
+      if (this.notice.visible) this.notice.paint(hash(text), (ctx, w, h) => paintNotice(ctx, w, h, text))
     }
     if (this.stats) {
       // Hidden while the menu is up. It was briefly shown alongside — the

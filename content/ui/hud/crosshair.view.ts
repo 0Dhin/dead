@@ -8,7 +8,7 @@
  * ever was, and it is device-aware for free.
  */
 
-import { line } from '@schizo/ui'
+import { hash, line } from '@schizo/ui'
 import { CROSS } from '../layout/hud.view'
 import { INK, INK_DIM } from '../tokens.view'
 import { label } from '../paint/chrome.view'
@@ -60,9 +60,6 @@ export function paintCrosshair(ctx: CanvasRenderingContext2D, w: number, h: numb
  *  only when its `rev` moves, so this is what stands between a still frame and
  *  a full canvas rasterise. */
 export function crossRev(d: CrossData): number {
-  let h = 0
-  const s = `${d.state}|${d.promptKey}`
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
-  return h
+  return hash(d.state, d.promptKey)
 }
 

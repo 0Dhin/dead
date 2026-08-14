@@ -25,10 +25,11 @@
 export { type Rect, rect, EMPTY, hit, overlaps, contains, cx, cy, inset, rows, cols, splitTop, splitBottom, splitLeft, splitRight, stack } from './layout/rect'
 export { FocusGraph, FocusBuilder, type FocusNode, type Dir } from './layout/focus'
 
-export { type TextStyle, measureText, drawText, drawClipped } from './paint/text'
-export { beginPaint, line, ruleTop, ruleLeft, fill, outline, segments, segmentsFractional } from './paint/canvas'
+export { type TextStyle, drawText, drawClipped } from './paint/text'
+export { hash } from './paint/rev'
+export { line, ruleTop, fill, outline, segments, segmentsFractional } from './paint/canvas'
 
-export { UiSurface, DEFAULT_FOV } from './surface/scene'
+export { UiSurface } from './surface/scene'
 export { Panel, type PanelOpts, type PanelLayout, type Anchor } from './surface/panel'
 export { panelMaterial, configurePanelTexture, type PanelMaterialOpts } from './surface/material'
 
