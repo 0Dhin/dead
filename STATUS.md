@@ -66,6 +66,17 @@ are corrections rather than guesses.
   nearly the angle in radians as a fraction of the frame), and reduced to a
   sixth it was still wrong — because a readout that moves is a readout you have
   to re-find, every time you turn.
+- **The ` dev panel is back, and rebuilt around how this repo measures.** It
+  had been lost outright when the DOM HUD went — the plan said the sidebar
+  stayed and it did not. It is an in-scene panel now, and three of
+  `docs/performance.md`'s rules are built into the layout rather than left in a
+  document nobody has open while measuring: **`gpuMs` is the hero and fps is
+  demoted and labelled vsync-capped**; **the graphics tier is on the panel**, so
+  a number can name the preset it was taken at; and **it says loudly when the
+  window has lost focus**, which is the failure that made two of that document's
+  own figures inferred rather than measured. It also carries `draws` (the one to
+  watch when adding visuals), entities/bodies/tick, the net block, and
+  `pointer: UNLOCKED` — the tell for "the camera died".
 - **The ANGLE was the effect all along**, and it is now doing the whole job:
   9° → 16° yaw, −10° pitch, and the readouts gained the menu's bow so they are
   curved glass rather than tilted stickers. A tilt reads as PLACEMENT; motion

@@ -19,7 +19,7 @@ export const HUD_SIZE = {
   vitals: { w: 300, h: 84 },
   ammo: { w: 260, h: 96 },
   notice: { w: 420, h: 40 },
-  stats: { w: 320, h: 210 },
+  stats: { w: 306, h: 372 },
 } as const
 
 /**
@@ -72,10 +72,12 @@ export const PITCH_BOTTOM = -10
  * same material as the menu, so the interface reads as one system seen from
  * different angles rather than as two treatments.
  *
- * Gentler than the menu's 0.3: these are small panels read at a glance, and a
- * curve costs a little legibility at the ends of every line.
+ * Gentler than the menu's, because these are small panels read at a glance and
+ * a curve costs a little legibility at the ends of every line — but not much
+ * gentler: the bend is the material, and a readout that barely curves reads as
+ * a flat sticker that happens to be rotated.
  */
-export const HUD_BOW = 0.22
+export const HUD_BOW = 0.34
 
 export interface VitalsLayout {
   readonly label: Rect

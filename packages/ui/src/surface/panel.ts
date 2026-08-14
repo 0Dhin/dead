@@ -98,8 +98,8 @@ export interface PanelLayout {
  *  reads as flat: scaling the horizontal bulge by the half-height is the
  *  natural-looking choice and it is nearly a no-op on a wide panel, where a
  *  bulge measured in half-heights is a rounding error across the span. */
-const CURVE_X = 0.13
-const CURVE_Y = 0.3
+const CURVE_X = 0.16
+const CURVE_Y = 0.34
 
 /**
  * How far colour splits at the panel's edge, in PIXELS of its own canvas.

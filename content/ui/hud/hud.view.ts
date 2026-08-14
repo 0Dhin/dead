@@ -19,7 +19,14 @@
  * says it for free.
  */
 
-import type { Hud, HudControls, HudState, SettingSpec } from '@schizo/client'
+import {
+  readSettingIndex,
+  type Hud,
+  type HudControls,
+  type HudState,
+  type HudStats,
+  type SettingSpec,
+} from '@schizo/client'
 import type { Panel, PanelLayout, UiSurface } from '@schizo/ui'
 import { hit, panelAt, rect } from '@schizo/ui'
 import { uiSurface } from '../surface.view'
@@ -31,7 +38,7 @@ import { crossRev, paintCrosshair } from './crosshair.view'
 import { paintVitals, vitalsRev } from './vitals.view'
 import { ammoRev, paintAmmo, paintSpeed } from './ammo.view'
 import { paintNotice } from './notice.view'
-import { paintStats, statsRev } from './stats.view'
+import { paintStats, statsRev, type DevInfo } from './stats.view'
 import { DamageWash, paintHitTick } from './damage.view'
 import { BUTTON_MARGIN, MENU_BUTTON_SIZE, menuIconRev, paintMenuIcon } from './menu-button.view'
 import { MenuShell } from '../menu/shell.view'
@@ -90,6 +97,26 @@ export class ColdLightHud implements Hud {
   private stats: Panel | null = null
   private button: Panel | null = null
   private buttonHover = false
+  /**
+   * The dev panel's live state, seeded from the remembered setting.
+   *
+   * A SESSION toggle on top of a persisted default, rather than backtick
+   * writing the setting: the panel is opened and closed constantly while
+   * measuring, and persisting each flip would mean a developer's last keypress
+   * decides what every future session starts with.
+   */
+  private devOpen = false
+  /**
+   * The last non-null `HudStats`.
+   *
+   * `HudState.stats` refreshes at 4 Hz and is NULL on every frame between —
+   * the app hands them over on a cadence and expects the HUD to carry the last
+   * value, which the DOM HUD did implicitly by only calling `update` when it
+   * had one. Gating the panel's VISIBILITY on the live field instead made it
+   * flicker: present for one frame in fifteen, absent for the rest, which on
+   * screen is a panel that never appears at all.
+   */
+  private lastStats: HudStats | null = null
 
   /** Facts the HOME tab reads. Refreshed each frame from `HudState`. */
   private facts = {
@@ -130,6 +157,7 @@ export class ColdLightHud implements Hud {
     this.menu = new MenuShell(s, tabs)
     this.menu.setMap(c.input.actions)
 
+    this.devOpen = settings.showStats()
     this.build()
     this.resize()
     window.addEventListener('resize', () => this.resize())
@@ -156,6 +184,23 @@ export class ColdLightHud implements Hud {
       if (this.menu?.open) return this.menu.pointer(x, y, canvas.getBoundingClientRect())
       return false
     }
+  }
+
+  /**
+   * The graphics tier currently in force, for the dev panel to label its
+   * numbers with.
+   *
+   * Read back out of the SAME remembered pick the world's environment reads
+   * (ADR 0016), rather than tracked separately — a dev panel that reported a
+   * different tier from the one actually applied would be worse than one that
+   * reported none.
+   */
+  private graphicsTier(): string {
+    for (const spec of this.specs) {
+      const i = readSettingIndex(spec.key, spec.options.length, spec.initial)
+      return spec.options[i] ?? ''
+    }
+    return ''
   }
 
   /** Is this client point over the menu button? */
@@ -280,6 +325,10 @@ export class ColdLightHud implements Hud {
       else map.contexts.pop('menu')
     }
     input.suspended = menuOpen
+    // ` toggles the dev panel, in play and in the menu alike — it is an
+    // instrument, and being unable to read it while changing a preset is
+    // exactly when it is wanted.
+    if (map.pressed('devPanel')) this.devOpen = !this.devOpen
     if (this.cameraRig) this.cameraRig.target = menuOpen && this.menu?.activeTab.id === 'home' ? 1 : 0
 
     // --- the surface's own motion: the scan drift and the menu's dim. The
@@ -374,11 +423,29 @@ export class ColdLightHud implements Hud {
       }
     }
     if (this.stats) {
-      const show = showHud && settings.showStats() && state.stats !== null
+      // Hidden while the menu is up. It was briefly shown alongside — the
+      // graphics presets live in the menu, and the measurement method is to
+      // switch one and watch `gpuMs` — but they both want the top-left, and the
+      // panel sat straight across the wordmark and the HOME tab. Two surfaces
+      // fighting for one corner is worse than two keystrokes.
+      //
+      // The sweep is therefore: open, change the preset, close, read. Still one
+      // page load, which is the part that actually matters
+      // (docs/performance.md — reloading between settings is not an A/B).
+      if (state.stats) this.lastStats = state.stats
+      const show = this.devOpen && !menuOpen && this.lastStats !== null
       this.stats.visible = show
-      if (show && state.stats) {
-        const st = state.stats
-        this.stats.paint(statsRev(st), (ctx, w, h) => paintStats(ctx, w, h, st))
+      if (show && this.lastStats) {
+        const info: DevInfo = {
+          stats: this.lastStats,
+          tier: this.graphicsTier(),
+          // `document.hidden` is the wrong test here: a hidden tab has rAF
+          // paused, so this panel is not repainting to warn anybody. The case
+          // that actually corrupts a reading is a VISIBLE window that has lost
+          // focus, which is exactly what performance.md got bitten by.
+          unfocused: typeof document !== 'undefined' && !document.hasFocus(),
+        }
+        this.stats.paint(statsRev(info), (ctx, w, h) => paintStats(ctx, w, h, info))
       }
     }
 

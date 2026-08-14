@@ -68,11 +68,22 @@ don't mistake it for the fix.
 
 ## Measuring
 
-- The HUD shows fps, tick, body/entity counts, draw calls, and real GPU frame
-  time (`gpu X.XXms`, via WebGPU timestamp-query where the adapter has it) —
-  watch draw calls when adding visuals (instancing should keep them flat;
-  note each active impact burst is 12 sprite draws) and gpu ms when adding
-  materials or post passes.
+- **Press ` for the dev panel.** It leads with real GPU frame time
+  (`X.XX ms gpu`, via WebGPU timestamp-query where the adapter has it) and
+  names the graphics tier beside it, because a perf number without its preset
+  means nothing. fps is shown small and labelled `vsync-capped` — it says the
+  frame fit and never by how much. Below that: draw calls (the one to watch
+  when adding visuals — instancing should keep them flat; each active impact
+  burst is 12 sprite draws), entity/body counts, tick, the camera, and the net
+  block. `pointer: UNLOCKED` is a bug detector rather than a statistic — it is
+  why the camera "died".
+- **The panel warns you when the window is unfocused**, in red, because that is
+  the state in which every number on it is noise. See the next bullet for why
+  that warning exists at all.
+- The presets live in the MENU now, not the panel, and the panel hides while
+  the menu is open — they both want the top-left corner. So the sweep is
+  open · change · close · read. Still ONE page load, which is the part that
+  matters.
 - **Read it in a FOCUSED window, or not at all.** A backgrounded tab has
   `document.hidden` true: rAF is paused, the sim stops, and
   `renderer.info.render.timestamp` keeps reporting whatever partial frame was

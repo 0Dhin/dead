@@ -1,52 +1,170 @@
 /**
- * The performance readout — opt-in, off by default.
+ * The dev panel — ` toggles it.
  *
- * This is NOT the dev sidebar and does not replace it. The backtick sidebar
- * stays exactly where it was and stays the developer's instrument: it can be
- * swept against a graphics preset within one page load, which is the only way
- * to read `gpuMs` honestly (a reload is not an A/B — see docs/performance.md).
+ * This is the developer's instrument, and it is deliberately NOT the player's:
+ * the settings a player changes live in the menu, and what is here is what you
+ * need to take an honest measurement. `docs/performance.md` is the authority
+ * on what "honest" means, and three of its rules are built into the layout
+ * rather than left in a document nobody has open while measuring:
  *
- * What this is, is the player-facing subset: the three numbers someone
- * troubleshooting their own machine wants, on the same surface as the rest of
- * the HUD, behind a setting they had to turn on.
+ * 1. **`gpuMs` is the number; fps is not.** fps is vsync-capped, so it reads
+ *    144 whether the frame costs 2 ms or 6. It is shown small and labelled as
+ *    capped; the GPU time is the hero.
+ * 2. **A reading names its tier.** Presets change what a frame costs by
+ *    design, so a number without its graphics tier means nothing — the tier is
+ *    on the panel beside the number.
+ * 3. **An unfocused window lies.** This is not hypothetical: it is why two
+ *    figures in performance.md are inferred rather than measured, and why the
+ *    HIGH preset once read *cheaper* than MEDIUM. The panel says so, loudly,
+ *    the moment focus leaves.
+ *
+ * The method it exists to serve: switch presets IN PLACE, within one page
+ * load, and watch `gpuMs`. Reloading between settings is not an A/B.
+ *
+ * The presets now live in the MENU rather than beside these numbers, so that
+ * sweep is open-change-close rather than one screen — the panel hides while
+ * the menu is up because they both want the top-left corner. What matters for
+ * the measurement is unchanged: it is still one page load.
  */
 
+import { rect, type Rect } from '@schizo/ui'
+import { INK, INK_DIM, INK_FAINT, SPACE, THREAT, TYPE } from '../tokens.view'
+import { hero, label, rule, value } from '../paint/chrome.view'
 import type { HudStats } from '@schizo/client'
-import { rect } from '@schizo/ui'
-import { SPACE, TYPE, INK, INK_DIM } from '../tokens.view'
-import { label, value } from '../paint/chrome.view'
-import { sectionHead } from '../paint/chrome.view'
 
-export function paintStats(ctx: CanvasRenderingContext2D, w: number, _h: number, s: HudStats): number {
-  let y = sectionHead(ctx, rect(0, 0, w, 0), 'Performance')
-  const row = (k: string, v: string): void => {
-    label(ctx, k, 0, y + TYPE.label, INK_DIM)
-    value(ctx, v, w, y + TYPE.label, INK, 'right')
-    y += TYPE.value + SPACE.s2
-  }
-  row('fps', s.fps.toFixed(0))
-  if (s.gpuMs !== null) row('gpu', `${s.gpuMs.toFixed(2)} ms`)
-  row('draws', String(s.drawCalls))
-  row('entities', String(s.entities))
-  row('bodies', String(s.bodies))
-  if (s.online) {
-    row('online', `${s.online.peers}`)
-    row('behind', `${s.online.behind}t`)
-  } else {
-    row('net', 'offline')
-  }
-  return y
+export interface DevInfo {
+  readonly stats: HudStats
+  /** The graphics tier the numbers were taken at. Empty if the world declares
+   *  none — in which case a perf claim from this panel cannot name one. */
+  readonly tier: string
+  /** The window is visible but does NOT have focus. */
+  readonly unfocused: boolean
 }
 
-/** Coarse: this refreshes at 4 Hz anyway, and keying the repaint on a raw
- *  float fps would rasterise the panel every frame forever. */
-export function statsRev(s: HudStats): number {
-  return (
+/** Vertical rhythm. Rules are drawn in the GAPS between groups, never on a
+ *  baseline — the first cut advanced `y` past a label and then drew its rule
+ *  there, which struck the text through. */
+const PAD = 14
+const ROW = 21
+const GAP = 14
+
+/** One label/value line, advancing the cursor. */
+function line(
+  ctx: CanvasRenderingContext2D,
+  r: Rect,
+  y: number,
+  k: string,
+  v: string,
+  tone = INK_DIM,
+): number {
+  label(ctx, k, r.x, y, INK_FAINT)
+  value(ctx, v, r.x + r.w, y, tone, 'right')
+  return y + ROW
+}
+
+/** A separator sitting in the gap, plus the space either side of it. */
+function divide(ctx: CanvasRenderingContext2D, r: Rect, y: number): number {
+  rule(ctx, rect(r.x, y - GAP / 2, r.w, 0), 'row')
+  return y + GAP / 2
+}
+
+export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, d: DevInfo): void {
+  const s = d.stats
+  const body = rect(PAD, 0, w - PAD * 2, h)
+  let y = PAD + TYPE.label
+
+  // --- header: what this is, and WHICH TIER it is measuring. A perf number
+  //     without its preset means nothing (docs/performance.md), so the tier
+  //     travels with it rather than living in a different panel.
+  label(ctx, 'Performance', body.x, y, INK_DIM)
+  if (d.tier) label(ctx, d.tier, body.x + body.w, y, INK, 'right')
+  y += GAP
+  rule(ctx, rect(body.x, y, body.w, 0), 'section')
+  y += GAP + TYPE.hero - 8
+
+  // --- the one number that means anything.
+  if (s.gpuMs !== null) {
+    const n = s.gpuMs.toFixed(2)
+    const wide = hero(ctx, n, body.x, y, INK, 'left')
+    label(ctx, 'ms gpu', body.x + wide + SPACE.s2, y - 4, INK_DIM)
+  } else {
+    // Said, not left blank — a missing readout and a zero-cost frame must not
+    // look the same.
+    value(ctx, 'no timestamp-query', body.x, y, INK_FAINT)
+  }
+  y += SPACE.s3 + TYPE.label
+
+  // fps is deliberately demoted: it is capped by the display, so it says "the
+  // frame fit" and never "by how much".
+  label(ctx, 'fps', body.x, y, INK_FAINT)
+  const fw = value(ctx, s.fps.toFixed(0), body.x + 32, y, INK_DIM)
+  label(ctx, 'vsync-capped', body.x + 32 + fw + SPACE.s2, y, INK_FAINT)
+  y += GAP
+  y = divide(ctx, body, y) + TYPE.label
+
+  // --- what a frame is made of. `draws` is the one to watch when adding
+  //     visuals: instancing should keep it flat.
+  y = line(ctx, body, y, 'draws', String(s.drawCalls), INK)
+  y = line(ctx, body, y, 'entities', String(s.entities))
+  y = line(ctx, body, y, 'bodies', String(s.bodies))
+  y = line(ctx, body, y, 'tick', String(s.tick))
+  y = divide(ctx, body, y - ROW + GAP) + TYPE.label
+
+  // --- the camera. `pointer` is the one field here that is a bug detector
+  //     rather than a statistic: UNLOCKED is why the camera "died".
+  const dist = typeof s.cam.dist === 'number' ? s.cam.dist.toFixed(1) : '—'
+  y = line(ctx, body, y, 'cam', `${dist}${s.cam.aiming ? ' · aim' : ''}`)
+  y = line(ctx, body, y, 'pointer', s.cam.locked ? 'locked' : 'UNLOCKED', s.cam.locked ? INK_DIM : INK)
+  y = divide(ctx, body, y - ROW + GAP) + TYPE.label
+
+  // --- net, only when there is any.
+  if (s.online) {
+    const o = s.online
+    y = line(ctx, body, y, 'peers', String(o.peers))
+    y = line(ctx, body, y, 'behind', `${o.behind}t · play ${o.playout}t`)
+    // Corrections climbing while you stand still means the authority keeps
+    // disagreeing with the local pawn — the first thing to look at when
+    // prediction feels wrong.
+    y = line(ctx, body, y, 'corrections', String(o.corrections), o.corrections > 0 ? INK : INK_DIM)
+    if (o.resyncing) y = line(ctx, body, y, 'sync', 'RESYNCING', THREAT)
+    else if (o.resyncs > 0) y = line(ctx, body, y, 'resyncs', String(o.resyncs), INK)
+    const ns = o.netSim
+    if (ns.lagMs || ns.jitterMs || ns.lossPct) {
+      y = line(ctx, body, y, 'netsim', `${ns.lagMs}±${ns.jitterMs}ms · ${ns.lossPct}%`)
+    }
+  } else {
+    y = line(ctx, body, y, 'net', 'offline · local sim', INK_FAINT)
+  }
+
+  // --- and the warning that makes everything above it trustworthy or not.
+  //
+  // performance.md's hardest-won rule: a window that has lost focus reports
+  // noise. It is why two of that document's figures are inferred rather than
+  // measured, and why the HIGH preset once read CHEAPER than MEDIUM. Red is
+  // honest here by the token rules — it is reporting a threat to the reading.
+  if (d.unfocused) {
+    y = divide(ctx, body, y - ROW + GAP) + TYPE.label
+    label(ctx, 'Unfocused — readings are noise', body.x, y, THREAT)
+  }
+}
+
+/**
+ * Everything that can change what is drawn, as one number.
+ *
+ * Coarse on the floats: this refreshes at 4 Hz anyway, and keying the repaint
+ * on a raw fps would rasterise the panel every frame forever.
+ */
+export function statsRev(d: DevInfo): number {
+  const s = d.stats
+  let h =
     Math.round(s.fps) * 1_000_003 +
+    Math.round((s.gpuMs ?? -1) * 100) * 7919 +
     s.drawCalls * 1009 +
     s.entities * 31 +
     s.bodies +
-    Math.round((s.gpuMs ?? 0) * 100) * 7 +
-    (s.online ? s.online.peers * 101 + s.online.behind : -1)
-  )
+    (s.cam.locked ? 1 : 0) * 7 +
+    (d.unfocused ? 1 : 0) * 13 +
+    (s.online ? s.online.peers * 101 + s.online.behind + s.online.corrections * 3 : -1)
+  for (let i = 0; i < d.tier.length; i++) h = (h * 31 + d.tier.charCodeAt(i)) | 0
+  return h
 }
