@@ -159,7 +159,6 @@ export class ColdLightHud implements Hud {
         'Loadout',
         'No gear slots are declared yet. The back and head slots exist and nothing fills them.',
       ),
-      emptyTab('map', 'Map', 'No map yet.'),
       emptyTab('progression', 'Progression', 'No progression yet.'),
       settingsTab(() => buildSettings(this.specs, c.input.actions)),
     ]

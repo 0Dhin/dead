@@ -120,6 +120,15 @@ to "what does Left/Right do to it".
 Then add it to the `tabs` array in `hud/hud.view.ts`. Empty tabs use
 `emptyTab(id, label, note)` — **build them and mark them, never hide them**: a
 tab that appears the day its first feature lands moves every tab beside it.
+The converse is also true, which is why MAP was cut rather than left empty: a
+tab with nothing behind it and no plan to fill it is a permanent apology.
+
+**The strip holds about four.** Tabs shrink to fit rather than overflowing, so
+a fifth does not *break* anything — it just gets narrower than its own word, and
+labels are drawn unclipped, so it bleeds into its neighbour on a small window.
+`ui-layout.test.ts` trips below 48 px at the smallest supported size. A fifth
+tab is allowed; it just has to arrive with a plan for the strip (abbreviated
+labels, or a scrolling row), not as a one-line push.
 
 ### Add a setting
 

@@ -61,7 +61,15 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       the HUD from inside a beam; if it fails, the cheapest fix is a faint
       darkening under marks only, never a panel behind them.
 - [ ] **Fill the empty tabs.** Loadout wants the `back`/`head` gear slots to
-      exist first; Map wants something to draw; Progression wants a game.
+      exist first; Progression wants a game. (Map was cut — there is no world
+      big enough to need one, and a tab that never fills is a permanent
+      apology.)
+- [ ] **Tab labels are drawn unclipped.** `MenuShell.paint` draws each label
+      from `r.x + SPACE.s2` with no clip, so a tab narrower than its word bleeds
+      into its neighbour. Latent, not live: at the four tabs we ship the worst
+      supported window still gives 56 px, and `ui-layout.test.ts` now trips at
+      48. The fix is `drawClipped` (already used for rows) — it wants eyes on
+      real hardware first to choose truncate vs abbreviate.
 - [ ] **A `?ui=style` style guide** drawn on the real angled surface — every ink
       tier, size, rule rank and state in one place, so a change to `tokens.ts`
       can be judged without hunting for a panel that uses it.

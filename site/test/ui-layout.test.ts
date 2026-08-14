@@ -41,7 +41,11 @@ const SIZES: Array<[number, number]> = [
 ]
 
 const DIRS: Dir[] = ['up', 'down', 'left', 'right']
-const TABS = 5
+
+/** What the menu ships with today: HOME, LOADOUT, PROGRESSION, SETTINGS.
+ *  A mirror of a list in `hud.view.ts`, which is why the count itself is not
+ *  what the fit is proven at — see the sweep below. */
+const TABS = 4
 
 describe('the menu sizes itself to the screen', () => {
   it('fills the viewport it is given, at every size', () => {
@@ -321,6 +325,33 @@ describe('the header steps aside for the corner button', () => {
         )
         for (let i = 1; i < c.tabs.length; i++) {
           expect(overlaps(c.tabs[i - 1], c.tabs[i]), `tabs overlap at ${fw}×${fh} inset ${inset}`).toBe(false)
+        }
+      }
+    }
+  })
+
+  it('keeps every tab wide enough to read its own label', () => {
+    // Tabs SHRINK to fit rather than overflowing, so "do they fit" is true by
+    // construction and proves nothing. The real limit is legibility: the label
+    // is drawn unclipped from `r.x + SPACE.s2`, so a tab narrower than its word
+    // bleeds into its neighbour — a failure the geometry cannot see.
+    //
+    // Measured at the smallest supported window (640×480) with the largest
+    // plausible header inset: 3 tabs → 75px, 4 → 56px, 5 → 45px. So four is
+    // roughly what this strip holds, and the floor is set to trip at five.
+    // A fifth tab is not forbidden — it just has to come WITH a plan for the
+    // strip (abbreviated labels, or a scrolling row), not as a one-line push.
+    const FLOOR = 48
+    for (const [fw, fh] of SIZES) {
+      if (fh > fw) continue // portrait is explicitly not supported (docs/ui.md)
+      const { w, h } = menuResponsive(fw, fh)
+      for (const inset of [0, 20, 60, 120, 200]) {
+        const c = menuChrome(w, h, TABS, inset)
+        expect(c.tabs, `wrong tab count at ${fw}×${fh}`).toHaveLength(TABS)
+        for (const t of c.tabs) {
+          expect(t.w, `unreadable ${t.w.toFixed(1)}px tab at ${fw}×${fh} inset ${inset}`).toBeGreaterThanOrEqual(
+            FLOOR,
+          )
         }
       }
     }
