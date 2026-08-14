@@ -98,8 +98,29 @@ export interface PanelLayout {
  *  reads as flat: scaling the horizontal bulge by the half-height is the
  *  natural-looking choice and it is nearly a no-op on a wide panel, where a
  *  bulge measured in half-heights is a rounding error across the span. */
-const CURVE_X = 0.16
-const CURVE_Y = 0.34
+const CURVE_X = 0.17
+const CURVE_Y = 0.38
+
+/**
+ * **The profile exponent — the knob that separates "more curve" from "more
+ * dramatic edges", which are not the same request.**
+ *
+ * The surface was a paraboloid: depth ∝ u². A parabola distributes its bend
+ * evenly, so turning the coefficient up bends the MIDDLE of the panel as hard
+ * as the rim — and the middle is where the type is. That is why a stronger
+ * bow read as worse rather than as more: it was buying drama at the rim by
+ * charging the reading zone for it.
+ *
+ * Raising the exponent changes the SHAPE rather than the amount. At |u| = 1
+ * the depth is identical whatever the power, so the rim is untouched; at
+ * |u| = 0.5 a cubic is half the depth of a parabola and a quartic a quarter.
+ * The panel goes flat where it is read and keeps everything it had where it is
+ * only seen.
+ *
+ * 3 rather than 4: past a cubic the transition starts to read as a crease
+ * rather than a curve, which is a different (and cheaper-looking) effect.
+ */
+const CURVE_POW = 3
 
 /**
  * How far colour splits at the panel's edge, in PIXELS of its own canvas.
@@ -117,8 +138,28 @@ const CHROMA_PX = 0.35
  *  sampling limit, always. */
 const SCAN_PITCH = 7
 
-const SEG_BOWED = 48
-const SEG_BOWED_Y = 8
+/**
+ * How far the marks fade out at the rim, in panel pixels.
+ *
+ * The second half of "more extreme edges, still readable", and the half that
+ * costs nothing: a mark that dissolves as it approaches the edge reads as a
+ * surface curving away out of the light, where the same edge drawn at full
+ * strength reads as a picture that has been cropped. It is drama applied to
+ * the FRAME rather than to the type.
+ *
+ * The ancestor reasoned its way to the same place from the other direction —
+ * its console reserved a margin precisely because "the surface fades out at
+ * its left and right edges, and an instrument inside that falloff is an
+ * instrument the player cannot read". Ten pixels sits comfortably inside every
+ * padding this design already keeps.
+ */
+const RIM_FADE_PX = 10
+
+// Denser than a parabola needs. The profile is now cubic, so nearly all of
+// its bend happens in the outer third — a coarse grid would facet exactly
+// where the curve is most visible.
+const SEG_BOWED = 64
+const SEG_BOWED_Y = 12
 
 export class Panel {
   readonly mesh: THREE.Mesh
@@ -135,6 +176,8 @@ export class Panel {
   private geom: THREE.BufferGeometry
   private readonly chroma: UniformNode<'float', number> = uniform(0)
   private readonly scanScale: UniformNode<'float', number> = uniform(1)
+  private readonly rimU: UniformNode<'float', number> = uniform(0.01)
+  private readonly rimV: UniformNode<'float', number> = uniform(0.01)
   private dpr = 1
   /** `rev` of the state at the last paint. Anything else means a repaint is
    *  due — which is what makes a still frame cost nothing. */
@@ -159,6 +202,8 @@ export class Panel {
         map: this.texture,
         chroma: this.chroma,
         scanScale: this.scanScale,
+        rimU: this.rimU,
+        rimV: this.rimV,
         alpha,
         scanPhase,
         bowed: (opts.bow ?? 0) > 0,
@@ -187,7 +232,10 @@ export class Panel {
   private bulge(u: number, v: number, w: number, h: number): number {
     const b = this.opts.bow ?? 0
     if (b <= 0) return 0
-    return b * (CURVE_X * u * u * (w / 2) + CURVE_Y * v * v * (h / 2))
+    // `abs` then power, so an odd exponent stays symmetric about the centre.
+    const fu = Math.pow(Math.abs(u), CURVE_POW)
+    const fv = Math.pow(Math.abs(v), CURVE_POW)
+    return b * (CURVE_X * fu * (w / 2) + CURVE_Y * fv * (h / 2))
   }
 
   /** The maximum bulge, reached at the corners where both terms peak. */
@@ -252,6 +300,11 @@ export class Panel {
     // and scanlines stretch with it.
     this.chroma.value = CHROMA_PX / Math.max(1, this.cssW)
     this.scanScale.value = this.cssH / SCAN_PITCH
+    // A constant number of pixels at any panel size — the same reasoning the
+    // chromatic split needed. A fixed UV fade would swallow a small readout
+    // whole and be invisible on the menu.
+    this.rimU.value = Math.min(0.25, RIM_FADE_PX / Math.max(1, this.cssW))
+    this.rimV.value = Math.min(0.25, RIM_FADE_PX / Math.max(1, this.cssH))
 
     this.dpr = Math.max(1, Math.min(3, dpr)) * this.scale
     const pw = Math.round(this.cssW * this.dpr)

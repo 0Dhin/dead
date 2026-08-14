@@ -35,6 +35,10 @@ export interface PanelMaterialOpts {
   /** Scanlines per unit V — driven by the panel's live height so the lines
    *  stay the same size rather than stretching with it. */
   readonly scanScale: UniformNode<'float', number>
+  /** Rim fade width in UV, per axis — driven from the panel's live size so the
+   *  fade is a constant number of PIXELS at any panel size. */
+  readonly rimU: UniformNode<'float', number>
+  readonly rimV: UniformNode<'float', number>
   /** Shared across every panel of a surface, so one write hides them all. */
   readonly alpha: UniformNode<'float', number>
   /** Drives the scan drift. Shared for the same reason. */
@@ -65,6 +69,14 @@ export function panelMaterial(o: PanelMaterialOpts): MeshBasicNodeMaterial {
   })
 
   const uvw = uv()
+
+  // How far this fragment is from the NEAREST edge, in UV, per axis. The
+  // narrower of the two fades wins, so a corner fades on both counts and the
+  // falloff follows the panel's outline rather than a circle.
+  const nearU = uvw.x.min(uvw.x.oneMinus()).div(o.rimU)
+  const nearV = uvw.y.min(uvw.y.oneMinus()).div(o.rimV)
+  const rim = nearU.min(nearV).clamp(0, 1).smoothstep(0, 1)
+
   const line = uvw.y
     .mul(o.scanScale)
     .add(o.scanPhase)
@@ -91,11 +103,11 @@ export function panelMaterial(o: PanelMaterialOpts): MeshBasicNodeMaterial {
     // Scanlines ride the marks and nothing else. With no surface to lie on
     // they would otherwise be lines drawn across empty space.
     mat.colorNode = marks.add(line.mul(SCAN).mul(cover))
-    mat.opacityNode = cover.mul(o.alpha)
+    mat.opacityNode = cover.mul(o.alpha).mul(rim)
   } else {
     const t = texture(o.map, uvw)
     mat.colorNode = t.rgb.add(line.mul(SCAN).mul(t.a))
-    mat.opacityNode = t.a.mul(o.alpha)
+    mat.opacityNode = t.a.mul(o.alpha).mul(rim)
   }
   return mat
 }

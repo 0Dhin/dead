@@ -77,7 +77,7 @@ export const PITCH_BOTTOM = -10
  * gentler: the bend is the material, and a readout that barely curves reads as
  * a flat sticker that happens to be rotated.
  */
-export const HUD_BOW = 0.34
+export const HUD_BOW = 0.22
 
 export interface VitalsLayout {
   readonly label: Rect

@@ -232,6 +232,33 @@ breakpoint). Recorded because the intermediate state was better in two
 respects and worse in the one that matters, and that is the kind of trade worth
 being able to look up rather than rediscover.
 
+## Addendum — curvature is a SHAPE, not an amount
+
+*(2026-08-14, fifth pass.)*
+
+"Make the bend stronger" was tried by raising the coefficient and it read as
+worse rather than as more. The surface was a paraboloid — depth ∝ u² — which
+distributes its bend evenly, so a bigger coefficient bends the MIDDLE of the
+panel as hard as the rim. The middle is where the type is. It was buying drama
+at the edge by charging the reading zone for it.
+
+**The exponent is the knob, not the coefficient.** At |u| = 1 the depth is
+identical whatever the power, so the rim is untouched; at |u| = 0.5 a cubic is
+half a parabola's depth and a quartic a quarter. Raising `CURVE_POW` to 3 flattens
+the panel where it is read and keeps everything it had where it is only seen —
+which is what "more extreme edges, still readable" actually asks for. (3 and not
+4: past a cubic the transition starts to read as a crease rather than a curve.)
+
+Two things follow. The grid had to get denser (48×8 → 64×12), because nearly all
+of a cubic's bend happens in the outer third and a coarse mesh facets exactly
+where the curve is most visible. And the marks now **fade out at the rim**
+(`RIM_FADE_PX`), which is the other half of the same request and the half that
+costs nothing: a mark dissolving as it approaches the edge reads as a surface
+curving away out of the light, where the same edge at full strength reads as a
+picture that has been cropped. Drama applied to the frame rather than to the
+type. The ancestor reached the same place from the other direction — its console
+reserved a margin precisely because a mark inside the falloff is unreadable.
+
 ## Consequences
 
 - **The whole graph is built once** (ADR 0011, generalised again). The

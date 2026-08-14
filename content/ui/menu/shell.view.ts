@@ -83,7 +83,7 @@ export class MenuShell {
         // a bend costs legibility on a number you read mid-fight; the menu is
         // read standing still, and the bend is what makes it feel like a thing
         // in the world rather than a page.
-        bow: 0.44,
+        bow: 0.3,
         pitch: -2,
         responsive: menuResponsive,
       })
