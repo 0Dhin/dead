@@ -12,6 +12,14 @@
  * It wraps the stock rig rather than replacing it, so everything about how the
  * camera behaves in play is untouched — this only takes over while HOME is
  * open, and eases back out.
+ *
+ * **It assumes a pawn that is STANDING**, and that is a real limit rather than
+ * an oversight waiting to be found. The framing aims at `frame.focus`, which is
+ * the pawn's eye; a dead pawn is a ragdoll lying on the floor, so its eye is at
+ * ankle height and the portrait points at the ground beside it. It looks like
+ * the character view is broken and it is not — it is doing exactly what it was
+ * told with a body that is no longer upright. Whatever a death screen turns out
+ * to be, it owns this case.
  */
 
 import * as THREE from 'three'

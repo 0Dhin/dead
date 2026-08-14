@@ -5,7 +5,15 @@ import hurtUrl from './hurt.wav?url'
 import avatarUrl from './body.vrm?url'
 
 /**
- * This world's pawn: the stock prim-bone biped, wearing a VRM avatar.
+ * This world's pawn: the stock prim-bone biped.
+ *
+ * **The VRM is off by default.** It is still here, still bundled, and still one
+ * line from being back — `avatar: PAWN_AVATAR` in the export below, or `?avatar`
+ * on any tab. It is off because the prim character is what this game is being
+ * built against right now: the rig, the doll, dismemberment and the get-up all
+ * pose PRIM BONES, and an avatar draped over them hides the thing being worked
+ * on. (It also breaks dismemberment outright — the retarget is rotation-only,
+ * so a severed arm's bone rotates but stays on the shoulder. See STATUS.)
  *
  * The avatar retargets the SAME procedural animation the prim rig computes —
  * walk, vault, flinch, ragdoll and the get-up all come along, because they are
@@ -27,6 +35,11 @@ const FLINCH_IDS = Array.from(
   (_, i) => AnimAction.FLINCH_BASE + i,
 )
 
+/** The bundled VRM, ready to drape but not draped. Exported so the site's
+ *  `?avatar` toggle shows THIS character rather than hunting for a file in
+ *  `public/` that a fresh clone does not have. */
+export const PAWN_AVATAR = { src: avatarUrl }
+
 const base = pawnView()
 
 export default {
@@ -35,11 +48,10 @@ export default {
   // because it is the line a game deletes: drop it and hang, vault and
   // wallrun leave the bundle, not just the behaviour.
   rig: { ...base.rig!, moves: STOCK_MOVES },
-  // The prim bones still pose and still drive everything; the avatar is draped
-  // over the result and the prims stop drawing. `scale`/`faceYaw` are the same
-  // knobs `?avatar&scale=&faceYaw=` exposes — tune with the URL, then bake the
-  // numbers here.
-  avatar: { src: avatarUrl },
+  // No `avatar` — see the header. Add `avatar: PAWN_AVATAR` to drape the VRM
+  // back over the prim bones (they still pose either way; the avatar only
+  // changes what DRAWS). `scale`/`faceYaw` are the same knobs
+  // `?avatar&scale=&faceYaw=` exposes — tune with the URL, then bake them here.
   audio: {
     hurt: { src: hurtUrl, refDistance: 5, volume: 0.75, onAction: FLINCH_IDS },
   },

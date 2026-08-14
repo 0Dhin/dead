@@ -171,6 +171,12 @@ flash that added a node would stall on exactly the frame you got hit.
   and opens in the relax valley. That replaced a `nominalPop` crowd term which
   was a static proxy for exactly this signal, written before anyone noticed
   the real one was being computed one folder over.
+- **The vignette was HALVED after playing it** (2026-08-14): `VIG_REST` 0.65 →
+  0.34, the falloff moved out to 0.7–1.45, desaturation 0.55 → 0.32 and the
+  ceiling 0.92 → 0.72. At 0.65 the corners sat at 35 % brightness before
+  anything had happened, so "darkness as a mechanic" had nowhere left to go
+  when something did — a vignette already near its floor cannot close in. The
+  reactive terms are unchanged and now have room to be felt.
 - **The post vignette is BLACK and carries no red.** `DomHud` already owns the
   red wash and the directional tick, which a full-screen effect cannot
   express. The HUD says what happened and from where; the frame says what it
@@ -596,8 +602,16 @@ Settled machinery, documented where it lives — [ragdoll.md](docs/ragdoll.md),
   Part 2) — wound clutch, leg buckle, vehicle band, reaction identity, the
   mortal beat, the protect-the-head curl, and anticipation (arms up 4.69 m
   before an 8 m/s vehicle arrives). Measured headless; **none watched.**
-- **The stock pawn wears a VRM** (`content/pawn/body.vrm`) — swapped
-  2026-08-13 and **not yet seen on screen**. The previous "SeedonHusk" file is
+- **The stock pawn is the PRIM biped again; the VRM is off by default**
+  (2026-08-14). It is still bundled and one line away — `avatar: PAWN_AVATAR`
+  in `content/pawn/view.ts`, or bare `?avatar` on any tab, which now drapes the
+  pawn's own file rather than hunting `public/`. Off because the prim character
+  is what the rig, the doll, dismemberment and the get-up are all being built
+  against, and an avatar hides the thing being worked on — it also breaks
+  dismemberment outright (see below).
+- **The VRM** (`content/pawn/body.vrm`) — swapped 2026-08-13 and **seen on
+  screen 2026-08-14, in the menu's character portrait, before being defaulted
+  off**. The previous "SeedonHusk" file is
   preserved byte-identical as `body-dhin.vrm`; the new file's ASSETS.md
   provenance row is deliberately BLANK and wants filling before the repo stops
   being private.

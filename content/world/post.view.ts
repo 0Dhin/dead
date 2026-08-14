@@ -175,12 +175,25 @@ const GRADE_RED_GAIN = 6
 //     aspect-corrected) where the darkening starts and finishes, so the
 //     falloff is a circle on any window shape rather than an ellipse on a
 //     wide one.
-const VIG_INNER = 0.55
-const VIG_OUTER = 1.35
-/** Resting strength — 0.65 means the corners sit at 35% brightness. This is
- *  the "darkness as a mechanic" number: the horde arrives in your periphery
- *  and the periphery is where the frame is dimmest. */
-const VIG_REST = 0.65
+const VIG_INNER = 0.7
+const VIG_OUTER = 1.45
+/**
+ * Resting strength: `1 − VIG_REST` is what the corners keep, so 0.34 leaves
+ * them at 66 % brightness.
+ *
+ * **Halved from 0.65 after playing it.** The intent was "darkness as a
+ * mechanic" — the horde arrives in your periphery and the periphery is where
+ * the frame is dimmest — and at 0.65 that stopped being a mood and became a
+ * tunnel: the corners sat at 35 % before anything had happened, so the effect
+ * had nowhere left to GO when something did. A vignette that is already near
+ * its floor cannot close in.
+ *
+ * The falloff moved with it. Starting at 0.55 half-heights put the darkening
+ * well inside the readable frame; 0.7 keeps the centre clean and 1.45 makes
+ * the ramp longer, so what is left reads as a soft edge rather than a ring.
+ * The reactive terms below are unchanged and now have room to be felt.
+ */
+const VIG_REST = 0.34
 /**
  * …and the periphery DESATURATES as well as darkening. Straight out of
  * Source's `postprocess_controller`, whose vignette knob is
@@ -192,7 +205,7 @@ const VIG_REST = 0.65
  * The read is the same either way — the edges of your vision stop carrying
  * information before they stop carrying light.
  */
-const VIG_DESAT = 0.55
+const VIG_DESAT = 0.32
 
 // This vignette is BLACK, and deliberately carries no red. `DomHud` already
 // draws a red edge wash keyed to health and a directional tick keyed to the
@@ -751,9 +764,16 @@ const VIG_WOUND = 0.22
 const VIG_TENSION = 0.14
 /** The spike on a hit, on top of everything else. */
 const VIG_HIT = 0.18
-/** Hard ceiling. Above ~0.92 the periphery is gone entirely and you cannot
- *  see the thing that is eating you, which stops being tension. */
-const VIG_MAX = 0.92
+/**
+ * Hard ceiling. The periphery going entirely means you cannot see the thing
+ * that is eating you, which stops being tension and becomes a blindfold.
+ *
+ * Lowered with the rest: 0.92 was set against a resting 0.65, where it was
+ * only a few tenths of headroom. Against 0.34 it would let the worst case run
+ * nearly three times the resting darkness, which is the tunnel this change
+ * exists to remove.
+ */
+const VIG_MAX = 0.72
 
 /** Seconds for a hit spike to fall back to nothing. Linear rather than
  *  exponential: a hit should land and clear, not smear. */

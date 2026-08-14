@@ -6,6 +6,7 @@ import { CONTENT, NET } from './config'
 import { PAWN_TUNING } from '../content/pawn/tuning'
 import { environment } from '../content/world/environment.view'
 import { worldHelp } from '../content/world/help.view'
+import { PAWN_AVATAR } from '../content/pawn/view'
 import { DEAD_SCHEME } from '../content/ui/kit.view'
 
 const q = new URLSearchParams(location.search)
@@ -23,10 +24,12 @@ const net = netParam === 'match' || netParam === 'solo' ? netParam : NET
 //   &faceYaw=3.14159      → extra yaw if the avatar faces the wrong way
 // The avatar retargets the SAME animation the prim rig computes, so walk /
 // run / jump / crouch / vault to see it across states. A missing/broken file
-// logs an error and falls back to the prim rig. No ?avatar = the stock pawn.
+// logs an error and falls back to the prim rig. No ?avatar = the PRIM pawn,
+// which is the default now — bare `?avatar` drapes the one bundled with the
+// pawn folder rather than a file from public/ that may not exist.
 let worldViews = views
 if (q.has('avatar') && views.pawn) {
-  const src = q.get('avatar') || '/avatar.vrm'
+  const src = q.get('avatar') || PAWN_AVATAR.src
   const scale = q.has('scale') ? Number(q.get('scale')) : undefined
   const faceYaw = q.has('faceYaw') ? Number(q.get('faceYaw')) : undefined
   worldViews = { ...views, pawn: { ...views.pawn, avatar: { src, scale, faceYaw } } }
