@@ -5,7 +5,7 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-14.** On `dev`, ahead of `main`. **619 tests** passing across
+**2026-08-14.** On `dev`, ahead of `main`. **621 tests** passing across
 six suites (+5 opt-in skipped), typecheck + check clean, goldens
 byte-identical, golden-parity 18/18, CONTENT `7e7e4ee2a323eeb9` — **unmoved by
 the UI work, which is the proof it stayed out of the sim** — **protocol v7**
@@ -50,10 +50,18 @@ are corrections rather than guesses.
   forward" had been sitting 985 px from its "W"), and a clipped list must still
   SCROLL or its tail is unreachable — the rail showed four of six categories on
   a phone and Keybinds and HUD could not be reached by any input.
-- **A menu button, top-left**, and the icon is the design system compressed:
-  three stacked rules at the three RANKS. It is the placeholder for a logo, and
-  `paintMenuIcon` is the only thing that draws, so swapping an SVG in touches
-  nothing else.
+- **The brand mark heads the tab row** — `[mark] DEAD | HOME LOADOUT …` — and
+  the icon is the design system compressed: three stacked rules at the three
+  RANKS. It began as a button floating in the frame's corner and read as a
+  second system sharing the screen: the menu had to step its header aside for
+  it, which cost the pages width. `menuMarkSlot()` is now the one function both
+  the button panel and the header read, so the mark does not move when the menu
+  opens — the tab row unfolds out of it. It is the logo slot; `paintMenuIcon`
+  is the only thing that draws there.
+- **The HUD barely scales; the menu fills the screen.** They are read in
+  opposite ways — a menu deliberately, a readout at the edge of vision — so the
+  HUD takes a heavily damped share of `uiScale` (0.3) and stays sized against
+  the eye rather than the window.
 - **Three things the live pass corrected**, each of which reads as plausible on
   paper: the damage wash at `FLOOR_MAX` 0.55 put ~95 % pure red over everything
   outside a small central hole (now 0.22, and suppressed behind the menu); the

@@ -9,6 +9,7 @@ import {
   rowCapacity,
   rowsIn,
   controlRow,
+  menuMarkSlot,
 } from '../../content/ui/layout/menu.view'
 import { MENU_FILL, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
 import { ammoLayout, vitalsLayout, HUD_SIZE } from '../../content/ui/layout/hud.view'
@@ -296,6 +297,47 @@ describe('a list longer than its window stays reachable', () => {
       expect(seen.size).toBe(total)
       // And the window never runs off the end of the list.
       expect(offset + capacity).toBeLessThanOrEqual(Math.max(total, capacity))
+    }
+  })
+})
+
+describe('the brand mark heads the tab row', () => {
+  it('sits inside the header and never under a tab', () => {
+    // The mark used to float in the FRAME's corner while the menu was centred
+    // inside it, so the two were separate objects that had to negotiate — the
+    // header stepped aside by a measured inset, which cost the pages width and
+    // still read as two systems sharing a screen. It is one slot now, and this
+    // asserts it stays one.
+    for (const [fw, fh] of SIZES) {
+      const { w, h } = menuResponsive(fw, fh)
+      const c = menuChrome(w, h, TABS)
+      expect(contains(c.header, c.mark), `mark escapes the header at ${fw}×${fh}`).toBe(true)
+      expect(c.mark.w).toBe(c.mark.h)
+      for (const [i, t] of c.tabs.entries()) {
+        expect(overlaps(c.mark, t), `mark overlaps tab ${i} at ${fw}×${fh}`).toBe(false)
+      }
+      // …and the tabs still fit the header after the mark takes its slot.
+      const last = c.tabs[c.tabs.length - 1]
+      expect(last.x + last.w, `tabs overflow the header at ${fw}×${fh}`).toBeLessThanOrEqual(
+        c.header.x + c.header.w + 1,
+      )
+    }
+  })
+
+  it('lands the button on exactly the slot the header reserves', () => {
+    // The button is a separate panel — it must be, it is up while the menu is
+    // not — so if the two ever disagreed the mark would JUMP as the menu
+    // opened. One function answers for both.
+    for (const [fw, fh] of SIZES) {
+      const { w, h, scale } = menuResponsive(fw, fh)
+      const c = menuChrome(w, h, TABS)
+      const slot = menuMarkSlot(fw, fh)
+      const headerFrameX = (fw - w * scale) / 2 + c.mark.x * scale
+      const headerFrameY = (fh - h * scale) / 2 + c.mark.y * scale
+      expect(slot.x, `x disagrees at ${fw}×${fh}`).toBeCloseTo(headerFrameX, 3)
+      expect(slot.y, `y disagrees at ${fw}×${fh}`).toBeCloseTo(headerFrameY, 3)
+      expect(slot.size).toBe(c.mark.w)
+      expect(slot.scale).toBe(scale)
     }
   })
 })

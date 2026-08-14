@@ -19,13 +19,16 @@
 import { fill, line, rect } from '@schizo/ui'
 import { INK, INK_DIM, INK_FAINT, RAIL } from '../tokens.view'
 
-/** Design px. Comfortably past the ~44px touch target a landscape phone wants,
- *  and the panel scales with everything else so that holds on any screen. */
-export const MENU_BUTTON_SIZE = 46
-
-/** Bar geometry inside the panel. */
-const BAR_W = 22
-const BAR_GAP = 6
+/**
+ * Bar geometry as a FRACTION of the slot, not a fixed size.
+ *
+ * The slot is the menu header's own band, which shrinks with the chrome on a
+ * short screen — so a fixed 22px bar would fill a 35px band and rattle around
+ * a 56px one. Proportional, the mark is the same shape at every size, which is
+ * what a logo has to be.
+ */
+const BAR_W = 0.46
+const BAR_GAP = 0.13
 
 export interface MenuButtonState {
   readonly hover: boolean
@@ -41,24 +44,29 @@ export function paintMenuIcon(ctx: CanvasRenderingContext2D, w: number, h: numbe
 
   const cx = w / 2
   const cy = h / 2
-  const x0 = cx - BAR_W / 2
-  const x1 = cx + BAR_W / 2
+  const barW = w * BAR_W
+  const gap = h * BAR_GAP
+  const x0 = cx - barW / 2
+  const x1 = cx + barW / 2
+  // The top rule is the heavy one, and it thickens with the slot so the rank
+  // survives at a phone's 35px band.
+  const heavy = Math.max(2, Math.round(h * 0.045))
   // Lit, the three bars flatten to one weight — the icon "closes up", which is
   // the closest thing to a pressed state a language with no accent colour has.
   const lit = s.hover || s.active
   const bars: Array<[number, string]> = lit
     ? [
-        [2, INK],
-        [2, INK],
-        [2, INK],
+        [heavy, INK],
+        [heavy, INK],
+        [heavy, INK],
       ]
     : [
-        [2, INK],
+        [heavy, INK],
         [1, INK_DIM],
         [1, INK_FAINT],
       ]
   bars.forEach(([weight, tone], i) => {
-    const y = cy + (i - 1) * BAR_GAP
+    const y = cy + (i - 1) * gap
     line(ctx, x0, y, x1, y, tone, weight)
   })
 }

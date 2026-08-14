@@ -25,6 +25,7 @@ import { hit, panelAt, rect } from '@schizo/ui'
 import { uiSurface } from '../surface.view'
 import { HUD_MARGIN, HUD_SIZE, PITCH_BOTTOM, YAW_LEFT, YAW_RIGHT } from '../layout/hud.view'
 import { uiScale } from '../layout/scale.view'
+import { menuMarkSlot } from '../layout/menu.view'
 import { settings } from '../settings/store.view'
 import { buildSettings } from '../settings/schema.view'
 import { crossRev, paintCrosshair } from './crosshair.view'
@@ -33,30 +34,48 @@ import { ammoRev, paintAmmo, paintSpeed } from './ammo.view'
 import { paintNotice } from './notice.view'
 import { paintStats, statsRev } from './stats.view'
 import { DamageWash, paintHitTick } from './damage.view'
-import { MENU_BUTTON_SIZE, menuIconRev, paintMenuIcon } from './menu-button.view'
+import { menuIconRev, paintMenuIcon } from './menu-button.view'
 import { MenuShell } from '../menu/shell.view'
 import { emptyTab, homeTab, settingsTab, type TabModel } from '../menu/tabs.view'
 import type { MenuCameraRig } from '../menu/character.view'
 
 /**
+ * **The HUD barely scales, and the menu fills the screen. That difference is
+ * deliberate.**
+ *
+ * They are read in opposite ways. A menu is read deliberately, standing still,
+ * and wants to own the screen — so it takes the full `uiScale`. A combat
+ * readout is caught at the EDGE of vision while you are looking at something
+ * else, and it is sized against the player's eye rather than against the
+ * window: a magazine count that grows with the monitor stops being peripheral
+ * and starts being furniture.
+ *
+ * Taking the full scale was tried and the HUD was better before it. So the
+ * readouts take a heavily damped share — enough that a 4K display does not get
+ * a postage stamp, nowhere near enough to change what the HUD feels like at
+ * ordinary sizes, where it is within a few percent of its old fixed size.
+ */
+const HUD_SCALE_DAMP = 0.3
+const hudScaleAt = (fh: number): number => 1 + (uiScale(fh) - 1) * HUD_SCALE_DAMP
+
+/**
  * A readout anchored to a frame edge.
  *
- * The margin scales with everything else, which is easy to forget and obvious
- * once wrong: a 28px inset is generous on a laptop and a hairline on a 4K
- * panel, so a HUD that scaled its panels but not its margins drifts into the
+ * The margin scales with the panel, which is easy to forget and obvious once
+ * wrong: a HUD that scaled its panels but not its margins drifts into the
  * corner exactly as the screen gets bigger.
  */
 const edgeReadout =
   (sx: number, sy: number) =>
   (_fw: number, fh: number): PanelLayout => {
-    const s = uiScale(fh) * settings.hudScale()
+    const s = hudScaleAt(fh) * settings.hudScale()
     return { scale: s, offset: [HUD_MARGIN * s * sx, HUD_MARGIN * s * sy] }
   }
 
-/** The reticle scales with the screen but NOT with HUD scale: a magnified
- *  crosshair covers the thing you are aiming at, which is the opposite of what
- *  a bigger HUD is for. */
-const centred = (_fw: number, fh: number): PanelLayout => ({ scale: uiScale(fh) })
+/** The reticle takes the damped scale but NOT the player's HUD scale: a
+ *  magnified crosshair covers the thing you are aiming at, which is the
+ *  opposite of what a bigger HUD is for. */
+const centred = (_fw: number, fh: number): PanelLayout => ({ scale: hudScaleAt(fh) })
 
 export class ColdLightHud implements Hud {
   private surface: UiSurface | null = null
@@ -161,12 +180,18 @@ export class ColdLightHud implements Hud {
       anchor: 'center',
       responsive: centred,
     })
+    // The brand mark, and the way in. It lands on EXACTLY the slot the menu's
+    // header reserves for it (`menuMarkSlot`), so opening the menu unfolds the
+    // tab row out from the button rather than making the mark jump — and the
+    // pages keep their full width, because nothing has to dodge anything.
     this.button = s.panel({
-      cssW: MENU_BUTTON_SIZE,
-      cssH: MENU_BUTTON_SIZE,
+      cssW: 56,
+      cssH: 56,
       anchor: 'top-left',
-      yaw: YAW_LEFT,
-      responsive: edgeReadout(1, 1),
+      responsive: (fw, fh) => {
+        const m = menuMarkSlot(fw, fh)
+        return { w: m.size, h: m.size, scale: m.scale, offset: [m.x, m.y] }
+      },
     })
     this.vitals = s.panel({
       cssW: HUD_SIZE.vitals.w,
@@ -189,7 +214,7 @@ export class ColdLightHud implements Hud {
       cssH: HUD_SIZE.notice.h,
       anchor: 'bottom',
       responsive: (_fw, fh) => {
-        const k = uiScale(fh) * settings.hudScale()
+        const k = hudScaleAt(fh) * settings.hudScale()
         return { scale: k, offset: [0, -(HUD_MARGIN + HUD_SIZE.ammo.h) * k] }
       },
     })
@@ -198,10 +223,11 @@ export class ColdLightHud implements Hud {
       cssH: HUD_SIZE.stats.h,
       anchor: 'top-left',
       yaw: YAW_LEFT,
-      // Below the menu button, which owns the corner.
-      responsive: (_fw, fh) => {
-        const k = uiScale(fh) * settings.hudScale()
-        return { scale: k, offset: [HUD_MARGIN * k, (HUD_MARGIN * 2 + MENU_BUTTON_SIZE) * k] }
+      // Below the mark, which owns the top of the frame.
+      responsive: (fw, fh) => {
+        const k = hudScaleAt(fh) * settings.hudScale()
+        const m = menuMarkSlot(fw, fh)
+        return { scale: k, offset: [HUD_MARGIN * k, m.y + m.size * m.scale + HUD_MARGIN * k] }
       },
     })
     this.notice.visible = false

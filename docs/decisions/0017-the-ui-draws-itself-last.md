@@ -159,6 +159,32 @@ colour in an interface whose whole argument is that it has none. It is driven
 from the panel's live width now, so the split is a constant number of pixels at
 any size.
 
+## Addendum — the mark heads the tab row, and the HUD barely scales
+
+*(2026-08-14, second live pass.)*
+
+**The menu button was a second system sharing the screen.** It floated in the
+FRAME's top-left while the menu was centred inside it, so on a narrow screen
+the two collided and the header had to step aside by a measured inset — which
+cost the pages width and still read as a button sitting on top of a panel
+rather than as one interface.
+
+It is now the leading square of the header: `[mark] DEAD | HOME LOADOUT …`.
+The button is still its own panel, because it has to be up while the menu is
+not, but `menuMarkSlot()` is the single function both it and the header read,
+so the mark does not move when the menu opens — **the tab row unfolds out of
+it**. The inset is gone and the pages have their full width back. It is also
+the logo slot: `paintMenuIcon` is the only thing that draws there.
+
+**And the HUD stopped taking the full viewport scale.** Menu and HUD are read
+in opposite ways: a menu is read deliberately, standing still, and should own
+the screen; a combat readout is caught at the EDGE of vision while you are
+looking at something else, and is sized against the player's eye rather than
+the window. Scaling both by the same factor made the HUD grow into furniture on
+a large display. The readouts take a heavily damped share (0.3) — enough that a
+4K panel does not get a postage stamp, nowhere near enough to change what the
+HUD feels like where it was already right.
+
 ## Consequences
 
 - **The whole graph is built once** (ADR 0011, generalised again). The

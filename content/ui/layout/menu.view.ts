@@ -22,6 +22,7 @@ import {
   type Rect,
 } from '@schizo/ui'
 import { SPACE } from '../tokens.view'
+import { menuResponsive } from './scale.view'
 
 /**
  * Chrome sizes at the reference design height, and how they shrink below it.
@@ -44,14 +45,14 @@ const RAIL_W = 210
 const ROW_H = 40
 const TAB_W = 128
 /**
- * Room reserved for the wordmark, at the head of the tab row.
+ * Room reserved for the wordmark, after the brand mark.
  *
- * The header is ONE row — wordmark, then tabs — and that is not only a
- * compaction. Stacked, the two collapse onto each other the moment the header
+ * The header is ONE row — mark, wordmark, then tabs — and that is not only a
+ * compaction. Stacked, they collapse onto each other the moment the header
  * shrinks: on a landscape phone the band is 35 design px and "DEAD" was drawn
  * straight through the HOME tab. One row cannot overlap itself.
  */
-const WORDMARK_W = 88
+const WORDMARK_W = 82
 /** Chrome never shrinks past this, or the header stops being a header. */
 const MIN_CHROME_K = 0.62
 
@@ -59,17 +60,25 @@ const chromeScale = (h: number): number => Math.max(MIN_CHROME_K, Math.min(1, h 
 
 export interface MenuChrome {
   readonly body: Rect
-  /** The header AFTER stepping aside for the menu button. */
   readonly header: Rect
-  /** The full header band, for rules that should span the panel. */
-  readonly headerFull: Rect
+  /**
+   * The leading square of the header — the brand mark, and the menu button.
+   *
+   * They are the same slot deliberately. The button used to float in the
+   * FRAME's corner while the menu was centred inside it, so the two were
+   * separate objects that had to negotiate: the header stepped aside by a
+   * measured inset, which cost the pages width and still read as two systems
+   * sharing a screen. Putting the mark at the head of the tab row means the
+   * menu unfolds FROM the button, and nothing has to dodge anything.
+   */
+  readonly mark: Rect
   readonly tabs: readonly Rect[]
   readonly rail: Rect
   readonly content: Rect
   readonly footer: Rect
 }
 
-export function menuChrome(w: number, h: number, tabCount: number, headerInset = 0): MenuChrome {
+export function menuChrome(w: number, h: number, tabCount: number): MenuChrome {
   const k = chromeScale(h)
   const pad = Math.round(PAD * k)
   const headerH = Math.round(HEADER_H * k)
@@ -80,25 +89,22 @@ export function menuChrome(w: number, h: number, tabCount: number, headerInset =
   const railW = Math.round(Math.min(RAIL_W, Math.max(140, w * 0.2)))
 
   const all = rect(pad, pad, w - pad * 2, h - pad * 2)
-  const [headerFull, belowHeader] = splitTop(all, headerH, gap)
-  // The menu button lives in the FRAME's corner and the menu is centred in it,
-  // so on a narrow screen the two overlap — the panel's left edge creeps
-  // inside the button. The caller measures the actual overlap and the header
-  // steps aside by exactly that much: zero indent on a wide screen, and the
-  // wordmark never sits under the button on a small one.
-  const header = rect(headerFull.x + headerInset, headerFull.y, Math.max(1, headerFull.w - headerInset), headerFull.h)
+  const [header, belowHeader] = splitTop(all, headerH, gap)
+  // The brand mark fills the header band exactly, so the icon is as tall as the
+  // row it heads.
+  const mark = rect(header.x, header.y, headerH, headerH)
   const [footer, aboveFooter] = splitBottom(belowHeader, footerH, gap)
   const [rail, content] = splitLeft(aboveFooter, railW, SPACE.s4)
   // Tabs are laid left to right from a FIXED width rather than sharing the
   // header equally: an equal share would resize every tab when a sixth is
   // added, moving all five the player already knows. It IS capped by the
   // header, or a sixth tab on a narrow screen runs off the edge.
-  const tabsLeft = header.x + WORDMARK_W
+  const tabsLeft = mark.x + mark.w + gap + WORDMARK_W
   const tabRoom = Math.max(1, header.x + header.w - tabsLeft)
   const tabW = Math.min(TAB_W, tabRoom / Math.max(1, tabCount))
   const tabStrip = rect(tabsLeft, header.y, tabW * tabCount, header.h)
   const tabs = tabCount > 0 ? cols(tabStrip, tabCount, 0) : []
-  return { body: all, header, headerFull, tabs, rail, content, footer }
+  return { body: all, header, mark, tabs, rail, content, footer }
 }
 
 /**
@@ -206,4 +212,30 @@ export function clampOffset(offset: number, index: number, capacity: number, tot
   if (capacity <= 0 || total <= capacity) return 0
   const max = total - capacity
   return Math.max(0, Math.min(max, index < offset ? index : index >= offset + capacity ? index - capacity + 1 : offset))
+}
+
+/**
+ * Where the brand mark sits, in FRAME pixels.
+ *
+ * The menu button is a separate panel — it has to be, because it is up while
+ * the menu is not — but it must land on EXACTLY the slot the header reserves
+ * for it, or opening the menu would make the mark jump. This is the one place
+ * that conversion happens, and both the button and the header read it.
+ */
+export function menuMarkSlot(frameW: number, frameH: number): {
+  x: number
+  y: number
+  size: number
+  scale: number
+} {
+  const { w, h, scale } = menuResponsive(frameW, frameH)
+  const k = chromeScale(h)
+  const pad = Math.round(PAD * k)
+  const size = Math.round(HEADER_H * k)
+  return {
+    x: (frameW - w * scale) / 2 + pad * scale,
+    y: (frameH - h * scale) / 2 + pad * scale,
+    size,
+    scale,
+  }
 }
