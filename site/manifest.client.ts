@@ -5,6 +5,7 @@
  * manifest.sim.ts.
  */
 import type { Views } from '@schizo/client/def'
+import { ColdLightHud, MenuCameraRig } from '../content/ui/kit.view'
 import { views as props_views } from '../content/props'
 import deagle_view from '../content/weapons/deagle/view'
 import pawn_view from '../content/pawn/view'
@@ -25,7 +26,12 @@ export const views: Views = {
   zombie: zombie_view,
 }
 
-export const camera = undefined
-export const hud = undefined
+// COLD LIGHT (ADR 0017): the in-scene interface. The camera rig is the HUD's
+// partner rather than a separate choice — the menu's HOME tab frames the REAL
+// pawn by moving the REAL camera, so the two are wired together below in
+// `main.ts` and neither is useful alone.
+export const camera = new MenuCameraRig()
+export const hud = new ColdLightHud()
+hud.cameraRig = camera
 
 export { defs, bootstrap } from './manifest.sim'

@@ -7,6 +7,8 @@ import type { CursorState } from './render/aim'
 // EnvFrame/SettingSpec from here) — the cycle erases at compile time.
 import type { Environment, View } from './render/view'
 import type { Tool } from './tools/tool'
+import type { InputController } from './input/input'
+import type { ControlScheme } from './input/stock'
 
 /**
  * The composition API — the swappable surfaces of a schizo client.
@@ -76,6 +78,10 @@ export interface HudState {
   speedKmh: number | null
   help: string
   stats: HudStats | null
+  /** Seconds since the last frame. A HUD drawn in the scene animates its own
+   *  drift and eases (ADR 0017), and deriving dt from a clock inside the HUD
+   *  would be a second, disagreeing frame timer. */
+  dt: number
   /** The local pawn's health, when it exposes one — drives
    *  the low-health vignette + readout. null: no pawn / no health system. */
   health: { hp: number; max: number } | null
@@ -109,9 +115,30 @@ export interface SettingSpec {
   onSelect(index: number, option: string): void
 }
 
+/**
+ * What an in-scene HUD needs from the app that a DOM overlay did not (ADR 0017,
+ * ADR 0018).
+ *
+ * A HUD drawn in the document could ignore all of this: it sat outside the
+ * canvas, so it never fought pointer lock, and it was navigated by the browser.
+ * A HUD drawn in the SCENE has to claim its own clicks, mute the sim while a
+ * modal screen is up, read actions so a gamepad can drive it, and reach the
+ * renderer to size itself. Handing it the two objects that own those — rather
+ * than a growing list of callbacks — is what keeps this from becoming a
+ * parallel API.
+ */
+export interface HudControls {
+  /** Bindings, contexts and per-frame action edges. */
+  readonly input: InputController
+  /** Renderer, scene, camera and the post pipeline. */
+  readonly view: View
+}
+
 export interface Hud {
   /** Called once with the app's DOM container. */
   mount(parent: HTMLElement): void
+  /** Called once after `mount`. Optional — a DOM HUD needs none of it. */
+  controls?(c: HudControls): void
   frame(state: HudState): void
   /** Called once after `mount`, with whatever the world's environment asked
    *  to expose. Optional — a custom HUD that offers no settings just omits
@@ -262,6 +289,10 @@ export interface SchizoAppOptions {
   protectedDefs?: string[]
   camera?: CameraRig
   hud?: Hud | null
+  /** The world's control scheme — actions and their default bindings (ADR
+   *  0018). Omit for `STOCK_SCHEME`, which is a faithful copy of what the
+   *  input layer used to hardcode. */
+  bindings?: ControlScheme
   /** Builds the scene environment (sky/fog/lights/skybox/…) against the live
    *  view; omit for the stock `defaultEnvironment`. Runs once, after scene
    *  creation and before the first frame. Call

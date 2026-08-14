@@ -48,6 +48,27 @@ Ordered by what gates what, not by size.
       rule, copy-portability and the `@schizo/*` boundary are all hypotheses
       until something else is built on them.
 
+## 2.5 — The interface, now that it exists
+
+COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
+
+- [ ] **Plug in a gamepad.** The whole pad path — deadzone feel, the response
+      curve, prompts switching device, menu navigation on a stick — is written
+      and has never been touched by one. First check: `hang.ts` / `vault.ts`
+      threshold the stick at `> 0.5`, so a hesitant push fails to mantle.
+- [ ] **The bright-backdrop case.** Pale ink with nothing painted behind it has
+      nothing to separate it from a headlight cone or a flashlight blob. Read
+      the HUD from inside a beam; if it fails, the cheapest fix is a faint
+      darkening under marks only, never a panel behind them.
+- [ ] **Fill the empty tabs.** Loadout wants the `back`/`head` gear slots to
+      exist first; Map wants something to draw; Progression wants a game.
+- [ ] **A `?ui=style` style guide** drawn on the real angled surface — every ink
+      tier, size, rule rank and state in one place, so a change to `tokens.ts`
+      can be judged without hunting for a panel that uses it.
+- [ ] **Price it.** The UI declares ≤ 0.3 ms GPU with the HUD up and ≈ 0 closed;
+      that is a target, not a measurement. Sweep it in the sidebar within one
+      page load (a reload is not an A/B — docs/performance.md).
+
 ## 3 — The game
 
 - [ ] **Decide the zombie-model question.** A four-way choice was researched

@@ -1,6 +1,13 @@
 import { DT, TICK_RATE, Registry, SimWorld, bodyIdOf, qAxisAngle, qConj, qFromYawPitch, qMul, qNorm, qRotate, resolveFactory, vAdd, vScale, type V3 } from '@schizo/engine'
 import { AnimFlags, AnimState, Buttons, deriveBodyDims, verifyReplay, type BodyMorph, type Replay } from '@schizo/engine'
-import { DEFAULT_INTERACTION, defaultHelpText, type CameraFrame, type SchizoApp, type SchizoAppOptions } from './api'
+import {
+  DEFAULT_INTERACTION,
+  defaultHelpText,
+  type CameraFrame,
+  type Hud,
+  type SchizoApp,
+  type SchizoAppOptions,
+} from './api'
 import { PrimPools, type CustomPoolMaterial } from './render/pools'
 import { LampSync } from './render/lamps'
 import { SpinSync } from './render/spin'
@@ -66,6 +73,27 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   for (const [name, def] of Object.entries(opts.defs)) registry.register(name, def)
 
   const view = await makeView(opts.mount)
+
+  // --- INPUT AND THE HUD COME FIRST, and the order is load-bearing.
+  //
+  // An in-scene HUD (ADR 0017) builds its surface in `controls()`, and the
+  // world's environment hook composites that surface onto the END of its post
+  // chain — a graph built exactly once, right below. Built the other way round
+  // the world asks for a surface that does not exist yet, silently gets none,
+  // and the chain ends at the grain: everything renders correctly and the
+  // interface is simply absent, with no error anywhere.
+  const input = new InputController(view.renderer.domElement, opts.bindings)
+  // Annotated, not inferred: without it the union `Hud | DefaultHud` loses the
+  // optional members `DefaultHud` does not implement, and `hud?.controls?.()`
+  // stops compiling for a HUD that legitimately has one.
+  const hud: Hud | null = opts.hud === null ? null : (opts.hud ?? new DefaultHud())
+  hud?.mount(opts.mount ?? document.body)
+  // An in-scene HUD needs the input controller and the renderer: it claims its
+  // own clicks, mutes the sim behind a modal screen, reads actions so a pad can
+  // drive it, and sizes itself to the frame. A DOM HUD implements none of this
+  // and is handed nothing.
+  hud?.controls?.({ input, view })
+
   // The world owns the look (sky/fog/lights/grid): its hook runs against the
   // live view before the first frame, or the stock environment fills in.
   // Whatever it RETURNS is the live handle (ADR 0016): `update` runs each
@@ -89,9 +117,6 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const vehicleFx = new VehicleFxState(views)
   const emitters = new EmitterSync(view.scene, views, view.camera)
   const skids = new SkidSync(view.scene, views, view.camera)
-  const input = new InputController(view.renderer.domElement)
-  const hud = opts.hud === null ? null : (opts.hud ?? new DefaultHud())
-  hud?.mount(opts.mount ?? document.body)
   // Read once, after mount: the world declares what it wants offered, the HUD
   // decides how to draw it, and the framework stays ignorant of what any of
   // it means (ADR 0016). A HUD with no settings support just drops them.
@@ -594,6 +619,13 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     last = now
     fps = fps * 0.95 + (dt > 0 ? 1 / dt : 60) * 0.05
 
+    // Poll the pad and latch this frame's action edges (ADR 0018). Once, here,
+    // and before anything reads an action: a `tap` edge consumed by whichever
+    // caller asked first is a bug that only appears when a second caller does.
+    // It runs even on frames that produce no input frame at all, because a
+    // modal screen is navigated while `sample()` is returning neutral.
+    input.pump(dt)
+
     const gliding = refocusPending
     if (gliding) {
       refocusPending = false
@@ -1046,6 +1078,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       speedKmh,
       help: lastHelp,
       stats: lastStats,
+      dt,
       health: healthHud,
       hitPulse: hudHitPulse,
       ammo:

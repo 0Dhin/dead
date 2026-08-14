@@ -54,6 +54,8 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0014](0014-the-drawn-gun-rides-the-drawn-hand.md) | The drawn gun rides the drawn hand (wield contact; aim-true ballistics carry the truth) |
 | [0015](0015-a-limb-is-a-row-in-a-table.md) | A limb is a row in a table: dismemberment without a mesh pipeline |
 | [0016](0016-the-look-reacts-but-the-pipeline-is-built-once.md) | The look reacts, but the pipeline is built once |
+| [0017](0017-the-ui-draws-itself-last.md) | The UI draws itself last: an in-scene interface, composited after the grade |
+| [0018](0018-bindings-are-client-side-and-contextual.md) | Bindings are client-side and contextual, and focus is a layout concern |
 
 ## Ancestors (cited from this codebase)
 

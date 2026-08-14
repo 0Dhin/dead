@@ -23,6 +23,8 @@ export default defineConfig({
       // Dev-only: the studio stages the same scenarios the goldens do. Nothing
       // in the game entry reaches it, so it never enters the build.
       '@schizo/stage': r('../packages/stage/src/index.ts'),
+      // The in-scene UI mechanism. Content builds its look on top of this.
+      '@schizo/ui': r('../packages/ui/src/index.ts'),
     },
     // One three instance, always — two break `instanceof` checks and double
     // the bundle. Required wherever @schizo/client is bundled.

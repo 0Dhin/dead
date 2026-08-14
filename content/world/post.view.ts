@@ -31,6 +31,7 @@ import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js'
 import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js'
+import { surfaceIfBuilt } from '../ui/surface.view'
 import { hasPostChain, type Quality } from './quality.view'
 import { type Volumetrics } from './volumetric.view'
 
@@ -570,8 +571,16 @@ export function applyPost(
   if (!hasPostChain(q)) {
     // The OFF escape hatch: the scene pass composited straight out, with the
     // pipeline's own tone map and colour transform. Nothing to get wrong.
+    //
+    // The UI still lands, and it has to: OFF is a real preset a player can
+    // pick, and it is the one where the HUD disappearing would look most like
+    // the game being broken. `outputColorTransform` stays TRUE here, so unlike
+    // the full chain the UI's display-referred canvas gets a transform applied
+    // over it — the panels read slightly lifted at OFF, which is a cost worth
+    // naming and far better than no interface at all.
+    const uiOff = surfaceIfBuilt()
     view.post.outputColorTransform = true
-    view.post.outputNode = scenePass
+    view.post.outputNode = uiOff ? asVec4(uiOff.composite(scenePass)) : scenePass
     view.post.needsUpdate = true
     previous.dispose()
     return
@@ -666,6 +675,20 @@ export function applyPost(
 
   // Grain last, so nothing downstream smooths it back out.
   if (q.grain) node = grainNode(node, u)
+
+  // ── the UI, and it is genuinely LAST (ADR 0017) ──
+  //
+  // Everything above is the world's look and none of it may reach the
+  // interface: a magazine readout that gets bluer in mist, or whose corners
+  // darken with the damage vignette, is describing the wrong thing. Because it
+  // lands after `renderOutput` and after FSR1, the UI also runs at full buffer
+  // resolution at every preset — `renderScale` only ever scaled the SCENE pass.
+  //
+  // `surfaceIfBuilt` never CREATES one: this module is imported by the node
+  // test suite, where there is no HUD and no document, so headless the chain
+  // simply ends at the grain.
+  const ui = surfaceIfBuilt()
+  if (ui) node = asVec4(ui.composite(node))
 
   view.post.outputNode = node
   view.post.needsUpdate = true

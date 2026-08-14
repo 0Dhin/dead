@@ -1,0 +1,98 @@
+/**
+ * Where dead's settings live.
+ *
+ * Deliberately on top of the framework's own `readSetting`/`writeSetting`, so
+ * the keys are the SAME keys the backtick dev sidebar reads and writes. That
+ * is what makes the two surfaces one setting rather than two: changing the
+ * graphics preset in the menu moves the sidebar's highlight, and vice versa.
+ *
+ * Two surfaces, two audiences — the sidebar is the developer's instrument (fps,
+ * draws, gpuMs, net) and the menu is the player's — but exactly one source of
+ * truth underneath them.
+ */
+
+import { readSetting, writeSetting } from '@schizo/client'
+
+/**
+ * A remembered number.
+ *
+ * Parsed through here because the obvious spelling is WRONG in a way nothing
+ * reports: `Number(readSetting(k))` is **0** for an absent setting rather than
+ * `NaN`, so a finite check passes and an absent value silently becomes zero.
+ * The framework's own settings reader was written twice with that bug.
+ */
+export function num(key: string, fallback: number): number {
+  const raw = readSetting(key)
+  if (raw === null || raw.trim() === '') return fallback
+  const n = Number(raw)
+  return Number.isFinite(n) ? n : fallback
+}
+
+export function setNum(key: string, v: number): void {
+  writeSetting(key, String(v))
+}
+
+export function bool(key: string, fallback: boolean): boolean {
+  const raw = readSetting(key)
+  if (raw === null) return fallback
+  return raw === '1' || raw === 'true'
+}
+
+export function setBool(key: string, v: boolean): void {
+  writeSetting(key, v ? '1' : '0')
+}
+
+// --- The keys. Named once, here, because a magic string duplicated across a
+//     reader and a writer is the classic way a setting stops persisting.
+
+export const KEY = {
+  crosshair: 'ui.crosshair',
+  damageWash: 'ui.damageWash',
+  hudScale: 'ui.hudScale',
+  showStats: 'ui.showStats',
+  lookSens: 'input.lookSens',
+  invertY: 'input.invertY',
+  padDeadzone: 'input.padDeadzone',
+  padCurve: 'input.padCurve',
+} as const
+
+/** Every player-facing default in one place, so "reset to defaults" has
+ *  something to reset TO that cannot drift from what a fresh profile gets. */
+export const DEFAULTS = {
+  crosshair: true,
+  damageWash: true,
+  /** Multiplies every panel's CSS size. A 3D HUD is sized in CSS pixels
+   *  against the frame, so on a 27" display at arm's length the stock size is
+   *  right and on a TV across a room it is not — and unlike a DOM overlay
+   *  there is no browser zoom to fall back on. */
+  hudScale: 1,
+  showStats: false,
+  lookSens: 1,
+  invertY: false,
+  padDeadzone: 0.12,
+  padCurve: 1.6,
+} as const
+
+export const settings = {
+  crosshair: () => bool(KEY.crosshair, DEFAULTS.crosshair),
+  damageWash: () => bool(KEY.damageWash, DEFAULTS.damageWash),
+  hudScale: () => Math.max(0.75, Math.min(1.5, num(KEY.hudScale, DEFAULTS.hudScale))),
+  showStats: () => bool(KEY.showStats, DEFAULTS.showStats),
+  lookSens: () => Math.max(0.2, Math.min(3, num(KEY.lookSens, DEFAULTS.lookSens))),
+  invertY: () => bool(KEY.invertY, DEFAULTS.invertY),
+  padDeadzone: () => Math.max(0, Math.min(0.4, num(KEY.padDeadzone, DEFAULTS.padDeadzone))),
+  padCurve: () => Math.max(1, Math.min(3, num(KEY.padCurve, DEFAULTS.padCurve))),
+}
+
+/** Clear every player setting. Bindings are reset separately — a player who
+ *  wants their graphics back rarely wants their controls back too. */
+export function resetAll(): void {
+  setBool(KEY.crosshair, DEFAULTS.crosshair)
+  setBool(KEY.damageWash, DEFAULTS.damageWash)
+  setNum(KEY.hudScale, DEFAULTS.hudScale)
+  setBool(KEY.showStats, DEFAULTS.showStats)
+  setNum(KEY.lookSens, DEFAULTS.lookSens)
+  setBool(KEY.invertY, DEFAULTS.invertY)
+  setNum(KEY.padDeadzone, DEFAULTS.padDeadzone)
+  setNum(KEY.padCurve, DEFAULTS.padCurve)
+}

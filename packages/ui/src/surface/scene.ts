@@ -1,0 +1,238 @@
+/**
+ * The UI surface: its own scene, its own camera, and the composite that puts
+ * it on screen (ADR 0017).
+ *
+ * ── It is NOT in the world scene, and that is the whole design ────────────
+ *
+ * The obvious thing is to hang the panels in the world, where they would
+ * inherit bloom for free. What they would also inherit is the fog, the colour
+ * grade, the selective saturation, the depth of field and the vignette — and
+ * a magazine readout that gets bluer as you walk into mist is describing the
+ * wrong thing. The vignette is the sharpest case: it exists to close the world
+ * in as the player is hurt, and it would darken the corners of a settings menu
+ * for the same reason.
+ *
+ * So the UI has its own scene and its own camera, and **the camera never
+ * moves**. That means the panels are screen-locked BY CONSTRUCTION rather than
+ * by tracking the game camera each frame — there is no code path by which they
+ * can drift, lag a frame behind, or inherit the shake. The world moves
+ * underneath them, which is what a display strapped to a person should do.
+ *
+ * The trade is bloom: nothing accumulates the marks' light, so a panel that
+ * wants a glow paints its own.
+ */
+
+import * as THREE from 'three'
+import type { Node, UniformNode } from 'three/webgpu'
+import { mix, pass, screenUV, uniform, vec4 } from 'three/tsl'
+import { Panel, type Anchor, type PanelOpts } from './panel'
+import { Drift } from './drift'
+
+/** Distance from the fixed camera. Arbitrary but fixed — everything else is
+ *  derived from it. */
+const DIST = 10
+const FOV = 50
+
+/** How far the world is dimmed behind an open menu, as a multiplier.
+ *
+ *  The menu dims the world DELIBERATELY rather than inheriting the vignette,
+ *  which is the difference between a designed backdrop and a side effect. 0.35
+ *  is dark enough that white type sits clear of a headlight cone behind it and
+ *  light enough that the world is still legibly there — you are not paused,
+ *  and the picture should keep saying so. */
+const MENU_DIM = 0.35
+
+/** Scan drift, in lines per second. Slow enough to read as a process rather
+ *  than as movement. */
+const SCAN_SPEED = 0.3
+
+/** `@types/three` models parts of the TSL surface more narrowly than the
+ *  runtime does — the same typings gap the world's post stack papers over at
+ *  exactly one seam per file. This is that seam. */
+type Vec4Tsl = Node<'vec4'>
+type Vec3Tsl = Node<'vec3'>
+const asVec4 = (n: unknown): Vec4Tsl => n as Vec4Tsl
+const asVec3 = (n: unknown): Vec3Tsl => n as Vec3Tsl
+
+const ANCHOR_X: Record<string, number> = { left: 0, center: 0.5, right: 1 }
+const ANCHOR_Y: Record<string, number> = { top: 0, center: 0.5, bottom: 1 }
+
+function anchorFractions(a: Anchor): { fx: number; fy: number } {
+  if (a === 'center') return { fx: 0.5, fy: 0.5 }
+  const parts = a.split('-')
+  // 'top' / 'bottom' alone centre horizontally; 'left' / 'right' alone centre
+  // vertically. Anything hyphenated names both.
+  const fy = ANCHOR_Y[parts[0]] ?? 0.5
+  const fx = parts.length > 1 ? (ANCHOR_X[parts[1]] ?? 0.5) : (ANCHOR_X[parts[0]] ?? 0.5)
+  return { fx, fy }
+}
+
+export class UiSurface {
+  readonly scene = new THREE.Scene()
+  readonly camera = new THREE.PerspectiveCamera(FOV, 2, 0.1, 100)
+  /** Everything hangs off this, so the drift rotates the whole set together —
+   *  panels never move relative to one another. */
+  readonly root = new THREE.Group()
+  /** Fades the entire UI. One write hides everything. */
+  readonly alpha: UniformNode<'float', number> = uniform(1)
+  /** Multiplies the world behind the UI. 1 = untouched. */
+  readonly dim: UniformNode<'float', number> = uniform(1)
+  /**
+   * A full-frame edge wash, 0 = none.
+   *
+   * Generic on purpose — this is "tint the edges of the frame", not "show
+   * damage". It exists because some things a HUD must say cannot be a panel:
+   * an edge gradient covers the whole screen, and painting one onto a canvas
+   * the size of the frame would mean re-rasterising a megapixel of smooth
+   * gradient on every frame of its decay. As a uniform it is free, and the
+   * graph is still built exactly once (ADR 0011).
+   */
+  readonly tint: UniformNode<'float', number> = uniform(0)
+  readonly tintColor = uniform(new THREE.Color(1, 1, 1))
+  readonly scanPhase: UniformNode<'float', number> = uniform(0)
+  readonly drift: Drift
+
+  private readonly panels: Panel[] = []
+  private passNode: ReturnType<typeof pass> | null = null
+  private frameW = 1
+  private frameH = 1
+  private dpr = 1
+  private anisotropy = 4
+  private dimTarget = 1
+  private readonly reducedMotion: boolean
+
+  constructor() {
+    this.reducedMotion =
+      typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+    this.drift = new Drift(this.reducedMotion)
+    this.scene.add(this.root)
+  }
+
+  /** Add a panel. It is placed immediately, so a panel created after the first
+   *  resize is correct on the frame it appears rather than one later. */
+  panel(opts: PanelOpts): Panel {
+    const p = new Panel(opts, this.alpha, this.scanPhase)
+    this.panels.push(p)
+    this.root.add(p.mesh)
+    this.layoutPanel(p)
+    return p
+  }
+
+  /** World units per CSS pixel at the panels' distance. The one place this
+   *  conversion happens — see the note in `panel.ts` about one texel being one
+   *  screen pixel. */
+  private get worldPerCssPx(): number {
+    return (2 * DIST * Math.tan((FOV * Math.PI) / 360)) / Math.max(1, this.frameH)
+  }
+
+  resize(cssWidth: number, cssHeight: number, dpr: number, maxAnisotropy = 4): void {
+    this.frameW = Math.max(1, cssWidth)
+    this.frameH = Math.max(1, cssHeight)
+    this.dpr = dpr
+    this.anisotropy = maxAnisotropy
+    this.camera.aspect = this.frameW / this.frameH
+    this.camera.updateProjectionMatrix()
+    for (const p of this.panels) this.layoutPanel(p)
+  }
+
+  private layoutPanel(p: Panel): void {
+    const u = this.worldPerCssPx
+    // A responsive panel re-derives its own coordinate space from the frame
+    // before anything is measured against it.
+    if (p.opts.sizer) {
+      const s = p.opts.sizer(this.frameW, this.frameH)
+      p.cssW = Math.max(1, Math.round(s.w))
+      p.cssH = Math.max(1, Math.round(s.h))
+    }
+    const { fx, fy } = anchorFractions(p.opts.anchor)
+    const [ox, oy] = p.opts.offset ?? [0, 0]
+    // The panel's own anchor corner lands on the frame's, plus the offset.
+    const magPx = p.opts.scale ?? 1
+    const leftPx = fx * this.frameW + ox - fx * p.cssW * magPx
+    const topPx = fy * this.frameH + oy - fy * p.cssH * magPx
+    const centreX = leftPx + (p.cssW * magPx) / 2
+    const centreY = topPx + (p.cssH * magPx) / 2
+
+    // `scale` magnifies the footprint only — the panel's own coordinate space
+    // is untouched, so its layout is identical at every HUD scale.
+    const mag = p.opts.scale ?? 1
+    const w = p.cssW * u * mag
+    const h = p.cssH * u * mag
+    // Pushed BACK by exactly the bulge, so the NEAREST part of a bowed panel —
+    // its corners, where both curve terms peak — lands at DIST. The sign is not
+    // cosmetic: the other way round the corners sit at DIST − bulge, and since
+    // projected size goes as 1/z the whole panel is magnified by however much
+    // curvature was dialled in. It overflows its own footprint, which reads as
+    // a layout bug rather than as the curve being too strong.
+    const pos = new THREE.Vector3(
+      (centreX - this.frameW / 2) * u,
+      -(centreY - this.frameH / 2) * u,
+      -DIST - p.maxBulge(w, h),
+    )
+    p.place(w, h, pos, this.dpr, this.anisotropy)
+  }
+
+  /**
+   * Advance the things that move without a repaint — the scan drift and the
+   * look lag. Separate from painting because it happens every frame and the
+   * repaint does not, which is the whole point of them being uniforms.
+   */
+  tick(dt: number, yaw: number, pitch: number): void {
+    if (!this.reducedMotion) this.scanPhase.value = (this.scanPhase.value + dt * SCAN_SPEED) % 1
+    const d = this.drift.update(dt, yaw, pitch)
+    this.root.rotation.set(d.pitch, d.yaw, 0)
+    // The dim eases rather than snapping — a menu that blacks the world out on
+    // the frame it opens reads as a load screen.
+    const k = 1 - Math.exp(-9 * Math.max(0, dt))
+    this.dim.value += (this.dimTarget - this.dim.value) * k
+  }
+
+  /** Ask for the world behind the UI to be dimmed (menu open) or not. */
+  setDimmed(on: boolean): void {
+    this.dimTarget = on ? MENU_DIM : 1
+  }
+
+  /**
+   * Hang the UI on the end of a world's post chain.
+   *
+   * Called from the world's post-graph builder, and it must be the LAST
+   * operation — everything upstream is the world's look, and none of it may
+   * reach the UI. The pass is created once and reused across tier rebuilds, so
+   * a graphics-preset change does not leak a render target per switch.
+   */
+  composite(node: unknown): Vec4Tsl {
+    if (!this.passNode) {
+      this.passNode = pass(this.scene, this.camera)
+      // No MRT: nothing downstream wants the UI's normals or depth, and asking
+      // for them costs two more full-size targets.
+      this.passNode.setMRT(null)
+    }
+    const src = asVec4(node)
+    const ui = this.passNode.getTextureNode()
+    let world = asVec3(asVec3(src.rgb).mul(this.dim))
+    // The edge wash goes UNDER the panels, not over them: it is a thing
+    // happening to the world, and a readout that reddened with it would be
+    // reporting its own decoration.
+    const d = asVec3(screenUV.sub(0.5).mul(2)).length()
+    // Hugging the EDGES, not spreading from the middle. A falloff that starts at
+    // 0.42 covers most of the frame by the time it is at strength — measured
+    // live, it read as the screen being flooded rather than rimmed, which is
+    // the difference between a warning and a punishment.
+    world = asVec3(mix(world, asVec3(this.tintColor), d.smoothstep(0.68, 1.3).mul(this.tint)))
+    return asVec4(vec4(mix(world, asVec3(ui.rgb), ui.a.mul(this.alpha)), src.a))
+  }
+
+  /** Panel meshes, for the pointer router to raycast. */
+  get meshes(): readonly THREE.Mesh[] {
+    return this.panels.filter((p) => p.visible).map((p) => p.mesh)
+  }
+
+  panelOf(mesh: THREE.Object3D): Panel | null {
+    return this.panels.find((p) => p.mesh === mesh) ?? null
+  }
+
+  dispose(): void {
+    for (const p of this.panels) p.dispose()
+    this.panels.length = 0
+  }
+}

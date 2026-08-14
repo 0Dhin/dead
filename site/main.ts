@@ -6,6 +6,7 @@ import { CONTENT, NET } from './config'
 import { PAWN_TUNING } from '../content/pawn/tuning'
 import { environment } from '../content/world/environment.view'
 import { worldHelp } from '../content/world/help.view'
+import { DEAD_SCHEME } from '../content/ui/kit.view'
 
 const q = new URLSearchParams(location.search)
 
@@ -107,6 +108,9 @@ void createSchizoApp({
   protectedDefs: ['ground', 'pawn'],
   camera,
   hud,
+  // dead's control scheme (ADR 0018). Actions and their DEFAULT bindings;
+  // what a player rebinds is theirs and lives in localStorage.
+  bindings: DEAD_SCHEME,
   help: worldHelp,
   environment,
 })

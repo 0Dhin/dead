@@ -1,0 +1,105 @@
+/**
+ * What each tab holds.
+ *
+ * Every tab reduces to the same two lists — an optional RAIL of categories
+ * down the left, and a list of ROWS in the content column — so the shell has
+ * exactly one thing to lay out, navigate and paint. A tab that needed its own
+ * layout would need its own focus graph, and a second focus graph is a second
+ * chance to strand a control where only a mouse can reach it.
+ *
+ * Empty tabs are built and MARKED rather than hidden. A tab that appears the
+ * day its first feature lands moves every tab beside it.
+ */
+
+import type { Category, Control } from '../settings/schema.view'
+
+export type MenuRow =
+  /** A read-only fact. Not focusable. */
+  | { kind: 'info'; label: string; value: string }
+  /** A settings control. Focusable, and adjustable left/right. */
+  | { kind: 'control'; control: Control }
+  /** An empty-state line. Not focusable. */
+  | { kind: 'note'; text: string }
+  /** A plain focusable action. */
+  | { kind: 'action'; label: string; hint?: string; run(): void }
+
+export const isFocusable = (r: MenuRow): boolean => r.kind === 'control' || r.kind === 'action'
+
+export interface TabModel {
+  readonly id: string
+  readonly label: string
+  /** Category names down the rail. Empty means the tab uses the full width. */
+  readonly rail: readonly string[]
+  /** Rows for the selected rail entry. */
+  rows(railIndex: number): readonly MenuRow[]
+  /** A region the panel leaves UNPAINTED so the world shows through — the
+   *  character well on HOME. Fraction of the content column. */
+  readonly well?: { x: number; y: number; w: number; h: number }
+}
+
+export interface HomeFacts {
+  hp: number
+  max: number
+  ammo: { mag: number; size: number } | null
+  peers: number | null
+  fps: number
+}
+
+export function homeTab(facts: () => HomeFacts): TabModel {
+  return {
+    id: 'home',
+    label: 'Home',
+    rail: [],
+    // The left 44% is the character well: the panel paints nothing there, so
+    // the dimmed world — and the pawn the camera has just turned to frame —
+    // shows through it. A portrait drawn INTO the panel would be a second copy
+    // of the character; this is the character.
+    well: { x: 0, y: 0, w: 0.44, h: 1 },
+    rows: () => {
+      const f = facts()
+      const out: MenuRow[] = [
+        { kind: 'info', label: 'Condition', value: `${Math.ceil(f.hp)} / ${Math.round(f.max)}` },
+        { kind: 'info', label: 'Magazine', value: f.ammo ? `${f.ammo.mag} / ${f.ammo.size}` : '—' },
+        { kind: 'info', label: 'Session', value: f.peers === null ? 'Solo' : `${f.peers} online` },
+        { kind: 'info', label: 'Frame', value: `${f.fps.toFixed(0)} fps` },
+      ]
+      return out
+    },
+  }
+}
+
+export function emptyTab(id: string, label: string, note: string): TabModel {
+  return {
+    id,
+    label,
+    rail: [],
+    rows: () => [{ kind: 'note', text: note }],
+  }
+}
+
+export function settingsTab(categories: () => readonly Category[]): TabModel {
+  return {
+    id: 'settings',
+    label: 'Settings',
+    get rail() {
+      return categories().map((c) => c.label)
+    },
+    rows: (railIndex) => {
+      const cats = categories()
+      const cat = cats[Math.max(0, Math.min(cats.length - 1, railIndex))]
+      if (!cat) return []
+      if (cat.groups.length === 0) return [{ kind: 'note', text: cat.empty ?? 'Nothing here yet.' }]
+      const out: MenuRow[] = []
+      for (const g of cat.groups) {
+        // A group header is drawn as a note row, which is also what makes it
+        // unfocusable — navigation should step between things you can change,
+        // not pause on every heading.
+        if (cat.groups.length > 1) out.push({ kind: 'note', text: g.label })
+        for (const c of g.controls) out.push({ kind: 'control', control: c })
+      }
+      return out
+    },
+  }
+}
+
+export type { Control }

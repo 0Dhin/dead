@@ -25,6 +25,7 @@ export default defineConfig({
       '@schizo/body': r('../packages/body/src/index.ts'),
       '@schizo/server/testkit': r('../packages/server/src/testkit.ts'),
       '@schizo/server': r('../packages/server/src/index.ts'),
+      '@schizo/ui': r('../packages/ui/src/index.ts'),
     },
   },
   test: {

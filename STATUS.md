@@ -5,16 +5,98 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-14.** On `main` (= `dev` = `origin`). **553 tests** passing across
-five suites (+5 opt-in skipped), typecheck + check clean, goldens
-byte-identical, golden-parity 18/18, CONTENT `7e7e4ee2a323eeb9`, **protocol
-v7** (exact-f32 parts — the v6 quantization was reverted; see net/state.ts).
+**2026-08-14.** On `dev`, ahead of `main`. **612 tests** passing across
+six suites (+5 opt-in skipped), typecheck + check clean, goldens
+byte-identical, golden-parity 18/18, CONTENT `7e7e4ee2a323eeb9` — **unmoved by
+the UI work, which is the proof it stayed out of the sim** — **protocol v7**
+(exact-f32 parts — the v6 quantization was reverted; see net/state.ts).
 
 > **The largest owed item in the repo is EYES.** Everything from the horde
 > plan's phase 2 onward — the Director, the loiter, the flow field, the
 > population geography, dismemberment, wound gait, the gun poses, the
 > flashlight, the whole post stack and the new sky — is headless-green and
 > mostly unwatched. See **Owed to eyes** below; it front-runs everything.
+
+---
+
+## COLD LIGHT — the interface, and it is in the scene
+
+**[ADR 0017](docs/decisions/0017-the-ui-draws-itself-last.md) ·
+[ADR 0018](docs/decisions/0018-bindings-are-client-side-and-contextual.md).**
+The DOM HUD is gone. Every mark is a canvas painted into a texture on an angled
+quad in `UiSurface`'s own scene, composited as the **literal last operation** of
+the post chain — after grain, after the vignette — so the grade, the fog and the
+frame's own reactions can never reach it.
+
+**Watched live, on the real GPU** (Chrome/WebGPU, `?horde=0`): the world, the
+HUD, the menu, the character portrait and a settings pick, all confirmed on
+screen. That is a first for this repo in a while and it is why the numbers below
+are corrections rather than guesses.
+
+- **The design is bone-white and carries no hue.** Not restraint for its own
+  sake: `selectiveSaturation` drains the world and spares red, so an accent
+  would compete with the one signal the renderer works hardest to protect.
+  `ui-tokens.test.ts` fails if a chrome token gains chroma or leans a different
+  way from the rest — the rule is a gate, not a comment. Hierarchy is carried by
+  a wide type scale (11/13/16/22/40), three weights, three rule ranks, and
+  spacing. A pleasant side effect: it is colourblind-safe by construction.
+- **Three things the live pass corrected**, each of which reads as plausible on
+  paper: the damage wash at `FLOOR_MAX` 0.55 put ~95 % pure red over everything
+  outside a small central hole (now 0.22, and suppressed behind the menu); the
+  falloff started at 0.42 and flooded the frame rather than rimming it (now
+  0.68–1.3); and **HUD scale was scaling the wrong thing** — multiplying a
+  panel's `cssW/cssH` gives its layout more ROOM at the same type size, so the
+  readout got emptier instead of bigger and the health number fell out of the
+  bottom of its own panel at 0.75. `PanelOpts.scale` magnifies the footprint and
+  leaves the coordinate space alone.
+- **Two ordering bugs that produce no error at all.** `createSchizoApp` built
+  the environment — and therefore the post graph — before the HUD existed, so
+  the world asked for a surface that was not there yet, silently got none, and
+  the chain ended at the grain: everything rendered correctly and the interface
+  was simply absent. And a key press shorter than one frame was missed
+  entirely, because `update()` sampled "is it down NOW"; a brisk tap is ~30 ms,
+  which is a whole frame at 30 fps. Both are fixed and both are the kind that
+  only a screen finds.
+- **`@schizo/ui` is a new package**, and taking it was the point as much as the
+  code: it knows rectangles, textures, focus and events and names no colour,
+  panel, tab, readout or key. PLAN.md §2 says the `@schizo/*` boundary is a
+  hypothesis until something else is built on it — this is the first thing built
+  to test it.
+- **The menu does not pause**, which is right for an authoritative sim and is
+  also what Division does. It releases pointer lock, pushes an exclusive `menu`
+  context so no sim verb fires however it is bound, and sends an explicit
+  **NEUTRAL** frame — not silence. The hub holds a client's last frame, so going
+  quiet while W is held walks the pawn forever; invisible in solo.
+- **The character on HOME is the REAL pawn.** `MenuCameraRig` wraps the stock
+  rig and eases the real camera into a three-quarter portrait, aimed to the
+  pawn's screen-right so the body lands in the tab's unpainted well. No second
+  scene, so it wears what it is wearing, at whatever size `morph` made it.
+
+### Controls are a table now, and a pad can reach them
+
+Eleven hardcoded `if (this.keys.has('KeyF'))` lines became an `ActionMap` over a
+rebindable table. **Rebinding cannot desync**: only `Buttons` bits cross the
+wire and the engine carries them opaquely, so a binding is client-side by
+construction and the CONTENT stamp does not move.
+
+- **Two action domains that cannot mix.** Sim actions carry a bit; UI actions do
+  not, so opening the menu has no path to the pawn however it is bound.
+- **Contexts**, so `Q` holsters in play and cycles tabs in the menu without
+  either being a special case — which is the only honest way to fit dead's verbs
+  onto sixteen pad inputs, since a pad has no modifiers.
+- **Analog stick movement already worked.** `pawn.ts` clamps with `vClampLen`
+  rather than normalising, so a stick at 0.4 gives 0.4 × speed for free. This
+  was the largest anticipated cost of controller support and it was already paid.
+- **The focus graph is a LAYOUT concern**, in `@schizo/ui` from the start: a pad
+  navigates by focus, so a layout returning only rectangles is unusable on one.
+  Neighbours are derived geometrically, and **alignment is decisive rather than
+  weighted** — a test caught the weighted version choosing a tab 85 px away and
+  70 px up over a row 380 px away and perfectly level. Asserted at ten window
+  sizes: no dead ends, and every node reaches every other.
+
+**Not verified:** no gamepad has been plugged into this. `hang.ts` and
+`vault.ts` threshold the stick at `> 0.5`, so a hesitant push will silently fail
+to mantle — a feel call for hardware.
 
 ---
 

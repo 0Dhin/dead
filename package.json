@@ -9,7 +9,7 @@
     "packages/*"
   ],
   "scripts": {
-    "test": "npm run test -w @schizo/engine && npm run test -w @schizo/client && npm run test -w @schizo/body && npm run test -w @schizo/server && vitest run -c site/vitest.config.ts",
+    "test": "npm run test -w @schizo/engine && npm run test -w @schizo/client && npm run test -w @schizo/body && npm run test -w @schizo/server && npm run test -w @schizo/ui && vitest run -c site/vitest.config.ts",
     "dev:server": "tsx site/server.ts",
     "typecheck": "npm run typecheck --workspaces --if-present && tsc -p site/tsconfig.json",
     "check": "node packages/engine/src/check/main.ts",

@@ -27,6 +27,8 @@
       "@schizo/body/*": ["./packages/body/src/*"],
       "@schizo/stage": ["./packages/stage/src/index.ts"],
       "@schizo/stage/*": ["./packages/stage/src/*"],
+      "@schizo/ui": ["./packages/ui/src/index.ts"],
+      "@schizo/ui/*": ["./packages/ui/src/*"],
       "@schizo/server": ["./packages/server/src/index.ts"],
       "@schizo/server/*": ["./packages/server/src/*"]
     }
