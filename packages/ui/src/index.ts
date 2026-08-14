@@ -28,7 +28,7 @@ export { FocusGraph, FocusBuilder, type FocusNode, type Dir } from './layout/foc
 export { type TextStyle, measureText, drawText, drawClipped } from './paint/text'
 export { beginPaint, line, ruleTop, ruleLeft, fill, outline, segments, segmentsFractional } from './paint/canvas'
 
-export { UiSurface } from './surface/scene'
+export { UiSurface, DEFAULT_FOV } from './surface/scene'
 export { Panel, type PanelOpts, type PanelLayout, type Anchor } from './surface/panel'
 export { panelMaterial, configurePanelTexture, type PanelMaterialOpts } from './surface/material'
 

@@ -259,6 +259,32 @@ picture that has been cropped. Drama applied to the frame rather than to the
 type. The ancestor reached the same place from the other direction — its console
 reserved a margin precisely because a mark inside the falloff is unreadable.
 
+## Addendum — the lens is the artistic knob
+
+*(2026-08-14, sixth pass.)*
+
+Two facts about the UI camera, both worth knowing before anyone tunes it:
+
+**`DIST` does nothing.** `worldPerCssPx` is derived from it, so a panel's world
+size scales with it and so does its bulge — every ratio that decides what the
+picture looks like is invariant. Doubling it moves the whole scene twice as far
+away and twice as large, which is the same image.
+
+**`FOV` is the only knob that changes anything, and it changes everything.**
+The same derivation means a panel keeps its SCREEN size at any FOV — the layout
+is untouched — while its world size, and therefore its bulge and the depth its
+tilt reaches through, scale with `tan(FOV/2)`. A wider angle buys stronger
+foreshortening and a deeper-reading curve on exactly the same layout: a 24 mm
+lens instead of a 50 mm, pointed at the same set.
+
+That makes it the cheapest artistic lever in the whole interface — one number,
+no layout risk, instantly reversible — and it is now sweepable with `?uifov=`
+like `?gfx` and `?horde`. The default moved 50 → 80: at 50 the panels were
+tilted and curved and the picture barely said so; at 110 the wordmark starts
+reading as DISTORTED rather than as foreshortened, which is the line
+perspective must not cross. It is clamped at 115 because past about 120 the
+near corners of a tilted panel pass behind the camera and the quad inverts.
+
 ## Consequences
 
 - **The whole graph is built once** (ADR 0011, generalised again). The

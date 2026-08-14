@@ -27,10 +27,35 @@ import type { Node, UniformNode } from 'three/webgpu'
 import { mix, pass, screenUV, uniform, vec4 } from 'three/tsl'
 import { Panel, type Anchor, type PanelOpts } from './panel'
 
-/** Distance from the fixed camera. Arbitrary but fixed — everything else is
- *  derived from it. */
+/**
+ * Distance from the fixed camera, and the lens.
+ *
+ * **DIST is genuinely arbitrary and changing it does nothing.** Worth knowing
+ * before anyone spends an afternoon on it: `worldPerCssPx` is derived from
+ * DIST, so a panel's world size scales with it, and so does its bulge — every
+ * ratio that decides what the picture looks like is invariant. Doubling it
+ * moves the whole scene twice as far away and twice as large, which is the
+ * same image.
+ *
+ * **FOV is the lens, and it is the only knob here that changes anything.** The
+ * same derivation means a panel keeps its SCREEN size at any FOV — the layout
+ * is untouched — while its world size, and therefore its bulge and the depth
+ * its tilt reaches through, scale with `tan(FOV/2)`. So a wider angle buys
+ * stronger foreshortening and a deeper-reading curve on exactly the same
+ * layout: a 24 mm lens instead of a 50 mm, pointed at the same set.
+ */
 const DIST = 10
-const FOV = 50
+/**
+ * 80°, chosen by sweeping `?uifov=` against the menu and looking.
+ *
+ * 50 was the stock three default and it under-sold the geometry: the panels
+ * were tilted and curved and the picture barely said so. 110 is legible but
+ * the wordmark starts reading as DISTORTED rather than as foreshortened, which
+ * is the line — perspective should look like a point of view, never like a
+ * warp filter. 80 is where the header rule takes a visible arc and the tab row
+ * leans, while every glyph still sits naturally.
+ */
+export const DEFAULT_FOV = 80
 
 /** How far the world is dimmed behind an open menu, as a multiplier.
  *
@@ -68,7 +93,7 @@ function anchorFractions(a: Anchor): { fx: number; fy: number } {
 
 export class UiSurface {
   readonly scene = new THREE.Scene()
-  readonly camera = new THREE.PerspectiveCamera(FOV, 2, 0.1, 100)
+  readonly camera: THREE.PerspectiveCamera
   /**
    * Everything hangs off this, and it NEVER MOVES.
    *
@@ -106,7 +131,8 @@ export class UiSurface {
   private dimTarget = 1
   private readonly reducedMotion: boolean
 
-  constructor() {
+  constructor(private readonly fov = DEFAULT_FOV) {
+    this.camera = new THREE.PerspectiveCamera(fov, 2, 0.1, 100)
     this.reducedMotion =
       typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
     this.scene.add(this.root)
@@ -126,7 +152,7 @@ export class UiSurface {
    *  conversion happens — see the note in `panel.ts` about one texel being one
    *  screen pixel. */
   private get worldPerCssPx(): number {
-    return (2 * DIST * Math.tan((FOV * Math.PI) / 360)) / Math.max(1, this.frameH)
+    return (2 * DIST * Math.tan((this.fov * Math.PI) / 360)) / Math.max(1, this.frameH)
   }
 
   resize(cssWidth: number, cssHeight: number, dpr: number, maxAnisotropy = 4): void {
