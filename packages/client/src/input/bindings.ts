@@ -201,6 +201,33 @@ export class Bindings {
     this.save()
   }
 
+  /**
+   * Put ONE device's bindings back to the defaults, leaving the other alone.
+   *
+   * The settings screen shows a page per device, and a single global "restore
+   * controls" on both of them would be two rows doing the same thing — which
+   * is exactly the confusion the split exists to remove. A player on the
+   * Gamepad page means their pad.
+   *
+   * Built by rewriting each override rather than deleting it: an override
+   * holds both devices' bindings for one action, so restoring half of it means
+   * keeping the other half and taking this half from the defaults. An action
+   * whose override ends up matching the default is dropped entirely, which is
+   * what keeps `isDefault` honest and the stored blob sparse.
+   */
+  resetDevice(kind: DeviceKind): void {
+    for (const [actionId, list] of Object.entries(this.overrides)) {
+      const kept = list.filter((b) => classOf(b) !== kind)
+      const restored = (this.defaults[actionId] ?? []).filter((b) => classOf(b) === kind)
+      const next = [...kept, ...restored]
+      const def = this.defaults[actionId] ?? []
+      const same = next.length === def.length && next.every((b) => def.some((d) => sameBinding(d, b)))
+      if (same) delete this.overrides[actionId]
+      else this.overrides[actionId] = next
+    }
+    this.save()
+  }
+
   resetAll(): void {
     this.overrides = {}
     this.save()

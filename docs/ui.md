@@ -111,9 +111,9 @@ export function lootTab(items: () => readonly Item[]): TabModel {
 }
 ```
 
-`rows` is a **function of the selected rail index**, called every frame — it
-reads live state rather than caching a snapshot, and the `rev` decides whether
-any of it gets rasterised. Four row kinds: `info` and `note` are read-only,
+`rows` is a **function of the selected rail index and sub-tab**, called every
+frame — it reads live state rather than caching a snapshot, and the `rev`
+decides whether any of it gets rasterised. Four row kinds: `info` and `note` are read-only,
 `control` and `action` are focusable (`isFocusable`), and the shell builds its
 focus graph from that predicate alone. A fifth kind would need a fifth answer
 to "what does Left/Right do to it".
@@ -149,9 +149,46 @@ and default. Three rules the file enforces:
 - **Every key gets a default and a reader.** `ui-settings.test.ts` asserts the
   three lists match — a key with no default reads `undefined` on a fresh
   profile, and a default with no reader is a value nothing can apply.
+- **A Controls setting belongs to a DEVICE page.** Mouse things on Keyboard &
+  Mouse, stick/rumble/aim-assist things on Gamepad. A setting that genuinely
+  applies to both (Invert Y) is declared ONCE and put in both pages' groups —
+  sharing the object is what stops the two pages drifting into two settings,
+  and it is why the unique-id rule is per page rather than global.
 - **Graphics settings are NOT declared here.** They come from the
   `SettingSpec[]` the world's environment declares (ADR 0016), which is the same
   list the dev panel reads its tier from. Two sources would disagree.
+
+### Give a category SUB-TABS
+
+A third navigation level, inside one rail category
+([ADR 0022](decisions/0022-controls-are-split-by-device.md)) — Controls holds a
+page per device. Declare `pages` instead of `groups` and the strip draws itself:
+
+```ts
+{
+  id: 'controls',
+  label: 'Controls',
+  pages: [
+    { label: 'Keyboard & Mouse', groups: [...] },
+    { label: 'Gamepad', groups: [...] },
+  ],
+}
+```
+
+Three things worth knowing before reaching for it:
+
+- **Only when there are two or more.** A strip with one segment is furniture —
+  a single-page category uses `groups` and gets no strip at all. `groups` and
+  `pages` are both optional so neither is ever written as an empty array it
+  does not mean.
+- **It needs no navigation rules.** `FocusGraph` derives neighbours
+  geometrically, so Up reaches the tabs and Down reaches the rows because that
+  is where they are. `withSubtabs` takes the band off the top of the content
+  column; `menuFocus` takes the segments and puts them in a `subtabs` group,
+  which only decides where running off the end wraps to.
+- **The strip opens on the DEVICE in the player's hands** when a page label
+  says `keyboard`/`mouse` or `gamepad`/`controller`. A category whose pages are
+  not devices matches nothing and opens on its first, which is correct.
 
 ### Add or rebind an action
 

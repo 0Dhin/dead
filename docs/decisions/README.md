@@ -59,6 +59,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0019](0019-aim-assist-moves-the-crosshair.md) | Aim assist moves the crosshair, never the bullet |
 | [0020](0020-high-ground-is-content-not-a-navigation-hole.md) | High ground is content, not a navigation hole |
 | [0021](0021-a-mode-owns-its-inputs.md) | A mode owns its inputs; an action declares how it reaches the frame |
+| [0022](0022-controls-are-split-by-device.md) | Controls are split by device, behind a sub-tab strip |
 
 ## Ancestors (cited from this codebase)
 

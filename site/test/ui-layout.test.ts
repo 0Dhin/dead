@@ -5,6 +5,7 @@ import {
   clampOffset,
   menuChrome,
   menuFocus,
+  withSubtabs,
   readableColumn,
   rowCapacity,
   rowsIn,
@@ -192,13 +193,59 @@ describe('the menu fits, at every size', () => {
 })
 
 describe('the menu is fully navigable, at every size', () => {
+  it('takes the sub-tab strip off the content column, and only when there is one', () => {
+    // The strip is a THIRD navigation level inside one rail category (ADR
+    // 0022) — Controls holds a page per device. Most categories have none, and
+    // a chrome that always reserved the band would put a permanent empty gap
+    // above every other page to avoid a reflow that only happens when the
+    // player deliberately changes category.
+    for (const [fw, fh] of SIZES) {
+      const { w, h } = menuResponsive(fw, fh)
+      const c = menuChrome(w, h, TABS)
+      const none = withSubtabs(c.content, 0)
+      expect(none.list, `a strip appeared with no pages at ${fw}×${fh}`).toEqual(c.content)
+      expect(none.segs.length).toBe(0)
+
+      const two = withSubtabs(c.content, 2)
+      expect(two.segs.length).toBe(2)
+      // The list gives up exactly the strip and its gap — no more, or rows
+      // start disappearing off the bottom of a short screen.
+      expect(two.list.h, `the list did not shrink at ${fw}×${fh}`).toBeLessThan(c.content.h)
+      expect(two.list.y).toBeGreaterThan(two.strip.y + two.strip.h - 1e-6)
+      expect(two.list.y + two.list.h).toBeCloseTo(c.content.y + c.content.h, 5)
+      // Segments stay inside the column at every size, including the narrowest
+      // — a sub-tab that ran off the edge would be a page you cannot reach.
+      for (const s of two.segs) {
+        expect(s.x, `segment escapes left at ${fw}×${fh}`).toBeGreaterThanOrEqual(c.content.x - 1e-6)
+        expect(s.x + s.w, `segment escapes right at ${fw}×${fh}`).toBeLessThanOrEqual(c.content.x + c.content.w + 1e-6)
+      }
+    }
+  })
+
+  it('leaves rows where they were when a category has no strip', () => {
+    // "Nothing reflows" is this layout's rule. A strip moves the rows below it
+    // — which is fine, because arriving at a page with one IS a deliberate
+    // category change — but a page WITHOUT one must be pixel-identical to
+    // before the strip existed.
+    const { w, h } = menuResponsive(1920, 1080)
+    const c = menuChrome(w, h, TABS)
+    expect(withSubtabs(c.content, 0).list).toEqual(c.content)
+  })
+
   it('never dead-ends and never strands a control', () => {
     for (const [fw, fh] of SIZES) {
       const { w, h } = menuResponsive(fw, fh)
       const c = menuChrome(w, h, TABS)
       const rail = rowsIn(c.rail, 6)
-      const rows = rowsIn(c.content, Math.min(9, rowCapacity(c.content)))
-      const { graph } = menuFocus(c, rail, rows)
+      // WITH the sub-tab strip present, because that is the hardest shape the
+      // graph has to answer for: four regions rather than three. The strip
+      // needs no navigation rules of its own — `FocusGraph` derives neighbours
+      // geometrically — and this is what proves it. Rows come from the column
+      // the strip LEFT, or they would overlap it and the geometry under test
+      // would be one no screen ever draws.
+      const sub = withSubtabs(c.content, 2)
+      const rows = rowsIn(sub.list, Math.min(9, rowCapacity(sub.list)))
+      const { graph } = menuFocus(c, rail, rows, { subRects: sub.segs })
       expect(graph.size).toBeGreaterThan(2)
 
       // No dead ends.

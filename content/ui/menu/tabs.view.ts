@@ -30,8 +30,17 @@ export interface TabModel {
   readonly label: string
   /** Category names down the rail. Empty means the tab uses the full width. */
   readonly rail: readonly string[]
-  /** Rows for the selected rail entry. */
-  rows(railIndex: number): readonly MenuRow[]
+  /**
+   * Sub-tab labels for the selected rail entry, or empty for no strip.
+   *
+   * A THIRD level of navigation, which this file's header is otherwise wary
+   * of — but it is not a second focus graph, only three more nodes in the one
+   * that exists, because `FocusGraph` derives neighbours geometrically
+   * (ADR 0022). Controls is the only user: a page per device.
+   */
+  subtabs?(railIndex: number): readonly string[]
+  /** Rows for the selected rail entry, and its selected sub-tab. */
+  rows(railIndex: number, subIndex: number): readonly MenuRow[]
   /** A region the panel leaves UNPAINTED so the world shows through — the
    *  character well on HOME. Fraction of the content column. */
   readonly well?: { x: number; y: number; w: number; h: number }
@@ -77,6 +86,10 @@ export function emptyTab(id: string, label: string, note: string): TabModel {
   }
 }
 
+/** The category at a rail index, clamped. */
+const catAt = (cats: readonly Category[], i: number): Category | undefined =>
+  cats[Math.max(0, Math.min(cats.length - 1, i))]
+
 export function settingsTab(categories: () => readonly Category[]): TabModel {
   return {
     id: 'settings',
@@ -84,17 +97,24 @@ export function settingsTab(categories: () => readonly Category[]): TabModel {
     get rail() {
       return categories().map((c) => c.label)
     },
-    rows: (railIndex) => {
-      const cats = categories()
-      const cat = cats[Math.max(0, Math.min(cats.length - 1, railIndex))]
+    subtabs: (railIndex) => catAt(categories(), railIndex)?.pages?.map((p) => p.label) ?? [],
+    rows: (railIndex, subIndex) => {
+      const cat = catAt(categories(), railIndex)
       if (!cat) return []
-      if (cat.groups.length === 0) return [{ kind: 'note', text: cat.empty ?? 'Nothing here yet.' }]
+      // A category with pages shows the selected one; one without shows its
+      // groups. Clamped rather than trusted: the shell resets `subIndex` when
+      // the rail moves, and a clamp here means a stale one is a wrong page
+      // rather than an empty screen.
+      const groups = cat.pages
+        ? (cat.pages[Math.max(0, Math.min(cat.pages.length - 1, subIndex))]?.groups ?? [])
+        : (cat.groups ?? [])
+      if (groups.length === 0) return [{ kind: 'note', text: cat.empty ?? 'Nothing here yet.' }]
       const out: MenuRow[] = []
-      for (const g of cat.groups) {
+      for (const g of groups) {
         // A group header is drawn as a note row, which is also what makes it
         // unfocusable — navigation should step between things you can change,
         // not pause on every heading.
-        if (cat.groups.length > 1) out.push({ kind: 'note', text: g.label })
+        if (groups.length > 1) out.push({ kind: 'note', text: g.label })
         for (const c of g.controls) out.push({ kind: 'control', control: c })
         // Actions last within their group: a row that DOES something sitting
         // among rows that hold a value invites pressing it while scanning.

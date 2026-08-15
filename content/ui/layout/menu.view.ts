@@ -69,6 +69,38 @@ export interface MenuChrome {
   readonly footer: Rect
 }
 
+/**
+ * The content column, with a SUB-TAB strip taken off its top.
+ *
+ * A second level of tabs, inside one rail category — Controls holds a page per
+ * device (ADR 0022). Kept as a separate function rather than folded into
+ * `menuChrome` because most categories have no strip at all, and a chrome that
+ * always reserved the band would put a permanent empty gap above every other
+ * page to avoid a reflow that only ever happens when the player deliberately
+ * changes category.
+ *
+ * `count` 0 means no strip: the column is returned whole and the segments are
+ * empty, so a caller never has to branch on whether one exists.
+ */
+export function withSubtabs(content: Rect, count: number): { strip: Rect; list: Rect; segs: readonly Rect[] } {
+  if (count <= 0) return { strip: rect(content.x, content.y, content.w, 0), list: content, segs: [] }
+  const h = Math.round(SUBTAB_H)
+  const [strip, list] = splitTop(content, h, SPACE.s3)
+  // Segments are laid from a FIXED width, capped by the column — the same call
+  // the top tab strip makes, and for the same reason: sharing the width
+  // equally would resize every segment when a third arrived, moving the two
+  // the player already knows.
+  const segW = Math.min(SUBTAB_W, strip.w / Math.max(1, count))
+  return { strip, list, segs: cols(rect(strip.x, strip.y, segW * count, strip.h), count, 0) }
+}
+
+/** The strip's own height and the width of one segment. Shorter and narrower
+ *  than the top tab bar: it is a refinement WITHIN a page, and a sub-tab that
+ *  competed with the tab above it for weight would read as a second top-level
+ *  navigation rather than as a filter on this one. */
+const SUBTAB_H = 30
+const SUBTAB_W = 168
+
 export function menuChrome(w: number, h: number, tabCount: number, headerInset = 0): MenuChrome {
   const k = chromeScale(h)
   const pad = Math.round(PAD * k)
@@ -238,7 +270,7 @@ export function pageTo(thumb: Rect, clickY: number, offset: number, shown: numbe
  *
  * A parser makes that unrepresentable rather than merely fixed.
  */
-export type FocusKind = 'tab' | 'rail' | 'row'
+export type FocusKind = 'tab' | 'sub' | 'rail' | 'row'
 export interface FocusRef {
   readonly kind: FocusKind
   readonly index: number
@@ -253,7 +285,7 @@ export function parseFocus(id: string | null | undefined): FocusRef | null {
   const sep = id.indexOf(':')
   if (sep < 0) return null
   const kind = id.slice(0, sep)
-  if (kind !== 'tab' && kind !== 'rail' && kind !== 'row') return null
+  if (kind !== 'tab' && kind !== 'sub' && kind !== 'rail' && kind !== 'row') return null
   const index = Number(id.slice(sep + 1))
   return Number.isInteger(index) && index >= 0 ? { kind, index } : null
 }
@@ -280,6 +312,7 @@ export function entryFocus(graph: FocusGraph): string | null {
 export interface MenuFocus {
   readonly graph: FocusGraph
   readonly tabIds: readonly string[]
+  readonly subIds: readonly string[]
   readonly railIds: readonly string[]
   readonly rowIds: readonly string[]
 }
@@ -300,10 +333,11 @@ export function menuFocus(
   chrome: MenuChrome,
   railRects: readonly Rect[],
   rowRects: readonly Rect[],
-  opts: { railDisabled?: readonly boolean[]; rowDisabled?: readonly boolean[] } = {},
+  opts: { subRects?: readonly Rect[]; rowDisabled?: readonly boolean[] } = {},
 ): MenuFocus {
   const b = new FocusBuilder()
   const tabIds: string[] = []
+  const subIds: string[] = []
   const railIds: string[] = []
   const rowIds: string[] = []
   chrome.tabs.forEach((r, i) => {
@@ -311,17 +345,27 @@ export function menuFocus(
     tabIds.push(id)
     b.add(id, r, 'tabs')
   })
+  // The sub-tab strip needs no navigation rules of its own: `FocusGraph`
+  // derives neighbours GEOMETRICALLY and a group name only decides where
+  // running off the end wraps to. The strip sits above the rows and below the
+  // tabs, so Down reaches a row and Up reaches a tab because that is where
+  // they are.
+  ;(opts.subRects ?? []).forEach((r, i) => {
+    const id = focusIdOf('sub', i)
+    subIds.push(id)
+    b.add(id, r, 'subtabs')
+  })
   railRects.forEach((r, i) => {
     const id = focusIdOf('rail', i)
     railIds.push(id)
-    b.add(id, r, 'rail', opts.railDisabled?.[i] ?? false)
+    b.add(id, r, 'rail')
   })
   rowRects.forEach((r, i) => {
     const id = focusIdOf('row', i)
     rowIds.push(id)
     b.add(id, r, 'rows', opts.rowDisabled?.[i] ?? false)
   })
-  return { graph: b.build(), tabIds, railIds, rowIds }
+  return { graph: b.build(), tabIds, subIds, railIds, rowIds }
 }
 
 /**

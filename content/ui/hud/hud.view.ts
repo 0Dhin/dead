@@ -409,6 +409,7 @@ export class ColdLightHud implements Hud {
     // keys), and four reads of a cached string is not a cost worth a
     // subscription mechanism.
     input.lookSens = settings.lookSens()
+    input.padSens = settings.padSens()
     input.invertY = settings.invertY()
     const pad = input.pad.tuning
     pad.deadzone = settings.padDeadzone()

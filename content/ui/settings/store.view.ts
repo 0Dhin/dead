@@ -50,7 +50,13 @@ export const KEY = {
   damageWash: 'ui.damageWash',
   hudScale: 'ui.hudScale',
   showStats: 'ui.showStats',
+  // The MOUSE's sensitivity, and it keeps the original key on purpose: this
+  // setting used to apply to both devices, so every existing player has a
+  // value under it — one they almost certainly tuned with a mouse in their
+  // hand. Renaming it to `input.mouseSens` would be tidier and would silently
+  // put all of them back to 1.
   lookSens: 'input.lookSens',
+  padSens: 'input.padSens',
   invertY: 'input.invertY',
   padDeadzone: 'input.padDeadzone',
   padCurve: 'input.padCurve',
@@ -72,6 +78,7 @@ export const DEFAULTS = {
   hudScale: 1,
   showStats: false,
   lookSens: 1,
+  padSens: 1,
   invertY: false,
   padDeadzone: 0.12,
   padCurve: 1.6,
@@ -109,6 +116,7 @@ export const settings = {
   hudScale: () => Math.max(0.75, Math.min(1.5, num(KEY.hudScale, DEFAULTS.hudScale))),
   showStats: () => bool(KEY.showStats, DEFAULTS.showStats),
   lookSens: () => Math.max(0.2, Math.min(3, num(KEY.lookSens, DEFAULTS.lookSens))),
+  padSens: () => Math.max(0.2, Math.min(3, num(KEY.padSens, DEFAULTS.padSens))),
   invertY: () => bool(KEY.invertY, DEFAULTS.invertY),
   padDeadzone: () => Math.max(0, Math.min(0.4, num(KEY.padDeadzone, DEFAULTS.padDeadzone))),
   padCurve: () => Math.max(1, Math.min(3, num(KEY.padCurve, DEFAULTS.padCurve))),
@@ -128,6 +136,7 @@ export function resetAll(): void {
   setNum(KEY.hudScale, DEFAULTS.hudScale)
   setBool(KEY.showStats, DEFAULTS.showStats)
   setNum(KEY.lookSens, DEFAULTS.lookSens)
+  setNum(KEY.padSens, DEFAULTS.padSens)
   setBool(KEY.invertY, DEFAULTS.invertY)
   setNum(KEY.padDeadzone, DEFAULTS.padDeadzone)
   setNum(KEY.padCurve, DEFAULTS.padCurve)

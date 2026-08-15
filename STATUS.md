@@ -9,7 +9,7 @@ that way again, cut it again.)*
 [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers, custom
 domain owned by `wrangler.jsonc` — and it is now **two builds behind**,
 serving CONTENT `06119df25735bcdb` against a tree at `594ab844129602af`.
-**762 tests** passing across six suites (+6 opt-in skipped), typecheck + check
+**773 tests** passing across six suites (+6 opt-in skipped), typecheck + check
 clean, goldens byte-identical, golden-parity 18/18, CONTENT
 **`594ab844129602af`** — moved by the control-scheme pass below (two new
 `InputFrame` channels and the pawn's seat behaviour; the hub and every open tab
@@ -148,6 +148,59 @@ this change — which is the point of reviewing a mechanism rather than a diff.
   the confusion the per-mode grouping exists to remove. The direction is in
   the label now (`↑ ↓ ← →`), and the invariant is a test: **no two rows in one
   group may show the same glyph.**
+
+### CONTROLS IS ONE PAGE PER DEVICE, and Keybinds is gone
+
+**2026-08-15 · [ADR 0022](docs/decisions/0022-controls-are-split-by-device.md).**
+Control configuration was spread over two rail categories that divided along no
+line a player would draw: **Controls** held a "Look" group beside a "Gamepad"
+group with nothing saying which applied to what, and **Keybinds** printed BOTH
+devices' glyphs on every row (`W · L Stick ↑`). A controller player scrolled
+past mouse settings to reach their deadzone; a keyboard player read a pad glyph
+on every line they would never press. And a rebind took **whatever you pressed
+next**, which is ambiguous by construction when the row belongs to both.
+
+Now: **Settings → Controls → [Keyboard & Mouse | Gamepad]**, and the strip
+**opens on the device in your hands**. Keybinds is deleted, folded in.
+
+**This reverses a written decision, which is worth saying out loud.** The
+rebind painter argued against splitting on two grounds, and both had expired:
+*"a row that showed only the device you happen to be holding cannot show you
+that you have just overwritten the other one"* — impossible since `rebind()`
+started replacing per device class — and *"splitting would lean harder on the
+windowing than the information is worth"*, which was wrong on inspection: 24
+actions is 24 rows per page either way, and the windowing was fixed first.
+
+- **The strip is a fourth focus region and cost almost nothing**, because
+  `FocusGraph` derives neighbours GEOMETRICALLY — Up reaches the tabs and Down
+  reaches the rows because that is where they are. `tabs.view.ts` warns that a
+  second focus graph is a second chance to strand a control; this is not a
+  second graph, it is three more nodes in the one that exists, and
+  `ui-layout.test.ts` asserts no dead ends with it present at every size.
+- **A row owns one device, and so does its capture.** On the Gamepad page a key
+  press does nothing; on the Keyboard page a pad press does nothing. Escape
+  cancels on both — it is the one key that can never be bound, and on the pad
+  page it is the only cancel a keyboard owner has. The countdown is drawn only
+  for a pad capture, since that timeout is the pad's own reason for existing.
+- **Sensitivity splits per device; Invert Y does not.** They already scaled
+  different baselines (0.0023 for a mouse, 2.6 rad/s for a stick), so one
+  slider was always doing two jobs. Invert is a fact about the player rather
+  than the instrument, so it is ONE control object shown on both pages —
+  which is why the unique-id test became per-page: a global rule would have
+  been asserting the opposite of the design.
+- **Restore is per device** (`resetDevice`), because one global restore on both
+  pages would be two rows doing the same thing.
+- **Every verb appears on both pages**, including ones unbound there — the
+  digit slots on Gamepad, reach on Keyboard. Hiding a row because it has no
+  binding is what makes the missing binding unaddable.
+
+**Kept honest:** the `input.lookSens` key stays the MOUSE one. Renaming it
+would be tidier and would silently revert every existing player to 1 — ADR
+0021's orphaned-override rule, applied to a setting.
+
+**+6 tests**, CONTENT unmoved (client and view code only). **Unwatched**: the
+strip has not been seen on a screen, so whether it reads as a strip rather than
+as two more rows is still open.
 
 ### …and the menu's scrollbars could not be scrolled
 

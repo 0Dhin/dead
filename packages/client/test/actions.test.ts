@@ -575,3 +575,46 @@ describe('a long press guards what a tap should not do', () => {
     expect(h.map.bits(), 'three taps became a hold').toBe(0)
   })
 })
+
+describe('restoring one device leaves the other alone', () => {
+  it('puts a rebound key back without touching the pad, and the reverse', () => {
+    // The settings screen shows a page per device (ADR 0022), so its restore
+    // has to be per device too — one global "restore controls" on both pages
+    // would be two rows doing the same thing, which is the ambiguity the split
+    // exists to remove.
+    const h = harness()
+    h.map.bindings.rebind('jump', { device: 'key', code: 'KeyJ' })
+    h.map.bindings.rebind('jump', { device: 'pad', code: PAD.R3 })
+    expect(h.map.glyph('jump', 'kbm')).toBe('J')
+    expect(h.map.glyph('jump', 'pad')).toBe('R3')
+
+    h.map.bindings.resetDevice('kbm')
+    expect(h.map.glyph('jump', 'kbm'), 'the key did not go back').toBe('Space')
+    expect(h.map.glyph('jump', 'pad'), 'restoring the keyboard ate the pad').toBe('R3')
+
+    h.map.bindings.resetDevice('pad')
+    expect(h.map.glyph('jump', 'pad')).toBe('A')
+    expect(h.map.glyph('jump', 'kbm')).toBe('Space')
+  })
+
+  it('drops the override entirely once nothing is left of it', () => {
+    // Otherwise a player who rebinds and restores keeps a stored blob that
+    // merely happens to equal the default — and `isDefault` starts lying,
+    // which is what a "reset" row reads its state from.
+    const h = harness()
+    h.map.bindings.rebind('lights', { device: 'key', code: 'KeyL' })
+    expect(h.map.bindings.isDefault('lights')).toBe(false)
+    h.map.bindings.resetDevice('kbm')
+    expect(h.map.bindings.isDefault('lights'), 'a restored binding still reads as customised').toBe(true)
+  })
+
+  it('leaves a STICK binding alone, because nothing on that device could restore it', () => {
+    // Movement's stick binding is not something a capture can produce, so it
+    // is not something a device restore should have to reproduce either — the
+    // same rule `rebind()` follows one level down.
+    const h = harness()
+    h.map.bindings.rebind('moveForward', { device: 'pad', code: PAD.DUP })
+    h.map.bindings.resetDevice('pad')
+    expect(h.map.glyph('moveForward', 'pad'), 'the stick did not come back').toBe('L Stick ↑')
+  })
+})

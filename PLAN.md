@@ -118,8 +118,9 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       is left is smaller and wants eyes first: no drag on a SLIDER (a click
       sets it, holding and sweeping does not — the scrollbars grew a drag and
       the sliders did not, and they are the same gesture), the tab bar has no
-      direct shortcut (number keys, or a click-through from the wordmark), and
-      nothing is focused until the first nav press — on opening the menu AND now on
+      direct shortcut (number keys, or a click-through from the wordmark) —
+      **and the SUB-TAB strip has none either now, which is the same gap one
+      level down** — and nothing is focused until the first nav press — on opening the menu AND now on
       switching tabs, since null focus stopped silently resolving to the Home
       tab. Defensible, and correct for a mouse (hover fills it in immediately),
       but a pad player sees a screen with no cursor on it.

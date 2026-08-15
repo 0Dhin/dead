@@ -256,7 +256,12 @@ describe('a pad can reach both ends of the camera', () => {
 
 describe('every settings control is operable without a pointer', () => {
   const cats = buildSettings(fakeSpecs(), new ActionMap(ACTIONS, BINDINGS, stubRaw()))
-  const controls: Control[] = cats.flatMap((c) => c.groups.flatMap((g) => [...g.controls]))
+  // Across sub-tab PAGES as well as groups (ADR 0022) — Controls is a page per
+  // device now, and a walk that only knew about `groups` would silently stop
+  // checking every control on the screen a pad player uses most.
+  const controls: Control[] = cats.flatMap((c) =>
+    (c.pages ? c.pages.flatMap((p) => [...p.groups]) : (c.groups ?? [])).flatMap((g) => [...g.controls]),
+  )
 
   it('has controls to operate', () => {
     expect(controls.length).toBeGreaterThan(0)

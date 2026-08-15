@@ -49,10 +49,23 @@ export class InputController {
    * last wins, and the loser is silently the player's setting.
    */
   sensScale = 1
-  /** The player's look sensitivity, from the settings screen. Applies to BOTH
-   *  devices — the pad's stock rate is separate (`DEFAULT_LOOK_RATE`), so this
-   *  scales each from its own baseline. */
+  /**
+   * The player's look sensitivity, ONE PER DEVICE, from the settings screen.
+   *
+   * It used to be a single number applied to both, scaling each from its own
+   * baseline (`SENSITIVITY` 0.0023 for a mouse, `DEFAULT_LOOK_RATE` 2.6 for a
+   * stick). That is defensible arithmetic and a poor setting: a mouse and a
+   * stick are different instruments, tuned at different times against
+   * different muscles, and one slider meant a player who fixed their aim on
+   * one device broke it on the other with nothing on screen to say so. Every
+   * game that ships both offers two numbers.
+   *
+   * Deliberately NOT the same shape as {@link invertY}, which stays one field
+   * for the opposite reason: inverting is a fact about the player, not about
+   * the instrument.
+   */
   lookSens = 1
+  padSens = 1
   /** Invert the vertical look, on both devices. One preference, one field: a
    *  player who inverts their look means it for whatever is in their hands, and
    *  two flags is how you end up inverted on one device and not the other. */
@@ -274,7 +287,7 @@ export class InputController {
       // was mouse-only, which is the same shape as the four settings that had
       // a reader and no call site — a writer with only one of its two
       // consumers, and nothing that could notice.
-      const s = this.lookSens * this.sensScale
+      const s = this.padSens * this.sensScale
       // Aim assist rides the same two numbers: friction while the reticle is
       // near a target, then a pull toward it that is GATED on the stick
       // actually moving. Both shape the look before `sample()` reads it, so

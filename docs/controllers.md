@@ -7,9 +7,15 @@ input layer is shaped this way read
 addenda are corrections made against real hardware and are the faster read
 before changing anything near engagement.
 
-The bindings/keybinds half — adding a verb, adding a setting, what the menu
-does — is in [ui.md](ui.md). This doc is the **device**: reading it,
-diagnosing it, and the traps that only appear with one in your hands.
+The bindings half — adding a verb, adding a setting, what the menu does — is in
+[ui.md](ui.md). This doc is the **device**: reading it, diagnosing it, and the
+traps that only appear with one in your hands.
+
+**Where a player finds all of this:** Settings → Controls → **Gamepad**. Every
+pad setting and every pad binding is on that one page, and the strip opens on it
+by itself when a controller is what you are holding
+([ADR 0022](decisions/0022-controls-are-split-by-device.md)). Its keyboard twin
+holds the mouse half; the two share nothing but Invert Y.
 
 ---
 

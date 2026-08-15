@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { ActionMap, Bindings, STOCK_ACTIONS, STOCK_BINDINGS, type SettingSpec } from '@schizo/client'
 import type { GamepadReader } from '@schizo/client'
-import { buildSettings, type Control } from '../../content/ui/settings/schema.view'
+import { buildSettings, type Control, type Group, type Page } from '../../content/ui/settings/schema.view'
 import { DEFAULTS, KEY, settings } from '../../content/ui/settings/store.view'
 
 /**
@@ -35,14 +35,20 @@ function fakeSpecs(): SettingSpec[] {
   ]
 }
 
+/** Every group a category holds, across its sub-tab pages if it has any.
+ *  One reader, because a category is now "groups OR pages" and every caller
+ *  that forgot the second half would quietly see an empty Controls. */
+const groupsOf = (cat: { groups?: readonly Group[]; pages?: readonly Page[] } | undefined): readonly Group[] =>
+  cat === undefined ? [] : cat.pages ? cat.pages.flatMap((p) => [...p.groups]) : (cat.groups ?? [])
+
 const allControls = (cats: ReturnType<typeof buildSettings>): Control[] =>
-  cats.flatMap((c) => c.groups.flatMap((g) => [...g.controls]))
+  cats.flatMap((c) => groupsOf(c).flatMap((g) => [...g.controls]))
 
 /** A category's controls, wherever its groups happen to sit — indexing
  *  `groups[0]` breaks the day a category gains a row above its first one, and
  *  it did. */
 const controlsOf = (cats: ReturnType<typeof buildSettings>, id: string): Control[] =>
-  cats.find((c) => c.id === id)?.groups.flatMap((g) => [...g.controls]) ?? []
+  groupsOf(cats.find((c) => c.id === id)).flatMap((g) => [...g.controls])
 
 describe('the settings frame', () => {
   const map = fakeMap()
@@ -52,9 +58,10 @@ describe('the settings frame', () => {
     // Empty categories are BUILT and marked rather than hidden: a category
     // that appears the day its first control lands moves every category below
     // it, and a player who learned where Controls sits finds HUD there.
-    expect(cats.map((c) => c.id)).toEqual(['gameplay', 'graphics', 'audio', 'controls', 'keybinds', 'hud'])
+    // Keybinds is GONE, folded into Controls as a page per device (ADR 0022).
+    expect(cats.map((c) => c.id)).toEqual(['gameplay', 'graphics', 'audio', 'controls', 'hud'])
     for (const c of cats) {
-      if (c.groups.length === 0) expect(c.empty, `${c.id} is empty and unmarked`).toBeTruthy()
+      if (groupsOf(c).length === 0) expect(c.empty, `${c.id} is empty and unmarked`).toBeTruthy()
     }
   })
 
@@ -113,16 +120,18 @@ describe('the settings frame', () => {
     // because that is where somebody looks for it, and FIRST, because a reset
     // nobody can find is not much of a reset. `settingsTab` draws a group's
     // actions after its controls, so being first means being its own group.
-    const firstAction = (id: string): string | undefined => {
-      const cat = cats.find((c) => c.id === id)
-      return cat?.groups[0]?.actions?.[0]?.id
-    }
-    expect(firstAction('graphics'), 'graphics does not open with its restore').toBe('resetSettings')
-    expect(firstAction('controls'), 'controls does not open with its restore').toBe('resetBindings')
-    // …and each is alone in its group, so it is never interleaved with rows
-    // that merely hold a value.
-    for (const id of ['graphics', 'controls']) {
-      expect(cats.find((c) => c.id === id)?.groups[0]?.controls, `${id} mixes its restore with controls`).toEqual([])
+    const graphics = cats.find((c) => c.id === 'graphics')!
+    expect(graphics.groups?.[0]?.actions?.[0]?.id, 'graphics does not open with its restore').toBe('resetSettings')
+    expect(graphics.groups?.[0]?.controls, 'graphics mixes its restore with controls').toEqual([])
+    // EVERY Controls page opens with its OWN device's restore. One global
+    // restore repeated on both pages would be two rows doing the same thing,
+    // which is the ambiguity the device split exists to remove.
+    const controls = cats.find((c) => c.id === 'controls')!
+    expect(controls.pages?.length, 'Controls lost its device pages').toBe(2)
+    for (const page of controls.pages ?? []) {
+      const first = page.groups[0]
+      expect(first?.actions?.[0]?.id, `${page.label} does not open with its restore`).toMatch(/^resetBindings\./)
+      expect(first?.controls, `${page.label} mixes its restore with controls`).toEqual([])
     }
   })
 
@@ -132,20 +141,31 @@ describe('the settings frame', () => {
     const specs: SettingSpec[] = [{ ...fakeSpecs()[0]!, onSelect: () => {} }]
     const build = () => buildSettings(specs, fakeMap())
     const find = (cats: ReturnType<typeof buildSettings>, id: string) =>
-      cats.flatMap((c) => c.groups.flatMap((g) => [...(g.actions ?? [])])).find((a) => a.id === id)!
+      cats.flatMap((c) => groupsOf(c).flatMap((g) => [...(g.actions ?? [])])).find((a) => a.id === id)!
 
-    const first = find(build(), 'resetBindings')
+    const first = find(build(), 'resetBindings.kbm')
     expect(first.hint?.(), 'armed before it was pressed').toBeFalsy()
     first.run()
     // Re-built, as the shell rebuilds it — the arm has to outlive the closure.
-    expect(find(build(), 'resetBindings').hint?.(), 'the arm did not survive a rebuild').toBe('Press again')
-    find(build(), 'resetBindings').run()
-    expect(find(build(), 'resetBindings').hint?.(), 'still armed after firing').toBeFalsy()
+    expect(find(build(), 'resetBindings.kbm').hint?.(), 'the arm did not survive a rebuild').toBe('Press again')
+    find(build(), 'resetBindings.kbm').run()
+    expect(find(build(), 'resetBindings.kbm').hint?.(), 'still armed after firing').toBeFalsy()
   })
 
-  it('gives every control a unique id', () => {
-    const ids = allControls(cats).map((c) => c.id)
-    expect(new Set(ids).size, 'duplicate control ids').toBe(ids.length)
+  it('gives every control a unique id WITHIN the page it is drawn on', () => {
+    // Per PAGE, not globally, and the exception is deliberate: Invert Y is one
+    // control object shown on both Controls pages, because inverting is a fact
+    // about the player rather than about the instrument (ADR 0022). Sharing
+    // the object is what guarantees the two cannot drift into two settings —
+    // so a global uniqueness rule would be asserting the opposite of what the
+    // design wants. Within one rendered list, ids must still not collide.
+    for (const cat of cats) {
+      const pages = cat.pages ?? [{ label: cat.id, groups: cat.groups ?? [] }]
+      for (const page of pages) {
+        const ids = page.groups.flatMap((g) => g.controls.map((c) => c.id))
+        expect(new Set(ids).size, `duplicate control ids on ${cat.id}/${page.label}`).toBe(ids.length)
+      }
+    }
   })
 
   it('keeps every slider default inside its own range, on a step boundary', () => {
@@ -166,27 +186,52 @@ describe('the settings frame', () => {
    *  grouped by mode since ADR 0021 — one flat list showed the same glyph on
    *  two rows (RT fires on foot and accelerates in a car) with nothing saying
    *  why, and the first thing a player does with that is "fix" one of them. */
-  const bindRows = (): string[] =>
-    (cats.find((c) => c.id === 'keybinds')?.groups ?? [])
-      .flatMap((g) => [...g.controls])
-      .map((c) => (c.kind === 'rebind' ? c.action : ''))
+  const bindPages = (): readonly Page[] => cats.find((c) => c.id === 'controls')?.pages ?? []
+  const bindRows = (page: Page): string[] =>
+    page.groups.flatMap((g) => [...g.controls]).map((c) => (c.kind === 'rebind' ? c.action : '')).filter(Boolean)
 
-  it('offers a rebind row for every non-fixed action, and only those', () => {
-    const offered = bindRows().sort()
+  it('offers a rebind row for every non-fixed action on EVERY device page', () => {
+    // Both pages list every bindable verb, including ones with no binding on
+    // that device — `reachIn` is pad-only today and the digit slots are
+    // keyboard-only. They read "Unbound" and can be bound, which is the point:
+    // hiding a row because it has no binding is what makes the missing binding
+    // unaddable (ADR 0022).
     const expected = STOCK_ACTIONS.filter((a) => !a.fixed)
       .map((a) => a.id)
       .sort()
-    expect(offered).toEqual(expected)
+    const pages = bindPages()
+    expect(pages.length, 'Controls lost its device pages').toBe(2)
+    for (const page of pages) {
+      expect(bindRows(page).sort(), `${page.label} does not offer every verb`).toEqual(expected)
+    }
   })
 
-  it('gives each action exactly ONE row, however many modes it is live in', () => {
+  it('gives each action exactly ONE row per page, however many modes it is live in', () => {
     // The grouping's own failure mode, and it is the kind that looks like a
     // feature: `menu` and `cameraFraming` are live in every context, so a
     // naive per-mode filter lists them once per mode and the player gets three
     // rows that all rebind the same thing — change one and the other two
-    // appear not to have taken.
-    const rows = bindRows()
-    expect(rows.length, 'an action was listed under more than one mode').toBe(new Set(rows).size)
+    // appear not to have taken. The `listed` set is rebuilt PER PAGE, which is
+    // the other half: shared bookkeeping would empty the second page.
+    for (const page of bindPages()) {
+      const rows = bindRows(page)
+      expect(rows.length, `${page.label} lists an action twice`).toBe(new Set(rows).size)
+    }
+  })
+
+  it('shows each row ONE device — its page\'s — and never both', () => {
+    // A row used to print both glyphs ("W · L Stick ↑"), so a keyboard player
+    // read a pad glyph on every line. Each row now owns one device, which is
+    // also what its capture accepts.
+    for (const page of bindPages()) {
+      const want = /gamepad/i.test(page.label) ? 'pad' : 'kbm'
+      for (const g of page.groups) {
+        for (const c of g.controls) {
+          if (c.kind !== 'rebind') continue
+          expect(c.device, `${page.label}/${c.label} shows the wrong device`).toBe(want)
+        }
+      }
+    }
   })
 
   it('never shows the same glyph twice inside one group', () => {
@@ -198,14 +243,14 @@ describe('the settings frame', () => {
     // stick label naming only its AXIS printed "L Stick ↕" on both Move
     // forward and Move back, because an axis feeds two actions from opposite
     // halves of its travel. The direction belongs in the label.
-    for (const g of cats.find((c) => c.id === 'keybinds')?.groups ?? []) {
-      for (const device of ['kbm', 'pad'] as const) {
+    for (const page of bindPages()) {
+      for (const g of page.groups) {
         const seen = new Map<string, string>()
         for (const c of g.controls) {
           if (c.kind !== 'rebind') continue
-          const glyph = map.glyph(c.action, device)
-          if (!glyph) continue // deliberately device-specific (the digit row, reach)
-          expect(seen.get(glyph), `${g.label}/${device}: "${glyph}" is on both ${seen.get(glyph)} and ${c.label}`).toBeUndefined()
+          const glyph = map.glyph(c.action, c.device)
+          if (!glyph) continue // unbound on this device, and bindable
+          expect(seen.get(glyph), `${page.label}/${g.label}: "${glyph}" is on both ${seen.get(glyph)} and ${c.label}`).toBeUndefined()
           seen.set(glyph, c.label)
         }
       }
@@ -215,9 +260,11 @@ describe('the settings frame', () => {
   it('never offers to rebind menu navigation', () => {
     // Unbinding "move focus down" from inside the menu leaves no way to reach
     // the row that would put it back.
-    const actions = bindRows()
-    for (const nav of ['navUp', 'navDown', 'navLeft', 'navRight']) {
-      expect(actions, `${nav} is rebindable`).not.toContain(nav)
+    for (const page of bindPages()) {
+      const actions = bindRows(page)
+      for (const nav of ['navUp', 'navDown', 'navLeft', 'navRight']) {
+        expect(actions, `${nav} is rebindable`).not.toContain(nav)
+      }
     }
   })
 })
