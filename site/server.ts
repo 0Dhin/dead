@@ -47,7 +47,19 @@ const hub = await createHub({
   defs,
   bootstrap,
   pawnDef: 'pawn',
-  protectedDefs: ['ground'],
+  protectedDefs: ['ground', 'platform'],
+  // Everyone arrives ON THE PLATFORM — the match half of site/main.ts's
+  // `spawnPos`, and the two have to agree or solo and match would be
+  // different games. The stock hub spawn is a radius-8 ring, which is wider
+  // than the 10 m deck; 3.4 seats a full lobby on it without anybody landing
+  // on a gun (they are staged at radius ~1.8) or over the edge (the deck
+  // reaches 5.0, and a pawn is ~0.32 wide). Golden-angle strides so two
+  // joins in a row are never the same spot. See content/platform/entity.ts
+  // for why y is 5.
+  spawnPoint: (id: number): [number, number, number] => {
+    const angle = (id * 2.399963) % (Math.PI * 2)
+    return [3.4 * Math.cos(angle), 5, 3.4 * Math.sin(angle) + 6]
+  },
   identity: humanoidIdentity,
   seed: SEED,
   worldHash: CONTENT,

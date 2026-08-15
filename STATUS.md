@@ -5,22 +5,92 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-15.** `dev` and `main` are level, both pushed, and **the solo site
-is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
-Workers, custom domain owned by `wrangler.jsonc`, serving CONTENT
-`6f936fe3ca12626e`. **729 tests** passing across
-six suites (+6 opt-in skipped), typecheck + check clean, goldens
-byte-identical, golden-parity 18/18, CONTENT **`6f936fe3ca12626e`** — moved by
-the horde LOD fix below (a sim change, and it says so; the hub and every tab
-want a restart), and **unmoved by both input features since**, which is the
-proof they stayed client-side — **protocol v7**
-(exact-f32 parts — the v6 quantization was reverted; see net/state.ts).
+**2026-08-15.** `dev` and `main` are level, and **the solo site is LIVE at
+[dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers, custom
+domain owned by `wrangler.jsonc`. **The deployment is now one build behind**:
+it still serves CONTENT `6f936fe3ca12626e`, and the tree has moved to
+`06119df25735bcdb` for the starting platform below. **734 tests** passing
+across six suites (+6 opt-in skipped), typecheck + check clean, goldens
+byte-identical, golden-parity 18/18, CONTENT **`06119df25735bcdb`** — moved by
+the platform (a sim change, and it says so; the hub and every tab want a
+restart), and before it by the horde LOD fix, and **unmoved by every input
+feature between the two**, which is the proof they stayed client-side —
+**protocol v7** (exact-f32 parts — the v6 quantization was reverted; see
+net/state.ts).
 
 > **The largest owed item in the repo is EYES.** Everything from the horde
 > plan's phase 2 onward — the Director, the loiter, the flow field, the
 > population geography, dismemberment, wound gait, the gun poses, the
 > flashlight, the whole post stack and the new sky — is headless-green and
 > mostly unwatched. See **Owed to eyes** below; it front-runs everything.
+
+---
+
+## THE GAME STARTS ON A PLATFORM
+
+**2026-08-15 · [ADR 0020](docs/decisions/0020-high-ground-is-content-not-a-navigation-hole.md).**
+The opening was a scramble: a fresh pawn arrived on the plaza floor, empty-
+handed, inside the world the horde walks, with the two guns lying on the
+tarmac somewhere nearby. It now arrives on a **10 × 10 deck three metres up**
+with the deagle and the rifle a stride either side of where it lands — so the
+first thirty seconds are a look around and a choice of when to go down,
+instead of a search under pressure.
+
+**It is content, and the whole thing is one folder** (`content/platform/`) +
+two manifest lines + a re-stamp. The only framework touches are the two
+config seams that already existed for exactly this and one word beside them:
+`spawnPos` in `site/main.ts`, `spawnPoint` in `site/server.ts` (solo and match
+have to agree or they are different games), and `platform` joining ground and
+pawn in `protectedDefs`, because the place tool should not let you delete the
+floor every future spawn arrives on.
+
+**Every height in it is arithmetic off a number that already existed**, and
+writing them down is most of what the folder is:
+
+- **3.0 m of deck comes from the zombie's reach.** A swipe lands within
+  `SWIPE_LIFT` 2.0 m centre-to-centre, so the deck is sealed while
+  `DECK_TOP + CAPSULE_HALF − SWIPE_LIFT` clears the attacker's own centre —
+  at 3.0 that floor is 1.875 m against a body centre of `0.875 × height`. It
+  would take `height > 2.14` to reach it, and `MORPH_RANGE` caps at 2.0:
+  **not "no zombie we spawn" but no zombie this engine can build.** The
+  world's tallest walker is 1.12 and clears by nine tenths of a metre.
+- **The slab's underside at 2.25 comes from the FLOW FIELD**, and this is the
+  one that would have been silent. Goals are the players' own cells, so a
+  player on the deck puts the horde's only goal *under the slab*. The first
+  draft ringed the legs with a tie-beam at 1.1 m — inside the walker band
+  (0.35–2.0) — which walls that goal into an island and kills navigation
+  map-wide with nothing to see and no failing test. Eight 0.45 m legs with
+  four metres between them are the whole footprint's contribution now, and
+  `platform.test.ts` counts the open cells for exactly that reason.
+- **The stoop exists because the arithmetic could not see the floor.** The
+  slab edge is a textbook lip — the ledge catch probes forward at feet +
+  2.05/1.75/1.5, casts down from 0.35 above the hit, and a 3.0 m top answers
+  from feet 0.85 through 1.40, which a standing jump crosses twice. What that
+  misses is that **there is nowhere to stand when you jump**: the face starts
+  at 2.25 and a 1.75 m pawn walks in underneath it. Driven for real, the pawn
+  ran under the deck, wedged against a leg and bunny-hopped there forever. So
+  one face carries a solid pier from the ground to a cap flush with the deck.
+  One pier and not four: a structure with one way in has a front.
+
+**Watched live on the real GPU** (Chrome/WebGPU, `?horde=60`), which settled
+two things headless could not. The picture is right — you spawn on the deck,
+the yellow grip band reads from across the plaza, the guns are lying where
+they were staged, and the horde is *below you*, small, in the fog. And the
+perch is worth something: standing on it, untouched, while the pack pressed
+into the legs; **stepping off it, dead in about four seconds.** That contrast
+is the feature working, and it is also the answer to "is a sealed perch a
+fortress" — the deck is safe and nothing else is, including the hang on the
+way back up, which puts your centre 1.0 m below the lip and squarely back
+inside swipe range.
+
+**Two things NOT verified.** The stoop has not been seen from the plaza — the
+climb is pinned end to end through the real ledge-catch/hang/mantle pipeline
+by `platform.test.ts`, so it works, but whether it *reads* as the way up from
+the ground is a question for eyes I did not get. And the climb has not been
+felt with a hand on the keys: a tap-jump deliberately does not reach
+(`RELEASE_GRAVITY_MULT` 2.1 — that is the pawn's own variable jump height,
+not something the platform gets to opt out of), so the move wants a held
+Space, and whether that reads as demanding or as fiddly is a feel call.
 
 ---
 

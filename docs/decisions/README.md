@@ -57,6 +57,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0017](0017-the-ui-draws-itself-last.md) | The UI draws itself last: an in-scene interface, composited after the grade |
 | [0018](0018-bindings-are-client-side-and-contextual.md) | Bindings are client-side and contextual, and focus is a layout concern |
 | [0019](0019-aim-assist-moves-the-crosshair.md) | Aim assist moves the crosshair, never the bullet |
+| [0020](0020-high-ground-is-content-not-a-navigation-hole.md) | High ground is content, not a navigation hole |
 
 ## Ancestors (cited from this codebase)
 

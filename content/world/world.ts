@@ -44,6 +44,26 @@ import { BODY, dCos, dSin, qIdent, type SpawnSubmitter } from '@schizo/engine'
 const HORDE_DEFAULT = 100
 
 /**
+ * Where the starting platform stands, and how high its deck is.
+ *
+ * Both are LITERALS here rather than imports, and that is the portability
+ * rule doing its job: `content/platform/` is an entity folder, so nothing may
+ * reach into it (P1) — that is what makes the folder copyable into another
+ * site built on this kit. The warehouse's footprint is carried the same way
+ * (see the horde's exclusion box below). A comment would rot, so
+ * `site/test/platform.test.ts` reads the REAL deck off the spawned entity and
+ * fails if these drift from it.
+ *
+ * The z is the spawn circle's own centre — the pawn already arrived here
+ * before there was anything to arrive ON. Keeping the platform under the
+ * spawn rather than moving the spawn to the platform leaves every other
+ * distance on this map (the truck, the warehouse run, the fresh-spawn circle
+ * the curated pack is placed outside of) exactly as it was tuned.
+ */
+const PLATFORM_Z = 6
+const PLATFORM_DECK_TOP = 3.0
+
+/**
  * The starting world — identical everywhere, so it seeds both the hub and
  * the ?offline local sim through the same SpawnSubmitter contract. A curated
  * scene is a feature: items opt into the PALETTE by view data,
@@ -57,10 +77,24 @@ const HORDE_DEFAULT = 100
  */
 export function bootstrap(s: SpawnSubmitter, opts?: { horde?: number }): void {
   s.spawn('ground', [0, 0, 0], qIdent(), 0)
-  // The weapons cluster, east of the spawn line: pistol holsters on a hip,
-  // rifle slings across the back (E picks up whichever you're looking at).
-  s.spawn('deagle', [2, 0.3, 2], qIdent(), 0)
-  s.spawn('rifle', [3, 0.3, 4], qIdent(), 0)
+  // THE PLATFORM — where the game starts, a storey over the plaza. It is
+  // centred on the spawn circle (site/main.ts's `spawnPos`, site/server.ts's
+  // `spawnPoint`), so every arriving pawn drops onto the deck rather than
+  // into the field: the opening is a look around, not a scramble. Sealed —
+  // no shambler owns a move that gets it up here — and the way back down is
+  // stepping off. The way back UP is a run at any face and a jump; the deck's
+  // yellow edge is the lip the hands find (content/platform/entity.ts has the
+  // arithmetic for all three).
+  s.spawn('platform', [0, 0, PLATFORM_Z], qIdent(), 0)
+  // The weapons, staged ON the deck, a stride either side of where you land:
+  // pistol holsters on a hip, rifle slings across the back (E picks up
+  // whichever you're looking at). They start where the player does, because
+  // the first thirty seconds of this game should not be a search — the
+  // choice it wants to pose is when to go DOWN, and that is not a choice
+  // until you are holding something. 0.3 above the deck is the drop they
+  // used to take onto the plaza, so they settle the same way.
+  s.spawn('deagle', [-1.6, PLATFORM_DECK_TOP + 0.3, PLATFORM_Z - 0.8], qIdent(), 0)
+  s.spawn('rifle', [1.6, PLATFORM_DECK_TOP + 0.3, PLATFORM_Z + 0.8], qIdent(), 0)
   // The warehouse (the movement test course, indoors — replaced the gym) —
   // north of the plaza. Beam-tug the overhead door up past its midpoint and
   // the motor glides it open; every obstacle inside brackets one mechanic
