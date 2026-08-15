@@ -152,6 +152,19 @@ export interface Hud {
   /** Called once after `mount`. Optional — a DOM HUD needs none of it. */
   controls?(c: HudControls): void
   frame(state: HudState): void
+  /**
+   * The wheel turned (+1 down/out, -1 up/in). Return true to CONSUME it.
+   *
+   * The in-scene UI already gets first refusal on a click (`input.onPointer`),
+   * and it needs the same on the wheel for the same reason: a screen drawn on
+   * the canvas competes with the world for every pointer event. Without it the
+   * wheel zoomed the game camera behind an open menu, and a windowed settings
+   * list — the Keybinds category is sixteen rows and fits four on a landscape
+   * phone — could not be scrolled with a mouse at all.
+   *
+   * Optional; a DOM HUD, and any HUD with nothing scrollable, omits it.
+   */
+  wheel?(dir: number): boolean
   /** Called once after `mount`, with whatever the world's environment asked
    *  to expose. Optional — a custom HUD that offers no settings just omits
    *  it, and the specs go unrendered. */

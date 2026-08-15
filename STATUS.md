@@ -8,7 +8,7 @@ that way again, cut it again.)*
 **2026-08-15.** `dev` and `main` are level, both pushed, and **the solo site
 is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
 Workers, custom domain owned by `wrangler.jsonc`, serving CONTENT
-`6f936fe3ca12626e`. **711 tests** passing across
+`6f936fe3ca12626e`. **716 tests** passing across
 six suites (+6 opt-in skipped), typecheck + check clean, goldens
 byte-identical, golden-parity 18/18, CONTENT **`6f936fe3ca12626e`** — moved by
 the horde LOD fix below (a sim change, and it says so; the hub and every tab
@@ -180,6 +180,47 @@ silent.
 
 `conflicts()` also went from written-and-never-called to running after every
 bind, naming the clashing verbs under the row. Reported, not refused.
+
+### The menu is navigable by all three devices now
+
+**2026-08-15.** COLD LIGHT was designed pad-first and it shows — the focus
+graph, the nav repeat, the windowed lists and the per-device prompts were all
+there. What was missing was everything a MOUSE does, plus one bug that only a
+pad could reach.
+
+- **Confirm on a focused tab fired a settings row.** Tabs are in the focus
+  graph and draw a focus outline, so a pad player navigates up into the bar and
+  presses A — and got whatever row sat at that index, flipping a toggle or
+  opening a rebind capture. The cause is worth keeping: **`'tab:'` and `'row:'`
+  are both four characters**, and the shell read ids with hand-counted offsets
+  (`startsWith('rail:')` → `slice(5)`, else `slice(4)`). One `parseFocus` now,
+  no magic numbers, and the collision is unrepresentable rather than fixed.
+- **Sliders were mouse-inoperable.** `activate` answered for toggles, choices
+  and rebinds and simply returned for a slider — so all six (sensitivity, HUD
+  scale, deadzone, curve, rumble, aim assist) could only be moved with the
+  arrow keys, and clicking one highlighted the row and did nothing. A click on
+  the track now sets the value by POSITION, snapped to the control's own step;
+  `sliderTrack` is shared with the paint so the grab cannot drift off the ink.
+- **There was no hover.** The menu button was the only thing on screen that
+  reacted to being pointed at; every row, tab and category was a blind click.
+  The pointer now moves FOCUS rather than maintaining a second highlight —
+  one state, so the two devices cannot disagree about where the player is.
+- **The wheel zoomed the camera behind the menu.** The in-scene UI got first
+  refusal on clicks from the start (`input.onPointer`) and never on the wheel,
+  so a windowed list — Keybinds is sixteen rows and fits four on a landscape
+  phone — had no mouse path to its lower half. `Hud.wheel` is the missing half
+  of that seam.
+- **Escape closes it.** The kit deliberately does not bind Esc, and is right:
+  during play the browser takes it to exit pointer lock and never delivers the
+  key. But `back` is live only in the `menu` context, and opening the menu is
+  what RELEASES the lock — so by the time the binding can fire, Escape is an
+  ordinary key. The general rule holds; this is the one context it does not
+  cover. Backspace stays.
+
+**Unwatched**, all of it. The hover and the slider grab in particular want a
+mouse on the real angled surface — `panelAt` already does that projection for
+clicks, so the arithmetic is shared, but "does the grab land where the ink is"
+is a question for eyes.
 
 ### Aim assist, and the ADS tighten that was mouse-only
 

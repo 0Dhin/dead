@@ -61,5 +61,22 @@ export const DEAD_SCHEME: ControlScheme = {
   defaults: {
     ...STOCK_BINDINGS,
     cameraFraming: [{ device: 'key', code: 'KeyZ' }, { device: 'pad', code: PAD.VIEW }],
+    /**
+     * ESCAPE CLOSES THE MENU, and the kit is right not to ship it that way.
+     *
+     * `stock.ts` says Esc "cannot usefully be" bound because the browser takes
+     * it to exit pointer lock and never delivers the key — true during PLAY,
+     * and it is why nothing here binds Esc to a sim verb. But `back` is live
+     * only in the `menu` context, and opening the menu is the moment that
+     * RELEASES the lock (`MenuShell.setOpen`). By the time this binding can
+     * fire, the document is unlocked and Escape is an ordinary key.
+     *
+     * So the kit's rule holds and the exception is real: this is the one place
+     * the general claim does not apply, and Escape-closes-a-menu is the single
+     * most expected keyboard behaviour there is. Backspace stays — a player who
+     * learned it keeps it, and it is the one that still works if a browser ever
+     * surprises us here.
+     */
+    back: [...STOCK_BINDINGS.back, { device: 'key', code: 'Escape' }],
   },
 }

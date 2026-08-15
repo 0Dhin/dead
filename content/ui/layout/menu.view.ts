@@ -134,6 +134,40 @@ export function rowCapacity(r: Rect, rowH = ROW_H, gap = SPACE.s1): number {
   return Math.max(0, Math.floor((r.h + gap) / (rowH + gap)))
 }
 
+/**
+ * WHAT A FOCUS ID MEANS — one spelling, parsed once.
+ *
+ * The ids used to be built and read apart with hand-counted offsets:
+ * `id.startsWith('rail:')` then `Number(id.slice(5))`, `id.startsWith('row:')`
+ * then `Number(id.slice(4))`, in six places. It shipped a bug that is obvious
+ * only once written down: **`'tab:'` and `'row:'` are both four characters**,
+ * so a branch that had already ruled out `rail:` and went straight to
+ * `slice(4)` happily read a focused TAB as a row index. Pressing A on a
+ * focused tab did not switch tabs — it fired whatever settings row happened to
+ * sit at that index, flipping a toggle or opening a rebind capture.
+ *
+ * A parser makes that unrepresentable rather than merely fixed.
+ */
+export type FocusKind = 'tab' | 'rail' | 'row'
+export interface FocusRef {
+  readonly kind: FocusKind
+  readonly index: number
+}
+
+/** The id for a node. The ONLY place these strings are built. */
+export const focusIdOf = (kind: FocusKind, index: number): string => `${kind}:${index}`
+
+/** …and the only place they are read. Null for an id this menu did not make. */
+export function parseFocus(id: string | null | undefined): FocusRef | null {
+  if (!id) return null
+  const sep = id.indexOf(':')
+  if (sep < 0) return null
+  const kind = id.slice(0, sep)
+  if (kind !== 'tab' && kind !== 'rail' && kind !== 'row') return null
+  const index = Number(id.slice(sep + 1))
+  return Number.isInteger(index) && index >= 0 ? { kind, index } : null
+}
+
 export interface MenuFocus {
   readonly graph: FocusGraph
   readonly tabIds: readonly string[]
@@ -164,21 +198,38 @@ export function menuFocus(
   const railIds: string[] = []
   const rowIds: string[] = []
   chrome.tabs.forEach((r, i) => {
-    const id = `tab:${i}`
+    const id = focusIdOf('tab', i)
     tabIds.push(id)
     b.add(id, r, 'tabs')
   })
   railRects.forEach((r, i) => {
-    const id = `rail:${i}`
+    const id = focusIdOf('rail', i)
     railIds.push(id)
     b.add(id, r, 'rail', opts.railDisabled?.[i] ?? false)
   })
   rowRects.forEach((r, i) => {
-    const id = `row:${i}`
+    const id = focusIdOf('row', i)
     rowIds.push(id)
     b.add(id, r, 'rows', opts.rowDisabled?.[i] ?? false)
   })
   return { graph: b.build(), tabIds, railIds, rowIds }
+}
+
+/**
+ * The slider's TRACK inside a control row — the bar that is drawn, and the bar
+ * a click is measured against.
+ *
+ * Shared because the two have to agree exactly: the paint drew the track and
+ * the pointer had nothing to hit-test, so sliders were mouse-inoperable. Two
+ * copies of this rectangle would put the grab a few pixels off the ink, which
+ * is the kind of wrong that reads as the control being unreliable.
+ *
+ * The gap on the right is where the formatted value is printed, right-aligned.
+ */
+export const SLIDER_VALUE_GAP = 74
+export function sliderTrack(row: Rect): Rect {
+  const { value } = controlRow(row)
+  return rect(value.x, row.y + row.h / 2 - 2, value.w - SLIDER_VALUE_GAP, 4)
 }
 
 /** Split a control row into its label half and its value half. The value half

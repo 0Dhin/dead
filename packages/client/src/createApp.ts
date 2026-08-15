@@ -270,6 +270,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // Wheel priority: tool claim → beam reach → camera zoom. While driving
   // the tools are inactive, so the wheel always zooms (as the HUD says).
   input.onWheel = (dir) => {
+    // The UI gets FIRST refusal, exactly as it does for a click. A screen drawn
+    // on the canvas (ADR 0017) competes with the world for every pointer event,
+    // and the wheel was the one we never handed over — so it zoomed the camera
+    // behind an open menu while a windowed list sat there unscrollable.
+    if (hud?.wheel?.(dir)) return true
     if (drivingId === null && tools.handleWheel(dir)) return true
     if (drivingId === null && isBeamHolding()) return false
     cameraRig.zoom?.(dir)

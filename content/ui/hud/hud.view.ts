@@ -178,6 +178,11 @@ export class ColdLightHud implements Hud {
       if (c.input.locked) return
       const over = this.buttonAt(e.clientX, e.clientY)
       if (over !== this.buttonHover) this.buttonHover = over
+      // Focus follows the pointer inside the menu, so a mouse user can see
+      // what they are about to click. Before this the button was the only
+      // thing on screen that reacted to being pointed at, and every row, tab
+      // and category was a blind click.
+      this.menu?.hover(e.clientX, e.clientY, canvas.getBoundingClientRect())
     })
 
     // Claim clicks that land on the UI, so they do not also grab pointer lock
@@ -314,6 +319,13 @@ export class ColdLightHud implements Hud {
     // category, so a preset picked in the menu and one picked in the dev
     // sidebar are the same pick (ADR 0016).
     this.specs = specs
+  }
+
+  /** The wheel, offered to the UI before the world sees it (`Hud.wheel`).
+   *  Only an open menu wants it; in play the wheel belongs to the tools, the
+   *  beam reach and the camera, in that order. */
+  wheel(dir: number): boolean {
+    return this.menu?.wheel(dir) ?? false
   }
 
   frame(state: HudState): void {

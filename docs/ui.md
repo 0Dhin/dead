@@ -228,6 +228,35 @@ scroll-at-the-edge path in the shell). Clipping without windowing is the trap:
 it silently ate eleven of sixteen keybind rows and they were reachable by no
 input at all.
 
+**THE UI GETS FIRST REFUSAL ON EVERY POINTER EVENT, and the wheel was
+missing.** A screen drawn on the canvas (ADR 0017) competes with the world for
+clicks, moves and wheel turns. `input.onPointer` handed over clicks from the
+start; `Hud.wheel` was added later, after the wheel spent a release zooming the
+game camera behind an open menu while a windowed settings list sat there with
+no mouse path to its lower half. If you add a pointer channel, add it to the
+whole chain — the seam is only as good as its least-wired event.
+
+**A focus id is parsed, never sliced.** Ids are `kind:index` (`parseFocus` /
+`focusIdOf`) because the hand-counted version shipped a real bug: **`'tab:'`
+and `'row:'` are both four characters**, so a branch that ruled out `rail:` and
+went to `slice(4)` read a focused TAB as a row index — confirm on a tab fired
+whatever settings row sat there. Magic offsets over a set of prefixes that are
+not all the same length is a trap that type-checks perfectly.
+
+**Focus and hover are ONE state.** The pointer moves focus (`MenuShell.hover`)
+rather than maintaining a second highlight of its own. Two states would have to
+agree about where the player is looking, and they would not — and the version
+with no hover at all made every row a blind click, which is invisible to
+whoever is testing with a pad in their hands.
+
+**Every control kind needs a POINTER answer, not just a focus answer.**
+Toggles, choices and rebinds all did something on `activate`; sliders returned,
+so six settings were arrow-keys-only and clicking one highlighted the row and
+changed nothing. A slider now takes the click POSITION along its track
+(`sliderTrack`, shared with the paint so the grab cannot drift off the ink).
+The general rule: when a control kind is added, ask what a mouse does to it and
+what a stick does to it, and answer both.
+
 **Panels must not overlap.** The pass writes straight alpha with `NoBlending`,
 so two overlapping quads would have the later one *overwrite* rather than blend.
 `ui-layout.test.ts` asserts it rather than trusting it.

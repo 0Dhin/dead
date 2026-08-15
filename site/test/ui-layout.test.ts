@@ -9,6 +9,9 @@ import {
   rowCapacity,
   rowsIn,
   controlRow,
+  focusIdOf,
+  parseFocus,
+  sliderTrack,
 } from '../../content/ui/layout/menu.view'
 import { MENU_FILL, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
 import { ammoLayout, vitalsLayout, HUD_SIZE } from '../../content/ui/layout/hud.view'
@@ -233,6 +236,59 @@ describe('the menu is fully navigable, at every size', () => {
     expect(graph.nodes.every((n) => !n.id.startsWith('row:'))).toBe(true)
     for (const n of graph.nodes) {
       for (const d of DIRS) expect(graph.next(n.id, d)).not.toBeNull()
+    }
+  })
+})
+
+describe('a focus id says what it is', () => {
+  it('round-trips every kind', () => {
+    for (const kind of ['tab', 'rail', 'row'] as const) {
+      for (const i of [0, 1, 7, 15]) {
+        expect(parseFocus(focusIdOf(kind, i))).toEqual({ kind, index: i })
+      }
+    }
+  })
+
+  it('never reads a TAB as a row — the bug this replaced', () => {
+    // `'tab:'` and `'row:'` are both four characters, so the shell's old
+    // `Number(id.slice(4))` read a focused tab as a row index: pressing
+    // confirm on a tab fired whatever settings row sat there, flipping a
+    // toggle or opening a rebind capture. Nothing said so, and it was only
+    // reachable by navigating UP into the tab bar — which a mouse user never
+    // does and a pad user does immediately.
+    const tab = parseFocus(focusIdOf('tab', 2))
+    expect(tab?.kind, 'a tab must never parse as a row').toBe('tab')
+    expect(tab?.index).toBe(2)
+    // The three prefixes must stay distinguishable however they are sliced.
+    const kinds = (['tab', 'rail', 'row'] as const).map((k) => parseFocus(focusIdOf(k, 3))?.kind)
+    expect(new Set(kinds).size, 'two kinds collapsed onto one').toBe(3)
+  })
+
+  it('refuses anything it did not make', () => {
+    for (const bad of [null, undefined, '', 'row', 'nope:1', 'row:-1', 'row:x', 'row:1.5']) {
+      expect(parseFocus(bad), `${String(bad)} parsed`).toBeNull()
+    }
+  })
+})
+
+describe('a slider can be clicked, not just nudged', () => {
+  it('puts the track inside the row it belongs to', () => {
+    // Sliders were the one control kind a mouse could not work at all — the
+    // paint drew a track and the pointer had nothing to hit-test, so clicking
+    // "Look sensitivity" highlighted the row and changed nothing. The hit-test
+    // now measures against this exact rectangle, so it has to sit inside the
+    // row's own value half or the grab lands off the ink.
+    for (const [w, h] of SIZES) {
+      const chrome = menuChrome(w, h, 4)
+      const col = readableColumn(chrome.content)
+      for (const r of rowsIn(col, 6)) {
+        const track = sliderTrack(r)
+        const { value } = controlRow(r)
+        expect(track.x, 'track starts left of its value cell').toBeGreaterThanOrEqual(value.x)
+        expect(track.x + track.w, 'track runs past its value cell').toBeLessThanOrEqual(value.x + value.w)
+        expect(track.w, 'track has no width to click').toBeGreaterThan(0)
+        expect(contains(r, track), 'track escapes its row').toBe(true)
+      }
     }
   })
 })

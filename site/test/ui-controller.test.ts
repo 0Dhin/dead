@@ -128,6 +128,23 @@ describe('the menu opens and — the part that is easy to miss — closes', () =
     }
   })
 
+  it('closes on ESCAPE, which is the only key anyone tries first', () => {
+    // The kit deliberately does not bind Esc — during play the browser takes
+    // it to exit pointer lock and never delivers the key. `back` is live only
+    // in `menu`, and opening the menu is what RELEASES the lock, so by the
+    // time this binding can fire Escape is an ordinary key. The general rule
+    // holds; this is the one context it does not cover.
+    const esc = BINDINGS.for('back').filter((b) => b.device === 'key' && b.code === 'Escape')
+    expect(esc.length, 'Escape does not close the menu').toBe(1)
+    // …and it must not have leaked anywhere a sim verb could see it.
+    for (const s of ACTIONS) {
+      if (s.id === 'back') continue
+      const clash = BINDINGS.for(s.id).some((b) => b.device === 'key' && b.code === 'Escape')
+      expect(clash, `${s.id} also answers to Escape`).toBe(false)
+    }
+    expect(spec('back').contexts, 'back must stay menu-only').toEqual(['menu'])
+  })
+
   it('leaves at least two ways out', () => {
     // `back` and `menu` both close it. Two, because `back` is rebindable and a
     // player who binds it somewhere unfortunate should not be sealed in.

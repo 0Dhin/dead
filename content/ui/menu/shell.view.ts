@@ -20,7 +20,10 @@ import { PadCapture, type ActionMap, type Binding, type DeviceKind } from '@schi
 import {
   clampOffset,
   menuChrome,
+  focusIdOf,
   menuFocus,
+  parseFocus,
+  sliderTrack,
   readableColumn,
   rowCapacity,
   rowsIn,
@@ -177,11 +180,26 @@ export class MenuShell {
   }
 
   private moveTab(dir: number): void {
-    this.tab = (this.tab + dir + this.tabs.length) % this.tabs.length
+    this.selectTab((this.tab + dir + this.tabs.length) % this.tabs.length)
+  }
+
+  /**
+   * Show a tab. The one path — LB/RB, confirm on a focused tab, and a click all
+   * come through here, so they cannot drift into three slightly different
+   * resets.
+   *
+   * `keepFocus` holds the focus on the tab bar, which is what the player who
+   * navigated UP to the bar and pressed confirm means: they are browsing tabs
+   * and want to keep browsing. LB/RB and a click both drop focus instead —
+   * neither of those put the player on the bar in the first place.
+   */
+  private selectTab(index: number, keepFocus = false): void {
+    this.tab = Math.max(0, Math.min(this.tabs.length - 1, index))
     this.railIndex = 0
     this.rowOffset = 0
     this.railOffset = 0
-    this.focusId = null
+    this.focusId = keepFocus ? focusIdOf('tab', this.tab) : null
+    this.focusRect = null
     this.nav.reset()
     this.bump()
   }
@@ -192,8 +210,9 @@ export class MenuShell {
     // Left/right on a focused CONTROL adjusts it rather than moving away from
     // it. That is the console convention and it is what makes a slider usable
     // with a stick at all — there is no second axis to drag.
-    if ((dir === 'left' || dir === 'right') && this.focusId?.startsWith('row:')) {
-      const r = this.rows[this.rowOffset + Number(this.focusId.slice(4))]
+    const here = parseFocus(this.focusId)
+    if ((dir === 'left' || dir === 'right') && here?.kind === 'row') {
+      const r = this.rows[this.rowOffset + here.index]
       if (r?.kind === 'control' && this.adjust(r.control, dir === 'right' ? 1 : -1)) {
         this.bump()
         return
@@ -208,11 +227,12 @@ export class MenuShell {
     // and HUD were unreachable by any input. Both lists need this; the first
     // cut only gave it to the rows.
     if (dir === 'down' || dir === 'up') {
-      const scrolled = this.focusId?.startsWith('row:')
-        ? this.scrollList(dir, Number(this.focusId.slice(4)), this.rowRects.length, this.rows.length, 'row')
-        : this.focusId?.startsWith('rail:')
-          ? this.scrollList(dir, Number(this.focusId.slice(5)), this.railCount, this.activeTab.rail.length, 'rail')
-          : false
+      const scrolled =
+        here?.kind === 'row'
+          ? this.scrollList(dir, here.index, this.rowRects.length, this.rows.length, 'row')
+          : here?.kind === 'rail'
+            ? this.scrollList(dir, here.index, this.railCount, this.activeTab.rail.length, 'rail')
+            : false
       if (scrolled) return
     }
     const from = this.focusId ?? g.first()
@@ -221,8 +241,9 @@ export class MenuShell {
     if (next !== null) {
       this.focusId = next
       this.focusRect = g.node(next)?.rect ?? null
-      if (next.startsWith('rail:')) {
-        this.railIndex = this.railOffset + Number(next.slice(5))
+      const to = parseFocus(next)
+      if (to?.kind === 'rail') {
+        this.railIndex = this.railOffset + to.index
         // A new category is a new list: start it at the top rather than at
         // whatever offset the last one happened to be scrolled to.
         this.rowOffset = 0
@@ -282,15 +303,60 @@ export class MenuShell {
     }
   }
 
+  /**
+   * A click ON a slider's track sets it to that position.
+   *
+   * Sliders were the one control kind a mouse could not work at all: `activate`
+   * answers for toggles, choices and rebinds, and simply returned for a slider,
+   * so clicking "Look sensitivity" did nothing and the only way to move any of
+   * the six sliders was the arrow keys. Nothing said so — the row highlighted,
+   * accepted the click, and stayed where it was.
+   *
+   * Position rather than a step, because that is what a track affords: the bar
+   * is drawn as a proportion, so clicking two-thirds along it means two-thirds.
+   * Snapped to the control's own step, so a click cannot produce a value the
+   * arrow keys could never reach.
+   *
+   * Returns false for anything that is not a slider, or for a click that landed
+   * on the row but off the track — the label half is not a scrubbing surface.
+   */
+  private setSliderAt(rowIndex: number, panelX: number): boolean {
+    const model = this.rows[this.rowOffset + rowIndex]
+    const rr = this.rowRects[rowIndex]
+    if (!model || !rr || model.kind !== 'control' || model.control.kind !== 'slider') return false
+    const track = sliderTrack(rr)
+    // A track is 4 px tall and would be a cruel target at its literal height,
+    // so the WHOLE row height is live over the track's horizontal span. Missing
+    // a slider you are plainly pointing at is worse than a slightly generous
+    // grab.
+    if (panelX < track.x || panelX > track.x + track.w) return false
+    const c = model.control
+    const t = Math.max(0, Math.min(1, (panelX - track.x) / Math.max(1e-6, track.w)))
+    const raw = c.min + t * (c.max - c.min)
+    const stepped = c.min + Math.round((raw - c.min) / c.step) * c.step
+    c.set(Number(Math.max(c.min, Math.min(c.max, stepped)).toFixed(4)))
+    return true
+  }
+
   private activate(): void {
-    if (!this.focusId) return
-    if (this.focusId.startsWith('rail:')) {
-      this.railIndex = this.railOffset + Number(this.focusId.slice(5))
+    const at = parseFocus(this.focusId)
+    if (!at) return
+    // A FOCUSED TAB IS SELECTABLE. LB/RB cycle the bar, but the tabs are in the
+    // focus graph and draw a focus outline, so navigating up into one and
+    // pressing confirm has to do the obvious thing — and it used to fire a
+    // settings row instead, because `'tab:'` and `'row:'` are the same length
+    // and the row branch read the index straight out of it.
+    if (at.kind === 'tab') {
+      this.selectTab(at.index, true)
+      return
+    }
+    if (at.kind === 'rail') {
+      this.railIndex = this.railOffset + at.index
       this.rowOffset = 0
       this.bump()
       return
     }
-    const r = this.rows[this.rowOffset + Number(this.focusId.slice(4))]
+    const r = this.rows[this.rowOffset + at.index]
     if (!r) return
     if (r.kind === 'action') {
       r.run()
@@ -392,6 +458,59 @@ export class MenuShell {
 
   // --- pointer ----------------------------------------------------------
 
+  /**
+   * The wheel turned over an open menu: scroll the ROW list.
+   *
+   * The rows are the long list — Keybinds is sixteen and fits four on a
+   * landscape phone — and they are the only one a mouse had no way to reach
+   * past. Returns true when it consumed the wheel, which is what stops the
+   * game camera zooming behind the screen.
+   *
+   * It scrolls rather than moving focus, which is the distinction the whole
+   * windowed-list design already makes: the list moves past a fixed cursor.
+   */
+  wheel(dir: number): boolean {
+    if (!this.open || this.capturing !== null) return false
+    const capacity = this.rowRects.length
+    const max = Math.max(0, this.rows.length - capacity)
+    const next = Math.max(0, Math.min(max, this.rowOffset + dir))
+    // Consumed even when it did not move: the wheel landed on the menu, and
+    // letting it fall through at the end of a list would zoom the camera the
+    // player cannot see.
+    if (next !== this.rowOffset) {
+      this.rowOffset = next
+      this.bump()
+    }
+    return true
+  }
+
+  /**
+   * The pointer moved. Focus follows it, so a mouse user can SEE what they are
+   * about to click.
+   *
+   * Without this the menu had exactly one hover state in it — the menu button —
+   * and every row, tab and category was a blind click: the focus outline moved
+   * only on a press or on a nav key, so the mouse had no way to ask "what is
+   * this" before committing. It is also what makes the two devices agree, since
+   * hover and focus are now the same state rather than two ideas about where
+   * the player is looking.
+   *
+   * Deliberately does NOT select anything — a hovered category is focused, not
+   * opened. Pointing at a thing is not choosing it.
+   */
+  hover(clientX: number, clientY: number, domRect: DOMRect): void {
+    if (!this.open || !this.panel || this.capturing !== null) return
+    const g = this.graph
+    if (!g) return
+    const hit = panelAt(this.surface, clientX, clientY, domRect)
+    if (!hit || hit.panel !== this.panel) return
+    const id = g.at(hit.x, hit.y)
+    if (id === null || id === this.focusId) return
+    this.focusId = id
+    this.focusRect = g.node(id)?.rect ?? null
+    this.bump()
+  }
+
   /** A click at these client coords. Returns true if the menu consumed it —
    *  which the input layer needs, or the click also grabs pointer lock and
    *  shuts the menu behind itself. */
@@ -405,13 +524,11 @@ export class MenuShell {
       if (id !== null) {
         this.focusId = id
         this.focusRect = g.node(id)?.rect ?? null
-        if (id.startsWith('tab:')) {
-          this.tab = Number(id.slice(4))
-          this.railIndex = 0
-          this.focusId = null
-        } else {
-          this.activate()
-        }
+        const at = parseFocus(id)
+        if (at?.kind === 'tab') this.selectTab(at.index)
+        else if (at?.kind === 'row' && this.setSliderAt(at.index, hit.x)) {
+          // handled: a slider takes the click POSITION, not a step
+        } else this.activate()
         this.bump()
       }
     }
@@ -487,7 +604,7 @@ export class MenuShell {
     title(ctx, 'DEAD', chrome.header.x, headBase, INK)
     chrome.tabs.forEach((r, i) => {
       const on = i === this.tab
-      if (this.focusId === `tab:${i}`) outline(ctx, r, INK, 1, 2)
+      if (this.focusId === focusIdOf('tab', i)) outline(ctx, r, INK, 1, 2)
       label(ctx, this.tabs[i].label, r.x + SPACE.s2, chrome.header.y + chrome.header.h / 2 + 4, on ? INK : INK_FAINT)
       // The live tab is marked by a full-ink rule under it and weight above.
       // That is the entire selection vocabulary — there is no hue to spend.
@@ -505,7 +622,7 @@ export class MenuShell {
     this.railCount = railRects.length
     railRects.forEach((r, i) => {
       const abs = this.railOffset + i
-      const state = rowChrome(ctx, r, { selected: abs === this.railIndex, focused: this.focusId === `rail:${i}` })
+      const state = rowChrome(ctx, r, { selected: abs === this.railIndex, focused: this.focusId === focusIdOf('rail', i) })
       name(ctx, railShown[i], r.x + SPACE.s3, r.y + r.h / 2 + 5, r.w - SPACE.s4, state)
     })
     moreMark(ctx, chrome.rail, this.railOffset > 0, this.railOffset + railCap < tab.rail.length)
@@ -560,7 +677,7 @@ export class MenuShell {
   }
 
   private paintRow(ctx: CanvasRenderingContext2D, r: Rect, model: MenuRow, index: number): void {
-    const focused = this.focusId === `row:${index}`
+    const focused = this.focusId === focusIdOf('row', index)
     if (model.kind === 'note') {
       // Group headings and empty states share this: quiet, unfocusable, and a
       // rule so the eye still reads a break.
@@ -606,7 +723,9 @@ export class MenuShell {
       return
     }
     if (c.kind === 'slider') {
-      const track = rect(valueRect.x, r.y + r.h / 2 - 2, valueRect.w - 74, 4)
+      // The SAME rectangle `setSliderAt` hit-tests against — two spellings put
+      // the grab a few pixels off the ink.
+      const track = sliderTrack(r)
       const t = (c.get() - c.min) / Math.max(1e-6, c.max - c.min)
       ctx.fillStyle = 'rgba(242, 246, 248, 0.10)'
       ctx.fillRect(track.x, track.y, track.w, track.h)
