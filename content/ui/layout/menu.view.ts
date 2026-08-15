@@ -135,6 +135,72 @@ export function rowCapacity(r: Rect, rowH = ROW_H, gap = SPACE.s1): number {
 }
 
 /**
+ * SCROLLBARS, and the reason the gutter is reserved whether or not one is
+ * drawn.
+ *
+ * Both of the menu's lists are windowed — the rail of categories and the rows
+ * of content — and until now the only sign that a list continued was
+ * `moreMark`, a short rule at the cut edge. It said "there is more"; it never
+ * said HOW MUCH more or WHERE you were in it, which on a sixteen-row keybind
+ * list showing four is most of the question.
+ *
+ * The bar is the slider's idiom turned on its side, deliberately: a channel at
+ * `TRACK` and a thumb at full ink, sized to the fraction visible and placed at
+ * the fraction scrolled. Nothing in this language is an arrow or a chevron
+ * (see `moreMark`'s epitaph in the git history) and nothing here needs to be —
+ * a proportional bar is a mark the design system already contains.
+ *
+ * **The gutter is reserved ALWAYS.** Taking the width only when a bar is
+ * needed would re-flow every row the moment a list grew past its window, and
+ * "nothing reflows" is the rule the whole layout is built on: a row must never
+ * move under a player who is reading it.
+ */
+const SCROLL_GUTTER = 12
+const SCROLL_BAR_W = 3
+/** Shortest a thumb may be. Without a floor, a long list produces a sliver
+ *  that is invisible at a glance and unhittable with a pointer. */
+export const SCROLL_THUMB_MIN = 18
+
+/** Split a list's rect into the part its rows occupy and the strip its bar
+ *  lives in. The bar strip is the right-hand edge; rows never enter it. */
+export function withScrollGutter(r: Rect): { list: Rect; bar: Rect } {
+  const gutter = Math.min(SCROLL_GUTTER, Math.max(0, r.w * 0.25))
+  return {
+    list: rect(r.x, r.y, Math.max(1, r.w - gutter), r.h),
+    bar: rect(r.x + r.w - SCROLL_BAR_W, r.y, SCROLL_BAR_W, r.h),
+  }
+}
+
+/**
+ * The thumb inside a bar strip, or null when everything fits and no bar should
+ * be drawn at all.
+ *
+ * `offset` is the first visible index, `shown` how many fit, `total` how many
+ * there are — the same three numbers the windowing already keeps.
+ */
+export function scrollThumb(bar: Rect, offset: number, shown: number, total: number): Rect | null {
+  if (shown <= 0 || total <= shown) return null
+  const h = Math.max(SCROLL_THUMB_MIN, Math.min(bar.h, (bar.h * shown) / total))
+  const maxOffset = total - shown
+  const t = maxOffset <= 0 ? 0 : Math.max(0, Math.min(1, offset / maxOffset))
+  return rect(bar.x, bar.y + (bar.h - h) * t, bar.w, h)
+}
+
+/**
+ * Where a click on the bar STRIP should scroll to — the classic page-up /
+ * page-down either side of the thumb.
+ *
+ * Paging rather than jumping to the click: a windowed list here moves past a
+ * fixed cursor, and teleporting the content half a list away loses the reader's
+ * place in a way a page does not. Returns the new offset, clamped.
+ */
+export function pageTo(thumb: Rect, clickY: number, offset: number, shown: number, total: number): number {
+  const dir = clickY < thumb.y ? -1 : clickY > thumb.y + thumb.h ? 1 : 0
+  if (dir === 0) return offset
+  return Math.max(0, Math.min(total - shown, offset + dir * shown))
+}
+
+/**
  * WHAT A FOCUS ID MEANS — one spelling, parsed once.
  *
  * The ids used to be built and read apart with hand-counted offsets:
@@ -226,7 +292,7 @@ export function menuFocus(
  *
  * The gap on the right is where the formatted value is printed, right-aligned.
  */
-export const SLIDER_VALUE_GAP = 74
+const SLIDER_VALUE_GAP = 74
 export function sliderTrack(row: Rect): Rect {
   const { value } = controlRow(row)
   return rect(value.x, row.y + row.h / 2 - 2, value.w - SLIDER_VALUE_GAP, 4)

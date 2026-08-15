@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contains, overlaps, type Dir } from '@schizo/ui'
+import { contains, overlaps, rect, type Dir } from '@schizo/ui'
 import {
   MAX_ROW_W,
   clampOffset,
@@ -12,6 +12,10 @@ import {
   focusIdOf,
   parseFocus,
   sliderTrack,
+  scrollThumb,
+  withScrollGutter,
+  pageTo,
+  SCROLL_THUMB_MIN,
 } from '../../content/ui/layout/menu.view'
 import { MENU_FILL, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
 import { ammoLayout, vitalsLayout, HUD_SIZE } from '../../content/ui/layout/hud.view'
@@ -237,6 +241,65 @@ describe('the menu is fully navigable, at every size', () => {
     for (const n of graph.nodes) {
       for (const d of DIRS) expect(graph.next(n.id, d)).not.toBeNull()
     }
+  })
+})
+
+describe('a windowed list says where you are in it', () => {
+  it('draws nothing when everything fits', () => {
+    // A bar for a list that does not scroll is furniture. `moreMark`, which
+    // this replaced, had the same rule and it is the one thing it got right.
+    const { bar } = withScrollGutter(rect(0, 0, 200, 400))
+    expect(scrollThumb(bar, 0, 10, 10)).toBeNull()
+    expect(scrollThumb(bar, 0, 10, 4)).toBeNull()
+    expect(scrollThumb(bar, 0, 0, 0)).toBeNull()
+  })
+
+  it('sizes the thumb to the fraction visible and never below a floor', () => {
+    const { bar } = withScrollGutter(rect(0, 0, 200, 400))
+    const half = scrollThumb(bar, 0, 5, 10)!
+    const quarter = scrollThumb(bar, 0, 5, 20)!
+    expect(half.h).toBeGreaterThan(quarter.h)
+    expect(half.h).toBeCloseTo(bar.h / 2, 5)
+    // A hundred rows would otherwise give a sliver that is invisible at a
+    // glance and unhittable with a pointer.
+    expect(scrollThumb(bar, 0, 2, 500)!.h).toBe(SCROLL_THUMB_MIN)
+  })
+
+  it('puts the thumb at the top at the top, and at the bottom at the bottom', () => {
+    const { bar } = withScrollGutter(rect(0, 0, 200, 400))
+    const top = scrollThumb(bar, 0, 4, 20)!
+    const end = scrollThumb(bar, 16, 4, 20)!
+    expect(top.y).toBeCloseTo(bar.y, 5)
+    expect(end.y + end.h, 'the end of the list must read as the end').toBeCloseTo(bar.y + bar.h, 5)
+    // …and stays inside the channel at every offset in between.
+    for (let o = 0; o <= 16; o++) {
+      const t = scrollThumb(bar, o, 4, 20)!
+      expect(t.y).toBeGreaterThanOrEqual(bar.y - 1e-6)
+      expect(t.y + t.h).toBeLessThanOrEqual(bar.y + bar.h + 1e-6)
+    }
+  })
+
+  it('reserves its gutter whether or not a bar is drawn', () => {
+    // THE RULE THE WHOLE LAYOUT IS BUILT ON. Taking the width only when a list
+    // outgrows its window would re-flow every row the moment it did, and a row
+    // must never move under a player who is reading it.
+    for (const [w, h] of SIZES) {
+      const chrome = menuChrome(w, h, 4)
+      const col = withScrollGutter(readableColumn(chrome.content))
+      expect(col.list.w, 'rows would run under the bar').toBeLessThan(readableColumn(chrome.content).w)
+      expect(col.list.x + col.list.w, 'rows overlap the bar strip').toBeLessThanOrEqual(col.bar.x)
+      expect(contains(readableColumn(chrome.content), col.bar), 'the bar escapes its column').toBe(true)
+    }
+  })
+
+  it('pages either side of the thumb, and clamps at both ends', () => {
+    const { bar } = withScrollGutter(rect(0, 0, 200, 400))
+    const thumb = scrollThumb(bar, 8, 4, 20)!
+    expect(pageTo(thumb, thumb.y - 10, 8, 4, 20), 'above the thumb pages up').toBe(4)
+    expect(pageTo(thumb, thumb.y + thumb.h + 10, 8, 4, 20), 'below pages down').toBe(12)
+    expect(pageTo(thumb, thumb.y + 2, 8, 4, 20), 'on the thumb does nothing').toBe(8)
+    expect(pageTo(thumb, 0, 1, 4, 20), 'cannot page above the start').toBe(0)
+    expect(pageTo(thumb, 1e6, 15, 4, 20), 'cannot page past the end').toBe(16)
   })
 })
 

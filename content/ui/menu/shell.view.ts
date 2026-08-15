@@ -24,6 +24,9 @@ import {
   menuFocus,
   parseFocus,
   sliderTrack,
+  scrollThumb,
+  withScrollGutter,
+  pageTo,
   readableColumn,
   rowCapacity,
   rowsIn,
@@ -32,10 +35,10 @@ import {
 } from '../layout/menu.view'
 import { menuResponsive, uiScale } from '../layout/scale.view'
 import { isFocusable, type MenuRow, type TabModel } from './tabs.view'
-import { INK, INK_FAINT, SPACE, TYPE } from '../tokens.view'
+import { INK, INK_FAINT, SPACE, TRACK, TYPE } from '../tokens.view'
 import { BUTTON_MARGIN, MENU_BUTTON_SIZE } from '../layout/hud.view'
 import { label, name, railFill, row as rowChrome, rule, sectionHead, title, value } from '../paint/chrome.view'
-import { drawClipped, line, outline } from '@schizo/ui'
+import { drawClipped, outline } from '@schizo/ui'
 import { font } from '../tokens.view'
 
 export class MenuShell {
@@ -61,6 +64,10 @@ export class MenuShell {
   private railOffset = 0
   /** Rail rows actually drawn — the window size navigation scrolls against. */
   private railCount = 0
+  /** The scrollbar strips, kept so a click on one can page the list. Null when
+   *  the list fits and no bar was drawn. */
+  private rowBar: Rect | null = null
+  private railBar: Rect | null = null
   /** Set by confirm on a rail category: move focus into the content as soon as
    *  the layout knows which rows that category actually has. */
   private enterRows = false
@@ -473,6 +480,37 @@ export class MenuShell {
   // --- pointer ----------------------------------------------------------
 
   /**
+   * A click on either scrollbar strip pages that list — the classic
+   * above-the-thumb / below-the-thumb behaviour.
+   *
+   * Paging rather than jumping to where the click landed: a windowed list here
+   * moves past a fixed cursor, and teleporting the content most of a list away
+   * loses the reader's place in a way a page does not.
+   */
+  private pageBars(px: number, py: number): boolean {
+    const inBar = (bar: Rect | null): boolean =>
+      bar !== null && px >= bar.x - SPACE.s2 && px <= bar.x + bar.w + SPACE.s2 && py >= bar.y && py <= bar.y + bar.h
+    if (inBar(this.rowBar)) {
+      const thumb = scrollThumb(this.rowBar!, this.rowOffset, this.rowRects.length, this.rows.length)
+      if (thumb) {
+        this.rowOffset = pageTo(thumb, py, this.rowOffset, this.rowRects.length, this.rows.length)
+        this.bump()
+      }
+      return true
+    }
+    if (inBar(this.railBar)) {
+      const total = this.activeTab.rail.length
+      const thumb = scrollThumb(this.railBar!, this.railOffset, this.railCount, total)
+      if (thumb) {
+        this.railOffset = pageTo(thumb, py, this.railOffset, this.railCount, total)
+        this.bump()
+      }
+      return true
+    }
+    return false
+  }
+
+  /**
    * The wheel turned over an open menu: scroll the ROW list.
    *
    * The rows are the long list — Keybinds is sixteen and fits four on a
@@ -532,6 +570,11 @@ export class MenuShell {
     if (!this.open || !this.panel) return false
     const hit = panelAt(this.surface, clientX, clientY, domRect)
     if (!hit || hit.panel !== this.panel) return false
+    // A scrollbar is checked BEFORE the focus graph: it is not a focusable
+    // node (nothing should be able to navigate onto it with a stick — the
+    // stick already scrolls by walking off the end of the list) but it is
+    // absolutely a control to a pointer.
+    if (this.pageBars(hit.x, hit.y)) return true
     const g = this.graph
     if (g) {
       const id = g.at(hit.x, hit.y)
@@ -629,17 +672,18 @@ export class MenuShell {
     rule(ctx, rect(chrome.headerFull.x, chrome.headerFull.y + chrome.headerFull.h, chrome.headerFull.w, 0), 'group')
 
     // --- rail, windowed
-    const railCap = tab.rail.length > 0 ? rowCapacity(chrome.rail) : 0
+    const railCol = withScrollGutter(chrome.rail)
+    const railCap = tab.rail.length > 0 ? rowCapacity(railCol.list) : 0
     this.railOffset = clampOffset(this.railOffset, this.railIndex, railCap, tab.rail.length)
     const railShown = tab.rail.slice(this.railOffset, this.railOffset + railCap)
-    const railRects = rowsIn(chrome.rail, railShown.length)
+    const railRects = rowsIn(railCol.list, railShown.length)
     this.railCount = railRects.length
     railRects.forEach((r, i) => {
       const abs = this.railOffset + i
       const state = rowChrome(ctx, r, { selected: abs === this.railIndex, focused: this.focusId === focusIdOf('rail', i) })
       name(ctx, railShown[i], r.x + SPACE.s3, r.y + r.h / 2 + 5, r.w - SPACE.s4, state)
     })
-    moreMark(ctx, chrome.rail, this.railOffset > 0, this.railOffset + railCap < tab.rail.length)
+    this.railBar = scrollbar(ctx, railCol.bar, this.railOffset, railCap, tab.rail.length)
 
     // --- content column, minus the character well
     let content = chrome.content
@@ -666,17 +710,17 @@ export class MenuShell {
 
     // Bounded to a readable measure. The panel fills the screen; a row does
     // not — see `MAX_ROW_W`.
-    const column = readableColumn(content)
-    const capacity = rowCapacity(column)
+    const col = withScrollGutter(readableColumn(content))
+    const capacity = rowCapacity(col.list)
     this.rowOffset = Math.max(0, Math.min(this.rowOffset, this.rows.length - capacity))
     const shown = this.rows.slice(this.rowOffset, this.rowOffset + capacity)
-    this.rowRects = rowsIn(column, shown.length)
+    this.rowRects = rowsIn(col.list, shown.length)
     shown.forEach((r, i) => {
       const rr = this.rowRects[i]
       if (!rr) return
       this.paintRow(ctx, rr, r, i)
     })
-    moreMark(ctx, column, this.rowOffset > 0, this.rowOffset + shown.length < this.rows.length)
+    this.rowBar = scrollbar(ctx, col.bar, this.rowOffset, capacity, this.rows.length)
 
     // --- footer: the prompts, resolved for the ACTIVE device
     this.paintFooter(ctx, chrome, device)
@@ -752,7 +796,7 @@ export class MenuShell {
       // the grab a few pixels off the ink.
       const track = sliderTrack(r)
       const t = (c.get() - c.min) / Math.max(1e-6, c.max - c.min)
-      ctx.fillStyle = 'rgba(242, 246, 248, 0.10)'
+      ctx.fillStyle = TRACK
       ctx.fillRect(track.x, track.y, track.w, track.h)
       ctx.fillStyle = INK
       ctx.fillRect(track.x, track.y, track.w * Math.max(0, Math.min(1, t)), track.h)
@@ -841,17 +885,31 @@ function valueText(c: import('../settings/schema.view').Control, map: ActionMap 
 }
 
 /**
- * "There is more this way" — a short centred rule at the edge of a windowed
- * list.
+ * A windowed list's scrollbar. Returns the bar STRIP so a click on it can page
+ * the list, or null when everything fits and nothing was drawn.
  *
- * An arrow or a chevron would be the obvious glyph and neither exists anywhere
- * else in this language; a rule fragment does, so the mark reads as part of
- * the same system rather than as an icon borrowed from a web page. Faint,
- * because it is a hint about the list rather than a control.
+ * This replaced `moreMark`, a short faint rule at the cut edge that said
+ * "there is more" and nothing else — not how much, not where you were in it,
+ * which on a sixteen-row keybind list showing four is most of the question.
+ *
+ * The mark is the SLIDER's idiom turned on its side, which is why it needs no
+ * new vocabulary: a channel at `TRACK` and a thumb at full ink, sized to the
+ * fraction visible and placed at the fraction scrolled. An arrow or a chevron
+ * would be the obvious glyph and neither exists anywhere else in this
+ * language; a proportional bar already does.
  */
-function moreMark(ctx: CanvasRenderingContext2D, col: Rect, above: boolean, below: boolean): void {
-  const w = 26
-  const x = col.x + (col.w - w) / 2
-  if (above) line(ctx, x, col.y - 5, x + w, col.y - 5, INK_FAINT, 1)
-  if (below) line(ctx, x, col.y + col.h + 3, x + w, col.y + col.h + 3, INK_FAINT, 1)
+function scrollbar(
+  ctx: CanvasRenderingContext2D,
+  bar: Rect,
+  offset: number,
+  shown: number,
+  total: number,
+): Rect | null {
+  const thumb = scrollThumb(bar, offset, shown, total)
+  if (!thumb) return null
+  ctx.fillStyle = TRACK
+  ctx.fillRect(bar.x, bar.y, bar.w, bar.h)
+  ctx.fillStyle = INK
+  ctx.fillRect(thumb.x, thumb.y, thumb.w, thumb.h)
+  return bar
 }

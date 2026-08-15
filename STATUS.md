@@ -8,7 +8,7 @@ that way again, cut it again.)*
 **2026-08-15.** `dev` and `main` are level, both pushed, and **the solo site
 is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
 Workers, custom domain owned by `wrangler.jsonc`, serving CONTENT
-`6f936fe3ca12626e`. **721 tests** passing across
+`6f936fe3ca12626e`. **726 tests** passing across
 six suites (+6 opt-in skipped), typecheck + check clean, goldens
 byte-identical, golden-parity 18/18, CONTENT **`6f936fe3ca12626e`** — moved by
 the horde LOD fix below (a sim change, and it says so; the hub and every tab
@@ -236,6 +236,24 @@ Two more found by playing it, both of which had survived every green test:
   first row that can take it, deferred to the layout pass because the new
   category's rows do not exist until `frame` recomputes them and the first row
   is usually an unfocusable section heading.
+
+**Both windowed lists have real scrollbars.** `moreMark` — a short faint rule
+at the cut edge — said "there is more" and nothing else: not how much, not
+where you were in it, which on a sixteen-row keybind list showing four is most
+of the question. The bar is the SLIDER's idiom turned on its side, so it needs
+no new vocabulary: a `TRACK` channel and a full-ink thumb, sized to the
+fraction visible and placed at the fraction scrolled, with a floor under the
+thumb so a long list still leaves something to see and to hit. Clicking either
+side of the thumb pages. **The gutter is reserved whether or not a bar is
+drawn** — taking the width only when a list outgrows its window would re-flow
+every row the moment it did, and that is the one thing this layout promises
+never happens.
+
+**The Defaults category is gone**; each restore now sits at the TOP of the page
+it affects — settings on Graphics, controls on Controls. Two rules pulled
+opposite ways and both survived: a group's actions draw after its controls
+(an action among value rows invites being pressed while scanning), so giving
+each restore its own group satisfies that and lets group ORDER put it first.
 
 And two more from play, both in the settings screen itself:
 

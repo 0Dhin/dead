@@ -67,6 +67,17 @@ export const THREAT = '#ff4a3a'
 // the hierarchy, and a label sitting directly under its rule is the
 // technical-drawing device the whole language leans on.
 
+/**
+ * The unfilled half of a proportional bar — a slider's track, a scrollbar's
+ * channel.
+ *
+ * ONE value, because they are the same idiom: a bar whose filled fraction
+ * means something. A reader who has learned the slider should recognise the
+ * scrollbar without being told. It was a hand-typed `rgba(…, 0.10)` inside the
+ * slider's paint, one hundredth away from `RULE.row` and belonging to neither.
+ */
+export const TRACK = 'rgba(242, 246, 248, 0.09)'
+
 export const RULE = {
   /** Section. The heaviest mark on any surface. */
   section: { color: 'rgba(242, 246, 248, 0.55)', width: 2 },

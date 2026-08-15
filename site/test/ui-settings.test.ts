@@ -39,6 +39,12 @@ function fakeSpecs(): SettingSpec[] {
 const allControls = (cats: ReturnType<typeof buildSettings>): Control[] =>
   cats.flatMap((c) => c.groups.flatMap((g) => [...g.controls]))
 
+/** A category's controls, wherever its groups happen to sit — indexing
+ *  `groups[0]` breaks the day a category gains a row above its first one, and
+ *  it did. */
+const controlsOf = (cats: ReturnType<typeof buildSettings>, id: string): Control[] =>
+  cats.find((c) => c.id === id)?.groups.flatMap((g) => [...g.controls]) ?? []
+
 describe('the settings frame', () => {
   const cats = buildSettings(fakeSpecs(), fakeMap())
 
@@ -46,18 +52,7 @@ describe('the settings frame', () => {
     // Empty categories are BUILT and marked rather than hidden: a category
     // that appears the day its first control lands moves every category below
     // it, and a player who learned where Controls sits finds HUD there.
-    // …which is also why `defaults` is APPENDED. A new category goes at the
-    // end unless there is a reason it cannot, because that is the only place
-    // it costs nobody their muscle memory.
-    expect(cats.map((c) => c.id)).toEqual([
-      'gameplay',
-      'graphics',
-      'audio',
-      'controls',
-      'keybinds',
-      'hud',
-      'defaults',
-    ])
+    expect(cats.map((c) => c.id)).toEqual(['gameplay', 'graphics', 'audio', 'controls', 'keybinds', 'hud'])
     for (const c of cats) {
       if (c.groups.length === 0) expect(c.empty, `${c.id} is empty and unmarked`).toBeTruthy()
     }
@@ -67,8 +62,7 @@ describe('the settings frame', () => {
     // ADR 0016: the framework — and this menu — stay ignorant of what a preset
     // MEANS. If this ever hardcodes 'medium', the menu and the dev sidebar have
     // become two sources of truth for one setting.
-    const gfx = cats.find((c) => c.id === 'graphics')
-    const control = gfx?.groups[0]?.controls[0]
+    const control = controlsOf(cats, 'graphics')[0]
     expect(control?.kind).toBe('choice')
     if (control?.kind === 'choice') expect([...control.options]).toEqual(['off', 'low', 'medium', 'high'])
   })
@@ -83,8 +77,8 @@ describe('the settings frame', () => {
     // Two builds from the same spec must therefore agree, and neither may
     // remember anything the other does not.
     const specs = fakeSpecs()
-    const a = buildSettings(specs, fakeMap()).find((c) => c.id === 'graphics')?.groups[0]?.controls[0]
-    const b = buildSettings(specs, fakeMap()).find((c) => c.id === 'graphics')?.groups[0]?.controls[0]
+    const a = controlsOf(buildSettings(specs, fakeMap()), 'graphics')[0]
+    const b = controlsOf(buildSettings(specs, fakeMap()), 'graphics')[0]
     expect(a?.kind).toBe('choice')
     if (a?.kind !== 'choice' || b?.kind !== 'choice') return
     expect(b.get(), 'a rebuilt control disagrees with its twin').toBe(a.get())
@@ -96,7 +90,7 @@ describe('the settings frame', () => {
     // until you restart. The old control did the first and not the second.
     const applied: number[] = []
     const specs: SettingSpec[] = [{ ...fakeSpecs()[0]!, onSelect: (i) => applied.push(i) }]
-    const control = buildSettings(specs, fakeMap()).find((c) => c.id === 'graphics')?.groups[0]?.controls[0]
+    const control = controlsOf(buildSettings(specs, fakeMap()), 'graphics')[0]
     if (control?.kind !== 'choice') throw new Error('graphics is not a choice')
     control.set(3)
     expect(applied, 'the world was never told').toEqual([3])
@@ -110,14 +104,26 @@ describe('the settings frame', () => {
     ).toContain('writeSetting(spec.key')
   })
 
-  it('offers a way back to defaults, for settings and for binds separately', () => {
+  it('puts each restore at the TOP of the page it restores', () => {
     // `resetAll` existed in the store from the beginning and NOTHING called it
     // — a reset that ships as an unreferenced export is the same shape as the
     // four settings that had a reader and no consumer.
-    const actions = cats.flatMap((c) => c.groups.flatMap((g) => [...(g.actions ?? [])]))
-    const ids = actions.map((a) => a.id)
-    expect(ids, 'no way to restore default settings').toContain('resetSettings')
-    expect(ids, 'no way to restore default controls').toContain('resetBindings')
+    //
+    // WHERE it sits is the other half. A reset belongs on the page it affects,
+    // because that is where somebody looks for it, and FIRST, because a reset
+    // nobody can find is not much of a reset. `settingsTab` draws a group's
+    // actions after its controls, so being first means being its own group.
+    const firstAction = (id: string): string | undefined => {
+      const cat = cats.find((c) => c.id === id)
+      return cat?.groups[0]?.actions?.[0]?.id
+    }
+    expect(firstAction('graphics'), 'graphics does not open with its restore').toBe('resetSettings')
+    expect(firstAction('controls'), 'controls does not open with its restore').toBe('resetBindings')
+    // …and each is alone in its group, so it is never interleaved with rows
+    // that merely hold a value.
+    for (const id of ['graphics', 'controls']) {
+      expect(cats.find((c) => c.id === id)?.groups[0]?.controls, `${id} mixes its restore with controls`).toEqual([])
+    }
   })
 
   it('arms a destructive reset before it fires', () => {

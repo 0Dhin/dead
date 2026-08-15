@@ -221,6 +221,13 @@ looking at a row that ignored them.
 
 ## What will bite you
 
+**A SCROLLBAR'S GUTTER IS RESERVED WHETHER OR NOT A BAR IS DRAWN.** Taking the
+width only when a list outgrows its window re-flows every row the moment it
+does — and that is the one thing the layout promises never happens. The bar is
+the slider's idiom turned on its side (a `TRACK` channel, a full-ink thumb
+sized to the fraction visible), because a proportional bar is a mark this
+language already contains and an arrow is not.
+
 **Nothing reflows, and nothing may be unreachable.** A panel that grew to fit
 its content would move a control the player reads by position. So over-long
 values *clip* (`drawClipped`) and long lists *window* (`clampOffset` + the
@@ -266,6 +273,14 @@ rather than maintaining a second highlight of its own. Two states would have to
 agree about where the player is looking, and they would not — and the version
 with no hover at all made every row a blind click, which is invisible to
 whoever is testing with a pad in their hands.
+
+**A destructive row goes at the TOP of the page it affects, in its OWN group.**
+Two rules pull opposite ways here and both survive: `settingsTab` draws a
+group's actions after its controls, because an action among value rows invites
+being pressed while scanning — and a reset nobody can find is not much of a
+reset. Its own group satisfies the first and lets group ORDER satisfy the
+second. It also arms on the first press and fires on the second, because it is
+one press from a d-pad wandering down a list and there is no undo.
 
 **Every control kind needs a POINTER answer, not just a focus answer.**
 Toggles, choices and rebinds all did something on `activate`; sliders returned,

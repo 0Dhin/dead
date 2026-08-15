@@ -149,9 +149,61 @@ function choiceFromSpec(spec: SettingSpec): Control {
   }
 }
 
+/**
+ * A restore row, in its OWN group at the TOP of the page it restores.
+ *
+ * Two rules pulling opposite ways, and both survive. A group's actions are
+ * drawn after its controls (`settingsTab`) because "a row that DOES something
+ * sitting among rows that hold a value invites pressing it while scanning" —
+ * and a reset nobody can find is not much of a reset. Giving it a group of its
+ * own satisfies the first (it is never interleaved with value rows) and lets
+ * group ORDER satisfy the second.
+ *
+ * It is a destructive row one press from a d-pad wandering down a list, which
+ * is why `confirmed` makes it take two.
+ */
+const restoreGroup = (action: SettingAction): Group => ({
+  label: 'Restore',
+  controls: [],
+  actions: [action],
+})
+
 export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Category[] {
-  const graphics: Group[] =
-    specs.length > 0 ? [{ label: 'Presets', controls: specs.map(choiceFromSpec) }] : []
+  const restoreSettings = restoreGroup({
+    id: 'resetSettings',
+    label: 'Restore default settings',
+    hint: armHint('resetSettings'),
+    run: () => {
+      if (!confirmed('resetSettings')) return
+      resetAll()
+      // The world's own settings are stored by the FRAMEWORK, under its keys,
+      // so `resetAll` cannot reach them — every spec is put back to its
+      // declared default and applied at once. Written as well as applied, or
+      // the picture would change and a reload would undo it.
+      for (const spec of specs) {
+        writeSetting(spec.key, String(spec.initial))
+        spec.onSelect(spec.initial, spec.options[spec.initial] ?? '')
+      }
+    },
+  })
+  const restoreBindings = restoreGroup({
+    id: 'resetBindings',
+    label: 'Restore default controls',
+    hint: armHint('resetBindings'),
+    // Separate from the settings reset on purpose, and the store has always
+    // said so: a player who wants their graphics back rarely wants to lose the
+    // binds they spent ten minutes on. They now live on the page each one
+    // actually affects, which is also where somebody looks for them.
+    run: () => {
+      if (!confirmed('resetBindings')) return
+      map.bindings.resetAll()
+    },
+  })
+
+  const graphics: Group[] = [
+    restoreSettings,
+    ...(specs.length > 0 ? [{ label: 'Presets', controls: specs.map(choiceFromSpec) }] : []),
+  ]
 
   // Only rebindable verbs, and only the ones a player should be trusted with:
   // `fixed` covers dev toggles and the menu navigation itself. Unbinding "move
@@ -170,7 +222,6 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
       id: 'graphics',
       label: 'Graphics',
       groups: graphics,
-      empty: graphics.length === 0 ? 'The world declares no graphics settings.' : undefined,
     },
     {
       id: 'audio',
@@ -182,6 +233,7 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
       id: 'controls',
       label: 'Controls',
       groups: [
+        restoreBindings,
         {
           label: 'Look',
           controls: [
@@ -342,48 +394,6 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
               get: settings.hudScale,
               set: (v) => setNum(KEY.hudScale, v),
               format: pct,
-            },
-          ],
-        },
-      ],
-    },
-    {
-      id: 'defaults',
-      label: 'Defaults',
-      groups: [
-        {
-          label: 'Restore',
-          controls: [],
-          actions: [
-            {
-              id: 'resetSettings',
-              label: 'Restore default settings',
-              hint: armHint('resetSettings'),
-              run: () => {
-                if (!confirmed('resetSettings')) return
-                resetAll()
-                // The world's own settings are stored by the FRAMEWORK, under
-                // its keys, so `resetAll` cannot reach them — every spec is put
-                // back to its declared default and applied at once. Writing as
-                // well as applying, or the picture would change and a reload
-                // would undo it.
-                for (const spec of specs) {
-                  writeSetting(spec.key, String(spec.initial))
-                  spec.onSelect(spec.initial, spec.options[spec.initial] ?? '')
-                }
-              },
-            },
-            {
-              id: 'resetBindings',
-              label: 'Restore default controls',
-              hint: armHint('resetBindings'),
-              // Separate from the settings reset on purpose (and the store has
-              // always said so): a player who wants their graphics back rarely
-              // wants to lose the binds they spent ten minutes on.
-              run: () => {
-                if (!confirmed('resetBindings')) return
-                map.bindings.resetAll()
-              },
             },
           ],
         },
