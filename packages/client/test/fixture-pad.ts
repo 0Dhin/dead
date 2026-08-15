@@ -4,14 +4,16 @@
  * The pad path has never been touched by real hardware, and the shape of that
  * risk is specific: everything a keyboard exercises is a BOOLEAN at 1.0, so a
  * suite built on keys proves nothing about the half-pushed stick, the trigger
- * that reports 0.38, or the button that is still held from the press that got
- * you here. Those are exactly the cases the pad introduces.
+ * that reports 0.38, or the stick that does not rest at centre. Those are
+ * exactly the cases the pad introduces.
  *
- * So this fake is analog on purpose. It stands in for `GamepadReader` — the
- * seam `RawInput.pad` already defines — rather than for `navigator.getGamepads`,
- * because the reader's own shaping (radial deadzone, response curve) is
- * arithmetic worth testing directly and separately from what a binding does
- * with the result.
+ * It drives the REAL `GamepadReader` by feeding it a synthetic snapshot
+ * through the `snapshot()` seam, rather than overriding `poll()`. That
+ * distinction matters more than it looks: the first version of this file
+ * replaced `poll` and quietly reimplemented the touched test without centring,
+ * which made a calibration assertion pass vacuously — the fake had become a
+ * second implementation and was agreeing with itself. Everything under test
+ * here is now the shipping code.
  */
 
 import { GamepadReader, type PadTuning } from '../src/input/gamepad'
@@ -25,6 +27,8 @@ export const PAD = {
   DUP: 12, DDOWN: 13, DLEFT: 14, DRIGHT: 15,
 } as const
 
+const BUTTON_COUNT = 17
+
 export interface FakePad extends GamepadReader {
   /** Press a button hard (value 1). */
   press(index: number): void
@@ -32,61 +36,90 @@ export interface FakePad extends GamepadReader {
   releaseAll(): void
   /** Set a trigger's ANALOG value, 0..1 — the case `press` cannot express. */
   trigger(index: number, value: number): void
-  /** Deflect a stick. `which` 0 is left, 1 right. Values are raw, pre-deadzone. */
+  /** Deflect a stick. `which` 0 is left, 1 right. RAW, i.e. before any
+   *  centring — this is what the hardware would report. */
   stickTo(which: 0 | 1, x: number, y: number): void
   /** Unplug it: `connected` goes false and every read goes cold. */
   disconnect(): void
   reconnect(): void
 }
 
+class FakeReader extends GamepadReader {
+  readonly values = new Map<number, number>()
+  readonly rawAxes = [0, 0, 0, 0]
+  live = true
+  /** Non-standard mapping, to exercise the filter that rejects wheels and
+   *  flight sticks. */
+  standard = true
+
+  protected override snapshot(): readonly (Gamepad | null)[] {
+    if (!this.live) return [null]
+    return [
+      {
+        id: 'Fake Pad (STANDARD GAMEPAD Vendor: 0000 Product: 0000)',
+        index: 0,
+        connected: true,
+        mapping: this.standard ? 'standard' : '',
+        timestamp: 0,
+        axes: [...this.rawAxes],
+        buttons: Array.from({ length: BUTTON_COUNT }, (_, i) => {
+          const v = this.values.get(i) ?? 0
+          return { value: v, pressed: v > 0.5, touched: v > 0 }
+        }),
+        vibrationActuator: null,
+      } as unknown as Gamepad,
+    ]
+  }
+}
+
 /**
  * A pad that is present but untouched.
  *
- * It subclasses the real reader rather than duck-typing an object, so the
- * deadzone and curve under test are the SHIPPING ones — a hand-written stub
- * would quietly become a second implementation of the shaping, and agree with
- * itself forever.
+ * Call `poll()` before asserting on `touched`, `connected` or anything that
+ * depends on a connect edge — that is what the app does, and it is where
+ * auto-centring happens.
  */
 export function fakePad(tuning?: Partial<PadTuning>): FakePad {
-  const values = new Map<number, number>()
-  const axes = [0, 0, 0, 0]
-  let live = true
-
-  const pad = new GamepadReader() as FakePad
-  Object.assign(pad.tuning, tuning)
-
-  // `poll()` normally refreshes from the browser. Here the test IS the browser,
-  // so polling only recomputes `touched` from what the test has set.
-  pad.poll = (): void => {
-    pad.touched = live && (anyButton() || anyAxis())
+  const r = new FakeReader()
+  Object.assign(r.tuning, tuning)
+  const pad = r as unknown as FakePad
+  // Every mutator re-polls, because the reader answers from the SNAPSHOT it
+  // took — exactly as it does in the app, where `pump()` polls once a frame
+  // before anything reads an action. A fixture that let `press()` be visible
+  // without a poll would be testing a reader that does not exist.
+  pad.press = (i) => {
+    r.values.set(i, 1)
+    r.poll()
   }
-  Object.defineProperty(pad, 'connected', { get: () => live })
-  pad.button = (i: number): boolean => live && (values.get(i) ?? 0) > 0.4
-  pad.axisRaw = (i: number): number => (live ? (axes[i] ?? 0) : 0)
-
-  const anyButton = (): boolean => {
-    for (const v of values.values()) if (v > 0.4) return true
-    return false
+  pad.release = (i) => {
+    r.values.delete(i)
+    r.poll()
   }
-  // 0.12 is `DEFAULT_DEADZONE` — the raw "is a human holding this" threshold,
-  // deliberately not the tuned one, matching the reader.
-  const anyAxis = (): boolean => axes.some((a) => Math.abs(a) > 0.12)
-
-  pad.press = (i) => values.set(i, 1)
-  pad.release = (i) => values.delete(i)
-  pad.releaseAll = () => values.clear()
-  pad.trigger = (i, v) => values.set(i, v)
+  pad.releaseAll = () => {
+    r.values.clear()
+    r.poll()
+  }
+  pad.trigger = (i, v) => {
+    r.values.set(i, v)
+    r.poll()
+  }
   pad.stickTo = (which, x, y) => {
     const a = which === 0 ? 0 : 2
-    axes[a] = x
-    axes[a + 1] = y
+    r.rawAxes[a] = x
+    r.rawAxes[a + 1] = y
+    r.poll()
   }
   pad.disconnect = () => {
-    live = false
-    pad.touched = false
+    r.live = false
+    r.poll()
   }
   pad.reconnect = () => {
-    live = true
+    r.live = true
+    r.poll()
   }
+  // One poll so the reader has seen it — the app polls before reading, and a
+  // fixture that skipped it would make `connected` false on a pad the test
+  // just created.
+  r.poll()
   return pad
 }

@@ -42,9 +42,23 @@ export type Control =
   /** A row that captures the next input and binds it to `action`. */
   | { kind: 'rebind'; id: string; label: string; action: string }
 
+/** A plain thing to DO. Not a `Control` kind deliberately: the four control
+ *  kinds each answer "what does Left/Right do to me", and an action's answer is
+ *  "nothing" — which is not a fifth answer, it is a different question. The
+ *  menu shell already focuses and runs `action` rows; this is what lets a
+ *  settings category emit one. */
+export interface SettingAction {
+  readonly id: string
+  readonly label: string
+  /** Right-hand text — live state, so a player can see the thing worked. */
+  hint?(): string
+  run(): void
+}
+
 export interface Group {
   readonly label: string
   readonly controls: readonly Control[]
+  readonly actions?: readonly SettingAction[]
 }
 
 export interface Category {
@@ -174,6 +188,28 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
               get: settings.rumbleIntensity,
               set: (v) => setNum(KEY.rumbleIntensity, v),
               format: pct,
+            },
+          ],
+          actions: [
+            {
+              id: 'calibrate',
+              label: 'Centre sticks',
+              // The offset is shown because "calibrated" is otherwise an act of
+              // faith — the player presses a row, nothing visibly happens, and
+              // they have no way to tell it from a dead button. A drifting pad
+              // reads a number here that is plainly not zero.
+              hint: () => {
+                const d = map.pad.centreOffset
+                return d > 0.005 ? `offset ${d.toFixed(2)}` : 'centred'
+              },
+              // Let go first: this takes wherever the sticks ARE as centre, so
+              // calibrating with a thumb on one is how you make it worse.
+              run: () => map.pad.calibrate(),
+            },
+            {
+              id: 'calibrateReset',
+              label: 'Reset centring',
+              run: () => map.pad.clearCalibration(),
             },
           ],
         },

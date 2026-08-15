@@ -23,6 +23,23 @@ const DEFAULT_LOOK_RATE = 2.6
  *  which some drivers only set at the very end of the travel. */
 const TRIGGER_ON = 0.4
 
+/**
+ * The largest resting offset we will believe without being told.
+ *
+ * A radial deadzone is measured from (0,0) and therefore assumes the stick
+ * RESTS at (0,0). Worn sticks do not, and the failure is total rather than
+ * gradual: a stick resting past the deadzone walks the pawn forever, and no
+ * deadzone value fixes it because the deadzone is centred on the wrong point.
+ *
+ * So the rest position is captured on connect and subtracted. The limit is
+ * what keeps that from being worse than the disease — if a player is holding
+ * the stick when the pad connects, or the stick is genuinely broken, adopting
+ * that as centre would make the pad unusable in the opposite direction and
+ * would look exactly like the bug it was meant to fix. Past this, we keep
+ * (0,0) and let the player calibrate deliberately.
+ */
+const AUTO_CENTRE_LIMIT = 0.3
+
 export interface PadTuning {
   deadzone: number
   curve: number
@@ -59,6 +76,8 @@ export class GamepadReader {
    */
   onChange: ((connected: boolean, id: string) => void) | null = null
   private wasConnected = false
+  /** Resting position of each stick axis, subtracted before anything else. */
+  private centre = [0, 0, 0, 0]
 
   get connected(): boolean {
     return this.pad !== null
@@ -77,9 +96,22 @@ export class GamepadReader {
     return (this.pad as unknown as { vibrationActuator?: Actuator })?.vibrationActuator ?? null
   }
 
+  /**
+   * The browser's raw snapshot.
+   *
+   * Its own method so a test can supply one and drive the REAL `poll()` —
+   * connect detection, auto-centring, the standard-mapping filter and the
+   * touched test all included. A fake that reimplemented `poll` instead would
+   * be a second implementation of exactly the logic under test, free to agree
+   * with itself while production drifted away from it.
+   */
+  protected snapshot(): readonly (Gamepad | null)[] {
+    return typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : []
+  }
+
   /** Refresh the snapshot. Call once per sample. */
   poll(): void {
-    const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : []
+    const pads = this.snapshot()
     // First CONNECTED pad wins. Browsers leave null holes in this array and
     // also report phantom entries for some wheels and flight sticks, so
     // `mapping === 'standard'` is the filter that keeps button indices
@@ -96,15 +128,62 @@ export class GamepadReader {
     const now = found !== null
     if (now !== this.wasConnected) {
       this.wasConnected = now
+      // A new pad is a new stick. Forget the last one's centre before trying to
+      // learn this one's, or an offset measured on a different controller rides
+      // along and there is nothing on screen that could ever explain it.
+      this.centre = [0, 0, 0, 0]
+      if (now) this.autoCentre()
       this.onChange?.(now, found?.id ?? '')
     }
+  }
+
+  /**
+   * Adopt the current stick positions as centre, if they are plausible.
+   *
+   * Deliberately silent when they are not: a refusal here means the sticks were
+   * held, or are broken, and in both cases (0,0) is the better guess.
+   */
+  private autoCentre(): void {
+    const a = [this.axisRaw(0), this.axisRaw(1), this.axisRaw(2), this.axisRaw(3)]
+    if (a.some((v) => Math.abs(v) > AUTO_CENTRE_LIMIT)) return
+    this.centre = a
+  }
+
+  /**
+   * Take the sticks' current position as centre, whatever it is.
+   *
+   * The player asked, so the limit does not apply — this is the escape hatch
+   * for a stick too far gone for {@link autoCentre} to touch. It is the only
+   * way to rescue a pad whose rest is past the limit, which is exactly the pad
+   * that needs rescuing most.
+   */
+  calibrate(): void {
+    this.centre = [this.axisRaw(0), this.axisRaw(1), this.axisRaw(2), this.axisRaw(3)]
+  }
+
+  /** Back to a raw (0,0) centre. */
+  clearCalibration(): void {
+    this.centre = [0, 0, 0, 0]
+  }
+
+  /** How far this pad's rest sits from true centre — what a settings row shows
+   *  so "calibrated" is a visible fact rather than an act of faith. */
+  get centreOffset(): number {
+    return Math.max(Math.hypot(this.centre[0], this.centre[1]), Math.hypot(this.centre[2], this.centre[3]))
   }
 
   private anyInput(p: Gamepad): boolean {
     for (const b of p.buttons) if (b.value > TRIGGER_ON) return true
     // Against the raw deadzone, not the tuned one: this is asking "is a human
-    // holding this", which should not change when they tune their aim.
-    for (const a of p.axes) if (Math.abs(a) > DEFAULT_DEADZONE) return true
+    // holding this", which should not change when they tune their aim. But it
+    // MUST be centred, and that is not cosmetic — `touched` drives the
+    // active-device switch and the engagement latch, so an off-centre stick
+    // reports "a human is holding this" on every frame forever. The pad then
+    // steals the prompts from a keyboard player and holds engagement open
+    // against them, with nothing touching it.
+    for (let i = 0; i < p.axes.length; i++) {
+      if (Math.abs((p.axes[i] ?? 0) - (this.centre[i] ?? 0)) > DEFAULT_DEADZONE) return true
+    }
     return false
   }
 
@@ -135,11 +214,18 @@ export class GamepadReader {
    */
   stick(index: 0 | 1): [number, number] {
     const a = index === 0 ? 0 : 2
-    const x = this.axisRaw(a)
-    const y = this.axisRaw(a + 1)
+    // Centred FIRST, because the deadzone is a radius about the rest position
+    // and is measured from the wrong point otherwise.
+    const x = this.axisRaw(a) - this.centre[a]
+    const y = this.axisRaw(a + 1) - this.centre[a + 1]
     const mag = Math.hypot(x, y)
     const dz = this.tuning.deadzone
     if (mag <= dz) return [0, 0]
+    // The `min(1, …)` is load-bearing once a centre offset exists: subtracting
+    // it means the stick over-travels on the side away from the offset and
+    // under-travels toward it. Clamping trades a little lost range on one side
+    // for a full-strength push on the other, which is the right way round —
+    // the alternative is a direction the player cannot reach 100% in.
     const shaped = Math.pow(Math.min(1, (mag - dz) / (1 - dz)), this.tuning.curve)
     return [(x / mag) * shaped, (y / mag) * shaped]
   }

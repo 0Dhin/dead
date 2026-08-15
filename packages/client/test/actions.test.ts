@@ -25,7 +25,12 @@ function harness() {
     keys,
     setMouse: (m: number) => (mouse = m),
     setWheel: (w: number) => (wheel = w),
-    step: () => map.update(),
+    // Mirrors `InputController.pump()`: poll the pad, THEN latch the edges.
+    // Order matters and is the app's.
+    step: () => {
+      pad.poll()
+      map.update()
+    },
   }
 }
 
@@ -210,6 +215,79 @@ describe('the pad is analog, and the boolean layer has to cope', () => {
     const [x, y] = pad.stick(0)
     expect(x).toBeCloseTo(0, 6)
     expect(y).toBeCloseTo(-1, 6)
+  })
+
+  it('centres a drifting stick, which a deadzone cannot do', () => {
+    // A radial deadzone is a circle about (0,0) and therefore assumes the stick
+    // RESTS at (0,0). A worn one does not, and the failure is total rather than
+    // gradual: no deadzone value helps, because the deadzone is centred on the
+    // wrong point. The real pad this was written against rested at (-0.93,
+    // -0.38) — full deflection, permanently.
+    const pad = fakePad()
+    pad.stickTo(0, 0.18, -0.1)
+    expect(Math.hypot(...pad.stick(0)), 'a drifting stick reads as a push').toBeGreaterThan(0)
+    pad.calibrate()
+    expect(pad.stick(0)).toEqual([0, 0])
+    // …and it must still reach full travel away from the offset.
+    pad.stickTo(0, -1, -0.1)
+    expect(Math.hypot(...pad.stick(0))).toBeCloseTo(1, 3)
+  })
+
+  it('does not report a drifting stick as a human holding it', () => {
+    // The nastier half, and not cosmetic: `touched` drives the active-device
+    // switch AND the engagement latch. An off-centre stick says "a human is
+    // holding this" on every frame forever, so the pad steals the prompts from
+    // a keyboard player and holds engagement open against them, untouched.
+    const pad = fakePad()
+    pad.stickTo(0, 0.2, 0)
+    pad.poll()
+    expect(pad.touched).toBe(true)
+    pad.calibrate()
+    pad.poll()
+    expect(pad.touched, 'a centred rest still reads as input').toBe(false)
+  })
+
+  it('auto-centres a mild drift when the pad connects', () => {
+    // Set while unplugged and then reconnected, because auto-centring happens
+    // on the CONNECT edge — that is the one moment the reading can be trusted
+    // to be a resting position rather than a push.
+    const pad = fakePad()
+    pad.disconnect()
+    pad.stickTo(0, 0.08, -0.05)
+    pad.reconnect()
+    expect(pad.centreOffset, 'a plausible rest was not adopted').toBeGreaterThan(0)
+    expect(pad.stick(0)).toEqual([0, 0])
+  })
+
+  it('forgets the last pad’s centre when a new one arrives', () => {
+    const pad = fakePad()
+    pad.disconnect()
+    pad.stickTo(0, 0.08, -0.05)
+    pad.reconnect()
+    expect(pad.centreOffset).toBeGreaterThan(0)
+    pad.disconnect()
+    pad.stickTo(0, 0, 0)
+    pad.reconnect()
+    expect(pad.centreOffset, 'an offset rode along from a different pad').toBe(0)
+  })
+
+  it('refuses to auto-centre an implausible rest, and can be told to anyway', () => {
+    // Adopting a held or broken stick as centre makes the pad unusable in the
+    // opposite direction, and looks exactly like the bug it was meant to fix.
+    // So the automatic path has a limit and the deliberate one does not — the
+    // stick too far gone to auto-centre is the one that most needs rescuing.
+    // (-0.93, -0.38) is what the real GameSir pad this was written against
+    // actually reported at rest.
+    const pad = fakePad()
+    pad.disconnect()
+    pad.stickTo(0, -0.93, -0.38)
+    pad.reconnect()
+    expect(pad.centreOffset, 'auto-centre swallowed an implausible rest').toBe(0)
+    pad.calibrate()
+    expect(pad.centreOffset).toBeGreaterThan(0.9)
+    expect(pad.stick(0)).toEqual([0, 0])
+    pad.clearCalibration()
+    expect(pad.centreOffset).toBe(0)
   })
 
   it('goes cold when the pad is unplugged mid-hold', () => {

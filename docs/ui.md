@@ -130,6 +130,15 @@ labels are drawn unclipped, so it bleeds into its neighbour on a small window.
 tab is allowed; it just has to arrive with a plan for the strip (abbreviated
 labels, or a scrolling row), not as a one-line push.
 
+A settings group can also carry `actions` — a plain row that DOES something
+(`Centre sticks`). Not a fifth `Control` kind: the four kinds each answer "what
+does Left/Right do to me", and an action's answer is "nothing", which is a
+different question rather than a fifth answer. The menu shell already focuses
+and runs `action` rows; a group's `actions` is what lets a settings category
+emit one. Give it a `hint()` if the result is otherwise invisible — a row that
+looks identical before and after you press it is indistinguishable from a dead
+button.
+
 ### Add a setting
 
 `settings/schema.view.ts` for the control, `settings/store.view.ts` for the key
@@ -255,6 +264,16 @@ key, a default, a reader, a row in the menu and no code anywhere that applied
 them; every test passed, and moving the sensitivity slider did nothing.
 `ui-settings.test.ts` now scans for a call site, because that bug is only
 visible from outside the store.
+
+**A deadzone assumes the stick rests at (0,0), and worn sticks do not.** The
+rest position is captured on connect (below `AUTO_CENTRE_LIMIT`, so a stick
+held at connect is not adopted as centre) and subtracted before the deadzone.
+`Centre sticks` in Controls is the deliberate version, with no limit, because
+the stick too far gone to auto-centre is the one that most needs it. The half
+that is easy to miss: the centring has to apply to the **touched** test as well
+as to `stick()` — that flag drives the active-device switch and the engagement
+latch, so an off-centre stick otherwise reports "a human is holding this" every
+frame forever and steals the game from a keyboard player.
 
 **Rebinding cannot desync**, so do not treat the input layer as sim-adjacent.
 Only `InputFrame` crosses the wire and the engine carries `Buttons` bits

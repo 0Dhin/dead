@@ -445,7 +445,17 @@ export class MenuShell {
       // Values change under the menu without any input — a control the player
       // is not touching (fps, health) still has to repaint when it moves.
       ...this.rows.map((r) =>
-        r.kind === 'info' ? r.value : r.kind === 'control' ? valueText(r.control, this.map) : '',
+        r.kind === 'info'
+          ? r.value
+          : r.kind === 'control'
+            ? valueText(r.control, this.map)
+            : // An action's hint is live state (the stick offset reads back the
+              // result of pressing the row above it), so it belongs in the rev
+              // exactly as a control's value does — or the row shows the answer
+              // to the previous press until something else happens to move.
+              r.kind === 'action'
+              ? (r.hint ?? '')
+              : '',
       ),
     )
   }

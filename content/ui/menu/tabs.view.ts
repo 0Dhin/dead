@@ -96,6 +96,9 @@ export function settingsTab(categories: () => readonly Category[]): TabModel {
         // not pause on every heading.
         if (cat.groups.length > 1) out.push({ kind: 'note', text: g.label })
         for (const c of g.controls) out.push({ kind: 'control', control: c })
+        // Actions last within their group: a row that DOES something sitting
+        // among rows that hold a value invites pressing it while scanning.
+        for (const a of g.actions ?? []) out.push({ kind: 'action', label: a.label, hint: a.hint?.(), run: a.run })
       }
       return out
     },
