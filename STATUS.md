@@ -8,7 +8,7 @@ that way again, cut it again.)*
 **2026-08-15.** `dev` and `main` are level, both pushed, and **the solo site
 is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
 Workers, custom domain owned by `wrangler.jsonc`, serving CONTENT
-`6f936fe3ca12626e`. **726 tests** passing across
+`6f936fe3ca12626e`. **729 tests** passing across
 six suites (+6 opt-in skipped), typecheck + check clean, goldens
 byte-identical, golden-parity 18/18, CONTENT **`6f936fe3ca12626e`** — moved by
 the horde LOD fix below (a sim change, and it says so; the hub and every tab
@@ -236,6 +236,18 @@ Two more found by playing it, both of which had survived every green test:
   first row that can take it, deferred to the layout pass because the new
   category's rows do not exist until `frame` recomputes them and the first row
   is usually an unfocusable section heading.
+
+**Focus flashed on HOME whenever you changed tabs**, and the shape of that bug
+is worth more than the fix. `selectTab` clears the focus, and the layout then
+calls `graph.reseat(null)` — which does not mean "leave it unfocused". It
+answers `first()`, and `first()` is top-most-then-left-most, which in this
+layout is **always a tab**. So the outline landed on Home, and the next
+`mousemove` re-focused whatever was under the cursor and took it away again.
+**Only a mouse ever showed it, because only a mouse has a hover to correct
+it** — a wrong state that another input path immediately overwrites is visible
+on exactly one device, and it is the device nobody was testing the pad work on.
+Null focus survives the layout now, and a fresh navigation press starts from
+`entryFocus` — the page body — rather than from the tab bar it used to jump to.
 
 **Both windowed lists have real scrollbars.** `moreMark` — a short faint rule
 at the cut edge — said "there is more" and nothing else: not how much, not

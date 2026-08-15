@@ -23,6 +23,7 @@ import {
   focusIdOf,
   menuFocus,
   parseFocus,
+  entryFocus,
   sliderTrack,
   scrollThumb,
   withScrollGutter,
@@ -245,7 +246,10 @@ export class MenuShell {
             : false
       if (scrolled) return
     }
-    const from = this.focusId ?? g.first()
+    // `entryFocus`, not `g.first()`: the latter is the top-left node and that
+    // is always a tab, so the first press on a fresh screen used to jump up
+    // into the tab bar instead of into the page.
+    const from = this.focusId ?? entryFocus(g)
     if (from === null) return
     const next = this.focusId === null ? from : g.next(from, dir)
     if (next !== null) {
@@ -741,7 +745,14 @@ export class MenuShell {
       const into = f.rowIds.find((id) => f.graph.has(id))
       if (into !== undefined) this.focusId = into
     }
-    this.focusId = f.graph.reseat(this.focusId, this.focusRect ?? undefined)
+    // Only reseat an EXISTING focus. `reseat(null)` does not mean "leave it
+    // null" — it answers `first()`, the top-most/left-most node, which in this
+    // layout is always a TAB. So clearing focus on a tab switch handed the
+    // outline straight to HOME, and on a mouse you saw it flash there and then
+    // jump away as the next `mousemove` re-focused whatever was under the
+    // cursor. Only a mouse showed it, because only a mouse has a hover to
+    // correct it.
+    if (this.focusId !== null) this.focusId = f.graph.reseat(this.focusId, this.focusRect ?? undefined)
     this.focusRect = this.focusId ? (f.graph.node(this.focusId)?.rect ?? null) : null
   }
 

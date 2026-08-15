@@ -268,6 +268,16 @@ the layout pass because the new category's rows do not exist until `frame`
 recomputes them, and the first row is usually a section heading that cannot be
 focused at all.
 
+**`reseat(null)` DOES NOT MEAN "leave it unfocused".** It answers `first()`,
+and `first()` is "top-most, then left-most", which in this layout is always a
+TAB. So clearing focus on a tab switch handed the outline to HOME — and on a
+mouse you saw it flash there and jump away as the next `mousemove` re-focused
+whatever was under the cursor. **Only a mouse showed it, because only a mouse
+has a hover to correct it**, which is the general shape worth remembering: a
+wrong state that another input path immediately overwrites is visible on
+exactly one device. Null focus has to survive the layout, and `entryFocus`
+(the page body, not the tab bar) is what a fresh navigation press starts from.
+
 **Focus and hover are ONE state.** The pointer moves focus (`MenuShell.hover`)
 rather than maintaining a second highlight of its own. Two states would have to
 agree about where the player is looking, and they would not — and the version

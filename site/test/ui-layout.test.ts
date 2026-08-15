@@ -11,6 +11,7 @@ import {
   controlRow,
   focusIdOf,
   parseFocus,
+  entryFocus,
   sliderTrack,
   scrollThumb,
   withScrollGutter,
@@ -300,6 +301,46 @@ describe('a windowed list says where you are in it', () => {
     expect(pageTo(thumb, thumb.y + 2, 8, 4, 20), 'on the thumb does nothing').toBe(8)
     expect(pageTo(thumb, 0, 1, 4, 20), 'cannot page above the start').toBe(0)
     expect(pageTo(thumb, 1e6, 15, 4, 20), 'cannot page past the end').toBe(16)
+  })
+})
+
+describe('where focus starts, when it has to start somewhere', () => {
+  /** A laid-out menu graph at a real size: tabs, a rail, some rows. */
+  const graphAt = (w: number, h: number, rows = 6, rowDisabled?: boolean[]) => {
+    const chrome = menuChrome(w, h, 4)
+    const railRects = rowsIn(withScrollGutter(chrome.rail).list, 3)
+    const rowRects = rowsIn(withScrollGutter(readableColumn(chrome.content)).list, rows)
+    return menuFocus(chrome, railRects, rowRects, { rowDisabled }).graph
+  }
+
+  it('never starts on a tab when the page has a body', () => {
+    // THE BUG THIS EXISTS FOR. `FocusGraph.first()` is "top-most, then
+    // left-most", which in this layout is always a TAB — so every path that
+    // reached for a starting node handed the outline to HOME. Switching tabs
+    // flashed the Home tab before the pointer's next move corrected it, and
+    // the first nav press on a fresh screen went up into the tab bar instead
+    // of into the page. Only a mouse ever showed the flash, because only a
+    // mouse has a hover to correct it.
+    for (const [w, h] of SIZES) {
+      const g = graphAt(w, h)
+      expect(g.first(), 'precondition: first() is a tab').toMatch(/^tab:/)
+      expect(entryFocus(g), 'focus started on the tab bar').not.toMatch(/^tab:/)
+    }
+  })
+
+  it('falls back to a tab only when there is genuinely nothing else', () => {
+    // Progression is a single unfocusable note and no rail. A tab is then the
+    // honest answer rather than a bad default.
+    const chrome = menuChrome(1920, 1080, 4)
+    const rowRects = rowsIn(withScrollGutter(readableColumn(chrome.content)).list, 1)
+    const g = menuFocus(chrome, [], rowRects, { rowDisabled: [true] }).graph
+    expect(entryFocus(g)).toMatch(/^tab:/)
+  })
+
+  it('has somewhere to start in every graph that has any node at all', () => {
+    for (const [w, h] of SIZES) {
+      expect(entryFocus(graphAt(w, h)), 'no entry point').not.toBeNull()
+    }
   })
 })
 

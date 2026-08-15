@@ -105,9 +105,11 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [ ] **Menu UX, the rest of it.** The three-device pass landed (STATUS); what
       is left is smaller and wants eyes first: no drag on a slider (a click
       sets it, holding and sweeping does not), the tab bar has no direct
-      shortcut (number keys, or a click-through from the wordmark), and opening
-      the menu focuses nothing until the first nav press — defensible, but a
-      pad player sees a screen with no cursor on it.
+      shortcut (number keys, or a click-through from the wordmark), and nothing
+      is focused until the first nav press — on opening the menu AND now on
+      switching tabs, since null focus stopped silently resolving to the Home
+      tab. Defensible, and correct for a mouse (hover fills it in immediately),
+      but a pad player sees a screen with no cursor on it.
 - [ ] **The bright-backdrop case.** Pale ink with nothing painted behind it has
       nothing to separate it from a headlight cone or a flashlight blob. Read
       the HUD from inside a beam; if it fails, the cheapest fix is a faint

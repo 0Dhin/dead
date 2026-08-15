@@ -234,6 +234,25 @@ export function parseFocus(id: string | null | undefined): FocusRef | null {
   return Number.isInteger(index) && index >= 0 ? { kind, index } : null
 }
 
+/**
+ * Where focus goes when the menu has none and the player asks for some.
+ *
+ * NOT `FocusGraph.first()`, and that difference is a bug you can see. `first()`
+ * is "top-most, then left-most", which in this layout is always a TAB — so
+ * every path that reached for a starting node handed the outline to HOME:
+ * switching to a tab flashed the Home tab before the pointer's next move
+ * corrected it, and the first nav press on a fresh screen landed on the tab bar
+ * rather than in the page.
+ *
+ * The body of the page is the answer: the first rail category, or the first
+ * focusable row when a tab has no rail. A tab is the fallback rather than the
+ * default, for a page like Progression whose content is a single unfocusable
+ * note and which genuinely has nothing else to offer.
+ */
+export function entryFocus(graph: FocusGraph): string | null {
+  return graph.nodes.find((n) => n.group !== 'tabs')?.id ?? graph.first()
+}
+
 export interface MenuFocus {
   readonly graph: FocusGraph
   readonly tabIds: readonly string[]
