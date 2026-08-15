@@ -46,7 +46,18 @@ describe('the settings frame', () => {
     // Empty categories are BUILT and marked rather than hidden: a category
     // that appears the day its first control lands moves every category below
     // it, and a player who learned where Controls sits finds HUD there.
-    expect(cats.map((c) => c.id)).toEqual(['gameplay', 'graphics', 'audio', 'controls', 'keybinds', 'hud'])
+    // …which is also why `defaults` is APPENDED. A new category goes at the
+    // end unless there is a reason it cannot, because that is the only place
+    // it costs nobody their muscle memory.
+    expect(cats.map((c) => c.id)).toEqual([
+      'gameplay',
+      'graphics',
+      'audio',
+      'controls',
+      'keybinds',
+      'hud',
+      'defaults',
+    ])
     for (const c of cats) {
       if (c.groups.length === 0) expect(c.empty, `${c.id} is empty and unmarked`).toBeTruthy()
     }
@@ -60,6 +71,70 @@ describe('the settings frame', () => {
     const control = gfx?.groups[0]?.controls[0]
     expect(control?.kind).toBe('choice')
     if (control?.kind === 'choice') expect([...control.options]).toEqual(['off', 'low', 'medium', 'high'])
+  })
+
+  it('keeps the graphics control STATELESS, because its closure cannot survive', () => {
+    // `buildSettings` is called from a thunk the menu shell re-invokes every
+    // time it asks a tab for its rows — several times a second. The graphics
+    // control used to hold its index in a closure, so the value reset to
+    // `spec.initial` on every rebuild: the pick APPLIED, the world really did
+    // change, and the row snapped straight back to showing the boot value.
+    //
+    // Two builds from the same spec must therefore agree, and neither may
+    // remember anything the other does not.
+    const specs = fakeSpecs()
+    const a = buildSettings(specs, fakeMap()).find((c) => c.id === 'graphics')?.groups[0]?.controls[0]
+    const b = buildSettings(specs, fakeMap()).find((c) => c.id === 'graphics')?.groups[0]?.controls[0]
+    expect(a?.kind).toBe('choice')
+    if (a?.kind !== 'choice' || b?.kind !== 'choice') return
+    expect(b.get(), 'a rebuilt control disagrees with its twin').toBe(a.get())
+  })
+
+  it('APPLIES and PERSISTS a graphics pick, not just one of the two', () => {
+    // Two separate failures wearing one coat. `onSelect` alone changes the
+    // picture and loses the choice on reload; a write alone changes nothing
+    // until you restart. The old control did the first and not the second.
+    const applied: number[] = []
+    const specs: SettingSpec[] = [{ ...fakeSpecs()[0]!, onSelect: (i) => applied.push(i) }]
+    const control = buildSettings(specs, fakeMap()).find((c) => c.id === 'graphics')?.groups[0]?.controls[0]
+    if (control?.kind !== 'choice') throw new Error('graphics is not a choice')
+    control.set(3)
+    expect(applied, 'the world was never told').toEqual([3])
+    // The write goes through the framework's own key, which is what makes the
+    // menu and the dev sidebar one setting rather than two (ADR 0016). Node
+    // has no localStorage, so this asserts the CALL rather than the readback —
+    // `readSettingIndex` swallowing the failure is the documented behaviour.
+    expect(
+      readFileSync(new URL('../../content/ui/settings/schema.view.ts', import.meta.url), 'utf8'),
+      'the pick is applied but never written',
+    ).toContain('writeSetting(spec.key')
+  })
+
+  it('offers a way back to defaults, for settings and for binds separately', () => {
+    // `resetAll` existed in the store from the beginning and NOTHING called it
+    // — a reset that ships as an unreferenced export is the same shape as the
+    // four settings that had a reader and no consumer.
+    const actions = cats.flatMap((c) => c.groups.flatMap((g) => [...(g.actions ?? [])]))
+    const ids = actions.map((a) => a.id)
+    expect(ids, 'no way to restore default settings').toContain('resetSettings')
+    expect(ids, 'no way to restore default controls').toContain('resetBindings')
+  })
+
+  it('arms a destructive reset before it fires', () => {
+    // One press from a d-pad wandering down a list, and no undo. The first
+    // press arms and says so; the second fires.
+    const specs: SettingSpec[] = [{ ...fakeSpecs()[0]!, onSelect: () => {} }]
+    const build = () => buildSettings(specs, fakeMap())
+    const find = (cats: ReturnType<typeof buildSettings>, id: string) =>
+      cats.flatMap((c) => c.groups.flatMap((g) => [...(g.actions ?? [])])).find((a) => a.id === id)!
+
+    const first = find(build(), 'resetBindings')
+    expect(first.hint?.(), 'armed before it was pressed').toBeFalsy()
+    first.run()
+    // Re-built, as the shell rebuilds it — the arm has to outlive the closure.
+    expect(find(build(), 'resetBindings').hint?.(), 'the arm did not survive a rebuild').toBe('Press again')
+    find(build(), 'resetBindings').run()
+    expect(find(build(), 'resetBindings').hint?.(), 'still armed after firing').toBeFalsy()
   })
 
   it('gives every control a unique id', () => {

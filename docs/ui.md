@@ -310,6 +310,27 @@ keep `locked` for the genuinely mouse-shaped things (raw look deltas, the wheel,
 click-to-place). ADR 0018's addendum has the three transitions and why it is a
 latch rather than a read of the active device.
 
+**A CONTROL BUILT FROM A THUNK MUST BE STATELESS.** The settings tree is
+rebuilt every time the shell asks a tab for its rows — several times a second —
+so anything a control holds in a closure is gone by the next frame. The
+graphics preset held its index that way: the pick APPLIED (the world really
+rebuilt its post chain) and the row snapped straight back to the boot value, so
+the picture changed and the menu said it had not. Read and write the store; do
+not remember. Module scope is the exception and is what the reset arming uses,
+for exactly this reason.
+
+**Applying a setting and PERSISTING it are two jobs.** The same control called
+`spec.onSelect` and never `writeSetting`, so a graphics pick survived until
+reload and the dev sidebar disagreed with the menu about which preset was live.
+The kit's `DomHud.setSettings` does both, and it is the reference.
+
+**`SettingSpec.initial` is the SHIPPED DEFAULT, not what this session booted
+at.** dead's world had it as `indexOf(boot)`, which is the same number in every
+ordinary case — `bootQuality` reads the same key — so it never looked wrong,
+and it left "restore defaults" with nothing to restore to. Restoration flows
+through `readSettingIndex(key, n, initial)`; `initial` is the fallback, not the
+current value.
+
 **A settings reader is not a settings consumer.** Four controls shipped with a
 key, a default, a reader, a row in the menu and no code anywhere that applied
 them; every test passed, and moving the sensitivity slider did nothing.

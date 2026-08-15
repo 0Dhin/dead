@@ -14,9 +14,9 @@
  * the two surfaces cannot disagree about what is selected.
  */
 
-import type { SettingSpec } from '@schizo/client'
+import { readSettingIndex, writeSetting, type SettingSpec } from '@schizo/client'
 import type { ActionMap } from '@schizo/client'
-import { KEY, settings, setBool, setNum } from './store.view'
+import { KEY, resetAll, settings, setBool, setNum } from './store.view'
 
 export type Control =
   | {
@@ -73,18 +73,77 @@ export interface Category {
 const pct = (v: number): string => `${Math.round(v * 100)}%`
 const dec = (v: number): string => v.toFixed(2)
 
+/**
+ * A destructive action ARMS on the first press and fires on the second.
+ *
+ * "Restore defaults" is one button-press from a d-pad wandering down a list,
+ * and there is no undo — a player who has spent ten minutes on their binds can
+ * lose them by overshooting a row. A confirmation MODAL would be the usual
+ * answer and is the wrong one here: the menu shell has no modal, adding one for
+ * two rows would be the largest thing in the file, and a second press on the
+ * same row is a smaller gesture that says the same thing.
+ *
+ * It disarms itself after a few seconds so a stray arm cannot sit waiting to
+ * surprise somebody who comes back to the row later.
+ *
+ * State lives at MODULE scope, not in the closure: `buildSettings` runs from a
+ * thunk the shell re-invokes constantly, so anything held per-build is gone by
+ * the next frame — the same trap `choiceFromSpec` was in.
+ */
+const ARM_MS = 4000
+let armedId: string | null = null
+let armedAt = 0
+const isArmed = (id: string): boolean =>
+  armedId === id && performance.now() - armedAt < ARM_MS
+/** Fire on the second press, arm on the first. Returns true if it fired. */
+function confirmed(id: string): boolean {
+  if (isArmed(id)) {
+    armedId = null
+    return true
+  }
+  armedId = id
+  armedAt = performance.now()
+  return false
+}
+const armHint = (id: string) => (): string => (isArmed(id) ? 'Press again' : '')
+
+/**
+ * A world's `SettingSpec` as a menu control — the graphics presets, today.
+ *
+ * STATELESS, and that is the whole fix. This held the index in a closure
+ * (`let index = spec.initial`) and the comment above it claimed it read back
+ * through the same reader the sidebar uses. It did not, and the closure could
+ * not survive: `buildSettings` is called from a THUNK that the shell re-runs
+ * every time it asks a tab for its rows, so the closure was rebuilt — and the
+ * index reset to `spec.initial` — several times a second.
+ *
+ * What that looked like is worth writing down, because "the graphics setting
+ * does not work" is three different failures wearing one coat:
+ *
+ *  · The pick APPLIED (`onSelect` ran, the world really did rebuild its post
+ *    chain) and then the row snapped back to showing the boot value, so the
+ *    picture changed and the menu said it had not.
+ *  · Pressing right again stepped from the STALE index, so the second press
+ *    went somewhere neither the player nor the screen expected.
+ *  · Nothing was ever persisted — `writeSetting` was never called — so a
+ *    reload came back at the old preset and the dev sidebar disagreed with
+ *    the menu about which one was live.
+ *
+ * Reading and writing storage directly has no state to lose, and it is what
+ * makes the two surfaces one setting (ADR 0016). `readSettingIndex` rather
+ * than a hand-rolled parse, because an ABSENT value reads as `Number('') === 0`
+ * — the first option — and its own docblock says that bug has now been written
+ * twice.
+ */
 function choiceFromSpec(spec: SettingSpec): Control {
-  let index = spec.initial
   return {
     kind: 'choice',
     id: `gfx.${spec.key}`,
     label: spec.label,
     options: spec.options,
-    // Read back through the same reader the sidebar uses, so whichever surface
-    // last set it wins and both show the same answer.
-    get: () => index,
+    get: () => readSettingIndex(spec.key, spec.options.length, spec.initial),
     set: (i) => {
-      index = i
+      writeSetting(spec.key, String(i))
       spec.onSelect(i, spec.options[i] ?? '')
     },
   }
@@ -283,6 +342,48 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
               get: settings.hudScale,
               set: (v) => setNum(KEY.hudScale, v),
               format: pct,
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'defaults',
+      label: 'Defaults',
+      groups: [
+        {
+          label: 'Restore',
+          controls: [],
+          actions: [
+            {
+              id: 'resetSettings',
+              label: 'Restore default settings',
+              hint: armHint('resetSettings'),
+              run: () => {
+                if (!confirmed('resetSettings')) return
+                resetAll()
+                // The world's own settings are stored by the FRAMEWORK, under
+                // its keys, so `resetAll` cannot reach them — every spec is put
+                // back to its declared default and applied at once. Writing as
+                // well as applying, or the picture would change and a reload
+                // would undo it.
+                for (const spec of specs) {
+                  writeSetting(spec.key, String(spec.initial))
+                  spec.onSelect(spec.initial, spec.options[spec.initial] ?? '')
+                }
+              },
+            },
+            {
+              id: 'resetBindings',
+              label: 'Restore default controls',
+              hint: armHint('resetBindings'),
+              // Separate from the settings reset on purpose (and the store has
+              // always said so): a player who wants their graphics back rarely
+              // wants to lose the binds they spent ten minutes on.
+              run: () => {
+                if (!confirmed('resetBindings')) return
+                map.bindings.resetAll()
+              },
             },
           ],
         },

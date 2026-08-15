@@ -8,7 +8,7 @@ that way again, cut it again.)*
 **2026-08-15.** `dev` and `main` are level, both pushed, and **the solo site
 is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
 Workers, custom domain owned by `wrangler.jsonc`, serving CONTENT
-`6f936fe3ca12626e`. **717 tests** passing across
+`6f936fe3ca12626e`. **721 tests** passing across
 six suites (+6 opt-in skipped), typecheck + check clean, goldens
 byte-identical, golden-parity 18/18, CONTENT **`6f936fe3ca12626e`** — moved by
 the horde LOD fix below (a sim change, and it says so; the hub and every tab
@@ -236,6 +236,26 @@ Two more found by playing it, both of which had survived every green test:
   first row that can take it, deferred to the layout pass because the new
   category's rows do not exist until `frame` recomputes them and the first row
   is usually an unfocusable section heading.
+
+And two more from play, both in the settings screen itself:
+
+- **The graphics preset appeared not to work, and it was three failures in one
+  coat.** `buildSettings` runs from a THUNK the shell re-invokes every time it
+  asks a tab for its rows, and the graphics control held its index in a
+  closure — so the pick applied (the world really did rebuild its post chain),
+  the row snapped back to the boot value, and a second press stepped from the
+  stale index. It also never called `writeSetting`, so the choice was lost on
+  reload and the dev sidebar disagreed with the menu about which preset was
+  live. The control is stateless now, reading and writing the same key the
+  sidebar uses — which is what its own comment had always claimed it did.
+- **`resetAll` had existed in the store from the beginning and nothing called
+  it.** Same shape as the four settings with a reader and no consumer. There is
+  a **Defaults** category now, with settings and binds as separate rows (the
+  store always said they should be — a player who wants their graphics back
+  rarely wants to lose their binds), and a destructive row ARMS on the first
+  press and fires on the second rather than growing the shell a modal.
+  `SettingSpec.initial` now means the shipped default rather than the value
+  this session booted at, which is what gives the reset a target.
 
 **Unwatched**, the rest of it. The hover and the slider grab in particular want
 a mouse on the real angled surface — `panelAt` already does that projection for
