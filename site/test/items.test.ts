@@ -119,6 +119,27 @@ describe('a slot is the unit, and one verb works it', () => {
     expect([GUN, RIFLE], 'the cycle produced something that was not in a slot').toContain(second)
   })
 
+  it('acts ONCE however long the key is held', async () => {
+    // `InputFrame.slot` is a LEVEL, not an event — the wire carries a level
+    // for the same reason `buttons` does, so a one-frame pulse cannot be lost
+    // when the hub steps between two client frames. Which means the SIM has to
+    // find the edge, exactly as it already does for LIGHT and HOLSTER.
+    //
+    // Without that, holding the key oscillates: draw on one tick, stow on the
+    // next (the item is now in hand, so the toggle branch fires), draw again —
+    // sixty times a second, for as long as a finger rests on a digit.
+    const { pawn, seq, run, gearOf, weaponId } = await setup()
+    const GUN = seq.spawn('deagle', [2, 0.5, 0], qIdent(), 0)
+    run(120)
+    seq.submit({ t: 'gear', id: pawn, slot: 'hipR', item: GUN })
+    run(10)
+    // A realistic press: ~200 ms of held key, which is 12 ticks.
+    run(12, { ...neutralInput(), slot: 1 })
+    run(12)
+    expect(weaponId(), 'a held slot key did not settle on drawn').toBe(GUN)
+    expect(gearOf().hipR, 'the gun bounced back into its slot').toBeUndefined()
+  })
+
   it('does nothing at all for an empty slot', async () => {
     // A dead key is fine; a dead key that drops what you are holding is not.
     const { pawn, seq, run, askSlot, weaponId } = await setup()

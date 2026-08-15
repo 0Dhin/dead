@@ -116,13 +116,27 @@ export function bindingLabel(b: Binding): string {
     case 'pad':
       return padLabel(Number(b.code))
     case 'stick':
-      return STICK_NAMES[Number(b.code)] ?? `Axis ${Number(b.code)}`
+      return stickLabel(Number(b.code), b.sign ?? 1)
   }
 }
 
-/** Axis index → what a rebind row prints. Order is the standard mapping's:
- *  0/1 left X/Y, 2/3 right X/Y. */
-const STICK_NAMES = ['L Stick ↔', 'L Stick ↕', 'R Stick ↔', 'R Stick ↕']
+/**
+ * What a stick binding prints — the stick, and WHICH WAY.
+ *
+ * The direction is not decoration: an axis feeds two actions from opposite
+ * halves of its travel, so "Move forward" and "Move back" both sit on the left
+ * stick's Y and a label naming only the axis prints the same glyph on both
+ * rows. The player is then looking at two controls that claim the same input,
+ * which is exactly the confusion the per-mode grouping exists to remove
+ * elsewhere.
+ *
+ * Y is negative-up, as the standard mapping reports it.
+ */
+const stickLabel = (code: number, sign: 1 | -1): string => {
+  const stick = code < 2 ? 'L Stick' : 'R Stick'
+  const arrow = code % 2 === 0 ? (sign < 0 ? '←' : '→') : sign < 0 ? '↑' : '↓'
+  return code >= 0 && code < 4 ? `${stick} ${arrow}` : `Axis ${code}`
+}
 
 /**
  * The live binding set: a world's defaults, plus whatever the player changed.
@@ -167,8 +181,19 @@ export class Bindings {
    */
   rebind(actionId: string, captured: Binding): void {
     const cls = classOf(captured)
-    const kept = this.for(actionId).filter((b) => classOf(b) !== cls)
-    this.set(actionId, [...kept, captured])
+    // A STICK binding always survives, and this is not a special case so much
+    // as the general rule stated properly: a capture replaces what that
+    // capture could itself have produced. `PadCapture` scans buttons and can
+    // never yield a stick, so letting a captured button clear one is a ONE-WAY
+    // door — rebinding "Move forward" to a face button would delete the left
+    // stick from movement with no way to put it back short of Reset, and the
+    // player's actual intent ("also this button") is the opposite.
+    const kept = this.for(actionId).filter((b) => classOf(b) !== cls || b.device === 'stick')
+    // Captured FIRST, because a prompt draws `bindingsFor(id, device)[0]` — put
+    // it last and a player who rebinds Move forward onto a button watches the
+    // row keep showing the stick it kept, which reads as the rebind having
+    // been ignored.
+    this.set(actionId, [captured, ...kept])
   }
 
   reset(actionId: string): void {

@@ -40,6 +40,11 @@ import { openSlotFor } from '../shared'
  * the n+1th, which is the same argument `reach` already made for itself.
  */
 
+/** Ticks after a deliberate drop before `runWield`'s draw may fire again.
+ *  Without it the same frame's held AIM re-draws what you just set down and
+ *  the item looks glued to your hand. */
+const DRAW_LOCK_TICKS = 20
+
 /** Slot order for `InputFrame.slot`. The digit row's meaning, and stable: it
  *  is `PLAYER_SLOTS`' own key order, so slot 1 is whatever the body model
  *  declares first rather than whatever a second list happened to say. */
@@ -73,17 +78,13 @@ const slotFor = (ctx: Ctx, st: PlayerState, want: number): string | null => {
 /**
  * Slot select and drop. Runs before the wield block so a slot press that draws
  * a weapon is wielded on the same tick it was asked for.
- *
- * Returns true if it consumed the tick's slot request — the caller does not
- * need it today, but a mode that wants to refuse one (a cutscene, a locked
- * inventory) has somewhere to hang that.
  */
 export const runSlots = (
   ctx: Ctx,
   st: PlayerState,
   inp: InputFrame,
   pressed: (b: number) => boolean,
-): boolean => {
+): void => {
   // --- DROP: put down what is in your hands, gently. The long-press half of
   //     the stow verb (ADR 0021), so the tap is always the recoverable one —
   //     a player reaching for "put this away" who holds a beat too long has
@@ -96,18 +97,27 @@ export const runSlots = (
       st.weapon = null
       st.stowing = null
       st.drawLockUntil = ctx.tick + DRAW_LOCK_TICKS
-      return true
+      return
     }
     if (st.held !== null) {
       st.held = null
-      return true
+      return
     }
   }
 
+  // EDGE-DETECTED, exactly as the LIGHT and HOLSTER bits are, and for exactly
+  // the same reason: the wire carries a LEVEL rather than an event (a
+  // one-frame pulse can be missed when the hub steps between two client
+  // frames), so a held digit arrives every single tick. Read as a level this
+  // draws on one tick and stows on the next — the item is in hand by then, so
+  // the toggle branch below fires — and oscillates at 60 Hz for as long as a
+  // finger rests on the key.
   const want = Math.trunc(inp.slot)
-  if (want === 0) return false
+  const fresh = want !== 0 && want !== st.prevSlot
+  st.prevSlot = want
+  if (!fresh) return
   const slot = slotFor(ctx, st, want)
-  if (slot === null) return false
+  if (slot === null) return
   const worn = ctx.gear()
   const inSlot = worn[slot]
 
@@ -117,13 +127,13 @@ export const runSlots = (
     st.stowing = slot
     st.stowT = ctx.tick
     ctx.requestGear(slot, st.weapon)
-    return true
+    return
   }
-  if (inSlot === undefined) return false
+  if (inSlot === undefined) return
 
   const ref = refOf(inSlot)
   const cap = ctx.body(ref)
-  if (cap === null) return false
+  if (cap === null) return
 
   // Hands full of something else → stow it where it fits, then take the asked
   // one. If nothing fits, the swap is refused rather than dropping the held
@@ -133,7 +143,7 @@ export const runSlots = (
     const home = openSlotFor(ctx.body(st.weapon), worn)
     if (home === null) {
       st.gearDenied = ctx.tick
-      return true
+      return
     }
     st.stowing = home
     st.stowT = ctx.tick
@@ -150,10 +160,4 @@ export const runSlots = (
     st.stowing = null
     st.held = null
   }
-  return true
 }
-
-/** Ticks after a deliberate drop before `runWield`'s draw may fire again.
- *  Without it the same frame's held AIM re-draws what you just set down, and
- *  the item appears to be glued to your hand. */
-const DRAW_LOCK_TICKS = 20

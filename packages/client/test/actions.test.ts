@@ -353,8 +353,11 @@ describe('rebinding', () => {
   })
 
   it('replaces the pad binding without touching the keyboard', () => {
-    // R3 is one of the two pad buttons the stock scheme leaves free, so this
-    // isolates the replacement from any conflict.
+    // R3 carries `dropItem`, which is a LONG press — so a single step cannot
+    // fire it and the assertion below still isolates jump. (There is no
+    // genuinely free pad button left during play; ADR 0021 spent the last of
+    // them. If `dropItem` ever became a tap this test would fail, which is the
+    // right thing for it to do: that really would be a double-bind.)
     const h = harness()
     h.map.bindings.rebind('jump', { device: 'pad', code: PAD.R3 })
     expect(h.map.glyph('jump', 'kbm')).toBe('Space')

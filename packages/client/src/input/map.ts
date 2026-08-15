@@ -76,13 +76,18 @@ export class ActionMap {
     for (const s of this.specs) {
       const live = this.contexts.live(s)
       const power = live ? this.read(s) : 0
-      // The hold clock runs off the PHYSICAL input, so a long press that
-      // spans a context switch is not silently restarted — and so a button
-      // released while shadowed does not come back still counting.
-      if (power > 0) this.downFor.set(s.id, (this.downFor.get(s.id) ?? 0) + dtMs)
-      else this.downFor.delete(s.id)
+      if (s.mode === 'longPress') {
+        // Only a long press keeps a clock — every other mode answers from this
+        // frame alone, and timing all thirty actions to serve one would be
+        // thirty map writes a frame for nothing. The clock counts the PHYSICAL
+        // hold, so a press that spans a context switch is not silently
+        // restarted and one released while shadowed does not resume counting.
+        const held = power > 0 ? (this.downFor.get(s.id) ?? 0) + dtMs : 0
+        if (held > 0) this.downFor.set(s.id, held)
+        else this.downFor.delete(s.id)
+        if (held < LONG_PRESS_MS) continue
+      }
       if (!live || power <= 0) continue
-      if (s.mode === 'longPress' && (this.downFor.get(s.id) ?? 0) < LONG_PRESS_MS) continue
       this.now.add(s.id)
       this.strength.set(s.id, power)
     }
@@ -157,12 +162,6 @@ export class ActionMap {
     return this.now.has(id)
   }
 
-  /** How hard, 0..1 — 1 for anything digital, the real travel for a trigger
-   *  or a stick. 0 when the action is not live. */
-  power(id: string): number {
-    return this.strength.get(id) ?? 0
-  }
-
   /**
    * This frame's `move` contribution from every live axis action, and the
    * whole reason a mode can redefine movement.
@@ -176,7 +175,7 @@ export class ActionMap {
     for (const id of this.now) {
       const a = this.byId.get(id)?.axis
       if (a === undefined) continue
-      out[a.index] += this.power(id) * a.sign * (a.rate ?? 1)
+      out[a.index] += (this.strength.get(id) ?? 0) * a.sign
     }
     return out
   }

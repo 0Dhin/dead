@@ -162,6 +162,32 @@ pawn's `JUMP` bit and the horn is `THROW`; a bit means whatever the possessed
 thing says it means. Only `slot` and `DROP` — the two genuinely new payloads,
 both for items — are new frame fields.
 
+## Items, and what a pad does differently
+
+A desktop gets the digit row: **1/2/3 is "that slot ↔ my hands"**, which covers
+draw, put-back, swap and taking worn gear off. A pad has no digits and, after
+this pass, **no free buttons at all during play** — so it answers the same
+question with the affordances it has:
+
+| | Pad | Key |
+|---|---|---|
+| Pick an item | **D-Down** cycles to the next occupied slot | 1 / 2 / 3 |
+| Drop it | **hold R3** | hold R |
+
+Two things worth knowing before moving either:
+
+- **The cycle is resolved in the SIM**, not here. `InputFrame.slot` carries
+  `-1` and the wearer works out what is actually occupied — a client that
+  guessed would disagree with the hub the first time a pickup was in flight.
+- **The drop is a long press on both devices**, and the hold is a GUARD rather
+  than a way to save a button: it is the one item verb you cannot take back in
+  a hurry. On R3 it earns its keep twice, since an accidental stick click then
+  does nothing at all.
+
+**The digit row was not free** — `ToolController` held it unconditionally for
+grab/place/delete. Building is a mode now (`build`, on `B`), so the digits
+belong to whichever mode is up.
+
 ---
 
 ## What will bite you

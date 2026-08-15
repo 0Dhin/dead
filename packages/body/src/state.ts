@@ -112,6 +112,12 @@ export interface PlayerState {
   wallrunCdN: V3 | null
   regrab: number
   prevButtons: number
+  /** Last tick's `InputFrame.slot`, so a slot request can be edge-detected —
+   *  `prevButtons`' twin, and needed for the same reason. The wire carries a
+   *  LEVEL (a one-frame pulse can be missed when the hub steps between two
+   *  client frames), so a held digit arrives every tick and would otherwise
+   *  draw, stow, draw, stow at 60 Hz for as long as a finger rested on it. */
+  prevSlot: number
   justSeated: boolean
   wasRiding: boolean
   flying: boolean
@@ -180,6 +186,7 @@ export const state = (
   wallrunCdN: null,
   regrab: 0,
   prevButtons: 0,
+  prevSlot: 0,
   justSeated: false,
   wasRiding: false,
   flying: false,

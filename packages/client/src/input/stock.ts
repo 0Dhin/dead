@@ -158,8 +158,10 @@ export const STOCK_ACTIONS: readonly ActionSpec[] = [
   { id: 'tabNext', label: 'Next tab', contexts: ['menu'], mode: 'tap' },
   { id: 'devPanel', label: 'Dev panel', contexts: ANY, mode: 'tap', fixed: true },
   // Enter/leave the build mode. `fixed` and keyboard-only like the fly toggle:
-  // it is a creative-mode door, not a verb a player rebinds.
-  { id: 'buildMode', label: 'Build tools (dev)', contexts: ANY, mode: 'tap', fixed: true },
+  // it is a creative-mode door, not a verb a player rebinds. NOT live while
+  // driving — `build` is exclusive, so pushing it from the driver's seat would
+  // shadow the throttle and leave a moving truck with no controls.
+  { id: 'buildMode', label: 'Build tools (dev)', contexts: ['gameplay', 'build'], mode: 'tap', fixed: true },
 ]
 
 export const STOCK_BINDINGS: BindingTable = {
@@ -200,10 +202,15 @@ export const STOCK_BINDINGS: BindingTable = {
   slot3: [{ device: 'key', code: 'Digit3' }],
   // D-Down is the one input a stock pad has free during play.
   slotNext: [{ device: 'pad', code: PAD.DDOWN }],
-  // R3 is the pad's one free input during play, and the objection that keeps
+  // R3 is the pad's LAST free input during play, and the objection that keeps
   // `cameraFraming` off it does not apply: framing is pressed constantly and
   // mid-fight, where a drop is deliberate and rare. The long press covers the
   // rest — an accidental stick click does nothing at all.
+  //
+  // `R` is the keyboard half and is on loan: it is the reload key everywhere,
+  // and this game auto-reloads only because no reload verb exists yet. The day
+  // one does, R is its key and the drop moves — say so out loud rather than
+  // discovering it in a conflict warning.
   dropItem: [{ device: 'key', code: 'KeyR' }, { device: 'pad', code: PAD.R3 }],
 
   // Driving. RT/LT accelerate and brake because a trigger is the only analog

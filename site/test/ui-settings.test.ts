@@ -45,7 +45,8 @@ const controlsOf = (cats: ReturnType<typeof buildSettings>, id: string): Control
   cats.find((c) => c.id === id)?.groups.flatMap((g) => [...g.controls]) ?? []
 
 describe('the settings frame', () => {
-  const cats = buildSettings(fakeSpecs(), fakeMap())
+  const map = fakeMap()
+  const cats = buildSettings(fakeSpecs(), map)
 
   it('builds every category, including the empty ones', () => {
     // Empty categories are BUILT and marked rather than hidden: a category
@@ -186,6 +187,29 @@ describe('the settings frame', () => {
     // appear not to have taken.
     const rows = bindRows()
     expect(rows.length, 'an action was listed under more than one mode').toBe(new Set(rows).size)
+  })
+
+  it('never shows the same glyph twice inside one group', () => {
+    // What the PLAYER sees, which is a different question from what
+    // `conflicts()` computes. Two verbs may legitimately share an input across
+    // modes — RT fires on foot and accelerates in a car — and the grouping is
+    // what makes that read as intent. Two rows in the SAME group showing the
+    // same glyph reads as a bug whether or not it is one, and it was one: a
+    // stick label naming only its AXIS printed "L Stick ↕" on both Move
+    // forward and Move back, because an axis feeds two actions from opposite
+    // halves of its travel. The direction belongs in the label.
+    for (const g of cats.find((c) => c.id === 'keybinds')?.groups ?? []) {
+      for (const device of ['kbm', 'pad'] as const) {
+        const seen = new Map<string, string>()
+        for (const c of g.controls) {
+          if (c.kind !== 'rebind') continue
+          const glyph = map.glyph(c.action, device)
+          if (!glyph) continue // deliberately device-specific (the digit row, reach)
+          expect(seen.get(glyph), `${g.label}/${device}: "${glyph}" is on both ${seen.get(glyph)} and ${c.label}`).toBeUndefined()
+          seen.set(glyph, c.label)
+        }
+      }
+    }
   })
 
   it('never offers to rebind menu navigation', () => {

@@ -26,11 +26,16 @@ export const CAPTURE_TIMEOUT = 5
 /**
  * Captures the next gamepad button press.
  *
- * **Buttons only, deliberately.** A stick axis could be captured too, and it
- * would be a trap: the left stick already drives movement directly in
- * `sample()`, so binding a verb to it gives you a verb that fires whenever you
- * walk. Triggers are buttons under the standard mapping (6 and 7), so nothing
- * a player would actually want to bind is out of reach.
+ * **Buttons only, deliberately.** A stick axis could be captured too and it
+ * would be a trap: a stick rests near centre but not AT it, so a capture
+ * waiting on one would fire on drift — and the verb it bound would then fire
+ * every time the player walked. Triggers are buttons under the standard
+ * mapping (6 and 7), so nothing a player would actually want to bind is out of
+ * reach.
+ *
+ * The consequence lives in `Bindings.rebind()`: because nothing here can
+ * PRODUCE a stick binding, nothing captured here may clear one either, or
+ * rebinding movement to a button would delete the stick and leave no way back.
  */
 export class PadCapture {
   /**

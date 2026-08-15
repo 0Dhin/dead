@@ -8,10 +8,10 @@ that way again, cut it again.)*
 **2026-08-15.** Work is on `dev`; **the solo site is LIVE at
 [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers, custom
 domain owned by `wrangler.jsonc` — and it is now **two builds behind**,
-serving CONTENT `06119df25735bcdb` against a tree at `02e21cc2804479d0`.
+serving CONTENT `06119df25735bcdb` against a tree at `594ab844129602af`.
 **762 tests** passing across six suites (+6 opt-in skipped), typecheck + check
 clean, goldens byte-identical, golden-parity 18/18, CONTENT
-**`02e21cc2804479d0`** — moved by the control-scheme pass below (two new
+**`594ab844129602af`** — moved by the control-scheme pass below (two new
 `InputFrame` channels and the pawn's seat behaviour; the hub and every open tab
 want a restart), and before it by the starting platform — **protocol v7**
 (exact-f32 parts — the v6 quantization was reverted; see net/state.ts).
@@ -103,18 +103,58 @@ a patch of that exact shape since seats existed (`justSeated`); the client had
 never had a second play context to need one.
 
 **Deleted, not left beside the new thing:** the hardcoded `ax()` movement and
-the by-hand stick add, `PAD_REACH_RATE` and the "wheel wins" branch (the rate
-is a table field now), the `wheel` `BindDevice` — which nothing could reach
-and which cannot be made to work, since a wheel and a held button want
-different magnitudes and a magnitude belongs to the action rather than to a
-binding a player can rewrite — `PLAY`, `ContextStack.top`, and the two raw
-`keydown` verbs. (`-`/`=` **stay** raw: they are the wheel's diagnostic
-fallback, not verbs.)
+the by-hand stick add; `PAD_REACH_RATE` (the rate is a table field now);
+`AxisSpec.rate`, which was written for a case that turned out not to need it;
+the `wheel` `BindDevice` — nothing could reach it and it cannot be made to
+work, since a wheel and a held button want different magnitudes for one verb
+and a magnitude belongs to the action rather than to a binding a player can
+rewrite; `PLAY`; `ContextStack.top`; and the two raw `keydown` verbs.
 
-**+28 tests**, and the ones worth knowing are the properties rather than the
-paths: every MODE is complete on both devices (asked per mode, because "can I
-drive" is not answerable by looking at one row), one input never means two
-things at once in any single context, and boarding stows.
+**KEPT, deliberately:** the wheel's own path in `sample()` (`f.reach`) and the
+tool keys in `createApp`. Both are raw and both say why — a wheel is an
+accumulator drained per frame rather than a state to sample, and a tool's
+palette keys are its private business, not rows in the player's rebinding
+screen. The tool keys are now GATED on the `build` context, which is the
+honest version of what they always were. `-`/`=` stay raw too: the wheel's
+diagnostic fallback, not verbs.
+
+**+31 tests**, and the ones worth knowing are properties rather than paths:
+every MODE is complete on both devices (asked per mode, because "can I drive"
+is not answerable by looking at one row), one input never means two things at
+once in any single context, no two rows in one Keybinds group show the same
+glyph, and boarding stows.
+
+### The review pass found three more, and they are the interesting ones
+
+Each was invisible to the tests that existed, and two only exist BECAUSE of
+this change — which is the point of reviewing a mechanism rather than a diff.
+
+- **A held digit oscillated at 60 Hz.** `InputFrame.slot` is a level, like
+  every other channel, so a held key arrives every tick — read as a level it
+  draws on one tick, stows on the next (the item is in hand by then, so the
+  toggle branch fires), and flickers for as long as a finger rests on the key.
+  The sim edge-detects it now, exactly as it always has for LIGHT and HOLSTER;
+  `prevSlot` is `prevButtons`' twin. **The test that passed had sent a
+  one-tick press** — realistic input is twelve.
+- **A pad rebind ate the stick.** Movement is stick-bound through the table
+  now, and `rebind()` replaces per DEVICE CLASS — so rebinding "Move forward"
+  onto a face button deleted the left stick from movement, and since
+  `PadCapture` scans buttons and can never produce a stick binding, there was
+  no way back short of Reset. The rule now: a capture replaces what that
+  capture could itself have produced.
+- **Opposite stick directions printed the same glyph.** An axis feeds two
+  actions from opposite halves of its travel, so "Move forward" and "Move
+  back" both read `L Stick ↕` — two rows claiming one input, which is exactly
+  the confusion the per-mode grouping exists to remove. The direction is in
+  the label now (`↑ ↓ ← →`), and the invariant is a test: **no two rows in one
+  group may show the same glyph.**
+
+Checked and deliberately NOT changed: the steering rate limiter. `steerAngle`
+0.5 over `steerRate` 6.0 is full lock in 83 ms against a human flick of
+100–150 ms, so the player's thumb is the slower of the two and the limiter
+only catches movement faster than a hand makes. It is still doing its original
+job for the keyboard, where the input is a step function. The arithmetic is
+written down where the tunable lives rather than left to be re-derived.
 
 **NOT VERIFIED, and it is the important half.** None of this has been felt.
 The browser automation would not hold foreground this session, so the live

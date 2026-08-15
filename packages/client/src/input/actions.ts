@@ -78,18 +78,12 @@ export type ActionMode = 'hold' | 'tap' | 'repeat' | 'longPress'
  *  enough that a player who means it does not think the button is broken. */
 export const LONG_PRESS_MS = 320
 
-/**
- * An axis payload: which `move` component this action pushes, and how hard.
- *
- * `rate` scales the contribution and exists because the same verb wants
- * different magnitudes from different devices — a wheel click IS one step,
- * while a held button has to travel at a rate you can watch. It replaces the
- * `PAD_REACH_RATE` constant that used to live as a branch in `sample()`.
- */
+/** An axis payload: which `move` component this action pushes, and which way.
+ *  Magnitude comes from the input itself — full for a key, the real travel for
+ *  a stick or a trigger. */
 export interface AxisSpec {
   readonly index: 0 | 1 | 2
   readonly sign: 1 | -1
-  readonly rate?: number
 }
 
 /** A scalar payload: an `InputFrame` field that carries a value rather than a

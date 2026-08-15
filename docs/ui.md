@@ -185,7 +185,7 @@ and there are exactly three because the frame has exactly three shapes:
 | Payload | Reaches | Use it for |
 |---|---|---|
 | `bit: Buttons.X` | `buttons` | a verb — fire, jump, interact |
-| `axis: { index, sign, rate? }` | `move[index]` | a direction with a magnitude — walk, steer, throttle |
+| `axis: { index, sign }` | `move[index]` | a direction with a magnitude — walk, steer, throttle |
 | `scalar: { field, value }` | `reach` / `slot` | a value a flag cannot carry — which item |
 
 An `axis` action reads its input's TRAVEL where the device has one: a trigger

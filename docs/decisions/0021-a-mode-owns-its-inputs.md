@@ -79,7 +79,7 @@ three and a fourth would have to be a new frame field rather than a new idea:
 | Shape | Field | Declared as |
 |---|---|---|
 | bitmask | `buttons` | `bit` |
-| axis vector | `move[0..2]` | `axis: { index, sign, rate? }` |
+| axis vector | `move[0..2]` | `axis: { index, sign }` |
 | scalar | `reach`, `slot` | `scalar: { field, value }` |
 
 `sample()` sums whatever is live and **never asks which mode it is in** —

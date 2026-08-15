@@ -449,7 +449,10 @@ export class ColdLightHud implements Hud {
       // here because naming things is content's job, not the kit's.
       const verb = INTERACT_VERB[state.cursor]
       const cross = {
-        state: state.cursor,
+        // The four interact flavours draw as one reticle and differ only in
+        // the word, so they collapse to a single `CROSS` key here rather than
+        // repeating one spec four times over there.
+        state: verb ? 'interact' : state.cursor,
         promptKey: verb ? `${map.glyph('interact', device)}  ${verb}` : '',
       }
       this.crosshair.paint(
