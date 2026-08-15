@@ -7,13 +7,14 @@ that way again, cut it again.)*
 
 **2026-08-15.** Work is on `dev`; **the solo site is LIVE at
 [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers, custom
-domain owned by `wrangler.jsonc` — and it is now **two builds behind**,
-serving CONTENT `06119df25735bcdb` against a tree at `594ab844129602af`.
-**779 tests** passing across six suites (+6 opt-in skipped), typecheck + check
+domain owned by `wrangler.jsonc` — and it is now **three builds behind**,
+serving CONTENT `06119df25735bcdb` against a tree at `1755a6861a59da01`.
+**786 tests** passing across six suites (+6 opt-in skipped), typecheck + check
 clean, goldens byte-identical, golden-parity 18/18, CONTENT
-**`594ab844129602af`** — moved by the control-scheme pass below (two new
-`InputFrame` channels and the pawn's seat behaviour; the hub and every open tab
-want a restart), and before it by the starting platform — **protocol v7**
+**`1755a6861a59da01`** — moved by the weapon-handling pass below, before it by
+the control scheme's two new `InputFrame` channels, and before that by the
+starting platform. **The hub and every open tab want a restart** — the door
+refuses a stale build on purpose. **Protocol v7**, unchanged throughout
 (exact-f32 parts — the v6 quantization was reverted; see net/state.ts).
 
 > **The largest owed item in the repo is EYES.** Everything from the horde
@@ -148,6 +149,60 @@ this change — which is the point of reviewing a mechanism rather than a diff.
   the confusion the per-mode grouping exists to remove. The direction is in
   the label now (`↑ ↓ ← →`), and the invariant is a test: **no two rows in one
   group may show the same glyph.**
+
+### WEAPON HANDLING: one path into the hands, one path out
+
+**2026-08-15 · [ADR 0023](docs/decisions/0023-one-path-into-the-hands.md).**
+Reported as "we hit a bunch of problems swapping guns", and the audit found
+**four ways to put something away and three to take something up**, none of
+them agreeing about what a stow does.
+
+**The one that cost a player something: picking a second gun up dropped the
+first.** `runInteract` assigned `st.weapon = hit.ref` and stopped — no gear op,
+no pin — and a wielded weapon is not WORN, it is pinned to the hand every tick
+by the pawn script. So the gun already in your hands stopped being pinned and
+fell on the floor behind you. **Walking over a rifle while carrying a pistol
+cost you the pistol**, silently. The others were quieter: two of the four stow
+paths never pinned the item at its target slot, so it sagged under gravity for
+the round trip and snapped back on the confirm tick.
+
+Now `beginStow` and `takeIntoHands` are the only two paths, and every caller
+goes through them — Q, a slot digit, a pick-up, a traversal move, boarding a
+vehicle.
+
+- **A holstered gun is DARK**, which is what was asked for. Nothing used to
+  tell the ITEM anything, so the flashlight switch survived the holster —
+  invisible, because the beam is already gated on being wielded, right up until
+  you drew the gun again and it came out lit with its lens glowing on your hip
+  the whole time. `WielderCtx.stow` is the notice; the deagle and the rifle
+  turn themselves off. **It amends a pinned rule** — `gun-flashlight.test.ts`'s
+  *"a holstered lit gun keeps its lens"* — and the render half of that rule
+  stays, as the second line for a gun worn by any other route.
+- **A slot press works both ways now.** Pressing an EMPTY slot with something
+  in your hands puts it there, which is also what "press the slot you are
+  already holding" means (the item came out of it, so it is empty) — so the
+  toggle needs no branch of its own. A slot the item does not fit refuses and
+  says so rather than quietly choosing another: the player named a slot.
+- **A pick-up refuses rather than dropping.** Both hips full and a pistol in
+  hand: the gun on the floor stays there. Recoverable beats irreversible.
+
+**GOLDEN PARITY EARNED ITS KEEP.** `stow` is optional, so an item that ignores
+it runs its ORDINARY drive on that tick — which for a weapon means pinning
+itself at its carry pose, undoing the slot pin. Pinning before the notice meant
+the gun spent the whole stow flight at the hip, and the only thing that noticed
+was `wield + fire` drifting two rounding steps at t480, fifty ticks after the
+stow, because a weapon in the wrong place is a contact in the wrong place. The
+fix is one line of ordering: **notify first, pin last.** That test mostly
+measures solver noise and is the reason this shipped correct.
+
+**+7 tests**, each verified by reverting the fix and watching it fail. CONTENT
+moves to `1755a6861a59da01` — `WielderCtx`, the pawn and the weapons are all
+sim-domain, so the hub and every open tab want a restart. Nothing new crosses
+the wire: `stow` rides the existing `useWielded` call, which the engine passes
+through without reading.
+
+**Unwatched**, like everything else this session — the swap has not been felt
+with a gun in each slot.
 
 ### CONTROLS IS ONE PAGE PER DEVICE, and Keybinds is gone
 

@@ -6,6 +6,7 @@ import {
   vAdd,
   type BodyCap,
   type Ctx,
+  type ExternalBodyRef,
   type Q4,
   type RaycastHit,
   type V3,
@@ -46,15 +47,20 @@ export const pinHip = (gun: BodyCap, bodyPos: V3, yawQ: Q4, vel: V3, holster = f
   gun.setAngvel([0, 0, 0])
 }
 
+/** Does this named slot take this item? One definition, so "where can it go"
+ *  and "may it go HERE" cannot disagree. */
+export const slotAccepts = (slot: string, item: BodyCap | null): boolean => {
+  const att = item?.attach()
+  const def = PLAYER_SLOTS[slot]
+  return att !== null && att !== undefined && def !== undefined && att.fits.some((f) => def.accepts.includes(f))
+}
+
 /** First OPEN slot that accepts this item's fit tags — where Q stows it and
  *  where E puts a wearable. Iteration order = PLAYER_SLOTS declaration order,
  *  so a pistol prefers hipR, then hipL. */
 export const openSlotFor = (item: BodyCap | null, worn: Readonly<Record<string, number>>): string | null => {
-  const att = item?.attach()
-  if (!att) return null
   for (const slot of Object.keys(PLAYER_SLOTS)) {
-    if (worn[slot] !== undefined) continue
-    if (att.fits.some((f) => PLAYER_SLOTS[slot].accepts.includes(f))) return slot
+    if (worn[slot] === undefined && slotAccepts(slot, item)) return slot
   }
   return null
 }
@@ -70,19 +76,113 @@ export const anySlotFor = (item: BodyCap | null): string | null => {
   return null
 }
 
-/** Hands-busy traversal begins (ledge catch, wall-run, vault): stow the
- *  wielded item into the first open slot that fits — the pistol drops into
- *  its holster as you grab the ledge, the rifle slings across the back.
- *  Nothing fitting free → it keeps riding the hip pin (never force-drop a
- *  weapon because the belt is full). */
-export const autoStow = (ctx: Ctx, st: PlayerState): void => {
+/** The wielder's frame, for the one tick a stow needs it. */
+export interface WieldFrame {
+  readonly pos: V3
+  readonly yaw: Q4
+  readonly vel: V3
+}
+
+/**
+ * PUT THE WIELDED ITEM AWAY into `slot`. The ONE place a stow begins.
+ *
+ * Four callers had grown their own version of this — Q in `runWield`, the slot
+ * swap, the pick-up swap, and `autoStow` for traversal — and they had drifted:
+ * some pinned the item at the target slot for the flight and some left it
+ * loose, none of them told the item anything. Every stow now does the same
+ * three things:
+ *
+ *  · asks the hub to gear it (the op is the truth),
+ *  · pins it AT THE TARGET SLOT for the flight, so it does not sag through the
+ *    round trip and the confirm tick has nothing to snap,
+ *  · and TELLS THE ITEM it is being put away, which is how a lit flashlight
+ *    goes out instead of surviving the holster (WielderCtx.stow).
+ *
+ * The caller owns `st.stowing`: `runWield` tracks the flight and can time it
+ * out, while a SWAP cannot (its `st.weapon` is already the new item) and
+ * accepts a fire-and-forget gear op instead. The slot was checked free and
+ * fitting a moment earlier, so a reject is a hub-level anomaly rather than an
+ * expected path.
+ */
+export const beginStow = (ctx: Ctx, st: PlayerState, slot: string, f: WieldFrame): void => {
+  const ref = st.weapon
+  if (ref === null) return
+  ctx.requestGear(slot, ref)
+  // NOTIFY FIRST, PIN LAST, and the order is load-bearing rather than tidy.
+  // `stow` is optional (WielderCtx), so an item that ignores it runs its
+  // ORDINARY drive on this tick — which for a weapon means pinning itself at
+  // its carry pose. Pinning before the notice let that undo the slot pin, and
+  // the gun spent the stow flight at the hip instead of the holster: caught by
+  // golden parity as a two-rounding-step bone drift fifty ticks later, because
+  // a weapon in the wrong place is a contact in the wrong place.
+  ctx.useWielded(ref, {
+    eye: f.pos,
+    fwd: qRotate(f.yaw, [0, 0, -1]),
+    look: f.yaw,
+    bodyPos: f.pos,
+    yaw: f.yaw,
+    vel: f.vel,
+    crouched: false,
+    wielder: ctx.id,
+    use: false,
+    aim: false,
+    drop: false,
+    stow: true,
+  })
+  const gun = ctx.body(ref)
+  if (gun) pinHip(gun, f.pos, f.yaw, f.vel, true, PLAYER_SLOTS[slot]?.anchor)
+}
+
+/**
+ * TAKE AN ITEM INTO THE HANDS, putting away whatever is already there.
+ *
+ * The one path for "this is my weapon now" — E on a gun, a digit for a slot,
+ * Q with empty hands. Before this, picking a second gun up simply overwrote
+ * `st.weapon`: no gear op, no pin, so the one you were holding stopped being
+ * pinned and FELL ON THE FLOOR. Silent, and the single most expensive thing
+ * this system did — walking over a rifle while holding a pistol cost you the
+ * pistol, and nothing on screen said so.
+ *
+ * Returns false when it refused, which happens exactly once: the held item has
+ * nowhere to go. Refusing beats swapping there, because the alternative to
+ * "you keep what you have" is "your weapon is on the ground behind you".
+ */
+export const takeIntoHands = (
+  ctx: Ctx,
+  st: PlayerState,
+  ref: ExternalBodyRef,
+  f: WieldFrame,
+): boolean => {
+  if (st.weapon?.entityId === ref.entityId) return false
+  if (st.weapon !== null) {
+    const home = openSlotFor(ctx.body(st.weapon), ctx.gear())
+    if (home === null) {
+      st.gearDenied = ctx.tick
+      return false
+    }
+    beginStow(ctx, st, home, f)
+    st.lastGearSlot = home
+  }
+  st.weapon = ref
+  // Any flight the old item was in belongs to the old item; the new one is in
+  // the hand from this tick.
+  st.stowing = null
+  st.held = null
+  return true
+}
+
+/** Hands-busy traversal begins (ledge catch, wall-run, vault), or a seat takes
+ *  the hands: stow the wielded item into the first open slot that fits — the
+ *  pistol drops into its holster, the rifle slings across the back. Nothing
+ *  fitting free → it keeps riding the hip pin (never force-drop a weapon
+ *  because the belt is full). */
+export const autoStow = (ctx: Ctx, st: PlayerState, f: WieldFrame): void => {
   if (st.weapon === null || st.stowing !== null) return
   const slot = openSlotFor(ctx.body(st.weapon), ctx.gear())
-  if (slot !== null) {
-    st.stowing = slot
-    st.stowT = ctx.tick
-    ctx.requestGear(slot, st.weapon)
-  }
+  if (slot === null) return
+  st.stowing = slot
+  st.stowT = ctx.tick
+  beginStow(ctx, st, slot, f)
 }
 
 /** Per-tick weapon upkeep inside traversal states — they early-return before

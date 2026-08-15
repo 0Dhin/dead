@@ -318,7 +318,7 @@ export function pawnEntity(
         // the wield block. Without it the request is made every tick and never
         // lands, so the weapon stays half-stowed forever.
         resetForSeat(st)
-        autoStow(ctx, st)
+        autoStow(ctx, st, { pos: seat.pos, yaw: seat.rot, vel: seat.vel })
         stowedOrPinned(ctx, st, seat.pos, seat.rot, seat.vel)
         if (ctx.possessor() !== null) {
           // Passenger: input still flows to the pawn, so E exits the seat.
@@ -713,7 +713,7 @@ export function pawnEntity(
       // BEFORE the wield block, so a slot press that draws a weapon is wielded
       // on the tick it was asked for rather than one later — which the player
       // would feel as the draw lagging their own keypress.
-      if (wield) runSlots(ctx, st, inp, pressed)
+      if (wield) runSlots(ctx, st, inp, pressed, { pos: body.position(), yaw: yawQ, vel: body.velocity() })
 
       // --- Wield (opt-in): the item drives its own onUse; the pawn owns the
       // wielder frame + which weapon + the anim flags. Returns whether we're
@@ -752,7 +752,7 @@ export function pawnEntity(
 
       // --- Interact (E): equip weapons to the hands (wield only), wear plain
       // wearables, else hand off to the target's own onInteract (seats etc.).
-      runInteract(ctx, st, eye, fwd, pressed, wield)
+      runInteract(ctx, st, eye, fwd, pressed, wield, body, yawQ)
 
       // Crash detector baseline: capture POST-script velocity, so per-tick
       // deltas measure only what PHYSICS did to us (impacts) — never our own

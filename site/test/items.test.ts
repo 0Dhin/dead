@@ -56,7 +56,20 @@ const setup = async () => {
   const st = () => world.entities.get(pawn)!.state as Record<string, unknown>
   const gearOf = () => world.entities.get(pawn)!.gear
   const weaponId = (): number | null => (st().weapon as { entityId: number } | null)?.entityId ?? null
-  return { world, seq, pawn, run, askSlot, st, gearOf, weaponId }
+  const posOf = (id: number): [number, number, number] => {
+    const e = world.entities.get(id)!
+    const t = world.bodies.get(e.partIds.get('body')!)!.rb.translation()
+    return [t.x, t.y, t.z]
+  }
+  /** The pitch that points the pawn's eye at `id`, yaw 0 (forward is -Z).
+   *  Computed from where things ACTUALLY settled — a hardcoded angle makes a
+   *  pick-up test about fixture geometry instead of about the pick-up. */
+  const lookAt = (id: number): number => {
+    const [, py, pz] = posOf(pawn)
+    const [, ty, tz] = posOf(id)
+    return Math.atan2(ty - (py + 0.76), Math.abs(tz - pz)) // EYE_HEIGHT 0.76
+  }
+  return { world, seq, pawn, run, askSlot, st, gearOf, weaponId, lookAt }
 }
 
 describe('a slot is the unit, and one verb works it', () => {
@@ -140,17 +153,43 @@ describe('a slot is the unit, and one verb works it', () => {
     expect(gearOf().hipR, 'the gun bounced back into its slot').toBeUndefined()
   })
 
-  it('does nothing at all for an empty slot', async () => {
-    // A dead key is fine; a dead key that drops what you are holding is not.
-    const { pawn, seq, run, askSlot, weaponId } = await setup()
+  it('puts what you are holding INTO an empty slot you name', async () => {
+    // The other half of "that slot ↔ my hands", and the reason the toggle
+    // needs no separate branch: pressing the slot you are already holding IS
+    // this case, because the item came out of it and left it empty.
+    const { pawn, seq, run, askSlot, gearOf, weaponId } = await setup()
     const GUN = seq.spawn('deagle', [2, 0.5, 0], qIdent(), 0)
     run(120)
     seq.submit({ t: 'gear', id: pawn, slot: 'hipR', item: GUN })
     run(10)
     askSlot(1)
     expect(weaponId()).toBe(GUN)
-    askSlot(2) // hipL — empty
-    expect(weaponId(), 'an empty slot took the gun out of my hands').toBe(GUN)
+    askSlot(2) // hipL — empty, and a pistol fits a hip
+    expect(weaponId(), 'the gun stayed in hand').toBeNull()
+    expect(gearOf().hipL, 'it did not land in the slot the player named').toBe(GUN)
+  })
+
+  it('refuses a slot the item does not fit, rather than choosing another', async () => {
+    // The player named a slot. Quietly putting the rifle somewhere else would
+    // be a different answer to a different question.
+    const { pawn, seq, run, askSlot, gearOf, weaponId } = await setup()
+    const RIFLE = seq.spawn('rifle', [-2, 0.5, 0], qIdent(), 0)
+    run(120)
+    seq.submit({ t: 'gear', id: pawn, slot: 'sling', item: RIFLE })
+    run(10)
+    askSlot(3) // sling → into the hands
+    expect(weaponId()).toBe(RIFLE)
+    askSlot(1) // hipR — empty, but a longgun does not fit a hip
+    expect(weaponId(), 'the rifle went somewhere it does not fit').toBe(RIFLE)
+    expect(gearOf().hipR).toBeUndefined()
+  })
+
+  it('does nothing for an empty slot with empty hands', async () => {
+    const { seq, run, askSlot, weaponId } = await setup()
+    seq.spawn('deagle', [2, 0.5, 0], qIdent(), 0)
+    run(120)
+    askSlot(2)
+    expect(weaponId()).toBeNull()
   })
 })
 
@@ -194,5 +233,94 @@ describe('putting a thing down', () => {
     run(1, { ...neutralInput(), buttons: Buttons.DROP | Buttons.AIM })
     run(10, { ...neutralInput(), buttons: Buttons.AIM })
     expect(weaponId(), 'the gun jumped back into my hand').toBeNull()
+  })
+})
+
+describe('carrying more than one gun', () => {
+  it('HOLSTERS the gun in your hand when you pick another one up', async () => {
+    // The bug this whole pass is about. `runInteract` assigned
+    // `st.weapon = hit.ref` and stopped — no gear op, no pin — so the weapon
+    // already in your hands stopped being pinned and fell on the floor behind
+    // you. Walking over a rifle while carrying a pistol cost you the pistol,
+    // silently, and the only way to find out was to go looking for it.
+    const { pawn, world, seq, run, weaponId, lookAt } = await setup()
+    const GUN = seq.spawn('deagle', [0, 0.5, -1.2], qIdent(), 0)
+    const RIFLE = seq.spawn('rifle', [0, 0.5, -1.6], qIdent(), 0)
+    run(120)
+
+    // Take the pistol, then look at the rifle and take that.
+    seq.submit({ t: 'gear', id: pawn, slot: 'hipR', item: GUN })
+    run(10)
+    run(1, { ...neutralInput(), slot: 1 })
+    run(12)
+    expect(weaponId(), 'setup: not holding the pistol').toBe(GUN)
+
+    // E, aimed at the rifle wherever it actually settled. Computed rather
+    // than guessed: a hardcoded pitch makes the test about the geometry of
+    // this fixture instead of about the pick-up.
+    run(1, { ...neutralInput(), buttons: Buttons.INTERACT, pitch: lookAt(RIFLE) })
+    run(20)
+
+    expect(weaponId(), 'the rifle did not reach the hand').toBe(RIFLE)
+    expect(world.entities.get(pawn)!.gear.hipR, 'the pistol was dropped, not holstered').toBe(GUN)
+  })
+
+  it('refuses the pick-up rather than dropping a weapon it cannot stow', async () => {
+    // Both hips full and a pistol in hand: there is nowhere for it to go, so
+    // the new gun stays on the floor. Keeping what you have beats leaving it
+    // on the ground behind you — a refusal is recoverable and a drop is not.
+    const { pawn, world, seq, run, weaponId, lookAt } = await setup()
+    const A = seq.spawn('deagle', [0, 0.5, -1.2], qIdent(), 0)
+    const B = seq.spawn('deagle', [2, 0.5, 0], qIdent(), 0)
+    const C = seq.spawn('deagle', [-2, 0.5, 0], qIdent(), 0)
+    run(120)
+    seq.submit({ t: 'gear', id: pawn, slot: 'hipR', item: B })
+    seq.submit({ t: 'gear', id: pawn, slot: 'hipL', item: C })
+    run(10)
+    // A third pistol in hand, both hips taken.
+    ;(world.entities.get(pawn)!.state as Record<string, unknown>).weapon = { entityId: A, part: 'body' }
+    run(10)
+    const before = weaponId()
+    run(1, { ...neutralInput(), buttons: Buttons.INTERACT, pitch: lookAt(A) })
+    run(10)
+    expect(weaponId(), 'it swapped when it had nowhere to put the old one').toBe(before)
+  })
+
+  it('turns the flashlight off when you holster', async () => {
+    // The switch used to survive the holster, which was invisible — the beam
+    // is gated on being wielded — right up until you drew the gun again and it
+    // came out lit. `WielderCtx.stow` is what tells the item (ADR 0023).
+    const { pawn, world, seq, run, weaponId } = await setup()
+    const GUN = seq.spawn('deagle', [2, 0.5, 0], qIdent(), 0)
+    run(120)
+    seq.submit({ t: 'gear', id: pawn, slot: 'hipR', item: GUN })
+    run(10)
+    run(1, { ...neutralInput(), slot: 1 })
+    run(12)
+    run(1, { ...neutralInput(), buttons: Buttons.LIGHT })
+    run(6)
+    const lit = () => (world.entities.get(GUN)!.state as { light: boolean }).light
+    expect(lit(), 'setup: the light never came on').toBe(true)
+
+    // Q — the ordinary holster.
+    run(1, { ...neutralInput(), buttons: Buttons.HOLSTER })
+    run(20)
+    expect(weaponId(), 'the holster did not land').toBeNull()
+    expect(lit(), 'the gun is on the belt with its torch still on').toBe(false)
+  })
+
+  it('leaves the light alone while it is in your hands', async () => {
+    // The switch is still a switch: only PUTTING IT AWAY turns it off, and
+    // walking around with a light on is the whole point of having one.
+    const { pawn, world, seq, run } = await setup()
+    const GUN = seq.spawn('deagle', [2, 0.5, 0], qIdent(), 0)
+    run(120)
+    seq.submit({ t: 'gear', id: pawn, slot: 'hipR', item: GUN })
+    run(10)
+    run(1, { ...neutralInput(), slot: 1 })
+    run(12)
+    run(1, { ...neutralInput(), buttons: Buttons.LIGHT })
+    run(60)
+    expect((world.entities.get(GUN)!.state as { light: boolean }).light).toBe(true)
   })
 })

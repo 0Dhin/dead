@@ -87,13 +87,13 @@ describe('boarding puts your hands away', () => {
     expect(world.entities.get(pawn)!.gear.hipR, 'the gun was left in the road').toBe(GUN)
   })
 
-  it('…and the flashlight goes out with it, because a holstered light does', async () => {
-    // NOT a second mechanism, which is the nice part: the switch on the gun is
-    // physical and stays where the player left it, but the BEAM is gated on
-    // being wielded (`gun-flashlight.test.ts` — "a holstered lit gun keeps its
-    // lens but stops throwing the beam"). Stowing on board is therefore the
-    // whole of "turn the torch off when you get in the truck".
-    const { world, seq, truck, pawn, run } = await setup()
+  it('…and the flashlight goes out with it', async () => {
+    // The user-visible half of "put your gun away". The beam was already gated
+    // on being wielded, so a switch that survived the holster was invisible
+    // until you climbed out and drew the gun again — and it came out lit, with
+    // its lens glowing on your hip the whole drive. `WielderCtx.stow` tells the
+    // item it is being put away and the deagle turns itself off (ADR 0023).
+    const { pawn, world, seq, truck, run } = await setup()
     const GUN = seq.spawn('deagle', [3, 0.5, 3], qIdent(), 0)
     run(60)
     seq.submit({ t: 'gear', id: pawn, slot: 'hipR', item: GUN })
@@ -108,10 +108,8 @@ describe('boarding puts your hands away', () => {
 
     board(seq, pawn, truck)
     run(30)
-    // The switch is untouched — a physical switch, like the magazine…
-    expect(lit(), 'boarding flipped a switch it has no business touching').toBe(true)
-    // …and the gun is on the belt, which is what actually stops the beam.
-    expect(world.entities.get(pawn)!.gear.hipR).toBe(GUN)
+    expect(lit(), 'the torch is still burning on a holstered gun').toBe(false)
+    expect(world.entities.get(pawn)!.gear.hipR, 'and it should be on the belt').toBe(GUN)
   })
 })
 

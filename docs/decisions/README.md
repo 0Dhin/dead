@@ -60,6 +60,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0020](0020-high-ground-is-content-not-a-navigation-hole.md) | High ground is content, not a navigation hole |
 | [0021](0021-a-mode-owns-its-inputs.md) | A mode owns its inputs; an action declares how it reaches the frame |
 | [0022](0022-controls-are-split-by-device.md) | Controls are split by device, behind a sub-tab strip |
+| [0023](0023-one-path-into-the-hands.md) | One path into the hands, one path out |
 
 ## Ancestors (cited from this codebase)
 

@@ -285,6 +285,17 @@ What you may need:
   ORDER is what the digits mean, so inserting one renumbers the row.
 - **A prompt word** — `INTERACT_VERB` in `content/ui/hud/hud.view.ts`, if the
   thing wants a verb other than Equip / Wear / Enter / Use.
+- **To react to being put away** — read `WielderCtx.stow` in your `onUse`
+  ([ADR 0023](decisions/0023-one-path-into-the-hands.md)). It is a
+  NOTIFICATION: settle your own state and RETURN, without firing, aiming or
+  pinning. A flashlight goes out here.
+
+**Never move an item between hand and slot by hand.** `beginStow` and
+`takeIntoHands` (`packages/body/src/shared.ts`) are the only two paths, and
+they exist because there used to be four and three: the pick-up path assigned
+`st.weapon` and stopped, and since a wielded item is pinned to the hand every
+tick rather than worn, the gun you were already holding just fell on the
+floor.
 
 ### How a rebind actually lands
 

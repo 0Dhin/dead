@@ -1,6 +1,6 @@
 import { Buttons, type Ctx, type ExternalBodyRef, type InputFrame } from '@schizo/engine'
 import { PLAYER_SLOTS, type PlayerState } from '../state'
-import { openSlotFor } from '../shared'
+import { beginStow, slotAccepts, takeIntoHands, type WieldFrame } from '../shared'
 
 /**
  * The item verbs that were missing (ADR 0021): pick a SPECIFIC slot, and put a
@@ -84,6 +84,7 @@ export const runSlots = (
   st: PlayerState,
   inp: InputFrame,
   pressed: (b: number) => boolean,
+  f: WieldFrame,
 ): void => {
   // --- DROP: put down what is in your hands, gently. The long-press half of
   //     the stow verb (ADR 0021), so the tap is always the recoverable one —
@@ -118,46 +119,37 @@ export const runSlots = (
   if (!fresh) return
   const slot = slotFor(ctx, st, want)
   if (slot === null) return
-  const worn = ctx.gear()
-  const inSlot = worn[slot]
+  const inSlot = ctx.gear()[slot]
 
-  // Holding this slot's own item → put it back. The press is a toggle, which
-  // is what makes one key per slot enough for the whole belt.
-  if (st.weapon !== null && st.lastGearSlot === slot && st.stowing === null) {
+  // AN EMPTY SLOT IS THE OTHER HALF OF THE TOGGLE: put what is in your hands
+  // there. This is also what "press the slot you are already holding" means —
+  // the item came OUT of that slot, so the slot is empty — which is why there
+  // is no separate branch for it. A slot that does not take the item refuses
+  // and says so rather than silently choosing a different one; the player
+  // named a slot.
+  if (inSlot === undefined) {
+    if (st.weapon === null) return
+    if (!slotAccepts(slot, ctx.body(st.weapon))) {
+      st.gearDenied = ctx.tick
+      return
+    }
     st.stowing = slot
     st.stowT = ctx.tick
-    ctx.requestGear(slot, st.weapon)
+    beginStow(ctx, st, slot, f)
     return
   }
-  if (inSlot === undefined) return
 
   const ref = refOf(inSlot)
   const cap = ctx.body(ref)
   if (cap === null) return
 
-  // Hands full of something else → stow it where it fits, then take the asked
-  // one. If nothing fits, the swap is refused rather than dropping the held
-  // item on the floor: losing a weapon to a keypress is never the right answer
-  // to "give me the other one".
-  if (st.weapon !== null) {
-    const home = openSlotFor(ctx.body(st.weapon), worn)
-    if (home === null) {
-      st.gearDenied = ctx.tick
-      return
-    }
-    st.stowing = home
-    st.stowT = ctx.tick
-    ctx.requestGear(home, st.weapon)
-    st.pendingWear = null
-  }
-
-  // A WIELDABLE comes into the hands; anything else (a hat, a pack) comes off
-  // into them, which is the same gesture and the only way to take gear off.
+  // A WIELDABLE comes into the hands — through the same path E and a draw use,
+  // so a swap cannot behave differently from a pick-up. It refuses when the
+  // held weapon has nowhere to go, rather than dropping it: losing a weapon to
+  // a keypress is never the right answer to "give me the other one".
+  if (cap.wieldable() && !takeIntoHands(ctx, st, ref, f)) return
+  // …and anything else (a hat, a pack) comes OFF into them, which is the same
+  // gesture and the only way to take worn gear off at all.
   ctx.requestGear(slot, null)
   st.lastGearSlot = slot
-  if (cap.wieldable()) {
-    st.weapon = ref
-    st.stowing = null
-    st.held = null
-  }
 }

@@ -219,6 +219,22 @@ export default defineEntity({
       return
     }
 
+    if (w.stow) {
+      // PUT AWAY — the switch goes off with it.
+      //
+      // A notification, not a drive (see `WielderCtx.stow`): settle and
+      // return, and deliberately WITHOUT touching `lastUseTick`, so the next
+      // draw still reads as a fresh equip and plays its sweep.
+      //
+      // The beam is already gated on being wielded, so a latch that survived
+      // the holster was invisible right up until you drew the gun again and it
+      // came out lit — and the lens kept glowing on your hip in the meantime.
+      st.light = false
+      ctx.setAnim(0, 0)
+      st.prevUse = false
+      return
+    }
+
     // Fresh equip (a gap since we were last driven): sweep the draw from where
     // the gun lies — the rig's hand chases the streamed body, so reaching down
     // to snatch it up animates itself on every replica.

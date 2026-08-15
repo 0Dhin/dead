@@ -58,7 +58,7 @@ export const driveLedgeCatch = (
       }
       st.hangHold = HANG_HOLD_TICKS // a beat of hanging before the climb can fire
       st.held = null
-      autoStow(ctx, st) // hands on the lip — the gun drops into its holster/sling
+      autoStow(ctx, st, { pos, yaw: yawQ, vel: [0, 0, 0] }) // hands on the lip — the gun goes to its holster/sling
       stowedOrPinned(ctx, st, pos, yawQ, [0, 0, 0]) // pin THIS tick too — nothing else drives the gun on the catch tick
       body.setVelocity([0, 0, 0])
       ctx.setAnim(AnimState.HANG, 0, inp.pitch)

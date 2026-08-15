@@ -101,11 +101,16 @@ describe('the gun flashlight (F)', () => {
     expect(lit(), 'F switched it on').toBe(true)
   })
 
-  it('a HOLSTERED lit gun keeps its lens but stops throwing the beam', async () => {
-    // The beam is the flashlight's whole cost — an uncullable depth pass
-    // over every instanced pool, every lit frame — and a torch riding a
-    // back sling points it into its wearer. LampSync forces worn beams
-    // dark (lens tint stays, the switch still reads thrown) and relights
+  it('a WORN lit gun throws no beam, whatever left the switch on', async () => {
+    // The RENDER rule, and since ADR 0023 it is the second line rather than
+    // the first: a gun the player holsters now has its switch turned off for
+    // it (`WielderCtx.stow`), so this covers the cases that never went through
+    // a stow at all — a world gearing a lit gun onto an NPC, a save restored
+    // mid-torch, a future item that ignores the notice.
+    //
+    // The beam is the flashlight's whole cost — an uncullable depth pass over
+    // every instanced pool, every lit frame — and a torch riding a back sling
+    // points it into its wearer. LampSync forces worn beams dark and relights
     // on draw: intensity is a dimmer, never a pipeline event (ADR 0011).
     const { world, seq } = await setup()
     const gunId = seq.spawn('deagle', [0, 1, 0], qIdent(), 0)

@@ -183,6 +183,21 @@ export default defineEntity({
       gun.setAngvel([2, 0, 0])
       return
     }
+
+    if (w.stow) {
+      // PUT AWAY — the switch goes off with it.
+      //
+      // A notification, not a drive (see `WielderCtx.stow`): settle and
+      // return, and deliberately WITHOUT touching `lastUseTick`, so the next
+      // draw still reads as a fresh equip and plays its sweep.
+      //
+      // The beam is already gated on being wielded, so a latch that survived
+      // the holster was invisible right up until you drew the gun again and it
+      // came out lit — and the lens kept glowing on your hip in the meantime.
+      st.light = false
+      ctx.setAnim(0, 0)
+      return
+    }
     if (ctx.tick - st.lastUseTick > 1) {
       // Fresh equip: sweep the draw from where it lay (deagle precedent).
       st.drawTicks = RIFLE_DRAW_TICKS
