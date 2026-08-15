@@ -37,8 +37,10 @@ Ordered by what gates what, not by size.
 
 ## 2 — Ship it
 
-- [ ] **First deploy.** `npx wrangler login` + `npm run deploy` — the solo site
-      as static assets. *Done when: a stranger can open a URL.*
+- [x] **First deploy** — DONE. The solo site is live at
+      **https://dead.dhin.dev** as static assets, custom domain and cert
+      owned by `wrangler.jsonc`. Verified by fetching it: 200, and the
+      shipped bundle carries the current CONTENT stamp.
 - [ ] **The MatchDO.** ~100 lines over the recipe: hibernatable sockets →
       `hub.connection`, alarm loop → `hub.pump`, `ctx.storage` → `HubPersist`,
       plus the rapier-workerd shim. *Done when: two tabs anywhere join it.*

@@ -5,7 +5,10 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-15.** On `dev`, ahead of `main`. **681 tests** passing across
+**2026-08-15.** `dev` and `main` are level, both pushed, and **the solo site
+is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
+Workers, custom domain owned by `wrangler.jsonc`, serving CONTENT
+`6f936fe3ca12626e`. **681 tests** passing across
 six suites (+6 opt-in skipped), typecheck + check clean, goldens
 byte-identical, golden-parity 18/18, CONTENT **`6f936fe3ca12626e`** —
 **moved by the horde LOD fix below, which is a sim change and says so; the
