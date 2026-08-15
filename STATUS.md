@@ -176,13 +176,31 @@ silent.
 `conflicts()` also went from written-and-never-called to running after every
 bind, naming the clashing verbs under the row. Reported, not refused.
 
-**Still not verified, and this is the honest part:** no gamepad has been plugged
-into this yet. Everything above is proven headlessly against a fake pad
-(`fixture-pad.ts`) — which is real coverage of the logic and none at all of the
-feel. Deadzone weight, curve at fine aim, nav repeat on a stick, and whether the
-prompts read right are all owed to hardware. So is `hang.ts` / `vault.ts`
-thresholding the stick at `> 0.5`: a hesitant push will silently fail to mantle,
-and the fix is a feel call, not an edit.
+A pad has since been plugged in, and it moved two of these from theory to
+fact. **A GameSir in X-input mode reports `mapping: "standard"` despite a
+non-Microsoft vendor ID (`3537:1014`)**, so the `poll()` filter is right as
+written and needs no loosening — that had been the largest anticipated risk.
+Rumble has an actuator to talk to. The four-layer diagnostic ladder that took
+to find, and the USB failure signature that wasted most of a session, are
+written down in **[docs/controllers.md](docs/controllers.md)** so the next
+person starts at the bottom instead of at the code.
+
+Two corrections came out of real play, both in ADR 0018's addenda, and the
+second is the one worth carrying forward: **focus must SUSPEND engagement, not
+clear it.** An unfocused document gets no gamepad updates, so clearing the latch
+on blur removed the only route back — the game died and stayed dead. Under
+`follow_mouse = 1` that needs nothing more than the pointer resting over another
+window. The general shape: *a state that can only be re-entered through a
+channel the state itself disables is a trap*, and no test that does not model
+the channel will find it.
+
+**Still owed to hands.** The logic is covered; the feel is not, and no test will
+settle any of it — the two rumble shapes, deadzone weight, the curve at fine
+aim, nav repeat on a stick, and `hang.ts` / `vault.ts` thresholding the stick at
+`> 0.5` (sim code: the fix moves the CONTENT stamp and wants the goldens checked
+rather than assumed). Known gaps are PLAN.md §2.5: trailer unhitch and camera
+zoom are keyboard-only, the `vehicle` context is declared and never pushed,
+there is no outer deadzone, and the glyphs are hardcoded Xbox.
 
 ---
 

@@ -1,0 +1,207 @@
+# Controllers — how they work here, and what to do when one doesn't
+
+Gamepad support is complete enough to play the whole game on: every sim verb,
+the whole menu, rebinding, haptics. This is the working guide. For *why* the
+input layer is shaped this way read
+[ADR 0018](decisions/0018-bindings-are-client-side-and-contextual.md), whose two
+addenda are corrections made against real hardware and are the faster read
+before changing anything near engagement.
+
+The bindings/keybinds half — adding a verb, adding a setting, what the menu
+does — is in [ui.md](ui.md). This doc is the **device**: reading it,
+diagnosing it, and the traps that only appear with one in your hands.
+
+---
+
+## The shape
+
+| File | Owns |
+|---|---|
+| `input/pad-layout.ts` | The standard mapping's button order and names. **One definition** — everything else derives. |
+| `input/gamepad.ts` | Reading a pad: the `standard` filter, deadzone, response curve, stick centring, connect/disconnect. |
+| `input/engagement.ts` | Whether input reaches the sim at all. Four transitions, and every one of them was a bug first. |
+| `input/capture.ts` | Reading the next button press so it can be bound. |
+| `input/rumble.ts` | Haptics, and the scheduling problem they hide. |
+| `input/input.ts` | Assembles all of it into one `InputFrame` per tick. |
+
+`stock.ts` holds the default scheme; `content/ui/bindings.view.ts` is where
+**this game** would override it.
+
+---
+
+## When a controller "doesn't work"
+
+**Four layers, and they fail differently.** Start at the bottom — three of the
+four times this has come up, the problem was below the browser, and every hour
+spent above it was wasted. The symptom is identical at every layer: the pawn
+does not move.
+
+### 1 — Does the kernel see it?
+
+```bash
+journalctl -kf | grep -iE 'usb|input|hid|xpad'   # then plug it in
+```
+
+Healthy looks like a single enumeration followed by `input: Generic X-Box pad`.
+
+**A failing cable looks like this**, and it is worth recognising on sight
+because it is the most common failure by a distance:
+
+```
+usb 1-4: can't read configurations, error -71
+usb 1-4: can't set config #1, error -71
+usb usb1-port4: disabled by hub (EMI?), re-enabling...
+usb usb1-port4: Cannot enable. Maybe the USB cable is bad?
+```
+
+`-71` is `EPROTO`. **Check the device number**: a healthy pad enumerates once
+and keeps one number all session. Climbing numbers mean it is re-enumerating —
+we once saw it reach 89, with 21 disconnects and 43 protocol errors in an hour.
+That was a charge-oriented cable, and no amount of code fixed it.
+
+The tell that separates this from everything else: the pad works for a while,
+then stops, and **replugging buys a few seconds**. Nothing in software behaves
+that way.
+
+### 2 — Is there a joystick node?
+
+```bash
+ls /dev/input/js*
+```
+
+**No `js0`, no Gamepad API** — Chromium reads joysticks through joydev, not
+evdev, so a pad that works in `evtest` can still be invisible to the browser.
+Needs the `joydev` module loaded and your user in the `input` group.
+
+### 3 — Does the browser see it, and standard-map it?
+
+Open a bare page with `navigator.getGamepads()` and **press a button** —
+browsers withhold gamepads until the page has had a real gesture, so an empty
+list before that is normal and means nothing.
+
+The field that decides everything is `mapping`. It must be `"standard"`:
+`GamepadReader.poll()` filters on it, because browsers report wheels and flight
+sticks through the same API and every button index in `stock.ts` assumes that
+layout. A pad reporting `""` is visible to the browser and invisible to us —
+**and that is the correct behaviour**, not a bug to work around by loosening the
+filter.
+
+### 4 — Does the game see it?
+
+Press `` ` `` and read the `input` line:
+
+| Reads | Means |
+|---|---|
+| `pad` | Playing on the controller. |
+| `locked` | Playing on mouse + keyboard. |
+| `UNFOCUSED` | Engaged, but the window lost OS focus. **The compositor, not the controller.** |
+| `NONE` | Nothing is engaged. |
+
+`UNFOCUSED` and `NONE` are separate entries for a reason: on screen they are
+identical — the pawn does not move — and they live in completely different
+layers. Collapsing them once sent a whole debugging session at a controller
+that was fine.
+
+### Modes, if the pad has them
+
+Many third-party pads (GameSir, 8BitDo) switch modes with a button combo, and
+**each mode enumerates as a different USB device**, so the ID names the mode
+even when the LED colour convention is unknown:
+
+| USB ID | Mode |
+|---|---|
+| `045e:028e`, or a vendor ID reporting `Xbox 360 for Windows Controller` | X-input — **what you want** |
+| `054c:09cc` / `054c:05c4` | PS4 / D-input — usable |
+| `057e:2009` | Switch Pro — usually usable |
+
+A GameSir in X-input mode reports its own vendor (`3537:1014`) while presenting
+as an Xbox 360 pad; the kernel binds `xpad` and Chrome standard-maps it anyway.
+**Do not read a non-Microsoft vendor ID as "wrong mode"** — check the product
+string and whether `xpad` bound.
+
+---
+
+## What will bite you
+
+**Pointer lock is not what decides whether input reaches the sim.** `engaged` is
+`focused && (locked || pad in hand)`. Gating on `locked` alone is what made the
+game unplayable on a pad while every line of gamepad code was correct — there is
+no way to request pointer lock from a controller. Gate sim-facing behaviour on
+`engaged`; keep `locked` for the genuinely mouse-shaped things (raw look deltas,
+the wheel, click-to-place).
+
+**Focus suspends engagement, it must never clear it.** An unfocused document
+gets no gamepad updates from the browser, so clearing the latch on blur removes
+the only route back — the game dies and stays dead. Under a focus-follows-mouse
+compositor (Hyprland's default, which Omarchy ships) that needs nothing more
+than the pointer resting over another window, which is the normal state for
+someone playing with a pad. The general shape is worth more than the fix: **a
+state that can only be re-entered through a channel the state itself disables is
+a trap**, and no test that does not model the channel will find it.
+
+**Engagement is a latch, not a read of the active device.** `DeviceTracker`
+flips to `kbm` on *any* keydown, so a live read freezes the pawn under a pad
+player who bumps a key — and keeps it frozen until they touch the stick again.
+
+**A deadzone assumes the stick rests at (0,0), and worn sticks do not.** The
+rest position is captured on connect (below `AUTO_CENTRE_LIMIT`, so a stick held
+at connect is not adopted) and subtracted before the deadzone. `Centre sticks`
+in Controls is the deliberate version, with no limit. The half that is easy to
+miss: centring must apply to the **touched** test too, not just `stick()` — that
+flag drives the active-device switch and the engagement latch, so an off-centre
+stick otherwise reports "a human is holding this" every frame forever and steals
+the game from a keyboard player.
+
+**A capture must arm before it captures.** `A` confirms the rebind row and is
+still held on the frame capture begins, so `PadCapture` waits for the pad to be
+at rest. Without it the screen binds `A` to everything, every time, and reads as
+"rebinding is broken" rather than as an edge-detection bug.
+
+**`playEffect` replaces, it does not mix.** One effect slot per actuator, so a
+burst of light taps erases a heavy one — and the heavier the moment, the more
+likely something else is happening during it, which is backwards. `Rumble` gates
+on strength; equal strength passes so a fast string still ticks.
+
+**Anything that reaches `InputFrame` needs a pad binding, not just the
+`Buttons` bits.** `reach` (push/pull a held object) is its own frame field, so it
+slipped past every "is this pad-reachable" assertion while being just as much a
+thing the player does — a pad could grab a crate and never move it.
+`ui-controller.test.ts` now checks the wider net.
+
+---
+
+## Recipes
+
+**A verb a pad can perform.** Add the action and give it *both* a keyboard and a
+pad binding in the same table entry — `ui-controller.test.ts` fails on any
+non-`fixed` sim verb no pad input reaches. Full recipe in [ui.md](ui.md).
+
+**A button that is free during play.** Contexts make this less scarce than it
+looks: `tabPrev`/`tabNext` own LB/RB but are live only in `menu`, so LB/RB are
+free in `gameplay`. Two verbs may share an input freely as long as no context
+makes them live together, and `conflicts()` is what confirms it.
+
+**Testing without hardware.** `packages/client/test/fixture-pad.ts` feeds a
+synthetic snapshot through `GamepadReader.snapshot()` and drives the **real**
+`poll()` — connect detection, auto-centring, the mapping filter and the touched
+test are all shipping code. Do not override `poll()` in a fake; an earlier
+version did and quietly reimplemented the touched test without centring, which
+made an auto-centre assertion pass vacuously.
+
+---
+
+## Owed to hands
+
+Logic is covered headlessly. Feel is not, and no test will settle any of it:
+
+- **The two rumble shapes** — brief-and-bright for a shot, heavy-and-longer for
+  a hit — are guesses.
+- **Deadzone weight and the response curve at fine aim.**
+- **Nav repeat on a stick** (`DELAY`/`RATE` in `packages/ui/src/route/nav.ts`).
+- **`hang.ts` / `vault.ts` threshold the stick at ±0.5**, so a hesitant push
+  silently fails to mantle. Sim code: the fix moves the CONTENT stamp and wants
+  the goldens checked rather than assumed.
+
+The remaining known gaps are in [PLAN.md](../PLAN.md) §2.5 — trailer unhitch and
+camera zoom are keyboard-only, the `vehicle` context is declared and never
+pushed, there is no outer deadzone, and the glyphs are hardcoded Xbox.

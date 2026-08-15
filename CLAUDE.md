@@ -74,6 +74,7 @@ Multiplayer locally: `npm run dev:server` + two tabs at
 | How do I add a thing / flip to match / ship? | [docs/RECIPES.md](docs/RECIPES.md) |
 | How does multiplayer work? | [docs/netcode.md](docs/netcode.md) |
 | How do I add a readout, tab, setting or keybind? | [docs/ui.md](docs/ui.md) |
+| A controller isn't working. Where do I start? | [docs/controllers.md](docs/controllers.md) |
 | Why is this weird thing this way? | [docs/decisions/](docs/decisions/) — cited from code |
 | Cloudflare, now and next? | [docs/platform.md](docs/platform.md) |
 | Where are we right now? | [STATUS.md](STATUS.md) — the present only |

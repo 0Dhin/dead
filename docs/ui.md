@@ -251,6 +251,10 @@ false`. Each is a boundary between display-referred and linear, and crossing
 any of them wrongly halves your mid-tones. All three are commented at their
 own call sites.
 
+**The device half of all this — reading a pad, diagnosing one that will not
+work, calibration and haptics — is [controllers.md](controllers.md).** Start
+there rather than here when a controller is the problem.
+
 **Pointer lock is not what decides whether input reaches the sim.** `engaged` is
 (`locked || pad in hand`), and gating on `locked` alone is what made the game
 unplayable on a controller while every piece of gamepad code was correct — there
