@@ -42,6 +42,10 @@ export class DefaultCameraRig implements CameraRig {
     this.orbit.zoom(dir)
   }
 
+  zoomTo(dist: number): void {
+    this.orbit.setDistance(dist)
+  }
+
   debug(): Record<string, unknown> {
     return { ...this.orbit.debug() }
   }

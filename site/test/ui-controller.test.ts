@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { ActionMap, Bindings, classOf, type ActionSpec, type Binding, type GamepadReader } from '@schizo/client'
+import { ActionMap, Bindings, PAD, classOf, type ActionSpec, type Binding, type GamepadReader } from '@schizo/client'
 import { DEAD_SCHEME } from '../../content/ui/bindings.view'
+import { FRAMINGS, MenuCameraRig } from '../../content/ui/menu/character.view'
 import { buildSettings, type Control } from '../../content/ui/settings/schema.view'
 import type { SettingSpec } from '@schizo/client'
 
@@ -61,6 +62,28 @@ describe('a controller can reach every verb', () => {
   it('puts every menu verb on the pad', () => {
     for (const id of MENU_VERBS) {
       expect(padBindings(id).length, `${id} is unreachable on a pad`).toBeGreaterThan(0)
+    }
+  })
+
+  it('leaves no CAMERA verb that only the mouse can perform', () => {
+    // The same hole as reach, one layer out and found the same way. The wheel
+    // has three jobs in `input.onWheel` — claim a tool, push a held object,
+    // zoom the camera — and the pad had been given exactly one of them. Camera
+    // distance carries no bit and touches no `InputFrame` field at all (it is
+    // pure client state), so every assertion in this file walked straight past
+    // it while a pad player's camera sat wherever it started, forever.
+    expect(padBindings('cameraFraming').length, 'camera distance is unreachable on a pad').toBeGreaterThan(0)
+  })
+
+  it('keeps the framing button off the aiming stick', () => {
+    // Not a nitpick: R3 is a click on the stick that aims, so binding a
+    // mid-fight verb there costs a little accuracy every press, in a game
+    // whose whole weapon story is that the crosshair is the truth (ADR 0014).
+    // The choice is cheap to make and invisible to lose, which is exactly the
+    // kind that gets undone by a later tidy-up.
+    for (const b of padBindings('cameraFraming')) {
+      expect(b.code, 'framing must not sit on R3/L3').not.toBe(PAD.R3)
+      expect(b.code, 'framing must not sit on R3/L3').not.toBe(PAD.L3)
     }
   })
 
@@ -136,6 +159,63 @@ describe('the menu opens and — the part that is easy to miss — closes', () =
         expect(clash.map((c) => c.id), `${s.id} on pad:${b.code}`).toEqual([])
       }
     }
+  })
+})
+
+describe('a pad can reach both ends of the camera', () => {
+  /** The rig, driven the way the HUD drives it. `zoomTo` bottoms out in the
+   *  stock rig's orbit, which needs no renderer to accept a distance. */
+  const rig = (): MenuCameraRig => new MenuCameraRig()
+
+  it('offers a first-person and a see-your-character framing', () => {
+    // The player's actual request, as a property rather than as three numbers:
+    // one framing must be first person, and one must be far enough back to
+    // hold a whole body. A ring of three shoulder distances would pass every
+    // other test in this file and answer neither.
+    expect(FRAMINGS, 'no first-person framing').toContain(0)
+    expect(Math.max(...FRAMINGS), 'nothing far enough to see the pawn').toBeGreaterThanOrEqual(6)
+  })
+
+  it('reaches every framing by pressing one button, and wraps', () => {
+    // The whole affordance: a pad has no wheel, so the ONLY way back to a
+    // framing you left is to keep pressing. A ring that did not wrap would
+    // strand a player at the far end with no way home.
+    const r = rig()
+    const seen = FRAMINGS.map(() => r.cycleFraming())
+    expect(new Set(seen).size, 'a press repeated a framing').toBe(FRAMINGS.length)
+    expect(new Set(seen)).toEqual(new Set(FRAMINGS))
+    expect(r.cycleFraming(), 'the ring does not wrap').toBe(seen[0])
+  })
+
+  it('starts by stepping AWAY from first person', () => {
+    // The orbit starts at 0. A ring that began by asking for 0 would make the
+    // player's first press do nothing at all, which reads as an unbound
+    // button — and there is no prompt on a pad to say otherwise.
+    expect(rig().cycleFraming(), 'the first press must move the camera').not.toBe(0)
+  })
+
+  it('sends the next press to the play camera after the wheel has been used', () => {
+    // Two devices, one orbit. The wheel moves the distance somewhere the ring
+    // has no index for, so without this the next framing press steps to
+    // whichever entry happened to be next — which, if that is where the wheel
+    // already left you, looks exactly like a dead button.
+    const r = rig()
+    r.cycleFraming()
+    r.cycleFraming() // deep in the ring
+    r.zoom(1) // …then the wheel takes over
+    expect(r.cycleFraming(), 'a post-wheel press must land on the play camera').toBe(FRAMINGS[1])
+  })
+
+  it('does not move the play camera while the character portrait is up', () => {
+    // `target` is the menu's portrait blend. The framing action is gated out of
+    // the menu by its contexts, but the rig refuses anyway — the same belt the
+    // wheel already wears, and for the same reason: whatever else is true, the
+    // menu owns the camera while it is showing your character.
+    const r = rig()
+    r.target = 1
+    const d = r.cycleFraming()
+    expect(d, 'the ring still advances').not.toBe(0)
+    expect((r.debug() as { target: number }).target, 'but the orbit must not have moved').toBe(0)
   })
 })
 

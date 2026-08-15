@@ -8,7 +8,7 @@ that way again, cut it again.)*
 **2026-08-15.** `dev` and `main` are level, both pushed, and **the solo site
 is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
 Workers, custom domain owned by `wrangler.jsonc`, serving CONTENT
-`6f936fe3ca12626e`. **681 tests** passing across
+`6f936fe3ca12626e`. **688 tests** passing across
 six suites (+6 opt-in skipped), typecheck + check clean, goldens
 byte-identical, golden-parity 18/18, CONTENT **`6f936fe3ca12626e`** —
 **moved by the horde LOD fix below, which is a sim change and says so; the
@@ -179,6 +179,50 @@ silent.
 
 `conflicts()` also went from written-and-never-called to running after every
 bind, naming the clashing verbs under the row. Reported, not refused.
+
+### …and the camera moves, which it did not
+
+**2026-08-15.** A pad player's camera sat wherever it started, for the whole
+game. **The wheel is a BUNDLE, not an input** — `input.onWheel` runs a priority
+chain of three jobs (claim a tool, push a held object, zoom the camera) — and
+the pad had been given exactly one of them, `reach` on LB/RB. Two of three were
+missing through a release that called controller support complete, and the
+reason none of the assertions caught it is the sharpest part: camera distance
+carries **no `Buttons` bit and touches no `InputFrame` field at all**. It is
+pure client state, so even the widened "anything that reaches `InputFrame`
+needs a pad binding" net — itself written after `reach` slipped through the
+first net — walked straight past it. Each net was drawn around the last thing
+that escaped.
+
+**A pad gets framings, not a ramp.** `cameraFraming` on **VIEW** steps a
+three-entry ring: first person (0) → shoulder (3.2 m) → wide (8.5 m) → wrap.
+The two distances are read off `camera.ts`'s own framing window rather than
+picked — 3.2 sits just past `FRAME_NEAR` where the over-shoulder offset is
+still ~99.6 %, and 8.5 IS `FRAME_FAR`, the distance the framing centres itself
+at, so the pawn lands dead centre with ground around it. **A wheel and a button
+want different VERBS, not different rates:** a wheel converges on a value by
+steps you watch, a button cannot be aimed that way and a held ramp is something
+you overshoot. Three framings can be learned by muscle memory; a continuum
+cannot be aimed blind.
+
+**VIEW rather than R3**, because R3 is a click on the stick that aims — a
+mid-fight press costs a little accuracy in a game whose whole weapon story is
+that the crosshair is the truth (ADR 0014). Cheap to choose, invisible to lose,
+so there is a test.
+
+**The CONTENT stamp did not move, and that is the point** — ADR 0018 promises a
+binding can never require a re-stamp, and a new verb that never reaches the sim
+is the case that proves it. The framework side is one optional method
+(`CameraRig.zoomTo`); every framing, distance and binding is content.
+
+**Two stale backlog items fell out of the reading**, both claiming work that
+was already done: stick-centre calibration ("wants a decision") shipped BOTH
+answers — `autoCentre()` at connect and explicit *Centre sticks* / *Reset
+centring* rows with a live offset hint — and the deploy item was ticked
+earlier the same day. PLAN drifts stale in the direction nobody checks.
+
+**Unwatched.** The three distances are guesses off arithmetic, not off a
+screen; at wide, a canonical pawn is ~14 % of screen height.
 
 A pad has since been plugged in, and it moved two of these from theory to
 fact. **A GameSir in X-input mode reports `mapping: "standard"` despite a

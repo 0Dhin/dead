@@ -81,6 +81,28 @@ export class OrbitCamera {
     if (this.targetDist < FIRST_PERSON_SNAP * this.bodyScale) this.targetDist = 0
   }
 
+  /**
+   * Go to an ABSOLUTE orbit distance — the framing-preset half of the zoom,
+   * where {@link zoom} is the incremental half.
+   *
+   * It exists because a BUTTON is not a wheel. A wheel is an impulse device, so
+   * one click is one step and a player converges on the distance they want by
+   * watching it move; a pad has no impulse input, and a held button crossing
+   * the whole 0-16 m range is something you overshoot rather than aim. The same
+   * asymmetry `InputFrame.reach` already has, answered the same way: give the
+   * pad its own verb rather than making it emulate a wheel badly.
+   *
+   * `dist` is a length AT BODY SCALE 1 and is scaled here, exactly as
+   * `ZOOM_STEP` and `MAX_DIST` are — a preset that skipped it would frame a
+   * 1.8x character's chest where it frames a normal pawn head-to-toe (ADR
+   * 0007). The first-person snap applies for the reason it applies to the
+   * wheel: there is nothing to see hovering at the ear.
+   */
+  setDistance(dist: number): void {
+    const d = clamp(dist, 0, MAX_DIST) * this.bodyScale
+    this.targetDist = d < FIRST_PERSON_SNAP * this.bodyScale ? 0 : d
+  }
+
   /** Live zoom internals for the HUD stats line / dev console. The camera has
    *  had "the wheel is dead" reports where zoom() ran fine but the DISPLAYED
    *  distance was pinned elsewhere (a latched collidedDist, the aim pull) —

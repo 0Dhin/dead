@@ -168,6 +168,30 @@ slipped past every "is this pad-reachable" assertion while being just as much a
 thing the player does — a pad could grab a crate and never move it.
 `ui-controller.test.ts` now checks the wider net.
 
+**And the net after that one: a verb that reaches NOTHING.** Camera distance
+carries no bit and touches no `InputFrame` field — it is pure client state — so
+even the widened check walked past it, and a pad player's camera sat wherever it
+started forever. The useful generalisation is that **the wheel is a bundle, not
+an input**: `input.onWheel` runs a priority chain of three jobs — claim a tool,
+push a held object, zoom the camera — and porting a wheel to a pad means porting
+all three, not the one that happened to have an action already. Two of the three
+were missed for a full release of "controller support is complete".
+
+**A wheel and a button want different VERBS, not different rates.** A wheel is
+an impulse device, so it converges on a value by steps the player watches; a
+button cannot be aimed that way and a held ramp is something you overshoot. The
+pad gets framing PRESETS (`FRAMINGS`, `content/ui/menu/character.view.ts`) via
+`CameraRig.zoomTo`, three of them on a ring — first person, shoulder, wide —
+because three can be learned by muscle memory and a continuum cannot be aimed
+blind. `reach` reached the same conclusion from the other side and chose a rate;
+the shared rule is that the pad gets its own verb rather than emulating a wheel
+badly.
+
+**Camera framing sits on VIEW, not R3, and the reason is easy to tidy away.**
+R3 is a click on the stick that aims, so a mid-fight press costs a little
+accuracy in a game whose whole weapon story is that the crosshair is the truth
+(ADR 0014). There is a test for it.
+
 ---
 
 ## Recipes
@@ -202,6 +226,21 @@ Logic is covered headlessly. Feel is not, and no test will settle any of it:
   silently fails to mantle. Sim code: the fix moves the CONTENT stamp and wants
   the goldens checked rather than assumed.
 
-The remaining known gaps are in [PLAN.md](../PLAN.md) §2.5 — trailer unhitch and
-camera zoom are keyboard-only, the `vehicle` context is declared and never
-pushed, there is no outer deadzone, and the glyphs are hardcoded Xbox.
+- **The three framing distances** (`FRAMINGS`) are first guesses read off
+  `camera.ts`'s own framing window, not off a screen. At the wide setting a
+  canonical pawn is ~14 % of screen height at FOV 75 — legible, but small if
+  what you want is to look at your character rather than at your situation.
+  The honest range is 5–8.5 m.
+
+The remaining known gaps are in [PLAN.md](../PLAN.md) §2.5. Ranked by what
+strands a player rather than by effort:
+
+1. **Aim assist does not exist**, and a twin-stick player in a shooter is
+   strictly worse off than a mouse player without it. The seam is already
+   there and already used — `InputController.lookScale`, which ADS tightens
+   every frame — and it is client-side, so it cannot desync.
+2. **Pad driving.** The `vehicle` context is declared and never pushed, and
+   `content/vehicles/kit.ts` reads `-move[2]` as throttle, so on a pad you
+   accelerate and steer with one stick.
+3. **Trailer unhitch is keyboard-only** — hitch it on a pad and you own it.
+4. Then: no outer deadzone, and the glyphs are hardcoded Xbox.

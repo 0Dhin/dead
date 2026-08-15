@@ -41,12 +41,45 @@ const PORTRAIT_SHIFT = 0.95
  *  to be waiting for it. */
 const EASE = 0.28
 
+/**
+ * THE FRAMINGS a controller cycles through, in metres for a canonical adult
+ * body (the rig scales them — ADR 0007).
+ *
+ * Three, and the count is the design: two cannot give both "aim down the
+ * crosshair" and "see what is around me", and four is a memory test on a
+ * button with no label. A pad player learns three and picks by muscle memory,
+ * which is the thing a held-button ramp cannot buy — you cannot eyeball a
+ * distance while holding a bumper, so you overshoot it.
+ *
+ * The two non-zero values are read off `camera.ts`'s own framing window rather
+ * than guessed at, which is why they are these numbers and not round ones:
+ *
+ *  · SHOULDER sits just past `FRAME_NEAR` (3), where the over-shoulder offset
+ *    is still at ~99.6 % — the composed play camera, pawn low-left of the
+ *    crosshair.
+ *  · WIDE sits exactly at `FRAME_FAR` (8.5), the distance the framing centres
+ *    itself at. So the pawn lands dead centre with a couple of metres of
+ *    ground around it, which in a game about being surrounded is the reason
+ *    to have this framing at all.
+ *
+ * FIRST GUESSES, and the honest caveat: at 8.5 m a 1.8 m pawn is ~14 % of
+ * screen height at FOV 75 — legible, but small if what you want is to LOOK at
+ * your character rather than at your situation. If it reads too far, WIDE is
+ * the knob and 5-8.5 is the honest range; below 5 it stops being a survey
+ * view and duplicates SHOULDER. Wants eyes.
+ */
+export const FRAMINGS = [0, 3.2, 8.5] as const
+
 export class MenuCameraRig implements CameraRig {
   private readonly inner = new DefaultCameraRig()
   private blend = 0
   private scale = 1
   /** Set by the menu shell: 1 while HOME is showing, 0 otherwise. */
   target = 0
+  /** Which of {@link FRAMINGS} the framing button last asked for. Starts at 0
+   *  because the orbit starts at first person, so the first press steps to the
+   *  shoulder rather than appearing to do nothing. */
+  private framing = 0
 
   update(camera: THREE.PerspectiveCamera, frame: CameraFrame): { firstPerson: boolean } {
     // The stock rig runs FIRST and unconditionally, even at full blend. It
@@ -86,7 +119,33 @@ export class MenuCameraRig implements CameraRig {
 
   zoom(dir: number): void {
     // Only in play. The wheel belongs to the menu while it is open.
-    if (this.target === 0) this.inner.zoom?.(dir)
+    if (this.target !== 0) return
+    this.inner.zoom?.(dir)
+    // The wheel has moved the orbit somewhere the ring does not know about, so
+    // the index is now a lie. Re-seeding it to FIRST means the next framing
+    // press lands on SHOULDER — "put me back on the standard play camera" —
+    // instead of stepping to whichever entry happens to be next and looking
+    // like the button did nothing. Costs one line and deletes the only
+    // confusing interaction between the two devices.
+    this.framing = 0
+  }
+
+  zoomTo(dist: number): void {
+    if (this.target === 0) this.inner.zoomTo?.(dist)
+  }
+
+  /**
+   * Step to the next framing and return it — the pad's camera-distance verb.
+   *
+   * No notice is shown and none is needed: all three transitions move the
+   * camera metres, so the feedback is the picture. Returning the distance is
+   * for the test that walks the ring, not for the screen.
+   */
+  cycleFraming(): number {
+    this.framing = (this.framing + 1) % FRAMINGS.length
+    const d = FRAMINGS[this.framing]!
+    this.zoomTo(d)
+    return d
   }
 
   setBodyScale(scale: number): void {

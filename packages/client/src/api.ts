@@ -53,6 +53,18 @@ export interface CameraRig {
   update(camera: THREE.PerspectiveCamera, frame: CameraFrame): { firstPerson: boolean }
   /** Wheel zoom (dir +1 out, -1 in); omit if the rig doesn't zoom. */
   zoom?(dir: number): void
+  /**
+   * Go to an absolute orbit distance in metres AT BODY SCALE 1 (the rig scales
+   * it, as it scales its own zoom step — ADR 0007). 0 means first person.
+   *
+   * Separate from {@link zoom} because a wheel and a button want different
+   * verbs, not different rates: a wheel converges on a distance by steps you
+   * watch, a button jumps to a framing you already know. Framing PRESETS — how
+   * many, how far apart, what they are for — are a game's decision and live in
+   * content; this is only the mechanism that lets one be asked for. Omit if
+   * the rig has no meaningful notion of distance.
+   */
+  zoomTo?(dist: number): void
   /** The followed character's body scale (ADR 0007) — 1 is the canonical
    *  adult. The app calls this when the character changes. Every orbit
    *  distance is a LENGTH, so a rig that ignores it frames a 1.8× character's

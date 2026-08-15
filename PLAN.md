@@ -66,17 +66,31 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       strength gate so a light effect cannot cut a heavy one short, toggle and
       strength slider). The two effect shapes are guesses until somebody holds
       the pad. → `packages/client/src/input/rumble.ts`
-- [ ] **Stick-centre calibration.** The one pad we have rests at magnitude ~1.0
-      on the left stick, and a radial deadzone measured from (0,0) cannot help a
-      stick whose rest is not (0,0). Wants a decision: auto-capture at connect
-      (with a sanity limit) vs an explicit calibrate action in Controls.
+- [x] **Stick-centre calibration** — DONE, and both halves shipped rather than
+      either: `GamepadReader.autoCentre()` adopts a plausible rest at connect,
+      and Controls carries explicit *Centre sticks* / *Reset centring* rows with
+      the live offset as a hint. This entry had been stale, asking for a
+      decision that was already made in code.
 - [ ] **Pad glyphs are hardcoded Xbox.** A DualSense also reports
       `mapping: 'standard'`, so a PS player is told to press A. Wants `Gamepad.id`
       sniffing and per-brand tables in `bindings.ts`.
-- [ ] **Keyboard-only verbs a pad cannot reach.** `createApp`'s raw `keydown`
-      handler owns camera zoom (`-`/`=`) and trailer unhitch (`H`); neither is
-      an action, so neither has a binding or a pad path. Unhitch is the one that
-      matters — a pad player can hitch a trailer and not release it.
+- [ ] **Trailer unhitch is keyboard-only.** `createApp`'s raw `keydown` handler
+      owns it (`H`), so it is not an action, has no binding and has no pad path
+      — a pad player can hitch a trailer and never release it. The last of the
+      raw-keydown verbs that strands somebody; camera framing was the other and
+      is now `cameraFraming` in `content/ui/bindings.view.ts`. (`-`/`=` stay raw
+      on purpose: they are the wheel's fallback, not a verb.)
+- [ ] **AIM ASSIST — there is none, and it is the largest pad-vs-mouse gap
+      there is.** Not a polish item: a twin-stick player in a shooter is
+      strictly worse off than a mouse player, and every console shooter answers
+      it with sticky aim (drop the look rate while the crosshair is over a
+      target) and/or magnetism (bend the aim toward one). The seam already
+      exists and is already used — `InputController.lookScale`, "situational
+      look scale, set per frame by the app", which ADS already tightens. It is
+      client-side only (look never crosses the wire; only `Buttons` bits and
+      the aim angles do), so it cannot desync and cannot move the CONTENT
+      stamp. Wants a decision on whether this game wants it at all, then a
+      strength setting, then hardware.
 - [ ] **Outer deadzone (saturation).** A worn stick may top out below 1.0, so
       the player never reaches full speed and nothing says why. The companion to
       the centring already in `gamepad.ts`.

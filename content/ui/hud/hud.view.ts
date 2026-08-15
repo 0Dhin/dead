@@ -358,6 +358,11 @@ export class ColdLightHud implements Hud {
     // instrument, and being unable to read it while changing a preset is
     // exactly when it is wanted.
     if (map.pressed('devPanel')) this.devOpen = !this.devOpen
+    // Camera distance for a pad (bindings.view.ts). The HUD is where this
+    // lands because it is the only content object holding BOTH the action map
+    // and the camera rig — but it forwards a press and decides nothing: what a
+    // framing IS belongs to the camera, not to the interface drawn over it.
+    if (map.pressed('cameraFraming')) this.cameraRig?.cycleFraming()
     if (this.cameraRig) this.cameraRig.target = menuOpen && this.menu?.activeTab.id === 'home' ? 1 : 0
 
     // --- the surface's own motion: the scan drift and the menu's dim. The
