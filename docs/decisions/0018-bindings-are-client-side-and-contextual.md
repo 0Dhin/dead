@@ -149,7 +149,33 @@ Three things this turned up that were not obvious going in:
   in-scene menu is operable, which is the kind of interaction between two
   correct decisions that no amount of reading either one finds.
 
-The state machine is four transitions and is asserted in
+**Correction, same day, found on hardware.** The focus handling above was
+right to exist and wrong in its mechanism: `dropFocus` originally *cleared*
+the pad latch. Getting it back then required a fresh `notePad()` — which
+requires the browser to be READING the gamepad, and **a browser does not update
+gamepad state for an unfocused document.** So the one event that dropped
+engagement also removed the only route back. The game went dead and stayed
+dead, with the controller still lit and still working in any other page.
+
+Under a focus-follows-mouse compositor this needs nothing more than the mouse
+pointer resting over another window — which is the normal state of affairs for
+somebody playing with a controller, because they are not touching the mouse.
+Hyprland defaults to `follow_mouse = 1`, so it reproduced within a minute of
+real play and not once in any test.
+
+Focus is therefore a **separate multiplicand**, not something that clears the
+latch: `engaged = focused && (locked || pad)`. Regaining focus restores
+engagement by itself, with no new input required. The general lesson is worth
+more than the fix: *a state that can only be re-entered through a channel the
+state itself disables is a trap*, and it is invisible to any test that does not
+model the channel.
+
+The readout gained `UNFOCUSED` alongside `NONE` for the same reason. On screen
+the two are identical — the pawn does not move — and the causes are in
+different layers entirely. Reporting them as one thing sent the search to the
+controller, which was fine.
+
+The state machine is five transitions and is asserted in
 `packages/client/test/engagement.test.ts` rather than exercised through a DOM.
 That is why it is a class of its own and not four lines inside the event
 handlers: the rule was previously smeared across `pointerlockchange`, `keydown`,

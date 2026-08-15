@@ -31,10 +31,36 @@
 export class Engagement {
   private lock = false
   private pad = false
+  /**
+   * Does the window have OS focus?
+   *
+   * A separate multiplicand rather than something that clears the latch, and
+   * that distinction is the whole fix for a bug that made the game unplayable
+   * on a pad under a focus-follows-mouse compositor.
+   *
+   * The first version had `dropFocus()` clear `pad`. Recovering then required
+   * a fresh `notePad()`, which requires the browser to be READING the gamepad —
+   * and a browser does not update gamepad state for an unfocused document. So
+   * the one event that dropped engagement also removed the only means of
+   * getting it back: the game went dead and stayed dead. On Hyprland with
+   * `follow_mouse = 1` (the Omarchy default) that needs nothing more than the
+   * mouse pointer sitting over another window, which is the normal state of
+   * affairs for somebody playing with a controller.
+   *
+   * Gating instead of clearing means focus returning restores engagement by
+   * itself, with no new input required.
+   */
+  private focused = true
 
   /** True when input reaches the sim. */
   get engaged(): boolean {
-    return this.lock || this.pad
+    return this.focused && (this.lock || this.pad)
+  }
+
+  /** Engaged in principle, but the window is not focused — the state that
+   *  looks identical to "no controller" from the outside, and is not. */
+  get blurred(): boolean {
+    return !this.focused && (this.lock || this.pad)
   }
 
   /** Pointer-lock state on its own — still the right question for the things
@@ -67,8 +93,14 @@ export class Engagement {
     this.pad = true
   }
 
-  /** The window lost focus. */
+  /** The window lost focus. The latch SURVIVES — see {@link focused}. */
   dropFocus(): void {
-    this.pad = false
+    this.focused = false
+  }
+
+  /** The window has focus again. Engagement returns on its own: the player
+   *  did not put the controller down, the compositor moved a highlight. */
+  regainFocus(): void {
+    this.focused = true
   }
 }

@@ -1088,6 +1088,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
           locked: input.locked,
           engaged: input.engaged,
           byPad: input.focus.byPad,
+          blurred: input.focus.blurred,
         },
         online: online
           ? {

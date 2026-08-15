@@ -171,8 +171,11 @@ export class InputController {
       if (e.code === 'Space' || e.code === 'Tab') e.preventDefault()
     })
     document.addEventListener('keyup', (e) => this.keys.delete(e.code))
-    // Losing focus drops pad engagement and every held key — the transition
-    // pointer lock used to cover by accident. See `Engagement`.
+    // Losing focus SUSPENDS engagement and drops every held key — the
+    // transition pointer lock used to cover by accident. It does not clear the
+    // pad latch: a browser will not read a gamepad for an unfocused document,
+    // so clearing it removes the only route back and the game stays dead. See
+    // `Engagement.focused`.
     window.addEventListener('blur', () => {
       this.focus.dropFocus()
       this.keys.clear()
@@ -181,6 +184,7 @@ export class InputController {
       // itself — nothing is running to end the effect.
       this.rumble.reset()
     })
+    window.addEventListener('focus', () => this.focus.regainFocus())
     el.addEventListener('mousedown', (e) => {
       this.device.noteKbm()
       this.mousePulse |= 1 << e.button

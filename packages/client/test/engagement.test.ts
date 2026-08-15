@@ -71,7 +71,7 @@ describe('changing device, which is the thing this has to get right', () => {
 })
 
 describe('losing focus', () => {
-  it('drops a pad-held engagement', () => {
+  it('suspends a pad-held engagement', () => {
     // Pointer lock used to cover this by accident — the browser releases it on
     // blur, and the gate hung off it. A pad engagement has no such reflex, so
     // an unfocused-but-visible window (which keeps animating) would leave the
@@ -81,6 +81,54 @@ describe('losing focus', () => {
     e.notePad()
     e.dropFocus()
     expect(e.engaged).toBe(false)
+  })
+
+  it('RESTORES engagement when focus comes back, with no new input', () => {
+    // The regression this exists for, and it made the game unplayable on a pad
+    // rather than merely annoying.
+    //
+    // The first version cleared the pad latch on blur. Recovering then needed a
+    // fresh `notePad()` — which needs the browser to be READING the gamepad,
+    // and a browser does not update gamepad state for an unfocused document.
+    // So the single event that dropped engagement also removed the only way
+    // back: the game went dead and STAYED dead, with the pad still lit and
+    // still working in any other page.
+    //
+    // Under a focus-follows-mouse compositor (Hyprland's default, which is what
+    // Omarchy ships) this needs nothing more than the mouse pointer resting
+    // over another window — the normal state of affairs for somebody playing
+    // with a controller, who is not touching the mouse at all.
+    const e = new Engagement()
+    e.notePad()
+    e.dropFocus()
+    expect(e.engaged).toBe(false)
+    e.regainFocus()
+    expect(e.engaged, 'engagement did not survive a focus round-trip').toBe(true)
+    expect(e.byPad).toBe(true)
+  })
+
+  it('reports the suspended state as distinct from having no device', () => {
+    // On screen these are identical — the pawn does not move — and the causes
+    // are completely different: one is the compositor, one is the controller.
+    // The dev readout has to be able to tell them apart or it sends you to
+    // debug the wrong layer, which is exactly what happened.
+    const e = new Engagement()
+    expect(e.blurred, 'nothing engaged is not the same as blurred').toBe(false)
+    e.notePad()
+    e.dropFocus()
+    expect(e.blurred).toBe(true)
+    expect(e.engaged).toBe(false)
+    e.regainFocus()
+    expect(e.blurred).toBe(false)
+  })
+
+  it('restores a locked session across focus too', () => {
+    const e = new Engagement()
+    e.setLocked(true)
+    e.dropFocus()
+    expect(e.engaged).toBe(false)
+    e.regainFocus()
+    expect(e.engaged).toBe(true)
   })
 
   it('leaves a locked session to the browser, which releases lock itself', () => {

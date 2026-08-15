@@ -75,6 +75,10 @@ export interface HudStats {
     engaged: boolean
     /** Engaged, but by the pad rather than by the lock. */
     byPad: boolean
+    /** Would be engaged, but the window does not have OS focus. Distinct from
+     *  plain NONE because the two look identical on screen and have completely
+     *  different causes — this one is the compositor, not the controller. */
+    blurred: boolean
     target?: number
     dist?: number
     collided?: number | null
@@ -434,7 +438,7 @@ export class DomHud {
         ? ` · clipped ${s.cam.collided.toFixed(2)}${s.cam.clipEnt !== null ? ` by ent ${s.cam.clipEnt}` : ''}`
         : '') +
       (s.cam.aiming ? ' · aim' : '') +
-      (s.cam.engaged ? (s.cam.byPad ? ' · pad' : '') : ' · NO INPUT') + '\n'
+      (s.cam.engaged ? (s.cam.byPad ? ' · pad' : '') : s.cam.blurred ? ' · UNFOCUSED' : ' · NO INPUT') + '\n'
     if (s.online) {
       const ns = s.online.netSim
       text +=

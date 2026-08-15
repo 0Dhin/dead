@@ -123,7 +123,7 @@ export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, 
     body,
     y,
     'input',
-    s.cam.engaged ? (s.cam.byPad ? 'pad' : 'locked') : 'NONE',
+    s.cam.engaged ? (s.cam.byPad ? 'pad' : 'locked') : s.cam.blurred ? 'UNFOCUSED' : 'NONE',
     s.cam.engaged ? INK_DIM : INK,
   )
   y = divide(ctx, body, y - ROW + GAP) + TYPE.label
@@ -179,6 +179,7 @@ export function statsRev(d: DevInfo): number {
     s.bodies,
     s.cam.engaged,
     s.cam.byPad,
+    s.cam.blurred,
     s.online?.peers ?? null,
     s.online?.behind ?? null,
     s.online?.corrections ?? null,
