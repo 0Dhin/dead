@@ -5,11 +5,11 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-15.** `dev` and `main` are level, and **the solo site is LIVE at
-[dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers, custom
-domain owned by `wrangler.jsonc`. **The deployment is now one build behind**:
-it still serves CONTENT `6f936fe3ca12626e`, and the tree has moved to
-`06119df25735bcdb` for the starting platform below. **734 tests** passing
+**2026-08-15.** `dev` and `main` are level, both pushed, and **the solo site
+is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
+Workers, custom domain owned by `wrangler.jsonc`, serving CONTENT
+`06119df25735bcdb` (verified against the live bundle, not just the deploy's
+own word for it). **734 tests** passing
 across six suites (+6 opt-in skipped), typecheck + check clean, goldens
 byte-identical, golden-parity 18/18, CONTENT **`06119df25735bcdb`** — moved by
 the platform (a sim change, and it says so; the hub and every tab want a
