@@ -123,6 +123,10 @@ export class ColdLightHud implements Hud {
   private stats: Panel | null = null
   private button: Panel | null = null
   private buttonHover = false
+  /** Last client-space pointer position, kept for the wheel (which arrives
+   *  without one). Undefined until the mouse has moved at least once. */
+  private pointerX: number | undefined
+  private pointerY: number | undefined
   /**
    * The dev panel's live state, seeded from the remembered setting.
    *
@@ -193,14 +197,40 @@ export class ColdLightHud implements Hud {
     // and raycasting every mousemove during play would be pure waste.
     canvas.addEventListener('mousemove', (e) => {
       if (c.input.locked) return
+      // Remembered for the WHEEL, which carries no position of its own on the
+      // path it reaches us by — and the wheel needs one, or it cannot tell
+      // which of two visible lists the player is pointing at.
+      this.pointerX = e.clientX
+      this.pointerY = e.clientY
       const over = this.buttonAt(e.clientX, e.clientY)
       if (over !== this.buttonHover) this.buttonHover = over
+      const domRect = canvas.getBoundingClientRect()
+      // A thumb being dragged owns the pointer: no hover, no focus move, just
+      // the list following the hand.
+      if (this.menu?.dragging) {
+        this.menu.dragBar(e.clientX, e.clientY, domRect)
+        return
+      }
       // Focus follows the pointer inside the menu, so a mouse user can see
       // what they are about to click. Before this the button was the only
       // thing on screen that reacted to being pointed at, and every row, tab
       // and category was a blind click.
-      this.menu?.hover(e.clientX, e.clientY, canvas.getBoundingClientRect())
+      this.menu?.hover(e.clientX, e.clientY, domRect)
     })
+
+    // Dragging a scrollbar thumb needs the press and the release, which a
+    // `click` cannot give: it fires once, at the end, with everything in
+    // between already over. These two are the only reason the HUD listens for
+    // them — the click path still owns every other control.
+    canvas.addEventListener('mousedown', (e) => {
+      if (c.input.locked || e.button !== 0) return
+      this.menu?.grabBar(e.clientX, e.clientY, canvas.getBoundingClientRect())
+    })
+    // On WINDOW, not the canvas: a drag that ends with the cursor off the
+    // canvas (which is easy — the bar sits near the panel's edge) would
+    // otherwise never see its release and the thumb would stay stuck to the
+    // pointer with no button held.
+    window.addEventListener('mouseup', () => this.menu?.releaseBar())
 
     // Claim clicks that land on the UI, so they do not also grab pointer lock
     // (ADR 0018). Without this, clicking a control recaptures the pointer and
@@ -342,7 +372,18 @@ export class ColdLightHud implements Hud {
    *  Only an open menu wants it; in play the wheel belongs to the tools, the
    *  beam reach and the camera, in that order. */
   wheel(dir: number): boolean {
-    return this.menu?.wheel(dir) ?? false
+    const canvas = this.controlsRef?.view.renderer.domElement
+    // The last pointer position, remembered from `mousemove`, so the wheel can
+    // scroll whichever list is under the cursor. A wheel event has one of its
+    // own, but it does not reach us through a path that carries it.
+    return (
+      this.menu?.wheel(
+        dir,
+        this.pointerX,
+        this.pointerY,
+        canvas ? canvas.getBoundingClientRect() : undefined,
+      ) ?? false
+    )
   }
 
   frame(state: HudState): void {

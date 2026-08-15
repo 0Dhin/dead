@@ -290,13 +290,24 @@ scroll-at-the-edge path in the shell). Clipping without windowing is the trap:
 it silently ate eleven of sixteen keybind rows and they were reachable by no
 input at all.
 
-**THE UI GETS FIRST REFUSAL ON EVERY POINTER EVENT, and the wheel was
-missing.** A screen drawn on the canvas (ADR 0017) competes with the world for
-clicks, moves and wheel turns. `input.onPointer` handed over clicks from the
-start; `Hud.wheel` was added later, after the wheel spent a release zooming the
-game camera behind an open menu while a windowed settings list sat there with
-no mouse path to its lower half. If you add a pointer channel, add it to the
-whole chain — the seam is only as good as its least-wired event.
+**THE UI GETS FIRST REFUSAL ON EVERY POINTER EVENT, and the wheel took TWO
+goes to get right.** A screen drawn on the canvas (ADR 0017) competes with the
+world for clicks, moves and wheel turns. `input.onPointer` handed over clicks
+from the start; `Hud.wheel` was added later, after the wheel spent a release
+zooming the game camera behind an open menu.
+
+**And it still did nothing**, for a second reason that hides behind the first:
+the input layer's `wheel` listener opened with `if (!this.locked) return`, and
+**opening the menu is precisely what releases the lock.** The hook was wired,
+correct, and unreachable. A thirty-row Keybinds list had a scrollbar, a
+page-on-click, and no wheel.
+
+The rule, stated so it covers the next one: **anything the UI needs must not be
+gated on pointer lock, because a modal screen is operated with the pointer
+free.** The `keydown` handler already carries that comment — it was fixed when
+the in-scene menu landed and the wheel was missed. What DOES stay lock-gated is
+everything below the hook: `createApp`'s chain checks `locked` itself, so an
+unclaimed wheel cannot zoom a camera nobody is looking through.
 
 **AN IN-SCENE UI ROUTES CLICKS BY POSITION, so a positionless binding for the
 same verb is a SECOND PATH.** The kit ships `confirm: [Enter, mouse 0, pad A]`,

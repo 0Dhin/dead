@@ -16,6 +16,7 @@ import {
   scrollThumb,
   withScrollGutter,
   pageTo,
+  dragTo,
   SCROLL_THUMB_MIN,
 } from '../../content/ui/layout/menu.view'
 import { MENU_FILL, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
@@ -278,6 +279,41 @@ describe('a windowed list says where you are in it', () => {
       expect(t.y).toBeGreaterThanOrEqual(bar.y - 1e-6)
       expect(t.y + t.h).toBeLessThanOrEqual(bar.y + bar.h + 1e-6)
     }
+  })
+
+  it('follows a dragged thumb exactly, and inverts its own painter', () => {
+    // A drag is a continuous statement about WHERE in the list you want to be,
+    // so it jumps rather than paging — the opposite call from a click on the
+    // track, and the difference is what makes the thumb feel attached to the
+    // hand. The property that matters is that it INVERTS `scrollThumb`: drag
+    // the thumb to where the painter would have drawn offset N, and you get
+    // offset N. Two independent formulas is a grab that drifts off its ink.
+    const { bar } = withScrollGutter(rect(0, 0, 200, 400))
+    const [shown, total] = [4, 20]
+    for (let o = 0; o <= total - shown; o++) {
+      const t = scrollThumb(bar, o, shown, total)!
+      expect(dragTo(bar, t.y, 0, shown, total), `offset ${o} did not round-trip`).toBe(o)
+    }
+  })
+
+  it('keeps the grab point under the cursor rather than snapping to it', () => {
+    // Without `grabDy` the thumb jumps its top edge to the pointer the instant
+    // you press, which on a tall thumb is most of a page of content moving
+    // before the hand has.
+    const { bar } = withScrollGutter(rect(0, 0, 200, 400))
+    const [shown, total] = [4, 20]
+    const t = scrollThumb(bar, 8, shown, total)!
+    const grabDy = t.h / 2 // grabbed dead centre
+    expect(dragTo(bar, t.y + grabDy, grabDy, shown, total), 'a press with no movement moved the list').toBe(8)
+  })
+
+  it('clamps a drag past either end', () => {
+    const { bar } = withScrollGutter(rect(0, 0, 200, 400))
+    expect(dragTo(bar, -500, 0, 4, 20)).toBe(0)
+    expect(dragTo(bar, 5000, 0, 4, 20)).toBe(16)
+    // Nothing to scroll: every position is offset 0, never NaN from a
+    // zero-length travel.
+    expect(dragTo(bar, 123, 0, 10, 10)).toBe(0)
   })
 
   it('reserves its gutter whether or not a bar is drawn', () => {

@@ -275,6 +275,12 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // and the wheel was the one we never handed over — so it zoomed the camera
     // behind an open menu while a windowed list sat there unscrollable.
     if (hud?.wheel?.(dir)) return true
+    // Past the UI, the wheel is a PLAY input and wants the lock — the pointer
+    // being free means a menu is up or the player has clicked away, and in
+    // neither case should a scroll move a tool or a camera they are not
+    // looking through. (The input layer hands the hook every wheel event now,
+    // locked or not, so the UI can have one; this is where that stops.)
+    if (!input.locked) return true
     if (drivingId === null && tools.handleWheel(dir)) return true
     if (drivingId === null && isBeamHolding()) return false
     cameraRig.zoom?.(dir)

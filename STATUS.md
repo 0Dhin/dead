@@ -149,6 +149,48 @@ this change — which is the point of reviewing a mechanism rather than a diff.
   the label now (`↑ ↓ ← →`), and the invariant is a test: **no two rows in one
   group may show the same glyph.**
 
+### …and the menu's scrollbars could not be scrolled
+
+**Reported as "we can't scroll the scrollbars very easily on mouse and
+keyboard", and the cause is one line that reads as obviously right.** The input
+layer's `wheel` listener opened with `if (!this.locked) return` — and **opening
+the menu is precisely what releases pointer lock.** So `Hud.wheel` was wired,
+correct, and unreachable: the wheel had never once turned inside the menu.
+Thirty rows of Keybinds had a scrollbar, a page-on-click, and nothing else.
+
+It is the same mistake the `keydown` handler carries a comment about — *a modal
+screen is operated with the pointer FREE, so gating anything the UI needs on
+the lock makes the UI dead* — fixed for the keyboard when COLD LIGHT landed and
+missed for the wheel. The hook runs regardless of lock now; what stays gated is
+everything BELOW it, so an unclaimed wheel still cannot zoom a camera nobody is
+looking through.
+
+Three improvements on top, because a working wheel alone was not the whole of
+"easily":
+
+- **It scrolls whichever list is under the cursor.** Rows and rail can both
+  outgrow their window, and a wheel that only ever moves one of two visible
+  lists appears broken half the time.
+- **Three rows a notch**, not one. One row per notch is why a long list felt
+  unscrollable — reaching the Menu group meant twenty-odd separate flicks. It
+  is the browser's own default for a text line.
+- **The thumb DRAGS.** That is what "scrollbar" means to a mouse and it was the
+  one thing these bars could not do. A press on the thumb grabs it, a press on
+  the track still pages — different gestures, deliberately — and the drag jumps
+  to position rather than paging, because a drag is a continuous statement
+  about where in the list you want to be. `dragTo` inverts `scrollThumb`
+  exactly, and the test asserts the round trip rather than the arithmetic: two
+  independent formulas is a grab that drifts off its own ink.
+
+**CONTENT is unmoved**, which is the proof it stayed client-side.
+
+**Unwatched, and this one is squarely a feel change.** The browser tab would
+not hold foreground again, so the fix was verified by dispatching synthetic
+wheel events at the live app and watching the hook fire while unlocked (it
+does) and the camera stay put (it does) — the mechanism, not the hand. Whether
+three rows is the right notch, and whether the thumb feels attached while
+dragging, are questions for a mouse.
+
 Checked and deliberately NOT changed: the steering rate limiter. `steerAngle`
 0.5 over `steerRate` 6.0 is full lock in 83 ms against a human flick of
 100–150 ms, so the player's thumb is the slower of the two and the limiter

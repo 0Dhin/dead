@@ -115,10 +115,11 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       it wants measuring against the analog input rather than the digital one it
       was tuned on.
 - [ ] **Menu UX, the rest of it.** The three-device pass landed (STATUS); what
-      is left is smaller and wants eyes first: no drag on a slider (a click
-      sets it, holding and sweeping does not), the tab bar has no direct
-      shortcut (number keys, or a click-through from the wordmark), and nothing
-      is focused until the first nav press — on opening the menu AND now on
+      is left is smaller and wants eyes first: no drag on a SLIDER (a click
+      sets it, holding and sweeping does not — the scrollbars grew a drag and
+      the sliders did not, and they are the same gesture), the tab bar has no
+      direct shortcut (number keys, or a click-through from the wordmark), and
+      nothing is focused until the first nav press — on opening the menu AND now on
       switching tabs, since null focus stopped silently resolving to the Home
       tab. Defensible, and correct for a mouse (hover fills it in immediately),
       but a pad player sees a screen with no cursor on it.

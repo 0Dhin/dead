@@ -180,10 +180,34 @@ export function withScrollGutter(r: Rect): { list: Rect; bar: Rect } {
  */
 export function scrollThumb(bar: Rect, offset: number, shown: number, total: number): Rect | null {
   if (shown <= 0 || total <= shown) return null
-  const h = Math.max(SCROLL_THUMB_MIN, Math.min(bar.h, (bar.h * shown) / total))
+  const h = thumbHeight(bar, shown, total)
   const maxOffset = total - shown
   const t = maxOffset <= 0 ? 0 : Math.max(0, Math.min(1, offset / maxOffset))
   return rect(bar.x, bar.y + (bar.h - h) * t, bar.w, h)
+}
+
+/** How tall the thumb is. Shared with {@link dragTo} rather than spelled twice
+ *  — the drag maps a pixel to an offset by inverting exactly this, and two
+ *  copies of the formula is a grab that drifts off its own ink. */
+const thumbHeight = (bar: Rect, shown: number, total: number): number =>
+  Math.max(SCROLL_THUMB_MIN, Math.min(bar.h, (bar.h * shown) / total))
+
+/**
+ * Where a DRAGGED thumb should scroll to — the inverse of {@link scrollThumb}.
+ *
+ * Jumps to the position rather than paging, and the difference from a click on
+ * the track is the whole point: a drag is a continuous statement about WHERE in
+ * the list you want to be, so following it exactly is what makes the thumb feel
+ * attached to the hand. `grabDy` is where inside the thumb the drag started,
+ * kept so the thumb does not snap its centre to the cursor on the first pixel.
+ */
+export function dragTo(bar: Rect, y: number, grabDy: number, shown: number, total: number): number {
+  const maxOffset = total - shown
+  if (maxOffset <= 0) return 0
+  const travel = bar.h - thumbHeight(bar, shown, total)
+  if (travel <= 0) return 0
+  const frac = (y - grabDy - bar.y) / travel
+  return Math.max(0, Math.min(maxOffset, Math.round(frac * maxOffset)))
 }
 
 /**

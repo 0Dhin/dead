@@ -215,9 +215,25 @@ export class InputController {
     window.addEventListener(
       'wheel',
       (e) => {
-        if (!this.locked) return
-        // Tools may claim the wheel (palette cycling); otherwise it's reach.
+        // THE HOOK RUNS WHETHER OR NOT THE POINTER IS LOCKED, and that is the
+        // whole of this listener's history. It used to return early when
+        // unlocked — which reads as obviously right and made the wheel DEAD
+        // INSIDE THE MENU, because opening the menu is precisely what releases
+        // the lock. A windowed list had a scrollbar, a page-on-click and no
+        // wheel, and thirty rows of Keybinds could only be walked a window at
+        // a time.
+        //
+        // Exactly the mistake the `keydown` handler above already carries a
+        // comment about: a modal screen is operated with the pointer FREE, so
+        // gating anything the UI needs on the lock makes the UI dead. The
+        // keyboard was fixed then and the wheel was missed.
+        //
+        // What stays lock-gated is everything BELOW the hook — the chain in
+        // `createApp` checks `locked` itself for the tool/beam/camera jobs, so
+        // an unlocked wheel that the UI does not want still cannot zoom a
+        // camera nobody is looking through.
         if (this.onWheel && this.onWheel(e.deltaY > 0 ? 1 : -1)) return
+        if (!this.locked) return
         this.wheelAccum += e.deltaY
       },
       { capture: true, passive: true },

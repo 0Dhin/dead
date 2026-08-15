@@ -25,6 +25,7 @@ import {
   parseFocus,
   entryFocus,
   sliderTrack,
+  dragTo,
   scrollThumb,
   withScrollGutter,
   pageTo,
@@ -41,6 +42,17 @@ import { BUTTON_MARGIN, MENU_BUTTON_SIZE } from '../layout/hud.view'
 import { label, name, railFill, row as rowChrome, rule, sectionHead, title, value } from '../paint/chrome.view'
 import { drawClipped, outline } from '@schizo/ui'
 import { font } from '../tokens.view'
+
+/**
+ * Rows a wheel notch moves.
+ *
+ * One row per notch is what this had and it is why a long list felt like it
+ * could not be scrolled: Keybinds is thirty rows in three groups, so reaching
+ * the Menu group meant twenty-odd separate flicks. Three is the browser's own
+ * default for a text line and it is the number every mouse in the world has
+ * taught its owner to expect.
+ */
+const WHEEL_ROWS = 3
 
 export class MenuShell {
   private panel: Panel | null = null
@@ -63,6 +75,10 @@ export class MenuShell {
    */
   private rowOffset = 0
   private railOffset = 0
+  /** A scrollbar thumb being dragged, and where inside it the grab started. */
+  private grab: { which: 'row' | 'rail'; dy: number } | null = null
+  /** Set when a drag ends, so the `click` that follows does not also page. */
+  private swallowClick = false
   /** Rail rows actually drawn — the window size navigation scrolls against. */
   private railCount = 0
   /** The scrollbar strips, kept so a click on one can page the list. Null when
@@ -515,29 +531,120 @@ export class MenuShell {
   }
 
   /**
-   * The wheel turned over an open menu: scroll the ROW list.
+   * The wheel turned over an open menu: scroll whichever list is under the
+   * cursor.
    *
-   * The rows are the long list — Keybinds is sixteen and fits four on a
-   * landscape phone — and they are the only one a mouse had no way to reach
-   * past. Returns true when it consumed the wheel, which is what stops the
-   * game camera zooming behind the screen.
+   * Returns true when it consumed the wheel, which is what stops the game
+   * camera zooming behind the screen. It scrolls rather than moving focus,
+   * which is the distinction the whole windowed-list design already makes: the
+   * list moves past a fixed cursor.
    *
-   * It scrolls rather than moving focus, which is the distinction the whole
-   * windowed-list design already makes: the list moves past a fixed cursor.
+   * WHICHEVER LIST, not always the rows. Keybinds is thirty rows in three
+   * groups now and the rail can outgrow its window too, and a wheel that only
+   * ever moves one of two visible lists is a wheel that appears broken half
+   * the time — the player is pointing at the thing they want to move.
+   *
+   * The position is optional because a wheel event does not carry one on every
+   * path; with none, the rows are the better guess (they are the longer list,
+   * and the one a mouse could not otherwise reach past).
    */
-  wheel(dir: number): boolean {
+  wheel(dir: number, clientX?: number, clientY?: number, domRect?: DOMRect): boolean {
     if (!this.open || this.capturing !== null) return false
-    const capacity = this.rowRects.length
-    const max = Math.max(0, this.rows.length - capacity)
-    const next = Math.max(0, Math.min(max, this.rowOffset + dir))
+    const overRail =
+      clientX !== undefined && clientY !== undefined && domRect !== undefined && this.railBar !== null
+        ? this.isOverRail(clientX, clientY, domRect)
+        : false
+    const step = dir * WHEEL_ROWS
+    if (overRail) this.scrollTo('rail', this.railOffset + step)
+    else this.scrollTo('row', this.rowOffset + step)
     // Consumed even when it did not move: the wheel landed on the menu, and
     // letting it fall through at the end of a list would zoom the camera the
     // player cannot see.
-    if (next !== this.rowOffset) {
-      this.rowOffset = next
-      this.bump()
-    }
     return true
+  }
+
+  /** Is this client point in the rail's column (its list OR its bar)? The
+   *  rail's own rect is not kept, so the bar's x span plus the list to its
+   *  left is what defines the column. */
+  private isOverRail(clientX: number, clientY: number, domRect: DOMRect): boolean {
+    const hit = panelAt(this.surface, clientX, clientY, domRect)
+    if (!hit || hit.panel !== this.panel || this.railBar === null) return false
+    return hit.x <= this.railBar.x + this.railBar.w
+  }
+
+  /** Move a windowed list, clamped, repainting only if it actually moved. */
+  private scrollTo(which: 'row' | 'rail', to: number): void {
+    const [shown, total] =
+      which === 'row'
+        ? [this.rowRects.length, this.rows.length]
+        : [this.railCount, this.activeTab.rail.length]
+    const next = Math.max(0, Math.min(Math.max(0, total - shown), to))
+    if (which === 'row' ? next === this.rowOffset : next === this.railOffset) return
+    if (which === 'row') this.rowOffset = next
+    else this.railOffset = next
+    this.bump()
+  }
+
+  /**
+   * Mouse pressed: if it landed on a scrollbar THUMB, take hold of it.
+   *
+   * Dragging is what "scrollbar" means to a mouse, and it was the one thing
+   * these bars could not do — the wheel was dead (the input layer's wheel
+   * listener was gated on pointer lock, which the menu releases by opening),
+   * so a long list left clicking the track to page as the only route, one
+   * window at a time.
+   *
+   * Only the thumb grabs. A press on the TRACK still pages on release, which
+   * is the classic behaviour and the reason the two are different gestures.
+   */
+  grabBar(clientX: number, clientY: number, domRect: DOMRect): boolean {
+    if (!this.open || !this.panel || this.capturing !== null) return false
+    const hit = panelAt(this.surface, clientX, clientY, domRect)
+    if (!hit || hit.panel !== this.panel) return false
+    for (const which of ['row', 'rail'] as const) {
+      const bar = which === 'row' ? this.rowBar : this.railBar
+      if (bar === null) continue
+      const [shown, total] =
+        which === 'row'
+          ? [this.rowRects.length, this.rows.length]
+          : [this.railCount, this.activeTab.rail.length]
+      const thumb = scrollThumb(bar, which === 'row' ? this.rowOffset : this.railOffset, shown, total)
+      if (!thumb) continue
+      if (hit.x < bar.x - SPACE.s2 || hit.x > bar.x + bar.w + SPACE.s2) continue
+      if (hit.y < thumb.y || hit.y > thumb.y + thumb.h) continue
+      this.grab = { which, dy: hit.y - thumb.y }
+      return true
+    }
+    return false
+  }
+
+  /** Mouse moved while holding a thumb. */
+  dragBar(clientX: number, clientY: number, domRect: DOMRect): void {
+    const g = this.grab
+    if (!g || !this.panel) return
+    const hit = panelAt(this.surface, clientX, clientY, domRect)
+    if (!hit || hit.panel !== this.panel) return
+    const bar = g.which === 'row' ? this.rowBar : this.railBar
+    if (bar === null) return
+    const [shown, total] =
+      g.which === 'row'
+        ? [this.rowRects.length, this.rows.length]
+        : [this.railCount, this.activeTab.rail.length]
+    this.scrollTo(g.which, dragTo(bar, hit.y, g.dy, shown, total))
+  }
+
+  /** True while a thumb is held — the pointer belongs to the bar, not to
+   *  hover. */
+  get dragging(): boolean {
+    return this.grab !== null
+  }
+
+  /** Mouse released. Swallows the CLICK that follows a grab, or letting go on
+   *  the track would page the list you just finished dragging. */
+  releaseBar(): void {
+    if (this.grab === null) return
+    this.grab = null
+    this.swallowClick = true
   }
 
   /**
@@ -572,6 +679,12 @@ export class MenuShell {
    *  shuts the menu behind itself. */
   pointer(clientX: number, clientY: number, domRect: DOMRect): boolean {
     if (!this.open || !this.panel) return false
+    // A drag just ended on this button. The release already left the list
+    // where the player put it; paging now would undo it.
+    if (this.swallowClick) {
+      this.swallowClick = false
+      return true
+    }
     const hit = panelAt(this.surface, clientX, clientY, domRect)
     if (!hit || hit.panel !== this.panel) return false
     // A scrollbar is checked BEFORE the focus graph: it is not a focusable
