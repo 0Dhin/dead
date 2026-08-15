@@ -128,6 +128,24 @@ describe('the menu opens and — the part that is easy to miss — closes', () =
     }
   })
 
+  it('gives a click exactly ONE path into the menu', () => {
+    // The double-activation, as a rule rather than as a fix. dead's menu is
+    // drawn in the scene (ADR 0017), so a click is routed by POSITION —
+    // `input.onPointer` finds the control under the cursor and acts on it. Any
+    // menu verb ALSO bound to a mouse button is a second, blind path that
+    // fires on whatever happens to be focused, so one click does the thing
+    // twice: a toggle goes off and straight back on inside two frames, which
+    // is what the crosshair setting was doing.
+    //
+    // The kit's default is not wrong — with a DOM HUD a click IS the DOM's own
+    // event on the DOM's own button. It is wrong HERE, which is exactly what
+    // overriding a scheme in content is for.
+    for (const id of MENU_VERBS) {
+      const mouse = BINDINGS.for(id).filter((b) => b.device === 'mouse')
+      expect(mouse, `${id} can be fired by a positionless click as well as by position`).toEqual([])
+    }
+  })
+
   it('closes on ESCAPE, which is the only key anyone tries first', () => {
     // The kit deliberately does not bind Esc — during play the browser takes
     // it to exit pointer lock and never delivers the key. `back` is live only

@@ -236,12 +236,30 @@ game camera behind an open menu while a windowed settings list sat there with
 no mouse path to its lower half. If you add a pointer channel, add it to the
 whole chain — the seam is only as good as its least-wired event.
 
+**AN IN-SCENE UI ROUTES CLICKS BY POSITION, so a positionless binding for the
+same verb is a SECOND PATH.** The kit ships `confirm: [Enter, mouse 0, pad A]`,
+which is right for a DOM HUD — there a click is the DOM's own event on the
+DOM's own button. Here a click goes through `input.onPointer` →
+`MenuShell.pointer`, which finds the control under the cursor; leaving mouse 0
+on `confirm` as well meant one click did the thing TWICE, once by position and
+once on whatever was focused at the next `pump`. On a toggle that is off and
+straight back on inside two frames, which reads as the setting refusing to
+change. `ui-controller.test.ts` asserts no menu verb carries a mouse binding.
+
 **A focus id is parsed, never sliced.** Ids are `kind:index` (`parseFocus` /
 `focusIdOf`) because the hand-counted version shipped a real bug: **`'tab:'`
 and `'row:'` are both four characters**, so a branch that ruled out `rail:` and
 went to `slice(4)` read a focused TAB as a row index — confirm on a tab fired
 whatever settings row sat there. Magic offsets over a set of prefixes that are
 not all the same length is a trap that type-checks perfectly.
+
+**Selecting a category must ENTER it.** The rail's selection follows its
+focus, so confirm on a category that only re-selected it was a button that
+visibly did nothing — and the way in (press RIGHT) is not something anybody
+guesses. Confirm now moves focus to the first row that can take it, deferred to
+the layout pass because the new category's rows do not exist until `frame`
+recomputes them, and the first row is usually a section heading that cannot be
+focused at all.
 
 **Focus and hover are ONE state.** The pointer moves focus (`MenuShell.hover`)
 rather than maintaining a second highlight of its own. Two states would have to

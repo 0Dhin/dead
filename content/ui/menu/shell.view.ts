@@ -61,6 +61,9 @@ export class MenuShell {
   private railOffset = 0
   /** Rail rows actually drawn — the window size navigation scrolls against. */
   private railCount = 0
+  /** Set by confirm on a rail category: move focus into the content as soon as
+   *  the layout knows which rows that category actually has. */
+  private enterRows = false
   private readonly nav = new NavRepeat()
   /** Non-null while a rebind row is waiting for the next input. */
   private capturing: string | null = null
@@ -351,8 +354,19 @@ export class MenuShell {
       return
     }
     if (at.kind === 'rail') {
+      // CONFIRM ON A CATEGORY ENTERS IT. Moving focus down the rail already
+      // switches which category is showing (the rail's selection follows its
+      // focus), so confirm doing only that was a button that visibly did
+      // nothing — you pressed A on "Controls", the screen did not change,
+      // and the only way in was to guess that RIGHT was the way in.
       this.railIndex = this.railOffset + at.index
       this.rowOffset = 0
+      // The rows for the new category do not exist yet — `frame` recomputes
+      // them and `paint` rebuilds the graph — so the move is deferred to the
+      // layout, where "the first row that can actually take focus" is a
+      // question with an answer. A note (a section heading) is not focusable,
+      // and the first row of a category is often exactly that.
+      this.enterRows = true
       this.bump()
       return
     }
@@ -669,9 +683,20 @@ export class MenuShell {
 
     // --- focus graph, rebuilt from what was actually drawn, so navigation can
     //     never disagree with the picture.
-    const focusable = shown.map((r) => !isFocusable(r))
-    const f = menuFocus(chrome, railRects, this.rowRects, { rowDisabled: focusable })
+    // `rowDisabled`, not `focusable` — the flag is the NEGATION, and the old
+    // name said the opposite of what it held.
+    const rowDisabled = shown.map((r) => !isFocusable(r))
+    const f = menuFocus(chrome, railRects, this.rowRects, { rowDisabled })
     this.graph = f.graph
+    if (this.enterRows) {
+      this.enterRows = false
+      // The first row that can actually take focus. `graph.has` is the test
+      // because the graph drops disabled nodes entirely, so this skips the
+      // section heading a category usually opens with. An empty category has
+      // none, and focus honestly stays where it was.
+      const into = f.rowIds.find((id) => f.graph.has(id))
+      if (into !== undefined) this.focusId = into
+    }
     this.focusId = f.graph.reseat(this.focusId, this.focusRect ?? undefined)
     this.focusRect = this.focusId ? (f.graph.node(this.focusId)?.rect ?? null) : null
   }

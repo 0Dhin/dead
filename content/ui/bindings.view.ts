@@ -78,5 +78,29 @@ export const DEAD_SCHEME: ControlScheme = {
      * surprises us here.
      */
     back: [...STOCK_BINDINGS.back, { device: 'key', code: 'Escape' }],
+    /**
+     * CONFIRM IS NOT BOUND TO THE MOUSE HERE, and dropping it fixes a
+     * double-activation the kit's own default cannot have.
+     *
+     * The kit ships `confirm: [Enter, mouse 0, pad A]`, which is right for a
+     * DOM HUD: there, a click IS the DOM's own event on the DOM's own button.
+     * dead's menu is drawn in the SCENE (ADR 0017), so a click is routed by
+     * POSITION through `input.onPointer` → `MenuShell.pointer`, which finds
+     * the control under the cursor and acts on it.
+     *
+     * Leaving mouse 0 on `confirm` as well gives one click TWO paths to the
+     * same action: the positional one, and a second, blind one that fires
+     * whatever happens to be focused on the next `pump`. On a toggle that is
+     * off-then-on inside two frames — the crosshair setting visibly flicking
+     * back — on a choice it steps twice, and on an action row it runs the
+     * thing twice.
+     *
+     * The rule this is an instance of: **an in-scene UI routes pointer input
+     * by position, so a positionless binding for the same verb is a second
+     * path, and two paths to one action is a double-fire waiting for someone
+     * to notice.** Enter and A stay; they have no position and are supposed to
+     * act on the focus.
+     */
+    confirm: STOCK_BINDINGS.confirm.filter((b) => b.device !== 'mouse'),
   },
 }

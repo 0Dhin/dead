@@ -8,7 +8,7 @@ that way again, cut it again.)*
 **2026-08-15.** `dev` and `main` are level, both pushed, and **the solo site
 is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
 Workers, custom domain owned by `wrangler.jsonc`, serving CONTENT
-`6f936fe3ca12626e`. **716 tests** passing across
+`6f936fe3ca12626e`. **717 tests** passing across
 six suites (+6 opt-in skipped), typecheck + check clean, goldens
 byte-identical, golden-parity 18/18, CONTENT **`6f936fe3ca12626e`** — moved by
 the horde LOD fix below (a sim change, and it says so; the hub and every tab
@@ -217,8 +217,28 @@ pad could reach.
   ordinary key. The general rule holds; this is the one context it does not
   cover. Backspace stays.
 
-**Unwatched**, all of it. The hover and the slider grab in particular want a
-mouse on the real angled surface — `panelAt` already does that projection for
+Two more found by playing it, both of which had survived every green test:
+
+- **A click did everything TWICE.** `confirm` is bound to mouse 0 in the kit's
+  scheme, and dead's menu also routes clicks by POSITION through
+  `onPointer` — so one click fired the positional path AND, on the next
+  `pump`, a blind `confirm` on whatever was focused. A toggle went off and
+  straight back on inside two frames (the crosshair setting, visibly), a
+  choice stepped twice, an action row ran twice. The kit's default is not
+  wrong; it is wrong HERE, which is what overriding a scheme in content is
+  for. The rule is now a test: **no menu verb may carry a mouse binding**,
+  because an in-scene UI routes clicks by position and a positionless binding
+  for the same verb is a second path.
+- **Confirm on a rail category did not enter it.** The rail's selection
+  already follows its focus, so pressing A on "Controls" re-selected the
+  category that was already showing and nothing moved — and RIGHT, the actual
+  way in, is not something anybody guesses. Confirm now moves focus to the
+  first row that can take it, deferred to the layout pass because the new
+  category's rows do not exist until `frame` recomputes them and the first row
+  is usually an unfocusable section heading.
+
+**Unwatched**, the rest of it. The hover and the slider grab in particular want
+a mouse on the real angled surface — `panelAt` already does that projection for
 clicks, so the arithmetic is shared, but "does the grab land where the ink is"
 is a question for eyes.
 
