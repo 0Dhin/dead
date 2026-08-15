@@ -37,6 +37,18 @@ import { defs } from '../manifest.sim'
  *    bowled over costs ~6x a hibernating one and lasts a 10 s dirt nap, so a
  *    horde you drive through is a different workload from a horde you stand
  *    in. Reports PEAK ragdolls as well as the count at the end.
+ *  · **approach** — a marked WAVE walking in from 45 m on a pinned pawn.
+ *    Added after it turned out the other four could not see an 8.2 ms/tick
+ *    hole that had been shipped for the whole of phase 2, because they all
+ *    measure a crowd that is either ON you or spread at REST. A crowd
+ *    between those two states is a third workload: `crush` sits inside
+ *    SENSE_RANGE where the gaze ray runs and the depth LOD sleeps four
+ *    fifths of the pile, and `rest` sits past every radius where distance
+ *    sleeps all of it. The walk-in is the band where NEITHER applies, and it
+ *    is also the only band a player spends a wave watching. It is a
+ *    TRANSIENT, not a steady state — the crowd really is closing — so it
+ *    reports the mean distance at each end of the measured window, and a
+ *    number without that distance beside it means nothing.
  *
  * THE POPULATION IS LIVE IN THREE OF THE FOUR SCENES. `rest`, `dynamic` and
  * `driving` go through `bootstrap`, which spawns the Director — so bodies
@@ -51,15 +63,28 @@ import { defs } from '../manifest.sim'
  * curve and the size of a win.
  */
 
-type Scene = 'rest' | 'crush' | 'dynamic' | 'driving'
+type Scene = 'rest' | 'crush' | 'dynamic' | 'driving' | 'approach'
 
-const WARMUP = Number(process.env.HORDE_WARMUP ?? 900) // past the hibernation settle
-const MEASURE = Number(process.env.HORDE_MEASURE ?? 600) // 10 s of sim
+/** Where an `approach` wave starts, and how wide the band is. 45 m sits just
+ *  inside the director's own 52-78 m spawn ring, so the measured window is
+ *  the part of that walk a player can actually see coming. */
+const APPROACH_FROM = 45
+const APPROACH_BAND = 12
+
+/** Ticks past the hibernation settle. `approach` takes its own, and that is
+ *  the whole point of the scene: it is a transient, so a 900-tick warmup
+ *  would spend the entire walk-in before the clock started and measure the
+ *  crush at the other end of it. 180 puts the window on the band. */
+const SCENE_WARMUP: Partial<Record<Scene, number>> = { approach: 180 }
+const SCENE_MEASURE: Partial<Record<Scene, number>> = { approach: 900 }
+const warmupOf = (s: Scene): number => Number(process.env.HORDE_WARMUP ?? SCENE_WARMUP[s] ?? 900)
+const measureOf = (s: Scene): number => Number(process.env.HORDE_MEASURE ?? SCENE_MEASURE[s] ?? 600)
 const DEFAULT_N: Record<Scene, number[]> = {
   rest: [200, 800],
   crush: [60, 120, 240, 400],
   dynamic: [200],
   driving: [200],
+  approach: [50, 100],
 }
 
 interface Stats {
@@ -74,6 +99,11 @@ interface Stats {
   p50: number
   p95: number
   min: number
+  /** Mean distance from the pawn at each end of the measured window. Only
+   *  the `approach` scene moves, and there the numbers are meaningless
+   *  without it — 8 ms at 30 m and 8 ms at 3 m are different findings. */
+  dFrom: number
+  dTo: number
 }
 
 const build = async (scene: Scene, n: number): Promise<{ world: SimWorld; pawnId: number }> => {
@@ -93,6 +123,21 @@ const build = async (scene: Scene, n: number): Promise<{ world: SimWorld; pawnId
       const r = 0.5 * Math.sqrt(i + 1)
       const a = i * 2.399963229728653
       seq.spawn('zombie', [Math.cos(a) * r, 0.9, Math.sin(a) * r], qIdent(), 0)
+    }
+  } else if (scene === 'approach') {
+    // A wave, the way the Director makes one: a band of bodies out past
+    // sight range, each carrying `mark` so it knows where to walk. The mark
+    // is the entire difference between this scene and a field of loiterers —
+    // it is what sets `st.seen`, and `st.seen` is what the trail veto reads.
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    pawnId = seq.spawn('pawn', [0, 0.9, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawnId, client: 1, seat: '' } as never)
+    for (let i = 0; i < n; i++) {
+      const r = APPROACH_FROM - APPROACH_BAND * ((i + 0.5) / n)
+      const a = i * 2.399963229728653
+      seq.spawn('zombie', [Math.cos(a) * r, 0.9, Math.sin(a) * r], qIdent(), 0, {
+        mark: [0, 0],
+      })
     }
   } else {
     bootstrap(seq, { horde: n })
@@ -145,7 +190,13 @@ const run = async (scene: Scene, n: number): Promise<Stats> => {
       const r = 30 + 25 * Math.sin(tick / 300)
       const a = tick / 900
       pawnBody.rb.setTranslation({ x: r * Math.cos(a), y: 0.9, z: r * Math.sin(a) }, true)
-    } else if (scene === 'crush') {
+    } else if (scene === 'crush' || scene === 'approach') {
+      // `approach` pins the mark for `crush`'s reason and one more: a wave
+      // that shoves the pawn even slightly turns the measured window into a
+      // chase, and the distances the numbers are read against stop meaning
+      // anything. The crowd is deliberately NOT pinned — it is supposed to be
+      // closing, and pinning it would wake every body on every tick
+      // (Rapier re-wakes anything a script translates) and measure that.
       pawnBody.rb.setTranslation({ x: 0, y: 0.9, z: 0 }, true)
       pawnSt.health = pawnSt.t.MAX_HEALTH
     } else if (scene === 'driving' && truckRecs.length > 0) {
@@ -167,10 +218,29 @@ const run = async (scene: Scene, n: number): Promise<Stats> => {
     }
   }
 
+  const WARMUP = warmupOf(scene)
+  const MEASURE = measureOf(scene)
+
+  /** Mean horizontal distance from the pawn over the living zombies. */
+  const meanDist = (): number => {
+    const p = pawnBody.rb.translation()
+    let sum = 0
+    let count = 0
+    for (const ent of world.entities.values()) {
+      if (ent.defName !== 'zombie') continue
+      const rec = world.bodies.get(ent.partIds.get('body')!)
+      if (!rec) continue
+      sum += Math.hypot(rec.currPos[0] - p.x, rec.currPos[2] - p.z)
+      count++
+    }
+    return count === 0 ? 0 : sum / count
+  }
+
   for (let t = 1; t <= WARMUP; t++) {
     walk(t)
     world.step()
   }
+  const dFrom = meanDist()
 
   const prof = process.env.HORDE_PROF
   let session: import('node:inspector').Session | undefined
@@ -241,6 +311,8 @@ const run = async (scene: Scene, n: number): Promise<Stats> => {
     p50: sorted[MEASURE >> 1]!,
     p95: sorted[Math.floor(MEASURE * 0.95)]!,
     min: sorted[0]!,
+    dFrom,
+    dTo: meanDist(),
   }
 }
 
@@ -252,22 +324,25 @@ const out = (s: string): void => void process.stdout.write(s)
 
 const report = (rows: Stats[]): void => {
   out(
-    `\n| scene | N | zombies | hib | rag | peak | bodies | mean | p50 | p95 | min |\n` +
-      `|---|---|---|---|---|---|---|---|---|---|---|\n` +
+    `\n| scene | N | zombies | hib | rag | peak | bodies | d m→m | mean | p50 | p95 | min |\n` +
+      `|---|---|---|---|---|---|---|---|---|---|---|---|\n` +
       rows
         .map(
           (r) =>
             `| ${r.scene} | ${r.n} | ${r.zombies} | ${r.hibernating} | ${r.ragdolling} | ${r.peakRag} | ` +
-            `${r.bodies} | **${f(r.mean)}** | ${f(r.p50)} | ${f(r.p95)} | ${f(r.min)} |`,
+            `${r.bodies} | ${r.dFrom.toFixed(0)}→${r.dTo.toFixed(0)} | ` +
+            `**${f(r.mean)}** | ${f(r.p50)} | ${f(r.p95)} | ${f(r.min)} |`,
         )
         .join('\n') +
-      `\n\nms/tick · ${WARMUP} warmup + ${MEASURE} measured ticks · node (browser ≈ 0.6x)\n`,
+      `\n\nms/tick · warmup + measured ticks are per scene ` +
+      `(${rows.map((r) => `${r.scene} ${warmupOf(r.scene)}+${measureOf(r.scene)}`).join(' · ')})` +
+      ` · node (browser ≈ 0.6x)\n`,
   )
 }
 
 const scenes = ((): Scene[] => {
   const s = process.env.HORDE_SCENE
-  if (!s || s === 'all') return ['rest', 'crush', 'dynamic', 'driving']
+  if (!s || s === 'all') return ['rest', 'crush', 'approach', 'dynamic', 'driving']
   return s.split(',') as Scene[]
 })()
 

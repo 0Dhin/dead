@@ -128,6 +128,67 @@ honestly: 200 zombies, 14.1 ms/tick at a peak of 10 simultaneous ragdolls,
 against ~5 ms standing in the same world. Real, and about 10 % of a driving
 tick — which is why phase 1 was right to stop without the tumble lever.
 
+### The APPROACH — the workload no scene had, and the hole it hid
+
+**2026-08-15, from a player report: "it gets laggy when there are large
+groups of enemies around."** The instrument said otherwise at every count —
+`crush 60` reads 3.2 ms, `crush 400` reads 12.5 — so the first useful move
+was to notice that the report and the bench were describing different
+geometries, and to build the missing one.
+
+`crush` piles bodies at ≤ 4 m, INSIDE `SENSE_RANGE`, where the gaze ray runs
+and the depth LOD sleeps four fifths of the pile. `rest` spreads them past
+every radius, where distance sleeps all of it. A crowd WALKING IN is neither,
+and it is the state a player spends every wave watching. The new `approach`
+scene is 50–100 marked bodies closing on a pinned pawn from 45 m:
+
+| approach | hibernating | ms/tick | p95 |
+|---|---|---|---|
+| 50, before | **0 of 50** | 8.09 | 8.46 |
+| 50, after | 8 of 50 | **2.40** | 6.49 |
+| 100, before | **3 of 100** | **16.24** | 16.97 |
+| 100, after | 21 of 100 | **4.53** | 13.01 |
+
+100 bodies walking toward you cost 16.24 ms/tick — the whole 60 Hz budget,
+headless, with nothing else in the world — while the SAME hundred standing on
+top of you cost ~4. The horde was three to four times more expensive at 25 m
+than in your face, which is the exact inversion of what every phase of this
+plan had been optimizing for, and the `hib` column had been printing it as
+`0 of 50` the whole time.
+
+**The cause was `HORDE_LOD.trailDist`, and the shape is worth keeping.**
+There are exactly two ways a doll may sleep, and between them they must cover
+every distance. `far` is vetoed by a trail out to `trailDist`. `hidden` reads
+`ranksAhead`, which is a FREE BY-PRODUCT of the creature's gaze ray — and the
+zombie only casts that inside `SENSE_RANGE` (12 m), so past 12 m every body
+reports zero ranks ahead whatever is standing in front of it. A `trailDist`
+above `sleepDist` therefore opens a shell where a marked body is neither far
+nor hidden and NOTHING can sleep it. It was 40 against a `sleepDist` of 20:
+a 20–40 m shell with three times the area of the disc inside it, and phase
+2's Director marks every body it spawns, so a wave filled it by construction.
+
+40 was picked as "twice the sleep radius" in the same comment that cites ADR
+0009's measurement of what the veto is protecting — the arms-out reach, which
+that ADR measured as invisible past ~16 m at prim scale. The rule of thumb
+and the measurement were both in the file and disagreed by 2.5×; the rule of
+thumb won. `trailDist` is now 20, pinned to the top of ADR 0009's band, and
+`horde.test.ts` fails if it ever leaves `(wakeDist, sleepDist]`.
+
+**This is the third time a `seen` mark has produced a horde-scale
+regression** (see phase 2's ledger for the first two). The pattern is stable
+enough to name: *`st.seen` is set by the Director for navigation and read by
+the LOD as a visibility promise, and those are not the same claim.* Bounding
+the radius fixes the cost; the two meanings are still sharing one flag.
+
+**What did NOT move, and is the honest residual:** the 12–20 m band, where a
+body is inside `sleepDist` but outside `SENSE_RANGE`, so the depth rule is
+still structurally blind. That is what the remaining p95 is (6.49 at 50,
+13.01 at 100 — the arrival end of the window). Fixing it means a rank
+estimate that does not cost a ray — the phase-1 `ctx.peers` hash already
+holds the positions — and it is a FEEL risk as much as a cost one: bodies at
+15 m are big enough that popping a doll behind another one may read. Wants
+eyes before code.
+
 ---
 
 ## Part 2 — What Left 4 Dead teaches
@@ -254,11 +315,11 @@ HORDE_BENCH=1 HORDE_SCENE=crush HORDE_N=240 HORDE_PROF=/tmp/c.cpuprofile \
   npx vitest run site/test/horde-bench.test.ts
 ```
 
-Knobs: `HORDE_SCENE` (rest|crush|dynamic|driving|all) · `HORDE_N` · `HORDE_WARMUP`
-/ `HORDE_MEASURE` · `HORDE_PROF`. Prints through `process.stdout` because
-vitest intercepts `console.log`.
+Knobs: `HORDE_SCENE` (rest|crush|approach|dynamic|driving|all) · `HORDE_N` ·
+`HORDE_WARMUP` / `HORDE_MEASURE` · `HORDE_PROF`. Prints through
+`process.stdout` because vitest intercepts `console.log`.
 
-**Two things building it taught, both now load-bearing:**
+**Three things building it taught, all now load-bearing:**
 
 - **The crush scene must PIN its pawn and keep it alive.** Left alone a
   crush dissolves — the mob shoves the pawn out of the pile, kills it,
@@ -270,6 +331,14 @@ vitest intercepts `console.log`.
   13.1 ms and 17.0 ms an hour apart under load. Never compare against a
   number from another sitting; run the baseline and the candidate
   **back to back**, which is what every table below is.
+- **A SCENE THAT DOES NOT EXIST READS AS ZERO COST** (added 2026-08-15,
+  with the `approach` scene). Four green scenes covering rest, crush,
+  walking and driving still missed a 16 ms/tick hole, because all four
+  measure a crowd that is either ON the pawn or spread at REST, and the
+  workload that hurt was the one in between. The lesson is not "add a
+  scene": it is that the scene list is a claim about which REGIMES exist,
+  and a regime nobody named is a regime nobody measured. When a report
+  and the bench disagree, suspect the scene list before the report.
 
 ### ~~Phase 1 — Break the crush curve~~ — LANDED (`e544fe2`, `08948d2`)
 

@@ -72,10 +72,18 @@ describe('the crowd rule: a doll behind other bodies sleeps', () => {
     askHibernate(st, HORDE_LOD, { nearestPawn: 3, busy: false, trail: true, ranksAhead: 4 })
     expect(st.doll.hibernate, 'deep in the crowd and hunting: still sleeps').toBe(true)
 
-    // …but a trail DOES still hold off the distance rule, so a zombie shot
-    // from across the map wakes up and walks over with a live body.
+    // …but a trail DOES still hold off the distance rule inside `trailDist`,
+    // so a zombie shot just out of sight wakes up and walks over with a live
+    // body. Read off the policy, never off a literal: this assertion used to
+    // say 40 m, which is how it went on passing while that radius was the
+    // thing keeping a whole wave awake (see the sleep-on-the-way-in test).
     const far = { doll: { mode: 0, hibernating: false, hibernate: false } } as unknown as PlayerState
-    askHibernate(far, HORDE_LOD, { nearestPawn: 40, busy: false, trail: true, ranksAhead: 0 })
+    askHibernate(far, HORDE_LOD, {
+      nearestPawn: HORDE_LOD.trailDist - 1,
+      busy: false,
+      trail: true,
+      ranksAhead: 0,
+    })
     expect(far.doll.hibernate, 'sniped from range: walks over awake').toBe(false)
   })
 
@@ -378,5 +386,73 @@ describe('a trail does not hold a doll awake across the whole map', () => {
       trail: true,
     })
     expect(st.doll.hibernate, 'busy is still absolute').toBe(false)
+  })
+
+  it('cannot reach past the band the OTHER rules cover', () => {
+    // The structural rule the 40 m bound broke, and the reason that break was
+    // invisible: there are exactly two ways a doll may sleep, and between them
+    // they must cover every distance.
+    //
+    //  · `far` — but the trail vetoes it, out to `trailDist`.
+    //  · `hidden` — but `ranksAhead` is a by-product of the creature's GAZE
+    //    ray, which the zombie only casts inside SENSE_RANGE (12 m). Past
+    //    that every body reports 0 ranks ahead, whatever is standing in
+    //    front of it.
+    //
+    // So a `trailDist` above `sleepDist` opens a shell where a marked body is
+    // neither far nor hidden and NOTHING can sleep it. At 40 that shell was
+    // 20-40 m — three times the area of the disc inside it — and the Director
+    // marks every body it spawns, so a wave filled it by construction.
+    expect(
+      HORDE_LOD.trailDist,
+      'above wakeDist, or the veto is a no-op the distance rule already does',
+    ).toBeGreaterThan(HORDE_LOD.wakeDist)
+    expect(
+      HORDE_LOD.trailDist,
+      'at or under sleepDist, or it opens a shell no rule can reach',
+    ).toBeLessThanOrEqual(HORDE_LOD.sleepDist)
+  })
+})
+
+describe('a marked wave sleeps on the way in', () => {
+  it('a crowd walking toward you is not more expensive than one on top of you', async () => {
+    // THE CASE NO BENCH SCENE MODELLED. `crush` piles bodies at 4 m, where the
+    // gaze ray runs and the depth LOD sleeps four fifths of them. A WAVE is the
+    // opposite geometry — strung out beyond SENSE_RANGE, every body carrying
+    // the Director's `mark` — and it was running every doll it had for the
+    // whole walk in. Measured at 50 bodies approaching from 45 m: 8.2 ms/tick
+    // sustained for ~20 s of walking, against 2.7 ms once the same crowd was
+    // standing on the pawn. The horde was three times more expensive at 25 m
+    // than in your face, which is the shape a player reports as "it gets laggy
+    // when there are a lot of them around".
+    const { world, seq } = await setup()
+    const pawn = seq.spawn('pawn', [0, 0.9, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: '' } as never)
+    const wave: number[] = []
+    for (let i = 0; i < 24; i++) {
+      const a = i * 2.399963229728653
+      // 30 m: outside `sleepDist`, well outside SENSE_RANGE, and inside the
+      // 40 m the old trail radius reached to.
+      wave.push(
+        seq.spawn('zombie', [Math.cos(a) * 30, 0.9, Math.sin(a) * 30], qIdent(), 0, {
+          // Exactly what content/creatures/director/entity.ts passes. It is the
+          // whole difference: without it these same bodies always slept.
+          mark: [0, 0],
+        }),
+      )
+    }
+    world.step(seq.drain())
+    for (let t = 0; t < 300; t++) world.step()
+
+    const awake = wave.filter((id) => stateOf(world, id).doll.hibernating !== true)
+    expect(awake.length, `${awake.length} of ${wave.length} dolls awake at 30 m`).toBe(0)
+    // …and they really are still out there walking, not asleep because they
+    // retired or arrived. A test that passed by losing the wave would be worse
+    // than no test.
+    for (const id of wave) {
+      const [x, , z] = posOf(world, id)
+      expect(Math.hypot(x, z), 'still outside the visible band').toBeGreaterThan(HORDE_LOD.sleepDist)
+    }
+    expect(wave.every((id) => world.entities.has(id)), 'nobody retired').toBe(true)
   })
 })

@@ -131,6 +131,19 @@ All of these are gated on §0 telling us which half of the frame is actually
 the wall. → [docs/horde-procgen.md](docs/horde-procgen.md) part 6 has them
 ranked by what a player would notice, with the dependencies made explicit.
 
+- [ ] **The 12–20 m depth blind spot** — the residual left by the 2026-08-15
+      `trailDist` fix, and the largest remaining horde cost. A body inside
+      `sleepDist` but outside `SENSE_RANGE` reports `ranksAhead: 0` whatever
+      is in front of it, because ranks are a by-product of the gaze ray and
+      the gaze stops at 12 m — so the crowd rule that makes a crush cheap is
+      switched off for the whole arrival band. Wants a rank estimate that
+      costs no ray (phase 1's `ctx.peers` hash already holds the positions).
+      **Eyes before code:** a body at 15 m is big enough that popping its
+      doll may read. → [docs/horde.md](docs/horde.md), the approach section
+- [ ] **Give `st.seen` its second meaning a second flag.** It is written by
+      the Director for NAVIGATION and read by the LOD as a VISIBILITY
+      promise, and conflating them has now produced three horde-scale
+      regressions. Cheap to split; do it the next time either side changes.
 - [ ] **GPU per-instance culling / indirect draw** — funds the two below
 - [ ] **A render-only far horde on the GPU** — "endless" you can see
 - [ ] **Far-tier pose in a compute shader**

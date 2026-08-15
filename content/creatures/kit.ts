@@ -69,6 +69,29 @@ export interface CreatureLod {
    * measured as invisible past ~16 m at prim scale. So the veto holds while
    * the creature is near enough for the difference to read, and past that a
    * body walks its errand with a sleeping doll like everybody else.
+   *
+   * READ THAT SENTENCE AGAINST `wakeDist`, because the first bound did not.
+   * 40 m was chosen as "twice the sleep radius" rather than off the ~16 m
+   * measurement one paragraph up, and the difference is not cosmetic: it
+   * leaves a 20-40 m shell in which a marked body is neither far (the trail
+   * vetoes it) nor hidden (`ranksAhead` is a by-product of the gaze ray,
+   * which only runs inside SENSE_RANGE) — so NO rule can sleep it. A wave is
+   * marked at birth, so a wave walking in ran every doll it had, for the
+   * whole walk. Measured, 50 marked bodies approaching a pinned pawn from
+   * 45 m (node, ms/tick):
+   *
+   * | trailDist | the walk in (20-40 m) | arrival peak | on top of you |
+   * |---|---|---|---|
+   * | 40 | **8.2** (50 dolls awake, ~20 s of it) | 8.4 | 2.7 |
+   * | 28 | 4.5 | 8.3 | 2.8 |
+   * | 20 | **0.7** (0 awake) | 7.7 | 2.7 |
+   * | 16 | 0.7 | 5.9 | 2.6 |
+   *
+   * The shape to keep: the horde was THREE TIMES more expensive walking
+   * toward you than standing on you, because the depth LOD that makes a
+   * crush cheap cannot see past 12 m and the trail veto switched off the
+   * only other rule. Distance is not the lever it looks like here — the
+   * veto is.
    */
   trailDist: number
   /**
@@ -103,10 +126,13 @@ export const HORDE_LOD: CreatureLod = {
   wakeDist: 16,
   stride: 3,
   hideRanks: 2,
-  // Twice the sleep radius: comfortably past where the doll reads, and far
-  // enough ahead of `wakeDist` that an arriving body is physical before it is
-  // interesting.
-  trailDist: 40,
+  // Pinned to the TOP of ADR 0009's measured visible band (16-20 m), not to a
+  // multiple of some other radius. It has to stay above `wakeDist` or the veto
+  // is a no-op — at 20 a marked body is physical from `sleepDist` inward,
+  // four metres earlier than the plain hysteresis would wake it, which is the
+  // whole of what the trail was ever buying. Everything past 20 m it used to
+  // buy was invisible and cost 8.2 ms/tick; see the table on `trailDist`.
+  trailDist: 20,
   // Six full tumbles is a pile-up you can watch; the seventh onward falls
   // quietly behind it. Sized so driving THROUGH a pack — seven bodies — still
   // shows a real crash for the ones in front of the bumper.

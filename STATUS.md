@@ -5,10 +5,11 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-14.** On `dev`, ahead of `main`. **623 tests** passing across
-six suites (+5 opt-in skipped), typecheck + check clean, goldens
-byte-identical, golden-parity 18/18, CONTENT `7e7e4ee2a323eeb9` — **unmoved by
-the UI work, which is the proof it stayed out of the sim** — **protocol v7**
+**2026-08-15.** On `dev`, ahead of `main`. **681 tests** passing across
+six suites (+6 opt-in skipped), typecheck + check clean, goldens
+byte-identical, golden-parity 18/18, CONTENT **`6f936fe3ca12626e`** —
+**moved by the horde LOD fix below, which is a sim change and says so; the
+hub and every tab want a restart** — **protocol v7**
 (exact-f32 parts — the v6 quantization was reverted; see net/state.ts).
 
 > **The largest owed item in the repo is EYES.** Everything from the horde
@@ -446,6 +447,63 @@ shape of the policy was wrong.
 player's face: 10 dolls awake of 40, exactly 2 mid-windup, bodies drawing
 correctly, and it still killed the player. Legible, not defanged.
 
+### The horde cost 3× more WALKING TOWARD you than standing on you
+
+**2026-08-15, from "it gets laggy when there are large groups of enemies
+around."** The bench disagreed at every count — `crush 40` reads 2.6 ms,
+`crush 60` 3.2 — and the bench was answering a different question. Every
+scene it had measured a crowd either ON the pawn or spread at REST; the
+report was about neither. The new **`approach`** scene (50–100 marked bodies
+closing from 45 m on a pinned pawn) found it immediately:
+
+| approach | hibernating | ms/tick |
+|---|---|---|
+| 50, before | **0 of 50** | 8.09 |
+| 50, after | 8 of 50 | **2.40** |
+| 100, before | **3 of 100** | **16.24** |
+| 100, after | 21 of 100 | **4.53** |
+
+A hundred bodies walking in cost the WHOLE 16.7 ms tick budget headless, with
+nothing else in the world, while the same hundred standing on the pawn cost
+~4. Every phase of the horde plan had been optimizing the cheap case.
+
+**One number, `HORDE_LOD.trailDist` 40 → 20.** A doll may sleep two ways and
+between them they must cover every distance: `far` is vetoed by a trail out
+to `trailDist`, and `hidden` reads `ranksAhead` — a free by-product of the
+creature's GAZE ray, which is only cast inside `SENSE_RANGE` (12 m). So past
+12 m nothing reports ranks, and a `trailDist` above `sleepDist` (20) opens a
+shell where a marked body is neither far nor hidden and **no rule can sleep
+it**. The Director marks every body it spawns, so a wave filled that 20–40 m
+shell — three times the area of the disc inside it — by construction.
+
+40 was chosen as "twice the sleep radius" in the same comment that cites ADR
+0009's measurement of the thing the veto protects: the arms-out reach, which
+that ADR measured invisible past **~16 m**. The rule of thumb and the
+measurement were both in the file, disagreed by 2.5×, and the rule of thumb
+won. `trailDist` is now pinned to the top of ADR 0009's band, and
+`horde.test.ts` fails if it leaves `(wakeDist, sleepDist]`.
+
+**Third `seen`-mark regression in a row**, and the pattern is worth naming:
+`st.seen` is written by the Director for NAVIGATION and read by the LOD as a
+VISIBILITY promise. Bounding the radius fixes the cost; the two meanings are
+still sharing one flag.
+
+**The render half is not the wall and was checked, not assumed:** 50 bodies
+at 15 m cost `rig.frame` 2.2 ms (~9 raycasts per near body per frame), and
+the same measurement's sim column is the cleanest proof of the fault —
+fixed geometry, 50 marked bodies on a ring, **8.1 ms at 8 m, 8.0 at 22 m,
+8.2 at 30 m, then 0.53 at 45 m**. Flat across the whole trail radius and off
+a cliff at its edge: nothing to do with crowding, everything to do with the
+veto. After: 8.2 → 1.04 at 22 m and 0.51 at 30 m.
+
+**Honest residual, unfixed on purpose:** the **12–20 m band**, inside
+`sleepDist` but outside `SENSE_RANGE`, where the depth rule is still blind.
+That is the remaining p95 (6.5 ms at 50, 13.0 at 100 — the arrival end).
+Closing it wants a rank estimate that costs no ray (phase 1's `ctx.peers`
+hash already holds the positions) and it is a FEEL risk as much as a cost
+one: a body at 15 m is big enough that popping its doll may read. **Wants
+eyes before code.** Nothing here has been watched on a screen.
+
 ### The query layer stopped allocating
 
 Profiled headless at 800 mostly-hibernating zombies: the zombie brains'
@@ -482,12 +540,16 @@ far thinks, and the settled-quiet-tumble sleep.
 The short version:
 
 - **0 — the bench is a citizen** (`site/test/horde-bench.test.ts`, opt-in;
-  `rest`/`crush`/`dynamic`/`driving` scenes, `HORDE_PROF=<path>` for a
-  cpuprofile). Two traps it defends against, both of which produced wrong
-  numbers first: a crush **dissolves** during a long warmup unless the pawn is
-  pinned and healed (240 packed read 10.1 vs 16.5 ms), and **the machine
+  `rest`/`crush`/`approach`/`dynamic`/`driving` scenes, `HORDE_PROF=<path>`
+  for a cpuprofile). Three traps it defends against, all of which produced
+  wrong numbers first: a crush **dissolves** during a long warmup unless the
+  pawn is pinned and healed (240 packed read 10.1 vs 16.5 ms); **the machine
   drifts** — the same commit measured 13.1 and 17.0 ms an hour apart, so
-  baseline and candidate must be run BACK TO BACK.
+  baseline and candidate must be run BACK TO BACK; and **a regime nobody
+  named is a regime nobody measured** — four green scenes still missed the
+  16 ms/tick approach hole above, because every one of them measured a crowd
+  either ON the pawn or at REST. When a player report and the bench disagree,
+  suspect the scene list first.
 - **1 — the crush curve halved** (crush 240 16.01 → **7.90**, crush 400 25.84
   → **12.54**), by `ctx.peers` (one spatial hash per tick over root bodies,
   built from `BodyRec.currPos` so it costs no wasm calls), the gaze on a
@@ -523,7 +585,10 @@ scale. The tell was in the bench output all along, in the `hib` column (367 of
 745 hibernating where it should be 794 of 800). The worst of the three causes:
 **the trail veto ate the horde** — ADR 0009 lets a `seen` mark hold a doll
 awake, which is right for a few investigators and catastrophic once the
-Director MARKS its spawns (378 awake dolls instead of 6).
+Director MARKS its spawns (378 awake dolls instead of 6). **It ate it twice**
+— the `trailDist` bound added here only pushed the same fault from past 40 m
+to inside it (see the approach section above), and the `hib` column was
+printing the tell on both occasions.
 
 Three more Director bugs, every one found by watching it live while six green
 tests said it was fine: nothing retired (`st.seen` cleared only on ARRIVAL, so
