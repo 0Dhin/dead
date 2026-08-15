@@ -22,6 +22,7 @@ diagnosing it, and the traps that only appear with one in your hands.
 | `input/engagement.ts` | Whether input reaches the sim at all. Four transitions, and every one of them was a bug first. |
 | `input/capture.ts` | Reading the next button press so it can be bound. |
 | `input/rumble.ts` | Haptics, and the scheduling problem they hide. |
+| `input/aim-assist.ts` | ([ADR 0019](decisions/0019-aim-assist-moves-the-crosshair.md)) Making a stick accurate: friction near a target, and a pull GATED on the stick moving. |
 | `input/input.ts` | Assembles all of it into one `InputFrame` per tick. |
 
 `stock.ts` holds the default scheme; `content/ui/bindings.view.ts` is where
@@ -187,6 +188,23 @@ blind. `reach` reached the same conclusion from the other side and chose a rate;
 the shared rule is that the pad gets its own verb rather than emulating a wheel
 badly.
 
+**Aim assist moves the CROSSHAIR, never the bullet**
+([ADR 0019](decisions/0019-aim-assist-moves-the-crosshair.md)). The industry
+default — widening the hit test so a near-miss lands — is unavailable here:
+ADR 0014's contract is that ballistics are aim-true, so a fat hit cone makes
+the crosshair lie, and it is sim code besides. Friction plus an input-gated
+pull do the job while staying client-side, which is also why they cannot
+desync. **The pull is zero while the stick is at rest**, and that one property
+is the difference between an accurate stick and a possessed camera.
+
+**A writer with only one of its two consumers is invisible.** `sensScale` — the
+aim-down-sights tighten — was set every frame by the app and read only by the
+mousemove handler, so **ADS did nothing at all on a pad**, through every
+session that called controller support finished. Exactly the shape of the four
+settings that had a reader and no call site, and neither shape has a type that
+can catch it. When you add a situational input scale, grep for every path that
+should multiply by it.
+
 **Camera framing sits on VIEW, not R3, and the reason is easy to tidy away.**
 R3 is a click on the stick that aims, so a mid-fight press costs a little
 accuracy in a game whose whole weapon story is that the crosshair is the truth
@@ -226,6 +244,11 @@ Logic is covered headlessly. Feel is not, and no test will settle any of it:
   silently fails to mantle. Sim code: the fix moves the CONTENT stamp and wants
   the goldens checked rather than assumed.
 
+- **Every aim-assist number** — the cone, the friction depth, the pull gain
+  and above all `STICKY` — is a first guess with a defensible shape and no
+  hand behind it. The selection problem this feature actually has only exists
+  in a crowd, so the test is: stand in a horde, sweep across it, and see
+  whether the reticle picks one body and holds it or tears between three.
 - **The three framing distances** (`FRAMINGS`) are first guesses read off
   `camera.ts`'s own framing window, not off a screen. At the wide setting a
   canonical pawn is ~14 % of screen height at FOV 75 — legible, but small if
@@ -235,12 +258,8 @@ Logic is covered headlessly. Feel is not, and no test will settle any of it:
 The remaining known gaps are in [PLAN.md](../PLAN.md) §2.5. Ranked by what
 strands a player rather than by effort:
 
-1. **Aim assist does not exist**, and a twin-stick player in a shooter is
-   strictly worse off than a mouse player without it. The seam is already
-   there and already used — `InputController.lookScale`, which ADS tightens
-   every frame — and it is client-side, so it cannot desync.
-2. **Pad driving.** The `vehicle` context is declared and never pushed, and
+1. **Pad driving.** The `vehicle` context is declared and never pushed, and
    `content/vehicles/kit.ts` reads `-move[2]` as throttle, so on a pad you
    accelerate and steer with one stick.
-3. **Trailer unhitch is keyboard-only** — hitch it on a pad and you own it.
-4. Then: no outer deadzone, and the glyphs are hardcoded Xbox.
+2. **Trailer unhitch is keyboard-only** — hitch it on a pad and you own it.
+3. Then: no outer deadzone, and the glyphs are hardcoded Xbox.

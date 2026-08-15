@@ -5,6 +5,7 @@ import { GamepadReader } from './gamepad'
 import { DeviceTracker } from './devices'
 import { Engagement } from './engagement'
 import { Rumble } from './rumble'
+import { AimAssist } from './aim-assist'
 import { STOCK_SCHEME, type ControlScheme } from './stock'
 
 const SENSITIVITY = 0.0023
@@ -138,6 +139,18 @@ export class InputController {
    * silent without any call site having to remember that.
    */
   readonly rumble = new Rumble(() => (this.device.kind === 'pad' ? this.pad.actuator : null))
+  /**
+   * Aim assist (aim-assist.ts). Lives on the controller rather than in the app
+   * because it shapes the look accumulator, which is this class's own state —
+   * and because a setting has to be able to reach it the way `rumble.tuning`
+   * is reached.
+   *
+   * Only the PAD path consults it. A mouse has none of the problem it solves,
+   * and assist under a mouse is felt as the cursor sticking; the gate is
+   * structural (it is applied inside the `pad.touched` branch) rather than a
+   * device check somebody could forget to write.
+   */
+  readonly assist = new AimAssist()
 
   constructor(el: HTMLElement, scheme: ControlScheme = STOCK_SCHEME) {
     const raw: RawInput = {
@@ -252,8 +265,24 @@ export class InputController {
       // HERE rather than in the reader, so one preference has one owner and the
       // mouse path above uses the identical two fields.
       const { dYaw, dPitch } = this.pad.look(dt)
-      const s = this.lookSens
-      if (dYaw !== 0 || dPitch !== 0) this.addLook(dYaw * s, dPitch * s * (this.invertY ? -1 : 1))
+      // `sensScale` belongs here too, and its absence was a silent bug: the
+      // app writes `sensScale = pawnAiming ? 0.55 : 1` every frame and only
+      // the mousemove handler above ever read it, so AIMING DOWN SIGHTS DID
+      // NOTHING AT ALL ON A PAD. The one situational look scale the game had
+      // was mouse-only, which is the same shape as the four settings that had
+      // a reader and no call site — a writer with only one of its two
+      // consumers, and nothing that could notice.
+      const s = this.lookSens * this.sensScale
+      // Aim assist rides the same two numbers: friction while the reticle is
+      // near a target, then a pull toward it that is GATED on the stick
+      // actually moving. Both shape the look before `sample()` reads it, so
+      // what crosses the wire is an ordinary look angle (aim-assist.ts).
+      const slow = this.assist.slowdown()
+      if (dYaw !== 0 || dPitch !== 0) {
+        this.addLook(dYaw * s * slow, dPitch * s * slow * (this.invertY ? -1 : 1))
+      }
+      const [ax, ay] = this.assist.pull(this.pad.lookStick(), dt, this.yaw, this.pitch)
+      if (ax !== 0 || ay !== 0) this.addLook(ax, ay)
     }
     this.wheelStep = this.wheelAccum < 0 ? 1 : this.wheelAccum > 0 ? -1 : 0
     this.actions.update()

@@ -21,6 +21,7 @@ import { AvatarSync } from './render/avatar'
 import { ModelSync } from './render/models'
 import { makeView, defaultEnvironment } from './render/view'
 import { InputController } from './input/input'
+import { HIP_SHARE, type AssistCandidate } from './input/aim-assist'
 import { DefaultHud } from './ui/default-hud'
 import { ToolController, type ToolActions } from './tools/tool'
 import { grabTool } from './tools/grab'
@@ -274,6 +275,80 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     cameraRig.zoom?.(dir)
     return true
   }
+  // --- AIM ASSIST (input/aim-assist.ts). The mechanism is generic; what makes
+  // it usable without the framework learning what a zombie is lives here.
+  //
+  // A TARGET IS A DEF SHAPE, NOT A NAME. `def.onHit !== undefined` is exactly
+  // the engine's own `BodyCap.hittable()` test — "does this thing react to
+  // being shot" — so anything a world makes shootable is assisted for free and
+  // nothing has to be registered. Same move ADR 0010 made for creature LOD:
+  // gate on what the def IS, never on what it is called.
+  const ASSIST_RANGE = 32 // m — past the night fog's readable range there is nothing to help aim at
+  /** A body already on the floor is not a target. `RAGDOLL` is a replicated
+   *  `AnimState`, so this reads the same on every client — and without it the
+   *  assist drags the reticle down to a corpse mid-fight, which is the single
+   *  most infuriating thing an assist can do in a game where killing something
+   *  leaves it lying there for ten seconds. */
+  const assistCandidates = function* (origin: V3, dir: V3): Generator<AssistCandidate> {
+    for (const ent of world.entities.values()) {
+      if (ent.id === playerId || ent.def.onHit === undefined) continue
+      if (ent.animState === AnimState.RAGDOLL) continue
+      const bid = ent.partIds.get('body') ?? ent.partIds.values().next().value
+      if (bid === undefined) continue
+      const rec = world.bodies.get(bid)
+      if (!rec) continue
+      const dx = rec.currPos[0] - origin[0]
+      const dy = rec.currPos[1] - origin[1]
+      const dz = rec.currPos[2] - origin[2]
+      // Cheap rejects before the cone maths: at horde scale this loop runs over
+      // every entity in the world every frame, and an `acos` per zombie is a
+      // cost with no upside for the six hundred standing behind you.
+      if (dx * dx + dy * dy + dz * dz > ASSIST_RANGE * ASSIST_RANGE) continue
+      if (dx * dir[0] + dy * dir[1] + dz * dir[2] <= 0) continue // behind the camera
+      yield { id: ent.id, point: [rec.currPos[0], rec.currPos[1], rec.currPos[2]] }
+    }
+  }
+  /**
+   * Is the winner actually shootable from here? One ray, for the winner only.
+   *
+   * The crowd compromise, stated plainly: a hit on ANOTHER hittable entity
+   * counts as clear. In a horde the nearest body to the crosshair is very often
+   * standing behind one or two others, and rejecting it would switch the assist
+   * off in exactly the fight it exists for. Both bodies are inside the same 7°
+   * cone, so the aim lands on a thing worth shooting either way. Only STATIC
+   * geometry — a wall, the warehouse — actually blocks, which is the same rule
+   * the zombie's own gaze uses for cover.
+   */
+  const assistVisible = (c: AssistCandidate, origin: V3): boolean => {
+    const dx = c.point[0] - origin[0]
+    const dy = c.point[1] - origin[1]
+    const dz = c.point[2] - origin[2]
+    const len = Math.hypot(dx, dy, dz)
+    if (len < 1e-3) return false
+    const hit = world.raycast(origin, [dx / len, dy / len, dz / len], len, playerId ?? -1, undefined, {
+      excludeSensors: true,
+    })
+    if (!hit) return true
+    if (hit.ref.entityId === c.id) return true
+    return world.entities.get(hit.ref.entityId)?.def.onHit !== undefined
+  }
+  const refreshAimAssist = (aiming: boolean): void => {
+    // No weapon out, or driving, means no share and therefore no assist — the
+    // reticle must not tug at bodies while the player is walking around, and a
+    // driver is not aiming at anything.
+    const share =
+      playerId === null || drivingId !== null || !pawnWieldingNow() ? 0 : aiming ? 1 : HIP_SHARE
+    const origin: V3 = [view.camera.position.x, view.camera.position.y, view.camera.position.z]
+    const dir = qRotate(qFromYawPitch(input.yaw, input.pitch), [0, 0, -1])
+    input.assist.refresh({
+      origin,
+      dir,
+      candidates: share > 0 ? assistCandidates(origin, dir) : [],
+      share,
+      los: (c) => assistVisible(c, origin),
+    })
+  }
+
   // Transient one-liner in the help row (server rejections, hitch events).
   let notice = ''
   let noticeUntil = 0
@@ -1007,6 +1082,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         held: heldInfo,
       })
     }
+    // --- Aim assist (input/aim-assist.ts). Resolved HERE, after the camera is
+    // posed, and consumed by the NEXT frame's `input.pump` — one frame stale by
+    // construction, which cannot change which body is nearest the crosshair.
+    refreshAimAssist(pawnAiming)
     // A refused gear action (Q with no fitting free slot, E-wear with no fit)
     // beats the other hints for a moment — silence reads as a dead button.
     const gearDeniedRecently =
@@ -1084,6 +1163,12 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         cam: {
           ...(cameraRig.debug?.() ?? {}),
           aiming: pawnAiming,
+          // Aim assist has THREE independent ways to be silent — switched off,
+          // no weapon out, nothing inside the cone — and on screen all three
+          // look exactly like a stick that is simply hard to aim. `null` here
+          // says "helping with nothing right now", which is the reading that
+          // separates "it is off" from "it is on and found no target".
+          assist: input.assist.debug(),
           clipEnt: camClipEnt,
           locked: input.locked,
           engaged: input.engaged,

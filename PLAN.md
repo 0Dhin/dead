@@ -80,17 +80,18 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       raw-keydown verbs that strands somebody; camera framing was the other and
       is now `cameraFraming` in `content/ui/bindings.view.ts`. (`-`/`=` stay raw
       on purpose: they are the wheel's fallback, not a verb.)
-- [ ] **AIM ASSIST — there is none, and it is the largest pad-vs-mouse gap
-      there is.** Not a polish item: a twin-stick player in a shooter is
-      strictly worse off than a mouse player, and every console shooter answers
-      it with sticky aim (drop the look rate while the crosshair is over a
-      target) and/or magnetism (bend the aim toward one). The seam already
-      exists and is already used — `InputController.lookScale`, "situational
-      look scale, set per frame by the app", which ADS already tightens. It is
-      client-side only (look never crosses the wire; only `Buttons` bits and
-      the aim angles do), so it cannot desync and cannot move the CONTENT
-      stamp. Wants a decision on whether this game wants it at all, then a
-      strength setting, then hardware.
+- [x] **Aim assist** — DONE, [ADR 0019](docs/decisions/0019-aim-assist-moves-the-crosshair.md).
+      Friction near a target plus a pull gated on the stick actually moving;
+      bullet magnetism rejected because ADR 0014 makes the crosshair the truth.
+      Pad only, on by default at 0.8 strength, two rows in Controls. **What is
+      left is the feel**, and it is the one below.
+- [ ] **Feel-test aim assist in a CROWD, which is the only place its hard
+      problem exists.** Every number (`ASSIST_CONE`, `SLOW_MIN`, `PULL_GAIN`,
+      and above all `STICKY`) is a first guess. The test is not "does it help
+      me hit one zombie" — it is: stand in a horde, sweep across it, and watch
+      whether the reticle picks one body and holds it or tears between three.
+      Also worth a look: whether the friction reads as help or as input lag,
+      and whether hip-fire assist at 0.6 is too generous.
 - [ ] **Outer deadzone (saturation).** A worn stick may top out below 1.0, so
       the player never reaches full speed and nothing says why. The companion to
       the centring already in `gamepad.ts`.

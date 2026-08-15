@@ -244,4 +244,19 @@ export class GamepadReader {
     const rate = DEFAULT_LOOK_RATE * dt
     return { dYaw: -x * rate, dPitch: -y * rate }
   }
+
+  /**
+   * How hard the LOOK stick is pushed, 0..1 — the gate aim assist's rotational
+   * pull rides (aim-assist.ts).
+   *
+   * Deliberately read from the shaped stick rather than from `look()`'s output:
+   * that one is multiplied by `dt`, so at 144 Hz it is less than half what it
+   * is at 60 for the same physical push, and a gate built on it would make the
+   * assist frame-rate dependent. This is the player's thumb, which is the
+   * thing the gate is actually asking about.
+   */
+  lookStick(): number {
+    const [x, y] = this.stick(1)
+    return Math.min(1, Math.hypot(x, y))
+  }
 }

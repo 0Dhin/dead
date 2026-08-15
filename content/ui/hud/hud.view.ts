@@ -345,6 +345,8 @@ export class ColdLightHud implements Hud {
     pad.curve = settings.padCurve()
     input.rumble.tuning.enabled = settings.rumble()
     input.rumble.tuning.intensity = settings.rumbleIntensity()
+    input.assist.tuning.enabled = settings.aimAssist()
+    input.assist.tuning.strength = settings.aimAssistStrength()
 
     // --- the menu owns input while it is open, and the sim gets a NEUTRAL
     //     frame rather than silence (see shell.view.ts).

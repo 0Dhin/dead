@@ -8,11 +8,12 @@ that way again, cut it again.)*
 **2026-08-15.** `dev` and `main` are level, both pushed, and **the solo site
 is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
 Workers, custom domain owned by `wrangler.jsonc`, serving CONTENT
-`6f936fe3ca12626e`. **688 tests** passing across
+`6f936fe3ca12626e`. **707 tests** passing across
 six suites (+6 opt-in skipped), typecheck + check clean, goldens
-byte-identical, golden-parity 18/18, CONTENT **`6f936fe3ca12626e`** —
-**moved by the horde LOD fix below, which is a sim change and says so; the
-hub and every tab want a restart** — **protocol v7**
+byte-identical, golden-parity 18/18, CONTENT **`6f936fe3ca12626e`** — moved by
+the horde LOD fix below (a sim change, and it says so; the hub and every tab
+want a restart), and **unmoved by both input features since**, which is the
+proof they stayed client-side — **protocol v7**
 (exact-f32 parts — the v6 quantization was reverted; see net/state.ts).
 
 > **The largest owed item in the repo is EYES.** Everything from the horde
@@ -179,6 +180,60 @@ silent.
 
 `conflicts()` also went from written-and-never-called to running after every
 bind, naming the clashing verbs under the row. Reported, not refused.
+
+### Aim assist, and the ADS tighten that was mouse-only
+
+**2026-08-15 · [ADR 0019](docs/decisions/0019-aim-assist-moves-the-crosshair.md).**
+A twin-stick player in a shooter is strictly worse off than a mouse player, and
+no amount of deadzone or curve tuning closes it — those make a stick
+comfortable, not accurate. dead had no assist and it was not on the backlog:
+nobody had considered it, so it read as "controller support is complete".
+
+**The industry default is unavailable to this game, and that is the design.**
+Bullet magnetism — widen the hit test so a near-miss lands — is rejected three
+times over: ADR 0014 makes ballistics aim-true (*"the crosshair is truth"*), so
+a fat cone makes the crosshair LIE; it is sim code, so it enters the
+determinism domain and moves the CONTENT stamp; and it would have to be
+bit-identical on the hub. So **everything moves the actual crosshair**:
+
+- **Friction** near a target (look rate → 55 % dead centre), which is the
+  larger half of what "console aim feels good" actually is and the half nobody
+  notices happening.
+- **A pull** toward it, **proportional to how hard the stick is already being
+  pushed**. That gate is the entire feature: a pull that runs at rest is a
+  reticle that drifts on its own, and it reads as the game playing itself. It
+  is asserted three ways, including against a target the assist IS locked onto
+  so the test cannot pass by being inert.
+- **Adhesion is deliberately absent** — the reticle tracking a strafing body
+  while you hold still is the one that genuinely aims for you.
+
+**Target selection is where dead differs from every other shooter.** A normal
+game picks the nearest target to the crosshair and stops. This one puts forty
+overlapping bodies inside the cone, several within a fraction of a degree,
+re-sorting every frame — so naive selection hands the lock around and the pull
+tears the reticle between candidates. Worse than no assist, and visible only in
+a crowd, which is to say never in testing. Three answers: hysteresis
+(`STICKY`), a deliberately narrow ~7° cone, and **one raycast for the winner
+only** — a ray per candidate is exactly the per-body wasm cost horde.md spent
+two phases removing. A target is a def SHAPE (`def.onHit !== undefined`, the
+engine's own `hittable()`), never a name, so the framework still does not know
+what a zombie is; bodies already ragdolling are skipped, or the assist drags
+your aim to the floor mid-fight.
+
+**It cannot desync, and the stamp proves it.** The assist shapes yaw/pitch
+before `sample()` builds the frame, so what crosses the wire is an ordinary
+look angle. CONTENT is unmoved — ADR 0018's argument for rebinding, applied to
+a whole feature.
+
+**And it exposed an older bug on the way in: ADS did nothing at all on a pad.**
+`input.sensScale = pawnAiming ? 0.55 : 1` is written every frame and was read
+only by the mousemove handler, so pulling LT tightened nothing. Same shape as
+the four settings that had a reader and no call site — **a writer with only one
+of its two consumers**, and no type that can catch it.
+
+**Unheld.** Every number is a first guess. The test that matters is not "can I
+hit one zombie" but a horde: sweep across it and watch whether the reticle
+holds one body or tears between three.
 
 ### …and the camera moves, which it did not
 

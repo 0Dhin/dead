@@ -56,6 +56,8 @@ export const KEY = {
   padCurve: 'input.padCurve',
   rumble: 'input.rumble',
   rumbleIntensity: 'input.rumbleIntensity',
+  aimAssist: 'input.aimAssist',
+  aimAssistStrength: 'input.aimAssistStrength',
 } as const
 
 /** Every player-facing default in one place, so "reset to defaults" has
@@ -77,6 +79,29 @@ export const DEFAULTS = {
    *  working, which is a support question rather than a preference. */
   rumble: true,
   rumbleIntensity: 1,
+  /** On by default, and only the PAD ever consults it (aim-assist.ts). Every
+   *  console shooter ships it on, because a stick without it is not competing
+   *  with a mouse — and a player who is bothered by assist knows the word and
+   *  will find the toggle, where a player losing fights to the stick has no
+   *  idea there is a setting that would fix it. */
+  aimAssist: true,
+  /**
+   * Under the maximum on purpose, and for two independent reasons.
+   *
+   * 1 is the CEILING the constants in `aim-assist.ts` were chosen against
+   * (`SLOW_MIN`, `PULL_GAIN`), not a number the slider should be allowed past:
+   * strength above 1 drives the look scale toward zero and eventually through
+   * it, and a negative look scale is a reticle that moves backwards. So the
+   * range is clamped at 1 rather than given headroom the way rumble strength
+   * has it.
+   *
+   * Which leaves the default needing somewhere to go, and 0.8 is the right
+   * kind of wrong: an assist is easier to notice as too strong than as too
+   * weak — too strong reads as the game aiming for you and people turn the
+   * whole feature off, where too weak just reads as a normal stick. Ship under
+   * the tuned value and let the players who want the rest go and take it.
+   */
+  aimAssistStrength: 0.8,
 } as const
 
 export const settings = {
@@ -91,6 +116,9 @@ export const settings = {
   rumble: () => bool(KEY.rumble, DEFAULTS.rumble),
   rumbleIntensity: () =>
     Math.max(0, Math.min(1.5, num(KEY.rumbleIntensity, DEFAULTS.rumbleIntensity))),
+  aimAssist: () => bool(KEY.aimAssist, DEFAULTS.aimAssist),
+  aimAssistStrength: () =>
+    Math.max(0, Math.min(1, num(KEY.aimAssistStrength, DEFAULTS.aimAssistStrength))),
 }
 
 /** Clear every player setting. Bindings are reset separately — a player who
@@ -106,4 +134,6 @@ export function resetAll(): void {
   setNum(KEY.padCurve, DEFAULTS.padCurve)
   setBool(KEY.rumble, DEFAULTS.rumble)
   setNum(KEY.rumbleIntensity, DEFAULTS.rumbleIntensity)
+  setBool(KEY.aimAssist, DEFAULTS.aimAssist)
+  setNum(KEY.aimAssistStrength, DEFAULTS.aimAssistStrength)
 }
