@@ -110,11 +110,22 @@ export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, 
   y = line(ctx, body, y, 'tick', String(s.tick))
   y = divide(ctx, body, y - ROW + GAP) + TYPE.label
 
-  // --- the camera. `pointer` is the one field here that is a bug detector
-  //     rather than a statistic: UNLOCKED is why the camera "died".
+  // --- the camera. `input` is the one field here that is a bug detector
+  //     rather than a statistic: NONE is why the pawn "died".
   const dist = typeof s.cam.dist === 'number' ? s.cam.dist.toFixed(1) : '—'
   y = line(ctx, body, y, 'cam', `${dist}${s.cam.aiming ? ' · aim' : ''}`)
-  y = line(ctx, body, y, 'pointer', s.cam.locked ? 'locked' : 'UNLOCKED', s.cam.locked ? INK_DIM : INK)
+  // `input` reports what decides whether the pawn MOVES, which stopped being
+  // pointer lock the day a pad could engage without one. A controller player
+  // walking around perfectly well used to read UNLOCKED here, which is the
+  // opposite of what a bug detector is for.
+  y = line(
+    ctx,
+    body,
+    y,
+    'input',
+    s.cam.engaged ? (s.cam.byPad ? 'pad' : 'locked') : 'NONE',
+    s.cam.engaged ? INK_DIM : INK,
+  )
   y = divide(ctx, body, y - ROW + GAP) + TYPE.label
 
   // --- net, only when there is any.
@@ -166,7 +177,8 @@ export function statsRev(d: DevInfo): number {
     s.drawCalls,
     s.entities,
     s.bodies,
-    s.cam.locked,
+    s.cam.engaged,
+    s.cam.byPad,
     s.online?.peers ?? null,
     s.online?.behind ?? null,
     s.online?.corrections ?? null,

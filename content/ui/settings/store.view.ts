@@ -54,6 +54,8 @@ export const KEY = {
   invertY: 'input.invertY',
   padDeadzone: 'input.padDeadzone',
   padCurve: 'input.padCurve',
+  rumble: 'input.rumble',
+  rumbleIntensity: 'input.rumbleIntensity',
 } as const
 
 /** Every player-facing default in one place, so "reset to defaults" has
@@ -71,6 +73,10 @@ export const DEFAULTS = {
   invertY: false,
   padDeadzone: 0.12,
   padCurve: 1.6,
+  /** On by default: a pad that never rumbles reads as a pad that is not
+   *  working, which is a support question rather than a preference. */
+  rumble: true,
+  rumbleIntensity: 1,
 } as const
 
 export const settings = {
@@ -82,6 +88,9 @@ export const settings = {
   invertY: () => bool(KEY.invertY, DEFAULTS.invertY),
   padDeadzone: () => Math.max(0, Math.min(0.4, num(KEY.padDeadzone, DEFAULTS.padDeadzone))),
   padCurve: () => Math.max(1, Math.min(3, num(KEY.padCurve, DEFAULTS.padCurve))),
+  rumble: () => bool(KEY.rumble, DEFAULTS.rumble),
+  rumbleIntensity: () =>
+    Math.max(0, Math.min(1.5, num(KEY.rumbleIntensity, DEFAULTS.rumbleIntensity))),
 }
 
 /** Clear every player setting. Bindings are reset separately — a player who
@@ -95,4 +104,6 @@ export function resetAll(): void {
   setBool(KEY.invertY, DEFAULTS.invertY)
   setNum(KEY.padDeadzone, DEFAULTS.padDeadzone)
   setNum(KEY.padCurve, DEFAULTS.padCurve)
+  setBool(KEY.rumble, DEFAULTS.rumble)
+  setNum(KEY.rumbleIntensity, DEFAULTS.rumbleIntensity)
 }

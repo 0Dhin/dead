@@ -8,7 +8,7 @@
  */
 
 import { ContextStack, type ActionSpec, type DeviceKind } from './actions'
-import { bindingLabel, type Binding, type Bindings } from './bindings'
+import { bindingLabel, classOf, type Binding, type Bindings } from './bindings'
 import type { GamepadReader } from './gamepad'
 
 /** Everything the map needs to know about the physical world. */
@@ -137,15 +137,18 @@ export class ActionMap {
     if (!spec) return ''
     const explicit = spec.glyph?.[kind]
     if (explicit) return explicit
-    const wanted = kind === 'pad' ? ['pad', 'padAxis'] : ['key', 'mouse', 'wheel']
-    const b = this.bindings.for(id).find((x) => wanted.includes(x.device))
+    const b = this.bindingsFor(id, kind)[0]
     return b ? bindingLabel(b) : ''
   }
 
-  /** The bindings for one action on one device — what a rebind row shows. */
+  /** The bindings for one action on one device — what a rebind row shows.
+   *
+   *  `DeviceKind` and `BindClass` are the same partition seen from two sides:
+   *  which device the player is HOLDING, and which device an input came from.
+   *  They are deliberately kept as separate types — one is a UI fact and one is
+   *  a table fact — but they agree by construction here, in one place. */
   bindingsFor(id: string, kind: DeviceKind): readonly Binding[] {
-    const wanted = kind === 'pad' ? ['pad', 'padAxis'] : ['key', 'mouse', 'wheel']
-    return this.bindings.for(id).filter((b) => wanted.includes(b.device))
+    return this.bindings.for(id).filter((b) => classOf(b) === kind)
   }
 }
 

@@ -108,6 +108,59 @@ retuning it.
 The contract, asserted at every window size: `next()` never dead-ends, never
 returns a disabled id, and **every enabled node reaches every other**.
 
+## Addendum — pointer lock is a mouse affordance, not a definition of focus
+
+The original cut gated the sim frame on pointer lock: `sample()` returned a
+neutral frame whenever `!locked`. That was correct for as long as the mouse was
+the only way to play, and it made the gamepad **unusable on its own** — which
+the first draft of this ADR did not notice, because nothing about the gamepad
+code is wrong.
+
+Lock is granted by *clicking the canvas*. There is no way to request it from a
+controller. So a player holding only a pad could look around perfectly — the
+look accumulator is written in `pump()`, which runs outside the gate — while
+the pawn never moved. Everything pointed at the pad path, and the pad path was
+fine. **The whole feature was one boolean away from working and the boolean was
+somewhere else.**
+
+`Engagement` (`input/engagement.ts`) replaces it: `engaged = locked || pad`.
+Lock is now *one* way to have the player's input, not the meaning of it. Only
+`engaged` gates sim-facing behaviour; the genuinely mouse-shaped concerns —
+raw look deltas, the wheel, click-to-place tools — still ask `locked`, because
+for those it remains the right question.
+
+Three things this turned up that were not obvious going in:
+
+- **It has to be a latch, not a read of the active device.** The obvious
+  spelling is `locked || device.kind === 'pad'`, and it fails nastily:
+  `DeviceTracker` flips to `kbm` on *any* keydown, so a pad player who bumped a
+  key would have the pawn freeze under them until they touched the stick again.
+  Unreproducible by whoever reports it.
+- **Taking the lock must clear the pad latch.** Otherwise a session that ever
+  touched a pad stays engaged forever, and releasing the lock later leaves the
+  game accepting input with no cursor and no capture — clicks going to the page
+  while the pawn still walks.
+- **Focus loss needed handling that nothing previously needed.** Pointer lock
+  did that job by accident: the browser releases it on blur and the gate hung
+  off it. A pad engagement has no such reflex, and an unfocused-but-visible
+  window keeps animating — so alt-tabbing with the stick pushed left the pawn
+  walking, and tabbing away to type drove it with the sentence. That second one
+  exists only because keys are deliberately tracked while unlocked so the
+  in-scene menu is operable, which is the kind of interaction between two
+  correct decisions that no amount of reading either one finds.
+
+The state machine is four transitions and is asserted in
+`packages/client/test/engagement.test.ts` rather than exercised through a DOM.
+That is why it is a class of its own and not four lines inside the event
+handlers: the rule was previously smeared across `pointerlockchange`, `keydown`,
+`pump` and the sample gate, where it could not be stated in one place, let alone
+tested.
+
+The dev readout now reports `input: locked | pad | NONE` where it used to say
+`pointer: locked | UNLOCKED`. It was a bug detector, and after this change the
+old field would have read `UNLOCKED` at a controller player who was walking
+around perfectly well.
+
 ## Consequences
 
 - **The framework ships a working scheme** (`STOCK_SCHEME`), for the same

@@ -3,6 +3,8 @@ import { ActionMap, type RawInput } from './map'
 import { Bindings } from './bindings'
 import { GamepadReader } from './gamepad'
 import { DeviceTracker } from './devices'
+import { Engagement } from './engagement'
+import { Rumble } from './rumble'
 import { STOCK_SCHEME, type ControlScheme } from './stock'
 
 const SENSITIVITY = 0.0023
@@ -27,12 +29,32 @@ const wrapYaw = (a: number): number => a - Math.round(a / (Math.PI * 2)) * Math.
  * **Rebinding cannot desync.** A binding decides only which physical input sets
  * which `Buttons` bit, and the bits are all the sim ever sees, so it is outside
  * the determinism domain entirely.
+ *
+ * **What gates the sim is {@link engaged}, not pointer lock.** Lock is a mouse
+ * affordance — there is no way to request it from a controller — so gating on
+ * it alone made the game unplayable on a pad while looking, from the code, as
+ * though controller support were complete.
  */
 export class InputController {
   yaw = 0
   pitch = 0
-  /** Look sensitivity multiplier — aiming tightens it (set per frame). */
+  /**
+   * SITUATIONAL look scale — aiming tightens it. Set per frame by the app.
+   *
+   * Deliberately separate from {@link lookSens}: they are two different kinds
+   * of number that happen to multiply. One is the player's preference and must
+   * survive a reload; the other is the game's opinion about right now and is
+   * rewritten every frame. Folding them into one field means whichever writes
+   * last wins, and the loser is silently the player's setting.
+   */
   sensScale = 1
+  /** The player's look sensitivity, from the settings screen. Applies to the
+   *  mouse; the pad's equivalent is `pad.tuning.lookSens`, because a stick and
+   *  a mouse do not want the same number. */
+  lookSens = 1
+  /** Invert the vertical look. Applies to the MOUSE — the pad reads
+   *  `pad.tuning.invertY`, and both are driven from the one setting. */
+  invertY = false
   private keys = new Set<string>()
   /**
    * Codes that went DOWN since the last `pump()`, whether or not they are
@@ -52,7 +74,21 @@ export class InputController {
   /** The wheel's -1/0/1 for THIS frame, latched at `sample` — a binding needs
    *  to ask about it more than once without consuming it. */
   private wheelStep = 0
-  locked = false
+  /** Who has the player's input, and why (see {@link Engagement}). */
+  readonly focus = new Engagement()
+
+  /** Pointer-lock state — still the right question for the genuinely
+   *  mouse-shaped concerns: raw look deltas, the wheel, click-to-place. */
+  get locked(): boolean {
+    return this.focus.locked
+  }
+
+  /** Does input reach the SIM? Lock is one way to satisfy this, a pad in hand
+   *  is the other. Gate sim-facing behaviour on this, never on `locked`. */
+  get engaged(): boolean {
+    return this.focus.engaged
+  }
+
   /** Return true to consume the wheel event (e.g. palette cycling). */
   onWheel: ((dir: number) => boolean) | null = null
   /**
@@ -82,6 +118,12 @@ export class InputController {
   readonly actions: ActionMap
   readonly pad = new GamepadReader()
   readonly device = new DeviceTracker()
+  /**
+   * Haptics. The supplier returns null unless the pad is the ACTIVE device, so
+   * a controller plugged in beside someone playing on the keyboard stays
+   * silent without any call site having to remember that.
+   */
+  readonly rumble = new Rumble(() => (this.device.kind === 'pad' ? this.pad.actuator : null))
 
   constructor(el: HTMLElement, scheme: ControlScheme = STOCK_SCHEME) {
     const raw: RawInput = {
@@ -101,7 +143,7 @@ export class InputController {
       if (!this.locked) (el.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => {})
     })
     document.addEventListener('pointerlockchange', () => {
-      this.locked = document.pointerLockElement === el
+      this.focus.setLocked(document.pointerLockElement === el)
       if (!this.locked) {
         this.keys.clear()
         this.mouseButtons = 0
@@ -110,15 +152,17 @@ export class InputController {
     document.addEventListener('mousemove', (e) => {
       if (!this.locked) return
       this.device.noteKbm()
-      this.yaw = wrapYaw(this.yaw - e.movementX * SENSITIVITY * this.sensScale)
-      this.pitch = clamp(this.pitch - e.movementY * SENSITIVITY * this.sensScale, -MAX_PITCH, MAX_PITCH)
+      const s = SENSITIVITY * this.sensScale * this.lookSens
+      this.yaw = wrapYaw(this.yaw - e.movementX * s)
+      this.pitch = clamp(this.pitch + (this.invertY ? 1 : -1) * e.movementY * s, -MAX_PITCH, MAX_PITCH)
     })
     document.addEventListener('keydown', (e) => {
       // Tracked whether or not the pointer is locked, which is the change the
       // in-scene menu needs: a modal screen is operated with the pointer FREE,
       // so gating key state on the lock would make the whole UI keyboard-dead.
-      // Nothing leaks into the sim from it — `sample()` returns neutral while
-      // unlocked, exactly as clearing the set used to achieve.
+      // What stops it leaking into the sim is the `engaged` gate in `sample()`
+      // plus the `blur` handler below — NOT the lock, which stopped being the
+      // whole answer the moment a pad could engage without one.
       this.keys.add(e.code)
       this.keyPulse.add(e.code)
       this.device.noteKbm()
@@ -127,6 +171,16 @@ export class InputController {
       if (e.code === 'Space' || e.code === 'Tab') e.preventDefault()
     })
     document.addEventListener('keyup', (e) => this.keys.delete(e.code))
+    // Losing focus drops pad engagement and every held key — the transition
+    // pointer lock used to cover by accident. See `Engagement`.
+    window.addEventListener('blur', () => {
+      this.focus.dropFocus()
+      this.keys.clear()
+      this.mouseButtons = 0
+      // A pad left buzzing after the window goes away has no way to stop
+      // itself — nothing is running to end the effect.
+      this.rumble.reset()
+    })
     el.addEventListener('mousedown', (e) => {
       this.device.noteKbm()
       this.mousePulse |= 1 << e.button
@@ -173,6 +227,7 @@ export class InputController {
     this.pad.poll()
     if (this.pad.touched) {
       this.device.notePad()
+      this.focus.notePad()
       // Right stick drives look on the same accumulator the mouse writes, so
       // everything downstream — the camera, the aim ray, recoil — is blind to
       // which device the player is holding.
@@ -194,7 +249,7 @@ export class InputController {
     // pawn to face north the moment a menu opened.
     f.yaw = this.yaw
     f.pitch = this.pitch
-    if (this.suspended || !this.locked) {
+    if (this.suspended || !this.engaged) {
       this.wheelAccum = 0
       return f
     }

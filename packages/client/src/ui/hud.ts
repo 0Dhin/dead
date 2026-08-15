@@ -68,6 +68,13 @@ export interface HudStats {
     /** Pointer-lock state as the input layer sees it — when the camera "dies",
      *  UNLOCKED here means the browser dropped capture (events gated off). */
     locked: boolean
+    /** Whether input actually reaches the SIM — `locked` or a pad in hand.
+     *  These two came apart when the pad stopped needing pointer lock, and the
+     *  readout has to show the one that decides whether the pawn moves, or it
+     *  reports UNLOCKED at a controller player who is walking around fine. */
+    engaged: boolean
+    /** Engaged, but by the pad rather than by the lock. */
+    byPad: boolean
     target?: number
     dist?: number
     collided?: number | null
@@ -427,7 +434,7 @@ export class DomHud {
         ? ` · clipped ${s.cam.collided.toFixed(2)}${s.cam.clipEnt !== null ? ` by ent ${s.cam.clipEnt}` : ''}`
         : '') +
       (s.cam.aiming ? ' · aim' : '') +
-      (s.cam.locked ? '' : ' · UNLOCKED') + '\n'
+      (s.cam.engaged ? (s.cam.byPad ? ' · pad' : '') : ' · NO INPUT') + '\n'
     if (s.online) {
       const ns = s.online.netSim
       text +=

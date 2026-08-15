@@ -16,7 +16,7 @@
  */
 
 import { NavRepeat, hash, panelAt, rect, stickDir, type Dir, type FocusGraph, type Panel, type Rect, type UiSurface } from '@schizo/ui'
-import type { ActionMap, Binding, DeviceKind } from '@schizo/client'
+import { PadCapture, type ActionMap, type Binding, type DeviceKind } from '@schizo/client'
 import {
   clampOffset,
   menuChrome,
@@ -62,6 +62,10 @@ export class MenuShell {
   /** Non-null while a rebind row is waiting for the next input. */
   private capturing: string | null = null
   private captureOff: (() => void) | null = null
+  private readonly padCapture = new PadCapture()
+  /** The last bind that landed on top of another verb, shown on its own row
+   *  until the player rebinds something else. */
+  private conflict: { action: string; with: string[] } | null = null
   private rev = 1
 
   constructor(
@@ -134,7 +138,15 @@ export class MenuShell {
   update(dt: number, map: ActionMap): boolean {
     if (map.pressed('menu')) this.toggle()
     if (!this.open) return false
-    if (this.capturing !== null) return true
+    // A capture owns input entirely — every key, click and button is a
+    // candidate binding rather than a menu verb. It used to `return true` and
+    // do nothing else, which made it a TRAP on a controller: the keyboard and
+    // mouse listeners were the only way to finish, so a pad player who opened a
+    // rebind row was stuck in it with no pad input that could get them out.
+    if (this.capturing !== null) {
+      this.pollCapture(dt, map)
+      return true
+    }
 
     if (map.pressed('back')) {
       this.setOpen(false)
@@ -309,20 +321,18 @@ export class MenuShell {
    */
   private startCapture(action: string): void {
     this.capturing = action
+    this.padCapture.reset()
+    this.conflict = null
     this.bump()
-    const finish = (b: Binding | null): void => {
-      if (b && this.capturing) this.map?.bindings.set(this.capturing, [b])
-      this.stopCapture()
-    }
     const onKey = (e: KeyboardEvent): void => {
       e.preventDefault()
       e.stopPropagation()
-      finish(e.code === 'Escape' ? null : { device: 'key', code: e.code })
+      this.finishCapture(e.code === 'Escape' ? null : { device: 'key', code: e.code })
     }
     const onMouse = (e: MouseEvent): void => {
       e.preventDefault()
       e.stopPropagation()
-      finish({ device: 'mouse', code: e.button })
+      this.finishCapture({ device: 'mouse', code: e.button })
     }
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('mousedown', onMouse, true)
@@ -330,6 +340,39 @@ export class MenuShell {
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('mousedown', onMouse, true)
     }
+  }
+
+  /** The pad's half of a capture, and the deadline. Polled from `update`
+   *  because a gamepad fires no events for a listener to hang off. */
+  private pollCapture(dt: number, map: ActionMap): void {
+    const b = this.padCapture.poll(map.pad, dt)
+    if (b) {
+      this.finishCapture(b)
+      return
+    }
+    // The timeout is the pad's only cancel — see `CAPTURE_TIMEOUT`. Repainting
+    // every frame while it counts down is the one place this UI does that, and
+    // it is worth it: a screen that says "press any key" with no way out and no
+    // sign of time passing is indistinguishable from a freeze.
+    if (this.padCapture.expired) this.stopCapture()
+    else this.bump()
+  }
+
+  private finishCapture(b: Binding | null): void {
+    const action = this.capturing
+    if (b && action && this.map) {
+      // Per DEVICE, not wholesale. `set(action, [b])` silently deleted the
+      // other device's binding for the same verb — rebinding Jump on the
+      // keyboard threw away its `A` button — and the row shows the glyph for
+      // the device you are holding, so nothing on screen ever said so.
+      this.map.bindings.rebind(action, b)
+      // Reported, not refused. A conflict is worth knowing about and is
+      // sometimes exactly what the player meant; refusing the bind would leave
+      // them staring at a row that ignored them.
+      const clash = this.map.bindings.conflicts(action, b, this.map.all)
+      this.conflict = clash.length > 0 ? { action, with: clash.map((c) => c.label) } : null
+    }
+    this.stopCapture()
   }
 
   private stopCapture(): void {
@@ -402,7 +445,7 @@ export class MenuShell {
       // Values change under the menu without any input — a control the player
       // is not touching (fps, health) still has to repaint when it moves.
       ...this.rows.map((r) =>
-        r.kind === 'info' ? r.value : r.kind === 'control' ? valueText(r.control, device, this.map) : '',
+        r.kind === 'info' ? r.value : r.kind === 'control' ? valueText(r.control, this.map) : '',
       ),
     )
   }
@@ -490,7 +533,7 @@ export class MenuShell {
     shown.forEach((r, i) => {
       const rr = this.rowRects[i]
       if (!rr) return
-      this.paintRow(ctx, rr, r, i, device)
+      this.paintRow(ctx, rr, r, i)
     })
     moreMark(ctx, column, this.rowOffset > 0, this.rowOffset + shown.length < this.rows.length)
 
@@ -506,13 +549,7 @@ export class MenuShell {
     this.focusRect = this.focusId ? (f.graph.node(this.focusId)?.rect ?? null) : null
   }
 
-  private paintRow(
-    ctx: CanvasRenderingContext2D,
-    r: Rect,
-    model: MenuRow,
-    index: number,
-    device: DeviceKind,
-  ): void {
+  private paintRow(ctx: CanvasRenderingContext2D, r: Rect, model: MenuRow, index: number): void {
     const focused = this.focusId === `row:${index}`
     if (model.kind === 'note') {
       // Group headings and empty states share this: quiet, unfocusable, and a
@@ -570,15 +607,33 @@ export class MenuShell {
     }
     // rebind
     const capturing = this.capturing === c.action
-    const text = capturing ? 'Press any key…' : (this.map?.glyph(c.action, device) || 'Unbound')
+    // BOTH devices on one row. A row that showed only the device you happen to
+    // be holding cannot show you that you have just overwritten the other one,
+    // and it was the surface that made the wholesale-replace bug invisible.
+    // Two glyphs also keep the row count where it is — sixteen rows already
+    // only fits four on a landscape phone, so splitting Keybinds into a
+    // keyboard list and a pad list would lean harder on the windowing than the
+    // information is worth.
+    const kbm = this.map?.glyph(c.action, 'kbm') ?? ''
+    const pad = this.map?.glyph(c.action, 'pad') ?? ''
+    const bound = [kbm, pad].filter(Boolean).join(' · ')
+    const text = capturing
+      ? `Press any input… ${Math.ceil(this.padCapture.remaining())}`
+      : bound || 'Unbound'
     value(
       ctx,
       text,
       valueRect.x + valueRect.w - SPACE.s3,
       baseline,
-      capturing ? INK : this.map?.glyph(c.action, device) ? INK : INK_FAINT,
+      capturing || bound ? INK : INK_FAINT,
       'right',
     )
+    // The clash is drawn under the LABEL rather than beside the glyphs: the
+    // value cell is where the player is looking for what they just bound, and
+    // clipping the warning off the end of it is how a warning stops existing.
+    if (this.conflict?.action === c.action) {
+      label(ctx, `also ${this.conflict.with.join(', ')}`, r.x + SPACE.s3, baseline + TYPE.label + 2, INK_FAINT)
+    }
   }
 
   private paintFooter(ctx: CanvasRenderingContext2D, chrome: MenuChrome, device: DeviceKind): void {
@@ -600,11 +655,7 @@ export class MenuShell {
   }
 }
 
-function valueText(
-  c: import('../settings/schema.view').Control,
-  device: DeviceKind,
-  map: ActionMap | null,
-): string {
+function valueText(c: import('../settings/schema.view').Control, map: ActionMap | null): string {
   switch (c.kind) {
     case 'choice':
       return String(c.get())
@@ -613,7 +664,11 @@ function valueText(
     case 'slider':
       return c.format(c.get())
     case 'rebind':
-      return map?.glyph(c.action, device) ?? ''
+      // BOTH glyphs, because both are drawn. Keying the repaint on the active
+      // device's glyph alone would mean rebinding on the pad while holding a
+      // keyboard changed the row and did not repaint it — the row is only
+      // stale until something else moves, which is the worst kind of wrong.
+      return `${map?.glyph(c.action, 'kbm') ?? ''}|${map?.glyph(c.action, 'pad') ?? ''}`
   }
 }
 

@@ -143,9 +143,46 @@ construction and the CONTENT stamp does not move.
   70 px up over a row 380 px away and perfectly level. Asserted at ten window
   sizes: no dead ends, and every node reaches every other.
 
-**Not verified:** no gamepad has been plugged into this. `hang.ts` and
-`vault.ts` threshold the stick at `> 0.5`, so a hesitant push will silently fail
-to mantle — a feel call for hardware.
+### …and a pad can now actually play
+
+The table above was written the day the input layer landed and was true about
+the input layer. It was not true about the game: four gaps sat between "the pad
+code is correct" and "a controller player can play", and every one of them was
+silent.
+
+- **Pointer lock gated the sim frame**, and there is no way to request lock from
+  a pad. A controller player could look around — the look accumulator runs in
+  `pump()`, outside the gate — while the pawn never moved. `Engagement` replaces
+  it: `engaged = locked || pad in hand`, with a latch rather than a live device
+  read (a live read freezes the pawn when a pad player bumps a key), the latch
+  cleared when a click takes the lock, and a `blur` handler doing the focus job
+  that pointer lock used to do by accident. ADR 0018's addendum.
+- **Rebinding destroyed the other device's binding.** The capture called
+  `set(action, [b])` — the whole list — so rebinding Jump on the keyboard threw
+  away its `A`. Invisible, because the row shows the glyph for the device you
+  are holding. `Bindings.rebind()` replaces per device class, and rows now show
+  both glyphs.
+- **A rebind row was a trap on a pad.** Capture listened for `keydown` and
+  `mousedown` only and `update()` returned early, so a pad player who opened one
+  was stuck with no input that could get them out. `PadCapture` polls, arms on
+  an at-rest pad (or it binds the `A` that opened the row, every time), and
+  times out at 5 s because Escape is the only cancel and a controller has none.
+- **Four settings did nothing.** Look sensitivity, invert Y, stick deadzone and
+  response curve each had a key, a default, a reader, a menu row and no consumer
+  — `GamepadReader.tuning` was never assigned. Every test passed; the store
+  suite proves a reader EXISTS, which was never the question. It now scans for a
+  call site.
+
+`conflicts()` also went from written-and-never-called to running after every
+bind, naming the clashing verbs under the row. Reported, not refused.
+
+**Still not verified, and this is the honest part:** no gamepad has been plugged
+into this yet. Everything above is proven headlessly against a fake pad
+(`fixture-pad.ts`) — which is real coverage of the logic and none at all of the
+feel. Deadzone weight, curve at fine aim, nav repeat on a stick, and whether the
+prompts read right are all owed to hardware. So is `hang.ts` / `vault.ts`
+thresholding the stick at `> 0.5`: a hesitant push will silently fail to mantle,
+and the fix is a feel call, not an edit.
 
 ---
 

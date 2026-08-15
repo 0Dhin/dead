@@ -325,6 +325,32 @@ export class ColdLightHud implements Hud {
     const map = input.actions
     const device = input.device.kind
 
+    // --- the input settings, applied.
+    //
+    // These four were stored, persisted, listed in the menu and read back by
+    // it, and NOTHING consumed them: `GamepadReader.tuning` was never assigned
+    // and `sensScale` was owned by the aim-down-sights tighten. Moving the
+    // sensitivity slider did nothing at all, and every test passed — the store
+    // suite proves a key has a default and a reader, which it did; it cannot
+    // see that no code calls the reader.
+    //
+    // Applied every frame rather than on change because a setting is a plain
+    // localStorage key with no change event (the dev sidebar writes the same
+    // keys), and four reads of a cached string is not a cost worth a
+    // subscription mechanism.
+    input.lookSens = settings.lookSens()
+    input.invertY = settings.invertY()
+    const pad = input.pad.tuning
+    pad.deadzone = settings.padDeadzone()
+    pad.curve = settings.padCurve()
+    // One setting, two devices. A player who inverts their look means it for
+    // whatever is in their hands, and two toggles is a way to end up inverted
+    // on one device and not the other with no clue why.
+    pad.invertY = input.invertY
+    pad.lookSens = input.lookSens
+    input.rumble.tuning.enabled = settings.rumble()
+    input.rumble.tuning.intensity = settings.rumbleIntensity()
+
     // --- the menu owns input while it is open, and the sim gets a NEUTRAL
     //     frame rather than silence (see shell.view.ts).
     const menuOpen = this.menu?.update(state.dt, map) ?? false

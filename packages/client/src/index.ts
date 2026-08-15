@@ -54,10 +54,21 @@ export { InputController } from './input/input'
 // The action layer (ADR 0018). A world supplies its scheme through
 // `SchizoAppOptions.bindings`; its UI reads the live map off `HudControls`.
 export { ContextStack, type ActionSpec, type ActionMode, type DeviceKind } from './input/actions'
-export { Bindings, bindingLabel, type Binding, type BindDevice, type BindingTable } from './input/bindings'
+export {
+  Bindings,
+  bindingLabel,
+  classOf,
+  type BindClass,
+  type Binding,
+  type BindDevice,
+  type BindingTable,
+} from './input/bindings'
+export { PadCapture, CAPTURE_TIMEOUT } from './input/capture'
+export { Rumble, type Actuator, type RumbleTuning } from './input/rumble'
 export { ActionMap, type RawInput } from './input/map'
 export { GamepadReader, type PadTuning } from './input/gamepad'
 export { DeviceTracker } from './input/devices'
+export { Engagement } from './input/engagement'
 export { STOCK_ACTIONS, STOCK_BINDINGS, STOCK_SCHEME, type ControlScheme } from './input/stock'
 // The Authority seam (ADR 0002). `Authority` is the interface every
 // game talks to; the two implementations are chosen by `net` in the config.

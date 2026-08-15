@@ -180,6 +180,34 @@ the determinism domain. So:
   [CLAUDE.md](../CLAUDE.md)'s altitude rule before you go there, and check the
   verb isn't already one of the existing bits under a different name.
 
+**Give it a pad binding, or a controller player cannot do it.** `ui-controller.test.ts`
+fails on any non-`fixed` sim verb that no pad input reaches — the failure it
+exists to prevent is a verb that simply never happens for those players, with
+nothing on screen to say so.
+
+### How a rebind actually lands
+
+Worth knowing before touching `MenuShell`'s capture, because two of the three
+rules here were bugs first.
+
+- **`Bindings.rebind()`, never `set()`.** `rebind` replaces only the bindings
+  of the captured input's own device class and keeps the other. `set()` replaces
+  the list wholesale, which is how rebinding Jump on the keyboard silently
+  deleted its `A` button — invisible, because a row showed the glyph for the
+  device you were holding, which is the device you had just rebound.
+- **A capture must arm before it captures.** `A` confirms the rebind row and is
+  still held on the frame capture starts, so `PadCapture` waits for the pad to
+  be at rest first. Without it the screen binds `A` to everything, every time,
+  and reads as broken rather than as an edge-detection bug.
+- **The pad's only cancel is the timeout** (`CAPTURE_TIMEOUT`, 5 s, shown
+  counting down). Escape cancels and a controller has none; reserving a pad
+  button for cancel would mean one button that can never be bound, on the device
+  with the fewest.
+
+Conflicts are **reported, not refused** — `conflicts()` runs after the bind and
+the clashing verbs are named under the row. Refusing would leave the player
+looking at a row that ignored them.
+
 ---
 
 ## What will bite you
@@ -213,6 +241,20 @@ for the tilt.
 false`. Each is a boundary between display-referred and linear, and crossing
 any of them wrongly halves your mid-tones. All three are commented at their
 own call sites.
+
+**Pointer lock is not what decides whether input reaches the sim.** `engaged` is
+(`locked || pad in hand`), and gating on `locked` alone is what made the game
+unplayable on a controller while every piece of gamepad code was correct — there
+is no way to request lock from a pad. Gate sim-facing behaviour on `engaged`;
+keep `locked` for the genuinely mouse-shaped things (raw look deltas, the wheel,
+click-to-place). ADR 0018's addendum has the three transitions and why it is a
+latch rather than a read of the active device.
+
+**A settings reader is not a settings consumer.** Four controls shipped with a
+key, a default, a reader, a row in the menu and no code anywhere that applied
+them; every test passed, and moving the sensitivity slider did nothing.
+`ui-settings.test.ts` now scans for a call site, because that bug is only
+visible from outside the store.
 
 **Rebinding cannot desync**, so do not treat the input layer as sim-adjacent.
 Only `InputFrame` crosses the wire and the engine carries `Buttons` bits
@@ -275,7 +317,10 @@ keyed to the normal is the cheapest honest version), not with more geometry.
 |---|---|
 | `packages/ui/test/focus.test.ts` | No dead ends; every node reaches every other |
 | `packages/ui/test/rect.test.ts` | Splits lose no space; nothing goes negative |
-| `packages/client/test/actions.test.ts` | Every key still sets the bit it always did |
+| `packages/client/test/actions.test.ts` | Every key still sets the bit it always did; a rebind keeps the other device |
+| `packages/client/test/engagement.test.ts` | A pad alone can play; changing device hands over cleanly |
+| `packages/client/test/capture.test.ts` | A capture never eats the button that opened it |
+| `site/test/ui-controller.test.ts` | Every verb, and the whole menu, reachable on a pad |
 | `site/test/ui-layout.test.ts` | Fits, no overlap, navigable — at ten window sizes |
 | `site/test/ui-tokens.test.ts` | No chroma in chrome; the type scale can carry rank |
 | `site/test/ui-settings.test.ts` | Schema round-trips; no orphan keys |

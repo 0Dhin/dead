@@ -36,6 +36,21 @@ export interface Binding {
  *  and a pad binding for the same verb live side by side. */
 export type BindingTable = Readonly<Record<string, readonly Binding[]>>
 
+/**
+ * Which half of an action's bindings an input belongs to.
+ *
+ * This exists because "the bindings for this action" is almost never the right
+ * question — "the bindings for this action ON THIS DEVICE" is. A rebind row
+ * shows one device's binding, a prompt draws one device's glyph, and a capture
+ * replaces one device's binding while leaving the other alone. The split was
+ * previously spelled out as an inline `['pad', 'padAxis']` array at each of
+ * those call sites, which is three chances to disagree about what a device is.
+ */
+export type BindClass = 'kbm' | 'pad'
+
+export const classOf = (b: Binding): BindClass =>
+  b.device === 'pad' || b.device === 'padAxis' ? 'pad' : 'kbm'
+
 const STORE_KEY = 'schizo.setting.bindings'
 
 function sameBinding(a: Binding, b: Binding): boolean {
@@ -120,6 +135,25 @@ export class Bindings {
   set(actionId: string, bindings: readonly Binding[]): void {
     this.overrides[actionId] = [...bindings]
     this.save()
+  }
+
+  /**
+   * Apply a captured input, replacing only what it competes with.
+   *
+   * The rebinding screen used to call `set(action, [captured])` — one binding,
+   * wholesale — and that **silently destroyed the other device's binding**.
+   * Rebinding Jump from Space to KeyJ deleted its `A` button; rebinding it on
+   * the pad deleted the key. Invisible, because a rebind row shows the glyph
+   * for the device you are holding, which is the device you just rebound.
+   *
+   * Replacing per device class is what a player means by "change this": the
+   * keyboard binding for a verb and the pad binding for it are two settings
+   * that happen to share a row, not one setting with two spellings.
+   */
+  rebind(actionId: string, captured: Binding): void {
+    const cls = classOf(captured)
+    const kept = this.for(actionId).filter((b) => classOf(b) !== cls)
+    this.set(actionId, [...kept, captured])
   }
 
   reset(actionId: string): void {

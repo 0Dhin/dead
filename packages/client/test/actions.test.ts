@@ -3,19 +3,7 @@ import { Buttons } from '@schizo/engine'
 import { ActionMap, type RawInput } from '../src/input/map'
 import { Bindings } from '../src/input/bindings'
 import { STOCK_ACTIONS, STOCK_BINDINGS } from '../src/input/stock'
-import type { GamepadReader } from '../src/input/gamepad'
-
-/** A pad that is present but untouched, unless a test says otherwise. */
-function fakePad(): GamepadReader & { down: Set<number>; axes: number[] } {
-  const down = new Set<number>()
-  const axes: number[] = [0, 0, 0, 0]
-  return {
-    down,
-    axes,
-    button: (i: number) => down.has(i),
-    axisRaw: (i: number) => axes[i] ?? 0,
-  } as unknown as GamepadReader & { down: Set<number>; axes: number[] }
-}
+import { PAD, fakePad } from './fixture-pad'
 
 function harness() {
   const keys = new Set<string>()
@@ -173,9 +161,83 @@ describe('edges', () => {
 
   it('reads the pad through the same actions as the keyboard', () => {
     const h = harness()
-    h.pad.down.add(0) // A
+    h.pad.press(PAD.A)
     h.step()
     expect(h.map.bits()).toBe(Buttons.JUMP)
+  })
+})
+
+describe('the pad is analog, and the boolean layer has to cope', () => {
+  it('reads a trigger as a button only past the threshold', () => {
+    // A trigger is an axis wearing a button's clothes. Some drivers only set
+    // `pressed` at the very end of the travel, so the reader thresholds
+    // `value` instead — which means a half-pull is genuinely not a press.
+    const h = harness()
+    h.pad.trigger(PAD.RT, 0.3)
+    h.step()
+    expect(h.map.bits(), 'a light pull fired').toBe(0)
+    h.pad.trigger(PAD.RT, 0.6)
+    h.step()
+    expect(h.map.bits()).toBe(Buttons.GRAB)
+  })
+
+  it('deadzones the stick radially, so it has no corners', () => {
+    // Per-axis would carve a SQUARE hole out of a round stick: a diagonal push
+    // registers while a cardinal one of the same magnitude does not. Both of
+    // these have magnitude 0.1, comfortably inside the 0.12 deadzone, so both
+    // must read as nothing.
+    const pad = fakePad()
+    pad.stickTo(0, 0.1, 0)
+    expect(pad.stick(0)).toEqual([0, 0])
+    pad.stickTo(0, 0.0707, 0.0707)
+    expect(pad.stick(0)).toEqual([0, 0])
+  })
+
+  it('rescales past the deadzone rather than jumping to it', () => {
+    // Without the rescale the output leaps from 0 to `deadzone` the instant the
+    // stick crosses — a visible lurch at the start of every movement, which is
+    // the exact thing the deadzone was added to remove.
+    const pad = fakePad({ curve: 1 })
+    pad.stickTo(0, 0.1201, 0)
+    const [x] = pad.stick(0)
+    expect(x).toBeGreaterThan(0)
+    expect(x, 'output jumped to the deadzone value').toBeLessThan(0.01)
+  })
+
+  it('reaches full deflection at full push', () => {
+    const pad = fakePad()
+    pad.stickTo(0, 0, -1)
+    const [x, y] = pad.stick(0)
+    expect(x).toBeCloseTo(0, 6)
+    expect(y).toBeCloseTo(-1, 6)
+  })
+
+  it('goes cold when the pad is unplugged mid-hold', () => {
+    // The failure this guards is a pad yanked out while a verb is held. The
+    // reader must report nothing rather than the last thing it saw — a stuck
+    // bit here is a pawn that sprints into the horde by itself.
+    const h = harness()
+    h.pad.press(PAD.A)
+    h.step()
+    expect(h.map.bits()).toBe(Buttons.JUMP)
+    h.pad.disconnect()
+    h.step()
+    expect(h.map.bits()).toBe(0)
+  })
+
+  it('reports `touched` only for real input, not for merely being plugged in', () => {
+    // The active-device switch hangs off this: a pad sitting on the desk must
+    // not steal the prompts from the keyboard someone is typing on. That is the
+    // common case, not the exotic one.
+    const pad = fakePad()
+    pad.poll()
+    expect(pad.touched).toBe(false)
+    pad.stickTo(0, 0.05, 0) // noise, below the raw threshold
+    pad.poll()
+    expect(pad.touched, 'stick noise counted as input').toBe(false)
+    pad.stickTo(0, 0.6, 0)
+    pad.poll()
+    expect(pad.touched).toBe(true)
   })
 })
 
@@ -195,6 +257,66 @@ describe('rebinding', () => {
     h.step()
     expect(h.map.bits()).toBe(Buttons.LIGHT)
     expect(h.map.bindings.isDefault('lights')).toBe(true)
+  })
+
+  it('replaces only the device you rebound, and keeps the other', () => {
+    // The bug this pins: `set(action, [captured])` replaced the whole list, so
+    // rebinding Jump on the keyboard silently deleted its `A` button. It was
+    // invisible because a rebind row shows the glyph for the device you are
+    // holding — which is the device you just rebound, so it looked right.
+    const h = harness()
+    expect(h.map.glyph('jump', 'kbm')).toBe('Space')
+    expect(h.map.glyph('jump', 'pad')).toBe('A')
+
+    h.map.bindings.rebind('jump', { device: 'key', code: 'KeyJ' })
+    expect(h.map.glyph('jump', 'kbm')).toBe('J')
+    expect(h.map.glyph('jump', 'pad'), 'the pad binding was destroyed').toBe('A')
+
+    h.pad.press(PAD.A)
+    h.step()
+    expect(h.map.bits(), 'A stopped jumping').toBe(Buttons.JUMP)
+  })
+
+  it('replaces the pad binding without touching the keyboard', () => {
+    // R3 is one of the two pad buttons the stock scheme leaves free, so this
+    // isolates the replacement from any conflict.
+    const h = harness()
+    h.map.bindings.rebind('jump', { device: 'pad', code: PAD.R3 })
+    expect(h.map.glyph('jump', 'kbm')).toBe('Space')
+    expect(h.map.glyph('jump', 'pad')).toBe('R3')
+    h.pad.press(PAD.A)
+    h.step()
+    expect(h.map.bits(), 'A still jumps after being rebound away').toBe(0)
+    h.pad.releaseAll()
+    h.pad.press(PAD.R3)
+    h.step()
+    expect(h.map.bits()).toBe(Buttons.JUMP)
+  })
+
+  it('lets a player bind onto an occupied button, and can say who else is there', () => {
+    // Binding jump onto Y — holster's button — genuinely fires both, and that
+    // is allowed: refusing the bind leaves the player staring at a row that
+    // ignored them. What the screen owes them is a warning, which is what
+    // `conflicts` is for, and it must name the OTHER verb rather than the one
+    // they just set.
+    const h = harness()
+    const clash = h.map.bindings.conflicts('jump', { device: 'pad', code: PAD.Y }, STOCK_ACTIONS)
+    expect(clash.map((c) => c.id)).toEqual(['holster'])
+
+    h.map.bindings.rebind('jump', { device: 'pad', code: PAD.Y })
+    h.pad.press(PAD.Y)
+    h.step()
+    expect(h.map.bits(), 'the double-bind the warning is about').toBe(Buttons.JUMP | Buttons.HOLSTER)
+  })
+
+  it('counts a mouse button as the keyboard half, not a third device', () => {
+    // `fire` ships as LMB + RT. Rebinding it to a key must replace the mouse
+    // button, or the player ends up with two bindings they only asked for one
+    // of — and the row can only show them one.
+    const h = harness()
+    h.map.bindings.rebind('fire', { device: 'key', code: 'KeyF' })
+    expect(h.map.bindingsFor('fire', 'kbm').map((b) => b.code)).toEqual(['KeyF'])
+    expect(h.map.bindingsFor('fire', 'pad').length).toBe(1)
   })
 
   it('shows the right glyph for the active device', () => {

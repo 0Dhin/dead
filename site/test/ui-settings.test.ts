@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { ActionMap, Bindings, STOCK_ACTIONS, STOCK_BINDINGS, type SettingSpec } from '@schizo/client'
 import type { GamepadReader } from '@schizo/client'
@@ -121,5 +122,39 @@ describe('the store', () => {
     // with no reader is a value nothing can ever apply. Both are silent.
     expect(Object.keys(KEY).sort()).toEqual(Object.keys(DEFAULTS).sort())
     expect(Object.keys(DEFAULTS).sort()).toEqual(Object.keys(settings).sort())
+  })
+
+  it('has a CONSUMER for every reader', () => {
+    // The three-lists check above is necessary and was not sufficient. Four
+    // settings — look sensitivity, invert Y, stick deadzone, response curve —
+    // had a key, a default, a reader, a control in the menu and a place in
+    // localStorage, and **nothing applied them**: `GamepadReader.tuning` was
+    // never assigned and `sensScale` belonged to the aim tighten. Every test
+    // here passed. Moving the sensitivity slider did nothing whatsoever.
+    //
+    // A reader nobody calls is the exact shape of that bug, and it is only
+    // visible from outside the store — hence a source scan rather than a type.
+    // `moves.test.ts` uses the same shape for the same reason: some rules are
+    // about code that does NOT exist, and no signature can carry those.
+    const sources = [
+      readFileSync(new URL('../../content/ui/hud/hud.view.ts', import.meta.url), 'utf8'),
+      readFileSync(new URL('../../content/ui/menu/shell.view.ts', import.meta.url), 'utf8'),
+      readFileSync(new URL('../../content/ui/hud/vitals.view.ts', import.meta.url), 'utf8'),
+      readFileSync(new URL('../../content/ui/hud/crosshair.view.ts', import.meta.url), 'utf8'),
+      readFileSync(new URL('../../content/ui/hud/damage.view.ts', import.meta.url), 'utf8'),
+      readFileSync(new URL('../../content/ui/hud/stats.view.ts', import.meta.url), 'utf8'),
+      readFileSync(new URL('../../content/ui/settings/schema.view.ts', import.meta.url), 'utf8'),
+    ].join('\n')
+
+    for (const name of Object.keys(settings)) {
+      // The schema's own `get:` wiring does not count as applying anything —
+      // that is the settings SCREEN reading its own control back, which is
+      // exactly what all four dead settings already did.
+      const applied = sources.replace(/get: settings\.\w+/g, '')
+      expect(
+        applied.includes(`settings.${name}()`),
+        `settings.${name} is read by nothing but the menu — the value is stored and never applied`,
+      ).toBe(true)
+    }
   })
 })

@@ -6,6 +6,8 @@
  * `sample()` already runs once per tick and wants a snapshot.
  */
 
+import type { Actuator } from './rumble'
+
 /** Sticks are noisy at rest, and the noise is not small — an untouched
  *  controller commonly reports 0.02–0.08. Below this, nothing. */
 const DEFAULT_DEADZONE = 0.12
@@ -41,9 +43,38 @@ export class GamepadReader {
   private pad: Gamepad | null = null
   /** Any input at all this poll — drives the active-device switch. */
   touched = false
+  /**
+   * Fires when a pad appears or goes away, with its `Gamepad.id` on connect.
+   *
+   * This exists because the absence of it is expensive in a way that is easy to
+   * underrate: with no acknowledgement anywhere, a player whose pad is not
+   * working cannot tell whether the game has not seen it, the browser has not
+   * seen it, or the operating system has not — and the three have completely
+   * different fixes. One line of feedback collapses that whole search.
+   *
+   * A callback rather than the `gamepadconnected` DOM event because the poll
+   * already knows, and because that event does not fire until the page has had
+   * a gesture — which is precisely the situation where the player is waiting
+   * for a sign that anything is happening.
+   */
+  onChange: ((connected: boolean, id: string) => void) | null = null
+  private wasConnected = false
 
   get connected(): boolean {
     return this.pad !== null
+  }
+
+  /**
+   * The haptic actuator, if this pad has one.
+   *
+   * Read through the reader rather than by handing the `Gamepad` out, because
+   * the snapshot is replaced wholesale on every `poll()` — a caller that
+   * cached the object would be holding a stale pad within a frame, and the
+   * failure (rumble that works until the first reconnect) is a nuisance to
+   * track down.
+   */
+  get actuator(): Actuator | null {
+    return (this.pad as unknown as { vibrationActuator?: Actuator })?.vibrationActuator ?? null
   }
 
   /** Refresh the snapshot. Call once per sample. */
@@ -62,6 +93,11 @@ export class GamepadReader {
     }
     this.pad = found
     this.touched = found !== null && this.anyInput(found)
+    const now = found !== null
+    if (now !== this.wasConnected) {
+      this.wasConnected = now
+      this.onChange?.(now, found?.id ?? '')
+    }
   }
 
   private anyInput(p: Gamepad): boolean {

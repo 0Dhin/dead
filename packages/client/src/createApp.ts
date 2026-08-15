@@ -281,6 +281,22 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     notice = text
     noticeUntil = performance.now() + 4000
   }
+  // Say so when a pad arrives. Without it the only feedback a controller ever
+  // gives is the pawn moving — so a pad that is connected but not working looks
+  // exactly like a pad that is not connected, and the player has no way to tell
+  // which of the OS, the browser or the game is the one not seeing it.
+  input.pad.onChange = (connected, id) => {
+    if (!connected) {
+      showNotice('controller disconnected')
+      // A pad unplugged mid-effect has nothing left running to end it.
+      input.rumble.reset()
+      return
+    }
+    // The id is long and vendor-formatted ("Microsoft Xbox 360 for Windows
+    // Controller (STANDARD GAMEPAD Vendor: 3537 Product: 1014)"); the leading
+    // words are the useful part and the notice line is not wide.
+    showNotice(`controller connected — ${id.replace(/\s*\(.*$/, '').trim().slice(0, 28) || 'gamepad'}`)
+  }
   // PERSISTENT full-width banner for connection truth. A 4 s notice was the
   // only sign a tab had dropped to offline-local, after which it kept taking
   // input as a parallel universe — two such tabs literally show two different
@@ -805,6 +821,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         fx.impact(shot.shotTo, [bx / bl, by / bl, bz / bl], shot.shotHit === 2 ? 'flesh' : 'dust')
       }
       input.addLook((Math.random() - 0.5) * 0.006, 0.017)
+      // Beside the view-kick deliberately: recoil the player SEES and recoil
+      // they FEEL are one event, and splitting them across two call sites is
+      // how they drift apart when one gains a condition.
+      input.rumble.shot(now)
     }
     // --- Taking a hit: OUR pawn's onHit records the landed
     // hit; the tick edge jolts the view away from the source (+yaw = left,
@@ -820,6 +840,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         const right = HIT_OCT_RIGHT[hitInfo.octant] ?? 0
         const punch = Math.min(1.6, Math.max(0.5, hitInfo.amount / 30))
         input.addLook(right * 0.011 * punch, 0.013 * punch)
+        // Same `punch` the view-kick and the HUD wash use, so how hard it felt
+        // and how hard it looked cannot disagree.
+        input.rumble.hit(punch, now)
         hudHitPulse = hitInfo.octant // one HUD damage pulse this frame
       }
     }
@@ -974,8 +997,13 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     if (playerId !== null) {
       aim.frame(world, view.camera, input.yaw, input.pitch, playerId, playerEyePos(1), alpha, {
         // Wielding owns LMB (fire) — don't promise grabs the pawn won't do.
-        grab: drivingId === null && tools.activeId === 'grab' && input.locked && !pawnWielding,
-        interact: drivingId === null && input.locked,
+        //
+        // `engaged`, not `locked`: these two decide whether the player is shown
+        // an interact/grab prompt at all, and a pad player is holding a verb
+        // they can absolutely perform. Gating them on pointer lock left the
+        // controller with a live INTERACT bit and no prompt telling them so.
+        grab: drivingId === null && tools.activeId === 'grab' && input.engaged && !pawnWielding,
+        interact: drivingId === null && input.engaged,
         held: heldInfo,
       })
     }
@@ -1053,7 +1081,14 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         // whatever the last one produced — a quarter-second-stale GPU time is
         // fine for a HUD; per-frame awaiting would stall the loop for nothing.
         gpuMs: view.renderer.info.render.timestamp > 0 ? view.renderer.info.render.timestamp : null,
-        cam: { ...(cameraRig.debug?.() ?? {}), aiming: pawnAiming, clipEnt: camClipEnt, locked: input.locked },
+        cam: {
+          ...(cameraRig.debug?.() ?? {}),
+          aiming: pawnAiming,
+          clipEnt: camClipEnt,
+          locked: input.locked,
+          engaged: input.engaged,
+          byPad: input.focus.byPad,
+        },
         online: online
           ? {
               clientId,

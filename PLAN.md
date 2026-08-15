@@ -52,10 +52,30 @@ Ordered by what gates what, not by size.
 
 COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 
-- [ ] **Plug in a gamepad.** The whole pad path — deadzone feel, the response
-      curve, prompts switching device, menu navigation on a stick — is written
-      and has never been touched by one. First check: `hang.ts` / `vault.ts`
-      threshold the stick at `> 0.5`, so a hesitant push fails to mantle.
+- [ ] **Plug in a gamepad.** The four things that made a pad unplayable are
+      fixed and proven headlessly (STATUS, "a pad can now actually play"); what
+      is left is everything a fake pad cannot have an opinion about — deadzone
+      weight, the response curve at fine aim, nav repeat on a stick, prompts
+      switching device on real hardware. First check after that:
+      `hang.ts` / `vault.ts` threshold the stick at `> 0.5`, so a hesitant push
+      fails to mantle. It is sim code — the fix moves the CONTENT stamp and
+      wants the goldens checked, not assumed.
+- [ ] **Feel-test rumble on hardware.** Built and unit-tested (shot + hit, a
+      strength gate so a light effect cannot cut a heavy one short, toggle and
+      strength slider). The two effect shapes are guesses until somebody holds
+      the pad. → `packages/client/src/input/rumble.ts`
+- [ ] **Stick-centre calibration.** The one pad we have rests at magnitude ~1.0
+      on the left stick, and a radial deadzone measured from (0,0) cannot help a
+      stick whose rest is not (0,0). Wants a decision: auto-capture at connect
+      (with a sanity limit) vs an explicit calibrate action in Controls.
+- [ ] **Pad glyphs are hardcoded Xbox.** A DualSense also reports
+      `mapping: 'standard'`, so a PS player is told to press A. Wants `Gamepad.id`
+      sniffing and per-brand tables in `bindings.ts`.
+- [ ] **Pad driving.** The `vehicle` context is declared and never pushed, and
+      `content/vehicles/kit.ts` reads `-move[2]` as throttle — so on a pad you
+      accelerate and steer with one stick. RT/LT wants the context pushed, a
+      `triggerValue()` on the reader, and a `move[2]` override; its own decision,
+      not a polish item.
 - [ ] **The bright-backdrop case.** Pale ink with nothing painted behind it has
       nothing to separate it from a headlight cone or a flashlight blob. Read
       the HUD from inside a beam; if it fails, the cheapest fix is a faint
