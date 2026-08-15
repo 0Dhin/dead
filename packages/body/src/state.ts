@@ -203,12 +203,24 @@ export const state = (
  *  from a clean stand. The crash detector's prevVel is reset by the caller
  *  (seat velocities are not "impacts"). Distinct from the ragdoll null-set,
  *  which also arms drawLockUntil — do not merge them. */
+/**
+ * Boarding: let go of everything the seat now owns.
+ *
+ * `st.weapon` is deliberately NOT cleared here, and that is a fix rather than
+ * an omission. A wielded weapon is not worn — the pawn script pins it to the
+ * hand every tick — so nulling it simply stopped the pin, and the gun was left
+ * as a loose dynamic body in mid-air at hand height. Getting into a truck
+ * dropped your rifle in the road, silently, every time.
+ *
+ * The seat branch now calls `autoStow` first, which is the same "hands busy"
+ * path the ledge catch and the vault already use: it goes to the holster or
+ * the sling and comes back out when you climb down. Its no-free-slot rule is
+ * the important half — the weapon keeps riding the hip pin rather than being
+ * dropped, because a belt being full is never a reason to litter a gun.
+ */
 export const resetForSeat = (st: PlayerState): void => {
   st.prevVel = null
   st.held = null
-  st.weapon = null
-  st.stowing = null
-  st.pendingWear = null
   st.hang = null
   st.mantle = null
   st.wallrun = null

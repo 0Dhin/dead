@@ -8,12 +8,10 @@ import { PAD, fakePad } from './fixture-pad'
 function harness() {
   const keys = new Set<string>()
   let mouse = 0
-  let wheel = 0
   const pad = fakePad()
   const raw: RawInput = {
     key: (c) => keys.has(c),
     mouse: (b) => (mouse & (1 << b)) !== 0,
-    wheel: () => wheel,
     pad,
   }
   // localStorage is absent in node; `Bindings` is built to survive that, and
@@ -24,12 +22,11 @@ function harness() {
     pad,
     keys,
     setMouse: (m: number) => (mouse = m),
-    setWheel: (w: number) => (wheel = w),
     // Mirrors `InputController.pump()`: poll the pad, THEN latch the edges.
-    // Order matters and is the app's.
-    step: () => {
+    // Order matters and is the app's. `dtMs` is only read by `longPress`.
+    step: (dtMs = 16.7) => {
       pad.poll()
-      map.update()
+      map.update(dtMs)
     },
   }
 }
@@ -405,5 +402,173 @@ describe('rebinding', () => {
     expect(h.map.glyph('interact', 'pad')).toBe('X')
     expect(h.map.glyph('sprint', 'kbm')).toBe('L Shift')
     expect(h.map.glyph('fire', 'kbm')).toBe('LMB')
+  })
+})
+
+/**
+ * ADR 0021 — a mode owns its inputs, and an action declares how it reaches the
+ * frame.
+ *
+ * These are the properties that make a second play mode possible at all. Every
+ * one of them was a bug or an impossibility before: movement could not be
+ * redefined, a trigger could only be a switch, and pushing a context fired
+ * whatever happened to be held.
+ */
+describe('an action declares how it reaches the frame', () => {
+  it('builds `move` from whichever axis actions are live', () => {
+    const h = harness()
+    h.keys.add('KeyW')
+    h.step()
+    expect(h.map.axes()).toEqual([0, 0, -1])
+    h.keys.add('KeyD')
+    h.step()
+    expect(h.map.axes()).toEqual([1, 0, -1])
+    // Opposed keys cancel, which is what a player expects from holding both.
+    h.keys.add('KeyA')
+    h.step()
+    expect(h.map.axes()[0]).toBe(0)
+  })
+
+  it('reads the stick through the SAME axis actions as the keys', () => {
+    // The left stick used to be added to `move` by hand after the table was
+    // read, which is precisely why a vehicle could not take the stick for
+    // steering and leave the throttle elsewhere: there was no table entry to
+    // not-bind. Radially deadzoned, so this also proves the stick binding did
+    // not sneak in a raw per-axis read.
+    const h = harness()
+    h.pad.stickTo(0, 0, -0.8)
+    h.step()
+    const [x, , z] = h.map.axes()
+    expect(x).toBe(0)
+    expect(z, 'the stick did not reach move[2]').toBeLessThan(-0.4)
+    expect(z, 'a full-scale push from a partial deflection').toBeGreaterThan(-1)
+  })
+
+  it('gives a TRIGGER its travel for an axis, and a threshold for a verb', () => {
+    // The whole point of analog driving, stated as the difference it makes: a
+    // half-pulled trigger is 0.35 of a throttle and is not a trigger pull.
+    // Fire at 35 % means nothing; accelerating at 35 % is the entire feature.
+    const h = harness()
+    h.map.contexts.push('vehicle')
+    h.pad.trigger(PAD.RT, 0.35)
+    h.step()
+    expect(h.map.axes()[2], 'throttle was quantised to a switch').toBeCloseTo(-0.31, 2)
+
+    h.map.contexts.pop('vehicle')
+    h.step()
+    expect(h.map.bits(), 'a light pull fired the weapon').toBe(0)
+  })
+
+  it('writes a scalar for the verbs a bit cannot carry', () => {
+    const h = harness()
+    h.keys.add('Digit2')
+    h.step()
+    expect(h.map.scalar('slot')).toBe(2)
+    expect(h.map.bits(), 'a slot select leaked into the sim verbs').toBe(0)
+    h.keys.clear()
+    h.pad.press(PAD.DDOWN)
+    h.step()
+    expect(h.map.scalar('slot'), 'the pad cannot ask for the next item').toBe(-1)
+  })
+})
+
+describe('a mode owns its inputs', () => {
+  it('lets ONE input mean two things, because driving mutes the pawn', () => {
+    // RT is the trigger on foot and the accelerator in a car. That is only
+    // expressible because `vehicle` is EXCLUSIVE: a mode that merely ADDED
+    // verbs would have both live at once, `conflicts()` would be right to
+    // report it, and pulling RT would fire the gun you are not holding.
+    const h = harness()
+    h.pad.trigger(PAD.RT, 1)
+    h.step()
+    expect(h.map.bits()).toBe(Buttons.GRAB)
+    expect(h.map.axes()[2], 'RT moved the pawn').toBe(0)
+
+    h.map.contexts.push('vehicle')
+    h.step()
+    expect(h.map.bits(), 'the gun fired from the driver seat').toBe(0)
+    expect(h.map.axes()[2], 'RT is not the throttle').toBeCloseTo(-1, 3)
+  })
+
+  it('reads the TOPMOST exclusive context, not the bottom-most', () => {
+    // `live()` used to answer with `stack.find(…)`, which is the first match
+    // from the BOTTOM. Indistinguishable while `menu` was the only exclusive
+    // context and wrong the moment a second existed: opening the menu while
+    // driving resolved against `vehicle`, so the menu could not be operated
+    // and the throttle stayed live underneath it.
+    const h = harness()
+    h.map.contexts.push('vehicle')
+    h.map.contexts.push('menu')
+    h.keys.add('KeyW')
+    h.step()
+    expect(h.map.axes()[2], 'the throttle survived the menu').toBe(0)
+    h.keys.clear()
+    h.keys.add('Enter')
+    h.step()
+    expect(h.map.held('confirm'), 'the menu is unusable while driving').toBe(true)
+  })
+
+  it('does not manufacture a press out of a key that never moved', () => {
+    // Boarding a vehicle with E still held: `exitVehicle` becomes live on the
+    // first driving frame and reads as down-and-not-previously-down, which is
+    // the definition of an edge. You would board and step straight back out.
+    // Nothing was pressed — the stack moved underneath a finger.
+    const h = harness()
+    h.keys.add('KeyE')
+    h.step()
+    expect(h.map.pressed('interact')).toBe(true)
+    h.step()
+    h.map.contexts.push('vehicle')
+    h.step()
+    expect(h.map.held('exitVehicle'), 'the key is still down, so it is held').toBe(true)
+    expect(h.map.pressed('exitVehicle'), 'a context switch fired a verb').toBe(false)
+    // …and a genuine release-and-press afterwards still works, or the fix
+    // would have replaced one silent failure with another.
+    h.keys.delete('KeyE')
+    h.step()
+    h.keys.add('KeyE')
+    h.step()
+    expect(h.map.pressed('exitVehicle')).toBe(true)
+  })
+
+  it('suppresses the edge on the way OUT of a mode too', () => {
+    const h = harness()
+    h.map.contexts.push('vehicle')
+    h.keys.add('KeyE')
+    h.step()
+    h.step()
+    h.map.contexts.pop('vehicle')
+    h.step()
+    expect(h.map.pressed('interact'), 'stepping out re-fired interact').toBe(false)
+  })
+})
+
+describe('a long press guards what a tap should not do', () => {
+  it('fires only after the threshold, and only once', () => {
+    // Dropping is the one item verb you cannot take back in a hurry, so it
+    // costs a deliberate beat — the same shape as the settings screen's
+    // destructive rows, which arm before they fire.
+    const h = harness()
+    h.keys.add('KeyR')
+    h.step(100)
+    expect(h.map.bits(), 'a tap dropped the weapon').toBe(0)
+    h.step(100)
+    expect(h.map.bits()).toBe(0)
+    h.step(200) // past LONG_PRESS_MS 320
+    expect(h.map.pressed('dropItem')).toBe(true)
+    h.step(100)
+    expect(h.map.pressed('dropItem'), 'it fired twice for one hold').toBe(false)
+    expect(h.map.held('dropItem'), 'the level must persist for the wire').toBe(true)
+  })
+
+  it('forgets the clock on release, so two short taps never add up', () => {
+    const h = harness()
+    for (let i = 0; i < 3; i++) {
+      h.keys.add('KeyR')
+      h.step(200)
+      h.keys.delete('KeyR')
+      h.step(16)
+    }
+    expect(h.map.bits(), 'three taps became a hold').toBe(0)
   })
 })

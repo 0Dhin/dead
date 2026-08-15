@@ -18,7 +18,7 @@ import {
   type EntityDef,
   type V3,
 } from '@schizo/engine'
-import { FALLBACK_OUTFIT } from './shared'
+import { FALLBACK_OUTFIT, autoStow, stowedOrPinned } from './shared'
 import { DEFAULT_PAWN_TUNING, type PawnTuning } from './tuning'
 import { deriveBodyDims, morphOf } from '@schizo/engine'
 import { pawnTakeHit } from './damage'
@@ -27,7 +27,7 @@ import { dollCrash, dollStagger, driveDoll } from './doll'
 import { DOLL_GROUP, DOLL_STAGGER_FILTER } from './muscle'
 import { PLAYER_SLOTS, resetForSeat, state, type PlayerState } from './state'
 import { driveHang, driveLedgeCatch, driveMantle, driveVaultEngage, driveWallrunActive, driveWallrunEngage } from './moves'
-import { runGrab, runInteract, runWield } from './abilities'
+import { runGrab, runInteract, runSlots, runWield } from './abilities'
 
 /**
  * À-la-carte options for {@link pawnEntity} (ADR 0002). The generic pawn is
@@ -303,9 +303,23 @@ export function pawnEntity(
         body.setPosition(seat.pos)
         body.setRotation(seat.rot)
         body.setVelocity(seat.vel)
-        // Seat velocities are not "impacts" — reset the crash detector; and
-        // whatever we were holding or wielding is let go when we board.
+        // Seat velocities are not "impacts" — reset the crash detector, and
+        // let go of whatever the seat now owns. The WIELDED weapon is stowed
+        // rather than released: it goes to the holster or the sling and is
+        // still there when you climb out (and a stowed light stops throwing
+        // its beam on its own, so boarding puts the flashlight away too —
+        // that is `gun-flashlight.test.ts`'s "a holstered lit gun keeps its
+        // lens", not a second mechanism).
+        //
+        // Both calls, and the second is the one that is easy to leave out:
+        // `autoStow` only REQUESTS the gear op, and the confirmation lives in
+        // `stowedOrPinned` — which the traversal states already call for
+        // exactly this reason, being the other place that early-returns before
+        // the wield block. Without it the request is made every tick and never
+        // lands, so the weapon stays half-stowed forever.
         resetForSeat(st)
+        autoStow(ctx, st)
+        stowedOrPinned(ctx, st, seat.pos, seat.rot, seat.vel)
         if (ctx.possessor() !== null) {
           // Passenger: input still flows to the pawn, so E exits the seat.
           // (The driver's E is handled by the vehicle script instead.)
@@ -694,6 +708,12 @@ export function pawnEntity(
       body.setRotation(yawQ)
 
       const eye = vAdd(body.position(), [0, crouched ? EYE_HEIGHT_CROUCHED : EYE_HEIGHT, 0])
+
+      // --- Slots (opt-in with wield): "that slot ↔ my hands", plus the drop.
+      // BEFORE the wield block, so a slot press that draws a weapon is wielded
+      // on the tick it was asked for rather than one later — which the player
+      // would feel as the draw lagging their own keypress.
+      if (wield) runSlots(ctx, st, inp, pressed)
 
       // --- Wield (opt-in): the item drives its own onUse; the pawn owns the
       // wielder frame + which weapon + the anim flags. Returns whether we're

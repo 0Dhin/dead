@@ -223,6 +223,19 @@ export interface HelpContext {
   wielding: boolean
   /** The active tool's status line — the on-foot prompt leads with it. */
   toolStatus: string
+  /**
+   * What to print for an action, on the device the player is actually
+   * holding — `ActionMap.glyph`, handed over so a help line never has to name
+   * a key.
+   *
+   * This exists because the alternative was in the codebase and was wrong in
+   * two ways at once: the hints were string literals (`'Space jump · Shift
+   * sprint'`), so they were a SECOND COPY of the control scheme that lied the
+   * moment anybody rebound anything, and they were keyboard spellings shown
+   * to whoever was holding a pad. A prompt that tells a controller player to
+   * press E is worse than no prompt.
+   */
+  glyph: (action: string) => string
 }
 
 /** Control hints for the STOCK pawn's own moves — on-foot and hanging (both
@@ -230,9 +243,10 @@ export interface HelpContext {
  *  via `SchizoAppOptions.help`, delegating here for the on-foot case; see the
  *  playground's `help` for the pattern. */
 export function defaultHelpText(ctx: HelpContext): string {
+  const g = ctx.glyph
   return ctx.hanging
-    ? 'A/D shimmy · W mantle · Space leap (hold A/D/S to aim it) · S drop'
-    : `${ctx.toolStatus}  ·  Space jump · Shift sprint · Ctrl crouch · X fly · LMB grab · wheel zoom · E interact`
+    ? `${g('moveLeft')}/${g('moveRight')} shimmy · ${g('moveForward')} mantle · ${g('jump')} leap · ${g('crouch')} drop`
+    : `${ctx.toolStatus}  ·  ${g('jump')} jump · ${g('sprint')} sprint · ${g('crouch')} crouch · ${g('fire')} grab · ${g('interact')} interact`
 }
 
 // ---------------------------------------------------------------------------

@@ -173,10 +173,24 @@ export const DEAD_SCHEME: ControlScheme = {
 }
 ```
 
-`ActionSpec` is `{ id, label, bit?, contexts, mode }` plus two optionals worth
-knowing: `glyph` (per-device prompt symbol) and `fixed` (hidden from the
-rebinding screen — dev verbs, and the menu navigation a player could otherwise
-unbind and strand themselves behind). `mode` is `hold | tap | repeat`.
+`ActionSpec` is `{ id, label, contexts, mode }` plus a PAYLOAD and two
+optionals. `glyph` is a per-device prompt symbol; `fixed` hides it from the
+rebinding screen (dev verbs, and the menu navigation a player could otherwise
+unbind and strand themselves behind). `mode` is `hold | tap | repeat |
+longPress`.
+
+**The payload says how the action reaches `InputFrame`** ([ADR 0021](decisions/0021-a-mode-owns-its-inputs.md)),
+and there are exactly three because the frame has exactly three shapes:
+
+| Payload | Reaches | Use it for |
+|---|---|---|
+| `bit: Buttons.X` | `buttons` | a verb — fire, jump, interact |
+| `axis: { index, sign, rate? }` | `move[index]` | a direction with a magnitude — walk, steer, throttle |
+| `scalar: { field, value }` | `reach` / `slot` | a value a flag cannot carry — which item |
+
+An `axis` action reads its input's TRAVEL where the device has one: a trigger
+gives 0.35, a key gives 1. A verb never does — a half-pulled trigger is not a
+trigger pull, and that threshold is why RT can fire a gun and drive a truck.
 
 **The `bit` is the altitude line.** An action with one reaches the sim; one
 without *cannot*, by construction — that is the enforcement behind "opening
@@ -193,6 +207,47 @@ the determinism domain. So:
 fails on any non-`fixed` sim verb that no pad input reaches — the failure it
 exists to prevent is a verb that simply never happens for those players, with
 nothing on screen to say so.
+
+### Add a MODE (a boat, a turret, a ladder)
+
+A mode is a context, and the whole point of [ADR 0021](decisions/0021-a-mode-owns-its-inputs.md)
+is that this is now a table entry rather than a code path.
+
+1. **Name it and make it exclusive** — `EXCLUSIVE` in
+   `packages/client/src/input/actions.ts`. Exclusive is what lets the mode
+   REUSE inputs: `conflicts()` reports two verbs sharing an input in a shared
+   context, so a mode that merely added verbs could never put the throttle on
+   the trigger that fires your gun.
+2. **Declare its actions** with `contexts: ['boat']`. Reuse `Buttons` bits
+   freely — the engine carries them opaquely, so a bit means whatever the
+   possessed thing says it means, and a mode costs no engine surface unless it
+   needs a genuinely new payload.
+3. **List the survivors.** Anything that must keep working in every mode
+   (`menu`, `devPanel`, `cameraFraming`) names the new context too. Forgetting
+   this is how you ship a mode nobody can open the menu from.
+4. **Push and pop it** where the mode is entered. `createApp` derives
+   `vehicle` from possession rather than tracking a flag beside it — a seat can
+   be left by an op nobody local originated, and a flag maintained beside the
+   truth eventually disagrees with it.
+
+The edge suppression is already handled: pushing a context would otherwise
+turn every still-held key into a fresh press (`ContextStack.rev`).
+
+### Add an ITEM
+
+Items are slots, and a slot already has its verb — so a new wieldable or
+wearable usually needs **no input work at all**. Give the def `wieldable` (goes
+in the hands) or `attach` (goes on a body slot) and it inherits the whole
+vocabulary: `interact` takes it, a digit swaps it with whatever is in your
+hands, `holster` stows it, `dropItem` sets it down, `throwItem` throws it, and
+the crosshair says which of those E will do.
+
+What you may need:
+
+- **A new slot** — `PLAYER_SLOTS` in `packages/body/src/state.ts`. Its KEY
+  ORDER is what the digits mean, so inserting one renumbers the row.
+- **A prompt word** — `INTERACT_VERB` in `content/ui/hud/hud.view.ts`, if the
+  thing wants a verb other than Equip / Wear / Enter / Use.
 
 ### How a rebind actually lands
 

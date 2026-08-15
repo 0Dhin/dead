@@ -150,8 +150,14 @@ export const CROSS: Record<string, CrossSpec> = {
   beam: { spread: 13, stroke: 2, arm: 7, prompt: false },
   // Mid spread, light stroke: something is carryable but not held.
   carry: { spread: 9, stroke: 1, arm: 6, prompt: false },
-  // Same spread as carry, but it names its key — the difference is the word,
-  // which is far more legible than a hue would have been anyway.
+  // Same spread as carry, but it names its key AND what the key will do —
+  // the difference is the word, which is far more legible than a hue would
+  // have been anyway. One shape for all four interact flavours: the split
+  // (ADR 0021) exists so the prompt can read "E Equip" rather than a bare
+  // "E", not so the reticle can teach a four-colour code nobody asked for.
+  equip: { spread: 11, stroke: 1, arm: 6, prompt: true },
+  wear: { spread: 11, stroke: 1, arm: 6, prompt: true },
+  board: { spread: 11, stroke: 1, arm: 6, prompt: true },
   interact: { spread: 11, stroke: 1, arm: 6, prompt: true },
   // Tight and heavy: you already have it. Closing in reads as "held".
   holding: { spread: 5, stroke: 2, arm: 5, prompt: false },

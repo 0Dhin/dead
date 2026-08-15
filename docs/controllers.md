@@ -24,6 +24,7 @@ diagnosing it, and the traps that only appear with one in your hands.
 | `input/rumble.ts` | Haptics, and the scheduling problem they hide. |
 | `input/aim-assist.ts` | ([ADR 0019](decisions/0019-aim-assist-moves-the-crosshair.md)) Making a stick accurate: friction near a target, and a pull GATED on the stick moving. |
 | `input/input.ts` | Assembles all of it into one `InputFrame` per tick. |
+| `input/actions.ts` | ([ADR 0021](decisions/0021-a-mode-owns-its-inputs.md)) Contexts, and the three payload shapes an action can carry. |
 
 `stock.ts` holds the default scheme; `content/ui/bindings.view.ts` is where
 **this game** would override it.
@@ -119,6 +120,47 @@ A GameSir in X-input mode reports its own vendor (`3537:1014`) while presenting
 as an Xbox 360 pad; the kernel binds `xpad` and Chrome standard-maps it anyway.
 **Do not read a non-Microsoft vendor ID as "wrong mode"** — check the product
 string and whether `xpad` bound.
+
+---
+
+## Driving
+
+The layout is GTA's, because that is the one every player already has in their
+thumbs ([ADR 0021](decisions/0021-a-mode-owns-its-inputs.md)):
+
+| | Pad | Key |
+|---|---|---|
+| Accelerate | **RT** (analog) | W |
+| Brake / reverse | **LT** (analog) | S |
+| Steer | **L-stick X only** | A / D |
+| Handbrake | RB | Space |
+| Boost | A | Shift |
+| Horn | L3 | H |
+| Headlights | D-Right | F |
+| Flip upright | D-Up | X |
+| Unhitch | D-Down | T |
+| Exit | X | E |
+
+**The on-foot layout is untouched**, and that is a decision rather than an
+oversight: GTA's on-foot scheme is the odd one out (X jumps, tapping A
+sprints), and every other shooter's muscle memory is worth more than
+consistency with one game.
+
+**Analog throttle is the whole feature.** A trigger is the only analog pedal a
+pad has, and `GamepadReader.analog()` is what reads it — a digital throttle is
+the loudest tell that a game was built for a keyboard, and no tuning under it
+helps, because the pedal is a switch. Only an `axis` action reads travel; a
+verb still thresholds, so a half-pull is genuinely not a trigger pull.
+
+**`vehicle` is EXCLUSIVE**, which is what frees the buttons: while driving, no
+on-foot verb is read at all, so RT can be the trigger in one mode and the
+accelerator in the other without `conflicts()` being wrong about it. Verbs that
+survive every mode (menu, dev panel, camera) name each context in the table.
+
+**Nothing about the vehicle costs engine surface.** The handbrake is still the
+pawn's `JUMP` bit and the horn is `THROW`; a bit means whatever the possessed
+thing says it means. Only `slot` and `DROP` — the two genuinely new payloads,
+both for items — are new frame fields.
 
 ---
 
@@ -255,11 +297,17 @@ Logic is covered headlessly. Feel is not, and no test will settle any of it:
   what you want is to look at your character rather than at your situation.
   The honest range is 5–8.5 m.
 
+- **The whole driving layout**, which is arithmetic off GTA's and has not been
+  held. Analog throttle is the one to feel first: feather RT and confirm it is
+  not a switch. Then whether the handbrake wants RB or A, and whether the horn
+  earns L3.
+- **Hold-to-drop at 320 ms** (`LONG_PRESS_MS`). Long enough not to fire on a
+  deliberate tap, short enough that a player who means it does not think the
+  button is broken — a guess, on both counts.
+
 The remaining known gaps are in [PLAN.md](../PLAN.md) §2.5. Ranked by what
 strands a player rather than by effort:
 
-1. **Pad driving.** The `vehicle` context is declared and never pushed, and
-   `content/vehicles/kit.ts` reads `-move[2]` as throttle, so on a pad you
-   accelerate and steer with one stick.
-2. **Trailer unhitch is keyboard-only** — hitch it on a pad and you own it.
-3. Then: no outer deadzone, and the glyphs are hardcoded Xbox.
+1. **A weapon wheel.** The pad cycles items on D-Down, which is the honest
+   answer for three slots and stops being one at six.
+2. Then: no outer deadzone, and the glyphs are hardcoded Xbox.

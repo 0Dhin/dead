@@ -453,19 +453,16 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // splits "events lost" from "camera stuck" in one keypress.
     if (e.code === 'Minus') return cameraRig.zoom?.(1)
     if (e.code === 'Equal') return cameraRig.zoom?.(-1)
-    if (e.code === 'KeyH' && drivingId !== null) {
-      tryUnhitch()
-      return
-    }
-    // X (recover) while hitched: the vehicle's recover script refuses to
-    // teleport a jointed rig (it would leave the trailer behind and yank the
-    // hitch), so say why nothing happened. Don't return — X still feeds the
-    // input frame. (This hint sat on F from before recover moved to X, which
-    // had it firing on the headlight key — a toggle that works fine hitched.)
-    if (e.code === 'KeyX' && drivingId !== null && hitchJointId !== null) {
-      showNotice('unhitch first — press H')
-    }
-    tools.handleKey(e.code)
+    // Tool keys stay RAW rather than becoming actions, and gated on the build
+    // context rather than on nothing. Raw because a tool's own keys are its
+    // private business (the place tool cycles its palette) and putting them in
+    // the rebinding screen would list a dev affordance beside the player's
+    // controls; gated because the digit row is the desktop's natural "give me
+    // that one" and the tool switcher was holding all of it during play, so a
+    // player had nowhere intuitive to put item slots. Same call as `-`/`=`
+    // above: a dev fallback is allowed to be raw, as long as it is honest
+    // about being one.
+    if (input.actions.contexts.has('build')) tools.handleKey(e.code)
   })
   // While a weapon is wielded the gun owns the mouse — LMB fires, G tosses —
   // so tools (place/delete/…) are suspended whatever the tool mode, and the
@@ -537,12 +534,28 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // Driving = possessing any entity other than my pawn.
   let drivingId: number | null = null
   const detectDriving = (): void => {
+    const was = drivingId
     drivingId = null
     for (const ent of world.entities.values()) {
       if (ent.possessedBy === clientId && ent.id !== playerId) {
         drivingId = ent.id
-        return
+        break
       }
+    }
+    // THE MODE SWITCH (ADR 0021). `vehicle` is exclusive, so pushing it mutes
+    // every on-foot verb and frees their inputs for the driving set — which is
+    // what lets RT be the trigger on foot and the accelerator here, with the
+    // conflict checker agreeing that both are legal. The context was declared
+    // when the stack was written and had never been pushed by anything, so
+    // driving had been reinterpreting the pawn's own wish vector as throttle.
+    //
+    // Derived from possession rather than tracked alongside it: a seat can be
+    // left by an op nobody here originated (the hub unseating you, a crash
+    // handing you a ragdoll), and a flag maintained beside the truth is a flag
+    // that eventually disagrees with it.
+    if ((was === null) !== (drivingId === null)) {
+      if (drivingId === null) input.actions.contexts.pop('vehicle')
+      else input.actions.contexts.push('vehicle')
     }
   }
   // A hideRider drives-seat is a BODY DOUBLE — the crash/death ragdoll: the
@@ -729,6 +742,33 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // It runs even on frames that produce no input frame at all, because a
     // modal screen is navigated while `sample()` is returning neutral.
     input.pump(dt)
+
+    // Two verbs the CLIENT owns — they request an op rather than setting a
+    // bit, so there is nothing for the sim to read and they have to be
+    // consumed here. Both were raw `keydown` handlers gated on `input.locked`
+    // until ADR 0021, which is to say both were unreachable on a pad: a player
+    // who hitched a trailer with a controller owned it for the rest of the
+    // session, silently, because nothing on screen said the key existed.
+    if (input.actions.pressed('unhitch')) {
+      if (hitchJointId === null) showNotice('nothing hitched')
+      else tryUnhitch()
+    }
+    // The build mode's door. Exclusive, so entering it hands the digit row to
+    // the tools and takes it back from the item slots — one input, one owner,
+    // decided by which mode is up rather than by who checked first.
+    if (input.actions.pressed('buildMode')) {
+      const on = input.actions.contexts.has('build')
+      if (on) input.actions.contexts.pop('build')
+      else input.actions.contexts.push('build')
+      showNotice(on ? 'build tools off' : 'build tools on — 1/2/3 select')
+    }
+    // Flip-upright while hitched: the vehicle's recover script refuses to
+    // teleport a jointed rig (it would leave the trailer behind and yank the
+    // hitch), so say why nothing happened. The bit still goes through — this
+    // is a hint, not a gate.
+    if (input.actions.pressed('flipUpright') && drivingId !== null && hitchJointId !== null) {
+      showNotice(`unhitch first — ${input.actions.glyph('unhitch', input.device.kind)}`)
+    }
 
     const gliding = refocusPending
     if (gliding) {
@@ -1160,6 +1200,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
           hanging: pawnHanging,
           wielding: pawnWielding,
           toolStatus: tools.statusLine(),
+          glyph: (a: string) => input.actions.glyph(a, input.device.kind),
         })
       lastStats = {
         fps,

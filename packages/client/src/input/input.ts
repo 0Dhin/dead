@@ -9,19 +9,6 @@ import { AimAssist } from './aim-assist'
 import { STOCK_SCHEME, type ControlScheme } from './stock'
 
 const SENSITIVITY = 0.0023
-/**
- * Per-tick reach step while a pad's push/pull button is HELD.
- *
- * The sim applies `held.dist += reach * 0.6` every tick at 60 Hz, so this is
- * `0.04 × 0.6 × 60` ≈ 1.4 m/s of travel — a deliberate shove rather than the
- * snap you get from feeding it the wheel's ±1, which would cross the whole
- * 1.2–40 m grab range in about a second and read as the object teleporting.
- *
- * A fraction, not an integer: `InputFrame.reach` is a number the sim scales,
- * and nothing requires it to be a whole step. The wheel produces ±1 because a
- * wheel click IS one step; a held button is not.
- */
-const PAD_REACH_RATE = 0.04
 const MAX_PITCH = Math.PI / 2 - 0.02
 /** Keep the yaw accumulator in [-π, π]. Every consumer is periodic
  *  (quaternions) or wraps its deltas, but an UNBOUNDED yaw grows 2π per net
@@ -156,7 +143,6 @@ export class InputController {
     const raw: RawInput = {
       key: (c) => this.keys.has(c) || this.keyPulse.has(c),
       mouse: (b) => ((this.mouseButtons | this.mousePulse) & (1 << b)) !== 0,
-      wheel: () => this.wheelStep,
       pad: this.pad,
     }
     this.actions = new ActionMap(scheme.actions, new Bindings(scheme.defaults), raw)
@@ -285,7 +271,9 @@ export class InputController {
       if (ax !== 0 || ay !== 0) this.addLook(ax, ay)
     }
     this.wheelStep = this.wheelAccum < 0 ? 1 : this.wheelAccum > 0 ? -1 : 0
-    this.actions.update()
+    // dt in ms, because the only thing the map times is a long press and a
+    // player's thumb is a millisecond-scale instrument.
+    this.actions.update(dt * 1000)
     // Cleared AFTER the latch, so a sub-frame press is seen by exactly one
     // update — one edge, never two.
     this.keyPulse.clear()
@@ -305,24 +293,27 @@ export class InputController {
     }
 
     const a = this.actions
-    const ax = (pos: string, neg: string): number => (a.held(pos) ? 1 : 0) - (a.held(neg) ? 1 : 0)
-    // `move[1]` comes from jump/crouch rather than a second pair of actions:
-    // the fly-ascend has always been the jump key and the descend the crouch
-    // key, and duplicating them as bindable axes would show up in the controls
-    // screen as a permanent self-conflict.
-    const [sx, sy] = this.pad.stick(0)
-    f.move = [
-      clamp(ax('moveRight', 'moveLeft') + sx, -1, 1),
-      ax('jump', 'crouch'),
-      clamp(ax('moveBack', 'moveForward') + sy, -1, 1),
-    ]
+    // MOVEMENT IS A TABLE NOW (ADR 0021). This used to be three hardcoded
+    // `ax(pos, neg)` pairs plus the left stick added in by hand, which is why
+    // a vehicle could not redefine it and had to reinterpret the pawn's own
+    // wish vector as throttle. Every live axis action sums itself in — the
+    // keys, the stick, and a car's triggers, all through one path — so a mode
+    // owns its movement by declaring actions, and nothing here knows which
+    // mode is up. The `move[1]` fly axis rides jump/crouch as it always has,
+    // now as a declared axis on those same two actions rather than a second
+    // pair that would have shown up in the controls screen as a permanent
+    // self-conflict.
+    const [mx, my, mz] = a.axes()
+    f.move = [clamp(mx, -1, 1), clamp(my, -1, 1), clamp(mz, -1, 1)]
     f.buttons = a.bits()
-    // The wheel wins when it moved this frame: it is an explicit impulse and
-    // should not be diluted by a button someone is also holding.
-    f.reach =
-      this.wheelStep !== 0
-        ? this.wheelStep
-        : ((a.held('reachIn') ? 1 : 0) - (a.held('reachOut') ? 1 : 0)) * PAD_REACH_RATE
+    f.slot = a.scalar('slot')
+    // The wheel is the one input that is NOT a binding: it is an accumulator
+    // drained once per frame, not a state to sample, and it carries an impulse
+    // magnitude (one click IS one step) that a held button cannot share — a
+    // pad's push/pull travels at a rate you can watch instead. So it keeps its
+    // own path and wins when it moved this frame, rather than being diluted by
+    // a button someone is also holding.
+    f.reach = this.wheelStep !== 0 ? this.wheelStep : a.scalar('reach')
     this.wheelAccum = 0
     return f
   }

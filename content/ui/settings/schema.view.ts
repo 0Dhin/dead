@@ -211,6 +211,40 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
   // would put it back.
   const bindable = map.all.filter((a) => !a.fixed)
 
+  /**
+   * Keybinds, GROUPED BY MODE (ADR 0021) — because the same button legitimately
+   * appears twice and a flat list makes that read as a bug.
+   *
+   * RT is Fire on foot and Accelerate in a car; Space is Jump and Handbrake.
+   * That is the context stack working, but a single "Actions" list of thirty
+   * rows shows the player two rows with the same glyph and no reason, and the
+   * first thing they will do is "fix" one of them. A heading per mode says
+   * which sentence each row belongs to.
+   *
+   * Order is deliberate: on foot first because it is where a player spends the
+   * game, driving second, and the menu last because it is the one set nobody
+   * goes looking for.
+   */
+  const MODES: Array<{ label: string; context: string }> = [
+    { label: 'On foot', context: 'gameplay' },
+    { label: 'Driving', context: 'vehicle' },
+    { label: 'Menu', context: 'menu' },
+  ]
+  // An action live in several modes is listed under the FIRST that claims it,
+  // so the camera gets one row rather than three. `listed` is what makes that
+  // "first wins" rather than "every mode repeats it".
+  const listed = new Set<string>()
+  const bindGroups: Group[] = []
+  for (const { label, context } of MODES) {
+    const controls: Control[] = []
+    for (const a of bindable) {
+      if (listed.has(a.id) || !a.contexts.includes(context)) continue
+      listed.add(a.id)
+      controls.push({ kind: 'rebind', id: `bind.${a.id}`, label: a.label, action: a.id })
+    }
+    if (controls.length > 0) bindGroups.push({ label, controls })
+  }
+
   return [
     {
       id: 'gameplay',
@@ -347,14 +381,7 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
     {
       id: 'keybinds',
       label: 'Keybinds',
-      groups: [
-        {
-          label: 'Actions',
-          controls: bindable.map(
-            (a): Control => ({ kind: 'rebind', id: `bind.${a.id}`, label: a.label, action: a.id }),
-          ),
-        },
-      ],
+      groups: bindGroups,
     },
     {
       id: 'hud',

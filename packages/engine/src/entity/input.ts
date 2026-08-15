@@ -11,6 +11,18 @@ export interface InputFrame {
   buttons: number
   /** Held-object distance adjust (wheel), -1/0/1 steps this tick. */
   reach: number
+  /**
+   * Which carried slot the player is asking for this tick.
+   *
+   * `0` none · `1..n` that slot, by the wearer's own slot order · `-1` the
+   * next occupied one. A SCALAR rather than a bit per slot, for the reason
+   * `reach` is one: a bitmask can say "the player pressed something" and
+   * cannot say WHICH, so N slots would cost N bits and still not extend to
+   * the N+1th. One field covers direct select and the cycle a controller
+   * needs, and the engine stays ignorant of what a slot holds — resolving
+   * `-1` against what is actually worn is the wearer script's job.
+   */
+  slot: number
 }
 
 /**
@@ -38,6 +50,15 @@ export const Buttons = {
    *  weapon flashlight, the vehicle headlights: one "lights" verb, whatever
    *  is in hand). */
   LIGHT: 1 << 10,
+  /**
+   * Put the held/wielded thing DOWN — the gentle counterpart to THROW.
+   *
+   * Its own bit rather than a mode of THROW because the two differ in
+   * consequence rather than in degree: a throw sends your only weapon into
+   * the dark, and a player reaching for "set this down" must never get that
+   * by holding the wrong one a beat too long.
+   */
+  DROP: 1 << 11,
 } as const
 
 export const neutralInput = (): InputFrame => ({
@@ -46,4 +67,5 @@ export const neutralInput = (): InputFrame => ({
   pitch: 0,
   buttons: 0,
   reach: 0,
+  slot: 0,
 })

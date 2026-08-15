@@ -19,7 +19,6 @@ function fakeMap(): ActionMap {
   return new ActionMap(STOCK_ACTIONS, new Bindings(STOCK_BINDINGS), {
     key: () => false,
     mouse: () => false,
-    wheel: () => 0,
     pad,
   })
 }
@@ -162,20 +161,37 @@ describe('the settings frame', () => {
     }
   })
 
+  /** Every rebind row on the screen, across the per-mode groups. Keybinds is
+   *  grouped by mode since ADR 0021 — one flat list showed the same glyph on
+   *  two rows (RT fires on foot and accelerates in a car) with nothing saying
+   *  why, and the first thing a player does with that is "fix" one of them. */
+  const bindRows = (): string[] =>
+    (cats.find((c) => c.id === 'keybinds')?.groups ?? [])
+      .flatMap((g) => [...g.controls])
+      .map((c) => (c.kind === 'rebind' ? c.action : ''))
+
   it('offers a rebind row for every non-fixed action, and only those', () => {
-    const binds = cats.find((c) => c.id === 'keybinds')?.groups[0]?.controls ?? []
-    const offered = binds.map((c) => (c.kind === 'rebind' ? c.action : '')).sort()
+    const offered = bindRows().sort()
     const expected = STOCK_ACTIONS.filter((a) => !a.fixed)
       .map((a) => a.id)
       .sort()
     expect(offered).toEqual(expected)
   })
 
+  it('gives each action exactly ONE row, however many modes it is live in', () => {
+    // The grouping's own failure mode, and it is the kind that looks like a
+    // feature: `menu` and `cameraFraming` are live in every context, so a
+    // naive per-mode filter lists them once per mode and the player gets three
+    // rows that all rebind the same thing — change one and the other two
+    // appear not to have taken.
+    const rows = bindRows()
+    expect(rows.length, 'an action was listed under more than one mode').toBe(new Set(rows).size)
+  })
+
   it('never offers to rebind menu navigation', () => {
     // Unbinding "move focus down" from inside the menu leaves no way to reach
     // the row that would put it back.
-    const binds = cats.find((c) => c.id === 'keybinds')?.groups[0]?.controls ?? []
-    const actions = binds.map((c) => (c.kind === 'rebind' ? c.action : ''))
+    const actions = bindRows()
     for (const nav of ['navUp', 'navDown', 'navLeft', 'navRight']) {
       expect(actions, `${nav} is rebindable`).not.toContain(nav)
     }

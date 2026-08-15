@@ -1,5 +1,5 @@
 /**
- * Actions and the context stack (ADR 0018).
+ * Actions and the context stack (ADR 0018, extended by ADR 0021).
  *
  * ── Two action domains, and they must never mix ───────────────────────────
  *
@@ -27,6 +27,28 @@
  * resolve against the topmost context that declares the action, so `Q`
  * holsters while playing and cycles tabs while in the menu, and `B` crouches
  * on a pad and backs out of a screen, without either being a special case.
+ *
+ * ── An action declares HOW it reaches the frame (ADR 0021) ────────────────
+ *
+ * A bit used to be the only payload an action could carry, so everything with
+ * a MAGNITUDE or a VALUE became a special case somewhere else: movement was
+ * hardcoded in `sample()`, reach had its own field and its own branch, and
+ * verbs that fit neither (unhitch, tool select) grew back as raw `keydown`
+ * handlers — the exact spelling ADR 0018 removed.
+ *
+ * `InputFrame` has exactly three shapes, so the vocabulary is closed at three
+ * and a fourth would have to be a new frame field rather than a new idea:
+ *
+ *   · `bit`    → OR'd into `buttons`. A verb.
+ *   · `axis`   → summed into `move[i]`. A direction with a magnitude.
+ *   · `scalar` → written to `reach` or `slot`. A value.
+ *
+ * The pay-off is that a MODE becomes expressible: on foot `moveForward` claims
+ * `move[2]`, in a vehicle `throttle` claims it, and because their contexts are
+ * disjoint only one is ever live. `sample()` sums whatever is live and never
+ * asks which mode it is in — there is no branch on a context name anywhere in
+ * the input layer, which is what makes adding the next mode a table entry
+ * instead of an `if`.
  */
 
 /** A device class. The active one decides which glyph a prompt shows — a
@@ -40,8 +62,42 @@ export type DeviceKind = 'kbm' | 'pad'
  * the press EDGE only, which is what a toggle needs: a latch driven by a held
  * key toggles once per frame instead of once per press. `repeat` fires on the
  * edge and then again on a timer, which is menu navigation and nothing else.
+ *
+ * `longPress` goes live only once the input has been down for
+ * {@link LONG_PRESS_MS}, and it is the SAFE SECONDARY: it lets one input carry
+ * an escalating pair (Q stows, holding Q puts down) without spending a second
+ * button, which matters most on a pad, where there is no second button to
+ * spend. The tap half of such a pair must be the recoverable one — a player
+ * reaching for "put this away" who holds a beat too long should not have
+ * thrown their only weapon into the dark.
  */
-export type ActionMode = 'hold' | 'tap' | 'repeat'
+export type ActionMode = 'hold' | 'tap' | 'repeat' | 'longPress'
+
+/** ms an input must be held before a `longPress` action goes live. Long
+ *  enough not to fire on a deliberate tap (~120 ms at the slow end), short
+ *  enough that a player who means it does not think the button is broken. */
+export const LONG_PRESS_MS = 320
+
+/**
+ * An axis payload: which `move` component this action pushes, and how hard.
+ *
+ * `rate` scales the contribution and exists because the same verb wants
+ * different magnitudes from different devices — a wheel click IS one step,
+ * while a held button has to travel at a rate you can watch. It replaces the
+ * `PAD_REACH_RATE` constant that used to live as a branch in `sample()`.
+ */
+export interface AxisSpec {
+  readonly index: 0 | 1 | 2
+  readonly sign: 1 | -1
+  readonly rate?: number
+}
+
+/** A scalar payload: an `InputFrame` field that carries a value rather than a
+ *  flag. `value` is what this action writes when it fires. */
+export interface ScalarSpec {
+  readonly field: 'reach' | 'slot'
+  readonly value: number
+}
 
 export interface ActionSpec {
   readonly id: string
@@ -53,6 +109,12 @@ export interface ActionSpec {
    * bit has no path into `InputFrame`.
    */
   readonly bit?: number
+  /** Pushes a `move` component — the payload a bit cannot carry, because a
+   *  direction has a magnitude. Analog where the device offers one (a stick,
+   *  a trigger), 1 where it does not (a key). */
+  readonly axis?: AxisSpec
+  /** Writes an `InputFrame` scalar (`reach`, `slot`). */
+  readonly scalar?: ScalarSpec
   /** Contexts this action is live in. An action live in no active context is
    *  simply not read. */
   readonly contexts: readonly string[]
@@ -72,17 +134,30 @@ export interface ActionSpec {
  */
 export class ContextStack {
   private readonly stack: string[] = ['gameplay']
+  /**
+   * Bumped on every push/pop, so {@link ActionMap} can tell that the set of
+   * live actions changed for a reason other than the player's hands.
+   *
+   * That distinction is load-bearing: an action that was shadowed a moment ago
+   * and is live now appears as down-and-not-previously-down, which is the
+   * definition of a press EDGE — so a context switch MANUFACTURES presses out
+   * of inputs that were merely still being held. Boarding a vehicle with E
+   * still down fires `exitVehicle` on the first driving frame and puts you
+   * straight back on the tarmac. The sim side has carried a patch for this
+   * shape since seats existed (`justSeated` syncs `prevButtons` on possess);
+   * the client had no equivalent because it had never had a second play
+   * context to switch into.
+   */
+  rev = 0
 
   get active(): readonly string[] {
     return this.stack
   }
 
-  get top(): string {
-    return this.stack[this.stack.length - 1]
-  }
-
   push(name: string): void {
-    if (!this.stack.includes(name)) this.stack.push(name)
+    if (this.stack.includes(name)) return
+    this.stack.push(name)
+    this.rev++
   }
 
   pop(name: string): void {
@@ -90,7 +165,9 @@ export class ContextStack {
     // Never pop the base context: a stack that empties leaves the player with
     // no way to produce any input at all, and the failure looks like the game
     // having frozen.
-    if (i > 0) this.stack.splice(i, 1)
+    if (i <= 0) return
+    this.stack.splice(i, 1)
+    this.rev++
   }
 
   has(name: string): boolean {
@@ -100,17 +177,42 @@ export class ContextStack {
   /**
    * Is this action live right now?
    *
-   * A `menu` context SHADOWS `gameplay` — while a modal screen is up, no sim
-   * verb fires however it is bound. That is the rule that stops a click on a
-   * settings toggle also firing the weapon, and it is expressed as exclusivity
-   * rather than as a check at each call site.
+   * An EXCLUSIVE context SHADOWS everything under it — while a modal screen is
+   * up no sim verb fires however it is bound, and while you are driving no
+   * on-foot verb does. That is the rule that stops a click on a settings toggle
+   * also firing the weapon, and the one that lets RT be the trigger on foot and
+   * the accelerator in a car; it is expressed as exclusivity rather than as a
+   * check at each call site.
+   *
+   * TOPMOST wins, and it has to be searched from the top. This used to read
+   * `stack.find(…)`, which answers the BOTTOM-most exclusive — indistinguishable
+   * while `menu` was the only one, and wrong the moment a second arrived: with
+   * `['gameplay','vehicle','menu']` it resolved against `vehicle`, so opening
+   * the menu mid-drive would have left the menu unusable and the throttle live.
    */
   live(spec: ActionSpec): boolean {
-    const modal = this.stack.find((c) => EXCLUSIVE.has(c))
-    if (modal !== undefined) return spec.contexts.includes(modal)
+    for (let i = this.stack.length - 1; i >= 0; i--) {
+      const c = this.stack[i]
+      if (EXCLUSIVE.has(c)) return spec.contexts.includes(c)
+    }
     return spec.contexts.some((c) => this.stack.includes(c))
   }
 }
 
-/** Contexts that take input EXCLUSIVELY — nothing below them is read. */
-const EXCLUSIVE = new Set(['menu'])
+/**
+ * Contexts that take input EXCLUSIVELY — nothing below them is read.
+ *
+ * `vehicle` is one because a mode that merely ADDS verbs cannot reuse an
+ * input: `conflicts()` reports any overlap in a shared context, so RT could
+ * never be both fire and throttle unless driving genuinely mutes the pawn.
+ * Verbs that must survive the switch (the menu, the dev panel, the camera)
+ * list every context they belong to and are unaffected.
+ *
+ * `build` is the dev tool mode, and it is here for the same reason at a
+ * smaller scale: the digit row is the desktop's natural "give me that one",
+ * and the tool switcher was holding all of it during play. Building is a mode,
+ * so it takes the digits by BEING one — the pawn's own verbs list `build`
+ * alongside `gameplay` and keep working, and only the verbs the mode wants
+ * back (the item slots) are shadowed.
+ */
+const EXCLUSIVE = new Set(['menu', 'vehicle', 'build'])

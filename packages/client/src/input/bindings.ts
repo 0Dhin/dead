@@ -16,7 +16,7 @@
 import type { ActionSpec, DeviceKind } from './actions'
 import { padLabel } from './pad-layout'
 
-export type BindDevice = 'key' | 'mouse' | 'pad' | 'wheel'
+export type BindDevice = 'key' | 'mouse' | 'pad' | 'stick'
 
 export interface Binding {
   readonly device: BindDevice
@@ -26,13 +26,27 @@ export interface Binding {
    * WASD land under the same three fingers on an AZERTY keyboard.
    *
    * `mouse` — a button index. `pad` — a `Gamepad.buttons` index.
-   * `wheel` — `-1` up / `1` down.
    *
-   * There is deliberately no `padAxis`. Under the `mapping === 'standard'`
-   * filter the reader requires, axes 0–3 are the two sticks and the triggers
-   * are buttons 6 and 7 — so an axis binding could only ever bind a verb to a
-   * stick DIRECTION, which would fire every time the player walked. It existed
-   * as a case in three switches and was reachable by nothing.
+   * There is deliberately no `wheel`. It existed, nothing ever bound it, and
+   * it could not be made to work: the wheel and a held button want different
+   * MAGNITUDES for the same verb (a wheel click IS one step; a held button has
+   * to travel at a rate you can watch), and a rate belongs to the action, not
+   * to a binding a player can rewrite. So the wheel keeps the direct path it
+   * has always had in `sample()` — it is an accumulator drained per frame
+   * rather than a state to sample — and the unreachable case is gone, the same
+   * call already made for `padAxis`.
+   *
+   * `stick` — an axis index 0–3 (0/1 left X/Y, 2/3 right X/Y), read through
+   * `GamepadReader.stick()` so the RADIAL deadzone and the response curve
+   * survive; a raw per-axis read would carve a square hole out of a round
+   * stick, which is the trap `stick()` documents at length.
+   *
+   * A `stick` binding is legal ONLY on an action that carries an `axis`
+   * payload, and that restriction is the whole reason it can exist. There was
+   * a `padAxis` device once and it was removed as unreachable, correctly: on a
+   * VERB it could only bind a stick direction, so walking forward would fire
+   * it. On an axis action a stick direction is precisely the intent — which is
+   * the same door, opened for the one case that was never the objection.
    */
   readonly code: string | number
   readonly sign?: 1 | -1
@@ -57,7 +71,8 @@ export type BindingTable = Readonly<Record<string, readonly Binding[]>>
  * same two-valued question asked from opposite ends, and two names for one set
  * is a mapping to keep straight for no benefit.
  */
-export const classOf = (b: Binding): DeviceKind => (b.device === 'pad' ? 'pad' : 'kbm')
+export const classOf = (b: Binding): DeviceKind =>
+  b.device === 'pad' || b.device === 'stick' ? 'pad' : 'kbm'
 
 const STORE_KEY = 'schizo.setting.bindings'
 
@@ -100,10 +115,14 @@ export function bindingLabel(b: Binding): string {
       return MOUSE_NAMES[Number(b.code)] ?? `M${Number(b.code) + 1}`
     case 'pad':
       return padLabel(Number(b.code))
-    case 'wheel':
-      return b.sign === -1 ? 'Wheel ↑' : 'Wheel ↓'
+    case 'stick':
+      return STICK_NAMES[Number(b.code)] ?? `Axis ${Number(b.code)}`
   }
 }
+
+/** Axis index → what a rebind row prints. Order is the standard mapping's:
+ *  0/1 left X/Y, 2/3 right X/Y. */
+const STICK_NAMES = ['L Stick ↔', 'L Stick ↕', 'R Stick ↔', 'R Stick ↕']
 
 /**
  * The live binding set: a world's defaults, plus whatever the player changed.

@@ -74,12 +74,13 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [ ] **Pad glyphs are hardcoded Xbox.** A DualSense also reports
       `mapping: 'standard'`, so a PS player is told to press A. Wants `Gamepad.id`
       sniffing and per-brand tables in `bindings.ts`.
-- [ ] **Trailer unhitch is keyboard-only.** `createApp`'s raw `keydown` handler
-      owns it (`H`), so it is not an action, has no binding and has no pad path
-      — a pad player can hitch a trailer and never release it. The last of the
-      raw-keydown verbs that strands somebody; camera framing was the other and
-      is now `cameraFraming` in `content/ui/bindings.view.ts`. (`-`/`=` stay raw
-      on purpose: they are the wheel's fallback, not a verb.)
+- [x] **Trailer unhitch is keyboard-only** — DONE, [ADR 0021](docs/decisions/0021-a-mode-owns-its-inputs.md).
+      It is an action now (`unhitch`, T / D-Down), along with flip-upright,
+      which was the same bug one layer down: it rode the `fixed` keyboard-only
+      fly toggle, so a pad player who rolled the truck was finished. The tool
+      switcher's Digit1-3 went the same way — it is behind the `build` context
+      instead of holding the digit row during play. (`-`/`=` stay raw on
+      purpose: they are the wheel's fallback, not a verb.)
 - [x] **Aim assist** — DONE, [ADR 0019](docs/decisions/0019-aim-assist-moves-the-crosshair.md).
       Friction near a target plus a pull gated on the stick actually moving;
       bullet magnetism rejected because ADR 0014 makes the crosshair the truth.
@@ -97,11 +98,22 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [ ] **Outer deadzone (saturation).** A worn stick may top out below 1.0, so
       the player never reaches full speed and nothing says why. The companion to
       the centring already in `gamepad.ts`.
-- [ ] **Pad driving.** The `vehicle` context is declared and never pushed, and
-      `content/vehicles/kit.ts` reads `-move[2]` as throttle — so on a pad you
-      accelerate and steer with one stick. RT/LT wants the context pushed, a
-      `triggerValue()` on the reader, and a `move[2]` override; its own decision,
-      not a polish item.
+- [x] **Pad driving** — DONE, [ADR 0021](docs/decisions/0021-a-mode-owns-its-inputs.md),
+      and it took the shape this entry guessed: the context is pushed, the
+      reader has `analog()`, and `move` is built from whichever axis actions are
+      live rather than from the stick by hand. GTA's layout — RT/LT analog,
+      steering on the stick's X only, handbrake RB, horn L3. **The FEEL is
+      unheld**: analog throttle is the thing to test first.
+- [ ] **A weapon wheel for the pad.** Items are slots now (digits on desktop),
+      and the pad cycles on D-Down — the honest answer for three slots and not
+      for six. → `packages/client/src/input/stock.ts` `slotNext`
+- [ ] **The driving PHYSICS, which the controls pass deliberately left alone.**
+      Top speed is 14 m/s (~50 km/h) against GTA's 3-4x, and
+      `content/vehicles/truck/entity.ts` records that above ~76 km/h boosted the
+      vehicles suite trips real stability guards — wheel camber bends, a hard
+      drift rolls it. Suspension and solver work with a golden re-baseline, and
+      it wants measuring against the analog input rather than the digital one it
+      was tuned on.
 - [ ] **Menu UX, the rest of it.** The three-device pass landed (STATUS); what
       is left is smaller and wants eyes first: no drag on a slider (a click
       sets it, holding and sweeping does not), the tab bar has no direct

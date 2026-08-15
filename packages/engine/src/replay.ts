@@ -64,6 +64,7 @@ const frameEq = (a: InputFrame, b: InputFrame): boolean =>
   a.pitch === b.pitch &&
   a.buttons === b.buttons &&
   a.reach === b.reach &&
+  a.slot === b.slot &&
   a.move[0] === b.move[0] &&
   a.move[1] === b.move[1] &&
   a.move[2] === b.move[2]
@@ -74,6 +75,7 @@ const cloneFrame = (f: InputFrame): InputFrame => ({
   pitch: f.pitch,
   buttons: f.buttons,
   reach: f.reach,
+  slot: f.slot,
 })
 
 /**

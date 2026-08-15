@@ -52,7 +52,12 @@ import { PAD, STOCK_ACTIONS, STOCK_BINDINGS, type ControlScheme } from '@schizo/
 const CAMERA_FRAMING = {
   id: 'cameraFraming',
   label: 'Camera framing',
-  contexts: ['gameplay', 'vehicle'],
+  // Every play context, and it has to be spelled out now that `vehicle` and
+  // `build` are EXCLUSIVE (ADR 0021): an exclusive mode reads only the actions
+  // that name it, so a verb which should survive every mode says so once here
+  // rather than being special-cased in each. The camera is the clearest case —
+  // there is no mode in which "let me see" should stop working.
+  contexts: ['gameplay', 'vehicle', 'build'],
   mode: 'tap',
 } as const
 

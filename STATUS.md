@@ -5,24 +5,127 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-15.** `dev` and `main` are level, both pushed, and **the solo site
-is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
-Workers, custom domain owned by `wrangler.jsonc`, serving CONTENT
-`06119df25735bcdb` (verified against the live bundle, not just the deploy's
-own word for it). **734 tests** passing
-across six suites (+6 opt-in skipped), typecheck + check clean, goldens
-byte-identical, golden-parity 18/18, CONTENT **`06119df25735bcdb`** — moved by
-the platform (a sim change, and it says so; the hub and every tab want a
-restart), and before it by the horde LOD fix, and **unmoved by every input
-feature between the two**, which is the proof they stayed client-side —
-**protocol v7** (exact-f32 parts — the v6 quantization was reverted; see
-net/state.ts).
+**2026-08-15.** Work is on `dev`; **the solo site is LIVE at
+[dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers, custom
+domain owned by `wrangler.jsonc` — and it is now **two builds behind**,
+serving CONTENT `06119df25735bcdb` against a tree at `02e21cc2804479d0`.
+**762 tests** passing across six suites (+6 opt-in skipped), typecheck + check
+clean, goldens byte-identical, golden-parity 18/18, CONTENT
+**`02e21cc2804479d0`** — moved by the control-scheme pass below (two new
+`InputFrame` channels and the pawn's seat behaviour; the hub and every open tab
+want a restart), and before it by the starting platform — **protocol v7**
+(exact-f32 parts — the v6 quantization was reverted; see net/state.ts).
 
 > **The largest owed item in the repo is EYES.** Everything from the horde
 > plan's phase 2 onward — the Director, the loiter, the flow field, the
 > population geography, dismemberment, wound gait, the gun poses, the
 > flashlight, the whole post stack and the new sky — is headless-green and
 > mostly unwatched. See **Owed to eyes** below; it front-runs everything.
+
+---
+
+## ONE CONTROL SYSTEM — a mode owns its inputs, an item is a slot
+
+**2026-08-15 · [ADR 0021](docs/decisions/0021-a-mode-owns-its-inputs.md).**
+Asked for as two things — "make driving feel like GTA on a pad" and "give
+items a consistent, intuitive set of keys" — which turned out to be one
+missing mechanism. **An action could only ever emit a `Buttons` bit**, so
+every verb carrying a magnitude or a value had to be special-cased in
+`sample()` or handled somewhere else entirely, and "somewhere else" is where
+ADR 0018's eleven hardcoded `if`s grew back:
+
+- `createApp` owned **unhitch (`KeyH`)** and the recover hint as raw `keydown`
+  handlers gated on `input.locked` — which a pad player never has, so
+  **hitching a trailer with a controller meant owning it for the session**.
+- `ToolController` claimed **Digit1–3 unconditionally**: a creative-mode
+  affordance holding the three most valuable keys on a desktop keyboard.
+- The help lines were **string literals** naming keys, a second copy of the
+  scheme that lied after any rebind and told pad players to press E.
+
+And the `vehicle` context had been **declared since the day the stack was
+written and never pushed by anything** — with every action listing both
+contexts, so pushing it would have changed nothing. Driving therefore
+reinterpreted the pawn's verbs: throttle was `-move[2]`, the handbrake was
+`JUMP`, flip-upright was the dev-only `FLY_TOGGLE`. All silent: the rebinding
+screen offered "Jump / ascend" as the only way to move the handbrake, **flip
+was unreachable on a pad**, and on a controller **you accelerated and steered
+with the same thumb**.
+
+**The fix is two sentences made mechanical.** A mode is a context, and a
+context owns its inputs (`vehicle` and `build` join `menu` as EXCLUSIVE —
+which is the enabling condition, since `conflicts()` is right to refuse a
+shared input unless driving genuinely mutes the pawn). And an action declares
+HOW it reaches the frame: `bit` → `buttons`, `axis` → `move[i]`, `scalar` →
+`reach`/`slot`. `sample()` sums whatever is live and **never asks which mode
+it is in** — there is no branch on a context name anywhere in the input layer,
+which is the whole point: the next mode is a table entry, not an `if`.
+
+- **Driving is GTA's**: RT/LT **analog** (`GamepadReader.analog()` — a digital
+  throttle is the loudest tell a game was built for a keyboard, and no tuning
+  under it helps because the pedal is a switch), steering on the stick's X
+  only, handbrake RB, horn L3, headlights D-Right, flip D-Up, unhitch D-Down.
+  **On foot is untouched** — GTA's on-foot scheme is the odd one out and every
+  other shooter's muscle memory is worth more.
+- **It costs no engine surface.** The vehicle verbs reuse the pawn's bits (the
+  handbrake is still `JUMP`, the horn is `THROW`), which is exactly what
+  carrying `Buttons` opaquely is for.
+- **An item is a slot, and a slot has one verb.** A digit means "that slot ↔
+  my hands" — draw it, put it back, swap, or **take a worn thing off**, which
+  was impossible: `requestGear(slot, null)` existed and nothing called it.
+  Choosing was impossible too (`holster` took whatever the scan found first,
+  so a pistol and a rifle were a coin toss). `InputFrame.slot` carries `1..n`
+  or `-1` for "the next occupied one", which is the only shape a pad can ask
+  in. **`Buttons.DROP` is a long press**, and the hold is a GUARD rather than
+  a way to save a button — the same idiom as the settings screen's destructive
+  rows arming before they fire.
+- **The crosshair says what E will do.** `equip`/`wear`/`board` split out of
+  one `interact` bucket: one key covering "pick up the rifle", "put on the
+  pack" and "get in the truck" is good design and completely opaque when the
+  HUD can only draw the glyph.
+- **Boarding holsters instead of littering.** `resetForSeat` set
+  `st.weapon = null` with **no gear op**, and a wielded weapon is not worn —
+  the pawn pins it to the hand every tick — so nulling it left a loose body in
+  mid-air. **Getting into a truck dropped your rifle in the road, every
+  time.** And because `gun-flashlight.test.ts` already pins that a holstered
+  lit gun keeps its lens but stops throwing its beam, that is also the whole
+  of "turn the torch off when you get in" — no second mechanism.
+
+**Two bugs found on the way in, both of the kind that only appear at two.**
+`ContextStack.live()` read `stack.find(…)` — the BOTTOM-most exclusive —
+indistinguishable while `menu` was the only one and wrong the instant there
+were two (`['gameplay','vehicle','menu']` resolved against `vehicle`, so the
+menu was inoperable and the throttle stayed live under it). And **a context
+switch manufactures edges**: an action shadowed last frame and live now reads
+as down-and-not-previously-down, so boarding with E held fires `exitVehicle`
+on the first driving frame and puts you back on the tarmac. Nothing was
+pressed; the stack moved under a finger that never lifted. The sim has carried
+a patch of that exact shape since seats existed (`justSeated`); the client had
+never had a second play context to need one.
+
+**Deleted, not left beside the new thing:** the hardcoded `ax()` movement and
+the by-hand stick add, `PAD_REACH_RATE` and the "wheel wins" branch (the rate
+is a table field now), the `wheel` `BindDevice` — which nothing could reach
+and which cannot be made to work, since a wheel and a held button want
+different magnitudes and a magnitude belongs to the action rather than to a
+binding a player can rewrite — `PLAY`, `ContextStack.top`, and the two raw
+`keydown` verbs. (`-`/`=` **stay** raw: they are the wheel's diagnostic
+fallback, not verbs.)
+
+**+28 tests**, and the ones worth knowing are the properties rather than the
+paths: every MODE is complete on both devices (asked per mode, because "can I
+drive" is not answerable by looking at one row), one input never means two
+things at once in any single context, and boarding stows.
+
+**NOT VERIFIED, and it is the important half.** None of this has been felt.
+The browser automation would not hold foreground this session, so the live
+pass did not happen — the app boots clean and builds, and that is all that was
+confirmed. **Analog throttle is the thing to test first**: feather RT and
+confirm it is not a switch. Then whether the handbrake wants RB or A, whether
+`LONG_PRESS_MS` 320 reads as deliberate or as broken, and whether the
+crosshair's new word lands before you press. Also unheld: dead's own HUD does
+not draw a help line at all (COLD LIGHT deliberately has none), so the
+glyph-driven `worldHelp` is currently correct and invisible — the in-scene
+prompt is doing that job alone.
 
 ---
 

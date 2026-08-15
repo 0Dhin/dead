@@ -23,52 +23,131 @@ import type { ActionSpec } from './actions'
 import type { BindingTable } from './bindings'
 import { PAD } from './pad-layout'
 
-const PLAY = ['gameplay', 'vehicle'] as const
+/**
+ * Contexts that are live whatever the player is doing — the menu, the dev
+ * panel, the camera. Everything else belongs to exactly one mode, which is
+ * what lets RT be the trigger on foot and the accelerator in a car.
+ */
+const ANY = ['gameplay', 'vehicle', 'menu', 'build'] as const
+/**
+ * On foot, in either the playing or the building mode — the pawn's own verbs,
+ * which a dev placing crates still wants. `vehicle` is EXCLUSIVE (actions.ts),
+ * so none of these are read while driving: that is what frees their inputs for
+ * the driving set below.
+ */
+const FOOT = ['gameplay', 'build'] as const
+/** On foot and PLAYING — the verbs the build mode takes back for itself. Only
+ *  the digit row, which is the one thing both modes want. */
+const ITEMS = ['gameplay'] as const
+const DRIVE = ['vehicle'] as const
+
+/** Left stick, by axis index — see `Binding.code` for the ordering. */
+const STICK = { LX: 0, LY: 1 } as const
 
 export const STOCK_ACTIONS: readonly ActionSpec[] = [
-  // --- movement. No bit: the wish vector is `InputFrame.move`, not a button.
-  { id: 'moveForward', label: 'Move forward', contexts: PLAY, mode: 'hold' },
-  { id: 'moveBack', label: 'Move back', contexts: PLAY, mode: 'hold' },
-  { id: 'moveLeft', label: 'Move left', contexts: PLAY, mode: 'hold' },
-  { id: 'moveRight', label: 'Move right', contexts: PLAY, mode: 'hold' },
+  // --- movement. No bit: the wish vector is `InputFrame.move`, and each of
+  //     these declares which component it pushes. The stick is bound here
+  //     rather than added by hand in `sample()`, which is what lets a vehicle
+  //     put a trigger on the same component without the input layer knowing
+  //     anything about vehicles.
+  { id: 'moveForward', label: 'Move forward', contexts: FOOT, mode: 'hold', axis: { index: 2, sign: -1 } },
+  { id: 'moveBack', label: 'Move back', contexts: FOOT, mode: 'hold', axis: { index: 2, sign: 1 } },
+  { id: 'moveLeft', label: 'Move left', contexts: FOOT, mode: 'hold', axis: { index: 0, sign: -1 } },
+  { id: 'moveRight', label: 'Move right', contexts: FOOT, mode: 'hold', axis: { index: 0, sign: 1 } },
 
-  // --- the sim verbs. Every one of these carries a bit and nothing else does.
-  { id: 'fire', label: 'Fire / grab', bit: Buttons.GRAB, contexts: PLAY, mode: 'hold' },
-  { id: 'aim', label: 'Aim', bit: Buttons.AIM, contexts: PLAY, mode: 'hold' },
-  // Jump also drives the fly-ascend and crouch the fly-descend, which is why
-  // `move[1]` is derived from these two rather than from a second pair of
-  // actions bound to the same keys — a duplicate pair would show up in the
-  // rebinding screen as a permanent self-conflict.
-  { id: 'jump', label: 'Jump / ascend', bit: Buttons.JUMP, contexts: PLAY, mode: 'hold' },
-  { id: 'crouch', label: 'Crouch / descend', bit: Buttons.CROUCH, contexts: PLAY, mode: 'hold' },
-  { id: 'sprint', label: 'Sprint / boost', bit: Buttons.BOOST, contexts: PLAY, mode: 'hold' },
-  { id: 'interact', label: 'Interact', bit: Buttons.INTERACT, contexts: PLAY, mode: 'hold' },
-  { id: 'holster', label: 'Holster', bit: Buttons.HOLSTER, contexts: PLAY, mode: 'hold' },
-  { id: 'lights', label: 'Lights', bit: Buttons.LIGHT, contexts: PLAY, mode: 'hold' },
-  { id: 'throwItem', label: 'Throw', bit: Buttons.THROW, contexts: PLAY, mode: 'hold' },
-  { id: 'emote', label: 'Emote', bit: Buttons.EMOTE, contexts: PLAY, mode: 'hold' },
-  { id: 'flyToggle', label: 'Fly (dev)', bit: Buttons.FLY_TOGGLE, contexts: PLAY, mode: 'hold', fixed: true },
+  // --- the sim verbs.
+  { id: 'fire', label: 'Fire / grab', bit: Buttons.GRAB, contexts: FOOT, mode: 'hold' },
+  { id: 'aim', label: 'Aim', bit: Buttons.AIM, contexts: FOOT, mode: 'hold' },
+  // Jump also drives the fly-ascend and crouch the fly-descend — declared as
+  // an axis ON THESE ACTIONS rather than as a second bindable pair, which
+  // would have shown up in the rebinding screen as a permanent self-conflict.
+  { id: 'jump', label: 'Jump / ascend', bit: Buttons.JUMP, contexts: FOOT, mode: 'hold', axis: { index: 1, sign: 1 } },
+  { id: 'crouch', label: 'Crouch / descend', bit: Buttons.CROUCH, contexts: FOOT, mode: 'hold', axis: { index: 1, sign: -1 } },
+  { id: 'sprint', label: 'Sprint', bit: Buttons.BOOST, contexts: FOOT, mode: 'hold' },
+  { id: 'interact', label: 'Interact', bit: Buttons.INTERACT, contexts: FOOT, mode: 'hold' },
+  { id: 'holster', label: 'Stow / draw', bit: Buttons.HOLSTER, contexts: FOOT, mode: 'hold' },
+  { id: 'lights', label: 'Lights', bit: Buttons.LIGHT, contexts: FOOT, mode: 'hold' },
+  { id: 'throwItem', label: 'Throw', bit: Buttons.THROW, contexts: FOOT, mode: 'hold' },
+  { id: 'emote', label: 'Emote', bit: Buttons.EMOTE, contexts: FOOT, mode: 'hold' },
+  { id: 'flyToggle', label: 'Fly (dev)', bit: Buttons.FLY_TOGGLE, contexts: FOOT, mode: 'hold', fixed: true },
 
-  // --- reach: push and pull a held object. NO bit — reach is its own
-  //     `InputFrame` field rather than a button, because it carries a
-  //     magnitude and a direction that a bit cannot.
+  // --- ITEMS (ADR 0021). A slot is the unit, and one verb covers every use of
+  //     it: draw it if your hands are empty, put it back if you are holding
+  //     it, take it OFF if it is worn. Before this there was no way to choose
+  //     WHICH stowed thing to draw (`holster` takes whatever the scan finds
+  //     first) and no way to take a worn item off at all.
   //
-  //     These are PAD-ONLY, and the asymmetry is deliberate rather than an
-  //     omission: the mouse wheel already does this and is an impulse device,
-  //     so one click is one step. A pad has no impulse input, so it holds —
-  //     and the two want different magnitudes for the same verb. Binding both
-  //     through one action would force the wheel to the pad's per-tick rate,
-  //     which is a 25× slower wheel.
+  //     `slot` is a scalar rather than a bit per slot for the reason `reach`
+  //     is one: N slots would cost N bits and still not reach the N+1th.
+  { id: 'slot1', label: 'Slot 1', scalar: { field: 'slot', value: 1 }, contexts: ITEMS, mode: 'tap' },
+  { id: 'slot2', label: 'Slot 2', scalar: { field: 'slot', value: 2 }, contexts: ITEMS, mode: 'tap' },
+  { id: 'slot3', label: 'Slot 3', scalar: { field: 'slot', value: 3 }, contexts: ITEMS, mode: 'tap' },
+  // The pad's answer to the same question. It has no row of digits and no
+  // button to spare, so it cycles — `-1` asks the wearer to resolve "the next
+  // occupied one", which is the only form a single input can take.
+  { id: 'slotNext', label: 'Next item', scalar: { field: 'slot', value: -1 }, contexts: ITEMS, mode: 'tap' },
+  /**
+   * Put it down, gently — and HELD, which is the point.
+   *
+   * The long press is a guard, not a way to save a button. Dropping is the one
+   * item verb you cannot take back in a hurry (your rifle is now on the floor,
+   * behind you, in the dark), so it should cost a deliberate beat exactly the
+   * way the settings screen's destructive rows arm before they fire. A tap
+   * cannot do it, on either device, and that is the feature.
+   *
+   * It is NOT the long half of `holster`, which is where this started and is
+   * worth writing down because the reason is structural rather than taste:
+   * `bits()` sends a LEVEL, not an event, so a tap already contributes its bit
+   * from the first frame — holding Q would stow AND then drop. Making the stow
+   * fire on RELEASE instead would fix that and put ~60 ms in front of every
+   * weapon draw, which is not a trade a shooter gets to make.
+   */
+  { id: 'dropItem', label: 'Drop (hold)', bit: Buttons.DROP, contexts: ITEMS, mode: 'longPress' },
+
+  // --- reach: push and pull a held object. A scalar, not a bit, because it
+  //     carries a magnitude and a direction that a bit cannot — and the rate
+  //     lives HERE rather than in `sample()`, which is what lets the wheel
+  //     keep its own (one click IS one step, where a held button has to travel
+  //     at a rate you can watch: binding both through one action would force
+  //     the wheel to this rate, a 25× slower wheel).
   //
-  //     LB/RB are free during play: they cycle tabs, and `tabPrev`/`tabNext`
-  //     are live only in `menu`. That is exactly what the context stack is
-  //     for, and `conflicts()` agrees it is not a clash.
-  { id: 'reachIn', label: 'Pull held object', contexts: PLAY, mode: 'hold' },
-  { id: 'reachOut', label: 'Push held object', contexts: PLAY, mode: 'hold' },
+  //     The sim applies `held.dist += reach * 0.6` at 60 Hz, so 0.04 is
+  //     ≈1.4 m/s of travel — a deliberate shove rather than a snap across the
+  //     whole 1.2–40 m grab range in about a second.
+  //
+  //     PAD-ONLY, and LB/RB are free during play: they cycle tabs, and
+  //     `tabPrev`/`tabNext` are live only in `menu`. That is exactly what the
+  //     context stack is for, and `conflicts()` agrees it is not a clash.
+  { id: 'reachIn', label: 'Pull held object', scalar: { field: 'reach', value: 0.04 }, contexts: FOOT, mode: 'hold' },
+  { id: 'reachOut', label: 'Push held object', scalar: { field: 'reach', value: -0.04 }, contexts: FOOT, mode: 'hold' },
+
+  // --- DRIVING (ADR 0021). The verbs a car has, rather than the pawn's own
+  //     reinterpreted: `handbrake` was "Jump / ascend" in the rebinding
+  //     screen, and flip-upright rode the dev-only fly toggle, so it was
+  //     keyboard-only — roll a truck on a pad and you were finished.
+  //
+  //     The bits are the pawn's, and that is correct: the engine carries them
+  //     opaquely and never learns a verb, so what a bit MEANS is the mode's
+  //     business. Reusing them is why driving costs no new engine surface.
+  { id: 'throttle', label: 'Accelerate', contexts: DRIVE, mode: 'hold', axis: { index: 2, sign: -1 } },
+  { id: 'brake', label: 'Brake / reverse', contexts: DRIVE, mode: 'hold', axis: { index: 2, sign: 1 } },
+  { id: 'steerLeft', label: 'Steer left', contexts: DRIVE, mode: 'hold', axis: { index: 0, sign: -1 } },
+  { id: 'steerRight', label: 'Steer right', contexts: DRIVE, mode: 'hold', axis: { index: 0, sign: 1 } },
+  { id: 'handbrake', label: 'Handbrake', bit: Buttons.JUMP, contexts: DRIVE, mode: 'hold' },
+  { id: 'boost', label: 'Boost', bit: Buttons.BOOST, contexts: DRIVE, mode: 'hold' },
+  { id: 'horn', label: 'Horn', bit: Buttons.THROW, contexts: DRIVE, mode: 'hold' },
+  { id: 'headlights', label: 'Headlights', bit: Buttons.LIGHT, contexts: DRIVE, mode: 'hold' },
+  { id: 'exitVehicle', label: 'Exit vehicle', bit: Buttons.INTERACT, contexts: DRIVE, mode: 'hold' },
+  { id: 'flipUpright', label: 'Flip upright', bit: Buttons.FLY_TOGGLE, contexts: DRIVE, mode: 'hold' },
+  // No bit: unhitching requests an OP from the client rather than setting a
+  // sim verb, exactly as `cameraFraming` changes pure client state. It lived
+  // as a raw `keydown` gated on pointer lock, which meant a pad player could
+  // hitch a trailer and never release it.
+  { id: 'unhitch', label: 'Unhitch trailer', contexts: DRIVE, mode: 'tap' },
 
   // --- UI. No bit, so no path into the sim, so no way for a menu press to
   //     reach the pawn however it is bound.
-  { id: 'menu', label: 'Menu', contexts: ['gameplay', 'vehicle', 'menu'], mode: 'tap' },
+  { id: 'menu', label: 'Menu', contexts: ANY, mode: 'tap' },
   { id: 'back', label: 'Back', contexts: ['menu'], mode: 'tap' },
   { id: 'confirm', label: 'Confirm', contexts: ['menu'], mode: 'tap' },
   { id: 'navUp', label: 'Navigate up', contexts: ['menu'], mode: 'repeat', fixed: true },
@@ -77,14 +156,21 @@ export const STOCK_ACTIONS: readonly ActionSpec[] = [
   { id: 'navRight', label: 'Navigate right', contexts: ['menu'], mode: 'repeat', fixed: true },
   { id: 'tabPrev', label: 'Previous tab', contexts: ['menu'], mode: 'tap' },
   { id: 'tabNext', label: 'Next tab', contexts: ['menu'], mode: 'tap' },
-  { id: 'devPanel', label: 'Dev panel', contexts: ['gameplay', 'vehicle', 'menu'], mode: 'tap', fixed: true },
+  { id: 'devPanel', label: 'Dev panel', contexts: ANY, mode: 'tap', fixed: true },
+  // Enter/leave the build mode. `fixed` and keyboard-only like the fly toggle:
+  // it is a creative-mode door, not a verb a player rebinds.
+  { id: 'buildMode', label: 'Build tools (dev)', contexts: ANY, mode: 'tap', fixed: true },
 ]
 
 export const STOCK_BINDINGS: BindingTable = {
-  moveForward: [{ device: 'key', code: 'KeyW' }],
-  moveBack: [{ device: 'key', code: 'KeyS' }],
-  moveLeft: [{ device: 'key', code: 'KeyA' }],
-  moveRight: [{ device: 'key', code: 'KeyD' }],
+  // The left stick is bound here, alongside the keys, rather than being added
+  // in by hand after the table is read — so "what moves the pawn" has one
+  // answer, and a mode that wants the stick for something else simply does not
+  // bind it.
+  moveForward: [{ device: 'key', code: 'KeyW' }, { device: 'stick', code: STICK.LY, sign: -1 }],
+  moveBack: [{ device: 'key', code: 'KeyS' }, { device: 'stick', code: STICK.LY, sign: 1 }],
+  moveLeft: [{ device: 'key', code: 'KeyA' }, { device: 'stick', code: STICK.LX, sign: -1 }],
+  moveRight: [{ device: 'key', code: 'KeyD' }, { device: 'stick', code: STICK.LX, sign: 1 }],
 
   fire: [{ device: 'mouse', code: 0 }, { device: 'pad', code: PAD.RT }],
   aim: [{ device: 'mouse', code: 2 }, { device: 'pad', code: PAD.LT }],
@@ -106,6 +192,38 @@ export const STOCK_BINDINGS: BindingTable = {
   reachIn: [{ device: 'pad', code: PAD.RB }],
   reachOut: [{ device: 'pad', code: PAD.LB }],
 
+  // Items. The digits are the desktop convention for "give me that one" and
+  // they were being spent on the dev tool switcher, which is a creative-mode
+  // affordance a player never touches (it moved to the `build` context).
+  slot1: [{ device: 'key', code: 'Digit1' }],
+  slot2: [{ device: 'key', code: 'Digit2' }],
+  slot3: [{ device: 'key', code: 'Digit3' }],
+  // D-Down is the one input a stock pad has free during play.
+  slotNext: [{ device: 'pad', code: PAD.DDOWN }],
+  // R3 is the pad's one free input during play, and the objection that keeps
+  // `cameraFraming` off it does not apply: framing is pressed constantly and
+  // mid-fight, where a drop is deliberate and rare. The long press covers the
+  // rest — an accidental stick click does nothing at all.
+  dropItem: [{ device: 'key', code: 'KeyR' }, { device: 'pad', code: PAD.R3 }],
+
+  // Driving. RT/LT accelerate and brake because a trigger is the only analog
+  // pedal a pad has, and a digital throttle is the loudest tell that a game
+  // was built for a keyboard. Steering is the stick's X ONLY — sharing one
+  // stick between throttle and steering is what made pad driving unusable.
+  throttle: [{ device: 'key', code: 'KeyW' }, { device: 'pad', code: PAD.RT }],
+  brake: [{ device: 'key', code: 'KeyS' }, { device: 'pad', code: PAD.LT }],
+  steerLeft: [{ device: 'key', code: 'KeyA' }, { device: 'stick', code: STICK.LX, sign: -1 }],
+  steerRight: [{ device: 'key', code: 'KeyD' }, { device: 'stick', code: STICK.LX, sign: 1 }],
+  handbrake: [{ device: 'key', code: 'Space' }, { device: 'pad', code: PAD.RB }],
+  boost: [{ device: 'key', code: 'ShiftLeft' }, { device: 'pad', code: PAD.A }],
+  horn: [{ device: 'key', code: 'KeyH' }, { device: 'pad', code: PAD.L3 }],
+  headlights: [{ device: 'key', code: 'KeyF' }, { device: 'pad', code: PAD.DRIGHT }],
+  exitVehicle: [{ device: 'key', code: 'KeyE' }, { device: 'pad', code: PAD.X }],
+  flipUpright: [{ device: 'key', code: 'KeyX' }, { device: 'pad', code: PAD.DUP }],
+  // T for trailer. H used to be the unhitch key and is now the horn, which is
+  // where every driving game puts one.
+  unhitch: [{ device: 'key', code: 'KeyT' }, { device: 'pad', code: PAD.DDOWN }],
+
   menu: [{ device: 'key', code: 'Tab' }, { device: 'pad', code: PAD.MENU }],
   // Esc is NOT bound to back, and cannot usefully be: the browser takes it to
   // exit pointer lock and never delivers the key. Releasing the pointer is what
@@ -119,6 +237,7 @@ export const STOCK_BINDINGS: BindingTable = {
   tabPrev: [{ device: 'key', code: 'KeyQ' }, { device: 'pad', code: PAD.LB }],
   tabNext: [{ device: 'key', code: 'KeyE' }, { device: 'pad', code: PAD.RB }],
   devPanel: [{ device: 'key', code: 'Backquote' }],
+  buildMode: [{ device: 'key', code: 'KeyB' }],
 }
 
 /** Specs + defaults together — what `SchizoAppOptions.bindings` takes. */

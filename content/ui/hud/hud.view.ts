@@ -44,6 +44,23 @@ import { uiScale } from '../layout/scale.view'
 import { settings } from '../settings/store.view'
 import { buildSettings } from '../settings/schema.view'
 import { crossRev, paintCrosshair } from './crosshair.view'
+/**
+ * What the interact key DOES to the thing under the reticle, in dead's voice.
+ *
+ * The kit reports the state (`equip`/`wear`/`board`/`interact`); the words are
+ * a game's own, which is the same line ADR 0017 draws everywhere else —
+ * `packages/ui` knows rectangles, `content/ui` knows English. Short and
+ * imperative because they sit under a reticle in the middle of a fight, and
+ * the plain `interact` case is left wordless on purpose: it covers doors,
+ * switches and anything a world adds later, and "Use" would be a lie as often
+ * as it was true.
+ */
+const INTERACT_VERB: Record<string, string> = {
+  equip: 'Equip',
+  wear: 'Wear',
+  board: 'Enter',
+  interact: 'Use',
+}
 import { paintVitals, vitalsRev } from './vitals.view'
 import { ammoRev, paintAmmo, paintSpeed } from './ammo.view'
 import { paintNotice } from './notice.view'
@@ -425,9 +442,15 @@ export class ColdLightHud implements Hud {
     const tick = dmg?.tick ?? null
     if (this.crosshair) {
       this.crosshair.visible = showHud && settings.crosshair()
+      // The prompt says the KEY and the VERB — "E  Equip", "X  Enter". The
+      // interact key does four different things depending on what you are
+      // looking at (ADR 0021 split them apart precisely so this line could
+      // exist), and a bare glyph made the player guess which. dead names them
+      // here because naming things is content's job, not the kit's.
+      const verb = INTERACT_VERB[state.cursor]
       const cross = {
         state: state.cursor,
-        promptKey: state.cursor === 'interact' ? map.glyph('interact', device) : '',
+        promptKey: verb ? `${map.glyph('interact', device)}  ${verb}` : '',
       }
       this.crosshair.paint(
         crossRev(cross) * 31 + (tick ? Math.round(tick.alpha * 20) * 9 + tick.octant : 0),

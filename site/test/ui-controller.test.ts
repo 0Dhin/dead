@@ -321,3 +321,99 @@ function fakeSpecs(): SettingSpec[] {
     { key: 'gfx', label: 'Graphics', options: ['off', 'low', 'medium', 'high'], initial: 2, onSelect: () => {} },
   ]
 }
+
+/**
+ * ADR 0021 — the same question, asked of the two halves that had no table at
+ * all: driving, and items.
+ *
+ * Both were reachable only through verbs that belonged to something else. The
+ * handbrake was the pawn's JUMP bit, so the rebinding screen offered "Jump /
+ * ascend" and moving one moved the other. Flip-upright rode `flyToggle`, which
+ * is `fixed` and keyboard-only, so a pad player who rolled the truck was
+ * finished. Unhitch was a raw `keydown` gated on pointer lock, which a pad
+ * player never has — hitch a trailer with a controller and you owned it.
+ */
+
+/** Everything a mode needs before a player can be dropped into it. */
+const MODES: Array<{ name: string; context: string; verbs: string[] }> = [
+  {
+    name: 'driving',
+    context: 'vehicle',
+    verbs: ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'exitVehicle'],
+  },
+  {
+    name: 'on foot',
+    context: 'gameplay',
+    verbs: ['moveForward', 'moveBack', 'moveLeft', 'moveRight', 'jump', 'interact'],
+  },
+]
+
+describe('every MODE is complete on both devices', () => {
+  it('leaves no mode a player can enter and not operate', () => {
+    // The generalised version of every bug in this file's history: a verb
+    // exists, is correct, and is reachable on nothing the player is holding.
+    // Asked per mode rather than per action, because "can I drive" is not
+    // answerable by looking at one row.
+    for (const { name, context, verbs } of MODES) {
+      const map = new ActionMap(ACTIONS, BINDINGS, stubRaw())
+      if (context !== 'gameplay') map.contexts.push(context)
+      for (const id of verbs) {
+        const s = spec(id)
+        expect(map.contexts.live(s), `${id} is not live while ${name}`).toBe(true)
+        expect(BINDINGS.for(id).some((b) => classOf(b) === 'kbm'), `${id} is unreachable on a keyboard`).toBeTruthy()
+        expect(BINDINGS.for(id).some((b) => classOf(b) === 'pad'), `${id} is unreachable on a pad`).toBeTruthy()
+      }
+    }
+  })
+
+  it('lets a driver get out, right the truck, and drop a trailer — on a pad', () => {
+    // The three that stranded somebody. `exitVehicle` because a mode you
+    // cannot leave is a trap; the other two because each was silently bound to
+    // nothing a controller has.
+    for (const id of ['exitVehicle', 'flipUpright', 'unhitch']) {
+      expect(padBindings(id).length, `${id} is unreachable on a pad`).toBeGreaterThan(0)
+      expect(spec(id).fixed, `${id} is hidden from the rebinding screen`).not.toBe(true)
+    }
+  })
+
+  it('gives the item verbs a home on both devices', () => {
+    // Desktop gets the digit row, which is where every game has put "give me
+    // that one" for thirty years. A pad has no digits and one spare button, so
+    // it cycles — different affordance, same reachability.
+    for (const id of ['slot1', 'slot2', 'slot3']) {
+      expect(BINDINGS.for(id).some((b) => b.device === 'key' && String(b.code).startsWith('Digit')), `${id} is not on a digit`).toBe(true)
+    }
+    expect(padBindings('slotNext').length, 'a pad cannot change item').toBeGreaterThan(0)
+    expect(padBindings('dropItem').length, 'a pad cannot put anything down').toBeGreaterThan(0)
+  })
+
+  it('never lets one input mean two things AT ONCE, in any mode', () => {
+    // The whole scheme rests on this. Sharing ACROSS modes is the point — RT
+    // fires on foot and accelerates in a car — and sharing WITHIN one is a
+    // double-fire the player cannot diagnose, because both verbs happen and
+    // neither looks broken.
+    for (const s of ACTIONS) {
+      for (const b of BINDINGS.for(s.id)) {
+        const clash = BINDINGS.conflicts(s.id, b, ACTIONS)
+        expect(clash.map((c) => c.id), `${s.id} on ${b.device}:${b.code}`).toEqual([])
+      }
+    }
+  })
+
+  it('keeps the digit row for the player, not for the dev tools', () => {
+    // The tool switcher held Digit1-3 unconditionally, outside the binding
+    // table — a creative-mode affordance occupying the three most valuable
+    // keys on a desktop keyboard during play. It is a MODE now (`build`), so
+    // the digits belong to whichever mode is up.
+    const build = new ActionMap(ACTIONS, BINDINGS, stubRaw())
+    build.contexts.push('build')
+    for (const id of ['slot1', 'slot2', 'slot3']) {
+      expect(build.contexts.live(spec(id)), `${id} still eats the digit in build mode`).toBe(false)
+    }
+    // …and the pawn's own verbs survive it, or you could not walk to the thing
+    // you wanted to place.
+    for (const id of ['moveForward', 'jump', 'fire']) {
+      expect(build.contexts.live(spec(id)), `${id} died in build mode`).toBe(true)
+    }
+  })
+})

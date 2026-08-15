@@ -636,6 +636,11 @@ export const VehicleFlags = {
    *  level: it survives stepping out, so a parked truck can keep its lights
    *  on you. Render-only, like the rest of this lane. */
   LIGHTS: 1 << 2,
+  /** The horn, while it is being held. A LEVEL, unlike the two latches above:
+   *  a horn is a thing you lean on, and the view wants to know for exactly as
+   *  long as the driver is doing it. Render-only — it makes a noise and moves
+   *  nothing, so it has no business in the physics or on the hash. */
+  HORN: 1 << 3,
 } as const
 
 // Basis vector ⊥ each hinge axis: how far the panel has rotated away from the
@@ -1055,11 +1060,19 @@ export function driveScript(spec: VehicleSpec) {
       // could derive, so each rides a bit. (Headlights used to key off
       // possession — "driving" and "lights on" are not the same statement,
       // and the driver now says which.)
+      // The horn rides the same lane. It reuses the THROW bit, which is what
+      // the engine carrying `Buttons` OPAQUELY is for: a bit means whatever
+      // the possessed thing says it means, so a verb that exists only while
+      // driving costs no new engine surface. (`throwItem` and `horn` are
+      // separate ACTIONS in separate contexts — the player never sees a
+      // shared name, only a shared wire.)
+      const horn = (inp.buttons & Buttons.THROW) !== 0
       ctx.setAnim(
         0,
         (brakeLamp ? VehicleFlags.BRAKE : 0) |
           (reversing ? VehicleFlags.REVERSE : 0) |
-          (st.lights ? VehicleFlags.LIGHTS : 0),
+          (st.lights ? VehicleFlags.LIGHTS : 0) |
+          (horn ? VehicleFlags.HORN : 0),
       )
 
       // Swing-panel detent: hold each tailgate/door at whichever end of travel

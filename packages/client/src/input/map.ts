@@ -7,7 +7,7 @@
  * asserts a whole control scheme in a millisecond.
  */
 
-import { ContextStack, type ActionSpec, type DeviceKind } from './actions'
+import { ContextStack, LONG_PRESS_MS, type ActionSpec, type DeviceKind } from './actions'
 import { bindingLabel, classOf, type Binding, type Bindings } from './bindings'
 import type { GamepadReader } from './gamepad'
 
@@ -15,8 +15,6 @@ import type { GamepadReader } from './gamepad'
 export interface RawInput {
   key(code: string): boolean
   mouse(button: number): boolean
-  /** -1 up / 1 down / 0 none, this frame. */
-  wheel(): number
   pad: GamepadReader
 }
 
@@ -26,6 +24,16 @@ export class ActionMap {
   private readonly byId = new Map<string, ActionSpec>()
   private now = new Set<string>()
   private was = new Set<string>()
+  /** Analog strength per live action, 0..1. Held beside `now` rather than
+   *  recomputed on demand because `sample()` and the UI can both read it in
+   *  one frame, and a second read must not cost a second device poll. */
+  private readonly strength = new Map<string, number>()
+  /** ms each action's input has been physically down — the clock a
+   *  `longPress` counts against. Keyed by ACTION rather than by input, so two
+   *  actions sharing one button each get their own. */
+  private readonly downFor = new Map<string, number>()
+  /** Last `contexts.rev` seen, for the edge suppression in `update()`. */
+  private ctxRev = 0
 
   constructor(
     specs: readonly ActionSpec[],
@@ -59,40 +67,134 @@ export class ActionMap {
    * edge that is consumed by whoever asks first is a bug that only shows up
    * once a second consumer appears.
    */
-  update(): void {
+  update(dtMs = 16.7): void {
     const swap = this.was
     this.was = this.now
     this.now = swap
     this.now.clear()
+    this.strength.clear()
     for (const s of this.specs) {
-      if (!this.contexts.live(s)) continue
-      if (this.isDown(s.id)) this.now.add(s.id)
+      const live = this.contexts.live(s)
+      const power = live ? this.read(s) : 0
+      // The hold clock runs off the PHYSICAL input, so a long press that
+      // spans a context switch is not silently restarted — and so a button
+      // released while shadowed does not come back still counting.
+      if (power > 0) this.downFor.set(s.id, (this.downFor.get(s.id) ?? 0) + dtMs)
+      else this.downFor.delete(s.id)
+      if (!live || power <= 0) continue
+      if (s.mode === 'longPress' && (this.downFor.get(s.id) ?? 0) < LONG_PRESS_MS) continue
+      this.now.add(s.id)
+      this.strength.set(s.id, power)
+    }
+    // A CONTEXT SWITCH MANUFACTURES EDGES, and this is where they are put out.
+    //
+    // An action that was shadowed last frame and is live now reads as
+    // down-and-not-previously-down, which is the definition of a press — so
+    // boarding a vehicle with E still held fires `exitVehicle` on the first
+    // driving frame and drops you straight back onto the tarmac. Nothing was
+    // pressed; the stack moved underneath a finger that never lifted.
+    //
+    // So on the frame the stack changes, `was` is seeded from `now`: every
+    // action that is down is treated as ALREADY down, and only a genuine
+    // release-and-press produces an edge afterwards. Held state is untouched
+    // — you keep driving forward if you were holding W.
+    if (this.contexts.rev !== this.ctxRev) {
+      this.ctxRev = this.contexts.rev
+      this.was.clear()
+      for (const id of this.now) this.was.add(id)
     }
   }
 
-  private isDown(id: string): boolean {
-    for (const b of this.bindings.for(id)) {
+  /**
+   * How hard this action is being asked for, 0..1 — the strongest of its
+   * bindings.
+   *
+   * One reader for both questions, because "is it down" is just "is it above
+   * zero": two readers would be two chances for a boolean path and an analog
+   * path to disagree about the same button, which is exactly the shape that
+   * left ADS working on a mouse and dead on a pad.
+   *
+   * **A VERB IS STILL A BOOLEAN.** Only an `axis` action reads a trigger's
+   * travel; for everything else a half-pulled trigger is genuinely not a
+   * press, which is the threshold `button()` has always applied and which
+   * some drivers make necessary (they only set `pressed` at the very end).
+   * Firing a gun at 30 % strength means nothing; accelerating at 30 % is the
+   * entire point.
+   */
+  private read(s: ActionSpec): number {
+    const analog = s.axis !== undefined
+    let best = 0
+    for (const b of this.bindings.for(s.id)) {
+      let v = 0
       switch (b.device) {
         case 'key':
-          if (this.raw.key(String(b.code))) return true
+          v = this.raw.key(String(b.code)) ? 1 : 0
           break
         case 'mouse':
-          if (this.raw.mouse(Number(b.code))) return true
+          v = this.raw.mouse(Number(b.code)) ? 1 : 0
           break
         case 'pad':
-          if (this.raw.pad.button(Number(b.code))) return true
+          v = analog ? this.raw.pad.analog(Number(b.code)) : this.raw.pad.button(Number(b.code)) ? 1 : 0
           break
-        case 'wheel':
-          if (this.raw.wheel() === (b.sign ?? 1)) return true
+        case 'stick': {
+          const i = Number(b.code)
+          const [x, y] = this.raw.pad.stick(i < 2 ? 0 : 1)
+          // Signed, because one axis feeds two actions from opposite halves of
+          // its travel: `steerLeft` takes the negative side and `steerRight`
+          // the positive, and each sees nothing at all of the other's.
+          const along = (i % 2 === 0 ? x : y) * (b.sign ?? 1)
+          v = along > 0 ? Math.min(1, along) : 0
           break
+        }
       }
+      if (v > best) best = v
     }
-    return false
+    return best
   }
 
   /** Held right now, and live in the current context. */
   held(id: string): boolean {
     return this.now.has(id)
+  }
+
+  /** How hard, 0..1 — 1 for anything digital, the real travel for a trigger
+   *  or a stick. 0 when the action is not live. */
+  power(id: string): number {
+    return this.strength.get(id) ?? 0
+  }
+
+  /**
+   * This frame's `move` contribution from every live axis action, and the
+   * whole reason a mode can redefine movement.
+   *
+   * Summed, not overwritten: two bindings for one direction (W and the stick)
+   * are the same wish expressed twice, and opposed pairs cancel the way a
+   * player expects when they hold both. The caller clamps.
+   */
+  axes(): [number, number, number] {
+    const out: [number, number, number] = [0, 0, 0]
+    for (const id of this.now) {
+      const a = this.byId.get(id)?.axis
+      if (a === undefined) continue
+      out[a.index] += this.power(id) * a.sign * (a.rate ?? 1)
+    }
+    return out
+  }
+
+  /**
+   * This frame's value for an `InputFrame` scalar, or 0 if nothing asked.
+   *
+   * Last live writer wins, and in practice there is never more than one: two
+   * slot requests in one frame means two slot keys pressed on one frame, where
+   * either answer is equally defensible and neither is wrong.
+   */
+  scalar(field: 'reach' | 'slot'): number {
+    let out = 0
+    for (const id of this.now) {
+      const sc = this.byId.get(id)?.scalar
+      if (sc?.field === field) out = sc.value
+    }
+    return out
   }
 
   /** Went down this frame — the edge a `tap` action wants. */

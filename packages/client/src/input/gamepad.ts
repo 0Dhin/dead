@@ -24,6 +24,19 @@ const DEFAULT_LOOK_RATE = 2.6
  *  0..1, and treating it as a boolean needs a threshold rather than `pressed`,
  *  which some drivers only set at the very end of the travel. */
 const TRIGGER_ON = 0.4
+/**
+ * Analog floor for {@link GamepadReader.analog}, and the reason it is not
+ * zero: a worn trigger rests above it.
+ *
+ * The failure is the stick's own drift bug wearing a different hat — a trigger
+ * resting at 0.03 is a car that creeps away on its own with nobody touching
+ * it, and (because `anyInput` would see it too) a pad that reports "a human is
+ * holding this" forever, stealing the prompts from a keyboard player. Rescaled
+ * past the floor for the same reason `stick()` rescales: without it the value
+ * jumps from 0 to the floor the instant it crosses, which is a lurch at the
+ * start of every pull.
+ */
+const TRIGGER_FLOOR = 0.06
 
 /**
  * The largest resting offset we will believe without being told.
@@ -178,6 +191,11 @@ export class GamepadReader {
   }
 
   private anyInput(p: Gamepad): boolean {
+    // Against `TRIGGER_ON`, not the analog floor, and deliberately: this asks
+    // "is a human holding this", and a feathered trigger is a smaller claim
+    // than a deliberate press. Engagement is a LATCH, so a player already
+    // driving stays engaged on the lightest touch — this only decides who wins
+    // the pad-vs-keyboard switch, and a trigger brushed at 0.1 should not.
     for (const b of p.buttons) if (b.value > TRIGGER_ON) return true
     // Against the raw deadzone, not the tuned one: this is asking "is a human
     // holding this", which should not change when they tune their aim. But it
@@ -195,6 +213,24 @@ export class GamepadReader {
   button(index: number): boolean {
     const b = this.pad?.buttons[index]
     return b !== undefined && b.value > TRIGGER_ON
+  }
+
+  /**
+   * How hard a button is pressed, 0..1 — the reading `button()` throws away.
+   *
+   * Every face button reports 1 or 0, so this only differs from the boolean on
+   * the two triggers; that is exactly where it matters. A digital throttle is
+   * the single loudest tell that a game was built for a keyboard, and no
+   * amount of tuning below it helps: the pedal is a switch.
+   *
+   * Deliberately NOT named `trigger` — nothing about this is trigger-specific,
+   * and a name that says "trigger" invites a second accessor the first time
+   * something wants a face button's value.
+   */
+  analog(index: number): number {
+    const v = this.pad?.buttons[index]?.value ?? 0
+    if (v <= TRIGGER_FLOOR) return 0
+    return Math.min(1, (v - TRIGGER_FLOOR) / (1 - TRIGGER_FLOOR))
   }
 
   /** Raw axis, no shaping — for a binding that names a bare axis. */
