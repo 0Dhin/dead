@@ -85,9 +85,21 @@ Three answers, all of them shaped by the horde:
 
 - **Hysteresis** (`STICKY`): the held target competes at a discount, so a rival
   must be meaningfully better to steal the lock.
-- **A narrow cone** (~7°, about a body's width at 12 m). Narrower than a normal
-  shooter would use, because in a crowd a wide cone means the assist is always
-  locked onto *something*, and an assist that never lets go is a lock-on.
+- **A cone that is an angular SIZE rather than an angle.** The first ship used
+  a flat ~7° half-angle, which sounds neutral and is quietly backwards: a
+  body's angular size falls off with distance, so a fixed cone covers eight
+  body-widths at 25 m and barely one at 4 m — most generous where it is least
+  needed and tightest in the knife fight this game is mostly made of. It
+  measured, in a hand, as *"it could be a little more helpful"*, which is what
+  a too-tight cone feels like from the inside: nothing looks broken, you just
+  keep missing. The cone is now `CONE_MARGIN` body-radii of angular slop
+  (floored and capped): ~16° at 4 m, ~6° at 20 m.
+
+  **That normalization turned out to be the crowd fix as well**, free.
+  Candidates rank by `error / cone` rather than raw error, so a body 8°
+  off-axis at 3 m beats one 3° off-axis at 25 m — the near one wins despite
+  being further from the crosshair. Right twice over: it is the body you can
+  actually see, and the one your bullet reaches first.
 - **One raycast, for the winner only.** A ray per candidate is exactly the
   per-body wasm cost [docs/horde.md](../horde.md) spent two phases removing;
   re-introducing it on the render thread would be the same mistake facing the

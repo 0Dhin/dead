@@ -83,15 +83,17 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [x] **Aim assist** — DONE, [ADR 0019](docs/decisions/0019-aim-assist-moves-the-crosshair.md).
       Friction near a target plus a pull gated on the stick actually moving;
       bullet magnetism rejected because ADR 0014 makes the crosshair the truth.
-      Pad only, on by default at 0.8 strength, two rows in Controls. **What is
+      Pad only, on by default at 0.9 strength, two rows in Controls. **What is
       left is the feel**, and it is the one below.
 - [ ] **Feel-test aim assist in a CROWD, which is the only place its hard
-      problem exists.** Every number (`ASSIST_CONE`, `SLOW_MIN`, `PULL_GAIN`,
-      and above all `STICKY`) is a first guess. The test is not "does it help
-      me hit one zombie" — it is: stand in a horde, sweep across it, and watch
-      whether the reticle picks one body and holds it or tears between three.
-      Also worth a look: whether the friction reads as help or as input lag,
-      and whether hip-fire assist at 0.6 is too generous.
+      problem exists.** One pass against a real hand has happened and it moved
+      the cone from a fixed ANGLE to an angular SIZE; `CONE_MARGIN`,
+      `SLOW_MIN`, `PULL_GAIN` and above all `STICKY` are still guesses. The
+      test is not "does it help me hit one zombie" — it is: stand in a horde,
+      sweep across it, and watch whether the reticle picks one body and holds
+      it or tears between three. Also worth a look: whether the deeper friction
+      now reads as help or as input lag, and whether the wider close-range cone
+      grabs a body you did not mean.
 - [ ] **Outer deadzone (saturation).** A worn stick may top out below 1.0, so
       the player never reaches full speed and nothing says why. The companion to
       the centring already in `gamepad.ts`.

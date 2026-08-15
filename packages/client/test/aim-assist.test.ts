@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { qFromYawPitch, qRotate, type V3 } from '@schizo/engine'
 import {
   AimAssist,
-  ASSIST_CONE,
+  CONE_MAX,
+  CONE_MIN,
   SLOW_MIN,
   aimError,
   assistFalloff,
-  assistPull,
   assistSlowdown,
+  coneFor,
+  pullFraction,
   type AssistCandidate,
 } from '../src/input/aim-assist'
 
@@ -25,23 +27,29 @@ const ORIGIN: V3 = [0, 0, 0]
 /** Looking down -Z, which is this engine's forward (`qRotate(q, [0,0,-1])`). */
 const FWD: V3 = [0, 0, -1]
 
+/** A humanoid's bounding radius (`geomBoundRadius` of a pawn capsule). */
+const BODY_R = 1.2
 /** A candidate `deg` degrees to the RIGHT of forward, at 10 m. */
 const at = (id: number, deg: number, dist = 10): AssistCandidate => {
   const r = (deg * Math.PI) / 180
-  return { id, point: [Math.sin(r) * dist, 0, -Math.cos(r) * dist] }
+  return { id, point: [Math.sin(r) * dist, 0, -Math.cos(r) * dist], radius: BODY_R }
 }
+/** The cone every default-distance candidate above is judged against. */
+const CONE = coneFor(10, BODY_R)
+/** …in degrees, so a test can place a candidate just outside it. */
+const CONE_DEG = (CONE * 180) / Math.PI
 
 const lockedOn = (a: AimAssist): number | null => a.debug()?.id ?? null
 
 describe('the falloff and the two techniques', () => {
   it('is 1 dead on target and 0 at the cone edge', () => {
-    expect(assistFalloff(0)).toBeCloseTo(1)
-    expect(assistFalloff(ASSIST_CONE)).toBe(0)
-    expect(assistFalloff(ASSIST_CONE * 2)).toBe(0)
+    expect(assistFalloff(0, CONE)).toBeCloseTo(1)
+    expect(assistFalloff(CONE, CONE)).toBe(0)
+    expect(assistFalloff(CONE * 2, CONE)).toBe(0)
     // …and monotone in between, or the assist strengthens as you look away.
     let prev = 1.1
     for (let i = 0; i <= 10; i++) {
-      const f = assistFalloff((ASSIST_CONE * i) / 10)
+      const f = assistFalloff((CONE * i) / 10, CONE)
       expect(f).toBeLessThanOrEqual(prev)
       prev = f
     }
@@ -52,8 +60,8 @@ describe('the falloff and the two techniques', () => {
     // is a reticle the player cannot move off a target, which is the classic
     // way sticky aim ships broken — you become unable to switch targets.
     for (const s of [0, 0.5, 1]) {
-      for (let e = 0; e <= ASSIST_CONE * 1.5; e += ASSIST_CONE / 12) {
-        const scale = assistSlowdown(assistFalloff(e), s)
+      for (let e = 0; e <= CONE * 1.5; e += CONE / 12) {
+        const scale = assistSlowdown(assistFalloff(e, CONE), s)
         expect(scale).toBeLessThanOrEqual(1)
         expect(scale).toBeGreaterThanOrEqual(SLOW_MIN)
       }
@@ -61,20 +69,22 @@ describe('the falloff and the two techniques', () => {
   })
 
   it('slows most on target and not at all off it', () => {
-    expect(assistSlowdown(assistFalloff(0), 1)).toBeCloseTo(SLOW_MIN)
-    expect(assistSlowdown(assistFalloff(ASSIST_CONE), 1)).toBe(1)
+    expect(assistSlowdown(assistFalloff(0, CONE), 1)).toBeCloseTo(SLOW_MIN)
+    expect(assistSlowdown(assistFalloff(CONE, CONE), 1)).toBe(1)
     // Strength 0 is off, exactly as rumble intensity 0 is silent.
-    expect(assistSlowdown(assistFalloff(0), 0)).toBe(1)
+    expect(assistSlowdown(assistFalloff(0, CONE), 0)).toBe(1)
   })
 
   it('CANNOT overshoot, at any frame rate', () => {
     // The property that makes the pull proportional rather than a fixed rate.
     // A fixed rate has to be tuned against dt and oscillates around the target
     // when a frame runs long — and a long frame is exactly what a horde does.
+    // Expressed on the FRACTION, because a fraction that never exceeds 1 is
+    // the same statement for every error there could be.
     for (const dt of [1 / 144, 1 / 60, 1 / 20, 0.25, 10]) {
-      const step = assistPull(0.05, 1, 1, 1, dt)
-      expect(step).toBeGreaterThanOrEqual(0)
-      expect(step, `dt ${dt} overshot`).toBeLessThanOrEqual(0.05 + 1e-12)
+      const k = pullFraction(1, 1, 1, dt)
+      expect(k).toBeGreaterThanOrEqual(0)
+      expect(k, `dt ${dt} overshot`).toBeLessThanOrEqual(1)
     }
   })
 })
@@ -85,7 +95,7 @@ describe('the stick gate — the property the feature lives on', () => {
     // game playing itself, and it is the single most common complaint about
     // the feature. `stick` gates it at every level: the pure function, and the
     // class.
-    expect(assistPull(0.05, 1, 1, 0, 1 / 60)).toBe(0)
+    expect(pullFraction(1, 1, 0, 1 / 60)).toBe(0)
 
     const a = new AimAssist()
     a.refresh({ origin: ORIGIN, dir: FWD, candidates: [at(1, 2)], share: 1 })
@@ -97,6 +107,21 @@ describe('the stick gate — the property the feature lives on', () => {
     expect(Math.abs(dy)).toBeGreaterThan(0)
   })
 
+  it('is ONE definition — the class pulls exactly what the pure core says', () => {
+    // There were briefly THREE spellings of this expression: `pullFraction`,
+    // an `assistPull` that multiplied it by the error, and a third copy
+    // written inline in `AimAssist.pull`. Two of them were reachable only from
+    // a test, so the tested code and the shipped code were free to drift.
+    // One definition now, and this is what says so.
+    const a = new AimAssist()
+    a.refresh({ origin: ORIGIN, dir: FWD, candidates: [at(1, 3)], share: 1 })
+    const err = a.debug()!.error
+    const expected = err * pullFraction(assistFalloff(err, CONE), a.tuning.strength, 1, 1 / 60)
+    // The class applies the same fraction to a wrapped yaw; from a look angle
+    // of 0 the wrap is a no-op, so the magnitudes must match exactly.
+    expect(Math.abs(a.pull(1, 1 / 60, 0, 0)[0])).toBeCloseTo(expected, 12)
+  })
+
   it('scales with how hard the stick is pushed', () => {
     const a = new AimAssist()
     a.refresh({ origin: ORIGIN, dir: FWD, candidates: [at(1, 3)], share: 1 })
@@ -106,17 +131,49 @@ describe('the stick gate — the property the feature lives on', () => {
   })
 })
 
+describe('the cone is an angular SIZE, not an angle', () => {
+  it('widens as a body gets closer, and is bounded at both ends', () => {
+    // The correction that made the feature helpful. A fixed half-angle covers
+    // eight body-widths at 25 m and barely one at 4 m — most generous where it
+    // is least needed, tightest in the knife fight this game is made of.
+    expect(coneFor(4, BODY_R)).toBeGreaterThan(coneFor(20, BODY_R))
+    expect(coneFor(20, BODY_R)).toBeGreaterThan(coneFor(40, BODY_R))
+    // Bounded, because the raw term goes as 1/distance: unbounded it is a
+    // soft lock-on at point blank and unusable at range.
+    expect(coneFor(0.2, BODY_R), 'point blank must not explode').toBe(CONE_MAX)
+    expect(coneFor(500, BODY_R), 'a distant body must stay assistable').toBe(CONE_MIN)
+  })
+
+  it('gives a bigger body a bigger cone at the same distance', () => {
+    // Morph scales the spawned geometry (ADR 0007), so a giant carries its own
+    // radius here for free and is easier to help with than a small one —
+    // which is both fair and what a player expects.
+    expect(coneFor(10, BODY_R * 1.8)).toBeGreaterThan(coneFor(10, BODY_R))
+  })
+
+  it('prefers the body in your face over one further off that is nearer the crosshair', () => {
+    // What the normalization buys, and it came free. Ranking by `error / cone`
+    // means a body 8° off-axis at 3 m beats one 3° off-axis at 25 m — the near
+    // one wins despite being further from the crosshair in absolute terms.
+    // Right twice over: it is the one you can see, and the one your bullet
+    // reaches first.
+    const a = new AimAssist()
+    a.refresh({ origin: ORIGIN, dir: FWD, candidates: [at(1, 8, 3), at(2, 3, 25)], share: 1 })
+    expect(lockedOn(a)).toBe(1)
+  })
+})
+
 describe('target selection in a crowd', () => {
   it('takes the one nearest the crosshair and ignores what is outside the cone', () => {
     const a = new AimAssist()
-    const outside = ((ASSIST_CONE * 180) / Math.PI) * 1.5
+    const outside = CONE_DEG * 1.5
     a.refresh({ origin: ORIGIN, dir: FWD, candidates: [at(1, 5), at(2, 1), at(3, outside)], share: 1 })
     expect(lockedOn(a)).toBe(2)
   })
 
   it('locks onto nothing when the cone is empty', () => {
     const a = new AimAssist()
-    const outside = ((ASSIST_CONE * 180) / Math.PI) * 1.2
+    const outside = CONE_DEG * 1.2
     a.refresh({ origin: ORIGIN, dir: FWD, candidates: [at(1, outside)], share: 1 })
     expect(lockedOn(a)).toBe(null)
     expect(a.slowdown(), 'no target means the look is untouched').toBe(1)
@@ -239,7 +296,9 @@ describe('the angles it resolves', () => {
     a.refresh({
       origin: ORIGIN,
       dir,
-      candidates: [{ id: 1, point: [Math.sin(-Math.PI + 0.01) * 10, 0, -Math.cos(-Math.PI + 0.01) * 10] }],
+      candidates: [
+        { id: 1, point: [Math.sin(-Math.PI + 0.01) * 10, 0, -Math.cos(-Math.PI + 0.01) * 10], radius: BODY_R },
+      ],
       share: 1,
     })
     expect(lockedOn(a), 'precondition: the target is inside the cone').toBe(1)

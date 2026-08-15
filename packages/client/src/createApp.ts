@@ -1,4 +1,4 @@
-import { DT, TICK_RATE, Registry, SimWorld, bodyIdOf, qAxisAngle, qConj, qFromYawPitch, qMul, qNorm, qRotate, resolveFactory, vAdd, vScale, type V3 } from '@schizo/engine'
+import { DT, TICK_RATE, Registry, SimWorld, bodyIdOf, geomBoundRadius, qAxisAngle, qConj, qFromYawPitch, qMul, qNorm, qRotate, resolveFactory, vAdd, vScale, type V3 } from '@schizo/engine'
 import { AnimFlags, AnimState, Buttons, deriveBodyDims, verifyReplay, type BodyMorph, type Replay } from '@schizo/engine'
 import {
   DEFAULT_INTERACTION,
@@ -305,7 +305,15 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       // cost with no upside for the six hundred standing behind you.
       if (dx * dx + dy * dy + dz * dz > ASSIST_RANGE * ASSIST_RANGE) continue
       if (dx * dir[0] + dy * dir[1] + dz * dir[2] <= 0) continue // behind the camera
-      yield { id: ent.id, point: [rec.currPos[0], rec.currPos[1], rec.currPos[2]] }
+      // The radius sizes this target's cone, so a big body is easier to help
+      // with than a small one — which is both fair and what a player expects.
+      // It is the SPAWNED geometry, so a morph-scaled body carries its own
+      // size for free (ADR 0007).
+      yield {
+        id: ent.id,
+        point: [rec.currPos[0], rec.currPos[1], rec.currPos[2]],
+        radius: geomBoundRadius(rec.geom),
+      }
     }
   }
   /**

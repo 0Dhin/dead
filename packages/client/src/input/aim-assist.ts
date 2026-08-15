@@ -57,26 +57,59 @@ import { clamp, smoothstep, type V3 } from '@schizo/engine'
 //     a hand yet; the shapes are defensible, the values are first guesses.
 
 /**
- * rad — the half-angle inside which a target is assisted at all (~7°).
+ * THE CONE IS AN ANGULAR SIZE, NOT AN ANGLE — the correction that made this
+ * feature actually helpful.
  *
- * Narrow on purpose, and narrower than a normal shooter would use, because of
- * what this game puts on screen: a wide cone in a crowd of forty overlapping
- * bodies means the assist is always locked onto SOMETHING, and an assist that
- * never lets go is indistinguishable from a broken camera. 7° is about a
- * body's width at 12 m — inside the fog's readable range, roughly the distance
- * a fight actually happens at.
+ * The first version used a flat ~7° half-angle, which sounds neutral and is
+ * quietly backwards. A body's angular size falls off with distance, so a fixed
+ * cone means the assist covers **eight body-widths at 25 m and barely one at
+ * 4 m** — most generous exactly where you do not need it, and tightest in the
+ * knife fight this game is mostly made of. It measured as "it could be a
+ * little more helpful", which is what a too-tight cone feels like from the
+ * inside: nothing is obviously broken, you just keep missing.
+ *
+ * So the cone is derived from how big the target actually LOOKS: `margin`
+ * body-radii of angular slop, floored and capped. `radius` is the body's
+ * bounding radius (`geomBoundRadius` — for a capsule, half-height plus
+ * radius), which for a humanoid is about the silhouette you are trying to hit.
+ *
+ * | distance | cone | the body's own half-angle |
+ * |---|---|---|
+ * | 4 m | 16° (capped) | 17° |
+ * | 10 m | 12.6° | 7° |
+ * | 20 m | 6.3° | 3.5° |
+ * | 30 m | 4.2° | 2.3° |
+ *
+ * THE NORMALIZATION IS ALSO THE CROWD FIX, and it came free. Candidates are
+ * ranked by `error / cone` rather than by raw error, which means a body at 8°
+ * off-axis 3 m away (0.5) beats one at 3° off-axis 25 m away (0.65) — the near
+ * one wins despite being further from the crosshair in absolute terms. That is
+ * the right answer twice over: it is the body you can actually see, and it is
+ * the one your bullet reaches first.
  */
-export const ASSIST_CONE = 0.122
+const CONE_MARGIN = 1.8
+/** rad — never tighter than this (~2.6°), or a body at range is unassistable. */
+export const CONE_MIN = 0.045
+/** rad — never wider than this (~16°). At point-blank the raw term explodes
+ *  (it goes as 1/distance), and a cone wider than the body it is tracking is
+ *  a soft lock-on rather than an assist. */
+export const CONE_MAX = 0.28
+
+/** The cone this target gets, from how big it looks from here. */
+export const coneFor = (dist: number, radius: number): number =>
+  clamp((CONE_MARGIN * radius) / Math.max(dist, 1e-3), CONE_MIN, CONE_MAX)
 
 /**
  * The look rate at dead centre of a target, as a fraction of normal.
  *
- * 0.55 rather than something dramatic: friction strong enough to notice as
- * friction is felt as input lag, which is the most common way this feature is
- * shipped badly. It should feel like the reticle is reluctant to leave, not
- * like the stick stopped working.
+ * Friction strong enough to notice AS friction is felt as input lag, which is
+ * the most common way this feature is shipped badly — it should read as the
+ * reticle being reluctant to leave, not as the stick having stopped working.
+ * 0.48 after the first pass measured as under-helpful; the ceiling before it
+ * starts reading as lag is somewhere around a third, and this is deliberately
+ * short of it.
  */
-export const SLOW_MIN = 0.55
+export const SLOW_MIN = 0.48
 
 /**
  * Per-second gain of the PROPORTIONAL pull — the fraction of the remaining
@@ -89,7 +122,7 @@ export const SLOW_MIN = 0.55
  * is exactly the curve magnetism wants, and it falls out of the shape rather
  * than being tuned into it.
  */
-export const PULL_GAIN = 6
+const PULL_GAIN = 6
 
 /**
  * How much closer a rival must be before it steals the target (as a factor on
@@ -102,13 +135,14 @@ export const PULL_GAIN = 6
  * them — which is worse than no assist, and it only appears in a crowd, which
  * is to say never in testing and always in play.
  */
-export const STICKY = 0.75
+const STICKY = 0.75
 
-/** Hip-fire gets a reduced share — this game HAS a real hip-fire (point-shoot
- *  raises the gun and aligns it to the look), so it is not a mode to ignore,
- *  but the player who has pulled the trigger finger to ADS has asked for
- *  precision and should get more of it. */
-export const HIP_SHARE = 0.6
+/** Hip-fire gets a reduced share, but only a little. This game HAS a real
+ *  hip-fire (point-shoot raises the gun and aligns it to the look) and a horde
+ *  is fought from the hip — a fight where you have time to pull LT is not the
+ *  fight that needs help. 0.6 was too austere for how much of dead is played
+ *  this way; the ADS bonus stays, it is just no longer most of the feature. */
+export const HIP_SHARE = 0.8
 
 export interface AssistTuning {
   enabled: boolean
@@ -122,6 +156,9 @@ export interface AssistTuning {
 export interface AssistCandidate {
   id: number
   point: V3
+  /** Bounding radius of the body, in metres (`geomBoundRadius`). Sizes this
+   *  target's cone — see {@link coneFor}. */
+  radius: number
 }
 
 /**
@@ -130,7 +167,7 @@ export interface AssistCandidate {
  * is the difference between "the reticle is heavier here" and a step change in
  * sensitivity that reads as a dropped frame.
  */
-export const assistFalloff = (error: number, cone: number = ASSIST_CONE): number =>
+export const assistFalloff = (error: number, cone: number): number =>
   cone <= 0 ? 0 : 1 - smoothstep(clamp(error / cone, 0, 1))
 
 /** The look-rate multiplier. 1 when there is nothing to help with. */
@@ -138,25 +175,24 @@ export const assistSlowdown = (falloff: number, strength: number): number =>
   1 - (1 - SLOW_MIN) * falloff * clamp(strength, 0, 1)
 
 /**
- * Radians to rotate toward the target this frame.
+ * What FRACTION of the remaining angular error to close this frame — the ONE
+ * definition of the pull.
  *
- * `stick` is the right stick's magnitude (0..1) and gates everything: at rest
- * this returns 0, always, whatever the falloff says. That is the property the
- * feature lives or dies on and it has its own test.
+ * A fraction rather than a finished delta because the caller applies the same
+ * step to a WRAPPED yaw and a raw pitch. There was briefly an `assistPull`
+ * beside this that multiplied the two, and `AimAssist.pull` re-spelled the
+ * expression inline rather than calling either: three spellings, two of them
+ * reachable only from a test. This is the one that ships.
+ *
+ * `stick` is the look stick's magnitude and gates everything: at rest this is
+ * 0, always, whatever the falloff says.
+ *
+ * Never past the target: the step is a fraction of what is left, and clamping
+ * it at 1 makes overshoot unrepresentable rather than merely unlikely at the
+ * dt we happen to be running at.
  */
-export const assistPull = (
-  error: number,
-  falloff: number,
-  strength: number,
-  stick: number,
-  dt: number,
-): number => {
-  const k = PULL_GAIN * falloff * clamp(strength, 0, 1) * clamp(stick, 0, 1) * Math.max(0, dt)
-  // Never past the target: the step is a FRACTION of the remaining error, and
-  // clamping the fraction at 1 makes overshoot unrepresentable rather than
-  // merely unlikely at the dt we happen to run at.
-  return error * Math.min(1, k)
-}
+export const pullFraction = (falloff: number, strength: number, stick: number, dt: number): number =>
+  Math.min(1, PULL_GAIN * falloff * clamp(strength, 0, 1) * clamp(stick, 0, 1) * Math.max(0, dt))
 
 /** Angular error (rad) between a look direction and the direction to a point. */
 export const aimError = (origin: V3, dir: V3, point: V3): number => {
@@ -175,6 +211,10 @@ interface Locked {
   yaw: number
   pitch: number
   error: number
+  /** …and the cone it was judged against, which depends on how far away it is
+   *  ({@link coneFor}). Carried rather than recomputed so the falloff cannot
+   *  disagree with the test that admitted this target. */
+  cone: number
 }
 
 export class AimAssist {
@@ -189,7 +229,8 @@ export class AimAssist {
    *  this one has three independent ways to be silent (disabled, no weapon, no
    *  candidate in the cone). */
   debug(): { id: number; error: number; share: number } | null {
-    return this.locked === null ? null : { ...this.locked, share: this.share }
+    const l = this.locked
+    return l === null ? null : { id: l.id, error: l.error, share: this.share }
   }
 
   /**
@@ -222,17 +263,29 @@ export class AimAssist {
     const heldId = this.locked?.id ?? -1
     let best: AssistCandidate | null = null
     let bestScore = Infinity
-    let bestError = Infinity
+    let bestError = 0
+    let bestCone = 0
     for (const c of opts.candidates) {
+      const dx = c.point[0] - opts.origin[0]
+      const dy = c.point[1] - opts.origin[1]
+      const dz = c.point[2] - opts.origin[2]
+      const dist = Math.hypot(dx, dy, dz)
+      const cone = coneFor(dist, c.radius)
       const error = aimError(opts.origin, opts.dir, c.point)
-      if (error >= ASSIST_CONE) continue
+      // NORMALIZED, not raw — see `CONE_MARGIN`. Ranking by `error / cone`
+      // is what makes a near body beat a far one that happens to sit closer
+      // to the crosshair, which is both what the player means and what the
+      // bullet does.
+      const norm = error / cone
+      if (norm >= 1) continue
       // The held target competes at a discount, so a crowd cannot pass the
-      // lock around every frame. Note this compares SCORES and keeps the true
+      // lock around every frame. This discounts the SCORE and keeps the true
       // error — the discount decides who wins, never how hard we pull.
-      const score = c.id === heldId ? error * STICKY : error
+      const score = c.id === heldId ? norm * STICKY : norm
       if (score < bestScore) {
         bestScore = score
         bestError = error
+        bestCone = cone
         best = c
       }
     }
@@ -251,13 +304,20 @@ export class AimAssist {
       yaw: Math.atan2(-dx, -dz),
       pitch: Math.asin(clamp(dy / len, -1, 1)),
       error: bestError,
+      cone: bestCone,
     }
+  }
+
+  /** How strongly the assist is engaged right now — the one weight both
+   *  techniques ride, so they can never disagree about whether there is a
+   *  target or how close it is. */
+  private weight(): number {
+    return this.locked === null ? 0 : assistFalloff(this.locked.error, this.locked.cone)
   }
 
   /** Look-rate multiplier for this frame. 1 when there is no target. */
   slowdown(): number {
-    if (this.locked === null) return 1
-    return assistSlowdown(assistFalloff(this.locked.error), this.tuning.strength * this.share)
+    return assistSlowdown(this.weight(), this.tuning.strength * this.share)
   }
 
   /**
@@ -267,13 +327,11 @@ export class AimAssist {
   pull(stick: number, dt: number, yaw: number, pitch: number): [number, number] {
     const l = this.locked
     if (l === null || stick <= 0) return [0, 0]
-    const f = assistFalloff(l.error)
+    const k = pullFraction(this.weight(), this.tuning.strength * this.share, stick, dt)
     // Yaw is periodic: the shortest way round, or a target across the -pi seam
     // is chased the long way and the reticle spins.
     const dYaw = l.yaw - yaw
     const wrapped = dYaw - Math.round(dYaw / (Math.PI * 2)) * Math.PI * 2
-    const dPitch = l.pitch - pitch
-    const k = Math.min(1, PULL_GAIN * f * clamp(this.tuning.strength * this.share, 0, 1) * clamp(stick, 0, 1) * Math.max(0, dt))
-    return [wrapped * k, dPitch * k]
+    return [wrapped * k, (l.pitch - pitch) * k]
   }
 }

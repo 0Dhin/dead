@@ -86,22 +86,21 @@ export const DEFAULTS = {
    *  idea there is a setting that would fix it. */
   aimAssist: true,
   /**
-   * Under the maximum on purpose, and for two independent reasons.
+   * Just under the maximum, and the maximum is 1 rather than something with
+   * headroom the way rumble strength has it: 1 is the CEILING `aim-assist.ts`
+   * was tuned against, and strength past it drives the look scale toward zero
+   * and eventually through it — a negative look scale is a reticle that moves
+   * backwards. Both consumers clamp, so a slider that went higher would have
+   * a dead top end, which is its own silent bug.
    *
-   * 1 is the CEILING the constants in `aim-assist.ts` were chosen against
-   * (`SLOW_MIN`, `PULL_GAIN`), not a number the slider should be allowed past:
-   * strength above 1 drives the look scale toward zero and eventually through
-   * it, and a negative look scale is a reticle that moves backwards. So the
-   * range is clamped at 1 rather than given headroom the way rumble strength
-   * has it.
-   *
-   * Which leaves the default needing somewhere to go, and 0.8 is the right
-   * kind of wrong: an assist is easier to notice as too strong than as too
-   * weak — too strong reads as the game aiming for you and people turn the
-   * whole feature off, where too weak just reads as a normal stick. Ship under
-   * the tuned value and let the players who want the rest go and take it.
+   * 0.9 rather than 0.8 (the first ship) because the first pass measured as
+   * under-helpful in play. Most of that fix is in `CONE_MARGIN` — the cone was
+   * a fixed ANGLE, so it was tightest in the close-quarters fight this game is
+   * made of — and this is the smaller half. Still a notch under the ceiling:
+   * an assist is easier to notice as too strong than as too weak, and too
+   * strong is the version people switch off entirely.
    */
-  aimAssistStrength: 0.8,
+  aimAssistStrength: 0.9,
 } as const
 
 export const settings = {

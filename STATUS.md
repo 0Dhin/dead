@@ -8,7 +8,7 @@ that way again, cut it again.)*
 **2026-08-15.** `dev` and `main` are level, both pushed, and **the solo site
 is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
 Workers, custom domain owned by `wrangler.jsonc`, serving CONTENT
-`6f936fe3ca12626e`. **707 tests** passing across
+`6f936fe3ca12626e`. **711 tests** passing across
 six suites (+6 opt-in skipped), typecheck + check clean, goldens
 byte-identical, golden-parity 18/18, CONTENT **`6f936fe3ca12626e`** — moved by
 the horde LOD fix below (a sim change, and it says so; the hub and every tab
@@ -213,9 +213,23 @@ overlapping bodies inside the cone, several within a fraction of a degree,
 re-sorting every frame — so naive selection hands the lock around and the pull
 tears the reticle between candidates. Worse than no assist, and visible only in
 a crowd, which is to say never in testing. Three answers: hysteresis
-(`STICKY`), a deliberately narrow ~7° cone, and **one raycast for the winner
-only** — a ray per candidate is exactly the per-body wasm cost horde.md spent
-two phases removing. A target is a def SHAPE (`def.onHit !== undefined`, the
+(`STICKY`), a cone that is an **angular SIZE rather than an angle**, and **one
+raycast for the winner only** — a ray per candidate is exactly the per-body
+wasm cost horde.md spent two phases removing.
+
+**The cone was the thing that made it feel weak, and the fix is the interesting
+one.** It shipped as a flat ~7° half-angle, which sounds neutral and is quietly
+backwards: a body's angular size falls off with distance, so a fixed cone
+covers eight body-widths at 25 m and barely one at 4 m — most generous where it
+is least needed, tightest in the knife fight this game is made of. In a hand
+that reads as *"it could be a little more helpful"*, because nothing looks
+broken, you just keep missing. It is now `CONE_MARGIN` body-radii of slop:
+**~16° at 4 m, ~6° at 20 m**. And the normalization that came with it is the
+crowd fix too — ranking by `error / cone` means a body 8° off-axis at 3 m beats
+one 3° off-axis at 25 m, which is the body you can see AND the one your bullet
+reaches first. Friction went 0.55 → 0.48, hip-fire's share 0.6 → 0.8 (a horde
+is fought from the hip; a fight where you have time to pull LT is not the one
+that needs help), and the default strength 0.8 → 0.9. A target is a def SHAPE (`def.onHit !== undefined`, the
 engine's own `hittable()`), never a name, so the framework still does not know
 what a zombie is; bodies already ragdolling are skipped, or the assist drags
 your aim to the floor mid-fight.
