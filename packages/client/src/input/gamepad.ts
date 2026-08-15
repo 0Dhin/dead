@@ -15,7 +15,9 @@ const DEFAULT_DEADZONE = 0.12
  *  what makes fine aim possible on a stick with 32 mm of throw. 1.6 is the
  *  common shipped value; 1 is linear and feels twitchy near centre. */
 const DEFAULT_CURVE = 1.6
-/** Radians per second at full stick deflection. */
+/** Radians per second at full stick deflection, BEFORE the player's own
+ *  sensitivity — which the input controller applies, along with invert, since
+ *  it owns the same two preferences for the mouse. */
 const DEFAULT_LOOK_RATE = 2.6
 
 /** A trigger is an axis wearing a button's clothes: it reports `value` in
@@ -40,19 +42,22 @@ const TRIGGER_ON = 0.4
  */
 const AUTO_CENTRE_LIMIT = 0.3
 
+/**
+ * How this pad's sticks are SHAPED — hardware compensation, not preference.
+ *
+ * Sensitivity and invert-Y deliberately live on `InputController` instead: they
+ * are the player's preference and apply to the mouse identically, so holding
+ * them here too meant one setting written to two places every frame, and two
+ * places for them to disagree.
+ */
 export interface PadTuning {
   deadzone: number
   curve: number
-  /** Multiplier on `DEFAULT_LOOK_RATE`. */
-  lookSens: number
-  invertY: boolean
 }
 
 const defaultPadTuning = (): PadTuning => ({
   deadzone: DEFAULT_DEADZONE,
   curve: DEFAULT_CURVE,
-  lookSens: 1,
-  invertY: false,
 })
 
 export class GamepadReader {
@@ -230,11 +235,13 @@ export class GamepadReader {
     return [(x / mag) * shaped, (y / mag) * shaped]
   }
 
-  /** Look delta for this frame, in radians. Y is inverted from the stick's own
-   *  sign so that pushing UP looks UP, which is the un-inverted default. */
+  /** Look delta for this frame, in radians, at stock sensitivity. Y is
+   *  inverted from the stick's own sign so that pushing UP looks UP, which is
+   *  the un-inverted default; the player's invert preference is applied by the
+   *  caller, with their sensitivity. */
   look(dt: number): { dYaw: number; dPitch: number } {
     const [x, y] = this.stick(1)
-    const rate = DEFAULT_LOOK_RATE * this.tuning.lookSens * dt
-    return { dYaw: -x * rate, dPitch: (this.tuning.invertY ? y : -y) * rate }
+    const rate = DEFAULT_LOOK_RATE * dt
+    return { dYaw: -x * rate, dPitch: -y * rate }
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ActionMap, Bindings, type ActionSpec, type Binding, type GamepadReader } from '@schizo/client'
+import { ActionMap, Bindings, classOf, type ActionSpec, type Binding, type GamepadReader } from '@schizo/client'
 import { DEAD_SCHEME } from '../../content/ui/bindings.view'
 import { buildSettings, type Control } from '../../content/ui/settings/schema.view'
 import type { SettingSpec } from '@schizo/client'
@@ -30,8 +30,7 @@ import type { SettingSpec } from '@schizo/client'
 const ACTIONS = DEAD_SCHEME.actions
 const BINDINGS = new Bindings(DEAD_SCHEME.defaults)
 
-const isPad = (b: Binding): boolean => b.device === 'pad' || b.device === 'padAxis'
-const padBindings = (id: string): readonly Binding[] => BINDINGS.for(id).filter(isPad)
+const padBindings = (id: string): readonly Binding[] => BINDINGS.for(id).filter((b) => classOf(b) === 'pad')
 const spec = (id: string): ActionSpec => {
   const s = ACTIONS.find((a) => a.id === id)
   if (!s) throw new Error(`no such action: ${id}`)
@@ -62,6 +61,33 @@ describe('a controller can reach every verb', () => {
   it('puts every menu verb on the pad', () => {
     for (const id of MENU_VERBS) {
       expect(padBindings(id).length, `${id} is unreachable on a pad`).toBeGreaterThan(0)
+    }
+  })
+
+  it('leaves no sim-facing verb that only the mouse or keyboard can perform', () => {
+    // The wider net, and it is the one that caught something: the sim-verb
+    // check above only covers actions carrying a `Buttons` bit, and `reach` —
+    // push/pull a held object — is NOT a bit. It is its own `InputFrame` field,
+    // so it slipped past every "is this pad-reachable" assertion we had while
+    // being just as much a thing the player does. A pad could grab a crate and
+    // never move it.
+    //
+    // Anything that reaches `InputFrame` belongs here, whatever shape it takes.
+    for (const id of ['reachIn', 'reachOut']) {
+      expect(padBindings(id).length, `${id} is unreachable on a pad`).toBeGreaterThan(0)
+    }
+  })
+
+  it('reuses LB/RB across contexts rather than spending two more buttons', () => {
+    // Reach on LB/RB and tab-cycling on LB/RB is not a conflict, because
+    // `tabPrev`/`tabNext` are live only in `menu` and reach only in play. This
+    // is the context stack doing the job it exists for, and it is worth pinning
+    // — the day someone gives `tabNext` a gameplay context, reach starts
+    // firing every time the player cycles a tab, and nothing would say so.
+    for (const id of ['reachIn', 'reachOut']) {
+      for (const b of padBindings(id)) {
+        expect(BINDINGS.conflicts(id, b, ACTIONS).map((c) => c.id), `${id} clashes`).toEqual([])
+      }
     }
   })
 })

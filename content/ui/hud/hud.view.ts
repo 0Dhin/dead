@@ -343,11 +343,6 @@ export class ColdLightHud implements Hud {
     const pad = input.pad.tuning
     pad.deadzone = settings.padDeadzone()
     pad.curve = settings.padCurve()
-    // One setting, two devices. A player who inverts their look means it for
-    // whatever is in their hands, and two toggles is a way to end up inverted
-    // on one device and not the other with no clue why.
-    pad.invertY = input.invertY
-    pad.lookSens = input.lookSens
     input.rumble.tuning.enabled = settings.rumble()
     input.rumble.tuning.intensity = settings.rumbleIntensity()
 

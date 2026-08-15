@@ -21,14 +21,7 @@
 import { Buttons } from '@schizo/engine'
 import type { ActionSpec } from './actions'
 import type { BindingTable } from './bindings'
-
-/** `Gamepad.buttons` indices under the standard mapping. */
-const PAD = {
-  A: 0, B: 1, X: 2, Y: 3,
-  LB: 4, RB: 5, LT: 6, RT: 7,
-  VIEW: 8, MENU: 9, L3: 10, R3: 11,
-  DUP: 12, DDOWN: 13, DLEFT: 14, DRIGHT: 15,
-} as const
+import { PAD } from './pad-layout'
 
 const PLAY = ['gameplay', 'vehicle'] as const
 
@@ -55,6 +48,23 @@ export const STOCK_ACTIONS: readonly ActionSpec[] = [
   { id: 'throwItem', label: 'Throw', bit: Buttons.THROW, contexts: PLAY, mode: 'hold' },
   { id: 'emote', label: 'Emote', bit: Buttons.EMOTE, contexts: PLAY, mode: 'hold' },
   { id: 'flyToggle', label: 'Fly (dev)', bit: Buttons.FLY_TOGGLE, contexts: PLAY, mode: 'hold', fixed: true },
+
+  // --- reach: push and pull a held object. NO bit — reach is its own
+  //     `InputFrame` field rather than a button, because it carries a
+  //     magnitude and a direction that a bit cannot.
+  //
+  //     These are PAD-ONLY, and the asymmetry is deliberate rather than an
+  //     omission: the mouse wheel already does this and is an impulse device,
+  //     so one click is one step. A pad has no impulse input, so it holds —
+  //     and the two want different magnitudes for the same verb. Binding both
+  //     through one action would force the wheel to the pad's per-tick rate,
+  //     which is a 25× slower wheel.
+  //
+  //     LB/RB are free during play: they cycle tabs, and `tabPrev`/`tabNext`
+  //     are live only in `menu`. That is exactly what the context stack is
+  //     for, and `conflicts()` agrees it is not a clash.
+  { id: 'reachIn', label: 'Pull held object', contexts: PLAY, mode: 'hold' },
+  { id: 'reachOut', label: 'Push held object', contexts: PLAY, mode: 'hold' },
 
   // --- UI. No bit, so no path into the sim, so no way for a menu press to
   //     reach the pawn however it is bound.
@@ -93,6 +103,8 @@ export const STOCK_BINDINGS: BindingTable = {
   throwItem: [{ device: 'key', code: 'KeyG' }, { device: 'pad', code: PAD.DRIGHT }],
   emote: [{ device: 'key', code: 'KeyV' }, { device: 'pad', code: PAD.DUP }],
   flyToggle: [{ device: 'key', code: 'KeyX' }],
+  reachIn: [{ device: 'pad', code: PAD.RB }],
+  reachOut: [{ device: 'pad', code: PAD.LB }],
 
   menu: [{ device: 'key', code: 'Tab' }, { device: 'pad', code: PAD.MENU }],
   // Esc is NOT bound to back, and cannot usefully be: the browser takes it to

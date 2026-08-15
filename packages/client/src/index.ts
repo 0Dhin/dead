@@ -54,15 +54,11 @@ export { InputController } from './input/input'
 // The action layer (ADR 0018). A world supplies its scheme through
 // `SchizoAppOptions.bindings`; its UI reads the live map off `HudControls`.
 export { ContextStack, type ActionSpec, type ActionMode, type DeviceKind } from './input/actions'
-export {
-  Bindings,
-  bindingLabel,
-  classOf,
-  type BindClass,
-  type Binding,
-  type BindDevice,
-  type BindingTable,
-} from './input/bindings'
+export { Bindings, bindingLabel, classOf, type Binding, type BindDevice, type BindingTable } from './input/bindings'
+// Just `PAD` — a world writes button indices when it authors a binding, and
+// gets the names typed for free. `padLabel`/`PAD_BUTTON_COUNT` stay internal
+// until something outside the package actually wants them.
+export { PAD } from './input/pad-layout'
 export { PadCapture, CAPTURE_TIMEOUT } from './input/capture'
 export { Rumble, type Actuator, type RumbleTuning } from './input/rumble'
 export { ActionMap, type RawInput } from './input/map'

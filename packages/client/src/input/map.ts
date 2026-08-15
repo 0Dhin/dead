@@ -82,11 +82,6 @@ export class ActionMap {
         case 'pad':
           if (this.raw.pad.button(Number(b.code))) return true
           break
-        case 'padAxis': {
-          const v = this.raw.pad.axisRaw(Number(b.code))
-          if ((b.sign ?? 1) > 0 ? v > 0.5 : v < -0.5) return true
-          break
-        }
         case 'wheel':
           if (this.raw.wheel() === (b.sign ?? 1)) return true
           break
@@ -141,12 +136,7 @@ export class ActionMap {
     return b ? bindingLabel(b) : ''
   }
 
-  /** The bindings for one action on one device — what a rebind row shows.
-   *
-   *  `DeviceKind` and `BindClass` are the same partition seen from two sides:
-   *  which device the player is HOLDING, and which device an input came from.
-   *  They are deliberately kept as separate types — one is a UI fact and one is
-   *  a table fact — but they agree by construction here, in one place. */
+  /** The bindings for one action on one device — what a rebind row shows. */
   bindingsFor(id: string, kind: DeviceKind): readonly Binding[] {
     return this.bindings.for(id).filter((b) => classOf(b) === kind)
   }

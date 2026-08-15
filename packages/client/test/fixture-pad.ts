@@ -17,17 +17,12 @@
  */
 
 import { GamepadReader, type PadTuning } from '../src/input/gamepad'
+import { PAD_BUTTON_COUNT } from '../src/input/pad-layout'
 
-/** `Gamepad.buttons` indices under the standard mapping — the same table
- *  `stock.ts` binds against, named once so a test never spells `13`. */
-export const PAD = {
-  A: 0, B: 1, X: 2, Y: 3,
-  LB: 4, RB: 5, LT: 6, RT: 7,
-  VIEW: 8, MENU: 9, L3: 10, R3: 11,
-  DUP: 12, DDOWN: 13, DLEFT: 14, DRIGHT: 15,
-} as const
-
-const BUTTON_COUNT = 17
+// Re-exported, not redeclared: a test that spelled the layout itself could
+// agree with a binding table that had drifted, which is the one thing this
+// fixture must never do.
+export { PAD } from '../src/input/pad-layout'
 
 export interface FakePad extends GamepadReader {
   /** Press a button hard (value 1). */
@@ -62,7 +57,7 @@ class FakeReader extends GamepadReader {
         mapping: this.standard ? 'standard' : '',
         timestamp: 0,
         axes: [...this.rawAxes],
-        buttons: Array.from({ length: BUTTON_COUNT }, (_, i) => {
+        buttons: Array.from({ length: PAD_BUTTON_COUNT }, (_, i) => {
           const v = this.values.get(i) ?? 0
           return { value: v, pressed: v > 0.5, touched: v > 0 }
         }),

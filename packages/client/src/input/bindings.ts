@@ -13,9 +13,10 @@
  * game's identity; this file is the mechanism that reads one.
  */
 
-import type { ActionSpec } from './actions'
+import type { ActionSpec, DeviceKind } from './actions'
+import { padLabel } from './pad-layout'
 
-export type BindDevice = 'key' | 'mouse' | 'pad' | 'padAxis' | 'wheel'
+export type BindDevice = 'key' | 'mouse' | 'pad' | 'wheel'
 
 export interface Binding {
   readonly device: BindDevice
@@ -25,8 +26,13 @@ export interface Binding {
    * WASD land under the same three fingers on an AZERTY keyboard.
    *
    * `mouse` — a button index. `pad` — a `Gamepad.buttons` index.
-   * `padAxis` — a `Gamepad.axes` index, with `sign` choosing the half.
    * `wheel` — `-1` up / `1` down.
+   *
+   * There is deliberately no `padAxis`. Under the `mapping === 'standard'`
+   * filter the reader requires, axes 0–3 are the two sticks and the triggers
+   * are buttons 6 and 7 — so an axis binding could only ever bind a verb to a
+   * stick DIRECTION, which would fire every time the player walked. It existed
+   * as a case in three switches and was reachable by nothing.
    */
   readonly code: string | number
   readonly sign?: 1 | -1
@@ -37,35 +43,27 @@ export interface Binding {
 export type BindingTable = Readonly<Record<string, readonly Binding[]>>
 
 /**
- * Which half of an action's bindings an input belongs to.
+ * Which device an input came from.
  *
  * This exists because "the bindings for this action" is almost never the right
  * question — "the bindings for this action ON THIS DEVICE" is. A rebind row
  * shows one device's binding, a prompt draws one device's glyph, and a capture
- * replaces one device's binding while leaving the other alone. The split was
- * previously spelled out as an inline `['pad', 'padAxis']` array at each of
- * those call sites, which is three chances to disagree about what a device is.
+ * replaces one device's binding while leaving the other alone. It was
+ * previously an inline `['pad', 'padAxis']` array at each of those call sites,
+ * which is three chances to disagree about what a device is.
+ *
+ * It returns {@link DeviceKind} rather than a type of its own: "which device is
+ * the player holding" and "which device did this binding come from" are the
+ * same two-valued question asked from opposite ends, and two names for one set
+ * is a mapping to keep straight for no benefit.
  */
-export type BindClass = 'kbm' | 'pad'
-
-export const classOf = (b: Binding): BindClass =>
-  b.device === 'pad' || b.device === 'padAxis' ? 'pad' : 'kbm'
+export const classOf = (b: Binding): DeviceKind => (b.device === 'pad' ? 'pad' : 'kbm')
 
 const STORE_KEY = 'schizo.setting.bindings'
 
 function sameBinding(a: Binding, b: Binding): boolean {
   return a.device === b.device && a.code === b.code && (a.sign ?? 0) === (b.sign ?? 0)
 }
-
-/** Xbox-style names by `Gamepad.buttons` index — the standard mapping every
- *  browser normalises to, so this is a lookup rather than a guess. */
-const PAD_NAMES = [
-  'A', 'B', 'X', 'Y',
-  'LB', 'RB', 'LT', 'RT',
-  'View', 'Menu', 'L3', 'R3',
-  'D-Up', 'D-Down', 'D-Left', 'D-Right',
-  'Guide',
-]
 
 const KEY_NAMES: Record<string, string> = {
   Space: 'Space',
@@ -101,9 +99,7 @@ export function bindingLabel(b: Binding): string {
     case 'mouse':
       return MOUSE_NAMES[Number(b.code)] ?? `M${Number(b.code) + 1}`
     case 'pad':
-      return PAD_NAMES[Number(b.code)] ?? `Pad ${b.code}`
-    case 'padAxis':
-      return `Axis ${b.code}${b.sign === -1 ? '−' : '+'}`
+      return padLabel(Number(b.code))
     case 'wheel':
       return b.sign === -1 ? 'Wheel ↑' : 'Wheel ↓'
   }

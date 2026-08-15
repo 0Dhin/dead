@@ -624,9 +624,7 @@ export class MenuShell {
     // only fits four on a landscape phone, so splitting Keybinds into a
     // keyboard list and a pad list would lean harder on the windowing than the
     // information is worth.
-    const kbm = this.map?.glyph(c.action, 'kbm') ?? ''
-    const pad = this.map?.glyph(c.action, 'pad') ?? ''
-    const bound = [kbm, pad].filter(Boolean).join(' · ')
+    const bound = boundGlyphs(c.action, this.map)
     const text = capturing
       ? `Press any input… ${Math.ceil(this.padCapture.remaining())}`
       : bound || 'Unbound'
@@ -665,6 +663,24 @@ export class MenuShell {
   }
 }
 
+/**
+ * What a rebind row shows: BOTH devices, one string.
+ *
+ * One function because it is drawn AND folded into the repaint rev, and those
+ * two had drifted apart within an hour of being written — the painter joined
+ * with ' · ' and the rev with '|', which happened to be equivalent until it
+ * would not have been. A row whose rev omits part of what it draws is stale
+ * until something unrelated moves it, which is the worst way for a UI to be
+ * wrong.
+ *
+ * Both devices, because a row showing only the device you happen to be holding
+ * cannot show you that you have just overwritten the other one — the surface
+ * that made the wholesale-replace bug invisible.
+ */
+function boundGlyphs(action: string, map: ActionMap | null): string {
+  return [map?.glyph(action, 'kbm'), map?.glyph(action, 'pad')].filter(Boolean).join(' · ')
+}
+
 function valueText(c: import('../settings/schema.view').Control, map: ActionMap | null): string {
   switch (c.kind) {
     case 'choice':
@@ -674,11 +690,9 @@ function valueText(c: import('../settings/schema.view').Control, map: ActionMap 
     case 'slider':
       return c.format(c.get())
     case 'rebind':
-      // BOTH glyphs, because both are drawn. Keying the repaint on the active
-      // device's glyph alone would mean rebinding on the pad while holding a
-      // keyboard changed the row and did not repaint it — the row is only
-      // stale until something else moves, which is the worst kind of wrong.
-      return `${map?.glyph(c.action, 'kbm') ?? ''}|${map?.glyph(c.action, 'pad') ?? ''}`
+      // The SAME string the row draws — see `boundGlyphs`. Keying the repaint
+      // on anything less than what is painted is how a row goes stale.
+      return boundGlyphs(c.action, map)
   }
 }
 

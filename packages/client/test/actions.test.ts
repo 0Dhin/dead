@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach } from 'vitest'
 import { Buttons } from '@schizo/engine'
 import { ActionMap, type RawInput } from '../src/input/map'
-import { Bindings } from '../src/input/bindings'
+import { Bindings, classOf } from '../src/input/bindings'
 import { STOCK_ACTIONS, STOCK_BINDINGS } from '../src/input/stock'
 import { PAD, fakePad } from './fixture-pad'
 
@@ -48,7 +48,7 @@ describe('the stock scheme is complete and unambiguous', () => {
     const b = new Bindings(STOCK_BINDINGS)
     for (const s of STOCK_ACTIONS) {
       if (s.fixed || s.bit === undefined) continue
-      const onPad = b.for(s.id).some((x) => x.device === 'pad' || x.device === 'padAxis')
+      const onPad = b.for(s.id).some((x) => classOf(x) === 'pad')
       expect(onPad, `${s.id} is unreachable on a pad`).toBe(true)
     }
   })

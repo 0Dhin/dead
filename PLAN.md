@@ -71,6 +71,13 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [ ] **Pad glyphs are hardcoded Xbox.** A DualSense also reports
       `mapping: 'standard'`, so a PS player is told to press A. Wants `Gamepad.id`
       sniffing and per-brand tables in `bindings.ts`.
+- [ ] **Keyboard-only verbs a pad cannot reach.** `createApp`'s raw `keydown`
+      handler owns camera zoom (`-`/`=`) and trailer unhitch (`H`); neither is
+      an action, so neither has a binding or a pad path. Unhitch is the one that
+      matters — a pad player can hitch a trailer and not release it.
+- [ ] **Outer deadzone (saturation).** A worn stick may top out below 1.0, so
+      the player never reaches full speed and nothing says why. The companion to
+      the centring already in `gamepad.ts`.
 - [ ] **Pad driving.** The `vehicle` context is declared and never pushed, and
       `content/vehicles/kit.ts` reads `-move[2]` as throttle — so on a pad you
       accelerate and steer with one stick. RT/LT wants the context pushed, a

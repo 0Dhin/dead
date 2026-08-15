@@ -10,6 +10,7 @@
 
 import type { Binding } from './bindings'
 import type { GamepadReader } from './gamepad'
+import { PAD_BUTTON_COUNT } from './pad-layout'
 
 /**
  * How long a capture waits before giving up, in seconds.
@@ -21,9 +22,6 @@ import type { GamepadReader } from './gamepad'
  * reads as a deadline rather than as a hang.
  */
 export const CAPTURE_TIMEOUT = 5
-
-/** Buttons 0..16 under the standard mapping — the range worth scanning. */
-const MAX_BUTTON = 17
 
 /**
  * Captures the next gamepad button press.
@@ -80,7 +78,7 @@ export class PadCapture {
   }
 
   private firstDown(pad: GamepadReader): number | null {
-    for (let i = 0; i < MAX_BUTTON; i++) if (pad.button(i)) return i
+    for (let i = 0; i < PAD_BUTTON_COUNT; i++) if (pad.button(i)) return i
     return null
   }
 }

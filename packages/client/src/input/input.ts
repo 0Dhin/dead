@@ -8,6 +8,19 @@ import { Rumble } from './rumble'
 import { STOCK_SCHEME, type ControlScheme } from './stock'
 
 const SENSITIVITY = 0.0023
+/**
+ * Per-tick reach step while a pad's push/pull button is HELD.
+ *
+ * The sim applies `held.dist += reach * 0.6` every tick at 60 Hz, so this is
+ * `0.04 × 0.6 × 60` ≈ 1.4 m/s of travel — a deliberate shove rather than the
+ * snap you get from feeding it the wheel's ±1, which would cross the whole
+ * 1.2–40 m grab range in about a second and read as the object teleporting.
+ *
+ * A fraction, not an integer: `InputFrame.reach` is a number the sim scales,
+ * and nothing requires it to be a whole step. The wheel produces ±1 because a
+ * wheel click IS one step; a held button is not.
+ */
+const PAD_REACH_RATE = 0.04
 const MAX_PITCH = Math.PI / 2 - 0.02
 /** Keep the yaw accumulator in [-π, π]. Every consumer is periodic
  *  (quaternions) or wraps its deltas, but an UNBOUNDED yaw grows 2π per net
@@ -48,12 +61,13 @@ export class InputController {
    * last wins, and the loser is silently the player's setting.
    */
   sensScale = 1
-  /** The player's look sensitivity, from the settings screen. Applies to the
-   *  mouse; the pad's equivalent is `pad.tuning.lookSens`, because a stick and
-   *  a mouse do not want the same number. */
+  /** The player's look sensitivity, from the settings screen. Applies to BOTH
+   *  devices — the pad's stock rate is separate (`DEFAULT_LOOK_RATE`), so this
+   *  scales each from its own baseline. */
   lookSens = 1
-  /** Invert the vertical look. Applies to the MOUSE — the pad reads
-   *  `pad.tuning.invertY`, and both are driven from the one setting. */
+  /** Invert the vertical look, on both devices. One preference, one field: a
+   *  player who inverts their look means it for whatever is in their hands, and
+   *  two flags is how you end up inverted on one device and not the other. */
   invertY = false
   private keys = new Set<string>()
   /**
@@ -234,9 +248,12 @@ export class InputController {
       this.focus.notePad()
       // Right stick drives look on the same accumulator the mouse writes, so
       // everything downstream — the camera, the aim ray, recoil — is blind to
-      // which device the player is holding.
+      // which device the player is holding. Sensitivity and invert are applied
+      // HERE rather than in the reader, so one preference has one owner and the
+      // mouse path above uses the identical two fields.
       const { dYaw, dPitch } = this.pad.look(dt)
-      if (dYaw !== 0 || dPitch !== 0) this.addLook(dYaw, dPitch)
+      const s = this.lookSens
+      if (dYaw !== 0 || dPitch !== 0) this.addLook(dYaw * s, dPitch * s * (this.invertY ? -1 : 1))
     }
     this.wheelStep = this.wheelAccum < 0 ? 1 : this.wheelAccum > 0 ? -1 : 0
     this.actions.update()
@@ -271,7 +288,12 @@ export class InputController {
       clamp(ax('moveBack', 'moveForward') + sy, -1, 1),
     ]
     f.buttons = a.bits()
-    f.reach = this.wheelStep
+    // The wheel wins when it moved this frame: it is an explicit impulse and
+    // should not be diluted by a button someone is also holding.
+    f.reach =
+      this.wheelStep !== 0
+        ? this.wheelStep
+        : ((a.held('reachIn') ? 1 : 0) - (a.held('reachOut') ? 1 : 0)) * PAD_REACH_RATE
     this.wheelAccum = 0
     return f
   }
