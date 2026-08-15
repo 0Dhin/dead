@@ -1640,15 +1640,33 @@ export class SimWorld {
   /** Held entities with awake bodies — what this replica must stream. On
    *  the authoritative replica that is the whole awake world (the snapshot
    *  lane). Returns the wire shape directly (net/state.ts EntityStateMsg). */
-  collectOwnedStates(): EntityStateMsg[] {
+  collectOwnedStates(filter?: { center: V3; radius: number }): EntityStateMsg[] {
     const me = this.cfg.localClient ?? 0
     if (!me && !this.cfg.authoritative) return []
     const out: EntityStateMsg[] = []
+    const filterCenter = filter?.center
+    const filterRadiusSq = filter?.radius ? filter.radius * filter.radius : 0
     for (const ent of this.entities.values()) {
       if (this.effectiveHolder(ent) !== me) continue
-      // Never stream what a replica derives: worn items are pinned by the
-      // gear pass on every replica — sending their state is pure waste.
       if (this.wornBy.has(ent.id)) continue
+      if (filterCenter) {
+        const root = ent.partIds.values().next().value ?? -1
+        const rec = root >= 0 ? this.bodies.get(root) : undefined
+        const pos = rec?.currPos
+        if (!pos) continue
+        const dx = pos[0] - filterCenter[0]
+        const dy = pos[1] - filterCenter[1]
+        const dz = pos[2] - filterCenter[2]
+        // Per-axis test avoids the sqrt and respects tall bodies better than a
+        // sphere — the same shape the peer index uses.
+        if (
+          Math.abs(dx) > filter.radius ||
+          Math.abs(dy) > filter.radius ||
+          Math.abs(dz) > filter.radius ||
+          dx * dx + dy * dy + dz * dz > filterRadiusSq
+        )
+          continue
+      }
       let anyAwake = false
       const recs: BodyRec[] = []
       for (const bodyId of ent.partIds.values()) {
@@ -1656,24 +1674,6 @@ export class SimWorld {
         if (!rec.fixed && !rec.rb.isSleeping()) anyAwake = true
         recs.push(rec)
       }
-      // TRAILING SETTLED PARTS ARE DROPPED. The receiver applies parts
-      // POSITIONALLY and leaves any it wasn't sent alone (applyEntityState),
-      // so a shorter list means "these are exactly as you last saw them" —
-      // no protocol change, no per-part mask.
-      //
-      // A part qualifies once its transform has been bit-identical for
-      // STREAM_STILL_HOLD ticks, which is several snapshots: the replica has
-      // certainly already received the pose it settled at. Sleeping alone is
-      // not enough — a body that slept a tick ago may have moved since its
-      // last packet, and would then be stale on the replica forever.
-      //
-      // The motivating case is a hibernating standing doll (ADR 0009): 13 of
-      // an NPC's 14 parts are parked asleep while its capsule walks on, and
-      // its tone word is all-1, so replicas draw it from the rig and never
-      // read those bodies at all. Measured at 200 zombies: 741 B/entity and
-      // 2.83 MiB/s per client, almost all of it doll parts nobody looks at.
-      // Nothing here knows what a doll is — the rule is "settled tails are
-      // already known", which is true of any entity.
       let keep = recs.length
       while (keep > 1 && recs[keep - 1].still >= STREAM_STILL_HOLD) keep--
       const parts: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }> = []

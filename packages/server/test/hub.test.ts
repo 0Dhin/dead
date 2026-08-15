@@ -88,4 +88,45 @@ describe('authoritative hub', () => {
     expect(pkt.entities.length).toBeGreaterThan(0)
     h.stop()
   })
+
+  it('filters snapshot entities by per-client interest radius', async () => {
+    const h = await createHub({
+      defs: entities,
+      pawnDef: 'player',
+      bootstrap: (s) => {
+        s.spawn('crate', [-20, 0, 0], [0, 0, 0, 1], 0)
+        s.spawn('crate', [20, 0, 0], [0, 0, 0, 1], 0)
+      },
+      log: () => {},
+      interestRadius: 10,
+      spawnPoint: (id) => (id === 1 ? [-25, 3, 0] : [25, 3, 0]),
+    })
+    const m1 = await Mirror.connect(h, registry())
+    const m2 = await Mirror.connect(h, registry())
+    m1.applySnapshots = false
+    m2.applySnapshots = false
+    h.pump(0)
+    for (let t = 1; t <= 60; t++) {
+      m1.step(1)
+      m2.step(1)
+      h.pump(msForTick(t))
+    }
+    const snap1 = m1.pending.filter((p: any) => p.entities.length > 0).at(-1)
+    const snap2 = m2.pending.filter((p: any) => p.entities.length > 0).at(-1)
+    expect(snap1, 'client 1 received a snapshot').toBeTruthy()
+    expect(snap2, 'client 2 received a snapshot').toBeTruthy()
+
+    const ids1 = new Set(snap1!.entities.map((e: any) => e.entityId))
+    const ids2 = new Set(snap2!.entities.map((e: any) => e.entityId))
+
+    // Each client must see its own pawn.
+    expect(ids1.has(m1.pawnId), 'client 1 sees its own pawn').toBe(true)
+    expect(ids2.has(m2.pawnId), 'client 2 sees its own pawn').toBe(true)
+
+    // With pawns 50 m apart and interestRadius 10 m, the two views should
+    // differ in at least one entity.
+    const same = ids1.size === ids2.size && [...ids1].every((id) => ids2.has(id))
+    expect(same, 'interest filters produce different views when pawns are apart').toBe(false)
+    h.stop()
+  })
 })

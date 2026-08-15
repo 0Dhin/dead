@@ -36,7 +36,10 @@ import type { ScheduledOp } from './driver'
 // (error banks measured at 1e9 m live). state.ts records the retreat and
 // what a joint-safe scheme needs. Input-tick exactness (run-ahead + op
 // stamp margin) also lands in this era.
-export const PROTOCOL_VERSION = 7
+// v8: interest-managed snapshots — encodeStatePacket accepts an optional
+// per-client spatial filter; the hub may send each client only the entities
+// within its interest radius. The hello door now rejects v7 clients.
+export const PROTOCOL_VERSION = 8
 /** Bump on ANY engine release: sim-affecting changes (rapier pin, math,
  *  op semantics) desync mixed fleets even when the wire format is stable.
  *  Kept in lockstep with packages/engine/package.json "version". */

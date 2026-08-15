@@ -117,6 +117,9 @@ export interface HubConfig {
   /** Ignore an existing save and bootstrap fresh (FRESH=1). */
   fresh?: boolean
   log?: (line: string) => void
+  /** Per-client snapshot interest radius in metres. When omitted the hub
+   *  fans one unfiltered snapshot to everyone, preserving current behaviour. */
+  interestRadius?: number
 }
 
 /** One connected socket, from the embedder's transport. */
@@ -265,13 +268,30 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         scheduleAndBroadcast({ t: 'claim', id: ent.id, holder: 0, seq: ent.authSeq + 1 })
       }
     }
-    // THE SNAPSHOT LANE: the whole awake world (authoritative
-    // collectOwnedStates), every Nth tick, to everyone. Tick ≠ snapshot —
-    // the sim runs at tick rate, the wire at ~20 Hz, clients interpolate.
+    // THE SNAPSHOT LANE: the awake world, every Nth tick.
+    //
+    // Without `interestRadius`, the legacy behaviour is preserved: one
+    // unfiltered binary snapshot to every client. With it, each client
+    // receives only the entities whose root body sits inside a sphere of
+    // that radius around its own pawn — the Director's active set is the
+    // natural interest set, and horde.md phase 6 treats this as the
+    // per-client filter design.
     if (tick % STATE_SEND_INTERVAL_TICKS === 0) {
-      const bytes = encodeStatePacket(0, tick, world)
-      if (bytes && bytes.length > 9) {
-        for (const c of clients.values()) c.send(bytes)
+      const interest = config.interestRadius
+      if (interest && interest > 0) {
+        for (const c of clients.values()) {
+          const center = c.pawnId >= 0 ? pawnPosition(world, c.pawnId) : undefined
+          if (!center) continue
+          const bytes = encodeStatePacket(0, tick, world, {
+            filter: { center, radius: interest },
+          })
+          if (bytes && bytes.length > 9) c.send(bytes)
+        }
+      } else {
+        const bytes = encodeStatePacket(0, tick, world)
+        if (bytes && bytes.length > 9) {
+          for (const c of clients.values()) c.send(bytes)
+        }
       }
     }
   }
@@ -300,6 +320,15 @@ export async function createHub(config: HubConfig): Promise<Hub> {
 
   function send(c: Client, msg: ServerMsg): void {
     c.send(encodeMsg(msg))
+  }
+
+  const pawnPosition = (world: SimWorld, pawnId: number): V3 | undefined => {
+    const ent = world.entities.get(pawnId)
+    if (!ent) return undefined
+    const root = ent.partIds.values().next().value ?? -1
+    const rec = root >= 0 ? world.bodies.get(root) : undefined
+    const t = rec?.rb.translation()
+    return t ? [t.x, t.y, t.z] : undefined
   }
 
   // --- Load the persisted world, or bootstrap a fresh one at tick 1.

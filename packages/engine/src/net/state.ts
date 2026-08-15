@@ -141,8 +141,18 @@ export interface StatePacket {
   entities: EntityStateMsg[]
 }
 
-export function encodeStatePacket(sender: number, tick: number, world: SimWorld): Uint8Array | null {
-  const owned = world.collectOwnedStates()
+export interface EncodeStateOptions {
+  /** If set, only entities whose root body is within this sphere are encoded. */
+  filter?: { center: V3; radius: number }
+}
+
+export function encodeStatePacket(
+  sender: number,
+  tick: number,
+  world: SimWorld,
+  opts?: EncodeStateOptions,
+): Uint8Array | null {
+  const owned = opts?.filter ? world.collectOwnedStates(opts.filter) : world.collectOwnedStates()
   const w = new ByteWriter(64 + owned.length * 64)
   w.u8(STATE_MSG)
   w.u16(sender)
