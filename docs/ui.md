@@ -313,6 +313,22 @@ looking at a row that ignored them.
 
 ## What will bite you
 
+**A WINDOWED LIST'S EDGE TEST IS ABOUT FOCUSABLE ROWS, NOT VISIBLE ONES — and
+getting that wrong is invisible on a mouse.** A pad navigates BY FOCUS, so it
+can only scroll a list from the edge of the window; the wheel moves the offset
+directly and never consults focus at all. So an edge test written as *"scroll
+when focus is on the LAST VISIBLE row"* fails silently the moment that row is a
+group HEADING, which cannot hold focus — and it fails only for controller
+players. Reported as *"on Controls → Gamepad we cannot scroll past Aim
+assist"*, which is the eleventh row and a heading.
+
+`revealNext` (layout/menu.view.ts) takes the predicate and scrolls to REVEAL
+the next focusable row rather than stepping one at a time, so a run of headings
+costs one press. **The general shape is worth more than the fix: any rule about
+"the edge of a list" has to mean the edge a CURSOR can reach, and any UI where
+one device moves the cursor and another moves the content will hide the
+difference from whichever device you tested with.**
+
 **A SCROLLBAR'S GUTTER IS RESERVED WHETHER OR NOT A BAR IS DRAWN.** Taking the
 width only when a list outgrows its window re-flows every row the moment it
 does — and that is the one thing the layout promises never happens. The bar is

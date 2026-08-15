@@ -406,6 +406,50 @@ export function controlRow(r: Rect): { label: Rect; value: Rect } {
  * reach the last row" is exactly the kind of question that should be answered
  * by a test rather than by scrolling to the bottom by hand.
  */
+/** Where a windowed list ends up after a step: the new first-visible index,
+ *  and where the focused row now sits inside the window. */
+export interface ListStep {
+  readonly offset: number
+  readonly visible: number
+}
+
+/**
+ * Step a windowed list toward the next FOCUSABLE row, scrolling if it is not
+ * already on screen. Null when the graph should handle the move itself.
+ *
+ * The predicate is the whole point, and its absence was a bug a controller
+ * could not get past. The old rule was "scroll when focus is on the LAST
+ * VISIBLE row" — which assumes the last visible row can hold focus, and group
+ * headings cannot. On the Gamepad controls page the eleventh visible row is
+ * the "Aim assist" heading, so the deepest focus could ever reach was the
+ * tenth, the edge test never fired, and the list stopped dead with two thirds
+ * of it below the fold. A MOUSE never noticed: the wheel moves the offset
+ * directly and never consults focus at all, which is exactly why this reads as
+ * "scrolling works on keyboard and not on controller".
+ *
+ * Scrolling to REVEAL the target rather than stepping one row also means a run
+ * of headings costs one press instead of three, and the window moves the least
+ * it can — the target arrives at the near edge, not the middle.
+ */
+export function revealNext(
+  dir: 1 | -1,
+  at: { offset: number; visible: number; shown: number; total: number },
+  focusable: (index: number) => boolean,
+): ListStep | null {
+  const { offset, visible, shown, total } = at
+  if (shown <= 0) return null
+  for (let i = offset + visible + dir; i >= 0 && i < total; i += dir) {
+    if (!focusable(i)) continue
+    // Already on screen: nothing to scroll, and the focus graph moves focus
+    // better than this could — it knows the geometry.
+    if (i >= offset && i < offset + shown) return null
+    const max = Math.max(0, total - shown)
+    const next = Math.max(0, Math.min(max, dir === 1 ? i - shown + 1 : i))
+    return { offset: next, visible: i - next }
+  }
+  return null
+}
+
 export function clampOffset(offset: number, index: number, capacity: number, total: number): number {
   if (capacity <= 0 || total <= capacity) return 0
   const max = total - capacity

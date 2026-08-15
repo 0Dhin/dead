@@ -31,6 +31,7 @@ import {
   withSubtabs,
   pageTo,
   readableColumn,
+  revealNext,
   rowCapacity,
   rowsIn,
   controlRow,
@@ -48,8 +49,8 @@ import { font } from '../tokens.view'
  * Rows a wheel notch moves.
  *
  * One row per notch is what this had and it is why a long list felt like it
- * could not be scrolled: a Controls page is nearly forty rows, so reaching the
- * Menu group meant thirty separate flicks. Three is the browser's own default
+ * could not be scrolled: a Controls page runs to fifty-odd rows, so reaching
+ * the Menu group meant forty separate flicks. Three is the browser's own default
  * for a text line and it is the number every mouse in the world has taught its
  * owner to expect.
  */
@@ -263,8 +264,12 @@ export class MenuShell {
   private selectSub(index: number): void {
     const n = this.subLabels().length
     if (n === 0) return
-    this.subIndex = Math.max(0, Math.min(n - 1, index))
+    const next = Math.max(0, Math.min(n - 1, index))
+    if (next === this.subIndex) return
+    this.subIndex = next
     this.subSeeded = true
+    // A different page is a different list: start it at the top rather than at
+    // whatever offset the last one was scrolled to.
     this.rowOffset = 0
     this.bump()
   }
@@ -336,6 +341,15 @@ export class MenuShell {
       const to = parseFocus(next)
       if (to?.kind === 'rail') {
         this.setRail(this.railOffset + to.index)
+      } else if (to?.kind === 'sub') {
+        // SELECTION FOLLOWS FOCUS, exactly as it does one level left on the
+        // rail — a sub-tab is a refinement WITHIN a page, not a jump to a
+        // different one, so arriving on it should show it. The top tab bar
+        // deliberately does not work this way (it needs confirm) because
+        // switching tabs is the bigger move; this is the smaller one, and
+        // making a pad player press A after navigating to a two-item strip is
+        // a step that buys nothing.
+        this.selectSub(to.index)
       }
       this.bump()
     }
@@ -350,19 +364,37 @@ export class MenuShell {
    */
   private scrollList(dir: Dir, visible: number, shown: number, total: number, which: 'row' | 'rail'): boolean {
     const offset = which === 'row' ? this.rowOffset : this.railOffset
-    let next = offset
-    if (dir === 'down' && visible >= shown - 1 && offset + shown < total) next = offset + 1
-    else if (dir === 'up' && visible <= 0 && offset > 0) next = offset - 1
-    else return false
+    // A row is skippable (group headings are not focusable); a rail entry never
+    // is. One call for both, because the difference between the two lists is
+    // entirely this predicate — and the row half is where the bug lived: an
+    // edge test written as "focus is on the last VISIBLE row" can never fire
+    // when that row is a heading, which is most of the time on a page that
+    // opens with one.
+    const step = revealNext(
+      dir === 'down' ? 1 : -1,
+      { offset, visible, shown, total },
+      which === 'row' ? (i) => { const r = this.rows[i]; return r !== undefined && isFocusable(r) } : () => true,
+    )
+    if (step === null) return false
 
     if (which === 'row') {
-      this.rowOffset = next
+      this.rowOffset = step.offset
     } else {
-      this.railOffset = next
+      this.railOffset = step.offset
       // The rail's SELECTION follows its focus, so scrolling it also changes
       // which category is showing — and a new category starts at the top.
-      this.setRail(next + visible)
+      this.setRail(step.offset + step.visible)
     }
+    // Focus follows to where the target LANDED. It used to stay put and let
+    // the content slide under it, which is right when the step is one row and
+    // wrong once the window can move by more than that: the cursor would end
+    // up on whatever happened to arrive under it, heading included.
+    this.focusId = focusIdOf(which, step.visible)
+    // Row rects are fixed SLOTS — slot 3 is slot 3 whatever the list is
+    // scrolled to — so the rect is known without waiting for the repaint. The
+    // rail's visible index never changes here (its entries are all focusable,
+    // so the step is always one), which is why it keeps the rect it had.
+    if (which === 'row') this.focusRect = this.rowRects[step.visible] ?? this.focusRect
     this.bump()
     return true
   }
@@ -624,7 +656,7 @@ export class MenuShell {
    * which is the distinction the whole windowed-list design already makes: the
    * list moves past a fixed cursor.
    *
-   * WHICHEVER LIST, not always the rows. A Controls page runs to nearly forty
+   * WHICHEVER LIST, not always the rows. A Controls page runs to fifty-odd
    * rows and the rail can outgrow its window too, and a wheel that only ever
    * moves one of two visible lists is a wheel that appears broken half the
    * time — the player is pointing at the thing they want to move.

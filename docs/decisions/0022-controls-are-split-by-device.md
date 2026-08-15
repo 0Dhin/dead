@@ -36,8 +36,8 @@ editing quietly past them:
    device CLASS, and since ADR 0021's review it also preserves stick bindings a
    capture could not have produced. The two devices' bindings for a verb are
    independent, so a one-device row hides nothing.
-2. **The row-count claim was wrong on inspection.** ~24 bindable actions: one
-   page of 24 two-glyph rows becomes two pages of 24 one-glyph rows. The
+2. **The row-count claim was wrong on inspection.** 38 bindable actions: one
+   page of 38 two-glyph rows becomes two pages of 38 one-glyph rows. The
    PER-PAGE count is unchanged. And the windowing it worried about was fixed
    first — the wheel had been dead behind a pointer-lock gate, and now works,
    moves three rows a notch, and the thumb drags.
@@ -114,12 +114,35 @@ Including ones with no binding for that device — `reachIn` is pad-only, the
 digit slots keyboard-only. They read `Unbound` and can be bound. Hiding a row
 because it has no binding is what makes the missing binding unaddable.
 
+## Addendum — selection follows focus on the strip, and one bug it exposed
+
+**Arriving on a sub-tab shows it**, exactly as arriving on a rail category
+does. The top tab bar deliberately needs a confirm because switching tabs is
+the bigger move; a two-segment strip inside one page is the smaller one, and
+making a pad player press A after navigating to it buys nothing.
+
+**The strip also exposed a latent bug in the row windowing, and it was
+controller-only.** A pad navigates BY FOCUS, so it can only scroll a list from
+the edge of the window — while the wheel moves the offset directly and never
+consults focus. The edge test read *"scroll when focus is on the LAST VISIBLE
+row"*, and a group HEADING cannot hold focus. The Gamepad page opens with eight
+headings; its eleventh row is "Aim assist", so on a desktop window the deepest
+focus could reach was the tenth, the test never fired, and two thirds of the
+page was unreachable on a pad while a mouse scrolled it fine.
+
+`revealNext` takes a focusable predicate and scrolls to REVEAL the next
+focusable row rather than stepping one at a time. The lesson generalises past
+this menu: **a rule about "the edge of a list" must mean the edge a CURSOR can
+reach**, and any UI where one device moves the cursor and another moves the
+content will hide that difference from whichever device you tested with.
+
 ## Consequences
 
 - **The rail is five entries, not six.** Keybinds is gone and nothing replaced
   it — a category that merely moved would have been a rename.
-- **A Controls page is ~40 rows.** Fine, and the reason the scrolling work had
-  to land first.
+- **A Controls page is long** — 46 rows on Keyboard & Mouse, 57 on Gamepad,
+  counting the group headings. Fine, and the reason the scrolling work had to
+  land first (and the reason the pad-scroll bug in the addendum mattered).
 - **`Category` is now `groups` OR `pages`**, both optional, so neither has to be
   written as an empty array it does not mean. A category with ONE page would be
   a strip with one segment, which is furniture — those keep using `groups`.

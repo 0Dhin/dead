@@ -4,6 +4,8 @@ import { ActionMap, Bindings, STOCK_ACTIONS, STOCK_BINDINGS, type SettingSpec } 
 import type { GamepadReader } from '@schizo/client'
 import { buildSettings, type Control, type Group, type Page } from '../../content/ui/settings/schema.view'
 import { DEFAULTS, KEY, settings } from '../../content/ui/settings/store.view'
+import { settingsTab, isFocusable } from '../../content/ui/menu/tabs.view'
+import { revealNext } from '../../content/ui/layout/menu.view'
 
 /**
  * The settings tree, asserted headlessly.
@@ -254,6 +256,58 @@ describe('the settings frame', () => {
           seen.set(glyph, c.label)
         }
       }
+    }
+  })
+
+  it('lets a CONTROLLER reach the bottom of every page, one Down at a time', () => {
+    // The reported bug, simulated as a pad actually experiences it: "on
+    // Controls → Gamepad we cannot scroll past Aim assist". A pad has no
+    // wheel — it navigates BY FOCUS and can only scroll a windowed list from
+    // the window's edge — so a page is only fully reachable if pressing Down
+    // repeatedly eventually visits every focusable row.
+    //
+    // Mouse and keyboard never showed it, because the wheel moves the offset
+    // directly and never consults focus at all.
+    const tab = settingsTab(() => cats)
+    const railIndex = cats.findIndex((c) => c.id === 'controls')
+    const SHOWN = 11 // a desktop window's worth of rows
+
+    for (let page = 0; page < (tab.subtabs?.(railIndex).length ?? 0); page++) {
+      const rows = tab.rows(railIndex, page)
+      const focusable = (i: number): boolean => {
+        const r = rows[i]
+        return r !== undefined && isFocusable(r)
+      }
+      const wanted = rows.map((_, i) => i).filter(focusable)
+      expect(wanted.length, 'a page with nothing to focus').toBeGreaterThan(5)
+
+      let offset = 0
+      let visible = wanted[0]!
+      const seen = new Set<number>([visible])
+      // Generously more presses than rows: if it terminates early the list has
+      // stopped moving, which is exactly the reported symptom.
+      for (let press = 0; press < rows.length * 3; press++) {
+        const step = revealNext(1, { offset, visible, shown: SHOWN, total: rows.length }, focusable)
+        if (step) {
+          offset = step.offset
+          visible = step.visible
+        } else {
+          // Nothing to scroll — the focus graph moves to the next focusable
+          // row inside the window, or there is none and Down is done.
+          let next: number | null = null
+          for (let i = offset + visible + 1; i < offset + SHOWN && i < rows.length; i++) {
+            if (focusable(i)) {
+              next = i - offset
+              break
+            }
+          }
+          if (next === null) break
+          visible = next
+        }
+        seen.add(offset + visible)
+      }
+      const missed = wanted.filter((i) => !seen.has(i))
+      expect(missed, `${tab.subtabs?.(railIndex)[page]}: rows a pad can never reach`).toEqual([])
     }
   })
 

@@ -5,6 +5,7 @@ import {
   clampOffset,
   menuChrome,
   menuFocus,
+  revealNext,
   withSubtabs,
   readableColumn,
   rowCapacity,
@@ -193,6 +194,63 @@ describe('the menu fits, at every size', () => {
 })
 
 describe('the menu is fully navigable, at every size', () => {
+  it('scrolls past an unfocusable row at the edge of the window', () => {
+    // THE CONTROLLER BUG, as arithmetic. Reported as "on Controls → Gamepad we
+    // cannot scroll past Aim assist", and mouse + keyboard were fine — which
+    // is the tell: the wheel moves the offset directly and never consults
+    // focus, while a pad navigates BY focus and can only scroll from the edge.
+    //
+    // The old rule was "scroll when focus is on the LAST VISIBLE row", and a
+    // group HEADING cannot hold focus. The Gamepad page's eleventh row is the
+    // "Aim assist" heading, so focus could never reach the edge, the test
+    // never fired, and two thirds of the page was unreachable on a pad.
+    const rows = [true, false, true, true, false, true, true, true, true, false, true]
+    //            0     1↑     2     3     4↑     5     6     7     8     9↑    10
+    const focusable = (i: number): boolean => rows[i] ?? true
+    // Window of 10 over 11 rows, focus on the deepest FOCUSABLE visible row
+    // (8) — row 9 is a heading, so the old edge test at index 9 never fired.
+    const step = revealNext(1, { offset: 0, visible: 8, shown: 10, total: rows.length }, focusable)
+    expect(step, 'the list refused to move past a heading').not.toBeNull()
+    expect(step!.offset, 'it scrolled further than it needed to').toBe(1)
+    expect(step!.offset + step!.visible, 'focus did not land on the next focusable row').toBe(10)
+  })
+
+  it('leaves an already-visible target to the focus graph', () => {
+    // Scrolling when the next row is on screen would move the whole list under
+    // a player who only asked to move the cursor one row. The graph knows the
+    // geometry better than this does; its job starts where the window ends.
+    const step = revealNext(1, { offset: 0, visible: 2, shown: 10, total: 20 }, () => true)
+    expect(step).toBeNull()
+  })
+
+  it('refuses at the ends, in both directions', () => {
+    const all = () => true
+    expect(revealNext(1, { offset: 10, visible: 9, shown: 10, total: 20 }, all), 'ran off the bottom').toBeNull()
+    expect(revealNext(-1, { offset: 0, visible: 0, shown: 10, total: 20 }, all), 'ran off the top').toBeNull()
+    // …and a list with nothing focusable below is a refusal, not a crash.
+    expect(revealNext(1, { offset: 0, visible: 0, shown: 3, total: 9 }, (i) => i === 0)).toBeNull()
+  })
+
+  it('reveals at the NEAR edge, so the window moves as little as it can', () => {
+    // Down puts the target at the bottom of the window and up puts it at the
+    // top. Centring it would throw away rows the player had just read.
+    const down = revealNext(1, { offset: 0, visible: 4, shown: 5, total: 40 }, () => true)!
+    expect(down.visible, 'the target did not arrive at the bottom edge').toBe(4)
+    expect(down.offset).toBe(1)
+    const up = revealNext(-1, { offset: 10, visible: 0, shown: 5, total: 40 }, () => true)!
+    expect(up.visible, 'the target did not arrive at the top edge').toBe(0)
+    expect(up.offset).toBe(9)
+  })
+
+  it('crosses a RUN of headings in one press', () => {
+    // Three headings in a row is a real shape — a page whose groups each hold
+    // one control. Stepping one row per press would make the player press down
+    // four times to move the cursor once, which reads as the list sticking.
+    const focusable = (i: number): boolean => i === 0 || i >= 4
+    const step = revealNext(1, { offset: 0, visible: 0, shown: 3, total: 8 }, focusable)!
+    expect(step.offset + step.visible, 'it stopped inside the run').toBe(4)
+  })
+
   it('takes the sub-tab strip off the content column, and only when there is one', () => {
     // The strip is a THIRD navigation level inside one rail category (ADR
     // 0022) — Controls holds a page per device. Most categories have none, and
@@ -213,6 +271,9 @@ describe('the menu is fully navigable, at every size', () => {
       expect(two.list.h, `the list did not shrink at ${fw}×${fh}`).toBeLessThan(c.content.h)
       expect(two.list.y).toBeGreaterThan(two.strip.y + two.strip.h - 1e-6)
       expect(two.list.y + two.list.h).toBeCloseTo(c.content.y + c.content.h, 5)
+      // …and there is still a page under it. A strip that ate the last row on
+      // a short screen would be navigation with nothing to navigate.
+      expect(rowCapacity(two.list), `no rows left under the strip at ${fw}×${fh}`).toBeGreaterThan(2)
       // Segments stay inside the column at every size, including the narrowest
       // — a sub-tab that ran off the edge would be a page you cannot reach.
       for (const s of two.segs) {

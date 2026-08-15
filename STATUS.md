@@ -9,7 +9,7 @@ that way again, cut it again.)*
 [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers, custom
 domain owned by `wrangler.jsonc` — and it is now **two builds behind**,
 serving CONTENT `06119df25735bcdb` against a tree at `594ab844129602af`.
-**773 tests** passing across six suites (+6 opt-in skipped), typecheck + check
+**779 tests** passing across six suites (+6 opt-in skipped), typecheck + check
 clean, goldens byte-identical, golden-parity 18/18, CONTENT
 **`594ab844129602af`** — moved by the control-scheme pass below (two new
 `InputFrame` channels and the pawn's seat behaviour; the hub and every open tab
@@ -168,8 +168,8 @@ rebind painter argued against splitting on two grounds, and both had expired:
 *"a row that showed only the device you happen to be holding cannot show you
 that you have just overwritten the other one"* — impossible since `rebind()`
 started replacing per device class — and *"splitting would lean harder on the
-windowing than the information is worth"*, which was wrong on inspection: 24
-actions is 24 rows per page either way, and the windowing was fixed first.
+windowing than the information is worth"*, which was wrong on inspection: 38
+actions is 38 rows per page either way, and the windowing was fixed first.
 
 - **The strip is a fourth focus region and cost almost nothing**, because
   `FocusGraph` derives neighbours GEOMETRICALLY — Up reaches the tabs and Down
@@ -198,9 +198,35 @@ actions is 24 rows per page either way, and the windowing was fixed first.
 would be tidier and would silently revert every existing player to 1 — ADR
 0021's orphaned-override rule, applied to a setting.
 
-**+6 tests**, CONTENT unmoved (client and view code only). **Unwatched**: the
-strip has not been seen on a screen, so whether it reads as a strip rather than
-as two more rows is still open.
+**CONTENT unmoved** (client and view code only). **Unwatched**: the strip has
+not been seen on a screen, so whether it reads as a strip rather than as two
+more rows is still open.
+
+**And it exposed a controller-only bug in the row windowing, which is the more
+useful half.** Reported as *"on Controls → Gamepad we cannot scroll past Aim
+assist"* — with mouse and keyboard scrolling fine, which is the tell. **A pad
+navigates BY FOCUS**, so it can only scroll a windowed list from the edge of
+the window; the wheel moves the offset directly and never consults focus at
+all. The edge test read *"scroll when focus is on the LAST VISIBLE row"*, and a
+group HEADING cannot hold focus — the Gamepad page's eleventh row is the "Aim
+assist" heading, so the deepest focus could ever reach was the tenth, the test
+never fired, and thirty-odd rows were unreachable on a controller.
+
+`revealNext` takes a focusable predicate and scrolls to REVEAL the next
+focusable row rather than stepping one at a time, so a run of headings costs
+one press. It is pure arithmetic in `layout/`, which is what made it testable:
+the regression test **walks the real page one Down at a time and asserts every
+focusable row is visited** — and with the old rule it names exactly the rows
+the player could not reach, starting at 11. **The generalisation is worth more
+than the fix: a rule about "the edge of a list" has to mean the edge a CURSOR
+can reach, and any UI where one device moves the cursor and another moves the
+content will hide that difference from whichever device you tested with.**
+
+Two smaller things from the same pass: **selection follows focus on the strip**
+(arriving on a sub-tab shows it, as it does on the rail — the tab bar above
+needs a confirm because it is the bigger move), and the row counts in this
+file and in ADR 0022 were **corrected against the real page** rather than
+estimated: 38 bindable actions, 46 rows on Keyboard & Mouse, 57 on Gamepad.
 
 ### …and the menu's scrollbars could not be scrolled
 
