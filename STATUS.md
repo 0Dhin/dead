@@ -9,7 +9,7 @@ that way again, cut it again.)*
 The solo site is LIVE at [dead.dhin.dev](https://dead.dhin.dev) (static assets
 on Workers, custom domain owned by `wrangler.jsonc`) but it is now serving the
 **previous** tree, CONTENT `ce243951e84778a9`; this tree stamps
-**`953b5bdcea7f9de5`**. **805 tests** passing across six suites (+6 opt-in
+**`5667c809b1862f0e`**. **805 tests** passing across six suites (+6 opt-in
 skipped), typecheck + check clean, goldens byte-identical, golden-parity 18/18.
 
 The stamp moved again with the mount, so **a hub or a tab still up wants a

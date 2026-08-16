@@ -255,6 +255,12 @@ export default defineEntity({
     viewmodel: {
       pos: [0.23, -0.27, -0.56],
       aimPos: [0.14, -0.19, -0.52],
+      // One hand in here. The support socket sits 4.5 cm from the grip — close
+      // enough that the two box hands can only intersect, and at viewmodel
+      // range that is a knot of overlapping wedges with the grip lost inside
+      // it rather than two hands on a pistol. The rifle keeps both: its
+      // sockets are 16 cm apart and read as what they are.
+      hideSupport: true,
     },
     // Rest-carry pose (shared with the pawn's hang/mantle pinHip): grip up by
     // the hip, muzzle down. The gun clears the pawn capsule (r 0.32) so the pin

@@ -547,6 +547,22 @@ export interface WieldViewmodel {
   /** Orientation in camera space; default is camera-aligned (muzzle forward). */
   rot?: Q4
   aimRot?: Q4
+  /**
+   * Draw only the FIRING hand in first person.
+   *
+   * Two hands on one grip is a modelling problem before it is a pose problem:
+   * this kit's hands are boxes, and boxes at the same place cannot interlock —
+   * they intersect. At two metres that reads as "hands together"; at the 0.4 m
+   * a viewmodel sits at, the pistol's two sockets are 4.5 cm apart and the pair
+   * became an unreadable knot of overlapping wedges with the grip lost inside
+   * it. The rifle's are 16 cm apart and read fine, which is the whole rule:
+   * this is for weapons whose hands are too close to draw as two.
+   *
+   * A one-handed pistol in first person is also just a look shooters ship, so
+   * the honest fix and the cheap one agree. THIRD person is untouched — the
+   * weapon is still held with both hands, and still measured that way.
+   */
+  hideSupport?: boolean
 }
 
 /**

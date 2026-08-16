@@ -1780,7 +1780,12 @@ export class RigRenderer {
       // weapon).
       const support = spec?.support
       const supportW = w * Math.max(inst.aimBlend, spec?.supportRest ?? 0)
-      inst.supportOn = support ? supportW : 0
+      // …and whether that hand is DRAWN in first person, which the pistol
+      // opts out of (see WieldViewmodel.hideSupport). Third person never reads
+      // this — the arm is posed and drawn either way.
+      const fpHidesSupport =
+        spec?.viewmodel?.hideSupport === true && this.fp?.entity === inst.ent.id
+      inst.supportOn = support && !fpHidesSupport ? supportW : 0
       if (support && supportW > 0.02) {
         // A VIEWMODEL gun is anchored to the camera, not derived from the lead
         // hand, so the off hand should be told where it actually is rather than

@@ -171,10 +171,17 @@ describe('first person', () => {
         expect(hi('y1'), `${def} ${stance}: the weapon left the frame`).toBeGreaterThan(-1)
       }
 
-      // Both hands, once the aim brings the off hand onto the weapon. Before
-      // FP_SUPPORT_BONES the support arm was not drawn at all in here.
-      expect(Math.max(...samples.get('aimed')!.map((r) => r.hands)),
-        `${def}: aimed in first person and still one-handed`).toBe(2)
+      // How many hands are DRAWN in here, which is a per-weapon decision and
+      // not a bug either way (`WieldViewmodel.hideSupport`). The rifle shows
+      // both: its grip and forend sockets are 16 cm apart, so two box hands
+      // land as two hands. The pistol shows one, because its sockets are 4.5 cm
+      // apart and box hands that close can only intersect — at viewmodel range
+      // that read as a knot of overlapping wedges with the grip lost inside it.
+      // Asserted per weapon rather than relaxed to "1 or 2", so flipping the
+      // flag by accident fails here instead of shipping.
+      const drawnHands = Math.max(...samples.get('aimed')!.map((r) => r.hands))
+      expect(drawnHands, `${def}: wrong number of hands drawn in first person`)
+        .toBe(def === 'deagle' ? 1 : 2)
       stage.dispose()
     }, 180_000)
   }

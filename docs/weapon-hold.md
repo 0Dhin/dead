@@ -218,6 +218,17 @@ the drawn gun by replaying the lead arm's chain and inverting the grip socket
 anchored to the camera instead, where any clamp in the lead chain sends the off
 hand somewhere the weapon is not.
 
+**Two hands on one grip is a MODELLING problem before it is a pose problem.**
+This kit's hands are boxes, and boxes at the same place cannot interlock — they
+intersect. At two metres that reads as "hands together"; at the 0.4 m a
+viewmodel sits at, the pistol's two sockets are 4.5 cm apart and the pair became
+an unreadable knot of overlapping wedges with the grip lost inside it. The
+rifle's are 16 cm apart and read as two hands, which is the whole rule:
+`WieldViewmodel.hideSupport` is for weapons whose hands are too close to draw as
+two, and a one-handed pistol in first person is a look shooters ship anyway.
+Third person is untouched — the weapon is still held with both hands there, and
+still measured that way.
+
 ## Where the pieces are
 
 | | |
