@@ -164,6 +164,15 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       shoulder→wrist axis now. Zero is bit-for-bit the old solve either way,
       so the goldens never moved.
       → [ADR 0024](docs/decisions/0024-a-weapon-seats-on-the-body.md)
+- [ ] **First person has no VIEWMODEL, and needs one.** The third-person hold
+      is authored against the body and first person has to be authored against
+      the CAMERA — measured, the aimed rifle's nearest geometry sits at 0.038 m
+      against a 0.05 near plane and spans 4.85 half-widths, which is the stock
+      being at the camera because the mount put it in the shoulder. Five
+      pieces, in value order: a per-weapon camera-space transform, a separate
+      viewmodel FOV, a depth scale (which is also the wall-clipping fix), both
+      arms (`FP_ARM_BONES` names the right side only), and first-person sway at
+      its own amplitude. → [docs/weapon-hold.md](docs/weapon-hold.md)
 - [ ] **The one-handed pistol carry has had no pass.** Only the aimed pose was
       worked; `deagle hold` t 200–240 shows the carry and nobody has looked at
       what the free arm is doing. → [docs/weapon-hold.md](docs/weapon-hold.md)

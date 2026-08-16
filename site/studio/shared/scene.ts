@@ -83,7 +83,26 @@ export class Orbit {
     if (this.follow) this.target.lerp(new THREE.Vector3(x, y, z), 0.08)
   }
 
+  /**
+   * First-person: park the camera AT `eye` looking along `dir`, exactly as the
+   * game does below its zoom threshold (`camera.ts`).
+   *
+   * A studio camera is an orbit because the job is looking AT a character. It
+   * needs this too, because a first-person weapon is the one pose an orbit
+   * cannot show you at all — the whole question is what the thing looks like
+   * from inside the head, and the answer turned out to be "the rifle's stock
+   * crosses the near plane" (docs/weapon-hold.md). Set `fp` and feed it.
+   */
+  fp = false
+  readonly eye = new THREE.Vector3()
+  readonly dir = new THREE.Vector3(0, 0, -1)
+
   place(): void {
+    if (this.fp) {
+      this.camera.position.copy(this.eye)
+      this.camera.lookAt(this.eye.x + this.dir.x, this.eye.y + this.dir.y, this.eye.z + this.dir.z)
+      return
+    }
     const cp = Math.cos(this.pitch)
     this.camera.position.set(
       this.target.x + Math.sin(this.yaw) * cp * this.dist,

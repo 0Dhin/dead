@@ -184,6 +184,27 @@ rather than dragging the pistol back onto the gait.
 all — only the aimed pose was worked. And both guns still pose every hand with
 the same four `HAND_PISTOL` numbers.
 
+**Two more things landed with it.** The crosshair no longer offers you what you
+are already holding: equipping a weapon pins it in front of your own chest,
+directly under the crosshair, so the probe hit it, saw a `wieldable` and offered
+to EQUIP the gun in your hands — bracket, tint and prompt. Moving the pistol to
+eye height for its isoceles made it constant rather than occasional. The probe
+now steps past anything the player owns (wielded or worn) and carries on to what
+is behind it, which also fixes the half nobody could see: `aimPoint` is what the
+eye ray converges on, so the pawn had been aim-correcting onto its own weapon.
+Pinned by `site/test/cursor-own-kit.test.ts`.
+
+And **the studio can show FIRST PERSON now** (`studio.orbit.fp`), which it could
+not, which is why first person had never been looked at. It does not survive
+being looked at: the aimed rifle's nearest geometry sits at **0.038 m against a
+0.05 m near plane** and spans 4.85 half-widths of screen, because a
+shoulder-seated weapon in first person puts its stock AT the camera. That is the
+mount working as designed for the view it was designed for — first person is a
+different pose, and we do not have one. **Nothing was implemented for it**: the
+measurements, the screenshots and the researched five-piece plan are in
+[docs/weapon-hold.md](docs/weapon-hold.md), and it wants its own pass rather
+than a tweak on top of a pose built for a different camera.
+
 ---
 
 ## ONE CONTROL SYSTEM — a mode owns its inputs, an item is a slot

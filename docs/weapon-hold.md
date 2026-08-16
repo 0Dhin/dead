@@ -139,6 +139,60 @@ and bobs with the body while a pistol is held out in front of a body bobbing
 underneath it. That is what stabilising looks like. Before "fixing" a number
 that differs between two weapons, check whether the weapons differ.
 
+## First person is a different pose, and we do not have one
+
+**2026-08-16, measured and looked at.** Third person is where the work above
+went; first person was never touched, and it does not survive being looked at.
+The studio can now show it (`studio.orbit.fp = true` — see the loop above),
+which is how these were taken.
+
+What is on screen today, aimed, in first person:
+
+| | rifle | pistol |
+|---|---|---|
+| nearest weapon geometry from the eye | **0.038 m** | 0.45 m |
+| …against the camera's near plane | **0.05 — it is INSIDE it** | fine |
+| horizontal extent | **4.85 half-widths** (screen edge is 1) | 0.06 |
+| vertical extent | 5.8 half-heights | 0.63 |
+| arms drawn | right forearm + hand only | right forearm + hand only |
+
+The rifle fills the right half of the screen at a wild angle with nothing
+under the crosshair, because a shoulder-seated weapon in first person puts its
+stock **at the camera** — that is not a bug in the mount, it is the mount
+working exactly as designed for the view it was designed for. The pistol is
+better (it is already out in front of the face) but reads small and distant at
+the world's 75° FOV, and only one arm draws, so a two-handed isoceles is a
+one-handed pose with a floating slab of forearm.
+
+**Every shooter treats these as two separate poses**, and the reason is this
+one: the third-person hold is authored against the body, and first person is
+authored against the CAMERA. The pieces the industry uses, in the order they
+matter here:
+
+1. **A viewmodel transform.** The weapon is placed at an authored offset in
+   CAMERA space, not at its world pin. This is the whole fix for the rifle and
+   most of it for the pistol. Per-weapon data, exactly like `mount`.
+2. **A separate viewmodel FOV.** First-person weapons are rendered at a
+   narrower FOV (typically 55–70 against a world 75–90) so they read solid
+   rather than distant and do not distort when the player changes FOV. Two
+   implementations are current: a second render pass with its own camera, or a
+   per-vertex scale toward the camera in the material — the second is now
+   preferred, being one node rather than a render target
+   ([Epic](https://dev.epicgames.com/documentation/unreal-engine/first-person-rendering),
+   [Sahil Dhanju](https://sahildhanju.com/posts/render-first-person-fov/)). Our
+   `ViewDef.partMaterial` seam is the hook.
+3. **Depth scale, which is also the wall-clipping fix.** Scaling first-person
+   geometry toward the camera keeps it off the near plane AND stops it
+   intersecting the world, which is why weapons in shipped games do not poke
+   through walls. One mechanism, two problems.
+4. **Both arms.** `FP_ARM_BONES` names the right side only.
+5. **First-person sway and bob, at their own amplitudes.** Third person wants a
+   weapon that looks stable; first person wants one that has weight
+   ([MoCap Online](https://mocaponline.com/blogs/mocap-news/first-person-animation-guide)).
+   The inertia we have is tuned to be nearly invisible at third-person scale.
+
+Not started. The measurements and the screenshots are the brief.
+
 ## Where the pieces are
 
 | | |
