@@ -242,6 +242,20 @@ export default defineEntity({
       leadSwivel: -0.7,
       supportSwivel: 0.5,
     },
+    // FIRST PERSON (WieldViewmodel): camera space, +x right, +y up, −z forward.
+    // The third-person isoceles puts this pistol under the shooting eye, which
+    // in third person is right and from inside the head is directly ON the
+    // crosshair — the slide covering the thing you are aiming at. It has no
+    // sights to look through, so centring it hides the target rather than
+    // framing it.
+    //
+    // So first person carries it low and right, and brings it UP and inboard to
+    // aim without ever crossing the middle: the gun rises into frame, which is
+    // most of what aiming looks like from in here, and the centre stays clear.
+    viewmodel: {
+      pos: [0.23, -0.27, -0.56],
+      aimPos: [0.14, -0.19, -0.52],
+    },
     // Rest-carry pose (shared with the pawn's hang/mantle pinHip): grip up by
     // the hip, muzzle down. The gun clears the pawn capsule (r 0.32) so the pin
     // never fights the contact solver.

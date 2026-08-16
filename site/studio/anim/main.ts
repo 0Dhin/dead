@@ -166,8 +166,27 @@ await transport.load(SCENARIOS[0].name)
 transport.onStep = () => {
   const stage = transport.stage
   if (!stage) return
-  if (orbit.fp) stage.rig.hiddenEntities.add(stage.pawnId)
-  else stage.rig.hiddenEntities.delete(stage.pawnId)
+  if (!orbit.fp) {
+    stage.rig.hiddenEntities.delete(stage.pawnId)
+    stage.fp = null
+    return
+  }
+  stage.rig.hiddenEntities.add(stage.pawnId)
+  // The rig needs the camera to place a viewmodel against, and it needs it on
+  // every TICK — a scrub replays hundreds of them in one go, so a camera set
+  // once per rendered frame would leave the whole replay posed against a stale
+  // one (or none). Derived from the tick's own pawn, which is what the game's
+  // own `fpView` does with `playerEyePos`.
+  const ent = stage.world.entities.get(stage.pawnId)
+  const rec = ent ? stage.world.bodies.get(ent.partIds.get('body') ?? -1) : undefined
+  if (!ent || !rec) return
+  const q = new THREE.Quaternion(rec.currRot[0], rec.currRot[1], rec.currRot[2], rec.currRot[3])
+    .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), ent.aimPitch))
+  stage.fp = {
+    entity: stage.pawnId,
+    pos: [rec.currPos[0], rec.currPos[1] + FP_EYE_H, rec.currPos[2]],
+    quat: [q.x, q.y, q.z, q.w],
+  }
 }
 
 ;(globalThis as unknown as { studio: unknown }).studio = { transport, orbit, view }
@@ -192,9 +211,8 @@ const frame = (now: number): void => {
     if (orbit.fp && rec && ent) {
       orbit.eye.set(rec.currPos[0], rec.currPos[1] + FP_EYE_H, rec.currPos[2])
       const q = new THREE.Quaternion(rec.currRot[0], rec.currRot[1], rec.currRot[2], rec.currRot[3])
-      orbit.dir.set(0, 0, -1)
-        .applyAxisAngle(new THREE.Vector3(1, 0, 0), ent.aimPitch)
-        .applyQuaternion(q)
+        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), ent.aimPitch))
+      orbit.dir.set(0, 0, -1).applyQuaternion(q)
     }
   }
   orbit.place()

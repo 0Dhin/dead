@@ -324,6 +324,10 @@ export interface RigInst {
   mountLagY: number
   mountLagX: number
   mountLagSeen: boolean
+  /** How far the SUPPORT hand is on the weapon this frame (0 = off it). Kept
+   *  because the first-person write-out has to know, and by then the weapon
+   *  and its `supportRest` are long out of scope. */
+  supportOn: number
   /**
    * Smoothed per-region muscle tone, read off the replicated tone word
    * (`ctx.setTone`). One lane per `ToneLane`; the standing-doll blend weight
@@ -398,7 +402,7 @@ export function mkRigInst(
     launchTimer: 0, prevAirborne: false, prevVy: 0,
     footL: mkFoot(), footR: mkFoot(), ikBlend: 0, leadLeft: true,
     carryBlend: 0, carryId: 0, wieldBlend: 0, aimBlend: 0, mountBlend: 0, ragBlend: 0,
-    mountLagY: 0, mountLagX: 0, mountLagSeen: false,
+    mountLagY: 0, mountLagX: 0, mountLagSeen: false, supportOn: 0,
     // Fully toned: an instance starts with the rig owning its pose outright,
     // so the very first frame blends nothing (a doll that has not been
     // streamed yet must never yank a fresh character toward part origins).

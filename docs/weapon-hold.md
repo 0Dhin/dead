@@ -169,9 +169,12 @@ one: the third-person hold is authored against the body, and first person is
 authored against the CAMERA. The pieces the industry uses, in the order they
 matter here:
 
-1. **A viewmodel transform.** The weapon is placed at an authored offset in
-   CAMERA space, not at its world pin. This is the whole fix for the rifle and
-   most of it for the pistol. Per-weapon data, exactly like `mount`.
+1. **A viewmodel transform** — SHIPPED, `WieldSpec.viewmodel`. The weapon is
+   placed at an authored offset in CAMERA space, not at its world pin: a ready
+   placement and an aimed one, blended by the aim. Both weapons now clear the
+   near plane by 5–8× (rifle 0.246 m aimed, against 0.038 before) and leave the
+   crosshair unobstructed in every stance. Pinned by
+   `site/test/first-person.test.ts`.
 2. **A separate viewmodel FOV.** First-person weapons are rendered at a
    narrower FOV (typically 55–70 against a world 75–90) so they read solid
    rather than distant and do not distort when the player changes FOV. Two
@@ -185,13 +188,35 @@ matter here:
    geometry toward the camera keeps it off the near plane AND stops it
    intersecting the world, which is why weapons in shipped games do not poke
    through walls. One mechanism, two problems.
-4. **Both arms.** `FP_ARM_BONES` names the right side only.
+4. **Both arms** — SHIPPED, `FP_SUPPORT_BONES`. Its own set because it has to
+   be CONDITIONAL: a free off hand belongs to a body the camera is standing
+   inside, so drawn unconditionally it hangs around the lens (measured 3 mm
+   from the near plane on the pistol's one-handed ready). It draws only while
+   it is actually on the weapon.
 5. **First-person sway and bob, at their own amplitudes.** Third person wants a
    weapon that looks stable; first person wants one that has weight
    ([MoCap Online](https://mocaponline.com/blogs/mocap-news/first-person-animation-guide)).
    The inertia we have is tuned to be nearly invisible at third-person scale.
 
-Not started. The measurements and the screenshots are the brief.
+**What shipped: 1 and 4.** 2, 3 and 5 are still owed, and 2 and 3 are the ones
+that stop the weapon poking through a wall — the viewmodel is placed in front
+of the camera but nothing yet keeps it in front of the WORLD.
+
+Two things learned tuning it, both the same shape as the third-person lessons:
+
+**Distance is not a free parameter, because the arms have to reach it.** These
+are the character's real arms, IK'd from real shoulders — not a separate
+viewmodel mesh, which is what a shipped FPS would use. Place the weapon too
+close and the arms cannot fold tightly enough: the shoulders bob under a
+camera-anchored gun and the hands ended up 2.4 cm from the lens. Pushed out to
+0.52 m (pistol) and 0.72 m (rifle) they resolve, and the screen offsets scale
+with the distance to keep the framing.
+
+**The off hand must be told where the weapon IS.** The support pass predicts
+the drawn gun by replaying the lead arm's chain and inverting the grip socket
+(ADR 0014) — correct when the gun is glued to that hand, and wrong when it is
+anchored to the camera instead, where any clamp in the lead chain sends the off
+hand somewhere the weapon is not.
 
 ## Where the pieces are
 

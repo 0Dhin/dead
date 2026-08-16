@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { DT, LocalSequencer, PILOT_SEAT, Registry, SimWorld, gearOps, qIdent, seatEnterOps, unseatOps } from '@schizo/engine'
 import { humanoidIdentity } from '@schizo/body/identity'
-import { PrimPools, RigRenderer } from '@schizo/client'
+import { PrimPools, RigRenderer, type FirstPersonView } from '@schizo/client'
 import type { Views } from '@schizo/client/def'
 import type { Scenario } from './scenarios'
 
@@ -41,6 +41,9 @@ export interface Stage {
   rig: RigRenderer
   pools: PrimPools
   pawnId: number
+  /** The camera, when an editor has put it inside the pawn's head. Read on
+   *  every step, so it survives the reset-and-replay a scrub does. */
+  fp: FirstPersonView | null
   scenario: Scenario
   /** Advance one timeline tick (deterministic: fixed DT, alpha 1). */
   stepOne(t: number): void
@@ -144,6 +147,7 @@ export async function buildStage(
 
   const stage: Stage = {
     world: await boot(),
+    fp: null,
     rig,
     pools,
     pawnId,
@@ -152,7 +156,7 @@ export async function buildStage(
       scenario.at?.(stage.world, stage.pawnId, t)
       stage.world.setInput(CLIENT, scenario.input(t))
       stage.world.step(seq.drain()) // mirror hooks queue ops between ticks
-      rig.frame(stage.world, 1, DT)
+      rig.frame(stage.world, 1, DT, undefined, stage.fp ?? undefined)
       // Write the instance matrices too. Every user of this stage until the
       // studio read bone transforms and never looked at a pixel, so nothing
       // noticed the draw was frozen at spawn — including, memorably, the

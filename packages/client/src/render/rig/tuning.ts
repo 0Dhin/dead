@@ -322,6 +322,19 @@ export const HAND_POINT: HandPose = { palm: 0.1, index: 0.04, fingers: 1.25, thu
 
 /** First-person: the gun arm renders even while the rig is hidden. */
 export const FP_ARM_BONES = new Set(['foreArmR', 'handR', 'indexR', 'fingersR', 'thumbR'])
+/** …and the SUPPORT side, which was missing entirely: every two-handed weapon
+ *  drew one-handed in first person, the off arm simply absent from a pose built
+ *  around both hands being on the gun.
+ *
+ *  Its own set because it is CONDITIONAL, and the condition is not optional. A
+ *  free off hand belongs to a body the first-person camera is standing inside,
+ *  so it hangs somewhere around the lens — drawn unconditionally, the pistol's
+ *  one-handed ready pose put a hand 3 mm from the near plane. It draws only
+ *  while it is actually on the weapon.
+ *
+ *  Forearms and hands only, both sides: an upper arm starts at a shoulder that
+ *  is behind the camera. */
+export const FP_SUPPORT_BONES = new Set(['foreArmL', 'handL', 'indexL', 'fingersL', 'thumbL'])
 
 /** Arm bones the standing-doll blend must treat as ONE unit. Busy arms (a
  *  wielded gun, a carried prop) sit the blend out so the grip survives a hit

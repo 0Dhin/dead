@@ -520,6 +520,33 @@ export interface WieldSpec {
   /** How this weapon SEATS on a body when the aim comes up (see WieldMount).
    *  Absent = the pose falls out of the sim pin alone, as it always did. */
   mount?: WieldMount
+  /** …and where it goes when the camera is INSIDE the head (see WieldViewmodel). */
+  viewmodel?: WieldViewmodel
+}
+
+/**
+ * The FIRST-PERSON placement — the weapon in CAMERA space, not on the body.
+ *
+ * A third-person hold is authored against the shoulders and it is the wrong
+ * pose the moment the camera moves into the head: a rifle seated in its pocket
+ * puts the stock AT the eye (measured 0.038 m, inside a 0.05 m near plane, the
+ * weapon spanning 4.85 half-widths of screen), and a pistol pushed out under
+ * the shooting eye lands dead on the crosshair and covers what you are aiming
+ * at. Both are the mount working exactly as designed, for a camera it was not
+ * designed for.
+ *
+ * So first person gets its own placement, which is what every shooter does.
+ * Axes are the camera's: +x right, +y up, −z forward, metres from the eye.
+ * Absent, first person keeps drawing the third-person pose.
+ */
+export interface WieldViewmodel {
+  /** At the ready — carried, not aimed. */
+  pos: V3
+  /** …and while aiming. Defaults to `pos` (a weapon that does not move). */
+  aimPos?: V3
+  /** Orientation in camera space; default is camera-aligned (muzzle forward). */
+  rot?: Q4
+  aimRot?: Q4
 }
 
 /**

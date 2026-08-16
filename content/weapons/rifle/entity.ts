@@ -246,6 +246,20 @@ export default defineEntity({
       leadSwivel: -0.5,
       supportSwivel: 0.3,
     },
+    // FIRST PERSON (WieldViewmodel): camera space, +x right, +y up, −z forward.
+    // The mount seats this weapon's plate in the shoulder pocket, which from
+    // inside the head is the stock AT the eye — measured 0.038 m against a
+    // 0.05 m near plane, the rifle spanning nearly five half-widths of screen.
+    // Correct third-person geometry, and unusable from here.
+    //
+    // Carried low and right, brought up and inboard to aim, and above all
+    // pushed FORWARD: a 0.42 m stock behind the grip is what puts the plate on
+    // the near plane, so the whole weapon has to sit far enough out that its
+    // own back end clears the lens.
+    viewmodel: {
+      pos: [0.26, -0.33, -0.8],
+      aimPos: [0.16, -0.24, -0.72],
+    },
     holdAnchor: RIFLE_HOLD,
     holdTilt: RIFLE_TILT,
     // Transitional stow-flight pose (the ticks between Q and the hub's gear

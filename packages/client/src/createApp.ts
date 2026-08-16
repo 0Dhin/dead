@@ -30,7 +30,7 @@ import { deleteTool } from './tools/delete'
 import { DefaultCameraRig } from './render/default-camera'
 import { CameraJuice, WALLRUN_CAM_ROLL, DRIFT_ROLL_GAIN, DRIFT_ROLL_MAX } from './render/camera'
 import { AimSystem, type HeldInfo } from './render/aim'
-import { RigRenderer } from './render/rig'
+import { RigRenderer, type FirstPersonView } from './render/rig'
 import { ShotFX } from './render/fx'
 import { pawnStateOf, weaponStateOf, wieldedWeaponOf } from './pawn-state'
 import type { OnlineGame } from './net/session'
@@ -659,6 +659,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const EYE_H = pawnOpts?.eyeHeight ?? 1.6
   const EYE_H_CROUCHED = pawnOpts?.eyeHeightCrouched ?? 1.1
   let camEyeH = EYE_H
+  /** Is the camera inside the pawn's head? Set by the camera rig at the end of
+   *  the frame, read at the top of the next one — see the `fpView` build. */
+  let fpActive = false
   // The eye offset is a LENGTH, so it belongs to the body wearing it
   // (ADR 0007). `pawnOpts` is built once at app setup from the base tuning and
   // cannot know a morph, so held at 1 a 1.8× character's first-person camera
@@ -856,7 +859,23 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
 
     // Camera position (one frame stale — the rig draws before the camera
     // moves) feeds the rig's distance LOD; a 25 m gate cannot feel a frame.
-    rig.frame(world, alpha, dt, [view.camera.position.x, view.camera.position.y, view.camera.position.z])
+    //
+    // The FIRST-PERSON view is not stale in the part that matters. The MODE is
+    // last frame's (it flips only when the zoom crosses its threshold, which no
+    // one can see a frame of), but the eye and the look angles are this frame's
+    // — built exactly as `camera.ts` will build them below. A viewmodel placed
+    // off a frame-old camera swims on every fast turn, which is the one thing
+    // the player would notice.
+    let fpView: FirstPersonView | undefined
+    if (fpActive && playerId !== null) {
+      const q = qFromYawPitch(input.yaw, input.pitch)
+      fpView = { entity: playerId, pos: playerEyePos(alpha), quat: q }
+    }
+    rig.frame(
+      world, alpha, dt,
+      [view.camera.position.x, view.camera.position.y, view.camera.position.z],
+      fpView,
+    )
     spins.frame(world) // before pools.frame — overrides are read by writeMatrix
     wheels.frame(world, dt)
     pools.frame(alpha, world.bodies.values(), dt)
@@ -1098,6 +1117,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       collide,
     }
     const { firstPerson } = cameraRig.update(view.camera, camFrame)
+    fpActive = firstPerson
 
     // Your own pawn only renders when the camera is outside it. Rigged
     // pawns: the rig owns the part visuals (permanently hidden), so first
