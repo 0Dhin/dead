@@ -41,6 +41,22 @@ is a dynamic import behind `net:'match'`, verified by grepping the built
 bundle for a wire token. Flip `NET` in `site/config.ts` (or `?net=match`
 per tab) and nothing in content changes.
 
+## Which hub, and how a tab finds it
+
+A **match code** is the whole join protocol
+([ADR 0029](decisions/0029-a-match-is-a-durable-object.md)):
+
+| URL | Hub |
+|---|---|
+| `?match=CODE` | `wss://<this origin>/match/CODE` — one Durable Object, shared by everyone holding the code. Implies `net:'match'`. |
+| `?net=match` (no code) | `ws://<host>:8787` — the local `npm run dev:server` hub. |
+| `?net=solo` | No hub. Wins over a code: an explicit mode is a deliberate override. |
+| `?server=…` | The kit's manual override, ahead of all of it. |
+
+`site/main.ts` resolves that into `hubUrl`, which the site passes to
+`createApp` — deployment shape is the site's business, the protocol is the
+kit's. The Multiplayer menu tab mints codes and shares the link.
+
 ## Who computes what
 
 - **The hub owns the world.** `SimConfig.authoritative` makes
@@ -127,9 +143,21 @@ AnimAction), never a new stream.
 ## The doors
 
 The hello handshake refuses, with a reason, on: protocol version, engine
-version, and the world CONTENT stamp (`site/config.ts`, enforced fresh by
-`npm run check`). Saves gate on the structural `contentStamp` AND the
-behavior CONTENT hash. Mixed builds fail at the door, not by drifting.
+version, the world CONTENT stamp (`site/config.ts`, enforced fresh by
+`npm run check`), and **capacity** (`HubConfig.maxClients`; dead seats 6).
+Saves gate on the structural `contentStamp` AND the behavior CONTENT hash.
+Mixed builds fail at the door, not by drifting.
+
+Capacity is the one door that refuses somebody who did nothing wrong, so its
+message is written to be shown to a player verbatim, and it counts ADMITTED
+clients — a socket that has connected but not said hello is not a player.
+The DO also checks before the upgrade (a 409) so a full match costs the
+seventh player a handshake rather than a protocol round trip; the hub's door
+stays authoritative and covers the node entry too.
+
+Deployed, the CONTENT-stamp door **cannot fire**: the client and the DO ship
+in one deploy, so a player can never be served one build and dial another. It
+guards local dev, where the hub and the browser are two processes.
 
 ## Enforced by
 

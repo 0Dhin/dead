@@ -44,19 +44,34 @@ Ordered by what gates what, not by size.
       means kinematic remote bodies or assembly-relative encoding — an ADR's
       worth of design, not a codec tweak.
       → `packages/engine/src/net/state.ts`, the post-mortem at the top
-- [ ] **Play it over the real internet.** Everything is localhost-verified.
-      RTT, jitter and loss have never been in the loop.
+- [ ] **Play it over the real internet.** Everything is localhost-verified —
+      including the MatchDO, which ran on `wrangler dev`, not on Cloudflare.
+      RTT, jitter and loss have never been in the loop, and the 100/115 m
+      interest radii and the input-lag wart in docs/netcode.md are both still
+      unmeasured against them. Two people in two cities is the test.
 
 ## 2 — Ship it
 
-- [x] **First deploy** — DONE. The solo site is live at
-      **https://dead.dhin.dev** as static assets, custom domain and cert
-      owned by `wrangler.jsonc`. Verified by fetching it: 200, and the
-      shipped bundle carries the current CONTENT stamp.
-- [ ] **The MatchDO.** ~100 lines over the recipe: hibernatable sockets →
-      `hub.connection`, alarm loop → `hub.pump`, `ctx.storage` → `HubPersist`,
-      plus the rapier-workerd shim. *Done when: two tabs anywhere join it.*
-      → [docs/platform.md](docs/platform.md)
+- [x] **First deploy** — DONE. The solo site went live as static assets,
+      custom domain and cert owned by `wrangler.jsonc`.
+- [x] **The domain is deadaxe.com** — DONE in config. Apex + www as custom
+      domains; `dead.dhin.dev` retired, not redirected.
+      **Owed on the next deploy:** confirm in the dashboard that wrangler
+      actually detached the old hostname (it is not documented to), and
+      finally look at whether Workers Builds is running at all — three
+      hand-deploys in a row said nobody has.
+- [x] **The MatchDO** — DONE, [ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md).
+      One DO per match code, hibernatable sockets → `hub.connection`, a 4 ms
+      pump loop → `hub.pump`, the rapier-workerd shim, a 6-player cap at two
+      doors, the Privy seam shaped but empty, and a rate limit on match
+      creation. No persistence: a match is one run.
+      *Done when: two tabs anywhere join it* — **two Chrome tabs did**, on
+      `wrangler dev`, seeing each other's pawns.
+- [ ] **Deploy the match path and read the clock probe.** Workers freeze
+      `Date.now()` between I/O and `wrangler dev` does not reproduce it, so
+      the DO's clock fallback is UNEXERCISED in the only environment that
+      matters. One log line per match answers it.
+      → ADR 0029, "The clock is ours, not the wall's"
 - [ ] **A second site**, and this is the one that actually tests the kit. Copy
       it, delete the content folders, build a different game. The altitude
       rule, copy-portability and the `@schizo/*` boundary are all hypotheses

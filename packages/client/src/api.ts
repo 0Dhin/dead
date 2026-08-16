@@ -332,6 +332,17 @@ export interface SchizoAppOptions {
   /** Which Authority owns the world — see {@link NetMode}. Default `'solo'`.
    *  In `'solo'` the session module is never imported, so it never ships. */
   net?: NetMode
+  /**
+   * Where the hub lives, when `net` is `'match'`. Ignored in solo.
+   *
+   * The SITE owns this, because deployment shape is a site question and the
+   * kit has no opinion about it: dead resolves it from a `?match=CODE` param
+   * to a same-origin Durable Object (site/main.ts, ADR 0029), and another
+   * game could point it anywhere. Omit and the kit falls back to the local
+   * dev hub on {@link DEFAULT_PORT}; `?server=` overrides both, always, which
+   * is the escape hatch that has to keep working when a URL scheme is wrong.
+   */
+  hubUrl?: string
   /** Curated starting scene. Seeds the local authority (and, in a match, the
    *  hub reads the same bootstrap so both start from one truth). */
   bootstrap?: (s: SpawnSubmitter) => void

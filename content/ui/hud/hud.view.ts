@@ -69,6 +69,7 @@ import { DamageWash, paintHitTick } from './damage.view'
 import { menuIconRev, paintMenuIcon } from './menu-button.view'
 import { MenuShell } from '../menu/shell.view'
 import { emptyTab, homeTab, settingsTab, type TabModel } from '../menu/tabs.view'
+import { multiplayerTab } from '../menu/multiplayer.view'
 import type { MenuCameraRig } from '../menu/character.view'
 
 /**
@@ -162,6 +163,12 @@ export class ColdLightHud implements Hud {
    *  a world that keeps the stock camera just gets no character view. */
   cameraRig: MenuCameraRig | null = null
 
+  /** Set by the site (site/manifest.client.ts ← site/config.ts MAX_PLAYERS)
+   *  so Multiplayer can show "3 / 6". The cap itself is the HUB's, enforced at
+   *  its door; this is only the readout, and content must not reach into the
+   *  site to find it (P2). Null = show the count with no denominator. */
+  maxPlayers: number | null = null
+
   mount(): void {
     // Nothing. There is no DOM in this HUD, and that is the point — the panels
     // live in the UI surface, which the post chain composites.
@@ -175,6 +182,12 @@ export class ColdLightHud implements Hud {
 
     const tabs: TabModel[] = [
       homeTab(() => this.facts),
+      // Multiplayer sits next to Home because it is the other thing you open
+      // the menu to DO, rather than to look at (ADR 0029).
+      multiplayerTab(
+        () => this.facts.peers,
+        () => this.maxPlayers,
+      ),
       emptyTab(
         'loadout',
         'Loadout',
@@ -475,7 +488,14 @@ export class ColdLightHud implements Hud {
       hp: state.health?.hp ?? 0,
       max: state.health?.max ?? 100,
       ammo: state.ammo ? { mag: state.ammo.mag, size: state.ammo.size } : null,
-      peers: state.stats?.online?.peers ?? null,
+      // CARRIED, like fps below, and for the same reason: `stats` is rebuilt
+      // at 4 Hz and handed to us as NULL on every frame in between
+      // (createApp: "the HUD keeps its last render"). Reading it as `?? null`
+      // meant three frames out of four reported no session at all — so an
+      // online player opening the menu saw "Solo" unless the paint happened to
+      // land on the one frame in four that had the number. Solo is the absence
+      // of a session, not the absence of a stats tick.
+      peers: state.stats?.online?.peers ?? this.facts.peers,
       fps: state.stats?.fps ?? this.facts.fps,
     }
 

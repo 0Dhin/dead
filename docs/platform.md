@@ -1,21 +1,32 @@
 # Platform — Cloudflare, now and next
 
-## Now: the solo site is static files
+## Now: one worker, two halves
 
 `npm run build` → `site/dist/`; `npm run preview` serves it through
 workerd exactly as production will; `npm run deploy` ships it (needs
-`npx wrangler login` first — interactive, yours). There is no Worker
-script and no backend on purpose: a solo game is the sim running in the
-player's browser, and static asset requests are free and unlimited —
-hosting N solo sites costs the $5/month Workers Paid minimum, total.
+`npx wrangler login` first — interactive, yours).
+
+**Solo is still static files, and still the cheap half**: the sim runs in
+the player's browser and static asset requests are free and unlimited, so
+hosting N solo players costs the $5/month Workers Paid minimum, total.
+The Worker script exists only for `/match/*`, carved out by
+`assets.run_worker_first` — every other path is served without running
+code at all.
+
+That single-worker shape buys one thing worth naming: **the client and the
+hub ship in the same deploy**, so a player cannot be served one build and
+dial another. The CONTENT-stamp mismatch the hello door exists to catch is
+impossible in production; it survives only in local dev, where the hub and
+the browser are two processes you restart by hand.
 
 Ceilings worth knowing: static assets cap at 25 MiB PER FILE. A model or
 audio file over that is the signal for an R2 asset store, not for
-splitting files.
+splitting files. (Today's largest is `body.vrm` at 3.3 MB; `site/dist` is
+7.3 MB whole.)
 
-## Now: main ships itself to dead.dhin.dev
+## Now: main ships itself to deadaxe.com
 
-The game is live at **https://dead.dhin.dev**. Nobody deploys it by hand:
+The game is live at **https://deadaxe.com**. Nobody deploys it by hand:
 **Cloudflare Workers Builds** watches `main` on `0Dhin/dead` and runs
 
 ```
@@ -38,27 +49,60 @@ Two consequences of that shape worth remembering:
   One config at the root serves both, and keeps the dashboard on the stock
   `npx wrangler deploy` with no `-c` path to drift.
 - **The custom domain is config, not a dashboard click.** The
-  `routes: [{ pattern: "dead.dhin.dev", custom_domain: true }]` entry makes
-  wrangler own the DNS record and the certificate — a fresh account
-  reproduces the whole deployment from this file. `dhin.dev` and
-  `www.dhin.dev` belong to an unrelated worker; a subdomain custom domain
-  neither reads nor disturbs them.
+  `routes: [{ pattern: "deadaxe.com", custom_domain: true }, …]` entries make
+  wrangler own the DNS records and the certificates — a fresh account
+  reproduces the whole deployment from this file. `deadaxe.com` is registered
+  through Cloudflare Registrar, so its zone was already in the account and the
+  apex was ours to claim outright. `www` is a second custom domain rather than
+  a redirect rule, to keep the whole deployment in one file; swap it for a
+  Redirect Rule the day one canonical host matters more than that.
+  **`dead.dhin.dev` is retired**, not redirected — if it still appears under
+  the worker's Domains & Routes after a deploy, detach it there, since wrangler
+  is not documented to remove a custom domain dropped from the config.
 
 Node: the build image defaults to 24.x, which satisfies `engines.node`.
 There is deliberately no `.node-version` file — it would also retarget
 local toolchains, and pinning belongs in a `NODE_VERSION` build variable
 if it is ever needed.
 
-## Now: matches run on the Node entry
+## Now: matches run in a Durable Object
 
-`npm run dev:server` (tsx `site/server.ts`) + tabs at `?net=match`. That
-file is deliberately the ONLY place `node:`/`ws` appear — the hub itself
-(`@schizo/server`) takes an injected transport, clock, and persistence.
+**One match = one DO, addressed by its code** — `getByName(code)` routes
+everyone holding it to the same live instance, anywhere. That is the whole
+matchmaker; there is no directory ([ADR 0029](decisions/0029-a-match-is-a-durable-object.md)).
 
-## Next: the MatchDO — everything is already proven
+```
+deadaxe.com/?match=PARTY7   →  wss://deadaxe.com/match/PARTY7
+                            →  site/worker.ts    (code, auth seam, rate limit)
+                            →  site/match-do.ts  (sockets, clock, the hub)
+```
 
-The spike (2026-08-07, wrangler dev) ran the REAL world — engine + full
-site content via `site/manifest.sim.ts` — inside a Durable Object:
+| File | Job |
+|---|---|
+| `site/worker.ts` | The front door. Validates the code, resolves the player (`resolvePlayer` — the Privy seam), rate-limits, routes to the DO. |
+| `site/match-do.ts` | One match. Hibernatable sockets → `hub.connection`, a 4 ms pump loop → `hub.pump`, the cap, `persist: null`. |
+| `site/hub-config.ts` | The world's policy, shared by the DO and the node entry so they cannot drift into different games. |
+| `site/rapier-workerd.ts` | The wasm shim below. |
+| `site/server.ts` | Still the LOCAL loop: node + `ws`, and a save file. The only place `node:`/`ws` appear. |
+
+Two things a reader should not have to discover:
+
+- **A match is fresh and ends when the last player leaves.** No persistence,
+  so no storage bill and no retention policy — and a DO restart mid-match ends
+  that match. Stated cost, not a bug.
+- **The clock is the DO's own, not the wall's.** Workers freeze `Date.now()`
+  between I/O, and `wrangler dev` does NOT reproduce that — so `pump()` takes
+  the real delta when it moves and the nominal period when it does not, and
+  logs a one-shot probe saying which it got. See ADR 0029.
+
+Local: `wrangler dev` → two tabs at `localhost:8788/?match=TEST`. Or
+`npm run dev` (vite, 5173) + `npm run dev:server` and `?net=match` with no
+code, which stays the fast iteration path.
+
+### What the spike proved first
+
+(2026-08-07, wrangler dev) The REAL world — engine + full site content via
+`site/manifest.sim.ts` — inside a Durable Object:
 
 | Measured | Result |
 |---|---|
@@ -83,52 +127,59 @@ Neither stock Rapier build works as-is in workerd:
    `__wbg_set_wasm(namespace)` wiring gets garbage
    (`wasm.rawintegrationparameters_new is not a function`).
 
-The fix — alias the compat package to this ~20-line shim in the DO
-worker's wrangler config (`"alias": { "@dimforge/rapier3d-deterministic-compat": "./rapier-workerd.ts" }`;
-both packages are already pinned at the same version in the root
-package.json, so the wasm is byte-identical to what the glue expects):
-
-```ts
-// rapier-workerd.ts — Rapier for workerd
-// @ts-expect-error — wrangler compiles .wasm imports to WebAssembly.Module
-import wasmModule from '@dimforge/rapier3d-deterministic/rapier_wasm3d_bg.wasm'
-import * as bg from '@dimforge/rapier3d-deterministic/rapier_wasm3d_bg.js'
-export * from '@dimforge/rapier3d-deterministic/rapier.js'
-
-export async function init(_opts?: object): Promise<void> {
-  const instance = new WebAssembly.Instance(wasmModule as WebAssembly.Module, {
-    './rapier_wasm3d_bg.js': bg,
-  })
-  ;(bg as unknown as { __wbg_set_wasm(e: unknown): void }).__wbg_set_wasm(instance.exports)
-}
-```
+The fix — alias the compat package to the ~20-line
+[`site/rapier-workerd.ts`](../site/rapier-workerd.ts), which instantiates the
+bundler build by hand and hands the exports back to its own glue. Both
+packages are pinned at the SAME version in package.json (0.19.3), which is
+what makes the wasm byte-identical to the glue that expects it.
 
 The engine's loader (`engine/src/sim/physics.ts`) calls `init({})` only if
 present, so the shim needs no engine changes. `xxhash-wasm` already ships
 a `workerd` export condition — no work there.
 
-### The MatchDO wrapper itself (~100 lines, unwritten)
+## What a match costs
 
-One Durable Object = one match; `idFromName(matchId)` routes globally to
-one live instance. The recipe, validated in production by an earlier
-project of ours running the same shape:
+A DO bills 128 MB of assumed memory × wall-clock, plus **incoming** WebSocket
+messages at a 20:1 ratio. Outbound is free; so is bandwidth.
 
-1. **Substep, don't trust the timer** — already how `hub.pump(nowMs)`
-   works: call it from an alarm/interval loop and the accumulator runs N
-   fixed-DT substeps regardless of wake jitter.
-2. **Hibernatable sockets**: `ctx.acceptWebSocket(ws)`, per-connection
-   state via `serializeAttachment` (≤16 KB), wire each socket to
-   `hub.connection(send, close)`.
-3. **`ensureAlive()` on every wake**: an eviction kills the loop — rebuild
-   hub + membership on any wake, driven by inbound messages AND a durable
-   alarm watchdog.
-4. **Stop the loop when the last player leaves** — the DO hibernates and
-   populated matches are all you pay for (~1.4¢/match-hour at 8 players).
-5. **Persistence**: implement `HubPersist` over `ctx.storage` instead of
-   the fs adapter in `site/server.ts`.
+| | per match-hour, 6 players |
+|---|---|
+| Duration | 3600 s × 0.125 GB = 450 GB-s → **$0.0056** |
+| Requests | 6 × 60 Hz input = 360 msg/s ÷ 20 = 64,800/h → **$0.0097** |
+| **Total** | **≈ 1.5¢ per match-hour** |
+
+Included monthly: 400,000 GB-s (≈888 match-hours) and 1M requests
+(≈15 match-hours). **Requests bind first**, and the 60 Hz input lane is why.
+At 1,000 match-hours/month the bill is roughly $10 over the $5 base. Empty
+matches cost nothing — the loop stops when the last player leaves.
+
+The lever, when it ever matters: batching input to 20 Hz sends (three frames
+per message) cuts the request cost ~3×.
+
+## Which Cloudflare services this uses, whole
+
+| Service | Why |
+|---|---|
+| **Workers Paid** ($5/mo) | The floor. Everything rides on it. |
+| **Static Assets** | The game client. Free and unlimited. |
+| **Durable Objects** (SQLite classes) | The match. Included in Workers Paid. |
+| **Rate Limiting binding** | `MATCH_LIMIT`, 100/min per IP on `/match/*`. No accounts means nothing else brakes match creation. Per-COLO, not global — a speed bump, not a wall. |
+| **Workers Builds** | The green-gated deploy from `main`. |
+| **Registrar + DNS** | `deadaxe.com`. |
+
+**Deliberately unused, so nobody adds them "just in case":** R2 (the largest
+asset is 3.3 MB against a 25 MiB cap), KV, D1, Queues, Hyperdrive. A
+quick-play directory would have wanted a second DO class; match codes mean it
+does not exist.
 
 ## Explicitly out of scope (documented, not built)
 
 Accounts, cloud saves, matchmaking, shared R2 assets, a portal — the
 platform layer from schizo PLAN.md Part 7. Local-first design keeps the
 door open; nothing in the kit assumes an account exists.
+
+**Accounts are the next one**, and the seam is already cut:
+`resolvePlayer()` in `site/worker.ts` is the single function Privy changes —
+verify the JWT against their JWKS, return the DID, and the 401 path plus the
+id's ride into the DO are already wired. Workers Secrets holds the app
+secret when that day comes.
