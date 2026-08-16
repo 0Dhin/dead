@@ -5,17 +5,17 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-15.** Work is on `dev`; **the solo site is LIVE at
-[dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers, custom
-domain owned by `wrangler.jsonc` — and it is now **three builds behind**,
-serving CONTENT `06119df25735bcdb` against a tree at `1755a6861a59da01`.
+**2026-08-15.** `dev` and `main` are **the same commit**, and **the solo site is
+LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers,
+custom domain owned by `wrangler.jsonc` — **serving this tree**, CONTENT
+`1755a6861a59da01`, deployed after the weapon pass below.
 **786 tests** passing across six suites (+6 opt-in skipped), typecheck + check
-clean, goldens byte-identical, golden-parity 18/18, CONTENT
-**`1755a6861a59da01`** — moved by the weapon-handling pass below, before it by
-the control scheme's two new `InputFrame` channels, and before that by the
-starting platform. **The hub and every open tab want a restart** — the door
-refuses a stale build on purpose. **Protocol v7**, unchanged throughout
-(exact-f32 parts — the v6 quantization was reverted; see net/state.ts).
+clean, goldens byte-identical, golden-parity 18/18. The stamp moved three times
+today — the weapon-handling pass below, the control scheme's two new
+`InputFrame` channels before it, the starting platform before that — so **a hub
+or a tab still up from this morning wants a restart**; the door refuses a stale
+build on purpose. **Protocol v7**, unchanged throughout (exact-f32 parts — the
+v6 quantization was reverted; see net/state.ts).
 
 > **The largest owed item in the repo is EYES.** Everything from the horde
 > plan's phase 2 onward — the Director, the loiter, the flow field, the
