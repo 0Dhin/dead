@@ -91,8 +91,24 @@ export async function connectOnline(
   /** The manifest's gen-time world content hash — the hub refuses a
    *  mismatch at the door (mixed hub/client builds desync; schizo ADR 0011). */
   worldHash?: string,
-  timeoutMs = 2500,
+  /** Things the APP cares about that the protocol does not. */
+  opts: {
+    timeoutMs?: number
+    /**
+     * The hub refused us AT THE DOOR, with its reason — protocol, engine,
+     * world content, or capacity. Called before the close that follows, which
+     * is otherwise all the caller sees.
+     *
+     * Every one of those messages is written to be read by a person ("match
+     * full (6/6)"), and until this existed every one of them was dropped on
+     * the floor here and reported to the player as "server unreachable". A
+     * full match and a dead hub are not the same problem and must not read
+     * like the same problem.
+     */
+    onRefused?: (reason: string) => void
+  } = {},
 ): Promise<OnlineGame | null> {
+  const timeoutMs = opts.timeoutMs ?? 2500
   let sendReliable: (m: ClientMsg) => void = () => {}
   const world = await SimWorld.create({ registry })
 
@@ -128,6 +144,12 @@ export async function connectOnline(
     ws.onmessage = (ev) => {
       if (typeof ev.data !== 'string') return
       const msg = decodeServerMsg(ev.data)
+      // A refusal arrives as `error` and is immediately followed by the hub
+      // closing us, so hand it up before `onclose` turns this into a bare null.
+      if (msg.t === 'error') {
+        opts.onRefused?.(msg.message)
+        return
+      }
       if (msg.t !== 'welcome') return
       clearTimeout(timer)
       settled = true

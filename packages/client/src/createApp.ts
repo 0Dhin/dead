@@ -211,12 +211,28 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       }
       el.textContent = text
     }
+    // Held in an object rather than a `let` so the callback below can write it
+    // without TypeScript narrowing it to null at the read site.
+    const refused = { reason: null as string | null }
     for (let attempt = 0; !online; attempt++) {
       if (attempt > 0) {
-        bootBanner(`MATCH SERVER UNREACHABLE — retrying (${attempt})… start the hub, or add ?offline to play solo.`)
+        // A REFUSAL and an unreachable hub are different problems and get
+        // different words. "match full (6/6)" is a thing to wait out; "start
+        // the hub" is advice that would only confuse somebody whose hub is
+        // running fine and simply has no seat for them.
+        bootBanner(
+          refused.reason
+            ? `MATCH REFUSED — ${refused.reason} — retrying (${attempt})…`
+            : `MATCH SERVER UNREACHABLE — retrying (${attempt})… start the hub, or add ?offline to play solo.`,
+        )
         await new Promise((r) => setTimeout(r, 2000))
       }
-      online = await connectOnline(serverUrl, registry, netSim, wirePools, pawnOpts?.spawnParams, opts.worldHash)
+      refused.reason = null // this attempt's own answer, not the last one's
+      online = await connectOnline(serverUrl, registry, netSim, wirePools, pawnOpts?.spawnParams, opts.worldHash, {
+        onRefused: (reason) => {
+          refused.reason = reason
+        },
+      })
     }
     document.getElementById('schizo-net-banner')?.remove()
   }

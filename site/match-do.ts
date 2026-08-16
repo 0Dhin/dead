@@ -1,7 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { createHub, type Hub, type HubConnection } from '@schizo/server'
 import { matchHubConfig } from './hub-config'
-import { MAX_PLAYERS } from './config'
 
 /**
  * ONE MATCH = ONE DURABLE OBJECT (ADR 0029, docs/platform.md).
@@ -75,13 +74,17 @@ export class MatchDO extends DurableObject<Env> {
     if (request.headers.get('Upgrade') !== 'websocket') {
       return new Response('expected a websocket upgrade', { status: 426 })
     }
-    // The cheap half of the player cap. The authoritative half is the hub's
-    // hello door (`maxClients` in hub-config.ts), which also covers the node
-    // dev server; this one just spares a full player a socket handshake and a
-    // protocol round trip to be told the room is full.
-    if (this.ctx.getWebSockets().length >= MAX_PLAYERS) {
-      return new Response(`match full (${MAX_PLAYERS}/${MAX_PLAYERS})`, { status: 409 })
-    }
+    // NO CAPACITY CHECK HERE, deliberately. The hub's hello door owns the
+    // player cap (`maxClients`, site/hub-config.ts) and is the only thing that
+    // should: it counts ADMITTED clients, it covers the node entry too, it has
+    // a test, and it answers with a sentence a player can read.
+    //
+    // A 409 here looked like a cheap optimisation and was a second definition
+    // of "full" with a hole in it — `getWebSockets()` counts every accepted
+    // socket, hello or not, so six connections that never introduce themselves
+    // would lock a match its friends are trying to join. The saving was one
+    // round trip. (The socket a refused player opens is still closed by the
+    // hub, with the reason, which the client now shows.)
 
     const hub = await this.ensureHub()
     const pair = new WebSocketPair()
@@ -116,7 +119,6 @@ export class MatchDO extends DurableObject<Env> {
         },
       ),
     )
-    this.startLoop()
     return new Response(null, { status: 101, webSocket: client })
   }
 
@@ -125,6 +127,20 @@ export class MatchDO extends DurableObject<Env> {
     // No connection for a live socket means the constructor's eviction path
     // just closed it. Drop the message rather than booting a world for it.
     if (!conn) return
+    // THE LOOP STARTS HERE, not on connect, and the difference is a bill.
+    // A timer is what keeps a Durable Object resident, so starting one the
+    // moment a socket is accepted means anything that opens a connection and
+    // then says nothing holds this match — and its ~0.56¢/hour — open
+    // indefinitely. The hub's own idle sweep cannot help: it drops ADMITTED
+    // clients, and a socket that never said hello never became one.
+    //
+    // Starting on the first inbound message needs no second timeout policy to
+    // go stale beside the hub's. It is also just the truer statement: the sim
+    // should run because somebody is playing, not because somebody connected.
+    // The hello itself is handled synchronously inside `conn.message` below,
+    // so a client is welcomed on this very call — the loop only advances the
+    // world, and there is no world worth advancing for an empty room.
+    this.startLoop()
     conn.message(typeof message === 'string' ? message : new Uint8Array(message))
   }
 
@@ -161,10 +177,20 @@ export class MatchDO extends DurableObject<Env> {
         // ctx.storage, so a match has no storage bill and no retention
         // problem — and a DO restart ends the match (see the constructor).
         matchHubConfig({ persist: null }),
-      ).then((hub) => {
-        this.hub = hub
-        return hub
-      })
+      )
+        .then((hub) => {
+          this.hub = hub
+          return hub
+        })
+        .catch((err: unknown) => {
+          // Clear the latch, or a single failed boot is permanent: every later
+          // join would await this same rejected promise and get the same error
+          // until the DO happens to be evicted. Rare — this is wasm init and
+          // world bootstrap — but "this match code is broken forever" is not a
+          // failure mode to leave to chance.
+          this.booting = null
+          throw err
+        })
     }
     return this.booting
   }

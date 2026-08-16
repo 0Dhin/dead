@@ -13,10 +13,10 @@ import footstep3Url from '../content/pawn/footstep3.mp3?url'
 import footstep4Url from '../content/pawn/footstep4.mp3?url'
 import groanUrl from '../content/creatures/zombie/groan.mp3?url'
 import { DEAD_SCHEME } from '../content/ui/kit.view'
-// The Multiplayer tab MINTS these links; this file READS them. One definition,
-// and it lives in content because the site may import content and never the
-// reverse (P2).
-import { MATCH_PARAM } from '../content/ui/menu/multiplayer.view'
+// The Multiplayer tab MINTS these links; this file READS them. One definition
+// of the parameter AND of how a code is normalized, and it lives in content
+// because the site may import content and never the reverse (P2).
+import { currentCode } from '../content/ui/menu/multiplayer.view'
 
 const q = new URLSearchParams(location.search)
 
@@ -35,10 +35,10 @@ const q = new URLSearchParams(location.search)
 //                 code, because an explicit mode is a deliberate override.
 //   ?server=…   → the kit's own manual override, ahead of all of this.
 //
-// The code is normalized here rather than trusted: the worker's alphabet is
-// uppercase A-Z and 2-9 (no 0/O, no 1/I — codes get read out loud), so a
-// lowercased link from a chat client still lands in the right match.
-const matchCode = (q.get(MATCH_PARAM) ?? '').trim().toUpperCase()
+// `currentCode` reads AND normalizes (uppercase, trimmed) — one definition,
+// shared with the menu tab that mints these links, because a second copy of
+// "what counts as a code" is a rule that can disagree with itself.
+const matchCode = currentCode()
 const netParam = q.get('net')
 const net = netParam === 'match' || netParam === 'solo' ? netParam : matchCode ? 'match' : NET
 const hubUrl = matchCode

@@ -29,10 +29,12 @@ export const SEED = 7
  * Players per match. Six is the game's own shape — a co-op survival run where
  * everybody can be named out loud and the base has one defensible perimeter —
  * not a platform ceiling: the DO measured 1.98 ms/tick at 319 bodies, so the
- * hub is nowhere near its limit. Enforced in TWO places on purpose
- * (site/hub-config.ts → the hub's hello door, which is authoritative and
- * covers the node dev server too; site/match-do.ts → a 409 before the socket
- * upgrade, which is the cheap one). Raising it is one edit here, but read
+ * hub is nowhere near its limit.
+ *
+ * Enforced in exactly ONE place — the hub's hello door, via
+ * `site/hub-config.ts` → `HubConfig.maxClients`. It counts admitted clients,
+ * covers the node entry as well as the Durable Object, and refuses with a
+ * sentence the client shows the player. Raising it is one edit here, but read
  * ADR 0028's note on interest radii first: the filter is sized to enclose the
  * horde's population band, not the player count.
  */

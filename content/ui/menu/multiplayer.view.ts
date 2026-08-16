@@ -81,8 +81,10 @@ export function currentCode(): string | null {
  *   simply gets a count without a denominator.
  */
 export function multiplayerTab(players: () => number | null, maxPlayers: () => number | null): TabModel {
-  // Sticky, because the clipboard write is the only thing here whose success
-  // the player cannot see. It resets on the next paint of a different row.
+  // Sticky for the life of the tab, which is the whole design: the clipboard
+  // write is the only thing on this page whose success the player cannot
+  // otherwise see, and a hint that faded after a second would be a hint you
+  // miss. Nothing clears it because leaving the match reloads the page.
   let copied: 'yes' | 'no' | null = null
 
   const copy = (code: string): void => {

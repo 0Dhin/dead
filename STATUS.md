@@ -21,8 +21,10 @@ stale CONTENT stamp and three `noUnusedLocals` errors in `render/fx.ts`
 is also the first evidence that the green gate does its job — Workers Builds
 would have refused to deploy it.
 
-**Deployed, and `main`/`dev` are level with it.** The live site carries this
-tree, matches included. It went by hand — the fourth in a row — and this time
+**Deployed, and `main`/`dev` are level with each other.** The live site carries
+the match round — but **it predates the review round below**, so production
+still has the two-door cap and still tells a refused player the server is
+unreachable. The next deploy fixes that. It went by hand — the fourth in a row — and this time
 we know why: **Workers Builds is not connected and never was** (below). That
 is now the largest process gap in the repo.
 
@@ -60,7 +62,7 @@ alongside it measured the parts a screenshot cannot:
 | Hub boot inside the DO (rapier wasm and all) | **37–39 ms** (the spike said 47) |
 | Snapshots to each client over 3 s | **59** — the designed 20 Hz, exactly |
 | Sim clock advance over 3 s | **176 of ~180 ticks** (the rest is the probe's own 4 Hz sampling quantum) |
-| Capacity: 8 joins against a cap of 6 | **6 admitted, 2 refused 409** before the upgrade |
+| Capacity: 8 joins against a cap of 6 | **6 admitted, 2 refused** at the hub's door, with the reason |
 | A client killed WITHOUT a close frame | seat freed in **under 1 s** |
 
 ### What is new, and where
@@ -81,7 +83,55 @@ deploy, so a player cannot be served one build and dial another. The
 CONTENT-stamp door is unreachable in production — it guards local dev, where
 the hub and the browser are two processes you restart by hand.
 
-### Three things this found that were not the job
+### THE REVIEW ROUND — five real findings, and the code got smaller
+
+A read-back over the whole change, looking for what was wrong rather than for
+reassurance. **858 tests** now (+3).
+
+- **Refusals never reached the player, and never had.** The hub's hello door
+  writes sentences meant to be read — "match full (6/6)", "world content
+  mismatch …" — and `connectOnline` threw every one away: its welcome handler
+  returned early on any non-welcome message, so the close that followed
+  surfaced as "MATCH SERVER UNREACHABLE — start the hub". Advice that is
+  actively wrong for somebody whose hub is fine and simply has no seat. It
+  survived because until capacity existed, every refusal was a developer's own
+  stale tab; a full match is the first one an ordinary player can hit. Fixed
+  with `onRefused`, and the app now says MATCH REFUSED with the reason.
+  → `client/test/session-refusal.test.ts`
+- **The player cap had two doors, and the cheap one had a hole.** The DO also
+  returned a 409 before the upgrade. `ctx.getWebSockets()` counts every
+  accepted socket, hello or not — so a handful that never introduce themselves
+  would lock a match its friends are trying to join, which is precisely what
+  the hub's "count ADMITTED clients" comment exists to prevent. Deleted. One
+  gate, and it is the one that answers in words.
+- **A silent socket held a match open forever.** The pump loop started on
+  connect, and a timer is what keeps a Durable Object resident — so anything
+  that connected and then said nothing billed ~0.56¢/hour indefinitely, with
+  the hub's idle sweep structurally unable to see it (it drops ADMITTED
+  clients; that socket never became one). The loop now starts on the first
+  inbound message. No second timeout policy to drift beside the hub's, and a
+  truer statement besides: the sim runs because somebody is playing.
+- **A failed hub boot wedged a match code permanently.** `ensureHub` latched
+  the promise and never cleared it on rejection, so one bad boot meant every
+  later join awaited the same rejected promise until the DO happened to be
+  evicted. Now cleared in a `catch`.
+- **13 MB of duplicate audio.** `content/world/ambience.mp3` was byte-identical
+  to `content/creatures/director/ambience.mp3` and imported by nothing. Gone.
+  (`zombie/attack2.mp3` and `attack3.mp3` are still unimported — 32 KB, and
+  clearly three variants with one wired, so that is an unfinished feature
+  rather than litter. Left for whoever wants the variation.)
+
+One DRY fix with no bug behind it: `site/main.ts` and the Multiplayer tab each
+had their own "read and normalize the code from the URL". One `currentCode()`
+now, in content, imported by the site.
+
+**Known and NOT fixed:** nothing reads the `playerId` the worker resolves and
+the DO parks on the socket attachment. It is two lines of dead plumbing today,
+kept deliberately — threading a value through a WebSocket upgrade is the
+awkward half of the Privy path, and it is proven working in production. Say
+the word and it goes.
+
+### Three things the build found that were not the job
 
 - **The menu said "Solo" in a live match, three frames out of four.** `stats`
   is rebuilt at 4 Hz and handed to the HUD as *null* in between (createApp:

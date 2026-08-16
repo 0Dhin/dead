@@ -94,14 +94,27 @@ what it costs is six lines and what it insures against is a sim that stops
 dead with everyone connected — and because the one situation nobody has
 measured is a match whose players are all idle at once.
 
-### Two doors for the player cap
+### One door for the player cap
 
-The hub's hello door (`HubConfig.maxClients`) is authoritative and covers the
-node dev server too; the DO returns 409 before the upgrade so a seventh player
-does not pay for a socket handshake to be told the room is full. The count is
-over ADMITTED clients — a socket that has connected but not said hello is not
-a player, and treating it as one would let half-open connections lock a match
+The hub's hello door (`HubConfig.maxClients`) owns it, alone. It counts
+ADMITTED clients — a socket that has connected but not said hello is not a
+player, and treating it as one would let half-open connections lock a match
 its friends are trying to join.
+
+**This shipped with two doors and was cut back to one on review.** The DO also
+returned a 409 before the upgrade, to spare a seventh player a socket
+handshake. That saving was one round trip, and it cost a second definition of
+"full" that contradicted the first: `ctx.getWebSockets()` counts every accepted
+socket, hello or not, which is precisely the lock-out the hub's rule was
+written to avoid. It was also the worse answer to give — an opaque status code
+where the hub has a sentence.
+
+Which only mattered once the sentence could be read, and it could not:
+`connectOnline` ignored every non-welcome message, so the hub's careful
+refusals — content mismatch, engine skew, and now capacity — all surfaced to
+the player as "MATCH SERVER UNREACHABLE — start the hub". It survived because
+until capacity existed, every refusal was a developer's own stale tab. Fixed
+with `onRefused`; pinned by `client/test/session-refusal.test.ts`.
 
 ### The auth seam exists before the auth does
 

@@ -151,9 +151,19 @@ Mixed builds fail at the door, not by drifting.
 Capacity is the one door that refuses somebody who did nothing wrong, so its
 message is written to be shown to a player verbatim, and it counts ADMITTED
 clients — a socket that has connected but not said hello is not a player.
-The DO also checks before the upgrade (a 409) so a full match costs the
-seventh player a handshake rather than a protocol round trip; the hub's door
-stays authoritative and covers the node entry too.
+
+**Refusals reach the player.** `connectOnline`'s `onRefused` hands the hub's
+sentence up to the app, which says "MATCH REFUSED — match full (6/6)" rather
+than the generic unreachable banner. Until that existed the session dropped
+every refusal on the floor: the welcome handler ignored anything that was not
+a welcome, so a stale tab and a full match both read as "start the hub".
+Pinned by `client/test/session-refusal.test.ts`.
+
+The Durable Object deliberately does **not** check capacity itself. A 409
+before the upgrade looked like a cheap saving and was a second definition of
+"full" with a hole in it — `getWebSockets()` counts every accepted socket,
+hello or not, so a handful that never introduce themselves would lock a match
+out. One gate, hub-side.
 
 Deployed, the CONTENT-stamp door **cannot fire**: the client and the DO ship
 in one deploy, so a player can never be served one build and dial another. It

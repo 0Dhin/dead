@@ -79,6 +79,12 @@ Ordered by what gates what, not by size.
       production clock is not frozen, so the fallback never fires in a
       populated match. A real two-client match on Cloudflare held 19.7 Hz
       snapshots. → ADR 0029, "The clock is ours, not the wall's"
+- [ ] **Redeploy.** Live predates the review round: production still runs the
+      two-door cap and still reports a refused player as "server unreachable".
+      → STATUS, "THE REVIEW ROUND"
+- [ ] **Wire `zombie/attack2.mp3` and `attack3.mp3`, or delete them.** Three
+      attack variants shipped, one is imported. Random variation is the
+      obvious intent and a feel call, not a cleanup.
 - [ ] **A second site**, and this is the one that actually tests the kit. Copy
       it, delete the content folders, build a different game. The altitude
       rule, copy-portability and the `@schizo/*` boundary are all hypotheses
