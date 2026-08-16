@@ -57,9 +57,14 @@ Ordered by what gates what, not by size.
 - [x] **The domain is deadaxe.com** — DONE in config. Apex + www as custom
       domains; `dead.dhin.dev` retired, not redirected.
       **Owed on the next deploy:** confirm in the dashboard that wrangler
-      actually detached the old hostname (it is not documented to), and
-      finally look at whether Workers Builds is running at all — three
-      hand-deploys in a row said nobody has.
+      actually detached the old hostname (it is not documented to).
+- [ ] **Connect Workers Builds. It is not connected and never was** — 0 check
+      runs, 0 GitHub deployments, every Cloudflare deployment hand-run
+      (STATUS, "Owed to the next deploy"). Dashboard work, not CLI: Workers →
+      dead → Builds, authorize the GitHub app, build `npm run green &&
+      npm run build`, deploy `npx wrangler deploy`, root `/`.
+      *This is the gate.* Without it nothing stops a red commit reaching
+      `main`, which is how `e482552` did.
 - [x] **The MatchDO** — DONE, [ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md).
       One DO per match code, hibernatable sockets → `hub.connection`, a 4 ms
       pump loop → `hub.pump`, the rapier-workerd shim, a 6-player cap at two

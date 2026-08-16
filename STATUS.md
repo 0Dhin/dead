@@ -110,8 +110,23 @@ the hub and the browser are two processes you restart by hand.
 2. **Confirm `dead.dhin.dev` detached.** Cloudflare does not document whether
    `wrangler deploy` removes a custom domain dropped from the config. If it is
    still listed under the worker's Domains & Routes, remove it there.
-3. **Finally look at Workers Builds.** Still unanswered from the last session,
-   and now it matters more: the deploy carries a backend.
+3. ~~Finally look at Workers Builds.~~ **ANSWERED, and it is the bad branch:
+   Workers Builds is not connected to this repository and never has been.**
+   Pushing `main` (green, 23:08 UTC) produced no build in ten minutes; GitHub
+   reports **0 check runs and 0 deployments** for the repo, ever; and every
+   deployment Cloudflare lists carries `Source: Unknown (deployment)` — the
+   signature of a hand-run `wrangler deploy`. The "three hand-deploys in a
+   row" note was not a coincidence to explain away. It was the whole story.
+
+   So **`npm run deploy` is currently the only way anything ships**, and the
+   green gate the pipeline was supposed to weld on has never existed — which
+   is exactly how `e482552` reached `main` red. Connecting the repo is
+   dashboard work (Workers → dead → Builds, authorize the GitHub app, build
+   `npm run green && npm run build`, deploy `npx wrangler deploy`, root dir
+   `/`); it cannot be done from the CLI.
+
+   **Until then the live site is still the 2026-08-16 morning build**, CONTENT
+   `01ceb7224625c7a7`: no SFX, no matches, and `deadaxe.com` unclaimed.
 
 Everything above is localhost. **Nothing has been over the real internet** —
 RTT, jitter and loss have still never been in the loop.
