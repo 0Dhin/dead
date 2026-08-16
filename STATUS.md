@@ -5,26 +5,30 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-16.** `dev` is **one commit ahead of `main`** — the rifle mount below.
-The solo site is LIVE at [dead.dhin.dev](https://dead.dhin.dev) (static assets
-on Workers, custom domain owned by `wrangler.jsonc`) but it is now serving the
-**previous** tree, CONTENT `ce243951e84778a9`; this tree stamps
-**`5667c809b1862f0e`**. **805 tests** passing across six suites (+6 opt-in
-skipped), typecheck + check clean, goldens byte-identical, golden-parity 18/18.
+**2026-08-16.** `dev` and `main` are **the same commit**, and **the solo site is
+LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers,
+custom domain owned by `wrangler.jsonc` — **serving this tree**, CONTENT
+`5667c809b1862f0e`, verified by fetching it (200, and the shipped bundle carries
+that stamp). **814 tests** passing across six suites (+6 opt-in skipped),
+typecheck + check clean, goldens byte-identical, golden-parity 18/18.
 
-The stamp moved again with the mount, so **a hub or a tab still up wants a
-restart**; the door refuses a stale build on purpose. **Protocol v7**, unchanged
-throughout (exact-f32 parts — the v6 quantization was reverted; see
+The stamp moved five times today — the mount, the pole, the pistol's stance, the
+viewmodel and the pistol's one-handed first person — so **a hub or a tab still
+up wants a restart**; the door refuses a stale build on purpose. **Protocol v7**,
+unchanged throughout (exact-f32 parts — the v6 quantization was reverted; see
 net/state.ts).
 
-**This deploy went by hand** (`npm run deploy`, which is documented but not the
-norm) because Workers Builds had not shipped the push after twelve minutes and
-the site was still serving the previous bundle. The gate was not skipped, only
-moved: `npm run green` is exactly what the pipeline runs before it builds, and
-it ran here first. **Worth a look at the Workers Builds history** — if it landed
-late it will simply have re-deployed the same commit, and if it did not run at
-all that is the thing to fix, since the automatic path is the one with the gate
-welded on.
+**This deploy went by hand again** (`npm run deploy` — documented, not the norm),
+and the gate was not skipped, only moved: `npm run green` is exactly what the
+pipeline runs before it builds, and it ran first. The standing note from the
+previous hand-deploy still applies — **worth a look at the Workers Builds
+history**, because the automatic path is the one with the gate welded on, and
+two hand-deploys in a row is the shape of a pipeline nobody has checked.
+
+> **The content-altitude guard is still OFF** (`.claude/guard-off`, left from
+> this session's framework work — the mount, the IK pole, the viewmodel). It is
+> gitignored, so it never travelled; `npm run guard:on` restores it, and
+> `npm run check` will keep saying so until somebody does.
 
 > **The largest owed item in the repo is EYES.** Everything from the horde
 > plan's phase 2 onward — the Director, the loiter, the flow field, the
