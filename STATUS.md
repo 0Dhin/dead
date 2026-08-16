@@ -155,6 +155,30 @@ walk-apart/walk-back (interest radii feel, pop-in, corpse behavior).
 
 ---
 
+## THE GROUND HAS NO GRID
+
+**2026-08-16, reported as "we can see lines we shouldn't be able to".** The
+stock `defaultEnvironment` lays a 512 m `GridHelper` over the ground — a dev
+convenience, and it read as one: hairlines running to the horizon across a
+plaza meant to be asphalt, through the fog, at night. `content/world/
+environment.view.ts` now removes and disposes it after composing the stock
+environment. Removed rather than hidden on purpose: `visible = false` leaves
+an object in the graph for every traversal and shadow pass to walk, and its
+buffers on the GPU.
+
+Two things left with it: the per-material `mrtNode` fix that let grid lines
+declare a normal for the AO tier (no lines, no missing normals), and the
+motivating case for the AO distance fade — the fade stays, but the 2 cm
+floater it was mostly hiding is gone, so its band is worth re-reading on
+hardware rather than trusting.
+
+**Not verified: the look.** The grid may have been doing unearned work
+making the ground read as a surface; without it the plaza could read flat,
+especially at night. `npm run build` succeeds, which is the only gate that
+touches this file — no unit test executes render code (C3).
+
+---
+
 ## THE RIFLE SITS ON THE BODY NOW — a weapon declares its seat
 
 **2026-08-16 · [ADR 0024](docs/decisions/0024-a-weapon-seats-on-the-body.md) ·
@@ -1338,7 +1362,10 @@ flash that added a node would stall on exactly the frame you got hit.
   default for `center = null` and never implements it (null → shader input →
   the entire graph dies at build, i.e. a black screen), and GTAO turned the
   plaza grid into dark dashes because line geometry has no normals and the
-  MRT wrote garbage. Fixed at the source with a per-material `mrtNode`.
+  MRT wrote garbage. Fixed at the source with a per-material `mrtNode` —
+  **and retired since: the grid itself is gone** (see "the ground has no
+  grid" below), so the material override went with the geometry that
+  needed it.
 
 **Costs** (docs/performance.md has the full table and the method): the whole
 filmic layer is ~0.8 ms together, AO is **~0.3 ms** (budgeted as the expensive
@@ -1412,6 +1439,12 @@ floats above the ground** (`defaultGrid`, `position.y = 0.02`), a clearance
 that exists only to stop z-fighting and is invisible by design. An invisible
 2 cm feature was being drawn more loudly the further away it got, which is the
 opposite of how detail is supposed to behave.
+
+> **That specific cause is now gone with the grid** (below). The distance
+> fade STAYS — GTAO's world-space radius still collapses to sub-pixel out
+> there, and the fix was never about one piece of geometry — but the loudest
+> thing it was hiding no longer exists, so whether 30–60 m is still the right
+> band is an open question for the next hardware pass, not a settled number.
 
 **The fix is one smoothstep**: AO fades to nothing between 30 m and 60 m
 (`AO_FADE_NEAR`), on the viewZ node the depth of field already asks for, so it
@@ -2014,7 +2047,16 @@ is the repo's largest debt and it front-runs all new work.
 3. The loiter's look — a crowd at rest, or a field of statues?
    (`REST_MIN`/`REST_JITTER` in `zombie/entity.ts` are the dials.)
 4. Waves routing around the warehouse; a boost drive-through.
-5. A two-player localhost match.
+5. A two-player localhost match — and since interest management landed
+   (ADR 0028), this one has a script: walk apart until you are further than
+   the drop radius, then walk back. Nothing should pop in inside readable
+   range, no body should be frozen mid-stride near you, and a doll should
+   not flop as it rejoins the stream. The radii (100/115 m) are first
+   guesses chosen to enclose the population band, not tuned by eye.
+6. **The ground without its grid** — new, and the one thing on this list
+   that is a removal rather than an addition: does the plaza still read as
+   a surface, or as flat nothing, at day and at night? The AO distance-fade
+   band (30–60 m) was tuned around a grid artifact that no longer exists.
 
 **And the things only eyes can judge, added since:** whether a limp reads at
 prim scale · whether an arm coming off reads in fog at night · whether the

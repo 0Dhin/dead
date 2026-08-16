@@ -51,7 +51,7 @@ grouped, not alphabetized, so related ideas sit together.
 ## Networking & authority
 
 - **The hub** — the authoritative replica: owns the world, runs every
-  script, broadcasts ops + snapshots (protocol v5, [netcode.md](netcode.md)).
+  script, broadcasts ops + snapshots (protocol v8, [netcode.md](netcode.md)).
 - **Interaction ownership (holder)** — what "authority" means since v4: a
   client claims what it physically interacts with so the hub's snapshots
   stop fighting its prediction of those entities. `effectiveHolder(ent)` =
@@ -72,6 +72,25 @@ grouped, not alphabetized, so related ideas sit together.
 - **Snapshot** — the hub's ~20 Hz binary broadcast of the awake world;
   clients interpolate between them and the **Predictor** reconciles the
   local pawn against them ([predict.ts](../packages/client/src/net/predict.ts)).
+- **Interest** (ADR 0028) — the per-client filter on the STATE lane: the hub
+  collects the awake world once, then sends each client only what is near
+  its pawn (enter/drop radii with hysteresis, which must ENCLOSE the world's
+  population band). Never applied to the op lane, so every client always
+  agrees about what EXISTS. Out of interest a replica freezes at its last
+  pose rather than despawning, and gets one untrimmed corrective when it
+  comes back.
+- **Settled-tail trim** — the hub stops sending an entity's trailing parts
+  once they have been bit-identical for `STREAM_STILL_HOLD` ticks; the
+  receiver applies parts positionally and leaves un-sent ones alone. What
+  makes a hibernating creature cheap on the wire (14 parts → 1). Its
+  assumption — "the receiver has already seen the pose this part settled
+  at" — is what interest management had to repair per client.
+- **Quantized single part** (protocol v8) — the one-part common case (a
+  hibernating creature's unjointed capsule) rides a compact encoding, ~67 →
+  ~32 B. Multi-part lists stay exact f32: re-seating a JOINTED, MOTORED
+  assembly off-grid pumps its joints, which is what protocol v7 retreated
+  from. The part COUNT carries nothing but the count — packing a flag in
+  its high bit shipped an outage.
 - **State lane vs. op lane** — see [architecture.md](architecture.md#the-entity-model-the-tick-the-two-lanes).
 - **Jitter buffer** — per-sender playout buffer that turns bursty, lossy remote
   state into smooth motion (adaptive delay + error smoothing).

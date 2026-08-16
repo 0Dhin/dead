@@ -58,13 +58,25 @@ state exactly 0/1, not a measurable frame win.
 The 100-client fleet test found the bottleneck is **not** the hub — it's that
 every client simulates the entire world. That's the wall between 100 and 2000
 clients. The designed answer is **regions** — spatial partitioning into
-independent deterministic worlds with interest-managed subscriptions —
-deliberately NOT built yet: flat worlds are fine at this scale, and the seam
-(what the snapshot collects) is one function when it is not. Note the two are
-the same seam — [horde.md](horde.md) phase 6 reaches it first, for hordes
-rather than for client count. Micro-optimizing the tick buys
+independent deterministic worlds — still NOT built: flat worlds are fine at
+this scale.
+
+**Half of it now exists.** Interest-managed subscriptions landed for the
+horde ([ADR 0028](decisions/0028-interest-is-a-filter-on-the-state-lane.md)):
+the hub collects the awake world once, then filters and encodes PER CLIENT,
+so what a client RECEIVES is already bounded by distance. What a client
+SIMULATES is not — every replica still steps the whole world, and that is
+the half regions would change. So the seam is open and half-used: the same
+`collectOwnedStates`/`encodeStatePacketFor` pair a region scheme would hang
+off is already carrying a per-client filter. Micro-optimizing the tick buys
 headroom; regions change the asymptote. Keep per-entity tick cost low, but
 don't mistake it for the fix.
+
+Two lessons from building the near half, both cheap to inherit: interest
+radii must ENCLOSE the local population band (inside it, every body lives on
+the boundary and the churn costs more than no filter at all), and a
+per-client filter breaks any "the receiver has already seen this" assumption
+in the encoder — the settled-tail trim needed an explicit corrective.
 
 ## Measuring
 
@@ -94,6 +106,31 @@ don't mistake it for the fix.
 - Graphics presets (`content/world/quality.view.ts`) change what the frame
   costs by design, so a perf claim has to name the tier it was taken at.
   Sweep with `?gfx=off|low|medium|high` alongside `?horde=N`.
+
+### The two headless benches (opt-in, `HORDE_BENCH=1`)
+
+Both are dev tools rather than tests — minutes, not milliseconds — and both
+report a table you read as RATIOS, not frames (node runs ~1.6× the browser).
+
+- **`site/test/horde-bench.test.ts`** — the SIM. Six scenes, because they
+  fail differently: `rest` (the far field), `crush` (density), `approach`
+  (a wave walking in as a RING — every body its own front rank, so the
+  crowd LOD cannot help and is right not to), `arc` (the same walk-in in
+  the Director's REAL geometry: packs on one bearing, stacked in depth —
+  this is where depth LOD shows), `dynamic` (regime churn) and `driving`
+  (the only one that makes ragdolls). Knobs: `HORDE_SCENE`, `HORDE_N`,
+  `HORDE_PROF=<path>` for a V8 cpuprofile of the measured window.
+  **Read the regime columns** (`hib`/`rag`/`peak`), not just the mean — a
+  5× regression once hid entirely in `hib`.
+- **`site/test/horde-net-bench.test.ts`** — the MATCH, which the sim bench
+  cannot see at all (it runs solo/authoritative and never derives remote
+  state). A real hub, a Director-maintained horde, two clients far apart;
+  reports bytes/s per client, hub ms/tick and each mirror's ms/tick. Every
+  run is its own interest off/on A/B, in one process, because cross-sitting
+  numbers are not comparable.
+
+**Measure at more than one population, and same-sitting only.** The machine
+drifts: the same commit has read 13.1 and 17.0 ms an hour apart.
 
 ### What the presets cost
 

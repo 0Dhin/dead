@@ -162,7 +162,9 @@ flinch decodes the action lane's FLINCH block, combat HIT-2 — rigs WITH
 the schizo ADR 0016 seam — `ViewDef.partMaterial` extends it per PART so tyres/rims
 take their own material without repainting the hull; `overrideRot`/
 `overrideScale`, read in `writeMatrix`, are the render-only spin + world-axis
-squash seams), `cel.ts` (the stock BotW cel material + the
+squash seams; virtual instances are the rig's bones — write them through
+`setVirtualFrom` (by reference) rather than `setVirtual`'s array form, which
+allocated two throwaway arrays per bone per posed body), `cel.ts` (the stock BotW cel material + the
 normalView fix for three r185's object-space toon bug — drop the model
 when upstream fixes it; `makeCelMaterial({colorNode,rimStrength})` is the
 seam `tire.ts` reuses to stay in the toon style), `sky.ts` (the procedural sky as world-composable
@@ -171,7 +173,10 @@ parts — `SkyPalette` → pure `resolveSky` with the derived couplings
 node factories, schizo ADR 0017), `view.ts` (WebGPU-ONLY renderer behind the
 navigator.gpu door schizo ADR 0015; `defaultEnvironment` = thin composition of
 sky + fog + `defaultLights` + `defaultGrid` returning a live `Environment`
-handle; bloom post stack — `View.render()` is the frame call, never
+handle — the grid is a DEV convenience the stock composition includes and a
+world is free to drop (this one removes and disposes it, which is not the
+same as hiding it: an invisible object still rides every traversal and
+shadow pass); bloom post stack — `View.render()` is the frame call, never
 `renderer.render`; GOTCHA: `THREE.Points` is 1 px on WebGPU, use sprites.
 The `Environment` handle a world RETURNS is the reactive seam (ADR 0016):
 `update(EnvFrame)` runs every frame before the draw and `settings` puts named

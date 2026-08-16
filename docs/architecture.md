@@ -50,7 +50,8 @@ Both the browser client and the hub embed the SAME deterministic
 | The `ctx` contract | `engine/src/entity/ctx.ts` | everything a script may touch — no three, no sockets, no clock |
 | The op set | `engine/src/sim/ops.ts` | structural change; `applyOp` is exhaustive — a new variant is a compile error |
 | `Authority` | `client/src/net/authority.ts` | solo/match as a swap, not a rewrite |
-| `HubConfig` + `HubPersist` | `server/src/hub.ts` | the site's policy: pawn def, identity, seed, saves, the door |
+| `HubConfig` + `HubPersist` | `server/src/hub.ts` | the site's policy: pawn def, identity, seed, saves, the door, and `interest` — the per-client state-lane filter's radii, which must ENCLOSE the world's population band (ADR 0028) |
+| `ctx.worldKey` | `engine/src/entity/ctx.ts` | world identity for content that keeps WORLD-scoped state outside `ctx.state` — key a `WeakMap` on it, never a module global (ADR 0027) |
 | Flow builders | `engine/src/entity/flows.ts` | seat/gear/unseat/ragdoll choreography, shared by hub and solo mirror |
 | How a weapon is HELD | `WieldSpec.mount` / `.viewmodel` (`engine/src/entity/def.ts`) | the seat, stance, elbows and cheek a weapon asks its wielder for (ADR 0024), and separately where it sits when the camera is inside the head (ADR 0025). Pure data; the rig places it |
 | The body model | `engine/src/body.ts` | how big a character is (ADR 0007) — one `morph` spawn param sizes the capsule, the mass, the doll, the get-up, the skeleton, the seat mount and the VRM fit |

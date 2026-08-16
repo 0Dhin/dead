@@ -47,9 +47,9 @@ anything:
   sleep-hinted bodies skipping per-tick wasm reads (`BodyRec.asleep`,
   verified via one `isSleeping()`). Halved the sim wall at every size.
 - **The wire trim** (`STREAM_STILL_HOLD`): settled trailing parts stop
-  streaming — 741 → 65 B per hibernating zombie (11×). Match mode still
-  has NO interest management: every client gets every awake entity
-  (`packages/server/src/hub.ts` fans one encode to all).
+  streaming — a whole body to just its walking capsule (11×). Interest
+  management landed later, in phase 6 (ADR 0028): the hub now collects the
+  awake world once and filters + encodes PER CLIENT.
 - **Packs**: the spawn layout places 7-zombie huddles
   (`content/world/world.ts`, `PACK_SIZE`/`PACK_SPREAD`), and packing is
   measured FREE (6.73 vs 7.41 ms/tick at 200) because ADR 0012 bounds
@@ -119,7 +119,7 @@ Secondary walls, in order, for after the crush:
    headlight beam re-rendering the whole instance set, and 14
    zero-scale hidden-part matrix writes per zombie per frame.
 3. The wire: no per-client interest management; a mid-ragdoll zombie
-   still streams 741 B.
+   streams its whole body to everyone. (CLOSED in phase 6 — ADR 0028.)
 
 **The instrument gained a `driving` scene** (`53abaac`) because every other
 one measures `rag: 0` — nothing here had measured a horde being DRIVEN
@@ -802,7 +802,7 @@ A/Bs — the machine drifts between sittings, so never compare across them):
 | render, hidden bodies | 2,800 writes + full uploads + ~200 draws/pass | **once + dirty-tracked + `visible=false`** | — | fps effect UNWATCHED (window hidden all session) |
 | live, `?horde=200`, night | 52 fps standing (beam off), earlier session | — | 60 sustained through a BuildUp | **OWED: the live sweep** |
 | witnessed spawn pop-in | — | distance-gated (52–78 m, fog at 25) | zero under hunting | needs eyes |
-| wire per hibernating zombie | 65 B | 65 B | interest-managed | phase 6, deliberately not started |
+| wire per hibernating zombie | 65 B | **~32 B, and only to clients near it** | interest-managed | phase 6 LANDED (ADR 0028): per-client interest + the v8 quantized single part. Measured −33 % bytes/client at two players 170 m apart |
 
 **Phase 6 pre-flight** — what "test everything" should cover live before
 multiplayer work begins: the `?horde=N` fps sweep with the sidebar; the

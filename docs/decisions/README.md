@@ -64,6 +64,8 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0024](0024-a-weapon-seats-on-the-body.md) | A weapon seats on the body, not on the capsule |
 | [0025](0025-first-person-is-a-different-pose.md) | First person is a different pose, not a corrected one |
 | [0026](0026-a-pickup-you-did-not-ask-for.md) | A pickup you did not ask for |
+| [0027](0027-world-scoped-content-services-key-on-worldkey.md) | World-scoped content services key on `ctx.worldKey` |
+| [0028](0028-interest-is-a-filter-on-the-state-lane.md) | Interest is a filter on the state lane, never on the op lane |
 
 ## Ancestors (cited from this codebase)
 
