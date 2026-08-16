@@ -161,3 +161,52 @@ same line ADR 0017 draws everywhere else.
   ~76 km/h boosted the vehicles suite trips real stability guards. That is
   suspension and solver work with a golden re-baseline, and it wants its own
   pass measured against the analog input this one lands.
+
+---
+
+## Addendum (2026-08-15) — the escalating pair, once something needed it
+
+This ADR described `longPress` as "the SAFE SECONDARY: it lets one input carry
+an escalating pair without spending a second button, which matters most on a
+pad, where there is no second button to spend." **Nothing had used it that
+way**, so nothing supported it: `dropItem` sat alone on `R` and `R3`, and the
+mechanism around the idiom was never built. Adding a RELOAD verb needed it
+immediately — `R` and `X` are the genre's two reload inputs and both were
+already spoken for — and three things had to change.
+
+**A mode can differ per DEVICE.** `ActionSpec.mode` accepts `{ kbm, pad }`.
+Interact is a tap on `E` and the HOLD of `X`, because a keyboard has the spare
+key and a pad does not, and a keyboard player should not pay 320 ms for the
+pad's scarcity. That is the same fact ADR 0022 split the Controls screen over,
+arriving one layer down.
+
+**A pair is DECLARED, not inferred** (`ActionSpec.pair`, both halves naming
+each other). The first version let `conflicts()` exempt any tap/hold overlap it
+found, which made it blind rather than tolerant: `dropItem` was moved onto `B`,
+which the build mode already owns, and nothing said a word because one of the
+two happened to be a hold. A pair is a design decision, so it is written down
+as one, and an accident stays an accident.
+
+**A hold is part of the GLYPH, not the label.** `map.glyph()` prints
+`X hold`. The rebinding screen's "no two rows in one group show the same
+glyph" rule then stays honest without knowing pairs exist, and an in-world
+prompt tells the truth about what to press.
+
+### What the pair cannot be talked out of
+
+`bits()` sends a LEVEL, not an event — the reason this ADR gave for refusing
+to make DROP the long half of `holster`. It has a second consequence that only
+shows once a pair actually ships: **the tap half always fires on the way to the
+hold.** Holding `X` to board a truck starts a reload first (it freezes when the
+weapon stows and resumes on the draw). So a pair is only ever safe with the
+RECOVERABLE verb on the tap — which is what this ADR already said, now load-
+bearing rather than advisory. It also settles a question that keeps coming
+back: throw and drop can never be a pair, whichever way round you put them.
+
+A `shortPress` mode (fire on release, under the threshold) would make the two
+halves exclusive and was designed and then dropped: a bit true for one frame is
+exactly the single-frame pulse `bits()` refuses to send, and it would be lost
+the moment an input packet dropped.
+
+**Two shipped pairs, one idiom:** `R` reloads and holds to drop; `X` reloads
+and holds to interact.

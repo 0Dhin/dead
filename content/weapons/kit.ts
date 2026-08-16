@@ -9,6 +9,7 @@ import {
   vNorm,
   vScale,
   vSub,
+  smoothstep,
   type Ctx,
   type Q4,
   type V3,
@@ -18,11 +19,17 @@ import {
 /**
  * The weapon kit: the little that's genuinely shared across hand-held guns —
  * the gunmetal palette, the two hand-socket grip orientations, the drop
- * toss speed, and the shot itself: aim-true convergence, the
+ * toss speed, the MAGAZINE (rounds, the two-length reload, and the pose
+ * weight that draws it), and the shot itself: aim-true convergence, the
  * deterministic spread cone, damage falloff, and impulse-vs-sequenced-hit
  * routing. Everything else (aim geometry, recoil, cadence, the spread
  * NUMBERS, the pin poses, the prim skins) is per-weapon feel, owned by the
  * item's own folder.
+ *
+ * The line between the two is worth stating, because the magazine straddles
+ * it: **the mechanism is shared and every number in it is not.** Both guns
+ * run the same countdown; how long it takes, how many rounds it holds and
+ * what the gun looks like doing it belong to the gun.
  */
 
 // Gunmetal palette: stainless slide over a black frame — the classic two-tone.
@@ -43,6 +50,103 @@ export const PISTOL_SUPPORT_ROT: Q4 = [PISTOL_GRIP_ROT[0], -PISTOL_GRIP_ROT[1], 
 
 /** Drop/toss launch speed (G) — the rifle scales it down for its heft. */
 export const TOSS_SPEED = 9
+
+// ---------------------------------------------------------------------------
+// The magazine
+// ---------------------------------------------------------------------------
+
+/**
+ * THE MECHANISM IS SHARED; EVERY NUMBER IN IT IS NOT. A magazine that empties
+ * as you fire, a countdown that refills it, and a reload that costs more when
+ * the gun is dry is the same machine on both guns — down to the one-tick
+ * sentinel that defers the last-round announce. What differs is the size and
+ * the two durations, which are feel and stay with the weapon.
+ *
+ * It lives here because it was written twice first, and keeping the two copies
+ * in step was already manual by the second edit.
+ */
+export interface MagState {
+  /** Rounds left, and the countdown (0 = not reloading). Both PERSIST through
+   *  stow and drop — a half-spent gun stays half-spent, and a reload in
+   *  flight freezes rather than restarting. */
+  mag: number
+  reload: number
+  /** …and the length THIS reload was started at. Held rather than inferred:
+   *  there are two lengths, and the pose needs the FRACTION, which `reload`
+   *  alone cannot give. */
+  reloadLen: number
+}
+
+/** What a magazine costs its weapon. */
+export interface MagSpec {
+  size: number
+  /** Topping up: a magazine swap. */
+  ticks: number
+  /** …and running dry, which racks the action as well. That difference is the
+   *  whole decision the reload button buys — reload in a gap you chose, or
+   *  fight it down to nothing and pay for the slide too. */
+  emptyTicks: number
+  /** The weapon's own `ACTION_RELOAD` — an action namespace is per-def, so
+   *  the kit cannot know it. */
+  action: number
+}
+
+/** Ticks a gun takes to swing into its reload pose and back out at the end.
+ *  Short: this is a hand moving, not a blend you watch. */
+export const RELOAD_EASE = 8
+
+/**
+ * Start a reload now. `defer` holds the announce back by one tick, which the
+ * LAST-ROUND case needs: triggering the reload on the same tick as the shot
+ * would stomp the FIRE edge on the one-shot lane, since one action value
+ * rides one seq bump.
+ */
+export const startReload = (ctx: Ctx, st: MagState, spec: MagSpec, defer = false): void => {
+  st.reloadLen = st.mag === 0 ? spec.emptyTicks : spec.ticks
+  st.reload = st.reloadLen + (defer ? 1 : 0)
+  if (!defer) ctx.triggerAnim(spec.action)
+}
+
+/**
+ * R: the EARLY reload, which is the only thing the button adds — a dry gun
+ * reloads itself on the trigger. Three silent refusals, and silence is the
+ * right answer to all three: a full magazine has nothing to gain, a reload
+ * already running must not restart (a mashed key would hold the gun empty
+ * forever), and `busy` is the draw sweep, which owns the gun for its own
+ * quarter-second.
+ *
+ * Refused rather than QUEUED on purpose. A queued reload fires at a moment
+ * the player has stopped asking for, which in a fight is the gun going away
+ * exactly when it came back.
+ */
+export const askReload = (ctx: Ctx, st: MagState, spec: MagSpec, asked: boolean, busy: boolean): void => {
+  if (!asked || busy || st.reload > 0 || st.mag >= spec.size) return
+  startReload(ctx, st, spec)
+}
+
+/** One tick of a reload in flight: the deferred announce, then the count, then
+ *  the magazine — which lands whole, at the end. There is no partial credit
+ *  and no cancel. */
+export const tickReload = (ctx: Ctx, st: MagState, spec: MagSpec): void => {
+  if (st.reload <= 0) return
+  if (st.reload === st.reloadLen + 1) ctx.triggerAnim(spec.action)
+  if (--st.reload === 0) st.mag = spec.size
+}
+
+/**
+ * The reload's pose weight — a pure function of the countdown, so nothing has
+ * to be carried between frames to draw it. Ramps in over the first
+ * RELOAD_EASE ticks and out over the last, so the gun swings into the reload
+ * and back rather than snapping.
+ *
+ * `reload` sits one tick ABOVE `len` for the deferred announce, which is why
+ * the elapsed term is clamped rather than trusted.
+ */
+export const reloadWeight = (reload: number, len: number): number => {
+  if (reload <= 0 || len <= 0) return 0
+  const elapsed = Math.max(0, len - reload)
+  return smoothstep(Math.min(1, elapsed / RELOAD_EASE, reload / RELOAD_EASE))
+}
 
 /** The guns' shared animFlags namespace (per-def, like VehicleFlags —
  *  a gun's bits never collide with a truck's). LIGHT is the flashlight

@@ -76,13 +76,17 @@ export class ActionMap {
     this.now.clear()
     this.strength.clear()
     for (const s of this.specs) {
-      const live = this.contexts.live(s)
       // PER DEVICE, because a verb may read differently on each (see
       // `ActionModes`): interact is a tap on E and a hold on X. The two are
       // gated separately and the strongest survivor wins, so a keyboard press
       // is never held to the pad's threshold or the other way round.
+      //
+      // `gate` is called even when the action is SHADOWED — it answers 0, and
+      // the visit is what clears a long press's clock, so one released while
+      // shadowed does not resume counting where it left off.
+      const live = this.contexts.live(s)
       const power = Math.max(this.gate(s, 'kbm', live, dtMs), this.gate(s, 'pad', live, dtMs))
-      if (!live || power <= 0) continue
+      if (power <= 0) continue
       this.now.add(s.id)
       this.strength.set(s.id, power)
     }

@@ -21,7 +21,13 @@ import {
   PISTOL_SUPPORT_ROT,
   TOSS_SPEED,
   WeaponFlags,
+  askReload,
   fireShot,
+  reloadWeight,
+  startReload,
+  tickReload,
+  type MagSpec,
+  type MagState,
 } from '../kit'
 
 // --- Rifle: the long two-hander FIRES now — full-auto, a
@@ -74,13 +80,6 @@ const RECOIL_DECAY = 0.88 // slower recovery than the pistol — bursts, not hos
 const HIP_SPREAD = 0.028
 const AIM_SPREAD = 0.004 // near-true aimed — rifle-tight, not laser (deagle keeps the 0)
 const MOVE_BLOOM = 0.004
-const MAG_SIZE = 30
-// Two lengths — the deagle's entity has the full why. The rifle pays more for
-// both (it is a longer gun with a longer magazine) and more again for running
-// dry, where the bolt has to be released on top of the swap.
-const RELOAD_TICKS = 90 // ~1.5 s — a tactical magazine change
-const RELOAD_EMPTY_TICKS = 120 // ~2.0 s — dry: plus the bolt
-const RELOAD_EASE = 8
 // The reload pose: the rifle comes off the across-the-body carry, squares up
 // a little and rolls the magwell out to meet the support hand. Less cant than
 // the pistol's — a rifle is worked with two hands and barely turns.
@@ -95,7 +94,13 @@ const FALLOFF = { falloffNear: 35, falloffFar: 120, falloffFloor: 0.65 }
 export const ACTION_FIRE = 1
 export const ACTION_RELOAD = 2
 
-interface RifleState {
+// The magazine — mechanism from the kit, numbers from the gun. The deagle's
+// entity has the why for the two lengths; the rifle pays more for both (a
+// longer gun with a longer magazine) and more again for running dry, where
+// the bolt has to be released on top of the swap.
+const MAG: MagSpec = { size: 30, ticks: 90, emptyTicks: 120, action: ACTION_RELOAD }
+
+interface RifleState extends MagState {
   recoil: number
   aimW: number
   /** Eased carry↔point-shoot raise (hip-fire; aim overrides). Holder-only
@@ -110,22 +115,9 @@ interface RifleState {
   shotFrom: V3
   shotTo: V3
   shotHit: number
-  mag: number
-  reload: number
-  /** …and the length this one was started at — two lengths, and the pose
-   *  needs the fraction (the deagle has the why). */
-  reloadLen: number
   /** Flashlight latch (F) — OFF at spawn, persists through stow/drop like
    *  the mag (the deagle has the full why). */
   light: boolean
-}
-
-/** The reload's pose weight — a pure function of the countdown, ramping in
- *  and out over RELOAD_EASE. The deagle's entity has the why. */
-function reloadWeight(reload: number, len: number): number {
-  if (reload <= 0 || len <= 0) return 0
-  const elapsed = Math.max(0, len - reload)
-  return smoothstep(Math.min(1, elapsed / RELOAD_EASE, reload / RELOAD_EASE))
 }
 
 /** Carry↔shoulder pin — shared by onUse (holder, + recoil/draw) and
@@ -204,8 +196,8 @@ export default defineEntity({
     shotFrom: [0, 0, 0],
     shotTo: [0, 0, 0],
     shotHit: 0,
-    mag: MAG_SIZE,
-    magSize: MAG_SIZE, // static, but the HUD contract reads it generically
+    mag: MAG.size,
+    magSize: MAG.size, // static, but the HUD contract reads it generically
     reload: 0,
     reloadLen: 0,
     light: false, // flashlight ships OFF — the player asks for it
@@ -251,13 +243,8 @@ export default defineEntity({
     if (w.light) st.light = !st.light
     ctx.setAnim(0, st.light ? WeaponFlags.LIGHT : 0)
 
-    // R: reload EARLY — the deagle's entity has the three silent refusals and
-    // why a refused press is better than a queued one.
-    if (w.reload && st.mag < MAG_SIZE && st.reload === 0 && st.drawTicks === 0) {
-      st.reloadLen = st.mag === 0 ? RELOAD_EMPTY_TICKS : RELOAD_TICKS
-      st.reload = st.reloadLen
-      ctx.triggerAnim(ACTION_RELOAD)
-    }
+    // R: reload EARLY — the kit owns the rule, the gun owns what counts as busy.
+    askReload(ctx, st, MAG, w.reload === true, st.drawTicks > 0)
 
     st.recoil *= RECOIL_DECAY
     // Snap the geometric tails to their limits: the ease never reaches them,
@@ -290,19 +277,12 @@ export default defineEntity({
     gun.setAngvel([0, 0, 0])
 
     if (st.fireCooldown > 0) st.fireCooldown--
-    if (st.reload > 0) {
-      // Last-round reloads start one tick LONG and announce HERE, one tick
-      // after the shot (same-tick would stomp the FIRE edge on the lane).
-      if (st.reload === st.reloadLen + 1) ctx.triggerAnim(ACTION_RELOAD)
-      if (--st.reload === 0) st.mag = MAG_SIZE
-    }
+    tickReload(ctx, st, MAG)
     // FULL-AUTO: no edge detect — a held trigger fires on every cooldown beat.
     if (w.use && st.fireCooldown === 0 && st.reload === 0) {
       if (st.mag === 0) {
         // A dry trigger is still a player asking to reload (deagle's why).
-        st.reloadLen = RELOAD_EMPTY_TICKS
-        st.reload = st.reloadLen
-        ctx.triggerAnim(ACTION_RELOAD)
+        startReload(ctx, st, MAG)
       } else {
         st.fireCooldown = FIRE_COOLDOWN_TICKS
         st.recoil = Math.min(st.recoil + RECOIL_KICK, RECOIL_MAX)
@@ -330,10 +310,7 @@ export default defineEntity({
         st.shotTo = res.to
         st.shotHit = res.hit
         ctx.triggerAnim(ACTION_FIRE)
-        if (st.mag === 0) {
-          st.reloadLen = RELOAD_EMPTY_TICKS
-          st.reload = st.reloadLen + 1
-        }
+        if (st.mag === 0) startReload(ctx, st, MAG, true)
       }
     }
   },

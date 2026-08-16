@@ -7,7 +7,7 @@ that way again, cut it again.)*
 
 **2026-08-15.** **`dev` is ahead of `main` and of the deploy** by three: the
 AO/mist fix, the carried-torch pass (both view-only) and **RELOAD**, which moves
-the stamp to **`8ed9f18ae56604dd`** — so a hub or a tab still up wants a restart,
+the stamp to **`ce243951e84778a9`** — so a hub or a tab still up wants a restart,
 and the deploy is a rebuild rather than a redeploy. **The solo site is LIVE at
 [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers, custom
 domain owned by `wrangler.jsonc` — still serving CONTENT `1755a6861a59da01`.
@@ -227,6 +227,18 @@ single-frame pulse `bits()`'s own comment says must not be sent.
 item's seam, because most of what can go wrong is on the way in. The HUD needed
 nothing — `createApp` already fed it `reloading` from the countdown, and
 `ammo.view.ts` already drops the readout a tier and relabels it.
+
+**THE MAGAZINE LIVES IN `weapons/kit.ts`, and it got there the honest way: it
+was written twice first.** Both guns ran the same machine — the countdown, the
+two lengths, the pose weight, and the one-tick sentinel that defers the
+last-round announce — and keeping the two copies in step was already manual by
+the second edit. `MagState` / `MagSpec` / `startReload` / `askReload` /
+`tickReload` / `reloadWeight` is the mechanism; `{ size, ticks, emptyTicks,
+action }` is what each gun owns, which is the kit's line exactly. 165 lines out
+of the two entities, 106 into the kit, and one definition of the sentinel. The
+review pass that did it also caught the extraction's own hazard: `MAG` holds
+`ACTION_RELOAD`, so it has to be declared after it or the module throws at
+load.
 
 **NOT SEEN, and this one is a pose I authored blind.** The tab would not hold
 foreground (`WebGPU Device Lost: a valid external Instance reference no longer

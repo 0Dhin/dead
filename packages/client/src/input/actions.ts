@@ -74,7 +74,8 @@ export type DeviceKind = 'kbm' | 'pad'
 export type ActionMode = 'hold' | 'tap' | 'repeat' | 'longPress'
 
 /**
- * How an action reads its input, **per device where the two must differ**.
+ * How an action reads its input, **per device where the two must differ**
+ * (ADR 0021's addendum).
  *
  * Not a convenience: it is the same fact ADR 0022 split the Controls screen
  * over. A keyboard has spare keys and a pad has none, so a verb that gets its

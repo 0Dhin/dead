@@ -155,8 +155,15 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       (content-only, ranked the single biggest available win), then muzzle
       light + shell casings + slide cycling, then hitmarker/kill confirm +
       honest crosshair bloom, then decals + surface-kind impacts, then weapon
-      inertia + a rifle recoil pattern, then manual reload + its animation.
+      inertia + a rifle recoil pattern. **Manual reload is done** — what is
+      left of it is the off-hand magazine fetch and the slide, both rig work.
       → [docs/combat-feel.md](docs/combat-feel.md)
+- [ ] **Let a replica SEE a reload.** The reload pose is holder-only, like
+      `hipW` and recoil: a teammate's reload is audible and invisible. The
+      derive path is fed the wielder's replicated animFlags and nothing of the
+      item's own, and `setAnim`'s contract says sim logic must never read
+      them — so this is an ADR, not a line.
+      → STATUS, "RELOAD, and the two collisions it was worth"
 - [ ] **The shove verb.** `STAGGER_IMPULSE`'s middle escalation shelf is
       unreachable by any shipped weapon, so a whole tier of reaction has never
       fired in play. Content, not framework.
