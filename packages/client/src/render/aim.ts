@@ -206,6 +206,49 @@ export class AimSystem {
     return null
   }
 
+  /**
+   * The loose weapon the interact key would reach for, mirroring the pawn's own
+   * `nearestLoosePickup`: nearest first, entity id as the tiebreak, worn gear
+   * and your own kit excluded, and roughly in front of you.
+   *
+   * Measured from the pawn's FEET rather than the eye, because that is where
+   * the pawn measures it — a pickup radius is about where you are standing.
+   */
+  private assist(world: SimWorld, playerId: number, mine: ReadonlySet<number>): number | null {
+    const pawn = world.entities.get(playerId)
+    if (!pawn) return null
+    const rec = world.bodies.get(pawn.partIds.get('body') ?? -1)
+    if (!rec) return null
+    const pos: V3 = [rec.currPos[0], rec.currPos[1], rec.currPos[2]]
+    let best: number | null = null
+    let bestD = Infinity
+    let bestId = 0
+    for (const near of world.nearby(pos, this.policy.assistRange, playerId)) {
+      const id = near.ref.entityId
+      if (mine.has(id)) continue
+      const def = world.entities.get(id)?.def
+      if (!def?.wieldable) continue
+      const b = near.body
+      if (!b.isDynamic() || b.jointed() || b.heldByOther()) continue
+      const p = b.position()
+      const dx = p[0] - pos[0]
+      const dy = p[1] - pos[1]
+      const dz = p[2] - pos[2]
+      const d2 = dx * dx + dy * dy + dz * dz
+      const d = Math.sqrt(d2)
+      if (d > 0.35) {
+        const dot = (dx * this.camDir[0] + dy * this.camDir[1] + dz * this.camDir[2]) / d
+        if (dot < this.policy.assistDot) continue
+      }
+      if (d2 < bestD - 1e-6 || (d2 < bestD + 1e-6 && id < bestId)) {
+        best = bodyIdFor(world, near.ref)
+        bestD = d2
+        bestId = id
+      }
+    }
+    return best
+  }
+
   /** Per-frame: probe, classify, drive the highlight. Call after the camera is posed. */
   frame(
     world: SimWorld,
@@ -263,6 +306,17 @@ export class AimSystem {
         if (state !== 'none') {
           targetBody = bodyIdFor(world, hit.ref)
           tint = !INTERACT_STATES.includes(state)
+        }
+      }
+      // The ray found scenery, and the pawn would reach for a loose weapon near
+      // your feet anyway (`PICKUP_ASSIST_RANGE`). Say so, or the key does more
+      // than the prompt admits — which is the same failure as doing less, and
+      // the reason this policy exists at all.
+      if (state === 'none' && opts.interact && this.policy.assistRange > 0) {
+        const near = this.assist(world, playerId, mine)
+        if (near !== null) {
+          state = 'equip'
+          targetBody = near
         }
       }
     }

@@ -262,6 +262,18 @@ export interface InteractionPolicy {
    *  mirror the pawn script's own rule or the cursor promises the wrong
    *  action. */
   canCarry(hit: import('@schizo/engine').RaycastHit): boolean
+  /**
+   * How far from the player's FEET the interact key will reach for a loose
+   * weapon when the ray found only scenery, and how far off the look direction
+   * that weapon may be (a dot product against the look).
+   *
+   * The cursor needs both because the pawn has both: E picks up a gun you are
+   * standing over without your having to put the crosshair on it, and a key
+   * that quietly does more than the prompt admits is the same failure as one
+   * that does less. Zero range = no assist, which is the default.
+   */
+  assistRange: number
+  assistDot: number
 }
 
 /** Permissive fallback for worlds without a pawn policy: everything dynamic
@@ -270,6 +282,8 @@ export const DEFAULT_INTERACTION: InteractionPolicy = {
   grabRange: 4.5,
   interactRange: 3.0,
   canCarry: () => false,
+  assistRange: 0,
+  assistDot: 1,
 }
 
 // ---------------------------------------------------------------------------

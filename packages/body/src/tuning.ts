@@ -55,6 +55,10 @@ export interface PawnTuning {
   THROW_REF_MASS: number
   GRAB_RANGE: number
   INTERACT_RANGE: number
+  PICKUP_ASSIST_RANGE: number
+  PICKUP_ASSIST_DOT: number
+  AUTO_PICKUP_RANGE: number
+  AUTO_SKIP_CLEAR: number
   SHOVE_MASS_CAP: number
   CARRY_PICK_RANGE: number
   CARRY_MAX_MASS: number
@@ -237,6 +241,34 @@ export const DEFAULT_PAWN_TUNING: PawnTuning = {
   // this script does on the grab/interact tick.
   GRAB_RANGE: 40,
   INTERACT_RANGE: 6,
+
+  // --- Picking things up, and how much help you get doing it.
+  //
+  // The interact RAY is exact: it hits what you are looking at, which is right
+  // for a truck door and unreasonable for a pistol lying on the floor. Measured
+  // — the aim window on a dropped deagle is 6.9° tall by 1.1° WIDE at two
+  // metres, and 2.9° by 0.0° at four. A gun lying flat is six centimetres of
+  // silhouette, so the ray is asking the player to hit a sliver.
+  //
+  // So the ray keeps first refusal — look AT something and that is the thing —
+  // and when it finds nothing interactable, the nearest loose pickup roughly in
+  // front of you answers instead. The cone is wide (≈70°) because by then the
+  // player has already said what they meant by pressing the key; what is left
+  // is only ruling out the thing behind them.
+  PICKUP_ASSIST_RANGE: 1.8,
+  PICKUP_ASSIST_DOT: 0.35,
+  // …and with EMPTY hands a weapon needs no key at all: walk over it. Shorter
+  // than the assist on purpose — assist is "I asked", this is "I did not".
+  // ZERO disables it, for a world that wants every pickup to be a decision.
+  AUTO_PICKUP_RANGE: 1.4,
+  // …and how far past that radius you must get before a weapon you put down is
+  // eligible again — a multiple, not a second radius, so the two cannot drift
+  // into each other. At 1× the memory clears on the same line that re-takes,
+  // and a backpedal re-acquires the gun one step later.
+  AUTO_SKIP_CLEAR: 2,
+  // (No timer guards a dropped weapon: `PlayerState.autoSkip` remembers the
+  // one you put down until you have walked out of range of it, which is both
+  // stricter than a timer while you stand there and looser once you leave.)
 
   // --- Carry: a NEAR grab of a loose, light prop attaches it to a chest
   // anchor and you carry it (the rig's arm IK reaches for it render-side).
@@ -477,6 +509,12 @@ export function resolvePawnTuning(
     GROUNDED_DIST: base.GROUNDED_DIST * H,
     GRAB_RANGE: base.GRAB_RANGE * arm,
     INTERACT_RANGE: base.INTERACT_RANGE * arm,
+    // Both pickup radii are REACHES — a bigger body stoops over a wider patch
+    // of floor, the same way its interact range and its ledge grab scale
+    // (ADR 0007). The dot and the tick count are angles and time: neither has
+    // a size.
+    PICKUP_ASSIST_RANGE: base.PICKUP_ASSIST_RANGE * arm,
+    AUTO_PICKUP_RANGE: base.AUTO_PICKUP_RANGE * arm,
     CARRY_PICK_RANGE: base.CARRY_PICK_RANGE * arm,
     HANG_WALL_GAP: base.HANG_WALL_GAP * H,
     HANG_DROP: base.HANG_DROP * arm, // KEY: the hands reach the REAL lip at any size

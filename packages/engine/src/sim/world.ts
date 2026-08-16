@@ -2398,6 +2398,7 @@ export class SimWorld {
       wieldable: () => ent?.def.wieldable ?? null,
       attach: () => ent?.def.attach ?? null,
       hittable: () => ent?.def.onHit !== undefined,
+      interactable: () => ent?.def.onInteract !== undefined || ent?.def.seats !== undefined,
       repelsPeers: () => ent?.def.repelPeers === true,
       // Client-relative — safe only from a possessed script (runs on one
       // client), mirroring maybeTake's `effectiveHolder(via) === me` test.

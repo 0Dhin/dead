@@ -32,6 +32,8 @@ export const pawnInteraction = (t: PawnTuning): InteractionPolicy => ({
   grabRange: t.GRAB_RANGE,
   interactRange: t.INTERACT_RANGE,
   canCarry: (hit) => canCarry(t, hit),
+  assistRange: t.PICKUP_ASSIST_RANGE,
+  assistDot: t.PICKUP_ASSIST_DOT,
 })
 
 /** The PawnOptions bundle for createSchizoApp: camera eye heights and the

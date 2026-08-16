@@ -168,7 +168,118 @@ export const takeIntoHands = (
   // the hand from this tick.
   st.stowing = null
   st.held = null
+  // Taking anything at all ends the "I put that down on purpose" memory.
+  st.autoSkip = null
   return true
+}
+
+/**
+ * The nearest loose weapon within `radius` of `pos` — the answer to both "E,
+ * and I was not looking exactly at it" and "I walked over one with empty
+ * hands".
+ *
+ * DETERMINISTIC by construction, which matters more than it looks: `ctx.nearby`
+ * answers in broadphase order, and an auto-pickup that resolved differently on
+ * two replicas would hand the same gun to two people. Candidates are ranked by
+ * distance with the ENTITY ID as the tiebreak — ids are replicated and every
+ * replica sorts the same pile the same way.
+ *
+ * `skip` is the weapon you just put down (`PlayerState.autoSkip`).
+ */
+export const nearestLoosePickup = (
+  ctx: Ctx,
+  pos: V3,
+  radius: number,
+  skip: number | null,
+  /** Optional facing test: unit look direction + the minimum dot to accept. */
+  facing?: { fwd: V3; minDot: number },
+): ExternalBodyRef | null => {
+  let best: ExternalBodyRef | null = null
+  let bestD = Infinity
+  let bestId = 0
+  // LOOSE is the operative word, and a holstered weapon is not: it is a
+  // dynamic body, a metre from you, and held by nobody else — so it passes
+  // every other test here and gets "picked up" off your own hip. Which means
+  // stowing becomes impossible, and boarding a vehicle (which stows for you)
+  // puts the gun straight back in your hands. Drawing from a slot is a
+  // different verb with its own key; this function is only about the floor.
+  const worn = ctx.gear()
+  for (const near of ctx.nearby(pos, radius)) {
+    if (near.ref.entityId === skip) continue
+    let isWorn = false
+    for (const k in worn) if (worn[k] === near.ref.entityId) { isWorn = true; break }
+    if (isWorn) continue
+    const b = near.body
+    if (!b.wieldable() || !b.isDynamic() || b.jointed() || b.heldByOther()) continue
+    const p = b.position()
+    const dx = p[0] - pos[0]
+    const dy = p[1] - pos[1]
+    const dz = p[2] - pos[2]
+    const d2 = dx * dx + dy * dy + dz * dz
+    if (facing) {
+      const d = Math.sqrt(d2)
+      // Straight underfoot has no meaningful direction — accept it rather than
+      // ask the player to look at their own feet.
+      if (d > 0.35) {
+        const dot = (dx * facing.fwd[0] + dy * facing.fwd[1] + dz * facing.fwd[2]) / d
+        if (dot < facing.minDot) continue
+      }
+    }
+    if (d2 < bestD - 1e-6 || (d2 < bestD + 1e-6 && near.ref.entityId < bestId)) {
+      best = near.ref
+      bestD = d2
+      bestId = near.ref.entityId
+    }
+  }
+  return best
+}
+
+/**
+ * EMPTY HANDS + a weapon on the floor = pick it up, no key.
+ *
+ * The measurement that argues for it: the interact ray asks the player to put
+ * a crosshair on the target's real silhouette, and a gun lying flat is 1.1° of
+ * yaw at two metres. Reaching for a key at all is the wrong shape of work for
+ * "I walked over a pistol with nothing in my hands"; there is no decision to
+ * make, because there is nothing to displace.
+ *
+ * Which is also the whole safety argument for it being automatic. It fires ONLY
+ * with empty hands, so it can never take a choice away — it cannot swap your
+ * rifle, cannot interrupt a reload, cannot cost you anything you were holding.
+ * The moment there is something to lose, the key comes back.
+ */
+export const runAutoPickup = (ctx: Ctx, st: PlayerState, body: BodyCap, yawQ: Q4): void => {
+  const { AUTO_PICKUP_RANGE, AUTO_SKIP_CLEAR } = st.t
+  // Zero turns it off — a world that wants every pickup to be a decision sets
+  // it there, and `golden-parity` sets it there so its comparison stays a claim
+  // about the POSE pipeline rather than about pawn behaviour the frozen fixture
+  // predates.
+  if (AUTO_PICKUP_RANGE <= 0) return
+  if (st.weapon !== null || st.stowing !== null) return
+  const pos = body.position()
+  // Forget the weapon you put down once you have walked away from it — this is
+  // what makes a deliberate drop stick while you stand over it, and stop being
+  // sticky the moment you have actually left.
+  if (st.autoSkip !== null) {
+    const dropped = ctx.body({ entityId: st.autoSkip, part: 'body' })
+    if (!dropped) st.autoSkip = null
+    else {
+      const p = dropped.position()
+      const dx = p[0] - pos[0]
+      const dy = p[1] - pos[1]
+      const dz = p[2] - pos[2]
+      // HYSTERESIS, and it is not a nicety. Clearing the memory at the same
+      // radius that re-takes the weapon means one step past the line re-arms
+      // it and the next step back takes it — which is what a backpedal away
+      // from a dropped gun actually looks like tick by tick, and it walked the
+      // gun back into the hand while the player was leaving. You have to get
+      // properly clear, not just technically clear.
+      const clear = AUTO_PICKUP_RANGE * AUTO_SKIP_CLEAR
+      if (dx * dx + dy * dy + dz * dz > clear * clear) st.autoSkip = null
+    }
+  }
+  const ref = nearestLoosePickup(ctx, pos, AUTO_PICKUP_RANGE, st.autoSkip)
+  if (ref) takeIntoHands(ctx, st, ref, { pos, yaw: yawQ, vel: body.velocity() })
 }
 
 /** Hands-busy traversal begins (ledge catch, wall-run, vault), or a seat takes

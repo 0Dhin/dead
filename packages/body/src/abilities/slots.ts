@@ -95,6 +95,13 @@ export const runSlots = (
       // Releasing the pin IS the drop: the item is a dynamic body that the
       // pawn was holding in place every tick, so it simply falls where the
       // hand was. No op, and therefore nothing to desync.
+      //
+      // Remember WHAT was put down, or the automatic pickup hands it straight
+      // back and there is no way to set a gun on the floor at all — which is
+      // the whole point of the long press (`PlayerState.autoSkip`). This is the
+      // second of two drop paths; the toss in `runWield` is the other, and
+      // missing this one is exactly what `items.test.ts` caught.
+      st.autoSkip = st.weapon.entityId
       st.weapon = null
       st.stowing = null
       st.drawLockUntil = ctx.tick + DRAW_LOCK_TICKS

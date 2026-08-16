@@ -8,7 +8,7 @@ that way again, cut it again.)*
 **2026-08-16.** `dev` and `main` are **the same commit**, and **the solo site is
 LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers,
 custom domain owned by `wrangler.jsonc` — **serving this tree**, CONTENT
-`5667c809b1862f0e`, verified by fetching it (200, and the shipped bundle carries
+`00c15be1802183d0`, verified by fetching it (200, and the shipped bundle carries
 that stamp). **814 tests** passing across six suites (+6 opt-in skipped),
 typecheck + check clean, goldens byte-identical, golden-parity 18/18.
 
@@ -137,6 +137,59 @@ weapon's own moving parts (bolt, magazine, the off hand fetching one) which need
 a `pose: 'custom'` driver · nobody shifts their weight · the head floats at the
 neck · the avatar case. [docs/weapon-hold.md](docs/weapon-hold.md) holds the
 list and the loop.
+
+---
+
+## PICKING THINGS UP GOT EASIER, and measured first
+
+**2026-08-16 · pinned by `site/test/pickup.test.ts`.** Asked for as "make it
+easy, and maybe guns should just be picked up when our hands are empty", and the
+measurement said the first half was overdue. The interact ray asks the player to
+put a crosshair on the target's real silhouette, and a gun lying flat is six
+centimetres of it:
+
+| distance | deagle aim window | rifle |
+|---|---|---|
+| 0.5 m | 12.0° × 9.2° | 30.4° × 15.5° |
+| 1.0 m | 10.3° × **3.4°** | 26.4° × 8.0° |
+| 2.0 m | 6.9° × **1.1°** | 15.5° × 2.3° |
+| 4.0 m | 2.9° × **0.0°** | 5.2° × 1.1° |
+
+The YAW window is the one that hurts — a metre away you are aiming at three
+degrees of pistol, and at four you are aiming at none.
+
+Two answers, and the split between them is the design. **The assist**: you
+pressed the key, so if the ray came back with scenery the nearest loose weapon
+roughly in front of you answers instead (1.8 m from your FEET, ≈70° cone). The
+ray keeps first refusal, so it can never override what you were actually
+pointing at. **Automatic pickup**: you pressed nothing, so it fires only with
+EMPTY hands (1.4 m) — which is the whole safety argument, because with nothing
+in your hands there is no decision to take away and nothing to lose. The moment
+there is, the key comes back.
+
+Three things the existing suite and the traces caught, all of which are the same
+mistake in different clothes — an automatic pickup undoing a deliberate act:
+
+- **there are TWO drop paths** (the toss in `runWield`, the long-press in
+  `runSlots`) and covering one meant a gun set down at your feet jumped back;
+  `items.test.ts`'s "does not immediately pick it back up" failed on exactly it.
+- **a holstered weapon is dynamic, a metre away, and held by nobody else**, so
+  it passes every "is this loose" test there is. Left in, stowing was impossible
+  and boarding a vehicle put the gun straight back in your hands.
+- **a timer cannot guard a drop** — any timer expires while you are still
+  standing over the thing. The pawn remembers the entity instead, with
+  hysteresis: clearing that memory at the same radius that re-takes meant one
+  step past the line re-armed it and the next step back took the gun, which is
+  what a backpedal looks like tick by tick.
+
+The cursor learned the assist too (`InteractionPolicy.assistRange/Dot`), because
+a key that quietly does more than the prompt admits is the same failure as one
+that does less.
+
+`AUTO_PICKUP_RANGE: 0` turns the automatic half off, and `golden-parity` sets it
+there — parity is a claim about the shared POSE pipeline, and with it on the
+live pawn is holding a deagle while the frozen fixture is still walking toward
+one, which says nothing about whether they pose alike.
 
 ---
 

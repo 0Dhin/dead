@@ -86,6 +86,17 @@ export interface PlayerState {
    *  is stale for ~RTT — a draw would re-equip the flying gun and reel it
    *  back) and on a ragdoll request (a crash must not auto-draw mid-tumble). */
   drawLockUntil: number
+  /**
+   * A weapon this pawn DROPPED and is standing over — never auto-taken again
+   * until you have walked out of range of it.
+   *
+   * A timer alone cannot do this job. Drop a pistol at your feet to leave it
+   * there and any lock you like eventually expires while you are still standing
+   * on it, and the gun jumps back into your hands — which is the one thing an
+   * automatic pickup must never do, because it silently undoes a deliberate
+   * act. Cleared by leaving, or by picking up anything at all.
+   */
+  autoSkip: number | null
   /** Swap-wear second beat: the slot we freed + the item to wear once empty. */
   pendingWear: { slot: string; ref: ExternalBodyRef } | null
   /** Last slot a weapon was stowed into — Q with empty hands draws here first
@@ -175,6 +186,7 @@ export const state = (
   stowing: null,
   stowT: 0,
   drawLockUntil: 0,
+  autoSkip: null,
   pendingWear: null,
   lastGearSlot: null,
   gearDenied: -999,

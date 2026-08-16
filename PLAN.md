@@ -173,6 +173,14 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       favours a per-vertex scale in the material over a second render pass, and
       `ViewDef.partMaterial` is the seam. First-person sway at its own amplitude
       is the third. → [docs/weapon-hold.md](docs/weapon-hold.md)
+- [ ] **Wearables have no assist and no automatic path.** Picking up got easy
+      for WEAPONS; `nearestLoosePickup` is deliberately wieldable-only because
+      there is no wearable content to test against yet. When the backpack/hat
+      folder lands, decide whether `attach` items join it.
+      → `packages/body/src/shared.ts`
+- [ ] **Nothing tells you a weapon was picked up automatically.** The gun
+      appearing is its own feedback and may well be enough; worth a look once
+      somebody plays it, alongside the `gearDenied` notice that already exists.
 - [ ] **The one-handed pistol carry has had no pass.** Only the aimed pose was
       worked; `deagle hold` t 200–240 shows the carry and nobody has looked at
       what the free arm is doing. → [docs/weapon-hold.md](docs/weapon-hold.md)

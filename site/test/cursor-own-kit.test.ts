@@ -3,6 +3,11 @@ import * as THREE from 'three'
 import { Buttons, Registry, neutralInput, qFromYawPitch, qRotate, type InputFrame, type V3 } from '@schizo/engine'
 import { AimSystem } from '@schizo/client'
 import { DEFAULT_INTERACTION } from '../../packages/client/src/api'
+import { pawnInteraction } from '@schizo/body'
+import { PAWN_TUNING } from '../../content/pawn/tuning'
+
+/** The SHIPPED pawn's cursor rules — the assist radii live here. */
+const PAWN_INTERACTION = pawnInteraction(PAWN_TUNING)
 import { buildStage, type Scenario } from '../../packages/stage/src/index'
 import { defs } from '../manifest.sim'
 import { views } from '../manifest.client'
@@ -50,6 +55,51 @@ const scenario = (def: string): Scenario => ({
     if (t < 240) return f() // carrying it, level, crosshair downrange
     return f((fr) => (fr.buttons = Buttons.AIM)) // …and aimed, where it sits highest
   },
+})
+
+/** Standing just past the automatic radius, looking level: the ray finds the
+ *  floor, and the assist is the only thing that reaches the gun. */
+const assistScenario: Scenario = {
+  name: 'cursor over a gun the ray misses',
+  group: 'Gear',
+  studioOnly: true,
+  ticks: 160,
+  props: [{ def: 'deagle', pos: [0, 0.3, -1.65] }],
+  input: () => f(),
+}
+
+describe('the crosshair promises the assist', () => {
+  it('offers a gun at your feet that the ray does not touch', async () => {
+    // The rule this exists for: a key that quietly does MORE than the prompt
+    // admits is the same failure as one that does less. E reaches a weapon you
+    // are standing near without your aiming at it, so the cursor has to say so
+    // — otherwise the affordance is real and invisible.
+    const registry = new Registry()
+    for (const [name, d] of Object.entries(defs)) registry.register(name, d)
+    registry.register('player', defs.pawn)
+    const scene = new THREE.Scene()
+    const stage = await buildStage(assistScenario, scene, {
+      registry, views: { ...views, player: views.pawn },
+    })
+    const aim = new AimSystem(scene, stage.pools, PAWN_INTERACTION)
+    const seen = new Set<string>()
+    for (let t = 0; t <= 150; t++) {
+      stage.stepOne(t)
+      const pawn = stage.world.entities.get(stage.pawnId)!
+      const rec = stage.world.bodies.get(pawn.partIds.get('body')!)!
+      const eye: V3 = [rec.currPos[0], rec.currPos[1] + 0.7, rec.currPos[2]]
+      stage.rig.frame(stage.world, 1, 1 / 60)
+      const cam = new THREE.PerspectiveCamera()
+      cam.position.set(eye[0], eye[1] + 0.35, eye[2] + 3)
+      aim.frame(stage.world, cam, 0, 0, stage.pawnId, eye, 1, {
+        grab: false, interact: true, held: null,
+      })
+      if (t > 120) seen.add(aim.state)
+    }
+    // The ray is level and finds the ground; only the assist can name the gun.
+    expect(seen.has('equip'), 'no prompt for a weapon the key would pick up').toBe(true)
+    stage.dispose()
+  }, 180_000)
 })
 
 describe('the crosshair skips your own kit', () => {
