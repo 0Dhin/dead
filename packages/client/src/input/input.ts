@@ -5,22 +5,10 @@ import { GamepadReader } from './gamepad'
 import { DeviceTracker } from './devices'
 import { Engagement } from './engagement'
 import { Rumble } from './rumble'
+import { AimAssist } from './aim-assist'
 import { STOCK_SCHEME, type ControlScheme } from './stock'
 
 const SENSITIVITY = 0.0023
-/**
- * Per-tick reach step while a pad's push/pull button is HELD.
- *
- * The sim applies `held.dist += reach * 0.6` every tick at 60 Hz, so this is
- * `0.04 × 0.6 × 60` ≈ 1.4 m/s of travel — a deliberate shove rather than the
- * snap you get from feeding it the wheel's ±1, which would cross the whole
- * 1.2–40 m grab range in about a second and read as the object teleporting.
- *
- * A fraction, not an integer: `InputFrame.reach` is a number the sim scales,
- * and nothing requires it to be a whole step. The wheel produces ±1 because a
- * wheel click IS one step; a held button is not.
- */
-const PAD_REACH_RATE = 0.04
 const MAX_PITCH = Math.PI / 2 - 0.02
 /** Keep the yaw accumulator in [-π, π]. Every consumer is periodic
  *  (quaternions) or wraps its deltas, but an UNBOUNDED yaw grows 2π per net
@@ -61,10 +49,23 @@ export class InputController {
    * last wins, and the loser is silently the player's setting.
    */
   sensScale = 1
-  /** The player's look sensitivity, from the settings screen. Applies to BOTH
-   *  devices — the pad's stock rate is separate (`DEFAULT_LOOK_RATE`), so this
-   *  scales each from its own baseline. */
+  /**
+   * The player's look sensitivity, ONE PER DEVICE, from the settings screen.
+   *
+   * It used to be a single number applied to both, scaling each from its own
+   * baseline (`SENSITIVITY` 0.0023 for a mouse, `DEFAULT_LOOK_RATE` 2.6 for a
+   * stick). That is defensible arithmetic and a poor setting: a mouse and a
+   * stick are different instruments, tuned at different times against
+   * different muscles, and one slider meant a player who fixed their aim on
+   * one device broke it on the other with nothing on screen to say so. Every
+   * game that ships both offers two numbers.
+   *
+   * Deliberately NOT the same shape as {@link invertY}, which stays one field
+   * for the opposite reason: inverting is a fact about the player, not about
+   * the instrument.
+   */
   lookSens = 1
+  padSens = 1
   /** Invert the vertical look, on both devices. One preference, one field: a
    *  player who inverts their look means it for whatever is in their hands, and
    *  two flags is how you end up inverted on one device and not the other. */
@@ -138,12 +139,23 @@ export class InputController {
    * silent without any call site having to remember that.
    */
   readonly rumble = new Rumble(() => (this.device.kind === 'pad' ? this.pad.actuator : null))
+  /**
+   * Aim assist (aim-assist.ts). Lives on the controller rather than in the app
+   * because it shapes the look accumulator, which is this class's own state —
+   * and because a setting has to be able to reach it the way `rumble.tuning`
+   * is reached.
+   *
+   * Only the PAD path consults it. A mouse has none of the problem it solves,
+   * and assist under a mouse is felt as the cursor sticking; the gate is
+   * structural (it is applied inside the `pad.touched` branch) rather than a
+   * device check somebody could forget to write.
+   */
+  readonly assist = new AimAssist()
 
   constructor(el: HTMLElement, scheme: ControlScheme = STOCK_SCHEME) {
     const raw: RawInput = {
       key: (c) => this.keys.has(c) || this.keyPulse.has(c),
       mouse: (b) => ((this.mouseButtons | this.mousePulse) & (1 << b)) !== 0,
-      wheel: () => this.wheelStep,
       pad: this.pad,
     }
     this.actions = new ActionMap(scheme.actions, new Bindings(scheme.defaults), raw)
@@ -216,9 +228,25 @@ export class InputController {
     window.addEventListener(
       'wheel',
       (e) => {
-        if (!this.locked) return
-        // Tools may claim the wheel (palette cycling); otherwise it's reach.
+        // THE HOOK RUNS WHETHER OR NOT THE POINTER IS LOCKED, and that is the
+        // whole of this listener's history. It used to return early when
+        // unlocked — which reads as obviously right and made the wheel DEAD
+        // INSIDE THE MENU, because opening the menu is precisely what releases
+        // the lock. A windowed list had a scrollbar, a page-on-click and no
+        // wheel, and thirty rows of Keybinds could only be walked a window at
+        // a time.
+        //
+        // Exactly the mistake the `keydown` handler above already carries a
+        // comment about: a modal screen is operated with the pointer FREE, so
+        // gating anything the UI needs on the lock makes the UI dead. The
+        // keyboard was fixed then and the wheel was missed.
+        //
+        // What stays lock-gated is everything BELOW the hook — the chain in
+        // `createApp` checks `locked` itself for the tool/beam/camera jobs, so
+        // an unlocked wheel that the UI does not want still cannot zoom a
+        // camera nobody is looking through.
         if (this.onWheel && this.onWheel(e.deltaY > 0 ? 1 : -1)) return
+        if (!this.locked) return
         this.wheelAccum += e.deltaY
       },
       { capture: true, passive: true },
@@ -252,11 +280,29 @@ export class InputController {
       // HERE rather than in the reader, so one preference has one owner and the
       // mouse path above uses the identical two fields.
       const { dYaw, dPitch } = this.pad.look(dt)
-      const s = this.lookSens
-      if (dYaw !== 0 || dPitch !== 0) this.addLook(dYaw * s, dPitch * s * (this.invertY ? -1 : 1))
+      // `sensScale` belongs here too, and its absence was a silent bug: the
+      // app writes `sensScale = pawnAiming ? 0.55 : 1` every frame and only
+      // the mousemove handler above ever read it, so AIMING DOWN SIGHTS DID
+      // NOTHING AT ALL ON A PAD. The one situational look scale the game had
+      // was mouse-only, which is the same shape as the four settings that had
+      // a reader and no call site — a writer with only one of its two
+      // consumers, and nothing that could notice.
+      const s = this.padSens * this.sensScale
+      // Aim assist rides the same two numbers: friction while the reticle is
+      // near a target, then a pull toward it that is GATED on the stick
+      // actually moving. Both shape the look before `sample()` reads it, so
+      // what crosses the wire is an ordinary look angle (aim-assist.ts).
+      const slow = this.assist.slowdown()
+      if (dYaw !== 0 || dPitch !== 0) {
+        this.addLook(dYaw * s * slow, dPitch * s * slow * (this.invertY ? -1 : 1))
+      }
+      const [ax, ay] = this.assist.pull(this.pad.lookStick(), dt, this.yaw, this.pitch)
+      if (ax !== 0 || ay !== 0) this.addLook(ax, ay)
     }
     this.wheelStep = this.wheelAccum < 0 ? 1 : this.wheelAccum > 0 ? -1 : 0
-    this.actions.update()
+    // dt in ms, because the only thing the map times is a long press and a
+    // player's thumb is a millisecond-scale instrument.
+    this.actions.update(dt * 1000)
     // Cleared AFTER the latch, so a sub-frame press is seen by exactly one
     // update — one edge, never two.
     this.keyPulse.clear()
@@ -276,24 +322,27 @@ export class InputController {
     }
 
     const a = this.actions
-    const ax = (pos: string, neg: string): number => (a.held(pos) ? 1 : 0) - (a.held(neg) ? 1 : 0)
-    // `move[1]` comes from jump/crouch rather than a second pair of actions:
-    // the fly-ascend has always been the jump key and the descend the crouch
-    // key, and duplicating them as bindable axes would show up in the controls
-    // screen as a permanent self-conflict.
-    const [sx, sy] = this.pad.stick(0)
-    f.move = [
-      clamp(ax('moveRight', 'moveLeft') + sx, -1, 1),
-      ax('jump', 'crouch'),
-      clamp(ax('moveBack', 'moveForward') + sy, -1, 1),
-    ]
+    // MOVEMENT IS A TABLE NOW (ADR 0021). This used to be three hardcoded
+    // `ax(pos, neg)` pairs plus the left stick added in by hand, which is why
+    // a vehicle could not redefine it and had to reinterpret the pawn's own
+    // wish vector as throttle. Every live axis action sums itself in — the
+    // keys, the stick, and a car's triggers, all through one path — so a mode
+    // owns its movement by declaring actions, and nothing here knows which
+    // mode is up. The `move[1]` fly axis rides jump/crouch as it always has,
+    // now as a declared axis on those same two actions rather than a second
+    // pair that would have shown up in the controls screen as a permanent
+    // self-conflict.
+    const [mx, my, mz] = a.axes()
+    f.move = [clamp(mx, -1, 1), clamp(my, -1, 1), clamp(mz, -1, 1)]
     f.buttons = a.bits()
-    // The wheel wins when it moved this frame: it is an explicit impulse and
-    // should not be diluted by a button someone is also holding.
-    f.reach =
-      this.wheelStep !== 0
-        ? this.wheelStep
-        : ((a.held('reachIn') ? 1 : 0) - (a.held('reachOut') ? 1 : 0)) * PAD_REACH_RATE
+    f.slot = a.scalar('slot')
+    // The wheel is the one input that is NOT a binding: it is an accumulator
+    // drained once per frame, not a state to sample, and it carries an impulse
+    // magnitude (one click IS one step) that a held button cannot share — a
+    // pad's push/pull travels at a rate you can watch instead. So it keeps its
+    // own path and wins when it moved this frame, rather than being diluted by
+    // a button someone is also holding.
+    f.reach = this.wheelStep !== 0 ? this.wheelStep : a.scalar('reach')
     this.wheelAccum = 0
     return f
   }

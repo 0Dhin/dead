@@ -8,7 +8,7 @@ import {
   type V3,
 } from '@schizo/engine'
 import { PLAYER_SLOTS, type PlayerState } from '../state'
-import { openSlotFor, pinHip } from '../shared'
+import { beginStow, openSlotFor, pinHip } from '../shared'
 
 /**
  * Wield + draw: delegate the equipped weapon's behavior to its own onUse
@@ -65,8 +65,7 @@ export const runWield = (
         if (slot !== null) {
           st.stowing = slot
           st.stowT = ctx.tick
-          ctx.requestGear(slot, st.weapon)
-          pinHip(gun, body.position(), yawQ, body.velocity(), true, PLAYER_SLOTS[slot]?.anchor)
+          beginStow(ctx, st, slot, { pos: body.position(), yaw: yawQ, vel: body.velocity() })
         } else st.gearDenied = ctx.tick
       }
       if (st.stowing === null) {
@@ -85,6 +84,11 @@ export const runWield = (
           aim: aiming,
           drop,
           light: pressed(Buttons.LIGHT),
+          // EDGE, not level — the item starts a countdown off this, and a
+          // level would restart it every tick for as long as a finger rests
+          // on the key. Same shape as LIGHT, and the same bug the slot digit
+          // had before it was edge-detected (ADR 0021's review pass).
+          reload: pressed(Buttons.RELOAD),
         })
         if (drop) {
           st.weapon = null // the item tossed itself; back to bare hands
@@ -112,6 +116,7 @@ export const runWield = (
       if (!ctx.body(ref)?.wieldable()) return false
       ctx.requestGear(slot, null)
       st.weapon = ref
+      st.lastGearSlot = slot
       return true
     }
     if (!(st.lastGearSlot !== null && tryDraw(st.lastGearSlot))) {

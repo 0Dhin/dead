@@ -10,6 +10,7 @@ import { defs as props_defs } from '../content/props'
 import deagle from '../content/weapons/deagle/entity'
 import director from '../content/creatures/director/entity'
 import pawn from '../content/pawn/entity'
+import platform from '../content/platform/entity'
 import rifle from '../content/weapons/rifle/entity'
 import trailer from '../content/vehicles/trailer/entity'
 import truck from '../content/vehicles/truck/entity'
@@ -22,6 +23,7 @@ export const defs: Record<string, EntityDef> = {
   deagle,
   director,
   pawn,
+  platform,
   rifle,
   trailer,
   truck,

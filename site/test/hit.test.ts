@@ -182,7 +182,7 @@ describe('hit wiring (combat HIT-1)', () => {
     ])
     type St = { doll: { mode: number }; health: number }
     // Hammer E through the corpse's lie-down: a death never gets up early.
-    const E = { move: [0, 0, 0] as [number, number, number], yaw: 0, pitch: 0, buttons: Buttons.INTERACT, reach: 0 }
+    const E = { move: [0, 0, 0] as [number, number, number], yaw: 0, pitch: 0, buttons: Buttons.INTERACT, reach: 0, slot: 0 }
     for (let t = 0; t < 120; t++) {
       world.setInput(1, t % 20 < 10 ? E : neutralInput())
       world.step()

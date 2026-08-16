@@ -66,13 +66,19 @@ export default {
       beam: {
         angle: 0.4,
         distance: 50,
-        intensity: 44,
-        decay: 1.1,
+        // Carried-torch levels — the deagle's view has the full arithmetic.
+        // The rifle's own numbers: 3.5 at 10 m either way (the level it was
+        // dialled at, held exactly), and the support hand on the forend goes
+        // from 165 to 20. Its torch sits under the muzzle with a hand a
+        // hand's width behind it, so it had the worse case of the two.
+        intensity: 11,
+        decay: 0.5,
         penumbra: 0.5,
         dir: [0, 0, -1],
         offset: [0, -0.045, -0.49],
         tint: TORCH_TINT,
         shadow: true,
+        shadowNear: 0.05, // it can see the hands on it — LampBeam.shadowNear
         mapSize: 512, // the deagle's view has the why (¼ fill, softer blob)
       },
     },

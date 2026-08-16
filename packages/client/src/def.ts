@@ -272,6 +272,23 @@ export interface LampBeam {
    * blob, which is the spook, for a quarter of the 1024 fill.
    */
   mapSize?: number
+  /**
+   * Shadow-camera NEAR plane (m). Defaults to 0.5, which is a vehicle's
+   * number: nothing a headlight is meant to shadow is ever within half a
+   * metre of the lens, and the tighter depth range is worth the precision.
+   *
+   * **A beam a CHARACTER carries needs this small, and the failure it
+   * prevents is the one that reads as "the light is coming from the wrong
+   * way".** Geometry nearer than the near plane is clipped out of the shadow
+   * map entirely — so it cannot occlude — and a hand torch's own wielder is
+   * exactly that geometry: the hand at ~0.2 m, the forearm, the hip the lamp
+   * sits beside. At 0.5 the beam passed straight THROUGH the arm holding it
+   * and lit the body behind, which is not a subtle artifact once a
+   * third-person camera can see it. Small enough to take in the hand is the
+   * whole requirement; it costs depth precision at the far end of the throw,
+   * which is why it is a per-beam choice and not a new default.
+   */
+  shadowNear?: number
 }
 
 /**

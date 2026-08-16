@@ -1,4 +1,4 @@
-import { DT, TICK_RATE, Registry, SimWorld, bodyIdOf, qAxisAngle, qConj, qFromYawPitch, qMul, qNorm, qRotate, resolveFactory, vAdd, vScale, type V3 } from '@schizo/engine'
+import { DT, TICK_RATE, Registry, SimWorld, bodyIdOf, geomBoundRadius, qAxisAngle, qConj, qFromYawPitch, qMul, qNorm, qRotate, resolveFactory, vAdd, vScale, type V3 } from '@schizo/engine'
 import { AnimFlags, AnimState, Buttons, deriveBodyDims, verifyReplay, type BodyMorph, type Replay } from '@schizo/engine'
 import {
   DEFAULT_INTERACTION,
@@ -21,6 +21,7 @@ import { AvatarSync } from './render/avatar'
 import { ModelSync } from './render/models'
 import { makeView, defaultEnvironment } from './render/view'
 import { InputController } from './input/input'
+import { HIP_SHARE, type AssistCandidate } from './input/aim-assist'
 import { DefaultHud } from './ui/default-hud'
 import { ToolController, type ToolActions } from './tools/tool'
 import { grabTool } from './tools/grab'
@@ -269,11 +270,104 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // Wheel priority: tool claim → beam reach → camera zoom. While driving
   // the tools are inactive, so the wheel always zooms (as the HUD says).
   input.onWheel = (dir) => {
+    // The UI gets FIRST refusal, exactly as it does for a click. A screen drawn
+    // on the canvas (ADR 0017) competes with the world for every pointer event,
+    // and the wheel was the one we never handed over — so it zoomed the camera
+    // behind an open menu while a windowed list sat there unscrollable.
+    if (hud?.wheel?.(dir)) return true
+    // Past the UI, the wheel is a PLAY input and wants the lock — the pointer
+    // being free means a menu is up or the player has clicked away, and in
+    // neither case should a scroll move a tool or a camera they are not
+    // looking through. (The input layer hands the hook every wheel event now,
+    // locked or not, so the UI can have one; this is where that stops.)
+    if (!input.locked) return true
     if (drivingId === null && tools.handleWheel(dir)) return true
     if (drivingId === null && isBeamHolding()) return false
     cameraRig.zoom?.(dir)
     return true
   }
+  // --- AIM ASSIST (input/aim-assist.ts). The mechanism is generic; what makes
+  // it usable without the framework learning what a zombie is lives here.
+  //
+  // A TARGET IS A DEF SHAPE, NOT A NAME. `def.onHit !== undefined` is exactly
+  // the engine's own `BodyCap.hittable()` test — "does this thing react to
+  // being shot" — so anything a world makes shootable is assisted for free and
+  // nothing has to be registered. Same move ADR 0010 made for creature LOD:
+  // gate on what the def IS, never on what it is called.
+  const ASSIST_RANGE = 32 // m — past the night fog's readable range there is nothing to help aim at
+  /** A body already on the floor is not a target. `RAGDOLL` is a replicated
+   *  `AnimState`, so this reads the same on every client — and without it the
+   *  assist drags the reticle down to a corpse mid-fight, which is the single
+   *  most infuriating thing an assist can do in a game where killing something
+   *  leaves it lying there for ten seconds. */
+  const assistCandidates = function* (origin: V3, dir: V3): Generator<AssistCandidate> {
+    for (const ent of world.entities.values()) {
+      if (ent.id === playerId || ent.def.onHit === undefined) continue
+      if (ent.animState === AnimState.RAGDOLL) continue
+      const bid = ent.partIds.get('body') ?? ent.partIds.values().next().value
+      if (bid === undefined) continue
+      const rec = world.bodies.get(bid)
+      if (!rec) continue
+      const dx = rec.currPos[0] - origin[0]
+      const dy = rec.currPos[1] - origin[1]
+      const dz = rec.currPos[2] - origin[2]
+      // Cheap rejects before the cone maths: at horde scale this loop runs over
+      // every entity in the world every frame, and an `acos` per zombie is a
+      // cost with no upside for the six hundred standing behind you.
+      if (dx * dx + dy * dy + dz * dz > ASSIST_RANGE * ASSIST_RANGE) continue
+      if (dx * dir[0] + dy * dir[1] + dz * dir[2] <= 0) continue // behind the camera
+      // The radius sizes this target's cone, so a big body is easier to help
+      // with than a small one — which is both fair and what a player expects.
+      // It is the SPAWNED geometry, so a morph-scaled body carries its own
+      // size for free (ADR 0007).
+      yield {
+        id: ent.id,
+        point: [rec.currPos[0], rec.currPos[1], rec.currPos[2]],
+        radius: geomBoundRadius(rec.geom),
+      }
+    }
+  }
+  /**
+   * Is the winner actually shootable from here? One ray, for the winner only.
+   *
+   * The crowd compromise, stated plainly: a hit on ANOTHER hittable entity
+   * counts as clear. In a horde the nearest body to the crosshair is very often
+   * standing behind one or two others, and rejecting it would switch the assist
+   * off in exactly the fight it exists for. Both bodies are inside the same 7°
+   * cone, so the aim lands on a thing worth shooting either way. Only STATIC
+   * geometry — a wall, the warehouse — actually blocks, which is the same rule
+   * the zombie's own gaze uses for cover.
+   */
+  const assistVisible = (c: AssistCandidate, origin: V3): boolean => {
+    const dx = c.point[0] - origin[0]
+    const dy = c.point[1] - origin[1]
+    const dz = c.point[2] - origin[2]
+    const len = Math.hypot(dx, dy, dz)
+    if (len < 1e-3) return false
+    const hit = world.raycast(origin, [dx / len, dy / len, dz / len], len, playerId ?? -1, undefined, {
+      excludeSensors: true,
+    })
+    if (!hit) return true
+    if (hit.ref.entityId === c.id) return true
+    return world.entities.get(hit.ref.entityId)?.def.onHit !== undefined
+  }
+  const refreshAimAssist = (aiming: boolean): void => {
+    // No weapon out, or driving, means no share and therefore no assist — the
+    // reticle must not tug at bodies while the player is walking around, and a
+    // driver is not aiming at anything.
+    const share =
+      playerId === null || drivingId !== null || !pawnWieldingNow() ? 0 : aiming ? 1 : HIP_SHARE
+    const origin: V3 = [view.camera.position.x, view.camera.position.y, view.camera.position.z]
+    const dir = qRotate(qFromYawPitch(input.yaw, input.pitch), [0, 0, -1])
+    input.assist.refresh({
+      origin,
+      dir,
+      candidates: share > 0 ? assistCandidates(origin, dir) : [],
+      share,
+      los: (c) => assistVisible(c, origin),
+    })
+  }
+
   // Transient one-liner in the help row (server rejections, hitch events).
   let notice = ''
   let noticeUntil = 0
@@ -365,19 +459,16 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // splits "events lost" from "camera stuck" in one keypress.
     if (e.code === 'Minus') return cameraRig.zoom?.(1)
     if (e.code === 'Equal') return cameraRig.zoom?.(-1)
-    if (e.code === 'KeyH' && drivingId !== null) {
-      tryUnhitch()
-      return
-    }
-    // X (recover) while hitched: the vehicle's recover script refuses to
-    // teleport a jointed rig (it would leave the trailer behind and yank the
-    // hitch), so say why nothing happened. Don't return — X still feeds the
-    // input frame. (This hint sat on F from before recover moved to X, which
-    // had it firing on the headlight key — a toggle that works fine hitched.)
-    if (e.code === 'KeyX' && drivingId !== null && hitchJointId !== null) {
-      showNotice('unhitch first — press H')
-    }
-    tools.handleKey(e.code)
+    // Tool keys stay RAW rather than becoming actions, and gated on the build
+    // context rather than on nothing. Raw because a tool's own keys are its
+    // private business (the place tool cycles its palette) and putting them in
+    // the rebinding screen would list a dev affordance beside the player's
+    // controls; gated because the digit row is the desktop's natural "give me
+    // that one" and the tool switcher was holding all of it during play, so a
+    // player had nowhere intuitive to put item slots. Same call as `-`/`=`
+    // above: a dev fallback is allowed to be raw, as long as it is honest
+    // about being one.
+    if (input.actions.contexts.has('build')) tools.handleKey(e.code)
   })
   // While a weapon is wielded the gun owns the mouse — LMB fires, G tosses —
   // so tools (place/delete/…) are suspended whatever the tool mode, and the
@@ -449,12 +540,28 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // Driving = possessing any entity other than my pawn.
   let drivingId: number | null = null
   const detectDriving = (): void => {
+    const was = drivingId
     drivingId = null
     for (const ent of world.entities.values()) {
       if (ent.possessedBy === clientId && ent.id !== playerId) {
         drivingId = ent.id
-        return
+        break
       }
+    }
+    // THE MODE SWITCH (ADR 0021). `vehicle` is exclusive, so pushing it mutes
+    // every on-foot verb and frees their inputs for the driving set — which is
+    // what lets RT be the trigger on foot and the accelerator here, with the
+    // conflict checker agreeing that both are legal. The context was declared
+    // when the stack was written and had never been pushed by anything, so
+    // driving had been reinterpreting the pawn's own wish vector as throttle.
+    //
+    // Derived from possession rather than tracked alongside it: a seat can be
+    // left by an op nobody here originated (the hub unseating you, a crash
+    // handing you a ragdoll), and a flag maintained beside the truth is a flag
+    // that eventually disagrees with it.
+    if ((was === null) !== (drivingId === null)) {
+      if (drivingId === null) input.actions.contexts.pop('vehicle')
+      else input.actions.contexts.push('vehicle')
     }
   }
   // A hideRider drives-seat is a BODY DOUBLE — the crash/death ragdoll: the
@@ -641,6 +748,33 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // It runs even on frames that produce no input frame at all, because a
     // modal screen is navigated while `sample()` is returning neutral.
     input.pump(dt)
+
+    // Two verbs the CLIENT owns — they request an op rather than setting a
+    // bit, so there is nothing for the sim to read and they have to be
+    // consumed here. Both were raw `keydown` handlers gated on `input.locked`
+    // until ADR 0021, which is to say both were unreachable on a pad: a player
+    // who hitched a trailer with a controller owned it for the rest of the
+    // session, silently, because nothing on screen said the key existed.
+    if (input.actions.pressed('unhitch')) {
+      if (hitchJointId === null) showNotice('nothing hitched')
+      else tryUnhitch()
+    }
+    // The build mode's door. Exclusive, so entering it hands the digit row to
+    // the tools and takes it back from the item slots — one input, one owner,
+    // decided by which mode is up rather than by who checked first.
+    if (input.actions.pressed('buildMode')) {
+      const on = input.actions.contexts.has('build')
+      if (on) input.actions.contexts.pop('build')
+      else input.actions.contexts.push('build')
+      showNotice(on ? 'build tools off' : 'build tools on — 1/2/3 select')
+    }
+    // Flip-upright while hitched: the vehicle's recover script refuses to
+    // teleport a jointed rig (it would leave the trailer behind and yank the
+    // hitch), so say why nothing happened. The bit still goes through — this
+    // is a hint, not a gate.
+    if (input.actions.pressed('flipUpright') && drivingId !== null && hitchJointId !== null) {
+      showNotice(`unhitch first — ${input.actions.glyph('unhitch', input.device.kind)}`)
+    }
 
     const gliding = refocusPending
     if (gliding) {
@@ -1007,6 +1141,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         held: heldInfo,
       })
     }
+    // --- Aim assist (input/aim-assist.ts). Resolved HERE, after the camera is
+    // posed, and consumed by the NEXT frame's `input.pump` — one frame stale by
+    // construction, which cannot change which body is nearest the crosshair.
+    refreshAimAssist(pawnAiming)
     // A refused gear action (Q with no fitting free slot, E-wear with no fit)
     // beats the other hints for a moment — silence reads as a dead button.
     const gearDeniedRecently =
@@ -1068,6 +1206,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
           hanging: pawnHanging,
           wielding: pawnWielding,
           toolStatus: tools.statusLine(),
+          glyph: (a: string) => input.actions.glyph(a, input.device.kind),
         })
       lastStats = {
         fps,
@@ -1084,6 +1223,12 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         cam: {
           ...(cameraRig.debug?.() ?? {}),
           aiming: pawnAiming,
+          // Aim assist has THREE independent ways to be silent — switched off,
+          // no weapon out, nothing inside the cone — and on screen all three
+          // look exactly like a stick that is simply hard to aim. `null` here
+          // says "helping with nothing right now", which is the reading that
+          // separates "it is off" from "it is on and found no target".
+          assist: input.assist.debug(),
           clipEnt: camClipEnt,
           locked: input.locked,
           engaged: input.engaged,

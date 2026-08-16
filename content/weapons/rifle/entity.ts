@@ -21,7 +21,13 @@ import {
   PISTOL_SUPPORT_ROT,
   TOSS_SPEED,
   WeaponFlags,
+  askReload,
   fireShot,
+  reloadWeight,
+  startReload,
+  tickReload,
+  type MagSpec,
+  type MagState,
 } from '../kit'
 
 // --- Rifle: the long two-hander FIRES now — full-auto, a
@@ -74,15 +80,27 @@ const RECOIL_DECAY = 0.88 // slower recovery than the pistol — bursts, not hos
 const HIP_SPREAD = 0.028
 const AIM_SPREAD = 0.004 // near-true aimed — rifle-tight, not laser (deagle keeps the 0)
 const MOVE_BLOOM = 0.004
-const MAG_SIZE = 30
-const RELOAD_TICKS = 90 // ~1.5 s
+// The reload pose: the rifle comes off the across-the-body carry, squares up
+// a little and rolls the magwell out to meet the support hand. Less cant than
+// the pistol's — a rifle is worked with two hands and barely turns.
+const RELOAD_HOLD: V3 = [0.02, 0.14, -0.3]
+const RELOAD_HOLD_CROUCHED: V3 = [0.02, 0.035, -0.34] // rides the centre sink like the carry
+const RELOAD_YAW = 0.34 // squared up from RIFLE_YAW's 0.75 across the body
+const RELOAD_TILT = -0.22 // muzzle just below level
+const RELOAD_CANT = 0.5 // magwell over toward the off hand
 const FALLOFF = { falloffNear: 35, falloffFar: 120, falloffFloor: 0.65 }
 
 // The rifle's own action namespace (per-def).
 export const ACTION_FIRE = 1
 export const ACTION_RELOAD = 2
 
-interface RifleState {
+// The magazine — mechanism from the kit, numbers from the gun. The deagle's
+// entity has the why for the two lengths; the rifle pays more for both (a
+// longer gun with a longer magazine) and more again for running dry, where
+// the bolt has to be released on top of the swap.
+const MAG: MagSpec = { size: 30, ticks: 90, emptyTicks: 120, action: ACTION_RELOAD }
+
+interface RifleState extends MagState {
   recoil: number
   aimW: number
   /** Eased carry↔point-shoot raise (hip-fire; aim overrides). Holder-only
@@ -97,8 +115,6 @@ interface RifleState {
   shotFrom: V3
   shotTo: V3
   shotHit: number
-  mag: number
-  reload: number
   /** Flashlight latch (F) — OFF at spawn, persists through stow/drop like
    *  the mag (the deagle has the full why). */
   light: boolean
@@ -106,7 +122,7 @@ interface RifleState {
 
 /** Carry↔shoulder pin — shared by onUse (holder, + recoil/draw) and
  *  onDerivePlacement (remotes, recoil-free), so both agree. */
-function pinPose(bodyPos: V3, yawQ: Q4, look: Q4, crouched: boolean, aimW: number, hipW: number, recoil: number, tick: number): { pos: V3; rot: Q4 } {
+function pinPose(bodyPos: V3, yawQ: Q4, look: Q4, crouched: boolean, aimW: number, hipW: number, recoil: number, tick: number, reloadW = 0): { pos: V3; rot: Q4 } {
   let holdRot = qMul(yawQ, qMul(qAxisAngle([0, 1, 0], RIFLE_YAW), qAxisAngle([1, 0, 0], RIFLE_TILT + recoil * 0.3)))
   let holdPos = vAdd(bodyPos, qRotate(yawQ, crouched ? RIFLE_HOLD_CROUCHED : RIFLE_HOLD))
   if (hipW > 0) {
@@ -122,7 +138,17 @@ function pinPose(bodyPos: V3, yawQ: Q4, look: Q4, crouched: boolean, aimW: numbe
   const shoulder = vAdd(bodyPos, qRotate(yawQ, crouched ? AIM_SHOULDER_CROUCHED : AIM_SHOULDER))
   const aimPos = vAdd(shoulder, qRotate(aimRot, vAdd(AIM_EXTEND, [0, 0, recoil * 0.06])))
   const blend = smoothstep(aimW)
-  return { pos: vLerp(holdPos, aimPos, blend), rot: qNlerp(holdRot, aimRot, blend) }
+  const pos = vLerp(holdPos, aimPos, blend)
+  const rot = qNlerp(holdRot, aimRot, blend)
+  if (reloadW <= 0) return { pos, rot } // …and the untouched pose stays byte-identical
+  // OUTSIDE the hip↔aim blend, like the deagle's: the reload should read the
+  // same whichever stance you asked from.
+  const reloadRot = qMul(
+    qMul(yawQ, qAxisAngle([0, 1, 0], RELOAD_YAW)),
+    qMul(qAxisAngle([1, 0, 0], RELOAD_TILT), qAxisAngle([0, 0, 1], RELOAD_CANT)),
+  )
+  const reloadPos = vAdd(bodyPos, qRotate(yawQ, crouched ? RELOAD_HOLD_CROUCHED : RELOAD_HOLD))
+  return { pos: vLerp(pos, reloadPos, reloadW), rot: qNlerp(rot, reloadRot, reloadW) }
 }
 
 export default defineEntity({
@@ -170,9 +196,10 @@ export default defineEntity({
     shotFrom: [0, 0, 0],
     shotTo: [0, 0, 0],
     shotHit: 0,
-    mag: MAG_SIZE,
-    magSize: MAG_SIZE, // static, but the HUD contract reads it generically
+    mag: MAG.size,
+    magSize: MAG.size, // static, but the HUD contract reads it generically
     reload: 0,
+    reloadLen: 0,
     light: false, // flashlight ships OFF — the player asks for it
   }),
   onUse: (ctx: Ctx, w: WielderCtx): void => {
@@ -181,6 +208,21 @@ export default defineEntity({
     if (w.drop) {
       gun.setVelocity(vAdd(w.vel, vAdd(vScale(w.fwd, TOSS_SPEED * 0.8), [0, 2.5, 0])))
       gun.setAngvel([2, 0, 0])
+      return
+    }
+
+    if (w.stow) {
+      // PUT AWAY — the switch goes off with it.
+      //
+      // A notification, not a drive (see `WielderCtx.stow`): settle and
+      // return, and deliberately WITHOUT touching `lastUseTick`, so the next
+      // draw still reads as a fresh equip and plays its sweep.
+      //
+      // The beam is already gated on being wielded, so a latch that survived
+      // the holster was invisible right up until you drew the gun again and it
+      // came out lit — and the lens kept glowing on your hip in the meantime.
+      st.light = false
+      ctx.setAnim(0, 0)
       return
     }
     if (ctx.tick - st.lastUseTick > 1) {
@@ -201,6 +243,9 @@ export default defineEntity({
     if (w.light) st.light = !st.light
     ctx.setAnim(0, st.light ? WeaponFlags.LIGHT : 0)
 
+    // R: reload EARLY — the kit owns the rule, the gun owns what counts as busy.
+    askReload(ctx, st, MAG, w.reload === true, st.drawTicks > 0)
+
     st.recoil *= RECOIL_DECAY
     // Snap the geometric tails to their limits: the ease never reaches them,
     // so a resting gun otherwise multiplies denormals forever and its state
@@ -217,7 +262,7 @@ export default defineEntity({
     if (st.hipW < 1e-4) st.hipW = 0
     else if (st.hipW > 1 - 1e-4) st.hipW = 1
 
-    const base = pinPose(w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, st.hipW, st.recoil, ctx.tick)
+    const base = pinPose(w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, st.hipW, st.recoil, ctx.tick, reloadWeight(st.reload, st.reloadLen))
     let pos = base.pos
     let rot = base.rot
     if (st.drawTicks > 0) {
@@ -232,17 +277,12 @@ export default defineEntity({
     gun.setAngvel([0, 0, 0])
 
     if (st.fireCooldown > 0) st.fireCooldown--
-    if (st.reload > 0) {
-      // Last-round reloads start at RELOAD_TICKS+1 and announce HERE, one
-      // tick after the shot (same-tick would stomp the FIRE edge on the lane).
-      if (st.reload === RELOAD_TICKS + 1) ctx.triggerAnim(ACTION_RELOAD)
-      if (--st.reload === 0) st.mag = MAG_SIZE
-    }
+    tickReload(ctx, st, MAG)
     // FULL-AUTO: no edge detect — a held trigger fires on every cooldown beat.
     if (w.use && st.fireCooldown === 0 && st.reload === 0) {
       if (st.mag === 0) {
-        st.reload = RELOAD_TICKS
-        ctx.triggerAnim(ACTION_RELOAD)
+        // A dry trigger is still a player asking to reload (deagle's why).
+        startReload(ctx, st, MAG)
       } else {
         st.fireCooldown = FIRE_COOLDOWN_TICKS
         st.recoil = Math.min(st.recoil + RECOIL_KICK, RECOIL_MAX)
@@ -270,7 +310,7 @@ export default defineEntity({
         st.shotTo = res.to
         st.shotHit = res.hit
         ctx.triggerAnim(ACTION_FIRE)
-        if (st.mag === 0) st.reload = RELOAD_TICKS + 1
+        if (st.mag === 0) startReload(ctx, st, MAG, true)
       }
     }
   },
@@ -281,7 +321,8 @@ export default defineEntity({
     st.aimW += ((w.aim ? 1 : 0) - st.aimW) * AIM_EASE
     if (st.aimW < 1e-4) st.aimW = 0
     else if (st.aimW > 1 - 1e-4) st.aimW = 1
-    // hipW 0: point-shoot is holder-only flourish, like recoil and the draw.
+    // hipW 0 and reloadW 0: holder-only flourishes, like recoil and the draw
+    // — the deagle's entity has why a replica cannot see the reload yet.
     return pinPose(w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, 0, 0, ctx.tick)
   },
 })

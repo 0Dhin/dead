@@ -7,9 +7,15 @@ input layer is shaped this way read
 addenda are corrections made against real hardware and are the faster read
 before changing anything near engagement.
 
-The bindings/keybinds half — adding a verb, adding a setting, what the menu
-does — is in [ui.md](ui.md). This doc is the **device**: reading it,
-diagnosing it, and the traps that only appear with one in your hands.
+The bindings half — adding a verb, adding a setting, what the menu does — is in
+[ui.md](ui.md). This doc is the **device**: reading it, diagnosing it, and the
+traps that only appear with one in your hands.
+
+**Where a player finds all of this:** Settings → Controls → **Gamepad**. Every
+pad setting and every pad binding is on that one page, and the strip opens on it
+by itself when a controller is what you are holding
+([ADR 0022](decisions/0022-controls-are-split-by-device.md)). Its keyboard twin
+holds the mouse half; the two share nothing but Invert Y.
 
 ---
 
@@ -22,7 +28,9 @@ diagnosing it, and the traps that only appear with one in your hands.
 | `input/engagement.ts` | Whether input reaches the sim at all. Four transitions, and every one of them was a bug first. |
 | `input/capture.ts` | Reading the next button press so it can be bound. |
 | `input/rumble.ts` | Haptics, and the scheduling problem they hide. |
+| `input/aim-assist.ts` | ([ADR 0019](decisions/0019-aim-assist-moves-the-crosshair.md)) Making a stick accurate: friction near a target, and a pull GATED on the stick moving. |
 | `input/input.ts` | Assembles all of it into one `InputFrame` per tick. |
+| `input/actions.ts` | ([ADR 0021](decisions/0021-a-mode-owns-its-inputs.md)) Contexts, and the three payload shapes an action can carry. |
 
 `stock.ts` holds the default scheme; `content/ui/bindings.view.ts` is where
 **this game** would override it.
@@ -121,6 +129,86 @@ string and whether `xpad` bound.
 
 ---
 
+## Driving
+
+The layout is GTA's, because that is the one every player already has in their
+thumbs ([ADR 0021](decisions/0021-a-mode-owns-its-inputs.md)):
+
+| | Pad | Key |
+|---|---|---|
+| Accelerate | **RT** (analog) | W |
+| Brake / reverse | **LT** (analog) | S |
+| Steer | **L-stick X only** | A / D |
+| Handbrake | RB | Space |
+| Boost | A | Shift |
+| Horn | L3 | H |
+| Headlights | D-Right | F |
+| Flip upright | D-Up | X |
+| Unhitch | D-Down | T |
+| Exit | X | E |
+
+**The on-foot layout is untouched**, and that is a decision rather than an
+oversight: GTA's on-foot scheme is the odd one out (X jumps, tapping A
+sprints), and every other shooter's muscle memory is worth more than
+consistency with one game.
+
+**Analog throttle is the whole feature.** A trigger is the only analog pedal a
+pad has, and `GamepadReader.analog()` is what reads it — a digital throttle is
+the loudest tell that a game was built for a keyboard, and no tuning under it
+helps, because the pedal is a switch. Only an `axis` action reads travel; a
+verb still thresholds, so a half-pull is genuinely not a trigger pull.
+
+**`vehicle` is EXCLUSIVE**, which is what frees the buttons: while driving, no
+on-foot verb is read at all, so RT can be the trigger in one mode and the
+accelerator in the other without `conflicts()` being wrong about it. Verbs that
+survive every mode (menu, dev panel, camera) name each context in the table.
+
+**Nothing about the vehicle costs engine surface.** The handbrake is still the
+pawn's `JUMP` bit and the horn is `THROW`; a bit means whatever the possessed
+thing says it means. Only `slot` and `DROP` — the two genuinely new payloads,
+both for items — are new frame fields.
+
+## Items, and what a pad does differently
+
+A desktop gets the digit row: **1/2/3 is "that slot ↔ my hands"**, which covers
+draw, put-back, swap and taking worn gear off. A pad has no digits and, after
+this pass, **no free buttons at all during play** — so it answers the same
+question with the affordances it has:
+
+| | Pad | Key |
+|---|---|---|
+| Pick an item | **D-Down** cycles to the next occupied slot | 1 / 2 / 3 |
+| Drop it | **hold R3** | hold R |
+| Reload | **tap X** | R |
+| Interact | **hold X** | E |
+
+Two things worth knowing before moving either:
+
+- **The cycle is resolved in the SIM**, not here. `InputFrame.slot` carries
+  `-1` and the wearer works out what is actually occupied — a client that
+  guessed would disagree with the hub the first time a pickup was in flight.
+- **The drop is a long press on both devices**, and the hold is a GUARD rather
+  than a way to save a button: it is the one item verb you cannot take back in
+  a hurry. On R3 it earns its keep twice, since an accidental stick click then
+  does nothing at all.
+- **RELOAD took the tap of both of them**, which is the one place this scheme
+  spends a collision deliberately. `R` and `X` are the genre's two reload
+  inputs and a player presses them without deciding to, so the verb that has to
+  be free of thought got them and the two verbs already there moved onto the
+  HOLD of the same input (`ActionSpec.pair`). On the pad that also means
+  interact is a hold — which is what every console shooter does, and which buys
+  something back: you can no longer swap guns by mistake while reaching for a
+  reload. **The tap half fires on the way to the hold**, so holding X to board
+  a truck starts a reload first; it freezes when the weapon stows and resumes
+  on the draw, which is why the pair is only ever safe with the recoverable
+  verb on the tap.
+
+**The digit row was not free** — `ToolController` held it unconditionally for
+grab/place/delete. Building is a mode now (`build`, on `B`), so the digits
+belong to whichever mode is up.
+
+---
+
 ## What will bite you
 
 **Pointer lock is not what decides whether input reaches the sim.** `engaged` is
@@ -187,6 +275,23 @@ blind. `reach` reached the same conclusion from the other side and chose a rate;
 the shared rule is that the pad gets its own verb rather than emulating a wheel
 badly.
 
+**Aim assist moves the CROSSHAIR, never the bullet**
+([ADR 0019](decisions/0019-aim-assist-moves-the-crosshair.md)). The industry
+default — widening the hit test so a near-miss lands — is unavailable here:
+ADR 0014's contract is that ballistics are aim-true, so a fat hit cone makes
+the crosshair lie, and it is sim code besides. Friction plus an input-gated
+pull do the job while staying client-side, which is also why they cannot
+desync. **The pull is zero while the stick is at rest**, and that one property
+is the difference between an accurate stick and a possessed camera.
+
+**A writer with only one of its two consumers is invisible.** `sensScale` — the
+aim-down-sights tighten — was set every frame by the app and read only by the
+mousemove handler, so **ADS did nothing at all on a pad**, through every
+session that called controller support finished. Exactly the shape of the four
+settings that had a reader and no call site, and neither shape has a type that
+can catch it. When you add a situational input scale, grep for every path that
+should multiply by it.
+
 **Camera framing sits on VIEW, not R3, and the reason is easy to tidy away.**
 R3 is a click on the stick that aims, so a mid-fight press costs a little
 accuracy in a game whose whole weapon story is that the crosshair is the truth
@@ -226,21 +331,28 @@ Logic is covered headlessly. Feel is not, and no test will settle any of it:
   silently fails to mantle. Sim code: the fix moves the CONTENT stamp and wants
   the goldens checked rather than assumed.
 
+- **Every aim-assist number** — the cone, the friction depth, the pull gain
+  and above all `STICKY` — is a first guess with a defensible shape and no
+  hand behind it. The selection problem this feature actually has only exists
+  in a crowd, so the test is: stand in a horde, sweep across it, and see
+  whether the reticle picks one body and holds it or tears between three.
 - **The three framing distances** (`FRAMINGS`) are first guesses read off
   `camera.ts`'s own framing window, not off a screen. At the wide setting a
   canonical pawn is ~14 % of screen height at FOV 75 — legible, but small if
   what you want is to look at your character rather than at your situation.
   The honest range is 5–8.5 m.
 
+- **The whole driving layout**, which is arithmetic off GTA's and has not been
+  held. Analog throttle is the one to feel first: feather RT and confirm it is
+  not a switch. Then whether the handbrake wants RB or A, and whether the horn
+  earns L3.
+- **Hold-to-drop at 320 ms** (`LONG_PRESS_MS`). Long enough not to fire on a
+  deliberate tap, short enough that a player who means it does not think the
+  button is broken — a guess, on both counts.
+
 The remaining known gaps are in [PLAN.md](../PLAN.md) §2.5. Ranked by what
 strands a player rather than by effort:
 
-1. **Aim assist does not exist**, and a twin-stick player in a shooter is
-   strictly worse off than a mouse player without it. The seam is already
-   there and already used — `InputController.lookScale`, which ADS tightens
-   every frame — and it is client-side, so it cannot desync.
-2. **Pad driving.** The `vehicle` context is declared and never pushed, and
-   `content/vehicles/kit.ts` reads `-move[2]` as throttle, so on a pad you
-   accelerate and steer with one stick.
-3. **Trailer unhitch is keyboard-only** — hitch it on a pad and you own it.
-4. Then: no outer deadzone, and the glyphs are hardcoded Xbox.
+1. **A weapon wheel.** The pad cycles items on D-Down, which is the honest
+   answer for three slots and stops being one at six.
+2. Then: no outer deadzone, and the glyphs are hardcoded Xbox.

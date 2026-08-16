@@ -20,8 +20,18 @@ import { PadCapture, type ActionMap, type Binding, type DeviceKind } from '@schi
 import {
   clampOffset,
   menuChrome,
+  focusIdOf,
   menuFocus,
+  parseFocus,
+  entryFocus,
+  sliderTrack,
+  dragTo,
+  scrollThumb,
+  withScrollGutter,
+  withSubtabs,
+  pageTo,
   readableColumn,
+  revealNext,
   rowCapacity,
   rowsIn,
   controlRow,
@@ -29,17 +39,55 @@ import {
 } from '../layout/menu.view'
 import { menuResponsive, uiScale } from '../layout/scale.view'
 import { isFocusable, type MenuRow, type TabModel } from './tabs.view'
-import { INK, INK_FAINT, SPACE, TYPE } from '../tokens.view'
+import { INK, INK_FAINT, SPACE, TRACK, TYPE } from '../tokens.view'
 import { BUTTON_MARGIN, MENU_BUTTON_SIZE } from '../layout/hud.view'
 import { label, name, railFill, row as rowChrome, rule, sectionHead, title, value } from '../paint/chrome.view'
-import { drawClipped, line, outline } from '@schizo/ui'
+import { drawClipped, outline } from '@schizo/ui'
 import { font } from '../tokens.view'
+
+/**
+ * Rows a wheel notch moves.
+ *
+ * One row per notch is what this had and it is why a long list felt like it
+ * could not be scrolled: a Controls page runs to fifty-odd rows, so reaching
+ * the Menu group meant forty separate flicks. Three is the browser's own default
+ * for a text line and it is the number every mouse in the world has taught its
+ * owner to expect.
+ */
+const WHEEL_ROWS = 3
+
+/**
+ * Which sub-tab a device opens on, matched against the page's own LABEL.
+ *
+ * A label match rather than an index, because the shell knows nothing about
+ * what a page holds — Controls happens to be a page per device today, and the
+ * strip is a general mechanism. A category whose pages are not devices simply
+ * matches nothing and opens on its first page, which is the right answer.
+ */
+const DEVICE_PAGE: Record<DeviceKind, RegExp> = {
+  kbm: /keyboard|mouse/i,
+  pad: /gamepad|controller/i,
+}
 
 export class MenuShell {
   private panel: Panel | null = null
   open = false
   private tab = 0
   private railIndex = 0
+  /**
+   * The selected sub-tab of the current rail category (ADR 0022).
+   *
+   * Reset wherever `railIndex` moves, and seeded from the ACTIVE DEVICE the
+   * first time a category with a strip is shown — a player who has just picked
+   * up a controller and gone looking for their deadzone should not have to
+   * find the tab as well. `subSeeded` is what keeps that a default rather than
+   * a correction: once the player has chosen a page, moving the mouse must not
+   * take it away again.
+   */
+  private subIndex = 0
+  private subSeeded = false
+  /** The sub-tab strip's segments, kept for the pointer. */
+  private subRects: Rect[] = []
   private focusId: string | null = null
   private focusRect: Rect | null = null
   private graph: FocusGraph | null = null
@@ -56,11 +104,24 @@ export class MenuShell {
    */
   private rowOffset = 0
   private railOffset = 0
+  /** A scrollbar thumb being dragged, and where inside it the grab started. */
+  private grab: { which: 'row' | 'rail'; dy: number } | null = null
+  /** Set when a drag ends, so the `click` that follows does not also page. */
+  private swallowClick = false
   /** Rail rows actually drawn — the window size navigation scrolls against. */
   private railCount = 0
+  /** The scrollbar strips, kept so a click on one can page the list. Null when
+   *  the list fits and no bar was drawn. */
+  private rowBar: Rect | null = null
+  private railBar: Rect | null = null
+  /** Set by confirm on a rail category: move focus into the content as soon as
+   *  the layout knows which rows that category actually has. */
+  private enterRows = false
   private readonly nav = new NavRepeat()
   /** Non-null while a rebind row is waiting for the next input. */
   private capturing: string | null = null
+  /** Which device the open capture will accept. */
+  private captureDevice: DeviceKind = 'kbm'
   private captureOff: (() => void) | null = null
   private readonly padCapture = new PadCapture()
   /** The last bind that landed on top of another verb, shown on its own row
@@ -176,12 +237,63 @@ export class MenuShell {
     return true
   }
 
-  private moveTab(dir: number): void {
-    this.tab = (this.tab + dir + this.tabs.length) % this.tabs.length
-    this.railIndex = 0
+  /**
+   * Move the rail, and reset everything that belongs to the OLD category.
+   *
+   * One helper for four call sites (tab switch, nav, scroll, click), because a
+   * stale `subIndex` is the failure this shape exists to prevent: leave the
+   * Gamepad page of Controls, land on Graphics with `subIndex` 1, and a
+   * category that has no page 1 shows nothing at all.
+   */
+  private setRail(index: number): void {
+    this.railIndex = index
+    // A new category is a new list and a new set of pages: start both at the
+    // top rather than at whatever the last one happened to be left on.
     this.rowOffset = 0
+    this.subIndex = 0
+    this.subSeeded = false
+  }
+
+  /** This category's sub-tab labels, or none. */
+  private subLabels(): readonly string[] {
+    return this.activeTab.subtabs?.(this.railIndex) ?? []
+  }
+
+  /** Show a sub-tab. Marked SEEDED, so the active-device default stops
+   *  overriding a choice the player has now made for themselves. */
+  private selectSub(index: number): void {
+    const n = this.subLabels().length
+    if (n === 0) return
+    const next = Math.max(0, Math.min(n - 1, index))
+    if (next === this.subIndex) return
+    this.subIndex = next
+    this.subSeeded = true
+    // A different page is a different list: start it at the top rather than at
+    // whatever offset the last one was scrolled to.
+    this.rowOffset = 0
+    this.bump()
+  }
+
+  private moveTab(dir: number): void {
+    this.selectTab((this.tab + dir + this.tabs.length) % this.tabs.length)
+  }
+
+  /**
+   * Show a tab. The one path — LB/RB, confirm on a focused tab, and a click all
+   * come through here, so they cannot drift into three slightly different
+   * resets.
+   *
+   * `keepFocus` holds the focus on the tab bar, which is what the player who
+   * navigated UP to the bar and pressed confirm means: they are browsing tabs
+   * and want to keep browsing. LB/RB and a click both drop focus instead —
+   * neither of those put the player on the bar in the first place.
+   */
+  private selectTab(index: number, keepFocus = false): void {
+    this.tab = Math.max(0, Math.min(this.tabs.length - 1, index))
+    this.setRail(0)
     this.railOffset = 0
-    this.focusId = null
+    this.focusId = keepFocus ? focusIdOf('tab', this.tab) : null
+    this.focusRect = null
     this.nav.reset()
     this.bump()
   }
@@ -192,8 +304,9 @@ export class MenuShell {
     // Left/right on a focused CONTROL adjusts it rather than moving away from
     // it. That is the console convention and it is what makes a slider usable
     // with a stick at all — there is no second axis to drag.
-    if ((dir === 'left' || dir === 'right') && this.focusId?.startsWith('row:')) {
-      const r = this.rows[this.rowOffset + Number(this.focusId.slice(4))]
+    const here = parseFocus(this.focusId)
+    if ((dir === 'left' || dir === 'right') && here?.kind === 'row') {
+      const r = this.rows[this.rowOffset + here.index]
       if (r?.kind === 'control' && this.adjust(r.control, dir === 'right' ? 1 : -1)) {
         this.bump()
         return
@@ -208,24 +321,35 @@ export class MenuShell {
     // and HUD were unreachable by any input. Both lists need this; the first
     // cut only gave it to the rows.
     if (dir === 'down' || dir === 'up') {
-      const scrolled = this.focusId?.startsWith('row:')
-        ? this.scrollList(dir, Number(this.focusId.slice(4)), this.rowRects.length, this.rows.length, 'row')
-        : this.focusId?.startsWith('rail:')
-          ? this.scrollList(dir, Number(this.focusId.slice(5)), this.railCount, this.activeTab.rail.length, 'rail')
-          : false
+      const scrolled =
+        here?.kind === 'row'
+          ? this.scrollList(dir, here.index, this.rowRects.length, this.rows.length, 'row')
+          : here?.kind === 'rail'
+            ? this.scrollList(dir, here.index, this.railCount, this.activeTab.rail.length, 'rail')
+            : false
       if (scrolled) return
     }
-    const from = this.focusId ?? g.first()
+    // `entryFocus`, not `g.first()`: the latter is the top-left node and that
+    // is always a tab, so the first press on a fresh screen used to jump up
+    // into the tab bar instead of into the page.
+    const from = this.focusId ?? entryFocus(g)
     if (from === null) return
     const next = this.focusId === null ? from : g.next(from, dir)
     if (next !== null) {
       this.focusId = next
       this.focusRect = g.node(next)?.rect ?? null
-      if (next.startsWith('rail:')) {
-        this.railIndex = this.railOffset + Number(next.slice(5))
-        // A new category is a new list: start it at the top rather than at
-        // whatever offset the last one happened to be scrolled to.
-        this.rowOffset = 0
+      const to = parseFocus(next)
+      if (to?.kind === 'rail') {
+        this.setRail(this.railOffset + to.index)
+      } else if (to?.kind === 'sub') {
+        // SELECTION FOLLOWS FOCUS, exactly as it does one level left on the
+        // rail — a sub-tab is a refinement WITHIN a page, not a jump to a
+        // different one, so arriving on it should show it. The top tab bar
+        // deliberately does not work this way (it needs confirm) because
+        // switching tabs is the bigger move; this is the smaller one, and
+        // making a pad player press A after navigating to a two-item strip is
+        // a step that buys nothing.
+        this.selectSub(to.index)
       }
       this.bump()
     }
@@ -240,20 +364,37 @@ export class MenuShell {
    */
   private scrollList(dir: Dir, visible: number, shown: number, total: number, which: 'row' | 'rail'): boolean {
     const offset = which === 'row' ? this.rowOffset : this.railOffset
-    let next = offset
-    if (dir === 'down' && visible >= shown - 1 && offset + shown < total) next = offset + 1
-    else if (dir === 'up' && visible <= 0 && offset > 0) next = offset - 1
-    else return false
+    // A row is skippable (group headings are not focusable); a rail entry never
+    // is. One call for both, because the difference between the two lists is
+    // entirely this predicate — and the row half is where the bug lived: an
+    // edge test written as "focus is on the last VISIBLE row" can never fire
+    // when that row is a heading, which is most of the time on a page that
+    // opens with one.
+    const step = revealNext(
+      dir === 'down' ? 1 : -1,
+      { offset, visible, shown, total },
+      which === 'row' ? (i) => { const r = this.rows[i]; return r !== undefined && isFocusable(r) } : () => true,
+    )
+    if (step === null) return false
 
     if (which === 'row') {
-      this.rowOffset = next
+      this.rowOffset = step.offset
     } else {
-      this.railOffset = next
+      this.railOffset = step.offset
       // The rail's SELECTION follows its focus, so scrolling it also changes
       // which category is showing — and a new category starts at the top.
-      this.railIndex = next + visible
-      this.rowOffset = 0
+      this.setRail(step.offset + step.visible)
     }
+    // Focus follows to where the target LANDED. It used to stay put and let
+    // the content slide under it, which is right when the step is one row and
+    // wrong once the window can move by more than that: the cursor would end
+    // up on whatever happened to arrive under it, heading included.
+    this.focusId = focusIdOf(which, step.visible)
+    // Row rects are fixed SLOTS — slot 3 is slot 3 whatever the list is
+    // scrolled to — so the rect is known without waiting for the repaint. The
+    // rail's visible index never changes here (its entries are all focusable,
+    // so the step is always one), which is why it keeps the rect it had.
+    if (which === 'row') this.focusRect = this.rowRects[step.visible] ?? this.focusRect
     this.bump()
     return true
   }
@@ -282,15 +423,74 @@ export class MenuShell {
     }
   }
 
+  /**
+   * A click ON a slider's track sets it to that position.
+   *
+   * Sliders were the one control kind a mouse could not work at all: `activate`
+   * answers for toggles, choices and rebinds, and simply returned for a slider,
+   * so clicking "Look sensitivity" did nothing and the only way to move any of
+   * the six sliders was the arrow keys. Nothing said so — the row highlighted,
+   * accepted the click, and stayed where it was.
+   *
+   * Position rather than a step, because that is what a track affords: the bar
+   * is drawn as a proportion, so clicking two-thirds along it means two-thirds.
+   * Snapped to the control's own step, so a click cannot produce a value the
+   * arrow keys could never reach.
+   *
+   * Returns false for anything that is not a slider, or for a click that landed
+   * on the row but off the track — the label half is not a scrubbing surface.
+   */
+  private setSliderAt(rowIndex: number, panelX: number): boolean {
+    const model = this.rows[this.rowOffset + rowIndex]
+    const rr = this.rowRects[rowIndex]
+    if (!model || !rr || model.kind !== 'control' || model.control.kind !== 'slider') return false
+    const track = sliderTrack(rr)
+    // A track is 4 px tall and would be a cruel target at its literal height,
+    // so the WHOLE row height is live over the track's horizontal span. Missing
+    // a slider you are plainly pointing at is worse than a slightly generous
+    // grab.
+    if (panelX < track.x || panelX > track.x + track.w) return false
+    const c = model.control
+    const t = Math.max(0, Math.min(1, (panelX - track.x) / Math.max(1e-6, track.w)))
+    const raw = c.min + t * (c.max - c.min)
+    const stepped = c.min + Math.round((raw - c.min) / c.step) * c.step
+    c.set(Number(Math.max(c.min, Math.min(c.max, stepped)).toFixed(4)))
+    return true
+  }
+
   private activate(): void {
-    if (!this.focusId) return
-    if (this.focusId.startsWith('rail:')) {
-      this.railIndex = this.railOffset + Number(this.focusId.slice(5))
-      this.rowOffset = 0
+    const at = parseFocus(this.focusId)
+    if (!at) return
+    // A FOCUSED TAB IS SELECTABLE. LB/RB cycle the bar, but the tabs are in the
+    // focus graph and draw a focus outline, so navigating up into one and
+    // pressing confirm has to do the obvious thing — and it used to fire a
+    // settings row instead, because `'tab:'` and `'row:'` are the same length
+    // and the row branch read the index straight out of it.
+    if (at.kind === 'tab') {
+      this.selectTab(at.index, true)
+      return
+    }
+    if (at.kind === 'sub') {
+      this.selectSub(at.index)
+      return
+    }
+    if (at.kind === 'rail') {
+      // CONFIRM ON A CATEGORY ENTERS IT. Moving focus down the rail already
+      // switches which category is showing (the rail's selection follows its
+      // focus), so confirm doing only that was a button that visibly did
+      // nothing — you pressed A on "Controls", the screen did not change,
+      // and the only way in was to guess that RIGHT was the way in.
+      this.setRail(this.railOffset + at.index)
+      // The rows for the new category do not exist yet — `frame` recomputes
+      // them and `paint` rebuilds the graph — so the move is deferred to the
+      // layout, where "the first row that can actually take focus" is a
+      // question with an answer. A note (a section heading) is not focusable,
+      // and the first row of a category is often exactly that.
+      this.enterRows = true
       this.bump()
       return
     }
-    const r = this.rows[this.rowOffset + Number(this.focusId.slice(4))]
+    const r = this.rows[this.rowOffset + at.index]
     if (!r) return
     if (r.kind === 'action') {
       r.run()
@@ -305,7 +505,7 @@ export class MenuShell {
       this.adjust(r.control, 1)
       this.bump()
     } else if (r.control.kind === 'rebind') {
-      this.startCapture(r.control.action)
+      this.startCapture(r.control.action, r.control.device)
     }
   }
 
@@ -319,17 +519,36 @@ export class MenuShell {
    * before anything else does. Escape cancels; it is the one key that can
    * never be bound, which is fine because the browser eats it anyway.
    */
-  private startCapture(action: string): void {
+  private startCapture(action: string, device: DeviceKind): void {
     this.capturing = action
+    this.captureDevice = device
     this.padCapture.reset()
     this.conflict = null
     this.bump()
+    // DEVICE-LOCKED (ADR 0022). The row lives on a device's page, shows that
+    // device's binding, and now accepts only that device's input — so a rebind
+    // can no longer change something the row it was started from cannot draw.
+    // A pad's triggers rest near zero rather than at it, so an unlocked
+    // capture on the keyboard page could be finished by a drifting controller
+    // sitting on a desk.
     const onKey = (e: KeyboardEvent): void => {
+      // Escape cancels on BOTH pages. It is the one key that can never be
+      // bound (the browser eats it), and on the pad page it is the only cancel
+      // a keyboard owner has — leaving them the 5 s timeout would be worse
+      // than what this replaced.
+      if (e.code === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        this.finishCapture(null)
+        return
+      }
+      if (device !== 'kbm') return
       e.preventDefault()
       e.stopPropagation()
-      this.finishCapture(e.code === 'Escape' ? null : { device: 'key', code: e.code })
+      this.finishCapture({ device: 'key', code: e.code })
     }
     const onMouse = (e: MouseEvent): void => {
+      if (device !== 'kbm') return
       e.preventDefault()
       e.stopPropagation()
       this.finishCapture({ device: 'mouse', code: e.button })
@@ -345,6 +564,11 @@ export class MenuShell {
   /** The pad's half of a capture, and the deadline. Polled from `update`
    *  because a gamepad fires no events for a listener to hang off. */
   private pollCapture(dt: number, map: ActionMap): void {
+    // A KEYBOARD capture has nothing to poll and no deadline to run: its
+    // listeners end it, Escape included. Ticking the pad's clock here would
+    // print a countdown on a row that does not expire, and repaint every frame
+    // to animate it.
+    if (this.captureDevice !== 'pad') return
     const b = this.padCapture.poll(map.pad, dt)
     if (b) {
       this.finishCapture(b)
@@ -392,26 +616,211 @@ export class MenuShell {
 
   // --- pointer ----------------------------------------------------------
 
+  /**
+   * A click on either scrollbar strip pages that list — the classic
+   * above-the-thumb / below-the-thumb behaviour.
+   *
+   * Paging rather than jumping to where the click landed: a windowed list here
+   * moves past a fixed cursor, and teleporting the content most of a list away
+   * loses the reader's place in a way a page does not.
+   */
+  private pageBars(px: number, py: number): boolean {
+    const inBar = (bar: Rect | null): boolean =>
+      bar !== null && px >= bar.x - SPACE.s2 && px <= bar.x + bar.w + SPACE.s2 && py >= bar.y && py <= bar.y + bar.h
+    if (inBar(this.rowBar)) {
+      const thumb = scrollThumb(this.rowBar!, this.rowOffset, this.rowRects.length, this.rows.length)
+      if (thumb) {
+        this.rowOffset = pageTo(thumb, py, this.rowOffset, this.rowRects.length, this.rows.length)
+        this.bump()
+      }
+      return true
+    }
+    if (inBar(this.railBar)) {
+      const total = this.activeTab.rail.length
+      const thumb = scrollThumb(this.railBar!, this.railOffset, this.railCount, total)
+      if (thumb) {
+        this.railOffset = pageTo(thumb, py, this.railOffset, this.railCount, total)
+        this.bump()
+      }
+      return true
+    }
+    return false
+  }
+
+  /**
+   * The wheel turned over an open menu: scroll whichever list is under the
+   * cursor.
+   *
+   * Returns true when it consumed the wheel, which is what stops the game
+   * camera zooming behind the screen. It scrolls rather than moving focus,
+   * which is the distinction the whole windowed-list design already makes: the
+   * list moves past a fixed cursor.
+   *
+   * WHICHEVER LIST, not always the rows. A Controls page runs to fifty-odd
+   * rows and the rail can outgrow its window too, and a wheel that only ever
+   * moves one of two visible lists is a wheel that appears broken half the
+   * time — the player is pointing at the thing they want to move.
+   *
+   * The position is optional because a wheel event does not carry one on every
+   * path; with none, the rows are the better guess (they are the longer list,
+   * and the one a mouse could not otherwise reach past).
+   */
+  wheel(dir: number, clientX?: number, clientY?: number, domRect?: DOMRect): boolean {
+    if (!this.open || this.capturing !== null) return false
+    const overRail =
+      clientX !== undefined && clientY !== undefined && domRect !== undefined && this.railBar !== null
+        ? this.isOverRail(clientX, clientY, domRect)
+        : false
+    const step = dir * WHEEL_ROWS
+    if (overRail) this.scrollTo('rail', this.railOffset + step)
+    else this.scrollTo('row', this.rowOffset + step)
+    // Consumed even when it did not move: the wheel landed on the menu, and
+    // letting it fall through at the end of a list would zoom the camera the
+    // player cannot see.
+    return true
+  }
+
+  /** Is this client point in the rail's column (its list OR its bar)? The
+   *  rail's own rect is not kept, so the bar's x span plus the list to its
+   *  left is what defines the column. */
+  private isOverRail(clientX: number, clientY: number, domRect: DOMRect): boolean {
+    const hit = panelAt(this.surface, clientX, clientY, domRect)
+    if (!hit || hit.panel !== this.panel || this.railBar === null) return false
+    return hit.x <= this.railBar.x + this.railBar.w
+  }
+
+  /** Move a windowed list, clamped, repainting only if it actually moved. */
+  private scrollTo(which: 'row' | 'rail', to: number): void {
+    const [shown, total] =
+      which === 'row'
+        ? [this.rowRects.length, this.rows.length]
+        : [this.railCount, this.activeTab.rail.length]
+    const next = Math.max(0, Math.min(Math.max(0, total - shown), to))
+    if (which === 'row' ? next === this.rowOffset : next === this.railOffset) return
+    if (which === 'row') this.rowOffset = next
+    else this.railOffset = next
+    this.bump()
+  }
+
+  /**
+   * Mouse pressed: if it landed on a scrollbar THUMB, take hold of it.
+   *
+   * Dragging is what "scrollbar" means to a mouse, and it was the one thing
+   * these bars could not do — the wheel was dead (the input layer's wheel
+   * listener was gated on pointer lock, which the menu releases by opening),
+   * so a long list left clicking the track to page as the only route, one
+   * window at a time.
+   *
+   * Only the thumb grabs. A press on the TRACK still pages on release, which
+   * is the classic behaviour and the reason the two are different gestures.
+   */
+  grabBar(clientX: number, clientY: number, domRect: DOMRect): boolean {
+    if (!this.open || !this.panel || this.capturing !== null) return false
+    const hit = panelAt(this.surface, clientX, clientY, domRect)
+    if (!hit || hit.panel !== this.panel) return false
+    for (const which of ['row', 'rail'] as const) {
+      const bar = which === 'row' ? this.rowBar : this.railBar
+      if (bar === null) continue
+      const [shown, total] =
+        which === 'row'
+          ? [this.rowRects.length, this.rows.length]
+          : [this.railCount, this.activeTab.rail.length]
+      const thumb = scrollThumb(bar, which === 'row' ? this.rowOffset : this.railOffset, shown, total)
+      if (!thumb) continue
+      if (hit.x < bar.x - SPACE.s2 || hit.x > bar.x + bar.w + SPACE.s2) continue
+      if (hit.y < thumb.y || hit.y > thumb.y + thumb.h) continue
+      this.grab = { which, dy: hit.y - thumb.y }
+      return true
+    }
+    return false
+  }
+
+  /** Mouse moved while holding a thumb. */
+  dragBar(clientX: number, clientY: number, domRect: DOMRect): void {
+    const g = this.grab
+    if (!g || !this.panel) return
+    const hit = panelAt(this.surface, clientX, clientY, domRect)
+    if (!hit || hit.panel !== this.panel) return
+    const bar = g.which === 'row' ? this.rowBar : this.railBar
+    if (bar === null) return
+    const [shown, total] =
+      g.which === 'row'
+        ? [this.rowRects.length, this.rows.length]
+        : [this.railCount, this.activeTab.rail.length]
+    this.scrollTo(g.which, dragTo(bar, hit.y, g.dy, shown, total))
+  }
+
+  /** True while a thumb is held — the pointer belongs to the bar, not to
+   *  hover. */
+  get dragging(): boolean {
+    return this.grab !== null
+  }
+
+  /** Mouse released. Swallows the CLICK that follows a grab, or letting go on
+   *  the track would page the list you just finished dragging. */
+  releaseBar(): void {
+    if (this.grab === null) return
+    this.grab = null
+    this.swallowClick = true
+  }
+
+  /**
+   * The pointer moved. Focus follows it, so a mouse user can SEE what they are
+   * about to click.
+   *
+   * Without this the menu had exactly one hover state in it — the menu button —
+   * and every row, tab and category was a blind click: the focus outline moved
+   * only on a press or on a nav key, so the mouse had no way to ask "what is
+   * this" before committing. It is also what makes the two devices agree, since
+   * hover and focus are now the same state rather than two ideas about where
+   * the player is looking.
+   *
+   * Deliberately does NOT select anything — a hovered category is focused, not
+   * opened. Pointing at a thing is not choosing it.
+   */
+  hover(clientX: number, clientY: number, domRect: DOMRect): void {
+    if (!this.open || !this.panel || this.capturing !== null) return
+    const g = this.graph
+    if (!g) return
+    const hit = panelAt(this.surface, clientX, clientY, domRect)
+    if (!hit || hit.panel !== this.panel) return
+    const id = g.at(hit.x, hit.y)
+    if (id === null || id === this.focusId) return
+    this.focusId = id
+    this.focusRect = g.node(id)?.rect ?? null
+    this.bump()
+  }
+
   /** A click at these client coords. Returns true if the menu consumed it —
    *  which the input layer needs, or the click also grabs pointer lock and
    *  shuts the menu behind itself. */
   pointer(clientX: number, clientY: number, domRect: DOMRect): boolean {
     if (!this.open || !this.panel) return false
+    // A drag just ended on this button. The release already left the list
+    // where the player put it; paging now would undo it.
+    if (this.swallowClick) {
+      this.swallowClick = false
+      return true
+    }
     const hit = panelAt(this.surface, clientX, clientY, domRect)
     if (!hit || hit.panel !== this.panel) return false
+    // A scrollbar is checked BEFORE the focus graph: it is not a focusable
+    // node (nothing should be able to navigate onto it with a stick — the
+    // stick already scrolls by walking off the end of the list) but it is
+    // absolutely a control to a pointer.
+    if (this.pageBars(hit.x, hit.y)) return true
     const g = this.graph
     if (g) {
       const id = g.at(hit.x, hit.y)
       if (id !== null) {
         this.focusId = id
         this.focusRect = g.node(id)?.rect ?? null
-        if (id.startsWith('tab:')) {
-          this.tab = Number(id.slice(4))
-          this.railIndex = 0
-          this.focusId = null
-        } else {
-          this.activate()
-        }
+        const at = parseFocus(id)
+        if (at?.kind === 'tab') this.selectTab(at.index)
+        else if (at?.kind === 'sub') this.selectSub(at.index)
+        else if (at?.kind === 'row' && this.setSliderAt(at.index, hit.x)) {
+          // handled: a slider takes the click POSITION, not a step
+        } else this.activate()
         this.bump()
       }
     }
@@ -427,7 +836,17 @@ export class MenuShell {
   frame(device: DeviceKind): void {
     if (!this.open || !this.panel) return
     const tab = this.activeTab
-    this.rows = tab.rows(this.railIndex)
+    // THE STRIP OPENS ON THE DEVICE IN YOUR HANDS. A player who has just
+    // picked up a controller and gone looking for their deadzone should not
+    // have to find the tab as well. Once only, per category: after the player
+    // has chosen a page, brushing the mouse must not take it back.
+    const subs = this.subLabels()
+    if (!this.subSeeded && subs.length > 1) {
+      const want = subs.findIndex((l) => DEVICE_PAGE[device]?.test(l) ?? false)
+      if (want > 0) this.subIndex = want
+      this.subSeeded = true
+    }
+    this.rows = tab.rows(this.railIndex, this.subIndex)
     this.panel.paint(this.revOf(device), (ctx, w, h) => this.paint(ctx, w, h, device))
   }
 
@@ -437,6 +856,7 @@ export class MenuShell {
       this.rev,
       this.tab,
       this.railIndex,
+      this.subIndex,
       this.rowOffset,
       this.railOffset,
       device,
@@ -487,7 +907,7 @@ export class MenuShell {
     title(ctx, 'DEAD', chrome.header.x, headBase, INK)
     chrome.tabs.forEach((r, i) => {
       const on = i === this.tab
-      if (this.focusId === `tab:${i}`) outline(ctx, r, INK, 1, 2)
+      if (this.focusId === focusIdOf('tab', i)) outline(ctx, r, INK, 1, 2)
       label(ctx, this.tabs[i].label, r.x + SPACE.s2, chrome.header.y + chrome.header.h / 2 + 4, on ? INK : INK_FAINT)
       // The live tab is marked by a full-ink rule under it and weight above.
       // That is the entire selection vocabulary — there is no hue to spend.
@@ -498,17 +918,18 @@ export class MenuShell {
     rule(ctx, rect(chrome.headerFull.x, chrome.headerFull.y + chrome.headerFull.h, chrome.headerFull.w, 0), 'group')
 
     // --- rail, windowed
-    const railCap = tab.rail.length > 0 ? rowCapacity(chrome.rail) : 0
+    const railCol = withScrollGutter(chrome.rail)
+    const railCap = tab.rail.length > 0 ? rowCapacity(railCol.list) : 0
     this.railOffset = clampOffset(this.railOffset, this.railIndex, railCap, tab.rail.length)
     const railShown = tab.rail.slice(this.railOffset, this.railOffset + railCap)
-    const railRects = rowsIn(chrome.rail, railShown.length)
+    const railRects = rowsIn(railCol.list, railShown.length)
     this.railCount = railRects.length
     railRects.forEach((r, i) => {
       const abs = this.railOffset + i
-      const state = rowChrome(ctx, r, { selected: abs === this.railIndex, focused: this.focusId === `rail:${i}` })
+      const state = rowChrome(ctx, r, { selected: abs === this.railIndex, focused: this.focusId === focusIdOf('rail', i) })
       name(ctx, railShown[i], r.x + SPACE.s3, r.y + r.h / 2 + 5, r.w - SPACE.s4, state)
     })
-    moreMark(ctx, chrome.rail, this.railOffset > 0, this.railOffset + railCap < tab.rail.length)
+    this.railBar = scrollbar(ctx, railCol.bar, this.railOffset, railCap, tab.rail.length)
 
     // --- content column, minus the character well
     let content = chrome.content
@@ -533,34 +954,68 @@ export class MenuShell {
       )
     }
 
+    // --- sub-tab strip, off the top of the content column
+    const subs = this.subLabels()
+    const sub = withSubtabs(content, subs.length)
+    this.subRects = [...sub.segs]
+    sub.segs.forEach((r, i) => {
+      const on = i === this.subIndex
+      if (this.focusId === focusIdOf('sub', i)) outline(ctx, r, INK, 1, 2)
+      label(ctx, subs[i], r.x + SPACE.s2, r.y + r.h / 2 + 4, on ? INK : INK_FAINT)
+      // The same selection vocabulary as the tab bar above — a rule under the
+      // live one and weight on its label — at a smaller rank, because this is
+      // a refinement WITHIN a page rather than a second top-level navigation.
+      if (on) rule(ctx, rect(r.x, r.y + r.h, r.w, 0), 'section')
+    })
+    if (subs.length > 0) rule(ctx, rect(sub.strip.x, sub.strip.y + sub.strip.h, content.w, 0), 'group')
+    content = sub.list
+
     // Bounded to a readable measure. The panel fills the screen; a row does
     // not — see `MAX_ROW_W`.
-    const column = readableColumn(content)
-    const capacity = rowCapacity(column)
+    const col = withScrollGutter(readableColumn(content))
+    const capacity = rowCapacity(col.list)
     this.rowOffset = Math.max(0, Math.min(this.rowOffset, this.rows.length - capacity))
     const shown = this.rows.slice(this.rowOffset, this.rowOffset + capacity)
-    this.rowRects = rowsIn(column, shown.length)
+    this.rowRects = rowsIn(col.list, shown.length)
     shown.forEach((r, i) => {
       const rr = this.rowRects[i]
       if (!rr) return
       this.paintRow(ctx, rr, r, i)
     })
-    moreMark(ctx, column, this.rowOffset > 0, this.rowOffset + shown.length < this.rows.length)
+    this.rowBar = scrollbar(ctx, col.bar, this.rowOffset, capacity, this.rows.length)
 
     // --- footer: the prompts, resolved for the ACTIVE device
     this.paintFooter(ctx, chrome, device)
 
     // --- focus graph, rebuilt from what was actually drawn, so navigation can
     //     never disagree with the picture.
-    const focusable = shown.map((r) => !isFocusable(r))
-    const f = menuFocus(chrome, railRects, this.rowRects, { rowDisabled: focusable })
+    // `rowDisabled`, not `focusable` — the flag is the NEGATION, and the old
+    // name said the opposite of what it held.
+    const rowDisabled = shown.map((r) => !isFocusable(r))
+    const f = menuFocus(chrome, railRects, this.rowRects, { rowDisabled, subRects: this.subRects })
     this.graph = f.graph
-    this.focusId = f.graph.reseat(this.focusId, this.focusRect ?? undefined)
+    if (this.enterRows) {
+      this.enterRows = false
+      // The first row that can actually take focus. `graph.has` is the test
+      // because the graph drops disabled nodes entirely, so this skips the
+      // section heading a category usually opens with. An empty category has
+      // none, and focus honestly stays where it was.
+      const into = f.rowIds.find((id) => f.graph.has(id))
+      if (into !== undefined) this.focusId = into
+    }
+    // Only reseat an EXISTING focus. `reseat(null)` does not mean "leave it
+    // null" — it answers `first()`, the top-most/left-most node, which in this
+    // layout is always a TAB. So clearing focus on a tab switch handed the
+    // outline straight to HOME, and on a mouse you saw it flash there and then
+    // jump away as the next `mousemove` re-focused whatever was under the
+    // cursor. Only a mouse showed it, because only a mouse has a hover to
+    // correct it.
+    if (this.focusId !== null) this.focusId = f.graph.reseat(this.focusId, this.focusRect ?? undefined)
     this.focusRect = this.focusId ? (f.graph.node(this.focusId)?.rect ?? null) : null
   }
 
   private paintRow(ctx: CanvasRenderingContext2D, r: Rect, model: MenuRow, index: number): void {
-    const focused = this.focusId === `row:${index}`
+    const focused = this.focusId === focusIdOf('row', index)
     if (model.kind === 'note') {
       // Group headings and empty states share this: quiet, unfocusable, and a
       // rule so the eye still reads a break.
@@ -606,9 +1061,11 @@ export class MenuShell {
       return
     }
     if (c.kind === 'slider') {
-      const track = rect(valueRect.x, r.y + r.h / 2 - 2, valueRect.w - 74, 4)
+      // The SAME rectangle `setSliderAt` hit-tests against — two spellings put
+      // the grab a few pixels off the ink.
+      const track = sliderTrack(r)
       const t = (c.get() - c.min) / Math.max(1e-6, c.max - c.min)
-      ctx.fillStyle = 'rgba(242, 246, 248, 0.10)'
+      ctx.fillStyle = TRACK
       ctx.fillRect(track.x, track.y, track.w, track.h)
       ctx.fillStyle = INK
       ctx.fillRect(track.x, track.y, track.w * Math.max(0, Math.min(1, t)), track.h)
@@ -617,16 +1074,21 @@ export class MenuShell {
     }
     // rebind
     const capturing = this.capturing === c.action
-    // BOTH devices on one row. A row that showed only the device you happen to
-    // be holding cannot show you that you have just overwritten the other one,
-    // and it was the surface that made the wholesale-replace bug invisible.
-    // Two glyphs also keep the row count where it is — sixteen rows already
-    // only fits four on a landscape phone, so splitting Keybinds into a
-    // keyboard list and a pad list would lean harder on the windowing than the
-    // information is worth.
-    const bound = boundGlyphs(c.action, this.map)
+    // ONE DEVICE PER ROW (ADR 0022), because the row now lives on that
+    // device's page. This used to print both — "W · L Stick ↑" — and the
+    // argument for it was that a one-device row could not show you that you
+    // had just overwritten the other device's binding. That hazard is gone:
+    // `rebind()` replaces per device CLASS, so the two halves are independent
+    // and a row hides nothing by showing only its own.
+    const bound = this.map?.glyph(c.action, c.device) ?? ''
+    // The countdown is the PAD's, and only the pad's: the timeout exists
+    // because a controller has no Escape (`CAPTURE_TIMEOUT`). A keyboard
+    // capture ends on any key including Escape, so printing a number there
+    // would be a deadline that never moves.
     const text = capturing
-      ? `Press any input… ${Math.ceil(this.padCapture.remaining())}`
+      ? c.device === 'pad'
+        ? `Press a button… ${Math.ceil(this.padCapture.remaining())}`
+        : 'Press a key…'
       : bound || 'Unbound'
     value(
       ctx,
@@ -677,10 +1139,6 @@ export class MenuShell {
  * cannot show you that you have just overwritten the other one — the surface
  * that made the wholesale-replace bug invisible.
  */
-function boundGlyphs(action: string, map: ActionMap | null): string {
-  return [map?.glyph(action, 'kbm'), map?.glyph(action, 'pad')].filter(Boolean).join(' · ')
-}
-
 function valueText(c: import('../settings/schema.view').Control, map: ActionMap | null): string {
   switch (c.kind) {
     case 'choice':
@@ -690,24 +1148,38 @@ function valueText(c: import('../settings/schema.view').Control, map: ActionMap 
     case 'slider':
       return c.format(c.get())
     case 'rebind':
-      // The SAME string the row draws — see `boundGlyphs`. Keying the repaint
+      // The SAME string the row draws, for the same device. Keying the repaint
       // on anything less than what is painted is how a row goes stale.
-      return boundGlyphs(c.action, map)
+      return map?.glyph(c.action, c.device) ?? ''
   }
 }
 
 /**
- * "There is more this way" — a short centred rule at the edge of a windowed
- * list.
+ * A windowed list's scrollbar. Returns the bar STRIP so a click on it can page
+ * the list, or null when everything fits and nothing was drawn.
  *
- * An arrow or a chevron would be the obvious glyph and neither exists anywhere
- * else in this language; a rule fragment does, so the mark reads as part of
- * the same system rather than as an icon borrowed from a web page. Faint,
- * because it is a hint about the list rather than a control.
+ * This replaced `moreMark`, a short faint rule at the cut edge that said
+ * "there is more" and nothing else — not how much, not where you were in it,
+ * which on a sixteen-row keybind list showing four is most of the question.
+ *
+ * The mark is the SLIDER's idiom turned on its side, which is why it needs no
+ * new vocabulary: a channel at `TRACK` and a thumb at full ink, sized to the
+ * fraction visible and placed at the fraction scrolled. An arrow or a chevron
+ * would be the obvious glyph and neither exists anywhere else in this
+ * language; a proportional bar already does.
  */
-function moreMark(ctx: CanvasRenderingContext2D, col: Rect, above: boolean, below: boolean): void {
-  const w = 26
-  const x = col.x + (col.w - w) / 2
-  if (above) line(ctx, x, col.y - 5, x + w, col.y - 5, INK_FAINT, 1)
-  if (below) line(ctx, x, col.y + col.h + 3, x + w, col.y + col.h + 3, INK_FAINT, 1)
+function scrollbar(
+  ctx: CanvasRenderingContext2D,
+  bar: Rect,
+  offset: number,
+  shown: number,
+  total: number,
+): Rect | null {
+  const thumb = scrollThumb(bar, offset, shown, total)
+  if (!thumb) return null
+  ctx.fillStyle = TRACK
+  ctx.fillRect(bar.x, bar.y, bar.w, bar.h)
+  ctx.fillStyle = INK
+  ctx.fillRect(thumb.x, thumb.y, thumb.w, thumb.h)
+  return bar
 }

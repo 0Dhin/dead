@@ -107,8 +107,21 @@ void createSchizoApp({
   // `def` at any registered def and supplies its own options here.
   // `identity` assigns the outfit colors locally in solo; in a match the hub
   // owns it and this mirrors what the hub would have picked.
-  pawn: { ...pawnAppOptions(PAWN_TUNING), def: 'pawn', identity: humanoidIdentity, spawnParams },
-  protectedDefs: ['ground', 'pawn'],
+  // `spawnPos` puts the solo pawn over THE PLATFORM's deck
+  // (content/platform/entity.ts, placed by content/world/world.ts) — the game
+  // starts a storey up, out of the horde's reach, with the two guns beside
+  // you. site/server.ts's `spawnPoint` is the match half of the same call and
+  // the two must agree; y 5 is the number that makes them safe for every
+  // body: the drop has to clear the 3.0 m deck by the pawn's own
+  // `CAPSULE_HALF`, and that scales with `morph` — at `MORPH_RANGE`'s ceiling
+  // (2.0, ADR 0007) it is 1.75, so anything lower than 4.75 spawns a giant
+  // INSIDE the slab. A default pawn falls the last 1.1 m.
+  pawn: { ...pawnAppOptions(PAWN_TUNING), def: 'pawn', identity: humanoidIdentity, spawnParams, spawnPos: [0, 5, 6] },
+  // The platform joins ground and pawn as undeletable for the same reason
+  // they are: the place tool would otherwise let you drop the floor every
+  // future spawn arrives on, and a world where joining means falling to the
+  // plaza is broken rather than edited.
+  protectedDefs: ['ground', 'pawn', 'platform'],
   camera,
   hud,
   // dead's control scheme (ADR 0018). Actions and their DEFAULT bindings;

@@ -8,12 +8,10 @@ import { PAD, fakePad } from './fixture-pad'
 function harness() {
   const keys = new Set<string>()
   let mouse = 0
-  let wheel = 0
   const pad = fakePad()
   const raw: RawInput = {
     key: (c) => keys.has(c),
     mouse: (b) => (mouse & (1 << b)) !== 0,
-    wheel: () => wheel,
     pad,
   }
   // localStorage is absent in node; `Bindings` is built to survive that, and
@@ -24,12 +22,11 @@ function harness() {
     pad,
     keys,
     setMouse: (m: number) => (mouse = m),
-    setWheel: (w: number) => (wheel = w),
     // Mirrors `InputController.pump()`: poll the pad, THEN latch the edges.
-    // Order matters and is the app's.
-    step: () => {
+    // Order matters and is the app's. `dtMs` is only read by `longPress`.
+    step: (dtMs = 16.7) => {
       pad.poll()
-      map.update()
+      map.update(dtMs)
     },
   }
 }
@@ -356,8 +353,11 @@ describe('rebinding', () => {
   })
 
   it('replaces the pad binding without touching the keyboard', () => {
-    // R3 is one of the two pad buttons the stock scheme leaves free, so this
-    // isolates the replacement from any conflict.
+    // R3 carries `dropItem`, which is a LONG press — so a single step cannot
+    // fire it and the assertion below still isolates jump. (There is no
+    // genuinely free pad button left during play; ADR 0021 spent the last of
+    // them. If `dropItem` ever became a tap this test would fail, which is the
+    // right thing for it to do: that really would be a double-bind.)
     const h = harness()
     h.map.bindings.rebind('jump', { device: 'pad', code: PAD.R3 })
     expect(h.map.glyph('jump', 'kbm')).toBe('Space')
@@ -402,8 +402,288 @@ describe('rebinding', () => {
     expect(h.map.glyph('lights', 'kbm')).toBe('F')
     expect(h.map.glyph('lights', 'pad')).toBe('D-Left')
     expect(h.map.glyph('interact', 'kbm')).toBe('E')
-    expect(h.map.glyph('interact', 'pad')).toBe('X')
+    // A HOLD IS PART OF THE INPUT. Interact is a tap on the keyboard and the
+    // long half of X on the pad, so the two devices genuinely print different
+    // things — and the pad's has to say so, because `reload` sits on the tap
+    // of that same button.
+    expect(h.map.glyph('interact', 'pad')).toBe('X hold')
+    expect(h.map.glyph('reload', 'pad')).toBe('X')
+    expect(h.map.glyph('reload', 'kbm')).toBe('R')
     expect(h.map.glyph('sprint', 'kbm')).toBe('L Shift')
     expect(h.map.glyph('fire', 'kbm')).toBe('LMB')
+  })
+})
+
+/**
+ * ADR 0021 — a mode owns its inputs, and an action declares how it reaches the
+ * frame.
+ *
+ * These are the properties that make a second play mode possible at all. Every
+ * one of them was a bug or an impossibility before: movement could not be
+ * redefined, a trigger could only be a switch, and pushing a context fired
+ * whatever happened to be held.
+ */
+describe('an action declares how it reaches the frame', () => {
+  it('builds `move` from whichever axis actions are live', () => {
+    const h = harness()
+    h.keys.add('KeyW')
+    h.step()
+    expect(h.map.axes()).toEqual([0, 0, -1])
+    h.keys.add('KeyD')
+    h.step()
+    expect(h.map.axes()).toEqual([1, 0, -1])
+    // Opposed keys cancel, which is what a player expects from holding both.
+    h.keys.add('KeyA')
+    h.step()
+    expect(h.map.axes()[0]).toBe(0)
+  })
+
+  it('reads the stick through the SAME axis actions as the keys', () => {
+    // The left stick used to be added to `move` by hand after the table was
+    // read, which is precisely why a vehicle could not take the stick for
+    // steering and leave the throttle elsewhere: there was no table entry to
+    // not-bind. Radially deadzoned, so this also proves the stick binding did
+    // not sneak in a raw per-axis read.
+    const h = harness()
+    h.pad.stickTo(0, 0, -0.8)
+    h.step()
+    const [x, , z] = h.map.axes()
+    expect(x).toBe(0)
+    expect(z, 'the stick did not reach move[2]').toBeLessThan(-0.4)
+    expect(z, 'a full-scale push from a partial deflection').toBeGreaterThan(-1)
+  })
+
+  it('gives a TRIGGER its travel for an axis, and a threshold for a verb', () => {
+    // The whole point of analog driving, stated as the difference it makes: a
+    // half-pulled trigger is 0.35 of a throttle and is not a trigger pull.
+    // Fire at 35 % means nothing; accelerating at 35 % is the entire feature.
+    const h = harness()
+    h.map.contexts.push('vehicle')
+    h.pad.trigger(PAD.RT, 0.35)
+    h.step()
+    expect(h.map.axes()[2], 'throttle was quantised to a switch').toBeCloseTo(-0.31, 2)
+
+    h.map.contexts.pop('vehicle')
+    h.step()
+    expect(h.map.bits(), 'a light pull fired the weapon').toBe(0)
+  })
+
+  it('writes a scalar for the verbs a bit cannot carry', () => {
+    const h = harness()
+    h.keys.add('Digit2')
+    h.step()
+    expect(h.map.scalar('slot')).toBe(2)
+    expect(h.map.bits(), 'a slot select leaked into the sim verbs').toBe(0)
+    h.keys.clear()
+    h.pad.press(PAD.DDOWN)
+    h.step()
+    expect(h.map.scalar('slot'), 'the pad cannot ask for the next item').toBe(-1)
+  })
+})
+
+describe('a mode owns its inputs', () => {
+  it('lets ONE input mean two things, because driving mutes the pawn', () => {
+    // RT is the trigger on foot and the accelerator in a car. That is only
+    // expressible because `vehicle` is EXCLUSIVE: a mode that merely ADDED
+    // verbs would have both live at once, `conflicts()` would be right to
+    // report it, and pulling RT would fire the gun you are not holding.
+    const h = harness()
+    h.pad.trigger(PAD.RT, 1)
+    h.step()
+    expect(h.map.bits()).toBe(Buttons.GRAB)
+    expect(h.map.axes()[2], 'RT moved the pawn').toBe(0)
+
+    h.map.contexts.push('vehicle')
+    h.step()
+    expect(h.map.bits(), 'the gun fired from the driver seat').toBe(0)
+    expect(h.map.axes()[2], 'RT is not the throttle').toBeCloseTo(-1, 3)
+  })
+
+  it('reads the TOPMOST exclusive context, not the bottom-most', () => {
+    // `live()` used to answer with `stack.find(…)`, which is the first match
+    // from the BOTTOM. Indistinguishable while `menu` was the only exclusive
+    // context and wrong the moment a second existed: opening the menu while
+    // driving resolved against `vehicle`, so the menu could not be operated
+    // and the throttle stayed live underneath it.
+    const h = harness()
+    h.map.contexts.push('vehicle')
+    h.map.contexts.push('menu')
+    h.keys.add('KeyW')
+    h.step()
+    expect(h.map.axes()[2], 'the throttle survived the menu').toBe(0)
+    h.keys.clear()
+    h.keys.add('Enter')
+    h.step()
+    expect(h.map.held('confirm'), 'the menu is unusable while driving').toBe(true)
+  })
+
+  it('does not manufacture a press out of a key that never moved', () => {
+    // Boarding a vehicle with E still held: `exitVehicle` becomes live on the
+    // first driving frame and reads as down-and-not-previously-down, which is
+    // the definition of an edge. You would board and step straight back out.
+    // Nothing was pressed — the stack moved underneath a finger.
+    const h = harness()
+    h.keys.add('KeyE')
+    h.step()
+    expect(h.map.pressed('interact')).toBe(true)
+    h.step()
+    h.map.contexts.push('vehicle')
+    h.step()
+    expect(h.map.held('exitVehicle'), 'the key is still down, so it is held').toBe(true)
+    expect(h.map.pressed('exitVehicle'), 'a context switch fired a verb').toBe(false)
+    // …and a genuine release-and-press afterwards still works, or the fix
+    // would have replaced one silent failure with another.
+    h.keys.delete('KeyE')
+    h.step()
+    h.keys.add('KeyE')
+    h.step()
+    expect(h.map.pressed('exitVehicle')).toBe(true)
+  })
+
+  it('suppresses the edge on the way OUT of a mode too', () => {
+    const h = harness()
+    h.map.contexts.push('vehicle')
+    h.keys.add('KeyE')
+    h.step()
+    h.step()
+    h.map.contexts.pop('vehicle')
+    h.step()
+    expect(h.map.pressed('interact'), 'stepping out re-fired interact').toBe(false)
+  })
+})
+
+describe('one button, two verbs — the escalating pair', () => {
+  /**
+   * X reloads on a tap and interacts on a HOLD, and the pair is what lets a
+   * pad with sixteen bound inputs carry a seventeenth verb. ADR 0021 designed
+   * the idiom and nothing had used it, so nothing supported it either: it was
+   * reported as a collision and drawn as two rows with the same glyph.
+   */
+  it('is not a conflict, because only one half is the hold', () => {
+    const b = new Bindings(STOCK_BINDINGS)
+    expect(b.conflicts('reload', { device: 'pad', code: PAD.X }, STOCK_ACTIONS).map((s) => s.id)).toEqual([])
+    expect(b.conflicts('interact', { device: 'pad', code: PAD.X }, STOCK_ACTIONS).map((s) => s.id)).toEqual([])
+  })
+
+  it('still reports two TAPS on one input, which is a real collision', () => {
+    // The exemption is about the escalating pair, not about sharing a button.
+    // `holster` is a tap like `reload`, so putting it on X must still shout.
+    const b = new Bindings(STOCK_BINDINGS)
+    b.rebind('holster', { device: 'pad', code: PAD.X })
+    expect(b.conflicts('holster', { device: 'pad', code: PAD.X }, STOCK_ACTIONS).map((s) => s.id)).toContain('reload')
+  })
+
+  it('reports an UNDECLARED tap/hold overlap, which is how one got through', () => {
+    // The first version exempted any tap/hold overlap it found, and that made
+    // it blind: `dropItem` (a hold) was moved onto `B`, which `buildMode` (a
+    // tap) already owned, and nothing said a word. A pair is a decision, so
+    // both halves have to name each other before the exemption applies.
+    const b = new Bindings(STOCK_BINDINGS)
+    b.rebind('dropItem', { device: 'key', code: 'KeyB' })
+    expect(
+      b.conflicts('dropItem', { device: 'key', code: 'KeyB' }, STOCK_ACTIONS).map((s) => s.id),
+      'an accidental overlap was waved through as a pair',
+    ).toContain('buildMode')
+  })
+
+  it('gives the tap to a tap and the hold to a hold, on the same button', () => {
+    const h = harness()
+    h.pad.press(PAD.X)
+    h.step(100)
+    expect(h.map.bits() & Buttons.RELOAD, 'the tap did not reload').toBe(Buttons.RELOAD)
+    expect(h.map.bits() & Buttons.INTERACT, 'a tap interacted').toBe(0)
+    h.step(300) // past LONG_PRESS_MS 320
+    expect(h.map.bits() & Buttons.INTERACT, 'the hold never interacted').toBe(Buttons.INTERACT)
+  })
+
+  it('does not make the KEYBOARD pay the pad’s hold', () => {
+    // The mode is per-device for exactly this reason: a keyboard has the spare
+    // key, so `E` stays a press. ADR 0021 refused to put 320 ms in front of a
+    // verb a player uses constantly, and this is that refusal held.
+    const h = harness()
+    h.keys.add('KeyE')
+    h.step(16)
+    expect(h.map.bits() & Buttons.INTERACT, 'E became a hold').toBe(Buttons.INTERACT)
+  })
+
+  it('reaches every non-dev sim verb from a gamepad, reload included', () => {
+    const b = new Bindings(STOCK_BINDINGS)
+    const onPad = b.for('reload').some((x) => classOf(x) === 'pad')
+    expect(onPad, 'a pad player cannot reload').toBe(true)
+  })
+})
+
+describe('a long press guards what a tap should not do', () => {
+  it('fires only after the threshold, and only once', () => {
+    // Dropping is the one item verb you cannot take back in a hurry, so it
+    // costs a deliberate beat — the same shape as the settings screen's
+    // destructive rows, which arm before they fire.
+    const h = harness()
+    h.keys.add('KeyR')
+    h.step(100)
+    // R is the tap of RELOAD and the hold of DROP — the same pair the pad runs
+    // on X. What must not happen is the drop arriving on the tap.
+    expect(h.map.bits() & Buttons.DROP, 'a tap dropped the weapon').toBe(0)
+    h.step(100)
+    expect(h.map.bits() & Buttons.DROP).toBe(0)
+    h.step(200) // past LONG_PRESS_MS 320
+    expect(h.map.pressed('dropItem')).toBe(true)
+    h.step(100)
+    expect(h.map.pressed('dropItem'), 'it fired twice for one hold').toBe(false)
+    expect(h.map.held('dropItem'), 'the level must persist for the wire').toBe(true)
+  })
+
+  it('forgets the clock on release, so two short taps never add up', () => {
+    const h = harness()
+    for (let i = 0; i < 3; i++) {
+      h.keys.add('KeyR')
+      h.step(200)
+      h.keys.delete('KeyR')
+      h.step(16)
+    }
+    expect(h.map.bits() & Buttons.DROP, 'three taps became a hold').toBe(0)
+  })
+})
+
+describe('restoring one device leaves the other alone', () => {
+  it('puts a rebound key back without touching the pad, and the reverse', () => {
+    // The settings screen shows a page per device (ADR 0022), so its restore
+    // has to be per device too — one global "restore controls" on both pages
+    // would be two rows doing the same thing, which is the ambiguity the split
+    // exists to remove.
+    const h = harness()
+    h.map.bindings.rebind('jump', { device: 'key', code: 'KeyJ' })
+    h.map.bindings.rebind('jump', { device: 'pad', code: PAD.R3 })
+    expect(h.map.glyph('jump', 'kbm')).toBe('J')
+    expect(h.map.glyph('jump', 'pad')).toBe('R3')
+
+    h.map.bindings.resetDevice('kbm')
+    expect(h.map.glyph('jump', 'kbm'), 'the key did not go back').toBe('Space')
+    expect(h.map.glyph('jump', 'pad'), 'restoring the keyboard ate the pad').toBe('R3')
+
+    h.map.bindings.resetDevice('pad')
+    expect(h.map.glyph('jump', 'pad')).toBe('A')
+    expect(h.map.glyph('jump', 'kbm')).toBe('Space')
+  })
+
+  it('drops the override entirely once nothing is left of it', () => {
+    // Otherwise a player who rebinds and restores keeps a stored blob that
+    // merely happens to equal the default — and `isDefault` starts lying,
+    // which is what a "reset" row reads its state from.
+    const h = harness()
+    h.map.bindings.rebind('lights', { device: 'key', code: 'KeyL' })
+    expect(h.map.bindings.isDefault('lights')).toBe(false)
+    h.map.bindings.resetDevice('kbm')
+    expect(h.map.bindings.isDefault('lights'), 'a restored binding still reads as customised').toBe(true)
+  })
+
+  it('leaves a STICK binding alone, because nothing on that device could restore it', () => {
+    // Movement's stick binding is not something a capture can produce, so it
+    // is not something a device restore should have to reproduce either — the
+    // same rule `rebind()` follows one level down.
+    const h = harness()
+    h.map.bindings.rebind('moveForward', { device: 'pad', code: PAD.DUP })
+    h.map.bindings.resetDevice('pad')
+    expect(h.map.glyph('moveForward', 'pad'), 'the stick did not come back').toBe('L Stick ↑')
   })
 })

@@ -13,6 +13,7 @@ import * as THREE from 'three'
 import type { View } from '@schizo/client'
 import { pass, uniform } from 'three/tsl'
 import {
+  AO_FADE,
   POST_REST,
   REACT_TUNING,
   applyPost,
@@ -380,6 +381,25 @@ describe('the mist curve', () => {
     // claim that "the pack arrives out of nothing" rests on.
     expect(mistFactor(92, 0)).toBeGreaterThan(0.99)
     expect(mistFactor(92, 1.7)).toBeGreaterThan(0.97)
+  })
+
+  it('only lets AO go where the mist has already taken the picture', () => {
+    // The horizon band carried rows of dark dashes because GTAO was still
+    // multiplying a colour that was by then ~all fog — see AO_FADE_NEAR. The
+    // fade that fixes it is a CUT unless both ends land inside the mist, so
+    // that is what is pinned rather than the two metre values: retune the mist
+    // and this fails until the fade is retuned with it.
+    //
+    // By the far end the fog owns the pixel outright, so there is no shading
+    // left to lose…
+    expect(mistFactor(AO_FADE.far, 0)).toBeGreaterThan(0.99)
+    // …and even where the fade STARTS the surface is already the minority of
+    // what you are looking at.
+    expect(mistFactor(AO_FADE.near, 0)).toBeGreaterThan(0.7)
+    // Contact shading is a near-field effect and has to survive as one: the
+    // fade may not have started by the time a body is close enough to bite.
+    expect(AO_FADE.near).toBeGreaterThan(10)
+    expect(AO_FADE.far).toBeGreaterThan(AO_FADE.near)
   })
 
   it('keeps the roof worth climbing', () => {

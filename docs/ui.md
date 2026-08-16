@@ -111,9 +111,9 @@ export function lootTab(items: () => readonly Item[]): TabModel {
 }
 ```
 
-`rows` is a **function of the selected rail index**, called every frame — it
-reads live state rather than caching a snapshot, and the `rev` decides whether
-any of it gets rasterised. Four row kinds: `info` and `note` are read-only,
+`rows` is a **function of the selected rail index and sub-tab**, called every
+frame — it reads live state rather than caching a snapshot, and the `rev`
+decides whether any of it gets rasterised. Four row kinds: `info` and `note` are read-only,
 `control` and `action` are focusable (`isFocusable`), and the shell builds its
 focus graph from that predicate alone. A fifth kind would need a fifth answer
 to "what does Left/Right do to it".
@@ -149,9 +149,46 @@ and default. Three rules the file enforces:
 - **Every key gets a default and a reader.** `ui-settings.test.ts` asserts the
   three lists match — a key with no default reads `undefined` on a fresh
   profile, and a default with no reader is a value nothing can apply.
+- **A Controls setting belongs to a DEVICE page.** Mouse things on Keyboard &
+  Mouse, stick/rumble/aim-assist things on Gamepad. A setting that genuinely
+  applies to both (Invert Y) is declared ONCE and put in both pages' groups —
+  sharing the object is what stops the two pages drifting into two settings,
+  and it is why the unique-id rule is per page rather than global.
 - **Graphics settings are NOT declared here.** They come from the
   `SettingSpec[]` the world's environment declares (ADR 0016), which is the same
   list the dev panel reads its tier from. Two sources would disagree.
+
+### Give a category SUB-TABS
+
+A third navigation level, inside one rail category
+([ADR 0022](decisions/0022-controls-are-split-by-device.md)) — Controls holds a
+page per device. Declare `pages` instead of `groups` and the strip draws itself:
+
+```ts
+{
+  id: 'controls',
+  label: 'Controls',
+  pages: [
+    { label: 'Keyboard & Mouse', groups: [...] },
+    { label: 'Gamepad', groups: [...] },
+  ],
+}
+```
+
+Three things worth knowing before reaching for it:
+
+- **Only when there are two or more.** A strip with one segment is furniture —
+  a single-page category uses `groups` and gets no strip at all. `groups` and
+  `pages` are both optional so neither is ever written as an empty array it
+  does not mean.
+- **It needs no navigation rules.** `FocusGraph` derives neighbours
+  geometrically, so Up reaches the tabs and Down reaches the rows because that
+  is where they are. `withSubtabs` takes the band off the top of the content
+  column; `menuFocus` takes the segments and puts them in a `subtabs` group,
+  which only decides where running off the end wraps to.
+- **The strip opens on the DEVICE in the player's hands** when a page label
+  says `keyboard`/`mouse` or `gamepad`/`controller`. A category whose pages are
+  not devices matches nothing and opens on its first, which is correct.
 
 ### Add or rebind an action
 
@@ -173,10 +210,46 @@ export const DEAD_SCHEME: ControlScheme = {
 }
 ```
 
-`ActionSpec` is `{ id, label, bit?, contexts, mode }` plus two optionals worth
-knowing: `glyph` (per-device prompt symbol) and `fixed` (hidden from the
-rebinding screen — dev verbs, and the menu navigation a player could otherwise
-unbind and strand themselves behind). `mode` is `hold | tap | repeat`.
+`ActionSpec` is `{ id, label, contexts, mode }` plus a PAYLOAD and three
+optionals. `glyph` is a per-device prompt symbol; `fixed` hides it from the
+rebinding screen (dev verbs, and the menu navigation a player could otherwise
+unbind and strand themselves behind). `mode` is `hold | tap | repeat |
+longPress` — **or one of each per device** (`{ kbm, pad }`), because a keyboard
+has spare keys and a pad has none: interact is a tap on `E` and the HOLD of `X`,
+since reload has to have the tap of `X` and a keyboard should not pay for that.
+
+**Two verbs may share one input as an ESCALATING PAIR** — one on the tap, one
+on the hold — and `pair` is how they say so: both halves name each other, and
+exactly one must be the `longPress`. Declare it or `conflicts()` will report the
+overlap, which is the point. The rule used to be inferred from the modes alone
+and that made it blind: `dropItem` was moved onto `B`, which the build mode
+already owned, and nothing said a word because one of the two happened to be a
+hold. Two shipped pairs today, one idiom: `R` reloads and holds to drop, `X`
+reloads and holds to interact.
+
+Two things the pair cannot be talked out of, both from `bits()` sending a LEVEL
+rather than an event:
+
+- **The tap half fires on the way to the hold.** Holding `X` to board a truck
+  starts a reload first. It has to be harmless in that direction, which is why
+  the tap is always the recoverable verb — and why throw and drop can never be
+  a pair, whichever way round you put them.
+- **A hold is part of the glyph, not the label.** `map.glyph()` prints
+  `R hold`, so the rebinding screen's uniqueness rule stays honest without
+  knowing anything about pairs.
+
+**The payload says how the action reaches `InputFrame`** ([ADR 0021](decisions/0021-a-mode-owns-its-inputs.md)),
+and there are exactly three because the frame has exactly three shapes:
+
+| Payload | Reaches | Use it for |
+|---|---|---|
+| `bit: Buttons.X` | `buttons` | a verb — fire, jump, interact |
+| `axis: { index, sign }` | `move[index]` | a direction with a magnitude — walk, steer, throttle |
+| `scalar: { field, value }` | `reach` / `slot` | a value a flag cannot carry — which item |
+
+An `axis` action reads its input's TRAVEL where the device has one: a trigger
+gives 0.35, a key gives 1. A verb never does — a half-pulled trigger is not a
+trigger pull, and that threshold is why RT can fire a gun and drive a truck.
 
 **The `bit` is the altitude line.** An action with one reaches the sim; one
 without *cannot*, by construction — that is the enforcement behind "opening
@@ -193,6 +266,58 @@ the determinism domain. So:
 fails on any non-`fixed` sim verb that no pad input reaches — the failure it
 exists to prevent is a verb that simply never happens for those players, with
 nothing on screen to say so.
+
+### Add a MODE (a boat, a turret, a ladder)
+
+A mode is a context, and the whole point of [ADR 0021](decisions/0021-a-mode-owns-its-inputs.md)
+is that this is now a table entry rather than a code path.
+
+1. **Name it and make it exclusive** — `EXCLUSIVE` in
+   `packages/client/src/input/actions.ts`. Exclusive is what lets the mode
+   REUSE inputs: `conflicts()` reports two verbs sharing an input in a shared
+   context, so a mode that merely added verbs could never put the throttle on
+   the trigger that fires your gun.
+2. **Declare its actions** with `contexts: ['boat']`. Reuse `Buttons` bits
+   freely — the engine carries them opaquely, so a bit means whatever the
+   possessed thing says it means, and a mode costs no engine surface unless it
+   needs a genuinely new payload.
+3. **List the survivors.** Anything that must keep working in every mode
+   (`menu`, `devPanel`, `cameraFraming`) names the new context too. Forgetting
+   this is how you ship a mode nobody can open the menu from.
+4. **Push and pop it** where the mode is entered. `createApp` derives
+   `vehicle` from possession rather than tracking a flag beside it — a seat can
+   be left by an op nobody local originated, and a flag maintained beside the
+   truth eventually disagrees with it.
+
+The edge suppression is already handled: pushing a context would otherwise
+turn every still-held key into a fresh press (`ContextStack.rev`).
+
+### Add an ITEM
+
+Items are slots, and a slot already has its verb — so a new wieldable or
+wearable usually needs **no input work at all**. Give the def `wieldable` (goes
+in the hands) or `attach` (goes on a body slot) and it inherits the whole
+vocabulary: `interact` takes it, a digit swaps it with whatever is in your
+hands, `holster` stows it, `dropItem` sets it down, `throwItem` throws it, and
+the crosshair says which of those E will do.
+
+What you may need:
+
+- **A new slot** — `PLAYER_SLOTS` in `packages/body/src/state.ts`. Its KEY
+  ORDER is what the digits mean, so inserting one renumbers the row.
+- **A prompt word** — `INTERACT_VERB` in `content/ui/hud/hud.view.ts`, if the
+  thing wants a verb other than Equip / Wear / Enter / Use.
+- **To react to being put away** — read `WielderCtx.stow` in your `onUse`
+  ([ADR 0023](decisions/0023-one-path-into-the-hands.md)). It is a
+  NOTIFICATION: settle your own state and RETURN, without firing, aiming or
+  pinning. A flashlight goes out here.
+
+**Never move an item between hand and slot by hand.** `beginStow` and
+`takeIntoHands` (`packages/body/src/shared.ts`) are the only two paths, and
+they exist because there used to be four and three: the pick-up path assigned
+`st.weapon` and stopped, and since a wielded item is pinned to the hand every
+tick rather than worn, the gun you were already holding just fell on the
+floor.
 
 ### How a rebind actually lands
 
@@ -221,12 +346,111 @@ looking at a row that ignored them.
 
 ## What will bite you
 
+**A WINDOWED LIST'S EDGE TEST IS ABOUT FOCUSABLE ROWS, NOT VISIBLE ONES — and
+getting that wrong is invisible on a mouse.** A pad navigates BY FOCUS, so it
+can only scroll a list from the edge of the window; the wheel moves the offset
+directly and never consults focus at all. So an edge test written as *"scroll
+when focus is on the LAST VISIBLE row"* fails silently the moment that row is a
+group HEADING, which cannot hold focus — and it fails only for controller
+players. Reported as *"on Controls → Gamepad we cannot scroll past Aim
+assist"*, which is the eleventh row and a heading.
+
+`revealNext` (layout/menu.view.ts) takes the predicate and scrolls to REVEAL
+the next focusable row rather than stepping one at a time, so a run of headings
+costs one press. **The general shape is worth more than the fix: any rule about
+"the edge of a list" has to mean the edge a CURSOR can reach, and any UI where
+one device moves the cursor and another moves the content will hide the
+difference from whichever device you tested with.**
+
+**A SCROLLBAR'S GUTTER IS RESERVED WHETHER OR NOT A BAR IS DRAWN.** Taking the
+width only when a list outgrows its window re-flows every row the moment it
+does — and that is the one thing the layout promises never happens. The bar is
+the slider's idiom turned on its side (a `TRACK` channel, a full-ink thumb
+sized to the fraction visible), because a proportional bar is a mark this
+language already contains and an arrow is not.
+
 **Nothing reflows, and nothing may be unreachable.** A panel that grew to fit
 its content would move a control the player reads by position. So over-long
 values *clip* (`drawClipped`) and long lists *window* (`clampOffset` + the
 scroll-at-the-edge path in the shell). Clipping without windowing is the trap:
 it silently ate eleven of sixteen keybind rows and they were reachable by no
 input at all.
+
+**THE UI GETS FIRST REFUSAL ON EVERY POINTER EVENT, and the wheel took TWO
+goes to get right.** A screen drawn on the canvas (ADR 0017) competes with the
+world for clicks, moves and wheel turns. `input.onPointer` handed over clicks
+from the start; `Hud.wheel` was added later, after the wheel spent a release
+zooming the game camera behind an open menu.
+
+**And it still did nothing**, for a second reason that hides behind the first:
+the input layer's `wheel` listener opened with `if (!this.locked) return`, and
+**opening the menu is precisely what releases the lock.** The hook was wired,
+correct, and unreachable. A thirty-row Keybinds list had a scrollbar, a
+page-on-click, and no wheel.
+
+The rule, stated so it covers the next one: **anything the UI needs must not be
+gated on pointer lock, because a modal screen is operated with the pointer
+free.** The `keydown` handler already carries that comment — it was fixed when
+the in-scene menu landed and the wheel was missed. What DOES stay lock-gated is
+everything below the hook: `createApp`'s chain checks `locked` itself, so an
+unclaimed wheel cannot zoom a camera nobody is looking through.
+
+**AN IN-SCENE UI ROUTES CLICKS BY POSITION, so a positionless binding for the
+same verb is a SECOND PATH.** The kit ships `confirm: [Enter, mouse 0, pad A]`,
+which is right for a DOM HUD — there a click is the DOM's own event on the
+DOM's own button. Here a click goes through `input.onPointer` →
+`MenuShell.pointer`, which finds the control under the cursor; leaving mouse 0
+on `confirm` as well meant one click did the thing TWICE, once by position and
+once on whatever was focused at the next `pump`. On a toggle that is off and
+straight back on inside two frames, which reads as the setting refusing to
+change. `ui-controller.test.ts` asserts no menu verb carries a mouse binding.
+
+**A focus id is parsed, never sliced.** Ids are `kind:index` (`parseFocus` /
+`focusIdOf`) because the hand-counted version shipped a real bug: **`'tab:'`
+and `'row:'` are both four characters**, so a branch that ruled out `rail:` and
+went to `slice(4)` read a focused TAB as a row index — confirm on a tab fired
+whatever settings row sat there. Magic offsets over a set of prefixes that are
+not all the same length is a trap that type-checks perfectly.
+
+**Selecting a category must ENTER it.** The rail's selection follows its
+focus, so confirm on a category that only re-selected it was a button that
+visibly did nothing — and the way in (press RIGHT) is not something anybody
+guesses. Confirm now moves focus to the first row that can take it, deferred to
+the layout pass because the new category's rows do not exist until `frame`
+recomputes them, and the first row is usually a section heading that cannot be
+focused at all.
+
+**`reseat(null)` DOES NOT MEAN "leave it unfocused".** It answers `first()`,
+and `first()` is "top-most, then left-most", which in this layout is always a
+TAB. So clearing focus on a tab switch handed the outline to HOME — and on a
+mouse you saw it flash there and jump away as the next `mousemove` re-focused
+whatever was under the cursor. **Only a mouse showed it, because only a mouse
+has a hover to correct it**, which is the general shape worth remembering: a
+wrong state that another input path immediately overwrites is visible on
+exactly one device. Null focus has to survive the layout, and `entryFocus`
+(the page body, not the tab bar) is what a fresh navigation press starts from.
+
+**Focus and hover are ONE state.** The pointer moves focus (`MenuShell.hover`)
+rather than maintaining a second highlight of its own. Two states would have to
+agree about where the player is looking, and they would not — and the version
+with no hover at all made every row a blind click, which is invisible to
+whoever is testing with a pad in their hands.
+
+**A destructive row goes at the TOP of the page it affects, in its OWN group.**
+Two rules pull opposite ways here and both survive: `settingsTab` draws a
+group's actions after its controls, because an action among value rows invites
+being pressed while scanning — and a reset nobody can find is not much of a
+reset. Its own group satisfies the first and lets group ORDER satisfy the
+second. It also arms on the first press and fires on the second, because it is
+one press from a d-pad wandering down a list and there is no undo.
+
+**Every control kind needs a POINTER answer, not just a focus answer.**
+Toggles, choices and rebinds all did something on `activate`; sliders returned,
+so six settings were arrow-keys-only and clicking one highlighted the row and
+changed nothing. A slider now takes the click POSITION along its track
+(`sliderTrack`, shared with the paint so the grab cannot drift off the ink).
+The general rule: when a control kind is added, ask what a mouse does to it and
+what a stick does to it, and answer both.
 
 **Panels must not overlap.** The pass writes straight alpha with `NoBlending`,
 so two overlapping quads would have the later one *overwrite* rather than blend.
@@ -262,6 +486,27 @@ is no way to request lock from a pad. Gate sim-facing behaviour on `engaged`;
 keep `locked` for the genuinely mouse-shaped things (raw look deltas, the wheel,
 click-to-place). ADR 0018's addendum has the three transitions and why it is a
 latch rather than a read of the active device.
+
+**A CONTROL BUILT FROM A THUNK MUST BE STATELESS.** The settings tree is
+rebuilt every time the shell asks a tab for its rows — several times a second —
+so anything a control holds in a closure is gone by the next frame. The
+graphics preset held its index that way: the pick APPLIED (the world really
+rebuilt its post chain) and the row snapped straight back to the boot value, so
+the picture changed and the menu said it had not. Read and write the store; do
+not remember. Module scope is the exception and is what the reset arming uses,
+for exactly this reason.
+
+**Applying a setting and PERSISTING it are two jobs.** The same control called
+`spec.onSelect` and never `writeSetting`, so a graphics pick survived until
+reload and the dev sidebar disagreed with the menu about which preset was live.
+The kit's `DomHud.setSettings` does both, and it is the reference.
+
+**`SettingSpec.initial` is the SHIPPED DEFAULT, not what this session booted
+at.** dead's world had it as `indexOf(boot)`, which is the same number in every
+ordinary case — `bootQuality` reads the same key — so it never looked wrong,
+and it left "restore defaults" with nothing to restore to. Restoration flows
+through `readSettingIndex(key, n, initial)`; `initial` is the fallback, not the
+current value.
 
 **A settings reader is not a settings consumer.** Four controls shipped with a
 key, a default, a reader, a row in the menu and no code anywhere that applied

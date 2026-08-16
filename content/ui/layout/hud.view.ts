@@ -150,8 +150,16 @@ export const CROSS: Record<string, CrossSpec> = {
   beam: { spread: 13, stroke: 2, arm: 7, prompt: false },
   // Mid spread, light stroke: something is carryable but not held.
   carry: { spread: 9, stroke: 1, arm: 6, prompt: false },
-  // Same spread as carry, but it names its key — the difference is the word,
-  // which is far more legible than a hue would have been anyway.
+  // Same spread as carry, but it names its key AND what the key will do — the
+  // difference is the word, which is far more legible than a hue would have
+  // been anyway.
+  //
+  // ONE row for all four interact flavours (equip / wear / board / interact),
+  // because the reticle draws them identically: the split (ADR 0021) exists so
+  // the prompt can read "E  Equip" rather than a bare "E", not so the reticle
+  // can teach a four-shape code nobody asked for. `hud.view.ts` collapses them
+  // to this key — four identical rows here would be four places to keep in
+  // step for a difference that does not exist.
   interact: { spread: 11, stroke: 1, arm: 6, prompt: true },
   // Tight and heavy: you already have it. Closing in reads as "held".
   holding: { spread: 5, stroke: 2, arm: 5, prompt: false },

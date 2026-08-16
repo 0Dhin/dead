@@ -21,7 +21,13 @@ import {
   PISTOL_SUPPORT_ROT,
   TOSS_SPEED,
   WeaponFlags,
+  askReload,
   fireShot,
+  reloadWeight,
+  startReload,
+  tickReload,
+  type MagSpec,
+  type MagState,
 } from '../kit'
 
 // --- Behavior tuning (the deagle's own — not generic wield data). Aim geometry
@@ -65,10 +71,18 @@ const AIM_SWAY = 0.013 // breathing wander on the aimed muzzle (rad) — alive, 
 // stand at EXACTLY zero (a 1e-9 drift must not perturb the rng stream).
 const HIP_SPREAD = 0.02 // rad (~1.1°)
 const MOVE_BLOOM = 0.0035 // rad per m/s of horizontal speed
-// --- Magazine: heavy pistol, seven rounds, auto-reload on empty
-// (no reload button exists yet — deferred list).
-const MAG_SIZE = 7
-const RELOAD_TICKS = 66 // ~1.1 s
+/**
+ * The reload pose, in the yaw frame: the gun comes IN toward the centreline
+ * and up off the thigh, and rolls the magazine well over toward the support
+ * hand — which is what a real reload looks like from behind, and is the only
+ * part of it a prim skin can express. It rides OUTSIDE the hip↔aim blend
+ * (see `pinPose`), so it reads the same whether you were carrying low or
+ * shouldered when you asked.
+ */
+const RELOAD_ANCHOR: V3 = [0.15, 0.1, -0.32]
+const RELOAD_ANCHOR_CROUCHED: V3 = [0.15, -0.005, -0.36] // rides the centre sink, like the carry
+const RELOAD_TILT = -0.5 // muzzle down, but less than the carry's — it is being worked on
+const RELOAD_CANT = 0.75 // roll about the barrel: the magwell turns out to meet the off hand
 // Damage falloff: full to 25 m, sliding to 60% at 90 m.
 const FALLOFF = { falloffNear: 25, falloffFar: 90, falloffFloor: 0.6 }
 // The deagle's own action namespace (per-def, like anim flags): FIRE is the
@@ -78,7 +92,21 @@ export const ACTION_FIRE = 1
 /** Reload started — the view plays the mag-click pair on this edge. */
 export const ACTION_RELOAD = 2
 
-interface DeagleState {
+/**
+ * The magazine: a heavy pistol, seven rounds, and the two reload lengths that
+ * are most of what makes the button worth having. Topping up is a magazine
+ * swap; running dry is a magazine swap plus racking the slide, because the
+ * last round took the action back with it.
+ *
+ * That difference is the whole decision the button buys: reload in the gap you
+ * chose and pay 1.1 s, or fight the magazine down to nothing and pay 1.5 — the
+ * same trade every shooter is built on, and it does not exist at all while the
+ * only way to reload is to run out. The mechanism is the kit's; these four
+ * numbers are the gun's. (Declared after ACTION_RELOAD because it holds it.)
+ */
+const MAG: MagSpec = { size: 7, ticks: 66, emptyTicks: 90, action: ACTION_RELOAD }
+
+interface DeagleState extends MagState {
   recoil: number
   /** Eased carry↔aim raise (0 = low carry, 1 = extended). */
   aimW: number
@@ -100,10 +128,6 @@ interface DeagleState {
   /** What the shot struck: 0 miss, 1 surface, 2 flesh (an onHit target) —
    * keys the local impact burst. */
   shotHit: number
-  /** Rounds left + reload countdown (0 = not reloading). The mag PERSISTS
-   *  through stow/drop — a half-spent gun stays half-spent. */
-  mag: number
-  reload: number
   /** Flashlight latch (F). A physical switch on the gun: OFF at spawn, and
    *  it persists through stow/drop like the mag — a tossed lit gun keeps
    *  lighting the alley it lands in. */
@@ -115,7 +139,7 @@ interface DeagleState {
  * Shared by the wielder's own onUse (which adds recoil + the draw sweep) and
  * the derived placement on remote replicas (recoil-free), so both agree.
  */
-function pinPose(bodyPos: V3, yawQ: Q4, look: Q4, crouched: boolean, aimW: number, hipW: number, recoil: number, tick: number): { pos: V3; rot: Q4 } {
+function pinPose(bodyPos: V3, yawQ: Q4, look: Q4, crouched: boolean, aimW: number, hipW: number, recoil: number, tick: number, reloadW = 0): { pos: V3; rot: Q4 } {
   // Carry pose: grip up by the hip, muzzle down (recoil kicks it a bit).
   let holdRot = qMul(yawQ, qAxisAngle([1, 0, 0], HOLD_TILT + recoil * 0.5))
   let holdPos = vAdd(bodyPos, qRotate(yawQ, crouched ? HOLD_ANCHOR_CROUCHED : HOLD_ANCHOR))
@@ -137,7 +161,16 @@ function pinPose(bodyPos: V3, yawQ: Q4, look: Q4, crouched: boolean, aimW: numbe
   const shoulder = vAdd(bodyPos, qRotate(yawQ, crouched ? AIM_SHOULDER_CROUCHED : AIM_SHOULDER))
   const aimPos = vAdd(shoulder, qRotate(aimRot, vAdd(AIM_EXTEND, [0, 0, recoil * 0.12])))
   const blend = smoothstep(aimW)
-  return { pos: vLerp(holdPos, aimPos, blend), rot: qNlerp(holdRot, aimRot, blend) }
+  const pos = vLerp(holdPos, aimPos, blend)
+  const rot = qNlerp(holdRot, aimRot, blend)
+  if (reloadW <= 0) return { pos, rot } // …and the untouched pose stays byte-identical
+  // The reload sits OUTSIDE the hip↔aim blend rather than under it: you can
+  // ask for it from any stance, and what it looks like should not depend on
+  // which one you asked from. Same guard as `hipW` above — a golden that
+  // never reloads never enters this branch.
+  const reloadRot = qMul(qMul(yawQ, qAxisAngle([1, 0, 0], RELOAD_TILT)), qAxisAngle([0, 0, 1], RELOAD_CANT))
+  const reloadPos = vAdd(bodyPos, qRotate(yawQ, crouched ? RELOAD_ANCHOR_CROUCHED : RELOAD_ANCHOR))
+  return { pos: vLerp(pos, reloadPos, reloadW), rot: qNlerp(rot, reloadRot, reloadW) }
 }
 
 /**
@@ -201,9 +234,10 @@ export default defineEntity({
     shotFrom: [0, 0, 0],
     shotTo: [0, 0, 0],
     shotHit: 0,
-    mag: MAG_SIZE,
-    magSize: MAG_SIZE, // static, but the HUD contract reads it generically
+    mag: MAG.size,
+    magSize: MAG.size, // static, but the HUD contract reads it generically
     reload: 0,
+    reloadLen: 0,
     light: false, // flashlight ships OFF — the player asks for it
   }),
   onUse: (ctx: Ctx, w: WielderCtx): void => {
@@ -215,6 +249,22 @@ export default defineEntity({
       // wield after we react; don't pin this tick, let it fly.
       gun.setVelocity(vAdd(w.vel, vAdd(vScale(w.fwd, TOSS_SPEED), [0, 2.5, 0])))
       gun.setAngvel([3, 0, 0])
+      st.prevUse = false
+      return
+    }
+
+    if (w.stow) {
+      // PUT AWAY — the switch goes off with it.
+      //
+      // A notification, not a drive (see `WielderCtx.stow`): settle and
+      // return, and deliberately WITHOUT touching `lastUseTick`, so the next
+      // draw still reads as a fresh equip and plays its sweep.
+      //
+      // The beam is already gated on being wielded, so a latch that survived
+      // the holster was invisible right up until you drew the gun again and it
+      // came out lit — and the lens kept glowing on your hip in the meantime.
+      st.light = false
+      ctx.setAnim(0, 0)
       st.prevUse = false
       return
     }
@@ -240,6 +290,10 @@ export default defineEntity({
     if (w.light) st.light = !st.light
     ctx.setAnim(0, st.light ? WeaponFlags.LIGHT : 0)
 
+    // R: reload EARLY — the kit owns the rule (three silent refusals, and no
+    // queueing), the gun owns what counts as busy.
+    askReload(ctx, st, MAG, w.reload === true, st.drawTicks > 0)
+
     st.recoil *= RECOIL_DECAY
     // Snap the geometric tails to their limits: the ease never reaches them,
     // so a resting gun otherwise multiplies denormals forever and its state
@@ -257,7 +311,7 @@ export default defineEntity({
     if (st.hipW < 1e-4) st.hipW = 0
     else if (st.hipW > 1 - 1e-4) st.hipW = 1
 
-    const base = pinPose(w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, st.hipW, st.recoil, ctx.tick)
+    const base = pinPose(w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, st.hipW, st.recoil, ctx.tick, reloadWeight(st.reload, st.reloadLen))
     let gunPos = base.pos
     let gunRot = base.rot
     if (st.drawTicks > 0) {
@@ -276,20 +330,15 @@ export default defineEntity({
     gun.setAngvel([0, 0, 0])
 
     if (st.fireCooldown > 0) st.fireCooldown--
-    if (st.reload > 0) {
-      // A last-round reload starts at RELOAD_TICKS+1 and announces HERE, one
-      // tick after the shot — triggering both on the fire tick would stomp
-      // the FIRE edge on the one-shot lane (one action value per seq bump).
-      if (st.reload === RELOAD_TICKS + 1) ctx.triggerAnim(ACTION_RELOAD)
-      if (--st.reload === 0) st.mag = MAG_SIZE
-    }
+    tickReload(ctx, st, MAG)
     const fire = w.use && !st.prevUse // semi-auto: one shot per press
     st.prevUse = w.use
     if (fire && st.fireCooldown === 0 && st.reload === 0) {
       if (st.mag === 0) {
-        // Dry press: start the reload (auto — no reload button exists yet).
-        st.reload = RELOAD_TICKS
-        ctx.triggerAnim(ACTION_RELOAD)
+        // Dry press: reload anyway. R exists now, but pulling the trigger on
+        // an empty gun IS a player asking to reload, and making them ask
+        // twice would be a worse game for the sake of a purer rule.
+        startReload(ctx, st, MAG)
       } else {
         st.fireCooldown = FIRE_COOLDOWN_TICKS
         st.recoil = Math.min(st.recoil + RECOIL_KICK, 1)
@@ -322,7 +371,7 @@ export default defineEntity({
         // exactly this fire-and-forget shape.
         ctx.triggerAnim(ACTION_FIRE)
         // Last round spent: the reload starts (and announces) next tick.
-        if (st.mag === 0) st.reload = RELOAD_TICKS + 1
+        if (st.mag === 0) startReload(ctx, st, MAG, true)
       }
     }
   },
@@ -333,7 +382,16 @@ export default defineEntity({
   onDerivePlacement: (ctx: Ctx, w: WielderCtx): { pos: V3; rot: Q4 } => {
     const st = ctx.state as unknown as DeagleState
     st.aimW += ((w.aim ? 1 : 0) - st.aimW) * AIM_EASE
-    // hipW 0: point-shoot is holder-only flourish, like recoil and the draw.
+    // hipW 0 and reloadW 0: both are holder-only flourishes, like recoil and
+    // the draw. This is a real gap rather than a decision I like — a remote
+    // player's reload is AUDIBLE (the action lane carries it) and invisible.
+    //
+    // It is where it is because of what a replica can actually see. The
+    // derive path is fed the WIELDER's replicated animFlags (crouch, aim) and
+    // nothing of the item's own; script state does not ride the state lane at
+    // all, so `st.reload` here is stale. The fix is a way to read the item's
+    // OWN replicated flags — `setAnim`'s contract currently says sim logic
+    // must never read them, and reversing that is an ADR, not a line.
     return pinPose(w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, 0, 0, ctx.tick)
   },
 })

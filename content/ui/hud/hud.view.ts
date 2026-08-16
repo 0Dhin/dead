@@ -44,6 +44,23 @@ import { uiScale } from '../layout/scale.view'
 import { settings } from '../settings/store.view'
 import { buildSettings } from '../settings/schema.view'
 import { crossRev, paintCrosshair } from './crosshair.view'
+/**
+ * What the interact key DOES to the thing under the reticle, in dead's voice.
+ *
+ * The kit reports the state (`equip`/`wear`/`board`/`interact`); the words are
+ * a game's own, which is the same line ADR 0017 draws everywhere else —
+ * `packages/ui` knows rectangles, `content/ui` knows English. Short and
+ * imperative because they sit under a reticle in the middle of a fight, and
+ * the plain `interact` case is left wordless on purpose: it covers doors,
+ * switches and anything a world adds later, and "Use" would be a lie as often
+ * as it was true.
+ */
+const INTERACT_VERB: Record<string, string> = {
+  equip: 'Equip',
+  wear: 'Wear',
+  board: 'Enter',
+  interact: 'Use',
+}
 import { paintVitals, vitalsRev } from './vitals.view'
 import { ammoRev, paintAmmo, paintSpeed } from './ammo.view'
 import { paintNotice } from './notice.view'
@@ -106,6 +123,10 @@ export class ColdLightHud implements Hud {
   private stats: Panel | null = null
   private button: Panel | null = null
   private buttonHover = false
+  /** Last client-space pointer position, kept for the wheel (which arrives
+   *  without one). Undefined until the mouse has moved at least once. */
+  private pointerX: number | undefined
+  private pointerY: number | undefined
   /**
    * The dev panel's live state, seeded from the remembered setting.
    *
@@ -176,9 +197,40 @@ export class ColdLightHud implements Hud {
     // and raycasting every mousemove during play would be pure waste.
     canvas.addEventListener('mousemove', (e) => {
       if (c.input.locked) return
+      // Remembered for the WHEEL, which carries no position of its own on the
+      // path it reaches us by — and the wheel needs one, or it cannot tell
+      // which of two visible lists the player is pointing at.
+      this.pointerX = e.clientX
+      this.pointerY = e.clientY
       const over = this.buttonAt(e.clientX, e.clientY)
       if (over !== this.buttonHover) this.buttonHover = over
+      const domRect = canvas.getBoundingClientRect()
+      // A thumb being dragged owns the pointer: no hover, no focus move, just
+      // the list following the hand.
+      if (this.menu?.dragging) {
+        this.menu.dragBar(e.clientX, e.clientY, domRect)
+        return
+      }
+      // Focus follows the pointer inside the menu, so a mouse user can see
+      // what they are about to click. Before this the button was the only
+      // thing on screen that reacted to being pointed at, and every row, tab
+      // and category was a blind click.
+      this.menu?.hover(e.clientX, e.clientY, domRect)
     })
+
+    // Dragging a scrollbar thumb needs the press and the release, which a
+    // `click` cannot give: it fires once, at the end, with everything in
+    // between already over. These two are the only reason the HUD listens for
+    // them — the click path still owns every other control.
+    canvas.addEventListener('mousedown', (e) => {
+      if (c.input.locked || e.button !== 0) return
+      this.menu?.grabBar(e.clientX, e.clientY, canvas.getBoundingClientRect())
+    })
+    // On WINDOW, not the canvas: a drag that ends with the cursor off the
+    // canvas (which is easy — the bar sits near the panel's edge) would
+    // otherwise never see its release and the thumb would stay stuck to the
+    // pointer with no button held.
+    window.addEventListener('mouseup', () => this.menu?.releaseBar())
 
     // Claim clicks that land on the UI, so they do not also grab pointer lock
     // (ADR 0018). Without this, clicking a control recaptures the pointer and
@@ -316,6 +368,24 @@ export class ColdLightHud implements Hud {
     this.specs = specs
   }
 
+  /** The wheel, offered to the UI before the world sees it (`Hud.wheel`).
+   *  Only an open menu wants it; in play the wheel belongs to the tools, the
+   *  beam reach and the camera, in that order. */
+  wheel(dir: number): boolean {
+    const canvas = this.controlsRef?.view.renderer.domElement
+    // The last pointer position, remembered from `mousemove`, so the wheel can
+    // scroll whichever list is under the cursor. A wheel event has one of its
+    // own, but it does not reach us through a path that carries it.
+    return (
+      this.menu?.wheel(
+        dir,
+        this.pointerX,
+        this.pointerY,
+        canvas ? canvas.getBoundingClientRect() : undefined,
+      ) ?? false
+    )
+  }
+
   frame(state: HudState): void {
     const s = this.surface
     const c = this.controlsRef
@@ -339,12 +409,15 @@ export class ColdLightHud implements Hud {
     // keys), and four reads of a cached string is not a cost worth a
     // subscription mechanism.
     input.lookSens = settings.lookSens()
+    input.padSens = settings.padSens()
     input.invertY = settings.invertY()
     const pad = input.pad.tuning
     pad.deadzone = settings.padDeadzone()
     pad.curve = settings.padCurve()
     input.rumble.tuning.enabled = settings.rumble()
     input.rumble.tuning.intensity = settings.rumbleIntensity()
+    input.assist.tuning.enabled = settings.aimAssist()
+    input.assist.tuning.strength = settings.aimAssistStrength()
 
     // --- the menu owns input while it is open, and the sim gets a NEUTRAL
     //     frame rather than silence (see shell.view.ts).
@@ -411,9 +484,18 @@ export class ColdLightHud implements Hud {
     const tick = dmg?.tick ?? null
     if (this.crosshair) {
       this.crosshair.visible = showHud && settings.crosshair()
+      // The prompt says the KEY and the VERB — "E  Equip", "X  Enter". The
+      // interact key does four different things depending on what you are
+      // looking at (ADR 0021 split them apart precisely so this line could
+      // exist), and a bare glyph made the player guess which. dead names them
+      // here because naming things is content's job, not the kit's.
+      const verb = INTERACT_VERB[state.cursor]
       const cross = {
-        state: state.cursor,
-        promptKey: state.cursor === 'interact' ? map.glyph('interact', device) : '',
+        // The four interact flavours draw as one reticle and differ only in
+        // the word, so they collapse to a single `CROSS` key here rather than
+        // repeating one spec four times over there.
+        state: verb ? 'interact' : state.cursor,
+        promptKey: verb ? `${map.glyph('interact', device)}  ${verb}` : '',
       }
       this.crosshair.paint(
         crossRev(cross) * 31 + (tick ? Math.round(tick.alpha * 20) * 9 + tick.octant : 0),

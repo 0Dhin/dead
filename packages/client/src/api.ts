@@ -152,6 +152,19 @@ export interface Hud {
   /** Called once after `mount`. Optional — a DOM HUD needs none of it. */
   controls?(c: HudControls): void
   frame(state: HudState): void
+  /**
+   * The wheel turned (+1 down/out, -1 up/in). Return true to CONSUME it.
+   *
+   * The in-scene UI already gets first refusal on a click (`input.onPointer`),
+   * and it needs the same on the wheel for the same reason: a screen drawn on
+   * the canvas competes with the world for every pointer event. Without it the
+   * wheel zoomed the game camera behind an open menu, and a windowed settings
+   * list — the Keybinds category is sixteen rows and fits four on a landscape
+   * phone — could not be scrolled with a mouse at all.
+   *
+   * Optional; a DOM HUD, and any HUD with nothing scrollable, omits it.
+   */
+  wheel?(dir: number): boolean
   /** Called once after `mount`, with whatever the world's environment asked
    *  to expose. Optional — a custom HUD that offers no settings just omits
    *  it, and the specs go unrendered. */
@@ -210,6 +223,19 @@ export interface HelpContext {
   wielding: boolean
   /** The active tool's status line — the on-foot prompt leads with it. */
   toolStatus: string
+  /**
+   * What to print for an action, on the device the player is actually
+   * holding — `ActionMap.glyph`, handed over so a help line never has to name
+   * a key.
+   *
+   * This exists because the alternative was in the codebase and was wrong in
+   * two ways at once: the hints were string literals (`'Space jump · Shift
+   * sprint'`), so they were a SECOND COPY of the control scheme that lied the
+   * moment anybody rebound anything, and they were keyboard spellings shown
+   * to whoever was holding a pad. A prompt that tells a controller player to
+   * press E is worse than no prompt.
+   */
+  glyph: (action: string) => string
 }
 
 /** Control hints for the STOCK pawn's own moves — on-foot and hanging (both
@@ -217,9 +243,10 @@ export interface HelpContext {
  *  via `SchizoAppOptions.help`, delegating here for the on-foot case; see the
  *  playground's `help` for the pattern. */
 export function defaultHelpText(ctx: HelpContext): string {
+  const g = ctx.glyph
   return ctx.hanging
-    ? 'A/D shimmy · W mantle · Space leap (hold A/D/S to aim it) · S drop'
-    : `${ctx.toolStatus}  ·  Space jump · Shift sprint · Ctrl crouch · X fly · LMB grab · wheel zoom · E interact`
+    ? `${g('moveLeft')}/${g('moveRight')} shimmy · ${g('moveForward')} mantle · ${g('jump')} leap · ${g('crouch')} drop`
+    : `${ctx.toolStatus}  ·  ${g('jump')} jump · ${g('sprint')} sprint · ${g('crouch')} crouch · ${g('fire')} grab · ${g('interact')} interact`
 }
 
 // ---------------------------------------------------------------------------

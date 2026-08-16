@@ -274,7 +274,14 @@ export function environment(view: View): Environment {
       key: GFX_KEY,
       label: 'Graphics',
       options: [...QUALITY_NAMES],
-      initial: QUALITY_NAMES.indexOf(boot),
+      // The SHIPPED DEFAULT, not the value this session happened to boot at,
+      // and the distinction is the api's own: `initial` is documented as "the
+      // index chosen when nothing is remembered yet". It used to be
+      // `indexOf(boot)`, which is the same number in every ordinary case —
+      // `bootQuality` reads the same key — so it never looked wrong, and it
+      // left the menu with no idea what "default" meant. `Restore default
+      // settings` needs a target, and this is it.
+      initial: QUALITY_NAMES.indexOf(QUALITY_DEFAULT),
       // No-ops when the pick matches what is already built — the HUD calls
       // this once at mount with the restored value, which is the same one
       // `bootQuality` just applied.

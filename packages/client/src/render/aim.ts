@@ -27,7 +27,23 @@ import { sampleBodyPose, type PrimPools } from './pools'
  * cursor promises is what the sim does on the action tick.
  */
 
-export type CursorState = 'none' | 'beam' | 'carry' | 'interact' | 'holding'
+/**
+ * What the crosshair is over, and therefore what the interact key would do.
+ *
+ * `equip` / `wear` / `board` split what used to be one `interact` bucket, and
+ * the split is the difference between a prompt and a guess. One verb covers
+ * picking up a rifle, putting on a pack and climbing into a truck — which is
+ * good design and completely opaque on screen, because the HUD could only draw
+ * the glyph and never the word. A player looking at a crate had no way to know
+ * whether E would carry it, wear it, or open it.
+ *
+ * The kit names the STATES; a world names them in its own voice (ADR 0017 —
+ * `packages/ui` knows rectangles, `content/ui` knows English).
+ */
+export type CursorState = 'none' | 'beam' | 'carry' | 'equip' | 'wear' | 'board' | 'interact' | 'holding'
+
+/** The states that answer to the interact key — one bracket, four words. */
+const INTERACT_STATES: readonly CursorState[] = ['equip', 'wear', 'board', 'interact']
 
 const AIM_FAR = 100
 /** Below this eye→point distance the correction aims backwards — skip it. */
@@ -46,6 +62,12 @@ const BRACKET_PAD = 0.06
 const BRACKET_COLORS: Partial<Record<CursorState, number>> = {
   beam: 0x7dc4ff,
   carry: 0x7dff9a,
+  // Every interact flavour brackets the same: the split exists so the HUD can
+  // say a different WORD, not so it can draw a different colour. Four hues for
+  // one key would teach a player a code they never asked to learn.
+  equip: 0xffe36a,
+  wear: 0xffe36a,
+  board: 0xffe36a,
   interact: 0xffe36a,
   holding: 0xffffff,
 }
@@ -160,14 +182,22 @@ export class AimSystem {
           opts.interact &&
           hit.distance <= this.policy.interactRange &&
           (targetDef?.onInteract != null || targetDef?.wieldable != null)
-        // Weapons read as interact (E equips) even though they'd also carry.
-        if (interactable && targetDef?.wieldable != null) state = 'interact'
+        // Weapons read as EQUIP (E puts it in your hands) even though they
+        // would also carry. Then the two other things one key does: a thing
+        // with a body slot is WORN, and a thing with a seat is BOARDED — each
+        // named so the HUD can say the word instead of showing a bare glyph
+        // and hoping. Order matters: wieldable beats wearable beats seat,
+        // matching `runInteract`'s own branch order, because a prompt that
+        // disagrees with what the key does is worse than no prompt.
+        if (interactable && targetDef?.wieldable != null) state = 'equip'
+        else if (interactable && targetDef?.attach != null) state = 'wear'
+        else if (interactable && targetDef?.seats != null) state = 'board'
         else if (grabbable && this.policy.canCarry(hit)) state = 'carry'
         else if (interactable) state = 'interact'
         else if (grabbable) state = 'beam'
         if (state !== 'none') {
           targetBody = bodyIdFor(world, hit.ref)
-          tint = state !== 'interact'
+          tint = !INTERACT_STATES.includes(state)
         }
       }
     }

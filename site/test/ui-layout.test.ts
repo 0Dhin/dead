@@ -1,14 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { contains, overlaps, type Dir } from '@schizo/ui'
+import { contains, overlaps, rect, type Dir } from '@schizo/ui'
 import {
   MAX_ROW_W,
   clampOffset,
   menuChrome,
   menuFocus,
+  revealNext,
+  withSubtabs,
   readableColumn,
   rowCapacity,
   rowsIn,
   controlRow,
+  focusIdOf,
+  parseFocus,
+  entryFocus,
+  sliderTrack,
+  scrollThumb,
+  withScrollGutter,
+  pageTo,
+  dragTo,
+  SCROLL_THUMB_MIN,
 } from '../../content/ui/layout/menu.view'
 import { MENU_FILL, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
 import { ammoLayout, vitalsLayout, HUD_SIZE } from '../../content/ui/layout/hud.view'
@@ -183,13 +194,119 @@ describe('the menu fits, at every size', () => {
 })
 
 describe('the menu is fully navigable, at every size', () => {
+  it('scrolls past an unfocusable row at the edge of the window', () => {
+    // THE CONTROLLER BUG, as arithmetic. Reported as "on Controls → Gamepad we
+    // cannot scroll past Aim assist", and mouse + keyboard were fine — which
+    // is the tell: the wheel moves the offset directly and never consults
+    // focus, while a pad navigates BY focus and can only scroll from the edge.
+    //
+    // The old rule was "scroll when focus is on the LAST VISIBLE row", and a
+    // group HEADING cannot hold focus. The Gamepad page's eleventh row is the
+    // "Aim assist" heading, so focus could never reach the edge, the test
+    // never fired, and two thirds of the page was unreachable on a pad.
+    const rows = [true, false, true, true, false, true, true, true, true, false, true]
+    //            0     1↑     2     3     4↑     5     6     7     8     9↑    10
+    const focusable = (i: number): boolean => rows[i] ?? true
+    // Window of 10 over 11 rows, focus on the deepest FOCUSABLE visible row
+    // (8) — row 9 is a heading, so the old edge test at index 9 never fired.
+    const step = revealNext(1, { offset: 0, visible: 8, shown: 10, total: rows.length }, focusable)
+    expect(step, 'the list refused to move past a heading').not.toBeNull()
+    expect(step!.offset, 'it scrolled further than it needed to').toBe(1)
+    expect(step!.offset + step!.visible, 'focus did not land on the next focusable row').toBe(10)
+  })
+
+  it('leaves an already-visible target to the focus graph', () => {
+    // Scrolling when the next row is on screen would move the whole list under
+    // a player who only asked to move the cursor one row. The graph knows the
+    // geometry better than this does; its job starts where the window ends.
+    const step = revealNext(1, { offset: 0, visible: 2, shown: 10, total: 20 }, () => true)
+    expect(step).toBeNull()
+  })
+
+  it('refuses at the ends, in both directions', () => {
+    const all = () => true
+    expect(revealNext(1, { offset: 10, visible: 9, shown: 10, total: 20 }, all), 'ran off the bottom').toBeNull()
+    expect(revealNext(-1, { offset: 0, visible: 0, shown: 10, total: 20 }, all), 'ran off the top').toBeNull()
+    // …and a list with nothing focusable below is a refusal, not a crash.
+    expect(revealNext(1, { offset: 0, visible: 0, shown: 3, total: 9 }, (i) => i === 0)).toBeNull()
+  })
+
+  it('reveals at the NEAR edge, so the window moves as little as it can', () => {
+    // Down puts the target at the bottom of the window and up puts it at the
+    // top. Centring it would throw away rows the player had just read.
+    const down = revealNext(1, { offset: 0, visible: 4, shown: 5, total: 40 }, () => true)!
+    expect(down.visible, 'the target did not arrive at the bottom edge').toBe(4)
+    expect(down.offset).toBe(1)
+    const up = revealNext(-1, { offset: 10, visible: 0, shown: 5, total: 40 }, () => true)!
+    expect(up.visible, 'the target did not arrive at the top edge').toBe(0)
+    expect(up.offset).toBe(9)
+  })
+
+  it('crosses a RUN of headings in one press', () => {
+    // Three headings in a row is a real shape — a page whose groups each hold
+    // one control. Stepping one row per press would make the player press down
+    // four times to move the cursor once, which reads as the list sticking.
+    const focusable = (i: number): boolean => i === 0 || i >= 4
+    const step = revealNext(1, { offset: 0, visible: 0, shown: 3, total: 8 }, focusable)!
+    expect(step.offset + step.visible, 'it stopped inside the run').toBe(4)
+  })
+
+  it('takes the sub-tab strip off the content column, and only when there is one', () => {
+    // The strip is a THIRD navigation level inside one rail category (ADR
+    // 0022) — Controls holds a page per device. Most categories have none, and
+    // a chrome that always reserved the band would put a permanent empty gap
+    // above every other page to avoid a reflow that only happens when the
+    // player deliberately changes category.
+    for (const [fw, fh] of SIZES) {
+      const { w, h } = menuResponsive(fw, fh)
+      const c = menuChrome(w, h, TABS)
+      const none = withSubtabs(c.content, 0)
+      expect(none.list, `a strip appeared with no pages at ${fw}×${fh}`).toEqual(c.content)
+      expect(none.segs.length).toBe(0)
+
+      const two = withSubtabs(c.content, 2)
+      expect(two.segs.length).toBe(2)
+      // The list gives up exactly the strip and its gap — no more, or rows
+      // start disappearing off the bottom of a short screen.
+      expect(two.list.h, `the list did not shrink at ${fw}×${fh}`).toBeLessThan(c.content.h)
+      expect(two.list.y).toBeGreaterThan(two.strip.y + two.strip.h - 1e-6)
+      expect(two.list.y + two.list.h).toBeCloseTo(c.content.y + c.content.h, 5)
+      // …and there is still a page under it. A strip that ate the last row on
+      // a short screen would be navigation with nothing to navigate.
+      expect(rowCapacity(two.list), `no rows left under the strip at ${fw}×${fh}`).toBeGreaterThan(2)
+      // Segments stay inside the column at every size, including the narrowest
+      // — a sub-tab that ran off the edge would be a page you cannot reach.
+      for (const s of two.segs) {
+        expect(s.x, `segment escapes left at ${fw}×${fh}`).toBeGreaterThanOrEqual(c.content.x - 1e-6)
+        expect(s.x + s.w, `segment escapes right at ${fw}×${fh}`).toBeLessThanOrEqual(c.content.x + c.content.w + 1e-6)
+      }
+    }
+  })
+
+  it('leaves rows where they were when a category has no strip', () => {
+    // "Nothing reflows" is this layout's rule. A strip moves the rows below it
+    // — which is fine, because arriving at a page with one IS a deliberate
+    // category change — but a page WITHOUT one must be pixel-identical to
+    // before the strip existed.
+    const { w, h } = menuResponsive(1920, 1080)
+    const c = menuChrome(w, h, TABS)
+    expect(withSubtabs(c.content, 0).list).toEqual(c.content)
+  })
+
   it('never dead-ends and never strands a control', () => {
     for (const [fw, fh] of SIZES) {
       const { w, h } = menuResponsive(fw, fh)
       const c = menuChrome(w, h, TABS)
       const rail = rowsIn(c.rail, 6)
-      const rows = rowsIn(c.content, Math.min(9, rowCapacity(c.content)))
-      const { graph } = menuFocus(c, rail, rows)
+      // WITH the sub-tab strip present, because that is the hardest shape the
+      // graph has to answer for: four regions rather than three. The strip
+      // needs no navigation rules of its own — `FocusGraph` derives neighbours
+      // geometrically — and this is what proves it. Rows come from the column
+      // the strip LEFT, or they would overlap it and the geometry under test
+      // would be one no screen ever draws.
+      const sub = withSubtabs(c.content, 2)
+      const rows = rowsIn(sub.list, Math.min(9, rowCapacity(sub.list)))
+      const { graph } = menuFocus(c, rail, rows, { subRects: sub.segs })
       expect(graph.size).toBeGreaterThan(2)
 
       // No dead ends.
@@ -233,6 +350,193 @@ describe('the menu is fully navigable, at every size', () => {
     expect(graph.nodes.every((n) => !n.id.startsWith('row:'))).toBe(true)
     for (const n of graph.nodes) {
       for (const d of DIRS) expect(graph.next(n.id, d)).not.toBeNull()
+    }
+  })
+})
+
+describe('a windowed list says where you are in it', () => {
+  it('draws nothing when everything fits', () => {
+    // A bar for a list that does not scroll is furniture. `moreMark`, which
+    // this replaced, had the same rule and it is the one thing it got right.
+    const { bar } = withScrollGutter(rect(0, 0, 200, 400))
+    expect(scrollThumb(bar, 0, 10, 10)).toBeNull()
+    expect(scrollThumb(bar, 0, 10, 4)).toBeNull()
+    expect(scrollThumb(bar, 0, 0, 0)).toBeNull()
+  })
+
+  it('sizes the thumb to the fraction visible and never below a floor', () => {
+    const { bar } = withScrollGutter(rect(0, 0, 200, 400))
+    const half = scrollThumb(bar, 0, 5, 10)!
+    const quarter = scrollThumb(bar, 0, 5, 20)!
+    expect(half.h).toBeGreaterThan(quarter.h)
+    expect(half.h).toBeCloseTo(bar.h / 2, 5)
+    // A hundred rows would otherwise give a sliver that is invisible at a
+    // glance and unhittable with a pointer.
+    expect(scrollThumb(bar, 0, 2, 500)!.h).toBe(SCROLL_THUMB_MIN)
+  })
+
+  it('puts the thumb at the top at the top, and at the bottom at the bottom', () => {
+    const { bar } = withScrollGutter(rect(0, 0, 200, 400))
+    const top = scrollThumb(bar, 0, 4, 20)!
+    const end = scrollThumb(bar, 16, 4, 20)!
+    expect(top.y).toBeCloseTo(bar.y, 5)
+    expect(end.y + end.h, 'the end of the list must read as the end').toBeCloseTo(bar.y + bar.h, 5)
+    // …and stays inside the channel at every offset in between.
+    for (let o = 0; o <= 16; o++) {
+      const t = scrollThumb(bar, o, 4, 20)!
+      expect(t.y).toBeGreaterThanOrEqual(bar.y - 1e-6)
+      expect(t.y + t.h).toBeLessThanOrEqual(bar.y + bar.h + 1e-6)
+    }
+  })
+
+  it('follows a dragged thumb exactly, and inverts its own painter', () => {
+    // A drag is a continuous statement about WHERE in the list you want to be,
+    // so it jumps rather than paging — the opposite call from a click on the
+    // track, and the difference is what makes the thumb feel attached to the
+    // hand. The property that matters is that it INVERTS `scrollThumb`: drag
+    // the thumb to where the painter would have drawn offset N, and you get
+    // offset N. Two independent formulas is a grab that drifts off its ink.
+    const { bar } = withScrollGutter(rect(0, 0, 200, 400))
+    const [shown, total] = [4, 20]
+    for (let o = 0; o <= total - shown; o++) {
+      const t = scrollThumb(bar, o, shown, total)!
+      expect(dragTo(bar, t.y, 0, shown, total), `offset ${o} did not round-trip`).toBe(o)
+    }
+  })
+
+  it('keeps the grab point under the cursor rather than snapping to it', () => {
+    // Without `grabDy` the thumb jumps its top edge to the pointer the instant
+    // you press, which on a tall thumb is most of a page of content moving
+    // before the hand has.
+    const { bar } = withScrollGutter(rect(0, 0, 200, 400))
+    const [shown, total] = [4, 20]
+    const t = scrollThumb(bar, 8, shown, total)!
+    const grabDy = t.h / 2 // grabbed dead centre
+    expect(dragTo(bar, t.y + grabDy, grabDy, shown, total), 'a press with no movement moved the list').toBe(8)
+  })
+
+  it('clamps a drag past either end', () => {
+    const { bar } = withScrollGutter(rect(0, 0, 200, 400))
+    expect(dragTo(bar, -500, 0, 4, 20)).toBe(0)
+    expect(dragTo(bar, 5000, 0, 4, 20)).toBe(16)
+    // Nothing to scroll: every position is offset 0, never NaN from a
+    // zero-length travel.
+    expect(dragTo(bar, 123, 0, 10, 10)).toBe(0)
+  })
+
+  it('reserves its gutter whether or not a bar is drawn', () => {
+    // THE RULE THE WHOLE LAYOUT IS BUILT ON. Taking the width only when a list
+    // outgrows its window would re-flow every row the moment it did, and a row
+    // must never move under a player who is reading it.
+    for (const [w, h] of SIZES) {
+      const chrome = menuChrome(w, h, 4)
+      const col = withScrollGutter(readableColumn(chrome.content))
+      expect(col.list.w, 'rows would run under the bar').toBeLessThan(readableColumn(chrome.content).w)
+      expect(col.list.x + col.list.w, 'rows overlap the bar strip').toBeLessThanOrEqual(col.bar.x)
+      expect(contains(readableColumn(chrome.content), col.bar), 'the bar escapes its column').toBe(true)
+    }
+  })
+
+  it('pages either side of the thumb, and clamps at both ends', () => {
+    const { bar } = withScrollGutter(rect(0, 0, 200, 400))
+    const thumb = scrollThumb(bar, 8, 4, 20)!
+    expect(pageTo(thumb, thumb.y - 10, 8, 4, 20), 'above the thumb pages up').toBe(4)
+    expect(pageTo(thumb, thumb.y + thumb.h + 10, 8, 4, 20), 'below pages down').toBe(12)
+    expect(pageTo(thumb, thumb.y + 2, 8, 4, 20), 'on the thumb does nothing').toBe(8)
+    expect(pageTo(thumb, 0, 1, 4, 20), 'cannot page above the start').toBe(0)
+    expect(pageTo(thumb, 1e6, 15, 4, 20), 'cannot page past the end').toBe(16)
+  })
+})
+
+describe('where focus starts, when it has to start somewhere', () => {
+  /** A laid-out menu graph at a real size: tabs, a rail, some rows. */
+  const graphAt = (w: number, h: number, rows = 6, rowDisabled?: boolean[]) => {
+    const chrome = menuChrome(w, h, 4)
+    const railRects = rowsIn(withScrollGutter(chrome.rail).list, 3)
+    const rowRects = rowsIn(withScrollGutter(readableColumn(chrome.content)).list, rows)
+    return menuFocus(chrome, railRects, rowRects, { rowDisabled }).graph
+  }
+
+  it('never starts on a tab when the page has a body', () => {
+    // THE BUG THIS EXISTS FOR. `FocusGraph.first()` is "top-most, then
+    // left-most", which in this layout is always a TAB — so every path that
+    // reached for a starting node handed the outline to HOME. Switching tabs
+    // flashed the Home tab before the pointer's next move corrected it, and
+    // the first nav press on a fresh screen went up into the tab bar instead
+    // of into the page. Only a mouse ever showed the flash, because only a
+    // mouse has a hover to correct it.
+    for (const [w, h] of SIZES) {
+      const g = graphAt(w, h)
+      expect(g.first(), 'precondition: first() is a tab').toMatch(/^tab:/)
+      expect(entryFocus(g), 'focus started on the tab bar').not.toMatch(/^tab:/)
+    }
+  })
+
+  it('falls back to a tab only when there is genuinely nothing else', () => {
+    // Progression is a single unfocusable note and no rail. A tab is then the
+    // honest answer rather than a bad default.
+    const chrome = menuChrome(1920, 1080, 4)
+    const rowRects = rowsIn(withScrollGutter(readableColumn(chrome.content)).list, 1)
+    const g = menuFocus(chrome, [], rowRects, { rowDisabled: [true] }).graph
+    expect(entryFocus(g)).toMatch(/^tab:/)
+  })
+
+  it('has somewhere to start in every graph that has any node at all', () => {
+    for (const [w, h] of SIZES) {
+      expect(entryFocus(graphAt(w, h)), 'no entry point').not.toBeNull()
+    }
+  })
+})
+
+describe('a focus id says what it is', () => {
+  it('round-trips every kind', () => {
+    for (const kind of ['tab', 'rail', 'row'] as const) {
+      for (const i of [0, 1, 7, 15]) {
+        expect(parseFocus(focusIdOf(kind, i))).toEqual({ kind, index: i })
+      }
+    }
+  })
+
+  it('never reads a TAB as a row — the bug this replaced', () => {
+    // `'tab:'` and `'row:'` are both four characters, so the shell's old
+    // `Number(id.slice(4))` read a focused tab as a row index: pressing
+    // confirm on a tab fired whatever settings row sat there, flipping a
+    // toggle or opening a rebind capture. Nothing said so, and it was only
+    // reachable by navigating UP into the tab bar — which a mouse user never
+    // does and a pad user does immediately.
+    const tab = parseFocus(focusIdOf('tab', 2))
+    expect(tab?.kind, 'a tab must never parse as a row').toBe('tab')
+    expect(tab?.index).toBe(2)
+    // The three prefixes must stay distinguishable however they are sliced.
+    const kinds = (['tab', 'rail', 'row'] as const).map((k) => parseFocus(focusIdOf(k, 3))?.kind)
+    expect(new Set(kinds).size, 'two kinds collapsed onto one').toBe(3)
+  })
+
+  it('refuses anything it did not make', () => {
+    for (const bad of [null, undefined, '', 'row', 'nope:1', 'row:-1', 'row:x', 'row:1.5']) {
+      expect(parseFocus(bad), `${String(bad)} parsed`).toBeNull()
+    }
+  })
+})
+
+describe('a slider can be clicked, not just nudged', () => {
+  it('puts the track inside the row it belongs to', () => {
+    // Sliders were the one control kind a mouse could not work at all — the
+    // paint drew a track and the pointer had nothing to hit-test, so clicking
+    // "Look sensitivity" highlighted the row and changed nothing. The hit-test
+    // now measures against this exact rectangle, so it has to sit inside the
+    // row's own value half or the grab lands off the ink.
+    for (const [w, h] of SIZES) {
+      const chrome = menuChrome(w, h, 4)
+      const col = readableColumn(chrome.content)
+      for (const r of rowsIn(col, 6)) {
+        const track = sliderTrack(r)
+        const { value } = controlRow(r)
+        expect(track.x, 'track starts left of its value cell').toBeGreaterThanOrEqual(value.x)
+        expect(track.x + track.w, 'track runs past its value cell').toBeLessThanOrEqual(value.x + value.w)
+        expect(track.w, 'track has no width to click').toBeGreaterThan(0)
+        expect(contains(r, track), 'track escapes its row').toBe(true)
+      }
     }
   })
 })

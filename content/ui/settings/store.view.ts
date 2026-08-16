@@ -50,12 +50,20 @@ export const KEY = {
   damageWash: 'ui.damageWash',
   hudScale: 'ui.hudScale',
   showStats: 'ui.showStats',
+  // The MOUSE's sensitivity, and it keeps the original key on purpose: this
+  // setting used to apply to both devices, so every existing player has a
+  // value under it — one they almost certainly tuned with a mouse in their
+  // hand. Renaming it to `input.mouseSens` would be tidier and would silently
+  // put all of them back to 1.
   lookSens: 'input.lookSens',
+  padSens: 'input.padSens',
   invertY: 'input.invertY',
   padDeadzone: 'input.padDeadzone',
   padCurve: 'input.padCurve',
   rumble: 'input.rumble',
   rumbleIntensity: 'input.rumbleIntensity',
+  aimAssist: 'input.aimAssist',
+  aimAssistStrength: 'input.aimAssistStrength',
 } as const
 
 /** Every player-facing default in one place, so "reset to defaults" has
@@ -70,6 +78,7 @@ export const DEFAULTS = {
   hudScale: 1,
   showStats: false,
   lookSens: 1,
+  padSens: 1,
   invertY: false,
   padDeadzone: 0.12,
   padCurve: 1.6,
@@ -77,6 +86,28 @@ export const DEFAULTS = {
    *  working, which is a support question rather than a preference. */
   rumble: true,
   rumbleIntensity: 1,
+  /** On by default, and only the PAD ever consults it (aim-assist.ts). Every
+   *  console shooter ships it on, because a stick without it is not competing
+   *  with a mouse — and a player who is bothered by assist knows the word and
+   *  will find the toggle, where a player losing fights to the stick has no
+   *  idea there is a setting that would fix it. */
+  aimAssist: true,
+  /**
+   * Just under the maximum, and the maximum is 1 rather than something with
+   * headroom the way rumble strength has it: 1 is the CEILING `aim-assist.ts`
+   * was tuned against, and strength past it drives the look scale toward zero
+   * and eventually through it — a negative look scale is a reticle that moves
+   * backwards. Both consumers clamp, so a slider that went higher would have
+   * a dead top end, which is its own silent bug.
+   *
+   * 0.9 rather than 0.8 (the first ship) because the first pass measured as
+   * under-helpful in play. Most of that fix is in `CONE_MARGIN` — the cone was
+   * a fixed ANGLE, so it was tightest in the close-quarters fight this game is
+   * made of — and this is the smaller half. Still a notch under the ceiling:
+   * an assist is easier to notice as too strong than as too weak, and too
+   * strong is the version people switch off entirely.
+   */
+  aimAssistStrength: 0.9,
 } as const
 
 export const settings = {
@@ -85,12 +116,16 @@ export const settings = {
   hudScale: () => Math.max(0.75, Math.min(1.5, num(KEY.hudScale, DEFAULTS.hudScale))),
   showStats: () => bool(KEY.showStats, DEFAULTS.showStats),
   lookSens: () => Math.max(0.2, Math.min(3, num(KEY.lookSens, DEFAULTS.lookSens))),
+  padSens: () => Math.max(0.2, Math.min(3, num(KEY.padSens, DEFAULTS.padSens))),
   invertY: () => bool(KEY.invertY, DEFAULTS.invertY),
   padDeadzone: () => Math.max(0, Math.min(0.4, num(KEY.padDeadzone, DEFAULTS.padDeadzone))),
   padCurve: () => Math.max(1, Math.min(3, num(KEY.padCurve, DEFAULTS.padCurve))),
   rumble: () => bool(KEY.rumble, DEFAULTS.rumble),
   rumbleIntensity: () =>
     Math.max(0, Math.min(1.5, num(KEY.rumbleIntensity, DEFAULTS.rumbleIntensity))),
+  aimAssist: () => bool(KEY.aimAssist, DEFAULTS.aimAssist),
+  aimAssistStrength: () =>
+    Math.max(0, Math.min(1, num(KEY.aimAssistStrength, DEFAULTS.aimAssistStrength))),
 }
 
 /** Clear every player setting. Bindings are reset separately — a player who
@@ -101,9 +136,12 @@ export function resetAll(): void {
   setNum(KEY.hudScale, DEFAULTS.hudScale)
   setBool(KEY.showStats, DEFAULTS.showStats)
   setNum(KEY.lookSens, DEFAULTS.lookSens)
+  setNum(KEY.padSens, DEFAULTS.padSens)
   setBool(KEY.invertY, DEFAULTS.invertY)
   setNum(KEY.padDeadzone, DEFAULTS.padDeadzone)
   setNum(KEY.padCurve, DEFAULTS.padCurve)
   setBool(KEY.rumble, DEFAULTS.rumble)
   setNum(KEY.rumbleIntensity, DEFAULTS.rumbleIntensity)
+  setBool(KEY.aimAssist, DEFAULTS.aimAssist)
+  setNum(KEY.aimAssistStrength, DEFAULTS.aimAssistStrength)
 }

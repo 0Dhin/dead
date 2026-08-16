@@ -52,7 +52,12 @@ import { PAD, STOCK_ACTIONS, STOCK_BINDINGS, type ControlScheme } from '@schizo/
 const CAMERA_FRAMING = {
   id: 'cameraFraming',
   label: 'Camera framing',
-  contexts: ['gameplay', 'vehicle'],
+  // Every play context, and it has to be spelled out now that `vehicle` and
+  // `build` are EXCLUSIVE (ADR 0021): an exclusive mode reads only the actions
+  // that name it, so a verb which should survive every mode says so once here
+  // rather than being special-cased in each. The camera is the clearest case —
+  // there is no mode in which "let me see" should stop working.
+  contexts: ['gameplay', 'vehicle', 'build'],
   mode: 'tap',
 } as const
 
@@ -61,5 +66,46 @@ export const DEAD_SCHEME: ControlScheme = {
   defaults: {
     ...STOCK_BINDINGS,
     cameraFraming: [{ device: 'key', code: 'KeyZ' }, { device: 'pad', code: PAD.VIEW }],
+    /**
+     * ESCAPE CLOSES THE MENU, and the kit is right not to ship it that way.
+     *
+     * `stock.ts` says Esc "cannot usefully be" bound because the browser takes
+     * it to exit pointer lock and never delivers the key — true during PLAY,
+     * and it is why nothing here binds Esc to a sim verb. But `back` is live
+     * only in the `menu` context, and opening the menu is the moment that
+     * RELEASES the lock (`MenuShell.setOpen`). By the time this binding can
+     * fire, the document is unlocked and Escape is an ordinary key.
+     *
+     * So the kit's rule holds and the exception is real: this is the one place
+     * the general claim does not apply, and Escape-closes-a-menu is the single
+     * most expected keyboard behaviour there is. Backspace stays — a player who
+     * learned it keeps it, and it is the one that still works if a browser ever
+     * surprises us here.
+     */
+    back: [...STOCK_BINDINGS.back, { device: 'key', code: 'Escape' }],
+    /**
+     * CONFIRM IS NOT BOUND TO THE MOUSE HERE, and dropping it fixes a
+     * double-activation the kit's own default cannot have.
+     *
+     * The kit ships `confirm: [Enter, mouse 0, pad A]`, which is right for a
+     * DOM HUD: there, a click IS the DOM's own event on the DOM's own button.
+     * dead's menu is drawn in the SCENE (ADR 0017), so a click is routed by
+     * POSITION through `input.onPointer` → `MenuShell.pointer`, which finds
+     * the control under the cursor and acts on it.
+     *
+     * Leaving mouse 0 on `confirm` as well gives one click TWO paths to the
+     * same action: the positional one, and a second, blind one that fires
+     * whatever happens to be focused on the next `pump`. On a toggle that is
+     * off-then-on inside two frames — the crosshair setting visibly flicking
+     * back — on a choice it steps twice, and on an action row it runs the
+     * thing twice.
+     *
+     * The rule this is an instance of: **an in-scene UI routes pointer input
+     * by position, so a positionless binding for the same verb is a second
+     * path, and two paths to one action is a double-fire waiting for someone
+     * to notice.** Enter and A stay; they have no position and are supposed to
+     * act on the focus.
+     */
+    confirm: STOCK_BINDINGS.confirm.filter((b) => b.device !== 'mouse'),
   },
 }

@@ -327,6 +327,45 @@ const FSR_SHARPNESS = 0.35
 //     full-res version is not visibly better on flat cel shading, while the
 //     scene pass here is already carrying an extra MRT attachment.
 const AO_RESOLUTION_SCALE = 0.5
+/**
+ * …and AO IS FADED OUT WITH DISTANCE, which is a fog fix before it is an AO
+ * one. It was found as "the fog has hard wave noise along the top of it": the
+ * horizon band — which should be one flat sheet of `fogColor` — carried rows
+ * of dark horizontal dashes that drifted as you turned. Bisected by preset,
+ * then by feature: `ao: false` alone removes it, and nothing else does.
+ *
+ * TWO things go wrong out there and both are distance, which is why one
+ * smoothstep answers both:
+ *
+ *  · **AO re-prints geometry the mist has already erased.** Occlusion is a
+ *    statement about how much sky light reaches a SURFACE, and it is applied
+ *    here to the composited colour (see the note in `applyPost` — the
+ *    alternative is a second geometry pass this world cannot spend). At 60 m
+ *    a ground fragment is 99.6 % fog: the surface contributes almost nothing
+ *    to that pixel, so multiplying it by an occlusion term is multiplying the
+ *    wrong half — and every wobble in that term becomes ink on what the fog
+ *    had just finished flattening.
+ *  · **GTAO's radius stops resolving.** The world-space sample radius projects
+ *    to fewer pixels the further out it goes, so past ~50 m adjacent half-res
+ *    texels stand metres apart in the world and every step in depth reads as
+ *    an occluder. The estimate degenerates into structured noise — and
+ *    structured is the operative word, because random noise would have looked
+ *    like grain rather than like waves.
+ *
+ * The numbers are read off the mist's own curve (`mistFactor`, at ground
+ * level, which is where the artifact lives): 30 m is already 75 % fog, and by
+ * 60 m it is 99.6 % — so nothing is being taken away that anyone could still
+ * see, and `post.test.ts` pins exactly that rather than trusting this comment.
+ *
+ * The fade is by DISTANCE and not by the fog's own factor, which would be the
+ * tighter statement: the factor needs the fragment's world HEIGHT, and
+ * reconstructing that in the post chain is an inverse-projection per pixel for
+ * a term that is ~0 at both ends of the range either way (a fragment high
+ * enough to escape the ground mist at 60 m — a warehouse roof — is a flat
+ * surface with no occluder near it, so its AO was already nothing).
+ */
+const AO_FADE_NEAR = 30 // m — full AO closer than this
+const AO_FADE_FAR = 60 // …and none past here
 //     Two knobs on this node were tried and rejected, both MEASURED rather
 //     than reasoned about, so nobody has to try them again:
 //
@@ -639,7 +678,14 @@ export function applyPost(
   if (q.ao) {
     const aoPass = ao(scenePass.getTextureNode('depth'), scenePass.getTextureNode('normal'), view.camera)
     aoPass.resolutionScale = AO_RESOLUTION_SCALE
-    color = asVec4(color.mul(vec4(vec3(aoPass.getTextureNode().r), 1)))
+    // …and it lets go of the picture where the mist takes it (AO_FADE_NEAR).
+    // `getViewZNode` is negative down the view axis and is cached on the pass,
+    // so this shares the node the depth of field already asks for.
+    const distance = asFloat(scenePass.getViewZNode()).negate()
+    const occlusion = asFloat(
+      mix(asFloat(aoPass.getTextureNode().r), float(1), distance.smoothstep(AO_FADE_NEAR, AO_FADE_FAR)),
+    )
+    color = asVec4(color.mul(vec4(vec3(occlusion), 1)))
   }
 
   // Inscattering, ADDED — light the air is sending you, on top of the light
@@ -717,6 +763,14 @@ export function restFor(q: Quality): { aberration: number; grain: number } {
     grain: q.grain ? GRAIN_REST : 0,
   }
 }
+
+/**
+ * Exported for the tests — the window over which ambient occlusion lets go of
+ * the picture (AO_FADE_NEAR). What is pinned is not the two numbers but their
+ * RELATION TO THE MIST: occlusion may only be taken away from fragments the
+ * fog has already taken, which is the difference between a fix and a cut.
+ */
+export const AO_FADE = { near: AO_FADE_NEAR, far: AO_FADE_FAR } as const
 
 /** Exported for the tests — the resting look, so a retune shows up as a diff
  *  in a pinned number rather than as a shrug. */

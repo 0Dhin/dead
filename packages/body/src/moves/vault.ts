@@ -87,7 +87,7 @@ export const driveVaultEngage = (
                   kind: 'vault', exit: [fwdH[0] * keep, 0, fwdH[2] * keep], hump,
                 }
                 st.held = null // the hands are planting on the obstacle, not carrying
-                autoStow(ctx, st)
+                autoStow(ctx, st, { pos, yaw: yawQ, vel: [0, 0, 0] })
                 stowedOrPinned(ctx, st, pos, yawQ, [0, 0, 0]) // pin the entry tick (see the catch)
                 ctx.setAnim(AnimState.VAULT, 0, inp.pitch)
                 return true
@@ -103,7 +103,7 @@ export const driveVaultEngage = (
                 kind: 'mantle', exit: [fwdH[0] * keep, 0, fwdH[2] * keep], hump: 0,
               }
               st.held = null // the hands are planting on the obstacle, not carrying
-              autoStow(ctx, st)
+              autoStow(ctx, st, { pos, yaw: yawQ, vel: [0, 0, 0] })
               stowedOrPinned(ctx, st, pos, yawQ, [0, 0, 0]) // pin the entry tick (see the catch)
               ctx.setAnim(AnimState.MANTLE, 0, inp.pitch)
               return true

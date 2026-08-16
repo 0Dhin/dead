@@ -13,10 +13,10 @@
  * game's identity; this file is the mechanism that reads one.
  */
 
-import type { ActionSpec, DeviceKind } from './actions'
+import { modeFor, type ActionSpec, type DeviceKind } from './actions'
 import { padLabel } from './pad-layout'
 
-export type BindDevice = 'key' | 'mouse' | 'pad' | 'wheel'
+export type BindDevice = 'key' | 'mouse' | 'pad' | 'stick'
 
 export interface Binding {
   readonly device: BindDevice
@@ -26,13 +26,27 @@ export interface Binding {
    * WASD land under the same three fingers on an AZERTY keyboard.
    *
    * `mouse` — a button index. `pad` — a `Gamepad.buttons` index.
-   * `wheel` — `-1` up / `1` down.
    *
-   * There is deliberately no `padAxis`. Under the `mapping === 'standard'`
-   * filter the reader requires, axes 0–3 are the two sticks and the triggers
-   * are buttons 6 and 7 — so an axis binding could only ever bind a verb to a
-   * stick DIRECTION, which would fire every time the player walked. It existed
-   * as a case in three switches and was reachable by nothing.
+   * There is deliberately no `wheel`. It existed, nothing ever bound it, and
+   * it could not be made to work: the wheel and a held button want different
+   * MAGNITUDES for the same verb (a wheel click IS one step; a held button has
+   * to travel at a rate you can watch), and a rate belongs to the action, not
+   * to a binding a player can rewrite. So the wheel keeps the direct path it
+   * has always had in `sample()` — it is an accumulator drained per frame
+   * rather than a state to sample — and the unreachable case is gone, the same
+   * call already made for `padAxis`.
+   *
+   * `stick` — an axis index 0–3 (0/1 left X/Y, 2/3 right X/Y), read through
+   * `GamepadReader.stick()` so the RADIAL deadzone and the response curve
+   * survive; a raw per-axis read would carve a square hole out of a round
+   * stick, which is the trap `stick()` documents at length.
+   *
+   * A `stick` binding is legal ONLY on an action that carries an `axis`
+   * payload, and that restriction is the whole reason it can exist. There was
+   * a `padAxis` device once and it was removed as unreachable, correctly: on a
+   * VERB it could only bind a stick direction, so walking forward would fire
+   * it. On an axis action a stick direction is precisely the intent — which is
+   * the same door, opened for the one case that was never the objection.
    */
   readonly code: string | number
   readonly sign?: 1 | -1
@@ -57,7 +71,8 @@ export type BindingTable = Readonly<Record<string, readonly Binding[]>>
  * same two-valued question asked from opposite ends, and two names for one set
  * is a mapping to keep straight for no benefit.
  */
-export const classOf = (b: Binding): DeviceKind => (b.device === 'pad' ? 'pad' : 'kbm')
+export const classOf = (b: Binding): DeviceKind =>
+  b.device === 'pad' || b.device === 'stick' ? 'pad' : 'kbm'
 
 const STORE_KEY = 'schizo.setting.bindings'
 
@@ -100,9 +115,27 @@ export function bindingLabel(b: Binding): string {
       return MOUSE_NAMES[Number(b.code)] ?? `M${Number(b.code) + 1}`
     case 'pad':
       return padLabel(Number(b.code))
-    case 'wheel':
-      return b.sign === -1 ? 'Wheel ↑' : 'Wheel ↓'
+    case 'stick':
+      return stickLabel(Number(b.code), b.sign ?? 1)
   }
+}
+
+/**
+ * What a stick binding prints — the stick, and WHICH WAY.
+ *
+ * The direction is not decoration: an axis feeds two actions from opposite
+ * halves of its travel, so "Move forward" and "Move back" both sit on the left
+ * stick's Y and a label naming only the axis prints the same glyph on both
+ * rows. The player is then looking at two controls that claim the same input,
+ * which is exactly the confusion the per-mode grouping exists to remove
+ * elsewhere.
+ *
+ * Y is negative-up, as the standard mapping reports it.
+ */
+const stickLabel = (code: number, sign: 1 | -1): string => {
+  const stick = code < 2 ? 'L Stick' : 'R Stick'
+  const arrow = code % 2 === 0 ? (sign < 0 ? '←' : '→') : sign < 0 ? '↑' : '↓'
+  return code >= 0 && code < 4 ? `${stick} ${arrow}` : `Axis ${code}`
 }
 
 /**
@@ -148,12 +181,50 @@ export class Bindings {
    */
   rebind(actionId: string, captured: Binding): void {
     const cls = classOf(captured)
-    const kept = this.for(actionId).filter((b) => classOf(b) !== cls)
-    this.set(actionId, [...kept, captured])
+    // A STICK binding always survives, and this is not a special case so much
+    // as the general rule stated properly: a capture replaces what that
+    // capture could itself have produced. `PadCapture` scans buttons and can
+    // never yield a stick, so letting a captured button clear one is a ONE-WAY
+    // door — rebinding "Move forward" to a face button would delete the left
+    // stick from movement with no way to put it back short of Reset, and the
+    // player's actual intent ("also this button") is the opposite.
+    const kept = this.for(actionId).filter((b) => classOf(b) !== cls || b.device === 'stick')
+    // Captured FIRST, because a prompt draws `bindingsFor(id, device)[0]` — put
+    // it last and a player who rebinds Move forward onto a button watches the
+    // row keep showing the stick it kept, which reads as the rebind having
+    // been ignored.
+    this.set(actionId, [captured, ...kept])
   }
 
   reset(actionId: string): void {
     delete this.overrides[actionId]
+    this.save()
+  }
+
+  /**
+   * Put ONE device's bindings back to the defaults, leaving the other alone.
+   *
+   * The settings screen shows a page per device, and a single global "restore
+   * controls" on both of them would be two rows doing the same thing — which
+   * is exactly the confusion the split exists to remove. A player on the
+   * Gamepad page means their pad.
+   *
+   * Built by rewriting each override rather than deleting it: an override
+   * holds both devices' bindings for one action, so restoring half of it means
+   * keeping the other half and taking this half from the defaults. An action
+   * whose override ends up matching the default is dropped entirely, which is
+   * what keeps `isDefault` honest and the stored blob sparse.
+   */
+  resetDevice(kind: DeviceKind): void {
+    for (const [actionId, list] of Object.entries(this.overrides)) {
+      const kept = list.filter((b) => classOf(b) !== kind)
+      const restored = (this.defaults[actionId] ?? []).filter((b) => classOf(b) === kind)
+      const next = [...kept, ...restored]
+      const def = this.defaults[actionId] ?? []
+      const same = next.length === def.length && next.every((b) => def.some((d) => sameBinding(d, b)))
+      if (same) delete this.overrides[actionId]
+      else this.overrides[actionId] = next
+    }
     this.save()
   }
 
@@ -173,10 +244,26 @@ export class Bindings {
   conflicts(actionId: string, binding: Binding, specs: readonly ActionSpec[]): ActionSpec[] {
     const self = specs.find((s) => s.id === actionId)
     if (!self) return []
+    const kind = classOf(binding)
     const out: ActionSpec[] = []
     for (const s of specs) {
       if (s.id === actionId) continue
       if (!s.contexts.some((c) => self.contexts.includes(c))) continue
+      // A DECLARED ESCALATING PAIR IS NOT A CLASH (ADR 0021): one verb on the
+      // tap and another on the hold is exactly what lets a pad with no spare
+      // button carry two, and the idiom was designed here and then reported
+      // as a collision by this function, which never looked at `mode`.
+      //
+      // BOTH halves must name each other (`ActionSpec.pair`) and exactly one
+      // must be the hold ON THIS DEVICE — a verb can be a tap on one and a
+      // hold on the other, and two taps on one input is a real collision
+      // however the rows are labelled. Exempting any tap/hold overlap instead
+      // of a declared one is what let `dropItem` land silently on the build
+      // key; the declaration is what makes an accident stay an accident.
+      const paired = (self.pair?.includes(s.id) ?? false) && (s.pair?.includes(self.id) ?? false)
+      const holdSelf = modeFor(self.mode, kind) === 'longPress'
+      const holdOther = modeFor(s.mode, kind) === 'longPress'
+      if (paired && holdSelf !== holdOther) continue
       if (this.for(s.id).some((b) => sameBinding(b, binding))) out.push(s)
     }
     return out

@@ -235,6 +235,31 @@ export interface WielderCtx {
    *  because only the holder's live drive supplies it — derive-placement
    *  frames and older callers omit it, which reads as "no press". */
   light?: boolean
+  /**
+   * Reload-press this tick (R), edge-detected by the pawn — optional for the
+   * same reason `light` is: only the holder's live drive supplies it.
+   *
+   * A REQUEST, not a command. The item owns whether it has anything to
+   * reload, whether it is already busy, and how long it takes; a gun with a
+   * full magazine is expected to do nothing at all with this, silently.
+   */
+  reload?: boolean
+  /**
+   * You are being PUT AWAY this tick — holstered, slung, or stowed by a
+   * traversal move that needs the hands.
+   *
+   * A NOTIFICATION, not a drive. The pose fields carry the wielder's last
+   * known frame and every input field is false, so an item must react by
+   * SETTLING ITSELF and returning — no firing, no aiming, no pinning. A lit
+   * flashlight goes out here rather than burning on a hip nobody can see,
+   * which is the whole reason the flag exists: the beam is already gated on
+   * being wielded, so without this the switch survives the holster and the
+   * gun comes back out lit.
+   *
+   * Optional for the same reason `light` is: only the holder's live drive
+   * supplies it.
+   */
+  stow?: boolean
 }
 
 /**

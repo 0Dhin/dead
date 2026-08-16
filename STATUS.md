@@ -5,21 +5,523 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-15.** `dev` and `main` are level, both pushed, and **the solo site
-is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
-Workers, custom domain owned by `wrangler.jsonc`, serving CONTENT
-`6f936fe3ca12626e`. **688 tests** passing across
-six suites (+6 opt-in skipped), typecheck + check clean, goldens
-byte-identical, golden-parity 18/18, CONTENT **`6f936fe3ca12626e`** —
-**moved by the horde LOD fix below, which is a sim change and says so; the
-hub and every tab want a restart** — **protocol v7**
+**2026-08-15.** `dev` and `main` are **the same commit**, and **the solo site is
+LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers,
+custom domain owned by `wrangler.jsonc` — **serving this tree**, CONTENT
+`ce243951e84778a9`, verified by fetching it (200, and the shipped bundle carries
+that stamp). **803 tests** passing across six suites (+6 opt-in skipped),
+typecheck + check clean, goldens byte-identical, golden-parity 18/18.
+
+The stamp moved twice more today — the RELOAD verb and then the magazine's move
+into `weapons/kit.ts` — so **a hub or a tab still up wants a restart**; the door
+refuses a stale build on purpose. **Protocol v7**, unchanged throughout
 (exact-f32 parts — the v6 quantization was reverted; see net/state.ts).
+
+**This deploy went by hand** (`npm run deploy`, which is documented but not the
+norm) because Workers Builds had not shipped the push after twelve minutes and
+the site was still serving the previous bundle. The gate was not skipped, only
+moved: `npm run green` is exactly what the pipeline runs before it builds, and
+it ran here first. **Worth a look at the Workers Builds history** — if it landed
+late it will simply have re-deployed the same commit, and if it did not run at
+all that is the thing to fix, since the automatic path is the one with the gate
+welded on.
 
 > **The largest owed item in the repo is EYES.** Everything from the horde
 > plan's phase 2 onward — the Director, the loiter, the flow field, the
 > population geography, dismemberment, wound gait, the gun poses, the
 > flashlight, the whole post stack and the new sky — is headless-green and
 > mostly unwatched. See **Owed to eyes** below; it front-runs everything.
+
+---
+
+## ONE CONTROL SYSTEM — a mode owns its inputs, an item is a slot
+
+**2026-08-15 · [ADR 0021](docs/decisions/0021-a-mode-owns-its-inputs.md).**
+Asked for as two things — "make driving feel like GTA on a pad" and "give
+items a consistent, intuitive set of keys" — which turned out to be one
+missing mechanism. **An action could only ever emit a `Buttons` bit**, so
+every verb carrying a magnitude or a value had to be special-cased in
+`sample()` or handled somewhere else entirely, and "somewhere else" is where
+ADR 0018's eleven hardcoded `if`s grew back:
+
+- `createApp` owned **unhitch (`KeyH`)** and the recover hint as raw `keydown`
+  handlers gated on `input.locked` — which a pad player never has, so
+  **hitching a trailer with a controller meant owning it for the session**.
+- `ToolController` claimed **Digit1–3 unconditionally**: a creative-mode
+  affordance holding the three most valuable keys on a desktop keyboard.
+- The help lines were **string literals** naming keys, a second copy of the
+  scheme that lied after any rebind and told pad players to press E.
+
+And the `vehicle` context had been **declared since the day the stack was
+written and never pushed by anything** — with every action listing both
+contexts, so pushing it would have changed nothing. Driving therefore
+reinterpreted the pawn's verbs: throttle was `-move[2]`, the handbrake was
+`JUMP`, flip-upright was the dev-only `FLY_TOGGLE`. All silent: the rebinding
+screen offered "Jump / ascend" as the only way to move the handbrake, **flip
+was unreachable on a pad**, and on a controller **you accelerated and steered
+with the same thumb**.
+
+**The fix is two sentences made mechanical.** A mode is a context, and a
+context owns its inputs (`vehicle` and `build` join `menu` as EXCLUSIVE —
+which is the enabling condition, since `conflicts()` is right to refuse a
+shared input unless driving genuinely mutes the pawn). And an action declares
+HOW it reaches the frame: `bit` → `buttons`, `axis` → `move[i]`, `scalar` →
+`reach`/`slot`. `sample()` sums whatever is live and **never asks which mode
+it is in** — there is no branch on a context name anywhere in the input layer,
+which is the whole point: the next mode is a table entry, not an `if`.
+
+- **Driving is GTA's**: RT/LT **analog** (`GamepadReader.analog()` — a digital
+  throttle is the loudest tell a game was built for a keyboard, and no tuning
+  under it helps because the pedal is a switch), steering on the stick's X
+  only, handbrake RB, horn L3, headlights D-Right, flip D-Up, unhitch D-Down.
+  **On foot is untouched** — GTA's on-foot scheme is the odd one out and every
+  other shooter's muscle memory is worth more.
+- **It costs no engine surface.** The vehicle verbs reuse the pawn's bits (the
+  handbrake is still `JUMP`, the horn is `THROW`), which is exactly what
+  carrying `Buttons` opaquely is for.
+- **An item is a slot, and a slot has one verb.** A digit means "that slot ↔
+  my hands" — draw it, put it back, swap, or **take a worn thing off**, which
+  was impossible: `requestGear(slot, null)` existed and nothing called it.
+  Choosing was impossible too (`holster` took whatever the scan found first,
+  so a pistol and a rifle were a coin toss). `InputFrame.slot` carries `1..n`
+  or `-1` for "the next occupied one", which is the only shape a pad can ask
+  in. **`Buttons.DROP` is a long press**, and the hold is a GUARD rather than
+  a way to save a button — the same idiom as the settings screen's destructive
+  rows arming before they fire.
+- **The crosshair says what E will do.** `equip`/`wear`/`board` split out of
+  one `interact` bucket: one key covering "pick up the rifle", "put on the
+  pack" and "get in the truck" is good design and completely opaque when the
+  HUD can only draw the glyph.
+- **Boarding holsters instead of littering.** `resetForSeat` set
+  `st.weapon = null` with **no gear op**, and a wielded weapon is not worn —
+  the pawn pins it to the hand every tick — so nulling it left a loose body in
+  mid-air. **Getting into a truck dropped your rifle in the road, every
+  time.** And because `gun-flashlight.test.ts` already pins that a holstered
+  lit gun keeps its lens but stops throwing its beam, that is also the whole
+  of "turn the torch off when you get in" — no second mechanism.
+
+**Two bugs found on the way in, both of the kind that only appear at two.**
+`ContextStack.live()` read `stack.find(…)` — the BOTTOM-most exclusive —
+indistinguishable while `menu` was the only one and wrong the instant there
+were two (`['gameplay','vehicle','menu']` resolved against `vehicle`, so the
+menu was inoperable and the throttle stayed live under it). And **a context
+switch manufactures edges**: an action shadowed last frame and live now reads
+as down-and-not-previously-down, so boarding with E held fires `exitVehicle`
+on the first driving frame and puts you back on the tarmac. Nothing was
+pressed; the stack moved under a finger that never lifted. The sim has carried
+a patch of that exact shape since seats existed (`justSeated`); the client had
+never had a second play context to need one.
+
+**Deleted, not left beside the new thing:** the hardcoded `ax()` movement and
+the by-hand stick add; `PAD_REACH_RATE` (the rate is a table field now);
+`AxisSpec.rate`, which was written for a case that turned out not to need it;
+the `wheel` `BindDevice` — nothing could reach it and it cannot be made to
+work, since a wheel and a held button want different magnitudes for one verb
+and a magnitude belongs to the action rather than to a binding a player can
+rewrite; `PLAY`; `ContextStack.top`; and the two raw `keydown` verbs.
+
+**KEPT, deliberately:** the wheel's own path in `sample()` (`f.reach`) and the
+tool keys in `createApp`. Both are raw and both say why — a wheel is an
+accumulator drained per frame rather than a state to sample, and a tool's
+palette keys are its private business, not rows in the player's rebinding
+screen. The tool keys are now GATED on the `build` context, which is the
+honest version of what they always were. `-`/`=` stay raw too: the wheel's
+diagnostic fallback, not verbs.
+
+**+31 tests**, and the ones worth knowing are properties rather than paths:
+every MODE is complete on both devices (asked per mode, because "can I drive"
+is not answerable by looking at one row), one input never means two things at
+once in any single context, no two rows in one Keybinds group show the same
+glyph, and boarding stows.
+
+### The review pass found three more, and they are the interesting ones
+
+Each was invisible to the tests that existed, and two only exist BECAUSE of
+this change — which is the point of reviewing a mechanism rather than a diff.
+
+- **A held digit oscillated at 60 Hz.** `InputFrame.slot` is a level, like
+  every other channel, so a held key arrives every tick — read as a level it
+  draws on one tick, stows on the next (the item is in hand by then, so the
+  toggle branch fires), and flickers for as long as a finger rests on the key.
+  The sim edge-detects it now, exactly as it always has for LIGHT and HOLSTER;
+  `prevSlot` is `prevButtons`' twin. **The test that passed had sent a
+  one-tick press** — realistic input is twelve.
+- **A pad rebind ate the stick.** Movement is stick-bound through the table
+  now, and `rebind()` replaces per DEVICE CLASS — so rebinding "Move forward"
+  onto a face button deleted the left stick from movement, and since
+  `PadCapture` scans buttons and can never produce a stick binding, there was
+  no way back short of Reset. The rule now: a capture replaces what that
+  capture could itself have produced.
+- **Opposite stick directions printed the same glyph.** An axis feeds two
+  actions from opposite halves of its travel, so "Move forward" and "Move
+  back" both read `L Stick ↕` — two rows claiming one input, which is exactly
+  the confusion the per-mode grouping exists to remove. The direction is in
+  the label now (`↑ ↓ ← →`), and the invariant is a test: **no two rows in one
+  group may show the same glyph.**
+
+### RELOAD, and the two collisions it was worth
+
+**2026-08-15 · asked for as "we don't have a reload and we need one".** The
+state machine was already there and had been since the guns shipped — a
+magazine, a countdown, an auto-reload on a dry trigger, and an `ACTION_RELOAD`
+both `view.ts` files already played the mag-click off. What was missing was a
+way to ask EARLY, with rounds still in it, which is the only thing a reload
+button adds: the deagle's own comment said *"auto — no reload button exists
+yet"*, and `docs/combat-feel.md` had it ranked sixth.
+
+**`Buttons.RELOAD` (bit 12) → `WielderCtx.reload` → the item decides.** The
+pawn edge-detects it with the `pressed()` it already has, which is not optional:
+a level read restarts the countdown every tick and the magazine never lands —
+the held-digit bug from ADR 0021's review pass, wearing a different hat. No
+protocol change: bits 0–11 were used, 12 was free, and the input frame rides the
+reliable lane as JSON, so **v7 stands**.
+
+**TWO reload lengths, and the split is the feature.** Topping up is a magazine
+swap; running dry is a swap plus racking the slide (deagle 1.1 → 1.5 s, rifle
+1.5 → 2.0). That difference is the whole decision the button buys — reload in
+a gap you chose, or fight it down to nothing and pay more — and it does not
+exist at all while the only way to reload is to run out. Three silent refusals:
+a full magazine, a reload already running, and the draw sweep. Refused rather
+than QUEUED, because a queued reload fires at a moment the player has stopped
+asking for.
+
+**The pose is a PIN, not an animation**, and that is the part worth copying.
+The gun pins its own body every tick and the rig's hand chases wherever it
+streams — the route the draw sweep and the hip-point already take — so the
+reload is a `reloadW` blend that pulls the gun in and rolls the magwell out to
+the off hand. No anim lane, no clip, nothing on the wire. Guarded `if (reloadW
+> 0)` like `hipW`, which is what keeps the goldens byte-identical, and a pure
+function of the countdown so nothing has to be carried between frames.
+
+**R and X, and both were taken.** They are the genre's two reload inputs and a
+player presses them without deciding to, which is what made them worth a
+collision each. Both resolved the same way — the verb that was there moved onto
+the **HOLD of the same input** (`ActionSpec.pair`): `R` reloads and holds to
+drop, `X` reloads and holds to interact. One idiom, taught once. On the pad
+that also means interact is a hold, which is what every console shooter does and
+which buys something back: **you can no longer swap guns by mistake while
+reaching for a reload.**
+
+**ADR 0021 designed that pair and nothing had ever used it, so nothing
+supported it.** Three gaps, all found by the gates rather than by reading:
+
+- **`conflicts()` never looked at `mode`**, so the pair was reported as a clash
+  and `actions.test.ts` failed outright.
+- **The glyph printed bare `X` on both rows.** A hold is part of the INPUT, not
+  of the label — `map.glyph()` prints `X hold` now, which also means the
+  screen's uniqueness rule stays honest without knowing about pairs.
+- **Mode had to become per-device.** A keyboard has the spare key and should not
+  pay the pad's 320 ms, so interact is `{ kbm: 'hold', pad: 'longPress' }` —
+  the same fact ADR 0022 split the Controls screen over.
+
+**And the first version of the exemption was wrong in the most useful way.** It
+let `conflicts()` wave through ANY tap/hold overlap, which made it blind: drop
+was moved onto `B` — the build mode's key — and nothing said a word, because
+one of the two happened to be a hold. `Z` was the next try and that is dead's
+camera framing. **The gate caught both once it was made to.** A pair is a design
+decision, so both halves have to NAME each other before the exemption applies.
+
+**What the level rule forbids, and it is not a detail.** `bits()` sends a LEVEL,
+not an event, so the tap half always fires on the way to the hold: holding X to
+board a truck starts a reload first (it freezes when the weapon stows and
+resumes on the draw — existing behaviour). That is survivable only with the
+recoverable verb on the tap, which is why throw and drop can never be a pair
+whichever way round you put them. It is also why the plan's proposed
+`shortPress` mode was DROPPED: a bit true for one frame is exactly the
+single-frame pulse `bits()`'s own comment says must not be sent.
+
+**+9 tests**, driven through a real pawn holding a real gun rather than at the
+item's seam, because most of what can go wrong is on the way in. The HUD needed
+nothing — `createApp` already fed it `reloading` from the countdown, and
+`ammo.view.ts` already drops the readout a tier and relabels it.
+
+**THE MAGAZINE LIVES IN `weapons/kit.ts`, and it got there the honest way: it
+was written twice first.** Both guns ran the same machine — the countdown, the
+two lengths, the pose weight, and the one-tick sentinel that defers the
+last-round announce — and keeping the two copies in step was already manual by
+the second edit. `MagState` / `MagSpec` / `startReload` / `askReload` /
+`tickReload` / `reloadWeight` is the mechanism; `{ size, ticks, emptyTicks,
+action }` is what each gun owns, which is the kit's line exactly. 165 lines out
+of the two entities, 106 into the kit, and one definition of the sentinel. The
+review pass that did it also caught the extraction's own hazard: `MAG` holds
+`ACTION_RELOAD`, so it has to be declared after it or the module throws at
+load.
+
+**NOT SEEN, and this one is a pose I authored blind.** The tab would not hold
+foreground (`WebGPU Device Lost: a valid external Instance reference no longer
+exists` — the same wall a previous session hit), so the reload pose has never
+been on a screen. The numbers are first guesses off the carry poses. **The pad
+pair is unheld too**, and it is the half a player feels: whether hold-X-to-board
+reads as deliberate or as broken is not a headless question.
+
+**One real gap, and it is deliberate.** The reload pose is HOLDER-ONLY, like
+`hipW` and recoil — a remote player's reload is audible (the action lane carries
+it) and invisible. It is where it is because of what a replica can see: the
+derive path is fed the WIELDER's replicated animFlags and nothing of the item's
+own, and script state does not ride the state lane at all. Closing it means a
+way to read an item's own replicated flags, and `setAnim`'s contract currently
+says sim logic must never — which is an ADR, not a line.
+
+### WEAPON HANDLING: one path into the hands, one path out
+
+**2026-08-15 · [ADR 0023](docs/decisions/0023-one-path-into-the-hands.md).**
+Reported as "we hit a bunch of problems swapping guns", and the audit found
+**four ways to put something away and three to take something up**, none of
+them agreeing about what a stow does.
+
+**The one that cost a player something: picking a second gun up dropped the
+first.** `runInteract` assigned `st.weapon = hit.ref` and stopped — no gear op,
+no pin — and a wielded weapon is not WORN, it is pinned to the hand every tick
+by the pawn script. So the gun already in your hands stopped being pinned and
+fell on the floor behind you. **Walking over a rifle while carrying a pistol
+cost you the pistol**, silently. The others were quieter: two of the four stow
+paths never pinned the item at its target slot, so it sagged under gravity for
+the round trip and snapped back on the confirm tick.
+
+Now `beginStow` and `takeIntoHands` are the only two paths, and every caller
+goes through them — Q, a slot digit, a pick-up, a traversal move, boarding a
+vehicle.
+
+- **A holstered gun is DARK**, which is what was asked for. Nothing used to
+  tell the ITEM anything, so the flashlight switch survived the holster —
+  invisible, because the beam is already gated on being wielded, right up until
+  you drew the gun again and it came out lit with its lens glowing on your hip
+  the whole time. `WielderCtx.stow` is the notice; the deagle and the rifle
+  turn themselves off. **It amends a pinned rule** — `gun-flashlight.test.ts`'s
+  *"a holstered lit gun keeps its lens"* — and the render half of that rule
+  stays, as the second line for a gun worn by any other route.
+- **A slot press works both ways now.** Pressing an EMPTY slot with something
+  in your hands puts it there, which is also what "press the slot you are
+  already holding" means (the item came out of it, so it is empty) — so the
+  toggle needs no branch of its own. A slot the item does not fit refuses and
+  says so rather than quietly choosing another: the player named a slot.
+- **A pick-up refuses rather than dropping.** Both hips full and a pistol in
+  hand: the gun on the floor stays there. Recoverable beats irreversible.
+
+**GOLDEN PARITY EARNED ITS KEEP.** `stow` is optional, so an item that ignores
+it runs its ORDINARY drive on that tick — which for a weapon means pinning
+itself at its carry pose, undoing the slot pin. Pinning before the notice meant
+the gun spent the whole stow flight at the hip, and the only thing that noticed
+was `wield + fire` drifting two rounding steps at t480, fifty ticks after the
+stow, because a weapon in the wrong place is a contact in the wrong place. The
+fix is one line of ordering: **notify first, pin last.** That test mostly
+measures solver noise and is the reason this shipped correct.
+
+**+7 tests**, each verified by reverting the fix and watching it fail. CONTENT
+moves to `1755a6861a59da01` — `WielderCtx`, the pawn and the weapons are all
+sim-domain, so the hub and every open tab want a restart. Nothing new crosses
+the wire: `stow` rides the existing `useWielded` call, which the engine passes
+through without reading.
+
+**Unwatched**, like everything else this session — the swap has not been felt
+with a gun in each slot.
+
+### CONTROLS IS ONE PAGE PER DEVICE, and Keybinds is gone
+
+**2026-08-15 · [ADR 0022](docs/decisions/0022-controls-are-split-by-device.md).**
+Control configuration was spread over two rail categories that divided along no
+line a player would draw: **Controls** held a "Look" group beside a "Gamepad"
+group with nothing saying which applied to what, and **Keybinds** printed BOTH
+devices' glyphs on every row (`W · L Stick ↑`). A controller player scrolled
+past mouse settings to reach their deadzone; a keyboard player read a pad glyph
+on every line they would never press. And a rebind took **whatever you pressed
+next**, which is ambiguous by construction when the row belongs to both.
+
+Now: **Settings → Controls → [Keyboard & Mouse | Gamepad]**, and the strip
+**opens on the device in your hands**. Keybinds is deleted, folded in.
+
+**This reverses a written decision, which is worth saying out loud.** The
+rebind painter argued against splitting on two grounds, and both had expired:
+*"a row that showed only the device you happen to be holding cannot show you
+that you have just overwritten the other one"* — impossible since `rebind()`
+started replacing per device class — and *"splitting would lean harder on the
+windowing than the information is worth"*, which was wrong on inspection: 38
+actions is 38 rows per page either way, and the windowing was fixed first.
+
+- **The strip is a fourth focus region and cost almost nothing**, because
+  `FocusGraph` derives neighbours GEOMETRICALLY — Up reaches the tabs and Down
+  reaches the rows because that is where they are. `tabs.view.ts` warns that a
+  second focus graph is a second chance to strand a control; this is not a
+  second graph, it is three more nodes in the one that exists, and
+  `ui-layout.test.ts` asserts no dead ends with it present at every size.
+- **A row owns one device, and so does its capture.** On the Gamepad page a key
+  press does nothing; on the Keyboard page a pad press does nothing. Escape
+  cancels on both — it is the one key that can never be bound, and on the pad
+  page it is the only cancel a keyboard owner has. The countdown is drawn only
+  for a pad capture, since that timeout is the pad's own reason for existing.
+- **Sensitivity splits per device; Invert Y does not.** They already scaled
+  different baselines (0.0023 for a mouse, 2.6 rad/s for a stick), so one
+  slider was always doing two jobs. Invert is a fact about the player rather
+  than the instrument, so it is ONE control object shown on both pages —
+  which is why the unique-id test became per-page: a global rule would have
+  been asserting the opposite of the design.
+- **Restore is per device** (`resetDevice`), because one global restore on both
+  pages would be two rows doing the same thing.
+- **Every verb appears on both pages**, including ones unbound there — the
+  digit slots on Gamepad, reach on Keyboard. Hiding a row because it has no
+  binding is what makes the missing binding unaddable.
+
+**Kept honest:** the `input.lookSens` key stays the MOUSE one. Renaming it
+would be tidier and would silently revert every existing player to 1 — ADR
+0021's orphaned-override rule, applied to a setting.
+
+**CONTENT unmoved** (client and view code only). **Unwatched**: the strip has
+not been seen on a screen, so whether it reads as a strip rather than as two
+more rows is still open.
+
+**And it exposed a controller-only bug in the row windowing, which is the more
+useful half.** Reported as *"on Controls → Gamepad we cannot scroll past Aim
+assist"* — with mouse and keyboard scrolling fine, which is the tell. **A pad
+navigates BY FOCUS**, so it can only scroll a windowed list from the edge of
+the window; the wheel moves the offset directly and never consults focus at
+all. The edge test read *"scroll when focus is on the LAST VISIBLE row"*, and a
+group HEADING cannot hold focus — the Gamepad page's eleventh row is the "Aim
+assist" heading, so the deepest focus could ever reach was the tenth, the test
+never fired, and thirty-odd rows were unreachable on a controller.
+
+`revealNext` takes a focusable predicate and scrolls to REVEAL the next
+focusable row rather than stepping one at a time, so a run of headings costs
+one press. It is pure arithmetic in `layout/`, which is what made it testable:
+the regression test **walks the real page one Down at a time and asserts every
+focusable row is visited** — and with the old rule it names exactly the rows
+the player could not reach, starting at 11. **The generalisation is worth more
+than the fix: a rule about "the edge of a list" has to mean the edge a CURSOR
+can reach, and any UI where one device moves the cursor and another moves the
+content will hide that difference from whichever device you tested with.**
+
+Two smaller things from the same pass: **selection follows focus on the strip**
+(arriving on a sub-tab shows it, as it does on the rail — the tab bar above
+needs a confirm because it is the bigger move), and the row counts in this
+file and in ADR 0022 were **corrected against the real page** rather than
+estimated: 38 bindable actions, 46 rows on Keyboard & Mouse, 57 on Gamepad.
+
+### …and the menu's scrollbars could not be scrolled
+
+**Reported as "we can't scroll the scrollbars very easily on mouse and
+keyboard", and the cause is one line that reads as obviously right.** The input
+layer's `wheel` listener opened with `if (!this.locked) return` — and **opening
+the menu is precisely what releases pointer lock.** So `Hud.wheel` was wired,
+correct, and unreachable: the wheel had never once turned inside the menu.
+Thirty rows of Keybinds had a scrollbar, a page-on-click, and nothing else.
+
+It is the same mistake the `keydown` handler carries a comment about — *a modal
+screen is operated with the pointer FREE, so gating anything the UI needs on
+the lock makes the UI dead* — fixed for the keyboard when COLD LIGHT landed and
+missed for the wheel. The hook runs regardless of lock now; what stays gated is
+everything BELOW it, so an unclaimed wheel still cannot zoom a camera nobody is
+looking through.
+
+Three improvements on top, because a working wheel alone was not the whole of
+"easily":
+
+- **It scrolls whichever list is under the cursor.** Rows and rail can both
+  outgrow their window, and a wheel that only ever moves one of two visible
+  lists appears broken half the time.
+- **Three rows a notch**, not one. One row per notch is why a long list felt
+  unscrollable — reaching the Menu group meant twenty-odd separate flicks. It
+  is the browser's own default for a text line.
+- **The thumb DRAGS.** That is what "scrollbar" means to a mouse and it was the
+  one thing these bars could not do. A press on the thumb grabs it, a press on
+  the track still pages — different gestures, deliberately — and the drag jumps
+  to position rather than paging, because a drag is a continuous statement
+  about where in the list you want to be. `dragTo` inverts `scrollThumb`
+  exactly, and the test asserts the round trip rather than the arithmetic: two
+  independent formulas is a grab that drifts off its own ink.
+
+**CONTENT is unmoved**, which is the proof it stayed client-side.
+
+**Unwatched, and this one is squarely a feel change.** The browser tab would
+not hold foreground again, so the fix was verified by dispatching synthetic
+wheel events at the live app and watching the hook fire while unlocked (it
+does) and the camera stay put (it does) — the mechanism, not the hand. Whether
+three rows is the right notch, and whether the thumb feels attached while
+dragging, are questions for a mouse.
+
+Checked and deliberately NOT changed: the steering rate limiter. `steerAngle`
+0.5 over `steerRate` 6.0 is full lock in 83 ms against a human flick of
+100–150 ms, so the player's thumb is the slower of the two and the limiter
+only catches movement faster than a hand makes. It is still doing its original
+job for the keyboard, where the input is a step function. The arithmetic is
+written down where the tunable lives rather than left to be re-derived.
+
+**NOT VERIFIED, and it is the important half.** None of this has been felt.
+The browser automation would not hold foreground this session, so the live
+pass did not happen — the app boots clean and builds, and that is all that was
+confirmed. **Analog throttle is the thing to test first**: feather RT and
+confirm it is not a switch. Then whether the handbrake wants RB or A, whether
+`LONG_PRESS_MS` 320 reads as deliberate or as broken, and whether the
+crosshair's new word lands before you press. Also unheld: dead's own HUD does
+not draw a help line at all (COLD LIGHT deliberately has none), so the
+glyph-driven `worldHelp` is currently correct and invisible — the in-scene
+prompt is doing that job alone.
+
+---
+
+## THE GAME STARTS ON A PLATFORM
+
+**2026-08-15 · [ADR 0020](docs/decisions/0020-high-ground-is-content-not-a-navigation-hole.md).**
+The opening was a scramble: a fresh pawn arrived on the plaza floor, empty-
+handed, inside the world the horde walks, with the two guns lying on the
+tarmac somewhere nearby. It now arrives on a **10 × 10 deck three metres up**
+with the deagle and the rifle a stride either side of where it lands — so the
+first thirty seconds are a look around and a choice of when to go down,
+instead of a search under pressure.
+
+**It is content, and the whole thing is one folder** (`content/platform/`) +
+two manifest lines + a re-stamp. The only framework touches are the two
+config seams that already existed for exactly this and one word beside them:
+`spawnPos` in `site/main.ts`, `spawnPoint` in `site/server.ts` (solo and match
+have to agree or they are different games), and `platform` joining ground and
+pawn in `protectedDefs`, because the place tool should not let you delete the
+floor every future spawn arrives on.
+
+**Every height in it is arithmetic off a number that already existed**, and
+writing them down is most of what the folder is:
+
+- **3.0 m of deck comes from the zombie's reach.** A swipe lands within
+  `SWIPE_LIFT` 2.0 m centre-to-centre, so the deck is sealed while
+  `DECK_TOP + CAPSULE_HALF − SWIPE_LIFT` clears the attacker's own centre —
+  at 3.0 that floor is 1.875 m against a body centre of `0.875 × height`. It
+  would take `height > 2.14` to reach it, and `MORPH_RANGE` caps at 2.0:
+  **not "no zombie we spawn" but no zombie this engine can build.** The
+  world's tallest walker is 1.12 and clears by nine tenths of a metre.
+- **The slab's underside at 2.25 comes from the FLOW FIELD**, and this is the
+  one that would have been silent. Goals are the players' own cells, so a
+  player on the deck puts the horde's only goal *under the slab*. The first
+  draft ringed the legs with a tie-beam at 1.1 m — inside the walker band
+  (0.35–2.0) — which walls that goal into an island and kills navigation
+  map-wide with nothing to see and no failing test. Eight 0.45 m legs with
+  four metres between them are the whole footprint's contribution now, and
+  `platform.test.ts` counts the open cells for exactly that reason.
+- **The stoop exists because the arithmetic could not see the floor.** The
+  slab edge is a textbook lip — the ledge catch probes forward at feet +
+  2.05/1.75/1.5, casts down from 0.35 above the hit, and a 3.0 m top answers
+  from feet 0.85 through 1.40, which a standing jump crosses twice. What that
+  misses is that **there is nowhere to stand when you jump**: the face starts
+  at 2.25 and a 1.75 m pawn walks in underneath it. Driven for real, the pawn
+  ran under the deck, wedged against a leg and bunny-hopped there forever. So
+  one face carries a solid pier from the ground to a cap flush with the deck.
+  One pier and not four: a structure with one way in has a front.
+
+**Watched live on the real GPU** (Chrome/WebGPU, `?horde=60`), which settled
+two things headless could not. The picture is right — you spawn on the deck,
+the yellow grip band reads from across the plaza, the guns are lying where
+they were staged, and the horde is *below you*, small, in the fog. And the
+perch is worth something: standing on it, untouched, while the pack pressed
+into the legs; **stepping off it, dead in about four seconds.** That contrast
+is the feature working, and it is also the answer to "is a sealed perch a
+fortress" — the deck is safe and nothing else is, including the hang on the
+way back up, which puts your centre 1.0 m below the lip and squarely back
+inside swipe range.
+
+**Two things NOT verified.** The stoop has not been seen from the plaza — the
+climb is pinned end to end through the real ledge-catch/hang/mantle pipeline
+by `platform.test.ts`, so it works, but whether it *reads* as the way up from
+the ground is a question for eyes I did not get. And the climb has not been
+felt with a hand on the keys: a tap-jump deliberately does not reach
+(`RELEASE_GRAVITY_MULT` 2.1 — that is the pawn's own variable jump height,
+not something the platform gets to opt out of), so the move wants a held
+Space, and whether that reads as demanding or as fiddly is a feel call.
 
 ---
 
@@ -179,6 +681,185 @@ silent.
 
 `conflicts()` also went from written-and-never-called to running after every
 bind, naming the clashing verbs under the row. Reported, not refused.
+
+### The menu is navigable by all three devices now
+
+**2026-08-15.** COLD LIGHT was designed pad-first and it shows — the focus
+graph, the nav repeat, the windowed lists and the per-device prompts were all
+there. What was missing was everything a MOUSE does, plus one bug that only a
+pad could reach.
+
+- **Confirm on a focused tab fired a settings row.** Tabs are in the focus
+  graph and draw a focus outline, so a pad player navigates up into the bar and
+  presses A — and got whatever row sat at that index, flipping a toggle or
+  opening a rebind capture. The cause is worth keeping: **`'tab:'` and `'row:'`
+  are both four characters**, and the shell read ids with hand-counted offsets
+  (`startsWith('rail:')` → `slice(5)`, else `slice(4)`). One `parseFocus` now,
+  no magic numbers, and the collision is unrepresentable rather than fixed.
+- **Sliders were mouse-inoperable.** `activate` answered for toggles, choices
+  and rebinds and simply returned for a slider — so all six (sensitivity, HUD
+  scale, deadzone, curve, rumble, aim assist) could only be moved with the
+  arrow keys, and clicking one highlighted the row and did nothing. A click on
+  the track now sets the value by POSITION, snapped to the control's own step;
+  `sliderTrack` is shared with the paint so the grab cannot drift off the ink.
+- **There was no hover.** The menu button was the only thing on screen that
+  reacted to being pointed at; every row, tab and category was a blind click.
+  The pointer now moves FOCUS rather than maintaining a second highlight —
+  one state, so the two devices cannot disagree about where the player is.
+- **The wheel zoomed the camera behind the menu.** The in-scene UI got first
+  refusal on clicks from the start (`input.onPointer`) and never on the wheel,
+  so a windowed list — Keybinds is sixteen rows and fits four on a landscape
+  phone — had no mouse path to its lower half. `Hud.wheel` is the missing half
+  of that seam.
+- **Escape closes it.** The kit deliberately does not bind Esc, and is right:
+  during play the browser takes it to exit pointer lock and never delivers the
+  key. But `back` is live only in the `menu` context, and opening the menu is
+  what RELEASES the lock — so by the time the binding can fire, Escape is an
+  ordinary key. The general rule holds; this is the one context it does not
+  cover. Backspace stays.
+
+Two more found by playing it, both of which had survived every green test:
+
+- **A click did everything TWICE.** `confirm` is bound to mouse 0 in the kit's
+  scheme, and dead's menu also routes clicks by POSITION through
+  `onPointer` — so one click fired the positional path AND, on the next
+  `pump`, a blind `confirm` on whatever was focused. A toggle went off and
+  straight back on inside two frames (the crosshair setting, visibly), a
+  choice stepped twice, an action row ran twice. The kit's default is not
+  wrong; it is wrong HERE, which is what overriding a scheme in content is
+  for. The rule is now a test: **no menu verb may carry a mouse binding**,
+  because an in-scene UI routes clicks by position and a positionless binding
+  for the same verb is a second path.
+- **Confirm on a rail category did not enter it.** The rail's selection
+  already follows its focus, so pressing A on "Controls" re-selected the
+  category that was already showing and nothing moved — and RIGHT, the actual
+  way in, is not something anybody guesses. Confirm now moves focus to the
+  first row that can take it, deferred to the layout pass because the new
+  category's rows do not exist until `frame` recomputes them and the first row
+  is usually an unfocusable section heading.
+
+**Focus flashed on HOME whenever you changed tabs**, and the shape of that bug
+is worth more than the fix. `selectTab` clears the focus, and the layout then
+calls `graph.reseat(null)` — which does not mean "leave it unfocused". It
+answers `first()`, and `first()` is top-most-then-left-most, which in this
+layout is **always a tab**. So the outline landed on Home, and the next
+`mousemove` re-focused whatever was under the cursor and took it away again.
+**Only a mouse ever showed it, because only a mouse has a hover to correct
+it** — a wrong state that another input path immediately overwrites is visible
+on exactly one device, and it is the device nobody was testing the pad work on.
+Null focus survives the layout now, and a fresh navigation press starts from
+`entryFocus` — the page body — rather than from the tab bar it used to jump to.
+
+**Both windowed lists have real scrollbars.** `moreMark` — a short faint rule
+at the cut edge — said "there is more" and nothing else: not how much, not
+where you were in it, which on a sixteen-row keybind list showing four is most
+of the question. The bar is the SLIDER's idiom turned on its side, so it needs
+no new vocabulary: a `TRACK` channel and a full-ink thumb, sized to the
+fraction visible and placed at the fraction scrolled, with a floor under the
+thumb so a long list still leaves something to see and to hit. Clicking either
+side of the thumb pages. **The gutter is reserved whether or not a bar is
+drawn** — taking the width only when a list outgrows its window would re-flow
+every row the moment it did, and that is the one thing this layout promises
+never happens.
+
+**The Defaults category is gone**; each restore now sits at the TOP of the page
+it affects — settings on Graphics, controls on Controls. Two rules pulled
+opposite ways and both survived: a group's actions draw after its controls
+(an action among value rows invites being pressed while scanning), so giving
+each restore its own group satisfies that and lets group ORDER put it first.
+
+And two more from play, both in the settings screen itself:
+
+- **The graphics preset appeared not to work, and it was three failures in one
+  coat.** `buildSettings` runs from a THUNK the shell re-invokes every time it
+  asks a tab for its rows, and the graphics control held its index in a
+  closure — so the pick applied (the world really did rebuild its post chain),
+  the row snapped back to the boot value, and a second press stepped from the
+  stale index. It also never called `writeSetting`, so the choice was lost on
+  reload and the dev sidebar disagreed with the menu about which preset was
+  live. The control is stateless now, reading and writing the same key the
+  sidebar uses — which is what its own comment had always claimed it did.
+- **`resetAll` had existed in the store from the beginning and nothing called
+  it.** Same shape as the four settings with a reader and no consumer. There is
+  a **Defaults** category now, with settings and binds as separate rows (the
+  store always said they should be — a player who wants their graphics back
+  rarely wants to lose their binds), and a destructive row ARMS on the first
+  press and fires on the second rather than growing the shell a modal.
+  `SettingSpec.initial` now means the shipped default rather than the value
+  this session booted at, which is what gives the reset a target.
+
+**Unwatched**, the rest of it. The hover and the slider grab in particular want
+a mouse on the real angled surface — `panelAt` already does that projection for
+clicks, so the arithmetic is shared, but "does the grab land where the ink is"
+is a question for eyes.
+
+### Aim assist, and the ADS tighten that was mouse-only
+
+**2026-08-15 · [ADR 0019](docs/decisions/0019-aim-assist-moves-the-crosshair.md).**
+A twin-stick player in a shooter is strictly worse off than a mouse player, and
+no amount of deadzone or curve tuning closes it — those make a stick
+comfortable, not accurate. dead had no assist and it was not on the backlog:
+nobody had considered it, so it read as "controller support is complete".
+
+**The industry default is unavailable to this game, and that is the design.**
+Bullet magnetism — widen the hit test so a near-miss lands — is rejected three
+times over: ADR 0014 makes ballistics aim-true (*"the crosshair is truth"*), so
+a fat cone makes the crosshair LIE; it is sim code, so it enters the
+determinism domain and moves the CONTENT stamp; and it would have to be
+bit-identical on the hub. So **everything moves the actual crosshair**:
+
+- **Friction** near a target (look rate → 55 % dead centre), which is the
+  larger half of what "console aim feels good" actually is and the half nobody
+  notices happening.
+- **A pull** toward it, **proportional to how hard the stick is already being
+  pushed**. That gate is the entire feature: a pull that runs at rest is a
+  reticle that drifts on its own, and it reads as the game playing itself. It
+  is asserted three ways, including against a target the assist IS locked onto
+  so the test cannot pass by being inert.
+- **Adhesion is deliberately absent** — the reticle tracking a strafing body
+  while you hold still is the one that genuinely aims for you.
+
+**Target selection is where dead differs from every other shooter.** A normal
+game picks the nearest target to the crosshair and stops. This one puts forty
+overlapping bodies inside the cone, several within a fraction of a degree,
+re-sorting every frame — so naive selection hands the lock around and the pull
+tears the reticle between candidates. Worse than no assist, and visible only in
+a crowd, which is to say never in testing. Three answers: hysteresis
+(`STICKY`), a cone that is an **angular SIZE rather than an angle**, and **one
+raycast for the winner only** — a ray per candidate is exactly the per-body
+wasm cost horde.md spent two phases removing.
+
+**The cone was the thing that made it feel weak, and the fix is the interesting
+one.** It shipped as a flat ~7° half-angle, which sounds neutral and is quietly
+backwards: a body's angular size falls off with distance, so a fixed cone
+covers eight body-widths at 25 m and barely one at 4 m — most generous where it
+is least needed, tightest in the knife fight this game is made of. In a hand
+that reads as *"it could be a little more helpful"*, because nothing looks
+broken, you just keep missing. It is now `CONE_MARGIN` body-radii of slop:
+**~16° at 4 m, ~6° at 20 m**. And the normalization that came with it is the
+crowd fix too — ranking by `error / cone` means a body 8° off-axis at 3 m beats
+one 3° off-axis at 25 m, which is the body you can see AND the one your bullet
+reaches first. Friction went 0.55 → 0.48, hip-fire's share 0.6 → 0.8 (a horde
+is fought from the hip; a fight where you have time to pull LT is not the one
+that needs help), and the default strength 0.8 → 0.9. A target is a def SHAPE (`def.onHit !== undefined`, the
+engine's own `hittable()`), never a name, so the framework still does not know
+what a zombie is; bodies already ragdolling are skipped, or the assist drags
+your aim to the floor mid-fight.
+
+**It cannot desync, and the stamp proves it.** The assist shapes yaw/pitch
+before `sample()` builds the frame, so what crosses the wire is an ordinary
+look angle. CONTENT is unmoved — ADR 0018's argument for rebinding, applied to
+a whole feature.
+
+**And it exposed an older bug on the way in: ADS did nothing at all on a pad.**
+`input.sensScale = pawnAiming ? 0.55 : 1` is written every frame and was read
+only by the mousemove handler, so pulling LT tightened nothing. Same shape as
+the four settings that had a reader and no call site — **a writer with only one
+of its two consumers**, and no type that can catch it.
+
+**Unheld.** Every number is a first guess. The test that matters is not "can I
+hit one zombie" but a horde: sweep across it and watch whether the reticle
+holds one body or tears between three.
 
 ### …and the camera moves, which it did not
 
@@ -357,6 +1038,55 @@ so the moon *cannot* scatter. It was briefly added on a measurement that read
 because it measured free by doing nothing. Directional inscattering is in the
 game cheaply through the absorption term's sunward tint instead.
 
+### …and the AO was printing itself back into the mist
+
+**2026-08-15, from "on high the fog isn't a smooth transition — there's hard
+wave noise on top of it."** The horizon band — which should be one flat sheet
+of `fogColor` — carried rows of dark horizontal dashes that slid as you turned.
+**It was not the fog at all: it was GTAO.** Bisected by preset first (LOW is
+clean, MEDIUM is not — so it is nothing HIGH adds), then per feature behind a
+throwaway `?no=` override: `ao` alone removes it, and `localContrast`,
+`volumetric`, `grain`, `bloom` and `grade` each leave it exactly as it was.
+Reported at HIGH and present at MEDIUM too, which is most people.
+
+**AO was re-printing geometry the mist had already erased.** Occlusion is a
+statement about how much sky light reaches a SURFACE, and this stack multiplies
+it over the composited colour — the deliberate trade in `applyPost`, since
+landing it on the ambient term alone costs a second geometry pass this world
+cannot spend. At 60 m a ground fragment is **99.6 % fog**: the surface is
+almost none of that pixel, so the AO term was modulating the wrong half, and
+every wobble in it became ink on what the fog had just finished flattening.
+Two things made the wobble large out there rather than small: GTAO's
+world-space radius projects to fewer and fewer pixels, so past ~50 m adjacent
+half-res texels stand metres apart in the world and every step in depth reads
+as an occluder — and the thing it was finding is the **2 cm the plaza grid
+floats above the ground** (`defaultGrid`, `position.y = 0.02`), a clearance
+that exists only to stop z-fighting and is invisible by design. An invisible
+2 cm feature was being drawn more loudly the further away it got, which is the
+opposite of how detail is supposed to behave.
+
+**The fix is one smoothstep**: AO fades to nothing between 30 m and 60 m
+(`AO_FADE_NEAR`), on the viewZ node the depth of field already asks for, so it
+costs a mix. What is pinned by `post.test.ts` is not the two metre values but
+their relation to the mist — **occlusion may only be taken from fragments the
+fog has already taken** (99 %+ at the far end, 70 %+ where the fade starts), so
+retuning the mist fails the test until the fade is retuned with it. The fade is
+by DISTANCE rather than by the fog's own factor because that factor needs the
+fragment's world height, which is an inverse projection per pixel for a term
+that is ~0 at both ends anyway.
+
+**Watched on real hardware** (Chrome/WebGPU, `?gfx=high&horde=60`): the band is
+a clean gradient, the horde stages against it, and the truck at ~20 m keeps its
+contact shading — near-field AO is untouched, which was the thing to check.
+CONTENT unmoved: `post.view.ts` is view code, so the hub and open tabs need
+nothing.
+
+**A second thing found and NOT changed**, written down where it lives: the
+volumetric denoise passes `VOL_DENOISE` as `gaussianBlur`'s `directionNode`
+(the per-tap step), not as `sigma`, which defaults to 4 — so the kernel reaches
+~12 texels rather than the ~1 the name implies. It was tuned by eye at that
+value and looks right; the comment was the thing that was wrong.
+
 ### The night is BotW's, the frame is L4D's
 
 **Breath of the Wild supplies the colour language, Left 4 Dead supplies the
@@ -424,6 +1154,56 @@ meaningless. Three casters meant four full geometry passes per frame.
   scene like any surface (no per-bone emissive channel), so under a 0.22 fill
   the old red was simply black. They now hold a dull ember and FLARE when a
   beam crosses a face.
+
+### A CARRIED light is not a mounted one, and the torch was tuned as if it were
+
+**2026-08-15, from "the flashlight lights our character in a way that doesn't
+look natural — like it's coming from the wrong way, or over-lighting us."**
+Every number on the gun torches was inherited from the headlights, and a
+headlight's nearest subject is metres away. A torch is held **20 cm from a hand
+and half a metre from a hip**, which is exactly where `1/d^decay` stops being a
+falloff and becomes a cliff.
+
+**The arithmetic is the whole complaint.** At the shipped 38 / decay 1.15 the
+hand on the grip took **187** where a body at 8 m took **3.5** — a 54× spread
+inside one picture, which no tone map survives. **10 / decay 0.5** is the same
+light where it is working (3.5 at 8 m, to the second decimal) and a ninth of it
+on the wielder (20), and the ground pool at ~1.75 m drops 20 → 7.6, which is
+what stops it reading as a white hole punched in the tarmac. The rifle is the
+same move (44/1.1 → 11/0.5; its support hand on the forend went 165 → 20) and
+it had the worse case of the two.
+
+**And the beam could not see the hand holding it.** `shadow.camera.near` was a
+flat 0.5 m for every beam — right for a headlight, wrong for this: geometry
+nearer than the near plane is clipped out of the shadow map and therefore
+cannot occlude, so the cone went **through the arm** and lit the body behind
+it. That is the literal answer to "coming from the wrong way", and it is now
+`LampBeam.shadowNear` (0.05 on both guns) — one optional field on the beam
+contract, the same shape `mapSize` already has, and the **only** thing in this
+pass outside `content/`.
+
+**MEASURED, then WATCHED** (Chrome/WebGPU, third person, both guns). The
+before/after is the arm and the gun going from a white silhouette to legible
+metal, the pool going from a burnt disc to a soft one — and the arm now cutting
+its own shadow into its own beam, which it could not do before.
+
+**The bigger finding was NOT acted on, deliberately** — it is a design call and
+it was made: **the beam rides the gun's CARRY pose, and the carry poses point
+nowhere near the crosshair.** Measured live: the pistol's beam is **27.3° below
+the crosshair** against a cone half-angle of 20.6° (so the crosshair is outside
+its own beam — it lights your feet, `HOLD_TILT` −0.85 rad = 48.7° muzzle-down),
+and the rifle's is **61.6° off-axis**, up and across the body over your shoulder
+into the sky (`RIFLE_TILT` +0.52, `RIFLE_YAW` 0.75). Aiming resolves both to
+0.8°. The alternative — a lit gun rising onto the point-along-look pose that
+already exists for hip fire — was offered and declined: the carry poses stay.
+The torch is true to the BARREL, which is not the same promise as true to the
+crosshair, and `gun-flashlight.test.ts` says so now instead of claiming the
+opposite.
+
+**Two invariants a carried beam has and a mounted one does not**, both pinned:
+its wielder-to-subject exposure ratio (< 10; it was 54) and a shadow near plane
+that can take in the hand. Both are pure arithmetic on the beam spec, so they
+fail on a retune rather than on a screenshot nobody takes.
 
 ---
 

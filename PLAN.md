@@ -74,31 +74,56 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [ ] **Pad glyphs are hardcoded Xbox.** A DualSense also reports
       `mapping: 'standard'`, so a PS player is told to press A. Wants `Gamepad.id`
       sniffing and per-brand tables in `bindings.ts`.
-- [ ] **Trailer unhitch is keyboard-only.** `createApp`'s raw `keydown` handler
-      owns it (`H`), so it is not an action, has no binding and has no pad path
-      — a pad player can hitch a trailer and never release it. The last of the
-      raw-keydown verbs that strands somebody; camera framing was the other and
-      is now `cameraFraming` in `content/ui/bindings.view.ts`. (`-`/`=` stay raw
-      on purpose: they are the wheel's fallback, not a verb.)
-- [ ] **AIM ASSIST — there is none, and it is the largest pad-vs-mouse gap
-      there is.** Not a polish item: a twin-stick player in a shooter is
-      strictly worse off than a mouse player, and every console shooter answers
-      it with sticky aim (drop the look rate while the crosshair is over a
-      target) and/or magnetism (bend the aim toward one). The seam already
-      exists and is already used — `InputController.lookScale`, "situational
-      look scale, set per frame by the app", which ADS already tightens. It is
-      client-side only (look never crosses the wire; only `Buttons` bits and
-      the aim angles do), so it cannot desync and cannot move the CONTENT
-      stamp. Wants a decision on whether this game wants it at all, then a
-      strength setting, then hardware.
+- [x] **Trailer unhitch is keyboard-only** — DONE, [ADR 0021](docs/decisions/0021-a-mode-owns-its-inputs.md).
+      It is an action now (`unhitch`, T / D-Down), along with flip-upright,
+      which was the same bug one layer down: it rode the `fixed` keyboard-only
+      fly toggle, so a pad player who rolled the truck was finished. The tool
+      switcher's Digit1-3 went the same way — it is behind the `build` context
+      instead of holding the digit row during play. (`-`/`=` stay raw on
+      purpose: they are the wheel's fallback, not a verb.)
+- [x] **Aim assist** — DONE, [ADR 0019](docs/decisions/0019-aim-assist-moves-the-crosshair.md).
+      Friction near a target plus a pull gated on the stick actually moving;
+      bullet magnetism rejected because ADR 0014 makes the crosshair the truth.
+      Pad only, on by default at 0.9 strength, two rows in Controls. **What is
+      left is the feel**, and it is the one below.
+- [ ] **Feel-test aim assist in a CROWD, which is the only place its hard
+      problem exists.** One pass against a real hand has happened and it moved
+      the cone from a fixed ANGLE to an angular SIZE; `CONE_MARGIN`,
+      `SLOW_MIN`, `PULL_GAIN` and above all `STICKY` are still guesses. The
+      test is not "does it help me hit one zombie" — it is: stand in a horde,
+      sweep across it, and watch whether the reticle picks one body and holds
+      it or tears between three. Also worth a look: whether the deeper friction
+      now reads as help or as input lag, and whether the wider close-range cone
+      grabs a body you did not mean.
 - [ ] **Outer deadzone (saturation).** A worn stick may top out below 1.0, so
       the player never reaches full speed and nothing says why. The companion to
       the centring already in `gamepad.ts`.
-- [ ] **Pad driving.** The `vehicle` context is declared and never pushed, and
-      `content/vehicles/kit.ts` reads `-move[2]` as throttle — so on a pad you
-      accelerate and steer with one stick. RT/LT wants the context pushed, a
-      `triggerValue()` on the reader, and a `move[2]` override; its own decision,
-      not a polish item.
+- [x] **Pad driving** — DONE, [ADR 0021](docs/decisions/0021-a-mode-owns-its-inputs.md),
+      and it took the shape this entry guessed: the context is pushed, the
+      reader has `analog()`, and `move` is built from whichever axis actions are
+      live rather than from the stick by hand. GTA's layout — RT/LT analog,
+      steering on the stick's X only, handbrake RB, horn L3. **The FEEL is
+      unheld**: analog throttle is the thing to test first.
+- [ ] **A weapon wheel for the pad.** Items are slots now (digits on desktop),
+      and the pad cycles on D-Down — the honest answer for three slots and not
+      for six. → `packages/client/src/input/stock.ts` `slotNext`
+- [ ] **The driving PHYSICS, which the controls pass deliberately left alone.**
+      Top speed is 14 m/s (~50 km/h) against GTA's 3-4x, and
+      `content/vehicles/truck/entity.ts` records that above ~76 km/h boosted the
+      vehicles suite trips real stability guards — wheel camber bends, a hard
+      drift rolls it. Suspension and solver work with a golden re-baseline, and
+      it wants measuring against the analog input rather than the digital one it
+      was tuned on.
+- [ ] **Menu UX, the rest of it.** The three-device pass landed (STATUS); what
+      is left is smaller and wants eyes first: no drag on a SLIDER (a click
+      sets it, holding and sweeping does not — the scrollbars grew a drag and
+      the sliders did not, and they are the same gesture), the tab bar has no
+      direct shortcut (number keys, or a click-through from the wordmark) —
+      **and the SUB-TAB strip has none either now, which is the same gap one
+      level down** — and nothing is focused until the first nav press — on opening the menu AND now on
+      switching tabs, since null focus stopped silently resolving to the Home
+      tab. Defensible, and correct for a mouse (hover fills it in immediately),
+      but a pad player sees a screen with no cursor on it.
 - [ ] **The bright-backdrop case.** Pale ink with nothing painted behind it has
       nothing to separate it from a headlight cone or a flashlight blob. Read
       the HUD from inside a beam; if it fails, the cheapest fix is a faint
@@ -130,8 +155,15 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       (content-only, ranked the single biggest available win), then muzzle
       light + shell casings + slide cycling, then hitmarker/kill confirm +
       honest crosshair bloom, then decals + surface-kind impacts, then weapon
-      inertia + a rifle recoil pattern, then manual reload + its animation.
+      inertia + a rifle recoil pattern. **Manual reload is done** — what is
+      left of it is the off-hand magazine fetch and the slide, both rig work.
       → [docs/combat-feel.md](docs/combat-feel.md)
+- [ ] **Let a replica SEE a reload.** The reload pose is holder-only, like
+      `hipW` and recoil: a teammate's reload is audible and invisible. The
+      derive path is fed the wielder's replicated animFlags and nothing of the
+      item's own, and `setAnim`'s contract says sim logic must never read
+      them — so this is an ADR, not a line.
+      → STATUS, "RELOAD, and the two collisions it was worth"
 - [ ] **The shove verb.** `STAGGER_IMPULSE`'s middle escalation shelf is
       unreachable by any shipped weapon, so a whole tier of reaction has never
       fired in play. Content, not framework.

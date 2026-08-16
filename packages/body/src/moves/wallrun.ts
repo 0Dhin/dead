@@ -195,7 +195,10 @@ export const driveWallrunEngage = (ctx: Ctx, st: PlayerState, body: BodyCap, inp
         ) continue
         st.wallrun = { n, side, t: 0, speed: Math.min(along, SPRINT_SPEED + 1) }
         st.held = null // the hands are running the wall now, not carrying
-        autoStow(ctx, st) // …and the gun drops into its holster/sling
+        // …and the gun goes to its holster/sling. The wall-facing yaw is the
+        // pose the pawn is about to take, so the stow pin lands where the body
+        // will be rather than where it was.
+        autoStow(ctx, st, { pos, yaw: yawFacingWall([-tan[0], 0, -tan[2]]), vel: body.velocity() })
         // Catching the wall LIFTS you into the run — never a downward jerk.
         const rv: V3 = [tan[0] * st.wallrun.speed, Math.max(vw[1], WALLRUN_LIFT), tan[2] * st.wallrun.speed]
         body.setVelocity(rv)

@@ -14,9 +14,9 @@
  * the two surfaces cannot disagree about what is selected.
  */
 
-import type { SettingSpec } from '@schizo/client'
-import type { ActionMap } from '@schizo/client'
-import { KEY, settings, setBool, setNum } from './store.view'
+import { readSettingIndex, writeSetting, type SettingSpec } from '@schizo/client'
+import type { ActionMap, DeviceKind } from '@schizo/client'
+import { KEY, resetAll, settings, setBool, setNum } from './store.view'
 
 export type Control =
   | {
@@ -39,8 +39,13 @@ export type Control =
       set(v: number): void
       format(v: number): string
     }
-  /** A row that captures the next input and binds it to `action`. */
-  | { kind: 'rebind'; id: string; label: string; action: string }
+  /** A row that captures the next input and binds it to `action`.
+   *
+   *  `device` is which half of the binding this row owns — what it SHOWS and
+   *  what its capture will accept. A row used to carry both devices at once,
+   *  which meant a keyboard player read a pad glyph on every line and a
+   *  rebind took whatever you happened to press (ADR 0022). */
+  | { kind: 'rebind'; id: string; label: string; action: string; device: DeviceKind }
 
 /** A plain thing to DO. Not a `Control` kind deliberately: the four control
  *  kinds each answer "what does Left/Right do to me", and an action's answer is
@@ -61,10 +66,28 @@ export interface Group {
   readonly actions?: readonly SettingAction[]
 }
 
+/** One sub-tab of a category: a label for the strip, and the groups it shows.
+ *  See `Category.pages`. */
+export interface Page {
+  readonly label: string
+  readonly groups: readonly Group[]
+}
+
 export interface Category {
   readonly id: string
   readonly label: string
-  readonly groups: readonly Group[]
+  /** Its rows, when the category is one page. Omitted when it has `pages`. */
+  readonly groups?: readonly Group[]
+  /**
+   * Sub-tabs, when one category holds more than one page of the same KIND of
+   * thing — Controls holds a page per device (ADR 0022).
+   *
+   * Exactly one of `groups` and `pages` is expected, and both are optional so
+   * that neither has to be written as an empty array it does not mean. A
+   * category with ONE page would be a strip with one segment, which is
+   * furniture — those use `groups` and get no strip at all.
+   */
+  readonly pages?: readonly Page[]
   /** Shown instead of controls when there are none. Present and marked beats
    *  absent — see the header. */
   readonly empty?: string
@@ -73,26 +96,156 @@ export interface Category {
 const pct = (v: number): string => `${Math.round(v * 100)}%`
 const dec = (v: number): string => v.toFixed(2)
 
+/**
+ * A destructive action ARMS on the first press and fires on the second.
+ *
+ * "Restore defaults" is one button-press from a d-pad wandering down a list,
+ * and there is no undo — a player who has spent ten minutes on their binds can
+ * lose them by overshooting a row. A confirmation MODAL would be the usual
+ * answer and is the wrong one here: the menu shell has no modal, adding one for
+ * two rows would be the largest thing in the file, and a second press on the
+ * same row is a smaller gesture that says the same thing.
+ *
+ * It disarms itself after a few seconds so a stray arm cannot sit waiting to
+ * surprise somebody who comes back to the row later.
+ *
+ * State lives at MODULE scope, not in the closure: `buildSettings` runs from a
+ * thunk the shell re-invokes constantly, so anything held per-build is gone by
+ * the next frame — the same trap `choiceFromSpec` was in.
+ */
+const ARM_MS = 4000
+let armedId: string | null = null
+let armedAt = 0
+const isArmed = (id: string): boolean =>
+  armedId === id && performance.now() - armedAt < ARM_MS
+/** Fire on the second press, arm on the first. Returns true if it fired. */
+function confirmed(id: string): boolean {
+  if (isArmed(id)) {
+    armedId = null
+    return true
+  }
+  armedId = id
+  armedAt = performance.now()
+  return false
+}
+const armHint = (id: string) => (): string => (isArmed(id) ? 'Press again' : '')
+
+/**
+ * A world's `SettingSpec` as a menu control — the graphics presets, today.
+ *
+ * STATELESS, and that is the whole fix. This held the index in a closure
+ * (`let index = spec.initial`) and the comment above it claimed it read back
+ * through the same reader the sidebar uses. It did not, and the closure could
+ * not survive: `buildSettings` is called from a THUNK that the shell re-runs
+ * every time it asks a tab for its rows, so the closure was rebuilt — and the
+ * index reset to `spec.initial` — several times a second.
+ *
+ * What that looked like is worth writing down, because "the graphics setting
+ * does not work" is three different failures wearing one coat:
+ *
+ *  · The pick APPLIED (`onSelect` ran, the world really did rebuild its post
+ *    chain) and then the row snapped back to showing the boot value, so the
+ *    picture changed and the menu said it had not.
+ *  · Pressing right again stepped from the STALE index, so the second press
+ *    went somewhere neither the player nor the screen expected.
+ *  · Nothing was ever persisted — `writeSetting` was never called — so a
+ *    reload came back at the old preset and the dev sidebar disagreed with
+ *    the menu about which one was live.
+ *
+ * Reading and writing storage directly has no state to lose, and it is what
+ * makes the two surfaces one setting (ADR 0016). `readSettingIndex` rather
+ * than a hand-rolled parse, because an ABSENT value reads as `Number('') === 0`
+ * — the first option — and its own docblock says that bug has now been written
+ * twice.
+ */
 function choiceFromSpec(spec: SettingSpec): Control {
-  let index = spec.initial
   return {
     kind: 'choice',
     id: `gfx.${spec.key}`,
     label: spec.label,
     options: spec.options,
-    // Read back through the same reader the sidebar uses, so whichever surface
-    // last set it wins and both show the same answer.
-    get: () => index,
+    get: () => readSettingIndex(spec.key, spec.options.length, spec.initial),
     set: (i) => {
-      index = i
+      writeSetting(spec.key, String(i))
       spec.onSelect(i, spec.options[i] ?? '')
     },
   }
 }
 
+/**
+ * A restore row, in its OWN group at the TOP of the page it restores.
+ *
+ * Two rules pulling opposite ways, and both survive. A group's actions are
+ * drawn after its controls (`settingsTab`) because "a row that DOES something
+ * sitting among rows that hold a value invites pressing it while scanning" —
+ * and a reset nobody can find is not much of a reset. Giving it a group of its
+ * own satisfies the first (it is never interleaved with value rows) and lets
+ * group ORDER satisfy the second.
+ *
+ * It is a destructive row one press from a d-pad wandering down a list, which
+ * is why `confirmed` makes it take two.
+ */
+const restoreGroup = (action: SettingAction): Group => ({
+  label: 'Restore',
+  controls: [],
+  actions: [action],
+})
+
 export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Category[] {
-  const graphics: Group[] =
-    specs.length > 0 ? [{ label: 'Presets', controls: specs.map(choiceFromSpec) }] : []
+  const restoreSettings = restoreGroup({
+    id: 'resetSettings',
+    label: 'Restore default settings',
+    hint: armHint('resetSettings'),
+    run: () => {
+      if (!confirmed('resetSettings')) return
+      resetAll()
+      // The world's own settings are stored by the FRAMEWORK, under its keys,
+      // so `resetAll` cannot reach them — every spec is put back to its
+      // declared default and applied at once. Written as well as applied, or
+      // the picture would change and a reload would undo it.
+      for (const spec of specs) {
+        writeSetting(spec.key, String(spec.initial))
+        spec.onSelect(spec.initial, spec.options[spec.initial] ?? '')
+      }
+    },
+  })
+  /**
+   * Restore, PER DEVICE — one on each Controls page.
+   *
+   * Separate from the settings reset on purpose, and the store has always said
+   * so: a player who wants their graphics back rarely wants to lose the binds
+   * they spent ten minutes on. Now split again by device, because a single
+   * global restore appearing on both pages would be two rows doing the same
+   * thing — exactly the ambiguity the split exists to remove. A player on the
+   * Gamepad page means their pad.
+   */
+  const restoreDevice = (device: DeviceKind, label: string): Group =>
+    restoreGroup({
+      id: `resetBindings.${device}`,
+      label,
+      hint: armHint(`resetBindings.${device}`),
+      run: () => {
+        if (!confirmed(`resetBindings.${device}`)) return
+        map.bindings.resetDevice(device)
+      },
+    })
+
+  /** ONE object, shown on both device pages. Invert is a fact about the
+   *  player rather than about the instrument — "a player who inverts their look
+   *  means it for whatever is in their hands" — so sharing the control is what
+   *  guarantees the two pages cannot drift into being two settings. */
+  const invertY: Control = {
+    kind: 'toggle',
+    id: 'invertY',
+    label: 'Invert Y',
+    get: settings.invertY,
+    set: (v) => setBool(KEY.invertY, v),
+  }
+
+  const graphics: Group[] = [
+    restoreSettings,
+    ...(specs.length > 0 ? [{ label: 'Presets', controls: specs.map(choiceFromSpec) }] : []),
+  ]
 
   // Only rebindable verbs, and only the ones a player should be trusted with:
   // `fixed` covers dev toggles and the menu navigation itself. Unbinding "move
@@ -100,130 +253,227 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
   // would put it back.
   const bindable = map.all.filter((a) => !a.fixed)
 
+  /**
+   * The bind rows, GROUPED BY MODE (ADR 0021) — because the same button
+   * legitimately appears twice and a flat list makes that read as a bug.
+   *
+   * RT is Fire on foot and Accelerate in a car; Space is Jump and Handbrake.
+   * That is the context stack working, but a single "Actions" list of thirty
+   * rows shows the player two rows with the same glyph and no reason, and the
+   * first thing they will do is "fix" one of them. A heading per mode says
+   * which sentence each row belongs to.
+   *
+   * Order is deliberate: on foot first because it is where a player spends the
+   * game, driving second, and the menu last because it is the one set nobody
+   * goes looking for.
+   */
+  const MODES: Array<{ label: string; context: string }> = [
+    { label: 'On foot', context: 'gameplay' },
+    { label: 'Driving', context: 'vehicle' },
+    { label: 'Menu', context: 'menu' },
+  ]
+  /**
+   * The bind rows for ONE device, grouped by mode.
+   *
+   * Every bindable action appears, including ones with no binding on this
+   * device — `reachIn` is pad-only today and the digit slots keyboard-only.
+   * They read "Unbound" and can be bound, which is the point: hiding a row
+   * because it has no binding is what makes the missing binding unaddable.
+   *
+   * An action live in several modes is listed under the FIRST that claims it,
+   * so the camera gets one row rather than three. `listed` is what makes that
+   * "first wins" rather than "every mode repeats it" — and it is rebuilt per
+   * device, or the second page would inherit the first's bookkeeping and come
+   * out empty.
+   */
+  const bindGroups = (device: DeviceKind): Group[] => {
+    const listed = new Set<string>()
+    const out: Group[] = []
+    for (const { label, context } of MODES) {
+      const controls: Control[] = []
+      for (const a of bindable) {
+        if (listed.has(a.id) || !a.contexts.includes(context)) continue
+        listed.add(a.id)
+        controls.push({ kind: 'rebind', id: `bind.${device}.${a.id}`, label: a.label, action: a.id, device })
+      }
+      if (controls.length > 0) out.push({ label, controls })
+    }
+    return out
+  }
+
   return [
     {
       id: 'gameplay',
       label: 'Gameplay',
-      groups: [],
       empty: 'No gameplay options yet.',
     },
     {
       id: 'graphics',
       label: 'Graphics',
       groups: graphics,
-      empty: graphics.length === 0 ? 'The world declares no graphics settings.' : undefined,
     },
     {
       id: 'audio',
       label: 'Audio',
-      groups: [],
       empty: 'No audio yet — the truck is silent pending real recordings.',
     },
     {
       id: 'controls',
       label: 'Controls',
-      groups: [
+      // ONE PAGE PER DEVICE (ADR 0022). Everything a player configures about
+      // how they play is here now — the Keybinds category is gone, folded in
+      // — and the strip is what keeps the two from being read as one pile: a
+      // controller player looking for their deadzone no longer scrolls past
+      // mouse settings to find it, and a keyboard player no longer reads a pad
+      // glyph on every bind row they will never press.
+      pages: [
         {
-          label: 'Look',
-          controls: [
+          label: 'Keyboard & Mouse',
+          groups: [
+            restoreDevice('kbm', 'Restore keyboard & mouse'),
             {
-              kind: 'slider',
-              id: 'lookSens',
-              label: 'Sensitivity',
-              min: 0.2,
-              max: 3,
-              step: 0.05,
-              get: settings.lookSens,
-              set: (v) => setNum(KEY.lookSens, v),
-              format: dec,
+              label: 'Look',
+              controls: [
+                {
+                  kind: 'slider',
+                  id: 'lookSens',
+                  label: 'Mouse sensitivity',
+                  min: 0.2,
+                  max: 3,
+                  step: 0.05,
+                  get: settings.lookSens,
+                  set: (v) => setNum(KEY.lookSens, v),
+                  format: dec,
+                },
+                invertY,
+              ],
             },
-            {
-              kind: 'toggle',
-              id: 'invertY',
-              label: 'Invert Y',
-              get: settings.invertY,
-              set: (v) => setBool(KEY.invertY, v),
-            },
+            ...bindGroups('kbm'),
           ],
         },
         {
           label: 'Gamepad',
-          controls: [
+          groups: [
+            restoreDevice('pad', 'Restore gamepad'),
             {
-              kind: 'slider',
-              id: 'padDeadzone',
-              label: 'Stick deadzone',
-              min: 0,
-              max: 0.4,
-              step: 0.01,
-              get: settings.padDeadzone,
-              set: (v) => setNum(KEY.padDeadzone, v),
-              format: dec,
+              label: 'Look',
+              controls: [
+                {
+                  kind: 'slider',
+                  id: 'padSens',
+                  label: 'Stick sensitivity',
+                  min: 0.2,
+                  max: 3,
+                  step: 0.05,
+                  get: settings.padSens,
+                  set: (v) => setNum(KEY.padSens, v),
+                  format: dec,
+                },
+                // The SAME control object as the keyboard page's. Invert is a
+                // fact about the player rather than about the instrument, so
+                // it is one setting shown twice — sharing the object rather
+                // than spelling it out per page is what guarantees the two
+                // cannot drift into being two settings.
+                invertY,
+              ],
             },
             {
-              kind: 'slider',
-              id: 'padCurve',
-              label: 'Response curve',
-              min: 1,
-              max: 3,
-              step: 0.1,
-              get: settings.padCurve,
-              set: (v) => setNum(KEY.padCurve, v),
-              format: dec,
+              label: 'Sticks',
+              controls: [
+                {
+                  kind: 'slider',
+                  id: 'padDeadzone',
+                  label: 'Stick deadzone',
+                  min: 0,
+                  max: 0.4,
+                  step: 0.01,
+                  get: settings.padDeadzone,
+                  set: (v) => setNum(KEY.padDeadzone, v),
+                  format: dec,
+                },
+                {
+                  kind: 'slider',
+                  id: 'padCurve',
+                  label: 'Response curve',
+                  min: 1,
+                  max: 3,
+                  step: 0.1,
+                  get: settings.padCurve,
+                  set: (v) => setNum(KEY.padCurve, v),
+                  format: dec,
+                },
+              ],
+              actions: [
+                {
+                  id: 'calibrate',
+                  label: 'Centre sticks',
+                  // The offset is shown because "calibrated" is otherwise an
+                  // act of faith — the player presses a row, nothing visibly
+                  // happens, and they have no way to tell it from a dead
+                  // button. A drifting pad reads a number plainly not zero.
+                  hint: () => {
+                    const d = map.pad.centreOffset
+                    return d > 0.005 ? `offset ${d.toFixed(2)}` : 'centred'
+                  },
+                  // Let go first: this takes wherever the sticks ARE as
+                  // centre, so calibrating with a thumb on one makes it worse.
+                  run: () => map.pad.calibrate(),
+                },
+                {
+                  id: 'calibrateReset',
+                  label: 'Reset centring',
+                  run: () => map.pad.clearCalibration(),
+                },
+              ],
             },
             {
-              kind: 'toggle',
-              id: 'rumble',
+              label: 'Aim assist',
+              controls: [
+                {
+                  kind: 'toggle',
+                  id: 'aimAssist',
+                  label: 'Aim assist',
+                  get: settings.aimAssist,
+                  set: (v) => setBool(KEY.aimAssist, v),
+                },
+                {
+                  kind: 'slider',
+                  id: 'aimAssistStrength',
+                  label: 'Strength',
+                  min: 0,
+                  max: 1,
+                  step: 0.05,
+                  get: settings.aimAssistStrength,
+                  set: (v) => setNum(KEY.aimAssistStrength, v),
+                  format: pct,
+                },
+              ],
+            },
+            {
               label: 'Rumble',
-              get: settings.rumble,
-              set: (v) => setBool(KEY.rumble, v),
+              controls: [
+                {
+                  kind: 'toggle',
+                  id: 'rumble',
+                  label: 'Rumble',
+                  get: settings.rumble,
+                  set: (v) => setBool(KEY.rumble, v),
+                },
+                {
+                  kind: 'slider',
+                  id: 'rumbleIntensity',
+                  label: 'Strength',
+                  min: 0,
+                  max: 1.5,
+                  step: 0.05,
+                  get: settings.rumbleIntensity,
+                  set: (v) => setNum(KEY.rumbleIntensity, v),
+                  format: pct,
+                },
+              ],
             },
-            {
-              kind: 'slider',
-              id: 'rumbleIntensity',
-              label: 'Rumble strength',
-              min: 0,
-              max: 1.5,
-              step: 0.05,
-              get: settings.rumbleIntensity,
-              set: (v) => setNum(KEY.rumbleIntensity, v),
-              format: pct,
-            },
+            ...bindGroups('pad'),
           ],
-          actions: [
-            {
-              id: 'calibrate',
-              label: 'Centre sticks',
-              // The offset is shown because "calibrated" is otherwise an act of
-              // faith — the player presses a row, nothing visibly happens, and
-              // they have no way to tell it from a dead button. A drifting pad
-              // reads a number here that is plainly not zero.
-              hint: () => {
-                const d = map.pad.centreOffset
-                return d > 0.005 ? `offset ${d.toFixed(2)}` : 'centred'
-              },
-              // Let go first: this takes wherever the sticks ARE as centre, so
-              // calibrating with a thumb on one is how you make it worse.
-              run: () => map.pad.calibrate(),
-            },
-            {
-              id: 'calibrateReset',
-              label: 'Reset centring',
-              run: () => map.pad.clearCalibration(),
-            },
-          ],
-        },
-      ],
-    },
-    {
-      id: 'keybinds',
-      label: 'Keybinds',
-      groups: [
-        {
-          label: 'Actions',
-          controls: bindable.map(
-            (a): Control => ({ kind: 'rebind', id: `bind.${a.id}`, label: a.label, action: a.id }),
-          ),
         },
       ],
     },
