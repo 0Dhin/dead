@@ -86,8 +86,15 @@ const VOL_TOP = 24
 const VOL_STEPS = 16
 /** Quarter resolution — a sixteenth of the pixels. */
 const VOL_RESOLUTION = 0.25
-/** Blur radius on the denoise. Too little leaves the dither visible; too
- *  much smears the shaft edges that are the whole point. */
+/**
+ * Denoise blur. This is `gaussianBlur`'s `directionNode` — the PER-TAP step,
+ * in texels of the quarter-res target — and not the kernel's reach: the node's
+ * third argument is `sigma`, left at its default 4, which gives 11 taps a side,
+ * so 1.2 is a kernel that reaches ~12 texels. Worth writing down because the
+ * name reads like a radius and a retune off that reading would be an order of
+ * magnitude out. Too little leaves the dither visible; too much smears the
+ * shaft edges that are the whole point.
+ */
 const VOL_DENOISE = 1.2
 
 /** How much light the air scatters. This is the master dial. */

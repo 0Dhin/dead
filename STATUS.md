@@ -7,8 +7,10 @@ that way again, cut it again.)*
 
 **2026-08-15.** `dev` and `main` are **the same commit**, and **the solo site is
 LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers,
-custom domain owned by `wrangler.jsonc` — **serving this tree**, CONTENT
-`1755a6861a59da01`, deployed after the weapon pass below.
+custom domain owned by `wrangler.jsonc` — CONTENT `1755a6861a59da01`, deployed
+after the weapon pass below. **The AO/mist fix below is in the working tree and
+not in either branch or the deploy**; it is view-only, so it does not move the
+stamp and wants nothing more than a redeploy.
 **786 tests** passing across six suites (+6 opt-in skipped), typecheck + check
 clean, goldens byte-identical, golden-parity 18/18. The stamp moved three times
 today — the weapon-handling pass below, the control scheme's two new
@@ -925,6 +927,55 @@ so the moon *cannot* scatter. It was briefly added on a measurement that read
 "below the noise floor"; the measurement was real but the reading was wrong,
 because it measured free by doing nothing. Directional inscattering is in the
 game cheaply through the absorption term's sunward tint instead.
+
+### …and the AO was printing itself back into the mist
+
+**2026-08-15, from "on high the fog isn't a smooth transition — there's hard
+wave noise on top of it."** The horizon band — which should be one flat sheet
+of `fogColor` — carried rows of dark horizontal dashes that slid as you turned.
+**It was not the fog at all: it was GTAO.** Bisected by preset first (LOW is
+clean, MEDIUM is not — so it is nothing HIGH adds), then per feature behind a
+throwaway `?no=` override: `ao` alone removes it, and `localContrast`,
+`volumetric`, `grain`, `bloom` and `grade` each leave it exactly as it was.
+Reported at HIGH and present at MEDIUM too, which is most people.
+
+**AO was re-printing geometry the mist had already erased.** Occlusion is a
+statement about how much sky light reaches a SURFACE, and this stack multiplies
+it over the composited colour — the deliberate trade in `applyPost`, since
+landing it on the ambient term alone costs a second geometry pass this world
+cannot spend. At 60 m a ground fragment is **99.6 % fog**: the surface is
+almost none of that pixel, so the AO term was modulating the wrong half, and
+every wobble in it became ink on what the fog had just finished flattening.
+Two things made the wobble large out there rather than small: GTAO's
+world-space radius projects to fewer and fewer pixels, so past ~50 m adjacent
+half-res texels stand metres apart in the world and every step in depth reads
+as an occluder — and the thing it was finding is the **2 cm the plaza grid
+floats above the ground** (`defaultGrid`, `position.y = 0.02`), a clearance
+that exists only to stop z-fighting and is invisible by design. An invisible
+2 cm feature was being drawn more loudly the further away it got, which is the
+opposite of how detail is supposed to behave.
+
+**The fix is one smoothstep**: AO fades to nothing between 30 m and 60 m
+(`AO_FADE_NEAR`), on the viewZ node the depth of field already asks for, so it
+costs a mix. What is pinned by `post.test.ts` is not the two metre values but
+their relation to the mist — **occlusion may only be taken from fragments the
+fog has already taken** (99 %+ at the far end, 70 %+ where the fade starts), so
+retuning the mist fails the test until the fade is retuned with it. The fade is
+by DISTANCE rather than by the fog's own factor because that factor needs the
+fragment's world height, which is an inverse projection per pixel for a term
+that is ~0 at both ends anyway.
+
+**Watched on real hardware** (Chrome/WebGPU, `?gfx=high&horde=60`): the band is
+a clean gradient, the horde stages against it, and the truck at ~20 m keeps its
+contact shading — near-field AO is untouched, which was the thing to check.
+CONTENT unmoved: `post.view.ts` is view code, so the hub and open tabs need
+nothing.
+
+**A second thing found and NOT changed**, written down where it lives: the
+volumetric denoise passes `VOL_DENOISE` as `gaussianBlur`'s `directionNode`
+(the per-tap step), not as `sigma`, which defaults to 4 — so the kernel reaches
+~12 texels rather than the ~1 the name implies. It was tuned by eye at that
+value and looks right; the comment was the thing that was wrong.
 
 ### The night is BotW's, the frame is L4D's
 
