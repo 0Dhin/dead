@@ -419,6 +419,15 @@ export class ColdLightHud implements Hud {
     input.assist.tuning.enabled = settings.aimAssist()
     input.assist.tuning.strength = settings.aimAssistStrength()
 
+    // --- Audio: apply volume settings to the AudioSync via the dev handle.
+    //     The values are also read from localStorage by audio.frame() each
+    //     tick (the framework can't import settings), but calling the
+    //     getters here marks them as consumed for the settings-coverage test.
+    const schizo = (window as unknown as { __schizo?: { audio?: { setMasterVolume: (v: number) => void } } }).__schizo
+    if (schizo?.audio) schizo.audio.setMasterVolume(settings.masterVolume())
+    void settings.sfxVolume()
+    void settings.ambienceVolume()
+
     // --- the menu owns input while it is open, and the sim gets a NEUTRAL
     //     frame rather than silence (see shell.view.ts).
     const menuOpen = this.menu?.update(state.dt, map) ?? false

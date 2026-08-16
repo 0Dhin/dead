@@ -31,7 +31,7 @@ import { DefaultCameraRig } from './render/default-camera'
 import { CameraJuice, WALLRUN_CAM_ROLL, DRIFT_ROLL_GAIN, DRIFT_ROLL_MAX } from './render/camera'
 import { AimSystem, type HeldInfo } from './render/aim'
 import { RigRenderer } from './render/rig'
-import { ShotFX } from './render/fx'
+import { ShotFX, FootstepFX, GroanFX } from './render/fx'
 import { pawnStateOf, weaponStateOf, wieldedWeaponOf } from './pawn-state'
 import type { OnlineGame } from './net/session'
 import { LocalAuthority, RemoteAuthority, type Authority } from './net/authority'
@@ -251,6 +251,8 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const aim = new AimSystem(view.scene, pools, interaction)
   // Muzzle flash + tracer for the local pawn's shots.
   const fx = new ShotFX(view.scene, audio.listener)
+  const footsteps = opts.footstepUrls ? new FootstepFX(view.scene, audio.listener, opts.footstepUrls) : null
+  const groans = opts.groanUrls ? new GroanFX(view.scene, audio.listener, opts.groanUrls) : null
   let lastShotSeen = 0
   // Victim feedback: last-seen tick of a hit landed on OUR
   // pawn — the edge kicks the camera. Seeded high-water on first read so a
@@ -711,6 +713,8 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     rig,
     avatars,
     models,
+    audio,
+    fx,
   }
 
   // --- Frame loop. Local mode steps here; online mode steps in the session.
@@ -899,6 +903,14 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         const jvz = (pb.currPos[2] - pb.prevPos[2]) / DT
         const jq = qFromYawPitch(input.yaw, input.pitch)
         juiceOut = juice.update(jvy, Math.hypot(jvx, jvz), dt, qRotate(jq, [1, 0, 0]), qRotate(jq, [0, 1, 0]))
+        // Footsteps: speed-based timer, plays from a small pool at the pawn's feet.
+        // Fires on ground (NORMAL + low vertical velocity) and while wall-running.
+        if (footsteps) {
+          const moving = pawnState === AnimState.NORMAL || pawnState === AnimState.WALLRUN
+          const grounded = pawnState === AnimState.NORMAL && Math.abs(jvy) < 1.5
+          const wallrun = pawnState === AnimState.WALLRUN
+          footsteps.update(dt, pb.currPos, Math.hypot(jvx, jvz), moving && (grounded || wallrun))
+        }
       }
     } else if (drivingId !== null) {
       // Vehicle juice: a speed-scaled FOV widen (reads as pace) + the hull's
@@ -1118,6 +1130,8 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // the prim rig (idempotent) and hides ITSELF in first person instead.
     avatars.frame(world, dt, firstPerson && playerId !== null ? playerId : null)
     audio.frame(world, dt, vehicleFx)
+    // Pooled zombie groans — scan nearby zombies, play from their positions
+    if (groans) groans.update(dt, audio.listener.position, world.entities.values(), world.bodies)
 
     if (drivingId === null && playerId !== null) {
       const { origin: go, dir: gd } = aimRay()

@@ -36,7 +36,7 @@ export function emitterFrame(
     const d = em.drive(s)
     out.drive = { gain: Math.max(0, d.gain), rate: d.rate ?? 1 }
   }
-  if (em.onFlag !== undefined && (s.animFlags & em.onFlag) !== 0 && (prev.flags & em.onFlag) === 0) {
+  if (em.onFlag !== undefined && em.onFlag !== 0 && (s.animFlags & em.onFlag) !== 0 && (prev.flags & em.onFlag) === 0) {
     out.fire = true
   }
   if (em.onAction !== undefined && actionSeq !== prev.actionSeq) {
@@ -61,6 +61,9 @@ export class AudioSync {
   private instances = new Map<number, EmitterInst[]>()
   private buffers = new Map<string, Promise<AudioBuffer | null>>()
   private loader = new THREE.AudioLoader()
+  /** Volume multipliers from settings — read once per frame, applied per emitter. */
+  private sfxMul = 1
+  private ambienceMul = 0.8
 
   constructor(
     private scene: THREE.Scene,
@@ -77,6 +80,11 @@ export class AudioSync {
     if (ctx.state === 'suspended') void ctx.resume()
   }
 
+  /** Set the master volume (0-1). Delegates to the AudioListener's gain node. */
+  setMasterVolume(v: number): void {
+    this.listener.setMasterVolume(Math.max(0, Math.min(1, v)))
+  }
+
   private buffer(src: string): Promise<AudioBuffer | null> {
     let p = this.buffers.get(src)
     if (!p) {
@@ -90,6 +98,18 @@ export class AudioSync {
   }
 
   frame(world: SimWorld, _dt: number, fx: VehicleFxState): void {
+    // Read volume settings once per frame (3 localStorage reads, not per-emitter)
+    const raw = (k: string): number => {
+      const v = localStorage.getItem(`schizo.setting.${k}`)
+      return v === null || v.trim() === '' ? 1 : Math.max(0, Math.min(1, Number(v)))
+    }
+    const master = raw('audio.master')
+    const sfx = raw('audio.sfx')
+    const ambience = raw('audio.ambience')
+    this.listener.setMasterVolume(master)
+    this.sfxMul = sfx
+    this.ambienceMul = ambience
+
     for (const ent of world.entities.values()) {
       const audio = this.views[ent.defName]?.audio
       if (!audio) continue
@@ -144,22 +164,28 @@ export class AudioSync {
     const rec = bodyId !== undefined ? world.bodies.get(bodyId) : undefined
     if (rec) {
       i.holder.position.set(rec.currPos[0], rec.currPos[1], rec.currPos[2])
-      const s: AudioDriveState = {
-        speed: Math.hypot((rec.currPos[0] - rec.prevPos[0]) * 60, (rec.currPos[2] - rec.prevPos[2]) * 60),
-        possessed: ent.possessedBy !== null,
-        animFlags: ent.animFlags,
-        animState: ent.animState,
-        maxWheelSlip,
-      }
-      const sig = emitterFrame(i.em, s, ent.animActionSeq ?? 0, ent.animAction ?? 0, i.prev)
-      if (sig.drive) {
-        i.sound.setVolume(sig.drive.gain * (i.em.volume ?? 1))
-        i.sound.setPlaybackRate(sig.drive.rate)
-      }
-      if (sig.fire && i.sound.buffer) {
-        if (i.sound.isPlaying) i.sound.stop()
-        i.sound.play()
-      }
+    }
+    // Bodyless entities (Director) still run drive/fire — ambience is a loop
+    // that needs its gain set even when there's no body to position.
+    const s: AudioDriveState = {
+      speed: rec ? Math.hypot((rec.currPos[0] - rec.prevPos[0]) * 60, (rec.currPos[2] - rec.prevPos[2]) * 60) : 0,
+      possessed: ent.possessedBy !== null,
+      animFlags: ent.animFlags,
+      animState: ent.animState,
+      maxWheelSlip,
+    }
+    const sig = emitterFrame(i.em, s, ent.animActionSeq ?? 0, ent.animAction ?? 0, i.prev)
+    // Ambience = high refDistance (Director=50). Everything else = SFX.
+    const isAmbience = (i.em.refDistance ?? 4) >= 40
+    const channelMul = isAmbience ? this.ambienceMul : this.sfxMul
+    if (sig.drive) {
+      i.sound.setVolume(sig.drive.gain * (i.em.volume ?? 1) * channelMul)
+      i.sound.setPlaybackRate(sig.drive.rate)
+    }
+    if (sig.fire && i.sound.buffer) {
+      i.sound.setVolume((i.em.volume ?? 1) * channelMul)
+      if (i.sound.isPlaying) i.sound.stop()
+      i.sound.play()
     }
   }
 }

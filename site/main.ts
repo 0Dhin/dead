@@ -7,6 +7,11 @@ import { PAWN_TUNING } from '../content/pawn/tuning'
 import { environment } from '../content/world/environment.view'
 import { worldHelp } from '../content/world/help.view'
 import { PAWN_AVATAR } from '../content/pawn/view'
+import footstep1Url from '../content/pawn/footstep1.mp3?url'
+import footstep2Url from '../content/pawn/footstep2.mp3?url'
+import footstep3Url from '../content/pawn/footstep3.mp3?url'
+import footstep4Url from '../content/pawn/footstep4.mp3?url'
+import groanUrl from '../content/creatures/zombie/groan.mp3?url'
 import { DEAD_SCHEME } from '../content/ui/kit.view'
 
 const q = new URLSearchParams(location.search)
@@ -129,4 +134,6 @@ void createSchizoApp({
   bindings: DEAD_SCHEME,
   help: worldHelp,
   environment,
+  footstepUrls: [footstep1Url, footstep2Url, footstep3Url, footstep4Url],
+  groanUrls: [groanUrl],
 })
