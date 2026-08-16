@@ -378,6 +378,13 @@ export interface SchizoAppOptions {
   /** DOM element to mount into (default: document.body). Honored by both the
    *  canvas and the HUD. */
   mount?: HTMLElement
+  /** Footstep audio URLs for the render-side footstep FX. When provided,
+   *  a small pool of PositionalAudio nodes plays the sounds at the pawn's
+   *  position on a speed-based timer — no per-entity emitters. */
+  footstepUrls?: string[]
+  /** Groan audio URLs for the pooled zombie groan FX. When provided,
+   *  a small pool plays groans from nearby zombies' positions periodically. */
+  groanUrls?: string[]
 }
 
 /** Handle returned by createSchizoApp — the dev-console surface. */

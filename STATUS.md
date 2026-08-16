@@ -9,9 +9,17 @@ that way again, cut it again.)*
 address is deadaxe.com.** See "THE MATCH IS A DURABLE OBJECT" below and
 [ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md). **855 tests**
 passing across six suites (+8 opt-in skipped: the two benches and their kin),
-typecheck + check clean, goldens byte-identical, CONTENT still
-`8b1a0cc6c4be55d0` — nothing in the sim closure moved, which is the point:
-hosting the world somewhere else is not a change to the world.
+typecheck + check clean, goldens byte-identical. This tree stamps
+**`2187ba2cc162cb08`**.
+
+**The match work moved the stamp not at all** — hosting the world somewhere
+else is not a change to the world, and that is the point. It moved because
+this landed on top of the SFX round (`e482552`), which touched
+`content/creatures/zombie/entity.ts`. That commit reached `main` **red**: a
+stale CONTENT stamp and three `noUnusedLocals` errors in `render/fx.ts`
+(constructor parameter properties nothing ever reads). Both fixed here, which
+is also the first evidence that the green gate does its job — Workers Builds
+would have refused to deploy it.
 
 `dev` remains **ahead of the deployed tree** — the live site still serves the
 morning's build, CONTENT `01ceb7224625c7a7`, and now also predates the whole

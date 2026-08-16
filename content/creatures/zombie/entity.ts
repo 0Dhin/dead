@@ -439,6 +439,7 @@ export default defineEntity({
     st.health = Math.max(0, st.health - amount)
     if (hit.impulse > 0) body.applyImpulseAt(vScale(hit.dir, hit.impulse), hit.point)
     if (wasAlive && st.health === 0) {
+      ctx.triggerAnim(2)
       dollCrash(ctx, st, { deadTicks: st.t.RESPAWN_TICKS, wound: zone })
     }
     // --- DISMEMBERMENT (ADR 0015). Where on the body, and has that limb had
@@ -929,6 +930,7 @@ export default defineEntity({
       dirz = tx !== 0 || tz !== 0 ? tz : st.hz
       speed = LUNGE_SPEED
       if (st.windup === 0 && targetId !== 0 && best <= SWIPE_RANGE && inSwipeHeight(tpy, p[1])) {
+        ctx.triggerAnim(1)
         ctx.requestHit(
           { entityId: targetId, part: 'body' },
           {

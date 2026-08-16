@@ -50,11 +50,6 @@ export const KEY = {
   damageWash: 'ui.damageWash',
   hudScale: 'ui.hudScale',
   showStats: 'ui.showStats',
-  // The MOUSE's sensitivity, and it keeps the original key on purpose: this
-  // setting used to apply to both devices, so every existing player has a
-  // value under it — one they almost certainly tuned with a mouse in their
-  // hand. Renaming it to `input.mouseSens` would be tidier and would silently
-  // put all of them back to 1.
   lookSens: 'input.lookSens',
   padSens: 'input.padSens',
   invertY: 'input.invertY',
@@ -64,6 +59,9 @@ export const KEY = {
   rumbleIntensity: 'input.rumbleIntensity',
   aimAssist: 'input.aimAssist',
   aimAssistStrength: 'input.aimAssistStrength',
+  masterVolume: 'audio.master',
+  sfxVolume: 'audio.sfx',
+  ambienceVolume: 'audio.ambience',
 } as const
 
 /** Every player-facing default in one place, so "reset to defaults" has
@@ -108,6 +106,9 @@ export const DEFAULTS = {
    * strong is the version people switch off entirely.
    */
   aimAssistStrength: 0.9,
+  masterVolume: 0.8,
+  sfxVolume: 0.8,
+  ambienceVolume: 0.6,
 } as const
 
 export const settings = {
@@ -126,6 +127,9 @@ export const settings = {
   aimAssist: () => bool(KEY.aimAssist, DEFAULTS.aimAssist),
   aimAssistStrength: () =>
     Math.max(0, Math.min(1, num(KEY.aimAssistStrength, DEFAULTS.aimAssistStrength))),
+  masterVolume: () => Math.max(0, Math.min(1, num(KEY.masterVolume, DEFAULTS.masterVolume))),
+  sfxVolume: () => Math.max(0, Math.min(1, num(KEY.sfxVolume, DEFAULTS.sfxVolume))),
+  ambienceVolume: () => Math.max(0, Math.min(1, num(KEY.ambienceVolume, DEFAULTS.ambienceVolume))),
 }
 
 /** Clear every player setting. Bindings are reset separately — a player who
@@ -144,4 +148,7 @@ export function resetAll(): void {
   setNum(KEY.rumbleIntensity, DEFAULTS.rumbleIntensity)
   setBool(KEY.aimAssist, DEFAULTS.aimAssist)
   setNum(KEY.aimAssistStrength, DEFAULTS.aimAssistStrength)
+  setNum(KEY.masterVolume, DEFAULTS.masterVolume)
+  setNum(KEY.sfxVolume, DEFAULTS.sfxVolume)
+  setNum(KEY.ambienceVolume, DEFAULTS.ambienceVolume)
 }

@@ -15,6 +15,7 @@ import trailer_view from '../content/vehicles/trailer/view'
 import truck_view from '../content/vehicles/truck/view'
 import wisp_view from '../content/creatures/wisp/view'
 import zombie_view from '../content/creatures/zombie/view'
+import director_view from '../content/creatures/director/view'
 
 export const views: Views = {
   ...props_views,
@@ -25,6 +26,7 @@ export const views: Views = {
   truck: truck_view,
   wisp: wisp_view,
   zombie: zombie_view,
+  director: director_view,
 }
 
 // COLD LIGHT (ADR 0017): the in-scene interface. The camera rig is the HUD's

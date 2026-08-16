@@ -315,7 +315,46 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
     {
       id: 'audio',
       label: 'Audio',
-      empty: 'No audio yet — the truck is silent pending real recordings.',
+      groups: [
+        {
+          label: 'Volume',
+          controls: [
+            {
+              kind: 'slider',
+              id: 'masterVolume',
+              label: 'Master',
+              min: 0,
+              max: 1,
+              step: 0.05,
+              get: settings.masterVolume,
+              set: (v) => setNum(KEY.masterVolume, v),
+              format: pct,
+            },
+            {
+              kind: 'slider',
+              id: 'sfxVolume',
+              label: 'SFX',
+              min: 0,
+              max: 1,
+              step: 0.05,
+              get: settings.sfxVolume,
+              set: (v) => setNum(KEY.sfxVolume, v),
+              format: pct,
+            },
+            {
+              kind: 'slider',
+              id: 'ambienceVolume',
+              label: 'Ambience',
+              min: 0,
+              max: 1,
+              step: 0.05,
+              get: settings.ambienceVolume,
+              set: (v) => setNum(KEY.ambienceVolume, v),
+              format: pct,
+            },
+          ],
+        },
+      ],
     },
     {
       id: 'controls',

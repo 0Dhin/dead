@@ -8,6 +8,10 @@ declare module '*.wav?url' {
   const url: string
   export default url
 }
+declare module '*.mp3?url' {
+  const url: string
+  export default url
+}
 declare module '*.vrm?url' {
   const url: string
   export default url
