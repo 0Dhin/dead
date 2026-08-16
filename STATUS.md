@@ -21,10 +21,12 @@ stale CONTENT stamp and three `noUnusedLocals` errors in `render/fx.ts`
 is also the first evidence that the green gate does its job — Workers Builds
 would have refused to deploy it.
 
-**Deployed, and `main`/`dev` are level with each other.** The live site carries
-the match round — but **it predates the review round below**, so production
-still has the two-door cap and still tells a refused player the server is
-unreachable. The next deploy fixes that. It went by hand — the fourth in a row — and this time
+**Deployed, and `main`/`dev` are level with it** — including the review round
+below. Verified on the live site by filling a match past its cap: six
+admitted, and the seventh and eighth refused with **`match full (6/6)`**, the
+sentence rather than a status code. The sixth client sees 6 players. The clock
+probe reads `wall 996 ms / nominal 1000 ms` again, unchanged by moving the
+loop's start. It went by hand — the fourth in a row — and this time
 we know why: **Workers Builds is not connected and never was** (below). That
 is now the largest process gap in the repo.
 

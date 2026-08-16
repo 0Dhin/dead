@@ -79,8 +79,8 @@ Ordered by what gates what, not by size.
       production clock is not frozen, so the fallback never fires in a
       populated match. A real two-client match on Cloudflare held 19.7 Hz
       snapshots. → ADR 0029, "The clock is ours, not the wall's"
-- [ ] **Redeploy.** Live predates the review round: production still runs the
-      two-door cap and still reports a refused player as "server unreachable".
+- [x] **Redeploy** — DONE. Live carries the review round; verified by filling a
+      match past its cap in production (6 admitted, 2 refused with the reason).
       → STATUS, "THE REVIEW ROUND"
 - [ ] **Wire `zombie/attack2.mp3` and `attack3.mp3`, or delete them.** Three
       attack variants shipped, one is imported. Random variation is the
