@@ -46,9 +46,12 @@ import {
   hordeBand,
   askHibernate,
   askQuietTumble,
+  bandOf,
   claimAttack,
+  estimateRanks,
   holdAttack,
   lodSkipsThink,
+  markOf,
 } from '../kit'
 
 /**
@@ -109,11 +112,6 @@ const ARM_LATERAL = 0.6
  */
 const LIMB_HP = 45
 
-/** Which limb a hit landed on, as the JOINT that would cut it — '' for the
- *  torso. Whole limbs only (`shoulder`/`hip`, never `elbow`/`knee`): at prim
- *  scale nobody can aim for an elbow, and an arm off at the shoulder reads
- *  from thirty metres where a forearm does not. The finer cuts stay in
- *  `SEVER_PARTS` for whatever wants them. */
 /** Speed a body loses when both legs are ruined. 0.55 leaves a crippled
  *  zombie at 45 % — still coming, and now something you can walk away from,
  *  which is the point of shooting a leg instead of a chest. */
@@ -135,6 +133,11 @@ const legHurt = (st: ZombieState, side: 'L' | 'R'): number => {
   return taken >= LIMB_HP ? 1 : taken / LIMB_HP
 }
 
+/** Which limb a hit landed on, as the JOINT that would cut it — '' for the
+ *  torso. Whole limbs only (`shoulder`/`hip`, never `elbow`/`knee`): at prim
+ *  scale nobody can aim for an elbow, and an arm off at the shoulder reads
+ *  from thirty metres where a forearm does not. The finer cuts stay in
+ *  `SEVER_PARTS` for whatever wants them. */
 const limbAt = (lx: number, ly: number): string =>
   ly > HEAD_LY
     ? 'neck'
@@ -297,7 +300,15 @@ type ZombieState = PlayerState & {
   think: number // ticks left on this wander leg
   lsx: number // last spot the mark was SEEN at — the search waypoint
   lsz: number
-  seen: number // 1 while a last-seen spot is worth walking to
+  // ONE MEANING PER FLAG. `seen` and `trail` are written together everywhere
+  // today, and that is the point: they used to be one flag carrying both a
+  // navigation fact and an LOD promise, and three horde-scale regressions in a
+  // row came from one side changing what the other was still relying on
+  // (docs/horde.md, the `st.seen`-mark post-mortems). Split, either side may
+  // now diverge without re-auditing the other.
+  seen: number // 1 while a last-seen spot is worth WALKING to — navigation only
+  trail: number // 1 while that walk also promises a live doll worth WATCHING —
+  // read by nothing but `askHibernate`'s trail veto
   windup: number // ticks until the wound-up swipe lands (0 = not attacking)
   swipeCd: number // ticks until the next swipe may start
   pitch: number // eased head pitch riding the anim lane
@@ -367,40 +378,46 @@ export default defineEntity({
   // Hold the doll's joints wherever this script doesn't run (hub-driven: that
   // is every client) — same reasoning as the pawn's remote hold.
   remoteHoldJoints: Object.keys(dollJoints()),
-  state: (params) => ({
-    ...state(ZOMBIE_TUNING, params),
-    hx: 0,
-    hz: 1,
-    wx: 0,
-    wz: 1,
-    think: 0,
-    // A SPAWN MARK, if whoever placed this body knew where the trouble was
-    // (the director sets it — see its comment). It seeds the last-seen spot,
-    // so a fresh body walks toward the team instead of wandering off, and
-    // acquires them properly once they are inside SENSE_RANGE. Absent for a
-    // bootstrap-placed body, which should just be standing around.
-    /** How far this body may get from the team before it retires — set by
-     *  whoever placed it, since only they know how big the population is
-     *  (see `hordeBand`). Falls back to the policy default. */
-    band: typeof params.band === 'number' ? hordeBand(params.band) : HORDE_POP.despawnDist,
-    rest: 0,
-    lsx: Array.isArray(params.mark) ? (params.mark[0] as number) : 0,
-    lsz: Array.isArray(params.mark) ? (params.mark[1] as number) : 0,
-    seen: Array.isArray(params.mark) ? 1 : 0,
-    windup: 0,
-    swipeCd: 0,
-    pitch: DROOP_PITCH,
-    reach: 0,
-    farGrounded: 0,
-    wasHib: 0,
-    wake: 0,
-    gazeCd: -1,
-    gaze: 0,
-    ranks: 0,
-    /** Damage each severable limb has taken, keyed by the JOINT that cuts it
-     *  (ADR 0015). Deliberately NOT reset by the rise-again: see `LIMB_HP`. */
-    limb: {} as Record<string, number>,
-  }),
+  state: (params) => {
+    // The placement contract (`HordeSpawnParams`): a spawn mark, if whoever
+    // placed this body knew where the trouble was (the director sets it —
+    // see its comment). It seeds the last-seen spot, so a fresh body walks
+    // toward the team instead of wandering off, and acquires them properly
+    // once they are inside SENSE_RANGE. Absent for a bootstrap-placed body,
+    // which should just be standing around.
+    const mark = markOf(params)
+    const band = bandOf(params)
+    return {
+      ...state(ZOMBIE_TUNING, params),
+      hx: 0,
+      hz: 1,
+      wx: 0,
+      wz: 1,
+      think: 0,
+      /** How far this body may get from the team before it retires — set by
+       *  whoever placed it, since only they know how big the population is
+       *  (see `hordeBand`). Falls back to the policy default. */
+      band: band !== null ? hordeBand(band) : HORDE_POP.despawnDist,
+      rest: 0,
+      lsx: mark !== null ? mark[0] : 0,
+      lsz: mark !== null ? mark[1] : 0,
+      seen: mark !== null ? 1 : 0,
+      trail: mark !== null ? 1 : 0,
+      windup: 0,
+      swipeCd: 0,
+      pitch: DROOP_PITCH,
+      reach: 0,
+      farGrounded: 0,
+      wasHib: 0,
+      wake: 0,
+      gazeCd: -1,
+      gaze: 0,
+      ranks: 0,
+      /** Damage each severable limb has taken, keyed by the JOINT that cuts it
+       *  (ADR 0015). Deliberately NOT reset by the rise-again: see `LIMB_HP`. */
+      limb: {} as Record<string, number>,
+    }
+  },
 
   onHit(ctx: Ctx, hit: HitEvent) {
     // The pawn's combat ledger (damage.ts), minus what a zombie has no use
@@ -456,6 +473,7 @@ export default defineEntity({
       st.lsx = p[0] - (hit.dir[0] / hl2) * SENSE_RANGE
       st.lsz = p[2] - (hit.dir[2] / hl2) * SENSE_RANGE
       st.seen = 1
+      st.trail = 1
     }
   },
 
@@ -685,15 +703,35 @@ export default defineEntity({
         st.lsx = tpx
         st.lsz = tpz
         st.seen = 1
+        st.trail = 1
+      }
+    } else if (targetId !== 0 && best <= HORDE_LOD.sleepDist) {
+      // THE ARRIVAL BAND: inside `sleepDist`, outside SENSE_RANGE — the gaze
+      // ray does not run here, so `ranksAhead` used to read 0 whatever stood
+      // in front and the crowd rule was structurally OFF for the whole
+      // walk-in (the 12–20 m blind spot, PLAN §4). Estimate depth from the
+      // crowd index instead (`estimateRanks` — no ray, no wasm), on the
+      // gaze's own cadence and id stagger so a wave never estimates in
+      // unison. Sight stays 0: only the ray may answer SIGHT, because only
+      // the ray knows about walls.
+      st.gaze = 0
+      if (st.gazeCd < 0) st.gazeCd = ctx.id % SIGHT_PERIOD // stagger, as the gaze does
+      if (st.gazeCd > 0) {
+        st.gazeCd--
+        ranksAhead = st.ranks
+      } else {
+        ranksAhead = estimateRanks(ctx, p, tx, tz)
+        st.ranks = ranksAhead
+        st.gazeCd = SIGHT_PERIOD
       }
     } else {
-      // Nobody in range: drop the cache so someone walking back INTO range is
-      // looked at properly rather than judged on a memory. Re-arm the STAGGER
-      // (-1, not 0) while doing it — a director-spawned wave crosses
-      // `SENSE_RANGE` together, and zeroing here would put every member's
-      // first gaze on the same think, which is precisely the per-tick ray
-      // spike the id stagger exists to prevent. The Director creates that
-      // regime by construction, so this is not a hypothetical.
+      // Nobody anywhere near: drop the cache so someone walking back INTO
+      // range is looked at properly rather than judged on a memory. Re-arm
+      // the STAGGER (-1, not 0) while doing it — a director-spawned wave
+      // crosses these boundaries together, and zeroing here would put every
+      // member's first gaze on the same think, which is precisely the
+      // per-tick ray spike the id stagger exists to prevent. The Director
+      // creates that regime by construction, so this is not a hypothetical.
       st.gaze = 0
       st.ranks = 0
       st.gazeCd = -1
@@ -738,13 +776,13 @@ export default defineEntity({
     // doll, and a wound-up swipe vetoes both. driveDoll grants it next tick
     // if the doll itself is quiet; both rules carry hysteresis so neither a
     // pawn pacing the ring nor a shuffling rank can strobe it. A shot plants
-    // `seen`, so a sniped zombie wakes its doll and walks over with its arms
+    // `trail`, so a sniped zombie wakes its doll and walks over with its arms
     // out — that is the `trail` veto, and it deliberately does NOT hold off
     // the crowd rule.
     askHibernate(st, HORDE_LOD, {
       nearestPawn: targetId === 0 ? Infinity : best,
       busy: st.windup !== 0,
-      trail: st.seen === 1,
+      trail: st.trail === 1,
       ranksAhead,
     })
 
@@ -799,6 +837,7 @@ export default defineEntity({
       const sd = Math.sqrt(sx * sx + sz * sz)
       if (sd < 0.8) {
         st.seen = 0
+        st.trail = 0
         st.think = 0 // re-roll a wander leg right where the trail went cold
         dirx = st.wx
         dirz = st.wz

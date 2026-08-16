@@ -304,6 +304,14 @@ export class RigRenderer {
   private heldByOwner = new Map<number, EntityInst>()
   /** …and the weapon each client wields (pinned by their pawn script). */
   private wieldedByOwner = new Map<number, EntityInst>()
+  /** This frame's wielded weapon for a client, off the pass-2 map above —
+   *  the same `world.wieldPairs()` answer, already computed once per frame.
+   *  `AimSystem` reads it through here so the frame pays for the two-scan
+   *  pairing walk exactly once (rig poses before aim probes in the app's
+   *  frame; a consumer that runs earlier would read one frame stale). */
+  wieldedWeaponOf(owner: number): EntityInst | undefined {
+    return this.wieldedByOwner.get(owner)
+  }
   /** The camera, when it is inside somebody's head — see `WieldViewmodel`.
    *  Null in third person, which is every replica except one. */
   private fp: FirstPersonView | null = null
@@ -725,10 +733,10 @@ export class RigRenderer {
       worldM.multiplyMatrices(parentWorld, this.ctx.mLocal)
       this.ctx.vB.set(bone.offset[0], bone.offset[1], bone.offset[2]).applyMatrix4(worldM)
       this.ctx.qA.setFromRotationMatrix(worldM)
-      this.pools.setVirtual(
+      this.pools.setVirtualFrom(
         inst.vids.get(name)!,
-        [this.ctx.vB.x, this.ctx.vB.y, this.ctx.vB.z] as V3,
-        [this.ctx.qA.x, this.ctx.qA.y, this.ctx.qA.z, this.ctx.qA.w] as Q4,
+        this.ctx.vB,
+        this.ctx.qA,
         hidden || skinned?.has(name) === true,
       )
     }
@@ -914,12 +922,7 @@ export class RigRenderer {
         worldM.multiplyMatrices(parentWorld, locals.get(name)!)
         this.ctx.vB.set(bone.offset[0], bone.offset[1], bone.offset[2]).applyMatrix4(worldM)
         this.ctx.qA.setFromRotationMatrix(worldM)
-        this.pools.setVirtual(
-          inst.vids.get(name)!,
-          [this.ctx.vB.x, this.ctx.vB.y, this.ctx.vB.z] as V3,
-          [this.ctx.qA.x, this.ctx.qA.y, this.ctx.qA.z, this.ctx.qA.w] as Q4,
-          hide,
-        )
+        this.pools.setVirtualFrom(inst.vids.get(name)!, this.ctx.vB, this.ctx.qA, hide)
       }
       return
     }
@@ -1413,18 +1416,25 @@ export class RigRenderer {
 
       // Whatever hand is left free may reach for a nearby wall: wield owns
       // the right arm, a carry owns both, the beam points with the right.
+      // BOTH wall passes gate on `inst.far`: past the far band a palm on a
+      // wall is sub-pixel, and these were the last per-frame raycasts a
+      // distant body still paid (3 rays × every posed frame × the whole far
+      // horde). Feeding the gate through `ok` (not skipping the call) keeps
+      // the ease-out: a body crossing the boundary lowers its arm instead of
+      // freezing mid-ward. Goldens run with no lodCenter, so `far` is never
+      // set there and this cannot move them.
       const freeL = !busy && !(heldRec !== undefined && carried)
       const freeR = !busy && gunRec === undefined && heldRec === undefined
       this.wallTouch(
         world, inst, rec,
-        freeL, freeR, grounded,
+        freeL, freeR, grounded && !inst.far,
         vx, vz, speed, swingN, cr, swayX, bobY, dt,
       )
       // Frontal brace: a wall dead ahead with no reachable lip (not climbing).
       // AFTER the lateral ward so a brace wins the hands at an inside corner.
       this.wallBrace(
         world, inst, rec,
-        freeL, freeR, grounded && !climbing && !hovering,
+        freeL, freeR, grounded && !climbing && !hovering && !inst.far,
         fwdSpeed, cr, swayX, bobY, dt,
       )
       // A move's own free-hand overlay — the wall-run's palm riding the face
@@ -1536,10 +1546,10 @@ export class RigRenderer {
             ? (1 + 0.07 * launchF - 0.09 * landF) * breathSquash
             : 1
       inst.squash[name] = squash
-      this.pools.setVirtual(
+      this.pools.setVirtualFrom(
         inst.vids.get(name)!,
-        [this.ctx.vB.x, this.ctx.vB.y, this.ctx.vB.z] as V3,
-        [this.ctx.qA.x, this.ctx.qA.y, this.ctx.qA.z, this.ctx.qA.w] as Q4,
+        this.ctx.vB,
+        this.ctx.qA,
         // `replaced` is absolute: another backend owns this body, so no
         // first-person exception may bring a prim back.
         replaced ||

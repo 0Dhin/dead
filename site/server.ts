@@ -65,6 +65,12 @@ const hub = await createHub({
   worldHash: CONTENT,
   persist,
   fresh: process.env.FRESH === '1',
+  // Interest management rides the hub defaults (100/115 m — ADR 0028),
+  // which ENCLOSE the shipped world's population band (hordeBand(100) =
+  // 95 m). If the match population ever grows past ~200 the band passes
+  // 100 m (√n growth) and this hub must pass matched radii via `interest`,
+  // or every zombie lives at the filter boundary and churn eats the win —
+  // the net bench's own measurement.
 })
 
 const wss = new WebSocketServer({ port: WS_PORT })

@@ -28,8 +28,9 @@ import {
   decodeClientMsg,
   decodeStatePacket,
   encodeMsg,
-  encodeStatePacket,
+  encodeStatePacketFor,
   type ClientMsg,
+  type EntityStateMsg,
   type ScheduledOp,
   type ServerMsg,
 } from '@schizo/engine/net'
@@ -116,6 +117,14 @@ export interface HubConfig {
   persist?: HubPersist | null
   /** Ignore an existing save and bootstrap fresh (FRESH=1). */
   fresh?: boolean
+  /**
+   * Interest management (ADR 0028): the state lane streams an entity to a
+   * client only while it is within `in` metres of that client's pawn, with
+   * hysteresis (drops past `out`, which must exceed `in`). Ops are never
+   * filtered. `false` disables filtering (every client gets the awake
+   * world); defaults to INTEREST_IN/INTEREST_OUT.
+   */
+  interest?: { in: number; out: number } | false
   log?: (line: string) => void
 }
 
@@ -136,6 +145,25 @@ export interface Hub {
   stop(): void
   clientCount(): number
 }
+
+/**
+ * Interest radii (ADR 0028 clause 4). Enter inside IN, drop past OUT; the
+ * 15 m gap is hysteresis so a body pacing the boundary cannot flap
+ * membership per snapshot.
+ *
+ * THE NUMBER THAT MATTERS IS IN ENCLOSING THE LOCAL POPULATION BAND. The
+ * first guess (60/72) sat INSIDE the horde's own 52–95 m band, so nearly
+ * every body lived at the boundary — each crossing cost a full corrective,
+ * a wake, a placement runway and a re-park, and the net bench measured the
+ * mirrors 65 % WORSE than no filtering at all. Enclosing the band
+ * (100/115 ≥ the shipped hordeBand 95) streams a client's own horde
+ * uninterrupted and filters the ones around OTHER players — measured:
+ * wire −32 %, hub flat, mirrors −7 %, no churn. A world with a bigger
+ * band (hordeBand grows as √population) must pass matched radii via
+ * HubConfig.interest — the hub cannot know a world's population policy.
+ */
+const INTEREST_IN = 100
+const INTEREST_OUT = 115
 
 interface Client {
   id: number
@@ -158,6 +186,16 @@ interface Client {
    *  prediction — mouse-look changes every frame, and applying it even one
    *  tick early diverges the two and rubber-bands the mover). */
   inputQueue: Map<number, InputFrame>
+  /** Interest membership (ADR 0028): entity ids inside this client's
+   *  relevance radius, streamed live. Enter/exit with hysteresis. */
+  interest: Set<number>
+  /** Ids whose pose this client's replica may hold WRONG: they moved while
+   *  out of interest (or after exiting it). Served one untrimmed corrective
+   *  when they come back within range — the trim's "you already saw the
+   *  settle" assumption, restored per client. Covers the asleep case the
+   *  interest loop cannot: a body that moved, then settled to full sleep
+   *  out of interest streams nothing on its own, ever. */
+  stale: Set<number>
 }
 
 export async function createHub(config: HubConfig): Promise<Hub> {
@@ -248,6 +286,12 @@ export async function createHub(config: HubConfig): Promise<Hub> {
 
   const clients = new Map<number, Client>()
 
+  /** Interest radii, or null = filtering disabled (HubConfig.interest). */
+  const interestCfg = config.interest === false ? null : (config.interest ?? { in: INTEREST_IN, out: INTEREST_OUT })
+  /** Rebuilt per snapshot tick: every client's pawn id — always relevant,
+   *  and never quantized (see the snapshot lane). Reused, not reallocated. */
+  const exactIds = new Set<number>()
+
   const hubClaimPending = new Set<number>()
   driver.onPostStep = (tick) => {
     // Hub-driven entities: claim holder 0 for any that aren't (fresh
@@ -265,15 +309,135 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         scheduleAndBroadcast({ t: 'claim', id: ent.id, holder: 0, seq: ent.authSeq + 1 })
       }
     }
-    // THE SNAPSHOT LANE: the whole awake world (authoritative
-    // collectOwnedStates), every Nth tick, to everyone. Tick ≠ snapshot —
-    // the sim runs at tick rate, the wire at ~20 Hz, clients interpolate.
+    // THE SNAPSHOT LANE (ADR 0028): collect the awake world ONCE (the wasm
+    // reads), then filter + encode PER CLIENT by interest. Ops are never
+    // filtered — only this lane is. Tick ≠ snapshot — the sim runs at tick
+    // rate, the wire at ~20 Hz, clients interpolate.
     if (tick % STATE_SEND_INTERVAL_TICKS === 0) {
-      const bytes = encodeStatePacket(0, tick, world)
-      if (bytes && bytes.length > 9) {
-        for (const c of clients.values()) c.send(bytes)
+      const owned = world.collectOwnedStates()
+      // Every client's pawn rides EXACT encoding (never quantized): the
+      // owner's predictor reconciles against its snapshot, and a quantized
+      // pawn is a permanent centimetre rubber-band. Pawns are few.
+      exactIds.clear()
+      for (const c of clients.values()) if (c.pawnId >= 0) exactIds.add(c.pawnId)
+      if (interestCfg === null) {
+        const bytes = encodeStatePacketFor(0, tick, owned, exactIds)
+        if (bytes && bytes.length > 9) {
+          for (const c of clients.values()) c.send(bytes)
+        }
+      } else {
+        for (const c of clients.values()) {
+          const bytes = encodeInterestPacket(c, owned, tick)
+          if (bytes && bytes.length > 9) c.send(bytes)
+        }
       }
     }
+  }
+
+  /** Live root position of an entity, JS-side (BodyRec.currPos — no wasm). */
+  function rootPosOf(entityId: number): V3 | null {
+    const ent = world.entities.get(entityId)
+    if (!ent) return null
+    const bodyId = ent.partIds.values().next().value
+    if (bodyId === undefined) return null
+    return world.bodies.get(bodyId)?.currPos ?? null
+  }
+
+  /**
+   * One client's snapshot under interest (ADR 0028): stream what is near
+   * that client's pawn, with hysteresis; always stream pawns and possessed
+   * entities; serve one UNTRIMMED corrective when an entity (re)enters
+   * interest — and track, in `c.stale`, every entity that moves while this
+   * client is not watching, so a body that settled to full sleep somewhere
+   * new still gets its corrective when the client comes back (the trim's
+   * "you already saw the settle" assumption, kept honest per client).
+   * Spectators and pawnless clients get everything.
+   */
+  function encodeInterestPacket(c: Client, owned: EntityStateMsg[], tick: number): Uint8Array | null {
+    // Spectators and pawnless hubs see everything — the safe default.
+    if (c.pawnId < 0 || interestCfg === null) return encodeStatePacketFor(0, tick, owned, exactIds)
+    const anchor = rootPosOf(c.pawnId)
+    if (anchor === null) {
+      // The pawn's spawn op is still in flight (a ~2-tick join window, fully
+      // covered by the welcome's exportState). Stream only the always-
+      // relevant set — falling back to "everything" here leaked the whole
+      // world to every fresh joiner. Nothing can move AND settle to silence
+      // inside this window (STREAM_STILL_HOLD alone is longer), so skipping
+      // the stale ledger for it is sound.
+      const list: EntityStateMsg[] = []
+      for (const e of owned) {
+        const ent = world.entities.get(e.entityId)
+        if (exactIds.has(e.entityId) || (ent !== undefined && ent.possessedBy !== null)) list.push(e)
+      }
+      return encodeStatePacketFor(0, tick, list, exactIds)
+    }
+    // Forget despawned ids. Membership is only ever TOUCHED for entities the
+    // snapshot still carries, so without this a Director-driven match (20
+    // spawns/s, each retiring later) grows both sets without bound for the
+    // life of the session. Gated on a cheap comparison so the sweep runs
+    // only when there is provably garbage to collect.
+    if (c.interest.size > world.entities.size) {
+      for (const id of c.interest) if (!world.entities.has(id)) c.interest.delete(id)
+    }
+    if (c.stale.size > world.entities.size) {
+      for (const id of c.stale) if (!world.entities.has(id)) c.stale.delete(id)
+    }
+    const inSq = interestCfg.in * interestCfg.in
+    const outSq = interestCfg.out * interestCfg.out
+    const list: EntityStateMsg[] = []
+    for (const e of owned) {
+      const id = e.entityId
+      const ent = world.entities.get(id)
+      // Always relevant at any distance: every client's pawn (a distant
+      // player must not freeze) and anything possessed (a driven vehicle).
+      if (exactIds.has(id) || (ent !== undefined && ent.possessedBy !== null) || e.parts.length === 0) {
+        list.push(e)
+        c.stale.delete(id)
+        continue
+      }
+      const p = e.parts[0].pos
+      const dx = p[0] - anchor[0]
+      const dy = p[1] - anchor[1]
+      const dz = p[2] - anchor[2]
+      const d2 = dx * dx + dy * dy + dz * dz
+      if (c.interest.has(id)) {
+        if (d2 > outSq) {
+          c.interest.delete(id)
+          c.stale.add(id)
+          continue
+        }
+        list.push(e)
+        c.stale.delete(id)
+      } else if (d2 <= inSq) {
+        c.interest.add(id)
+        const full = world.collectEntityStateFull(id)
+        if (full) list.push(full)
+        c.stale.delete(id)
+      } else {
+        // Awake — i.e. moving — while this client is not watching: its
+        // replica's pose is rotting.
+        c.stale.add(id)
+      }
+    }
+    // The asleep-mover corrective: a stale entity that is now fully asleep
+    // never re-appears in `owned`, so sweep the ledger by live position and
+    // serve the untrimmed state once when the client is close enough.
+    for (const id of c.stale) {
+      const pos = rootPosOf(id)
+      if (pos === null) {
+        c.stale.delete(id) // despawned — the op lane already told everyone
+        continue
+      }
+      const dx = pos[0] - anchor[0]
+      const dy = pos[1] - anchor[1]
+      const dz = pos[2] - anchor[2]
+      if (dx * dx + dy * dy + dz * dz > inSq) continue
+      const full = world.collectEntityStateFull(id)
+      if (full) list.push(full)
+      c.interest.add(id)
+      c.stale.delete(id)
+    }
+    return encodeStatePacketFor(0, tick, list, exactIds)
   }
 
   // Monotonic exec-tick floor: replicas apply ops strictly by tick, so a
@@ -408,6 +572,8 @@ export async function createHub(config: HubConfig): Promise<Hub> {
       lastResyncMs: 0,
       inputTick: -1,
       inputQueue: new Map(),
+      interest: new Set(),
+      stale: new Set(),
     }
 
     broadcast({ t: 'join', client: id, color })

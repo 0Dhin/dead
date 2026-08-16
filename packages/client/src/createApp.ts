@@ -249,6 +249,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const juice = new CameraJuice()
   // Crosshair probe + highlight (reactive crosshair, hover tint, brackets).
   const aim = new AimSystem(view.scene, pools, interaction)
+  // The rig already computes the wield pairing once per frame (it poses
+  // before aim probes); share it so the frame never walks wieldPairs twice.
+  aim.pairedWeapon = (owner) => rig.wieldedWeaponOf(owner)
   // Muzzle flash + tracer for the local pawn's shots.
   const fx = new ShotFX(view.scene, audio.listener)
   let lastShotSeen = 0

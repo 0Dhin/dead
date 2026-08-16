@@ -21,12 +21,24 @@ Ordered by what gates what, not by size.
 
 ## 1 — Multiplayer, which is where the horde work was heading
 
-- [ ] **Hordes in a match** — horde plan phase 6, deliberately not started.
-      Two halves: interest management (`collectOwnedStates` grows a per-client
-      filter — phase 2's active set already IS the natural interest set), and
-      quantizing the single-part common case, which is joint-safe by
-      construction where the 13-part pawn was not. Wants its own netcode ADR.
-      → [docs/horde.md](docs/horde.md) phase 6
+- [x] **Hordes in a match** — DONE (horde plan phase 6, ADR 0028): per-client
+      interest with hysteresis at the hub (collect once, encode per client;
+      freeze-never-despawn; the untrimmed corrective for bodies that moved
+      unwatched), the v8 quantized-single part (~67 → ~32 B for the
+      hibernating common case; multi-part stays exact — the v7 rule holds),
+      the remote-hold motor cache and the silent-stream freeze in
+      `deriveRemoteState`. Pinned by `packages/server/test/interest.test.ts`,
+      `packages/engine/test/state-quant.test.ts`,
+      `site/test/horde-online.test.ts` and — the one that matters —
+      `site/test/match-world.test.ts`, two players in the SHIPPED world;
+      measured by the opt-in `site/test/horde-net-bench.test.ts`.
+      Radii (100/115 m) await the live two-tab check.
+      **It shipped broken first:** the encoding flag rode the part count's
+      high bit, the world's 153-part scenery entity set that bit itself, and
+      the snapshot lane died for every client in a match (joins fine,
+      nothing moves). Fixed same day; ADR 0028 and STATUS carry the
+      post-mortem, and the coverage gap it exposed — every online test built
+      a toy world — is closed by the match-world suite.
 - [ ] **Joint-safe part quantization for the PAWN.** Protocol v7 retreated to
       exact f32 after v6 blew up live on jointed assemblies. Re-attempting it
       means kinematic remote bodies or assembly-relative encoding — an ADR's
@@ -151,6 +163,10 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       and deferred: a VRM breaks dismemberment, a GLB keeps it, and the
       reserved `RigRenderer.skinnedBones` seam is the path that gets both.
       → STATUS, "The pawn"
+- [ ] **Zombie vocalizations — the horde is silent.** The pawn has `hurt.wav`
+      and the weapons fire/reload; a zombie has no groan, no swipe hit, no
+      death. Content-only when picked up (audio beside the entity folder),
+      and it needs ears on real speakers, not a headless pass.
 - [ ] **Combat feel, in the doc's own order** — real gun recordings first
       (content-only, ranked the single biggest available win), then muzzle
       light + shell casings + slide cycling, then hitmarker/kill confirm +
@@ -226,25 +242,35 @@ All of these are gated on §0 telling us which half of the frame is actually
 the wall. → [docs/horde-procgen.md](docs/horde-procgen.md) part 6 has them
 ranked by what a player would notice, with the dependencies made explicit.
 
-- [ ] **The 12–20 m depth blind spot** — the residual left by the 2026-08-15
-      `trailDist` fix, and the largest remaining horde cost. A body inside
-      `sleepDist` but outside `SENSE_RANGE` reports `ranksAhead: 0` whatever
-      is in front of it, because ranks are a by-product of the gaze ray and
-      the gaze stops at 12 m — so the crowd rule that makes a crush cheap is
-      switched off for the whole arrival band. Wants a rank estimate that
-      costs no ray (phase 1's `ctx.peers` hash already holds the positions).
-      **Eyes before code:** a body at 15 m is big enough that popping its
-      doll may read. → [docs/horde.md](docs/horde.md), the approach section
-- [ ] **Give `st.seen` its second meaning a second flag.** It is written by
-      the Director for NAVIGATION and read by the LOD as a VISIBILITY
-      promise, and conflating them has now produced three horde-scale
-      regressions. Cheap to split; do it the next time either side changes.
+- [x] **The 12–20 m depth blind spot** — DONE: `estimateRanks` (creature
+      kit) counts the corridor toward the viewer off `ctx.peers` — no ray —
+      on the gaze cadence, feeding the same `hidden` rule. Measured on the
+      new `arc` bench scene (the Director's own pack-in-an-arc geometry;
+      the old `approach` RING is the one shape depth cannot help and sat
+      flat, which is why the scene pair now exists): arc-100 mean 4.42 →
+      3.46 ms (−22 %), p95 12.83 → 8.53 (−34 %), hib 15 → 50 of 100.
+      **Eyes still owed:** a body at 15 m is big enough that its doll
+      popping may read — the corridor is deliberately capsule-narrow so the
+      safe error is under-sleeping; tighten before reverting if it shows.
+- [x] **Give `st.seen` its second meaning a second flag.** DONE — `st.trail`
+      carries the LOD's visibility promise, `st.seen` stays navigation; the
+      writers set both, the lifecycle is pinned by the two-flags describe in
+      `site/test/horde.test.ts`. Split precisely so the depth-blind-spot work
+      above can diverge them without a fourth regression.
 - [ ] **GPU per-instance culling / indirect draw** — funds the two below
 - [ ] **A render-only far horde on the GPU** — "endless" you can see
 - [ ] **Far-tier pose in a compute shader**
 - [ ] **Far-tier bone LOD** past 50 m — needs eyes before it needs code
-- [ ] **The `setEnabled` probe** (five lines), then its phase only if the
-      probe holds and the sweep still says the sim is the wall
+- [x] **The `setEnabled` probe** — PROBED AND KILLED on its own measurements
+      (2026-08-16, both forms, one sitting). Disable-on-hibernate: rest-800
+      −33 % (14.1 → 9.5 ms) but crush-400 **+33 %** and driving +18 % — the
+      broadphase remove/re-insert transition is a real cost and a crush
+      CHURNS hibernation. Disable-after-90-thinks (meant to dodge the
+      churn): worse everywhere, crush-400 +41 % and the rest win gone.
+      Whatever enable/disable does inside this Rapier build is not the
+      cheap lever the 4 ms ceiling assumed; the post-mortem lives on the
+      hibernate entry in `packages/body/src/doll.ts`. A future attempt
+      starts by profiling Rapier's setEnabled itself, not with a flag.
 - [ ] **Update-range instance uploads** — measure before building
 - [ ] **Phase 2's two leftovers:** wanderers as sector COUNTS, and spawn
       visibility as a real occlusion test rather than a distance

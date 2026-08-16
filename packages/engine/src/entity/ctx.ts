@@ -280,6 +280,16 @@ export interface WielderCtx {
 export interface Ctx {
   readonly id: number
   readonly tick: number
+  /**
+   * One opaque, frozen sentinel per world — the same object for every entity
+   * in a `SimWorld`, a different object in any other. Content that keeps
+   * WORLD-scoped state outside `ctx.state` (a shared per-tick budget, say)
+   * must key it on this, or two worlds in one process share the state: the
+   * horde bench builds worlds back-to-back, and a multi-room host would
+   * cross-couple its rooms (ADR 0027). Deliberately not the world object —
+   * scripts get capabilities, never objects with reach.
+   */
+  readonly worldKey: object
   /** Mutable script state. netVar replication lands in M4. */
   readonly state: Record<string, unknown>
   readonly params: SpawnParams
@@ -481,8 +491,12 @@ export interface Ctx {
    * deterministically. The generic "find the pawns" query a hub-driven
    * seeker needs (its single-writer reads of their jitter-buffered poses
    * are sound BECAUSE it is held — see EntityDef.hubDriven).
+   *
+   * READONLY, and the same array every call until the entity set changes —
+   * a horde calls this once per think and a fresh copy each time was pure
+   * GC churn. Take `[...ctx.entityIds()]` if you genuinely need your own.
    */
-  entityIds(def?: string): number[]
+  entityIds(def?: string): readonly number[]
 
   /**
    * Publish continuous animation intent for the render-side rig: the base

@@ -14,11 +14,11 @@ import { defs } from '../manifest.sim'
  *   HORDE_BENCH=1 HORDE_SCENE=crush HORDE_N=240 HORDE_PROF=/tmp/crush.cpuprofile \
  *     npx vitest run site/test/horde-bench.test.ts
  *
- * Knobs: `HORDE_SCENE` (rest|crush|dynamic|driving|all, default all) · `HORDE_N`
+ * Knobs: `HORDE_SCENE` (rest|crush|approach|arc|dynamic|driving|all, default all) · `HORDE_N`
  * (comma-separated counts; defaults per scene) · `HORDE_WARMUP` / `HORDE_MEASURE`
  * ticks · `HORDE_PROF` writes a V8 cpuprofile of the MEASURE window only.
  *
- * THREE SCENES, because they fail differently:
+ * SIX SCENES, because they fail differently:
  *
  *  · **rest** — the shipped world (`bootstrap`, packs and all) with a pawn at
  *    spawn. The far-field case: almost everything hibernating, and the number
@@ -49,21 +49,26 @@ import { defs } from '../manifest.sim'
  *    TRANSIENT, not a steady state — the crowd really is closing — so it
  *    reports the mean distance at each end of the measured window, and a
  *    number without that distance beside it means nothing.
+ *  · **arc** — the same walk-in, in the world's REAL geometry: packs on one
+ *    behind-biased bearing (bootstrap's packs, the Director's arc), stacked
+ *    in depth, where `approach`'s ring spreads every body into its own
+ *    front rank. The pair brackets the band: `approach` is the all-visible
+ *    worst case, `arc` is the shipped case the depth estimate serves.
  *
- * THE POPULATION IS LIVE IN THREE OF THE FOUR SCENES. `rest`, `dynamic` and
+ * THE POPULATION IS LIVE IN THREE OF THE FIVE SCENES. `rest`, `dynamic` and
  * `driving` go through `bootstrap`, which spawns the Director — so bodies
  * retire and respawn inside the measured window and "rest 800" means "800
- * MAINTAINED", not "the 800 that were placed". `crush` hand-spawns without
- * one. The `zombies` / `hib` / `rag` columns exist so that is visible: a
- * count that does not match N is the first thing to explain, and reading it
- * is how a 5x regression was eventually caught.
+ * MAINTAINED", not "the 800 that were placed". `crush` and `approach`
+ * hand-spawn without one. The `zombies` / `hib` / `rag` columns exist so that
+ * is visible: a count that does not match N is the first thing to explain,
+ * and reading it is how a 5x regression was eventually caught.
  *
  * READ THE NUMBERS AS RATIOS, not as frames. This is node, and the browser has
  * measured ~0.55-0.65x of these ms; what carries across is the shape of the
  * curve and the size of a win.
  */
 
-type Scene = 'rest' | 'crush' | 'dynamic' | 'driving' | 'approach'
+type Scene = 'rest' | 'crush' | 'dynamic' | 'driving' | 'approach' | 'arc'
 
 /** Where an `approach` wave starts, and how wide the band is. 45 m sits just
  *  inside the director's own 52-78 m spawn ring, so the measured window is
@@ -75,8 +80,8 @@ const APPROACH_BAND = 12
  *  the whole point of the scene: it is a transient, so a 900-tick warmup
  *  would spend the entire walk-in before the clock started and measure the
  *  crush at the other end of it. 180 puts the window on the band. */
-const SCENE_WARMUP: Partial<Record<Scene, number>> = { approach: 180 }
-const SCENE_MEASURE: Partial<Record<Scene, number>> = { approach: 900 }
+const SCENE_WARMUP: Partial<Record<Scene, number>> = { approach: 180, arc: 180 }
+const SCENE_MEASURE: Partial<Record<Scene, number>> = { approach: 900, arc: 900 }
 const warmupOf = (s: Scene): number => Number(process.env.HORDE_WARMUP ?? SCENE_WARMUP[s] ?? 900)
 const measureOf = (s: Scene): number => Number(process.env.HORDE_MEASURE ?? SCENE_MEASURE[s] ?? 600)
 const DEFAULT_N: Record<Scene, number[]> = {
@@ -85,6 +90,7 @@ const DEFAULT_N: Record<Scene, number[]> = {
   dynamic: [200],
   driving: [200],
   approach: [50, 100],
+  arc: [100],
 }
 
 interface Stats {
@@ -128,7 +134,7 @@ const build = async (scene: Scene, n: number): Promise<{ world: SimWorld; pawnId
     // A wave, the way the Director makes one: a band of bodies out past
     // sight range, each carrying `mark` so it knows where to walk. The mark
     // is the entire difference between this scene and a field of loiterers —
-    // it is what sets `st.seen`, and `st.seen` is what the trail veto reads.
+    // it is what sets `st.trail`, and `st.trail` is what the trail veto reads.
     seq.spawn('ground', [0, 0, 0], qIdent(), 0)
     pawnId = seq.spawn('pawn', [0, 0.9, 0], qIdent(), 1)
     seq.submit({ t: 'possess', id: pawnId, client: 1, seat: '' } as never)
@@ -138,6 +144,36 @@ const build = async (scene: Scene, n: number): Promise<{ world: SimWorld; pawnId
       seq.spawn('zombie', [Math.cos(a) * r, 0.9, Math.sin(a) * r], qIdent(), 0, {
         mark: [0, 0],
       })
+    }
+  } else if (scene === 'arc') {
+    // `approach`, in the world's REAL wave geometry. The ring above is the
+    // one shape depth can never help: every body is its own front rank, so
+    // the crowd rule idles and the scene measures the all-visible worst case.
+    // The shipped world is not a ring — bootstrap places PACKS and the
+    // Director spawns behind-biased into a ±0.85 rad arc — so this puts the
+    // same marked walk-in into that geometry: packs of 7 whose centres sit
+    // in one arc, walking a shared corridor, stacked in DEPTH. The scene the
+    // 12–20 m rank estimate exists for; read its win off the `hib` column
+    // while the wave crosses the band.
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    pawnId = seq.spawn('pawn', [0, 0.9, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawnId, client: 1, seat: '' } as never)
+    const fr = (x: number): number => x - Math.floor(x)
+    const packs = Math.ceil(n / 7)
+    let placed = 0
+    for (let g = 0; g < packs && placed < n; g++) {
+      const cr = APPROACH_FROM - APPROACH_BAND * ((g + 0.5) / packs)
+      const ca = Math.PI + (fr(g * 0.618033988749895) * 2 - 1) * 0.85
+      const cx = Math.cos(ca) * cr
+      const cz = Math.sin(ca) * cr
+      for (let k = 0; k < 7 && placed < n; k++) {
+        const mr = 1.75 * Math.sqrt((k + 1) / 7)
+        const ma = (g * 7 + k) * 2.399963229728653
+        seq.spawn('zombie', [cx + Math.cos(ma) * mr, 0.9, cz + Math.sin(ma) * mr], qIdent(), 0, {
+          mark: [0, 0],
+        })
+        placed++
+      }
     }
   } else {
     bootstrap(seq, { horde: n })
@@ -190,7 +226,7 @@ const run = async (scene: Scene, n: number): Promise<Stats> => {
       const r = 30 + 25 * Math.sin(tick / 300)
       const a = tick / 900
       pawnBody.rb.setTranslation({ x: r * Math.cos(a), y: 0.9, z: r * Math.sin(a) }, true)
-    } else if (scene === 'crush' || scene === 'approach') {
+    } else if (scene === 'crush' || scene === 'approach' || scene === 'arc') {
       // `approach` pins the mark for `crush`'s reason and one more: a wave
       // that shoves the pawn even slightly turns the measured window into a
       // chase, and the distances the numbers are read against stop meaning
@@ -342,7 +378,7 @@ const report = (rows: Stats[]): void => {
 
 const scenes = ((): Scene[] => {
   const s = process.env.HORDE_SCENE
-  if (!s || s === 'all') return ['rest', 'crush', 'approach', 'dynamic', 'driving']
+  if (!s || s === 'all') return ['rest', 'crush', 'approach', 'arc', 'dynamic', 'driving']
   return s.split(',') as Scene[]
 })()
 

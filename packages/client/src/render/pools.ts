@@ -251,6 +251,28 @@ export class PrimPools {
   }
 
   setVirtual(vid: number, pos: V3, rot: Q4, hidden = false, squashY = 1): void {
+    this.tPos.set(pos[0], pos[1], pos[2])
+    this.tQuatA.set(rot[0], rot[1], rot[2], rot[3])
+    this.writeVirtual(vid, hidden, squashY)
+  }
+
+  /** `setVirtual`, by reference — for the rig's write-out, which hands over
+   *  27 bones per posed body per frame: the array form cost two throwaway
+   *  arrays per bone, thousands of allocations a frame at horde scale, for
+   *  values read once and dropped. Same math, byte-identical write. */
+  setVirtualFrom(
+    vid: number,
+    pos: { x: number; y: number; z: number },
+    rot: { x: number; y: number; z: number; w: number },
+    hidden = false,
+    squashY = 1,
+  ): void {
+    this.tPos.set(pos.x, pos.y, pos.z)
+    this.tQuatA.set(rot.x, rot.y, rot.z, rot.w)
+    this.writeVirtual(vid, hidden, squashY)
+  }
+
+  private writeVirtual(vid: number, hidden: boolean, squashY: number): void {
     const loc = this.slotOf.get(vid)
     const geom = this.virtualGeom.get(vid)
     if (!loc || !geom) return
@@ -260,8 +282,6 @@ export class PrimPools {
       loc.pool.mesh.setMatrixAt(loc.slot, this.tMat)
       return
     }
-    this.tPos.set(pos[0], pos[1], pos[2])
-    this.tQuatA.set(rot[0], rot[1], rot[2], rot[3])
     scaleFor(geom, this.tScale)
     this.tScale.y *= squashY // blinks and squash-and-stretch accents
     this.tMat.compose(this.tPos, this.tQuatA, this.tScale)

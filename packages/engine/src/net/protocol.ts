@@ -36,7 +36,12 @@ import type { ScheduledOp } from './driver'
 // (error banks measured at 1e9 m live). state.ts records the retreat and
 // what a joint-safe scheme needs. Input-tick exactness (run-ahead + op
 // stamp margin) also lands in this era.
-export const PROTOCOL_VERSION = 7
+// v8 (ADR 0028): the part-count byte grows a tag bit — `quantized-single`
+// for the one-part common case (a hibernating creature's walking capsule:
+// unjointed, so the v7 lesson does not apply to it; 65 → ~27 B), `exact`
+// mandatory for every multi-part list. Interest management rides this era
+// but changes no wire format — it only changes who is sent what.
+export const PROTOCOL_VERSION = 8
 /** Bump on ANY engine release: sim-affecting changes (rapier pin, math,
  *  op semantics) desync mixed fleets even when the wire format is stable.
  *  Kept in lockstep with packages/engine/package.json "version". */

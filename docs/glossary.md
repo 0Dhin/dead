@@ -164,3 +164,33 @@ grouped, not alphabetized, so related ideas sit together.
   op-replicated via `reqGear`, hashed) says who wears what. Worn items are
   sensors and their pose is DERIVED per replica (the rider-pin sibling) —
   zero stream. Q stows/draws, E wears.
+
+## The horde
+
+- **Horde** — a crowd of creatures treated as one system, not a sum of
+  members (ADR 0012): shared budgets, a crowd LOD, a population director.
+  The rules live in `content/creatures/kit.ts`; the contract in
+  [horde.md](horde.md).
+- **Director** — the bodyless, hub-driven population/pacing entity
+  (`content/creatures/director/entity.ts`): maintains the population against
+  its caps, places spawns unwitnessed and behind-biased, publishes flow-field
+  goals, and runs the build-up/peak/relax pacing machine.
+- **Hibernate** — the doll LOD (ADR 0009): far from every pawn (or deep
+  enough in the crowd, ADR 0012), a creature's 13 doll parts are parked
+  asleep and its brain thinks on a stride; the capsule alone carries the
+  walk and the rig owns the whole drawn pose. ~0.026 ms/tick per body
+  instead of the doll's full price.
+- **Creature LOD** — distance-based policy, not capability removal
+  (ADR 0010): `CreatureLod` (`sleepDist`/`wakeDist`/`trailDist`/
+  `hideRanks`/`stride`) in the creature kit decides when a doll hibernates
+  and how coarsely the brain runs. A hibernated creature can still do
+  everything — it just isn't paying for it right now.
+- **Attack / tumble budget** — horde-wide concurrency caps (`claimAttack`,
+  `askQuietTumble` in the kit): at most N simultaneous windups so a crush
+  telegraphs instead of walling, at most N loud ragdolls so a pile-up stays
+  affordable. World-scoped state keyed on `ctx.worldKey` (ADR 0027).
+- **Dismemberment** — a limb is a row in a table (ADR 0015): per-joint
+  damage ledger (`st.limb`) that SURVIVES the rise-again; at `LIMB_HP` the
+  joint severs (`ctx.requestDetach`, sequenced on the wire). The horde's
+  only permanent progress — you cannot kill them for good, you can take
+  them apart.

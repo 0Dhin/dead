@@ -136,8 +136,9 @@ describe('doll hibernate (the LOD grant)', () => {
     // The engine drops trailing parts that have been still long enough for a
     // replica to have received their settled pose (`STREAM_STILL_HOLD`), and
     // a hibernating doll is exactly that: thirteen parked parts behind one
-    // walking capsule. THE reason a horde is affordable on the wire —
-    // measured at 200 zombies, 741 B/entity became 65.
+    // walking capsule. THE reason a horde is affordable on the wire: at 200
+    // zombies a full body is 742 B/entity and this is 67 — and since v8 the
+    // lone capsule may ride quantized (ADR 0028), which takes it to ~32.
     expect(streamed(), 'just the capsule').toBe(1)
     expect(ent.partIds.size, 'out of a whole body').toBeGreaterThan(10)
   }, 30_000)

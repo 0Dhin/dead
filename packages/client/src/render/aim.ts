@@ -9,6 +9,7 @@ import {
   vLen,
   vScale,
   vSub,
+  type EntityInst,
   type ExternalBodyRef,
   type RaycastHit,
   type SimWorld,
@@ -112,6 +113,13 @@ export class AimSystem {
   /** Reused across frames — the probe runs twice per frame and this is a hot
    *  path (docs/performance.md: no allocation in the frame loop). */
   private mine = new Set<number>()
+  /** The frame's already-computed wielded weapon for a client, when a rig is
+   *  around to share it (`RigRenderer.wieldedWeaponOf` — the app wires it).
+   *  `wieldPairs()` walks every entity twice and allocates three containers,
+   *  and at horde scale paying that twice a frame for the same answer was
+   *  the whole cost. Unset (tests, rig-less apps), `own()` falls back to
+   *  asking the world directly — same rule, same answer. */
+  pairedWeapon: ((owner: number) => EntityInst | undefined) | null = null
 
   constructor(
     scene: THREE.Scene,
@@ -173,8 +181,10 @@ export class AimSystem {
     this.mine.clear()
     const pawn = world.entities.get(playerId)
     if (!pawn) return this.mine
-    const paired = world.wieldPairs().get(pawn.owner)
-    if (paired) this.mine.add(paired.weapon.id)
+    const weapon = this.pairedWeapon
+      ? this.pairedWeapon(pawn.owner)
+      : world.wieldPairs().get(pawn.owner)?.weapon
+    if (weapon) this.mine.add(weapon.id)
     for (const id of Object.values(pawn.gear)) this.mine.add(id)
     return this.mine
   }

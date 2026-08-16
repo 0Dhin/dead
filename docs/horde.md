@@ -704,19 +704,33 @@ the bigger half" once already):
   the moon's caster are the named levers in STATUS) — feel decisions,
   taken with eyes.
 
-### Phase 6 — Multiplayer hordes (the netcode's own ADR)
+### Phase 6 — Multiplayer hordes (ADR 0028) — LANDED
 
-Deferred on the standing rule that the seam is one function when needed
-— it is needed when match-mode hordes matter, not before:
+The netcode ADR is
+[0028](decisions/0028-interest-is-a-filter-on-the-state-lane.md); the
+instrument is `site/test/horde-net-bench.test.ts` (opt-in, every run its
+own interest-off/on A/B). What shipped, and what it measured:
 
-- **Interest management:** `collectOwnedStates` grows a per-client
-  filter (distance/relevance), the hello door unchanged. Phase 2's
-  active set IS the natural interest set — one design, two consumers.
-- **Quantize the unjointed common case:** protocol v6's post-mortem
-  (`net/state.ts`) poisoned quantization for JOINTED assemblies
-  re-seated into constraint violation; the horde's dominant case is
-  now ONE unjointed capsule at 65 B — quantizing single-part entities
-  is joint-safe by construction, ~2.4× on the common case.
+- **Interest management:** the hub collects the awake world once and
+  filters + encodes PER CLIENT (distance from the pawn, hysteresis,
+  pawns/possessed always relevant, one untrimmed corrective on entry,
+  ops never filtered). The lesson the bench taught: the radii must
+  ENCLOSE the local population band or every body lives at the filter
+  boundary — 60/72 inside the 52–95 m band made the mirrors 65 % WORSE;
+  100/115 over it measured wire −32 %, hub flat, mirrors −7 %.
+- **The quantized single part (protocol v8):** the hibernating capsule's
+  67 B → ~32 B behind a per-entity encoding byte; every multi-part list
+  stays exact f32 (the v7 post-mortem's rule, untouched); each client's
+  own pawn stays exact (the predictor reconciles against it). The first
+  cut put that flag in the part count's high bit and the world's 153-part
+  scenery entity set it itself — the whole snapshot lane died for every
+  client while joins kept working. ADR 0028 has the post-mortem; the
+  lesson is that every online test here built a toy world, so none of
+  them ever streamed a shape the shipped world contains.
+- **The replica's own tax:** the 12-joint remote hold is applied once
+  per remote spell, not per tick (~30 wasm calls/zombie/tick gone), and
+  a puppet whose stream goes silent — hibernating, filtered, or never
+  streamed at all — is parked asleep until the stream resumes.
 
 ---
 

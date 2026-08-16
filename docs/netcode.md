@@ -1,9 +1,19 @@
-# Netcode — the authoritative model (protocol v5)
+# Netcode — the authoritative model (protocol v8)
 
 > v5 added muscle TONE to the state lane — three bytes per entity, six 4-bit
 > lanes, so the render blend between the animated and the physical pose reads
 > the sim's number instead of guessing it
 > ([decisions/0006](decisions/0006-tone-is-replicated.md)).
+
+> v8 is the horde-in-a-match era ([decisions/0028](decisions/0028-interest-is-a-filter-on-the-state-lane.md)):
+> per-client INTEREST filters the state lane (never the op lane) with
+> hysteresis at the hub, and a per-entity encoding byte lets the one-part
+> common case (a hibernating creature's unjointed walking capsule) ride a
+> quantized ~32 B encoding while every multi-part list stays exact f32 —
+> the v7 lesson intact. A silent stream parks its puppet asleep
+> replica-side; ops keep existence and death globally consistent.
+> (The part COUNT is a u16 carrying nothing but the count. Packing a flag
+> into its high bit shipped an outage — `net/state.ts` has the post-mortem.)
 
 > Lineage note: fy and tapestry ran a distributed-authority model (every
 > client simulates, authority migrates per-entity, hash-based desync
@@ -54,7 +64,15 @@ per tab) and nothing in content changes.
 3. **Snapshots** (hub → clients, binary, ~20 Hz): the awake world through
    the field-table codec (`engine/src/net/state.ts`), replayed through a
    jitter buffer. Tick ≠ snapshot: sim at 60 Hz, wire at 20 Hz, clients
-   interpolate. An at-rest world streams nothing.
+   interpolate. An at-rest world streams nothing. Since v8 the lane is
+   PER CLIENT (ADR 0028): the hub collects the awake world once, then
+   filters by distance from each client's pawn (enter 100 m / drop 115 m —
+   radii that must ENCLOSE the local population band, `HubConfig.interest`)
+   and encodes per client. Pawns and possessed
+   entities always stream; an entity that moved while a client wasn't
+   watching gets one untrimmed corrective on approach; out-of-interest
+   replicas freeze parked, never despawn — the op lane reaches everyone,
+   always.
 
 ## Prediction + reconciliation
 

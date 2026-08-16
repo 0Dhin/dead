@@ -5,19 +5,16 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-16.** `dev` and `main` are **the same commit**, and **the solo site is
-LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers,
-custom domain owned by `wrangler.jsonc` — **serving this tree**, CONTENT
-`01ceb7224625c7a7`, verified by fetching it (200, and the shipped bundle carries
-that stamp). **822 tests** passing across six suites (+6 opt-in skipped),
-typecheck + check clean, goldens byte-identical, golden-parity 18/18.
-
-The stamp moved seven times today — the mount, the pole, the pistol's stance,
-the viewmodel, the pistol's one-handed first person, the pickup pass and the
-review — so **a hub or a tab still up wants a restart**; the door refuses a
-stale build on purpose. **Protocol v7**,
-unchanged throughout (exact-f32 parts — the v6 quantization was reverted; see
-net/state.ts).
+**2026-08-16 (later).** `dev` is now **ahead of the deployed tree**: the horde
+review round landed (correctness fixes + the perf plan's phases 1–5, ADRs
+0027/0028 — see "THE HORDE REVIEW ROUND" below). The live site still serves
+the morning's build, CONTENT `01ceb7224625c7a7`; **this tree stamps
+`8b1a0cc6c4be55d0`** — a hub or a tab still up wants a restart, and the next
+deploy carries the new stamp. **841 tests** passing across six suites
+(+8 opt-in skipped: the two benches and their kin), typecheck + check clean, goldens
+byte-identical, golden-parity 18/18. **Protocol v8** (ADR 0028: per-client
+interest on the state lane + the quantized single part; multi-part lists
+stay exact f32 — the v7 rule holds).
 
 **This deploy went by hand, for the THIRD time running** (`npm run deploy` —
 documented, not the norm). The gate was not skipped, only moved: `npm run green`
@@ -38,6 +35,123 @@ know which it is.
 > population geography, dismemberment, wound gait, the gun poses, the
 > flashlight, the whole post stack and the new sky — is headless-green and
 > mostly unwatched. See **Owed to eyes** below; it front-runs everything.
+
+---
+
+## THE HORDE REVIEW ROUND — correctness paid, perf measured, phase 6 landed
+
+**2026-08-16 (this session) · ADRs
+[0027](docs/decisions/0027-world-scoped-content-services-key-on-worldkey.md) ·
+[0028](docs/decisions/0028-interest-is-a-filter-on-the-state-lane.md).**
+A full review of the horde as shipped, then the fixes, in the plan's order.
+
+**Correctness (phase 1).** The attack/tumble budgets were module globals —
+two `SimWorld`s in one process shared them (the bench's own back-to-back
+scenes did; a multi-room host would cross-throttle) — now world-scoped via
+the new `ctx.worldKey` (ADR 0027, two-worlds test). `st.seen` split:
+`st.trail` now carries the LOD's visibility promise, `seen` stays
+navigation — the two-meanings flag that caused three regressions is two
+flags, lifecycle pinned. The Director's spawn route has its online test
+(`director-online.test.ts` — it passed first try; the wire was sound).
+Spawn params are typed (`HordeSpawnParams` + `markOf`/`bandOf`), the
+misplaced doc comments sit on their symbols, `holdTumble`/`claimTumble`
+are no longer exported, the glossary knows the horde vocabulary.
+
+**Sim perf (phases 2–3), measured same-sitting** (`HORDE_BENCH=1`, node,
+this machine — baselines re-run first; they differ from the July sweep's
+numbers because sittings are not comparable):
+
+| scene | baseline | after | Δ |
+|---|---|---|---|
+| rest 800 | 15.96 | 14.44 ms/tick | −9 % |
+| crush 400 | 13.27 | 12.23 | −8 % |
+| crush 240 | 8.33 | 7.84 | −6 % |
+| driving 200 | 6.85 | 6.04 | −12 % |
+| arc 100 (see below) | 4.42 | 3.46 · p95 12.83 → 8.53 | −22 % · p95 −34 % |
+
+The wins: `BodyCap.position()` reads one wasm translation instead of three;
+`ctx.entityIds` hands out the cached array (readonly) instead of a slice per
+think; `setLockedMotion` is latched like the group/friction writes; and the
+**12–20 m depth blind spot is closed** — `estimateRanks` (creature kit)
+counts the corridor toward the viewer off `ctx.peers`, no ray, feeding the
+same `hidden` rule on the gaze cadence. The bench grew an **`arc` scene**
+for it: the old `approach` RING is the one geometry depth cannot help
+(every body its own front rank — it sat flat, correctly); the Director's
+real waves are packs on one bearing, and that is what `arc` measures
+(hib 15 → 50 of 100 mid-band). `nearby()`'s allocation chain was assessed
+and declined — the horde paths already route around it.
+
+**Render (phase 4).** Far bodies no longer cast wall-ward/brace rays
+(3/posed-frame at any distance — the last far-band rays; rig-lod pins the
+absolute count now); the bone write-out allocates nothing (by-ref
+`setVirtualFrom`, 54 arrays/zombie/pose gone); `wieldPairs` runs once per
+frame (aim reads the rig's copy). All golden suites byte-identical.
+**Update-range instance uploads stay unbuilt** pending the live gpuMs
+measure (the PLAN's own rule).
+
+**Multiplayer hordes (phase 5 — horde plan phase 6, ADR 0028).** Interest
+filters the STATE lane per client (collect once, encode per client; ops
+never filtered; freeze-never-despawn; one untrimmed corrective for bodies
+that moved unwatched — including the fully-asleep case). Protocol v8: the
+lone unjointed part rides ~32 B quantized, multi-part stays exact, own
+pawns stay exact. The replica taxes fell: the 12-joint remote hold applies
+once per remote spell (was ~30 wasm calls/zombie/tick), silent-stream
+puppets park asleep. The radii lesson is measured and written down (ADR
+0028 §4): **interest must enclose the population band** — 60/72 inside the
+52–95 m band made mirrors 65 % worse; the shipped 100/115 over it measures
+(two clients 170 m apart, N=100, `horde-net-bench.test.ts`, off → on):
+
+| | off | on |
+|---|---|---|
+| state lane, KiB/s per client | 85.8 | 57.5 (−33 %) |
+| hub ms/tick | 1.61 | 1.55 |
+| mirror ms/tick | 1.20 | 1.07 (−11 %) |
+
+**THIS SHIPPED BROKEN AND WAS FIXED THE SAME DAY — read this before the
+next protocol change.** v8's first cut packed the quantization flag into
+the HIGH BIT of the one-byte part count. The shipped world has scenery
+assemblies of **153, 111 and 34 parts**; 153 is `0b10011001`, so the count
+set that bit itself, every decoder read the entity as "one quantized part",
+ran off the end of the packet and threw — and the whole snapshot lane died
+for every client in the match. Reported exactly as it presents: *both
+players join, neither sees the other move, no zombie moves, shots do
+nothing.* The op lane (JSON) was untouched, which is why joining looked
+healthy. The count is now a u16 carrying nothing but the count, with the
+encoding as its own byte; that also closes the pre-v8 latent case of a
+>255-part entity wrapping its u8. Two other things came out of the same
+hunt: the join window (pawn spawn op in flight) leaked the whole world to
+fresh joiners, and the per-client interest sets never forgot despawned ids,
+which a Director-driven match leaks at ~20/s.
+
+**The coverage gap that let it through is the real finding.** Every online
+test in the repo built a TOY world — a ground plane, a pawn, one zombie —
+so nothing had ever streamed an entity shape the shipped world contains.
+`site/test/match-world.test.ts` now runs the REAL bootstrap with two
+clients and asserts the three things a player checks in the first ten
+seconds (can I see the other one move, are the creatures alive, does
+shooting do anything); `state-quant.test.ts` pins the codec at 2/127/128/
+153/300 parts. Both were confirmed to fail with the bug reintroduced. A
+40 s two-client soak on the shipped world afterwards: entity counts equal
+across hub and both replicas (110/110/110), worst near-zombie tracking
+error 0.06 m, zero client errors.
+
+**The setEnabled spike (phase 6 of the round) was PROBED AND KILLED** on
+its own criteria, both forms in one sitting. Disable-on-hibernate: rest-800
+−33 % (14.1 → 9.5 ms — the far-field promise was real) but crush-400
+**+33 %** and driving +18 % — the broadphase remove/re-insert transition is
+the cost, and a crush churns hibernation where a resting field transitions
+once. The delayed variant built to dodge the churn measured WORSE
+everywhere (crush-400 +41 %, the rest win gone). Deleted per the spike
+contract — no flag left behind; the post-mortem sits on the hibernate
+entry in `doll.ts` and PLAN §4's item records the numbers. The rest-800
+"honest floor" stays ~10–14 ms while far bodies stay physical.
+
+**Owed to eyes from this round** (joins the standing pre-flight): the
+arrival band at `?horde=200` (does a depth-slept doll at 15 m pop? the
+corridor is deliberately capsule-narrow — tighten before reverting),
+DROOP/HUNT pitch sign, the `?horde` sweep re-run (sim/rig/gpuMs — decides
+whether update-range uploads are worth building), and a two-tab match
+walk-apart/walk-back (interest radii feel, pop-in, corpse behavior).
 
 ---
 

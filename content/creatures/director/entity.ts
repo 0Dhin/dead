@@ -1,5 +1,5 @@
 import { BODY, dCos, dSin, defineEntity, qRotate, type Ctx, type V3 } from '@schizo/engine'
-import { HORDE_PACE, HORDE_POP, HORDE_SECTORS, Pace, hordeBand, nominalPop, sectorKey, sectorKeyAt, sectorPop } from '../kit'
+import { HORDE_PACE, HORDE_POP, HORDE_SECTORS, Pace, hordeBand, nominalPop, sectorKey, sectorKeyAt, sectorPop, type HordeSpawnParams } from '../kit'
 
 /**
  * THE DIRECTOR — the horde's population and its pacing, in one bodyless
@@ -323,10 +323,12 @@ export default defineEntity({
       // the spawn op like the morph does, so it costs no new capability and
       // no reading of anybody else's state. They walk in, then acquire you
       // themselves at sight range — arriving as a wave rather than a queue.
-      ctx.spawn('zombie', {
-        pos: [spot[0], BODY.capsuleHalf * height + 0.05, spot[2]],
-        params: { morph: { height, girth, arm: { len: arm } }, mark: [px[a]!, pz[a]!], band: st.target },
-      })
+      const params: HordeSpawnParams = {
+        morph: { height, girth, arm: { len: arm } },
+        mark: [px[a]!, pz[a]!],
+        band: st.target,
+      }
+      ctx.spawn('zombie', { pos: [spot[0], BODY.capsuleHalf * height + 0.05, spot[2]], params })
     }
   },
 })
@@ -351,7 +353,7 @@ export default defineEntity({
  * feature. A band whose every sector is full simply gets no more bodies, which
  * is the correct answer and is how quiet ground stays quiet.
  */
-function findSpot(ctx: Ctx, pawns: number[], ax: number, az: number, fx: number, fz: number): V3 | null {
+function findSpot(ctx: Ctx, pawns: readonly number[], ax: number, az: number, fx: number, fz: number): V3 | null {
   const pop = HORDE_POP
   for (let t = 0; t < SPAWN_TRIES * 2; t++) {
     const strict = t < SPAWN_TRIES

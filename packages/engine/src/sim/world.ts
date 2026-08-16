@@ -67,6 +67,17 @@ const AIM_SMOOTH = 0.5
 const STREAM_STILL_HOLD = 12
 
 /**
+ * Local ticks without a fresh puppet sample before a replica PARKS the
+ * puppet: velocities zeroed, parts slept, placement skipped until the stream
+ * resumes (ADR 0028 clause 5 — the freeze that makes "out of interest" and
+ * "hibernating between packets" the same cheap state). Must comfortably
+ * exceed steady-state delivery age — packet tick lags local tick by the
+ * jitter playout (up to PLAYOUT_MAX 18) plus the send interval — so 45
+ * (0.75 s) parks only genuinely silent streams, never a laggy live one.
+ */
+const STREAM_STALE_TICKS = 45
+
+/**
  * Identical-transform ticks before the still pass hints `BodyRec.asleep` on
  * its own (explicit sleeps hint immediately). Bit-identical readback in
  * practice means the island already sleeps — the margin exists for the rare
@@ -335,6 +346,11 @@ export interface BodyRec {
    */
   groupBits?: number
   frictionSet?: number
+  /** Same latch, for `setLockedMotion` (bit 0 rotations, bit 1 translations):
+   *  the upright doll re-asserts the pelvis lock every tick, two wasm calls
+   *  per awake doll. Same structural safety — fresh `BodyRec`s carry no
+   *  cache, and nothing else writes the lock after creation. */
+  lockBits?: number
   /**
    * Rapier's computed mass, cached. Mass is derived from a body's colliders
    * and changes only when they do (creation, a capsule reshape, a snapshot
@@ -533,9 +549,33 @@ export class SimWorld {
      *  world (a solid corpse, as on the hub) but cannot be pushed (no
      *  teleport-into-solver energy pump). */
     kinematic?: boolean
+    /** The stream went silent (STREAM_STALE_TICKS) and the parts were parked
+     *  asleep at their last pose — placement is skipped until it resumes. */
+    staleParked?: boolean
   }>()
 
+  /** Entities whose `remoteHoldJoints` velocity-0 hold has been applied while
+   *  remote-held. The hold is idempotent (velocity 0, unlimited force —
+   *  nothing else touches those motors on a non-holder), so re-writing all 12
+   *  of a doll's joints every tick was ~30 wasm calls per remote creature for
+   *  a no-op — the match client's single biggest horde tax. Cleared per
+   *  entity on any tick it is NOT remote-held (a returning local script may
+   *  have reconfigured motors) and wholesale on importState (fresh joints,
+   *  same structural argument as BodyRec.groupBits). Dead ids linger
+   *  harmlessly — ids are never reused. */
+  private remoteHoldApplied = new Set<number>()
+
+  /** Remote-held stream puppets parked WITHOUT ever having streamed — born
+   *  outside this client's interest (ADR 0028), so no packet ever built a
+   *  puppet track. Parked once at their spawn pose; the first packet that
+   *  arrives creates the track and its placement wakes the parts. */
+  private unstreamedParked = new Set<number>()
+
   tick = 0
+  /** The identity every entity ctx hands out as `ctx.worldKey` — see the Ctx
+   *  doc for the contract. One per SimWorld for its whole life (snapshot
+   *  restore keeps it: same world object, same key). */
+  readonly worldKey: object = Object.freeze({})
   readonly entities = new Map<number, EntityInst>()
   readonly bodies = new Map<number, BodyRec>()
   private colliderToBody = new Map<number, number>()
@@ -965,7 +1005,12 @@ export class SimWorld {
   private deriveRemoteState(me: number): void {
     for (const ent of this.entities.values()) {
       const holder = this.effectiveHolder(ent)
-      if (holder === null || holder === me) continue // neutral / owned
+      if (holder === null || holder === me) {
+        // Not remote-held this tick: drop the motor-hold cache so a future
+        // remote spell re-applies (the local script may reconfigure motors).
+        if (ent.def.remoteHoldJoints !== undefined) this.remoteHoldApplied.delete(ent.id)
+        continue // neutral / owned
+      }
       ent.aimPitch += (ent.aimPitchWire - ent.aimPitch) * AIM_SMOOTH
       // Stream puppet (def.streamPuppet): place a script-less doll ALONG the
       // stream between packets — the muscles that hold it up run only where
@@ -976,6 +1021,21 @@ export class SimWorld {
       // extrapolation past the newest sample; stream velocities throughout.
       if (ent.def.streamPuppet) {
         const track = this.puppetTrack.get(ent.id)
+        // Never streamed at all (born outside this client's interest, ADR
+        // 0028): park it once at its spawn pose — the same freeze a silent
+        // stream gets below. The first packet to arrive builds the track and
+        // its placement wakes the parts.
+        if (track === undefined && !this.unstreamedParked.has(ent.id)) {
+          this.unstreamedParked.add(ent.id)
+          for (const bodyId of ent.partIds.values()) {
+            const rec = this.bodies.get(bodyId)
+            if (!rec || rec.fixed) continue
+            rec.rb.setLinvel({ x: 0, y: 0, z: 0 }, false)
+            rec.rb.setAngvel({ x: 0, y: 0, z: 0 }, false)
+            rec.rb.sleep()
+            rec.asleep = true
+          }
+        }
         const isRag = ent.animState === AnimState.RAGDOLL
         // Seated riders are derived, not streamed — their stream is dropped
         // (applyEntityState's ridesOwnerSeat return), so the track is stale;
@@ -1061,7 +1121,35 @@ export class SimWorld {
         // by half a stride and every packet teleport-yanks them back — 0.2 to
         // 0.7 m of error bank 20×/s on whichever player is MOVING (the
         // "one player is still twitching" live log, named by the bank probe).
+        // THE STALE-STREAM FREEZE (ADR 0028 clause 5): a puppet whose stream
+        // has gone silent — hibernating and fully settled, or filtered out
+        // of this client's interest — is parked ONCE at its last pose
+        // (velocities zeroed, parts slept) and placement is skipped until
+        // the stream resumes. Without this a silent puppet was re-placed at
+        // t=1 every tick forever: wasm writes for a body that cannot move.
         if (track && !seated) {
+          const stale = this.tick - track.currTick > STREAM_STALE_TICKS
+          if (stale && track.staleParked !== true) {
+            track.staleParked = true
+            for (const bodyId of ent.partIds.values()) {
+              const rec = this.bodies.get(bodyId)
+              if (!rec || rec.fixed) continue
+              rec.rb.setLinvel({ x: 0, y: 0, z: 0 }, false)
+              rec.rb.setAngvel({ x: 0, y: 0, z: 0 }, false)
+              rec.rb.sleep()
+              rec.asleep = true
+            }
+          } else if (!stale && track.staleParked === true) {
+            track.staleParked = false
+            for (const bodyId of ent.partIds.values()) {
+              const rec = this.bodies.get(bodyId)
+              if (!rec || rec.fixed) continue
+              rec.rb.wakeUp()
+              rec.asleep = false
+            }
+          }
+        }
+        if (track && !seated && track.staleParked !== true) {
           const span = Math.max(1, track.currTick - track.prevTick)
           // Play the stream prev→curr as INTERPOLATION, held at the newest
           // sample past t=1 — never extrapolated. Interpolation makes sample
@@ -1151,26 +1239,38 @@ export class SimWorld {
       // the next packet yanks them back (the remote steered-wheel thrash).
       // Raw Rapier semantics: velocity-motor factor 0 = UNLIMITED force —
       // a hard velocity-0 hold. Snaps (setRotation) still own all motion.
-      for (const name of ent.def.remoteHoldJoints ?? []) {
-        const j = ent.joints.get(name)
-        if (!j) continue
-        const typed = j as unknown as { configureMotorVelocity?: (t: number, f: number) => void }
-        if (typed.configureMotorVelocity !== undefined) {
-          typed.configureMotorVelocity(0, 0) // revolute / prismatic
-          continue
+      //
+      // Applied ONCE per remote spell, not per tick: the hold is idempotent
+      // and nothing else configures these motors while the entity is
+      // remote-held, so the cache (`remoteHoldApplied`) turns ~30 wasm
+      // calls per remote doll per tick into ~30 per acquisition. Cleared on
+      // every non-remote tick above and on importState — a severed joint
+      // needs nothing (the loop already tolerates missing joints, and the
+      // survivors keep the motors they were configured with).
+      const holdNames = ent.def.remoteHoldJoints
+      if (holdNames !== undefined && holdNames.length > 0 && !this.remoteHoldApplied.has(ent.id)) {
+        this.remoteHoldApplied.add(ent.id)
+        for (const name of holdNames) {
+          const j = ent.joints.get(name)
+          if (!j) continue
+          const typed = j as unknown as { configureMotorVelocity?: (t: number, f: number) => void }
+          if (typed.configureMotorVelocity !== undefined) {
+            typed.configureMotorVelocity(0, 0) // revolute / prismatic
+            continue
+          }
+          // SPHERICAL joints have no typed motor API whatsoever here, so the
+          // optional-call form this loop used to be silently did nothing — and
+          // did nothing on precisely the joints where floppiness shows most (a
+          // pawn's shoulders and hips are spherical; only its spine, neck and
+          // knees are revolute). A remote doll therefore free-swung between
+          // 20 Hz snapshots no matter what the def declared. Same raw per-axis
+          // path the muscle primitive uses.
+          const raw = rawJoints(this.world.impulseJoints)
+          if (!isSpherical(raw, j.handle)) continue
+          raw.jointConfigureMotorVelocity(j.handle, RAW_ANG_X, 0, 0)
+          raw.jointConfigureMotorVelocity(j.handle, RAW_ANG_X + 1, 0, 0)
+          raw.jointConfigureMotorVelocity(j.handle, RAW_ANG_X + 2, 0, 0)
         }
-        // SPHERICAL joints have no typed motor API whatsoever here, so the
-        // optional-call form this loop used to be silently did nothing — and
-        // did nothing on precisely the joints where floppiness shows most (a
-        // pawn's shoulders and hips are spherical; only its spine, neck and
-        // knees are revolute). A remote doll therefore free-swung between
-        // 20 Hz snapshots no matter what the def declared. Same raw per-axis
-        // path the muscle primitive uses.
-        const raw = rawJoints(this.world.impulseJoints)
-        if (!isSpherical(raw, j.handle)) continue
-        raw.jointConfigureMotorVelocity(j.handle, RAW_ANG_X, 0, 0)
-        raw.jointConfigureMotorVelocity(j.handle, RAW_ANG_X + 1, 0, 0)
-        raw.jointConfigureMotorVelocity(j.handle, RAW_ANG_X + 2, 0, 0)
       }
     }
   }
@@ -1336,7 +1436,7 @@ export class SimWorld {
   private heavyEpoch = -1
   private heavyIds: number[] = []
 
-  entityIdsByDef(def?: string): number[] {
+  entityIdsByDef(def?: string): readonly number[] {
     if (this.defIndexRev !== this.entitiesRev) {
       this.defIndex.clear()
       this.defIndexRev = this.entitiesRev
@@ -1350,7 +1450,12 @@ export class SimWorld {
       }
       this.defIndex.set(key, ids)
     }
-    return ids.slice()
+    // The cached array itself, readonly — not a copy. Every zombie's pawn
+    // scan calls this per think, and a horde of slices was measurable GC
+    // churn. Safe because the cache is REPLACED on entity-set change (the
+    // rev check above), never mutated in place: a held reference is a stable
+    // stale snapshot, exactly what the old slice gave you.
+    return ids
   }
 
   private rebuildSeatIndex(): void {
@@ -1649,60 +1754,81 @@ export class SimWorld {
       // Never stream what a replica derives: worn items are pinned by the
       // gear pass on every replica — sending their state is pure waste.
       if (this.wornBy.has(ent.id)) continue
-      let anyAwake = false
-      const recs: BodyRec[] = []
-      for (const bodyId of ent.partIds.values()) {
-        const rec = this.bodies.get(bodyId)!
-        if (!rec.fixed && !rec.rb.isSleeping()) anyAwake = true
-        recs.push(rec)
-      }
-      // TRAILING SETTLED PARTS ARE DROPPED. The receiver applies parts
-      // POSITIONALLY and leaves any it wasn't sent alone (applyEntityState),
-      // so a shorter list means "these are exactly as you last saw them" —
-      // no protocol change, no per-part mask.
-      //
-      // A part qualifies once its transform has been bit-identical for
-      // STREAM_STILL_HOLD ticks, which is several snapshots: the replica has
-      // certainly already received the pose it settled at. Sleeping alone is
-      // not enough — a body that slept a tick ago may have moved since its
-      // last packet, and would then be stale on the replica forever.
-      //
-      // The motivating case is a hibernating standing doll (ADR 0009): 13 of
-      // an NPC's 14 parts are parked asleep while its capsule walks on, and
-      // its tone word is all-1, so replicas draw it from the rig and never
-      // read those bodies at all. Measured at 200 zombies: 741 B/entity and
-      // 2.83 MiB/s per client, almost all of it doll parts nobody looks at.
-      // Nothing here knows what a doll is — the rule is "settled tails are
-      // already known", which is true of any entity.
-      let keep = recs.length
-      while (keep > 1 && recs[keep - 1].still >= STREAM_STILL_HOLD) keep--
-      const parts: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }> = []
-      for (let i = 0; i < keep; i++) {
-        const rec = recs[i]
-        const t = rec.rb.translation()
-        const q = rec.rb.rotation()
-        const lv = rec.rb.linvel()
-        const av = rec.rb.angvel()
-        parts.push({
-          pos: [t.x, t.y, t.z],
-          rot: [q.x, q.y, q.z, q.w],
-          linvel: [lv.x, lv.y, lv.z],
-          angvel: [av.x, av.y, av.z],
-        })
-      }
-      if (anyAwake)
-        out.push({
-          entityId: ent.id,
-          state: ent.animState,
-          flags: ent.animFlags,
-          action: ent.animAction,
-          actionSeq: ent.animActionSeq,
-          aimPitch: ent.aimPitch,
-          tone: ent.animTone,
-          parts,
-        })
+      const msg = this.entityStateMsg(ent, false)
+      if (msg) out.push(msg)
     }
     return out
+  }
+
+  /**
+   * ONE entity's wire state with EVERY part, trimmed by nothing and gated on
+   * nothing — the interest-management corrective (ADR 0028 clause 6): the
+   * settled-tail trim below assumes the receiver saw the pose a part settled
+   * at, which per-client filtering makes false, so the hub sends this once
+   * when an entity (re)enters a client's interest — awake or not. Null only
+   * for a missing or bodyless entity.
+   */
+  collectEntityStateFull(entityId: number): EntityStateMsg | null {
+    const ent = this.entities.get(entityId)
+    if (!ent || ent.partIds.size === 0) return null
+    return this.entityStateMsg(ent, true)
+  }
+
+  private entityStateMsg(ent: EntityInst, full: boolean): EntityStateMsg | null {
+    let anyAwake = false
+    const recs: BodyRec[] = []
+    for (const bodyId of ent.partIds.values()) {
+      const rec = this.bodies.get(bodyId)!
+      if (!rec.fixed && !rec.rb.isSleeping()) anyAwake = true
+      recs.push(rec)
+    }
+    if (!full && !anyAwake) return null
+    // TRAILING SETTLED PARTS ARE DROPPED. The receiver applies parts
+    // POSITIONALLY and leaves any it wasn't sent alone (applyEntityState),
+    // so a shorter list means "these are exactly as you last saw them" —
+    // no protocol change, no per-part mask.
+    //
+    // A part qualifies once its transform has been bit-identical for
+    // STREAM_STILL_HOLD ticks, which is several snapshots: the replica has
+    // certainly already received the pose it settled at. Sleeping alone is
+    // not enough — a body that slept a tick ago may have moved since its
+    // last packet, and would then be stale on the replica forever. (Under
+    // per-client interest that certainty needs the `full` corrective above —
+    // see ADR 0028.)
+    //
+    // The motivating case is a hibernating standing doll (ADR 0009): 13 of
+    // an NPC's 14 parts are parked asleep while its capsule walks on, and
+    // its tone word is all-1, so replicas draw it from the rig and never
+    // read those bodies at all. Measured at 200 zombies: 741 B/entity and
+    // 2.83 MiB/s per client, almost all of it doll parts nobody looks at.
+    // Nothing here knows what a doll is — the rule is "settled tails are
+    // already known", which is true of any entity.
+    let keep = recs.length
+    if (!full) while (keep > 1 && recs[keep - 1].still >= STREAM_STILL_HOLD) keep--
+    const parts: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }> = []
+    for (let i = 0; i < keep; i++) {
+      const rec = recs[i]
+      const t = rec.rb.translation()
+      const q = rec.rb.rotation()
+      const lv = rec.rb.linvel()
+      const av = rec.rb.angvel()
+      parts.push({
+        pos: [t.x, t.y, t.z],
+        rot: [q.x, q.y, q.z, q.w],
+        linvel: [lv.x, lv.y, lv.z],
+        angvel: [av.x, av.y, av.z],
+      })
+    }
+    return {
+      entityId: ent.id,
+      state: ent.animState,
+      flags: ent.animFlags,
+      action: ent.animAction,
+      actionSeq: ent.animActionSeq,
+      aimPitch: ent.aimPitch,
+      tone: ent.animTone,
+      parts,
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -2365,7 +2491,12 @@ export class SimWorld {
       ref: { entityId: entityIdOf(bodyId), part: partName },
       position: () => {
         const r = ref()
-        return r ? [r.rb.translation().x, r.rb.translation().y, r.rb.translation().z] : [0, 0, 0]
+        if (!r) return [0, 0, 0]
+        // One wasm crossing, not three: translation() allocates a wasm-side
+        // Vector per call, and this cap is the hottest read in a horde tick
+        // (leashDoll alone reads 13 parts per awake doll per tick).
+        const t = r.rb.translation()
+        return [t.x, t.y, t.z]
       },
       rotation: () => {
         const r = ref()
@@ -2489,10 +2620,13 @@ export class SimWorld {
       setLockedMotion: (rotations: boolean, translations: boolean) => {
         const r = ref()
         if (!r) return
+        const bits = (rotations ? 1 : 0) | (translations ? 2 : 0)
+        if (r.lockBits === bits) return // already there — see BodyRec.lockBits
         // No wake: regime derivations run every tick, and waking here would
         // keep a settled doll's island permanently hot.
         r.rb.lockRotations(rotations, false)
         r.rb.lockTranslations(translations, false)
+        r.lockBits = bits
       },
       dampAngular(f: number): void {
         maybeTake()
@@ -2536,6 +2670,7 @@ export class SimWorld {
       get tick() {
         return world.tick
       },
+      worldKey: this.worldKey,
       state: ent.state,
       params: ent.params,
       part(name: string): BodyCap {
@@ -2749,7 +2884,7 @@ export class SimWorld {
         }
         world.pendingScriptOps.push({ t: 'despawn', id: ent.id })
       },
-      entityIds(def?: string): number[] {
+      entityIds(def?: string): readonly number[] {
         return world.entityIdsByDef(def)
       },
       setAnim(state: number, flags: number, aimPitch = 0): void {
@@ -2983,6 +3118,11 @@ export class SimWorld {
     this.world.timestep = DT
     // Like timestep: never let a snapshot restore resurrect Rapier defaults.
     this.world.numSolverIterations = this.cfg.solverIterations ?? DEFAULT_SOLVER_ITERATIONS
+    // Fresh joints arrive with default motors — the remote-hold cache would
+    // otherwise claim holds that no longer exist (BodyRec.groupBits' exact
+    // structural argument, applied to joints).
+    this.remoteHoldApplied.clear()
+    this.unstreamedParked.clear()
     this.tick = s.tick
     this.cfg.seed = s.seed
     this.scriptNextId = s.scriptNextId
