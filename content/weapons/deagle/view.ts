@@ -74,13 +74,35 @@ export default {
       beam: {
         angle: 0.36,
         distance: 40,
-        intensity: 38,
-        decay: 1.15, // near-1 like the headlights: light down the path, not a blown-out muzzle
+        // A TORCH IS CARRIED, AND THAT IS WHAT SETS THESE TWO. The falloff
+        // was the headlights' 1.15 and the level was dialled at working
+        // range — fine for a lamp bolted to a bumper, wrong for one held
+        // 20 cm from a hand and half a metre from a hip, because 1/d^1.15
+        // is a cliff at those distances. Reported as the wielder being
+        // blown out in third person, and the arithmetic agrees: at 38/1.15
+        // the hand took **187** where a body at 8 m took 3.5, a 54× spread
+        // across one picture. No tone map survives that.
+        //
+        // 10/0.5 is the SAME light where it is doing its job and a ninth of
+        // it on the wielder: 3.5 at 8 m (unchanged, to the second decimal),
+        // 20 instead of 187 at the hand, and the ground pool at ~1.75 m
+        // drops 20 → 7.6, which is what stops it reading as a white hole
+        // punched in the tarmac. The far end gains a little (2.2 at 20 m
+        // against 1.2) — a flatter falloff is what a torch beam looks like
+        // anyway, and `distance` still closes it out at 40.
+        intensity: 10,
+        decay: 0.5,
         penumbra: 0.5,
         dir: [0, 0, -1],
         offset: [0, -0.052, -0.21],
         tint: TORCH_TINT,
         shadow: true,
+        // …and the beam can see the hand that holds it. See
+        // LampBeam.shadowNear: at the 0.5 default the arm is INSIDE the
+        // shadow camera's near plane, so it cannot occlude, and the cone
+        // goes through it to light the body behind — which is most of what
+        // "the light is coming from the wrong way" was.
+        shadowNear: 0.05,
         // Quarter of the default 1024 fill per frame, and the silhouette
         // SOFTENS into a bigger blur — the spook, cheaper. (The depth pass
         // draws every instanced pool unculled; resolution is the one

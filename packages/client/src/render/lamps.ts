@@ -31,6 +31,11 @@ const BEAM_OFFSET: V3 = [0, 0, -0.1]
  *  built lazily as bodies stream in, so the set of shadow-casting materials
  *  is still growing on the frame the truck first appears. */
 const BEAM_WARM_FRAMES = 8
+/** Default shadow-camera near plane (m) — a vehicle's, where nothing the beam
+ *  is meant to shadow is ever within half a metre of the lens and the tighter
+ *  range is worth the depth precision. A beam carried by a BODY overrides it
+ *  (LampBeam.shadowNear). */
+const BEAM_SHADOW_NEAR = 0.5
 
 export class LampSync {
   /** entityId → part id → last colour written, so an unchanged frame is free. */
@@ -141,7 +146,9 @@ export class LampSync {
         // (LampBeam.mapSize overrides — a hand torch runs 512 on purpose.)
         const ms = b.mapSize ?? 1024
         light.shadow.mapSize.set(ms, ms)
-        light.shadow.camera.near = 0.5
+        // The near plane is what a beam can SEE to shadow, and a hand torch
+        // needs to see much closer than a headlight — see LampBeam.shadowNear.
+        light.shadow.camera.near = b.shadowNear ?? BEAM_SHADOW_NEAR
         light.shadow.camera.far = b.distance ?? BEAM_DISTANCE
         // Same acne defences the sun uses: normalBias does the work, the
         // depth bias stays small (see defaultLights).

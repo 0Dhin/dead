@@ -5,13 +5,13 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-15.** `dev` and `main` are **the same commit**, and **the solo site is
-LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers,
-custom domain owned by `wrangler.jsonc` — CONTENT `1755a6861a59da01`, deployed
-after the weapon pass below. **The AO/mist fix below is in the working tree and
-not in either branch or the deploy**; it is view-only, so it does not move the
-stamp and wants nothing more than a redeploy.
-**786 tests** passing across six suites (+6 opt-in skipped), typecheck + check
+**2026-08-15.** **`dev` is two commits ahead of `main` and of the deploy** — the
+AO/mist fix and the carried-torch pass, both below, both **view-only**, so the
+CONTENT stamp is unmoved and shipping them is a redeploy and nothing else. **The
+solo site is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
+Workers, custom domain owned by `wrangler.jsonc` — CONTENT `1755a6861a59da01`,
+deployed after the weapon pass below.
+**790 tests** passing across six suites (+6 opt-in skipped), typecheck + check
 clean, goldens byte-identical, golden-parity 18/18. The stamp moved three times
 today — the weapon-handling pass below, the control scheme's two new
 `InputFrame` channels before it, the starting platform before that — so **a hub
@@ -1044,6 +1044,56 @@ meaningless. Three casters meant four full geometry passes per frame.
   scene like any surface (no per-bone emissive channel), so under a 0.22 fill
   the old red was simply black. They now hold a dull ember and FLARE when a
   beam crosses a face.
+
+### A CARRIED light is not a mounted one, and the torch was tuned as if it were
+
+**2026-08-15, from "the flashlight lights our character in a way that doesn't
+look natural — like it's coming from the wrong way, or over-lighting us."**
+Every number on the gun torches was inherited from the headlights, and a
+headlight's nearest subject is metres away. A torch is held **20 cm from a hand
+and half a metre from a hip**, which is exactly where `1/d^decay` stops being a
+falloff and becomes a cliff.
+
+**The arithmetic is the whole complaint.** At the shipped 38 / decay 1.15 the
+hand on the grip took **187** where a body at 8 m took **3.5** — a 54× spread
+inside one picture, which no tone map survives. **10 / decay 0.5** is the same
+light where it is working (3.5 at 8 m, to the second decimal) and a ninth of it
+on the wielder (20), and the ground pool at ~1.75 m drops 20 → 7.6, which is
+what stops it reading as a white hole punched in the tarmac. The rifle is the
+same move (44/1.1 → 11/0.5; its support hand on the forend went 165 → 20) and
+it had the worse case of the two.
+
+**And the beam could not see the hand holding it.** `shadow.camera.near` was a
+flat 0.5 m for every beam — right for a headlight, wrong for this: geometry
+nearer than the near plane is clipped out of the shadow map and therefore
+cannot occlude, so the cone went **through the arm** and lit the body behind
+it. That is the literal answer to "coming from the wrong way", and it is now
+`LampBeam.shadowNear` (0.05 on both guns) — one optional field on the beam
+contract, the same shape `mapSize` already has, and the **only** thing in this
+pass outside `content/`.
+
+**MEASURED, then WATCHED** (Chrome/WebGPU, third person, both guns). The
+before/after is the arm and the gun going from a white silhouette to legible
+metal, the pool going from a burnt disc to a soft one — and the arm now cutting
+its own shadow into its own beam, which it could not do before.
+
+**The bigger finding was NOT acted on, deliberately** — it is a design call and
+it was made: **the beam rides the gun's CARRY pose, and the carry poses point
+nowhere near the crosshair.** Measured live: the pistol's beam is **27.3° below
+the crosshair** against a cone half-angle of 20.6° (so the crosshair is outside
+its own beam — it lights your feet, `HOLD_TILT` −0.85 rad = 48.7° muzzle-down),
+and the rifle's is **61.6° off-axis**, up and across the body over your shoulder
+into the sky (`RIFLE_TILT` +0.52, `RIFLE_YAW` 0.75). Aiming resolves both to
+0.8°. The alternative — a lit gun rising onto the point-along-look pose that
+already exists for hip fire — was offered and declined: the carry poses stay.
+The torch is true to the BARREL, which is not the same promise as true to the
+crosshair, and `gun-flashlight.test.ts` says so now instead of claiming the
+opposite.
+
+**Two invariants a carried beam has and a mounted one does not**, both pinned:
+its wielder-to-subject exposure ratio (< 10; it was 54) and a shadow near plane
+that can take in the hand. Both are pure arithmetic on the beam spec, so they
+fail on a retune rather than on a screenshot nobody takes.
 
 ---
 
