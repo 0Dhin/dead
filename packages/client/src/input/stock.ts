@@ -64,7 +64,33 @@ export const STOCK_ACTIONS: readonly ActionSpec[] = [
   { id: 'jump', label: 'Jump / ascend', bit: Buttons.JUMP, contexts: FOOT, mode: 'hold', axis: { index: 1, sign: 1 } },
   { id: 'crouch', label: 'Crouch / descend', bit: Buttons.CROUCH, contexts: FOOT, mode: 'hold', axis: { index: 1, sign: -1 } },
   { id: 'sprint', label: 'Sprint', bit: Buttons.BOOST, contexts: FOOT, mode: 'hold' },
-  { id: 'interact', label: 'Interact', bit: Buttons.INTERACT, contexts: FOOT, mode: 'hold' },
+  /**
+   * A TAP ON THE KEYBOARD, A HOLD ON THE PAD — and the split is forced by the
+   * pad rather than chosen (`ActionModes`). Reload has to live on X, because
+   * X is where every shooter puts it and because the D-pad is the left thumb,
+   * which is busy steering; a pad with sixteen bound inputs has nowhere else
+   * to put a verb this frequent. So X carries both, the escalating way: tap
+   * reloads, hold interacts.
+   *
+   * It buys something back. Picking a weapon up off the floor and reloading
+   * the one in your hands are a step apart in this game, and the tap/hold
+   * split means you can no longer swap guns by mistake while reaching for a
+   * reload — which was the sharpest objection to sharing the button at all.
+   *
+   * `E` is untouched: a keyboard has the spare key, so it should not pay the
+   * pad's 320 ms.
+   */
+  { id: 'interact', label: 'Interact', bit: Buttons.INTERACT, contexts: FOOT, mode: { kbm: 'hold', pad: 'longPress' }, pair: ['reload'] },
+  /**
+   * RELOAD. `R` and `X` are the two most standardised inputs in the genre —
+   * a player presses both without deciding to — which is why they were worth
+   * the two collisions they cost (drop moved off R; interact moved onto the
+   * hold of X).
+   *
+   * A tap: the sim edge-detects it (`WielderCtx.reload`), so what the wire
+   * carries is a level like every other bit and a held key asks once.
+   */
+  { id: 'reload', label: 'Reload', bit: Buttons.RELOAD, contexts: FOOT, mode: 'tap', pair: ['interact', 'dropItem'] },
   { id: 'holster', label: 'Stow / draw', bit: Buttons.HOLSTER, contexts: FOOT, mode: 'hold' },
   { id: 'lights', label: 'Lights', bit: Buttons.LIGHT, contexts: FOOT, mode: 'hold' },
   { id: 'throwItem', label: 'Throw', bit: Buttons.THROW, contexts: FOOT, mode: 'hold' },
@@ -101,8 +127,26 @@ export const STOCK_ACTIONS: readonly ActionSpec[] = [
    * from the first frame — holding Q would stow AND then drop. Making the stow
    * fire on RELEASE instead would fix that and put ~60 ms in front of every
    * weapon draw, which is not a trade a shooter gets to make.
+   *
+   * That level rule is also why the pair it DOES sit in has to be chosen for
+   * direction: the tap half always fires on the way to the hold, so the tap
+   * must be the harmless one. Interact/reload on X is that shape; drop and
+   * throw on one key would not be, which is why they stay apart.
+   *
+   * It KEEPS `R`, as the hold — reload took the tap. That is the same pair
+   * the pad runs on `X`, which is the argument for it: one idiom, taught
+   * once. Tap the verb you use in a fight, hold the one you have to mean.
+   *
+   * Two other keys were tried first and both were already spoken for, which
+   * is what a scheme this full does to you: `B` is the build mode and `Z` is
+   * dead's own camera framing. Neither was caught by reading — `conflicts()`
+   * caught both, once it was made to.
+   *
+   * The pad keeps R3 rather than joining the X pair: it has the room, and a
+   * stick click is a fine home for a verb you have to mean. The "(hold)" is
+   * off the LABEL because the glyph carries it now.
    */
-  { id: 'dropItem', label: 'Drop (hold)', bit: Buttons.DROP, contexts: ITEMS, mode: 'longPress' },
+  { id: 'dropItem', label: 'Drop', bit: Buttons.DROP, contexts: ITEMS, mode: 'longPress', pair: ['reload'] },
 
   // --- reach: push and pull a held object. A scalar, not a bit, because it
   //     carries a magnitude and a direction that a bit cannot — and the rate
@@ -188,6 +232,8 @@ export const STOCK_BINDINGS: BindingTable = {
   // to G when the flashlight claimed F — throwing your only weapon is too
   // costly an action to share a key with a toggle you will spam.
   lights: [{ device: 'key', code: 'KeyF' }, { device: 'pad', code: PAD.DLEFT }],
+  // R and X — the genre's two, and both were taken (see the action table).
+  reload: [{ device: 'key', code: 'KeyR' }, { device: 'pad', code: PAD.X }],
   throwItem: [{ device: 'key', code: 'KeyG' }, { device: 'pad', code: PAD.DRIGHT }],
   emote: [{ device: 'key', code: 'KeyV' }, { device: 'pad', code: PAD.DUP }],
   flyToggle: [{ device: 'key', code: 'KeyX' }],

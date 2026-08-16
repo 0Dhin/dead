@@ -210,11 +210,33 @@ export const DEAD_SCHEME: ControlScheme = {
 }
 ```
 
-`ActionSpec` is `{ id, label, contexts, mode }` plus a PAYLOAD and two
+`ActionSpec` is `{ id, label, contexts, mode }` plus a PAYLOAD and three
 optionals. `glyph` is a per-device prompt symbol; `fixed` hides it from the
 rebinding screen (dev verbs, and the menu navigation a player could otherwise
 unbind and strand themselves behind). `mode` is `hold | tap | repeat |
-longPress`.
+longPress` — **or one of each per device** (`{ kbm, pad }`), because a keyboard
+has spare keys and a pad has none: interact is a tap on `E` and the HOLD of `X`,
+since reload has to have the tap of `X` and a keyboard should not pay for that.
+
+**Two verbs may share one input as an ESCALATING PAIR** — one on the tap, one
+on the hold — and `pair` is how they say so: both halves name each other, and
+exactly one must be the `longPress`. Declare it or `conflicts()` will report the
+overlap, which is the point. The rule used to be inferred from the modes alone
+and that made it blind: `dropItem` was moved onto `B`, which the build mode
+already owned, and nothing said a word because one of the two happened to be a
+hold. Two shipped pairs today, one idiom: `R` reloads and holds to drop, `X`
+reloads and holds to interact.
+
+Two things the pair cannot be talked out of, both from `bits()` sending a LEVEL
+rather than an event:
+
+- **The tap half fires on the way to the hold.** Holding `X` to board a truck
+  starts a reload first. It has to be harmless in that direction, which is why
+  the tap is always the recoverable verb — and why throw and drop can never be
+  a pair, whichever way round you put them.
+- **A hold is part of the glyph, not the label.** `map.glyph()` prints
+  `R hold`, so the rebinding screen's uniqueness rule stays honest without
+  knowing anything about pairs.
 
 **The payload says how the action reaches `InputFrame`** ([ADR 0021](decisions/0021-a-mode-owns-its-inputs.md)),
 and there are exactly three because the frame has exactly three shapes:

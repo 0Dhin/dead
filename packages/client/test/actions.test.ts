@@ -402,7 +402,13 @@ describe('rebinding', () => {
     expect(h.map.glyph('lights', 'kbm')).toBe('F')
     expect(h.map.glyph('lights', 'pad')).toBe('D-Left')
     expect(h.map.glyph('interact', 'kbm')).toBe('E')
-    expect(h.map.glyph('interact', 'pad')).toBe('X')
+    // A HOLD IS PART OF THE INPUT. Interact is a tap on the keyboard and the
+    // long half of X on the pad, so the two devices genuinely print different
+    // things — and the pad's has to say so, because `reload` sits on the tap
+    // of that same button.
+    expect(h.map.glyph('interact', 'pad')).toBe('X hold')
+    expect(h.map.glyph('reload', 'pad')).toBe('X')
+    expect(h.map.glyph('reload', 'kbm')).toBe('R')
     expect(h.map.glyph('sprint', 'kbm')).toBe('L Shift')
     expect(h.map.glyph('fire', 'kbm')).toBe('LMB')
   })
@@ -546,6 +552,67 @@ describe('a mode owns its inputs', () => {
   })
 })
 
+describe('one button, two verbs — the escalating pair', () => {
+  /**
+   * X reloads on a tap and interacts on a HOLD, and the pair is what lets a
+   * pad with sixteen bound inputs carry a seventeenth verb. ADR 0021 designed
+   * the idiom and nothing had used it, so nothing supported it either: it was
+   * reported as a collision and drawn as two rows with the same glyph.
+   */
+  it('is not a conflict, because only one half is the hold', () => {
+    const b = new Bindings(STOCK_BINDINGS)
+    expect(b.conflicts('reload', { device: 'pad', code: PAD.X }, STOCK_ACTIONS).map((s) => s.id)).toEqual([])
+    expect(b.conflicts('interact', { device: 'pad', code: PAD.X }, STOCK_ACTIONS).map((s) => s.id)).toEqual([])
+  })
+
+  it('still reports two TAPS on one input, which is a real collision', () => {
+    // The exemption is about the escalating pair, not about sharing a button.
+    // `holster` is a tap like `reload`, so putting it on X must still shout.
+    const b = new Bindings(STOCK_BINDINGS)
+    b.rebind('holster', { device: 'pad', code: PAD.X })
+    expect(b.conflicts('holster', { device: 'pad', code: PAD.X }, STOCK_ACTIONS).map((s) => s.id)).toContain('reload')
+  })
+
+  it('reports an UNDECLARED tap/hold overlap, which is how one got through', () => {
+    // The first version exempted any tap/hold overlap it found, and that made
+    // it blind: `dropItem` (a hold) was moved onto `B`, which `buildMode` (a
+    // tap) already owned, and nothing said a word. A pair is a decision, so
+    // both halves have to name each other before the exemption applies.
+    const b = new Bindings(STOCK_BINDINGS)
+    b.rebind('dropItem', { device: 'key', code: 'KeyB' })
+    expect(
+      b.conflicts('dropItem', { device: 'key', code: 'KeyB' }, STOCK_ACTIONS).map((s) => s.id),
+      'an accidental overlap was waved through as a pair',
+    ).toContain('buildMode')
+  })
+
+  it('gives the tap to a tap and the hold to a hold, on the same button', () => {
+    const h = harness()
+    h.pad.press(PAD.X)
+    h.step(100)
+    expect(h.map.bits() & Buttons.RELOAD, 'the tap did not reload').toBe(Buttons.RELOAD)
+    expect(h.map.bits() & Buttons.INTERACT, 'a tap interacted').toBe(0)
+    h.step(300) // past LONG_PRESS_MS 320
+    expect(h.map.bits() & Buttons.INTERACT, 'the hold never interacted').toBe(Buttons.INTERACT)
+  })
+
+  it('does not make the KEYBOARD pay the pad’s hold', () => {
+    // The mode is per-device for exactly this reason: a keyboard has the spare
+    // key, so `E` stays a press. ADR 0021 refused to put 320 ms in front of a
+    // verb a player uses constantly, and this is that refusal held.
+    const h = harness()
+    h.keys.add('KeyE')
+    h.step(16)
+    expect(h.map.bits() & Buttons.INTERACT, 'E became a hold').toBe(Buttons.INTERACT)
+  })
+
+  it('reaches every non-dev sim verb from a gamepad, reload included', () => {
+    const b = new Bindings(STOCK_BINDINGS)
+    const onPad = b.for('reload').some((x) => classOf(x) === 'pad')
+    expect(onPad, 'a pad player cannot reload').toBe(true)
+  })
+})
+
 describe('a long press guards what a tap should not do', () => {
   it('fires only after the threshold, and only once', () => {
     // Dropping is the one item verb you cannot take back in a hurry, so it
@@ -554,9 +621,11 @@ describe('a long press guards what a tap should not do', () => {
     const h = harness()
     h.keys.add('KeyR')
     h.step(100)
-    expect(h.map.bits(), 'a tap dropped the weapon').toBe(0)
+    // R is the tap of RELOAD and the hold of DROP — the same pair the pad runs
+    // on X. What must not happen is the drop arriving on the tap.
+    expect(h.map.bits() & Buttons.DROP, 'a tap dropped the weapon').toBe(0)
     h.step(100)
-    expect(h.map.bits()).toBe(0)
+    expect(h.map.bits() & Buttons.DROP).toBe(0)
     h.step(200) // past LONG_PRESS_MS 320
     expect(h.map.pressed('dropItem')).toBe(true)
     h.step(100)
@@ -572,7 +641,7 @@ describe('a long press guards what a tap should not do', () => {
       h.keys.delete('KeyR')
       h.step(16)
     }
-    expect(h.map.bits(), 'three taps became a hold').toBe(0)
+    expect(h.map.bits() & Buttons.DROP, 'three taps became a hold').toBe(0)
   })
 })
 

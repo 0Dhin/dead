@@ -7,7 +7,7 @@
  * asserts a whole control scheme in a millisecond.
  */
 
-import { ContextStack, LONG_PRESS_MS, type ActionSpec, type DeviceKind } from './actions'
+import { ContextStack, LONG_PRESS_MS, modeFor, type ActionSpec, type DeviceKind } from './actions'
 import { bindingLabel, classOf, type Binding, type Bindings } from './bindings'
 import type { GamepadReader } from './gamepad'
 
@@ -29,8 +29,10 @@ export class ActionMap {
    *  one frame, and a second read must not cost a second device poll. */
   private readonly strength = new Map<string, number>()
   /** ms each action's input has been physically down — the clock a
-   *  `longPress` counts against. Keyed by ACTION rather than by input, so two
-   *  actions sharing one button each get their own. */
+   *  `longPress` counts against. Keyed by ACTION **and DEVICE**, so two
+   *  actions sharing one button each get their own, and a verb that is a tap
+   *  on the keyboard and a hold on the pad counts only the hand that is
+   *  actually holding it. */
   private readonly downFor = new Map<string, number>()
   /** Last `contexts.rev` seen, for the edge suppression in `update()`. */
   private ctxRev = 0
@@ -75,18 +77,11 @@ export class ActionMap {
     this.strength.clear()
     for (const s of this.specs) {
       const live = this.contexts.live(s)
-      const power = live ? this.read(s) : 0
-      if (s.mode === 'longPress') {
-        // Only a long press keeps a clock — every other mode answers from this
-        // frame alone, and timing all thirty actions to serve one would be
-        // thirty map writes a frame for nothing. The clock counts the PHYSICAL
-        // hold, so a press that spans a context switch is not silently
-        // restarted and one released while shadowed does not resume counting.
-        const held = power > 0 ? (this.downFor.get(s.id) ?? 0) + dtMs : 0
-        if (held > 0) this.downFor.set(s.id, held)
-        else this.downFor.delete(s.id)
-        if (held < LONG_PRESS_MS) continue
-      }
+      // PER DEVICE, because a verb may read differently on each (see
+      // `ActionModes`): interact is a tap on E and a hold on X. The two are
+      // gated separately and the strongest survivor wins, so a keyboard press
+      // is never held to the pad's threshold or the other way round.
+      const power = Math.max(this.gate(s, 'kbm', live, dtMs), this.gate(s, 'pad', live, dtMs))
       if (!live || power <= 0) continue
       this.now.add(s.id)
       this.strength.set(s.id, power)
@@ -111,8 +106,28 @@ export class ActionMap {
   }
 
   /**
+   * One device's contribution to this action, after that device's own mode
+   * has had its say — which today means the `longPress` clock and nothing
+   * else. 0 when the device is not asking, or not asking for long enough.
+   */
+  private gate(s: ActionSpec, kind: DeviceKind, live: boolean, dtMs: number): number {
+    const power = live ? this.read(s, kind) : 0
+    if (modeFor(s.mode, kind) !== 'longPress') return power
+    // Only a long press keeps a clock — every other mode answers from this
+    // frame alone, and timing all thirty actions to serve one would be thirty
+    // map writes a frame for nothing. The clock counts the PHYSICAL hold, so a
+    // press that spans a context switch is not silently restarted and one
+    // released while shadowed does not resume counting.
+    const key = `${s.id}:${kind}`
+    const held = power > 0 ? (this.downFor.get(key) ?? 0) + dtMs : 0
+    if (held > 0) this.downFor.set(key, held)
+    else this.downFor.delete(key)
+    return held < LONG_PRESS_MS ? 0 : power
+  }
+
+  /**
    * How hard this action is being asked for, 0..1 — the strongest of its
-   * bindings.
+   * bindings on `kind`.
    *
    * One reader for both questions, because "is it down" is just "is it above
    * zero": two readers would be two chances for a boolean path and an analog
@@ -126,10 +141,11 @@ export class ActionMap {
    * Firing a gun at 30 % strength means nothing; accelerating at 30 % is the
    * entire point.
    */
-  private read(s: ActionSpec): number {
+  private read(s: ActionSpec, kind: DeviceKind): number {
     const analog = s.axis !== undefined
     let best = 0
     for (const b of this.bindings.for(s.id)) {
+      if (classOf(b) !== kind) continue
       let v = 0
       switch (b.device) {
         case 'key':
@@ -234,7 +250,14 @@ export class ActionMap {
     const explicit = spec.glyph?.[kind]
     if (explicit) return explicit
     const b = this.bindingsFor(id, kind)[0]
-    return b ? bindingLabel(b) : ''
+    if (!b) return ''
+    // A HOLD IS PART OF THE INPUT, not of the label. Two verbs may share one
+    // button as an escalating pair (ADR 0021) — X reloads on a tap and
+    // interacts on a hold — and a row or a prompt printing bare "X" for both
+    // would be describing a collision rather than a pair. It also keeps the
+    // uniqueness rule honest: the two glyphs genuinely differ, because the
+    // two inputs genuinely do.
+    return modeFor(spec.mode, kind) === 'longPress' ? `${bindingLabel(b)} hold` : bindingLabel(b)
   }
 
   /** The bindings for one action on one device — what a rebind row shows. */

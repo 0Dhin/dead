@@ -73,6 +73,23 @@ export type DeviceKind = 'kbm' | 'pad'
  */
 export type ActionMode = 'hold' | 'tap' | 'repeat' | 'longPress'
 
+/**
+ * How an action reads its input, **per device where the two must differ**.
+ *
+ * Not a convenience: it is the same fact ADR 0022 split the Controls screen
+ * over. A keyboard has spare keys and a pad has none, so a verb that gets its
+ * own key can be a tap there and still have to share a face button here.
+ * Interact is the case — a tap on `E`, a HOLD on `X`, because `X` is also the
+ * only button reload can sensibly live on and reload is the more frequent of
+ * the two. Written as one mode when both devices agree, which is almost all of
+ * them.
+ */
+export type ActionModes = ActionMode | Readonly<Record<DeviceKind, ActionMode>>
+
+/** This action's mode on one device. */
+export const modeFor = (m: ActionModes, kind: DeviceKind): ActionMode =>
+  typeof m === 'string' ? m : m[kind]
+
 /** ms an input must be held before a `longPress` action goes live. Long
  *  enough not to fire on a deliberate tap (~120 ms at the slow end), short
  *  enough that a player who means it does not think the button is broken. */
@@ -112,13 +129,31 @@ export interface ActionSpec {
   /** Contexts this action is live in. An action live in no active context is
    *  simply not read. */
   readonly contexts: readonly string[]
-  readonly mode: ActionMode
+  readonly mode: ActionModes
   /** Per-device display glyph, for prompts. Falls back to the bound input's
    *  own name when absent. */
   readonly glyph?: Partial<Record<DeviceKind, string>>
   /** Hidden from the rebinding screen — dev-only verbs, and the fixed menu
    *  navigation that would strand a player if they unbound it. */
   readonly fixed?: boolean
+  /**
+   * The actions this one deliberately shares an input with, as the ESCALATING
+   * PAIR (ADR 0021): one verb on the tap, the other on the hold. Both halves
+   * name each other, and exactly one of them must be the `longPress` — a pair
+   * of taps on one input is a collision however it is labelled.
+   *
+   * A LIST because one verb can be the tap half of two different pairs on two
+   * different devices: reload is the tap of `R` (drop on the hold) and of `X`
+   * (interact on the hold), which is one idiom taught once and reused.
+   *
+   * **Declared rather than inferred, and that is the whole point.** Letting
+   * `conflicts()` exempt any tap/hold overlap it happened to find made it
+   * blind to real ones: `dropItem` was moved onto `B`, which the build-mode
+   * toggle already owned, and the collision went unreported because one of
+   * the two happened to be a hold. A pair is a design decision, so it has to
+   * be written down as one.
+   */
+  readonly pair?: readonly string[]
 }
 
 /**

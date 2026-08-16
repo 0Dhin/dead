@@ -236,6 +236,15 @@ export interface WielderCtx {
    *  frames and older callers omit it, which reads as "no press". */
   light?: boolean
   /**
+   * Reload-press this tick (R), edge-detected by the pawn — optional for the
+   * same reason `light` is: only the holder's live drive supplies it.
+   *
+   * A REQUEST, not a command. The item owns whether it has anything to
+   * reload, whether it is already busy, and how long it takes; a gun with a
+   * full magazine is expected to do nothing at all with this, silently.
+   */
+  reload?: boolean
+  /**
    * You are being PUT AWAY this tick — holstered, slung, or stowed by a
    * traversal move that needs the hands.
    *

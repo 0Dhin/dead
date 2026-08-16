@@ -75,7 +75,20 @@ const HIP_SPREAD = 0.028
 const AIM_SPREAD = 0.004 // near-true aimed — rifle-tight, not laser (deagle keeps the 0)
 const MOVE_BLOOM = 0.004
 const MAG_SIZE = 30
-const RELOAD_TICKS = 90 // ~1.5 s
+// Two lengths — the deagle's entity has the full why. The rifle pays more for
+// both (it is a longer gun with a longer magazine) and more again for running
+// dry, where the bolt has to be released on top of the swap.
+const RELOAD_TICKS = 90 // ~1.5 s — a tactical magazine change
+const RELOAD_EMPTY_TICKS = 120 // ~2.0 s — dry: plus the bolt
+const RELOAD_EASE = 8
+// The reload pose: the rifle comes off the across-the-body carry, squares up
+// a little and rolls the magwell out to meet the support hand. Less cant than
+// the pistol's — a rifle is worked with two hands and barely turns.
+const RELOAD_HOLD: V3 = [0.02, 0.14, -0.3]
+const RELOAD_HOLD_CROUCHED: V3 = [0.02, 0.035, -0.34] // rides the centre sink like the carry
+const RELOAD_YAW = 0.34 // squared up from RIFLE_YAW's 0.75 across the body
+const RELOAD_TILT = -0.22 // muzzle just below level
+const RELOAD_CANT = 0.5 // magwell over toward the off hand
 const FALLOFF = { falloffNear: 35, falloffFar: 120, falloffFloor: 0.65 }
 
 // The rifle's own action namespace (per-def).
@@ -99,14 +112,25 @@ interface RifleState {
   shotHit: number
   mag: number
   reload: number
+  /** …and the length this one was started at — two lengths, and the pose
+   *  needs the fraction (the deagle has the why). */
+  reloadLen: number
   /** Flashlight latch (F) — OFF at spawn, persists through stow/drop like
    *  the mag (the deagle has the full why). */
   light: boolean
 }
 
+/** The reload's pose weight — a pure function of the countdown, ramping in
+ *  and out over RELOAD_EASE. The deagle's entity has the why. */
+function reloadWeight(reload: number, len: number): number {
+  if (reload <= 0 || len <= 0) return 0
+  const elapsed = Math.max(0, len - reload)
+  return smoothstep(Math.min(1, elapsed / RELOAD_EASE, reload / RELOAD_EASE))
+}
+
 /** Carry↔shoulder pin — shared by onUse (holder, + recoil/draw) and
  *  onDerivePlacement (remotes, recoil-free), so both agree. */
-function pinPose(bodyPos: V3, yawQ: Q4, look: Q4, crouched: boolean, aimW: number, hipW: number, recoil: number, tick: number): { pos: V3; rot: Q4 } {
+function pinPose(bodyPos: V3, yawQ: Q4, look: Q4, crouched: boolean, aimW: number, hipW: number, recoil: number, tick: number, reloadW = 0): { pos: V3; rot: Q4 } {
   let holdRot = qMul(yawQ, qMul(qAxisAngle([0, 1, 0], RIFLE_YAW), qAxisAngle([1, 0, 0], RIFLE_TILT + recoil * 0.3)))
   let holdPos = vAdd(bodyPos, qRotate(yawQ, crouched ? RIFLE_HOLD_CROUCHED : RIFLE_HOLD))
   if (hipW > 0) {
@@ -122,7 +146,17 @@ function pinPose(bodyPos: V3, yawQ: Q4, look: Q4, crouched: boolean, aimW: numbe
   const shoulder = vAdd(bodyPos, qRotate(yawQ, crouched ? AIM_SHOULDER_CROUCHED : AIM_SHOULDER))
   const aimPos = vAdd(shoulder, qRotate(aimRot, vAdd(AIM_EXTEND, [0, 0, recoil * 0.06])))
   const blend = smoothstep(aimW)
-  return { pos: vLerp(holdPos, aimPos, blend), rot: qNlerp(holdRot, aimRot, blend) }
+  const pos = vLerp(holdPos, aimPos, blend)
+  const rot = qNlerp(holdRot, aimRot, blend)
+  if (reloadW <= 0) return { pos, rot } // …and the untouched pose stays byte-identical
+  // OUTSIDE the hip↔aim blend, like the deagle's: the reload should read the
+  // same whichever stance you asked from.
+  const reloadRot = qMul(
+    qMul(yawQ, qAxisAngle([0, 1, 0], RELOAD_YAW)),
+    qMul(qAxisAngle([1, 0, 0], RELOAD_TILT), qAxisAngle([0, 0, 1], RELOAD_CANT)),
+  )
+  const reloadPos = vAdd(bodyPos, qRotate(yawQ, crouched ? RELOAD_HOLD_CROUCHED : RELOAD_HOLD))
+  return { pos: vLerp(pos, reloadPos, reloadW), rot: qNlerp(rot, reloadRot, reloadW) }
 }
 
 export default defineEntity({
@@ -173,6 +207,7 @@ export default defineEntity({
     mag: MAG_SIZE,
     magSize: MAG_SIZE, // static, but the HUD contract reads it generically
     reload: 0,
+    reloadLen: 0,
     light: false, // flashlight ships OFF — the player asks for it
   }),
   onUse: (ctx: Ctx, w: WielderCtx): void => {
@@ -216,6 +251,14 @@ export default defineEntity({
     if (w.light) st.light = !st.light
     ctx.setAnim(0, st.light ? WeaponFlags.LIGHT : 0)
 
+    // R: reload EARLY — the deagle's entity has the three silent refusals and
+    // why a refused press is better than a queued one.
+    if (w.reload && st.mag < MAG_SIZE && st.reload === 0 && st.drawTicks === 0) {
+      st.reloadLen = st.mag === 0 ? RELOAD_EMPTY_TICKS : RELOAD_TICKS
+      st.reload = st.reloadLen
+      ctx.triggerAnim(ACTION_RELOAD)
+    }
+
     st.recoil *= RECOIL_DECAY
     // Snap the geometric tails to their limits: the ease never reaches them,
     // so a resting gun otherwise multiplies denormals forever and its state
@@ -232,7 +275,7 @@ export default defineEntity({
     if (st.hipW < 1e-4) st.hipW = 0
     else if (st.hipW > 1 - 1e-4) st.hipW = 1
 
-    const base = pinPose(w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, st.hipW, st.recoil, ctx.tick)
+    const base = pinPose(w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, st.hipW, st.recoil, ctx.tick, reloadWeight(st.reload, st.reloadLen))
     let pos = base.pos
     let rot = base.rot
     if (st.drawTicks > 0) {
@@ -248,15 +291,17 @@ export default defineEntity({
 
     if (st.fireCooldown > 0) st.fireCooldown--
     if (st.reload > 0) {
-      // Last-round reloads start at RELOAD_TICKS+1 and announce HERE, one
-      // tick after the shot (same-tick would stomp the FIRE edge on the lane).
-      if (st.reload === RELOAD_TICKS + 1) ctx.triggerAnim(ACTION_RELOAD)
+      // Last-round reloads start one tick LONG and announce HERE, one tick
+      // after the shot (same-tick would stomp the FIRE edge on the lane).
+      if (st.reload === st.reloadLen + 1) ctx.triggerAnim(ACTION_RELOAD)
       if (--st.reload === 0) st.mag = MAG_SIZE
     }
     // FULL-AUTO: no edge detect — a held trigger fires on every cooldown beat.
     if (w.use && st.fireCooldown === 0 && st.reload === 0) {
       if (st.mag === 0) {
-        st.reload = RELOAD_TICKS
+        // A dry trigger is still a player asking to reload (deagle's why).
+        st.reloadLen = RELOAD_EMPTY_TICKS
+        st.reload = st.reloadLen
         ctx.triggerAnim(ACTION_RELOAD)
       } else {
         st.fireCooldown = FIRE_COOLDOWN_TICKS
@@ -285,7 +330,10 @@ export default defineEntity({
         st.shotTo = res.to
         st.shotHit = res.hit
         ctx.triggerAnim(ACTION_FIRE)
-        if (st.mag === 0) st.reload = RELOAD_TICKS + 1
+        if (st.mag === 0) {
+          st.reloadLen = RELOAD_EMPTY_TICKS
+          st.reload = st.reloadLen + 1
+        }
       }
     }
   },
@@ -296,7 +344,8 @@ export default defineEntity({
     st.aimW += ((w.aim ? 1 : 0) - st.aimW) * AIM_EASE
     if (st.aimW < 1e-4) st.aimW = 0
     else if (st.aimW > 1 - 1e-4) st.aimW = 1
-    // hipW 0: point-shoot is holder-only flourish, like recoil and the draw.
+    // hipW 0 and reloadW 0: holder-only flourishes, like recoil and the draw
+    // — the deagle's entity has why a replica cannot see the reload yet.
     return pinPose(w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, 0, 0, ctx.tick)
   },
 })

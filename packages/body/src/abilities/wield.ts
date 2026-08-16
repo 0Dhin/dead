@@ -84,6 +84,11 @@ export const runWield = (
           aim: aiming,
           drop,
           light: pressed(Buttons.LIGHT),
+          // EDGE, not level — the item starts a countdown off this, and a
+          // level would restart it every tick for as long as a finger rests
+          // on the key. Same shape as LIGHT, and the same bug the slot digit
+          // had before it was edge-detected (ADR 0021's review pass).
+          reload: pressed(Buttons.RELOAD),
         })
         if (drop) {
           st.weapon = null // the item tossed itself; back to bare hands

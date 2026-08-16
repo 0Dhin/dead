@@ -5,13 +5,13 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-15.** **`dev` is two commits ahead of `main` and of the deploy** — the
-AO/mist fix and the carried-torch pass, both below, both **view-only**, so the
-CONTENT stamp is unmoved and shipping them is a redeploy and nothing else. **The
-solo site is LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on
-Workers, custom domain owned by `wrangler.jsonc` — CONTENT `1755a6861a59da01`,
-deployed after the weapon pass below.
-**790 tests** passing across six suites (+6 opt-in skipped), typecheck + check
+**2026-08-15.** **`dev` is ahead of `main` and of the deploy** by three: the
+AO/mist fix, the carried-torch pass (both view-only) and **RELOAD**, which moves
+the stamp to **`8ed9f18ae56604dd`** — so a hub or a tab still up wants a restart,
+and the deploy is a rebuild rather than a redeploy. **The solo site is LIVE at
+[dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers, custom
+domain owned by `wrangler.jsonc` — still serving CONTENT `1755a6861a59da01`.
+**803 tests** passing across six suites (+6 opt-in skipped), typecheck + check
 clean, goldens byte-identical, golden-parity 18/18. The stamp moved three times
 today — the weapon-handling pass below, the control scheme's two new
 `InputFrame` channels before it, the starting platform before that — so **a hub
@@ -151,6 +151,97 @@ this change — which is the point of reviewing a mechanism rather than a diff.
   the confusion the per-mode grouping exists to remove. The direction is in
   the label now (`↑ ↓ ← →`), and the invariant is a test: **no two rows in one
   group may show the same glyph.**
+
+### RELOAD, and the two collisions it was worth
+
+**2026-08-15 · asked for as "we don't have a reload and we need one".** The
+state machine was already there and had been since the guns shipped — a
+magazine, a countdown, an auto-reload on a dry trigger, and an `ACTION_RELOAD`
+both `view.ts` files already played the mag-click off. What was missing was a
+way to ask EARLY, with rounds still in it, which is the only thing a reload
+button adds: the deagle's own comment said *"auto — no reload button exists
+yet"*, and `docs/combat-feel.md` had it ranked sixth.
+
+**`Buttons.RELOAD` (bit 12) → `WielderCtx.reload` → the item decides.** The
+pawn edge-detects it with the `pressed()` it already has, which is not optional:
+a level read restarts the countdown every tick and the magazine never lands —
+the held-digit bug from ADR 0021's review pass, wearing a different hat. No
+protocol change: bits 0–11 were used, 12 was free, and the input frame rides the
+reliable lane as JSON, so **v7 stands**.
+
+**TWO reload lengths, and the split is the feature.** Topping up is a magazine
+swap; running dry is a swap plus racking the slide (deagle 1.1 → 1.5 s, rifle
+1.5 → 2.0). That difference is the whole decision the button buys — reload in
+a gap you chose, or fight it down to nothing and pay more — and it does not
+exist at all while the only way to reload is to run out. Three silent refusals:
+a full magazine, a reload already running, and the draw sweep. Refused rather
+than QUEUED, because a queued reload fires at a moment the player has stopped
+asking for.
+
+**The pose is a PIN, not an animation**, and that is the part worth copying.
+The gun pins its own body every tick and the rig's hand chases wherever it
+streams — the route the draw sweep and the hip-point already take — so the
+reload is a `reloadW` blend that pulls the gun in and rolls the magwell out to
+the off hand. No anim lane, no clip, nothing on the wire. Guarded `if (reloadW
+> 0)` like `hipW`, which is what keeps the goldens byte-identical, and a pure
+function of the countdown so nothing has to be carried between frames.
+
+**R and X, and both were taken.** They are the genre's two reload inputs and a
+player presses them without deciding to, which is what made them worth a
+collision each. Both resolved the same way — the verb that was there moved onto
+the **HOLD of the same input** (`ActionSpec.pair`): `R` reloads and holds to
+drop, `X` reloads and holds to interact. One idiom, taught once. On the pad
+that also means interact is a hold, which is what every console shooter does and
+which buys something back: **you can no longer swap guns by mistake while
+reaching for a reload.**
+
+**ADR 0021 designed that pair and nothing had ever used it, so nothing
+supported it.** Three gaps, all found by the gates rather than by reading:
+
+- **`conflicts()` never looked at `mode`**, so the pair was reported as a clash
+  and `actions.test.ts` failed outright.
+- **The glyph printed bare `X` on both rows.** A hold is part of the INPUT, not
+  of the label — `map.glyph()` prints `X hold` now, which also means the
+  screen's uniqueness rule stays honest without knowing about pairs.
+- **Mode had to become per-device.** A keyboard has the spare key and should not
+  pay the pad's 320 ms, so interact is `{ kbm: 'hold', pad: 'longPress' }` —
+  the same fact ADR 0022 split the Controls screen over.
+
+**And the first version of the exemption was wrong in the most useful way.** It
+let `conflicts()` wave through ANY tap/hold overlap, which made it blind: drop
+was moved onto `B` — the build mode's key — and nothing said a word, because
+one of the two happened to be a hold. `Z` was the next try and that is dead's
+camera framing. **The gate caught both once it was made to.** A pair is a design
+decision, so both halves have to NAME each other before the exemption applies.
+
+**What the level rule forbids, and it is not a detail.** `bits()` sends a LEVEL,
+not an event, so the tap half always fires on the way to the hold: holding X to
+board a truck starts a reload first (it freezes when the weapon stows and
+resumes on the draw — existing behaviour). That is survivable only with the
+recoverable verb on the tap, which is why throw and drop can never be a pair
+whichever way round you put them. It is also why the plan's proposed
+`shortPress` mode was DROPPED: a bit true for one frame is exactly the
+single-frame pulse `bits()`'s own comment says must not be sent.
+
+**+9 tests**, driven through a real pawn holding a real gun rather than at the
+item's seam, because most of what can go wrong is on the way in. The HUD needed
+nothing — `createApp` already fed it `reloading` from the countdown, and
+`ammo.view.ts` already drops the readout a tier and relabels it.
+
+**NOT SEEN, and this one is a pose I authored blind.** The tab would not hold
+foreground (`WebGPU Device Lost: a valid external Instance reference no longer
+exists` — the same wall a previous session hit), so the reload pose has never
+been on a screen. The numbers are first guesses off the carry poses. **The pad
+pair is unheld too**, and it is the half a player feels: whether hold-X-to-board
+reads as deliberate or as broken is not a headless question.
+
+**One real gap, and it is deliberate.** The reload pose is HOLDER-ONLY, like
+`hipW` and recoil — a remote player's reload is audible (the action lane carries
+it) and invisible. It is where it is because of what a replica can see: the
+derive path is fed the WIELDER's replicated animFlags and nothing of the item's
+own, and script state does not ride the state lane at all. Closing it means a
+way to read an item's own replicated flags, and `setAnim`'s contract currently
+says sim logic must never — which is an ADR, not a line.
 
 ### WEAPON HANDLING: one path into the hands, one path out
 

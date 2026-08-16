@@ -179,6 +179,8 @@ question with the affordances it has:
 |---|---|---|
 | Pick an item | **D-Down** cycles to the next occupied slot | 1 / 2 / 3 |
 | Drop it | **hold R3** | hold R |
+| Reload | **tap X** | R |
+| Interact | **hold X** | E |
 
 Two things worth knowing before moving either:
 
@@ -189,6 +191,17 @@ Two things worth knowing before moving either:
   than a way to save a button: it is the one item verb you cannot take back in
   a hurry. On R3 it earns its keep twice, since an accidental stick click then
   does nothing at all.
+- **RELOAD took the tap of both of them**, which is the one place this scheme
+  spends a collision deliberately. `R` and `X` are the genre's two reload
+  inputs and a player presses them without deciding to, so the verb that has to
+  be free of thought got them and the two verbs already there moved onto the
+  HOLD of the same input (`ActionSpec.pair`). On the pad that also means
+  interact is a hold — which is what every console shooter does, and which buys
+  something back: you can no longer swap guns by mistake while reaching for a
+  reload. **The tap half fires on the way to the hold**, so holding X to board
+  a truck starts a reload first; it freezes when the weapon stows and resumes
+  on the draw, which is why the pair is only ever safe with the recoverable
+  verb on the tap.
 
 **The digit row was not free** — `ToolController` held it unconditionally for
 grab/place/delete. Building is a mode now (`build`, on `B`), so the digits

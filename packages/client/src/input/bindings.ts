@@ -13,7 +13,7 @@
  * game's identity; this file is the mechanism that reads one.
  */
 
-import type { ActionSpec, DeviceKind } from './actions'
+import { modeFor, type ActionSpec, type DeviceKind } from './actions'
 import { padLabel } from './pad-layout'
 
 export type BindDevice = 'key' | 'mouse' | 'pad' | 'stick'
@@ -244,10 +244,26 @@ export class Bindings {
   conflicts(actionId: string, binding: Binding, specs: readonly ActionSpec[]): ActionSpec[] {
     const self = specs.find((s) => s.id === actionId)
     if (!self) return []
+    const kind = classOf(binding)
     const out: ActionSpec[] = []
     for (const s of specs) {
       if (s.id === actionId) continue
       if (!s.contexts.some((c) => self.contexts.includes(c))) continue
+      // A DECLARED ESCALATING PAIR IS NOT A CLASH (ADR 0021): one verb on the
+      // tap and another on the hold is exactly what lets a pad with no spare
+      // button carry two, and the idiom was designed here and then reported
+      // as a collision by this function, which never looked at `mode`.
+      //
+      // BOTH halves must name each other (`ActionSpec.pair`) and exactly one
+      // must be the hold ON THIS DEVICE — a verb can be a tap on one and a
+      // hold on the other, and two taps on one input is a real collision
+      // however the rows are labelled. Exempting any tap/hold overlap instead
+      // of a declared one is what let `dropItem` land silently on the build
+      // key; the declaration is what makes an accident stay an accident.
+      const paired = (self.pair?.includes(s.id) ?? false) && (s.pair?.includes(self.id) ?? false)
+      const holdSelf = modeFor(self.mode, kind) === 'longPress'
+      const holdOther = modeFor(s.mode, kind) === 'longPress'
+      if (paired && holdSelf !== holdOther) continue
       if (this.for(s.id).some((b) => sameBinding(b, binding))) out.push(s)
     }
     return out
