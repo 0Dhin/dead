@@ -198,9 +198,13 @@ matter here:
    ([MoCap Online](https://mocaponline.com/blogs/mocap-news/first-person-animation-guide)).
    The inertia we have is tuned to be nearly invisible at third-person scale.
 
-**What shipped: 1 and 4.** 2, 3 and 5 are still owed, and 2 and 3 are the ones
-that stop the weapon poking through a wall — the viewmodel is placed in front
-of the camera but nothing yet keeps it in front of the WORLD.
+**What shipped: 1 and 4** ([ADR 0025](decisions/0025-first-person-is-a-different-pose.md)).
+2, 3 and 5 are still owed, and 2 and 3 are the ones that stop the weapon poking
+through a wall — the viewmodel is placed in front of the camera but nothing yet
+keeps it in front of the WORLD. On 5, note that first person currently gets **no
+weapon inertia at all**, not merely the wrong amount: the lag lives in
+`mountWeapon`, which the viewmodel short-circuits, and first person is where it
+would be most visible.
 
 Two things learned tuning it, both the same shape as the third-person lessons:
 
@@ -267,6 +271,8 @@ Ordered by what a player would notice first.
 - **The avatar case.** The seat is computed on the PRIM chest; with a VRM bound
   the weapon is remapped onto the avatar's hand afterward and the plate lands
   wherever that hand does (ADR 0024).
+- **First person has no inertia.** See above — the weapon is welded to the
+  camera, which is the thing weapon inertia exists to stop looking like.
 - **The one-handed pistol carry has had no pass at all.** `deagle hold` shows
   it (t 200–240) and only the AIMED pose was worked on. The off hand hangs free
   there by design (`supportRest` is unset), which is right, but nothing has

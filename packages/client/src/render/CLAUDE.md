@@ -71,6 +71,18 @@ this file's citations are ancestors' unless said otherwise).
   Three arm clamps yield to the mount weight (midline, lead-arm inward roll,
   and the lead arm's own IK refinement pass); all three multiply by an exact 1
   at zero, which is what keeps an unmounted grip byte-identical.
+- **FIRST PERSON is a third placement, not a correction to those two.** When
+  `frame()` is handed a `FirstPersonView` (the app's camera, when it is inside
+  somebody's head), a weapon with a `viewmodel` is placed in CAMERA space and
+  the seat is skipped — a seat is a body relationship and there is no body in
+  view to seat against (ADR 0025). `FP_ARM_BONES` draws the firing forearm and
+  hand; `FP_SUPPORT_BONES` draws the off side, and only while it is genuinely
+  on the weapon, because a free hand belongs to a body the camera is standing
+  inside and hangs around the lens.
+- **The elbow is askable for.** `solveTwoBone`'s `swivel` rotates the solved
+  elbow about the real shoulder→wrist axis and re-reads the eulers off the
+  result; zero never enters that path, so every unswiveled solve is untouched.
+  Weapons ask through `mount.leadSwivel`/`supportSwivel`.
 - **Hot path — mind allocations.** All per-frame scratch (vectors/quats/
   matrices + the lazily-built chest frame) lives on the ONE `PoseCtx`
   (`rig/ctx.ts`) the driver owns; state modules take it **by reference** —

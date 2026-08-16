@@ -52,6 +52,7 @@ Both the browser client and the hub embed the SAME deterministic
 | `Authority` | `client/src/net/authority.ts` | solo/match as a swap, not a rewrite |
 | `HubConfig` + `HubPersist` | `server/src/hub.ts` | the site's policy: pawn def, identity, seed, saves, the door |
 | Flow builders | `engine/src/entity/flows.ts` | seat/gear/unseat/ragdoll choreography, shared by hub and solo mirror |
+| How a weapon is HELD | `WieldSpec.mount` / `.viewmodel` (`engine/src/entity/def.ts`) | the seat, stance, elbows and cheek a weapon asks its wielder for (ADR 0024), and separately where it sits when the camera is inside the head (ADR 0025). Pure data; the rig places it |
 | The body model | `engine/src/body.ts` | how big a character is (ADR 0007) — one `morph` spawn param sizes the capsule, the mass, the doll, the get-up, the skeleton, the seat mount and the VRM fit |
 | Views + manifests | `site/manifest.client.ts` | what draws, camera/HUD overrides |
 | HUD | `content/ui/hud/hud.view.ts` (wired at `site/manifest.client.ts`) | the whole interface. The stock `DefaultHud` is DOM; this one mounts none and draws into `UiSurface` instead, which `post.view.ts` composites last (ADR 0017). `HudControls` hands it the input controller and the view |

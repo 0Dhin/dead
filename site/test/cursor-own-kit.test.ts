@@ -39,7 +39,6 @@ const f = (mut?: (fr: InputFrame) => void): InputFrame => {
 const scenario = (def: string): Scenario => ({
   name: `cursor over own ${def}`,
   group: 'Gear',
-  studioOnly: true,
   ticks: 400,
   // A wall well downrange, so there IS something for the crosshair to find
   // once it stops finding the player's own weapon. Without it "nothing" and
@@ -62,7 +61,6 @@ const scenario = (def: string): Scenario => ({
 const assistScenario: Scenario = {
   name: 'cursor over a gun the ray misses',
   group: 'Gear',
-  studioOnly: true,
   ticks: 160,
   props: [{ def: 'deagle', pos: [0, 0.3, -1.65] }],
   input: () => f(),

@@ -8,7 +8,7 @@ that way again, cut it again.)*
 **2026-08-16.** `dev` and `main` are **the same commit**, and **the solo site is
 LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers,
 custom domain owned by `wrangler.jsonc` — **serving this tree**, CONTENT
-`00c15be1802183d0`, verified by fetching it (200, and the shipped bundle carries
+`01ceb7224625c7a7`, verified by fetching it (200, and the shipped bundle carries
 that stamp). **814 tests** passing across six suites (+6 opt-in skipped),
 typecheck + check clean, goldens byte-identical, golden-parity 18/18.
 
@@ -142,7 +142,8 @@ list and the loop.
 
 ## PICKING THINGS UP GOT EASIER, and measured first
 
-**2026-08-16 · pinned by `site/test/pickup.test.ts`.** Asked for as "make it
+**2026-08-16 · [ADR 0026](docs/decisions/0026-a-pickup-you-did-not-ask-for.md) ·
+pinned by `site/test/pickup.test.ts`.** Asked for as "make it
 easy, and maybe guns should just be picked up when our hands are empty", and the
 measurement said the first half was overdue. The interact ray asks the player to
 put a crosshair on the target's real silhouette, and a gun lying flat is six

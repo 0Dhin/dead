@@ -50,9 +50,10 @@ export interface BodyCap {
    * with it beyond being picked up.
    *
    * It exists so a pawn can tell "the ray found a door" from "the ray found the
-   * floor", which is the whole basis of a forgiving pickup: the ray keeps first
-   * refusal over anything that answers to the key, and only when it comes back
-   * with scenery does the pawn look around for the thing you probably meant.
+   * floor", which is the whole basis of a forgiving pickup (ADR 0026): the ray
+   * keeps first refusal over anything that answers to the key, and only when it
+   * comes back with scenery does the pawn look around for the thing you
+   * probably meant.
    */
   interactable(): boolean
   /** True if the entity declares `repelPeers` (see EntityDef) — a crowd

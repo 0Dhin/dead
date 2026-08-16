@@ -43,7 +43,6 @@ const f = (mut?: (fr: InputFrame) => void): InputFrame => {
 const scenario = (def: string): Scenario => ({
   name: `first person ${def}`,
   group: 'Gear',
-  studioOnly: true,
   ticks: 460,
   props: [{ def, pos: [0, 0.3, -2.5] }],
   input: (t) => {

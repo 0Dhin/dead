@@ -62,6 +62,8 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0022](0022-controls-are-split-by-device.md) | Controls are split by device, behind a sub-tab strip |
 | [0023](0023-one-path-into-the-hands.md) | One path into the hands, one path out |
 | [0024](0024-a-weapon-seats-on-the-body.md) | A weapon seats on the body, not on the capsule |
+| [0025](0025-first-person-is-a-different-pose.md) | First person is a different pose, not a corrected one |
+| [0026](0026-a-pickup-you-did-not-ask-for.md) | A pickup you did not ask for |
 
 ## Ancestors (cited from this codebase)
 

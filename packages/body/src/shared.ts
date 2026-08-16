@@ -243,8 +243,8 @@ export const nearestLoosePickup = (
  * "I walked over a pistol with nothing in my hands"; there is no decision to
  * make, because there is nothing to displace.
  *
- * Which is also the whole safety argument for it being automatic. It fires ONLY
- * with empty hands, so it can never take a choice away — it cannot swap your
+ * Which is also the whole safety argument for it being automatic (ADR 0026). It
+ * fires ONLY with empty hands, so it can never take a choice away — it cannot swap your
  * rifle, cannot interrupt a reload, cannot cost you anything you were holding.
  * The moment there is something to lose, the key comes back.
  */

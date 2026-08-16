@@ -57,12 +57,7 @@ const setup = async () => {
   const st = (): Record<string, unknown> => world.entities.get(pawn)!.state as Record<string, unknown>
   const weaponId = (): number | null =>
     (st().weapon as { entityId: number } | null)?.entityId ?? null
-  const posOf = (id: number): [number, number, number] => {
-    const e = world.entities.get(id)!
-    const t = world.bodies.get(e.partIds.get('body')!)!.rb.translation()
-    return [t.x, t.y, t.z]
-  }
-  return { world, seq, pawn, run, st, weaponId, posOf }
+  return { world, seq, pawn, run, st, weaponId }
 }
 
 /** Look flat along −Z, which is where these fixtures put things. */

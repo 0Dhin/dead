@@ -535,9 +535,9 @@ export interface WieldSpec {
  * at. Both are the mount working exactly as designed, for a camera it was not
  * designed for.
  *
- * So first person gets its own placement, which is what every shooter does.
- * Axes are the camera's: +x right, +y up, −z forward, metres from the eye.
- * Absent, first person keeps drawing the third-person pose.
+ * So first person gets its own placement (ADR 0025), which is what every
+ * shooter does. Axes are the camera's: +x right, +y up, −z forward, metres from
+ * the eye. Absent, first person keeps drawing the third-person pose.
  */
 export interface WieldViewmodel {
   /** At the ready — carried, not aimed. */

@@ -1606,7 +1606,8 @@ export class RigRenderer {
   }
 
   /**
-   * Place a weapon in FIRST PERSON: its `viewmodel` offset, in camera space,
+   * Place a weapon in FIRST PERSON (ADR 0025): its `viewmodel` offset in camera
+   * space,
    * instead of wherever the body put it. Mutates the sampled pose in
    * `ctx.vT`/`ctx.qD` like `mountWeapon` does, so both hands and the static
    * conform follow it for free — the arms solve to the grip wherever the grip
@@ -1787,6 +1788,13 @@ export class RigRenderer {
         spec?.viewmodel?.hideSupport === true && this.fp?.entity === inst.ent.id
       inst.supportOn = support && !fpHidesSupport ? supportW : 0
       if (support && supportW > 0.02) {
+        // Re-sample the weapon's own pose FIRST. `vT` is still carrying the
+        // lead arm's target — in CHEST space, and clamped — and both branches
+        // below either overwrite it or blend from it, so a placement that
+        // blends (the viewmodel does, by `wieldBlend`) would otherwise
+        // interpolate a chest-space vector toward a world one for the length of
+        // an equip sweep. Right at full weight, nonsense on the way there.
+        sampleBodyPose(gunRec, alpha, this.ctx.vT, this.ctx.qD)
         // A VIEWMODEL gun is anchored to the camera, not derived from the lead
         // hand, so the off hand should be told where it actually is rather than
         // where a replay of the lead arm's chain predicts it. Predicting it
@@ -1819,8 +1827,7 @@ export class RigRenderer {
           this.ctx.qD.multiply(this.ctx.qC.set(socket[0], socket[1], socket[2], socket[3]).invert())
           this.ctx.vT.sub(this.ctx.vG.set(grip[0], grip[1], grip[2]).applyQuaternion(this.ctx.qD))
         } else {
-          sampleBodyPose(gunRec, alpha, this.ctx.vT, this.ctx.qD)
-          this.mountWeapon(inst, spec?.mount, w, aimYaw)
+          this.mountWeapon(inst, spec?.mount, w, aimYaw) // socket-less: the seat, off the pose just sampled
         }
         this.ctx.vT.add(this.ctx.vG.set(support[0], support[1], support[2]).applyQuaternion(this.ctx.qD))
         const sSocket = spec?.supportRot
