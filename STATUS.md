@@ -9,26 +9,29 @@ that way again, cut it again.)*
 LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers,
 custom domain owned by `wrangler.jsonc` — **serving this tree**, CONTENT
 `01ceb7224625c7a7`, verified by fetching it (200, and the shipped bundle carries
-that stamp). **814 tests** passing across six suites (+6 opt-in skipped),
+that stamp). **822 tests** passing across six suites (+6 opt-in skipped),
 typecheck + check clean, goldens byte-identical, golden-parity 18/18.
 
-The stamp moved five times today — the mount, the pole, the pistol's stance, the
-viewmodel and the pistol's one-handed first person — so **a hub or a tab still
-up wants a restart**; the door refuses a stale build on purpose. **Protocol v7**,
+The stamp moved seven times today — the mount, the pole, the pistol's stance,
+the viewmodel, the pistol's one-handed first person, the pickup pass and the
+review — so **a hub or a tab still up wants a restart**; the door refuses a
+stale build on purpose. **Protocol v7**,
 unchanged throughout (exact-f32 parts — the v6 quantization was reverted; see
 net/state.ts).
 
-**This deploy went by hand again** (`npm run deploy` — documented, not the norm),
-and the gate was not skipped, only moved: `npm run green` is exactly what the
-pipeline runs before it builds, and it ran first. The standing note from the
-previous hand-deploy still applies — **worth a look at the Workers Builds
-history**, because the automatic path is the one with the gate welded on, and
-two hand-deploys in a row is the shape of a pipeline nobody has checked.
+**This deploy went by hand, for the THIRD time running** (`npm run deploy` —
+documented, not the norm). The gate was not skipped, only moved: `npm run green`
+is exactly what the pipeline runs before it builds, and it ran first each time.
+But three in a row stops being a note and becomes the item — **nobody has looked
+at the Workers Builds history yet**, and the automatic path is the one with the
+gate welded on. Either it is landing late and harmlessly re-deploying the same
+commit, or it is not running at all; only one of those is fine, and we do not
+know which it is.
 
 > **The content-altitude guard is still OFF** (`.claude/guard-off`, left from
-> this session's framework work — the mount, the IK pole, the viewmodel). It is
-> gitignored, so it never travelled; `npm run guard:on` restores it, and
-> `npm run check` will keep saying so until somebody does.
+> this session's framework work — the mount, the IK pole, the viewmodel, the
+> pickup assist). It is gitignored, so it never travelled; `npm run guard:on`
+> restores it, and `npm run check` will keep saying so until somebody does.
 
 > **The largest owed item in the repo is EYES.** Everything from the horde
 > plan's phase 2 onward — the Director, the loiter, the flow field, the
