@@ -5,17 +5,17 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-15.** `dev` and `main` are **the same commit**, and **the solo site is
-LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers,
-custom domain owned by `wrangler.jsonc` — **serving this tree**, CONTENT
-`ce243951e84778a9`, verified by fetching it (200, and the shipped bundle carries
-that stamp). **803 tests** passing across six suites (+6 opt-in skipped),
-typecheck + check clean, goldens byte-identical, golden-parity 18/18.
+**2026-08-16.** `dev` is **one commit ahead of `main`** — the rifle mount below.
+The solo site is LIVE at [dead.dhin.dev](https://dead.dhin.dev) (static assets
+on Workers, custom domain owned by `wrangler.jsonc`) but it is now serving the
+**previous** tree, CONTENT `ce243951e84778a9`; this tree stamps
+**`7d2caa784a7ae417`**. **805 tests** passing across six suites (+6 opt-in
+skipped), typecheck + check clean, goldens byte-identical, golden-parity 18/18.
 
-The stamp moved twice more today — the RELOAD verb and then the magazine's move
-into `weapons/kit.ts` — so **a hub or a tab still up wants a restart**; the door
-refuses a stale build on purpose. **Protocol v7**, unchanged throughout
-(exact-f32 parts — the v6 quantization was reverted; see net/state.ts).
+The stamp moved again with the mount, so **a hub or a tab still up wants a
+restart**; the door refuses a stale build on purpose. **Protocol v7**, unchanged
+throughout (exact-f32 parts — the v6 quantization was reverted; see
+net/state.ts).
 
 **This deploy went by hand** (`npm run deploy`, which is documented but not the
 norm) because Workers Builds had not shipped the push after twelve minutes and
@@ -31,6 +31,108 @@ welded on.
 > population geography, dismemberment, wound gait, the gun poses, the
 > flashlight, the whole post stack and the new sky — is headless-green and
 > mostly unwatched. See **Owed to eyes** below; it front-runs everything.
+
+---
+
+## THE RIFLE SITS ON THE BODY NOW — a weapon declares its seat
+
+**2026-08-16 · [ADR 0024](docs/decisions/0024-a-weapon-seats-on-the-body.md) ·
+pinned by `site/test/gun-mount.test.ts`.** Reported as "the butt of the gun goes
+through our body when we aim", which it did — 11.5 cm inside the chest — but the
+measurement found four more, all from one cause. Everything a wielded weapon
+knew about its wielder was a constant offset from the **capsule**, and the
+shoulder it wanted is on the **drawn chest**, which bobs, leans, blades, folds
+and (with an avatar) sits 0.30 m elsewhere. Aimed and standing, before:
+
+| | was | now |
+|---|---|---|
+| buttplate vs the chest's front face | 11.5 cm **inside** | on it (±0.4 cm) |
+| firing hand ← shoulder (arm 0.58 m) | 0.20 m, elbow at 154° | 0.41–0.43 m, elbow ~85° |
+| forend ← support shoulder | **1.30 × the arm** | 0.82–0.96 × |
+| off hand ← the forend it "grips" | **18 cm off the wood** | 4.9 cm (palm pivot) |
+| eye ← the sight line | 11–16 cm | 1.3–4.7 cm |
+| drawn muzzle ← the look, crouch-walking | **41.9°** | 4.7° |
+
+Two are worth naming on their own. `supportRest: 1` declared the ready carry
+two-handed and the carry honoured it, but **nobody had measured the aimed pose**,
+where the off hand simply hung 18 cm from a rifle it was supposed to be holding.
+And the 42° crouch-walk break had been shipping in silence, because the
+ballistics converge on the crosshair from the sim pin: the bullets went exactly
+where the player asked while the weapon pointed at the sky. **Nothing that only
+a player can see was under test** — that gap is what `gun-mount.test.ts` closes,
+and it fails on every one of the six rows above if you stash the fix.
+
+`WieldSpec.mount` is the mechanism: a weapon names the point that touches
+(`butt`), where it sits in the wielder's CHEST frame (`pocket`), the torso blade
+its stance asks for, and the cheek weld. The blade's SIGN is the load-bearing
+part — a pistol opens the firing shoulder into the target, a long gun must lead
+with the SUPPORT shoulder or the off arm cannot reach the forend at all. The sim
+pin keeps everything ADR 0014 left it (orientation, ballistics, the replicated
+body); this decides only where the thing touches.
+
+Three arm clamps had to yield to it — the midline guard, the lead arm's inward
+roll bound, and the lead arm's missing IK refinement pass — each of which was
+found by the buttplate lifting straight back out of the pocket the mount had
+just put it in. All three blend by the mount weight and multiply by an exact 1
+at zero, so an unmounted grip (the deagle, and the goldens' frozen fixtures) is
+byte-identical.
+
+**And then it was looked at**, which is the part below.
+
+---
+
+## …AND THEN WE LOOKED AT IT, which changed most of it
+
+**2026-08-16 · [docs/weapon-hold.md](docs/weapon-hold.md) · ADR 0024's
+addendum.** Every invariant above passed and **the pose was still wrong**. The
+head lolled off its neck, the rifle read as hugged diagonally across the chest,
+and the elbows sat wherever `asin(x/d)` left them. None of that is a distance
+you can assert on; all of it is obvious in one frame.
+
+**The tool for looking could not load the thing.** `site/studio/` exists
+precisely so poses are not authored blind — its own header says so — and it
+staged `packages/engine/test/fixtures` and nothing else, which meant `deagle`
+was not even a registered def and **no weapon had ever been visible in it**.
+That is why ADR 0024's geometry was authored off headless numbers. The studio
+now stages shipped content over a fixture floor, and `rifle hold` is a scenario
+that parks in each stance long enough to orbit it.
+
+What the looking changed:
+
+- **cheek-weld roll 0.35 → 0.07.** Anatomically right, and on a cube with two
+  dot eyes it reads as a head falling off. The DOWN says "aiming"; the roll is
+  a garnish. General rule now written down: keep the component of a real pose
+  that survives being reduced to rectangles.
+- **blade −0.7 → −0.45, support hand to the MAGWELL.** The 40° blade existed
+  only to buy reach and cost the read. Moving what was being reached FOR buys
+  the same reach at 26° and gives the stance its shoulders back.
+- **`eyeOffSight` was not constraining anything** — perpendicular distance to
+  an infinite line, which a head floating a metre behind the weapon satisfies
+  exactly. When a number passes and the picture is wrong, suspect the number.
+
+**The elbow pole shipped** (it was on the rejected list six hours earlier).
+`solveTwoBone` takes a `swivel`: rotate the target back by it about Y, solve,
+hand the angle out as the upper bone's twist — same world point, elbow swung
+around the axis. Zero is bit-for-bit the old solve. Sweeping it is the tool:
+the firing elbow's lowest point and its most outboard point are at *different*
+swivels, and the shooter is between them. A near-straight limb has no swivel to
+spend — the support arm moved 3 cm across the whole sweep before the hand came
+off the weapon.
+
+**And the weapon has mass**: it lags the look and settles, by easing a shadow
+of the replicated aim direction and rotating the weapon about its own seat, so
+the stock stays in the shoulder and the muzzle trails. `gun-mount` bounds it
+from BOTH sides — a still weapon on its pin, a turning one trailing 3°–12° —
+because without the lower bound the suite would happily pin a gun welded to the
+camera. The studio caught the bug in it too: the eased shadow accumulated past
+±π instead of wrapping, and drove to 4.7 rad on a spinning character.
+
+**Still owed, in the order a player would notice**: breathing that starts in the
+body rather than a `dSin` on the gun · the raise is a lerp, not an arc · the
+weapon's own moving parts (bolt, magazine, the off hand fetching one) which need
+the rifle's view to become a `pose: 'custom'` driver · nobody shifts their
+weight · the head floats at the neck · the avatar case.
+[docs/weapon-hold.md](docs/weapon-hold.md) holds the list and the loop.
 
 ---
 
@@ -1671,7 +1773,10 @@ is the repo's largest debt and it front-runs all new work.
 **And the things only eyes can judge, added since:** whether a limp reads at
 prim scale · whether an arm coming off reads in fog at night · whether the
 density geography is legible while walking · the new rifle carry and the
-hip-braced stock against the VRM torso · flashlight angle/intensity/decay
+hip-braced stock against the VRM torso · **the shouldered rifle mount, which
+now measures right in six stances and has never been looked at: the blade, the
+cant, the cheek weld, and whether the buttplate reads as pressed into the
+shoulder or merely near it (ADR 0024)** · flashlight angle/intensity/decay
 (first guesses) · gun-in-hand while sprinting/aiming/firing · the tossed-gun
 handoff · the new VRM avatar anywhere at all · aim DoF · the damage ramp while
 actually moving · headlights through the mist · whether MEDIUM is too dark to

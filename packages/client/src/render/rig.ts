@@ -17,6 +17,7 @@ import {
   type RaycastHit,
   type SimWorld,
   type V3,
+  type WieldMount,
   geomHalfExtents,
 } from '@schizo/engine'
 import type { BoneDef, CustomRigCtx, RigDef, Views } from '../def'
@@ -35,9 +36,10 @@ import {
   IDLE_BREAK_MIN, LAND_DIP, LAND_DIP_HARD,
   LAUNCH_DUR,
   LAND_COMPRESS, LAND_RECOVER, LAND_HAND_SEV, LAND_HAND_FWD, LAND_HAND_SIDE, SOFT_VY, HARD_VY, landAbsorb,
-  ARM_MIN_D, MIDLINE_HAND, PALM_PIVOT_OFFSET,
+  ARM_MIN_D, MIDLINE_HAND, MIDLINE_HAND_MOUNTED,
+  MOUNT_LAG_EASE, MOUNT_LAG_GAIN, MOUNT_LAG_MAX, MOUNT_MIN_W, PALM_PIVOT_OFFSET,
   FLINCH_TIME, GLANCE_TIME, TONE_EASE, TONE_EPS,
-  GRIP_WRIST_MAX, RECOIL_ELBOW, RECOIL_TIME,
+  GRIP_ROLL_MIN_MOUNTED, GRIP_WRIST_MAX, RECOIL_ELBOW, RECOIL_TIME,
   POSTURE_POSES, RUN_REF, SEATED_POSE, SETTLE_DECEL, SETTLE_DIP, SETTLE_TIME,
   SPRINT_REF, SPRINT_STRIDE,
   STRIDE_RUN,
@@ -1063,6 +1065,35 @@ export class RigRenderer {
     // Aim-stance weight (replicated intent) — used by the pose overlay below
     // and the wield arm IK, eased here so both agree.
     inst.aimBlend = ease(inst.aimBlend, (ent.animFlags & AnimFlags.AIM) !== 0 ? 1 : 0, dt, 10)
+    // …and the SEAT weight, which is the aim minus the one thing that takes a
+    // shouldered weapon off the shoulder. The stance (blade, cheek) stays: you
+    // do not un-blade to change a magazine, you just bring the gun down.
+    // Holder-view like the recoil above — a remote replica's script never ticks
+    // the countdown, so it keeps the weapon mounted through the swap.
+    const reloading = (weaponStateOf(wieldedGun).reload ?? 0) > 0
+    inst.mountBlend = ease(
+      inst.mountBlend, (ent.animFlags & AnimFlags.AIM) !== 0 && !reloading ? 1 : 0, dt, 10,
+    )
+    // Weapon inertia: ease a shadow of the aim direction and hand the mount
+    // the miss. Seeded on first sight so a spawn does not start with the gun
+    // swung 180° behind the character, and yaw-unwrapped so crossing ±π reads
+    // as a turn rather than a whip all the way round the other way.
+    if (!inst.mountLagSeen) {
+      inst.mountLagY = yaw
+      inst.mountLagX = ent.aimPitch
+      inst.mountLagSeen = true
+    }
+    let dY = yaw - inst.mountLagY
+    if (dY > Math.PI) dY -= Math.PI * 2
+    else if (dY < -Math.PI) dY += Math.PI * 2
+    inst.mountLagY = ease(inst.mountLagY, inst.mountLagY + dY, dt, MOUNT_LAG_EASE)
+    // …and wrapped back into (−π, π]. Without this the shadow ACCUMULATES —
+    // it followed a spinning character to 4.7 rad and climbing — and the
+    // single-wrap correction above only survives while the two stay within one
+    // turn of each other. Caught in the studio on the turnaround beat.
+    if (inst.mountLagY > Math.PI) inst.mountLagY -= Math.PI * 2
+    else if (inst.mountLagY <= -Math.PI) inst.mountLagY += Math.PI * 2
+    inst.mountLagX = ease(inst.mountLagX, ent.aimPitch, dt, MOUNT_LAG_EASE)
     // Hang/mantle/vault: the catch snaps in (dt·16 — it IS a catch), lets
     // go soft. The vault runs on its own short clock; the mantle's beats
     // (pull → over → plant) key off body height vs the remembered lip.
@@ -1255,7 +1286,10 @@ export class RigRenderer {
     // Air poses own the head; a hanging head stays on the player's look.
     if ((!airborne && !hovering) || mv.keepsAim) aimPitchOverlay(t, ent.aimPitch)
     if (inst.aimBlend > 0.01 && !seated && !airborne && !hovering) {
-      aimStanceOverlay(t, inst.aimBlend, ent.aimPitch)
+      // The STANCE belongs to what is in the hands (WieldMount): a long gun
+      // blades the other way from a pistol and welds a cheek to its comb.
+      const mount = wieldedGun?.def.wieldable?.mount
+      aimStanceOverlay(t, inst.aimBlend, ent.aimPitch, mount?.blade, mount?.weldPitch, mount?.weldRoll)
     }
     if (inst.touch.avoid > 0.01 && !seated && !airborne && !hovering) wallAvoidOverlay(t, inst)
     if (
@@ -1357,7 +1391,7 @@ export class RigRenderer {
       const busy = inst.climbBlend > 0.3
       // Wielded weapon first, then carry/beam — each owns arms via the
       // hoisted passes below (same file: they share this.heldByOwner etc).
-      const gunRec = this.wieldArm(world, inst, alpha, dt, busy, recoilK, swayX, bobY)
+      const gunRec = this.wieldArm(world, inst, alpha, dt, busy, recoilK, swayX, bobY, yaw)
       const { heldRec, carried } = this.carryArms(world, inst, alpha, dt, busy, gunRec, swayX, bobY)
 
       // Whatever hand is left free may reach for a nearby wall: wield owns
@@ -1499,6 +1533,54 @@ export class RigRenderer {
   }
 
   /**
+   * Seat a mounted weapon (`WieldMount`, ADR 0024) against the DRAWN body:
+   * move the weapon so its butt point lands in the shoulder pocket, in the
+   * chest frame, at the aim weight. Mutates the sampled pose in `ctx.vT` in
+   * place, so every grip/support solve downstream reads the seated weapon.
+   *
+   * The pocket is a place on the torso, not a place in the world, which is the
+   * entire point: expressed in the chest frame it rides the gait bob, the
+   * momentum lean, the aim blade and the crouch fold, none of which the sim's
+   * yaw-frame pin can see. What the sim keeps is the weapon's ORIENTATION (its
+   * aim sway, recoil and reload pose all still read) and its ballistics.
+   *
+   * This is the PRIM chest. With an avatar bound the gun is rigidly remapped
+   * onto the avatar's HAND afterwards (ADR 0014), so the seat improves but does
+   * not follow — the plate lands wherever that hand does. Closing that needs
+   * the pocket to ride `avatarBones` like the hand already does, which is worth
+   * doing when the VRM comes back on.
+   *
+   * `buildChestFrame` must be current; `wieldArm` builds it just above.
+   */
+  private mountWeapon(inst: RigInst, mount: WieldMount | undefined, wieldW: number, aimYaw: number): void {
+    if (!mount) return
+    const mw = wieldW * inst.mountBlend
+    if (mw <= MOUNT_MIN_W) return
+    // INERTIA, before the seat: swing the weapon back toward where the look
+    // WAS by the fraction of the miss it wears, in the weapon's own frame (a
+    // local yaw/pitch is exactly "the muzzle swings left and up"). Rotating
+    // here and re-deriving the position from the pocket below pivots the whole
+    // thing about its BUTT — stock stays in the shoulder, muzzle trails.
+    let dY = aimYaw - inst.mountLagY
+    if (dY > Math.PI) dY -= Math.PI * 2
+    else if (dY < -Math.PI) dY += Math.PI * 2
+    const lagY = Math.max(-MOUNT_LAG_MAX, Math.min(MOUNT_LAG_MAX, dY * MOUNT_LAG_GAIN)) * mw
+    const dX = inst.ent.aimPitch - inst.mountLagX
+    const lagX = Math.max(-MOUNT_LAG_MAX, Math.min(MOUNT_LAG_MAX, dX * MOUNT_LAG_GAIN)) * mw
+    if (lagY !== 0 || lagX !== 0) {
+      this.ctx.qD.multiply(this.ctx.qMount.setFromEuler(this.ctx.tEuler.set(-lagX, -lagY, 0, 'YXZ')))
+    }
+    // ADR 0007: x/z are measured off the body's SHELL, y off its height.
+    const b = inst.body
+    this.ctx.vMount
+      .set(mount.pocket[0] * b.radius, mount.pocket[1] * b.height, mount.pocket[2] * b.radius)
+      .applyMatrix4(this.ctx.mChest)
+      // `vG` is scratch the grip/support offsets re-`set()` before every read.
+      .sub(this.ctx.vG.set(mount.butt[0], mount.butt[1], mount.butt[2]).applyQuaternion(this.ctx.qD))
+    this.ctx.vT.lerp(this.ctx.vMount, mw)
+  }
+
+  /**
    * Wielded-weapon arm IK (hoisted from pose() verbatim): grip-socket reach,
    * wrist conformance, pistol fingers, two-handed support as the aim raises,
    * recoil elbow absorb. Returns the gun body so the carry pass can tell a
@@ -1506,7 +1588,7 @@ export class RigRenderer {
    */
   private wieldArm(
     world: SimWorld, inst: RigInst, alpha: number, dt: number,
-    busy: boolean, recoilK: number, swayX: number, bobY: number,
+    busy: boolean, recoilK: number, swayX: number, bobY: number, aimYaw: number,
   ): BodyRec | undefined {
     const rig = inst.rig
     const ent = inst.ent
@@ -1528,6 +1610,7 @@ export class RigRenderer {
       // Grip socket in world: palm-center point, and (if the weapon
       // defines one) the hand orientation the palm conforms to.
       sampleBodyPose(gunRec, alpha, this.ctx.vT, this.ctx.qD)
+      this.mountWeapon(inst, spec?.mount, w, aimYaw)
       const grip = spec?.grip
       if (grip) this.ctx.vT.add(this.ctx.vG.set(grip[0], grip[1], grip[2]).applyQuaternion(this.ctx.qD))
       const socket = spec?.gripRot
@@ -1538,17 +1621,58 @@ export class RigRenderer {
         this.ctx.vT.add(this.ctx.vG.set(PALM_PIVOT_OFFSET[0], PALM_PIVOT_OFFSET[1], PALM_PIVOT_OFFSET[2]).multiplyScalar(inst.body.arm).applyQuaternion(this.ctx.qC))
       }
       this.ctx.vT.applyMatrix4(this.ctx.mChestInv)
-      this.ctx.vT.x = Math.max(this.ctx.vT.x, MIDLINE_HAND * inst.body.radius)
+      // Midline guard, relaxed by however far the weapon is MOUNTED (the free-
+      // hand bound multiplies by an exact 1 when it is not, so the goldens hold).
+      const mountW = spec?.mount ? inst.mountBlend : 0
+      this.ctx.vT.x = Math.max(
+        this.ctx.vT.x,
+        MIDLINE_HAND * inst.body.radius * (1 - mountW) + MIDLINE_HAND_MOUNTED * inst.body.radius * mountW,
+      )
       const armDef = rig.bones.armR
       const ik = solveTwoBone(
         this.ctx.vT.x - armDef.pivot[0],
         this.ctx.vT.y - armDef.pivot[1],
         this.ctx.vT.z - armDef.pivot[2],
         -rig.bones.foreArmR.pivot[1], -rig.bones.handR.pivot[1],
-        1, -0.3, 1.5, ARM_MIN_D * inst.body.arm, inst.body.arm,
+        1,
+        -0.3 * (1 - mountW) + GRIP_ROLL_MIN_MOUNTED * mountW, // roll far inward: a mounted gun crosses the chest
+        1.5, ARM_MIN_D * inst.body.arm, inst.body.arm,
+        (spec?.mount?.leadSwivel ?? 0) * mountW, // the elbow the weapon ASKED for
       )
-      blendAngle(inst.angles, 'armR', w, ik.pitch, ik.roll)
+      blendAngle(inst.angles, 'armR', w, ik.pitch, ik.roll, ik.twist)
       blendAngle(inst.angles, 'foreArmR', w, ik.bend)
+      // The same refinement pass the support arm has, for the same reason and
+      // now on the same side of the body: `solveTwoBone`'s pitch/roll split is
+      // approximate (roll = asin(x/d)), and it is worst exactly where a MOUNTED
+      // weapon puts the lead hand — across the chest's midline. Measured 7 cm
+      // short there, which the drawn gun then wore as the butt lifting out of
+      // its pocket. FK the solved chain, mirror the miss onto the target, solve
+      // again. Gated on the mount so an unmounted grip keeps its bytes (G1).
+      if (mountW > 0.001) {
+        this.ctx.boneLocal(rig.bones.armR, inst.angles.armR, 0, 0, this.ctx.mWield)
+        this.ctx.boneLocal(rig.bones.foreArmR, inst.angles.foreArmR, 0, 0, this.ctx.mLocal)
+        this.ctx.mWield.multiply(this.ctx.mLocal)
+        const hpv = rig.bones.handR.pivot
+        this.ctx.vG.set(hpv[0], hpv[1], hpv[2]).applyMatrix4(this.ctx.mWield)
+        const rex = this.ctx.vT.x - this.ctx.vG.x
+        const rey = this.ctx.vT.y - this.ctx.vG.y
+        const rez = this.ctx.vT.z - this.ctx.vG.z
+        if (rex * rex + rey * rey + rez * rez > 1e-4) {
+          const ik2 = solveTwoBone(
+            this.ctx.vT.x + rex - armDef.pivot[0],
+            this.ctx.vT.y + rey - armDef.pivot[1],
+            this.ctx.vT.z + rez - armDef.pivot[2],
+            -rig.bones.foreArmR.pivot[1], -rig.bones.handR.pivot[1],
+            1, -0.3 * (1 - mountW) + GRIP_ROLL_MIN_MOUNTED * mountW, 1.5,
+            ARM_MIN_D * inst.body.arm, inst.body.arm,
+            (spec?.mount?.leadSwivel ?? 0) * mountW,
+          )
+          blendAngle(inst.angles, 'armR', w, ik2.pitch, ik2.roll, ik2.twist)
+          blendAngle(inst.angles, 'foreArmR', w, ik2.bend)
+        }
+        // boneLocal clobbered qC — rebuild the palm target for the conform.
+        if (socket) this.ctx.qC.set(socket[0], socket[1], socket[2], socket[3]).premultiply(this.ctx.qD)
+      }
       // Recoil absorb BEFORE the wrist conform: the elbow gives a touch on
       // the kick and the wrist then re-conforms against the bent forearm.
       // The gun rides the hand now (ADR 0014), so a post-conform elbow bend
@@ -1608,6 +1732,7 @@ export class RigRenderer {
           this.ctx.vT.sub(this.ctx.vG.set(grip[0], grip[1], grip[2]).applyQuaternion(this.ctx.qD))
         } else {
           sampleBodyPose(gunRec, alpha, this.ctx.vT, this.ctx.qD)
+          this.mountWeapon(inst, spec?.mount, w, aimYaw) // socket-less weapons: same seat
         }
         this.ctx.vT.add(this.ctx.vG.set(support[0], support[1], support[2]).applyQuaternion(this.ctx.qD))
         const sSocket = spec?.supportRot
@@ -1623,8 +1748,9 @@ export class RigRenderer {
           this.ctx.vT.z - armL.pivot[2],
           -rig.bones.foreArmL.pivot[1], -rig.bones.handL.pivot[1],
           1, -0.5, 2.1, ARM_MIN_D * inst.body.arm, inst.body.arm, // roll far inward: a forend grip crosses the midline (hip-braced rifle measured 5.7cm short at rollMax 1.6)
+          (spec?.mount?.supportSwivel ?? 0) * mountW,
         )
-        blendAngle(inst.angles, 'armL', supportW, ikL.pitch, ikL.roll)
+        blendAngle(inst.angles, 'armL', supportW, ikL.pitch, ikL.roll, ikL.twist)
         blendAngle(inst.angles, 'foreArmL', supportW, ikL.bend)
         // One refinement pass for the cross-body reach: solveTwoBone's
         // pitch/roll split is approximate (roll = asin(x/d)), which leaves a
@@ -1647,8 +1773,9 @@ export class RigRenderer {
             this.ctx.vT.z + rez - armL.pivot[2],
             -rig.bones.foreArmL.pivot[1], -rig.bones.handL.pivot[1],
             1, -0.5, 2.1, ARM_MIN_D * inst.body.arm, inst.body.arm,
+            (spec?.mount?.supportSwivel ?? 0) * mountW,
           )
-          blendAngle(inst.angles, 'armL', supportW, ik2.pitch, ik2.roll)
+          blendAngle(inst.angles, 'armL', supportW, ik2.pitch, ik2.roll, ik2.twist)
           blendAngle(inst.angles, 'foreArmL', supportW, ik2.bend)
           // boneLocal clobbered qC — rebuild the palm target for the conform.
           if (sSocket) this.ctx.qC.set(sSocket[0], sSocket[1], sSocket[2], sSocket[3]).premultiply(this.ctx.qD)

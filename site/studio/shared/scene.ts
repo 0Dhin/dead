@@ -1,29 +1,41 @@
 import * as THREE from 'three'
+import type { EntityDef } from '@schizo/engine'
 import { Registry } from '@schizo/engine'
 import { defaultEnvironment, makeView } from '@schizo/client'
-import { DEFAULT_PAWN_TUNING, pawnEntity, pawnView } from '@schizo/body'
-import { STOCK_MOVES } from '@schizo/client/moves'
-import { entities } from '../../../packages/engine/test/fixtures'
+import type { Views } from '@schizo/client/def'
+import { entities as fixtureEntities } from '../../../packages/engine/test/fixtures'
 import { views as fixtureViews } from '../../../packages/engine/test/fixtures/views'
+import { defs as liveDefs } from '../../manifest.sim'
+import { views as liveViews } from '../../manifest.client'
 
 /**
  * The content pack every editor stages, and the renderer it draws into.
  *
- * The studio drives the SHIPPED pawn, not the frozen golden fixture — the
- * whole point of looking is to see what the game will actually draw. The
- * fixture props (ground, crates, walls, the truck) come along because the
- * scenarios need geometry to vault off.
+ * **The studio stages SHIPPED content**, over a floor of fixtures. That order
+ * is the whole point of the tool and it was half-wrong until 2026-08-16: the
+ * pack registered `packages/engine/test/fixtures` and nothing else, so the
+ * only weapon any scenario names — `deagle` — was not a registered def, and
+ * the Gear scenario staged a pawn miming at thin air. The rifle, its
+ * seventeen-prim skin and its shoulder mount could not be looked at here AT
+ * ALL, which is exactly the blindness this tool exists to end (ADR 0024's
+ * geometry was authored off headless numbers for that reason).
+ *
+ * Fixtures stay as the FLOOR because three scenarios need scaffolding content
+ * has no equivalent for — the `ragdoll` dummy, the `windmill`, the `seesaw`.
+ * Everything a shipping folder also defines wins: the live crate, the live
+ * truck, both guns, the pawn. Where the two disagree, what the game draws is
+ * the thing worth looking at.
+ *
+ * The scenarios spawn the pawn as `player`; content calls it `pawn`. That
+ * rename is the one piece of glue here.
  */
-export const studioPack = (): { registry: Registry; views: typeof fixtureViews } => {
+export const studioPack = (): { registry: Registry; views: Views } => {
   const registry = new Registry()
-  for (const [name, def] of Object.entries(entities)) {
-    registry.register(name, name === 'player' ? pawnEntity(DEFAULT_PAWN_TUNING, { wield: true }) : def)
-  }
-  const pawn = pawnView()
-  // The studio stages what content ships, moves included (ADR 0005).
+  const merged: Record<string, EntityDef> = { ...fixtureEntities, ...liveDefs, player: liveDefs.pawn }
+  for (const [name, def] of Object.entries(merged)) registry.register(name, def)
   return {
     registry,
-    views: { ...fixtureViews, player: { ...pawn, rig: { ...pawn.rig!, moves: STOCK_MOVES } } },
+    views: { ...fixtureViews, ...liveViews, player: liveViews.pawn },
   }
 }
 

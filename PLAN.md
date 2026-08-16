@@ -158,6 +158,27 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       inertia + a rifle recoil pattern. **Manual reload is done** — what is
       left of it is the off-hand magazine fetch and the slide, both rig work.
       → [docs/combat-feel.md](docs/combat-feel.md)
+- [x] **An elbow POLE for `solveTwoBone`** — DONE, `swivel`. Zero is
+      bit-for-bit the old solve, so the goldens never moved.
+      → [ADR 0024](docs/decisions/0024-a-weapon-seats-on-the-body.md)
+- [ ] **The weapon HANDLING verbs are still pose lerps.** `ACTION_FIRE` and
+      `ACTION_RELOAD` have exactly one consumer each — audio. The `mag`, `bolt`
+      and `knob` bones never move, the off hand never leaves the weapon to fetch
+      a magazine, and the draw is a 16-tick lerp from wherever the gun was
+      lying. The mount fixed where the rifle IS; this is what it DOES. Content:
+      a `pose: 'custom'` driver in the rifle's own folder (which would also be
+      that hook's first consumer anywhere in the repo).
+      → [docs/weapon-hold.md](docs/weapon-hold.md)
+- [ ] **Breathing should start in the body.** The aimed weapon wanders on a
+      `dSin` applied to the GUN (`AIM_SWAY`); now that the seat rides the chest
+      it should be a slow chest rise the weapon follows. A sim↔render pair —
+      move the wander out and cut `AIM_SWAY` to match — rather than a second
+      wobble stacked on the first. → [docs/weapon-hold.md](docs/weapon-hold.md)
+- [ ] **The aim raise is a lerp.** `mountBlend` eases linearly into the
+      shoulder; a weapon coming up should overshoot slightly and settle.
+- [ ] **Nobody shifts their weight.** Legs straight and parallel in every
+      stance. Contrapposto is the cheapest remaining win on the whole figure
+      and it is not weapon-specific.
 - [ ] **Let a replica SEE a reload.** The reload pose is holder-only, like
       `hipW` and recoil: a teammate's reload is audible and invisible. The
       derive path is fed the wielder's replicated animFlags and nothing of the

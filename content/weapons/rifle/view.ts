@@ -23,13 +23,18 @@ export default {
       // exit, not an ornament (a cone tip read as a spike).
       barrel: { geom: cylinder(0.44, 0.016), pivot: [0, 0.03, -0.25], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: STEEL_DARK },
       bore: { geom: cylinder(0.01, 0.009), pivot: [0, 0.03, -0.472], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: BLACK_DEEP },
-      sightF: { geom: box(0.012, 0.03, 0.012), pivot: [0, 0.058, -0.43], offset: [0, 0, 0], color: BLACK_DEEP },
+      // Sights ride HIGH, and that is geometry rather than styling: the mount
+      // seats the plate in the shoulder pocket, which leaves the eye roughly
+      // 16 cm above the bore. Every centimetre the sight line gains is a
+      // centimetre the neck does not have to give (see the stock's drop below,
+      // and WieldMount.weldPitch).
+      sightF: { geom: box(0.012, 0.04, 0.012), pivot: [0, 0.075, -0.43], offset: [0, 0, 0], color: BLACK_DEEP },
       receiver: { geom: box(0.06, 0.095, 0.34), pivot: [0, 0.01, 0], offset: [0, 0, 0], color: BLACK },
       // Ejection port inset + the bolt handle out the right side, knob down-back.
       port: { geom: box(0.006, 0.03, 0.07), pivot: [0.031, 0.025, -0.03], offset: [0, 0, 0], color: BLACK_DEEP },
       bolt: { geom: cylinder(0.055, 0.011), pivot: [0.055, 0.03, 0.03], offset: [0, 0, 0], rot: qAxisAngle([0, 0, 1], Math.PI / 2), color: STEEL },
       knob: { geom: sphere(0.017), pivot: [0.088, 0.018, 0.04], offset: [0, 0, 0], color: STEEL },
-      sightR: { geom: box(0.026, 0.02, 0.03), pivot: [0, 0.068, 0.08], offset: [0, 0, 0], color: BLACK_DEEP },
+      sightR: { geom: box(0.026, 0.026, 0.03), pivot: [0, 0.085, 0.08], offset: [0, 0, 0], color: BLACK_DEEP },
       // Magazine: ONE raked box rooted up into the receiver (a two-segment
       // "curve" left seams and float gaps), capped by a slightly proud
       // baseplate that rides its rake.
@@ -42,11 +47,20 @@ export default {
       // the barrel overlapping the receiver's nose; wrist dropping out of the
       // receiver's tail; comb running the top line from receiver to butt; the
       // butt catching both, capped by a dark plate.
+      //
+      // The stock has DROP now — a high comb over a heel that falls away — and
+      // a shorter pull than it had. Both are load-bearing, not decoration: the
+      // comb is what the cheek lands on when the head comes down to the sights
+      // (`WieldMount.weldPitch`), the drop is the 5 cm of that trip the rifle
+      // pays instead of the neck, and the shorter pull is what brings the grip
+      // back inside a bent firing elbow once the plate is in the pocket. The
+      // sim box is left alone: it is a collision proxy for a thrown gun, and
+      // its mass and throw are tuned against the length it has.
       forend: { geom: box(0.052, 0.052, 0.3), pivot: [0, -0.005, -0.24], offset: [0, 0, 0], color: WOOD },
-      wrist: { geom: box(0.046, 0.06, 0.16), pivot: [0, -0.015, 0.24], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], -0.22), color: WOOD },
-      comb: { geom: box(0.044, 0.05, 0.24), pivot: [0, 0.025, 0.3], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], -0.08), color: WOOD },
-      butt: { geom: box(0.052, 0.115, 0.075), pivot: [0, -0.025, 0.415], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], -0.06), color: WOOD },
-      buttPlate: { geom: box(0.054, 0.12, 0.014), parent: 'butt', pivot: [0, 0, 0.042], offset: [0, 0, 0], color: BLACK_DEEP },
+      wrist: { geom: box(0.046, 0.06, 0.155), pivot: [0, -0.02, 0.225], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], -0.22), color: WOOD },
+      comb: { geom: box(0.044, 0.055, 0.23), pivot: [0, 0.05, 0.275], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], -0.05), color: WOOD },
+      butt: { geom: box(0.052, 0.14, 0.075), pivot: [0, -0.05, 0.375], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], -0.06), color: WOOD },
+      buttPlate: { geom: box(0.054, 0.145, 0.014), parent: 'butt', pivot: [0, 0, 0.042], offset: [0, 0, 0], color: BLACK_DEEP },
       // Torch slung under the forend's nose (seated up into the wood), warm
       // lens at its mouth — the flashlight the F latch throws.
       torch: { geom: cylinder(0.08, 0.015), pivot: [0, -0.045, -0.34], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: BLACK_DEEP },

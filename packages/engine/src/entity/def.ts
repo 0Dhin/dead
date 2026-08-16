@@ -517,6 +517,73 @@ export interface WieldSpec {
    *  to the body (distinct from the ready carry, which rides out front). */
   holsterAnchor?: V3
   holsterTilt?: number
+  /** How this weapon SEATS on a body when the aim comes up (see WieldMount).
+   *  Absent = the pose falls out of the sim pin alone, as it always did. */
+  mount?: WieldMount
+}
+
+/**
+ * The shouldered-aim MOUNT: the stance a weapon asks its wielder for, and the
+ * one contact point it seats against.
+ *
+ * Everything else about a wielded weapon is authored in the wielder's YAW frame
+ * — a constant offset from the capsule centre — which is correct for a hip
+ * carry and wrong for anything held against the body. The yaw frame cannot see
+ * the drawn skeleton, so a shoulder pocket authored there misses the actual
+ * shoulder by however much the torso is bobbing, leaning, blading or folded;
+ * measured on this kit's rifle, that was the buttplate 11 cm inside the chest
+ * standing and swinging out through the back crouch-walking (ADR 0024).
+ *
+ * So a mounted weapon names its seat in the wielder's CHEST frame, and the rig
+ * places it there. Pure data, and pure RENDER: the sim pin still owns the
+ * weapon's orientation, its ballistics and its replicated body. This only
+ * decides where the thing touches.
+ */
+export interface WieldMount {
+  /** The weapon-local point that seats against the body — a rifle's buttplate
+   *  centre. Weapon frame, like `grip`/`muzzle`. */
+  butt: V3
+  /** …and where that point sits in the wielder's CHEST frame: the shoulder
+   *  pocket, at the pec/deltoid junction rather than out on the joint. */
+  pocket: V3
+  /**
+   * Torso blade (rad) the stance asks for while mounted, POSITIVE turning the
+   * firing shoulder toward the target.
+   *
+   * Sign is the whole content of the field. A pistol pushes out square-ish and
+   * a small positive blade opens the gun shoulder into it. A long gun is the
+   * other way round and it is not a matter of taste: the off hand has to reach
+   * a forend two-thirds of an arm out along a weapon that starts at the far
+   * shoulder, and only leading with the SUPPORT shoulder brings that within
+   * reach. Measured before this existed: the forend sat 1.30× the arm's length
+   * away and the off hand floated 18 cm off the wood.
+   */
+  blade?: number
+  /** Cheek weld: how far the head tips DOWN onto the comb at full aim (rad). */
+  weldPitch?: number
+  /**
+   * …and how far it rolls onto it (rad, toward the firing side).
+   *
+   * Small. A real cheek weld is mostly roll and reads that way because you can
+   * see a face meeting wood; on a blocky character you cannot, and the same
+   * angle reads as a head lolling off its neck. Watched at 0.35 and cut to
+   * 0.07 for exactly that (ADR 0024) — the DOWN is what says "aiming", the
+   * roll is a garnish.
+   */
+  weldRoll?: number
+  /**
+   * Elbow swivel (rad) for the firing and support arms at full mount — the
+   * pole vector, which is where a gun hold stops being a solve and starts
+   * being a pose. See `solveTwoBone`'s own `swivel`.
+   *
+   * Sign is per-arm and physical: positive swings that elbow the way the
+   * shoulder's own +Y turns, so the pair is normally opposite-signed — a
+   * firing elbow out and down, a support elbow tucked under the weapon.
+   * Leaving them off is the old behaviour, which is whatever
+   * `roll = asin(x/d)` happened to produce.
+   */
+  leadSwivel?: number
+  supportSwivel?: number
 }
 
 /**

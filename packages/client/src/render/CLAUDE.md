@@ -62,6 +62,15 @@ this file's citations are ancestors' unless said otherwise).
   SAME rule the sim derive-pin pass reads; never re-derive it locally, and
   never from `st.weapon` (LOCAL-only script state; reading it here broke
   remote pairing once already).
+- **…except where a weapon TOUCHES the body**, which the streamed pin cannot
+  place: it hangs off the capsule, and the shoulder it wants is on the drawn
+  chest, which bobs/leans/blades/folds/retargets away from it (ADR 0024). A
+  weapon with a `WieldMount` gets seated by `mountWeapon` in the CHEST frame
+  before any hand solves against it, and it brings its own stance — the aim
+  blade's sign and the cheek weld are the weapon's to name, not the wielder's.
+  Three arm clamps yield to the mount weight (midline, lead-arm inward roll,
+  and the lead arm's own IK refinement pass); all three multiply by an exact 1
+  at zero, which is what keeps an unmounted grip byte-identical.
 - **Hot path — mind allocations.** All per-frame scratch (vectors/quats/
   matrices + the lazily-built chest frame) lives on the ONE `PoseCtx`
   (`rig/ctx.ts`) the driver owns; state modules take it **by reference** —

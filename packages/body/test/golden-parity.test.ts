@@ -98,7 +98,10 @@ describe('shipped pawn ≡ frozen fixture (golden parity)', () => {
   // pipeline, and a scenario the fixture cannot physically perform is
   // outside it. They earn their coverage in the body package's own get-up
   // suites instead.
-  for (const scenario of SCENARIOS.filter((s) => s.group !== 'Knockdown')) {
+  // …and `studioOnly` scenarios sit it out for the sibling reason: they are
+  // built for the eye, not for lockstep, and their parity claim is carried by
+  // a tighter scenario running the same pipeline (see Scenario.studioOnly).
+  for (const scenario of SCENARIOS.filter((s) => s.group !== 'Knockdown' && !s.studioOnly)) {
     it(`${scenario.name} — bone parity within one rounding step`, async () => {
       const fixture = await runSamples(scenario, false)
       const live = await runSamples(scenario, true)

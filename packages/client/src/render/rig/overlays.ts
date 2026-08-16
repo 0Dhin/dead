@@ -1,6 +1,8 @@
 import { smoothstep } from '@schizo/engine'
 import {
-  ACCEL_LEAN, ACCEL_LEAN_MAX, BRACE_CROUCH_RELAX, BRACE_HIT_FOLD, BRACE_LOOK,
+  ACCEL_LEAN, ACCEL_LEAN_MAX, AIM_BLADE, AIM_BLADE_BELLY, AIM_BLADE_CHEST,
+  AIM_HEAD_YAW, AIM_TORSO_PITCH,
+  BRACE_CROUCH_RELAX, BRACE_HIT_FOLD, BRACE_LOOK,
   BRACE_TORSO_BACK, CROUCH_AIM_UNBLADE, CROUCH_AIM_UNFOLD, CROUCH_ARMED_UNBLADE,
   CROUCH_BLADE, CROUCH_CHEST_BLADE, CROUCH_FOLD, CROUCH_FOLD_CHEST,
   CROUCH_HEAD_COUNTER, CROUCH_HEAD_UP, CROUCH_HIGH_ARM, CROUCH_HIGH_ELBOW,
@@ -210,18 +212,42 @@ export function aimPitchOverlay(t: Record<string, Partial<Euler3>>, aimPitch: nu
   ac.x = (ac.x ?? 0) + aimPitch * 0.12
 }
 
-/** Aim stance (wielded weapon raised): the body blades — a two-segment
- *  twist opens the gun shoulder toward the target, the head counters to
- *  stay square on it, and the torso pitches with steep aims so the arm
- *  socket rides toward the aim line instead of the arm hinging alone. */
-export function aimStanceOverlay(t: Record<string, Partial<Euler3>>, aw: number, aimPitch: number): void {
+/**
+ * Aim stance (wielded weapon raised): the body blades — a two-segment twist
+ * turns the torso into the stance, the head counters to stay square on the
+ * target, and the torso pitches with steep aims so the arm socket rides toward
+ * the aim line instead of the arm hinging alone.
+ *
+ * `blade` is the weapon's to name (`WieldMount.blade`), because its SIGN is a
+ * different stance rather than a different amount: positive opens the FIRING
+ * shoulder toward the target (a pistol pushed out square), negative leads with
+ * the SUPPORT shoulder, which is the only way an off hand reaches a long gun's
+ * forend — see WieldMount. The head counter is a fraction of whatever the
+ * blade is, so it follows the sign for free.
+ *
+ * `weld` is the cheek: a mounted long gun's comb is well below the standing eye
+ * line, and a shooter closes that by tipping the head down and rolling it onto
+ * the stock, not by floating the rifle up under the eye.
+ */
+export function aimStanceOverlay(
+  t: Record<string, Partial<Euler3>>, aw: number, aimPitch: number,
+  blade = AIM_BLADE, weldPitch = 0, weldRoll = 0,
+): void {
+  // Scaled off the default stance rather than re-split from the total, so the
+  // unoverridden case multiplies by an exact 1 and the goldens cannot drift in
+  // the fourth decimal (G1 — the same care `morph.ts` takes at identity).
+  const s = blade / AIM_BLADE
   const ab = t.belly ?? (t.belly = {})
-  ab.y = (ab.y ?? 0) + 0.1 * aw
+  ab.y = (ab.y ?? 0) + AIM_BLADE_BELLY * s * aw
   const ac = t.chest ?? (t.chest = {})
-  ac.y = (ac.y ?? 0) + 0.2 * aw
-  ac.x = (ac.x ?? 0) + aimPitch * 0.2 * aw
+  ac.y = (ac.y ?? 0) + AIM_BLADE_CHEST * s * aw
+  ac.x = (ac.x ?? 0) + aimPitch * AIM_TORSO_PITCH * aw
   const ah = t.head ?? (t.head = {})
-  ah.y = (ah.y ?? 0) - 0.26 * aw
+  ah.y = (ah.y ?? 0) - AIM_HEAD_YAW * s * aw
+  // Cheek weld. Signs: +x tips an upright bone BACK and +z tips it LEFT, so a
+  // head coming DOWN onto a stock on the RIGHT is negative in both.
+  if (weldPitch !== 0) ah.x = (ah.x ?? 0) - weldPitch * aw
+  if (weldRoll !== 0) ah.z = (ah.z ?? 0) - weldRoll * aw
 }
 
 /**

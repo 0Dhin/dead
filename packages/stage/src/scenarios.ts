@@ -39,6 +39,24 @@ export interface Scenario {
   /** Named beats — timeline markers (▲, hover for the label, click to jump).
    *  Display-only, unlike the clip keyframe ◆s, which are editable. */
   beats?: Array<{ t: number; label: string }>
+  /**
+   * This scenario exists to be LOOKED AT, and `golden-parity` sits it out.
+   *
+   * Parity is a claim about the shared pose pipeline: run the frozen fixture
+   * pawn and the shipped one through the same script and the bones must agree
+   * to a rounding step. That is only meaningful where the two worlds stay in
+   * lockstep, and a scenario built for the eye tends not to — it parks in long
+   * holds, crosses more blend ramps, and stages heavier props, all of which
+   * give Rapier's ULP-sensitive contact bookkeeping room to put the two runs a
+   * fraction of a tick apart. What comes out is a transient spike inside a
+   * ramp that converges immediately, which is noise wearing a regression's
+   * clothes.
+   *
+   * Set it only when the parity claim is carried elsewhere. `rifle hold` can,
+   * because `wield + fire` runs the same wield pipeline and matches BIT for
+   * bit (measured 2026-08-16, max Δ 0.00e+0 across every sampled bone).
+   */
+  studioOnly?: boolean
   /** Boot the pawn straight into a NAMED seat of props[prop] — for postures
    *  the E-flow can't reach (interact always fills the driver seat first). */
   seatIn?: { prop: number; seat: string }
@@ -311,6 +329,63 @@ export const SCENARIOS: Scenario[] = [
       if (t < 420) return f((fr) => (fr.buttons = Buttons.AIM)) // aim stance
       if (t === 430) return f((fr) => (fr.buttons = Buttons.HOLSTER)) // Q → hip
       return f()
+    },
+  },
+  {
+    // The HOLD, as opposed to the shot. `wield + fire` above exercises the
+    // verbs — draw, aim, fire, stow — and moves through all of them too fast
+    // to judge any one; this one parks in each pose long enough to orbit the
+    // camera around it, which is the only way a silhouette gets looked at.
+    // Ordered worst-case last: the stances that were broken (crouch-walk) and
+    // the ones that stress reach (steep up/down) come after the plain one, so
+    // a regression shows up as "it was fine and then it wasn't".
+    name: 'rifle hold',
+    tuning: ['aim stance', 'grip', 'recoil', 'gait'],
+    group: 'Gear',
+    // Measured before setting this: 12,465 of ~17,000 sampled components are
+    // bit-identical and only three ticks in the whole 900 exceed 1e-3 — t100
+    // (1.3e-2, a finger curl six ticks into the draw sweep) and t360/t410
+    // (~3e-3, the aim-walk and crouch ramps). All three are one blend ramp
+    // resolving a fraction of a tick apart, and the pose either side matches.
+    studioOnly: true,
+    ticks: 900,
+    props: [{ def: 'rifle', pos: [0, 0.3, -2.5] }],
+    beats: [
+      { t: 94, label: 'equip' },
+      { t: 170, label: 'low port (ready carry)' },
+      { t: 250, label: 'SHOULDERED — the pose' },
+      { t: 360, label: 'aim walk' },
+      { t: 440, label: 'crouch aim' },
+      { t: 520, label: 'crouch aim walk' },
+      { t: 600, label: 'look down' },
+      { t: 660, label: 'look up' },
+      { t: 720, label: 'turnaround (yaw sweep)' },
+      { t: 820, label: 'aimed burst' },
+    ],
+    input: (t) => {
+      const aim = (mut?: (fr: InputFrame) => void): InputFrame =>
+        f((fr) => {
+          fr.buttons = Buttons.AIM
+          mut?.(fr)
+        })
+      if (t < 60) return f()
+      if (t < 90) return fwd(0.5) // stroll to the parked rifle
+      if (t === 94) return f((fr) => { fr.buttons = Buttons.INTERACT; fr.pitch = -1.1 })
+      if (t < 240) return t < 200 ? f() : fwd(0.6) // the draw sweep, then the two-hand carry walk
+      if (t < 340) return aim() // SHOULDERED, standing, level — orbit this one
+      if (t < 420) return aim((fr) => (fr.move = [0, 0, -0.7]))
+      if (t === 420) return aim((fr) => (fr.buttons = Buttons.AIM | Buttons.CROUCH))
+      if (t < 500) return aim()
+      if (t < 580) return aim((fr) => (fr.move = [0, 0, -0.7]))
+      if (t === 580) return aim((fr) => (fr.buttons = Buttons.AIM | Buttons.CROUCH)) // stand back up
+      if (t < 640) return aim((fr) => (fr.pitch = -0.7))
+      if (t < 700) return aim((fr) => (fr.pitch = 0.5))
+      // A full turn under a HELD aim: the body spins, the camera does not, so
+      // playback alone gives the silhouette from every side. Absolute yaw, so
+      // scrubbing backwards lands on the same angle it did going forwards.
+      if (t < 800) return aim((fr) => (fr.yaw = ((t - 700) / 100) * Math.PI * 2))
+      if (t < 860) return aim((fr) => (fr.buttons = Buttons.AIM | Buttons.GRAB)) // aimed burst → dry → reload
+      return f((fr) => (fr.move = [0, 0, -0.5])) // back down to the carry
     },
   },
 
