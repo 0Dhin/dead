@@ -112,23 +112,32 @@ describe('a match in the shipped world', () => {
       .sort((x, y) => x.d - y.d)
       .slice(0, 8)
       .map((z) => z.id)
+    const aw = a.world as unknown as W
+    const bw = b.world as unknown as W
     const before = new Map(near.map((id) => [id, posOf(hw, id)]))
-    const beforeA = new Map(near.map((id) => [id, posOf(a.world as unknown as W, id)]))
+    const beforeA = new Map(near.map((id) => [id, posOf(aw, id)]))
+    const beforeB = new Map(near.map((id) => [id, posOf(bw, id)]))
     advance(240)
 
     let movedHub = 0
     let movedOnA = 0
+    let movedOnB = 0
     for (const id of near) {
       if (flat(before.get(id)!, posOf(hw, id)) > 0.25) movedHub++
-      if (flat(beforeA.get(id)!, posOf(a.world as unknown as W, id)) > 0.25) movedOnA++
+      if (flat(beforeA.get(id)!, posOf(aw, id)) > 0.25) movedOnA++
+      if (flat(beforeB.get(id)!, posOf(bw, id)) > 0.25) movedOnB++
     }
     expect(movedHub, 'creatures walk on the hub').toBeGreaterThan(0)
-    expect(movedOnA, `and the client sees them walk (hub ${movedHub}/${near.length})`).toBe(movedHub)
+    // BOTH replicas, which is what the name promises: the two clients stand
+    // a few metres apart on the platform, so this near set is inside both
+    // interest discs and neither is allowed to be watching a still world.
+    expect(movedOnA, `A sees them walk (hub ${movedHub}/${near.length})`).toBe(movedHub)
+    expect(movedOnB, `B sees them walk (hub ${movedHub}/${near.length})`).toBe(movedHub)
     // Position agreement, not just motion: a replica animating its own
     // guess would drift.
     for (const id of near) {
-      const err = flat(posOf(hw, id), posOf(a.world as unknown as W, id))
-      expect(err, `zombie ${id} agrees within a stride`).toBeLessThan(1.5)
+      expect(flat(posOf(hw, id), posOf(aw, id)), `zombie ${id} agrees on A`).toBeLessThan(1.5)
+      expect(flat(posOf(hw, id), posOf(bw, id)), `zombie ${id} agrees on B`).toBeLessThan(1.5)
     }
   }, 120_000)
 

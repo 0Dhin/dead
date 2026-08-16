@@ -1,6 +1,4 @@
 import * as THREE from 'three'
-import { LineBasicNodeMaterial } from 'three/webgpu'
-import { mrt, output, transformNormalToView, vec3 } from 'three/tsl'
 import {
   defaultEnvironment,
   readSettingIndex,
@@ -170,29 +168,24 @@ export function environment(view: View): Environment {
   // pipeline compile on a menu click.
   const volumetrics = makeVolumetrics(view)
 
-  // The plaza grid is LINE geometry, and lines carry no normal attribute. On
-  // the AO tier the scene pass writes normals through an MRT, so the grid
-  // wrote GARBAGE into that buffer — and GTAO, handed a degenerate normal,
-  // turned every grid line into a trail of dark dashes across the floor.
-  // Seen on real hardware; the headless build test could not have caught it,
-  // because the graph assembles perfectly either way (C3).
+  // NO GRID. The stock environment lays a 512 m GridHelper over the ground —
+  // a dev convenience, and it reads as exactly that: hairlines stretching to
+  // the horizon across a plaza that is supposed to be asphalt, visible from
+  // anywhere, through the fog, at night. This world draws its own ground.
   //
-  // `mrtNode` is the per-material override, so the grid can declare the
-  // normal it MEANS: the ground's up vector, in view space. It must be null
-  // on tiers without AO — with no pass MRT, a material-level one alone makes
-  // the fragment shader emit a struct where a plain vec4 is expected.
-  // Replacing the material is required rather than fastidious: `GridHelper`
-  // builds a `LineBasicMaterial`, which the WebGPU backend converts to a node
-  // material internally, so `mrtNode` set on the original would go nowhere.
-  const gridMat = new LineBasicNodeMaterial({ vertexColors: true, toneMapped: false })
+  // Removed rather than hidden: `visible = false` would leave it in the
+  // scene graph for every traversal and every shadow pass to walk past, and
+  // leave its buffers on the GPU. The handle keeps the field (the stock
+  // `Environment` shape is the framework's), so nothing downstream changes —
+  // it simply names an object that is no longer in the scene.
+  //
+  // This also retires the AO-tier normal fix that used to live here: grid
+  // lines carry no normal attribute, so on the AO tier they wrote garbage
+  // into the MRT normal buffer and GTAO turned every line into a trail of
+  // dark dashes. That bug leaves with the geometry that had it.
+  view.scene.remove(env.grid)
+  env.grid.geometry.dispose()
   env.grid.material.dispose()
-  // `GridHelper.material` is typed as `LineBasicMaterial`, and the node
-  // version sets `isLineBasicNodeMaterial` rather than `isLineBasicMaterial`
-  // — a typings gap, not an API misuse: the backend picks the line topology
-  // off `object.isLine`, never off the material flag. (Same one-cast-per-seam
-  // convention as `cel.ts` and `sky.ts`.)
-  env.grid.material = gridMat as unknown as THREE.LineBasicMaterial
-  const gridMrt = mrt({ output, normal: transformNormalToView(vec3(0, 1, 0)) })
 
   let current: QualityName | null = null
   // The tier's resting values, resolved ONCE per switch. `update` runs every
@@ -238,10 +231,6 @@ export function environment(view: View): Environment {
     // to be a 4K display needs most. Applied here rather than in `applyPost`
     // so that module never has to touch `window`.
     view.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q.pixelRatio))
-
-    // See gridMrt above — only meaningful while the pass carries an MRT.
-    gridMat.mrtNode = q.ao ? gridMrt : null
-    gridMat.needsUpdate = true
 
     rest = restFor(q)
     focusing = q.dof
