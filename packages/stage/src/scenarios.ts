@@ -389,6 +389,53 @@ export const SCENARIOS: Scenario[] = [
     },
   },
 
+  {
+    // The pistol's hold, the same way `rifle hold` reads the rifle's — long
+    // parks, one stance each, the worst cases last. A pistol is NOT a small
+    // rifle: nothing touches the body, the off hand only joins as the aim
+    // comes up (no `supportRest`), and the whole read lives in the arms.
+    name: 'deagle hold',
+    tuning: ['aim stance', 'grip', 'recoil', 'gait'],
+    group: 'Gear',
+    studioOnly: true,
+    ticks: 900,
+    props: [{ def: 'deagle', pos: [0, 0.3, -2.5] }],
+    beats: [
+      { t: 94, label: 'equip' },
+      { t: 170, label: 'low carry (one-handed)' },
+      { t: 250, label: 'EXTENDED — the pose' },
+      { t: 360, label: 'aim walk' },
+      { t: 440, label: 'crouch aim' },
+      { t: 520, label: 'crouch aim walk' },
+      { t: 600, label: 'look down' },
+      { t: 660, label: 'look up' },
+      { t: 720, label: 'turnaround (yaw sweep)' },
+      { t: 820, label: 'aimed fire → dry → reload' },
+    ],
+    input: (t) => {
+      const aim = (mut?: (fr: InputFrame) => void): InputFrame =>
+        f((fr) => {
+          fr.buttons = Buttons.AIM
+          mut?.(fr)
+        })
+      if (t < 60) return f()
+      if (t < 90) return fwd(0.5)
+      if (t === 94) return f((fr) => { fr.buttons = Buttons.INTERACT; fr.pitch = -1.1 })
+      if (t < 240) return t < 200 ? f() : fwd(0.6) // draw sweep, then the one-hand carry walk
+      if (t < 340) return aim() // EXTENDED, standing, level — orbit this one
+      if (t < 420) return aim((fr) => (fr.move = [0, 0, -0.7]))
+      if (t === 420) return aim((fr) => (fr.buttons = Buttons.AIM | Buttons.CROUCH))
+      if (t < 500) return aim()
+      if (t < 580) return aim((fr) => (fr.move = [0, 0, -0.7]))
+      if (t === 580) return aim((fr) => (fr.buttons = Buttons.AIM | Buttons.CROUCH))
+      if (t < 640) return aim((fr) => (fr.pitch = -0.7))
+      if (t < 700) return aim((fr) => (fr.pitch = 0.5))
+      if (t < 800) return aim((fr) => (fr.yaw = ((t - 700) / 100) * Math.PI * 2))
+      if (t < 860) return aim((fr) => (fr.buttons = Buttons.AIM | Buttons.GRAB))
+      return f((fr) => (fr.move = [0, 0, -0.5]))
+    },
+  },
+
   // --- Actions --------------------------------------------------------------
   {
     name: 'wave',

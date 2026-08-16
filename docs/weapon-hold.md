@@ -26,12 +26,14 @@ silhouette. The looking half is the studio, and it is not optional.
 ## The loop
 
 ```
-npm run dev            →  localhost:5173/studio/anim/  →  scenario "rifle hold"
+npm run dev   →  localhost:5173/studio/anim/  →  "rifle hold" / "deagle hold"
 ```
 
-The scenario parks in each stance long enough to orbit: low port, shouldered,
-walking, crouched, crouch-walking, steep up and down, a full turnaround under a
-held aim, then a burst. Beats on the timeline jump to each.
+Each scenario parks in one stance at a time, long enough to orbit: the ready
+carry, the raised hold, walking, crouched, crouch-walking, steep up and down, a
+full turnaround under a held aim, then a burst. Beats on the timeline jump to
+each, and the worst cases come last so a regression reads as "it was fine and
+then it wasn't".
 
 The studio exposes `globalThis.studio = { transport, orbit, view }`, which is
 the whole tuning rig:
@@ -48,7 +50,7 @@ studio.transport.seek(300)
 ```
 
 Sweep a value, read the elbow off the shoulder, look, keep the one that reads.
-Then paste the numbers into `content/weapons/rifle/entity.ts` — the same
+Then paste the numbers into the weapon's own `entity.ts` — the same
 tune-live-then-paste idiom the get-up key editor and `npm run check`'s CONTENT
 stamp already use. **This is how every number in the mount was chosen.**
 
@@ -112,8 +114,30 @@ different swivels, and the one that reads as a shooter is between them.
 
 **A near-straight limb has no swivel to spend.** The support arm sits at
 0.85–0.96 of its length, and the entire sweep moved that elbow three
-centimetres — then started pulling the hand off the weapon. Swivel is a knob
-for bent limbs.
+centimetres. Swivel is a knob for bent limbs.
+
+**Sweep it; do not reason about it.** The first `swivel` rotated the target
+about bone-space Y, which is a rotation about the LIMB only when the limb
+happens to lie near Y. On a hanging rifle arm it did; on an extended pistol arm
+it did not, and it swung the whole chain sideways instead — three centimetres
+of elbow and 21 cm of weapon drift. It is a real pole now (Rodrigues about the
+shoulder→wrist axis), **and fixing it flipped the sign of the useful direction
+on the rifle**. A value tuned against a broken mechanism is not a value; the
+sweep is what tells you which, and it costs one tool call.
+
+**A pistol is not a small rifle.** The whole read lives in the arms — nothing
+touches the body, and the off hand only joins as the aim comes up. Two things
+follow. Its aim must pivot near the STERNUM, not the firing shoulder, or the
+support arm crosses the chest and locks straight while the firing arm folds
+(measured 0.99 against 0.73 — one arm reaching, one along for the ride). And
+the default torso blade is backwards for it too: it leads with the firing
+shoulder, which is the one doing the stretching.
+
+**Not every difference is a defect.** A pistol's eye-to-barrel offset opens up
+while walking and a rifle's does not, because a rifle is bolted to a shoulder
+and bobs with the body while a pistol is held out in front of a body bobbing
+underneath it. That is what stabilising looks like. Before "fixing" a number
+that differs between two weapons, check whether the weapons differ.
 
 ## Where the pieces are
 
@@ -123,9 +147,10 @@ for bent limbs.
 | The elbows | `solveTwoBone`'s `swivel` (`rig/ik.ts`), asked for by `mount.leadSwivel` / `supportSwivel` |
 | The stance the body takes | `aimStanceOverlay` (`rig/overlays.ts`) |
 | Weapon inertia | `MOUNT_LAG_*` (`rig/tuning.ts`), applied in `mountWeapon` |
-| This rifle's numbers | `content/weapons/rifle/entity.ts` — all of them, with why-comments |
-| The floor | `site/test/gun-mount.test.ts` |
-| The window | `site/studio/anim/`, scenario `rifle hold` |
+| Each weapon's numbers | `content/weapons/*/entity.ts` — all of them, with why-comments |
+| The floor, rifle side | `site/test/gun-mount.test.ts` |
+| The floor, pistol side | `site/test/pistol-hold.test.ts` |
+| The window | `site/studio/anim/`, scenarios `rifle hold` / `deagle hold` |
 
 ## Still owed
 
@@ -152,3 +177,10 @@ Ordered by what a player would notice first.
 - **The avatar case.** The seat is computed on the PRIM chest; with a VRM bound
   the weapon is remapped onto the avatar's hand afterward and the plate lands
   wherever that hand does (ADR 0024).
+- **The one-handed pistol carry has had no pass at all.** `deagle hold` shows
+  it (t 200–240) and only the AIMED pose was worked on. The off hand hangs free
+  there by design (`supportRest` is unset), which is right, but nothing has
+  looked at what the free arm is doing.
+- **Both guns' fingers are the same four numbers.** `HAND_PISTOL` poses the
+  lead hand and the support hand alike on both weapons; a magwell grip, a
+  forend grip and a pistol's support wrap are three different hands.

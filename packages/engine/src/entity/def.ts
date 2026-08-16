@@ -540,12 +540,20 @@ export interface WieldSpec {
  * decides where the thing touches.
  */
 export interface WieldMount {
-  /** The weapon-local point that seats against the body — a rifle's buttplate
-   *  centre. Weapon frame, like `grip`/`muzzle`. */
-  butt: V3
-  /** …and where that point sits in the wielder's CHEST frame: the shoulder
-   *  pocket, at the pec/deltoid junction rather than out on the joint. */
-  pocket: V3
+  /**
+   * The SEAT, and it is optional because half the weapons in the world do not
+   * have one: a rifle's buttplate goes in a shoulder pocket, and a pistol is
+   * pushed out into empty air and touches nothing. Supply BOTH to be seated,
+   * neither to declare only a stance (the blade, the cheek, the elbows and the
+   * inertia below all apply either way — they are how the weapon is HELD, and
+   * a pistol has opinions about all four).
+   *
+   * `butt` is the weapon-local point that touches, in the weapon frame like
+   * `grip`/`muzzle`; `pocket` is where it sits in the wielder's CHEST frame —
+   * at the pec/deltoid junction, not out on the joint.
+   */
+  butt?: V3
+  pocket?: V3
   /**
    * Torso blade (rad) the stance asks for while mounted, POSITIVE turning the
    * firing shoulder toward the target.

@@ -158,9 +158,18 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       inertia + a rifle recoil pattern. **Manual reload is done** — what is
       left of it is the off-hand magazine fetch and the slide, both rig work.
       → [docs/combat-feel.md](docs/combat-feel.md)
-- [x] **An elbow POLE for `solveTwoBone`** — DONE, `swivel`. Zero is
-      bit-for-bit the old solve, so the goldens never moved.
+- [x] **An elbow POLE for `solveTwoBone`** — DONE, `swivel`, and done TWICE:
+      the first one rotated about bone-space Y, which is not a pole and only
+      worked on limbs that happen to lie near Y. It is Rodrigues about the
+      shoulder→wrist axis now. Zero is bit-for-bit the old solve either way,
+      so the goldens never moved.
       → [ADR 0024](docs/decisions/0024-a-weapon-seats-on-the-body.md)
+- [ ] **The one-handed pistol carry has had no pass.** Only the aimed pose was
+      worked; `deagle hold` t 200–240 shows the carry and nobody has looked at
+      what the free arm is doing. → [docs/weapon-hold.md](docs/weapon-hold.md)
+- [ ] **Every hand on every weapon is the same four numbers.** `HAND_PISTOL`
+      poses lead and support alike on both guns; a magwell grip, a forend grip
+      and a pistol's support wrap are three different hands.
 - [ ] **The weapon HANDLING verbs are still pose lerps.** `ACTION_FIRE` and
       `ACTION_RELOAD` have exactly one consumer each — audio. The `mag`, `bolt`
       and `knob` bones never move, the off hand never leaves the weapon to fetch

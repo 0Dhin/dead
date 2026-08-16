@@ -201,3 +201,78 @@ of each other.
 **What is still unlooked-at** is now written down where it belongs, in
 [docs/weapon-hold.md](../weapon-hold.md), along with the loop that found all of
 the above.
+
+
+---
+
+## Second addendum: the pistol, and the pole that was not one
+
+Same treatment, one weapon later — `deagle hold` in the studio, and it found
+the same shape of problem plus a bug in the fix above.
+
+### The pistol was anchored on the wrong bone
+
+Its aim pivoted about the firing ARM SOCKET (x 0.21), which is right for the
+one-handed reach it was written for and wrong the moment the off hand joins:
+it puts the gun out at the right shoulder, so the support arm has to cross 33
+cm of chest to get there. Measured aimed and standing — **firing arm at 0.73 of
+its length and folded, support arm at 0.99 and locked straight**, and a head
+pointing **17.6° away from its own gun**. Two arms visibly doing different jobs
+is the read that says nobody chose this.
+
+The pivot moved to the **sternum** and the gun came back and up. Both arms now
+work at 0.77/0.88 with a bend in each, and the barrel sits 1.6 cm under the
+shooting eye instead of 14 cm below and 10 cm outboard. The default +0.3 blade
+was part of the cause — it leads with the FIRING shoulder, which is the one
+stretching the support arm — so the pistol asks for 0.1 and gets its isoceles.
+
+### The seat is optional now
+
+`WieldMount` required `butt`/`pocket`; a pistol touches nothing. Both are
+optional, and a weapon may declare a stance with no seat at all — the blade,
+the cheek, the elbows and the inertia are all "how this is HELD" and apply
+either way. The three clamp relaxations from the main decision stayed with the
+SEAT, where they belong: they exist because a shouldered weapon drags the lead
+hand across the chest, and a pistol's hands are out front where the free-hand
+bounds were already right.
+
+### `swivel` was not a pole vector
+
+The addendum above shipped it as "rotate the target back about Y, solve, hand
+the angle out as the twist". **That is not a pole**, and the pistol is what
+exposed it: sweeping the firing elbow through its whole range moved it three
+centimetres and dragged the weapon **21 cm off its own pin**.
+
+Rotating about bone-space Y is only a rotation about the LIMB when the limb
+happens to lie near Y — true for an arm hanging at a shouldered rifle, which is
+why it looked like it worked, and false for an arm extended at a pistol, where
+it swung the whole chain sideways instead. It also could not be a pole in
+principle: the effect came entirely from the euler decomposition failing to be
+equivariant under that rotation.
+
+The real one rotates the solved ELBOW about the actual shoulder→wrist axis
+(Rodrigues), then reads the eulers back off the resulting basis. The hand does
+not move, because every point on that circle is a valid solution. The reference
+is the chain just solved, so `swivel = 0` never enters the path and stays bit
+for bit the original — and any swivel is continuous from it.
+
+**Both weapons were re-swept against it, and the useful direction flipped sign
+on the rifle** (0.9 was putting the firing elbow 18 cm inboard and rising; −0.5
+puts it 10 cm out and 20 cm down). That is what a number tuned against a broken
+mechanism does when the mechanism is fixed, and it is the argument for sweeping
+in the studio rather than reasoning about the sign.
+
+### One thing that is NOT a defect
+
+A pistol's eye-to-barrel offset opens up while walking (8 cm standing, 12 cm
+moving) and the rifle's does not. That is correct and the tests now say so: a
+rifle is bolted to a shoulder, so its seat rides the chest and the weapon bobs
+with the body; a pistol is held out in front of a body that bobs underneath it,
+which is what stabilising a weapon looks like. The head moving behind a steady
+gun is the read, not a bug to drag the pistol back onto the gait for.
+
+**Pinned by** `site/test/pistol-hold.test.ts`, which asserts what a pistol has
+instead of a pocket: two arms at similar extension (the spread was 0.26), both
+bent, elbows under their shoulders, the gun in front of the eye, and the chain
+actually reaching the pin it solves for — that last one is what caught the fake
+pole.

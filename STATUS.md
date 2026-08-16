@@ -9,7 +9,7 @@ that way again, cut it again.)*
 The solo site is LIVE at [dead.dhin.dev](https://dead.dhin.dev) (static assets
 on Workers, custom domain owned by `wrangler.jsonc`) but it is now serving the
 **previous** tree, CONTENT `ce243951e84778a9`; this tree stamps
-**`7d2caa784a7ae417`**. **805 tests** passing across six suites (+6 opt-in
+**`50cddf0537a02233`**. **805 tests** passing across six suites (+6 opt-in
 skipped), typecheck + check clean, goldens byte-identical, golden-parity 18/18.
 
 The stamp moved again with the mount, so **a hub or a tab still up wants a
@@ -130,9 +130,59 @@ camera. The studio caught the bug in it too: the eased shadow accumulated past
 **Still owed, in the order a player would notice**: breathing that starts in the
 body rather than a `dSin` on the gun · the raise is a lerp, not an arc · the
 weapon's own moving parts (bolt, magazine, the off hand fetching one) which need
-the rifle's view to become a `pose: 'custom'` driver · nobody shifts their
-weight · the head floats at the neck · the avatar case.
-[docs/weapon-hold.md](docs/weapon-hold.md) holds the list and the loop.
+a `pose: 'custom'` driver · nobody shifts their weight · the head floats at the
+neck · the avatar case. [docs/weapon-hold.md](docs/weapon-hold.md) holds the
+list and the loop.
+
+---
+
+## THE PISTOL GOT THE SAME PASS — and found the pole was fake
+
+**2026-08-16 · ADR 0024's second addendum · pinned by
+`site/test/pistol-hold.test.ts`.** `deagle hold` in the studio, same method,
+same shape of problem one layer over.
+
+**The pistol was anchored on the wrong bone.** Its aim pivoted about the firing
+ARM SOCKET — right for the one-handed reach it was written for, and wrong the
+moment the off hand joins, because it puts the gun out at the right shoulder and
+the support arm has to cross 33 cm of chest to reach it. Measured: **firing arm
+0.73 of its length and folded, support arm 0.99 and LOCKED STRAIGHT**, head
+pointing **17.6° away from its own gun**. Two arms visibly doing different jobs.
+The pivot moved to the **sternum**, the gun came back and up: both arms now work
+at 0.77/0.88 with a bend in each, and the barrel sits 1.6 cm under the shooting
+eye instead of 14 cm below and 10 cm outboard. The default +0.3 blade was part
+of the cause — it leads with the FIRING shoulder, the one doing the stretching —
+so the pistol asks for 0.1 and gets its isoceles.
+
+`WieldMount`'s seat is **optional** now: a pistol touches nothing, so it
+declares a stance and no `butt`/`pocket`. The three clamp relaxations stayed
+with the SEAT, where they belong.
+
+**And `swivel` was not a pole vector.** It shipped this morning as "rotate the
+target about bone-space Y and hand the angle out as the twist", which is a
+rotation about the LIMB only when the limb happens to lie near Y — true for an
+arm hanging at a shouldered rifle, which is why it looked like it worked, false
+for an arm extended at a pistol. Sweeping the pistol's firing elbow through its
+whole range moved it **three centimetres and dragged the weapon 21 cm off its
+own pin**. It is a real pole now: rotate the solved ELBOW about the actual
+shoulder→wrist axis (Rodrigues) and read the eulers back off the resulting
+basis. Zero still never enters that path, so the unswiveled solve is unchanged.
+
+**Both weapons were re-swept against it and the useful direction flipped sign on
+the rifle** — 0.9 was putting the firing elbow 18 cm inboard and rising; −0.5
+puts it 10 cm out and 20 cm down. That is what a number tuned against a broken
+mechanism does when the mechanism is fixed, and it is the whole argument for
+sweeping in the studio instead of reasoning about a sign.
+
+**One difference that is NOT a defect**: a pistol's eye-to-barrel offset opens
+up while walking (8 cm → 12 cm) and a rifle's does not. A rifle is bolted to a
+shoulder and bobs with the body; a pistol is held out in front of a body bobbing
+underneath it, which is what stabilising a weapon looks like. The tests say so
+rather than dragging the pistol back onto the gait.
+
+**Not looked at on the pistol**: the one-handed low carry, which had no pass at
+all — only the aimed pose was worked. And both guns still pose every hand with
+the same four `HAND_PISTOL` numbers.
 
 ---
 

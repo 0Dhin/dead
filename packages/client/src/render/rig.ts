@@ -1570,13 +1570,18 @@ export class RigRenderer {
     if (lagY !== 0 || lagX !== 0) {
       this.ctx.qD.multiply(this.ctx.qMount.setFromEuler(this.ctx.tEuler.set(-lagX, -lagY, 0, 'YXZ')))
     }
+    // …and the SEAT, if this weapon has one. A pistol declares a stance and no
+    // seat: it is pushed out into empty air, and the sim's extended-arm pin is
+    // already the right place for it.
+    const { pocket, butt } = mount
+    if (!pocket || !butt) return
     // ADR 0007: x/z are measured off the body's SHELL, y off its height.
     const b = inst.body
     this.ctx.vMount
-      .set(mount.pocket[0] * b.radius, mount.pocket[1] * b.height, mount.pocket[2] * b.radius)
+      .set(pocket[0] * b.radius, pocket[1] * b.height, pocket[2] * b.radius)
       .applyMatrix4(this.ctx.mChest)
       // `vG` is scratch the grip/support offsets re-`set()` before every read.
-      .sub(this.ctx.vG.set(mount.butt[0], mount.butt[1], mount.butt[2]).applyQuaternion(this.ctx.qD))
+      .sub(this.ctx.vG.set(butt[0], butt[1], butt[2]).applyQuaternion(this.ctx.qD))
     this.ctx.vT.lerp(this.ctx.vMount, mw)
   }
 
@@ -1623,10 +1628,16 @@ export class RigRenderer {
       this.ctx.vT.applyMatrix4(this.ctx.mChestInv)
       // Midline guard, relaxed by however far the weapon is MOUNTED (the free-
       // hand bound multiplies by an exact 1 when it is not, so the goldens hold).
+      // The clamp relaxations below answer to the SEAT, not to the mount: they
+      // exist because a weapon pinned to the shoulder drags the lead hand
+      // across the chest's midline. A pistol's stance needs none of it — its
+      // hands are out front where the free-hand bounds are already right.
+      const seatW = spec?.mount?.pocket ? inst.mountBlend : 0
       const mountW = spec?.mount ? inst.mountBlend : 0
+      const leadRollMin = -0.3 * (1 - seatW) + GRIP_ROLL_MIN_MOUNTED * seatW
       this.ctx.vT.x = Math.max(
         this.ctx.vT.x,
-        MIDLINE_HAND * inst.body.radius * (1 - mountW) + MIDLINE_HAND_MOUNTED * inst.body.radius * mountW,
+        MIDLINE_HAND * inst.body.radius * (1 - seatW) + MIDLINE_HAND_MOUNTED * inst.body.radius * seatW,
       )
       const armDef = rig.bones.armR
       const ik = solveTwoBone(
@@ -1635,7 +1646,7 @@ export class RigRenderer {
         this.ctx.vT.z - armDef.pivot[2],
         -rig.bones.foreArmR.pivot[1], -rig.bones.handR.pivot[1],
         1,
-        -0.3 * (1 - mountW) + GRIP_ROLL_MIN_MOUNTED * mountW, // roll far inward: a mounted gun crosses the chest
+        leadRollMin, // roll far inward: a SEATED gun crosses the chest
         1.5, ARM_MIN_D * inst.body.arm, inst.body.arm,
         (spec?.mount?.leadSwivel ?? 0) * mountW, // the elbow the weapon ASKED for
       )
@@ -1663,7 +1674,7 @@ export class RigRenderer {
             this.ctx.vT.y + rey - armDef.pivot[1],
             this.ctx.vT.z + rez - armDef.pivot[2],
             -rig.bones.foreArmR.pivot[1], -rig.bones.handR.pivot[1],
-            1, -0.3 * (1 - mountW) + GRIP_ROLL_MIN_MOUNTED * mountW, 1.5,
+            1, leadRollMin, 1.5,
             ARM_MIN_D * inst.body.arm, inst.body.arm,
             (spec?.mount?.leadSwivel ?? 0) * mountW,
           )

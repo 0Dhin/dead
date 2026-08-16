@@ -30,14 +30,32 @@ import {
   type MagState,
 } from '../kit'
 
-// --- Behavior tuning (the deagle's own — not generic wield data). Aim geometry
-// pivots the gun around the ARM SOCKET, not the eye, so the extended arm reads
-// right at any pitch; the rig's hand chases the streamed body, so the draw and
-// aim animate themselves on every replica.
+// --- Behavior tuning (the deagle's own — not generic wield data). The aim
+// pivots about a point and extends along the look; the rig's hands chase the
+// streamed body, so the draw and aim animate themselves on every replica.
+//
+// That pivot used to be the firing ARM SOCKET (x 0.21), which is right for the
+// one-handed reach it was written for and wrong the moment the off hand joins:
+// it puts the gun out at the right shoulder, so the support arm has to cross
+// 33 cm of chest to get there. Measured at the shipped numbers — firing arm at
+// 0.73 of its length and folded, support arm at 0.99 and LOCKED STRAIGHT, and
+// a head pointing 17.6° away from its own gun. Two arms doing visibly
+// different jobs is the read that says nobody chose this.
+//
+// So the pivot moved to the STERNUM and the gun came back and up: both arms
+// now work at 0.78/0.86 with a bend in each, and the barrel sits 1.6 cm under
+// the shooting eye instead of 14 cm below and 10 cm outboard of it. This is
+// the isoceles a two-handed pistol actually wants, which is also why the mount
+// below squares the torso — the +0.3 rad blade every weapon gets by default
+// leads with the FIRING shoulder, and that is the thing that was stretching
+// the support arm in the first place.
 const MUZZLE: V3 = [0, 0.052, -0.185] // shot rays/flash start here (also the spec)
-const AIM_SHOULDER: V3 = [0.21, 0.555, -0.05] // yaw frame, from body center
-const AIM_SHOULDER_CROUCHED: V3 = [0.21, 0.45, -0.05] // from the body center — which itself sinks ~0.28m crouched (crouch collider), so this sits ~0.28m ABOVE the old fixed-center value: the shoulder still lands ~0.38m below standing in the world
-const AIM_EXTEND: V3 = [0, 0.065, -0.6] // look frame, from the shoulder
+const AIM_ROOT: V3 = [-0.005, 0.555, -0.05] // yaw frame, from body center — sternum, not shoulder
+// Crouched the torso FOLDS, which carries both shoulders forward — so the
+// gun has to go forward with them or the arms fold up to meet it (measured
+// 0.53 of the firing arm's length at the standing offset, against a 0.55 floor).
+const AIM_ROOT_CROUCHED: V3 = [-0.005, 0.45, -0.13] // from the body center — which itself sinks ~0.28m crouched (crouch collider), so this sits ~0.28m ABOVE the old fixed-center value
+const AIM_EXTEND: V3 = [0, 0.14, -0.53] // look frame, from the root — eye height, and inside both arms
 const HOLD_ANCHOR: V3 = [0.26, 0.02, -0.4] // low carry at the thigh (yaw frame)
 const HOLD_ANCHOR_CROUCHED: V3 = [0.26, -0.085, -0.44] // from the body center, which sinks ~0.28m crouched (crouch collider); raised that much vs the old fixed-center value so the carry still rides ~0.38m lower in the world, a touch forward under the fold
 const HOLD_TILT = -0.85 // muzzle-down carry tilt
@@ -158,7 +176,7 @@ function pinPose(bodyPos: V3, yawQ: Q4, look: Q4, crouched: boolean, aimW: numbe
   const swayP = dSin(tick * 0.055) * AIM_SWAY
   const swayY = dSin(tick * 0.041 + 1.7) * AIM_SWAY
   const aimRot = qMul(qMul(look, qAxisAngle([1, 0, 0], recoil + swayP)), qAxisAngle([0, 1, 0], swayY))
-  const shoulder = vAdd(bodyPos, qRotate(yawQ, crouched ? AIM_SHOULDER_CROUCHED : AIM_SHOULDER))
+  const shoulder = vAdd(bodyPos, qRotate(yawQ, crouched ? AIM_ROOT_CROUCHED : AIM_ROOT))
   const aimPos = vAdd(shoulder, qRotate(aimRot, vAdd(AIM_EXTEND, [0, 0, recoil * 0.12])))
   const blend = smoothstep(aimW)
   const pos = vLerp(holdPos, aimPos, blend)
@@ -199,6 +217,31 @@ export default defineEntity({
     // aim raises, so the pistol reads two-handed. Pulled IN close to the grip.
     support: [0.018, -0.095, 0.1],
     supportRot: PISTOL_SUPPORT_ROT,
+    // How a PISTOL is held — a stance and no seat (WieldMount): it is pushed
+    // out into empty air and touches nothing, so there is no `butt`/`pocket`
+    // here and the sim's extended-arm pin stays the place it goes.
+    //
+    // What it does declare is the stance, and the blade is the load-bearing
+    // one again: the framework default opens the FIRING shoulder toward the
+    // target, which for a two-handed pistol is the wrong shoulder to lead with
+    // — it drives the support arm straight. Nearly square is the isoceles, and
+    // the small residual keeps the torso from reading like a turret.
+    mount: {
+      blade: 0.1,
+      weldPitch: 0.06, // the head addresses the gun; a pistol has no comb to weld to
+      // The elbows, swept in the studio: the arc runs from 0.04 OUT at −1.2 to
+      // 0.22 INBOARD at +0.6, and the pistol wants the out end — an isoceles
+      // puts both elbows under their own shoulders and slightly down, which is
+      // what −0.7/+0.5 measures ([−0.01, −0.09] and [0.02, −0.10]). Left to
+      // the solver they both tucked 13–15 cm inboard against the ribs, which
+      // is a Weaver the rest of the pose was not built for.
+      //
+      // Symmetry here is the stance rather than twinning — an isoceles IS
+      // mirrored, and what breaks it is the hands: one on the grip, one
+      // wrapping it.
+      leadSwivel: -0.7,
+      supportSwivel: 0.5,
+    },
     // Rest-carry pose (shared with the pawn's hang/mantle pinHip): grip up by
     // the hip, muzzle down. The gun clears the pawn capsule (r 0.32) so the pin
     // never fights the contact solver.

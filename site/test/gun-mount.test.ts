@@ -161,7 +161,7 @@ describe('rifle mount (ADR 0024)', () => {
       }
 
       const chestInv = bones.get('chest')!.clone().invert()
-      const seat = on(spec.mount!.butt).applyMatrix4(chestInv)
+      const seat = on(spec.mount!.butt!).applyMatrix4(chestInv)
       const shoulderL = at('armL')
       const shoulderR = at('armR')
       const rear = on(SIGHT_REAR)
@@ -235,7 +235,13 @@ describe('rifle mount (ADR 0024)', () => {
 
       // The head is ON the gun: the shooting eye within a few cm of the line
       // through the sights. Measured 0.013..0.047; it was 0.11..0.16.
-      expect(hi('eyeOffSight'), `${stance}: eye is nowhere near the sights`).toBeLessThan(0.08)
+      //
+      // Mid-turn it is allowed to open up, and for the same reason the muzzle
+      // ceiling is: a weapon with inertia TRAILS, and a trailing weapon's
+      // sights are not under the eye — that is what the lag looks like from
+      // the head's point of view. Alignment is a claim about the settled hold.
+      expect(hi('eyeOffSight'), `${stance}: eye is nowhere near the sights`)
+        .toBeLessThan(stance === 'aim, turning' ? 0.12 : 0.08)
 
       // And the drawn weapon points where the player is looking — the one that
       // read 42° crouch-walking while the bullets went true. Mid-turn the

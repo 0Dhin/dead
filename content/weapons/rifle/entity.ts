@@ -231,18 +231,20 @@ export default defineEntity({
       // The elbows — the half of a gun hold no amount of correct contact
       // geometry will give you, because the solver picks them as a by-product
       // of its own decomposition. Swept in the studio and read off the
-      // shoulder. The firing elbow's arc runs from tucked against the ribs at
-      // −1.0 (out −0.15) to flared at +1.5 (out +0.13), lowest around +0.5;
-      // 0.9 is where it hangs out AND down and reads as a shooter rather than
-      // a chicken wing.
+      // shoulder: the firing elbow's arc runs from 0.12 OUT at −0.6 to 0.18
+      // INBOARD and rising at +0.9, and −0.5 is where it hangs out and down
+      // (0.10 out, 0.20 below) and reads as a shooter rather than a chicken
+      // wing. The support elbow tucks forward and under as the swivel goes
+      // positive; +0.3 puts it 5 cm lower and 8 cm further forward than the
+      // solver's own guess.
       //
-      // The support side is nearly straight (0.85–0.96 of the arm), and a
-      // straight limb has almost no swivel circle to spend — the whole sweep
-      // moved that elbow 3 cm. Past −0.3 it stops being free: the rotated
-      // solve runs into the roll clamp and the hand comes off the weapon
-      // (measured 7 cm at −0.8, which `gun-mount` fails on). Small on purpose.
-      leadSwivel: 0.9,
-      supportSwivel: -0.3,
+      // Both numbers were re-swept when `swivel` became a REAL pole (it used
+      // to rotate about bone-space Y, which is only near the limb axis for an
+      // arm that hangs). The sign of the useful direction flipped, which is
+      // exactly the sort of thing a value tuned against a broken mechanism
+      // does when the mechanism is fixed.
+      leadSwivel: -0.5,
+      supportSwivel: 0.3,
     },
     holdAnchor: RIFLE_HOLD,
     holdTilt: RIFLE_TILT,
