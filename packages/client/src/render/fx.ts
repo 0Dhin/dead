@@ -278,3 +278,154 @@ export class ShotFX {
     }
   }
 }
+
+/**
+ * Footstep FX: a small pool of PositionalAudio nodes that play footstep
+ * sounds at the pawn's position, driven by a speed-based timer. No per-entity
+ * emitters — one shared pool, like ShotFX's thud pool. The caller checks
+ * speed each frame and calls `step()` when the timer fires.
+ */
+export class FootstepFX {
+  private pool: Array<{ holder: THREE.Group; sound: THREE.PositionalAudio }> = []
+  private buffers: (AudioBuffer | null)[] = []
+  private stepIdx = 0
+  private timer = 0
+
+  constructor(
+    private scene: THREE.Scene,
+    private listener: THREE.AudioListener,
+    urls: string[],
+  ) {
+    const loader = new THREE.AudioLoader()
+    for (const url of urls) {
+      loader.loadAsync(url).then((buf) => { this.buffers.push(buf) }).catch(() => { this.buffers.push(null) })
+    }
+    // Pre-create 4 nodes in the pool (enough for overlapping steps)
+    for (let i = 0; i < 4; i++) {
+      const holder = new THREE.Group()
+      scene.add(holder)
+      const sound = new THREE.PositionalAudio(listener)
+      sound.setRefDistance(2.5)
+      sound.setRolloffFactor(1.5)
+      holder.add(sound)
+      this.pool.push({ holder, sound })
+    }
+  }
+
+  /**
+   * Call each frame with the pawn's position and horizontal speed.
+   * Returns true if a step fired this frame.
+   */
+  update(dt: number, pos: V3, speed: number, onGround: boolean): boolean {
+    if (!onGround || speed < 1.5 || this.buffers.length === 0) {
+      this.timer = 0
+      return false
+    }
+    // Step interval: flat-ish through walking, ramps steep once running.
+    // Walk (3-5 m/s) ≈ 0.50-0.40s, sprint (7+ m/s) ≈ 0.30-0.22s.
+    const interval = 0.55 - Math.min(0.33, Math.max(0, speed - 2) * 0.05)
+    this.timer += dt
+    if (this.timer < interval) return false
+    this.timer = 0
+    this.play(pos)
+    return true
+  }
+
+  private play(pos: V3): void {
+    const buf = this.buffers[this.stepIdx % this.buffers.length]
+    if (!buf) return
+    this.stepIdx++
+    // SFX volume from settings (read on each step — cheap, infrequent)
+    const sfxRaw = localStorage.getItem('schizo.setting.audio.sfx')
+    const sfxMul = sfxRaw === null || sfxRaw.trim() === '' ? 1 : Math.max(0, Math.min(1, Number(sfxRaw)))
+    const slot = this.pool.find((s) => !s.sound.isPlaying) ?? this.pool[0]
+    slot.holder.position.set(pos[0], pos[1], pos[2])
+    slot.sound.setBuffer(buf)
+    slot.sound.setVolume(0.6 * sfxMul)
+    if (slot.sound.isPlaying) slot.sound.stop()
+    slot.sound.play()
+  }
+}
+
+/**
+ * Groan FX: a small pool of PositionalAudio nodes that play zombie groans
+ * from nearby zombies' positions on a timer. No per-entity emitters —
+ * scans the world for the nearest zombies and plays from their position.
+ * Total nodes: 6, not 200.
+ */
+export class GroanFX {
+  private pool: Array<{ holder: THREE.Group; sound: THREE.PositionalAudio }> = []
+  private buffers: (AudioBuffer | null)[] = []
+  private groanIdx = 0
+  private timer = 0
+
+  constructor(
+    private scene: THREE.Scene,
+    listener: THREE.AudioListener,
+    urls: string[],
+  ) {
+    const loader = new THREE.AudioLoader()
+    for (const url of urls) {
+      loader.loadAsync(url).then((buf) => { this.buffers.push(buf) }).catch(() => { this.buffers.push(null) })
+    }
+    for (let i = 0; i < 6; i++) {
+      const holder = new THREE.Group()
+      scene.add(holder)
+      const sound = new THREE.PositionalAudio(listener)
+      sound.setRefDistance(8)
+      sound.setRolloffFactor(1.2)
+      holder.add(sound)
+      this.pool.push({ holder, sound })
+    }
+  }
+
+  /**
+   * Call each frame. Scans for nearby zombies (defName 'zombie') within
+   * 30m and plays a groan from one of their positions every ~2-4 seconds.
+   */
+  update(dt: number, listenerPos: THREE.Vector3, entities: Iterable<{ id: number; defName: string; partIds: Map<string, number> }>, bodies: Map<number, { currPos: V3 }>): void {
+    if (this.buffers.length === 0) return
+    this.timer += dt
+    // Base interval 3s, shorter when more zombies nearby (more = more groans)
+    const interval = 3.5
+    if (this.timer < interval) return
+    this.timer = 0
+
+    // Find up to 3 nearby zombies within 30m
+    const nearby: V3[] = []
+    for (const ent of entities) {
+      if (ent.defName !== 'zombie') continue
+      const bodyId = ent.partIds.values().next().value
+      if (bodyId === undefined) continue
+      const rec = bodies.get(bodyId)
+      if (!rec) continue
+      const dx = rec.currPos[0] - listenerPos.x
+      const dz = rec.currPos[2] - listenerPos.z
+      const dist = Math.hypot(dx, dz)
+      if (dist < 30) nearby.push(rec.currPos)
+      if (nearby.length >= 3) break
+    }
+    if (nearby.length === 0) return
+
+    // Play 1-2 groans from random nearby zombies
+    const count = Math.min(nearby.length, 1 + (Math.random() < 0.4 ? 1 : 0))
+    for (let i = 0; i < count; i++) {
+      const pos = nearby[Math.floor(Math.random() * nearby.length)]
+      this.play(pos)
+    }
+  }
+
+  private play(pos: V3): void {
+    const buf = this.buffers[this.groanIdx % this.buffers.length]
+    if (!buf) return
+    this.groanIdx++
+    const sfxRaw = localStorage.getItem('schizo.setting.audio.sfx')
+    const sfxMul = sfxRaw === null || sfxRaw.trim() === '' ? 1 : Math.max(0, Math.min(1, Number(sfxRaw)))
+    const slot = this.pool.find((s) => !s.sound.isPlaying) ?? this.pool[0]
+    slot.holder.position.set(pos[0], pos[1], pos[2])
+    slot.sound.setBuffer(buf)
+    slot.sound.setVolume((0.3 + Math.random() * 0.2) * sfxMul)
+    if (slot.sound.isPlaying) slot.sound.stop()
+    slot.sound.play()
+  }
+}
