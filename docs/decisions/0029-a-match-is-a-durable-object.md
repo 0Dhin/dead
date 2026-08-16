@@ -75,6 +75,25 @@ deterministic co-op sim — everyone runs slow together, nobody desyncs. A
 one-shot probe logs which clock we actually got, ~1 s into each match, so the
 question is answered from production logs instead of left open.
 
+**Answered, on the first deployed match (2026-08-16):**
+
+```
+[match] clock probe: 250 pumps, wall 996 ms, nominal 1000 ms, sim 1000 ms
+```
+
+The wall clock is **not** frozen: 250 pumps at a 4 ms nominal period elapsed
+996 ms of real time, so `Date.now()` tracked the timer to within 0.4 %. The
+predicted reason holds — a populated match is a constant stream of inbound
+input frames, and every one of them is the I/O that advances the clock. The
+same run measured 689 of ~720 ticks in 12 s (the shortfall is the 30-tick
+clock-broadcast quantum the client samples through, not drift) and a 19.7 Hz
+snapshot rate against a designed 20.
+
+The fallback therefore never fires in a populated match. It stays, because
+what it costs is six lines and what it insures against is a sim that stops
+dead with everyone connected — and because the one situation nobody has
+measured is a match whose players are all idle at once.
+
 ### Two doors for the player cap
 
 The hub's hello door (`HubConfig.maxClients`) is authoritative and covers the

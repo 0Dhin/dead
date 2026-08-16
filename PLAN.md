@@ -56,8 +56,10 @@ Ordered by what gates what, not by size.
       custom domain and cert owned by `wrangler.jsonc`.
 - [x] **The domain is deadaxe.com** — DONE in config. Apex + www as custom
       domains; `dead.dhin.dev` retired, not redirected.
-      **Owed on the next deploy:** confirm in the dashboard that wrangler
-      actually detached the old hostname (it is not documented to).
+      **Live and verified**, and it settled a question the Cloudflare docs
+      dodge: `wrangler deploy` DOES detach a custom domain dropped from the
+      config, DNS record and all — `dead.dhin.dev` is NXDOMAIN, no dashboard
+      cleanup needed.
 - [ ] **Connect Workers Builds. It is not connected and never was** — 0 check
       runs, 0 GitHub deployments, every Cloudflare deployment hand-run
       (STATUS, "Owed to the next deploy"). Dashboard work, not CLI: Workers →
@@ -72,11 +74,11 @@ Ordered by what gates what, not by size.
       creation. No persistence: a match is one run.
       *Done when: two tabs anywhere join it* — **two Chrome tabs did**, on
       `wrangler dev`, seeing each other's pawns.
-- [ ] **Deploy the match path and read the clock probe.** Workers freeze
-      `Date.now()` between I/O and `wrangler dev` does not reproduce it, so
-      the DO's clock fallback is UNEXERCISED in the only environment that
-      matters. One log line per match answers it.
-      → ADR 0029, "The clock is ours, not the wall's"
+- [x] **Deploy the match path and read the clock probe** — DONE, and the
+      answer is the good one: `250 pumps, wall 996 ms, nominal 1000 ms`. The
+      production clock is not frozen, so the fallback never fires in a
+      populated match. A real two-client match on Cloudflare held 19.7 Hz
+      snapshots. → ADR 0029, "The clock is ours, not the wall's"
 - [ ] **A second site**, and this is the one that actually tests the kit. Copy
       it, delete the content folders, build a different game. The altitude
       rule, copy-portability and the `@schizo/*` boundary are all hypotheses

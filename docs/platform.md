@@ -56,9 +56,10 @@ Two consequences of that shape worth remembering:
   apex was ours to claim outright. `www` is a second custom domain rather than
   a redirect rule, to keep the whole deployment in one file; swap it for a
   Redirect Rule the day one canonical host matters more than that.
-  **`dead.dhin.dev` is retired**, not redirected — if it still appears under
-  the worker's Domains & Routes after a deploy, detach it there, since wrangler
-  is not documented to remove a custom domain dropped from the config.
+  **`dead.dhin.dev` is retired**, not redirected. Cloudflare does not document
+  what happens to a custom domain dropped from the config, so it was checked:
+  `wrangler deploy` REMOVES it, DNS record included — the old hostname went
+  NXDOMAIN on the deploy that dropped it, with no dashboard step.
 
 Node: the build image defaults to 24.x, which satisfies `engines.node`.
 There is deliberately no `.node-version` file — it would also retarget
@@ -93,7 +94,10 @@ Two things a reader should not have to discover:
 - **The clock is the DO's own, not the wall's.** Workers freeze `Date.now()`
   between I/O, and `wrangler dev` does NOT reproduce that — so `pump()` takes
   the real delta when it moves and the nominal period when it does not, and
-  logs a one-shot probe saying which it got. See ADR 0029.
+  logs a one-shot probe saying which it got. **Measured in production:**
+  `250 pumps, wall 996 ms, nominal 1000 ms` — the clock advances fine, because
+  input frames are constant I/O. The fallback is insurance, not the norm.
+  See ADR 0029.
 
 Local: `wrangler dev` → two tabs at `localhost:8788/?match=TEST`. Or
 `npm run dev` (vite, 5173) + `npm run dev:server` and `?net=match` with no

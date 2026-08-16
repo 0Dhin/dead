@@ -21,10 +21,10 @@ stale CONTENT stamp and three `noUnusedLocals` errors in `render/fx.ts`
 is also the first evidence that the green gate does its job — Workers Builds
 would have refused to deploy it.
 
-`dev` remains **ahead of the deployed tree** — the live site still serves the
-morning's build, CONTENT `01ceb7224625c7a7`, and now also predates the whole
-match path. **The next deploy is the interesting one** and carries three
-questions with it, listed under "Owed to the next deploy".
+**Deployed, and `main`/`dev` are level with it.** The live site carries this
+tree, matches included. It went by hand — the fourth in a row — and this time
+we know why: **Workers Builds is not connected and never was** (below). That
+is now the largest process gap in the repo.
 
 **Protocol v8** is unchanged (ADR 0028). The horde review round below is still
 the previous session's, still accurate.
@@ -99,17 +99,31 @@ the hub and the browser are two processes you restart by hand.
   misroute in one screenshot. A friendly fall-through to assets would have
   masked it.
 
-### Owed to the next deploy
+### It is deployed, and the two open questions are closed
 
-1. **Read the clock probe.** Workers freeze `Date.now()` between I/O; **local
-   `wrangler dev` does not reproduce that**, which is why the 2026-08-07 spike
-   could not have caught it and did not. The DO carries its own monotonic
-   clock with a nominal-period fallback, and logs one line per match saying
-   which clock it actually got. That line has never been read, because it can
-   only be read in production. Until it is, the fallback is unexercised.
-2. **Confirm `dead.dhin.dev` detached.** Cloudflare does not document whether
-   `wrangler deploy` removes a custom domain dropped from the config. If it is
-   still listed under the worker's Domains & Routes, remove it there.
+**https://deadaxe.com is live** (200, valid cert; `www` too), serving CONTENT
+`2187ba2cc162cb08` — the SFX round and the match round together. Worker bundle
+**794 KiB gzip** against a 10 MiB limit, 6 ms startup, bindings `MATCH`
+(Durable Object) and `MATCH_LIMIT` (100/60s).
+
+**A real match ran on Cloudflare**, two clients over the real edge:
+
+| Measured in production | Result |
+|---|---|
+| Clock probe | `250 pumps, wall 996 ms, nominal 1000 ms` — **the clock is NOT frozen** |
+| Sim advance | 689 of ~720 ticks in 12 s (the gap is the 30-tick broadcast quantum) |
+| Snapshot rate | **19.7 Hz** against a designed 20 |
+| Join | welcome + pawn on both; `2 online` hub-side; clean `left` on disconnect |
+
+1. ~~Read the clock probe.~~ **Done, and it is the good answer.** `Date.now()`
+   tracked the timer to within 0.4 %, because a populated match is a firehose
+   of inbound input frames and every one is the I/O that advances it. The
+   nominal-period fallback never fires; it stays as insurance, and the one
+   case still unmeasured is a match where every player is idle at once.
+2. ~~Confirm `dead.dhin.dev` detached.~~ **Done, and it answers what the
+   Cloudflare docs would not:** `wrangler deploy` DOES remove a custom domain
+   dropped from the config, DNS record and all. `dead.dhin.dev` is NXDOMAIN.
+   No dashboard cleanup was needed.
 3. ~~Finally look at Workers Builds.~~ **ANSWERED, and it is the bad branch:
    Workers Builds is not connected to this repository and never has been.**
    Pushing `main` (green, 23:08 UTC) produced no build in ten minutes; GitHub
