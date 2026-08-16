@@ -5,19 +5,26 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-15.** **`dev` is ahead of `main` and of the deploy** by three: the
-AO/mist fix, the carried-torch pass (both view-only) and **RELOAD**, which moves
-the stamp to **`ce243951e84778a9`** — so a hub or a tab still up wants a restart,
-and the deploy is a rebuild rather than a redeploy. **The solo site is LIVE at
-[dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers, custom
-domain owned by `wrangler.jsonc` — still serving CONTENT `1755a6861a59da01`.
-**803 tests** passing across six suites (+6 opt-in skipped), typecheck + check
-clean, goldens byte-identical, golden-parity 18/18. The stamp moved three times
-today — the weapon-handling pass below, the control scheme's two new
-`InputFrame` channels before it, the starting platform before that — so **a hub
-or a tab still up from this morning wants a restart**; the door refuses a stale
-build on purpose. **Protocol v7**, unchanged throughout (exact-f32 parts — the
-v6 quantization was reverted; see net/state.ts).
+**2026-08-15.** `dev` and `main` are **the same commit**, and **the solo site is
+LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers,
+custom domain owned by `wrangler.jsonc` — **serving this tree**, CONTENT
+`ce243951e84778a9`, verified by fetching it (200, and the shipped bundle carries
+that stamp). **803 tests** passing across six suites (+6 opt-in skipped),
+typecheck + check clean, goldens byte-identical, golden-parity 18/18.
+
+The stamp moved twice more today — the RELOAD verb and then the magazine's move
+into `weapons/kit.ts` — so **a hub or a tab still up wants a restart**; the door
+refuses a stale build on purpose. **Protocol v7**, unchanged throughout
+(exact-f32 parts — the v6 quantization was reverted; see net/state.ts).
+
+**This deploy went by hand** (`npm run deploy`, which is documented but not the
+norm) because Workers Builds had not shipped the push after twelve minutes and
+the site was still serving the previous bundle. The gate was not skipped, only
+moved: `npm run green` is exactly what the pipeline runs before it builds, and
+it ran here first. **Worth a look at the Workers Builds history** — if it landed
+late it will simply have re-deployed the same commit, and if it did not run at
+all that is the thing to fix, since the automatic path is the one with the gate
+welded on.
 
 > **The largest owed item in the repo is EYES.** Everything from the horde
 > plan's phase 2 onward — the Director, the loiter, the flow field, the
