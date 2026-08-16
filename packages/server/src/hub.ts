@@ -114,6 +114,11 @@ export interface HubConfig {
   /** The world content stamp (site CONTENT). When set, the hello door
    *  refuses clients carrying a different one, and saves gate on it too. */
   worldHash?: string
+  /** Players admitted at once; the hello door refuses the next one with
+   *  "match full". Unset = unbounded, which is the right default for a kit
+   *  that does not know what game it is hosting — a site sets its own
+   *  (dead: site/config.ts MAX_PLAYERS). */
+  maxClients?: number
   persist?: HubPersist | null
   /** Ignore an existing save and bootstrap fresh (FRESH=1). */
   fresh?: boolean
@@ -551,6 +556,14 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         `world content mismatch (hub ${config.worldHash}, client ${msg.world}) — hub and client run ` +
           `different builds of this world; restart the server and reload every tab`,
       )
+    // Capacity is the fourth door, and it is the only one that refuses a
+    // client who did nothing wrong — so the message is written to be shown to
+    // a player verbatim, not to be debugged. Counted over ADMITTED clients:
+    // a socket that has connected but not said hello yet is not a player, and
+    // treating it as one would let a scan of half-open connections lock a
+    // match its friends are trying to join.
+    if (config.maxClients !== undefined && clients.size >= config.maxClients)
+      return refuse(`match full (${clients.size}/${config.maxClients})`)
 
     const id = nextClientId++
     const color = colorForClient(id)

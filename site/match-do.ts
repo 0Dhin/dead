@@ -1,0 +1,236 @@
+import { DurableObject } from 'cloudflare:workers'
+import { createHub, type Hub, type HubConnection } from '@schizo/server'
+import { matchHubConfig } from './hub-config'
+import { MAX_PLAYERS } from './config'
+
+/**
+ * ONE MATCH = ONE DURABLE OBJECT (ADR 0029, docs/platform.md).
+ *
+ * `idFromName(code)` routes every player holding the same code to the same
+ * live instance, anywhere on earth. That is the entire matchmaker — there is
+ * no directory, no lobby service, and nothing to keep consistent.
+ *
+ * This file is the DO half of what `site/server.ts` is for node: transport,
+ * clock, persistence. The world's policy is neither's — it lives once in
+ * `site/hub-config.ts` so the two entries cannot drift into different games.
+ * The hub itself never learns which one is hosting it (RULES N6).
+ *
+ * The 2026-08-07 spike proved the hard part before a line of this existed:
+ * the real world, engine plus full site content, boots in 47 ms inside a DO,
+ * steps 319 bodies in 1.98 ms against a 16.7 ms budget, and hashes
+ * bit-identical to the same run in node after 600 ticks. Determinism survives
+ * the move, so client prediction stays exact against a hub on Cloudflare.
+ */
+
+export interface Env {
+  MATCH: DurableObjectNamespace<MatchDO>
+  /** Per-IP brake on match creation — see wrangler.jsonc. */
+  MATCH_LIMIT: RateLimit
+}
+
+/** ms — the pump interval, matching site/server.ts. It is deliberately far
+ *  below the 16.7 ms tick: `hub.pump` derives its target from elapsed time and
+ *  substeps a fixed DT, so an over-eager caller costs nothing and a late one
+ *  is caught up. Four keeps wake jitter well under one tick. */
+const PUMP_MS = 4
+
+/** Pumps before the one-shot clock probe logs (≈1 s). See `pump()` — this is
+ *  how we find out, from production logs, which clock we actually got. */
+const CLOCK_PROBE_PUMPS = 250
+
+export class MatchDO extends DurableObject<Env> {
+  private hub: Hub | null = null
+  private booting: Promise<Hub> | null = null
+  private readonly conns = new Map<WebSocket, HubConnection>()
+  private loop: ReturnType<typeof setInterval> | null = null
+
+  /** The clock handed to `hub.pump` — monotonic, ours, and not necessarily
+   *  the wall clock. See `pump()`. */
+  private clockMs = 0
+  private lastRealMs = 0
+  private pumps = 0
+  private probeRealMs = 0
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    // WOKEN FROM EVICTION WITH SOCKETS STILL ATTACHED. Hibernatable sockets
+    // outlive the isolate; the world does not, and a match keeps no save
+    // (`persist: null` below), so there is nothing to resume INTO — those
+    // players are holding a pipe to a world that no longer exists.
+    //
+    // Say so and hang up. The client's `onClosed` reloads and rejoins, which
+    // starts a fresh match — jarring, and honest, and the stated cost of
+    // choosing no persistence. Silently accepting their input frames into a
+    // world rebuilt underneath them would be the same event with the truth
+    // removed.
+    //
+    // On the first `fetch` of a cold DO there are no sockets yet, so this
+    // costs nothing in the normal case. A live match cannot reach here at
+    // all: the loop below is a running timer, and a DO with a timer pending
+    // is never evicted.
+    for (const ws of ctx.getWebSockets()) ws.close(1012, 'the match ended — rejoin to start a new one')
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    if (request.headers.get('Upgrade') !== 'websocket') {
+      return new Response('expected a websocket upgrade', { status: 426 })
+    }
+    // The cheap half of the player cap. The authoritative half is the hub's
+    // hello door (`maxClients` in hub-config.ts), which also covers the node
+    // dev server; this one just spares a full player a socket handshake and a
+    // protocol round trip to be told the room is full.
+    if (this.ctx.getWebSockets().length >= MAX_PLAYERS) {
+      return new Response(`match full (${MAX_PLAYERS}/${MAX_PLAYERS})`, { status: 409 })
+    }
+
+    const hub = await this.ensureHub()
+    const pair = new WebSocketPair()
+    const client = pair[0]
+    const server = pair[1]
+
+    this.ctx.acceptWebSocket(server)
+    // The Privy seam's far end: the worker resolved who this is, and it rides
+    // the socket rather than our memory so it survives hibernation. Nothing
+    // reads it yet — see `resolvePlayer` in site/worker.ts for the plan.
+    server.serializeAttachment({ playerId: request.headers.get('x-player-id') ?? null })
+
+    this.conns.set(
+      server,
+      hub.connection(
+        (data) => {
+          // A send can land on a socket the runtime has already torn down;
+          // that is a closed connection, not an error worth unwinding a tick
+          // for. `webSocketClose` does the bookkeeping.
+          try {
+            server.send(data)
+          } catch {
+            /* gone */
+          }
+        },
+        () => {
+          try {
+            server.close(1000, 'closed by the hub')
+          } catch {
+            /* already gone */
+          }
+        },
+      ),
+    )
+    this.startLoop()
+    return new Response(null, { status: 101, webSocket: client })
+  }
+
+  webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
+    const conn = this.conns.get(ws)
+    // No connection for a live socket means the constructor's eviction path
+    // just closed it. Drop the message rather than booting a world for it.
+    if (!conn) return
+    conn.message(typeof message === 'string' ? message : new Uint8Array(message))
+  }
+
+  webSocketClose(ws: WebSocket): void {
+    this.drop(ws)
+  }
+
+  webSocketError(ws: WebSocket): void {
+    this.drop(ws)
+  }
+
+  private drop(ws: WebSocket): void {
+    const conn = this.conns.get(ws)
+    if (!conn) return
+    this.conns.delete(ws)
+    conn.closed()
+    // LAST ONE OUT ENDS THE MATCH. Stopping the timer is what lets the DO
+    // hibernate, and hibernation is why only POPULATED matches cost anything
+    // (~1.5¢ per match-hour at six; an empty code is free). It is also the
+    // "every match is fresh" rule in code: the world goes with the last
+    // player, so returning to the same code later starts a new one.
+    if (this.conns.size === 0) this.endMatch()
+  }
+
+  private ensureHub(): Promise<Hub> {
+    if (this.hub) return Promise.resolve(this.hub)
+    // Two players can race the 47 ms boot. Latching the PROMISE rather than
+    // the hub is what makes the second one wait for the first one's world
+    // instead of building a second one over it.
+    if (!this.booting) {
+      this.booting = createHub(
+        // No save, by design: a match is one run against the horde, and its
+        // base is the thing you defend for that run. Nothing here writes to
+        // ctx.storage, so a match has no storage bill and no retention
+        // problem — and a DO restart ends the match (see the constructor).
+        matchHubConfig({ persist: null }),
+      ).then((hub) => {
+        this.hub = hub
+        return hub
+      })
+    }
+    return this.booting
+  }
+
+  private startLoop(): void {
+    if (this.loop !== null) return
+    this.clockMs = 0
+    this.lastRealMs = 0
+    this.pumps = 0
+    this.probeRealMs = 0
+    this.loop = setInterval(() => this.pump(), PUMP_MS)
+  }
+
+  private endMatch(): void {
+    if (this.loop !== null) clearInterval(this.loop)
+    this.loop = null
+    this.hub?.stop()
+    this.hub = null
+    this.booting = null
+  }
+
+  /**
+   * THE CLOCK, which is the one thing about this file that is not obvious.
+   *
+   * Workers freeze `Date.now()` between I/O as a Spectre mitigation: it
+   * returns the time of the last I/O and does not advance while code runs.
+   * `hub.pump` derives its tick target from elapsed time, so a frozen clock
+   * would not make the sim slow — it would make it STOP, with every client
+   * connected and nothing moving.
+   *
+   * In practice a populated match is a firehose of inbound I/O (every client
+   * sends an input frame every tick), so the clock should advance. But "should"
+   * is not a foundation for a fixed-timestep sim, and it is specifically not
+   * something local development can check: under `wrangler dev` timers advance
+   * regardless of I/O, which is why the 2026-08-07 spike could not have caught
+   * this and did not.
+   *
+   * So the clock we hand the hub is OURS. It takes the real delta whenever the
+   * wall clock actually moved, and the interval's nominal period whenever it
+   * did not. Correct under either runtime behaviour, and the failure mode of
+   * the fallback is the right one for a deterministic co-op sim: everyone runs
+   * slow together, nobody desyncs. `hub.pump` clamps its own catch-up, so a
+   * long stall cannot spiral into a grind.
+   *
+   * The probe below answers the question from production logs rather than
+   * leaving it open: one line per match, ~1 s in, saying which clock we got.
+   */
+  private pump(): void {
+    const hub = this.hub
+    if (!hub) return
+
+    const real = Date.now()
+    const delta = this.lastRealMs === 0 ? PUMP_MS : real - this.lastRealMs
+    this.lastRealMs = real
+    this.clockMs += delta > 0 ? delta : PUMP_MS
+
+    if (this.pumps === 0) this.probeRealMs = real
+    if (++this.pumps === CLOCK_PROBE_PUMPS) {
+      const wall = real - this.probeRealMs
+      const nominal = CLOCK_PROBE_PUMPS * PUMP_MS
+      console.log(
+        `[match] clock probe: ${CLOCK_PROBE_PUMPS} pumps, wall ${wall} ms, nominal ${nominal} ms, sim ${this.clockMs} ms` +
+          (wall === 0 ? ' — FROZEN, running on the nominal fallback' : ''),
+      )
+    }
+
+    hub.pump(this.clockMs)
+  }
+}

@@ -180,7 +180,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // statically would pull @schizo/engine/net — the whole wire — back into
     // every solo bundle for the sake of one integer.
     const { connectOnline, DEFAULT_PORT } = await import('./net/session')
-    const serverUrl = urlParams.get('server') ?? `ws://${location.hostname}:${DEFAULT_PORT}`
+    // Three sources, most explicit first: ?server= is the manual override and
+    // outranks everything; `hubUrl` is the site's deployment shape; the local
+    // dev port is what is left when nobody said otherwise.
+    const serverUrl = urlParams.get('server') ?? opts.hubUrl ?? `ws://${location.hostname}:${DEFAULT_PORT}`
     const netSim = {
       lagMs: Number(urlParams.get('lag') ?? 0),
       jitterMs: Number(urlParams.get('jitter') ?? 0),

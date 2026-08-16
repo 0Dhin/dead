@@ -44,9 +44,17 @@ npm run build       # site/dist — static, deployable
 npm run preview     # serve the build through workerd, as production will
 ```
 
-Multiplayer locally: `npm run dev:server` + two tabs at
-`localhost:5173/?net=match`. **Green means all three:** `npm test`,
-`npm run typecheck`, `npm run check`.
+Multiplayer locally, two ways — and they test different things:
+
+- **Fast iteration:** `npm run dev` + `npm run dev:server`, two tabs at
+  `localhost:5173/?net=match`. Node hosts the hub; it keeps a save.
+- **The real shape:** `npm run preview` (build + `wrangler dev`), two tabs at
+  `localhost:8788/?match=TEST`. The hub is a Durable Object on workerd, which
+  is what production runs ([ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md)).
+  Note what this *cannot* check: workerd locally advances timers regardless of
+  I/O, and deployed it does not.
+
+**Green means all three:** `npm test`, `npm run typecheck`, `npm run check`.
 
 ## The five things that will bite you
 

@@ -5,36 +5,108 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-16 (later).** `dev` is now **ahead of the deployed tree**: the horde
-review round landed (correctness fixes + the perf plan's phases 1–5, ADRs
-0027/0028 — see "THE HORDE REVIEW ROUND" below). The live site still serves
-the morning's build, CONTENT `01ceb7224625c7a7`; **this tree stamps
-`8b1a0cc6c4be55d0`** — a hub or a tab still up wants a restart, and the next
-deploy carries the new stamp. **841 tests** passing across six suites
-(+8 opt-in skipped: the two benches and their kin), typecheck + check clean, goldens
-byte-identical, golden-parity 18/18. **Protocol v8** (ADR 0028: per-client
-interest on the state lane + the quantized single part; multi-part lists
-stay exact f32 — the v7 rule holds).
+**2026-08-16 (latest).** **Matches run in a Durable Object, and the game's
+address is deadaxe.com.** See "THE MATCH IS A DURABLE OBJECT" below and
+[ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md). **855 tests**
+passing across six suites (+8 opt-in skipped: the two benches and their kin),
+typecheck + check clean, goldens byte-identical, CONTENT still
+`8b1a0cc6c4be55d0` — nothing in the sim closure moved, which is the point:
+hosting the world somewhere else is not a change to the world.
 
-**This deploy went by hand, for the THIRD time running** (`npm run deploy` —
-documented, not the norm). The gate was not skipped, only moved: `npm run green`
-is exactly what the pipeline runs before it builds, and it ran first each time.
-But three in a row stops being a note and becomes the item — **nobody has looked
-at the Workers Builds history yet**, and the automatic path is the one with the
-gate welded on. Either it is landing late and harmlessly re-deploying the same
-commit, or it is not running at all; only one of those is fine, and we do not
-know which it is.
+`dev` remains **ahead of the deployed tree** — the live site still serves the
+morning's build, CONTENT `01ceb7224625c7a7`, and now also predates the whole
+match path. **The next deploy is the interesting one** and carries three
+questions with it, listed under "Owed to the next deploy".
 
-> **The content-altitude guard is still OFF** (`.claude/guard-off`, left from
-> this session's framework work — the mount, the IK pole, the viewmodel, the
-> pickup assist). It is gitignored, so it never travelled; `npm run guard:on`
-> restores it, and `npm run check` will keep saying so until somebody does.
+**Protocol v8** is unchanged (ADR 0028). The horde review round below is still
+the previous session's, still accurate.
+
+> **The content-altitude guard is back ON.** It was left off from the previous
+> session's framework work; `npm run guard:on` ran at the start of this one,
+> and this session's framework writes were approved one at a time, which is
+> the intended shape.
 
 > **The largest owed item in the repo is EYES.** Everything from the horde
 > plan's phase 2 onward — the Director, the loiter, the flow field, the
 > population geography, dismemberment, wound gait, the gun poses, the
 > flashlight, the whole post stack and the new sky — is headless-green and
 > mostly unwatched. See **Owed to eyes** below; it front-runs everything.
+
+---
+
+## THE MATCH IS A DURABLE OBJECT — and the game is deadaxe.com
+
+**2026-08-16 (this session) · [ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md).**
+
+PLAN §2's oldest open item is closed. One Durable Object per match code;
+`getByName(code)` routes everyone holding it to the same live instance
+anywhere on earth, and that is the entire matchmaker. `deadaxe.com/?match=CODE`
+is the whole join protocol.
+
+**It works, and it was watched working.** Two Chrome tabs on `wrangler dev`,
+one code, each seeing the other's pawn stood on the platform. A scripted probe
+alongside it measured the parts a screenshot cannot:
+
+| Measured on workerd | Result |
+|---|---|
+| Hub boot inside the DO (rapier wasm and all) | **37–39 ms** (the spike said 47) |
+| Snapshots to each client over 3 s | **59** — the designed 20 Hz, exactly |
+| Sim clock advance over 3 s | **176 of ~180 ticks** (the rest is the probe's own 4 Hz sampling quantum) |
+| Capacity: 8 joins against a cap of 6 | **6 admitted, 2 refused 409** before the upgrade |
+| A client killed WITHOUT a close frame | seat freed in **under 1 s** |
+
+### What is new, and where
+
+`site/hub-config.ts` is the important file, not the exciting one: the world's
+policy now lives once, imported by BOTH the node entry and the DO. When it was
+inline in `server.ts` the DO would have arrived with a copy, and the first
+divergence — a spawn radius, a protected def, the interest radii — would have
+shipped as "it plays differently online" with nothing to grep for.
+
+Around it: `site/worker.ts` (the front door — code validation, the Privy seam,
+the rate limit), `site/match-do.ts` (sockets, the pump loop, the cap),
+`site/rapier-workerd.ts` (the shim the spike designed), `site/workers.d.ts`,
+and a Multiplayer menu tab that mints a code and hands you the link.
+
+**One property worth naming:** the client and the hub now ship in the SAME
+deploy, so a player cannot be served one build and dial another. The
+CONTENT-stamp door is unreachable in production — it guards local dev, where
+the hub and the browser are two processes you restart by hand.
+
+### Three things this found that were not the job
+
+- **The menu said "Solo" in a live match, three frames out of four.** `stats`
+  is rebuilt at 4 Hz and handed to the HUD as *null* in between (createApp:
+  "the HUD keeps its last render"). `fps` carried its last value across those
+  frames; `peers` read `?? null` and collapsed, so whether you saw your own
+  session depended on which frame the menu painted on. Pre-existing, invisible
+  until something read it deliberately, fixed in `hud.view.ts`.
+- **`online.peers` INCLUDES YOU.** The hub builds the welcome's peer list
+  after adding the joiner, so a lone host sees 1. The name reads like it
+  excludes you. The Multiplayer tab shipped "3 / 6" for a party of two before
+  a live hub said otherwise — caught by looking, not by thinking, and now
+  pinned by a test.
+- **`site/worker.ts`'s 404 is load-bearing for diagnosis.** When wrangler dev
+  lost its asset index mid-rebuild, the bare "not found" identified the
+  misroute in one screenshot. A friendly fall-through to assets would have
+  masked it.
+
+### Owed to the next deploy
+
+1. **Read the clock probe.** Workers freeze `Date.now()` between I/O; **local
+   `wrangler dev` does not reproduce that**, which is why the 2026-08-07 spike
+   could not have caught it and did not. The DO carries its own monotonic
+   clock with a nominal-period fallback, and logs one line per match saying
+   which clock it actually got. That line has never been read, because it can
+   only be read in production. Until it is, the fallback is unexercised.
+2. **Confirm `dead.dhin.dev` detached.** Cloudflare does not document whether
+   `wrangler deploy` removes a custom domain dropped from the config. If it is
+   still listed under the worker's Domains & Routes, remove it there.
+3. **Finally look at Workers Builds.** Still unanswered from the last session,
+   and now it matters more: the deploy carries a backend.
+
+Everything above is localhost. **Nothing has been over the real internet** —
+RTT, jitter and loss have still never been in the loop.
 
 ---
 

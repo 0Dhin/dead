@@ -66,6 +66,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0026](0026-a-pickup-you-did-not-ask-for.md) | A pickup you did not ask for |
 | [0027](0027-world-scoped-content-services-key-on-worldkey.md) | World-scoped content services key on `ctx.worldKey` |
 | [0028](0028-interest-is-a-filter-on-the-state-lane.md) | Interest is a filter on the state lane, never on the op lane |
+| [0029](0029-a-match-is-a-durable-object.md) | A match is a Durable Object |
 
 ## Ancestors (cited from this codebase)
 
