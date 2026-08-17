@@ -200,6 +200,11 @@ export async function connectOnline(
        *  poses predate the snapshot. */
       let jitter = new JitterBuffer()
       let predictor = new Predictor()
+      // The join fast-forward + first-render stalls (shader compile, world
+      // upload) queue seconds of packets the catch-up then steps past —
+      // their delay is our boot, not the network. Same taint the run-ahead
+      // gets below, on the buffer that was missing it.
+      jitter.taint(world.tick + 120)
 
       sendReliable = (m: ClientMsg): void => {
         if (ws.readyState === WebSocket.OPEN) ws.send(encodeMsg(m))
@@ -303,7 +308,15 @@ export async function connectOnline(
         // 4+, not 2: a 30 fps render honestly steps 2/frame and its
         // pair-clumped arrivals are a real timing fact the controller should
         // see; 4 in one call only happens on the self-inflicted jumps.
-        if (guard > 4) burstTainted = true
+        if (guard > 4) {
+          burstTainted = true
+          // …and the jitter buffer must go blind across the same burst: the
+          // backlog it is about to measure was queued during OUR stall. A
+          // GC pause or tab stall otherwise pins playout at its cap, and the
+          // stand-down from a false pin was the long-standing "one player
+          // keeps twitching" — per-machine, because the stalls are.
+          jitter.taint(world.tick + 60)
+        }
       }
       const stepToClock = (): void => {
         advanceClock()
@@ -466,6 +479,7 @@ export async function connectOnline(
             clock.reset(m.clockTick)
             lastNow = performance.now()
             jitter = new JitterBuffer()
+            jitter.taint(world.tick + 240) // the rejoin backlog is not signal either
             predictor = new Predictor()
             burstTainted = true // the rejoin fast-forward is not a network signal
             resyncPending = false

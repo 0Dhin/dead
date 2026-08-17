@@ -356,13 +356,41 @@ export class JitterBuffer {
   private packets = new Map<number, StatePacket>()
   private lastAppliedTick = -1
   private delaySamples: number[] = []
+  private taintUntil = -1
+
+  /**
+   * Blind the ADAPTATION until the given local tick — packets still queue and
+   * drain normally. Called across the client's own catch-up bursts (the
+   * welcome fast-forward, a resync, a stalled tab stepping its backlog):
+   * the sim jumps ~24 ticks/frame past packets that were queued during the
+   * stall, so their measured "delay" is OUR stall, not the network's. Unmuted
+   * that pinned the buffer at its cap on EVERY page boot — measured live:
+   * playout 4→32 in three fast-attacks during the first render, then a
+   * minute of half-second-stale remotes on a 12 ms link. ADR 0030's rule,
+   * applied to the lane it missed: self-inflicted bursts are not network
+   * signal.
+   */
+  taint(untilLocalTick: number): void {
+    if (untilLocalTick > this.taintUntil) this.taintUntil = untilLocalTick
+    this.delaySamples.length = 0
+  }
 
   push(pkt: StatePacket, localTick: number): void {
     if (pkt.tick <= this.lastAppliedTick) return // late — drop
     this.packets.set(pkt.tick, pkt)
+    if (localTick < this.taintUntil) return // self-stall backlog — not signal
     const delay = localTick - pkt.tick
     // Fast attack: a packet that would already be late grows the buffer now.
-    if (delay >= this.playoutTicks) this.playoutTicks = Math.min(PLAYOUT_MAX, delay + 2)
+    if (delay >= this.playoutTicks) {
+      const to = Math.min(PLAYOUT_MAX, delay + 2)
+      // A big jump is a diagnosis, not noise: it names the stall the buffer
+      // just absorbed (browser only — node tests exercise this on purpose).
+      if (to - this.playoutTicks >= 4 && typeof window !== 'undefined')
+        console.warn(
+          `[jitter] playout ${this.playoutTicks}→${to}: packet tick ${pkt.tick} arrived at local ${localTick} (${delay}t late)`,
+        )
+      this.playoutTicks = to
+    }
     this.delaySamples.push(delay)
     if (this.delaySamples.length >= 40) this.adapt()
   }

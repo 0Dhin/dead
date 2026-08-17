@@ -128,6 +128,7 @@ class LagClient {
         this.runAhead = new RunAhead(now - this.helloSentMs)
         this.lastPingMs = now
         this.burstTainted = true // session.ts: the join fast-forward taints window 1
+        this.jitter.taint(this.world.tick + 120) // and the buffer goes blind across it
         this.driver.onLateOp = () => {
           if (this.countingLateOps) this.opLate++
         }
@@ -197,7 +198,10 @@ class LagClient {
       this.send(now, { t: 'input', tick: this.world.tick + 1, frame: this.input })
       this.driver.tryStep(1)
     }
-    if (guard > 4) this.burstTainted = true
+    if (guard > 4) {
+      this.burstTainted = true
+      this.jitter.taint(this.world.tick + 60)
+    }
   }
 }
 

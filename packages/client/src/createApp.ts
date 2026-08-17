@@ -182,13 +182,40 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const netCap = urlParams.has('netcap')
   const netCapRing: Array<Record<string, unknown>> = []
   if (netCap) {
-    window.addEventListener('keydown', (e) => {
-      if (e.code !== 'F9') return
-      console.log(
-        `[netcap] ${netCapRing.length} frames — copy the next line into the report:\n` +
-          JSON.stringify({ ua: navigator.userAgent, at: Date.now(), frames: netCapRing }),
+    // No console, no DevTools: the dump is a FILE in the Downloads folder,
+    // and the arming check is an on-screen badge. A recorder that needs its
+    // witness to operate DevTools mid-match never fires — this one is a
+    // click (or F9, which also works under pointer lock; Esc first to
+    // reach the badge with the mouse).
+    const dump = (): void => {
+      const name = `netcap-${Date.now()}.json`
+      const blob = new Blob(
+        [JSON.stringify({ ua: navigator.userAgent, at: Date.now(), frames: netCapRing })],
+        { type: 'application/json' },
       )
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = name
+      a.click()
+      URL.revokeObjectURL(a.href)
+      badge.textContent = `netcap ▸ saved ${name}`
+      setTimeout(() => { badge.textContent = BADGE_TEXT }, 4000)
+      console.log(`[netcap] saved ${name} (${netCapRing.length} frames) to Downloads`)
+    }
+    const BADGE_TEXT = '● netcap — F9 or click to save last 5 s'
+    const badge = document.createElement('div')
+    badge.textContent = BADGE_TEXT
+    badge.style.cssText =
+      'position:fixed;top:8px;right:8px;z-index:9999;padding:4px 10px;' +
+      'font:12px monospace;color:#f66;background:rgba(0,0,0,.6);' +
+      'border:1px solid #f66;border-radius:3px;cursor:pointer;user-select:none'
+    badge.addEventListener('click', dump)
+    document.body.appendChild(badge)
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'F9') dump()
     })
+    ;(window as unknown as { netcap?: () => void }).netcap = dump
+    console.log('[netcap] recording — F9, the badge, or netcap() saves the last ~5 s to Downloads')
   }
   // ?rigdebug probe — wield-pairing gates + animState edges.
   rig.debugPairing = urlParams.has('rigdebug')

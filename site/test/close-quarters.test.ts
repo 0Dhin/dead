@@ -140,6 +140,7 @@ class LagClient {
         this.runAhead = new RunAhead(now - this.helloSentMs)
         this.lastPingMs = now
         this.burstTainted = true
+        this.jitter.taint(this.world.tick + 120) // the buffer goes blind across the join
         this.driver.onPostStep = (tick) => {
           if (this.pawnId >= 0) this.predictor.record(this.world, this.pawnId)
           for (const pkt of this.jitter.drain(tick)) {
@@ -202,7 +203,10 @@ class LagClient {
       this.send(now, { t: 'input', tick: this.world.tick + 1, frame: this.input })
       this.driver.tryStep(1)
     }
-    if (guard > 4) this.burstTainted = true
+    if (guard > 4) {
+      this.burstTainted = true
+      this.jitter.taint(this.world.tick + 60)
+    }
   }
 }
 
