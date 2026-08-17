@@ -111,6 +111,39 @@ ever supposed to be.
 
 ## Found while building it
 
+**The puppet abandoned the parts the trim stopped sending, and that is the
+bug a live "the gun arm bounces around" report turned out to be.**
+`deriveRemoteState` is the SOLE writer for a `streamPuppet` entity's parts,
+and it placed them by index against the raw sample: `if (!p || !c) continue`.
+A short list therefore left parts 1..13 *unwritten* — and a replica's doll is
+ghosted and joined to nothing (the pelvis is leashed by `driveDoll`, which
+runs only on the holder), so **they free-fell**. Measured: the arm 16 m below
+the capsule, 23.5 m of separation in five seconds. The chest then blends
+toward that fallen torso, the arm rides the chest, and ADR 0014 glues the
+drawn gun to the resulting hand — a wielded pistol swinging on a remote
+player, intermittently, tied to nothing the player did.
+
+The first fix carried the tail forward in WORLD space, which measured
+*better* (no fall) and was still wrong: the pawn walks out from under a
+doll pinned where it last streamed, 20 m of separation in the same window.
+The tail has to be carried **rigidly on the root's delta** — the same
+transform `Predictor.reconcileHeld` uses to move a vehicle without re-seating
+its joints. After that, 6 cm of drift against 3.8 cm untrimmed.
+
+**And the gate chattered.** Tone is quantized to 4 bits and the anticipation
+brace CAPS the arm lanes at `1 − 0.55·braceT` off a boolean threat test
+easing in at 0.35/tick, so a pawn near anything marginal crosses 15↔14 on one
+lane — and an all-lanes-equal gate flips with it, tick by tick, each flip
+costing two segments of abandoned parts. `POSE_TRIM_HOLD` (12 ticks) now
+requires the conditions to hold continuously before trimming; release stays
+instant. Cheap in one direction, safe in the other, same asymmetry as
+`STREAM_STILL_HOLD`.
+
+**Both were invisible to the bandwidth measurement**, which got *better* while
+the game got worse — the same failure shape as the predictor bug below, and
+the reason the proof list ends with a human watching it.
+
+
 **The predictor treated a trimmed packet as a shape mismatch and stopped
 reconciling.** `Predictor.reconcile` opened with
 `predicted.length !== e.parts.length` → return. A client's own pawn is

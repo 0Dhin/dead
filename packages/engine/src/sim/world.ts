@@ -67,6 +67,59 @@ const AIM_SMOOTH = 0.5
 const STREAM_STILL_HOLD = 12
 
 /**
+ * Ticks the pose-tail conditions must hold CONTINUOUSLY before ADR 0032's
+ * trim engages. Release is instant — the asymmetry is the point, and it is
+ * the same shape as STREAM_STILL_HOLD above: cheap in one direction, safe in
+ * the other.
+ *
+ * Without it the trim chatters. Tone is quantized to 4 bits, and the
+ * anticipation brace CAPS the arm lanes at `1 - 0.55·braceT` (doll.ts) off a
+ * boolean threat test that eases in at 0.35/tick — so a pawn near anything
+ * marginal crosses 15↔14 on a single lane, and an all-lanes-equal gate flips
+ * with it, tick by tick. Each flip used to cost two segments of unwritten
+ * puppet parts; carrying the tail (applyEntityState) fixed the falling, and
+ * this stops the flapping that made it constant.
+ */
+const POSE_TRIM_HOLD = 12
+
+/**
+ * The positional contract as a function: a SHORT part list means "the tail is
+ * unchanged", so extend it from the last sample instead of dropping those
+ * parts on the floor. Returns `next` untouched in the common case.
+ *
+ * "Unchanged" has to mean RELATIVE TO THE ROOT, not in world space. Holding a
+ * trimmed doll at its last absolute pose leaves it standing where the player
+ * was while the capsule walks off — measured at 20 m of separation in 5 s,
+ * and the moment tone dips the render blends toward a body two rooms away.
+ * So the tail is carried rigidly on the root's delta, the same transform
+ * `Predictor.reconcileHeld` uses to move a vehicle without re-seating its
+ * joints against each other. Velocities come along unchanged: these parts are
+ * a frozen pose, and the puppet derives its own playback slope anyway.
+ */
+const carryTail = (
+  next: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }>,
+  last: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }>,
+): Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }> => {
+  if (next.length >= last.length) return next
+  const r1 = next[0]
+  const r0 = last[0]
+  if (!r1 || !r0) return next
+  const dr = qNorm(qMul(r1.rot, qConj(r0.rot)))
+  const out = next.slice()
+  for (let i = next.length; i < last.length; i++) {
+    const p = last[i]
+    const rel = qRotate(dr, [p.pos[0] - r0.pos[0], p.pos[1] - r0.pos[1], p.pos[2] - r0.pos[2]])
+    out.push({
+      pos: [r1.pos[0] + rel[0], r1.pos[1] + rel[1], r1.pos[2] + rel[2]],
+      rot: qNorm(qMul(dr, p.rot)),
+      linvel: p.linvel,
+      angvel: p.angvel,
+    })
+  }
+  return out
+}
+
+/**
  * Local ticks without a fresh puppet sample before a replica PARKS the
  * puppet: velocities zeroed, parts slept, placement skipped until the stream
  * resumes (ADR 0028 clause 5 — the freeze that makes "out of interest" and
@@ -544,6 +597,11 @@ export class SimWorld {
    *  states per entity, so deriveRemoteState can place a script-less doll
    *  ALONG the stream between packets instead of letting gravity collapse
    *  what the authority says is rising. */
+  /** ADR 0032's dwell counter, hub-side only: how many consecutive ticks an
+   *  entity's pose tail has been unreadable. Not hashed, not serialized — a
+   *  send-side heuristic, so a replica that never trims simply never fills
+   *  it. Cleared with the puppet track on despawn. */
+  private poseTrimHold = new Map<number, { tick: number; held: number }>()
   private puppetTrack = new Map<number, {
     prevTick: number
     prev: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }>
@@ -1667,6 +1725,20 @@ export class SimWorld {
     if (ent.def.streamPuppet) {
       const track = this.puppetTrack.get(entityId)
       if (track) {
+        // HONOUR THE POSITIONAL CONTRACT. A short list means "the tail is
+        // exactly as you last saw it" (the settled-tail trim, and ADR 0032's
+        // pose tail). applyEntityState gets that for free by leaving unsent
+        // parts alone — but the puppet is the SOLE writer here, so an
+        // unwritten part is not held, it is ABANDONED: a replica's doll is
+        // ghosted and joined to nothing (the pelvis is leashed only by
+        // driveDoll, which runs on the holder), so those bodies free-fall.
+        //
+        // Carrying the tail forward makes prev[i] === curr[i] for it, which
+        // pins the part exactly and gives the playback slope a velocity of
+        // zero. Without this a single trim flip cost TWO segments of falling
+        // limbs — one where curr was short, one where prev was — and the
+        // chest blend then dragged the arm and the wielded gun after it.
+        const sample = carryTail(parts, track.curr)
         if (track.currTick === this.tick) {
           // A same-tick burst (catch-up drain applying two packets at once)
           // must EXTEND the playing segment, not shift it: shifting collapsed
@@ -1674,12 +1746,12 @@ export class SimWorld {
           // sample interval in one step — the residual limb jump the
           // continuity test caught. Extending plays the doubled content over
           // one normal span: 2× speed, still continuous.
-          track.curr = parts
+          track.curr = sample
         } else {
           track.prevTick = track.currTick
           track.prev = track.curr
           track.currTick = this.tick
-          track.curr = parts
+          track.curr = sample
         }
       } else {
         this.puppetTrack.set(entityId, { prevTick: this.tick, prev: parts, currTick: this.tick, curr: parts })
@@ -1844,11 +1916,20 @@ export class SimWorld {
     // That edge is the risk in this change: the tick tone dips must carry
     // truth, or a flinch pops. It is why the conditions are read fresh here
     // per tick rather than latched.
-    if (!full && this.cfg.trimPose && ent.def.poseTail !== undefined
-      && ent.animTone === UNIT_LANES_FULL
-      && ent.animState !== AnimState.RAGDOLL
-      && (ent.animFlags & AnimFlags.STAGGER) === 0) {
-      keep = Math.min(keep, Math.max(1, ent.def.poseTail))
+    if (!full && this.cfg.trimPose && ent.def.poseTail !== undefined) {
+      const readable = ent.animTone !== UNIT_LANES_FULL
+        || ent.animState === AnimState.RAGDOLL
+        || (ent.animFlags & AnimFlags.STAGGER) !== 0
+      // Count once per tick: this runs again for the contact lane and for
+      // each client's interest corrective, and a per-call counter would
+      // reach the dwell in one tick with two clients watching.
+      const seen = this.poseTrimHold.get(ent.id)
+      let held = seen?.held ?? 0
+      if (seen?.tick !== this.tick) {
+        held = readable ? 0 : held + 1
+        this.poseTrimHold.set(ent.id, { tick: this.tick, held })
+      }
+      if (held >= POSE_TRIM_HOLD) keep = Math.min(keep, Math.max(1, ent.def.poseTail))
     }
     const parts: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }> = []
     for (let i = 0; i < keep; i++) {
@@ -3122,6 +3203,7 @@ export class SimWorld {
     // Stale stream samples must not survive a re-import: the puppet would
     // place re-created parts at PRE-resync poses until the next packet.
     this.puppetTrack.clear()
+    this.poseTrimHold.clear()
   }
 
   /**

@@ -35,7 +35,11 @@ const bootstrap = (s: SpawnSubmitter): void => {
   s.spawn('ground', [0, 0, 0], qIdent(), 0)
 }
 
-const boot = async (trimPose: boolean) => {
+/** `record` leaves B's snapshots UNAPPLIED so `pending` is the raw wire.
+ *  A test about the puppet must pass false — starving the puppet parks the
+ *  doll asleep after STREAM_STALE_TICKS, which silently makes any
+ *  does-the-doll-move assertion vacuous (it cost me one). */
+const boot = async (trimPose: boolean, record = true) => {
   const hub = await createHub({
     defs, bootstrap, pawnDef: 'pawn', worldHash: 'test', trimPose,
     spawnPoint: (id) => SPAWNS[id] ?? [0, 3, 0],
@@ -43,8 +47,7 @@ const boot = async (trimPose: boolean) => {
   })
   const a = await Mirror.connect(hub, registry(), { world: 'test' })
   const b = await Mirror.connect(hub, registry(), { world: 'test' })
-  // B records rather than applies, so `pending` is the raw wire.
-  b.applySnapshots = false
+  b.applySnapshots = !record
   hub.pump(0)
   let tick = 0
   const step = (): void => {
@@ -124,6 +127,44 @@ describe('the declared pose tail (ADR 0032)', () => {
       .toBe(AnimState.RAGDOLL)
     expect(readable.length, 'the tumble actually streamed').toBeGreaterThan(3)
     expect([...new Set(readable)], 'every RAGDOLL tick carries the whole body').toEqual([14])
+    hub.stop()
+  })
+
+  it('a trimmed snapshot HOLDS the puppeted doll — it must not fall', async () => {
+    // The bug this pins, found by tracing a live "the gun arm bounces"
+    // report: the puppet is the sole writer for a remote doll, and it placed
+    // parts by index against the raw sample. A short list left parts 1..13
+    // unwritten — and a replica's doll is ghosted and joined to nothing, so
+    // they FELL. The chest then blended toward a fallen torso, the arm rode
+    // the chest, and the wielded gun rode the hand.
+    const { hub, a, b, step } = await boot(true, false)
+    const ent = b.world.entities.get(a.pawnId)!
+    const idOf = (n: string): number => [...ent.partIds.entries()].find(([k]) => k === n)![1]
+    const cap = idOf('body')
+    const arm = idOf('armR')
+    // RELATIVE to the capsule, which is the only frame that can catch this:
+    // the first fix pinned the tail at its last WORLD pose, so it read as
+    // perfectly still while the pawn walked out from under it.
+    const rel = (): V3 => {
+      const c = b.world.bodies.get(cap)!.rb.translation()
+      const r = b.world.bodies.get(arm)!.rb.translation()
+      return [r.x - c.x, r.y - c.y, r.z - c.z]
+    }
+    const first = rel()
+    let prev = first
+    let maxStep = 0
+    for (let i = 0; i < 300; i++) {
+      step()
+      const cur = rel()
+      maxStep = Math.max(maxStep, Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]))
+      prev = cur
+    }
+    const drift = Math.hypot(prev[0] - first[0], prev[1] - first[1], prev[2] - first[2])
+    // Unfixed this measured 20.5 m of separation and the arm 16 m BELOW the
+    // body: unwritten parts free-fall, and world-space carry gets walked away
+    // from. A frozen pose riding the capsule stays within a few cm.
+    expect(drift, 'the doll rides the body instead of being left behind').toBeLessThan(0.3)
+    expect(maxStep, 'and it gets there without teleporting').toBeLessThan(0.25)
     hub.stop()
   })
 
