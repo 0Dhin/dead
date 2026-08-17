@@ -1,0 +1,36 @@
+# Posts a summary to Discord whenever main receives a push.
+# The webhook URL lives in the repo secret DISCORD_WEBHOOK — never in git.
+# Note: this fires on PUSH, not on deploy; a red Cloudflare build still
+# notifies here even though it will not ship (see docs/platform.md).
+
+name: discord-notify
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post push summary to Discord
+        env:
+          WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
+          COMMITS: ${{ toJSON(github.event.commits) }}
+          PUSHER: ${{ github.event.pusher.name }}
+          COMPARE: ${{ github.event.compare }}
+        run: |
+          # Build the message with jq so commit messages containing quotes,
+          # backticks or newlines cannot break the JSON payload.
+          msg=$(jq -r --arg pusher "$PUSHER" --arg compare "$COMPARE" '
+            if length == 0 then
+              "**\($pusher)** updated `main` (no new commits — likely a force-push)\n<\($compare)>"
+            else
+              "**\($pusher)** pushed \(length) commit(s) to `main`\n"
+              + (map("- `\(.id[0:7])` \(.message | split("\n")[0])") | join("\n"))
+              + "\n<\($compare)>"
+            end
+          ' <<<"$COMMITS")
+          # Discord rejects content over 2000 chars; trim with room to spare.
+          jq -n --arg content "${msg:0:1900}" '{content: $content}' \
+            | curl -sf -H "Content-Type: application/json" -d @- "$WEBHOOK_URL"
