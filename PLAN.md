@@ -44,11 +44,16 @@ Ordered by what gates what, not by size.
       means kinematic remote bodies or assembly-relative encoding — an ADR's
       worth of design, not a codec tweak.
       → `packages/engine/src/net/state.ts`, the post-mortem at the top
-- [ ] **Play it over the real internet.** Everything is localhost-verified —
-      including the MatchDO, which ran on `wrangler dev`, not on Cloudflare.
-      RTT, jitter and loss have never been in the loop, and the 100/115 m
-      interest radii and the input-lag wart in docs/netcode.md are both still
-      unmeasured against them. Two people in two cities is the test.
+- [ ] **Play it over the real internet.** The latency-domain DESIGN gap is
+      closed: real players reported "all kinds of problems" and the cause
+      measured out as the fixed 3-tick run-ahead collapsing past ~66 ms RTT
+      (100 % of input frames late, 15–20 corrections/s — constant
+      rubber-banding). Protocol v9 adapts run-ahead and the op margin to the
+      measured connection ([ADR 0030](docs/decisions/0030-input-timing-adapts-to-the-measured-connection.md)),
+      pinned by `site/test/net-latency.test.ts` at 0–200 ms ± jitter — but
+      that is still a SIMULATED pipe. Two people in two cities is the test,
+      the dev panel's new `ping` readout is how they report it, and the
+      100/115 m interest radii remain unmeasured against real geography.
 
 ## 2 — Ship it
 

@@ -1301,6 +1301,8 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
               resyncing: online.resyncing(),
               resyncs: online.resyncCount(),
               corrections: online.corrections(),
+              rttMs: online.rttMs(),
+              runAhead: online.runAheadTicks(),
               netSim: online.netSim,
             }
           : null,

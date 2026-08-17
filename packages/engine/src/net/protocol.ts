@@ -41,7 +41,19 @@ import type { ScheduledOp } from './driver'
 // unjointed, so the v7 lesson does not apply to it; 65 → ~27 B), `exact`
 // mandatory for every multi-part list. Interest management rides this era
 // but changes no wire format — it only changes who is sent what.
-export const PROTOCOL_VERSION = 8
+// v9 (ADR 0030 — THE REAL-INTERNET ERA): ping grows an echo timestamp and
+// an op-slack report; pong is born, echoing the timestamp (client-measured
+// RTT) and carrying the hub's measured input-arrival lead for that client.
+// Together they close two feedback loops: the client ADAPTS its run-ahead
+// so input frames keep arriving a safe margin early at ANY latency
+// (RUN_AHEAD_TICKS is now the floor, not the whole story), and the hub
+// ADAPTS its op stamp margin so ops stay tick-exact for clients running
+// far ahead. v8's fixed 3-tick run-ahead only survived RTT < ~66 ms;
+// past it every input frame arrived late and prediction rubber-banded on
+// every mouse-look change — measured at 15–20 corrections/second at
+// 120–200 ms RTT, which is "multiplayer feels broken" for anyone not on
+// localhost.
+export const PROTOCOL_VERSION = 9
 /** Bump on ANY engine release: sim-affecting changes (rapier pin, math,
  *  op semantics) desync mixed fleets even when the wire format is stable.
  *  Kept in lockstep with packages/engine/package.json "version". */
@@ -53,18 +65,46 @@ export const DEFAULT_PORT = 8787
  *  queue don't turn late. */
 export const OP_EXEC_DELAY_TICKS = 8
 
-/** The hub stamps broadcast ops this many ticks into its own future, so a
- *  client running RUN_AHEAD ticks ahead of the hub clock still receives
- *  every op before its exec tick. The pairing is the whole input-exactness
- *  design: the client simulates AHEAD so its per-tick input frames arrive
- *  before the hub steps their stamped tick (mouse-look changes the frame
- *  EVERY tick — losing that race even at zero latency meant divergence and
- *  rubber-banding thirty times a second), and ops pay a ~100 ms scheduling
- *  delay so tick-exact script application survives the run-ahead. Margin >
- *  run-ahead + delivery; a straggler still lands on the v4 late-op path
- *  (apply next tick, snapshots heal). */
+/** The hub stamps broadcast ops AT LEAST this many ticks into its own
+ *  future, so a client running RUN_AHEAD ticks ahead of the hub clock still
+ *  receives every op before its exec tick. The pairing is the whole
+ *  input-exactness design: the client simulates AHEAD so its per-tick input
+ *  frames arrive before the hub steps their stamped tick (mouse-look
+ *  changes the frame EVERY tick — losing that race even at zero latency
+ *  meant divergence and rubber-banding thirty times a second), and ops pay
+ *  a ~100 ms scheduling delay so tick-exact script application survives the
+ *  run-ahead. Margin > run-ahead + delivery; a straggler still lands on the
+ *  v4 late-op path (apply next tick, snapshots heal).
+ *
+ *  Since v9 both halves ADAPT (ADR 0030): this is the margin's FLOOR — the
+ *  hub raises it toward OP_STAMP_MARGIN_MAX when clients report ops
+ *  arriving with no slack (a high-RTT client runs far ahead, see
+ *  RUN_AHEAD_TICKS) and decays it back when every report is comfortable.
+ *  The cap bounds what one distant client can cost everyone: past it, that
+ *  client eats the late-op path instead of the whole match eating delay.
+ *
+ *  THE TWO CAPS ARE A PAIR. A client at RUN_AHEAD_MAX needs a margin of
+ *  roughly its full run-ahead minus the clock estimate's lag plus worst
+ *  downstream delivery ≈ RTT + 2·jitter + the lead band — measured ~21
+ *  ticks at 200 ms ± 40 ms. A margin cap below that saturates with every
+ *  op permanently a few ticks late for that client (an 18-tick cap did
+ *  exactly this in the harness), which is worse than the honest trade the
+ *  cap exists to make. 24 covers the run-ahead cap with delivery jitter;
+ *  past THAT the late-op path is the design (apply next tick, streams
+ *  heal), and the decay returns the floor whenever nobody needs more. */
 export const OP_STAMP_MARGIN_TICKS = 6
+export const OP_STAMP_MARGIN_MAX = 24
+/** The FLOOR of the client's run-ahead (exactly the old fixed value, so a
+ *  LAN/localhost match behaves byte-identically to v8). The live value
+ *  adapts per client — client/net/runahead.ts — driven by the hub's pong
+ *  `lead` report, so input frames keep arriving a safe margin early at any
+ *  RTT instead of only under ~66 ms. */
 export const RUN_AHEAD_TICKS = 3
+/** Cap on the adaptive run-ahead (~280 ms of one-way-adjusted room). Past
+ *  it a client stops climbing and lives with late inputs — bounding both
+ *  the local fast-forward burst a spike can ask for and the op margin the
+ *  hub must pay to keep that client tick-exact. */
+export const RUN_AHEAD_MAX_TICKS = 20
 
 // Client colours are appearance, not protocol — see engine/src/colors.ts.
 export { CLIENT_COLORS, colorForClient } from '../colors'
@@ -106,7 +146,12 @@ export type ClientMsg =
       state?: Record<string, unknown>
       rng?: number
     }
-  | { t: 'ping' }
+  /** Keepalive + the v9 feedback lane (ADR 0030). `sent` is the client's own
+   *  clock, echoed verbatim in the pong (the client's RTT measure — the hub
+   *  never interprets it). `opSlack` is the SMALLEST op-arrival slack
+   *  (execTick − local tick, negative = late) the client observed since its
+   *  last ping — the hub widens its op stamp margin to keep it positive. */
+  | { t: 'ping'; sent?: number; opSlack?: number }
   /** Best-effort goodbye on pagehide: the hub drops us NOW instead of
    *  after the timeout — no ghost "2 online", no frozen held entities. */
   | { t: 'bye' }
@@ -164,6 +209,14 @@ export type ServerMsg =
   /** Fresh authoritative snapshot (the welcome payload minus identity) — the
    *  answer to reqResync. The client re-imports and rejoins the clock edge. */
   | { t: 'resync'; clockTick: number; state: WorldState; ops: ScheduledOp[] }
+  /** Answer to a ping carrying `sent` (ADR 0030). `sent` comes back verbatim
+   *  (RTT = now − sent, measured entirely client-side). `lead` is the hub's
+   *  measurement of how early this client's input frames arrived over the
+   *  window since the last pong: the MINIMUM of (frame tick − the tick the
+   *  hub would step next), in ticks — 0 means "just made it", negative means
+   *  late by that much. Null when no input frame arrived in the window. The
+   *  client's run-ahead controller keeps this in a small positive band. */
+  | { t: 'pong'; sent: number; lead: number | null }
   | { t: 'error'; message: string }
 
 export const encodeMsg = (msg: ClientMsg | ServerMsg): string => JSON.stringify(msg)

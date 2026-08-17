@@ -5,12 +5,15 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-16 (latest).** **Matches run in a Durable Object, and the game's
-address is deadaxe.com.** See "THE MATCH IS A DURABLE OBJECT" below and
-[ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md). **855 tests**
-passing across six suites (+8 opt-in skipped: the two benches and their kin),
-typecheck + check clean, goldens byte-identical. This tree stamps
-**`2187ba2cc162cb08`**.
+**2026-08-16 (latest, branch `multiplayer`).** **Protocol v9: input timing
+adapts to the measured connection.** Real players reported "all kinds of
+problems" in matches; the cause measured out and is fixed — see "MULTIPLAYER
+OVER THE REAL INTERNET" below and
+[ADR 0030](docs/decisions/0030-input-timing-adapts-to-the-measured-connection.md).
+**867 tests** passing across six suites (+8 opt-in skipped: the two benches
+and their kin), typecheck + check clean, goldens byte-identical. Matches run
+in a Durable Object at deadaxe.com
+([ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md)).
 
 **The match work moved the stamp not at all** — hosting the world somewhere
 else is not a change to the world, and that is the point. It moved because
@@ -43,6 +46,60 @@ the previous session's, still accurate.
 > population geography, dismemberment, wound gait, the gun poses, the
 > flashlight, the whole post stack and the new sky — is headless-green and
 > mostly unwatched. See **Owed to eyes** below; it front-runs everything.
+
+---
+
+## MULTIPLAYER OVER THE REAL INTERNET — the cliff, measured and closed
+
+**2026-08-16 (this session) · [ADR 0030](docs/decisions/0030-input-timing-adapts-to-the-measured-connection.md) · protocol v9.**
+
+Reported as "other players can join but we're experiencing all kinds of
+problems" — the first real-geography players, hitting PLAN §1's open item
+("RTT, jitter and loss have never been in the loop"). The whole netcode was
+loopback-verified; a lag-pipe harness around the REAL stack (hub, Predictor,
+JitterBuffer, ClockEstimator, session ordering) found one dominant cause:
+
+**The fixed 3-tick run-ahead collapses past ~66 ms RTT.** The clock estimate
+trails the hub by one-way latency (no RTT compensation existed — v4 deleted
+it), so past the cliff **100 % of input frames arrive late**, tick-exact
+input silently degrades to latest-wins, and the predictor corrects the pawn
+on nearly every snapshot: 59 corrections/10 s at 90 ms, 147 at 120 ms, 198 —
+every snapshot — at 200 ms, each a 2–11 cm warp. Continuous rubber-banding
+while moving and turning, on any real connection; joins unaffected (the op
+lane's margins are generous), which is exactly why it presented as "joining
+works, playing is a mess".
+
+**The fix is two feedback loops on observed quantities, no latency model**
+(ADR 0030 has the design and the rejected alternatives):
+
+- **Adaptive run-ahead** (`client/net/runahead.ts`): the hub reports each
+  client's min input-arrival lead in the new pong; the client slews to keep
+  it in [2, 7] ticks. Floor 3 = the v8 LAN timeline exactly; cap 20; seeded
+  from the hello→welcome RTT so a fresh joiner starts right. Self-inflicted
+  catch-up bursts (join, resync, >4 ticks/frame) taint their report window —
+  acting on one latched a permanent +2 in the first cut.
+- **Adaptive op stamp margin** (hub): clients report min op-arrival slack in
+  the ping; the hub widens its margin (floor 6, cap 24) so ops stay
+  tick-exact for the client running furthest ahead, decaying 0.5 t/s when
+  every fresh report is comfortable. The caps are a PAIR: an 18-tick margin
+  cap saturated 3 ticks short at 200 ± 40 and left every op permanently
+  late — the cap must cover run-ahead's cap plus delivery jitter (~21 t
+  measured).
+- **RTT is finally measured** (ping echoes `sent`, 1 s cadence) — the dev
+  panel now shows `ping Nms · ahead Nt`. Before this a player could not
+  correlate "feels broken" with their connection.
+
+Pinned by `site/test/net-latency.test.ts` — the only online suite that is
+NOT loopback: RTT 0 (byte-for-byte v8, run-ahead at the floor, 0
+corrections), 120 ms (0 late frames, 0 corrections, 0 late ops — pre-fix:
+147 corrections), 200 ± 40 (corrections ≤ 8 vs pre-fix ~198), and a mixed
+LAN + 200 ms lobby (neither degrades the other). `runahead.test.ts` pins the
+controller as a pure regulator. Protocol 8 → 9 at the door; CONTENT stamp
+unmoved (no sim change); ENGINE_VERSION unmoved (no trajectory change).
+
+**Not verified: real geography.** The pipe is simulated. Two people in two
+cities is still the test (PLAN §1), now with a ping readout to report with.
+The interest radii (100/115 m) also remain unfelt over distance.
 
 ---
 

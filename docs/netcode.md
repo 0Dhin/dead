@@ -1,9 +1,18 @@
-# Netcode — the authoritative model (protocol v8)
+# Netcode — the authoritative model (protocol v9)
 
 > v5 added muscle TONE to the state lane — three bytes per entity, six 4-bit
 > lanes, so the render blend between the animated and the physical pose reads
 > the sim's number instead of guessing it
 > ([decisions/0006](decisions/0006-tone-is-replicated.md)).
+
+> v9 is the real-internet era ([decisions/0030](decisions/0030-input-timing-adapts-to-the-measured-connection.md)):
+> the client's run-ahead and the hub's op stamp margin both ADAPT, driven by
+> two measured feedback signals riding ping/pong (input-arrival lead down,
+> op-arrival slack up). v8's fixed 3-tick run-ahead only survived RTT
+> < ~66 ms; past it every input frame arrived late and the pawn
+> rubber-banded on every mouse-look change — 15–20 corrections/second at
+> internet latency, invisible on localhost. RTT is finally measured (and on
+> the dev panel).
 
 > v8 is the horde-in-a-match era ([decisions/0028](decisions/0028-interest-is-a-filter-on-the-state-lane.md)):
 > per-client INTEREST filters the state lane (never the op lane) with
@@ -102,11 +111,18 @@ the lockstep-parity test: client and server worlds stay `world.hash()`
 applied to the CURRENT pose — preserving motion predicted since — and the
 visual error is banked so the render eases instead of popping.
 
-Known wart, accepted for now: the hub applies each client's freshest frame
-(latest-wins), so under real latency an input edge lands a few ticks later
-hub-side than in the prediction — a small transient delta at every input
-change. The exact fix (client runs ahead, hub buffers inputs by stamped
-tick) is future work.
+Input timing is the load-bearing half: frames are stamped with the tick the
+client simulated them for, the hub buffers each to apply exactly there, and
+the client simulates AHEAD of the hub clock so its frames win the race at
+any latency. Since v9 that run-ahead ADAPTS ([ADR 0030](decisions/0030-input-timing-adapts-to-the-measured-connection.md)):
+the hub reports each client's measured input-arrival lead in the pong, and
+`client/src/net/runahead.ts` slews to keep it in a small positive band —
+floor 3 ticks (a LAN match runs the v8 timeline exactly), cap 20. The hub's
+op stamp margin adapts in tandem off client-reported op slack (floor 6,
+cap 24), because ops carry ONE exec tick for every replica and must stay
+future for the client running furthest ahead. A frame or op that still
+arrives late lands on the v4 fallback (apply now / next tick, streams
+heal) — degraded, never broken.
 
 ## Interaction ownership (claims and rests survive)
 
@@ -173,5 +189,7 @@ guards local dev, where the hub and the browser are two processes.
 
 `server/test/parity.test.ts` (lockstep bit-parity), `door.test.ts`,
 `hub.test.ts` (input→motion, snapshot cadence), `join.test.ts`,
-`site/test/wisp-online.test.ts` (hub-driven lane e2e), and the engine's
+`site/test/wisp-online.test.ts` (hub-driven lane e2e),
+`site/test/net-latency.test.ts` (the real stack over a lag pipe at 0–200 ms
+RTT ± jitter — the only suite that is NOT loopback), and the engine's
 `determinism.test.ts` + `replay.test.ts` canary.

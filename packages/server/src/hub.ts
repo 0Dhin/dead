@@ -23,6 +23,7 @@ import {
   NetDriver,
   ENGINE_VERSION,
   OP_STAMP_MARGIN_TICKS,
+  OP_STAMP_MARGIN_MAX,
   PROTOCOL_VERSION,
   STATE_SEND_INTERVAL_TICKS,
   decodeClientMsg,
@@ -201,6 +202,15 @@ interface Client {
    *  interest loop cannot: a body that moved, then settled to full sleep
    *  out of interest streams nothing on its own, ever. */
   stale: Set<number>
+  /** Min input-frame arrival lead since the last pong (ticks; how early a
+   *  frame reached us before the tick it was FOR — negative = late). The
+   *  client's run-ahead controller keeps this positive (ADR 0030). Null =
+   *  no frame in the window. */
+  leadMin: number | null
+  /** Latest client-reported min op-arrival slack (ticks) + when it landed —
+   *  the op-margin loop's input; stale reports (a quiet lane) don't decay. */
+  opSlack: number
+  opSlackAtMs: number
 }
 
 export async function createHub(config: HubConfig): Promise<Hub> {
@@ -445,13 +455,35 @@ export async function createHub(config: HubConfig): Promise<Hub> {
     return encodeStatePacketFor(0, tick, list, exactIds)
   }
 
+  /**
+   * The op stamp margin, ADAPTIVE since v9 (ADR 0030). Ops carry ONE exec
+   * tick for every replica (determinism), so the margin must clear the
+   * client running FURTHEST ahead — and how far ahead clients run now
+   * scales with their RTT (adaptive run-ahead). Rather than model that,
+   * close the loop on the observed quantity: each ping reports the client's
+   * minimum op-arrival slack; a squeezed report widens the margin at once,
+   * and it decays slowly while every fresh report is comfortable. Bounded
+   * by OP_STAMP_MARGIN_MAX so one distant client (or a hostile report —
+   * the value is clamped, but a liar can still pin the cap) costs everyone
+   * at most ~300 ms of op scheduling delay, never more; past the cap that
+   * client eats the late-op path (apply next tick, snapshots heal).
+   */
+  let opMargin = OP_STAMP_MARGIN_TICKS
+  const OP_SLACK_LO = 3 // widen when any client reports less room than this
+  const OP_SLACK_HI = 8 // shrink only while every fresh report exceeds this
+  function onOpSlackReport(slack: number): void {
+    if (slack < OP_SLACK_LO) {
+      opMargin = Math.min(OP_STAMP_MARGIN_MAX, opMargin + (OP_SLACK_LO - slack))
+    }
+  }
+
   // Monotonic exec-tick floor: replicas apply ops strictly by tick, so a
   // later op must never be scheduled before an earlier one.
   let lastExecTick = 0
   function scheduleAndBroadcast(op: Op, execTick?: number): ScheduledOp {
     const scheduled: ScheduledOp = {
       seq: nextSeq++,
-      execTick: Math.max(execTick ?? 0, world.tick + OP_STAMP_MARGIN_TICKS, lastExecTick),
+      execTick: Math.max(execTick ?? 0, world.tick + Math.ceil(opMargin), lastExecTick),
       op,
     }
     lastExecTick = scheduled.execTick
@@ -587,6 +619,9 @@ export async function createHub(config: HubConfig): Promise<Hub> {
       inputQueue: new Map(),
       interest: new Set(),
       stale: new Set(),
+      leadMin: null,
+      opSlack: Infinity,
+      opSlackAtMs: 0,
     }
 
     broadcast({ t: 'join', client: id, color })
@@ -679,6 +714,11 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         // the previous one holds, as before.
         if (msg.tick <= c.inputTick) return // dup/reorder — drop
         c.inputTick = msg.tick
+        // Arrival lead (ADR 0030): how early is this frame against the tick
+        // we would step next? The window's MIN goes back in the pong — the
+        // signal the client's run-ahead controller regulates.
+        const lead = msg.tick - (world.tick + 1)
+        c.leadMin = c.leadMin === null ? lead : Math.min(c.leadMin, lead)
         if (msg.tick <= world.tick) world.setInput(c.id, msg.frame)
         else c.inputQueue.set(msg.tick, msg.frame)
         break
@@ -885,7 +925,22 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         // NOW — no ghost until the timeout sweep.
         dropClient(c, 'bye')
         break
-      case 'ping':
+      case 'ping': {
+        // The v9 feedback lane (ADR 0030). Echo `sent` verbatim (the client
+        // measures its own RTT — we never interpret its clock) with the
+        // window's input-arrival lead; ingest the op-slack report, clamped
+        // hard because it steers the shared op margin.
+        if (typeof msg.sent === 'number' && Number.isFinite(msg.sent)) {
+          send(c, { t: 'pong', sent: msg.sent, lead: c.leadMin })
+          c.leadMin = null
+        }
+        if (typeof msg.opSlack === 'number' && Number.isFinite(msg.opSlack)) {
+          c.opSlack = Math.max(-600, Math.min(600, msg.opSlack))
+          c.opSlackAtMs = now
+          onOpSlackReport(c.opSlack)
+        }
+        break
+      }
       case 'hello':
         break
     }
@@ -897,6 +952,7 @@ export async function createHub(config: HubConfig): Promise<Hub> {
   let lastClockBroadcast = 0
   let lastTimeoutSweep = 0
   let lastSaveMs = 0
+  let lastMarginDecay = 0
   const autosaveMs = (persist?.autosaveSec ?? 30) * 1000
 
   function pump(nowMs: number): void {
@@ -930,6 +986,25 @@ export async function createHub(config: HubConfig): Promise<Hub> {
       lastTimeoutSweep = nowMs
       for (const c of [...clients.values()]) {
         if (nowMs - c.lastSeenMs > CLIENT_TIMEOUT_MS) dropClient(c, 'timeout')
+      }
+    }
+    // Op-margin decay (ADR 0030): shrink toward the floor only while every
+    // FRESH report says there is comfortable room — a quiet op lane (no
+    // recent reports) proves nothing and holds. An empty room resets: the
+    // widened margin existed for clients who are gone.
+    if (nowMs - lastMarginDecay > 1000) {
+      lastMarginDecay = nowMs
+      if (clients.size === 0) {
+        opMargin = OP_STAMP_MARGIN_TICKS
+      } else if (opMargin > OP_STAMP_MARGIN_TICKS) {
+        let fresh = 0
+        let allComfortable = true
+        for (const c of clients.values()) {
+          if (nowMs - c.opSlackAtMs > 5000) continue
+          fresh++
+          if (c.opSlack <= OP_SLACK_HI) allComfortable = false
+        }
+        if (fresh > 0 && allComfortable) opMargin = Math.max(OP_STAMP_MARGIN_TICKS, opMargin - 0.5)
       }
     }
     if (persist && nowMs - lastSaveMs > autosaveMs) {

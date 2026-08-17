@@ -1,7 +1,8 @@
 import { SimWorld, TICK_RATE, type InputFrame, type Q4, type Registry, type SpawnParams, type V3 } from '@schizo/engine'
-import { JitterBuffer, NetDriver, ENGINE_VERSION, OP_EXEC_DELAY_TICKS, PROTOCOL_VERSION, RUN_AHEAD_TICKS, decodeServerMsg, decodeStatePacket, encodeMsg, type ClientMsg } from '@schizo/engine/net'
+import { JitterBuffer, NetDriver, ENGINE_VERSION, OP_EXEC_DELAY_TICKS, PROTOCOL_VERSION, decodeServerMsg, decodeStatePacket, encodeMsg, type ClientMsg } from '@schizo/engine/net'
 import { ClockEstimator } from './clock'
 import { Predictor } from './predict'
+import { RunAhead } from './runahead'
 
 /** Re-exported so `createApp` can reach the default hub port through the SAME
  *  dynamic import that pulls the session — a static import of
@@ -77,6 +78,12 @@ export interface OnlineGame {
   clockNow(): number
   /** Clock corrections > ¼ tick: count + last signed magnitude (ticks). */
   clockCorrections(): { count: number; last: number }
+  /** Smoothed round-trip time to the hub (ms), or null before the first
+   *  pong. Measured entirely client-side off the ping's echoed timestamp. */
+  rttMs(): number | null
+  /** The live adaptive run-ahead (ticks) — RUN_AHEAD_TICKS on a LAN,
+   *  climbing with RTT so input frames keep arriving early (ADR 0030). */
+  runAheadTicks(): number
 }
 
 export async function connectOnline(
@@ -121,6 +128,10 @@ export async function connectOnline(
       return
     }
     ws.binaryType = 'arraybuffer'
+    /** When the hello left — the welcome's arrival time against it is the
+     *  first RTT estimate, seeding the run-ahead so a fresh joiner starts
+     *  at the right lead instead of rubber-banding while the loop climbs. */
+    let helloSentMs = 0
     let settled = false
     const fail = (): void => {
       if (!settled) {
@@ -136,10 +147,12 @@ export async function connectOnline(
     const timer = setTimeout(fail, timeoutMs)
     ws.onerror = fail
     ws.onclose = fail
-    ws.onopen = () =>
+    ws.onopen = () => {
+      helloSentMs = performance.now()
       ws.send(
         encodeMsg({ t: 'hello', version: PROTOCOL_VERSION, engine: ENGINE_VERSION, params: spawnParams, world: worldHash }),
       )
+    }
 
     ws.onmessage = (ev) => {
       if (typeof ev.data !== 'string') return
@@ -196,10 +209,36 @@ export async function connectOnline(
       // C0-continuous: corrections SLEW instead of snapping, so renderAlpha
       // never time-warps a frame (NCP-9; see ClockEstimator).
       const clock = new ClockEstimator(msg.clockTick)
+      // --- Adaptive run-ahead (ADR 0030): seeded from the hello→welcome
+      // round trip, then driven by the hub's pong `lead` reports. Advanced
+      // beside the clock so its slew rides the same wall-time base.
+      const runAhead = new RunAhead(performance.now() - helloSentMs)
+      let rtt: number | null = null
+      /** Min op-arrival slack since the last ping (ticks; negative = late).
+       *  Reported so the hub can widen its op stamp margin — the other half
+       *  of running ahead (see OP_STAMP_MARGIN_TICKS). */
+      let opSlackMin = Infinity
+      /** SELF-INFLICTED catch-up bursts (join fast-forward, tab-back, a
+       *  run-ahead ramp) deliver a clump of stamped frames at once — the
+       *  clump's earliest frames measure a near-zero lead at the hub that
+       *  says nothing about the network. Taint the report window a burst
+       *  falls in and skip acting on its pong, or one join burst latches a
+       *  permanent +2 of run-ahead nobody needed (the trim band never sees
+       *  it again). A genuinely slow network shows up in CLEAN windows too,
+       *  so nothing real is masked — confirmation just waits one ping. The
+       *  KNOWN jumps taint explicitly (the welcome fast-forward here, the
+       *  resync below); the step-count catch is for the rest, with its
+       *  threshold high enough that an honestly slow render (2–4 ticks per
+       *  frame at 15–30 fps) keeps its adaptation — that clumping is a real
+       *  arrival pattern the controller SHOULD compensate. */
+      let burstTainted = true
+      let leadSkips = 0
       let lastNow = performance.now()
       const advanceClock = (): void => {
         const now = performance.now()
-        clock.advance((now - lastNow) / 1000)
+        const dt = (now - lastNow) / 1000
+        clock.advance(dt)
+        runAhead.advance(dt)
         lastNow = now
       }
 
@@ -261,17 +300,22 @@ export async function connectOnline(
           sendReliable({ t: 'input', tick: world.tick + 1, frame })
           driver.tryStep(1)
         }
+        // 4+, not 2: a 30 fps render honestly steps 2/frame and its
+        // pair-clumped arrivals are a real timing fact the controller should
+        // see; 4 in one call only happens on the self-inflicted jumps.
+        if (guard > 4) burstTainted = true
       }
       const stepToClock = (): void => {
         advanceClock()
-        // RUN AHEAD of the hub clock (protocol.ts RUN_AHEAD_TICKS): the
-        // input frame for tick K must ARRIVE before the hub steps K, and at
-        // equal clocks that is a per-tick coin flip — every lost race applies
-        // a one-tick-old frame, which diverges prediction on any input that
-        // changes per tick (mouse-look). Running ahead turns the race into a
-        // margin; ops are hub-stamped OP_STAMP_MARGIN ticks out to stay
-        // future under it.
-        stepToward(Math.floor(clock.est) + RUN_AHEAD_TICKS)
+        // RUN AHEAD of the hub clock: the input frame for tick K must
+        // ARRIVE before the hub steps K, and at equal clocks that is a
+        // per-tick coin flip — every lost race applies a one-tick-old
+        // frame, which diverges prediction on any input that changes per
+        // tick (mouse-look). Running ahead turns the race into a margin;
+        // since v9 the margin ADAPTS to the measured arrival lead
+        // (net/runahead.ts) instead of assuming LAN latency, and the hub's
+        // op stamp margin adapts with it so ops stay future under it.
+        stepToward(Math.floor(clock.est + runAhead.ra))
       }
       const pumpIfHidden = (): void => {
         if (!sampler || typeof document === 'undefined' || !document.hidden) return
@@ -356,6 +400,8 @@ export async function connectOnline(
         },
         clockNow: () => clock.est,
         clockCorrections: () => ({ count: clock.corrections, last: clock.lastCorrection }),
+        rttMs: () => rtt,
+        runAheadTicks: () => runAhead.ra,
       }
 
       const handleData = (data: string | ArrayBuffer): void => {
@@ -368,8 +414,19 @@ export async function connectOnline(
         const m = decodeServerMsg(data)
         switch (m.t) {
           case 'op':
+            // How much room did this op arrive with? (ticks until its exec
+            // tick; negative = late.) The min since the last ping rides up in
+            // the next one — the hub's op-margin feedback (ADR 0030).
+            opSlackMin = Math.min(opSlackMin, m.op.execTick - world.tick)
             driver.scheduleOp(m.op)
             break
+          case 'pong': {
+            const sample = performance.now() - m.sent
+            rtt = rtt === null ? sample : rtt * 0.8 + sample * 0.2
+            if (leadSkips > 0) leadSkips--
+            else if (m.lead !== null) runAhead.onLead(m.lead)
+            break
+          }
           case 'join':
             peers.add(m.client)
             break
@@ -410,6 +467,7 @@ export async function connectOnline(
             lastNow = performance.now()
             jitter = new JitterBuffer()
             predictor = new Predictor()
+            burstTainted = true // the rejoin fast-forward is not a network signal
             resyncPending = false
             resyncsDone++
             console.warn(`resynced with server at tick ${world.tick}`)
@@ -453,7 +511,21 @@ export async function connectOnline(
       for (const data of early) dispatch(data)
       early.length = 0
       ws.onmessage = (ev2) => dispatch(ev2.data as string | ArrayBuffer)
-      const ping = setInterval(() => sendReliable({ t: 'ping' }), 2000)
+      // 1 s, not the old 2: the ping is the v9 feedback cadence (RTT sample,
+      // lead report, op-slack report), and both adaptation loops converge in
+      // a couple of cycles — still a rounding error of bandwidth.
+      const ping = setInterval(() => {
+        if (burstTainted) {
+          burstTainted = false
+          leadSkips++
+        }
+        sendReliable({
+          t: 'ping',
+          sent: performance.now(),
+          ...(Number.isFinite(opSlackMin) ? { opSlack: opSlackMin } : {}),
+        })
+        opSlackMin = Infinity
+      }, 1000)
       ws.onclose = () => {
         // Stop the heartbeat, keep the world stepping locally so the scene
         // doesn't freeze mid-frame, and tell the APP loudly (onClosed) — the
