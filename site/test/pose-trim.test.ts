@@ -168,6 +168,63 @@ describe('the declared pose tail (ADR 0032)', () => {
     hub.stop()
   })
 
+  it('the un-trim edge snaps: limbs re-enter the stream without a sweep', async () => {
+    // The live report this pins: "random limbs moving around" and zombies
+    // that "flail their arms" on an attack, only sometimes. A part that
+    // re-enters the stream (a hibernation wake, this trim releasing on a
+    // flinch) had a STALE prev, and the puppet interpolated stale→fresh —
+    // sweeping the limb across the gap over one span, exactly as the tone
+    // dip made it visible (re-entry and the dip ride the same packet). The
+    // root teleport classifier reads only part 0, so it never fired.
+    // Re-entry must SNAP: one placement at hub truth, zero sweep.
+    const { hub, a, b, step } = await boot(true, false)
+    const ent = b.world.entities.get(a.pawnId)!
+    const idOf = (n: string): number => [...ent.partIds.entries()].find(([k]) => k === n)![1]
+    const cap = idOf('body')
+    const arm = idOf('armR')
+    const rel = (): V3 => {
+      const c = b.world.bodies.get(cap)!.rb.translation()
+      const r = b.world.bodies.get(arm)!.rb.translation()
+      return [r.x - c.x, r.y - c.y, r.z - c.z]
+    }
+    // Walk long enough for the dwell to engage the trim and the carried tail
+    // to go stale against the live gait.
+    for (let i = 0; i < 120; i++) step()
+    // A light hit: tone dips (the flinch), no ragdoll — the stream grows
+    // 1 → 14 on the same packet that carries the dipped tone.
+    const p = b.world.bodies.get(cap)!.rb.translation()
+    b.send({
+      t: 'reqHit', target: a.pawnId, part: 'body',
+      point: [p.x, p.y + 0.2, p.z], dir: [1, 0, 0],
+      amount: 20, impulse: 6, kind: 'test', attacker: b.pawnId,
+    } as never)
+    let prev = rel()
+    let big = 0
+    let maxStep = 0
+    const steps: number[] = []
+    for (let i = 0; i < 40; i++) {
+      step()
+      const cur = rel()
+      const d = Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2])
+      steps.push(d)
+      maxStep = Math.max(maxStep, d)
+      if (d > 0.05) big++
+      prev = cur
+    }
+    if (process.env.POSE_PROBE)
+      process.stdout.write(`\n[probe] un-trim steps: big=${big} max=${maxStep.toFixed(3)} ` +
+        `seq=${steps.map((s) => (s * 100).toFixed(0)).join(',')}\n`)
+    expect(hub.world.entities.get(a.pawnId)!.animState, 'the hit did not ragdoll A')
+      .not.toBe(AnimState.RAGDOLL)
+    expect(maxStep, 'the arm re-entered somewhere real, so the edge was exercised')
+      .toBeGreaterThan(0.02)
+    // The invariant: re-entry is ONE snap, not a multi-tick sweep. The snap
+    // tick itself may be a sizable step (stale → truth); what must not
+    // happen is a TRAIN of them — that is the flail.
+    expect(big, 'at most the snap tick moves the arm hard').toBeLessThanOrEqual(1)
+    hub.stop()
+  })
+
   it('a trimmed own-pawn packet still reconciles (the shorter-list contract)', async () => {
     // The predictor reads part 0 and bails on a shape mismatch. A trimmed
     // packet is SHORTER, not mismatched — requiring equality silently

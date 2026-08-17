@@ -607,6 +607,9 @@ export class SimWorld {
     prev: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }>
     currTick: number
     curr: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }>
+    /** RAW length of the newest sample, BEFORE the carried tail extends it —
+     *  growth against this is a stream re-entry, which snaps (see below). */
+    rawLen?: number
     /** The root collider's packed groups saved while the derived RAGDOLL
      *  ghost holds (restored when the pawn stands). */
     rootGroups?: number
@@ -1256,18 +1259,32 @@ export class SimWorld {
             const c = track.curr[i]
             const rec = this.bodies.get(bodyId)
             if (!p || !c || !rec || rec.fixed) continue
+            // PER-PART teleport: the root classifier above cannot see a limb
+            // the hub re-laid while the root stood still (dollCrash's
+            // stale-doll relay, a get-up SNAP — metres of hub-side part
+            // teleport inside a live stream). Interpolating one sweeps the
+            // limb across the gap over a span — the "arms flail" read the
+            // moment tone makes it visible. Honest limb travel between
+            // samples is bounded by swing speed (~0.3 m at 20 Hz); 1 m is
+            // decisively above it and below any relay.
+            const sdx = c.pos[0] - p.pos[0]
+            const sdy = c.pos[1] - p.pos[1]
+            const sdz = c.pos[2] - p.pos[2]
+            const partSnap = teleport || sdx * sdx + sdy * sdy + sdz * sdz > 1
+            const pt = partSnap ? 1 : t
             // Kinematic parts take next-pose targets (the solver derives
             // their contact velocities from the motion itself); dynamic
             // ones teleport.
-            const px = p.pos[0] + (c.pos[0] - p.pos[0]) * t
-            const py = p.pos[1] + (c.pos[1] - p.pos[1]) * t
-            const pz = p.pos[2] + (c.pos[2] - p.pos[2]) * t
+            const px = p.pos[0] + (c.pos[0] - p.pos[0]) * pt
+            const py = p.pos[1] + (c.pos[1] - p.pos[1]) * pt
+            const pz = p.pos[2] + (c.pos[2] - p.pos[2]) * pt
+            const prt = partSnap ? 1 : rt
             const sgn = p.rot[0] * c.rot[0] + p.rot[1] * c.rot[1] + p.rot[2] * c.rot[2] + p.rot[3] * c.rot[3] < 0 ? -1 : 1
             const rot = qNorm([
-              p.rot[0] + (sgn * c.rot[0] - p.rot[0]) * rt,
-              p.rot[1] + (sgn * c.rot[1] - p.rot[1]) * rt,
-              p.rot[2] + (sgn * c.rot[2] - p.rot[2]) * rt,
-              p.rot[3] + (sgn * c.rot[3] - p.rot[3]) * rt,
+              p.rot[0] + (sgn * c.rot[0] - p.rot[0]) * prt,
+              p.rot[1] + (sgn * c.rot[1] - p.rot[1]) * prt,
+              p.rot[2] + (sgn * c.rot[2] - p.rot[2]) * prt,
+              p.rot[3] + (sgn * c.rot[3] - p.rot[3]) * prt,
             ])
             if (track.kinematic) {
               rec.rb.setNextKinematicTranslation({ x: px, y: py, z: pz })
@@ -1286,7 +1303,7 @@ export class SimWorld {
             // teleport segment the slope is meaningless — the sample's own
             // velocity is the truth there.
             const vs = TICK_RATE / span
-            if (teleport) {
+            if (partSnap) {
               rec.rb.setLinvel({ x: c.linvel[0], y: c.linvel[1], z: c.linvel[2] }, true)
             } else {
               rec.rb.setLinvel({
@@ -1738,6 +1755,8 @@ export class SimWorld {
         // zero. Without this a single trim flip cost TWO segments of falling
         // limbs — one where curr was short, one where prev was — and the
         // chest blend then dragged the arm and the wielded gun after it.
+        const rawLen = parts.length
+        const prevRaw = track.rawLen ?? track.curr.length
         const sample = carryTail(parts, track.curr)
         if (track.currTick === this.tick) {
           // A same-tick burst (catch-up drain applying two packets at once)
@@ -1747,14 +1766,32 @@ export class SimWorld {
           // continuity test caught. Extending plays the doubled content over
           // one normal span: 2× speed, still continuous.
           track.curr = sample
+          track.rawLen = Math.max(prevRaw, rawLen)
         } else {
           track.prevTick = track.currTick
           track.prev = track.curr
           track.currTick = this.tick
           track.curr = sample
+          track.rawLen = rawLen
+        }
+        // THE WAKE SNAP. A tail that GREW since the last sample has no valid
+        // past: it just re-entered the stream — a hibernating doll's wake
+        // (ADR 0009 snap-re-lays 13 parked parts to wherever the capsule
+        // walked, possibly metres) or a pose-trim release (ADR 0032, the
+        // flinch edge). Its `prev` is the carried stale pose, so interpolating
+        // would sweep the limbs across the whole gap over one span — arms
+        // flailing through the air exactly as the tone dip makes them
+        // VISIBLE, since re-entry and the dip ride the same packet. The root
+        // teleport classifier cannot catch it (part 0 never jumped). Re-entry
+        // snaps: prev := curr for the grown range, zero sweep, zero playback
+        // velocity, and the first drawn frame of a wake is hub truth.
+        if (rawLen > prevRaw) {
+          for (let i = prevRaw; i < track.curr.length; i++) track.prev[i] = track.curr[i]
         }
       } else {
-        this.puppetTrack.set(entityId, { prevTick: this.tick, prev: parts, currTick: this.tick, curr: parts })
+        this.puppetTrack.set(entityId, {
+          prevTick: this.tick, prev: parts, currTick: this.tick, curr: parts, rawLen: parts.length,
+        })
       }
       // The puppet is the SOLE writer for a streamed puppet's parts: it
       // places them along the interpolated stream every tick
