@@ -19,7 +19,8 @@
     "dev": "vite site",
     "build": "vite build site",
     "preview": "vite build site && wrangler dev",
-    "deploy": "vite build site && wrangler deploy"
+    "deploy": "vite build site && wrangler deploy --env=\"\"",
+    "deploy:akuma": "vite build site && wrangler deploy -e akuma"
   },
   "devDependencies": {
     "@dimforge/rapier3d-deterministic": "^0.19.3",

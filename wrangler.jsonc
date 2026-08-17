@@ -119,5 +119,80 @@
   // the signal to move to a shared R2 asset store rather than to start
   // splitting files.
 
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // A SECOND DEPLOYMENT, for the `akuma` branch, at akuma.deadaxe.com.
+  //
+  //   wrangler deploy --env=""   → `dead`        ← branch main
+  //   wrangler deploy -e akuma   → `dead-akuma`  ← branch akuma
+  //
+  // The `--env=""` is not decoration. Once ANY environment exists here, a bare
+  // `wrangler deploy` is ambiguous and wrangler says so on every run; the empty
+  // string is how you spell "the top-level one, deliberately". Production is
+  // the last place to leave a warning that means "are you sure which Worker
+  // you just shipped to". Both spellings are in package.json as `deploy` and
+  // `deploy:akuma`.
+  //
+  // Both are built by Workers Builds from THIS repo; the two connections
+  // differ only in which branch they watch and which deploy command they run
+  // (docs/platform.md has the table).
+  //
+  // WHY A SECOND WORKER RATHER THAN A BRANCH PREVIEW, since that is the
+  // obvious idea and it is closed off twice over. Cloudflare: "Preview URLs
+  // are not generated for Workers that implement a Durable Object", and "you
+  // cannot currently configure Preview URLs to run on a subdomain other than
+  // workers.dev". We are a Durable Object host and we want a subdomain, so
+  // either sentence alone settles it.
+  //
+  // The consolation is a real one: a separate Worker means a separate DO
+  // namespace, so an akuma match and a live match cannot see each other and
+  // akuma cannot disturb production play. No client change makes that true —
+  // site/main.ts derives the hub from `location.host`.
+  //
+  // WHY THIS BLOCK REPEATS ITSELF. Wrangler inherits `main`,
+  // `compatibility_date`, `alias` and `observability` into an environment, but
+  // NOT bindings — `assets`, `durable_objects`, `migrations` and the rate
+  // limit are non-inheritable and must be restated or they are simply absent.
+  // An akuma Worker with no assets and no MATCH binding would deploy happily
+  // and fail at the first request. JSONC has no anchors; this is the cost.
+  // Keep the copies in step by hand, and re-read this note before deleting
+  // one as duplication.
+  "env": {
+    "akuma": {
+      // Explicit, though wrangler would derive the same `<name>-<env>`: this
+      // string is what the dashboard shows and what Workers Builds attaches
+      // its connection to, so it should be readable here rather than inferred.
+      "name": "dead-akuma",
+
+      // No `www`, and no apex: this is one developer's live branch, not a
+      // second front door to the game.
+      "routes": [
+        { "pattern": "akuma.deadaxe.com", "custom_domain": true }
+      ],
+
+      "assets": {
+        "directory": "./site/dist",
+        "not_found_handling": "single-page-application",
+        "run_worker_first": ["/match/*"]
+      },
+
+      "durable_objects": {
+        "bindings": [{ "name": "MATCH", "class_name": "MatchDO" }]
+      },
+      // A fresh Worker starts with no classes, so akuma needs its own v1 —
+      // this is not a copy of production's history, it is this Worker's first
+      // migration and it happens to say the same thing.
+      "migrations": [
+        { "tag": "v1", "new_sqlite_classes": ["MatchDO"] }
+      ],
+
+      // A DIFFERENT namespace_id on purpose. `namespace_id` is unique per
+      // account, so reusing 1001 would put akuma and production in one bucket
+      // and let a branch's traffic rate-limit real players.
+      "ratelimits": [
+        { "name": "MATCH_LIMIT", "namespace_id": "1002", "simple": { "limit": 100, "period": 60 } }
+      ]
+    }
+  }
 }
