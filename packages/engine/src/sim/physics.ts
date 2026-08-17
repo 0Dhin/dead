@@ -11,8 +11,27 @@ export async function initPhysics(): Promise<RapierModule> {
   if (mod) return mod
   const imported = (await import('@dimforge/rapier3d-deterministic-compat')) as unknown as
     RapierModule & { default?: RapierModule & { init?: () => Promise<unknown> }; init?: () => Promise<unknown> }
-  const m = (imported.default ?? imported) as RapierModule & { init?: (o: object) => Promise<unknown> }
-  if (typeof m.init === 'function') await m.init({})
+  const m = (imported.default ?? imported) as RapierModule & { init?: () => Promise<unknown> }
+  if (typeof m.init === 'function') {
+    // The pinned build's own init() (typed to take NO arguments) calls the
+    // wasm-bindgen loader the pre-0.13 positional way, so every boot printed
+    // "using deprecated parameters for the initialization function" — from
+    // inside the package, not from this call. The package is exact-pinned on
+    // purpose (D5/D6: the deterministic build IS the netcode contract), so
+    // the warning is upstream noise we cannot fix without an upgrade that
+    // would be a determinism decision. Suppress exactly that line, exactly
+    // for the init call.
+    const warn = console.warn
+    console.warn = (...args: unknown[]) => {
+      if (typeof args[0] === 'string' && args[0].includes('deprecated parameters')) return
+      warn.apply(console, args)
+    }
+    try {
+      await m.init()
+    } finally {
+      console.warn = warn
+    }
+  }
   mod = m
   return mod
 }

@@ -843,7 +843,26 @@ export async function createHub(config: HubConfig): Promise<Hub> {
           return
         }
         // Possession is an unbreakable grip; everything else goes to the taker.
-        if (ent.possessedBy !== null && ent.possessedBy !== c.id) return
+        if (ent.possessedBy !== null && ent.possessedBy !== c.id) {
+          // NEVER refuse silently: takeAuthority's optimistic latch is
+          // one-shot, so a dropped claim strands the requester holding a
+          // phantom — it stops applying this entity's stream forever, the
+          // same wound as the spawn race above. The reachable case is a
+          // RELEASE race (the mirror of that spawn race): a client running
+          // ahead has already applied a pending unpossess, its script
+          // legitimately took the now-neutral entity, and this hub tick
+          // still sees the grip. A LOSING claim — stale seq, naming the
+          // requester — applied by their replica clears the latch and
+          // nothing else (their next take retries and wins once the release
+          // lands here). Targeted, not broadcast: for every other replica a
+          // losing claim is a no-op by definition, so the ordered lane's
+          // shared history is unchanged.
+          send(c, {
+            t: 'op',
+            op: { seq: 0, execTick: world.tick, op: { t: 'claim', id: msg.id, holder: c.id, seq: ent.authSeq } },
+          })
+          return
+        }
         if (ent.authHolder === c.id) return
         scheduleAndBroadcast({ t: 'claim', id: msg.id, holder: c.id, seq: ent.authSeq + 1 })
         break

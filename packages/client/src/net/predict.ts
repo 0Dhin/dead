@@ -241,7 +241,12 @@ export class Predictor {
    */
   reconcileHeld(world: SimWorld, id: number, e: EntityStateMsg, tick: number): void {
     const predicted = this.heldHistory.get(id)?.get(tick)
-    if (!predicted || predicted.length !== e.parts.length || predicted.length === 0) return
+    // Same shorter-list contract as the pawn's reconcile above: the state
+    // lane drops settled trailing parts (a truck coming to rest trims its
+    // tail), and equality here silently switched reconciliation off for
+    // exactly those packets. The root is all the delta needs; parts the
+    // packet did not carry get no velocity snap (they were settled).
+    if (!predicted || e.parts.length === 0 || predicted.length < e.parts.length) return
     const p0 = predicted[0]
     const s0 = e.parts[0]
     const dPos = Math.hypot(s0.pos[0] - p0.pos[0], s0.pos[1] - p0.pos[1], s0.pos[2] - p0.pos[2])
@@ -270,7 +275,8 @@ export class Predictor {
         ],
         dr,
       })
-      vels.push(snapVel ? { linvel: e.parts[i].linvel, angvel: e.parts[i].angvel } : null)
+      const s = e.parts[i]
+      vels.push(snapVel && s !== undefined ? { linvel: s.linvel, angvel: s.angvel } : null)
     }
     world.applyPredictedCorrection(id, deltas, snapVel ? vels : undefined)
     // Same in-flight-history repair as the pawn's reconcile above: entries
