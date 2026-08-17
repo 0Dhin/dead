@@ -353,6 +353,9 @@ const PLAYOUT_MAX = RUN_AHEAD_MAX_TICKS + 12 // 32 ticks (~533 ms at 60 Hz)
 
 export class JitterBuffer {
   playoutTicks = 4
+  /** A big fast-attack fired — the buffer just absorbed a stall. Diagnostic
+   *  data, not policy: the session's evidence lane logs it, tests don't. */
+  onPin: ((from: number, to: number, delayTicks: number, pktTick: number) => void) | null = null
   private packets = new Map<number, StatePacket>()
   private lastAppliedTick = -1
   private delaySamples: number[] = []
@@ -383,12 +386,11 @@ export class JitterBuffer {
     // Fast attack: a packet that would already be late grows the buffer now.
     if (delay >= this.playoutTicks) {
       const to = Math.min(PLAYOUT_MAX, delay + 2)
-      // A big jump is a diagnosis, not noise: it names the stall the buffer
-      // just absorbed (browser only — node tests exercise this on purpose).
-      if (to - this.playoutTicks >= 4 && typeof window !== 'undefined')
-        console.warn(
-          `[jitter] playout ${this.playoutTicks}→${to}: packet tick ${pkt.tick} arrived at local ${localTick} (${delay}t late)`,
-        )
+      // A big jump is a diagnosis, not noise — it names the stall the buffer
+      // just absorbed. Emitted as DATA (the engine stays environment-blind);
+      // the session installs the console lane, tests leave it unset.
+      if (to - this.playoutTicks >= 4)
+        this.onPin?.(this.playoutTicks, to, delay, pkt.tick)
       this.playoutTicks = to
     }
     this.delaySamples.push(delay)

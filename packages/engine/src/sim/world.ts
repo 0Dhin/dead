@@ -82,6 +82,13 @@ const STREAM_STILL_HOLD = 12
  */
 const POSE_TRIM_HOLD = 12
 
+/** A puppet PART whose own prev→curr segment exceeds this snapped, never
+ *  interpolated (the root classifier reads only part 0 and cannot see it).
+ *  Honest limb travel between samples is bounded by swing speed — ~0.3 m at
+ *  20 Hz — and the hub-side relays this exists to catch (dollCrash's
+ *  stale-doll re-lay, the get-up SNAP) move parts metres. Compared squared. */
+const PART_SNAP_M = 1
+
 /**
  * The positional contract as a function: a SHORT part list means "the tail is
  * unchanged", so extend it from the last sample instead of dropping those
@@ -1259,18 +1266,14 @@ export class SimWorld {
             const c = track.curr[i]
             const rec = this.bodies.get(bodyId)
             if (!p || !c || !rec || rec.fixed) continue
-            // PER-PART teleport: the root classifier above cannot see a limb
-            // the hub re-laid while the root stood still (dollCrash's
-            // stale-doll relay, a get-up SNAP — metres of hub-side part
-            // teleport inside a live stream). Interpolating one sweeps the
-            // limb across the gap over a span — the "arms flail" read the
-            // moment tone makes it visible. Honest limb travel between
-            // samples is bounded by swing speed (~0.3 m at 20 Hz); 1 m is
-            // decisively above it and below any relay.
+            // PER-PART teleport (PART_SNAP_M): the root classifier above
+            // cannot see a limb the hub re-laid while the root stood still.
+            // Interpolating one sweeps the limb across the gap over a span —
+            // the "arms flail" read the moment tone makes it visible.
             const sdx = c.pos[0] - p.pos[0]
             const sdy = c.pos[1] - p.pos[1]
             const sdz = c.pos[2] - p.pos[2]
-            const partSnap = teleport || sdx * sdx + sdy * sdy + sdz * sdz > 1
+            const partSnap = teleport || sdx * sdx + sdy * sdy + sdz * sdz > PART_SNAP_M * PART_SNAP_M
             const pt = partSnap ? 1 : t
             // Kinematic parts take next-pose targets (the solver derives
             // their contact velocities from the motion itself); dynamic
@@ -2394,6 +2397,11 @@ export class SimWorld {
   private despawnEntity(id: number): void {
     const ent = this.entities.get(id)
     if (!ent) return
+    // Per-entity net bookkeeping dies with the entity — ids are never
+    // reused, so a surviving entry is a leak that grows for the life of a
+    // long-running hub (poseTrimHold) or session (puppetTrack).
+    this.puppetTrack.delete(id)
+    this.poseTrimHold.delete(id)
     // Gear bookkeeping, both directions. A despawning WEARER sheds its worn
     // items (un-sensor them so they drop solid); a despawning worn ITEM is
     // cleared from its wearer's slot.

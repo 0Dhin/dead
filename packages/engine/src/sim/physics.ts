@@ -6,9 +6,20 @@
 export type RapierModule = typeof import('@dimforge/rapier3d-deterministic-compat')
 
 let mod: RapierModule | null = null
+/** Single-flight: concurrent first calls (a hub and a mirror booting in one
+ *  process, multi-world tests) must share ONE init — both for the wasm and
+ *  so the console filter below cannot nest (two overlapping swaps could
+ *  restore the wrapper instead of the original, leaving it installed). */
+let pending: Promise<RapierModule> | null = null
 
 export async function initPhysics(): Promise<RapierModule> {
   if (mod) return mod
+  if (pending) return pending
+  pending = initOnce()
+  return pending
+}
+
+async function initOnce(): Promise<RapierModule> {
   const imported = (await import('@dimforge/rapier3d-deterministic-compat')) as unknown as
     RapierModule & { default?: RapierModule & { init?: () => Promise<unknown> }; init?: () => Promise<unknown> }
   const m = (imported.default ?? imported) as RapierModule & { init?: () => Promise<unknown> }

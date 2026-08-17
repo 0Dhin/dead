@@ -1,20 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { Registry, SimWorld, neutralInput, type InputFrame } from '@schizo/engine'
-import {
-  JitterBuffer,
-  NetDriver,
-  ENGINE_VERSION,
-  PROTOCOL_VERSION,
-  decodeServerMsg,
-  decodeStatePacket,
-  encodeMsg,
-  type ClientMsg,
-} from '@schizo/engine/net'
+import { Registry } from '@schizo/engine'
 import { createHub, type Hub, type HubConnection } from '@schizo/server'
-import { Predictor } from '@schizo/client/net/predict'
-import { ClockEstimator } from '../../packages/client/src/net/clock'
-import { RunAhead } from '../../packages/client/src/net/runahead'
 import { defs } from '../manifest.sim'
+import { LagClient, lcg, type Timed } from './lag-pipe'
 
 /**
  * CLOSE QUARTERS — the scenario every continuity test skipped, which is the
@@ -46,7 +34,6 @@ import { defs } from '../manifest.sim'
  */
 
 const MS = 1000 / 60
-const DT_S = 1 / 60
 const GRACE_FRAMES = 300
 const MEASURE_FRAMES = 600
 /** TCP retransmit cost for a "lost" segment — conservative for a LAN-to-ISP
@@ -58,156 +45,6 @@ const registry = (): Registry => {
   const r = new Registry()
   for (const [name, def] of Object.entries(defs)) r.register(name, def)
   return r
-}
-
-const lcg = (seed: number): (() => number) => {
-  let s = seed >>> 0
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0
-    return s / 0xffffffff
-  }
-}
-
-interface Timed {
-  at: number
-  data: string | Uint8Array
-}
-
-/** One lag-piped client running session.ts's netcode headlessly, with the
- *  live defs (the 14-part pawn, streamPuppet, the real doll). */
-class LagClient {
-  world!: SimWorld
-  driver!: NetDriver
-  jitter = new JitterBuffer()
-  predictor = new Predictor()
-  clock: ClockEstimator | null = null
-  runAhead: RunAhead | null = null
-  clientId = 0
-  pawnId = -1
-  welcomed = false
-  toHub: Timed[] = []
-  private helloSentMs = 0
-  private opSlackMin = Infinity
-  private lastPingMs = 0
-  private burstTainted = false
-  private leadSkips = 0
-  private input: InputFrame = neutralInput()
-
-  constructor(
-    private owMs: number,
-    private rand: (() => number) | null = null,
-    private jitterMs = 0,
-    private lossPct = 0,
-  ) {}
-
-  /** One-way delay. A "lost" segment is a TCP retransmit: it pays the RTO,
-   *  and the FIFO holds everything behind it — the head-of-line block falls
-   *  out of deliver() inspecting only index 0. */
-  delay(): number {
-    let d = this.owMs + (this.rand ? this.rand() * this.jitterMs : 0)
-    if (this.rand && this.lossPct > 0 && this.rand() * 100 < this.lossPct) d += RTO_MS
-    return d
-  }
-
-  async boot(now: number): Promise<void> {
-    this.world = await SimWorld.create({ registry: registry() })
-    this.driver = new NetDriver(this.world)
-    this.helloSentMs = now
-    this.send(now, { t: 'hello', version: PROTOCOL_VERSION, engine: ENGINE_VERSION, world: 'test' })
-  }
-
-  send(now: number, msg: ClientMsg): void {
-    this.toHub.push({ at: now + this.delay(), data: encodeMsg(msg) })
-  }
-
-  receive(now: number, data: string | Uint8Array): void {
-    if (typeof data !== 'string') {
-      const pkt = decodeStatePacket(data)
-      if (pkt) this.jitter.push(pkt, this.world.tick)
-      return
-    }
-    const msg = decodeServerMsg(data)
-    switch (msg.t) {
-      case 'welcome': {
-        this.welcomed = true
-        this.clientId = msg.clientId
-        this.pawnId = msg.pawnId
-        this.world.reconfigure({ localClient: msg.clientId })
-        this.world.importState(msg.state)
-        this.driver.clockTick = msg.clockTick
-        for (const op of msg.ops) this.driver.scheduleOp(op)
-        this.clock = new ClockEstimator(msg.clockTick)
-        this.runAhead = new RunAhead(now - this.helloSentMs)
-        this.lastPingMs = now
-        this.burstTainted = true
-        this.jitter.taint(this.world.tick + 120) // the buffer goes blind across the join
-        this.driver.onPostStep = (tick) => {
-          if (this.pawnId >= 0) this.predictor.record(this.world, this.pawnId)
-          for (const pkt of this.jitter.drain(tick)) {
-            for (const e of pkt.entities) {
-              if (e.entityId === this.pawnId) {
-                const pawn = this.world.entities.get(this.pawnId)
-                if (pawn && this.world.ownerSeatOf(pawn) === null)
-                  this.predictor.reconcile(this.world, this.pawnId, e, pkt.tick)
-              } else if (this.world.entities.get(e.entityId) !== undefined) {
-                const ent = this.world.entities.get(e.entityId)!
-                if (this.world.effectiveHolder(ent) === this.clientId) continue
-                this.world.applyEntityState(e.entityId, pkt.sender, e.parts, e.flags, e.aimPitch, e.state, e.action, e.actionSeq, e.tone)
-              }
-            }
-          }
-        }
-        break
-      }
-      case 'op':
-        this.opSlackMin = Math.min(this.opSlackMin, msg.op.execTick - this.world.tick)
-        this.driver.scheduleOp(msg.op)
-        break
-      case 'clock':
-        this.clock?.correct(msg.clockTick, 45, now)
-        break
-      case 'pong':
-        if (this.leadSkips > 0) this.leadSkips--
-        else if (msg.lead !== null) this.runAhead?.onLead(msg.lead)
-        break
-      default:
-        break
-    }
-  }
-
-  setInput(frame: Partial<InputFrame>): void {
-    this.input = { ...neutralInput(), ...frame }
-  }
-
-  frame(now: number): void {
-    if (!this.welcomed || !this.clock || !this.runAhead) return
-    this.clock.advance(DT_S)
-    this.runAhead.advance(DT_S)
-    if (now - this.lastPingMs >= 1000) {
-      this.lastPingMs = now
-      if (this.burstTainted) {
-        this.burstTainted = false
-        this.leadSkips++
-      }
-      this.send(now, {
-        t: 'ping',
-        sent: now,
-        ...(Number.isFinite(this.opSlackMin) ? { opSlack: this.opSlackMin } : {}),
-      })
-      this.opSlackMin = Infinity
-    }
-    this.driver.clockTick = Math.floor(this.clock.est + this.runAhead.ra)
-    let guard = 0
-    while (this.world.tick < this.driver.clockTick && guard++ < 24) {
-      this.world.setInput(this.clientId, this.input)
-      this.send(now, { t: 'input', tick: this.world.tick + 1, frame: this.input })
-      this.driver.tryStep(1)
-    }
-    if (guard > 4) {
-      this.burstTainted = true
-      this.jitter.taint(this.world.tick + 60)
-    }
-  }
 }
 
 interface Spec {
@@ -240,7 +77,7 @@ async function boot(specs: Spec[]): Promise<{
 
   for (const spec of specs) {
     const rand = spec.jitter || spec.loss ? lcg(spec.seed ?? 7) : null
-    const c = new LagClient(spec.rtt / 2, rand, spec.jitter ?? 0, spec.loss ?? 0)
+    const c = new LagClient(registry, spec.rtt / 2, rand, spec.jitter ?? 0, spec.loss ?? 0, RTO_MS, 'test')
     const inbox: Timed[] = []
     conns.push(
       hub.connection(

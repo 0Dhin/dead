@@ -179,6 +179,13 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // whether the freeze was the buffer, the clock, or the puppet. The blob
   // can. Ring-buffered, allocation-light, and completely inert without the
   // flag.
+  //
+  // DELIBERATELY outside the bindings/ui seams (the docs/ui.md split would
+  // put a colour, a panel and a key in content): a crash recorder has to
+  // work precisely when the scene, the focus graph or a binding rebuild is
+  // the thing being debugged — the same survival rationale as the net
+  // banner. The cost is accepted and contained: raw listener and DOM exist
+  // only behind the URL flag, and F9 is claimed by no binding.
   const netCap = urlParams.has('netcap')
   const netCapRing: Array<Record<string, unknown>> = []
   if (netCap) {
