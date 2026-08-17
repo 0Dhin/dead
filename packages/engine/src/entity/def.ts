@@ -815,6 +815,23 @@ export interface EntityDef {
     ragdollFilter: number
   }
   /**
+   * Index of the first part that is a DRAWN POSE rather than an object — the
+   * tail a replica reconstructs for itself. Declaring it lets the state lane
+   * stop sending those parts while nothing can read them (ADR 0032).
+   *
+   * The engine stays ignorant of what the tail IS. It only knows the three
+   * conditions under which a replica is provably not reading it, all of them
+   * lanes every entity already replicates: tone is full (the renderer's blend
+   * against the streamed pose does not run at all — see the TONE_EPS skip in
+   * render/rig.ts), animState is not RAGDOLL (a corpse is an object, and must
+   * be the same object everywhere — see streamPuppet above), and the STAGGER
+   * flag is clear (that regime solidifies the tail).
+   *
+   * Honoured only when the world opts in via `SimConfig.trimPose`; the
+   * declaration alone changes nothing.
+   */
+  poseTail?: number
+  /**
    * A cooperative crowd body: entities declaring this keep each other apart
    * through their own SCRIPTS (a bounded, deterministic separation force via
    * ctx.nearby) instead of solver contact. The engine only carries the

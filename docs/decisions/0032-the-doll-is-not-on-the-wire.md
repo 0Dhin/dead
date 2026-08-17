@@ -1,7 +1,8 @@
 # 0032 — The doll is not on the wire
 
-**Status:** proposed, 2026-08-17 (branch `multiplayer`; executes the item
-ADR 0009 deferred as "sleeping-part masking")
+**Status:** proposed, 2026-08-17 — **built and measured behind
+`SimConfig.trimPose` (default off), not yet watched.** Branch `multiplayer`;
+executes the item ADR 0009 deferred as "sleeping-part masking".
 
 ## Context
 
@@ -85,11 +86,19 @@ stands, and a client's own pawn keeps streaming exact.
 
 ## Cost
 
-| | now | trimmed |
-|---|---|---|
-| one pawn, one snapshot | 742 B | ~32 B |
-| 6 players, 20 Hz | 87.1 KiB/s | ~3.8 KiB/s |
-| 6 players, contact lane | 232.4 KiB/s | ~10 KiB/s |
+Measured, A/B in one process (`NET_BENCH_TRIM=1`), shipped world:
+
+| | now | trimmed | cut |
+|---|---|---|---|
+| 2 players, 20 Hz | 29.2 KiB/s | 2.8 | 90.4 % |
+| 2 players, contact lane | 58.5 KiB/s | 5.8 | 90.1 % |
+| 6 players, 20 Hz | 87.1 KiB/s | 8.0 | 90.8 % |
+| **6 players, contact lane** | **232.4 KiB/s** | **21.5** | **90.7 %** |
+| hub egress at 6 + lane | 1394.4 KiB/s | 128.8 | 90.8 % |
+| hub ms/tick at 6 + lane | 1.22 | 1.04 | — |
+
+1.9 Mbit/s per client becomes 0.18. The hub also got slightly *cheaper*
+(fewer wasm reads per collect), which was not a goal.
 
 For scale: a tapestry character — capsule-only, limbs fully derived — cost
 **62 B**, because tapestry never quantized. This lands at roughly half that
@@ -99,6 +108,23 @@ It also dissolves ADR 0031's open question. 60 Hz on a 32 B pawn is cheaper
 than 20 Hz on a 742 B one, so the contact lane stops being a bandwidth
 decision and becomes purely a feel decision — which is the only thing it was
 ever supposed to be.
+
+## Found while building it
+
+**The predictor treated a trimmed packet as a shape mismatch and stopped
+reconciling.** `Predictor.reconcile` opened with
+`predicted.length !== e.parts.length` → return. A client's own pawn is
+trimmed like any other, so every own-pawn snapshot arrived 1-part against a
+14-part history and returned before correcting anything. The pawn silently
+stopped being reconciled **while the corrections counter read a healthy
+zero** — the most expensive kind of green, and invisible to every bandwidth
+measurement. Fixed by accepting a SHORTER list (the positional contract
+already means "unchanged") and rejecting only a longer one; only part 0 is
+read regardless. Pinned by `site/test/pose-trim.test.ts`.
+
+The lesson generalises past this ADR: the settled-tail trim has always been
+able to shorten a list, so any consumer comparing lengths for equality was
+already living on the fact that a pawn's doll never settles.
 
 ## Accepted costs
 
@@ -143,13 +169,25 @@ ever supposed to be.
   Deriving the *drawn* pose is already what happens; deriving the
   *simulated* one is a different and much larger claim.
 
-## Proof (required before this moves to accepted)
+## Proof
 
-- `contact-lane-bench.test.ts` shows the measured per-client KiB/s at 2/4/6
-  players falling to the table above.
-- A test pinning that a pawn streams 14 parts on the tick tone dips and on
-  every RAGDOLL tick, and 1 part while standing at full tone.
-- `net-latency.test.ts`'s existing suites stay green — corrections must not
-  move, because the predictor's own pawn is untouched.
+Done:
+
+- `contact-lane-bench.test.ts` (`NET_BENCH_TRIM=1`) — the table above, each
+  row A/B'd against its own baseline in one process.
+- `site/test/pose-trim.test.ts` — four pins: off by default a walking pawn
+  ships 14 parts; on, it ships 1; **every tick the hub believes RAGDOLL
+  carries all 14**; and a 1-part own-pawn snapshot still reconciles.
+  The RAGDOLL pin is correlated per-tick against the hub's own state rather
+  than asserted over a window — the ticks before the hit is sequenced are a
+  standing pawn and are correctly trimmed, and a window-wide bound hid that.
+- All three greens with the flag off (356 tests), and with it on for the
+  suites above.
+
+Outstanding, and this is what keeps the status at *proposed*:
+
 - **Watched on real hardware in a two-tab match**, specifically for the
-  flinch edge. Tests cannot answer this one (C2).
+  flinch edge — take a hit in front of somebody and have them say whether
+  the moment reads. Tests cannot answer this one (C2), and no amount of
+  green here substitutes for it.
+- `POSE_TRIM=1 npm run dev:server` is the switch.

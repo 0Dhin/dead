@@ -118,6 +118,15 @@ export interface SimConfig {
    * whole awake world — which is exactly what the snapshot lane broadcasts.
    */
   authoritative?: boolean
+  /**
+   * Honour `EntityDef.poseTail` on the state lane (ADR 0032): stop sending
+   * the parts an entity declares as a drawn pose while no replica can read
+   * them. Off by default — it changes what a snapshot MEANS, and the flinch
+   * edge it introduces has to be watched on real hardware before it becomes
+   * the default. Hub-side only in practice; a client's own collect is
+   * unaffected because a client holds nothing with a poseTail.
+   */
+  trimPose?: boolean
   /** Local optimistic take happened — session should submit a claim request. */
   onLocalTake?: (entityId: number) => void
   /** Held-script spawns/despawns route HERE when set (the hub wires these
@@ -1823,6 +1832,24 @@ export class SimWorld {
     // already known", which is true of any entity.
     let keep = recs.length
     if (!full) while (keep > 1 && recs[keep - 1].still >= STREAM_STILL_HOLD) keep--
+    // THE DECLARED POSE TAIL (ADR 0032). The trim above waits for a part to
+    // hold still, which a doll driven by live muscles never does — so a pawn
+    // ships 13 limb poses (676 of its 742 B) that, at full tone, the replica
+    // provably does not read: the renderer's blend against them never runs,
+    // and the parts are ghosted, so nothing can touch or shoot them either.
+    //
+    // Same positional contract as above — a shorter list means "unchanged" —
+    // so the replica holds its last streamed pose while the rig draws over
+    // it, and the first non-full-tone tick sends the whole assembly again.
+    // That edge is the risk in this change: the tick tone dips must carry
+    // truth, or a flinch pops. It is why the conditions are read fresh here
+    // per tick rather than latched.
+    if (!full && this.cfg.trimPose && ent.def.poseTail !== undefined
+      && ent.animTone === UNIT_LANES_FULL
+      && ent.animState !== AnimState.RAGDOLL
+      && (ent.animFlags & AnimFlags.STAGGER) === 0) {
+      keep = Math.min(keep, Math.max(1, ent.def.poseTail))
+    }
     const parts: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }> = []
     for (let i = 0; i < keep; i++) {
       const rec = recs[i]

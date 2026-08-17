@@ -143,6 +143,13 @@ export interface HubConfig {
    * maxClients, hordes never ride this lane.
    */
   pawnRate?: number | false
+  /**
+   * Honour `EntityDef.poseTail` on the state lane (ADR 0032) — a pawn stops
+   * shipping its 13 doll parts while tone is full, dropping it from 742 B to
+   * ~32 B per snapshot. Off by default: it is proposed, not accepted, and
+   * the flinch edge wants eyes on real hardware first.
+   */
+  trimPose?: boolean
   log?: (line: string) => void
 }
 
@@ -253,6 +260,7 @@ export async function createHub(config: HubConfig): Promise<Hub> {
     seed: config.seed ?? 7,
     localClient: 0,
     authoritative: true,
+    trimPose: config.trimPose === true,
     // Script spawns/despawns from ANY script route through the sequencer
     // here — every client applies them as ordered ops.
     onHeldScriptSpawn: (def, at, owner) =>

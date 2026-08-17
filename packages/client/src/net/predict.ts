@@ -158,7 +158,14 @@ export class Predictor {
    */
   reconcile(world: SimWorld, pawnId: number, e: EntityStateMsg, tick: number): void {
     const predicted = this.history.get(tick)
-    if (!predicted || predicted.length !== e.parts.length) return
+    // A SHORTER list is legal, not a mismatch: the state lane drops trailing
+    // parts the replica already knows (settled tails, and ADR 0032's declared
+    // pose tail), and only part 0 is reconciled anyway. Requiring equality
+    // here meant a trimmed own-pawn packet returned before reconciling at
+    // all — corrections would read ZERO while the pawn silently stopped being
+    // corrected, which is the most expensive kind of green. A LONGER list is
+    // still a genuine shape disagreement.
+    if (!predicted || e.parts.length === 0 || predicted.length < e.parts.length) return
     // While the doll owns the body the capsule is a smoothed anchor riding
     // the pelvis, not a predicted thing — and client and hub run their own
     // crash detectors on physics that differ, so they can be in different

@@ -75,13 +75,14 @@ const tapLanes = (hub: Hub): Lane[] => {
   return lanes
 }
 
-const run = async (players: number, pawnRate: number | false) => {
+const run = async (players: number, pawnRate: number | false, trimPose = false) => {
   const hub = await createHub({
     defs,
     bootstrap,
     pawnDef: 'pawn',
     worldHash: 'test',
     pawnRate,
+    trimPose,
     spawnPoint: spawnRing(players),
     log: () => {},
   })
@@ -119,7 +120,7 @@ const run = async (players: number, pawnRate: number | false) => {
   const perClient = lanes.map((l) => l.bytes / 1024 / secs)
   const row = {
     players,
-    mode: pawnRate === false ? 'off' : `1/${pawnRate}`,
+    mode: `${pawnRate === false ? 'off' : `1/${pawnRate}`}${trimPose ? ' +trim' : ''}`,
     kib: perClient.length ? Math.max(...perClient) : 0,
     egress: perClient.reduce((a, b) => a + b, 0),
     pps: lanes[0] ? lanes[0].packets / secs : 0,
@@ -141,8 +142,12 @@ describe.skipIf(!process.env.NET_BENCH)('contact lane bandwidth on the shipped w
     const rates: Array<number | false> = (process.env.NET_BENCH_RATES ?? 'off,1')
       .split(',')
       .map((s) => (s === 'off' ? false : Number(s)))
+    // NET_BENCH_TRIM=1 adds an ADR 0032 row beside each dial setting, so the
+    // saving is measured against its own baseline in the same process rather
+    // than compared across sittings.
+    const trims: boolean[] = process.env.NET_BENCH_TRIM ? [false, true] : [false]
     const rows = []
-    for (const n of counts) for (const r of rates) rows.push(await run(n, r))
+    for (const n of counts) for (const r of rates) for (const t of trims) rows.push(await run(n, r, t))
     const out = (s: string): void => void process.stdout.write(`${s}\n`)
     out('')
     out('| players | pawnRate | KiB/s → worst client | hub egress KiB/s | packets/s | hub ms/tick | % of 16.7ms |')

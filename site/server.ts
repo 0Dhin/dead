@@ -65,8 +65,18 @@ const pawnRate =
       ? (false as const)
       : Number(process.env.PAWN_RATE)
 
+/** `POSE_TRIM=1 npm run dev:server` stops streaming the standing doll while
+ *  nothing can read it (ADR 0032) — 742 B → ~32 B per pawn. Watch a flinch
+ *  taken by somebody else: that edge is what the trim risks. */
+const trimPose = process.env.POSE_TRIM === '1'
+
 const hub = await createHub(
-  matchHubConfig({ persist, fresh: process.env.FRESH === '1', ...(pawnRate === undefined ? {} : { pawnRate }) }),
+  matchHubConfig({
+    persist,
+    fresh: process.env.FRESH === '1',
+    ...(pawnRate === undefined ? {} : { pawnRate }),
+    ...(trimPose ? { trimPose } : {}),
+  }),
 )
 
 const wss = new WebSocketServer({ port: WS_PORT })

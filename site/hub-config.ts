@@ -33,6 +33,10 @@ export function matchHubConfig(over: {
    *  has watched the cheaper setting (site/test/contact-lane-bench.test.ts
    *  measures what it saves; only eyes can price what it costs). */
   pawnRate?: number | false
+  /** ADR 0032's pose trim, same embedder reasoning as `pawnRate` above: it
+   *  is a dial a dev machine turns to A/B a weak link, and production keeps
+   *  the default until the flinch edge has been watched. */
+  trimPose?: boolean
 }): HubConfig {
   return {
     defs,
