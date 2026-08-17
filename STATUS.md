@@ -87,6 +87,26 @@ ambiguous and wrangler warns on every run. Production is the last place to
 leave that standing, so `npm run deploy` is `--env=""` now, with `deploy:akuma`
 beside it.
 
+### The gate was tested by breaking it on purpose
+
+Claiming a pipeline gates is cheap. So a commit with a deliberately stale
+CONTENT stamp — **the exact shape of the failure that motivated all of this** —
+went to `akuma` and the whole cycle was watched:
+
+| Push | Check run | Deployed? |
+|---|---|---|
+| green (`0a780bc`) | `dead` + `dead-akuma` **success** | yes, both |
+| **red** (`c1dd2f6`, stale stamp) | `dead-akuma` **failure** | **no — version unchanged** |
+| revert (`c6646de`) | **success** | yes |
+
+While the red build was failing, the live akuma client still carried the good
+stamp and carried the bad one zero times. And the first green push produced a
+`Workers Builds: dead` check run **7 seconds** after the push, where the count
+had been zero for the life of the repository.
+
+Matches were then played on the artifact the PIPELINE deployed, not the one
+deployed by hand — same code on both hosts, two separate worlds.
+
 ---
 
 ## THE MATCH IS A DURABLE OBJECT — and the game is deadaxe.com
