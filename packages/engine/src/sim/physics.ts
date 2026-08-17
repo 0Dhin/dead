@@ -15,7 +15,14 @@ let pending: Promise<RapierModule> | null = null
 export async function initPhysics(): Promise<RapierModule> {
   if (mod) return mod
   if (pending) return pending
-  pending = initOnce()
+  // A FAILED flight clears the slot — caching a rejection would poison every
+  // later init in the process, silently defeating match-do's boot-retry
+  // design (it clears its own latch on failure for exactly this reason,
+  // then re-enters here one layer down).
+  pending = initOnce().catch((err: unknown) => {
+    pending = null
+    throw err
+  })
   return pending
 }
 

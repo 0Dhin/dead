@@ -63,6 +63,7 @@ export class LagClient {
   private lastPingMs = 0
   private burstTainted = false
   private leadSkips = 0
+  private slowFrames = 0
   private input: InputFrame = neutralInput()
 
   constructor(
@@ -194,7 +195,11 @@ export class LagClient {
     }
     if (guard > 4) {
       this.burstTainted = true
-      this.jitter.taint(this.world.tick + 60)
+      // Transient stalls only — a chronically slow stepper keeps its
+      // adaptation (session.ts's slowFrames guard, mirrored).
+      if (this.slowFrames++ < 20) this.jitter.taint(this.world.tick + 60)
+    } else {
+      this.slowFrames = 0
     }
   }
 }

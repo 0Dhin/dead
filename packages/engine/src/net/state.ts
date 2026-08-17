@@ -317,9 +317,9 @@ export function decodeStatePacket(bytes: Uint8Array): StatePacket | null {
  * and the old 60-tick cap meant one bad stretch could pin remote entities a
  * FULL SECOND stale for half a minute (fast attack + slow decay) — the
  * "things happen later than they actually happen" session rot. Past the cap,
- * choppy-but-current beats smooth-but-ancient. Decay runs at half the gap per
- * adapt window (~2 s at 20 Hz) so recovery from a spike takes seconds, not
- * half a minute.
+ * choppy-but-current beats smooth-but-ancient. Decay runs at ~1.5 ticks per
+ * second of real time (adapt scales its step by the window's tick span), so
+ * recovery from a spike takes seconds, not half a minute, on either lane.
  *
  * IT IS PAIRED WITH THE RUN-AHEAD CAP, and a fixed 18 was not. `delay` here
  * is `localTick - pkt.tick`, and localTick is `clock.est + runAhead.ra` — so
@@ -358,7 +358,13 @@ export class JitterBuffer {
   onPin: ((from: number, to: number, delayTicks: number, pktTick: number) => void) | null = null
   private packets = new Map<number, StatePacket>()
   private lastAppliedTick = -1
-  private delaySamples: number[] = []
+  /** The adaptation window: a running max + count (only the max is ever
+   *  read — see adapt's not-a-percentile note), plus the local tick the
+   *  window opened at, so the stand-down can scale by the window's real
+   *  DURATION rather than its packet count. */
+  private windowMax = -1
+  private windowCount = 0
+  private windowStart = -1
   private taintUntil = -1
 
   /**
@@ -375,7 +381,9 @@ export class JitterBuffer {
    */
   taint(untilLocalTick: number): void {
     if (untilLocalTick > this.taintUntil) this.taintUntil = untilLocalTick
-    this.delaySamples.length = 0
+    this.windowMax = -1
+    this.windowCount = 0
+    this.windowStart = -1
   }
 
   push(pkt: StatePacket, localTick: number): void {
@@ -393,8 +401,9 @@ export class JitterBuffer {
         this.onPin?.(this.playoutTicks, to, delay, pkt.tick)
       this.playoutTicks = to
     }
-    this.delaySamples.push(delay)
-    if (this.delaySamples.length >= 40) this.adapt()
+    if (this.windowStart < 0) this.windowStart = localTick
+    if (delay > this.windowMax) this.windowMax = delay
+    if (++this.windowCount >= 40) this.adapt(localTick)
   }
 
   /** All packets due at or before localTick, in order. */
@@ -411,9 +420,7 @@ export class JitterBuffer {
     return due
   }
 
-  private adapt(): void {
-    const sorted = [...this.delaySamples].sort((a, b) => a - b)
-    this.delaySamples.length = 0
+  private adapt(localTick: number): void {
     // The WINDOW MAX, deliberately not a percentile. The transport is TCP:
     // a lost segment is a retransmit stall with everything queued behind it,
     // so real loss shows up as recurring spikes on 1-2 % of packets — BELOW
@@ -428,18 +435,25 @@ export class JitterBuffer {
     // the max, the buffer stands down only after a fully CALM window:
     // smooth-and-slightly-late beats yanked, which is this lane's stated
     // design preference.
-    const max = sorted[sorted.length - 1]
-    const target = Math.min(PLAYOUT_MAX, Math.max(2, max + 2))
+    const target = Math.min(PLAYOUT_MAX, Math.max(2, this.windowMax + 2))
     if (target >= this.playoutTicks) {
       this.playoutTicks = target
     } else {
-      // Stand down ONE tick per calm window. Each shrink releases exactly one
-      // extra packet, which the puppet's same-tick branch plays as 2× speed
-      // for one tick — invisible. The old half-gap shrink released a clump,
-      // which was itself a lurch; recovery from the cap now takes seconds
-      // (~1.5 ticks/s at the contact lane's window rate), same order as
-      // before.
-      this.playoutTicks -= 1
+      // Stand down at ~1.5 ticks/s of REAL time, whatever the packet rate:
+      // the window is counted in packets (40), so its duration is 0.67 s on
+      // the 60 Hz contact lane but 2 s on the 20 Hz world lane — a flat
+      // one-per-window decay took ~56 s to recover from the cap when only
+      // the slow lane was flowing (review-caught). Scaling by the window's
+      // tick span keeps the release small either way: shrink × packet-rate
+      // ≈ one extra packet per adapt, which the puppet's same-tick branch
+      // plays as briefly-faster motion, not a lurch — the old half-gap
+      // shrink released a clump, which was itself a lurch.
+      const windowTicks = Math.max(1, localTick - this.windowStart)
+      const step = Math.max(1, Math.round(windowTicks / 40))
+      this.playoutTicks = Math.max(target, this.playoutTicks - step)
     }
+    this.windowMax = -1
+    this.windowCount = 0
+    this.windowStart = -1
   }
 }

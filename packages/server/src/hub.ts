@@ -851,15 +851,30 @@ export async function createHub(config: HubConfig): Promise<Hub> {
           // RELEASE race (the mirror of that spawn race): a client running
           // ahead has already applied a pending unpossess, its script
           // legitimately took the now-neutral entity, and this hub tick
-          // still sees the grip. A LOSING claim — stale seq, naming the
-          // requester — applied by their replica clears the latch and
-          // nothing else (their next take retries and wins once the release
-          // lands here). Targeted, not broadcast: for every other replica a
-          // losing claim is a no-op by definition, so the ordered lane's
-          // shared history is unchanged.
+          // still sees the grip. A LOSING claim — naming the requester —
+          // applied by their replica clears the latch and nothing else
+          // (their next take retries and wins once the release lands here).
+          // Targeted, not broadcast: for every other replica a losing claim
+          // is a no-op by definition, so the shared op history is unchanged.
+          //
+          // Two verdict details that are load-bearing, both review-caught:
+          // the claim seq is ZERO, not the hub's current authSeq — a replica
+          // one possess behind the hub would read `authSeq(hub)` as a
+          // WINNING claim and self-grant authority nobody else knows about;
+          // seq 0 loses against every possible replica state (authSeq never
+          // goes below 0) and still clears the latch through the losing
+          // branch. And the exec tick is stamped FUTURE like every other op:
+          // stamping the hub's own tick made the requester (running
+          // ~run-ahead ahead) measure a huge negative op slack on this one
+          // message and pin the shared adaptive op margin at its cap for
+          // the whole match.
           send(c, {
             t: 'op',
-            op: { seq: 0, execTick: world.tick, op: { t: 'claim', id: msg.id, holder: c.id, seq: ent.authSeq } },
+            op: {
+              seq: 0,
+              execTick: world.tick + Math.ceil(opMargin),
+              op: { t: 'claim', id: msg.id, holder: c.id, seq: 0 },
+            },
           })
           return
         }
