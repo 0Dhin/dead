@@ -78,6 +78,10 @@ export interface PlayerState {
    *  into. The transitional holster pin holds until ctx.gear() confirms, then
    *  the engine's gear pin owns the item and the hands are free. */
   stowing: string | null
+  /** When a SWAP stows the old weapon while putting a new one in the hands,
+   *  this tracks the old weapon's entity id so the stow confirm check can
+   *  match it against ctx.gear() — `st.weapon` is already the new item. */
+  stowRef: number | null
   /** Tick the stow flight began — a hub reject is a silent no-reply, so a
    *  deadline (STOW_TIMEOUT_TICKS) reverts to the hand instead of soft-locking
    *  the weapon (no fire, no draw, no toss) forever. */
@@ -184,6 +188,7 @@ export const state = (
   held: null,
   weapon: null,
   stowing: null,
+  stowRef: null,
   stowT: 0,
   drawLockUntil: 0,
   autoSkip: null,

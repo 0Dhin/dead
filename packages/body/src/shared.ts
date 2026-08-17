@@ -160,13 +160,17 @@ export const takeIntoHands = (
       st.gearDenied = ctx.tick
       return false
     }
+    // Track the OLD weapon's stow so stowedOrPinned can confirm it —
+    // st.weapon is about to become the NEW item, so the confirm check
+    // (ctx.gear()[slot] === weapon.entityId) would match the wrong gun.
+    st.stowRef = st.weapon.entityId
     beginStow(ctx, st, home, f)
     st.lastGearSlot = home
   }
   st.weapon = ref
-  // Any flight the old item was in belongs to the old item; the new one is in
-  // the hand from this tick.
-  st.stowing = null
+  // Keep st.stowing alive — the old weapon's gear op is in flight and
+  // stowedOrPinned needs the slot to pin it at the holster anchor until
+  // the confirm lands. st.stowRef tracks WHICH item is being stowed.
   st.held = null
   // Taking anything at all ends the "I put that down on purpose" memory.
   st.autoSkip = null
@@ -292,6 +296,7 @@ export const autoStow = (ctx: Ctx, st: PlayerState, f: WieldFrame): void => {
   const slot = openSlotFor(ctx.body(st.weapon), ctx.gear())
   if (slot === null) return
   st.stowing = slot
+  st.stowRef = null // plain holster — st.weapon IS the item being stowed
   st.stowT = ctx.tick
   beginStow(ctx, st, slot, f)
 }
@@ -302,32 +307,40 @@ export const autoStow = (ctx: Ctx, st: PlayerState, f: WieldFrame): void => {
  *  truly free; until then (or with no free slot) the gun rides the hip pin. */
 export const stowedOrPinned = (ctx: Ctx, st: PlayerState, bodyPos: V3, yawQ: Q4, vel: V3): void => {
   const { STOW_TIMEOUT_TICKS } = st.t
-  if (st.weapon === null) return
+  if (st.weapon === null && st.stowing === null) return
   if (st.stowing !== null) {
-    if (ctx.gear()[st.stowing] === st.weapon.entityId) {
+    // A swap stows the OLD weapon while st.weapon is already the NEW one.
+    // stowRef tracks the old weapon's id; if absent, this is a plain Q-holster
+    // stow and st.weapon is the item being stowed (same id).
+    const stowEntityId = st.stowRef ?? st.weapon?.entityId
+    if (stowEntityId !== undefined && ctx.gear()[st.stowing] === stowEntityId) {
       st.lastGearSlot = st.stowing
       st.stowing = null
-      st.weapon = null
+      // A plain Q-holster (no swap) sets st.weapon to null after autoStow;
+      // a swap keeps the new weapon. Clear the old weapon only if this
+      // WAS a plain holster (stowRef was null = st.weapon was the stowed item).
+      const wasSwap = st.stowRef !== null
+      st.stowRef = null
+      if (!wasSwap) st.weapon = null
       return
     }
     if (ctx.tick - st.stowT > STOW_TIMEOUT_TICKS) {
       // A hub reject is a silent no-reply — deadline back to the hand rather
       // than a weapon soft-locked in flight forever.
       st.stowing = null
+      st.stowRef = null
       st.gearDenied = ctx.tick
     }
   }
+  if (st.weapon === null) return
   const gun = ctx.body(st.weapon)
   if (gun) {
-    // The slot anchor is scaled EXACTLY as the engine's worn pin scales it
-    // (world.ts gear pass: lateral/fore-aft by the shell, vertical by height —
-    // ADR 0007). The whole point of overriding the anchor here is that the
-    // stow flight and the worn pin agree, so the confirm tick can't snap; a
-    // raw anchor on a morphed pawn made the weapon fly to the CANONICAL spot
-    // and then jump to the scaled one the moment the gear op confirmed.
-    const sd = st.stowing !== null ? PLAYER_SLOTS[st.stowing] : undefined
+    // Use the slot anchor only for a plain holster (stowRef null); a swap's
+    // stowing is for the OLD weapon, not the new one in the hand.
+    const atSlot = st.stowing !== null && st.stowRef === null
+    const sd = atSlot ? PLAYER_SLOTS[st.stowing!] : undefined
     const slotAnchor = sd ? scaleSlotAnchor(sd.anchor, st.dims) : undefined
-    pinHip(gun, bodyPos, yawQ, vel, st.stowing !== null, slotAnchor)
+    pinHip(gun, bodyPos, yawQ, vel, atSlot, slotAnchor)
   }
 }
 

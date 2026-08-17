@@ -37,26 +37,42 @@ export const runWield = (
   if (st.weapon && !gun) {
     st.weapon = null // weapon despawned under us
     st.stowing = null
+    st.stowRef = null
   }
   if (gun && st.weapon) {
     const wantAim = (inp.buttons & Buttons.AIM) !== 0
-    if (st.stowing !== null) {
-      // Stow in flight: Q asked the hub to gear the weapon into a slot. Hold
-      // the transitional pin AT THE TARGET SLOT until ctx.gear() confirms —
-      // then the engine's gear pin owns the item and the hands are free. A
-      // silent hub reject would soft-lock the weapon, so a deadline reverts
-      // to the hand.
-      if (ctx.gear()[st.stowing] === st.weapon.entityId) {
-        st.lastGearSlot = st.stowing
+    // A swap (stowRef set) stows the OLD weapon in the background; the NEW
+    // weapon should run onUse normally, so treat stowing as transparent.
+    const stowingActive = st.stowing !== null && st.stowRef === null
+    if (stowingActive) {
+      // Plain Q-holster stow in flight: hold the transitional pin at the
+      // target slot until ctx.gear() confirms, then the engine's gear pin
+      // owns the item and the hands are free. A silent hub reject would
+      // soft-lock the weapon, so a deadline reverts to the hand.
+      if (ctx.gear()[st.stowing!] === st.weapon.entityId) {
+        st.lastGearSlot = st.stowing!
         st.stowing = null
         st.weapon = null
       } else if (ctx.tick - st.stowT > STOW_TIMEOUT_TICKS) {
         st.stowing = null
         st.gearDenied = ctx.tick
       } else {
-        pinHip(gun, body.position(), yawQ, body.velocity(), true, PLAYER_SLOTS[st.stowing]?.anchor)
+        pinHip(gun, body.position(), yawQ, body.velocity(), true, PLAYER_SLOTS[st.stowing!]?.anchor)
       }
     } else {
+      // Swap stow confirm check (stowedOrPinned in traversal also handles it)
+      if (st.stowing !== null && st.stowRef !== null) {
+        const stowEntityId = st.stowRef
+        if (ctx.gear()[st.stowing] === stowEntityId) {
+          st.lastGearSlot = st.stowing
+          st.stowing = null
+          st.stowRef = null
+        } else if (ctx.tick - st.stowT > STOW_TIMEOUT_TICKS) {
+          st.stowing = null
+          st.stowRef = null
+          st.gearDenied = ctx.tick
+        }
+      }
       // Q stows into the first open slot that FITS the weapon (a pistol
       // takes a hip; the rifle only ever the back sling). Nothing fitting
       // free → it stays in hand and the HUD gets a "no fitting slot" beat.
@@ -64,6 +80,7 @@ export const runWield = (
         const slot = openSlotFor(gun, ctx.gear())
         if (slot !== null) {
           st.stowing = slot
+          st.stowRef = null // plain holster — st.weapon IS the item being stowed
           st.stowT = ctx.tick
           beginStow(ctx, st, slot, { pos: body.position(), yaw: yawQ, vel: body.velocity() })
         } else st.gearDenied = ctx.tick
