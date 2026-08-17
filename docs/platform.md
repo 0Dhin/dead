@@ -24,30 +24,64 @@ audio file over that is the signal for an R2 asset store, not for
 splitting files. (Today's largest is `body.vrm` at 3.3 MB; `site/dist` is
 7.3 MB whole.)
 
-## Now: main ships itself to deadaxe.com
+## Now: two branches, two Workers, no hands
 
-The game is live at **https://deadaxe.com**. Nobody deploys it by hand:
-**Cloudflare Workers Builds** watches `main` on `0Dhin/dead` and runs
+The game is live at **https://deadaxe.com**, and **nobody deploys it by hand
+any more.** Cloudflare Workers Builds watches `0Dhin/dead` — twice, once per
+Worker:
 
-```
-build:  npm run green && npm run build
-deploy: npx wrangler deploy
-```
+| | Worker `dead` | Worker `dead-akuma` |
+|---|---|---|
+| Branch | `main` | `akuma` |
+| Serves | deadaxe.com + www | akuma.deadaxe.com |
+| Build | `npm run green && npm run build` | same |
+| Deploy | `npx wrangler deploy --env=""` | `npx wrangler deploy -e akuma` |
+| Root dir | `/` | `/` |
+| Non-production branch builds | off | off |
 
-`npm run green` is the repo's own bar — typecheck, check, then the full
-suite — and it runs BEFORE the build, so the gate is real: a red push
-fails the build and the deploy never happens. The live site can only ever
-be a commit that was green. Non-`main` branches take the stock
-`npx wrangler versions upload` instead, which yields a preview URL without
-touching production.
+`npm run green` is the repo's own bar — typecheck, check, then the full suite
+— and it runs **before** the build, so the gate is real: a red push fails the
+build and the deploy step never runs. The live site can only ever be a commit
+that was green. That protection lives in the ordering of those two commands,
+not in any GitHub setting, which is what makes it dependable.
 
-Two consequences of that shape worth remembering:
+**Until 2026-08-17 none of this existed.** Workers Builds had never been
+connected — 0 GitHub check runs, 0 deployments, every Cloudflare deployment
+`Source: Unknown (deployment)` — which is exactly how `e482552` reached `main`
+with a stale CONTENT stamp and a failing typecheck. The pipeline was described
+in this file for weeks before it was true. It is true now; `npm run deploy`
+stays for emergencies and silently overwrites whatever the pipeline last
+shipped.
+
+### Why akuma is a second WORKER and not a branch preview
+
+Because Cloudflare says it cannot be, twice:
+
+> "Preview URLs are not generated for Workers that implement a Durable Object"
+
+> "You cannot currently configure Preview URLs to run on a subdomain other
+> than workers.dev."
+
+We are a Durable Object host and we wanted a subdomain. `wrangler.jsonc`'s
+`env.akuma` therefore builds a whole second Worker, and the block repeats
+itself because wrangler does not inherit bindings into an environment (the
+file says which and why).
+
+The consolation is worth having: a separate Worker is a separate **Durable
+Object namespace**, so `akuma.deadaxe.com/?match=ABCD` and
+`deadaxe.com/?match=ABCD` are two different worlds that cannot see each other
+— verified, not assumed. No client change makes that true; `site/main.ts`
+derives the hub from `location.host`.
+
+Two consequences of the single-config shape worth remembering:
 
 - **`/wrangler.jsonc` is at the repo root, not in `site/`.** Workers Builds
   reads the Worker name from the config in the directory it installs in,
   and that has to be the directory holding `package.json` and the lockfile.
-  One config at the root serves both, and keeps the dashboard on the stock
-  `npx wrangler deploy` with no `-c` path to drift.
+  One config at the root serves both, and keeps the dashboard off any `-c`
+  path that could drift. Note the deploy command is `--env=""`, not bare:
+  once any environment exists, a bare `wrangler deploy` is ambiguous and
+  warns, and production is the last place to leave that standing.
 - **The custom domain is config, not a dashboard click.** The
   `routes: [{ pattern: "deadaxe.com", custom_domain: true }, …]` entries make
   wrangler own the DNS records and the certificates — a fresh account

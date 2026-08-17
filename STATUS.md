@@ -46,6 +46,49 @@ the previous session's, still accurate.
 
 ---
 
+## THE PIPELINE EXISTS NOW — and akuma has its own live game
+
+**2026-08-17.** Workers Builds is connected, twice, to `0Dhin/dead`:
+
+| | `dead` | `dead-akuma` |
+|---|---|---|
+| Branch | `main` | `akuma` |
+| Serves | deadaxe.com + www | **akuma.deadaxe.com** |
+| Build → deploy | `npm run green && npm run build` → `npx wrangler deploy --env=""` | same build → `npx wrangler deploy -e akuma` |
+
+Both run the full bar BEFORE the build, so a red commit can land on a branch
+and still cannot reach a live site. That gate is the ordering of two commands,
+not a GitHub setting — which is the only reason it is dependable here, because
+**GitHub branch protection is unavailable on this repo**: it is private on a
+free personal account, and the API answers *"Upgrade to GitHub Pro or make this
+repository public."* (Worth knowing even with Pro: required status checks only
+block PR *merges*, never direct pushes. Only "require pull requests" does that.)
+
+**akuma is a second WORKER, not a branch preview, and that was forced.**
+Cloudflare does not generate preview URLs for Workers implementing a Durable
+Object, and preview URLs cannot live on a subdomain other than workers.dev.
+Either sentence alone rules it out. `wrangler.jsonc` grew an `env.akuma` that
+restates every non-inheritable binding — an environment inherits `main`,
+`compatibility_date`, `alias` and `observability`, but **not** `assets`,
+`durable_objects`, `migrations` or the rate limit, and a Worker missing those
+deploys happily and fails on first request.
+
+The consolation is the good part, and it was **verified rather than assumed**:
+a separate Worker means a separate DO namespace, so the same match code on the
+two hosts is two different worlds.
+
+```
+  deadaxe.com/match/ISOL27        → client 1, sees 1 player
+  akuma.deadaxe.com/match/ISOL27  → client 1, sees 1 player
+```
+
+Also fixed while here: once any environment exists, a bare `wrangler deploy` is
+ambiguous and wrangler warns on every run. Production is the last place to
+leave that standing, so `npm run deploy` is `--env=""` now, with `deploy:akuma`
+beside it.
+
+---
+
 ## THE MATCH IS A DURABLE OBJECT — and the game is deadaxe.com
 
 **2026-08-16 (this session) · [ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md).**
@@ -176,8 +219,9 @@ the word and it goes.
    Cloudflare docs would not:** `wrangler deploy` DOES remove a custom domain
    dropped from the config, DNS record and all. `dead.dhin.dev` is NXDOMAIN.
    No dashboard cleanup was needed.
-3. ~~Finally look at Workers Builds.~~ **ANSWERED, and it is the bad branch:
-   Workers Builds is not connected to this repository and never has been.**
+3. ~~Finally look at Workers Builds.~~ **ANSWERED, then FIXED — see "THE
+   PIPELINE EXISTS NOW" below. It was the bad branch:
+   Workers Builds was not connected to this repository and never had been.**
    Pushing `main` (green, 23:08 UTC) produced no build in ten minutes; GitHub
    reports **0 check runs and 0 deployments** for the repo, ever; and every
    deployment Cloudflare lists carries `Source: Unknown (deployment)` — the

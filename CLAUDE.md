@@ -56,6 +56,33 @@ Multiplayer locally, two ways — and they test different things:
 
 **Green means all three:** `npm test`, `npm run typecheck`, `npm run check`.
 
+## Working with other people
+
+**Push to GitHub; the pipeline deploys.** `main` → deadaxe.com, `akuma` →
+akuma.deadaxe.com, both gated on `npm run green` running before the build
+([docs/platform.md](docs/platform.md)). **Nobody needs a Cloudflare account or
+`wrangler login` to ship** — no shared tokens, no deploy keys on five laptops.
+`npm run deploy` by hand still works and is for emergencies; it silently
+overwrites whatever the pipeline last shipped.
+
+Three things that will bite a second person:
+
+1. **The CONTENT stamp conflicts constantly, and must never be hand-merged.**
+   Every sim-code edit changes it, so any two branches that both touch sim code
+   collide in `site/config.ts`. The resolution is always the same: take either
+   side, run `npm run check`, paste the value it prints. Splitting the
+   difference by eye produces a plausible-looking hash that locks every player
+   out at the hello door, and it will look like a netcode bug.
+2. **Restamp after a merge, not just after an edit.** Two independently-green
+   branches can merge into a tree whose stamp matches neither. `npm run check`
+   is the only authority.
+3. **`akuma` is one developer's branch** — force-pushed freely, expected to
+   drift from `main`, and its deploys prove nothing about `main`.
+
+There is no branch protection: `0Dhin/dead` is private on a free GitHub
+account, where the feature is unavailable. A red commit can therefore *land* on
+`main` — it just cannot *deploy*, because the build runs the tests first.
+
 ## The five things that will bite you
 
 1. **No `Math.sin`/`atan2`/`Date.now`/`Math.random` in sim code.** Use
