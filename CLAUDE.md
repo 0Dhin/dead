@@ -65,17 +65,45 @@ akuma.deadaxe.com, both gated on `npm run green` running before the build
 `npm run deploy` by hand still works and is for emergencies; it silently
 overwrites whatever the pipeline last shipped.
 
+### Branches are ordinary branches
+
+`akuma` is a normal git branch. Cloudflare only *watches* it — it holds no git
+privileges, rewrites nothing, locks nothing. Merge, rebase, revert and
+force-push all behave exactly as they always did. All four are verified:
+
+| On `akuma` | Result |
+|---|---|
+| merge `main` in, push | build green → deployed |
+| revert a commit | build green → redeployed |
+| **force-push** (rewritten history) | build green → redeployed |
+| push something red | **build fails → NOT deployed**, previous version held |
+
+The single difference is that **a push is a deploy**. So the direction matters:
+pulling `main` into `akuma` only ever touches akuma.deadaxe.com, but merging
+`akuma` into `main` **ships the public game** — that is the one to be
+deliberate about.
+
+Branches other than `main` and `akuma` build nothing at all. Push a feature
+branch freely; just know it gets no CI either, so run `npm run green` yourself
+before it goes anywhere.
+
+**Config follows the branch.** The pipeline deploys using the `wrangler.jsonc`
+*on the branch it built*. So `env.akuma` matters on `akuma`, the top-level
+block matters on `main`, and tuning one on the wrong branch is a change that
+quietly does nothing until it is merged across.
+
 Three things that will bite a second person:
 
-1. **The CONTENT stamp conflicts constantly, and must never be hand-merged.**
-   Every sim-code edit changes it, so any two branches that both touch sim code
-   collide in `site/config.ts`. The resolution is always the same: take either
-   side, run `npm run check`, paste the value it prints. Splitting the
-   difference by eye produces a plausible-looking hash that locks every player
-   out at the hello door, and it will look like a netcode bug.
-2. **Restamp after a merge, not just after an edit.** Two independently-green
-   branches can merge into a tree whose stamp matches neither. `npm run check`
-   is the only authority.
+1. **The CONTENT stamp conflicts on every cross-branch merge that touches sim
+   code, and must never be hand-merged.** Both branches restamp, so both edit
+   the same line in `site/config.ts` — a guaranteed, visible conflict. Resolve
+   it the same way every time: take **either** side, run `npm run check`, paste
+   the value it prints. Never split the difference by eye.
+2. **Re-run `npm run check` after the merge even so.** Two independently-green
+   branches merge into a tree whose correct stamp matches *neither* of them —
+   it is a hash of the combined sources. Picking a side and moving on leaves a
+   stale stamp. The build catches that and refuses to deploy, so the cost is a
+   red build rather than a broken game; `npm run check` is the only authority.
 3. **`akuma` is one developer's branch** — force-pushed freely, expected to
    drift from `main`, and its deploys prove nothing about `main`.
 
