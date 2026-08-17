@@ -91,6 +91,10 @@ export const runWield = (
           reload: pressed(Buttons.RELOAD),
         })
         if (drop) {
+          // Remember it, or the automatic pickup below hands it straight back
+          // — a drop at your feet would undo itself and there would be no way
+          // to put a gun down at all (`PlayerState.autoSkip`).
+          st.autoSkip = st.weapon.entityId
           st.weapon = null // the item tossed itself; back to bare hands
           // The replicated gear map is stale for ~RTT — an immediate draw
           // would "re-equip" the flying gun and reel it back to the hand.

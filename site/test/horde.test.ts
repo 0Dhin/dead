@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { LocalSequencer, Registry, SimWorld, qIdent, type HitInfo } from '@schizo/engine'
 import { bootstrap } from '../../content/world/world'
 import { defs } from '../manifest.sim'
-import { HORDE_LOD, askHibernate } from '../../content/creatures/kit'
+import { HORDE_LOD, askHibernate, estimateRanks } from '../../content/creatures/kit'
+import type { Ctx } from '@schizo/engine'
 import type { PlayerState } from '@schizo/body'
 
 /**
@@ -16,7 +17,7 @@ import type { PlayerState } from '@schizo/body'
  * the ones that keep it honest while they do.
  */
 
-type ZState = PlayerState & { windup: number; seen: number }
+type ZState = PlayerState & { windup: number; seen: number; trail: number; lsx: number; lsz: number }
 
 const setup = async () => {
   const registry = new Registry()
@@ -138,6 +139,53 @@ describe('the attack budget', () => {
     // just spread out. (Throughput is unchanged — a token is held for the
     // 24-tick windup against a 150-tick personal cooldown.)
     expect(everSwung, 'the horde still swings').toBeGreaterThan(60)
+  })
+
+  it('is per world: two worlds in one process do not share tokens (ADR 0027)', async () => {
+    // The budgets are world state keyed on `ctx.worldKey`. Before that key
+    // they were module globals, which the bench's back-to-back worlds and any
+    // multi-room host would have shared — a crush in world A spending world
+    // B's tokens through nothing but module identity. Two identical crushes
+    // ticked ALTERNATELY (same tick numbers, worst case for a tick-keyed
+    // global) must each behave exactly like a crush running alone.
+    const build = async () => {
+      const { world, seq } = await setup()
+      const pawn = seq.spawn('pawn', [0, 0.9, 0], qIdent(), 1)
+      seq.submit({ t: 'possess', id: pawn, client: 1, seat: '' } as never)
+      const ring: number[] = []
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2
+        ring.push(seq.spawn('zombie', [Math.cos(a) * 1.1, 0.9, Math.sin(a) * 1.1], qIdent(), 0))
+      }
+      world.step(seq.drain())
+      return { world, ring }
+    }
+    const a = await build()
+    const b = await build()
+
+    let peakA = 0
+    let peakB = 0
+    let swungA = 0
+    let swungB = 0
+    for (let t = 0; t < 600; t++) {
+      a.world.step()
+      b.world.step()
+      let nA = 0
+      let nB = 0
+      for (const id of a.ring) if (stateOf(a.world, id).windup !== 0) nA++
+      for (const id of b.ring) if (stateOf(b.world, id).windup !== 0) nB++
+      peakA = Math.max(peakA, nA)
+      peakB = Math.max(peakB, nB)
+      swungA += nA > 0 ? 1 : 0
+      swungB += nB > 0 ? 1 : 0
+    }
+    // Shared tokens would show as one world starved (12 contenders against a
+    // budget of 2 split across worlds): each world alone must still reach the
+    // full budget AND keep swinging as much as the solo crush above does.
+    expect(peakA, 'world A fills its own budget').toBe(2)
+    expect(peakB, 'world B fills its own budget').toBe(2)
+    expect(swungA, 'world A swings like a solo crush').toBeGreaterThan(60)
+    expect(swungB, 'world B swings like a solo crush').toBeGreaterThan(60)
   })
 })
 
@@ -412,6 +460,161 @@ describe('a trail does not hold a doll awake across the whole map', () => {
       'at or under sleepDist, or it opens a shell no rule can reach',
     ).toBeLessThanOrEqual(HORDE_LOD.sleepDist)
   })
+})
+
+describe('estimateRanks — the rayless depth sense for the arrival band', () => {
+  // Pure geometry, so a fake peers index is the whole harness: viewer at the
+  // origin looking down +x, peers placed by hand. The corridor is deliberately
+  // barely wider than the capsule the real gaze ray collides with — the
+  // conservative error is UNDER-counting (a doll kept awake), never a doll
+  // popping at 15 m.
+  const fake = (pts: Array<[number, number]>): Ctx =>
+    ({
+      peers: () => pts.map(([x, z], i) => ({ entityId: i + 1, x, y: 0.9, z })),
+    }) as unknown as Ctx
+
+  it('counts bodies ahead in the corridor; ignores beside, behind and wide', () => {
+    const ctx = fake([
+      [1.5, 0], // dead ahead — counts
+      [3, 0.3], // ahead, inside the corridor — counts
+      [2, 1.2], // ahead but wide of the sightline — no
+      [-1.5, 0], // behind — no
+      [0.3, 0.1], // shoulder-to-shoulder, not AHEAD — no
+    ])
+    expect(estimateRanks(ctx, [0, 0.9, 0], 1, 0)).toBe(2)
+  })
+
+  it('an empty corridor is depth zero', () => {
+    expect(estimateRanks(fake([]), [0, 0.9, 0], 1, 0)).toBe(0)
+  })
+})
+
+describe('the arrival band is not a depth blind spot', () => {
+  it('a body walled off by a crowd at 15 m sleeps; a lone one at 15 m does not', async () => {
+    // Inside sleepDist (20) but outside SENSE_RANGE (12) the gaze ray never
+    // runs, so before `estimateRanks` every doll here ran at full price
+    // whatever stood in front of it — the 12–20 m blind spot, measured as the
+    // largest remaining horde cost (approach-100 p95). This pins the fix
+    // end-to-end: depth now sleeps a walled-off body in the band, and depth
+    // alone never sleeps an exposed one.
+    const { world, seq } = await setup()
+    const pawn = seq.spawn('pawn', [0, 0.9, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: '' } as never)
+    // A huddle 15 m down +x…
+    for (let i = 0; i < 12; i++) {
+      const r = 0.45 * Math.sqrt(i + 1)
+      const a = i * 2.399963229728653
+      seq.spawn('zombie', [15 + Math.cos(a) * r, 0.9, Math.sin(a) * r], qIdent(), 0)
+    }
+    // …the probe behind it on the same sightline, and the control alone on
+    // the OTHER side of the pawn: same distance, empty corridor.
+    const probe = seq.spawn('zombie', [17.8, 0.9, 0], qIdent(), 0)
+    const control = seq.spawn('zombie', [-15, 0.9, 0], qIdent(), 0)
+    world.step(seq.drain())
+
+    let slept = -1
+    for (let t = 0; t < 300 && slept < 0; t++) {
+      world.step()
+      if (stateOf(world, probe).doll.hibernating === true) slept = t
+    }
+    expect(slept, 'the walled-off probe hibernated').toBeGreaterThanOrEqual(0)
+    // …by DEPTH, not by distance or retirement: still standing in the band.
+    const pp = posOf(world, probe)
+    const pd = Math.hypot(pp[0], pp[2])
+    expect(pd, 'still outside sense range').toBeGreaterThan(12.5)
+    expect(pd, 'still inside sleepDist — distance did not do this').toBeLessThan(HORDE_LOD.sleepDist)
+    expect(stateOf(world, control).doll.hibernating, 'the exposed body keeps its doll').toBe(false)
+
+    // And it STAYS down while the wall stands: the shared hysteresis
+    // (hideRanks − 1 to remain asleep) absorbs rank shuffle. One wake is
+    // tolerated — the huddle genuinely disperses as it wanders — a strobe
+    // would be several.
+    let wakes = 0
+    let prev = true
+    for (let t = 0; t < 180; t++) {
+      world.step()
+      const h = stateOf(world, probe).doll.hibernating === true
+      if (prev && !h) wakes++
+      prev = h
+    }
+    expect(wakes, 'no strobing at the corridor edge').toBeLessThanOrEqual(1)
+  }, 30_000)
+})
+
+describe('`seen` and `trail` are two flags because they are two meanings', () => {
+  // One flag used to carry both "there is a spot worth walking to" (navigation)
+  // and "that walk is worth watching" (the LOD's trail veto), and three
+  // horde-scale regressions in a row came from one side changing under the
+  // other. These pin the LIFECYCLE both flags share today — set together by a
+  // mark, a gaze or a shot; cleared together on arrival — and the one place
+  // their CONSEQUENCES already differ: navigation works at any distance, the
+  // trail only speaks inside `trailDist`.
+
+  it('the factory: a mark seeds both flags, no mark seeds neither', async () => {
+    const { world, seq } = await setup()
+    const bare = seq.spawn('zombie', [0, 0.9, 0], qIdent(), 0)
+    const marked = seq.spawn('zombie', [10, 0.9, 0], qIdent(), 0, { mark: [3, 4] })
+    world.step(seq.drain())
+    const b = stateOf(world, bare)
+    expect([b.seen, b.trail], 'placed knowing nothing: stands around').toEqual([0, 0])
+    const m = stateOf(world, marked)
+    expect([m.seen, m.trail], 'placed with a mark: walks in watched').toEqual([1, 1])
+    expect([m.lsx, m.lsz], 'the mark IS the last-seen spot').toEqual([3, 4])
+  })
+
+  it('a snipe from beyond trailDist: navigates asleep, wakes entering the band, arrival clears both', async () => {
+    const { world, seq } = await setup()
+    const pawn = seq.spawn('pawn', [0, 0.9, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: '' } as never)
+    // 27 m out: beyond sleepDist 20 with room for wander drift, no mark — a
+    // loiterer. Settled just long enough to hibernate without drifting far.
+    const z = seq.spawn('zombie', [27, 0.9, 0], qIdent(), 0)
+    world.step(seq.drain())
+    for (let t = 0; t < 120; t++) world.step()
+    const st = stateOf(world, z)
+    expect(st.doll.hibernating, 'unwatched loiterer hibernates').toBe(true)
+    expect(st.seen, 'nothing to walk to yet').toBe(0)
+
+    // Snipe it from the pawn — the shot travels radially outward, so its
+    // back-path plants a mark SENSE_RANGE toward the shooter: ~|p|−12 ≈ 15 m
+    // out, comfortably inside trailDist. Sets seen AND trail.
+    const p = posOf(world, z)
+    const hl = Math.hypot(p[0], p[2])
+    world.step([
+      {
+        seq: 900,
+        op: {
+          t: 'hit', target: z, part: 'body',
+          point: [p[0], p[1], p[2]], dir: [p[0] / hl, 0, p[2] / hl],
+          amount: 10, impulse: 10, kind: 'bullet', source: 0,
+        },
+      },
+    ])
+    expect(st.seen, 'the shot is a navigation fact').toBe(1)
+    expect(st.trail, '…and a visibility promise').toBe(1)
+
+    // Beyond trailDist the promise cannot be kept, so the body walks the far
+    // half of its trail ASLEEP — this is the trailDist fix, at the
+    // integration level.
+    for (let t = 0; t < 90; t++) world.step()
+    expect(st.doll.hibernating, 'walks the far half of the trail hibernated').toBe(true)
+    const mid = posOf(world, z)
+    expect(Math.hypot(mid[0], mid[2]), 'and it really is walking in').toBeLessThan(hl - 1)
+
+    // Crossing into trailDist, the trail veto starts to speak: the doll wakes
+    // while the walk continues. Then the mark is reached and BOTH flags drop —
+    // the trail goes cold as one thing.
+    let wokeInsideBand = false
+    for (let t = 0; t < 1400 && st.seen === 1; t++) {
+      world.step()
+      const q = posOf(world, z)
+      const d = Math.hypot(q[0], q[2])
+      if (d < HORDE_LOD.trailDist - 1 && st.doll.hibernating === false) wokeInsideBand = true
+    }
+    expect(wokeInsideBand, 'woke on the near half of the walk').toBe(true)
+    expect(st.seen, 'arrival: the trail went cold').toBe(0)
+    expect(st.trail, '…for the LOD too, as one thing').toBe(0)
+  }, 30_000)
 })
 
 describe('a marked wave sleeps on the way in', () => {

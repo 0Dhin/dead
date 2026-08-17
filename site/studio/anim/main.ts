@@ -1,3 +1,4 @@
+import * as THREE from 'three'
 import { SCENARIOS } from '@schizo/stage'
 import { Orbit, bootView } from '../shared/scene'
 import { mountKeys } from './keys'
@@ -24,6 +25,8 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 /** getup.ts's CLIPS, in order. */
 const CLIP_NAMES = ['prone→knees', 'supine→seated', 'side→seated', 'knees→stand', 'seated→stand']
 const PHASES = ['AIR', 'TUMBLE', 'SETTLED', 'ENTRY', 'RISE', 'DEAD']
+/** Eye height above the body centre — the game's own `camEyeH`. */
+const FP_EYE_H = 0.7
 
 const view = await bootView()
 const orbit = new Orbit(view.renderer.domElement, view.camera)
@@ -158,6 +161,34 @@ await transport.load(SCENARIOS[0].name)
 
 // Dev-tool affordance: the live stage on the console, for poking at a pose
 // that looks wrong without adding a print to the sim.
+// Hide the pawn while in first person, exactly as the game does — and through
+// `onStep`, because a scrub rebuilds the stage and drops the flag otherwise.
+transport.onStep = () => {
+  const stage = transport.stage
+  if (!stage) return
+  if (!orbit.fp) {
+    stage.rig.hiddenEntities.delete(stage.pawnId)
+    stage.fp = null
+    return
+  }
+  stage.rig.hiddenEntities.add(stage.pawnId)
+  // The rig needs the camera to place a viewmodel against, and it needs it on
+  // every TICK — a scrub replays hundreds of them in one go, so a camera set
+  // once per rendered frame would leave the whole replay posed against a stale
+  // one (or none). Derived from the tick's own pawn, which is what the game's
+  // own `fpView` does with `playerEyePos`.
+  const ent = stage.world.entities.get(stage.pawnId)
+  const rec = ent ? stage.world.bodies.get(ent.partIds.get('body') ?? -1) : undefined
+  if (!ent || !rec) return
+  const q = new THREE.Quaternion(rec.currRot[0], rec.currRot[1], rec.currRot[2], rec.currRot[3])
+    .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), ent.aimPitch))
+  stage.fp = {
+    entity: stage.pawnId,
+    pos: [rec.currPos[0], rec.currPos[1] + FP_EYE_H, rec.currPos[2]],
+    quat: [q.x, q.y, q.z, q.w],
+  }
+}
+
 ;(globalThis as unknown as { studio: unknown }).studio = { transport, orbit, view }
 
 // --- The frame. Sim ticks are fixed 60 Hz; the studio just decides how many
@@ -174,6 +205,15 @@ const frame = (now: number): void => {
     const ent = stage.world.entities.get(stage.pawnId)
     const rec = ent ? stage.world.bodies.get(ent.partIds.get('body') ?? -1) : undefined
     if (rec) orbit.lookAt(rec.currPos[0], rec.currPos[1], rec.currPos[2])
+    // First person: the eye the game uses (`camEyeH` above the body centre),
+    // looking along the pawn's own facing and replicated aim pitch. Hides the
+    // pawn the way the game does, so what is left on screen IS the viewmodel.
+    if (orbit.fp && rec && ent) {
+      orbit.eye.set(rec.currPos[0], rec.currPos[1] + FP_EYE_H, rec.currPos[2])
+      const q = new THREE.Quaternion(rec.currRot[0], rec.currRot[1], rec.currRot[2], rec.currRot[3])
+        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), ent.aimPitch))
+      orbit.dir.set(0, 0, -1).applyQuaternion(q)
+    }
   }
   orbit.place()
   readout()

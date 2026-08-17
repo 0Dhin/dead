@@ -1,4 +1,5 @@
 import { BODY, dCos, dSin, qIdent, type SpawnSubmitter } from '@schizo/engine'
+import type { HordeSpawnParams } from '../creatures/kit'
 
 /**
  * How many zombies walk the map, curated pack included.
@@ -157,7 +158,7 @@ export function bootstrap(s: SpawnSubmitter, opts?: { horde?: number }): void {
     s.spawn('zombie', [x, BODY.capsuleHalf * height + 0.05, z], qIdent(), 0, {
       morph: { height, ...(extra ?? {}) },
       band: TOTAL,
-    })
+    } satisfies HordeSpawnParams)
   }
   // The HORDE, in PACKS (ADR 0009 made it affordable: hibernating dolls cost
   // ~0.026 ms/tick each, so hundreds are a plaza's ambience, not a frame
@@ -255,7 +256,7 @@ export function bootstrap(s: SpawnSubmitter, opts?: { horde?: number }): void {
         // Without this a swept `?horde=800` quietly stopped meaning "800 over
         // a field" and started meaning "800 packed into the default 95 m".
         band: TOTAL,
-      })
+      } satisfies HordeSpawnParams)
       placed++
     }
   }

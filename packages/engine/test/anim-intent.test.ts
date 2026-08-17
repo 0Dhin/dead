@@ -45,13 +45,26 @@ describe('anim intent channel', () => {
     const pkt = decodeStatePacket(bytes)!
     // (The tone lane codec itself is pinned in `tone-lanes` below.)
     // Wire size is pinned to the field table: 9-byte header + per entity
-    // (u32 id + 5 one-byte scalars + the 3-byte tone word + u8 partCount = 13)
-    // + 13 f32 per part (52 B — exact on purpose: protocol v7 reverted v6's
-    // quantization after it exploded jointed dolls; see state.ts). Proves no
+    // (u32 id + 5 one-byte scalars + the 3-byte tone word + u16 partCount
+    // = 14), then the parts. The count is a FULL u16 carrying nothing but
+    // the count — the first v8 cut packed an encoding flag into its high
+    // bit and the world's 153-part scenery entity set that bit itself,
+    // which desynced every decoder and killed the whole snapshot lane
+    // (state.ts records it). A single-part entity therefore spends one
+    // explicit encoding byte: this pawn is falling, so its lone streamed
+    // part rides quantized — pos 3×u16 (6) + rot smallest-three u32 (4) +
+    // vel-flags u8 (1) + linvel 3×u8 (3; angvel is rotation-locked exact
+    // zero, so absent) = 14. Multi-part lists stay exact 52 B/part — the
+    // v7 rule: quantized re-seat explodes jointed dolls. Proves no
     // stray/dead bytes ride along — the removed `seq` would add 2B/entity,
-    // and tone's three are counted here on purpose so the cost of putting it
-    // on the wire can never be paid unnoticed.
-    const expectedBytes = 9 + pkt.entities.reduce((s, x) => s + 13 + x.parts.length * 52, 0)
+    // and tone's three are counted here on purpose so the cost of putting
+    // it on the wire can never be paid unnoticed.
+    const expectedBytes =
+      9 +
+      pkt.entities.reduce(
+        (s, x) => s + 14 + (x.parts.length === 1 ? 1 + 14 : x.parts.length * 52),
+        0,
+      )
     expect(bytes.length).toBe(expectedBytes)
     const e = pkt.entities.find((x) => x.entityId === pawn)!
     expect(e).toBeTruthy()

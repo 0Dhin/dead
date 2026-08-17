@@ -112,6 +112,7 @@ export class Mirror {
       case 'join':
       case 'leave':
       case 'resync':
+      case 'pong':
         break
     }
   }

@@ -15,6 +15,15 @@ export const STATE_MSG = 0x53
  *  the awake world every Nth tick; clients interpolate between. Also the
  *  client's input-send cadence companion is per-tick (see protocol). */
 export const STATE_SEND_INTERVAL_TICKS = 3
+/** The CONTACT lane's cadence (ADR 0031): other players' pawns and possessed
+ *  vehicles — the bodies you stand beside, shove, and dodge — stream every
+ *  tick, not every third. The stream puppet interpolates over the ACTUAL
+ *  sample gap (deriveRemoteState reads track tick spans), so a faster
+ *  cadence shortens remote-player latency by ~2 ticks and removes most of
+ *  the interpolation window for free. Same wire format, hub-chosen cadence;
+ *  the horde and the world stay on the 20 Hz lane — pawns are few, hordes
+ *  are not. HubConfig.pawnRate tunes or disables it. */
+export const PAWN_SEND_INTERVAL_TICKS = 1
 
 export interface EntityStateMsg {
   entityId: number
@@ -141,30 +150,138 @@ export interface StatePacket {
   entities: EntityStateMsg[]
 }
 
-export interface EncodeStateOptions {
-  /** If set, only entities whose root body is within this sphere are encoded. */
-  filter?: { center: V3; radius: number }
+/**
+ * THE QUANTIZED SINGLE PART (protocol v8, ADR 0028). The v6 lesson stands —
+ * a jointed, motored multi-part assembly must ride exact f32 (see the
+ * post-mortem above) — but the hibernating horde's dominant wire case is ONE
+ * streamed part, the walking capsule, which sits in no joint: re-seating it a
+ * centimetre off can pump nothing. A per-entity encoding byte tags it (see
+ * "how the tag rides" below), so `exact` remains the format for every
+ * multi-part list and the common case drops from 67 to ~32 B.
+ *
+ * Domain guards keep it honest, falling back to exact rather than clamping:
+ * positions must fit the ±327 m u16 grid, velocities the ±8 m/s u8 grid. The
+ * hub also excludes each client's OWN pawn (the predictor reconciles against
+ * its snapshot — quantizing that is a permanent centimetre rubber-band).
+ *
+ * HOW THE TAG RIDES, and the bug that decided it: the first cut stole the
+ * high BIT of the part-count byte. The shipped world has entities with 153,
+ * 111 and 34 parts (scenery assemblies) — 153 is 0b10011001, bit 7 already
+ * set — so every decoder read that entity as "one quantized part", ran off
+ * the end of the packet, and threw. One such entity killed the whole
+ * snapshot lane for every client: no movement, no creatures, no hit
+ * feedback, while ops (join/spawn) still worked. So the count is now a u16
+ * carrying NOTHING but the count, and the encoding is its own byte, written
+ * only where it can apply (a lone part). Sizes: 14 B entity header, +1 for
+ * the encoding byte on single-part entities, 52 B per exact part, 11-17 B
+ * for a quantized one. Widening the count also closes the LATENT half of
+ * the same bug: a >255-part entity silently wrapped its u8 before any of
+ * this, corrupting the stream the same way.
+ */
+/** Encoding byte, written only when an entity streams exactly one part. */
+const ENC_EXACT = 0
+const ENC_QUANT = 1
+/** 1 cm grid, ±327.67 m — covers this kit's bounded worlds; outside → exact. */
+const QPOS_SCALE = 100
+const QPOS_MAX = 320
+/** 1/16 m/s grid, ±7.9 m/s — a walking/falling capsule; outside → exact. */
+const QVEL_SCALE = 16
+const QVEL_MAX = 7.9
+/** Smallest-three rotation: 2-bit largest index + 3 × 10-bit components. */
+const QROT_COMP = 511 / Math.SQRT1_2
+
+type WirePart = EntityStateMsg['parts'][number]
+
+const quantizable = (p: WirePart): boolean => {
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(p.pos[i]) > QPOS_MAX) return false
+    if (Math.abs(p.linvel[i]) > QVEL_MAX) return false
+    if (Math.abs(p.angvel[i]) > QVEL_MAX) return false
+  }
+  return true
 }
 
-export function encodeStatePacket(
+const writeQuantPart = (w: ByteWriter, p: WirePart): void => {
+  for (let i = 0; i < 3; i++) w.u16(Math.round(p.pos[i] * QPOS_SCALE) + 32768)
+  // Smallest-three: flip so the largest component is positive, send the rest.
+  let big = 0
+  for (let i = 1; i < 4; i++) if (Math.abs(p.rot[i]) > Math.abs(p.rot[big])) big = i
+  const s = p.rot[big] < 0 ? -1 : 1
+  let word = big
+  let shift = 2
+  for (let i = 0; i < 4; i++) {
+    if (i === big) continue
+    const q = Math.max(0, Math.min(1023, Math.round(s * p.rot[i] * QROT_COMP) + 512))
+    word |= q << shift
+    shift += 10
+  }
+  w.u32(word >>> 0)
+  const hasLin = p.linvel[0] !== 0 || p.linvel[1] !== 0 || p.linvel[2] !== 0
+  const hasAng = p.angvel[0] !== 0 || p.angvel[1] !== 0 || p.angvel[2] !== 0
+  w.u8((hasLin ? 1 : 0) | (hasAng ? 2 : 0))
+  if (hasLin) for (let i = 0; i < 3; i++) w.u8(Math.round(p.linvel[i] * QVEL_SCALE) + 128)
+  if (hasAng) for (let i = 0; i < 3; i++) w.u8(Math.round(p.angvel[i] * QVEL_SCALE) + 128)
+}
+
+const readQuantPart = (r: ByteReader): WirePart => {
+  const pos: V3 = [0, 0, 0]
+  for (let i = 0; i < 3; i++) pos[i] = (r.u16() - 32768) / QPOS_SCALE
+  const word = r.u32()
+  const big = word & 3
+  const rot: Q4 = [0, 0, 0, 0]
+  let shift = 2
+  let sumSq = 0
+  for (let i = 0; i < 4; i++) {
+    if (i === big) continue
+    const q = (((word >>> shift) & 1023) - 512) / QROT_COMP
+    rot[i] = q
+    sumSq += q * q
+    shift += 10
+  }
+  rot[big] = Math.sqrt(Math.max(0, 1 - sumSq))
+  const flags = r.u8()
+  const linvel: V3 = [0, 0, 0]
+  const angvel: V3 = [0, 0, 0]
+  if ((flags & 1) !== 0) for (let i = 0; i < 3; i++) linvel[i] = (r.u8() - 128) / QVEL_SCALE
+  if ((flags & 2) !== 0) for (let i = 0; i < 3; i++) angvel[i] = (r.u8() - 128) / QVEL_SCALE
+  return { pos, rot, linvel, angvel }
+}
+
+/**
+ * Encode a PRE-COLLECTED entity list — the per-client half of ADR 0028's
+ * "collect once, encode per client": the hub filters one `collectOwnedStates`
+ * result per client and encodes each client's bytes here. `exactIds` opts an
+ * entity out of single-part quantization (the receiving client's own pawn).
+ */
+export function encodeStatePacketFor(
   sender: number,
   tick: number,
-  world: SimWorld,
-  opts?: EncodeStateOptions,
+  entities: readonly EntityStateMsg[],
+  exactIds?: ReadonlySet<number>,
 ): Uint8Array | null {
-  const owned = opts?.filter ? world.collectOwnedStates(opts.filter) : world.collectOwnedStates()
-  const w = new ByteWriter(64 + owned.length * 64)
+  const w = new ByteWriter(64 + entities.length * 64)
   w.u8(STATE_MSG)
   w.u16(sender)
   w.u32(tick)
-  w.u16(owned.length)
-  for (const e of owned) {
+  w.u16(entities.length)
+  for (const e of entities) {
     w.u32(e.entityId)
     writeScalars(w, e)
-    w.u8(e.parts.length)
-    for (const p of e.parts) writePart(w, p)
+    w.u16(e.parts.length)
+    if (e.parts.length === 1) {
+      const quant = exactIds?.has(e.entityId) !== true && quantizable(e.parts[0])
+      w.u8(quant ? ENC_QUANT : ENC_EXACT)
+      if (quant) writeQuantPart(w, e.parts[0])
+      else writePart(w, e.parts[0])
+    } else {
+      for (const p of e.parts) writePart(w, p)
+    }
   }
   return w.finish()
+}
+
+export function encodeStatePacket(sender: number, tick: number, world: SimWorld): Uint8Array | null {
+  return encodeStatePacketFor(sender, tick, world.collectOwnedStates())
 }
 
 export function decodeStatePacket(bytes: Uint8Array): StatePacket | null {
@@ -177,9 +294,13 @@ export function decodeStatePacket(bytes: Uint8Array): StatePacket | null {
   for (let i = 0; i < count; i++) {
     const entityId = r.u32()
     const scalars = readScalars(r)
-    const partCount = r.u8()
+    const partCount = r.u16()
     const parts: EntityStateMsg['parts'] = []
-    for (let p = 0; p < partCount; p++) parts.push(readPart(r))
+    if (partCount === 1) {
+      parts.push(r.u8() === ENC_QUANT ? readQuantPart(r) : readPart(r))
+    } else {
+      for (let p = 0; p < partCount; p++) parts.push(readPart(r))
+    }
     entities.push({ entityId, ...scalars, parts })
   }
   return { sender, tick, entities }

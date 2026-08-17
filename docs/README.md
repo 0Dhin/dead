@@ -19,6 +19,7 @@ stopped being read.)
 | [decisions/0007](decisions/0007-bodies-come-in-sizes.md) | Characters come in sizes: the body model, and what scales by which factor | With the body model |
 | [animation.md](animation.md) | The anim lanes and the rig contract | With the rig |
 | [combat-feel.md](combat-feel.md) | AAA gun feel + Euphoria-class hit reactions: what we have, what to build, in what order | Until built, then findings graduate |
+| [weapon-hold.md](weapon-hold.md) | The other 99% of the time: how a gun POSE gets judged, and the studio loop that judges it | Living — findings, and what is still owed |
 | [getup.md](getup.md) | Standing back up from a ragdoll: what's wrong now (measured), what the research says, the phased plan | Until it's built, then it becomes the record |
 | [horde.md](horde.md) | Hordes at scale: the measured walls (the crush curve), what L4D + crowd tech teach, the phased plan to L4D-class hordes on proc-gen ground | Until built, then findings graduate to STATUS/ADRs |
 | [horde-procgen.md](horde-procgen.md) | What does being fully procedural (bodies, skeletons, animation) buy the horde? Why does nothing run on the GPU, and what could? What to build next, ranked by what a player feels. A research pass over horde.md, nothing built | Until acted on, then findings graduate |

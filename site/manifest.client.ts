@@ -6,6 +6,7 @@
  */
 import type { Views } from '@schizo/client/def'
 import { ColdLightHud, MenuCameraRig } from '../content/ui/kit.view'
+import { MAX_PLAYERS } from './config'
 import { views as props_views } from '../content/props'
 import deagle_view from '../content/weapons/deagle/view'
 import pawn_view from '../content/pawn/view'
@@ -35,5 +36,9 @@ export const views: Views = {
 export const camera = new MenuCameraRig()
 export const hud = new ColdLightHud()
 hud.cameraRig = camera
+// The hub's cap, for the Multiplayer tab's readout. It travels this way round
+// because content must not import the site (P2) — one definition, in
+// config.ts, read by the hub's door and by the menu.
+hud.maxPlayers = MAX_PLAYERS
 
 export { defs, bootstrap } from './manifest.sim'

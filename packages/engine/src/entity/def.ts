@@ -517,6 +517,124 @@ export interface WieldSpec {
    *  to the body (distinct from the ready carry, which rides out front). */
   holsterAnchor?: V3
   holsterTilt?: number
+  /** How this weapon SEATS on a body when the aim comes up (see WieldMount).
+   *  Absent = the pose falls out of the sim pin alone, as it always did. */
+  mount?: WieldMount
+  /** …and where it goes when the camera is INSIDE the head (see WieldViewmodel). */
+  viewmodel?: WieldViewmodel
+}
+
+/**
+ * The FIRST-PERSON placement — the weapon in CAMERA space, not on the body.
+ *
+ * A third-person hold is authored against the shoulders and it is the wrong
+ * pose the moment the camera moves into the head: a rifle seated in its pocket
+ * puts the stock AT the eye (measured 0.038 m, inside a 0.05 m near plane, the
+ * weapon spanning 4.85 half-widths of screen), and a pistol pushed out under
+ * the shooting eye lands dead on the crosshair and covers what you are aiming
+ * at. Both are the mount working exactly as designed, for a camera it was not
+ * designed for.
+ *
+ * So first person gets its own placement (ADR 0025), which is what every
+ * shooter does. Axes are the camera's: +x right, +y up, −z forward, metres from
+ * the eye. Absent, first person keeps drawing the third-person pose.
+ */
+export interface WieldViewmodel {
+  /** At the ready — carried, not aimed. */
+  pos: V3
+  /** …and while aiming. Defaults to `pos` (a weapon that does not move). */
+  aimPos?: V3
+  /** Orientation in camera space; default is camera-aligned (muzzle forward). */
+  rot?: Q4
+  aimRot?: Q4
+  /**
+   * Draw only the FIRING hand in first person.
+   *
+   * Two hands on one grip is a modelling problem before it is a pose problem:
+   * this kit's hands are boxes, and boxes at the same place cannot interlock —
+   * they intersect. At two metres that reads as "hands together"; at the 0.4 m
+   * a viewmodel sits at, the pistol's two sockets are 4.5 cm apart and the pair
+   * became an unreadable knot of overlapping wedges with the grip lost inside
+   * it. The rifle's are 16 cm apart and read fine, which is the whole rule:
+   * this is for weapons whose hands are too close to draw as two.
+   *
+   * A one-handed pistol in first person is also just a look shooters ship, so
+   * the honest fix and the cheap one agree. THIRD person is untouched — the
+   * weapon is still held with both hands, and still measured that way.
+   */
+  hideSupport?: boolean
+}
+
+/**
+ * The shouldered-aim MOUNT: the stance a weapon asks its wielder for, and the
+ * one contact point it seats against.
+ *
+ * Everything else about a wielded weapon is authored in the wielder's YAW frame
+ * — a constant offset from the capsule centre — which is correct for a hip
+ * carry and wrong for anything held against the body. The yaw frame cannot see
+ * the drawn skeleton, so a shoulder pocket authored there misses the actual
+ * shoulder by however much the torso is bobbing, leaning, blading or folded;
+ * measured on this kit's rifle, that was the buttplate 11 cm inside the chest
+ * standing and swinging out through the back crouch-walking (ADR 0024).
+ *
+ * So a mounted weapon names its seat in the wielder's CHEST frame, and the rig
+ * places it there. Pure data, and pure RENDER: the sim pin still owns the
+ * weapon's orientation, its ballistics and its replicated body. This only
+ * decides where the thing touches.
+ */
+export interface WieldMount {
+  /**
+   * The SEAT, and it is optional because half the weapons in the world do not
+   * have one: a rifle's buttplate goes in a shoulder pocket, and a pistol is
+   * pushed out into empty air and touches nothing. Supply BOTH to be seated,
+   * neither to declare only a stance (the blade, the cheek, the elbows and the
+   * inertia below all apply either way — they are how the weapon is HELD, and
+   * a pistol has opinions about all four).
+   *
+   * `butt` is the weapon-local point that touches, in the weapon frame like
+   * `grip`/`muzzle`; `pocket` is where it sits in the wielder's CHEST frame —
+   * at the pec/deltoid junction, not out on the joint.
+   */
+  butt?: V3
+  pocket?: V3
+  /**
+   * Torso blade (rad) the stance asks for while mounted, POSITIVE turning the
+   * firing shoulder toward the target.
+   *
+   * Sign is the whole content of the field. A pistol pushes out square-ish and
+   * a small positive blade opens the gun shoulder into it. A long gun is the
+   * other way round and it is not a matter of taste: the off hand has to reach
+   * a forend two-thirds of an arm out along a weapon that starts at the far
+   * shoulder, and only leading with the SUPPORT shoulder brings that within
+   * reach. Measured before this existed: the forend sat 1.30× the arm's length
+   * away and the off hand floated 18 cm off the wood.
+   */
+  blade?: number
+  /** Cheek weld: how far the head tips DOWN onto the comb at full aim (rad). */
+  weldPitch?: number
+  /**
+   * …and how far it rolls onto it (rad, toward the firing side).
+   *
+   * Small. A real cheek weld is mostly roll and reads that way because you can
+   * see a face meeting wood; on a blocky character you cannot, and the same
+   * angle reads as a head lolling off its neck. Watched at 0.35 and cut to
+   * 0.07 for exactly that (ADR 0024) — the DOWN is what says "aiming", the
+   * roll is a garnish.
+   */
+  weldRoll?: number
+  /**
+   * Elbow swivel (rad) for the firing and support arms at full mount — the
+   * pole vector, which is where a gun hold stops being a solve and starts
+   * being a pose. See `solveTwoBone`'s own `swivel`.
+   *
+   * Sign is per-arm and physical: positive swings that elbow the way the
+   * shoulder's own +Y turns, so the pair is normally opposite-signed — a
+   * firing elbow out and down, a support elbow tucked under the weapon.
+   * Leaving them off is the old behaviour, which is whatever
+   * `roll = asin(x/d)` happened to produce.
+   */
+  leadSwivel?: number
+  supportSwivel?: number
 }
 
 /**

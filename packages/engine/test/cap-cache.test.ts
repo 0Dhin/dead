@@ -95,15 +95,21 @@ describe('the capability cache', () => {
 })
 
 describe('the per-def id index behind ctx.entityIds', () => {
-  it('hands out equal-but-independent arrays', async () => {
+  it('hands out THE cached array, readonly — not a copy per call', async () => {
+    // The contract changed with the horde: a fresh slice per call was pure GC
+    // churn at one-call-per-think scale, so callers now get the cache itself
+    // behind a compile-time `readonly` (mutating it is a type error, which is
+    // what replaced the old "a push must not poison the cache" runtime test).
+    // Stability across the entity-set edge comes from the cache being
+    // REPLACED, never mutated: a held reference is a stale snapshot.
     const world = await boot()
     const ctxA = world.entities.get(A)!.ctx
     const first = ctxA.entityIds('crate')
-    const second = ctxA.entityIds('crate')
     expect(first).toEqual([A, B])
-    expect(second).toEqual([A, B])
-    first.push(999) // a caller sorting or appending must not poison the cache
-    expect(ctxA.entityIds('crate')).toEqual([A, B])
+    expect(ctxA.entityIds('crate'), 'same tick, same array — no allocation').toBe(first)
+    world.step([{ seq: 90, op: { t: 'spawn', id: 8, def: 'crate', pos: [8, 2, 0], rot: qIdent(), owner: 0 } }])
+    expect(ctxA.entityIds('crate'), 'a set change replaces the cache').not.toBe(first)
+    expect(first, 'the held reference is an untouched stale snapshot').toEqual([A, B])
   })
 
   it('reflects spawns and despawns, in insertion order', async () => {

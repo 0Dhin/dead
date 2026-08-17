@@ -10,6 +10,7 @@ import {
   vAdd,
   vLerp,
   vScale,
+  vSub,
   type Ctx,
   type Q4,
   type V3,
@@ -20,12 +21,13 @@ import {
   PISTOL_GRIP_ROT,
   PISTOL_SUPPORT_ROT,
   TOSS_SPEED,
-  WeaponFlags,
   askReload,
   fireShot,
   reloadWeight,
+  remoteReloadWeight,
   startReload,
   tickReload,
+  weaponFlags,
   type MagSpec,
   type MagState,
 } from '../kit'
@@ -44,8 +46,9 @@ const MUZZLE: V3 = [0, 0.04, -0.47]
 // it — 14 cm past the whole 0.58 m arm chain — so the moment the carry
 // became genuinely two-handed (supportRest) the off hand hovered 15 cm off
 // the wood. This diagonal puts the support point ~0.48 m out: on the
-// forend, elbows soft. (The stock brushing the capsule footprint is fine —
-// the shouldered AIM pose already parks it deeper and the pin tolerates.)
+// forend, elbows soft. (The stock brushing the capsule footprint is fine: it
+// is a low port, and nothing here touches. The AIM pose used to park it deeper
+// still and call that fine too, which it was not — see the mount below.)
 const RIFLE_HOLD: V3 = [0.05, 0.09, -0.31]
 const RIFLE_HOLD_CROUCHED: V3 = [0.05, -0.015, -0.35] // rides the center sink + a touch forward
 const RIFLE_TILT = 0.52 // muzzle UP — the port diagonal
@@ -62,11 +65,40 @@ const HIP_POINT: V3 = [0.06, 0.18, -0.32]
 const HIP_POINT_CROUCHED: V3 = [0.06, 0.075, -0.36] // rides the center sink like the carry
 const HIP_EASE = 0.22 // shoulder-flick, a touch slower than the pistol's
 const HIPFIRE_HOLD_TICKS = 45 // ~0.75s: the point lingers after the last shot
-// Aim frame: shoulder-mounted, stock in tight — sits lower and closer than
-// the pistol's extended arm (crouched variants ride the center sink).
-const AIM_SHOULDER: V3 = [0.16, 0.52, -0.05]
-const AIM_SHOULDER_CROUCHED: V3 = [0.16, 0.415, -0.05]
-const AIM_EXTEND: V3 = [0, 0.05, -0.42]
+// --- The shouldered aim, authored from the CONTACT POINT.
+//
+// The pistol's aim frame is a shoulder anchor plus a reach out along the look,
+// and copying that shape here is what put the buttplate 11 cm inside the chest
+// (ADR 0024): a rifle's grip sits 0.14 BEHIND its centre and the plate 0.42
+// behind that, so "centre, 0.42 m out front" is a stock somewhere in the
+// ribcage and a firing hand folded into the armpit — measured at 0.20 m from
+// the shoulder joint on a 0.58 m arm.
+//
+// So the pose is authored the way the thing is actually held: the PLATE goes in
+// the pocket, and the rest of the rifle follows from where that is. The pocket
+// is a place on the torso, which is why the numbers below are in the CHEST
+// frame and why `wieldable.mount` hands the same two to the rig — it seats the
+// weapon against the DRAWN shoulder, which bobs and blades and folds where this
+// yaw-frame approximation cannot. One definition, read by both sides.
+const AIM_BUTT: V3 = [0, -0.05, 0.42] // the buttplate, in the rifle's own frame
+const AIM_POCKET: V3 = [0.15, 0.185, -0.105] // …and its seat, in the wielder's chest frame
+// The chest bone itself, from the body centre (content/pawn/view.ts: pelvis
+// 0.03 → belly 0.145 → chest 0.19). Only the SIM needs it — the rig already
+// has the drawn bone. Crouched, the whole frame rides the collider's centre
+// sink like every other anchor here.
+const CHEST: V3 = [0, 0.365, 0]
+const CHEST_CROUCHED: V3 = [0, 0.26, 0]
+// The torso blade this stance asks for, and the weapon's cant in it. Negative
+// blade leads with the SUPPORT shoulder, which is the only way the off hand
+// reaches the forend at all (see WieldMount.blade); the rig applies the same
+// number to the torso, so the seat above tracks the shoulder it names.
+//
+// The cant is the SIM's, not the mount's, on purpose: it is a rotation, and
+// the sim owns the weapon's orientation end to end (aim sway, recoil, the
+// reload roll). Applying it both places is the same 0.3 rad twice, which is
+// how it was found — the drawn rifle sat a clean 17.19° off its own pin.
+const AIM_BLADE = -0.45
+const AIM_CANT = 0.3
 const AIM_EASE = 0.16 // a touch slower to shoulder than the pistol raises
 const AIM_SWAY = 0.008 // two hands steady it — half the pistol's wander
 // Fire: 10 rounds/s, light per-round punch, felt through VOLUME of fire.
@@ -134,10 +166,21 @@ function pinPose(bodyPos: V3, yawQ: Q4, look: Q4, crouched: boolean, aimW: numbe
   }
   const swayP = dSin(tick * 0.047) * AIM_SWAY
   const swayY = dSin(tick * 0.035 + 1.7) * AIM_SWAY
-  const aimRot = qMul(qMul(look, qAxisAngle([1, 0, 0], recoil * 0.35 + swayP)), qAxisAngle([0, 1, 0], swayY))
-  const shoulder = vAdd(bodyPos, qRotate(yawQ, crouched ? AIM_SHOULDER_CROUCHED : AIM_SHOULDER))
-  const aimPos = vAdd(shoulder, qRotate(aimRot, vAdd(AIM_EXTEND, [0, 0, recoil * 0.06])))
   const blend = smoothstep(aimW)
+  const aimRot = qMul(
+    qMul(qMul(look, qAxisAngle([1, 0, 0], recoil * 0.35 + swayP)), qAxisAngle([0, 1, 0], swayY)),
+    qAxisAngle([0, 0, 1], AIM_CANT * blend),
+  )
+  // The pocket, through the blade the stance turns the torso by: the chest
+  // carries the seat around with it, which is exactly why the off hand can
+  // reach the forend from there and could not before.
+  const pocket = vAdd(
+    bodyPos,
+    qRotate(qMul(yawQ, qAxisAngle([0, 1, 0], AIM_BLADE * blend)), vAdd(crouched ? CHEST_CROUCHED : CHEST, AIM_POCKET)),
+  )
+  // Recoil rides the gun back INTO the shoulder rather than sliding the whole
+  // weapon along the look — a plate in a pocket is where the kick goes.
+  const aimPos = vSub(pocket, qRotate(aimRot, vAdd(AIM_BUTT, [0, 0, -recoil * 0.04])))
   const pos = vLerp(holdPos, aimPos, blend)
   const rot = qNlerp(holdRot, aimRot, blend)
   if (reloadW <= 0) return { pos, rot } // …and the untouched pose stays byte-identical
@@ -161,11 +204,63 @@ export default defineEntity({
     muzzle: MUZZLE,
     grip: [0.03, -0.05, 0.14],
     gripRot: PISTOL_GRIP_ROT,
-    support: [0, -0.045, -0.16],
+    // The off hand grips the MAGWELL, not the forend's nose — the modern
+    // compact hold, and here it is arithmetic before it is style. From the far
+    // shoulder, across the body, a nose grip sits 1.30× the arm's length away
+    // and the hand simply floated 18 cm off the wood; every centimetre it
+    // comes back is a centimetre of blade the stance does not have to spend
+    // turning the torso away from the target to buy reach. The forend grip and
+    // a 40-degree blade both measured fine and both read as the rifle being
+    // HUGGED across the chest (watched, ADR 0024) — this hold and a 26-degree
+    // blade land the same hand with the body still facing the fight.
+    support: [0, -0.055, -0.02],
     supportRot: PISTOL_SUPPORT_ROT,
     // A long gun's ready carry IS two-handed (RIFLE_HOLD says so) — keep
     // the off hand on the forend through walk and sprint, not just at aim.
     supportRest: 1,
+    // How it comes to the shoulder (WieldMount): the plate seats in the pocket,
+    // the torso leads with the support side so the off arm can reach, and the
+    // head comes DOWN onto the comb rather than the rifle floating up under a
+    // level eye — a rifle's sight line sits ~16 cm below a standing eye, and
+    // that gap closes at the neck.
+    mount: {
+      butt: AIM_BUTT,
+      pocket: AIM_POCKET,
+      blade: AIM_BLADE,
+      weldPitch: 0.3,
+      weldRoll: 0.07,
+      // The elbows — the half of a gun hold no amount of correct contact
+      // geometry will give you, because the solver picks them as a by-product
+      // of its own decomposition. Swept in the studio and read off the
+      // shoulder: the firing elbow's arc runs from 0.12 OUT at −0.6 to 0.18
+      // INBOARD and rising at +0.9, and −0.5 is where it hangs out and down
+      // (0.10 out, 0.20 below) and reads as a shooter rather than a chicken
+      // wing. The support elbow tucks forward and under as the swivel goes
+      // positive; +0.3 puts it 5 cm lower and 8 cm further forward than the
+      // solver's own guess.
+      //
+      // Both numbers were re-swept when `swivel` became a REAL pole (it used
+      // to rotate about bone-space Y, which is only near the limb axis for an
+      // arm that hangs). The sign of the useful direction flipped, which is
+      // exactly the sort of thing a value tuned against a broken mechanism
+      // does when the mechanism is fixed.
+      leadSwivel: -0.5,
+      supportSwivel: 0.3,
+    },
+    // FIRST PERSON (WieldViewmodel): camera space, +x right, +y up, −z forward.
+    // The mount seats this weapon's plate in the shoulder pocket, which from
+    // inside the head is the stock AT the eye — measured 0.038 m against a
+    // 0.05 m near plane, the rifle spanning nearly five half-widths of screen.
+    // Correct third-person geometry, and unusable from here.
+    //
+    // Carried low and right, brought up and inboard to aim, and above all
+    // pushed FORWARD: a 0.42 m stock behind the grip is what puts the plate on
+    // the near plane, so the whole weapon has to sit far enough out that its
+    // own back end clears the lens.
+    viewmodel: {
+      pos: [0.26, -0.33, -0.8],
+      aimPos: [0.16, -0.24, -0.72],
+    },
     holdAnchor: RIFLE_HOLD,
     holdTilt: RIFLE_TILT,
     // Transitional stow-flight pose (the ticks between Q and the hub's gear
@@ -239,9 +334,10 @@ export default defineEntity({
     }
     st.lastUseTick = ctx.tick
 
-    // F: the flashlight latch → the gun's own animFlags (deagle precedent).
+    // F: the flashlight latch → the gun's own animFlags (deagle precedent),
+    // with the RELOAD level beside it for remote derive paths (ADR 0031).
     if (w.light) st.light = !st.light
-    ctx.setAnim(0, st.light ? WeaponFlags.LIGHT : 0)
+    ctx.setAnim(0, weaponFlags(st.light, st))
 
     // R: reload EARLY — the kit owns the rule, the gun owns what counts as busy.
     askReload(ctx, st, MAG, w.reload === true, st.drawTicks > 0)
@@ -321,8 +417,12 @@ export default defineEntity({
     st.aimW += ((w.aim ? 1 : 0) - st.aimW) * AIM_EASE
     if (st.aimW < 1e-4) st.aimW = 0
     else if (st.aimW > 1 - 1e-4) st.aimW = 1
-    // hipW 0 and reloadW 0: holder-only flourishes, like recoil and the draw
-    // — the deagle's entity has why a replica cannot see the reload yet.
-    return pinPose(w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, 0, 0, ctx.tick)
+    // hipW 0: a holder-only flourish, like recoil and the draw. The reload
+    // rides the gun's replicated RELOAD flag (ADR 0031 — the deagle's
+    // entity has the full story).
+    return pinPose(
+      w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, 0, 0, ctx.tick,
+      remoteReloadWeight(ctx.state, w.itemFlags),
+    )
   },
 })

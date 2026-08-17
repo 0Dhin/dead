@@ -3,19 +3,28 @@ import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { createHub, type SaveFile } from '@schizo/server'
-import { humanoidIdentity } from '@schizo/body/identity'
-import { bootstrap, defs } from './manifest.sim'
-import { CONTENT, PERSIST, SEED, WS_PORT } from './config'
+import { matchHubConfig } from './hub-config'
+import { PERSIST, WS_PORT } from './config'
 
 /**
  * The Node WebSocket entry — run with `npm run dev:server` (tsx). This file
  * is deliberately the ONLY place `node:`/`ws` appear: the hub itself is
- * runtime-agnostic, so moving matches into a Durable Object later means
- * writing this file's ~60-line equivalent against DO sockets/storage and
- * changing nothing else (docs/platform.md).
+ * runtime-agnostic, so matches in a Durable Object were this file's ~90-line
+ * equivalent against DO sockets and nothing else (site/match-do.ts, ADR 0029).
+ *
+ * WHAT THIS FILE IS NOW: transport, clock, and a save file. The world's own
+ * policy moved to site/hub-config.ts the day there were two entries, because
+ * the failure mode of a second copy is that dev and production quietly become
+ * different games.
+ *
+ * It stays the LOCAL loop — vite on 5173 plus this on 8787 is the fast
+ * iteration path, and it keeps a save, which a match deliberately does not.
+ * `wrangler dev` is the other one: the same world on workerd, and the only
+ * place the DO's own shape is real.
  *
  * After editing sim code: restart this process and reload every tab — the
- * hello door refuses stale builds by CONTENT stamp, on purpose.
+ * hello door refuses stale builds by CONTENT stamp, on purpose. (Deployed,
+ * that cannot happen: the client and the DO ship in the same deploy.)
  */
 
 const SAVE_PATH = fileURLToPath(new URL(`../${PERSIST}`, import.meta.url))
@@ -43,29 +52,7 @@ const persist = {
   },
 }
 
-const hub = await createHub({
-  defs,
-  bootstrap,
-  pawnDef: 'pawn',
-  protectedDefs: ['ground', 'platform'],
-  // Everyone arrives ON THE PLATFORM — the match half of site/main.ts's
-  // `spawnPos`, and the two have to agree or solo and match would be
-  // different games. The stock hub spawn is a radius-8 ring, which is wider
-  // than the 10 m deck; 3.4 seats a full lobby on it without anybody landing
-  // on a gun (they are staged at radius ~1.8) or over the edge (the deck
-  // reaches 5.0, and a pawn is ~0.32 wide). Golden-angle strides so two
-  // joins in a row are never the same spot. See content/platform/entity.ts
-  // for why y is 5.
-  spawnPoint: (id: number): [number, number, number] => {
-    const angle = (id * 2.399963) % (Math.PI * 2)
-    return [3.4 * Math.cos(angle), 5, 3.4 * Math.sin(angle) + 6]
-  },
-  identity: humanoidIdentity,
-  seed: SEED,
-  worldHash: CONTENT,
-  persist,
-  fresh: process.env.FRESH === '1',
-})
+const hub = await createHub(matchHubConfig({ persist, fresh: process.env.FRESH === '1' }))
 
 const wss = new WebSocketServer({ port: WS_PORT })
 wss.on('connection', (ws) => {

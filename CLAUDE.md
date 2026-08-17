@@ -44,9 +44,72 @@ npm run build       # site/dist — static, deployable
 npm run preview     # serve the build through workerd, as production will
 ```
 
-Multiplayer locally: `npm run dev:server` + two tabs at
-`localhost:5173/?net=match`. **Green means all three:** `npm test`,
-`npm run typecheck`, `npm run check`.
+Multiplayer locally, two ways — and they test different things:
+
+- **Fast iteration:** `npm run dev` + `npm run dev:server`, two tabs at
+  `localhost:5173/?net=match`. Node hosts the hub; it keeps a save.
+- **The real shape:** `npm run preview` (build + `wrangler dev`), two tabs at
+  `localhost:8788/?match=TEST`. The hub is a Durable Object on workerd, which
+  is what production runs ([ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md)).
+  Note what this *cannot* check: workerd locally advances timers regardless of
+  I/O, and deployed it does not.
+
+**Green means all three:** `npm test`, `npm run typecheck`, `npm run check`.
+
+## Working with other people
+
+**Push to GitHub; the pipeline deploys.** `main` → deadaxe.com, `akuma` →
+akuma.deadaxe.com, both gated on `npm run green` running before the build
+([docs/platform.md](docs/platform.md)). **Nobody needs a Cloudflare account or
+`wrangler login` to ship** — no shared tokens, no deploy keys on five laptops.
+`npm run deploy` by hand still works and is for emergencies; it silently
+overwrites whatever the pipeline last shipped.
+
+### Branches are ordinary branches
+
+`akuma` is a normal git branch. Cloudflare only *watches* it — it holds no git
+privileges, rewrites nothing, locks nothing. Merge, rebase, revert and
+force-push all behave exactly as they always did. All four are verified:
+
+| On `akuma` | Result |
+|---|---|
+| merge `main` in, push | build green → deployed |
+| revert a commit | build green → redeployed |
+| **force-push** (rewritten history) | build green → redeployed |
+| push something red | **build fails → NOT deployed**, previous version held |
+
+The single difference is that **a push is a deploy**. So the direction matters:
+pulling `main` into `akuma` only ever touches akuma.deadaxe.com, but merging
+`akuma` into `main` **ships the public game** — that is the one to be
+deliberate about.
+
+Branches other than `main` and `akuma` build nothing at all. Push a feature
+branch freely; just know it gets no CI either, so run `npm run green` yourself
+before it goes anywhere.
+
+**Config follows the branch.** The pipeline deploys using the `wrangler.jsonc`
+*on the branch it built*. So `env.akuma` matters on `akuma`, the top-level
+block matters on `main`, and tuning one on the wrong branch is a change that
+quietly does nothing until it is merged across.
+
+Three things that will bite a second person:
+
+1. **The CONTENT stamp conflicts on every cross-branch merge that touches sim
+   code, and must never be hand-merged.** Both branches restamp, so both edit
+   the same line in `site/config.ts` — a guaranteed, visible conflict. Resolve
+   it the same way every time: take **either** side, run `npm run check`, paste
+   the value it prints. Never split the difference by eye.
+2. **Re-run `npm run check` after the merge even so.** Two independently-green
+   branches merge into a tree whose correct stamp matches *neither* of them —
+   it is a hash of the combined sources. Picking a side and moving on leaves a
+   stale stamp. The build catches that and refuses to deploy, so the cost is a
+   red build rather than a broken game; `npm run check` is the only authority.
+3. **`akuma` is one developer's branch** — force-pushed freely, expected to
+   drift from `main`, and its deploys prove nothing about `main`.
+
+There is no branch protection: `0Dhin/dead` is private on a free GitHub
+account, where the feature is unavailable. A red commit can therefore *land* on
+`main` — it just cannot *deploy*, because the build runs the tests first.
 
 ## The five things that will bite you
 
@@ -75,6 +138,7 @@ Multiplayer locally: `npm run dev:server` + two tabs at
 | How does multiplayer work? | [docs/netcode.md](docs/netcode.md) |
 | How do I add a readout, tab, setting or keybind? | [docs/ui.md](docs/ui.md) |
 | A controller isn't working. Where do I start? | [docs/controllers.md](docs/controllers.md) |
+| Does this pose actually look good? | [docs/weapon-hold.md](docs/weapon-hold.md) — the loop, and why tests can't answer it |
 | Why is this weird thing this way? | [docs/decisions/](docs/decisions/) — cited from code |
 | Cloudflare, now and next? | [docs/platform.md](docs/platform.md) |
 | Where are we right now? | [STATUS.md](STATUS.md) — the present only |

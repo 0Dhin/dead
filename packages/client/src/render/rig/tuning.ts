@@ -32,6 +32,13 @@ export const ARM_SWING = 0.75 // upper-arm swing vs leg swing, counter-phased
 // (+Z roll moves a hanging limb toward +X, the character's RIGHT.)
 export const ARM_SPLAY = 0.1 // arms hang slightly OUT (L: -z, R: +z) — clear of the chest
 export const MIDLINE_HAND = 0.05 // hands never cross the body midline (chest space)
+/** …except a hand on a MOUNTED weapon, which is authored rather than derived
+ *  and genuinely crosses: a bladed long-gun stance turns the chest 40° off the
+ *  target, which puts a rifle seated on the right shoulder LEFT of the chest's
+ *  own midline. Measured with the free-hand guard still applied, it shoved the
+ *  whole weapon 15 cm outboard of its pocket. Still bounded — the hand may
+ *  cross the centreline, not leave by the far side. */
+export const MIDLINE_HAND_MOUNTED = -0.14
 // A dynamic body this heavy counts as a WALL for the stagger's brace/touch
 // (hands on the bonnet, palm on the door). Between the heaviest carryable
 // prop (30 kg) and the lightest vehicle (~800): a shove from a crate stays a
@@ -315,6 +322,19 @@ export const HAND_POINT: HandPose = { palm: 0.1, index: 0.04, fingers: 1.25, thu
 
 /** First-person: the gun arm renders even while the rig is hidden. */
 export const FP_ARM_BONES = new Set(['foreArmR', 'handR', 'indexR', 'fingersR', 'thumbR'])
+/** …and the SUPPORT side, which was missing entirely: every two-handed weapon
+ *  drew one-handed in first person, the off arm simply absent from a pose built
+ *  around both hands being on the gun.
+ *
+ *  Its own set because it is CONDITIONAL, and the condition is not optional. A
+ *  free off hand belongs to a body the first-person camera is standing inside,
+ *  so it hangs somewhere around the lens — drawn unconditionally, the pistol's
+ *  one-handed ready pose put a hand 3 mm from the near plane. It draws only
+ *  while it is actually on the weapon.
+ *
+ *  Forearms and hands only, both sides: an upper arm starts at a shoulder that
+ *  is behind the camera. */
+export const FP_SUPPORT_BONES = new Set(['foreArmL', 'handL', 'indexL', 'fingersL', 'thumbL'])
 
 /** Arm bones the standing-doll blend must treat as ONE unit. Busy arms (a
  *  wielded gun, a carried prop) sit the blend out so the grip survives a hit
@@ -333,6 +353,16 @@ export const WRIST_MAX = 1.5
  *  WRIST_MAX. Wide, not infinite — a transition frame with a genuinely
  *  impossible chain still gets bounded instead of spinning the hand. */
 export const GRIP_WRIST_MAX = 2.4
+/** How far INWARD the lead arm may roll once a weapon is MOUNTED. The free
+ *  bound is -0.3, which is right for an arm that hangs and reaches forward and
+ *  wrong for one holding a bladed long gun: that stance turns the chest 40° off
+ *  the target, so a rifle on the right shoulder sits LEFT of the chest midline
+ *  and the firing arm has to roll -0.62 rad to follow it. Clamped at -0.3 the
+ *  chain simply stopped 15 cm short — and since the drawn gun rides the drawn
+ *  hand (ADR 0014), it took the whole rifle outboard with it, back out of the
+ *  pocket the mount had just put it in. The support arm has had its own wide
+ *  bound (2.1) for the same reason, in the other direction. */
+export const GRIP_ROLL_MIN_MOUNTED = -1.1
 
 /** Palm pivot: the grip/plant contact sits this far off the wrist joint, in the
  *  hand's local frame — the fleshy palm center (a small lift +y, slight reach
@@ -340,6 +370,30 @@ export const GRIP_WRIST_MAX = 2.4
  *  wall-run) offsets its target by it, quaternion-rotated into world. One knob:
  *  nudge the whole grip here, not at six call sites. */
 export const PALM_PIVOT_OFFSET: V3 = [0, 0.0425, 0.025]
+
+// --- Aim stance: what the body does when a wielded weapon comes up. The blade
+// is the load-bearing one and a weapon may override it (`WieldMount.blade`) —
+// a pistol pushes out square and opens the gun shoulder into the target, a
+// long gun leads with the SUPPORT shoulder or the off hand cannot reach the
+// forend at all. These are the DEFAULTS, which is to say the pistol's.
+export const AIM_BLADE = 0.3 // total torso yaw (rad), + = firing shoulder toward the target
+export const AIM_BLADE_BELLY = 0.1 // …the belly's share of it
+export const AIM_BLADE_CHEST = 0.2 // …and the chest's (one hinge reads stiff, two read alive)
+export const AIM_HEAD_YAW = 0.26 // head counter-yaw at AIM_BLADE — it stays on the target
+export const AIM_TORSO_PITCH = 0.2 // chest pitch per rad of aim pitch — the socket rides toward the line
+// --- Weapon inertia. A mounted weapon that tracks the look exactly reads as
+// painted on the camera; a real one trails a turn and settles into it. The lag
+// is an EASE on the replicated aim direction, and the weapon rotates about its
+// own seat — the stock stays in the shoulder and the muzzle swings, which is
+// what a pinned butt makes happen. Derived on every replica, nothing streamed.
+export const MOUNT_LAG_EASE = 9 // 1/s — how fast the weapon catches the look up
+export const MOUNT_LAG_GAIN = 0.55 // fraction of the miss the muzzle actually wears
+export const MOUNT_LAG_MAX = 0.16 // rad — hard cap; a whipped 180 must not spin the gun
+/** Seat blend floor: a mounted weapon travels to its pocket over the aim
+ *  raise, and below this the seat is not worth computing — the sim pin already
+ *  puts an un-raised weapon where it belongs (that is the hip carry, which was
+ *  never the broken half). */
+export const MOUNT_MIN_W = 0.02
 
 // --- Environmental wall avoidance (the Uncharted / AC move): lateral probes
 // find static walls beside the character and the WHOLE body skirts them — the

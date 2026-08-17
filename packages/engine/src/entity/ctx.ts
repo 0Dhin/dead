@@ -45,6 +45,17 @@ export interface BodyCap {
    * dynamic prop → `applyImpulseAt` (physics is the whole story).
    */
   hittable(): boolean
+  /**
+   * True if the entity defines `onInteract` or has `seats` — E does something
+   * with it beyond being picked up.
+   *
+   * It exists so a pawn can tell "the ray found a door" from "the ray found the
+   * floor", which is the whole basis of a forgiving pickup (ADR 0026): the ray
+   * keeps first refusal over anything that answers to the key, and only when it
+   * comes back with scenery does the pawn look around for the thing you
+   * probably meant.
+   */
+  interactable(): boolean
   /** True if the entity declares `repelPeers` (see EntityDef) — a crowd
    *  body whose script expects to be pushed apart from, and to push apart,
    *  its peers. */
@@ -245,6 +256,24 @@ export interface WielderCtx {
    */
   reload?: boolean
   /**
+   * The item's OWN replicated animFlags — supplied ONLY on the derive path
+   * (applyDerivedPlacements), never by a holder's live drive (ADR 0031).
+   *
+   * A derive-placement script poses a REMOTE copy: its script state is a
+   * stale local snapshot (the real script runs on the holder), so anything
+   * the pose needs must arrive on the wire. The item's flags do — the
+   * holder's script streams them via setAnim, like the flashlight latch —
+   * and this field is how the derive path reads them back. Presence also
+   * TELLS the script which side it is on: absent means "you are the live
+   * drive, your own state is the truth".
+   *
+   * Deliberately NOT a Ctx read capability: replicated lanes land at
+   * wire-arrival ticks, which differ per replica — a neutral script's SIM
+   * state reading them would desync. Confined to the derive call, whose
+   * output is a non-holder-only pin the streams already own.
+   */
+  itemFlags?: number
+  /**
    * You are being PUT AWAY this tick — holstered, slung, or stowed by a
    * traversal move that needs the hands.
    *
@@ -269,6 +298,16 @@ export interface WielderCtx {
 export interface Ctx {
   readonly id: number
   readonly tick: number
+  /**
+   * One opaque, frozen sentinel per world — the same object for every entity
+   * in a `SimWorld`, a different object in any other. Content that keeps
+   * WORLD-scoped state outside `ctx.state` (a shared per-tick budget, say)
+   * must key it on this, or two worlds in one process share the state: the
+   * horde bench builds worlds back-to-back, and a multi-room host would
+   * cross-couple its rooms (ADR 0027). Deliberately not the world object —
+   * scripts get capabilities, never objects with reach.
+   */
+  readonly worldKey: object
   /** Mutable script state. netVar replication lands in M4. */
   readonly state: Record<string, unknown>
   readonly params: SpawnParams
@@ -470,8 +509,12 @@ export interface Ctx {
    * deterministically. The generic "find the pawns" query a hub-driven
    * seeker needs (its single-writer reads of their jitter-buffered poses
    * are sound BECAUSE it is held — see EntityDef.hubDriven).
+   *
+   * READONLY, and the same array every call until the entity set changes —
+   * a horde calls this once per think and a fresh copy each time was pure
+   * GC churn. Take `[...ctx.entityIds()]` if you genuinely need your own.
    */
-  entityIds(def?: string): number[]
+  entityIds(def?: string): readonly number[]
 
   /**
    * Publish continuous animation intent for the render-side rig: the base

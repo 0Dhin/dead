@@ -105,22 +105,37 @@ describe('rig distance LOD', () => {
       return orig(...args)
     }) as typeof world.raycast
 
+    // Count only the rays the RIG fires — the walking pawn's own sim script
+    // raycasts every tick through the same world.raycast, and folding those
+    // in once hid a 12-rays-per-pose rig cost behind sim noise.
+    const rigFrame = (center: V3): number => {
+      const before = rays
+      rig.frame(world, 1, DT, center)
+      return rays - before
+    }
+
     // FAR: pose every frame it is offered (stride aside) and count rays.
+    let farRays = 0
     for (let t = 0; t < 24; t++) {
       walk()
-      rig.frame(world, 1, DT, [0, 1.6, 400])
+      farRays += rigFrame([0, 1.6, 400])
     }
     expect(inst.far, 'flagged far').toBe(true)
-    const farRays = rays
 
-    rays = 0
+    let nearRays = 0
     for (let t = 0; t < 24; t++) {
       walk()
-      rig.frame(world, 1, DT, [0, 1.6, 2])
+      nearRays += rigFrame([0, 1.6, 2])
     }
     expect(inst.far, 'back to near').toBe(false)
     // Near poses every frame AND probes every pose (ground + foot plants);
     // far poses a quarter as often and reuses its ground answer between.
-    expect(farRays, `far ${farRays} rays vs near ${rays}`).toBeLessThan(rays / 2)
+    expect(farRays, `far ${farRays} rays vs near ${nearRays}`).toBeLessThan(nearRays / 2)
+    // …and the far band drops the WALL probes too (ward + brace were 3 rays
+    // per posed frame at any distance — the last per-frame rays a far body
+    // paid). What survives far is the strided ground recheck alone, so the
+    // bound is absolute, not relative: 24 far frames is 6 poses, one ground
+    // recheck window, a couple of rays.
+    expect(farRays, 'far band pays no wall probes').toBeLessThanOrEqual(3)
   }, 30_000)
 })

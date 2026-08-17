@@ -20,10 +20,25 @@ export const NET: 'solo' | 'match' = 'solo'
  * constant is stale — edit sim code, run check, paste. (Replaces the old
  * codegen-time worldHash.)
  */
-export const CONTENT = 'ce243951e84778a9'
+export const CONTENT = '301c1bbf7c0f0c3c'
 
 /** World seed for the solo/local sim. */
 export const SEED = 7
+
+/**
+ * Players per match. Six is the game's own shape — a co-op survival run where
+ * everybody can be named out loud and the base has one defensible perimeter —
+ * not a platform ceiling: the DO measured 1.98 ms/tick at 319 bodies, so the
+ * hub is nowhere near its limit.
+ *
+ * Enforced in exactly ONE place — the hub's hello door, via
+ * `site/hub-config.ts` → `HubConfig.maxClients`. It counts admitted clients,
+ * covers the node entry as well as the Durable Object, and refuses with a
+ * sentence the client shows the player. Raising it is one edit here, but read
+ * ADR 0028's note on interest radii first: the filter is sized to enclose the
+ * horde's population band, not the player count.
+ */
+export const MAX_PLAYERS = 6
 
 /** Hub save path (relative to the repo root), used by the server entry. */
 export const PERSIST = 'site/data/world.json'

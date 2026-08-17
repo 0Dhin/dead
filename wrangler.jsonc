@@ -1,12 +1,15 @@
 {
-  // Cloudflare deployment for the SOLO site (site/config.ts → NET: 'solo').
+  // Cloudflare deployment for dead — the solo site AND matches, one worker.
   //
-  // There is no Worker script and no backend here on purpose. A solo game is
-  // the sim running in the player's browser, so the whole deployment is static
-  // files — and on Workers, "Requests to static assets are free and unlimited."
+  // Solo is still the cheap half and still the default (site/config.ts →
+  // NET: 'solo'): the sim runs in the player's browser, so it is static files
+  // and nothing else, and on Workers "requests to static assets are free and
+  // unlimited." Nothing below changes that — /match/* is the only path that
+  // costs anything.
   //
-  // A match deployment adds `main`, a Durable Object binding, and the hub.
-  // Nothing in the content changes — that is the Authority seam's job.
+  // Matches added `main`, a Durable Object binding and the rapier alias
+  // (ADR 0029). Nothing in the CONTENT changed to make that work; swapping
+  // the hub for a hub somewhere else is the Authority seam's whole job.
   // See docs/platform.md.
   //
   //   npm run build   → site/dist/
@@ -28,11 +31,24 @@
   // The game's address. `custom_domain` puts the hostname under wrangler's
   // ownership: deploy creates the DNS record and the cert itself, so there
   // is nothing to click in the dashboard and the domain is versioned here
-  // with everything else. dhin.dev's apex and www point at a DIFFERENT
-  // worker — a subdomain custom domain is independent of both, and deploy
-  // will refuse rather than steal a hostname another worker holds.
+  // with everything else.
+  //
+  // deadaxe.com is registered through Cloudflare Registrar, so its zone is
+  // already in this account and the APEX is ours to claim outright — a
+  // simpler case than the dead.dhin.dev subdomain this replaced, which lived
+  // in a zone whose apex and www belong to an unrelated worker. That old
+  // hostname is retired, not redirected; if it is still listed under the
+  // worker's Domains & Routes after a deploy, detach it there (wrangler is
+  // not documented to remove a custom domain dropped from this file).
+  //
+  // www is a SECOND custom domain rather than a dashboard redirect rule,
+  // deliberately: the point of this block is that a fresh account reproduces
+  // the whole deployment from this file, and half of a redirect rule would
+  // live somewhere else. Swap it for a Redirect Rule the day one canonical
+  // host matters more than that.
   "routes": [
-    { "pattern": "dead.dhin.dev", "custom_domain": true }
+    { "pattern": "deadaxe.com", "custom_domain": true },
+    { "pattern": "www.deadaxe.com", "custom_domain": true }
   ],
 
   "assets": {
@@ -40,13 +56,143 @@
     "directory": "./site/dist",
     // One HTML entry, client-side everything: unknown paths serve index.html
     // rather than a 404, so deep links and reloads land in the game.
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+    // THE LINE THAT MAKES MATCHES REACHABLE. Without it the SPA rule above
+    // wins: /match/ABCD is not a file on disk, so it would be answered with
+    // index.html — and a WebSocket upgrade handed an HTML page fails in a way
+    // that looks like a netcode bug. As an ARRAY this is surgical: only these
+    // paths run the worker, everything else stays asset-first and free.
+    "run_worker_first": ["/match/*"]
   },
+
+  // One worker for the whole game: the static client above, and the match
+  // front door below. Deliberately not two — same origin means the socket is
+  // wss://deadaxe.com/match/CODE with no second hostname, no port and no
+  // CORS, and shipping the client and the hub in ONE deploy makes a CONTENT
+  // stamp mismatch impossible in production (site/worker.ts explains why that
+  // matters). Only /match/* ever reaches it.
+  "main": "./site/worker.ts",
+
+  // One Durable Object per match, addressed by its code (ADR 0029). SQLite
+  // classes are the current default even though a match stores nothing — the
+  // storage backend is a class-creation property, and picking the legacy
+  // key-value one to save a line would be a migration to undo later.
+  "durable_objects": {
+    "bindings": [{ "name": "MATCH", "class_name": "MatchDO" }]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["MatchDO"] }
+  ],
+
+  // Rapier does not boot in workerd out of the box — neither stock build
+  // does, for two different reasons. site/rapier-workerd.ts carries the fix
+  // and the full explanation; this line is what puts it in front of the
+  // engine's import without the engine knowing (docs/platform.md).
+  "alias": {
+    "@dimforge/rapier3d-deterministic-compat": "./site/rapier-workerd.ts"
+  },
+
+  // There are no accounts yet, so nothing but this stops one client from
+  // minting codes in a loop and standing up a Durable Object — and a world —
+  // for each.
+  //
+  // A SPEED BUMP, NOT A WALL, and worth being clear-eyed about: the counter is
+  // per CLOUDFLARE LOCATION rather than global, and a spinner with a botnet
+  // routes around it entirely. What it does stop is the cheap version. The
+  // real answer is knowing who is asking — see `resolvePlayer` in
+  // site/worker.ts, which is where Privy lands.
+  //
+  // WHY 100 AND NOT 20. A player who joins twice a minute is unusual, so 20
+  // sounds generous — until the hub is down, at which point the kit's client
+  // retries every 2 s on purpose (createApp.ts: a silently-offline tab is a
+  // worse failure than a banner). That is 30 attempts a minute PER TAB, and a
+  // household with three of them would be rate-limited for being patient.
+  // 100 clears that and still costs a spinner an order of magnitude.
+  //
+  // `period` accepts only 10 or 60.
+  "ratelimits": [
+    { "name": "MATCH_LIMIT", "namespace_id": "1001", "simple": { "limit": 100, "period": 60 } }
+  ],
 
   // Worth knowing before assets grow: static assets cap at 25 MiB PER FILE
   // (100,000 files per version). A model or audio file over that ceiling is
   // the signal to move to a shared R2 asset store rather than to start
   // splitting files.
 
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // A SECOND DEPLOYMENT, for the `akuma` branch, at akuma.deadaxe.com.
+  //
+  //   wrangler deploy --env=""   → `dead`        ← branch main
+  //   wrangler deploy -e akuma   → `dead-akuma`  ← branch akuma
+  //
+  // The `--env=""` is not decoration. Once ANY environment exists here, a bare
+  // `wrangler deploy` is ambiguous and wrangler says so on every run; the empty
+  // string is how you spell "the top-level one, deliberately". Production is
+  // the last place to leave a warning that means "are you sure which Worker
+  // you just shipped to". Both spellings are in package.json as `deploy` and
+  // `deploy:akuma`.
+  //
+  // Both are built by Workers Builds from THIS repo; the two connections
+  // differ only in which branch they watch and which deploy command they run
+  // (docs/platform.md has the table).
+  //
+  // WHY A SECOND WORKER RATHER THAN A BRANCH PREVIEW, since that is the
+  // obvious idea and it is closed off twice over. Cloudflare: "Preview URLs
+  // are not generated for Workers that implement a Durable Object", and "you
+  // cannot currently configure Preview URLs to run on a subdomain other than
+  // workers.dev". We are a Durable Object host and we want a subdomain, so
+  // either sentence alone settles it.
+  //
+  // The consolation is a real one: a separate Worker means a separate DO
+  // namespace, so an akuma match and a live match cannot see each other and
+  // akuma cannot disturb production play. No client change makes that true —
+  // site/main.ts derives the hub from `location.host`.
+  //
+  // WHY THIS BLOCK REPEATS ITSELF. Wrangler inherits `main`,
+  // `compatibility_date`, `alias` and `observability` into an environment, but
+  // NOT bindings — `assets`, `durable_objects`, `migrations` and the rate
+  // limit are non-inheritable and must be restated or they are simply absent.
+  // An akuma Worker with no assets and no MATCH binding would deploy happily
+  // and fail at the first request. JSONC has no anchors; this is the cost.
+  // Keep the copies in step by hand, and re-read this note before deleting
+  // one as duplication.
+  "env": {
+    "akuma": {
+      // Explicit, though wrangler would derive the same `<name>-<env>`: this
+      // string is what the dashboard shows and what Workers Builds attaches
+      // its connection to, so it should be readable here rather than inferred.
+      "name": "dead-akuma",
+
+      // No `www`, and no apex: this is one developer's live branch, not a
+      // second front door to the game.
+      "routes": [
+        { "pattern": "akuma.deadaxe.com", "custom_domain": true }
+      ],
+
+      "assets": {
+        "directory": "./site/dist",
+        "not_found_handling": "single-page-application",
+        "run_worker_first": ["/match/*"]
+      },
+
+      "durable_objects": {
+        "bindings": [{ "name": "MATCH", "class_name": "MatchDO" }]
+      },
+      // A fresh Worker starts with no classes, so akuma needs its own v1 —
+      // this is not a copy of production's history, it is this Worker's first
+      // migration and it happens to say the same thing.
+      "migrations": [
+        { "tag": "v1", "new_sqlite_classes": ["MatchDO"] }
+      ],
+
+      // A DIFFERENT namespace_id on purpose. `namespace_id` is unique per
+      // account, so reusing 1001 would put akuma and production in one bucket
+      // and let a branch's traffic rate-limit real players.
+      "ratelimits": [
+        { "name": "MATCH_LIMIT", "namespace_id": "1002", "simple": { "limit": 100, "period": 60 } }
+      ]
+    }
+  }
 }

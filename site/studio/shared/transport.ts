@@ -36,6 +36,14 @@ export class Transport {
   private seeking = false
   private queued: number | null = null
 
+  /**
+   * Called after every stepped or REPLAYED tick. Anything the editor wants to
+   * stay true across a scrub hangs off this, because a seek is reset-and-
+   * replay: the stage is rebuilt, so per-instance render flags set from
+   * outside (the first-person pawn hide) are dropped on the way past.
+   */
+  onStep?: () => void
+
   constructor(private scene: THREE.Scene, private onLoad?: (s: Scenario) => void) {}
 
   async load(name: string): Promise<void> {
@@ -64,7 +72,7 @@ export class Transport {
       while (next !== null) {
         this.tick = next
         this.queued = null
-        await this.stage.stepTo(next)
+        await this.stage.stepTo(next, () => this.onStep?.())
         next = this.queued
       }
     } finally {
@@ -74,7 +82,10 @@ export class Transport {
   }
 
   stepOne(): void {
-    if (this.stage && this.tick < this.scenario.ticks) this.stage.stepOne(++this.tick)
+    if (this.stage && this.tick < this.scenario.ticks) {
+      this.stage.stepOne(++this.tick)
+      this.onStep?.()
+    }
   }
 
   /** Advance by wall-clock dt. Returns true if the timeline wrapped. */
@@ -92,6 +103,7 @@ export class Transport {
         return true
       }
       this.stage.stepOne(++this.tick)
+      this.onStep?.()
     }
     return false
   }

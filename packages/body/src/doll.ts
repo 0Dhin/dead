@@ -622,6 +622,17 @@ export function driveDoll(ctx: Ctx, st: PlayerState, crouch: number): void {
       // Velocities zeroed so a later wake resumes from rest instead of a
       // stale pin velocity — the exact failure dormancy-requires-stillness
       // exists to prevent, closed here at the source.
+      //
+      // Sleep is deliberately as far as this goes. The setEnabled probe
+      // (PLAN §4) was spiked here and KILLED on its own measurements
+      // (2026-08-16, same sitting, both forms): disabling hibernated parts
+      // bought rest-800 −33 % but cost crush-400 +33 % (the broadphase
+      // remove/re-insert transition, paid on every hibernate churn), and
+      // the delayed variant meant to dodge the churn measured WORSE
+      // everywhere — crush-400 +41 % and the rest win gone. Whatever
+      // enable/disable does inside this Rapier build, it is not the cheap
+      // lever the ceiling estimate assumed; a keepable version starts with
+      // understanding that, not with a flag.
       for (const [name] of layout) {
         const part = ctx.part(name)
         part.setVelocity([0, 0, 0])

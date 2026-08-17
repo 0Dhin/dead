@@ -62,6 +62,27 @@ this file's citations are ancestors' unless said otherwise).
   SAME rule the sim derive-pin pass reads; never re-derive it locally, and
   never from `st.weapon` (LOCAL-only script state; reading it here broke
   remote pairing once already).
+- **…except where a weapon TOUCHES the body**, which the streamed pin cannot
+  place: it hangs off the capsule, and the shoulder it wants is on the drawn
+  chest, which bobs/leans/blades/folds/retargets away from it (ADR 0024). A
+  weapon with a `WieldMount` gets seated by `mountWeapon` in the CHEST frame
+  before any hand solves against it, and it brings its own stance — the aim
+  blade's sign and the cheek weld are the weapon's to name, not the wielder's.
+  Three arm clamps yield to the mount weight (midline, lead-arm inward roll,
+  and the lead arm's own IK refinement pass); all three multiply by an exact 1
+  at zero, which is what keeps an unmounted grip byte-identical.
+- **FIRST PERSON is a third placement, not a correction to those two.** When
+  `frame()` is handed a `FirstPersonView` (the app's camera, when it is inside
+  somebody's head), a weapon with a `viewmodel` is placed in CAMERA space and
+  the seat is skipped — a seat is a body relationship and there is no body in
+  view to seat against (ADR 0025). `FP_ARM_BONES` draws the firing forearm and
+  hand; `FP_SUPPORT_BONES` draws the off side, and only while it is genuinely
+  on the weapon, because a free hand belongs to a body the camera is standing
+  inside and hangs around the lens.
+- **The elbow is askable for.** `solveTwoBone`'s `swivel` rotates the solved
+  elbow about the real shoulder→wrist axis and re-reads the eulers off the
+  result; zero never enters that path, so every unswiveled solve is untouched.
+  Weapons ask through `mount.leadSwivel`/`supportSwivel`.
 - **Hot path — mind allocations.** All per-frame scratch (vectors/quats/
   matrices + the lazily-built chest frame) lives on the ONE `PoseCtx`
   (`rig/ctx.ts`) the driver owns; state modules take it **by reference** —
@@ -141,7 +162,9 @@ flinch decodes the action lane's FLINCH block, combat HIT-2 — rigs WITH
 the schizo ADR 0016 seam — `ViewDef.partMaterial` extends it per PART so tyres/rims
 take their own material without repainting the hull; `overrideRot`/
 `overrideScale`, read in `writeMatrix`, are the render-only spin + world-axis
-squash seams), `cel.ts` (the stock BotW cel material + the
+squash seams; virtual instances are the rig's bones — write them through
+`setVirtualFrom` (by reference) rather than `setVirtual`'s array form, which
+allocated two throwaway arrays per bone per posed body), `cel.ts` (the stock BotW cel material + the
 normalView fix for three r185's object-space toon bug — drop the model
 when upstream fixes it; `makeCelMaterial({colorNode,rimStrength})` is the
 seam `tire.ts` reuses to stay in the toon style), `sky.ts` (the procedural sky as world-composable
@@ -150,7 +173,10 @@ parts — `SkyPalette` → pure `resolveSky` with the derived couplings
 node factories, schizo ADR 0017), `view.ts` (WebGPU-ONLY renderer behind the
 navigator.gpu door schizo ADR 0015; `defaultEnvironment` = thin composition of
 sky + fog + `defaultLights` + `defaultGrid` returning a live `Environment`
-handle; bloom post stack — `View.render()` is the frame call, never
+handle — the grid is a DEV convenience the stock composition includes and a
+world is free to drop (this one removes and disposes it, which is not the
+same as hiding it: an invisible object still rides every traversal and
+shadow pass); bloom post stack — `View.render()` is the frame call, never
 `renderer.render`; GOTCHA: `THREE.Points` is 1 px on WebGPU, use sprites.
 The `Environment` handle a world RETURNS is the reactive seam (ADR 0016):
 `update(EnvFrame)` runs every frame before the draw and `settings` puts named

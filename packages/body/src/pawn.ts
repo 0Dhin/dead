@@ -18,7 +18,7 @@ import {
   type EntityDef,
   type V3,
 } from '@schizo/engine'
-import { FALLBACK_OUTFIT, autoStow, stowedOrPinned } from './shared'
+import { FALLBACK_OUTFIT, autoStow, runAutoPickup, stowedOrPinned } from './shared'
 import { DEFAULT_PAWN_TUNING, type PawnTuning } from './tuning'
 import { deriveBodyDims, morphOf } from '@schizo/engine'
 import { pawnTakeHit } from './damage'
@@ -719,6 +719,11 @@ export function pawnEntity(
       // wielder frame + which weapon + the anim flags. Returns whether we're
       // aiming. Lean pawns skip it — st.weapon stays null, so the WIELD/HOLSTER/
       // AIM flags below all read 0.
+      // Walk over a weapon with empty hands and it is yours — BEFORE runWield,
+      // so the gun it just took is driven and pinned on this same tick rather
+      // than spending one unpinned frame on the floor.
+      if (wield) runAutoPickup(ctx, st, body, yawQ)
+
       const aiming = wield ? runWield(ctx, st, body, inp, pressed, look, fwd, yawQ, eye, crouched) : false
 
       ctx.setAnim(

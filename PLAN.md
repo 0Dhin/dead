@@ -21,30 +21,72 @@ Ordered by what gates what, not by size.
 
 ## 1 — Multiplayer, which is where the horde work was heading
 
-- [ ] **Hordes in a match** — horde plan phase 6, deliberately not started.
-      Two halves: interest management (`collectOwnedStates` grows a per-client
-      filter — phase 2's active set already IS the natural interest set), and
-      quantizing the single-part common case, which is joint-safe by
-      construction where the 13-part pawn was not. Wants its own netcode ADR.
-      → [docs/horde.md](docs/horde.md) phase 6
+- [x] **Hordes in a match** — DONE (horde plan phase 6, ADR 0028): per-client
+      interest with hysteresis at the hub (collect once, encode per client;
+      freeze-never-despawn; the untrimmed corrective for bodies that moved
+      unwatched), the v8 quantized-single part (~67 → ~32 B for the
+      hibernating common case; multi-part stays exact — the v7 rule holds),
+      the remote-hold motor cache and the silent-stream freeze in
+      `deriveRemoteState`. Pinned by `packages/server/test/interest.test.ts`,
+      `packages/engine/test/state-quant.test.ts`,
+      `site/test/horde-online.test.ts` and — the one that matters —
+      `site/test/match-world.test.ts`, two players in the SHIPPED world;
+      measured by the opt-in `site/test/horde-net-bench.test.ts`.
+      Radii (100/115 m) await the live two-tab check.
+      **It shipped broken first:** the encoding flag rode the part count's
+      high bit, the world's 153-part scenery entity set that bit itself, and
+      the snapshot lane died for every client in a match (joins fine,
+      nothing moves). Fixed same day; ADR 0028 and STATUS carry the
+      post-mortem, and the coverage gap it exposed — every online test built
+      a toy world — is closed by the match-world suite.
 - [ ] **Joint-safe part quantization for the PAWN.** Protocol v7 retreated to
       exact f32 after v6 blew up live on jointed assemblies. Re-attempting it
       means kinematic remote bodies or assembly-relative encoding — an ADR's
       worth of design, not a codec tweak.
       → `packages/engine/src/net/state.ts`, the post-mortem at the top
-- [ ] **Play it over the real internet.** Everything is localhost-verified.
-      RTT, jitter and loss have never been in the loop.
+- [ ] **Play it over the real internet.** The latency-domain DESIGN gap is
+      closed: real players reported "all kinds of problems" and the cause
+      measured out as the fixed 3-tick run-ahead collapsing past ~66 ms RTT
+      (100 % of input frames late, 15–20 corrections/s — constant
+      rubber-banding). Protocol v9 adapts run-ahead and the op margin to the
+      measured connection ([ADR 0030](docs/decisions/0030-input-timing-adapts-to-the-measured-connection.md)),
+      pinned by `site/test/net-latency.test.ts` at 0–200 ms ± jitter — but
+      that is still a SIMULATED pipe. Two people in two cities is the test,
+      the dev panel's new `ping` readout is how they report it, and the
+      100/115 m interest radii remain unmeasured against real geography.
 
 ## 2 — Ship it
 
-- [x] **First deploy** — DONE. The solo site is live at
-      **https://dead.dhin.dev** as static assets, custom domain and cert
-      owned by `wrangler.jsonc`. Verified by fetching it: 200, and the
-      shipped bundle carries the current CONTENT stamp.
-- [ ] **The MatchDO.** ~100 lines over the recipe: hibernatable sockets →
-      `hub.connection`, alarm loop → `hub.pump`, `ctx.storage` → `HubPersist`,
-      plus the rapier-workerd shim. *Done when: two tabs anywhere join it.*
-      → [docs/platform.md](docs/platform.md)
+- [x] **First deploy** — DONE. The solo site went live as static assets,
+      custom domain and cert owned by `wrangler.jsonc`.
+- [x] **The domain is deadaxe.com** — DONE in config. Apex + www as custom
+      domains; `dead.dhin.dev` retired, not redirected.
+      **Live and verified**, and it settled a question the Cloudflare docs
+      dodge: `wrangler deploy` DOES detach a custom domain dropped from the
+      config, DNS record and all — `dead.dhin.dev` is NXDOMAIN, no dashboard
+      cleanup needed.
+- [x] **Connect Workers Builds** — DONE, both Workers: `dead` ← `main` →
+      deadaxe.com, and `dead-akuma` ← `akuma` → akuma.deadaxe.com. Each runs
+      `npm run green` before the build, so a red commit can land on a branch
+      but cannot deploy. → [docs/platform.md](docs/platform.md)
+- [x] **The MatchDO** — DONE, [ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md).
+      One DO per match code, hibernatable sockets → `hub.connection`, a 4 ms
+      pump loop → `hub.pump`, the rapier-workerd shim, a 6-player cap at two
+      doors, the Privy seam shaped but empty, and a rate limit on match
+      creation. No persistence: a match is one run.
+      *Done when: two tabs anywhere join it* — **two Chrome tabs did**, on
+      `wrangler dev`, seeing each other's pawns.
+- [x] **Deploy the match path and read the clock probe** — DONE, and the
+      answer is the good one: `250 pumps, wall 996 ms, nominal 1000 ms`. The
+      production clock is not frozen, so the fallback never fires in a
+      populated match. A real two-client match on Cloudflare held 19.7 Hz
+      snapshots. → ADR 0029, "The clock is ours, not the wall's"
+- [x] **Redeploy** — DONE. Live carries the review round; verified by filling a
+      match past its cap in production (6 admitted, 2 refused with the reason).
+      → STATUS, "THE REVIEW ROUND"
+- [ ] **Wire `zombie/attack2.mp3` and `attack3.mp3`, or delete them.** Three
+      attack variants shipped, one is imported. Random variation is the
+      obvious intent and a feel call, not a cleanup.
 - [ ] **A second site**, and this is the one that actually tests the kit. Copy
       it, delete the content folders, build a different game. The altitude
       rule, copy-portability and the `@schizo/*` boundary are all hypotheses
@@ -151,6 +193,10 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       and deferred: a VRM breaks dismemberment, a GLB keeps it, and the
       reserved `RigRenderer.skinnedBones` seam is the path that gets both.
       → STATUS, "The pawn"
+- [ ] **Zombie vocalizations — the horde is silent.** The pawn has `hurt.wav`
+      and the weapons fire/reload; a zombie has no groan, no swipe hit, no
+      death. Content-only when picked up (audio beside the entity folder),
+      and it needs ears on real speakers, not a headless pass.
 - [ ] **Combat feel, in the doc's own order** — real gun recordings first
       (content-only, ranked the single biggest available win), then muzzle
       light + shell casings + slide cycling, then hitmarker/kill confirm +
@@ -158,6 +204,53 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       inertia + a rifle recoil pattern. **Manual reload is done** — what is
       left of it is the off-hand magazine fetch and the slide, both rig work.
       → [docs/combat-feel.md](docs/combat-feel.md)
+- [x] **An elbow POLE for `solveTwoBone`** — DONE, `swivel`, and done TWICE:
+      the first one rotated about bone-space Y, which is not a pole and only
+      worked on limbs that happen to lie near Y. It is Rodrigues about the
+      shoulder→wrist axis now. Zero is bit-for-bit the old solve either way,
+      so the goldens never moved.
+      → [ADR 0024](docs/decisions/0024-a-weapon-seats-on-the-body.md)
+- [x] **A first-person VIEWMODEL** — DONE, `WieldSpec.viewmodel`, plus the
+      conditional support arm. Both weapons clear the near plane and the
+      crosshair in every stance.
+- [ ] **First person still has no viewmodel FOV or depth scale**, which are the
+      two that stop a weapon poking through a wall: it is placed in front of the
+      CAMERA and nothing keeps it in front of the WORLD. Current practice
+      favours a per-vertex scale in the material over a second render pass, and
+      `ViewDef.partMaterial` is the seam. First-person sway at its own amplitude
+      is the third. → [docs/weapon-hold.md](docs/weapon-hold.md)
+- [ ] **Wearables have no assist and no automatic path.** Picking up got easy
+      for WEAPONS; `nearestLoosePickup` is deliberately wieldable-only because
+      there is no wearable content to test against yet. When the backpack/hat
+      folder lands, decide whether `attach` items join it.
+      → `packages/body/src/shared.ts`
+- [ ] **Nothing tells you a weapon was picked up automatically.** The gun
+      appearing is its own feedback and may well be enough; worth a look once
+      somebody plays it, alongside the `gearDenied` notice that already exists.
+- [ ] **The one-handed pistol carry has had no pass.** Only the aimed pose was
+      worked; `deagle hold` t 200–240 shows the carry and nobody has looked at
+      what the free arm is doing. → [docs/weapon-hold.md](docs/weapon-hold.md)
+- [ ] **Every hand on every weapon is the same four numbers.** `HAND_PISTOL`
+      poses lead and support alike on both guns; a magwell grip, a forend grip
+      and a pistol's support wrap are three different hands.
+- [ ] **The weapon HANDLING verbs are still pose lerps.** `ACTION_FIRE` and
+      `ACTION_RELOAD` have exactly one consumer each — audio. The `mag`, `bolt`
+      and `knob` bones never move, the off hand never leaves the weapon to fetch
+      a magazine, and the draw is a 16-tick lerp from wherever the gun was
+      lying. The mount fixed where the rifle IS; this is what it DOES. Content:
+      a `pose: 'custom'` driver in the rifle's own folder (which would also be
+      that hook's first consumer anywhere in the repo).
+      → [docs/weapon-hold.md](docs/weapon-hold.md)
+- [ ] **Breathing should start in the body.** The aimed weapon wanders on a
+      `dSin` applied to the GUN (`AIM_SWAY`); now that the seat rides the chest
+      it should be a slow chest rise the weapon follows. A sim↔render pair —
+      move the wander out and cut `AIM_SWAY` to match — rather than a second
+      wobble stacked on the first. → [docs/weapon-hold.md](docs/weapon-hold.md)
+- [ ] **The aim raise is a lerp.** `mountBlend` eases linearly into the
+      shoulder; a weapon coming up should overshoot slightly and settle.
+- [ ] **Nobody shifts their weight.** Legs straight and parallel in every
+      stance. Contrapposto is the cheapest remaining win on the whole figure
+      and it is not weapon-specific.
 - [ ] **Let a replica SEE a reload.** The reload pose is holder-only, like
       `hipW` and recoil: a teammate's reload is audible and invisible. The
       derive path is fed the wielder's replicated animFlags and nothing of the
@@ -179,25 +272,35 @@ All of these are gated on §0 telling us which half of the frame is actually
 the wall. → [docs/horde-procgen.md](docs/horde-procgen.md) part 6 has them
 ranked by what a player would notice, with the dependencies made explicit.
 
-- [ ] **The 12–20 m depth blind spot** — the residual left by the 2026-08-15
-      `trailDist` fix, and the largest remaining horde cost. A body inside
-      `sleepDist` but outside `SENSE_RANGE` reports `ranksAhead: 0` whatever
-      is in front of it, because ranks are a by-product of the gaze ray and
-      the gaze stops at 12 m — so the crowd rule that makes a crush cheap is
-      switched off for the whole arrival band. Wants a rank estimate that
-      costs no ray (phase 1's `ctx.peers` hash already holds the positions).
-      **Eyes before code:** a body at 15 m is big enough that popping its
-      doll may read. → [docs/horde.md](docs/horde.md), the approach section
-- [ ] **Give `st.seen` its second meaning a second flag.** It is written by
-      the Director for NAVIGATION and read by the LOD as a VISIBILITY
-      promise, and conflating them has now produced three horde-scale
-      regressions. Cheap to split; do it the next time either side changes.
+- [x] **The 12–20 m depth blind spot** — DONE: `estimateRanks` (creature
+      kit) counts the corridor toward the viewer off `ctx.peers` — no ray —
+      on the gaze cadence, feeding the same `hidden` rule. Measured on the
+      new `arc` bench scene (the Director's own pack-in-an-arc geometry;
+      the old `approach` RING is the one shape depth cannot help and sat
+      flat, which is why the scene pair now exists): arc-100 mean 4.42 →
+      3.46 ms (−22 %), p95 12.83 → 8.53 (−34 %), hib 15 → 50 of 100.
+      **Eyes still owed:** a body at 15 m is big enough that its doll
+      popping may read — the corridor is deliberately capsule-narrow so the
+      safe error is under-sleeping; tighten before reverting if it shows.
+- [x] **Give `st.seen` its second meaning a second flag.** DONE — `st.trail`
+      carries the LOD's visibility promise, `st.seen` stays navigation; the
+      writers set both, the lifecycle is pinned by the two-flags describe in
+      `site/test/horde.test.ts`. Split precisely so the depth-blind-spot work
+      above can diverge them without a fourth regression.
 - [ ] **GPU per-instance culling / indirect draw** — funds the two below
 - [ ] **A render-only far horde on the GPU** — "endless" you can see
 - [ ] **Far-tier pose in a compute shader**
 - [ ] **Far-tier bone LOD** past 50 m — needs eyes before it needs code
-- [ ] **The `setEnabled` probe** (five lines), then its phase only if the
-      probe holds and the sweep still says the sim is the wall
+- [x] **The `setEnabled` probe** — PROBED AND KILLED on its own measurements
+      (2026-08-16, both forms, one sitting). Disable-on-hibernate: rest-800
+      −33 % (14.1 → 9.5 ms) but crush-400 **+33 %** and driving +18 % — the
+      broadphase remove/re-insert transition is a real cost and a crush
+      CHURNS hibernation. Disable-after-90-thinks (meant to dodge the
+      churn): worse everywhere, crush-400 +41 % and the rest win gone.
+      Whatever enable/disable does inside this Rapier build is not the
+      cheap lever the 4 ms ceiling assumed; the post-mortem lives on the
+      hibernate entry in `packages/body/src/doll.ts`. A future attempt
+      starts by profiling Rapier's setEnabled itself, not with a flag.
 - [ ] **Update-range instance uploads** — measure before building
 - [ ] **Phase 2's two leftovers:** wanderers as sector COUNTS, and spawn
       visibility as a real occlusion test rather than a distance

@@ -41,10 +41,28 @@ import { rifle } from './fixtures/weapons/rifle'
  * shared scenarios or retire it with an ADR line — never loosen digests.
  */
 
+/**
+ * The shipped tuning, with AUTOMATIC PICKUP off.
+ *
+ * Parity is a claim about the shared POSE pipeline — run both pawns through one
+ * script and the bones must agree. It is not a claim that the two pawns BEHAVE
+ * alike, and since 2026-08-16 they deliberately do not: the live pawn takes a
+ * weapon it walks over with empty hands, and the frozen fixture predates that
+ * by months. Left on, `wield + fire` diverges 0.28 rad at t90 for the honest
+ * reason that one pawn is holding a deagle and the other is still walking
+ * toward it, which tells you nothing about whether they POSE the same.
+ *
+ * So the behaviour is neutralised here, in one line, rather than the scenario
+ * being dropped — the wield pipeline is exactly the half of this suite worth
+ * keeping, and it matches bit for bit once both pawns pick the gun up on the
+ * same tick.
+ */
+const LIVE_TUNING = { ...DEFAULT_PAWN_TUNING, AUTO_PICKUP_RANGE: 0 }
+
 const liveRegistry = (): Registry => {
   const r = new Registry()
   for (const [name, def] of Object.entries(entities))
-    r.register(name, name === 'player' ? pawnEntity(DEFAULT_PAWN_TUNING, { wield: true }) : def)
+    r.register(name, name === 'player' ? pawnEntity(LIVE_TUNING, { wield: true }) : def)
   // The wield+fire scenario stages the frozen weapon fixtures (same defs the
   // stage's default registry adds — there is no live/frozen weapon pair).
   r.register('deagle', deagle)
@@ -98,7 +116,10 @@ describe('shipped pawn ≡ frozen fixture (golden parity)', () => {
   // pipeline, and a scenario the fixture cannot physically perform is
   // outside it. They earn their coverage in the body package's own get-up
   // suites instead.
-  for (const scenario of SCENARIOS.filter((s) => s.group !== 'Knockdown')) {
+  // …and `studioOnly` scenarios sit it out for the sibling reason: they are
+  // built for the eye, not for lockstep, and their parity claim is carried by
+  // a tighter scenario running the same pipeline (see Scenario.studioOnly).
+  for (const scenario of SCENARIOS.filter((s) => s.group !== 'Knockdown' && !s.studioOnly)) {
     it(`${scenario.name} — bone parity within one rounding step`, async () => {
       const fixture = await runSamples(scenario, false)
       const live = await runSamples(scenario, true)

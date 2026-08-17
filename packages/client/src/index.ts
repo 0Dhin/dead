@@ -21,7 +21,7 @@ export { deleteTool } from './tools/delete'
 // Render internals — exposed for tests, custom visuals, and the anim system's
 // M5 generalization; interfaces below this line are less stable.
 export { PrimPools, entityBounds, sampleBodyPose } from './render/pools'
-export { RigRenderer, fitGearOffset, type AttachFrame } from './render/rig'
+export { RigRenderer, fitGearOffset, type AttachFrame, type FirstPersonView } from './render/rig'
 export { LampSync } from './render/lamps'
 export { ModelSync } from './render/models'
 export { AudioSync, emitterFrame, type EmitterSignals } from './render/audio'

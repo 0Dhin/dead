@@ -70,7 +70,10 @@ describe('boarding puts your hands away', () => {
     // mid-air at hand height. Getting into a truck dropped your rifle on the
     // tarmac, every time, and nothing said so.
     const { world, seq, truck, pawn, run } = await setup()
-    const GUN = seq.spawn('deagle', [3, 0.5, 3], qIdent(), 0)
+    // Well clear of the pawn's own spawn: a weapon within reach of empty hands
+    // is taken automatically now (AUTO_PICKUP_RANGE), and these two want it on
+    // the BELT, geared by the op below, not snatched off the floor first.
+    const GUN = seq.spawn('deagle', [3, 0.5, 9], qIdent(), 0)
     run(60)
     seq.submit({ t: 'gear', id: pawn, slot: 'hipR', item: GUN })
     run(10)
@@ -94,7 +97,10 @@ describe('boarding puts your hands away', () => {
     // its lens glowing on your hip the whole drive. `WielderCtx.stow` tells the
     // item it is being put away and the deagle turns itself off (ADR 0023).
     const { pawn, world, seq, truck, run } = await setup()
-    const GUN = seq.spawn('deagle', [3, 0.5, 3], qIdent(), 0)
+    // Well clear of the pawn's own spawn: a weapon within reach of empty hands
+    // is taken automatically now (AUTO_PICKUP_RANGE), and these two want it on
+    // the BELT, geared by the op below, not snatched off the floor first.
+    const GUN = seq.spawn('deagle', [3, 0.5, 9], qIdent(), 0)
     run(60)
     seq.submit({ t: 'gear', id: pawn, slot: 'hipR', item: GUN })
     run(10)

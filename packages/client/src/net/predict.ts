@@ -21,12 +21,13 @@ import type { EntityStateMsg } from '@schizo/engine/net'
  * collision with another player's entity, an input frame applied at a
  * different tick under latency.
  *
- * Known wart, documented in docs/netcode.md: the server applies each
- * client's FRESHEST input frame (latest-wins), so under real latency an
- * input edge lands a few ticks later server-side than it did in the
- * prediction — a small transient delta at every input change, absorbed by
- * the error bank. The exact fix (client runs ahead, server buffers inputs
- * by stamped tick) is future work.
+ * Input timing is the load-bearing assumption: frames must ARRIVE at the
+ * hub before their stamped tick steps, or the hub falls back to latest-wins
+ * and every input change diverges the two sims. v7 bought that with a fixed
+ * 3-tick run-ahead (LAN-only, measured broken past ~66 ms RTT — constant
+ * corrections at internet latency); v9 adapts the run-ahead to the hub's
+ * measured arrival lead (net/runahead.ts, ADR 0030), so this class stays
+ * quiet at any RTT the cap covers.
  */
 
 /** Ignore deltas below this — float noise + interpolation dust, not

@@ -5,32 +5,738 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-15.** `dev` and `main` are **the same commit**, and **the solo site is
-LIVE at [dead.dhin.dev](https://dead.dhin.dev)** — static assets on Workers,
-custom domain owned by `wrangler.jsonc` — **serving this tree**, CONTENT
-`ce243951e84778a9`, verified by fetching it (200, and the shipped bundle carries
-that stamp). **803 tests** passing across six suites (+6 opt-in skipped),
-typecheck + check clean, goldens byte-identical, golden-parity 18/18.
+**2026-08-16 (latest, branch `multiplayer`).** **The multiplayer polish
+round: the contact lane + the visible reload
+([ADR 0031](docs/decisions/0031-the-contact-lane-and-the-visible-reload.md)),
+on top of protocol v9's adaptive input timing
+([ADR 0030](docs/decisions/0030-input-timing-adapts-to-the-measured-connection.md)).**
+Remote players stream at tick rate now, a teammate's reload is visible, and
+the hunt found a latent claim/spawn race silent since v7. **871 tests**
+passing across six suites (+8 opt-in skipped: the two benches and their
+kin), typecheck + check clean. This tree stamps **`301c1bbf7c0f0c3c`**
+(the weapons grew a replicated RELOAD flag — sim-domain content moved).
+Matches run in a Durable Object at deadaxe.com
+([ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md)).
 
-The stamp moved twice more today — the RELOAD verb and then the magazine's move
-into `weapons/kit.ts` — so **a hub or a tab still up wants a restart**; the door
-refuses a stale build on purpose. **Protocol v7**, unchanged throughout
-(exact-f32 parts — the v6 quantization was reverted; see net/state.ts).
+**The match work moved the stamp not at all** — hosting the world somewhere
+else is not a change to the world, and that is the point. It moved because
+this landed on top of the SFX round (`e482552`), which touched
+`content/creatures/zombie/entity.ts`. That commit reached `main` **red**: a
+stale CONTENT stamp and three `noUnusedLocals` errors in `render/fx.ts`
+(constructor parameter properties nothing ever reads). Both fixed here, which
+is also the first evidence that the green gate does its job — Workers Builds
+would have refused to deploy it.
 
-**This deploy went by hand** (`npm run deploy`, which is documented but not the
-norm) because Workers Builds had not shipped the push after twelve minutes and
-the site was still serving the previous bundle. The gate was not skipped, only
-moved: `npm run green` is exactly what the pipeline runs before it builds, and
-it ran here first. **Worth a look at the Workers Builds history** — if it landed
-late it will simply have re-deployed the same commit, and if it did not run at
-all that is the thing to fix, since the automatic path is the one with the gate
-welded on.
+**Deployed, and `main`/`dev` are level with it** — including the review round
+below. Verified on the live site by filling a match past its cap: six
+admitted, and the seventh and eighth refused with **`match full (6/6)`**, the
+sentence rather than a status code. The sixth client sees 6 players. The clock
+probe reads `wall 996 ms / nominal 1000 ms` again, unchanged by moving the
+loop's start. It went by hand — the fourth in a row — and this time
+we know why: **Workers Builds is not connected and never was** (below). That
+is now the largest process gap in the repo.
+
+**Protocol v8** is unchanged (ADR 0028). The horde review round below is still
+the previous session's, still accurate.
+
+> **The content-altitude guard is back ON.** It was left off from the previous
+> session's framework work; `npm run guard:on` ran at the start of this one,
+> and this session's framework writes were approved one at a time, which is
+> the intended shape.
 
 > **The largest owed item in the repo is EYES.** Everything from the horde
 > plan's phase 2 onward — the Director, the loiter, the flow field, the
 > population geography, dismemberment, wound gait, the gun poses, the
 > flashlight, the whole post stack and the new sky — is headless-green and
 > mostly unwatched. See **Owed to eyes** below; it front-runs everything.
+
+---
+
+## THE POLISH ROUND — the contact lane, the visible reload, and the race they found
+
+**2026-08-16 (this session) · [ADR 0031](docs/decisions/0031-the-contact-lane-and-the-visible-reload.md) · rides protocol v9, no wire-format change.**
+
+Asked for as "make it feel premium" after v9 landed well; two targeted
+upgrades to what players actually look at:
+
+- **The contact lane.** Other clients' pawns + possessed entities stream
+  EVERY tick (`HubConfig.pawnRate`, default on, `false` restores the old
+  wire) between the 20 Hz snapshots — a remote player carries ~2 ticks less
+  latency and the stream puppet's interpolation window all but closes (it
+  already spans the ACTUAL sample gap, so nothing needed retuning). Your own
+  pawn/possessions stay at 20 Hz (the predictor lanes are untouched), the
+  horde never rides it, a lone client sends nothing. ~30 KiB/s per remote
+  pawn per client, bounded by the player cap.
+  → `packages/server/test/pawn-lane.test.ts`
+- **The visible reload.** A teammate's reload was audible and invisible
+  (the pose weight needs the magazine countdown — script state, never on
+  the wire). The guns now stream a RELOAD level on their own animFlags (the
+  flashlight-latch trick), and the derive path reads it back through the
+  new `WielderCtx.itemFlags` — present ONLY on derive calls, deliberately
+  not a Ctx read (wire-arrival ticks differ per replica; a neutral script's
+  sim state reading them would desync). The remote gun swings to the
+  magwell and back; the rig's hands follow for free.
+  → `site/test/reload-remote.test.ts`, driven through the REAL route
+  (spawn → auto-pickup → fire → R), which is how it found:
+- **A claim can outrun its spawn — latent since v7, guaranteed under v9.**
+  Clients simulate ahead of the hub clock, so a script that takes a
+  just-spawned entity (auto-pickup of a dropped gun) sends `reqClaim`
+  BEFORE the hub applies the spawn op. The hub's `!ent` guard dropped it
+  silently, and `takeAuthority`'s optimistic latch is one-shot — the
+  replica held a phantom forever and stopped applying the gun's stream. The
+  hub now schedules a claim naming a PENDING spawn just behind that spawn,
+  gated on the spawn's owner so nobody can pre-claim someone else's.
+- **One pinned test re-read, with its cause verified:** the walking-remote
+  continuity suite's zero-backward-yank bound assumed 20 Hz smearing. The
+  hub ITSELF steps a full-tone parked doll part ~0.38 m in one tick when
+  the walking capsule's re-seat wakes it (measured hub-side at the exact
+  yank tick); at 20 Hz that snap interpolated below the 0.25 m threshold —
+  the old zero was partly the low-pass. The lane delivers hub truth raw;
+  the render never shows it (tone all-1 bodies are unread). Bound is now
+  ≤ 6 — a packet-artifact regression measures 100+, and still fails loudly.
+
+**Not verified: the feel.** Neither the tighter contact nor the remote
+reload has been WATCHED in a live two-tab match, and the contact lane's
+bandwidth on a weak link is unmeasured (`pawnRate` is the dial).
+
+---
+
+## MULTIPLAYER OVER THE REAL INTERNET — the cliff, measured and closed
+
+**2026-08-16 (this session) · [ADR 0030](docs/decisions/0030-input-timing-adapts-to-the-measured-connection.md) · protocol v9.**
+
+Reported as "other players can join but we're experiencing all kinds of
+problems" — the first real-geography players, hitting PLAN §1's open item
+("RTT, jitter and loss have never been in the loop"). The whole netcode was
+loopback-verified; a lag-pipe harness around the REAL stack (hub, Predictor,
+JitterBuffer, ClockEstimator, session ordering) found one dominant cause:
+
+**The fixed 3-tick run-ahead collapses past ~66 ms RTT.** The clock estimate
+trails the hub by one-way latency (no RTT compensation existed — v4 deleted
+it), so past the cliff **100 % of input frames arrive late**, tick-exact
+input silently degrades to latest-wins, and the predictor corrects the pawn
+on nearly every snapshot: 59 corrections/10 s at 90 ms, 147 at 120 ms, 198 —
+every snapshot — at 200 ms, each a 2–11 cm warp. Continuous rubber-banding
+while moving and turning, on any real connection; joins unaffected (the op
+lane's margins are generous), which is exactly why it presented as "joining
+works, playing is a mess".
+
+**The fix is two feedback loops on observed quantities, no latency model**
+(ADR 0030 has the design and the rejected alternatives):
+
+- **Adaptive run-ahead** (`client/net/runahead.ts`): the hub reports each
+  client's min input-arrival lead in the new pong; the client slews to keep
+  it in [2, 7] ticks. Floor 3 = the v8 LAN timeline exactly; cap 20; seeded
+  from the hello→welcome RTT so a fresh joiner starts right. Self-inflicted
+  catch-up bursts (join, resync, >4 ticks/frame) taint their report window —
+  acting on one latched a permanent +2 in the first cut.
+- **Adaptive op stamp margin** (hub): clients report min op-arrival slack in
+  the ping; the hub widens its margin (floor 6, cap 24) so ops stay
+  tick-exact for the client running furthest ahead, decaying 0.5 t/s when
+  every fresh report is comfortable. The caps are a PAIR: an 18-tick margin
+  cap saturated 3 ticks short at 200 ± 40 and left every op permanently
+  late — the cap must cover run-ahead's cap plus delivery jitter (~21 t
+  measured).
+- **RTT is finally measured** (ping echoes `sent`, 1 s cadence) — the dev
+  panel now shows `ping Nms · ahead Nt`. Before this a player could not
+  correlate "feels broken" with their connection.
+
+Pinned by `site/test/net-latency.test.ts` — the only online suite that is
+NOT loopback: RTT 0 (byte-for-byte v8, run-ahead at the floor, 0
+corrections), 120 ms (0 late frames, 0 corrections, 0 late ops — pre-fix:
+147 corrections), 200 ± 40 (corrections ≤ 8 vs pre-fix ~198), and a mixed
+LAN + 200 ms lobby (neither degrades the other). `runahead.test.ts` pins the
+controller as a pure regulator. Protocol 8 → 9 at the door; CONTENT stamp
+unmoved (no sim change); ENGINE_VERSION unmoved (no trajectory change).
+
+**Not verified: real geography.** The pipe is simulated. Two people in two
+cities is still the test (PLAN §1), now with a ping readout to report with.
+The interest radii (100/115 m) also remain unfelt over distance.
+
+---
+
+## THE PIPELINE EXISTS NOW — and akuma has its own live game
+
+**2026-08-17.** Workers Builds is connected, twice, to `0Dhin/dead`:
+
+| | `dead` | `dead-akuma` |
+|---|---|---|
+| Branch | `main` | `akuma` |
+| Serves | deadaxe.com + www | **akuma.deadaxe.com** |
+| Build → deploy | `npm run green && npm run build` → `npx wrangler deploy --env=""` | same build → `npx wrangler deploy -e akuma` |
+
+Both run the full bar BEFORE the build, so a red commit can land on a branch
+and still cannot reach a live site. That gate is the ordering of two commands,
+not a GitHub setting — which is the only reason it is dependable here, because
+**GitHub branch protection is unavailable on this repo**: it is private on a
+free personal account, and the API answers *"Upgrade to GitHub Pro or make this
+repository public."* (Worth knowing even with Pro: required status checks only
+block PR *merges*, never direct pushes. Only "require pull requests" does that.)
+
+**akuma is a second WORKER, not a branch preview, and that was forced.**
+Cloudflare does not generate preview URLs for Workers implementing a Durable
+Object, and preview URLs cannot live on a subdomain other than workers.dev.
+Either sentence alone rules it out. `wrangler.jsonc` grew an `env.akuma` that
+restates every non-inheritable binding — an environment inherits `main`,
+`compatibility_date`, `alias` and `observability`, but **not** `assets`,
+`durable_objects`, `migrations` or the rate limit, and a Worker missing those
+deploys happily and fails on first request.
+
+The consolation is the good part, and it was **verified rather than assumed**:
+a separate Worker means a separate DO namespace, so the same match code on the
+two hosts is two different worlds.
+
+```
+  deadaxe.com/match/ISOL27        → client 1, sees 1 player
+  akuma.deadaxe.com/match/ISOL27  → client 1, sees 1 player
+```
+
+Also fixed while here: once any environment exists, a bare `wrangler deploy` is
+ambiguous and wrangler warns on every run. Production is the last place to
+leave that standing, so `npm run deploy` is `--env=""` now, with `deploy:akuma`
+beside it.
+
+### The gate was tested by breaking it on purpose
+
+Claiming a pipeline gates is cheap. So a commit with a deliberately stale
+CONTENT stamp — **the exact shape of the failure that motivated all of this** —
+went to `akuma` and the whole cycle was watched:
+
+| Push | Check run | Deployed? |
+|---|---|---|
+| green (`0a780bc`) | `dead` + `dead-akuma` **success** | yes, both |
+| **red** (`c1dd2f6`, stale stamp) | `dead-akuma` **failure** | **no — version unchanged** |
+| revert (`c6646de`) | **success** | yes |
+
+While the red build was failing, the live akuma client still carried the good
+stamp and carried the bad one zero times. And the first green push produced a
+`Workers Builds: dead` check run **7 seconds** after the push, where the count
+had been zero for the life of the repository.
+
+Matches were then played on the artifact the PIPELINE deployed, not the one
+deployed by hand — same code on both hosts, two separate worlds.
+
+---
+
+## THE MATCH IS A DURABLE OBJECT — and the game is deadaxe.com
+
+**2026-08-16 (this session) · [ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md).**
+
+PLAN §2's oldest open item is closed. One Durable Object per match code;
+`getByName(code)` routes everyone holding it to the same live instance
+anywhere on earth, and that is the entire matchmaker. `deadaxe.com/?match=CODE`
+is the whole join protocol.
+
+**It works, and it was watched working.** Two Chrome tabs on `wrangler dev`,
+one code, each seeing the other's pawn stood on the platform. A scripted probe
+alongside it measured the parts a screenshot cannot:
+
+| Measured on workerd | Result |
+|---|---|
+| Hub boot inside the DO (rapier wasm and all) | **37–39 ms** (the spike said 47) |
+| Snapshots to each client over 3 s | **59** — the designed 20 Hz, exactly |
+| Sim clock advance over 3 s | **176 of ~180 ticks** (the rest is the probe's own 4 Hz sampling quantum) |
+| Capacity: 8 joins against a cap of 6 | **6 admitted, 2 refused** at the hub's door, with the reason |
+| A client killed WITHOUT a close frame | seat freed in **under 1 s** |
+
+### What is new, and where
+
+`site/hub-config.ts` is the important file, not the exciting one: the world's
+policy now lives once, imported by BOTH the node entry and the DO. When it was
+inline in `server.ts` the DO would have arrived with a copy, and the first
+divergence — a spawn radius, a protected def, the interest radii — would have
+shipped as "it plays differently online" with nothing to grep for.
+
+Around it: `site/worker.ts` (the front door — code validation, the Privy seam,
+the rate limit), `site/match-do.ts` (sockets, the pump loop, the cap),
+`site/rapier-workerd.ts` (the shim the spike designed), `site/workers.d.ts`,
+and a Multiplayer menu tab that mints a code and hands you the link.
+
+**One property worth naming:** the client and the hub now ship in the SAME
+deploy, so a player cannot be served one build and dial another. The
+CONTENT-stamp door is unreachable in production — it guards local dev, where
+the hub and the browser are two processes you restart by hand.
+
+### THE REVIEW ROUND — five real findings, and the code got smaller
+
+A read-back over the whole change, looking for what was wrong rather than for
+reassurance. **858 tests** now (+3).
+
+- **Refusals never reached the player, and never had.** The hub's hello door
+  writes sentences meant to be read — "match full (6/6)", "world content
+  mismatch …" — and `connectOnline` threw every one away: its welcome handler
+  returned early on any non-welcome message, so the close that followed
+  surfaced as "MATCH SERVER UNREACHABLE — start the hub". Advice that is
+  actively wrong for somebody whose hub is fine and simply has no seat. It
+  survived because until capacity existed, every refusal was a developer's own
+  stale tab; a full match is the first one an ordinary player can hit. Fixed
+  with `onRefused`, and the app now says MATCH REFUSED with the reason.
+  → `client/test/session-refusal.test.ts`
+- **The player cap had two doors, and the cheap one had a hole.** The DO also
+  returned a 409 before the upgrade. `ctx.getWebSockets()` counts every
+  accepted socket, hello or not — so a handful that never introduce themselves
+  would lock a match its friends are trying to join, which is precisely what
+  the hub's "count ADMITTED clients" comment exists to prevent. Deleted. One
+  gate, and it is the one that answers in words.
+- **A silent socket held a match open forever.** The pump loop started on
+  connect, and a timer is what keeps a Durable Object resident — so anything
+  that connected and then said nothing billed ~0.56¢/hour indefinitely, with
+  the hub's idle sweep structurally unable to see it (it drops ADMITTED
+  clients; that socket never became one). The loop now starts on the first
+  inbound message. No second timeout policy to drift beside the hub's, and a
+  truer statement besides: the sim runs because somebody is playing.
+- **A failed hub boot wedged a match code permanently.** `ensureHub` latched
+  the promise and never cleared it on rejection, so one bad boot meant every
+  later join awaited the same rejected promise until the DO happened to be
+  evicted. Now cleared in a `catch`.
+- **13 MB of duplicate audio.** `content/world/ambience.mp3` was byte-identical
+  to `content/creatures/director/ambience.mp3` and imported by nothing. Gone.
+  (`zombie/attack2.mp3` and `attack3.mp3` are still unimported — 32 KB, and
+  clearly three variants with one wired, so that is an unfinished feature
+  rather than litter. Left for whoever wants the variation.)
+
+One DRY fix with no bug behind it: `site/main.ts` and the Multiplayer tab each
+had their own "read and normalize the code from the URL". One `currentCode()`
+now, in content, imported by the site.
+
+**Known and NOT fixed:** nothing reads the `playerId` the worker resolves and
+the DO parks on the socket attachment. It is two lines of dead plumbing today,
+kept deliberately — threading a value through a WebSocket upgrade is the
+awkward half of the Privy path, and it is proven working in production. Say
+the word and it goes.
+
+### Three things the build found that were not the job
+
+- **The menu said "Solo" in a live match, three frames out of four.** `stats`
+  is rebuilt at 4 Hz and handed to the HUD as *null* in between (createApp:
+  "the HUD keeps its last render"). `fps` carried its last value across those
+  frames; `peers` read `?? null` and collapsed, so whether you saw your own
+  session depended on which frame the menu painted on. Pre-existing, invisible
+  until something read it deliberately, fixed in `hud.view.ts`.
+- **`online.peers` INCLUDES YOU.** The hub builds the welcome's peer list
+  after adding the joiner, so a lone host sees 1. The name reads like it
+  excludes you. The Multiplayer tab shipped "3 / 6" for a party of two before
+  a live hub said otherwise — caught by looking, not by thinking, and now
+  pinned by a test.
+- **`site/worker.ts`'s 404 is load-bearing for diagnosis.** When wrangler dev
+  lost its asset index mid-rebuild, the bare "not found" identified the
+  misroute in one screenshot. A friendly fall-through to assets would have
+  masked it.
+
+### It is deployed, and the two open questions are closed
+
+**https://deadaxe.com is live** (200, valid cert; `www` too), serving CONTENT
+`2187ba2cc162cb08` — the SFX round and the match round together. Worker bundle
+**794 KiB gzip** against a 10 MiB limit, 6 ms startup, bindings `MATCH`
+(Durable Object) and `MATCH_LIMIT` (100/60s).
+
+**A real match ran on Cloudflare**, two clients over the real edge:
+
+| Measured in production | Result |
+|---|---|
+| Clock probe | `250 pumps, wall 996 ms, nominal 1000 ms` — **the clock is NOT frozen** |
+| Sim advance | 689 of ~720 ticks in 12 s (the gap is the 30-tick broadcast quantum) |
+| Snapshot rate | **19.7 Hz** against a designed 20 |
+| Join | welcome + pawn on both; `2 online` hub-side; clean `left` on disconnect |
+
+1. ~~Read the clock probe.~~ **Done, and it is the good answer.** `Date.now()`
+   tracked the timer to within 0.4 %, because a populated match is a firehose
+   of inbound input frames and every one is the I/O that advances it. The
+   nominal-period fallback never fires; it stays as insurance, and the one
+   case still unmeasured is a match where every player is idle at once.
+2. ~~Confirm `dead.dhin.dev` detached.~~ **Done, and it answers what the
+   Cloudflare docs would not:** `wrangler deploy` DOES remove a custom domain
+   dropped from the config, DNS record and all. `dead.dhin.dev` is NXDOMAIN.
+   No dashboard cleanup was needed.
+3. ~~Finally look at Workers Builds.~~ **ANSWERED, then FIXED — see "THE
+   PIPELINE EXISTS NOW" below. It was the bad branch:
+   Workers Builds was not connected to this repository and never had been.**
+   Pushing `main` (green, 23:08 UTC) produced no build in ten minutes; GitHub
+   reports **0 check runs and 0 deployments** for the repo, ever; and every
+   deployment Cloudflare lists carries `Source: Unknown (deployment)` — the
+   signature of a hand-run `wrangler deploy`. The "three hand-deploys in a
+   row" note was not a coincidence to explain away. It was the whole story.
+
+   So **`npm run deploy` is currently the only way anything ships**, and the
+   green gate the pipeline was supposed to weld on has never existed — which
+   is exactly how `e482552` reached `main` red. Connecting the repo is
+   dashboard work (Workers → dead → Builds, authorize the GitHub app, build
+   `npm run green && npm run build`, deploy `npx wrangler deploy`, root dir
+   `/`); it cannot be done from the CLI.
+
+   **Until then the live site is still the 2026-08-16 morning build**, CONTENT
+   `01ceb7224625c7a7`: no SFX, no matches, and `deadaxe.com` unclaimed.
+
+Everything above is localhost. **Nothing has been over the real internet** —
+RTT, jitter and loss have still never been in the loop.
+
+---
+
+## THE HORDE REVIEW ROUND — correctness paid, perf measured, phase 6 landed
+
+**2026-08-16 (this session) · ADRs
+[0027](docs/decisions/0027-world-scoped-content-services-key-on-worldkey.md) ·
+[0028](docs/decisions/0028-interest-is-a-filter-on-the-state-lane.md).**
+A full review of the horde as shipped, then the fixes, in the plan's order.
+
+**Correctness (phase 1).** The attack/tumble budgets were module globals —
+two `SimWorld`s in one process shared them (the bench's own back-to-back
+scenes did; a multi-room host would cross-throttle) — now world-scoped via
+the new `ctx.worldKey` (ADR 0027, two-worlds test). `st.seen` split:
+`st.trail` now carries the LOD's visibility promise, `seen` stays
+navigation — the two-meanings flag that caused three regressions is two
+flags, lifecycle pinned. The Director's spawn route has its online test
+(`director-online.test.ts` — it passed first try; the wire was sound).
+Spawn params are typed (`HordeSpawnParams` + `markOf`/`bandOf`), the
+misplaced doc comments sit on their symbols, `holdTumble`/`claimTumble`
+are no longer exported, the glossary knows the horde vocabulary.
+
+**Sim perf (phases 2–3), measured same-sitting** (`HORDE_BENCH=1`, node,
+this machine — baselines re-run first; they differ from the July sweep's
+numbers because sittings are not comparable):
+
+| scene | baseline | after | Δ |
+|---|---|---|---|
+| rest 800 | 15.96 | 14.44 ms/tick | −9 % |
+| crush 400 | 13.27 | 12.23 | −8 % |
+| crush 240 | 8.33 | 7.84 | −6 % |
+| driving 200 | 6.85 | 6.04 | −12 % |
+| arc 100 (see below) | 4.42 | 3.46 · p95 12.83 → 8.53 | −22 % · p95 −34 % |
+
+The wins: `BodyCap.position()` reads one wasm translation instead of three;
+`ctx.entityIds` hands out the cached array (readonly) instead of a slice per
+think; `setLockedMotion` is latched like the group/friction writes; and the
+**12–20 m depth blind spot is closed** — `estimateRanks` (creature kit)
+counts the corridor toward the viewer off `ctx.peers`, no ray, feeding the
+same `hidden` rule on the gaze cadence. The bench grew an **`arc` scene**
+for it: the old `approach` RING is the one geometry depth cannot help
+(every body its own front rank — it sat flat, correctly); the Director's
+real waves are packs on one bearing, and that is what `arc` measures
+(hib 15 → 50 of 100 mid-band). `nearby()`'s allocation chain was assessed
+and declined — the horde paths already route around it.
+
+**Render (phase 4).** Far bodies no longer cast wall-ward/brace rays
+(3/posed-frame at any distance — the last far-band rays; rig-lod pins the
+absolute count now); the bone write-out allocates nothing (by-ref
+`setVirtualFrom`, 54 arrays/zombie/pose gone); `wieldPairs` runs once per
+frame (aim reads the rig's copy). All golden suites byte-identical.
+**Update-range instance uploads stay unbuilt** pending the live gpuMs
+measure (the PLAN's own rule).
+
+**Multiplayer hordes (phase 5 — horde plan phase 6, ADR 0028).** Interest
+filters the STATE lane per client (collect once, encode per client; ops
+never filtered; freeze-never-despawn; one untrimmed corrective for bodies
+that moved unwatched — including the fully-asleep case). Protocol v8: the
+lone unjointed part rides ~32 B quantized, multi-part stays exact, own
+pawns stay exact. The replica taxes fell: the 12-joint remote hold applies
+once per remote spell (was ~30 wasm calls/zombie/tick), silent-stream
+puppets park asleep. The radii lesson is measured and written down (ADR
+0028 §4): **interest must enclose the population band** — 60/72 inside the
+52–95 m band made mirrors 65 % worse; the shipped 100/115 over it measures
+(two clients 170 m apart, N=100, `horde-net-bench.test.ts`, off → on):
+
+| | off | on |
+|---|---|---|
+| state lane, KiB/s per client | 85.8 | 57.5 (−33 %) |
+| hub ms/tick | 1.61 | 1.55 |
+| mirror ms/tick | 1.20 | 1.07 (−11 %) |
+
+**THIS SHIPPED BROKEN AND WAS FIXED THE SAME DAY — read this before the
+next protocol change.** v8's first cut packed the quantization flag into
+the HIGH BIT of the one-byte part count. The shipped world has scenery
+assemblies of **153, 111 and 34 parts**; 153 is `0b10011001`, so the count
+set that bit itself, every decoder read the entity as "one quantized part",
+ran off the end of the packet and threw — and the whole snapshot lane died
+for every client in the match. Reported exactly as it presents: *both
+players join, neither sees the other move, no zombie moves, shots do
+nothing.* The op lane (JSON) was untouched, which is why joining looked
+healthy. The count is now a u16 carrying nothing but the count, with the
+encoding as its own byte; that also closes the pre-v8 latent case of a
+>255-part entity wrapping its u8. Two other things came out of the same
+hunt: the join window (pawn spawn op in flight) leaked the whole world to
+fresh joiners, and the per-client interest sets never forgot despawned ids,
+which a Director-driven match leaks at ~20/s.
+
+**The coverage gap that let it through is the real finding.** Every online
+test in the repo built a TOY world — a ground plane, a pawn, one zombie —
+so nothing had ever streamed an entity shape the shipped world contains.
+`site/test/match-world.test.ts` now runs the REAL bootstrap with two
+clients and asserts the three things a player checks in the first ten
+seconds (can I see the other one move, are the creatures alive, does
+shooting do anything); `state-quant.test.ts` pins the codec at 2/127/128/
+153/300 parts. Both were confirmed to fail with the bug reintroduced. A
+40 s two-client soak on the shipped world afterwards: entity counts equal
+across hub and both replicas (110/110/110), worst near-zombie tracking
+error 0.06 m, zero client errors.
+
+**The setEnabled spike (phase 6 of the round) was PROBED AND KILLED** on
+its own criteria, both forms in one sitting. Disable-on-hibernate: rest-800
+−33 % (14.1 → 9.5 ms — the far-field promise was real) but crush-400
+**+33 %** and driving +18 % — the broadphase remove/re-insert transition is
+the cost, and a crush churns hibernation where a resting field transitions
+once. The delayed variant built to dodge the churn measured WORSE
+everywhere (crush-400 +41 %, the rest win gone). Deleted per the spike
+contract — no flag left behind; the post-mortem sits on the hibernate
+entry in `doll.ts` and PLAN §4's item records the numbers. The rest-800
+"honest floor" stays ~10–14 ms while far bodies stay physical.
+
+**Owed to eyes from this round** (joins the standing pre-flight): the
+arrival band at `?horde=200` (does a depth-slept doll at 15 m pop? the
+corridor is deliberately capsule-narrow — tighten before reverting),
+DROOP/HUNT pitch sign, the `?horde` sweep re-run (sim/rig/gpuMs — decides
+whether update-range uploads are worth building), and a two-tab match
+walk-apart/walk-back (interest radii feel, pop-in, corpse behavior).
+
+---
+
+## THE GROUND HAS NO GRID
+
+**2026-08-16, reported as "we can see lines we shouldn't be able to".** The
+stock `defaultEnvironment` lays a 512 m `GridHelper` over the ground — a dev
+convenience, and it read as one: hairlines running to the horizon across a
+plaza meant to be asphalt, through the fog, at night. `content/world/
+environment.view.ts` now removes and disposes it after composing the stock
+environment. Removed rather than hidden on purpose: `visible = false` leaves
+an object in the graph for every traversal and shadow pass to walk, and its
+buffers on the GPU.
+
+Two things left with it: the per-material `mrtNode` fix that let grid lines
+declare a normal for the AO tier (no lines, no missing normals), and the
+motivating case for the AO distance fade — the fade stays, but the 2 cm
+floater it was mostly hiding is gone, so its band is worth re-reading on
+hardware rather than trusting.
+
+**Not verified: the look.** The grid may have been doing unearned work
+making the ground read as a surface; without it the plaza could read flat,
+especially at night. `npm run build` succeeds, which is the only gate that
+touches this file — no unit test executes render code (C3).
+
+---
+
+## THE RIFLE SITS ON THE BODY NOW — a weapon declares its seat
+
+**2026-08-16 · [ADR 0024](docs/decisions/0024-a-weapon-seats-on-the-body.md) ·
+pinned by `site/test/gun-mount.test.ts`.** Reported as "the butt of the gun goes
+through our body when we aim", which it did — 11.5 cm inside the chest — but the
+measurement found four more, all from one cause. Everything a wielded weapon
+knew about its wielder was a constant offset from the **capsule**, and the
+shoulder it wanted is on the **drawn chest**, which bobs, leans, blades, folds
+and (with an avatar) sits 0.30 m elsewhere. Aimed and standing, before:
+
+| | was | now |
+|---|---|---|
+| buttplate vs the chest's front face | 11.5 cm **inside** | on it (±0.4 cm) |
+| firing hand ← shoulder (arm 0.58 m) | 0.20 m, elbow at 154° | 0.41–0.43 m, elbow ~85° |
+| forend ← support shoulder | **1.30 × the arm** | 0.82–0.96 × |
+| off hand ← the forend it "grips" | **18 cm off the wood** | 4.9 cm (palm pivot) |
+| eye ← the sight line | 11–16 cm | 1.3–4.7 cm |
+| drawn muzzle ← the look, crouch-walking | **41.9°** | 4.7° |
+
+Two are worth naming on their own. `supportRest: 1` declared the ready carry
+two-handed and the carry honoured it, but **nobody had measured the aimed pose**,
+where the off hand simply hung 18 cm from a rifle it was supposed to be holding.
+And the 42° crouch-walk break had been shipping in silence, because the
+ballistics converge on the crosshair from the sim pin: the bullets went exactly
+where the player asked while the weapon pointed at the sky. **Nothing that only
+a player can see was under test** — that gap is what `gun-mount.test.ts` closes,
+and it fails on every one of the six rows above if you stash the fix.
+
+`WieldSpec.mount` is the mechanism: a weapon names the point that touches
+(`butt`), where it sits in the wielder's CHEST frame (`pocket`), the torso blade
+its stance asks for, and the cheek weld. The blade's SIGN is the load-bearing
+part — a pistol opens the firing shoulder into the target, a long gun must lead
+with the SUPPORT shoulder or the off arm cannot reach the forend at all. The sim
+pin keeps everything ADR 0014 left it (orientation, ballistics, the replicated
+body); this decides only where the thing touches.
+
+Three arm clamps had to yield to it — the midline guard, the lead arm's inward
+roll bound, and the lead arm's missing IK refinement pass — each of which was
+found by the buttplate lifting straight back out of the pocket the mount had
+just put it in. All three blend by the mount weight and multiply by an exact 1
+at zero, so an unmounted grip (the deagle, and the goldens' frozen fixtures) is
+byte-identical.
+
+**And then it was looked at**, which is the part below.
+
+---
+
+## …AND THEN WE LOOKED AT IT, which changed most of it
+
+**2026-08-16 · [docs/weapon-hold.md](docs/weapon-hold.md) · ADR 0024's
+addendum.** Every invariant above passed and **the pose was still wrong**. The
+head lolled off its neck, the rifle read as hugged diagonally across the chest,
+and the elbows sat wherever `asin(x/d)` left them. None of that is a distance
+you can assert on; all of it is obvious in one frame.
+
+**The tool for looking could not load the thing.** `site/studio/` exists
+precisely so poses are not authored blind — its own header says so — and it
+staged `packages/engine/test/fixtures` and nothing else, which meant `deagle`
+was not even a registered def and **no weapon had ever been visible in it**.
+That is why ADR 0024's geometry was authored off headless numbers. The studio
+now stages shipped content over a fixture floor, and `rifle hold` is a scenario
+that parks in each stance long enough to orbit it.
+
+What the looking changed:
+
+- **cheek-weld roll 0.35 → 0.07.** Anatomically right, and on a cube with two
+  dot eyes it reads as a head falling off. The DOWN says "aiming"; the roll is
+  a garnish. General rule now written down: keep the component of a real pose
+  that survives being reduced to rectangles.
+- **blade −0.7 → −0.45, support hand to the MAGWELL.** The 40° blade existed
+  only to buy reach and cost the read. Moving what was being reached FOR buys
+  the same reach at 26° and gives the stance its shoulders back.
+- **`eyeOffSight` was not constraining anything** — perpendicular distance to
+  an infinite line, which a head floating a metre behind the weapon satisfies
+  exactly. When a number passes and the picture is wrong, suspect the number.
+
+**The elbow pole shipped** (it was on the rejected list six hours earlier).
+`solveTwoBone` takes a `swivel`: rotate the target back by it about Y, solve,
+hand the angle out as the upper bone's twist — same world point, elbow swung
+around the axis. Zero is bit-for-bit the old solve. Sweeping it is the tool:
+the firing elbow's lowest point and its most outboard point are at *different*
+swivels, and the shooter is between them. A near-straight limb has no swivel to
+spend — the support arm moved 3 cm across the whole sweep before the hand came
+off the weapon.
+
+**And the weapon has mass**: it lags the look and settles, by easing a shadow
+of the replicated aim direction and rotating the weapon about its own seat, so
+the stock stays in the shoulder and the muzzle trails. `gun-mount` bounds it
+from BOTH sides — a still weapon on its pin, a turning one trailing 3°–12° —
+because without the lower bound the suite would happily pin a gun welded to the
+camera. The studio caught the bug in it too: the eased shadow accumulated past
+±π instead of wrapping, and drove to 4.7 rad on a spinning character.
+
+**Still owed, in the order a player would notice**: breathing that starts in the
+body rather than a `dSin` on the gun · the raise is a lerp, not an arc · the
+weapon's own moving parts (bolt, magazine, the off hand fetching one) which need
+a `pose: 'custom'` driver · nobody shifts their weight · the head floats at the
+neck · the avatar case. [docs/weapon-hold.md](docs/weapon-hold.md) holds the
+list and the loop.
+
+---
+
+## PICKING THINGS UP GOT EASIER, and measured first
+
+**2026-08-16 · [ADR 0026](docs/decisions/0026-a-pickup-you-did-not-ask-for.md) ·
+pinned by `site/test/pickup.test.ts`.** Asked for as "make it
+easy, and maybe guns should just be picked up when our hands are empty", and the
+measurement said the first half was overdue. The interact ray asks the player to
+put a crosshair on the target's real silhouette, and a gun lying flat is six
+centimetres of it:
+
+| distance | deagle aim window | rifle |
+|---|---|---|
+| 0.5 m | 12.0° × 9.2° | 30.4° × 15.5° |
+| 1.0 m | 10.3° × **3.4°** | 26.4° × 8.0° |
+| 2.0 m | 6.9° × **1.1°** | 15.5° × 2.3° |
+| 4.0 m | 2.9° × **0.0°** | 5.2° × 1.1° |
+
+The YAW window is the one that hurts — a metre away you are aiming at three
+degrees of pistol, and at four you are aiming at none.
+
+Two answers, and the split between them is the design. **The assist**: you
+pressed the key, so if the ray came back with scenery the nearest loose weapon
+roughly in front of you answers instead (1.8 m from your FEET, ≈70° cone). The
+ray keeps first refusal, so it can never override what you were actually
+pointing at. **Automatic pickup**: you pressed nothing, so it fires only with
+EMPTY hands (1.4 m) — which is the whole safety argument, because with nothing
+in your hands there is no decision to take away and nothing to lose. The moment
+there is, the key comes back.
+
+Three things the existing suite and the traces caught, all of which are the same
+mistake in different clothes — an automatic pickup undoing a deliberate act:
+
+- **there are TWO drop paths** (the toss in `runWield`, the long-press in
+  `runSlots`) and covering one meant a gun set down at your feet jumped back;
+  `items.test.ts`'s "does not immediately pick it back up" failed on exactly it.
+- **a holstered weapon is dynamic, a metre away, and held by nobody else**, so
+  it passes every "is this loose" test there is. Left in, stowing was impossible
+  and boarding a vehicle put the gun straight back in your hands.
+- **a timer cannot guard a drop** — any timer expires while you are still
+  standing over the thing. The pawn remembers the entity instead, with
+  hysteresis: clearing that memory at the same radius that re-takes meant one
+  step past the line re-armed it and the next step back took the gun, which is
+  what a backpedal looks like tick by tick.
+
+The cursor learned the assist too (`InteractionPolicy.assistRange/Dot`), because
+a key that quietly does more than the prompt admits is the same failure as one
+that does less.
+
+`AUTO_PICKUP_RANGE: 0` turns the automatic half off, and `golden-parity` sets it
+there — parity is a claim about the shared POSE pipeline, and with it on the
+live pawn is holding a deagle while the frozen fixture is still walking toward
+one, which says nothing about whether they pose alike.
+
+---
+
+## THE PISTOL GOT THE SAME PASS — and found the pole was fake
+
+**2026-08-16 · ADR 0024's second addendum · pinned by
+`site/test/pistol-hold.test.ts`.** `deagle hold` in the studio, same method,
+same shape of problem one layer over.
+
+**The pistol was anchored on the wrong bone.** Its aim pivoted about the firing
+ARM SOCKET — right for the one-handed reach it was written for, and wrong the
+moment the off hand joins, because it puts the gun out at the right shoulder and
+the support arm has to cross 33 cm of chest to reach it. Measured: **firing arm
+0.73 of its length and folded, support arm 0.99 and LOCKED STRAIGHT**, head
+pointing **17.6° away from its own gun**. Two arms visibly doing different jobs.
+The pivot moved to the **sternum**, the gun came back and up: both arms now work
+at 0.77/0.88 with a bend in each, and the barrel sits 1.6 cm under the shooting
+eye instead of 14 cm below and 10 cm outboard. The default +0.3 blade was part
+of the cause — it leads with the FIRING shoulder, the one doing the stretching —
+so the pistol asks for 0.1 and gets its isoceles.
+
+`WieldMount`'s seat is **optional** now: a pistol touches nothing, so it
+declares a stance and no `butt`/`pocket`. The three clamp relaxations stayed
+with the SEAT, where they belong.
+
+**And `swivel` was not a pole vector.** It shipped this morning as "rotate the
+target about bone-space Y and hand the angle out as the twist", which is a
+rotation about the LIMB only when the limb happens to lie near Y — true for an
+arm hanging at a shouldered rifle, which is why it looked like it worked, false
+for an arm extended at a pistol. Sweeping the pistol's firing elbow through its
+whole range moved it **three centimetres and dragged the weapon 21 cm off its
+own pin**. It is a real pole now: rotate the solved ELBOW about the actual
+shoulder→wrist axis (Rodrigues) and read the eulers back off the resulting
+basis. Zero still never enters that path, so the unswiveled solve is unchanged.
+
+**Both weapons were re-swept against it and the useful direction flipped sign on
+the rifle** — 0.9 was putting the firing elbow 18 cm inboard and rising; −0.5
+puts it 10 cm out and 20 cm down. That is what a number tuned against a broken
+mechanism does when the mechanism is fixed, and it is the whole argument for
+sweeping in the studio instead of reasoning about a sign.
+
+**One difference that is NOT a defect**: a pistol's eye-to-barrel offset opens
+up while walking (8 cm → 12 cm) and a rifle's does not. A rifle is bolted to a
+shoulder and bobs with the body; a pistol is held out in front of a body bobbing
+underneath it, which is what stabilising a weapon looks like. The tests say so
+rather than dragging the pistol back onto the gait.
+
+**Not looked at on the pistol**: the one-handed low carry, which had no pass at
+all — only the aimed pose was worked. And both guns still pose every hand with
+the same four `HAND_PISTOL` numbers.
+
+**Two more things landed with it.** The crosshair no longer offers you what you
+are already holding: equipping a weapon pins it in front of your own chest,
+directly under the crosshair, so the probe hit it, saw a `wieldable` and offered
+to EQUIP the gun in your hands — bracket, tint and prompt. Moving the pistol to
+eye height for its isoceles made it constant rather than occasional. The probe
+now steps past anything the player owns (wielded or worn) and carries on to what
+is behind it, which also fixes the half nobody could see: `aimPoint` is what the
+eye ray converges on, so the pawn had been aim-correcting onto its own weapon.
+Pinned by `site/test/cursor-own-kit.test.ts`.
+
+And **the studio can show FIRST PERSON now** (`studio.orbit.fp`), which it could
+not, which is why first person had never been looked at. It does not survive
+being looked at: the aimed rifle's nearest geometry sits at **0.038 m against a
+0.05 m near plane** and spans 4.85 half-widths of screen, because a
+shoulder-seated weapon in first person puts its stock AT the camera. That is the
+mount working as designed for the view it was designed for — first person is a
+different pose, and we do not have one. **Nothing was implemented for it**: the
+measurements, the screenshots and the researched five-piece plan are in
+[docs/weapon-hold.md](docs/weapon-hold.md), and it wants its own pass rather
+than a tweak on top of a pose built for a different camera.
 
 ---
 
@@ -990,7 +1696,10 @@ flash that added a node would stall on exactly the frame you got hit.
   default for `center = null` and never implements it (null → shader input →
   the entire graph dies at build, i.e. a black screen), and GTAO turned the
   plaza grid into dark dashes because line geometry has no normals and the
-  MRT wrote garbage. Fixed at the source with a per-material `mrtNode`.
+  MRT wrote garbage. Fixed at the source with a per-material `mrtNode` —
+  **and retired since: the grid itself is gone** (see "the ground has no
+  grid" below), so the material override went with the geometry that
+  needed it.
 
 **Costs** (docs/performance.md has the full table and the method): the whole
 filmic layer is ~0.8 ms together, AO is **~0.3 ms** (budgeted as the expensive
@@ -1064,6 +1773,12 @@ floats above the ground** (`defaultGrid`, `position.y = 0.02`), a clearance
 that exists only to stop z-fighting and is invisible by design. An invisible
 2 cm feature was being drawn more loudly the further away it got, which is the
 opposite of how detail is supposed to behave.
+
+> **That specific cause is now gone with the grid** (below). The distance
+> fade STAYS — GTAO's world-space radius still collapses to sub-pixel out
+> there, and the fix was never about one piece of geometry — but the loudest
+> thing it was hiding no longer exists, so whether 30–60 m is still the right
+> band is an open question for the next hardware pass, not a settled number.
 
 **The fix is one smoothstep**: AO fades to nothing between 30 m and 60 m
 (`AO_FADE_NEAR`), on the viewZ node the depth of field already asks for, so it
@@ -1666,12 +2381,24 @@ is the repo's largest debt and it front-runs all new work.
 3. The loiter's look — a crowd at rest, or a field of statues?
    (`REST_MIN`/`REST_JITTER` in `zombie/entity.ts` are the dials.)
 4. Waves routing around the warehouse; a boost drive-through.
-5. A two-player localhost match.
+5. A two-player localhost match — and since interest management landed
+   (ADR 0028), this one has a script: walk apart until you are further than
+   the drop radius, then walk back. Nothing should pop in inside readable
+   range, no body should be frozen mid-stride near you, and a doll should
+   not flop as it rejoins the stream. The radii (100/115 m) are first
+   guesses chosen to enclose the population band, not tuned by eye.
+6. **The ground without its grid** — new, and the one thing on this list
+   that is a removal rather than an addition: does the plaza still read as
+   a surface, or as flat nothing, at day and at night? The AO distance-fade
+   band (30–60 m) was tuned around a grid artifact that no longer exists.
 
 **And the things only eyes can judge, added since:** whether a limp reads at
 prim scale · whether an arm coming off reads in fog at night · whether the
 density geography is legible while walking · the new rifle carry and the
-hip-braced stock against the VRM torso · flashlight angle/intensity/decay
+hip-braced stock against the VRM torso · **the shouldered rifle mount, which
+now measures right in six stances and has never been looked at: the blade, the
+cant, the cheek weld, and whether the buttplate reads as pressed into the
+shoulder or merely near it (ADR 0024)** · flashlight angle/intensity/decay
 (first guesses) · gun-in-hand while sprinting/aiming/firing · the tossed-gun
 handoff · the new VRM avatar anywhere at all · aim DoF · the damage ramp while
 actually moving · headlights through the mist · whether MEDIUM is too dark to

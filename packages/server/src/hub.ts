@@ -23,13 +23,16 @@ import {
   NetDriver,
   ENGINE_VERSION,
   OP_STAMP_MARGIN_TICKS,
+  OP_STAMP_MARGIN_MAX,
+  PAWN_SEND_INTERVAL_TICKS,
   PROTOCOL_VERSION,
   STATE_SEND_INTERVAL_TICKS,
   decodeClientMsg,
   decodeStatePacket,
   encodeMsg,
-  encodeStatePacket,
+  encodeStatePacketFor,
   type ClientMsg,
+  type EntityStateMsg,
   type ScheduledOp,
   type ServerMsg,
 } from '@schizo/engine/net'
@@ -113,13 +116,34 @@ export interface HubConfig {
   /** The world content stamp (site CONTENT). When set, the hello door
    *  refuses clients carrying a different one, and saves gate on it too. */
   worldHash?: string
+  /** Players admitted at once; the hello door refuses the next one with
+   *  "match full". Unset = unbounded, which is the right default for a kit
+   *  that does not know what game it is hosting — a site sets its own
+   *  (dead: site/config.ts MAX_PLAYERS). */
+  maxClients?: number
   persist?: HubPersist | null
   /** Ignore an existing save and bootstrap fresh (FRESH=1). */
   fresh?: boolean
+  /**
+   * Interest management (ADR 0028): the state lane streams an entity to a
+   * client only while it is within `in` metres of that client's pawn, with
+   * hysteresis (drops past `out`, which must exceed `in`). Ops are never
+   * filtered. `false` disables filtering (every client gets the awake
+   * world); defaults to INTEREST_IN/INTEREST_OUT.
+   */
+  interest?: { in: number; out: number } | false
+  /**
+   * The contact lane's cadence in ticks (ADR 0031): OTHER clients' pawns +
+   * possessed entities also stream at this interval between the regular
+   * snapshots, so the bodies players stand beside and shove carry ~2 ticks
+   * less latency and almost no interpolation window. Default
+   * PAWN_SEND_INTERVAL_TICKS (1 — every tick); `false` disables the lane
+   * (pawns ride the 20 Hz snapshots alone, the pre-v9 behavior). Costs
+   * ~30 KiB/s per remote pawn per client at 1 — pawns are capped at
+   * maxClients, hordes never ride this lane.
+   */
+  pawnRate?: number | false
   log?: (line: string) => void
-  /** Per-client snapshot interest radius in metres. When omitted the hub
-   *  fans one unfiltered snapshot to everyone, preserving current behaviour. */
-  interestRadius?: number
 }
 
 /** One connected socket, from the embedder's transport. */
@@ -139,6 +163,25 @@ export interface Hub {
   stop(): void
   clientCount(): number
 }
+
+/**
+ * Interest radii (ADR 0028 clause 4). Enter inside IN, drop past OUT; the
+ * 15 m gap is hysteresis so a body pacing the boundary cannot flap
+ * membership per snapshot.
+ *
+ * THE NUMBER THAT MATTERS IS IN ENCLOSING THE LOCAL POPULATION BAND. The
+ * first guess (60/72) sat INSIDE the horde's own 52–95 m band, so nearly
+ * every body lived at the boundary — each crossing cost a full corrective,
+ * a wake, a placement runway and a re-park, and the net bench measured the
+ * mirrors 65 % WORSE than no filtering at all. Enclosing the band
+ * (100/115 ≥ the shipped hordeBand 95) streams a client's own horde
+ * uninterrupted and filters the ones around OTHER players — measured:
+ * wire −32 %, hub flat, mirrors −7 %, no churn. A world with a bigger
+ * band (hordeBand grows as √population) must pass matched radii via
+ * HubConfig.interest — the hub cannot know a world's population policy.
+ */
+const INTEREST_IN = 100
+const INTEREST_OUT = 115
 
 interface Client {
   id: number
@@ -161,6 +204,25 @@ interface Client {
    *  prediction — mouse-look changes every frame, and applying it even one
    *  tick early diverges the two and rubber-bands the mover). */
   inputQueue: Map<number, InputFrame>
+  /** Interest membership (ADR 0028): entity ids inside this client's
+   *  relevance radius, streamed live. Enter/exit with hysteresis. */
+  interest: Set<number>
+  /** Ids whose pose this client's replica may hold WRONG: they moved while
+   *  out of interest (or after exiting it). Served one untrimmed corrective
+   *  when they come back within range — the trim's "you already saw the
+   *  settle" assumption, restored per client. Covers the asleep case the
+   *  interest loop cannot: a body that moved, then settled to full sleep
+   *  out of interest streams nothing on its own, ever. */
+  stale: Set<number>
+  /** Min input-frame arrival lead since the last pong (ticks; how early a
+   *  frame reached us before the tick it was FOR — negative = late). The
+   *  client's run-ahead controller keeps this positive (ADR 0030). Null =
+   *  no frame in the window. */
+  leadMin: number | null
+  /** Latest client-reported min op-arrival slack (ticks) + when it landed —
+   *  the op-margin loop's input; stale reports (a quiet lane) don't decay. */
+  opSlack: number
+  opSlackAtMs: number
 }
 
 export async function createHub(config: HubConfig): Promise<Hub> {
@@ -251,6 +313,14 @@ export async function createHub(config: HubConfig): Promise<Hub> {
 
   const clients = new Map<number, Client>()
 
+  /** Interest radii, or null = filtering disabled (HubConfig.interest). */
+  const interestCfg = config.interest === false ? null : (config.interest ?? { in: INTEREST_IN, out: INTEREST_OUT })
+  /** Contact-lane cadence (ADR 0031), or false = pawns ride snapshots only. */
+  const pawnRate = config.pawnRate === false ? false : Math.max(1, config.pawnRate ?? PAWN_SEND_INTERVAL_TICKS)
+  /** Rebuilt per snapshot tick: every client's pawn id — always relevant,
+   *  and never quantized (see the snapshot lane). Reused, not reallocated. */
+  const exactIds = new Set<number>()
+
   const hubClaimPending = new Set<number>()
   driver.onPostStep = (tick) => {
     // Hub-driven entities: claim holder 0 for any that aren't (fresh
@@ -268,31 +338,195 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         scheduleAndBroadcast({ t: 'claim', id: ent.id, holder: 0, seq: ent.authSeq + 1 })
       }
     }
-    // THE SNAPSHOT LANE: the awake world, every Nth tick.
-    //
-    // Without `interestRadius`, the legacy behaviour is preserved: one
-    // unfiltered binary snapshot to every client. With it, each client
-    // receives only the entities whose root body sits inside a sphere of
-    // that radius around its own pawn — the Director's active set is the
-    // natural interest set, and horde.md phase 6 treats this as the
-    // per-client filter design.
+    // THE SNAPSHOT LANE (ADR 0028): collect the awake world ONCE (the wasm
+    // reads), then filter + encode PER CLIENT by interest. Ops are never
+    // filtered — only this lane is. Tick ≠ snapshot — the sim runs at tick
+    // rate, the wire at ~20 Hz, clients interpolate.
     if (tick % STATE_SEND_INTERVAL_TICKS === 0) {
-      const interest = config.interestRadius
-      if (interest && interest > 0) {
-        for (const c of clients.values()) {
-          const center = c.pawnId >= 0 ? pawnPosition(world, c.pawnId) : undefined
-          if (!center) continue
-          const bytes = encodeStatePacket(0, tick, world, {
-            filter: { center, radius: interest },
-          })
-          if (bytes && bytes.length > 9) c.send(bytes)
-        }
-      } else {
-        const bytes = encodeStatePacket(0, tick, world)
+      const owned = world.collectOwnedStates()
+      // Every client's pawn rides EXACT encoding (never quantized): the
+      // owner's predictor reconciles against its snapshot, and a quantized
+      // pawn is a permanent centimetre rubber-band. Pawns are few.
+      exactIds.clear()
+      for (const c of clients.values()) if (c.pawnId >= 0) exactIds.add(c.pawnId)
+      if (interestCfg === null) {
+        const bytes = encodeStatePacketFor(0, tick, owned, exactIds)
         if (bytes && bytes.length > 9) {
           for (const c of clients.values()) c.send(bytes)
         }
+      } else {
+        for (const c of clients.values()) {
+          const bytes = encodeInterestPacket(c, owned, tick)
+          if (bytes && bytes.length > 9) c.send(bytes)
+        }
       }
+    } else if (pawnRate !== false && tick % pawnRate === 0 && clients.size > 1) {
+      // THE CONTACT LANE (ADR 0031): between snapshots, stream just the
+      // bodies players touch — every client's pawn and everything possessed
+      // (the driven truck) — so a remote player carries ~2 ticks less
+      // latency and the puppet's interpolation window all but closes (it
+      // spans the ACTUAL sample gap). Per client, minus what that client
+      // predicts itself: its own pawn (the predictor's lane) and its own
+      // possessions (reconcileHeld stays on the 20 Hz snapshots — more
+      // would be bandwidth for corrections that already measure zero).
+      // Interest never filters these (always-relevant set), so the settled
+      // trim's "receiver saw every settle" assumption holds. Solo in the
+      // match = nobody remote to stream = the lane costs nothing.
+      exactIds.clear()
+      for (const c of clients.values()) if (c.pawnId >= 0) exactIds.add(c.pawnId)
+      const contact: Array<{ owner: number; msg: EntityStateMsg }> = []
+      for (const ent of world.entities.values()) {
+        const pawn = exactIds.has(ent.id)
+        if (!pawn && ent.possessedBy === null) continue
+        const msg = world.collectEntityState(ent.id)
+        if (!msg) continue
+        const owner = ent.possessedBy ?? ownerOfPawn(ent.id)
+        contact.push({ owner: owner ?? -1, msg })
+      }
+      if (contact.length > 0) {
+        for (const c of clients.values()) {
+          const list: EntityStateMsg[] = []
+          for (const e of contact) if (e.owner !== c.id) list.push(e.msg)
+          if (list.length === 0) continue
+          const bytes = encodeStatePacketFor(0, tick, list, exactIds)
+          if (bytes && bytes.length > 9) c.send(bytes)
+        }
+      }
+    }
+  }
+
+  /** Which client's pawn is this entity, if any (the contact lane's "skip
+   *  what the receiver predicts" rule). */
+  function ownerOfPawn(entityId: number): number | null {
+    for (const c of clients.values()) if (c.pawnId === entityId) return c.id
+    return null
+  }
+
+  /** Live root position of an entity, JS-side (BodyRec.currPos — no wasm). */
+  function rootPosOf(entityId: number): V3 | null {
+    const ent = world.entities.get(entityId)
+    if (!ent) return null
+    const bodyId = ent.partIds.values().next().value
+    if (bodyId === undefined) return null
+    return world.bodies.get(bodyId)?.currPos ?? null
+  }
+
+  /**
+   * One client's snapshot under interest (ADR 0028): stream what is near
+   * that client's pawn, with hysteresis; always stream pawns and possessed
+   * entities; serve one UNTRIMMED corrective when an entity (re)enters
+   * interest — and track, in `c.stale`, every entity that moves while this
+   * client is not watching, so a body that settled to full sleep somewhere
+   * new still gets its corrective when the client comes back (the trim's
+   * "you already saw the settle" assumption, kept honest per client).
+   * Spectators and pawnless clients get everything.
+   */
+  function encodeInterestPacket(c: Client, owned: EntityStateMsg[], tick: number): Uint8Array | null {
+    // Spectators and pawnless hubs see everything — the safe default.
+    if (c.pawnId < 0 || interestCfg === null) return encodeStatePacketFor(0, tick, owned, exactIds)
+    const anchor = rootPosOf(c.pawnId)
+    if (anchor === null) {
+      // The pawn's spawn op is still in flight (a ~2-tick join window, fully
+      // covered by the welcome's exportState). Stream only the always-
+      // relevant set — falling back to "everything" here leaked the whole
+      // world to every fresh joiner. Nothing can move AND settle to silence
+      // inside this window (STREAM_STILL_HOLD alone is longer), so skipping
+      // the stale ledger for it is sound.
+      const list: EntityStateMsg[] = []
+      for (const e of owned) {
+        const ent = world.entities.get(e.entityId)
+        if (exactIds.has(e.entityId) || (ent !== undefined && ent.possessedBy !== null)) list.push(e)
+      }
+      return encodeStatePacketFor(0, tick, list, exactIds)
+    }
+    // Forget despawned ids. Membership is only ever TOUCHED for entities the
+    // snapshot still carries, so without this a Director-driven match (20
+    // spawns/s, each retiring later) grows both sets without bound for the
+    // life of the session. Gated on a cheap comparison so the sweep runs
+    // only when there is provably garbage to collect.
+    if (c.interest.size > world.entities.size) {
+      for (const id of c.interest) if (!world.entities.has(id)) c.interest.delete(id)
+    }
+    if (c.stale.size > world.entities.size) {
+      for (const id of c.stale) if (!world.entities.has(id)) c.stale.delete(id)
+    }
+    const inSq = interestCfg.in * interestCfg.in
+    const outSq = interestCfg.out * interestCfg.out
+    const list: EntityStateMsg[] = []
+    for (const e of owned) {
+      const id = e.entityId
+      const ent = world.entities.get(id)
+      // Always relevant at any distance: every client's pawn (a distant
+      // player must not freeze) and anything possessed (a driven vehicle).
+      if (exactIds.has(id) || (ent !== undefined && ent.possessedBy !== null) || e.parts.length === 0) {
+        list.push(e)
+        c.stale.delete(id)
+        continue
+      }
+      const p = e.parts[0].pos
+      const dx = p[0] - anchor[0]
+      const dy = p[1] - anchor[1]
+      const dz = p[2] - anchor[2]
+      const d2 = dx * dx + dy * dy + dz * dz
+      if (c.interest.has(id)) {
+        if (d2 > outSq) {
+          c.interest.delete(id)
+          c.stale.add(id)
+          continue
+        }
+        list.push(e)
+        c.stale.delete(id)
+      } else if (d2 <= inSq) {
+        c.interest.add(id)
+        const full = world.collectEntityStateFull(id)
+        if (full) list.push(full)
+        c.stale.delete(id)
+      } else {
+        // Awake — i.e. moving — while this client is not watching: its
+        // replica's pose is rotting.
+        c.stale.add(id)
+      }
+    }
+    // The asleep-mover corrective: a stale entity that is now fully asleep
+    // never re-appears in `owned`, so sweep the ledger by live position and
+    // serve the untrimmed state once when the client is close enough.
+    for (const id of c.stale) {
+      const pos = rootPosOf(id)
+      if (pos === null) {
+        c.stale.delete(id) // despawned — the op lane already told everyone
+        continue
+      }
+      const dx = pos[0] - anchor[0]
+      const dy = pos[1] - anchor[1]
+      const dz = pos[2] - anchor[2]
+      if (dx * dx + dy * dy + dz * dz > inSq) continue
+      const full = world.collectEntityStateFull(id)
+      if (full) list.push(full)
+      c.interest.add(id)
+      c.stale.delete(id)
+    }
+    return encodeStatePacketFor(0, tick, list, exactIds)
+  }
+
+  /**
+   * The op stamp margin, ADAPTIVE since v9 (ADR 0030). Ops carry ONE exec
+   * tick for every replica (determinism), so the margin must clear the
+   * client running FURTHEST ahead — and how far ahead clients run now
+   * scales with their RTT (adaptive run-ahead). Rather than model that,
+   * close the loop on the observed quantity: each ping reports the client's
+   * minimum op-arrival slack; a squeezed report widens the margin at once,
+   * and it decays slowly while every fresh report is comfortable. Bounded
+   * by OP_STAMP_MARGIN_MAX so one distant client (or a hostile report —
+   * the value is clamped, but a liar can still pin the cap) costs everyone
+   * at most ~300 ms of op scheduling delay, never more; past the cap that
+   * client eats the late-op path (apply next tick, snapshots heal).
+   */
+  let opMargin = OP_STAMP_MARGIN_TICKS
+  const OP_SLACK_LO = 3 // widen when any client reports less room than this
+  const OP_SLACK_HI = 8 // shrink only while every fresh report exceeds this
+  function onOpSlackReport(slack: number): void {
+    if (slack < OP_SLACK_LO) {
+      opMargin = Math.min(OP_STAMP_MARGIN_MAX, opMargin + (OP_SLACK_LO - slack))
     }
   }
 
@@ -302,7 +536,7 @@ export async function createHub(config: HubConfig): Promise<Hub> {
   function scheduleAndBroadcast(op: Op, execTick?: number): ScheduledOp {
     const scheduled: ScheduledOp = {
       seq: nextSeq++,
-      execTick: Math.max(execTick ?? 0, world.tick + OP_STAMP_MARGIN_TICKS, lastExecTick),
+      execTick: Math.max(execTick ?? 0, world.tick + Math.ceil(opMargin), lastExecTick),
       op,
     }
     lastExecTick = scheduled.execTick
@@ -320,15 +554,6 @@ export async function createHub(config: HubConfig): Promise<Hub> {
 
   function send(c: Client, msg: ServerMsg): void {
     c.send(encodeMsg(msg))
-  }
-
-  const pawnPosition = (world: SimWorld, pawnId: number): V3 | undefined => {
-    const ent = world.entities.get(pawnId)
-    if (!ent) return undefined
-    const root = ent.partIds.values().next().value ?? -1
-    const rec = root >= 0 ? world.bodies.get(root) : undefined
-    const t = rec?.rb.translation()
-    return t ? [t.x, t.y, t.z] : undefined
   }
 
   // --- Load the persisted world, or bootstrap a fresh one at tick 1.
@@ -416,6 +641,14 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         `world content mismatch (hub ${config.worldHash}, client ${msg.world}) — hub and client run ` +
           `different builds of this world; restart the server and reload every tab`,
       )
+    // Capacity is the fourth door, and it is the only one that refuses a
+    // client who did nothing wrong — so the message is written to be shown to
+    // a player verbatim, not to be debugged. Counted over ADMITTED clients:
+    // a socket that has connected but not said hello yet is not a player, and
+    // treating it as one would let a scan of half-open connections lock a
+    // match its friends are trying to join.
+    if (config.maxClients !== undefined && clients.size >= config.maxClients)
+      return refuse(`match full (${clients.size}/${config.maxClients})`)
 
     const id = nextClientId++
     const color = colorForClient(id)
@@ -437,6 +670,11 @@ export async function createHub(config: HubConfig): Promise<Hub> {
       lastResyncMs: 0,
       inputTick: -1,
       inputQueue: new Map(),
+      interest: new Set(),
+      stale: new Set(),
+      leadMin: null,
+      opSlack: Infinity,
+      opSlackAtMs: 0,
     }
 
     broadcast({ t: 'join', client: id, color })
@@ -529,6 +767,11 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         // the previous one holds, as before.
         if (msg.tick <= c.inputTick) return // dup/reorder — drop
         c.inputTick = msg.tick
+        // Arrival lead (ADR 0030): how early is this frame against the tick
+        // we would step next? The window's MIN goes back in the pong — the
+        // signal the client's run-ahead controller regulates.
+        const lead = msg.tick - (world.tick + 1)
+        c.leadMin = c.leadMin === null ? lead : Math.min(c.leadMin, lead)
         if (msg.tick <= world.tick) world.setInput(c.id, msg.frame)
         else c.inputQueue.set(msg.tick, msg.frame)
         break
@@ -572,7 +815,25 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         // the holder's replica predicts it snapshot-free. The hub keeps
         // simulating it regardless.
         const ent = world.entities.get(msg.id)
-        if (!ent) return
+        if (!ent) {
+          // A claim can OUTRUN its target's spawn (found by ADR 0031's
+          // remote-reload test, latent since v7): clients simulate ahead of
+          // the hub clock, so a script reacting to a spawn op the moment it
+          // applies — the auto-pickup of a just-dropped gun — sends its
+          // claim ticks before the hub applies that same op. Dropping it
+          // here was silent AND permanent: takeAuthority's optimistic
+          // latch is one-shot, so the replica held a phantom the hub never
+          // confirmed. If the id is a spawn still in the pending list,
+          // schedule the claim just BEHIND it — gated on the spawn's owner,
+          // so nobody can pre-claim an entity another client is spawning.
+          for (const p of driver.exportPendingOps()) {
+            if (p.op.t === 'spawn' && p.op.id === msg.id && p.op.owner === c.id) {
+              scheduleAndBroadcast({ t: 'claim', id: msg.id, holder: c.id, seq: 1 }, p.execTick + 1)
+              break
+            }
+          }
+          return
+        }
         // Possession is an unbreakable grip; everything else goes to the taker.
         if (ent.possessedBy !== null && ent.possessedBy !== c.id) return
         if (ent.authHolder === c.id) return
@@ -735,7 +996,22 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         // NOW — no ghost until the timeout sweep.
         dropClient(c, 'bye')
         break
-      case 'ping':
+      case 'ping': {
+        // The v9 feedback lane (ADR 0030). Echo `sent` verbatim (the client
+        // measures its own RTT — we never interpret its clock) with the
+        // window's input-arrival lead; ingest the op-slack report, clamped
+        // hard because it steers the shared op margin.
+        if (typeof msg.sent === 'number' && Number.isFinite(msg.sent)) {
+          send(c, { t: 'pong', sent: msg.sent, lead: c.leadMin })
+          c.leadMin = null
+        }
+        if (typeof msg.opSlack === 'number' && Number.isFinite(msg.opSlack)) {
+          c.opSlack = Math.max(-600, Math.min(600, msg.opSlack))
+          c.opSlackAtMs = now
+          onOpSlackReport(c.opSlack)
+        }
+        break
+      }
       case 'hello':
         break
     }
@@ -747,6 +1023,7 @@ export async function createHub(config: HubConfig): Promise<Hub> {
   let lastClockBroadcast = 0
   let lastTimeoutSweep = 0
   let lastSaveMs = 0
+  let lastMarginDecay = 0
   const autosaveMs = (persist?.autosaveSec ?? 30) * 1000
 
   function pump(nowMs: number): void {
@@ -780,6 +1057,25 @@ export async function createHub(config: HubConfig): Promise<Hub> {
       lastTimeoutSweep = nowMs
       for (const c of [...clients.values()]) {
         if (nowMs - c.lastSeenMs > CLIENT_TIMEOUT_MS) dropClient(c, 'timeout')
+      }
+    }
+    // Op-margin decay (ADR 0030): shrink toward the floor only while every
+    // FRESH report says there is comfortable room — a quiet op lane (no
+    // recent reports) proves nothing and holds. An empty room resets: the
+    // widened margin existed for clients who are gone.
+    if (nowMs - lastMarginDecay > 1000) {
+      lastMarginDecay = nowMs
+      if (clients.size === 0) {
+        opMargin = OP_STAMP_MARGIN_TICKS
+      } else if (opMargin > OP_STAMP_MARGIN_TICKS) {
+        let fresh = 0
+        let allComfortable = true
+        for (const c of clients.values()) {
+          if (nowMs - c.opSlackAtMs > 5000) continue
+          fresh++
+          if (c.opSlack <= OP_SLACK_HI) allComfortable = false
+        }
+        if (fresh > 0 && allComfortable) opMargin = Math.max(OP_STAMP_MARGIN_TICKS, opMargin - 0.5)
       }
     }
     if (persist && nowMs - lastSaveMs > autosaveMs) {

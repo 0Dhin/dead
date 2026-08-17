@@ -291,9 +291,12 @@ export class FootstepFX {
   private stepIdx = 0
   private timer = 0
 
+  // `scene`/`listener` are plain parameters, not `private` fields: the pool
+  // below is built from them in this constructor and nothing reads them after,
+  // so keeping them as properties trips noUnusedLocals.
   constructor(
-    private scene: THREE.Scene,
-    private listener: THREE.AudioListener,
+    scene: THREE.Scene,
+    listener: THREE.AudioListener,
     urls: string[],
   ) {
     const loader = new THREE.AudioLoader()
@@ -359,8 +362,9 @@ export class GroanFX {
   private groanIdx = 0
   private timer = 0
 
+  // Plain parameter, not a `private` field — see FootstepFX above.
   constructor(
-    private scene: THREE.Scene,
+    scene: THREE.Scene,
     listener: THREE.AudioListener,
     urls: string[],
   ) {

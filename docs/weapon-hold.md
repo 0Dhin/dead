@@ -1,0 +1,282 @@
+# The weapon hold — making a gun pose look good
+
+*[combat-feel.md](combat-feel.md) is about the SHOT: the eight-layer chord that
+lands on the frame you pull the trigger. This is about the other 99% of the
+time, when the character is just holding the thing. Nothing covered that until
+2026-08-16, and it showed.*
+
+## The thing this document exists to say
+
+**Correct is not the same as good, and our tests only ever measured correct.**
+
+[ADR 0024](decisions/0024-a-weapon-seats-on-the-body.md) fixed the rifle's
+geometry off headless numbers: buttplate out of the ribcage, both hands on the
+weapon, muzzle on the look in every stance. Every invariant passed. Then the
+studio was pointed at it for the first time and the pose was still wrong —
+head lolling off its neck, rifle hugged diagonally across the chest, elbows
+wherever the solver's `asin(x/d)` happened to leave them.
+
+None of that is measurable as a distance. All of it is obvious in one frame.
+
+So the loop is: **measure what must not break, look at everything else.** The
+measured half lives in `site/test/gun-mount.test.ts` and is a floor, not a
+target — it stops you tuning the stock back through the ribs while chasing a
+silhouette. The looking half is the studio, and it is not optional.
+
+## The loop
+
+```
+npm run dev   →  localhost:5173/studio/anim/  →  "rifle hold" / "deagle hold"
+```
+
+Each scenario parks in one stance at a time, long enough to orbit: the ready
+carry, the raised hold, walking, crouched, crouch-walking, steep up and down, a
+full turnaround under a held aim, then a burst. Beats on the timeline jump to
+each, and the worst cases come last so a regression reads as "it was fine and
+then it wasn't".
+
+The studio exposes `globalThis.studio = { transport, orbit, view }`, which is
+the whole tuning rig:
+
+```js
+// park the camera off the body, not on it
+studio.orbit.follow = false
+studio.orbit.target.set(x, y + 0.42, z); studio.orbit.yaw = 3.95; studio.orbit.dist = 2.1
+
+// live-edit the mount and re-scrub — the def object IS what the rig reads
+const gun = [...studio.transport.stage.world.entities.values()].find(e => e.def.wieldable)
+Object.assign(gun.def.wieldable.mount, { blade: -0.45, weldRoll: 0.07 })
+studio.transport.seek(300)
+```
+
+Sweep a value, read the elbow off the shoulder, look, keep the one that reads.
+Then paste the numbers into the weapon's own `entity.ts` — the same
+tune-live-then-paste idiom the get-up key editor and `npm run check`'s CONTENT
+stamp already use. **This is how every number in the mount was chosen.**
+
+> The studio staged `packages/engine/test/fixtures` and nothing else until
+> 2026-08-16, which meant `deagle` was not even a registered def and no weapon
+> could be looked at in it at all. If a tool for looking at poses cannot load
+> the pose, the poses get authored blind — which is exactly what happened.
+
+## The acceptance test, and it is your eyes
+
+Four angles, one still each: front, front-3/4 on the weapon side, profile,
+rear-3/4. For each, in this order:
+
+1. **Silhouette.** Fill the character solid black in your head. Can you still
+   read "rifle at the shoulder"? If the arms merge into the torso and the gun
+   merges into both, there is no negative space and the pose is mush — which is
+   the standing risk on a blocky character, where every limb is the same
+   rectangle.
+2. **Twinning.** Are the two elbows at the same height and angle? That is the
+   single loudest tell of procedural work. A real hold has a firing elbow out
+   and down and a support elbow tucked under; never a matched pair.
+3. **Line of action.** One continuous curve through the body, or three
+   disconnected boxes stacked up?
+4. **Contact.** Does the stock *touch* the shoulder and the cheek *touch* the
+   comb — or are they merely near each other? Contact is what a hold is, and a
+   two-centimetre gap reads as floating from every angle.
+5. **Weight.** Is the weight on one leg, hips counter to shoulders? Ours is
+   not, yet — see below.
+6. **Where is it pointed?** The muzzle should agree with the head, and both
+   with the crosshair.
+
+## What we learned doing it
+
+**A cheek weld is mostly roll on a person and mostly wrong on a cube.** 0.35 rad
+of head roll is anatomically right and read as a head falling off its neck,
+because you cannot see a cheek meet wood on a box with two dot eyes. Cut to
+0.07. The DOWN is what says "aiming"; the roll is a garnish. Generalise: on a
+stylised character, prefer the component of a real-world pose that survives
+being reduced to rectangles.
+
+**A measurement can be satisfied and mean nothing.** `eyeOffSight` measures the
+perpendicular distance from the eye to the *infinite line* through the sights —
+which a head floating a metre behind the weapon satisfies perfectly. It needed
+`eyeBehindRearSight` beside it before it constrained anything. When a number
+passes and the picture is still wrong, suspect the number.
+
+**Reach and read fight each other, and reach wins by default.** The 40° torso
+blade existed because the off hand could not otherwise touch the forend. It
+measured perfect and read as the rifle being hugged across the chest. The fix
+was not to accept the trade but to change what was being reached FOR — moving
+the support hand back to the magwell bought the reach at 26°, and the stance
+got its shoulders back.
+
+**The elbow is most of what a hold says, and a two-bone solve does not have an
+opinion about it.** A two-bone chain has a whole circle of valid elbow
+positions; `solveTwoBone` picked one as a by-product of its euler
+decomposition. `swivel` is that circle made askable — and the sweep is the
+tool: step it from −1 to +1.5 and read the elbow's offset from its own
+shoulder. The firing elbow's lowest point and its most outboard point are at
+different swivels, and the one that reads as a shooter is between them.
+
+**A near-straight limb has no swivel to spend.** The support arm sits at
+0.85–0.96 of its length, and the entire sweep moved that elbow three
+centimetres. Swivel is a knob for bent limbs.
+
+**Sweep it; do not reason about it.** The first `swivel` rotated the target
+about bone-space Y, which is a rotation about the LIMB only when the limb
+happens to lie near Y. On a hanging rifle arm it did; on an extended pistol arm
+it did not, and it swung the whole chain sideways instead — three centimetres
+of elbow and 21 cm of weapon drift. It is a real pole now (Rodrigues about the
+shoulder→wrist axis), **and fixing it flipped the sign of the useful direction
+on the rifle**. A value tuned against a broken mechanism is not a value; the
+sweep is what tells you which, and it costs one tool call.
+
+**A pistol is not a small rifle.** The whole read lives in the arms — nothing
+touches the body, and the off hand only joins as the aim comes up. Two things
+follow. Its aim must pivot near the STERNUM, not the firing shoulder, or the
+support arm crosses the chest and locks straight while the firing arm folds
+(measured 0.99 against 0.73 — one arm reaching, one along for the ride). And
+the default torso blade is backwards for it too: it leads with the firing
+shoulder, which is the one doing the stretching.
+
+**Not every difference is a defect.** A pistol's eye-to-barrel offset opens up
+while walking and a rifle's does not, because a rifle is bolted to a shoulder
+and bobs with the body while a pistol is held out in front of a body bobbing
+underneath it. That is what stabilising looks like. Before "fixing" a number
+that differs between two weapons, check whether the weapons differ.
+
+## First person is a different pose, and we do not have one
+
+**2026-08-16, measured and looked at.** Third person is where the work above
+went; first person was never touched, and it does not survive being looked at.
+The studio can now show it (`studio.orbit.fp = true` — see the loop above),
+which is how these were taken.
+
+What is on screen today, aimed, in first person:
+
+| | rifle | pistol |
+|---|---|---|
+| nearest weapon geometry from the eye | **0.038 m** | 0.45 m |
+| …against the camera's near plane | **0.05 — it is INSIDE it** | fine |
+| horizontal extent | **4.85 half-widths** (screen edge is 1) | 0.06 |
+| vertical extent | 5.8 half-heights | 0.63 |
+| arms drawn | right forearm + hand only | right forearm + hand only |
+
+The rifle fills the right half of the screen at a wild angle with nothing
+under the crosshair, because a shoulder-seated weapon in first person puts its
+stock **at the camera** — that is not a bug in the mount, it is the mount
+working exactly as designed for the view it was designed for. The pistol is
+better (it is already out in front of the face) but reads small and distant at
+the world's 75° FOV, and only one arm draws, so a two-handed isoceles is a
+one-handed pose with a floating slab of forearm.
+
+**Every shooter treats these as two separate poses**, and the reason is this
+one: the third-person hold is authored against the body, and first person is
+authored against the CAMERA. The pieces the industry uses, in the order they
+matter here:
+
+1. **A viewmodel transform** — SHIPPED, `WieldSpec.viewmodel`. The weapon is
+   placed at an authored offset in CAMERA space, not at its world pin: a ready
+   placement and an aimed one, blended by the aim. Both weapons now clear the
+   near plane by 5–8× (rifle 0.246 m aimed, against 0.038 before) and leave the
+   crosshair unobstructed in every stance. Pinned by
+   `site/test/first-person.test.ts`.
+2. **A separate viewmodel FOV.** First-person weapons are rendered at a
+   narrower FOV (typically 55–70 against a world 75–90) so they read solid
+   rather than distant and do not distort when the player changes FOV. Two
+   implementations are current: a second render pass with its own camera, or a
+   per-vertex scale toward the camera in the material — the second is now
+   preferred, being one node rather than a render target
+   ([Epic](https://dev.epicgames.com/documentation/unreal-engine/first-person-rendering),
+   [Sahil Dhanju](https://sahildhanju.com/posts/render-first-person-fov/)). Our
+   `ViewDef.partMaterial` seam is the hook.
+3. **Depth scale, which is also the wall-clipping fix.** Scaling first-person
+   geometry toward the camera keeps it off the near plane AND stops it
+   intersecting the world, which is why weapons in shipped games do not poke
+   through walls. One mechanism, two problems.
+4. **Both arms** — SHIPPED, `FP_SUPPORT_BONES`. Its own set because it has to
+   be CONDITIONAL: a free off hand belongs to a body the camera is standing
+   inside, so drawn unconditionally it hangs around the lens (measured 3 mm
+   from the near plane on the pistol's one-handed ready). It draws only while
+   it is actually on the weapon.
+5. **First-person sway and bob, at their own amplitudes.** Third person wants a
+   weapon that looks stable; first person wants one that has weight
+   ([MoCap Online](https://mocaponline.com/blogs/mocap-news/first-person-animation-guide)).
+   The inertia we have is tuned to be nearly invisible at third-person scale.
+
+**What shipped: 1 and 4** ([ADR 0025](decisions/0025-first-person-is-a-different-pose.md)).
+2, 3 and 5 are still owed, and 2 and 3 are the ones that stop the weapon poking
+through a wall — the viewmodel is placed in front of the camera but nothing yet
+keeps it in front of the WORLD. On 5, note that first person currently gets **no
+weapon inertia at all**, not merely the wrong amount: the lag lives in
+`mountWeapon`, which the viewmodel short-circuits, and first person is where it
+would be most visible.
+
+Two things learned tuning it, both the same shape as the third-person lessons:
+
+**Distance is not a free parameter, because the arms have to reach it.** These
+are the character's real arms, IK'd from real shoulders — not a separate
+viewmodel mesh, which is what a shipped FPS would use. Place the weapon too
+close and the arms cannot fold tightly enough: the shoulders bob under a
+camera-anchored gun and the hands ended up 2.4 cm from the lens. Pushed out to
+0.52 m (pistol) and 0.72 m (rifle) they resolve, and the screen offsets scale
+with the distance to keep the framing.
+
+**The off hand must be told where the weapon IS.** The support pass predicts
+the drawn gun by replaying the lead arm's chain and inverting the grip socket
+(ADR 0014) — correct when the gun is glued to that hand, and wrong when it is
+anchored to the camera instead, where any clamp in the lead chain sends the off
+hand somewhere the weapon is not.
+
+**Two hands on one grip is a MODELLING problem before it is a pose problem.**
+This kit's hands are boxes, and boxes at the same place cannot interlock — they
+intersect. At two metres that reads as "hands together"; at the 0.4 m a
+viewmodel sits at, the pistol's two sockets are 4.5 cm apart and the pair became
+an unreadable knot of overlapping wedges with the grip lost inside it. The
+rifle's are 16 cm apart and read as two hands, which is the whole rule:
+`WieldViewmodel.hideSupport` is for weapons whose hands are too close to draw as
+two, and a one-handed pistol in first person is a look shooters ship anyway.
+Third person is untouched — the weapon is still held with both hands there, and
+still measured that way.
+
+## Where the pieces are
+
+| | |
+|---|---|
+| The seat, blade and cheek | `WieldSpec.mount` (`engine/entity/def.ts`), applied by `RigRenderer.mountWeapon` |
+| The elbows | `solveTwoBone`'s `swivel` (`rig/ik.ts`), asked for by `mount.leadSwivel` / `supportSwivel` |
+| The stance the body takes | `aimStanceOverlay` (`rig/overlays.ts`) |
+| Weapon inertia | `MOUNT_LAG_*` (`rig/tuning.ts`), applied in `mountWeapon` |
+| Each weapon's numbers | `content/weapons/*/entity.ts` — all of them, with why-comments |
+| The floor, rifle side | `site/test/gun-mount.test.ts` |
+| The floor, pistol side | `site/test/pistol-hold.test.ts` |
+| The window | `site/studio/anim/`, scenarios `rifle hold` / `deagle hold` |
+
+## Still owed
+
+Ordered by what a player would notice first.
+
+- **Breathing that starts in the body.** The aimed weapon wanders on a
+  `dSin` applied to the GUN (`AIM_SWAY`). It should be a slow chest rise the
+  weapon follows, now that the seat rides the chest — which means moving the
+  wander from the sim to a render overlay and cutting `AIM_SWAY` to match, a
+  sim↔render pair worth its own pass rather than a second wobble stacked on the
+  first.
+- **The raise is a lerp.** `mountBlend` eases linearly into the shoulder. A
+  weapon coming up should overshoot slightly and settle.
+- **The weapon's own moving parts.** `ACTION_FIRE` and `ACTION_RELOAD` still
+  drive audio and nothing else; the `bolt`, `knob` and `mag` bones never move,
+  and the off hand never leaves the weapon to fetch a magazine. This needs the
+  rifle's view to become a `pose: 'custom'` driver — which would also be that
+  hook's first consumer anywhere in the repo.
+- **Nobody shifts their weight.** Legs are straight and parallel in every
+  stance. Contrapposto is the cheapest remaining win on the whole figure and it
+  is not weapon-specific.
+- **The head floats.** The neck box does not fill the gap between head and
+  chest at aim angles. A rig-shape problem, not a pose one.
+- **The avatar case.** The seat is computed on the PRIM chest; with a VRM bound
+  the weapon is remapped onto the avatar's hand afterward and the plate lands
+  wherever that hand does (ADR 0024).
+- **First person has no inertia.** See above — the weapon is welded to the
+  camera, which is the thing weapon inertia exists to stop looking like.
+- **The one-handed pistol carry has had no pass at all.** `deagle hold` shows
+  it (t 200–240) and only the AIMED pose was worked on. The off hand hangs free
+  there by design (`supportRest` is unset), which is right, but nothing has
+  looked at what the free arm is doing.
+- **Both guns' fingers are the same four numbers.** `HAND_PISTOL` poses the
+  lead hand and the support hand alike on both weapons; a magwell grip, a
+  forend grip and a pistol's support wrap are three different hands.

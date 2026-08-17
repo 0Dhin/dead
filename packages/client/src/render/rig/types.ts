@@ -306,6 +306,28 @@ export interface RigInst {
   /** Wielded-weapon arm IK weight + eased aim-stance weight (AnimFlags). */
   wieldBlend: number
   aimBlend: number
+  /** …and how far a MOUNTED weapon is seated in its shoulder pocket
+   *  (`WieldMount`). Tracks the aim EXCEPT through a reload, which is the one
+   *  thing that takes a shouldered weapon off the shoulder — so it is its own
+   *  weight rather than a second reading of `aimBlend`. */
+  mountBlend: number
+  /**
+   * Weapon INERTIA: the aim direction the mounted weapon is lagging toward,
+   * eased (yaw, pitch) — and `mountLagSeen`, whether it has been seeded.
+   *
+   * A weapon that tracks the look exactly is the loudest tell that it has no
+   * mass; it reads as painted on the camera. The muzzle should trail a turn by
+   * a few degrees and settle into it. Derived from replicated facts (the
+   * entity's facing and `aimPitch`), so every replica lags for free and
+   * nothing goes on the wire.
+   */
+  mountLagY: number
+  mountLagX: number
+  mountLagSeen: boolean
+  /** How far the SUPPORT hand is on the weapon this frame (0 = off it). Kept
+   *  because the first-person write-out has to know, and by then the weapon
+   *  and its `supportRest` are long out of scope. */
+  supportOn: number
   /**
    * Smoothed per-region muscle tone, read off the replicated tone word
    * (`ctx.setTone`). One lane per `ToneLane`; the standing-doll blend weight
@@ -379,7 +401,8 @@ export function mkRigInst(
     land: { clock: 99, sev: 0, plantBlend: 0 },
     launchTimer: 0, prevAirborne: false, prevVy: 0,
     footL: mkFoot(), footR: mkFoot(), ikBlend: 0, leadLeft: true,
-    carryBlend: 0, carryId: 0, wieldBlend: 0, aimBlend: 0, ragBlend: 0,
+    carryBlend: 0, carryId: 0, wieldBlend: 0, aimBlend: 0, mountBlend: 0, ragBlend: 0,
+    mountLagY: 0, mountLagX: 0, mountLagSeen: false, supportOn: 0,
     // Fully toned: an instance starts with the rig owning its pose outright,
     // so the very first frame blends nothing (a doll that has not been
     // streamed yet must never yank a fresh character toward part origins).

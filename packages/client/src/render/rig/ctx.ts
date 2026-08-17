@@ -29,6 +29,11 @@ export class PoseCtx {
    *  support-hand pass rebuilds the lead arm's FK chain here to aim at the
    *  gun WHERE IT WILL DRAW, and must not alias the chest/draw matrices. */
   readonly mWield = new THREE.Matrix4()
+  /** Mount scratch (WieldMount): the world shoulder-pocket point and the
+   *  inertia lag. Their own, because the seat is computed BEFORE the grip
+   *  offsets that own `vG`/`qC` and must not be read back through them. */
+  readonly vMount = new THREE.Vector3()
+  readonly qMount = new THREE.Quaternion()
   chestBuilt = false // mChest/mChestInv already built THIS pose pass — reset per instance
   readonly qA = new THREE.Quaternion()
   readonly qB = new THREE.Quaternion()

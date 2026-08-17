@@ -30,7 +30,7 @@ import { deleteTool } from './tools/delete'
 import { DefaultCameraRig } from './render/default-camera'
 import { CameraJuice, WALLRUN_CAM_ROLL, DRIFT_ROLL_GAIN, DRIFT_ROLL_MAX } from './render/camera'
 import { AimSystem, type HeldInfo } from './render/aim'
-import { RigRenderer } from './render/rig'
+import { RigRenderer, type FirstPersonView } from './render/rig'
 import { ShotFX, FootstepFX, GroanFX } from './render/fx'
 import { pawnStateOf, weaponStateOf, wieldedWeaponOf } from './pawn-state'
 import type { OnlineGame } from './net/session'
@@ -180,7 +180,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // statically would pull @schizo/engine/net — the whole wire — back into
     // every solo bundle for the sake of one integer.
     const { connectOnline, DEFAULT_PORT } = await import('./net/session')
-    const serverUrl = urlParams.get('server') ?? `ws://${location.hostname}:${DEFAULT_PORT}`
+    // Three sources, most explicit first: ?server= is the manual override and
+    // outranks everything; `hubUrl` is the site's deployment shape; the local
+    // dev port is what is left when nobody said otherwise.
+    const serverUrl = urlParams.get('server') ?? opts.hubUrl ?? `ws://${location.hostname}:${DEFAULT_PORT}`
     const netSim = {
       lagMs: Number(urlParams.get('lag') ?? 0),
       jitterMs: Number(urlParams.get('jitter') ?? 0),
@@ -208,12 +211,28 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       }
       el.textContent = text
     }
+    // Held in an object rather than a `let` so the callback below can write it
+    // without TypeScript narrowing it to null at the read site.
+    const refused = { reason: null as string | null }
     for (let attempt = 0; !online; attempt++) {
       if (attempt > 0) {
-        bootBanner(`MATCH SERVER UNREACHABLE — retrying (${attempt})… start the hub, or add ?offline to play solo.`)
+        // A REFUSAL and an unreachable hub are different problems and get
+        // different words. "match full (6/6)" is a thing to wait out; "start
+        // the hub" is advice that would only confuse somebody whose hub is
+        // running fine and simply has no seat for them.
+        bootBanner(
+          refused.reason
+            ? `MATCH REFUSED — ${refused.reason} — retrying (${attempt})…`
+            : `MATCH SERVER UNREACHABLE — retrying (${attempt})… start the hub, or add ?offline to play solo.`,
+        )
         await new Promise((r) => setTimeout(r, 2000))
       }
-      online = await connectOnline(serverUrl, registry, netSim, wirePools, pawnOpts?.spawnParams, opts.worldHash)
+      refused.reason = null // this attempt's own answer, not the last one's
+      online = await connectOnline(serverUrl, registry, netSim, wirePools, pawnOpts?.spawnParams, opts.worldHash, {
+        onRefused: (reason) => {
+          refused.reason = reason
+        },
+      })
     }
     document.getElementById('schizo-net-banner')?.remove()
   }
@@ -249,6 +268,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const juice = new CameraJuice()
   // Crosshair probe + highlight (reactive crosshair, hover tint, brackets).
   const aim = new AimSystem(view.scene, pools, interaction)
+  // The rig already computes the wield pairing once per frame (it poses
+  // before aim probes); share it so the frame never walks wieldPairs twice.
+  aim.pairedWeapon = (owner) => rig.wieldedWeaponOf(owner)
   // Muzzle flash + tracer for the local pawn's shots.
   const fx = new ShotFX(view.scene, audio.listener)
   const footsteps = opts.footstepUrls ? new FootstepFX(view.scene, audio.listener, opts.footstepUrls) : null
@@ -661,6 +683,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const EYE_H = pawnOpts?.eyeHeight ?? 1.6
   const EYE_H_CROUCHED = pawnOpts?.eyeHeightCrouched ?? 1.1
   let camEyeH = EYE_H
+  /** Is the camera inside the pawn's head? Set by the camera rig at the end of
+   *  the frame, read at the top of the next one — see the `fpView` build. */
+  let fpActive = false
   // The eye offset is a LENGTH, so it belongs to the body wearing it
   // (ADR 0007). `pawnOpts` is built once at app setup from the base tuning and
   // cannot know a morph, so held at 1 a 1.8× character's first-person camera
@@ -860,7 +885,23 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
 
     // Camera position (one frame stale — the rig draws before the camera
     // moves) feeds the rig's distance LOD; a 25 m gate cannot feel a frame.
-    rig.frame(world, alpha, dt, [view.camera.position.x, view.camera.position.y, view.camera.position.z])
+    //
+    // The FIRST-PERSON view is not stale in the part that matters. The MODE is
+    // last frame's (it flips only when the zoom crosses its threshold, which no
+    // one can see a frame of), but the eye and the look angles are this frame's
+    // — built exactly as `camera.ts` will build them below. A viewmodel placed
+    // off a frame-old camera swims on every fast turn, which is the one thing
+    // the player would notice.
+    let fpView: FirstPersonView | undefined
+    if (fpActive && playerId !== null) {
+      const q = qFromYawPitch(input.yaw, input.pitch)
+      fpView = { entity: playerId, pos: playerEyePos(alpha), quat: q }
+    }
+    rig.frame(
+      world, alpha, dt,
+      [view.camera.position.x, view.camera.position.y, view.camera.position.z],
+      fpView,
+    )
     spins.frame(world) // before pools.frame — overrides are read by writeMatrix
     wheels.frame(world, dt)
     pools.frame(alpha, world.bodies.values(), dt)
@@ -1110,6 +1151,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       collide,
     }
     const { firstPerson } = cameraRig.update(view.camera, camFrame)
+    fpActive = firstPerson
 
     // Your own pawn only renders when the camera is outside it. Rigged
     // pawns: the rig owns the part visuals (permanently hidden), so first
@@ -1259,6 +1301,8 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
               resyncing: online.resyncing(),
               resyncs: online.resyncCount(),
               corrections: online.corrections(),
+              rttMs: online.rttMs(),
+              runAhead: online.runAheadTicks(),
               netSim: online.netSim,
             }
           : null,

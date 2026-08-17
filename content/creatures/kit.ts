@@ -1,5 +1,5 @@
 import { STILL_SPEED, type PlayerState } from '@schizo/body'
-import type { Ctx } from '@schizo/engine'
+import type { Ctx, PartialMorph, SpawnParams, V3 } from '@schizo/engine'
 
 /**
  * content/creatures/kit.ts — the shared layer for the things that walk around
@@ -227,6 +227,37 @@ export const HORDE_POP: HordePop = {
 export const hordeBand = (target: number, pop: HordePop = HORDE_POP): number =>
   Math.max(pop.despawnDist, pop.bandPerBody * Math.sqrt(Math.max(1, target)))
 
+/**
+ * The spawn contract between whoever PLACES a horde body (the director,
+ * bootstrap, a bench scene) and the body itself. Params ride the spawn op as
+ * plain data — `SpawnParams` is untyped at the engine boundary, deliberately —
+ * so this type plus the two readers below are the one place the shape is
+ * written down; both ends compile against it instead of trading
+ * `Array.isArray` guesses.
+ */
+export interface HordeSpawnParams extends SpawnParams {
+  /** Sized body, as everywhere (ADR 0007) — read via `morphOf`. */
+  morph?: PartialMorph
+  /** Where the trouble was, world XZ — seeds the last-seen spot so a fresh
+   *  body walks in as a wave instead of milling where it landed. */
+  mark?: [number, number]
+  /** The population size this body was placed for — it derives its own
+   *  retirement radius from it (`hordeBand`). */
+  band?: number
+}
+
+/** The spawn mark, or null when whoever placed this body knew nothing. */
+export const markOf = (params: SpawnParams): [number, number] | null => {
+  const m = params.mark
+  return Array.isArray(m) && typeof m[0] === 'number' && typeof m[1] === 'number'
+    ? [m[0], m[1]]
+    : null
+}
+
+/** The placed-for population size, or null to mean "use the policy default". */
+export const bandOf = (params: SpawnParams): number | null =>
+  typeof params.band === 'number' ? params.band : null
+
 // ---------------------------------------------------------------------------
 // THE POPULATION LEDGER — the horde is a property of PLACE
 // (docs/horde.md phase 2's last leftover; docs/horde-procgen.md A1)
@@ -345,7 +376,9 @@ const hash2 = (x: number, z: number): number => {
 /** The sector coordinate a world position falls in. `Math.floor` (not
  *  truncation) so the grid is continuous across the origin — `(-1 / 16) | 0`
  *  is 0, which would make one sector twice as wide and put a seam through
- *  the middle of the shipped plaza. */
+ *  the middle of the shipped plaza. The director inlines this arithmetic in
+ *  its own loops (allocation-free there); the export serves the director
+ *  suite, which asserts against it. */
 export const sectorAt = (x: number, z: number, sec: HordeSectors = HORDE_SECTORS): [number, number] => [
   Math.floor(x / sec.size),
   Math.floor(z / sec.size),
@@ -520,6 +553,51 @@ export function askHibernate(
   d.hibernate = d.mode === 0 && !opts.busy && (far || hidden)
 }
 
+/** How far ahead the rayless depth estimate looks for occluders. The bodies
+ *  that hide you are the ones near you — a rank 5 m ahead already covers most
+ *  of a 12–20 m sightline — and 5 m is one cheap `ctx.peers` cell sweep. */
+const RANK_EST_AHEAD = 5
+/** Corridor half-width a peer must sit inside to count as "in front of me".
+ *  Deliberately barely wider than the 0.32 m capsule the gaze ray actually
+ *  collides with: a generous corridor over-counts, over-counting over-sleeps,
+ *  and a doll popping awake at 15 m is worse than one kept a little too
+ *  long. Under-sleeping is the safe error (ADR 0012's hysteresis absorbs the
+ *  rest). */
+const RANK_EST_LATERAL = 0.45
+/** Ignore shoulder-to-shoulder neighbours: a body has to be genuinely AHEAD
+ *  (not beside) to hide anything. */
+const RANK_EST_MIN_AHEAD = 0.5
+
+/**
+ * Crowd depth WITHOUT the ray, for the band the gaze cannot serve: inside
+ * `sleepDist` but outside a creature's own sense range the gaze ray never
+ * runs, so `ranksAhead` read 0 there whatever stood in front — the crowd rule
+ * that makes a crush cheap was structurally OFF for the whole arrival band,
+ * and the arrival band is the one a player spends a wave WATCHING
+ * (docs/horde.md, the approach scene; PLAN §4's "12–20 m depth blind spot").
+ *
+ * The estimate is a corridor count over `ctx.peers` — the phase-1 crowd index
+ * already holds every body's position, so this costs one JS sweep and no wasm
+ * at all: peers ahead of me toward the viewer, inside the width the ray
+ * itself would have collided with. Same meaning as the ray's count (bodies
+ * between me and the mark), same consumer (`askHibernate`'s `hidden` rule),
+ * same hysteresis. Where the ray runs it stays the truth — it knows about
+ * walls and trucks; this knows only the crowd, which is all the band needs.
+ */
+export function estimateRanks(ctx: Ctx, p: V3, tx: number, tz: number): number {
+  let ranks = 0
+  for (const peer of ctx.peers(p, RANK_EST_AHEAD)) {
+    const ax = peer.x - p[0]
+    const az = peer.z - p[2]
+    const ahead = ax * tx + az * tz
+    if (ahead < RANK_EST_MIN_AHEAD) continue
+    const lat = ax * tz - az * tx
+    if (lat > RANK_EST_LATERAL || lat < -RANK_EST_LATERAL) continue
+    ranks++
+  }
+  return ranks
+}
+
 /**
  * The horde's ATTACK BUDGET: how many creatures may be MID-STRIKE at once.
  *
@@ -546,34 +624,54 @@ export function askHibernate(
  * pressing and take the next free token, and a winner drops out of contention
  * for its whole cooldown, so the turn rotates without anyone scheduling it.
  */
-let atkTick = -1
-let atkNow = 0 // declared mid-swing so far this tick
-let atkPrev = 0 // …the completed total from last tick, which is what gates
-let atkClaims = 0 // tokens granted this tick
-
-const rollAttackTick = (ctx: Ctx): void => {
-  if (ctx.tick === atkTick) return
-  atkTick = ctx.tick
-  atkPrev = atkNow
-  atkNow = 0
-  atkClaims = 0
+interface BudgetState {
+  tick: number
+  now: number // declared mid-swing/mid-tumble so far this tick
+  prev: number // …the completed total from last tick, which is what gates
+  claims: number // tokens granted this tick
 }
+
+/**
+ * A horde budget is WORLD state that no single creature owns, so it cannot
+ * live in `ctx.state` — but it must not be a module global either: the bench
+ * builds worlds back-to-back and a multi-room host runs several at once, and
+ * a global would couple their budgets through nothing but module identity
+ * (ADR 0027). Keyed on `ctx.worldKey`, each world carries its own; WeakMap so
+ * a dead world's entry goes with it. Never iterated, so determinism is
+ * untouched. The tick roll lives here too: first caller of a tick retires
+ * last tick's total, exactly as the old per-module counters did.
+ */
+const budgetIn = (map: WeakMap<object, BudgetState>, ctx: Ctx): BudgetState => {
+  let b = map.get(ctx.worldKey)
+  if (b === undefined) {
+    b = { tick: -1, now: 0, prev: 0, claims: 0 }
+    map.set(ctx.worldKey, b)
+  }
+  if (ctx.tick !== b.tick) {
+    b.tick = ctx.tick
+    b.prev = b.now
+    b.now = 0
+    b.claims = 0
+  }
+  return b
+}
+
+const atkBudgets = new WeakMap<object, BudgetState>()
 
 /** Declare that this creature is mid-strike on this tick. Call it every tick
  *  the windup is live, or the budget forgets it and lets another one in. */
 export function holdAttack(ctx: Ctx): void {
-  rollAttackTick(ctx)
-  atkNow++
+  budgetIn(atkBudgets, ctx).now++
 }
 
 /** May this creature START a strike? Grants a token if the horde is under
  *  budget. Call LAST in the windup condition — `&&` short-circuits, so an
  *  out-of-range creature never spends one. */
 export function claimAttack(ctx: Ctx, max: number): boolean {
-  rollAttackTick(ctx)
-  if (atkPrev + atkClaims >= max) return false
-  atkClaims++
-  atkNow++
+  const b = budgetIn(atkBudgets, ctx)
+  if (b.prev + b.claims >= max) return false
+  b.claims++
+  b.now++
   return true
 }
 
@@ -615,33 +713,21 @@ export const STILL_SQ = STILL_SPEED * STILL_SPEED
  * a body that goes quiet in the far field must come loud again when you walk
  * over to it, which is what `askQuietTumble` does every tick.
  */
-let tumbleTick = -1
-let tumbleNow = 0
-let tumblePrev = 0
-let tumbleClaims = 0
-
-const rollTumbleTick = (ctx: Ctx): void => {
-  if (ctx.tick === tumbleTick) return
-  tumbleTick = ctx.tick
-  tumblePrev = tumbleNow
-  tumbleNow = 0
-  tumbleClaims = 0
-}
+const tumbleBudgets = new WeakMap<object, BudgetState>()
 
 /** Declare that this creature is mid-tumble and running loud this tick. */
-export function holdTumble(ctx: Ctx): void {
-  rollTumbleTick(ctx)
-  tumbleNow++
+function holdTumble(ctx: Ctx): void {
+  budgetIn(tumbleBudgets, ctx).now++
 }
 
 /** May this creature tumble LOUD? Gates on last tick's completed total plus
  *  the claims already granted this tick — one tick of lag against a crash that
  *  lasts hundreds. */
-export function claimTumble(ctx: Ctx, max: number): boolean {
-  rollTumbleTick(ctx)
-  if (tumblePrev + tumbleClaims >= max) return false
-  tumbleClaims++
-  tumbleNow++
+function claimTumble(ctx: Ctx, max: number): boolean {
+  const b = budgetIn(tumbleBudgets, ctx)
+  if (b.prev + b.claims >= max) return false
+  b.claims++
+  b.now++
   return true
 }
 

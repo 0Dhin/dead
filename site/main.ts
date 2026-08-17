@@ -13,14 +13,37 @@ import footstep3Url from '../content/pawn/footstep3.mp3?url'
 import footstep4Url from '../content/pawn/footstep4.mp3?url'
 import groanUrl from '../content/creatures/zombie/groan.mp3?url'
 import { DEAD_SCHEME } from '../content/ui/kit.view'
+// The Multiplayer tab MINTS these links; this file READS them. One definition
+// of the parameter AND of how a code is normalized, and it lives in content
+// because the site may import content and never the reverse (P2).
+import { currentCode } from '../content/ui/menu/multiplayer.view'
 
 const q = new URLSearchParams(location.search)
 
-// --- Dev toggle: force the net mode per-tab without editing config.ts.
-//   ?net=match  → dial the hub (run `npm run dev:server` first)
-//   ?net=solo   → in-process authority, zero netcode fetched
+// --- Which world this tab plays in, and where its hub is.
+//
+//   ?match=ABCD → THE REAL ENTRY POINT. A code is an ask for a match, so it
+//                 implies ?net=match, and it resolves the hub to this
+//                 origin's /match/<code> — one Durable Object, shared by
+//                 everyone holding the code (ADR 0029). Works deployed and
+//                 under `wrangler dev`, which is the point: same URL shape,
+//                 same worker, no build-time branch.
+//   ?net=match  → dial the LOCAL dev hub instead (run `npm run dev:server`
+//                 first). No code, so the kit falls back to its dev port —
+//                 this is the vite-on-5173 iteration loop.
+//   ?net=solo   → in-process authority, zero netcode fetched. Wins over a
+//                 code, because an explicit mode is a deliberate override.
+//   ?server=…   → the kit's own manual override, ahead of all of this.
+//
+// `currentCode` reads AND normalizes (uppercase, trimmed) — one definition,
+// shared with the menu tab that mints these links, because a second copy of
+// "what counts as a code" is a rule that can disagree with itself.
+const matchCode = currentCode()
 const netParam = q.get('net')
-const net = netParam === 'match' || netParam === 'solo' ? netParam : NET
+const net = netParam === 'match' || netParam === 'solo' ? netParam : matchCode ? 'match' : NET
+const hubUrl = matchCode
+  ? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/match/${matchCode}`
+  : undefined
 
 // --- Dev toggle: drape a VRM over the pawn to test the avatar retarget.
 //   ?avatar               → load public/avatar.vrm
@@ -106,6 +129,7 @@ void createSchizoApp({
   defs,
   views: worldViews,
   net,
+  hubUrl,
   worldHash: CONTENT, // hello door gate: refuse a hub running different world code
   bootstrap: worldBootstrap,
   // This site's pawn def is the stock machinery; a custom character points

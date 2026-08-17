@@ -1,9 +1,28 @@
-# Netcode — the authoritative model (protocol v5)
+# Netcode — the authoritative model (protocol v9)
 
 > v5 added muscle TONE to the state lane — three bytes per entity, six 4-bit
 > lanes, so the render blend between the animated and the physical pose reads
 > the sim's number instead of guessing it
 > ([decisions/0006](decisions/0006-tone-is-replicated.md)).
+
+> v9 is the real-internet era ([decisions/0030](decisions/0030-input-timing-adapts-to-the-measured-connection.md)):
+> the client's run-ahead and the hub's op stamp margin both ADAPT, driven by
+> two measured feedback signals riding ping/pong (input-arrival lead down,
+> op-arrival slack up). v8's fixed 3-tick run-ahead only survived RTT
+> < ~66 ms; past it every input frame arrived late and the pawn
+> rubber-banded on every mouse-look change — 15–20 corrections/second at
+> internet latency, invisible on localhost. RTT is finally measured (and on
+> the dev panel).
+
+> v8 is the horde-in-a-match era ([decisions/0028](decisions/0028-interest-is-a-filter-on-the-state-lane.md)):
+> per-client INTEREST filters the state lane (never the op lane) with
+> hysteresis at the hub, and a per-entity encoding byte lets the one-part
+> common case (a hibernating creature's unjointed walking capsule) ride a
+> quantized ~32 B encoding while every multi-part list stays exact f32 —
+> the v7 lesson intact. A silent stream parks its puppet asleep
+> replica-side; ops keep existence and death globally consistent.
+> (The part COUNT is a u16 carrying nothing but the count. Packing a flag
+> into its high bit shipped an outage — `net/state.ts` has the post-mortem.)
 
 > Lineage note: fy and tapestry ran a distributed-authority model (every
 > client simulates, authority migrates per-entity, hash-based desync
@@ -31,6 +50,22 @@ is a dynamic import behind `net:'match'`, verified by grepping the built
 bundle for a wire token. Flip `NET` in `site/config.ts` (or `?net=match`
 per tab) and nothing in content changes.
 
+## Which hub, and how a tab finds it
+
+A **match code** is the whole join protocol
+([ADR 0029](decisions/0029-a-match-is-a-durable-object.md)):
+
+| URL | Hub |
+|---|---|
+| `?match=CODE` | `wss://<this origin>/match/CODE` — one Durable Object, shared by everyone holding the code. Implies `net:'match'`. |
+| `?net=match` (no code) | `ws://<host>:8787` — the local `npm run dev:server` hub. |
+| `?net=solo` | No hub. Wins over a code: an explicit mode is a deliberate override. |
+| `?server=…` | The kit's manual override, ahead of all of it. |
+
+`site/main.ts` resolves that into `hubUrl`, which the site passes to
+`createApp` — deployment shape is the site's business, the protocol is the
+kit's. The Multiplayer menu tab mints codes and shares the link.
+
 ## Who computes what
 
 - **The hub owns the world.** `SimConfig.authoritative` makes
@@ -54,7 +89,22 @@ per tab) and nothing in content changes.
 3. **Snapshots** (hub → clients, binary, ~20 Hz): the awake world through
    the field-table codec (`engine/src/net/state.ts`), replayed through a
    jitter buffer. Tick ≠ snapshot: sim at 60 Hz, wire at 20 Hz, clients
-   interpolate. An at-rest world streams nothing.
+   interpolate. An at-rest world streams nothing. Since v8 the lane is
+   PER CLIENT (ADR 0028): the hub collects the awake world once, then
+   filters by distance from each client's pawn (enter 100 m / drop 115 m —
+   radii that must ENCLOSE the local population band, `HubConfig.interest`)
+   and encodes per client. Pawns and possessed
+   entities always stream; an entity that moved while a client wasn't
+   watching gets one untrimmed corrective on approach; out-of-interest
+   replicas freeze parked, never despawn — the op lane reaches everyone,
+   always.
+
+   Riding the same format since ADR 0031: **the contact lane** — OTHER
+   clients' pawns and possessed entities also stream every tick
+   (`HubConfig.pawnRate`) between snapshots, so the bodies players stand
+   beside and shove carry ~2 ticks less latency and almost no puppet
+   interpolation window. Your own pawn and possessions stay at 20 Hz (the
+   predictor's lanes), the world never rides it, a lone client gets none.
 
 ## Prediction + reconciliation
 
@@ -68,11 +118,18 @@ the lockstep-parity test: client and server worlds stay `world.hash()`
 applied to the CURRENT pose — preserving motion predicted since — and the
 visual error is banked so the render eases instead of popping.
 
-Known wart, accepted for now: the hub applies each client's freshest frame
-(latest-wins), so under real latency an input edge lands a few ticks later
-hub-side than in the prediction — a small transient delta at every input
-change. The exact fix (client runs ahead, hub buffers inputs by stamped
-tick) is future work.
+Input timing is the load-bearing half: frames are stamped with the tick the
+client simulated them for, the hub buffers each to apply exactly there, and
+the client simulates AHEAD of the hub clock so its frames win the race at
+any latency. Since v9 that run-ahead ADAPTS ([ADR 0030](decisions/0030-input-timing-adapts-to-the-measured-connection.md)):
+the hub reports each client's measured input-arrival lead in the pong, and
+`client/src/net/runahead.ts` slews to keep it in a small positive band —
+floor 3 ticks (a LAN match runs the v8 timeline exactly), cap 20. The hub's
+op stamp margin adapts in tandem off client-reported op slack (floor 6,
+cap 24), because ops carry ONE exec tick for every replica and must stay
+future for the client running furthest ahead. A frame or op that still
+arrives late lands on the v4 fallback (apply now / next tick, streams
+heal) — degraded, never broken.
 
 ## Interaction ownership (claims and rests survive)
 
@@ -98,7 +155,7 @@ Every entity picks a lane and never touches netcode:
 | Neutral deterministic | script runs on every replica, streams only while awake | props, crates |
 | Physically interacted | contact take → prediction + rest release | a shoved drum |
 | Possessed | input frames drive it hub-side, snapshots + prediction | the pawn, a driven truck |
-| Worn / wielded | derived placement from the wearer's replicated state | the deagle in a hand |
+| Worn / wielded | derived placement from the wearer's replicated state — plus the item's OWN replicated animFlags via `WielderCtx.itemFlags` (ADR 0031: the remote reload pose) | the deagle in a hand |
 | Hub-driven | `hubDriven: true` → hub claims holder 0, script runs hub-side only | the wisp |
 
 And the central rule stands: **never stream what a replica can derive.**
@@ -109,13 +166,39 @@ AnimAction), never a new stream.
 ## The doors
 
 The hello handshake refuses, with a reason, on: protocol version, engine
-version, and the world CONTENT stamp (`site/config.ts`, enforced fresh by
-`npm run check`). Saves gate on the structural `contentStamp` AND the
-behavior CONTENT hash. Mixed builds fail at the door, not by drifting.
+version, the world CONTENT stamp (`site/config.ts`, enforced fresh by
+`npm run check`), and **capacity** (`HubConfig.maxClients`; dead seats 6).
+Saves gate on the structural `contentStamp` AND the behavior CONTENT hash.
+Mixed builds fail at the door, not by drifting.
+
+Capacity is the one door that refuses somebody who did nothing wrong, so its
+message is written to be shown to a player verbatim, and it counts ADMITTED
+clients — a socket that has connected but not said hello is not a player.
+
+**Refusals reach the player.** `connectOnline`'s `onRefused` hands the hub's
+sentence up to the app, which says "MATCH REFUSED — match full (6/6)" rather
+than the generic unreachable banner. Until that existed the session dropped
+every refusal on the floor: the welcome handler ignored anything that was not
+a welcome, so a stale tab and a full match both read as "start the hub".
+Pinned by `client/test/session-refusal.test.ts`.
+
+The Durable Object deliberately does **not** check capacity itself. A 409
+before the upgrade looked like a cheap saving and was a second definition of
+"full" with a hole in it — `getWebSockets()` counts every accepted socket,
+hello or not, so a handful that never introduce themselves would lock a match
+out. One gate, hub-side.
+
+Deployed, the CONTENT-stamp door **cannot fire**: the client and the DO ship
+in one deploy, so a player can never be served one build and dial another. It
+guards local dev, where the hub and the browser are two processes.
 
 ## Enforced by
 
 `server/test/parity.test.ts` (lockstep bit-parity), `door.test.ts`,
 `hub.test.ts` (input→motion, snapshot cadence), `join.test.ts`,
-`site/test/wisp-online.test.ts` (hub-driven lane e2e), and the engine's
+`site/test/wisp-online.test.ts` (hub-driven lane e2e),
+`site/test/net-latency.test.ts` (the real stack over a lag pipe at 0–200 ms
+RTT ± jitter — the only suite that is NOT loopback),
+`server/test/pawn-lane.test.ts` + `site/test/reload-remote.test.ts`
+(ADR 0031's contact lane and item-flag derive seam), and the engine's
 `determinism.test.ts` + `replay.test.ts` canary.

@@ -9,7 +9,9 @@ import {
   vLen,
   vScale,
   vSub,
+  type EntityInst,
   type ExternalBodyRef,
+  type RaycastHit,
   type SimWorld,
   type V3,
   geomHalfExtents,
@@ -58,6 +60,13 @@ const MIN_CORRECT_DIST = 1.2
 const FADE_NEAR = 2.5 // m — crosshair distance below which correction fully fades out
 const FADE_FAR = 5.0 // m — …and above which it's fully applied
 const BRACKET_PAD = 0.06
+/** How many of the player's OWN bodies a probe may step past before giving up.
+ *  A weapon in hand plus the gear slots is three or four; the cap is a guard
+ *  against a degenerate ray, not a budget anyone is meant to spend. */
+const MINE_SKIPS = 6
+/** …and how far past each one to resume, so the re-cast cannot re-hit the face
+ *  it just left. */
+const SKIP_EPS = 0.01
 
 const BRACKET_COLORS: Partial<Record<CursorState, number>> = {
   beam: 0x7dc4ff,
@@ -101,6 +110,16 @@ export class AimSystem {
   private tPos = new THREE.Vector3()
   private tQuat = new THREE.Quaternion()
   private tGeomQuat = new THREE.Quaternion()
+  /** Reused across frames — the probe runs twice per frame and this is a hot
+   *  path (docs/performance.md: no allocation in the frame loop). */
+  private mine = new Set<number>()
+  /** The frame's already-computed wielded weapon for a client, when a rig is
+   *  around to share it (`RigRenderer.wieldedWeaponOf` — the app wires it).
+   *  `wieldPairs()` walks every entity twice and allocates three containers,
+   *  and at horde scale paying that twice a frame for the same answer was
+   *  the whole cost. Unset (tests, rig-less apps), `own()` falls back to
+   *  asking the world directly — same rule, same answer. */
+  pairedWeapon: ((owner: number) => EntityInst | undefined) | null = null
 
   constructor(
     scene: THREE.Scene,
@@ -139,6 +158,107 @@ export class AimSystem {
     }
   }
 
+  /**
+   * The entities this player already HAS — the wielded weapon and everything
+   * worn in a gear slot.
+   *
+   * The crosshair has to skip them, and the bug that says why was visible for
+   * as long as weapons have existed: equip a pistol and it is then pinned in
+   * front of your own chest, directly under the crosshair, so the probe hit it,
+   * saw a `wieldable`, and offered to equip the gun you were holding — bracket,
+   * tint, prompt and all. Moving the pistol to eye height for its isoceles
+   * (ADR 0024) put it squarely on the camera ray and made it constant.
+   *
+   * Worse than the prompt: `aimPoint` is what the eye ray converges on, so a
+   * gun under the crosshair meant the pawn aim-corrected onto its own weapon.
+   *
+   * Derived from replicated facts (`wieldPairs` — the same rule the sim's
+   * derive-pin and the rig both read — and the pawn's `gear` map), never from
+   * local script state, so a remote player's crosshair is not involved and
+   * nothing here can disagree with what the sim will do on the action tick.
+   */
+  private own(world: SimWorld, playerId: number): ReadonlySet<number> {
+    this.mine.clear()
+    const pawn = world.entities.get(playerId)
+    if (!pawn) return this.mine
+    const weapon = this.pairedWeapon
+      ? this.pairedWeapon(pawn.owner)
+      : world.wieldPairs().get(pawn.owner)?.weapon
+    if (weapon) this.mine.add(weapon.id)
+    for (const id of Object.values(pawn.gear)) this.mine.add(id)
+    return this.mine
+  }
+
+  /**
+   * Raycast, skipping anything the player already owns and continuing THROUGH
+   * it — a gun in your hands must not eclipse the wall behind it. Bounded: the
+   * loop exists to step past your own kit, not to tunnel through a warehouse.
+   *
+   * Returns the total distance from the ORIGIN, which is what the interact
+   * range is measured against; `hit.distance` is relative to wherever the last
+   * step resumed from.
+   */
+  private probe(
+    world: SimWorld, origin: V3, dir: V3, maxDist: number,
+    playerId: number, mine: ReadonlySet<number>,
+  ): { hit: RaycastHit; distance: number } | null {
+    let travelled = 0
+    for (let step = 0; step < MINE_SKIPS; step++) {
+      const from = travelled === 0 ? origin : vAdd(origin, vScale(dir, travelled))
+      const hit = world.raycast(from, dir, maxDist - travelled, playerId, undefined, {
+        excludeSensors: true,
+      })
+      if (!hit) return null
+      if (!mine.has(hit.ref.entityId)) return { hit, distance: travelled + hit.distance }
+      travelled += hit.distance + SKIP_EPS
+      if (travelled >= maxDist) return null
+    }
+    return null
+  }
+
+  /**
+   * The loose weapon the interact key would reach for, mirroring the pawn's own
+   * `nearestLoosePickup`: nearest first, entity id as the tiebreak, worn gear
+   * and your own kit excluded, and roughly in front of you.
+   *
+   * Measured from the pawn's FEET rather than the eye, because that is where
+   * the pawn measures it — a pickup radius is about where you are standing.
+   */
+  private assist(world: SimWorld, playerId: number, mine: ReadonlySet<number>): number | null {
+    const pawn = world.entities.get(playerId)
+    if (!pawn) return null
+    const rec = world.bodies.get(pawn.partIds.get('body') ?? -1)
+    if (!rec) return null
+    const pos: V3 = [rec.currPos[0], rec.currPos[1], rec.currPos[2]]
+    let best: number | null = null
+    let bestD = Infinity
+    let bestId = 0
+    for (const near of world.nearby(pos, this.policy.assistRange, playerId)) {
+      const id = near.ref.entityId
+      if (mine.has(id)) continue
+      const def = world.entities.get(id)?.def
+      if (!def?.wieldable) continue
+      const b = near.body
+      if (!b.isDynamic() || b.jointed() || b.heldByOther()) continue
+      const p = b.position()
+      const dx = p[0] - pos[0]
+      const dy = p[1] - pos[1]
+      const dz = p[2] - pos[2]
+      const d2 = dx * dx + dy * dy + dz * dz
+      const d = Math.sqrt(d2)
+      if (d > 0.35) {
+        const dot = (dx * this.camDir[0] + dy * this.camDir[1] + dz * this.camDir[2]) / d
+        if (dot < this.policy.assistDot) continue
+      }
+      if (d2 < bestD - 1e-6 || (d2 < bestD + 1e-6 && id < bestId)) {
+        best = bodyIdFor(world, near.ref)
+        bestD = d2
+        bestId = id
+      }
+    }
+    return best
+  }
+
   /** Per-frame: probe, classify, drive the highlight. Call after the camera is posed. */
   frame(
     world: SimWorld,
@@ -151,10 +271,9 @@ export class AimSystem {
     opts: { grab: boolean; interact: boolean; held: HeldInfo | null },
   ): void {
     this.camDir = qRotate(qFromYawPitch(yaw, pitch), [0, 0, -1])
+    const mine = this.own(world, playerId)
     const origin: V3 = [camera.position.x, camera.position.y, camera.position.z]
-    const camHit = world.raycast(origin, this.camDir, AIM_FAR, playerId, undefined, {
-      excludeSensors: true,
-    })
+    const camHit = this.probe(world, origin, this.camDir, AIM_FAR, playerId, mine)?.hit ?? null
     this.aimPoint = camHit ? camHit.point : vAdd(origin, vScale(this.camDir, AIM_FAR))
     this.aimDynamic = camHit ? camHit.body.isDynamic() : false
 
@@ -172,15 +291,14 @@ export class AimSystem {
       const to = vSub(this.aimPoint, eye)
       const len = vLen(to)
       const aimDir = len > 1e-3 ? vScale(to, 1 / len) : this.camDir
-      const hit = world.raycast(eye, aimDir, this.policy.grabRange, playerId, undefined, {
-        excludeSensors: true,
-      })
-      if (hit) {
+      const probed = this.probe(world, eye, aimDir, this.policy.grabRange, playerId, mine)
+      const hit = probed?.hit
+      if (hit && probed) {
         const grabbable = opts.grab && hit.body.isDynamic()
         const targetDef = world.entities.get(hit.ref.entityId)?.def
         const interactable =
           opts.interact &&
-          hit.distance <= this.policy.interactRange &&
+          probed.distance <= this.policy.interactRange &&
           (targetDef?.onInteract != null || targetDef?.wieldable != null)
         // Weapons read as EQUIP (E puts it in your hands) even though they
         // would also carry. Then the two other things one key does: a thing
@@ -198,6 +316,17 @@ export class AimSystem {
         if (state !== 'none') {
           targetBody = bodyIdFor(world, hit.ref)
           tint = !INTERACT_STATES.includes(state)
+        }
+      }
+      // The ray found scenery, and the pawn would reach for a loose weapon near
+      // your feet anyway (`PICKUP_ASSIST_RANGE`). Say so, or the key does more
+      // than the prompt admits — which is the same failure as doing less, and
+      // the reason this policy exists at all.
+      if (state === 'none' && opts.interact && this.policy.assistRange > 0) {
+        const near = this.assist(world, playerId, mine)
+        if (near !== null) {
+          state = 'equip'
+          targetBody = near
         }
       }
     }
