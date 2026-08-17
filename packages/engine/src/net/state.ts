@@ -1,4 +1,5 @@
 import { ByteReader, ByteWriter } from '../util/bytes'
+import { RUN_AHEAD_MAX_TICKS } from './protocol'
 import type { Q4, V3 } from '../math'
 import type { SimWorld } from '../sim/world'
 
@@ -315,12 +316,31 @@ export function decodeStatePacket(bytes: Uint8Array): StatePacket | null {
  * jitter with the SENDER's own sim debt (a behind sender stamps stale ticks),
  * and the old 60-tick cap meant one bad stretch could pin remote entities a
  * FULL SECOND stale for half a minute (fast attack + slow decay) — the
- * "things happen later than they actually happen" session rot. 300 ms is
- * enough smoothing for real jitter; past it, choppy-but-current beats
- * smooth-but-ancient. Decay runs at half the gap per adapt window (~2 s at
- * 20 Hz) so recovery from a spike takes seconds, not half a minute.
+ * "things happen later than they actually happen" session rot. Past the cap,
+ * choppy-but-current beats smooth-but-ancient. Decay runs at half the gap per
+ * adapt window (~2 s at 20 Hz) so recovery from a spike takes seconds, not
+ * half a minute.
+ *
+ * IT IS PAIRED WITH THE RUN-AHEAD CAP, and a fixed 18 was not. `delay` here
+ * is `localTick - pkt.tick`, and localTick is `clock.est + runAhead.ra` — so
+ * **delay is approximately the run-ahead itself**, not the jitter. Once v9's
+ * adaptive run-ahead (ADR 0030) climbs past ~16, `delay >= playoutTicks`
+ * holds on EVERY packet: the fast attack pins the buffer at its cap, `drain`
+ * releases each packet the tick it lands, and the smoothing this class exists
+ * for is silently gone. Measured on the lag pipe: at 180 ms RTT `ra` is 19
+ * while playout saturates at 18, and past that the buffer is bypassed
+ * entirely — with zero corrections and zero late frames, because the INPUT
+ * lane is fine. What the player sees is a remote pawn stepping raw arrival
+ * jitter: a repeated frame whenever nothing drains, a skipped one whenever
+ * two packets land together. That is the "one player constantly twitching,
+ * and only one observer sees it" report — it is per-observer because `ra`,
+ * the buffer and the frame timing all are.
+ *
+ * ADR 0030 sized OP_STAMP_MARGIN_MAX (24) against RUN_AHEAD_MAX_TICKS (20)
+ * for exactly this reason and called the caps "a PAIR". This one was left out
+ * of that pairing; the headroom is the same jitter allowance.
  */
-const PLAYOUT_MAX = 18 // ticks (300 ms at 60 Hz)
+const PLAYOUT_MAX = RUN_AHEAD_MAX_TICKS + 6 // 26 ticks (~433 ms at 60 Hz)
 
 export class JitterBuffer {
   playoutTicks = 4

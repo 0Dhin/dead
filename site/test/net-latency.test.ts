@@ -515,6 +515,39 @@ describe('the contact lane over a real-shaped connection (ADR 0031)', () => {
     // And the dial must not buy its bandwidth back by breaking prediction.
     expect(off[0].corrections, 'pawnRate:false stays predictable too').toBeLessThanOrEqual(20)
   })
+
+  /**
+   * THE PLAYOUT BUFFER MUST OUTRUN THE RUN-AHEAD.
+   *
+   * `JitterBuffer.push` measures `delay = localTick - pkt.tick`, and localTick
+   * is `clock.est + runAhead.ra` — so its "delay" is dominated by the
+   * run-ahead, not by jitter. A cap below RUN_AHEAD_MAX_TICKS therefore
+   * saturates: `delay >= playoutTicks` on every packet, the fast attack pins
+   * the buffer, and `drain` releases each packet the tick it lands. The
+   * smoothing is gone with no other symptom — the INPUT lane still reads zero
+   * corrections and zero late frames, because it is fine. What a player sees
+   * is a remote pawn stepping raw arrival jitter, and only the observer whose
+   * own RTT pushed `ra` up sees it.
+   *
+   * Measured before the fix: 180 ms gave ra 19 against a playout pinned at 18,
+   * and everything above stayed pinned.
+   */
+  it('the playout buffer keeps headroom over the run-ahead at every covered RTT', async () => {
+    for (const rtt of [60, 120, 220, 260]) {
+      const { hub, clients, stepFrame } = await boot([
+        { rtt, jitter: Math.round(rtt / 5), seed: 11 },
+        { rtt, jitter: Math.round(rtt / 5), seed: 23 },
+      ])
+      for (let i = 0; i < GRACE_FRAMES + MEASURE_FRAMES; i++) {
+        for (const c of clients) walkAndLook(c)
+        stepFrame()
+      }
+      const ra = clients[0].runAhead!.ra
+      const playout = clients[0].jitter.playoutTicks
+      expect(playout, `${rtt} ms: buffer saturated by the run-ahead (ra ${ra})`).toBeGreaterThan(ra)
+      hub.stop()
+    }
+  })
 })
 
 /**
@@ -537,8 +570,8 @@ describe.skipIf(!process.env.NET_SWEEP)('the cliff, swept (opt-in diagnostic)', 
   it('finds where two players stop being covered', async () => {
     const out = (s: string): void => void process.stdout.write(`${s}\n`)
     out('')
-    out('| RTT ms | jitter | late/frames | late ticks | corr | mean cm | max cm | KiB/s | ahead |')
-    out('|---|---|---|---|---|---|---|---|---|')
+    out('| RTT ms | jitter | late/frames | late ticks | corr | mean cm | max cm | KiB/s | ahead | playout |')
+    out('|---|---|---|---|---|---|---|---|---|---|')
     // `NET_SWEEP_RTT=280,300,320` narrows the search once the table shows
     // roughly where the edge is; jitter defaults to a fifth of the RTT.
     const points: Array<[number, number]> = process.env.NET_SWEEP_RTT
@@ -568,7 +601,7 @@ describe.skipIf(!process.env.NET_SWEEP)('the cliff, swept (opt-in diagnostic)', 
           `${String(r.lateSum).padStart(10)} | ${String(r.corrections).padStart(4)} | ` +
           `${(r.corrPosMean * 100).toFixed(1).padStart(7)} | ${(r.corrPosMax * 100).toFixed(1).padStart(6)} | ` +
           `${(r.bytesDown / 1024 / (MEASURE_FRAMES / 60)).toFixed(1).padStart(5)} | ` +
-          `${ahead.toFixed(1).padStart(5)} |`,
+          `${ahead.toFixed(1).padStart(5)} | ${String(clients[0].jitter.playoutTicks).padStart(7)} |`,
       )
       hub.stop()
     }
