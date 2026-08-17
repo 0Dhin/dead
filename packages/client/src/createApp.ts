@@ -170,6 +170,26 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const urlParams = new URLSearchParams(location.search)
   // ?smoothdebug probe state — permanently available, URL-gated.
   const smoothDebug = urlParams.has('smoothdebug')
+  // ?netcap: a flight recorder for "it twitches on MY screen" reports. Keeps
+  // the last ~5 s of per-frame playback state — clock, run-ahead, playout,
+  // corrections, and every remote pawn's capsule — and dumps it as one JSON
+  // blob to the console on F9, AT the moment the witness sees the artifact.
+  // Exists because this class of bug is per-observer and intermittent: three
+  // rounds of it were chased from descriptions, and a description cannot say
+  // whether the freeze was the buffer, the clock, or the puppet. The blob
+  // can. Ring-buffered, allocation-light, and completely inert without the
+  // flag.
+  const netCap = urlParams.has('netcap')
+  const netCapRing: Array<Record<string, unknown>> = []
+  if (netCap) {
+    window.addEventListener('keydown', (e) => {
+      if (e.code !== 'F9') return
+      console.log(
+        `[netcap] ${netCapRing.length} frames — copy the next line into the report:\n` +
+          JSON.stringify({ ua: navigator.userAgent, at: Date.now(), frames: netCapRing }),
+      )
+    })
+  }
   // ?rigdebug probe — wield-pairing gates + animState edges.
   rig.debugPairing = urlParams.has('rigdebug')
   let smoothPrevClock: number | null = null
@@ -844,6 +864,31 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     }
     const online = auth.session
     if (online) {
+      if (netCap) {
+        const pawns: Record<string, [number, number, number]> = {}
+        for (const ent of world.entities.values()) {
+          if (ent.possessedBy === null || ent.partIds.size === 0) continue
+          const rec = world.bodies.get(ent.partIds.values().next().value!)
+          if (!rec) continue
+          const p = rec.rb.translation()
+          pawns[ent.id] = [
+            Math.round(p.x * 1000) / 1000,
+            Math.round(p.y * 1000) / 1000,
+            Math.round(p.z * 1000) / 1000,
+          ]
+        }
+        netCapRing.push({
+          t: Math.round(performance.now()),
+          tick: world.tick,
+          est: Math.round(online.clockNow() * 100) / 100,
+          ra: Math.round(online.runAheadTicks() * 10) / 10,
+          playout: online.playoutTicks(),
+          corr: online.corrections(),
+          rtt: online.rttMs(),
+          pawns,
+        })
+        if (netCapRing.length > 300) netCapRing.shift()
+      }
       // ?smoothdebug: surface render time-base discontinuities and
       // correction traffic — the evidence lane for jitter reports. A
       // "time-base jump" is the whole scene warping within one frame; the

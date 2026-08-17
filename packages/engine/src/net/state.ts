@@ -338,9 +338,18 @@ export function decodeStatePacket(bytes: Uint8Array): StatePacket | null {
  *
  * ADR 0030 sized OP_STAMP_MARGIN_MAX (24) against RUN_AHEAD_MAX_TICKS (20)
  * for exactly this reason and called the caps "a PAIR". This one was left out
- * of that pairing; the headroom is the same jitter allowance.
+ * of that pairing.
+ *
+ * The headroom over the run-ahead is sized for a TCP RETRANSMIT, not just
+ * jitter: a lost segment costs an RTO (~150-200 ms ≈ 9-12 ticks) on top of
+ * the connection's own delay, and the buffer must be ALLOWED to hold that
+ * much or every retransmit punches through as a freeze-lurch. +6 measured
+ * exactly at the edge at 120 ms RTT with 2 % loss — spikes brushed the cap
+ * and still strobed. Worst-case remote staleness at the cap is ~530 ms,
+ * recovered at a tick per calm window; the old rot case was a 60-tick cap
+ * held for half a minute, and this is neither.
  */
-const PLAYOUT_MAX = RUN_AHEAD_MAX_TICKS + 6 // 26 ticks (~433 ms at 60 Hz)
+const PLAYOUT_MAX = RUN_AHEAD_MAX_TICKS + 12 // 32 ticks (~533 ms at 60 Hz)
 
 export class JitterBuffer {
   playoutTicks = 4
@@ -375,17 +384,32 @@ export class JitterBuffer {
   private adapt(): void {
     const sorted = [...this.delaySamples].sort((a, b) => a - b)
     this.delaySamples.length = 0
-    const p95 = sorted[Math.floor(sorted.length * 0.95)]
-    const target = Math.min(PLAYOUT_MAX, Math.max(2, p95 + 2))
+    // The WINDOW MAX, deliberately not a percentile. The transport is TCP:
+    // a lost segment is a retransmit stall with everything queued behind it,
+    // so real loss shows up as recurring spikes on 1-2 % of packets — BELOW
+    // the 95th percentile this used to read. The p95 decay therefore forgot
+    // each spike within a window and stood the buffer back down, and the
+    // NEXT spike punched through raw: the watched pawn froze for the stall
+    // and lurched through the burst, once per retransmit, indefinitely.
+    // Measured on the close-quarters pipe at 2 % loss: 9-18 freeze-lurch
+    // events per 10 s with steps up to 48 cm — the live "one player
+    // constantly twitching, only one observer sees it" report (per-observer
+    // because the loss, the buffer, and the frame timing all are). Against
+    // the max, the buffer stands down only after a fully CALM window:
+    // smooth-and-slightly-late beats yanked, which is this lane's stated
+    // design preference.
+    const max = sorted[sorted.length - 1]
+    const target = Math.min(PLAYOUT_MAX, Math.max(2, max + 2))
     if (target >= this.playoutTicks) {
       this.playoutTicks = target
     } else {
-      // Shrink half the gap per window — a spike recovers in a few seconds
-      // without oscillating (the old quarter-gap took ~half a minute from cap).
-      this.playoutTicks = Math.max(
-        target,
-        this.playoutTicks - Math.max(1, Math.ceil((this.playoutTicks - target) / 2)),
-      )
+      // Stand down ONE tick per calm window. Each shrink releases exactly one
+      // extra packet, which the puppet's same-tick branch plays as 2× speed
+      // for one tick — invisible. The old half-gap shrink released a clump,
+      // which was itself a lurch; recovery from the cap now takes seconds
+      // (~1.5 ticks/s at the contact lane's window rate), same order as
+      // before.
+      this.playoutTicks -= 1
     }
   }
 }
