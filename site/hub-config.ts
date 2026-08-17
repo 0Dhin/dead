@@ -24,6 +24,15 @@ import { CONTENT, MAX_PLAYERS, SEED } from './config'
 export function matchHubConfig(over: {
   persist?: HubPersist | null
   fresh?: boolean
+  /** ADR 0031's contact-lane dial, overridable by the embedder because the
+   *  node hub can read an env var and a Durable Object cannot. Left unset it
+   *  rides the hub default (every tick). It belongs in `over` rather than
+   *  below for the same reason `persist` does: it is a property of where the
+   *  hub is RUNNING — a dev machine A/B-ing the lane against a weak link —
+   *  not of what the world IS. Production keeps the default until somebody
+   *  has watched the cheaper setting (site/test/contact-lane-bench.test.ts
+   *  measures what it saves; only eyes can price what it costs). */
+  pawnRate?: number | false
 }): HubConfig {
   return {
     defs,

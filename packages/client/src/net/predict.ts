@@ -75,6 +75,17 @@ export class Predictor {
   private heldHistory = new Map<number, Map<number, PartPose[]>>()
   /** Corrections applied (HUD/diagnostics). */
   corrections = 0
+  /** The pawn's share of that total. The truck's bands are 4× the pawn's
+   *  (HELD_POS_EPS below), so one mixed counter cannot answer "is the thing
+   *  the player STEERS being corrected", which is what a lag report means. */
+  pawnCorrections = 0
+  /** The SIZE of the pawn corrections, metres — running sum and peak of the
+   *  capsule delta actually applied. A count alone cannot separate twenty
+   *  invisible 2 cm nudges from one 40 cm warp the player saw, and the
+   *  latency work (ADR 0030) reasons entirely in magnitudes this class
+   *  measured and discarded. */
+  corrPosSum = 0
+  corrPosMax = 0
 
   /** Record the predicted pose of `pawnId` at the world's CURRENT tick.
    *  Call after every stepped tick. */
@@ -165,6 +176,9 @@ export class Predictor {
     if (dPos < POS_EPS && dRot < ROT_EPS && dVel < VEL_EPS) return // prediction confirmed
 
     this.corrections++
+    this.pawnCorrections++
+    this.corrPosSum += dPos
+    if (dPos > this.corrPosMax) this.corrPosMax = dPos
     // A one-entry sparse array: applyPredictedCorrection skips parts with no
     // delta, so the doll is left to its pin rather than teleported.
     const deltas = [{
