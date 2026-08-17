@@ -24,6 +24,7 @@ import {
   ENGINE_VERSION,
   OP_STAMP_MARGIN_TICKS,
   OP_STAMP_MARGIN_MAX,
+  PAWN_SEND_INTERVAL_TICKS,
   PROTOCOL_VERSION,
   STATE_SEND_INTERVAL_TICKS,
   decodeClientMsg,
@@ -131,6 +132,17 @@ export interface HubConfig {
    * world); defaults to INTEREST_IN/INTEREST_OUT.
    */
   interest?: { in: number; out: number } | false
+  /**
+   * The contact lane's cadence in ticks (ADR 0031): OTHER clients' pawns +
+   * possessed entities also stream at this interval between the regular
+   * snapshots, so the bodies players stand beside and shove carry ~2 ticks
+   * less latency and almost no interpolation window. Default
+   * PAWN_SEND_INTERVAL_TICKS (1 — every tick); `false` disables the lane
+   * (pawns ride the 20 Hz snapshots alone, the pre-v9 behavior). Costs
+   * ~30 KiB/s per remote pawn per client at 1 — pawns are capped at
+   * maxClients, hordes never ride this lane.
+   */
+  pawnRate?: number | false
   log?: (line: string) => void
 }
 
@@ -303,6 +315,8 @@ export async function createHub(config: HubConfig): Promise<Hub> {
 
   /** Interest radii, or null = filtering disabled (HubConfig.interest). */
   const interestCfg = config.interest === false ? null : (config.interest ?? { in: INTEREST_IN, out: INTEREST_OUT })
+  /** Contact-lane cadence (ADR 0031), or false = pawns ride snapshots only. */
+  const pawnRate = config.pawnRate === false ? false : Math.max(1, config.pawnRate ?? PAWN_SEND_INTERVAL_TICKS)
   /** Rebuilt per snapshot tick: every client's pawn id — always relevant,
    *  and never quantized (see the snapshot lane). Reused, not reallocated. */
   const exactIds = new Set<number>()
@@ -346,7 +360,46 @@ export async function createHub(config: HubConfig): Promise<Hub> {
           if (bytes && bytes.length > 9) c.send(bytes)
         }
       }
+    } else if (pawnRate !== false && tick % pawnRate === 0 && clients.size > 1) {
+      // THE CONTACT LANE (ADR 0031): between snapshots, stream just the
+      // bodies players touch — every client's pawn and everything possessed
+      // (the driven truck) — so a remote player carries ~2 ticks less
+      // latency and the puppet's interpolation window all but closes (it
+      // spans the ACTUAL sample gap). Per client, minus what that client
+      // predicts itself: its own pawn (the predictor's lane) and its own
+      // possessions (reconcileHeld stays on the 20 Hz snapshots — more
+      // would be bandwidth for corrections that already measure zero).
+      // Interest never filters these (always-relevant set), so the settled
+      // trim's "receiver saw every settle" assumption holds. Solo in the
+      // match = nobody remote to stream = the lane costs nothing.
+      exactIds.clear()
+      for (const c of clients.values()) if (c.pawnId >= 0) exactIds.add(c.pawnId)
+      const contact: Array<{ owner: number; msg: EntityStateMsg }> = []
+      for (const ent of world.entities.values()) {
+        const pawn = exactIds.has(ent.id)
+        if (!pawn && ent.possessedBy === null) continue
+        const msg = world.collectEntityState(ent.id)
+        if (!msg) continue
+        const owner = ent.possessedBy ?? ownerOfPawn(ent.id)
+        contact.push({ owner: owner ?? -1, msg })
+      }
+      if (contact.length > 0) {
+        for (const c of clients.values()) {
+          const list: EntityStateMsg[] = []
+          for (const e of contact) if (e.owner !== c.id) list.push(e.msg)
+          if (list.length === 0) continue
+          const bytes = encodeStatePacketFor(0, tick, list, exactIds)
+          if (bytes && bytes.length > 9) c.send(bytes)
+        }
+      }
     }
+  }
+
+  /** Which client's pawn is this entity, if any (the contact lane's "skip
+   *  what the receiver predicts" rule). */
+  function ownerOfPawn(entityId: number): number | null {
+    for (const c of clients.values()) if (c.pawnId === entityId) return c.id
+    return null
   }
 
   /** Live root position of an entity, JS-side (BodyRec.currPos — no wasm). */
@@ -762,7 +815,25 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         // the holder's replica predicts it snapshot-free. The hub keeps
         // simulating it regardless.
         const ent = world.entities.get(msg.id)
-        if (!ent) return
+        if (!ent) {
+          // A claim can OUTRUN its target's spawn (found by ADR 0031's
+          // remote-reload test, latent since v7): clients simulate ahead of
+          // the hub clock, so a script reacting to a spawn op the moment it
+          // applies — the auto-pickup of a just-dropped gun — sends its
+          // claim ticks before the hub applies that same op. Dropping it
+          // here was silent AND permanent: takeAuthority's optimistic
+          // latch is one-shot, so the replica held a phantom the hub never
+          // confirmed. If the id is a spawn still in the pending list,
+          // schedule the claim just BEHIND it — gated on the spawn's owner,
+          // so nobody can pre-claim an entity another client is spawning.
+          for (const p of driver.exportPendingOps()) {
+            if (p.op.t === 'spawn' && p.op.id === msg.id && p.op.owner === c.id) {
+              scheduleAndBroadcast({ t: 'claim', id: msg.id, holder: c.id, seq: 1 }, p.execTick + 1)
+              break
+            }
+          }
+          return
+        }
         // Possession is an unbreakable grip; everything else goes to the taker.
         if (ent.possessedBy !== null && ent.possessedBy !== c.id) return
         if (ent.authHolder === c.id) return

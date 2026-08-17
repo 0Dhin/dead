@@ -99,6 +99,13 @@ kit's. The Multiplayer menu tab mints codes and shares the link.
    replicas freeze parked, never despawn — the op lane reaches everyone,
    always.
 
+   Riding the same format since ADR 0031: **the contact lane** — OTHER
+   clients' pawns and possessed entities also stream every tick
+   (`HubConfig.pawnRate`) between snapshots, so the bodies players stand
+   beside and shove carry ~2 ticks less latency and almost no puppet
+   interpolation window. Your own pawn and possessions stay at 20 Hz (the
+   predictor's lanes), the world never rides it, a lone client gets none.
+
 ## Prediction + reconciliation
 
 `client/src/net/predict.ts`: the Predictor keeps a pose-history ring for
@@ -148,7 +155,7 @@ Every entity picks a lane and never touches netcode:
 | Neutral deterministic | script runs on every replica, streams only while awake | props, crates |
 | Physically interacted | contact take → prediction + rest release | a shoved drum |
 | Possessed | input frames drive it hub-side, snapshots + prediction | the pawn, a driven truck |
-| Worn / wielded | derived placement from the wearer's replicated state | the deagle in a hand |
+| Worn / wielded | derived placement from the wearer's replicated state — plus the item's OWN replicated animFlags via `WielderCtx.itemFlags` (ADR 0031: the remote reload pose) | the deagle in a hand |
 | Hub-driven | `hubDriven: true` → hub claims holder 0, script runs hub-side only | the wisp |
 
 And the central rule stands: **never stream what a replica can derive.**
@@ -191,5 +198,7 @@ guards local dev, where the hub and the browser are two processes.
 `hub.test.ts` (input→motion, snapshot cadence), `join.test.ts`,
 `site/test/wisp-online.test.ts` (hub-driven lane e2e),
 `site/test/net-latency.test.ts` (the real stack over a lag pipe at 0–200 ms
-RTT ± jitter — the only suite that is NOT loopback), and the engine's
+RTT ± jitter — the only suite that is NOT loopback),
+`server/test/pawn-lane.test.ts` + `site/test/reload-remote.test.ts`
+(ADR 0031's contact lane and item-flag derive seam), and the engine's
 `determinism.test.ts` + `replay.test.ts` canary.

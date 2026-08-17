@@ -828,6 +828,10 @@ export class SimWorld {
         use: false,
         aim: (pawn.animFlags & AnimFlags.AIM) !== 0,
         drop: false,
+        // The item's own replicated flags (ADR 0031): the one channel a
+        // derive script has into the holder's script-side facts (a reload
+        // in progress, a latch) — its local script state is stale here.
+        itemFlags: ent.animFlags,
       }
       let pose: { pos: V3; rot: Q4 }
       try {
@@ -1772,6 +1776,20 @@ export class SimWorld {
     const ent = this.entities.get(entityId)
     if (!ent || ent.partIds.size === 0) return null
     return this.entityStateMsg(ent, true)
+  }
+
+  /** ONE entity's wire state with the normal settled-tail trim — the
+   *  contact-lane sibling of {@link collectEntityStateFull} (ADR 0031: the
+   *  hub streams pawns/possessed at tick rate, and collecting the whole
+   *  awake world per tick just to keep two pawns fresh would triple the
+   *  wasm reads). Null when fully asleep, exactly like the full collect's
+   *  awake gate. Safe only for entities the receiver ALWAYS streams (the
+   *  trim assumes the receiver saw every settle — pawns are never
+   *  interest-filtered, which is what makes them eligible). */
+  collectEntityState(entityId: number): EntityStateMsg | null {
+    const ent = this.entities.get(entityId)
+    if (!ent || ent.partIds.size === 0) return null
+    return this.entityStateMsg(ent, false)
   }
 
   private entityStateMsg(ent: EntityInst, full: boolean): EntityStateMsg | null {

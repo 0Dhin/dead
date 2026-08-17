@@ -5,14 +5,17 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-16 (latest, branch `multiplayer`).** **Protocol v9: input timing
-adapts to the measured connection.** Real players reported "all kinds of
-problems" in matches; the cause measured out and is fixed — see "MULTIPLAYER
-OVER THE REAL INTERNET" below and
-[ADR 0030](docs/decisions/0030-input-timing-adapts-to-the-measured-connection.md).
-**867 tests** passing across six suites (+8 opt-in skipped: the two benches
-and their kin), typecheck + check clean, goldens byte-identical. Matches run
-in a Durable Object at deadaxe.com
+**2026-08-16 (latest, branch `multiplayer`).** **The multiplayer polish
+round: the contact lane + the visible reload
+([ADR 0031](docs/decisions/0031-the-contact-lane-and-the-visible-reload.md)),
+on top of protocol v9's adaptive input timing
+([ADR 0030](docs/decisions/0030-input-timing-adapts-to-the-measured-connection.md)).**
+Remote players stream at tick rate now, a teammate's reload is visible, and
+the hunt found a latent claim/spawn race silent since v7. **871 tests**
+passing across six suites (+8 opt-in skipped: the two benches and their
+kin), typecheck + check clean. This tree stamps **`301c1bbf7c0f0c3c`**
+(the weapons grew a replicated RELOAD flag — sim-domain content moved).
+Matches run in a Durable Object at deadaxe.com
 ([ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md)).
 
 **The match work moved the stamp not at all** — hosting the world somewhere
@@ -46,6 +49,55 @@ the previous session's, still accurate.
 > population geography, dismemberment, wound gait, the gun poses, the
 > flashlight, the whole post stack and the new sky — is headless-green and
 > mostly unwatched. See **Owed to eyes** below; it front-runs everything.
+
+---
+
+## THE POLISH ROUND — the contact lane, the visible reload, and the race they found
+
+**2026-08-16 (this session) · [ADR 0031](docs/decisions/0031-the-contact-lane-and-the-visible-reload.md) · rides protocol v9, no wire-format change.**
+
+Asked for as "make it feel premium" after v9 landed well; two targeted
+upgrades to what players actually look at:
+
+- **The contact lane.** Other clients' pawns + possessed entities stream
+  EVERY tick (`HubConfig.pawnRate`, default on, `false` restores the old
+  wire) between the 20 Hz snapshots — a remote player carries ~2 ticks less
+  latency and the stream puppet's interpolation window all but closes (it
+  already spans the ACTUAL sample gap, so nothing needed retuning). Your own
+  pawn/possessions stay at 20 Hz (the predictor lanes are untouched), the
+  horde never rides it, a lone client sends nothing. ~30 KiB/s per remote
+  pawn per client, bounded by the player cap.
+  → `packages/server/test/pawn-lane.test.ts`
+- **The visible reload.** A teammate's reload was audible and invisible
+  (the pose weight needs the magazine countdown — script state, never on
+  the wire). The guns now stream a RELOAD level on their own animFlags (the
+  flashlight-latch trick), and the derive path reads it back through the
+  new `WielderCtx.itemFlags` — present ONLY on derive calls, deliberately
+  not a Ctx read (wire-arrival ticks differ per replica; a neutral script's
+  sim state reading them would desync). The remote gun swings to the
+  magwell and back; the rig's hands follow for free.
+  → `site/test/reload-remote.test.ts`, driven through the REAL route
+  (spawn → auto-pickup → fire → R), which is how it found:
+- **A claim can outrun its spawn — latent since v7, guaranteed under v9.**
+  Clients simulate ahead of the hub clock, so a script that takes a
+  just-spawned entity (auto-pickup of a dropped gun) sends `reqClaim`
+  BEFORE the hub applies the spawn op. The hub's `!ent` guard dropped it
+  silently, and `takeAuthority`'s optimistic latch is one-shot — the
+  replica held a phantom forever and stopped applying the gun's stream. The
+  hub now schedules a claim naming a PENDING spawn just behind that spawn,
+  gated on the spawn's owner so nobody can pre-claim someone else's.
+- **One pinned test re-read, with its cause verified:** the walking-remote
+  continuity suite's zero-backward-yank bound assumed 20 Hz smearing. The
+  hub ITSELF steps a full-tone parked doll part ~0.38 m in one tick when
+  the walking capsule's re-seat wakes it (measured hub-side at the exact
+  yank tick); at 20 Hz that snap interpolated below the 0.25 m threshold —
+  the old zero was partly the low-pass. The lane delivers hub truth raw;
+  the render never shows it (tone all-1 bodies are unread). Bound is now
+  ≤ 6 — a packet-artifact regression measures 100+, and still fails loudly.
+
+**Not verified: the feel.** Neither the tighter contact nor the remote
+reload has been WATCHED in a live two-tab match, and the contact lane's
+bandwidth on a weak link is unmeasured (`pawnRate` is the dial).
 
 ---
 

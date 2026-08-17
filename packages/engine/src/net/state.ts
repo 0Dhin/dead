@@ -15,6 +15,15 @@ export const STATE_MSG = 0x53
  *  the awake world every Nth tick; clients interpolate between. Also the
  *  client's input-send cadence companion is per-tick (see protocol). */
 export const STATE_SEND_INTERVAL_TICKS = 3
+/** The CONTACT lane's cadence (ADR 0031): other players' pawns and possessed
+ *  vehicles — the bodies you stand beside, shove, and dodge — stream every
+ *  tick, not every third. The stream puppet interpolates over the ACTUAL
+ *  sample gap (deriveRemoteState reads track tick spans), so a faster
+ *  cadence shortens remote-player latency by ~2 ticks and removes most of
+ *  the interpolation window for free. Same wire format, hub-chosen cadence;
+ *  the horde and the world stay on the 20 Hz lane — pawns are few, hordes
+ *  are not. HubConfig.pawnRate tunes or disables it. */
+export const PAWN_SEND_INTERVAL_TICKS = 1
 
 export interface EntityStateMsg {
   entityId: number
