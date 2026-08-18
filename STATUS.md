@@ -5,7 +5,38 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-17 (latest, branch `multiplayer` — 8 commits AHEAD of `main`,
+**2026-08-18 (latest, branch `akuma`).** **`akuma` is level with `main`, and a
+phone now opens the game fullscreen in landscape.** The merge brought protocol
+v9, the contact lane and the trimmed doll across (ADRs 0030–0032) with no
+CONTENT-stamp conflict — `akuma` had no content divergence to conflict with —
+and its tree is byte-identical to `main` at stamp `04fc376a0984f3fc`.
+
+**The mobile shell is `site/display.ts`**, ported from the Axe Engine shell
+(axe.schizod.io): fullscreen is requested from the first RELEASE gesture
+(`touchend`/`click`, the only kind Android honours), the orientation lock hangs
+off a real `fullscreenchange` rather than a `fullscreenElement` read that can be
+stale, and returning to the tab re-arms the same path. It is a **no-op on a
+precise pointer**, so a desktop player's fullscreen stays their own.
+`index.html` gains `viewport-fit=cover`, `user-scalable=no`, the
+`*-web-app-capable` pair, and `overscroll-behavior:none` so pull-to-refresh
+cannot reload the game mid-play. Three invariants sit in
+`site/test/display.test.ts`.
+
+**Two things it deliberately does not do.** iPhone Safari implements neither
+`requestFullscreen` nor `ScreenOrientation.lock`, so iOS gets the
+Add-to-Home-Screen standalone path and nothing more — the same as the reference
+site, which does not force landscape on an iPhone either. And **the game has no
+touch input**: engagement is pointer lock or a pad (ADR 0018 addendum), so a
+phone will now PRESENT correctly and still not be playable by finger. That is
+the next piece of work if mobile play is the goal, and it has not been started.
+**Unwatched on real hardware** — no phone has loaded this yet.
+
+> **Mind the `&&` in `npm test`.** The six suites are chained, so the first red
+> suite aborts the rest: a red client suite hides body, server, ui and the whole
+> 364-test site suite. Run the remaining four by hand before believing a
+> green-ish summary.
+
+**2026-08-17 (branch `multiplayer` — 8 commits AHEAD of `main`,
 NOT deployed).** **The lag hunt: the doll left the wire, and four remote-
 playback bugs died measured**
 ([ADR 0032](docs/decisions/0032-the-doll-is-not-on-the-wire.md), proposed —

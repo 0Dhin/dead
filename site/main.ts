@@ -3,6 +3,7 @@ import { normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/eng
 import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
 import { bootstrap, camera, defs, hud, views } from './manifest.client'
 import { CONTENT, NET } from './config'
+import { installMobileDisplay } from './display'
 import { PAWN_TUNING } from '../content/pawn/tuning'
 import { environment } from '../content/world/environment.view'
 import { worldHelp } from '../content/world/help.view'
@@ -124,6 +125,11 @@ if (Number.isFinite(hordeParam) && hordeParam >= 0) {
     console.log(`[schizo] horde: ${horde}`)
   }
 }
+
+// --- Phones and tablets play in fullscreen landscape (site/display.ts).
+// Armed before the app boots so the very first touch counts; a no-op on
+// anything with a precise pointer.
+installMobileDisplay()
 
 void createSchizoApp({
   defs,

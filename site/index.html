@@ -2,12 +2,30 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- user-scalable=no kills the double-tap and pinch zoom a game's own
+         gestures would otherwise fight; viewport-fit=cover lets the canvas
+         reach under a notch once we are fullscreen (site/display.ts). -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>dead</title>
+    <!-- iPhone Safari implements neither requestFullscreen nor an orientation
+         lock, so THIS is what gives iOS a chrome-free game: added to the home
+         screen, it launches standalone. Both spellings — Chrome deprecated the
+         apple- prefix and warns if it stands alone; iOS only reads that one. -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="dead" />
     <!-- an explicit empty icon: silences the /favicon.ico 404 every load logged -->
     <link rel="icon" href="data:," />
     <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #0c0f12; }
+      /* overscroll-behavior stops pull-to-refresh reloading the game mid-play;
+         touch-action stops the browser claiming drags before the game sees
+         them. Both are phone concerns and inert on a desktop. */
+      html, body {
+        margin: 0; height: 100%; overflow: hidden; background: #0c0f12;
+        overscroll-behavior: none; touch-action: none;
+        -webkit-tap-highlight-color: transparent;
+      }
       canvas { display: block; }
     </style>
   </head>
