@@ -12,6 +12,9 @@ import director from '../content/creatures/director/entity'
 import pawn from '../content/pawn/entity'
 import platform from '../content/platform/entity'
 import rifle from '../content/weapons/rifle/entity'
+import superzombie from '../content/creatures/superzombie/entity'
+import tankzombie from '../content/creatures/tankzombie/entity'
+import tinyzombie from '../content/creatures/tinyzombie/entity'
 import trailer from '../content/vehicles/trailer/entity'
 import truck from '../content/vehicles/truck/entity'
 import warehouse from '../content/warehouse/entity'
@@ -25,6 +28,9 @@ export const defs: Record<string, EntityDef> = {
   pawn,
   platform,
   rifle,
+  'zombie-super': superzombie,
+  'zombie-tank': tankzombie,
+  'zombie-tiny': tinyzombie,
   trailer,
   truck,
   warehouse,

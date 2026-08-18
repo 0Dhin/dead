@@ -15,6 +15,9 @@ import trailer_view from '../content/vehicles/trailer/view'
 import truck_view from '../content/vehicles/truck/view'
 import wisp_view from '../content/creatures/wisp/view'
 import zombie_view from '../content/creatures/zombie/view'
+import tinyzombie_view from '../content/creatures/tinyzombie/view'
+import tankzombie_view from '../content/creatures/tankzombie/view'
+import superzombie_view from '../content/creatures/superzombie/view'
 import director_view from '../content/creatures/director/view'
 
 export const views: Views = {
@@ -26,6 +29,9 @@ export const views: Views = {
   truck: truck_view,
   wisp: wisp_view,
   zombie: zombie_view,
+  'zombie-tiny': tinyzombie_view,
+  'zombie-tank': tankzombie_view,
+  'zombie-super': superzombie_view,
   director: director_view,
 }
 

@@ -1,0 +1,530 @@
+/**
+ * Shared zombie entity factory.
+ *
+ * Each variant (normal, tiny, tank, super) calls this with its own tuning
+ * and colors. The brain is identical — only the surface constants differ.
+ */
+
+import {
+  AnimFlags,
+  AnimState,
+  capsule,
+  dCos,
+  dSin,
+  defineEntity,
+  deriveBodyDims,
+  flinchAction,
+  morphOf,
+  qConj,
+  qRotate,
+  slot,
+  vScale,
+  type Ctx,
+  type EntityDef,
+  type HitEvent,
+} from '@schizo/engine'
+import {
+  DEFAULT_PAWN_TUNING,
+  DOLL_GROUP,
+  DOLL_STAGGER_FILTER,
+  ELBOW_K,
+  PAWN_FILTER,
+  PAWN_GROUP,
+  SHOULDER_K,
+  armFwd,
+  bend,
+  crowdSep,
+  dollCrash,
+  dollImpact,
+  dollJoints,
+  dollParts,
+  dollStagger,
+  driveDoll,
+  state,
+  track,
+  yawFacingWall,
+  type PawnTuning,
+  type PlayerState,
+} from '@schizo/body'
+import {
+  HORDE_LOD,
+  HORDE_POP,
+  STILL_SQ,
+  hordeBand,
+  askHibernate,
+  askQuietTumble,
+  bandOf,
+  claimAttack,
+  estimateRanks,
+  holdAttack,
+  lodSkipsThink,
+  markOf,
+} from './kit'
+
+// --- Shared constants (identical across variants) ---
+const DT = 1 / 60
+const HEAD_LY = 0.55
+const LEG_LY = -0.2
+const ARM_LATERAL = 0.6
+const LIMP_SLOW = 0.55
+const SLACK_LEG = 0.25
+const WALL_PROBE = 1.0
+const SENSE_RANGE = 12
+const REACH = 1.1
+const TURN_BLEND = 0.06
+const WANDER_MIN = 180
+const WANDER_JITTER = 300
+const REST_MIN = 480
+const REST_JITTER = 720
+const SIGHT_HOPS = 4
+const SIGHT_SKIN = 0.05
+const SIGHT_PERIOD = 4
+const ATTACK_RANGE = 1.3
+const SWIPE_LIFT = 2.0
+const SWIPE_WINDUP = 24
+const SWIPE_COOLDOWN = 150
+const SLOT_SWING = 0.85
+const SLOT_FADE = 6
+const GOLDEN_FRAC = 0.618033988749895
+const frac = (n: number): number => n - Math.floor(n)
+const SLACK_HEAD = 0.8
+const ARMS_OUT = true
+const REACH_PITCH = 1.05
+const REACH_SPLIT = 0.15
+const REACH_SPLAY = 0.16
+const REACH_SWAY = 0.12
+const REACH_ELBOW = 0.35
+const WINDUP_PITCH = 1.5
+const WINDUP_SPLAY = 0.45
+const WINDUP_ELBOW = 0.9
+const REACH_BLEND = 0.05
+const WAKE_EASE = 26
+const DROOP_PITCH = -0.35
+const HUNT_PITCH = 0.1
+const PITCH_BLEND = 0.04
+const T22 = 0.41421356237309503
+
+const inSwipeHeight = (targetY: number, selfY: number): boolean =>
+  Math.abs(targetY - selfY) <= SWIPE_LIFT
+
+const octantOf = (fwd: number, right: number): number => {
+  const af = Math.abs(fwd)
+  const ar = Math.abs(right)
+  if (ar <= af * T22) return fwd >= 0 ? 0 : 4
+  if (af <= ar * T22) return right >= 0 ? 2 : 6
+  if (fwd >= 0) return right >= 0 ? 1 : 7
+  return right >= 0 ? 3 : 5
+}
+
+/** Per-variant tuning that differs from the baseline. */
+interface ZombieVariantConfig {
+  colorSlots: number[]
+  SHAMBLE_SPEED: number
+  LURCH_SPEED: number
+  SEARCH_SPEED: number
+  SWIPE_DAMAGE: number
+  SWIPE_IMPULSE: number
+  SWIPE_RANGE: number
+  LUNGE_SPEED: number
+  LIMB_HP: number
+  SLACK_ARMS: number
+  RESPAWN_TICKS: number
+  HEADSHOT_LETHAL: boolean
+  HORDE_ATTACK: number
+}
+
+interface ZombieState extends PlayerState {
+  hx: number
+  hz: number
+  wx: number
+  wz: number
+  think: number
+  lsx: number
+  lsz: number
+  seen: number
+  trail: number
+  windup: number
+  swipeCd: number
+  pitch: number
+  reach: number
+  farGrounded: number
+  wasHib: number
+  wake: number
+  band: number
+  rest: number
+  gazeCd: number
+  gaze: number
+  ranks: number
+  limb: Record<string, number>
+}
+
+/** Build one zombie entity def from a variant config. */
+export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
+  return defineEntity({
+    streamPuppet: { ragdollGroup: DOLL_GROUP, ragdollFilter: DOLL_STAGGER_FILTER },
+    repelPeers: true,
+    hubDriven: true,
+    colorSlots: cfg.colorSlots,
+    parts: (params) => {
+      const morph = morphOf(params)
+      const d = deriveBodyDims(morph)
+      return {
+        body: {
+          geometry: capsule(d.capsuleHeight, d.capsuleRadius),
+          color: slot(0),
+          gravityScale: 0,
+          friction: 0,
+          frictionCombine: 'min',
+          restitution: 0,
+          extraMass: d.mass,
+          lockRotations: true,
+          linearDamping: 0.5,
+          group: PAWN_GROUP,
+          collidesWith: PAWN_FILTER,
+        },
+        ...dollParts({ ghosted: true, lockedRoot: true, morph }),
+      }
+    },
+    joints: (params) => dollJoints(morphOf(params)),
+    remoteHoldJoints: Object.keys(dollJoints()),
+    state: (params) => {
+      const mark = markOf(params)
+      const band = bandOf(params)
+      const tuning: PawnTuning = {
+        ...DEFAULT_PAWN_TUNING,
+        HEADSHOT_LETHAL: cfg.HEADSHOT_LETHAL,
+        RESPAWN_TICKS: cfg.RESPAWN_TICKS,
+      }
+      return {
+        ...state(tuning, params),
+        hx: 0, hz: 1, wx: 0, wz: 1, think: 0,
+        band: band !== null ? hordeBand(band) : HORDE_POP.despawnDist,
+        rest: 0,
+        lsx: mark !== null ? mark[0] : 0,
+        lsz: mark !== null ? mark[1] : 0,
+        seen: mark !== null ? 1 : 0,
+        trail: mark !== null ? 1 : 0,
+        windup: 0, swipeCd: 0,
+        pitch: DROOP_PITCH, reach: 0,
+        farGrounded: 0, wasHib: 0, wake: 0,
+        gazeCd: -1, gaze: 0, ranks: 0,
+        limb: {} as Record<string, number>,
+      }
+    },
+    onHit(ctx: Ctx, hit: HitEvent) {
+      const st = ctx.state as unknown as ZombieState
+      const body = ctx.part('body')
+      const bp = body.position()
+      const from = qRotate(qConj(body.rotation()), [-hit.dir[0], -hit.dir[1], -hit.dir[2]])
+      const oct = octantOf(-from[2], from[0])
+      const ly = (hit.point[1] - bp[1]) / st.dims.capsuleHalf
+      const zone = ly > HEAD_LY ? 0 : ly < LEG_LY ? 2 : 1
+      const amount =
+        zone === 0 && st.t.HEADSHOT_LETHAL
+          ? st.health
+          : Math.round(hit.amount * (zone === 0 ? st.t.HEADSHOT_MULT : zone === 2 ? st.t.LEGSHOT_MULT : 1))
+      const wasAlive = st.health > 0
+      st.health = Math.max(0, st.health - amount)
+      if (hit.impulse > 0) body.applyImpulseAt(vScale(hit.dir, hit.impulse), hit.point)
+      if (wasAlive && st.health === 0) {
+        ctx.triggerAnim(2)
+        dollCrash(ctx, st, { deadTicks: cfg.RESPAWN_TICKS, wound: zone })
+      }
+      const lp = qRotate(qConj(body.rotation()), [hit.point[0] - bp[0], hit.point[1] - bp[1], hit.point[2] - bp[2]])
+      const joint = (ly > HEAD_LY ? 'neck' : ly < LEG_LY ? (lp[0] < 0 ? 'hipL' : 'hipR') : Math.abs(lp[0] / st.dims.capsuleRadius) > ARM_LATERAL ? (lp[0] < 0 ? 'shoulderL' : 'shoulderR') : '')
+      if (joint !== '') {
+        const taken = (st.limb[joint] ?? 0) + amount
+        st.limb[joint] = taken
+        const off = taken >= cfg.LIMB_HP || (joint === 'neck' && wasAlive && st.health === 0 && st.t.HEADSHOT_LETHAL)
+        if (off && !st.doll.severed.includes(joint)) st.doll.sever.push(joint)
+      }
+      ctx.triggerAnim(flinchAction(zone, oct))
+      dollImpact(ctx, st.doll, zone, oct, hit, st.t)
+      if (hit.impulse >= st.t.STAGGER_IMPULSE && st.doll.mode === 0) {
+        const w = Math.round(st.t.STAGGER_BODY_TICKS * Math.min(2, hit.impulse / st.t.STAGGER_IMPULSE))
+        const hl = Math.sqrt(hit.dir[0] * hit.dir[0] + hit.dir[2] * hit.dir[2])
+        dollStagger(st.doll, w, hl > 0.3 ? [hit.dir[0] / hl, 0, hit.dir[2] / hl] : null)
+        st.staggerTicks = Math.max(st.staggerTicks, w)
+      }
+      const hl2 = Math.sqrt(hit.dir[0] * hit.dir[0] + hit.dir[2] * hit.dir[2])
+      if (hl2 > 0.3) {
+        const p = body.position()
+        st.lsx = p[0] - (hit.dir[0] / hl2) * SENSE_RANGE
+        st.lsz = p[2] - (hit.dir[2] / hl2) * SENSE_RANGE
+        st.seen = 1
+        st.trail = 1
+      }
+    },
+    onTick(ctx: Ctx) {
+      const st = ctx.state as unknown as ZombieState
+      const t = st.t
+      if (st.windup > 0) holdAttack(ctx)
+
+      if (st.doll.hibernating) st.wasHib = 1
+      else if (st.wasHib === 1) {
+        st.wasHib = 0
+        st.wake = WAKE_EASE
+      }
+      if (st.wake > 0) st.wake--
+
+      if (st.doll.mode === 0 && st.windup === 0 && !st.doll.hibernate) {
+        const w = st.wake > 0 ? 1 - st.wake / WAKE_EASE : 1
+        const capArms = 1 - (1 - cfg.SLACK_ARMS) * w
+        const capHead = 1 - (1 - SLACK_HEAD) * w
+        const tn = st.doll.tone
+        tn.armL = Math.min(tn.armL, capArms)
+        tn.armR = Math.min(tn.armR, capArms)
+        tn.head = Math.min(tn.head, capHead)
+        const legHurtF = (side: 'L' | 'R'): number => {
+          const j = side === 'L' ? 'hipL' : 'hipR'
+          if (st.doll.severed.includes(j)) return 1
+          const taken = st.limb[j] ?? 0
+          return taken >= cfg.LIMB_HP ? 1 : taken / cfg.LIMB_HP
+        }
+        const hurtL = legHurtF('L')
+        const hurtR = legHurtF('R')
+        if (hurtL > 0) tn.legL = Math.min(tn.legL, 1 - (1 - SLACK_LEG) * hurtL * w)
+        if (hurtR > 0) tn.legR = Math.min(tn.legR, 1 - (1 - SLACK_LEG) * hurtR * w)
+      }
+      driveDoll(ctx, st, 0)
+      if (st.doll.mode === 1) {
+        ctx.setAnim(AnimState.RAGDOLL, 0, 0)
+        st.prevVel = null
+        st.windup = 0
+        const dp = ctx.part('body').position()
+        let nearest = Infinity
+        for (const id of ctx.entityIds('pawn')) {
+          const cap = ctx.body({ entityId: id, part: 'body' })
+          if (!cap) continue
+          const mp = cap.position()
+          const ddx = mp[0] - dp[0]
+          const ddz = mp[2] - dp[2]
+          const dd = Math.sqrt(ddx * ddx + ddz * ddz)
+          if (dd < nearest) nearest = dd
+        }
+        askQuietTumble(ctx, st, HORDE_LOD, { nearestPawn: nearest })
+        if (nearest !== Infinity && nearest > st.band) ctx.despawn()
+        return
+      }
+      const body = ctx.part('body')
+      const p = body.position()
+      const v = body.velocity()
+
+      if (lodSkipsThink(ctx, st, HORDE_LOD)) {
+        if (st.farGrounded === 0) {
+          body.setVelocity([v[0], v[1] - t.GRAVITY * t.FALL_GRAVITY_MULT * DT, v[2]])
+        }
+        return
+      }
+
+      if (st.ragdollCooldown > 0) st.ragdollCooldown--
+      if (st.staggerTicks > 0) st.staggerTicks--
+      if (st.swipeCd > 0) st.swipeCd--
+      if (st.prevVel) {
+        const dx = v[0] - st.prevVel[0]
+        const dy = v[1] - st.prevVel[1]
+        const dz = v[2] - st.prevVel[2]
+        if (dx * dx + dy * dy + dz * dz > t.RAGDOLL_DV * t.RAGDOLL_DV && st.ragdollCooldown === 0) {
+          dollCrash(ctx, st, { jolt: [dx, dy, dz] })
+          return
+        }
+        const dvh2 = dx * dx + dz * dz
+        if (dvh2 > t.STAGGER_DV * t.STAGGER_DV && st.doll.stagger === 0 && st.ragdollCooldown === 0) {
+          const dvh = Math.sqrt(dvh2)
+          dollStagger(st.doll, Math.round(t.STAGGER_BODY_TICKS * Math.min(2, dvh / t.STAGGER_DV)), [dx / dvh, 0, dz / dvh])
+          st.staggerTicks = Math.max(st.staggerTicks, st.doll.stagger)
+        }
+      }
+
+      let targetId = 0
+      let tpx = 0, tpy = 0, tpz = 0
+      let tx = 0, tz = 0
+      let best = Infinity
+      for (const id of ctx.entityIds('pawn')) {
+        const cap = ctx.body({ entityId: id, part: 'body' })
+        if (!cap) continue
+        const mp = cap.position()
+        const ddx = mp[0] - p[0], ddz = mp[2] - p[2]
+        const d = Math.sqrt(ddx * ddx + ddz * ddz)
+        if (d < best) {
+          best = d; targetId = id; tpx = mp[0]; tpy = mp[1]; tpz = mp[2]
+          tx = d > 1e-6 ? ddx / d : 0; tz = d > 1e-6 ? ddz / d : 0
+        }
+      }
+
+      let sighted = false
+      let ranksAhead = 0
+      if (targetId !== 0 && best <= SENSE_RANGE) {
+        if (st.gazeCd < 0) st.gazeCd = ctx.id % SIGHT_PERIOD
+        let fresh = true
+        if (st.gazeCd > 0 && best > ATTACK_RANGE) {
+          st.gazeCd--
+          sighted = st.gaze === 1
+          ranksAhead = st.ranks
+          fresh = false
+        } else {
+          const rayLen = best - 0.45
+          if (rayLen <= 0) sighted = true
+          else {
+            sighted = true
+            let along = 0
+            for (let hop = 0; hop < SIGHT_HOPS && along < rayLen; hop++) {
+              const between = ctx.raycast(
+                [p[0] + tx * along, p[1], p[2] + tz * along],
+                [tx, 0, tz], rayLen - along, { excludeSensors: true })
+              if (between === null) break
+              if (!between.body.isDynamic()) { sighted = false; break }
+              ranksAhead++
+              along += between.distance + SIGHT_SKIN
+            }
+          }
+          st.gaze = sighted ? 1 : 0
+          st.ranks = ranksAhead
+          st.gazeCd = SIGHT_PERIOD
+        }
+        if (sighted && fresh) {
+          st.lsx = tpx; st.lsz = tpz
+          st.seen = 1; st.trail = 1
+        }
+      } else if (targetId !== 0 && best <= HORDE_LOD.sleepDist) {
+        st.gaze = 0
+        if (st.gazeCd < 0) st.gazeCd = ctx.id % SIGHT_PERIOD
+        if (st.gazeCd > 0) { st.gazeCd--; ranksAhead = st.ranks }
+        else { ranksAhead = estimateRanks(ctx, p, tx, tz); st.ranks = ranksAhead; st.gazeCd = SIGHT_PERIOD }
+      } else {
+        st.gaze = 0; st.ranks = 0; st.gazeCd = -1
+      }
+
+      if (targetId !== 0 && best > st.band) {
+        const tdx = st.lsx - p[0], tdz = st.lsz - p[2]
+        const far2 = st.band * st.band
+        const trailFar = st.seen === 0 || tdx * tdx + tdz * tdz > far2
+        if (trailFar) { ctx.despawn(); return }
+      }
+
+      askHibernate(st, HORDE_LOD, {
+        nearestPawn: targetId === 0 ? Infinity : best,
+        busy: st.windup !== 0, trail: st.trail === 1, ranksAhead,
+      })
+
+      let dirx: number, dirz: number, speed: number
+      if (sighted) {
+        const slot = frac(ctx.id * GOLDEN_FRAC) * 2 - 1
+        const swing = SLOT_SWING * slot * Math.min(1, Math.max(0, (best - REACH) / SLOT_FADE))
+        const ax = tx - tz * swing, az = tz + tx * swing
+        const an = Math.sqrt(ax * ax + az * az) || 1
+        dirx = ax / an; dirz = az / an
+        speed = best > REACH ? cfg.LURCH_SPEED : 0
+        if (best <= ATTACK_RANGE && inSwipeHeight(tpy, p[1]) && st.swipeCd === 0 && st.windup === 0 && st.staggerTicks === 0 && claimAttack(ctx, cfg.HORDE_ATTACK)) {
+          st.windup = SWIPE_WINDUP
+          st.swipeCd = SWIPE_COOLDOWN
+        }
+      } else if (st.seen === 1) {
+        const sx = st.lsx - p[0], sz = st.lsz - p[2]
+        const sd = Math.sqrt(sx * sx + sz * sz)
+        if (sd < 0.8) {
+          st.seen = 0; st.trail = 0; st.think = 0
+          dirx = st.wx; dirz = st.wz; speed = cfg.SHAMBLE_SPEED
+        } else {
+          const flow = sd > SENSE_RANGE ? ctx.flowAt(p) : null
+          if (flow !== null) { dirx = flow[0]; dirz = flow[1] }
+          else { dirx = sx / sd; dirz = sz / sd }
+          speed = cfg.SEARCH_SPEED
+        }
+      } else {
+        const tickStep = st.doll.hibernating ? HORDE_LOD.stride : 1
+        if (!st.doll.hibernating) st.rest = 0
+        if (st.rest > 0) {
+          st.rest = Math.max(0, st.rest - tickStep)
+          dirx = st.hx; dirz = st.hz; speed = 0
+        } else {
+          st.think -= tickStep
+          const ahead = ctx.raycast(p, [st.hx, 0, st.hz], WALL_PROBE, { excludeSensors: true })
+          const blocked = ahead !== null && !ahead.body.isDynamic() && Math.abs(ahead.normal[1]) < 0.5
+          if (st.think <= 0 || blocked) {
+            if (st.doll.hibernating) {
+              st.rest = REST_MIN + Math.floor(ctx.rng() * REST_JITTER)
+              body.setVelocity([0, 0, 0])
+            }
+            const a = ctx.rng() * (Math.PI * 2)
+            st.wx = dSin(a); st.wz = dCos(a)
+            st.think = WANDER_MIN + Math.floor(ctx.rng() * WANDER_JITTER)
+          }
+          dirx = st.wx; dirz = st.wz; speed = cfg.SHAMBLE_SPEED
+        }
+      }
+      if (st.staggerTicks > 0) speed *= t.STAGGER_SPEED_MULT
+
+      if (st.windup > 0) {
+        st.windup--
+        dirx = tx !== 0 || tz !== 0 ? tx : st.hx
+        dirz = tx !== 0 || tz !== 0 ? tz : st.hz
+        speed = cfg.LUNGE_SPEED
+        if (st.windup === 0 && targetId !== 0 && best <= cfg.SWIPE_RANGE && inSwipeHeight(tpy, p[1])) {
+          ctx.triggerAnim(1)
+          ctx.requestHit(
+            { entityId: targetId, part: 'body' },
+            { point: [tpx, p[1] + 0.2, tpz], dir: [tx, 0, tz], amount: cfg.SWIPE_DAMAGE, impulse: cfg.SWIPE_IMPULSE, kind: 'swipe' })
+        }
+      }
+
+      st.hx += (dirx - st.hx) * TURN_BLEND
+      st.hz += (dirz - st.hz) * TURN_BLEND
+      const hl = Math.sqrt(st.hx * st.hx + st.hz * st.hz)
+      if (hl > 1e-4) { st.hx /= hl; st.hz /= hl }
+      else { st.hx = dirx; st.hz = dirz }
+
+      const stillNow = v[0] * v[0] + v[1] * v[1] + v[2] * v[2] < STILL_SQ
+      const restingStill = st.rest > 0 && stillNow
+      const ground = restingStill ? null : ctx.raycast(p, [0, -1, 0], t.GROUND_RAY, { excludeSensors: true })
+      const grounded = restingStill ? st.farGrounded === 1 : ground !== null && ground.distance <= t.GROUNDED_DIST
+      st.farGrounded = grounded ? 1 : 0
+      let vy = v[1]
+      if (!grounded) vy -= t.GRAVITY * t.FALL_GRAVITY_MULT * DT
+      else if (vy < -2) vy = -2
+
+      const legHurtF = (side: 'L' | 'R'): number => {
+        const j = side === 'L' ? 'hipL' : 'hipR'
+        if (st.doll.severed.includes(j)) return 1
+        const taken = st.limb[j] ?? 0
+        return taken >= cfg.LIMB_HP ? 1 : taken / cfg.LIMB_HP
+      }
+      speed *= 1 - LIMP_SLOW * Math.max(legHurtF('L'), legHurtF('R'))
+      const resting = restingStill && speed === 0 && grounded
+      if (!resting) {
+        const [sx, sz] = crowdSep(ctx, p, t.CROWD_RADIUS, t.CROWD_PUSH)
+        const blend = grounded ? t.GROUND_BLEND : t.AIR_BLEND
+        body.setVelocity([
+          v[0] + (st.hx * speed - v[0]) * blend + sx, vy,
+          v[2] + (st.hz * speed - v[2]) * blend + sz,
+        ])
+        body.setRotation(yawFacingWall([-st.hx, 0, -st.hz]))
+      }
+
+      if (ARMS_OUT && !st.doll.hibernate) {
+        const d = st.doll
+        const active = d.stagger === 0 && d.clutch === 0 && d.braceT <= 0.03 &&
+          (d.settle > 0 || st.windup > 0 || v[0] * v[0] + v[1] * v[1] + v[2] * v[2] >= STILL_SQ)
+        st.reach += ((active ? 1 : 0) - st.reach) * REACH_BLEND
+        if (active && st.reach > 0.02) {
+          const w = st.reach; const k = t.DOLL_MUSCLE_SCALE
+          if (st.windup > 0) {
+            track(ctx, 'shoulderL', armFwd(WINDUP_PITCH, -WINDUP_SPLAY), SHOULDER_K * k, d.tone.armL)
+            track(ctx, 'shoulderR', armFwd(WINDUP_PITCH, WINDUP_SPLAY), SHOULDER_K * k, d.tone.armR)
+            bend(ctx, 'elbowL', WINDUP_ELBOW, ELBOW_K * k, d.tone.armL)
+            bend(ctx, 'elbowR', WINDUP_ELBOW, ELBOW_K * k, d.tone.armR)
+          } else {
+            const sway = REACH_SWAY * dSin(d.phase)
+            track(ctx, 'shoulderL', armFwd((REACH_PITCH + sway) * w, -REACH_SPLAY * w), SHOULDER_K * k, d.tone.armL)
+            track(ctx, 'shoulderR', armFwd((REACH_PITCH - REACH_SPLIT - sway) * w, REACH_SPLAY * w), SHOULDER_K * k, d.tone.armR)
+            bend(ctx, 'elbowL', REACH_ELBOW * w, ELBOW_K * k, d.tone.armL)
+            bend(ctx, 'elbowR', REACH_ELBOW * w, ELBOW_K * k, d.tone.armR)
+          }
+        }
+      }
+      st.pitch += ((sighted || st.seen === 1 ? HUNT_PITCH : DROOP_PITCH) - st.pitch) * PITCH_BLEND
+      ctx.setAnim(AnimState.NORMAL, st.doll.stagger > 0 ? AnimFlags.STAGGER : 0, st.pitch)
+      st.prevVel = body.velocity()
+    },
+  })
+}
