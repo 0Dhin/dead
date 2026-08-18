@@ -114,6 +114,12 @@ export function pawnEntity(
     // regime's (dollCrash applies the same pair hub-side), so a corpse is
     // solid on every replica. See EntityDef.streamPuppet.
     streamPuppet: { ragdollGroup: DOLL_GROUP, ragdollFilter: DOLL_STAGGER_FILTER },
+    // Part 0 is the capsule — the object. Parts 1..13 are the standing doll,
+    // which at full tone is a pose the rig draws and nothing can touch
+    // (ghosted: collidesWith 0). A world that sets SimConfig.trimPose stops
+    // sending them while that holds; see ADR 0032 for the three conditions
+    // and the flinch edge they exist to protect.
+    poseTail: 1,
     // Pawns keep each other apart through the crowdSep script force, not
     // solver contact (PAWN_FILTER excludes PAWN_GROUP) — see crowdSep.
     repelPeers: true,

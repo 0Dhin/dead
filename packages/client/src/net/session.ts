@@ -198,8 +198,21 @@ export async function connectOnline(
       /** The server's snapshot stream (sender 0) through one playout buffer.
        *  Both replaced wholesale on resync — buffered packets and predicted
        *  poses predate the snapshot. */
-      let jitter = new JitterBuffer()
+      /** The buffer's rare-event evidence lane, same precedent as the resync
+       *  warns below: a big fast-attack means a stall was just absorbed, and
+       *  naming it is how the next "one player twitches" report gets data. */
+      const pinLogged = (j: JitterBuffer): JitterBuffer => {
+        j.onPin = (from, to, delay, pktTick) =>
+          console.warn(`[jitter] playout ${from}→${to}: packet tick ${pktTick} arrived ${delay}t late — stall absorbed`)
+        return j
+      }
+      let jitter = pinLogged(new JitterBuffer())
       let predictor = new Predictor()
+      // The join fast-forward + first-render stalls (shader compile, world
+      // upload) queue seconds of packets the catch-up then steps past —
+      // their delay is our boot, not the network. Same taint the run-ahead
+      // gets below, on the buffer that was missing it.
+      jitter.taint(world.tick + 120)
 
       sendReliable = (m: ClientMsg): void => {
         if (ws.readyState === WebSocket.OPEN) ws.send(encodeMsg(m))
@@ -233,6 +246,10 @@ export async function connectOnline(
        *  arrival pattern the controller SHOULD compensate. */
       let burstTainted = true
       let leadSkips = 0
+      /** Consecutive frames the catch-up guard tripped — distinguishes a
+       *  transient stall (taint the buffer) from a chronically slow machine
+       *  (its clumped arrivals are honest signal; see the guard below). */
+      let slowFrames = 0
       let lastNow = performance.now()
       const advanceClock = (): void => {
         const now = performance.now()
@@ -303,7 +320,24 @@ export async function connectOnline(
         // 4+, not 2: a 30 fps render honestly steps 2/frame and its
         // pair-clumped arrivals are a real timing fact the controller should
         // see; 4 in one call only happens on the self-inflicted jumps.
-        if (guard > 4) burstTainted = true
+        if (guard > 4) {
+          burstTainted = true
+          // …and the jitter buffer must go blind across the same burst: the
+          // backlog it is about to measure was queued during OUR stall. A
+          // GC pause or tab stall otherwise pins playout at its cap, and the
+          // stand-down from a false pin was the long-standing "one player
+          // keeps twitching" — per-machine, because the stalls are.
+          //
+          // But only for a TRANSIENT stall. A machine rendering below
+          // ~12 fps honestly owes 5+ ticks every frame — re-arming the
+          // taint each frame would blind the buffer permanently on exactly
+          // the machine most likely to need it (review-caught). Sustained
+          // slow stepping is that machine's real arrival pattern, the same
+          // reasoning that set the guard threshold above an honest 30 fps.
+          if (slowFrames++ < 20) jitter.taint(world.tick + 60)
+        } else {
+          slowFrames = 0
+        }
       }
       const stepToClock = (): void => {
         advanceClock()
@@ -465,7 +499,8 @@ export async function connectOnline(
             driver.clockTick = m.clockTick
             clock.reset(m.clockTick)
             lastNow = performance.now()
-            jitter = new JitterBuffer()
+            jitter = pinLogged(new JitterBuffer())
+            jitter.taint(world.tick + 240) // the rejoin backlog is not signal either
             predictor = new Predictor()
             burstTainted = true // the rejoin fast-forward is not a network signal
             resyncPending = false

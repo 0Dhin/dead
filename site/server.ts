@@ -52,7 +52,32 @@ const persist = {
   },
 }
 
-const hub = await createHub(matchHubConfig({ persist, fresh: process.env.FRESH === '1' }))
+/** `PAWN_RATE=2 npm run dev:server` halves ADR 0031's contact lane (30 Hz
+ *  instead of 60); `PAWN_RATE=off` reverts it to the 20 Hz state lane
+ *  entirely. The dial exists because the lane's bandwidth is measured
+ *  (site/test/contact-lane-bench.test.ts: 232 KiB/s per client at six
+ *  players, ×2.7 over off) but its FEEL is not — and a weak link cannot be
+ *  A/B-ed by editing a config and restarting a hub every time. */
+const pawnRate =
+  process.env.PAWN_RATE === undefined
+    ? undefined
+    : process.env.PAWN_RATE === 'off'
+      ? (false as const)
+      : Number(process.env.PAWN_RATE)
+
+/** `POSE_TRIM=1 npm run dev:server` stops streaming the standing doll while
+ *  nothing can read it (ADR 0032) — 742 B → ~32 B per pawn. Watch a flinch
+ *  taken by somebody else: that edge is what the trim risks. */
+const trimPose = process.env.POSE_TRIM === '1'
+
+const hub = await createHub(
+  matchHubConfig({
+    persist,
+    fresh: process.env.FRESH === '1',
+    ...(pawnRate === undefined ? {} : { pawnRate }),
+    ...(trimPose ? { trimPose } : {}),
+  }),
+)
 
 const wss = new WebSocketServer({ port: WS_PORT })
 wss.on('connection', (ws) => {

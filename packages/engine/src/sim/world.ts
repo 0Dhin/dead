@@ -67,6 +67,66 @@ const AIM_SMOOTH = 0.5
 const STREAM_STILL_HOLD = 12
 
 /**
+ * Ticks the pose-tail conditions must hold CONTINUOUSLY before ADR 0032's
+ * trim engages. Release is instant — the asymmetry is the point, and it is
+ * the same shape as STREAM_STILL_HOLD above: cheap in one direction, safe in
+ * the other.
+ *
+ * Without it the trim chatters. Tone is quantized to 4 bits, and the
+ * anticipation brace CAPS the arm lanes at `1 - 0.55·braceT` (doll.ts) off a
+ * boolean threat test that eases in at 0.35/tick — so a pawn near anything
+ * marginal crosses 15↔14 on a single lane, and an all-lanes-equal gate flips
+ * with it, tick by tick. Each flip used to cost two segments of unwritten
+ * puppet parts; carrying the tail (applyEntityState) fixed the falling, and
+ * this stops the flapping that made it constant.
+ */
+const POSE_TRIM_HOLD = 12
+
+/** A puppet PART whose own prev→curr segment exceeds this snapped, never
+ *  interpolated (the root classifier reads only part 0 and cannot see it).
+ *  Honest limb travel between samples is bounded by swing speed — ~0.3 m at
+ *  20 Hz — and the hub-side relays this exists to catch (dollCrash's
+ *  stale-doll re-lay, the get-up SNAP) move parts metres. Compared squared. */
+const PART_SNAP_M = 1
+
+/**
+ * The positional contract as a function: a SHORT part list means "the tail is
+ * unchanged", so extend it from the last sample instead of dropping those
+ * parts on the floor. Returns `next` untouched in the common case.
+ *
+ * "Unchanged" has to mean RELATIVE TO THE ROOT, not in world space. Holding a
+ * trimmed doll at its last absolute pose leaves it standing where the player
+ * was while the capsule walks off — measured at 20 m of separation in 5 s,
+ * and the moment tone dips the render blends toward a body two rooms away.
+ * So the tail is carried rigidly on the root's delta, the same transform
+ * `Predictor.reconcileHeld` uses to move a vehicle without re-seating its
+ * joints against each other. Velocities come along unchanged: these parts are
+ * a frozen pose, and the puppet derives its own playback slope anyway.
+ */
+const carryTail = (
+  next: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }>,
+  last: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }>,
+): Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }> => {
+  if (next.length >= last.length) return next
+  const r1 = next[0]
+  const r0 = last[0]
+  if (!r1 || !r0) return next
+  const dr = qNorm(qMul(r1.rot, qConj(r0.rot)))
+  const out = next.slice()
+  for (let i = next.length; i < last.length; i++) {
+    const p = last[i]
+    const rel = qRotate(dr, [p.pos[0] - r0.pos[0], p.pos[1] - r0.pos[1], p.pos[2] - r0.pos[2]])
+    out.push({
+      pos: [r1.pos[0] + rel[0], r1.pos[1] + rel[1], r1.pos[2] + rel[2]],
+      rot: qNorm(qMul(dr, p.rot)),
+      linvel: p.linvel,
+      angvel: p.angvel,
+    })
+  }
+  return out
+}
+
+/**
  * Local ticks without a fresh puppet sample before a replica PARKS the
  * puppet: velocities zeroed, parts slept, placement skipped until the stream
  * resumes (ADR 0028 clause 5 — the freeze that makes "out of interest" and
@@ -118,6 +178,15 @@ export interface SimConfig {
    * whole awake world — which is exactly what the snapshot lane broadcasts.
    */
   authoritative?: boolean
+  /**
+   * Honour `EntityDef.poseTail` on the state lane (ADR 0032): stop sending
+   * the parts an entity declares as a drawn pose while no replica can read
+   * them. Off by default — it changes what a snapshot MEANS, and the flinch
+   * edge it introduces has to be watched on real hardware before it becomes
+   * the default. Hub-side only in practice; a client's own collect is
+   * unaffected because a client holds nothing with a poseTail.
+   */
+  trimPose?: boolean
   /** Local optimistic take happened — session should submit a claim request. */
   onLocalTake?: (entityId: number) => void
   /** Held-script spawns/despawns route HERE when set (the hub wires these
@@ -535,11 +604,19 @@ export class SimWorld {
    *  states per entity, so deriveRemoteState can place a script-less doll
    *  ALONG the stream between packets instead of letting gravity collapse
    *  what the authority says is rising. */
+  /** ADR 0032's dwell counter, hub-side only: how many consecutive ticks an
+   *  entity's pose tail has been unreadable. Not hashed, not serialized — a
+   *  send-side heuristic, so a replica that never trims simply never fills
+   *  it. Cleared with the puppet track on despawn. */
+  private poseTrimHold = new Map<number, { tick: number; held: number }>()
   private puppetTrack = new Map<number, {
     prevTick: number
     prev: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }>
     currTick: number
     curr: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }>
+    /** RAW length of the newest sample, BEFORE the carried tail extends it —
+     *  growth against this is a stream re-entry, which snaps (see below). */
+    rawLen?: number
     /** The root collider's packed groups saved while the derived RAGDOLL
      *  ghost holds (restored when the pawn stands). */
     rootGroups?: number
@@ -1189,18 +1266,28 @@ export class SimWorld {
             const c = track.curr[i]
             const rec = this.bodies.get(bodyId)
             if (!p || !c || !rec || rec.fixed) continue
+            // PER-PART teleport (PART_SNAP_M): the root classifier above
+            // cannot see a limb the hub re-laid while the root stood still.
+            // Interpolating one sweeps the limb across the gap over a span —
+            // the "arms flail" read the moment tone makes it visible.
+            const sdx = c.pos[0] - p.pos[0]
+            const sdy = c.pos[1] - p.pos[1]
+            const sdz = c.pos[2] - p.pos[2]
+            const partSnap = teleport || sdx * sdx + sdy * sdy + sdz * sdz > PART_SNAP_M * PART_SNAP_M
+            const pt = partSnap ? 1 : t
             // Kinematic parts take next-pose targets (the solver derives
             // their contact velocities from the motion itself); dynamic
             // ones teleport.
-            const px = p.pos[0] + (c.pos[0] - p.pos[0]) * t
-            const py = p.pos[1] + (c.pos[1] - p.pos[1]) * t
-            const pz = p.pos[2] + (c.pos[2] - p.pos[2]) * t
+            const px = p.pos[0] + (c.pos[0] - p.pos[0]) * pt
+            const py = p.pos[1] + (c.pos[1] - p.pos[1]) * pt
+            const pz = p.pos[2] + (c.pos[2] - p.pos[2]) * pt
+            const prt = partSnap ? 1 : rt
             const sgn = p.rot[0] * c.rot[0] + p.rot[1] * c.rot[1] + p.rot[2] * c.rot[2] + p.rot[3] * c.rot[3] < 0 ? -1 : 1
             const rot = qNorm([
-              p.rot[0] + (sgn * c.rot[0] - p.rot[0]) * rt,
-              p.rot[1] + (sgn * c.rot[1] - p.rot[1]) * rt,
-              p.rot[2] + (sgn * c.rot[2] - p.rot[2]) * rt,
-              p.rot[3] + (sgn * c.rot[3] - p.rot[3]) * rt,
+              p.rot[0] + (sgn * c.rot[0] - p.rot[0]) * prt,
+              p.rot[1] + (sgn * c.rot[1] - p.rot[1]) * prt,
+              p.rot[2] + (sgn * c.rot[2] - p.rot[2]) * prt,
+              p.rot[3] + (sgn * c.rot[3] - p.rot[3]) * prt,
             ])
             if (track.kinematic) {
               rec.rb.setNextKinematicTranslation({ x: px, y: py, z: pz })
@@ -1219,7 +1306,7 @@ export class SimWorld {
             // teleport segment the slope is meaningless — the sample's own
             // velocity is the truth there.
             const vs = TICK_RATE / span
-            if (teleport) {
+            if (partSnap) {
               rec.rb.setLinvel({ x: c.linvel[0], y: c.linvel[1], z: c.linvel[2] }, true)
             } else {
               rec.rb.setLinvel({
@@ -1658,6 +1745,22 @@ export class SimWorld {
     if (ent.def.streamPuppet) {
       const track = this.puppetTrack.get(entityId)
       if (track) {
+        // HONOUR THE POSITIONAL CONTRACT. A short list means "the tail is
+        // exactly as you last saw it" (the settled-tail trim, and ADR 0032's
+        // pose tail). applyEntityState gets that for free by leaving unsent
+        // parts alone — but the puppet is the SOLE writer here, so an
+        // unwritten part is not held, it is ABANDONED: a replica's doll is
+        // ghosted and joined to nothing (the pelvis is leashed only by
+        // driveDoll, which runs on the holder), so those bodies free-fall.
+        //
+        // Carrying the tail forward makes prev[i] === curr[i] for it, which
+        // pins the part exactly and gives the playback slope a velocity of
+        // zero. Without this a single trim flip cost TWO segments of falling
+        // limbs — one where curr was short, one where prev was — and the
+        // chest blend then dragged the arm and the wielded gun after it.
+        const rawLen = parts.length
+        const prevRaw = track.rawLen ?? track.curr.length
+        const sample = carryTail(parts, track.curr)
         if (track.currTick === this.tick) {
           // A same-tick burst (catch-up drain applying two packets at once)
           // must EXTEND the playing segment, not shift it: shifting collapsed
@@ -1665,15 +1768,33 @@ export class SimWorld {
           // sample interval in one step — the residual limb jump the
           // continuity test caught. Extending plays the doubled content over
           // one normal span: 2× speed, still continuous.
-          track.curr = parts
+          track.curr = sample
+          track.rawLen = Math.max(prevRaw, rawLen)
         } else {
           track.prevTick = track.currTick
           track.prev = track.curr
           track.currTick = this.tick
-          track.curr = parts
+          track.curr = sample
+          track.rawLen = rawLen
+        }
+        // THE WAKE SNAP. A tail that GREW since the last sample has no valid
+        // past: it just re-entered the stream — a hibernating doll's wake
+        // (ADR 0009 snap-re-lays 13 parked parts to wherever the capsule
+        // walked, possibly metres) or a pose-trim release (ADR 0032, the
+        // flinch edge). Its `prev` is the carried stale pose, so interpolating
+        // would sweep the limbs across the whole gap over one span — arms
+        // flailing through the air exactly as the tone dip makes them
+        // VISIBLE, since re-entry and the dip ride the same packet. The root
+        // teleport classifier cannot catch it (part 0 never jumped). Re-entry
+        // snaps: prev := curr for the grown range, zero sweep, zero playback
+        // velocity, and the first drawn frame of a wake is hub truth.
+        if (rawLen > prevRaw) {
+          for (let i = prevRaw; i < track.curr.length; i++) track.prev[i] = track.curr[i]
         }
       } else {
-        this.puppetTrack.set(entityId, { prevTick: this.tick, prev: parts, currTick: this.tick, curr: parts })
+        this.puppetTrack.set(entityId, {
+          prevTick: this.tick, prev: parts, currTick: this.tick, curr: parts, rawLen: parts.length,
+        })
       }
       // The puppet is the SOLE writer for a streamed puppet's parts: it
       // places them along the interpolated stream every tick
@@ -1823,6 +1944,33 @@ export class SimWorld {
     // already known", which is true of any entity.
     let keep = recs.length
     if (!full) while (keep > 1 && recs[keep - 1].still >= STREAM_STILL_HOLD) keep--
+    // THE DECLARED POSE TAIL (ADR 0032). The trim above waits for a part to
+    // hold still, which a doll driven by live muscles never does — so a pawn
+    // ships 13 limb poses (676 of its 742 B) that, at full tone, the replica
+    // provably does not read: the renderer's blend against them never runs,
+    // and the parts are ghosted, so nothing can touch or shoot them either.
+    //
+    // Same positional contract as above — a shorter list means "unchanged" —
+    // so the replica holds its last streamed pose while the rig draws over
+    // it, and the first non-full-tone tick sends the whole assembly again.
+    // That edge is the risk in this change: the tick tone dips must carry
+    // truth, or a flinch pops. It is why the conditions are read fresh here
+    // per tick rather than latched.
+    if (!full && this.cfg.trimPose && ent.def.poseTail !== undefined) {
+      const readable = ent.animTone !== UNIT_LANES_FULL
+        || ent.animState === AnimState.RAGDOLL
+        || (ent.animFlags & AnimFlags.STAGGER) !== 0
+      // Count once per tick: this runs again for the contact lane and for
+      // each client's interest corrective, and a per-call counter would
+      // reach the dwell in one tick with two clients watching.
+      const seen = this.poseTrimHold.get(ent.id)
+      let held = seen?.held ?? 0
+      if (seen?.tick !== this.tick) {
+        held = readable ? 0 : held + 1
+        this.poseTrimHold.set(ent.id, { tick: this.tick, held })
+      }
+      if (held >= POSE_TRIM_HOLD) keep = Math.min(keep, Math.max(1, ent.def.poseTail))
+    }
     const parts: Array<{ pos: V3; rot: Q4; linvel: V3; angvel: V3 }> = []
     for (let i = 0; i < keep; i++) {
       const rec = recs[i]
@@ -2249,6 +2397,11 @@ export class SimWorld {
   private despawnEntity(id: number): void {
     const ent = this.entities.get(id)
     if (!ent) return
+    // Per-entity net bookkeeping dies with the entity — ids are never
+    // reused, so a surviving entry is a leak that grows for the life of a
+    // long-running hub (poseTrimHold) or session (puppetTrack).
+    this.puppetTrack.delete(id)
+    this.poseTrimHold.delete(id)
     // Gear bookkeeping, both directions. A despawning WEARER sheds its worn
     // items (un-sensor them so they drop solid); a despawning worn ITEM is
     // cleared from its wearer's slot.
@@ -3095,6 +3248,7 @@ export class SimWorld {
     // Stale stream samples must not survive a re-import: the puppet would
     // place re-created parts at PRE-resync poses until the next packet.
     this.puppetTrack.clear()
+    this.poseTrimHold.clear()
   }
 
   /**

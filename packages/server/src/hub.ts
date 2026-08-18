@@ -143,6 +143,13 @@ export interface HubConfig {
    * maxClients, hordes never ride this lane.
    */
   pawnRate?: number | false
+  /**
+   * Honour `EntityDef.poseTail` on the state lane (ADR 0032) — a pawn stops
+   * shipping its 13 doll parts while tone is full, dropping it from 742 B to
+   * ~32 B per snapshot. Off by default: it is proposed, not accepted, and
+   * the flinch edge wants eyes on real hardware first.
+   */
+  trimPose?: boolean
   log?: (line: string) => void
 }
 
@@ -253,6 +260,7 @@ export async function createHub(config: HubConfig): Promise<Hub> {
     seed: config.seed ?? 7,
     localClient: 0,
     authoritative: true,
+    trimPose: config.trimPose === true,
     // Script spawns/despawns from ANY script route through the sequencer
     // here — every client applies them as ordered ops.
     onHeldScriptSpawn: (def, at, owner) =>
@@ -835,7 +843,41 @@ export async function createHub(config: HubConfig): Promise<Hub> {
           return
         }
         // Possession is an unbreakable grip; everything else goes to the taker.
-        if (ent.possessedBy !== null && ent.possessedBy !== c.id) return
+        if (ent.possessedBy !== null && ent.possessedBy !== c.id) {
+          // NEVER refuse silently: takeAuthority's optimistic latch is
+          // one-shot, so a dropped claim strands the requester holding a
+          // phantom — it stops applying this entity's stream forever, the
+          // same wound as the spawn race above. The reachable case is a
+          // RELEASE race (the mirror of that spawn race): a client running
+          // ahead has already applied a pending unpossess, its script
+          // legitimately took the now-neutral entity, and this hub tick
+          // still sees the grip. A LOSING claim — naming the requester —
+          // applied by their replica clears the latch and nothing else
+          // (their next take retries and wins once the release lands here).
+          // Targeted, not broadcast: for every other replica a losing claim
+          // is a no-op by definition, so the shared op history is unchanged.
+          //
+          // Two verdict details that are load-bearing, both review-caught:
+          // the claim seq is ZERO, not the hub's current authSeq — a replica
+          // one possess behind the hub would read `authSeq(hub)` as a
+          // WINNING claim and self-grant authority nobody else knows about;
+          // seq 0 loses against every possible replica state (authSeq never
+          // goes below 0) and still clears the latch through the losing
+          // branch. And the exec tick is stamped FUTURE like every other op:
+          // stamping the hub's own tick made the requester (running
+          // ~run-ahead ahead) measure a huge negative op slack on this one
+          // message and pin the shared adaptive op margin at its cap for
+          // the whole match.
+          send(c, {
+            t: 'op',
+            op: {
+              seq: 0,
+              execTick: world.tick + Math.ceil(opMargin),
+              op: { t: 'claim', id: msg.id, holder: c.id, seq: 0 },
+            },
+          })
+          return
+        }
         if (ent.authHolder === c.id) return
         scheduleAndBroadcast({ t: 'claim', id: msg.id, holder: c.id, seq: ent.authSeq + 1 })
         break

@@ -170,6 +170,60 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const urlParams = new URLSearchParams(location.search)
   // ?smoothdebug probe state — permanently available, URL-gated.
   const smoothDebug = urlParams.has('smoothdebug')
+  // ?netcap: a flight recorder for "it twitches on MY screen" reports. Keeps
+  // the last ~5 s of per-frame playback state — clock, run-ahead, playout,
+  // corrections, and every remote pawn's capsule — and dumps it as one JSON
+  // blob to the console on F9, AT the moment the witness sees the artifact.
+  // Exists because this class of bug is per-observer and intermittent: three
+  // rounds of it were chased from descriptions, and a description cannot say
+  // whether the freeze was the buffer, the clock, or the puppet. The blob
+  // can. Ring-buffered, allocation-light, and completely inert without the
+  // flag.
+  //
+  // DELIBERATELY outside the bindings/ui seams (the docs/ui.md split would
+  // put a colour, a panel and a key in content): a crash recorder has to
+  // work precisely when the scene, the focus graph or a binding rebuild is
+  // the thing being debugged — the same survival rationale as the net
+  // banner. The cost is accepted and contained: raw listener and DOM exist
+  // only behind the URL flag, and F9 is claimed by no binding.
+  const netCap = urlParams.has('netcap')
+  const netCapRing: Array<Record<string, unknown>> = []
+  if (netCap) {
+    // No console, no DevTools: the dump is a FILE in the Downloads folder,
+    // and the arming check is an on-screen badge. A recorder that needs its
+    // witness to operate DevTools mid-match never fires — this one is a
+    // click (or F9, which also works under pointer lock; Esc first to
+    // reach the badge with the mouse).
+    const dump = (): void => {
+      const name = `netcap-${Date.now()}.json`
+      const blob = new Blob(
+        [JSON.stringify({ ua: navigator.userAgent, at: Date.now(), frames: netCapRing })],
+        { type: 'application/json' },
+      )
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = name
+      a.click()
+      URL.revokeObjectURL(a.href)
+      badge.textContent = `netcap ▸ saved ${name}`
+      setTimeout(() => { badge.textContent = BADGE_TEXT }, 4000)
+      console.log(`[netcap] saved ${name} (${netCapRing.length} frames) to Downloads`)
+    }
+    const BADGE_TEXT = '● netcap — F9 or click to save last 5 s'
+    const badge = document.createElement('div')
+    badge.textContent = BADGE_TEXT
+    badge.style.cssText =
+      'position:fixed;top:8px;right:8px;z-index:9999;padding:4px 10px;' +
+      'font:12px monospace;color:#f66;background:rgba(0,0,0,.6);' +
+      'border:1px solid #f66;border-radius:3px;cursor:pointer;user-select:none'
+    badge.addEventListener('click', dump)
+    document.body.appendChild(badge)
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'F9') dump()
+    })
+    ;(window as unknown as { netcap?: () => void }).netcap = dump
+    console.log('[netcap] recording — F9, the badge, or netcap() saves the last ~5 s to Downloads')
+  }
   // ?rigdebug probe — wield-pairing gates + animState edges.
   rig.debugPairing = urlParams.has('rigdebug')
   let smoothPrevClock: number | null = null
@@ -844,6 +898,31 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     }
     const online = auth.session
     if (online) {
+      if (netCap) {
+        const pawns: Record<string, [number, number, number]> = {}
+        for (const ent of world.entities.values()) {
+          if (ent.possessedBy === null || ent.partIds.size === 0) continue
+          const rec = world.bodies.get(ent.partIds.values().next().value!)
+          if (!rec) continue
+          const p = rec.rb.translation()
+          pawns[ent.id] = [
+            Math.round(p.x * 1000) / 1000,
+            Math.round(p.y * 1000) / 1000,
+            Math.round(p.z * 1000) / 1000,
+          ]
+        }
+        netCapRing.push({
+          t: Math.round(performance.now()),
+          tick: world.tick,
+          est: Math.round(online.clockNow() * 100) / 100,
+          ra: Math.round(online.runAheadTicks() * 10) / 10,
+          playout: online.playoutTicks(),
+          corr: online.corrections(),
+          rtt: online.rttMs(),
+          pawns,
+        })
+        if (netCapRing.length > 300) netCapRing.shift()
+      }
       // ?smoothdebug: surface render time-base discontinuities and
       // correction traffic — the evidence lane for jitter reports. A
       // "time-base jump" is the whole scene warping within one frame; the

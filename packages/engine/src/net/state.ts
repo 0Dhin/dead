@@ -1,4 +1,5 @@
 import { ByteReader, ByteWriter } from '../util/bytes'
+import { RUN_AHEAD_MAX_TICKS } from './protocol'
 import type { Q4, V3 } from '../math'
 import type { SimWorld } from '../sim/world'
 
@@ -315,27 +316,94 @@ export function decodeStatePacket(bytes: Uint8Array): StatePacket | null {
  * jitter with the SENDER's own sim debt (a behind sender stamps stale ticks),
  * and the old 60-tick cap meant one bad stretch could pin remote entities a
  * FULL SECOND stale for half a minute (fast attack + slow decay) — the
- * "things happen later than they actually happen" session rot. 300 ms is
- * enough smoothing for real jitter; past it, choppy-but-current beats
- * smooth-but-ancient. Decay runs at half the gap per adapt window (~2 s at
- * 20 Hz) so recovery from a spike takes seconds, not half a minute.
+ * "things happen later than they actually happen" session rot. Past the cap,
+ * choppy-but-current beats smooth-but-ancient. Decay runs at ~1.5 ticks per
+ * second of real time (adapt scales its step by the window's tick span), so
+ * recovery from a spike takes seconds, not half a minute, on either lane.
+ *
+ * IT IS PAIRED WITH THE RUN-AHEAD CAP, and a fixed 18 was not. `delay` here
+ * is `localTick - pkt.tick`, and localTick is `clock.est + runAhead.ra` — so
+ * **delay is approximately the run-ahead itself**, not the jitter. Once v9's
+ * adaptive run-ahead (ADR 0030) climbs past ~16, `delay >= playoutTicks`
+ * holds on EVERY packet: the fast attack pins the buffer at its cap, `drain`
+ * releases each packet the tick it lands, and the smoothing this class exists
+ * for is silently gone. Measured on the lag pipe: at 180 ms RTT `ra` is 19
+ * while playout saturates at 18, and past that the buffer is bypassed
+ * entirely — with zero corrections and zero late frames, because the INPUT
+ * lane is fine. What the player sees is a remote pawn stepping raw arrival
+ * jitter: a repeated frame whenever nothing drains, a skipped one whenever
+ * two packets land together. That is the "one player constantly twitching,
+ * and only one observer sees it" report — it is per-observer because `ra`,
+ * the buffer and the frame timing all are.
+ *
+ * ADR 0030 sized OP_STAMP_MARGIN_MAX (24) against RUN_AHEAD_MAX_TICKS (20)
+ * for exactly this reason and called the caps "a PAIR". This one was left out
+ * of that pairing.
+ *
+ * The headroom over the run-ahead is sized for a TCP RETRANSMIT, not just
+ * jitter: a lost segment costs an RTO (~150-200 ms ≈ 9-12 ticks) on top of
+ * the connection's own delay, and the buffer must be ALLOWED to hold that
+ * much or every retransmit punches through as a freeze-lurch. +6 measured
+ * exactly at the edge at 120 ms RTT with 2 % loss — spikes brushed the cap
+ * and still strobed. Worst-case remote staleness at the cap is ~530 ms,
+ * recovered at a tick per calm window; the old rot case was a 60-tick cap
+ * held for half a minute, and this is neither.
  */
-const PLAYOUT_MAX = 18 // ticks (300 ms at 60 Hz)
+const PLAYOUT_MAX = RUN_AHEAD_MAX_TICKS + 12 // 32 ticks (~533 ms at 60 Hz)
 
 export class JitterBuffer {
   playoutTicks = 4
+  /** A big fast-attack fired — the buffer just absorbed a stall. Diagnostic
+   *  data, not policy: the session's evidence lane logs it, tests don't. */
+  onPin: ((from: number, to: number, delayTicks: number, pktTick: number) => void) | null = null
   private packets = new Map<number, StatePacket>()
   private lastAppliedTick = -1
-  private delaySamples: number[] = []
+  /** The adaptation window: a running max + count (only the max is ever
+   *  read — see adapt's not-a-percentile note), plus the local tick the
+   *  window opened at, so the stand-down can scale by the window's real
+   *  DURATION rather than its packet count. */
+  private windowMax = -1
+  private windowCount = 0
+  private windowStart = -1
+  private taintUntil = -1
+
+  /**
+   * Blind the ADAPTATION until the given local tick — packets still queue and
+   * drain normally. Called across the client's own catch-up bursts (the
+   * welcome fast-forward, a resync, a stalled tab stepping its backlog):
+   * the sim jumps ~24 ticks/frame past packets that were queued during the
+   * stall, so their measured "delay" is OUR stall, not the network's. Unmuted
+   * that pinned the buffer at its cap on EVERY page boot — measured live:
+   * playout 4→32 in three fast-attacks during the first render, then a
+   * minute of half-second-stale remotes on a 12 ms link. ADR 0030's rule,
+   * applied to the lane it missed: self-inflicted bursts are not network
+   * signal.
+   */
+  taint(untilLocalTick: number): void {
+    if (untilLocalTick > this.taintUntil) this.taintUntil = untilLocalTick
+    this.windowMax = -1
+    this.windowCount = 0
+    this.windowStart = -1
+  }
 
   push(pkt: StatePacket, localTick: number): void {
     if (pkt.tick <= this.lastAppliedTick) return // late — drop
     this.packets.set(pkt.tick, pkt)
+    if (localTick < this.taintUntil) return // self-stall backlog — not signal
     const delay = localTick - pkt.tick
     // Fast attack: a packet that would already be late grows the buffer now.
-    if (delay >= this.playoutTicks) this.playoutTicks = Math.min(PLAYOUT_MAX, delay + 2)
-    this.delaySamples.push(delay)
-    if (this.delaySamples.length >= 40) this.adapt()
+    if (delay >= this.playoutTicks) {
+      const to = Math.min(PLAYOUT_MAX, delay + 2)
+      // A big jump is a diagnosis, not noise — it names the stall the buffer
+      // just absorbed. Emitted as DATA (the engine stays environment-blind);
+      // the session installs the console lane, tests leave it unset.
+      if (to - this.playoutTicks >= 4)
+        this.onPin?.(this.playoutTicks, to, delay, pkt.tick)
+      this.playoutTicks = to
+    }
+    if (this.windowStart < 0) this.windowStart = localTick
+    if (delay > this.windowMax) this.windowMax = delay
+    if (++this.windowCount >= 40) this.adapt(localTick)
   }
 
   /** All packets due at or before localTick, in order. */
@@ -352,20 +420,40 @@ export class JitterBuffer {
     return due
   }
 
-  private adapt(): void {
-    const sorted = [...this.delaySamples].sort((a, b) => a - b)
-    this.delaySamples.length = 0
-    const p95 = sorted[Math.floor(sorted.length * 0.95)]
-    const target = Math.min(PLAYOUT_MAX, Math.max(2, p95 + 2))
+  private adapt(localTick: number): void {
+    // The WINDOW MAX, deliberately not a percentile. The transport is TCP:
+    // a lost segment is a retransmit stall with everything queued behind it,
+    // so real loss shows up as recurring spikes on 1-2 % of packets — BELOW
+    // the 95th percentile this used to read. The p95 decay therefore forgot
+    // each spike within a window and stood the buffer back down, and the
+    // NEXT spike punched through raw: the watched pawn froze for the stall
+    // and lurched through the burst, once per retransmit, indefinitely.
+    // Measured on the close-quarters pipe at 2 % loss: 9-18 freeze-lurch
+    // events per 10 s with steps up to 48 cm — the live "one player
+    // constantly twitching, only one observer sees it" report (per-observer
+    // because the loss, the buffer, and the frame timing all are). Against
+    // the max, the buffer stands down only after a fully CALM window:
+    // smooth-and-slightly-late beats yanked, which is this lane's stated
+    // design preference.
+    const target = Math.min(PLAYOUT_MAX, Math.max(2, this.windowMax + 2))
     if (target >= this.playoutTicks) {
       this.playoutTicks = target
     } else {
-      // Shrink half the gap per window — a spike recovers in a few seconds
-      // without oscillating (the old quarter-gap took ~half a minute from cap).
-      this.playoutTicks = Math.max(
-        target,
-        this.playoutTicks - Math.max(1, Math.ceil((this.playoutTicks - target) / 2)),
-      )
+      // Stand down at ~1.5 ticks/s of REAL time, whatever the packet rate:
+      // the window is counted in packets (40), so its duration is 0.67 s on
+      // the 60 Hz contact lane but 2 s on the 20 Hz world lane — a flat
+      // one-per-window decay took ~56 s to recover from the cap when only
+      // the slow lane was flowing (review-caught). Scaling by the window's
+      // tick span keeps the release small either way: shrink × packet-rate
+      // ≈ one extra packet per adapt, which the puppet's same-tick branch
+      // plays as briefly-faster motion, not a lurch — the old half-gap
+      // shrink released a clump, which was itself a lurch.
+      const windowTicks = Math.max(1, localTick - this.windowStart)
+      const step = Math.max(1, Math.round(windowTicks / 40))
+      this.playoutTicks = Math.max(target, this.playoutTicks - step)
     }
+    this.windowMax = -1
+    this.windowCount = 0
+    this.windowStart = -1
   }
 }

@@ -28,7 +28,7 @@ a higher level of thinking and explicit human attention.**
 | D2 | No wall clock in sim: time is `ctx.tick` | same |
 | D3 | No native randomness in sim: `ctx.rng` | same |
 | D4 | The ban list has ONE home, imported by both enforcers | `det-guard.ts` is the only definition; both import it |
-| D5 | Same seed + same op/input stream ⇒ bit-identical worlds | `engine/test/determinism.test.ts` (the canary), `replay.test.ts`, `server/test/parity.test.ts` (over the wire) |
+| D5 | Same seed + same op/input stream ⇒ bit-identical worlds. (Scope note: a replica under ADR 0032's `trimPose` holds a carried pose for trimmed doll parts, so replica-vs-hub `world.hash()` parity is not claimed for trimmed entities — the parity test runs snapshots-off and is unaffected. The flag defaults off; see the ADR's accepted costs.) | `engine/test/determinism.test.ts` (the canary), `replay.test.ts`, `server/test/parity.test.ts` (over the wire) |
 | D6 | Rapier is the exact-pinned deterministic build; nothing imports the package directly except `engine/src/sim/physics.ts` | pinned version in engine package.json; loader comment |
 | D7 | Escape hatch: `// det-ok: <reason>` on the line — a reason, not a bypass | both enforcers honor it |
 
