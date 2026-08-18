@@ -1,4 +1,4 @@
-/** Tiny zombie — small, fast, fragile. */
+/** Tiny zombie — glass rocket. Fast close, weak bite. */
 import { makeZombie } from '../zombie-brain'
 
 export default makeZombie({
@@ -8,16 +8,18 @@ export default makeZombie({
     0xb8956a, // slot 2 — forearms/hands: lighter tan
     0x6b5344, // slot 3 — accent
   ],
-  SHAMBLE_SPEED: 1.2,   // fast wander
-  LURCH_SPEED: 3.2,     // very fast chase
-  SEARCH_SPEED: 1.8,
-  SWIPE_DAMAGE: 8,      // weak swipe
-  SWIPE_IMPULSE: 30,
-  SWIPE_RANGE: 1.3,
-  LUNGE_SPEED: 4.2,
-  LIMB_HP: 25,          // very fragile limbs
-  SLACK_ARMS: 0.4,
-  RESPAWN_TICKS: 480,   // rises faster (8s)
+  // Near RUN_SPEED 7 so they catch a jogging pawn. Old 3.2 read as "normal+".
+  SHAMBLE_SPEED: 2.4,
+  LURCH_SPEED: 6.0,
+  SEARCH_SPEED: 4.0,
+  SWIPE_DAMAGE: 5, // 20 hits to drop 100hp — a nibble, the pack is the threat
+  SWIPE_IMPULSE: 18,
+  SWIPE_RANGE: 1.1,
+  LUNGE_SPEED: 7.2,
+  LIMB_HP: 18,
+  SLACK_ARMS: 0.35,
+  RESPAWN_TICKS: 480,
   HEADSHOT_LETHAL: true,
   HORDE_ATTACK: 2,
+  MAX_HEALTH: 40, // 3 rifle / 1 deagle on the body
 })

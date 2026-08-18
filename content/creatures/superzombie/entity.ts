@@ -1,4 +1,4 @@
-/** Super zombie — tall, fast, aggressive. Better off running. */
+/** Super zombie — sponge. Not the fastest; dumps take a mag. */
 import { makeZombie } from '../zombie-brain'
 
 export default makeZombie({
@@ -8,16 +8,18 @@ export default makeZombie({
     0x8b3d7b, // slot 2 — forearms/hands: lighter purple
     0x5a2450, // slot 3 — accent
   ],
-  SHAMBLE_SPEED: 1.1,   // fast wander
-  LURCH_SPEED: 3.5,     // very fast chase
-  SEARCH_SPEED: 2.0,
-  SWIPE_DAMAGE: 22,     // hard swipe
-  SWIPE_IMPULSE: 65,
+  // Faster than a normal, slower than a tiny — toughness is the identity.
+  SHAMBLE_SPEED: 0.9,
+  LURCH_SPEED: 2.8,
+  SEARCH_SPEED: 1.6,
+  SWIPE_DAMAGE: 24,
+  SWIPE_IMPULSE: 70,
   SWIPE_RANGE: 1.8,
-  LUNGE_SPEED: 4.5,
-  LIMB_HP: 60,          // fairly tough limbs
+  LUNGE_SPEED: 3.4,
+  LIMB_HP: 110,
   SLACK_ARMS: 0.5,
-  RESPAWN_TICKS: 600,   // same respawn as normal (10s)
+  RESPAWN_TICKS: 600,
   HEADSHOT_LETHAL: true,
   HORDE_ATTACK: 2,
+  MAX_HEALTH: 360, // 20 rifle / 8 deagle on the body
 })

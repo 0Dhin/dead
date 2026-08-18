@@ -59,6 +59,7 @@ import {
   holdAttack,
   lodSkipsThink,
   markOf,
+  despawnOnDeathOf,
 } from './kit'
 
 // --- Shared constants (identical across variants) ---
@@ -68,6 +69,8 @@ const LEG_LY = -0.2
 const ARM_LATERAL = 0.6
 const LIMP_SLOW = 0.55
 const SLACK_LEG = 0.25
+// Wave corpses linger 3s then leave — same contract as zombie/entity.ts.
+const CORPSE_LINGER = 180
 const WALL_PROBE = 1.0
 const SENSE_RANGE = 12
 const REACH = 1.1
@@ -131,6 +134,8 @@ interface ZombieVariantConfig {
   RESPAWN_TICKS: number
   HEADSHOT_LETHAL: boolean
   HORDE_ATTACK: number
+  /** Body HP. Rifle is 18, deagle 50; headshots still dump the bar when lethal. */
+  MAX_HEALTH: number
 }
 
 interface ZombieState extends PlayerState {
@@ -156,6 +161,7 @@ interface ZombieState extends PlayerState {
   gaze: number
   ranks: number
   limb: Record<string, number>
+  despawnOnDeath: boolean
 }
 
 /** Build one zombie entity def from a variant config. */
@@ -190,10 +196,12 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
     state: (params) => {
       const mark = markOf(params)
       const band = bandOf(params)
+      const despawnOnDeath = despawnOnDeathOf(params)
       const tuning: PawnTuning = {
         ...DEFAULT_PAWN_TUNING,
         HEADSHOT_LETHAL: cfg.HEADSHOT_LETHAL,
         RESPAWN_TICKS: cfg.RESPAWN_TICKS,
+        MAX_HEALTH: cfg.MAX_HEALTH,
       }
       return {
         ...state(tuning, params),
@@ -209,6 +217,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         farGrounded: 0, wasHib: 0, wake: 0,
         gazeCd: -1, gaze: 0, ranks: 0,
         limb: {} as Record<string, number>,
+        despawnOnDeath,
       }
     },
     onHit(ctx: Ctx, hit: HitEvent) {
@@ -266,6 +275,11 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         st.wake = WAKE_EASE
       }
       if (st.wake > 0) st.wake--
+
+      if (st.despawnOnDeath && st.health === 0 && st.doll.mode === 1 && st.doll.ragTicks >= CORPSE_LINGER) {
+        ctx.despawn()
+        return
+      }
 
       if (st.doll.mode === 0 && st.windup === 0 && !st.doll.hibernate) {
         const w = st.wake > 0 ? 1 - st.wake / WAKE_EASE : 1

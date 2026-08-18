@@ -64,6 +64,7 @@ const INTERACT_VERB: Record<string, string> = {
 import { paintVitals, vitalsRev } from './vitals.view'
 import { ammoRev, paintAmmo, paintSpeed } from './ammo.view'
 import { paintNotice } from './notice.view'
+import { openingWhisper, paintWave, waveRev } from './wave.view'
 import { paintStats, statsRev, type DevInfo } from './stats.view'
 import { DamageWash, paintHitTick } from './damage.view'
 import { menuIconRev, paintMenuIcon } from './menu-button.view'
@@ -121,6 +122,7 @@ export class ColdLightHud implements Hud {
   private vitals: Panel | null = null
   private corner: Panel | null = null
   private notice: Panel | null = null
+  private wave: Panel | null = null
   private stats: Panel | null = null
   private button: Panel | null = null
   private buttonHover = false
@@ -128,6 +130,8 @@ export class ColdLightHud implements Hud {
    *  without one). Undefined until the mouse has moved at least once. */
   private pointerX: number | undefined
   private pointerY: number | undefined
+  /** Seconds since HUD mount — drives the opening-round whispers. */
+  private sessionAge = 0
   /**
    * The dev panel's live state, seeded from the remembered setting.
    *
@@ -339,6 +343,15 @@ export class ColdLightHud implements Hud {
       responsive: (_fw, fh) => {
         const k = hudScaleAt(fh) * settings.hudScale()
         return { scale: k, offset: [0, -(HUD_MARGIN + HUD_SIZE.ammo.h) * k] }
+      },
+    })
+    this.wave = s.panel({
+      cssW: HUD_SIZE.wave.w,
+      cssH: HUD_SIZE.wave.h,
+      anchor: 'top',
+      responsive: (_fw, fh) => {
+        const k = hudScaleAt(fh) * settings.hudScale()
+        return { scale: k, offset: [0, HUD_MARGIN * k] }
       },
     })
     this.stats = s.panel({
@@ -559,9 +572,25 @@ export class ColdLightHud implements Hud {
       }
     }
     if (this.notice) {
-      const text = state.wheelHint ?? ''
-      this.notice.visible = showHud && text !== ''
-      if (this.notice.visible) this.notice.paint(hash(text), (ctx, w, h) => paintNotice(ctx, w, h, text))
+      this.sessionAge += state.dt
+      const whisper = openingWhisper(this.sessionAge)
+      const hinted = Boolean(state.wheelHint)
+      const text = state.wheelHint || whisper.text
+      const alpha = hinted ? 1 : whisper.alpha
+      this.notice.visible = showHud && text !== '' && alpha > 0.02
+      if (this.notice.visible) {
+        this.notice.paint(hash(text, Math.round(alpha * 40)), (ctx, w, h) =>
+          paintNotice(ctx, w, h, text, hinted ? undefined : { alpha, whisper: true }),
+        )
+      }
+    }
+    if (this.wave) {
+      const show = showHud && state.wave !== null
+      this.wave.visible = show
+      if (show && state.wave !== null) {
+        const d = { wave: state.wave, points: state.points ?? 0 }
+        this.wave.paint(waveRev(d), (ctx, w, h) => paintWave(ctx, w, h, d))
+      }
     }
     if (this.stats) {
       // Hidden while the menu is up. It was briefly shown alongside — the

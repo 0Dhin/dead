@@ -11,19 +11,30 @@
  * has no shapes — a rule above the text says the same thing in one line.
  */
 
-import { INK_DIM, TYPE } from '../tokens.view'
+import { INK_DIM, INK_FAINT, TYPE } from '../tokens.view'
 import { rule } from '../paint/chrome.view'
 import { drawClipped, rect } from '@schizo/ui'
 import { font } from '../tokens.view'
 
-export function paintNotice(ctx: CanvasRenderingContext2D, w: number, h: number, text: string): void {
+export function paintNotice(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  text: string,
+  opts?: { alpha?: number; whisper?: boolean },
+): void {
   if (!text) return
+  const alpha = opts?.alpha ?? 1
+  if (alpha <= 0.01) return
+  ctx.save()
+  ctx.globalAlpha = alpha
   const r = rect(0, h - TYPE.name - 10, w, TYPE.name + 10)
-  rule(ctx, r, 'row')
+  if (!opts?.whisper) rule(ctx, r, 'row')
   drawClipped(ctx, text, w / 2, h - 6, w - 24, {
     font: font('name'),
-    fill: INK_DIM,
+    fill: opts?.whisper ? INK_FAINT : INK_DIM,
     align: 'center',
   })
+  ctx.restore()
 }
 

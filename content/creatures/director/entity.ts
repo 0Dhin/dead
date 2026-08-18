@@ -145,7 +145,6 @@ export default defineEntity({
 
   onTick(ctx: Ctx) {
     const st = ctx.state as unknown as DirectorState
-    console.log('[DIRECTOR] tick', 'wave=', st.wave, 'pauseCd=', st.pauseCd, 'queue=', st.spawnQueue.length, 'alive=', st.waveAlive, 'kills=', st.waveKills, 'points=', st.points, 'made=', st.made, 'target=', st.target)
     const pop = HORDE_POP
     const pace = HORDE_PACE
 
@@ -321,7 +320,7 @@ export default defineEntity({
     // bodies ALIVE, not on bodies near you. In wave mode `target` is that
     // ceiling and nothing more: the wave's quota decides how many SPAWN, this
     // decides whether any more may EXIST right now.
-    if (waveAlive >= st.target) { console.log('[DIRECTOR] cap hit', waveAlive, '>=', st.target); return }
+    if (waveAlive >= st.target) return
 
     // THE POPULATION LEDGER (kit.ts `sectorPop`): we are going to spawn, so
     // now — and only now — find out how the living are spread over the ground.
@@ -348,7 +347,7 @@ export default defineEntity({
       // whoever happens to be first in the entity map.
       const a = st.made % px.length
       const spot = findSpot(ctx, pawns, px[a]!, pz[a]!, pfx[a]!, pfz[a]!)
-      if (spot === null) { console.log('[DIRECTOR] no spot for spawn'); break }
+      if (spot === null) break
       const variant = WAVE_VARIANTS[st.spawnQueue.shift()!]!
       // Book the slot immediately: a burst places two bodies in one tick and
       // the second must see the first, or a sector with one place left takes
@@ -359,7 +358,8 @@ export default defineEntity({
       // running count, so a director-fed crowd never falls into a pattern and
       // no two neighbours match.
       const n = st.made++
-      const height = 0.9 + 0.22 * fr(n * 0.618033988749895)
+      const vary = 0.9 + 0.22 * fr(n * 0.618033988749895)
+      const height = (variant.height ?? 1) * vary
       const girth = 0.9 + 0.32 * fr(n * 0.754877666246693)
       const arm = 1 + 0.14 * fr(n * 0.569840290998053)
       // A MOB ARRIVES KNOWING ROUGHLY WHERE YOU ARE — the `mark` param rides
@@ -370,6 +370,7 @@ export default defineEntity({
         morph: { height, girth, arm: { len: arm } },
         mark: [px[a]!, pz[a]!],
         band: st.target,
+        despawnOnDeath: true,
       }
       ctx.spawn(variant.defName, { pos: [spot[0], BODY.capsuleHalf * height + 0.05, spot[2]], params })
     }

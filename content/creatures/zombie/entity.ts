@@ -52,6 +52,7 @@ import {
   holdAttack,
   lodSkipsThink,
   markOf,
+  despawnOnDeathOf,
 } from '../kit'
 
 /**
@@ -78,6 +79,10 @@ const ZOMBIE_TUNING: PawnTuning = {
   // to loot past it, short enough that a cleared plaza never stays cleared.
   RESPAWN_TICKS: 600,
 }
+
+// ponytail: wave corpses linger 3s then leave — long enough to read the
+// ragdoll/limb fall, short enough the next wave isn't waiting on a 10s dirt nap
+const CORPSE_LINGER = 180
 
 // --- Dismemberment (ADR 0015). The hit-zone bands, shared with the damage
 // multipliers above them so a "headshot" and a "head coming off" can never
@@ -322,6 +327,7 @@ type ZombieState = PlayerState & {
   gaze: number // last gaze's answer: 1 = the mark was visible
   ranks: number // …and how many bodies it stood behind (the crowd LOD's depth)
   limb: Record<string, number> // damage per severable joint (ADR 0015) — survives the rise
+  despawnOnDeath: boolean // true for wave zombies: despawn on death instead of respawning
 }
 
 /** tan(22.5°): 8-way bucketing without atan2 (D1) — same slopes damage.ts
@@ -387,35 +393,37 @@ export default defineEntity({
     // which should just be standing around.
     const mark = markOf(params)
     const band = bandOf(params)
+    const despawnOnDeath = despawnOnDeathOf(params)
     return {
-      ...state(ZOMBIE_TUNING, params),
-      hx: 0,
-      hz: 1,
-      wx: 0,
-      wz: 1,
-      think: 0,
-      /** How far this body may get from the team before it retires — set by
-       *  whoever placed it, since only they know how big the population is
-       *  (see `hordeBand`). Falls back to the policy default. */
-      band: band !== null ? hordeBand(band) : HORDE_POP.despawnDist,
-      rest: 0,
-      lsx: mark !== null ? mark[0] : 0,
-      lsz: mark !== null ? mark[1] : 0,
-      seen: mark !== null ? 1 : 0,
-      trail: mark !== null ? 1 : 0,
-      windup: 0,
-      swipeCd: 0,
-      pitch: DROOP_PITCH,
-      reach: 0,
-      farGrounded: 0,
-      wasHib: 0,
-      wake: 0,
-      gazeCd: -1,
-      gaze: 0,
-      ranks: 0,
-      /** Damage each severable limb has taken, keyed by the JOINT that cuts it
-       *  (ADR 0015). Deliberately NOT reset by the rise-again: see `LIMB_HP`. */
+          ...state(ZOMBIE_TUNING, params),
+          hx: 0,
+          hz: 1,
+          wx: 0,
+          wz: 1,
+          think: 0,
+          /** How far this body may get from the team before it retires — set by
+           *  whoever placed it, since only they know how big the population is
+           *  (see `hordeBand`). Falls back to the policy default. */
+          band: band !== null ? hordeBand(band) : HORDE_POP.despawnDist,
+          rest: 0,
+          lsx: mark !== null ? mark[0] : 0,
+          lsz: mark !== null ? mark[1] : 0,
+          seen: mark !== null ? 1 : 0,
+          trail: mark !== null ? 1 : 0,
+          windup: 0,
+          swipeCd: 0,
+          pitch: DROOP_PITCH,
+          reach: 0,
+          farGrounded: 0,
+          wasHib: 0,
+          wake: 0,
+          gazeCd: -1,
+          gaze: 0,
+          ranks: 0,
+          /** Damage each severable limb has taken, keyed by the JOINT that cuts it
+           *  (ADR 0015). Deliberately NOT reset by the rise-again: see `LIMB_HP`. */
       limb: {} as Record<string, number>,
+      despawnOnDeath,
     }
   },
 
@@ -532,6 +540,11 @@ export default defineEntity({
     }
     // The standing doll shadows the capsule every tick, first — same contract
     // as pawn.ts, so the ragdoll return below is covered.
+    // Wave bodies: leave after the fall has played, before dollRespawn stands them back up.
+    if (st.despawnOnDeath && st.health === 0 && st.doll.mode === 1 && st.doll.ragTicks >= CORPSE_LINGER) {
+      ctx.despawn()
+      return
+    }
     driveDoll(ctx, st, 0)
     if (st.doll.mode === 1) {
       // Down (crash or corpse): physics owns the body; the rig draws the doll.

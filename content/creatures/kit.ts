@@ -244,6 +244,9 @@ export interface HordeSpawnParams extends SpawnParams {
   /** The population size this body was placed for — it derives its own
    *  retirement radius from it (`hordeBand`). */
   band?: number
+  /** When true, the body despawns on death instead of respawning. Wave zombies
+   *  use this so they stay dead and don't clutter the census. */
+  despawnOnDeath?: boolean
 }
 
 /** The spawn mark, or null when whoever placed this body knew nothing. */
@@ -257,6 +260,10 @@ export const markOf = (params: SpawnParams): [number, number] | null => {
 /** The placed-for population size, or null to mean "use the policy default". */
 export const bandOf = (params: SpawnParams): number | null =>
   typeof params.band === 'number' ? params.band : null
+
+/** Whether this body should despawn on death instead of respawning. */
+export const despawnOnDeathOf = (params: SpawnParams): boolean =>
+  params.despawnOnDeath === true
 
 // ---------------------------------------------------------------------------
 // THE POPULATION LEDGER — the horde is a property of PLACE
@@ -779,6 +786,10 @@ export function askQuietTumble(
   export interface WaveVariantConfig {
     defName: string
     points: number
+    /** Identity height vs the adult capsule (ADR 0007). Avatar auto-fit
+     *  scales the VRM to this, so a short authored mesh still reads short
+     *  only if the capsule is short too. Omitted = 1. */
+    height?: number
     /** Returns how many of this variant appear at the given wave. */
     count(wave: number): number
   }
@@ -792,16 +803,20 @@ export function askQuietTumble(
     {
       defName: 'zombie-tiny',
       points: 20,
+      // Authored ~half an adult in Blender. Floor is MORPH_RANGE.min (0.5).
+      height: 0.58,
       count: (wave) => wave >= 5 ? Math.min(12, (wave - 4) * 2) : 0,
     },
     {
       defName: 'zombie-tank',
       points: 50,
+      height: 1.28,
       count: (wave) => wave >= 5 ? Math.min(6, Math.floor((wave - 4) * 0.6)) : 0,
     },
     {
       defName: 'zombie-super',
       points: 100,
+      height: 1.18,
       count: (wave) => wave >= 10 ? Math.min(3, Math.floor((wave - 9) * 0.4)) : 0,
     },
   ]

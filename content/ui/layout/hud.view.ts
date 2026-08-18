@@ -20,6 +20,8 @@ export const HUD_SIZE = {
   ammo: { w: 260, h: 96 },
   notice: { w: 420, h: 40 },
   stats: { w: 306, h: 372 },
+  // Top-centre wave card. Compact: the magazine already owns `hero`.
+  wave: { w: 240, h: 72 },
 } as const
 
 /**
@@ -114,6 +116,22 @@ export interface AmmoLayout {
   readonly label: Rect
   readonly mag: Rect
   readonly reserve: Rect
+}
+
+export interface WaveLayout {
+  readonly label: Rect
+  readonly wave: Rect
+  readonly points: Rect
+}
+
+export function waveLayout(w: number, h: number): WaveLayout {
+  const body = rect(0, 0, w, h)
+  const [head, rest] = splitTop(body, TYPE.label + SPACE.s2, SPACE.s2)
+  return {
+    label: head,
+    wave: rect(rest.x, rest.y, rest.w, TYPE.title),
+    points: rect(rest.x, rest.y + TYPE.title + SPACE.s1, rest.w, TYPE.value),
+  }
 }
 
 export function ammoLayout(w: number, h: number): AmmoLayout {

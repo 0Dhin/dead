@@ -22,7 +22,7 @@ import {
   SCROLL_THUMB_MIN,
 } from '../../content/ui/layout/menu.view'
 import { MENU_FILL, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
-import { ammoLayout, vitalsLayout, HUD_SIZE } from '../../content/ui/layout/hud.view'
+import { ammoLayout, vitalsLayout, waveLayout, HUD_SIZE } from '../../content/ui/layout/hud.view'
 
 /**
  * The layout contract, asserted at every window size instead of at the one the
@@ -559,6 +559,12 @@ describe('the HUD readouts fit their panels', () => {
     const ap = { x: 0, y: 0, w: HUD_SIZE.ammo.w, h: HUD_SIZE.ammo.h }
     for (const [k, r] of Object.entries(a)) {
       expect(contains(ap, r), `ammo.${k} escapes its panel`).toBe(true)
+    }
+
+    const w = waveLayout(HUD_SIZE.wave.w, HUD_SIZE.wave.h)
+    const wp = { x: 0, y: 0, w: HUD_SIZE.wave.w, h: HUD_SIZE.wave.h }
+    for (const [k, r] of Object.entries(w)) {
+      expect(contains(wp, r), `wave.${k} escapes its panel`).toBe(true)
     }
   })
 
