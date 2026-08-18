@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { Buttons } from '@schizo/engine'
 import { InputController } from '../src/input/input'
 
 /**
@@ -36,6 +37,7 @@ const fakeDom = () => {
       into.set(type, list)
     }
   const noop = { addEventListener: () => {}, removeEventListener: () => {} }
+  const elListeners = new Map<string, ((e: unknown) => void)[]>()
 
   stub('window', { addEventListener: listen(win), removeEventListener: () => {}, innerWidth: 1000 })
   stub('document', { ...noop, pointerLockElement: null })
@@ -45,8 +47,15 @@ const fakeDom = () => {
     for (const fn of win.get(type) ?? [])
       fn({ changedTouches: touches.map((t) => ({ identifier: t.id ?? 0, clientX: t.x, clientY: t.y })) })
   }
-  const el = { ...noop } as unknown as HTMLElement
-  return { el, fire }
+  /** The browser's compatibility mouse event, or a real one — same shape. */
+  const mouse = (type: string, button: number): void => {
+    for (const fn of elListeners.get(type) ?? []) fn({ button, clientX: 0, clientY: 0 })
+  }
+  const el = {
+    addEventListener: listen(elListeners),
+    removeEventListener: () => {},
+  } as unknown as HTMLElement
+  return { el, fire, mouse }
 }
 
 describe('a finger reaches the shipped InputController', () => {
@@ -74,6 +83,38 @@ describe('a finger reaches the shipped InputController', () => {
     const f = input.sample()
 
     expect(f.move[2]).toBeLessThan(0) // −Z is forward
+  })
+
+  it('shoots WHILE WALKING — the whole point of the tap path', () => {
+    // Both thumbs down: one walking, one tapping. The browser synthesizes no
+    // mouse event for a secondary touch, so before the tap path this produced
+    // no shot at all and firing worked only while standing still.
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+
+    fire('touchstart', [{ id: 1, x: 100, y: 300 }]) // walk, and hold it
+    fire('touchmove', [{ id: 1, x: 100, y: 245 }])
+    fire('touchstart', [{ id: 2, x: 800, y: 300 }]) // tap to shoot
+    fire('touchend', [{ id: 2, x: 800, y: 300 }])
+    input.pump(0.016)
+    const f = input.sample()
+
+    expect(f.buttons & Buttons.GRAB).not.toBe(0) // `fire` sets GRAB
+    expect(f.move[2]).toBeLessThan(0) // and is still walking forward
+  })
+
+  it('does not fire twice when the phantom mouse arrives', () => {
+    const { el, fire, mouse } = fakeDom()
+    const input = new InputController(el)
+
+    fire('touchstart', [{ x: 800, y: 300 }])
+    fire('touchend', [{ x: 800, y: 300 }])
+    input.pump(0.016)
+    expect(input.sample().buttons & Buttons.GRAB).not.toBe(0) // the tap's shot
+
+    mouse('mousedown', 0) // the browser's compatibility event, moments later
+    input.pump(0.016)
+    expect(input.sample().buttons & Buttons.GRAB).toBe(0) // and NOT a second one
   })
 
   it('engages the sim off the first touch, with no pointer lock anywhere', () => {

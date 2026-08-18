@@ -226,6 +226,11 @@ export class InputController {
     })
     window.addEventListener('focus', () => this.focus.regainFocus())
     el.addEventListener('mousedown', (e) => {
+      // The PHANTOM mouse: a tap synthesizes mousedown a moment after
+      // touchend, and the tap above has already fired. Without this stand-down
+      // one tap is two shots. Scoped to a short window after a real touch, so
+      // a hybrid laptop's actual mouse is never suppressed.
+      if (this.touch.synthesizingMouse) return
       this.device.noteKbm()
       this.mousePulse |= 1 << e.button
       if (this.locked) this.mouseButtons |= 1 << e.button
@@ -296,6 +301,20 @@ export class InputController {
     // no touch UI yet. Until there is, a thumb runs at the stock rate.
     if (this.touch.touched) {
       this.focus.noteTouch()
+      // A TAP ON THE LOOK HALF IS A SHOT, and it arrives as mouse 0 because
+      // that is what `fire` is already bound to — the same trick as the thumb
+      // arriving as the left stick, and for the same reason: one declared path
+      // per verb, no touch entry in a rebinding screen that cannot rebind it.
+      //
+      // This exists because the browser's own compatibility mouse events are
+      // NOT a fire path you can play on. They are synthesized only for the
+      // PRIMARY touch, so the moment a thumb is down walking, a tap with the
+      // other hand produces no mousedown at all — firing worked only while
+      // standing still, which is exactly how it was reported.
+      //
+      // Set before `actions.update()` below, which reads it, and cleared at the
+      // end of this same pump — one frame, one shot.
+      if (this.touch.takeTap()) this.mousePulse |= 1
       const [dYaw, dPitch] = this.touch.consumeLook()
       if (dYaw !== 0 || dPitch !== 0) {
         this.addLook(-dYaw * this.sensScale, (this.invertY ? 1 : -1) * dPitch * this.sensScale)

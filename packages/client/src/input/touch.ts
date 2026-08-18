@@ -69,12 +69,44 @@ const RADIUS_PX = 55
  */
 const LOOK_SENSITIVITY = 0.005
 
+/**
+ * A tap is a shot: how long it may last, and how far it may slide.
+ *
+ * 250 ms / 12 px, and unlike everything above these are CHOSEN rather than
+ * copied — the reference has a dedicated attack button, so it has no tap
+ * gesture to take numbers from. They are the usual mobile-shooter values: long
+ * enough that a deliberate tap is never missed, short and tight enough that the
+ * beginning of a look drag is never mistaken for one.
+ */
+const TAP_MS = 250
+const TAP_SLOP_PX = 12
+
+/**
+ * How long after a touch the browser's COMPATIBILITY mouse events may still
+ * arrive.
+ *
+ * A tap synthesizes `mousedown`/`mouseup`/`click` a moment after `touchend`,
+ * and `fire` is bound to mouse 0 — so without this window a single tap would
+ * fire twice: once from the tap below, once from the phantom mouse. 700 ms is
+ * comfortably past the ~300 ms browsers actually take. Scoped to a window
+ * rather than "any touch ever" on purpose, so a hybrid laptop with both a
+ * touchscreen and a mouse keeps its mouse.
+ */
+const MOUSE_COMPAT_MS = 700
+
 /** One tracked finger: which touch it is, and what it has done since. */
 interface Finger {
   id: number
-  /** Where it landed — the stick's centre for this press (see the header). */
+  /** Where it landed — the stick's centre for this press (see the header).
+   *  For the LOOK finger this advances with each move; for the move finger it
+   *  is an anchor and never changes. */
   ox: number
   oy: number
+  /** Where and when it first touched down — fixed, and only for the tap test.
+   *  Separate from the pair above precisely because that pair moves. */
+  sx: number
+  sy: number
+  t0: number
 }
 
 /**
@@ -89,6 +121,8 @@ export class TouchSticks {
   private dYaw = 0
   private dPitch = 0
   private everTouched = false
+  private tapPending = false
+  private lastEndAt = Number.NEGATIVE_INFINITY
 
   /**
    * The left thumb as a stick, each axis −1..1, in the SAME sense as a
@@ -124,7 +158,34 @@ export class TouchSticks {
     return out
   }
 
-  constructor(private readonly width: () => number = () => window.innerWidth) {}
+  /**
+   * A tap on the LOOK half happened — one shot, consumed by reading it.
+   *
+   * The look half only, and not "anywhere on the screen". A walking thumb is
+   * lifted and re-planted constantly to re-centre the stick, and every one of
+   * those is a short, still touch — indistinguishable from a tap. Firing off
+   * them would empty a magazine into the floor while crossing a room.
+   */
+  takeTap(): boolean {
+    const t = this.tapPending
+    this.tapPending = false
+    return t
+  }
+
+  /**
+   * True while the browser may still be synthesizing mouse events for a touch
+   * that just ended. The mouse path has to stand down for that window or a tap
+   * fires twice — see {@link MOUSE_COMPAT_MS}.
+   */
+  get synthesizingMouse(): boolean {
+    return this.now() - this.lastEndAt < MOUSE_COMPAT_MS
+  }
+
+  constructor(
+    private readonly width: () => number = () => window.innerWidth,
+    /** Injected so the tap window is testable without waiting 250 real ms. */
+    private readonly now: () => number = () => performance.now(),
+  ) {}
 
   /**
    * Listen. On `window` rather than the canvas, and passive: a drag that runs
@@ -148,8 +209,16 @@ export class TouchSticks {
       // First come, first served, and one finger per half: a second thumb on
       // the walking side is a stray palm, not a second wish, and letting it
       // re-anchor the stick would teleport the player's heading.
-      if (left && !this.moveFinger) this.moveFinger = { id: t.identifier, ox: t.clientX, oy: t.clientY }
-      else if (!left && !this.lookFinger) this.lookFinger = { id: t.identifier, ox: t.clientX, oy: t.clientY }
+      const f: Finger = {
+        id: t.identifier,
+        ox: t.clientX,
+        oy: t.clientY,
+        sx: t.clientX,
+        sy: t.clientY,
+        t0: this.now(),
+      }
+      if (left && !this.moveFinger) this.moveFinger = f
+      else if (!left && !this.lookFinger) this.lookFinger = f
     }
   }
 
@@ -182,6 +251,7 @@ export class TouchSticks {
 
   private onEnd(e: TouchEvent): void {
     for (const t of Array.from(e.changedTouches)) {
+      this.lastEndAt = this.now()
       if (this.moveFinger && t.identifier === this.moveFinger.id) {
         this.moveFinger = null
         // Centre the stick on release. A lifted thumb is a stopped player, and
@@ -189,6 +259,12 @@ export class TouchSticks {
         this.x = 0
         this.y = 0
       } else if (this.lookFinger && t.identifier === this.lookFinger.id) {
+        // Short and still? That was a tap, and a tap is a shot. Measured from
+        // where it LANDED (`sx`/`sy`), not from the origin the look drag has
+        // been advancing — against that one every touch has travelled zero.
+        const held = this.now() - this.lookFinger.t0
+        const travel = Math.hypot(t.clientX - this.lookFinger.sx, t.clientY - this.lookFinger.sy)
+        if (held <= TAP_MS && travel <= TAP_SLOP_PX) this.tapPending = true
         this.lookFinger = null
       }
     }

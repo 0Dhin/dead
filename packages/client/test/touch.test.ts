@@ -35,10 +35,15 @@ const recorder = () => {
  *  and x=800 the looking half, with no arithmetic in the test bodies. */
 const WIDTH = 1000
 const build = () => {
-  const sticks = new TouchSticks(() => WIDTH)
+  /** A clock the test drives, so the tap window is exercised without waiting. */
+  let clock = 0
+  const sticks = new TouchSticks(
+    () => WIDTH,
+    () => clock,
+  )
   const { target, fire } = recorder()
   sticks.attach(target)
-  return { sticks, fire }
+  return { sticks, fire, tick: (ms: number) => (clock += ms) }
 }
 
 describe('two-thumb controls', () => {
@@ -121,6 +126,83 @@ describe('two-thumb controls', () => {
     fire('touchmove', [{ id: 2, x: 300, y: 100 }]) // and it drags
     expect(sticks.move[0]).toBeCloseTo(1, 6) // still the first thumb's push
     expect(sticks.move[1]).toBeCloseTo(0, 6)
+  })
+})
+
+describe('a tap on the look half is a shot', () => {
+  it('fires on a short, still touch', () => {
+    const { sticks, fire, tick } = build()
+    fire('touchstart', [{ x: 800, y: 300 }])
+    tick(80)
+    fire('touchend', [{ x: 803, y: 302 }]) // a thumb is never perfectly still
+    expect(sticks.takeTap()).toBe(true)
+  })
+
+  it('consumes the tap — one touch is never two shots', () => {
+    const { sticks, fire, tick } = build()
+    fire('touchstart', [{ x: 800, y: 300 }])
+    tick(80)
+    fire('touchend', [{ x: 800, y: 300 }])
+    expect(sticks.takeTap()).toBe(true)
+    expect(sticks.takeTap()).toBe(false)
+  })
+
+  it('does NOT fire on a look drag', () => {
+    // The one that would ruin it: every camera movement ending in a shot.
+    const { sticks, fire, tick } = build()
+    fire('touchstart', [{ x: 800, y: 300 }])
+    tick(80)
+    fire('touchmove', [{ x: 700, y: 300 }])
+    fire('touchend', [{ x: 700, y: 300 }])
+    expect(sticks.takeTap()).toBe(false)
+  })
+
+  it('does NOT fire on a long press that stayed still', () => {
+    const { sticks, fire, tick } = build()
+    fire('touchstart', [{ x: 800, y: 300 }])
+    tick(400) // held past TAP_MS
+    fire('touchend', [{ x: 800, y: 300 }])
+    expect(sticks.takeTap()).toBe(false)
+  })
+
+  it('does NOT fire from the WALKING thumb', () => {
+    // A walking thumb is lifted and re-planted constantly to re-centre the
+    // stick, and every one of those is a short, still touch. Firing off them
+    // would empty a magazine into the floor while crossing a room.
+    const { sticks, fire, tick } = build()
+    fire('touchstart', [{ x: 100, y: 300 }])
+    tick(80)
+    fire('touchend', [{ x: 100, y: 300 }])
+    expect(sticks.takeTap()).toBe(false)
+  })
+
+  it('fires while the other thumb is walking — THE BUG THIS FIXES', () => {
+    // The browser synthesizes mouse events only for the PRIMARY touch, so with
+    // a thumb already down the old mouse-0 path produced nothing at all and
+    // shooting worked only while standing still.
+    const { sticks, fire, tick } = build()
+    fire('touchstart', [{ id: 1, x: 100, y: 300 }]) // walking, and stays down
+    fire('touchmove', [{ id: 1, x: 100, y: 245 }])
+    tick(50)
+    fire('touchstart', [{ id: 2, x: 800, y: 300 }])
+    tick(80)
+    fire('touchend', [{ id: 2, x: 800, y: 300 }])
+
+    expect(sticks.takeTap()).toBe(true)
+    expect(sticks.move[1]).toBeCloseTo(-1, 6) // still walking forward
+  })
+
+  it('stands the phantom mouse down for a moment after a touch', () => {
+    // A tap synthesizes mousedown shortly after touchend, and `fire` is bound
+    // to mouse 0 — without the window, one tap is two shots.
+    const { sticks, fire, tick } = build()
+    expect(sticks.synthesizingMouse).toBe(false) // nothing has been touched
+    fire('touchstart', [{ x: 800, y: 300 }])
+    tick(80)
+    fire('touchend', [{ x: 800, y: 300 }])
+    expect(sticks.synthesizingMouse).toBe(true)
+    tick(800)
+    expect(sticks.synthesizingMouse).toBe(false) // a real mouse is its own again
   })
 })
 

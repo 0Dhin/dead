@@ -41,12 +41,13 @@ holds the mouse half; the two share nothing but Invert Y.
 ## Touch — the third device
 
 On a phone or tablet the two halves of the screen are the two sticks: **left
-thumb walks, right thumb looks.** There is no on-screen furniture and there are
-**no buttons**, so a thumb can move, turn and steer a vehicle — and cannot jump,
-shoot, interact or open the menu. That is a pending UI decision, not an
-oversight ([ADR 0033](decisions/0033-a-thumb-is-the-left-stick.md)).
+thumb walks, right thumb looks, and a TAP on the look half shoots.** There is no
+on-screen furniture and there are **no buttons**, so a thumb can move, turn,
+steer a vehicle and fire — and cannot jump, interact, reload or open the menu.
+That is a pending UI decision, not an oversight
+([ADR 0033](decisions/0033-a-thumb-is-the-left-stick.md)).
 
-Three things to know before changing anything here:
+Four things to know before changing anything here:
 
 - **It is not a binding device.** The left thumb is fed to
   `GamepadReader.stick(0)` through its `virtual` hook, so every `stick` binding
@@ -62,6 +63,13 @@ Three things to know before changing anything here:
   without `noteTouch()` the camera moves and the pawn does not — the identical
   symptom ADR 0018's addendum records for the pad, and it points at the touch
   code, which is fine.
+
+- **The browser's compatibility mouse events are not a fire path.** A tap
+  synthesizes `mousedown` — but only for the PRIMARY touch, so with a thumb
+  already down walking, a second-finger tap produces nothing. That is why
+  shooting once required standing still. The tap gesture replaces it, and the
+  mouse path stands down for 700 ms after any touch so one tap is not two
+  shots. If you ever see doubled input on a phone, this is the first suspect.
 
 **Diagnosing it is the desktop ladder minus the bottom two rungs** — there is no
 kernel and no driver, so start at the browser. `input/touch.ts` reads

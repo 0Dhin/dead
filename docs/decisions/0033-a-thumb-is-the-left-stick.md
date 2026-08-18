@@ -95,6 +95,44 @@ the fix for mounts bolting off on the slightest touch; without it a tap is
 instant full throttle in whatever direction that point happened to be from a
 pad's middle.
 
+## Addendum — a tap is a shot, because the phantom mouse is not a fire path
+
+**Reported on hardware: "I have to be standing still to shoot."** It was true,
+and the cause is worth recording because nothing in the touch code was wrong.
+
+`fire` is bound to mouse 0. A phone has no mouse — but a browser SYNTHESIZES
+`mousedown`/`mouseup`/`click` after a tap, and `InputController` sets a
+one-frame `mousePulse` from it. So tapping fired a shot, by accident, through a
+path nobody wrote for touch. **Compatibility mouse events are only synthesized
+for the PRIMARY touch.** The moment a thumb is down walking, a tap with the
+other hand is a secondary touch and produces no mouse event at all — so firing
+worked only with one finger on the glass, which is to say only while standing
+still.
+
+The fix is a real gesture rather than a borrowed side effect: **a tap on the
+LOOK half is a shot**, delivered as mouse 0 so it lands on the binding `fire`
+already has. Same trick as the thumb arriving as the left stick, and the same
+reason — one declared path per verb.
+
+Three details it turns on:
+
+- **The look half only.** A walking thumb is lifted and re-planted constantly
+  to re-centre the stick, and each of those is a short, still touch that a tap
+  test cannot tell from a deliberate one. Firing off them would empty a
+  magazine into the floor while crossing a room.
+- **Tap, not press.** 250 ms and 12 px of slop — chosen, not copied, because
+  the reference has a dedicated attack button and no tap gesture to take
+  numbers from. Beyond either, it is a look drag, and a look drag must never
+  end in a shot.
+- **The phantom mouse has to stand down.** For 700 ms after a touch, the mouse
+  path is ignored — otherwise the synthesized `mousedown` arrives just after
+  the tap already fired and one tap is two shots. A window rather than "any
+  touch ever", so a hybrid laptop keeps its real mouse.
+
+This does not change the no-buttons position: a tap is the gesture a player
+already had, made to work with two thumbs down. Everything else — jump,
+interact, reload, the menu — still needs a button that does not exist.
+
 ## Consequences
 
 - A phone can walk, turn, and drive. It cannot jump, shoot, interact, open the
