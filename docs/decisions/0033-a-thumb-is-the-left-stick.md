@@ -231,3 +231,63 @@ does not make.
 pinned in `packages/client/test/touch.test.ts` and `site/test/ui-layout.test.ts`;
 whether a 56 px mark is comfortable under a thumb, and whether a dragged list
 tracks the finger the way a phone has taught everyone to expect, is a phone job.
+
+---
+
+## Addendum — the thumb is the trigger, and it is HELD
+
+*The body of this ADR makes the tap the shot. That is the pistol's cadence and
+only the pistol's: reported from a phone as "I can't auto fire the machine gun,
+it only allows me one click per shot."*
+
+`content/weapons/rifle` is full-auto — no edge detect, a held `use` fires on
+every 6-tick beat — and a one-frame pulse per release can never reach that. A
+phone has no fire button to hold instead, so **the looking thumb is the trigger
+for as long as it is on the glass.**
+
+**What a held trigger MEANS is still the weapon's.** The rifle hoses at its own
+cadence; the deagle edge-detects (`w.use && !st.prevUse`) and fires once per
+press, exactly as it does under a mouse button. That boundary is why this is
+four lines in `pump` and nothing at all in `content/weapons` — the input layer
+holds a button down, and every weapon already has an opinion about what that is.
+
+**The cost is that aiming and firing are one thumb.** Turning while armed fires.
+The alternative — cancelling the shot the moment the finger slides — means you
+cannot track a target while shooting it, which is worse in a game about a crowd
+walking toward you. Every phone shooter without an on-screen fire button makes
+this trade, and it is pinned by a test so it is not "fixed" by accident.
+
+Two rules keep it honest, and one of them caught a real regression:
+
+- **A hand is not a trigger.** With the crosshair on a car door the press means
+  INTERACT, and holding a thumb there must not empty a magazine into it first.
+  `ThumbTrigger` classifies the press ONCE, on the touchdown edge, and holds
+  that answer for the whole gesture — so a press cannot change its mind halfway
+  in either direction: one that began on a zombie keeps firing as the crosshair
+  drifts off it.
+- **A press the trigger never saw still fires.** One that begins and ends inside
+  a single frame is invisible to a held-button path, and a phone dropping frames
+  is exactly when that happens. The release keeps its one-frame shot for that
+  case alone. *This is the rule that was missing first:* with the classification
+  taken only on an observed down-edge, a fast tap on something usable fell
+  through to `fire` and shot the door. Two existing wiring tests failed on it.
+  An unobserved press is now classified against the crosshair as it is at the
+  RELEASE — the one path where the answer may be a frame stale, which is the
+  right price for never eating a shot.
+
+**Mechanically it is the same trick as the left thumb.** `touchKeys` /
+`touchButtons` ride the two `RawInput` readers the mouse and keyboard already
+use rather than becoming a third device, and `hold` goes through
+`Bindings.for(id)` exactly as `synthesize` does — a thumb reaches a verb by the
+verb's OWN binding, so it survives the player rebinding it. Released wholesale
+rather than binding-by-binding (a rebind mid-press would strand the old one
+down) and on `blur`, because a held thumb cannot lift itself once the document
+stops hearing its touches.
+
+**Still open:** jump and reload. Unchanged by this — they have no drawn control
+and no half of the screen, and they still want a button that does not exist.
+
+**Not felt on a phone.** 43 tests across `touch.test.ts` and
+`touch-wiring.test.ts` pin the behaviour; whether a held trigger under the
+aiming thumb is pleasant, and whether the rifle's compounding recoil is
+manageable when every turn is also a burst, is a hardware question.

@@ -6,8 +6,8 @@ contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
 **2026-08-18 (latest, branch `akuma`).** **`akuma` is level with `main`, a
-phone now opens the game fullscreen in landscape, and a thumb can work the
-menu.** The merge brought protocol
+phone now opens the game fullscreen in landscape, a thumb can work the menu,
+and a held thumb is a held trigger.** The merge brought protocol
 v9, the contact lane and the trimmed doll across (ADRs 0030–0032) with no
 CONTENT-stamp conflict — `akuma` had no content divergence to conflict with —
 and its tree is byte-identical to `main` at stamp `04fc376a0984f3fc`.
@@ -72,15 +72,39 @@ screen and both surfaces reach the same front plane there, which made the
 nearest-hit rule a coin toss for the one control that has to work in both
 states.
 
+**The looking thumb is the TRIGGER, held** ([ADR 0033's second
+addendum](docs/decisions/0033-a-thumb-is-the-left-stick.md)). The tap gesture
+fires one round on release, which is the deagle's cadence and not the rifle's —
+`content/weapons/rifle` is full-auto, reads a HELD `use`, and could never be
+worked one press per round. So `fire` is down while the thumb is down, and what
+that MEANS stays the weapon's: the rifle hoses at its 6-tick beat, the deagle
+edge-detects and fires once per press. Four lines in `pump`, nothing in
+`content/weapons`.
+
+The trade is that aiming and firing are one thumb, so turning while armed fires
+— the alternative is cancelling the shot on the first slide, and then you cannot
+track a target while shooting it. `ThumbTrigger` classifies each press ONCE on
+the touchdown edge, so a thumb that landed on a car door never becomes a trigger
+halfway (the tap still means INTERACT there) and one that landed on a zombie
+keeps firing as the crosshair drifts. The release keeps its one-frame shot for
+exactly one case: a press so brief no frame observed it, which is what a phone
+dropping frames produces. That case is classified against the crosshair at the
+release — the only frame-stale answer in the path, and the price of never eating
+a shot. It is also the regression the existing wiring suite caught: without it, a
+fast tap on something usable shot the door.
+
 **Jump and reload still have no touch route.** Those need a button that does not
 exist, which is the UI question ADR 0033 left open and this did not answer.
 `pad.touched` stays false for a thumb, so aim assist, rumble and the Gamepad
 settings page do not fire for a finger.
 
-**None of this has been seen on a phone.** The claim, the tap test and the
-geometry are pinned in `packages/client/test/touch.test.ts` (7 new) and
-`site/test/ui-layout.test.ts` (4 new); whether the mark is comfortable under a
-thumb and whether the list tracks the finger is a hardware job.
+**None of this has been seen on a phone.** The claim, the tap test, the trigger
+and the geometry are pinned across `packages/client/test/touch.test.ts`,
+`touch-wiring.test.ts` (43 between them, 14 new) and
+`site/test/ui-layout.test.ts` (4 new). What no test answers: whether a 56 px
+mark is comfortable under a thumb, whether a dragged list tracks the finger the
+way a phone has taught everyone to expect, and whether a held trigger under the
+AIMING thumb is pleasant to play when the rifle's recoil compounds.
 
 **Only the READOUTS were ever too big on mobile.** The report was "the UI is
 much larger on mobile", and it was first read as a statement about the whole
