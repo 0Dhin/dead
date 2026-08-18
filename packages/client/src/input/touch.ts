@@ -5,7 +5,9 @@
  * meant to match. There is no on-screen furniture — no pad graphic, no buttons
  * — because the half of the screen a thumb lands on IS the control. What a
  * player can do with the STICKS is therefore exactly what two sticks can do:
- * move and look, plus the tap that shoots or interacts.
+ * move and look — plus the looking thumb's second job, which is the trigger it
+ * holds down while it is there ({@link ThumbTrigger}), and the tap that means
+ * INTERACT instead when the crosshair is on something usable.
  *
  * The one thing that is not a stick is a finger that lands on a control the
  * game already draws (ADR 0017): those are offered to the interface first and
@@ -75,10 +77,17 @@ const RADIUS_PX = 55
 const LOOK_SENSITIVITY = 0.005
 
 /**
- * A tap is a shot: how long it may last, and how far it may slide.
+ * What still counts as a TAP: how long it may last, and how far it may slide.
  *
  * Unlike everything above, these are CHOSEN rather than copied — the reference
  * has a dedicated attack button, so it has no tap gesture to take numbers from.
+ *
+ * **The tap is no longer the shot** — {@link ThumbTrigger} holds the trigger for
+ * as long as the thumb is down, because a machine gun cannot be fired one press
+ * per round. What the tap still decides is INTERACT (a hand, not a trigger) and
+ * the shot from a press so brief that no frame ever observed it. Both windows
+ * stay as they were: they were tuned against real thumbs, and a gesture that
+ * means something different should not also measure differently.
  *
  * **400 ms, up from a first cut at 250.** 250 is the textbook figure and it was
  * too tight in a hand: a deliberate press under pressure runs longer than a UI
@@ -164,6 +173,75 @@ export interface TouchUi {
    * that does nothing for the most careful person in the room.
    */
   release(x: number, y: number, tap: boolean): void
+}
+
+/**
+ * What the looking thumb is doing to the trigger.
+ *
+ * **A tap was one shot per tap, and a machine gun is not a machine gun like
+ * that.** The tap gesture (below) fires on RELEASE, one frame, one round —
+ * which is exactly right for the pistol's semi-auto cadence and wrong for
+ * anything that holds. A phone has no fire button to hold instead, so the
+ * thumb itself is the trigger: while it is down, `fire` is down, and the
+ * WEAPON decides what a held trigger means. The rifle hoses; the deagle
+ * edge-detects and fires once, unchanged.
+ *
+ * ── The cost, stated plainly ──────────────────────────────────────────────
+ *
+ * The looking thumb is the aiming thumb, so turning while armed now fires.
+ * That is the trade the ask makes, and it is the one every phone shooter
+ * without an on-screen fire button makes: the alternative — cancelling the
+ * shot the moment the finger slides — means you cannot track a target while
+ * shooting it, which is worse in a game about a crowd walking at you.
+ *
+ * ── Two things it must NOT break ──────────────────────────────────────────
+ *
+ * **A hand is not a trigger.** With the crosshair on a car door the tap means
+ * INTERACT (ADR 0033), and holding the thumb there must not empty a magazine
+ * into it first. So the press is classified once, on the way down, and a press
+ * that began on something usable never touches the trigger at all.
+ *
+ * **A press the trigger never saw still fires.** A tap that begins and ends
+ * inside one long frame is invisible to a held-button path — and a phone
+ * dropping frames is precisely when it happens. The release keeps its
+ * one-frame shot for that case only.
+ */
+export class ThumbTrigger {
+  private down = false
+  /** This press began on something that answers to interact. */
+  private hand = false
+  /** The trigger was actually held at some point during this press. */
+  private held = false
+  /** The press was OBSERVED going down — false for one that began and ended
+   *  inside a single frame, which has no classification to consult. */
+  private seen = false
+
+  /**
+   * One frame of it. `tap` is the device's completed-tap flag (already
+   * consumed by the caller); `interactable` is what the crosshair is on.
+   */
+  frame(
+    looking: boolean,
+    tap: boolean,
+    interactable: boolean,
+  ): { hold: boolean; press: 'interact' | 'fire' | null } {
+    if (looking && !this.down) {
+      this.hand = interactable
+      this.held = false
+      this.seen = true
+    }
+    const released = this.down && !looking
+    this.down = looking
+    const hold = looking && !this.hand
+    if (hold) this.held = true
+    // A press the trigger never SAW is classified by the crosshair as it is
+    // NOW — there is no earlier answer to consult, and a tap on a car door
+    // that the frame rate hid must still open it rather than shoot it.
+    const hand = this.seen ? this.hand : interactable
+    const press = tap ? (hand ? 'interact' : this.held ? null : 'fire') : null
+    if (released) this.seen = false
+    return { hold, press }
+  }
 }
 
 /** One tracked finger: which touch it is, and what it has done since. */

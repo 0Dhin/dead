@@ -41,12 +41,23 @@ holds the mouse half; the two share nothing but Invert Y.
 ## Touch — the third device
 
 On a phone or tablet the two halves of the screen are the two sticks: **left
-thumb walks, right thumb looks, and a TAP on the look half shoots — or
-INTERACTS, when the crosshair is on something that answers to it.** Walk up to a
-car, look at the door until it brackets, tap: you are driving. There is no
-on-screen furniture *of the touch layer's own* — no pad graphic, no fire button
-— so a thumb still cannot jump or reload, which remains a pending UI decision
-([ADR 0033](decisions/0033-a-thumb-is-the-left-stick.md)).
+thumb walks, right thumb looks — and the right thumb is also the TRIGGER, held
+down for as long as it is on the glass.** So the rifle hoses while you hold and
+the deagle fires once per press, exactly as they do under a mouse button: what a
+held trigger means is the weapon's business, not the input layer's. The one
+exception is a press that BEGINS with the crosshair on something usable, which
+is a hand rather than a trigger — walk up to a car, look at the door until it
+brackets, tap: you are driving, and nothing was shot at it on the way.
+
+There is no on-screen furniture *of the touch layer's own* — no pad graphic, no
+fire button — so a thumb still cannot jump or reload, which remains a pending UI
+decision ([ADR 0033](decisions/0033-a-thumb-is-the-left-stick.md)).
+
+**The cost of a held trigger, stated once:** the looking thumb is the aiming
+thumb, so turning while armed fires. That is the trade every phone shooter
+without a fire button makes — cancelling the shot the moment the finger slides
+means you cannot track a target while shooting it, which is worse in a game
+about a crowd walking at you.
 
 **What it CAN do now is press the interface.** The menu button, the tabs, the
 rows, the sliders and the scrollbars are drawn controls with positions
@@ -88,12 +99,20 @@ Five things to know before changing anything here:
   pull), and the compatibility `click` stands down for 700 ms after a touch, or
   a tap opens the menu and the phantom click shuts it again inside two frames.
 
-- **What a tap means is decided by the app, not the input layer.**
-  `InputController.tapInteracts` is a hook (like `onWheel`/`onPointer`) that
-  `createApp` points at `AimSystem.interactable` — the same four cursor states
-  the interact prompt uses. Creatures never reach them, because `interactable`
-  needs a def with `onInteract` or `wieldable`. If a tap ever starts doing the
-  wrong verb, that getter is the place to look, not `touch.ts`.
+- **What a press means is decided by the app, not the input layer, and it is
+  decided ONCE — on the way down.** `InputController.tapInteracts` is a hook
+  (like `onWheel`/`onPointer`) that `createApp` points at
+  `AimSystem.interactable` — the same four cursor states the interact prompt
+  uses. Creatures never reach them, because `interactable` needs a def with
+  `onInteract` or `wieldable`. `ThumbTrigger` asks it on the touchdown edge and
+  holds the answer for the whole press, so a thumb that landed on a car door
+  never becomes a trigger halfway through, and one that landed on a zombie
+  keeps firing when the crosshair drifts off it. If a press ever does the wrong
+  verb, that getter is the place to look, not `touch.ts`.
+  *The exception, and it is a real one:* a press that begins and ends inside a
+  single frame was never observed going down, so it is classified against the
+  crosshair as it is at the release. That is the only path where the answer can
+  be a frame stale, and it exists because a dropped frame must not eat a shot.
 
 **Diagnosing it is the desktop ladder minus the bottom two rungs** — there is no
 kernel and no driver, so start at the browser. `input/touch.ts` reads

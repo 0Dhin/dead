@@ -166,6 +166,133 @@ describe('a finger reaches the shipped InputController', () => {
     expect(input.sample().buttons & Buttons.INTERACT).not.toBe(0)
   })
 
+  it('HOLDS the trigger while the thumb is down — the machine gun', () => {
+    // A tap is one shot per tap, which is the pistol's cadence and not the
+    // rifle's: `content/weapons/rifle` is full-auto and reads a HELD `use`,
+    // and a phone has no fire button to hold instead. So the thumb is the
+    // trigger for as long as it is down.
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+
+    fire('touchstart', [{ x: 800, y: 300 }])
+    input.pump(0.016)
+    expect(input.sample().buttons & Buttons.GRAB, 'the first frame').not.toBe(0)
+    input.pump(0.016)
+    expect(input.sample().buttons & Buttons.GRAB, 'and it stays down').not.toBe(0)
+  })
+
+  it('lets go when the thumb lifts', () => {
+    // A latched trigger empties the magazine at the floor, which is the same
+    // failure a latched stick has and the reason `touchend` centres it.
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+
+    fire('touchstart', [{ x: 800, y: 300 }])
+    input.pump(0.016)
+    fire('touchend', [{ x: 800, y: 300 }])
+    input.pump(0.016)
+    // The release is still a tap by travel, and a press the trigger already
+    // held does not ALSO fire a shot on the way out.
+    input.pump(0.016)
+    expect(input.sample().buttons & Buttons.GRAB).toBe(0)
+  })
+
+  it('keeps firing while the thumb drags to aim', () => {
+    // The trade this makes, pinned so nobody "fixes" it by accident: the
+    // looking thumb is the aiming thumb, so tracking a target while shooting
+    // it has to keep the trigger down. Cancelling the shot on the first slide
+    // is the alternative, and it means you cannot track anything.
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+    const before = input.yaw
+
+    fire('touchstart', [{ x: 800, y: 300 }])
+    input.pump(0.016)
+    fire('touchmove', [{ x: 700, y: 300 }])
+    input.pump(0.016)
+
+    expect(input.yaw, 'still aiming').not.toBe(before)
+    expect(input.sample().buttons & Buttons.GRAB, 'still firing').not.toBe(0)
+  })
+
+  it('does not hose a car door: a press that BEGAN on something usable never fires', () => {
+    // The tap means INTERACT there (ADR 0033), and holding the thumb on it
+    // must not empty a magazine into the door first. Classified once, on the
+    // way down, so a press cannot change its mind halfway.
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+    input.tapInteracts = () => true
+
+    fire('touchstart', [{ x: 800, y: 300 }])
+    input.pump(0.016)
+    expect(input.sample().buttons & Buttons.GRAB).toBe(0)
+    input.pump(0.016)
+    expect(input.sample().buttons & Buttons.GRAB).toBe(0)
+
+    fire('touchend', [{ x: 800, y: 300 }])
+    input.pump(0.016)
+    expect(input.sample().buttons & Buttons.INTERACT).not.toBe(0)
+  })
+
+  it('does not fire from the WALKING thumb', () => {
+    // The left half is a stick and nothing else. A held trigger there would
+    // mean shooting for the whole time you are moving.
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+
+    fire('touchstart', [{ x: 100, y: 300 }])
+    input.pump(0.016)
+
+    expect(input.sample().buttons & Buttons.GRAB).toBe(0)
+  })
+
+  it('gives a finger the INTERFACE first, and that finger drives nothing else', () => {
+    // The menu button sits in the top-left corner, which is the walking half.
+    // Without the claim, pressing it anchors the move stick — and while the
+    // menu is open every finger is claimed, so none of them may steer, look or
+    // shoot behind it.
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+    const claimed: number[][] = []
+    input.onPointerPress = (x, y) => {
+      claimed.push([x, y])
+      return true
+    }
+    const before = input.yaw
+
+    fire('touchstart', [{ x: 800, y: 300 }])
+    fire('touchmove', [{ x: 700, y: 260 }])
+    input.pump(0.016)
+    const f = input.sample()
+
+    expect(claimed).toEqual([[800, 300]])
+    expect(input.yaw, 'no look').toBe(before)
+    expect(f.move, 'no walk').toEqual([0, 0, 0])
+    expect(f.buttons & Buttons.GRAB, 'no shot').toBe(0)
+  })
+
+  it('sends a claimed tap to the UI by POSITION, and a dragged one not at all', () => {
+    // `onPointer` is the same hook a click goes through, so a finger and a
+    // cursor cannot do different things to the same row — and a drag that
+    // scrolled a list must not also activate whatever it ended on.
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+    input.onPointerPress = () => true
+    const taps: number[][] = []
+    input.onPointer = (x, y) => {
+      taps.push([x, y])
+      return true
+    }
+
+    fire('touchstart', [{ x: 40, y: 40 }])
+    fire('touchend', [{ x: 42, y: 41 }]) // still: a press
+    expect(taps).toEqual([[42, 41]])
+
+    fire('touchstart', [{ x: 40, y: 40 }])
+    fire('touchend', [{ x: 40, y: 200 }]) // travelled: a drag
+    expect(taps, 'the drag activated nothing').toEqual([[42, 41]])
+  })
+
   it('engages the sim off the first touch, with no pointer lock anywhere', () => {
     // The whole reason `noteTouch` exists: a phone can never satisfy `locked`.
     const { el, fire } = fakeDom()

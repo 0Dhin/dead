@@ -4,7 +4,7 @@ import { Bindings } from './bindings'
 import { GamepadReader } from './gamepad'
 import { DeviceTracker } from './devices'
 import { Engagement } from './engagement'
-import { TouchSticks } from './touch'
+import { ThumbTrigger, TouchSticks } from './touch'
 import { Rumble } from './rumble'
 import { AimAssist } from './aim-assist'
 import { STOCK_SCHEME, type ControlScheme } from './stock'
@@ -167,6 +167,16 @@ export class InputController {
    */
   suspended = false
 
+  /**
+   * What the thumb is holding down, in the same two currencies the mouse and
+   * the keyboard use. Cleared wholesale on release rather than binding by
+   * binding: a rebind mid-press would otherwise leave the old one stuck on.
+   */
+  private readonly touchKeys = new Set<string>()
+  private touchButtons = 0
+  /** The looking thumb, as a trigger (`touch.ts`). */
+  private readonly trigger = new ThumbTrigger()
+
   readonly actions: ActionMap
   readonly pad = new GamepadReader()
   /**
@@ -197,8 +207,13 @@ export class InputController {
 
   constructor(el: HTMLElement, scheme: ControlScheme = STOCK_SCHEME) {
     const raw: RawInput = {
-      key: (c) => this.keys.has(c) || this.keyPulse.has(c),
-      mouse: (b) => ((this.mouseButtons | this.mousePulse) & (1 << b)) !== 0,
+      // `touchKeys`/`touchButtons` are the THUMB holding a verb's own binding
+      // down (see `ThumbTrigger`). They ride the same two readers rather than
+      // becoming a third device, for the reason ADR 0033 gives: a thumb
+      // reaches a verb through the verb's binding, so it keeps working when
+      // the player moves it.
+      key: (c) => this.keys.has(c) || this.keyPulse.has(c) || this.touchKeys.has(c),
+      mouse: (b) => ((this.mouseButtons | this.mousePulse | this.touchButtons) & (1 << b)) !== 0,
       pad: this.pad,
     }
     this.actions = new ActionMap(scheme.actions, new Bindings(scheme.defaults), raw)
@@ -278,6 +293,9 @@ export class InputController {
       this.focus.dropFocus()
       this.keys.clear()
       this.mouseButtons = 0
+      // A held thumb cannot lift itself once the document stops receiving its
+      // touch events — the same reason the keys go with it.
+      this.releaseHeld()
       // A pad left buzzing after the window goes away has no way to stop
       // itself — nothing is running to end the effect.
       this.rumble.reset()
@@ -358,6 +376,35 @@ export class InputController {
     }
   }
 
+  /**
+   * Hold, or stop holding, whatever the player has `id` bound to.
+   *
+   * The held twin of {@link synthesize}, and it goes through the same
+   * `Bindings.for(id)` lookup for the same reason: a thumb reaches a verb by
+   * its OWN binding, never by a hardcoded key.
+   */
+  private hold(id: string, on: boolean): void {
+    if (!on) {
+      this.releaseHeld()
+      return
+    }
+    for (const b of this.actions.bindings.for(id)) {
+      if (b.device === 'key') {
+        this.touchKeys.add(String(b.code))
+        return
+      }
+      if (b.device === 'mouse') {
+        this.touchButtons |= 1 << Number(b.code)
+        return
+      }
+    }
+  }
+
+  private releaseHeld(): void {
+    if (this.touchKeys.size > 0) this.touchKeys.clear()
+    this.touchButtons = 0
+  }
+
   /** Apply a look delta (e.g. weapon recoil) while keeping pitch clamped —
    *  the only sanctioned nudge besides mousemove, so the limit stays owned
    *  here rather than re-derived at each call site. */
@@ -386,20 +433,29 @@ export class InputController {
     // no touch UI yet. Until there is, a thumb runs at the stock rate.
     if (this.touch.touched) {
       this.focus.noteTouch()
-      // A TAP ON THE LOOK HALF IS A SHOT, and it arrives as mouse 0 because
-      // that is what `fire` is already bound to — the same trick as the thumb
-      // arriving as the left stick, and for the same reason: one declared path
-      // per verb, no touch entry in a rebinding screen that cannot rebind it.
+      // THE LOOKING THUMB IS THE TRIGGER, AND IT IS HELD (`ThumbTrigger`).
       //
-      // This exists because the browser's own compatibility mouse events are
-      // NOT a fire path you can play on. They are synthesized only for the
-      // PRIMARY touch, so the moment a thumb is down walking, a tap with the
-      // other hand produces no mousedown at all — firing worked only while
-      // standing still, which is exactly how it was reported.
+      // It arrives as mouse 0 because that is what `fire` is already bound to —
+      // the same trick as the thumb arriving as the left stick, and for the
+      // same reason: one declared path per verb, no touch entry in a rebinding
+      // screen that cannot rebind it. The browser's own compatibility mouse
+      // events are not a fire path you can play on; they are synthesized only
+      // for the PRIMARY touch, so the moment a thumb is down walking, a tap
+      // with the other hand produces no mousedown at all.
       //
-      // Set before `actions.update()` below, which reads it, and cleared at the
-      // end of this same pump — one frame, one shot.
-      if (this.touch.takeTap()) this.synthesize(this.tapInteracts?.() ? 'interact' : 'fire')
+      // HELD rather than pulsed, and that is the second report: a one-frame
+      // shot per tap is the pistol's cadence and not the rifle's, and a phone
+      // has no fire button to hold instead. What a held trigger MEANS stays the
+      // weapon's own business — the rifle hoses at its cooldown, the deagle
+      // edge-detects and fires once per press, both unchanged.
+      //
+      // `press` is the one-frame pulse that survives: INTERACT, and the shot
+      // from a tap so short the trigger never saw it go down. Set before
+      // `actions.update()` below, which reads it, and cleared at the end of
+      // this same pump.
+      const t = this.trigger.frame(this.touch.looking, this.touch.takeTap(), this.tapInteracts?.() ?? false)
+      this.hold('fire', t.hold)
+      if (t.press) this.synthesize(t.press)
       const [dYaw, dPitch] = this.touch.consumeLook()
       if (dYaw !== 0 || dPitch !== 0) {
         this.addLook(-dYaw * this.sensScale, (this.invertY ? 1 : -1) * dPitch * this.sensScale)
