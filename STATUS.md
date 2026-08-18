@@ -5,9 +5,74 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-17 (latest, branch `multiplayer` — 8 commits AHEAD of `main`,
-NOT deployed).** **The lag hunt: the doll left the wire, and four remote-
-playback bugs died measured**
+**2026-08-17 (latest, branch `dev` — off `main`, NOT deployed).** **Corpses
+stopped flying: the headshot death's zero tone was a solver blowup**
+([ADR 0033](docs/decisions/0033-a-headshot-death-may-not-go-to-zero-tone.md)).
+A live "sometimes a body just goes flying in the air" report was chased with
+a sweep instead of a theory, and it was never random: on the shipped zombie,
+**head kills launched 7 of 8 seeds (worst 160.9 m/s, a part 3.20 m up half a
+second after the corpse landed); chest and leg kills, 0 of 8.**
+
+`behaviors.ts` dropped the death drain to a literal `0` for a head wound.
+Zero tone takes `world.ts`'s `relax` path (stiffness 1e-9, damping 0), so
+every joint went FREE on the death tick — and a doll carrying momentum into a
+free 13-box chain with hard angular limits pops on ground contact. Two
+conditions, both required, which is why it read as random: a head-zone kill
+**and** a body that was moving. The player pawn has it too (standing 0/6,
+walking 6/6) — which is exactly why the existing headshot test never caught
+it: its harness stands still.
+
+`HEADSHOT_DRAIN = 0.5` (half the ramp, never zero) → **0/8, worst 6.5 m/s**,
+a chest death's own number. The read survives: `wound === 0` still skips
+`pressWound`, so the corpse never reaches for its wound. **Not a dial to
+shade** — 0.25 is back to 6/8, and a fast ramp to zero measured *worse* than
+the bug (318 m/s); the ADR tables ten rejected fixes with their numbers,
+including two that would look obviously right (rigid-body damping; a
+per-tick velocity clamp) and are not. `reaction-identity.test.ts` pins it
+with a WALKING pawn and fails at 79.6 m/s without the fix.
+
+**And the second report, same sitting: "floating limbs in the air, very
+briefly — flickering in and out, out of place"**
+([ADR 0034](docs/decisions/0034-a-local-teleport-snaps-the-render-window.md)).
+Also not random, and not the same bug. `sampleBodyPose` is a raw prev→curr
+lerp, so the render window is a CLAIM that the body travelled between those
+points — and a script that *places* a transform makes it false: the body is
+drawn strung out across the gap. `PART_SNAP_M` already states the doctrine
+("snapped, never interpolated") and its own comment names dollCrash's re-lay,
+but it was only ever applied on the PUPPET lane — **and solo has no puppets,
+so solo had no guard at all.** Applying the same gate in the post-step sync:
+
+| six-zombie fight, 2600 ticks | before | after |
+|---|---|---|
+| drawn limb sweeps (upright) | 167 | 18 |
+| worst drawn sweep | **18.80 m** | 0.28 m |
+| teleports left among them | most | **none** |
+
+The source is the doll LOD's wake — a hibernating doll parks where it slept
+while the capsule walks tens of metres on, then the pin re-lays all thirteen
+parts in one tick. It reads as ARMS because `SLACK_ARMS = 0.55` holds a
+walking zombie's arms at blend 0.45 permanently while spine/legs/head sit at
+tone 1 and draw nothing — only the arms are listening when it happens.
+
+**886 tests** green across six suites, typecheck + check clean. This tree
+stamps **`1b22ff4afae50299`**. Goldens untouched by both fixes. **Neither has
+been watched on real hardware** — the headshot corpse is now measurably less
+limp on the way down (a feel change nobody has looked at), and the sweep fix
+is by definition a thing you confirm with your eyes (C2/C3).
+
+**Known, not fixed:** corpse limbs still move up to ~0.9 m in a tick once
+bodies pile on each other — real motion (velocity matches), so it draws
+correctly, but it is ADR 0033's solver pop surviving at smaller scale in the
+multi-corpse case that ADR's single-body sweep never exercised.
+
+**The `multiplayer` work below is MERGED into `main`** (through `ea256e6`) —
+the "8 commits AHEAD, NOT deployed" framing below was true when written and
+is not now. Its technical content is unchanged and still accurate.
+
+---
+
+**2026-08-17 (branch `multiplayer`, since merged to `main`).** **The lag
+hunt: the doll left the wire, and four remote-playback bugs died measured**
 ([ADR 0032](docs/decisions/0032-the-doll-is-not-on-the-wire.md), proposed —
 built and running behind `trimPose`, default off). A live "laggy and buggy"
 report was chased with instruments instead of theories:

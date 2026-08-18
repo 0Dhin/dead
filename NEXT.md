@@ -23,6 +23,17 @@ The 8-angle review returned 10 verified findings; five landed in
       constant belongs to the body and should scale with ADR 0007 sizes,
       not sit flat in `world.ts` (docs/conventions.md).
       → needs a CONTENT restamp.
+      **UPDATE 2026-08-17 (branch `dev`): this constant now has TWO call
+      sites.** [ADR 0034](docs/decisions/0034-a-local-teleport-snaps-the-render-window.md)
+      applied the same gate to the LOCAL lane in the post-step sync, which
+      is what killed the "floating limbs" report (167 drawn sweeps → 18,
+      worst 18.80 m → 0.28 m). It has the same misfire, measured: 16 honest
+      ballistic jumps over the gate, worst 1.45 m. Milder there — 1 m per
+      60 Hz TICK is 60 m/s, against 20 m/s per 50 ms sample — and the cost
+      is one tick of smoothing on a limb already doing 87 m/s, so it was
+      taken knowingly. **When you do the relative-to-root fix, do it for
+      both call sites**; ADR 0034 deliberately grew no second heuristic so
+      that this stays one change.
 - [ ] **`PAWN_RATE` parsing accepts garbage** (`site/server.ts`). A typo
       (`PAWN_RATE=full`) becomes NaN and silently disables the contact
       lane while the operator believes they set a rate — any A/B
