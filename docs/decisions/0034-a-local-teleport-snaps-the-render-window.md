@@ -136,3 +136,57 @@ Two things the same instrumentation surfaced, both left alone deliberately:
   [ADR 0033](0033-a-headshot-death-may-not-go-to-zero-tone.md)'s solver pop,
   surviving at a smaller scale in the multi-corpse case that ADR's
   single-body sweep never exercised. Worth its own look.
+
+## Addendum, 2026-08-18 — the classifier is root-relative now
+
+This ADR shipped `PART_SNAP_M` as an ABSOLUTE per-part length and said so
+knowingly: *"16 honest ballistic jumps over the gate, worst 1.45 m … the cost
+is one tick of smoothing on a limb already doing 87 m/s."* It also asked that
+the fix, when it came, land on **both** call sites as one change rather than
+growing a second heuristic. It has, and it did.
+
+**What changed.** A part is judged on its segment RELATIVE to its root's, not
+on its own length. A limb the hub re-laid moves while its root does not; a
+body in flight moves WITH its root. The residual separates them; an absolute
+length cannot. Both lanes now read the same way:
+
+| Lane | Root test | Part test |
+|---|---|---|
+| Puppet (`deriveRemoteState`) | `teleport`, > 2 m root jump per sample | residual > `PART_SNAP_M × heightFactor` |
+| Local (post-step sync) | root's own absolute jump > the same gate | same residual test |
+
+**And the gate scales with the body** (ADR 0007). It is metres on a character,
+so `partSnapDist2` multiplies by `heightFactor` — a giant's limbs sweep
+proportionally further per sample and must not read as teleports for being
+big. Every factor is exactly 1 on the canonical body, so a default character
+is untouched and the goldens cannot move.
+
+**Where the win actually lands, because the two lanes differ.** The puppet
+lane gains the most: its root bound is 2 m per 50 ms sample and a ballistic
+body at ~21 m/s stays under it, so the residual now saves every limb that the
+absolute form was snapping — remote ragdolls interpolate again. The local lane
+gains less, and this is worth writing down so nobody re-derives it: at 60 Hz a
+body flying fast enough for its LIMBS to clear the gate usually has a ROOT
+over it too, and a root teleport still condemns the whole assembly (it must —
+otherwise a placed body's limbs, whose residual is ~zero, would sweep the
+entire distance). What the local lane gains is the narrower case of a part
+outrunning its own root, plus the body scaling. ADR 0034's accepted cost
+survives, unchanged and still accepted.
+
+**Structure.** Local-lane classification moved out of the per-body loop into
+`classifySnaps`, because the residual needs the root's window to be current
+and that depends on `bodies` iteration order. The hot loop now does one
+compare against `PART_SNAP_MIN_SQ` — the smallest gate any body size can ask
+for — and only bodies that clear it are judged. The candidate list is reused,
+not reallocated. The verdict is order-independent: a root that already snapped
+reports a zero window, so a limb judged after it measures its full jump as the
+residual, and that jump already cleared the gate.
+
+**Pinned by** four cases in `teleport-snap.test.ts`, each verified to FAIL
+against the absolute classifier: a limb outrunning its root keeps its window,
+a re-laid limb under a still root still snaps, a placed root takes its whole
+assembly, and the gate scales with the morph. The determinism canary and the
+goldens are unmoved; the CONTENT stamp is not (sim-domain sources changed).
+
+**Not watched on hardware.** Same standing caveat as the original: this is a
+render-window change, and whether it reads is a thing for eyes.

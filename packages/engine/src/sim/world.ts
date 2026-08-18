@@ -25,7 +25,7 @@ import { neutralInput, type InputFrame } from '../entity/input'
 import type { BodyCap, Ctx, ExternalBodyRef, MotorCap, NearbyBody, PeerBody, RaycastHit, WielderCtx } from '../entity/ctx'
 import { FlowField, type FlowObstacle } from './flow'
 import type { HitInfo, Op, OpEnvelope } from './ops'
-import { DEFAULT_MORPH, deriveBodyDims, normalizeMorph, scaleSlotAnchor, type BodyMorph, type PartialMorph } from '../body'
+import { BODY, DEFAULT_MORPH, MORPH_RANGE, deriveBodyDims, normalizeMorph, scaleSlotAnchor, type BodyDims, type BodyMorph, type PartialMorph } from '../body'
 import {
   UNIT_LANES_FULL,
   qAxisAngle,
@@ -82,12 +82,47 @@ const STREAM_STILL_HOLD = 12
  */
 const POSE_TRIM_HOLD = 12
 
-/** A puppet PART whose own prev→curr segment exceeds this snapped, never
- *  interpolated (the root classifier reads only part 0 and cannot see it).
- *  Honest limb travel between samples is bounded by swing speed — ~0.3 m at
- *  20 Hz — and the hub-side relays this exists to catch (dollCrash's
- *  stale-doll re-lay, the get-up SNAP) move parts metres. Compared squared. */
+/**
+ * A PART whose prev→curr segment **relative to its root** exceeds this is
+ * snapped, never interpolated (the root classifier reads only part 0 and
+ * cannot see a limb the hub re-laid underneath it).
+ *
+ * Honest limb travel between samples is bounded by swing speed — ~0.3 m at
+ * 20 Hz — and the relays this exists to catch (dollCrash's stale-doll re-lay,
+ * the get-up SNAP, the doll LOD's wake) move parts metres.
+ *
+ * RELATIVE TO THE ROOT is the whole classifier, and the absolute form it
+ * replaced was a measured regression on both lanes: honest whole-body
+ * ballistic motion — a zombie hit by the truck at ~21 m/s, a long fall —
+ * moves EVERY part more than a metre per 50 ms sample while the root stays
+ * inside its own 2 m teleport bound. Every part therefore read as a teleport
+ * and remote ragdolls stepped at raw sample rate instead of interpolating.
+ * A limb the hub re-laid moves while its root does not; a flying body moves
+ * WITH it. The residual separates them; an absolute length cannot.
+ *
+ * Metres on a character, so it scales with the body (ADR 0007) —
+ * `partSnapDist2`. A giant's limbs sweep proportionally further per sample and
+ * must not read as teleports for being big.
+ */
 const PART_SNAP_M = 1
+
+/** This body's snap threshold, squared. Every ADR 0007 factor is exactly 1 on
+ *  the canonical body, so a default character keeps PART_SNAP_M untouched and
+ *  the goldens cannot move. */
+const partSnapDist2 = (dims: BodyDims): number => {
+  const d = PART_SNAP_M * dims.heightFactor
+  return d * d
+}
+
+/**
+ * The smallest threshold ANY body can ask for: `heightFactor` is a weighted
+ * mean of the length axes times global height, so it bottoms out at
+ * `MORPH_RANGE.min` squared. Nothing snaps below this at any size, which lets
+ * the per-tick hot loop reject on one compare before it resolves whose body a
+ * part belongs to.
+ */
+const PART_SNAP_MIN = PART_SNAP_M * MORPH_RANGE.min * MORPH_RANGE.min
+const PART_SNAP_MIN_SQ = PART_SNAP_MIN * PART_SNAP_MIN
 
 /**
  * The positional contract as a function: a SHORT part list means "the tail is
@@ -655,6 +690,12 @@ export class SimWorld {
   readonly worldKey: object = Object.freeze({})
   readonly entities = new Map<number, EntityInst>()
   readonly bodies = new Map<number, BodyRec>()
+  /** Bodies that jumped further than any body could honestly move this tick,
+   *  awaiting root-relative classification (`classifySnaps`). Reused across
+   *  ticks rather than reallocated — it is empty on nearly every one, and this
+   *  sits in the per-tick body loop. Render-only; never hashed or serialized,
+   *  and always drained within the tick that fills it. */
+  private snapCandidates: BodyRec[] = []
   private colliderToBody = new Map<number, number>()
   /**
    * Narrow-phase contact filter honoring EntityDef.selfCollide === false: drop
@@ -870,16 +911,92 @@ export class SimWorld {
       // source (the doll parks where it slept, the capsule walks tens of
       // metres on, and the pin's SNAP re-lays the whole doll at once).
       //
-      // 1 m in ONE tick is 60 m/s; nothing here travels that, so no honest
-      // motion is snapped. Render-only fields — not hashed, not streamed.
+      // Classification is DEFERRED to `classifySnaps` below, because deciding
+      // it needs the part's motion relative to its ROOT (see PART_SNAP_M) and
+      // the root's own window is only current once this pass has reached it —
+      // which depends on `bodies` iteration order. Collecting first and
+      // judging after is order-independent by construction.
+      //
+      // What stays here is the cheap rejection: PART_SNAP_MIN_SQ is the
+      // smallest jump any body of any size could call a teleport, so the
+      // common case (a body moving at a plausible speed, or not at all) costs
+      // one compare and never touches the candidate list. Render-only fields —
+      // not hashed, not streamed.
       const jx = rec.currPos[0] - rec.prevPos[0]
       const jy = rec.currPos[1] - rec.prevPos[1]
       const jz = rec.currPos[2] - rec.prevPos[2]
-      if (jx * jx + jy * jy + jz * jz > PART_SNAP_M * PART_SNAP_M) {
+      if (jx * jx + jy * jy + jz * jz > PART_SNAP_MIN_SQ) this.snapCandidates.push(rec)
+    }
+    this.classifySnaps()
+  }
+
+  /**
+   * Second half of the local-lane teleport gate (ADR 0034): decide which of
+   * this tick's jumpers were TELEPORTED and collapse their render window onto
+   * the new pose, so `sampleBodyPose` draws them AT it instead of sweeping to
+   * it.
+   *
+   * A part snaps when EITHER test fires, which is the same two-level shape the
+   * puppet lane uses (`teleport || residual`):
+   *
+   * - **Its root's ABSOLUTE jump.** A root that moved a body length in one
+   *   tick was placed, not driven, and the whole assembly went with it — so
+   *   every part of it snaps. Without this half a placed body's limbs would
+   *   have a residual of ~zero and get swept the entire distance.
+   * - **Its own jump RELATIVE to that root.** This is what keeps a tumbling
+   *   body smooth: an arm whipping faster than the root it hangs off is
+   *   honest motion, while a limb the doll LOD re-laid moves under a root
+   *   that did not.
+   *
+   * Note what this does NOT buy on this lane, so nobody re-derives it: when a
+   * body flies fast enough for its LIMBS to clear the gate, its ROOT usually
+   * has too (they travel together at 60 Hz), so the first test fires and the
+   * assembly snaps anyway. That cost is ADR 0034's, taken knowingly — one tick
+   * of smoothing on a body already doing 87 m/s. The win here is the narrower
+   * case of a part outrunning its own root, plus the body scaling.
+   *
+   * Runs only over bodies that cleared PART_SNAP_MIN_SQ, which is nearly
+   * always none — the list is reused rather than reallocated for the same
+   * reason.
+   *
+   * ORDER-INDEPENDENT, though it reads as if it might not be: a root that has
+   * already snapped reports a zero window, so a limb judged after it measures
+   * its own full jump as the residual — and that jump is at least the root's,
+   * which already cleared the limit. Snapping first or last reaches the same
+   * verdict, which is why this needs no pre-pass over the roots.
+   */
+  private classifySnaps(): void {
+    const cands = this.snapCandidates
+    if (cands.length === 0) return
+    for (const rec of cands) {
+      const ent = this.entities.get(rec.entityId)
+      // No entity (a body mid-despawn) leaves the canonical threshold and the
+      // absolute test — the pre-0034 behaviour, which is the safe default.
+      const dims = ent === undefined ? BODY : deriveBodyDims(ent.morph)
+      const limit = partSnapDist2(dims)
+      let dx = rec.currPos[0] - rec.prevPos[0]
+      let dy = rec.currPos[1] - rec.prevPos[1]
+      let dz = rec.currPos[2] - rec.prevPos[2]
+      const rootId = ent?.partIds.values().next().value
+      let rooted = false
+      if (rootId !== undefined && rootId !== rec.id) {
+        const root = this.bodies.get(rootId)
+        if (root !== undefined) {
+          const rx = root.currPos[0] - root.prevPos[0]
+          const ry = root.currPos[1] - root.prevPos[1]
+          const rz = root.currPos[2] - root.prevPos[2]
+          if (rx * rx + ry * ry + rz * rz > limit) rooted = true
+          dx -= rx
+          dy -= ry
+          dz -= rz
+        }
+      }
+      if (rooted || dx * dx + dy * dy + dz * dz > limit) {
         rec.prevPos[0] = rec.currPos[0]; rec.prevPos[1] = rec.currPos[1]; rec.prevPos[2] = rec.currPos[2]
         rec.prevRot[0] = rec.currRot[0]; rec.prevRot[1] = rec.currRot[1]; rec.prevRot[2] = rec.currRot[2]; rec.prevRot[3] = rec.currRot[3]
       }
     }
+    cands.length = 0
   }
 
   /**
@@ -1281,6 +1398,9 @@ export class SimWorld {
           const tdz = r0c !== undefined && r0p !== undefined ? r0c.pos[2] - r0p.pos[2] : 0
           const teleport = tdx * tdx + tdy * tdy + tdz * tdz > 4 // > 2 m root jump
           if (teleport) t = 1
+          // This entity's per-part threshold, hoisted out of the part loop —
+          // it is a property of the BODY (ADR 0007), not of the part.
+          const partSnap2 = partSnapDist2(deriveBodyDims(ent.morph))
           // Rotation rides the same clock (nlerp — samples are 50 ms apart,
           // well inside nlerp's small-angle regime).
           const rt = t
@@ -1295,10 +1415,17 @@ export class SimWorld {
             // cannot see a limb the hub re-laid while the root stood still.
             // Interpolating one sweeps the limb across the gap over a span —
             // the "arms flail" read the moment tone makes it visible.
-            const sdx = c.pos[0] - p.pos[0]
-            const sdy = c.pos[1] - p.pos[1]
-            const sdz = c.pos[2] - p.pos[2]
-            const partSnap = teleport || sdx * sdx + sdy * sdy + sdz * sdz > PART_SNAP_M * PART_SNAP_M
+            //
+            // Measured RELATIVE TO THE ROOT's own segment, which is what tells
+            // a re-laid limb from a body in flight: subtracting the root
+            // leaves a launched doll's limbs with a small residual (they
+            // travel WITH it) while a limb moved underneath a standing root
+            // keeps its whole jump. On part 0 the residual is exactly zero by
+            // construction — the root is `teleport`'s job, not this one.
+            const rdx = c.pos[0] - p.pos[0] - tdx
+            const rdy = c.pos[1] - p.pos[1] - tdy
+            const rdz = c.pos[2] - p.pos[2] - tdz
+            const partSnap = teleport || rdx * rdx + rdy * rdy + rdz * rdz > partSnap2
             const pt = partSnap ? 1 : t
             // Kinematic parts take next-pose targets (the solver derives
             // their contact velocities from the motion itself); dynamic
