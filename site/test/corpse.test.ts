@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LocalSequencer, Registry, SimWorld, qIdent, qRotate, type V3 } from '@schizo/engine'
 import { defs } from '../manifest.sim'
+import zombieView from '../../content/creatures/zombie/view'
 
 /**
  * WHAT HAPPENS TO THE DEAD.
@@ -25,7 +26,7 @@ import { defs } from '../manifest.sim'
 
 const CORPSE_LINGER = 300
 const LIMB_LINGER = 180
-const SINK_TICKS = 96
+const FADE_TICKS = 96
 const OLD_RISE = 600 // the rise-again clock this replaced
 const LIMB_HP = 45
 
@@ -57,7 +58,12 @@ const setup = async () => {
 
 const alive = (world: SimWorld, id: number): boolean => world.entities.get(id) !== undefined
 const stateOf = (world: SimWorld, id: number) =>
-  world.entities.get(id)!.state as { health: number; gone: number; doll: { severed: string[] } }
+  world.entities.get(id)!.state as {
+    health: number
+    gone: number
+    limbGone: Record<string, number>
+    doll: { severed: string[] }
+  }
 /** Tick until `pred`, or give up. The lifecycle's clock starts when the body
  *  LANDS, not when it died, so a test that counted from the shot would be
  *  asserting against however long that particular ragdoll took to stop
@@ -117,19 +123,23 @@ describe('the dead stay dead', () => {
     expect(partY(world, zombie, 'torso'), 'a corpse on the ground, not through it').toBeGreaterThan(-0.5)
 
     // …then it goes under, and then it is not an entity any more.
-    tick(SINK_TICKS + 80)
+    tick(FADE_TICKS + 80)
     expect(alive(world, zombie), 'the corpse never left the world').toBe(false)
   })
 
-  it('sinks rather than vanishing on the spot', async () => {
+  it('fades where it lies — the sim never moves it to hide it', async () => {
     const { world, seq, pawn, zombie, tick } = await setup()
     shoot(world, seq, zombie, pawn, shotAt(world, zombie, 0, 0), 500)
     until(tick, () => stateOf(world, zombie).gone > CORPSE_LINGER)
-    const started = partY(world, zombie, 'torso')
-    tick(SINK_TICKS / 2)
-    expect(alive(world, zombie), 'gone before it had sunk').toBe(true)
-    // Measurably on its way down: a pop would still be at the same height.
-    expect(partY(world, zombie, 'torso'), 'not sinking').toBeLessThan(started - 0.5)
+    const lay = partY(world, zombie, 'torso')
+
+    // Half way through the dissolve. An earlier cut of this SANK the corpse
+    // through the floor, and the fade replaced that: the body has to still be
+    // lying exactly where it fell while it goes, because the renderer is what
+    // is removing it (content/creatures/zombie/view.ts).
+    tick(FADE_TICKS / 2)
+    expect(alive(world, zombie), 'gone before it had faded').toBe(true)
+    expect(partY(world, zombie, 'torso'), 'the sim moved the corpse').toBeCloseTo(lay, 1)
   })
 })
 
@@ -147,10 +157,55 @@ describe('a limb that comes off is on the same clock', () => {
     expect(alive(world, zombie), 'the zombie is still walking around').toBe(true)
 
     // …and then it goes, while its owner is still alive. That is the case the
-    // corpse path cannot cover: only a whole entity can despawn, so the limb
-    // has to bury itself.
-    tick(SINK_TICKS + 80)
-    expect(partY(world, zombie, 'armL'), 'the arm is still lying on the floor').toBeLessThan(lying - 1)
-    expect(stateOf(world, zombie).health, 'the owner died somewhere in there').toBeGreaterThan(0)
+    // corpse path cannot cover: only a whole entity can despawn, so once the
+    // limb is invisible it stops costing the solver anything instead.
+    tick(FADE_TICKS + 80)
+    const st = stateOf(world, zombie)
+    expect(st.limbGone.shoulderL, 'the limb clock stalled').toBeGreaterThan(LIMB_LINGER + FADE_TICKS)
+    expect(st.health, 'the owner died somewhere in there').toBeGreaterThan(0)
+  })
+})
+
+describe('the dissolve is decided by the thing itself', () => {
+  // The renderer only applies numbers; WHICH bones go and WHEN is the
+  // creature's own view driver. It is pure and reads replicated state, so it
+  // can be asked directly — no GPU, no scene, no window.
+  const drive = zombieView.fade!
+  const st = (o: Partial<{ health: number; gone: number; limbGone: Record<string, number>; doll: { severed: string[] } }>) =>
+    ({ state: { health: 100, gone: 0, limbGone: {}, doll: { severed: [] }, ...o } })
+
+  it('says nothing at all for a zombie that is alive and intact', () => {
+    // The cheap path, and the one nearly every body is on at any moment: null
+    // means the renderer writes no fade for this entity.
+    expect(drive(st({}))).toBeNull()
+    expect(drive(st({ gone: 9999 })), 'a live body is never a corpse').toBeNull()
+  })
+
+  it('takes the whole corpse down together, once it has lain its while', () => {
+    expect(drive(st({ health: 0, gone: CORPSE_LINGER })), 'faded during the linger').toBeNull()
+    expect(drive(st({ health: 0, gone: CORPSE_LINGER + FADE_TICKS / 2 }))).toBeCloseTo(0.5, 6)
+    expect(drive(st({ health: 0, gone: CORPSE_LINGER + FADE_TICKS }))).toBe(0)
+    // …and never past 0, however long it sits there before the despawn lands.
+    expect(drive(st({ health: 0, gone: CORPSE_LINGER + FADE_TICKS * 4 }))).toBe(0)
+  })
+
+  it('runs a severed arm on its OWN clock, ahead of the body it came off', () => {
+    // The case a whole-entity fade cannot express, and the reason the driver
+    // returns a map: shoot an arm off a zombie that walks away, and the arm
+    // dissolves while the zombie is still hunting you.
+    const out = drive(
+      st({ doll: { severed: ['shoulderL'] }, limbGone: { shoulderL: LIMB_LINGER + FADE_TICKS / 2 } }),
+    ) as Record<string, number>
+    expect(out, 'the limb never faded').not.toBeNull()
+    // Exactly the parts SEVER_PARTS said left with that joint — no second list.
+    expect(Object.keys(out).sort()).toEqual(['armL', 'foreArmL'])
+    expect(out.armL).toBeCloseTo(0.5, 6)
+    // …and the rest of the body is untouched: bones the map omits are solid.
+    expect(out.head).toBeUndefined()
+    expect(out.armR).toBeUndefined()
+  })
+
+  it('leaves a limb solid while it is still lying there', () => {
+    expect(drive(st({ doll: { severed: ['hipR'] }, limbGone: { hipR: LIMB_LINGER } }))).toBeNull()
   })
 })

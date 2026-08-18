@@ -487,6 +487,45 @@ export class RigRenderer {
     for (const inst of this.instances.values()) {
       if (inst.rig.pose === 'static') this.pose(world, inst, alpha, dt)
     }
+    this.dissolve()
+  }
+
+  /**
+   * THE DISSOLVE PASS — a body fading out, driven by content.
+   *
+   * A character is DRAWN as bones (virtual pool instances), not as its sim
+   * parts, which are rig-hidden; fading the parts of a zombie would fade
+   * nothing anybody can see. So this hangs off the rig rather than off pools
+   * or the entity binder, because the rig is what owns the bone→instance map.
+   *
+   * The driver is a `ViewDef.fade` function living in the entity's own
+   * `view.ts` — the same escape hatch shape as a `pose: 'custom'` driver, and
+   * for the same reason: WHICH bones fade and WHEN is a fact about a
+   * particular creature (a severed arm runs its own clock, ahead of the corpse
+   * it came off), and none of that belongs in the framework. It reads
+   * replicated state and returns numbers; the renderer only applies them.
+   *
+   * Nothing is written for a body that is solid and was already solid —
+   * `fadeOf` is the cheap read that keeps a horde of undissolving zombies off
+   * the fade buffer entirely.
+   */
+  private dissolve(): void {
+    for (const inst of this.instances.values()) {
+      const drive = this.views[inst.ent.defName]?.fade
+      if (drive === undefined) continue
+      const out = drive(inst.ent)
+      if (out === null) {
+        // Solid, and cheap to say so: only bones that actually moved get
+        // written back, so a living zombie costs one map read per bone.
+        for (const vid of inst.vids.values()) if (this.pools.fadeOf(vid) !== 1) this.pools.setFade(vid, 1)
+        continue
+      }
+      if (typeof out === 'number') {
+        for (const vid of inst.vids.values()) this.pools.setFade(vid, out)
+        continue
+      }
+      for (const [name, vid] of inst.vids) this.pools.setFade(vid, out[name] ?? 1)
+    }
   }
 
   /** Read-only view of a rig's posed bone world matrices — the VRM avatar

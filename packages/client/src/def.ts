@@ -519,9 +519,32 @@ export interface SkidMark {
   cap?: number
 }
 
+/**
+ * A body dissolving out, decided by the thing itself.
+ *
+ * Return `null` for "solid" (the overwhelmingly common answer, and the cheap
+ * one — the renderer writes nothing), a single number for a whole-entity
+ * fade, or a map of BONE NAME → 0..1 for parts that go at different times.
+ * Bones the map omits are solid.
+ *
+ * It runs on every replica, once per frame, and takes the entity so it can
+ * read REPLICATED state — which is the whole discipline: a fade derived from
+ * a counter every client already has costs nothing on the wire and cannot
+ * disagree between them. Render code, so `Math.*` is fine here; do not write
+ * to the entity.
+ *
+ * The escape-hatch shape is deliberate and matches `pose: 'custom'`. WHICH
+ * bones fade and WHEN is a fact about a particular creature — a severed arm
+ * runs its own clock, ahead of the corpse it came off — and a declarative
+ * spec general enough to say that would be a small language nobody asked for.
+ */
+export type FadeDriver = (ent: unknown) => number | Record<string, number> | null
+
 export interface ViewDef {
   /** Render-only prim-bone skeleton (procedural animation). */
   rig?: RigDef
+  /** Dissolve this entity's drawn bones out. See {@link FadeDriver}. */
+  fade?: FadeDriver
   /** VRM avatar draped over the POSED rig (requires `rig`): the humanoid
    *  retargets the rig's bone worlds every frame, so the same profile
    *  animates prim characters and avatars. Shape defined by the client's

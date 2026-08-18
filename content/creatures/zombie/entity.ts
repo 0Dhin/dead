@@ -112,13 +112,11 @@ const ARM_LATERAL = 0.6
 // clock is the same three beats — LAND, LIE, GO — because they are the same
 // problem seen twice.
 //
-// GOING is a SINK, not a fade. A fade needs per-instance opacity on the
-// instanced prim pools and a transparent material for every body in the
-// world (render/pools.ts + cel.ts, framework altitude, and transparency is
-// not free at horde counts). A sink needs `setPosition`, which content
-// already has. It is also what the games this one is descended from do, and
-// at a corpse's scale it reads the same: the body settles, keeps settling,
-// and is not there any more.
+// GOING is a DISSOLVE — `view.ts`'s fade driver reads the same counters this
+// file advances and dithers the drawn bones out (render/cel.ts has the
+// argument for why it is a dither rather than real transparency). The sim
+// half is only ever the CLOCK: nothing here moves a body to hide it, so a
+// corpse lies exactly where it fell for as long as it is visible.
 
 /** m/s below which a thing counts as having LANDED. Generous: a corpse on a
  *  slope creeps, and waiting for a true zero means waiting forever. */
@@ -126,20 +124,15 @@ const REST_SPEED = 0.4
 /** Ticks a corpse lies where it fell before it goes. 5 s — long enough to
  *  read what you did to it, short enough that a firefight does not leave a
  *  field of them. */
-const CORPSE_LINGER = 300
+export const CORPSE_LINGER = 300
 /** …and for a limb, which is smaller, more numerous, and less interesting to
  *  look at once it has stopped moving. */
-const LIMB_LINGER = 180
-/** Ticks the sink itself takes. Slow enough not to read as a pop, quick
- *  enough that the body is gone before you have looked back at it. */
-const SINK_TICKS = 96
-/** m to sink. Past the thickest floor a body can land on, so nothing is ever
- *  left with its shoulder above a step. */
-const SINK_DEPTH = 2.4
-/** m per tick, precomputed — the sink is applied incrementally rather than
- *  from a stored landing height, so it needs no per-part state to remember
- *  where it started. */
-const SINK_STEP = SINK_DEPTH / SINK_TICKS
+export const LIMB_LINGER = 180
+/** Ticks the dissolve itself takes. Slow enough not to read as a pop, quick
+ *  enough that the body is gone before you have looked back at it. Exported
+ *  because `view.ts` divides by it to get the 0..1 the renderer wants, and
+ *  two copies of a fade length is a fade that ends twice. */
+export const FADE_TICKS = 96
 /**
  * Damage one limb absorbs before it comes off.
  *
@@ -401,44 +394,24 @@ const octantOf = (fwd: number, right: number): number => {
  * still rolling down a bank, or one a truck is shunting, holds at 0 and its
  * five seconds start when it comes to rest.
  *
- * **The collision groups are re-asserted every tick, and that is deliberate
- * rather than defensive.** `driveDoll` re-derives them from replicated state
- * on every tick it runs (doll.ts `deriveSevered` for debris, the stagger
- * regime for a corpse), so a one-shot write here would be overwritten before
- * the step. Running AFTER `driveDoll` and writing every tick is the documented
- * contract for these mutators (ctx.ts: "re-derive it every tick from
- * replicated state"), not a fight with it.
+ * The sim half is ONLY the clock. Nothing here moves or hides a body — the
+ * dissolve is `view.ts`'s, off these same counters — so a corpse lies exactly
+ * where it fell for as long as it is visible, and what this returns is the one
+ * number both halves read.
  */
 function retire(ctx: Ctx, parts: readonly string[], t: number, linger: number): number {
+  // Past the fade there is nothing left to time; the caller decides what
+  // becoming invisible means for its kind of thing.
+  if (t > linger + FADE_TICKS) return t
   let fastest = 0
   for (const name of parts) {
-    const cap = ctx.part(name)
-    const v = cap.velocity()
+    const v = ctx.part(name).velocity()
     const sp = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
     if (sp > fastest) fastest = sp
   }
   // Still moving: it has not landed, so nothing is counting yet.
   if (t === 0 && fastest > REST_SPEED * REST_SPEED) return 0
-  const next = t + 1
-  if (next <= linger) return next
-  const sunk = next - linger
-  for (const name of parts) {
-    const cap = ctx.part(name)
-    // Nothing to collide with on the way down, or the floor it is sinking
-    // through stops it and the sink stalls half-buried.
-    cap.setCollisionGroups(DOLL_GROUP, 0)
-    if (sunk <= SINK_TICKS) {
-      const p = cap.position()
-      cap.setPosition([p[0], p[1] - SINK_STEP, p[2]])
-      cap.setVelocity([0, 0, 0])
-    } else {
-      // Under, and done: a slept body costs the solver nothing (ctx.ts), which
-      // is the whole point of the exercise for a limb that cannot be despawned
-      // on its own — only a whole entity can.
-      cap.sleep()
-    }
-  }
-  return next
+  return t + 1
 }
 
 /** Every doll part, once, at module scope — the corpse sinks all of them and
@@ -653,10 +626,21 @@ export default defineEntity({
       const parts = SEVER_PARTS[joint]
       if (parts === undefined) continue
       const t = st.limbGone[joint] ?? 0
-      // Buried and slept: nothing left to do but hold it there, since
-      // `deriveSevered` hands its collisions back every tick.
-      if (t > LIMB_LINGER + SINK_TICKS) {
-        for (const name of parts) ctx.part(name).setCollisionGroups(DOLL_GROUP, 0)
+      // FADED OUT. It is invisible now, so the only thing left to spend on it
+      // is the solver, and that goes too: collisions off (nothing can be
+      // shoved by a limb nobody can see) and asleep, which costs nothing at
+      // all (ctx.ts). Both are re-asserted every tick, and that is deliberate
+      // rather than defensive — `deriveSevered` hands a debris part its
+      // collisions back on every tick it runs, so a one-shot write would be
+      // overwritten before the step. This runs AFTER `driveDoll` for exactly
+      // that reason; it is the documented contract for these mutators
+      // ("re-derive it every tick from replicated state"), not a fight with it.
+      if (t > LIMB_LINGER + FADE_TICKS) {
+        for (const name of parts) {
+          const cap = ctx.part(name)
+          cap.setCollisionGroups(DOLL_GROUP, 0)
+          cap.sleep()
+        }
         continue
       }
       st.limbGone[joint] = retire(ctx, parts, t, LIMB_LINGER)
@@ -698,10 +682,10 @@ export default defineEntity({
       // is in this same block and is going to get up.
       if (st.health === 0) {
         st.gone = retire(ctx, DOLL_PART_NAMES, st.gone, CORPSE_LINGER)
-        // Under the floor and out of the world. A whole entity CAN retire
-        // itself, so a corpse does not need the limb's sleep-and-hold: it
-        // stops costing anything at all, which is the actual saving here.
-        if (st.gone > CORPSE_LINGER + SINK_TICKS) ctx.despawn()
+        // Faded out and out of the world. A whole entity CAN retire itself, so
+        // a corpse does not need the limb's sleep-and-hold: it stops costing
+        // anything at all, which is the actual saving here.
+        if (st.gone > CORPSE_LINGER + FADE_TICKS) ctx.despawn()
       }
       return
     }

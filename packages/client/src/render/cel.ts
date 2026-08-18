@@ -6,11 +6,13 @@ import {
   type NodeBuilder,
 } from 'three/webgpu'
 import {
+  attribute,
   diffuseColor,
   float,
   materialReference,
   normalView,
   positionViewDirection,
+  screenCoordinate,
   vec2,
   vec3,
 } from 'three/tsl'
@@ -98,6 +100,56 @@ class CelMaterial extends MeshToonNodeMaterial {
 }
 
 /**
+ * THE DISSOLVE — a body fading out, without making the world transparent.
+ *
+ * Every prim instance carries an `aFade` in 0..1 (pools.ts writes it; 1 is
+ * the default and means "solid"). The obvious way to spend it is
+ * `transparent: true` and blend, and that is the wrong trade here by some
+ * margin: it takes every body in the world off depth-write, puts them all in
+ * the sorted pass, and buys overdraw at horde counts — a permanent cost on
+ * every frame, for an effect that runs for a second and a half on a corpse.
+ *
+ * So the material stays OPAQUE and the fade is a DITHER: `alphaTestNode`
+ * discards a growing share of the fragments as `aFade` falls. Depth is still
+ * written, nothing is sorted, and at `aFade` 1 no fragment is ever discarded
+ * — the threshold is strictly below 1 — so a world with nothing fading in it
+ * draws exactly what it drew before.
+ *
+ * **Why not three's own `alphaHash`.** It is right there and it is better
+ * looking: `getAlphaHashThreshold` is the Wyman & McGuire object-space hash,
+ * so the pattern STICKS to the surface instead of crawling across it as the
+ * body moves. It is also two 3D hashes, a log2/exp2 pair and a piecewise CDF
+ * on every fragment of every body, always — the branch is taken whenever the
+ * feature exists at all, not only while something is fading. That is a real
+ * per-frame tax on the whole horde for one brief effect.
+ *
+ * Interleaved gradient noise is four ALU and is what the LOD-fade in most
+ * shipping engines uses. It is screen-space, so the pattern does not follow
+ * the surface — visible if you stare at a slowly-moving fading body, and not
+ * visible at all in the case this exists for. If that ever matters more than
+ * the fill rate, `mat.alphaHash = true` with `opacityNode` alone is the
+ * swap, and this comment is the argument to re-read first.
+ */
+function applyDissolve(mat: MeshToonNodeMaterial): void {
+  const m = mat as unknown as { opacityNode: unknown; alphaTestNode: unknown }
+  // Per-INSTANCE, so one pool draws solid and fading bodies in the same call.
+  // pools.ts guarantees the attribute exists on every pool geometry it makes;
+  // a geometry without it would not compile, which is why that is not
+  // conditional over there.
+  m.opacityNode = attribute('aFade', 'float')
+  // Interleaved gradient noise (Jimenez, "Next Generation Post Processing in
+  // Call of Duty: Advanced Warfare"). Strictly inside (0,1), which is what
+  // makes `aFade` 1 a guaranteed no-op: the discard is `a <= threshold`.
+  const ign = screenCoordinate.x
+    .mul(0.06711056)
+    .add(screenCoordinate.y.mul(0.00583715))
+    .fract()
+    .mul(52.9829189)
+    .fract()
+  m.alphaTestNode = ign.clamp(0.002, 0.998)
+}
+
+/**
  * The stock cel material, optionally with a procedural base colour and a dialed
  * rim strength — the seam a custom prim material (tires, rims) uses to stay in
  * the same toon art style instead of reinventing the fixed lighting model.
@@ -108,6 +160,7 @@ class CelMaterial extends MeshToonNodeMaterial {
 export function makeCelMaterial(opts?: { colorNode?: unknown; rimStrength?: number }): MeshToonNodeMaterial {
   const mat = new CelMaterial({ gradientMap: makeCelRamp() })
   if (opts?.colorNode !== undefined) (mat as unknown as { colorNode: unknown }).colorNode = opts.colorNode
+  applyDissolve(mat)
   const rim = new THREE.Color(RIM_COLOR)
   const fresnel = normalView.dot(positionViewDirection).saturate().oneMinus().pow(RIM_POWER)
   // emissiveNode lives on every lit NodeMaterial at runtime
