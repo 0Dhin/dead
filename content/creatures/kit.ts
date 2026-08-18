@@ -770,4 +770,47 @@ export function askQuietTumble(
     return
   }
   d.quiet = !claimTumble(ctx, lod.tumbleBudget)
-}
+  }
+
+  // =====================================================================
+  // WAVE SYSTEM — COD Zombies-style discrete rounds
+  // =====================================================================
+
+  export interface WaveVariantConfig {
+    defName: string
+    points: number
+    /** Returns how many of this variant appear at the given wave. */
+    count(wave: number): number
+  }
+
+  export const WAVE_VARIANTS: WaveVariantConfig[] = [
+    {
+      defName: 'zombie',
+      points: 10,
+      count: (wave) => Math.min(40, 10 + wave * 2),
+    },
+    {
+      defName: 'zombie-tiny',
+      points: 20,
+      count: (wave) => wave >= 5 ? Math.min(12, (wave - 4) * 2) : 0,
+    },
+    {
+      defName: 'zombie-tank',
+      points: 50,
+      count: (wave) => wave >= 5 ? Math.min(6, Math.floor((wave - 4) * 0.6)) : 0,
+    },
+    {
+      defName: 'zombie-super',
+      points: 100,
+      count: (wave) => wave >= 10 ? Math.min(3, Math.floor((wave - 9) * 0.4)) : 0,
+    },
+  ]
+
+  /** Ticks of quiet between waves (8s at 60fps). */
+  export const WAVE_PAUSE_TICKS = 480
+
+  /** First wave number. */
+  export const WAVE_START = 1
+
+  /** Health a pawn resets to each wave. */
+  export const WAVE_HEAL_HP = 100
