@@ -8,6 +8,7 @@
 import type { EntityDef } from '@schizo/engine'
 import { defs as props_defs } from '../content/props'
 import deagle from '../content/weapons/deagle/entity'
+import combatPistol from '../content/weapons/combat-pistol/entity'
 import director from '../content/creatures/director/entity'
 import pawn from '../content/pawn/entity'
 import platform from '../content/platform/entity'
@@ -24,6 +25,7 @@ import zombie from '../content/creatures/zombie/entity'
 export const defs: Record<string, EntityDef> = {
   ...props_defs,
   deagle,
+  'combat-pistol': combatPistol,
   director,
   pawn,
   platform,

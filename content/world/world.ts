@@ -9,6 +9,7 @@ export function bootstrap(s: SpawnSubmitter, opts?: { horde?: number }): void {
   s.spawn('ground', [0, 0, 0], qIdent(), 0)
   s.spawn('platform', [0, 0, PLATFORM_Z], qIdent(), 0)
   s.spawn('deagle', [-1.6, PLATFORM_DECK_TOP + 0.3, PLATFORM_Z - 0.8], qIdent(), 0)
+  s.spawn('combat-pistol', [-1.6, PLATFORM_DECK_TOP + 0.3, PLATFORM_Z + 0.8], qIdent(), 0)
   s.spawn('rifle', [1.6, PLATFORM_DECK_TOP + 0.3, PLATFORM_Z + 0.8], qIdent(), 0)
   s.spawn('warehouse', [0, 0, -40], qIdent(), 0)
 

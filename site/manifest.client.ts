@@ -9,6 +9,7 @@ import { ColdLightHud, MenuCameraRig } from '../content/ui/kit.view'
 import { MAX_PLAYERS } from './config'
 import { views as props_views } from '../content/props'
 import deagle_view from '../content/weapons/deagle/view'
+import combatPistol_view from '../content/weapons/combat-pistol/view'
 import pawn_view from '../content/pawn/view'
 import rifle_view from '../content/weapons/rifle/view'
 import trailer_view from '../content/vehicles/trailer/view'
@@ -23,6 +24,7 @@ import director_view from '../content/creatures/director/view'
 export const views: Views = {
   ...props_views,
   deagle: deagle_view,
+  'combat-pistol': combatPistol_view,
   pawn: pawn_view,
   rifle: rifle_view,
   trailer: trailer_view,
