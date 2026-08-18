@@ -160,7 +160,7 @@ describe('a tap on the look half is a shot', () => {
   it('does NOT fire on a long press that stayed still', () => {
     const { sticks, fire, tick } = build()
     fire('touchstart', [{ x: 800, y: 300 }])
-    tick(400) // held past TAP_MS
+    tick(900) // held far past TAP_MS — a parked thumb, not a press
     fire('touchend', [{ x: 800, y: 300 }])
     expect(sticks.takeTap()).toBe(false)
   })

@@ -72,14 +72,22 @@ const LOOK_SENSITIVITY = 0.005
 /**
  * A tap is a shot: how long it may last, and how far it may slide.
  *
- * 250 ms / 12 px, and unlike everything above these are CHOSEN rather than
- * copied — the reference has a dedicated attack button, so it has no tap
- * gesture to take numbers from. They are the usual mobile-shooter values: long
- * enough that a deliberate tap is never missed, short and tight enough that the
- * beginning of a look drag is never mistaken for one.
+ * Unlike everything above, these are CHOSEN rather than copied — the reference
+ * has a dedicated attack button, so it has no tap gesture to take numbers from.
+ *
+ * **400 ms, up from a first cut at 250.** 250 is the textbook figure and it was
+ * too tight in a hand: a deliberate press under pressure runs longer than a UI
+ * "tap", and every one that overran read as a look drag and fired nothing —
+ * i.e. exactly the "I still cannot fire" it was supposed to fix. 400 is still
+ * far short of a rest: a thumb parked on the glass to think is seconds, not
+ * half of one.
+ *
+ * **16 px of slop**, up from 12, for the same reason — a thumb pressed hard
+ * rolls a few pixels, and the travel test must forgive that without forgiving
+ * an actual drag, which leaves the radius inside the first frames of one.
  */
-const TAP_MS = 250
-const TAP_SLOP_PX = 12
+const TAP_MS = 400
+const TAP_SLOP_PX = 16
 
 /**
  * How long after a touch the browser's COMPATIBILITY mouse events may still
