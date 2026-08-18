@@ -21,12 +21,13 @@ import {
   PISTOL_GRIP_ROT,
   PISTOL_SUPPORT_ROT,
   TOSS_SPEED,
-  WeaponFlags,
   askReload,
   fireShot,
   reloadWeight,
+  remoteReloadWeight,
   startReload,
   tickReload,
+  weaponFlags,
   type MagSpec,
   type MagState,
 } from '../kit'
@@ -333,9 +334,10 @@ export default defineEntity({
     }
     st.lastUseTick = ctx.tick
 
-    // F: the flashlight latch → the gun's own animFlags (deagle precedent).
+    // F: the flashlight latch → the gun's own animFlags (deagle precedent),
+    // with the RELOAD level beside it for remote derive paths (ADR 0031).
     if (w.light) st.light = !st.light
-    ctx.setAnim(0, st.light ? WeaponFlags.LIGHT : 0)
+    ctx.setAnim(0, weaponFlags(st.light, st))
 
     // R: reload EARLY — the kit owns the rule, the gun owns what counts as busy.
     askReload(ctx, st, MAG, w.reload === true, st.drawTicks > 0)
@@ -415,8 +417,12 @@ export default defineEntity({
     st.aimW += ((w.aim ? 1 : 0) - st.aimW) * AIM_EASE
     if (st.aimW < 1e-4) st.aimW = 0
     else if (st.aimW > 1 - 1e-4) st.aimW = 1
-    // hipW 0 and reloadW 0: holder-only flourishes, like recoil and the draw
-    // — the deagle's entity has why a replica cannot see the reload yet.
-    return pinPose(w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, 0, 0, ctx.tick)
+    // hipW 0: a holder-only flourish, like recoil and the draw. The reload
+    // rides the gun's replicated RELOAD flag (ADR 0031 — the deagle's
+    // entity has the full story).
+    return pinPose(
+      w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, 0, 0, ctx.tick,
+      remoteReloadWeight(ctx.state, w.itemFlags),
+    )
   },
 })

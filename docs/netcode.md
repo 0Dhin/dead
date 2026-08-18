@@ -1,9 +1,29 @@
-# Netcode — the authoritative model (protocol v8)
+# Netcode — the authoritative model (protocol v9)
+
+> The 2026-08-17 lag hunt ([ADR 0032](decisions/0032-the-doll-is-not-on-the-wire.md),
+> proposed): the state lane's cost is entirely player dolls, and 91 % of a
+> pawn's 742 B is limb poses a replica provably does not read at full tone
+> (ghosted, rig-drawn). `HubConfig.trimPose` streams the capsule alone while
+> that holds — 232 → 21.5 KiB/s per client at six players with the contact
+> lane on — default OFF until the flinch edge is watched. The same hunt
+> fixed four remote-playback bugs (the trimmed doll's carry, the playout cap
+> below the run-ahead cap, retransmit strobing, self-stall pins) and taught
+> the jitter buffer ADR 0030's taint doctrine: self-inflicted bursts are not
+> network signal, on ANY lane.
 
 > v5 added muscle TONE to the state lane — three bytes per entity, six 4-bit
 > lanes, so the render blend between the animated and the physical pose reads
 > the sim's number instead of guessing it
 > ([decisions/0006](decisions/0006-tone-is-replicated.md)).
+
+> v9 is the real-internet era ([decisions/0030](decisions/0030-input-timing-adapts-to-the-measured-connection.md)):
+> the client's run-ahead and the hub's op stamp margin both ADAPT, driven by
+> two measured feedback signals riding ping/pong (input-arrival lead down,
+> op-arrival slack up). v8's fixed 3-tick run-ahead only survived RTT
+> < ~66 ms; past it every input frame arrived late and the pawn
+> rubber-banded on every mouse-look change — 15–20 corrections/second at
+> internet latency, invisible on localhost. RTT is finally measured (and on
+> the dev panel).
 
 > v8 is the horde-in-a-match era ([decisions/0028](decisions/0028-interest-is-a-filter-on-the-state-lane.md)):
 > per-client INTEREST filters the state lane (never the op lane) with
@@ -80,7 +100,29 @@ kit's. The Multiplayer menu tab mints codes and shares the link.
 3. **Snapshots** (hub → clients, binary, ~20 Hz): the awake world through
    the field-table codec (`engine/src/net/state.ts`), replayed through a
    jitter buffer. Tick ≠ snapshot: sim at 60 Hz, wire at 20 Hz, clients
-   interpolate. An at-rest world streams nothing. Since v8 the lane is
+   interpolate. An at-rest world streams nothing.
+
+   The jitter buffer's adaptation follows two rules learned live: it decays
+   against the window MAX, never a percentile (TCP loss is recurring spikes
+   on 1–2 % of packets — below p95, so the buffer forgot each one and the
+   next retransmit strobed the watched player), and it goes BLIND across
+   the client's own catch-up bursts (`JitterBuffer.taint` — a boot or GC
+   stall otherwise measures as network delay and pins playout at its cap;
+   observed at 32 ticks on a 12 ms link). Its cap is PAIRED with the
+   run-ahead cap plus RTO headroom — the buffer's measured "delay" IS
+   roughly the run-ahead, so a cap below it silently bypasses the buffer
+   entirely (found at 180 ms RTT with zero corrections and zero late
+   frames: every input-lane metric clean while playback lost its smoothing).
+
+   Since ADR 0032 (behind `HubConfig.trimPose`): an entity declaring
+   `EntityDef.poseTail` streams only its head parts while its tail is
+   provably unread — tone full, not RAGDOLL, STAGGER clear, held for a
+   12-tick dwell (tone is 4-bit quantized and the anticipation brace sits
+   exactly on the boundary; without the dwell the gate chattered). A part
+   RE-ENTERING the stream snaps to truth rather than interpolating from
+   its stale carry — the interpolated sweep was the "zombie flails its
+   arms" report, visible exactly when the tone dip made the doll drawable,
+   because re-entry and the dip ride the same packet. Since v8 the lane is
    PER CLIENT (ADR 0028): the hub collects the awake world once, then
    filters by distance from each client's pawn (enter 100 m / drop 115 m —
    radii that must ENCLOSE the local population band, `HubConfig.interest`)
@@ -89,6 +131,13 @@ kit's. The Multiplayer menu tab mints codes and shares the link.
    watching gets one untrimmed corrective on approach; out-of-interest
    replicas freeze parked, never despawn — the op lane reaches everyone,
    always.
+
+   Riding the same format since ADR 0031: **the contact lane** — OTHER
+   clients' pawns and possessed entities also stream every tick
+   (`HubConfig.pawnRate`) between snapshots, so the bodies players stand
+   beside and shove carry ~2 ticks less latency and almost no puppet
+   interpolation window. Your own pawn and possessions stay at 20 Hz (the
+   predictor's lanes), the world never rides it, a lone client gets none.
 
 ## Prediction + reconciliation
 
@@ -102,11 +151,18 @@ the lockstep-parity test: client and server worlds stay `world.hash()`
 applied to the CURRENT pose — preserving motion predicted since — and the
 visual error is banked so the render eases instead of popping.
 
-Known wart, accepted for now: the hub applies each client's freshest frame
-(latest-wins), so under real latency an input edge lands a few ticks later
-hub-side than in the prediction — a small transient delta at every input
-change. The exact fix (client runs ahead, hub buffers inputs by stamped
-tick) is future work.
+Input timing is the load-bearing half: frames are stamped with the tick the
+client simulated them for, the hub buffers each to apply exactly there, and
+the client simulates AHEAD of the hub clock so its frames win the race at
+any latency. Since v9 that run-ahead ADAPTS ([ADR 0030](decisions/0030-input-timing-adapts-to-the-measured-connection.md)):
+the hub reports each client's measured input-arrival lead in the pong, and
+`client/src/net/runahead.ts` slews to keep it in a small positive band —
+floor 3 ticks (a LAN match runs the v8 timeline exactly), cap 20. The hub's
+op stamp margin adapts in tandem off client-reported op slack (floor 6,
+cap 24), because ops carry ONE exec tick for every replica and must stay
+future for the client running furthest ahead. A frame or op that still
+arrives late lands on the v4 fallback (apply now / next tick, streams
+heal) — degraded, never broken.
 
 ## Interaction ownership (claims and rests survive)
 
@@ -132,7 +188,7 @@ Every entity picks a lane and never touches netcode:
 | Neutral deterministic | script runs on every replica, streams only while awake | props, crates |
 | Physically interacted | contact take → prediction + rest release | a shoved drum |
 | Possessed | input frames drive it hub-side, snapshots + prediction | the pawn, a driven truck |
-| Worn / wielded | derived placement from the wearer's replicated state | the deagle in a hand |
+| Worn / wielded | derived placement from the wearer's replicated state — plus the item's OWN replicated animFlags via `WielderCtx.itemFlags` (ADR 0031: the remote reload pose) | the deagle in a hand |
 | Hub-driven | `hubDriven: true` → hub claims holder 0, script runs hub-side only | the wisp |
 
 And the central rule stands: **never stream what a replica can derive.**
@@ -173,5 +229,24 @@ guards local dev, where the hub and the browser are two processes.
 
 `server/test/parity.test.ts` (lockstep bit-parity), `door.test.ts`,
 `hub.test.ts` (input→motion, snapshot cadence), `join.test.ts`,
-`site/test/wisp-online.test.ts` (hub-driven lane e2e), and the engine's
+`claim-denial.test.ts` (a refused claim answers, never strands a latch),
+`site/test/wisp-online.test.ts` (hub-driven lane e2e),
+`site/test/net-latency.test.ts` (the real stack over a lag pipe at 0–200 ms
+RTT ± jitter, plus the playout-outrans-run-ahead pin),
+`site/test/close-quarters.test.ts` (two LIVE-def pawns metres apart, both
+moving, over the pipe with TCP-shaped loss — the production-default
+scenario, and the only suite where the remote-playback machinery meets
+latency at all), `site/test/pose-trim.test.ts` (ADR 0032: the trim, the
+RAGDOLL guarantee, the carry, the re-entry snap),
+`server/test/pawn-lane.test.ts` + `site/test/reload-remote.test.ts`
+(ADR 0031's contact lane and item-flag derive seam), and the engine's
 `determinism.test.ts` + `replay.test.ts` canary.
+
+Diagnostics that ship: the dev panel (backtick — ping, run-ahead, playout,
+corrections), `?smoothdebug` (clock jumps, error banks), the `[jitter]`
+playout-pin warn (any big fast-attack names the stall it absorbed), and
+`?netcap` — a flight recorder with an on-screen badge; click it (or F9)
+the moment an artifact is seen and the last ~5 s of playback state land in
+Downloads as JSON. Opt-in instruments: `NET_SWEEP=1` (the RTT cliff table),
+`NET_CQ=1` (the loss sweep), `NET_BENCH=1` (contact-lane bytes + hub ms on
+the shipped world).

@@ -23,6 +23,8 @@ import {
   NetDriver,
   ENGINE_VERSION,
   OP_STAMP_MARGIN_TICKS,
+  OP_STAMP_MARGIN_MAX,
+  PAWN_SEND_INTERVAL_TICKS,
   PROTOCOL_VERSION,
   STATE_SEND_INTERVAL_TICKS,
   decodeClientMsg,
@@ -130,6 +132,24 @@ export interface HubConfig {
    * world); defaults to INTEREST_IN/INTEREST_OUT.
    */
   interest?: { in: number; out: number } | false
+  /**
+   * The contact lane's cadence in ticks (ADR 0031): OTHER clients' pawns +
+   * possessed entities also stream at this interval between the regular
+   * snapshots, so the bodies players stand beside and shove carry ~2 ticks
+   * less latency and almost no interpolation window. Default
+   * PAWN_SEND_INTERVAL_TICKS (1 — every tick); `false` disables the lane
+   * (pawns ride the 20 Hz snapshots alone, the pre-v9 behavior). Costs
+   * ~30 KiB/s per remote pawn per client at 1 — pawns are capped at
+   * maxClients, hordes never ride this lane.
+   */
+  pawnRate?: number | false
+  /**
+   * Honour `EntityDef.poseTail` on the state lane (ADR 0032) — a pawn stops
+   * shipping its 13 doll parts while tone is full, dropping it from 742 B to
+   * ~32 B per snapshot. Off by default: it is proposed, not accepted, and
+   * the flinch edge wants eyes on real hardware first.
+   */
+  trimPose?: boolean
   log?: (line: string) => void
 }
 
@@ -201,6 +221,15 @@ interface Client {
    *  interest loop cannot: a body that moved, then settled to full sleep
    *  out of interest streams nothing on its own, ever. */
   stale: Set<number>
+  /** Min input-frame arrival lead since the last pong (ticks; how early a
+   *  frame reached us before the tick it was FOR — negative = late). The
+   *  client's run-ahead controller keeps this positive (ADR 0030). Null =
+   *  no frame in the window. */
+  leadMin: number | null
+  /** Latest client-reported min op-arrival slack (ticks) + when it landed —
+   *  the op-margin loop's input; stale reports (a quiet lane) don't decay. */
+  opSlack: number
+  opSlackAtMs: number
 }
 
 export async function createHub(config: HubConfig): Promise<Hub> {
@@ -231,6 +260,7 @@ export async function createHub(config: HubConfig): Promise<Hub> {
     seed: config.seed ?? 7,
     localClient: 0,
     authoritative: true,
+    trimPose: config.trimPose === true,
     // Script spawns/despawns from ANY script route through the sequencer
     // here — every client applies them as ordered ops.
     onHeldScriptSpawn: (def, at, owner) =>
@@ -293,6 +323,8 @@ export async function createHub(config: HubConfig): Promise<Hub> {
 
   /** Interest radii, or null = filtering disabled (HubConfig.interest). */
   const interestCfg = config.interest === false ? null : (config.interest ?? { in: INTEREST_IN, out: INTEREST_OUT })
+  /** Contact-lane cadence (ADR 0031), or false = pawns ride snapshots only. */
+  const pawnRate = config.pawnRate === false ? false : Math.max(1, config.pawnRate ?? PAWN_SEND_INTERVAL_TICKS)
   /** Rebuilt per snapshot tick: every client's pawn id — always relevant,
    *  and never quantized (see the snapshot lane). Reused, not reallocated. */
   const exactIds = new Set<number>()
@@ -336,7 +368,46 @@ export async function createHub(config: HubConfig): Promise<Hub> {
           if (bytes && bytes.length > 9) c.send(bytes)
         }
       }
+    } else if (pawnRate !== false && tick % pawnRate === 0 && clients.size > 1) {
+      // THE CONTACT LANE (ADR 0031): between snapshots, stream just the
+      // bodies players touch — every client's pawn and everything possessed
+      // (the driven truck) — so a remote player carries ~2 ticks less
+      // latency and the puppet's interpolation window all but closes (it
+      // spans the ACTUAL sample gap). Per client, minus what that client
+      // predicts itself: its own pawn (the predictor's lane) and its own
+      // possessions (reconcileHeld stays on the 20 Hz snapshots — more
+      // would be bandwidth for corrections that already measure zero).
+      // Interest never filters these (always-relevant set), so the settled
+      // trim's "receiver saw every settle" assumption holds. Solo in the
+      // match = nobody remote to stream = the lane costs nothing.
+      exactIds.clear()
+      for (const c of clients.values()) if (c.pawnId >= 0) exactIds.add(c.pawnId)
+      const contact: Array<{ owner: number; msg: EntityStateMsg }> = []
+      for (const ent of world.entities.values()) {
+        const pawn = exactIds.has(ent.id)
+        if (!pawn && ent.possessedBy === null) continue
+        const msg = world.collectEntityState(ent.id)
+        if (!msg) continue
+        const owner = ent.possessedBy ?? ownerOfPawn(ent.id)
+        contact.push({ owner: owner ?? -1, msg })
+      }
+      if (contact.length > 0) {
+        for (const c of clients.values()) {
+          const list: EntityStateMsg[] = []
+          for (const e of contact) if (e.owner !== c.id) list.push(e.msg)
+          if (list.length === 0) continue
+          const bytes = encodeStatePacketFor(0, tick, list, exactIds)
+          if (bytes && bytes.length > 9) c.send(bytes)
+        }
+      }
     }
+  }
+
+  /** Which client's pawn is this entity, if any (the contact lane's "skip
+   *  what the receiver predicts" rule). */
+  function ownerOfPawn(entityId: number): number | null {
+    for (const c of clients.values()) if (c.pawnId === entityId) return c.id
+    return null
   }
 
   /** Live root position of an entity, JS-side (BodyRec.currPos — no wasm). */
@@ -445,13 +516,35 @@ export async function createHub(config: HubConfig): Promise<Hub> {
     return encodeStatePacketFor(0, tick, list, exactIds)
   }
 
+  /**
+   * The op stamp margin, ADAPTIVE since v9 (ADR 0030). Ops carry ONE exec
+   * tick for every replica (determinism), so the margin must clear the
+   * client running FURTHEST ahead — and how far ahead clients run now
+   * scales with their RTT (adaptive run-ahead). Rather than model that,
+   * close the loop on the observed quantity: each ping reports the client's
+   * minimum op-arrival slack; a squeezed report widens the margin at once,
+   * and it decays slowly while every fresh report is comfortable. Bounded
+   * by OP_STAMP_MARGIN_MAX so one distant client (or a hostile report —
+   * the value is clamped, but a liar can still pin the cap) costs everyone
+   * at most ~300 ms of op scheduling delay, never more; past the cap that
+   * client eats the late-op path (apply next tick, snapshots heal).
+   */
+  let opMargin = OP_STAMP_MARGIN_TICKS
+  const OP_SLACK_LO = 3 // widen when any client reports less room than this
+  const OP_SLACK_HI = 8 // shrink only while every fresh report exceeds this
+  function onOpSlackReport(slack: number): void {
+    if (slack < OP_SLACK_LO) {
+      opMargin = Math.min(OP_STAMP_MARGIN_MAX, opMargin + (OP_SLACK_LO - slack))
+    }
+  }
+
   // Monotonic exec-tick floor: replicas apply ops strictly by tick, so a
   // later op must never be scheduled before an earlier one.
   let lastExecTick = 0
   function scheduleAndBroadcast(op: Op, execTick?: number): ScheduledOp {
     const scheduled: ScheduledOp = {
       seq: nextSeq++,
-      execTick: Math.max(execTick ?? 0, world.tick + OP_STAMP_MARGIN_TICKS, lastExecTick),
+      execTick: Math.max(execTick ?? 0, world.tick + Math.ceil(opMargin), lastExecTick),
       op,
     }
     lastExecTick = scheduled.execTick
@@ -587,6 +680,9 @@ export async function createHub(config: HubConfig): Promise<Hub> {
       inputQueue: new Map(),
       interest: new Set(),
       stale: new Set(),
+      leadMin: null,
+      opSlack: Infinity,
+      opSlackAtMs: 0,
     }
 
     broadcast({ t: 'join', client: id, color })
@@ -679,6 +775,11 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         // the previous one holds, as before.
         if (msg.tick <= c.inputTick) return // dup/reorder — drop
         c.inputTick = msg.tick
+        // Arrival lead (ADR 0030): how early is this frame against the tick
+        // we would step next? The window's MIN goes back in the pong — the
+        // signal the client's run-ahead controller regulates.
+        const lead = msg.tick - (world.tick + 1)
+        c.leadMin = c.leadMin === null ? lead : Math.min(c.leadMin, lead)
         if (msg.tick <= world.tick) world.setInput(c.id, msg.frame)
         else c.inputQueue.set(msg.tick, msg.frame)
         break
@@ -722,9 +823,61 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         // the holder's replica predicts it snapshot-free. The hub keeps
         // simulating it regardless.
         const ent = world.entities.get(msg.id)
-        if (!ent) return
+        if (!ent) {
+          // A claim can OUTRUN its target's spawn (found by ADR 0031's
+          // remote-reload test, latent since v7): clients simulate ahead of
+          // the hub clock, so a script reacting to a spawn op the moment it
+          // applies — the auto-pickup of a just-dropped gun — sends its
+          // claim ticks before the hub applies that same op. Dropping it
+          // here was silent AND permanent: takeAuthority's optimistic
+          // latch is one-shot, so the replica held a phantom the hub never
+          // confirmed. If the id is a spawn still in the pending list,
+          // schedule the claim just BEHIND it — gated on the spawn's owner,
+          // so nobody can pre-claim an entity another client is spawning.
+          for (const p of driver.exportPendingOps()) {
+            if (p.op.t === 'spawn' && p.op.id === msg.id && p.op.owner === c.id) {
+              scheduleAndBroadcast({ t: 'claim', id: msg.id, holder: c.id, seq: 1 }, p.execTick + 1)
+              break
+            }
+          }
+          return
+        }
         // Possession is an unbreakable grip; everything else goes to the taker.
-        if (ent.possessedBy !== null && ent.possessedBy !== c.id) return
+        if (ent.possessedBy !== null && ent.possessedBy !== c.id) {
+          // NEVER refuse silently: takeAuthority's optimistic latch is
+          // one-shot, so a dropped claim strands the requester holding a
+          // phantom — it stops applying this entity's stream forever, the
+          // same wound as the spawn race above. The reachable case is a
+          // RELEASE race (the mirror of that spawn race): a client running
+          // ahead has already applied a pending unpossess, its script
+          // legitimately took the now-neutral entity, and this hub tick
+          // still sees the grip. A LOSING claim — naming the requester —
+          // applied by their replica clears the latch and nothing else
+          // (their next take retries and wins once the release lands here).
+          // Targeted, not broadcast: for every other replica a losing claim
+          // is a no-op by definition, so the shared op history is unchanged.
+          //
+          // Two verdict details that are load-bearing, both review-caught:
+          // the claim seq is ZERO, not the hub's current authSeq — a replica
+          // one possess behind the hub would read `authSeq(hub)` as a
+          // WINNING claim and self-grant authority nobody else knows about;
+          // seq 0 loses against every possible replica state (authSeq never
+          // goes below 0) and still clears the latch through the losing
+          // branch. And the exec tick is stamped FUTURE like every other op:
+          // stamping the hub's own tick made the requester (running
+          // ~run-ahead ahead) measure a huge negative op slack on this one
+          // message and pin the shared adaptive op margin at its cap for
+          // the whole match.
+          send(c, {
+            t: 'op',
+            op: {
+              seq: 0,
+              execTick: world.tick + Math.ceil(opMargin),
+              op: { t: 'claim', id: msg.id, holder: c.id, seq: 0 },
+            },
+          })
+          return
+        }
         if (ent.authHolder === c.id) return
         scheduleAndBroadcast({ t: 'claim', id: msg.id, holder: c.id, seq: ent.authSeq + 1 })
         break
@@ -885,7 +1038,22 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         // NOW — no ghost until the timeout sweep.
         dropClient(c, 'bye')
         break
-      case 'ping':
+      case 'ping': {
+        // The v9 feedback lane (ADR 0030). Echo `sent` verbatim (the client
+        // measures its own RTT — we never interpret its clock) with the
+        // window's input-arrival lead; ingest the op-slack report, clamped
+        // hard because it steers the shared op margin.
+        if (typeof msg.sent === 'number' && Number.isFinite(msg.sent)) {
+          send(c, { t: 'pong', sent: msg.sent, lead: c.leadMin })
+          c.leadMin = null
+        }
+        if (typeof msg.opSlack === 'number' && Number.isFinite(msg.opSlack)) {
+          c.opSlack = Math.max(-600, Math.min(600, msg.opSlack))
+          c.opSlackAtMs = now
+          onOpSlackReport(c.opSlack)
+        }
+        break
+      }
       case 'hello':
         break
     }
@@ -897,6 +1065,7 @@ export async function createHub(config: HubConfig): Promise<Hub> {
   let lastClockBroadcast = 0
   let lastTimeoutSweep = 0
   let lastSaveMs = 0
+  let lastMarginDecay = 0
   const autosaveMs = (persist?.autosaveSec ?? 30) * 1000
 
   function pump(nowMs: number): void {
@@ -930,6 +1099,25 @@ export async function createHub(config: HubConfig): Promise<Hub> {
       lastTimeoutSweep = nowMs
       for (const c of [...clients.values()]) {
         if (nowMs - c.lastSeenMs > CLIENT_TIMEOUT_MS) dropClient(c, 'timeout')
+      }
+    }
+    // Op-margin decay (ADR 0030): shrink toward the floor only while every
+    // FRESH report says there is comfortable room — a quiet op lane (no
+    // recent reports) proves nothing and holds. An empty room resets: the
+    // widened margin existed for clients who are gone.
+    if (nowMs - lastMarginDecay > 1000) {
+      lastMarginDecay = nowMs
+      if (clients.size === 0) {
+        opMargin = OP_STAMP_MARGIN_TICKS
+      } else if (opMargin > OP_STAMP_MARGIN_TICKS) {
+        let fresh = 0
+        let allComfortable = true
+        for (const c of clients.values()) {
+          if (nowMs - c.opSlackAtMs > 5000) continue
+          fresh++
+          if (c.opSlack <= OP_SLACK_HI) allComfortable = false
+        }
+        if (fresh > 0 && allComfortable) opMargin = Math.max(OP_STAMP_MARGIN_TICKS, opMargin - 0.5)
       }
     }
     if (persist && nowMs - lastSaveMs > autosaveMs) {

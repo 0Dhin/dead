@@ -21,12 +21,13 @@ import type { EntityStateMsg } from '@schizo/engine/net'
  * collision with another player's entity, an input frame applied at a
  * different tick under latency.
  *
- * Known wart, documented in docs/netcode.md: the server applies each
- * client's FRESHEST input frame (latest-wins), so under real latency an
- * input edge lands a few ticks later server-side than it did in the
- * prediction — a small transient delta at every input change, absorbed by
- * the error bank. The exact fix (client runs ahead, server buffers inputs
- * by stamped tick) is future work.
+ * Input timing is the load-bearing assumption: frames must ARRIVE at the
+ * hub before their stamped tick steps, or the hub falls back to latest-wins
+ * and every input change diverges the two sims. v7 bought that with a fixed
+ * 3-tick run-ahead (LAN-only, measured broken past ~66 ms RTT — constant
+ * corrections at internet latency); v9 adapts the run-ahead to the hub's
+ * measured arrival lead (net/runahead.ts, ADR 0030), so this class stays
+ * quiet at any RTT the cap covers.
  */
 
 /** Ignore deltas below this — float noise + interpolation dust, not
@@ -74,6 +75,17 @@ export class Predictor {
   private heldHistory = new Map<number, Map<number, PartPose[]>>()
   /** Corrections applied (HUD/diagnostics). */
   corrections = 0
+  /** The pawn's share of that total. The truck's bands are 4× the pawn's
+   *  (HELD_POS_EPS below), so one mixed counter cannot answer "is the thing
+   *  the player STEERS being corrected", which is what a lag report means. */
+  pawnCorrections = 0
+  /** The SIZE of the pawn corrections, metres — running sum and peak of the
+   *  capsule delta actually applied. A count alone cannot separate twenty
+   *  invisible 2 cm nudges from one 40 cm warp the player saw, and the
+   *  latency work (ADR 0030) reasons entirely in magnitudes this class
+   *  measured and discarded. */
+  corrPosSum = 0
+  corrPosMax = 0
 
   /** Record the predicted pose of `pawnId` at the world's CURRENT tick.
    *  Call after every stepped tick. */
@@ -146,7 +158,14 @@ export class Predictor {
    */
   reconcile(world: SimWorld, pawnId: number, e: EntityStateMsg, tick: number): void {
     const predicted = this.history.get(tick)
-    if (!predicted || predicted.length !== e.parts.length) return
+    // A SHORTER list is legal, not a mismatch: the state lane drops trailing
+    // parts the replica already knows (settled tails, and ADR 0032's declared
+    // pose tail), and only part 0 is reconciled anyway. Requiring equality
+    // here meant a trimmed own-pawn packet returned before reconciling at
+    // all — corrections would read ZERO while the pawn silently stopped being
+    // corrected, which is the most expensive kind of green. A LONGER list is
+    // still a genuine shape disagreement.
+    if (!predicted || e.parts.length === 0 || predicted.length < e.parts.length) return
     // While the doll owns the body the capsule is a smoothed anchor riding
     // the pelvis, not a predicted thing — and client and hub run their own
     // crash detectors on physics that differ, so they can be in different
@@ -164,6 +183,9 @@ export class Predictor {
     if (dPos < POS_EPS && dRot < ROT_EPS && dVel < VEL_EPS) return // prediction confirmed
 
     this.corrections++
+    this.pawnCorrections++
+    this.corrPosSum += dPos
+    if (dPos > this.corrPosMax) this.corrPosMax = dPos
     // A one-entry sparse array: applyPredictedCorrection skips parts with no
     // delta, so the doll is left to its pin rather than teleported.
     const deltas = [{
@@ -219,7 +241,12 @@ export class Predictor {
    */
   reconcileHeld(world: SimWorld, id: number, e: EntityStateMsg, tick: number): void {
     const predicted = this.heldHistory.get(id)?.get(tick)
-    if (!predicted || predicted.length !== e.parts.length || predicted.length === 0) return
+    // Same shorter-list contract as the pawn's reconcile above: the state
+    // lane drops settled trailing parts (a truck coming to rest trims its
+    // tail), and equality here silently switched reconciliation off for
+    // exactly those packets. The root is all the delta needs; parts the
+    // packet did not carry get no velocity snap (they were settled).
+    if (!predicted || e.parts.length === 0 || predicted.length < e.parts.length) return
     const p0 = predicted[0]
     const s0 = e.parts[0]
     const dPos = Math.hypot(s0.pos[0] - p0.pos[0], s0.pos[1] - p0.pos[1], s0.pos[2] - p0.pos[2])
@@ -248,7 +275,8 @@ export class Predictor {
         ],
         dr,
       })
-      vels.push(snapVel ? { linvel: e.parts[i].linvel, angvel: e.parts[i].angvel } : null)
+      const s = e.parts[i]
+      vels.push(snapVel && s !== undefined ? { linvel: s.linvel, angvel: s.angvel } : null)
     }
     world.applyPredictedCorrection(id, deltas, snapVel ? vels : undefined)
     // Same in-flight-history repair as the pawn's reconcile above: entries

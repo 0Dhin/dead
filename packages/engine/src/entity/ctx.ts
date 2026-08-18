@@ -256,6 +256,24 @@ export interface WielderCtx {
    */
   reload?: boolean
   /**
+   * The item's OWN replicated animFlags — supplied ONLY on the derive path
+   * (applyDerivedPlacements), never by a holder's live drive (ADR 0031).
+   *
+   * A derive-placement script poses a REMOTE copy: its script state is a
+   * stale local snapshot (the real script runs on the holder), so anything
+   * the pose needs must arrive on the wire. The item's flags do — the
+   * holder's script streams them via setAnim, like the flashlight latch —
+   * and this field is how the derive path reads them back. Presence also
+   * TELLS the script which side it is on: absent means "you are the live
+   * drive, your own state is the truth".
+   *
+   * Deliberately NOT a Ctx read capability: replicated lanes land at
+   * wire-arrival ticks, which differ per replica — a neutral script's SIM
+   * state reading them would desync. Confined to the derive call, whose
+   * output is a non-holder-only pin the streams already own.
+   */
+  itemFlags?: number
+  /**
    * You are being PUT AWAY this tick — holstered, slung, or stowed by a
    * traversal move that needs the hands.
    *

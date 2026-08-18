@@ -5,44 +5,171 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-16 (latest).** **Matches run in a Durable Object, and the game's
-address is deadaxe.com.** See "THE MATCH IS A DURABLE OBJECT" below and
-[ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md). **855 tests**
-passing across six suites (+8 opt-in skipped: the two benches and their kin),
-typecheck + check clean, goldens byte-identical. This tree stamps
-**`2187ba2cc162cb08`**.
+**2026-08-17 (latest, branch `multiplayer` — 8 commits AHEAD of `main`,
+NOT deployed).** **The lag hunt: the doll left the wire, and four remote-
+playback bugs died measured**
+([ADR 0032](docs/decisions/0032-the-doll-is-not-on-the-wire.md), proposed —
+built and running behind `trimPose`, default off). A live "laggy and buggy"
+report was chased with instruments instead of theories:
 
-**The match work moved the stamp not at all** — hosting the world somewhere
-else is not a change to the world, and that is the point. It moved because
-this landed on top of the SFX round (`e482552`), which touched
-`content/creatures/zombie/entity.ts`. That commit reached `main` **red**: a
-stale CONTENT stamp and three `noUnusedLocals` errors in `render/fx.ts`
-(constructor parameter properties nothing ever reads). Both fixed here, which
-is also the first evidence that the green gate does its job — Workers Builds
-would have refused to deploy it.
+- **Bandwidth, measured then cut.** The state lane is entirely player dolls
+  (14.6 KiB/s per pawn, world ≈ 0), 91 % of it limb poses the common case
+  never reads (ghosted + rig-drawn at full tone). `trimPose` streams the
+  capsule alone while nothing can read the doll: **232.4 → 21.5 KiB/s per
+  client at six players with the contact lane on** (hub egress 1394 → 129).
+  `POSE_TRIM=1 npm run dev:server` is the dial; production default is off
+  until the flinch edge is watched (the ADR's one open proof).
+- **Four remote-playback bugs, each reproduced before fixing:** a trimmed
+  doll free-fell (then got left behind — the carry is now rigid on the
+  root); the playout cap sat below the run-ahead cap, silently bypassing
+  the jitter buffer past 180 ms RTT; TCP retransmit stalls strobed the
+  watched player (p95 decay forgot recurring spikes — now max-based);
+  and the buffer read the tab's OWN boot/GC stalls as network delay
+  (playout pinned at cap on a 12 ms link — now tainted across
+  self-inflicted bursts, ADR 0030's doctrine applied to the lane it
+  missed). Plus **the flail**: a limb re-entering the stream (hibernation
+  wake, trim release) swept across the gap instead of snapping — the
+  "zombie flails its arms" and "random limbs" reports, one seam.
+- **The silent verdicts closed:** a possession-blocked `reqClaim` now
+  answers with a targeted losing claim instead of stranding a phantom
+  latch (the unfixed mirror of the spawn race), and `reconcileHeld`
+  accepts the shorter part lists the settled-tail trim legally sends.
+- **New instruments, kept:** `site/test/contact-lane-bench.test.ts` (bytes
+  + hub ms on the shipped world), `site/test/close-quarters.test.ts` (the
+  lag pipe with TCP-shaped LOSS — the scenario every continuity test
+  skipped), the cliff sweep (`NET_SWEEP=1`: the input lane is clean to
+  280 ms RTT and gone by 340), the `[jitter]` pin probe, and **`?netcap`**
+  — a flight recorder with an on-screen badge that saves the last ~5 s of
+  playback state to a JSON file on click/F9, no DevTools needed.
 
-**Deployed, and `main`/`dev` are level with it** — including the review round
-below. Verified on the live site by filling a match past its cap: six
-admitted, and the seventh and eighth refused with **`match full (6/6)`**, the
-sentence rather than a status code. The sixth client sees 6 players. The clock
-probe reads `wall 996 ms / nominal 1000 ms` again, unchanged by moving the
-loop's start. It went by hand — the fourth in a row — and this time
-we know why: **Workers Builds is not connected and never was** (below). That
-is now the largest process gap in the repo.
+**883 tests** passing across six suites (+ opt-in benches skipped),
+typecheck + check clean. This tree stamps **`14aa606f2a513239`**. The wire
+format is unchanged (protocol v9); what the hub CHOOSES to send changed, so
+hub and tabs must be the same build — the hello door enforces it.
 
-**Protocol v8** is unchanged (ADR 0028). The horde review round below is still
-the previous session's, still accurate.
+**Nothing from this branch is deployed.** deadaxe.com still runs `main`,
+which has none of these fixes — a live-session report from the deployed
+site says nothing about this branch. Merging `multiplayer` → `main` is a
+clean fast-forward and is the ship gate.
 
-> **The content-altitude guard is back ON.** It was left off from the previous
-> session's framework work; `npm run guard:on` ran at the start of this one,
-> and this session's framework writes were approved one at a time, which is
-> the intended shape.
+**Protocol v8/v9 notes below are unchanged** (ADR 0028/0030). The horde
+review round below is still accurate.
+
+> **The content-altitude guard is back ON** — it was off for this stretch of
+> framework work (`npm run guard:off`) and restored at the end of it.
 
 > **The largest owed item in the repo is EYES.** Everything from the horde
 > plan's phase 2 onward — the Director, the loiter, the flow field, the
 > population geography, dismemberment, wound gait, the gun poses, the
 > flashlight, the whole post stack and the new sky — is headless-green and
 > mostly unwatched. See **Owed to eyes** below; it front-runs everything.
+
+---
+
+## THE POLISH ROUND — the contact lane, the visible reload, and the race they found
+
+**2026-08-16 (this session) · [ADR 0031](docs/decisions/0031-the-contact-lane-and-the-visible-reload.md) · rides protocol v9, no wire-format change.**
+
+Asked for as "make it feel premium" after v9 landed well; two targeted
+upgrades to what players actually look at:
+
+- **The contact lane.** Other clients' pawns + possessed entities stream
+  EVERY tick (`HubConfig.pawnRate`, default on, `false` restores the old
+  wire) between the 20 Hz snapshots — a remote player carries ~2 ticks less
+  latency and the stream puppet's interpolation window all but closes (it
+  already spans the ACTUAL sample gap, so nothing needed retuning). Your own
+  pawn/possessions stay at 20 Hz (the predictor lanes are untouched), the
+  horde never rides it, a lone client sends nothing. ~30 KiB/s per remote
+  pawn per client, bounded by the player cap.
+  → `packages/server/test/pawn-lane.test.ts`
+- **The visible reload.** A teammate's reload was audible and invisible
+  (the pose weight needs the magazine countdown — script state, never on
+  the wire). The guns now stream a RELOAD level on their own animFlags (the
+  flashlight-latch trick), and the derive path reads it back through the
+  new `WielderCtx.itemFlags` — present ONLY on derive calls, deliberately
+  not a Ctx read (wire-arrival ticks differ per replica; a neutral script's
+  sim state reading them would desync). The remote gun swings to the
+  magwell and back; the rig's hands follow for free.
+  → `site/test/reload-remote.test.ts`, driven through the REAL route
+  (spawn → auto-pickup → fire → R), which is how it found:
+- **A claim can outrun its spawn — latent since v7, guaranteed under v9.**
+  Clients simulate ahead of the hub clock, so a script that takes a
+  just-spawned entity (auto-pickup of a dropped gun) sends `reqClaim`
+  BEFORE the hub applies the spawn op. The hub's `!ent` guard dropped it
+  silently, and `takeAuthority`'s optimistic latch is one-shot — the
+  replica held a phantom forever and stopped applying the gun's stream. The
+  hub now schedules a claim naming a PENDING spawn just behind that spawn,
+  gated on the spawn's owner so nobody can pre-claim someone else's.
+- **One pinned test re-read, with its cause verified:** the walking-remote
+  continuity suite's zero-backward-yank bound assumed 20 Hz smearing. The
+  hub ITSELF steps a full-tone parked doll part ~0.38 m in one tick when
+  the walking capsule's re-seat wakes it (measured hub-side at the exact
+  yank tick); at 20 Hz that snap interpolated below the 0.25 m threshold —
+  the old zero was partly the low-pass. The lane delivers hub truth raw;
+  the render never shows it (tone all-1 bodies are unread). Bound is now
+  ≤ 6 — a packet-artifact regression measures 100+, and still fails loudly.
+
+**Not verified then, since closed (2026-08-17):** the contact lane's
+bandwidth is now measured on the shipped world
+(`site/test/contact-lane-bench.test.ts`: ~30 KiB/s per remote pawn per
+client at 60 Hz, ×2.7 over off at six players), and ADR 0032's pose trim
+makes the lane nearly free (a trimmed pawn is ~32 B). Two-tab feel checks
+happened during the lag hunt; what remains unwatched is the trim's flinch
+edge specifically (ADR 0032's open proof).
+
+---
+
+## MULTIPLAYER OVER THE REAL INTERNET — the cliff, measured and closed
+
+**2026-08-16 (this session) · [ADR 0030](docs/decisions/0030-input-timing-adapts-to-the-measured-connection.md) · protocol v9.**
+
+Reported as "other players can join but we're experiencing all kinds of
+problems" — the first real-geography players, hitting PLAN §1's open item
+("RTT, jitter and loss have never been in the loop"). The whole netcode was
+loopback-verified; a lag-pipe harness around the REAL stack (hub, Predictor,
+JitterBuffer, ClockEstimator, session ordering) found one dominant cause:
+
+**The fixed 3-tick run-ahead collapses past ~66 ms RTT.** The clock estimate
+trails the hub by one-way latency (no RTT compensation existed — v4 deleted
+it), so past the cliff **100 % of input frames arrive late**, tick-exact
+input silently degrades to latest-wins, and the predictor corrects the pawn
+on nearly every snapshot: 59 corrections/10 s at 90 ms, 147 at 120 ms, 198 —
+every snapshot — at 200 ms, each a 2–11 cm warp. Continuous rubber-banding
+while moving and turning, on any real connection; joins unaffected (the op
+lane's margins are generous), which is exactly why it presented as "joining
+works, playing is a mess".
+
+**The fix is two feedback loops on observed quantities, no latency model**
+(ADR 0030 has the design and the rejected alternatives):
+
+- **Adaptive run-ahead** (`client/net/runahead.ts`): the hub reports each
+  client's min input-arrival lead in the new pong; the client slews to keep
+  it in [2, 7] ticks. Floor 3 = the v8 LAN timeline exactly; cap 20; seeded
+  from the hello→welcome RTT so a fresh joiner starts right. Self-inflicted
+  catch-up bursts (join, resync, >4 ticks/frame) taint their report window —
+  acting on one latched a permanent +2 in the first cut.
+- **Adaptive op stamp margin** (hub): clients report min op-arrival slack in
+  the ping; the hub widens its margin (floor 6, cap 24) so ops stay
+  tick-exact for the client running furthest ahead, decaying 0.5 t/s when
+  every fresh report is comfortable. The caps are a PAIR: an 18-tick margin
+  cap saturated 3 ticks short at 200 ± 40 and left every op permanently
+  late — the cap must cover run-ahead's cap plus delivery jitter (~21 t
+  measured).
+- **RTT is finally measured** (ping echoes `sent`, 1 s cadence) — the dev
+  panel now shows `ping Nms · ahead Nt`. Before this a player could not
+  correlate "feels broken" with their connection.
+
+Pinned by `site/test/net-latency.test.ts` — the only online suite that is
+NOT loopback: RTT 0 (byte-for-byte v8, run-ahead at the floor, 0
+corrections), 120 ms (0 late frames, 0 corrections, 0 late ops — pre-fix:
+147 corrections), 200 ± 40 (corrections ≤ 8 vs pre-fix ~198), and a mixed
+LAN + 200 ms lobby (neither degrades the other). `runahead.test.ts` pins the
+controller as a pure regulator. Protocol 8 → 9 at the door; CONTENT stamp
+unmoved (no sim change); ENGINE_VERSION unmoved (no trajectory change).
+
+**Not verified: real geography.** The pipe is simulated. Two people in two
+cities is still the test (PLAN §1), now with a ping readout to report with.
+The interest radii (100/115 m) also remain unfelt over distance.
 
 ---
 

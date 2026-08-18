@@ -151,10 +151,47 @@ export const reloadWeight = (reload: number, len: number): number => {
 /** The guns' shared animFlags namespace (per-def, like VehicleFlags —
  *  a gun's bits never collide with a truck's). LIGHT is the flashlight
  *  latch: the holder's script streams it, LampSync lights the beam on
- *  every replica for free. */
+ *  every replica for free. RELOAD is the same trick for the reload pose
+ *  (ADR 0031): a level flag the holder streams while the countdown runs,
+ *  so a REMOTE replica's derive path can pose the reload it can hear —
+ *  before this, a teammate's reload was audible (the action lane) and
+ *  invisible (the pose weight needed script state, which never streams). */
 export const WeaponFlags = {
   LIGHT: 1 << 0,
+  RELOAD: 1 << 1,
 } as const
+
+/** The gun's per-tick animFlags word — one definition so both guns stream
+ *  the same facts the same way (the LIGHT latch + the RELOAD level). */
+export const weaponFlags = (light: boolean, st: MagState): number =>
+  (light ? WeaponFlags.LIGHT : 0) | (st.reload > 0 ? WeaponFlags.RELOAD : 0)
+
+/** How fast the REMOTE reload pose chases its replicated flag (per tick).
+ *  Reaches ~90 % in RELOAD_EASE ticks — the same swing the holder's
+ *  smoothstep ramp takes, just eased from a level instead of a countdown
+ *  (the countdown is script state and does not ride the wire). */
+const REMOTE_RELOAD_EASE = 0.25
+
+/**
+ * The reload weight a NON-holder replica can actually compute (ADR 0031):
+ * ease toward the item's replicated RELOAD flag, banked in the local script
+ *-state bag (`st`), which on a derive replica is exactly the scratchpad for
+ * such easings (the aim ease already lives there). Never runs on the holder
+ * — onDerivePlacement does not — so holder state, hashes, and the goldens
+ * never see the field. The ramp-out trails the holder's anticipatory one by
+ * ≤ RELOAD_EASE ticks, which on a body across the room reads as nothing.
+ */
+export const remoteReloadWeight = (st: Record<string, unknown>, itemFlags: number | undefined): number => {
+  const on = ((itemFlags ?? 0) & WeaponFlags.RELOAD) !== 0
+  const cur = typeof st.remoteReloadW === 'number' ? st.remoteReloadW : 0
+  let next = cur + ((on ? 1 : 0) - cur) * REMOTE_RELOAD_EASE
+  // Snap the tails (the guns' own ease convention): the ease never reaches
+  // its limits, and a settled weight should be exactly 0/1, not a denormal.
+  if (next < 1e-3) next = 0
+  else if (next > 1 - 1e-3) next = 1
+  st.remoteReloadW = next
+  return next
+}
 
 /** Flashlight lens/beam tint — warm halogen white, shared so both guns
  *  read as carrying the same torch. */

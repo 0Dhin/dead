@@ -132,6 +132,10 @@ export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, 
   if (s.online) {
     const o = s.online
     y = line(ctx, body, y, 'peers', String(o.peers))
+    // The connection, in the words a player asks with. Run-ahead beside it:
+    // 3t is a LAN; climbing means the netcode is actively covering distance
+    // (protocol v9's adaptive input timing — ADR 0030).
+    if (o.rttMs !== null) y = line(ctx, body, y, 'ping', `${Math.round(o.rttMs)}ms · ahead ${o.runAhead.toFixed(0)}t`)
     y = line(ctx, body, y, 'behind', `${o.behind}t · play ${o.playout}t`)
     // Corrections climbing while you stand still means the authority keeps
     // disagreeing with the local pawn — the first thing to look at when

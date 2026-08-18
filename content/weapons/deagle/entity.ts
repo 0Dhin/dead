@@ -20,12 +20,13 @@ import {
   PISTOL_GRIP_ROT,
   PISTOL_SUPPORT_ROT,
   TOSS_SPEED,
-  WeaponFlags,
   askReload,
   fireShot,
   reloadWeight,
+  remoteReloadWeight,
   startReload,
   tickReload,
+  weaponFlags,
   type MagSpec,
   type MagState,
 } from '../kit'
@@ -348,10 +349,11 @@ export default defineEntity({
     st.lastUseTick = ctx.tick
 
     // F: the flashlight latch (edge-detected by the pawn — one press, one
-    // flip). Published on the gun's OWN animFlags below, so every replica's
-    // LampSync throws the beam with nothing new on the wire.
+    // flip). Published on the gun's OWN animFlags below — with the RELOAD
+    // level beside it — so every replica's LampSync throws the beam and
+    // every remote derive path can pose the reload, nothing new on the wire.
     if (w.light) st.light = !st.light
-    ctx.setAnim(0, st.light ? WeaponFlags.LIGHT : 0)
+    ctx.setAnim(0, weaponFlags(st.light, st))
 
     // R: reload EARLY — the kit owns the rule (three silent refusals, and no
     // queueing), the gun owns what counts as busy.
@@ -445,16 +447,16 @@ export default defineEntity({
   onDerivePlacement: (ctx: Ctx, w: WielderCtx): { pos: V3; rot: Q4 } => {
     const st = ctx.state as unknown as DeagleState
     st.aimW += ((w.aim ? 1 : 0) - st.aimW) * AIM_EASE
-    // hipW 0 and reloadW 0: both are holder-only flourishes, like recoil and
-    // the draw. This is a real gap rather than a decision I like — a remote
-    // player's reload is AUDIBLE (the action lane carries it) and invisible.
-    //
-    // It is where it is because of what a replica can actually see. The
-    // derive path is fed the WIELDER's replicated animFlags (crouch, aim) and
-    // nothing of the item's own; script state does not ride the state lane at
-    // all, so `st.reload` here is stale. The fix is a way to read the item's
-    // OWN replicated flags — `setAnim`'s contract currently says sim logic
-    // must never read them, and reversing that is an ADR, not a line.
-    return pinPose(w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, 0, 0, ctx.tick)
+    // hipW 0: a holder-only flourish, like recoil and the draw. The RELOAD
+    // pose is NOT (ADR 0031): the holder streams a RELOAD level on the gun's
+    // own animFlags, `w.itemFlags` hands it to this derive path, and the
+    // eased weight swings the remote gun to the magwell exactly as the
+    // holder's countdown does — a teammate's reload used to be audible (the
+    // action lane) and invisible (`st.reload` here is a stale local copy;
+    // script state never rides the wire).
+    return pinPose(
+      w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, 0, 0, ctx.tick,
+      remoteReloadWeight(ctx.state, w.itemFlags),
+    )
   },
 })

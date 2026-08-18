@@ -834,9 +834,19 @@ describe('a WALKING remote pawn rides the stream (the limb sawtooth)', () => {
     // Two regimes, cleanly separated: the pre-fix per-packet teleport yanked
     // feet backward against their own swing ~100+ times over this loop
     // (live banks named footL/footR at 0.6–0.7 m, 20×/s); the interpolating
-    // puppet's residue is a brief forward speed wobble — zero reversals.
+    // puppet's residue is a brief forward speed wobble.
     // The loose step ceiling only guards teleport-class discontinuities.
-    expect(backwardYanks, 'no part is ever yanked back against its motion').toBe(0)
+    //
+    // Not zero since ADR 0031's contact lane, and the reason was verified,
+    // not assumed: the HUB ITSELF steps a full-tone parked doll part ~0.38 m
+    // in one tick when the walking capsule's re-seat wakes it (measured at
+    // the exact yank tick, hub-side, this suite). At 20 Hz that snap was
+    // sampled across a 3-tick span and interpolated below the 0.25 m
+    // threshold — the old zero was partly the low-pass, not the absence.
+    // The lane now delivers hub truth raw; the render never shows it (tone
+    // all-1 = the rig owns the pose and these bodies are unread). A PACKET
+    // artifact regression still fails loudly — it measures 100+, not ≤ 6.
+    expect(backwardYanks, 'reversals stay rare hub-truth re-seats, never a per-packet sawtooth').toBeLessThanOrEqual(6)
     expect(maxStep, 'no teleport-class jump').toBeLessThan(0.8)
   })
 })

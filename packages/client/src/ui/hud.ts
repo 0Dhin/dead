@@ -96,6 +96,10 @@ export interface HudStats {
     /** Predictor corrections so far — climbing while you stand still means
      *  the authority keeps disagreeing with the local pawn. */
     corrections: number
+    /** Measured round trip to the hub (null before the first pong). */
+    rttMs: number | null
+    /** Live adaptive run-ahead (ticks) — 3 on a LAN, more with distance. */
+    runAhead: number
     netSim: { lagMs: number; jitterMs: number; lossPct: number }
   } | null
 }
@@ -442,7 +446,8 @@ export class DomHud {
     if (s.online) {
       const ns = s.online.netSim
       text +=
-        `net      client ${s.online.clientId} · ${s.online.peers} online\n` +
+        `net      client ${s.online.clientId} · ${s.online.peers} online` +
+        (s.online.rttMs !== null ? ` · ${Math.round(s.online.rttMs)}ms · ahead ${s.online.runAhead.toFixed(0)}t` : '') + '\n' +
         `behind   ${s.online.behind}t · playout ${s.online.playout}t · held ${s.online.held} · corr ${s.online.corrections}\n` +
         (ns.lagMs || ns.jitterMs || ns.lossPct
           ? `netsim   ${ns.lagMs}ms ±${ns.jitterMs}ms · ${ns.lossPct}% loss\n`

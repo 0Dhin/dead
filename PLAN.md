@@ -42,13 +42,31 @@ Ordered by what gates what, not by size.
 - [ ] **Joint-safe part quantization for the PAWN.** Protocol v7 retreated to
       exact f32 after v6 blew up live on jointed assemblies. Re-attempting it
       means kinematic remote bodies or assembly-relative encoding — an ADR's
-      worth of design, not a codec tweak.
+      worth of design, not a codec tweak. **Mostly mooted by ADR 0032** (the
+      doll is not on the wire while unread — a trimmed pawn is ~32 B, below
+      what quantizing 14 parts could reach); what remains is the sub-full-tone
+      window, where exact f32 stays the invariant.
       → `packages/engine/src/net/state.ts`, the post-mortem at the top
-- [ ] **Play it over the real internet.** Everything is localhost-verified —
-      including the MatchDO, which ran on `wrangler dev`, not on Cloudflare.
-      RTT, jitter and loss have never been in the loop, and the 100/115 m
-      interest radii and the input-lag wart in docs/netcode.md are both still
-      unmeasured against them. Two people in two cities is the test.
+- [ ] **Accept ADR 0032 (`trimPose` on by default).** Built, measured
+      (232 → 21.5 KiB/s per client at six players + contact lane), pinned by
+      `site/test/pose-trim.test.ts` — blocked only on watching the flinch
+      edge live (take a hit in front of somebody; does the moment read?).
+      Flipping the default is one line in `site/hub-config.ts` + the ADR's
+      status line.
+- [ ] **Play it over the real internet.** The latency-domain DESIGN gap is
+      closed: real players reported "all kinds of problems" and the cause
+      measured out as the fixed 3-tick run-ahead collapsing past ~66 ms RTT
+      (100 % of input frames late, 15–20 corrections/s — constant
+      rubber-banding). Protocol v9 adapts run-ahead and the op margin to the
+      measured connection ([ADR 0030](docs/decisions/0030-input-timing-adapts-to-the-measured-connection.md)),
+      pinned by `site/test/net-latency.test.ts` at 0–200 ms ± jitter — but
+      that is still a SIMULATED pipe (loss is now modeled too — TCP-shaped,
+      `site/test/close-quarters.test.ts`). Two people in two cities is the
+      test, the dev panel's `ping` readout and the `?netcap` flight recorder
+      (click the badge, send the JSON) are how they report it, and the
+      100/115 m interest radii remain unmeasured against real geography.
+      **Requires deploying `multiplayer` → `main` first** — the deployed
+      site has none of the 2026-08-17 playback fixes.
 
 ## 2 — Ship it
 
@@ -246,12 +264,10 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [ ] **Nobody shifts their weight.** Legs straight and parallel in every
       stance. Contrapposto is the cheapest remaining win on the whole figure
       and it is not weapon-specific.
-- [ ] **Let a replica SEE a reload.** The reload pose is holder-only, like
-      `hipW` and recoil: a teammate's reload is audible and invisible. The
-      derive path is fed the wielder's replicated animFlags and nothing of the
-      item's own, and `setAnim`'s contract says sim logic must never read
-      them — so this is an ADR, not a line.
-      → STATUS, "RELOAD, and the two collisions it was worth"
+- [x] **Let a replica SEE a reload.** Shipped as ADR 0031's item-flag derive
+      seam (`WielderCtx.itemFlags` — the gun's own replicated animFlags reach
+      the derive path); pinned by `site/test/reload-remote.test.ts`. This
+      entry predated the ship and was never checked off.
 - [ ] **The shove verb.** `STAGGER_IMPULSE`'s middle escalation shelf is
       unreachable by any shipped weapon, so a whole tier of reaction has never
       fired in play. Content, not framework.
