@@ -74,6 +74,24 @@ const STAND_PROBE = 1.4
  *  before it too lets go. */
 const DEATH_DRAIN = 55
 const CLUTCH_HOLD = 100
+/** …and how much of that drain a HEADSHOT keeps ([ADR 0033](../../../docs/decisions/0033-a-headshot-death-may-not-go-to-zero-tone.md)).
+ *
+ *  A headshot is "let go, not acted" — no press, and a limper drain than a
+ *  body death. It used to be a literal 0, and that was the bug: zero tone
+ *  makes `track` take world.ts's `relax` path (stiffness 1e-9, damping 0), so
+ *  every joint goes FREE on the death tick. A doll carrying forward momentum
+ *  into a free 13-box chain with hard angular limits pops on ground contact —
+ *  one solver step turning a 2 m/s forearm into 60-250 m/s and throwing the
+ *  corpse metres into the air. Measured on the shipped zombie, 8 seeds:
+ *  headshots launched 7/8 (worst 160.9 m/s, a part 3.20 m up half a second
+ *  after landing); chest and leg deaths 0/8.
+ *
+ *  0.5 is the first value that is fully clean (0/8, worst 6.5 m/s — a chest
+ *  death's own number). This is NOT a dial to shade: 0.25 is back to 6/8 and
+ *  179 m/s, and a fast ramp to zero measured WORSE than no fix at all
+ *  (318 m/s). The read survives because the press is what a body death's
+ *  gesture actually IS, and `wound === 0` still skips it. */
+const HEADSHOT_DRAIN = 0.5
 /** The UPRIGHT skip's chest requirement: folded deeper than this forward, the
  *  body is not "already up" whatever its head axis says, and the full route
  *  runs (see the route decision). */
@@ -485,12 +503,14 @@ export function ragdollBehavior(
   // presses, and the existing deadTicks timer (in ragdoll.ts) does the rest.
   if (deadTicks > 0) {
     enter(Phase.DEAD)
-    const drain = wound === 0 ? 0 : clamp(1 - st.phaseTicks / DEATH_DRAIN, 0, 1)
+    const drain =
+      clamp(1 - st.phaseTicks / DEATH_DRAIN, 0, 1) * (wound === 0 ? HEADSHOT_DRAIN : 1)
     const sprawl = dSin(st.writhePhase) < 0 ? mirrorPose(SPRAWL) : SPRAWL
     applyPose(ctx, sprawl, drain * 0.4, drain * 0.35, drain * 0.3, size)
-    // A HEADSHOT is instant: no press, no drain beat — the body is simply
-    // let go (the GTA read, and the anatomical one). Body wounds keep the
-    // mortal beat: the drain above plus the press below.
+    // A HEADSHOT is let go, not acted: no press, and half the drain (the
+    // GTA read, and the anatomical one — HEADSHOT_DRAIN says why it is half
+    // rather than none). Body wounds keep the whole mortal beat: the full
+    // drain above plus the press below.
     if (wound !== 0 && wound >= 0 && st.phaseTicks < CLUTCH_HOLD) {
       pressWound(ctx, wound, clamp(1 - st.phaseTicks / CLUTCH_HOLD, 0, 1))
     }
