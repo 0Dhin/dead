@@ -119,3 +119,54 @@ export function menuResponsive(frameW: number, frameH: number): { w: number; h: 
     scale,
   }
 }
+
+/**
+ * **The HUD barely scales, and the menu fills the screen. That difference is
+ * deliberate — but it was only ever an argument about BIG screens.**
+ *
+ * The two surfaces are read in opposite ways. A menu is read deliberately,
+ * standing still, and wants to own the screen, so it takes the full
+ * {@link uiScale}. A combat readout is caught at the EDGE of vision while you
+ * are looking at something else, and it is sized against the player's eye
+ * rather than against the window: a magazine count that grows with the monitor
+ * stops being peripheral and starts being furniture. Taking the full scale was
+ * tried and the HUD was better before it, so the readouts take a heavily
+ * damped share of the MAGNIFICATION.
+ *
+ * ── Why the damping is one-sided ──────────────────────────────────────────
+ *
+ * Read that argument again and every clause of it is about a screen that is
+ * BIGGER than the reference: furniture, the monitor, the 4K display. None of
+ * it says anything about a screen that is smaller, and applied downward it
+ * inverts into the opposite of what it wants. On a 390 px-tall landscape phone
+ * the scale is 0.5, but damped it lands at 0.85 — so the health readout keeps
+ * 71 of its 84 design pixels on a viewport less than half the reference
+ * height, and takes 18 % of the screen where a desktop gives it 9 %. The
+ * readout that was supposed to sit at the edge of vision is the largest thing
+ * on the screen, and the reticle covers two-fifths of the frame's height.
+ *
+ * That is the "health bar and ammo are too big on mobile" report, and it is
+ * this damping rather than the floor {@link uiScale} already fixed — the floor
+ * decides what a design pixel is worth, and then the HUD threw seventy percent
+ * of the answer away.
+ *
+ * So the damp applies to magnification only. Above the reference the HUD
+ * creeps up as it always did; below it the readouts take the FULL reduction,
+ * which is the one that puts a phone back at the screen fraction a desktop
+ * gets.
+ *
+ * **Nothing at or above scale 1 can move**, and on a DPR-1 screen `uiScale`
+ * floors at exactly 1, so the new branch is unreachable on every desktop,
+ * laptop and monitor at 1 device pixel per CSS pixel. A DPR-2 laptop with a
+ * viewport shorter than {@link REF_H} does move — by 1.7 % at 800 px, the
+ * remainder of the same correction the floor started — and that is the honest
+ * statement of the boundary rather than the flat "no desktop changes" the
+ * floor's own note claimed.
+ */
+const HUD_SCALE_DAMP = 0.3
+
+/** The scale the combat readouts take: damped upward, full downward. */
+export function hudScaleAt(frameH: number): number {
+  const k = uiScale(frameH)
+  return k >= 1 ? 1 + (k - 1) * HUD_SCALE_DAMP : k
+}

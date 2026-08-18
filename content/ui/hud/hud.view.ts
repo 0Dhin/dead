@@ -40,7 +40,7 @@ import {
   YAW_LEFT,
   YAW_RIGHT,
 } from '../layout/hud.view'
-import { uiScale } from '../layout/scale.view'
+import { hudScaleAt, uiScale } from '../layout/scale.view'
 import { settings } from '../settings/store.view'
 import { buildSettings } from '../settings/schema.view'
 import { crossRev, paintCrosshair } from './crosshair.view'
@@ -73,23 +73,12 @@ import { multiplayerTab } from '../menu/multiplayer.view'
 import type { MenuCameraRig } from '../menu/character.view'
 
 /**
- * **The HUD barely scales, and the menu fills the screen. That difference is
- * deliberate.**
- *
- * They are read in opposite ways. A menu is read deliberately, standing still,
- * and wants to own the screen — so it takes the full `uiScale`. A combat
- * readout is caught at the EDGE of vision while you are looking at something
- * else, and it is sized against the player's eye rather than against the
- * window: a magazine count that grows with the monitor stops being peripheral
- * and starts being furniture.
- *
- * Taking the full scale was tried and the HUD was better before it. So the
- * readouts take a heavily damped share — enough that a 4K display does not get
- * a postage stamp, nowhere near enough to change what the HUD feels like at
- * ordinary sizes, where it is within a few percent of its old fixed size.
+ * The combat readouts take {@link hudScaleAt} — the damped share of the screen
+ * scale — rather than the full `uiScale` the menu takes. The reasoning, and
+ * why the damp only applies to magnification, lives beside the policy in
+ * `layout/scale.view.ts` so the HUD and the menu cannot disagree about how big
+ * this screen is.
  */
-const HUD_SCALE_DAMP = 0.3
-const hudScaleAt = (fh: number): number => 1 + (uiScale(fh) - 1) * HUD_SCALE_DAMP
 
 /**
  * A readout anchored to a frame edge.

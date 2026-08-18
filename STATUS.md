@@ -47,16 +47,27 @@ unsettled UI question, and shipping a guess at it is worse than shipping
 neither. `pad.touched` stays false for a thumb, so aim assist, rumble and the
 Gamepad settings page do not fire for a finger.
 
-**Two mobile-only corrections, and both are one-sided by construction.** The UI
-scale floor was a flat 1, which pinned the interface at design size on a 390 px
-viewport — over twice the screen fraction a 940 px desktop gives it, the "much
-larger on mobile" report. The floor's own argument ("11 px at 0.47 scale is 5
-physical pixels") is about PHYSICAL pixels and only holds at DPR 1, so it is now
-`1 / min(dpr, PIXEL_RATIO_CAP)` — the same boundary, stated honestly. **At DPR 1
-that is arithmetically the old constant, so no desktop changes at any height**,
-and there is a test asserting exactly that. `PIXEL_RATIO_CAP` is exported from
-`render/view.ts` rather than copied, because it now bounds legibility as well as
+**The mobile UI is sized in two places, and both are now honest.** The scale
+floor was a flat 1, which pinned the interface at design size on a 390 px
+viewport — over twice the screen fraction a 940 px desktop gives it. The floor's
+own argument ("11 px at 0.47 scale is 5 physical pixels") is about PHYSICAL
+pixels and only holds at DPR 1, so it is now `1 / min(dpr, PIXEL_RATIO_CAP)` —
+the same boundary, stated honestly, and `PIXEL_RATIO_CAP` is exported from
+`render/view.ts` rather than copied because it now bounds legibility as well as
 fill rate.
+
+**That fixed the menu and left the readouts, which is what the report was
+about.** The HUD takes a damped share of the scale so a 4K monitor does not turn
+a magazine count into furniture — but the damp ran in BOTH directions, so on a
+phone at scale 0.5 the health and ammo panels landed at 0.85 and kept 71 of
+their 84 design pixels. They took 18 % of the frame's height against a desktop's
+9 %, and the reticle covered two-fifths of it. Every clause of the damp's own
+argument is about screens BIGGER than the reference, so it now applies to
+magnification only: above scale 1 the HUD creeps up as it always did, below it
+the readouts take the full reduction and land at 11 %. **Nothing at or above
+scale 1 moves, and a DPR-1 screen cannot reach the new branch at all** — a
+DPR-2 laptop shorter than 820 px moves by 1.7 %, which is the remainder of the
+floor's own correction rather than a new one.
 
 And a handheld **opens at the SHOULDER framing, not first person**. The orbit
 starts at distance 0 by design, and every way out is a device a phone lacks —
@@ -66,9 +77,10 @@ index, so a touch player who ever gets a cycle button steps to WIDE exactly as a
 pad does. Desktop keeps the 0.
 
 **Unwatched on real hardware.** 14 tests pin the arithmetic
-(`packages/client/test/touch.test.ts`) and 3 pin the display rules; whether the
-split, the radius and the sensitivity feel right in a hand is a phone job, and
-no phone has held it.
+(`packages/client/test/touch.test.ts`), 3 pin the display rules and 6 pin the
+scale policy (`site/test/ui-layout.test.ts`, which asserts the phone fraction
+and the desktop no-op); whether the split, the radius and the sensitivity feel
+right in a hand is a phone job, and no phone has held it.
 
 > **Mind the `&&` in `npm test`.** The six suites are chained, so the first red
 > suite aborts the rest: a red client suite hides body, server, ui and the whole

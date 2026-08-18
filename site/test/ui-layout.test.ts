@@ -21,7 +21,7 @@ import {
   dragTo,
   SCROLL_THUMB_MIN,
 } from '../../content/ui/layout/menu.view'
-import { MENU_FILL, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
+import { MENU_FILL, hudScaleAt, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
 import { ammoLayout, vitalsLayout, HUD_SIZE } from '../../content/ui/layout/hud.view'
 
 /**
@@ -116,6 +116,14 @@ describe('the menu sizes itself to the screen', () => {
       }
     }
 
+    const withDprValue = <T,>(dpr: number, fn: () => T): T => {
+      let out!: T
+      withDpr(dpr, () => {
+        out = fn()
+      })
+      return out
+    }
+
     it('leaves DESKTOP EXACTLY where it was', () => {
       // The load-bearing assertion of the whole change. At DPR 1 the floor is
       // 1/1 — arithmetically the constant it replaced — so no desktop, laptop
@@ -152,6 +160,45 @@ describe('the menu sizes itself to the screen', () => {
           expect(physical, `dpr ${dpr}`).toBeGreaterThanOrEqual(1)
         })
       }
+    })
+
+    it('shrinks the READOUTS on a phone, not just the menu', () => {
+      // The floor decides what a design pixel is worth; the HUD's damp then
+      // decides how much of that answer the readouts take. Damped in BOTH
+      // directions it took 30 %, so the health panel sat at 0.85 on a viewport
+      // whose scale is 0.5 — the "health bar and ammo are too big" report,
+      // which the floor alone did not reach.
+      withDpr(3, () => {
+        expect(hudScaleAt(390)).toBe(uiScale(390))
+        expect(hudScaleAt(390)).toBe(0.5)
+        // What it used to be, so a re-damped version cannot creep back.
+        expect(hudScaleAt(390)).toBeLessThan(0.85)
+      })
+    })
+
+    it('gives the readouts the screen fraction a desktop gets', () => {
+      // The actual complaint is a FRACTION, not a scale: on 844×390 the health
+      // panel took 18 % of the frame's height against a desktop's 9 %, and the
+      // reticle covered two-fifths of it. Both readouts must now land within a
+      // quarter of the desktop share.
+      const desktop = withDprValue(1, () => hudScaleAt(940) / 940)
+      const phone = withDprValue(3, () => hudScaleAt(390) / 390)
+      expect(phone / desktop, 'readouts still oversized on a phone').toBeLessThan(1.25)
+      // And the reticle, which takes the same scale, stops dominating.
+      const cross = withDprValue(3, () => HUD_SIZE.crosshair.h * hudScaleAt(390))
+      expect(cross / 390, 'crosshair eats the phone screen').toBeLessThan(0.25)
+    })
+
+    it('leaves every DPR-1 screen bit-identical', () => {
+      // The one-sidedness, by construction: at DPR 1 the floor is 1, so
+      // `uiScale` never goes below it and the new branch is unreachable. The
+      // damped magnification above 1 is untouched.
+      withDpr(1, () => {
+        for (const [, fh] of SIZES) {
+          expect(hudScaleAt(fh), `height ${fh}`).toBe(1 + (uiScale(fh) - 1) * 0.3)
+          expect(hudScaleAt(fh), `height ${fh}`).toBeGreaterThanOrEqual(1)
+        }
+      })
     })
   })
 
