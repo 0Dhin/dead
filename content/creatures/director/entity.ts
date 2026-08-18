@@ -1,18 +1,21 @@
 import { BODY, dCos, dSin, defineEntity, qRotate, type Ctx, type V3 } from '@schizo/engine'
-import { HORDE_PACE, HORDE_POP, HORDE_SECTORS, Pace, hordeBand, nominalPop, sectorKey, sectorKeyAt, sectorPop, type HordeSpawnParams } from '../kit'
+import { HORDE_PACE, HORDE_POP, HORDE_SECTORS, Pace, WAVE_VARIANTS, WAVE_PAUSE_TICKS, WAVE_START, hordeBand, sectorKey, sectorKeyAt, sectorPop, type HordeSpawnParams } from '../kit'
 
 /**
  * THE DIRECTOR — the horde's population and its pacing, in one bodyless
  * entity (docs/horde.md phase 2; Michael Booth, *The AI Systems of Left 4
- * Dead*, GDC 2009).
+ * Dead*, GDC 2009), now dressed as COD Zombies ROUNDS.
  *
  * Everything else in this repo makes a body cheaper. This decides whether the
  * body exists — the only lever that bounds a world you can walk across
  * forever, and, not incidentally, the one that makes a horde feel endless.
- * Valve's headline number is **thirty** common infected alive at once, in a
- * game nobody describes as sparse: the endlessness is spawn pressure and
- * recycling, and the population underneath it is small, bounded, and follows
- * you around.
+ *
+ * THE WAVE SHAPE, and why it replaced the standing top-up: a maintained
+ * population has no on-ramp and no off-ramp — the first ten seconds are the
+ * full intensity of minute ten. Waves are the classic fix: a discrete round
+ * with a quota, a clear, and a breather. The L4D pacing machinery below is
+ * KEPT — it still reads pressure and still decides how FAST spawns arrive —
+ * but how MANY arrive is now the wave's quota, not the maintenance target.
  *
  * IT HAS NO PARTS. It is a mind, not a thing: it never collides, never draws,
  * never streams a transform. The engine is content with that — an entity is
@@ -53,8 +56,10 @@ const TWO_PI = 6.283185307179586
 const inWarehouse = (x: number, z: number): boolean => x > -22 && x < 22 && z > -62 && z < -22
 
 interface DirectorState {
-  /** Population to maintain — a spawn param, so `?horde=N` still means what
-   *  it says out loud. */
+  /** Population ceiling — a spawn param, so `?horde=N` still means what it
+   *  says out loud. In wave mode it is a SAFETY cap, not a quota: the wave's
+   *  own quota is `waveTarget`, and this only stops the total alive from
+   *  climbing past the tick budget on a wave bigger than it. */
   target: number
   cd: number
   pace: Pace
@@ -63,6 +68,25 @@ interface DirectorState {
   /** Bodies placed so far: the morph stride, so a director-fed crowd is as
    *  varied as a bootstrap-placed one. */
   made: number
+  /** Current wave number (the wave SPAWNING or in flight). Bumped the instant
+   *  a wave clears, so during the pause it already names the incoming wave —
+   *  the COD "ROUND 3" card that appears while the map is still empty. */
+  wave: number
+  /** Bodies the current wave will place in total (sum of variant counts). */
+  waveTarget: number
+  /** Bodies of the current wave currently alive (measured each tick). */
+  waveAlive: number
+  /** Kills inferred THIS wave — the clear condition alongside the queue. */
+  waveKills: number
+  /** Remaining bodies of this wave to place, as variant indices round-robined
+   *  at wave start. Empty queue + zero alive = the wave is over. */
+  spawnQueue: number[]
+  /** Alive count per variant last tick, for kill inference (below). */
+  prevByDef: number[]
+  /** Ticks of breather left before the next wave's first body. */
+  pauseCd: number
+  /** Player score: Σ variant.points over every inferred kill. */
+  points: number
 }
 
 const fr = (n: number): number => n - Math.floor(n)
@@ -74,17 +98,50 @@ const pressedIds = new Set<number>()
  *  filled on ticks that actually spawn. */
 const occupied = new Map<number, number>()
 
+/**
+ * A wave's spawn order: every variant's quota for `wave`, INTERLEAVED by
+ * round-robin rather than shuffled. Deterministic with no rng spend (the
+ * queue is built in `state()`, where there is no ctx), and a wave reads as a
+ * mix from its first body — tinies and tanks walk out beside the normals
+ * instead of arriving as a second act.
+ */
+function buildWaveQueue(wave: number): { queue: number[]; total: number } {
+  const counts = WAVE_VARIANTS.map((v) => v.count(wave))
+  const total = counts.reduce((a, b) => a + b, 0)
+  const queue: number[] = []
+  // Bounded loop: at most `total` productive iterations, one per placement.
+  for (let n = 0; queue.length < total && n < total * 4; n++) {
+    const i = n % WAVE_VARIANTS.length
+    if (counts[i]! > 0) {
+      counts[i]!--
+      queue.push(i)
+    }
+  }
+  return { queue, total }
+}
+
 export default defineEntity({
   hubDriven: true,
   parts: {},
-  state: (params) => ({
-    target: typeof params.target === 'number' ? params.target : HORDE_POP.target,
-    cd: 0,
-    pace: Pace.BUILD_UP,
-    paceT: 0,
-    intensity: 0,
-    made: 0,
-  }),
+  state: (params) => {
+    const { queue, total } = buildWaveQueue(WAVE_START)
+    return {
+      target: typeof params.target === 'number' ? params.target : HORDE_POP.target,
+      cd: 0,
+      pace: Pace.BUILD_UP,
+      paceT: 0,
+      intensity: 0,
+      made: 0,
+      wave: WAVE_START,
+      waveTarget: total,
+      waveAlive: 0,
+      waveKills: 0,
+      spawnQueue: queue,
+      prevByDef: WAVE_VARIANTS.map(() => 0),
+      pauseCd: 0,
+      points: 0,
+    }
+  },
 
   onTick(ctx: Ctx) {
     const st = ctx.state as unknown as DirectorState
@@ -143,6 +200,57 @@ export default defineEntity({
     for (let i = 0; i < px.length; i++) goals.push([px[i]!, 0, pz[i]!])
     ctx.setFlowGoals(goals)
 
+    // --- THE WAVE LEDGER. Kills are INFERRED, not reported: a script cannot
+    // read another entity's state, so nobody can be asked "did you just die".
+    // What the director CAN see are entity counts per def name — and any drop
+    // in a variant's count that wasn't back-filled by a spawn (spawns show up
+    // as `prev <= current` and simply re-baseline) is a body that ceased to
+    // exist this tick. In wave mode those losses are kills, not retirements:
+    // wave zombies are born marked at the team, so the self-retirement path
+    // only fires when the pawns themselves have gone walkabout — a corner the
+    // approximation can absorb.
+    let waveAlive = 0
+    for (let vi = 0; vi < WAVE_VARIANTS.length; vi++) {
+      const c = ctx.entityIds(WAVE_VARIANTS[vi]!.defName).length
+      waveAlive += c
+      const prev = st.prevByDef[vi] ?? 0
+      if (c < prev) {
+        const deaths = prev - c
+        st.waveKills += deaths
+        st.points += deaths * WAVE_VARIANTS[vi]!.points
+      }
+      st.prevByDef[vi] = c
+    }
+    st.waveAlive = waveAlive
+
+    // --- THE WAVE CLOCK. A wave is over when its queue is empty AND its last
+    // body is down. The wave number bumps AT THE CLEAR — so it names the
+    // incoming wave through the pause, exactly like the round card — and the
+    // fresh queue is built when the pause expires. The `pauseCd !== 0` term
+    // is the latch: without it the clear condition stays true through the
+    // whole breather (queue still empty, still zero alive) and the wave
+    // counter free-runs to infinity.
+    if (st.pauseCd > 0) {
+      st.pauseCd--
+      if (st.pauseCd === 0) {
+        const next = buildWaveQueue(st.wave)
+        st.spawnQueue = next.queue
+        st.waveTarget = next.total
+        st.waveKills = 0
+      }
+      return // the breather: nobody arrives, everything above still ran
+    }
+    if (st.spawnQueue.length === 0 && waveAlive === 0) {
+      st.wave++
+      st.pauseCd = WAVE_PAUSE_TICKS
+      return
+    }
+
+    // HEAL NOTE (deferred): the COD rule "full heal at round start" wants to
+    // write the pawn's health — but a script cannot touch another entity's
+    // state, and the engine has no signal lane for it. When one exists, the
+    // hook is exactly here, on the pause-expiry edge above.
+
     // --- INTENSITY. Rises with the crowd on you, and does NOT decay while
     // anything is still engaging — that is what makes a long fight read as
     // long instead of quietly relaxing underneath you (see HordePace for why
@@ -188,119 +296,59 @@ export default defineEntity({
         break
     }
 
-    // --- POPULATION. Relaxing keeps a FLOOR rather than emptying the map:
-    // calm should read as a valley, never as an abandoned world.
-    // The band is the retirement distance: everything the director counts is
-    // something a body would not retire from, so the two rules cannot fight
-    // (a narrower band would spawn replacements for bodies still alive at its
-    // edge, and the population would climb forever).
-    const band = hordeBand(st.target, pop)
-    const band2 = band * band
+    // --- SPAWN CADENCE. The band is the retirement distance: everything the
+    // director counts is something a body would not retire from, so the two
+    // rules cannot fight.
     const pressing = st.pace === Pace.BUILD_UP || st.pace === Pace.SUSTAIN
     if (st.cd > 0) {
       st.cd--
       return
     }
     // Charge the cooldown HERE, not after the census below. Every early
-    // return past this point — "enough alive", "nowhere to put one" — used to
-    // skip it, leaving `cd` at zero so the census ran every tick instead of
-    // every sixth. It is the healthy case, so it was the common one.
-    st.cd = pop.spawnPeriod
+    // return past this point — "wave done spawning", "nowhere to put one" —
+    // used to skip it, leaving `cd` at zero so the census ran every tick
+    // instead of every sixth. It is the healthy case, so it was the common
+    // one. A relaxed pace triples the interval instead of stopping outright:
+    // the wave still walks in, it just doesn't lean on you.
+    st.cd = pressing ? pop.spawnPeriod : pop.spawnPeriod * 3
+
+    // Nothing left of this wave to place — the clear check at the top handles
+    // the clock; from here down is placement only.
+    if (st.spawnQueue.length === 0) return
+
     // THE HARD CAP FIRST — L4D's `z_common_limit`, which is a ceiling on
-    // bodies ALIVE, not on bodies near you. Without it the two halves of the
-    // population flow race: driving across the map fills the band ahead while
-    // the bodies behind are still walking to their marks and have not retired
-    // yet, so the total climbs. Measured in the `driving` bench scene: 270
-    // alive against a target of 200, sustained. The band census below decides
-    // whether MORE are wanted; this decides whether any may exist at all.
-    if (ctx.entityIds('zombie').length >= st.target) return
-
-    // HOW MANY THIS GROUND HOLDS (kit.ts `nominalPop`) — the ledger's primary
-    // term, and `target` is now a CEILING rather than a quota. Standing
-    // somewhere thin means the world maintains fewer bodies around you, and
-    // that is the whole difference between a horde and a spawn ring.
-    //
-    // Why this rather than the per-spot sector gate alone, which was the first
-    // shape and does NOT work on its own: bodies walk toward you. Within a
-    // minute of spawning they have left their birth sectors and piled up near
-    // the pawn, the ring sectors read empty again, and the gate happily refills
-    // them — so on thin ground the population climbed straight back to
-    // `target`. Occupancy is measured where bodies ARE (it has to be: a script
-    // cannot read another entity's state, so nobody can be asked where they
-    // were born), and the fix is to bound the TOTAL by the ground rather than
-    // to chase each body's provenance.
-    //
-    // MAX over pawns, not the union of their bands: for one player it is
-    // exact, and for a split team it under-counts the ground two separated
-    // bands cover, which errs toward fewer bodies — the safe direction for a
-    // tick budget. The census below counts a body in ANY pawn's band, so the
-    // two are consistent about who is in play.
-    let ground = 0
-    for (let i = 0; i < px.length; i++) {
-      const n = nominalPop(px[i]!, pz[i]!, band)
-      if (n > ground) ground = n
-    }
-    const want = Math.min(Math.round(st.target * (pressing ? 1 : pop.relaxFloor)), ground)
-
-    // THE ACTIVE SET, and this is the correction that makes the whole thing
-    // work: count only bodies inside the band around the TEAM, never the
-    // world's total. A count of the world says "two hundred alive, nothing to
-    // do" while all two hundred stand half a kilometre behind you — measured
-    // exactly that, live, before this line existed. L4D calls the same idea
-    // the Active Area Set: population is created and destroyed as the band
-    // moves, and what is outside it is not population, it is scenery waiting
-    // to retire.
-    // Only ever asks a yes/no question — "are there enough" — so it stops
-    // counting the moment the answer is yes, which is nearly every tick once
-    // the population is healthy. Full scans then happen only when something
-    // has actually gone missing.
-    let alive = 0
-    for (const id of ctx.entityIds('zombie')) {
-      if (alive >= want) return
-      const cap = ctx.body({ entityId: id, part: 'body' })
-      if (!cap) continue
-      const q = cap.position()
-      for (let i = 0; i < px.length; i++) {
-        const dx = q[0] - px[i]!
-        const dz = q[2] - pz[i]!
-        if (dx * dx + dz * dz <= band2) {
-          alive++
-          break
-        }
-      }
-    }
-    if (alive >= want) return
+    // bodies ALIVE, not on bodies near you. In wave mode `target` is that
+    // ceiling and nothing more: the wave's quota decides how many SPAWN, this
+    // decides whether any more may EXIST right now.
+    if (waveAlive >= st.target) return
 
     // THE POPULATION LEDGER (kit.ts `sectorPop`): we are going to spawn, so
     // now — and only now — find out how the living are spread over the ground.
     // A sector that already holds its share gets no more, which is what makes
     // the crowd a property of PLACE instead of a ring that follows you.
     //
-    // A second full pass over the same ids, deliberately: the census above
-    // stops early in the healthy case ("enough alive, nothing to do"), which is
-    // nearly every tick, and paying for occupancy there would move this cost
-    // onto the ticks that were free. Here we have already established the
-    // population is short, so the walk was happening anyway.
-    //
     // Nothing is stored between ticks. Occupancy is re-derived from live
     // positions every time, so a body that retires frees its slot with no
     // event, no bookkeeping and nothing to leak — see the HordeSectors note.
     occupied.clear()
-    for (const id of ctx.entityIds('zombie')) {
-      const cap = ctx.body({ entityId: id, part: 'body' })
-      if (!cap) continue
-      const q = cap.position()
-      const k = sectorKeyAt(q[0], q[2])
-      occupied.set(k, (occupied.get(k) ?? 0) + 1)
+    for (const v of WAVE_VARIANTS) {
+      for (const id of ctx.entityIds(v.defName)) {
+        const cap = ctx.body({ entityId: id, part: 'body' })
+        if (!cap) continue
+        const q = cap.position()
+        const k = sectorKeyAt(q[0], q[2])
+        occupied.set(k, (occupied.get(k) ?? 0) + 1)
+      }
     }
 
-    const budget = Math.min(pop.spawnBurst, want - alive)
+    const budget = Math.min(pop.spawnBurst, st.spawnQueue.length)
     for (let i = 0; i < budget; i++) {
       // Round-robin the team so a split party is fed evenly rather than
       // whoever happens to be first in the entity map.
       const a = st.made % px.length
       const spot = findSpot(ctx, pawns, px[a]!, pz[a]!, pfx[a]!, pfz[a]!)
       if (spot === null) break
+      const variant = WAVE_VARIANTS[st.spawnQueue.shift()!]!
       // Book the slot immediately: a burst places two bodies in one tick and
       // the second must see the first, or a sector with one place left takes
       // both of them.
@@ -313,13 +361,7 @@ export default defineEntity({
       const height = 0.9 + 0.22 * fr(n * 0.618033988749895)
       const girth = 0.9 + 0.32 * fr(n * 0.754877666246693)
       const arm = 1 + 0.14 * fr(n * 0.569840290998053)
-      // A MOB ARRIVES KNOWING ROUGHLY WHERE YOU ARE — the difference between
-      // a horde and ambience, and it does not come free from spawning near
-      // somebody. Our zombies see 12 m (`SENSE_RANGE`); the spawn band is
-      // 52-78 m. Watched live: a crowd placed correctly around a player just
-      // MILLED, because nothing told it anything, and forty seconds later the
-      // nearest was still 35 m out wandering. L4D spawns a mob and points it
-      // at the survivors; the `mark` param is that instruction, and it rides
+      // A MOB ARRIVES KNOWING ROUGHLY WHERE YOU ARE — the `mark` param rides
       // the spawn op like the morph does, so it costs no new capability and
       // no reading of anybody else's state. They walk in, then acquire you
       // themselves at sight range — arriving as a wave rather than a queue.
@@ -328,7 +370,7 @@ export default defineEntity({
         mark: [px[a]!, pz[a]!],
         band: st.target,
       }
-      ctx.spawn('zombie', { pos: [spot[0], BODY.capsuleHalf * height + 0.05, spot[2]], params })
+      ctx.spawn(variant.defName, { pos: [spot[0], BODY.capsuleHalf * height + 0.05, spot[2]], params })
     }
   },
 })

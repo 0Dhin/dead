@@ -129,6 +129,10 @@ export class DomHud {
   private ammo!: HTMLDivElement
   private ammoKey: number | null = null
   private setSlot!: HTMLDivElement
+  private waveEl!: HTMLDivElement
+  private waveVal: number | null = null
+  private pointsEl!: HTMLDivElement
+  private pointsVal: number | null = null
 
   constructor() {
     const style = document.createElement('style')
@@ -230,6 +234,17 @@ export class DomHud {
       .hud-ammo.reloading { opacity: .45; }
       .hud-ammo .n { font-size: 22px; font-weight: 600; line-height: 1; }
       .hud-ammo .u { font-size: 11px; color: #8fa3af; margin-left: 3px; }
+
+      /* Wave/points: top-center. */
+      .hud-wave { top: 10px; left: 50%; transform: translateX(-50%);
+                  display: none; color: #eef4f8; font-variant-numeric: tabular-nums; }
+      .hud-wave.show { display: block; }
+      .hud-wave .w { font-size: 11px; color: #8fa3af; letter-spacing: .08em; margin-right: 6px; }
+      .hud-wave .n { font-size: 18px; font-weight: 600; }
+      .hud-points { top: 34px; left: 50%; transform: translateX(-50%);
+                    display: none; color: #dfe8ee; font-variant-numeric: tabular-nums; }
+      .hud-points.show { display: block; }
+      .hud-points .n { font-size: 14px; }
     `
     document.head.appendChild(style)
 
@@ -245,6 +260,10 @@ export class DomHud {
     this.health.innerHTML = `<span class="n">100</span><span class="u">hp</span>`
     this.ammo = this.el('hud hud-ammo')
     this.ammo.innerHTML = `<span class="n">7</span><span class="u">/7</span>`
+    this.waveEl = this.el('hud hud-wave')
+    this.waveEl.innerHTML = `<span class="w">WAVE</span><span class="n">1</span>`
+    this.pointsEl = this.el('hud hud-points')
+    this.pointsEl.innerHTML = `<span class="n">0</span>`
   }
 
   /** Ammo readout — null hides it (nothing wielded). */
@@ -317,6 +336,22 @@ export class DomHud {
     this.wheelText = text
     this.wheel.classList.toggle('show', text !== null)
     if (text !== null) this.wheel.textContent = text
+  }
+
+  /** Wave readout — null hides it (no director). */
+  setWave(w: number | null): void {
+    if (w === this.waveVal) return
+    this.waveVal = w
+    this.waveEl.classList.toggle('show', w !== null)
+    if (w !== null) (this.waveEl.lastElementChild as HTMLElement).textContent = String(w)
+  }
+
+  /** Player points readout. */
+  setPoints(p: number | null): void {
+    if (p === this.pointsVal) return
+    this.pointsVal = p
+    this.pointsEl.classList.toggle('show', p !== null)
+    if (p !== null) (this.pointsEl.firstElementChild as HTMLElement).textContent = String(p)
   }
 
   private buildSidebar(): void {

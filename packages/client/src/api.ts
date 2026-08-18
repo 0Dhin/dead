@@ -103,6 +103,8 @@ export interface HudState {
   /** The wielded weapon's magazine; null = nothing wielded
    *  or the weapon keeps no ammo. */
   ammo: { mag: number; size: number; reloading: boolean } | null
+  wave: number | null
+  points: number | null
 }
 
 /**

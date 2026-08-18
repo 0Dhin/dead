@@ -24,6 +24,8 @@ export class DefaultHud implements Hud {
     h.setSpeed(state.speedKmh)
     h.setHealth(state.health)
     h.setAmmo(state.ammo)
+    h.setWave(state.wave)
+    h.setPoints(state.points)
     if (state.hitPulse !== null) h.damagePulse(state.hitPulse)
     if (state.help !== this.lastHelp) {
       this.lastHelp = state.help
