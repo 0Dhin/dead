@@ -1324,8 +1324,8 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         weaponEnt && magHud.mag !== undefined
           ? { mag: magHud.mag, size: magHud.magSize ?? magHud.mag, reloading: (magHud.reload ?? 0) > 0 }
           : null,
-      wave: world.entities.get(world.entityIds('director')[0]!)?.state?.wave ?? null,
-      points: world.entities.get(world.entityIds('director')[0]!)?.state?.points ?? null,
+      wave: (() => { for (const ent of world.entities.values()) if (ent.defName === 'director') return (ent.state as { wave?: number } | undefined)?.wave ?? null; return null; })(),
+      points: (() => { for (const ent of world.entities.values()) if (ent.defName === 'director') return (ent.state as { points?: number } | undefined)?.points ?? null; return null; })(),
     })
     requestAnimationFrame(frame)
   }
