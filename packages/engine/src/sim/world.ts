@@ -744,6 +744,8 @@ export class SimWorld {
       | 'onLocalRagdoll'
       | 'onLocalHitRequest'
       | 'onLocalDetach'
+      | 'onHeldScriptSpawn'
+      | 'onHeldScriptDespawn'
       | 'onDefAdded'
     >,
   ): void {

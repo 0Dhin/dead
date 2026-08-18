@@ -161,6 +161,15 @@ export class LocalAuthority implements Authority {
     const identityOf = opts.pawn?.identity
 
     world.reconfigure({
+      // Mirror the hub: a held script's spawn/despawn must go through the
+      // sequencer. Island-take claims a zombie the moment it touches you, so
+      // wave-death `ctx.despawn()` is held — without this hook it is refused.
+      onHeldScriptSpawn: (def, at, owner) => {
+        seq.spawn(def, at.pos, at.rot, owner, at.params)
+      },
+      onHeldScriptDespawn: (id) => {
+        seq.submit({ t: 'despawn', id })
+      },
       onLocalTake: (id) => {
         const ent = world.entities.get(id)
         if (ent) seq.submit({ t: 'claim', id, holder: clientId, seq: ent.authSeq + 1 })

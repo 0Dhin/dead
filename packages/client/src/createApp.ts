@@ -1403,8 +1403,18 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         weaponEnt && magHud.mag !== undefined
           ? { mag: magHud.mag, size: magHud.magSize ?? magHud.mag, reloading: (magHud.reload ?? 0) > 0 }
           : null,
-      wave: (() => { for (const ent of world.entities.values()) if (ent.defName === 'director') { const s = ent.state as any; console.log('[HUD] director state', s); return s?.wave ?? null; } console.log('[HUD] director NOT FOUND'); return null; })(),
-      points: (() => { { const census: Record<string, number> = {}; for (const ent of world.entities.values()) census[ent.defName] = (census[ent.defName] || 0) + 1; console.log('[HUD] entity census', JSON.stringify(census)); } for (const ent of world.entities.values()) if (ent.defName === 'director') return (ent.state as { points?: number } | undefined)?.points ?? null; return null; })(),
+      wave: (() => {
+        for (const ent of world.entities.values()) {
+          if (ent.defName === 'director') return (ent.state as { wave?: number } | undefined)?.wave ?? null
+        }
+        return null
+      })(),
+      points: (() => {
+        for (const ent of world.entities.values()) {
+          if (ent.defName === 'director') return (ent.state as { points?: number } | undefined)?.points ?? null
+        }
+        return null
+      })(),
     })
     requestAnimationFrame(frame)
   }
