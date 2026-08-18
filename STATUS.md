@@ -2261,8 +2261,11 @@ noise reads as uniform, because a 95 m band averages ~110 independent draws,
 so a 128 m district sets the mood and a 16 m sector jitters inside it (**3.4×
 near-field spread**; walking 400 m north swings the 40 m count 23 → 64). The
 per-spot sector gate does NOT work alone: bodies vacate their birth sectors
-within a minute, so the TOTAL has to be bounded where bodies ARE. Depletion is
-deliberately not built — killing here is a 10 s dirt nap and a rise.
+within a minute, so the TOTAL has to be bounded where bodies ARE. **Depletion
+is now real**: killing was a 10 s dirt nap and a rise, and a killed body now
+stays killed and leaves the world (below). The ceiling still refills the
+ground ahead of you, so the horde is still endless — what changed is that the
+plaza behind you stays cleared.
 
 **Limbs come off** ([ADR 0015](docs/decisions/0015-a-limb-is-a-row-in-a-table.md)).
 A drawn limb is a row in the rig's bone table, a physical one is a row in the
@@ -2274,8 +2277,7 @@ the entire render half, because the rig blends a tracked bone toward its doll
 part by 1 − tone. Nothing in the renderer learned what a severed limb is. The
 limb comes from GEOMETRY, not `hit.part`: an upright doll is ray-invisible, so
 a bullet hits the capsule. Whole limbs only; a lethal headshot always
-decapitates. **It is the horde's only permanent progress** — you cannot kill
-them for good; you can take them apart.
+decapitates.
 
 Three traps, all hit first ([ADR 0015](docs/decisions/0015-a-limb-is-a-row-in-a-table.md)
 has them in full): a detach is an **OP**, so a limb treated as debris the tick
@@ -2284,6 +2286,29 @@ guard had to learn about severed lanes, or one lost arm keeps that body's doll
 awake for life on exactly the bodies a player shoots at; and `onLocalDetach`
 was wired for nobody who needed it — the same hole `onLocalHitRequest` had,
 for the third time.
+
+**The dead stay dead, and what comes off them goes.** Both were leaks, and the
+same one seen twice: a corpse rose after 10 s, and a severed limb lay where it
+landed for as long as the body it came off survived. Both are now on one clock
+— **land, lie, go** — written once (`retire` in the zombie's entity.ts) and
+called from two places, because a corpse and an arm are the same problem at
+different scales. The counter only advances while the parts are SLOW, so the
+five seconds start when the thing comes to REST rather than when it died: a
+body still rolling down a bank holds at 0. Then it sinks 2.4 m over 1.6 s. A
+corpse `ctx.despawn()`s at the bottom, which is the only removal that gives the
+solver and the renderer anything back; a limb cannot (only whole entities
+despawn) so it buries itself and **sleeps**, which costs the solver nothing.
+
+**It is a SINK, not a fade**, and that is a scope decision rather than a taste
+one. Per-instance opacity would mean a transparent material on the instanced
+prim pools — every body in the world, at horde counts, for a two-second effect
+— and it is framework altitude besides. `setPosition` is already content's.
+Two traps: the collision groups have to be re-asserted **every tick and after
+`driveDoll`**, because `deriveSevered` hands a debris part its collisions back
+on every tick it runs, and a one-shot write is overwritten before the step
+(a limb then sinks half-way and sits in the floor); and `deadTicks` still has
+to be a real tick count rather than 0, since `deadTicks > 0` is what tells the
+doll this is a corpse rather than a knockdown that should get up.
 
 **A ruined leg drags, and every body walks differently.** The same ledger read
 as a gradient instead of a threshold: a damaged leg drags before it comes off

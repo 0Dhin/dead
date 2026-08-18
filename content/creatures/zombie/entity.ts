@@ -23,6 +23,7 @@ import {
   ELBOW_K,
   PAWN_FILTER,
   PAWN_GROUP,
+  SEVER_PARTS,
   SHOULDER_K,
   armFwd,
   bend,
@@ -74,9 +75,14 @@ const ZOMBIE_TUNING: PawnTuning = {
   ...DEFAULT_PAWN_TUNING,
   // Same precision contract as this world's pawn: a brain shot ends it.
   HEADSHOT_LETHAL: true,
-  // The corpse timer doubles as the rise-again clock: 10 s down, long enough
-  // to loot past it, short enough that a cleared plaza never stays cleared.
-  RESPAWN_TICKS: 600,
+  // **A zombie killed here STAYS killed.** This was 600 — a 10 s dirt nap and
+  // a rise, which made a cleared plaza refill itself and was the horde's
+  // stated design (docs/horde.md). It is now past any life a corpse can have,
+  // because the corpse is retired by CORPSE_* below long before this could
+  // fire. The number is not dead code: `deadTicks > 0` is what tells the doll
+  // this is a CORPSE rather than a knockdown (doll.ts — a knockdown recovers
+  // and gets up, a corpse never tries), so it has to be a real tick count.
+  RESPAWN_TICKS: 216000,
 }
 
 // --- Dismemberment (ADR 0015). The hit-zone bands, shared with the damage
@@ -97,6 +103,43 @@ const LEG_LY = -0.2 // …and below which it is a leg
  * Anything that misses lands on the torso, so nothing is ever lost.
  */
 const ARM_LATERAL = 0.6
+
+// --- What happens to the dead, and to the parts that come off them -------
+//
+// The horde's cost is bodies, and until now nothing here ever stopped being
+// one: a corpse rose after 10 s and a severed limb lay on the floor for as
+// long as the body it came off survived. Both are now on a clock, and the
+// clock is the same three beats — LAND, LIE, GO — because they are the same
+// problem seen twice.
+//
+// GOING is a SINK, not a fade. A fade needs per-instance opacity on the
+// instanced prim pools and a transparent material for every body in the
+// world (render/pools.ts + cel.ts, framework altitude, and transparency is
+// not free at horde counts). A sink needs `setPosition`, which content
+// already has. It is also what the games this one is descended from do, and
+// at a corpse's scale it reads the same: the body settles, keeps settling,
+// and is not there any more.
+
+/** m/s below which a thing counts as having LANDED. Generous: a corpse on a
+ *  slope creeps, and waiting for a true zero means waiting forever. */
+const REST_SPEED = 0.4
+/** Ticks a corpse lies where it fell before it goes. 5 s — long enough to
+ *  read what you did to it, short enough that a firefight does not leave a
+ *  field of them. */
+const CORPSE_LINGER = 300
+/** …and for a limb, which is smaller, more numerous, and less interesting to
+ *  look at once it has stopped moving. */
+const LIMB_LINGER = 180
+/** Ticks the sink itself takes. Slow enough not to read as a pop, quick
+ *  enough that the body is gone before you have looked back at it. */
+const SINK_TICKS = 96
+/** m to sink. Past the thickest floor a body can land on, so nothing is ever
+ *  left with its shoulder above a step. */
+const SINK_DEPTH = 2.4
+/** m per tick, precomputed — the sink is applied incrementally rather than
+ *  from a stored landing height, so it needs no per-part state to remember
+ *  where it started. */
+const SINK_STEP = SINK_DEPTH / SINK_TICKS
 /**
  * Damage one limb absorbs before it comes off.
  *
@@ -321,7 +364,16 @@ type ZombieState = PlayerState & {
   gazeCd: number // thinks until the next full gaze (-1 = never gazed: stagger me)
   gaze: number // last gaze's answer: 1 = the mark was visible
   ranks: number // …and how many bodies it stood behind (the crowd LOD's depth)
-  limb: Record<string, number> // damage per severable joint (ADR 0015) — survives the rise
+  limb: Record<string, number> // damage per severable joint (ADR 0015)
+  /** Ticks this corpse has spent at rest. 0 while alive OR while still
+   *  tumbling; past CORPSE_LINGER it is sinking, and past + SINK_TICKS it is
+   *  gone. One counter for the whole lifecycle, so there is one thing to
+   *  read when asking how far along a body is. */
+  gone: number
+  /** The same counter per severed JOINT, keyed as `limb` is. A limb that is
+   *  still rolling does not advance, which is what makes the linger start
+   *  when it LANDS rather than when it came off. */
+  limbGone: Record<string, number>
 }
 
 /** tan(22.5°): 8-way bucketing without atan2 (D1) — same slopes damage.ts
@@ -335,6 +387,63 @@ const octantOf = (fwd: number, right: number): number => {
   if (fwd >= 0) return right >= 0 ? 1 : 7
   return right >= 0 ? 3 : 5
 }
+
+/**
+ * LAND, LIE, GO — one beat of a thing's retirement, for one set of parts.
+ *
+ * Returns the advanced counter. The caller owns where it is stored, which is
+ * the only difference between a corpse (one counter on the state) and a
+ * severed limb (one per joint) — the arithmetic is identical, so it is
+ * written once.
+ *
+ * The counter only advances while the parts are SLOW, which is what makes
+ * "after it lands" the trigger rather than "after it was killed": a body
+ * still rolling down a bank, or one a truck is shunting, holds at 0 and its
+ * five seconds start when it comes to rest.
+ *
+ * **The collision groups are re-asserted every tick, and that is deliberate
+ * rather than defensive.** `driveDoll` re-derives them from replicated state
+ * on every tick it runs (doll.ts `deriveSevered` for debris, the stagger
+ * regime for a corpse), so a one-shot write here would be overwritten before
+ * the step. Running AFTER `driveDoll` and writing every tick is the documented
+ * contract for these mutators (ctx.ts: "re-derive it every tick from
+ * replicated state"), not a fight with it.
+ */
+function retire(ctx: Ctx, parts: readonly string[], t: number, linger: number): number {
+  let fastest = 0
+  for (const name of parts) {
+    const cap = ctx.part(name)
+    const v = cap.velocity()
+    const sp = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+    if (sp > fastest) fastest = sp
+  }
+  // Still moving: it has not landed, so nothing is counting yet.
+  if (t === 0 && fastest > REST_SPEED * REST_SPEED) return 0
+  const next = t + 1
+  if (next <= linger) return next
+  const sunk = next - linger
+  for (const name of parts) {
+    const cap = ctx.part(name)
+    // Nothing to collide with on the way down, or the floor it is sinking
+    // through stops it and the sink stalls half-buried.
+    cap.setCollisionGroups(DOLL_GROUP, 0)
+    if (sunk <= SINK_TICKS) {
+      const p = cap.position()
+      cap.setPosition([p[0], p[1] - SINK_STEP, p[2]])
+      cap.setVelocity([0, 0, 0])
+    } else {
+      // Under, and done: a slept body costs the solver nothing (ctx.ts), which
+      // is the whole point of the exercise for a limb that cannot be despawned
+      // on its own — only a whole entity can.
+      cap.sleep()
+    }
+  }
+  return next
+}
+
+/** Every doll part, once, at module scope — the corpse sinks all of them and
+ *  the list is the framework's rather than a copy of it here. */
+const DOLL_PART_NAMES: readonly string[] = Object.keys(dollParts())
 
 export default defineEntity({
   // Non-holder replicas puppet the whole doll from the hub's stream, exactly
@@ -414,8 +523,11 @@ export default defineEntity({
       gaze: 0,
       ranks: 0,
       /** Damage each severable limb has taken, keyed by the JOINT that cuts it
-       *  (ADR 0015). Deliberately NOT reset by the rise-again: see `LIMB_HP`. */
+       *  (ADR 0015). Nothing resets it: there is no rise-again to reset it
+       *  ACROSS any more, and a limb's damage is permanent within one life. */
       limb: {} as Record<string, number>,
+      gone: 0,
+      limbGone: {} as Record<string, number>,
     }
   },
 
@@ -533,6 +645,23 @@ export default defineEntity({
     // The standing doll shadows the capsule every tick, first — same contract
     // as pawn.ts, so the ragdoll return below is covered.
     driveDoll(ctx, st, 0)
+
+    // Whatever has come OFF this body is on its own clock, whether the body
+    // is still walking around or lying next to it. After `driveDoll`, so the
+    // group writes in `retire` are the ones the step sees.
+    for (const joint of st.doll.severed) {
+      const parts = SEVER_PARTS[joint]
+      if (parts === undefined) continue
+      const t = st.limbGone[joint] ?? 0
+      // Buried and slept: nothing left to do but hold it there, since
+      // `deriveSevered` hands its collisions back every tick.
+      if (t > LIMB_LINGER + SINK_TICKS) {
+        for (const name of parts) ctx.part(name).setCollisionGroups(DOLL_GROUP, 0)
+        continue
+      }
+      st.limbGone[joint] = retire(ctx, parts, t, LIMB_LINGER)
+    }
+
     if (st.doll.mode === 1) {
       // Down (crash or corpse): physics owns the body; the rig draws the doll.
       ctx.setAnim(AnimState.RAGDOLL, 0, 0)
@@ -560,7 +689,20 @@ export default defineEntity({
       // body the director could be spending in front of you instead. Guarded
       // on a pawn EXISTING (nearest stays Infinity in an empty world, which
       // would otherwise retire the entire horde).
-      if (nearest !== Infinity && nearest > st.band) ctx.despawn()
+      if (nearest !== Infinity && nearest > st.band) {
+        ctx.despawn()
+        return
+      }
+      // THE CORPSE ITSELF, once it is a corpse rather than a knockdown —
+      // `health === 0` is the difference, since a body knocked flat by a truck
+      // is in this same block and is going to get up.
+      if (st.health === 0) {
+        st.gone = retire(ctx, DOLL_PART_NAMES, st.gone, CORPSE_LINGER)
+        // Under the floor and out of the world. A whole entity CAN retire
+        // itself, so a corpse does not need the limb's sleep-and-hold: it
+        // stops costing anything at all, which is the actual saving here.
+        if (st.gone > CORPSE_LINGER + SINK_TICKS) ctx.despawn()
+      }
       return
     }
     const body = ctx.part('body')

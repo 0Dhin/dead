@@ -193,7 +193,7 @@ describe('zombie (behavior, solo)', () => {
     expect(gap(), `closed on the driver (from ${d0.toFixed(1)}m)`).toBeLessThan(4)
   }, 60_000)
 
-  it('a headshot drops it, and it rises again with full health', async () => {
+  it('a headshot drops it, and it STAYS down', async () => {
     const { world, seq } = await setup()
     const z = seq.spawn('zombie', [0, 0.9, 0], qIdent(), 0)
     world.step(seq.drain())
@@ -216,10 +216,18 @@ describe('zombie (behavior, solo)', () => {
     world.step()
     expect(st.doll.mode, 'the doll owns the corpse').toBe(1)
 
-    // The dirt nap (RESPAWN_TICKS 600) ends with it back on its feet, refilled.
-    for (let t = 0; t < 700; t++) world.step()
-    expect(st.doll.mode, 'rose again').toBe(0)
-    expect(st.health).toBe(100)
-    expect(posOf(world, z)[1], 'standing, not lying').toBeGreaterThan(0.6)
+    // This used to be a 10 s dirt nap that ended with it back on its feet and
+    // refilled — the horde's answer to depletion. It is now an ending: the
+    // corpse lies, sinks and leaves the world (site/test/corpse.test.ts pins
+    // the timeline). What this one holds is the half that matters at the point
+    // of the kill: walk well past the old 600-tick rise and it has neither
+    // stood up nor healed on any tick along the way.
+    for (let t = 0; t < 700; t++) {
+      if (!world.entities.get(z)) break
+      expect(st.health, `healed at tick ${t}`).toBe(0)
+      expect(st.doll.mode, `rose again at tick ${t}`).toBe(1)
+      world.step()
+    }
+    expect(world.entities.get(z), 'the corpse never left the world').toBeUndefined()
   }, 30_000)
 })
