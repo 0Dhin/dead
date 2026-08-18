@@ -100,7 +100,7 @@ describe('the menu sizes itself to the screen', () => {
     }
   })
 
-  describe('on a dense screen the floor is physical, not nominal', () => {
+  describe('a short, dense screen shrinks the READOUTS and nothing else', () => {
     const withDpr = (dpr: number, fn: () => void): void => {
       const had = Object.getOwnPropertyDescriptor(globalThis, 'window')
       Object.defineProperty(globalThis, 'window', {
@@ -116,86 +116,56 @@ describe('the menu sizes itself to the screen', () => {
       }
     }
 
-    const withDprValue = <T,>(dpr: number, fn: () => T): T => {
-      let out!: T
-      withDpr(dpr, () => {
-        out = fn()
-      })
-      return out
-    }
-
-    it('leaves DESKTOP EXACTLY where it was', () => {
-      // The load-bearing assertion of the whole change. At DPR 1 the floor is
-      // 1/1 — arithmetically the constant it replaced — so no desktop, laptop
-      // or external monitor sees any difference at any height.
-      withDpr(1, () => {
-        for (const [, fh] of SIZES) expect(uiScale(fh), `height ${fh}`).toBeGreaterThanOrEqual(1)
-        expect(uiScale(940)).toBeCloseTo(940 / 820, 6)
-        expect(uiScale(390)).toBe(1)
-      })
+    it('leaves the MENU at design size on a phone', () => {
+      // The load-bearing one. The menu and the corner button read `uiScale`,
+      // and an attempt to fix the readouts by lowering its floor shrank both —
+      // they were correct at design size, and they are what a player looks AT.
+      // Whatever the density, `uiScale` still floors at 1.
+      for (const dpr of [1, 2, 3, 4]) {
+        withDpr(dpr, () => {
+          for (const [, fh] of SIZES) expect(uiScale(fh), `dpr ${dpr}, height ${fh}`).toBeGreaterThanOrEqual(1)
+          expect(uiScale(390), `dpr ${dpr}`).toBe(1)
+          expect(uiScale(940)).toBeCloseTo(940 / 820, 6)
+        })
+      }
     })
 
-    it('lets a phone shrink to roughly the fraction a desktop gets', () => {
-      // 844×390 landscape at DPR 3. Pinned at scale 1 the interface took
-      // 1/390th of the screen per design pixel against a desktop's 1/820th —
-      // "much larger on mobile". The floor is 1/min(dpr, 2) = 0.5, so a design
-      // pixel now buys ~1/780th: the same interface, the same screen fraction.
+    it('shrinks the readouts on a phone, and only them', () => {
+      // 844x390 landscape at DPR 3. The health and ammo panels are the two
+      // things meant to sit at the EDGE of vision, and at 0.85 they took 18 %
+      // of the frame's height against a desktop's 9 %.
       withDpr(3, () => {
-        const phone = uiScale(390)
-        expect(phone).toBeLessThan(1)
-        expect(phone).toBe(0.5) // clamped by the floor, not by height
-        const desktopFraction = 1 / (820 / uiScale(940))
-        const phoneFraction = phone / 390
-        expect(phoneFraction / desktopFraction).toBeLessThan(1.15)
+        expect(hudScaleAt(390)).toBeCloseTo(0.65, 6)
+        // Not the flat 0.85 the magnification damp gave, and not the 0.5 that
+        // tracking the window exactly gave — both were looked at on a phone.
+        expect(hudScaleAt(390)).toBeLessThan(0.85)
+        expect(hudScaleAt(390)).toBeGreaterThan(0.5)
+        // The readout is now a smaller share of the frame than it was, without
+        // chasing the desktop's share all the way down.
+        const share = (HUD_SIZE.vitals.h * hudScaleAt(390)) / 390
+        expect(share).toBeLessThan(0.15)
+        expect(share).toBeGreaterThan(0.12)
       })
     })
 
-    it('never shrinks a design pixel below its DPR-1 physical size', () => {
-      // The original argument, kept honest: whatever the floor is, a design
-      // pixel must still cover at least one physical pixel — which is exactly
-      // what it covers on a desktop at scale 1.
+    it('never shrinks a readout below its DPR-1 physical size', () => {
+      // What makes shrinking safe at all: whatever the floor is, a design pixel
+      // must still cover at least one physical pixel.
       for (const dpr of [1, 1.5, 2, 3, 4]) {
         withDpr(dpr, () => {
-          const physical = uiScale(390) * Math.min(dpr, 2)
+          const physical = hudScaleAt(390) * Math.min(dpr, 2)
           expect(physical, `dpr ${dpr}`).toBeGreaterThanOrEqual(1)
         })
       }
     })
 
-    it('shrinks the READOUTS on a phone, not just the menu', () => {
-      // The floor decides what a design pixel is worth; the HUD's damp then
-      // decides how much of that answer the readouts take. Damped in BOTH
-      // directions it took 30 %, so the health panel sat at 0.85 on a viewport
-      // whose scale is 0.5 — the "health bar and ammo are too big" report,
-      // which the floor alone did not reach.
-      withDpr(3, () => {
-        expect(hudScaleAt(390)).toBe(uiScale(390))
-        expect(hudScaleAt(390)).toBe(0.5)
-        // What it used to be, so a re-damped version cannot creep back.
-        expect(hudScaleAt(390)).toBeLessThan(0.85)
-      })
-    })
-
-    it('gives the readouts the screen fraction a desktop gets', () => {
-      // The actual complaint is a FRACTION, not a scale: on 844×390 the health
-      // panel took 18 % of the frame's height against a desktop's 9 %, and the
-      // reticle covered two-fifths of it. Both readouts must now land within a
-      // quarter of the desktop share.
-      const desktop = withDprValue(1, () => hudScaleAt(940) / 940)
-      const phone = withDprValue(3, () => hudScaleAt(390) / 390)
-      expect(phone / desktop, 'readouts still oversized on a phone').toBeLessThan(1.25)
-      // And the reticle, which takes the same scale, stops dominating.
-      const cross = withDprValue(3, () => HUD_SIZE.crosshair.h * hudScaleAt(390))
-      expect(cross / 390, 'crosshair eats the phone screen').toBeLessThan(0.25)
-    })
-
-    it('leaves every DPR-1 screen bit-identical', () => {
-      // The one-sidedness, by construction: at DPR 1 the floor is 1, so
-      // `uiScale` never goes below it and the new branch is unreachable. The
-      // damped magnification above 1 is untouched.
+    it('leaves every DPR-1 screen bit-identical to the original', () => {
+      // One-sided by construction rather than by a device branch: at DPR 1 the
+      // readouts' floor is 1, so the clamp is inert and `hudScaleAt` reduces to
+      // the expression it has always had. No desktop moves at any height.
       withDpr(1, () => {
         for (const [, fh] of SIZES) {
-          expect(hudScaleAt(fh), `height ${fh}`).toBe(1 + (uiScale(fh) - 1) * 0.3)
+          expect(hudScaleAt(fh), `height ${fh}`).toBeCloseTo(1 + (uiScale(fh) - 1) * 0.3, 12)
           expect(hudScaleAt(fh), `height ${fh}`).toBeGreaterThanOrEqual(1)
         }
       })

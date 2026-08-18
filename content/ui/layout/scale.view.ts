@@ -42,41 +42,29 @@ const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.m
 const REF_H = 820
 
 /**
- * **The floor, and that is the important half of this file.**
+ * **The floor is 1, and that is the important half of this file.**
  *
- * Below the reference height the UI does not shrink *below legibility* — it
- * shows fewer rows at full size instead. Scaling down freely is the intuitive
- * move and it is wrong: an 11 px tracked micro-cap at 0.47 scale is 5 physical
- * pixels, which is not small type, it is no type at all. A short screen has
- * less room, and the honest answer to less room is less content, not
- * illegible content.
+ * Below the reference height the UI does NOT shrink — it shows fewer rows at
+ * full size instead. Scaling down is the intuitive move and it is wrong: an
+ * 11 px tracked micro-cap at 0.47 scale is 5 physical pixels, which is not
+ * small type, it is no type at all. A short screen has less room, and the
+ * honest answer to less room is less content, not illegible content.
  *
- * ── The correction: that argument is about PHYSICAL pixels ────────────────
+ * ── This was lowered to `1 / min(dpr, CAP)` for a phone, and put back ──────
  *
- * "5 physical pixels" is only true at 1 device pixel per CSS pixel. A phone
- * draws 2 or 3, so the same 0.47 scale puts that cap at 10–15 physical pixels
- * — legible, and the floor of a flat 1 was never protecting it. What the flat
- * floor did instead was pin the interface at design size on a 390 px-tall
- * viewport, where it occupies well over twice the fraction of the screen it
- * does on a 940 px desktop. That is the "much larger on mobile" report, and it
- * is this constant.
+ * The report behind that change was "the UI is much larger on mobile", and it
+ * was read as a statement about the whole interface. It was not: the things
+ * that were too large were the HEALTH and AMMO readouts, and lowering the
+ * shared floor to reach them dragged the start menu and the corner button down
+ * with them — which were both correct at design size and are what a player
+ * actually reads, standing still, with the world paused behind them.
  *
- * So the floor is expressed the way the argument always meant it: **a design
- * pixel may never be physically smaller than it is on a DPR-1 screen at scale
- * 1.** `1 / dpr` is exactly that boundary, bounded by the same
- * {@link PIXEL_RATIO_CAP} the renderer uses, because pixels it does not draw
- * cannot make type legible.
- *
- * **On a desktop this is arithmetically identical to the old constant** —
- * `dpr` is 1, so the floor is 1 — which is the point: the fix reaches only
- * screens that are both short and dense, i.e. phones.
+ * So the floor is a flat 1 again and this function is exactly what it was
+ * before that attempt. The correction lives in {@link hudScaleAt}, which is
+ * the only surface the report was ever about. `PIXEL_RATIO_CAP` moved down
+ * there with it.
  */
-const minScale = (): number => {
-  // Headless (the layout tests) has no window and no pixels; DPR 1 is both the
-  // honest default and the desktop case the old constant encoded.
-  const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1
-  return 1 / Math.min(dpr, PIXEL_RATIO_CAP)
-}
+const MIN_SCALE = 1
 /** And a ceiling, so a 4K display gets a large interface rather than a
  *  cartoon one. */
 const MAX_SCALE = 2.4
@@ -107,7 +95,7 @@ const MAX_DESIGN_W = 1600
 /** The scale every surface shares. One policy, so the HUD and the menu can
  *  never disagree about how big this screen is. */
 export function uiScale(frameH: number): number {
-  return clamp(frameH / REF_H, minScale(), MAX_SCALE)
+  return clamp(frameH / REF_H, MIN_SCALE, MAX_SCALE)
 }
 
 /** The menu's design space and magnification for a viewport. */
@@ -122,7 +110,7 @@ export function menuResponsive(frameW: number, frameH: number): { w: number; h: 
 
 /**
  * **The HUD barely scales, and the menu fills the screen. That difference is
- * deliberate — but it was only ever an argument about BIG screens.**
+ * deliberate — and the mobile correction belongs HERE, not in `uiScale`.**
  *
  * The two surfaces are read in opposite ways. A menu is read deliberately,
  * standing still, and wants to own the screen, so it takes the full
@@ -130,43 +118,58 @@ export function menuResponsive(frameW: number, frameH: number): { w: number; h: 
  * are looking at something else, and it is sized against the player's eye
  * rather than against the window: a magazine count that grows with the monitor
  * stops being peripheral and starts being furniture. Taking the full scale was
- * tried and the HUD was better before it, so the readouts take a heavily
- * damped share of the MAGNIFICATION.
+ * tried and the HUD was better before it, so the readouts take a damped share.
  *
- * ── Why the damping is one-sided ──────────────────────────────────────────
+ * That is also why "the UI is too big on mobile" is a statement about this
+ * function alone. The menu and the corner button were right at design size —
+ * they are what a player looks AT. It was the health bar and the magazine
+ * count, the two things meant to sit at the edge of vision, that took 18 % of
+ * a phone's frame height against a desktop's 9 %.
  *
- * Read that argument again and every clause of it is about a screen that is
- * BIGGER than the reference: furniture, the monitor, the 4K display. None of
- * it says anything about a screen that is smaller, and applied downward it
- * inverts into the opposite of what it wants. On a 390 px-tall landscape phone
- * the scale is 0.5, but damped it lands at 0.85 — so the health readout keeps
- * 71 of its 84 design pixels on a viewport less than half the reference
- * height, and takes 18 % of the screen where a desktop gives it 9 %. The
- * readout that was supposed to sit at the edge of vision is the largest thing
- * on the screen, and the reticle covers two-fifths of the frame's height.
+ * ── Why there are two damps ───────────────────────────────────────────────
  *
- * That is the "health bar and ammo are too big on mobile" report, and it is
- * this damping rather than the floor {@link uiScale} already fixed — the floor
- * decides what a design pixel is worth, and then the HUD threw seventy percent
- * of the answer away.
- *
- * So the damp applies to magnification only. Above the reference the HUD
- * creeps up as it always did; below it the readouts take the FULL reduction,
- * which is the one that puts a phone back at the screen fraction a desktop
- * gets.
- *
- * **Nothing at or above scale 1 can move**, and on a DPR-1 screen `uiScale`
- * floors at exactly 1, so the new branch is unreachable on every desktop,
- * laptop and monitor at 1 device pixel per CSS pixel. A DPR-2 laptop with a
- * viewport shorter than {@link REF_H} does move — by 1.7 % at 800 px, the
- * remainder of the same correction the floor started — and that is the honest
- * statement of the boundary rather than the flat "no desktop changes" the
- * floor's own note claimed.
+ * The 0.3 damp was written for screens BIGGER than the reference — every
+ * clause of its argument is furniture, the monitor, the 4K display. Applied
+ * downward it inverts: at 0.3 a phone's readouts kept 71 of their 84 design
+ * pixels on a viewport less than half the reference height. Applied at full
+ * strength it overshoots the other way — that was shipped, looked at, and
+ * reads as too small. So the two directions are two numbers, which is the
+ * honest shape: they were never one decision.
  */
 const HUD_SCALE_DAMP = 0.3
 
-/** The scale the combat readouts take: damped upward, full downward. */
+/**
+ * How much of a SHORT screen's reduction the readouts take. Tuned by looking
+ * at it on a phone, which is the only instrument for this: 0.3 (the
+ * magnification damp, applied downward) left them at 0.85 and visibly
+ * oversized; 1.0 (tracking the window exactly) put them at 0.5 and read as too
+ * small. 0.7 lands the health panel at 14 % of a 390 px frame's height,
+ * between the two, and is the number to turn if it wants to move again.
+ */
+const HUD_SHRINK_DAMP = 0.7
+
+/**
+ * The legibility floor, and it applies to the READOUTS only.
+ *
+ * A design pixel may never be physically smaller than it is on a DPR-1 screen
+ * at scale 1 — `1 / dpr`, bounded by the same {@link PIXEL_RATIO_CAP} the
+ * renderer uses, because pixels it does not draw cannot make type legible.
+ * That is what makes shrinking safe here at all: at 0.5 on a 3× phone an 11 px
+ * tracked micro-cap is still 16 physical pixels.
+ *
+ * On a DPR-1 screen this is 1, so the clamp below is inert and `hudScaleAt`
+ * reduces to the expression it has always had.
+ */
+const hudMinScale = (): number => {
+  // Headless (the layout tests) has no window and no pixels; DPR 1 is both the
+  // honest default and the desktop case.
+  const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1
+  return 1 / Math.min(dpr, PIXEL_RATIO_CAP)
+}
+
+/** The scale the combat readouts take: damped hard upward, gently downward,
+ *  and never below the physical legibility floor. */
 export function hudScaleAt(frameH: number): number {
-  const k = uiScale(frameH)
-  return k >= 1 ? 1 + (k - 1) * HUD_SCALE_DAMP : k
+  const k = clamp(frameH / REF_H, hudMinScale(), MAX_SCALE)
+  return k >= 1 ? 1 + (k - 1) * HUD_SCALE_DAMP : 1 + (k - 1) * HUD_SHRINK_DAMP
 }
