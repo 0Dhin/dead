@@ -145,6 +145,7 @@ export default defineEntity({
 
   onTick(ctx: Ctx) {
     const st = ctx.state as unknown as DirectorState
+    console.log('[DIRECTOR] tick', 'wave=', st.wave, 'pauseCd=', st.pauseCd, 'queue=', st.spawnQueue.length, 'alive=', st.waveAlive, 'kills=', st.waveKills, 'points=', st.points)
     const pop = HORDE_POP
     const pace = HORDE_PACE
 
