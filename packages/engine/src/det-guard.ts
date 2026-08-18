@@ -16,7 +16,10 @@ export const BANNED =
 
 /** The domain rule by filename: view.ts / *.view.ts are render domain and
  *  exempt from the sim scan (they may use free Math — they never tick). */
-export const isViewFile = (p: string): boolean => p.endsWith('/view.ts') || p.endsWith('.view.ts')
+export const isViewFile = (p: string): boolean => {
+  const n = p.replace(/\\/g, '/')
+  return n.endsWith('/view.ts') || n.endsWith('.view.ts')
+}
 
 /** Blank comments (keeping line numbers) so prose mentioning Math.sin doesn't
  *  trip the guard, and honor a same-line `det-ok` opt-out. */
