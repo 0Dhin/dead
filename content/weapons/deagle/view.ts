@@ -2,16 +2,64 @@ import { box, cylinder, qAxisAngle } from '@schizo/engine'
 import type { ViewDef } from '@schizo/client/def'
 import { BLACK, BLACK_DEEP, STEEL, STEEL_DARK, TORCH_TINT, WeaponFlags } from '../kit'
 import { ACTION_FIRE, ACTION_RELOAD } from './entity'
+import modelUrl from './combatPistol.glb?url'
 import fireUrl from './fire.wav?url'
 import reloadUrl from './reload.wav?url'
 
 /**
- * The deagle's looks: a ~16-prim two-tone build — stainless slide assembly
- * over a black frame — as a static skin riding the hidden sim box. Cylinders
- * are y-axis prims — barrel/bore carry a 90° x-rot onto the muzzle axis. Grip
- * children (panels, mag base) parent to the grip so they inherit its rake.
+ * The gun's looks: the COMBAT PISTOL, as a GLB skin over the same hidden sim
+ * box. It replaces a ~16-prim two-tone build — stainless slide over a black
+ * frame — which was a good prim gun and is not a modelled one.
+ *
+ * ── The fit, and how it was arrived at ───────────────────────────────────
+ *
+ * Geometrically, not by eye, because the two frames disagree about
+ * everything. The model is authored barrel-along-+X with the grip hanging
+ * -Y; the sim box (entity.ts) is muzzle--Z, sights-+Y, origin at the collider
+ * centre. So the rotation is a quarter turn about +Y, which sends +X to -Z
+ * and leaves up alone.
+ *
+ * The offset is then solved rather than dialled: the model's `Gun_Muzzle`
+ * node sits at (0.100, 0.029, -0.016) in its own space, which the rotation
+ * carries to (-0.016, 0.029, -0.100), and `MUZZLE` — where entity.ts starts
+ * every shot ray, tracer and flash — is (0, 0.052, -0.185). The offset is the
+ * difference. **That alignment is the one that has to be right**: a gun whose
+ * drawn barrel does not end where the bullets leave is wrong in a way players
+ * read instantly, and it is the thing a nudged-by-eye placement gets wrong.
+ *
+ * Scale is 1 and that is not a coincidence — the model is 0.196 m from
+ * backstrap to muzzle, which is a real pistol. The sim box is 0.31 m long
+ * because a collider is generous, not because the gun was.
+ *
+ * `hideParts` is the box; there are no other parts.
+ *
+ * ── What it does when it fires ───────────────────────────────────────────
+ *
+ * The GLB carries its own `EmoteShoot` — slide cycling, hammer, trigger — and
+ * it runs off `ACTION_FIRE`, the SAME edge the bang already plays on. One
+ * trigger pull, one sequence bump, and the sound and the slide are the same
+ * event on every replica by construction rather than by two clocks agreeing.
+ *
+ * The reload clip that shipped in the asset is deliberately not here, and is
+ * stripped from the GLB rather than merely unreferenced.
  */
 export default {
+  /**
+   * THE PRIM BUILD STAYS, and stops being drawn.
+   *
+   * It is not dead weight. The rig is what PLACES a held weapon — seated in
+   * the chest frame in third person (ADR 0024), in camera space in first
+   * (ADR 0025) — and it only runs for an entity that declares one; without it
+   * the model would ride the raw streamed transform and be plainly wrong in
+   * first person. The bones are also the gun's only headless SHAPE, which is
+   * what `site/test/first-person.test.ts` and `pistol-hold.test.ts` measure
+   * to know it is in frame and clear of the near plane. And it is still the
+   * load-time fallback: prims draw until the GLB resolves, which is the model
+   * skin's contract.
+   *
+   * So `models.ts` hides the bones through the rig once the skin binds — they
+   * are posed and measurable, and drawn at zero scale.
+   */
   rig: {
     pose: 'static',
     hideParts: ['body'],
@@ -55,6 +103,13 @@ export default {
       torch: { geom: cylinder(0.07, 0.014), pivot: [0, -0.052, -0.15], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: BLACK_DEEP },
       torchLens: { geom: cylinder(0.008, 0.011), pivot: [0, -0.052, -0.19], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: TORCH_TINT },
     },
+  },
+  model: {
+    src: modelUrl,
+    hideParts: [],
+    rot: qAxisAngle([0, 1, 0], Math.PI / 2),
+    offset: [0.0155, 0.023, -0.085],
+    clips: { [ACTION_FIRE]: 'EmoteShoot' },
   },
   // The flashlight beam (F latch → the gun's own animFlags bit — every
   // replica lights up for free, vehicle-lamp pattern / ADR 0011: built once,

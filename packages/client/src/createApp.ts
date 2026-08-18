@@ -111,6 +111,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // (ViewDef.lamps → LampBeam); tint-only groups don't touch it.
   const lamps = new LampSync(pools, views, view.scene)
   const models = new ModelSync(view.scene, views, pools)
+  // A GLB weapon is drawn where the RIG placed it (chest mount / first-person
+  // viewmodel), not where its body streams — see RigRenderer.drawnRoot.
+  models.useRig(rig)
   const avatars = new AvatarSync(view.scene, views, rig)
   const audio = new AudioSync(view.scene, views, view.camera)
   const spins = new SpinSync(pools, views)
@@ -991,7 +994,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     spins.frame(world) // before pools.frame — overrides are read by writeMatrix
     wheels.frame(world, dt)
     pools.frame(alpha, world.bodies.values(), dt)
-    models.frame(world, alpha) // after pools — shares its interpolation + spin overrides
+    models.frame(world, alpha, dt) // after pools — shares its interpolation + spin overrides
     lamps.frame(world, alpha) // alpha: a beam samples the pose its lens is drawn at
     vehicleFx.frame(world, dt) // FIRST: shared per-vehicle slip + tire-heat, read below
     emitters.frame(world, dt, vehicleFx) // burnout smoke + exhaust + backfire, heat-driven

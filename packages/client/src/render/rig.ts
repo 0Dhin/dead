@@ -252,6 +252,43 @@ export class RigRenderer {
   /** Entities whose rig is not drawn (own pawn in first person). */
   readonly hiddenEntities = new Set<number>()
   /**
+   * THE DRAWN ROOT of a static-rig entity, published for `models.ts`.
+   *
+   * A wielded weapon is not drawn where its body streams. The sim pins the
+   * gun to the hand, and then the rig SEATS it — in the chest frame in third
+   * person (ADR 0024: the streamed pin hangs off the capsule, and the
+   * shoulder it wants is on the drawn chest, which bobs and leans away from
+   * it), or in CAMERA space in first person (ADR 0025). A prim-bone weapon
+   * gets all of that for free because its bones compose off `mRoot`.
+   *
+   * A GLB weapon would not: a model skin rides `sampleBodyPose`, i.e. the raw
+   * streamed transform, so it would sit in the pinned position and ignore
+   * both placements — visibly wrong in first person, subtly wrong in third.
+   *
+   * So the rig publishes the matrix it drew from and the model binder prefers
+   * it. Same shape as `avatarBones` and for the same reason: the fact lives
+   * where it is computed, and whoever needs it asks.
+   *
+   * Stamped with the frame it was written on, because it is only meaningful
+   * for an entity the rig posed THIS frame — a weapon that stopped being
+   * wielded must fall back to its body pose rather than freeze at the last
+   * place it was held.
+   */
+  private drawnRoot = new Map<number, { m: THREE.Matrix4; frameNo: number }>()
+
+  /** The transform the rig drew this entity from this frame, or null. */
+  drawnRootOf(entityId: number): THREE.Matrix4 | null {
+    const d = this.drawnRoot.get(entityId)
+    return d && d.frameNo === this.frameNo ? d.m : null
+  }
+
+  private publishRoot(entityId: number): void {
+    let d = this.drawnRoot.get(entityId)
+    if (!d) this.drawnRoot.set(entityId, (d = { m: new THREE.Matrix4(), frameNo: 0 }))
+    d.m.copy(this.ctx.mRoot)
+    d.frameNo = this.frameNo
+  }
+  /**
    * Entities whose body is drawn by ANOTHER backend — a VRM avatar
    * (`render/avatar.ts`). Their prims never draw, unconditionally.
    *
@@ -941,6 +978,10 @@ export class RigRenderer {
           this.ctx.mRoot.compose(this.ctx.vA, this.ctx.qB, this.ctx.vS.set(1, 1, 1))
         }
       }
+      // Whatever placed this thing — free-lying body, worn socket, chest
+      // mount, first-person viewmodel — `mRoot` is now where it is DRAWN, and
+      // a GLB skin needs exactly that. See `drawnRoot`.
+      this.publishRoot(ent.id)
       // A static bone's local matrix has no animation inputs — compose each
       // one once and reuse it every frame (performance.md's known cleanup).
       // Only the root moves: the body for a free-lying item, the socket for

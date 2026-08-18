@@ -346,6 +346,23 @@ export interface ModelSkin {
   scale?: number
   offset?: V3
   rot?: Q4
+  /**
+   * The model's OWN animation clips, played one-shot on an action edge:
+   * `{ [AnimAction id]: 'ClipName' }`.
+   *
+   * For a model that animates ITSELF — a pistol's slide cycling, a hatch
+   * opening. That is a different thing from the rig, which animates a
+   * skeleton the renderer builds and poses procedurally, and the two do not
+   * meet: the clip moves nodes inside the GLB while the whole model keeps
+   * riding its part's replicated transform.
+   *
+   * Fires on the same lane a one-shot sound does (`ent.animActionSeq`
+   * bumping via `ctx.triggerAnim`), so a gun's bang and its slide are the
+   * SAME edge on every replica and cannot drift apart. One-shot only —
+   * `LoopOnce`, clamped — because that is what an action lane means; a
+   * looping model animation would key off state, and no case has wanted one.
+   */
+  clips?: Record<number, string>
 }
 
 /** Derived state handed to a loop emitter's `drive` each frame — facts
