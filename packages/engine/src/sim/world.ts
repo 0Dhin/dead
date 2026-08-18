@@ -854,6 +854,31 @@ export class SimWorld {
       rec.prevRot[0] = rec.currRot[0]; rec.prevRot[1] = rec.currRot[1]; rec.prevRot[2] = rec.currRot[2]; rec.prevRot[3] = rec.currRot[3]
       rec.currPos[0] = t.x; rec.currPos[1] = t.y; rec.currPos[2] = t.z
       rec.currRot[0] = r.x; rec.currRot[1] = r.y; rec.currRot[2] = r.z; rec.currRot[3] = r.w
+      // A TELEPORT IS NOT A MOVE — snap the render window instead of playing
+      // it ([ADR 0034](../../../../docs/decisions/0034-a-local-teleport-snaps-the-render-window.md)).
+      // `sampleBodyPose` is a raw prev→curr lerp, so a script that teleports a
+      // body leaves the renderer a segment to sweep along: the thing is drawn
+      // strung out across the gap for that tick's frames. PART_SNAP_M already
+      // states this doctrine — and its own comment names dollCrash's
+      // stale-doll re-lay — but it was only ever applied on the PUPPET lane
+      // (applyEntityState), so every LOCAL relay went on sweeping. Solo has no
+      // puppets at all, so solo had no guard whatsoever.
+      //
+      // Measured on a six-zombie fight: 167 drawn limb sweeps in 2600 ticks,
+      // worst 18.8 m of forearm crossing the screen in one tick — the
+      // "flickering limbs in the air" report. The doll LOD's wake is the big
+      // source (the doll parks where it slept, the capsule walks tens of
+      // metres on, and the pin's SNAP re-lays the whole doll at once).
+      //
+      // 1 m in ONE tick is 60 m/s; nothing here travels that, so no honest
+      // motion is snapped. Render-only fields — not hashed, not streamed.
+      const jx = rec.currPos[0] - rec.prevPos[0]
+      const jy = rec.currPos[1] - rec.prevPos[1]
+      const jz = rec.currPos[2] - rec.prevPos[2]
+      if (jx * jx + jy * jy + jz * jz > PART_SNAP_M * PART_SNAP_M) {
+        rec.prevPos[0] = rec.currPos[0]; rec.prevPos[1] = rec.currPos[1]; rec.prevPos[2] = rec.currPos[2]
+        rec.prevRot[0] = rec.currRot[0]; rec.prevRot[1] = rec.currRot[1]; rec.prevRot[2] = rec.currRot[2]; rec.prevRot[3] = rec.currRot[3]
+      }
     }
   }
 
