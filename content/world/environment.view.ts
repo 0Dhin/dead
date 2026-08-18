@@ -21,6 +21,7 @@ import {
 import { QUALITY_NAMES, isQualityName, resolveQuality, QUALITY_DEFAULT, type QualityName } from './quality.view'
 import { makeVolumetrics } from './volumetric.view'
 import { composeNightSky } from './night-sky.view'
+import { makeSoundscape } from './soundscape.view'
 
 /**
  * NIGHT. The plaza after dark — a moonlit, blue-black world where the horde
@@ -167,6 +168,7 @@ export function environment(view: View): Environment {
   // volumetrics simply never renders it, and building it lazily would put a
   // pipeline compile on a menu click.
   const volumetrics = makeVolumetrics(view)
+  const soundscape = makeSoundscape(view)
 
   // NO GRID. The stock environment lays a 512 m GridHelper over the ground —
   // a dev convenience, and it reads as exactly that: hairlines stretching to
@@ -331,6 +333,7 @@ export function environment(view: View): Environment {
     // Keep the volume around the camera, and let newly-built lamp beams into
     // the scattering layer (they are created lazily — ADR 0011).
     volumetrics.update(view, f.dt)
+    soundscape.update(f)
 
     drive = reactTo(
       {

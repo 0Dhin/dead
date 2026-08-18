@@ -34,7 +34,8 @@ leaves a playable game.
 
 ## Audio
 
-All seven are 16-bit mono PCM at 22.05 kHz and carry no embedded metadata.
+The original five committed clips are 16-bit mono PCM at 22.05 kHz and carry
+no embedded metadata.
 
 | File | Provenance |
 |---|---|
@@ -46,9 +47,22 @@ All seven are 16-bit mono PCM at 22.05 kHz and carry no embedded metadata.
 | ~~`content/vehicles/truck/screech.wav`~~ | Synthesized placeholder — **deleted 2026-08-12**: the wrong sound, and silence beat it. In git history if it is ever wanted back. |
 | ~~`content/vehicles/truck/engine-loop.wav`~~ | Never documented in code; same format and vintage as the others, so almost certainly synthesized alongside them (inference, not a record). **Deleted 2026-08-12** with the screech — the truck ships silent until real recordings land. |
 
-The generator scripts were not kept. All seven are meant to be replaced by
-real recordings; `docs/combat-feel.md` ranks that as the single biggest
-available win for gun feel.
+The generator scripts were not kept. The five wavs above are meant to be
+replaced by real recordings; `docs/combat-feel.md` ranks that as the single
+biggest available win for gun feel.
+
+Later mp3s dropped into content folders (footsteps, zombie one-shots, the
+world soundscape, equip). **Provenance is not recorded** — same honesty
+rule as the avatar row. Fill this in before the repo is public.
+
+| File | Role |
+|---|---|
+| `content/pawn/footstep1.mp3` … `footstep4.mp3` | Pooled pawn footsteps (`FootstepFX`) |
+| `content/pawn/equip.mp3` | Pickup / draw one-shot (`ViewDef.audio` on the pawn) |
+| `content/world/baselayerambience.mp3` | Always-on base bed (world soundscape) |
+| `content/world/ambience.mp3` / `ambience2.mp3` | Cycling beds, equal-power crossfade |
+| `content/world/wavestart.mp3` | Wave-2+ start stinger |
+| `content/creatures/zombie/*.mp3` | Zombie attack / hurt / death / groan pool |
 
 ## Not committed
 

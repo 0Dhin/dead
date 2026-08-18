@@ -2,7 +2,9 @@ import { pawnView } from '@schizo/body'
 import { STOCK_MOVES } from '@schizo/client/moves'
 import { AnimAction, FLINCH_OCTANTS, FLINCH_ZONES } from '@schizo/engine'
 import hurtUrl from './hurt.wav?url'
+import equipUrl from './equip.mp3?url'
 import avatarUrl from './body.vrm?url'
+import { ACTION_EQUIP } from './entity'
 
 /**
  * This world's pawn: the stock prim-bone biped.
@@ -54,5 +56,6 @@ export default {
   // `?avatar&scale=&faceYaw=` exposes — tune with the URL, then bake them here.
   audio: {
     hurt: { src: hurtUrl, refDistance: 5, volume: 0.75, onAction: FLINCH_IDS },
+    equip: { src: equipUrl, refDistance: 4, volume: 0.7, onAction: ACTION_EQUIP },
   },
 }

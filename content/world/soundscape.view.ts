@@ -1,0 +1,266 @@
+import * as THREE from 'three'
+import type { EnvFrame, View } from '@schizo/client'
+import { crossfadeGains } from './soundscape-mix.view'
+import baseUrl from './baselayerambience.mp3?url'
+import bedAUrl from './ambience.mp3?url'
+import bedBUrl from './ambience2.mp3?url'
+import waveUrl from './wavestart.mp3?url'
+
+/**
+ * Layered world soundscape.
+ *
+ * ViewDef.audio cannot do this: a `drive` loop is `setLoop(true)`, which
+ * hard-cuts at the buffer end — that is the abrupt join we already shipped
+ * on the Director. The environment update hook already sees the Director
+ * and has dt, so the mixer lives here as non-positional THREE.Audio on
+ * the same listener AudioSync mounted on the camera.
+ *
+ * Layers:
+ *  · base — always on once the AudioContext is running (autoplay policy
+ *    still needs a click; we start on the first running frame, not earlier,
+ *    so the playhead is not sitting in a suspended context).
+ *  · beds — ambience.mp3 then ambience2.mp3 then back, overlapped with an
+ *    equal-power crossfade so the join is a blend, not a click.
+ *  · wave — wavestart.mp3, a short stinger, faded in on the START of
+ *    wave 2 and every wave after (pauseCd falling edge, wave >= 2).
+ */
+
+/** Seconds of overlap between beds. Shortest bed is ~2 min; 4 s is a
+ *  blend you hear as weather changing, not as a loop point. */
+const BED_FADE = 4
+/** Same overlap for the base layer looping against itself. */
+const BASE_FADE = 4
+/** Fade-in from silence the first time the context starts, so the first
+ *  gesture does not slam the whole mix in on one sample. */
+const INTRO_FADE = 2.4
+/** Wave stinger fade-in. The clip is ~11 s; a 1.6 s rise lets it arrive
+ *  without a slap over the beds. */
+const WAVE_FADE = 1.6
+/** Wave number that first earns the stinger. Wave 1 is the opening quiet. */
+const WAVE_STINGER_FROM = 2
+
+/** Layer gains, pre-settings. Base sits under the cycling beds; the
+ *  stinger has to read over both. */
+const BASE_GAIN = 0.42
+const BED_GAIN = 0.38
+const WAVE_GAIN = 0.72
+
+const DIRECTOR_DEF = 'director'
+const AMBIENCE_KEY = 'schizo.setting.audio.ambience'
+
+const load = (src: string): Promise<AudioBuffer | null> =>
+  new THREE.AudioLoader().loadAsync(src).catch((err: unknown) => {
+    console.error(`soundscape failed to load (${src}):`, err)
+    return null
+  })
+
+const listenerOf = (camera: THREE.Object3D): THREE.AudioListener | null => {
+  for (const child of camera.children) {
+    if (child instanceof THREE.AudioListener) return child
+  }
+  return null
+}
+
+const ambienceMul = (): number => {
+  const v = localStorage.getItem(AMBIENCE_KEY)
+  if (v === null || v.trim() === '') return 0.8
+  const n = Number(v)
+  return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.8
+}
+
+class Voice {
+  readonly node: THREE.Audio
+  age = -1
+
+  constructor(listener: THREE.AudioListener) {
+    this.node = new THREE.Audio(listener)
+  }
+
+  get live(): boolean {
+    return this.age >= 0
+  }
+
+  start(buf: AudioBuffer): void {
+    this.node.setBuffer(buf)
+    this.node.setLoop(false)
+    if (this.node.isPlaying) this.node.stop()
+    this.node.play()
+    this.age = 0
+  }
+
+  stop(): void {
+    if (this.node.isPlaying) this.node.stop()
+    this.age = -1
+  }
+
+  tick(dt: number): void {
+    if (this.age >= 0) this.age += dt
+  }
+
+  setVolume(v: number): void {
+    this.node.setVolume(v < 0 ? 0 : v)
+  }
+}
+
+/** Two voices on a playlist, equal-power overlap at each join. */
+class CrossfadeChain {
+  private readonly a: Voice
+  private readonly b: Voice
+  private cur = 0
+  private nextOn = false
+  private idx = 0
+  private elapsed = 0
+
+  constructor(listener: THREE.AudioListener) {
+    this.a = new Voice(listener)
+    this.b = new Voice(listener)
+  }
+
+  /** Begin the first clip. No-op if the buffer is missing. */
+  begin(bufs: (AudioBuffer | null)[]): void {
+    const first = bufs[0]
+    if (!first) return
+    this.idx = 0
+    this.elapsed = 0
+    this.nextOn = false
+    this.cur = 0
+    this.b.stop()
+    this.a.start(first)
+  }
+
+  get playing(): boolean {
+    return this.a.live || this.b.live
+  }
+
+  /**
+   * Advance the chain. `fade` is the overlap; `master` is the layer gain
+   * already multiplied by the ambience setting and the intro fade.
+   */
+  tick(dt: number, bufs: (AudioBuffer | null)[], fade: number, master: number): void {
+    if (!this.playing) return
+    const n = bufs.length
+    if (n === 0) return
+    const curBuf = bufs[this.idx % n]
+    if (!curBuf) return
+    this.elapsed += dt
+    this.a.tick(dt)
+    this.b.tick(dt)
+
+    const mix = crossfadeGains(this.elapsed, curBuf.duration, fade)
+    if (mix.nextShouldPlay && !this.nextOn) {
+      const nxt = bufs[(this.idx + 1) % n]
+      if (nxt) {
+        ;(this.cur === 0 ? this.b : this.a).start(nxt)
+        this.nextOn = true
+      }
+    }
+
+    const outgoing = this.cur === 0 ? this.a : this.b
+    const incoming = this.cur === 0 ? this.b : this.a
+    outgoing.setVolume(mix.current * master)
+    if (this.nextOn) incoming.setVolume(mix.next * master)
+
+    // The outgoing clip has finished: promote the incoming voice and
+    // rewind the playhead by one duration so the next join is timed
+    // against the clip that is now current.
+    if (this.elapsed >= curBuf.duration && this.nextOn) {
+      outgoing.stop()
+      this.cur = 1 - this.cur
+      this.idx = (this.idx + 1) % n
+      this.elapsed -= curBuf.duration
+      this.nextOn = false
+    }
+  }
+}
+
+export function makeSoundscape(view: View): { update: (f: EnvFrame) => void } {
+  let listener: THREE.AudioListener | null = null
+  let base: CrossfadeChain | null = null
+  let beds: CrossfadeChain | null = null
+  let wave: Voice | null = null
+
+  let bufs: {
+    base: AudioBuffer | null
+    a: AudioBuffer | null
+    b: AudioBuffer | null
+    wave: AudioBuffer | null
+  } | null = null
+  void Promise.all([load(baseUrl), load(bedAUrl), load(bedBUrl), load(waveUrl)]).then(([baseB, a, b, w]) => {
+    bufs = { base: baseB, a, b, wave: w }
+  })
+
+  let intro = 0
+  let directorId: number | null = null
+  let prevPause = 0
+  let waveAge = -1
+
+  const directorOf = (f: EnvFrame): { wave: number; pauseCd: number } => {
+    let ent = directorId === null ? undefined : f.world.entities.get(directorId)
+    if (ent === undefined || ent.defName !== DIRECTOR_DEF) {
+      directorId = null
+      for (const [id, e] of f.world.entities) {
+        if (e.defName === DIRECTOR_DEF) {
+          directorId = id
+          ent = e
+          break
+        }
+      }
+    }
+    const st = ent?.state as { wave?: unknown; pauseCd?: unknown } | undefined
+    return {
+      wave: typeof st?.wave === 'number' ? st.wave : 0,
+      pauseCd: typeof st?.pauseCd === 'number' ? st.pauseCd : 0,
+    }
+  }
+
+  const boot = (got: THREE.AudioListener): void => {
+    listener = got
+    base = new CrossfadeChain(got)
+    beds = new CrossfadeChain(got)
+    wave = new Voice(got)
+  }
+
+  return {
+    update(f: EnvFrame): void {
+      let ear = listener
+      if (!ear) {
+        const found = listenerOf(view.camera)
+        if (!found) return
+        boot(found)
+        ear = found
+      }
+      if (!bufs) return
+      if (ear.context.state !== 'running') return
+
+      if (base && !base.playing && bufs.base) base.begin([bufs.base])
+      if (beds && !beds.playing && (bufs.a || bufs.b)) {
+        const list = [bufs.a, bufs.b].filter((x): x is AudioBuffer => x !== null)
+        if (list.length > 0) beds.begin(list)
+      }
+
+      intro = Math.min(1, intro + f.dt / INTRO_FADE)
+      const mul = ambienceMul() * intro
+
+      base?.tick(f.dt, bufs.base ? [bufs.base] : [], BASE_FADE, BASE_GAIN * mul)
+      const bedList = [bufs.a, bufs.b].filter((x): x is AudioBuffer => x !== null)
+      beds?.tick(f.dt, bedList, BED_FADE, BED_GAIN * mul)
+
+      const clock = directorOf(f)
+      // The Director bumps `wave` at the CLEAR and spends pauseCd as the
+      // breather; the incoming wave actually STARTS when that clock hits 0.
+      const started = prevPause > 0 && clock.pauseCd === 0 && clock.wave >= WAVE_STINGER_FROM
+      prevPause = clock.pauseCd
+      if (started && wave && bufs.wave) {
+        wave.start(bufs.wave)
+        waveAge = 0
+      }
+      if (wave && wave.live && bufs.wave) {
+        wave.tick(f.dt)
+        waveAge = wave.age
+        const rise = Math.min(1, waveAge / WAVE_FADE)
+        wave.setVolume(WAVE_GAIN * mul * rise)
+        if (waveAge >= bufs.wave.duration) wave.stop()
+      }
+    },
+  }
+}

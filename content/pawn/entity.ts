@@ -19,6 +19,12 @@ import { PAWN_TUNING } from './tuning'
 const REGEN_DELAY_TICKS = 300 // 5 s untouched before healing starts — a zombie pressing the attack denies it
 const REGEN_PER_TICK = 0.35 // ~21 hp/s: full from a deep wound in ~5 s of safety
 
+/** One-shot id the pawn view maps to equip.mp3. 32 sits past the flinch
+ *  block (8..31); the rig has no clip for it, so the pose is untouched. */
+export const ACTION_EQUIP = 32
+
+const lastWeapon = new Map<number, number>()
+
 const base = pawnEntity(PAWN_TUNING, { wield: true })
 
 export default {
@@ -37,5 +43,12 @@ export default {
     ) {
       st.health = Math.min(st.t.MAX_HEALTH, st.health + REGEN_PER_TICK)
     }
+    // Equip edge: a new entity in the hands (E, auto-pickup, draw, swap).
+    // Drop / holster goes to 0 and stays quiet. Module-local last-seen is
+    // fine — only the holder runs this script, and triggerAnim replicates.
+    const held = st.weapon?.entityId ?? 0
+    const prev = lastWeapon.get(ctx.id) ?? 0
+    if (held !== 0 && held !== prev) ctx.triggerAnim(ACTION_EQUIP)
+    lastWeapon.set(ctx.id, held)
   },
 }
