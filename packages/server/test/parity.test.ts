@@ -12,6 +12,24 @@ import { Mirror } from '../src/testkit'
  * BIT-IDENTICAL — snapshots never consumed, `world.hash()` equal at every
  * checkpoint. This is what makes reconciliation exact when the network is
  * quiet: the predictor's delta is zero by construction, not by tolerance.
+ *
+ * ## The SCOPE of what this proves (RULES D5, [ADR 0032](../../../docs/decisions/0032-the-doll-is-not-on-the-wire.md))
+ *
+ * Parity here is claimed for the OP AND INPUT LANES, which is why every case
+ * below sets `applySnapshots = false`. It is deliberately not a claim about
+ * every world a replica can hold.
+ *
+ * Under `HubConfig.trimPose` the hub stops streaming a pawn's doll parts while
+ * nothing can read them, and the replica CARRIES those parts at their last
+ * streamed pose. `world.hash()` digests every body, so a trimmed replica and
+ * the hub hash differently for that pawn **by construction** — not as a bug,
+ * and not as something this suite would catch. These tests run snapshots-off,
+ * so the trim never engages and they are unaffected either way.
+ *
+ * Written down here rather than left to be discovered: the failure mode of a
+ * narrowed invariant is somebody reading this file, concluding hashes match
+ * everywhere, and hunting a "desync" that the design already accounts for.
+ * `site/test/pose-trim.test.ts` is what pins the trim's own behaviour.
  */
 
 const registry = (): Registry => {

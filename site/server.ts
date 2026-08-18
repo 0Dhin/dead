@@ -57,13 +57,29 @@ const persist = {
  *  entirely. The dial exists because the lane's bandwidth is measured
  *  (site/test/contact-lane-bench.test.ts: 232 KiB/s per client at six
  *  players, ×2.7 over off) but its FEEL is not — and a weak link cannot be
- *  A/B-ed by editing a config and restarting a hub every time. */
-const pawnRate =
-  process.env.PAWN_RATE === undefined
-    ? undefined
-    : process.env.PAWN_RATE === 'off'
-      ? (false as const)
-      : Number(process.env.PAWN_RATE)
+ *  A/B-ed by editing a config and restarting a hub every time.
+ *
+ *  VALIDATED, because the failure was silent and it inverted the answer. The
+ *  hub computes `Math.max(1, pawnRate)` and then `tick % pawnRate === 0`: a
+ *  typo like `PAWN_RATE=full` reaches it as NaN, `Math.max` keeps the NaN, and
+ *  `tick % NaN === 0` is false forever — so the lane is OFF while the operator
+ *  believes they set a rate, and any A/B taken in that session concludes the
+ *  opposite of the truth. `PAWN_RATE=0` is the same trap the other way: it
+ *  clamps to 1, the FASTEST rate, when 0 reads like "none". Refuse both here,
+ *  at the only place that knows what the operator typed. */
+const parsePawnRate = (raw: string | undefined): number | false | undefined => {
+  if (raw === undefined) return undefined
+  if (raw === 'off') return false as const
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n < 1) {
+    throw new Error(
+      `PAWN_RATE must be 'off' or a tick interval >= 1 (got ${JSON.stringify(raw)}). ` +
+        `1 = every tick, 2 = every other, 'off' = the 20 Hz state lane only.`,
+    )
+  }
+  return n
+}
+const pawnRate = parsePawnRate(process.env.PAWN_RATE)
 
 /** `POSE_TRIM=1 npm run dev:server` stops streaming the standing doll while
  *  nothing can read it (ADR 0032) — 742 B → ~32 B per pawn. Watch a flinch

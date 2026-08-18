@@ -1,4 +1,5 @@
 import { Registry, SimWorld, neutralInput, type InputFrame } from '@schizo/engine'
+import type { Hub, HubConnection } from '@schizo/server'
 import {
   JitterBuffer,
   NetDriver,
@@ -202,4 +203,153 @@ export class LagClient {
       this.slowFrames = 0
     }
   }
+}
+
+/** One 60 Hz frame of the deterministic wall clock the pipe runs on. */
+export const MS = 1000 / 60
+
+/** TCP retransmit cost for a "lost" segment — conservative for a LAN-to-ISP
+ *  path; real RTOs run 200 ms+. The point is the stall+burst shape, not the
+ *  exact figure. */
+export const RTO_MS = 150
+
+export interface PipeSpec {
+  rtt: number
+  jitter?: number
+  /** Percent of segments that pay an RTO. Omit for a clean link. */
+  loss?: number
+  seed?: number
+}
+
+/** Observation points for a suite that measures the transport. Both fire
+ *  BEFORE the message is handed on, so a hook sees exactly what was sent. */
+export interface PipeHooks {
+  /** At the hub's send, before the pipe — what the hub CHOSE to put on the
+   *  wire for this client, undelayed and unlost. */
+  onSend?: (idx: number, data: string | Uint8Array) => void
+  /** As a client message arrives at the hub, before it is applied. */
+  onClientMsg?: (idx: number, data: string | Uint8Array) => void
+}
+
+export interface Pipe {
+  clients: LagClient[]
+  /** Advance one frame: clock, deliver, client frames, deliver, hub pump. */
+  stepFrame: () => void
+  wallNow: () => number
+}
+
+/**
+ * THE LAG PIPE's HUB half — the inboxes, the FIFO deliver loop and the
+ * stepFrame ordering — shared by `net-latency.test.ts` and
+ * `close-quarters.test.ts`.
+ *
+ * It is here for the same reason `LagClient` is, and the reason had already
+ * come true: the two suites hand-copied this half and then DIVERGED. One paid
+ * loss and its RTO on the downstream while the other recomputed the delivery
+ * time inline and never could, so two suites that both claimed to measure
+ * "the real stack over a lag pipe" were measuring different transports — and
+ * the one with the loss model was not the one whose name says latency.
+ *
+ * The hub is the caller's, because its CONFIG is what each suite is really
+ * varying (fixture defs vs the shipped world, pawnRate, spawn rings). What is
+ * shared is the wire.
+ *
+ * Delivery is strict FIFO per lane — a head with a later due time blocks
+ * everything queued behind it, which is what a real TCP websocket does. Loss
+ * on this transport is therefore a stall followed by a burst, never a gap.
+ */
+export async function buildPipe(
+  hub: Hub,
+  registryFn: () => Registry,
+  specs: PipeSpec[],
+  opts: { rtoMs?: number; worldHash?: string; hooks?: PipeHooks } = {},
+): Promise<Pipe> {
+  const clients: LagClient[] = []
+  const conns: HubConnection[] = []
+  const toClient: Timed[][] = []
+  let wall = 0
+
+  for (const spec of specs) {
+    const rand = spec.jitter || spec.loss ? lcg(spec.seed ?? 7) : null
+    const c = new LagClient(
+      registryFn,
+      spec.rtt / 2,
+      rand,
+      spec.jitter ?? 0,
+      spec.loss ?? 0,
+      opts.rtoMs ?? RTO_MS,
+      opts.worldHash,
+    )
+    const inbox: Timed[] = []
+    const idx = clients.length
+    conns.push(
+      hub.connection((data) => {
+        opts.hooks?.onSend?.(idx, data)
+        // `c.delay()` and not an inline copy: the downstream must pay the same
+        // jitter AND loss the upstream does, or the pipe is asymmetric in a
+        // way no test states. This is the line the two suites disagreed on.
+        inbox.push({
+          at: wall + c.delay(),
+          data: typeof data === 'string' ? data : new Uint8Array(data),
+        })
+      }, () => {}),
+    )
+    toClient.push(inbox)
+    clients.push(c)
+    await c.boot(wall)
+  }
+
+  const deliver = (): void => {
+    for (let i = 0; i < clients.length; i++) {
+      const c = clients[i]
+      while (c.toHub.length && c.toHub[0].at <= wall) {
+        const { data } = c.toHub.shift()!
+        opts.hooks?.onClientMsg?.(i, data)
+        conns[i].message(data)
+      }
+      const inbox = toClient[i]
+      while (inbox.length && inbox[0].at <= wall) c.receive(wall, inbox.shift()!.data)
+    }
+  }
+
+  const stepFrame = (): void => {
+    wall += MS
+    deliver()
+    for (const c of clients) c.frame(wall)
+    deliver()
+    hub.pump(wall)
+  }
+
+  return { clients, stepFrame, wallNow: () => wall }
+}
+
+/** Per-client byte/packet counts on the BINARY lanes (state + contact). */
+export interface Lane {
+  bytes: number
+  packets: number
+}
+
+/**
+ * Wrap `hub.connection` so every binary frame the hub sends is weighed per
+ * client, in send order. Shared by `contact-lane-bench` and
+ * `horde-net-bench`, which had a copy each.
+ *
+ * Call BEFORE connecting anyone — lanes are pushed in connection order, so
+ * `lanes[i]` is the i-th client to connect.
+ */
+export const tapLanes = (hub: Hub): Lane[] => {
+  const lanes: Lane[] = []
+  const orig = hub.connection.bind(hub)
+  ;(hub as { connection: Hub['connection'] }).connection = (send, close) => {
+    const lane: Lane = { bytes: 0, packets: 0 }
+    lanes.push(lane)
+    return orig((data) => {
+      if (typeof data !== 'string') {
+        lane.bytes += data.byteLength
+        lane.packets++
+      }
+      send(data)
+    }, close)
+  }
+  return lanes
 }

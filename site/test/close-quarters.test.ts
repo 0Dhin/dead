@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { Registry } from '@schizo/engine'
-import { createHub, type Hub, type HubConnection } from '@schizo/server'
+import { createHub, type Hub } from '@schizo/server'
 import { defs } from '../manifest.sim'
-import { LagClient, lcg, type Timed } from './lag-pipe'
+import { RTO_MS, buildPipe, type LagClient, type PipeSpec } from './lag-pipe'
 
 /**
  * CLOSE QUARTERS — the scenario every continuity test skipped, which is the
@@ -33,13 +33,8 @@ import { LagClient, lcg, type Timed } from './lag-pipe'
  * prints the sweep table (per-observer stutter metrics across rtt/jitter/loss).
  */
 
-const MS = 1000 / 60
 const GRACE_FRAMES = 300
 const MEASURE_FRAMES = 600
-/** TCP retransmit cost for a "lost" segment — conservative for a LAN-to-ISP
- *  path; real RTOs run 200 ms+. The point is the stall+burst shape, not the
- *  exact figure. */
-const RTO_MS = 150
 
 const registry = (): Registry => {
   const r = new Registry()
@@ -47,14 +42,7 @@ const registry = (): Registry => {
   return r
 }
 
-interface Spec {
-  rtt: number
-  jitter?: number
-  loss?: number
-  seed?: number
-}
-
-async function boot(specs: Spec[]): Promise<{
+async function boot(specs: PipeSpec[]): Promise<{
   hub: Hub
   clients: LagClient[]
   stepFrame: () => void
@@ -70,47 +58,7 @@ async function boot(specs: Spec[]): Promise<{
     },
     log: () => {},
   })
-  const clients: LagClient[] = []
-  const conns: HubConnection[] = []
-  const toClient: Timed[][] = []
-  let wall = 0
-
-  for (const spec of specs) {
-    const rand = spec.jitter || spec.loss ? lcg(spec.seed ?? 7) : null
-    const c = new LagClient(registry, spec.rtt / 2, rand, spec.jitter ?? 0, spec.loss ?? 0, RTO_MS, 'test')
-    const inbox: Timed[] = []
-    conns.push(
-      hub.connection(
-        (data) =>
-          inbox.push({
-            at: wall + c.delay(),
-            data: typeof data === 'string' ? data : new Uint8Array(data),
-          }),
-        () => {},
-      ),
-    )
-    toClient.push(inbox)
-    clients.push(c)
-    await c.boot(wall)
-  }
-
-  const deliver = (): void => {
-    for (let i = 0; i < clients.length; i++) {
-      const c = clients[i]
-      while (c.toHub.length && c.toHub[0].at <= wall) conns[i].message(c.toHub.shift()!.data)
-      const inbox = toClient[i]
-      while (inbox.length && inbox[0].at <= wall) c.receive(wall, inbox.shift()!.data)
-    }
-  }
-
-  const stepFrame = (): void => {
-    wall += MS
-    deliver()
-    for (const c of clients) c.frame(wall)
-    deliver()
-    hub.pump(wall)
-  }
-
+  const { clients, stepFrame } = await buildPipe(hub, registry, specs, { worldHash: 'test' })
   return { hub, clients, stepFrame }
 }
 
@@ -188,7 +136,7 @@ const orbit = (c: LagClient, i: number): void => {
   c.setInput({ move: [0.4, 0, 0.8], yaw: ((c.world.tick * 0.02 * (i === 0 ? 1 : -1)) % (Math.PI * 2)) })
 }
 
-const runScenario = async (spec: Omit<Spec, 'seed'>): Promise<Watch[]> => {
+const runScenario = async (spec: Omit<PipeSpec, 'seed'>): Promise<Watch[]> => {
   const { hub, clients, stepFrame } = await boot([
     { ...spec, seed: 11 },
     { ...spec, seed: 23 },
