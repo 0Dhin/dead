@@ -5,6 +5,41 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
+**2026-08-18 (latest, branch `dev` — off `main`, NOT deployed, UNCOMMITTED).**
+**The review round's last four findings landed**, and the interesting one was
+the live regression: `PART_SNAP_M` judged a part on its own segment length, so
+honest whole-body ballistic motion — every limb travelling with a launched
+root — read as thirteen simultaneous teleports and remote ragdolls stepped at
+raw sample rate instead of interpolating. It is measured **relative to the
+root** now, on both call sites as
+[ADR 0034's addendum](docs/decisions/0034-a-local-teleport-snaps-the-render-window.md)
+asked, and the gate scales with the body (ADR 0007) so a giant's limbs stop
+reading as teleports for being big.
+
+Worth knowing before trusting it: **the two lanes do not gain equally.** The
+puppet lane gains most — its root bound is 2 m per 50 ms sample and a
+ballistic body at ~21 m/s stays under it, so the residual saves every limb.
+The local lane gains less: at 60 Hz a body flying fast enough for its limbs to
+clear the gate usually has a root over it too, and a root teleport must still
+condemn the whole assembly or a placed body's limbs (residual ~zero) would
+sweep the entire distance. ADR 0034's knowingly-accepted cost survives intact.
+
+The other three: `PAWN_RATE` refuses garbage at parse (`PAWN_RATE=full` became
+NaN, and `tick % NaN === 0` is false forever — the contact lane silently OFF
+while the operator believed they had set a rate, which inverts any A/B from
+that session); the lag pipe's HUB half is shared as `buildPipe`, closing a
+divergence where one suite paid loss/RTO downstream and the other never could;
+and `parity.test.ts` carries ADR 0032's D5 scope note, which the ADR promised
+and never got.
+
+**891 tests** green across six suites, typecheck + check clean. This tree
+stamps **`c3f177fa39f4cb0d`**. **Goldens unmoved** — the four new
+`teleport-snap` cases were each verified to FAIL against the old classifier,
+so they bite. **Nothing here has been watched on hardware**, and the whole
+subject is a render-window change, so that is the caveat that matters.
+
+---
+
 **2026-08-17 (latest, branch `dev` — off `main`, NOT deployed).** **Corpses
 stopped flying: the headshot death's zero tone was a solver blowup**
 ([ADR 0033](docs/decisions/0033-a-headshot-death-may-not-go-to-zero-tone.md)).
