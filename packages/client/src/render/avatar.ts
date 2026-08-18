@@ -99,7 +99,7 @@ export interface VrmLike {
   update(dt: number): void
 }
 
-type VrmLoader = (src: string) => Promise<VrmLike>
+export type VrmLoader = (src: string) => Promise<VrmLike>
 
 /** One retargeted bone, fully resolved at bind — the per-frame loop does no
  *  name lookups and allocates nothing. `c` is the constant correction C:
@@ -299,7 +299,7 @@ export type VrmTemplate = {
   SkeletonUtils: typeof import('three/addons/utils/SkeletonUtils.js')
 }
 
-const parseVrm = async (src: string): Promise<VrmTemplate> => {
+export const parseVrm = async (src: string): Promise<VrmTemplate> => {
   const [{ GLTFLoader }, vrmMod, { MToonNodeMaterial }, SkeletonUtils] = await Promise.all([
     import('three/addons/loaders/GLTFLoader.js'),
     import('@pixiv/three-vrm'),

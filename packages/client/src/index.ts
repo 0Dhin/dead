@@ -25,7 +25,7 @@ export { RigRenderer, fitGearOffset, type AttachFrame, type FirstPersonView } fr
 export { LampSync } from './render/lamps'
 export { ModelSync } from './render/models'
 export { AudioSync, emitterFrame, type EmitterSignals } from './render/audio'
-export { AvatarSync, DEFAULT_VRM_BONE_MAP, type AvatarSkin, type VrmLike } from './render/avatar'
+export { AvatarSync, DEFAULT_VRM_BONE_MAP, makeSharedVrmLoader, parseVrm, type AvatarSkin, type VrmLike, type VrmLoader } from './render/avatar'
 export { SpinSync } from './render/spin'
 export { WheelSync } from './render/wheels'
 export { AimSystem, type CursorState, type HeldInfo } from './render/aim'
