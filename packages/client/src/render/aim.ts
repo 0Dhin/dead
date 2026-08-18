@@ -97,6 +97,20 @@ export interface HeldInfo {
 
 export class AimSystem {
   state: CursorState = 'none'
+  /**
+   * Is the crosshair on something the INTERACT verb would answer?
+   *
+   * The same four states the prompt uses, asked as one question, because a
+   * touch tap has to choose between shooting and interacting and the answer is
+   * already sitting here. Zombies are excluded by construction rather than by
+   * a rule: `interactable` above requires the target's def to carry
+   * `onInteract` or `wieldable`, and a creature has neither — so a tap with a
+   * zombie under the crosshair is a shot, which is the only thing it could
+   * sensibly be.
+   */
+  get interactable(): boolean {
+    return INTERACT_STATES.includes(this.state)
+  }
   /** World point under the crosshair (camera ray), for aim correction. */
   private aimPoint: V3 | null = null
   /** Is the crosshair point a DYNAMIC body (a gun/prop/crate)? Then never fade

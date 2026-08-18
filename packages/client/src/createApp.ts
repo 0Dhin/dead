@@ -322,6 +322,13 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const juice = new CameraJuice()
   // Crosshair probe + highlight (reactive crosshair, hover tint, brackets).
   const aim = new AimSystem(view.scene, pools, interaction)
+  // A touch tap is INTERACT when the crosshair is on something that answers to
+  // it — a car door, a dropped weapon, a wearable — and a shot otherwise. The
+  // input layer owns the gesture; this is the only place that knows what is
+  // under the crosshair, so this is where the meaning is decided (ADR 0033).
+  // Creatures are excluded by construction: `interactable` needs a def with
+  // `onInteract` or `wieldable`, and a zombie has neither.
+  input.tapInteracts = () => aim.interactable
   // The rig already computes the wield pairing once per frame (it poses
   // before aim probes); share it so the frame never walks wieldPairs twice.
   aim.pairedWeapon = (owner) => rig.wieldedWeaponOf(owner)

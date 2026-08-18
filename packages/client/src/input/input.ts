@@ -122,6 +122,20 @@ export class InputController {
   onPointer: ((clientX: number, clientY: number) => boolean) | null = null
 
   /**
+   * Should a touch tap mean INTERACT rather than FIRE?
+   *
+   * Set by the app, because the only thing that knows what the crosshair is on
+   * is the thing that probed it (`AimSystem.interactable`). Same shape and same
+   * reasoning as {@link onPointer} and {@link onWheel}: the input layer owns
+   * the gesture, the app owns what it means here.
+   *
+   * A phone has one gesture and two verbs to spend it on. Aiming at a car door
+   * and tapping should get in, not shoot the door — and with nothing under the
+   * crosshair that answers to interact, the tap stays a shot.
+   */
+  tapInteracts: (() => boolean) | null = null
+
+  /**
    * While true, `sample()` returns a NEUTRAL frame (with the look preserved).
    * Set it while a modal screen owns input.
    *
@@ -273,6 +287,33 @@ export class InputController {
     el.addEventListener('contextmenu', (e) => e.preventDefault())
   }
 
+  /**
+   * Press, for one frame, whatever the player has `id` bound to.
+   *
+   * Touch has no bindings of its own by design (ADR 0033), so a thumb reaches a
+   * verb by pressing the verb's OWN binding rather than a hardcoded key. That
+   * distinction is the whole point: `interact` is `KeyE` today and is
+   * rebindable, and a thumb that synthesized a literal 'KeyE' would quietly
+   * stop working for anyone who moved it.
+   *
+   * One frame is right, not a shortcut: `runInteract` and the vehicle's board
+   * check both test a RISING EDGE (`set now && not set last tick`), so a
+   * one-frame press is exactly one press — the same shape a very quick tap of
+   * the real key produces.
+   */
+  private synthesize(id: string): void {
+    for (const b of this.actions.bindings.for(id)) {
+      if (b.device === 'key') {
+        this.keyPulse.add(String(b.code))
+        return
+      }
+      if (b.device === 'mouse') {
+        this.mousePulse |= 1 << Number(b.code)
+        return
+      }
+    }
+  }
+
   /** Apply a look delta (e.g. weapon recoil) while keeping pitch clamped —
    *  the only sanctioned nudge besides mousemove, so the limit stays owned
    *  here rather than re-derived at each call site. */
@@ -314,7 +355,7 @@ export class InputController {
       //
       // Set before `actions.update()` below, which reads it, and cleared at the
       // end of this same pump — one frame, one shot.
-      if (this.touch.takeTap()) this.mousePulse |= 1
+      if (this.touch.takeTap()) this.synthesize(this.tapInteracts?.() ? 'interact' : 'fire')
       const [dYaw, dPitch] = this.touch.consumeLook()
       if (dYaw !== 0 || dPitch !== 0) {
         this.addLook(-dYaw * this.sensScale, (this.invertY ? 1 : -1) * dPitch * this.sensScale)

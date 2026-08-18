@@ -130,8 +130,34 @@ Three details it turns on:
   touch ever", so a hybrid laptop keeps its real mouse.
 
 This does not change the no-buttons position: a tap is the gesture a player
-already had, made to work with two thumbs down. Everything else — jump,
-interact, reload, the menu — still needs a button that does not exist.
+already had, made to work with two thumbs down.
+
+## Addendum — the same tap INTERACTS when the crosshair says so
+
+A phone has one gesture and more than one verb to spend it on. Rather than
+invent a second gesture, the tap asks what it is pointing at: **on something
+that answers to interact, the tap interacts; otherwise it shoots.**
+
+`AimSystem` already probed this for the prompt — it has been drawing brackets
+on exactly these targets all along — so the question is one getter,
+`aim.interactable`, over the four states the prompt already uses: `equip`,
+`wear`, `board`, `interact`. `board` is the car door. `InputController` asks
+through a `tapInteracts` hook, the same shape as `onWheel` and `onPointer`: the
+input layer owns the gesture, the app owns what it means, because the app is the
+only thing that probed the crosshair.
+
+**Creatures are excluded by construction, not by a rule.** `interactable`
+requires the target's def to carry `onInteract` or `wieldable`; a zombie has
+neither, so a tap with one under the crosshair is a shot. Nothing anywhere names
+zombies, which is why this cannot drift when a creature is added.
+
+**The tap presses the verb's OWN binding**, found through `Bindings.for(id)`,
+rather than a hardcoded key. `interact` is `KeyE` today and is rebindable, and a
+thumb that synthesized a literal `'KeyE'` would quietly stop working for anyone
+who moved it. One frame, because `runInteract` and the vehicle's board check
+both test a rising edge — so one press is exactly one press.
+
+Still no button for jump, reload or the menu.
 
 ## Consequences
 

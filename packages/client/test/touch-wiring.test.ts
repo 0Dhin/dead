@@ -117,6 +117,55 @@ describe('a finger reaches the shipped InputController', () => {
     expect(input.sample().buttons & Buttons.GRAB).toBe(0) // and NOT a second one
   })
 
+  it('taps INTERACT instead of firing when the crosshair is on something', () => {
+    // A car door, a dropped weapon, a wearable. The app answers the question
+    // because it is the only thing that probed the crosshair; the gesture is
+    // the same one that shoots.
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+    input.tapInteracts = () => true
+
+    fire('touchstart', [{ x: 800, y: 300 }])
+    fire('touchend', [{ x: 800, y: 300 }])
+    input.pump(0.016)
+    const f = input.sample()
+
+    expect(f.buttons & Buttons.INTERACT).not.toBe(0)
+    expect(f.buttons & Buttons.GRAB).toBe(0) // and it did NOT also shoot the door
+  })
+
+  it('still shoots when there is nothing to interact with', () => {
+    // The zombie case: creatures never reach an interact state, so the tap
+    // stays a shot with no rule anywhere naming them.
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+    input.tapInteracts = () => false
+
+    fire('touchstart', [{ x: 800, y: 300 }])
+    fire('touchend', [{ x: 800, y: 300 }])
+    input.pump(0.016)
+    const f = input.sample()
+
+    expect(f.buttons & Buttons.GRAB).not.toBe(0)
+    expect(f.buttons & Buttons.INTERACT).toBe(0)
+  })
+
+  it('follows a REBOUND interact key rather than a hardcoded one', () => {
+    // Touch has no bindings of its own, so it presses the verb's own binding.
+    // A thumb that synthesized a literal 'KeyE' would quietly stop working for
+    // anyone who moved interact off E.
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+    input.tapInteracts = () => true
+    input.actions.bindings.set('interact', [{ device: 'key', code: 'KeyF' }])
+
+    fire('touchstart', [{ x: 800, y: 300 }])
+    fire('touchend', [{ x: 800, y: 300 }])
+    input.pump(0.016)
+
+    expect(input.sample().buttons & Buttons.INTERACT).not.toBe(0)
+  })
+
   it('engages the sim off the first touch, with no pointer lock anywhere', () => {
     // The whole reason `noteTouch` exists: a phone can never satisfy `locked`.
     const { el, fire } = fakeDom()
