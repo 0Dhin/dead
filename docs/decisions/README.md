@@ -70,6 +70,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0030](0030-input-timing-adapts-to-the-measured-connection.md) | Input timing adapts to the measured connection |
 | [0031](0031-the-contact-lane-and-the-visible-reload.md) | The contact lane, and the visible reload |
 | [0032](0032-the-doll-is-not-on-the-wire.md) | The doll is not on the wire — **proposed** |
+| [0033](0033-a-thumb-is-the-left-stick.md) | A thumb is the left stick |
 
 ## Ancestors (cited from this codebase)
 

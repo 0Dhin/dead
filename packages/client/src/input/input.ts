@@ -4,6 +4,7 @@ import { Bindings } from './bindings'
 import { GamepadReader } from './gamepad'
 import { DeviceTracker } from './devices'
 import { Engagement } from './engagement'
+import { TouchSticks } from './touch'
 import { Rumble } from './rumble'
 import { AimAssist } from './aim-assist'
 import { STOCK_SCHEME, type ControlScheme } from './stock'
@@ -132,6 +133,12 @@ export class InputController {
 
   readonly actions: ActionMap
   readonly pad = new GamepadReader()
+  /**
+   * The two thumbs (touch.ts). Left walks, right looks — no on-screen
+   * furniture, so the half of the screen a thumb lands on is the whole
+   * control. Inert on a machine that never receives a touch event.
+   */
+  readonly touch = new TouchSticks()
   readonly device = new DeviceTracker()
   /**
    * Haptics. The supplier returns null unless the pad is the ACTIVE device, so
@@ -159,6 +166,13 @@ export class InputController {
       pad: this.pad,
     }
     this.actions = new ActionMap(scheme.actions, new Bindings(scheme.defaults), raw)
+
+    // THE LEFT THUMB IS THE LEFT STICK (touch.ts). Fed through the pad's own
+    // reader rather than added to `move` here, so movement keeps the single
+    // path ADR 0021 built and every `stick` binding — on foot AND a vehicle's
+    // steering — reaches a thumb with nothing declared for it.
+    this.pad.virtual = () => this.touch.move
+    this.touch.attach()
 
     el.addEventListener('click', (e) => {
       // The UI gets first refusal — a click it claims must not also recapture
@@ -270,6 +284,23 @@ export class InputController {
    * returning neutral, and it still needs its edges.
    */
   pump(dt: number): void {
+    // THE RIGHT THUMB, on the same accumulator as the mouse and the right
+    // stick, with the mouse's exact signs — one convention per file, so a drag
+    // moves the view the way a mouse push of the same direction would and
+    // `invertY` keeps meaning one thing.
+    //
+    // `sensScale` applies (aiming tightens a thumb as it tightens everything
+    // else); `lookSens`/`padSens` deliberately do not. Those are per-INSTRUMENT
+    // preferences owned by a settings page split by device (ADR 0022), and a
+    // third device wants a third slider — which is a UI decision, and there is
+    // no touch UI yet. Until there is, a thumb runs at the stock rate.
+    if (this.touch.touched) {
+      this.focus.noteTouch()
+      const [dYaw, dPitch] = this.touch.consumeLook()
+      if (dYaw !== 0 || dPitch !== 0) {
+        this.addLook(-dYaw * this.sensScale, (this.invertY ? 1 : -1) * dPitch * this.sensScale)
+      }
+    }
     this.pad.poll()
     if (this.pad.touched) {
       this.device.notePad()

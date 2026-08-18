@@ -79,6 +79,12 @@ export class GamepadReader {
   /** Any input at all this poll — drives the active-device switch. */
   touched = false
   /**
+   * A stand-in for the left stick when there is no pad in the room — set by
+   * {@link InputController} to the touch thumb. Null on a desktop, and read
+   * only by {@link stick}, which explains the placement.
+   */
+  virtual: (() => readonly [number, number]) | null = null
+  /**
    * Fires when a pad appears or goes away, with its `Gamepad.id` on connect.
    *
    * This exists because the absence of it is expensive in a way that is easy to
@@ -254,6 +260,18 @@ export class GamepadReader {
    * `index` 0 is the left stick, 1 the right.
    */
   stick(index: 0 | 1): [number, number] {
+    // A VIRTUAL LEFT STICK — the touch thumb (touch.ts), merged here and
+    // nowhere else so that every `stick` binding in the scheme reaches it with
+    // nothing declared, and movement keeps the single path into `move` that
+    // ADR 0021 built. It sits ABOVE the deadzone and the curve on purpose: a
+    // finger's vector is already clean and already radial, and shaping it a
+    // second time would eat the small deflections that walking slowly is made
+    // of. `touched` deliberately stays false, so nothing pad-specific (aim
+    // assist, rumble, the device flip to `pad`) fires for a thumb.
+    if (index === 0 && this.virtual) {
+      const [vx, vy] = this.virtual()
+      if (vx !== 0 || vy !== 0) return [vx, vy]
+    }
     const a = index === 0 ? 0 : 2
     // Centred FIRST, because the deadzone is a radius about the rest position
     // and is measured from the wrong point otherwise.

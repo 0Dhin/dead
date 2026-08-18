@@ -1,0 +1,111 @@
+# 0033 — A thumb is the left stick
+
+**Status:** accepted · 2026-08-18 · branch `akuma` · extends
+[ADR 0018](0018-bindings-are-client-side-and-contextual.md) (a third way to be
+engaged) and honours [ADR 0021](0021-a-mode-owns-its-inputs.md) (one path into
+`move`)
+
+## Context
+
+The site now opens fullscreen and landscape on a handheld (`site/display.ts`),
+and doing that made the real gap visible: **there was no touch input at all.**
+`Engagement` answered `locked || pad`, and a phone has neither — no pointer to
+capture, no click that means "capture it", no controller. So a phone rendered
+the world perfectly and the pawn could not be moved. Exactly the failure ADR
+0018's addendum records for the gamepad, arriving a second time on a new device.
+
+The ask was narrow and worth keeping narrow: **left thumb walks, right thumb
+looks, and no on-screen buttons** — the buttons are an unsettled UI question,
+and shipping a guess at them is worse than shipping neither.
+
+## The decision
+
+**Touch is not a new binding device. The left thumb IS the left stick.**
+
+`TouchSticks` (`input/touch.ts`) reads two fingers and exposes a stick vector
+and a look delta. The vector is handed to `GamepadReader.stick(0)` through a
+`virtual` hook; the look delta is added to the same accumulator the mouse and
+the right stick write.
+
+## Why not a `'touch'` entry in `BindDevice`
+
+It is the obvious shape, sitting right there beside `key`/`mouse`/`pad`/`stick`,
+and it is wrong twice.
+
+1. **It would put a thumb in the rebinding screen.** Settings → Controls is
+   split by device (ADR 0022) and lists, for each verb, the physical input that
+   fires it. There is nothing to rebind a thumb *to*: the left half of a screen
+   is not a key someone might prefer elsewhere. The page would grow a device
+   that offers no choices.
+2. **It would give movement a second path into `InputFrame.move`.** ADR 0021
+   deleted precisely that: movement used to be three hardcoded `ax(pos, neg)`
+   pairs *plus the left stick added in by hand*, which is why a vehicle could
+   not redefine it and had to reinterpret the pawn's wish vector as throttle.
+   The action table replaced it with one path. A touch axis added alongside
+   would rebuild the thing that was removed, one device later.
+
+Routing through the stick avoids both, and pays a dividend that is the real
+argument for it: **every `stick` binding already in the scheme reaches a thumb
+with nothing declared.** `moveForward`/`moveBack`/`moveLeft`/`moveRight` on
+foot, and `steerLeft`/`steerRight` in a vehicle, are all already bound to LX/LY.
+A mode that owns its movement gets touch support by existing — which is what
+ADR 0021 promised and is here collected.
+
+## Where the merge happens, and why there
+
+Inside `GamepadReader.stick()`, above the deadzone and the response curve.
+
+- **Inside `stick()`** rather than at the call sites, because there is exactly
+  one reader of a stick binding and putting it anywhere else means every future
+  consumer has to remember the thumb exists.
+- **Above the deadzone and curve**, because a finger's vector is already clean
+  and already radial. A stick is shaped to undo hardware — noise at rest, a
+  square-cornered raw read, a centre that drifts — and a touch has none of
+  those. Shaping it a second time would eat the small deflections that walking
+  slowly is made of.
+- **`touched` stays false.** It is the pad's "a controller is in my hands" flag
+  and it drives aim assist, rumble, and the settings strip flipping to the
+  Gamepad page. A thumb is none of those things, and the gate stays structural
+  rather than a device check somebody could forget.
+- **The hook yields when the thumb is centred**, so a pad plugged in beside a
+  touchscreen is never shouted down by a resting finger.
+
+## Engagement: a third latch
+
+`engaged` becomes `focused && (lock || pad || touch)`, with `noteTouch()` a
+latch for the same reason `notePad()` is one — it must survive the frames
+between one thumb lifting and the next landing, and a read of the active device
+would flicker. Taking pointer lock clears it alongside the pad latch: a hybrid
+laptop tapped once must not stay engaged behind the mouse's back.
+
+## The numbers, and where they come from
+
+Copied from the Axe Engine shell (axe.schizod.io), which is the feel this is
+matching, rather than chosen here:
+
+| | | |
+|---|---|---|
+| `SPLIT` | `0.45` | Not 0.5 — the look half wants the room, and a look drag starting near the middle must not read as a walk |
+| `RADIUS_PX` | `55` | What the reference's pad actually gives: a 128 px base with a 52 px thumb, capped at `width/2 - halfThumb*0.35` |
+| `LOOK_SENSITIVITY` | `0.005` | The reference's `CAM_SENSITIVITY`. More than twice the mouse's `0.0023`, because a mouse can be lifted and re-placed and a thumb cannot |
+
+**The relative origin is the load-bearing one.** Where the finger lands is
+centre, and deflection is measured from there. The reference calls this out as
+the fix for mounts bolting off on the slightest touch; without it a tap is
+instant full throttle in whatever direction that point happened to be from a
+pad's middle.
+
+## Consequences
+
+- A phone can walk, turn, and drive. It cannot jump, shoot, interact, open the
+  menu or anything else that is a button — **deliberately**, pending a UI
+  decision. This ADR does not settle it.
+- `lookSens`/`padSens` do not apply to a thumb; `sensScale` and `invertY` do.
+  Per-instrument sensitivity is a settings-page concern (ADR 0022) and a third
+  device wants a third slider, which is UI. Until then a thumb runs at the stock
+  rate.
+- Nothing in the sim, the wire or the determinism domain changed: a thumb
+  produces an ordinary `InputFrame`, and the CONTENT stamp did not move.
+- **Unwatched on hardware.** The arithmetic is pinned in
+  `packages/client/test/touch.test.ts`; whether it *feels* right is a phone job,
+  and no phone has held it.

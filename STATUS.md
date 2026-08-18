@@ -22,14 +22,35 @@ precise pointer**, so a desktop player's fullscreen stays their own.
 cannot reload the game mid-play. Three invariants sit in
 `site/test/display.test.ts`.
 
-**Two things it deliberately does not do.** iPhone Safari implements neither
-`requestFullscreen` nor `ScreenOrientation.lock`, so iOS gets the
-Add-to-Home-Screen standalone path and nothing more — the same as the reference
-site, which does not force landscape on an iPhone either. And **the game has no
-touch input**: engagement is pointer lock or a pad (ADR 0018 addendum), so a
-phone will now PRESENT correctly and still not be playable by finger. That is
-the next piece of work if mobile play is the goal, and it has not been started.
-**Unwatched on real hardware** — no phone has loaded this yet.
+**iOS will not go landscape, and that is not a gap in the port.** iPhone Safari
+implements neither `requestFullscreen` nor `ScreenOrientation.lock`, so it gets
+the Add-to-Home-Screen standalone path and nothing more — the same as the
+reference site, which does not force landscape on an iPhone either. Android is
+where this works in full; iPadOS too.
+
+**And the two thumbs now play it** ([ADR
+0033](docs/decisions/0033-a-thumb-is-the-left-stick.md)): left walks, right
+looks, no on-screen furniture. `input/touch.ts` is **not a binding device** —
+the left thumb IS the left stick, merged inside `GamepadReader.stick(0)` through
+a `virtual` hook, so every `stick` binding in the scheme reaches it with nothing
+declared. `moveForward`/`Back`/`Left`/`Right` on foot AND `steerLeft`/`Right` in
+a vehicle are already bound to LX/LY, so a thumb drives the truck for free. The
+right thumb writes the one look accumulator the mouse and the right stick write.
+`Engagement` grows a third latch (`focused && (lock || pad || touch)`) because a
+phone has no pointer lock to satisfy the old two. Constants are the reference's:
+split at 0.45, 55 px to full deflection, 0.005 rad/px look. The relative origin
+is the load-bearing one — where the finger lands is centre, so a tap is zero.
+
+**No buttons, deliberately.** A thumb can move, turn and steer. It cannot jump,
+shoot, interact or open the menu — those need on-screen controls, which is an
+unsettled UI question, and shipping a guess at it is worse than shipping
+neither. `pad.touched` stays false for a thumb, so aim assist, rumble and the
+Gamepad settings page do not fire for a finger.
+
+**Unwatched on real hardware.** 14 tests pin the arithmetic
+(`packages/client/test/touch.test.ts`) and 3 pin the display rules; whether the
+split, the radius and the sensitivity feel right in a hand is a phone job, and
+no phone has held it.
 
 > **Mind the `&&` in `npm test`.** The six suites are chained, so the first red
 > suite aborts the rest: a red client suite hides body, server, ui and the whole

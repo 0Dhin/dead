@@ -29,11 +29,46 @@ holds the mouse half; the two share nothing but Invert Y.
 | `input/capture.ts` | Reading the next button press so it can be bound. |
 | `input/rumble.ts` | Haptics, and the scheduling problem they hide. |
 | `input/aim-assist.ts` | ([ADR 0019](decisions/0019-aim-assist-moves-the-crosshair.md)) Making a stick accurate: friction near a target, and a pull GATED on the stick moving. |
+| `input/touch.ts` | ([ADR 0033](decisions/0033-a-thumb-is-the-left-stick.md)) Two thumbs on a handheld: left walks, right looks. Not a binding device — the left thumb IS the left stick, merged in `gamepad.ts`'s `virtual` hook. |
 | `input/input.ts` | Assembles all of it into one `InputFrame` per tick. |
 | `input/actions.ts` | ([ADR 0021](decisions/0021-a-mode-owns-its-inputs.md)) Contexts, and the three payload shapes an action can carry. |
 
 `stock.ts` holds the default scheme; `content/ui/bindings.view.ts` is where
 **this game** would override it.
+
+---
+
+## Touch — the third device
+
+On a phone or tablet the two halves of the screen are the two sticks: **left
+thumb walks, right thumb looks.** There is no on-screen furniture and there are
+**no buttons**, so a thumb can move, turn and steer a vehicle — and cannot jump,
+shoot, interact or open the menu. That is a pending UI decision, not an
+oversight ([ADR 0033](decisions/0033-a-thumb-is-the-left-stick.md)).
+
+Three things to know before changing anything here:
+
+- **It is not a binding device.** The left thumb is fed to
+  `GamepadReader.stick(0)` through its `virtual` hook, so every `stick` binding
+  in the scheme reaches it with nothing declared. Adding a `'touch'` entry to
+  `BindDevice` would put a thumb in the rebinding screen and give movement a
+  second path into `move` — the one ADR 0021 removed.
+- **`pad.touched` stays false for a thumb.** Aim assist, rumble and the
+  settings strip's flip to the Gamepad page all hang off it, and none of them
+  should fire for a finger. If you find yourself wanting `touched` to be true,
+  what you actually want is a fourth thing.
+- **Engagement has a third latch.** `engaged` is
+  `focused && (lock || pad || touch)`. There is no pointer lock on a phone, so
+  without `noteTouch()` the camera moves and the pawn does not — the identical
+  symptom ADR 0018's addendum records for the pad, and it points at the touch
+  code, which is fine.
+
+**Diagnosing it is the desktop ladder minus the bottom two rungs** — there is no
+kernel and no driver, so start at the browser. `input/touch.ts` reads
+`changedTouches` and nothing else, which means a fake with that one field
+exercises the whole device headless (`packages/client/test/touch.test.ts`); what
+no test can answer is whether the split, the radius and the sensitivity feel
+right in a hand.
 
 ---
 
