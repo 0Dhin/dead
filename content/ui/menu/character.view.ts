@@ -23,7 +23,7 @@
  */
 
 import * as THREE from 'three'
-import { DefaultCameraRig, type CameraFrame, type CameraRig } from '@schizo/client'
+import { DefaultCameraRig, isHandheld, type CameraFrame, type CameraRig } from '@schizo/client'
 
 /** Metres back from the pawn, and up, for the portrait. Framed for a
  *  head-to-knee read at the canonical body size; `setBodyScale` moves it, or a
@@ -80,6 +80,28 @@ export class MenuCameraRig implements CameraRig {
    *  because the orbit starts at first person, so the first press steps to the
    *  shoulder rather than appearing to do nothing. */
   private framing = 0
+
+  /**
+   * A HANDHELD OPENS AT THE SHOULDER, not at first person.
+   *
+   * The orbit starts at distance 0 and every way out of it is a device a phone
+   * does not have: the wheel, the `Z` key, the pad's VIEW button. So the
+   * first-person start — deliberate and fine on a desktop, where one scroll
+   * leaves it — is on a phone a state the player is simply stuck in, which is
+   * the "we don't start in third person, it goes into FPS" report.
+   *
+   * Stepping the same `framing` index rather than poking a distance keeps one
+   * definition of what the framings ARE: if a touch player ever gets a way to
+   * cycle, it steps from here to WIDE exactly as a pad does.
+   *
+   * Desktop is untouched — `isHandheld` is false with a precise pointer, and
+   * the field keeps the 0 the comment above describes.
+   */
+  constructor() {
+    if (!isHandheld()) return
+    this.framing = 1
+    this.zoomTo(FRAMINGS[1]!)
+  }
 
   update(camera: THREE.PerspectiveCamera, frame: CameraFrame): { firstPerson: boolean } {
     // The stock rig runs FIRST and unconditionally, even at full blend. It

@@ -102,6 +102,24 @@ const TAP_SLOP_PX = 16
  */
 const MOUSE_COMPAT_MS = 700
 
+/**
+ * Is this a HANDHELD — a phone or a tablet — rather than a machine that merely
+ * accepts touch?
+ *
+ * **The one definition.** Three things now ask it (the fullscreen/landscape
+ * shell, the UI's scale floor, the camera's opening framing), and three copies
+ * of a device test is three chances to disagree about what a phone is.
+ *
+ * `(pointer: coarse)` is the load-bearing half: it says the PRIMARY input is
+ * imprecise, which is a phone or a tablet and not a laptop that happens to have
+ * a touchscreen. Touch capability alone is true of that laptop too, and every
+ * behaviour hanging off this question would be wrong there.
+ */
+export const isHandheld = (): boolean =>
+  typeof window !== 'undefined' &&
+  matchMedia('(pointer: coarse)').matches &&
+  ('ontouchstart' in window || navigator.maxTouchPoints > 0)
+
 /** One tracked finger: which touch it is, and what it has done since. */
 interface Finger {
   id: number

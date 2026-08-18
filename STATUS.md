@@ -47,6 +47,24 @@ unsettled UI question, and shipping a guess at it is worse than shipping
 neither. `pad.touched` stays false for a thumb, so aim assist, rumble and the
 Gamepad settings page do not fire for a finger.
 
+**Two mobile-only corrections, and both are one-sided by construction.** The UI
+scale floor was a flat 1, which pinned the interface at design size on a 390 px
+viewport — over twice the screen fraction a 940 px desktop gives it, the "much
+larger on mobile" report. The floor's own argument ("11 px at 0.47 scale is 5
+physical pixels") is about PHYSICAL pixels and only holds at DPR 1, so it is now
+`1 / min(dpr, PIXEL_RATIO_CAP)` — the same boundary, stated honestly. **At DPR 1
+that is arithmetically the old constant, so no desktop changes at any height**,
+and there is a test asserting exactly that. `PIXEL_RATIO_CAP` is exported from
+`render/view.ts` rather than copied, because it now bounds legibility as well as
+fill rate.
+
+And a handheld **opens at the SHOULDER framing, not first person**. The orbit
+starts at distance 0 by design, and every way out is a device a phone lacks —
+the wheel, `Z`, the pad's VIEW button — so the deliberate first-person start was
+a state a touch player could not leave. `MenuCameraRig` steps its own framing
+index, so a touch player who ever gets a cycle button steps to WIDE exactly as a
+pad does. Desktop keeps the 0.
+
 **Unwatched on real hardware.** 14 tests pin the arithmetic
 (`packages/client/test/touch.test.ts`) and 3 pin the display rules; whether the
 split, the radius and the sensitivity feel right in a hand is a phone job, and

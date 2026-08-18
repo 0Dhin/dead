@@ -92,9 +92,67 @@ describe('the menu sizes itself to the screen', () => {
     // The floor on `uiScale` is 1 for exactly this reason: an 11px tracked
     // micro-cap at 0.47 scale is 5 physical pixels, which is not small type,
     // it is no type at all. A short screen gets fewer rows, not smaller ones.
+    //
+    // This runs headless, i.e. at DPR 1 — which IS the desktop case, and the
+    // point of the test is that the mobile fix below did not move it.
     for (const [, fh] of SIZES) {
       expect(uiScale(fh), `scale at height ${fh}`).toBeGreaterThanOrEqual(1)
     }
+  })
+
+  describe('on a dense screen the floor is physical, not nominal', () => {
+    const withDpr = (dpr: number, fn: () => void): void => {
+      const had = Object.getOwnPropertyDescriptor(globalThis, 'window')
+      Object.defineProperty(globalThis, 'window', {
+        value: { devicePixelRatio: dpr },
+        configurable: true,
+        writable: true,
+      })
+      try {
+        fn()
+      } finally {
+        if (had) Object.defineProperty(globalThis, 'window', had)
+        else delete (globalThis as Record<string, unknown>).window
+      }
+    }
+
+    it('leaves DESKTOP EXACTLY where it was', () => {
+      // The load-bearing assertion of the whole change. At DPR 1 the floor is
+      // 1/1 — arithmetically the constant it replaced — so no desktop, laptop
+      // or external monitor sees any difference at any height.
+      withDpr(1, () => {
+        for (const [, fh] of SIZES) expect(uiScale(fh), `height ${fh}`).toBeGreaterThanOrEqual(1)
+        expect(uiScale(940)).toBeCloseTo(940 / 820, 6)
+        expect(uiScale(390)).toBe(1)
+      })
+    })
+
+    it('lets a phone shrink to roughly the fraction a desktop gets', () => {
+      // 844×390 landscape at DPR 3. Pinned at scale 1 the interface took
+      // 1/390th of the screen per design pixel against a desktop's 1/820th —
+      // "much larger on mobile". The floor is 1/min(dpr, 2) = 0.5, so a design
+      // pixel now buys ~1/780th: the same interface, the same screen fraction.
+      withDpr(3, () => {
+        const phone = uiScale(390)
+        expect(phone).toBeLessThan(1)
+        expect(phone).toBe(0.5) // clamped by the floor, not by height
+        const desktopFraction = 1 / (820 / uiScale(940))
+        const phoneFraction = phone / 390
+        expect(phoneFraction / desktopFraction).toBeLessThan(1.15)
+      })
+    })
+
+    it('never shrinks a design pixel below its DPR-1 physical size', () => {
+      // The original argument, kept honest: whatever the floor is, a design
+      // pixel must still cover at least one physical pixel — which is exactly
+      // what it covers on a desktop at scale 1.
+      for (const dpr of [1, 1.5, 2, 3, 4]) {
+        withDpr(dpr, () => {
+          const physical = uiScale(390) * Math.min(dpr, 2)
+          expect(physical, `dpr ${dpr}`).toBeGreaterThanOrEqual(1)
+        })
+      }
+    })
   })
 
   it('still fits its chrome on a mobile-landscape viewport', () => {

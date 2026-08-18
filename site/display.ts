@@ -35,6 +35,8 @@
  * iPadOS does implement fullscreen, and gets the full treatment.
  */
 
+import { isHandheld } from '@schizo/client'
+
 /**
  * How long the arm-on-next-touch listeners stay live before giving up.
  *
@@ -62,20 +64,6 @@ interface OrientationLock {
 
 const fsElement = (): Element | null =>
   document.fullscreenElement ?? (document as Document & WebkitFullscreen).webkitFullscreenElement ?? null
-
-/**
- * A HANDHELD, not merely a touch-capable machine.
- *
- * The reference site tests `'ontouchstart' in window || maxTouchPoints > 0`
- * because it is mobile-only and nothing else can reach it. dead is played on a
- * desktop with pointer lock and a pad, and that same test is true of a
- * touchscreen laptop — which would then have the game grab fullscreen out from
- * under it on the first click. `(pointer: coarse)` is the extra half: the
- * PRIMARY input is imprecise, which is a phone or a tablet and not a laptop
- * that happens to have a touchscreen.
- */
-const isHandheld = (): boolean =>
-  matchMedia('(pointer: coarse)').matches && (('ontouchstart' in window) || navigator.maxTouchPoints > 0)
 
 /**
  * Fire the request synchronously — no `await` may precede it, or the browser
