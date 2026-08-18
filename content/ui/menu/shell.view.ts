@@ -16,7 +16,7 @@
  */
 
 import { NavRepeat, hash, panelAt, rect, stickDir, type Dir, type FocusGraph, type Panel, type Rect, type UiSurface } from '@schizo/ui'
-import { PadCapture, type ActionMap, type Binding, type DeviceKind } from '@schizo/client'
+import { PadCapture, isHandheld, type ActionMap, type Binding, type DeviceKind } from '@schizo/client'
 import {
   clampOffset,
   menuChrome,
@@ -34,13 +34,14 @@ import {
   revealNext,
   rowCapacity,
   rowsIn,
+  ROW_STEP,
   controlRow,
   type MenuChrome,
 } from '../layout/menu.view'
 import { menuResponsive, uiScale } from '../layout/scale.view'
 import { isFocusable, type MenuRow, type TabModel } from './tabs.view'
 import { INK, INK_FAINT, SPACE, TRACK, TYPE } from '../tokens.view'
-import { BUTTON_MARGIN, MENU_BUTTON_SIZE } from '../layout/hud.view'
+import { menuButtonBox } from '../layout/hud.view'
 import { label, name, railFill, row as rowChrome, rule, sectionHead, title, value } from '../paint/chrome.view'
 import { drawClipped, outline } from '@schizo/ui'
 import { font } from '../tokens.view'
@@ -55,6 +56,18 @@ import { font } from '../tokens.view'
  * owner to expect.
  */
 const WHEEL_ROWS = 3
+
+/**
+ * How far a finger must travel before the menu decides what it is doing.
+ *
+ * In PANEL space, which is design pixels — the panel is magnified to fill the
+ * screen, so a threshold in screen pixels would mean a different gesture on
+ * every device. 10 is a little under the device's own 16 px tap slop measured
+ * at scale 1: a press that has not moved enough to stop being a tap has not
+ * moved enough to be a scroll either, and the two tests should not disagree in
+ * the band between them.
+ */
+const TOUCH_INTENT_PX = 10
 
 /**
  * Which sub-tab a device opens on, matched against the page's own LABEL.
@@ -106,6 +119,27 @@ export class MenuShell {
   private railOffset = 0
   /** A scrollbar thumb being dragged, and where inside it the grab started. */
   private grab: { which: 'row' | 'rail'; dy: number } | null = null
+  /**
+   * The finger currently on the menu, and what it turned out to be doing.
+   *
+   * Null between gestures and null for a mouse, which has its own three
+   * listeners and needs none of this — a pointer that can hover, and whose
+   * wheel is a separate device, never has to guess whether a movement was a
+   * scroll or a scrub.
+   */
+  private touch: {
+    /** Where it landed, in panel space. */
+    x0: number
+    y0: number
+    /** Undecided until it has moved far enough to say which it is. */
+    kind: 'undecided' | 'scroll' | 'slider'
+    which: 'row' | 'rail'
+    /** The list's offset when the finger landed — the drag is measured against
+     *  this, not accumulated, so a slow drag cannot drift. */
+    offset0: number
+    /** Which visible row it landed on, or −1. */
+    row: number
+  } | null = null
   /** Set when a drag ends, so the `click` that follows does not also page. */
   private swallowClick = false
   /** Rail rows actually drawn — the window size navigation scrolls against. */
@@ -440,7 +474,7 @@ export class MenuShell {
    * Returns false for anything that is not a slider, or for a click that landed
    * on the row but off the track — the label half is not a scrubbing surface.
    */
-  private setSliderAt(rowIndex: number, panelX: number): boolean {
+  private setSliderAt(rowIndex: number, panelX: number, grabbed = false): boolean {
     const model = this.rows[this.rowOffset + rowIndex]
     const rr = this.rowRects[rowIndex]
     if (!model || !rr || model.kind !== 'control' || model.control.kind !== 'slider') return false
@@ -449,7 +483,11 @@ export class MenuShell {
     // so the WHOLE row height is live over the track's horizontal span. Missing
     // a slider you are plainly pointing at is worse than a slightly generous
     // grab.
-    if (panelX < track.x || panelX > track.x + track.w) return false
+    // …unless the finger already HAS the slider. Once a scrub is under way the
+    // ends of the track are the ends of the range, not the edges of a target:
+    // dragging past them pegs the value, which is what every slider a thumb has
+    // ever touched does. `t` below is clamped, so pegging is all that happens.
+    if (!grabbed && (panelX < track.x || panelX > track.x + track.w)) return false
     const c = model.control
     const t = Math.max(0, Math.min(1, (panelX - track.x) / Math.max(1e-6, track.w)))
     const raw = c.min + t * (c.max - c.min)
@@ -764,6 +802,96 @@ export class MenuShell {
     this.swallowClick = true
   }
 
+  // --- touch --------------------------------------------------------------
+
+  /**
+   * A finger landed on the menu.
+   *
+   * It decides nothing yet beyond the two things it must decide now — which
+   * list is under it, and where it started — because what a touch MEANS is not
+   * known until it either moves or does not. A tap activates (through the
+   * ordinary {@link pointer} path, so a finger and a click cannot do different
+   * things to the same row); a drag scrolls or scrubs.
+   */
+  touchPress(clientX: number, clientY: number, domRect: DOMRect): void {
+    this.touch = null
+    if (!this.open || !this.panel || this.capturing !== null) return
+    // A thumb that landed on a scrollbar thumb drags the bar — the mouse's own
+    // path, which already owns the whole gesture once it has hold of one.
+    if (this.grabBar(clientX, clientY, domRect)) return
+    const hit = panelAt(this.surface, clientX, clientY, domRect)
+    if (!hit || hit.panel !== this.panel) return
+    const which = this.railBar !== null && this.isOverRail(clientX, clientY, domRect) ? 'rail' : 'row'
+    const row = this.rowUnder(hit.x, hit.y)
+    this.touch = {
+      x0: hit.x,
+      y0: hit.y,
+      // A slider row is the only place a gesture is AMBIGUOUS: across is the
+      // value, down is the list. Everywhere else the answer is already known.
+      kind: row !== null && this.isSliderRow(row) ? 'undecided' : 'scroll',
+      which,
+      offset0: which === 'rail' ? this.railOffset : this.rowOffset,
+      row: row ?? -1,
+    }
+    // Focus follows the finger, for the same reason it follows the cursor: the
+    // row you are touching is the row that lights up. A phone has no hover to
+    // do it on the way in, so the press is the only moment there is.
+    this.hover(clientX, clientY, domRect)
+  }
+
+  /**
+   * The finger moved.
+   *
+   * **Direction decides, once, past a slop radius.** Deciding on the first
+   * pixel makes a slider impossible to scroll past (every press wobbles a
+   * little, and half of those wobbles are sideways); never deciding makes it
+   * impossible to set. The threshold is the same order as the tap slop the
+   * device uses, and for the same reason — a pressed thumb rolls.
+   */
+  touchDrag(clientX: number, clientY: number, domRect: DOMRect): void {
+    const g = this.touch
+    if (!g || !this.panel) return
+    const hit = panelAt(this.surface, clientX, clientY, domRect)
+    if (!hit || hit.panel !== this.panel) return
+    const dx = hit.x - g.x0
+    const dy = hit.y - g.y0
+    if (g.kind === 'undecided') {
+      if (Math.hypot(dx, dy) < TOUCH_INTENT_PX) return
+      g.kind = Math.abs(dx) > Math.abs(dy) ? 'slider' : 'scroll'
+    }
+    if (g.kind === 'slider') {
+      if (this.setSliderAt(g.row, hit.x, true)) this.bump()
+      return
+    }
+    // DIRECT MANIPULATION: the list goes where the finger goes. Measured from
+    // where the finger landed against the offset it landed on, so the content
+    // stays under the thumb — an accumulated step would drift away from it over
+    // a long drag and feel like a conveyor belt rather than a page.
+    this.scrollTo(g.which, g.offset0 - Math.round(dy / ROW_STEP))
+  }
+
+  /** The finger lifted. The activating tap, if it was one, arrives separately
+   *  — the input layer sends it through {@link pointer} straight after this,
+   *  exactly as a `mouseup` is followed by a `click`. */
+  touchEnd(): void {
+    this.touch = null
+    this.releaseBar()
+  }
+
+  /** Which VISIBLE row is at this panel point, if any. Asked of the focus
+   *  graph rather than of `rowRects`, so a press can never land on a row the
+   *  keyboard would refuse to focus. */
+  private rowUnder(panelX: number, panelY: number): number | null {
+    const id = this.graph?.at(panelX, panelY) ?? null
+    const at = parseFocus(id)
+    return at?.kind === 'row' ? at.index : null
+  }
+
+  private isSliderRow(index: number): boolean {
+    const r = this.rows[this.rowOffset + index]
+    return r?.kind === 'control' && r.control.kind === 'slider'
+  }
+
   /**
    * The pointer moved. Focus follows it, so a mouse user can SEE what they are
    * about to click.
@@ -796,6 +924,15 @@ export class MenuShell {
    *  shuts the menu behind itself. */
   pointer(clientX: number, clientY: number, domRect: DOMRect): boolean {
     if (!this.open || !this.panel) return false
+    // A PRESS WHILE A CAPTURE IS OPEN CANCELS IT, and that is a phone fix. The
+    // keyboard's capture ends on a key and the pad's on a timeout; a finger has
+    // neither, so a tapped rebind row was a trap with no way out of it. A mouse
+    // never reaches this line — its `mousedown` finishes the capture before the
+    // click arrives — so the rebind gesture is unchanged where it works.
+    if (this.capturing !== null) {
+      this.stopCapture()
+      return true
+    }
     // A drag just ended on this button. The release already left the list
     // where the player put it; paging now would undo it.
     if (this.swallowClick) {
@@ -894,7 +1031,11 @@ export class MenuShell {
     const p = this.panel
     if (!p) return 0
     const panelLeftFrame = (window.innerWidth - designW * p.scale) / 2
-    const buttonRightFrame = (BUTTON_MARGIN + MENU_BUTTON_SIZE) * uiScale(window.innerHeight)
+    // The button is bigger on a phone (`menuButtonBox`), so the inset has to
+    // ask rather than assume — a header measured against the desktop mark ends
+    // up under the touch one on exactly the screen that cannot afford it.
+    const box = menuButtonBox(isHandheld())
+    const buttonRightFrame = (box.margin + box.size) * uiScale(window.innerHeight)
     return Math.max(0, (buttonRightFrame - panelLeftFrame) / p.scale + SPACE.s3)
   }
 

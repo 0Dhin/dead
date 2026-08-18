@@ -55,6 +55,39 @@ export const MENU_BUTTON_SIZE = 46
 export const BUTTON_MARGIN = 28
 
 /**
+ * The same mark, sized for a THUMB.
+ *
+ * 46 px is a comfortable mouse target and a poor finger one — the guideline
+ * everybody quotes is 44 and that is the FLOOR, for a control you can afford to
+ * miss. This one you cannot: it is the only way into the menu on a phone, and a
+ * miss reads as a dead button rather than as a near miss, because nothing else
+ * happens when you tap the corner of the sky.
+ *
+ * The margin comes IN as the button grows, and that is the other half of the
+ * report ("the icon seems too low"): a fixed 28 px inset is a twelfth of a
+ * laptop's height and a fourteenth of a landscape phone's, so the same number
+ * reads as further down the screen on the smaller one. Tighter into the corner
+ * is what "in the corner" means at this size.
+ *
+ * Kept as a pair of constants rather than a scale factor because the two are
+ * measured against different things — a fingertip and a frame edge — and tying
+ * them together would mean tuning one by moving the other.
+ */
+export const MENU_BUTTON_SIZE_TOUCH = 56
+export const BUTTON_MARGIN_TOUCH = 12
+
+/**
+ * Which pair applies. Takes the answer rather than asking `isHandheld()`
+ * itself: this file is pure arithmetic so the layout suite can run it in node,
+ * and a `matchMedia` call in here would be the one thing it could not.
+ */
+export function menuButtonBox(touch: boolean): { size: number; margin: number } {
+  return touch
+    ? { size: MENU_BUTTON_SIZE_TOUCH, margin: BUTTON_MARGIN_TOUCH }
+    : { size: MENU_BUTTON_SIZE, margin: BUTTON_MARGIN }
+}
+
+/**
  * The angle, in degrees — **the whole effect, now that nothing moves.**
  *
  * Left-hand panels take a POSITIVE yaw and right-hand ones a negative yaw,

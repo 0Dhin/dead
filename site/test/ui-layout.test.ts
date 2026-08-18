@@ -22,7 +22,7 @@ import {
   SCROLL_THUMB_MIN,
 } from '../../content/ui/layout/menu.view'
 import { MENU_FILL, hudScaleAt, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
-import { ammoLayout, vitalsLayout, HUD_SIZE } from '../../content/ui/layout/hud.view'
+import { ammoLayout, vitalsLayout, menuButtonBox, HUD_SIZE } from '../../content/ui/layout/hud.view'
 
 /**
  * The layout contract, asserted at every window size instead of at the one the
@@ -746,5 +746,39 @@ describe('the header steps aside for the corner button', () => {
       expect(fh - h * scale, `no vertical margin at ${fw}×${fh}`).toBeGreaterThan(16)
       expect(fw - w * scale, `no horizontal margin at ${fw}×${fh}`).toBeGreaterThan(16)
     }
+  })
+})
+
+describe('the menu button is a control a thumb can hit', () => {
+  /** The number every platform guideline lands on, and it is a FLOOR rather
+   *  than a target — this one is the only way into the menu on a phone, and a
+   *  miss reads as a dead button, not as a near miss. */
+  const FINGER_PX = 44
+
+  it('gives a finger at least the guideline', () => {
+    expect(menuButtonBox(true).size).toBeGreaterThanOrEqual(FINGER_PX)
+  })
+
+  it('sits TIGHTER into the corner than the desktop mark, not further out', () => {
+    // The report was "the icon seems too low". A fixed inset is a twelfth of a
+    // laptop's height and a fourteenth of a landscape phone's, so the same
+    // number reads as further down the screen on the smaller one — the margin
+    // has to come in as the button grows, or a bigger button lands lower still.
+    const touch = menuButtonBox(true)
+    const mouse = menuButtonBox(false)
+    expect(touch.margin).toBeLessThan(mouse.margin)
+    expect(touch.margin + touch.size / 2, 'the mark centre moved UP').toBeLessThan(
+      mouse.margin + mouse.size / 2,
+    )
+  })
+
+  it('leaves the desktop alone', () => {
+    expect(menuButtonBox(false)).toEqual({ size: 46, margin: 28 })
+  })
+
+  it('keeps the corner it occupies clear of the frame edge', () => {
+    // A zero margin would put the mark under a rounded corner and, on a
+    // landscape phone, inside the notch's own cut.
+    for (const touch of [true, false]) expect(menuButtonBox(touch).margin).toBeGreaterThan(0)
   })
 })

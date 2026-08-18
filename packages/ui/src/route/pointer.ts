@@ -31,8 +31,21 @@ const NDC = new THREE.Vector2()
  * common answer, because most pointer events are aiming, not clicking. Callers
  * treat a null as "not mine" and let the event through.
  */
-export function panelAt(surface: UiSurface, clientX: number, clientY: number, rect: DOMRect): PanelHit | null {
-  const meshes = surface.meshes
+export function panelAt(
+  surface: UiSurface,
+  clientX: number,
+  clientY: number,
+  rect: DOMRect,
+  only?: Panel,
+): PanelHit | null {
+  // `only` asks ONE panel, and it exists because the nearest-hit rule is not
+  // always the right answer. Two panels that overlap on screen also overlap in
+  // depth here — a bowed surface reaches its own front plane at its corners, so
+  // a small panel sitting in a big one's corner is a coin toss the raycast
+  // resolves differently at different window sizes. Where one of the two is
+  // deliberately on top (the menu button owns its corner, and is the way back
+  // out of the menu that is under it), the caller says so rather than hoping.
+  const meshes = only ? (only.visible ? [only.mesh] : []) : surface.meshes
   if (meshes.length === 0) return null
   NDC.set(((clientX - rect.left) / rect.width) * 2 - 1, -(((clientY - rect.top) / rect.height) * 2 - 1))
   RAY.setFromCamera(NDC, surface.camera)

@@ -4,9 +4,14 @@
  * Ported from the Axe Engine shell (axe.schizod.io), which is the feel this is
  * meant to match. There is no on-screen furniture — no pad graphic, no buttons
  * — because the half of the screen a thumb lands on IS the control. What a
- * player can do with it is therefore exactly what the two sticks can do:
- * move and look. Every other verb still needs a key, a pad or a button that
- * does not exist yet.
+ * player can do with the STICKS is therefore exactly what two sticks can do:
+ * move and look, plus the tap that shoots or interacts.
+ *
+ * The one thing that is not a stick is a finger that lands on a control the
+ * game already draws (ADR 0017): those are offered to the interface first and
+ * never reach a stick at all — see {@link TouchUi}. Verbs with no drawn control
+ * and no half of the screen — jump, reload — still need a button that does not
+ * exist.
  *
  * ── Why this is not a new binding device ──────────────────────────────────
  *
@@ -106,9 +111,16 @@ const MOUSE_COMPAT_MS = 700
  * Is this a HANDHELD — a phone or a tablet — rather than a machine that merely
  * accepts touch?
  *
- * **The one definition.** Three things now ask it (the fullscreen/landscape
- * shell, the UI's scale floor, the camera's opening framing), and three copies
- * of a device test is three chances to disagree about what a phone is.
+ * **The one definition.** Three things ask it — the fullscreen/landscape shell,
+ * the camera's opening framing, and the size of the menu button (a fingertip is
+ * not a cursor) — and three copies of a device test is three chances to
+ * disagree about what a phone is.
+ *
+ * The UI's SCALE floor is not one of them, and the comment here said it was for
+ * a while after that attempt was reverted: lowering the shared floor for a
+ * phone dragged the menu and the corner button down with the readouts it was
+ * aimed at. `hudScaleAt` carries that correction and asks the DPR, not the
+ * device.
  *
  * `(pointer: coarse)` is the load-bearing half: it says the PRIMARY input is
  * imprecise, which is a phone or a tablet and not a laptop that happens to have
@@ -119,6 +131,40 @@ export const isHandheld = (): boolean =>
   typeof window !== 'undefined' &&
   matchMedia('(pointer: coarse)').matches &&
   ('ontouchstart' in window || navigator.maxTouchPoints > 0)
+
+/**
+ * The interface's claim on a finger.
+ *
+ * **A drawn control is not reachable by the browser's compatibility mouse
+ * events, and that is why this exists.** The UI is drawn in the scene (ADR
+ * 0017) and routed by POSITION through `InputController.onPointer`, which
+ * rides `click` — and a tap synthesizes `click` only for the PRIMARY touch,
+ * only when the browser did not decide the sequence was a gesture, and never
+ * for the second finger. The same defect the tap gesture already replaced for
+ * firing, one layer up: the menu button was a control a phone could not press.
+ *
+ * So a finger is offered to the interface BEFORE it is given to a stick. If the
+ * interface takes it, it takes the whole gesture — down, move and up — because
+ * a scrollbar and a slider need all three, and because a thumb dragging across
+ * an open menu must not also walk the player behind it.
+ */
+export interface TouchUi {
+  /** Is there a control under this point? Asked once, on the way down. */
+  claim(x: number, y: number): boolean
+  /** A claimed finger moved. */
+  drag(x: number, y: number): void
+  /**
+   * It lifted. `tap` is TRAVEL ONLY — a press that stayed put is a press
+   * however long it was held.
+   *
+   * Not the shot's test, deliberately: {@link TAP_MS} exists so a slow look
+   * drag is not read as a trigger pull, and a menu has no such confusion. A
+   * player reading a row before committing to it holds for longer than any
+   * gesture window, and a button that ignores a deliberate press is a button
+   * that does nothing for the most careful person in the room.
+   */
+  release(x: number, y: number, tap: boolean): void
+}
 
 /** One tracked finger: which touch it is, and what it has done since. */
 interface Finger {
@@ -142,6 +188,14 @@ interface Finger {
 export class TouchSticks {
   private moveFinger: Finger | null = null
   private lookFinger: Finger | null = null
+  /** The finger the interface took, if any (see {@link TouchUi}). One at a
+   *  time: a second thumb on an open menu is a palm, not a second cursor. */
+  private uiFinger: Finger | null = null
+  /**
+   * Who gets first refusal on a touch. Null on a machine with no drawn UI,
+   * which is every consumer of this class except the app.
+   */
+  ui: TouchUi | null = null
   private x = 0
   private y = 0
   private dYaw = 0
@@ -243,6 +297,13 @@ export class TouchSticks {
         sy: t.clientY,
         t0: this.now(),
       }
+      // THE INTERFACE GETS FIRST REFUSAL, exactly as it does for a click. A
+      // finger that landed on the menu is not a thumb on a stick, and asking
+      // after the fact is too late — the stick would have anchored already.
+      if (!this.uiFinger && this.ui?.claim(t.clientX, t.clientY)) {
+        this.uiFinger = f
+        continue
+      }
       if (left && !this.moveFinger) this.moveFinger = f
       else if (!left && !this.lookFinger) this.lookFinger = f
     }
@@ -250,7 +311,9 @@ export class TouchSticks {
 
   private onMove(e: TouchEvent): void {
     for (const t of Array.from(e.changedTouches)) {
-      if (this.moveFinger && t.identifier === this.moveFinger.id) {
+      if (this.uiFinger && t.identifier === this.uiFinger.id) {
+        this.ui?.drag(t.clientX, t.clientY)
+      } else if (this.moveFinger && t.identifier === this.moveFinger.id) {
         let dx = t.clientX - this.moveFinger.ox
         let dy = t.clientY - this.moveFinger.oy
         const dist = Math.hypot(dx, dy)
@@ -278,7 +341,11 @@ export class TouchSticks {
   private onEnd(e: TouchEvent): void {
     for (const t of Array.from(e.changedTouches)) {
       this.lastEndAt = this.now()
-      if (this.moveFinger && t.identifier === this.moveFinger.id) {
+      if (this.uiFinger && t.identifier === this.uiFinger.id) {
+        const travel = Math.hypot(t.clientX - this.uiFinger.sx, t.clientY - this.uiFinger.sy)
+        this.uiFinger = null
+        this.ui?.release(t.clientX, t.clientY, travel <= TAP_SLOP_PX)
+      } else if (this.moveFinger && t.identifier === this.moveFinger.id) {
         this.moveFinger = null
         // Centre the stick on release. A lifted thumb is a stopped player, and
         // leaving the last deflection latched walks them off a roof.

@@ -20,6 +20,7 @@
  */
 
 import {
+  isHandheld,
   readSettingIndex,
   type Hud,
   type HudControls,
@@ -31,11 +32,10 @@ import type { Panel, PanelLayout, UiSurface } from '@schizo/ui'
 import { hash, hit, panelAt, rect } from '@schizo/ui'
 import { uiSurface } from '../surface.view'
 import {
-  BUTTON_MARGIN,
   HUD_BOW,
   HUD_MARGIN,
   HUD_SIZE,
-  MENU_BUTTON_SIZE,
+  menuButtonBox,
   PITCH_BOTTOM,
   YAW_LEFT,
   YAW_RIGHT,
@@ -246,6 +246,39 @@ export class ColdLightHud implements Hud {
       if (this.menu?.open) return this.menu.pointer(x, y, canvas.getBoundingClientRect())
       return false
     }
+
+    // --- and the same four moments for a FINGER.
+    //
+    // A mouse reaches this interface through four DOM events — the two above,
+    // `mouseup` on the window, and the click that becomes `onPointer`. A thumb
+    // reaches none of them reliably: the compatibility mouse events a tap
+    // synthesizes are primary-touch-only (docs/controllers.md), which is why
+    // the menu button was a control a phone could not press. The input layer
+    // routes a touch through these three by position, and the tap arrives as
+    // the same `onPointer` a click does — so a finger and a cursor can never do
+    // different things to the same row.
+    c.input.onPointerPress = (x, y) => {
+      if (c.input.locked) return false
+      // The corner button first, and unconditionally: it is the way in AND the
+      // way back out, and on a narrow screen the menu panel's own edge is
+      // underneath it.
+      if (this.buttonAt(x, y)) return true
+      const m = this.menu
+      if (!m?.open) return false
+      m.touchPress(x, y, canvas.getBoundingClientRect())
+      // MODAL. Every finger belongs to the menu while it is up, including one
+      // that lands beside the panel — the alternative is a thumb turning the
+      // camera behind a screen the player is reading.
+      return true
+    }
+    c.input.onPointerDrag = (x, y) => {
+      const m = this.menu
+      if (!m?.open) return
+      const r = canvas.getBoundingClientRect()
+      if (m.dragging) m.dragBar(x, y, r)
+      else m.touchDrag(x, y, r)
+    }
+    c.input.onPointerRelease = () => this.menu?.touchEnd()
   }
 
   /**
@@ -271,8 +304,12 @@ export class ColdLightHud implements Hud {
     const b = this.button
     const c = this.controlsRef
     if (!s || !b || !b.visible || !c) return false
-    const h = panelAt(s, clientX, clientY, c.view.renderer.domElement.getBoundingClientRect())
-    return h !== null && h.panel === b && hit(rect(0, 0, b.cssW, b.cssH), h.x, h.y)
+    // Cast at the BUTTON alone. On a narrow screen the menu's own top-left
+    // corner is under this mark (which is why `MenuShell.headerInset` exists),
+    // and both surfaces reach the same front plane there — so the nearest-hit
+    // rule was a coin toss for the one control that has to work in both states.
+    const h = panelAt(s, clientX, clientY, c.view.renderer.domElement.getBoundingClientRect(), b)
+    return h !== null && hit(rect(0, 0, b.cssW, b.cssH), h.x, h.y)
   }
 
   private build(): void {
@@ -292,15 +329,19 @@ export class ColdLightHud implements Hud {
     // its header. The menu steps its header aside for it when the two would
     // collide (`MenuShell.headerInset`), which keeps the pages an inset panel
     // with room for their curve.
+    // Bigger and tighter into the corner on a handheld: it is the only way
+    // into the menu there, and it is pressed with a fingertip rather than
+    // pointed at (`menuButtonBox`).
+    const box = menuButtonBox(isHandheld())
     this.button = s.panel({
-      cssW: MENU_BUTTON_SIZE,
-      cssH: MENU_BUTTON_SIZE,
+      cssW: box.size,
+      cssH: box.size,
       anchor: 'top-left',
       yaw: YAW_LEFT,
       bow: HUD_BOW,
       responsive: (_fw, fh) => {
         const k = uiScale(fh)
-        return { scale: k, offset: [BUTTON_MARGIN * k, BUTTON_MARGIN * k] }
+        return { w: box.size, h: box.size, scale: k, offset: [box.margin * k, box.margin * k] }
       },
     })
     this.vitals = s.panel({
@@ -339,7 +380,7 @@ export class ColdLightHud implements Hud {
       // Below the button, which owns the corner.
       responsive: (_fw, fh) => {
         const k = hudScaleAt(fh) * settings.hudScale()
-        const below = (BUTTON_MARGIN * 2 + MENU_BUTTON_SIZE) * uiScale(fh)
+        const below = (box.margin * 2 + box.size) * uiScale(fh)
         return { scale: k, offset: [HUD_MARGIN * k, below] }
       },
     })

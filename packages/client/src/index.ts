@@ -74,7 +74,7 @@ export { ActionMap, type RawInput } from './input/map'
 export { GamepadReader, type PadTuning } from './input/gamepad'
 export { DeviceTracker } from './input/devices'
 export { Engagement } from './input/engagement'
-export { TouchSticks, isHandheld } from './input/touch'
+export { TouchSticks, isHandheld, type TouchUi } from './input/touch'
 export { STOCK_ACTIONS, STOCK_BINDINGS, STOCK_SCHEME, type ControlScheme } from './input/stock'
 // The Authority seam (ADR 0002). `Authority` is the interface every
 // game talks to; the two implementations are chosen by `net` in the config.

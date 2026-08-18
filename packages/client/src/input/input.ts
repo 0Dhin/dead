@@ -122,6 +122,28 @@ export class InputController {
   onPointer: ((clientX: number, clientY: number) => boolean) | null = null
 
   /**
+   * A finger went down here — does the interface want it?
+   *
+   * {@link onPointer} is the CLICK, and a click is only ever the end of a
+   * gesture. These three are the rest of one, and they exist because a phone
+   * has no other way in: the compatibility mouse events a tap synthesizes are
+   * primary-touch-only (see `touch.ts`), so the mouse listeners a drawn UI
+   * hangs off reach a finger only by accident. Returning true takes the whole
+   * gesture — the finger stops being a thumb on a stick, which is also what
+   * stops a drag across an open menu from walking the player behind it.
+   *
+   * The mouse does NOT come through here. It has its own press/drag/release in
+   * the DOM already; this is the touch path being given the same four moments.
+   */
+  onPointerPress: ((clientX: number, clientY: number) => boolean) | null = null
+  /** A claimed finger moved — a scrollbar thumb, a slider, a list being
+   *  dragged. */
+  onPointerDrag: ((clientX: number, clientY: number) => void) | null = null
+  /** A claimed finger lifted. The activating tap, if it was one, arrives
+   *  separately through {@link onPointer}, after this. */
+  onPointerRelease: ((clientX: number, clientY: number) => void) | null = null
+
+  /**
    * Should a touch tap mean INTERACT rather than FIRE?
    *
    * Set by the app, because the only thing that knows what the crosshair is on
@@ -186,9 +208,31 @@ export class InputController {
     // path ADR 0021 built and every `stick` binding — on foot AND a vehicle's
     // steering — reaches a thumb with nothing declared for it.
     this.pad.virtual = () => this.touch.move
+    // THE DRAWN UI OWNS THE FINGERS THAT LAND ON IT. Position is the only
+    // routing an in-scene interface has (ADR 0017), and `click` is not a
+    // dependable carrier of it on a phone — so the touch device asks the same
+    // hooks directly, and one tap does the same thing one click does.
+    this.touch.ui = {
+      claim: (x, y) => this.onPointerPress?.(x, y) ?? false,
+      drag: (x, y) => this.onPointerDrag?.(x, y),
+      release: (x, y, tap) => {
+        // Release first, then the activation: exactly the order the mouse
+        // arrives in (`mouseup` before `click`), which is what lets a drag
+        // that ends on a control swallow the click it would otherwise fire.
+        this.onPointerRelease?.(x, y)
+        if (tap) this.onPointer?.(x, y)
+      },
+    }
     this.touch.attach()
 
     el.addEventListener('click', (e) => {
+      // THE PHANTOM CLICK, and the same stand-down `mousedown` below has kept
+      // for the trigger. A tap has already been routed to the UI by the touch
+      // path above; honouring the click the browser synthesizes for it a
+      // moment later is one tap doing the thing twice — the menu opens and
+      // shuts again inside two frames, which on screen is a button that does
+      // nothing.
+      if (this.touch.synthesizingMouse) return
       // The UI gets first refusal — a click it claims must not also recapture
       // the pointer and close the screen the player just opened.
       if (this.onPointer && this.onPointer(e.clientX, e.clientY)) return

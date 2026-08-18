@@ -5,8 +5,9 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-18 (latest, branch `akuma`).** **`akuma` is level with `main`, and a
-phone now opens the game fullscreen in landscape.** The merge brought protocol
+**2026-08-18 (latest, branch `akuma`).** **`akuma` is level with `main`, a
+phone now opens the game fullscreen in landscape, and a thumb can work the
+menu.** The merge brought protocol
 v9, the contact lane and the trimmed doll across (ADRs 0030–0032) with no
 CONTENT-stamp conflict — `akuma` had no content divergence to conflict with —
 and its tree is byte-identical to `main` at stamp `04fc376a0984f3fc`.
@@ -41,11 +42,45 @@ phone has no pointer lock to satisfy the old two. Constants are the reference's:
 split at 0.45, 55 px to full deflection, 0.005 rad/px look. The relative origin
 is the load-bearing one — where the finger lands is centre, so a tap is zero.
 
-**No buttons, deliberately.** A thumb can move, turn and steer. It cannot jump,
-shoot, interact or open the menu — those need on-screen controls, which is an
-unsettled UI question, and shipping a guess at it is worse than shipping
-neither. `pad.touched` stays false for a thumb, so aim assist, rumble and the
-Gamepad settings page do not fire for a finger.
+**Still no touch furniture — but the drawn controls are reachable now** ([ADR
+0033's addendum](docs/decisions/0033-a-thumb-is-the-left-stick.md)). The menu
+button, tabs, rows, sliders and scrollbars are things the game already draws at
+known positions (ADR 0017), and until now the only route to them was the DOM's
+`click` — which a tap synthesizes only for the primary touch, only when the
+browser did not call the sequence a gesture. So the menu button was a control a
+phone could not press, and every other candidate for "tapping it does nothing"
+(a 46 px target, the fullscreen transition eating the first release) sat on top
+of that one. `TouchSticks` now offers each finger to the UI before it becomes a
+thumb on a stick (`TouchUi`), and a claimed finger reports press, drag, release
+and the tap — the tap through the same `onPointer` a click uses, so a finger and
+a cursor cannot do different things to the same row. A claimed finger drives no
+stick, no look and no shot; the menu is MODAL to touch while it is open; the
+UI's tap test is TRAVEL only, because a menu press held for two seconds is still
+a press. The phantom click stands down for 700 ms after a touch, exactly as
+`mousedown` already did, or one tap opens the menu and shuts it again inside two
+frames.
+
+**The menu itself takes the gestures a phone expects.** A drag on a list
+scrolls it directly (measured against where the finger landed, so the content
+stays under the thumb rather than drifting); a drag across a slider scrubs it,
+with the direction decided once past a 10-design-px slop so a slider can still
+be scrolled past; a scrollbar thumb drags as it does for a mouse. The corner
+mark is 56 px inset 12 on a handheld — 46/28 was a comfortable MOUSE target that
+read as "too low" on a short screen — and `panelAt` now takes an optional single
+panel, because the menu's own top-left corner sits under that mark on a narrow
+screen and both surfaces reach the same front plane there, which made the
+nearest-hit rule a coin toss for the one control that has to work in both
+states.
+
+**Jump and reload still have no touch route.** Those need a button that does not
+exist, which is the UI question ADR 0033 left open and this did not answer.
+`pad.touched` stays false for a thumb, so aim assist, rumble and the Gamepad
+settings page do not fire for a finger.
+
+**None of this has been seen on a phone.** The claim, the tap test and the
+geometry are pinned in `packages/client/test/touch.test.ts` (7 new) and
+`site/test/ui-layout.test.ts` (4 new); whether the mark is comfortable under a
+thumb and whether the list tracks the finger is a hardware job.
 
 **Only the READOUTS were ever too big on mobile.** The report was "the UI is
 much larger on mobile", and it was first read as a statement about the whole

@@ -206,6 +206,112 @@ describe('a tap on the look half is a shot', () => {
   })
 })
 
+describe('a finger on the interface is not a thumb on a stick', () => {
+  /** A UI that claims everything left of `edge`, and records what it was told. */
+  const uiOver = (edge: number) => {
+    const seen: string[] = []
+    return {
+      seen,
+      ui: {
+        claim: (x: number, y: number) => {
+          seen.push(`claim ${x},${y}`)
+          return x < edge
+        },
+        drag: (x: number, y: number) => void seen.push(`drag ${x},${y}`),
+        release: (x: number, y: number, tap: boolean) => void seen.push(`release ${x},${y} ${tap ? 'tap' : 'drag'}`),
+      },
+    }
+  }
+
+  it('drives no stick and no look while the UI holds it', () => {
+    // THE WHOLE POINT. The menu button sits in the top-left corner, which is
+    // the walking half — without the claim, pressing it anchors the move stick
+    // and a drag off it walks the player while they are reading the menu.
+    const { sticks, fire } = build()
+    const { ui } = uiOver(200)
+    sticks.ui = ui
+    fire('touchstart', [{ x: 40, y: 40 }])
+    fire('touchmove', [{ x: 40, y: 200 }])
+    expect(sticks.move).toEqual([0, 0])
+    expect(sticks.consumeLook()).toEqual([0, 0])
+  })
+
+  it('gives the UI the whole gesture — down, move, up', () => {
+    // A scrollbar thumb and a slider need all three. A click cannot give them:
+    // it fires once, at the end, with everything in between already over.
+    const { sticks, fire } = build()
+    const { ui, seen } = uiOver(200)
+    sticks.ui = ui
+    fire('touchstart', [{ x: 50, y: 60 }])
+    fire('touchmove', [{ x: 50, y: 120 }])
+    fire('touchend', [{ x: 50, y: 120 }])
+    expect(seen).toEqual(['claim 50,60', 'drag 50,120', 'release 50,120 drag'])
+  })
+
+  it('calls a still press a TAP however long it was held', () => {
+    // Not the shot's 400 ms window: a player reading a row before committing
+    // holds far longer than any gesture, and a button that ignores a
+    // deliberate press does nothing for the most careful person in the room.
+    const { sticks, fire, tick } = build()
+    const { ui, seen } = uiOver(200)
+    sticks.ui = ui
+    fire('touchstart', [{ x: 50, y: 60 }])
+    tick(2000)
+    fire('touchend', [{ x: 50, y: 62 }])
+    expect(seen.at(-1)).toBe('release 50,62 tap')
+  })
+
+  it('does not call a DRAG a tap — a scrolled list must not also activate a row', () => {
+    const { sticks, fire } = build()
+    const { ui, seen } = uiOver(200)
+    sticks.ui = ui
+    fire('touchstart', [{ x: 50, y: 60 }])
+    fire('touchend', [{ x: 50, y: 160 }])
+    expect(seen.at(-1)).toBe('release 50,160 drag')
+  })
+
+  it('leaves an UNCLAIMED touch to the sticks, exactly as before', () => {
+    // The claim is an offer, not a filter: a refusal has to land the finger on
+    // the stick it would have reached with no UI in the room at all.
+    const { sticks, fire, tick } = build()
+    const { ui } = uiOver(200)
+    sticks.ui = ui
+    fire('touchstart', [{ x: 300, y: 300 }]) // walking half, past the UI's edge
+    fire('touchmove', [{ x: 300, y: 245 }])
+    expect(sticks.move[1]).toBeCloseTo(-1, 6)
+    fire('touchstart', [{ id: 2, x: 800, y: 300 }])
+    tick(80)
+    fire('touchend', [{ id: 2, x: 800, y: 300 }])
+    expect(sticks.takeTap()).toBe(true) // and the look half still shoots
+  })
+
+  it('asks ONCE, on the way down', () => {
+    // Asking again mid-drag would let a finger that started on the world be
+    // captured by a menu that opened under it — and one that started on a
+    // slider be dropped the moment it left the track.
+    const { sticks, fire } = build()
+    const { ui, seen } = uiOver(200)
+    sticks.ui = ui
+    fire('touchstart', [{ x: 300, y: 300 }])
+    fire('touchmove', [{ x: 50, y: 300 }])
+    fire('touchend', [{ x: 50, y: 300 }])
+    expect(seen).toEqual(['claim 300,300'])
+  })
+
+  it('stands the phantom mouse down for a UI finger too', () => {
+    // The tap has already been routed to the interface by position; the click
+    // the browser synthesizes for it would be the same press a second time,
+    // which on a toggle is a control that visibly does nothing.
+    const { sticks, fire, tick } = build()
+    const { ui } = uiOver(200)
+    sticks.ui = ui
+    fire('touchstart', [{ x: 50, y: 60 }])
+    tick(80)
+    fire('touchend', [{ x: 50, y: 60 }])
+    expect(sticks.synthesizingMouse).toBe(true)
+  })
+})
+
 describe('the thumb arrives as the left stick', () => {
   /** The scheme, wired to a pad whose left stick IS the given vector. */
   const mapOver = (vector: () => readonly [number, number]) => {

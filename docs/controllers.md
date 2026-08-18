@@ -44,12 +44,17 @@ On a phone or tablet the two halves of the screen are the two sticks: **left
 thumb walks, right thumb looks, and a TAP on the look half shoots — or
 INTERACTS, when the crosshair is on something that answers to it.** Walk up to a
 car, look at the door until it brackets, tap: you are driving. There is no
-on-screen furniture and there are **no buttons**, so a thumb can move, turn,
-steer, fire and interact — and cannot jump, reload or open the menu. That is a
-pending UI decision, not an oversight
+on-screen furniture *of the touch layer's own* — no pad graphic, no fire button
+— so a thumb still cannot jump or reload, which remains a pending UI decision
 ([ADR 0033](decisions/0033-a-thumb-is-the-left-stick.md)).
 
-Four things to know before changing anything here:
+**What it CAN do now is press the interface.** The menu button, the tabs, the
+rows, the sliders and the scrollbars are drawn controls with positions
+(ADR 0017), and a finger reaches them the way a cursor does — by landing on
+them. See "A finger is not a click" below; it is the one part of this file that
+is not about a stick.
+
+Five things to know before changing anything here:
 
 - **It is not a binding device.** The left thumb is fed to
   `GamepadReader.stick(0)` through its `virtual` hook, so every `stick` binding
@@ -72,6 +77,16 @@ Four things to know before changing anything here:
   shooting once required standing still. The tap gesture replaces it, and the
   mouse path stands down for 700 ms after any touch so one tap is not two
   shots. If you ever see doubled input on a phone, this is the first suspect.
+
+- **A finger is not a click, and the interface asks for it FIRST.** Every
+  touch is offered to `InputController.onPointerPress` before it is given to a
+  stick (`TouchUi` in `touch.ts`). A claimed finger belongs to the UI for the
+  whole gesture — press, drag, release, and the tap, which is routed to the same
+  `onPointer` a click is — and drives no stick, no look and no shot meanwhile.
+  Two rules fall out of that and both have bitten: the UI's tap test is TRAVEL
+  ONLY (a menu press held for two seconds is still a press, unlike a trigger
+  pull), and the compatibility `click` stands down for 700 ms after a touch, or
+  a tap opens the menu and the phantom click shuts it again inside two frames.
 
 - **What a tap means is decided by the app, not the input layer.**
   `InputController.tapInteracts` is a hook (like `onWheel`/`onPointer`) that

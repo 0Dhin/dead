@@ -173,3 +173,61 @@ Still no button for jump, reload or the menu.
 - **Unwatched on hardware.** The arithmetic is pinned in
   `packages/client/test/touch.test.ts`; whether it *feels* right is a phone job,
   and no phone has held it.
+
+---
+
+## Addendum — a finger that lands on the interface belongs to the interface
+
+*The consequence above said a phone "cannot open the menu — deliberately,
+pending a UI decision." This is that decision, and it is narrower than the one
+it was waiting for.*
+
+**No touch furniture was added.** No on-screen pad, no fire button, no jump
+button; the two halves of the screen are still the two sticks. What changed is
+that the controls the game ALREADY DRAWS became reachable by a finger.
+
+The bug underneath is the same one this ADR records for firing, one layer up.
+The in-scene UI (ADR 0017) is routed by POSITION, through `input.onPointer`,
+which rides the DOM's `click` — and the compatibility mouse events a tap
+synthesizes are primary-touch-only, gesture-dependent, and never fired for the
+second finger. So the menu button was a control a phone could not press, and the
+menu was a room with no door on the touch side. Every other explanation for
+"tapping it does nothing" — the target size, the fullscreen transition on the
+first release — sits on top of that one, and all of them are answered by not
+routing a control through an event the browser only sometimes sends.
+
+**`TouchSticks` therefore offers each finger to the UI before it gives it to a
+stick** (`TouchUi`: `claim` / `drag` / `release`). Three things follow, and each
+is a rule rather than a tweak:
+
+- **A claimed finger drives nothing else** — no stick, no look, no tap-to-fire.
+  The menu button sits in the top-left corner, which is the WALKING half; without
+  the claim, pressing it anchors the move stick and reading a settings page
+  walks the player into the sea.
+- **The menu is modal to touch.** While it is open every finger belongs to it,
+  including one that lands beside the panel. A thumb turning a camera behind a
+  screen the player is reading is not a thing anyone asked for.
+- **The UI's tap test is TRAVEL only.** `TAP_MS` exists so a slow look drag is
+  not read as a trigger pull. A menu has no such confusion, and a player reading
+  a row before committing holds for longer than any gesture window — a button
+  that ignores a deliberate press does nothing for the most careful person in
+  the room.
+
+And the phantom click stands down for the same 700 ms `mousedown` already did:
+the tap has been routed by position already, so honouring the synthesized click
+as well is one press doing the thing twice — which on a toggle is a control that
+visibly does nothing.
+
+**The mark also got bigger and moved up.** 46 px is a comfortable mouse target
+and a poor fingertip one, and a fixed 28 px inset reads as further down the
+screen the shorter the screen is. On a handheld the button is 56 px inset 12
+(`menuButtonBox`); the desktop pair is untouched.
+
+**Still open, and still deliberate:** jump and reload have no touch route.
+Those need a button that does not exist, which is the UI decision this addendum
+does not make.
+
+**Unwatched on hardware, again.** The claim, the tap test and the geometry are
+pinned in `packages/client/test/touch.test.ts` and `site/test/ui-layout.test.ts`;
+whether a 56 px mark is comfortable under a thumb, and whether a dragged list
+tracks the finger the way a phone has taught everyone to expect, is a phone job.
