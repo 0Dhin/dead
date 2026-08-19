@@ -442,7 +442,7 @@ describe('a DOWNED remote pawn (the stream puppet)', () => {
     B.send({
       t: 'reqHit', target: A.pawnId, part: 'body',
       point: [p[0], p[1] + 0.2, p[2]], dir: [1, 0, 0],
-      amount: 250, impulse: 60, kind: 'test', attacker: B.pawnId,
+      amount: 250, impulse: 60, kind: 'test', source: B.pawnId,
     } as never)
     for (let t = 0; t < 30; t++) step()
     expect(hub.world.entities.get(A.pawnId)!.animState, 'A is actually DOWN on the hub')
@@ -533,7 +533,7 @@ describe('a DOWNED remote pawn (the stream puppet)', () => {
     B.send({
       t: 'reqHit', target: A.pawnId, part: 'body',
       point: [bLocal.currPos[0] + 0.3, bLocal.currPos[1] + 0.4, bLocal.currPos[2]], dir: [1, 0, 0],
-      amount: 250, impulse: 60, kind: 'test', attacker: B.pawnId,
+      amount: 250, impulse: 60, kind: 'test', source: B.pawnId,
     } as never)
     for (let t = 0; t < 30; t++) step()
     expect(hub.world.entities.get(A.pawnId)!.animState, 'A is DOWN, on top of B').toBe(5)

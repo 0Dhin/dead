@@ -11,6 +11,7 @@ import {
   unseatOps,
   PILOT_SEAT,
   type EntityDef,
+  type HitInfo,
   type InputFrame,
   type Op,
   type Q4,
@@ -272,11 +273,25 @@ export async function createHub(config: HubConfig): Promise<Hub> {
     // above — schizo ADR 0013's lane owns its combat verbs the same way it owns
     // its spawns. Without this wire the hub's own scripts' hits were silent
     // no-ops (onLocalHitRequest was only ever set client-side).
+    //
+    // EXCEPT when the SHOOTER belongs to a client (ADR 0037): the hub runs
+    // every possessed pawn's script — including its weapon's fireShot — and
+    // the shooter's own replica runs the SAME script and sends reqHit. Both
+    // resolving meant every connecting shot became TWO hit ops and double
+    // damage (and only sometimes both connected, since the client's view of
+    // the target trails the hub's — damage was a coin flip on the network).
+    // The client's replica is the ONE resolver for a client-held source: its
+    // raycast runs against the world the player was actually aiming at,
+    // which is the lag compensation this model gets for free. The hub keeps
+    // resolving for sources nobody holds (hub-driven NPCs) and for a holder
+    // that vanished mid-flight (nothing else will speak for that shot).
     onLocalHitRequest: (req) => {
-      const target = world.entities.get(req.target)
-      if (!target || !target.def.onHit) return
-      if (!(req.amount >= 0) || !(req.impulse >= 0)) return
-      scheduleAndBroadcast({ t: 'hit', ...req })
+      const src = world.entities.get(req.source)
+      if (src) {
+        const holder = src.possessedBy !== null ? src.possessedBy : src.authHolder
+        if (holder !== null && holder !== 0 && clients.has(holder)) return
+      }
+      sequenceHit(req)
     },
     // …and a HELD script breaking a part off ITSELF (ctx.requestDetach — a
     // zombie losing an arm, ADR 0015). Third of the same family, and it had
@@ -523,15 +538,31 @@ export async function createHub(config: HubConfig): Promise<Hub> {
    * scales with their RTT (adaptive run-ahead). Rather than model that,
    * close the loop on the observed quantity: each ping reports the client's
    * minimum op-arrival slack; a squeezed report widens the margin at once,
-   * and it decays slowly while every fresh report is comfortable. Bounded
-   * by OP_STAMP_MARGIN_MAX so one distant client (or a hostile report —
-   * the value is clamped, but a liar can still pin the cap) costs everyone
-   * at most ~300 ms of op scheduling delay, never more; past the cap that
-   * client eats the late-op path (apply next tick, snapshots heal).
+   * and the 1 s loop in the pump TRACKS the margin toward the largest
+   * measured need (ADR 0038). Bounded by OP_STAMP_MARGIN_MAX so one distant
+   * client (or a hostile report — the value is clamped, but a liar can
+   * still pin the cap) costs everyone at most ~400 ms of op scheduling
+   * delay, never more; past the cap that client eats the late-op path
+   * (apply next tick, snapshots heal). Since ADR 0037 the hottest op — a
+   * hit on a hub-held creature — no longer rides this margin at all
+   * (sequenceHit's fast path).
    */
   let opMargin = OP_STAMP_MARGIN_TICKS
-  const OP_SLACK_LO = 3 // widen when any client reports less room than this
-  const OP_SLACK_HI = 8 // shrink only while every fresh report exceeds this
+  const OP_SLACK_LO = 3 // fast attack: widen the moment any report has less room than this
+  /** The headroom the tracking loop AIMS to leave each client (ticks) —
+   *  comfortably above OP_SLACK_LO so ordinary jitter never trips the fast
+   *  attack, small enough that the equilibrium margin is need, not fear.
+   *  (The ratchet this replaced decayed only while EVERY fresh report beat
+   *  a fixed comfort bar of 8 — a conjunction a real lobby almost never
+   *  satisfied, so it held a 3×20 ms LAN lobby at 13–15 ticks forever and a
+   *  mixed lobby at the 24-tick cap for its whole life; with a 4-tick
+   *  target the LAN lobby settles at ~8, which is what it actually needs.) */
+  const OP_SLACK_TARGET = 4
+  /** Max downward slew per 1 s interval (ticks) — fast enough that a lobby
+   *  recovers within seconds of its worst link leaving, slow enough that
+   *  one optimistic report window cannot fold the margin out from under a
+   *  client between its pings. Upward moves are never rate-limited. */
+  const OP_MARGIN_DECAY = 2
   function onOpSlackReport(slack: number): void {
     if (slack < OP_SLACK_LO) {
       opMargin = Math.min(OP_STAMP_MARGIN_MAX, opMargin + (OP_SLACK_LO - slack))
@@ -551,6 +582,46 @@ export async function createHub(config: HubConfig): Promise<Hub> {
     driver.scheduleOp(scheduled)
     broadcast({ t: 'op', op: scheduled })
     return scheduled
+  }
+
+  /**
+   * Sequence a validated hit — the one gate both sources (a client's reqHit,
+   * a hub-side script's ctx.requestHit) go through, so the rules cannot fork.
+   *
+   * THE FAST PATH (ADR 0037): a hit whose target is HUB-HELD is provably
+   * inert on every client — applyOp's dispatch runs `onHit` only on the
+   * target's authority, and for a hub-driven creature (possessed by nobody,
+   * authHolder 0) that is the hub alone; every replica breaks on the holder
+   * check before touching anything. An op nobody else can act on has nothing
+   * to be tick-exact ABOUT, so paying the op stamp margin for it was pure
+   * latency — measured 217 ms on a LAN lobby and 400 ms (the cap) in a
+   * mixed one, on every shot at a zombie. It is applied hub-locally at the
+   * hub's own next tick and NEVER BROADCAST. Not broadcasting is load-bearing
+   * twice over: a broadcast op stamped near-now would arrive already-late at
+   * every client running ahead, and one late op is exactly what pins the
+   * shared adaptive op margin at its cap (the losing-claim comment below
+   * records that wound) — and the reaction the shooter is waiting on rides
+   * the state lane anyway, which is where a hub-held body's truth lives.
+   *
+   * Everything else keeps the margin: a NEUTRAL target runs onHit on every
+   * replica and a possessed pawn runs it on the hub and its owner — those
+   * genuinely need one agreed exec tick.
+   */
+  function sequenceHit(info: HitInfo): void {
+    const target = world.entities.get(info.target)
+    if (!target || !target.def.onHit) return
+    if (!(info.amount >= 0) || !(info.impulse >= 0)) return
+    const clientHolder = target.possessedBy !== null ? target.possessedBy : target.authHolder
+    if (clientHolder === 0) {
+      // Hub-held: local, next tick, off the wire. The seq is still consumed
+      // (globally unique ids keep exportPendingOps' welcome hand-off sane —
+      // a joiner that receives one applies a no-op), but lastExecTick is
+      // deliberately NOT advanced: the broadcast lane's monotonic floor is
+      // about REPLICA ordering, and this op has no replica life.
+      driver.scheduleOp({ seq: nextSeq++, execTick: world.tick + 1, op: { t: 'hit', ...info } })
+      return
+    }
+    scheduleAndBroadcast({ t: 'hit', ...info })
   }
 
   function broadcast(msg: ServerMsg, except?: number): void {
@@ -1005,15 +1076,20 @@ export async function createHub(config: HubConfig): Promise<Hub> {
       }
       case 'reqHit': {
         // A shot landed on the shooter's replica — sequence it so the
-        // target's script reacts everywhere. Light
-        // validation: target exists + opts in via onHit; amount/impulse
-        // must be sane non-negatives (a negative amount would HEAL, and
-        // NaN would poison script state — `>= 0` rejects both).
-        const target = world.entities.get(msg.target)
-        if (!target || !target.def.onHit) return
-        if (!(msg.amount >= 0) || !(msg.impulse >= 0)) return
+        // target's script reacts everywhere. Since ADR 0037 the shooter's
+        // replica is the ONE resolver for its own shots (the hub no longer
+        // duplicates them), which makes the source binding load-bearing
+        // rather than cosmetic: the named source must be an entity THIS
+        // client possesses or holds, or a hostile client could speak for
+        // another player's gun — and an unbound source was also the door to
+        // shooting on behalf of entities that cannot shoot. sequenceHit
+        // re-checks the rest (target exists + opts in via onHit; amount/
+        // impulse sane non-negatives — a negative amount would HEAL, and
+        // NaN would poison script state; `>= 0` rejects both).
+        const src = world.entities.get(msg.source)
+        if (!src || (src.possessedBy !== c.id && src.authHolder !== c.id)) return
         const { t: _t, ...info } = msg
-        scheduleAndBroadcast({ t: 'hit', ...info })
+        sequenceHit(info)
         break
       }
       case 'reqDetach': {
@@ -1044,7 +1120,10 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         // window's input-arrival lead; ingest the op-slack report, clamped
         // hard because it steers the shared op margin.
         if (typeof msg.sent === 'number' && Number.isFinite(msg.sent)) {
-          send(c, { t: 'pong', sent: msg.sent, lead: c.leadMin })
+          // `margin` is diagnostic freight (v10): the dev panel names the
+          // number every broadcast op is paying, so a "pickups feel late"
+          // report can tell a wide margin from a slow link.
+          send(c, { t: 'pong', sent: msg.sent, lead: c.leadMin, margin: Math.ceil(opMargin) })
           c.leadMin = null
         }
         if (typeof msg.opSlack === 'number' && Number.isFinite(msg.opSlack)) {
@@ -1101,23 +1180,32 @@ export async function createHub(config: HubConfig): Promise<Hub> {
         if (nowMs - c.lastSeenMs > CLIENT_TIMEOUT_MS) dropClient(c, 'timeout')
       }
     }
-    // Op-margin decay (ADR 0030): shrink toward the floor only while every
-    // FRESH report says there is comfortable room — a quiet op lane (no
-    // recent reports) proves nothing and holds. An empty room resets: the
-    // widened margin existed for clients who are gone.
+    // Op-margin tracking (ADR 0038): every fresh report implies the margin
+    // that client actually NEEDS — the margin it was measured against minus
+    // the slack it found, plus the target headroom — and this loop DECAYS
+    // the shared margin toward the largest fresh need at a bounded slew.
+    // Down only: raising is the fast attack's alone (onOpSlackReport fires
+    // exactly once per report, at ingestion) — letting need raise here too
+    // re-applied every squeezed report on each pass of its 5 s freshness
+    // window and tripled the attack (a single −5 report widened 6→23
+    // instead of 6→14). A quiet lane (no recent reports) proves nothing and
+    // holds. An empty room resets: the widened margin existed for clients
+    // who are gone.
     if (nowMs - lastMarginDecay > 1000) {
       lastMarginDecay = nowMs
       if (clients.size === 0) {
         opMargin = OP_STAMP_MARGIN_TICKS
-      } else if (opMargin > OP_STAMP_MARGIN_TICKS) {
+      } else {
+        let need = OP_STAMP_MARGIN_TICKS
         let fresh = 0
-        let allComfortable = true
         for (const c of clients.values()) {
           if (nowMs - c.opSlackAtMs > 5000) continue
           fresh++
-          if (c.opSlack <= OP_SLACK_HI) allComfortable = false
+          need = Math.max(need, opMargin - c.opSlack + OP_SLACK_TARGET)
         }
-        if (fresh > 0 && allComfortable) opMargin = Math.max(OP_STAMP_MARGIN_TICKS, opMargin - 0.5)
+        if (fresh > 0 && need < opMargin) {
+          opMargin = Math.max(need, opMargin - OP_MARGIN_DECAY)
+        }
       }
     }
     if (persist && nowMs - lastSaveMs > autosaveMs) {

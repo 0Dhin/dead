@@ -104,7 +104,7 @@ describe('the declared pose tail (ADR 0032)', () => {
     b.send({
       t: 'reqHit', target: a.pawnId, part: 'body',
       point: [p[0], p[1] + 0.2, p[2]], dir: [1, 0, 0],
-      amount: 250, impulse: 60, kind: 'test', attacker: b.pawnId,
+      amount: 250, impulse: 60, kind: 'test', source: b.pawnId,
     } as never)
 
     // Correlate every packet with what the HUB believed at the moment it was
@@ -196,7 +196,7 @@ describe('the declared pose tail (ADR 0032)', () => {
     b.send({
       t: 'reqHit', target: a.pawnId, part: 'body',
       point: [p.x, p.y + 0.2, p.z], dir: [1, 0, 0],
-      amount: 20, impulse: 6, kind: 'test', attacker: b.pawnId,
+      amount: 20, impulse: 6, kind: 'test', source: b.pawnId,
     } as never)
     let prev = rel()
     let big = 0
