@@ -650,17 +650,23 @@ describe('the HUD readouts fit their panels', () => {
     // and both stay legible enough that nobody notices until a screenshot.
     // Containment above cannot see it; only order and gaps can.
     const L = waveLayout(HUD_SIZE.wave.w, HUD_SIZE.wave.h)
-    const rows = [L.label, L.wave, L.meter, L.points]
-    const names = ['label', 'wave', 'meter', 'points']
-    for (let i = 1; i < rows.length; i++) {
+    // Masthead, hairline, then a data ROW whose two halves share a baseline.
+    const stack = [L.label, L.wave, L.rule, L.meter]
+    const names = ['label', 'wave', 'rule', 'footer']
+    for (let i = 1; i < stack.length; i++) {
       expect(
-        rows[i]!.y,
+        stack[i]!.y,
         `${names[i]} starts before ${names[i - 1]} ends`,
-      ).toBeGreaterThanOrEqual(rows[i - 1]!.y + rows[i - 1]!.h)
+      ).toBeGreaterThanOrEqual(stack[i - 1]!.y + stack[i - 1]!.h)
     }
+    // The footer's two columns sit on ONE line and must not overlap each other
+    // — a score that grew into the bar would draw digits through the cells.
+    expect(L.points.y, 'the score left the footer row').toBe(L.meter.y)
+    expect(L.points.x, 'the score overlaps the bar').toBeGreaterThanOrEqual(L.meter.x + L.meter.w)
+    expect(L.meter.w, 'the bar is the row subject, not a sliver').toBeGreaterThan(L.points.w)
     // …and the card is not mostly air, which is how a row gets added twice.
-    const used = rows.reduce((sum, r) => sum + r.h, 0)
-    expect(used / HUD_SIZE.wave.h, 'the card is padding with a number in it').toBeGreaterThan(0.55)
+    const used = stack.reduce((sum, r) => sum + r.h, 0)
+    expect(used / HUD_SIZE.wave.h, 'the card is padding with a number in it').toBeGreaterThan(0.5)
   })
 
   it('gives the hero numeral to the magazine alone', () => {

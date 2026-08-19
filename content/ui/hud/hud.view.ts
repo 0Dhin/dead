@@ -385,6 +385,15 @@ export class ColdLightHud implements Hud {
       cssW: HUD_SIZE.wave.w,
       cssH: HUD_SIZE.wave.h,
       anchor: 'top',
+      // BOWED, like every other instrument on this surface (vitals, ammo, the
+      // menu button, the stats block) and unlike the two things that must not
+      // be: the crosshair, which has to be geometrically true, and the notice,
+      // which is prose. This panel had been flat since it landed, which meant
+      // it was the only readout with no bend for the sagittal chromatic split
+      // to describe (packages/ui/src/surface/material.ts — a flat panel takes
+      // the cheap path and gets no fringe at all). It read as a flat overlay
+      // pasted on a curved-glass interface, which is exactly what it was.
+      bow: HUD_BOW,
       responsive: (_fw, fh) => {
         const k = hudScaleAt(fh) * settings.hudScale()
         return { scale: k, offset: [0, HUD_MARGIN * k] }

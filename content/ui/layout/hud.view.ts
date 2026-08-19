@@ -20,10 +20,10 @@ export const HUD_SIZE = {
   ammo: { w: 260, h: 96 },
   notice: { w: 420, h: 40 },
   stats: { w: 306, h: 372 },
-  // Top-centre wave card. Compact: the magazine already owns `hero`. Taller
-  // than it was by the meter row plus its gap — the round's progress is the
-  // half the card was missing, and it must not squeeze the numeral to fit.
-  wave: { w: 240, h: 86 },
+  // Top-centre round card: masthead, hairline, data row. Compact on purpose —
+  // the magazine owns `hero` and this must not compete with it for the eye.
+  // Wider than tall so the footer's two columns have somewhere to be.
+  wave: { w: 260, h: 92 },
 } as const
 
 /**
@@ -154,38 +154,66 @@ export interface AmmoLayout {
 }
 
 export interface WaveLayout {
+  /** WAVE while fighting, NEXT through the breather — the label carries the
+   *  state so the numeral never has to explain itself. */
   readonly label: Rect
   readonly wave: Rect
-  /** Round progress while fighting; the breather countdown between rounds. */
+  /** The hairline under the masthead. Separates the identity from the data. */
+  readonly rule: Rect
+  /** Round progress while fighting; the breather countdown between rounds.
+   *  Shares its row with {@link points} — left half. */
   readonly meter: Rect
+  /** …and the right half of that row. */
   readonly points: Rect
 }
 
 /**
- * WAVE — label, numeral, round progress, score. Four rows where there were
- * three: the meter is the round's own state, and without it the panel could
- * only ever say WHICH wave, never how far through it you are.
+ * WAVE — a masthead over a data row, which is the shape every other instrument
+ * on this HUD already has and this card did not.
  *
- * The meter row is a fixed 3 px because it is the same segmented bar the
- * vitals use and it must read as the same instrument, not as a wave-specific
- * invention. It keeps its slot during the breather (the countdown draws
- * there), so the panel never changes height and the score never moves.
+ *     W A V E          label, tracked, carrying the STATE
+ *       07             the numeral, zero-padded so it never changes width
+ *   ───────────        a hairline: identity above, data below
+ *   ▮▮▮▮▯▯▯▯   2 310   progress and score, one row, two columns
+ *
+ * It was four numbers stacked down the middle — the wave, then a bar, then a
+ * lone centred score with nothing to sit against. Three things fixed that
+ * without inventing any chrome:
+ *
+ * · THE RULE gives the card a masthead and a body. `group` rank, not
+ *   `section`: it separates, it does not divide (tokens.view.ts).
+ * · THE FOOTER IS TWO COLUMNS. A number alone on a centred line has no
+ *   relationship to anything; beside the meter it is the same row's other
+ *   half, which is what `row()` exists for elsewhere.
+ * · THE LABEL CARRIES STATE. WAVE while fighting, NEXT through the breather.
+ *   The numeral already names the incoming round during the pause, and this is
+ *   what stops that being a lie you have to know about.
  */
 export function waveLayout(w: number, h: number): WaveLayout {
   const body = rect(0, 0, w, h)
   const [head, rest] = splitTop(body, TYPE.label + SPACE.s2, SPACE.s2)
-  const meterY = rest.y + TYPE.title + SPACE.s1
+  const ruleY = rest.y + TYPE.title + SPACE.s1
+  const footY = ruleY + WAVE_RULE_H + SPACE.s2
+  // The meter takes the row's left; the score the right. Split by fraction
+  // rather than by a measured string — a score grows a digit at 10 000 and a
+  // layout that reflowed around it would move the bar under the player's eye.
+  const meterW = Math.round(rest.w * WAVE_METER_SPLIT)
   return {
     label: head,
     wave: rect(rest.x, rest.y, rest.w, TYPE.title),
-    meter: rect(rest.x, meterY, rest.w, WAVE_METER_H),
-    points: rect(rest.x, meterY + WAVE_METER_H + SPACE.s1, rest.w, TYPE.value),
+    rule: rect(rest.x, ruleY, rest.w, WAVE_RULE_H),
+    meter: rect(rest.x, footY, meterW, TYPE.value),
+    points: rect(rest.x + meterW + SPACE.s2, footY, rest.w - meterW - SPACE.s2, TYPE.value),
   }
 }
 
-/** Height of the round-progress bar. Matches the vitals meters — one
- *  instrument vocabulary, not two. */
-const WAVE_METER_H = 3
+/** The masthead hairline. */
+const WAVE_RULE_H = 1
+/** How much of the footer row the progress bar takes. Two thirds: the bar is
+ *  the row's subject and the score is its footnote, and a 50/50 split reads as
+ *  two equal instruments rather than one with a number beside it. */
+const WAVE_METER_SPLIT = 0.62
+
 
 export function ammoLayout(w: number, h: number): AmmoLayout {
   const body = rect(0, 0, w, h)
