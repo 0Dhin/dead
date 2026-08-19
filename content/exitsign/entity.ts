@@ -21,8 +21,9 @@ const p = (geometry: PrimGeom, pos: V3, color: number): PartDef => ({
 })
 
 const parts: Record<string, PartDef> = {
-  frame: p(box(0.82, 0.32, 0.04), [0, 0, 0], FRAME),
-  plate: p(box(0.66, 0.2, 0.03), [0, 0, 0.025], PLATE),
+  // Big enough to read from the plaza. Thin in +Z; yaw the spawn to face.
+  frame: p(box(1.6, 0.5, 0.06), [0, 0, 0], FRAME),
+  plate: p(box(1.32, 0.34, 0.04), [0, 0, 0.04], PLATE),
 }
 
 export default defineEntity({ parts })
