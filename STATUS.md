@@ -2284,9 +2284,12 @@ read as dust settling, it would slide up and down with the camera as a
 visible density band. Height falloff is therefore a function of world y in the
 shader, where it is stable.
 
-**~0.20 ms and ONE draw call** for 3000 motes at HIGH, measured on real
-hardware by toggling it (4.85 -> 5.05 ms GPU): cheaper than AO, a quarter of
-volumetrics. MEDIUM runs 2000; LOW and OFF draw none, by LOW's own rule that
+**~0.2 ms and ONE draw call** for 3000 motes at HIGH — toggled live on a
+settled scene, 4.85 -> 5.05 ms GPU, and the draw count moved by exactly one.
+Treat the millisecond as a ballpark rather than a pinned figure: the dev
+panel's reading drifts by a couple of tenths as the wave populates, and a
+re-measure on a live scene could not separate the effect from that drift. The
+draw count is exact. MEDIUM runs 2000; LOW and OFF draw none, by LOW's own rule that
 it keeps only what is load-bearing for reading the world and drops what is
 tone. The tier lever is `geometry.instanceCount`, a draw parameter — no buffer
 moves and no shader recompiles on a preset change (ADR 0016).
