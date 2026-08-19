@@ -15,9 +15,18 @@ export function bootstrap(s: SpawnSubmitter, opts?: { horde?: number }): void {
   s.spawn('workshop', [50, 0, -22], qIdent(), 0)
   s.spawn('office', [40, 0, 36], qIdent(), 0)
 
-  // Wave director owns the zombie population now. Removed the legacy
-  // bootstrap horde so it can't inflate census counts, hide wave progress,
-  // or tank iGPU frame time on startup.
+  // LOOT — later spawns of the same defs. Opening guns stay first so
+  // platform.test's find() still lands on the deck.
+  s.spawn('rifle', [-62, 6.4 + 0.3, 18], qIdent(), 0) // carpark L2, west bays
+  s.spawn('combat-pistol', [46, 1.25, -26], qIdent(), 0) // workshop bench
+  s.spawn('deagle', [40, 3.2 + 0.3, 36], qIdent(), 0) // office L2
+  s.spawn('crate', [48, 0.55, -18], qIdent(), 0)
+  s.spawn('crate', [-50, 3.2 + 0.55, 14], qIdent(), 0)
+  s.spawn('drum', [54, 0.55, -20], qIdent(), 0)
+  s.spawn('drum', [38, 0.55, 32], qIdent(), 0)
+
+  // Wave director owns the zombie population. No bootstrap horde — that
+  // inflated census counts and hid wave progress.
   const TOTAL = Math.max(0, Math.round(opts?.horde ?? HORDE_DEFAULT))
   s.spawn('truck', [10, 0.7, -8], qIdent(), 0)
   s.spawn('trailer', [10, 0.5, -2], qIdent(), 0)

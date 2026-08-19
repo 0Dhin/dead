@@ -114,4 +114,18 @@ describe('plaza buildings', () => {
     }
     expect(seen, 'director placed someone').toBeGreaterThan(0)
   }, 60_000)
+
+  it('opening guns stay on the platform; each building has a spare', async () => {
+    const world = await setup()
+    for (let t = 0; t < 180; t++) world.step()
+    const allOf = (def: string) => [...world.entities.values()].filter((e) => e.defName === def)
+    expect(allOf('deagle')).toHaveLength(2)
+    expect(allOf('combat-pistol')).toHaveLength(2)
+    expect(allOf('rifle')).toHaveLength(2)
+    const first = allOf('deagle')[0]!
+    const bodyId = first.partIds.get('body')!
+    const p = world.bodies.get(bodyId)!.rb.translation()
+    expect(p.y, 'first deagle on the deck').toBeGreaterThan(3.0)
+    expect(Math.abs(p.x), 'first deagle still on the platform').toBeLessThan(4)
+  })
 })
