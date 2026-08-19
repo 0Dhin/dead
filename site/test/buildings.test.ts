@@ -60,7 +60,7 @@ describe('plaza buildings', () => {
     const ctx = [...world.entities.values()][0]!.ctx
     // Through the west bay at chest height — a wall here means the split failed.
     const into = ctx.raycast([50 - 14, 1.2, -22], [1, 0, 0], 10, { excludeSensors: true })
-    expect(into === null || into.toi > 6, 'bay is open, not a shutter').toBe(true)
+    expect(into === null || into.distance > 6, 'bay is open, not a shutter').toBe(true)
     const floor = ctx.raycast([50, 3, -22], [0, -1, 0], 5, { excludeSensors: true })
     expect(floor, 'workshop floor').not.toBeNull()
     expect(floor!.point[1], 'slab top').toBeCloseTo(0.2, 1)
