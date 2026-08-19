@@ -12,6 +12,7 @@ import { MAX_PLAYERS } from './config'
 import { views as props_views } from '../content/props'
 import deagle_view from '../content/weapons/deagle/view'
 import combatPistol_view from '../content/weapons/combat-pistol/view'
+import exitsign_view from '../content/exitsign/view'
 import pawn_view from '../content/pawn/view'
 import powerup_view from '../content/creatures/powerup/view'
 import rifle_view from '../content/weapons/rifle/view'
@@ -27,6 +28,7 @@ export const views: Views = {
   ...props_views,
   deagle: deagle_view,
   'combat-pistol': combatPistol_view,
+  exitsign: exitsign_view,
   pawn: pawn_view,
   powerup: powerup_view,
   rifle: rifle_view,

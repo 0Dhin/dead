@@ -24,6 +24,12 @@ describe('plaza buildings', () => {
     expect(entOf(await setup(), 'carpark'), 'carpark').toBeDefined()
   })
 
+  it('bootstrap hangs four exit signs', async () => {
+    const world = await setup()
+    const n = [...world.entities.values()].filter((e) => e.defName === 'exitsign').length
+    expect(n, 'exit signs').toBe(4)
+  })
+
   it('carpark L1 underside clears the walker band and the ground stays open', async () => {
     const registry = new Registry()
     for (const [name, def] of Object.entries(defs)) registry.register(name, def)

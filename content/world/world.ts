@@ -1,4 +1,4 @@
-import { qIdent, type SpawnSubmitter } from '@schizo/engine'
+import { qAxisAngle, qIdent, type SpawnSubmitter } from '@schizo/engine'
 
 const HORDE_DEFAULT = 100
 const PLATFORM_Z = 6
@@ -14,6 +14,14 @@ export function bootstrap(s: SpawnSubmitter, opts?: { horde?: number }): void {
   s.spawn('carpark', [-56, 0, 22], qIdent(), 0)
   s.spawn('workshop', [50, 0, -22], qIdent(), 0)
   s.spawn('office', [40, 0, 36], qIdent(), 0)
+
+  // EXIT SIGNS — sensors, above the walker band. Face-out so the green
+  // plate is the first thing you read on a dark wall.
+  const YAW_X = qAxisAngle([0, 1, 0], 1.5708) // ±X face (west/east doors)
+  s.spawn('exitsign', [7.5, 2.7, -24.9], qIdent(), 0) // warehouse person door
+  s.spawn('exitsign', [32.94, 2.45, 36], YAW_X, 0) // office west door
+  s.spawn('exitsign', [38.92, 2.4, -25.4], YAW_X, 0) // workshop west bay jamb
+  s.spawn('exitsign', [-29.92, 2.88, 12], YAW_X, 0) // car park L1, plaza face
 
   // LOOT — later spawns of the same defs. Opening guns stay first so
   // platform.test's find() still lands on the deck.
