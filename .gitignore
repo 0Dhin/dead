@@ -23,3 +23,8 @@ site/public/*.vrm
 
 # wrangler/miniflare local state (caches, observability traces)
 .wrangler/
+
+# Local DCC / scratch — never ship a .blend or a notepad
+*.blend
+*.blend1
+IDEA.md
