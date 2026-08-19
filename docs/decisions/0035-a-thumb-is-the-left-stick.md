@@ -120,10 +120,16 @@ Three details it turns on:
   to re-centre the stick, and each of those is a short, still touch that a tap
   test cannot tell from a deliberate one. Firing off them would empty a
   magazine into the floor while crossing a room.
-- **Tap, not press.** 250 ms and 12 px of slop — chosen, not copied, because
-  the reference has a dedicated attack button and no tap gesture to take
-  numbers from. Beyond either, it is a look drag, and a look drag must never
-  end in a shot.
+- **Tap, not press.** Chosen, not copied, because the reference has a dedicated
+  attack button and no tap gesture to take numbers from. Beyond either bound it
+  is a look drag, and a look drag must never end in a shot.
+
+  **Landed at 250 ms / 12 px; SHIPPED at 400 ms / 16 px** (`TAP_MS`,
+  `TAP_SLOP_PX` in `packages/client/src/input/touch.ts`, which carries the
+  reasoning). 250 ms was too tight in a hand, and a thumb pressed hard rolls a
+  few pixels before it lifts. The numbers moved in `4a52811` and this bullet
+  did not follow them — recorded here because an ADR quoting a number the code
+  disagrees with is worse than one quoting none.
 - **The phantom mouse has to stand down.** For 700 ms after a touch, the mouse
   path is ignored — otherwise the synthesized `mousedown` arrives just after
   the tap already fired and one tap is two shots. A window rather than "any

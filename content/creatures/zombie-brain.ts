@@ -98,7 +98,10 @@ const SWIPE_WINDUP = 24 // ticks — 0.4 s of readable telegraphy before it land
 const SWIPE_COOLDOWN = 150 // ticks — 2.5 s between swipes; two zombies out-damage one
 const SLOT_SWING = 0.85
 const SLOT_FADE = 6
-const GOLDEN_FRAC = 0.618033988749895
+/** The golden fraction. Exported because the Director strides morphs by it
+ *  too, and a magic literal in two files is a literal that can be retyped
+ *  wrong in one of them. */
+export const GOLDEN_FRAC = 0.618033988749895
 const frac = (n: number): number => n - Math.floor(n)
 const SLACK_HEAD = 0.8
 const ARMS_OUT = true

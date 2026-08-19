@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { EnvFrame, View } from '@schizo/client'
+import { settings } from '../ui/kit.view'
 import { crossfadeGains } from './soundscape-mix.view'
 import baseUrl from './baselayerambience.mp3?url'
 import bedAUrl from './ambience.mp3?url'
@@ -55,7 +56,6 @@ const BED_GAIN = 0.38
 const WAVE_GAIN = 0.72
 
 const DIRECTOR_DEF = 'director'
-const AMBIENCE_KEY = 'schizo.setting.audio.ambience'
 
 const load = (src: string): Promise<AudioBuffer | null> =>
   new THREE.AudioLoader().loadAsync(src).catch((err: unknown) => {
@@ -70,12 +70,18 @@ const listenerOf = (camera: THREE.Object3D): THREE.AudioListener | null => {
   return null
 }
 
-const ambienceMul = (): number => {
-  const v = localStorage.getItem(AMBIENCE_KEY)
-  if (v === null || v.trim() === '') return 0.8
-  const n = Number(v)
-  return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0.8
-}
+/**
+ * The ambience mix, read through the SETTINGS STORE rather than from
+ * localStorage directly.
+ *
+ * This file used to declare its own copy of the key string and its own default
+ * of 0.8, while the store's `DEFAULTS.ambienceVolume` is 0.6. On a fresh
+ * profile the slider therefore read 0.6 while the world mixed at 0.8, and
+ * "reset all" audibly LOWERED the ambience it claimed to restore — two owners
+ * of one number, which is exactly what `DEFAULTS` exists to prevent, and its
+ * own doc says defaults live in one place so reset "cannot drift".
+ */
+const ambienceMul = (): number => settings.ambienceVolume()
 
 class Voice {
   readonly node: THREE.Audio

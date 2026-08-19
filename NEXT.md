@@ -1,9 +1,14 @@
-# NEXT — pick up here (2026-08-18)
+# NEXT — pick up here (2026-08-19)
 
-`main` is at `5465085`, deployed to deadaxe.com. Branch `dev` is 3 commits
-ahead, **unpushed**, plus the uncommitted review round below; the working
-tree stamps `c3f177fa39f4cb0d`. STATUS.md describes what landed; this file
-is only what is LEFT.
+`main` and `dev` are level and deployed to deadaxe.com. STATUS.md describes
+what landed; this file is only what is LEFT.
+
+**No stamp value on this page, deliberately** (N5). The previous revision
+quoted one, and a hash in prose is stale the moment anyone edits sim code —
+it quoted `c3f177fa39f4cb0d` against a tree that had moved twice. `npm run
+check` is the only authority on that number; nothing else should ever repeat
+it. The commit and branch positions this page used to name had rotted the
+same way, and for the same reason.
 
 **Everything remaining on this page needs EYES, not code.**
 

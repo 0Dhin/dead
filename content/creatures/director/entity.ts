@@ -1,6 +1,7 @@
 import { BODY, dCos, dSin, defineEntity, qRotate, type Ctx, type V3 } from '@schizo/engine'
 import { HORDE_PACE, HORDE_POP, HORDE_SECTORS, Pace, sectorKey, sectorKeyAt, sectorPop, type HordeSpawnParams } from '../kit'
 import { WAVE_PAUSE_TICKS, WAVE_START, WAVE_VARIANTS, buildWaveQueue, drainDeaths } from '../waves'
+import { GOLDEN_FRAC } from '../zombie-brain'
 
 /**
  * THE DIRECTOR — the horde's population and its pacing, in one bodyless
@@ -95,6 +96,9 @@ interface DirectorState {
   points: number
 }
 
+/** The golden fraction — a morph stride that never repeats, so neighbours in
+ *  a spawned crowd never match. One definition; `zombie-brain.ts` exports it
+ *  rather than each caller carrying the literal. */
 const fr = (n: number): number => n - Math.floor(n)
 
 /** Scratch for the per-tick pressure dedupe — module-level and cleared after
@@ -345,7 +349,7 @@ export default defineEntity({
       // running count, so a director-fed crowd never falls into a pattern and
       // no two neighbours match.
       const n = st.made++
-      const vary = 0.9 + 0.22 * fr(n * 0.618033988749895)
+      const vary = 0.9 + 0.22 * fr(n * GOLDEN_FRAC)
       const height = (variant.height ?? 1) * vary
       const girth = 0.9 + 0.32 * fr(n * 0.754877666246693)
       const arm = 1 + 0.14 * fr(n * 0.569840290998053)
