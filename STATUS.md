@@ -606,6 +606,11 @@ reassurance. **858 tests** now (+3).
   evicted. Now cleared in a `catch`.
 - **13 MB of duplicate audio.** `content/world/ambience.mp3` was byte-identical
   to `content/creatures/director/ambience.mp3` and imported by nothing. Gone.
+  **UNDONE, 2026-08-19.** `18a1364` re-added both paths and they are byte-
+  identical again — same git blob `21547f47`. `content/world/ambience.mp3` is
+  the live one (`content/world/soundscape.view.ts:5`); the director copy is
+  imported by nothing. Both are KEPT on purpose (owner's call, 2026-08-19),
+  so this bullet is history, not the present state. See ASSETS.md.
   (`zombie/attack2.mp3` and `attack3.mp3` are still unimported — 32 KB, and
   clearly three variants with one wired, so that is an unfinished feature
   rather than litter. Left for whoever wants the variation.)

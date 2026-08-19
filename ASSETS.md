@@ -63,6 +63,23 @@ rule as the avatar row. Fill this in before the repo is public.
 | `content/world/ambience.mp3` / `ambience2.mp3` | Cycling beds, equal-power crossfade |
 | `content/world/wavestart.mp3` | Wave-2+ start stinger |
 | `content/creatures/zombie/*.mp3` | Zombie attack / hurt / death / groan pool |
+| `content/weapons/combat-pistol/SFXshoot.mp3` / `SFXreload.mp3` | Combat pistol fire + reload (`content/weapons/combat-pistol/view.ts`) |
+
+## Committed but unreferenced
+
+Nothing imports these. They are **kept deliberately** (owner's call,
+2026-08-19) rather than deleted, so this table is the record of why — the
+alternative is a future audit re-deriving "unused, delete it" every time.
+Recorded because a reader who greps for an importer and finds none should be
+able to tell a decision from an oversight.
+
+| File | Size | Why it is still here |
+|---|---|---|
+| `content/animlib.glb` | 7.2 MB | The hybrid procgen + GLB clip library. The overlay was built, judged broken (twisted VRMs) and removed; the plan lives in `.hermes/plans/2026-08-17_094530-hybrid-zombie-animlib.md`. Kept for a second attempt. |
+| `content/creatures/director/ambience.mp3` | 13.3 MB | Byte-identical to `content/world/ambience.mp3` — the **same git blob** `21547f47`, so the repo pays for one copy, not two, but a build that imported both would ship both. The live import is the `content/world/` path (`soundscape.view.ts:5`); this one is the original, from when ambience hung off the Director's view. |
+| `content/weapons/combat-pistol/SFXHit.mp3` | 11 KB | Impact one-shot, authored with the pistol's other two. Not wired: there is no hit-audio lane on a weapon view yet. |
+| `content/weapons/combat-pistol/PawnPistolShoot.glb` / `PawnPistolReload.glb` | 254 KB | Pawn-side shoot/reload clips for the combat pistol. Parked with the animlib overlay — the same VRM retarget problem blocks both. |
+| `content/ui/achievement-badge-pop-.mp3`, `action-negative-19.mp3`, `arcade-ui-6.mp3` | 143 KB | UI one-shots dropped in ahead of a UI sound lane that does not exist yet. |
 
 ## Not committed
 

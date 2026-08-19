@@ -79,7 +79,21 @@ const DEAD_ARM_TONE = 0.08
 /** …and a ruined NECK, which lolls. A little higher — the head is heavy and
  *  the neck cone is short. */
 const DEAD_HEAD_TONE = 0.1
-// Wave corpses linger 3s then leave — same contract as zombie/entity.ts.
+/**
+ * Ticks a variant corpse lies there before it despawns.
+ *
+ * NOT the same contract as `zombie/entity.ts`, whatever this comment used to
+ * claim. That file was rewritten (akuma's `retire`) to count only while the
+ * body is at REST, to run 300 ticks, and to dissolve over a further 96 —
+ * a body still rolling down a bank or being shunted by a truck holds at 0.
+ * This is a FLAT count off `doll.ragTicks`, which `packages/body/src/doll.ts`
+ * increments unconditionally from the crash, so a variant killed mid-tumble
+ * vanishes in front of you.
+ *
+ * The port is the known job (STATUS.md, and the audit's §1.2). Until it lands,
+ * this number and 300 are two different behaviours and moving one does NOT
+ * move the other — which is exactly what the old comment promised it would.
+ */
 const CORPSE_LINGER = 180
 const WALL_PROBE = 1.0
 const SENSE_RANGE = 12
