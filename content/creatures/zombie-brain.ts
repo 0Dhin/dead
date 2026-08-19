@@ -7,6 +7,7 @@
 
 import {
   AnimFlags,
+  DT,
   AnimState,
   capsule,
   dCos,
@@ -66,7 +67,6 @@ import {
 } from './kit'
 
 // --- Shared constants (identical across variants) ---
-const DT = 1 / 60
 const HEAD_LY = 0.55 // hit height / capsuleHalf above which it is the head
 const LEG_LY = -0.2 // …and below which it is a leg
 const ARM_LATERAL = 0.6
