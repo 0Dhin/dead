@@ -73,6 +73,26 @@ describe('plaza buildings', () => {
     expect(e!.partIds.size, 'office parts').toBeLessThanOrEqual(55)
   })
 
+  it('office stairwell is a hole and the last tread meets L2', async () => {
+    const world = await setup()
+    const ctx = [...world.entities.values()][0]!.ctx
+    // L2 west of the well, clear of the staged deagle at the origin.
+    const deck = ctx.raycast([38, 5, 38], [0, -1, 0], 6, { excludeSensors: true })
+    expect(deck, 'L2 deck').not.toBeNull()
+    expect(deck!.point[1], 'L2 top').toBeCloseTo(3.2, 1)
+    // Mid-run in the well: a stair, not the old full slab at 3.2.
+    const well = ctx.raycast([40 + 5.55, 5, 36 - 4.75 + 1.8], [0, -1, 0], 8, { excludeSensors: true })
+    expect(well, 'stair in the well').not.toBeNull()
+    expect(well!.point[1], 'not punching through a slab').toBeLessThan(2.6)
+    expect(well!.point[1], 'a real step, not the ground').toBeGreaterThan(1.0)
+    // Last tread top is L2.
+    const last = ctx.raycast([40 + 5.55, 5, 36 - 4.75 + 7 * 0.45 + 0.22], [0, -1, 0], 6, {
+      excludeSensors: true,
+    })
+    expect(last, 'last tread').not.toBeNull()
+    expect(last!.point[1], 'last tread meets L2').toBeCloseTo(3.2, 1)
+  })
+
   it('a pawn inside the office does not kill plaza flow', async () => {
     const registry = new Registry()
     for (const [name, def] of Object.entries(defs)) registry.register(name, def)

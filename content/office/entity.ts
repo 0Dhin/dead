@@ -34,10 +34,43 @@ const parts: Record<string, PartDef> = {}
 
 parts.floor = p(box(14, 0.2, 12), [0, 0.1, 0], CONCRETE)
 parts.floor.surface = 'concrete'
-// L2 top 3.2, 0.25 thick → underside 2.95.
-parts.floor2 = p(box(13.2, 0.25, 11.2), [0, 3.075, 0], CONCRETE)
-parts.floor2.surface = 'concrete'
 parts.roof = p(box(14.3, 0.25, 12.3), [0, 6.525, 0], ROOF)
+
+// L2 is three plates around a stairwell. A single slab over the run is
+// what made the first draft punch cubes through the ceiling.
+const L2_Y = 3.075 // 3.2 top, 0.25 thick
+const STAIR_W = 1.5
+const STAIR_T = 0.45
+const STAIR_N = 8
+const STAIR_RISE = 0.4
+const STAIR_X = 5.55
+const STAIR_Z0 = -4.75
+const WELL_X0 = STAIR_X - STAIR_W / 2 - 0.05 // 4.75
+const WELL_X1 = 6.6
+const WELL_Z0 = STAIR_Z0 - 0.05 // -4.80
+const WELL_Z1 = STAIR_Z0 + STAIR_N * STAIR_T + 0.1 // -1.05
+parts.floor2W = p(box(WELL_X0 - -6.6, 0.25, 11.2), [(WELL_X0 + -6.6) / 2, L2_Y, 0], CONCRETE)
+parts.floor2W.surface = 'concrete'
+parts.floor2N = p(
+  box(WELL_X1 - WELL_X0, 0.25, 5.6 - WELL_Z1),
+  [(WELL_X0 + WELL_X1) / 2, L2_Y, (WELL_Z1 + 5.6) / 2],
+  CONCRETE,
+)
+parts.floor2N.surface = 'concrete'
+parts.floor2S = p(
+  box(WELL_X1 - WELL_X0, 0.25, WELL_Z0 - -5.6),
+  [(WELL_X0 + WELL_X1) / 2, L2_Y, (WELL_Z0 + -5.6) / 2],
+  CONCRETE,
+)
+parts.floor2S.surface = 'concrete'
+
+// Solid cumulative steps (warehouse jump-ladder language), not floating
+// 0.4 m cubes. Each box sits on y=0 so the last top is L2 (3.2).
+for (let i = 0; i < STAIR_N; i++) {
+  const h = STAIR_RISE * (i + 1)
+  const z = STAIR_Z0 + STAIR_T * i + STAIR_T / 2
+  parts[`stair${i}`] = p(box(STAIR_W, h, STAIR_T), [STAIR_X, h / 2, z], CONCRETE)
+}
 
 parts.wallN = p(box(14, 6.4, 0.35), [0, 3.4, -5.825], WALL)
 parts.wallS = p(box(14, 6.4, 0.35), [0, 3.4, 5.825], WALL)
@@ -46,12 +79,6 @@ parts.wallE = p(box(0.35, 6.4, 11.3), [6.825, 3.4, 0], WALL)
 parts.wallNW = p(box(0.35, 6.4, 4.8), [-6.825, 3.4, -3.6], WALL)
 parts.wallSW = p(box(0.35, 6.4, 4.8), [-6.825, 3.4, 3.6], WALL)
 parts.doorHeader = p(box(0.35, 4.1, 2.5), [-6.825, 4.55, 0], WALL)
-
-// Eight treads along the east interior wall. Last top is L2 (3.2).
-for (let i = 0; i < 8; i++) {
-  const top = 0.4 * (i + 1)
-  parts[`stair${i}`] = p(box(1.2, 0.4, 0.35), [5.6, top - 0.2, -4.4 + i * 0.38], CONCRETE)
-}
 
 // Lobby (west, the door) vs back room. Gap on +Z to walk through.
 parts.partition = p(box(0.2, 2.8, 5), [0.4, 1.6, -0.8], WALL)
