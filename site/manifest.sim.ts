@@ -11,6 +11,7 @@ import carpark from '../content/carpark/entity'
 import deagle from '../content/weapons/deagle/entity'
 import combatPistol from '../content/weapons/combat-pistol/entity'
 import director from '../content/creatures/director/entity'
+import office from '../content/office/entity'
 import pawn from '../content/pawn/entity'
 import platform from '../content/platform/entity'
 import powerup from '../content/creatures/powerup/entity'
@@ -31,6 +32,7 @@ export const defs: Record<string, EntityDef> = {
   deagle,
   'combat-pistol': combatPistol,
   director,
+  office,
   pawn,
   platform,
   powerup,

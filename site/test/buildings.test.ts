@@ -65,4 +65,53 @@ describe('plaza buildings', () => {
     expect(floor, 'workshop floor').not.toBeNull()
     expect(floor!.point[1], 'slab top').toBeCloseTo(0.2, 1)
   })
+
+  it('bootstrap places the office', async () => {
+    const world = await setup()
+    const e = entOf(world, 'office')
+    expect(e, 'office').toBeDefined()
+    expect(e!.partIds.size, 'office parts').toBeLessThanOrEqual(55)
+  })
+
+  it('a pawn inside the office does not kill plaza flow', async () => {
+    const registry = new Registry()
+    for (const [name, def] of Object.entries(defs)) registry.register(name, def)
+    const world = await SimWorld.create({ registry, seed: 7, localClient: 1 })
+    const seq = new LocalSequencer()
+    bootstrap(seq, { horde: 0 })
+    const pawn = seq.spawn('pawn', [40, BODY.capsuleHalf + 0.05, 36], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: PILOT_SEAT })
+    world.step(seq.drain())
+    for (let t = 0; t < 90; t++) world.step()
+    const ctx = world.entities.get(pawn)!.ctx
+    expect(ctx.flowReaches([0, 0, 6]), 'plaza still reaches with a pawn in the office').toBe(true)
+    expect(ctx.flowReaches([40, 0, 20]), 'south of the office still reaches').toBe(true)
+  }, 60_000)
+
+  it('director findSpot skips the office AABB (and still skips the warehouse)', async () => {
+    const registry = new Registry()
+    for (const [name, def] of Object.entries(defs)) registry.register(name, def)
+    const world = await SimWorld.create({ registry, seed: 7, localClient: 1 })
+    const seq = new LocalSequencer()
+    bootstrap(seq, { horde: 30 })
+    const pawn = seq.spawn('pawn', [0, BODY.capsuleHalf + 0.05, 6], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: PILOT_SEAT })
+    world.step(seq.drain())
+    for (let t = 0; t < 600; t++) world.step()
+
+    const kinds = ['zombie', 'zombie-tiny', 'zombie-tank', 'zombie-super']
+    let seen = 0
+    for (const e of world.entities.values()) {
+      if (!kinds.includes(e.defName)) continue
+      const bodyId = e.partIds.get('body')
+      if (bodyId === undefined) continue
+      const t = world.bodies.get(bodyId)!.rb.translation()
+      seen++
+      const inWarehouse = t.x > -22 && t.x < 22 && t.z > -62 && t.z < -22
+      const inOffice = t.x > 32 && t.x < 48 && t.z > 29 && t.z < 43
+      expect(inWarehouse, `zombie ${e.defName} in warehouse`).toBe(false)
+      expect(inOffice, `zombie ${e.defName} in office`).toBe(false)
+    }
+    expect(seen, 'director placed someone').toBeGreaterThan(0)
+  }, 60_000)
 })

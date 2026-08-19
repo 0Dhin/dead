@@ -54,9 +54,14 @@ const BEHIND_SHARE = 0.75
 const BEHIND_ARC = 1.7
 const TWO_PI = 6.283185307179586
 
-/** The warehouse footprint, which bootstrap also refuses to spawn inside — a
- *  body placed in a wall is a body that never walks anywhere. */
-const inWarehouse = (x: number, z: number): boolean => x > -22 && x < 22 && z > -62 && z < -22
+/** Footprints the director must not spawn inside. World-space AABBs of
+ *  CLOSED shells (spawn pos ± half-extents, padded 1 m). Car park and
+ *  workshop stay off this list: they are open, and a body in a bay / on
+ *  the shop floor is wanted. P1: these literals are duplicated from
+ *  world.ts + the entity plans on purpose. */
+const inClosedShell = (x: number, z: number): boolean =>
+  (x > -22 && x < 22 && z > -62 && z < -22) || // warehouse at [0,0,-40]
+  (x > 32 && x < 48 && z > 29 && z < 43) // office at [40,0,36], 14×12 + pad
 
 interface DirectorState {
   /** Population ceiling — a spawn param, so `?horde=N` still means what it
@@ -383,7 +388,7 @@ export default defineEntity({
 
 /**
  * Somewhere to put a body: far enough that nobody sees it arrive, near enough
- * that it matters, mostly behind, never inside the warehouse, never closer
+ * that it matters, mostly behind, never inside a closed shell, never closer
  * than `spawnMin` to ANY pawn — that last clause is why this re-checks every
  * pawn rather than trusting the anchor it aimed from — and, now, only on
  * ground that has room for another one.
@@ -427,7 +432,7 @@ function findSpot(ctx: Ctx, pawns: readonly number[], ax: number, az: number, fx
     const r = pop.spawnMin + ctx.rng() * (pop.spawnMax - pop.spawnMin)
     const x = ax + dx * r
     const z = az + dz * r
-    if (inWarehouse(x, z)) continue
+    if (inClosedShell(x, z)) continue
     // Does this ground have room? Floor (not truncation) so the grid stays
     // continuous across the origin, and inline rather than through
     // `sectorAt` so the search allocates nothing.
