@@ -373,8 +373,10 @@ export const AnimState = {
 
 /**
  * Orthogonal modifier bits — combine freely with any `AnimState`. One byte on
- * the wire; 7 used, 1 free. A modifier is for a stance you can be in WHILE
- * doing anything else (crouch, aim); a whole-body pose is an `AnimState`.
+ * the wire; 8 used, 0 free — the next modifier costs a wire-format change
+ * (widen the field in net/state.ts's table + a PROTOCOL_VERSION bump).
+ * A modifier is for a stance you can be in WHILE doing anything else
+ * (crouch, aim); a whole-body pose is an `AnimState`.
  */
 export const AnimFlags = {
   CROUCH: 1 << 0,
@@ -408,6 +410,15 @@ export const AnimFlags = {
    *  a byte already on the wire) and a game wanting stumble audio or UI has
    *  no other source. */
   STAGGER: 1 << 6,
+  /** This body is DEAD — a corpse, not a knockdown (ADR 0040). The level
+   *  signal a REPLICA needs to run render-side death consequences (the
+   *  corpse dissolve) off its own clock: script state never rides the state
+   *  lane, so a hub-driven creature's `health` is frozen at its spawn value
+   *  on every client, and RAGDOLL alone cannot tell a corpse from a body
+   *  flattened by a truck that is about to get up. Level, not a one-shot
+   *  action, so a late joiner or a re-entering interest filter still reads
+   *  it. Set by the dying script every corpse tick, like STAGGER. */
+  DEAD: 1 << 7,
 } as const
 
 /**

@@ -25,7 +25,7 @@
  */
 
 import { SEVER_PARTS, pawnView } from '@schizo/body'
-import { AnimAction } from '@schizo/engine'
+import { AnimAction, AnimFlags } from '@schizo/engine'
 import type { ViewDef } from '@schizo/client/def'
 import { CORPSE_LINGER, LIMB_LINGER, fadeAt } from './corpse'
 
@@ -87,9 +87,14 @@ export const zombieFade: NonNullable<ViewDef['fade']> = (ent) => {
   }
 
   // …otherwise only what has come OFF it. `severed` is usually empty, and an
-  // empty check here is what keeps an untouched horde free.
+  // empty check here is what keeps an untouched horde free. Empty can also
+  // mean WE ARE A REPLICA (ADR 0040): script state never rides the state
+  // lane, so in a match every client's copy of this zombie carries its spawn
+  // defaults forever — health 100, gone 0, severed [] — and both branches
+  // above are dead code there. The derived path reads only what a replica
+  // actually has: the DEAD anim flag and the joints the detach ops dropped.
   const severed = st.doll?.severed
-  if (severed === undefined || severed.length === 0) return null
+  if (severed === undefined || severed.length === 0) return replicaFade(ent, st)
   let out: Record<string, number> | null = null
   for (const joint of severed) {
     const t = st.limbGone?.[joint] ?? 0
@@ -113,6 +118,97 @@ const allOthers = (body: number, named: Record<string, number>): Record<string, 
 }
 
 const BONE_NAMES: readonly string[] = Object.keys(pawnView().rig!.bones)
+
+/** What the replica path reads off an entity instance — all replicated:
+ *  `animFlags` rides the state lane, `joints` is maintained by detach OPS
+ *  (which reach every replica, always), `def.joints` is the spawn-time doll
+ *  table the missing-joint check is measured against. */
+interface ReplicaEnt {
+  animFlags?: number
+  joints?: Map<string, unknown>
+  def?: { joints?: Record<string, unknown> }
+}
+
+/** Wall-clock start of each replica corpse's dissolve (first frame the DEAD
+ *  flag was seen), and of each derived severed limb's (first frame its joint
+ *  was seen missing). Keyed on the ENTITY INSTANCE — one per entity per
+ *  world for its whole life, so despawn garbage-collects the clock and two
+ *  worlds (studio + game under HMR) can never share one. */
+const deadSince = new WeakMap<object, number>()
+const limbSince = new WeakMap<object, Map<string, number>>()
+
+/** performance.now() in sim-tick units, so the clocks below can feed the
+ *  same fadeAt curves the sim path uses. Render domain — wall clock is fine
+ *  here, and the 60 is TICK_RATE's value without making a render file import
+ *  a sim constant for a unit conversion. */
+const nowTicks = (): number => performance.now() * 0.06
+
+/**
+ * THE REPLICA'S DISSOLVE (ADR 0040) — the derived twin of the two script-state
+ * branches above, for the match client where that state is frozen at spawn
+ * defaults. Reads only replicated facts: the DEAD anim flag (level, set by the
+ * dying brain every corpse tick) and doll joints the detach ops removed. Each
+ * runs a local wall clock from first observation through the SAME fadeAt
+ * curves, so solo and match dissolve on the same slopes.
+ *
+ * Two stated approximations, both bounded by the curves' own linger windows:
+ * the corpse clock starts at death OBSERVED rather than at rest (the sim's
+ * rest gate needs part velocities a fade driver doesn't have), so a body that
+ * tumbles for a while fades that much earlier than the hub's ledger — hidden
+ * by CORPSE_LINGER (5 s) for any ordinary tumble, and the despawn op still
+ * ends things at the hub's exact tick everywhere. And both clocks tick in
+ * wall time, which under a long tab-hide runs ahead of the paused sim —
+ * acceptable for a fade whose end state (invisible) is where it was heading
+ * anyway.
+ *
+ * GUARDED to be unreachable on the holder: `dead` requires the flag WITH
+ * health still at its spawn value (the brain zeroes health before ever
+ * setting the flag, so that pair is the replica's frozen-state signature),
+ * and this function is only called at all when `severed` is empty. Solo
+ * keeps the exact script-clocked paths, bit for bit.
+ */
+const replicaFade = (ent: unknown, st: ZombieFadeState): number | Record<string, number> | null => {
+  const e = ent as ReplicaEnt
+  // Severed limbs, derived: a SEVER_PARTS joint the def declared that the
+  // instance no longer has was detached by an op this replica applied.
+  let limbs: Record<string, number> | null = null
+  const defJoints = e.def?.joints
+  if (defJoints !== undefined && e.joints !== undefined) {
+    for (const key of Object.keys(SEVER_PARTS)) {
+      if (defJoints[key] === undefined || e.joints.has(key)) continue
+      let m = limbSince.get(e as object)
+      if (m === undefined) {
+        m = new Map()
+        limbSince.set(e as object, m)
+      }
+      let t0 = m.get(key)
+      if (t0 === undefined) {
+        t0 = nowTicks()
+        m.set(key, t0)
+      }
+      const t = nowTicks() - t0
+      if (t <= LIMB_LINGER) continue
+      const f = fadeAt(t, LIMB_LINGER)
+      limbs ??= {}
+      for (const name of SEVER_PARTS[key] ?? []) limbs[name] = f
+    }
+  }
+  const dead = ((e.animFlags ?? 0) & AnimFlags.DEAD) !== 0 && st.health > 0
+  if (!dead) return limbs
+  let t0 = deadSince.get(e as object)
+  if (t0 === undefined) {
+    t0 = nowTicks()
+    deadSince.set(e as object, t0)
+  }
+  const gone = nowTicks() - t0
+  if (gone <= CORPSE_LINGER) return limbs
+  const body = fadeAt(gone, CORPSE_LINGER)
+  // Same floor rule as the holder path: a limb that finished its own faster
+  // clock must never be RAISED back toward the body's later one.
+  const out: Record<string, number> = {}
+  if (limbs !== null) for (const [name, f] of Object.entries(limbs)) out[name] = Math.min(body, f)
+  return { ...out, ...allOthers(body, out) }
+}
 
 export interface ZombieSkin {
   /** The `.vrm` this variant wears. */

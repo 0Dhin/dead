@@ -409,7 +409,12 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         st.limbGone[joint] = retire(ctx, parts, t, LIMB_LINGER)
       }
       if (st.doll.mode === 1) {
-        ctx.setAnim(AnimState.RAGDOLL, 0, 0)
+        // DEAD rides the anim lanes (ADR 0040): script state never reaches a
+        // replica, so `health` is frozen at spawn value on every client and
+        // RAGDOLL alone cannot tell this corpse from a knockdown about to
+        // get up. The flag is the ONLY way the view's dissolve can run in a
+        // match — kit.view.ts keys its replica-side clock on it.
+        ctx.setAnim(AnimState.RAGDOLL, st.health === 0 ? AnimFlags.DEAD : 0, 0)
         st.prevVel = null
         st.windup = 0
         const dp = ctx.part('body').position()
