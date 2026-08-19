@@ -5,7 +5,7 @@ import { GamepadReader } from './gamepad'
 import { DeviceTracker } from './devices'
 import { Engagement } from './engagement'
 import { ThumbTrigger, TouchSticks } from './touch'
-import { Rumble } from './rumble'
+import { Rumble, screenVibrate } from './rumble'
 import { AimAssist } from './aim-assist'
 import { STOCK_SCHEME, type ControlScheme } from './stock'
 
@@ -144,6 +144,13 @@ export class InputController {
   onPointerRelease: ((clientX: number, clientY: number) => void) | null = null
 
   /**
+   * A combat-pad mark under this point? Returns the action id to hold
+   * (`fire` / `aim` / `jump` / `lights`), or null. The HUD answers; this
+   * layer just routes the finger.
+   */
+  onPadAt: ((clientX: number, clientY: number) => string | null) | null = null
+
+  /**
    * Should a touch tap mean INTERACT rather than FIRE?
    *
    * Set by the app, because the only thing that knows what the crosshair is on
@@ -169,9 +176,11 @@ export class InputController {
 
   /**
    * What the thumb is holding down, in the same two currencies the mouse and
-   * the keyboard use. Cleared wholesale on release rather than binding by
-   * binding: a rebind mid-press would otherwise leave the old one stuck on.
+   * the keyboard use. Rebuilt from {@link heldIds} rather than mutated
+   * binding-by-binding: a rebind mid-press must not leave the old key stuck,
+   * and two marks (fire + jump) must be able to sit down together.
    */
+  private readonly heldIds = new Set<string>()
   private readonly touchKeys = new Set<string>()
   private touchButtons = 0
   /** The looking thumb, as a trigger (`touch.ts`). */
@@ -180,9 +189,9 @@ export class InputController {
   readonly actions: ActionMap
   readonly pad = new GamepadReader()
   /**
-   * The two thumbs (touch.ts). Left walks, right looks — no on-screen
-   * furniture, so the half of the screen a thumb lands on is the whole
-   * control. Inert on a machine that never receives a touch event.
+   * The two thumbs (touch.ts). Left walks, right looks. On a handheld the
+   * HUD may raise four marks (`touch.usePad`) so look is no longer the
+   * trigger. Inert on a machine that never receives a touch event.
    */
   readonly touch = new TouchSticks()
   readonly device = new DeviceTracker()
@@ -191,7 +200,9 @@ export class InputController {
    * a controller plugged in beside someone playing on the keyboard stays
    * silent without any call site having to remember that.
    */
-  readonly rumble = new Rumble(() => (this.device.kind === 'pad' ? this.pad.actuator : null))
+  readonly rumble = new Rumble(() =>
+    this.device.kind === 'pad' ? this.pad.actuator : this.touch.usePad ? screenVibrate() : null,
+  )
   /**
    * Aim assist (aim-assist.ts). Lives on the controller rather than in the app
    * because it shapes the look accumulator, which is this class's own state —
@@ -237,6 +248,7 @@ export class InputController {
         this.onPointerRelease?.(x, y)
         if (tap) this.onPointer?.(x, y)
       },
+      padAt: (x, y) => this.onPadAt?.(x, y) ?? null,
     }
     this.touch.attach()
 
@@ -390,32 +402,56 @@ export class InputController {
    * The held twin of {@link synthesize}, and it goes through the same
    * `Bindings.for(id)` lookup for the same reason: a thumb reaches a verb by
    * its OWN binding, never by a hardcoded key.
+   *
+   * Per id, not wholesale: fire and jump have to be down together, and
+   * releasing one must not drop the other.
    */
   private hold(id: string, on: boolean): void {
-    if (!on) {
-      this.releaseHeld()
-      return
-    }
-    for (const b of this.actions.bindings.for(id)) {
-      if (b.device === 'key') {
-        this.touchKeys.add(String(b.code))
-        return
-      }
-      if (b.device === 'mouse') {
-        this.touchButtons |= 1 << Number(b.code)
-        return
+    if (on) this.heldIds.add(id)
+    else this.heldIds.delete(id)
+    this.rebuildHeld()
+  }
+
+  /** Drop every held thumb verb. Blur, and only blur — ordinary frames
+   *  release one id at a time through {@link hold}. */
+  private releaseHeld(): void {
+    this.heldIds.clear()
+    this.rebuildHeld()
+  }
+
+  private rebuildHeld(): void {
+    this.touchKeys.clear()
+    this.touchButtons = 0
+    for (const id of this.heldIds) {
+      for (const b of this.actions.bindings.for(id)) {
+        if (b.device === 'key') {
+          this.touchKeys.add(String(b.code))
+          break
+        }
+        if (b.device === 'mouse') {
+          this.touchButtons |= 1 << Number(b.code)
+          break
+        }
       }
     }
   }
 
-  /** Drop the on-screen HELD buttons. Note the two callers are different
-   *  events: `blur` (the window went away) and `hold(id, false)` (the thumb
-   *  came off a button), and the second runs on ordinary frames — so anything
-   *  that belongs to the blur case ONLY must not live here. The thumb sticks
-   *  are exactly that, and are released at the blur handler instead. */
-  private releaseHeld(): void {
-    if (this.touchKeys.size > 0) this.touchKeys.clear()
-    this.touchButtons = 0
+  /** Action ids the combat pad held last pump — so a dropped mark releases. */
+  private padHoldIds = new Set<string>()
+
+  private syncPadHolds(): void {
+    const held = this.touch.holding
+    this.padHoldIds.forEach((id) => {
+      if (!held.has(id)) this.hold(id, false)
+    })
+    held.forEach((id) => this.hold(id, true))
+    this.padHoldIds = new Set(held)
+  }
+
+  private clearPadHolds(): void {
+    if (this.padHoldIds.size === 0) return
+    this.padHoldIds.forEach((id) => this.hold(id, false))
+    this.padHoldIds.clear()
   }
 
   /** Apply a look delta (e.g. weapon recoil) while keeping pitch clamped —
@@ -467,8 +503,17 @@ export class InputController {
       // `actions.update()` below, which reads it, and cleared at the end of
       // this same pump.
       const t = this.trigger.frame(this.touch.looking, this.touch.takeTap(), this.tapInteracts?.() ?? false)
-      this.hold('fire', t.hold)
-      if (t.press) this.synthesize(t.press)
+      if (this.touch.usePad) {
+        // The marks own the verbs. Look is look — a drag no longer empties
+        // the magazine. The tap still INTERACTS when the crosshair says so;
+        // it is no longer a shot.
+        this.syncPadHolds()
+        if (t.press === 'interact') this.synthesize('interact')
+      } else {
+        this.clearPadHolds()
+        this.hold('fire', t.hold)
+        if (t.press) this.synthesize(t.press)
+      }
       const [dYaw, dPitch] = this.touch.consumeLook()
       if (dYaw !== 0 || dPitch !== 0) {
         this.addLook(-dYaw * this.sensScale, (this.invertY ? 1 : -1) * dPitch * this.sensScale)

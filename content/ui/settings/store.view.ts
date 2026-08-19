@@ -59,6 +59,8 @@ export const KEY = {
   rumbleIntensity: 'input.rumbleIntensity',
   aimAssist: 'input.aimAssist',
   aimAssistStrength: 'input.aimAssistStrength',
+  aimTapToggle: 'input.aimTapToggle',
+  padScale: 'input.padScale',
   masterVolume: 'audio.master',
   sfxVolume: 'audio.sfx',
   ambienceVolume: 'audio.ambience',
@@ -106,6 +108,10 @@ export const DEFAULTS = {
    * strong is the version people switch off entirely.
    */
   aimAssistStrength: 0.9,
+  /** Tap-to-toggle AIM is the default (COD mobile style: tap to ADS + auto-fire so you are already shooting when you aim; lift your finger). Hold is still an option in settings. */
+  aimTapToggle: true,
+  /** Combat-pad size, independent of HUD scale. Phones have thumbs, not monitors. */
+  padScale: 1,
   masterVolume: 0.8,
   sfxVolume: 0.8,
   ambienceVolume: 0.6,
@@ -127,6 +133,8 @@ export const settings = {
   aimAssist: () => bool(KEY.aimAssist, DEFAULTS.aimAssist),
   aimAssistStrength: () =>
     Math.max(0, Math.min(1, num(KEY.aimAssistStrength, DEFAULTS.aimAssistStrength))),
+  aimTapToggle: () => bool(KEY.aimTapToggle, DEFAULTS.aimTapToggle),
+  padScale: () => Math.max(0.75, Math.min(1.5, num(KEY.padScale, DEFAULTS.padScale))),
   masterVolume: () => Math.max(0, Math.min(1, num(KEY.masterVolume, DEFAULTS.masterVolume))),
   sfxVolume: () => Math.max(0, Math.min(1, num(KEY.sfxVolume, DEFAULTS.sfxVolume))),
   ambienceVolume: () => Math.max(0, Math.min(1, num(KEY.ambienceVolume, DEFAULTS.ambienceVolume))),
@@ -148,6 +156,8 @@ export function resetAll(): void {
   setNum(KEY.rumbleIntensity, DEFAULTS.rumbleIntensity)
   setBool(KEY.aimAssist, DEFAULTS.aimAssist)
   setNum(KEY.aimAssistStrength, DEFAULTS.aimAssistStrength)
+  setBool(KEY.aimTapToggle, DEFAULTS.aimTapToggle)
+  setNum(KEY.padScale, DEFAULTS.padScale)
   setNum(KEY.masterVolume, DEFAULTS.masterVolume)
   setNum(KEY.sfxVolume, DEFAULTS.sfxVolume)
   setNum(KEY.ambienceVolume, DEFAULTS.ambienceVolume)

@@ -566,10 +566,11 @@ describe('a marked wave sleeps on the way in', () => {
     const wave: number[] = []
     for (let i = 0; i < 24; i++) {
       const a = i * 2.399963229728653
-      // 30 m: outside `sleepDist`, well outside SENSE_RANGE, and inside the
-      // 40 m the old trail radius reached to.
+      // 40 m: outside `sleepDist`, well outside SENSE_RANGE. SEARCH is
+      // faster now; 30 m walked into the band in 5 s and the LOD pin
+      // became a speed pin.
       wave.push(
-        seq.spawn('zombie', [Math.cos(a) * 30, 0.9, Math.sin(a) * 30], qIdent(), 0, {
+        seq.spawn('zombie', [Math.cos(a) * 40, 0.9, Math.sin(a) * 40], qIdent(), 0, {
           // Exactly what content/creatures/director/entity.ts passes. It is the
           // whole difference: without it these same bodies always slept.
           mark: [0, 0],
@@ -580,7 +581,7 @@ describe('a marked wave sleeps on the way in', () => {
     for (let t = 0; t < 300; t++) world.step()
 
     const awake = wave.filter((id) => stateOf(world, id).doll.hibernating !== true)
-    expect(awake.length, `${awake.length} of ${wave.length} dolls awake at 30 m`).toBe(0)
+    expect(awake.length, `${awake.length} of ${wave.length} dolls awake at 40 m`).toBe(0)
     // …and they really are still out there walking, not asleep because they
     // retired or arrived. A test that passed by losing the wave would be worse
     // than no test.

@@ -172,7 +172,7 @@ describe('zombie (behavior, solo)', () => {
     const { world, seq } = await setup()
     const veh = seq.spawn('truck', [10, 0.7, 0], qIdent(), 0)
     const pawn = seq.spawn('pawn', [12, 1.1, 2], qIdent(), 1)
-    const z = seq.spawn('zombie', [0, 0.9, 0], qIdent(), 0)
+    const z = seq.spawn('zombie', [-4, 0.9, 0], qIdent(), 0)
     seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
     world.step(seq.drain())
     for (let t = 0; t < 60; t++) world.step()

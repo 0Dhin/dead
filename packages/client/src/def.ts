@@ -558,7 +558,7 @@ export interface ViewDef {
    *  animates prim characters and avatars. Shape defined by the client's
    *  AvatarSkin (render module) — kept loose here so this module stays
    *  three-free. */
-  avatar?: { src: string; boneMap?: Record<string, string>; scale?: number; faceYaw?: number }
+  avatar?: { src: string; clips?: string; boneMap?: Record<string, string>; scale?: number; faceYaw?: number }
   /** GLB model skin draped over the physics parts (see ModelSkin). */
   model?: ModelSkin
   /** Place-tool palette opt-in + ghost metadata. */

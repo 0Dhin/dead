@@ -36,6 +36,10 @@ import {
   HUD_MARGIN,
   HUD_SIZE,
   menuButtonBox,
+  padLayout,
+  padVerbAt,
+  PAD_CLUSTER,
+  PAD_STICK,
   PITCH_BOTTOM,
   YAW_LEFT,
   YAW_RIGHT,
@@ -64,14 +68,18 @@ const INTERACT_VERB: Record<string, string> = {
 import { paintVitals, vitalsRev } from './vitals.view'
 import { ammoRev, paintAmmo, paintSpeed } from './ammo.view'
 import { paintNotice } from './notice.view'
-import { openingWhisper, paintWave, waveRev, type WaveData } from './wave.view'
+import { buffLabel, openingWhisper, paintWave, waveRev, type WaveData } from './wave.view'
 import { paintStats, statsRev, type DevInfo } from './stats.view'
 import { DamageWash, paintHitTick } from './damage.view'
 import { menuIconRev, paintMenuIcon } from './menu-button.view'
+import { clusterRev, paintCluster, paintStick, stickRev } from './pad.view'
 import { MenuShell } from '../menu/shell.view'
 import { emptyTab, homeTab, settingsTab, type TabModel } from '../menu/tabs.view'
 import { multiplayerTab } from '../menu/multiplayer.view'
 import type { MenuCameraRig } from '../menu/character.view'
+
+/** Seconds of no thumb before the combat pad vanishes. A tap brings it back. */
+const PAD_IDLE_S = 10
 
 /**
  * The combat readouts take {@link hudScaleAt} — the damped share of the screen
@@ -115,6 +123,12 @@ export class ColdLightHud implements Hud {
   private stats: Panel | null = null
   private button: Panel | null = null
   private buttonHover = false
+  /** Combat-pad marks. Built always, shown only on a handheld. */
+  private cluster: Panel | null = null
+  private stick: Panel | null = null
+  /** Last plant we laid the well on, so a walk does not rebuild the quad. */
+  private stickPlantX = Number.NaN
+  private stickPlantY = Number.NaN
   /** Last client-space pointer position, kept for the wheel (which arrives
    *  without one). Undefined until the mouse has moved at least once. */
   private pointerX: number | undefined
@@ -151,6 +165,9 @@ export class ColdLightHud implements Hud {
     fps: 60,
   }
   private lastScale = 0
+  private lastPadScale = 0
+  /** Seconds since a thumb last touched. Cluster hides after PAD_IDLE_S. */
+  private padIdle = 0
 
   /** Set by the site so the menu can drive the portrait framing. Optional —
    *  a world that keeps the stock camera just gets no character view. */
@@ -289,6 +306,7 @@ export class ColdLightHud implements Hud {
       else m.touchDrag(x, y, r)
     }
     c.input.onPointerRelease = () => this.menu?.touchEnd()
+    c.input.onPadAt = (x, y) => this.padAt(x, y)
   }
 
   /**
@@ -310,16 +328,39 @@ export class ColdLightHud implements Hud {
 
   /** Is this client point over the menu button? */
   private buttonAt(clientX: number, clientY: number): boolean {
-    const s = this.surface
-    const b = this.button
-    const c = this.controlsRef
-    if (!s || !b || !b.visible || !c) return false
     // Cast at the BUTTON alone. On a narrow screen the menu's own top-left
     // corner is under this mark (which is why `MenuShell.headerInset` exists),
     // and both surfaces reach the same front plane there — so the nearest-hit
     // rule was a coin toss for the one control that has to work in both states.
-    const h = panelAt(s, clientX, clientY, c.view.renderer.domElement.getBoundingClientRect(), b)
-    return h !== null && hit(rect(0, 0, b.cssW, b.cssH), h.x, h.y)
+    return this.panelHit(this.button, clientX, clientY)
+  }
+
+  /** Combat-pad verb under this point, or null. */
+  private padAt(clientX: number, clientY: number): string | null {
+    if (!isHandheld() || this.menu?.open) return null
+    const local = this.panelLocal(this.cluster, clientX, clientY)
+    return local ? padVerbAt(local.x, local.y) : null
+  }
+
+  private panelLocal(
+    panel: Panel | null,
+    clientX: number,
+    clientY: number,
+  ): { x: number; y: number } | null {
+    const s = this.surface
+    const c = this.controlsRef
+    if (!s || !panel || !panel.visible || !c) return null
+    const h = panelAt(s, clientX, clientY, c.view.renderer.domElement.getBoundingClientRect(), panel)
+    if (h === null || !hit(rect(0, 0, panel.cssW, panel.cssH), h.x, h.y)) return null
+    return { x: h.x, y: h.y }
+  }
+
+  private panelHit(panel: Panel | null, clientX: number, clientY: number): boolean {
+    const s = this.surface
+    const c = this.controlsRef
+    if (!s || !panel || !panel.visible || !c) return false
+    const h = panelAt(s, clientX, clientY, c.view.renderer.domElement.getBoundingClientRect(), panel)
+    return h !== null && hit(rect(0, 0, panel.cssW, panel.cssH), h.x, h.y)
   }
 
   private build(): void {
@@ -415,6 +456,27 @@ export class ColdLightHud implements Hud {
     })
     this.notice.visible = false
     this.stats.visible = false
+    // Combat pad. Face cluster is parked above the magazine. The stick well
+    // is centred under the walking thumb — no rest plate in the corner.
+    this.cluster = s.panel({
+      cssW: PAD_CLUSTER.w,
+      cssH: PAD_CLUSTER.h,
+      anchor: 'bottom-right',
+      responsive: (fw, fh) => {
+        const pk = settings.padScale()
+        const k = uiScale(fh) * pk
+        const r = padLayout(fw, fh, pk).cluster
+        return { w: PAD_CLUSTER.w, h: PAD_CLUSTER.h, scale: k, offset: [r.x + r.w - fw, r.y + r.h - fh] }
+      },
+    })
+    this.cluster.visible = false
+    this.stick = s.panel({
+      cssW: PAD_STICK,
+      cssH: PAD_STICK,
+      anchor: 'center',
+      responsive: (_fw, fh) => ({ w: PAD_STICK, h: PAD_STICK, scale: uiScale(fh) * settings.padScale() }),
+    })
+    this.stick.visible = false
   }
 
   private resize(): void {
@@ -422,6 +484,7 @@ export class ColdLightHud implements Hud {
     if (!this.surface || !c) return
     const r = c.view.renderer
     this.lastScale = settings.hudScale()
+    this.lastPadScale = settings.padScale()
     this.surface.resize(
       window.innerWidth,
       window.innerHeight,
@@ -528,7 +591,7 @@ export class ColdLightHud implements Hud {
     // shell holds its own panel reference and `dispose()` cleared the list out
     // from under it. Scale is responsive now, so re-running the layout is all
     // it takes.
-    if (settings.hudScale() !== this.lastScale) this.resize()
+    if (settings.hudScale() !== this.lastScale || settings.padScale() !== this.lastPadScale) this.resize()
 
     // --- damage
     const dmg = this.damage
@@ -563,6 +626,42 @@ export class ColdLightHud implements Hud {
     if (this.button) {
       const st = { hover: this.buttonHover && !input.locked, active: menuOpen }
       this.button.paint(menuIconRev(st), (ctx, w, h) => paintMenuIcon(ctx, w, h, st))
+    }
+
+    // Combat pad: only a handheld, only while playing. The looking thumb
+    // stops being the trigger the moment these are up (`touch.usePad`).
+    const showPad = isHandheld() && !menuOpen
+    if (menuOpen || input.touch.touched) this.padIdle = 0
+    else this.padIdle += state.dt
+    const padUp = showPad && this.padIdle < PAD_IDLE_S
+    input.touch.usePad = showPad
+    input.touch.aimTapToggle = settings.aimTapToggle()
+    if (!showPad) input.touch.aimLatched = false
+    if (this.cluster) {
+      this.cluster.visible = padUp
+      if (padUp) {
+        const held = input.touch.holding
+        this.cluster.paint(clusterRev(held), (ctx) => paintCluster(ctx, held))
+      }
+    }
+    if (this.stick) {
+      const origin = input.touch.moveOrigin
+      const walking = padUp && origin !== null
+      this.stick.visible = walking
+      if (walking && origin && this.surface && this.controlsRef) {
+        if (origin.x !== this.stickPlantX || origin.y !== this.stickPlantY) {
+          this.stickPlantX = origin.x
+          this.stickPlantY = origin.y
+          const b = this.controlsRef.view.renderer.domElement.getBoundingClientRect()
+          this.stick.offset = [origin.x - b.left - b.width / 2, origin.y - b.top - b.height / 2]
+          this.surface.layout(this.stick)
+        }
+        const [mx, my] = input.touch.move
+        this.stick.paint(stickRev(mx, my), (ctx, w, h) => paintStick(ctx, w, h, mx, my))
+      } else {
+        this.stickPlantX = Number.NaN
+        this.stickPlantY = Number.NaN
+      }
     }
 
     // --- the readouts. Everything below hides while the menu is up: two
@@ -621,8 +720,9 @@ export class ColdLightHud implements Hud {
       this.sessionAge += state.dt
       const whisper = openingWhisper(this.sessionAge)
       const hinted = Boolean(state.wheelHint)
-      const text = state.wheelHint || whisper.text
-      const alpha = hinted ? 1 : whisper.alpha
+      const drop = buffLabel(this.round)
+      const text = state.wheelHint || drop || whisper.text
+      const alpha = hinted || drop ? 1 : whisper.alpha
       this.notice.visible = showHud && text !== '' && alpha > 0.02
       if (this.notice.visible) {
         this.notice.paint(hash(text, Math.round(alpha * 40)), (ctx, w, h) =>

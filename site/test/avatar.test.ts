@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { AnimFlags, DEFAULT_MORPH, DT, LocalSequencer, Registry, SimWorld, box, deriveBodyDims, qIdent } from '@schizo/engine'
-import { AvatarSync, PrimPools, RigRenderer, fitGearOffset, type VrmLike } from '@schizo/client'
+import { AvatarSync, PrimPools, RigRenderer, clipOwnsPose, fitGearOffset, libToHumanoid, retargetLibClip, rotationOnlyClip, zombieMoving, type VrmLike } from '@schizo/client'
 import { pawnView } from '@schizo/body'
 import { registerAll } from './fixtures'
 
@@ -518,5 +518,64 @@ describe('VRM avatar retarget', () => {
     expect(moved.x, 'gun follows the avatar hand in x').toBeCloseTo(delta.x, 6)
     expect(moved.y, 'gun follows the avatar hand in y').toBeCloseTo(delta.y, 6)
     expect(moved.z, 'gun follows the avatar hand in z').toBeCloseTo(delta.z, 6)
+  })
+})
+
+describe('clipOwnsPose', () => {
+  it('clips own the walk; the doll owns the crash', () => {
+    expect(clipOwnsPose(0, true)).toBe(true)
+    expect(clipOwnsPose(5, true)).toBe(false)
+    expect(clipOwnsPose(0, false)).toBe(false)
+  })
+
+  it('drops position and scale tracks', () => {
+    const clip = new THREE.AnimationClip('VRM|ZombieIdleLoop@32', 1, [
+      new THREE.VectorKeyframeTrack('hips.position', [0], [0, 0, 0]),
+      new THREE.QuaternionKeyframeTrack('hips.quaternion', [0], [0, 0, 0, 1]),
+      new THREE.VectorKeyframeTrack('hips.scale', [0], [1, 1, 1]),
+    ])
+    const only = rotationOnlyClip(clip)
+    expect(only.tracks).toHaveLength(1)
+    expect(only.tracks[0].name).toBe('hips.quaternion')
+  })
+
+  it('maps blender-vrm raw names onto three-vrm humanoid names', () => {
+    expect(libToHumanoid('hips')).toBe('hips')
+    expect(libToHumanoid('upper_arm.L')).toBe('leftUpperArm')
+    expect(libToHumanoid('upper_armL')).toBe('leftUpperArm')
+    expect(libToHumanoid('upper_leg.R')).toBe('rightUpperLeg')
+    expect(libToHumanoid('root')).toBeNull()
+  })
+
+  it('bakes Mixamo rest to identity (yexzu / three-vrm#1032)', () => {
+    const parent = new THREE.Object3D()
+    const hips = new THREE.Object3D()
+    hips.name = 'hips'
+    parent.add(hips)
+    hips.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI)
+    parent.updateMatrixWorld(true)
+
+    const rest = hips.quaternion.toArray()
+    const bent = hips.quaternion.clone().multiply(
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.3),
+    )
+    const clip = new THREE.AnimationClip('VRM|ZombieIdleLoop@32', 1, [
+      new THREE.QuaternionKeyframeTrack('hips.quaternion', [0, 1], [...rest, ...bent.toArray()]),
+    ])
+    const baked = retargetLibClip(clip, parent)
+    expect(baked.tracks).toHaveLength(1)
+    expect(baked.tracks[0].name).toBe('hips.quaternion')
+    const t0 = new THREE.Quaternion().fromArray(baked.tracks[0].values, 0)
+    const t1 = new THREE.Quaternion().fromArray(baked.tracks[0].values, 4)
+    expect(t0.angleTo(new THREE.Quaternion()), 'rest → identity').toBeLessThan(1e-6)
+    expect(t1.angleTo(new THREE.Quaternion()), 'bent is not identity').toBeGreaterThan(0.2)
+    expect(t1.angleTo(new THREE.Quaternion()), 'delta stays a small bend').toBeLessThan(0.4)
+  })
+
+  it('keeps idle/walk from flickering across the speed line', () => {
+    expect(zombieMoving(0.5, false)).toBe(true)
+    expect(zombieMoving(0.3, true)).toBe(true)
+    expect(zombieMoving(0.1, true)).toBe(false)
+    expect(zombieMoving(0.3, false)).toBe(false)
   })
 })

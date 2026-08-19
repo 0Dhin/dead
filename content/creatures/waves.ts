@@ -112,6 +112,41 @@ export const WAVE_PAUSE_TICKS = 240
 /** First wave number. */
 export const WAVE_START = 1
 
+/**
+ * Body HP at `wave`. +4 % a round after the first, hard-capped at 1.5×.
+ *
+ * The one-tap window (below) is the feel lever; this is the residual so a
+ * late tank is a longer problem than an early one without becoming a magazine
+ * sink. Wave 1 is identity, so a spawn that never heard a wave number still
+ * matches the authored `MAX_HEALTH`.
+ */
+export const WAVE_HP_PER = 0.04
+export const WAVE_HP_CAP = 1.5
+
+export function waveHealth(base: number, wave: number): number {
+  const n = wave < 1 ? 1 : wave
+  const scale = Math.min(WAVE_HP_CAP, 1 + (n - 1) * WAVE_HP_PER)
+  return Math.round(base * scale)
+}
+
+/**
+ * Does a headshot dump the bar on this body?
+ *
+ * `lethal` is the variant's identity (tiny always, tank never). `until` is
+ * the last wave that still grants it — omit for forever. A missing wave
+ * number is wave 1, so tests and bootstrap keep the authored contract.
+ */
+export function waveHeadshotLethal(lethal: boolean, until: number | undefined, wave: number): boolean {
+  if (!lethal) return false
+  if (until === undefined) return true
+  const n = wave < 1 ? 1 : wave
+  return n <= until
+}
+
+/** Round stamped on a spawn, or 1 when nobody said. */
+export const spawnWave = (params: { wave?: unknown }): number =>
+  typeof params.wave === 'number' && params.wave >= 1 ? params.wave : 1
+
 /** Total bodies in wave `n`. */
 export const waveSize = (wave: number): number =>
   WAVE_VARIANTS.reduce((sum, v) => sum + v.count(wave), 0)

@@ -166,7 +166,8 @@ export interface HordePop {
   target: number
   /** m — closest a new body may appear to any pawn. Must sit outside the
    *  night fog's readable range (25 m near plane) AND outside SENSE_RANGE, so
-   *  a spawn is never witnessed and never arrives already hunting. */
+   *  a spawn is never witnessed and never arrives already hunting. The far
+   *  plaza rests. They smell you at AGGRO_RANGE once you walk into the fog. */
   spawnMin: number
   /** m — furthest a new body may appear. Past this it would walk for a minute
    *  before mattering, which is spend without pressure. */
@@ -244,6 +245,8 @@ export interface HordeSpawnParams extends SpawnParams {
   /** The population size this body was placed for — it derives its own
    *  retirement radius from it (`hordeBand`). */
   band?: number
+  /** Round this body belongs to — sizes HP and whether a headshot still dumps it. */
+  wave?: number
 }
 
 /** The spawn mark, or null when whoever placed this body knew nothing. */

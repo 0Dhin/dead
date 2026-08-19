@@ -48,7 +48,8 @@ import {
   type PawnTuning,
   type PlayerState,
 } from '@schizo/body'
-import { reportDeath } from './waves'
+import { reportDeath, spawnWave, waveHeadshotLethal, waveHealth } from './waves'
+import { BUFF_DAMAGE, BUFF_KILL, peekBuff, timeScaleOf, tryDrop } from './powerups'
 import { CORPSE_LINGER, DOLL_PART_NAMES, LIMB_LINGER, retire, retireTotal } from './corpse'
 import {
   HORDE_LOD,
@@ -82,22 +83,25 @@ const DEAD_ARM_TONE = 0.08
  *  the neck cone is short. */
 const DEAD_HEAD_TONE = 0.1
 const WALL_PROBE = 1.0 // m chest-height probe — a wall in the face ends the leg early
-const SENSE_RANGE = 12 // m — inside the plaza it notices you; across the map it doesn't
+const SENSE_RANGE = 12 // m — gaze + lurch. Past this they still SMELL you (AGGRO_RANGE); they just don't spend the ray.
+const AGGRO_RANGE = 20 // m — sleepDist. Fog-band walk-in. Past this the plaza rests.
 const REACH = 1.1 // m — press to crowd-force range and loom; never orbit the target
-const TURN_BLEND = 0.06 // per-tick heading ease — it turns like a barge, so you can circle it
+const TURN_BLEND = 0.11 // per-tick heading — they used to turn like barges; you could stroll a circle around a pack
 const WANDER_MIN = 180 // ticks — a wander leg lasts 3 s…
 const WANDER_JITTER = 300 // …to 8 s, so a pack drifts apart instead of marching
-const REST_MIN = 480 // ticks — 8 s…
+const REST_MIN = 480 // ticks — 8 s… the plaza rest. Do not shorten.
 const REST_JITTER = 720 // …to 20 s
 const SIGHT_HOPS = 4
 const SIGHT_SKIN = 0.05 // m nudge past a hit, so the next ray can't re-hit it
 const SIGHT_PERIOD = 4
 const ATTACK_RANGE = 1.3 // m — start winding up just past reach, so the lunge closes it
 const SWIPE_LIFT = 2.0
-const SWIPE_WINDUP = 24 // ticks — 0.4 s of readable telegraphy before it lands
-const SWIPE_COOLDOWN = 150 // ticks — 2.5 s between swipes; two zombies out-damage one
-const SLOT_SWING = 0.85
-const SLOT_FADE = 6
+const SWIPE_WINDUP = 18 // ticks — 0.3 s telegraph; still readable, less of a free hit
+const SWIPE_COOLDOWN = 100 // ticks — 1.67 s between swipes
+const SLOT_SWING = 1.05
+const SLOT_FADE = 8
+const SURGE_PERIOD = 240 // ticks — a personal surge window every 4 s
+const SURGE_TICKS = 48 // …of which 0.8 s is the burst
 /** The golden fraction. Exported because the Director strides morphs by it
  *  too, and a magic literal in two files is a literal that can be retyped
  *  wrong in one of them. */
@@ -151,6 +155,10 @@ interface ZombieVariantConfig {
   SLACK_ARMS: number
   RESPAWN_TICKS: number
   HEADSHOT_LETHAL: boolean
+  /** Last wave a headshot still dumps the bar. Omit = forever (tiny). */
+  LETHAL_UNTIL?: number
+  /** Head-zone multiplier when the shot is not lethal. Default 1.8. */
+  HEADSHOT_MULT?: number
   HORDE_ATTACK: number
   /**
    * Does a ruined limb come OFF, or just stop working? Default false — it
@@ -212,6 +220,8 @@ interface ZombieState extends PlayerState {
   gone: number
   /** The same counter per severed JOINT, keyed as `limb` is. */
   limbGone: Record<string, number>
+  /** Round this body spawned on — drop rate and the one-tap window. */
+  wave: number
 }
 
 /** Build one zombie entity def from a variant config. */
@@ -256,11 +266,13 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
     state: (params) => {
       const mark = markOf(params)
       const band = bandOf(params)
+      const wave = spawnWave(params)
       const tuning: PawnTuning = {
         ...DEFAULT_PAWN_TUNING,
-        HEADSHOT_LETHAL: cfg.HEADSHOT_LETHAL,
+        HEADSHOT_LETHAL: waveHeadshotLethal(cfg.HEADSHOT_LETHAL, cfg.LETHAL_UNTIL, wave),
+        HEADSHOT_MULT: cfg.HEADSHOT_MULT ?? DEFAULT_PAWN_TUNING.HEADSHOT_MULT,
         RESPAWN_TICKS: cfg.RESPAWN_TICKS,
-        MAX_HEALTH: cfg.MAX_HEALTH,
+        MAX_HEALTH: waveHealth(cfg.MAX_HEALTH, wave),
       }
       return {
         ...state(tuning, params),
@@ -283,6 +295,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         limb: {} as Record<string, number>,
         gone: 0,
         limbGone: {} as Record<string, number>,
+        wave,
       }
     },
     onHit(ctx: Ctx, hit: HitEvent) {
@@ -293,10 +306,13 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
       const oct = octantOf(-from[2], from[0])
       const ly = (hit.point[1] - bp[1]) / st.dims.capsuleHalf
       const zone = ly > HEAD_LY ? 0 : ly < LEG_LY ? 2 : 1
-      const amount =
-        zone === 0 && st.t.HEADSHOT_LETHAL
+      const buff = peekBuff(ctx)
+      const instakill = buff?.kind === BUFF_KILL
+      let amount =
+        (zone === 0 && st.t.HEADSHOT_LETHAL) || instakill
           ? st.health
           : Math.round(hit.amount * (zone === 0 ? st.t.HEADSHOT_MULT : zone === 2 ? st.t.LEGSHOT_MULT : 1))
+      if (!instakill && buff?.kind === BUFF_DAMAGE) amount *= 2
       const wasAlive = st.health > 0
       st.health = Math.max(0, st.health - amount)
       if (hit.impulse > 0) body.applyImpulseAt(vScale(hit.dir, hit.impulse), hit.point)
@@ -310,6 +326,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         // ignores a def the wave table does not list, so a creature never has
         // to know whether the game it is in has waves.
         reportDeath(ctx, cfg.defName)
+        tryDrop(ctx, bp, cfg.defName, st.wave)
       }
       const lp = qRotate(qConj(body.rotation()), [hit.point[0] - bp[0], hit.point[1] - bp[1], hit.point[2] - bp[2]])
       const joint = (ly > HEAD_LY ? 'neck' : ly < LEG_LY ? (lp[0] < 0 ? 'hipL' : 'hipR') : Math.abs(lp[0] / st.dims.capsuleRadius) > ARM_LATERAL ? (lp[0] < 0 ? 'shoulderL' : 'shoulderR') : '')
@@ -553,6 +570,10 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
       })
 
       let dirx: number, dirz: number, speed: number
+      const mood = frac(ctx.id * GOLDEN_FRAC)
+      const haste = 0.72 + mood * 0.58
+      const rusher = mood > 0.78
+      const closing = targetId !== 0 && best <= AGGRO_RANGE && st.seen === 0
       if (sighted) {
         const slot = frac(ctx.id * GOLDEN_FRAC) * 2 - 1
         const swing = SLOT_SWING * slot * Math.min(1, Math.max(0, (best - REACH) / SLOT_FADE))
@@ -561,9 +582,20 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         dirx = ax / an; dirz = az / an
         speed = best > REACH ? cfg.LURCH_SPEED : 0
         if (best <= ATTACK_RANGE && inSwipeHeight(tpy, p[1]) && st.swipeCd === 0 && st.windup === 0 && st.staggerTicks === 0 && claimAttack(ctx, cfg.HORDE_ATTACK)) {
-          st.windup = SWIPE_WINDUP
-          st.swipeCd = SWIPE_COOLDOWN
+          const ts = timeScaleOf(ctx)
+          st.windup = Math.max(1, Math.round(SWIPE_WINDUP / ts))
+          st.swipeCd = Math.max(1, Math.round(SWIPE_COOLDOWN / ts))
         }
+      } else if (closing) {
+        // Smell range: no gaze, still coming. A wave used to mill at 50 m
+        // because SENSE_RANGE was the only hunt gate.
+        st.lsx = tpx; st.lsz = tpz; st.seen = 1; st.trail = 1
+        const slot = mood * 2 - 1
+        const swing = SLOT_SWING * slot * 0.55
+        const ax = tx - tz * swing, az = tz + tx * swing
+        const an = Math.sqrt(ax * ax + az * az) || 1
+        dirx = ax / an; dirz = az / an
+        speed = rusher ? cfg.LURCH_SPEED : cfg.SEARCH_SPEED
       } else if (st.seen === 1) {
         const sx = st.lsx - p[0], sz = st.lsz - p[2]
         const sd = Math.sqrt(sx * sx + sz * sz)
@@ -599,7 +631,8 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         }
       }
       if (st.staggerTicks > 0) speed *= t.STAGGER_SPEED_MULT
-
+      speed *= haste
+      if ((closing || best <= AGGRO_RANGE) && (ctx.tick + ctx.id * 17) % SURGE_PERIOD < SURGE_TICKS) speed *= 1.45
       if (st.windup > 0) {
         st.windup--
         dirx = tx !== 0 || tz !== 0 ? tx : st.hx
@@ -612,6 +645,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
             { point: [tpx, p[1] + 0.2, tpz], dir: [tx, 0, tz], amount: cfg.SWIPE_DAMAGE, impulse: cfg.SWIPE_IMPULSE, kind: 'swipe' })
         }
       }
+      speed *= timeScaleOf(ctx)
 
       st.hx += (dirx - st.hx) * TURN_BLEND
       st.hz += (dirz - st.hz) * TURN_BLEND

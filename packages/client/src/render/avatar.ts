@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { geomHalfExtents, BODY, deriveBodyDims, AnimFlags, type EntityInst, type SimWorld } from '@schizo/engine'
+import { geomHalfExtents, BODY, DT, deriveBodyDims, AnimFlags, AnimState, type EntityInst, type SimWorld } from '@schizo/engine'
 import type { RigDef, Views } from '../def'
 import { morphRig } from './rig/morph'
 import { applyAvatarDissolve } from './cel'
@@ -37,6 +37,9 @@ export interface AvatarSkin {
   /** Extra yaw (rad) if an avatar's authoring convention faces backwards —
    *  three-vrm normalizes VRM0/VRM1 facing, so the default is 0. */
   faceYaw?: number
+  /** Optional clip bank (animlib.glb). Mixamo-rest bake, then clipAction
+   *  on the raw skeleton (yexzu). Normalized T-pose is what put arms up. */
+  clips?: string
   /** Manual TRIM on the measured gear fit (see `measureGearScale`), for the
    *  case the measurement cannot cover: how far a pack stands off a back is
    *  set by torso DEPTH, and no humanoid bone reports it, so the fit borrows
@@ -94,10 +97,161 @@ export function avatarFitScale(vrmHeight: number, manualScale = 1, bodyHeight = 
   return manualScale * fit
 }
 
+/** One pose owner. Clips own the walk; the doll owns the crash. */
+export function clipOwnsPose(animState: number, clipReady: boolean): boolean {
+  return clipReady && animState !== AnimState.RAGDOLL
+}
+
+const CLIP_FADE = 0.28 // s — hide the snap; shorter than a step
+const WALK_ON = 0.42 // m/s — must clear plaza stand-sway
+const WALK_OFF = 0.16 // m/s — hysteresis so a stagger does not pop idle
+const WALK_REF = 1.15 // m/s the walk clip was authored at (normal shamble)
+const YAW_BLEND = 10 // 1/s toward pelvis yaw — snap was the turn hitch
+const SWIPE_ACTION = 1 // zombie-brain triggerAnim(1) on the landed swipe
+
+/** Idle↔walk with hysteresis. Exported so the threshold cannot drift silently. */
+export function zombieMoving(speed: number, was: boolean): boolean {
+  return was ? speed > WALK_OFF : speed > WALK_ON
+}
+
+/** Animlib writes TRS on every bone. Positions/scales are the source
+ *  bind — slamming them onto a differently-proportioned VRM is the
+ *  crumpled-plaza pretzel. Rotation-only keeps the gait. */
+export function rotationOnlyClip(clip: THREE.AnimationClip): THREE.AnimationClip {
+  return new THREE.AnimationClip(
+    clip.name,
+    clip.duration,
+    clip.tracks.filter((t) => t.name.endsWith('.quaternion')),
+  )
+}
+
+/** Blender-VRM raw name → three-vrm humanoid name. Null = skip (root/mesh).
+ *  GLTFLoader sanitizes `upper_arm.L` to `upper_armL` (dot is a path char). */
+export function libToHumanoid(name: string): string | null {
+  if (name in LIB_FIXED) return LIB_FIXED[name]
+  const m = name.match(/^(.*?)[._]?([LR])$/)
+  if (!m) return null
+  const part = LIB_PART[m[1]]
+  if (!part) return null
+  return (m[2] === 'L' ? 'left' : 'right') + part
+}
+
+const LIB_FIXED: Record<string, string | null> = {
+  hips: 'hips', spine: 'spine', chest: 'chest', neck: 'neck', head: 'head', root: null,
+}
+
+const LIB_PART: Record<string, string> = {
+  eye: 'Eye', shoulder: 'Shoulder',
+  upper_arm: 'UpperArm', lower_arm: 'LowerArm', hand: 'Hand',
+  upper_leg: 'UpperLeg', lower_leg: 'LowerLeg', foot: 'Foot', toes: 'Toes',
+  thumb_proximal: 'ThumbProximal', thumb_intermediate: 'ThumbIntermediate', thumb_distal: 'ThumbDistal',
+  index_proximal: 'IndexProximal', index_intermediate: 'IndexIntermediate', index_distal: 'IndexDistal',
+  middle_proximal: 'MiddleProximal', middle_intermediate: 'MiddleIntermediate', middle_distal: 'MiddleDistal',
+  ring_proximal: 'RingProximal', ring_intermediate: 'RingIntermediate', ring_distal: 'RingDistal',
+  little_proximal: 'LittleProximal', little_intermediate: 'LittleIntermediate', little_distal: 'LittleDistal',
+}
+
+const clipBank = new Map<string, Promise<THREE.AnimationClip[]>>()
+
+const loadClipBank = (src: string): Promise<THREE.AnimationClip[]> => {
+  let hit = clipBank.get(src)
+  if (!hit) {
+    hit = (async () => {
+      const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js')
+      const gltf = await new GLTFLoader().loadAsync(src)
+      gltf.scene.updateMatrixWorld(true)
+      return (gltf.animations ?? [])
+        .filter((c) => /VRM\|Zombie(?:IdleLoop|WalkFwd|Scratch)|VRM\|MeleeHook@|ZombieRise|ZombieWalk2/.test(c.name))
+        .map((c) => retargetLibClip(c, gltf.scene))
+    })()
+    hit.catch(() => clipBank.delete(src))
+    clipBank.set(src, hit)
+  }
+  return hit
+}
+
+const qTrack = new THREE.Quaternion()
+const qRestInv = new THREE.Quaternion()
+const qParentRest = new THREE.Quaternion()
+
+function findLibNode(root: THREE.Object3D, name: string): THREE.Object3D | undefined {
+  return root.getObjectByName(name)
+    ?? root.getObjectByName(name.replace(/([LR])$/, '.$1'))
+    ?? root.getObjectByName(name.replace('.', ''))
+}
+
+/**
+ * Mixamo-rest → three-vrm normalized locals.
+ * Same bake as yexzu `createEmoteFactory` / pixiv three-vrm#1032:
+ * rest pose becomes identity, so identity-rest VRMs keep their bind.
+ * World-copy of Mixamo dirs is what crumpled the plaza.
+ */
+export function retargetLibClip(clip: THREE.AnimationClip, srcRoot: THREE.Object3D): THREE.AnimationClip {
+  const tracks: THREE.KeyframeTrack[] = []
+  for (const track of clip.tracks) {
+    if (!(track instanceof THREE.QuaternionKeyframeTrack)) continue
+    const dot = track.name.lastIndexOf('.')
+    const boneName = dot > 0 ? track.name.slice(0, dot) : track.name
+    const src = findLibNode(srcRoot, boneName)
+    const hum = libToHumanoid(src?.name ?? boneName)
+    if (!src?.parent || !hum) continue
+    src.getWorldQuaternion(qRestInv).invert()
+    src.parent.getWorldQuaternion(qParentRest)
+    const values = track.values.slice()
+    for (let i = 0; i < values.length; i += 4) {
+      qTrack.fromArray(values, i)
+      qTrack.premultiply(qParentRest).multiply(qRestInv)
+      qTrack.toArray(values, i)
+    }
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${hum}.quaternion`, track.times, values))
+  }
+  return new THREE.AnimationClip(clip.name, clip.duration, tracks)
+}
+
+function bindClipToVrm(clip: THREE.AnimationClip, vrm: VrmLike): THREE.AnimationClip {
+  const tracks: THREE.KeyframeTrack[] = []
+  const flip = vrm.vrm0
+  for (const track of clip.tracks) {
+    const dot = track.name.lastIndexOf('.')
+    const hum = dot > 0 ? track.name.slice(0, dot) : track.name
+    const node = destBone(vrm, hum)
+    if (!node) continue
+    const next = track.clone()
+    next.name = `${node.name}.quaternion`
+    if (flip) {
+      const v = next.values
+      for (let i = 0; i < v.length; i += 4) {
+        v[i] = -v[i]
+        v[i + 2] = -v[i + 2]
+      }
+    }
+    tracks.push(next)
+  }
+  return new THREE.AnimationClip(clip.name, clip.duration, tracks)
+}
+
+function destBone(vrm: VrmLike, hum: string): THREE.Object3D | null {
+  return vrm.humanoid.getRawBoneNode?.(hum) ?? vrm.humanoid.getNormalizedBoneNode(hum)
+}
+
+function firstSkinned(root: THREE.Object3D): THREE.Object3D {
+  let mesh: THREE.Object3D | null = null
+  root.traverse((o) => {
+    if (!mesh && (o as THREE.SkinnedMesh).isSkinnedMesh) mesh = o
+  })
+  return mesh ?? root
+}
+
 /** The slice of three-vrm's VRM object this layer touches (injectable). */
 export interface VrmLike {
   scene: THREE.Object3D
-  humanoid: { getNormalizedBoneNode(name: string): THREE.Object3D | null }
+  humanoid: {
+    getNormalizedBoneNode(name: string): THREE.Object3D | null
+    getRawBoneNode?(name: string): THREE.Object3D | null
+    autoUpdateHumanBones?: boolean
+  }
+  /** VRM 0.0 dest — yexzu flips quat X/Z when playing baked clips on raw bones. */
+  vrm0?: boolean
   update(dt: number): void
 }
 
@@ -348,18 +502,15 @@ interface AvatarInst {
    * its selection box, and holds its gun below its hand" all were.
    */
   hipOffsetY: number
-  /**
-   * The dissolve, if this body has ever asked for one.
-   *
-   * LAZY, and that is the whole design: `SkeletonUtils.clone` shares materials
-   * with the template so the WebGPU pipelines compile once for a file, and a
-   * horde of a hundred zombies is a hundred clones of two or three materials.
-   * Cloning up front to make them fadeable would throw that away for an effect
-   * that runs on a corpse for 1.6 s. So nothing happens until a body's `fade`
-   * driver first returns something other than solid, and only that body pays.
-   *
-   * Null forever for every zombie that is never killed near you.
-   */
+  mixer: THREE.AnimationMixer | null
+  clips: THREE.AnimationClip[] | null
+  action: THREE.AnimationAction | null
+  playing: string
+  seenActionSeq: number
+  risen: boolean
+  moving: boolean
+  yaw: number
+  gaitScale: number
   dissolve: { uniforms: { value: number }[] } | null
 }
 
@@ -383,6 +534,7 @@ export type VrmTemplate = {
       rawHumanBones: Record<string, { node?: THREE.Object3D | null } | undefined>
       normalizedHumanBonesRoot: THREE.Object3D
     }
+    meta?: { metaVersion?: string }
     springBoneManager?: {
       joints: Set<{
         bone: THREE.Object3D
@@ -504,6 +656,7 @@ export const makeSharedVrmLoader = (parse: (src: string) => Promise<VrmTemplate>
     return {
       scene,
       humanoid,
+      vrm0: template.meta?.metaVersion === '0',
       update: (dt: number) => {
         humanoid.update()
         springs?.update(dt)
@@ -523,6 +676,7 @@ export class AvatarSync {
   private vA = new THREE.Vector3()
   private mA = new THREE.Matrix4()
 
+  private eA = new THREE.Euler()
   private swept = false
 
   constructor(
@@ -581,12 +735,23 @@ export class AvatarSync {
       const isFp = id === firstPersonEntity
       inst.vrm.scene.visible = true
       setFirstPersonMeshes(inst.vrm.scene, isFp)
-      this.retarget(world, ent, inst)
+      const clipped = clipOwnsPose(ent.animState, inst.mixer !== null)
+      if (inst.vrm.humanoid.autoUpdateHumanBones !== undefined) {
+        inst.vrm.humanoid.autoUpdateHumanBones = !clipped
+      }
+      if (clipped) {
+        this.driveClips(world, ent, inst, dt)
+      } else {
+        inst.mixer?.stopAllAction()
+        inst.action = null
+        inst.playing = ''
+        inst.vrm.scene.position.set(0, 0, 0)
+        inst.vrm.scene.rotation.set(0, 0, 0)
+        this.retarget(world, ent, inst)
+        inst.vrm.update(dt)
+      }
       setHeadScale(inst.vrm, isFp ? 0 : 1)
       const hideArms = isFp && (ent.animFlags & AnimFlags.WIELD) !== 0
-      setWieldArmScale(inst.vrm, hideArms ? 0 : 1)
-      inst.vrm.update(dt)
-      setHeadScale(inst.vrm, isFp ? 0 : 1)
       setWieldArmScale(inst.vrm, hideArms ? 0 : 1)
       this.dissolve(ent, inst)
     }
@@ -923,9 +1088,19 @@ export class AvatarSync {
       faceFix: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), skin.faceYaw ?? 0),
       faceYaw: skin.faceYaw ?? 0,
       hipOffsetY,
+      mixer: null,
+      clips: null,
+      action: null,
+      playing: '',
+      seenActionSeq: -1,
+      risen: false,
+      moving: false,
+      yaw: Number.NaN,
+      gaitScale: 1,
       dissolve: null,
     })
     this.scene.add(vrm.scene)
+    if (skin.clips) void this.bindClips(ent.id, skin.clips, vrm)
   }
 
   private retarget(world: SimWorld, ent: EntityInst, inst: AvatarInst): void {
@@ -995,5 +1170,116 @@ export class AvatarSync {
         node.updateMatrixWorld()
       }
     }
+  }
+
+  private async bindClips(id: number, src: string, vrm: VrmLike): Promise<void> {
+    try {
+      const bank = await loadClipBank(src)
+      const inst = this.instances.get(id)
+      if (!inst || inst.vrm !== vrm) return
+      inst.mixer = new THREE.AnimationMixer(firstSkinned(vrm.scene))
+      inst.clips = bank.map((c) => bindClipToVrm(c, vrm))
+    } catch (err) {
+      console.error(`avatar clips failed (${src}) — retarget stays the owner:`, err)
+    }
+  }
+
+  private fadeTo(inst: AvatarInst, clip: THREE.AnimationClip, kind: string, loop: boolean): void {
+    if (!inst.mixer) return
+    if (inst.playing === kind && inst.action) return
+    const next = inst.mixer.clipAction(clip)
+    next.enabled = true
+    next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1)
+    next.clampWhenFinished = !loop
+    next.reset()
+    if (inst.action && inst.action !== next) {
+      next.play()
+      inst.action.crossFadeTo(next, CLIP_FADE, false)
+    } else {
+      next.fadeIn(CLIP_FADE).play()
+    }
+    inst.action = next
+    inst.playing = kind
+  }
+
+  private walkClip(id: number, clips: THREE.AnimationClip[]): THREE.AnimationClip | undefined {
+    const re = id & 1 ? /ZombieWalk2/ : /VRM\|ZombieWalkFwd/
+    return clips.find((c) => re.test(c.name)) ?? clips.find((c) => /VRM\|ZombieWalkFwd|ZombieWalk2/.test(c.name))
+  }
+
+  private driveClips(world: SimWorld, ent: EntityInst, inst: AvatarInst, dt: number): void {
+    if (!inst.mixer || !inst.clips) return
+    const bodyId = ent.partIds.get('body')
+    const rec = bodyId !== undefined ? world.bodies.get(bodyId) : undefined
+    const speed = rec
+      ? Math.hypot(rec.currPos[0] - rec.prevPos[0], rec.currPos[2] - rec.prevPos[2]) / DT
+      : 0
+    inst.moving = zombieMoving(speed, inst.moving)
+    const windup = (ent.state as { windup?: number }).windup ?? 0
+    if (inst.seenActionSeq < 0) inst.seenActionSeq = ent.animActionSeq
+    const swiped = ent.animActionSeq !== inst.seenActionSeq && ent.animAction === SWIPE_ACTION
+    inst.seenActionSeq = ent.animActionSeq
+
+    const oneshot = inst.playing === 'rise' || inst.playing === 'attack'
+    const holding = !!(oneshot && inst.action && inst.action.time < inst.action.getClip().duration - CLIP_FADE)
+
+    if (!holding) {
+      if (swiped || (windup > 0 && inst.playing !== 'attack')) {
+        const attack = inst.clips.find((c) => /VRM\|MeleeHook@/.test(c.name))
+          ?? inst.clips.find((c) => /VRM\|ZombieScratch/.test(c.name))
+        if (attack) this.fadeTo(inst, attack, 'attack', false)
+      } else if (!inst.risen && !inst.moving) {
+        const rise = inst.clips.find((c) => /ZombieRise/.test(c.name))
+        inst.risen = true
+        if (rise) this.fadeTo(inst, rise, 'rise', false)
+        else {
+          const idle = inst.clips.find((c) => /VRM\|ZombieIdleLoop/.test(c.name))
+          if (idle) this.fadeTo(inst, idle, 'idle', true)
+        }
+      } else if (inst.moving) {
+        inst.risen = true
+        const walk = this.walkClip(ent.id, inst.clips)
+        if (walk) this.fadeTo(inst, walk, 'walk', true)
+      } else {
+        const idle = inst.clips.find((c) => /VRM\|ZombieIdleLoop/.test(c.name))
+        if (idle) this.fadeTo(inst, idle, 'idle', true)
+      }
+    }
+
+    const wantScale = inst.playing === 'walk'
+      ? Math.min(1.55, Math.max(0.75, speed / WALK_REF))
+      : 1
+    inst.gaitScale += (wantScale - inst.gaitScale) * Math.min(1, dt * 3)
+    if (inst.action) inst.action.timeScale = inst.playing === 'walk' ? inst.gaitScale : 1
+
+    inst.mixer.update(dt)
+    const bones = this.rig.boneWorldOf(ent.id)
+    const pelvis = bones?.get('pelvis')
+    inst.vrm.scene.position.set(0, 0, 0)
+    const face = inst.faceYaw
+    if (pelvis) {
+      this.eA.setFromRotationMatrix(pelvis, 'YXZ')
+      const target = this.eA.y + face
+      if (!Number.isFinite(inst.yaw)) inst.yaw = target
+      let d = target - inst.yaw
+      while (d > Math.PI) d -= Math.PI * 2
+      while (d < -Math.PI) d += Math.PI * 2
+      inst.yaw += d * Math.min(1, YAW_BLEND * dt)
+      inst.vrm.scene.rotation.set(0, inst.yaw, 0)
+    } else {
+      inst.vrm.scene.rotation.set(0, face, 0)
+    }
+    inst.vrm.scene.updateMatrixWorld(true)
+    const hips = destBone(inst.vrm, 'hips')
+    if (hips?.parent && pelvis) {
+      const seated = world.ownerSeatOf(ent) !== null
+      const onLegs = seated ? 0 : 1 - this.rig.ragdollBlendOf(ent.id)
+      this.vA.setFromMatrixPosition(pelvis)
+      this.vA.y += inst.hipOffsetY * onLegs
+      this.mA.copy(hips.parent.matrixWorld).invert()
+      hips.position.copy(this.vA.applyMatrix4(this.mA))
+      hips.updateMatrixWorld()
+    }
+    inst.vrm.update(dt)
   }
 }

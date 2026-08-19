@@ -173,6 +173,8 @@ export interface TouchUi {
    * that does nothing for the most careful person in the room.
    */
   release(x: number, y: number, tap: boolean): void
+  /** Which pad verb is under this point, if any. */
+  padAt?(x: number, y: number): string | null
 }
 
 /**
@@ -274,6 +276,23 @@ export class TouchSticks {
    * which is every consumer of this class except the app.
    */
   ui: TouchUi | null = null
+
+  /** Combat-pad marks: touch id → verb + origin (AIM also looks). */
+  private readonly padFingers = new Map<number, { verb: string; ox: number; oy: number; sx: number; sy: number }>()
+  private readonly padHeld = new Set<string>()
+  /**
+   * The combat pad is live — look is look, fire is a mark. The HUD sets this
+   * on a handheld with the menu closed. Default off so desktop tests and a
+   * laptop touchscreen keep the looking-thumb trigger.
+   */
+  usePad = false
+  /**
+   * Tap AIM to latch ADS (HUD setting). Hold is the default. The latch only
+   * counts while {@link usePad} is up, so closing the pad drops the zoom.
+   */
+  aimTapToggle = false
+  /** Latched ADS from a tap. Cleared with the pad, or by tapping AIM again. */
+  aimLatched = false
   private x = 0
   private y = 0
   private dYaw = 0
@@ -293,6 +312,14 @@ export class TouchSticks {
     return [this.x, this.y]
   }
 
+  /**
+   * Where the walking thumb planted, in client pixels — the well is drawn
+   * here, not in a fixed corner. Null when no one is walking.
+   */
+  get moveOrigin(): { x: number; y: number } | null {
+    return this.moveFinger ? { x: this.moveFinger.ox, y: this.moveFinger.oy } : null
+  }
+
   /** Has a finger touched the screen at all this session? The engagement
    *  question — a thumb's equivalent of clicking to take pointer lock. */
   get touched(): boolean {
@@ -302,6 +329,18 @@ export class TouchSticks {
   /** True while a thumb is actually down on the look half. */
   get looking(): boolean {
     return this.lookFinger !== null
+  }
+
+  /** Action ids the combat pad is currently holding. */
+  get holding(): ReadonlySet<string> {
+    if (!this.usePad) return this.padHeld
+    const hasAim = this.aimLatched || this.padHeld.has('aim')
+    const out = new Set(this.padHeld)
+    if (hasAim) {
+      out.add('aim')
+      out.add('fire')
+    }
+    return out
   }
 
   /**
@@ -382,6 +421,23 @@ export class TouchSticks {
         this.uiFinger = f
         continue
       }
+      // Combat marks, after the menu: several can be down, and they must not
+      // become a look or a walk. One finger per verb — a second thumb on FIRE
+      // is a palm, not a second trigger.
+      if (this.usePad) {
+        const verb = this.ui?.padAt?.(t.clientX, t.clientY)
+        let taken = false
+        if (verb) {
+          this.padFingers.forEach((p) => {
+            if (p.verb === verb) taken = true
+          })
+        }
+        if (verb && !taken) {
+          this.padFingers.set(f.id, { verb, ox: f.ox, oy: f.oy, sx: f.sx, sy: f.sy })
+          this.padHeld.add(verb)
+          continue
+        }
+      }
       if (left && !this.moveFinger) this.moveFinger = f
       else if (!left && !this.lookFinger) this.lookFinger = f
     }
@@ -412,6 +468,14 @@ export class TouchSticks {
         this.dPitch += (t.clientY - this.lookFinger.oy) * LOOK_SENSITIVITY
         this.lookFinger.ox = t.clientX
         this.lookFinger.oy = t.clientY
+      } else {
+        const pad = this.padFingers.get(t.identifier)
+        if (pad?.verb === 'aim') {
+          this.dYaw += (t.clientX - pad.ox) * LOOK_SENSITIVITY
+          this.dPitch += (t.clientY - pad.oy) * LOOK_SENSITIVITY
+          pad.ox = t.clientX
+          pad.oy = t.clientY
+        }
       }
     }
   }
@@ -445,6 +509,9 @@ export class TouchSticks {
     }
     this.moveFinger = null
     this.lookFinger = null
+    this.padFingers.clear()
+    this.padHeld.clear()
+    this.aimLatched = false
     this.x = 0
     this.y = 0
     // The accumulator, not just the fingers: `consumeLook` hands out whatever
@@ -464,6 +531,14 @@ export class TouchSticks {
         const travel = Math.hypot(t.clientX - this.uiFinger.sx, t.clientY - this.uiFinger.sy)
         this.uiFinger = null
         this.ui?.release(t.clientX, t.clientY, travel <= TAP_SLOP_PX)
+      } else if (this.padFingers.has(t.identifier)) {
+        const pad = this.padFingers.get(t.identifier)!
+        this.padFingers.delete(t.identifier)
+        const travel = Math.hypot(t.clientX - pad.sx, t.clientY - pad.sy)
+        if (pad.verb === 'aim' && this.aimTapToggle && travel <= TAP_SLOP_PX) {
+          this.aimLatched = !this.aimLatched
+        }
+        this.padHeld.delete(pad.verb)
       } else if (this.moveFinger && t.identifier === this.moveFinger.id) {
         this.moveFinger = null
         // Centre the stick on release. A lifted thumb is a stopped player, and

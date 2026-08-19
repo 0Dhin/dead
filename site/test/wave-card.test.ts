@@ -17,7 +17,7 @@ import { HUD_SIZE } from '../../content/ui/layout/hud.view'
  */
 
 interface Rec {
-  texts: { text: string; x: number; align: string }[]
+  texts: { text: string; x: number; y: number; align: string }[]
   fills: { x: number; y: number; w: number; h: number }[]
   strokes: number
 }
@@ -30,7 +30,7 @@ const recorder = (): { ctx: CanvasRenderingContext2D; rec: Rec } => {
   const ctx = {
     ...state,
     measureText: (t: string) => ({ width: t.length * 6 }),
-    fillText: (text: string, x: number) => rec.texts.push({ text, x, align: String(ctx.textAlign) }),
+    fillText: (text: string, x: number, y?: number) => rec.texts.push({ text, x, y: y ?? 0, align: String(ctx.textAlign) }),
     fillRect: (x: number, y: number, w: number, h: number) => rec.fills.push({ x, y, w, h }),
     strokeRect: () => {},
     beginPath: () => {},
@@ -98,6 +98,18 @@ describe('the round card draws', () => {
     expect(fight.fills.length, 'no meter cells while fighting').toBeGreaterThan(0)
     expect(joined(rest)).toContain('6s') // ceil(350 / 60)
     expect(rest.fills.length, 'the bar kept drawing through the breather').toBeLessThan(fight.fills.length)
+  })
+
+  it('keeps the countdown off the score', () => {
+    // The bug: the meter row was 3 px tall and both numerals were painted at
+    // `row.y + TYPE.value`, so "15s" sat on "120". The row is a number tall
+    // now; the two baselines have to be at least a value-size apart.
+    const rec = draw(BREATHER)
+    const count = rec.texts.find((t) => t.text === '6s')
+    const score = rec.texts.find((t) => t.text.includes('310'))
+    expect(count, 'the countdown').toBeDefined()
+    expect(score, 'the score').toBeDefined()
+    expect(score!.y - count!.y, 'countdown and score share a baseline').toBeGreaterThanOrEqual(13)
   })
 
   it('draws no rule — the card carries no mark that is not a number', () => {

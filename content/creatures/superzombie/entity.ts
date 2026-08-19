@@ -10,9 +10,9 @@ export default makeZombie({
     0x5a2450, // slot 3 — accent
   ],
   // Faster than a normal, slower than a tiny — toughness is the identity.
-  SHAMBLE_SPEED: 0.9,
-  LURCH_SPEED: 2.8,
-  SEARCH_SPEED: 1.6,
+  SHAMBLE_SPEED: 1.0,
+  LURCH_SPEED: 3.2,
+  SEARCH_SPEED: 2.0,
   SWIPE_DAMAGE: 24,
   SWIPE_IMPULSE: 70,
   SWIPE_RANGE: 1.8,
@@ -27,7 +27,8 @@ export default makeZombie({
   // it before because the flat despawn always fired first — three tunables that
   // looked like a balance lever and could not be reached.
   RESPAWN_TICKS: 216000,
-  HEADSHOT_LETHAL: true,
+  HEADSHOT_LETHAL: false,
+  HEADSHOT_MULT: 2.5, // deagle head ~125 → three to the dome
   HORDE_ATTACK: 2,
-  MAX_HEALTH: 360, // 20 rifle / 8 deagle on the body
+  MAX_HEALTH: 280, // 3 deagle heads / ~6 rifle heads at first appearance
 })

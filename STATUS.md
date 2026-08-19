@@ -5,7 +5,7 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-19, later (latest, branch `dev`).** **The second lag hunt —
+**2026-08-19, later (latest, branch `main`).** **The second lag hunt —
 protocol v10** ([ADRs 0037–0040](docs/decisions/)). Two live reports ("too
 much delay when we shoot", "he died to a zombie he couldn't see") were
 measured headlessly against the shipped world, and four defects fell out.
@@ -58,6 +58,64 @@ re-stamped. **Not watched on hardware:** the puppet lead is a FEEL change
 shipped on measurement alone — ADR 0039 names what to watch (a lunge, a
 dead stop) and the one-line off switch; the margin's new equilibrium and the
 replica dissolve also deserve one live look.
+
+---
+
+**2026-08-19.** **Anim-lib clips on the raw skeleton.** Mixamo-rest bake
+(`parentRestWorld * q * inv(boneRestWorld)`), mixer on the VRM skin,
+`autoUpdateHumanBones` off. Rise in the plaza, two walks, MeleeHook on
+swipe. Felt live: retarget holds; gait no longer hitching on turns.
+
+---
+
+**2026-08-19.** **Close-in is meaner. The plaza still rests.**
+
+Fog-range smell (20 m, the sleep line) starts a walk-in. Gaze/lurch
+stays 12 m. Far bodies still spawn at 52–78 m and rest 8–20 s — that
+standing crowd is the look. Personality + a staggered surge so a pack
+is not one metronome. Gaze/lurch still 12 m (the expensive ray).
+
+---
+
+**2026-08-19.** **A tank is no longer a one-tap,
+and three drops bring the one-tap back on purpose.**
+
+`HEADSHOT_LETHAL` used to dump the bar on every variant, so HP and
+headshot-mult were invisible at the dome. Tanks and supers never dump
+now (2 / 3 deagle heads at wave 1). Normals dump through wave 6, then
+a head is 2.2×. HP grows +4% a round, cap 1.5×.
+
+Kills after wave 3 can leave a walk-over orb: insta-kill (20 s),
+double damage (25 s), or bullet time (8 s, horde at 0.35×). One on
+the ground, one buff at a time. The notice strip names it in solo.
+
+Pinned by `site/test/variant-combat.test.ts`. Not felt live.
+
+---
+
+**2026-08-19.** **The breather countdown no longer
+sits on the score, and a phone can look without shooting.**
+
+The round card's meter row was 3 px tall — sized for the progress bar —
+and the breather painted `15s` with a 13 px numeral in that same slot, on
+the same right edge as the score. Both glyphs shared pixels. The row is a
+number tall now; the bar is a 3 px mark *inside* it.
+
+A handheld also gets a combat pad: Xbox face buttons (Y next · X
+reload · B crouch · A jump) and two trigger circles (LT aim, RT fire)
+above the magazine. The left stick is drawn under the walking thumb,
+not parked in a corner. Hold AIM to look while ADS; Settings → HUD
+has tap-to-toggle aim. A phone's Controls page drops keyboard binds.
+Look is look again; a look tap still interacts when the crosshair says
+so. Desktop and a laptop touchscreen keep the looking-thumb trigger.
+
+The input layer is still not a binding device ([ADR 0035](docs/decisions/0035-a-thumb-is-the-left-stick.md)):
+`padAt` names the action id, `hold` presses that verb's own binding, and
+several marks can be down at once.
+
+**Not watched on a phone.** The overlap, the pad boxes and the wiring are
+pinned. Whether a 56 px JUMP is comfortable under a walking thumb is a
+hardware question.
 
 ---
 

@@ -11,6 +11,7 @@
 
 import { rect, splitTop, type Rect } from '@schizo/ui'
 import { SPACE, TYPE } from '../tokens.view'
+import { hudScaleAt, uiScale } from './scale.view'
 
 /** Panel sizes in CSS px at scale 1. Fixed, never content-driven: a readout
  *  that grew would move a thing the player reads by position. */
@@ -91,6 +92,109 @@ export function menuButtonBox(touch: boolean): { size: number; margin: number } 
 }
 
 /**
+ * The combat pad — a console face diamond plus two trigger circles.
+ *
+ * COD/Xbox layout, the one a thumb already knows:
+ *   LT aim    Y next
+ *          X reload    B crouch     RT fire
+ *             A jump
+ *
+ * AIM sits left of Y — inward, where a right thumb already rests.
+ * FIRE stays the big disc on the far right. The stick well is not
+ * here; it is drawn under the walking thumb.
+ */
+export const PAD_FACE = 25
+export const PAD_FIRE = 38
+export const PAD_AIM = 30
+export const PAD_REACH = 22
+export const PAD_MARGIN = 22
+export const PAD_GAP = 16
+/** Left/right breathing room so a disc is not cropped by the quad. */
+export const PAD_INSET = 10
+/** Travel the floating well reports. Matches the touch radius, roughly. */
+export const PAD_STICK = 120
+
+const FACE_SPAN = PAD_FACE + PAD_REACH * 2
+export const PAD_CLUSTER = {
+  w: PAD_INSET * 2 + PAD_AIM + PAD_GAP + FACE_SPAN + PAD_GAP + PAD_FIRE,
+  h: FACE_SPAN,
+} as const
+
+export const PAD_VERBS = ['jump', 'crouch', 'reload', 'slotNext', 'aim', 'fire'] as const
+export type PadVerb = (typeof PAD_VERBS)[number]
+
+/** Design-px cells inside the cluster panel (top-left origin). */
+export function padCells(): Record<PadVerb, Rect> {
+  const face = PAD_FACE
+  const half = face / 2
+  const pad = PAD_INSET
+  const dx = pad + PAD_AIM + PAD_GAP + half + PAD_REACH
+  const dy = FACE_SPAN / 2 + 1
+  const fireX = pad + PAD_AIM + PAD_GAP + FACE_SPAN + PAD_GAP + PAD_FIRE / 2
+  const yRow = dy - PAD_REACH
+  return {
+    slotNext: rect(dx - half, yRow - half, face, face),
+    reload: rect(dx - PAD_REACH - half, dy - half, face, face),
+    crouch: rect(dx + PAD_REACH - half, dy - half, face, face),
+    jump: rect(dx - half, dy + PAD_REACH - half, face, face),
+    aim: rect(pad, yRow - PAD_AIM / 2, PAD_AIM, PAD_AIM),
+    fire: rect(fireX - PAD_FIRE / 2, dy - PAD_FIRE / 2, PAD_FIRE, PAD_FIRE),
+  }
+}
+
+export function padVerbAt(x: number, y: number): PadVerb | null {
+  const cells = padCells()
+  let best: PadVerb | null = null
+  let bestD = Infinity
+  for (const id of PAD_VERBS) {
+    const c = cells[id]
+    const cx = c.x + c.w / 2
+    const cy = c.y + c.h / 2
+    const reach = (Math.min(c.w, c.h) / 2 + 5) ** 2
+    const d = (x - cx) ** 2 + (y - cy) ** 2
+    if (d < reach && d < bestD) {
+      bestD = d
+      best = id
+    }
+  }
+  return best
+}
+
+export interface PadLayout {
+  readonly jump: Rect
+  readonly crouch: Rect
+  readonly reload: Rect
+  readonly slotNext: Rect
+  readonly aim: Rect
+  readonly fire: Rect
+  readonly cluster: Rect
+}
+
+/** Screen-space boxes. Cluster sits above the magazine. */
+export function padLayout(fw: number, fh: number, padScale = 1): PadLayout {
+  const k = uiScale(fh) * padScale
+  const hk = hudScaleAt(fh)
+  const m = PAD_MARGIN * k
+  const g = PAD_GAP * k
+  const ammoTop = fh - HUD_MARGIN * hk - HUD_SIZE.ammo.h * hk
+  const clusterW = PAD_CLUSTER.w * k
+  const clusterH = PAD_CLUSTER.h * k
+  const cluster = rect(fw - m - clusterW, Math.min(ammoTop - g, fh - m) - clusterH, clusterW, clusterH)
+  const cells = padCells()
+  const placed = (id: PadVerb) =>
+    rect(cluster.x + cells[id].x * k, cluster.y + cells[id].y * k, cells[id].w * k, cells[id].h * k)
+  return {
+    jump: placed('jump'),
+    crouch: placed('crouch'),
+    reload: placed('reload'),
+    slotNext: placed('slotNext'),
+    aim: placed('aim'),
+    fire: placed('fire'),
+    cluster,
+  }
+}
+
+/**
  * The angle, in degrees — **the whole effect, now that nothing moves.**
  *
  * Left-hand panels take a POSITIVE yaw and right-hand ones a negative yaw,
@@ -157,7 +261,9 @@ export interface WaveLayout {
    *  paint time off the numeral's measured width — so "WAVE 7" reads as one
    *  mark rather than a stack, which is the whole of the space saving. */
   readonly wave: Rect
-  /** Round progress while fighting; the breather countdown between rounds. */
+  /** Round progress while fighting; the breather countdown between rounds.
+   *  Tall enough for a live number — the bar is a 3 px mark *inside* this
+   *  row, not the row itself. A 3 px row was why "15s" sat on the score. */
   readonly meter: Rect
   readonly points: Rect
 }
@@ -190,13 +296,14 @@ export function waveLayout(w: number, h: number): WaveLayout {
   const meterY = body.y + TYPE.title + SPACE.s1
   return {
     wave: rect(body.x, body.y, body.w, TYPE.title),
-    meter: rect(body.x, meterY, body.w, WAVE_METER_H),
-    points: rect(body.x, meterY + WAVE_METER_H + SPACE.s1, body.w, TYPE.value),
+    meter: rect(body.x, meterY, body.w, TYPE.value),
+    points: rect(body.x, meterY + TYPE.value + SPACE.s1, body.w, TYPE.value),
   }
 }
 
 /** Height of the progress bar. Matches the vitals meters — one instrument
- *  vocabulary across the HUD, not two. */
+ *  vocabulary across the HUD, not two. The row it sits in is `TYPE.value`,
+ *  because the breather paints a countdown in this same slot. */
 export const WAVE_METER_H = 3
 
 export function ammoLayout(w: number, h: number): AmmoLayout {

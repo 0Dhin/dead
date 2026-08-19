@@ -22,7 +22,8 @@ import {
   SCROLL_THUMB_MIN,
 } from '../../content/ui/layout/menu.view'
 import { MENU_FILL, hudScaleAt, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
-import { ammoLayout, vitalsLayout, waveLayout, menuButtonBox, HUD_SIZE } from '../../content/ui/layout/hud.view'
+import { ammoLayout, vitalsLayout, waveLayout, menuButtonBox, padLayout, padVerbAt, padCells, PAD_CLUSTER, PAD_VERBS, HUD_SIZE, HUD_MARGIN } from '../../content/ui/layout/hud.view'
+import { TYPE } from '../../content/ui/tokens.view'
 
 /**
  * The layout contract, asserted at every window size instead of at the one the
@@ -665,6 +666,52 @@ describe('the HUD readouts fit their panels', () => {
     // …and the card is not mostly air. It was 260×92 for this content.
     const used = rows.reduce((sum, r) => sum + r.h, 0)
     expect(used / HUD_SIZE.wave.h, 'the card is padding with a number in it').toBeGreaterThan(0.6)
+    expect(L.meter.h, 'the meter row is too short for a countdown').toBe(TYPE.value)
+  })
+
+  it('puts the combat pad in the thumb rest, missing the corner instruments', () => {
+    // Face diamond + AIM left of Y + FIRE on the right. Bounding boxes of
+    // the four poles may overlap (nearest-centre picks the verb); they
+    // must not land on the magazine or the wave card.
+    const phones: Array<[number, number]> = [
+      [800, 390],
+      [844, 390],
+      [640, 360],
+      [900, 1600],
+    ]
+    for (const [fw, fh] of phones) {
+      const pad = padLayout(fw, fh)
+      const k = hudScaleAt(fh)
+      const uk = uiScale(fh)
+      const box = menuButtonBox(true)
+      const menu = rect(box.margin, box.margin, box.size, box.size)
+      const wave = rect(fw - HUD_MARGIN * k - HUD_SIZE.wave.w * k, HUD_MARGIN * k, HUD_SIZE.wave.w * k, HUD_SIZE.wave.h * k)
+      const vitals = rect(HUD_MARGIN * k, fh - HUD_MARGIN * k - HUD_SIZE.vitals.h * k, HUD_SIZE.vitals.w * k, HUD_SIZE.vitals.h * k)
+      const ammo = rect(fw - HUD_MARGIN * k - HUD_SIZE.ammo.w * k, fh - HUD_MARGIN * k - HUD_SIZE.ammo.h * k, HUD_SIZE.ammo.w * k, HUD_SIZE.ammo.h * k)
+      for (const id of [...PAD_VERBS, 'cluster'] as const) {
+        const r = pad[id]!
+        expect(overlaps(r, menu), `${id} hits the menu button at ${fw}×${fh}`).toBe(false)
+        expect(overlaps(r, wave), `${id} hits the wave card at ${fw}×${fh}`).toBe(false)
+        expect(overlaps(r, vitals), `${id} hits vitals at ${fw}×${fh}`).toBe(false)
+        expect(overlaps(r, ammo), `${id} hits the magazine at ${fw}×${fh}`).toBe(false)
+      }
+      expect(pad.cluster.w, `cluster is compact at ${fw}×${fh}`).toBe(PAD_CLUSTER.w * uk)
+      expect(pad.fire.x, `fire is the RT face at ${fw}×${fh}`).toBeGreaterThan(pad.reload.x)
+      expect(pad.slotNext.y, `Y is above A at ${fw}×${fh}`).toBeLessThan(pad.jump.y)
+      expect(pad.aim.x, `AIM sits left of Y at ${fw}×${fh}`).toBeLessThan(pad.slotNext.x)
+      expect(pad.aim.y, `AIM shares the Y row at ${fw}×${fh}`).toBeLessThan(pad.fire.y)
+    }
+    const cells = padCells()
+    expect(padVerbAt(cells.slotNext.x + cells.slotNext.w / 2, cells.slotNext.y + 4)).toBe('slotNext')
+    expect(padVerbAt(cells.fire.x + cells.fire.w / 2, cells.fire.y + cells.fire.h / 2)).toBe('fire')
+    expect(padVerbAt(-1, -1)).toBe(null)
+  })
+
+  it('grows the combat pad when the player asks for a bigger one', () => {
+    const stock = padLayout(800, 450)
+    const big = padLayout(800, 450, 1.25)
+    expect(big.cluster.w).toBeGreaterThan(stock.cluster.w)
+    expect(big.cluster.h).toBeGreaterThan(stock.cluster.h)
   })
 
   it('gives the hero numeral to the magazine alone', () => {

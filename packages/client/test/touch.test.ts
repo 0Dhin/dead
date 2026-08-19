@@ -312,6 +312,111 @@ describe('a finger on the interface is not a thumb on a stick', () => {
   })
 })
 
+describe('the combat pad holds verbs without stealing the sticks', () => {
+  const padUi = (at: (x: number, y: number) => string | null) => ({
+    claim: () => false,
+    drag: () => {},
+    release: () => {},
+    padAt: at,
+  })
+
+  it('holds FIRE from a mark, and the look half stays a look', () => {
+    const { sticks, fire } = build()
+    sticks.usePad = true
+    sticks.ui = padUi((x) => (x > 900 ? 'fire' : null))
+
+    fire('touchstart', [{ id: 1, x: 950, y: 200 }])
+    expect([...sticks.holding]).toEqual(['fire'])
+    fire('touchstart', [{ id: 2, x: 800, y: 300 }])
+    fire('touchmove', [{ id: 2, x: 700, y: 300 }])
+    expect(sticks.consumeLook()[0]).not.toBe(0)
+    expect(sticks.takeTap()).toBe(false)
+    expect([...sticks.holding]).toEqual(['fire'])
+  })
+
+  it('holds two marks at once', () => {
+    const { sticks, fire } = build()
+    sticks.usePad = true
+    sticks.ui = padUi((x) => (x < 80 ? 'jump' : x > 900 ? 'fire' : null))
+
+    fire('touchstart', [{ id: 1, x: 40, y: 240 }])
+    fire('touchstart', [{ id: 2, x: 950, y: 240 }])
+    expect(sticks.holding.has('jump')).toBe(true)
+    expect(sticks.holding.has('fire')).toBe(true)
+    expect(sticks.move).toEqual([0, 0])
+  })
+
+  it('lets go of one mark without dropping the other', () => {
+    const { sticks, fire } = build()
+    sticks.usePad = true
+    sticks.ui = padUi((x) => (x < 80 ? 'jump' : x > 900 ? 'fire' : null))
+
+    fire('touchstart', [{ id: 1, x: 40, y: 240 }])
+    fire('touchstart', [{ id: 2, x: 950, y: 240 }])
+    fire('touchend', [{ id: 1, x: 40, y: 240 }])
+    expect(sticks.holding.has('jump')).toBe(false)
+    expect(sticks.holding.has('fire')).toBe(true)
+  })
+
+  it('clears every mark on release()', () => {
+    const { sticks, fire } = build()
+    sticks.usePad = true
+    sticks.ui = padUi(() => 'aim')
+    fire('touchstart', [{ x: 500, y: 200 }])
+    expect(sticks.holding.has('aim')).toBe(true)
+    sticks.release()
+    expect(sticks.holding.size).toBe(0)
+  })
+
+  it('looks while AIM is held', () => {
+    const { sticks, fire } = build()
+    sticks.usePad = true
+    sticks.ui = padUi(() => 'aim')
+    fire('touchstart', [{ id: 1, x: 800, y: 200 }])
+    fire('touchmove', [{ id: 1, x: 760, y: 200 }])
+    expect(sticks.holding.has('aim')).toBe(true)
+    expect(sticks.consumeLook()[0]).not.toBe(0)
+  })
+
+  it('latches AIM on a tap when the toggle is on', () => {
+    const { sticks, fire } = build()
+    sticks.usePad = true
+    sticks.aimTapToggle = true
+    sticks.ui = padUi(() => 'aim')
+    fire('touchstart', [{ id: 1, x: 800, y: 200 }])
+    fire('touchend', [{ id: 1, x: 800, y: 200 }])
+    expect(sticks.aimLatched).toBe(true)
+    expect(sticks.holding.has('aim')).toBe(true)
+    fire('touchstart', [{ id: 2, x: 800, y: 200 }])
+    fire('touchend', [{ id: 2, x: 800, y: 200 }])
+    expect(sticks.aimLatched).toBe(false)
+    expect(sticks.holding.has('aim')).toBe(false)
+  })
+
+  it('does not latch AIM from a look-drag', () => {
+    const { sticks, fire } = build()
+    sticks.usePad = true
+    sticks.aimTapToggle = true
+    sticks.ui = padUi(() => 'aim')
+    fire('touchstart', [{ id: 1, x: 800, y: 200 }])
+    fire('touchmove', [{ id: 1, x: 740, y: 200 }])
+    fire('touchend', [{ id: 1, x: 740, y: 200 }])
+    expect(sticks.aimLatched).toBe(false)
+    expect(sticks.holding.has('aim')).toBe(false)
+  })
+
+  it('reports the walking plant as moveOrigin', () => {
+    const { sticks, fire } = build()
+    expect(sticks.moveOrigin).toBe(null)
+    fire('touchstart', [{ id: 1, x: 120, y: 280 }])
+    expect(sticks.moveOrigin).toEqual({ x: 120, y: 280 })
+    fire('touchmove', [{ id: 1, x: 160, y: 280 }])
+    expect(sticks.moveOrigin).toEqual({ x: 120, y: 280 })
+    fire('touchend', [{ id: 1, x: 160, y: 280 }])
+    expect(sticks.moveOrigin).toBe(null)
+  })
+})
+
 describe('the thumb arrives as the left stick', () => {
   /** The scheme, wired to a pad whose left stick IS the given vector. */
   const mapOver = (vector: () => readonly [number, number]) => {

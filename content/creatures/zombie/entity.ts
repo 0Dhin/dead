@@ -35,10 +35,10 @@ export default makeZombie({
     0x5a6247, // slot 3 — accent
   ],
 
-  SHAMBLE_SPEED: 0.9, // m/s aimless drift — a shuffle next to RUN_SPEED 7
-  LURCH_SPEED: 2.6, // m/s with a mark: menacing, but a walking pawn outpaces it
-  SEARCH_SPEED: 1.4, // m/s toward a last-seen spot — urgent, not locked-on
-  LUNGE_SPEED: 3.6, // m/s during the windup — the pounce that closes the last step
+  SHAMBLE_SPEED: 1.1, // m/s aimless — still a shuffle, but it covers ground
+  LURCH_SPEED: 3.4, // m/s with eyes on you — you outrun it jogging, not walking
+  SEARCH_SPEED: 2.1, // m/s closing from smell range
+  LUNGE_SPEED: 4.2, // m/s during the windup
 
   SWIPE_DAMAGE: 15, // ~7 hits to down a full pawn — a mob is the threat, not one
   SWIPE_IMPULSE: 48, // N·s — over STAGGER_IMPULSE 40: the escalation shelf's first customer
@@ -70,8 +70,12 @@ export default makeZombie({
    */
   RESPAWN_TICKS: 216000,
 
-  /** Same precision contract as this world's pawn: a brain shot ends it. */
+  /** Same precision contract as this world's pawn: a brain shot ends it.
+   *  Until wave 6. After that a head is 2.2×, not a dump — late normals
+   *  stop being one-taps unless a drop says otherwise. */
   HEADSHOT_LETHAL: true,
+  LETHAL_UNTIL: 6,
+  HEADSHOT_MULT: 2.2,
 
   /** How many of a crush may wind up at once (kit.ts's attack budget). */
   HORDE_ATTACK: 2,

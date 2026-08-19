@@ -341,4 +341,63 @@ describe('a finger reaches the shipped InputController', () => {
 
     expect(input.engaged).toBe(true)
   })
+
+  it('on the combat pad, FIRE is a mark and a look drag does not shoot', () => {
+    // The looking-thumb trigger is the thing a phone cannot live with: you
+    // cannot turn without emptying the magazine. usePad is the HUD's "the
+    // marks are up" latch; without it this suite keeps the old path.
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+    input.touch.usePad = true
+    input.onPadAt = (x) => (x > 900 ? 'fire' : x < 80 ? 'jump' : null)
+
+    fire('touchstart', [{ id: 1, x: 950, y: 240 }]) // FIRE
+    fire('touchstart', [{ id: 2, x: 800, y: 300 }]) // look
+    fire('touchmove', [{ id: 2, x: 700, y: 300 }])
+    input.pump(0.016)
+    const looking = input.sample()
+    expect(looking.buttons & Buttons.GRAB, 'fire from the mark').not.toBe(0)
+    expect(input.yaw, 'and the other thumb still looks').not.toBe(0)
+
+    fire('touchend', [{ id: 2, x: 700, y: 300 }])
+    input.pump(0.016)
+    expect(input.sample().buttons & Buttons.GRAB, 'look lift must not drop fire').not.toBe(0)
+
+    fire('touchstart', [{ id: 3, x: 40, y: 240 }]) // JUMP
+    input.pump(0.016)
+    const both = input.sample()
+    expect(both.buttons & Buttons.GRAB).not.toBe(0)
+    expect(both.buttons & Buttons.JUMP).not.toBe(0)
+
+    fire('touchend', [{ id: 1, x: 950, y: 240 }])
+    input.pump(0.016)
+    const jumped = input.sample()
+    expect(jumped.buttons & Buttons.GRAB, 'lifting fire dropped jump').toBe(0)
+    expect(jumped.buttons & Buttons.JUMP).not.toBe(0)
+  })
+
+  it('on the combat pad a look tap INTERACTS and does not shoot', () => {
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+    input.touch.usePad = true
+    input.tapInteracts = () => true
+
+    fire('touchstart', [{ x: 800, y: 300 }])
+    fire('touchend', [{ x: 800, y: 300 }])
+    input.pump(0.016)
+    const f = input.sample()
+    expect(f.buttons & Buttons.INTERACT).not.toBe(0)
+    expect(f.buttons & Buttons.GRAB).toBe(0)
+  })
+
+  it('on the combat pad a look tap with nothing to use is not a shot', () => {
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+    input.touch.usePad = true
+
+    fire('touchstart', [{ x: 800, y: 300 }])
+    fire('touchend', [{ x: 800, y: 300 }])
+    input.pump(0.016)
+    expect(input.sample().buttons & Buttons.GRAB).toBe(0)
+  })
 })

@@ -174,6 +174,15 @@ export class UiSurface {
     for (const p of this.panels) this.layoutPanel(p)
   }
 
+  /**
+   * Re-place one panel after the caller wrote `offset` (or size). Resize
+   * already walks every panel; this is the per-panel door a floating stick
+   * needs so it can sit under a thumb without rebuilding the whole surface.
+   */
+  layout(p: Panel): void {
+    this.layoutPanel(p)
+  }
+
   private layoutPanel(p: Panel): void {
     const u = this.worldPerCssPx
     // A responsive panel re-derives its geometry from the frame before

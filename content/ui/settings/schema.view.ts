@@ -14,7 +14,7 @@
  * the two surfaces cannot disagree about what is selected.
  */
 
-import { readSettingIndex, writeSetting, type SettingSpec } from '@schizo/client'
+import { isHandheld, readSettingIndex, writeSetting, type SettingSpec } from '@schizo/client'
 import type { ActionMap, DeviceKind } from '@schizo/client'
 import { KEY, resetAll, settings, setBool, setNum } from './store.view'
 
@@ -301,7 +301,7 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
     return out
   }
 
-  return [
+  const cats: Category[] = [
     {
       id: 'gameplay',
       label: 'Gameplay',
@@ -545,6 +545,13 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
               set: (v) => setBool(KEY.showStats, v),
             },
             {
+              kind: 'toggle',
+              id: 'aimTapToggle',
+              label: 'Tap to toggle aim',
+              get: settings.aimTapToggle,
+              set: (v) => setBool(KEY.aimTapToggle, v),
+            },
+            {
               kind: 'slider',
               id: 'hudScale',
               label: 'HUD scale',
@@ -555,9 +562,35 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
               set: (v) => setNum(KEY.hudScale, v),
               format: pct,
             },
+            ...(isHandheld()
+              ? [
+                  {
+                    kind: 'slider' as const,
+                    id: 'padScale',
+                    label: 'Gamepad size',
+                    min: 0.75,
+                    max: 1.5,
+                    step: 0.05,
+                    get: settings.padScale,
+                    set: (v: number) => setNum(KEY.padScale, v),
+                    format: pct,
+                  },
+                ]
+              : []),
           ],
         },
       ],
     },
   ]
+
+  // A phone has no keyboard. Drop the KBM page and the rebind rows — the
+  // on-screen pad holds verbs by id, so a bind list is furniture. Feel
+  // sliders stay: a bluetooth pad still uses them.
+  if (isHandheld()) {
+    const i = cats.findIndex((c) => c.id === 'controls')
+    const pad = cats[i]?.pages?.find((p) => /gamepad/i.test(p.label))
+    const feel = (pad?.groups ?? []).filter((g) => !g.controls.some((c) => c.kind === 'rebind'))
+    if (i >= 0) cats[i] = { id: 'controls', label: 'Controls', groups: feel }
+  }
+  return cats
 }

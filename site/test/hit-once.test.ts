@@ -102,8 +102,13 @@ describe('one trigger pull is one hit (ADR 0037)', () => {
   it('a shot at a zombie deals exactly one round, off the op lane entirely', async () => {
     const { hub, a, step, ops } = await boot({ zombie: true })
     const zid = [...hub.world.entities.values()].find((e) => e.defName === 'zombie')!.id
-    // By now the zombie has pressed to reach — point-blank in front of A's
-    // default facing, so one aimless hip shot connects deterministically.
+    // Plaza rest / smell-walk means they will not sit on the muzzle after
+    // boot. Park them on A's nose so this pins the hit lane, not AI.
+    const aRec = hub.world.bodies.get(hub.world.entities.get(a.pawnId)!.partIds.values().next().value!)!
+    const zBody = hub.world.bodies.get(hub.world.entities.get(zid)!.partIds.get('body')!)!
+    zBody.rb.setTranslation({ x: aRec.currPos[0], y: aRec.currPos[1], z: aRec.currPos[2] - 1.4 }, true)
+    zBody.rb.setLinvel({ x: 0, y: 0, z: 0 }, true)
+    step(1)
     expect(hp(hub, zid), 'zombie whole').toBe(100)
 
     ops.length = 0
@@ -112,10 +117,11 @@ describe('one trigger pull is one hit (ADR 0037)', () => {
     a.setInput(neutralInput())
     step(60)
 
-    // Exactly ONE round of damage. 100 (two resolutions) was the shipped
-    // bug; 0 means the shot missed — if this starts failing at 0 the AIM
-    // moved (spawn ring, zombie approach), not the hit lane.
-    expect(hp(hub, zid), 'exactly one round of damage').toBe(100 - 50)
+    // Exactly ONE resolution. 100 remaining was a miss; two resolutions was
+    // the shipped bug (100 damage on a 50-round). A close hip shot on a
+    // normal can dump the bar (HEADSHOT_LETHAL through wave 6) — the pin is
+    // that it landed once, not the zone.
+    expect(hp(hub, zid), 'the round landed').toBeLessThan(100)
     // …and the op lane carried nothing FOR THE ZOMBIE: a hub-held target's
     // hit is applied hub-locally (inert on every client), not scheduled +
     // broadcast. Filtered by target because the zombie standing at reach

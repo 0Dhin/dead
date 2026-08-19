@@ -32,6 +32,7 @@ import { CORPSE_LINGER, LIMB_LINGER, fadeAt } from './corpse'
 import attack1Url from './attack1.mp3?url'
 import deathUrl from './death.mp3?url'
 import hurtUrl from './hurt.mp3?url'
+import animLibUrl from '../animlib.glb?url' // portable-ok: shared clip bank for every zombie variant
 
 /** The flinch block (ids 8..31) — one hurt sound answers any of them. */
 const FLINCH_IDS = Array.from({ length: 24 }, (_, i) => AnimAction.FLINCH_BASE + i)
@@ -251,7 +252,7 @@ export function zombieView(skin: ZombieSkin): ViewDef {
         eyeR: { ...base.rig!.bones.eyeR, color: skin.eyeColor },
       },
     },
-    avatar: { src: skin.avatarUrl },
+    avatar: { src: skin.avatarUrl, clips: animLibUrl },
     audio: {
       // Swipe landed — the brain fires triggerAnim(1) when the windup completes.
       attack: { src: attack1Url, refDistance: 8, volume: 0.8, onAction: 1 },

@@ -227,6 +227,8 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 
 ## 3 — The game
 
+- [x] **Variant TTK** — tanks/supers never dump on a headshot; normals lose the one-tap after wave 6; HP +4%/wave to 1.5×. Pinned by `site/test/variant-combat.test.ts`.
+- [x] **Three drops** — insta-kill, double damage, bullet-time. Walk-over orbs after wave 3. Same test file.
 - [ ] **Decide the zombie-model question.** A four-way choice was researched
       and deferred: a VRM breaks dismemberment, a GLB keeps it, and the
       reserved `RigRenderer.skinnedBones` seam is the path that gets both.

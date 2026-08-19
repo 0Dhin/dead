@@ -67,6 +67,12 @@ export const DEAD_SCHEME: ControlScheme = {
     ...STOCK_BINDINGS,
     cameraFraming: [{ device: 'key', code: 'KeyZ' }, { device: 'pad', code: PAD.VIEW }],
     /**
+     * Next-item needs a keyboard binding so the on-screen Y can hold it
+     * (ADR 0035: a thumb presses the verb's own binding, never a hardcoded
+     * key). The pad already has D-Down; N is free and reads as Next.
+     */
+    slotNext: [...STOCK_BINDINGS.slotNext, { device: 'key', code: 'KeyN' }],
+    /**
      * ESCAPE CLOSES THE MENU, and the kit is right not to ship it that way.
      *
      * `stock.ts` says Esc "cannot usefully be" bound because the browser takes

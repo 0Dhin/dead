@@ -60,6 +60,23 @@ export interface Actuator {
   reset?(): Promise<unknown> | void
 }
 
+/** Phone motor. A pad has vibrationActuator; a thumb has navigator.vibrate. */
+export function screenVibrate(): Actuator | null {
+  const nav = typeof navigator !== 'undefined' ? navigator : undefined
+  if (!nav || typeof nav.vibrate !== 'function') return null
+  return {
+    playEffect(_t, p) {
+      const mag = Math.max(p.strongMagnitude ?? 0, p.weakMagnitude ?? 0)
+      const ms = Math.max(1, Math.round((p.duration ?? 50) * (0.35 + mag * 0.65)))
+      nav.vibrate(ms)
+      return Promise.resolve()
+    },
+    reset() {
+      nav.vibrate(0)
+    },
+  }
+}
+
 export class Rumble {
   readonly tuning: RumbleTuning = { enabled: true, intensity: 1 }
   /** When the playing effect ends, on the caller's clock. */

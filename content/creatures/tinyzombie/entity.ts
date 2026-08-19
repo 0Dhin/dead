@@ -27,7 +27,7 @@ export default makeZombie({
   // it before because the flat despawn always fired first — three tunables that
   // looked like a balance lever and could not be reached.
   RESPAWN_TICKS: 216000,
-  HEADSHOT_LETHAL: true,
+  HEADSHOT_LETHAL: true, // glass rocket — a headshot is always the answer
   HORDE_ATTACK: 2,
   MAX_HEALTH: 40, // 3 rifle / 1 deagle on the body
 })

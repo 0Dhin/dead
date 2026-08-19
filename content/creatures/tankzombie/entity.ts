@@ -26,7 +26,8 @@ export default makeZombie({
   // it before because the flat despawn always fired first — three tunables that
   // looked like a balance lever and could not be reached.
   RESPAWN_TICKS: 216000,
-  HEADSHOT_LETHAL: true,
+  HEADSHOT_LETHAL: false, // a tank is a problem you solve, not a dome
+  HEADSHOT_MULT: 2.5, // deagle head ~125 → two to the dome; rifle ~4
   HORDE_ATTACK: 2,
-  MAX_HEALTH: 220, // 13 rifle / 5 deagle on the body
+  MAX_HEALTH: 180, // 2 deagle heads / 4 rifle heads at wave 1
 })

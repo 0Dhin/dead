@@ -41,23 +41,22 @@ holds the mouse half; the two share nothing but Invert Y.
 ## Touch — the third device
 
 On a phone or tablet the two halves of the screen are the two sticks: **left
-thumb walks, right thumb looks — and the right thumb is also the TRIGGER, held
-down for as long as it is on the glass.** So the rifle hoses while you hold and
-the deagle fires once per press, exactly as they do under a mouse button: what a
-held trigger means is the weapon's business, not the input layer's. The one
-exception is a press that BEGINS with the crosshair on something usable, which
-is a hand rather than a trigger — walk up to a car, look at the door until it
-brackets, tap: you are driving, and nothing was shot at it on the way.
+thumb walks, right thumb looks.** On a handheld the HUD also draws a combat
+pad — a console face diamond (A jump, B crouch, X reload, Y next)
+and two trigger circles (LT aim, RT fire) just above the magazine. The
+left stick is drawn under the walking thumb, so look is no longer the
+trigger ([ADR 0035's
+third addendum](decisions/0035-a-thumb-is-the-left-stick.md)). A look tap
+still INTERACTS when the crosshair is on something usable; it is no longer a
+shot.
 
-There is no on-screen furniture *of the touch layer's own* — no pad graphic, no
-fire button — so a thumb still cannot jump or reload, which remains a pending UI
-decision ([ADR 0035](decisions/0035-a-thumb-is-the-left-stick.md)).
+The combat pad is content, claimed through `TouchUi.padAt`. The well is a
+readout of the left stick, not a hit target.
 
-**The cost of a held trigger, stated once:** the looking thumb is the aiming
-thumb, so turning while armed fires. That is the trade every phone shooter
-without a fire button makes — cancelling the shot the moment the finger slides
-means you cannot track a target while shooting it, which is worse in a game
-about a crowd walking at you.
+**The looking-thumb trigger is the desktop-touch fallback**, not the phone
+scheme. A laptop that merely has a touchscreen never raises the marks
+(`usePad` stays false) and keeps the old path so existing tests and a
+hybrid machine do not change.
 
 **What it CAN do now is press the interface.** The menu button, the tabs, the
 rows, the sliders and the scrollbars are drawn controls with positions

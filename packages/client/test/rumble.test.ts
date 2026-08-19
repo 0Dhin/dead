@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Rumble, type Actuator } from '../src/input/rumble'
+import { Rumble, screenVibrate, type Actuator } from '../src/input/rumble'
 
 /**
  * Haptics, which are output-only and therefore easy to get wrong quietly —
@@ -143,5 +143,11 @@ describe('it stays quiet when it should', () => {
     // suppressed by an effect that is no longer playing.
     s.r.shot(1010)
     expect(s.calls.length).toBe(2)
+  })
+})
+
+describe('a phone rumbles through navigator.vibrate', () => {
+  it('is silent when the browser has no motor', () => {
+    expect(screenVibrate()).toBeNull()
   })
 })

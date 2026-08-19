@@ -17,8 +17,8 @@
  */
 import { SPACE, TYPE, INK, INK_DIM, INK_FAINT } from '../tokens.view'
 import { bigValue, label, meter, value } from '../paint/chrome.view'
-import { hash } from '@schizo/ui'
-import { waveLayout } from '../layout/hud.view'
+import { hash, rect } from '@schizo/ui'
+import { WAVE_METER_H, waveLayout } from '../layout/hud.view'
 
 export interface WaveData {
   readonly wave: number
@@ -28,6 +28,10 @@ export interface WaveData {
   /** Ticks of breather left; 0 while fighting. */
   readonly pauseCd: number
   readonly points: number
+  /** Active drop: 0 none, 1 insta-kill, 2 double, 3 bullet-time. Matches powerups.ts. */
+  readonly buff?: number
+  /** Ticks left on that drop. */
+  readonly buffLeft?: number
 }
 
 /** Cells in the progress bar. Twelve is wave 1's whole quota, so the earliest
@@ -88,13 +92,19 @@ export function paintWave(ctx: CanvasRenderingContext2D, w: number, h: number, d
     // compete with a reload. `value`, not `label`: a countdown is a live
     // number, and `label` uppercases (it is the treatment for instrument
     // NAMES), which turned the unit into a capital "S".
+    //
+    // The row is `TYPE.value` tall so this baseline and the score's cannot
+    // share pixels — a 3 px meter row put both numerals on top of each other.
     value(ctx, `${Math.ceil(d.pauseCd / 60)}s`, right, L.meter.y + TYPE.value, INK_FAINT, 'right')
   } else if (d.target > 0) {
     // Kills against the quota — the fact the card could not express before, so
     // a player saw WHICH wave and never how much of it was left. Clamped: the
     // quota is what the Director queued, and a straggler from a previous wave
     // dying inside this one must not overflow the bar.
-    meter(ctx, L.meter, Math.min(1, d.kills / d.target), PROGRESS_CELLS, INK_DIM)
+    // The bar is a 3 px mark centred in the number-tall row, so fighting and
+    // the breather share a slot without the bar growing into a second meter.
+    const bar = rect(L.meter.x, L.meter.y + (L.meter.h - WAVE_METER_H) / 2, L.meter.w, WAVE_METER_H)
+    meter(ctx, bar, Math.min(1, d.kills / d.target), PROGRESS_CELLS, INK_DIM)
   }
 
   value(ctx, groupThousands(d.points), right, L.points.y + TYPE.value, INK_DIM, 'right')
@@ -104,7 +114,15 @@ export function paintWave(ctx: CanvasRenderingContext2D, w: number, h: number, d
  *  changes every tick and would repaint this panel 60 times a second to redraw
  *  the same glyphs for 59 of them. */
 export function waveRev(d: WaveData): number {
-  return hash(d.wave, d.points, d.kills, d.target, Math.ceil(d.pauseCd / 60))
+  return hash(d.wave, d.points, d.kills, d.target, Math.ceil(d.pauseCd / 60), d.buff ?? 0, Math.ceil((d.buffLeft ?? 0) / 60))
+}
+
+/** Notice-strip copy. Empty when nothing is running. Numbers match powerups.ts. */
+export function buffLabel(d: WaveData | null): string {
+  if (!d || !d.buff || d.buff <= 0 || !d.buffLeft || d.buffLeft <= 0) return ''
+  const name = d.buff === 1 ? 'insta-kill' : d.buff === 2 ? 'double damage' : d.buff === 3 ? 'bullet time' : ''
+  if (!name) return ''
+  return `${name}  ${Math.ceil(d.buffLeft / 60)}s`
 }
 
 /**

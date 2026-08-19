@@ -13,6 +13,7 @@ import { views as props_views } from '../content/props'
 import deagle_view from '../content/weapons/deagle/view'
 import combatPistol_view from '../content/weapons/combat-pistol/view'
 import pawn_view from '../content/pawn/view'
+import powerup_view from '../content/creatures/powerup/view'
 import rifle_view from '../content/weapons/rifle/view'
 import trailer_view from '../content/vehicles/trailer/view'
 import truck_view from '../content/vehicles/truck/view'
@@ -27,6 +28,7 @@ export const views: Views = {
   deagle: deagle_view,
   'combat-pistol': combatPistol_view,
   pawn: pawn_view,
+  powerup: powerup_view,
   rifle: rifle_view,
   trailer: trailer_view,
   truck: truck_view,
@@ -126,6 +128,8 @@ export const hudExtra = (world: SimWorld): HudExtra => {
           kills: num(st?.waveKills) ?? 0,
           target: num(st?.waveTarget) ?? 0,
           pauseCd: num(st?.pauseCd) ?? 0,
+          buff: num(st?.buff) ?? 0,
+          buffLeft: num(st?.buffLeft) ?? 0,
         }
   return { primary: wave, secondary: wave === null ? null : points }
 }

@@ -285,10 +285,9 @@ Two rules keep it honest, and one of them caught a real regression:
 `touchButtons` ride the two `RawInput` readers the mouse and keyboard already
 use rather than becoming a third device, and `hold` goes through
 `Bindings.for(id)` exactly as `synthesize` does — a thumb reaches a verb by the
-verb's OWN binding, so it survives the player rebinding it. Released wholesale
-rather than binding-by-binding (a rebind mid-press would strand the old one
-down) and on `blur`, because a held thumb cannot lift itself once the document
-stops hearing its touches.
+verb's OWN binding, so it survives the player rebinding it. Held per id (fire
+and jump have to sit down together) and cleared on `blur`, because a held thumb
+cannot lift itself once the document stops hearing its touches.
 
 **Still open:** jump and reload. Unchanged by this — they have no drawn control
 and no half of the screen, and they still want a button that does not exist.
@@ -297,3 +296,31 @@ and no half of the screen, and they still want a button that does not exist.
 `touch-wiring.test.ts` pin the behaviour; whether a held trigger under the
 aiming thumb is pleasant, and whether the rifle's compounding recoil is
 manageable when every turn is also a burst, is a hardware question.
+
+---
+
+## Addendum — four marks, so look is no longer the trigger
+
+*The addendum above left jump (and reload) open, and accepted that turning
+while armed fires. Reported from a phone as: there is no way to look around
+without shooting, no way to aim, no flashlight, no jump.*
+
+**On a handheld the HUD draws a combat pad** — a console face diamond
+and two trigger circles just above the magazine — and the looking thumb
+is a look again. The left stick is drawn under the walking thumb.
+They are content (`content/ui/hud/pad.view.ts`): face letters, two
+trigger circles, no chrome plates. Hold AIM to look while ADS; tap-to-toggle
+lives on the HUD settings page. The well is drawn under the walking thumb.
+The input layer still is not a binding device. `TouchUi.padAt` names the
+action id under the finger; `hold` presses that verb's own binding; several
+marks can be down at once.
+
+`touch.usePad` is the latch. The HUD raises it when the marks are visible
+(handheld, menu closed). Desktop tests and a laptop touchscreen keep the
+looking-thumb trigger — that path is unchanged.
+
+Reload is still undrawn. The cluster is compact on purpose; a fifth
+mark waits.
+
+**Not felt on a phone.** The arithmetic and the wiring are pinned; whether
+a 36 px JUMP is comfortable under a walking thumb is a hardware question.

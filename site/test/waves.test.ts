@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LocalSequencer, Registry, SimWorld, qIdent } from '@schizo/engine'
 import { defs } from '../manifest.sim'
-import { WAVE_PAUSE_TICKS, WAVE_VARIANTS, buildWaveQueue, waveSize } from '../../content/creatures/waves'
+import { WAVE_PAUSE_TICKS, WAVE_VARIANTS, buildWaveQueue, waveHealth, waveHeadshotLethal, waveSize } from '../../content/creatures/waves'
 
 /**
  * THE WAVE SYSTEM (ADR 0036) — the round, and the ledger that scores it.
@@ -176,4 +176,20 @@ describe('the clock', () => {
     for (let t = 0; t < WAVE_PAUSE_TICKS - 2; t++) world.step()
     expect(st().wave, 'the number holds through the pause, never free-runs').toBe(naming)
   }, 120_000)
+})
+
+describe('wave durability', () => {
+  it('wave 1 keeps authored HP; later waves grow, then cap', () => {
+    expect(waveHealth(100, 1)).toBe(100)
+    expect(waveHealth(100, 0)).toBe(100)
+    expect(waveHealth(100, 6)).toBe(120)
+    expect(waveHealth(180, 20)).toBe(270) // 1.5× cap
+  })
+
+  it('a headshot dumps the bar only while the variant still allows it', () => {
+    expect(waveHeadshotLethal(true, undefined, 99)).toBe(true)
+    expect(waveHeadshotLethal(true, 6, 6)).toBe(true)
+    expect(waveHeadshotLethal(true, 6, 7)).toBe(false)
+    expect(waveHeadshotLethal(false, undefined, 1)).toBe(false)
+  })
 })

@@ -1,6 +1,7 @@
 import { BODY, dCos, dSin, defineEntity, qRotate, type Ctx, type V3 } from '@schizo/engine'
 import { HORDE_PACE, HORDE_POP, HORDE_SECTORS, Pace, sectorKey, sectorKeyAt, sectorPop, type HordeSpawnParams } from '../kit'
 import { WAVE_PAUSE_TICKS, WAVE_START, WAVE_VARIANTS, buildWaveQueue, drainDeaths } from '../waves'
+import { peekBuff } from '../powerups'
 import { GOLDEN_FRAC } from '../zombie-brain'
 
 /**
@@ -94,6 +95,10 @@ interface DirectorState {
   pauseCd: number
   /** Score: Σ variant.points over every REPORTED death (waves.ts). */
   points: number
+  /** Active drop: 0 none, else the kind in powerups.ts. HUD-only copy. */
+  buff: number
+  /** Ticks left on that drop. 0 when `buff` is 0. */
+  buffLeft: number
 }
 
 /** The golden fraction — a morph stride that never repeats, so neighbours in
@@ -127,6 +132,8 @@ export default defineEntity({
       spawnQueue: queue,
       pauseCd: 0,
       points: 0,
+      buff: 0,
+      buffLeft: 0,
     }
   },
 
@@ -134,6 +141,12 @@ export default defineEntity({
     const st = ctx.state as unknown as DirectorState
     const pop = HORDE_POP
     const pace = HORDE_PACE
+    // HUD copy of the world-keyed drop. The buff itself lives in powerups.ts
+    // (zombies read it on the owner); this is just so the notice strip can
+    // name it. Copied every tick, including the breather, or the timer freezes.
+    const buff = peekBuff(ctx)
+    st.buff = buff?.kind ?? 0
+    st.buffLeft = buff ? Math.max(0, buff.until - ctx.tick) : 0
 
     // --- The team: where they are, which way they face, and how many bodies
     // are currently ON them. The crowd question is answered by the peer index
@@ -361,6 +374,7 @@ export default defineEntity({
         morph: { height, girth, arm: { len: arm } },
         mark: [px[a]!, pz[a]!],
         band: st.target,
+        wave: st.wave,
       }
       ctx.spawn(variant.defName, { pos: [spot[0], BODY.capsuleHalf * height + 0.05, spot[2]], params })
     }
