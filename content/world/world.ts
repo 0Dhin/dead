@@ -12,6 +12,7 @@ export function bootstrap(s: SpawnSubmitter, opts?: { horde?: number }): void {
   s.spawn('rifle', [1.6, PLATFORM_DECK_TOP + 0.3, PLATFORM_Z + 0.8], qIdent(), 0)
   s.spawn('warehouse', [0, 0, -40], qIdent(), 0)
   s.spawn('carpark', [-56, 0, 22], qIdent(), 0)
+  s.spawn('workshop', [50, 0, -22], qIdent(), 0)
 
   // Wave director owns the zombie population now. Removed the legacy
   // bootstrap horde so it can't inflate census counts, hide wave progress,

@@ -21,6 +21,7 @@ import tinyzombie from '../content/creatures/tinyzombie/entity'
 import trailer from '../content/vehicles/trailer/entity'
 import truck from '../content/vehicles/truck/entity'
 import warehouse from '../content/warehouse/entity'
+import workshop from '../content/workshop/entity'
 import wisp from '../content/creatures/wisp/entity'
 import zombie from '../content/creatures/zombie/entity'
 
@@ -40,6 +41,7 @@ export const defs: Record<string, EntityDef> = {
   trailer,
   truck,
   warehouse,
+  workshop,
   wisp,
   zombie,
 }
