@@ -67,8 +67,8 @@ import {
 
 // --- Shared constants (identical across variants) ---
 const DT = 1 / 60
-const HEAD_LY = 0.55
-const LEG_LY = -0.2
+const HEAD_LY = 0.55 // hit height / capsuleHalf above which it is the head
+const LEG_LY = -0.2 // …and below which it is a leg
 const ARM_LATERAL = 0.6
 const LIMP_SLOW = 0.55
 const SLACK_LEG = 0.25
@@ -82,40 +82,40 @@ const DEAD_ARM_TONE = 0.08
 /** …and a ruined NECK, which lolls. A little higher — the head is heavy and
  *  the neck cone is short. */
 const DEAD_HEAD_TONE = 0.1
-const WALL_PROBE = 1.0
-const SENSE_RANGE = 12
-const REACH = 1.1
-const TURN_BLEND = 0.06
-const WANDER_MIN = 180
-const WANDER_JITTER = 300
-const REST_MIN = 480
-const REST_JITTER = 720
+const WALL_PROBE = 1.0 // m chest-height probe — a wall in the face ends the leg early
+const SENSE_RANGE = 12 // m — inside the plaza it notices you; across the map it doesn't
+const REACH = 1.1 // m — press to crowd-force range and loom; never orbit the target
+const TURN_BLEND = 0.06 // per-tick heading ease — it turns like a barge, so you can circle it
+const WANDER_MIN = 180 // ticks — a wander leg lasts 3 s…
+const WANDER_JITTER = 300 // …to 8 s, so a pack drifts apart instead of marching
+const REST_MIN = 480 // ticks — 8 s…
+const REST_JITTER = 720 // …to 20 s
 const SIGHT_HOPS = 4
-const SIGHT_SKIN = 0.05
+const SIGHT_SKIN = 0.05 // m nudge past a hit, so the next ray can't re-hit it
 const SIGHT_PERIOD = 4
-const ATTACK_RANGE = 1.3
+const ATTACK_RANGE = 1.3 // m — start winding up just past reach, so the lunge closes it
 const SWIPE_LIFT = 2.0
-const SWIPE_WINDUP = 24
-const SWIPE_COOLDOWN = 150
+const SWIPE_WINDUP = 24 // ticks — 0.4 s of readable telegraphy before it lands
+const SWIPE_COOLDOWN = 150 // ticks — 2.5 s between swipes; two zombies out-damage one
 const SLOT_SWING = 0.85
 const SLOT_FADE = 6
 const GOLDEN_FRAC = 0.618033988749895
 const frac = (n: number): number => n - Math.floor(n)
 const SLACK_HEAD = 0.8
 const ARMS_OUT = true
-const REACH_PITCH = 1.05
-const REACH_SPLIT = 0.15
-const REACH_SPLAY = 0.16
-const REACH_SWAY = 0.12
-const REACH_ELBOW = 0.35
-const WINDUP_PITCH = 1.5
-const WINDUP_SPLAY = 0.45
-const WINDUP_ELBOW = 0.9
-const REACH_BLEND = 0.05
+const REACH_PITCH = 1.05 // rad shoulder target fwd of hang; slack tone sags it to ~2/3
+const REACH_SPLIT = 0.15 // rad the R arm hangs under the L — broken symmetry reads dead, not drilled
+const REACH_SPLAY = 0.16 // rad outward, past the gait's 0.06 — hands wider than the hips
+const REACH_SWAY = 0.12 // rad of alternating bob riding the doll's own gait phase
+const REACH_ELBOW = 0.35 // slack forearm droop — straighter than the gait's swing fold
+const WINDUP_PITCH = 1.5 // the gather: arms rear high…
+const WINDUP_SPLAY = 0.45 // …and wide over the windup's stiffening tone
+const WINDUP_ELBOW = 0.9 // cocked, so the strike's release swings the forearms down
+const REACH_BLEND = 0.05 // per-tick weight ease — no pop at the stagger/clutch/brace seams
 const WAKE_EASE = 26
-const DROOP_PITCH = -0.35
-const HUNT_PITCH = 0.1
-const PITCH_BLEND = 0.04
+const DROOP_PITCH = -0.35 // rad — hanging head while nothing is worth eating
+const HUNT_PITCH = 0.1 // rad — it sees you; the head comes up
+const PITCH_BLEND = 0.04 // per-tick ease between the two
 const T22 = 0.41421356237309503
 
 const inSwipeHeight = (targetY: number, selfY: number): boolean =>
