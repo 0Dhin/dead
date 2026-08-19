@@ -1,4 +1,4 @@
-import { Registry, SimWorld, neutralInput, type InputFrame } from '@schizo/engine'
+import { PUPPET_LEAD_TICKS, Registry, SimWorld, neutralInput, type InputFrame } from '@schizo/engine'
 import type { Hub, HubConnection } from '@schizo/server'
 import {
   JitterBuffer,
@@ -87,7 +87,10 @@ export class LagClient {
   }
 
   async boot(now: number): Promise<void> {
-    this.world = await SimWorld.create({ registry: this.registryFn() })
+    // Mirrors session.ts: the match replica leads its stream puppets
+    // (ADR 0039) — a pipe that plays exact while the session leads would be
+    // measuring a transport nothing ships.
+    this.world = await SimWorld.create({ registry: this.registryFn(), puppetLead: PUPPET_LEAD_TICKS })
     this.driver = new NetDriver(this.world)
     this.helloSentMs = now
     this.send(now, {

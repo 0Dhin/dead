@@ -14,6 +14,7 @@ export {
   TICK_RATE,
   DT,
   KILL_FLOOR_Y,
+  PUPPET_LEAD_TICKS,
   bodyIdOf,
   entityIdOf,
   type BodyRec,

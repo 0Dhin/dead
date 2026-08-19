@@ -173,6 +173,36 @@ const carryTail = (
 const STREAM_STALE_TICKS = 45
 
 /**
+ * The match session's stream-puppet lead (SimConfig.puppetLead — ADR 0039):
+ * how many ticks of its own measured slope a remote puppet is drawn AHEAD of
+ * its interpolated playback. What it buys: a puppet's information age is
+ * transit + jitter playout + up to a send interval (measured 84 ms on
+ * loopback, 150 ms at 120 ms RTT, 280 ms with loss) and the playback never
+ * extrapolates — so the body a player must dodge is always a stride behind
+ * truth, which is how "he died to a zombie he couldn't see" happens at a
+ * 1.3 m attack window (a lunging body crosses the whole window in ~180-380 ms).
+ * Four ticks (67 ms) claws back roughly half the steady-state age at zero
+ * wire cost.
+ *
+ * Why 4 and not the full age: the lead is a GUESS past the newest sample,
+ * and every guess wrong at a direction change is overshoot the ease has to
+ * walk back — at 4 ticks the worst overshoot is bounded by
+ * 4·DT·speed (~0.48 m on a 7.2 m/s lunge, centimetres on a walk), inside
+ * the error the un-led playback already carries in the OTHER direction.
+ * The lead is applied as one eased, root-rigid offset (never per-part, so
+ * limbs cannot sweep; never while RAGDOLL, so a tumble plays exact; zeroed
+ * on teleport segments) — see deriveRemoteState. PUPPET_LEAD_EASE is the
+ * per-tick approach rate toward the target offset: 0.25 reaches ~90 % in
+ * eight ticks, fast enough to track a lunge, slow enough that a packet
+ * swap's slope change never reads as a step.
+ */
+export const PUPPET_LEAD_TICKS = 4
+const PUPPET_LEAD_EASE = 0.25
+/** Hard cap on the lead offset magnitude (m) — a mis-measured slope (one
+ *  sparse segment, one quantization spike) must stay a flicker, not a leap. */
+const PUPPET_LEAD_MAX_M = 0.6
+
+/**
  * Identical-transform ticks before the still pass hints `BodyRec.asleep` on
  * its own (explicit sleeps hint immediately). Bit-identical readback in
  * practice means the island already sleeps — the margin exists for the rare
@@ -222,6 +252,16 @@ export interface SimConfig {
    * unaffected because a client holds nothing with a poseTail.
    */
   trimPose?: boolean
+  /**
+   * Stream-puppet LEAD (ADR 0039): bias remote puppets forward along their
+   * own measured stream slope by this many ticks, eased, root-rigid, so the
+   * body a player must dodge is drawn closer to where the hub says it IS
+   * rather than a full pipeline-latency behind. 0/undefined = off (the
+   * default — raw worlds and every existing test keep exact playback); the
+   * SESSION turns it on for a match client (PUPPET_LEAD_TICKS). Presentation
+   * only: puppeted entities are already outside the D5 parity claim.
+   */
+  puppetLead?: number
   /** Local optimistic take happened — session should submit a claim request. */
   onLocalTake?: (entityId: number) => void
   /** Held-script spawns/despawns route HERE when set (the hub wires these
@@ -664,6 +704,12 @@ export class SimWorld {
     /** The stream went silent (STREAM_STALE_TICKS) and the parts were parked
      *  asleep at their last pose — placement is skipped until it resumes. */
     staleParked?: boolean
+    /** The eased root-rigid lead offset (m) — ADR 0039, SimConfig.puppetLead.
+     *  Kept on the track so it decays continuously across segments instead
+     *  of stepping with them. */
+    leadX?: number
+    leadY?: number
+    leadZ?: number
   }>()
 
   /** Entities whose `remoteHoldJoints` velocity-0 hold has been applied while
@@ -788,6 +834,7 @@ export class SimWorld {
       | 'onHeldScriptSpawn'
       | 'onHeldScriptDespawn'
       | 'onDefAdded'
+      | 'puppetLead'
     >,
   ): void {
     Object.assign(this.cfg, patch)
@@ -1400,6 +1447,53 @@ export class SimWorld {
           const tdz = r0c !== undefined && r0p !== undefined ? r0c.pos[2] - r0p.pos[2] : 0
           const teleport = tdx * tdx + tdy * tdy + tdz * tdz > 4 // > 2 m root jump
           if (teleport) t = 1
+          // THE PUPPET LEAD (ADR 0039, SimConfig.puppetLead — see
+          // PUPPET_LEAD_TICKS for the why and the numbers). One offset for
+          // the WHOLE body, computed from the root segment's slope and eased
+          // toward its target, then added to every part below. Root-rigid so
+          // limbs can never sweep (the flail bug class); eased so a segment
+          // swap or a direction change is a curve, not a step; excluded
+          // while RAGDOLL (a tumble is the one motion where the exact
+          // sample IS the point) and zeroed across teleports (their slope is
+          // garbage). Contrast with plain extrapolation past t=1, which was
+          // tried and reverted (the 0.25 m foot yank two comments up): the
+          // ease absorbs exactly the overshoot the yank was.
+          const leadTicks = this.cfg.puppetLead ?? 0
+          let leadX = track.leadX ?? 0
+          let leadY = track.leadY ?? 0
+          let leadZ = track.leadZ ?? 0
+          if (leadTicks > 0) {
+            let tx = 0
+            let ty = 0
+            let tz = 0
+            if (!teleport && !isRag && span <= 4) {
+              tx = (tdx / span) * leadTicks
+              ty = (tdy / span) * leadTicks
+              tz = (tdz / span) * leadTicks
+              const m2 = tx * tx + ty * ty + tz * tz
+              if (m2 > PUPPET_LEAD_MAX_M * PUPPET_LEAD_MAX_M) {
+                const s = PUPPET_LEAD_MAX_M / Math.sqrt(m2)
+                tx *= s
+                ty *= s
+                tz *= s
+              }
+            }
+            if (teleport || isRag) {
+              // Instant, not eased: a teleport's slope is garbage, and a
+              // RAGDOLL's parts go kinematic — a decaying lead on a
+              // kinematic corpse is a battering ram nothing can push back.
+              leadX = 0
+              leadY = 0
+              leadZ = 0
+            } else {
+              leadX += (tx - leadX) * PUPPET_LEAD_EASE
+              leadY += (ty - leadY) * PUPPET_LEAD_EASE
+              leadZ += (tz - leadZ) * PUPPET_LEAD_EASE
+            }
+            track.leadX = leadX
+            track.leadY = leadY
+            track.leadZ = leadZ
+          }
           // This entity's per-part threshold, hoisted out of the part loop —
           // it is a property of the BODY (ADR 0007), not of the part.
           const partSnap2 = partSnapDist2(deriveBodyDims(ent.morph))
@@ -1448,7 +1542,10 @@ export class SimWorld {
               rec.rb.setNextKinematicRotation({ x: rot[0], y: rot[1], z: rot[2], w: rot[3] })
               continue
             }
-            rec.rb.setTranslation({ x: px, y: py, z: pz }, true)
+            // The lead rides only the dynamic branch: kinematic (RAGDOLL)
+            // parts play the exact sample by design, and their offset was
+            // zeroed above.
+            rec.rb.setTranslation({ x: px + leadX, y: py + leadY, z: pz + leadZ }, true)
             rec.rb.setRotation({ x: rot[0], y: rot[1], z: rot[2], w: rot[3] }, true)
             // Velocity = the PLAYBACK slope, not the sample's own linvel:
             // the solver integrates the body one dt past the placed pose
