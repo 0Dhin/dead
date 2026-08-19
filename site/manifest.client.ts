@@ -21,7 +21,6 @@ import zombie_view from '../content/creatures/zombie/view'
 import tinyzombie_view from '../content/creatures/tinyzombie/view'
 import tankzombie_view from '../content/creatures/tankzombie/view'
 import superzombie_view from '../content/creatures/superzombie/view'
-import director_view from '../content/creatures/director/view'
 
 export const views: Views = {
   ...props_views,
@@ -36,7 +35,6 @@ export const views: Views = {
   'zombie-tiny': tinyzombie_view,
   'zombie-tank': tankzombie_view,
   'zombie-super': superzombie_view,
-  director: director_view,
 }
 
 // COLD LIGHT (ADR 0017): the in-scene interface. The camera rig is the HUD's

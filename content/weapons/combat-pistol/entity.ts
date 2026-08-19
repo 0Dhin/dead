@@ -31,7 +31,7 @@ import {
   type MagState,
 } from '../kit'
 
-// --- Behavior tuning (the deagle's own — not generic wield data). The aim
+// --- Behavior tuning (this gun's own — not generic wield data). The aim
 // pivots about a point and extends along the look; the rig's hands chase the
 // streamed body, so the draw and aim animate themselves on every replica.
 //
@@ -102,7 +102,7 @@ const RELOAD_TILT = -0.5 // muzzle down, but less than the carry's — it is bei
 const RELOAD_CANT = 0.75 // roll about the barrel: the magwell turns out to meet the off hand
 // Damage falloff: full to 25 m, sliding to 60% at 90 m.
 const FALLOFF = { falloffNear: 25, falloffFar: 90, falloffFloor: 0.6 }
-// The deagle's own action namespace (per-def, like anim flags): FIRE is the
+// This gun's own action namespace (per-def, like anim flags): FIRE is the
 // one-shot the shot rides to remote replicas — flash/tracer derive from it.
 // Exported for the sibling view (the bang plays on the same edge).
 export const ACTION_FIRE = 1

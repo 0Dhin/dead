@@ -63,7 +63,6 @@ import {
   holdAttack,
   lodSkipsThink,
   markOf,
-  despawnOnDeathOf,
 } from './kit'
 
 // --- Shared constants (identical across variants) ---
@@ -204,7 +203,6 @@ interface ZombieState extends PlayerState {
   gaze: number
   ranks: number
   limb: Record<string, number>
-  despawnOnDeath: boolean
   /** Ticks this corpse has spent AT REST. 0 while alive or still tumbling;
    *  past CORPSE_LINGER it is dissolving, past `retireTotal` it is gone. Read
    *  by `kit.view.ts` — a contract with the view, not a private field. */
@@ -255,7 +253,6 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
     state: (params) => {
       const mark = markOf(params)
       const band = bandOf(params)
-      const despawnOnDeath = despawnOnDeathOf(params)
       const tuning: PawnTuning = {
         ...DEFAULT_PAWN_TUNING,
         HEADSHOT_LETHAL: cfg.HEADSHOT_LETHAL,
@@ -281,7 +278,6 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         farGrounded: 0, wasHib: 0, wake: 0,
         gazeCd: -1, gaze: 0, ranks: 0,
         limb: {} as Record<string, number>,
-        despawnOnDeath,
         gone: 0,
         limbGone: {} as Record<string, number>,
       }

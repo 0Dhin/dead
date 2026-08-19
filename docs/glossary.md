@@ -208,8 +208,16 @@ grouped, not alphabetized, so related ideas sit together.
   `askQuietTumble` in the kit): at most N simultaneous windups so a crush
   telegraphs instead of walling, at most N loud ragdolls so a pile-up stays
   affordable. World-scoped state keyed on `ctx.worldKey` (ADR 0027).
-- **Dismemberment** — a limb is a row in a table (ADR 0015): per-joint
-  damage ledger (`st.limb`) that SURVIVES the rise-again; at `LIMB_HP` the
-  joint severs (`ctx.requestDetach`, sequenced on the wire). The horde's
-  only permanent progress — you cannot kill them for good, you can take
-  them apart.
+- **Dismemberment** — a limb is a row in a table (ADR 0015): a per-joint
+  damage ledger (`st.limb`), permanent within a life. At `LIMB_HP` the limb
+  is RUINED — and what happens then is a content choice (`LIMB_DETACH`).
+  Every zombie in this kit takes the default: the limb goes SLACK, hanging
+  off a joint that is still there, because a VRM bone is welded to its
+  parent and a severed one cannot travel. A def that opts in, or a spawn
+  passing `{ detach: true }`, still severs for real (`ctx.requestDetach`,
+  sequenced on the wire) and the piece runs its own retirement clock.
+
+  Every clause here was once the opposite. The ledger "survived the
+  rise-again" and dismemberment was "the horde's only permanent progress —
+  you cannot kill them for good". There is no rise-again now (`corpse.ts`),
+  you can kill them for good, and the default is not to sever at all.

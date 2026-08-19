@@ -357,7 +357,6 @@ export default defineEntity({
         morph: { height, girth, arm: { len: arm } },
         mark: [px[a]!, pz[a]!],
         band: st.target,
-        despawnOnDeath: true,
       }
       ctx.spawn(variant.defName, { pos: [spot[0], BODY.capsuleHalf * height + 0.05, spot[2]], params })
     }

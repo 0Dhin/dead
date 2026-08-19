@@ -101,7 +101,9 @@ export interface CreatureLod {
    *
    * The measurement that motivates it, 200 zombies with the sim driven
    * directly: **~0.12 ms/tick per ragdolling body, six times a hibernating
-   * one**, and each lasts the full 10 s dirt nap.
+   * one**. Taken when a corpse served a 10 s dirt nap and rose; a corpse now
+   * lies its linger and goes (`corpse.ts`), which is a shorter window but the
+   * same per-body cost while it lasts.
    *
    * | ragdolling | sim ms/tick |
    * |---|---|
@@ -191,7 +193,6 @@ export interface HordePop {
   spawnBurst: number
   /** Fraction of `target` still maintained during the relax phase — the
    *  world must never read as EMPTY, only as calm. */
-  relaxFloor: number
 }
 
 /** Tuned on the shipped plaza against the night fog's 25 m near plane and
@@ -216,7 +217,6 @@ export const HORDE_POP: HordePop = {
   bandPerBody: 95 / Math.sqrt(200),
   spawnPeriod: 6,
   spawnBurst: 2,
-  relaxFloor: 0.55,
 }
 
 /** The band a population of `target` bodies gets to live in — the retirement
@@ -244,9 +244,6 @@ export interface HordeSpawnParams extends SpawnParams {
   /** The population size this body was placed for — it derives its own
    *  retirement radius from it (`hordeBand`). */
   band?: number
-  /** When true, the body despawns on death instead of respawning. Wave zombies
-   *  use this so they stay dead and don't clutter the census. */
-  despawnOnDeath?: boolean
 }
 
 /** The spawn mark, or null when whoever placed this body knew nothing. */
@@ -261,9 +258,6 @@ export const markOf = (params: SpawnParams): [number, number] | null => {
 export const bandOf = (params: SpawnParams): number | null =>
   typeof params.band === 'number' ? params.band : null
 
-/** Whether this body should despawn on death instead of respawning. */
-export const despawnOnDeathOf = (params: SpawnParams): boolean =>
-  params.despawnOnDeath === true
 
 // ---------------------------------------------------------------------------
 // THE POPULATION LEDGER — the horde is a property of PLACE
@@ -293,14 +287,19 @@ export const despawnOnDeathOf = (params: SpawnParams): boolean =>
  * clear, the same ground is thick every time you return, and walking is how
  * you find out.
  *
- * DELIBERATELY NOT HERE: depletion. Killing does not lower a sector's count,
- * because in this game killing is not removal — a zombie takes a 10 s dirt nap
- * and gets back up (`RESPAWN_TICKS`), and that is a feature, not an oversight.
- * A body that RETIRES frees its slot on its own, with no event and no
- * bookkeeping, because occupancy is re-derived from live positions every time
- * it is asked. If "clear an area and it stays clear" is ever wanted, it wants
- * a persistent deviation map and a design decision about the dirt nap, and
- * neither belongs in the first landing.
+ * DELIBERATELY NOT HERE: depletion. Killing does not lower a sector's count.
+ *
+ * The reason USED to be that killing was not removal — a zombie took a 10 s
+ * dirt nap and got back up. That is no longer true: a corpse retires and goes
+ * (`corpse.ts`), and on this branch you can clear a plaza for good. The
+ * argument survives its own premise anyway, which is why this paragraph is
+ * rewritten rather than deleted: occupancy is re-derived from LIVE POSITIONS
+ * every time it is asked, so a body that dies frees its slot with no event and
+ * no bookkeeping, exactly as one that walks away does. Depletion would mean
+ * remembering that a place was emptied, which is a different structure — a
+ * persistent deviation map — and a different design question.
+ *
+ * If "clear an area and it stays clear" is ever wanted, that is where it goes.
  */
 export interface HordeSectors {
   /**

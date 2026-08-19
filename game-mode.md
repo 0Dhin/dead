@@ -1,6 +1,8 @@
 # The game mode — what a run of *dead* is
 
-*Proposal, 2026-08-18. **Nothing here is built.** A starting point to argue
+*Proposal, 2026-08-18; amended 2026-08-19. **The wave system described in §1
+is now built** (ADR 0036); the generator and the fuel clock are not. A starting
+point to argue
 with, not a spec. No number below is a measurement unless it names the doc
 that took it.*
 
@@ -29,10 +31,17 @@ is the end of the run.
 | Peak fade | The break | Pick up downs, finish stragglers |
 | Relax | **The sortie window** | One or two leave for fuel. The rest hold. |
 
-**We are not building a wave system.** `content/creatures/director/entity.ts`
-already is one — L4D's four-state machine, maintaining pressure by *arrival
-rate* rather than standing population. The mode is Director **policy**: a wave
-index, an escalation table, and a fuel clock.
+**A wave system now EXISTS, and this paragraph used to deny it.** It said "we
+are not building a wave system" and described the Director as L4D's four-state
+machine maintaining pressure by arrival rate — which is what it was when this
+was written. It is now discrete rounds with a quota, a clear and a breather
+([ADR 0036](docs/decisions/0036-a-wave-is-a-quota-and-a-clear.md)), and the
+pacing machine survives underneath deciding how FAST a wave's quota arrives.
+
+So the mode's remaining question is smaller than it was: the wave index, the
+escalation table and the clear condition are built. What is not built is the
+GENERATOR and the fuel clock — the reason to leave the deck, which is the
+whole of §§1-5 below and the part still worth arguing with.
 
 ## 2. The four calls
 

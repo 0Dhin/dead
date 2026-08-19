@@ -7,6 +7,17 @@ import bedBUrl from './ambience2.mp3?url'
 import waveUrl from './wavestart.mp3?url'
 
 /**
+ * WHERE THE WORLD'S AMBIENCE LIVES, and it is not on the Director any more.
+ *
+ * It used to hang off `content/creatures/director/view.ts` as a single
+ * positional loop at the origin, which hard-cut at the buffer end. That file
+ * is gone — it had become an empty `ViewDef` kept by a comment claiming "the
+ * manifest needs a view to register", which is not true (`platform` and
+ * `warehouse` register with none, and every consumer does an optional lookup).
+ * The layered soundscape below replaced it: it can crossfade and it can read
+ * the wave clock, neither of which a single loop could.
+ */
+/**
  * Layered world soundscape.
  *
  * ViewDef.audio cannot do this: a `drive` loop is `setLoop(true)`, which
