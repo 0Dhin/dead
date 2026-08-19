@@ -115,8 +115,10 @@ effort, each step staying in the zombie's folder:
 skeleton: every frame the rig's bone world transforms retarget onto the
 avatar's normalized humanoid bones (rest correspondence defined in the body
 frame; hips ride the pelvis exactly). The same animation drives prims and
-avatars; the prim rig hides once the avatar binds, first person hides the
-avatar instead, spring bones (hair/cloth) run via three-vrm. Proportion
+avatars; the prim rig hides once the avatar binds; first person uses
+three-vrm's firstPerson layers to hide the head/hair of the *local* pawn
+(camera-layer flips would hide every avatar's head in a match); spring
+bones (hair/cloth) run via three-vrm. Proportion
 fitting is manual (`scale`) in v1 — rotation-true retargeting trades foot
 contact for generality, like every retargeter.
 

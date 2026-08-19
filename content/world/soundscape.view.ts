@@ -16,20 +16,18 @@ import waveUrl from './wavestart.mp3?url'
  * the same listener AudioSync mounted on the camera.
  *
  * Layers:
- *  · base — always on once the AudioContext is running (autoplay policy
- *    still needs a click; we start on the first running frame, not earlier,
- *    so the playhead is not sitting in a suspended context).
+ *  · base — always on once the AudioContext is running. Native `setLoop(true)`
+ *    so a single bed cannot die at the buffer end (the dt-clocked chain
+ *    used to miss the restart). Autoplay still needs a click.
  *  · beds — ambience.mp3 then ambience2.mp3 then back, overlapped with an
- *    equal-power crossfade so the join is a blend, not a click.
+ *    equal-power crossfade timed off AudioContext.currentTime.
  *  · wave — wavestart.mp3, a short stinger, faded in on the START of
  *    wave 2 and every wave after (pauseCd falling edge, wave >= 2).
  */
 
-/** Seconds of overlap between beds. Shortest bed is ~2 min; 4 s is a
- *  blend you hear as weather changing, not as a loop point. */
+/** Seconds of overlap between the cycling beds. Shortest bed is ~2 min;
+ *  4 s is a blend you hear as weather changing, not as a loop point. */
 const BED_FADE = 4
-/** Same overlap for the base layer looping against itself. */
-const BASE_FADE = 4
 /** Fade-in from silence the first time the context starts, so the first
  *  gesture does not slam the whole mix in on one sample. */
 const INTRO_FADE = 2.4
@@ -77,12 +75,12 @@ class Voice {
   }
 
   get live(): boolean {
-    return this.age >= 0
+    return this.node.isPlaying
   }
 
-  start(buf: AudioBuffer): void {
+  start(buf: AudioBuffer, loop = false): void {
     this.node.setBuffer(buf)
-    this.node.setLoop(false)
+    this.node.setLoop(loop)
     if (this.node.isPlaying) this.node.stop()
     this.node.play()
     this.age = 0
@@ -104,14 +102,19 @@ class Voice {
 
 /** Two voices on a playlist, equal-power overlap at each join. */
 class CrossfadeChain {
+  private readonly ctx: AudioContext
   private readonly a: Voice
   private readonly b: Voice
   private cur = 0
   private nextOn = false
   private idx = 0
-  private elapsed = 0
+  /** AudioContext time when the current clip started — NOT frame dt.
+   *  Frame dt lags (tab throttle, the 0.25s clamp) and the source then
+   *  ends while this chain still thinks it has minutes left. */
+  private t0 = 0
 
   constructor(listener: THREE.AudioListener) {
+    this.ctx = listener.context
     this.a = new Voice(listener)
     this.b = new Voice(listener)
   }
@@ -121,61 +124,73 @@ class CrossfadeChain {
     const first = bufs[0]
     if (!first) return
     this.idx = 0
-    this.elapsed = 0
     this.nextOn = false
     this.cur = 0
     this.b.stop()
     this.a.start(first)
+    this.t0 = this.ctx.currentTime
   }
 
   get playing(): boolean {
     return this.a.live || this.b.live
   }
 
+  private outgoing(): Voice {
+    return this.cur === 0 ? this.a : this.b
+  }
+
+  private incoming(): Voice {
+    return this.cur === 0 ? this.b : this.a
+  }
+
+  private promote(n: number): void {
+    this.outgoing().stop()
+    this.cur = 1 - this.cur
+    this.idx = (this.idx + 1) % n
+    this.nextOn = false
+    this.t0 = this.ctx.currentTime
+  }
+
   /**
    * Advance the chain. `fade` is the overlap; `master` is the layer gain
    * already multiplied by the ambience setting and the intro fade.
    */
-  tick(dt: number, bufs: (AudioBuffer | null)[], fade: number, master: number): void {
+  tick(bufs: (AudioBuffer | null)[], fade: number, master: number): void {
     if (!this.playing) return
     const n = bufs.length
     if (n === 0) return
     const curBuf = bufs[this.idx % n]
     if (!curBuf) return
-    this.elapsed += dt
-    this.a.tick(dt)
-    this.b.tick(dt)
+    const elapsed = this.ctx.currentTime - this.t0
+    const nxt = bufs[(this.idx + 1) % n]
+    const mix = crossfadeGains(elapsed, curBuf.duration, fade)
 
-    const mix = crossfadeGains(this.elapsed, curBuf.duration, fade)
-    if (mix.nextShouldPlay && !this.nextOn) {
-      const nxt = bufs[(this.idx + 1) % n]
-      if (nxt) {
-        ;(this.cur === 0 ? this.b : this.a).start(nxt)
-        this.nextOn = true
-      }
+    if (mix.nextShouldPlay && !this.nextOn && nxt) {
+      this.incoming().start(nxt)
+      this.nextOn = true
     }
 
-    const outgoing = this.cur === 0 ? this.a : this.b
-    const incoming = this.cur === 0 ? this.b : this.a
+    const outgoing = this.outgoing()
+    const incoming = this.incoming()
     outgoing.setVolume(mix.current * master)
     if (this.nextOn) incoming.setVolume(mix.next * master)
 
-    // The outgoing clip has finished: promote the incoming voice and
-    // rewind the playhead by one duration so the next join is timed
-    // against the clip that is now current.
-    if (this.elapsed >= curBuf.duration && this.nextOn) {
-      outgoing.stop()
-      this.cur = 1 - this.cur
-      this.idx = (this.idx + 1) % n
-      this.elapsed -= curBuf.duration
-      this.nextOn = false
+    // Source ended (decoder shorter than duration, tab freeze, etc.):
+    // don't sit on a dead voice waiting for a clock that already passed.
+    if (!outgoing.live) {
+      if (!this.nextOn && nxt) incoming.start(nxt)
+      this.promote(n)
+      incoming.setVolume(master)
+      return
     }
+
+    if (elapsed >= curBuf.duration && this.nextOn) this.promote(n)
   }
 }
 
 export function makeSoundscape(view: View): { update: (f: EnvFrame) => void } {
   let listener: THREE.AudioListener | null = null
-  let base: CrossfadeChain | null = null
+  let base: Voice | null = null
   let beds: CrossfadeChain | null = null
   let wave: Voice | null = null
 
@@ -215,7 +230,7 @@ export function makeSoundscape(view: View): { update: (f: EnvFrame) => void } {
 
   const boot = (got: THREE.AudioListener): void => {
     listener = got
-    base = new CrossfadeChain(got)
+    base = new Voice(got)
     beds = new CrossfadeChain(got)
     wave = new Voice(got)
   }
@@ -232,7 +247,9 @@ export function makeSoundscape(view: View): { update: (f: EnvFrame) => void } {
       if (!bufs) return
       if (ear.context.state !== 'running') return
 
-      if (base && !base.playing && bufs.base) base.begin([bufs.base])
+      // Native loop on the base bed: isPlaying is the truth, not our age
+      // clock. If the source ever dies we start it again immediately.
+      if (base && bufs.base && !base.live) base.start(bufs.base, true)
       if (beds && !beds.playing && (bufs.a || bufs.b)) {
         const list = [bufs.a, bufs.b].filter((x): x is AudioBuffer => x !== null)
         if (list.length > 0) beds.begin(list)
@@ -241,9 +258,9 @@ export function makeSoundscape(view: View): { update: (f: EnvFrame) => void } {
       intro = Math.min(1, intro + f.dt / INTRO_FADE)
       const mul = ambienceMul() * intro
 
-      base?.tick(f.dt, bufs.base ? [bufs.base] : [], BASE_FADE, BASE_GAIN * mul)
+      if (base?.live) base.setVolume(BASE_GAIN * mul)
       const bedList = [bufs.a, bufs.b].filter((x): x is AudioBuffer => x !== null)
-      beds?.tick(f.dt, bedList, BED_FADE, BED_GAIN * mul)
+      beds?.tick(bedList, BED_FADE, BED_GAIN * mul)
 
       const clock = directorOf(f)
       // The Director bumps `wave` at the CLEAR and spends pauseCd as the
