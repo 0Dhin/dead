@@ -30,7 +30,13 @@ const FADE_TICKS = 96
 const OLD_RISE = 600 // the rise-again clock this replaced
 const LIMB_HP = 45
 
-const setup = async () => {
+/** THE FOUR SHIPPED ZOMBIES. Parameterised because this suite knowing only
+ *  one of them is exactly how the drift shipped: the retirement rewrite landed
+ *  in `zombie/entity.ts` and the three variants kept running the flat count it
+ *  replaced for a whole merge cycle, with these tests green the entire time. */
+const ZOMBIE_DEFS = ['zombie', 'zombie-tiny', 'zombie-tank', 'zombie-super'] as const
+
+const setup = async (defName: string = 'zombie') => {
   const registry = new Registry()
   for (const [name, def] of Object.entries(defs)) registry.register(name, def)
   const world = await SimWorld.create({ registry, seed: 7, localClient: 1 })
@@ -51,7 +57,7 @@ const setup = async () => {
   // humanoid bone is welded to its parent, so a severed limb cannot travel).
   // The limb clock this file pins is unchanged and still runs whenever
   // something DOES come off, so the harness asks for a body that sheds parts.
-  const zombie = seq.spawn('zombie', [0, 0.95, 0], qIdent(), 0, { detach: true })
+  const zombie = seq.spawn(defName, [0, 0.95, 0], qIdent(), 0, { detach: true })
   world.step(seq.drain())
   const tick = (n = 1): void => {
     for (let i = 0; i < n; i++) world.step(seq.drain())
@@ -114,6 +120,30 @@ describe('the dead stay dead', () => {
     }
     expect(alive(world, zombie), 'the corpse is still in the world past the old rise clock').toBe(false)
   })
+
+  it.each(ZOMBIE_DEFS)('%s: lands, lies its while, then goes', async (defName) => {
+    // THE DRIFT, as a test. Every shipped zombie has to run the SAME clock —
+    // rest-gated, so the linger starts when the body stops moving rather than
+    // when it died. The variants ran a flat count off `doll.ragTicks`, which
+    // increments from the crash whatever the body is doing, so one killed
+    // mid-tumble deleted itself in front of you. Nothing failed, because this
+    // file only ever spawned `zombie`.
+    const { world, seq, pawn, zombie, tick } = await setup(defName)
+    shoot(world, seq, zombie, pawn, shotAt(world, zombie, 0, 0), 500)
+    expect(stateOf(world, zombie).health, `${defName} died`).toBe(0)
+
+    // The clock does not start until it lands.
+    until(tick, () => stateOf(world, zombie).gone > 0)
+    expect(alive(world, zombie), `${defName} left before it landed`).toBe(true)
+
+    // It lies there for its linger…
+    tick(CORPSE_LINGER - 40)
+    expect(alive(world, zombie), `${defName} retired mid-linger`).toBe(true)
+
+    // …and then it is not an entity any more.
+    tick(FADE_TICKS + 120)
+    expect(alive(world, zombie), `${defName} never left the world`).toBe(false)
+  }, 60_000)
 
   it('lies where it fell before it goes', async () => {
     const { world, seq, pawn, zombie, tick } = await setup()

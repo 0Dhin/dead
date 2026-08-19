@@ -19,7 +19,14 @@ export default makeZombie({
   LUNGE_SPEED: 3.4,
   LIMB_HP: 110,
   SLACK_ARMS: 0.5,
-  RESPAWN_TICKS: 600,
+  // Past `retireTotal(CORPSE_LINGER)` = 396, and that is the constraint rather
+  // than a taste: `dollCrash` takes this as `deadTicks`, and at the deadline
+  // `packages/body/src/doll.ts` FULL-HEALS the body and stands it up. The old
+  // value (600) sat inside the corpse clock, so the moment the shared
+  // retirement landed a variant would have risen mid-dissolve. Nothing observed
+  // it before because the flat despawn always fired first — three tunables that
+  // looked like a balance lever and could not be reached.
+  RESPAWN_TICKS: 216000,
   HEADSHOT_LETHAL: true,
   HORDE_ATTACK: 2,
   MAX_HEALTH: 360, // 20 rifle / 8 deagle on the body

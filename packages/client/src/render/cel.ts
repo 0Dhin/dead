@@ -13,6 +13,7 @@ import {
   normalView,
   positionViewDirection,
   screenCoordinate,
+  uniform,
   vec2,
   vec3,
 } from 'three/tsl'
@@ -130,6 +131,37 @@ class CelMaterial extends MeshToonNodeMaterial {
  * the fill rate, `mat.alphaHash = true` with `opacityNode` alone is the
  * swap, and this comment is the argument to re-read first.
  */
+/**
+ * The SKINNED-MESH half of the dissolve, for a VRM.
+ *
+ * The prim path drives `aFade`, a per-INSTANCE geometry attribute, because one
+ * instanced pool draws solid and fading bodies in the same call. An avatar is
+ * a plain SkinnedMesh — there is no instance to attach a value to — so the fade
+ * arrives as a uniform instead, and the caller owns one per body.
+ *
+ * The noise is deliberately identical to the prim version. A corpse whose skin
+ * dissolved on a different pattern from its own severed arm would read as two
+ * effects, and the arm is drawn by the other path.
+ *
+ * Returns the uniform to write. Give each avatar its OWN cloned material before
+ * calling this: `SkeletonUtils.clone` shares materials by design (it is what
+ * makes the pipelines compile once), so applying it to a template fades every
+ * zombie wearing that file at the same time.
+ */
+export function applyAvatarDissolve(mat: THREE.Material): { value: number } {
+  const fade = uniform(1)
+  const m = mat as unknown as { opacityNode: unknown; alphaTestNode: unknown; transparent: boolean }
+  m.opacityNode = fade
+  const ign = screenCoordinate
+    .x.mul(0.06711056)
+    .add(screenCoordinate.y.mul(0.00583715))
+    .fract()
+    .mul(52.9829189)
+    .fract()
+  m.alphaTestNode = ign.clamp(0.002, 0.998)
+  return fade as unknown as { value: number }
+}
+
 function applyDissolve(mat: MeshToonNodeMaterial): void {
   const m = mat as unknown as { opacityNode: unknown; alphaTestNode: unknown }
   // Per-INSTANCE, so one pool draws solid and fading bodies in the same call.

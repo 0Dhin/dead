@@ -26,6 +26,7 @@ import {
 import {
   DEFAULT_PAWN_TUNING,
   DOLL_GROUP,
+  SEVER_PARTS,
   DOLL_STAGGER_FILTER,
   ELBOW_K,
   PAWN_FILTER,
@@ -47,6 +48,7 @@ import {
   type PlayerState,
 } from '@schizo/body'
 import { reportDeath } from './waves'
+import { CORPSE_LINGER, DOLL_PART_NAMES, LIMB_LINGER, retire, retireTotal } from './corpse'
 import {
   HORDE_LOD,
   HORDE_POP,
@@ -80,22 +82,6 @@ const DEAD_ARM_TONE = 0.08
 /** …and a ruined NECK, which lolls. A little higher — the head is heavy and
  *  the neck cone is short. */
 const DEAD_HEAD_TONE = 0.1
-/**
- * Ticks a variant corpse lies there before it despawns.
- *
- * NOT the same contract as `zombie/entity.ts`, whatever this comment used to
- * claim. That file was rewritten (akuma's `retire`) to count only while the
- * body is at REST, to run 300 ticks, and to dissolve over a further 96 —
- * a body still rolling down a bank or being shunted by a truck holds at 0.
- * This is a FLAT count off `doll.ragTicks`, which `packages/body/src/doll.ts`
- * increments unconditionally from the crash, so a variant killed mid-tumble
- * vanishes in front of you.
- *
- * The port is the known job (STATUS.md, and the audit's §1.2). Until it lands,
- * this number and 300 are two different behaviours and moving one does NOT
- * move the other — which is exactly what the old comment promised it would.
- */
-const CORPSE_LINGER = 180
 const WALL_PROBE = 1.0
 const SENSE_RANGE = 12
 const REACH = 1.1
@@ -219,6 +205,12 @@ interface ZombieState extends PlayerState {
   ranks: number
   limb: Record<string, number>
   despawnOnDeath: boolean
+  /** Ticks this corpse has spent AT REST. 0 while alive or still tumbling;
+   *  past CORPSE_LINGER it is dissolving, past `retireTotal` it is gone. Read
+   *  by `kit.view.ts` — a contract with the view, not a private field. */
+  gone: number
+  /** The same counter per severed JOINT, keyed as `limb` is. */
+  limbGone: Record<string, number>
 }
 
 /** Build one zombie entity def from a variant config. */
@@ -290,6 +282,8 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         gazeCd: -1, gaze: 0, ranks: 0,
         limb: {} as Record<string, number>,
         despawnOnDeath,
+        gone: 0,
+        limbGone: {} as Record<string, number>,
       }
     },
     onHit(ctx: Ctx, hit: HitEvent) {
@@ -358,11 +352,6 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
       }
       if (st.wake > 0) st.wake--
 
-      if (st.despawnOnDeath && st.health === 0 && st.doll.mode === 1 && st.doll.ragTicks >= CORPSE_LINGER) {
-        ctx.despawn()
-        return
-      }
-
       if (st.doll.mode === 0 && st.windup === 0 && !st.doll.hibernate) {
         const w = st.wake > 0 ? 1 - st.wake / WAKE_EASE : 1
         const capArms = 1 - (1 - cfg.SLACK_ARMS) * w
@@ -398,6 +387,28 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         if (neck > 0) tn.head = Math.min(tn.head, 1 - (1 - DEAD_HEAD_TONE) * neck * w)
       }
       driveDoll(ctx, st, 0)
+
+      // Whatever has come OFF this body runs its own clock, whether the body is
+      // still walking or lying next to it. AFTER `driveDoll`, and that ordering
+      // is the contract rather than a preference: `deriveSevered` hands a debris
+      // part its collisions back on every tick it runs, so a one-shot write here
+      // would be overwritten before the step.
+      for (const joint of st.doll.severed) {
+        const parts = SEVER_PARTS[joint]
+        if (parts === undefined) continue
+        const t = st.limbGone[joint] ?? 0
+        if (t > retireTotal(LIMB_LINGER)) {
+          // Invisible now, so the only thing left to spend on it is the solver,
+          // and that goes too: collisions off, then asleep, which costs nothing.
+          for (const name of parts) {
+            const cap = ctx.part(name)
+            cap.setCollisionGroups(DOLL_GROUP, 0)
+            cap.sleep()
+          }
+          continue
+        }
+        st.limbGone[joint] = retire(ctx, parts, t, LIMB_LINGER)
+      }
       if (st.doll.mode === 1) {
         ctx.setAnim(AnimState.RAGDOLL, 0, 0)
         st.prevVel = null
@@ -414,7 +425,26 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
           if (dd < nearest) nearest = dd
         }
         askQuietTumble(ctx, st, HORDE_LOD, { nearestPawn: nearest })
-        if (nearest !== Infinity && nearest > st.band) ctx.despawn()
+        // Retire outright if the player walked clean away: a corpse serving out
+        // its linger a hundred metres behind you is a body the director could
+        // be spending in front of you. Guarded on a pawn EXISTING — `nearest`
+        // stays Infinity in an empty world, which would retire the whole horde.
+        if (nearest !== Infinity && nearest > st.band) {
+          ctx.despawn()
+          return
+        }
+        // THE CORPSE ITSELF, once it is one rather than a knockdown —
+        // `health === 0` is the difference, since a body flattened by a truck
+        // is in this same block and is going to get up. Rest-gated (corpse.ts):
+        // a body still rolling holds at 0 and its five seconds start when it
+        // lands. What this replaced was a flat count off `doll.ragTicks`, which
+        // increments from the crash whatever the body is doing — so a variant
+        // killed mid-tumble deleted itself in front of you while the normal
+        // zombie beside it lay down and dissolved.
+        if (st.health === 0) {
+          st.gone = retire(ctx, DOLL_PART_NAMES, st.gone, CORPSE_LINGER)
+          if (st.gone > retireTotal(CORPSE_LINGER)) ctx.despawn()
+        }
         return
       }
       const body = ctx.part('body')

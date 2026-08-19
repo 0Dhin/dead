@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { geomHalfExtents, BODY, deriveBodyDims, AnimFlags, type EntityInst, type SimWorld } from '@schizo/engine'
 import type { RigDef, Views } from '../def'
 import { morphRig } from './rig/morph'
+import { applyAvatarDissolve } from './cel'
 import { WIELD_BONE, type AttachFrame, type RigRenderer } from './rig'
 
 /**
@@ -275,6 +276,45 @@ function stripEraseMeshes(root: THREE.Object3D): void {
   for (const o of kill) o.removeFromParent()
 }
 
+/**
+ * Give this avatar its OWN materials, made fadeable, and hand back the uniforms
+ * to write.
+ *
+ * The clone is the point. Every instance of a `.vrm` shares the template's
+ * materials so the pipelines compile once per file — that is what makes a
+ * hundred-body horde affordable — and writing a fade onto one of them would
+ * dissolve every zombie wearing that file simultaneously. So the first body to
+ * actually need it forks its own, and pays a pipeline compile for the corpse it
+ * is about to become.
+ *
+ * One uniform per distinct material, not per mesh: a VRM commonly draws body
+ * and face from two, and they must fade together.
+ */
+function makeDissolvable(scene: THREE.Object3D): { uniforms: { value: number }[] } {
+  // Keyed by the ORIGINAL material, so two meshes that shared one on the
+  // template still share one clone. Keying by the clone instead looks the same
+  // and never hits, which forks a material per mesh and compiles a pipeline for
+  // each — the exact cost the sharing exists to avoid.
+  const forked = new Map<THREE.Material, THREE.Material>()
+  const uniforms: { value: number }[] = []
+  scene.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh) return
+    const swap = (m: THREE.Material): THREE.Material => {
+      const already = forked.get(m)
+      if (already !== undefined) return already
+      const clone = m.clone()
+      uniforms.push(applyAvatarDissolve(clone))
+      forked.set(m, clone)
+      return clone
+    }
+    mesh.material = Array.isArray(mesh.material)
+      ? mesh.material.map((m) => swap(m))
+      : swap(mesh.material)
+  })
+  return { uniforms }
+}
+
 function setFirstPersonMeshes(scene: THREE.Object3D, firstPerson: boolean): void {
   scene.traverse((o) => {
     if (!(o as THREE.Mesh).isMesh) return
@@ -308,6 +348,19 @@ interface AvatarInst {
    * its selection box, and holds its gun below its hand" all were.
    */
   hipOffsetY: number
+  /**
+   * The dissolve, if this body has ever asked for one.
+   *
+   * LAZY, and that is the whole design: `SkeletonUtils.clone` shares materials
+   * with the template so the WebGPU pipelines compile once for a file, and a
+   * horde of a hundred zombies is a hundred clones of two or three materials.
+   * Cloning up front to make them fadeable would throw that away for an effect
+   * that runs on a corpse for 1.6 s. So nothing happens until a body's `fade`
+   * driver first returns something other than solid, and only that body pays.
+   *
+   * Null forever for every zombie that is never killed near you.
+   */
+  dissolve: { uniforms: { value: number }[] } | null
 }
 
 /** One fetch+parse per src, shared by every pawn wearing it. Parsing a VRM
@@ -535,7 +588,47 @@ export class AvatarSync {
       inst.vrm.update(dt)
       setHeadScale(inst.vrm, isFp ? 0 : 1)
       setWieldArmScale(inst.vrm, hideArms ? 0 : 1)
+      this.dissolve(ent, inst)
     }
+  }
+
+  /**
+   * THE DISSOLVE, for a skinned avatar.
+   *
+   * The prim rig has driven `ViewDef.fade` since it landed, and a body wearing
+   * a VRM got nothing at all from it — `replacedEntities` zero-scales the very
+   * prims the fade was written to, so the effect drove invisible boxes. A
+   * corpse lay fully solid for its whole retirement and then vanished in one
+   * frame, which is the pop the feature exists to remove, arriving later than
+   * it used to.
+   *
+   * WHOLE-BODY ONLY, deliberately. The driver may return per-BONE numbers — a
+   * severed arm runs its own clock — but a skinned mesh has no per-bone
+   * material to fade, and the pieces a map describes are drawn by the prim path
+   * anyway. So a map collapses to its strongest value: whatever is going, the
+   * body goes with it, which is right for the case that produces one (a corpse
+   * whose limbs are ahead of it) and harmless for the case that does not.
+   */
+  private dissolve(ent: EntityInst, inst: AvatarInst): void {
+    const drive = this.views[ent.defName]?.fade
+    if (drive === undefined) return
+    const out = drive(ent)
+    // Solid, and cheap to say so — the answer for nearly every body at nearly
+    // every moment. Nothing is written unless this avatar has already paid for
+    // its own materials.
+    if (out === null) {
+      if (inst.dissolve !== null) for (const u of inst.dissolve.uniforms) u.value = 1
+      return
+    }
+    let f = 1
+    if (typeof out === 'number') f = out
+    else for (const v of Object.values(out)) if (v < f) f = v
+    if (f >= 1) {
+      if (inst.dissolve !== null) for (const u of inst.dissolve.uniforms) u.value = 1
+      return
+    }
+    inst.dissolve ??= makeDissolvable(inst.vrm.scene)
+    for (const u of inst.dissolve.uniforms) u.value = f
   }
 
   private async bind(world: SimWorld, ent: EntityInst, skin: AvatarSkin): Promise<void> {
@@ -830,6 +923,7 @@ export class AvatarSync {
       faceFix: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), skin.faceYaw ?? 0),
       faceYaw: skin.faceYaw ?? 0,
       hipOffsetY,
+      dissolve: null,
     })
     this.scene.add(vrm.scene)
   }

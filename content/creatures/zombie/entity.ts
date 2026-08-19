@@ -41,6 +41,7 @@ import {
   type PlayerState,
 } from '@schizo/body'
 import { reportDeath } from '../waves'
+import { CORPSE_LINGER, DOLL_PART_NAMES, LIMB_LINGER, retire, retireTotal } from '../corpse'
 import {
   HORDE_LOD,
   HORDE_POP,
@@ -120,21 +121,6 @@ const ARM_LATERAL = 0.6
 // half is only ever the CLOCK: nothing here moves a body to hide it, so a
 // corpse lies exactly where it fell for as long as it is visible.
 
-/** m/s below which a thing counts as having LANDED. Generous: a corpse on a
- *  slope creeps, and waiting for a true zero means waiting forever. */
-const REST_SPEED = 0.4
-/** Ticks a corpse lies where it fell before it goes. 5 s — long enough to
- *  read what you did to it, short enough that a firefight does not leave a
- *  field of them. */
-export const CORPSE_LINGER = 300
-/** …and for a limb, which is smaller, more numerous, and less interesting to
- *  look at once it has stopped moving. */
-export const LIMB_LINGER = 180
-/** Ticks the dissolve itself takes. Slow enough not to read as a pop, quick
- *  enough that the body is gone before you have looked back at it. Exported
- *  because `view.ts` divides by it to get the 0..1 the renderer wants, and
- *  two copies of a fade length is a fade that ends twice. */
-export const FADE_TICKS = 96
 /**
  * Damage one limb absorbs before it comes off.
  *
@@ -439,42 +425,6 @@ const octantOf = (fwd: number, right: number): number => {
   return right >= 0 ? 3 : 5
 }
 
-/**
- * LAND, LIE, GO — one beat of a thing's retirement, for one set of parts.
- *
- * Returns the advanced counter. The caller owns where it is stored, which is
- * the only difference between a corpse (one counter on the state) and a
- * severed limb (one per joint) — the arithmetic is identical, so it is
- * written once.
- *
- * The counter only advances while the parts are SLOW, which is what makes
- * "after it lands" the trigger rather than "after it was killed": a body
- * still rolling down a bank, or one a truck is shunting, holds at 0 and its
- * five seconds start when it comes to rest.
- *
- * The sim half is ONLY the clock. Nothing here moves or hides a body — the
- * dissolve is `view.ts`'s, off these same counters — so a corpse lies exactly
- * where it fell for as long as it is visible, and what this returns is the one
- * number both halves read.
- */
-function retire(ctx: Ctx, parts: readonly string[], t: number, linger: number): number {
-  // Past the fade there is nothing left to time; the caller decides what
-  // becoming invisible means for its kind of thing.
-  if (t > linger + FADE_TICKS) return t
-  let fastest = 0
-  for (const name of parts) {
-    const v = ctx.part(name).velocity()
-    const sp = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
-    if (sp > fastest) fastest = sp
-  }
-  // Still moving: it has not landed, so nothing is counting yet.
-  if (t === 0 && fastest > REST_SPEED * REST_SPEED) return 0
-  return t + 1
-}
-
-/** Every doll part, once, at module scope — the corpse sinks all of them and
- *  the list is the framework's rather than a copy of it here. */
-const DOLL_PART_NAMES: readonly string[] = Object.keys(dollParts())
 
 export default defineEntity({
   // Non-holder replicas puppet the whole doll from the hub's stream, exactly
@@ -735,7 +685,7 @@ export default defineEntity({
       // overwritten before the step. This runs AFTER `driveDoll` for exactly
       // that reason; it is the documented contract for these mutators
       // ("re-derive it every tick from replicated state"), not a fight with it.
-      if (t > LIMB_LINGER + FADE_TICKS) {
+      if (t > retireTotal(LIMB_LINGER)) {
         for (const name of parts) {
           const cap = ctx.part(name)
           cap.setCollisionGroups(DOLL_GROUP, 0)
@@ -785,7 +735,7 @@ export default defineEntity({
         // Faded out and out of the world. A whole entity CAN retire itself, so
         // a corpse does not need the limb's sleep-and-hold: it stops costing
         // anything at all, which is the actual saving here.
-        if (st.gone > CORPSE_LINGER + FADE_TICKS) ctx.despawn()
+        if (st.gone > retireTotal(CORPSE_LINGER)) ctx.despawn()
       }
       return
     }
