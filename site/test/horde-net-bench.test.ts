@@ -1,8 +1,9 @@
 import { describe, it } from 'vitest'
 import { Registry, TICK_RATE, qIdent, type SpawnSubmitter, type V3 } from '@schizo/engine'
-import { createHub, type Hub } from '@schizo/server'
+import { createHub } from '@schizo/server'
 import { Mirror } from '@schizo/server/testkit'
 import { defs } from '../manifest.sim'
+import { tapLanes } from './lag-pipe'
 
 /**
  * THE NET BENCH — the match-mode sibling of `horde-bench.test.ts`, and the
@@ -52,24 +53,6 @@ const bootstrap = (s: SpawnSubmitter): void => {
  *  are disjoint at the default radii, so the filter has something to filter. */
 const SPAWNS: Record<number, V3> = { 1: [0, 3, 0], 2: [120, 3, 120] }
 
-interface Lane {
-  bytes: number
-}
-
-/** Wrap hub.connection so every client's BINARY downstream is counted. */
-const tapLanes = (hub: Hub): Lane[] => {
-  const lanes: Lane[] = []
-  const orig = hub.connection.bind(hub)
-  ;(hub as { connection: Hub['connection'] }).connection = (send, close) => {
-    const lane: Lane = { bytes: 0 }
-    lanes.push(lane)
-    return orig((data) => {
-      if (typeof data !== 'string') lane.bytes += data.byteLength
-      send(data)
-    }, close)
-  }
-  return lanes
-}
 
 const run = async (interest: boolean) => {
   const hub = await createHub({

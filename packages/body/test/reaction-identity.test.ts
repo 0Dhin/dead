@@ -14,6 +14,13 @@ import type { DollState, PlayerState } from '../src'
 
 const PAWN = 2
 
+/** Every part of the doll — the launch can surface on any of them, and it
+ *  lands on whichever is furthest down the longest joint chain. */
+const DOLL_PARTS = [
+  'pelvis', 'torso', 'head', 'armL', 'armR', 'foreArmL', 'foreArmR',
+  'thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR',
+]
+
 const mk = async (): Promise<SimWorld> => {
   const registry = new Registry()
   registerAll(registry)
@@ -115,4 +122,42 @@ describe('mortal collapse', () => {
     expect(chest, 'the mortal beat presses the wound').toBeGreaterThan(0.35)
     expect(head, 'a headshot is let go, not acted').toBeLessThan(chest * 0.75)
   }, 60_000)
+
+  it('a MOVING body killed by a headshot collapses — it does not launch', async () => {
+    // The bug HEADSHOT_DRAIN exists for. A head-zone death used to drop the
+    // drain to a literal 0, which takes world.ts's `relax` path (stiffness
+    // 1e-9, damping 0) and frees every joint on the death tick. Standing
+    // still that is fine — it is why the test above never caught it. Carrying
+    // forward momentum into a free 13-box chain with hard angular limits, the
+    // solver pops on ground contact: measured on the shipped zombie, 7 of 8
+    // seeds launched, worst 160.9 m/s with a part 3.20 m up half a second
+    // after the corpse landed. That is the "body flew away for no reason"
+    // report. WALKING is the whole point of this fixture — do not neutralise
+    // the input to make it faster.
+    const peak = async (point: (c: V3) => V3): Promise<number> => {
+      const world = await mk()
+      world.setInput(1, { ...neutralInput(), move: [0, 0, -1] })
+      for (let t = 0; t < 60; t++) world.step() // up to walking speed
+      const ent = world.entities.get(PAWN)!
+      const c0 = world.bodies.get(ent.partIds.get('body')!)!.currPos
+      world.step([hitOp(902, point([c0[0], c0[1], c0[2]]), 10, 500)])
+      let fastest = 0
+      for (let t = 0; t < 200; t++) {
+        world.step()
+        for (const name of DOLL_PARTS) {
+          const v = world.bodies.get(ent.partIds.get(name)!)!.rb.linvel()
+          fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z))
+        }
+      }
+      return fastest
+    }
+    const head = await peak((c) => [c[0], c[1] + 0.7, c[2] + 0.1])
+    const chest = await peak((c) => [c[0], c[1] + 0.35, c[2] + 0.3])
+    // A body dropped at a walk tops out around its own fall speed. The bar is
+    // an ORDER of magnitude under the blowup, not a tight fit: what is being
+    // pinned is "no solver pop", and a pop is never marginal — it is 60+ m/s
+    // or it is nothing.
+    expect(head, 'a headshot corpse does not launch').toBeLessThan(12)
+    expect(chest, 'and neither does a body-shot one').toBeLessThan(12)
+  }, 120_000)
 })

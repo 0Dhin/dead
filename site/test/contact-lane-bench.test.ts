@@ -1,8 +1,9 @@
 import { describe, it } from 'vitest'
 import { Registry, TICK_RATE, neutralInput, qIdent, type SpawnSubmitter, type V3 } from '@schizo/engine'
-import { createHub, type Hub } from '@schizo/server'
+import { createHub } from '@schizo/server'
 import { Mirror } from '@schizo/server/testkit'
 import { defs } from '../manifest.sim'
+import { tapLanes } from './lag-pipe'
 
 /**
  * WHAT THE CONTACT LANE COSTS ON THE REAL DOLL (ADR 0031).
@@ -52,28 +53,6 @@ const bootstrap = (s: SpawnSubmitter): void => {
   s.spawn('ground', [0, 0, 0], qIdent(), 0)
 }
 
-interface Lane {
-  bytes: number
-  packets: number
-}
-
-/** Wrap hub.connection so every client's BINARY downstream is counted. */
-const tapLanes = (hub: Hub): Lane[] => {
-  const lanes: Lane[] = []
-  const orig = hub.connection.bind(hub)
-  ;(hub as { connection: Hub['connection'] }).connection = (send, close) => {
-    const lane: Lane = { bytes: 0, packets: 0 }
-    lanes.push(lane)
-    return orig((data) => {
-      if (typeof data !== 'string') {
-        lane.bytes += data.byteLength
-        lane.packets++
-      }
-      send(data)
-    }, close)
-  }
-  return lanes
-}
 
 const run = async (players: number, pawnRate: number | false, trimPose = false) => {
   const hub = await createHub({

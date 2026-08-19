@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { Registry } from '@schizo/engine'
 import { RUN_AHEAD_TICKS, decodeClientMsg } from '@schizo/engine/net'
-import { createHub, type Hub, type HubConnection } from '@schizo/server'
+import { createHub, type Hub } from '@schizo/server'
 import { entities } from '../../packages/engine/test/fixtures'
-import { LagClient, lcg, type Timed } from './lag-pipe'
+import { buildPipe, type LagClient, type PipeSpec } from './lag-pipe'
 
 /**
  * THE REAL INTERNET, headlessly (protocol v9, ADR 0030). Every other online
@@ -27,7 +27,6 @@ import { LagClient, lcg, type Timed } from './lag-pipe'
  * it), which is what a real TCP websocket does too.
  */
 
-const MS = 1000 / 60
 /** Convergence grace before measuring: seed + a few feedback cycles. */
 const GRACE_FRAMES = 300 // 5 s
 const MEASURE_FRAMES = 600 // 10 s
@@ -65,7 +64,7 @@ const blankMeasure = (): Measure => ({
 
 /** A hub + N lag-piped clients on one deterministic wall clock. */
 async function boot(
-  specs: Array<{ rtt: number; jitter?: number; seed?: number }>,
+  specs: PipeSpec[],
   opts: { pawnRate?: number | false } = {},
 ): Promise<{
   hub: Hub
@@ -83,69 +82,30 @@ async function boot(
     },
     log: () => {},
   })
-  let wall = 0
-  const clients: LagClient[] = []
-  const conns: HubConnection[] = []
-  const toClient: Timed[][] = []
-  const reps: Measure[] = []
+  const reps: Measure[] = specs.map(() => blankMeasure())
   let measuring = false
 
-  for (const spec of specs) {
-    const rand = spec.jitter ? lcg(spec.seed ?? 7) : null
-    const c = new LagClient(registry, spec.rtt / 2, rand, spec.jitter ?? 0)
-    const inbox: Timed[] = []
-    const idx = clients.length
-    conns.push(
-      hub.connection(
-        (data) => {
-          // Weigh the binary lanes at the hub's send, before the pipe: this
-          // is what the hub chose to put on the wire for THIS client.
-          if (measuring && typeof data !== 'string') reps[idx].bytesDown += data.byteLength
-          inbox.push({
-            at: wall + spec.rtt / 2 + (rand ? rand() * (spec.jitter ?? 0) : 0),
-            data: typeof data === 'string' ? data : new Uint8Array(data),
-          })
-        },
-        () => {},
-      ),
-    )
-    toClient.push(inbox)
-    clients.push(c)
-    reps.push(blankMeasure())
-    await c.boot(wall)
-  }
-
-  const deliver = (): void => {
-    for (let i = 0; i < clients.length; i++) {
-      const c = clients[i]
-      while (c.toHub.length && c.toHub[0].at <= wall) {
-        const { data } = c.toHub.shift()!
-        if (typeof data === 'string' && measuring) {
-          const msg = decodeClientMsg(data)
-          if (msg.t === 'input') {
-            reps[i].frames++
-            if (msg.tick <= hub.world.tick) {
-              reps[i].lateFrames++
-              reps[i].lateSum += hub.world.tick - msg.tick + 1
-            }
-          }
+  const { clients, stepFrame, wallNow } = await buildPipe(hub, registry, specs, {
+    hooks: {
+      // Weigh the binary lanes at the hub's SEND, before the pipe: this is
+      // what the hub chose to put on the wire for this client, undelayed.
+      onSend: (idx, data) => {
+        if (measuring && typeof data !== 'string') reps[idx].bytesDown += data.byteLength
+      },
+      // Input-frame arrival, judged against the hub's own clock — the ADR
+      // 0030 signal this whole suite exists to keep positive.
+      onClientMsg: (i, data) => {
+        if (typeof data !== 'string' || !measuring) return
+        const msg = decodeClientMsg(data)
+        if (msg.t !== 'input') return
+        reps[i].frames++
+        if (msg.tick <= hub.world.tick) {
+          reps[i].lateFrames++
+          reps[i].lateSum += hub.world.tick - msg.tick + 1
         }
-        conns[i].message(data)
-      }
-      const inbox = toClient[i]
-      while (inbox.length && inbox[0].at <= wall) {
-        c.receive(wall, inbox.shift()!.data)
-      }
-    }
-  }
-
-  const stepFrame = (): void => {
-    wall += MS
-    deliver()
-    for (const c of clients) c.frame(wall)
-    deliver()
-    hub.pump(wall)
-  }
+      },
+    },
+  })
 
   const measure = (frames: number, inputs: (c: LagClient, i: number) => void): Measure[] => {
     for (const c of clients) {
@@ -172,7 +132,7 @@ async function boot(
     return reps
   }
 
-  return { hub, clients, stepFrame, measure, wallNow: () => wall }
+  return { hub, clients, stepFrame, measure, wallNow }
 }
 
 /** Walking + continuous mouse-look — the input shape that exposed the bug

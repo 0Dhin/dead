@@ -1,48 +1,47 @@
-# NEXT — pick up here (2026-08-17 end of day)
+# NEXT — pick up here (2026-08-18)
 
-Shipped today: `main` is at `5465085`, 11 commits, deployed to
-deadaxe.com. All three gates green at CONTENT `04fc376a0984f3fc`.
-STATUS.md describes what landed; this file is only what is LEFT.
+`main` is at `5465085`, deployed to deadaxe.com. Branch `dev` is 3 commits
+ahead, **unpushed**, plus the uncommitted review round below; the working
+tree stamps `c3f177fa39f4cb0d`. STATUS.md describes what landed; this file
+is only what is LEFT.
 
-## 1. Four review findings still unapplied (the top one is a live regression)
+**Everything remaining on this page needs EYES, not code.**
 
-The 8-angle review returned 10 verified findings; five landed in
-`5856a3d`, these four did not.
+## 1. ~~Four review findings~~ — ALL FOUR LANDED (2026-08-18)
 
-- [ ] **PART_SNAP_M strobes ballistic ragdolls — fix first.** The
-      per-part snap (`world.ts`, the `partSnap` line in
-      `deriveRemoteState`) fires on ANY part segment over 1 m, but honest
-      whole-body ballistic motion (a zombie hit by the truck at ~21 m/s,
-      a long fall) moves every part >1 m per 50 ms segment on the 20 Hz
-      lane while the root stays under its 2 m teleport bound. Result:
-      remote hub-owned ragdolls step at raw sample rate instead of
-      interpolating. **This is live now** (it does not depend on
-      `trimPose`). The fix is to classify on the part's motion RELATIVE
-      to the root's — a limb the hub re-laid moves while the root does
-      not; a flying body moves *with* it. Also: a metres-on-a-character
-      constant belongs to the body and should scale with ADR 0007 sizes,
-      not sit flat in `world.ts` (docs/conventions.md).
-      → needs a CONTENT restamp.
-- [ ] **`PAWN_RATE` parsing accepts garbage** (`site/server.ts`). A typo
-      (`PAWN_RATE=full`) becomes NaN and silently disables the contact
-      lane while the operator believes they set a rate — any A/B
-      conclusion from that session is inverted. `PAWN_RATE=0` clamps to
-      FULL rate hub-side. Validate `Number.isFinite && >= 1`, fail loudly.
-- [ ] **The lag pipe's HUB half is still duplicated.** `lag-pipe.ts`
-      extracted the client (`LagClient`), but the `Timed` inboxes, the
-      FIFO `deliver` loop and `stepFrame` ordering are hand-copied
-      between `net-latency.test.ts` and `close-quarters.test.ts` — and
-      they have ALREADY diverged (close-quarters pays loss/RTO on the
-      downstream, net-latency computes delivery inline and never does).
-      Two suites claiming the same transport are testing different ones.
-      Move the boot/deliver/stepFrame builder into `lag-pipe.ts`. Also
-      `contact-lane-bench.test.ts`'s `tapLanes` duplicates
-      `horde-net-bench.test.ts`'s verbatim — share one helper.
-- [ ] **ADR 0032's own checklist item is unclosed.** The ADR promises the
-      narrowed D5 scope is "restated in the test and in docs/RULES.md".
-      RULES.md was updated; `server/test/parity.test.ts` was not — grep
-      it for `trimPose`/`0032` and you get nothing. A comment block by
-      the suite header closes it.
+The 8-angle review's last four are in. `npm test` 891 green across six
+suites, typecheck + check clean, goldens unmoved, and this tree stamps
+**`c3f177fa39f4cb0d`**.
+
+- [x] **PART_SNAP_M is root-relative, on both call sites.** A part is judged
+      on its segment relative to its ROOT's, not its own length — a limb the
+      hub re-laid moves while its root does not, a body in flight moves with
+      it. The gate also scales with the body now (ADR 0007 `heightFactor`),
+      so a giant's limbs stop reading as teleports for being big. Local-lane
+      classification moved out of the per-body hot loop into `classifySnaps`
+      behind a one-compare pre-gate. Four cases in `teleport-snap.test.ts`,
+      each verified to fail against the old classifier.
+      → [ADR 0034's addendum](docs/decisions/0034-a-local-teleport-snaps-the-render-window.md)
+      records where the win actually lands: the PUPPET lane gains most (its
+      2 m root bound leaves ballistic bodies under it), the local lane less
+      (at 60 Hz a root usually trips its own gate when its limbs do, and a
+      root teleport must still condemn the assembly). **Not watched.**
+- [x] **`PAWN_RATE` is validated** (`site/server.ts`). `PAWN_RATE=full` threw
+      NaN through `Math.max(1, NaN)` into `tick % NaN === 0`, which is false
+      forever — the lane silently OFF while the operator believed it set. Both
+      traps now refuse loudly at parse: non-finite, and `0` (which clamped to
+      the FASTEST rate while reading like "none").
+- [x] **The lag pipe's hub half is shared.** `buildPipe` in `lag-pipe.ts` now
+      owns the inboxes, the FIFO deliver loop and stepFrame ordering, with
+      optional hooks for the suite that measures bytes and input lateness. The
+      divergence is closed in the right direction: both suites use
+      `LagClient.delay()`, so the downstream pays the same jitter AND loss the
+      upstream does. net-latency's numbers are unchanged by it (its loss is 0,
+      so the RNG draw count matches) — verified by the suite still passing on
+      its own thresholds. `tapLanes` is shared by both benches.
+- [x] **ADR 0032's checklist item is closed.** `parity.test.ts` carries the
+      D5 scope note: parity is claimed for the op and input lanes, and a
+      trimmed replica hashes differently from the hub by construction.
 
 ## 2. The one human check that gates ADR 0032
 
