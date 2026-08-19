@@ -19,7 +19,7 @@ export default makeZombie({
   LUNGE_SPEED: 7.2,
   LIMB_HP: 18,
   SLACK_ARMS: 0.35,
-  // Past `retireTotal(CORPSE_LINGER)` = 396, and that is the constraint rather
+  // Past `retireTotal(CORPSE_LINGER)` = 186, and that is the constraint rather
   // than a taste: `dollCrash` takes this as `deadTicks`, and at the deadline
   // `packages/body/src/doll.ts` FULL-HEALS the body and stands it up. The old
   // value (480) sat inside the corpse clock, so the moment the shared

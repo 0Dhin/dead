@@ -4,6 +4,7 @@ import type { RigDef, Views } from '../def'
 import { morphRig } from './rig/morph'
 import { applyAvatarDissolve } from './cel'
 import { WIELD_BONE, type AttachFrame, type RigRenderer } from './rig'
+import { groanYellIds } from './fx'
 
 /**
  * VRM avatars (ViewDef.avatar): a skinned humanoid draped over the POSED
@@ -40,6 +41,10 @@ export interface AvatarSkin {
   /** Optional clip bank (animlib.glb). Mixamo-rest bake, then clipAction
    *  on the raw skeleton (yexzu). Normalized T-pose is what put arms up. */
   clips?: string
+  /** Extra metres on the CLIP hip sit. Negative drops the mesh onto the
+   *  floor — Mixamo idle/walk sit above the capsule sole. Doll retarget
+   *  keeps the measured offset. */
+  hipFit?: number
   /** Manual TRIM on the measured gear fit (see `measureGearScale`), for the
    *  case the measurement cannot cover: how far a pack stands off a back is
    *  set by torso DEPTH, and no humanoid bone reports it, so the fit borrows
@@ -108,10 +113,20 @@ const WALK_OFF = 0.16 // m/s — hysteresis so a stagger does not pop idle
 const WALK_REF = 1.15 // m/s the walk clip was authored at (normal shamble)
 const YAW_BLEND = 10 // 1/s toward pelvis yaw — snap was the turn hitch
 const SWIPE_ACTION = 1 // zombie-brain triggerAnim(1) on the landed swipe
+const YELL_ACTION = 3 // tank/super first gaze — 2 is death
+const YELLERS: Record<string, true> = { 'zombie-tank': true, 'zombie-super': true }
+const PLANT_BLEND = 8 // 1/s — kill hover without following every toe flick
 
 /** Idle↔walk with hysteresis. Exported so the threshold cannot drift silently. */
 export function zombieMoving(speed: number, was: boolean): boolean {
   return was ? speed > WALK_OFF : speed > WALK_ON
+}
+
+/** Drop so the stance ankle sits on the sole. Mixamo walk bends the knees;
+ *  rotation-only clips keep standing hips, so the feet hang in the air. */
+export function clipFootPlant(minFootY: number, soleY: number, ankleY: number): number {
+  const gap = minFootY - (soleY + ankleY)
+  return gap > 0 ? gap : 0
 }
 
 /** Animlib writes TRS on every bone. Positions/scales are the source
@@ -161,7 +176,7 @@ const loadClipBank = (src: string): Promise<THREE.AnimationClip[]> => {
       const gltf = await new GLTFLoader().loadAsync(src)
       gltf.scene.updateMatrixWorld(true)
       return (gltf.animations ?? [])
-        .filter((c) => /VRM\|Zombie(?:IdleLoop|WalkFwd|Scratch)|VRM\|MeleeHook@|ZombieRise|ZombieWalk2/.test(c.name))
+        .filter((c) => /VRM\|Zombie(?:IdleLoop|WalkFwd|Scratch)|ZombieRise|ZombieWalk2|ZombieWalk@|ZombieYell/.test(c.name))
         .map((c) => retargetLibClip(c, gltf.scene))
     })()
     hit.catch(() => clipBank.delete(src))
@@ -502,6 +517,14 @@ interface AvatarInst {
    * its selection box, and holds its gun below its hand" all were.
    */
   hipOffsetY: number
+  /** hipOffsetY measured on the RAW hips, plus skin.hipFit. Add to pelvis. */
+  clipHipY: number
+  /** Clip hip world-Y minus body centre. Capsule Y, not the bobbing pelvis. */
+  clipSitY: number
+  /** Bind-pose ankle above mesh sole. Foot bone is not the sole. */
+  ankleY: number
+  /** Smoothed stance-foot drop. Rotation-only walk leaves hips standing. */
+  plantY: number
   mixer: THREE.AnimationMixer | null
   clips: THREE.AnimationClip[] | null
   action: THREE.AnimationAction | null
@@ -1050,6 +1073,35 @@ export class AvatarSync {
       const limit = d.capsuleHeight * 0.25
       hipOffsetY = Number.isFinite(raw) ? Math.max(-limit, Math.min(limit, raw)) : 0
     }
+    // Clips drive RAW hips. The offset above is from the normalized proxy —
+    // seating raw with it leaves them hovering. Measure the raw sit too.
+    let clipHipY = hipOffsetY + (skin.hipFit ?? 0)
+    const rawHips = vrm.humanoid.getRawBoneNode?.('hips')
+    if (rawHips && Number.isFinite(fitted.min.y)) {
+      const rawHip = new THREE.Vector3()
+      rawHips.getWorldPosition(rawHip)
+      const d = deriveBodyDims(ent.morph)
+      const pelvisPivotY = (rigDef.bones.pelvis?.pivot[1] ?? 0) * d.heightFactor
+      const raw = rawHip.y - fitted.min.y - (d.capsuleHalf + pelvisPivotY)
+      const limit = d.capsuleHeight * 0.25
+      if (Number.isFinite(raw)) {
+        clipHipY = Math.max(-limit, Math.min(limit, raw)) + (skin.hipFit ?? 0)
+      }
+    }
+    // Rest pelvis is bodyY + pivot. Clips must sit on THAT, not the live
+    // pelvis — gait bobY is still written on the prim and would bounce the
+    // whole mesh (and walk the drawn skull out of the head hit band).
+    const sitDims = deriveBodyDims(ent.morph)
+    const sitPivot = (rigDef.bones.pelvis?.pivot[1] ?? 0) * sitDims.heightFactor
+    const clipSitY = clipHipY + sitPivot
+    let ankleY = 0.05
+    const bindFoot = destBone(vrm, 'leftFoot') ?? destBone(vrm, 'rightFoot')
+    if (bindFoot && Number.isFinite(fitted.min.y)) {
+      const fy = new THREE.Vector3()
+      bindFoot.getWorldPosition(fy)
+      const a = fy.y - fitted.min.y
+      if (Number.isFinite(a) && a > 0.01 && a < 0.2) ankleY = a
+    }
     vrm.scene.traverse((o) => { o.frustumCulled = false })
     stripEraseMeshes(vrm.scene)
     vrm.scene.userData.schizoAvatar = 1
@@ -1088,6 +1140,10 @@ export class AvatarSync {
       faceFix: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), skin.faceYaw ?? 0),
       faceYaw: skin.faceYaw ?? 0,
       hipOffsetY,
+      clipHipY,
+      clipSitY,
+      ankleY,
+      plantY: 0,
       mixer: null,
       clips: null,
       action: null,
@@ -1203,8 +1259,8 @@ export class AvatarSync {
   }
 
   private walkClip(id: number, clips: THREE.AnimationClip[]): THREE.AnimationClip | undefined {
-    const re = id & 1 ? /ZombieWalk2/ : /VRM\|ZombieWalkFwd/
-    return clips.find((c) => re.test(c.name)) ?? clips.find((c) => /VRM\|ZombieWalkFwd|ZombieWalk2/.test(c.name))
+    const walks = clips.filter((c) => /VRM\|ZombieWalkFwd|ZombieWalk2|ZombieWalk@/.test(c.name))
+    return walks.length ? walks[id % walks.length] : undefined
   }
 
   private driveClips(world: SimWorld, ent: EntityInst, inst: AvatarInst, dt: number): void {
@@ -1215,19 +1271,31 @@ export class AvatarSync {
       ? Math.hypot(rec.currPos[0] - rec.prevPos[0], rec.currPos[2] - rec.prevPos[2]) / DT
       : 0
     inst.moving = zombieMoving(speed, inst.moving)
-    const windup = (ent.state as { windup?: number }).windup ?? 0
     if (inst.seenActionSeq < 0) inst.seenActionSeq = ent.animActionSeq
     const swiped = ent.animActionSeq !== inst.seenActionSeq && ent.animAction === SWIPE_ACTION
+    const yelled = (
+      (ent.animActionSeq !== inst.seenActionSeq && ent.animAction === YELL_ACTION)
+      || groanYellIds.delete(ent.id)
+    ) && !!YELLERS[ent.defName]
     inst.seenActionSeq = ent.animActionSeq
 
-    const oneshot = inst.playing === 'rise' || inst.playing === 'attack'
-    const holding = !!(oneshot && inst.action && inst.action.time < inst.action.getClip().duration - CLIP_FADE)
+    const oneshot = inst.playing === 'rise' || inst.playing === 'attack' || inst.playing === 'yell'
+    const clipDur = inst.action ? inst.action.getClip().duration : 0
+    const yellHold = inst.playing === 'yell' && inst.action !== null && inst.action.time < 0.9 && !inst.moving
+    const holding = inst.playing === 'yell'
+      ? yellHold
+      : !!(oneshot && inst.action && inst.action.time < clipDur - CLIP_FADE)
 
     if (!holding) {
-      if (swiped || (windup > 0 && inst.playing !== 'attack')) {
-        const attack = inst.clips.find((c) => /VRM\|MeleeHook@/.test(c.name))
-          ?? inst.clips.find((c) => /VRM\|ZombieScratch/.test(c.name))
+      if (swiped) {
+        // Scratch is the zombie claw. MeleeHook is a boxing punch — looked like a fighter.
+        // Only on the landed swipe (they're at reach, usually stopped). Windup stays walk
+        // so a 1.8 s scratch does not ice-skate the close-in.
+        const attack = inst.clips.find((c) => /VRM\|ZombieScratch/.test(c.name))
         if (attack) this.fadeTo(inst, attack, 'attack', false)
+      } else if (yelled) {
+        const yell = inst.clips.find((c) => /ZombieYell/.test(c.name))
+        if (yell) this.fadeTo(inst, yell, 'yell', false)
       } else if (!inst.risen && !inst.moving) {
         const rise = inst.clips.find((c) => /ZombieRise/.test(c.name))
         inst.risen = true
@@ -1247,7 +1315,7 @@ export class AvatarSync {
     }
 
     const wantScale = inst.playing === 'walk'
-      ? Math.min(1.55, Math.max(0.75, speed / WALK_REF))
+      ? Math.min(1.7, Math.max(0.8, speed / WALK_REF))
       : 1
     inst.gaitScale += (wantScale - inst.gaitScale) * Math.min(1, dt * 3)
     if (inst.action) inst.action.timeScale = inst.playing === 'walk' ? inst.gaitScale : 1
@@ -1275,10 +1343,39 @@ export class AvatarSync {
       const seated = world.ownerSeatOf(ent) !== null
       const onLegs = seated ? 0 : 1 - this.rig.ragdollBlendOf(ent.id)
       this.vA.setFromMatrixPosition(pelvis)
-      this.vA.y += inst.hipOffsetY * onLegs
+      // XZ from the posed pelvis; Y from the capsule. Prim bobY is ~8 cm
+      // at walk and the clip already has its own weight shift.
+      this.vA.y = rec
+        ? rec.currPos[1] + inst.clipSitY * onLegs
+        : this.vA.y + inst.clipHipY * onLegs
       this.mA.copy(hips.parent.matrixWorld).invert()
       hips.position.copy(this.vA.applyMatrix4(this.mA))
       hips.updateMatrixWorld()
+      // Rotation-only walk keeps standing hips + bent knees. Drop until the
+      // stance ankle sits on the capsule sole. Skip rise — that clip is a lie-down.
+      if (rec && inst.playing !== 'rise' && onLegs > 0) {
+        let minFoot = Infinity
+        for (const name of ['leftFoot', 'rightFoot'] as const) {
+          const foot = destBone(inst.vrm, name)
+          if (!foot) continue
+          foot.getWorldPosition(this.vA)
+          if (this.vA.y < minFoot) minFoot = this.vA.y
+        }
+        if (Number.isFinite(minFoot)) {
+          const sole = rec.currPos[1] - deriveBodyDims(ent.morph).capsuleHalf
+          const want = clipFootPlant(minFoot, sole, inst.ankleY)
+          inst.plantY += (want - inst.plantY) * Math.min(1, PLANT_BLEND * dt)
+          if (inst.plantY > 1e-4) {
+            hips.getWorldPosition(this.vA)
+            this.vA.y -= inst.plantY
+            this.mA.copy(hips.parent.matrixWorld).invert()
+            hips.position.copy(this.vA.applyMatrix4(this.mA))
+            hips.updateMatrixWorld()
+          }
+        }
+      } else {
+        inst.plantY = 0
+      }
     }
     inst.vrm.update(dt)
   }

@@ -355,7 +355,12 @@ export class FootstepFX {
  * from nearby zombies' positions on a timer. No per-entity emitters —
  * scans the world for the nearest zombies and plays from their position.
  * Total nodes: 6, not 200.
+ *
+ * Tank/super ids go in `groanYellIds` so AvatarSync can play ZombieYell
+ * on the same beat (view-only; groans were already unsynced).
  */
+export const groanYellIds = new Set<number>()
+
 export class GroanFX {
   private pool: Array<{ holder: THREE.Group; sound: THREE.PositionalAudio }> = []
   private buffers: (AudioBuffer | null)[] = []
@@ -384,38 +389,40 @@ export class GroanFX {
   }
 
   /**
-   * Call each frame. Scans for nearby zombies (defName 'zombie') within
+   * Call each frame. Scans for nearby zombies (any `zombie*` def) within
    * 30m and plays a groan from one of their positions every ~2-4 seconds.
    */
   update(dt: number, listenerPos: THREE.Vector3, entities: Iterable<{ id: number; defName: string; partIds: Map<string, number> }>, bodies: Map<number, { currPos: V3 }>): void {
     if (this.buffers.length === 0) return
     this.timer += dt
-    // Base interval 3s, shorter when more zombies nearby (more = more groans)
     const interval = 3.5
     if (this.timer < interval) return
     this.timer = 0
 
-    // Find up to 3 nearby zombies within 30m
-    const nearby: V3[] = []
+    const nearby: { id: number; pos: V3; yeller: boolean }[] = []
     for (const ent of entities) {
-      if (ent.defName !== 'zombie') continue
+      if (!ent.defName.startsWith('zombie')) continue
       const bodyId = ent.partIds.values().next().value
       if (bodyId === undefined) continue
       const rec = bodies.get(bodyId)
       if (!rec) continue
       const dx = rec.currPos[0] - listenerPos.x
       const dz = rec.currPos[2] - listenerPos.z
-      const dist = Math.hypot(dx, dz)
-      if (dist < 30) nearby.push(rec.currPos)
-      if (nearby.length >= 3) break
+      if (Math.hypot(dx, dz) < 30) {
+        nearby.push({
+          id: ent.id,
+          pos: rec.currPos,
+          yeller: ent.defName === 'zombie-tank' || ent.defName === 'zombie-super',
+        })
+      }
     }
     if (nearby.length === 0) return
 
-    // Play 1-2 groans from random nearby zombies
     const count = Math.min(nearby.length, 1 + (Math.random() < 0.4 ? 1 : 0))
     for (let i = 0; i < count; i++) {
-      const pos = nearby[Math.floor(Math.random() * nearby.length)]
-      this.play(pos)
+      const pick = nearby[Math.floor(Math.random() * nearby.length)]
+      this.play(pick.pos)
+      if (pick.yeller) groanYellIds.add(pick.id)
     }
   }
 

@@ -206,13 +206,13 @@ describe('zombie (behavior, solo)', () => {
     for (let t = 0; t < 60; t++) world.step() // settle on its feet
 
     const p = posOf(world, z)
-    // Head zone: > 0.55 × capsuleHalf above center (damage.ts vocabulary).
+    // Hunched clip skull sits around ly 0.35. Old 0.55 was air above it.
     world.step([
       {
         seq: 900,
         op: {
           t: 'hit', target: z, part: 'body',
-          point: [p[0], p[1] + 0.6, p[2]], dir: [0, 0, -1],
+          point: [p[0], p[1] + 0.32, p[2]], dir: [0, 0, -1],
           amount: 50, impulse: 10, kind: 'bullet', source: 0,
         },
       },

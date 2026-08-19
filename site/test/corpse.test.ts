@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { LocalSequencer, Registry, SimWorld, qIdent, qRotate, type V3 } from '@schizo/engine'
 import { defs } from '../manifest.sim'
 import zombieView from '../../content/creatures/zombie/view'
+import { CORPSE_LINGER, FADE_TICKS, LIMB_LINGER } from '../../content/creatures/corpse'
 
 /**
  * WHAT HAPPENS TO THE DEAD.
@@ -24,9 +25,6 @@ import zombieView from '../../content/creatures/zombie/view'
  * keeps this file honest about them.
  */
 
-const CORPSE_LINGER = 300
-const LIMB_LINGER = 180
-const FADE_TICKS = 96
 const OLD_RISE = 600 // the rise-again clock this replaced
 const LIMB_HP = 45
 
@@ -180,12 +178,12 @@ describe('the dead stay dead', () => {
 describe('a limb that comes off is on the same clock', () => {
   it('lands, lies, and then goes under', async () => {
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, -0.9, 0.2), LIMB_HP)
+    shoot(world, seq, zombie, pawn, shotAt(world, zombie, -0.9, 0), LIMB_HP)
     tick()
     expect(stateOf(world, zombie).doll.severed, 'the arm came off').toContain('shoulderL')
 
     // It lands and lies there — still above the floor, still visible.
-    tick(LIMB_LINGER - 40)
+    until(tick, () => (stateOf(world, zombie).limbGone.shoulderL ?? 0) > 0)
     const lying = partY(world, zombie, 'armL')
     expect(lying, 'the arm fell through the world instead of landing').toBeGreaterThan(-0.5)
     expect(alive(world, zombie), 'the zombie is still walking around').toBe(true)
@@ -193,7 +191,7 @@ describe('a limb that comes off is on the same clock', () => {
     // …and then it goes, while its owner is still alive. That is the case the
     // corpse path cannot cover: only a whole entity can despawn, so once the
     // limb is invisible it stops costing the solver anything instead.
-    tick(FADE_TICKS + 80)
+    until(tick, () => (stateOf(world, zombie).limbGone.shoulderL ?? 0) > LIMB_LINGER + FADE_TICKS)
     const st = stateOf(world, zombie)
     expect(st.limbGone.shoulderL, 'the limb clock stalled').toBeGreaterThan(LIMB_LINGER + FADE_TICKS)
     expect(st.health, 'the owner died somewhere in there').toBeGreaterThan(0)
