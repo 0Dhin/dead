@@ -127,16 +127,67 @@ const LIMP_SLOW = 0.55
  *  it — 0 is what a SEVERED leg gets, and that one is not attached. */
 const SLACK_LEG = 0.25
 
-/** How ruined a leg is, 0..1. Severed is 1 by definition; short of that it is
- *  the fraction of `LIMB_HP` that leg has absorbed, so the drag arrives
- *  gradually and the limb coming off is the end of a slope rather than a
- *  surprise. */
-const legHurt = (st: ZombieState, side: 'L' | 'R'): number => {
-  const j = side === 'L' ? 'hipL' : 'hipR'
+/**
+ * Does a ruined limb come OFF, or just stop working?
+ *
+ * ADR 0015's dismemberment cuts the joint and the part becomes debris, and on
+ * a PRIM body that is exactly right: the severed lane's tone pins at 0, the
+ * rig draws the bone where the part actually is, and the arm lands on the
+ * road.
+ *
+ * A VRM skin cannot do that, and the failure is loud. `ViewDef.avatar`
+ * retargets ROTATION only (client `avatar.ts`) onto a humanoid bone welded to
+ * its parent, so a detached arm cannot travel — it stays on the shoulder and
+ * copies the rotation of a chunk of debris tumbling on the road. The prim body
+ * is hidden under an avatar (client `rig.ts`, `replaced` is absolute), so the
+ * chunk itself draws nothing: the arm sticks straight out, aimed at something
+ * invisible.
+ *
+ * OFF, a ruined limb goes SLACK instead. The joint stays, the tone drops, and
+ * because tone is the muscle GAIN as well as the render blend (ADR 0006) the
+ * limb genuinely dangles on physics — with its anatomical cone still bounding
+ * it, so the flail stays a person's. It costs nothing on the wire (the tone
+ * word already goes to every replica) and it reads the same on a prim body as
+ * on a skin, which is the property the two-brains split keeps losing.
+ *
+ * This is a CONTENT choice, not a law, and it is the DEFAULT rather than the
+ * rule: a spawn may ask for the cut with `{ detach: true }`, which is how ADR
+ * 0015's own tests still exercise the machinery they pin, and how a wave could
+ * one day field bodies that come apart. Flip the default back for a def with
+ * no avatar, or once a skin can collapse the bone and draw the piece.
+ */
+const LIMB_DETACH = false
+
+/** Per-spawn override of `LIMB_DETACH`. Stored as 0/1 in state rather than
+ *  read from params at the hit, because params are the spawn op's and the
+ *  ledger outlives it. */
+const detachOf = (params: Record<string, unknown>): number =>
+  (params.detach === undefined ? LIMB_DETACH : params.detach === true) ? 1 : 0
+
+/** Muscle tone a ruined ARM is capped at while it stays attached
+ *  (LIMB_DETACH off). Far under SLACK_ARMS, so a dead arm hangs and swings
+ *  off the gait instead of reaching with the live one — and not 0, for the
+ *  same reason SLACK_LEG is not: a limb with no tone at all rests against its
+ *  cone stop rather than hanging from it. An arm carries no weight, so it can
+ *  sit much lower than a leg. */
+const DEAD_ARM_TONE = 0.08
+/** …and a ruined NECK, which lolls. Same argument, a little higher: the head
+ *  is heavy and the neck cone is short. */
+const DEAD_HEAD_TONE = 0.1
+
+/** How ruined a limb is, 0..1, by the joint that would cut it. Severed is 1
+ *  by definition; short of that it is the fraction of `LIMB_HP` that limb has
+ *  absorbed, so the damage arrives gradually and the limb failing is the end
+ *  of a slope rather than a surprise. */
+const limbHurt = (st: ZombieState, j: string): number => {
   if (st.doll.severed.includes(j)) return 1
   const taken = st.limb[j] ?? 0
   return taken >= LIMB_HP ? 1 : taken / LIMB_HP
 }
+
+/** The legs' own reading of it — the drag `LIMP_SLOW` and `SLACK_LEG` ride. */
+const legHurt = (st: ZombieState, side: 'L' | 'R'): number =>
+  limbHurt(st, side === 'L' ? 'hipL' : 'hipR')
 
 /** Which limb a hit landed on, as the JOINT that would cut it — '' for the
  *  torso. Whole limbs only (`shoulder`/`hip`, never `elbow`/`knee`): at prim
@@ -298,6 +349,7 @@ const HUNT_PITCH = 0.1 // rad — it sees you; the head comes up
 const PITCH_BLEND = 0.04 // per-tick ease between the two
 
 type ZombieState = PlayerState & {
+  detach: number // 1 = ruined limbs come off (ADR 0015), 0 = they go slack
   hx: number // eased travel heading (unit horizontal) — also the facing
   hz: number
   wx: number // current wander leg's direction, held between re-rolls
@@ -396,6 +448,9 @@ export default defineEntity({
     const despawnOnDeath = despawnOnDeathOf(params)
     return {
           ...state(ZOMBIE_TUNING, params),
+          /** 1 = ruined limbs come OFF (ADR 0015); 0 = they go slack. See
+           *  `LIMB_DETACH` for why the default is 0. */
+          detach: detachOf(params),
           hx: 0,
           hz: 1,
           wx: 0,
@@ -463,7 +518,10 @@ export default defineEntity({
       // down to 8 hp would otherwise keep its head on the shot that removes
       // it. Decapitation is the one everybody is going to try on purpose.
       const off = taken >= LIMB_HP || (joint === 'neck' && wasAlive && st.health === 0 && st.t.HEADSHOT_LETHAL)
-      if (off && !st.doll.severed.includes(joint)) st.doll.sever.push(joint)
+      // The ledger above is kept either way — `limbHurt` reads it, so a limb
+      // that no longer comes off still goes slack on exactly the same slope.
+      // Only the CUT is optional (LIMB_DETACH).
+      if (off && st.detach === 1 && !st.doll.severed.includes(joint)) st.doll.sever.push(joint)
     }
     ctx.triggerAnim(flinchAction(zone, oct))
     dollImpact(ctx, st.doll, zone, oct, hit, st.t)
@@ -537,6 +595,26 @@ export default defineEntity({
       const hurtR = legHurt(st, 'R')
       if (hurtL > 0) tn.legL = Math.min(tn.legL, 1 - (1 - SLACK_LEG) * hurtL * w)
       if (hurtR > 0) tn.legR = Math.min(tn.legR, 1 - (1 - SLACK_LEG) * hurtR * w)
+    }
+    // A RUINED ARM IS DEAD WEIGHT — the same slope the legs ride, ending far
+    // lower, and the whole of what LIMB_DETACH-off buys: the limb hangs off a
+    // joint that is still there instead of aiming at debris that is not.
+    //
+    // Deliberately OUTSIDE the windup gate above, which is the one thing the
+    // leg version does not need: a windup lifts the arm cap so the swipe can
+    // gather, and an arm that has been shot to pieces must not gather with it.
+    // Still under `!hibernate`, for the reason the legs are — driveDoll only
+    // grants the doll LOD at tone 1, so every cap has to stand aside for the
+    // ramp or a maimed body could never sleep its doll (ADR 0009).
+    if (st.doll.mode === 0 && !st.doll.hibernate && st.detach === 0) {
+      const w = st.wake > 0 ? 1 - st.wake / WAKE_EASE : 1
+      const tn = st.doll.tone
+      const armL = limbHurt(st, 'shoulderL')
+      const armR = limbHurt(st, 'shoulderR')
+      const neck = limbHurt(st, 'neck')
+      if (armL > 0) tn.armL = Math.min(tn.armL, 1 - (1 - DEAD_ARM_TONE) * armL * w)
+      if (armR > 0) tn.armR = Math.min(tn.armR, 1 - (1 - DEAD_ARM_TONE) * armR * w)
+      if (neck > 0) tn.head = Math.min(tn.head, 1 - (1 - DEAD_HEAD_TONE) * neck * w)
     }
     // The standing doll shadows the capsule every tick, first — same contract
     // as pawn.ts, so the ragdoll return below is covered.

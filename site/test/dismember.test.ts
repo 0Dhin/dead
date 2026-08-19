@@ -48,7 +48,16 @@ const setup = async (opts?: { pawnAt?: V3; zombieAt?: V3; params?: Record<string
   seq.spawn('ground', [0, 0, 0], qIdent(), 0)
   const pawn = seq.spawn('pawn', opts?.pawnAt ?? [4, 0.9, 0], qIdent(), 1)
   seq.submit({ t: 'possess', id: pawn, client: 1, seat: '' } as never)
-  const zombie = seq.spawn('zombie', opts?.zombieAt ?? [0, 0.95, 0], qIdent(), 0, opts?.params)
+  // `detach: true` — the zombie ships with dismemberment OFF now (its
+  // `LIMB_DETACH` default; a VRM humanoid bone is welded to its parent, so a
+  // severed limb cannot travel and the skin aims the arm at invisible debris
+  // instead). The machinery ADR 0015 describes is unchanged and still what
+  // these tests pin, so they ask for it by name rather than inherit it. The
+  // default's own behaviour is pinned in zombie.test.ts.
+  const zombie = seq.spawn('zombie', opts?.zombieAt ?? [0, 0.95, 0], qIdent(), 0, {
+    detach: true,
+    ...(opts?.params ?? {}),
+  })
   world.step(seq.drain())
   // ALWAYS drain: ops submitted DURING a step (the detach among them) queue on
   // the sequencer and apply on the NEXT one, which is what the app loop does

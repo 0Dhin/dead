@@ -25,7 +25,10 @@ const msForTick = (n: number): number => (n * 1000) / TICK_RATE + 1
 /** Ground + one zombie next to where the client's pawn will spawn. */
 const bootstrap = (s: SpawnSubmitter): void => {
   s.spawn('ground', [0, 0, 0], qIdent(), 0)
-  s.spawn('zombie', [2.5, 0.95, 0], qIdent(), 0)
+  // `detach: true` — dismemberment is off by default on this def now (see its
+  // `LIMB_DETACH`); the sever test below pins the HUB LANE that carries a cut,
+  // which is unchanged, so it asks for one rather than inheriting it.
+  s.spawn('zombie', [2.5, 0.95, 0], qIdent(), 0, { detach: true })
 }
 
 const hubs: Hub[] = []

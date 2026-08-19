@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LocalSequencer, Registry, SimWorld, qIdent, type HitInfo } from '@schizo/engine'
+import { LocalSequencer, Registry, SimWorld, qIdent, qRotate, type HitInfo, type Q4 } from '@schizo/engine'
 import { defs } from '../manifest.sim'
 
 /**
@@ -23,6 +23,12 @@ const posOf = (world: SimWorld, id: number): [number, number, number] => {
   const ent = world.entities.get(id)!
   const t = world.bodies.get(ent.partIds.get('body')!)!.rb.translation()
   return [t.x, t.y, t.z]
+}
+
+const rotOf = (world: SimWorld, id: number): Q4 => {
+  const ent = world.entities.get(id)!
+  const r = world.bodies.get(ent.partIds.get('body')!)!.rb.rotation()
+  return [r.x, r.y, r.z, r.w]
 }
 
 describe('zombie (behavior, solo)', () => {
@@ -221,5 +227,73 @@ describe('zombie (behavior, solo)', () => {
     expect(st.doll.mode, 'rose again').toBe(0)
     expect(st.health).toBe(100)
     expect(posOf(world, z)[1], 'standing, not lying').toBeGreaterThan(0.6)
+  }, 30_000)
+
+  /**
+   * LIMB_DETACH off: a ruined arm goes SLACK rather than coming off.
+   *
+   * The reason is the skin. ADR 0015's cut is right for a prim body — the
+   * severed lane pins at 0 and the rig draws the bone where the debris
+   * actually is — but a VRM humanoid bone is welded to its parent and the
+   * retarget is rotation-only, so a detached arm cannot travel: it stays on
+   * the shoulder copying the rotation of a chunk that is both far away and
+   * (the prim body being hidden under the avatar) invisible. Every zombie in
+   * this kit wears a .vrm now, so the cut is off by default.
+   *
+   * Two halves, and the second is the one that makes it a FEATURE rather than
+   * a deletion: nothing is severed, AND the ruined arm is dead weight, because
+   * tone is the muscle gain as well as the render blend (ADR 0006).
+   */
+  it('a ruined arm goes slack instead of coming off', async () => {
+    const { world, seq } = await setup()
+    // A pawn in the room, and it is load-bearing rather than scenery: the LOD
+    // hibernates the doll of a body nobody is near (ADR 0009), and a
+    // hibernate REQUEST stands every tone cap aside — including this one. With
+    // an empty world the arm would read 1 for the same reason a sleeping
+    // body's does, and the test would be measuring the LOD, not the limb.
+    seq.spawn('pawn', [4, 1.1, 0], qIdent(), 0)
+    const z = seq.spawn('zombie', [0, 0.9, 0], qIdent(), 0)
+    world.step(seq.drain())
+    for (let t = 0; t < 60; t++) world.step() // settle on its feet
+
+    const st = world.entities.get(z)!.state as {
+      health: number
+      limb: Record<string, number>
+      doll: { severed: string[]; hibernate: boolean; tone: { armL: number; armR: number } }
+    }
+
+    // Five bullets into the LEFT shoulder. The offset is rotated INTO the
+    // body's frame because that is the frame onHit measures in (it inverts
+    // the body rotation to get `lp`), and a wanderer does not hold still at
+    // yaw 0. 50 damage against LIMB_HP 45 ruins the arm; the body has 100, so
+    // it is still on its feet to be looked at.
+    for (let n = 0; n < 5; n++) {
+      const p = posOf(world, z)
+      const off = qRotate(rotOf(world, z), [-0.5, 0, 0])
+      world.step([
+        {
+          seq: 900 + n,
+          op: {
+            t: 'hit', target: z, part: 'body',
+            point: [p[0] + off[0], p[1], p[2] + off[2]], dir: [0, 0, -1],
+            amount: 10, impulse: 0, kind: 'bullet', source: 0,
+          },
+        },
+      ])
+    }
+
+    expect(st.health, 'still on its feet, not a corpse').toBeGreaterThan(0)
+    expect(st.limb['shoulderL'] ?? 0, 'the left arm is ruined').toBeGreaterThanOrEqual(45)
+
+    // THE INVARIANT. Turn LIMB_DETACH back on and this is `['shoulderL']`.
+    expect(st.doll.severed, 'nothing was cut').toEqual([])
+
+    // …and the ruined arm is dead weight. Compared against the OTHER arm
+    // rather than a bare number, so the shamble's own SLACK_ARMS cap can be
+    // retuned without this test going red for the wrong reason.
+    for (let t = 0; t < 30; t++) world.step()
+    expect(st.doll.hibernate, 'awake, so the tone caps are running').toBe(false)
+    expect(st.doll.tone.armL, 'the ruined arm hangs').toBeLessThan(st.doll.tone.armR)
+    expect(st.doll.tone.armL, 'and hangs near dead weight').toBeLessThan(0.2)
   }, 30_000)
 })
