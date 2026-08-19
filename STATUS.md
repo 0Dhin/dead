@@ -5,6 +5,59 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
+**2026-08-19 (latest, branch `dev`).** **The two-branch audit, applied.** A
+fifteen-agent review of what `akuma` and `mp-horde-improvements` merged in,
+then a second pass on the wave lane after the first one's wave agent died
+mid-run — which is the one that mattered, because it found the things no gate
+could see.
+
+**The wave system was scoring the wrong thing.** Kills were inferred from
+entity counts falling, and six things remove a wave body while two are deaths:
+a pawn teleporting 500 m every 400 ticks, firing ZERO shots, reached wave 9
+with 2,310 points. Deaths are reported by the creature that dies now
+([ADR 0036](docs/decisions/0036-a-wave-is-a-quota-and-a-clear.md)), through a
+world-keyed ledger — no framework lane, the same shape ADR 0027 gives the
+attack budget. `?horde=0` also locked the game at wave 1 forever (`0 >= 0` at
+the hard cap), and the tank and super ramps produced their first body one and
+two waves after the gates that name them.
+
+**The wave lane now has its own module** (`content/creatures/waves.ts`) instead
+of being pasted at the bottom of `kit.ts` at module-scope indentation, and its
+own tests — it had none at all.
+
+**The corpse dissolve was inert on every shipped zombie.** `ViewDef.fade`
+drives prim instances; `avatar.ts` zero-scales exactly those prims for anything
+wearing a `.vrm`. A corpse lay solid for 396 ticks and popped in one frame —
+the failure the feature was written to remove, 3.6 s later than before. Skinned
+meshes now dither out off a uniform.
+
+**`makeZombie` is a factory rather than a fork.** `zombie/entity.ts` went from
+1,000 lines to 84; it never called the factory extracted from it, 40 constants
+were name-and-value identical, and the two had already drifted — the corpse
+clock landed in one and not the other, so three of four zombies in a wave ran
+the code it replaced. Verified by running both defs side by side for 1,400
+ticks through hunt, wounding, death and despawn: identical at 140 samples.
+
+**A blur releases the thumbs.** An app switch returned a phone player mid-walk
+with the trigger held; the handler cleared the on-screen buttons and left the
+sticks latched.
+
+**The kit no longer knows what a director is.** Two IIFEs scanning every entity
+for `defName === 'director'`, twice per frame, moved to the site behind a
+`hudExtra` selector.
+
+Also: the wave card gained round progress and a breather countdown, and is
+SUPPRESSED in a match — the hub claims the Director, so every client read a
+frozen number. Nine `portable-ok` escapes gone, the four zombie views became
+one, `despawnOnDeath`/`relaxFloor`/`WAVE_HEAL_HP`/`drawnRoot` deleted as
+unread, and six documents corrected that described a game this is not.
+
+**971 tests green**, typecheck and check clean. **Not watched on hardware** —
+the dissolve, the slack limbs, the wave card and the touch fix are all things
+tests cannot see.
+
+---
+
 **2026-08-18 (latest, branch `dev` — off `main`, NOT deployed).** **`dev` is
 the confluence: `mp-horde-improvements` + `dhin`'s review round + `akuma`'s
 mobile and corpse work, all on one tree.** Three branches that forked from the
