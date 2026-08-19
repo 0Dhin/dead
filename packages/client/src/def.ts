@@ -346,6 +346,14 @@ export interface ModelSkin {
   scale?: number
   offset?: V3
   rot?: Q4
+  /** Snap named GLB bones onto the sim sockets: `grip` → wieldable.grip,
+   *  muzzle BONE axis → body −Z (not the handle-to-slide diagonal). Roll
+   *  puts the grip bone's +Y toward sights-up (+Y). Author offset/rot still
+   *  win if set. */
+  align?: { grip: string; muzzle: string }
+  /** Play a named GLB clip when `animAction` matches. Same one-shot lane
+   *  audio already uses (`onAction`). LoopOnce; a repeat seq restarts. */
+  clips?: { name: string; onAction: number }[]
 }
 
 /** Derived state handed to a loop emitter's `drive` each frame — facts

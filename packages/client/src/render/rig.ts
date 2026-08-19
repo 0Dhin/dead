@@ -312,6 +312,40 @@ export class RigRenderer {
   wieldedWeaponOf(owner: number): EntityInst | undefined {
     return this.wieldedByOwner.get(owner)
   }
+  /** Current aim-raise weight for a pawn (0 carry … 1 aimed). */
+  aimBlendOf(entityId: number): number {
+    return this.instances.get(entityId)?.aimBlend ?? 0
+  }
+
+  /**
+   * Seat a skinned gun on the posed palm (ADR 0014). Same invert the deagle
+   * static skin uses — IK may miss on a short VRM; the mesh follows the hand,
+   * not the viewmodel target. Starts from the sampled sim pose in `pos`/`rot`
+   * and lerps toward the palm by wieldBlend. Avatar remap included.
+   */
+  glueToHand(weapon: EntityInst, pos: THREE.Vector3, rot: THREE.Quaternion): boolean {
+    const hostId = this.attachHost.get(weapon.id)
+    const winst = hostId !== undefined ? this.instances.get(hostId) : undefined
+    const grip = weapon.def.wieldable?.grip
+    const gripRot = weapon.def.wieldable?.gripRot
+    const handM = winst?.posed ? winst.boneWorld.get(WIELD_BONE) : undefined
+    if (!handM || !winst || !grip || !gripRot || winst.wieldBlend <= 0.001) return false
+    const wb = winst.wieldBlend
+    this.ctx.qD.setFromRotationMatrix(handM)
+    this.ctx.vT.setFromMatrixPosition(handM)
+    this.ctx.vT.addScaledVector(
+      this.ctx.vG.set(PALM_PIVOT_OFFSET[0], PALM_PIVOT_OFFSET[1], PALM_PIVOT_OFFSET[2]).applyQuaternion(this.ctx.qD),
+      -winst.body.arm,
+    )
+    this.ctx.qD.multiply(this.ctx.qC.set(gripRot[0], gripRot[1], gripRot[2], gripRot[3]).invert())
+    this.ctx.vT.sub(this.ctx.vG.set(grip[0], grip[1], grip[2]).applyQuaternion(this.ctx.qD))
+    pos.lerp(this.ctx.vT, wb)
+    rot.slerp(this.ctx.qD, wb)
+    // First person keeps the deagle viewmodel height. Remapping onto a
+    // short VRM hand pulls the gun down into the lap.
+    if (!this.fp || this.fp.entity !== hostId) this.remapToAvatarHand(weapon.id, pos, rot)
+    return true
+  }
   /** The camera, when it is inside somebody's head — see `WieldViewmodel`.
    *  Null in third person, which is every replica except one. */
   private fp: FirstPersonView | null = null

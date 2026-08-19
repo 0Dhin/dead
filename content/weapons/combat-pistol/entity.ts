@@ -57,8 +57,8 @@ const AIM_ROOT: V3 = [-0.005, 0.555, -0.05] // yaw frame, from body center — s
 // 0.53 of the firing arm's length at the standing offset, against a 0.55 floor).
 const AIM_ROOT_CROUCHED: V3 = [-0.005, 0.45, -0.13] // from the body center — which itself sinks ~0.28m crouched (crouch collider), so this sits ~0.28m ABOVE the old fixed-center value
 const AIM_EXTEND: V3 = [0, 0.14, -0.53] // look frame, from the root — eye height, and inside both arms
-const HOLD_ANCHOR: V3 = [0.26, 0.02, -0.4] // low carry at the thigh (yaw frame)
-const HOLD_ANCHOR_CROUCHED: V3 = [0.26, -0.085, -0.44] // from the body center, which sinks ~0.28m crouched (crouch collider); raised that much vs the old fixed-center value so the carry still rides ~0.38m lower in the world, a touch forward under the fold
+const HOLD_ANCHOR: V3 = [0.26, 0.10, -0.38] // idle aim — a bit above the thigh so arms aren't in the lap
+const HOLD_ANCHOR_CROUCHED: V3 = [0.26, -0.005, -0.42]
 const HOLD_TILT = -0.85 // muzzle-down carry tilt
 // --- Point-shoot (hip-fire): firing UN-AIMED raises the gun from the thigh
 // carry to a waist-level point ALONG THE LOOK — pitch included — so what
@@ -240,9 +240,10 @@ export default defineEntity({
     // So first person carries it low and right, and brings it UP and inboard to
     // aim without ever crossing the middle: the gun rises into frame, which is
     // most of what aiming looks like from in here, and the centre stays clear.
+    // Same numbers as the deagle — hands and mesh share this pose.
     viewmodel: {
-      pos: [0.23, -0.27, -0.56],
-      aimPos: [0.14, -0.19, -0.52],
+      pos: [0.22, -0.22, -0.58],
+      aimPos: [0.16, -0.14, -0.62],
       // One hand in here. The support socket sits 4.5 cm from the grip — close
       // enough that the two box hands can only intersect, and at viewmodel
       // range that is a knot of overlapping wedges with the grip lost inside

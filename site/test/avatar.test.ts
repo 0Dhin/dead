@@ -134,11 +134,57 @@ describe('VRM avatar retarget', () => {
       expect(Math.abs(q.length() - 1)).toBeLessThan(1e-3)
     }
 
-    // First person hides the avatar scene, not the world.
+    // No firstPerson layers: hide named heads, keep the posed body.
     avatars.frame(world, DT, pawn)
-    expect(fake.scene.visible).toBe(false)
+    expect(fake.scene.visible).toBe(true)
     avatars.frame(world, DT, null)
     expect(fake.scene.visible).toBe(true)
+  })
+
+  it('first person hides named head meshes, not the whole avatar', async () => {
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const fake = makeFakeVrm()
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1, 0.25))
+    body.name = 'Body'
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2))
+    head.name = 'Head'
+    fake.scene.add(body, head)
+    const avatars = new AvatarSync(scene, views, rig, async () => fake)
+
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    for (let t = 0; t < 130; t++) {
+      world.step()
+      rig.frame(world, 1, DT)
+      avatars.frame(world, DT, null)
+    }
+    await new Promise((r) => setTimeout(r, 0))
+    world.step()
+    rig.frame(world, 1, DT)
+    avatars.frame(world, DT, null)
+
+    expect(fake.scene.visible).toBe(true)
+    expect(body.visible, 'third person shows the body').toBe(true)
+    expect(head.visible, 'third person shows the head').toBe(true)
+
+    avatars.frame(world, DT, pawn)
+    expect(fake.scene.visible, 'the avatar stays in the world').toBe(true)
+    expect(body.visible, 'first person keeps the posed body').toBe(true)
+    expect(head.visible, 'first person hides the head').toBe(false)
+    expect(fake.humanoid.getNormalizedBoneNode('head')!.scale.x, 'head bone collapsed').toBe(0)
+    avatars.frame(world, DT, null)
+    expect(fake.humanoid.getNormalizedBoneNode('head')!.scale.x, 'third person restores the head').toBe(1)
   })
 
   it('drops the leg-length correction while ragdolling, so the avatar stays out of the floor', async () => {

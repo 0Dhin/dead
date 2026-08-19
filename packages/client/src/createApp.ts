@@ -755,9 +755,24 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // Mantle weight: the camera's vertical follow lags the climb, then
   // catches up — mass instead of elevator. Near-instant outside climbs.
   let camLagY = Number.NaN
+  // Skull-base → eyes. Yaw-only so looking down shows the chest like an
+  // FPS, not the neck cavity. 12 cm put a tall VRM behind the lens.
+  const AVATAR_FP_FORWARD = 0.08
   const playerEyePos = (alpha: number): V3 => {
     const rec = playerId !== null ? world.bodies.get(bodyIdOf(playerId, 0)) : undefined
     if (!rec) return [0, 2, 8]
+    // ponytail: first person sits in the VRM neck hole setup() cut, then
+    // a little forward to the eyes. The prim eye is on the capsule, so
+    // looking down saw the outside of the chest.
+    const head = fpActive && playerId !== null ? rig.avatarBones.get(playerId)?.get('head') : undefined
+    if (head) {
+      const f = AVATAR_FP_FORWARD * camEyeScale
+      return [
+        head.pos.x - Math.sin(input.yaw) * f,
+        head.pos.y,
+        head.pos.z - Math.cos(input.yaw) * f,
+      ]
+    }
     return [
       rec.prevPos[0] + (rec.currPos[0] - rec.prevPos[0]) * alpha,
       rec.prevPos[1] + (rec.currPos[1] - rec.prevPos[1]) * alpha + camEyeH,
@@ -984,7 +999,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     spins.frame(world) // before pools.frame — overrides are read by writeMatrix
     wheels.frame(world, dt)
     pools.frame(alpha, world.bodies.values(), dt)
-    models.frame(world, alpha) // after pools — shares its interpolation + spin overrides
+    models.frame(world, alpha, dt, rig, fpView)
     lamps.frame(world, alpha) // alpha: a beam samples the pose its lens is drawn at
     vehicleFx.frame(world, dt) // FIRST: shared per-vehicle slip + tire-heat, read below
     emitters.frame(world, dt, vehicleFx) // burnout smoke + exhaust + backfire, heat-driven
@@ -1076,7 +1091,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       // hand — so the flash and the tracer's near end move with it, or the
       // shot leaves thin air beside the barrel. Only the origin: `shotTo` is
       // the real impact and must not move. No-op without an avatar.
-      fx.shot(rig.remapPoint(weaponEnt.id, shot.shotFrom), shot.shotTo)
+      fx.shot(models.muzzleOf(weaponEnt.id) ?? rig.remapPoint(weaponEnt.id, shot.shotFrom), shot.shotTo)
       // Exact impact burst from the authoritative ray: spray back
       // along the shot line; red on flesh (the sequenced-hit target class).
       if (shot.shotHit) {
@@ -1153,7 +1168,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         // Same origin remap as the local shot above — a remote pawn wearing an
         // avatar draws its gun on the avatar's hand too. The probe ray keeps
         // the PINNED muzzle: it is standing in for the authoritative shot.
-        fx.shot(rig.remapPoint(ent.id, muzzle), hit ? hit.point : vAdd(muzzle, vScale(dir, REMOTE_TRACER_RANGE)))
+        fx.shot(models.muzzleOf(ent.id) ?? rig.remapPoint(ent.id, muzzle), hit ? hit.point : vAdd(muzzle, vScale(dir, REMOTE_TRACER_RANGE)))
         // Derived impact burst: the probe ray is this replica's best
         // guess at the hit — cosmetic, so close-enough is enough.
         if (hit) fx.impact(hit.point, vScale(dir, -1), hit.body.hittable() ? 'flesh' : 'dust')

@@ -7,6 +7,7 @@ import { PAWN_TUNING } from '../content/pawn/tuning'
 import { environment } from '../content/world/environment.view'
 import { worldHelp } from '../content/world/help.view'
 import { PAWN_AVATAR } from '../content/pawn/view'
+import { HEIGHT_MORPH, isHeightBand } from '../content/pawn/height'
 import footstep1Url from '../content/pawn/footstep1.mp3?url'
 import footstep2Url from '../content/pawn/footstep2.mp3?url'
 import footstep3Url from '../content/pawn/footstep3.mp3?url'
@@ -76,8 +77,9 @@ const MORPH_PRESETS: Record<string, PartialMorph> = {
   // A uniform giant/child asks for BOTH axes: `height` lengthens and `girth`
   // widens, independently, so height alone gives a stretched body.
   giant: { height: 1.8, girth: 1.6 },
-  tall: { height: 1.25, girth: 1.1 },
-  short: { height: 0.8, girth: 0.95 },
+  tall: HEIGHT_MORPH.tall,
+  average: HEIGHT_MORPH.average,
+  short: HEIGHT_MORPH.short,
   child: { height: 0.65, girth: 0.7, head: { len: 1.15, wid: 1.15 } },
   // …and the shapes only a PER-REGION morph can make, which is the whole
   // argument for having one.
@@ -102,6 +104,15 @@ if (morphParam !== null) {
     spawnParams = { morph }
     console.log('[schizo] pawn morph:', JSON.stringify(normalizeMorph(morph)))
   }
+}
+
+// Public height bands (short / average / tall). ?morph= still wins if both
+// are set — that's the debug kitchen. Height is the three-choice setting.
+const heightParam = q.get('height')
+if (heightParam !== null && isHeightBand(heightParam) && !spawnParams) {
+  const morph = HEIGHT_MORPH[heightParam]
+  spawnParams = { morph }
+  console.log(`[schizo] pawn height: ${heightParam}`, JSON.stringify(normalizeMorph(morph)))
 }
 
 // --- Dev toggle: sweep the horde size against the fps counter.

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { geomHalfExtents, BODY, deriveBodyDims, type EntityInst, type SimWorld } from '@schizo/engine'
+import { geomHalfExtents, BODY, deriveBodyDims, AnimFlags, type EntityInst, type SimWorld } from '@schizo/engine'
 import type { RigDef, Views } from '../def'
 import { morphRig } from './rig/morph'
 import { WIELD_BONE, type AttachFrame, type RigRenderer } from './rig'
@@ -19,8 +19,9 @@ import { WIELD_BONE, type AttachFrame, type RigRenderer } from './rig'
  * Same-proportioned avatars track the animation exactly; different
  * proportions inherit rotation-true poses with foot-contact drift (the
  * normalized-bone trade every retargeter makes). Spring bones (hair/cloth)
- * run via vrm.update. The prim rig hides once the avatar binds; first
- * person hides the avatar instead.
+ * run via vrm.update. The prim rig hides once the avatar binds. First
+ * person hides named head meshes on the posed body. three-vrm setup()
+ * copies do not follow our rebuilt humanoid — they sit at bind pose.
  */
 
 export interface AvatarSkin {
@@ -237,6 +238,50 @@ function measureGearScale(
   return out
 }
 
+function isHeadMesh(o: THREE.Object3D): boolean {
+  const n = o.name.toLowerCase()
+  return n.includes('(erase)') || /head|hair|face|bangs|scalp|eye/.test(n)
+}
+
+function setHeadScale(vrm: VrmLike, s: number): void {
+  const raw = vrm.humanoid as { getRawBoneNode?: (n: string) => THREE.Object3D | null }
+  for (const name of ['head', 'leftEye', 'rightEye'] as const) {
+    vrm.humanoid.getNormalizedBoneNode(name)?.scale.setScalar(s)
+    raw.getRawBoneNode?.(name)?.scale.setScalar(s)
+  }
+}
+
+/** Collapse the gun-arms in first person while wielding. A short VRM's
+ *  hands sit below the deagle viewmodel; leaving them up puts paws in the
+ *  lens and makes the hold look low. Torso/legs stay. */
+const FP_WIELD_HIDE = [
+  'leftShoulder', 'rightShoulder',
+  'leftUpperArm', 'rightUpperArm',
+  'leftLowerArm', 'rightLowerArm',
+  'leftHand', 'rightHand',
+] as const
+
+function setWieldArmScale(vrm: VrmLike, s: number): void {
+  const raw = vrm.humanoid as { getRawBoneNode?: (n: string) => THREE.Object3D | null }
+  for (const name of FP_WIELD_HIDE) {
+    vrm.humanoid.getNormalizedBoneNode(name)?.scale.setScalar(s)
+    raw.getRawBoneNode?.(name)?.scale.setScalar(s)
+  }
+}
+
+function stripEraseMeshes(root: THREE.Object3D): void {
+  const kill: THREE.Object3D[] = []
+  root.traverse((o) => { if (o.name.includes('(erase)')) kill.push(o) })
+  for (const o of kill) o.removeFromParent()
+}
+
+function setFirstPersonMeshes(scene: THREE.Object3D, firstPerson: boolean): void {
+  scene.traverse((o) => {
+    if (!(o as THREE.Mesh).isMesh) return
+    o.visible = firstPerson ? !isHeadMesh(o) : true
+  })
+}
+
 interface AvatarInst {
   vrm: VrmLike
   /** The frames this avatar publishes to `rig.avatarBones` (same map object
@@ -321,6 +366,7 @@ export const parseVrm = async (src: string): Promise<VrmTemplate> => {
   const gltf = await loader.loadAsync(src)
   const vrm = gltf.userData.vrm as VrmTemplate['vrm']
   vrmMod.VRMUtils.combineSkeletons?.(vrm.scene)
+  stripEraseMeshes(vrm.scene)
   return { vrm, mod: vrmMod, SkeletonUtils }
 }
 
@@ -339,7 +385,7 @@ export const makeSharedVrmLoader = (parse: (src: string) => Promise<VrmTemplate>
       templates.set(src, tpl)
     }
     const { vrm: template, mod, SkeletonUtils } = await tpl
-
+    stripEraseMeshes(template.scene)
     const scene = SkeletonUtils.clone(template.scene)
     // Node correspondence by zip traversal: clone preserves structure and
     // child order exactly, so index i in both walks is the same node.
@@ -424,6 +470,8 @@ export class AvatarSync {
   private vA = new THREE.Vector3()
   private mA = new THREE.Matrix4()
 
+  private swept = false
+
   constructor(
     private scene: THREE.Scene,
     private views: Views,
@@ -441,6 +489,19 @@ export class AvatarSync {
   /** Call after the rig frame (needs this frame's bone worlds) and after
    *  the app's first-person toggle (it re-hides the prim rig itself). */
   frame(world: SimWorld, dt: number, firstPersonEntity: number | null): void {
+    // One-shot: HMR and old setup() copies leave T-pose VRMs in the world.
+    if (!this.swept) {
+      this.swept = true
+      stripEraseMeshes(this.scene)
+      const owned = new Set<THREE.Object3D>()
+      for (const inst of this.instances.values()) owned.add(inst.vrm.scene)
+      for (const child of [...this.scene.children]) {
+        if (owned.has(child)) continue
+        let skinned = false
+        child.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) skinned = true })
+        if (skinned) child.removeFromParent()
+      }
+    }
     for (const ent of world.entities.values()) {
       const view = this.views[ent.defName]
       if (!view?.avatar || !view.rig) continue
@@ -461,12 +522,19 @@ export class AvatarSync {
       // The avatar REPLACES the prim body — a separate set from
       // `hiddenEntities`, which means "first person" and carries two
       // exceptions (the gun-arm viewmodel, the ragdoll's own body) that must
-      // not resurrect a prim under a VRM. First person hides the avatar
-      // itself instead, below.
+      // not resurrect a prim under a VRM. First person scales the head/eyes
+      // to 0 (combined-mesh verts collapse) and hides named head/eye meshes.
       this.rig.replacedEntities.add(id)
-      inst.vrm.scene.visible = id !== firstPersonEntity
+      const isFp = id === firstPersonEntity
+      inst.vrm.scene.visible = true
+      setFirstPersonMeshes(inst.vrm.scene, isFp)
       this.retarget(world, ent, inst)
+      setHeadScale(inst.vrm, isFp ? 0 : 1)
+      const hideArms = isFp && (ent.animFlags & AnimFlags.WIELD) !== 0
+      setWieldArmScale(inst.vrm, hideArms ? 0 : 1)
       inst.vrm.update(dt)
+      setHeadScale(inst.vrm, isFp ? 0 : 1)
+      setWieldArmScale(inst.vrm, hideArms ? 0 : 1)
     }
   }
 
@@ -725,7 +793,8 @@ export class AvatarSync {
       hipOffsetY = Number.isFinite(raw) ? Math.max(-limit, Math.min(limit, raw)) : 0
     }
     vrm.scene.traverse((o) => { o.frustumCulled = false })
-    this.scene.add(vrm.scene)
+    stripEraseMeshes(vrm.scene)
+    vrm.scene.userData.schizoAvatar = 1
     this.pending.delete(ent.id)
     // Resolve the retarget list once: bone-map entries whose VRM node exists,
     // with their correction baked in — retarget() just walks this array.
@@ -762,6 +831,7 @@ export class AvatarSync {
       faceYaw: skin.faceYaw ?? 0,
       hipOffsetY,
     })
+    this.scene.add(vrm.scene)
   }
 
   private retarget(world: SimWorld, ent: EntityInst, inst: AvatarInst): void {
