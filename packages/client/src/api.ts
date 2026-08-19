@@ -84,6 +84,21 @@ import type { HudStats } from './ui/hud'
 
 /** One frame of HUD-relevant state. `help` and `stats` refresh at ~4Hz (the
  *  app carries the last value between refreshes); the rest is per-frame. */
+/**
+ * Two numbers a site may put on its HUD, named by their SHAPE rather than by
+ * what this game uses them for. `primary` is the big one, `secondary` the
+ * small one; null means "do not draw it".
+ *
+ * Two, and no more, on purpose: a growing bag here would become a second
+ * HudState with none of its curation, and the moment a site needs a third it
+ * should be asking for its own HUD instead — which the kit already supports
+ * (`Hud` is an interface and this site supplies its own).
+ */
+export interface HudExtra {
+  primary: number | null
+  secondary: number | null
+}
+
 export interface HudState {
   cursor: CursorState
   wheelHint: string | null
@@ -103,8 +118,17 @@ export interface HudState {
   /** The wielded weapon's magazine; null = nothing wielded
    *  or the weapon keeps no ammo. */
   ammo: { mag: number; size: number; reloading: boolean } | null
-  wave: number | null
-  points: number | null
+  /**
+   * Whatever the SITE's `hudExtra` selector returned this frame, or nulls if
+   * it supplied none. Deliberately shapeless from here: this game fills it
+   * with a wave number and a score, and the kit must not know that.
+   *
+   * It exists because a HUD reads `HudState` and nothing else — it is handed
+   * no world — so a readout driven by some entity's state has no other route.
+   * The selector runs in the site, which is the only layer allowed to know
+   * which def that is.
+   */
+  extra: HudExtra
 }
 
 /**
@@ -348,6 +372,20 @@ export interface SchizoAppOptions {
   /** Curated starting scene. Seeds the local authority (and, in a match, the
    *  hub reads the same bootstrap so both start from one truth). */
   bootstrap?: (s: SpawnSubmitter) => void
+  /**
+   * Fills {@link HudState.extra} once per frame, or omitted for nulls.
+   *
+   * THE POINT IS WHAT IT KEEPS OUT. This game's wave/score readout lives on a
+   * bodyless `director` entity, and the fastest way to reach it was a scan for
+   * `defName === 'director'` inside this file — the only hardcoded content def
+   * name the kit ever had, and a per-frame walk of every entity, twice. Copy
+   * the kit into another game and it went looking for a director there too.
+   *
+   * The selector is the site's, so the def name stays where the def does. Run
+   * on the frame path, so keep it cheap — cache the id and re-find only when
+   * it goes missing, the way `content/world/soundscape.view.ts` does.
+   */
+  hudExtra?: (world: SimWorld) => HudExtra
   /** The local player; null = spectator (no spawn, free camera). */
   pawn: PawnOptions | null
   /** Defs the delete tool refuses to remove (the hub enforces its own list

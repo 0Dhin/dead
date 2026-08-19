@@ -1,7 +1,7 @@
 import { createSchizoApp } from '@schizo/client'
 import { normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/engine'
 import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
-import { bootstrap, camera, defs, hud, views } from './manifest.client'
+import { bootstrap, camera, defs, hud, hudExtra, views } from './manifest.client'
 import { CONTENT, NET } from './config'
 import { installMobileDisplay } from './display'
 import { PAWN_TUNING } from '../content/pawn/tuning'
@@ -149,6 +149,9 @@ void createSchizoApp({
   hubUrl,
   worldHash: CONTENT, // hello door gate: refuse a hub running different world code
   bootstrap: worldBootstrap,
+  // Fills HudState.extra — the wave/score readout's source. In the site
+  // because the def name it looks for is the site's, not the kit's.
+  hudExtra,
   // This site's pawn def is the stock machinery; a custom character points
   // `def` at any registered def and supplies its own options here.
   // `identity` assigns the outfit colors locally in solo; in a match the hub

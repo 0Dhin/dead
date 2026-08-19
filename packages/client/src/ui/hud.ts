@@ -338,7 +338,9 @@ export class DomHud {
     if (text !== null) this.wheel.textContent = text
   }
 
-  /** Wave readout — null hides it (no director). */
+  /** The site's PRIMARY extra readout — null hides it. This game puts the
+   *  wave number here (see HudState.extra); the stock HUD only knows it is a
+   *  number that wants to be big and centred. */
   setWave(w: number | null): void {
     if (w === this.waveVal) return
     this.waveVal = w
@@ -346,7 +348,7 @@ export class DomHud {
     if (w !== null) (this.waveEl.lastElementChild as HTMLElement).textContent = String(w)
   }
 
-  /** Player points readout. */
+  /** …and the SECONDARY one, drawn smaller beneath it. This game's score. */
   setPoints(p: number | null): void {
     if (p === this.pointsVal) return
     this.pointsVal = p

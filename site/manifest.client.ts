@@ -5,6 +5,8 @@
  * manifest.sim.ts.
  */
 import type { Views } from '@schizo/client/def'
+import type { HudExtra } from '@schizo/client'
+import type { SimWorld } from '@schizo/engine'
 import { ColdLightHud, MenuCameraRig } from '../content/ui/kit.view'
 import { MAX_PLAYERS } from './config'
 import { views as props_views } from '../content/props'
@@ -48,5 +50,41 @@ hud.cameraRig = camera
 // because content must not import the site (P2) — one definition, in
 // config.ts, read by the hub's door and by the menu.
 hud.maxPlayers = MAX_PLAYERS
+
+/**
+ * The wave/score readout's source, supplied to the kit as `hudExtra`.
+ *
+ * IT LIVES HERE BECAUSE THE DEF NAME DOES. This scan used to sit inside
+ * `packages/client/src/createApp.ts` as two IIFEs looking for
+ * `defName === 'director'` — the kit's only hardcoded content def name, run
+ * over every entity twice per frame, and something another game built on this
+ * kit would have inherited for free. A HUD is handed `HudState` and no world,
+ * so a readout driven by an entity's state needs a selector, and the site is
+ * the layer that may know which entity.
+ *
+ * The id is CACHED and re-found only when it goes missing — this is on the
+ * frame path, and the Director is one bodyless entity among a horde. Same
+ * shape as `content/world/soundscape.view.ts`, which reads the same entity for
+ * the same reason.
+ */
+let directorId: number | null = null
+export const hudExtra = (world: SimWorld): HudExtra => {
+  let ent = directorId === null ? undefined : world.entities.get(directorId)
+  if (ent === undefined || ent.defName !== 'director') {
+    directorId = null
+    for (const [id, e] of world.entities) {
+      if (e.defName === 'director') {
+        directorId = id
+        ent = e
+        break
+      }
+    }
+  }
+  const st = ent?.state as { wave?: unknown; points?: unknown } | undefined
+  return {
+    primary: typeof st?.wave === 'number' ? st.wave : null,
+    secondary: typeof st?.points === 'number' ? st.points : null,
+  }
+}
 
 export { defs, bootstrap } from './manifest.sim'

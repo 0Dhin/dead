@@ -615,10 +615,14 @@ export class ColdLightHud implements Hud {
       }
     }
     if (this.wave) {
-      const show = showHud && state.wave !== null
+      // `extra` is the kit's shapeless pair (HudState.extra); THIS game fills
+      // it with the wave number and the score, via the `hudExtra` selector in
+      // site/manifest.client.ts. The naming is deliberate on both sides: the
+      // kit must not know what a wave is, and this file is where it becomes one.
+      const show = showHud && state.extra.primary !== null
       this.wave.visible = show
-      if (show && state.wave !== null) {
-        const d = { wave: state.wave, points: state.points ?? 0 }
+      if (show && state.extra.primary !== null) {
+        const d = { wave: state.extra.primary, points: state.extra.secondary ?? 0 }
         this.wave.paint(waveRev(d), (ctx, w, h) => paintWave(ctx, w, h, d))
       }
     }

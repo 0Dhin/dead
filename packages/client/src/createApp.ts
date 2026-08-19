@@ -5,9 +5,14 @@ import {
   defaultHelpText,
   type CameraFrame,
   type Hud,
+  type HudExtra,
   type SchizoApp,
   type SchizoAppOptions,
 } from './api'
+
+/** A site with no `hudExtra` selector. Frozen and shared — it is read every
+ *  frame and never written, so one object is the whole allocation. */
+const NO_EXTRA: HudExtra = Object.freeze({ primary: null, secondary: null })
 import { PrimPools, type CustomPoolMaterial } from './render/pools'
 import { LampSync } from './render/lamps'
 import { SpinSync } from './render/spin'
@@ -1418,18 +1423,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         weaponEnt && magHud.mag !== undefined
           ? { mag: magHud.mag, size: magHud.magSize ?? magHud.mag, reloading: (magHud.reload ?? 0) > 0 }
           : null,
-      wave: (() => {
-        for (const ent of world.entities.values()) {
-          if (ent.defName === 'director') return (ent.state as { wave?: number } | undefined)?.wave ?? null
-        }
-        return null
-      })(),
-      points: (() => {
-        for (const ent of world.entities.values()) {
-          if (ent.defName === 'director') return (ent.state as { points?: number } | undefined)?.points ?? null
-        }
-        return null
-      })(),
+      // The site's selector, or nulls. What used to be here was two IIFEs
+      // scanning every entity for `defName === 'director'` — the kit's only
+      // hardcoded content def name, on the frame path, twice.
+      extra: opts.hudExtra?.(world) ?? NO_EXTRA,
     })
     requestAnimationFrame(frame)
   }
