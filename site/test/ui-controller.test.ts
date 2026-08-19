@@ -211,6 +211,33 @@ describe('a pad can reach both ends of the camera', () => {
     expect(Math.max(...FRAMINGS), 'nothing far enough to see the pawn').toBeGreaterThanOrEqual(6)
   })
 
+  it('opens at the SHOULDER on a handheld, and at first person everywhere else', () => {
+    // A phone has no wheel, no `Z` key and no pad, so the orbit's
+    // first-person start is a state it cannot leave — the game simply is an
+    // FPS there, which is not what it is. Observed through the ring rather
+    // than through a private field: opening at SHOULDER means the first press
+    // steps to WIDE, where a desktop's first press steps to SHOULDER.
+    const saved = new Map<string, PropertyDescriptor | undefined>()
+    const stub = (name: string, value: unknown): void => {
+      saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+      Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+    }
+    stub('matchMedia', (q: string) => ({ matches: q === '(pointer: coarse)' }))
+    stub('window', { ontouchstart: null })
+    stub('navigator', { maxTouchPoints: 5 })
+    try {
+      expect(rig().cycleFraming(), 'a handheld did not open at the shoulder').toBe(FRAMINGS[2])
+    } finally {
+      for (const [name, desc] of saved) {
+        if (desc) Object.defineProperty(globalThis, name, desc)
+        else delete (globalThis as Record<string, unknown>)[name]
+      }
+    }
+    // And with no touch device in sight, nothing moved: the first press is
+    // still the step off first person that the desktop comment describes.
+    expect(rig().cycleFraming(), 'desktop framing changed').toBe(FRAMINGS[1])
+  })
+
   it('reaches every framing by pressing one button, and wraps', () => {
     // The whole affordance: a pad has no wheel, so the ONLY way back to a
     // framing you left is to keep pressing. A ring that did not wrap would

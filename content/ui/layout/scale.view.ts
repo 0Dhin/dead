@@ -25,6 +25,8 @@
  * is exactly as tall as the 16:9 one beside it.
  */
 
+import { PIXEL_RATIO_CAP } from '@schizo/client'
+
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v))
 
 /**
@@ -47,6 +49,20 @@ const REF_H = 820
  * 11 px tracked micro-cap at 0.47 scale is 5 physical pixels, which is not
  * small type, it is no type at all. A short screen has less room, and the
  * honest answer to less room is less content, not illegible content.
+ *
+ * ── This was lowered to `1 / min(dpr, CAP)` for a phone, and put back ──────
+ *
+ * The report behind that change was "the UI is much larger on mobile", and it
+ * was read as a statement about the whole interface. It was not: the things
+ * that were too large were the HEALTH and AMMO readouts, and lowering the
+ * shared floor to reach them dragged the start menu and the corner button down
+ * with them — which were both correct at design size and are what a player
+ * actually reads, standing still, with the world paused behind them.
+ *
+ * So the floor is a flat 1 again and this function is exactly what it was
+ * before that attempt. The correction lives in {@link hudScaleAt}, which is
+ * the only surface the report was ever about. `PIXEL_RATIO_CAP` moved down
+ * there with it.
  */
 const MIN_SCALE = 1
 /** And a ceiling, so a 4K display gets a large interface rather than a
@@ -90,4 +106,70 @@ export function menuResponsive(frameW: number, frameH: number): { w: number; h: 
     h: (frameH * MENU_FILL) / scale,
     scale,
   }
+}
+
+/**
+ * **The HUD barely scales, and the menu fills the screen. That difference is
+ * deliberate — and the mobile correction belongs HERE, not in `uiScale`.**
+ *
+ * The two surfaces are read in opposite ways. A menu is read deliberately,
+ * standing still, and wants to own the screen, so it takes the full
+ * {@link uiScale}. A combat readout is caught at the EDGE of vision while you
+ * are looking at something else, and it is sized against the player's eye
+ * rather than against the window: a magazine count that grows with the monitor
+ * stops being peripheral and starts being furniture. Taking the full scale was
+ * tried and the HUD was better before it, so the readouts take a damped share.
+ *
+ * That is also why "the UI is too big on mobile" is a statement about this
+ * function alone. The menu and the corner button were right at design size —
+ * they are what a player looks AT. It was the health bar and the magazine
+ * count, the two things meant to sit at the edge of vision, that took 18 % of
+ * a phone's frame height against a desktop's 9 %.
+ *
+ * ── Why there are two damps ───────────────────────────────────────────────
+ *
+ * The 0.3 damp was written for screens BIGGER than the reference — every
+ * clause of its argument is furniture, the monitor, the 4K display. Applied
+ * downward it inverts: at 0.3 a phone's readouts kept 71 of their 84 design
+ * pixels on a viewport less than half the reference height. Applied at full
+ * strength it overshoots the other way — that was shipped, looked at, and
+ * reads as too small. So the two directions are two numbers, which is the
+ * honest shape: they were never one decision.
+ */
+const HUD_SCALE_DAMP = 0.3
+
+/**
+ * How much of a SHORT screen's reduction the readouts take. Tuned by looking
+ * at it on a phone, which is the only instrument for this: 0.3 (the
+ * magnification damp, applied downward) left them at 0.85 and visibly
+ * oversized; 1.0 (tracking the window exactly) put them at 0.5 and read as too
+ * small. 0.7 lands the health panel at 14 % of a 390 px frame's height,
+ * between the two, and is the number to turn if it wants to move again.
+ */
+const HUD_SHRINK_DAMP = 0.7
+
+/**
+ * The legibility floor, and it applies to the READOUTS only.
+ *
+ * A design pixel may never be physically smaller than it is on a DPR-1 screen
+ * at scale 1 — `1 / dpr`, bounded by the same {@link PIXEL_RATIO_CAP} the
+ * renderer uses, because pixels it does not draw cannot make type legible.
+ * That is what makes shrinking safe here at all: at 0.5 on a 3× phone an 11 px
+ * tracked micro-cap is still 16 physical pixels.
+ *
+ * On a DPR-1 screen this is 1, so the clamp below is inert and `hudScaleAt`
+ * reduces to the expression it has always had.
+ */
+const hudMinScale = (): number => {
+  // Headless (the layout tests) has no window and no pixels; DPR 1 is both the
+  // honest default and the desktop case.
+  const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1
+  return 1 / Math.min(dpr, PIXEL_RATIO_CAP)
+}
+
+/** The scale the combat readouts take: damped hard upward, gently downward,
+ *  and never below the physical legibility floor. */
+export function hudScaleAt(frameH: number): number {
+  const k = clamp(frameH / REF_H, hudMinScale(), MAX_SCALE)
+  return k >= 1 ? 1 + (k - 1) * HUD_SCALE_DAMP : 1 + (k - 1) * HUD_SHRINK_DAMP
 }

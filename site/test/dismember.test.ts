@@ -175,21 +175,29 @@ describe('a limb is a row in a table', () => {
     expect(dollOf(world, zombie).hibernating, 'a flesh wound cost us the doll LOD').toBe(true)
   }, 60_000)
 
-  it('remembers what it lost through the dirt nap', async () => {
-    // Death here is a 10 s nap and a rise (RESPAWN_TICKS), so damage to the
-    // BODY is temporary by design. Damage to its limbs is not: you cannot kill
-    // them for good, but you can take them apart. That asymmetry is the only
-    // progress a horde offers, and it lives on this assertion.
+  it('never grows the arm back, and the ledger keeps what it took', async () => {
+    // This test used to be about an ASYMMETRY: death was a 10 s nap and a rise
+    // (RESPAWN_TICKS), so damage to the body was temporary by design while
+    // damage to its limbs was not — "you cannot kill them for good, but you
+    // can take them apart", the only progress a horde offered.
+    //
+    // The rise is gone (site/test/corpse.test.ts), so the asymmetry is too:
+    // both are permanent now. What still needs pinning is the half that was
+    // never about the rise — a joint that has gone stays gone for the whole of
+    // that body's life, and the damage ledger behind it does not quietly
+    // reset, which is what would let a limb come off twice.
     const { world, seq, pawn, zombie, tick } = await setup()
     shoot(world, seq, zombie, pawn, shotAt(world, zombie, -0.9, 0.2), LIMB_HP)
     tick()
     expect(ent(world, zombie).joints.has('shoulderL')).toBe(false)
-    // Kill it outright, then wait out the corpse timer and the rise.
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, 0, 0), 500)
+
+    // Alive, one-armed, and walking around for a good while — past the 600
+    // ticks that used to be a whole death-and-rise cycle.
     tick(900)
     const st = ent(world, zombie).state as { health: number; limb: Record<string, number> }
-    expect(st.health, 'it got back up').toBeGreaterThan(0)
+    expect(st.health, 'died on its own somehow').toBeGreaterThan(0)
     expect(ent(world, zombie).joints.has('shoulderL'), 'it grew the arm back').toBe(false)
+    expect(dollOf(world, zombie).severed, 'it forgot the arm was off').toContain('shoulderL')
     expect(st.limb.shoulderL, 'the ledger forgot').toBeGreaterThanOrEqual(LIMB_HP)
   }, 60_000)
 

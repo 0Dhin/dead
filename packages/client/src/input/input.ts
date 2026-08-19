@@ -4,6 +4,7 @@ import { Bindings } from './bindings'
 import { GamepadReader } from './gamepad'
 import { DeviceTracker } from './devices'
 import { Engagement } from './engagement'
+import { ThumbTrigger, TouchSticks } from './touch'
 import { Rumble } from './rumble'
 import { AimAssist } from './aim-assist'
 import { STOCK_SCHEME, type ControlScheme } from './stock'
@@ -121,6 +122,42 @@ export class InputController {
   onPointer: ((clientX: number, clientY: number) => boolean) | null = null
 
   /**
+   * A finger went down here — does the interface want it?
+   *
+   * {@link onPointer} is the CLICK, and a click is only ever the end of a
+   * gesture. These three are the rest of one, and they exist because a phone
+   * has no other way in: the compatibility mouse events a tap synthesizes are
+   * primary-touch-only (see `touch.ts`), so the mouse listeners a drawn UI
+   * hangs off reach a finger only by accident. Returning true takes the whole
+   * gesture — the finger stops being a thumb on a stick, which is also what
+   * stops a drag across an open menu from walking the player behind it.
+   *
+   * The mouse does NOT come through here. It has its own press/drag/release in
+   * the DOM already; this is the touch path being given the same four moments.
+   */
+  onPointerPress: ((clientX: number, clientY: number) => boolean) | null = null
+  /** A claimed finger moved — a scrollbar thumb, a slider, a list being
+   *  dragged. */
+  onPointerDrag: ((clientX: number, clientY: number) => void) | null = null
+  /** A claimed finger lifted. The activating tap, if it was one, arrives
+   *  separately through {@link onPointer}, after this. */
+  onPointerRelease: ((clientX: number, clientY: number) => void) | null = null
+
+  /**
+   * Should a touch tap mean INTERACT rather than FIRE?
+   *
+   * Set by the app, because the only thing that knows what the crosshair is on
+   * is the thing that probed it (`AimSystem.interactable`). Same shape and same
+   * reasoning as {@link onPointer} and {@link onWheel}: the input layer owns
+   * the gesture, the app owns what it means here.
+   *
+   * A phone has one gesture and two verbs to spend it on. Aiming at a car door
+   * and tapping should get in, not shoot the door — and with nothing under the
+   * crosshair that answers to interact, the tap stays a shot.
+   */
+  tapInteracts: (() => boolean) | null = null
+
+  /**
    * While true, `sample()` returns a NEUTRAL frame (with the look preserved).
    * Set it while a modal screen owns input.
    *
@@ -130,8 +167,24 @@ export class InputController {
    */
   suspended = false
 
+  /**
+   * What the thumb is holding down, in the same two currencies the mouse and
+   * the keyboard use. Cleared wholesale on release rather than binding by
+   * binding: a rebind mid-press would otherwise leave the old one stuck on.
+   */
+  private readonly touchKeys = new Set<string>()
+  private touchButtons = 0
+  /** The looking thumb, as a trigger (`touch.ts`). */
+  private readonly trigger = new ThumbTrigger()
+
   readonly actions: ActionMap
   readonly pad = new GamepadReader()
+  /**
+   * The two thumbs (touch.ts). Left walks, right looks — no on-screen
+   * furniture, so the half of the screen a thumb lands on is the whole
+   * control. Inert on a machine that never receives a touch event.
+   */
+  readonly touch = new TouchSticks()
   readonly device = new DeviceTracker()
   /**
    * Haptics. The supplier returns null unless the pad is the ACTIVE device, so
@@ -154,13 +207,47 @@ export class InputController {
 
   constructor(el: HTMLElement, scheme: ControlScheme = STOCK_SCHEME) {
     const raw: RawInput = {
-      key: (c) => this.keys.has(c) || this.keyPulse.has(c),
-      mouse: (b) => ((this.mouseButtons | this.mousePulse) & (1 << b)) !== 0,
+      // `touchKeys`/`touchButtons` are the THUMB holding a verb's own binding
+      // down (see `ThumbTrigger`). They ride the same two readers rather than
+      // becoming a third device, for the reason ADR 0035 gives: a thumb
+      // reaches a verb through the verb's binding, so it keeps working when
+      // the player moves it.
+      key: (c) => this.keys.has(c) || this.keyPulse.has(c) || this.touchKeys.has(c),
+      mouse: (b) => ((this.mouseButtons | this.mousePulse | this.touchButtons) & (1 << b)) !== 0,
       pad: this.pad,
     }
     this.actions = new ActionMap(scheme.actions, new Bindings(scheme.defaults), raw)
 
+    // THE LEFT THUMB IS THE LEFT STICK (touch.ts). Fed through the pad's own
+    // reader rather than added to `move` here, so movement keeps the single
+    // path ADR 0021 built and every `stick` binding — on foot AND a vehicle's
+    // steering — reaches a thumb with nothing declared for it.
+    this.pad.virtual = () => this.touch.move
+    // THE DRAWN UI OWNS THE FINGERS THAT LAND ON IT. Position is the only
+    // routing an in-scene interface has (ADR 0017), and `click` is not a
+    // dependable carrier of it on a phone — so the touch device asks the same
+    // hooks directly, and one tap does the same thing one click does.
+    this.touch.ui = {
+      claim: (x, y) => this.onPointerPress?.(x, y) ?? false,
+      drag: (x, y) => this.onPointerDrag?.(x, y),
+      release: (x, y, tap) => {
+        // Release first, then the activation: exactly the order the mouse
+        // arrives in (`mouseup` before `click`), which is what lets a drag
+        // that ends on a control swallow the click it would otherwise fire.
+        this.onPointerRelease?.(x, y)
+        if (tap) this.onPointer?.(x, y)
+      },
+    }
+    this.touch.attach()
+
     el.addEventListener('click', (e) => {
+      // THE PHANTOM CLICK, and the same stand-down `mousedown` below has kept
+      // for the trigger. A tap has already been routed to the UI by the touch
+      // path above; honouring the click the browser synthesizes for it a
+      // moment later is one tap doing the thing twice — the menu opens and
+      // shuts again inside two frames, which on screen is a button that does
+      // nothing.
+      if (this.touch.synthesizingMouse) return
       // The UI gets first refusal — a click it claims must not also recapture
       // the pointer and close the screen the player just opened.
       if (this.onPointer && this.onPointer(e.clientX, e.clientY)) return
@@ -206,12 +293,20 @@ export class InputController {
       this.focus.dropFocus()
       this.keys.clear()
       this.mouseButtons = 0
+      // A held thumb cannot lift itself once the document stops receiving its
+      // touch events — the same reason the keys go with it.
+      this.releaseHeld()
       // A pad left buzzing after the window goes away has no way to stop
       // itself — nothing is running to end the effect.
       this.rumble.reset()
     })
     window.addEventListener('focus', () => this.focus.regainFocus())
     el.addEventListener('mousedown', (e) => {
+      // The PHANTOM mouse: a tap synthesizes mousedown a moment after
+      // touchend, and the tap above has already fired. Without this stand-down
+      // one tap is two shots. Scoped to a short window after a real touch, so
+      // a hybrid laptop's actual mouse is never suppressed.
+      if (this.touch.synthesizingMouse) return
       this.device.noteKbm()
       this.mousePulse |= 1 << e.button
       if (this.locked) this.mouseButtons |= 1 << e.button
@@ -254,6 +349,62 @@ export class InputController {
     el.addEventListener('contextmenu', (e) => e.preventDefault())
   }
 
+  /**
+   * Press, for one frame, whatever the player has `id` bound to.
+   *
+   * Touch has no bindings of its own by design (ADR 0035), so a thumb reaches a
+   * verb by pressing the verb's OWN binding rather than a hardcoded key. That
+   * distinction is the whole point: `interact` is `KeyE` today and is
+   * rebindable, and a thumb that synthesized a literal 'KeyE' would quietly
+   * stop working for anyone who moved it.
+   *
+   * One frame is right, not a shortcut: `runInteract` and the vehicle's board
+   * check both test a RISING EDGE (`set now && not set last tick`), so a
+   * one-frame press is exactly one press — the same shape a very quick tap of
+   * the real key produces.
+   */
+  private synthesize(id: string): void {
+    for (const b of this.actions.bindings.for(id)) {
+      if (b.device === 'key') {
+        this.keyPulse.add(String(b.code))
+        return
+      }
+      if (b.device === 'mouse') {
+        this.mousePulse |= 1 << Number(b.code)
+        return
+      }
+    }
+  }
+
+  /**
+   * Hold, or stop holding, whatever the player has `id` bound to.
+   *
+   * The held twin of {@link synthesize}, and it goes through the same
+   * `Bindings.for(id)` lookup for the same reason: a thumb reaches a verb by
+   * its OWN binding, never by a hardcoded key.
+   */
+  private hold(id: string, on: boolean): void {
+    if (!on) {
+      this.releaseHeld()
+      return
+    }
+    for (const b of this.actions.bindings.for(id)) {
+      if (b.device === 'key') {
+        this.touchKeys.add(String(b.code))
+        return
+      }
+      if (b.device === 'mouse') {
+        this.touchButtons |= 1 << Number(b.code)
+        return
+      }
+    }
+  }
+
+  private releaseHeld(): void {
+    if (this.touchKeys.size > 0) this.touchKeys.clear()
+    this.touchButtons = 0
+  }
+
   /** Apply a look delta (e.g. weapon recoil) while keeping pitch clamped —
    *  the only sanctioned nudge besides mousemove, so the limit stays owned
    *  here rather than re-derived at each call site. */
@@ -270,6 +421,46 @@ export class InputController {
    * returning neutral, and it still needs its edges.
    */
   pump(dt: number): void {
+    // THE RIGHT THUMB, on the same accumulator as the mouse and the right
+    // stick, with the mouse's exact signs — one convention per file, so a drag
+    // moves the view the way a mouse push of the same direction would and
+    // `invertY` keeps meaning one thing.
+    //
+    // `sensScale` applies (aiming tightens a thumb as it tightens everything
+    // else); `lookSens`/`padSens` deliberately do not. Those are per-INSTRUMENT
+    // preferences owned by a settings page split by device (ADR 0022), and a
+    // third device wants a third slider — which is a UI decision, and there is
+    // no touch UI yet. Until there is, a thumb runs at the stock rate.
+    if (this.touch.touched) {
+      this.focus.noteTouch()
+      // THE LOOKING THUMB IS THE TRIGGER, AND IT IS HELD (`ThumbTrigger`).
+      //
+      // It arrives as mouse 0 because that is what `fire` is already bound to —
+      // the same trick as the thumb arriving as the left stick, and for the
+      // same reason: one declared path per verb, no touch entry in a rebinding
+      // screen that cannot rebind it. The browser's own compatibility mouse
+      // events are not a fire path you can play on; they are synthesized only
+      // for the PRIMARY touch, so the moment a thumb is down walking, a tap
+      // with the other hand produces no mousedown at all.
+      //
+      // HELD rather than pulsed, and that is the second report: a one-frame
+      // shot per tap is the pistol's cadence and not the rifle's, and a phone
+      // has no fire button to hold instead. What a held trigger MEANS stays the
+      // weapon's own business — the rifle hoses at its cooldown, the deagle
+      // edge-detects and fires once per press, both unchanged.
+      //
+      // `press` is the one-frame pulse that survives: INTERACT, and the shot
+      // from a tap so short the trigger never saw it go down. Set before
+      // `actions.update()` below, which reads it, and cleared at the end of
+      // this same pump.
+      const t = this.trigger.frame(this.touch.looking, this.touch.takeTap(), this.tapInteracts?.() ?? false)
+      this.hold('fire', t.hold)
+      if (t.press) this.synthesize(t.press)
+      const [dYaw, dPitch] = this.touch.consumeLook()
+      if (dYaw !== 0 || dPitch !== 0) {
+        this.addLook(-dYaw * this.sensScale, (this.invertY ? 1 : -1) * dPitch * this.sensScale)
+      }
+    }
     this.pad.poll()
     if (this.pad.touched) {
       this.device.notePad()

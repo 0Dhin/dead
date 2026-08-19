@@ -21,8 +21,8 @@ import {
   dragTo,
   SCROLL_THUMB_MIN,
 } from '../../content/ui/layout/menu.view'
-import { MENU_FILL, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
-import { ammoLayout, vitalsLayout, waveLayout, HUD_SIZE } from '../../content/ui/layout/hud.view'
+import { MENU_FILL, hudScaleAt, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
+import { ammoLayout, vitalsLayout, waveLayout, menuButtonBox, HUD_SIZE } from '../../content/ui/layout/hud.view'
 
 /**
  * The layout contract, asserted at every window size instead of at the one the
@@ -92,9 +92,84 @@ describe('the menu sizes itself to the screen', () => {
     // The floor on `uiScale` is 1 for exactly this reason: an 11px tracked
     // micro-cap at 0.47 scale is 5 physical pixels, which is not small type,
     // it is no type at all. A short screen gets fewer rows, not smaller ones.
+    //
+    // This runs headless, i.e. at DPR 1 — which IS the desktop case, and the
+    // point of the test is that the mobile fix below did not move it.
     for (const [, fh] of SIZES) {
       expect(uiScale(fh), `scale at height ${fh}`).toBeGreaterThanOrEqual(1)
     }
+  })
+
+  describe('a short, dense screen shrinks the READOUTS and nothing else', () => {
+    const withDpr = (dpr: number, fn: () => void): void => {
+      const had = Object.getOwnPropertyDescriptor(globalThis, 'window')
+      Object.defineProperty(globalThis, 'window', {
+        value: { devicePixelRatio: dpr },
+        configurable: true,
+        writable: true,
+      })
+      try {
+        fn()
+      } finally {
+        if (had) Object.defineProperty(globalThis, 'window', had)
+        else delete (globalThis as Record<string, unknown>).window
+      }
+    }
+
+    it('leaves the MENU at design size on a phone', () => {
+      // The load-bearing one. The menu and the corner button read `uiScale`,
+      // and an attempt to fix the readouts by lowering its floor shrank both —
+      // they were correct at design size, and they are what a player looks AT.
+      // Whatever the density, `uiScale` still floors at 1.
+      for (const dpr of [1, 2, 3, 4]) {
+        withDpr(dpr, () => {
+          for (const [, fh] of SIZES) expect(uiScale(fh), `dpr ${dpr}, height ${fh}`).toBeGreaterThanOrEqual(1)
+          expect(uiScale(390), `dpr ${dpr}`).toBe(1)
+          expect(uiScale(940)).toBeCloseTo(940 / 820, 6)
+        })
+      }
+    })
+
+    it('shrinks the readouts on a phone, and only them', () => {
+      // 844x390 landscape at DPR 3. The health and ammo panels are the two
+      // things meant to sit at the EDGE of vision, and at 0.85 they took 18 %
+      // of the frame's height against a desktop's 9 %.
+      withDpr(3, () => {
+        expect(hudScaleAt(390)).toBeCloseTo(0.65, 6)
+        // Not the flat 0.85 the magnification damp gave, and not the 0.5 that
+        // tracking the window exactly gave — both were looked at on a phone.
+        expect(hudScaleAt(390)).toBeLessThan(0.85)
+        expect(hudScaleAt(390)).toBeGreaterThan(0.5)
+        // The readout is now a smaller share of the frame than it was, without
+        // chasing the desktop's share all the way down.
+        const share = (HUD_SIZE.vitals.h * hudScaleAt(390)) / 390
+        expect(share).toBeLessThan(0.15)
+        expect(share).toBeGreaterThan(0.12)
+      })
+    })
+
+    it('never shrinks a readout below its DPR-1 physical size', () => {
+      // What makes shrinking safe at all: whatever the floor is, a design pixel
+      // must still cover at least one physical pixel.
+      for (const dpr of [1, 1.5, 2, 3, 4]) {
+        withDpr(dpr, () => {
+          const physical = hudScaleAt(390) * Math.min(dpr, 2)
+          expect(physical, `dpr ${dpr}`).toBeGreaterThanOrEqual(1)
+        })
+      }
+    })
+
+    it('leaves every DPR-1 screen bit-identical to the original', () => {
+      // One-sided by construction rather than by a device branch: at DPR 1 the
+      // readouts' floor is 1, so the clamp is inert and `hudScaleAt` reduces to
+      // the expression it has always had. No desktop moves at any height.
+      withDpr(1, () => {
+        for (const [, fh] of SIZES) {
+          expect(hudScaleAt(fh), `height ${fh}`).toBeCloseTo(1 + (uiScale(fh) - 1) * 0.3, 12)
+          expect(hudScaleAt(fh), `height ${fh}`).toBeGreaterThanOrEqual(1)
+        }
+      })
+    })
   })
 
   it('still fits its chrome on a mobile-landscape viewport', () => {
@@ -677,5 +752,39 @@ describe('the header steps aside for the corner button', () => {
       expect(fh - h * scale, `no vertical margin at ${fw}×${fh}`).toBeGreaterThan(16)
       expect(fw - w * scale, `no horizontal margin at ${fw}×${fh}`).toBeGreaterThan(16)
     }
+  })
+})
+
+describe('the menu button is a control a thumb can hit', () => {
+  /** The number every platform guideline lands on, and it is a FLOOR rather
+   *  than a target — this one is the only way into the menu on a phone, and a
+   *  miss reads as a dead button, not as a near miss. */
+  const FINGER_PX = 44
+
+  it('gives a finger at least the guideline', () => {
+    expect(menuButtonBox(true).size).toBeGreaterThanOrEqual(FINGER_PX)
+  })
+
+  it('sits TIGHTER into the corner than the desktop mark, not further out', () => {
+    // The report was "the icon seems too low". A fixed inset is a twelfth of a
+    // laptop's height and a fourteenth of a landscape phone's, so the same
+    // number reads as further down the screen on the smaller one — the margin
+    // has to come in as the button grows, or a bigger button lands lower still.
+    const touch = menuButtonBox(true)
+    const mouse = menuButtonBox(false)
+    expect(touch.margin).toBeLessThan(mouse.margin)
+    expect(touch.margin + touch.size / 2, 'the mark centre moved UP').toBeLessThan(
+      mouse.margin + mouse.size / 2,
+    )
+  })
+
+  it('leaves the desktop alone', () => {
+    expect(menuButtonBox(false)).toEqual({ size: 46, margin: 28 })
+  })
+
+  it('keeps the corner it occupies clear of the frame edge', () => {
+    // A zero margin would put the mark under a rounded corner and, on a
+    // landscape phone, inside the notch's own cut.
+    for (const touch of [true, false]) expect(menuButtonBox(touch).margin).toBeGreaterThan(0)
   })
 })

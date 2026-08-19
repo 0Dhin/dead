@@ -31,6 +31,8 @@
 export class Engagement {
   private lock = false
   private pad = false
+  /** A thumb is playing — see {@link noteTouch}. */
+  private touch = false
   /**
    * Does the window have OS focus?
    *
@@ -54,13 +56,13 @@ export class Engagement {
 
   /** True when input reaches the sim. */
   get engaged(): boolean {
-    return this.focused && (this.lock || this.pad)
+    return this.focused && (this.lock || this.pad || this.touch)
   }
 
   /** Engaged in principle, but the window is not focused — the state that
    *  looks identical to "no controller" from the outside, and is not. */
   get blurred(): boolean {
-    return !this.focused && (this.lock || this.pad)
+    return !this.focused && (this.lock || this.pad || this.touch)
   }
 
   /** Pointer-lock state on its own — still the right question for the things
@@ -83,7 +85,13 @@ export class Engagement {
     // pad-engaged forever — and releasing the lock later would leave the game
     // accepting input with no cursor and no capture, the player's clicks going
     // to the page while the pawn still walks.
-    if (v) this.pad = false
+    // The touch latch goes with it, for the identical reason: a hybrid laptop
+    // that was tapped once must not stay engaged forever behind the mouse's
+    // back.
+    if (v) {
+      this.pad = false
+      this.touch = false
+    }
   }
 
   /** The pad reported real input. This is a controller's only available
@@ -91,6 +99,19 @@ export class Engagement {
    *  this now". */
   notePad(): void {
     this.pad = true
+  }
+
+  /**
+   * A thumb touched the screen. The third way to be engaged, and it needs to
+   * exist for the same reason the pad's did: there is no pointer lock on a
+   * phone — no cursor to capture and no click that means "capture it" — so a
+   * player with only a touchscreen could look around while the pawn stood
+   * still, with every symptom pointing at the touch code and the touch code
+   * being fine. A latch, like {@link notePad}, and for the same reason: it
+   * must survive the frames between one thumb lifting and the next landing.
+   */
+  noteTouch(): void {
+    this.touch = true
   }
 
   /** The window lost focus. The latch SURVIVES — see {@link focused}. */

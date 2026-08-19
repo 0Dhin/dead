@@ -18,6 +18,15 @@ const geomKey = (g: PrimGeom): string => {
   }
 }
 
+/** A pool's `aFade` buffer, every slot SOLID. 1 is the identity: `cel.ts`'s
+ *  threshold is strictly below 1, so a full buffer discards nothing and a
+ *  world with nothing fading in it draws what it always drew. */
+const makeFadeAttribute = (capacity: number): THREE.InstancedBufferAttribute => {
+  const a = new THREE.InstancedBufferAttribute(new Float32Array(capacity).fill(1), 1)
+  a.setUsage(THREE.DynamicDrawUsage)
+  return a
+}
+
 const makeGeometry = (g: PrimGeom): THREE.BufferGeometry => {
   switch (g.kind) {
     case 'box': return new THREE.BoxGeometry(1, 1, 1)
@@ -81,6 +90,23 @@ interface Pool {
   mesh: THREE.InstancedMesh
   used: number
   bodyIds: number[]
+  /**
+   * Per-instance dissolve in 0..1 — `aFade` on the pool's geometry, read by
+   * `cel.ts`'s `alphaTestNode` (which is where the argument for a dither
+   * rather than real transparency lives).
+   *
+   * It is its OWN attribute rather than a fourth channel on the instance
+   * colour, because the two have different lifetimes: colour is written once
+   * at `acquireSlot` and again only when something recolours, while a fade
+   * changes every frame for the second it runs. Sharing a buffer would
+   * re-upload every body's colour to fade one corpse.
+   *
+   * `dirtyFade` keeps that upload off the frames where nothing is fading,
+   * which is nearly all of them — the same reason `dirty` exists for the
+   * matrices.
+   */
+  fade: THREE.InstancedBufferAttribute
+  dirtyFade: boolean
   /** Slots belonging to hidden bodies. When EVERY used slot is hidden the
    *  mesh goes `visible = false` — a biped's 14 sim parts are permanently
    *  rig-hidden, so the ~200 morph-varied capsule pools they land in leave
@@ -196,6 +222,13 @@ export class PrimPools {
     this.slotOf.set(id, { pool, slot })
     pool.mesh.setColorAt(slot, this.tColor.setHex(color))
     if (pool.mesh.instanceColor) pool.mesh.instanceColor.needsUpdate = true
+    // Slots are recycled, so a new body must not inherit the fade of whatever
+    // dissolved out of this one — which is exactly how it would arrive: a
+    // corpse fades to 0, despawns, and frees the slot at 0.
+    if (pool.fade.array[slot] !== 1) {
+      pool.fade.array[slot] = 1
+      pool.dirtyFade = true
+    }
     return { pool, slot }
   }
 
@@ -228,6 +261,10 @@ export class PrimPools {
         pool.mesh.setColorAt(slot, this.tColor)
         pool.mesh.instanceColor.needsUpdate = true
       }
+      // …and its fade, or the body that moved down into this slot is drawn
+      // with the dissolve of the one that left.
+      pool.fade.array[slot] = pool.fade.array[last]
+      pool.dirtyFade = true
       pool.bodyIds[slot] = movedId
       this.slotOf.set(movedId, { pool, slot })
     }
@@ -302,6 +339,28 @@ export class PrimPools {
     return null
   }
 
+  /**
+   * Dissolve one instance: 1 solid, 0 gone. Takes a body id OR a virtual id
+   * (a rig bone), because both live in `slotOf` — which matters, since a
+   * character is DRAWN as bones and its sim parts are rig-hidden, so fading
+   * the parts of a zombie would fade nothing anybody can see.
+   */
+  setFade(id: number, fade: number): void {
+    const loc = this.slotOf.get(id)
+    if (!loc) return
+    const f = fade < 0 ? 0 : fade > 1 ? 1 : fade
+    if (loc.pool.fade.array[loc.slot] === f) return
+    loc.pool.fade.array[loc.slot] = f
+    loc.pool.dirtyFade = true
+  }
+
+  /** What `setFade` last wrote for an instance (1 if it has no slot) — so a
+   *  caller that fades a group can skip re-writing what is already right. */
+  fadeOf(id: number): number {
+    const loc = this.slotOf.get(id)
+    return loc ? (loc.pool.fade.array[loc.slot] as number) : 1
+  }
+
   setColor(bodyId: number, color: number): void {
     const loc = this.slotOf.get(bodyId)
     if (!loc) return
@@ -352,6 +411,14 @@ export class PrimPools {
       if (pool.dirty) {
         pool.mesh.instanceMatrix.needsUpdate = true
         pool.dirty = false
+      }
+      // Same discipline for the dissolve, and it matters more here than for
+      // the matrices: nothing fades on the overwhelming majority of frames, so
+      // an unconditional needsUpdate would re-upload a float per instance per
+      // pool per frame to describe a world where everything is solid.
+      if (pool.dirtyFade) {
+        pool.fade.needsUpdate = true
+        pool.dirtyFade = false
       }
       // A pool whose every slot is hidden (or empty) leaves the render
       // entirely — visible=false skips the main pass AND every shadow pass,
@@ -461,8 +528,13 @@ export class PrimPools {
     mesh.castShadow = true
     mesh.receiveShadow = true
     mesh.frustumCulled = false
+    // EVERY pool gets `aFade`, unconditionally, and that is not defensive: the
+    // stock cel material reads the attribute in its opacity node, so a pool
+    // whose geometry lacked it would fail to compile rather than draw solid.
+    const fade = makeFadeAttribute(capacity)
+    mesh.geometry.setAttribute('aFade', fade)
     this.scene.add(mesh)
-    return { mesh, used: 0, bodyIds: [], capacity, hidden: 0, dirty: true }
+    return { mesh, used: 0, bodyIds: [], capacity, hidden: 0, dirty: true, fade, dirtyFade: false }
   }
 
   private grow(key: string, pool: Pool): void {
@@ -473,12 +545,19 @@ export class PrimPools {
     bigger.castShadow = true
     bigger.receiveShadow = true
     bigger.frustumCulled = false
+    const fade = makeFadeAttribute(pool.capacity)
     for (let i = 0; i < pool.used; i++) {
       pool.mesh.getMatrixAt(i, this.tMat)
       bigger.setMatrixAt(i, this.tMat)
       pool.mesh.getColorAt(i, this.tColor)
       bigger.setColorAt(i, this.tColor)
+      fade.array[i] = pool.fade.array[i]
     }
+    // The geometry OBJECT is shared with the mesh being replaced, so the
+    // attribute is swapped on it rather than added to a new one.
+    bigger.geometry.setAttribute('aFade', fade)
+    pool.fade = fade
+    pool.dirtyFade = true
     this.scene.remove(pool.mesh)
     pool.mesh.dispose()
     this.scene.add(bigger)

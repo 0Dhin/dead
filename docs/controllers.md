@@ -29,11 +29,97 @@ holds the mouse half; the two share nothing but Invert Y.
 | `input/capture.ts` | Reading the next button press so it can be bound. |
 | `input/rumble.ts` | Haptics, and the scheduling problem they hide. |
 | `input/aim-assist.ts` | ([ADR 0019](decisions/0019-aim-assist-moves-the-crosshair.md)) Making a stick accurate: friction near a target, and a pull GATED on the stick moving. |
+| `input/touch.ts` | ([ADR 0035](decisions/0035-a-thumb-is-the-left-stick.md)) Two thumbs on a handheld: left walks, right looks. Not a binding device — the left thumb IS the left stick, merged in `gamepad.ts`'s `virtual` hook. |
 | `input/input.ts` | Assembles all of it into one `InputFrame` per tick. |
 | `input/actions.ts` | ([ADR 0021](decisions/0021-a-mode-owns-its-inputs.md)) Contexts, and the three payload shapes an action can carry. |
 
 `stock.ts` holds the default scheme; `content/ui/bindings.view.ts` is where
 **this game** would override it.
+
+---
+
+## Touch — the third device
+
+On a phone or tablet the two halves of the screen are the two sticks: **left
+thumb walks, right thumb looks — and the right thumb is also the TRIGGER, held
+down for as long as it is on the glass.** So the rifle hoses while you hold and
+the deagle fires once per press, exactly as they do under a mouse button: what a
+held trigger means is the weapon's business, not the input layer's. The one
+exception is a press that BEGINS with the crosshair on something usable, which
+is a hand rather than a trigger — walk up to a car, look at the door until it
+brackets, tap: you are driving, and nothing was shot at it on the way.
+
+There is no on-screen furniture *of the touch layer's own* — no pad graphic, no
+fire button — so a thumb still cannot jump or reload, which remains a pending UI
+decision ([ADR 0035](decisions/0035-a-thumb-is-the-left-stick.md)).
+
+**The cost of a held trigger, stated once:** the looking thumb is the aiming
+thumb, so turning while armed fires. That is the trade every phone shooter
+without a fire button makes — cancelling the shot the moment the finger slides
+means you cannot track a target while shooting it, which is worse in a game
+about a crowd walking at you.
+
+**What it CAN do now is press the interface.** The menu button, the tabs, the
+rows, the sliders and the scrollbars are drawn controls with positions
+(ADR 0017), and a finger reaches them the way a cursor does — by landing on
+them. See "A finger is not a click" below; it is the one part of this file that
+is not about a stick.
+
+Five things to know before changing anything here:
+
+- **It is not a binding device.** The left thumb is fed to
+  `GamepadReader.stick(0)` through its `virtual` hook, so every `stick` binding
+  in the scheme reaches it with nothing declared. Adding a `'touch'` entry to
+  `BindDevice` would put a thumb in the rebinding screen and give movement a
+  second path into `move` — the one ADR 0021 removed.
+- **`pad.touched` stays false for a thumb.** Aim assist, rumble and the
+  settings strip's flip to the Gamepad page all hang off it, and none of them
+  should fire for a finger. If you find yourself wanting `touched` to be true,
+  what you actually want is a fourth thing.
+- **Engagement has a third latch.** `engaged` is
+  `focused && (lock || pad || touch)`. There is no pointer lock on a phone, so
+  without `noteTouch()` the camera moves and the pawn does not — the identical
+  symptom ADR 0018's addendum records for the pad, and it points at the touch
+  code, which is fine.
+
+- **The browser's compatibility mouse events are not a fire path.** A tap
+  synthesizes `mousedown` — but only for the PRIMARY touch, so with a thumb
+  already down walking, a second-finger tap produces nothing. That is why
+  shooting once required standing still. The tap gesture replaces it, and the
+  mouse path stands down for 700 ms after any touch so one tap is not two
+  shots. If you ever see doubled input on a phone, this is the first suspect.
+
+- **A finger is not a click, and the interface asks for it FIRST.** Every
+  touch is offered to `InputController.onPointerPress` before it is given to a
+  stick (`TouchUi` in `touch.ts`). A claimed finger belongs to the UI for the
+  whole gesture — press, drag, release, and the tap, which is routed to the same
+  `onPointer` a click is — and drives no stick, no look and no shot meanwhile.
+  Two rules fall out of that and both have bitten: the UI's tap test is TRAVEL
+  ONLY (a menu press held for two seconds is still a press, unlike a trigger
+  pull), and the compatibility `click` stands down for 700 ms after a touch, or
+  a tap opens the menu and the phantom click shuts it again inside two frames.
+
+- **What a press means is decided by the app, not the input layer, and it is
+  decided ONCE — on the way down.** `InputController.tapInteracts` is a hook
+  (like `onWheel`/`onPointer`) that `createApp` points at
+  `AimSystem.interactable` — the same four cursor states the interact prompt
+  uses. Creatures never reach them, because `interactable` needs a def with
+  `onInteract` or `wieldable`. `ThumbTrigger` asks it on the touchdown edge and
+  holds the answer for the whole press, so a thumb that landed on a car door
+  never becomes a trigger halfway through, and one that landed on a zombie
+  keeps firing when the crosshair drifts off it. If a press ever does the wrong
+  verb, that getter is the place to look, not `touch.ts`.
+  *The exception, and it is a real one:* a press that begins and ends inside a
+  single frame was never observed going down, so it is classified against the
+  crosshair as it is at the release. That is the only path where the answer can
+  be a frame stale, and it exists because a dropped frame must not eat a shot.
+
+**Diagnosing it is the desktop ladder minus the bottom two rungs** — there is no
+kernel and no driver, so start at the browser. `input/touch.ts` reads
+`changedTouches` and nothing else, which means a fake with that one field
+exercises the whole device headless (`packages/client/test/touch.test.ts`); what
+no test can answer is whether the split, the radius and the sensitivity feel
+right in a hand.
 
 ---
 

@@ -111,6 +111,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // (ViewDef.lamps → LampBeam); tint-only groups don't touch it.
   const lamps = new LampSync(pools, views, view.scene)
   const models = new ModelSync(view.scene, views, pools)
+  // A skinned entity that also has a rig stops drawing its bones once the GLB
+  // resolves — the prims are the load-time fallback (models.ts `useRig`).
+  models.useRig(rig)
   const avatars = new AvatarSync(view.scene, views, rig)
   const audio = new AudioSync(view.scene, views, view.camera)
   const spins = new SpinSync(pools, views)

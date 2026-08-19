@@ -252,6 +252,43 @@ export class RigRenderer {
   /** Entities whose rig is not drawn (own pawn in first person). */
   readonly hiddenEntities = new Set<number>()
   /**
+   * THE DRAWN ROOT of a static-rig entity, published for `models.ts`.
+   *
+   * A wielded weapon is not drawn where its body streams. The sim pins the
+   * gun to the hand, and then the rig SEATS it — in the chest frame in third
+   * person (ADR 0024: the streamed pin hangs off the capsule, and the
+   * shoulder it wants is on the drawn chest, which bobs and leans away from
+   * it), or in CAMERA space in first person (ADR 0025). A prim-bone weapon
+   * gets all of that for free because its bones compose off `mRoot`.
+   *
+   * A GLB weapon would not: a model skin rides `sampleBodyPose`, i.e. the raw
+   * streamed transform, so it would sit in the pinned position and ignore
+   * both placements — visibly wrong in first person, subtly wrong in third.
+   *
+   * So the rig publishes the matrix it drew from and the model binder prefers
+   * it. Same shape as `avatarBones` and for the same reason: the fact lives
+   * where it is computed, and whoever needs it asks.
+   *
+   * Stamped with the frame it was written on, because it is only meaningful
+   * for an entity the rig posed THIS frame — a weapon that stopped being
+   * wielded must fall back to its body pose rather than freeze at the last
+   * place it was held.
+   */
+  private drawnRoot = new Map<number, { m: THREE.Matrix4; frameNo: number }>()
+
+  /** The transform the rig drew this entity from this frame, or null. */
+  drawnRootOf(entityId: number): THREE.Matrix4 | null {
+    const d = this.drawnRoot.get(entityId)
+    return d && d.frameNo === this.frameNo ? d.m : null
+  }
+
+  private publishRoot(entityId: number): void {
+    let d = this.drawnRoot.get(entityId)
+    if (!d) this.drawnRoot.set(entityId, (d = { m: new THREE.Matrix4(), frameNo: 0 }))
+    d.m.copy(this.ctx.mRoot)
+    d.frameNo = this.frameNo
+  }
+  /**
    * Entities whose body is drawn by ANOTHER backend — a VRM avatar
    * (`render/avatar.ts`). Their prims never draw, unconditionally.
    *
@@ -520,6 +557,45 @@ export class RigRenderer {
     }
     for (const inst of this.instances.values()) {
       if (inst.rig.pose === 'static') this.pose(world, inst, alpha, dt)
+    }
+    this.dissolve()
+  }
+
+  /**
+   * THE DISSOLVE PASS — a body fading out, driven by content.
+   *
+   * A character is DRAWN as bones (virtual pool instances), not as its sim
+   * parts, which are rig-hidden; fading the parts of a zombie would fade
+   * nothing anybody can see. So this hangs off the rig rather than off pools
+   * or the entity binder, because the rig is what owns the bone→instance map.
+   *
+   * The driver is a `ViewDef.fade` function living in the entity's own
+   * `view.ts` — the same escape hatch shape as a `pose: 'custom'` driver, and
+   * for the same reason: WHICH bones fade and WHEN is a fact about a
+   * particular creature (a severed arm runs its own clock, ahead of the corpse
+   * it came off), and none of that belongs in the framework. It reads
+   * replicated state and returns numbers; the renderer only applies them.
+   *
+   * Nothing is written for a body that is solid and was already solid —
+   * `fadeOf` is the cheap read that keeps a horde of undissolving zombies off
+   * the fade buffer entirely.
+   */
+  private dissolve(): void {
+    for (const inst of this.instances.values()) {
+      const drive = this.views[inst.ent.defName]?.fade
+      if (drive === undefined) continue
+      const out = drive(inst.ent)
+      if (out === null) {
+        // Solid, and cheap to say so: only bones that actually moved get
+        // written back, so a living zombie costs one map read per bone.
+        for (const vid of inst.vids.values()) if (this.pools.fadeOf(vid) !== 1) this.pools.setFade(vid, 1)
+        continue
+      }
+      if (typeof out === 'number') {
+        for (const vid of inst.vids.values()) this.pools.setFade(vid, out)
+        continue
+      }
+      for (const [name, vid] of inst.vids) this.pools.setFade(vid, out[name] ?? 1)
     }
   }
 
@@ -936,6 +1012,10 @@ export class RigRenderer {
           this.ctx.mRoot.compose(this.ctx.vA, this.ctx.qB, this.ctx.vS.set(1, 1, 1))
         }
       }
+      // Whatever placed this thing — free-lying body, worn socket, chest
+      // mount, first-person viewmodel — `mRoot` is now where it is DRAWN, and
+      // a GLB skin needs exactly that. See `drawnRoot`.
+      this.publishRoot(ent.id)
       // A static bone's local matrix has no animation inputs — compose each
       // one once and reuse it every frame (performance.md's known cleanup).
       // Only the root moves: the body for a free-lying item, the socket for

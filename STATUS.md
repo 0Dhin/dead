@@ -5,6 +5,53 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
+**2026-08-18 (latest, branch `dev` — off `main`, NOT deployed).** **`dev` is
+the confluence: `mp-horde-improvements` + `dhin`'s review round + `akuma`'s
+mobile and corpse work, all on one tree.** Three branches that forked from the
+same commit (`27ab945`) and never saw each other. What the merge had to decide,
+written down because none of it is visible in the diff:
+
+- **ADR 0033 was claimed twice.** `dhin` used it for "a headshot death may not
+  go to zero tone"; `akuma` used it for "a thumb is the left stick". The thumb
+  moved to **0035** — the headshot ADR was cited from `packages/body` and from
+  0034, so it was the expensive one to renumber.
+- **Two corpse systems.** The wave work retired a body on a flat tick count off
+  `ragTicks`; `akuma` built a rest-gated `retire` clock that dissolves and also
+  retires severed limbs. `akuma`'s survives, and `despawnOnDeath` is now
+  vestigial in `content/creatures/zombie/entity.ts`. **The variants in
+  `zombie-brain.ts` still run the flat path** — see the caveat below.
+- **Two combat pistols, both kept, deliberately.** `akuma` re-skins the DEAGLE
+  with `combatPistol.glb` (view-only; it keeps its tuned ballistics). `dev` has
+  a separate `content/weapons/combat-pistol/` weapon with its own entity, SFX
+  and first-person viewmodel. They are two guns until somebody looks at both
+  and cuts one.
+- **`ModelSkin.clips` settled on the array form** (`{ name, onAction }[]`),
+  since it lets one clip answer to more than one action; `akuma`'s record form
+  was ported. `models.ts` kept `dev`'s placement half (viewmodel, holster,
+  glue-to-hand, bore align) and gained `akuma`'s `useRig` bone-hiding, so a
+  skinned weapon that also has a rig draws prims only until its GLB lands.
+
+**KNOWN INCONSISTENCY, not yet fixed:** the normal zombie retires through
+`retire`/`gone` and dissolves; the three variants (`zombie-tiny/-tank/-super`,
+which share `content/creatures/zombie-brain.ts`) still pop on the flat
+`CORPSE_LINGER` path, because `akuma` never had `zombie-brain.ts` to change.
+Porting `retire` into the shared brain is the obvious next job.
+
+Also on this tree: **a ruined limb goes SLACK rather than coming off.** Every
+zombie wears a `.vrm` now, and the avatar retarget is rotation-only onto a bone
+welded to its parent, so a severed arm cannot travel — it stayed on the
+shoulder copying the rotation of invisible debris. Dismemberment is not deleted,
+it is opted out of: `LIMB_DETACH` is a default and a spawn overrides it with
+`{ detach: true }`, which is how ADR 0015's own tests still pin it.
+
+**NOT GREEN.** Nine failures carried in from `mp-horde-improvements` and
+untouched by any merge: an orphaned `interestRadius` hub test, five `horde` and
+two `director` tests that assert the bootstrap population the wave work
+deleted, and one `items` stow regression. Two typecheck errors, same origin.
+**Nothing on this tree has been watched on hardware.**
+
+---
+
 **2026-08-18 (latest, branch `dev` — off `main`, NOT deployed, UNCOMMITTED).**
 **The review round's last four findings landed**, and the interesting one was
 the live regression: `PART_SNAP_M` judged a part on its own segment length, so
@@ -108,6 +155,156 @@ is not now. Its technical content is unchanged and still accurate.
 
 **2026-08-17 (branch `multiplayer`, since merged to `main`).** **The lag
 hunt: the doll left the wire, and four remote-playback bugs died measured**
+
+---
+
+**2026-08-18 (latest, branch `akuma`).** **`akuma` is level with `main`, a
+phone now opens the game fullscreen in landscape, a thumb can work the menu,
+and a held thumb is a held trigger.** The merge brought protocol
+v9, the contact lane and the trimmed doll across (ADRs 0030–0032) with no
+CONTENT-stamp conflict — `akuma` had no content divergence to conflict with —
+and its tree is byte-identical to `main` at stamp `04fc376a0984f3fc`.
+
+**The mobile shell is `site/display.ts`**, ported from the Axe Engine shell
+(axe.schizod.io): fullscreen is requested from the first RELEASE gesture
+(`touchend`/`click`, the only kind Android honours), the orientation lock hangs
+off a real `fullscreenchange` rather than a `fullscreenElement` read that can be
+stale, and returning to the tab re-arms the same path. It is a **no-op on a
+precise pointer**, so a desktop player's fullscreen stays their own.
+`index.html` gains `viewport-fit=cover`, `user-scalable=no`, the
+`*-web-app-capable` pair, and `overscroll-behavior:none` so pull-to-refresh
+cannot reload the game mid-play. Three invariants sit in
+`site/test/display.test.ts`.
+
+**iOS will not go landscape, and that is not a gap in the port.** iPhone Safari
+implements neither `requestFullscreen` nor `ScreenOrientation.lock`, so it gets
+the Add-to-Home-Screen standalone path and nothing more — the same as the
+reference site, which does not force landscape on an iPhone either. Android is
+where this works in full; iPadOS too.
+
+**And the two thumbs now play it** ([ADR
+0033](docs/decisions/0033-a-thumb-is-the-left-stick.md)): left walks, right
+looks, no on-screen furniture. `input/touch.ts` is **not a binding device** —
+the left thumb IS the left stick, merged inside `GamepadReader.stick(0)` through
+a `virtual` hook, so every `stick` binding in the scheme reaches it with nothing
+declared. `moveForward`/`Back`/`Left`/`Right` on foot AND `steerLeft`/`Right` in
+a vehicle are already bound to LX/LY, so a thumb drives the truck for free. The
+right thumb writes the one look accumulator the mouse and the right stick write.
+`Engagement` grows a third latch (`focused && (lock || pad || touch)`) because a
+phone has no pointer lock to satisfy the old two. Constants are the reference's:
+split at 0.45, 55 px to full deflection, 0.005 rad/px look. The relative origin
+is the load-bearing one — where the finger lands is centre, so a tap is zero.
+
+**Still no touch furniture — but the drawn controls are reachable now** ([ADR
+0033's addendum](docs/decisions/0033-a-thumb-is-the-left-stick.md)). The menu
+button, tabs, rows, sliders and scrollbars are things the game already draws at
+known positions (ADR 0017), and until now the only route to them was the DOM's
+`click` — which a tap synthesizes only for the primary touch, only when the
+browser did not call the sequence a gesture. So the menu button was a control a
+phone could not press, and every other candidate for "tapping it does nothing"
+(a 46 px target, the fullscreen transition eating the first release) sat on top
+of that one. `TouchSticks` now offers each finger to the UI before it becomes a
+thumb on a stick (`TouchUi`), and a claimed finger reports press, drag, release
+and the tap — the tap through the same `onPointer` a click uses, so a finger and
+a cursor cannot do different things to the same row. A claimed finger drives no
+stick, no look and no shot; the menu is MODAL to touch while it is open; the
+UI's tap test is TRAVEL only, because a menu press held for two seconds is still
+a press. The phantom click stands down for 700 ms after a touch, exactly as
+`mousedown` already did, or one tap opens the menu and shuts it again inside two
+frames.
+
+**The menu itself takes the gestures a phone expects.** A drag on a list
+scrolls it directly (measured against where the finger landed, so the content
+stays under the thumb rather than drifting); a drag across a slider scrubs it,
+with the direction decided once past a 10-design-px slop so a slider can still
+be scrolled past; a scrollbar thumb drags as it does for a mouse. The corner
+mark is 56 px inset 12 on a handheld — 46/28 was a comfortable MOUSE target that
+read as "too low" on a short screen — and `panelAt` now takes an optional single
+panel, because the menu's own top-left corner sits under that mark on a narrow
+screen and both surfaces reach the same front plane there, which made the
+nearest-hit rule a coin toss for the one control that has to work in both
+states.
+
+**The looking thumb is the TRIGGER, held** ([ADR 0033's second
+addendum](docs/decisions/0033-a-thumb-is-the-left-stick.md)). The tap gesture
+fires one round on release, which is the deagle's cadence and not the rifle's —
+`content/weapons/rifle` is full-auto, reads a HELD `use`, and could never be
+worked one press per round. So `fire` is down while the thumb is down, and what
+that MEANS stays the weapon's: the rifle hoses at its 6-tick beat, the deagle
+edge-detects and fires once per press. Four lines in `pump`, nothing in
+`content/weapons`.
+
+The trade is that aiming and firing are one thumb, so turning while armed fires
+— the alternative is cancelling the shot on the first slide, and then you cannot
+track a target while shooting it. `ThumbTrigger` classifies each press ONCE on
+the touchdown edge, so a thumb that landed on a car door never becomes a trigger
+halfway (the tap still means INTERACT there) and one that landed on a zombie
+keeps firing as the crosshair drifts. The release keeps its one-frame shot for
+exactly one case: a press so brief no frame observed it, which is what a phone
+dropping frames produces. That case is classified against the crosshair at the
+release — the only frame-stale answer in the path, and the price of never eating
+a shot. It is also the regression the existing wiring suite caught: without it, a
+fast tap on something usable shot the door.
+
+**Jump and reload still have no touch route.** Those need a button that does not
+exist, which is the UI question ADR 0033 left open and this did not answer.
+`pad.touched` stays false for a thumb, so aim assist, rumble and the Gamepad
+settings page do not fire for a finger.
+
+**None of this has been seen on a phone.** The claim, the tap test, the trigger
+and the geometry are pinned across `packages/client/test/touch.test.ts`,
+`touch-wiring.test.ts` (43 between them, 14 new) and
+`site/test/ui-layout.test.ts` (4 new). What no test answers: whether a 56 px
+mark is comfortable under a thumb, whether a dragged list tracks the finger the
+way a phone has taught everyone to expect, and whether a held trigger under the
+AIMING thumb is pleasant to play when the rifle's recoil compounds.
+
+**Only the READOUTS were ever too big on mobile.** The report was "the UI is
+much larger on mobile", and it was first read as a statement about the whole
+interface: the shared `uiScale` floor was lowered from a flat 1 to
+`1 / min(dpr, PIXEL_RATIO_CAP)`. That reached the health bar and the magazine
+count, but it dragged the start menu and the corner button down with them —
+and those two were correct at design size, because they are what a player looks
+AT, standing still. The floor is a flat 1 again and `uiScale` is byte-identical
+to what it was before the attempt, so both are back where they were on every
+screen.
+
+The correction lives in `hudScaleAt` instead, which is the only surface the
+report was about. Its 0.3 damp was written for screens BIGGER than the
+reference — furniture, the monitor, the 4K display — and applied downward it
+inverted, leaving a phone's readouts at 1.0 while its viewport was under half
+the reference height: 21 % of the frame's height against a desktop's 9 %.
+Applied at FULL strength it overshot the other way, shipped at 0.5 and read as
+too small on hardware. So the two directions are two numbers, which is the
+honest shape — they were never one decision. `HUD_SHRINK_DAMP` is 0.7, landing
+the health panel at 14 %, and it is the single number to turn if it moves
+again. The physical legibility floor moved down with it and applies to the
+readouts alone: at 0.65 on a 3x phone an 11 px micro-cap is still 21 physical
+pixels. **At DPR 1 the floor is 1, so the clamp is inert and `hudScaleAt`
+reduces to the expression it always had — no desktop moves at any height.** A
+DPR-2 laptop shorter than 820 px moves by 1.7 %.
+
+And a handheld **opens at the SHOULDER framing, not first person**. The orbit
+starts at distance 0 by design, and every way out is a device a phone lacks —
+the wheel, `Z`, the pad's VIEW button — so the deliberate first-person start was
+a state a touch player could not leave. `MenuCameraRig` steps its own framing
+index, so a touch player who ever gets a cycle button steps to WIDE exactly as a
+pad does. Desktop keeps the 0.
+
+**Unwatched on real hardware.** 14 tests pin the arithmetic
+(`packages/client/test/touch.test.ts`), 3 pin the display rules and 6 pin the
+scale policy (`site/test/ui-layout.test.ts`, which asserts the menu stays at
+design size at every density and the readouts do not); whether the split, the radius and the sensitivity feel
+right in a hand is a phone job, and no phone has held it.
+
+> **Mind the `&&` in `npm test`.** The six suites are chained, so the first red
+> suite aborts the rest: a red client suite hides body, server, ui and the whole
+> 364-test site suite. Run the remaining four by hand before believing a
+> green-ish summary.
+
+**2026-08-17 (branch `multiplayer` — 8 commits AHEAD of `main`,
+NOT deployed).** **The lag hunt: the doll left the wire, and four remote-
+playback bugs died measured**
 ([ADR 0032](docs/decisions/0032-the-doll-is-not-on-the-wire.md), proposed —
 built and running behind `trimPose`, default off). A live "laggy and buggy"
 report was chased with instruments instead of theories:
@@ -2276,8 +2473,11 @@ noise reads as uniform, because a 95 m band averages ~110 independent draws,
 so a 128 m district sets the mood and a 16 m sector jitters inside it (**3.4×
 near-field spread**; walking 400 m north swings the 40 m count 23 → 64). The
 per-spot sector gate does NOT work alone: bodies vacate their birth sectors
-within a minute, so the TOTAL has to be bounded where bodies ARE. Depletion is
-deliberately not built — killing here is a 10 s dirt nap and a rise.
+within a minute, so the TOTAL has to be bounded where bodies ARE. **Depletion
+is now real**: killing was a 10 s dirt nap and a rise, and a killed body now
+stays killed and leaves the world (below). The ceiling still refills the
+ground ahead of you, so the horde is still endless — what changed is that the
+plaza behind you stays cleared.
 
 **Limbs come off** ([ADR 0015](docs/decisions/0015-a-limb-is-a-row-in-a-table.md)).
 A drawn limb is a row in the rig's bone table, a physical one is a row in the
@@ -2289,8 +2489,7 @@ the entire render half, because the rig blends a tracked bone toward its doll
 part by 1 − tone. Nothing in the renderer learned what a severed limb is. The
 limb comes from GEOMETRY, not `hit.part`: an upright doll is ray-invisible, so
 a bullet hits the capsule. Whole limbs only; a lethal headshot always
-decapitates. **It is the horde's only permanent progress** — you cannot kill
-them for good; you can take them apart.
+decapitates.
 
 Three traps, all hit first ([ADR 0015](docs/decisions/0015-a-limb-is-a-row-in-a-table.md)
 has them in full): a detach is an **OP**, so a limb treated as debris the tick
@@ -2299,6 +2498,29 @@ guard had to learn about severed lanes, or one lost arm keeps that body's doll
 awake for life on exactly the bodies a player shoots at; and `onLocalDetach`
 was wired for nobody who needed it — the same hole `onLocalHitRequest` had,
 for the third time.
+
+**The dead stay dead, and what comes off them goes.** Both were leaks, and the
+same one seen twice: a corpse rose after 10 s, and a severed limb lay where it
+landed for as long as the body it came off survived. Both are now on one clock
+— **land, lie, go** — written once (`retire` in the zombie's entity.ts) and
+called from two places, because a corpse and an arm are the same problem at
+different scales. The counter only advances while the parts are SLOW, so the
+five seconds start when the thing comes to REST rather than when it died: a
+body still rolling down a bank holds at 0. Then it sinks 2.4 m over 1.6 s. A
+corpse `ctx.despawn()`s at the bottom, which is the only removal that gives the
+solver and the renderer anything back; a limb cannot (only whole entities
+despawn) so it buries itself and **sleeps**, which costs the solver nothing.
+
+**It is a SINK, not a fade**, and that is a scope decision rather than a taste
+one. Per-instance opacity would mean a transparent material on the instanced
+prim pools — every body in the world, at horde counts, for a two-second effect
+— and it is framework altitude besides. `setPosition` is already content's.
+Two traps: the collision groups have to be re-asserted **every tick and after
+`driveDoll`**, because `deriveSevered` hands a debris part its collisions back
+on every tick it runs, and a one-shot write is overwritten before the step
+(a limb then sinks half-way and sits in the floor); and `deadTicks` still has
+to be a real tick count rather than 0, since `deadTicks > 0` is what tells the
+doll this is a corpse rather than a knockdown that should get up.
 
 **A ruined leg drags, and every body walks differently.** The same ledger read
 as a gradient instead of a threshold: a damaged leg drags before it comes off

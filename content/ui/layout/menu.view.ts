@@ -152,6 +152,17 @@ export function readableColumn(r: Rect): Rect {
 
 /** Rows down a column, fixed height, top-aligned. Overflow is CLIPPED — the
  *  count that fits is returned, never a scrollbar and never a reflow. */
+/**
+ * One row to the next, top to top.
+ *
+ * Exported for the FINGER: a list dragged by a thumb moves by whole rows (the
+ * window is an index, not a pixel offset), so the gesture has to know what one
+ * row of travel is worth. Derived from the same two numbers `rowsIn` steps by,
+ * beside it, because a second guess at the pitch is a list that slides a little
+ * faster than the finger holding it.
+ */
+export const ROW_STEP = ROW_H + SPACE.s1
+
 export function rowsIn(r: Rect, count: number, rowH = ROW_H, gap = SPACE.s1): Rect[] {
   const out: Rect[] = []
   const step = rowH + gap

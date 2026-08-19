@@ -43,6 +43,21 @@ const BLOOM_THRESHOLD = 1.15
  * half-starts. The gate runs BEFORE constructing the renderer, because
  * WebGPURenderer would otherwise silently fall back to its WebGL2 backend.
  */
+/**
+ * The most device pixels we will render per CSS pixel.
+ *
+ * 2, because a phone at DPR 3 is drawing 2.25× the fragments of one at 2 for a
+ * difference nobody can see at arm's length, and this renderer is not cheap
+ * per fragment.
+ *
+ * **Exported because it is not only a performance number.** It also bounds how
+ * many PHYSICAL pixels a UI design pixel can ever occupy, which is what decides
+ * how far the interface may shrink before type stops being type
+ * (`content/ui/layout/scale.view.ts`). Two copies of this could disagree, and
+ * the symptom would be an unreadable HUD on exactly one class of device.
+ */
+export const PIXEL_RATIO_CAP = 2
+
 function webgpuDoor(mount: HTMLElement, detail: string): Error {
   const door = document.createElement('div')
   door.style.cssText =
@@ -75,7 +90,7 @@ export async function makeView(mount: HTMLElement = document.body): Promise<View
   // 'timestamp-query', so this is free where unsupported and gives the HUD
   // real GPU frame time where it isn't.
   const renderer = new WebGPURenderer({ antialias: true, trackTimestamp: true })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, PIXEL_RATIO_CAP))
   renderer.setSize(window.innerWidth, window.innerHeight)
   // Neutral (Khronos PBR) keeps the pastel palette honest — filmic curves
   // (ACES/AgX) desaturate toward gray, the opposite of the BotW look bible.

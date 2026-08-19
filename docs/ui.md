@@ -405,6 +405,38 @@ once on whatever was focused at the next `pump`. On a toggle that is off and
 straight back on inside two frames, which reads as the setting refusing to
 change. `ui-controller.test.ts` asserts no menu verb carries a mouse binding.
 
+**A FINGER IS NOT A CLICK, and on a phone it was the only thing there was.**
+The routing above rides the DOM's `click` — and the compatibility mouse events a
+tap synthesizes are primary-touch-only (docs/controllers.md), which is the same
+defect that once made firing work only while standing still. One layer up it
+meant the menu button was a control a phone could not press: the menu had no
+door on that side at all. `InputController` now offers each touch to the UI
+before it becomes a thumb on a stick (`TouchUi`), and a claimed finger reports
+all four moments — press, drag, release, and the tap, which arrives as the same
+`onPointer` a click does. Three consequences worth knowing:
+
+- **A claimed finger drives nothing else.** No stick, no look, no tap-to-fire.
+  That is what stops a thumb dragging a settings list from also walking the
+  player behind it.
+- **The menu is MODAL to touch.** While it is open every finger belongs to it,
+  including one that lands on the band of world past the panel's edge — the
+  alternative is a thumb turning a camera the player cannot see.
+- **A press is a press however long it is held.** The shot's 400 ms tap window
+  exists so a slow look drag is not a trigger pull; a menu has no such
+  confusion, so the UI's own tap test is TRAVEL only.
+- **A press cancels an open rebind capture.** The keyboard's capture ends on a
+  key and the pad's on a timeout, and a finger has neither — a tapped rebind row
+  was a trap with no way out. A mouse never reaches that line, because its
+  `mousedown` finishes the capture before the click arrives.
+
+The menu takes the gestures a phone has taught everyone to expect: a drag on a
+list scrolls it directly (measured against where the finger landed, so the
+content stays under the thumb instead of drifting over a long drag), a drag
+across a slider scrubs it, and a scrollbar thumb drags as it does for a mouse.
+Which of the two a movement IS gets decided once, past a 10-design-px slop, by
+whether it is more across than down — deciding on the first pixel makes a slider
+impossible to scroll past, and never deciding makes it impossible to set.
+
 **A focus id is parsed, never sliced.** Ids are `kind:index` (`parseFocus` /
 `focusIdOf`) because the hand-counted version shipped a real bug: **`'tab:'`
 and `'row:'` are both four characters**, so a branch that ruled out `rail:` and
