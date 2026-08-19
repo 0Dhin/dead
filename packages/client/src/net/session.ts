@@ -1,4 +1,4 @@
-import { SimWorld, TICK_RATE, type InputFrame, type Q4, type Registry, type SpawnParams, type V3 } from '@schizo/engine'
+import { PUPPET_LEAD_TICKS, SimWorld, TICK_RATE, type InputFrame, type Q4, type Registry, type SpawnParams, type V3 } from '@schizo/engine'
 import { JitterBuffer, NetDriver, ENGINE_VERSION, OP_EXEC_DELAY_TICKS, PROTOCOL_VERSION, decodeServerMsg, decodeStatePacket, encodeMsg, type ClientMsg } from '@schizo/engine/net'
 import { ClockEstimator } from './clock'
 import { Predictor } from './predict'
@@ -84,6 +84,10 @@ export interface OnlineGame {
   /** The live adaptive run-ahead (ticks) — RUN_AHEAD_TICKS on a LAN,
    *  climbing with RTT so input frames keep arriving early (ADR 0030). */
   runAheadTicks(): number
+  /** The hub's live op stamp margin (ticks; null before the first pong) —
+   *  the scheduling delay every broadcast op pays, named so a "pickups feel
+   *  late" report can tell a wide margin from a slow link (ADR 0038). */
+  opMarginTicks(): number | null
 }
 
 export async function connectOnline(
@@ -117,7 +121,13 @@ export async function connectOnline(
 ): Promise<OnlineGame | null> {
   const timeoutMs = opts.timeoutMs ?? 2500
   let sendReliable: (m: ClientMsg) => void = () => {}
-  const world = await SimWorld.create({ registry })
+  // The MATCH replica leads its stream puppets (ADR 0039): remote bodies are
+  // drawn a few eased ticks up their own slope, clawing back part of the
+  // transit + playout + send-interval age a puppet always carries. Session
+  // policy, not a world default — solo has no puppets and raw-world tests
+  // want exact playback. Feel-gated like every lead: watch it live
+  // (docs/RULES.md C2) and set 0 here to A/B it away.
+  const world = await SimWorld.create({ registry, puppetLead: PUPPET_LEAD_TICKS })
 
   return new Promise((resolve) => {
     let ws: WebSocket
@@ -227,6 +237,8 @@ export async function connectOnline(
       // beside the clock so its slew rides the same wall-time base.
       const runAhead = new RunAhead(performance.now() - helloSentMs)
       let rtt: number | null = null
+      /** Latest hub-reported op stamp margin (pong.margin) — diagnostic. */
+      let opMargin: number | null = null
       /** Min op-arrival slack since the last ping (ticks; negative = late).
        *  Reported so the hub can widen its op stamp margin — the other half
        *  of running ahead (see OP_STAMP_MARGIN_TICKS). */
@@ -436,6 +448,7 @@ export async function connectOnline(
         clockCorrections: () => ({ count: clock.corrections, last: clock.lastCorrection }),
         rttMs: () => rtt,
         runAheadTicks: () => runAhead.ra,
+        opMarginTicks: () => opMargin,
       }
 
       const handleData = (data: string | ArrayBuffer): void => {
@@ -457,6 +470,7 @@ export async function connectOnline(
           case 'pong': {
             const sample = performance.now() - m.sent
             rtt = rtt === null ? sample : rtt * 0.8 + sample * 0.2
+            if (typeof m.margin === 'number') opMargin = m.margin
             if (leadSkips > 0) leadSkips--
             else if (m.lead !== null) runAhead.onLead(m.lead)
             break

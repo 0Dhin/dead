@@ -100,6 +100,10 @@ export interface HudStats {
     rttMs: number | null
     /** Live adaptive run-ahead (ticks) — 3 on a LAN, more with distance. */
     runAhead: number
+    /** The hub's live op stamp margin (ticks; null before the first pong) —
+     *  what every broadcast op (pickup, seat, PvP hit) pays in scheduling
+     *  delay. A high steady value names its own bug (ADR 0038). */
+    opMargin: number | null
     netSim: { lagMs: number; jitterMs: number; lossPct: number }
   } | null
 }

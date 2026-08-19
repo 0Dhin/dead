@@ -53,7 +53,15 @@ import type { ScheduledOp } from './driver'
 // every mouse-look change — measured at 15–20 corrections/second at
 // 120–200 ms RTT, which is "multiplayer feels broken" for anyone not on
 // localhost.
-export const PROTOCOL_VERSION = 9
+// v10 (ADR 0037/0038 — THE HIT LANE LOSES ITS DETOURS): a hit whose target
+// is HUB-HELD is no longer broadcast at all — it is provably inert on every
+// client (applyOp's dispatch skips it), so the hub applies it locally at its
+// own next tick instead of paying the op stamp margin; and the hub stops
+// resolving shots for player-possessed shooters (the client's replica is the
+// one resolver — the double-damage fix). Wire format unchanged except the
+// pong, which grows `margin` (the hub's live op stamp margin, a diagnostic
+// the dev panel shows so a laggy-lobby report can name its cause).
+export const PROTOCOL_VERSION = 10
 /** Bump on ANY engine release: sim-affecting changes (rapier pin, math,
  *  op semantics) desync mixed fleets even when the wire format is stable.
  *  Kept in lockstep with packages/engine/package.json "version". */
@@ -215,8 +223,10 @@ export type ServerMsg =
    *  window since the last pong: the MINIMUM of (frame tick − the tick the
    *  hub would step next), in ticks — 0 means "just made it", negative means
    *  late by that much. Null when no input frame arrived in the window. The
-   *  client's run-ahead controller keeps this in a small positive band. */
-  | { t: 'pong'; sent: number; lead: number | null }
+   *  client's run-ahead controller keeps this in a small positive band.
+   *  `margin` is the hub's live op stamp margin (ticks) — diagnostic only
+   *  (the dev panel shows it); nothing steers on it client-side. */
+  | { t: 'pong'; sent: number; lead: number | null; margin?: number }
   | { t: 'error'; message: string }
 
 export const encodeMsg = (msg: ClientMsg | ServerMsg): string => JSON.stringify(msg)

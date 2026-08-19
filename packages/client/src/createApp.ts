@@ -1402,6 +1402,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
               corrections: online.corrections(),
               rttMs: online.rttMs(),
               runAhead: online.runAheadTicks(),
+              opMargin: online.opMarginTicks(),
               netSim: online.netSim,
             }
           : null,

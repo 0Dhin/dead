@@ -137,6 +137,10 @@ export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, 
     // (protocol v9's adaptive input timing — ADR 0030).
     if (o.rttMs !== null) y = line(ctx, body, y, 'ping', `${Math.round(o.rttMs)}ms · ahead ${o.runAhead.toFixed(0)}t`)
     y = line(ctx, body, y, 'behind', `${o.behind}t · play ${o.playout}t`)
+    // The scheduling delay every broadcast op pays (pickup, seat, PvP hit) —
+    // the hub's live op stamp margin. ~8t is a healthy lobby; parked high
+    // means somebody's link is making everyone's ops late (ADR 0038).
+    if (o.opMargin !== null) y = line(ctx, body, y, 'op margin', `${o.opMargin}t`, o.opMargin > 16 ? INK : INK_DIM)
     // Corrections climbing while you stand still means the authority keeps
     // disagreeing with the local pawn — the first thing to look at when
     // prediction feels wrong.
@@ -188,5 +192,6 @@ export function statsRev(d: DevInfo): number {
     s.online?.behind ?? null,
     s.online?.corrections ?? null,
     s.online?.resyncing ?? null,
+    s.online?.opMargin ?? null,
   )
 }
