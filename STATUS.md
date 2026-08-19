@@ -5,7 +5,22 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-19, later (latest, branch `main`).** **The second lag hunt —
+**2026-08-19, evening (latest, branch `main`).** **The plaza has buildings.**
+Three warehouse-grammar shells sit at the inner spawn ring so the thinned
+horde does not leave an empty tarmac: a 3-level open car park at
+`[-56, 0, 22]` (columns + 15 % switchback, L1 underside 2.9 — clear of the
+walker band), a one-storey workshop at `[50, 0, -22]` with a permanent west
+truck bay, and a two-storey office at `[40, 0, 36]` with a 2.4 m west door
+and an interior stair. Extra `deagle` / `combat-pistol` / `rifle` plus
+crates/drums are staged inside; the platform opening guns stay first.
+Director skips the office AABB (and still the warehouse); car park and
+workshop stay spawnable. Pinned by `site/test/buildings.test.ts`. Horde
+counts and plaza rest (52–78 m, 8–20 s) are unchanged. **Not watched on
+hardware** — drive the ramp, walk the stairs, confirm the rest silhouette.
+
+---
+
+**2026-08-19, later.** **The second lag hunt —
 protocol v10** ([ADRs 0037–0040](docs/decisions/)). Two live reports ("too
 much delay when we shoot", "he died to a zombie he couldn't see") were
 measured headlessly against the shipped world, and four defects fell out.
