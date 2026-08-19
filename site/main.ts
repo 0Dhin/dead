@@ -14,6 +14,11 @@ import footstep2Url from '../content/pawn/footstep2.mp3?url'
 import footstep3Url from '../content/pawn/footstep3.mp3?url'
 import footstep4Url from '../content/pawn/footstep4.mp3?url'
 import groanUrl from '../content/creatures/zombie/groan.mp3?url'
+import groan2Url from '../content/creatures/zombie/sfxzombie1.mp3?url'
+import groan3Url from '../content/creatures/zombie/sfxzombie2.mp3?url'
+import groan4Url from '../content/creatures/zombie/sfxzombie3.mp3?url'
+import groan5Url from '../content/creatures/zombie/sfxzombie4.mp3?url'
+import groan6Url from '../content/creatures/zombie/sfxzombie5.mp3?url'
 import { DEAD_SCHEME } from '../content/ui/kit.view'
 // The Multiplayer tab MINTS these links; this file READS them. One definition
 // of the parameter AND of how a code is normalized, and it lives in content
@@ -185,5 +190,5 @@ void createSchizoApp({
   help: worldHelp,
   environment,
   footstepUrls: [footstep1Url, footstep2Url, footstep3Url, footstep4Url],
-  groanUrls: [groanUrl],
+  groanUrls: [groanUrl, groan2Url, groan3Url, groan4Url, groan5Url, groan6Url],
 })
