@@ -644,29 +644,27 @@ describe('the HUD readouts fit their panels', () => {
   })
 
   it('stacks the round card in reading order, with nothing overlapping', () => {
-    // The wave card grew a fourth row (round progress) and the failure mode of
-    // a fixed-height panel gaining a row is the one the ancestor's console hit
-    // twice: it does not clip, it OVERLAPS — the score draws through the meter
-    // and both stay legible enough that nobody notices until a screenshot.
-    // Containment above cannot see it; only order and gaps can.
+    // Three short rows against the right edge. The label is NOT a row — it
+    // shares the numeral's baseline, which is where the height saving came
+    // from — so the stack is numeral, bar, score and nothing else.
     const L = waveLayout(HUD_SIZE.wave.w, HUD_SIZE.wave.h)
-    // Masthead, hairline, then a data ROW whose two halves share a baseline.
-    const stack = [L.label, L.wave, L.rule, L.meter]
-    const names = ['label', 'wave', 'rule', 'footer']
-    for (let i = 1; i < stack.length; i++) {
+    const rows = [L.wave, L.meter, L.points]
+    const names = ['wave', 'meter', 'points']
+    for (let i = 1; i < rows.length; i++) {
       expect(
-        stack[i]!.y,
+        rows[i]!.y,
         `${names[i]} starts before ${names[i - 1]} ends`,
-      ).toBeGreaterThanOrEqual(stack[i - 1]!.y + stack[i - 1]!.h)
+      ).toBeGreaterThanOrEqual(rows[i - 1]!.y + rows[i - 1]!.h)
     }
-    // The footer's two columns sit on ONE line and must not overlap each other
-    // — a score that grew into the bar would draw digits through the cells.
-    expect(L.points.y, 'the score left the footer row').toBe(L.meter.y)
-    expect(L.points.x, 'the score overlaps the bar').toBeGreaterThanOrEqual(L.meter.x + L.meter.w)
-    expect(L.meter.w, 'the bar is the row subject, not a sliver').toBeGreaterThan(L.points.w)
-    // …and the card is not mostly air, which is how a row gets added twice.
-    const used = stack.reduce((sum, r) => sum + r.h, 0)
-    expect(used / HUD_SIZE.wave.h, 'the card is padding with a number in it').toBeGreaterThan(0.5)
+    // Every row shares the right edge — that is what "right-aligned" means
+    // here, and a row that did not would read as a mistake rather than a
+    // hierarchy.
+    for (const [i, r] of rows.entries()) {
+      expect(r.x + r.w, `${names[i]} does not reach the right edge`).toBe(HUD_SIZE.wave.w)
+    }
+    // …and the card is not mostly air. It was 260×92 for this content.
+    const used = rows.reduce((sum, r) => sum + r.h, 0)
+    expect(used / HUD_SIZE.wave.h, 'the card is padding with a number in it').toBeGreaterThan(0.6)
   })
 
   it('gives the hero numeral to the magazine alone', () => {

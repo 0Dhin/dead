@@ -74,9 +74,14 @@ describe('the round card draws', () => {
     expect(joined(draw(BREATHER)).toUpperCase()).not.toContain('WAVE')
   })
 
-  it('zero-pads the numeral so a centred masthead cannot shift', () => {
-    expect(joined(draw({ ...FIGHTING, wave: 7 }))).toContain('07')
-    // …and stops padding once it would be a lie about the number.
+  it('does not pad the numeral — the right edge already holds it still', () => {
+    // It used to render `07`, and that was correct while the card was CENTRED:
+    // a centred numeral changing width drags the whole mark sideways, and only
+    // padding stops it. Right-aligned against the frame edge with tabular
+    // figures it cannot move, so the zero was a glyph of space solving a
+    // problem that no longer exists.
+    expect(joined(draw({ ...FIGHTING, wave: 7 }))).toContain('7')
+    expect(joined(draw({ ...FIGHTING, wave: 7 }))).not.toContain('07')
     expect(joined(draw({ ...FIGHTING, wave: 12 }))).toContain('12')
   })
 
@@ -95,8 +100,25 @@ describe('the round card draws', () => {
     expect(rest.fills.length, 'the bar kept drawing through the breather').toBeLessThan(fight.fills.length)
   })
 
-  it('draws the masthead hairline', () => {
-    expect(draw(FIGHTING).strokes, 'the rule under the numeral is missing').toBeGreaterThan(0)
+  it('draws no rule — the card carries no mark that is not a number', () => {
+    // There WAS a hairline under the numeral. It separated an identity from a
+    // datum that the type tiers already separate by being different sizes, so
+    // it described a distinction nothing else was failing to make. A mark that
+    // does no work is ornament, and this design's argument is that it has none.
+    expect(draw(FIGHTING).strokes, 'a rule came back').toBe(0)
+    expect(draw(BREATHER).strokes, 'a rule came back on the breather').toBe(0)
+  })
+
+  it('puts the label on the numeral\'s line, not above it', () => {
+    // The height saving. A row of tracked micro-caps was a fifth of the card to
+    // say one word that fits beside the number — so the two share a baseline,
+    // and the label is placed off the numeral's measured width.
+    const rec = draw(FIGHTING)
+    const wave = rec.texts.find((t) => t.text === '7')
+    const w = rec.texts.find((t) => t.text.toUpperCase() === 'W')
+    expect(wave, 'the numeral').toBeDefined()
+    expect(w, 'the label').toBeDefined()
+    expect(w!.x, 'the label is not left of the numeral').toBeLessThan(wave!.x)
   })
 
   it('survives the round where there is nothing to show yet', () => {

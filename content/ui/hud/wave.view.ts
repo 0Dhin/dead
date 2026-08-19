@@ -16,7 +16,7 @@
  * glances mid-fight.
  */
 import { SPACE, TYPE, INK, INK_DIM, INK_FAINT } from '../tokens.view'
-import { bigValue, label, meter, rule, value } from '../paint/chrome.view'
+import { bigValue, label, meter, value } from '../paint/chrome.view'
 import { hash } from '@schizo/ui'
 import { waveLayout } from '../layout/hud.view'
 
@@ -36,17 +36,6 @@ export interface WaveData {
 const PROGRESS_CELLS = 12
 
 /**
- * Zero-padded to two digits.
- *
- * Tabular figures stop a number JITTERING as it changes; padding stops it
- * changing WIDTH. Both matter here for the same reason and neither is enough
- * alone: this numeral is centred, so 9 → 10 would shift the whole masthead a
- * half-glyph sideways under the player's eye. Past 99 it simply grows, which
- * is a wave nobody has reached and a good problem to have.
- */
-const pad2 = (n: number): string => (n < 10 ? `0${n}` : String(n))
-
-/**
  * Grouped thousands, thin-spaced. A score is the one number here that grows
  * without bound, and five unbroken digits is where a tabular numeral stops
  * being readable at a glance. Thin space rather than a comma: the comma is a
@@ -63,51 +52,53 @@ const groupThousands = (n: number): string => {
   return out
 }
 
+/**
+ * Right-aligned against the frame edge, like the magazine, and for the same
+ * reason: a number that changes width should grow AWAY from the edge rather
+ * than push at it.
+ *
+ * That alignment is also what retired the zero-padding. `07` existed because a
+ * CENTRED numeral changing width drags the whole mark sideways; against a
+ * fixed right edge with tabular figures it cannot, so the zero was taking a
+ * glyph of space to solve a problem that no longer exists.
+ */
 export function paintWave(ctx: CanvasRenderingContext2D, w: number, h: number, d: WaveData): void {
   const L = waveLayout(w, h)
   const breather = d.pauseCd > 0
-  const cx = L.label.x + L.label.w / 2
+  const right = L.wave.x + L.wave.w
 
-  // THE MASTHEAD. The label carries the state, so the numeral never has to:
-  // the Director bumps the wave number AT THE CLEAR, so through the breather
-  // it already names the round that has not started. "WAVE 8" would be false
-  // for those eight seconds; "NEXT 8" is exactly true.
-  label(ctx, breather ? 'Next' : 'Wave', cx, L.label.y + TYPE.label, INK_DIM, 'center')
-  bigValue(ctx, pad2(d.wave), L.wave.x + L.wave.w / 2, L.wave.y + TYPE.title - SPACE.s1, INK, 'center')
+  // ONE BASELINE for the label and the numeral. `bigValue` hands back the width
+  // it drew, so the label lands just left of it without measuring anything
+  // twice — and a whole row of tracked micro-caps stops being a fifth of the
+  // card's height to say one word.
+  const numW = bigValue(ctx, String(d.wave), right, L.wave.y + TYPE.title - SPACE.s1, INK, 'right')
+  label(
+    ctx,
+    breather ? 'Next' : 'Wave',
+    right - numW - SPACE.s2,
+    L.wave.y + TYPE.title - SPACE.s1,
+    INK_DIM,
+    'right',
+  )
 
-  // …and the hairline under it. `group` rank: it separates identity from data,
-  // it does not divide the card into two panels (tokens.view.ts RULE).
-  rule(ctx, L.rule, 'group')
-
-  // THE DATA ROW, two columns. The bar is the subject, the score its footnote.
-  const rowBase = L.meter.y + TYPE.value
   if (breather) {
     // Seconds, counted down, where the bar would be — a bar that filled
     // backwards would read as the round DRAINING rather than arriving. FAINT,
-    // not DIM: nothing is happening for eight seconds and the card should
-    // recede rather than compete with a reload.
-    // `value`, not `label`: a countdown is a live NUMBER, and `label` is the
-    // tracked micro-cap treatment for instrument NAMES — it uppercases, which
-    // turned the unit into a capital "7S" and read as an abbreviation rather
-    // than seconds.
-    value(ctx, `${Math.ceil(d.pauseCd / 60)}s`, L.meter.x, rowBase, INK_FAINT, 'left')
+    // not DIM: nothing is happening and the card should recede rather than
+    // compete with a reload. `value`, not `label`: a countdown is a live
+    // number, and `label` uppercases (it is the treatment for instrument
+    // NAMES), which turned the unit into a capital "S".
+    value(ctx, `${Math.ceil(d.pauseCd / 60)}s`, right, L.meter.y + TYPE.value, INK_FAINT, 'right')
   } else if (d.target > 0) {
-    // Kills against the quota — the fact the old card could not express, so a
-    // player saw WHICH wave and never how much of it was left. Clamped: the
+    // Kills against the quota — the fact the card could not express before, so
+    // a player saw WHICH wave and never how much of it was left. Clamped: the
     // quota is what the Director queued, and a straggler from a previous wave
     // dying inside this one must not overflow the bar.
-    const frac = Math.min(1, d.kills / d.target)
-    // Vertically centred in the row: a 3 px bar sitting on a 13 px text
-    // baseline would hang below the score beside it.
-    const bar = { x: L.meter.x, y: L.meter.y + Math.round((TYPE.value - METER_H) / 2), w: L.meter.w, h: METER_H }
-    meter(ctx, bar, frac, PROGRESS_CELLS, INK_DIM)
+    meter(ctx, L.meter, Math.min(1, d.kills / d.target), PROGRESS_CELLS, INK_DIM)
   }
-  value(ctx, groupThousands(d.points), L.points.x + L.points.w, rowBase, INK_DIM, 'right')
-}
 
-/** Height of the progress bar. Matches the vitals meters — one instrument
- *  vocabulary across the HUD, not two. */
-const METER_H = 3
+  value(ctx, groupThousands(d.points), right, L.points.y + TYPE.value, INK_DIM, 'right')
+}
 
 /** Repaint key. The countdown is quantised to SECONDS on purpose — `pauseCd`
  *  changes every tick and would repaint this panel 60 times a second to redraw

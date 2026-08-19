@@ -89,9 +89,25 @@ export const WAVE_VARIANTS: readonly WaveVariantConfig[] = [
   },
 ]
 
-/** Ticks of quiet between waves (8 s at 60 fps) — the breather, and the only
- *  moment the map is empty. Long enough to reload and pick a corner. */
-export const WAVE_PAUSE_TICKS = 480
+/**
+ * Ticks of quiet between waves — the breather, and the only moment the map is
+ * empty.
+ *
+ * FOUR SECONDS, down from eight. The old number was picked as "long enough to
+ * reload and pick a corner" without measuring either: a deagle reloads in 66
+ * ticks and 90 from empty (`content/weapons/deagle/entity.ts` MAG), so eight
+ * seconds was over FIVE TIMES the longest reload in the game. What that buys
+ * is not safety, it is dead air — the map is empty, nothing is arriving, and
+ * the player stands watching a number count down from 8.
+ *
+ * 240 is still ~2.7× an empty reload, which leaves the beat the breather is
+ * for (reload, reposition, look at the score) and removes the wait.
+ *
+ * If waves should ever get less generous as they climb, this is where a ramp
+ * goes — a pure function of the wave number, like the quotas above it. It is a
+ * flat number today because a curve nobody has felt is a guess.
+ */
+export const WAVE_PAUSE_TICKS = 240
 
 /** First wave number. */
 export const WAVE_START = 1

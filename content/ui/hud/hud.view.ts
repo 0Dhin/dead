@@ -384,7 +384,8 @@ export class ColdLightHud implements Hud {
     this.wave = s.panel({
       cssW: HUD_SIZE.wave.w,
       cssH: HUD_SIZE.wave.h,
-      anchor: 'top',
+      anchor: 'top-right',
+      yaw: YAW_RIGHT,
       // BOWED, like every other instrument on this surface (vitals, ammo, the
       // menu button, the stats block) and unlike the two things that must not
       // be: the crosshair, which has to be geometrically true, and the notice,
@@ -394,10 +395,10 @@ export class ColdLightHud implements Hud {
       // the cheap path and gets no fringe at all). It read as a flat overlay
       // pasted on a curved-glass interface, which is exactly what it was.
       bow: HUD_BOW,
-      responsive: (_fw, fh) => {
-        const k = hudScaleAt(fh) * settings.hudScale()
-        return { scale: k, offset: [0, HUD_MARGIN * k] }
-      },
+      // The same corner helper the other edge readouts use, rather than a
+      // hand-rolled offset: it was top-CENTRE, which needed only a vertical
+      // nudge, and the margin on a corner has to be both.
+      responsive: edgeReadout(-1, 1),
     })
     this.stats = s.panel({
       cssW: HUD_SIZE.stats.w,
