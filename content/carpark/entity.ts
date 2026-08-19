@@ -77,19 +77,45 @@ for (const x of colX) {
 // Switchback ramps. East bay G→L1 (+Z up); west bay L1→L2 (−Z up).
 const rampX = DECK_X / 2 - RAMP_W / 2
 parts.ramp01 = p(
-  box(RAMP_W, 0.25, RAMP_LEN),
+  box(RAMP_W, 0.4, RAMP_LEN),
   [rampX, STORY / 2, -0.33],
   CONCRETE,
   qAxisAngle([1, 0, 0], -RAMP_ANGLE),
 )
 parts.ramp01.surface = 'concrete'
 parts.ramp12 = p(
-  box(RAMP_W, 0.25, RAMP_LEN),
+  box(RAMP_W, 0.4, RAMP_LEN),
   [-rampX, STORY + STORY / 2, 0.33],
   CONCRETE,
   qAxisAngle([1, 0, 0], RAMP_ANGLE),
 )
 parts.ramp12.surface = 'concrete'
+// Ramp curbs — a 0.25 plate reads as a card; the kerbs make it a lane.
+const curbX = RAMP_W / 2 - 0.1
+parts.ramp01L = p(
+  box(0.16, 0.32, RAMP_LEN),
+  [rampX - curbX, STORY / 2 + 0.18, -0.33],
+  YELLOW,
+  qAxisAngle([1, 0, 0], -RAMP_ANGLE),
+)
+parts.ramp01R = p(
+  box(0.16, 0.32, RAMP_LEN),
+  [rampX + curbX, STORY / 2 + 0.18, -0.33],
+  YELLOW,
+  qAxisAngle([1, 0, 0], -RAMP_ANGLE),
+)
+parts.ramp12L = p(
+  box(0.16, 0.32, RAMP_LEN),
+  [-rampX - curbX, STORY + STORY / 2 + 0.18, 0.33],
+  YELLOW,
+  qAxisAngle([1, 0, 0], RAMP_ANGLE),
+)
+parts.ramp12R = p(
+  box(0.16, 0.32, RAMP_LEN),
+  [-rampX + curbX, STORY + STORY / 2 + 0.18, 0.33],
+  YELLOW,
+  qAxisAngle([1, 0, 0], RAMP_ANGLE),
+)
 
 // Parapets sit on the elevated decks. L1 east and L2 west stay OPEN so
 // the ramp landings are a drive, not a wall.

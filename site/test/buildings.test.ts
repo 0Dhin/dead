@@ -80,17 +80,15 @@ describe('plaza buildings', () => {
     const deck = ctx.raycast([38, 5, 38], [0, -1, 0], 6, { excludeSensors: true })
     expect(deck, 'L2 deck').not.toBeNull()
     expect(deck!.point[1], 'L2 top').toBeCloseTo(3.2, 1)
-    // Mid-run in the well: a stair, not the old full slab at 3.2.
-    const well = ctx.raycast([40 + 5.55, 5, 36 - 4.75 + 1.8], [0, -1, 0], 8, { excludeSensors: true })
+    // Mid-run on the sloped slab, not a cube stack and not the old full slab.
+    const well = ctx.raycast([40 + 5.55, 5, 36 - 2.8], [0, -1, 0], 8, { excludeSensors: true })
     expect(well, 'stair in the well').not.toBeNull()
     expect(well!.point[1], 'not punching through a slab').toBeLessThan(2.6)
-    expect(well!.point[1], 'a real step, not the ground').toBeGreaterThan(1.0)
-    // Last tread top is L2.
-    const last = ctx.raycast([40 + 5.55, 5, 36 - 4.75 + 7 * 0.45 + 0.22], [0, -1, 0], 6, {
-      excludeSensors: true,
-    })
-    expect(last, 'last tread').not.toBeNull()
-    expect(last!.point[1], 'last tread meets L2').toBeCloseTo(3.2, 1)
+    expect(well!.point[1], 'a real stair, not the ground').toBeGreaterThan(1.0)
+    // Landing at the top of the run is L2.
+    const last = ctx.raycast([40 + 5.55, 5, 36 - 0.6], [0, -1, 0], 6, { excludeSensors: true })
+    expect(last, 'landing').not.toBeNull()
+    expect(last!.point[1], 'landing meets L2').toBeCloseTo(3.2, 1)
   })
 
   it('a pawn inside the office does not kill plaza flow', async () => {

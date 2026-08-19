@@ -1,4 +1,4 @@
-import { box, defineEntity, type PartDef, type PrimGeom, type V3 } from '@schizo/engine'
+import { box, defineEntity, qAxisAngle, type PartDef, type PrimGeom, type Q4, type V3 } from '@schizo/engine'
 
 /**
  * THE OFFICE — two-storey admin block southeast of the plaza. Closed
@@ -21,10 +21,12 @@ const ROOF = 0x4a4e52
 const GLASS = 0x46525e
 const STEEL = 0x5c6670
 const WOOD = 0x6b5340
+const YELLOW = 0xd7b23a
 
-const p = (geometry: PrimGeom, pos: V3, color: number): PartDef => ({
+const p = (geometry: PrimGeom, pos: V3, color: number, rot?: Q4): PartDef => ({
   geometry,
   pos,
+  rot,
   fixed: true,
   friction: 0.8,
   color,
@@ -36,19 +38,22 @@ parts.floor = p(box(14, 0.2, 12), [0, 0.1, 0], CONCRETE)
 parts.floor.surface = 'concrete'
 parts.roof = p(box(14.3, 0.25, 12.3), [0, 6.525, 0], ROOF)
 
-// L2 is three plates around a stairwell. A single slab over the run is
-// what made the first draft punch cubes through the ceiling.
+// L2 is three plates around a stairwell. The stair itself is a sloped
+// slab + stringers (not a stack of cubes — that read as debris from L2).
 const L2_Y = 3.075 // 3.2 top, 0.25 thick
-const STAIR_W = 1.5
-const STAIR_T = 0.45
-const STAIR_N = 8
-const STAIR_RISE = 0.4
+const STAIR_W = 1.4
+const STAIR_RISE = 3.0 // floor top 0.2 → L2 3.2
+const STAIR_RUN = 4.0
+/** atan(3/4), literal — D1. */
+const STAIR_ANGLE = 0.6435
+const STAIR_LEN = 5.0 // sqrt(3²+4²)
 const STAIR_X = 5.55
-const STAIR_Z0 = -4.75
-const WELL_X0 = STAIR_X - STAIR_W / 2 - 0.05 // 4.75
+const STAIR_Z0 = -4.8
+const STAIR_Z1 = STAIR_Z0 + STAIR_RUN // -0.8
+const WELL_X0 = STAIR_X - STAIR_W / 2 - 0.12 // 4.73
 const WELL_X1 = 6.6
-const WELL_Z0 = STAIR_Z0 - 0.05 // -4.80
-const WELL_Z1 = STAIR_Z0 + STAIR_N * STAIR_T + 0.1 // -1.05
+const WELL_Z0 = STAIR_Z0 - 0.1 // -4.90
+const WELL_Z1 = STAIR_Z1 + 0.55 // -0.25, landing + a step onto floor2N
 parts.floor2W = p(box(WELL_X0 - -6.6, 0.25, 11.2), [(WELL_X0 + -6.6) / 2, L2_Y, 0], CONCRETE)
 parts.floor2W.surface = 'concrete'
 parts.floor2N = p(
@@ -64,13 +69,21 @@ parts.floor2S = p(
 )
 parts.floor2S.surface = 'concrete'
 
-// Solid cumulative steps (warehouse jump-ladder language), not floating
-// 0.4 m cubes. Each box sits on y=0 so the last top is L2 (3.2).
-for (let i = 0; i < STAIR_N; i++) {
-  const h = STAIR_RISE * (i + 1)
-  const z = STAIR_Z0 + STAIR_T * i + STAIR_T / 2
-  parts[`stair${i}`] = p(box(STAIR_W, h, STAIR_T), [STAIR_X, h / 2, z], CONCRETE)
-}
+const stairRot = qAxisAngle([1, 0, 0], -STAIR_ANGLE)
+const stairCZ = (STAIR_Z0 + STAIR_Z1) / 2
+const stairCY = 0.2 + STAIR_RISE / 2
+parts.stairSlab = p(box(STAIR_W, 0.22, STAIR_LEN), [STAIR_X, stairCY, stairCZ], CONCRETE, stairRot)
+parts.stairSlab.surface = 'concrete'
+// Side stringers — the bit that makes a stair a stair, not a ramp.
+const strX = STAIR_W / 2 + 0.07
+parts.stairStrL = p(box(0.12, 0.7, STAIR_LEN), [STAIR_X - strX, stairCY + 0.15, stairCZ], STEEL, stairRot)
+parts.stairStrR = p(box(0.12, 0.7, STAIR_LEN), [STAIR_X + strX, stairCY + 0.15, stairCZ], STEEL, stairRot)
+// Flat landing at L2 so you step off the slab onto a floor, not an edge.
+parts.stairLand = p(box(STAIR_W + 0.2, 0.25, 0.55), [STAIR_X, L2_Y, STAIR_Z1 + 0.2], CONCRETE)
+parts.stairLand.surface = 'concrete'
+// Well rails on L2 — west + south. North side is the landing exit.
+parts.wellW = p(box(0.12, 1.0, WELL_Z1 - WELL_Z0), [WELL_X0, 3.7, (WELL_Z0 + WELL_Z1) / 2], YELLOW)
+parts.wellS = p(box(WELL_X1 - WELL_X0, 1.0, 0.12), [(WELL_X0 + WELL_X1) / 2, 3.7, WELL_Z0], YELLOW)
 
 parts.wallN = p(box(14, 6.4, 0.35), [0, 3.4, -5.825], WALL)
 parts.wallS = p(box(14, 6.4, 0.35), [0, 3.4, 5.825], WALL)
