@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { V3 } from '@schizo/engine'
+import { puffTexture } from './puff'
 
 /**
  * Shot effects: a muzzle flash and a fading tracer line per shot. Two feeds,
@@ -19,6 +20,21 @@ import type { V3 } from '@schizo/engine'
 
 const TRACER_LIFE = 0.09
 const FLASH_LIFE = 0.05
+
+/**
+ * Alpha below which a burst sprite fragment is DISCARDED rather than blended
+ * (ADR 0041 — docs/decisions/0041-a-billboard-discards-or-ao-reads-its-corners.md).
+ *
+ * On the AO tiers the scene pass writes a `normal` attachment that is not
+ * alpha-blended, and a sprite has no `normal` attribute — so a billboard's
+ * empty corners overwrote it with garbage and GTAO painted a dark block the
+ * size of the quad. Verified live: a stream of impact bursts drew rectangular
+ * dark blocks along the cloud edge until this was set.
+ *
+ * The tracers below are the same class of object (`THREE.Line`, no normal) and
+ * are knowingly left alone — the ADR says why.
+ */
+const BURST_ALPHA_CUTOFF = 0.02
 
 // --- Impact bursts: a pooled particle puff + a positional
 // thud at the hit point. Two kinds by what the ray struck — 'flesh' (a small
@@ -41,6 +57,13 @@ export type ImpactKind = 'flesh' | 'dust'
 // ignored), which made the old Points bursts invisible. Sprites billboard
 // natively on the WebGPU path and give the soft scaled puff the look bible
 // wants anyway. One shared material per burst carries color/opacity.
+//
+// The sprite texture is `render/puff.ts`'s, not a private copy any more. The
+// duplicate that used to live here carried the same two defects that file now
+// documents — mipmaps flattening a distant sprite into a uniform block, and
+// black fully-transparent texels bleeding a dark rim under bilinear — and a
+// second copy meant fixing them twice. A burst takes its colour from
+// `mat.color`, so only the texture's ALPHA is load-bearing here.
 interface Burst {
   sprites: THREE.Sprite[]
   mat: THREE.SpriteMaterial
@@ -79,7 +102,7 @@ export class ShotFX {
     this.flash = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), this.flashMat)
     this.flash.visible = false
     scene.add(this.flash)
-    this.puffTexture() // warm the burst sprite texture — not on the first shot
+    puffTexture() // warm the shared burst sprite texture — not on the first shot
   }
 
   /** Add one idle tracer to the pool. Endpoints are rewritten per shot, so its
@@ -120,31 +143,14 @@ export class ShotFX {
     this.flashT = 0
   }
 
-  /** Soft radial sprite shared by every burst — square points read as
-   *  confetti; this reads as a puff. Canvas gradient, built once. */
-  private puffTex: THREE.CanvasTexture | null = null
-  private puffTexture(): THREE.CanvasTexture {
-    if (this.puffTex) return this.puffTex
-    const c = document.createElement('canvas')
-    c.width = c.height = 64
-    const g = c.getContext('2d')!
-    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32)
-    grad.addColorStop(0, 'rgba(255,255,255,1)')
-    grad.addColorStop(0.55, 'rgba(255,255,255,0.55)')
-    grad.addColorStop(1, 'rgba(255,255,255,0)')
-    g.fillStyle = grad
-    g.fillRect(0, 0, 64, 64)
-    this.puffTex = new THREE.CanvasTexture(c)
-    return this.puffTex
-  }
-
   /** Add one idle burst to the pool (same growth discipline as tracers). */
   private makeBurst(): Burst {
     const mat = new THREE.SpriteMaterial({
-      map: this.puffTexture(),
+      map: puffTexture(),
       transparent: true,
       opacity: 1,
       depthWrite: false,
+      alphaTest: BURST_ALPHA_CUTOFF, // ADR 0041
     })
     const sprites: THREE.Sprite[] = []
     for (let i = 0; i < IMPACT_PARTICLES; i++) {

@@ -78,6 +78,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0038](0038-the-op-margin-tracks-need.md) | The op margin tracks need, not fear |
 | [0039](0039-the-puppet-leads-the-stream.md) | The puppet leads the stream, briefly — **not yet watched live** |
 | [0040](0040-a-corpse-tells-its-story-on-the-anim-lanes.md) | A corpse tells its story on the anim lanes |
+| [0041](0041-a-billboard-discards-or-ao-reads-its-corners.md) | A billboard discards, or AO reads its corners |
 
 ## Ancestors (cited from this codebase)
 

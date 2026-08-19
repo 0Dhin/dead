@@ -23,6 +23,11 @@ export { deleteTool } from './tools/delete'
 export { PrimPools, entityBounds, sampleBodyPose } from './render/pools'
 export { RigRenderer, fitGearOffset, type AttachFrame, type FirstPersonView } from './render/rig'
 export { LampSync } from './render/lamps'
+// The depth-soft particle fade — exported because `content/world/dust.view.ts`
+// needs the same formula the kit's own emitters use, and it is not guessable
+// (see its note). The sprite textures beside it stay internal: nothing outside
+// the kit asks for them.
+export { softParticleFade } from './render/puff'
 export { ModelSync } from './render/models'
 export { AudioSync, emitterFrame, type EmitterSignals } from './render/audio'
 export { AvatarSync, DEFAULT_VRM_BONE_MAP, clipOwnsPose, libToHumanoid, retargetLibClip, rotationOnlyClip, zombieMoving, makeSharedVrmLoader, parseVrm, type AvatarSkin, type VrmLike, type VrmLoader } from './render/avatar'

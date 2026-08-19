@@ -2234,6 +2234,117 @@ so the moon *cannot* scatter. It was briefly added on a measurement that read
 because it measured free by doing nothing. Directional inscattering is in the
 game cheaply through the absorption term's sunward tint instead.
 
+### The other half of the air: dust you can see move
+
+**2026-08-19, branch `dhin`.** Volumetrics put LIGHT in the air. What it
+cannot do is give the air PARALLAX — discrete near-field specks that slide
+against the world as you turn, which is the cue that reads as "atmosphere"
+rather than "a filter over the picture". `content/world/dust.view.ts` is that
+layer, and it is the first particle system here that belongs to no entity.
+
+**It could not be an emitter, and that is the interesting part.**
+`render/emitters.ts` is the kit's particle machinery, but it is
+entity-anchored by construction: it scans `world.entities`, looks each up in
+`Views`, and emits at a part or a wheel contact. Every particle in the game so
+far belongs to a *thing* — exhaust to a tailpipe, dust to a tyre, a puff to a
+bullet hole. Ambient dust belongs to the air, so it hangs off the
+`Environment.update(EnvFrame)` hook instead, the same seam
+`soundscape.view.ts` already uses. **No framework file was touched.**
+
+**The CPU does nothing.** A mote's position is a pure function of (seed,
+clock, camera) — no birth, no launch velocity, no drag curve, so there is no
+state to integrate and nothing for a particle loop to do. The whole field is
+one instanced draw whose vertex shader computes where every mote is; the
+per-frame CPU cost is three uniform writes. That is
+`docs/horde-procgen.md` §5's "FX and particles as compute", arriving for the
+one effect that gets it for free.
+
+**The wrap is what makes it affordable.** Motes live on a fixed lattice,
+drifted by a global wind, folded modulo a 26 x 12 x 26 m box centred on the
+CAMERA. Walk anywhere and the dust is already there; a mote leaving one face
+is the same mote arriving through the opposite one. Constant count, no
+spawn/despawn churn, no distance LOD — the volume travels with you. The fold
+is why the seed field must stay uniform: a bias toward the floor would not
+read as dust settling, it would slide up and down with the camera as a
+visible density band. Height falloff is therefore a function of world y in the
+shader, where it is stable.
+
+**~0.20 ms and ONE draw call** for 3000 motes at HIGH, measured on real
+hardware by toggling it (4.85 -> 5.05 ms GPU): cheaper than AO, a quarter of
+volumetrics. MEDIUM runs 2000; LOW and OFF draw none, by LOW's own rule that
+it keeps only what is load-bearing for reading the world and drops what is
+tone. The tier lever is `geometry.instanceCount`, a draw parameter — no buffer
+moves and no shader recompiles on a preset change (ADR 0016).
+
+**Deliberately the dumb layer.** It does not sample the lights: volumetrics
+already raymarches the real lighting model with real shadow maps, and a cheap
+N-light approximation here would cost more and disagree with it. If it ever
+reads flat, the mote tint pair is the thing to reach for before a light loop.
+Sub-pixel motes have their size clamped to 1.6 px with the alpha paying the
+area difference, which is the difference between dust and a field of
+fireflies. It also sets `alphaTest` — not for the picture, but because a
+transparent billboard that only BLENDS its empty corners still writes them to
+the AO normal buffer (ADR 0041, and the section below). **Density and mote size
+have not been feel-judged** — they render correctly and cheaply; whether the
+field reads as air is still an eyes call.
+
+### The black squares — and the two wrong answers before the right one
+
+**2026-08-19, from "we can see black squares floating around — this seems to
+be an issue with all of our particles."** They were real, they were on every
+particle system, and **the cause was not in the particles at all**
+([ADR 0041](docs/decisions/0041-a-billboard-discards-or-ao-reads-its-corners.md)).
+
+On the AO tiers the scene pass writes TWO attachments:
+`scenePass.setMRT(mrt({ output, normal: normalView }))`. That normal target is
+**not alpha-blended**, and a billboard has no `normal` attribute —
+`THREE.Sprite`'s geometry is `position` + `uv`, and the dust quad was
+hand-built the same way. So every fragment of every particle quad, corners
+included and at alpha 0.001, overwrote the normal buffer with garbage, while
+`depthWrite: false` left the DEPTH of the surface behind it. GTAO read that
+mismatch and multiplied a dark block the exact size of the quad over the
+composite. A black square with the particle glowing in the middle of it.
+
+**The repo had already met this bug and did not recognise it.**
+`environment.view.ts` removes the stock GridHelper partly because "grid lines
+carry no normal attribute, so on the AO tier they wrote garbage into the MRT
+normal buffer and GTAO turned every line into a trail of dark dashes." Same
+defect, different geometry — and the note is four sections down this very file.
+
+The fix is `alphaTest` on every transparent billboard: a discarded fragment
+writes nothing — not colour, not depth, not the normal. Alpha blending only
+ever claimed "adds nothing to the COLOUR", which was never the same claim.
+Applied to `dust.view.ts`, both sprite paths in `emitters.ts`, and the impact
+bursts in `fx.ts`; pinned by `packages/client/test/particle-alpha-test.test.ts`
+and `site/test/dust.test.ts`.
+
+**Two wrong answers came first, and the reasons are worth keeping.** The
+reported symptom was read as a sprite-texture problem, and two genuine texture
+defects were found and fixed while chasing it — mipmaps flattening a small
+sprite to a uniform block (measured: 0 % alpha contrast at 2×2 and below), and
+a canvas backing store being premultiplied so `(255,255,255,0)` is stored as
+`(0,0,0,0)` and every fully transparent texel comes back black. Both were real,
+both are fixed (`puff.ts` is now a mipmap-free 32² `DataTexture`; the mote is
+procedural), and **neither was the reported bug.** The tell that was missed for
+two rounds: the squares were 15–18 px, and at that size the sampler picks mip
+~1, where contrast is still 100 % — so mipmapping could never have explained
+them. The arithmetic was on the page and went unread.
+
+**What makes this one hard to see, recorded so the next person is faster:** it
+does not exist below MEDIUM, because `ao` is the switch and OFF/LOW never set
+the MRT; it survives every fix aimed at the sprite, because the artifact is
+painted by a later pass reading a buffer the sprite corrupted; and it is not in
+the sprite's own colours, so texture, blend mode and premultiplication all
+inspect clean. The thing that finally found it was toggling ONE object off in
+the live scene and watching every square in the frame disappear at once.
+
+**Known residual, deliberately:** `ShotFX`'s tracers are `THREE.Line` and carry
+no normal either — 1 px for 0.09 s, so a brief streak rather than a square.
+`alphaTest` cannot help a line whose alpha is above any usable cutoff for most
+of its life, and the real fix (drawing transparents in a pass after the
+G-buffer) is a change to the post stack that this defect does not justify
+alone. ADR 0041 has the reasoning.
+
 ### …and the AO was printing itself back into the mist
 
 **2026-08-15, from "on high the fog isn't a smooth transition — there's hard

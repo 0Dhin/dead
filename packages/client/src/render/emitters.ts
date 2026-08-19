@@ -1,9 +1,9 @@
 import * as THREE from 'three'
 import { SpriteNodeMaterial } from 'three/webgpu'
-import { cameraFar, cameraNear, linearDepth, materialOpacity, smoothstep, texture, viewportLinearDepth } from 'three/tsl'
+import { materialOpacity, texture } from 'three/tsl'
 import { qRotate, type EntityInst, type Q4, type SimWorld, type V3 } from '@schizo/engine'
 import type { EmitterDriveState, VehicleEmitter, Views } from '../def'
-import { puffTexture } from './puff'
+import { puffTexture, softParticleFade } from './puff'
 import type { VehicleFx, VehicleFxState } from './vehicleFx'
 
 /**
@@ -32,6 +32,23 @@ import type { VehicleFx, VehicleFxState } from './vehicleFx'
  * on WebGPU, so these are billboard sprites.
  */
 
+/**
+ * Alpha below which a sprite fragment is DISCARDED rather than blended
+ * (ADR 0041 — docs/decisions/0041-a-billboard-discards-or-ao-reads-its-corners.md).
+ *
+ * Not a picture decision. On the AO tiers the scene pass writes a second
+ * attachment (`normal: normalView`), that attachment is NOT alpha-blended, and
+ * `THREE.Sprite`'s geometry is `position` + `uv` with no `normal`. So every
+ * fragment of a billboard — corners included, at any alpha — overwrote the
+ * normal buffer with garbage while `depthWrite: false` left the depth of the
+ * surface behind it. GTAO read the mismatch and multiplied a dark block the
+ * size of the quad over the composite. On a burst of smoke that reads as
+ * rectangular dark blocks stair-stepping along the cloud's edge.
+ *
+ * Cheap twice over: it also skips blending for the discarded fragments, and
+ * overdraw is the dominant cost of this whole system.
+ */
+const ALPHA_CUTOFF = 0.02
 const SOFT_FADE_M = 0.6 // m: a soft sprite fades to nothing within this of the scene behind it
 const DRAG = 1.6 // horizontal velocity decay (1/s)
 const HDR = 2.6 // emissive colour multiplier — over the bloom threshold (view.ts 1.15)
@@ -298,11 +315,11 @@ export class EmitterSync {
         // × a soft depth fade, so the billboard melts into whatever's behind it
         // instead of showing a hard intersection seam against the ground/truck.
         mat = new SpriteNodeMaterial({ color: base, transparent: true, opacity: 0, depthWrite: false, blending })
-        mat.opacityNode = texture(tex)
-          .a.mul(materialOpacity)
-          .mul(smoothstep(0, SOFT_FADE_M, viewportLinearDepth.sub(linearDepth()).mul(cameraFar.sub(cameraNear))))
+        mat.alphaTest = ALPHA_CUTOFF // ADR 0041
+        mat.opacityNode = texture(tex).a.mul(materialOpacity).mul(softParticleFade(SOFT_FADE_M))
       } else {
         mat = new THREE.SpriteMaterial({ map: tex, color: base, transparent: true, opacity: 0, depthWrite: false, blending })
+        mat.alphaTest = ALPHA_CUTOFF // ADR 0041
       }
       const s = new THREE.Sprite(mat)
       s.visible = false
