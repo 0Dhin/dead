@@ -2,6 +2,7 @@
 import { makeZombie } from '../zombie-brain'
 
 export default makeZombie({
+  defName: 'zombie-tank', // must match site/manifest.sim.ts and WAVE_VARIANTS
   colorSlots: [
     0x4a4a4a, // slot 0 — head/torso: charcoal grey
     0x2a2a2a, // slot 1 — pelvis/thighs: near-black

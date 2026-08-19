@@ -1,7 +1,7 @@
 import { createSchizoApp } from '@schizo/client'
 import { normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/engine'
 import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
-import { bootstrap, camera, defs, hud, hudExtra, views } from './manifest.client'
+import { bootstrap, camera, defs, hud, hudExtra, setWaveReadout, views } from './manifest.client'
 import { CONTENT, NET } from './config'
 import { installMobileDisplay } from './display'
 import { PAWN_TUNING } from '../content/pawn/tuning'
@@ -43,6 +43,12 @@ const q = new URLSearchParams(location.search)
 const matchCode = currentCode()
 const netParam = q.get('net')
 const net = netParam === 'match' || netParam === 'solo' ? netParam : matchCode ? 'match' : NET
+// The wave/score card is SOLO-ONLY until hub-driven script state has a
+// replication lane (ADR 0036). The hub claims the Director, the client's copy
+// stops ticking, and its state ships once at welcome — so in a match the number
+// is frozen at whatever was true when you joined. Hiding it beats painting a
+// stale number a player would act on.
+setWaveReadout(net !== 'match')
 const hubUrl = matchCode
   ? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/match/${matchCode}`
   : undefined

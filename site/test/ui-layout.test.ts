@@ -643,6 +643,26 @@ describe('the HUD readouts fit their panels', () => {
     }
   })
 
+  it('stacks the round card in reading order, with nothing overlapping', () => {
+    // The wave card grew a fourth row (round progress) and the failure mode of
+    // a fixed-height panel gaining a row is the one the ancestor's console hit
+    // twice: it does not clip, it OVERLAPS — the score draws through the meter
+    // and both stay legible enough that nobody notices until a screenshot.
+    // Containment above cannot see it; only order and gaps can.
+    const L = waveLayout(HUD_SIZE.wave.w, HUD_SIZE.wave.h)
+    const rows = [L.label, L.wave, L.meter, L.points]
+    const names = ['label', 'wave', 'meter', 'points']
+    for (let i = 1; i < rows.length; i++) {
+      expect(
+        rows[i]!.y,
+        `${names[i]} starts before ${names[i - 1]} ends`,
+      ).toBeGreaterThanOrEqual(rows[i - 1]!.y + rows[i - 1]!.h)
+    }
+    // …and the card is not mostly air, which is how a row gets added twice.
+    const used = rows.reduce((sum, r) => sum + r.h, 0)
+    expect(used / HUD_SIZE.wave.h, 'the card is padding with a number in it').toBeGreaterThan(0.55)
+  })
+
   it('gives the hero numeral to the magazine alone', () => {
     // Exactly one numeral sits at the top of the type scale. Spending that
     // weight twice flattens the hierarchy the scale exists to create — health

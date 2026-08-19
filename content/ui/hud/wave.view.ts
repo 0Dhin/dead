@@ -1,26 +1,87 @@
 /**
- * Wave number + score. Top-centre, always on while a director exists —
- * unlike health, this is the match clock, not a warning.
+ * THE ROUND CARD — which wave, how far through it, and what it has been worth.
+ * Top-centre, always on while a director exists: unlike health this is the
+ * match clock, not a warning.
+ *
+ * It reads as one instrument in two states, which is the whole design:
+ *
+ *   FIGHTING   WAVE / 7 / a segmented bar of kills-so-far / score
+ *   BREATHER   WAVE / 8 / the seconds until it starts / score
+ *
+ * The numeral already names the INCOMING wave during the pause (the Director
+ * bumps at the clear), so the breather needs no separate title — the card is
+ * already saying "8", and the row under it changes from what you did to how
+ * long you have. Same four rows, same height, in both states: a panel that
+ * resizes is a panel the eye has to re-find, and this one sits where a player
+ * glances mid-fight.
  */
-import { SPACE, TYPE, INK, INK_DIM } from '../tokens.view'
-import { label, value } from '../paint/chrome.view'
+import { SPACE, TYPE, INK, INK_DIM, INK_FAINT } from '../tokens.view'
+import { label, value, meter } from '../paint/chrome.view'
 import { hash } from '@schizo/ui'
 import { waveLayout } from '../layout/hud.view'
 
 export interface WaveData {
   readonly wave: number
+  /** Deaths banked this wave, and the wave's total quota. */
+  readonly kills: number
+  readonly target: number
+  /** Ticks of breather left; 0 while fighting. */
+  readonly pauseCd: number
   readonly points: number
+}
+
+/** Cells in the progress bar. Twelve is wave 1's whole quota, so the earliest
+ *  rounds read one-cell-per-body and the later ones read as a proportion —
+ *  which is the right resolution at both ends without a rule that changes. */
+const PROGRESS_CELLS = 12
+
+/**
+ * Grouped thousands, thin-spaced. A score is the one number here that grows
+ * without bound, and five unbroken digits is the point where a tabular numeral
+ * stops being readable at a glance. Thin space rather than a comma: the comma
+ * is a different width in the mono face and makes the row jitter as it crosses
+ * a boundary.
+ */
+const groupThousands = (n: number): string => {
+  const s = String(n)
+  let out = ''
+  for (let i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 === 0) out += '\u2009'
+    out += s[i]
+  }
+  return out
 }
 
 export function paintWave(ctx: CanvasRenderingContext2D, w: number, h: number, d: WaveData): void {
   const L = waveLayout(w, h)
-  label(ctx, 'Wave', L.label.x + L.label.w / 2, L.label.y + TYPE.label, INK_DIM, 'center')
+  const cx = L.label.x + L.label.w / 2
+  label(ctx, 'Wave', cx, L.label.y + TYPE.label, INK_DIM, 'center')
   value(ctx, String(d.wave), L.wave.x + L.wave.w / 2, L.wave.y + TYPE.title - SPACE.s1, INK, 'center')
-  value(ctx, String(d.points), L.points.x + L.points.w / 2, L.points.y + TYPE.value, INK_DIM, 'center')
+
+  if (d.pauseCd > 0) {
+    // THE BREATHER. Seconds, counted down, in the meter's slot — a bar that
+    // filled backwards would read as the round draining rather than arriving.
+    // FAINT, not DIM: nothing is happening, and the card should recede for the
+    // eight seconds the map is empty rather than compete with the reload.
+    const secs = Math.ceil(d.pauseCd / 60)
+    label(ctx, `Incoming ${secs}`, cx, L.meter.y + TYPE.label, INK_FAINT, 'center')
+  } else if (d.target > 0) {
+    // FIGHTING. Kills against the quota — the one fact the old card could not
+    // express, so a player could see WHICH wave and never how much of it was
+    // left. Clamped: the quota is what the Director queued, and a straggler
+    // from a previous wave dying inside this one must not overflow the bar.
+    const frac = Math.min(1, d.kills / d.target)
+    meter(ctx, L.meter, frac, PROGRESS_CELLS, INK_DIM)
+  }
+
+  value(ctx, groupThousands(d.points), L.points.x + L.points.w / 2, L.points.y + TYPE.value, INK_DIM, 'center')
 }
 
+/** Repaint key. The countdown is quantised to SECONDS on purpose — `pauseCd`
+ *  changes every tick and would repaint this panel 60 times a second to redraw
+ *  the same glyphs for 59 of them. */
 export function waveRev(d: WaveData): number {
-  return hash(d.wave, d.points)
+  return hash(d.wave, d.points, d.kills, d.target, Math.ceil(d.pauseCd / 60))
 }
 
 /**

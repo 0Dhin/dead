@@ -1,5 +1,6 @@
 import { BODY, dCos, dSin, defineEntity, qRotate, type Ctx, type V3 } from '@schizo/engine'
-import { HORDE_PACE, HORDE_POP, HORDE_SECTORS, Pace, WAVE_VARIANTS, WAVE_PAUSE_TICKS, WAVE_START, sectorKey, sectorKeyAt, sectorPop, type HordeSpawnParams } from '../kit'
+import { HORDE_PACE, HORDE_POP, HORDE_SECTORS, Pace, sectorKey, sectorKeyAt, sectorPop, type HordeSpawnParams } from '../kit'
+import { WAVE_PAUSE_TICKS, WAVE_START, WAVE_VARIANTS, buildWaveQueue, drainDeaths } from '../waves'
 
 /**
  * THE DIRECTOR — the horde's population and its pacing, in one bodyless
@@ -72,20 +73,25 @@ interface DirectorState {
    *  a wave clears, so during the pause it already names the incoming wave —
    *  the COD "ROUND 3" card that appears while the map is still empty. */
   wave: number
-  /** Bodies the current wave will place in total (sum of variant counts). */
+  /** Bodies this wave will place in total. READ by the HUD — it is the
+   *  denominator of the round-progress readout, and the reason this is state
+   *  rather than a local: the drawing happens on a machine that cannot call
+   *  `waveSize()` for the wave the Director thinks it is on. */
   waveTarget: number
-  /** Bodies of the current wave currently alive (measured each tick). */
+  /** Bodies of this wave standing right now. The clear condition's own term is
+   *  a local (it must be this tick's, measured after the drain); this copy is
+   *  for the readout. */
   waveAlive: number
-  /** Kills inferred THIS wave — the clear condition alongside the queue. */
+  /** Deaths banked THIS wave — the numerator beside `waveTarget`. Reset when
+   *  the next queue is built, not at the clear, so the round card can show a
+   *  finished wave's final tally through the whole breather. */
   waveKills: number
   /** Remaining bodies of this wave to place, as variant indices round-robined
    *  at wave start. Empty queue + zero alive = the wave is over. */
   spawnQueue: number[]
-  /** Alive count per variant last tick, for kill inference (below). */
-  prevByDef: number[]
-  /** Ticks of breather left before the next wave's first body. */
+  /** Ticks of breather left before the next wave's first body. 0 = fighting. */
   pauseCd: number
-  /** Player score: Σ variant.points over every inferred kill. */
+  /** Score: Σ variant.points over every REPORTED death (waves.ts). */
   points: number
 }
 
@@ -97,28 +103,6 @@ const pressedIds = new Set<number>()
 /** …and for the per-sector occupancy census. Same reason, and it is only
  *  filled on ticks that actually spawn. */
 const occupied = new Map<number, number>()
-
-/**
- * A wave's spawn order: every variant's quota for `wave`, INTERLEAVED by
- * round-robin rather than shuffled. Deterministic with no rng spend (the
- * queue is built in `state()`, where there is no ctx), and a wave reads as a
- * mix from its first body — tinies and tanks walk out beside the normals
- * instead of arriving as a second act.
- */
-function buildWaveQueue(wave: number): { queue: number[]; total: number } {
-  const counts = WAVE_VARIANTS.map((v) => v.count(wave))
-  const total = counts.reduce((a, b) => a + b, 0)
-  const queue: number[] = []
-  // Bounded loop: at most `total` productive iterations, one per placement.
-  for (let n = 0; queue.length < total && n < total * 4; n++) {
-    const i = n % WAVE_VARIANTS.length
-    if (counts[i]! > 0) {
-      counts[i]!--
-      queue.push(i)
-    }
-  }
-  return { queue, total }
-}
 
 export default defineEntity({
   hubDriven: true,
@@ -137,7 +121,6 @@ export default defineEntity({
       waveAlive: 0,
       waveKills: 0,
       spawnQueue: queue,
-      prevByDef: WAVE_VARIANTS.map(() => 0),
       pauseCd: 0,
       points: 0,
     }
@@ -200,27 +183,23 @@ export default defineEntity({
     for (let i = 0; i < px.length; i++) goals.push([px[i]!, 0, pz[i]!])
     ctx.setFlowGoals(goals)
 
-    // --- THE WAVE LEDGER. Kills are INFERRED, not reported: a script cannot
-    // read another entity's state, so nobody can be asked "did you just die".
-    // What the director CAN see are entity counts per def name — and any drop
-    // in a variant's count that wasn't back-filled by a spawn (spawns show up
-    // as `prev <= current` and simply re-baseline) is a body that ceased to
-    // exist this tick. In wave mode those losses are kills, not retirements:
-    // wave zombies are born marked at the team, so the self-retirement path
-    // only fires when the pawns themselves have gone walkabout — a corner the
-    // approximation can absorb.
+    // --- THE WAVE LEDGER. Deaths are REPORTED by the creature that died
+    // (waves.ts `reportDeath`), and drained here. What this replaced was an
+    // inference from `ctx.entityIds(def).length` falling between ticks, which
+    // could not tell a kill from a body walking off the edge of the band — and
+    // six things remove a wave body, of which two are deaths. A pawn firing
+    // zero shots reached wave 9 with 2,310 points. The whole argument, and the
+    // measurement, are in waves.ts.
+    //
+    // ALIVE is still a census, and correctly so: the clear condition asks "is
+    // the map empty", which is a question about bodies present, not about how
+    // they left. A straggler that walks away therefore still clears the wave —
+    // surviving a round advances it, killing pays for it.
+    const banked = drainDeaths(ctx)
+    st.waveKills += banked.kills
+    st.points += banked.points
     let waveAlive = 0
-    for (let vi = 0; vi < WAVE_VARIANTS.length; vi++) {
-      const c = ctx.entityIds(WAVE_VARIANTS[vi]!.defName).length
-      waveAlive += c
-      const prev = st.prevByDef[vi] ?? 0
-      if (c < prev) {
-        const deaths = prev - c
-        st.waveKills += deaths
-        st.points += deaths * WAVE_VARIANTS[vi]!.points
-      }
-      st.prevByDef[vi] = c
-    }
+    for (const v of WAVE_VARIANTS) waveAlive += ctx.entityIds(v.defName).length
     st.waveAlive = waveAlive
 
     // --- THE WAVE CLOCK. A wave is over when its queue is empty AND its last
@@ -246,10 +225,12 @@ export default defineEntity({
       return
     }
 
-    // HEAL NOTE (deferred): the COD rule "full heal at round start" wants to
-    // write the pawn's health — but a script cannot touch another entity's
-    // state, and the engine has no signal lane for it. When one exists, the
-    // hook is exactly here, on the pause-expiry edge above.
+    // NO ROUND-START HEAL, and it is not deferred any more: the pawn already
+    // regenerates (content/pawn/entity.ts — 0.35 hp/tick after 300 quiet
+    // ticks, so full from zero in ~10 s). The breather is 480 ticks on top of
+    // the corpse fade, so a player is at full health when the next wave lands
+    // without anybody writing their health. The old note here asked for a
+    // framework signal lane to do what regen was already doing.
 
     // --- INTENSITY. Rises with the crowd on you, and does NOT decay while
     // anything is still engaging — that is what makes a long fight read as
@@ -320,7 +301,13 @@ export default defineEntity({
     // bodies ALIVE, not on bodies near you. In wave mode `target` is that
     // ceiling and nothing more: the wave's quota decides how many SPAWN, this
     // decides whether any more may EXIST right now.
-    if (waveAlive >= st.target) return
+    // `Math.max(1, …)` because `target` is reachable at 0 (`?horde=0`, which
+    // site/main.ts accepts and world.ts passes straight through) and `0 >= 0`
+    // is true on tick one and every tick after: nothing spawned, the queue
+    // never drained, the clear could never fire and the wave counter sat at 1
+    // over a game that had ended — with the HUD still painting "WAVE 1".
+    // A cap of one body is the honest reading of "as few as possible".
+    if (waveAlive >= Math.max(1, st.target)) return
 
     // THE POPULATION LEDGER (kit.ts `sectorPop`): we are going to spawn, so
     // now — and only now — find out how the living are spread over the ground.

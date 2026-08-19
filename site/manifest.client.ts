@@ -68,7 +68,31 @@ hud.maxPlayers = MAX_PLAYERS
  * the same reason.
  */
 let directorId: number | null = null
-export const hudExtra = (world: SimWorld): HudExtra => {
+
+/**
+ * SUPPRESSED IN A MATCH, and that is a correctness decision rather than a
+ * feature flag.
+ *
+ * The Director is `hubDriven`: the hub claims it, the client's copy stops
+ * ticking, and script state ships exactly once — at welcome. Verified against
+ * a real hub: the horde replicates perfectly while the Director's state freezes
+ * at the claim tick, so a player who joins at world start reads WAVE 1 / 0 for
+ * the rest of the session and a late joiner reads whatever was true the instant
+ * they arrived. `content/ui/hud/wave.view.ts` has documented this since the
+ * feature landed and worked around it for the opening whispers; the readout
+ * itself kept painting the number.
+ *
+ * A frozen number that looks live is worse than no number: it is the one a
+ * player makes decisions on. So set this only in solo, and the card hides.
+ * Replicating it needs a lane for hub-driven script state — ADR 0036 names it
+ * as the next work, and this stays until that exists.
+ */
+export let waveReadoutEnabled = true
+export const setWaveReadout = (on: boolean): void => {
+  waveReadoutEnabled = on
+}
+
+const directorOf = (world: SimWorld): Record<string, unknown> | undefined => {
   let ent = directorId === null ? undefined : world.entities.get(directorId)
   if (ent === undefined || ent.defName !== 'director') {
     directorId = null
@@ -80,11 +104,32 @@ export const hudExtra = (world: SimWorld): HudExtra => {
       }
     }
   }
-  const st = ent?.state as { wave?: unknown; points?: unknown } | undefined
-  return {
-    primary: typeof st?.wave === 'number' ? st.wave : null,
-    secondary: typeof st?.points === 'number' ? st.points : null,
+  return ent?.state as Record<string, unknown> | undefined
+}
+
+const num = (v: unknown): number | null => (typeof v === 'number' ? v : null)
+
+export const hudExtra = (world: SimWorld): HudExtra => {
+  if (!waveReadoutEnabled) {
+    hud.round = null
+    return { primary: null, secondary: null }
   }
+  const st = directorOf(world)
+  const wave = num(st?.wave)
+  const points = num(st?.points) ?? 0
+  // The RICH card goes straight to this site's own HUD; the kit gets the two
+  // numbers its stock DOM HUD can draw. One lookup feeds both.
+  hud.round =
+    wave === null
+      ? null
+      : {
+          wave,
+          points,
+          kills: num(st?.waveKills) ?? 0,
+          target: num(st?.waveTarget) ?? 0,
+          pauseCd: num(st?.pauseCd) ?? 0,
+        }
+  return { primary: wave, secondary: wave === null ? null : points }
 }
 
 export { defs, bootstrap } from './manifest.sim'

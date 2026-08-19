@@ -46,6 +46,7 @@ import {
   type PawnTuning,
   type PlayerState,
 } from '@schizo/body'
+import { reportDeath } from './waves'
 import {
   HORDE_LOD,
   HORDE_POP,
@@ -145,6 +146,11 @@ const octantOf = (fwd: number, right: number): number => {
 
 /** Per-variant tuning that differs from the baseline. */
 interface ZombieVariantConfig {
+  /** The registry name this def is registered under (site/manifest.sim.ts).
+   *  A def cannot ask the engine what it was registered as, and the wave
+   *  ledger is scored per variant, so the factory has to be told. It must
+   *  match the `WAVE_VARIANTS` entry or the deaths score as nothing. */
+  defName: string
   colorSlots: number[]
   SHAMBLE_SPEED: number
   LURCH_SPEED: number
@@ -304,6 +310,13 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
       if (wasAlive && st.health === 0) {
         ctx.triggerAnim(2)
         dollCrash(ctx, st, { deadTicks: cfg.RESPAWN_TICKS, wound: zone })
+        // "I just died", for the wave ledger (waves.ts). THE 0-CROSSING is the
+        // only correct edge: it fires once per life, on the tick the kill
+        // actually happened, and it is a fact this script owns rather than one
+        // the Director has to guess from a census. Unconditional — `reportDeath`
+        // ignores a def the wave table does not list, so a creature never has
+        // to know whether the game it is in has waves.
+        reportDeath(ctx, cfg.defName)
       }
       const lp = qRotate(qConj(body.rotation()), [hit.point[0] - bp[0], hit.point[1] - bp[1], hit.point[2] - bp[2]])
       const joint = (ly > HEAD_LY ? 'neck' : ly < LEG_LY ? (lp[0] < 0 ? 'hipL' : 'hipR') : Math.abs(lp[0] / st.dims.capsuleRadius) > ARM_LATERAL ? (lp[0] < 0 ? 'shoulderL' : 'shoulderR') : '')

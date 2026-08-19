@@ -73,6 +73,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0033](0033-a-headshot-death-may-not-go-to-zero-tone.md) | A headshot death may not go to zero tone |
 | [0034](0034-a-local-teleport-snaps-the-render-window.md) | A local teleport snaps the render window |
 | [0035](0035-a-thumb-is-the-left-stick.md) | A thumb is the left stick |
+| [0036](0036-a-wave-is-a-quota-and-a-clear.md) | A wave is a quota and a clear, and a death is reported |
 
 ## Ancestors (cited from this codebase)
 

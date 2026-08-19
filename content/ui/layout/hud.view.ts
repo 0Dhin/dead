@@ -20,8 +20,10 @@ export const HUD_SIZE = {
   ammo: { w: 260, h: 96 },
   notice: { w: 420, h: 40 },
   stats: { w: 306, h: 372 },
-  // Top-centre wave card. Compact: the magazine already owns `hero`.
-  wave: { w: 240, h: 72 },
+  // Top-centre wave card. Compact: the magazine already owns `hero`. Taller
+  // than it was by the meter row plus its gap — the round's progress is the
+  // half the card was missing, and it must not squeeze the numeral to fit.
+  wave: { w: 240, h: 86 },
 } as const
 
 /**
@@ -154,18 +156,36 @@ export interface AmmoLayout {
 export interface WaveLayout {
   readonly label: Rect
   readonly wave: Rect
+  /** Round progress while fighting; the breather countdown between rounds. */
+  readonly meter: Rect
   readonly points: Rect
 }
 
+/**
+ * WAVE — label, numeral, round progress, score. Four rows where there were
+ * three: the meter is the round's own state, and without it the panel could
+ * only ever say WHICH wave, never how far through it you are.
+ *
+ * The meter row is a fixed 3 px because it is the same segmented bar the
+ * vitals use and it must read as the same instrument, not as a wave-specific
+ * invention. It keeps its slot during the breather (the countdown draws
+ * there), so the panel never changes height and the score never moves.
+ */
 export function waveLayout(w: number, h: number): WaveLayout {
   const body = rect(0, 0, w, h)
   const [head, rest] = splitTop(body, TYPE.label + SPACE.s2, SPACE.s2)
+  const meterY = rest.y + TYPE.title + SPACE.s1
   return {
     label: head,
     wave: rect(rest.x, rest.y, rest.w, TYPE.title),
-    points: rect(rest.x, rest.y + TYPE.title + SPACE.s1, rest.w, TYPE.value),
+    meter: rect(rest.x, meterY, rest.w, WAVE_METER_H),
+    points: rect(rest.x, meterY + WAVE_METER_H + SPACE.s1, rest.w, TYPE.value),
   }
 }
+
+/** Height of the round-progress bar. Matches the vitals meters — one
+ *  instrument vocabulary, not two. */
+const WAVE_METER_H = 3
 
 export function ammoLayout(w: number, h: number): AmmoLayout {
   const body = rect(0, 0, w, h)

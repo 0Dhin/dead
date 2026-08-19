@@ -40,6 +40,7 @@ import {
   type PawnTuning,
   type PlayerState,
 } from '@schizo/body'
+import { reportDeath } from '../waves'
 import {
   HORDE_LOD,
   HORDE_POP,
@@ -588,6 +589,13 @@ export default defineEntity({
     if (wasAlive && st.health === 0) {
       ctx.triggerAnim(2)
       dollCrash(ctx, st, { deadTicks: st.t.RESPAWN_TICKS, wound: zone })
+      // "I just died", for the wave ledger (waves.ts). THE 0-CROSSING is the
+      // only correct edge: it fires once per life, on the tick the kill
+      // actually happened, and it is a fact this script owns rather than one
+      // the Director has to guess from a census. Unconditional — `reportDeath`
+      // ignores a def the wave table does not list, so a creature never has
+      // to know whether the game it is in has waves.
+      reportDeath(ctx, 'zombie')
     }
     // --- DISMEMBERMENT (ADR 0015). Where on the body, and has that limb had
     // enough? The lateral term needs the hit point in the BODY frame; the

@@ -64,7 +64,7 @@ const INTERACT_VERB: Record<string, string> = {
 import { paintVitals, vitalsRev } from './vitals.view'
 import { ammoRev, paintAmmo, paintSpeed } from './ammo.view'
 import { paintNotice } from './notice.view'
-import { openingWhisper, paintWave, waveRev } from './wave.view'
+import { openingWhisper, paintWave, waveRev, type WaveData } from './wave.view'
 import { paintStats, statsRev, type DevInfo } from './stats.view'
 import { DamageWash, paintHitTick } from './damage.view'
 import { menuIconRev, paintMenuIcon } from './menu-button.view'
@@ -161,6 +161,12 @@ export class ColdLightHud implements Hud {
    *  its door; this is only the readout, and content must not reach into the
    *  site to find it (P2). Null = show the count with no denominator. */
   maxPlayers: number | null = null
+  /**
+   * The round card's data, or null to hide it (no director, or a match — see
+   * the selector). Written once per frame from outside, like `maxPlayers`:
+   * this class draws, it does not go looking for entities.
+   */
+  round: WaveData | null = null
 
   mount(): void {
     // Nothing. There is no DOM in this HUD, and that is the point — the panels
@@ -615,16 +621,15 @@ export class ColdLightHud implements Hud {
       }
     }
     if (this.wave) {
-      // `extra` is the kit's shapeless pair (HudState.extra); THIS game fills
-      // it with the wave number and the score, via the `hudExtra` selector in
-      // site/manifest.client.ts. The naming is deliberate on both sides: the
-      // kit must not know what a wave is, and this file is where it becomes one.
-      const show = showHud && state.extra.primary !== null
+      // `round` is set by site/manifest.client.ts's selector, the same place
+      // that fills the kit's shapeless `HudState.extra` pair. It comes THIS
+      // way rather than through `extra` because the card needs five numbers
+      // and `extra` is deliberately two — the kit must not learn what a wave
+      // is just so a richer card can exist. Same route `maxPlayers` takes.
+      const d = this.round
+      const show = showHud && d !== null
       this.wave.visible = show
-      if (show && state.extra.primary !== null) {
-        const d = { wave: state.extra.primary, points: state.extra.secondary ?? 0 }
-        this.wave.paint(waveRev(d), (ctx, w, h) => paintWave(ctx, w, h, d))
-      }
+      if (show && d !== null) this.wave.paint(waveRev(d), (ctx, w, h) => paintWave(ctx, w, h, d))
     }
     if (this.stats) {
       // Hidden while the menu is up. It was briefly shown alongside — the
