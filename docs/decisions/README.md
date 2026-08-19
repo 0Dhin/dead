@@ -74,6 +74,10 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0034](0034-a-local-teleport-snaps-the-render-window.md) | A local teleport snaps the render window |
 | [0035](0035-a-thumb-is-the-left-stick.md) | A thumb is the left stick |
 | [0036](0036-a-wave-is-a-quota-and-a-clear.md) | A wave is a quota and a clear, and a death is reported |
+| [0037](0037-a-shot-is-resolved-once.md) | A shot is resolved once, and scheduled where it matters |
+| [0038](0038-the-op-margin-tracks-need.md) | The op margin tracks need, not fear |
+| [0039](0039-the-puppet-leads-the-stream.md) | The puppet leads the stream, briefly — **not yet watched live** |
+| [0040](0040-a-corpse-tells-its-story-on-the-anim-lanes.md) | A corpse tells its story on the anim lanes |
 
 ## Ancestors (cited from this codebase)
 

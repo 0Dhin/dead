@@ -5,7 +5,63 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-19 (latest, branch `dev`).** **The two-branch audit, applied.** A
+**2026-08-19, later (latest, branch `dev`).** **The second lag hunt —
+protocol v10** ([ADRs 0037–0040](docs/decisions/)). Two live reports ("too
+much delay when we shoot", "he died to a zombie he couldn't see") were
+measured headlessly against the shipped world, and four defects fell out.
+
+**Every connecting shot was resolved twice in a match.** The hub runs the
+shooter's weapon script (authoritative) and the shooter's replica runs the
+same script and sends `reqHit`; the hub sequenced both. One trigger edge,
+two hit ops, double damage — and only sometimes both connected (the client's
+view trails the hub's), so damage was a coin flip on the network. The
+shooter's replica is now the ONE resolver for a client-held source
+([ADR 0037](docs/decisions/0037-a-shot-is-resolved-once.md)), which is also
+what-you-see-is-what-you-hit for free; `reqHit.source` is bound to the
+sender. Nothing had caught it because no match test pulled a trigger —
+`site/test/hit-once.test.ts` now does.
+
+**A hit on a hub-held target paid the op margin for nothing.** `applyOp`'s
+hit dispatch is inert on every client for a hub-driven creature — yet the op
+was stamped `tick + margin` like any other: 233 ms measured on a LAN lobby,
+400 ms (the cap) in a mixed one, on every shot at a zombie. Those hits are
+now applied hub-locally at the next tick and never broadcast (same ADR); the
+reaction rides the state lane, which is where a zombie's truth lives anyway.
+
+**The op margin was a ratchet.** It decayed only while EVERY fresh report
+beat a comfort bar — a conjunction one high-RTT client falsifies forever —
+so a LAN lobby parked at 13–15 ticks and a mixed one pinned at the 24-tick
+cap for its whole life. It now decays toward the largest measured NEED
+([ADR 0038](docs/decisions/0038-the-op-margin-tracks-need.md)): a LAN lobby
+settles at ~8 ticks, and a lobby recovers within seconds of its worst link
+leaving. The live margin rides the pong onto the dev panel
+(`op margin` row), so a laggy-lobby report can name its cause.
+
+**Remote creatures were drawn a full pipeline behind truth** — 150 ms of
+information age at 120 ms RTT, 280 with loss, against a 1.3 m attack window
+a lunge crosses in 181–380 ms. Match replicas now LEAD their stream puppets
+by 4 eased, root-rigid ticks
+([ADR 0039](docs/decisions/0039-the-puppet-leads-the-stream.md),
+`SimConfig.puppetLead`, session-enabled) — zeroed on teleports and RAGDOLL,
+capped, and pinned yank-free where raw extrapolation (tried before) yanked.
+
+**The corpse dissolve was dead code in a match** — it read script state,
+which never reaches a replica; corpses stayed solid until the despawn pop.
+The brain now levels `AnimFlags.DEAD` (the last free bit) and the view runs
+the same fade curves off replicated facts
+([ADR 0040](docs/decisions/0040-a-corpse-tells-its-story-on-the-anim-lanes.md)).
+En route, the new source binding exposed that four tests spoke a field
+(`attacker`) the protocol never had — corrected to `source`.
+
+**991 tests green** (six new pins), typecheck and check clean, CONTENT
+re-stamped. **Not watched on hardware:** the puppet lead is a FEEL change
+shipped on measurement alone — ADR 0039 names what to watch (a lunge, a
+dead stop) and the one-line off switch; the margin's new equilibrium and the
+replica dissolve also deserve one live look.
+
+---
+
+**2026-08-19 (branch `dev`).** **The two-branch audit, applied.** A
 fifteen-agent review of what `akuma` and `mp-horde-improvements` merged in,
 then a second pass on the wave lane after the first one's wave agent died
 mid-run — which is the one that mattered, because it found the things no gate

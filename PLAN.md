@@ -53,6 +53,31 @@ Ordered by what gates what, not by size.
       edge live (take a hit in front of somebody; does the moment read?).
       Flipping the default is one line in `site/hub-config.ts` + the ADR's
       status line.
+- [x] **The second lag hunt** — DONE (protocol v10, ADRs 0037–0040): a shot
+      is resolved once by the shooter's replica (was: hub + client both —
+      double damage, and a coin flip on connection), hub-held-target hits
+      skip the op lane entirely (were paying 233–400 ms of stamp margin for
+      an op provably inert on every client), the op margin decays to
+      measured need instead of ratcheting (LAN lobby ~8 t, was parked
+      13–15; mixed lobby recovers, was pinned at cap), match replicas lead
+      their stream puppets 4 eased ticks against the 150–280 ms of
+      information age that killed a player to a zombie he couldn't see, and
+      the corpse dissolve derives from `AnimFlags.DEAD` instead of script
+      state no replica has. Pinned by `hit-once`, `margin`, `puppet-lead`,
+      `corpse-remote`. STATUS carries the numbers.
+- [ ] **Watch the v10 feel changes live.** The puppet lead (ADR 0039) is a
+      FEEL change shipped on measurement alone — two tabs, a throttled
+      link: a walking horde (should read identical), a lunge (body arrives
+      with the damage), a dead stop (a ≤ half-metre eased settle-back is
+      the veto condition). `puppetLead: 0` in `session.ts` is the A/B. The
+      margin's new equilibrium and the replica corpse dissolve ride the
+      same session.
+- [ ] **If melee still reads unfair after the lead:** the two follow-ups
+      ADR 0039 deliberately deferred — extend ADR 0031's contact lane to
+      creatures within melee range (fresher samples, real bandwidth cost —
+      measure with `NET_BENCH=1` first), and the tuning question no netcode
+      answers: tinyzombie's 7.2 m/s lunge crosses its whole attack window
+      faster than a 20 Hz lane can describe it.
 - [ ] **Play it over the real internet.** The latency-domain DESIGN gap is
       closed: real players reported "all kinds of problems" and the cause
       measured out as the fixed 3-tick run-ahead collapsing past ~66 ms RTT
@@ -62,11 +87,11 @@ Ordered by what gates what, not by size.
       pinned by `site/test/net-latency.test.ts` at 0–200 ms ± jitter — but
       that is still a SIMULATED pipe (loss is now modeled too — TCP-shaped,
       `site/test/close-quarters.test.ts`). Two people in two cities is the
-      test, the dev panel's `ping` readout and the `?netcap` flight recorder
-      (click the badge, send the JSON) are how they report it, and the
-      100/115 m interest radii remain unmeasured against real geography.
-      **Requires deploying `multiplayer` → `main` first** — the deployed
-      site has none of the 2026-08-17 playback fixes.
+      test, the dev panel's `ping` + `op margin` readouts and the `?netcap`
+      flight recorder (click the badge, send the JSON) are how they report
+      it, and the 100/115 m interest radii remain unmeasured against real
+      geography. **Requires deploying `multiplayer` → `main` first** — the
+      deployed site has none of the 2026-08-17 playback fixes.
 
 ## 2 — Ship it
 

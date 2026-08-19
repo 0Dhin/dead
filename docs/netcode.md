@@ -1,4 +1,19 @@
-# Netcode — the authoritative model (protocol v9)
+# Netcode — the authoritative model (protocol v10)
+
+> v10 is the second lag hunt (2026-08-19, ADRs [0037](decisions/0037-a-shot-is-resolved-once.md)–[0040](decisions/0040-a-corpse-tells-its-story-on-the-anim-lanes.md)):
+> a shot is resolved ONCE, by the shooter's replica (the hub had been
+> resolving the same trigger pull a second time — double damage, and a coin
+> flip on whether both raycasts connected); a hit on a HUB-HELD target no
+> longer rides the op lane at all (provably inert on every client, it was
+> paying the full stamp margin — 217–400 ms — for nothing); the op margin
+> DECAYS toward measured need instead of ratcheting (a LAN lobby now settles
+> at ~8 ticks instead of parking at 13–15, and a mixed lobby recovers when
+> its worst link leaves instead of pinning at the cap forever); stream
+> puppets can LEAD their stream by a few eased root-rigid ticks
+> (`SimConfig.puppetLead`, on for match sessions, NOT yet watched live); and
+> a corpse's dissolve derives from `AnimFlags.DEAD` + detach ops instead of
+> script state that never reaches a replica. The pong carries the live
+> margin for the dev panel.
 
 > The 2026-08-17 lag hunt ([ADR 0032](decisions/0032-the-doll-is-not-on-the-wire.md),
 > proposed): the state lane's cost is entirely player dolls, and 91 % of a
@@ -97,6 +112,12 @@ kit's. The Multiplayer menu tab mints codes and shares the link.
    tick. A client applies an op at its stamped tick or, when it arrives
    "late" (normal: one round trip), at its next tick in arrival order.
    Every op request is validated hub-side (`server/src/hub.ts` handleMsg).
+   Two hit-lane exceptions since v10 (ADR 0037): a shot whose SOURCE is
+   client-held is resolved only by that client (`reqHit`, source-bound to
+   the sender — the hub no longer duplicates it), and a hit whose TARGET is
+   hub-held never becomes a broadcast op at all — it is inert on every
+   replica, so the hub applies it locally at its next tick and the reaction
+   rides the state lane, skipping the stamp margin entirely.
 3. **Snapshots** (hub → clients, binary, ~20 Hz): the awake world through
    the field-table codec (`engine/src/net/state.ts`), replayed through a
    jitter buffer. Tick ≠ snapshot: sim at 60 Hz, wire at 20 Hz, clients
@@ -139,6 +160,19 @@ kit's. The Multiplayer menu tab mints codes and shares the link.
    interpolation window. Your own pawn and possessions stay at 20 Hz (the
    predictor's lanes), the world never rides it, a lone client gets none.
 
+   Since v10, match replicas also LEAD their stream puppets
+   ([ADR 0039](decisions/0039-the-puppet-leads-the-stream.md),
+   `SimConfig.puppetLead` — 4 ticks, session-enabled, default-off in raw
+   worlds): one eased, root-rigid offset along the body's own measured slope
+   claws back ~67 ms of the age a puppet always carries (transit + playout +
+   up to a send interval — measured 150 ms at 120 ms RTT), which against a
+   1.3 m attack window crossed at up to 7.2 m/s is the difference between
+   dodging a lunge you can see and dying to one you can't. Playback itself
+   still never extrapolates — the lead is an offset the ease walks back,
+   zeroed on teleports and RAGDOLL, capped at 0.6 m. **Not yet watched on
+   real hardware** — the ADR names what to watch and the one-line off
+   switch.
+
 ## Prediction + reconciliation
 
 `client/src/net/predict.ts`: the Predictor keeps a pose-history ring for
@@ -160,9 +194,15 @@ the hub reports each client's measured input-arrival lead in the pong, and
 floor 3 ticks (a LAN match runs the v8 timeline exactly), cap 20. The hub's
 op stamp margin adapts in tandem off client-reported op slack (floor 6,
 cap 24), because ops carry ONE exec tick for every replica and must stay
-future for the client running furthest ahead. A frame or op that still
-arrives late lands on the v4 fallback (apply now / next tick, streams
-heal) — degraded, never broken.
+future for the client running furthest ahead. Since v10 the margin is a
+tracking loop, not a ratchet ([ADR 0038](decisions/0038-the-op-margin-tracks-need.md)):
+it widens instantly on a squeezed report (once per report — the fast
+attack) and decays ≤ 2 t/s toward the largest fresh NEED
+(margin − slack + a 4-tick headroom target), so a LAN lobby settles at
+~8 ticks instead of parking at 13–15, and a lobby whose worst link leaves
+recovers within seconds instead of never. The live margin rides the pong
+onto the dev panel. A frame or op that still arrives late lands on the v4
+fallback (apply now / next tick, streams heal) — degraded, never broken.
 
 ## Interaction ownership (claims and rests survive)
 
@@ -194,7 +234,11 @@ Every entity picks a lane and never touches netcode:
 And the central rule stands: **never stream what a replica can derive.**
 Animation, audio, lamps, seated riders, worn gear are pure functions of
 replicated state; poses ride the anim-intent lanes (AnimState/AnimFlags/
-AnimAction), never a new stream.
+AnimAction), never a new stream. The corpse dissolve is the worked example
+([ADR 0040](decisions/0040-a-corpse-tells-its-story-on-the-anim-lanes.md)):
+it needed `health` and a rest clock, neither of which a replica has — so the
+brain levels `AnimFlags.DEAD` and the view runs its own clock from first
+observation, zero new bytes.
 
 ## The doors
 
@@ -239,11 +283,19 @@ scenario, and the only suite where the remote-playback machinery meets
 latency at all), `site/test/pose-trim.test.ts` (ADR 0032: the trim, the
 RAGDOLL guarantee, the carry, the re-entry snap),
 `server/test/pawn-lane.test.ts` + `site/test/reload-remote.test.ts`
-(ADR 0031's contact lane and item-flag derive seam), and the engine's
+(ADR 0031's contact lane and item-flag derive seam),
+`site/test/hit-once.test.ts` (ADR 0037: one trigger pull in a MATCH is one
+resolution — zero broadcast ops for a hub-held target, exactly one for a
+player, spoofed sources drop), `server/test/margin.test.ts` (ADR 0038: the
+margin's fast attack fires once and the decay returns to need, measured
+through op stamps on the wire), `site/test/puppet-lead.test.ts` (ADR 0039:
+a led replica tracks closer without yanks),
+`site/test/corpse-remote.test.ts` (ADR 0040: DEAD reaches the watcher, the
+derived dissolve runs on frozen script state), and the engine's
 `determinism.test.ts` + `replay.test.ts` canary.
 
 Diagnostics that ship: the dev panel (backtick — ping, run-ahead, playout,
-corrections), `?smoothdebug` (clock jumps, error banks), the `[jitter]`
+corrections, and since v10 the hub's live op margin), `?smoothdebug` (clock jumps, error banks), the `[jitter]`
 playout-pin warn (any big fast-attack names the stall it absorbed), and
 `?netcap` — a flight recorder with an on-screen badge; click it (or F9)
 the moment an artifact is seen and the last ~5 s of playback state land in
