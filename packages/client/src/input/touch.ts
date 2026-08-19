@@ -416,6 +416,47 @@ export class TouchSticks {
     }
   }
 
+  /**
+   * Drop every finger the device is holding, because the document has stopped
+   * being told about them.
+   *
+   * `touchcancel` is already wired to `onEnd`, so the ordinary interruptions —
+   * a system gesture, a call arriving — come back through the normal path with
+   * real coordinates. THIS is for `blur`, which delivers no touch event at all:
+   * the OS switches away, the thumbs are still down, and the last `touchmove`
+   * this class ever saw stays latched. Refocus then resumes a player walking
+   * forward with the trigger held, and the stale `moveFinger` is still holding
+   * its one-finger-per-half slot, so a fresh thumb on the walk half is ignored.
+   *
+   * NOT a full reset: `everTouched` survives, because it is the session-level
+   * engagement latch (a thumb's answer to "click to take pointer lock") and
+   * clearing it would make an app switch un-engage the player. `lastEndAt`
+   * survives too — the phantom-mouse window is about a real `touchend` that
+   * happened, and a blur is not one.
+   *
+   * The UI is TOLD rather than silently forgotten, and told `tap: false`: a
+   * finger that vanished with the window did not choose anything, and a menu
+   * left with a button visually held is the same class of bug one layer up.
+   */
+  release(): void {
+    if (this.uiFinger !== null) {
+      this.uiFinger = null
+      this.ui?.release(0, 0, false)
+    }
+    this.moveFinger = null
+    this.lookFinger = null
+    this.x = 0
+    this.y = 0
+    // The accumulator, not just the fingers: `consumeLook` hands out whatever
+    // is banked, so a drag interrupted mid-flick would otherwise be delivered
+    // as one snap of camera on the frame after refocus.
+    this.dYaw = 0
+    this.dPitch = 0
+    // A tap is a shot. One that was still pending when the window went away
+    // must not fire into the world the player comes back to.
+    this.tapPending = false
+  }
+
   private onEnd(e: TouchEvent): void {
     for (const t of Array.from(e.changedTouches)) {
       this.lastEndAt = this.now()

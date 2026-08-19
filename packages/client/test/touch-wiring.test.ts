@@ -181,6 +181,43 @@ describe('a finger reaches the shipped InputController', () => {
     expect(input.sample().buttons & Buttons.GRAB, 'and it stays down').not.toBe(0)
   })
 
+  it('lets go when the WINDOW goes away, and stays let go on the way back', () => {
+    // THE INTERRUPT NOBODY DELIVERS. `touchcancel` is wired to the same
+    // handler as `touchend`, so a system gesture comes back through the normal
+    // path. `blur` does not: the OS switches away with both thumbs down and no
+    // touch event is ever sent, so the last reading stays latched. Before
+    // `TouchSticks.release`, refocusing resumed a player walking forward with
+    // the trigger held — and the stale move finger still held its
+    // one-finger-per-half slot, so a fresh thumb on the walk half did nothing.
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+
+    fire('touchstart', [{ id: 1, x: 100, y: 300 }]) // walk…
+    fire('touchmove', [{ id: 1, x: 100, y: 245 }])
+    fire('touchstart', [{ id: 2, x: 800, y: 300 }]) // …and hold the trigger
+    input.pump(0.016)
+    expect(input.sample().move[2], 'walking before the switch').toBeLessThan(0)
+    expect(input.sample().buttons & Buttons.GRAB, 'firing before the switch').not.toBe(0)
+
+    fire('blur', [])
+    input.pump(0.016)
+    expect(input.sample().move[2], 'the stick centred on blur').toBe(0)
+    expect(input.sample().buttons & Buttons.GRAB, 'the trigger let go on blur').toBe(0)
+
+    // The half that actually bites: blur used to clear the on-screen buttons
+    // and nothing else, so the reading came BACK on focus.
+    fire('focus', [])
+    input.pump(0.016)
+    expect(input.sample().move[2], 'and did not come back on focus').toBe(0)
+    expect(input.sample().buttons & Buttons.GRAB, 'nor did the trigger').toBe(0)
+
+    // …and the freed slot takes a new thumb, rather than the ghost keeping it.
+    fire('touchstart', [{ id: 3, x: 100, y: 300 }])
+    fire('touchmove', [{ id: 3, x: 100, y: 245 }])
+    input.pump(0.016)
+    expect(input.sample().move[2], 'a fresh thumb walks again').toBeLessThan(0)
+  })
+
   it('lets go when the thumb lifts', () => {
     // A latched trigger empties the magazine at the floor, which is the same
     // failure a latched stick has and the reason `touchend` centres it.

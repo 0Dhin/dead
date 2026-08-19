@@ -296,6 +296,14 @@ export class InputController {
       // A held thumb cannot lift itself once the document stops receiving its
       // touch events — the same reason the keys go with it.
       this.releaseHeld()
+      // …and that claim was only ever half-kept: `releaseHeld` clears the
+      // ON-SCREEN buttons, while the thumb STICKS kept their fingers, their
+      // deflection and their banked look delta straight through a blur/focus
+      // pair. An app switch resumed the player walking with the trigger held.
+      // Here rather than inside `releaseHeld`, because that method's other
+      // caller is `hold(id, false)` on ordinary frames — resetting the sticks
+      // there would centre them every time a thumb left a button.
+      this.touch.release()
       // A pad left buzzing after the window goes away has no way to stop
       // itself — nothing is running to end the effect.
       this.rumble.reset()
@@ -400,6 +408,11 @@ export class InputController {
     }
   }
 
+  /** Drop the on-screen HELD buttons. Note the two callers are different
+   *  events: `blur` (the window went away) and `hold(id, false)` (the thumb
+   *  came off a button), and the second runs on ordinary frames — so anything
+   *  that belongs to the blur case ONLY must not live here. The thumb sticks
+   *  are exactly that, and are released at the blur handler instead. */
   private releaseHeld(): void {
     if (this.touchKeys.size > 0) this.touchKeys.clear()
     this.touchButtons = 0
