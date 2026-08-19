@@ -15,13 +15,14 @@ export function bootstrap(s: SpawnSubmitter, opts?: { horde?: number }): void {
   s.spawn('workshop', [50, 0, -22], qIdent(), 0)
   s.spawn('office', [40, 0, 36], qIdent(), 0)
 
-  // EXIT SIGNS — sensors, proud of the wall, face toward the approach.
-  // Thin axis is local Z; YAW_X turns that into X for west/east walls.
-  const YAW_X = qAxisAngle([0, 1, 0], 1.5708)
-  s.spawn('exitsign', [0, 5.7, -24.72], qIdent(), 0) // warehouse, above the shutter
-  s.spawn('exitsign', [32.75, 2.75, 36], YAW_X, 0) // office, above the west door
-  s.spawn('exitsign', [38.75, 4.55, -22], YAW_X, 0) // workshop, on the bay lintel
-  s.spawn('exitsign', [-29.8, 3.75, 36], YAW_X, 0) // car park L1 east landing, plaza face
+  // EXIT SIGNS — plate sits on local +Z. West walls need −90° so that
+  // face points at the plaza; east walls +90°.
+  const YAW_EAST = qAxisAngle([0, 1, 0], 1.5708)
+  const YAW_WEST = qAxisAngle([0, 1, 0], -1.5708)
+  s.spawn('exitsign', [0, 5.7, -24.72], qIdent(), 0) // warehouse, south shutter
+  s.spawn('exitsign', [32.75, 2.75, 36], YAW_WEST, 0) // office, west door, face plaza
+  s.spawn('exitsign', [38.75, 4.55, -22], YAW_WEST, 0) // workshop, west lintel, face plaza
+  s.spawn('exitsign', [-29.8, 3.75, 36], YAW_EAST, 0) // car park L1 east, face plaza
 
   // LOOT — later spawns of the same defs. Opening guns stay first so
   // platform.test's find() still lands on the deck.
