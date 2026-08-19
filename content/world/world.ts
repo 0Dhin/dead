@@ -1,5 +1,4 @@
-import { BODY, dCos, dSin, qIdent, type SpawnSubmitter } from '@schizo/engine'
-import type { HordeSpawnParams } from '../creatures/kit'
+import { qIdent, type SpawnSubmitter } from '@schizo/engine'
 
 const HORDE_DEFAULT = 100
 const PLATFORM_Z = 6

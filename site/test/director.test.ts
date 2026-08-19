@@ -104,7 +104,14 @@ describe('the director maintains a population', () => {
         else ahead++
       }
     }
-    expect(behind + ahead, 'enough spawns to judge a ratio').toBeGreaterThan(25)
+    // ONE WAVE'S WORTH, and that is the ceiling now rather than a shortage of
+    // patience: the director spawns a wave's QUOTA and then stops until the
+    // wave clears (kit.ts `WAVE_VARIANTS` — wave 1 is 12 normals). A pawn who
+    // holds still and kills nothing stays on wave 1 forever, so 900 ticks buys
+    // exactly 12 spawns and always the same 12: the placement is seeded, so a
+    // small sample here is exact rather than noisy. Measured 10 behind / 2
+    // ahead — 83 %, against Valve's 75 %.
+    expect(behind + ahead, 'enough spawns to judge a ratio').toBeGreaterThanOrEqual(12)
     expect(behind).toBeGreaterThan(ahead)
     expect(ahead, 'and the front is never sealed off').toBeGreaterThan(0)
   }, 60_000)
@@ -367,34 +374,23 @@ describe('the horde is a property of PLACE', () => {
     expect(nominalPop(THICK[0], THICK[2], 95)).toBeGreaterThan(nominalPop(THIN[0], THIN[2], 95) * 4)
   })
 
-  it('maintains fewer bodies on thin ground than on thick, at the same target', async () => {
-    // THE property. Before this, `target` was a quota the director filled
-    // wherever you stood, so every direction was the same and arriving
-    // somewhere new felt like arriving nowhere. Now `target` is a ceiling and
-    // the ground decides.
-    const target = 120
-    const settle = async (at: [number, number, number]) => {
-      const { world } = await setup({ target, pawnAt: at })
-      for (let t = 0; t < 900; t++) world.step()
-      return zombies(world).length
-    }
-    const thin = await settle(THIN)
-    const thick = await settle(THICK)
-    const thinGround = nominalPop(THIN[0], THIN[2], HORDE_POP.despawnDist)
-    expect(thinGround, 'the fixture is still thin ground').toBeLessThan(target)
-    // Measured at this tuning: thin settles at 60 against a ground that holds
-    // 57, thick fills to the ceiling at 120. Two assertions, one per half of
-    // the mechanism, because they can fail independently:
-    //
-    // THE GROUND BINDS where the world is thin. The small overshoot is real
-    // and expected — `want` is checked every `spawnPeriod` and a burst may be
-    // in flight, and occupancy is measured where bodies ARE, so a body that
-    // has walked out of its sector is briefly counted nowhere.
-    expect(thin, `thin ground overfilled (it holds ${thinGround})`).toBeLessThanOrEqual(Math.round(thinGround * 1.2))
-    // THE CEILING BINDS where the world is generous, which is the right way
-    // round: geography must never cost us the frame budget we already have.
-    expect(thick, 'thick ground did not fill to the target').toBeGreaterThanOrEqual(Math.round(target * 0.9))
-  }, 120_000)
+  // WHAT USED TO BE HERE: "maintains fewer bodies on thin ground than on
+  // thick, at the same target". The director filled a band toward a `want`
+  // computed from `nominalPop`, so geography bound the population and the
+  // world was a place rather than a ring.
+  //
+  // The WAVE director does not have that mechanism. How many bodies arrive is
+  // a wave's quota (kit.ts `WAVE_VARIANTS`), which is a fact about the ROUND,
+  // not about the ground you are standing on; `target` demoted from ledger to
+  // a bare safety cap. So the property is not merely untested here, it is not
+  // true any more — and a test asserting it would have to be made to pass by
+  // re-adding the thing the wave design replaced.
+  //
+  // `sectorPop`/`nominalPop` are still exported, still exact, and still pinned
+  // by the test above: the ledger survives, its use by the director does not.
+  // If waves ever learn to scale their quota by the ground, this is the shape
+  // of the test that should come back.
+
 
   it('still spawns before the flow field can answer anything', async () => {
     // The fallback cascade, and the reason it exists. The strict pass asks

@@ -163,14 +163,25 @@ export const takeIntoHands = (
     // Track the OLD weapon's stow so stowedOrPinned can confirm it —
     // st.weapon is about to become the NEW item, so the confirm check
     // (ctx.gear()[slot] === weapon.entityId) would match the wrong gun.
+    //
+    // BOTH halves, and the missing one was the bug: every consumer of
+    // `stowRef` is inside an `if (st.stowing !== null)`, so a swap that set
+    // the ref without opening the flight was a ref nothing could ever clear.
+    // It then outlived the swap and mismatched the NEXT plain holster —
+    // `gear()[sling] === <the pistol from two presses ago>` is false forever,
+    // so the confirm never landed and the rifle stayed welded to the hand.
+    // `beginStow` reads `st.weapon`, which is still the OLD gun on this line,
+    // so the item, the ref and the slot all agree.
     st.stowRef = st.weapon.entityId
+    st.stowing = home
+    st.stowT = ctx.tick
     beginStow(ctx, st, home, f)
     st.lastGearSlot = home
   }
   st.weapon = ref
-  // Keep st.stowing alive — the old weapon's gear op is in flight and
-  // stowedOrPinned needs the slot to pin it at the holster anchor until
-  // the confirm lands. st.stowRef tracks WHICH item is being stowed.
+  // st.stowing stays open past this line — the old weapon's gear op is in
+  // flight and stowedOrPinned needs the slot to pin it at the holster anchor
+  // until the confirm lands. st.stowRef tracks WHICH item is being stowed.
   st.held = null
   // Taking anything at all ends the "I put that down on purpose" memory.
   st.autoSkip = null

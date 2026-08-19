@@ -1,5 +1,5 @@
 import { BODY, dCos, dSin, defineEntity, qRotate, type Ctx, type V3 } from '@schizo/engine'
-import { HORDE_PACE, HORDE_POP, HORDE_SECTORS, Pace, WAVE_VARIANTS, WAVE_PAUSE_TICKS, WAVE_START, hordeBand, sectorKey, sectorKeyAt, sectorPop, type HordeSpawnParams } from '../kit'
+import { HORDE_PACE, HORDE_POP, HORDE_SECTORS, Pace, WAVE_VARIANTS, WAVE_PAUSE_TICKS, WAVE_START, sectorKey, sectorKeyAt, sectorPop, type HordeSpawnParams } from '../kit'
 
 /**
  * THE DIRECTOR — the horde's population and its pacing, in one bodyless

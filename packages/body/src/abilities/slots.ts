@@ -141,6 +141,7 @@ export const runSlots = (
       return
     }
     st.stowing = slot
+    st.stowRef = null // plain holster — st.weapon IS the item going in
     st.stowT = ctx.tick
     beginStow(ctx, st, slot, f)
     return

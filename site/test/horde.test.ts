@@ -215,138 +215,70 @@ describe('encirclement', () => {
   })
 })
 
+/**
+ * THE HORDE SIZE KNOB, after the field went away.
+ *
+ * `bootstrap` used to place the whole population by hand: a curated pack of 30
+ * plus a sunflower of pack centres whose radius grew as √n, and the tests here
+ * pinned the count, the density and the between-pack gap. `ffcd6ea` deleted
+ * all of it — the wave director owns the population now, spawns it around the
+ * team as rounds arrive, and a world that also placed a hundred bodies at
+ * origin would just be inflating the census and the first frame's cost.
+ *
+ * So the knob still exists and still means what it says out loud; what it
+ * reaches is different. It is now the director's CEILING, handed over at spawn
+ * as `target` — how many bodies may be alive at once, not how many get placed.
+ * That is the contract worth pinning, and the old one cannot be: there is no
+ * field left to measure the density of.
+ */
 describe('the horde size knob', () => {
-  /** Counts what `bootstrap` actually submits, without building a world. */
-  const spawned = (opts?: { horde?: number }) => {
+  /** Everything `bootstrap` submits, without building a world. */
+  const submitted = (opts?: { horde?: number }) => {
     const seq = new LocalSequencer()
     bootstrap(seq, opts)
     // drain() hands back sequenced envelopes, not bare ops.
-    const ops = seq.drain() as unknown as { op: { t: string; def?: string; pos?: number[] } }[]
-    let zombies = 0
-    let maxR = 0
-    for (const { op } of ops) {
-      if (op.t !== 'spawn' || op.def !== 'zombie') continue
-      zombies++
-      maxR = Math.max(maxR, Math.hypot(op.pos![0], op.pos![2]))
-    }
-    return { zombies, maxR }
+    return (seq.drain() as unknown as {
+      op: { t: string; def?: string; params?: Record<string, unknown> }
+    }[]).map((e) => e.op)
   }
 
-  it('spawns the number you asked for, curated pack included', () => {
-    // The knob is the number you would say out loud, not "ring extras" —
-    // asking for 400 and getting 430 is the kind of thing that quietly
-    // poisons an fps sweep.
-    expect(spawned({ horde: 400 }).zombies).toBe(400)
-    expect(spawned({ horde: 120 }).zombies).toBe(120)
-    // …and the shipped default is what the world ships with. A literal on
-    // purpose: changing the default should be a deliberate act with a test
-    // to update, the same way the CONTENT stamp works.
-    expect(spawned().zombies).toBe(100)
-  })
-
-  it('grows the ring with the count, so a sweep changes ONE variable', () => {
-    // If the field stayed the same size, a bigger horde would also be a
-    // denser one, and the sweep would be measuring two things at once.
-    //
-    // EXPLICIT counts, not `spawned()`: this pins a property of the ring
-    // FORMULA, and reading one end of it off the shipped default silently
-    // coupled a test about geometry to a tuning decision. Dropping the
-    // default from 200 to 100 stretched the comparison from 4× to 8× and
-    // failed it — the formula was fine, the test was measuring the wrong
-    // thing. (The drift at very small counts is the warehouse footprint the
-    // spiral skips being a larger share of a smaller field.)
-    const base = spawned({ horde: 200 }).maxR
-    const big = spawned({ horde: 800 }).maxR
-    expect(big, 'four times the horde reaches further out').toBeGreaterThan(base * 1.7)
-    // Density is what must hold: count per unit area, within a tolerance for
-    // the warehouse footprint the spiral skips.
-    const density = (n: number, r: number) => n / (Math.PI * r * r)
-    expect(density(800, big) / density(200, base)).toBeGreaterThan(0.8)
-    expect(density(800, big) / density(200, base)).toBeLessThan(1.25)
-  })
-
-  it('asking for fewer than the curated pack still builds a world', () => {
-    // The ring goes to zero rather than negative, and the hand-placed pack
-    // survives — a floor worth having, since this is a debug knob.
-    expect(spawned({ horde: 0 }).zombies).toBe(30)
-    expect(spawned({ horde: 5 }).zombies).toBe(30)
-  })
-})
-
-describe('the field is packs, not a scattering', () => {
-  const positions = (opts?: { horde?: number }) => {
-    const seq = new LocalSequencer()
-    bootstrap(seq, opts)
-    const out: [number, number][] = []
-    for (const { op } of seq.drain() as unknown as {
-      op: { t: string; def?: string; pos?: number[] }
-    }[]) {
-      if (op.t === 'spawn' && op.def === 'zombie') out.push([op.pos![0], op.pos![2]])
-    }
-    return out
-  }
-  const nearestNeighbours = (p: [number, number][]) =>
-    p
-      .map(([x, z], i) => {
-        let best = Infinity
-        for (let j = 0; j < p.length; j++) {
-          if (j === i) continue
-          const d = Math.hypot(p[j][0] - x, p[j][1] - z)
-          if (d < best) best = d
-        }
-        return best
-      })
-      .sort((a, b) => a - b)
-
-  it('huddles them — a uniform field reads as an empty one', () => {
-    // The old arrangement was one even sunflower over the whole map, and even
-    // coverage is what "far too spread apart" actually describes: no local
-    // shape, every direction the same. Packs give the crowd somewhere to be.
-    const nn = nearestNeighbours(positions())
-    const median = nn[nn.length >> 1]
-    expect(median, 'shoulder to shoulder inside a pack').toBeLessThan(3)
-    // …but not stacked. Inside CROWD_RADIUS (0.9) they would shove themselves
-    // apart on the first tick, which is a pack that explodes rather than sits.
-    expect(nn[0], 'and not spawned on top of each other').toBeGreaterThan(1)
-  })
-
-  it('keeps the PACKS in earshot of each other, at every horde size', () => {
-    // The between-pack gap is the other half of "far too spread apart", and
-    // nothing was watching it. It is set by `R_OUT`, which used to normalize
-    // on `HORDE_DEFAULT` — so the density of the whole field moved whenever
-    // the shipped COUNT was retuned, which is not what anyone changing a
-    // count expects. Dropping 200 → 100 widened this from 14.0 m to 27.1 m,
-    // green the whole way. `DENSITY_REF` splits the two knobs apart; this is
-    // what holds them split.
-    //
-    // Swept rather than checked at the default, because the failure it caught
-    // was invisible AT the default — the number only moved when the default
-    // did.
-    for (const horde of [100, 200, 500, 800]) {
-      const centres: [number, number][] = []
-      for (const p of positions({ horde }).slice(30)) {
-        if (!centres.some(([x, z]) => Math.hypot(x - p[0], z - p[1]) < 8)) centres.push(p)
-      }
-      const nn = nearestNeighbours(centres)
-      const median = nn[nn.length >> 1]
-      // The floor at small counts is the 26 m spawn clearance, not the
-      // density: 100 bodies cannot fill a 37 m field without crowding the
-      // player's own circle, so they ring it at ~18 m apart instead of 14.
-      expect(median, `horde=${horde}: clearing one pack leaves you in earshot`).toBeLessThan(20)
-      expect(median, `horde=${horde}: packs stay distinct, not a field`).toBeGreaterThan(10)
+  it('places NO bodies — the director owns the population', () => {
+    // The regression this replaces a whole describe block to catch: a
+    // bootstrap horde standing at origin is a hundred dolls the wave never
+    // asked for, a census that never reads zero, and a wave that can never
+    // report itself CLEAR because twelve of its own are indistinguishable
+    // from a hundred somebody else placed.
+    for (const horde of [undefined, 0, 100, 800]) {
+      const creatures = submitted(horde === undefined ? undefined : { horde })
+        .filter((op) => op.t === 'spawn' && op.def?.startsWith('zombie'))
+      expect(creatures, `horde=${horde}: bootstrap placed a body`).toHaveLength(0)
     }
   })
 
-  it('never drops a pack on the spawn circle, at any horde size', () => {
-    // The field starts past every curated spawn so a fresh player is not
-    // inside smell range (12 m) the instant they load. Pack members sit up to
-    // a pack-radius inside their centre, so the CENTRES have to keep that
-    // clear — the kind of thing that only shows up as "I get mobbed at spawn".
-    for (const horde of [60, 200, 500, 900]) {
-      const ringOnly = positions({ horde }).slice(30) // past the curated pack
-      const closest = Math.min(...ringOnly.map(([x, z]) => Math.hypot(x, z)))
-      expect(closest, `horde=${horde}`).toBeGreaterThanOrEqual(26)
+  it('hands the count to the director as its ceiling', () => {
+    const directorOf = (opts?: { horde?: number }) => {
+      const ds = submitted(opts).filter((op) => op.t === 'spawn' && op.def === 'director')
+      expect(ds, 'exactly one director, always').toHaveLength(1)
+      return ds[0]!.params as { target: number }
     }
+    // The knob is the number you would say out loud — the whole reason it is
+    // a knob rather than a constant is sweeping it against the fps readout.
+    expect(directorOf({ horde: 400 }).target).toBe(400)
+    expect(directorOf({ horde: 120 }).target).toBe(120)
+    // …and the shipped default is a literal on purpose: changing it should be
+    // a deliberate act with a test to update, the way the CONTENT stamp is.
+    expect(directorOf().target).toBe(100)
+  })
+
+  it('a nonsense count still builds a world', () => {
+    // It is a debug knob reached from a query string, so it takes whatever a
+    // URL bar can produce. The floor is 0, never negative — a negative ceiling
+    // would read as "no body may exist" on one comparison and "all of them" on
+    // the next, depending on which side of the `>=` it landed.
+    expect((submitted({ horde: 0 }).find((op) => op.def === 'director')!.params as { target: number }).target).toBe(0)
+    expect((submitted({ horde: -5 }).find((op) => op.def === 'director')!.params as { target: number }).target).toBe(0)
+    // Fractional rounds rather than propagating into a comparison.
+    expect((submitted({ horde: 7.6 }).find((op) => op.def === 'director')!.params as { target: number }).target).toBe(8)
   })
 })
 

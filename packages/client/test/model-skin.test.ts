@@ -106,6 +106,10 @@ describe('ModelSync skinned clone', () => {
         pos.set(3, 1, 2)
         return true
       },
+      // Not exercised here — this case is about the palm, not the ADS blend —
+      // but the rig contract asks for it, and a stub that lies about its
+      // shape is how a test stops testing the thing it names.
+      aimBlendOf: () => 0,
     })
     const worldPos = skinnedWorldPos(scene)
     expect(worldPos.x, 'glued to the palm, not the sim pin').toBeCloseTo(3, 3)
