@@ -1,4 +1,4 @@
-import { qIdent, type SpawnSubmitter } from '@schizo/engine'
+import { qAxisAngle, qIdent, type SpawnSubmitter } from '@schizo/engine'
 
 const HORDE_DEFAULT = 100
 const PLATFORM_Z = 6
@@ -11,10 +11,31 @@ export function bootstrap(s: SpawnSubmitter, opts?: { horde?: number }): void {
   s.spawn('combat-pistol', [-1.6, PLATFORM_DECK_TOP + 0.3, PLATFORM_Z + 0.8], qIdent(), 0)
   s.spawn('rifle', [1.6, PLATFORM_DECK_TOP + 0.3, PLATFORM_Z + 0.8], qIdent(), 0)
   s.spawn('warehouse', [0, 0, -40], qIdent(), 0)
+  s.spawn('carpark', [-56, 0, 22], qIdent(), 0)
+  s.spawn('workshop', [50, 0, -22], qIdent(), 0)
+  s.spawn('office', [40, 0, 36], qIdent(), 0)
 
-  // Wave director owns the zombie population now. Removed the legacy
-  // bootstrap horde so it can't inflate census counts, hide wave progress,
-  // or tank iGPU frame time on startup.
+  // EXIT SIGNS — plate sits on local +Z. West walls need −90° so that
+  // face points at the plaza; east walls +90°.
+  const YAW_EAST = qAxisAngle([0, 1, 0], 1.5708)
+  const YAW_WEST = qAxisAngle([0, 1, 0], -1.5708)
+  s.spawn('exitsign', [0, 5.7, -24.72], qIdent(), 0) // warehouse, south shutter
+  s.spawn('exitsign', [32.75, 2.75, 36], YAW_WEST, 0) // office, west door, face plaza
+  s.spawn('exitsign', [38.75, 4.55, -22], YAW_WEST, 0) // workshop, west lintel, face plaza
+  s.spawn('exitsign', [-29.8, 3.75, 36], YAW_EAST, 0) // car park L1 east, face plaza
+
+  // LOOT — later spawns of the same defs. Opening guns stay first so
+  // platform.test's find() still lands on the deck.
+  s.spawn('rifle', [-62, 6.4 + 0.3, 18], qIdent(), 0) // carpark L2, west bays
+  s.spawn('combat-pistol', [46, 1.25, -26], qIdent(), 0) // workshop bench
+  s.spawn('deagle', [40, 3.2 + 0.3, 36], qIdent(), 0) // office L2
+  s.spawn('crate', [48, 0.55, -18], qIdent(), 0)
+  s.spawn('crate', [-50, 3.2 + 0.55, 14], qIdent(), 0)
+  s.spawn('drum', [54, 0.55, -20], qIdent(), 0)
+  s.spawn('drum', [38, 0.55, 32], qIdent(), 0)
+
+  // Wave director owns the zombie population. No bootstrap horde — that
+  // inflated census counts and hid wave progress.
   const TOTAL = Math.max(0, Math.round(opts?.horde ?? HORDE_DEFAULT))
   s.spawn('truck', [10, 0.7, -8], qIdent(), 0)
   s.spawn('trailer', [10, 0.5, -2], qIdent(), 0)

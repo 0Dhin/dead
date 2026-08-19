@@ -11,15 +11,15 @@ export default makeZombie({
   ],
   // Faster than a normal, slower than a tiny — toughness is the identity.
   SHAMBLE_SPEED: 1.0,
-  LURCH_SPEED: 3.2,
-  SEARCH_SPEED: 2.0,
+  LURCH_SPEED: 1.8,
+  SEARCH_SPEED: 1.35,
   SWIPE_DAMAGE: 24,
   SWIPE_IMPULSE: 70,
   SWIPE_RANGE: 1.8,
-  LUNGE_SPEED: 3.4,
+  LUNGE_SPEED: 2.2,
   LIMB_HP: 110,
   SLACK_ARMS: 0.5,
-  // Past `retireTotal(CORPSE_LINGER)` = 396, and that is the constraint rather
+  // Past `retireTotal(CORPSE_LINGER)` = 186, and that is the constraint rather
   // than a taste: `dollCrash` takes this as `deadTicks`, and at the deadline
   // `packages/body/src/doll.ts` FULL-HEALS the body and stands it up. The old
   // value (600) sat inside the corpse clock, so the moment the shared

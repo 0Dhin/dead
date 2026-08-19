@@ -117,7 +117,7 @@ describe('dismemberment (hub-driven, online)', () => {
 
     // A lethal headshot, aimed off the CLIENT's replica the way a real shot is
     // — its own raycast, its own point, baked into the request (the det-ok
-    // pattern). Head band is ly > 0.55 of a capsule half.
+    // pattern). Head band is ly > 0.08 of a capsule half (planted hunch).
     const rec = m.world.bodies.get(m.world.entities.get(zid)!.partIds.get('body')!)!
     const p = rec.rb.translation()
     m.send({

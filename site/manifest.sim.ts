@@ -7,9 +7,12 @@
  */
 import type { EntityDef } from '@schizo/engine'
 import { defs as props_defs } from '../content/props'
+import carpark from '../content/carpark/entity'
 import deagle from '../content/weapons/deagle/entity'
 import combatPistol from '../content/weapons/combat-pistol/entity'
 import director from '../content/creatures/director/entity'
+import exitsign from '../content/exitsign/entity'
+import office from '../content/office/entity'
 import pawn from '../content/pawn/entity'
 import platform from '../content/platform/entity'
 import powerup from '../content/creatures/powerup/entity'
@@ -20,14 +23,18 @@ import tinyzombie from '../content/creatures/tinyzombie/entity'
 import trailer from '../content/vehicles/trailer/entity'
 import truck from '../content/vehicles/truck/entity'
 import warehouse from '../content/warehouse/entity'
+import workshop from '../content/workshop/entity'
 import wisp from '../content/creatures/wisp/entity'
 import zombie from '../content/creatures/zombie/entity'
 
 export const defs: Record<string, EntityDef> = {
   ...props_defs,
+  carpark,
   deagle,
   'combat-pistol': combatPistol,
   director,
+  exitsign,
+  office,
   pawn,
   platform,
   powerup,
@@ -38,6 +45,7 @@ export const defs: Record<string, EntityDef> = {
   trailer,
   truck,
   warehouse,
+  workshop,
   wisp,
   zombie,
 }

@@ -35,10 +35,10 @@ export default makeZombie({
     0x5a6247, // slot 3 — accent
   ],
 
-  SHAMBLE_SPEED: 1.1, // m/s aimless — still a shuffle, but it covers ground
-  LURCH_SPEED: 3.4, // m/s with eyes on you — you outrun it jogging, not walking
-  SEARCH_SPEED: 2.1, // m/s closing from smell range
-  LUNGE_SPEED: 4.2, // m/s during the windup
+  SHAMBLE_SPEED: 1.1, // m/s — matches the walk clip; faster is a slide
+  LURCH_SPEED: 1.9, // m/s gaze chase — a fast walk, not a sprint
+  SEARCH_SPEED: 1.4, // m/s smell close-in
+  LUNGE_SPEED: 2.4, // m/s for the 0.3 s windup only
 
   SWIPE_DAMAGE: 15, // ~7 hits to down a full pawn — a mob is the threat, not one
   SWIPE_IMPULSE: 48, // N·s — over STAGGER_IMPULSE 40: the escalation shelf's first customer

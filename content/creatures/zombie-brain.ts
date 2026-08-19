@@ -67,7 +67,9 @@ import {
 } from './kit'
 
 // --- Shared constants (identical across variants) ---
-const HEAD_LY = 0.55 // hit height / capsuleHalf above which it is the head
+// Planted hunch puts the skull near capsule centre. 0.28 was still the
+// air above a standing hip sit; foot-plant drops the mesh ~15–25 cm.
+const HEAD_LY = 0.08
 const LEG_LY = -0.2 // …and below which it is a leg
 const ARM_LATERAL = 0.6
 const LIMP_SLOW = 0.55
@@ -516,6 +518,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
 
       let sighted = false
       let ranksAhead = 0
+      const wasGaze = st.gaze
       if (targetId !== 0 && best <= SENSE_RANGE) {
         if (st.gazeCd < 0) st.gazeCd = ctx.id % SIGHT_PERIOD
         let fresh = true
@@ -547,6 +550,10 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         if (sighted && fresh) {
           st.lsx = tpx; st.lsz = tpz
           st.seen = 1; st.trail = 1
+        }
+        // Tank/super roar when they first lock eyes. Action 3 — 1 is swipe, 2 is death.
+        if (sighted && wasGaze !== 1 && (cfg.defName === 'zombie-tank' || cfg.defName === 'zombie-super')) {
+          ctx.triggerAnim(3)
         }
       } else if (targetId !== 0 && best <= HORDE_LOD.sleepDist) {
         st.gaze = 0
@@ -632,7 +639,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
       }
       if (st.staggerTicks > 0) speed *= t.STAGGER_SPEED_MULT
       speed *= haste
-      if ((closing || best <= AGGRO_RANGE) && (ctx.tick + ctx.id * 17) % SURGE_PERIOD < SURGE_TICKS) speed *= 1.45
+      if ((closing || best <= AGGRO_RANGE) && (ctx.tick + ctx.id * 17) % SURGE_PERIOD < SURGE_TICKS) speed *= 1.18
       if (st.windup > 0) {
         st.windup--
         dirx = tx !== 0 || tz !== 0 ? tx : st.hx

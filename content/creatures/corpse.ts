@@ -22,10 +22,10 @@ import type { Ctx } from '@schizo/engine'
  *  slope creeps, and waiting for a true zero means waiting forever. */
 const REST_SPEED = 0.4
 
-/** Ticks a corpse lies where it fell before it goes. 5 s — long enough to read
- *  what you did to it, short enough that a firefight does not leave a field of
- *  them. */
-export const CORPSE_LINGER = 300
+/** Ticks a corpse lies where it fell before it goes. 1.5 s — long enough
+ *  to read the ragdoll, short enough the dissolve is the death you see.
+ *  5 s hid the fade unless you stared (usually at a tank/super). */
+export const CORPSE_LINGER = 90
 
 /** …and for a limb, which is smaller, more numerous, and less interesting to
  *  look at once it has stopped moving. */

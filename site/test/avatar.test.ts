@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { AnimFlags, DEFAULT_MORPH, DT, LocalSequencer, Registry, SimWorld, box, deriveBodyDims, qIdent } from '@schizo/engine'
-import { AvatarSync, PrimPools, RigRenderer, clipOwnsPose, fitGearOffset, libToHumanoid, retargetLibClip, rotationOnlyClip, zombieMoving, type VrmLike } from '@schizo/client'
+import { AvatarSync, PrimPools, RigRenderer, clipFootPlant, clipOwnsPose, fitGearOffset, libToHumanoid, retargetLibClip, rotationOnlyClip, zombieMoving, type VrmLike } from '@schizo/client'
 import { pawnView } from '@schizo/body'
 import { registerAll } from './fixtures'
 
@@ -526,6 +526,11 @@ describe('clipOwnsPose', () => {
     expect(clipOwnsPose(0, true)).toBe(true)
     expect(clipOwnsPose(5, true)).toBe(false)
     expect(clipOwnsPose(0, false)).toBe(false)
+  })
+
+  it('plants a hovering stance foot and never pulls through the floor', () => {
+    expect(clipFootPlant(0.25, 0, 0.05)).toBeCloseTo(0.20)
+    expect(clipFootPlant(0.04, 0, 0.05)).toBe(0)
   })
 
   it('drops position and scale tracks', () => {

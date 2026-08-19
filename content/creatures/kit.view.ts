@@ -156,7 +156,7 @@ const nowTicks = (): number => performance.now() * 0.06
  * the corpse clock starts at death OBSERVED rather than at rest (the sim's
  * rest gate needs part velocities a fade driver doesn't have), so a body that
  * tumbles for a while fades that much earlier than the hub's ledger — hidden
- * by CORPSE_LINGER (5 s) for any ordinary tumble, and the despawn op still
+ * by CORPSE_LINGER (1.5 s) for any ordinary tumble, and the despawn op still
  * ends things at the hub's exact tick everywhere. And both clocks tick in
  * wall time, which under a long tab-hide runs ahead of the paused sim —
  * acceptable for a fade whose end state (invisible) is where it was heading
