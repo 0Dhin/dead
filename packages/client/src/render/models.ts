@@ -15,19 +15,6 @@ import type { AttachFrame } from './rig'
  * look IS the fallback), then the mapped parts' instances hide.
  */
 
-/**
- * What a model skin needs from the rig for its LIFECYCLE, and nothing more.
- *
- * A skinned entity that ALSO has a rig must stop drawing its bones once the
- * GLB resolves — the prim build is the load-time fallback and, for a weapon,
- * the thing that carries the placement, so it is hidden rather than deleted.
- * Stored rather than passed to `frame`, because bind and drop are where it
- * matters and both happen off the frame loop.
- */
-interface RigLink {
-  readonly hiddenEntities: Set<number>
-}
-
 interface Binding {
   /** Group driven to the part's body pose each frame. */
   group: THREE.Group
@@ -40,9 +27,6 @@ interface ModelInst {
   root: THREE.Group
   /** Visual muzzle in the part frame (after align). FX leave this, not the sim pin. */
   muzzleLocal: V3 | null
-  /** Set when this skin hid a rig's bones, so `drop` restores exactly what it
-   *  took — an entity whose model unbinds must draw its prims again. */
-  hidRigBones: boolean
   mixer: THREE.AnimationMixer | null
   byAction: Map<number, THREE.AnimationAction>
   actionSeq: number
@@ -128,7 +112,6 @@ export class ModelSync {
   private tPos = new THREE.Vector3()
   private tQuat = new THREE.Quaternion()
   private tOv = new THREE.Quaternion()
-  private rig: RigLink | null = null
 
   constructor(
     private scene: THREE.Scene,
@@ -138,13 +121,6 @@ export class ModelSync {
     loader?: Loader,
   ) {
     if (loader) this.loader = loader
-  }
-
-  /** Wire the rig in after construction — the two are built in either order by
-   *  the app, and only this direction of the dependency is real. Optional, so
-   *  a world with no rig and the headless tests construct exactly as before. */
-  useRig(rig: RigLink): void {
-    this.rig = rig
   }
 
   private async loaderReady(): Promise<Loader> {
@@ -368,7 +344,6 @@ export class ModelSync {
       mixer: null,
       byAction: new Map(),
       actionSeq: -1,
-      hidRigBones: false,
     }
     this.scene.add(inst.root)
 
@@ -434,21 +409,11 @@ export class ModelSync {
       inst.hiddenBodies.push(bodyId)
     }
 
-    // The bones stop DRAWING (zero scale) and keep being posed, so the rig's
-    // placement and everything that measures the silhouette still work. Only
-    // now, at bind — before this the prims are the fallback the player sees,
-    // which is what makes a slow GLB a plain gun rather than an empty hand.
-    if (this.rig && this.views[ent.defName]?.rig) {
-      this.rig.hiddenEntities.add(ent.id)
-      inst.hidRigBones = true
-    }
-
     this.pending.delete(ent.id)
     this.instances.set(ent.id, inst)
   }
 
   private drop(id: number, inst: ModelInst): void {
-    if (inst.hidRigBones) this.rig?.hiddenEntities.delete(id)
     inst.mixer?.stopAllAction()
     for (const bodyId of inst.hiddenBodies) this.pools.unhide(bodyId)
     inst.root.removeFromParent()
