@@ -58,4 +58,26 @@ export default {
     hurt: { src: hurtUrl, refDistance: 5, volume: 0.75, onAction: FLINCH_IDS },
     equip: { src: equipUrl, refDistance: 4, volume: 0.7, onAction: ACTION_EQUIP },
   },
+  // Chest lamp (F / pad B). Bit 8 on the pawn — not a gun torch, so it
+  // works empty-handed. Offset is body-frame chest, slightly forward.
+  lamps: [
+    {
+      parts: ['body'],
+      color: 0xfff3d6,
+      when: { flag: 1 << 8 },
+      beam: {
+        angle: 0.42,
+        distance: 36,
+        intensity: 10,
+        decay: 0.5,
+        penumbra: 0.55,
+        dir: [0, -0.12, -1],
+        offset: [0, 0.35, -0.35],
+        tint: 0xfff3d6,
+        shadow: true,
+        shadowNear: 0.08,
+        mapSize: 512,
+      },
+    },
+  ],
 }

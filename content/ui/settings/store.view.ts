@@ -108,7 +108,7 @@ export const DEFAULTS = {
    * strong is the version people switch off entirely.
    */
   aimAssistStrength: 0.9,
-  /** Tap-to-toggle AIM is the default (COD mobile style: tap to ADS + auto-fire so you are already shooting when you aim; lift your finger). Hold is still an option in settings. */
+  /** Tap-to-toggle AIM is the default. Hold-to-aim is still an option. FIRE is its own mark either way. */
   aimTapToggle: true,
   /** Combat-pad size, independent of HUD scale. Phones have thumbs, not monitors. */
   padScale: 1,

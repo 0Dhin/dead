@@ -67,36 +67,6 @@ export default {
       torchLens: { geom: cylinder(0.008, 0.012), pivot: [0, -0.045, -0.385], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: TORCH_TINT },
     },
   },
-  // The flashlight beam — the deagle's view has the full reasoning (ADR 0011
-  // dimmer pattern, down-the-barrel aim, shadows-on-at-night). The rifle's
-  // cone is a touch wider and longer: a two-hander sweeps rooms, and its
-  // 160 m fight range earns the extra reach. Offset clears the muzzle at
-  // z −0.47 so the barrel never sits inside its own cone.
-  lamps: [
-    {
-      parts: ['body'], // the one sim part (hidden — beam only)
-      color: TORCH_TINT,
-      when: { flag: WeaponFlags.LIGHT },
-      beam: {
-        angle: 0.4,
-        distance: 50,
-        // Carried-torch levels — the deagle's view has the full arithmetic.
-        // The rifle's own numbers: 3.5 at 10 m either way (the level it was
-        // dialled at, held exactly), and the support hand on the forend goes
-        // from 165 to 20. Its torch sits under the muzzle with a hand a
-        // hand's width behind it, so it had the worse case of the two.
-        intensity: 11,
-        decay: 0.5,
-        penumbra: 0.5,
-        dir: [0, 0, -1],
-        offset: [0, -0.045, -0.49],
-        tint: TORCH_TINT,
-        shadow: true,
-        shadowNear: 0.05, // it can see the hands on it — LampBeam.shadowNear
-        mapSize: 512, // the deagle's view has the why (¼ fill, softer blob)
-      },
-    },
-  ],
   // Crack + clack (combat HIT-4/5): one-shots on the rifle's own action lane
   // — remote rifles sound for free. Synthesized placeholders.
   audio: {

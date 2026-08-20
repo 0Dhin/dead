@@ -39,6 +39,8 @@ import {
   padLayout,
   padVerbAt,
   PAD_CLUSTER,
+  PAD_DRIVE,
+  PAD_FIRE,
   PAD_STICK,
   PITCH_BOTTOM,
   YAW_LEFT,
@@ -72,7 +74,7 @@ import { buffLabel, openingWhisper, paintWave, waveRev, type WaveData } from './
 import { paintStats, statsRev, type DevInfo } from './stats.view'
 import { DamageWash, paintHitTick } from './damage.view'
 import { menuIconRev, paintMenuIcon } from './menu-button.view'
-import { clusterRev, paintCluster, paintStick, stickRev } from './pad.view'
+import { clusterRev, paintCluster, paintFire, paintStick, stickRev } from './pad.view'
 import { MenuShell } from '../menu/shell.view'
 import { emptyTab, homeTab, settingsTab, type TabModel } from '../menu/tabs.view'
 import { multiplayerTab } from '../menu/multiplayer.view'
@@ -125,7 +127,10 @@ export class ColdLightHud implements Hud {
   private buttonHover = false
   /** Combat-pad marks. Built always, shown only on a handheld. */
   private cluster: Panel | null = null
+  private firePad: Panel | null = null
   private stick: Panel | null = null
+  /** Last vehicle-context bit, so padAt remaps without reading the map. */
+  private driving = false
   /** Last plant we laid the well on, so a walk does not rebuild the quad. */
   private stickPlantX = Number.NaN
   private stickPlantY = Number.NaN
@@ -338,8 +343,15 @@ export class ColdLightHud implements Hud {
   /** Combat-pad verb under this point, or null. */
   private padAt(clientX: number, clientY: number): string | null {
     if (!isHandheld() || this.menu?.open) return null
+    if (this.panelLocal(this.firePad, clientX, clientY)) {
+      return this.driving ? (PAD_DRIVE.fire ?? 'fire') : 'fire'
+    }
     const local = this.panelLocal(this.cluster, clientX, clientY)
-    return local ? padVerbAt(local.x, local.y) : null
+    if (!local) return null
+    const id = padVerbAt(local.x, local.y)
+    if (!id) return null
+    if (this.driving) return PAD_DRIVE[id] ?? id
+    return id
   }
 
   private panelLocal(
@@ -464,12 +476,24 @@ export class ColdLightHud implements Hud {
       anchor: 'bottom-right',
       responsive: (fw, fh) => {
         const pk = settings.padScale()
-        const k = uiScale(fh) * pk
         const r = padLayout(fw, fh, pk).cluster
+        // ponytail: scale is whatever padLayout fitted — one source.
+        const k = r.w / PAD_CLUSTER.w
         return { w: PAD_CLUSTER.w, h: PAD_CLUSTER.h, scale: k, offset: [r.x + r.w - fw, r.y + r.h - fh] }
       },
     })
     this.cluster.visible = false
+    this.firePad = s.panel({
+      cssW: PAD_FIRE,
+      cssH: PAD_FIRE,
+      anchor: 'bottom-right',
+      responsive: (fw, fh) => {
+        const r = padLayout(fw, fh, settings.padScale()).fire
+        const k = r.w / PAD_FIRE
+        return { w: PAD_FIRE, h: PAD_FIRE, scale: k, offset: [r.x + r.w - fw, r.y + r.h - fh] }
+      },
+    })
+    this.firePad.visible = false
     this.stick = s.panel({
       cssW: PAD_STICK,
       cssH: PAD_STICK,
@@ -579,7 +603,10 @@ export class ColdLightHud implements Hud {
     // lands because it is the only content object holding BOTH the action map
     // and the camera rig — but it forwards a press and decides nothing: what a
     // framing IS belongs to the camera, not to the interface drawn over it.
-    if (map.pressed('cameraFraming')) this.cameraRig?.cycleFraming()
+    // A look double-tap is the phone's VIEW button — consume it even when the
+    // pad action did not fire, or a pending framing sticks until the next Z.
+    const tapFraming = input.touch.takeFraming()
+    if (map.pressed('cameraFraming') || tapFraming) this.cameraRig?.cycleFraming()
     if (this.cameraRig) this.cameraRig.target = menuOpen && this.menu?.activeTab.id === 'home' ? 1 : 0
 
     // --- the surface's own motion: the scan drift and the menu's dim. The
@@ -631,6 +658,7 @@ export class ColdLightHud implements Hud {
     // Combat pad: only a handheld, only while playing. The looking thumb
     // stops being the trigger the moment these are up (`touch.usePad`).
     const showPad = isHandheld() && !menuOpen
+    this.driving = map.contexts.has('vehicle')
     if (menuOpen || input.touch.touched) this.padIdle = 0
     else this.padIdle += state.dt
     const padUp = showPad && this.padIdle < PAD_IDLE_S
@@ -642,6 +670,14 @@ export class ColdLightHud implements Hud {
       if (padUp) {
         const held = input.touch.holding
         this.cluster.paint(clusterRev(held), (ctx) => paintCluster(ctx, held))
+      }
+    }
+    if (this.firePad) {
+      this.firePad.visible = padUp
+      if (padUp) {
+        const held = input.touch.holding
+        const down = held.has('fire') || held.has('throttle')
+        this.firePad.paint(down ? 1 : 0, (ctx, w, h) => paintFire(ctx, w, h, down))
       }
     }
     if (this.stick) {

@@ -732,6 +732,8 @@ export function pawnEntity(
 
       const aiming = wield ? runWield(ctx, st, body, inp, pressed, look, fwd, yawQ, eye, crouched) : false
 
+      if (pressed(Buttons.LIGHT)) st.light = !st.light
+
       ctx.setAnim(
         AnimState.NORMAL,
         (crouched ? AnimFlags.CROUCH : 0) |
@@ -745,7 +747,8 @@ export function pawnEntity(
           // R3: the doll's stagger window, surfaced so every replica's rig
           // reveals the stumble for its whole duration (the flinch envelope
           // alone is too short for a 1.25 s stagger).
-          (st.doll.stagger > 0 ? AnimFlags.STAGGER : 0),
+          (st.doll.stagger > 0 ? AnimFlags.STAGGER : 0) |
+          (st.light ? 1 << 8 : 0),
         inp.pitch,
       )
       // One-shot emote on the rising edge — a fire-and-forget action the rig

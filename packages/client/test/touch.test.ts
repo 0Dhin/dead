@@ -387,10 +387,20 @@ describe('the combat pad holds verbs without stealing the sticks', () => {
     fire('touchend', [{ id: 1, x: 800, y: 200 }])
     expect(sticks.aimLatched).toBe(true)
     expect(sticks.holding.has('aim')).toBe(true)
+    expect(sticks.holding.has('fire'), 'AIM must not also pull the trigger').toBe(false)
     fire('touchstart', [{ id: 2, x: 800, y: 200 }])
     fire('touchend', [{ id: 2, x: 800, y: 200 }])
     expect(sticks.aimLatched).toBe(false)
     expect(sticks.holding.has('aim')).toBe(false)
+  })
+
+  it('holding AIM does not hold FIRE', () => {
+    const { sticks, fire } = build()
+    sticks.usePad = true
+    sticks.ui = padUi(() => 'aim')
+    fire('touchstart', [{ id: 1, x: 800, y: 200 }])
+    expect(sticks.holding.has('aim')).toBe(true)
+    expect(sticks.holding.has('fire')).toBe(false)
   })
 
   it('does not latch AIM from a look-drag', () => {
@@ -403,6 +413,45 @@ describe('the combat pad holds verbs without stealing the sticks', () => {
     fire('touchend', [{ id: 1, x: 740, y: 200 }])
     expect(sticks.aimLatched).toBe(false)
     expect(sticks.holding.has('aim')).toBe(false)
+  })
+
+  it('double-taps the look half to ask for a camera framing', () => {
+    const { sticks, fire, tick } = build()
+    sticks.usePad = true
+    fire('touchstart', [{ id: 1, x: 800, y: 300 }])
+    fire('touchend', [{ id: 1, x: 800, y: 300 }])
+    expect(sticks.takeTap()).toBe(true)
+    expect(sticks.takeFraming()).toBe(false)
+    tick(80)
+    fire('touchstart', [{ id: 2, x: 800, y: 300 }])
+    fire('touchend', [{ id: 2, x: 800, y: 300 }])
+    expect(sticks.takeTap(), 'the second tap is the camera, not interact').toBe(false)
+    expect(sticks.takeFraming()).toBe(true)
+    expect(sticks.takeFraming()).toBe(false)
+  })
+
+  it('two slow look taps are two taps, not a framing', () => {
+    const { sticks, fire, tick } = build()
+    sticks.usePad = true
+    fire('touchstart', [{ id: 1, x: 800, y: 300 }])
+    fire('touchend', [{ id: 1, x: 800, y: 300 }])
+    expect(sticks.takeTap()).toBe(true)
+    tick(400)
+    fire('touchstart', [{ id: 2, x: 800, y: 300 }])
+    fire('touchend', [{ id: 2, x: 800, y: 300 }])
+    expect(sticks.takeTap()).toBe(true)
+    expect(sticks.takeFraming()).toBe(false)
+  })
+
+  it('does not steal a desktop look-tap for framing', () => {
+    const { sticks, fire, tick } = build()
+    fire('touchstart', [{ id: 1, x: 800, y: 300 }])
+    fire('touchend', [{ id: 1, x: 800, y: 300 }])
+    tick(80)
+    fire('touchstart', [{ id: 2, x: 800, y: 300 }])
+    fire('touchend', [{ id: 2, x: 800, y: 300 }])
+    expect(sticks.takeTap()).toBe(true)
+    expect(sticks.takeFraming()).toBe(false)
   })
 
   it('reports the walking plant as moveOrigin', () => {

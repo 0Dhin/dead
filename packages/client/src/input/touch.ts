@@ -77,6 +77,12 @@ const RADIUS_PX = 55
 const LOOK_SENSITIVITY = 0.005
 
 /**
+ * Two still look-taps this close are a camera-framing cycle (HUD consumes
+ * {@link TouchSticks.takeFraming}). 300 ms is a double-tap, not a rest.
+ */
+const DOUBLE_TAP_MS = 300
+
+/**
  * What still counts as a TAP: how long it may last, and how far it may slide.
  *
  * Unlike everything above, these are CHOSEN rather than copied — the reference
@@ -287,8 +293,9 @@ export class TouchSticks {
    */
   usePad = false
   /**
-   * Tap AIM to latch ADS (HUD setting). Hold is the default. The latch only
-   * counts while {@link usePad} is up, so closing the pad drops the zoom.
+   * Tap AIM to latch ADS (HUD setting, default on). Hold is still an option.
+   * The latch only counts while {@link usePad} is up, so closing the pad drops
+   * the zoom. AIM is aim — FIRE is its own mark.
    */
   aimTapToggle = false
   /** Latched ADS from a tap. Cleared with the pad, or by tapping AIM again. */
@@ -299,7 +306,10 @@ export class TouchSticks {
   private dPitch = 0
   private everTouched = false
   private tapPending = false
+  private framingPending = false
+  private lastLookTapAt = Number.NEGATIVE_INFINITY
   private lastEndAt = Number.NEGATIVE_INFINITY
+
 
   /**
    * The left thumb as a stick, each axis −1..1, in the SAME sense as a
@@ -334,13 +344,14 @@ export class TouchSticks {
   /** Action ids the combat pad is currently holding. */
   get holding(): ReadonlySet<string> {
     if (!this.usePad) return this.padHeld
-    const hasAim = this.aimLatched || this.padHeld.has('aim')
-    const out = new Set(this.padHeld)
-    if (hasAim) {
+    // ponytail: AIM is a toggle, FIRE is a mark. Coupling them made ADS
+    // unplayable — you could not look without emptying the mag.
+    if (this.aimLatched && !this.padHeld.has('aim')) {
+      const out = new Set(this.padHeld)
       out.add('aim')
-      out.add('fire')
+      return out
     }
-    return out
+    return this.padHeld
   }
 
   /**
@@ -368,6 +379,17 @@ export class TouchSticks {
     this.tapPending = false
     return t
   }
+
+  /**
+   * A double-tap on the LOOK half happened — one framing step, consumed by
+   * reading it. The HUD cycles the camera ring; this is not a shot.
+   */
+  takeFraming(): boolean {
+    const t = this.framingPending
+    this.framingPending = false
+    return t
+  }
+
 
   /**
    * True while the browser may still be synthesizing mouse events for a touch
@@ -512,6 +534,8 @@ export class TouchSticks {
     this.padFingers.clear()
     this.padHeld.clear()
     this.aimLatched = false
+    this.framingPending = false
+    this.lastLookTapAt = Number.NEGATIVE_INFINITY
     this.x = 0
     this.y = 0
     // The accumulator, not just the fingers: `consumeLook` hands out whatever
@@ -545,13 +569,26 @@ export class TouchSticks {
         // leaving the last deflection latched walks them off a roof.
         this.x = 0
         this.y = 0
+        // Two-finger tap: if the move finger lifts as a tap AND the look
+        // finger lifted as a tap recently (or is still down), toggle crouch.
       } else if (this.lookFinger && t.identifier === this.lookFinger.id) {
-        // Short and still? That was a tap, and a tap is a shot. Measured from
-        // where it LANDED (`sx`/`sy`), not from the origin the look drag has
-        // been advancing — against that one every touch has travelled zero.
+        // Short and still? That was a tap. Measured from where it LANDED
+        // (`sx`/`sy`), not from the origin the look drag has been advancing —
+        // against that one every touch has travelled zero. On the pad a tap
+        // INTERACTS; a second one this close cycles the camera instead.
         const held = this.now() - this.lookFinger.t0
         const travel = Math.hypot(t.clientX - this.lookFinger.sx, t.clientY - this.lookFinger.sy)
-        if (held <= TAP_MS && travel <= TAP_SLOP_PX) this.tapPending = true
+        if (held <= TAP_MS && travel <= TAP_SLOP_PX) {
+          const now = this.now()
+          if (this.usePad && now - this.lastLookTapAt <= DOUBLE_TAP_MS) {
+            this.framingPending = true
+            this.tapPending = false
+            this.lastLookTapAt = Number.NEGATIVE_INFINITY
+          } else {
+            this.tapPending = true
+            this.lastLookTapAt = now
+          }
+        }
         this.lookFinger = null
       }
     }

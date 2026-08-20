@@ -138,6 +138,8 @@ export interface PlayerState {
   flying: boolean
   /** Toggled crouch intent — flips on each CROUCH press, cleared by jump/fly. */
   crouching: boolean
+  /** Chest flashlight latch — F / pad B. AnimFlags bit 8 (local; u8 wire drops it). */
+  light: boolean
   /** Eased physical crouch 0..1 (drives the capsule fold + sink); gated by headroom on the way up. */
   crouchAmt: number
   coyote: number
@@ -208,6 +210,7 @@ export const state = (
   wasRiding: false,
   flying: false,
   crouching: false,
+  light: false,
   crouchAmt: 0,
   coyote: 0,
   rideVel: [0, 0, 0],

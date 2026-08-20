@@ -682,7 +682,6 @@ describe('the HUD readouts fit their panels', () => {
     for (const [fw, fh] of phones) {
       const pad = padLayout(fw, fh)
       const k = hudScaleAt(fh)
-      const uk = uiScale(fh)
       const box = menuButtonBox(true)
       const menu = rect(box.margin, box.margin, box.size, box.size)
       const wave = rect(fw - HUD_MARGIN * k - HUD_SIZE.wave.w * k, HUD_MARGIN * k, HUD_SIZE.wave.w * k, HUD_SIZE.wave.h * k)
@@ -695,23 +694,32 @@ describe('the HUD readouts fit their panels', () => {
         expect(overlaps(r, vitals), `${id} hits vitals at ${fw}×${fh}`).toBe(false)
         expect(overlaps(r, ammo), `${id} hits the magazine at ${fw}×${fh}`).toBe(false)
       }
-      expect(pad.cluster.w, `cluster is compact at ${fw}×${fh}`).toBe(PAD_CLUSTER.w * uk)
-      expect(pad.fire.x, `fire is the RT face at ${fw}×${fh}`).toBeGreaterThan(pad.reload.x)
+      expect(pad.cluster.w, `cluster ate the left half at ${fw}×${fh}`).toBeLessThan(fw * 0.5)
+      expect(pad.fire.x, `fire is the corner rest at ${fw}×${fh}`).toBeGreaterThan(pad.interact.x)
+      expect(pad.fire.y, `fire sits below the diamond at ${fw}×${fh}`).toBeGreaterThan(pad.jump.y)
       expect(pad.slotNext.y, `Y is above A at ${fw}×${fh}`).toBeLessThan(pad.jump.y)
       expect(pad.aim.x, `AIM sits left of Y at ${fw}×${fh}`).toBeLessThan(pad.slotNext.x)
       expect(pad.aim.y, `AIM shares the Y row at ${fw}×${fh}`).toBeLessThan(pad.fire.y)
     }
     const cells = padCells()
     expect(padVerbAt(cells.slotNext.x + cells.slotNext.w / 2, cells.slotNext.y + 4)).toBe('slotNext')
-    expect(padVerbAt(cells.fire.x + cells.fire.w / 2, cells.fire.y + cells.fire.h / 2)).toBe('fire')
+    expect(padVerbAt(cells.interact.x + cells.interact.w / 2, cells.interact.y + cells.interact.h / 2)).toBe('interact')
+    expect(padVerbAt(cells.crouch.x + cells.crouch.w / 2, cells.crouch.y + cells.crouch.h / 2)).toBe('crouch')
     expect(padVerbAt(-1, -1)).toBe(null)
   })
 
   it('grows the combat pad when the player asks for a bigger one', () => {
-    const stock = padLayout(800, 450)
-    const big = padLayout(800, 450, 1.25)
+    const stock = padLayout(1280, 720)
+    const big = padLayout(1280, 720, 1.25)
     expect(big.cluster.w).toBeGreaterThan(stock.cluster.w)
     expect(big.cluster.h).toBeGreaterThan(stock.cluster.h)
+  })
+
+  it('shrinks the pad on a short landscape rather than covering the wave card', () => {
+    const short = padLayout(640, 360)
+    const roomy = padLayout(1280, 720)
+    expect(short.cluster.h, 'short screen must fit-scale').toBeLessThan(PAD_CLUSTER.h)
+    expect(roomy.cluster.h, 'roomy screen should not stay phone-tiny').toBeGreaterThan(short.cluster.h)
   })
 
   it('gives the hero numeral to the magazine alone', () => {

@@ -400,4 +400,33 @@ describe('a finger reaches the shipped InputController', () => {
     input.pump(0.016)
     expect(input.sample().buttons & Buttons.GRAB).toBe(0)
   })
+
+  it('on the combat pad, tapping AIM latches ADS and does not fire', () => {
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+    input.touch.usePad = true
+    input.touch.aimTapToggle = true
+    input.onPadAt = () => 'aim'
+
+    fire('touchstart', [{ x: 800, y: 200 }])
+    fire('touchend', [{ x: 800, y: 200 }])
+    input.pump(0.016)
+    const f = input.sample()
+    expect(f.buttons & Buttons.AIM, 'ADS latched').not.toBe(0)
+    expect(f.buttons & Buttons.GRAB, 'AIM must not pull the trigger').toBe(0)
+  })
+
+  it('on the combat pad a look double-tap asks for a camera framing', () => {
+    const { el, fire } = fakeDom()
+    const input = new InputController(el)
+    input.touch.usePad = true
+
+    fire('touchstart', [{ x: 800, y: 300 }])
+    fire('touchend', [{ x: 800, y: 300 }])
+    input.pump(0.016)
+    fire('touchstart', [{ x: 800, y: 300 }])
+    fire('touchend', [{ x: 800, y: 300 }])
+    expect(input.touch.takeFraming()).toBe(true)
+    expect(input.sample().buttons & Buttons.GRAB).toBe(0)
+  })
 })

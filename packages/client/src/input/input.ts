@@ -438,13 +438,44 @@ export class InputController {
 
   /** Action ids the combat pad held last pump — so a dropped mark releases. */
   private padHoldIds = new Set<string>()
+  /** When the interact mark (X) was first pressed — for tap-vs-hold. */
+  private interactPressAt = 0
+  /** The interact hold fired (light toggle) — suppress interact on release. */
+  private interactHoldFired = false
 
   private syncPadHolds(): void {
     const held = this.touch.holding
+    const now = performance.now()
+    // X (interact) is intercepted: tap = interact, hold = light toggle.
+    // Every other mark goes through hold() directly.
     this.padHoldIds.forEach((id) => {
-      if (!held.has(id)) this.hold(id, false)
+      if (!held.has(id)) {
+        if (id === 'interact') {
+          // Released. If the hold already fired the light, suppress interact.
+          if (!this.interactHoldFired) this.synthesize('interact')
+          this.interactHoldFired = false
+          this.interactPressAt = 0
+        } else {
+          this.hold(id, false)
+        }
+      }
     })
-    held.forEach((id) => this.hold(id, true))
+    held.forEach((id) => {
+      if (id === 'interact') {
+        // First frame of press? Record the time.
+        if (!this.padHoldIds.has('interact')) this.interactPressAt = now
+        // Has it been held past TAP_MS (400ms)? Fire light toggle once.
+        if (!this.interactHoldFired && now - this.interactPressAt > 400) {
+          this.synthesize('lights')
+          this.interactHoldFired = true
+        }
+        // Do NOT hold('interact', true) — interact is a one-frame pulse on
+        // release, not a held binding. The hold path would edge-detect on
+        // press and fire interact immediately, defeating the tap/hold split.
+      } else {
+        this.hold(id, true)
+      }
+    })
     this.padHoldIds = new Set(held)
   }
 

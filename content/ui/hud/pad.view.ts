@@ -1,18 +1,18 @@
 /**
- * Combat pad — Xbox face buttons and two trigger circles.
- *
- * Circles with A / B / X / Y, not a grid of icons. FIRE is the big
- * right disc (RT). AIM is the ring left of Y — inward, not stacked
- * on FIRE. The stick is a separate well under the walking thumb.
+ * Combat pad — Xbox face letters, AIM, FIRE in the corner rest.
+  *
+  * A = jump, B = flashlight (chest lamp), X = use, Y = next weapon.
+  * Crouch is double-tap on the walk stick, so it has no mark. FIRE is
+  * the big disc (own panel). AIM is the ring left of Y.
  */
 import { fill, rect } from '@schizo/ui'
 import { INK, INK_DIM, font } from '../tokens.view'
-import { padCells, PAD_VERBS, type PadVerb } from '../layout/hud.view'
+import { padCells, CLUSTER_VERBS, PAD_DRIVE, type PadVerb } from '../layout/hud.view'
 
 const FACE: Partial<Record<PadVerb, string>> = {
   jump: 'A',
   crouch: 'B',
-  reload: 'X',
+  interact: 'X',
   slotNext: 'Y',
 }
 
@@ -21,8 +21,8 @@ export function paintCluster(
   held: ReadonlySet<string>,
 ): void {
   const cells = padCells()
-  for (const id of PAD_VERBS) {
-    const live = held.has(id)
+  for (const id of CLUSTER_VERBS) {
+    const live = held.has(id) || (!!PAD_DRIVE[id] && held.has(PAD_DRIVE[id]!))
     paintMark(
       ctx,
       cells[id].x + cells[id].w / 2,
@@ -35,10 +35,22 @@ export function paintCluster(
   }
 }
 
+export function paintFire(ctx: CanvasRenderingContext2D, w: number, h: number, held: boolean): void {
+  const cx = w / 2
+  const cy = h / 2
+  const r = Math.min(w, h) * 0.42
+  ctx.beginPath()
+  ctx.arc(cx, cy, r, 0, Math.PI * 2)
+  ctx.fillStyle = held ? INK : INK_DIM
+  ctx.fill()
+}
+
 export function clusterRev(held: ReadonlySet<string>): number {
   let n = 0
-  for (let i = 0; i < PAD_VERBS.length; i++) {
-    if (held.has(PAD_VERBS[i]!)) n |= 1 << i
+  for (let i = 0; i < CLUSTER_VERBS.length; i++) {
+    const id = CLUSTER_VERBS[i]!
+    const d = PAD_DRIVE[id]
+    if (held.has(id) || (d && held.has(d))) n |= 1 << i
   }
   return n
 }
@@ -73,19 +85,12 @@ function paintMark(
   held: boolean,
 ): void {
   const w = held ? 2.4 : 1.5
-  if (kind === 'fire') {
-    ctx.beginPath()
-    ctx.arc(cx, cy, r * 0.82, 0, Math.PI * 2)
-    ctx.fillStyle = tone
-    ctx.fill()
-    return
-  }
   if (kind === 'aim') {
-    ring(ctx, cx, cy, r * 0.78, tone, w)
-    ring(ctx, cx, cy, r * 0.28, tone, 1)
-    return
-  }
-  ring(ctx, cx, cy, r * 0.82, tone, w)
+      ring(ctx, cx, cy, r * 0.78, tone, w)
+      ring(ctx, cx, cy, r * 0.28, tone, 1)
+      return
+    }
+    ring(ctx, cx, cy, r * 0.82, tone, w)
   const glyph = FACE[kind]
   if (!glyph) return
   ctx.font = font('label', held ? 'strong' : 'medium')

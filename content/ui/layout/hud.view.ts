@@ -92,22 +92,28 @@ export function menuButtonBox(touch: boolean): { size: number; margin: number } 
 }
 
 /**
- * The combat pad — a console face diamond plus two trigger circles.
+ * The combat pad — a console face diamond, AIM, a lamp, and FIRE in the
+ * thumb-rest corner (the shoot disc is not on the diamond).
  *
- * COD/Xbox layout, the one a thumb already knows:
- *   LT aim    Y next
- *          X reload    B crouch     RT fire
- *             A jump
+ *   LT aim    Y next     (lamp where RT used to sit)
+  *          X use    B light
+  *             A jump
+  *                          FIRE  ← bottom-right rest
+  *
+  * B is the flashlight (chest lamp, works unarmed). Crouch is double-tap
+  * left stick. X is interact: a tap and a hold are both Use (equip / board / doors).
  *
- * AIM sits left of Y — inward, where a right thumb already rests.
- * FIRE stays the big disc on the far right. The stick well is not
- * here; it is drawn under the walking thumb.
+ * While driving, the same marks remap (fire→throttle, aim→brake,
+ * X→exit, A→handbrake, lamp→headlights). Letters stay.
  */
-export const PAD_FACE = 25
-export const PAD_FIRE = 38
+export const PAD_FACE = 32
+export const PAD_FIRE = 48
 export const PAD_AIM = 30
-export const PAD_REACH = 22
+/** Centre-to-centre. 18 kissed the rings; 28 leaves a thumb of air. */
+export const PAD_REACH = 28
 export const PAD_MARGIN = 22
+/** Extra bezel so FIRE is not in the phone's swipe edge. */
+export const PAD_FIRE_BEZEL = 20
 export const PAD_GAP = 16
 /** Left/right breathing room so a disc is not cropped by the quad. */
 export const PAD_INSET = 10
@@ -115,38 +121,69 @@ export const PAD_INSET = 10
 export const PAD_STICK = 120
 
 const FACE_SPAN = PAD_FACE + PAD_REACH * 2
+/** Face diamond + AIM + lamp. FIRE is its own corner disc. */
 export const PAD_CLUSTER = {
-  w: PAD_INSET * 2 + PAD_AIM + PAD_GAP + FACE_SPAN + PAD_GAP + PAD_FIRE,
+  w: PAD_INSET * 2 + PAD_AIM + PAD_GAP + FACE_SPAN + PAD_GAP + PAD_AIM,
   h: FACE_SPAN,
 } as const
 
-export const PAD_VERBS = ['jump', 'crouch', 'reload', 'slotNext', 'aim', 'fire'] as const
+/**
+ * Below the UI reference (820) `uiScale` is 1, so a tablet landscape and a
+ * phone landscape used to share 32 px discs. Grow with height once the
+ * frame is taller than a phone-landscape, then padLayout clamps
+ * to the wave↔ammo slot so 640×360 still clears the card.
+ */
+const PAD_REF_H = 520
+
+/** Cluster stacked over FIRE, both in the wave↔ammo slot and the right half. */
+function padFitScale(fw: number, fh: number, padScale: number): number {
+  const want = Math.max(uiScale(fh), fh / PAD_REF_H) * padScale
+  const hk = hudScaleAt(fh)
+  const gap = PAD_GAP * hk
+  const top = HUD_MARGIN * hk + HUD_SIZE.wave.h * hk + gap
+  const bot = fh - HUD_MARGIN * hk - HUD_SIZE.ammo.h * hk - gap
+  const maxH = Math.max(1, bot - top)
+  const maxW = Math.max(1, fw * 0.48)
+  const stackH = PAD_CLUSTER.h + PAD_GAP + PAD_FIRE
+  const stackW = Math.max(PAD_CLUSTER.w, PAD_FIRE)
+  return Math.min(want, maxH / stackH, maxW / stackW)
+}
+
+export const CLUSTER_VERBS = ['jump', 'crouch', 'interact', 'slotNext', 'aim'] as const
+export const PAD_VERBS = [...CLUSTER_VERBS, 'fire'] as const
 export type PadVerb = (typeof PAD_VERBS)[number]
 
-/** Design-px cells inside the cluster panel (top-left origin). */
-export function padCells(): Record<PadVerb, Rect> {
+/** On-foot mark → driving verb. Same plates, vehicle context. */
+export const PAD_DRIVE: Partial<Record<PadVerb, string>> = {
+  jump: 'handbrake',
+  interact: 'exitVehicle',
+  aim: 'brake',
+  fire: 'throttle',
+}
+
+/** Design-px cells inside the cluster panel (top-left origin). FIRE is not here. */
+export function padCells(): Record<(typeof CLUSTER_VERBS)[number], Rect> {
   const face = PAD_FACE
   const half = face / 2
   const pad = PAD_INSET
   const dx = pad + PAD_AIM + PAD_GAP + half + PAD_REACH
   const dy = FACE_SPAN / 2 + 1
-  const fireX = pad + PAD_AIM + PAD_GAP + FACE_SPAN + PAD_GAP + PAD_FIRE / 2
   const yRow = dy - PAD_REACH
   return {
-    slotNext: rect(dx - half, yRow - half, face, face),
-    reload: rect(dx - PAD_REACH - half, dy - half, face, face),
-    crouch: rect(dx + PAD_REACH - half, dy - half, face, face),
-    jump: rect(dx - half, dy + PAD_REACH - half, face, face),
-    aim: rect(pad, yRow - PAD_AIM / 2, PAD_AIM, PAD_AIM),
-    fire: rect(fireX - PAD_FIRE / 2, dy - PAD_FIRE / 2, PAD_FIRE, PAD_FIRE),
-  }
+      slotNext: rect(dx - half, yRow - half, face, face),
+      // Xbox diamond: X on the LEFT, B on the RIGHT.
+      interact: rect(dx - PAD_REACH - half, dy - half, face, face),
+      crouch: rect(dx + PAD_REACH - half, dy - half, face, face),
+      jump: rect(dx - half, dy + PAD_REACH - half, face, face),
+      aim: rect(pad, yRow - PAD_AIM / 2, PAD_AIM, PAD_AIM),
+    }
 }
 
 export function padVerbAt(x: number, y: number): PadVerb | null {
   const cells = padCells()
   let best: PadVerb | null = null
   let bestD = Infinity
-  for (const id of PAD_VERBS) {
+  for (const id of CLUSTER_VERBS) {
     const c = cells[id]
     const cx = c.x + c.w / 2
     const cy = c.y + c.h / 2
@@ -162,36 +199,40 @@ export function padVerbAt(x: number, y: number): PadVerb | null {
 
 export interface PadLayout {
   readonly jump: Rect
-  readonly crouch: Rect
-  readonly reload: Rect
+  readonly lights: Rect
+  readonly interact: Rect
   readonly slotNext: Rect
   readonly aim: Rect
   readonly fire: Rect
   readonly cluster: Rect
 }
 
-/** Screen-space boxes. Cluster sits above the magazine. */
+/** Screen-space boxes. FIRE sits in the corner rest, cluster stacked above it. */
 export function padLayout(fw: number, fh: number, padScale = 1): PadLayout {
-  const k = uiScale(fh) * padScale
+  const k = padFitScale(fw, fh, padScale)
   const hk = hudScaleAt(fh)
   const m = PAD_MARGIN * k
   const g = PAD_GAP * k
   const ammoTop = fh - HUD_MARGIN * hk - HUD_SIZE.ammo.h * hk
+  const fireW = PAD_FIRE * k
+  const fireH = PAD_FIRE * k
+  const bezel = (PAD_MARGIN + PAD_FIRE_BEZEL) * k
+  const fire = rect(fw - bezel - fireW, Math.min(ammoTop - g, fh - bezel) - fireH, fireW, fireH)
   const clusterW = PAD_CLUSTER.w * k
   const clusterH = PAD_CLUSTER.h * k
-  const cluster = rect(fw - m - clusterW, Math.min(ammoTop - g, fh - m) - clusterH, clusterW, clusterH)
+  const cluster = rect(fw - m - clusterW, fire.y - g - clusterH, clusterW, clusterH)
   const cells = padCells()
-  const placed = (id: PadVerb) =>
+  const placed = (id: (typeof CLUSTER_VERBS)[number]) =>
     rect(cluster.x + cells[id].x * k, cluster.y + cells[id].y * k, cells[id].w * k, cells[id].h * k)
   return {
-    jump: placed('jump'),
-    crouch: placed('crouch'),
-    reload: placed('reload'),
-    slotNext: placed('slotNext'),
-    aim: placed('aim'),
-    fire: placed('fire'),
-    cluster,
-  }
+      jump: placed('jump'),
+      crouch: placed('crouch'),
+      interact: placed('interact'),
+      slotNext: placed('slotNext'),
+      aim: placed('aim'),
+      fire,
+      cluster,
+    }
 }
 
 /**
