@@ -21,6 +21,7 @@ import {
 import { QUALITY_NAMES, isQualityName, resolveQuality, QUALITY_DEFAULT, type QualityName } from './quality.view'
 import { makeVolumetrics } from './volumetric.view'
 import { composeNightSky } from './night-sky.view'
+import { makeDust } from './dust.view'
 import { makeSoundscape } from './soundscape.view'
 
 /**
@@ -169,6 +170,11 @@ export function environment(view: View): Environment {
   // pipeline compile on a menu click.
   const volumetrics = makeVolumetrics(view)
   const soundscape = makeSoundscape(view)
+  // Built once and kept, same as the volume above: the mote buffers are sized
+  // for the richest tier at construction, and a preset change only moves the
+  // instance COUNT. So switching graphics never reallocates and never
+  // recompiles a shader (ADR 0016).
+  const dust = makeDust(view)
 
   // NO GRID. The stock environment lays a 512 m GridHelper over the ground —
   // a dev convenience, and it reads as exactly that: hairlines stretching to
@@ -236,6 +242,7 @@ export function environment(view: View): Environment {
 
     rest = restFor(q)
     focusing = q.dof
+    dust.setTier(q)
     post.aberration.value = rest.aberration
     post.grain.value = rest.grain
     // The mist reads the sky's LIVE sun uniforms, not a snapshot — so a world
@@ -333,6 +340,7 @@ export function environment(view: View): Environment {
     // Keep the volume around the camera, and let newly-built lamp beams into
     // the scattering layer (they are created lazily — ADR 0011).
     volumetrics.update(view, f.dt)
+    dust.update(view, f.dt)
     soundscape.update(f)
 
     drive = reactTo(

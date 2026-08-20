@@ -1,27 +1,95 @@
 import * as THREE from 'three'
+import { cameraFar, cameraNear, linearDepth, smoothstep, viewportLinearDepth } from 'three/tsl'
+import type { Node } from 'three/webgpu'
 
 /**
  * Soft radial sprite texture — a square point reads as confetti; a radial
- * gradient reads as a puff. Shared by the continuous emitters (exhaust + tire
- * dust) so every smoke sprite draws from one warmed canvas. Built once, memoized.
- * (render/fx.ts keeps its own copy for the combat bursts; sharing that one is a
- * deferred micro-optimisation — a second 64² canvas is negligible.)
+ * gradient reads as a puff. Shared by the continuous emitters (exhaust + tyre
+ * dust) AND by `fx.ts`'s combat bursts. Built once, memoized.
+ *
+ * Two things here are defect fixes. Both are real and both were found while
+ * chasing something else — the "black squares" turned out to be the AO normal
+ * buffer, not the texture ([ADR 0041](../../../../docs/decisions/0041-a-billboard-discards-or-ao-reads-its-corners.md)).
+ * They stay because they cause their own, subtler artifacts:
+ *
+ *  1. **Mipmaps are off.** `CanvasTexture` inherits `generateMipmaps = true`
+ *     and `minFilter = LinearMipmapLinearFilter`, and these sprites go SMALL —
+ *     a 0.09 m smoke puff at 50 m is under 2 px. At that size the sampler
+ *     picks a mip where box-averaging has flattened the radial gradient into
+ *     one uniform value (measured: 0 % alpha contrast at 2x2 and below), so a
+ *     distant puff draws as a flat block. Averaging a blob down to one texel
+ *     is what a mip level IS, so no gradient survives it. Off, with
+ *     `LinearFilter`, the shape holds at every size. The cost is undersampling
+ *     shimmer when a sprite is far smaller than the source, which is why the
+ *     source dropped 64 -> 32: it halves that ratio, and a soft radial blob
+ *     has no detail to lose.
+ *
+ *  2. **It is a `DataTexture`, so RGB stays white on every texel — including
+ *     the fully transparent ones.** A canvas *cannot* hold white-transparent:
+ *     its backing store is PREMULTIPLIED, so writing (255,255,255,0) stores
+ *     (0,0,0,0) and the colour is gone. Bilinear filtering blends RGB
+ *     independently of alpha, so a texel just inside the rim got pulled toward
+ *     black while its alpha was still non-zero — a dark halo on every sprite
+ *     that takes its colour from `map`. Writing the bytes directly is the only
+ *     way to keep colour where alpha is zero; it also makes this DOM-free, so
+ *     it is testable in node without stubbing a canvas.
+ *
+ * The ideal is no texture at all — evaluate the falloff per fragment, exact at
+ * any size with no sampling grid to lose the shape to, as
+ * `content/world/dust.view.ts` does. That needs a node material, so it is not
+ * available to the plain `SpriteMaterial` paths here.
  */
-let cached: THREE.CanvasTexture | null = null
+const PUFF_SIZE = 32
+/** Falloff exponent: 1 at the centre, 0 at the inscribed edge. Tuned to sit
+ *  close to the gradient stops this replaced (~0.55 alpha at half radius). */
+const PUFF_FALLOFF = 1.6
 
-export function puffTexture(): THREE.CanvasTexture {
+let cached: THREE.DataTexture | null = null
+
+export function puffTexture(): THREE.DataTexture {
   if (cached) return cached
-  const c = document.createElement('canvas')
-  c.width = c.height = 64
-  const g = c.getContext('2d')!
-  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32)
-  grad.addColorStop(0, 'rgba(255,255,255,1)')
-  grad.addColorStop(0.55, 'rgba(255,255,255,0.55)')
-  grad.addColorStop(1, 'rgba(255,255,255,0)')
-  g.fillStyle = grad
-  g.fillRect(0, 0, 64, 64)
-  cached = new THREE.CanvasTexture(c)
+  const data = new Uint8Array(PUFF_SIZE * PUFF_SIZE * 4)
+  const h = PUFF_SIZE / 2
+  for (let y = 0; y < PUFF_SIZE; y++) {
+    for (let x = 0; x < PUFF_SIZE; x++) {
+      // 0 at the centre, 1 at the inscribed edge — a DISC, so the quad's
+      // corners are always zero and a billboard never shows its own outline.
+      const r = Math.min(1, Math.hypot(x + 0.5 - h, y + 0.5 - h) / h)
+      const i = (y * PUFF_SIZE + x) * 4
+      data[i] = 255
+      data[i + 1] = 255
+      data[i + 2] = 255
+      data[i + 3] = Math.round(Math.pow(1 - r, PUFF_FALLOFF) * 255)
+    }
+  }
+  const tex = new THREE.DataTexture(data, PUFF_SIZE, PUFF_SIZE, THREE.RGBAFormat, THREE.UnsignedByteType)
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.generateMipmaps = false
+  tex.needsUpdate = true
+  cached = tex
   return cached
+}
+
+/**
+ * The depth-soft particle fade: 0 where this fragment sits on the opaque scene
+ * behind it, rising to 1 once it is `metres` in front of it. Multiply into a
+ * particle's `opacityNode` and a billboard melts into the floor instead of
+ * showing the hard line where its quad intersects.
+ *
+ * ONE definition because the expression is not guessable. `viewportLinearDepth`
+ * and `linearDepth()` are both NORMALISED, so the difference has to be scaled
+ * back to metres by the depth range before it can be compared against one —
+ * omit that and the fade silently becomes an on/off step. Both particle
+ * systems in the kit and the ambient dust field in `content/` want it, so it
+ * is exported rather than copied (the same seam `skyGradientNode` and friends
+ * use to hand content a composable node).
+ *
+ * Fragment-stage: it samples the depth texture, so it cannot be hoisted into a
+ * varying.
+ */
+export function softParticleFade(metres: number): Node<'float'> {
+  return smoothstep(0, metres, viewportLinearDepth.sub(linearDepth()).mul(cameraFar.sub(cameraNear)))
 }
 
 const smooth01 = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t))
@@ -34,6 +102,14 @@ const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x)
  * across the width (so it reads as tyre tread, not a bar), and a gentle
  * lengthwise (u) unevenness that returns to the same value at u=0/1 so
  * consecutive segments seam cleanly. Built once, memoized.
+ *
+ * DELIBERATELY UNLIKE `puffTexture` above, on both counts. It KEEPS its
+ * mipmaps: a skid is a large ground decal read at grazing angles over many
+ * metres, which is the regime mips exist for — stripping them here would
+ * trade a square nobody can see for shimmer everybody can. And it stays a
+ * `CanvasTexture` because `skids.ts` reads only its ALPHA (the mark's colour
+ * rides the `aTint` instanced attribute), so a premultiplied backing store
+ * losing RGB where alpha is zero costs it nothing.
  */
 let skidCached: THREE.CanvasTexture | null = null
 

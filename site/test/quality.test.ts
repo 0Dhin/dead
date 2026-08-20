@@ -28,7 +28,7 @@ import {
  *  Adding a field to `Quality` without adding it here fails the key-set test
  *  — deliberately, because that is the moment to ask whether the new knob is
  *  render-only. */
-const NUMERIC: (keyof Quality)[] = ['pixelRatio', 'renderScale', 'msaa', 'shadowMap']
+const NUMERIC: (keyof Quality)[] = ['pixelRatio', 'renderScale', 'msaa', 'shadowMap', 'dust']
 const BOOLEAN: (keyof Quality)[] = [
   'mist',
   'bloom',
@@ -88,6 +88,9 @@ describe('the quality table', () => {
     expect(off.aberration).toBe('off')
     expect(off.shadowMap).toBe(0)
     expect(off.msaa).toBe(0)
+    // A numeric field is not covered by the BOOLEAN sweep above, so the
+    // escape hatch has to say so itself: OFF draws no dust field at all.
+    expect(off.dust).toBe(0)
     expect(off.renderScale).toBeLessThan(1)
   })
 

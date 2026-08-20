@@ -74,6 +74,13 @@ export interface Quality {
    *  resolution over a camera-sized box, so its cost is set by step count
    *  rather than by scene complexity. */
   volumetric: boolean
+  /** Ambient dust density — a multiplier on the mote count of the
+   *  camera-anchored dust volume (`dust.view.ts`), 0 = no field drawn at all.
+   *  One instanced draw call whose cost is the count, so this scales linearly
+   *  and exactly. It rides with `volumetric` rather than below it: the two are
+   *  the same statement about air, one as light and one as matter, and dust
+   *  alone over a scene with no scattering reads as a dirty lens. */
+  dust: number
   /** Edge falloff, and the carrier for the damage response. */
   vignette: boolean
   /** Film grain — cheap, and the thing that keeps a near-black gradient from
@@ -109,6 +116,7 @@ const OFF: Quality = {
   grade: false,
   localContrast: false,
   volumetric: false,
+  dust: 0,
   vignette: false,
   grain: false,
   aberration: 'off',
@@ -168,6 +176,7 @@ const MEDIUM: Quality = {
   aberration: 'damage',
   ao: true,
   volumetric: true,
+  dust: 1,
 }
 
 /**
@@ -190,6 +199,7 @@ const HIGH: Quality = {
   ...MEDIUM,
   pixelRatio: 2,
   aberration: 'always',
+  dust: 1.5,
   dof: true,
 }
 

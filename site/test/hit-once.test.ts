@@ -108,7 +108,29 @@ describe('one trigger pull is one hit (ADR 0037)', () => {
     const zBody = hub.world.bodies.get(hub.world.entities.get(zid)!.partIds.get('body')!)!
     zBody.rb.setTranslation({ x: aRec.currPos[0], y: aRec.currPos[1], z: aRec.currPos[2] - 1.4 }, true)
     zBody.rb.setLinvel({ x: 0, y: 0, z: 0 }, true)
-    step(1)
+    // …and then WAIT FOR A TO SEE IT, which is the whole subtlety of this
+    // suite. The teleport above pokes the HUB's rigid body, but ADR 0037 makes
+    // the shooter's REPLICA the one resolver for a client-held gun — the ray
+    // is cast in A's world, not this one, and A does not learn about the move
+    // until the state lane carries it (20 Hz, so never within one tick).
+    //
+    // Stepping a fixed count would just be a differently-lucky guess. This
+    // test passed for months on luck: the zombie had ALSO walked into the line
+    // of fire under its own steam, so A's stale copy happened to be in front
+    // of the muzzle too. The moment the chase was slowed the coincidence went
+    // away, A's ray flew through empty air, and the round hit the pawn behind.
+    const parked: V3 = [aRec.currPos[0], aRec.currPos[1], aRec.currPos[2] - 1.4]
+    const seenByA = (): V3 | null => {
+      const part = a.world.entities.get(zid)?.partIds.get('body')
+      return part === undefined ? null : (a.world.bodies.get(part)?.currPos ?? null)
+    }
+    let waited = 0
+    for (; waited < 60; waited++) {
+      const p = seenByA()
+      if (p !== null && Math.hypot(p[0] - parked[0], p[1] - parked[1], p[2] - parked[2]) < 0.5) break
+      step(1)
+    }
+    expect(waited, "A's replica never saw the zombie move, so the shot would be cast at a stale position").toBeLessThan(60)
     expect(hp(hub, zid), 'zombie whole').toBe(100)
 
     ops.length = 0
