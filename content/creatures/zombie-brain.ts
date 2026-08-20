@@ -69,9 +69,15 @@ import {
 // --- Shared constants (identical across variants) ---
 // Planted hunch puts the skull near capsule centre. 0.28 was still the
 // air above a standing hip sit; foot-plant drops the mesh ~15–25 cm.
-const HEAD_LY = 0.08
-const LEG_LY = -0.2 // …and below which it is a leg
-const ARM_LATERAL = 0.6
+//
+// EXPORTED for `site/test/dismember.test.ts`, which has to aim at an arm and
+// therefore has to know where the arm band IS. It used to hardcode a height,
+// which was silently a HEAD shot the moment this moved — four tests failed
+// claiming dismemberment was broken when the aim had simply gone stale. A test
+// that derives its aim from these cannot rot that way again.
+export const HEAD_LY = 0.08
+export const LEG_LY = -0.2 // …and below which it is a leg
+export const ARM_LATERAL = 0.6
 const LIMP_SLOW = 0.55
 const SLACK_LEG = 0.25
 /** Muscle tone a ruined ARM is capped at while it stays attached

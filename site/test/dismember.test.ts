@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { LocalSequencer, Registry, SimWorld, qIdent, qRotate, type V3 } from '@schizo/engine'
 import { defs } from '../manifest.sim'
+import { ARM_LATERAL, HEAD_LY, LEG_LY } from '../../content/creatures/zombie-brain'
+
+/**
+ * Where an ARM is, derived rather than guessed: the middle of the band between
+ * the leg and head cutoffs, and far enough out laterally to clear
+ * `ARM_LATERAL`. Hardcoding a height is what broke these tests when the
+ * planted-hunch gait dropped `HEAD_LY` from 0.55 to 0.08 — the old aim became
+ * a headshot, `joint` resolved to 'neck', and four tests reported that
+ * dismemberment had stopped working when only the aim had.
+ */
+const ARM_LY = (HEAD_LY + LEG_LY) / 2
+const ARM_LX = -(ARM_LATERAL + 0.3)
 
 /**
  * DISMEMBERMENT ([ADR 0015](../../docs/decisions/0015-a-limb-is-a-row-in-a-table.md)).
@@ -128,7 +140,7 @@ describe('a limb is a row in a table', () => {
 
     // Two shots to the outboard third of the silhouette at arm height. The
     // point is recomputed each time because the zombie turns to face the pawn.
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, -0.9, 0.2), LIMB_HP)
+    shoot(world, seq, zombie, pawn, shotAt(world, zombie, ARM_LX, ARM_LY), LIMB_HP)
     tick()
     expect(ent(world, zombie).joints.has('shoulderL'), 'the joint is gone').toBe(false)
     expect(detaches.map((d) => d.joint), 'one detach, for the arm').toEqual(['shoulderL'])
@@ -145,7 +157,7 @@ describe('a limb is a row in a table', () => {
 
   it('pins the severed lane at 0 so the rig draws the arm where the arm is', async () => {
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, -0.9, 0.2), LIMB_HP)
+    shoot(world, seq, zombie, pawn, shotAt(world, zombie, ARM_LX, ARM_LY), LIMB_HP)
     tick(120)
     // Tone recovers toward 1 every tick and 1 means "the rig owns this bone",
     // so an unpinned lane would draw the arm back onto the shoulder about half
@@ -163,7 +175,7 @@ describe('a limb is a row in a table', () => {
     // awake for the rest of that body's life — 0.23 ms/tick each, on precisely
     // the bodies a player has been shooting at.
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, -0.9, 0.2), LIMB_HP)
+    shoot(world, seq, zombie, pawn, shotAt(world, zombie, ARM_LX, ARM_LY), LIMB_HP)
     tick(60)
     // Past the LOD's sleep radius (20 m) but INSIDE the retirement band (95 m):
     // walk further and the body retires itself and there is nothing to assert.
@@ -187,7 +199,7 @@ describe('a limb is a row in a table', () => {
     // that body's life, and the damage ledger behind it does not quietly
     // reset, which is what would let a limb come off twice.
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, -0.9, 0.2), LIMB_HP)
+    shoot(world, seq, zombie, pawn, shotAt(world, zombie, ARM_LX, ARM_LY), LIMB_HP)
     tick()
     expect(ent(world, zombie).joints.has('shoulderL')).toBe(false)
 
@@ -219,7 +231,7 @@ describe('a limb is a row in a table', () => {
     // already gone.
     const { world, seq, pawn, zombie, detaches, tick } = await setup()
     for (let i = 0; i < 8; i++) {
-      shoot(world, seq, zombie, pawn, shotAt(world, zombie, -0.9, 0.2), LIMB_HP)
+      shoot(world, seq, zombie, pawn, shotAt(world, zombie, ARM_LX, ARM_LY), LIMB_HP)
       tick(5)
     }
     expect(detaches.length, 'the stump kept detaching').toBe(1)
