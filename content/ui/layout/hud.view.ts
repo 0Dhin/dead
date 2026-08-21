@@ -106,14 +106,14 @@ export function menuButtonBox(touch: boolean): { size: number; margin: number } 
  * While driving, the same marks remap (fire→throttle, aim→brake,
  * X→exit, A→handbrake, lamp→headlights). Letters stay.
  */
-export const PAD_FACE = 32
-export const PAD_FIRE = 48
-export const PAD_AIM = 30
+export const PAD_FACE = 40
+export const PAD_FIRE = 60
+export const PAD_AIM = 36
 /** Centre-to-centre. 18 kissed the rings; 28 leaves a thumb of air. */
-export const PAD_REACH = 28
+export const PAD_REACH = 34
 export const PAD_MARGIN = 22
 /** Extra bezel so FIRE is not in the phone's swipe edge. */
-export const PAD_FIRE_BEZEL = 20
+export const PAD_FIRE_BEZEL = 24
 export const PAD_GAP = 16
 /** Left/right breathing room so a disc is not cropped by the quad. */
 export const PAD_INSET = 10
@@ -187,7 +187,7 @@ export function padVerbAt(x: number, y: number): PadVerb | null {
     const c = cells[id]
     const cx = c.x + c.w / 2
     const cy = c.y + c.h / 2
-    const reach = (Math.min(c.w, c.h) / 2 + 5) ** 2
+    const reach = (Math.min(c.w, c.h) / 2 + 10) ** 2
     const d = (x - cx) ** 2 + (y - cy) ** 2
     if (d < reach && d < bestD) {
       bestD = d
