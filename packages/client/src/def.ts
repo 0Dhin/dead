@@ -175,6 +175,19 @@ export interface RigDef {
    * replica derives the same signature from it.
    */
   signature?: boolean
+  /**
+   * Speed anchors (m/s) for the gait's speed→pose mapping. Omitted = the
+   * player calibration (WALK_REF 2.5 → RUN_REF 7).
+   *
+   * The gait machine blends walk→run by ABSOLUTE speed, tuned for a pawn
+   * whose run is 7. A creature whose top speed is 3.4 therefore sits at
+   * runFrac ≈ 0.2 forever: leg cadence high (phase integrates raw speed),
+   * but only a fifth of the run's stride length, lean and arm drive — the
+   * fast little scurry that reads as comedy. Setting `{ walk, run }` to the
+   * creature's OWN cruise/chase speeds makes its chase read as a full run
+   * through the exact same machine — a parameter set, not a new path.
+   */
+  gait?: { walk: number; run: number }
 }
 
 /**
@@ -558,7 +571,7 @@ export interface ViewDef {
    *  animates prim characters and avatars. Shape defined by the client's
    *  AvatarSkin (render module) — kept loose here so this module stays
    *  three-free. */
-  avatar?: { src: string; clips?: string; boneMap?: Record<string, string>; scale?: number; faceYaw?: number; hipFit?: number }
+  avatar?: { src: string; attackClips?: string; boneMap?: Record<string, string>; scale?: number; faceYaw?: number; hipFit?: number }
   /** GLB model skin draped over the physics parts (see ModelSkin). */
   model?: ModelSkin
   /** Place-tool palette opt-in + ghost metadata. */

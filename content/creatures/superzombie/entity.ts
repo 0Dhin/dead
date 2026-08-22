@@ -1,5 +1,6 @@
 /** Super zombie — sponge. Not the fastest; dumps take a mag. */
 import { makeZombie } from '../zombie-brain'
+import { ZOMBIE_SPEEDS } from '../speeds'
 
 export default makeZombie({
   defName: 'zombie-super', // must match site/manifest.sim.ts and WAVE_VARIANTS
@@ -9,14 +10,12 @@ export default makeZombie({
     0x8b3d7b, // slot 2 — forearms/hands: lighter purple
     0x5a2450, // slot 3 — accent
   ],
-  // Faster than a normal, slower than a tiny — toughness is the identity.
-  SHAMBLE_SPEED: 1.0,
-  LURCH_SPEED: 1.8,
-  SEARCH_SPEED: 1.35,
+  // Speeds live in ../speeds.ts — the view reads the same row as its gait anchors.
+  ...ZOMBIE_SPEEDS['zombie-super'],
   SWIPE_DAMAGE: 24,
   SWIPE_IMPULSE: 70,
   SWIPE_RANGE: 1.8,
-  LUNGE_SPEED: 2.2,
+  LUNGE_SPEED: 3.4,
   LIMB_HP: 110,
   SLACK_ARMS: 0.5,
   // Past `retireTotal(CORPSE_LINGER)` = 186, and that is the constraint rather

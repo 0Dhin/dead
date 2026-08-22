@@ -32,7 +32,7 @@ import { CORPSE_LINGER, LIMB_LINGER, fadeAt } from './corpse'
 import attack1Url from './attack1.mp3?url'
 import deathUrl from './death.mp3?url'
 import hurtUrl from './hurt.mp3?url'
-import animLibUrl from '../animlib.glb?url' // portable-ok: shared clip bank for every zombie variant
+import attackLibUrl from '../animlib.glb?url' // portable-ok: scratch one-shot for every zombie variant
 
 /** The flinch block (ids 8..31) — one hurt sound answers any of them. */
 const FLINCH_IDS = Array.from({ length: 24 }, (_, i) => AnimAction.FLINCH_BASE + i)
@@ -220,6 +220,14 @@ export interface ZombieSkin {
    *  moonlight and FLARE when a headlight sweeps the face, which is the whole
    *  scare. */
   eyeColor: number
+  /**
+   * This variant's speed row (`../speeds.ts`) — the same object its entity
+   * spreads into `makeZombie`. Shamble becomes the gait's walk anchor and lurch
+   * its run anchor, so the chase reads as a full run instead of a fast shuffle.
+   * The sim keeps owning HOW FAST; this only says what that speed should LOOK
+   * like. Lunge lands past run, which buys the sprint punch on the windup.
+   */
+  speeds: { SHAMBLE_SPEED: number; LURCH_SPEED: number }
 }
 
 /**
@@ -246,13 +254,20 @@ export function zombieView(skin: ZombieSkin): ViewDef {
       // entity id: no authoring, no state, nothing on the wire. Opt-in per def
       // precisely so the goldens' pawn keeps its authored walk.
       signature: true,
+      // This variant's own speed row as the gait's speed→pose anchors: shamble
+      // = walk, lurch = run. The chase reads as a full run through the same
+      // machine; the sim still owns how fast it actually goes.
+      gait: { walk: skin.speeds.SHAMBLE_SPEED, run: skin.speeds.LURCH_SPEED },
       bones: {
         ...base.rig!.bones,
         eyeL: { ...base.rig!.bones.eyeL, color: skin.eyeColor },
         eyeR: { ...base.rig!.bones.eyeR, color: skin.eyeColor },
       },
     },
-    avatar: { src: skin.avatarUrl, clips: animLibUrl },
+    // The animlib bank as ATTACK ONE-SHOTS only: the mixer plays ZombieScratch
+    // on the landed swipe and owns the pose for its ~1.2 s; walk/idle/rise/
+    // death stay procedural (procgen gait, ragdoll). See AvatarSync.driveClips.
+    avatar: { src: skin.avatarUrl, attackClips: attackLibUrl },
     audio: {
       // Swipe landed — the brain fires triggerAnim(1) when the windup completes.
       attack: { src: attack1Url, refDistance: 8, volume: 0.8, onAction: 1 },

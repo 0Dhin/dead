@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { AnimFlags, DEFAULT_MORPH, DT, LocalSequencer, Registry, SimWorld, box, deriveBodyDims, qIdent } from '@schizo/engine'
-import { AvatarSync, PrimPools, RigRenderer, clipFootPlant, clipOwnsPose, fitGearOffset, libToHumanoid, retargetLibClip, rotationOnlyClip, zombieMoving, type VrmLike } from '@schizo/client'
+import { AvatarSync, PrimPools, RigRenderer, clipFootPlant, clipOwnsPose, fitGearOffset, libToHumanoid, retargetLibClip, rotationOnlyClip, ZOMBIE_WALK_HYSTERESIS, type VrmLike } from '@schizo/client'
 import { pawnView } from '@schizo/body'
 import { registerAll } from './fixtures'
 
@@ -522,10 +522,11 @@ describe('VRM avatar retarget', () => {
 })
 
 describe('clipOwnsPose', () => {
-  it('clips own the walk; the doll owns the crash', () => {
-    expect(clipOwnsPose(0, true)).toBe(true)
-    expect(clipOwnsPose(5, true)).toBe(false)
-    expect(clipOwnsPose(0, false)).toBe(false)
+  it('the scratch owns the pose only while it plays; the doll owns the crash', () => {
+    expect(clipOwnsPose(0, true, true)).toBe(true) // attack live, upright
+    expect(clipOwnsPose(5, true, true)).toBe(false) // ragdoll cuts the scratch
+    expect(clipOwnsPose(0, false, true)).toBe(false) // no clip bank bound
+    expect(clipOwnsPose(0, true, false)).toBe(false) // procgen owns — not attacking
   })
 
   it('plants a hovering stance foot and never pulls through the floor', () => {
@@ -578,9 +579,10 @@ describe('clipOwnsPose', () => {
   })
 
   it('keeps idle/walk from flickering across the speed line', () => {
-    expect(zombieMoving(0.5, false)).toBe(true)
-    expect(zombieMoving(0.3, true)).toBe(true)
-    expect(zombieMoving(0.1, true)).toBe(false)
-    expect(zombieMoving(0.3, false)).toBe(false)
+    // ATTACK-ONLY era: the mixer no longer drives idle↔walk, but the
+    // documented hysteresis pair stays exported as clip-era calibration.
+    expect(ZOMBIE_WALK_HYSTERESIS.on).toBeGreaterThan(0.3)
+    expect(ZOMBIE_WALK_HYSTERESIS.off).toBeLessThan(0.2)
+    expect(ZOMBIE_WALK_HYSTERESIS.on).toBeGreaterThan(ZOMBIE_WALK_HYSTERESIS.off)
   })
 })

@@ -1135,9 +1135,15 @@ export class RigRenderer {
     }
     const recoilK = inst.recoilT >= 0 ? 1 - inst.recoilT : 0 // sharp kick, linear recover
 
-    const runFrac = Math.min(Math.max((speed - WALK_REF) / (RUN_REF - WALK_REF), 0), 1)
+    // Gait speed anchors: this def's own walk/run references when it declares
+    // them (a zombie whose chase IS its run), the player calibration otherwise.
+    // Byte-identical for every def that omits `gait` — the goldens' pawn among
+    // them — because the fallbacks ARE the old constants.
+    const gWalk = rig.gait?.walk ?? WALK_REF
+    const gRun = rig.gait?.run ?? RUN_REF
+    const runFrac = Math.min(Math.max((speed - gWalk) / (gRun - gWalk), 0), 1)
     // Sprint punch above the run reference (7→11): extra lean/arm/stride.
-    const sprintFrac = Math.min(Math.max((speed - RUN_REF) / (SPRINT_REF - RUN_REF), 0), 1)
+    const sprintFrac = Math.min(Math.max((speed - gRun) / (SPRINT_REF - gRun), 0), 1)
     // Momentum: the FELT acceleration (eased) leans the torso into a start and
     // rocks it back on a stop; a hard deceleration plants a decaying settle
     // (knee absorb) so pulling up from a sprint reads with weight.
@@ -1284,7 +1290,7 @@ export class RigRenderer {
         inst.idleBreak.kind = Math.floor(Math.random() * 3) // render-side rng is fine
       }
     }
-    const swing = Math.min(speed / RUN_REF, 1.25) * SWING_MAX * tune.swingScale
+    const swing = Math.min(speed / gRun, 1.25) * SWING_MAX * tune.swingScale
     const swingN = Math.min(swing / SWING_MAX, 1)
     const fwdFrac = speed > 0.01 ? fwdSpeed / speed : 1
     const latFrac = speed > 0.01 ? latSpeed / speed : 0

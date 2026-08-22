@@ -1,5 +1,6 @@
 /** Tank zombie — brick. Slow walk, soaks a magazine. */
 import { makeZombie } from '../zombie-brain'
+import { ZOMBIE_SPEEDS } from '../speeds'
 
 export default makeZombie({
   defName: 'zombie-tank', // must match site/manifest.sim.ts and WAVE_VARIANTS
@@ -9,9 +10,8 @@ export default makeZombie({
     0x6a6a6a, // slot 2 — forearms/hands: lighter grey
     0x3a3a3a, // slot 3 — accent
   ],
-  SHAMBLE_SPEED: 0.45,
-  LURCH_SPEED: 1.4, // half a normal's chase — backpedal beats it
-  SEARCH_SPEED: 0.7,
+  // Speeds live in ../speeds.ts — the view reads the same row as its gait anchors.
+  ...ZOMBIE_SPEEDS['zombie-tank'],
   SWIPE_DAMAGE: 30, // ~4 hits to drop a pawn
   SWIPE_IMPULSE: 80,
   SWIPE_RANGE: 2.0,

@@ -361,12 +361,7 @@ export class FootstepFX {
  * from nearby zombies' positions on a timer. No per-entity emitters —
  * scans the world for the nearest zombies and plays from their position.
  * Total nodes: 6, not 200.
- *
- * Tank/super ids go in `groanYellIds` so AvatarSync can play ZombieYell
- * on the same beat (view-only; groans were already unsynced).
  */
-export const groanYellIds = new Set<number>()
-
 export class GroanFX {
   private pool: Array<{ holder: THREE.Group; sound: THREE.PositionalAudio }> = []
   private buffers: (AudioBuffer | null)[] = []
@@ -405,7 +400,7 @@ export class GroanFX {
     if (this.timer < interval) return
     this.timer = 0
 
-    const nearby: { id: number; pos: V3; yeller: boolean }[] = []
+    const nearby: V3[] = []
     for (const ent of entities) {
       if (!ent.defName.startsWith('zombie')) continue
       const bodyId = ent.partIds.values().next().value
@@ -414,21 +409,14 @@ export class GroanFX {
       if (!rec) continue
       const dx = rec.currPos[0] - listenerPos.x
       const dz = rec.currPos[2] - listenerPos.z
-      if (Math.hypot(dx, dz) < 30) {
-        nearby.push({
-          id: ent.id,
-          pos: rec.currPos,
-          yeller: ent.defName === 'zombie-tank' || ent.defName === 'zombie-super',
-        })
-      }
+      if (Math.hypot(dx, dz) < 30) nearby.push(rec.currPos)
     }
     if (nearby.length === 0) return
 
     const count = Math.min(nearby.length, 1 + (Math.random() < 0.4 ? 1 : 0))
     for (let i = 0; i < count; i++) {
-      const pick = nearby[Math.floor(Math.random() * nearby.length)]
-      this.play(pick.pos)
-      if (pick.yeller) groanYellIds.add(pick.id)
+      const pos = nearby[Math.floor(Math.random() * nearby.length)]
+      this.play(pos)
     }
   }
 

@@ -21,6 +21,7 @@
  * this is a refactor and not a retune.
  */
 import { makeZombie } from '../zombie-brain'
+import { ZOMBIE_SPEEDS } from '../speeds'
 
 export default makeZombie({
   defName: 'zombie', // must match site/manifest.sim.ts and WAVE_VARIANTS
@@ -35,10 +36,8 @@ export default makeZombie({
     0x5a6247, // slot 3 — accent
   ],
 
-  SHAMBLE_SPEED: 1.1, // m/s — matches the walk clip; faster is a slide
-  LURCH_SPEED: 1.9, // m/s gaze chase — a fast walk, not a sprint
-  SEARCH_SPEED: 1.4, // m/s smell close-in
-  LUNGE_SPEED: 2.4, // m/s for the 0.3 s windup only
+  // Speeds live in ../speeds.ts — the view reads the same row as its gait anchors.
+  ...ZOMBIE_SPEEDS.zombie,
 
   SWIPE_DAMAGE: 15, // ~7 hits to down a full pawn — a mob is the threat, not one
   SWIPE_IMPULSE: 48, // N·s — over STAGGER_IMPULSE 40: the escalation shelf's first customer

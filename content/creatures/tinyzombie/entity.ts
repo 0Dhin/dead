@@ -1,5 +1,6 @@
 /** Tiny zombie — glass rocket. Fast close, weak bite. */
 import { makeZombie } from '../zombie-brain'
+import { ZOMBIE_SPEEDS } from '../speeds'
 
 export default makeZombie({
   defName: 'zombie-tiny', // must match site/manifest.sim.ts and WAVE_VARIANTS
@@ -9,10 +10,8 @@ export default makeZombie({
     0xb8956a, // slot 2 — forearms/hands: lighter tan
     0x6b5344, // slot 3 — accent
   ],
-  // Near RUN_SPEED 7 so they catch a jogging pawn. Old 3.2 read as "normal+".
-  SHAMBLE_SPEED: 2.4,
-  LURCH_SPEED: 6.0,
-  SEARCH_SPEED: 4.0,
+  // Speeds live in ../speeds.ts — the view reads the same row as its gait anchors.
+  ...ZOMBIE_SPEEDS['zombie-tiny'],
   SWIPE_DAMAGE: 5, // 20 hits to drop 100hp — a nibble, the pack is the threat
   SWIPE_IMPULSE: 18,
   SWIPE_RANGE: 1.1,

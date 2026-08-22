@@ -1,10 +1,9 @@
 import * as THREE from 'three'
-import { geomHalfExtents, BODY, DT, deriveBodyDims, AnimFlags, AnimState, type EntityInst, type SimWorld } from '@schizo/engine'
+import { geomHalfExtents, BODY, deriveBodyDims, AnimFlags, AnimState, type EntityInst, type SimWorld } from '@schizo/engine'
 import type { RigDef, Views } from '../def'
 import { morphRig } from './rig/morph'
 import { applyAvatarDissolve } from './cel'
 import { WIELD_BONE, type AttachFrame, type RigRenderer } from './rig'
-import { groanYellIds } from './fx'
 
 /**
  * VRM avatars (ViewDef.avatar): a skinned humanoid draped over the POSED
@@ -38,9 +37,11 @@ export interface AvatarSkin {
   /** Extra yaw (rad) if an avatar's authoring convention faces backwards —
    *  three-vrm normalizes VRM0/VRM1 facing, so the default is 0. */
   faceYaw?: number
-  /** Optional clip bank (animlib.glb). Mixamo-rest bake, then clipAction
-   *  on the raw skeleton (yexzu). Normalized T-pose is what put arms up. */
-  clips?: string
+  /** Optional clip bank (animlib.glb) — ATTACK ONE-SHOTS ONLY. Mixamo-rest
+   *  bake, then clipAction on the raw skeleton (yexzu). Normalized T-pose is
+   *  what put arms up. The mixer plays the scratch on the landed swipe and
+   *  owns the pose for its duration; walk/idle stay procedural. */
+  attackClips?: string
   /** Extra metres on the CLIP hip sit. Negative drops the mesh onto the
    *  floor — Mixamo idle/walk sit above the capsule sole. Doll retarget
    *  keeps the measured offset. */
@@ -102,25 +103,28 @@ export function avatarFitScale(vrmHeight: number, manualScale = 1, bodyHeight = 
   return manualScale * fit
 }
 
-/** One pose owner. Clips own the walk; the doll owns the crash. */
-export function clipOwnsPose(animState: number, clipReady: boolean): boolean {
-  return clipReady && animState !== AnimState.RAGDOLL
+/** One pose owner. Clips own the walk; the doll owns the crash.
+ *
+ * ATTACK-ONLY since the procgen revert: a bound clip bank means the SCRATCH
+ * one-shot on the landed swipe — nothing else. Walk/idle/rise stay procedural
+ * (procgen gait + signature limp own them), so ownership flips PER FRAME:
+ * procgen retargets every frame except the ~1.2 s a scratch is actually on
+ * screen, when the mixer's baked pose wins outright. The doll still owns the
+ * crash — a ragdoll cuts the scratch dead, which is the right death.
+ */
+export function clipOwnsPose(animState: number, clipReady: boolean, attackPlaying: boolean): boolean {
+  return clipReady && attackPlaying && animState !== AnimState.RAGDOLL
 }
 
 const CLIP_FADE = 0.28 // s — hide the snap; shorter than a step
-const WALK_ON = 0.42 // m/s — must clear plaza stand-sway
-const WALK_OFF = 0.16 // m/s — hysteresis so a stagger does not pop idle
-const WALK_REF = 1.15 // m/s the walk clip was authored at (normal shamble)
 const YAW_BLEND = 10 // 1/s toward pelvis yaw — snap was the turn hitch
 const SWIPE_ACTION = 1 // zombie-brain triggerAnim(1) on the landed swipe
-const YELL_ACTION = 3 // tank/super first gaze — 2 is death
-const YELLERS: Record<string, true> = { 'zombie-tank': true, 'zombie-super': true }
 const PLANT_BLEND = 8 // 1/s — kill hover without following every toe flick
 
-/** Idle↔walk with hysteresis. Exported so the threshold cannot drift silently. */
-export function zombieMoving(speed: number, was: boolean): boolean {
-  return was ? speed > WALK_OFF : speed > WALK_ON
-}
+/** Idle↔walk hysteresis thresholds. Exported so they cannot drift silently.
+ *  ATTACK-ONLY note: the mixer no longer decides idle↔walk — the procgen gait
+ *  does — but the exported pair stays as the documented clip-era calibration. */
+export const ZOMBIE_WALK_HYSTERESIS = { on: 0.42, off: 0.16 }
 
 /** Drop so the stance ankle sits on the sole. Mixamo walk bends the knees;
  *  rotation-only clips keep standing hips, so the feet hang in the air. */
@@ -758,7 +762,9 @@ export class AvatarSync {
       const isFp = id === firstPersonEntity
       inst.vrm.scene.visible = true
       setFirstPersonMeshes(inst.vrm.scene, isFp)
-      const clipped = clipOwnsPose(ent.animState, inst.mixer !== null)
+      // ATTACK-ONLY: the mixer owns the pose only while a scratch is live.
+      const attackLive = inst.playing === 'attack' && inst.action !== null
+      const clipped = clipOwnsPose(ent.animState, inst.mixer !== null, attackLive)
       if (inst.vrm.humanoid.autoUpdateHumanBones !== undefined) {
         inst.vrm.humanoid.autoUpdateHumanBones = !clipped
       }
@@ -1156,7 +1162,7 @@ export class AvatarSync {
       dissolve: null,
     })
     this.scene.add(vrm.scene)
-    if (skin.clips) void this.bindClips(ent.id, skin.clips, vrm)
+    if (skin.attackClips) void this.bindClips(ent.id, skin.attackClips, vrm)
   }
 
   private retarget(world: SimWorld, ent: EntityInst, inst: AvatarInst): void {
@@ -1258,67 +1264,30 @@ export class AvatarSync {
     inst.playing = kind
   }
 
-  private walkClip(id: number, clips: THREE.AnimationClip[]): THREE.AnimationClip | undefined {
-    const walks = clips.filter((c) => /VRM\|ZombieWalkFwd|ZombieWalk2|ZombieWalk@/.test(c.name))
-    return walks.length ? walks[id % walks.length] : undefined
-  }
-
   private driveClips(world: SimWorld, ent: EntityInst, inst: AvatarInst, dt: number): void {
     if (!inst.mixer || !inst.clips) return
     const bodyId = ent.partIds.get('body')
     const rec = bodyId !== undefined ? world.bodies.get(bodyId) : undefined
-    const speed = rec
-      ? Math.hypot(rec.currPos[0] - rec.prevPos[0], rec.currPos[2] - rec.prevPos[2]) / DT
-      : 0
-    inst.moving = zombieMoving(speed, inst.moving)
+    // ATTACK-ONLY: reached ONLY while a scratch is live (clipOwnsPose gates on
+    // it). Hold the one-shot until its fade-out would clip the tail, then drop
+    // ownership — the retarget branch above takes over mid-fade and procgen
+    // walks them out of the attack. No idle/walk/rise here; those are
+    // procedural again. A swipe edge DURING a live scratch re-triggers.
     if (inst.seenActionSeq < 0) inst.seenActionSeq = ent.animActionSeq
     const swiped = ent.animActionSeq !== inst.seenActionSeq && ent.animAction === SWIPE_ACTION
-    const yelled = (
-      (ent.animActionSeq !== inst.seenActionSeq && ent.animAction === YELL_ACTION)
-      || groanYellIds.delete(ent.id)
-    ) && !!YELLERS[ent.defName]
     inst.seenActionSeq = ent.animActionSeq
 
-    const oneshot = inst.playing === 'rise' || inst.playing === 'attack' || inst.playing === 'yell'
+    const oneshot = inst.playing === 'attack'
     const clipDur = inst.action ? inst.action.getClip().duration : 0
-    const yellHold = inst.playing === 'yell' && inst.action !== null && inst.action.time < 0.9 && !inst.moving
-    const holding = inst.playing === 'yell'
-      ? yellHold
-      : !!(oneshot && inst.action && inst.action.time < clipDur - CLIP_FADE)
+    const holding = !!(oneshot && inst.action && inst.action.time < clipDur - CLIP_FADE)
 
-    if (!holding) {
-      if (swiped) {
-        // Scratch is the zombie claw. MeleeHook is a boxing punch — looked like a fighter.
-        // Only on the landed swipe (they're at reach, usually stopped). Windup stays walk
-        // so a 1.8 s scratch does not ice-skate the close-in.
-        const attack = inst.clips.find((c) => /VRM\|ZombieScratch/.test(c.name))
-        if (attack) this.fadeTo(inst, attack, 'attack', false)
-      } else if (yelled) {
-        const yell = inst.clips.find((c) => /ZombieYell/.test(c.name))
-        if (yell) this.fadeTo(inst, yell, 'yell', false)
-      } else if (!inst.risen && !inst.moving) {
-        const rise = inst.clips.find((c) => /ZombieRise/.test(c.name))
-        inst.risen = true
-        if (rise) this.fadeTo(inst, rise, 'rise', false)
-        else {
-          const idle = inst.clips.find((c) => /VRM\|ZombieIdleLoop/.test(c.name))
-          if (idle) this.fadeTo(inst, idle, 'idle', true)
-        }
-      } else if (inst.moving) {
-        inst.risen = true
-        const walk = this.walkClip(ent.id, inst.clips)
-        if (walk) this.fadeTo(inst, walk, 'walk', true)
-      } else {
-        const idle = inst.clips.find((c) => /VRM\|ZombieIdleLoop/.test(c.name))
-        if (idle) this.fadeTo(inst, idle, 'idle', true)
-      }
+    if (!holding || swiped) {
+      // Scratch is the zombie claw. MeleeHook is a boxing punch — looked like a fighter.
+      // Only on the landed swipe (they're at reach, usually stopped). Windup stays
+      // procgen so a 1.8 s scratch does not ice-skate the close-in.
+      const attack = inst.clips.find((c) => /VRM\|ZombieScratch/.test(c.name))
+      if (attack) this.fadeTo(inst, attack, 'attack', false)
     }
-
-    const wantScale = inst.playing === 'walk'
-      ? Math.min(1.7, Math.max(0.8, speed / WALK_REF))
-      : 1
-    inst.gaitScale += (wantScale - inst.gaitScale) * Math.min(1, dt * 3)
-    if (inst.action) inst.action.timeScale = inst.playing === 'walk' ? inst.gaitScale : 1
 
     inst.mixer.update(dt)
     const bones = this.rig.boneWorldOf(ent.id)

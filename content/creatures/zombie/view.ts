@@ -6,9 +6,11 @@
  */
 import type { ViewDef } from '@schizo/client/def'
 import { zombieView } from '../kit.view'
+import { ZOMBIE_SPEEDS } from '../speeds'
 import normalzombieUrl from './normalzombie.vrm?url'
 
 export default zombieView({
   avatarUrl: normalzombieUrl,
   eyeColor: 0xff2a2a,
+  speeds: ZOMBIE_SPEEDS.zombie,
 }) satisfies ViewDef
