@@ -266,6 +266,16 @@ export interface LampBeam {
   /** Nudge from the lamp part's centre, body frame — push the source just
    *  clear of its own lens so the housing isn't lit from inside. */
   offset?: V3
+  /**
+   * Fraction of the holder's replicated aim pitch (rad per rad) added to the
+   * aim, about the part's own X axis. 0 — the default — keeps the beam fixed
+   * in the body frame, which is what every VEHICLE wants: the hull points the
+   * light. A light a CHARACTER carries is the opposite — their capsule never
+   * pitches, so a body-mounted beam cannot follow the eyes at all without
+   * this. 1 makes a head-mounted lamp aim exactly where its wearer looks,
+   * and remote viewers track along for free (aimPitch is already replicated).
+   */
+  lookPitch?: number
   /** Optional light colour; defaults to the group's lit lens `color`. */
   tint?: number
   /**

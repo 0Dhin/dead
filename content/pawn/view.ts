@@ -1,4 +1,5 @@
 import { pawnView } from '@schizo/body'
+import type { ViewDef } from '@schizo/client/def'
 import { STOCK_MOVES } from '@schizo/client/moves'
 import { AnimAction, FLINCH_OCTANTS, FLINCH_ZONES } from '@schizo/engine'
 import hurtUrl from './hurt.wav?url'
@@ -58,26 +59,30 @@ export default {
     hurt: { src: hurtUrl, refDistance: 5, volume: 0.75, onAction: FLINCH_IDS },
     equip: { src: equipUrl, refDistance: 4, volume: 0.7, onAction: ACTION_EQUIP },
   },
-  // Chest lamp (F / pad B). Bit 8 on the pawn — not a gun torch, so it
-  // works empty-handed. Offset is body-frame chest, slightly forward.
+  // Head lamp (F / pad B). Bit 8 on the pawn — not a gun torch, so it works
+  // empty-handed. Mounted on the HEAD part with lookPitch 1: the capsule this
+  // used to ride never pitches, so a chest beam ignored looking up and down
+  // entirely. The cone opened and the throw shortened to pay for it — a lamp
+  // that turns with the eyes needs floor-at-the-feet more than corridor reach.
   lamps: [
     {
-      parts: ['body'],
+      parts: ['head'],
       color: 0xfff3d6,
       when: { flag: 1 << 8 },
       beam: {
-        angle: 0.42,
-        distance: 36,
-        intensity: 10,
-        decay: 0.5,
-        penumbra: 0.55,
-        dir: [0, -0.12, -1],
-        offset: [0, 0.35, -0.35],
-        tint: 0xfff3d6,
-        shadow: true,
-        shadowNear: 0.08,
-        mapSize: 512,
-      },
+              angle: 0.6,
+              distance: 22,
+              intensity: 10,
+              decay: 0.5,
+              penumbra: 0.55,
+              dir: [0, -0.18, -1],
+              offset: [0, 0.12, -0.16],
+              lookPitch: 1,
+              tint: 0xfff3d6,
+              shadow: false,
+              shadowNear: 0.08,
+              mapSize: 512,
+            },
     },
   ],
-}
+} satisfies ViewDef

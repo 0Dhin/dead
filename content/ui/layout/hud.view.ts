@@ -100,7 +100,7 @@ export function menuButtonBox(touch: boolean): { size: number; margin: number } 
   *             A jump
   *                          FIRE  ← bottom-right rest
   *
-  * B is the flashlight (chest lamp, works unarmed). Crouch is double-tap
+  * B is the flashlight (head lamp, works unarmed). Crouch is double-tap
   * left stick. X is interact: a tap and a hold are both Use (equip / board / doors).
  *
  * While driving, the same marks remap (fire→throttle, aim→brake,
@@ -199,7 +199,7 @@ export function padVerbAt(x: number, y: number): PadVerb | null {
 
 export interface PadLayout {
   readonly jump: Rect
-  readonly lights: Rect
+  readonly crouch: Rect
   readonly interact: Rect
   readonly slotNext: Rect
   readonly aim: Rect

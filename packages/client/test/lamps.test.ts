@@ -185,4 +185,65 @@ describe('LampSync beams', () => {
     expect(light.castShadow).toBe(false)
     expect(light.decay, 'and physical falloff, like three').toBe(2)
   })
+
+  /** Beam pitch above the horizon (rad, up-positive) — sign-clean readout
+   *  for the look-tracking assertions. */
+  const aimOf = (l: THREE.SpotLight): number =>
+    Math.atan2(
+      l.target.position.y - l.position.y,
+      Math.hypot(l.target.position.z - l.position.z, l.target.position.x - l.position.x),
+    )
+
+  it('lookPitch aims the beam with the holder\'s replicated aim pitch', async () => {
+    // A capsule never pitches, which is why a body-mounted lamp cannot follow
+    // the eyes without this knob (the chest-lamp bug). The light must read
+    // the SAME value the head overlay draws from — ent.aimPitch × lookPitch.
+    // Asserted as a DELTA over the aimPitch=0 frame so the hull's settled
+    // tilt (µrad, physics) cancels and only the coupling remains.
+    const lookView = {
+      ...beamViews,
+      truck: {
+        ...(beamViews as Record<string, { lamps?: unknown[] }>).truck,
+        lamps: [
+          {
+            parts: ['headL'],
+            color: 0xffefaa,
+            when: { possessed: true },
+            beam: { distance: 30, lookPitch: 1 },
+          },
+        ],
+      },
+    } as typeof views
+    const { world, ent, lamps, scene } = await setup(lookView)
+    ent.possessedBy = 1
+    ent.aimPitch = 0
+    lamps.frame(world, 1)
+    const base = aimOf(spots(scene)[0])
+
+    ent.aimPitch = 0.5 // rad up
+    lamps.frame(world, 1)
+    expect(aimOf(spots(scene)[0]) - base).toBeCloseTo(0.5, 5)
+
+    // Fractional knobs scale: half the gain, half the tilt.
+    ;(lookView.truck as { lamps: Array<{ beam: { lookPitch: number } }> }).lamps[0].beam.lookPitch = 0.5
+    lamps.frame(world, 1)
+    expect(aimOf(spots(scene)[0]) - base).toBeCloseTo(0.25, 5)
+
+    // Looking DOWN drives the beam down through zero.
+    ent.aimPitch = -0.4
+    lamps.frame(world, 1)
+    expect(aimOf(spots(scene)[0]) - base).toBeCloseTo(-0.2, 5)
+  })
+
+  it('defaults to the body frame — vehicles keep their hull-fixed beams', async () => {
+    const { world, ent, lamps, scene } = await setup(beamViews)
+    ent.possessedBy = 1
+    ent.aimPitch = 0
+    lamps.frame(world, 1)
+    const base = aimOf(spots(scene)[0])
+    ent.aimPitch = 0.7 // would tilt the beam if any look tracking leaked in
+    lamps.frame(world, 1)
+    // No lookPitch, no aim coupling: identical frame, bit for bit.
+    expect(aimOf(spots(scene)[0])).toBe(base)
+  })
 })
