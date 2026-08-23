@@ -635,6 +635,15 @@ function disposeAvatar(inst: AvatarInst): void {
  */
 const CULL_SLACK = 1.75
 
+// Scratch for decomposing a world matrix into its rotation. DECOMPOSE, not
+// `setFromRotationMatrix`: the VRM's scene root carries a uniform fit scale,
+// and `setFromRotationMatrix` on a scaled basis returns a quaternion that is
+// quietly wrong — measured as 3.5 cm of hip drift and a gun a centimetre off
+// the hand. `getWorldQuaternion` decomposes for exactly this reason; the win
+// here is skipping its ancestor WALK, not its arithmetic.
+const _decP = new THREE.Vector3()
+const _decS = new THREE.Vector3()
+
 const _cullM = new THREE.Matrix4()
 const _cullV = new THREE.Vector3()
 const _cullS = new THREE.Vector3()
@@ -1390,6 +1399,16 @@ export class AvatarSync {
       }
       targets.push({ fyName, node, c, hips: vrmName === 'hips', cInv })
     }
+    // PARENT-FIRST, once, here — `retarget` depends on it every frame and the
+    // map's own order is alphabetical-ish, not topological. Depth in the node
+    // tree is the sort key: a bone is only ever reached after everything it
+    // hangs off, so its parent's world matrix is current when it is read.
+    const depthOf = (n: THREE.Object3D): number => {
+      let d = 0
+      for (let p = n.parent; p; p = p.parent) d++
+      return d
+    }
+    targets.sort((a, b) => depthOf(a.node) - depthOf(b.node))
     // Published to the rig, which reads it when it draws a wielded weapon.
     // Allocated ONCE here and rewritten in place per retarget — the rig holds
     // this exact map, so a per-frame rebuild would allocate for every avatar
@@ -1448,19 +1467,45 @@ export class AvatarSync {
     const bones = this.rig.boneWorldOf(ent.id)
     if (!bones) return
 
+    // PARENT-FIRST, and every world matrix maintained by hand. This loop used
+    // to cost O(bones × skeleton) per body per frame from two three.js habits
+    // that are individually reasonable and quadratic together:
+    //
+    //   · `parent.getWorldQuaternion()` calls `updateWorldMatrix(true, false)`,
+    //     which walks the WHOLE ancestor chain to the root — once per bone.
+    //   · `node.updateMatrixWorld()` force-recurses every DESCENDANT, so posing
+    //     `hips` walked all 55 nodes, then `spine` walked ~50, then chest ~45.
+    //
+    // Sorted by depth at bind time, a parent's `matrixWorld` is already current
+    // when its child is reached, so the walk up is a matrix read and the walk
+    // down is not needed at all — each node is touched exactly once. Measured
+    // on the panel: the avatar pass was 7.0 ms of a 35.9 ms frame at 100 bodies.
+    //
+    // The ancestors ABOVE the first target still need one refresh, because the
+    // scene root's own transform is set per frame and three only rebuilds it at
+    // draw time. One walk per avatar, not one per bone.
+    const root = inst.targets[0]?.node.parent
+    root?.updateWorldMatrix(true, false)
+
     for (const tgt of inst.targets) {
       const worldM = bones.get(tgt.fyName)
       if (!worldM) continue
       const node = tgt.node
+      const parent = node.parent!
       // The fy bone world (already faces where the pawn faces), turned so the
       // VRM bone's own local limb axis lands where fy's does: qFyWorld ∘ C.
       this.qB.setFromRotationMatrix(worldM)
       if (tgt.c) this.qB.multiply(tgt.c)
       if (inst.faceYaw) this.qB.premultiply(inst.faceFix) // optional whole-body yaw
-      // node local = parentWorld⁻¹ ∘ target_world
-      node.parent!.getWorldQuaternion(this.qParent).invert()
+      // node local = parentWorld⁻¹ ∘ target_world. The parent's world matrix is
+      // current: it is either the refreshed root or a target processed earlier.
+      parent.matrixWorld.decompose(_decP, this.qParent, _decS)
+      this.qParent.invert()
       node.quaternion.copy(this.qParent.multiply(this.qB))
-      node.updateMatrixWorld()
+      // This node only — descendants are either targets we reach later or
+      // leaves nothing reads before three's own pre-draw update.
+      node.updateMatrix()
+      node.matrixWorld.multiplyMatrices(parent.matrixWorld, node.matrix)
 
       // Publish the drawn frame for anything that attaches to this bone. The
       // node's world rotation is `faceFix ∘ primWorld ∘ c`, so undoing `c`
@@ -1471,10 +1516,13 @@ export class AvatarSync {
         const slot = inst.attach.get(tgt.fyName)
         if (slot) {
           slot.primPos.setFromMatrixPosition(worldM)
-          node.getWorldPosition(slot.pos)
+          // From the matrix maintained above, not `getWorldPosition` — that
+          // re-walks the ancestor chain to recompute what we just wrote.
+          slot.pos.setFromMatrixPosition(node.matrixWorld)
           // rot = (nodeWorld ∘ c⁻¹) ∘ primWorld⁻¹ — the avatar bone's rotation
           // put back in the prim's basis, then referred to the prim's own.
-          node.getWorldQuaternion(slot.rot).multiply(tgt.cInv)
+          node.matrixWorld.decompose(_decP, slot.rot, _decS)
+          slot.rot.multiply(tgt.cInv)
           slot.rot.multiply(this.qC.setFromRotationMatrix(worldM).invert())
         }
       }
