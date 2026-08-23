@@ -157,6 +157,20 @@ and default. Three rules the file enforces:
 - **Graphics settings are NOT declared here.** They come from the
   `SettingSpec[]` the world's environment declares (ADR 0016), which is the same
   list the dev panel reads its tier from. Two sources would disagree.
+  Two are declared today: the quality **Graphics** preset, and **Bodies**
+  (avatars vs the prim rig). Bodies is the pattern worth copying for anything
+  a RENDER SYSTEM owns rather than the environment: its `onSelect` is empty,
+  because `AvatarSync` polls `AVATARS_SETTING_KEY` every frame the way
+  `render/audio.ts` polls its volumes, so writing the key IS the action. The
+  key is exported from `@schizo/client` and imported by content, which is one
+  definition — the audio volumes name their strings twice and a rename would
+  break them silently.
+- **Gameplay settings are a different animal.** A setting the SIM reads is a
+  desync (`content/world/quality.view.ts`, rule 1), so anything that changes
+  the world is chosen before the world exists and the row reloads — see the
+  game-mode picker and
+  [ADR 0042](decisions/0042-a-game-mode-declares-its-world-and-its-hud.md).
+  Bodies does not reload precisely because it is render-only.
 
 ### Give a category SUB-TABS
 

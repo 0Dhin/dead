@@ -103,6 +103,47 @@ export function avatarFitScale(vrmHeight: number, manualScale = 1, bodyHeight = 
   return manualScale * fit
 }
 
+/**
+ * THE AVATARS SWITCH — off draws the PRIM rig instead of the skinned mesh.
+ *
+ * Exported so content declares the setting against the same string this file
+ * reads. The framework cannot import content, so the alternative is the string
+ * written twice — which is what the audio volumes do, and what a rename would
+ * silently break. One definition, imported from `@schizo/client`.
+ *
+ * RENDER-ONLY, and that is what makes it legal as a per-client setting at all
+ * (`content/world/quality.view.ts`, rule 1): the prim rig and the avatar are
+ * posed by the SAME procedural animation off the same replicated state, so
+ * this changes what draws and nothing the sim reads. Two players on different
+ * settings see the same fight. Contrast the game mode, which had to be a world
+ * seed for exactly the opposite reason (ADR 0042).
+ *
+ * Why it earns a switch: an avatar has no distance LOD and cannot be
+ * instanced — ~200 draw calls at horde 200, against ~1 for the prim pool. It
+ * is the largest single GPU lever in the game and, until this existed, the
+ * only one with no way to measure it. It is also the only way to WATCH
+ * dismemberment (ADR 0015): a severed limb cannot travel on a bone welded to
+ * its parent, which is why every zombie in the kit ships with `LIMB_DETACH`
+ * off. Turning bodies to prims does not turn that flag on — that is sim state
+ * and stays a spawn param.
+ *
+ * Stored as a choice INDEX (`['On', 'Off']`), so `'1'` is off and anything
+ * else — including absent — is on.
+ */
+export const AVATARS_SETTING_KEY = 'gfx.avatars'
+
+/** Read once per frame, the way `render/audio.ts` reads its volumes: a
+ *  setting is a plain localStorage key with no change event, so polling it is
+ *  what makes the menu toggle land on the very next frame. Wrapped because a
+ *  sandboxed iframe throws rather than returning null. */
+export function avatarsEnabled(): boolean {
+  try {
+    return localStorage.getItem(`schizo.setting.${AVATARS_SETTING_KEY}`) !== '1'
+  } catch {
+    return true
+  }
+}
+
 /** One pose owner. Clips own the walk; the doll owns the crash.
  *
  * ATTACK-ONLY since the procgen revert: a bound clip bank means the SCRATCH
@@ -736,21 +777,32 @@ export class AvatarSync {
         if (skinned) child.removeFromParent()
       }
     }
-    for (const ent of world.entities.values()) {
-      const view = this.views[ent.defName]
-      if (!view?.avatar || !view.rig) continue
-      if (!this.instances.has(ent.id) && !this.pending.has(ent.id)) {
-        this.pending.add(ent.id)
-        void this.bind(world, ent, view.avatar)
+    // The master switch, read once for the whole pass rather than per entity.
+    const avatarsOn = avatarsEnabled()
+    if (avatarsOn) {
+      for (const ent of world.entities.values()) {
+        const view = this.views[ent.defName]
+        if (!view?.avatar || !view.rig) continue
+        if (!this.instances.has(ent.id) && !this.pending.has(ent.id)) {
+          this.pending.add(ent.id)
+          void this.bind(world, ent, view.avatar)
+        }
       }
     }
     for (const [id, inst] of this.instances) {
       const ent = world.entities.get(id)
-      if (!ent) {
+      // Gone, or no longer wanted. The second case is what makes the switch
+      // LIVE: the same teardown a despawn takes, so flipping the setting drops
+      // every skinned mesh on the next frame and `replacedEntities` stops
+      // suppressing the prims underneath — which have been posed all along.
+      // `pending` is cleared too, or a body torn down mid-load could never
+      // bind again when the switch comes back on.
+      if (!ent || !avatarsOn) {
         inst.vrm.scene.removeFromParent()
         this.instances.delete(id)
         this.rig.replacedEntities.delete(id)
         this.rig.avatarBones.delete(id)
+        this.pending.delete(id)
         continue
       }
       // The avatar REPLACES the prim body — a separate set from
@@ -842,7 +894,10 @@ export class AvatarSync {
       )
       return
     }
-    if (!world.entities.has(ent.id)) {
+    // Despawned mid-load — or the switch went off while this was in flight.
+    // Both are the same answer (drop it, clear the reserve) and both must be
+    // checked AFTER the await, which is the lifecycle every binder here keeps.
+    if (!world.entities.has(ent.id) || !avatarsEnabled()) {
       this.pending.delete(ent.id)
       return
     }

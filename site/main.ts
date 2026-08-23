@@ -1,4 +1,4 @@
-import { createSchizoApp, readSettingIndex, writeSetting } from '@schizo/client'
+import { AVATARS_SETTING_KEY, createSchizoApp, readSettingIndex, writeSetting } from '@schizo/client'
 import { normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/engine'
 import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
 import { bootstrap, camera, defs, hud, hudExtra, setHudPolicy, views } from './manifest.client'
@@ -89,16 +89,34 @@ const hubUrl = matchCode
   ? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/match/${matchCode}`
   : undefined
 
-// --- Dev toggle: drape a VRM over the pawn to test the avatar retarget.
-//   ?avatar               → load public/avatar.vrm
-//   ?avatar=/mine.vrm     → load a specific file from public/
+// --- BODIES: skinned avatars, or the prim rig underneath them.
+//   ?avatars=off          → prims, for everything that has a skin
+//   ?avatars=on           → back to skins
+// Written THROUGH to the same key Settings → Graphics → Bodies drives, so a
+// URL and the menu cannot disagree — the shape `?gfx` uses. It is render-only
+// (both draw the same procedural pose off the same replicated state), so
+// unlike `?mode` it is legal in a match and needs no hub agreement.
+//
+// The measurement it exists for: an avatar has no distance LOD and cannot be
+// instanced — ~200 draw calls at horde 200 against ~1 for the prim pool. Sweep
+// it against `?mode=sandbox&horde=N` with ` open. It is also how ADR 0015's
+// dismemberment gets WATCHED, since a severed limb cannot travel on a welded
+// bone (that flag is sim state and stays a spawn param — this does not set it).
+const avatarsParam = q.get('avatars')
+if (avatarsParam === 'off' || avatarsParam === 'on') {
+  writeSetting(AVATARS_SETTING_KEY, avatarsParam === 'off' ? '1' : '0')
+  console.log(`[schizo] bodies: ${avatarsParam === 'off' ? 'prims' : 'avatars'} (?avatars)`)
+}
+
+// --- Dev toggle: drape a DIFFERENT VRM over the pawn to test the retarget.
+//   ?avatar               → the bundled pawn VRM (already the default)
+//   ?avatar=/mine.vrm     → a specific file from public/
 //   &scale=1.1            → uniform fit scale (proportion tuning)
 //   &faceYaw=3.14159      → extra yaw if the avatar faces the wrong way
 // The avatar retargets the SAME animation the prim rig computes, so walk /
 // run / jump / crouch / vault to see it across states. A missing/broken file
-// logs an error and falls back to the prim rig. No ?avatar = the PRIM pawn,
-// which is the default now — bare `?avatar` drapes the one bundled with the
-// pawn folder rather than a file from public/ that may not exist.
+// logs an error and falls back to the prim rig. This picks WHICH skin the pawn
+// wears; `?avatars=off` above decides whether skins are drawn at all.
 let worldViews = views
 if (q.has('avatar') && views.pawn) {
   const src = q.get('avatar') || PAWN_AVATAR.src

@@ -5,7 +5,31 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-23 (latest, branch `dhin`).** **The game has modes, and the live fps
+**2026-08-23, later (latest, branch `dhin`).** **Bodies are a switch, and the
+pawn wears its VRM.** Settings → Graphics → Bodies (or `?avatars=off`) turns
+every skin into the prim rig underneath it, on the NEXT FRAME in both
+directions — `AvatarSync` polls the key the way `render/audio.ts` polls its
+volumes, and the teardown is the one a despawn already took. Render-only by
+construction: both halves are posed by the same procedural animation off the
+same replicated state, so unlike the game mode this is legal in a match and
+needs no hub agreement. `AVATARS_SETTING_KEY` is exported from
+`@schizo/client` so content declares the setting against the string the
+renderer reads — one definition, where the audio volumes have two. Pinned by
+`site/test/avatar.test.ts` (off binds nothing and never fetches; on→off tears
+down live; off→on rebinds, which is the direction that breaks if `pending` is
+not cleared).
+
+The pawn's VRM is **on** now. The 2026-08-14 argument for prims — that an
+avatar hides the rig being worked on — was an argument for a toggle, not for
+shipping the game looking like its own debug view. `?avatar=/other.vrm` still
+picks which skin.
+
+**Measured:** 870 draw calls against 57 at `?mode=sandbox&horde=800`, flipped
+in one session. **The frame-time win is not established** — see "Open,
+measured" below; that A/B wants a focused window on real hardware, and I did
+not have one.
+
+**2026-08-23 (branch `dhin`).** **The game has modes, and the live fps
 sweep works again.** A mode owns the POPULATION layer and declares which HUD it
 wants (`content/modes/`, ADR 0042); `content/world/world.ts` keeps the map and
 ends in one `seedMode` call. Two modes: `survival` (the Director and its waves,
@@ -2945,27 +2969,42 @@ Settled machinery, documented where it lives — [ragdoll.md](docs/ragdoll.md),
   Part 2) — wound clutch, leg buckle, vehicle band, reaction identity, the
   mortal beat, the protect-the-head curl, and anticipation (arms up 4.69 m
   before an 8 m/s vehicle arrives). Measured headless; **none watched.**
-- **The stock pawn is the PRIM biped again; the VRM is off by default**
-  (2026-08-14). It is still bundled and one line away — `avatar: PAWN_AVATAR`
-  in `content/pawn/view.ts`, or bare `?avatar` on any tab, which now drapes the
-  pawn's own file rather than hunting `public/`. Off because the prim character
-  is what the rig, the doll, dismemberment and the get-up are all being built
-  against, and an avatar hides the thing being worked on — it also breaks
-  dismemberment outright (see below).
+- **The pawn wears its VRM, and prims are a SWITCH** (2026-08-23; it was
+  defaulted off on 2026-08-14). Settings → Graphics → Bodies, or
+  `?avatars=off`, turns every skin in the world back into the prim rig on the
+  next frame — the pawn and the horde together. The old default was right about
+  the problem and wrong about the remedy: the prim character is what the rig,
+  the doll, dismemberment and the get-up are built against, and an avatar hides
+  the thing being worked on — which is an argument for a toggle, not for
+  shipping the game looking like its own debug view. `?avatar=/other.vrm` still
+  picks WHICH skin the pawn wears.
 - **The VRM** (`content/pawn/body.vrm`) — swapped 2026-08-13 and **seen on
   screen 2026-08-14, in the menu's character portrait, before being defaulted
   off**. The previous "SeedonHusk" file is
   preserved byte-identical as `body-dhin.vrm`; the new file's ASSETS.md
   provenance row is deliberately BLANK and wants filling before the repo stops
   being private.
-- **A VRM would break dismemberment** (researched, not built): the retarget is
-  rotation-only, so a severed arm's bone rotates but stays on the shoulder,
-  and `replacedEntities` suppresses every prim so the fallen piece is drawn by
-  nobody. Avatars also have no distance LOD and cannot be instanced (~200 draw
-  calls at horde 200 vs ~1). `ViewDef.model` (GLB) is per-PART rigid binding
-  so it KEEPS dismemberment by construction. The path that gets both is the
-  reserved-and-empty `RigRenderer.skinnedBones` seam (schizo ADR 0024).
-  **A four-way choice was offered and deferred.**
+- **A VRM breaks dismemberment, and the Bodies switch is how you watch it
+  anyway**: the retarget is rotation-only, so a severed arm's bone rotates but
+  stays on the shoulder, and `replacedEntities` suppresses every prim so the
+  fallen piece is drawn by nobody. That is why every zombie ships with
+  `LIMB_DETACH` off. `?avatars=off` puts the prims back, which makes ADR 0015's
+  machinery observable for the first time — it does NOT set the flag, which is
+  sim state and stays a spawn param (`detach`), because a render setting
+  reaching a sim number is the desync `quality.view.ts` rule 1 forbids.
+  `ViewDef.model` (GLB) is per-PART rigid binding so it KEEPS dismemberment by
+  construction. The path that gets both is the reserved-and-empty
+  `RigRenderer.skinnedBones` seam (schizo ADR 0024). **A four-way choice was
+  offered and deferred.**
+- **Avatars cost 870 draw calls against the prim pool's 57**, measured live at
+  `?mode=sandbox&horde=800` by flipping the switch in one session (823
+  entities either way). That is the structural number and it is exact. **The
+  frame-time win is NOT established**: GPU ms in the same session read 80.5 /
+  6.8 / 70.9 / 22.7 against draw counts of 870 / 57 / 57 / 858 — uncorrelated,
+  in a browser tab that was being throttled, with fps sliding monotonically the
+  whole time. Either the readings are noise or the wall is elsewhere (the post
+  stack is full-screen, and the sim is carrying 11,676 bodies). **Owed to eyes:
+  the same A/B in a focused window.**
 - **Multiplayer is hardened through a live two-player arc** and the fixes are
   in [netcode.md](docs/netcode.md). The two worth remembering: the predictor
   must shift its in-flight history after every correction (un-shifted, a

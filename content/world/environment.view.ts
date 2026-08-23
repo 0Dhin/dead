@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import {
+  AVATARS_SETTING_KEY,
   defaultEnvironment,
   readSettingIndex,
   writeSetting,
@@ -286,6 +287,30 @@ export function environment(view: View): Environment {
       onSelect: (_i, option) => {
         if (isQualityName(option)) apply(option)
       },
+    },
+    {
+      /**
+       * BODIES — the skinned avatars, or the prim rig underneath them.
+       *
+       * A preset field would have been the tidier home and is the wrong one:
+       * the graphics tiers are a monotone ladder ("down is never dearer") and
+       * this is a knob you want to move ALONE, against a fixed tier, or the
+       * measurement it exists for is confounded by six other changes.
+       *
+       * It needs no `onSelect` work at all. `AvatarSync` polls the key each
+       * frame — the way `render/audio.ts` polls its volumes — so writing it is
+       * the whole action, and the switch lands on the next frame in both
+       * directions. `writeSetting` is done for us by the menu's control.
+       *
+       * The cost it exposes: an avatar has no distance LOD and cannot be
+       * instanced (~200 draw calls at horde 200 vs ~1). Sweep it against
+       * `?mode=sandbox&horde=N` with the ` sidebar open.
+       */
+      key: AVATARS_SETTING_KEY,
+      label: 'Bodies',
+      options: ['Avatars', 'Prims'],
+      initial: 0,
+      onSelect: () => {},
     },
   ]
 

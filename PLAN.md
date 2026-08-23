@@ -233,9 +233,16 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [x] **Variant TTK** — tanks/supers never dump on a headshot; normals lose the one-tap after wave 6; HP +4%/wave to 1.5×. Pinned by `site/test/variant-combat.test.ts`.
 - [x] **Three drops** — insta-kill, double damage, bullet-time. Walk-over orbs after wave 3. Same test file.
 - [x] **Plaza buildings** — car park + workshop + office, staged extra guns. Pinned by `site/test/buildings.test.ts`. Eyes still owed (drive the ramp, rest silhouette).
+- [x] **Bodies are a switch** — DONE: Settings → Graphics → Bodies, or
+      `?avatars=off`, swaps every skin for the prim rig live, in both
+      directions. Render-only, so it works in a match too. Pinned by
+      `site/test/avatar.test.ts`. **Eyes owed: the frame-time A/B** (draws are
+      870 vs 57; the fps win is unproven — see STATUS "Open, measured").
 - [ ] **Decide the zombie-model question.** A four-way choice was researched
       and deferred: a VRM breaks dismemberment, a GLB keeps it, and the
-      reserved `RigRenderer.skinnedBones` seam is the path that gets both.
+      reserved `RigRenderer.skinnedBones` seam is the path that gets both. The
+      Bodies switch does not settle it — it makes the cost of each side
+      measurable and lets ADR 0015's dismemberment finally be watched.
       → STATUS, "The pawn"
 - [ ] **Zombie vocalizations — the horde is silent.** The pawn has `hurt.wav`
       and the weapons fire/reload; a zombie has no groan, no swipe hit, no

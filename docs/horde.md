@@ -36,6 +36,17 @@ crosses the 16.7 ms tick budget between 240 and 400 packed zombies
 > The headless commands (`HORDE_BENCH=1 …`) were never affected. **No live row
 > in this document has been re-taken since the break**; treat them as dated
 > until somebody sweeps again.
+>
+> **The other live dial is `?avatars=off`** (Settings → Graphics → Bodies),
+> which swaps every skinned mesh for the prim rig on the next frame — no
+> reload, so it is a true same-session A/B. It is the biggest render lever
+> there is: **870 draw calls against 57** at `?mode=sandbox&horde=800`,
+> because an avatar has no distance LOD and cannot be instanced while the prim
+> pool is one instanced draw. Whether that buys FRAME TIME is unmeasured — the
+> first attempt was made in a throttled browser tab and the GPU-ms readings
+> did not correlate with the draw counts at all. If this document's headline
+> ("the sim is the wall, not the GPU") still holds at 800, the answer may be
+> *not much*, and that would be worth knowing before anyone optimises drawing.
 
 ### What already exists — do not rebuild these
 

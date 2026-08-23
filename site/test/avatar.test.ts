@@ -1,7 +1,7 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { AnimFlags, DEFAULT_MORPH, DT, LocalSequencer, Registry, SimWorld, box, deriveBodyDims, qIdent } from '@schizo/engine'
-import { AvatarSync, PrimPools, RigRenderer, clipFootPlant, clipOwnsPose, fitGearOffset, libToHumanoid, retargetLibClip, rotationOnlyClip, ZOMBIE_WALK_HYSTERESIS, type VrmLike } from '@schizo/client'
+import { AVATARS_SETTING_KEY, AvatarSync, PrimPools, RigRenderer, avatarsEnabled, clipFootPlant, clipOwnsPose, fitGearOffset, libToHumanoid, retargetLibClip, rotationOnlyClip, ZOMBIE_WALK_HYSTERESIS, type VrmLike } from '@schizo/client'
 import { pawnView } from '@schizo/body'
 import { registerAll } from './fixtures'
 
@@ -584,5 +584,147 @@ describe('clipOwnsPose', () => {
     expect(ZOMBIE_WALK_HYSTERESIS.on).toBeGreaterThan(0.3)
     expect(ZOMBIE_WALK_HYSTERESIS.off).toBeLessThan(0.2)
     expect(ZOMBIE_WALK_HYSTERESIS.on).toBeGreaterThan(ZOMBIE_WALK_HYSTERESIS.off)
+  })
+})
+
+/**
+ * THE BODIES SWITCH — skinned avatars, or the prim rig underneath them.
+ *
+ * The prim rig is drawn ALWAYS; an avatar's only structural act is to add its
+ * entity to `rig.replacedEntities`, which zero-scales the prims it is standing
+ * in for. So "prim mode" is not a second render path — it is the absence of
+ * that suppression, and these tests assert exactly that rather than counting
+ * meshes.
+ *
+ * It is read from localStorage every frame (the way `render/audio.ts` reads
+ * its volumes) because a setting is a plain key with no change event, and
+ * polling is what makes the menu toggle land on the next frame instead of the
+ * next reload. That is worth a live test in both directions: the bug this
+ * shape prevents is a switch that only works one way, which reads as "the
+ * toggle is broken" the second time anybody touches it.
+ */
+describe('the bodies switch', () => {
+  const KEY = `schizo.setting.${AVATARS_SETTING_KEY}`
+  let store: Map<string, string>
+  const stubStorage = (): void => {
+    store = new Map()
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+      },
+    })
+  }
+
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis as object, 'localStorage')
+  })
+
+  it('reads the key, and treats anything but a stored Prims as on', () => {
+    stubStorage()
+    // ABSENT IS ON. A fresh profile has never opened the menu, and defaulting
+    // a cosmetic switch to the cheap-but-wrong-looking option would ship the
+    // game looking like its own debug view.
+    expect(avatarsEnabled(), 'absent should read as on').toBe(true)
+    store.set(KEY, '0')
+    expect(avatarsEnabled(), "index 0 is 'Avatars'").toBe(true)
+    store.set(KEY, '1')
+    expect(avatarsEnabled(), "index 1 is 'Prims'").toBe(false)
+  })
+
+  it('survives having no storage at all', () => {
+    // A sandboxed iframe THROWS on access rather than returning null, and the
+    // headless test runner has no localStorage either — so the unguarded
+    // version would take the whole renderer down on the first frame.
+    Reflect.deleteProperty(globalThis as object, 'localStorage')
+    expect(avatarsEnabled(), 'no storage should read as on').toBe(true)
+  })
+
+  it('binds nothing while it is off, and the prims are left drawing', async () => {
+    stubStorage()
+    store.set(KEY, '1')
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    let loads = 0
+    const avatars = new AvatarSync(scene, views, rig, async () => {
+      loads++
+      return makeFakeVrm()
+    })
+
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    for (let t = 0; t < 20; t++) {
+      world.step()
+      rig.frame(world, 1, DT)
+      avatars.frame(world, DT, null)
+    }
+    await new Promise((r) => setTimeout(r, 0))
+    avatars.frame(world, DT, null)
+
+    // Not merely hidden — never FETCHED. The point of prim mode is that the
+    // skinned meshes and their draw calls do not exist, so a version that
+    // loaded them and set `visible = false` would measure almost the same and
+    // be useless for the thing this switch is for.
+    expect(loads, 'a VRM must not even load while bodies are prims').toBe(0)
+    expect(rig.replacedEntities.has(pawn), 'the prim body must keep drawing').toBe(false)
+  })
+
+  it('tears down live when switched off, and rebinds when switched back on', async () => {
+    stubStorage()
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const avatars = new AvatarSync(scene, views, rig, async () => makeFakeVrm())
+
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    const settle = async (): Promise<void> => {
+      for (let t = 0; t < 20; t++) {
+        world.step()
+        rig.frame(world, 1, DT)
+        avatars.frame(world, DT, null)
+      }
+      await new Promise((r) => setTimeout(r, 0))
+      world.step()
+      rig.frame(world, 1, DT)
+      avatars.frame(world, DT, null)
+    }
+
+    await settle()
+    expect(rig.replacedEntities.has(pawn), 'should have bound with the switch on').toBe(true)
+    const bound = scene.children.length
+
+    // OFF — the same teardown a despawn takes, on the very next frame.
+    store.set(KEY, '1')
+    avatars.frame(world, DT, null)
+    expect(rig.replacedEntities.has(pawn), 'the prim body must come back').toBe(false)
+    expect(scene.children.length, 'the skinned mesh must leave the scene').toBeLessThan(bound)
+
+    // ON — and this is the direction that breaks if `pending` is not cleared
+    // in the teardown: the reserve would still name this entity, the bind loop
+    // would skip it forever, and the switch would work exactly once.
+    store.set(KEY, '0')
+    await settle()
+    expect(rig.replacedEntities.has(pawn), 'it must bind again after coming back on').toBe(true)
   })
 })

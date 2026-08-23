@@ -8,15 +8,24 @@ import avatarUrl from './body.vrm?url'
 import { ACTION_EQUIP } from './entity'
 
 /**
- * This world's pawn: the stock prim-bone biped.
+ * This world's pawn: the stock prim-bone biped, wearing the bundled VRM.
  *
- * **The VRM is off by default.** It is still here, still bundled, and still one
- * line from being back — `avatar: PAWN_AVATAR` in the export below, or `?avatar`
- * on any tab. It is off because the prim character is what this game is being
- * built against right now: the rig, the doll, dismemberment and the get-up all
- * pose PRIM BONES, and an avatar draped over them hides the thing being worked
- * on. (It also breaks dismemberment outright — the retarget is rotation-only,
- * so a severed arm's bone rotates but stays on the shoulder. See STATUS.)
+ * **The VRM is ON, and the reason it used to be off is now a setting.** It was
+ * off because the prim character is what the game is built against — the rig,
+ * the doll, dismemberment and the get-up all pose PRIM BONES, and an avatar
+ * draped over them hides the thing being worked on. That argument was right
+ * and it was an argument for a SWITCH, not for a default: the player should
+ * see the character, and whoever is debugging the rig should be one toggle
+ * from the bones. Settings → Graphics → Bodies (or `?avatars=off`) does that
+ * now, for the pawn and the horde together, and it takes effect on the next
+ * frame rather than at the next reload.
+ *
+ * What that costs, stated plainly: with an avatar bound, a severed limb cannot
+ * travel — the retarget is rotation-only, so the bone rotates but stays on the
+ * shoulder, and `replacedEntities` suppresses the prim that would have shown
+ * the piece. This is why every zombie in the kit ships with `LIMB_DETACH` off.
+ * The pawn declares no detach behaviour of its own, so nothing regresses here;
+ * ADR 0015's machinery is watched in prim mode.
  *
  * The avatar retargets the SAME procedural animation the prim rig computes —
  * walk, vault, flinch, ragdoll and the get-up all come along, because they are
@@ -51,10 +60,12 @@ export default {
   // because it is the line a game deletes: drop it and hang, vault and
   // wallrun leave the bundle, not just the behaviour.
   rig: { ...base.rig!, moves: STOCK_MOVES },
-  // No `avatar` — see the header. Add `avatar: PAWN_AVATAR` to drape the VRM
-  // back over the prim bones (they still pose either way; the avatar only
-  // changes what DRAWS). `scale`/`faceYaw` are the same knobs
-  // `?avatar&scale=&faceYaw=` exposes — tune with the URL, then bake them here.
+  // The VRM, draped over the prim bones — which still pose either way; an
+  // avatar only changes what DRAWS. Turning bodies to prims is a render
+  // setting (Settings → Graphics → Bodies), not an edit here: this line says
+  // the pawn HAS a skin, and the switch says whether skins are drawn.
+  // `?avatar=/other.vrm&scale=&faceYaw=` still overrides the file per tab.
+  avatar: PAWN_AVATAR,
   audio: {
     hurt: { src: hurtUrl, refDistance: 5, volume: 0.75, onAction: FLINCH_IDS },
     equip: { src: equipUrl, refDistance: 4, volume: 0.7, onAction: ACTION_EQUIP },
