@@ -1,4 +1,5 @@
 import { pawnView } from '@schizo/body'
+import type { ViewDef } from '@schizo/client/def'
 import { STOCK_MOVES } from '@schizo/client/moves'
 import { AnimAction, FLINCH_OCTANTS, FLINCH_ZONES } from '@schizo/engine'
 import hurtUrl from './hurt.wav?url'
@@ -80,4 +81,4 @@ export default {
       },
     },
   ],
-}
+} satisfies ViewDef

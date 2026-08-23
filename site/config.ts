@@ -20,7 +20,7 @@ export const NET: 'solo' | 'match' = 'solo'
  * constant is stale — edit sim code, run check, paste. (Replaces the old
  * codegen-time worldHash.)
  */
-export const CONTENT = 'ea6ea11bc3d2bd59'
+export const CONTENT = '089d9eb42eceeb12'
 
 /** World seed for the solo/local sim. */
 export const SEED = 7

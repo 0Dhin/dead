@@ -1,6 +1,6 @@
 import { box, cylinder, qAxisAngle } from '@schizo/engine'
 import type { ViewDef } from '@schizo/client/def'
-import { BLACK, BLACK_DEEP, STEEL, STEEL_DARK, TORCH_TINT, WeaponFlags } from '../kit'
+import { BLACK, BLACK_DEEP, STEEL, STEEL_DARK, TORCH_TINT } from '../kit'
 import { ACTION_FIRE, ACTION_RELOAD } from './entity'
 import fireUrl from './fire.wav?url'
 import reloadUrl from './reload.wav?url'

@@ -199,7 +199,7 @@ export function padVerbAt(x: number, y: number): PadVerb | null {
 
 export interface PadLayout {
   readonly jump: Rect
-  readonly lights: Rect
+  readonly crouch: Rect
   readonly interact: Rect
   readonly slotNext: Rect
   readonly aim: Rect
