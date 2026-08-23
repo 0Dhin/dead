@@ -692,6 +692,17 @@ export function applyPost(
   // the surfaces are. It goes in after AO (fog hanging in the air is not
   // occluded by a screen-space term measured on surfaces) and before bloom,
   // so a bright shaft blooms like any other bright thing.
+  //
+  // NO SKY MASK HERE, deliberately — an earlier version gated the add on
+  // "depth ≈ far plane = sky" and that was doubly wrong. The raw depth buffer
+  // is hyperbolic (near 0.05 / far 2000), so depth > 0.99 is everything closer
+  // than ~5 m: the mask killed most of the beam AND printed a hard mask edge
+  // the denoise blur smeared into another line. The real fix for scattering
+  // reaching the sky lives at the SOURCE — the volume's edge fade
+  // (VOL_EDGE_FADE_M in volumetric.view.ts), which empties the air before any
+  // box face can truncate it. The march stops at scene depth anyway
+  // (`depthNode`), so a sky pixel marches through air the edge fade has
+  // already emptied and adds zero on its own.
   if (q.volumetric && vol !== null) {
     color = asVec4(color.add(vol.buildNode(view, asFloat(scenePass.getTextureNode('depth')))))
   }

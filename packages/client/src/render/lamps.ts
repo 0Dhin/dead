@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { qRotate, type Q4, type SimWorld, type V3 } from '@schizo/engine'
+import { qAxisAngle, qMul, qRotate, type Q4, type SimWorld, type V3 } from '@schizo/engine'
 import type { LampBeam, Views } from '../def'
 import { sampleBodyPose, type PrimPools } from './pools'
 
@@ -82,13 +82,17 @@ export class LampSync {
         const on =
           (g.when.possessed === true && ent.possessedBy !== null) ||
           ((g.when.flag ?? 0) & ent.animFlags) !== 0
+        // A carried light that tracks the eyes (LampBeam.lookPitch) reads the
+        // holder's replicated aim pitch — the same value the bone overlay uses,
+        // so the beam and the head it is mounted on agree about where "up" is.
+        const look = g.beam?.lookPitch ? ent.aimPitch * g.beam.lookPitch : 0
         for (const part of g.parts) {
           const bodyId = ent.partIds.get(part)
           const rec = bodyId !== undefined ? world.bodies.get(bodyId) : undefined
           if (!rec) continue
           if (!want.has(rec.id)) want.set(rec.id, rec.color) // seed with base
           if (on) want.set(rec.id, g.color)
-          if (g.beam) this.beam(ent.id, `${gi}:${part}`, on && !this.worn.has(ent.id), g, rec, alpha)
+          if (g.beam) this.beam(ent.id, `${gi}:${part}`, on && !this.worn.has(ent.id), g, rec, alpha, look)
         }
       }
       for (const [bodyId, color] of want) {
@@ -104,7 +108,9 @@ export class LampSync {
     }
   }
 
-  /** Park (or extinguish) one lamp part's real light for this frame. */
+  /** Park (or extinguish) one lamp part's real light for this frame. `look`
+   *  is the LampBeam.lookPitch-scaled aim pitch — 0 for every beam that does
+   *  not ask to track the eyes. */
   private beam(
     entId: number,
     key: string,
@@ -112,6 +118,7 @@ export class LampSync {
     g: { color: number; beam?: LampBeam },
     rec: Parameters<typeof sampleBodyPose>[0],
     alpha: number,
+    look = 0,
   ): void {
     if (!this.scene) return // headless (tests): the tint half still runs
     const b = g.beam ?? {}
@@ -187,8 +194,14 @@ export class LampSync {
     // of the beam pointing where the truck used to be.
     sampleBodyPose(rec, alpha, this.sPos, this.sQuat)
     const rot: Q4 = [this.sQuat.x, this.sQuat.y, this.sQuat.z, this.sQuat.w]
-    const off = qRotate(rot, b.offset ?? BEAM_OFFSET)
-    const dir = qRotate(rot, b.dir ?? BEAM_DIR)
+    // Look-tracking beams (LampBeam.lookPitch) add the scaled aim pitch about
+    // X — +x tips an upright bone BACK (overlays.ts), and the body frame is
+    // authored upright, so the same sign tips the beam up with a look up.
+    const pitched = look
+      ? qMul(rot, qAxisAngle([1, 0, 0], look))
+      : rot
+    const off = qRotate(pitched, b.offset ?? BEAM_OFFSET)
+    const dir = qRotate(pitched, b.dir ?? BEAM_DIR)
     light.position.set(this.sPos.x + off[0], this.sPos.y + off[1], this.sPos.z + off[2])
     const reach = b.distance ?? BEAM_DISTANCE
     light.target.position.set(

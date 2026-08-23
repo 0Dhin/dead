@@ -4,6 +4,7 @@ import type { Node, UniformNode } from 'three/webgpu'
 import {
   Fn,
   cameraPosition,
+  float,
   mx_fractal_noise_float,
   pass,
   screenCoordinate,
@@ -132,6 +133,26 @@ const VOL_NOISE_AMOUNT = 0.6
 const VOL_DRIFT = 0.35
 const VOL_CHURN = 0.05
 
+/**
+ * EDGE FADE — scattering must reach zero BEFORE the volume's own walls.
+ *
+ * The box is finite (VOL_SIZE × VOL_TOP) and the march is truncated at its
+ * faces. Wherever the density is still lit at a face, that face prints as a
+ * straight horizontal seam: the top edge of the far wall projects high in the
+ * sky, the bottom edge just under the horizon — two lines across the frame,
+ * crisp at fullscreen/native resolution and on mobile, invisible in a small
+ * window (the blur eats them). Found as "these lines only show fullscreen".
+ *
+ * A height smoothstep already zeroes the TOP face honestly; nothing did that
+ * for the four SIDE faces, whose density is full right up to ±35 m. So each
+ * horizontal distance from the camera gets the same treatment: density ramps
+ * out over `EDGE_FADE_M` approaching any wall, so every ray exits through air
+ * that has already scattered to nothing. The fade is by CAMERA-relative XZ
+ * radius (a square max(), not a circle — the box is square), so it reads the
+ * same whichever way you face.
+ */
+const VOL_EDGE_FADE_M = 12
+
 // ---------------------------------------------------------------------------
 
 export interface Volumetrics {
@@ -193,7 +214,16 @@ export function makeVolumetrics(view: View): Volumetrics {
     // …and clear the air immediately in front of the camera, so your own
     // beam stops veiling the thing it is lighting (see VOL_NEAR_CLEAR).
     const near = p.distance(cameraPosition).smoothstep(VOL_NEAR_CLEAR, VOL_NEAR_FULL)
-    return height.mul(banks).mul(near).mul(density)
+    // EDGE FADE (see VOL_EDGE_FADE_M): square XZ distance from the camera to
+    // each side wall — half the box minus |dx|/|dz| — ramped out over the last
+    // `VOL_EDGE_FADE_M` metres. Without it a side face truncates lit air and
+    // prints its edge as a straight seam across the sky/horizon. The box rides
+    // the camera in XZ only (see `update`), so camera-relative is world-correct.
+    const rel = p.sub(cameraPosition).abs()
+    const edge = float(VOL_SIZE / 2)
+      .sub(rel.x.min(rel.z))
+      .smoothstep(0, VOL_EDGE_FADE_M)
+    return height.mul(banks).mul(near).mul(edge).mul(density)
   })
 
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(VOL_SIZE, VOL_TOP, VOL_SIZE), material)
