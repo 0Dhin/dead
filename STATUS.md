@@ -5,7 +5,36 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-19, evening (latest, branch `main`).** **The plaza has buildings.**
+**2026-08-23 (latest, branch `dhin`).** **The game has modes, and the live fps
+sweep works again.** A mode owns the POPULATION layer and declares which HUD it
+wants (`content/modes/`, ADR 0042); `content/world/world.ts` keeps the map and
+ends in one `seedMode` call. Two modes: `survival` (the Director and its waves,
+the default and the only thing a match runs) and `sandbox` (a fixed field, no
+Director, no round card). Picked with `?mode=` or Settings → Gameplay, which
+writes the choice and reloads — the population authority is decided once at
+boot, as hosting a match already was. Pinned by `site/test/modes.test.ts` (one
+authority per mode; sandbox places its exact count and every body carries
+`band`; the field grows as √n; `horde` still reaches the Director as its
+ceiling).
+
+**What this fixes is a measurement, not a toggle.** `?horde=N` had been dead
+above ~61 since ADR 0036 made `target` a ceiling and `ffcd6ea` deleted the
+static field — so `docs/horde.md`'s live sweep gate and `quality.view.ts`'s
+whole preset ordering rested on a command that silently measured the shipped
+hundred. The field is restored from `ffcd6ea` with its three load-bearing
+properties intact (`DENSITY_REF` pinned independent of the count, radius as √n,
+`band` on every body); the spelling is now `?mode=sandbox&horde=N`. **No live
+row in `docs/horde.md` has been re-taken**, and this has NOT been watched on
+hardware — the sweep is the thing that needs eyes.
+
+**Found while correcting a doc comment:** the menu ships five tabs and the
+legibility guard was mirroring a stale `TABS = 4`, so Multiplayer landed past a
+test written to trip on exactly that. One combination in the whole sweep is
+under the floor — 640×480 at a 200 px inset, 45 px against 48. Narrow, real,
+and older than this change; the extent is now pinned rather than hidden, and
+PLAN §3 carries the remedy.
+
+**2026-08-19, evening (branch `main`).** **The plaza has buildings.**
 Three warehouse-grammar shells sit at the inner spawn ring so the thinned
 horde does not leave an empty tarmac: a 3-level open car park at
 `[-56, 0, 22]` (columns + 15 % switchback, L1 underside 2.9 — clear of the

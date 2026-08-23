@@ -24,6 +24,19 @@ crosses the 16.7 ms tick budget between 240 and 400 packed zombies
 
 ## Part 1 — Where we are (measured 2026-08-12, all reproducible)
 
+> **The live half of "reproducible" was broken between 2026-08-18 and
+> 2026-08-23, and is fixed.** `ffcd6ea` deleted the static field, and ADR 0036
+> had already turned `?horde` into a Director ceiling early waves never reach —
+> so every `?horde=N` command in this document silently measured the shipped
+> hundred instead of N, and the live rows below could not be re-taken at all.
+> The field is back as a game mode
+> ([ADR 0042](decisions/0042-a-game-mode-declares-its-world-and-its-hud.md)):
+> the spelling is `?mode=sandbox&horde=N`, and it places N.
+>
+> The headless commands (`HORDE_BENCH=1 …`) were never affected. **No live row
+> in this document has been re-taken since the break**; treat them as dated
+> until somebody sweeps again.
+
 ### What already exists — do not rebuild these
 
 The horde stack is real and layered; read these before touching
@@ -351,7 +364,7 @@ Knobs: `HORDE_SCENE` (rest|crush|approach|dynamic|driving|all) · `HORDE_N` ·
 | rest 800 | 13.66 | 12.85 | far field untouched, as predicted |
 | dynamic 200 | 10.73 | 10.56 | — |
 
-Watched live at `?horde=200` on hardware: a deliberately gathered crush of
+Watched live at `?horde=200` on hardware (that spelling predates ADR 0042; it is `?mode=sandbox&horde=200` now): a deliberately gathered crush of
 37 within 6 m ran **sim 7.1 ms** with **9 awake dolls and 1 mid-windup** (the
 ADR 0012 budgets holding), bodies drawn correctly, and it **killed the
 player** — legible, not defanged. Goldens byte-identical throughout.
@@ -619,7 +632,7 @@ price. Engine ADR required — this changes what a far zombie IS.
 
 *Measure:* at-rest 800 from 15.0 → **≤ 6 ms** headless (Rapier's step
 was 39 % of the patched profile; most walkers leave it); the live
-`?horde=N` sweep at 800 holds 60 fps standing. *Feel gates:* driving
+`?mode=sandbox&horde=800` sweep holds 60 fps standing. *Feel gates:* driving
 through a far pack still bowls them (promotion beats the bumper);
 shooting a far walker still staggers it.
 
@@ -690,7 +703,7 @@ boot), so the live sweep is owed.
 
 ### The original Phase 5 plan, for reference
 
-Only after Phases 1–3, and only if the live `?horde=N` sweep says
+Only after Phases 1–3, and only if the live `?mode=sandbox&horde=N` sweep says
 render is the wall again (the GPU never passed 8 ms at 800 in the last
 sweep; do not optimize on instinct — this repo retracted "render is
 the bigger half" once already):
@@ -800,12 +813,12 @@ A/Bs — the machine drifts between sittings, so never compare across them):
 | population | placed once | **maintained**: cap + pending flow, retire behind / arrive unseen, waves marked, four-state pacing | 2,000+ nominal | counts-in-sectors still open (phase 2 leftover) |
 | navigation | straight lines | **flow field** (ADR 0013), arrival-around-the-warehouse pinned | proc-gen-derived | met for one-world scale; portals when kilometres |
 | render, hidden bodies | 2,800 writes + full uploads + ~200 draws/pass | **once + dirty-tracked + `visible=false`** | — | fps effect UNWATCHED (window hidden all session) |
-| live, `?horde=200`, night | 52 fps standing (beam off), earlier session | — | 60 sustained through a BuildUp | **OWED: the live sweep** |
+| live, `?mode=sandbox&horde=200`, night | 52 fps standing (beam off), earlier session | — | 60 sustained through a BuildUp | **OWED: the live sweep** |
 | witnessed spawn pop-in | — | distance-gated (52–78 m, fog at 25) | zero under hunting | needs eyes |
 | wire per hibernating zombie | 65 B | **~32 B, and only to clients near it** | interest-managed | phase 6 LANDED (ADR 0028): per-client interest + the v8 quantized single part. Measured −33 % bytes/client at two players 170 m apart |
 
 **Phase 6 pre-flight** — what "test everything" should cover live before
-multiplayer work begins: the `?horde=N` fps sweep with the sidebar; the
+multiplayer work begins: the `?mode=sandbox&horde=N` fps sweep with the sidebar; the
 Director played (endlessness, no witnessed spawns, the relax valley); the
 loiter's look (a crowd at rest vs statues — `REST_MIN`/`REST_JITTER` are
 the dials); waves routing around the warehouse; a boost drive-through

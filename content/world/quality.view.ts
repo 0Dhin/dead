@@ -11,17 +11,24 @@
  *     numbers is a desync, and a desync announces itself as a divergent world
  *     minutes later rather than as an error (D5, N4). `?horde=N` is
  *     deliberately not here, and is refused outright in a match for the same
- *     reason. The test pins the exact key set: growing this record is a
- *     failing test until someone has thought about which side of that line
- *     the new key falls on.
+ *     reason — as is the game mode, which is chosen before the world exists
+ *     rather than toggled inside it (ADR 0042). The test pins the exact key
+ *     set: growing this record is a failing test until someone has thought
+ *     about which side of that line the new key falls on.
  *  2. **Down is never dearer.** Every numeric falls (or holds) as you step
  *     down and every feature turns off; a preset that made something more
  *     expensive on the way down would be a preset nobody can use to escape.
  *
- * The costs behind the ordering, measured on real hardware at `?horde=200`
- * (`content/world/world.ts` has the sweep; the world SHIPS 100 since this
- * stack landed): sim 6.4 / rig 2.1 / GPU 4.0 ms. The GPU has room and the CPU
- * does not, which is why every lever here is a GPU lever.
+ * The costs behind the ordering, measured on real hardware at 200 bodies
+ * (sim 6.4 / rig 2.1 / GPU 4.0 ms): the GPU has room and the CPU does not,
+ * which is why every lever here is a GPU lever.
+ *
+ * ⚠ **Re-take that sweep before trusting the ordering.** It was measured with
+ * a static field that `ffcd6ea` deleted, and for a while afterwards there was
+ * no way to reproduce it at all — `?horde=200` had quietly become a Director
+ * ceiling that early waves never reach. The instrument is back as a game mode
+ * (ADR 0042); the command is now `?mode=sandbox&horde=200`, with ` for the
+ * fps / draws / gpu readout. The numbers above have not been re-taken since.
  */
 
 /** Cheapest first — this order IS the ordering the monotonicity rule is

@@ -15,6 +15,16 @@
  */
 
 import { isHandheld, readSettingIndex, writeSetting, type SettingSpec } from '@schizo/client'
+// Through the modes category's DOOR (`kit.view`), never `modes/kit` directly —
+// the folder is the unit portability is defined over (P1/P3), and that file is
+// what a sibling may reach.
+import {
+  DEFAULT_MODE,
+  MODE_IDS,
+  MODE_KEY,
+  MODE_OPTIONS,
+  MODE_PARAM,
+} from '../../modes/kit.view'
 import type { ActionMap, DeviceKind } from '@schizo/client'
 import { KEY, resetAll, settings, setBool, setNum } from './store.view'
 
@@ -191,6 +201,50 @@ const restoreGroup = (action: SettingAction): Group => ({
   actions: [action],
 })
 
+/**
+ * GAMEPLAY — the run itself. One row today: which game mode a fresh world
+ * seeds (ADR 0042). The category was built and marked empty long before it had
+ * anything in it, which is the reason this is a group and not a new tab.
+ *
+ * PICKING RELOADS, and that is the design rather than a shortcut. Which
+ * population owns the world is decided once, at boot, before `createApp` has
+ * built anything — the same reason hosting a match reloads instead of
+ * hot-swapping a live world onto a hub: "a reload takes a second and uses the
+ * path every player already takes" (ADR 0029,
+ * `content/ui/menu/multiplayer.view.ts`). Switching a live world's population
+ * authority mid-run would be a second way to start a mode — the one that runs
+ * rarely and breaks quietly.
+ *
+ * STATELESS, like every control here. The pick is read back out of storage
+ * each time, because `buildSettings` runs from a thunk the shell re-invokes
+ * several times a second and anything held in a closure is gone by the next
+ * frame — the trap `choiceFromSpec` above documents at length.
+ *
+ * The mode is written to storage AND put in the URL. Either alone would do on
+ * a good day; both means the reload lands in the right mode even where the
+ * write is swallowed (a sandboxed iframe, a locked profile — `writeSetting`
+ * is best-effort by design), and a pasted link still beats what was remembered.
+ */
+const gameplayGroups: readonly Group[] = [
+  {
+    label: 'Mode',
+    controls: [
+      {
+        kind: 'choice',
+        id: 'gameplay.mode',
+        label: 'Game mode',
+        options: MODE_OPTIONS,
+        get: () => readSettingIndex(MODE_KEY, MODE_IDS.length, MODE_IDS.indexOf(DEFAULT_MODE)),
+        set: (i) => {
+          const id = MODE_IDS[i] ?? DEFAULT_MODE
+          writeSetting(MODE_KEY, String(i))
+          location.assign(`${location.origin}/?${MODE_PARAM}=${id}`)
+        },
+      },
+    ],
+  },
+]
+
 export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Category[] {
   const restoreSettings = restoreGroup({
     id: 'resetSettings',
@@ -305,7 +359,7 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
     {
       id: 'gameplay',
       label: 'Gameplay',
-      empty: 'No gameplay options yet.',
+      groups: gameplayGroups,
     },
     {
       id: 'graphics',

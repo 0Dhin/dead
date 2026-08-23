@@ -1,10 +1,21 @@
 # The game mode — what a run of *dead* is
 
-*Proposal, 2026-08-18; amended 2026-08-19. **The wave system described in §1
-is now built** (ADR 0036); the generator and the fuel clock are not. A starting
-point to argue
+*Proposal, 2026-08-18; amended 2026-08-19 and 2026-08-23. **The wave system
+described in §1 is now built** (ADR 0036); the generator and the fuel clock are
+not. A starting point to argue
 with, not a spec. No number below is a measurement unless it names the doc
 that took it.*
+
+**Where this lands now.** There is a seam for it:
+[ADR 0042](decisions/0042-a-game-mode-declares-its-world-and-its-hud.md) made a
+game mode a declared thing in `content/modes/` — a mode owns the population
+layer and declares which HUD it wants, and the world, the site and the HUD never
+learn its name. LAST LIGHT is the next mode to land there, alongside the two
+that exist (`survival`, the shipped game; `sandbox`, a fixed crowd with no
+waves). That changes none of the design below, and it removes the "where would
+this even go" question from §7's table: the generator, the fuel clock and the
+mode's own UI hang off `content/modes/<mode>/` and the `ModeUi` declaration.
+§10's three gates still come first, and none of them is code.
 
 **The pitch.** One to six players hold a generator through an endless,
 escalating siege. The generator's fuel is the run's clock, and the only way
@@ -35,7 +46,7 @@ is the end of the run.
 are not building a wave system" and described the Director as L4D's four-state
 machine maintaining pressure by arrival rate — which is what it was when this
 was written. It is now discrete rounds with a quota, a clear and a breather
-([ADR 0036](docs/decisions/0036-a-wave-is-a-quota-and-a-clear.md)), and the
+([ADR 0036](decisions/0036-a-wave-is-a-quota-and-a-clear.md)), and the
 pacing machine survives underneath deciding how FAST a wave's quota arrives.
 
 So the mode's remaining question is smaller than it was: the wave index, the
