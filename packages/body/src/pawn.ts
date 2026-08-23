@@ -25,7 +25,7 @@ import { pawnTakeHit } from './damage'
 import { PAWN_FILTER, PAWN_GROUP, dollJoints, dollParts } from './muscle'
 import { dollCrash, dollStagger, driveDoll } from './doll'
 import { DOLL_GROUP, DOLL_STAGGER_FILTER } from './muscle'
-import { PLAYER_SLOTS, resetForSeat, state, type PlayerState } from './state'
+import { ANIM_LIGHT, PLAYER_SLOTS, resetForSeat, state, type PlayerState } from './state'
 import { driveHang, driveLedgeCatch, driveMantle, driveVaultEngage, driveWallrunActive, driveWallrunEngage } from './moves'
 import { runGrab, runInteract, runSlots, runWield } from './abilities'
 
@@ -748,7 +748,7 @@ export function pawnEntity(
           // reveals the stumble for its whole duration (the flinch envelope
           // alone is too short for a 1.25 s stagger).
           (st.doll.stagger > 0 ? AnimFlags.STAGGER : 0) |
-          (st.light ? 1 << 8 : 0),
+          (st.light ? ANIM_LIGHT : 0),
         inp.pitch,
       )
       // One-shot emote on the rising edge — a fire-and-forget action the rig

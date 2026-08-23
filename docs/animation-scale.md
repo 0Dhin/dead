@@ -1,9 +1,9 @@
 # Authored motion and the horde — how they coexist, and in what order
 
-*Plan, 2026-08-23. **Nothing here is built.** §1 is what we have, measured;
-§2 is the one idea the rest hangs off; §3–4 are the design; §5 is the phased
-plan and §6 is what must not break. Every number names where it came from, and
-an estimate says so.*
+*Plan, 2026-08-23. **Phases 1, 2 and 4 have landed; 0, 3 and 5 have not** —
+each phase in §5 says which. §1 is what we have, measured; §2 is the one idea
+the rest hangs off; §3–4 are the design; §6 is what must not break. Every
+number names where it came from, and an estimate says so.*
 
 **The question this doc answers.** We want authored animation AND hundreds of
 zombies, and those pull in opposite directions: authored motion wants a skinned
@@ -32,14 +32,16 @@ three clip *formats*, which is what we have today.
   world is an instance in ONE `InstancedMesh`. There is no skeleton, so there
   is no palette, so there is nothing to make per-character.
 
-MEASURED, `?mode=sandbox&horde=800`, one session, 823 entities either way
-(STATUS 2026-08-23): **870 draw calls with avatars against 57 without.**
+MEASURED, `?mode=sandbox&horde=800`, one session, 823 entities either way:
+**870 draw calls with avatars against 57 without** — and 112 against 57 once
+the avatar LOD in §5 phase 4 landed.
 
-⚠ **The frame-time cost of that is NOT established.** GPU ms in the same
-session read 80.5 / 6.8 / 70.9 / 22.7 against draw counts of 870 / 57 / 57 /
-858 — uncorrelated, in a throttled browser tab. This repo has already retracted
-one performance thesis ("render is the bigger half") and half-retracted its
-replacement. **Phase 0 exists because of that.**
+**And the frame-time cost, measured later on real hardware** (sandbox,
+~100 bodies, HIGH): avatars on 30 fps, prims 120. The panel read sim 10.0 ms ×2
+· rig 2.7 · avatars 7.0 · gpu 10.1, of a 35.9 ms frame — not one villain but
+three, which is why `?gfx=low` moved it by only ~5 fps. The avatar pass has
+since come down to ~3.2 ms (phase 1). A crush drops to 30 fps with prims TOO,
+which is the sim and not this document's subject.
 
 ### The assets, counted (2026-08-23, parsing the GLB headers)
 
@@ -53,9 +55,10 @@ replacement. **Phase 0 exists because of that.**
 zombie-relevant** (`ZombieWalk`, `ZombieWalk2`, `ZombieWalkFwdLoop`,
 `ZombieIdleLoop`, `ZombieRise`, `ZombieYell`, `ZombieScratch`, `Death`,
 `HitChest`, `HitHead`, `Crawl`, `TiredHunched`). Their rotation tracks total
-**19,706 keyframes** — **308 KB as float32 quaternions, 154 KB quantised.**
+**19,706 keyframes across all 56 nodes**; the bake keeps 24 of those nodes and
+lands at **319 KB of readable TypeScript**, measured (§5 phase 2).
 
-**That is the whole argument in two numbers: 6.9 MB of GLB carrying 308 KB of
+**That is the whole argument in two numbers: 6.9 MB of GLB carrying ~300 KB of
 motion we actually want, in a format only one consumer can read.**
 
 ### What already scales, and must not be broken
@@ -70,11 +73,10 @@ motion we actually want, in a format only one consumer can read.**
   every 2nd to 50 m, every 4th beyond, staggered by entity id, IK and probes
   dropped in the far band. MEASURED: `rig.frame` at 200 costs 2.1 ms with a
   `lodCenter` and 23.4 ms without; 7.0 ms at 800.
-- **`AvatarSync` has none of that.** No distance band, no stride, no
-  visibility gate, and `frustumCulled = false` on every object
-  (`avatar.ts:1198`), so every avatar is submitted in the main pass and every
-  shadow pass. A body at 60 m whose rig re-poses every 4th frame still pays a
-  full 23-bone retarget, humanoid update and spring solve every frame.
+- **`AvatarSync` had none of that, and now does** (phases 1 and 4): it strides
+  on the rig's own band, drops skins past 50 m, and culls what is off screen.
+  It used to pay a full 23-bone retarget, humanoid update and spring solve
+  every frame for a body at 60 m whose rig re-posed once in four.
 - **`fogNear` is 25 m** (`content/world/environment.view.ts:149`) — which is
   what makes a distance swap cheap to hide.
 
@@ -159,8 +161,8 @@ which is an art call, not a performance one.
 
 What C genuinely buys is **CPU**: it replaces per-bone pose work with one
 `(clipId, time)` pair per instance. That matters because the CPU is the wall —
-`rig.frame` is 7.0 ms at 800, and `performance.md` records the frame's CPU half
-at 7–12 ms while the GPU has never passed 8.1 ms. But **B buys the same CPU
+`rig.frame` is 7.0 ms at 800, and `performance.md`'s measured GPU never passes
+~5.5 ms while the CPU half runs 7–12. But **B buys the same CPU
 without any assets**, and horde-procgen's A3 estimates up to ~7 ms/frame at 800
 for it.
 
@@ -180,8 +182,9 @@ Ordered by what gates what. Each phase says what DONE means.
 Re-take the live rows in `docs/horde.md`, which have not been re-taken since the
 `?horde` break was fixed.
 
-**Done:** we know whether 870 draw calls costs frame time, and how much, on real
-hardware. Every phase below is a guess until this exists.
+**Partly done, off the plan:** the fps half was answered on real hardware —
+avatars 30, prims 120 at ~100 bodies (§1). What is still owed is the `gpuMs`
+half at 800, and the re-taken `docs/horde.md` rows.
 
 ### ~~Phase 1 — stop the waste~~ — **LANDED 2026-08-23** (the CPU half)
 
@@ -199,8 +202,8 @@ hardware. Every phase below is a guess until this exists.
    `scene.traverse` per avatar per frame to set a boolean that is true for at
    most one entity in the world.
 
-Pinned by `site/test/avatar.test.ts` — a near avatar updates every frame, a
-body at 200 m updates ~1 frame in 4, and the banked dt sums to the elapsed
+Pinned by `site/test/avatar.test.ts` — a near avatar updates every frame, one
+at 35 m updates every other frame, and the banked dt sums to the elapsed
 span (minus at most one stride still in the bank, which is the mechanism
 working rather than a leak). Goldens unmoved: without a `lodCenter` every band
 is 0, which is the full-rate path.
@@ -247,7 +250,7 @@ ones stop costing GPU (landed in code, owed on eyes).
 `blueprint.test.ts`):
 
 ```bash
-CLIP_BAKE_OUT=content/creatures/clips.ts npx vitest run site/test/clip-bake.test.ts
+CLIP_BAKE_OUT=content/creatures/clip-table.ts npx vitest run site/test/clip-bake.test.ts
 ```
 
 MEASURED output: **12 clips × 24 bones, 319 KB of readable TypeScript** against
@@ -268,13 +271,13 @@ that `animlib.glb` still contains every clip we bake from and still names the
 bones the consumers map through. A checked-in table whose provenance has
 silently changed is otherwise unnoticeable.
 
-**The table itself is deliberately NOT checked in yet.** 319 KB of generated
-data with no reader is dead weight — in the repo and in the CONTENT stamp. It
-gets baked in phase 3, by the first consumer, at exactly the clips that
-consumer needs.
+**Only what a consumer needs gets baked.** Generated data with no reader is
+dead weight, in the repo and in the CONTENT stamp alike, so `clip-table.ts`
+holds exactly one clip today — the scratch, for phase 3. Reproduce it with
+`CLIP_BAKE_ONLY='VRM|ZombieScratch@43'`.
 
-**The bank is a library, not a leftover.** Twelve of 116 are baked; the other
-104 are *unbaked*, not rejected — there is a pistol set, a sword set, emotes,
+**The bank is a library, not a leftover.** One of 116 is baked; the other
+115 are *unbaked*, not rejected — there is a pistol set, a sword set, emotes,
 sitting and driving loops in there, and this game plausibly wants several
 later. Verified: **all 116 bake cleanly today** at 24 bones each. Taking one is
 a line in `WANTED` and a re-bake — no new tooling, no new format, no decision
@@ -286,9 +289,10 @@ That is why `animlib.glb` **stays in the repo as source art** (`ASSETS.md`)
 even after nothing fetches it at runtime. Being in the repo and being shipped
 to the browser are different questions; only the second one is a frame cost.
 
-**Done:** the tool exists and is pinned (landed). The tables land with their
-first reader; the GLB leaves the BUNDLE when the last runtime reader of it
-does, and stays in the repo regardless.
+**Done:** the tool exists and is pinned, and the GLB has LEFT THE BUNDLE —
+content no longer declares `attackClips`, so the 7 MB `?url` import is gone and
+the build went **38 MB → 31 MB**. It stays in the repo as source art. The
+tables land with their first runtime reader.
 
 ### Phase 3 — the acting tier · *the gameplay win*
 
@@ -320,8 +324,8 @@ falsifiable: pushing the SOURCE REST through the mapping must land on the
 doll's `REST` — if the basis change is right, rest maps to rest.
 
 The scratch, as an authored `Pose` timeline `qNlerp`'d over `drivePose()`'s
-result and written to the motors — the shape `doll.ts` already uses three times
-for clutch, brace and grab. Exit on a physical condition, not a tick count.
+result and written to the motors — the shape `doll.ts` already uses for clutch
+and brace (grab is the other shape: an absolute target that overrides it). Exit on a physical condition, not a tick count.
 
 This is **content altitude**: `@schizo/body` exports `track`, `applyPose` and
 `drivePose`, and `zombie-brain.ts:413` already calls `driveDoll` itself with the

@@ -105,9 +105,9 @@ const hubUrl = matchCode
 // (both draw the same procedural pose off the same replicated state), so
 // unlike `?mode` it is legal in a match and needs no hub agreement.
 //
-// The measurement it exists for: an avatar has no distance LOD and cannot be
-// instanced — ~200 draw calls at horde 200 against ~1 for the prim pool. Sweep
-// it against `?mode=sandbox&horde=N` with ` open. It is also how ADR 0015's
+// The measurement it exists for: a skinned mesh cannot be instanced, so every
+// avatar in view is its own draw where the whole prim pool is one. Sweep it
+// against `?mode=sandbox&horde=N` with ` open. It is also how ADR 0015's
 // dismemberment gets WATCHED, since a severed limb cannot travel on a welded
 // bone (that flag is sim state and stays a spawn param — this does not set it).
 const avatarsParam = q.get('avatars')

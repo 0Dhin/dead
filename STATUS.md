@@ -5,74 +5,59 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-23, later (latest, branch `dhin`).** **Bodies are a switch, and the
-pawn wears its VRM.** Settings → Graphics → Bodies (or `?avatars=off`) turns
-every skin into the prim rig underneath it, on the NEXT FRAME in both
-directions — `AvatarSync` polls the key the way `render/audio.ts` polls its
-volumes, and the teardown is the one a despawn already took. Render-only by
-construction: both halves are posed by the same procedural animation off the
-same replicated state, so unlike the game mode this is legal in a match and
-needs no hub agreement. `AVATARS_SETTING_KEY` is exported from
-`@schizo/client` so content declares the setting against the string the
-renderer reads — one definition, where the audio volumes have two. Pinned by
-`site/test/avatar.test.ts` (off binds nothing and never fetches; on→off tears
-down live; off→on rebinds, which is the direction that breaks if `pending` is
-not cleared).
+**2026-08-23 (latest, branch `dhin`).** **The game has modes, bodies are a
+switch, and the avatar finally has an LOD.**
 
-The pawn's VRM is **on** now. The 2026-08-14 argument for prims — that an
-avatar hides the rig being worked on — was an argument for a toggle, not for
-shipping the game looking like its own debug view. `?avatar=/other.vrm` still
-picks which skin.
-
-**Measured:** 870 draw calls against 57 at `?mode=sandbox&horde=800`, flipped
-in one session. **The frame-time win is not established** — see "Open,
-measured" below; that A/B wants a focused window on real hardware, and I did
-not have one.
-
-**2026-08-23 (branch `dhin`).** **The game has modes, and the live fps
-sweep works again.** A mode owns the POPULATION layer and declares which HUD it
-wants (`content/modes/`, ADR 0042); `content/world/world.ts` keeps the map and
-ends in one `seedMode` call. Two modes: `survival` (the Director and its waves,
-the default and the only thing a match runs) and `sandbox` (a fixed field, no
+**Modes.** A mode owns the POPULATION layer and declares which HUD it wants
+(`content/modes/`, ADR 0042); `content/world/world.ts` keeps the map and ends
+in one `seedMode` call. Two of them: `survival` (the Director and its waves —
+the default, and the only thing a match runs) and `sandbox` (a fixed field, no
 Director, no round card). Picked with `?mode=` or Settings → Gameplay, which
-writes the choice and reloads — the population authority is decided once at
-boot, as hosting a match already was. Pinned by `site/test/modes.test.ts` (one
-authority per mode; sandbox places its exact count and every body carries
-`band`; the field grows as √n; `horde` still reaches the Director as its
-ceiling).
+writes the choice and reloads, because the population authority is decided once
+at boot. Pinned by `site/test/modes.test.ts`: one authority per mode, sandbox
+places its exact count with `band` on every body, the field grows as √n.
 
-**What this fixes is a measurement, not a toggle.** `?horde=N` had been dead
-above ~61 since ADR 0036 made `target` a ceiling and `ffcd6ea` deleted the
-static field — so `docs/horde.md`'s live sweep gate and `quality.view.ts`'s
-whole preset ordering rested on a command that silently measured the shipped
-hundred. The field is restored from `ffcd6ea` with its three load-bearing
-properties intact (`DENSITY_REF` pinned independent of the count, radius as √n,
-`band` on every body); the spelling is now `?mode=sandbox&horde=N`. **No live
-row in `docs/horde.md` has been re-taken**, and this has NOT been watched on
-hardware — the sweep is the thing that needs eyes.
+This restores a MEASUREMENT, not a toggle. `?horde=N` had been dead above ~61
+since ADR 0036 made `target` a ceiling and `ffcd6ea` deleted the static field,
+so `docs/horde.md`'s sweep gate and `quality.view.ts`'s whole preset ordering
+rested on a command that silently measured the shipped hundred. The spelling is
+now `?mode=sandbox&horde=N`. **No live row in `docs/horde.md` has been
+re-taken.**
 
-**A review pass over the day found two bugs that would have shipped, and one
-that already had.** Turning the pawn's VRM on exposed a hole in an absolute
-rule: `replacedEntities` suppresses every prim, and `AvatarSync` separately
-collapses the VRM's arms in first person while wielding — so neither backend
-drew a hand and a first-person gun floated unheld. The avatar now declares the
-frames it has vacated (`RigRenderer.avatarYieldedArms`) and the rig re-enables
-its viewmodel exceptions for exactly those. Latent since `FP_WIELD_HIDE`
-landed; only reachable under `?avatar` until the pawn got a skin by default.
-Separately, the Settings → Gameplay row rebuilt its URL from `location.origin`
-and dropped the whole query string, so picking a mode inside a match threw the
-match code away — it now replaces one key and keeps the rest, and the row is
-absent in a match because the hub owns the mode there.
+**Bodies.** Settings → Graphics → Bodies (or `?avatars=off`) turns every skin
+into the prim rig underneath it on the NEXT FRAME in both directions —
+`AvatarSync` polls the key the way `render/audio.ts` polls its volumes.
+Render-only by construction, so unlike the mode it is legal in a match. The
+pawn's VRM is **on** now: the 2026-08-14 argument for prims was an argument for
+a toggle, not for shipping the game looking like its own debug view.
 
-**Already shipped, not fixed here:** the zombie scratch clip cannot start (see
-PLAN §3) — `driveClips` is gated on a state only `driveClips` can set.
+**The avatar LOD** (docs/animation-scale.md phases 1 and 4). It strides on the
+rig's own distance bands, tears the skin down past 50 m with 8 m of hysteresis,
+and is frustum-culled against a sphere that follows the body rather than the
+bind-pose bounds it used to be culled by — which is why culling was off
+entirely before. **870 draws → 112** at `?mode=sandbox&horde=800`, same 823
+entities, against the prim pool's 57.
 
-**Found while correcting a doc comment:** the menu ships five tabs and the
-legibility guard was mirroring a stale `TABS = 4`, so Multiplayer landed past a
-test written to trip on exactly that. One combination in the whole sweep is
-under the floor — 640×480 at a 200 px inset, 45 px against 48. Narrow, real,
-and older than this change; the extent is now pinned rather than hidden, and
-PLAN §3 carries the remedy.
+**Clips are a key table now, not a GLB.** `site/test/clip-bake.test.ts` (opt-in,
+like `blueprint.test.ts`) turns any of `animlib.glb`'s 116 clips into
+TypeScript; `content/creatures/clip.ts` is the sim-domain sampler all three
+future consumers share. One clip is baked so far. Nothing declares
+`attackClips` any more, so the 6.9 MB bank stopped shipping — **build 38 MB →
+31 MB**.
+
+**Where the frame actually goes**, measured on real hardware at ~100 bodies:
+avatars 30 fps against prims 120, and at 30 the panel reads sim 10.0 ms ×2 ·
+rig 2.7 · avatars 7.0 · gpu 10.1. **No single villain** — which is why `?gfx=low`
+moves it by ~5 fps, and why a crush drops to 30 with prims too. The HUD grew
+the rows that say so (sim / rig / avatars / cpu, with `×N` when the fixed-step
+accumulator runs more than once).
+
+**Known gaps.** The 50 m swap and the frustum culling have **NOT been watched on
+a screen** — headless GPU is SwiftShader and lies about both. One menu
+combination is under the legibility floor: 640×480 at a 200 px inset, 45 px
+against 48; narrow, real, older than this change, and pinned rather than hidden
+(PLAN §3 carries the remedy). The zombie scratch clip cannot start —
+`driveClips` is gated on a state only `driveClips` sets (PLAN §3).
 
 **2026-08-19, evening (branch `main`).** **The plaza has buildings.**
 Three warehouse-grammar shells sit at the inner spawn ring so the thinned
@@ -3012,15 +2997,13 @@ Settled machinery, documented where it lives — [ragdoll.md](docs/ragdoll.md),
   construction. The path that gets both is the reserved-and-empty
   `RigRenderer.skinnedBones` seam (schizo ADR 0024). **A four-way choice was
   offered and deferred.**
-- **Avatars cost 870 draw calls against the prim pool's 57**, measured live at
-  `?mode=sandbox&horde=800` by flipping the switch in one session (823
-  entities either way). That is the structural number and it is exact. **The
-  frame-time win is NOT established**: GPU ms in the same session read 80.5 /
-  6.8 / 70.9 / 22.7 against draw counts of 870 / 57 / 57 / 858 — uncorrelated,
-  in a browser tab that was being throttled, with fps sliding monotonically the
-  whole time. Either the readings are noise or the wall is elsewhere (the post
-  stack is full-screen, and the sim is carrying 11,676 bodies). **Owed to eyes:
-  the same A/B in a focused window.**
+- **The avatar draw cost is bounded now** — 112 against the prim pool's 57 at
+  `?mode=sandbox&horde=800`, down from 870 before the LOD landed. The GPU-ms
+  readings taken alongside those draw counts (80.5 / 6.8 / 70.9 / 22.7) are
+  **noise** and should not be cited: they were taken in a throttled tab with
+  fps sliding monotonically, and they do not correlate with the draws at all.
+  The frame-time question was answered later and elsewhere (see the latest
+  entry): the render half is real but smaller than the sim half.
 - **Multiplayer is hardened through a live two-player arc** and the fixes are
   in [netcode.md](docs/netcode.md). The two worth remembering: the predictor
   must shift its in-flight history after every correction (un-shifted, a

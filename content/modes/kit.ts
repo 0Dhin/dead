@@ -4,33 +4,20 @@ import { seedSurvival } from './survival'
 
 /**
  * GAME MODES — who owns the population, declared rather than named
- * (ADR 0042; the pattern is ADR 0005's, one altitude up).
+ * (ADR 0042). A category module beside the folders, not inside one, for the
+ * reason `creatures/waves.ts` gives about itself (P3).
  *
- * A CATEGORY MODULE, beside the folders rather than inside one, for the reason
- * `creatures/waves.ts` gives about itself: a round is a fact about the match,
- * and a mode is a fact about the RUN — one altitude above that, and
- * cross-category (it reaches creatures, ui and world at once). P3 says shared
- * content machinery lives beside the folders, and P1 makes the wrong place
- * fail.
+ * THE SPLIT THIS FILE HOLDS: `content/world/world.ts` owns the GROUND, which
+ * is the same under every mode. A mode owns exactly the POPULATION layer —
+ * who is out there, and who decides how many.
  *
- * THE SPLIT THIS FILE EXISTS TO HOLD. `content/world/world.ts` owns the
- * GROUND — ground, platform, buildings, guns, loot, truck. Every mode plays on
- * the same map, so none of that may live in a mode. A mode owns exactly the
- * POPULATION layer: who is out there, and who decides how many.
+ * EXACTLY ONE MODE SEEDS, and a mode is either director-driven or hand-placed,
+ * never both. Two authorities over one population is what the old bootstrap
+ * horde was deleted for; `site/test/modes.test.ts` pins it.
  *
- * MUTUALLY EXCLUSIVE, and that is the whole safety property. Exactly one mode
- * seeds, and a mode is either director-driven or hand-placed, never both.
- * `ffcd6ea` deleted the hand-placed field because running it UNDER a director
- * "inflated census counts and hid wave progress" — two authorities over one
- * population. The field is back (`sandbox.ts`) with the director switched off
- * instead of fought, which is the arrangement that removal was really asking
- * for. `site/test/modes.test.ts` pins it.
- *
- * NOBODY DOWNSTREAM LEARNS A MODE'S NAME. `bootstrap` calls `seed`; the HUD
- * reads a declared policy (`kit.view.ts`). Adding a third mode is a file and a
- * registry line — never an `if` in the world, the site, or the HUD. That is
- * ADR 0005's lesson: the driver that names its states grows a dozen scattered
- * exclusion predicates and the feature stops being droppable.
+ * NOBODY DOWNSTREAM LEARNS A MODE'S NAME. `bootstrap` calls `seed`, the HUD
+ * reads a declared policy (`kit.view.ts`), so a third mode is a file and a
+ * registry line rather than an `if` in three places.
  */
 
 /**

@@ -106,7 +106,7 @@ const DOUBLE_TAP_MS = 300
  * rolls a few pixels, and the travel test must forgive that without forgiving
  * an actual drag, which leaves the radius inside the first frames of one.
  */
-const TAP_MS = 400
+export const TAP_MS = 400
 const TAP_SLOP_PX = 16
 
 /**
@@ -310,7 +310,6 @@ export class TouchSticks {
   private lastLookTapAt = Number.NEGATIVE_INFINITY
   private lastEndAt = Number.NEGATIVE_INFINITY
 
-
   /**
    * The left thumb as a stick, each axis −1..1, in the SAME sense as a
    * gamepad's: −Y is forward (screen-up), +X is right. That correspondence is
@@ -344,7 +343,7 @@ export class TouchSticks {
   /** Action ids the combat pad is currently holding. */
   get holding(): ReadonlySet<string> {
     if (!this.usePad) return this.padHeld
-    // ponytail: AIM is a toggle, FIRE is a mark. Coupling them made ADS
+    // AIM is a toggle, FIRE is a mark. Coupling them made ADS
     // unplayable — you could not look without emptying the mag.
     if (this.aimLatched && !this.padHeld.has('aim')) {
       const out = new Set(this.padHeld)

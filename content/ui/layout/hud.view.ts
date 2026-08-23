@@ -174,13 +174,13 @@ export function padCells(): Record<(typeof CLUSTER_VERBS)[number], Rect> {
   const dy = FACE_SPAN / 2 + 1
   const yRow = dy - PAD_REACH
   return {
-      slotNext: rect(dx - half, yRow - half, face, face),
-      // Xbox diamond: X on the LEFT, B on the RIGHT.
-      interact: rect(dx - PAD_REACH - half, dy - half, face, face),
-      crouch: rect(dx + PAD_REACH - half, dy - half, face, face),
-      jump: rect(dx - half, dy + PAD_REACH - half, face, face),
-      aim: rect(pad, yRow - PAD_AIM / 2, PAD_AIM, PAD_AIM),
-    }
+    slotNext: rect(dx - half, yRow - half, face, face),
+    // Xbox diamond: X on the LEFT, B on the RIGHT.
+    interact: rect(dx - PAD_REACH - half, dy - half, face, face),
+    crouch: rect(dx + PAD_REACH - half, dy - half, face, face),
+    jump: rect(dx - half, dy + PAD_REACH - half, face, face),
+    aim: rect(pad, yRow - PAD_AIM / 2, PAD_AIM, PAD_AIM),
+  }
 }
 
 export function padVerbAt(x: number, y: number): PadVerb | null {

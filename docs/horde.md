@@ -51,14 +51,16 @@ crosses the 16.7 ms tick budget between 240 and 400 packed zombies
 >
 > **The other live dial is `?avatars=off`** (Settings → Graphics → Bodies),
 > which swaps every skinned mesh for the prim rig on the next frame — no
-> reload, so it is a true same-session A/B. It is the biggest render lever
-> there is: **870 draw calls against 57** at `?mode=sandbox&horde=800`,
-> because an avatar has no distance LOD and cannot be instanced while the prim
-> pool is one instanced draw. Whether that buys FRAME TIME is unmeasured — the
-> first attempt was made in a throttled browser tab and the GPU-ms readings
-> did not correlate with the draw counts at all. If this document's headline
-> ("the sim is the wall, not the GPU") still holds at 800, the answer may be
-> *not much*, and that would be worth knowing before anyone optimises drawing.
+> reload, so it is a true same-session A/B. A skinned mesh cannot be instanced,
+> so each avatar in view is its own draw where the whole prim pool is one:
+> **870 draws against 57** at `?mode=sandbox&horde=800` before the avatar LOD
+> landed, **112 against 57** after it (same 823 entities).
+>
+> It DOES buy frame time, and more than the draw counts suggested: measured on
+> real hardware at ~100 bodies, avatars 30 fps against prims 120. But the
+> headline holds — at that fps the panel read sim 10.0 ms ×2 against avatars
+> 7.0, so the render half was the *smaller* of the two costs, and a crush drops
+> to 30 fps with prims too. See [animation-scale.md](animation-scale.md).
 
 ### What already exists — do not rebuild these
 

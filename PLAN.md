@@ -257,11 +257,11 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       requires `attackLive`, which requires `inst.playing === 'attack'` — and
       that is set ONLY inside `driveClips`. The state cannot bootstrap, and the
       else-branch resets `playing` every frame. So `VRM|ZombieScratch` never
-      plays, `driveClips`/`fadeTo`/`bindClips` and their helpers are unreachable
-      (~150 lines), and `content/animlib.glb` (6.9 MB) is fetched and retargeted
-      for nothing. Do not fix it in place — animation-scale.md §5 phase 2/3
-      replaces it with a key table driving the muscles, which is the shape that
-      lets a shove interrupt the swipe.
+      plays and `driveClips`/`fadeTo`/`bindClips` are unreachable (~150 lines).
+      The 7 MB bundle cost is already gone — content stopped declaring
+      `attackClips`, so nothing fetches the bank at runtime. What is left is
+      deleting the unreachable code, and that waits on phase 3: the bake's
+      retarget may want `retargetLibClip`/`libToHumanoid`, in the same block.
 - [ ] **The tab strip has no plan for a fifth tab.** Multiplayer landed past a guard that was mirroring a stale count; at 640×480 with a 200 px header inset the tabs are 45 px against a 48 px legibility floor. The remedy the strip's author named is abbreviated labels or a scrolling row. Extent pinned by `site/test/ui-layout.test.ts`.
 - [x] **Variant TTK** — tanks/supers never dump on a headshot; normals lose the one-tap after wave 6; HP +4%/wave to 1.5×. Pinned by `site/test/variant-combat.test.ts`.
 - [x] **Three drops** — insta-kill, double damage, bullet-time. Walk-over orbs after wave 3. Same test file.
@@ -269,8 +269,8 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [x] **Bodies are a switch** — DONE: Settings → Graphics → Bodies, or
       `?avatars=off`, swaps every skin for the prim rig live, in both
       directions. Render-only, so it works in a match too. Pinned by
-      `site/test/avatar.test.ts`. **Eyes owed: the frame-time A/B** (draws are
-      870 vs 57; the fps win is unproven — see STATUS "Open, measured").
+      `site/test/avatar.test.ts`. Measured since: avatars 30 fps against prims
+      120 at ~100 bodies, and 112 draws against 57 once the LOD landed.
 - [ ] **Decide the zombie-model question.** A four-way choice was researched
       and deferred: a VRM breaks dismemberment, a GLB keeps it, and the
       reserved `RigRenderer.skinnedBones` seam is the path that gets both. The

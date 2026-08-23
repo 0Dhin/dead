@@ -47,7 +47,6 @@ export interface Clip {
 
 export const CLIPS: Readonly<Record<string, Clip>> = CLIP_TABLE
 
-export type ClipName = keyof typeof CLIP_TABLE
 
 /** Every bone this clip animates. Stable order (the bake writes them sorted by
  *  the source's channel order), so a consumer may cache an index against it. */

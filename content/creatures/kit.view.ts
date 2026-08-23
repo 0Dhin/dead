@@ -28,11 +28,11 @@ import { SEVER_PARTS, pawnView } from '@schizo/body'
 import { AnimAction, AnimFlags } from '@schizo/engine'
 import type { ViewDef } from '@schizo/client/def'
 import { CORPSE_LINGER, LIMB_LINGER, fadeAt } from './corpse'
+import type { ZombieSpeedRow } from './speeds'
 
 import attack1Url from './attack1.mp3?url'
 import deathUrl from './death.mp3?url'
 import hurtUrl from './hurt.mp3?url'
-import attackLibUrl from '../animlib.glb?url' // portable-ok: scratch one-shot for every zombie variant
 
 /** The flinch block (ids 8..31) — one hurt sound answers any of them. */
 const FLINCH_IDS = Array.from({ length: 24 }, (_, i) => AnimAction.FLINCH_BASE + i)
@@ -227,7 +227,7 @@ export interface ZombieSkin {
    * The sim keeps owning HOW FAST; this only says what that speed should LOOK
    * like. Lunge lands past run, which buys the sprint punch on the windup.
    */
-  speeds: { SHAMBLE_SPEED: number; LURCH_SPEED: number }
+  speeds: Pick<ZombieSpeedRow, 'SHAMBLE_SPEED' | 'LURCH_SPEED'>
 }
 
 /**
@@ -267,7 +267,12 @@ export function zombieView(skin: ZombieSkin): ViewDef {
     // The animlib bank as ATTACK ONE-SHOTS only: the mixer plays ZombieScratch
     // on the landed swipe and owns the pose for its ~1.2 s; walk/idle/rise/
     // death stay procedural (procgen gait, ragdoll). See AvatarSync.driveClips.
-    avatar: { src: skin.avatarUrl, attackClips: attackLibUrl },
+    // NO `attackClips`. The mixer path they fed cannot start — `driveClips` is
+    // gated on a state only `driveClips` sets (PLAN §3) — so the bank was
+    // fetched, retargeted and never played, and its `?url` import put 7 MB in
+    // the deploy, 18% of the build. `content/animlib.glb` stays in the repo as
+    // source art for the bake (ASSETS.md); it just stops shipping.
+    avatar: { src: skin.avatarUrl },
     audio: {
       // Swipe landed — the brain fires triggerAnim(1) when the windup completes.
       attack: { src: attack1Url, refDistance: 8, volume: 0.8, onAction: 1 },

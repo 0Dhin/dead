@@ -41,9 +41,9 @@ many — and declares which HUD it wants
 ([ADR 0042](decisions/0042-a-game-mode-declares-its-world-and-its-hud.md)).
 The map is not a mode's to place.
 
-1. `content/modes/<name>.ts` — export a `seed(s, total)` that spawns
+1. `content/modes/<name>.ts` — export a `seed<Name>(s, total)` that spawns
    whatever owns the population. It gets the submitter and an
-   already-defaulted count.
+   already-defaulted count; the `MODES` entry is what names it `seed`.
 2. Register it: add the id to `MODE_IDS` and a `MODES` entry in
    `content/modes/kit.ts`.
 3. `content/modes/kit.view.ts` — a `MODE_LABEL` (the settings row builds

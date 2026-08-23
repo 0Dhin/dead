@@ -105,7 +105,8 @@ in the encoder — the settled-tail trim needed an explicit corrective.
   COSTS.
 - Graphics presets (`content/world/quality.view.ts`) change what the frame
   costs by design, so a perf claim has to name the tier it was taken at.
-  Sweep with `?gfx=off|low|medium|high` alongside `?horde=N`.
+  Sweep with `?gfx=off|low|medium|high` alongside `?mode=sandbox&horde=N`
+  (a bare `?horde` is only the Director's ceiling in survival — ADR 0042).
 
 ### The two headless benches (opt-in, `HORDE_BENCH=1`)
 

@@ -766,7 +766,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const playerEyePos = (alpha: number): V3 => {
     const rec = playerId !== null ? world.bodies.get(bodyIdOf(playerId, 0)) : undefined
     if (!rec) return [0, 2, 8]
-    // ponytail: first person sits in the VRM neck hole setup() cut, then
+    // First person sits in the VRM neck hole setup() cut, then
     // a little forward to the eyes. The prim eye is on the capsule, so
     // looking down saw the outside of the chest.
     const head = fpActive && playerId !== null ? rig.avatarBones.get(playerId)?.get('head') : undefined

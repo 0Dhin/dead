@@ -110,7 +110,6 @@ let directorId: number | null = null
 export type HudPolicy = ModeUi
 
 let policy: HudPolicy = { wave: true }
-export const hudPolicy = (): HudPolicy => policy
 export const setHudPolicy = (p: HudPolicy): void => {
   policy = p
 }

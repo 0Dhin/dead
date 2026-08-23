@@ -54,6 +54,17 @@ export interface Held {
   anchor: V3
 }
 
+/**
+ * The chest-lamp bit on `animFlags`, above the eight `AnimFlags` occupy.
+ *
+ * LOCAL ONLY, and it cannot be otherwise today: `AnimFlags` fills the wire's
+ * byte exactly (8 of 8, `packages/engine/src/entity/def.ts`), so this bit lives
+ * in the owning client's own frame and is dropped on the way to a replica.
+ * Another player's headlamp is therefore invisible to everyone else until that
+ * field widens. One definition so the setter and the view cannot drift.
+ */
+export const ANIM_LIGHT = 1 << 8
+
 export interface PlayerState {
   /** The pawn's tuning: it rides script state so move/ability modules read it
    *  without signature churn. Identical on every replica, so
@@ -138,7 +149,7 @@ export interface PlayerState {
   flying: boolean
   /** Toggled crouch intent — flips on each CROUCH press, cleared by jump/fly. */
   crouching: boolean
-  /** Chest flashlight latch — F / pad B. AnimFlags bit 8 (local; u8 wire drops it). */
+  /** Chest flashlight latch — F / pad B. Surfaced as {@link ANIM_LIGHT}. */
   light: boolean
   /** Eased physical crouch 0..1 (drives the capsule fold + sink); gated by headroom on the way up. */
   crouchAmt: number

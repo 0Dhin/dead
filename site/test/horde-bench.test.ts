@@ -55,13 +55,13 @@ import { defs } from '../manifest.sim'
  *    front rank. The pair brackets the band: `approach` is the all-visible
  *    worst case, `arc` is the shipped case the depth estimate serves.
  *
- * THE POPULATION IS LIVE IN THREE OF THE FIVE SCENES. `rest`, `dynamic` and
- * `driving` go through `bootstrap`, which spawns the Director — so bodies
- * retire and respawn inside the measured window and "rest 800" means "800
- * MAINTAINED", not "the 800 that were placed". `crush` and `approach`
- * hand-spawn without one. The `zombies` / `hib` / `rag` columns exist so that
- * is visible: a count that does not match N is the first thing to explain,
- * and reading it is how a 5x regression was eventually caught.
+ * NO SCENE RUNS A DIRECTOR. `rest`, `dynamic` and `driving` go through
+ * `bootstrap` in SANDBOX (see `build`); the rest hand-spawn. So the population
+ * is placed once and stays placed, and "rest 800" means the 800 that were
+ * placed — which is what a bench wants and was NOT true before ADR 0042. The
+ * `zombies` / `hib` / `rag` columns exist so that is visible: a count that does
+ * not match N is the first thing to explain, and reading it is how a 5x
+ * regression was eventually caught.
  *
  * READ THE NUMBERS AS RATIOS, not as frames. This is node, and the browser has
  * measured ~0.55-0.65x of these ms; what carries across is the shape of the

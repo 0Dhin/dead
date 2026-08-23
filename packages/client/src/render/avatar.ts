@@ -107,40 +107,29 @@ export function avatarFitScale(vrmHeight: number, manualScale = 1, bodyHeight = 
 /**
  * THE AVATARS SWITCH — off draws the PRIM rig instead of the skinned mesh.
  *
- * Exported so content declares the setting against the same string this file
- * reads. The framework cannot import content, so the alternative is the string
- * written twice — which is what the audio volumes do, and what a rename would
- * silently break. One definition, imported from `@schizo/client`.
+ * Exported so content declares the setting against the string this file reads;
+ * the framework cannot import content, and the alternative is the name written
+ * twice, which is what the audio volumes do.
  *
- * RENDER-ONLY, and that is what makes it legal as a per-client setting at all
- * (`content/world/quality.view.ts`, rule 1): the prim rig and the avatar are
- * posed by the SAME procedural animation off the same replicated state, so
- * this changes what draws and nothing the sim reads. Two players on different
- * settings see the same fight. Contrast the game mode, which had to be a world
- * seed for exactly the opposite reason (ADR 0042).
+ * RENDER-ONLY, which is what makes it legal as a per-client setting at all
+ * (`content/world/quality.view.ts`, rule 1): both halves are posed by the same
+ * procedural animation off the same replicated state, so two players on
+ * different settings see the same fight. The game mode had to be a world seed
+ * for exactly the opposite reason (ADR 0042).
  *
- * Why it earns a switch: an avatar has no distance LOD and cannot be
- * instanced — ~200 draw calls at horde 200, against ~1 for the prim pool. It
- * is the largest single GPU lever in the game and, until this existed, the
- * only one with no way to measure it. It is also the only way to WATCH
- * dismemberment (ADR 0015): a severed limb cannot travel on a bone welded to
- * its parent, which is why every zombie in the kit ships with `LIMB_DETACH`
- * off. Turning bodies to prims does not turn that flag on — that is sim state
- * and stays a spawn param.
+ * Why it is worth having, and what it measured: docs/animation-scale.md.
+ *
+ * It does NOT turn dismemberment on. `LIMB_DETACH` is sim state and stays a
+ * spawn param; prims only make ADR 0015's result visible.
  *
  * Stored as a choice INDEX over `['Avatars', 'Prims']`, so `'1'` is prims and
  * anything else — including absent — is avatars.
  */
 export const AVATARS_SETTING_KEY = 'gfx.avatars'
 
-/** Read once per frame, the way `render/audio.ts` reads its volumes: a
- *  setting is a plain localStorage key with no change event, so polling it is
- *  what makes the menu toggle land on the very next frame.
- *
- *  Through `readSetting` rather than rebuilding `schizo.setting.` here —
- *  a third hand-built copy of that prefix is exactly what this file's own
- *  docblock criticises the audio volumes for, and it already swallows the
- *  throw a sandboxed iframe raises. */
+/** Polled per frame, like `render/audio.ts`'s volumes: a setting is a plain
+ *  localStorage key with no change event, so polling is what makes the menu
+ *  toggle land on the next frame rather than the next reload. */
 export function avatarsEnabled(): boolean {
   return readSetting(AVATARS_SETTING_KEY) !== '1'
 }
@@ -183,26 +172,16 @@ const AVATAR_STRIDE_FAR = 4
  * THE AVATAR DISTANCE LOD — past this, a body draws as the prim rig it has
  * been posing all along (docs/animation-scale.md §5 phase 4).
  *
- * This is the lever that stops draw calls scaling with horde size. A skinned
- * mesh cannot be instanced — its pose lives in a bone palette, which is a
- * bound resource, so N characters in N poses need N draws. MEASURED at
- * `?mode=sandbox&horde=800`: 870 draw calls with avatars against 57 without.
- * The prim rig has no palette at all (every bone is an instance of a box in
- * one shared `InstancedMesh`), so the far field costs no additional draws
- * however many bodies are in it.
+ * Why this is the lever that stops draw calls scaling with horde size, and
+ * what it measured: docs/animation-scale.md §5 phase 4.
  *
- * 50 m because that is where the rig's own far band starts, and because the
- * night fog begins at 25 m and is deep by here — the swap happens where a
- * body is already a silhouette. A far prim body is 324 untextured triangles
- * against the VRM's 9,021, which is also why `docs/horde-procgen.md` declined
- * impostors: our far body is already cheaper than one.
+ * 50 m is where the rig's own far band starts, so the body already has no foot
+ * IK and no wall probes there — one fidelity cliff rather than two. The fog
+ * starts at 25 and is deep by here.
  *
- * HYSTERESIS, and it is not optional. A bind clones a whole scene graph and
- * rebuilds its spring-bone manager; a body loitering exactly on the boundary
- * would do that every frame. 8 m of gap is a few seconds of zombie walking,
- * which is long enough that the cost is amortised and short enough that a
- * player running at a crowd is not followed by a wave of bodies changing
- * representation behind them. Same shape as the doll's own 20/16 m sleep/wake.
+ * THE 8 m GAP IS NOT OPTIONAL. A bind clones a whole scene graph and rebuilds
+ * its spring-bone manager, so a body loitering on the boundary would do that
+ * every frame. Same shape as the doll's own 20/16 m sleep/wake.
  */
 const AVATAR_DROP_M = 50
 const AVATAR_KEEP_M = 42
@@ -610,28 +589,17 @@ function disposeAvatar(inst: AvatarInst): void {
 /**
  * Point an avatar's cull volume at where its body actually IS.
  *
- * Frustum culling was disabled outright on every avatar object, and the reason
- * was sound: three culls a skinned mesh from `object.boundingSphere` transformed
- * by `object.matrixWorld`, the mesh's bounds are its static BIND POSE, and this
- * renderer leaves the VRM's scene root at the world origin and drives the body
- * by posing its bones. So the sphere sat at the origin while the character
- * walked away from it, and the avatar vanished whenever the camera looked away
- * from world-origin. The old comment ends "it's one character, always worth
- * drawing" — true when the pawn was the only avatar in the world, and expired
- * the moment the horde got skins. Every avatar is currently submitted in the
- * main pass AND every shadow pass, on screen or not.
+ * Culling was off entirely, for a real reason: three culls a skinned mesh from
+ * `boundingSphere × matrixWorld`, those bounds are the static BIND POSE, and
+ * this renderer leaves the VRM's scene root at the origin and drives the body
+ * by posing bones — so the sphere sat at the origin while the character walked
+ * away, and the avatar vanished when the camera looked elsewhere. Without a
+ * sphere that follows, every avatar is submitted in the main pass and every
+ * shadow pass, on screen or not.
  *
- * The fix is to give the sphere the body's position rather than to give up. The
- * scene root carries only a yaw and the uniform fit scale (both set every
- * frame), so the local-space centre three wants is the world position with that
- * transform undone: rotate by −yaw, divide by the fit. `Sphere.applyMatrix4`
- * then scales the radius by the same uniform factor and lands the sphere back
- * exactly where the body is.
- *
- * The radius is the bind-pose extent × `CULL_SLACK`, and generous on purpose: a
- * ragdoll sprawls well outside the standing silhouette the bind pose measures,
- * and a body wrongly culled VANISHES — much worse than a draw call wasted on a
- * body just off screen. This is a conservative bound, not a tight one.
+ * The radius is the bind-pose extent × `CULL_SLACK`, generous on purpose: a
+ * ragdoll sprawls outside the standing silhouette the bind pose measures, and
+ * a wrongly culled body VANISHES — much worse than a wasted draw call.
  */
 const CULL_SLACK = 1.75
 
@@ -732,16 +700,6 @@ interface AvatarInst {
   dissolve: { uniforms: { value: number }[]; materials: THREE.Material[] } | null
 }
 
-/** One fetch+parse per src, shared by every pawn wearing it. Parsing a VRM
- *  is the expensive half of avatar pop-in — each parse builds its own
- *  geometry and compiles its own MToon node materials into fresh WebGPU
- *  pipelines, and N pawns in the stock world used to do all of it N times
- *  over for the same file. The cache holds one pristine TEMPLATE per src
- *  (never added to the scene, never posed) and every instance — including
- *  the first — is a clone of it: `SkeletonUtils.clone` shares geometry and
- *  materials (so pipelines compile once), while each clone gets its own
- *  `VRMHumanoid` proxy rig and its own rebuilt spring-bone joints, so every
- *  pawn still poses and sways independently. */
 /** The slice of a parsed three-vrm VRM (plus the modules that made it) the
  *  clone step needs — the injectable seam that lets a node test drive the
  *  real clone code with real three-vrm classes and no GLTFLoader/fetch. */
@@ -793,6 +751,15 @@ export const parseVrm = async (src: string): Promise<VrmTemplate> => {
   return { vrm, mod: vrmMod, SkeletonUtils }
 }
 
+/** One fetch+parse per src, shared by every pawn wearing it. Parsing a VRM is
+ *  the expensive half of avatar pop-in — each parse builds its own geometry and
+ *  compiles its own MToon node materials into fresh WebGPU pipelines, and N
+ *  pawns in the stock world used to do all of it N times over for the same
+ *  file. The cache holds one pristine TEMPLATE per src (never added to the
+ *  scene, never posed) and every instance — including the first — is a clone:
+ *  `SkeletonUtils.clone` shares geometry and materials, so pipelines compile
+ *  once, while each clone gets its own `VRMHumanoid` proxy rig and its own
+ *  rebuilt spring-bone joints, so every pawn poses and sways independently. */
 export const makeSharedVrmLoader = (parse: (src: string) => Promise<VrmTemplate> = parseVrm): VrmLoader => {
   const templates = new Map<string, Promise<VrmTemplate>>()
 
@@ -1298,11 +1265,8 @@ export class AvatarSync {
       avatarFitScale(vrmH, skin.scale ?? 1, deriveBodyDims(ent.morph).capsuleHeight),
     )
     // The avatar's meshes stay at the scene origin; we drive it to the pawn by
-    // posing its BONES (hips → pawn position). Three.js frustum-culls skinned
-    // meshes from their static bind-pose bounds at the scene origin, so it
-    // would cull the avatar whenever the camera looks away from world-origin
-    // (the "avatar vanishes in certain views" bug). Disable culling on the
-    // avatar's objects — it's one character, always worth drawing.
+    // posing its BONES (hips → pawn position), which is why culling needs a
+    // sphere that follows the body rather than the bind-pose bounds — `cullTo`.
     // Foot contact. The fit above matches total HEIGHT; legs are whatever
     // fraction of it this avatar was authored with. Since the hips are pinned
     // to the prim pelvis exactly, any difference in that fraction shows up as

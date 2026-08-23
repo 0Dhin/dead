@@ -108,6 +108,22 @@ describe('one population authority per mode — never two', () => {
     expect(w.count('zombie'), 'sandbox must place exactly what it was asked for').toBe(40)
   })
 
+  // The two above name their mode, so a THIRD mode that did both would pass
+  // them. This one is the invariant itself, swept — which is what
+  // `docs/RECIPES.md` promises a new mode is held to for free.
+  it('no mode is both director-driven and hand-placed', () => {
+    for (const id of MODE_IDS) {
+      const w = seeded({ mode: id, horde: 12 })
+      const directed = w.count('director') > 0
+      expect(
+        directed ? w.count('zombie') === 0 : w.count('zombie') > 0,
+        `mode '${id}' must own its population one way: a Director with no bodies of ` +
+          `its own, or bodies with no Director. It seeded ${w.count('director')} ` +
+          `Director(s) and ${w.count('zombie')} zombie(s).`,
+      ).toBe(true)
+    }
+  })
+
   it('every mode places a def the registry actually knows', () => {
     for (const id of MODE_IDS) {
       for (const s of seeded({ mode: id, horde: 12 }).spawns) {

@@ -302,8 +302,8 @@ export function environment(view: View): Environment {
        * the whole action, and the switch lands on the next frame in both
        * directions. `writeSetting` is done for us by the menu's control.
        *
-       * The cost it exposes: an avatar has no distance LOD and cannot be
-       * instanced (~200 draw calls at horde 200 vs ~1). Sweep it against
+       * The cost it exposes: a skinned mesh cannot be instanced, so avatars
+       * cost draws the prim pool does not. Sweep it against
        * `?mode=sandbox&horde=N` with the ` sidebar open.
        */
       key: AVATARS_SETTING_KEY,

@@ -52,4 +52,3 @@ export const ZOMBIE_SPEEDS = {
   },
 } as const satisfies Record<string, ZombieSpeedRow>
 
-export type ZombieSpeeds = typeof ZOMBIE_SPEEDS

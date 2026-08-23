@@ -477,7 +477,7 @@ export class ColdLightHud implements Hud {
       responsive: (fw, fh) => {
         const pk = settings.padScale()
         const r = padLayout(fw, fh, pk).cluster
-        // ponytail: scale is whatever padLayout fitted — one source.
+        // scale is whatever padLayout fitted — one source.
         const k = r.w / PAD_CLUSTER.w
         return { w: PAD_CLUSTER.w, h: PAD_CLUSTER.h, scale: k, offset: [r.x + r.w - fw, r.y + r.h - fh] }
       },

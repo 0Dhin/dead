@@ -4,7 +4,7 @@ import { Bindings } from './bindings'
 import { GamepadReader } from './gamepad'
 import { DeviceTracker } from './devices'
 import { Engagement } from './engagement'
-import { ThumbTrigger, TouchSticks } from './touch'
+import { TAP_MS, ThumbTrigger, TouchSticks } from './touch'
 import { Rumble, screenVibrate } from './rumble'
 import { AimAssist } from './aim-assist'
 import { STOCK_SCHEME, type ControlScheme } from './stock'
@@ -464,8 +464,8 @@ export class InputController {
       if (id === 'interact') {
         // First frame of press? Record the time.
         if (!this.padHoldIds.has('interact')) this.interactPressAt = now
-        // Has it been held past TAP_MS (400ms)? Fire light toggle once.
-        if (!this.interactHoldFired && now - this.interactPressAt > 400) {
+        // Held past the tap threshold? Fire the light toggle once.
+        if (!this.interactHoldFired && now - this.interactPressAt > TAP_MS) {
           this.synthesize('lights')
           this.interactHoldFired = true
         }

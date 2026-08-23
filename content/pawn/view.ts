@@ -1,4 +1,4 @@
-import { pawnView } from '@schizo/body'
+import { ANIM_LIGHT, pawnView } from '@schizo/body'
 import type { ViewDef } from '@schizo/client/def'
 import { STOCK_MOVES } from '@schizo/client/moves'
 import { AnimAction, FLINCH_OCTANTS, FLINCH_ZONES } from '@schizo/engine'
@@ -79,21 +79,21 @@ export default {
     {
       parts: ['head'],
       color: 0xfff3d6,
-      when: { flag: 1 << 8 },
+      when: { flag: ANIM_LIGHT },
       beam: {
-              angle: 0.6,
-              distance: 22,
-              intensity: 10,
-              decay: 0.5,
-              penumbra: 0.55,
-              dir: [0, -0.18, -1],
-              offset: [0, 0.12, -0.16],
-              lookPitch: 1,
-              tint: 0xfff3d6,
-              shadow: false,
-              shadowNear: 0.08,
-              mapSize: 512,
-            },
+        angle: 0.6,
+        distance: 22,
+        intensity: 10,
+        decay: 0.5,
+        penumbra: 0.55,
+        dir: [0, -0.18, -1],
+        offset: [0, 0.12, -0.16],
+        lookPitch: 1,
+        tint: 0xfff3d6,
+        shadow: false,
+        shadowNear: 0.08,
+        mapSize: 512,
+      },
     },
   ],
 } satisfies ViewDef
