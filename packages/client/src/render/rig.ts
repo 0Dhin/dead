@@ -520,6 +520,9 @@ export class RigRenderer {
         // pixels. The STRIDE still steps at 25 — sampling the pose less often
         // has no engage/disengage edge to see.
         inst.far = band === 2
+        // Published whole for `AvatarSync` (see `RigInst.lod`) — the avatar
+        // layer had no distance LOD of its own and undid this one.
+        inst.lod = band
         // A skipped frame BANKS its dt (RigInst.lodDt) rather than dropping
         // it: the pose is sampled coarsely out there, but every clock it
         // integrates still advances in real time.
@@ -584,6 +587,18 @@ export class RigRenderer {
    *  retarget and the golden tests sample bones through this one seam. */
   boneWorldOf(entityId: number): ReadonlyMap<string, THREE.Matrix4> | null {
     return this.instances.get(entityId)?.boneWorld ?? null
+  }
+
+  /**
+   * This entity's distance band this frame — 0 near, 1 mid, 2 far.
+   *
+   * The rig has already measured the distance to decide its own stride, so a
+   * second render system striding on the same bands should read the answer
+   * rather than measure it again. Returns 0 for anything unknown and for every
+   * frame with no LOD center, which is the full-rate path the goldens take.
+   */
+  lodBandOf(entityId: number): 0 | 1 | 2 {
+    return this.instances.get(entityId)?.lod ?? 0
   }
 
   /**

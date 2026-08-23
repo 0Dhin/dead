@@ -229,6 +229,13 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 
 - [x] **Game modes** — DONE (ADR 0042): a mode owns the population layer and declares its HUD, in `content/modes/`. `survival` (waves) and `sandbox` (a fixed field, no Director — the live fps sweep, working again). Settings → Gameplay picks one; a match runs the default. Pinned by `site/test/modes.test.ts`. **Eyes owed: the live sweep itself** (§0).
 - [ ] **LAST LIGHT** — the generator siege now has a seam to land in (ADR 0042); the design and its three non-code gates are unchanged. → [docs/game-mode.md](docs/game-mode.md)
+- [x] **Avatars take the rig's distance LOD** — DONE (animation-scale.md
+      phase 1): `AvatarSync` strides its retarget/humanoid/spring work on
+      `RigRenderer.lodBandOf`, banking skipped dt; the first-person mesh
+      traverse only runs when the answer changes. Pinned by
+      `site/test/avatar.test.ts`. **Still owed in that phase: frustum culling**
+      — a skinned mesh's bind-pose bounds do not follow its skeleton, so it
+      needs a real per-instance sphere and eyes.
 - [ ] **Authored motion at horde scale** — the bake, the three tiers, and the
       order to build them in. Supersedes the "fix or delete the clip lane"
       question below: the answer is neither, it is to bake the twelve clips we

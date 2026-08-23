@@ -158,6 +158,19 @@ export function clipOwnsPose(animState: number, clipReady: boolean, attackPlayin
   return clipReady && attackPlaying && animState !== AnimState.RAGDOLL
 }
 
+/**
+ * How often a strided avatar updates, by the rig's own distance band.
+ *
+ * The same numbers `rig.ts` uses (`RIG_LOD_STRIDE_MID`/`_FAR`), and
+ * deliberately so: the retarget reads the rig's posed skeleton, so an avatar
+ * sampling on a DIFFERENT stride than the pose it is copying would alias
+ * against it — beating slowly in and out of step instead of simply being
+ * coarse. Same beat, one frame behind, which is what the rig's own
+ * publish-a-whole-transform rule already accounts for.
+ */
+const AVATAR_STRIDE_MID = 2
+const AVATAR_STRIDE_FAR = 4
+
 const CLIP_FADE = 0.28 // s — hide the snap; shorter than a step
 const YAW_BLEND = 10 // 1/s toward pelvis yaw — snap was the turn hitch
 const SWIPE_ACTION = 1 // zombie-brain triggerAnim(1) on the landed swipe
@@ -602,6 +615,15 @@ interface AvatarInst {
   action: THREE.AnimationAction | null
   playing: string
   seenActionSeq: number
+  /** Seconds banked by distance-LOD frames this avatar SKIPPED, handed to the
+   *  next real update. Spring bones integrate time, so a strided avatar given
+   *  one frame of dt for four frames of travel swings at quarter speed under a
+   *  body moving at full speed — the same bug `RigInst.lodDt` exists to avoid,
+   *  one layer up. */
+  lodDt: number
+  /** What `setFirstPersonMeshes` was last called with, so a full scene
+   *  traverse only happens when the answer actually changes. */
+  fpMeshes: boolean
   yaw: number
   dissolve: { uniforms: { value: number }[]; materials: THREE.Material[] } | null
 }
@@ -762,6 +784,9 @@ const defaultLoader: VrmLoader = makeSharedVrmLoader()
 export class AvatarSync {
   private instances = new Map<number, AvatarInst>()
   private pending = new Set<number>()
+  /** Frames since mount — the phase the distance stride is staggered against,
+   *  so a far crowd updates in rotation rather than all on one frame. */
+  private frameNo = 0
   private qB = new THREE.Quaternion()
   private qParent = new THREE.Quaternion()
   private qC = new THREE.Quaternion()
@@ -788,6 +813,7 @@ export class AvatarSync {
   /** Call after the rig frame (needs this frame's bone worlds) and after
    *  the app's first-person toggle (it re-hides the prim rig itself). */
   frame(world: SimWorld, dt: number, firstPersonEntity: number | null): void {
+    this.frameNo++
     // One-shot: HMR and old setup() copies leave T-pose VRMs in the world.
     if (!this.swept) {
       this.swept = true
@@ -837,8 +863,38 @@ export class AvatarSync {
       // to 0 (combined-mesh verts collapse) and hides named head/eye meshes.
       this.rig.replacedEntities.add(id)
       const isFp = id === firstPersonEntity
+
+      // THE DISTANCE LOD, read from the rig rather than measured again
+      // (`RigRenderer.lodBandOf`). This layer used to have none at all: a body
+      // at 60 m whose rig re-poses once in four still paid a 23-bone retarget,
+      // a humanoid transfer and a spring solve EVERY frame, so the one LOD the
+      // game has was undone one layer above it.
+      //
+      // Skipped frames BANK their dt, the way `RigInst.lodDt` does, because
+      // spring bones integrate time: handing a strided avatar one frame of dt
+      // for four frames of travel makes its hair and coat swing at quarter
+      // speed under a body moving at full speed. Same stride constants as the
+      // rig, and staggered by entity id so a far crowd updates in rotation
+      // rather than all on the same frame.
+      //
+      // The FIRST PERSON body is never strided — it is the one avatar the
+      // camera is inside, and its own hands are the viewmodel.
+      const band = isFp ? 0 : this.rig.lodBandOf(id)
+      inst.lodDt += dt
+      if (band > 0 && (this.frameNo + id) % (band === 1 ? AVATAR_STRIDE_MID : AVATAR_STRIDE_FAR) !== 0) {
+        continue
+      }
+      const useDt = inst.lodDt
+      inst.lodDt = 0
+
       inst.vrm.scene.visible = true
-      setFirstPersonMeshes(inst.vrm.scene, isFp)
+      // Only when it CHANGES. This is a full `scene.traverse` — 55 nodes on the
+      // zombie VRM — and it was running per avatar per frame to set a boolean
+      // that is true for at most one entity in the world.
+      if (inst.fpMeshes !== isFp) {
+        setFirstPersonMeshes(inst.vrm.scene, isFp)
+        inst.fpMeshes = isFp
+      }
       // ATTACK-ONLY: the mixer owns the pose only while a scratch is live.
       const attackLive = inst.playing === 'attack' && inst.action !== null
       const clipped = clipOwnsPose(ent.animState, inst.mixer !== null, attackLive)
@@ -846,7 +902,7 @@ export class AvatarSync {
         inst.vrm.humanoid.autoUpdateHumanBones = !clipped
       }
       if (clipped) {
-        this.driveClips(world, ent, inst, dt)
+        this.driveClips(world, ent, inst, useDt)
       } else {
         inst.mixer?.stopAllAction()
         inst.action = null
@@ -854,7 +910,7 @@ export class AvatarSync {
         inst.vrm.scene.position.set(0, 0, 0)
         inst.vrm.scene.rotation.set(0, 0, 0)
         this.retarget(world, ent, inst)
-        inst.vrm.update(dt)
+        inst.vrm.update(useDt)
       }
       setHeadScale(inst.vrm, isFp ? 0 : 1)
       const hideArms = isFp && (ent.animFlags & AnimFlags.WIELD) !== 0
@@ -1242,6 +1298,10 @@ export class AvatarSync {
       action: null,
       playing: '',
       seenActionSeq: -1,
+      lodDt: 0,
+      // `true` so the first frame always runs the traverse: a fresh clone has
+      // every mesh visible, which is only correct in third person.
+      fpMeshes: true,
       yaw: Number.NaN,
       dissolve: null,
     })

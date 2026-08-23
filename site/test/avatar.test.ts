@@ -831,3 +831,110 @@ describe('the first-person gun arms', () => {
     expect(rig.avatarYieldedArms.has(pawn), 'teardown must release the arms').toBe(false)
   })
 })
+
+/**
+ * THE AVATAR'S DISTANCE LOD.
+ *
+ * The rig has had three distance bands since the horde work — every frame
+ * under 25 m, every 2nd to 50, every 4th beyond — and `AvatarSync` had none,
+ * so it undid them one layer up: a body at 60 m whose rig re-posed once in
+ * four still paid a 23-bone retarget, a humanoid transfer and a spring solve
+ * every frame. That is the layer that scales with horde size, so it is the
+ * layer that had to stride.
+ *
+ * The band is READ from the rig rather than measured again — the rig has
+ * already done the distance test to pick its own stride, and two measurements
+ * of one distance is how they end up disagreeing.
+ */
+describe('the avatar distance LOD', () => {
+  const run = async (pawnAt: [number, number, number], lodCenter: [number, number, number] | undefined, frames: number) => {
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const fake = makeFakeVrm()
+    const avatars = new AvatarSync(scene, views, rig, async () => fake)
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', pawnAt, qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    for (let t = 0; t < 20; t++) {
+      world.step()
+      rig.frame(world, 1, DT, lodCenter)
+      avatars.frame(world, DT, null)
+    }
+    await new Promise((r) => setTimeout(r, 0))
+    const before = fake.updates
+    for (let t = 0; t < frames; t++) {
+      world.step()
+      rig.frame(world, 1, DT, lodCenter)
+      avatars.frame(world, DT, null)
+    }
+    return { updates: fake.updates - before, rig, pawn, avatars, world }
+  }
+
+  it('updates every frame up close and strides with distance', async () => {
+    const F = 40
+    const near = await run([0, 3, 0], [0, 3, 0], F)
+    expect(near.rig.lodBandOf(near.pawn), 'a body at the camera is band 0').toBe(0)
+    expect(near.updates, 'a near avatar must update every frame').toBe(F)
+
+    // Band 2 — past 50 m. Every 4th frame, so a quarter of the spring solves,
+    // humanoid transfers and 23-bone retargets. At horde scale this is the
+    // whole point: the far field is most of the crowd.
+    const far = await run([0, 3, 0], [200, 3, 0], F)
+    expect(far.rig.lodBandOf(far.pawn), 'a body 200 m away is band 2').toBe(2)
+    expect(far.updates, `a far avatar should update ~F/4, got ${far.updates}`).toBeLessThanOrEqual(F / 4 + 1)
+    expect(far.updates, 'but it must still update').toBeGreaterThan(0)
+  })
+
+  it('banks the dt it skipped, so springs do not run slow', async () => {
+    // Spring bones integrate time. Handing a strided avatar one frame of dt
+    // for four frames of travel makes hair and coats swing at quarter speed
+    // under a body moving at full speed — the same bug `RigInst.lodDt` exists
+    // to avoid, one layer up. So the dt handed to a strided update must be
+    // the WHOLE span it covers, not one frame of it.
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const fake = makeFakeVrm()
+    const seen: number[] = []
+    const spy = { ...fake, update(dt: number) { seen.push(dt); fake.updates++ } } as unknown as VrmLike
+    const avatars = new AvatarSync(scene, views, rig, async () => spy)
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    const far: [number, number, number] = [200, 3, 0]
+    for (let t = 0; t < 20; t++) { world.step(); rig.frame(world, 1, DT, far); avatars.frame(world, DT, null) }
+    await new Promise((r) => setTimeout(r, 0))
+    seen.length = 0
+    const F = 40
+    for (let t = 0; t < F; t++) { world.step(); rig.frame(world, 1, DT, far); avatars.frame(world, DT, null) }
+
+    expect(seen.length, 'should have strided').toBeLessThanOrEqual(F / 4 + 1)
+    const total = seen.reduce((a, b) => a + b, 0)
+    // Every frame's dt is accounted for: the sum of what the strided updates
+    // were handed equals the real time that passed — minus whatever is still
+    // IN the bank when the window closes, which is up to one full stride. That
+    // residue is the mechanism working, not a leak: it is handed over on the
+    // next update rather than dropped, which is the whole difference between
+    // banking and skipping.
+    expect(total, `banked dt must cover the elapsed span, got ${total.toFixed(4)} of ${(F * DT).toFixed(4)}`)
+      .toBeGreaterThan(F * DT - DT * 4)
+    for (const d of seen) expect(d, 'a banked dt should span its whole stride').toBeGreaterThan(DT)
+  })
+})

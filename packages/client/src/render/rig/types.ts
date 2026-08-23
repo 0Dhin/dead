@@ -234,6 +234,18 @@ export interface RigInst {
    * Always false without a LOD center, so the goldens never see this path.
    */
   far: boolean
+  /**
+   * This frame's distance band, 0 near / 1 mid / 2 far — the same number
+   * `far` is derived from, kept whole so ANOTHER render system can stride on
+   * it rather than re-deriving a distance the rig has already measured.
+   *
+   * `AvatarSync` is the consumer: it used to retarget 23 bones, run the
+   * humanoid transfer and solve spring bones for every avatar every frame,
+   * including bodies whose rig re-poses once in four. The rig's LOD was
+   * defeated one layer above it. Always 0 without a LOD center, so the
+   * goldens never see a strided path.
+   */
+  lod: 0 | 1 | 2
   /** Last ground-probe answer and how many more poses may reuse it (far
    *  bodies only; near ones probe every pose exactly as before). */
   groundedCache: boolean
@@ -395,7 +407,7 @@ export function mkRigInst(
 ): RigInst {
   return {
     ent, rig, body, order, vids, boneWorld, posed: false, lodDt: 0,
-    far: false, groundedCache: true, groundAge: 0, squash: {},
+    far: false, lod: 0, groundedCache: true, groundAge: 0, squash: {},
     angles: {}, phase: 0, sig: GAIT_PLAIN, idle: 0, prevYaw: 0, yawRate: 0, svx: 0, svz: 0, phx: 0, phz: 0,
     nextBlink: 1 + Math.random() * 3, hoverTime: 0,
     land: { clock: 99, sev: 0, plantBlend: 0 },

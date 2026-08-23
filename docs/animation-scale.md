@@ -183,17 +183,41 @@ Re-take the live rows in `docs/horde.md`, which have not been re-taken since the
 **Done:** we know whether 870 draw calls costs frame time, and how much, on real
 hardware. Every phase below is a guess until this exists.
 
-### Phase 1 — stop the waste · *no visual change, no new tech*
+### ~~Phase 1 — stop the waste~~ — **LANDED 2026-08-23** (the CPU half)
 
-1. Re-enable frustum culling on avatars with a body-sized bounding sphere
-   (culling is off because the bind-pose bounds do not follow the skeleton; the
-   fix is a generous sphere, not disabling it).
-2. Gate `setFirstPersonMeshes` on change — it traverses 55 nodes × N bodies per
-   frame to set a boolean that changes for at most one entity.
-3. Gate the retarget on the same `lodBand` the rig already computes.
+1. ~~Gate the retarget on the rig's `lodBand`.~~ **DONE.** `RigInst.lod` is
+   published whole and `RigRenderer.lodBandOf(id)` exposes it, so `AvatarSync`
+   strides on the band the rig has already measured rather than measuring the
+   distance twice. Same stride constants as the rig (2 / 4) on purpose — an
+   avatar sampling on a different beat than the pose it copies would alias
+   against it rather than simply being coarse. **Skipped frames bank their
+   dt**, because spring bones integrate time and a strided avatar handed one
+   frame of dt for four frames of travel swings at quarter speed under a body
+   moving at full speed — the bug `RigInst.lodDt` exists to avoid, one layer
+   up. First person is never strided.
+2. ~~Gate `setFirstPersonMeshes` on change.~~ **DONE.** It was a full 55-node
+   `scene.traverse` per avatar per frame to set a boolean that is true for at
+   most one entity in the world.
 
-**Done:** off-screen and far avatars stop costing per-frame CPU. Measured
-against Phase 0's baseline. Goldens unmoved.
+Pinned by `site/test/avatar.test.ts` — a near avatar updates every frame, a
+body at 200 m updates ~1 frame in 4, and the banked dt sums to the elapsed
+span (minus at most one stride still in the bank, which is the mechanism
+working rather than a leak). Goldens unmoved: without a `lodCenter` every band
+is 0, which is the full-rate path.
+
+**Still owed — frustum culling.** `avatar.ts` sets `frustumCulled = false` on
+every object, so all N avatars are submitted in the main pass and every shadow
+pass, on-screen or not. **Deliberately not fixed here:** for a skinned mesh the
+bind-pose bounding volume does not follow the skeleton, and this VRM's scene
+root sits at the origin while the bones move — so a naive re-enable culls
+bodies that are on screen. The fix is a per-instance bounding sphere driven
+from the entity's own position and body radius, and it is a VISUAL change that
+wants eyes (a wrongly-culled body vanishes, which is worse than a wasted draw).
+It is the largest remaining item in this phase and it is a GPU-side one, so it
+also wants Phase 0 first.
+
+**Done means:** far avatars stop costing per-frame CPU (landed), and off-screen
+ones stop costing GPU (owed).
 
 ### Phase 2 — the bake · *the keystone; unlocks 3, 4 and 5*
 
