@@ -309,14 +309,43 @@ ordering contract documented.
 commanded path is detectable (the get-up's `|v − commanded|`, `getup.md` §16).
 Pinned by a test. Goldens unmoved — the pawn is untouched.
 
-### Phase 4 — the avatar distance LOD · *the biggest structural win*
+### ~~Phase 4 — the avatar distance LOD~~ — **LANDED 2026-08-23**
 
-VRM near, prims far, crossing inside the fog. The Bodies switch already built is
-the same bind/teardown machinery driven by a setting instead of a distance; the
-dissolve already exists if the swap pops.
+VRM near, prims far, crossing inside the fog — the same bind/teardown the
+Bodies switch uses, driven by distance instead of a setting.
 
-**Done:** draw calls stop scaling with horde size. Measured against Phase 0.
-Needs eyes — the swap distance is a look decision, not a number.
+**MEASURED, `?mode=sandbox&horde=800`, avatars on: 870 draw calls → 112.**
+Same 823 entities, same 11,676 bodies; only the representation changed. Draw
+calls no longer scale with horde size, which was the whole objective.
+
+Drop at **50 m**, restore at **42 m**. Three reasons for 50: it is where the
+rig's own far band starts, so the body already has no foot IK and no wall
+probes there — one fidelity cliff rather than two; the night fog begins at
+25 m and is well into the frame by 50; and a far prim body is 324 untextured
+triangles against the VRM's 9,021, which is why `horde-procgen.md` declined
+impostors too.
+
+**The 8 m of hysteresis is not optional.** A bind clones a whole scene graph
+and rebuilds its spring-bone manager, so a body loitering exactly on the
+boundary would do that every frame. Same shape as the doll's own 20/16 m
+sleep/wake. Pinned by a test that walks a body out, back into the gap, and
+confirms it does NOT re-bind until it is properly inside the keep radius.
+
+**A coupling worth knowing:** the drop radius and `AVATAR_STRIDE_FAR` are
+joined. Band 2 begins at 50 m and skins are dropped at 50 m, so the far stride
+is reachable only in the frame between crossing out and being torn down. Raise
+the drop radius and it starts carrying bodies again — which is the intended
+relationship, and why it stayed.
+
+Also landed here by construction: with no LOD center `lodDist2Of` reports 0, so
+every body reads as at the camera and nothing is dropped. The golden suites
+never pass a center, so this feature is invisible to them without a flag anyone
+has to remember.
+
+**Still owed — eyes on the swap.** Silhouettes at the boundary read
+identically in a static shot (verified), but the real test is walking toward a
+crowd and watching for a pop, which needs pointer lock and a focused window.
+The dissolve is already there if it does pop.
 
 ### Phase 5 — the crowd tier · *only if Phase 0 says so*
 

@@ -236,6 +236,11 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       `site/test/avatar.test.ts`. **Still owed in that phase: frustum culling**
       — a skinned mesh's bind-pose bounds do not follow its skeleton, so it
       needs a real per-instance sphere and eyes.
+- [x] **Avatars drop to prims past 50 m** — DONE (animation-scale.md phase 4):
+      **870 draw calls → 112** at `?mode=sandbox&horde=800`, same 823 entities.
+      Draw calls no longer scale with horde size. 8 m of hysteresis because a
+      bind clones a scene graph. Pinned by `site/test/avatar.test.ts`. **Eyes
+      owed: walk at a crowd and watch the boundary for a pop.**
 - [ ] **Authored motion at horde scale** — the bake, the three tiers, and the
       order to build them in. Supersedes the "fix or delete the clip lane"
       question below: the answer is neither, it is to bake the twelve clips we

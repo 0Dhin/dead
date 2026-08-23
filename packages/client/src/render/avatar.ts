@@ -169,7 +169,45 @@ export function clipOwnsPose(animState: number, clipReady: boolean, attackPlayin
  * publish-a-whole-transform rule already accounts for.
  */
 const AVATAR_STRIDE_MID = 2
+/**
+ * ⚠ COUPLED TO `AVATAR_DROP_M` BELOW, and currently near-unreachable because
+ * of it: the drop radius is 50 m and the rig's far band also begins at 50 m,
+ * so a skinned body is torn down at the same distance the far stride would
+ * start carrying it. It survives as the safety net for the case where somebody
+ * pushes the drop radius out — raise that and this immediately starts doing
+ * work again, which is the intended relationship rather than a leftover.
+ */
 const AVATAR_STRIDE_FAR = 4
+
+/**
+ * THE AVATAR DISTANCE LOD — past this, a body draws as the prim rig it has
+ * been posing all along (docs/animation-scale.md §5 phase 4).
+ *
+ * This is the lever that stops draw calls scaling with horde size. A skinned
+ * mesh cannot be instanced — its pose lives in a bone palette, which is a
+ * bound resource, so N characters in N poses need N draws. MEASURED at
+ * `?mode=sandbox&horde=800`: 870 draw calls with avatars against 57 without.
+ * The prim rig has no palette at all (every bone is an instance of a box in
+ * one shared `InstancedMesh`), so the far field costs no additional draws
+ * however many bodies are in it.
+ *
+ * 50 m because that is where the rig's own far band starts, and because the
+ * night fog begins at 25 m and is deep by here — the swap happens where a
+ * body is already a silhouette. A far prim body is 324 untextured triangles
+ * against the VRM's 9,021, which is also why `docs/horde-procgen.md` declined
+ * impostors: our far body is already cheaper than one.
+ *
+ * HYSTERESIS, and it is not optional. A bind clones a whole scene graph and
+ * rebuilds its spring-bone manager; a body loitering exactly on the boundary
+ * would do that every frame. 8 m of gap is a few seconds of zombie walking,
+ * which is long enough that the cost is amortised and short enough that a
+ * player running at a crowd is not followed by a wave of bodies changing
+ * representation behind them. Same shape as the doll's own 20/16 m sleep/wake.
+ */
+const AVATAR_DROP_M = 50
+const AVATAR_KEEP_M = 42
+const AVATAR_DROP_D2 = AVATAR_DROP_M * AVATAR_DROP_M
+const AVATAR_KEEP_D2 = AVATAR_KEEP_M * AVATAR_KEEP_M
 
 const CLIP_FADE = 0.28 // s — hide the snap; shorter than a step
 const YAW_BLEND = 10 // 1/s toward pelvis yaw — snap was the turn hitch
@@ -833,10 +871,13 @@ export class AvatarSync {
       for (const ent of world.entities.values()) {
         const view = this.views[ent.defName]
         if (!view?.avatar || !view.rig) continue
-        if (!this.instances.has(ent.id) && !this.pending.has(ent.id)) {
-          this.pending.add(ent.id)
-          void this.bind(world, ent, view.avatar)
-        }
+        if (this.instances.has(ent.id) || this.pending.has(ent.id)) continue
+        // The FAR side of the hysteresis: a body only takes a skin once it is
+        // comfortably inside the keep radius, so one that is drifting around
+        // the drop boundary does not bind, tear down and bind again.
+        if (this.rig.lodDist2Of(ent.id) > AVATAR_KEEP_D2) continue
+        this.pending.add(ent.id)
+        void this.bind(world, ent, view.avatar)
       }
     }
     for (const [id, inst] of this.instances) {
@@ -847,7 +888,10 @@ export class AvatarSync {
       // suppressing the prims underneath — which have been posed all along.
       // `pending` is cleared too, or a body torn down mid-load could never
       // bind again when the switch comes back on.
-      if (!ent || !avatarsOn) {
+      // …or too far away to be worth a skinned mesh. Dropping it is the same
+      // teardown a despawn takes, and the prim rig underneath has been posed
+      // the whole time — `replacedEntities` was the only thing hiding it.
+      if (!ent || !avatarsOn || this.rig.lodDist2Of(id) > AVATAR_DROP_D2) {
         disposeAvatar(inst)
         inst.vrm.scene.removeFromParent()
         this.instances.delete(id)

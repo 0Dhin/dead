@@ -424,6 +424,7 @@ export class RigRenderer {
     const dy = rec.currPos[1] - center[1]
     const dz = rec.currPos[2] - center[2]
     const d2 = dx * dx + dy * dy + dz * dz
+    inst.lodD2 = d2
     if (d2 < RIG_LOD_NEAR * RIG_LOD_NEAR) return 0
     return d2 < RIG_LOD_FAR * RIG_LOD_FAR ? 1 : 2
   }
@@ -599,6 +600,18 @@ export class RigRenderer {
    */
   lodBandOf(entityId: number): 0 | 1 | 2 {
     return this.instances.get(entityId)?.lod ?? 0
+  }
+
+  /**
+   * Squared metres from this frame's LOD center, or 0 with no center.
+   *
+   * The raw number, for a consumer whose transition is expensive enough to
+   * need its own hysteresis — a band boundary gives it nowhere to put one.
+   * Squared because nothing here needs the root and `Math.sqrt` on every body
+   * every frame is a real cost at horde scale; compare against squared radii.
+   */
+  lodDist2Of(entityId: number): number {
+    return this.instances.get(entityId)?.lodD2 ?? 0
   }
 
   /**

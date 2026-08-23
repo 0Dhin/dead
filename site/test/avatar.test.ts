@@ -885,13 +885,18 @@ describe('the avatar distance LOD', () => {
     expect(near.rig.lodBandOf(near.pawn), 'a body at the camera is band 0').toBe(0)
     expect(near.updates, 'a near avatar must update every frame').toBe(F)
 
-    // Band 2 — past 50 m. Every 4th frame, so a quarter of the spring solves,
-    // humanoid transfers and 23-bone retargets. At horde scale this is the
-    // whole point: the far field is most of the crowd.
-    const far = await run([0, 3, 0], [200, 3, 0], F)
-    expect(far.rig.lodBandOf(far.pawn), 'a body 200 m away is band 2').toBe(2)
-    expect(far.updates, `a far avatar should update ~F/4, got ${far.updates}`).toBeLessThanOrEqual(F / 4 + 1)
-    expect(far.updates, 'but it must still update').toBeGreaterThan(0)
+    // Band 1 — past 25 m, inside the keep radius. Every 2nd frame.
+    //
+    // Band TWO is deliberately not tested with an avatar, because it cannot
+    // have one: the distance LOD drops skins at 50 m and band 2 begins at 50 m,
+    // so the two boundaries coincide and `AVATAR_STRIDE_FAR` is reachable only
+    // in the frame between crossing out and being torn down. The stride
+    // constants and the drop radius are COUPLED — raise the drop radius and
+    // the far stride starts carrying bodies again.
+    const mid = await run([0, 3, 0], [35, 3, 0], F)
+    expect(mid.rig.lodBandOf(mid.pawn), 'a body 35 m away is band 1').toBe(1)
+    expect(mid.updates, `a mid avatar should update ~F/2, got ${mid.updates}`).toBeLessThanOrEqual(F / 2 + 1)
+    expect(mid.updates, 'but it must still update').toBeGreaterThan(0)
   })
 
   it('banks the dt it skipped, so springs do not run slow', async () => {
@@ -918,14 +923,14 @@ describe('the avatar distance LOD', () => {
     const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
     seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
     world.step(seq.drain())
-    const far: [number, number, number] = [200, 3, 0]
+    const far: [number, number, number] = [35, 3, 0]
     for (let t = 0; t < 20; t++) { world.step(); rig.frame(world, 1, DT, far); avatars.frame(world, DT, null) }
     await new Promise((r) => setTimeout(r, 0))
     seen.length = 0
     const F = 40
     for (let t = 0; t < F; t++) { world.step(); rig.frame(world, 1, DT, far); avatars.frame(world, DT, null) }
 
-    expect(seen.length, 'should have strided').toBeLessThanOrEqual(F / 4 + 1)
+    expect(seen.length, 'should have strided').toBeLessThanOrEqual(F / 2 + 1)
     const total = seen.reduce((a, b) => a + b, 0)
     // Every frame's dt is accounted for: the sum of what the strided updates
     // were handed equals the real time that passed — minus whatever is still
@@ -934,7 +939,124 @@ describe('the avatar distance LOD', () => {
     // next update rather than dropped, which is the whole difference between
     // banking and skipping.
     expect(total, `banked dt must cover the elapsed span, got ${total.toFixed(4)} of ${(F * DT).toFixed(4)}`)
-      .toBeGreaterThan(F * DT - DT * 4)
+      .toBeGreaterThan(F * DT - DT * 2)
     for (const d of seen) expect(d, 'a banked dt should span its whole stride').toBeGreaterThan(DT)
+  })
+})
+
+/**
+ * THE AVATAR DISTANCE LOD — VRM near, the prim rig far.
+ *
+ * This is the lever that stops draw calls scaling with horde size. A skinned
+ * mesh cannot be instanced: its pose lives in a bone palette, which is a bound
+ * resource, so N characters in N poses need N draws. MEASURED at horde 800,
+ * 870 draw calls with avatars against 57 without. The prim rig has no palette
+ * at all — every bone is an instance of a box in one shared `InstancedMesh` —
+ * so the far field costs no additional draws however many bodies are in it.
+ *
+ * The tests that matter here are the TRANSITION ones. Binding clones a scene
+ * graph and rebuilds a spring-bone manager, so a body loitering on the
+ * boundary must not do it twice.
+ */
+describe('the avatar distance LOD', () => {
+  const build = async () => {
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    let binds = 0
+    const avatars = new AvatarSync(scene, views, rig, async () => { binds++; return makeFakeVrm() })
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    const tick = async (center: [number, number, number], n = 3) => {
+      for (let t = 0; t < n; t++) {
+        world.step()
+        rig.frame(world, 1, DT, center)
+        avatars.frame(world, DT, null)
+      }
+      await new Promise((r) => setTimeout(r, 0))
+      world.step()
+      rig.frame(world, 1, DT, center)
+      avatars.frame(world, DT, null)
+    }
+    return { rig, avatars, pawn, tick, world, binds: () => binds }
+  }
+
+  it('wears a skin up close and drops to prims far away', async () => {
+    const a = await build()
+    await a.tick([0, 3, 0], 20)
+    expect(a.rig.replacedEntities.has(a.pawn), 'a body at the camera should wear its VRM').toBe(true)
+
+    // Past the drop radius the skin goes and the prim rig — which has been
+    // posed the whole time — is simply no longer suppressed.
+    await a.tick([300, 3, 0])
+    expect(a.rig.replacedEntities.has(a.pawn), 'a body 300 m out should be prims').toBe(false)
+    expect(a.rig.avatarBones.has(a.pawn), 'and must not leave stale bone frames behind').toBe(false)
+  })
+
+  it('never binds a body that starts far away', async () => {
+    // The horde case: at `?horde=800` most of the field is beyond the drop
+    // radius from the moment it spawns. Binding them and tearing them down on
+    // the next frame would pay the whole cost for nothing.
+    const a = await build()
+    await a.tick([300, 3, 0], 20)
+    expect(a.binds(), 'a distant body must never load a VRM at all').toBe(0)
+    expect(a.rig.replacedEntities.has(a.pawn)).toBe(false)
+  })
+
+  it('does not thrash on the boundary', async () => {
+    // The reason for hysteresis. A body sitting between the keep radius (42 m)
+    // and the drop radius (50 m) is in neither camp: already skinned, it keeps
+    // its skin; unskinned, it does not take one. Without the gap, one body
+    // walking that line clones a scene graph and rebuilds a spring manager
+    // every frame.
+    const a = await build()
+    await a.tick([0, 3, 0], 20)
+    expect(a.binds(), 'bound once up close').toBe(1)
+
+    // 46 m — inside the gap. It keeps what it has.
+    for (let i = 0; i < 10; i++) await a.tick([46, 3, 0], 1)
+    expect(a.rig.replacedEntities.has(a.pawn), 'inside the gap it keeps its skin').toBe(true)
+    expect(a.binds(), 'and does not re-bind').toBe(1)
+
+    // Out past the drop, then back to the gap: it must NOT come back until it
+    // is properly inside the keep radius, or the gap does nothing.
+    await a.tick([300, 3, 0])
+    expect(a.rig.replacedEntities.has(a.pawn)).toBe(false)
+    for (let i = 0; i < 10; i++) await a.tick([46, 3, 0], 1)
+    expect(a.rig.replacedEntities.has(a.pawn), 'the gap must hold on the way back in too').toBe(false)
+    expect(a.binds(), 'no re-bind while in the gap').toBe(1)
+
+    // Properly close again — now it may take a skin.
+    await a.tick([0, 3, 0], 4)
+    expect(a.rig.replacedEntities.has(a.pawn), 'inside the keep radius it re-binds').toBe(true)
+    expect(a.binds()).toBe(2)
+  })
+
+  it('keeps every skin when there is no LOD center — the goldens path', async () => {
+    // `lodDist2Of` reports 0 without a center, so every body reads as at the
+    // camera and nothing is ever dropped. The golden suites never pass one, so
+    // this whole feature is invisible to them by construction rather than by a
+    // flag somebody has to remember to set.
+    const a = await build()
+    for (let t = 0; t < 24; t++) {
+      a.world.step()
+      a.rig.frame(a.world, 1, DT)
+      a.avatars.frame(a.world, DT, null)
+    }
+    await new Promise((r) => setTimeout(r, 0))
+    a.world.step()
+    a.rig.frame(a.world, 1, DT)
+    a.avatars.frame(a.world, DT, null)
+    expect(a.rig.lodDist2Of(a.pawn), 'no center means no distance').toBe(0)
+    expect(a.rig.replacedEntities.has(a.pawn), 'and so the skin is kept').toBe(true)
   })
 })
