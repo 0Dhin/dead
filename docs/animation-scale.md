@@ -270,6 +270,33 @@ does, and stays in the repo regardless.
 
 ### Phase 3 — the acting tier · *the gameplay win*
 
+**Started. The SAMPLER has landed** (`content/creatures/clip.ts`, sim domain,
+pinned by `site/test/clip.test.ts`), along with the scratch's table
+(`clip-table.ts`, 28 KB). It is the reader all three consumers share, so it was
+worth building before the consumer that needs it:
+
+- **NLERP, never slerp** — `acos` is banned by D1, and the bake's uniform grid
+  is what makes a straight lerp safe at these key densities.
+- **Clamps rather than wraps.** A one-shot that overran and snapped back to its
+  first frame would read as the zombie flinching at the end of every swing.
+  Looping is the caller's call because only the caller knows the clip: the walk
+  loops, the scratch must not.
+- **Returns false for a bone it does not animate, leaving the output alone.**
+  That is the difference between a clip that OVERLAYS the drive pose and one
+  that replaces it — writing identity would slam every unanimated joint to rest
+  and undo the gait underneath.
+- **No allocation.** Per animated joint per body per tick at horde scale; the
+  horde work already paid for this lesson once in `setVirtual`'s array form.
+
+**What is left is the part that needs eyes: the retarget.** The table's bones
+are the source skeleton's (`upper_arm.L`, `lower_leg.R`); the doll has twelve
+joints with their own rest orientation. Mapping one onto the other is a fixed
+per-bone basis change, and getting it wrong produces poses that pass every
+headless assertion and are visibly wrong on screen. It wants the studio
+(`site/studio/anim/`) and a person, not another test. The check that makes it
+falsifiable: pushing the SOURCE REST through the mapping must land on the
+doll's `REST` — if the basis change is right, rest maps to rest.
+
 The scratch, as an authored `Pose` timeline `qNlerp`'d over `drivePose()`'s
 result and written to the motors — the shape `doll.ts` already uses three times
 for clutch, brace and grab. Exit on a physical condition, not a tick count.
