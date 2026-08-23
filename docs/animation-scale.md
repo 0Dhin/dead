@@ -221,15 +221,38 @@ ones stop costing GPU (owed).
 
 ### Phase 2 — the bake · *the keystone; unlocks 3, 4 and 5*
 
-A content-side script that takes the 12 zombie clips from `animlib.glb`,
-retargets them through the existing Mixamo-rest bake (`retargetLibClip`), and
-emits **key tables** — rotation-only, normalised time, VRM humanoid bone names.
-Ship the tables; keep the GLB out of the bundle.
+**The tool has LANDED** (`site/test/clip-bake.test.ts`, opt-in like
+`blueprint.test.ts`):
 
-**Done:** ~308 KB of tables replace 6.9 MB of GLB; the studio
-(`site/studio/anim/`) can scrub them; nothing at runtime loads `animlib.glb`.
-The bake script is a dev tool and says so (ADR 0004: "a content-side tool and
-stays out of the sim").
+```bash
+CLIP_BAKE_OUT=content/creatures/clips.ts npx vitest run site/test/clip-bake.test.ts
+```
+
+MEASURED output: **12 clips × 24 bones, 319 KB of readable TypeScript** against
+the 6.9 MB GLB — 22×. Three things it discards, each because no consumer can
+express it: 104 clips that belong to another game, the 30 finger bones (of 56
+nodes), and every translation/scale track.
+
+The grid is **uniform** rather than the source's key times, which is what lets
+a sampler be `i = t * (frames - 1)` and one lerp — no search, no per-track
+cursor, the same arithmetic in a shader, and NLERP instead of slerp (slerp
+needs `acos`, banned by D1). The bake does the expensive correct thing offline
+so the runtime can do the cheap one. STEP samplers are honoured, not
+approximated — the exporter uses them for tracks that never move, like the
+eyes, so they are common rather than exotic.
+
+Its guard assertions run in `npm test` even though the bake does not: they pin
+that `animlib.glb` still contains every clip we bake from and still names the
+bones the consumers map through. A checked-in table whose provenance has
+silently changed is otherwise unnoticeable.
+
+**The table itself is deliberately NOT checked in yet.** 319 KB of generated
+data with no reader is dead weight — in the repo and in the CONTENT stamp. It
+gets baked in phase 3, by the first consumer, at exactly the clips that
+consumer needs.
+
+**Done:** the tool exists and is pinned (landed). The tables land with their
+first reader; `animlib.glb` leaves the bundle when the last reader of it does.
 
 ### Phase 3 — the acting tier · *the gameplay win*
 
