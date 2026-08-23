@@ -607,6 +607,58 @@ function disposeAvatar(inst: AvatarInst): void {
   inst.dissolve = null
 }
 
+/**
+ * Point an avatar's cull volume at where its body actually IS.
+ *
+ * Frustum culling was disabled outright on every avatar object, and the reason
+ * was sound: three culls a skinned mesh from `object.boundingSphere` transformed
+ * by `object.matrixWorld`, the mesh's bounds are its static BIND POSE, and this
+ * renderer leaves the VRM's scene root at the world origin and drives the body
+ * by posing its bones. So the sphere sat at the origin while the character
+ * walked away from it, and the avatar vanished whenever the camera looked away
+ * from world-origin. The old comment ends "it's one character, always worth
+ * drawing" — true when the pawn was the only avatar in the world, and expired
+ * the moment the horde got skins. Every avatar is currently submitted in the
+ * main pass AND every shadow pass, on screen or not.
+ *
+ * The fix is to give the sphere the body's position rather than to give up. The
+ * scene root carries only a yaw and the uniform fit scale (both set every
+ * frame), so the local-space centre three wants is the world position with that
+ * transform undone: rotate by −yaw, divide by the fit. `Sphere.applyMatrix4`
+ * then scales the radius by the same uniform factor and lands the sphere back
+ * exactly where the body is.
+ *
+ * The radius is the bind-pose extent × `CULL_SLACK`, and generous on purpose: a
+ * ragdoll sprawls well outside the standing silhouette the bind pose measures,
+ * and a body wrongly culled VANISHES — much worse than a draw call wasted on a
+ * body just off screen. This is a conservative bound, not a tight one.
+ */
+const CULL_SLACK = 1.75
+
+const _cullM = new THREE.Matrix4()
+const _cullV = new THREE.Vector3()
+const _cullS = new THREE.Vector3()
+
+function cullTo(inst: AvatarInst, x: number, y: number, z: number): void {
+  for (const m of inst.skins) {
+    const sp = (m as THREE.SkinnedMesh).boundingSphere
+    if (sp === null || sp === undefined) continue
+    // Through the MESH's own world matrix, not the scene root's. The two are
+    // not the same: a VRM's mesh carries its own local offset inside the
+    // armature, and assuming the root's transform put the sphere most of a
+    // body-height off — close enough to look right and wrong enough to cull a
+    // body standing in front of you.
+    _cullM.copy(m.matrixWorld).invert()
+    _cullV.set(x, y, z).applyMatrix4(_cullM)
+    sp.center.copy(_cullV)
+    // `Sphere.applyMatrix4` scales the radius by the largest axis scale, so
+    // divide by it here to land on `cullR` in world units.
+    _cullS.setFromMatrixScale(m.matrixWorld)
+    const s = Math.max(_cullS.x, _cullS.y, _cullS.z) || 1
+    sp.radius = inst.cullR / s
+  }
+}
+
 function setFirstPersonMeshes(scene: THREE.Object3D, firstPerson: boolean): void {
   scene.traverse((o) => {
     if (!(o as THREE.Mesh).isMesh) return
@@ -662,6 +714,11 @@ interface AvatarInst {
   /** What `setFirstPersonMeshes` was last called with, so a full scene
    *  traverse only happens when the answer actually changes. */
   fpMeshes: boolean
+  /** The skinned meshes this avatar draws, and a world-space radius that
+   *  generously contains its posed body. Together they are what let frustum
+   *  culling work at all — see `cullTo`. */
+  skins: THREE.Mesh[]
+  cullR: number
   yaw: number
   dissolve: { uniforms: { value: number }[]; materials: THREE.Material[] } | null
 }
@@ -907,6 +964,14 @@ export class AvatarSync {
       // to 0 (combined-mesh verts collapse) and hides named head/eye meshes.
       this.rig.replacedEntities.add(id)
       const isFp = id === firstPersonEntity
+
+      // Point the cull volume at the body. Cheap, and OUTSIDE the LOD stride
+      // on purpose: a strided avatar still moves every frame, and a cull sphere
+      // updated once in four would trail the body far enough to pop it out of
+      // view at the screen edge — the failure this whole mechanism has to avoid.
+      const bid = ent.partIds.get('body')
+      const rec = bid !== undefined ? world.bodies.get(bid) : undefined
+      if (rec) cullTo(inst, rec.currPos[0], rec.currPos[1], rec.currPos[2])
 
       // THE DISTANCE LOD, read from the rig rather than measured again
       // (`RigRenderer.lodBandOf`). This layer used to have none at all: a body
@@ -1295,6 +1360,10 @@ export class AvatarSync {
       const a = fy.y - fitted.min.y
       if (Number.isFinite(a) && a > 0.01 && a < 0.2) ankleY = a
     }
+    // Culling stays OFF for the scene graph in general (bones and helpers are
+    // not drawn, and their bind-pose bounds are meaningless) and is re-enabled
+    // per skinned MESH below, once that mesh has a bounding sphere that
+    // actually follows the body.
     vrm.scene.traverse((o) => { o.frustumCulled = false })
     stripEraseMeshes(vrm.scene)
     vrm.scene.userData.schizoAvatar = 1
@@ -1343,6 +1412,8 @@ export class AvatarSync {
       playing: '',
       seenActionSeq: -1,
       lodDt: 0,
+      skins: [],
+      cullR: 1,
       // `true` so the first frame always runs the traverse: a fresh clone has
       // every mesh visible, which is only correct in third person.
       fpMeshes: true,
@@ -1350,6 +1421,26 @@ export class AvatarSync {
       dissolve: null,
     })
     this.scene.add(vrm.scene)
+
+    // Arm frustum culling, now that there is a sphere to point at the body.
+    // `fitted` is the bind pose measured in WORLD units (the scale is already
+    // on the scene root), so its half-diagonal is the standing silhouette's
+    // radius; CULL_SLACK widens it to cover a sprawl.
+    const inst = this.instances.get(ent.id)!
+    const size = new THREE.Vector3()
+    fitted.getSize(size)
+    inst.cullR = Number.isFinite(size.length()) ? (size.length() / 2) * CULL_SLACK : 4
+    vrm.scene.traverse((o) => {
+      const m = o as THREE.SkinnedMesh
+      if (!m.isSkinnedMesh && !(o as THREE.Mesh).isMesh) return
+      // A skinned mesh carries its own `boundingSphere`, which is what
+      // `Frustum.intersectsObject` prefers over the geometry's; give it one to
+      // own so `cullTo` has somewhere to write each frame.
+      m.boundingSphere = new THREE.Sphere(new THREE.Vector3(), inst.cullR)
+      m.frustumCulled = true
+      inst.skins.push(m)
+    })
+
     if (skin.attackClips) void this.bindClips(ent.id, skin.attackClips, vrm)
   }
 

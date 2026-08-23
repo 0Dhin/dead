@@ -205,19 +205,41 @@ span (minus at most one stride still in the bank, which is the mechanism
 working rather than a leak). Goldens unmoved: without a `lodCenter` every band
 is 0, which is the full-rate path.
 
-**Still owed — frustum culling.** `avatar.ts` sets `frustumCulled = false` on
-every object, so all N avatars are submitted in the main pass and every shadow
-pass, on-screen or not. **Deliberately not fixed here:** for a skinned mesh the
-bind-pose bounding volume does not follow the skeleton, and this VRM's scene
-root sits at the origin while the bones move — so a naive re-enable culls
-bodies that are on screen. The fix is a per-instance bounding sphere driven
-from the entity's own position and body radius, and it is a VISUAL change that
-wants eyes (a wrongly-culled body vanishes, which is worse than a wasted draw).
-It is the largest remaining item in this phase and it is a GPU-side one, so it
-also wants Phase 0 first.
+3. ~~Frustum culling.~~ **CODE LANDED, ⚠ NOT SEEN ON A SCREEN.** Every avatar
+   object was `frustumCulled = false`, so all N were submitted in the main pass
+   and every shadow pass, on-screen or not. The original reason was sound —
+   three culls a skinned mesh from `boundingSphere × matrixWorld`, the bounds
+   are the static BIND POSE, and this renderer leaves the VRM's scene root at
+   the world origin and drives the body by posing bones, so the sphere sat at
+   the origin while the character walked away. The old comment ends *"it's one
+   character, always worth drawing"*, which was true when the pawn was the only
+   avatar and expired the moment the horde got skins — the same shape of
+   expired premise as `horde-procgen.md`'s VAT row.
+
+   Each skinned mesh now owns a sphere that is pointed at the body's world
+   position every frame, through **that mesh's own** `matrixWorld` (not the
+   scene root's — a VRM mesh carries its own offset inside the armature, and
+   assuming otherwise put the sphere most of a body-height out, which is close
+   enough to look right and wrong enough to cull a body standing in front of
+   you; the test caught it). The radius is the bind-pose extent × 1.75,
+   generous on purpose because a ragdoll sprawls outside the standing
+   silhouette and a wrongly-culled body VANISHES.
+
+   Pinned by two tests: the sphere lands on the body in world space after
+   `matrixWorld` (exactly what `Frustum.intersectsObject` computes), and it
+   follows a body that teleports far from the origin — the regression the old
+   code had.
+
+   **What is NOT verified: that nothing visibly disappears.** The live check
+   was attempted and could not run — Chrome's GPU adapter began refusing
+   outright (`adapter refused: … getSupportedExtensions`), a browser GPU-process
+   state that a session of killing WebGPU tabs produces and that a browser
+   restart clears. The refusal happens before any game code runs, so it says
+   nothing about this change; it also means this change has not been watched.
+   **Look for bodies popping out at the screen edge, and in shadows.**
 
 **Done means:** far avatars stop costing per-frame CPU (landed), and off-screen
-ones stop costing GPU (owed).
+ones stop costing GPU (landed in code, owed on eyes).
 
 ### Phase 2 — the bake · *the keystone; unlocks 3, 4 and 5*
 

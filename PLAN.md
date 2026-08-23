@@ -233,9 +233,14 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       phase 1): `AvatarSync` strides its retarget/humanoid/spring work on
       `RigRenderer.lodBandOf`, banking skipped dt; the first-person mesh
       traverse only runs when the answer changes. Pinned by
-      `site/test/avatar.test.ts`. **Still owed in that phase: frustum culling**
-      — a skinned mesh's bind-pose bounds do not follow its skeleton, so it
-      needs a real per-instance sphere and eyes.
+      `site/test/avatar.test.ts`.
+- [x] **Avatars are frustum-culled again** — DONE in code: each skinned mesh
+      owns a sphere pointed at the body every frame, through that mesh's own
+      world matrix. Was off entirely, so every avatar was submitted in the main
+      pass and every shadow pass. **⚠ NOT SEEN ON A SCREEN** — the live check
+      could not run (Chrome's GPU adapter started refusing; a browser restart
+      clears it). **Watch for bodies popping out at the screen edge and in
+      shadows.** → [docs/animation-scale.md](docs/animation-scale.md) phase 1
 - [x] **Avatars drop to prims past 50 m** — DONE (animation-scale.md phase 4):
       **870 draw calls → 112** at `?mode=sandbox&horde=800`, same 823 entities.
       Draw calls no longer scale with horde size. 8 m of hysteresis because a

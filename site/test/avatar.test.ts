@@ -1060,3 +1060,118 @@ describe('the avatar distance LOD', () => {
     expect(a.rig.replacedEntities.has(a.pawn), 'and so the skin is kept').toBe(true)
   })
 })
+
+/**
+ * FRUSTUM CULLING — the sphere has to follow the body.
+ *
+ * Culling was disabled outright on every avatar object, and for a real reason:
+ * three culls a skinned mesh from `object.boundingSphere` transformed by
+ * `object.matrixWorld`, the mesh's bounds are its static BIND POSE, and this
+ * renderer leaves the VRM's scene root at the world origin and drives the body
+ * by posing bones. The sphere sat at the origin while the character walked away
+ * from it, so the avatar vanished whenever the camera looked away from
+ * world-origin. The old comment ends "it's one character, always worth
+ * drawing" — true when the pawn was the only avatar, expired the moment the
+ * horde got skins.
+ *
+ * So the assertion that matters is not "is culling on" but "does the volume
+ * land where the body is, in WORLD space, after three applies matrixWorld".
+ * Getting that wrong culls bodies that are on screen, which reads as zombies
+ * blinking out — far worse than the wasted draw it replaces.
+ */
+describe('avatar frustum culling', () => {
+  it('puts the cull sphere on the body, in world space, after matrixWorld', async () => {
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const avatars = new AvatarSync(scene, views, rig, async () => makeFakeVrm())
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    // Deliberately NOT at the origin — the whole bug is that a sphere left at
+    // the origin looks correct for a character standing on it.
+    const pawn = seq.spawn('pawn', [37, 3, -21], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    for (let t = 0; t < 20; t++) { world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null) }
+    await new Promise((r) => setTimeout(r, 0))
+    for (let t = 0; t < 30; t++) { world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null) }
+
+    const vrm = avatars.debugVrm(pawn)!
+    const skins: THREE.SkinnedMesh[] = []
+    vrm.scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) skins.push(o as THREE.SkinnedMesh) })
+    expect(skins.length, 'the fake avatar should have a mesh to cull').toBeGreaterThan(0)
+
+    const ent = world.entities.get(pawn)!
+    const rec = world.bodies.get(ent.partIds.get('body')!)!
+    const body = new THREE.Vector3(rec.currPos[0], rec.currPos[1], rec.currPos[2])
+
+    vrm.scene.updateMatrixWorld(true)
+    for (const m of skins) {
+      expect(m.frustumCulled, 'culling must actually be on, or none of this matters').toBe(true)
+      expect(m.boundingSphere, 'the mesh needs its own sphere for three to prefer').toBeTruthy()
+      // Exactly what `Frustum.intersectsObject` does: the mesh's own sphere,
+      // through its world matrix. This is the assertion, not the local values.
+      const world_ = m.boundingSphere!.clone().applyMatrix4(m.matrixWorld)
+      expect(world_.center.distanceTo(body), 'the cull sphere must sit on the body').toBeLessThan(0.5)
+      // Generous on purpose: a ragdoll sprawls outside the standing silhouette
+      // the bind pose measures, and a wrongly culled body vanishes.
+      expect(world_.radius, 'and must comfortably contain it').toBeGreaterThan(1)
+      expect(world_.radius, 'without being so large it culls nothing').toBeLessThan(12)
+    }
+  })
+
+  it('keeps the sphere with the body when it moves far from the origin', async () => {
+    // The regression the old code had: correct at spawn, wrong as soon as the
+    // character walked. Sample twice and require the sphere to have travelled
+    // with it.
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const avatars = new AvatarSync(scene, views, rig, async () => makeFakeVrm())
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 4, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    const step = (n: number) => { for (let t = 0; t < n; t++) { world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null) } }
+    step(20); await new Promise((r) => setTimeout(r, 0)); step(10)
+
+    const ent = world.entities.get(pawn)!
+    const rec = world.bodies.get(ent.partIds.get('body')!)!
+    const sphereOn = (): THREE.Vector3 => {
+      const vrm = avatars.debugVrm(pawn)!
+      vrm.scene.updateMatrixWorld(true)
+      let out = new THREE.Vector3()
+      vrm.scene.traverse((o) => {
+        const m = o as THREE.SkinnedMesh
+        if ((o as THREE.Mesh).isMesh && m.boundingSphere) {
+          out = m.boundingSphere.clone().applyMatrix4(m.matrixWorld).center
+        }
+      })
+      return out
+    }
+    const before = sphereOn().clone()
+
+    // Teleport the body well away and let a frame land.
+    rec.rb.setTranslation({ x: 64, y: 4, z: -48 }, true)
+    step(2)
+    const after = sphereOn()
+    expect(after.distanceTo(before), 'the sphere must have followed the body').toBeGreaterThan(20)
+    expect(
+      after.distanceTo(new THREE.Vector3(rec.currPos[0], rec.currPos[1], rec.currPos[2])),
+      'and landed on it, not somewhere between',
+    ).toBeLessThan(1)
+  })
+})
