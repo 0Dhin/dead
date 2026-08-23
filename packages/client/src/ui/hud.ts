@@ -56,6 +56,28 @@ export interface HudStats {
   /** GPU frame time in ms via timestamp-query; null until the first resolve
    *  (or forever, on adapters without the feature). */
   gpuMs: number | null
+  /**
+   * The CPU half of the frame, which had no readout at all until a 30 fps
+   * report could not be localised without one. `gpuMs` alone answers "is the
+   * GPU busy"; it cannot answer "then what IS the time going on", and the
+   * repo's own performance doc insists on measuring before optimising.
+   *
+   * All three are EMA-smoothed over the same window as `fps`, because a single
+   * frame's timing is noise.
+   */
+  simMs: number
+  rigMs: number
+  /**
+   * Sim ticks stepped during the last frame — the number that turns a slow
+   * frame into a spiral.
+   *
+   * The sim advances on a fixed 60 Hz accumulator, so a frame that takes 33 ms
+   * steps it TWICE and pays double the sim cost, which makes the next frame
+   * later still. A steady 1 means the loop is keeping up; a steady 2 or 3
+   * means the sim's per-tick cost is being multiplied before it ever reaches
+   * the screen, and that any GPU-side saving will barely move the frame rate.
+   */
+  ticks: number
   /** Camera zoom internals — dist eases toward target; collided = the
    *  collision clamp currently pinning the view (null when clear); clipEnt =
    *  the entity doing the pinning. */

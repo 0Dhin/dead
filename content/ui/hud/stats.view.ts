@@ -108,6 +108,28 @@ export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, 
   y = line(ctx, body, y, 'entities', String(s.entities))
   y = line(ctx, body, y, 'bodies', String(s.bodies))
   y = line(ctx, body, y, 'tick', String(s.tick))
+
+  // --- WHERE THE CPU WENT. `gpuMs` above answers "is the GPU busy"; it cannot
+  //     answer "then what IS this frame doing", and without that a slow frame
+  //     can only be guessed at. Added after a 30 fps report survived dropping
+  //     the whole post stack, which is the shape of a CPU-bound frame and was
+  //     unprovable from this panel.
+  //
+  //     `sim×N` is the one to read first. The sim runs on a fixed 60 Hz
+  //     accumulator, so a frame that overruns steps it more than once and pays
+  //     the tick cost AGAIN — a steady 2 means the sim's cost is being doubled
+  //     before it reaches the screen, and that no GPU-side saving will move
+  //     the frame rate much. It is also the number that says whether you are
+  //     in a spiral: 1 is keeping up, 3 is not.
+  y = line(
+    ctx,
+    body,
+    y,
+    'sim',
+    `${s.simMs.toFixed(1)} ms${s.ticks === 1 ? '' : ` ×${s.ticks}`}`,
+    s.ticks > 1 ? INK : INK_DIM,
+  )
+  y = line(ctx, body, y, 'rig', `${s.rigMs.toFixed(1)} ms`)
   y = divide(ctx, body, y - ROW + GAP) + TYPE.label
 
   // --- the camera. `input` is the one field here that is a bug detector

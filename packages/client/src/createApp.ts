@@ -819,6 +819,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // --- Frame loop. Local mode steps here; online mode steps in the session.
   let last = performance.now()
   let fps = 60
+  // The CPU half of the frame. Smoothed on the same window as `fps` — one
+  // frame's timing is noise, and these exist to be READ off a HUD.
+  let simMs = 0
+  let rigMs = 0
+  let ticks = 1
   let hudTimer = 0
   let lastHelp = ''
   let lastStats: import('./ui/hud').HudStats | null = null
@@ -892,7 +897,15 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       }
     }
 
+    // Timed, and the tick COUNT taken with it: the sim runs on a fixed 60 Hz
+    // accumulator, so a frame that overruns steps it more than once and pays
+    // the sim cost again before it ever reaches the screen. Without this
+    // number a slow frame and a slow TICK look identical from outside.
+    const tick0 = world.tick
+    const simT0 = performance.now()
     const alpha = auth.step(dt, sampleFrame)
+    simMs = simMs * 0.9 + (performance.now() - simT0) * 0.1
+    ticks = world.tick - tick0
 
     if (gliding) {
       // The LOCAL pawn snaps with its camera — you expect to have kept
@@ -996,11 +1009,13 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       const q = qFromYawPitch(input.yaw, input.pitch)
       fpView = { entity: playerId, pos: playerEyePos(alpha), quat: q }
     }
+    const rigT0 = performance.now()
     rig.frame(
       world, alpha, dt,
       [view.camera.position.x, view.camera.position.y, view.camera.position.z],
       fpView,
     )
+    rigMs = rigMs * 0.9 + (performance.now() - rigT0) * 0.1
     spins.frame(world) // before pools.frame — overrides are read by writeMatrix
     wheels.frame(world, dt)
     pools.frame(alpha, world.bodies.values(), dt)
@@ -1375,6 +1390,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         // whatever the last one produced — a quarter-second-stale GPU time is
         // fine for a HUD; per-frame awaiting would stall the loop for nothing.
         gpuMs: view.renderer.info.render.timestamp > 0 ? view.renderer.info.render.timestamp : null,
+        simMs,
+        rigMs,
+        ticks,
         cam: {
           ...(cameraRig.debug?.() ?? {}),
           aiming: pawnAiming,
