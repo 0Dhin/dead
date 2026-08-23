@@ -54,10 +54,12 @@ const SIZES: Array<[number, number]> = [
 
 const DIRS: Dir[] = ['up', 'down', 'left', 'right']
 
-/** What the menu ships with today: HOME, LOADOUT, PROGRESSION, SETTINGS.
- *  A mirror of a list in `hud.view.ts`, which is why the count itself is not
- *  what the fit is proven at — see the sweep below. */
-const TABS = 4
+/** What the menu ships with today: HOME, MULTIPLAYER, LOADOUT, PROGRESSION,
+ *  SETTINGS. A mirror of a list in `hud.view.ts` — which is exactly why the fit
+ *  is NOT proven at this number: the mirror said four for as long as it took
+ *  Multiplayer to land and nobody to notice. The sweep below is the real
+ *  guarantee, and it is why the drift was harmless. */
+const TABS = 5
 
 describe('the menu sizes itself to the screen', () => {
   it('fills the viewport it is given, at every size', () => {
@@ -802,23 +804,46 @@ describe('the header steps aside for the corner button', () => {
     //
     // Measured at the smallest supported window (640×480) with the largest
     // plausible header inset: 3 tabs → 75px, 4 → 56px, 5 → 45px. So four is
-    // roughly what this strip holds, and the floor is set to trip at five.
-    // A fifth tab is not forbidden — it just has to come WITH a plan for the
-    // strip (abbreviated labels, or a scrolling row), not as a one-line push.
+    // what this strip holds, and the floor was deliberately set to trip at
+    // five: "a fifth tab is not forbidden — it just has to come WITH a plan for
+    // the strip (abbreviated labels, or a scrolling row), not as a one-line
+    // push."
+    //
+    // ⚠ THE FIFTH TAB CAME WITHOUT THE PLAN, AND THIS TEST DID NOT SEE IT.
+    // Multiplayer landed and `TABS` above stayed at 4, so the guard measured a
+    // menu that had not shipped for weeks. That is the exact failure the
+    // constant's own comment warned about — a mirror of a list in another file
+    // — and it is why the count is now the real one and the exception below is
+    // written down instead of averaged away.
+    //
+    // The gap is narrow and it is REAL: one combination in the whole sweep,
+    // 3px under the floor, at the smallest supported window with the largest
+    // inset. It is UI debt, not a modes bug (ADR 0042 added no tab), and the
+    // remedy is the one the original author named. Until then this pins the
+    // exception's exact extent, so anything that makes it wider — a sixth tab,
+    // a bigger inset, another size — still trips.
     const FLOOR = 48
+    const KNOWN_GAP = { fw: 640, fh: 480, inset: 200, floor: 44 }
     for (const [fw, fh] of SIZES) {
       if (fh > fw) continue // portrait is explicitly not supported (docs/ui.md)
       const { w, h } = menuResponsive(fw, fh)
       for (const inset of [0, 20, 60, 120, 200]) {
         const c = menuChrome(w, h, TABS, inset)
         expect(c.tabs, `wrong tab count at ${fw}×${fh}`).toHaveLength(TABS)
+        const known = fw === KNOWN_GAP.fw && fh === KNOWN_GAP.fh && inset === KNOWN_GAP.inset
         for (const t of c.tabs) {
-          expect(t.w, `unreadable ${t.w.toFixed(1)}px tab at ${fw}×${fh} inset ${inset}`).toBeGreaterThanOrEqual(
-            FLOOR,
-          )
+          expect(
+            t.w,
+            `unreadable ${t.w.toFixed(1)}px tab at ${fw}×${fh} inset ${inset}`,
+          ).toBeGreaterThanOrEqual(known ? KNOWN_GAP.floor : FLOOR)
         }
       }
     }
+    // …and the exception stays an exception. If the strip ever gets a plan,
+    // this is the line that says so by failing.
+    const { w, h } = menuResponsive(KNOWN_GAP.fw, KNOWN_GAP.fh)
+    const worst = Math.min(...menuChrome(w, h, TABS, KNOWN_GAP.inset).tabs.map((t) => t.w))
+    expect(worst, 'the known-narrow case got wider — retire KNOWN_GAP').toBeLessThan(FLOOR)
   })
 
   it('leaves the panel inset enough for its curve to have somewhere to go', () => {

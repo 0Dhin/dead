@@ -88,10 +88,28 @@ let directorId: number | null = null
  * player makes decisions on. So set this only in solo, and the card hides.
  * Replicating it needs a lane for hub-driven script state — ADR 0036 names it
  * as the next work, and this stays until that exists.
+ *
+ * TWO REASONS NOW, AND THEY AND TOGETHER (ADR 0042). The match rule above is
+ * one; the other is that a game mode may simply not have rounds — sandbox
+ * declares `wave: false` in `content/modes/kit.view.ts` because nothing there
+ * counts them. Both are decided once at boot in `site/main.ts` and never
+ * again, which is what lets this stay a plain module flag rather than
+ * something the frame path has to ask about.
+ *
+ * It is a POLICY OBJECT rather than a boolean so the next readout a mode wants
+ * to drop is a field here and a line in `MODE_UI` — never an `if` naming a
+ * mode inside `content/ui/hud/hud.view.ts`, which is the shape ADR 0005 warns
+ * about and ADR 0042 follows.
  */
-export let waveReadoutEnabled = true
-export const setWaveReadout = (on: boolean): void => {
-  waveReadoutEnabled = on
+export interface HudPolicy {
+  /** Whether the round card (and the buff line the notice strip builds from
+   *  the same data) may draw at all. */
+  wave: boolean
+}
+
+export let hudPolicy: HudPolicy = { wave: true }
+export const setHudPolicy = (p: HudPolicy): void => {
+  hudPolicy = p
 }
 
 const directorOf = (world: SimWorld): Record<string, unknown> | undefined => {
@@ -112,7 +130,7 @@ const directorOf = (world: SimWorld): Record<string, unknown> | undefined => {
 const num = (v: unknown): number | null => (typeof v === 'number' ? v : null)
 
 export const hudExtra = (world: SimWorld): HudExtra => {
-  if (!waveReadoutEnabled) {
+  if (!hudPolicy.wave) {
     hud.round = null
     return { primary: null, secondary: null }
   }

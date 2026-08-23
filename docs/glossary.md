@@ -5,6 +5,20 @@ grouped, not alphabetized, so related ideas sit together.
 
 ## Entities & structure
 
+- **Game mode** — what a RUN is: who owns the population, and which readouts
+  exist. Declared in `content/modes/`
+  ([ADR 0042](decisions/0042-a-game-mode-declares-its-world-and-its-hud.md));
+  `survival` (waves, the shipped game) and `sandbox` (a fixed crowd, no waves)
+  today. A mode owns the population layer only — the map is
+  `content/world/`'s, and is the same under every mode. Chosen once at boot
+  (`?mode=`, or Settings → Gameplay, which reloads); a match always runs the
+  default.
+  ⚠ **Not the same "mode" as** [ADR 0021](decisions/0021-a-mode-owns-its-inputs.md)'s,
+  which is an exclusive INPUT context (`gameplay` / `vehicle` / `build` /
+  `menu`) deciding which verbs a button can reach — nor the sense in "ragdoll
+  is a MODE of the doll" below. Three axes, one overloaded word: this one is
+  the rules, that one is the controls, the third is the body. In prose, write
+  *game mode* for this one.
 - **Entity** — the unit of everything in the world: a prim assembly + optional
   script. Players, crates, cars, weapons, the ground, ragdolls are all entities.
   Defined with `defineEntity(...)` in `content/`.

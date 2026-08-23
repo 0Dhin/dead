@@ -29,9 +29,44 @@ like any other.
 
 ## Change the world (the curated scene)
 
-`content/world/world.ts` spawns by def name through the SpawnSubmitter.
-The look lives in `content/world/environment.view.ts` (sky palette,
-lights); control hints in `help.view.ts`. Sim change → re-stamp.
+`content/world/world.ts` spawns by def name through the SpawnSubmitter —
+the GROUND every mode plays on. Who is standing on it belongs to a game
+mode (below). The look lives in `content/world/environment.view.ts` (sky
+palette, lights); control hints in `help.view.ts`. Sim change → re-stamp.
+
+## Add a game mode
+
+A mode owns the POPULATION layer — who is out there and who decides how
+many — and declares which HUD it wants
+([ADR 0042](decisions/0042-a-game-mode-declares-its-world-and-its-hud.md)).
+The map is not a mode's to place.
+
+1. `content/modes/<name>.ts` — export a `seed(s, total)` that spawns
+   whatever owns the population. It gets the submitter and an
+   already-defaulted count.
+2. Register it: add the id to `MODE_IDS` and a `MODES` entry in
+   `content/modes/kit.ts`.
+3. `content/modes/kit.view.ts` — a `MODE_LABEL`, a `MODE_HINT` and a
+   `MODE_UI` row saying which readouts this mode has. The settings row
+   and the HUD policy both build themselves from those.
+4. `npm run check` → paste the CONTENT value into `site/config.ts`.
+
+`site/test/modes.test.ts` sweeps every registered mode, so a new one is
+held to the invariants for free — one population authority, no
+unregistered defs, the same map underneath.
+
+**Exactly one mode seeds, and two authorities over one population is the
+bug this seam exists to prevent** — if a mode wants both waves *and*
+hand-placed bodies, it places all of them itself and spawns no Director.
+A mode that needs to TICK becomes `content/modes/<name>/entity.ts` and is
+then a copy-portable folder nothing may import into (P1).
+
+Picking a mode RELOADS (`?mode=`, or Settings → Gameplay): which
+population owns the world is decided once, at boot, for the reason
+hosting a match reloads ([ADR 0029](decisions/0029-a-match-is-a-durable-object.md)).
+A mode is never a live `settings` key — a setting the sim reads is a
+desync (`content/world/quality.view.ts`). A match always runs the
+default; `?mode` is refused there and says so.
 
 ## Tune the pawn
 

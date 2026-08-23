@@ -1,7 +1,9 @@
-import { createSchizoApp } from '@schizo/client'
+import { createSchizoApp, readSettingIndex, writeSetting } from '@schizo/client'
 import { normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/engine'
 import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
-import { bootstrap, camera, defs, hud, hudExtra, setWaveReadout, views } from './manifest.client'
+import { bootstrap, camera, defs, hud, hudExtra, setHudPolicy, views } from './manifest.client'
+import { DEFAULT_MODE, MODE_IDS, MODE_KEY, MODE_PARAM, modeOf } from '../content/modes/kit'
+import { MODE_UI } from '../content/modes/kit.view'
 import { CONTENT, NET } from './config'
 import { installMobileDisplay } from './display'
 import { PAWN_TUNING } from '../content/pawn/tuning'
@@ -48,12 +50,41 @@ const q = new URLSearchParams(location.search)
 const matchCode = currentCode()
 const netParam = q.get('net')
 const net = netParam === 'match' || netParam === 'solo' ? netParam : matchCode ? 'match' : NET
-// The wave/score card is SOLO-ONLY until hub-driven script state has a
-// replication lane (ADR 0036). The hub claims the Director, the client's copy
-// stops ticking, and its state ships once at welcome — so in a match the number
-// is frozen at whatever was true when you joined. Hiding it beats painting a
-// stale number a player would act on.
-setWaveReadout(net !== 'match')
+/**
+ * THE GAME MODE (ADR 0042) — which population the world seeds, decided once,
+ * here, before `createApp` builds anything.
+ *
+ * Read from `?mode=`, else from what the Settings → Gameplay row remembered,
+ * else the default. A URL pick is WRITTEN THROUGH to storage so a link and the
+ * menu cannot disagree about what is running — the same shape `bootQuality()`
+ * uses for `?gfx=` in `content/world/environment.view.ts`.
+ *
+ * SOLO ONLY, and refused rather than half-applied in a match, for the reason
+ * `?horde` is: the hub seeds a match and the client never runs `bootstrap` at
+ * all, so honouring it would mean one mode in the tab and another in the
+ * world. Plumbing a mode to the hub means a join-link parameter surviving
+ * `site/worker.ts` into the Durable Object and a wider `HubConfig.bootstrap`;
+ * ADR 0042 records that as follow-up rather than smuggling it in here.
+ */
+const modeParam = q.get(MODE_PARAM)
+let mode = DEFAULT_MODE
+if (net === 'match') {
+  if (modeParam !== null) console.warn('[schizo] ?mode is solo-only — the hub seeds a match. Ignored.')
+} else if (modeParam !== null) {
+  mode = modeOf(modeParam)
+  writeSetting(MODE_KEY, String(MODE_IDS.indexOf(mode)))
+} else {
+  mode = modeOf(MODE_IDS[readSettingIndex(MODE_KEY, MODE_IDS.length, MODE_IDS.indexOf(DEFAULT_MODE))])
+}
+if (mode !== DEFAULT_MODE) console.log(`[schizo] mode: ${mode}`)
+
+// The round card needs BOTH: a mode that has rounds, and solo. The match half
+// is SOLO-ONLY until hub-driven script state has a replication lane (ADR 0036)
+// — the hub claims the Director, the client's copy stops ticking, and its
+// state ships once at welcome, so in a match the number is frozen at whatever
+// was true when you joined. Hiding it beats painting a stale number a player
+// would act on.
+setHudPolicy({ wave: MODE_UI[mode].wave && net !== 'match' })
 const hubUrl = matchCode
   ? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/match/${matchCode}`
   : undefined
@@ -127,23 +158,33 @@ if (heightParam !== null && isHeightBand(heightParam) && !spawnParams) {
   console.log(`[schizo] pawn height: ${heightParam}`, JSON.stringify(normalizeMorph(morph)))
 }
 
-// --- Dev toggle: sweep the horde size against the fps counter.
-//   ?horde=400            → 400 zombies total, curated pack included
-// The ring grows with the count (content/world/world.ts), so this changes how
-// MANY there are without also changing how packed they are. Open the debug
-// sidebar with ` to read fps / draws / gpu ms while you sweep.
+// --- Dev toggle: the population size. WHAT IT MEANS DEPENDS ON THE MODE, and
+// that is not a wart — it is the honest reading of each (ADR 0042):
+//
+//   ?mode=sandbox&horde=800 → 800 bodies PLACED. The field's radius grows as
+//                             √n (content/modes/sandbox.ts), so this changes
+//                             how MANY there are without also changing how
+//                             PACKED they are — which is what makes a sweep a
+//                             measurement. This is the fps sweep.
+//   ?horde=400              → in survival, the Director's population CEILING,
+//                             L4D's `z_common_limit`. The wave quota decides
+//                             how many actually spawn, so a big number here
+//                             raises a limit that early waves never reach and
+//                             looks, correctly, like nothing happened.
+//
+// Open the debug sidebar with ` to read fps / draws / gpu ms while you sweep.
 //
 // SOLO ONLY, and refused rather than half-applied in a match: the hub seeds
 // the world there and the client never runs `bootstrap` at all, so honouring
 // this would silently mean one number in the tab and another in the world.
-let worldBootstrap = bootstrap
+let worldBootstrap: typeof bootstrap = (s) => bootstrap(s, { mode })
 const hordeParam = q.has('horde') ? Number(q.get('horde')) : NaN
 if (Number.isFinite(hordeParam) && hordeParam >= 0) {
   if (net === 'match') {
     console.warn('[schizo] ?horde is solo-only — the hub seeds a match. Ignored.')
   } else {
     const horde = Math.min(2000, Math.round(hordeParam)) // a typo shouldn't hang the tab
-    worldBootstrap = (s) => bootstrap(s, { horde })
+    worldBootstrap = (s) => bootstrap(s, { mode, horde })
     console.log(`[schizo] horde: ${horde}`)
   }
 }
