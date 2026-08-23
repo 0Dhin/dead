@@ -823,6 +823,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // frame's timing is noise, and these exist to be READ off a HUD.
   let simMs = 0
   let rigMs = 0
+  let avatarMs = 0
   let ticks = 1
   let hudTimer = 0
   let lastHelp = ''
@@ -1284,7 +1285,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
 
     // Avatars retarget AFTER the fp toggle above — a bound avatar re-hides
     // the prim rig (idempotent) and hides ITSELF in first person instead.
+    const avT0 = performance.now()
     avatars.frame(world, dt, firstPerson && playerId !== null ? playerId : null)
+    avatarMs = avatarMs * 0.9 + (performance.now() - avT0) * 0.1
     audio.frame(world, dt, vehicleFx)
     // Pooled zombie groans — scan nearby zombies, play from their positions
     if (groans) groans.update(dt, audio.listener.position, world.entities.values(), world.bodies)
@@ -1392,6 +1395,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         gpuMs: view.renderer.info.render.timestamp > 0 ? view.renderer.info.render.timestamp : null,
         simMs,
         rigMs,
+        avatarMs,
         ticks,
         cam: {
           ...(cameraRig.debug?.() ?? {}),

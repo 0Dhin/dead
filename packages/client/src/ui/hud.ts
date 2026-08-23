@@ -67,6 +67,10 @@ export interface HudStats {
    */
   simMs: number
   rigMs: number
+  /** The avatar pass — retarget + humanoid transfer + spring solve. Separated
+   *  from `rigMs` because they are two different backends drawing the same
+   *  bodies, and "avatars off gains 90 fps" has to be attributable to one. */
+  avatarMs: number
   /**
    * Sim ticks stepped during the last frame — the number that turns a slow
    * frame into a spiral.

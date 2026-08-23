@@ -130,6 +130,13 @@ export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, 
     s.ticks > 1 ? INK : INK_DIM,
   )
   y = line(ctx, body, y, 'rig', `${s.rigMs.toFixed(1)} ms`)
+  y = line(ctx, body, y, 'avatars', `${s.avatarMs.toFixed(1)} ms`)
+  // The residue. If sim+rig+avatars is small and the frame is still long, the
+  // time is on the GPU or in the rest of the frame — and since the post stack
+  // has its own preset to A/B against, that points at the SCENE pass: ~9,000
+  // triangles per skinned body against the prim rig's 324, plus a draw call
+  // each, plus every shadow pass.
+  y = line(ctx, body, y, 'cpu', `${(s.simMs + s.rigMs + s.avatarMs).toFixed(1)} ms of ${(1000 / Math.max(1, s.fps)).toFixed(1)}`)
   y = divide(ctx, body, y - ROW + GAP) + TYPE.label
 
   // --- the camera. `input` is the one field here that is a bug detector

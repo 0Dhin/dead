@@ -20,7 +20,11 @@ export const HUD_SIZE = {
   vitals: { w: 300, h: 84 },
   ammo: { w: 260, h: 96 },
   notice: { w: 420, h: 40 },
-  stats: { w: 306, h: 372 },
+  // 372 → 456: the CPU breakdown (sim/rig/avatars/cpu) added four rows at
+  // ROW 21. The panel CLIPS rather than reflows (nothing here reflows, by
+  // design), so a readout added without paying for its height is a readout
+  // nobody can see.
+  stats: { w: 306, h: 456 },
   // Top-RIGHT round card, and small: three short rows against the edge. It was
   // 260×92 centred, which is a lot of glass for two numbers and a bar.
   wave: { w: 150, h: 56 },
