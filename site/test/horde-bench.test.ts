@@ -176,7 +176,14 @@ const build = async (scene: Scene, n: number): Promise<{ world: SimWorld; pawnId
       }
     }
   } else {
-    bootstrap(seq, { horde: n })
+    // SANDBOX, and this is load-bearing rather than incidental. `bootstrap`'s
+    // `horde` means whatever the MODE means by it (ADR 0042): in survival it is
+    // the Director's population CEILING, which wave 1 never approaches, so
+    // `{ horde: 200 }` seeded a world with twelve zombies in it and `rest 100`
+    // and `rest 200` measured the same thing. Every rest/dynamic/driving number
+    // taken between ADR 0042 and this line is void for that reason. Sandbox is
+    // the mode where the number is the number, which is what a bench wants.
+    bootstrap(seq, { mode: 'sandbox', horde: n })
     pawnId = seq.spawn('pawn', [0, 0.9, scene === 'dynamic' ? 30 : 0], qIdent(), 1)
     seq.submit({ t: 'possess', id: pawnId, client: 1, seat: '' } as never)
   }

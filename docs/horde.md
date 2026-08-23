@@ -24,6 +24,18 @@ crosses the 16.7 ms tick budget between 240 and 400 packed zombies
 
 ## Part 1 — Where we are (measured 2026-08-12, all reproducible)
 
+> ⚠ **AND THE HEADLESS HALF WAS BROKEN TOO, BRIEFLY — 2026-08-23.** ADR 0042
+> made `bootstrap`'s `horde` mean whatever the MODE means by it, and the
+> bench's `rest`/`dynamic`/`driving` scenes went on calling it with no mode.
+> In survival that argument is the Director's population CEILING, which wave 1
+> never approaches — so `HORDE_N=200` seeded **twelve** zombies and `rest 100`
+> and `rest 200` measured the identical world. **Any rest/dynamic/driving
+> number taken in that window is void.** The scenes now pass
+> `{ mode: 'sandbox' }`, where the number is the number. Re-measured on the
+> spot: rest 100 → 5.84, rest 200 → 6.21, rest 800 → 12.89 ms/tick, with
+> 80/188/788 hibernating. `crush`, `approach` and `arc` hand-spawn and were
+> never affected.
+>
 > **The live half of "reproducible" was broken between 2026-08-18 and
 > 2026-08-23, and is fixed.** `ffcd6ea` deleted the static field, and ADR 0036
 > had already turned `?horde` into a Director ceiling early waves never reach —
