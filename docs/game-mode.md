@@ -94,7 +94,8 @@ Ranked by what it costs to build against what a player feels.
 | Special bodies (an L4D tier) | large | Explicitly **not** v1 — prove the five above insufficient first |
 
 **Headcount scaling is unbuilt.** `target` and `band` are fixed at bootstrap
-in `content/world/world.ts`; one player and six get the same population.
+by the mode (`content/modes/`, ADR 0042); one player and six get the same
+population.
 
 ## 5. The corpse pile
 
@@ -177,8 +178,9 @@ solved.
 - **The score is social.** `site/config.ts` on why six: *"a co-op survival run
   where everybody can be named out loud."* No leaderboard without accounts.
   An end screen naming the wave and what each player did needs no storage.
-- **The sim is the wall, not the GPU** (~0.02 ms per zombie,
-  `content/world/world.ts`). A siege sits permanently in the `crush` regime.
+- **The sim is the wall, not the GPU** (~0.02 ms per zombie —
+  `site/test/horde-bench.test.ts` is where that is measured). A siege sits
+  permanently in the `crush` regime.
 - **The sortie window is the expensive moment on the wire.** Six players on
   one deck share almost one interest set; six on separate runs are six
   ([ADR 0028](decisions/0028-interest-is-a-filter-on-the-state-lane.md)). The

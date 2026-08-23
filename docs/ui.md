@@ -506,6 +506,12 @@ so two overlapping quads would have the later one *overwrite* rather than blend.
 expects the HUD to carry the last value. Gating a panel's *visibility* on it
 makes the panel visible one frame in fifteen — which on screen is never.
 
+**The frame-cost rows split the CPU half three ways** — `sim` (`auth.step`),
+`rig` and `avatars` — with `cpu` as their sum, against `gpu` from the WebGPU
+timestamp query. Read `sim 10.0 ×2` as *ten milliseconds, twice this frame*:
+the `×N` is the fixed-step accumulator catching up, so it is a CONSEQUENCE of a
+slow frame and never its cause. Capping it would buy slow motion, not speed.
+
 **A suspended frame is NEUTRAL, never silence.** The hub holds a client's last
 input frame, so a modal screen that merely stops sending while W is held walks
 the pawn forever. Invisible in solo.
