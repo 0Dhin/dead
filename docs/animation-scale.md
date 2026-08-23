@@ -1,0 +1,261 @@
+# Authored motion and the horde — how they coexist, and in what order
+
+*Plan, 2026-08-23. **Nothing here is built.** §1 is what we have, measured;
+§2 is the one idea the rest hangs off; §3–4 are the design; §5 is the phased
+plan and §6 is what must not break. Every number names where it came from, and
+an estimate says so.*
+
+**The question this doc answers.** We want authored animation AND hundreds of
+zombies, and those pull in opposite directions: authored motion wants a skinned
+mesh, and a skinned mesh is the one thing in this renderer that cannot be
+instanced. This is how both are true at once.
+
+**The short version.** The clip is the keystone. Bake it ONCE into key tables
+and it feeds three different consumers at three different distances — muscles
+up close, the rig in the middle, the GPU far away. What we cannot afford is
+three clip *formats*, which is what we have today.
+
+---
+
+## 1. Where we are, measured
+
+### The wall, and it is not where the first guess put it
+
+- **Skinned meshes do not instance, and that is structural, not a bug.** A
+  draw call batches "same geometry, same material, same bound resources". A
+  skinned character's pose lives in a bone-matrix palette, which IS a bound
+  resource — so N characters in N poses need N palettes and therefore N draws.
+  Instancing varies a model matrix; it cannot vary a palette.
+- **The prim rig sidesteps skinning entirely**, and this is the thing to
+  protect. `geomKey` (`packages/client/src/render/pools.ts:11`) collapses every
+  box to the literal string `'box'`, so every bone of every character in the
+  world is an instance in ONE `InstancedMesh`. There is no skeleton, so there
+  is no palette, so there is nothing to make per-character.
+
+MEASURED, `?mode=sandbox&horde=800`, one session, 823 entities either way
+(STATUS 2026-08-23): **870 draw calls with avatars against 57 without.**
+
+⚠ **The frame-time cost of that is NOT established.** GPU ms in the same
+session read 80.5 / 6.8 / 70.9 / 22.7 against draw counts of 870 / 57 / 57 /
+858 — uncorrelated, in a throttled browser tab. This repo has already retracted
+one performance thesis ("render is the bigger half") and half-retracted its
+replacement. **Phase 0 exists because of that.**
+
+### The assets, counted (2026-08-23, parsing the GLB headers)
+
+| file | triangles | joints | draws each |
+|---|---|---|---|
+| `content/creatures/zombie/normalzombie.vrm` | **9,021** | 54 | **1** |
+| `content/pawn/body.vrm` | 3,022 | 22 | 1 |
+| the prim body (27 boxes) | **324** | — | **0 additional** |
+
+`content/animlib.glb` is **6.9 MB / 116 animations**, of which **12 are
+zombie-relevant** (`ZombieWalk`, `ZombieWalk2`, `ZombieWalkFwdLoop`,
+`ZombieIdleLoop`, `ZombieRise`, `ZombieYell`, `ZombieScratch`, `Death`,
+`HitChest`, `HitHead`, `Crawl`, `TiredHunched`). Their rotation tracks total
+**19,706 keyframes** — **308 KB as float32 quaternions, 154 KB quantised.**
+
+**That is the whole argument in two numbers: 6.9 MB of GLB carrying 308 KB of
+motion we actually want, in a format only one consumer can read.**
+
+### What already scales, and must not be broken
+
+- **The doll hibernates past 20 m** (ADR 0009) — MEASURED: the doll is ~94 % of
+  a body's sim cost (0.23 ms/tick with, 0.014 without).
+- **The depth LOD bounds awake dolls to ~10 whatever the horde size** (ADR
+  0012, `hideRanks: 2`) — MEASURED: 37 bodies within 6 m ran with 9 awake
+  dolls; 240 zombies ran with ~10. **Physics-acted animation therefore does not
+  scale with horde size. It is already capacity-bounded by design.**
+- **The rig has three LOD tiers** (`rig.ts:231-248`): every frame under 25 m,
+  every 2nd to 50 m, every 4th beyond, staggered by entity id, IK and probes
+  dropped in the far band. MEASURED: `rig.frame` at 200 costs 2.1 ms with a
+  `lodCenter` and 23.4 ms without; 7.0 ms at 800.
+- **`AvatarSync` has none of that.** No distance band, no stride, no
+  visibility gate, and `frustumCulled = false` on every object
+  (`avatar.ts:1198`), so every avatar is submitted in the main pass and every
+  shadow pass. A body at 60 m whose rig re-poses every 4th frame still pays a
+  full 23-bone retarget, humanoid update and spring solve every frame.
+- **`fogNear` is 25 m** (`content/world/environment.view.ts:149`) — which is
+  what makes a distance swap cheap to hide.
+
+### Why the existing clip path is dead, and why that is the right death
+
+`driveClips` sets `autoUpdateHumanBones = false` and has the clip OWN the drawn
+pose for its duration, bypassing the procedural rig and the doll blend both. It
+had to carve out an explicit exception so a ragdoll could cut it
+(`clipOwnsPose`) — an exception for the thing that should have been the base.
+It is also currently unreachable (PLAN §3): the state cannot bootstrap.
+
+`rig/actions.ts` is the counter-example and the shape to copy: an `ActionClip`
+blends per channel OVER the live pose (`e[c]*(1−w) + v*w`), so a wave plays
+while the legs keep striding, it flows through `boneWorld` into the doll blend,
+and it reaches prims and avatars both.
+
+---
+
+## 2. The keystone — one bake, three consumers
+
+**A clip in this engine should be a key table, not a GLB.** ADR 0004 already
+says so and already names the bake targets: *"generate, bake to the key tables
+(`body/src/getup.ts` for the rise, the gait/air/idle generators in
+`client/src/render/rig/poses.ts`), ship the tables, and check the bake in the
+studio. The runtime does not change."* It bans inference at runtime, not
+authored motion.
+
+A GLB clip can only ever feed a `THREE.AnimationMixer`. A key table of joint
+rotations over normalised time can feed **all** of these:
+
+| consumer | domain | what it drives | what it buys |
+|---|---|---|---|
+| **muscles** (`applyPose` → motors) | sim | the doll's motor targets | the world can interrupt it; deviation IS a shove |
+| **the rig** (`ActionClip`) | render | bone angles, blended over locomotion | crisp drawn motion that still takes the doll blend |
+| **a GPU tier** (atlas or VAT) | render | a bone atlas, or baked vertices | one draw for the far crowd |
+
+`packages/body/src/getup.ts` already proves consumer 1 at full fidelity: five
+authored `GetupClip`s, each key a full 12-joint pose plus per-region tones, a
+contact grip bitmask, hand pins and a root channel — *"the 'clip' is a keyframe
+table in git driven through the muscles"* — with a live editor at
+`site/studio/anim/`.
+
+So the work is not "add an animation system". It is **bake the twelve clips we
+want into that format, then point consumers at it.**
+
+---
+
+## 3. The tiers, and who serves each
+
+| tier | bodies (est.) | pose from | why |
+|---|---|---|---|
+| **acting** — doll awake, ≤20 m | **~10, bounded** | key table → muscles → physics | the fight. Interruptible, deviation-detectable, dismemberable |
+| **drawn** — 20–50 m | tens | key table → rig (`ActionClip`) over procgen | reads crisply, costs a table lookup, still takes the doll blend |
+| **crowd** — 50 m+, in fog | hundreds | see §4 | silhouette and motion only |
+
+The tier boundaries already exist and are already tuned — 20 m is the doll's,
+25/50 m are the rig's, 25 m is the fog's. Nothing new has to be invented to
+band this.
+
+**The variation that matters up close does not matter at range.** The per-zombie
+gait signature, the wound limp and the leg buckle are what make a crowd read as
+individuals — at 3 m. At 60 m in fog, against a 40 m fog wall, they are not
+legible. That asymmetry is what makes a hybrid honest rather than a compromise.
+
+---
+
+## 4. The far tier is a three-way choice, and it is a MEASUREMENT
+
+This is the part to resist deciding in advance.
+
+| option | GPU | CPU | assets | keeps |
+|---|---|---|---|---|
+| **A. prims + CPU pose** (today) | 324 tris/body, ~0 extra draws | `pose()` per bone per stride | none | everything — signature, wound gait, dismemberment |
+| **B. prims + GPU pose** (horde-procgen A3) | same | ~0 | none | everything |
+| **C. baked skin** (VAT / bone atlas) | ~1k tris/body decimated, 1 draw | ~0 | a bake per mesh per clip | silhouette only |
+
+**The trap to name: VAT does not compete with skinned meshes here, it competes
+with PRIMS — and prims are already cheaper.** 324 untextured triangles beats any
+decimated skin, which is exactly why `horde-procgen.md` declined impostors too.
+C only wins if we decide we want a recognisable *skinned silhouette* at 60 m,
+which is an art call, not a performance one.
+
+What C genuinely buys is **CPU**: it replaces per-bone pose work with one
+`(clipId, time)` pair per instance. That matters because the CPU is the wall —
+`rig.frame` is 7.0 ms at 800, and `performance.md` records the frame's CPU half
+at 7–12 ms while the GPU has never passed 8.1 ms. But **B buys the same CPU
+without any assets**, and horde-procgen's A3 estimates up to ~7 ms/frame at 800
+for it.
+
+So: **A is the default, B is the scaling path, C is an art decision.** Phase 0
+tells us whether any of them is urgent.
+
+---
+
+## 5. The plan
+
+Ordered by what gates what. Each phase says what DONE means.
+
+### Phase 0 — take the owed measurement · *gates everything*
+
+`?mode=sandbox&horde=800`, Bodies on vs off, **in a focused window**, reading
+`gpuMs` (fps is vsync-capped and useless — `performance.md`). Then again at 200.
+Re-take the live rows in `docs/horde.md`, which have not been re-taken since the
+`?horde` break was fixed.
+
+**Done:** we know whether 870 draw calls costs frame time, and how much, on real
+hardware. Every phase below is a guess until this exists.
+
+### Phase 1 — stop the waste · *no visual change, no new tech*
+
+1. Re-enable frustum culling on avatars with a body-sized bounding sphere
+   (culling is off because the bind-pose bounds do not follow the skeleton; the
+   fix is a generous sphere, not disabling it).
+2. Gate `setFirstPersonMeshes` on change — it traverses 55 nodes × N bodies per
+   frame to set a boolean that changes for at most one entity.
+3. Gate the retarget on the same `lodBand` the rig already computes.
+
+**Done:** off-screen and far avatars stop costing per-frame CPU. Measured
+against Phase 0's baseline. Goldens unmoved.
+
+### Phase 2 — the bake · *the keystone; unlocks 3, 4 and 5*
+
+A content-side script that takes the 12 zombie clips from `animlib.glb`,
+retargets them through the existing Mixamo-rest bake (`retargetLibClip`), and
+emits **key tables** — rotation-only, normalised time, VRM humanoid bone names.
+Ship the tables; keep the GLB out of the bundle.
+
+**Done:** ~308 KB of tables replace 6.9 MB of GLB; the studio
+(`site/studio/anim/`) can scrub them; nothing at runtime loads `animlib.glb`.
+The bake script is a dev tool and says so (ADR 0004: "a content-side tool and
+stays out of the sim").
+
+### Phase 3 — the acting tier · *the gameplay win*
+
+The scratch, as an authored `Pose` timeline `qNlerp`'d over `drivePose()`'s
+result and written to the motors — the shape `doll.ts` already uses three times
+for clutch, brace and grab. Exit on a physical condition, not a tick count.
+
+This is **content altitude**: `@schizo/body` exports `track`, `applyPose` and
+`drivePose`, and `zombie-brain.ts:413` already calls `driveDoll` itself with the
+ordering contract documented.
+
+**Done:** a zombie's swipe can be shoved out of, visibly. Deviation from the
+commanded path is detectable (the get-up's `|v − commanded|`, `getup.md` §16).
+Pinned by a test. Goldens unmoved — the pawn is untouched.
+
+### Phase 4 — the avatar distance LOD · *the biggest structural win*
+
+VRM near, prims far, crossing inside the fog. The Bodies switch already built is
+the same bind/teardown machinery driven by a setting instead of a distance; the
+dissolve already exists if the swap pops.
+
+**Done:** draw calls stop scaling with horde size. Measured against Phase 0.
+Needs eyes — the swap distance is a look decision, not a number.
+
+### Phase 5 — the crowd tier · *only if Phase 0 says so*
+
+Pick A, B or C per §4 on the evidence. If it is B, `horde-procgen.md` A3 has the
+design and the repo has no compute usage yet, so that is where it starts. If it
+is C, Phase 2's tables are already the input.
+
+**Done:** stated when we know which one it is.
+
+---
+
+## 6. What must not break
+
+- **The goldens pin tone-1 byte-identity** (G1–G2). Anything touching
+  `inst.angles` or the drive pose for the stock pawn re-baselines
+  `golden-pose`/`golden-scenarios` and must say so deliberately.
+- **A settled body's motors are ~inert** — MEASURED: a commanded 1.4-rad knee
+  fold moved a settled shin **9 mm** (`ragdoll.md`, open). Any clip meant to
+  play on a body already on the ground will not visibly play until that is
+  solved. It gates corpse motion, crawls, and floor attacks.
+- **Sim never imports render (S1), and a clip that drives muscles is sim
+  domain** — det-guard scans it: no `Math.sin`, `dSin`/`dCos` only, `ctx.rng`,
+  `ctx.tick`. A render-domain clip may never reach a motor.
+- **Tone stays the dial** (ADR 0006). "How hard is it acting this out" is a
+  replicated per-region number, already free. A clip at tone 0.6 in the arms and
+  1.0 in the legs needs no protocol work.
+- **Do not re-merge the root channel into the pose channel** (ADR 0004).
+- **`?mode` and any mode-shaped choice stays a world seed, not a live setting**
+  (ADR 0042) — but a RENDER tier (which mesh draws) is legal as a setting, which
+  is why the Bodies switch is.

@@ -24,6 +24,7 @@ stopped being read.)
 | [game-mode.md](game-mode.md) | What a RUN of dead is: the LAST LIGHT proposal — a generator siege on a fuel clock. Its wave half is built (ADR 0036); the generator is not | Until built, then findings graduate to STATUS/ADRs |
 | [decisions/0042](decisions/0042-a-game-mode-declares-its-world-and-its-hud.md) | How game modes work: what a mode owns, how one is added, and why picking one reloads | With the modes |
 | [horde.md](horde.md) | Hordes at scale: the measured walls (the crush curve), what L4D + crowd tech teach, the phased plan to L4D-class hordes on proc-gen ground | Until built, then findings graduate to STATUS/ADRs |
+| [animation-scale.md](animation-scale.md) | How do authored clips and a horde of hundreds coexist? The bake, the three tiers, and in what order | Until built, then findings graduate |
 | [horde-procgen.md](horde-procgen.md) | What does being fully procedural (bodies, skeletons, animation) buy the horde? Why does nothing run on the GPU, and what could? What to build next, ranked by what a player feels. A research pass over horde.md, nothing built | Until acted on, then findings graduate |
 | [../site/studio/](../site/studio/) | The anim studio — scrub any scenario in the real renderer (`npm run dev`, then `/studio/anim/`). Dev only; never shipped | With the scenarios |
 | [conventions.md](conventions.md) | House style: tunables, comments, file size | Rarely |

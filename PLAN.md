@@ -229,16 +229,22 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 
 - [x] **Game modes** — DONE (ADR 0042): a mode owns the population layer and declares its HUD, in `content/modes/`. `survival` (waves) and `sandbox` (a fixed field, no Director — the live fps sweep, working again). Settings → Gameplay picks one; a match runs the default. Pinned by `site/test/modes.test.ts`. **Eyes owed: the live sweep itself** (§0).
 - [ ] **LAST LIGHT** — the generator siege now has a seam to land in (ADR 0042); the design and its three non-code gates are unchanged. → [docs/game-mode.md](docs/game-mode.md)
+- [ ] **Authored motion at horde scale** — the bake, the three tiers, and the
+      order to build them in. Supersedes the "fix or delete the clip lane"
+      question below: the answer is neither, it is to bake the twelve clips we
+      want into key tables (308 KB against the 6.9 MB GLB) and point muscles,
+      the rig and a GPU tier at the same data.
+      → [docs/animation-scale.md](docs/animation-scale.md)
 - [ ] **The zombie scratch animation can never play** (found 2026-08-23 in
       review; shipped in `00e6746`). `driveClips` is gated on `clipped`, which
       requires `attackLive`, which requires `inst.playing === 'attack'` — and
       that is set ONLY inside `driveClips`. The state cannot bootstrap, and the
       else-branch resets `playing` every frame. So `VRM|ZombieScratch` never
       plays, `driveClips`/`fadeTo`/`bindClips` and their helpers are unreachable
-      (~150 lines), and `content/animlib.glb` (7.2 MB) is fetched and retargeted
-      for nothing. Two ways out and they are opposite: detect the swipe edge
-      OUTSIDE the gate so the one-shot can start (restores the feature, wants
-      eyes), or delete the clip lane and the bundle with it. Pick deliberately.
+      (~150 lines), and `content/animlib.glb` (6.9 MB) is fetched and retargeted
+      for nothing. Do not fix it in place — animation-scale.md §5 phase 2/3
+      replaces it with a key table driving the muscles, which is the shape that
+      lets a shove interrupt the swipe.
 - [ ] **The tab strip has no plan for a fifth tab.** Multiplayer landed past a guard that was mirroring a stale count; at 640×480 with a 200 px header inset the tabs are 45 px against a 48 px legibility floor. The remedy the strip's author named is abbreviated labels or a scrolling row. Extent pinned by `site/test/ui-layout.test.ts`.
 - [x] **Variant TTK** — tanks/supers never dump on a headshot; normals lose the one-tap after wave 6; HP +4%/wave to 1.5×. Pinned by `site/test/variant-combat.test.ts`.
 - [x] **Three drops** — insta-kill, double damage, bullet-time. Walk-over orbs after wave 3. Same test file.
