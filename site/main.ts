@@ -2,7 +2,7 @@ import { AVATARS_SETTING_KEY, createSchizoApp, readSettingIndex, writeSetting } 
 import { normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/engine'
 import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
 import { bootstrap, camera, defs, hud, hudExtra, setHudPolicy, views } from './manifest.client'
-import { DEFAULT_MODE, MODE_IDS, MODE_KEY, MODE_PARAM, modeOf } from '../content/modes/kit'
+import { DEFAULT_MODE, MODE_IDS, MODE_KEY, MODE_PARAM, isModeId, modeOf } from '../content/modes/kit'
 import { MODE_UI } from '../content/modes/kit.view'
 import { CONTENT, NET } from './config'
 import { installMobileDisplay } from './display'
@@ -70,10 +70,18 @@ const modeParam = q.get(MODE_PARAM)
 let mode = DEFAULT_MODE
 if (net === 'match') {
   if (modeParam !== null) console.warn('[schizo] ?mode is solo-only — the hub seeds a match. Ignored.')
-} else if (modeParam !== null) {
-  mode = modeOf(modeParam)
+} else if (isModeId(modeParam)) {
+  // ONLY A VALID id is written through, which is `bootQuality`'s guard and was
+  // the difference between this and it. Coercing first and persisting after
+  // meant a typo — or `?mode=Sandbox`, since the menu renders the label
+  // capitalised and the ids are lower case — silently overwrote the player's
+  // remembered pick with the default, and every plain visit after it was
+  // survival with nothing to explain why. A bad value now plays the default
+  // for this tab and leaves the setting alone.
+  mode = modeParam
   writeSetting(MODE_KEY, String(MODE_IDS.indexOf(mode)))
 } else {
+  if (modeParam !== null) console.warn(`[schizo] unknown ?mode=${modeParam} — playing ${DEFAULT_MODE}.`)
   mode = modeOf(MODE_IDS[readSettingIndex(MODE_KEY, MODE_IDS.length, MODE_IDS.indexOf(DEFAULT_MODE))])
 }
 if (mode !== DEFAULT_MODE) console.log(`[schizo] mode: ${mode}`)

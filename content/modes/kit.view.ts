@@ -6,9 +6,10 @@ import { DEFAULT_MODE, MODE_IDS, MODE_KEY, MODE_PARAM, type ModeId } from './kit
  * `content/ui/kit.view.ts` states about itself. The folder is the unit
  * portability is defined over, and this is what a sibling may reach.
  *
- * EXACTLY what the settings row wires, and nothing else. A barrel is an import
- * surface, not an inventory of everything the folder happens to contain —
- * `ModeId` is used inside this file and deliberately not offered, because
+ * A barrel is an import surface, not an inventory of everything the folder
+ * happens to contain. These four are what the SETTINGS ROW needs from the sim
+ * half; the labels and the HUD policy below are declared here and read by the
+ * site. `ModeId` is used inside this file and deliberately not re-exported —
  * nothing outside needs to name the type to read a label.
  */
 export { DEFAULT_MODE, MODE_IDS, MODE_KEY, MODE_PARAM }

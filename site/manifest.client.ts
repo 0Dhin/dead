@@ -7,6 +7,7 @@
 import type { Views } from '@schizo/client/def'
 import type { HudExtra } from '@schizo/client'
 import type { SimWorld } from '@schizo/engine'
+import type { ModeUi } from '../content/modes/kit.view'
 import { ColdLightHud, MenuCameraRig } from '../content/ui/kit.view'
 import { MAX_PLAYERS } from './config'
 import { views as props_views } from '../content/props'
@@ -89,7 +90,7 @@ let directorId: number | null = null
  * Replicating it needs a lane for hub-driven script state — ADR 0036 names it
  * as the next work, and this stays until that exists.
  *
- * TWO REASONS NOW, AND THEY AND TOGETHER (ADR 0042). The match rule above is
+ * TWO REASONS NOW, AND BOTH MUST HOLD (ADR 0042). The match rule above is
  * one; the other is that a game mode may simply not have rounds — sandbox
  * declares `wave: false` in `content/modes/kit.view.ts` because nothing there
  * counts them. Both are decided once at boot in `site/main.ts` and never
@@ -97,19 +98,21 @@ let directorId: number | null = null
  * something the frame path has to ask about.
  *
  * It is a POLICY OBJECT rather than a boolean so the next readout a mode wants
- * to drop is a field here and a line in `MODE_UI` — never an `if` naming a
- * mode inside `content/ui/hud/hud.view.ts`, which is the shape ADR 0005 warns
+ * to drop is a field in `ModeUi` and a line in `MODE_UI` — never an `if` naming
+ * a mode inside `content/ui/hud/hud.view.ts`, which is the shape ADR 0005 warns
  * about and ADR 0042 follows.
+ *
+ * It IS `ModeUi`, not a copy of it. A second interface with the same fields
+ * would defeat the promise above: adding `ModeUi.score` would leave this one
+ * behind, and the field would be silently dropped on the way through rather
+ * than failing to compile.
  */
-export interface HudPolicy {
-  /** Whether the round card (and the buff line the notice strip builds from
-   *  the same data) may draw at all. */
-  wave: boolean
-}
+export type HudPolicy = ModeUi
 
-export let hudPolicy: HudPolicy = { wave: true }
+let policy: HudPolicy = { wave: true }
+export const hudPolicy = (): HudPolicy => policy
 export const setHudPolicy = (p: HudPolicy): void => {
-  hudPolicy = p
+  policy = p
 }
 
 const directorOf = (world: SimWorld): Record<string, unknown> | undefined => {
@@ -130,7 +133,7 @@ const directorOf = (world: SimWorld): Record<string, unknown> | undefined => {
 const num = (v: unknown): number | null => (typeof v === 'number' ? v : null)
 
 export const hudExtra = (world: SimWorld): HudExtra => {
-  if (!hudPolicy.wave) {
+  if (!policy.wave) {
     hud.round = null
     return { primary: null, secondary: null }
   }

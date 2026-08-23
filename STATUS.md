@@ -51,6 +51,22 @@ properties intact (`DENSITY_REF` pinned independent of the count, radius as √n
 row in `docs/horde.md` has been re-taken**, and this has NOT been watched on
 hardware — the sweep is the thing that needs eyes.
 
+**A review pass over the day found two bugs that would have shipped, and one
+that already had.** Turning the pawn's VRM on exposed a hole in an absolute
+rule: `replacedEntities` suppresses every prim, and `AvatarSync` separately
+collapses the VRM's arms in first person while wielding — so neither backend
+drew a hand and a first-person gun floated unheld. The avatar now declares the
+frames it has vacated (`RigRenderer.avatarYieldedArms`) and the rig re-enables
+its viewmodel exceptions for exactly those. Latent since `FP_WIELD_HIDE`
+landed; only reachable under `?avatar` until the pawn got a skin by default.
+Separately, the Settings → Gameplay row rebuilt its URL from `location.origin`
+and dropped the whole query string, so picking a mode inside a match threw the
+match code away — it now replaces one key and keeps the rest, and the row is
+absent in a match because the hub owns the mode there.
+
+**Already shipped, not fixed here:** the zombie scratch clip cannot start (see
+PLAN §3) — `driveClips` is gated on a state only `driveClips` can set.
+
 **Found while correcting a doc comment:** the menu ships five tabs and the
 legibility guard was mirroring a stale `TABS = 4`, so Multiplayer landed past a
 test written to trip on exactly that. One combination in the whole sweep is
@@ -418,7 +434,7 @@ reference site, which does not force landscape on an iPhone either. Android is
 where this works in full; iPadOS too.
 
 **And the two thumbs now play it** ([ADR
-0033](docs/decisions/0033-a-thumb-is-the-left-stick.md)): left walks, right
+0035](docs/decisions/0035-a-thumb-is-the-left-stick.md)): left walks, right
 looks, no on-screen furniture. `input/touch.ts` is **not a binding device** —
 the left thumb IS the left stick, merged inside `GamepadReader.stick(0)` through
 a `virtual` hook, so every `stick` binding in the scheme reaches it with nothing
@@ -431,7 +447,7 @@ split at 0.45, 55 px to full deflection, 0.005 rad/px look. The relative origin
 is the load-bearing one — where the finger lands is centre, so a tap is zero.
 
 **Still no touch furniture — but the drawn controls are reachable now** ([ADR
-0033's addendum](docs/decisions/0033-a-thumb-is-the-left-stick.md)). The menu
+0035's addendum](docs/decisions/0035-a-thumb-is-the-left-stick.md)). The menu
 button, tabs, rows, sliders and scrollbars are things the game already draws at
 known positions (ADR 0017), and until now the only route to them was the DOM's
 `click` — which a tap synthesizes only for the primary touch, only when the
@@ -460,8 +476,8 @@ screen and both surfaces reach the same front plane there, which made the
 nearest-hit rule a coin toss for the one control that has to work in both
 states.
 
-**The looking thumb is the TRIGGER, held** ([ADR 0033's second
-addendum](docs/decisions/0033-a-thumb-is-the-left-stick.md)). The tap gesture
+**The looking thumb is the TRIGGER, held** ([ADR 0035's second
+addendum](docs/decisions/0035-a-thumb-is-the-left-stick.md)). The tap gesture
 fires one round on release, which is the deagle's cadence and not the rifle's —
 `content/weapons/rifle` is full-auto, reads a HELD `use`, and could never be
 worked one press per round. So `fire` is down while the thumb is down, and what

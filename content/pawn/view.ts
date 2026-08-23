@@ -47,9 +47,9 @@ const FLINCH_IDS = Array.from(
   (_, i) => AnimAction.FLINCH_BASE + i,
 )
 
-/** The bundled VRM, ready to drape but not draped. Exported so the site's
- *  `?avatar` toggle shows THIS character rather than hunting for a file in
- *  `public/` that a fresh clone does not have. */
+/** The bundled VRM this pawn wears (see the export below). Named separately so
+ *  the site's `?avatar` toggle falls back to THIS character rather than hunting
+ *  for a file in `public/` that a fresh clone does not have. */
 export const PAWN_AVATAR = { src: avatarUrl }
 
 const base = pawnView()

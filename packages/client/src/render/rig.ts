@@ -276,6 +276,24 @@ export class RigRenderer {
    *  avatar (`avatar.ts`, which fills `avatarBones` the same way). */
   readonly skinnedBones = new Map<number, ReadonlySet<string>>()
   /**
+   * Entities whose avatar has YIELDED the first-person gun arms this frame.
+   *
+   * `replacedEntities` is otherwise absolute — another backend owns the body,
+   * so no first-person exception may bring a prim back. That rule is right and
+   * it had one hole: `AvatarSync` collapses the VRM's shoulders/arms/hands in
+   * first person while wielding (a short VRM's paws sit in the lens and make
+   * the hold read low), and the prim viewmodel arms were suppressed at the same
+   * time. Neither backend drew a hand, so a first-person gun floated with
+   * nothing holding it — invisible while the pawn shipped with no avatar, and
+   * the default the moment it got one.
+   *
+   * So the avatar declares the frames it is NOT drawing, and the viewmodel
+   * exceptions apply again for exactly those bones. Exactly one backend draws
+   * the arms at any moment, which is what the absolute rule was protecting.
+   * Owned by `AvatarSync`; the rig only reads it, like `avatarBones`.
+   */
+  readonly avatarYieldedArms = new Set<number>()
+  /**
    * Avatar bone frames — the world frame of the bone a VRM actually DRAWS,
    * expressed in the prim bone's own basis so the two are interchangeable.
    * Owned by `AvatarSync` (which fills it at bind and rewrites it each
@@ -1578,6 +1596,7 @@ export class RigRenderer {
     // Never while seated: a hideRider seat freezes wieldBlend at ~1 because
     // the arm block above is skipped, so a severed forearm would draw.
     const replaced = this.replacedEntities.has(ent.id)
+    const yieldedArms = this.avatarYieldedArms.has(ent.id)
     const fpArm = hidden && !seated && inst.wieldBlend > 0.3
     const fpSupport = fpArm && inst.supportOn > 0.3
     const showRagdoll = inst.ragBlend > 0.3
@@ -1625,16 +1644,21 @@ export class RigRenderer {
             ? (1 + 0.07 * launchF - 0.09 * landF) * breathSquash
             : 1
       inst.squash[name] = squash
+      // The first-person viewmodel exceptions: the firing forearm and hand,
+      // and the off hand while it is genuinely on the weapon.
+      const fpKeep =
+        (fpArm && FP_ARM_BONES.has(name)) || (fpSupport && FP_SUPPORT_BONES.has(name))
       this.pools.setVirtualFrom(
         inst.vids.get(name)!,
         this.ctx.vB,
         this.ctx.qA,
-        // `replaced` is absolute: another backend owns this body, so no
-        // first-person exception may bring a prim back.
-        replaced ||
-          (hidden && !showRagdoll &&
-            !(fpArm && FP_ARM_BONES.has(name)) &&
-            !(fpSupport && FP_SUPPORT_BONES.has(name))) ||
+        // `replaced` is absolute — another backend owns this body — EXCEPT for
+        // bones that backend has said it is NOT drawing (`avatarYieldedArms`).
+        // Without that hole a first-person gun floated with no hands at all:
+        // the avatar collapses its own arms while wielding and the prims stayed
+        // suppressed, so neither backend drew one.
+        (replaced && !(yieldedArms && fpKeep)) ||
+          (hidden && !showRagdoll && !fpKeep) ||
           skinned?.has(name) === true,
         squash,
       )

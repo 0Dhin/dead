@@ -130,9 +130,14 @@ live toggle.
 ## Consequences
 
 - The live sweep works again: `?mode=sandbox&horde=800` places eight hundred
-  bodies, and the field's radius grows as √n so the count moves without the
-  density moving with it. `docs/horde.md` and `quality.view.ts` name the new
-  form.
+  bodies, and the field's radius grows as √n so packing moves far less than the
+  count does. It does not hold packing FIXED, and the restored comment said it
+  did: the inner radius is pinned at 29.5 m, so the ring thins as it grows —
+  measured 0.084 bodies/m² at 100 against 0.018 at 800. A sweep is "this many
+  bodies in THIS arrangement", not a clean per-body cost. `docs/horde.md` and
+  `quality.view.ts` name the new form; `site/test/modes.test.ts` pins the
+  200-body field's outer edge absolutely, because a ratio test cannot see
+  `DENSITY_REF` move (it divides both radii and cancels).
 - Sandbox needs no UI code to lose the round card. With no Director in the
   world `hudExtra` already reads `wave === null` and nulls it, which also drops
   the buff line the notice strip builds from the same data. The `ModeUi`

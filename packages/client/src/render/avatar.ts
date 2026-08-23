@@ -3,6 +3,7 @@ import { geomHalfExtents, BODY, deriveBodyDims, AnimFlags, AnimState, type Entit
 import type { RigDef, Views } from '../def'
 import { morphRig } from './rig/morph'
 import { applyAvatarDissolve } from './cel'
+import { readSetting } from '../ui/hud'
 import { WIELD_BONE, type AttachFrame, type RigRenderer } from './rig'
 
 /**
@@ -127,21 +128,21 @@ export function avatarFitScale(vrmHeight: number, manualScale = 1, bodyHeight = 
  * off. Turning bodies to prims does not turn that flag on — that is sim state
  * and stays a spawn param.
  *
- * Stored as a choice INDEX (`['On', 'Off']`), so `'1'` is off and anything
- * else — including absent — is on.
+ * Stored as a choice INDEX over `['Avatars', 'Prims']`, so `'1'` is prims and
+ * anything else — including absent — is avatars.
  */
 export const AVATARS_SETTING_KEY = 'gfx.avatars'
 
 /** Read once per frame, the way `render/audio.ts` reads its volumes: a
  *  setting is a plain localStorage key with no change event, so polling it is
- *  what makes the menu toggle land on the very next frame. Wrapped because a
- *  sandboxed iframe throws rather than returning null. */
+ *  what makes the menu toggle land on the very next frame.
+ *
+ *  Through `readSetting` rather than rebuilding `schizo.setting.` here —
+ *  a third hand-built copy of that prefix is exactly what this file's own
+ *  docblock criticises the audio volumes for, and it already swallows the
+ *  throw a sandboxed iframe raises. */
 export function avatarsEnabled(): boolean {
-  try {
-    return localStorage.getItem(`schizo.setting.${AVATARS_SETTING_KEY}`) !== '1'
-  } catch {
-    return true
-  }
+  return readSetting(AVATARS_SETTING_KEY) !== '1'
 }
 
 /** One pose owner. Clips own the walk; the doll owns the crash.
@@ -504,7 +505,14 @@ function stripEraseMeshes(root: THREE.Object3D): void {
  * One uniform per distinct material, not per mesh: a VRM commonly draws body
  * and face from two, and they must fade together.
  */
-function makeDissolvable(scene: THREE.Object3D): { uniforms: { value: number }[] } {
+function makeDissolvable(scene: THREE.Object3D): {
+  uniforms: { value: number }[]
+  /** The CLONES, so a teardown can free them. Everything else this instance
+   *  draws with is shared with the template by `SkeletonUtils.clone` and must
+   *  NOT be disposed — these forks are the only per-instance GPU resource an
+   *  avatar owns, and each one compiled its own pipeline. */
+  materials: THREE.Material[]
+} {
   // Keyed by the ORIGINAL material, so two meshes that shared one on the
   // template still share one clone. Keying by the clone instead looks the same
   // and never hits, which forks a material per mesh and compiles a pipeline for
@@ -526,7 +534,26 @@ function makeDissolvable(scene: THREE.Object3D): { uniforms: { value: number }[]
       ? mesh.material.map((m) => swap(m))
       : swap(mesh.material)
   })
-  return { uniforms }
+  return { uniforms, materials: [...forked.values()] }
+}
+
+/**
+ * Free what this avatar instance OWNS, and nothing it merely borrows.
+ *
+ * `SkeletonUtils.clone` shares geometry, materials and textures with the
+ * template — disposing those would blank every other body wearing the same
+ * `.vrm`, and the template itself. The only per-instance GPU resources are the
+ * materials `makeDissolvable` forked, each of which compiled its own pipeline.
+ * Disposing a clone does not touch the textures it shares, which is what makes
+ * this safe.
+ *
+ * Cheap and usually a no-op: `dissolve` is null for every body that is alive
+ * and intact, which is nearly all of them.
+ */
+function disposeAvatar(inst: AvatarInst): void {
+  if (inst.dissolve === null) return
+  for (const m of inst.dissolve.materials) m.dispose()
+  inst.dissolve = null
 }
 
 function setFirstPersonMeshes(scene: THREE.Object3D, firstPerson: boolean): void {
@@ -575,11 +602,8 @@ interface AvatarInst {
   action: THREE.AnimationAction | null
   playing: string
   seenActionSeq: number
-  risen: boolean
-  moving: boolean
   yaw: number
-  gaitScale: number
-  dissolve: { uniforms: { value: number }[] } | null
+  dissolve: { uniforms: { value: number }[]; materials: THREE.Material[] } | null
 }
 
 /** One fetch+parse per src, shared by every pawn wearing it. Parsing a VRM
@@ -798,11 +822,12 @@ export class AvatarSync {
       // `pending` is cleared too, or a body torn down mid-load could never
       // bind again when the switch comes back on.
       if (!ent || !avatarsOn) {
+        disposeAvatar(inst)
         inst.vrm.scene.removeFromParent()
         this.instances.delete(id)
         this.rig.replacedEntities.delete(id)
         this.rig.avatarBones.delete(id)
-        this.pending.delete(id)
+        this.rig.avatarYieldedArms.delete(id)
         continue
       }
       // The avatar REPLACES the prim body — a separate set from
@@ -834,6 +859,13 @@ export class AvatarSync {
       setHeadScale(inst.vrm, isFp ? 0 : 1)
       const hideArms = isFp && (ent.animFlags & AnimFlags.WIELD) !== 0
       setWieldArmScale(inst.vrm, hideArms ? 0 : 1)
+      // …and SAY SO, or nobody draws a hand. Collapsing these bones without
+      // telling the rig left the prim viewmodel arms suppressed by
+      // `replacedEntities` at the same moment the VRM stopped drawing its own —
+      // a first-person gun with nothing holding it. The rig re-enables its
+      // viewmodel exceptions for exactly the frames we have vacated.
+      if (hideArms) this.rig.avatarYieldedArms.add(id)
+      else this.rig.avatarYieldedArms.delete(id)
       this.dissolve(ent, inst)
     }
   }
@@ -1210,10 +1242,7 @@ export class AvatarSync {
       action: null,
       playing: '',
       seenActionSeq: -1,
-      risen: false,
-      moving: false,
       yaw: Number.NaN,
-      gaitScale: 1,
       dissolve: null,
     })
     this.scene.add(vrm.scene)

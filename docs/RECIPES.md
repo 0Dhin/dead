@@ -46,9 +46,10 @@ The map is not a mode's to place.
    already-defaulted count.
 2. Register it: add the id to `MODE_IDS` and a `MODES` entry in
    `content/modes/kit.ts`.
-3. `content/modes/kit.view.ts` — a `MODE_LABEL`, a `MODE_HINT` and a
-   `MODE_UI` row saying which readouts this mode has. The settings row
-   and the HUD policy both build themselves from those.
+3. `content/modes/kit.view.ts` — a `MODE_LABEL` (the settings row builds
+   its options from these, in `MODE_IDS` order) and a `MODE_UI` row saying
+   which readouts this mode has. Both records are keyed by `ModeId`, so a
+   mode you forget to name is a type error rather than a blank menu row.
 4. `npm run check` → paste the CONTENT value into `site/config.ts`.
 
 `site/test/modes.test.ts` sweeps every registered mode, so a new one is

@@ -25,6 +25,10 @@ import {
   MODE_OPTIONS,
   MODE_PARAM,
 } from '../../modes/kit.view'
+// Same category, and the single definition of "am I in a match" that
+// `site/main.ts` reads. The reverse edges (menu → settings) are type-only, so
+// this adds no runtime cycle.
+import { currentCode } from '../menu/multiplayer.view'
 import type { ActionMap, DeviceKind } from '@schizo/client'
 import { KEY, resetAll, settings, setBool, setNum } from './store.view'
 
@@ -225,20 +229,35 @@ const restoreGroup = (action: SettingAction): Group => ({
  * write is swallowed (a sandboxed iframe, a locked profile — `writeSetting`
  * is best-effort by design), and a pasted link still beats what was remembered.
  */
+/** Whether this tab is in a match — guarded because `buildSettings` is built
+ *  and swept headlessly by `site/test/ui-settings.test.ts` and
+ *  `ui-controller.test.ts`, where there is no `location` at all. Same shape the
+ *  HUD uses for `document` (`hud.view.ts`'s focus read). No DOM, no match. */
+const inMatch = (): boolean => typeof location !== 'undefined' && currentCode() !== null
+
 const gameplayGroups: readonly Group[] = [
   {
     label: 'Mode',
     controls: [
       {
         kind: 'choice',
-        id: 'gameplay.mode',
+        id: MODE_KEY,
         label: 'Game mode',
         options: MODE_OPTIONS,
         get: () => readSettingIndex(MODE_KEY, MODE_IDS.length, MODE_IDS.indexOf(DEFAULT_MODE)),
         set: (i) => {
           const id = MODE_IDS[i] ?? DEFAULT_MODE
           writeSetting(MODE_KEY, String(i))
-          location.assign(`${location.origin}/?${MODE_PARAM}=${id}`)
+          // EVERY OTHER PARAMETER SURVIVES, and that is not politeness — it is
+          // the difference between a reload and a different session. Rebuilding
+          // this from `location.origin` dropped the whole query string, so
+          // picking a mode from inside a match threw the `?match=CODE` away and
+          // dropped the player into a solo world with no warning; a sweeper lost
+          // the `?horde` they were sweeping and the `?gfx` they were sweeping it
+          // at. Replace one key, keep the rest.
+          const q = new URLSearchParams(location.search)
+          q.set(MODE_PARAM, id)
+          location.assign(`${location.pathname}?${q.toString()}`)
         },
       },
     ],
@@ -356,11 +375,24 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
   }
 
   const cats: Category[] = [
-    {
-      id: 'gameplay',
-      label: 'Gameplay',
-      groups: gameplayGroups,
-    },
+    // IN A MATCH THE HUB OWNS THE MODE, so the row is not offered — it is not
+    // disabled or ignored, it is absent, and the category says why. The hub
+    // seeds the world and the client never runs `bootstrap` at all (ADR 0042),
+    // so a picker here could only ever have written a preference the running
+    // world did not share: the menu would read "Sandbox" while survival played.
+    // `currentCode` rather than a second copy of "what counts as a match code"
+    // — one definition, the one `site/main.ts` reads too.
+    inMatch()
+      ? {
+          id: 'gameplay',
+          label: 'Gameplay',
+          empty: 'The host chooses the mode in a match.',
+        }
+      : {
+          id: 'gameplay',
+          label: 'Gameplay',
+          groups: gameplayGroups,
+        },
     {
       id: 'graphics',
       label: 'Graphics',

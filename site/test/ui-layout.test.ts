@@ -823,7 +823,9 @@ describe('the header steps aside for the corner button', () => {
     // exception's exact extent, so anything that makes it wider — a sixth tab,
     // a bigger inset, another size — still trips.
     const FLOOR = 48
-    const KNOWN_GAP = { fw: 640, fh: 480, inset: 200, floor: 44 }
+    // The floor is the MEASURED value (45.04), not a round number below it: a
+    // slack band is how a "pinned" exception quietly widens.
+    const KNOWN_GAP = { fw: 640, fh: 480, inset: 200, floor: 45 }
     for (const [fw, fh] of SIZES) {
       if (fh > fw) continue // portrait is explicitly not supported (docs/ui.md)
       const { w, h } = menuResponsive(fw, fh)

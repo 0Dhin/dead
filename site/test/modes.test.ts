@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LocalSequencer, Registry, SimWorld, type Op } from '@schizo/engine'
+import { LocalSequencer, type Op } from '@schizo/engine'
 import { bootstrap } from '../../content/world/world'
 import { defs } from '../manifest.sim'
 import {
@@ -11,6 +11,7 @@ import {
   modeOf,
 } from '../../content/modes/kit'
 import { MODE_LABEL, MODE_UI } from '../../content/modes/kit.view'
+import { CURATED_COUNT } from '../../content/modes/sandbox'
 
 /**
  * GAME MODES (ADR 0042) — one mode owns the population, and only one.
@@ -63,7 +64,15 @@ describe('the registry — every mode is reachable and named', () => {
       expect(typeof MODES[id].seed, `mode '${id}' seed is not callable`).toBe('function')
       expect(MODE_LABEL[id], `mode '${id}' has no human label for the settings row`).toBeTruthy()
       expect(MODE_UI[id], `mode '${id}' declares no HUD policy`).toBeDefined()
+      expect(typeof MODE_UI[id].wave, `mode '${id}' HUD policy is not a boolean`).toBe('boolean')
     }
+    // The VALUES, not just the keys. `toBeDefined()` alone would pass with
+    // sandbox declaring `wave: true`, which is ADR 0042's headline consequence
+    // ("sandbox needs no UI code to lose the round card") quietly reversed —
+    // and the only other thing that hides the card is not spawning a Director,
+    // so the two would silently disagree about why it is hidden.
+    expect(MODE_UI.survival.wave, 'survival counts rounds and must show the card').toBe(true)
+    expect(MODE_UI.sandbox.wave, 'sandbox has no rounds — the card would paint zeroes').toBe(false)
     // The sim half and the render half read one list. Two lists agree right up
     // until somebody adds a mode to one of them.
     expect(Object.keys(MODES).sort(), 'MODES and MODE_IDS disagree').toEqual([...MODE_IDS].sort())
@@ -141,13 +150,24 @@ describe('sandbox — the field is a measurement, so its shape is pinned', () =>
     const r200 = spread(200)
     const r800 = spread(800)
     expect(r800, 'four times the bodies must reach further out').toBeGreaterThan(r200)
-    // √4 = 2 on the field's own term; the curated pack sits inside a fixed
-    // inner ring and damps it, so this is a band rather than an equality.
     const ratio = r800 / r200
     expect(ratio, `4x the count should roughly double the radius, got ${ratio.toFixed(2)}x`)
       .toBeGreaterThan(1.5)
     expect(ratio, `4x the count should not much more than double it, got ${ratio.toFixed(2)}x`)
       .toBeLessThan(2.6)
+
+    // …AND AN ABSOLUTE ONE, because the ratio above cannot fail for the
+    // regression the field's own comment spends twelve lines warning about.
+    // `DENSITY_REF` divides BOTH radii, so it cancels: set it to
+    // `HORDE_DEFAULT` — the exact historic bug, which silently widened every
+    // field by 30% and stopped `?horde=200` reproducing the 58 m scene every
+    // recorded sweep was taken in — and the ratio is unchanged to three
+    // decimals while this line moves by 17 m. A sweep compared against a
+    // recorded number needs the SCENE pinned, not just its shape.
+    expect(r200, `the 200-body field's outer edge moved (DENSITY_REF? R_IN? the 58 m base?)`)
+      .toBeGreaterThan(56.6)
+    expect(r200, `the 200-body field's outer edge moved (DENSITY_REF? R_IN? the 58 m base?)`)
+      .toBeLessThan(58.6)
   })
 
   it('keeps the warehouse footprint clear of the GENERATED field', () => {
@@ -160,10 +180,14 @@ describe('sandbox — the field is a measurement, so its shape is pinned', () =>
     // Hand-placed bodies are placed by eye against the real building; only the
     // procedural spiral, which knows nothing about what it is walking over,
     // needs the exclusion. Assert the half the rule is actually about.
-    const CURATED = 30
+    //
+    // The boundary comes from the module, not a literal: mirroring `30` here is
+    // the `TABS = 4` bug in miniature, and it would fail the same way — add a
+    // character near the warehouse and a body that was never subject to the
+    // rule gets held to it.
     const zombies = seeded({ mode: 'sandbox', horde: 400 }).of('zombie')
     expect(zombies.length, 'expected the full field for this check').toBe(400)
-    for (const s of zombies.slice(CURATED)) {
+    for (const s of zombies.slice(CURATED_COUNT)) {
       const [x, , z] = s.pos
       const inside = x > -22 && x < 22 && z > -62 && z < -22
       expect(inside, `a generated body landed inside the warehouse at ${x.toFixed(1)}, ${z.toFixed(1)}`)
@@ -189,15 +213,11 @@ describe('the horde number keeps its survival meaning', () => {
 })
 
 describe('the world under every mode', () => {
-  it('places the same ground and the same opening guns whichever mode runs', async () => {
+  it('places the same ground and the same opening guns whichever mode runs', () => {
     // A mode owns the POPULATION, not the map. A mode that re-placed the
     // warehouse would be a second world wearing a setting's clothes — and the
     // opening guns must stay the first spawns, which `platform.test.ts`
     // depends on when it reaches for the deck.
-    const registry = new Registry()
-    for (const [name, def] of Object.entries(defs)) registry.register(name, def)
-    await SimWorld.create({ registry, seed: 7, localClient: 1 })
-
     const terrain = ['ground', 'platform', 'warehouse', 'carpark', 'workshop', 'office', 'truck', 'trailer']
     for (const id of MODE_IDS) {
       const w = seeded({ mode: id, horde: 20 })

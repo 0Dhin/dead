@@ -719,12 +719,115 @@ describe('the bodies switch', () => {
     avatars.frame(world, DT, null)
     expect(rig.replacedEntities.has(pawn), 'the prim body must come back').toBe(false)
     expect(scene.children.length, 'the skinned mesh must leave the scene').toBeLessThan(bound)
+    // `avatarBones` is load-bearing and would fail silently: an `AttachFrame`
+    // holds an ABSOLUTE world position, so a stale one left behind here parks a
+    // wielded gun at the world point the avatar's hand occupied at teardown,
+    // and it stays there while the body walks off.
+    expect(rig.avatarBones.has(pawn), 'stale bone frames would strand a wielded gun').toBe(false)
 
-    // ON — and this is the direction that breaks if `pending` is not cleared
-    // in the teardown: the reserve would still name this entity, the bind loop
-    // would skip it forever, and the switch would work exactly once.
+    // ON again — the direction that would break if the reserve wedged. It
+    // cannot: `instances` and `pending` are disjoint by construction (the bind
+    // loop only reserves an id it has no instance for, and `bind` clears the
+    // reserve before adding the instance, with no await between), so a torn-down
+    // entity is never still pending. The load-bearing line for this direction is
+    // instead the post-await guard in `bind`, which drops a load that finished
+    // after the switch went off — without it the instance would land back in the
+    // map while prims were selected.
     store.set(KEY, '0')
     await settle()
     expect(rig.replacedEntities.has(pawn), 'it must bind again after coming back on').toBe(true)
+    expect(rig.avatarBones.has(pawn), 'the rebound avatar must republish its bone frames').toBe(true)
+  })
+})
+
+/**
+ * THE GUN ARMS, and which backend draws them.
+ *
+ * `replacedEntities` is absolute — an avatar owns the body, so no first-person
+ * exception may bring a prim back — and that rule had a hole. `AvatarSync`
+ * collapses the VRM's shoulders/arms/hands in first person while wielding (a
+ * short VRM's paws sit in the lens), and the prim viewmodel arms were being
+ * suppressed at the same moment. Neither backend drew a hand: a first-person
+ * gun floating with nothing holding it.
+ *
+ * It was invisible for as long as the pawn shipped with no avatar, and became
+ * the default the moment it got one. So the avatar now DECLARES the frames it
+ * has vacated and the rig re-enables its viewmodel exceptions for exactly
+ * those. This pins that handshake; the rig reads the set in its write-out.
+ */
+describe('the first-person gun arms', () => {
+  const bind = async () => {
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const avatars = new AvatarSync(scene, views, rig, async () => makeFakeVrm())
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    for (let t = 0; t < 20; t++) {
+      world.step()
+      rig.frame(world, 1, DT)
+      avatars.frame(world, DT, null)
+    }
+    await new Promise((r) => setTimeout(r, 0))
+    world.step()
+    rig.frame(world, 1, DT)
+    avatars.frame(world, DT, null)
+    return { world, rig, avatars, pawn }
+  }
+
+  it('are yielded to the prims only in first person WITH a weapon up', async () => {
+    const { world, rig, avatars, pawn } = await bind()
+    const ent = world.entities.get(pawn)! as { animFlags: number }
+    const flags = ent.animFlags
+
+    // Third person, no weapon: the avatar draws its own arms, so it must not
+    // ask the prims to. A yield here would put prim boxes inside the VRM.
+    ent.animFlags = flags & ~AnimFlags.WIELD
+    avatars.frame(world, DT, null)
+    expect(rig.avatarYieldedArms.has(pawn), 'third person must not yield').toBe(false)
+
+    // First person, no weapon: still the avatar's. The collapse is a WIELD
+    // behaviour — a free hand belongs to a body the camera stands inside.
+    avatars.frame(world, DT, pawn)
+    expect(rig.avatarYieldedArms.has(pawn), 'first person alone must not yield').toBe(false)
+
+    // First person WITH the weapon up: the avatar has scaled those bones to 0,
+    // so it must say so or the gun is held by nothing.
+    ent.animFlags = flags | AnimFlags.WIELD
+    avatars.frame(world, DT, pawn)
+    expect(rig.avatarYieldedArms.has(pawn), 'a collapsed arm must be yielded').toBe(true)
+
+    // …and taken back the moment the camera leaves the head, or the prims
+    // would draw arms inside a VRM that is drawing its own again.
+    avatars.frame(world, DT, null)
+    expect(rig.avatarYieldedArms.has(pawn), 'leaving first person must reclaim').toBe(false)
+  })
+
+  it('is released when the avatar goes away', async () => {
+    const { world, rig, avatars, pawn } = await bind()
+    const ent = world.entities.get(pawn)! as { animFlags: number }
+    ent.animFlags |= AnimFlags.WIELD
+    avatars.frame(world, DT, pawn)
+    expect(rig.avatarYieldedArms.has(pawn), 'set up the yield').toBe(true)
+
+    // A stale yield outlives nothing gracefully: with no avatar the prims are
+    // the only backend, and an entry left here would keep granting a
+    // first-person exception against a body that no longer has an override.
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: { getItem: () => '1', setItem: () => {} },
+    })
+    avatars.frame(world, DT, pawn)
+    Reflect.deleteProperty(globalThis as object, 'localStorage')
+    expect(rig.avatarYieldedArms.has(pawn), 'teardown must release the arms').toBe(false)
   })
 })

@@ -112,5 +112,9 @@ export const modeOf = (v: unknown): ModeId => (isModeId(v) ? v : DEFAULT_MODE)
  * copy is the one that disagrees later.
  */
 export const seedMode = (s: SpawnSubmitter, mode?: ModeId, horde?: number): void => {
-  MODES[mode ?? DEFAULT_MODE].seed(s, Math.max(0, Math.round(horde ?? HORDE_DEFAULT)))
+  // Through `modeOf`, not a bare `??`. The type says this is a `ModeId`, but
+  // the value reaches here from a URL and a save file by way of the site, and
+  // the rule this module states is that an unknown mode plays the default
+  // rather than throwing. `MODES[bad]` would be `undefined.seed(...)`.
+  MODES[modeOf(mode)].seed(s, Math.max(0, Math.round(horde ?? HORDE_DEFAULT)))
 }

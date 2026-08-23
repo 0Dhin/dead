@@ -53,12 +53,22 @@ const PACK_SPREAD = 3.5
  * rather than the horde default, which is the half of this that was got wrong
  * once and is the reason a sweep can be trusted.
  *
- * Density falls out as `DENSITY_REF / (π · 58²)`, independent of N. Read it
- * off the shipped count instead and density moves one-for-one WITH the count:
- * when the default went 200 → 100 that silently halved it, pushing pack
- * centres from a measured 14.0 m apart to 27.1 m and re-opening the "far too
- * spread apart" report the packs exist to answer. Count and spacing are two
- * knobs here, and neither moves the other.
+ * Read it off the shipped count instead and spacing moves one-for-one WITH the
+ * count: when the default went 200 → 100 that silently widened the field,
+ * pushing pack centres from a measured 14.0 m apart to 27.1 m and re-opening
+ * the "far too spread apart" report the packs exist to answer. Count and
+ * spacing are two knobs here, and neither moves the other.
+ *
+ * ⚠ WHAT THIS DOES **NOT** BUY, because the comment used to claim it did.
+ * "Density is `DENSITY_REF / (π · 58²)`, independent of N" is the DISC result,
+ * and this is an ANNULUS: `C_IN` is pinned at 29.5 m whatever N is, so the
+ * hole does not shrink as the field grows. Measured bodies/m² over the real
+ * ring — 100 → 0.084, 200 → 0.026, 400 → 0.020, 800 → 0.018. The shipped
+ * default is 5x denser than a sweep at 200, and 200 is 1.4x denser than 800.
+ * So a sweep still confounds count with packing, just far less than the flat
+ * field it replaced. Read a `?horde` sweep as "this many bodies in THIS
+ * arrangement", and do not subtract two sizes and call the difference
+ * per-body cost.
  */
 const DENSITY_REF = 170
 
@@ -101,6 +111,18 @@ const PACK: Array<[number, number, number, Record<string, unknown> | undefined]>
   [28, -10, 1, { arm: { len: 1.1 } }],
   [-5, -20, 0.98, { girth: 1.15 }],
 ]
+
+/**
+ * How many of the placed bodies are the hand-authored characters, before the
+ * procedural spiral starts.
+ *
+ * EXPORTED so a test can slice them off without mirroring the number. The
+ * curated bodies are exempt from the warehouse exclusion below — one of them
+ * is the doorman, standing in it on purpose — and a test that hard-codes 30 to
+ * find the boundary is the `TABS = 4` failure in miniature: add a character and
+ * a real one gets held to a rule it was never subject to.
+ */
+export const CURATED_COUNT = PACK.length
 
 /** Fractional part — the morph cycles below ride irrational strides so
  *  neighbours never match. */
