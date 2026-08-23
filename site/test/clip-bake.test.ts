@@ -8,7 +8,23 @@ import { readFileSync, writeFileSync } from 'node:fs'
  * Not a test: a dev tool, like `blueprint.test.ts`, and OPT-IN for the same
  * reason — it writes a file, and `npm test` must not.
  *
+ *   # what is in the bank, and how big each clip bakes
+ *   CLIP_BAKE_LIST=1 npx vitest run site/test/clip-bake.test.ts
+ *
+ *   # bake the WANTED list
  *   CLIP_BAKE_OUT=content/creatures/clips.ts npx vitest run site/test/clip-bake.test.ts
+ *
+ *   # bake something else, without editing the list
+ *   CLIP_BAKE_ONLY='VRM|PistolReload@40,VRM|Roll@35' CLIP_BAKE_OUT=... npx vitest ...
+ *
+ * **THE BANK IS A LIBRARY, NOT A LEFTOVER.** `animlib.glb` holds 116 clips and
+ * this game currently bakes twelve; the rest are not dead, they are unbaked.
+ * Reaching for one later is a line in `WANTED` and a re-bake — no new tooling,
+ * no new format, no decision to re-litigate. That is why the tool takes clip
+ * NAMES rather than having the zombie set wired into it, and why the bank stays
+ * in the repo as source art (`ASSETS.md`) even once nothing fetches it at
+ * runtime. Shipping it to the browser and keeping it in the repo are different
+ * questions; only the first one is a cost.
  *
  * The assertions below DO run in `npm test`, because they are about the
  * SOURCE: if somebody swaps `animlib.glb` for a file with different bones or
@@ -44,8 +60,14 @@ import { readFileSync, writeFileSync } from 'node:fs'
  * expensive, correct thing offline so the runtime can do the cheap one.
  */
 
-/** The clips this game actually uses. Everything else in the bank is another
- *  game's. */
+/**
+ * The clips this game bakes TODAY. Add a line to take another from the bank —
+ * that is the whole ceremony, and `CLIP_BAKE_LIST=1` prints the names.
+ *
+ * Twelve of 116. The other 104 are not rejected, they are unbaked: the bank
+ * carries a pistol set, a sword set, emotes, sitting and driving loops, all of
+ * which this game plausibly wants later. Nothing here assumes zombies.
+ */
 const WANTED = [
   'ZombieWalk@32',
   'ZombieWalk2@70',
@@ -61,8 +83,15 @@ const WANTED = [
   'VRM|TiredHunched@25',
 ] as const
 
-/** Bones no consumer can express. 30 of 56 nodes are fingers; the doll has 13
- *  parts and the rig draws a hand as one box. */
+/**
+ * Bones no consumer can express. 30 of 56 nodes are fingers; the doll has 13
+ * parts and the prim rig draws a hand as one box, so a knuckle key has nowhere
+ * to land.
+ *
+ * This is the line to change if that ever stops being true — a `grip` pose on a
+ * weapon, say. It is a bake-time filter, not a format limit: the table is keyed
+ * by bone name and a consumer that grows fingers just needs them baked back in.
+ */
 const DROP = /thumb|index|middle|ring|little|pinky/i
 /** Not bones: the mesh node and the armature root. */
 const NOT_A_BONE = new Set(['Mesh_1', 'VrmRig'])
@@ -172,6 +201,10 @@ function bake(g: Gltf, bin: Buffer, clipName: string): Baked {
 }
 
 const OUT = process.env.CLIP_BAKE_OUT
+const LIST = process.env.CLIP_BAKE_LIST
+/** Bake something other than `WANTED` without editing the list — how you try a
+ *  clip before committing to it. */
+const ONLY = process.env.CLIP_BAKE_ONLY?.split(',').map((s) => s.trim()).filter(Boolean)
 const GLB = 'content/animlib.glb'
 
 describe('the clip bake', () => {
@@ -210,9 +243,26 @@ describe('the clip bake', () => {
     expect(Object.keys(c.tracks)).not.toContain('thumb.L.001')
   })
 
+  it.skipIf(!LIST)('lists the bank (dev tool)', () => {
+    const { json, bin } = readGlb(GLB)
+    const baked = new Set<string>(WANTED)
+    const rows = json.animations.map((a) => {
+      const c = bake(json, bin, a.name ?? '')
+      return { name: a.name ?? '', frames: c.frames, bones: Object.keys(c.tracks).length, dur: c.duration }
+    })
+    rows.sort((a, b) => a.name.localeCompare(b.name))
+    process.stdout.write(`\n${rows.length} clips in ${GLB} — ✓ = baked today\n`)
+    for (const r of rows) {
+      process.stdout.write(
+        `  ${baked.has(r.name) ? '✓' : ' '} ${r.name.padEnd(32)} ${String(r.frames).padStart(3)}f  ${r.dur.toFixed(2)}s  ${String(r.bones).padStart(2)} bones\n`,
+      )
+    }
+    process.stdout.write(`\nbaked today: ${baked.size}. To take another, add its name to WANTED.\n`)
+  })
+
   it.skipIf(!OUT)('writes the table', () => {
     const { json, bin } = readGlb(GLB)
-    const clips = WANTED.map((w) => bake(json, bin, w))
+    const clips = (ONLY ?? [...WANTED]).map((w) => bake(json, bin, w))
     const q = (n: number): string => (Math.round(n * 10000) / 10000).toString()
     const body = clips
       .map(

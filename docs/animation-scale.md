@@ -251,8 +251,22 @@ data with no reader is dead weight — in the repo and in the CONTENT stamp. It
 gets baked in phase 3, by the first consumer, at exactly the clips that
 consumer needs.
 
+**The bank is a library, not a leftover.** Twelve of 116 are baked; the other
+104 are *unbaked*, not rejected — there is a pistol set, a sword set, emotes,
+sitting and driving loops in there, and this game plausibly wants several
+later. Verified: **all 116 bake cleanly today** at 24 bones each. Taking one is
+a line in `WANTED` and a re-bake — no new tooling, no new format, no decision
+re-litigated. `CLIP_BAKE_LIST=1` prints the inventory with the baked ones
+ticked, and `CLIP_BAKE_ONLY=…` bakes a name without editing the list, so a clip
+can be tried before it is committed to.
+
+That is why `animlib.glb` **stays in the repo as source art** (`ASSETS.md`)
+even after nothing fetches it at runtime. Being in the repo and being shipped
+to the browser are different questions; only the second one is a frame cost.
+
 **Done:** the tool exists and is pinned (landed). The tables land with their
-first reader; `animlib.glb` leaves the bundle when the last reader of it does.
+first reader; the GLB leaves the BUNDLE when the last runtime reader of it
+does, and stays in the repo regardless.
 
 ### Phase 3 — the acting tier · *the gameplay win*
 
