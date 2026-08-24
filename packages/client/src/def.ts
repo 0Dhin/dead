@@ -216,12 +216,32 @@ export interface GaitClipCtx {
   /** The DISTANCE-driven gait phase in radians — `speed·dt·2π / stride`
    *  accumulated, already carrying this entity's signature offset.
    *
-   *  Sample the clip on THIS, never on wall time. It is what makes a foot
-   *  stay put on the ground: the clip advances because the body moved, so it
-   *  cannot slide however the speed changes. */
+   *  Sample a locomotion clip on THIS, never on wall time. It is what makes a
+   *  foot stay put on the ground: the clip advances because the body moved, so
+   *  it cannot slide however the speed changes. */
   phase: number
-  /** Horizontal speed, m/s — for deciding how much authority the clip takes.
-   *  An authored walk is authored at one speed; a chase is not that speed. */
+  /**
+   * Seconds since this rig was created, for clips with no ground to lock to.
+   *
+   * An IDLE has no stride, so phase tells it nothing — it wants a wall clock.
+   * Per instance and never reset, which also means two bodies that spawned at
+   * different moments idle out of step with each other for free.
+   */
+  idleT: number
+  /**
+   * 0 at this creature's WALK anchor, 1 at its RUN anchor (`RigDef.gait`).
+   *
+   * The blend axis to band clips on, and the reason is that it is CALIBRATED
+   * PER CREATURE where raw m/s is not. A window written in m/s is written for
+   * one body: measured against the shipped variants, a `[1.4, 2.8]` window left
+   * the tiny zombie (chase 1.4) inside its WALK clip at full sprint and the
+   * super zombie (shamble 2.4) past it while merely wandering. `runFrac` is
+   * derived from each variant's own speed row, so bands stated in it are right
+   * for all four without a table of exceptions.
+   */
+  runFrac: number
+  /** Horizontal speed, m/s. Mostly to tell a standing body from a moving one —
+   *  prefer `runFrac` for anything that bands by pace. */
   speed: number
   /** This entity's id: the same seed `signature` derives from, so a per-body
    *  choice made here lands identically on every replica with nothing on the
@@ -229,24 +249,21 @@ export interface GaitClipCtx {
   id: number
 }
 
-/**
- * Content's authored gait for one creature kind.
- *
- * `apply` is called AFTER the procedural gait has written `t`, so it can blend
- * over a live pose rather than replacing it — the same "overlay, don't seize"
- * discipline the action lane uses, and what lets the clip fade out as a walk
- * becomes a run.
- */
 export interface GaitClipSource {
   /**
-   * Metres of ground this entity's clip covers in one full gait cycle.
+   * Metres of ground this entity covers in one full gait cycle, at this point
+   * in the walk→run blend.
    *
    * This is the phase↔distance lock and the whole reason feet do not slide:
    * the rig advances phase by `speed·dt·2π / stride`, so declaring the clip's
-   * OWN stride makes one cycle of the clip cover exactly the ground the body
-   * travelled. Per entity, because which clip a body walks is per entity.
+   * OWN stride makes one cycle of it cover exactly the ground travelled.
+   *
+   * Takes `runFrac` because a walk clip and a run clip cover different ground
+   * per cycle, and content is the only thing that knows which pair this body
+   * is blending between. When a `gaitClip` is present the rig does no stride
+   * lerp of its own — one owner, not two.
    */
-  stride(id: number): number
+  stride(id: number, runFrac: number): number
   /** Blend this entity's clip over the already-written procedural targets. */
   apply(t: Record<string, Partial<Euler3>>, c: GaitClipCtx): void
 }

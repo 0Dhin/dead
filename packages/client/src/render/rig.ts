@@ -21,7 +21,7 @@ import {
   type WieldViewmodel,
   geomHalfExtents,
 } from '@schizo/engine'
-import type { BoneDef, CustomRigCtx, RigDef, Views } from '../def'
+import type { BoneDef, CustomRigCtx, RigDef, Views, GaitClipCtx } from '../def'
 import { weaponStateOf } from '../pawn-state'
 import { sampleBodyPose, type PrimPools } from './pools'
 import {
@@ -246,6 +246,16 @@ const RIG_LOD_STRIDE_FAR = 4 // beyond 50 m: every 4th (a few pixels tall)
  *  a wrong answer costs at most a few frames of the wrong locomotion branch
  *  on a body a few pixels tall. Near bodies never reuse. */
 const GROUND_RECHECK = 8
+
+/** One posed frame's worth of facts for a content `gaitClip`. Built in one
+ *  place so the moving and standing branches cannot drift apart. */
+const gaitClipCtx = (inst: RigInst, id: number, speed: number, runFrac: number): GaitClipCtx => ({
+  phase: inst.phase,
+  idleT: inst.idle,
+  runFrac,
+  speed,
+  id,
+})
 
 export class RigRenderer {
   private instances = new Map<number, RigInst>()
@@ -1329,9 +1339,11 @@ export class RigRenderer {
     // expression, character for character.
     let stride: number
     if (rig.gaitClip !== undefined) {
-      const w = rig.gaitClip.stride(ent.id)
-      const r = STRIDE_RUN * tune.strideScale
-      stride = (w + runFrac * (r - w)) * (1 + sprintFrac * SPRINT_STRIDE) * inst.body.leg * inst.sig.stride
+      // Content returns the metres-per-cycle for THIS blend point, so the rig
+      // does no lerp of its own — a walk clip and a run clip cover different
+      // ground and only content knows which pair this body is between.
+      stride = rig.gaitClip.stride(ent.id, runFrac) *
+        (1 + sprintFrac * SPRINT_STRIDE) * inst.body.leg * inst.sig.stride
     } else {
       stride =
         (STRIDE_WALK + runFrac * (STRIDE_RUN - STRIDE_WALK)) *
@@ -1427,11 +1439,16 @@ export class RigRenderer {
       // working: the targets are the same eulers the overlays, the action lane,
       // the foot IK and the doll blend all read, so a clip walk is still a
       // walk that can flinch, swing, plant and be knocked down.
-      rig.gaitClip?.apply(t, { phase: inst.phase, speed, id: ent.id })
+      rig.gaitClip?.apply(t, gaitClipCtx(inst, ent.id, speed, runFrac))
     } else {
       const idle = idleTargets(t, inst, landF)
       swayX = idle.swayX
       breathSquash = idle.breathSquash
+      // …and STANDING STILL is a pose a creature can author too. Same rule as
+      // the gait: over the generated idle, not instead of it, so the weight
+      // shifts, the breathing and the idle breaks keep running underneath a
+      // clip that supplies the posture.
+      rig.gaitClip?.apply(t, gaitClipCtx(inst, ent.id, speed, runFrac))
     }
 
     // The airborne reach/gaze telegraph (states/air.ts) — no whole-body
