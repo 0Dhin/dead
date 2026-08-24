@@ -170,7 +170,7 @@ effect between tiers:
 | line | gpu ms | note |
 |---|---|---|
 | mist · bloom · grade · local contrast · vignette · grain | ~0.8 | the whole filmic layer, together |
-| ambient occlusion (GTAO, half res) | **~0.3** | assumed to be the expensive one; it is not |
+| ambient occlusion (GTAO, half res) | **~0.3** | assumed to be the expensive one; it is not. Fades out by ~30 m — where its own search radius stops resolving, ADR 0044 — so a distant scene pays less than this |
 | volumetric lighting (quarter res, 16 steps) | **~0.9**, +4 draws | measured on HIGH: 4.19–4.72 with, ~3.4 without |
 | depth of field (autofocused) | **~1.2**, +12 draws | one effect, more than everything else combined |
 

@@ -5,7 +5,64 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **Half of every crowd was wearing a
+**2026-08-24 (latest, branch `dhin`).** **The scan lines were ambient occlusion,
+and the fix for them was pinned to a criterion that made it useless.**
+
+Reported as scan lines in the distance, mid-screen, with fog suspected. Measured
+off the reporter's screenshot before touching the game: exactly **6.006 px**
+period with a 5th harmonic at 1.2 (thin lines, not a ripple), **purely
+vertical**, and constant at 6.0 while the local gradient swung +0.18 to −0.09 per
+row — quantisation would have moved the spacing from 5 px to 57, so the period is
+a fixed screen grid, not the picture. Same rows over the building at 60 m as over
+fog at hundreds.
+
+Bisected live on the 6 px amplitude: `medium` 1.43 · ao+volumetric+dust off 0.44
+· **ao alone 1.53**. Ambient occlusion, and 6 screen px is 3 texels of the
+half-res AO buffer.
+
+**Why it degenerates.** GTAO offsets by `radius` in view space, projects that to
+the screen and reads a depth, so the estimate is worth what
+`texels(d) = radius·(H_ao/2)·P₁₁/d` says. Below a few texels every sample snaps
+to the same texel centres and the horizon becomes sub-texel PHASE — which on a
+grazing ground plane advances smoothly with screen row, so the error is a ramp
+and prints as bands at the grid's own frequency. Ray-casting the ground per row
+put the artifact at **20–47 m**, where the span runs 5.1 down to 2.2.
+
+**The mitigation already existed and could not reach it.** `AO_FADE 30/60` was
+added for this exact symptom — `post.test.ts` names it, "rows of dark dashes" —
+and it works (forced to 5/15 the artifact hits the floor). But its numbers were
+read off the MIST: "30 m is already 75 % fog, so nothing is being taken away that
+anyone could still see". That answers *where can we afford to lose AO*, not
+*where does AO stop being true*, and the test pinned it — requiring near ≥ 28 m
+and far ≥ 55 m while the artifact needs the fade done by ~25–30. The windows do
+not overlap. 30/60 was the MINIMUM that passed CI, the fade lived entirely inside
+the region it was meant to fix, and tightening it failed the test.
+
+Now derived from what governs: `keep = smoothstep(3.5, 5.5, texels)`, anchored to
+the measurement (banding from 20–25 m at radius 0.25 = ~5 texels). Verified on
+real hardware — 10 m → 10.7 texels, 20 m → 5.3, 30 m → 3.6 — so the fade starts
+at **19.4 m** and completes by **30.6 m**, landing on the measured artifact.
+A uniform, not a constant, because the canvas, the DPR a preset caps and the
+camera projection all move without the graph rebuilding. ADR 0044.
+
+Two escapes measured and rejected: full-res AO is 71–240 ms a frame, and a wider
+radius (0.75 would keep AO honest to ~61 m) is a look change nobody has looked
+at — left documented on `AO_RADIUS` as the lever that buys distance.
+
+**Two things the review caught, both invisible to the tests.** `GTAONode` sizes
+off `renderer.getDrawingBufferSize`, NOT the scene pass, so an initial
+`renderScale` term described a buffer that does not exist — inert today (AO only
+runs where the scale is 1) and a silent mis-fade the day it is not. Removing it
+also removed the closure that carried it, which had hit a temporal dead zone
+below the `apply()` that assigns it and booted to a black screen: headless tests
+never call `environment(view)`, so only running the game found it.
+
+**Looked at and approved by eye.** What is NOT verified is the amplitude drop as
+a number — the probe needs `document.hidden` false and the window was minimised.
+
+---
+
+**2026-08-24 (branch `dhin`).** **Half of every crowd was wearing a
 walk clip animated for a body 1.6× slower.**
 
 Reported as zombies "walking and flailing their arms — sometimes a bit too fast

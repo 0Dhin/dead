@@ -325,47 +325,80 @@ const FSR_SHARPNESS = 0.35
 
 // --- GTAO. Half resolution: the effect is low-frequency by nature and the
 //     full-res version is not visibly better on flat cel shading, while the
-//     scene pass here is already carrying an extra MRT attachment.
+//     scene pass here is already carrying an extra MRT attachment. It is also
+//     not an option: measured, full res drops the frame to 71-240 ms (ADR 0044),
+//     so this is the setting, not a compromise to revisit.
 const AO_RESOLUTION_SCALE = 0.5
 /**
- * …and AO IS FADED OUT WITH DISTANCE, which is a fog fix before it is an AO
- * one. It was found as "the fog has hard wave noise along the top of it": the
- * horizon band — which should be one flat sheet of `fogColor` — carried rows
- * of dark horizontal dashes that drifted as you turned. Bisected by preset,
- * then by feature: `ao: false` alone removes it, and nothing else does.
+ * …and AO IS RETIRED WHERE ITS OWN ESTIMATE STOPS BEING VALID.
  *
- * TWO things go wrong out there and both are distance, which is why one
- * smoothstep answers both:
+ * Found as "the fog has hard wave noise along the top of it": the horizon band
+ * — which should be one flat sheet of `fogColor` — carried rows of dark
+ * horizontal dashes that drifted as you turned. Bisected by preset, then by
+ * feature: `ao: false` alone removes it, and nothing else does.
  *
- *  · **AO re-prints geometry the mist has already erased.** Occlusion is a
- *    statement about how much sky light reaches a SURFACE, and it is applied
- *    here to the composited colour (see the note in `applyPost` — the
- *    alternative is a second geometry pass this world cannot spend). At 60 m
- *    a ground fragment is 99.6 % fog: the surface contributes almost nothing
- *    to that pixel, so multiplying it by an occlusion term is multiplying the
- *    wrong half — and every wobble in that term becomes ink on what the fog
- *    had just finished flattening.
- *  · **GTAO's radius stops resolving.** The world-space sample radius projects
- *    to fewer pixels the further out it goes, so past ~50 m adjacent half-res
- *    texels stand metres apart in the world and every step in depth reads as
- *    an occluder. The estimate degenerates into structured noise — and
- *    structured is the operative word, because random noise would have looked
- *    like grain rather than like waves.
+ * ── WHY GTAO GOES WRONG OUT THERE ─────────────────────────────────────────
  *
- * The numbers are read off the mist's own curve (`mistFactor`, at ground
- * level, which is where the artifact lives): 30 m is already 75 % fog, and by
- * 60 m it is 99.6 % — so nothing is being taken away that anyone could still
- * see, and `post.test.ts` pins exactly that rather than trusting this comment.
+ * The search radius is `AO_RADIUS` metres in VIEW space. GTAO offsets by it,
+ * projects the offset to the screen, and reads the DEPTH there — so what the
+ * estimate is worth depends on how many texels that radius spans:
  *
- * The fade is by DISTANCE and not by the fog's own factor, which would be the
- * tighter statement: the factor needs the fragment's world HEIGHT, and
- * reconstructing that in the post chain is an inverse-projection per pixel for
- * a term that is ~0 at both ends of the range either way (a fragment high
- * enough to escape the ground mist at 60 m — a warehouse roof — is a flat
- * surface with no occluder near it, so its AO was already nothing).
+ *     texels(d) = AO_RADIUS · (H_ao / 2) · P₁₁ / d
+ *
+ * where `H_ao` is the AO buffer's height and `P₁₁` = 1/tan(fovY/2). That buffer
+ * is the CANVAS × `AO_RESOLUTION_SCALE` and not the scene pass's — `GTAONode`
+ * sizes off `renderer.getDrawingBufferSize`, so `renderScale` does not enter
+ * into it, which is the opposite of the obvious guess. Once that falls to a few
+ * texels, every one of the 16 samples snaps to the same handful of texel
+ * centres, and the horizon it estimates becomes a function of the SUB-TEXEL
+ * PHASE rather than of the scene. On a ground plane at a grazing angle that
+ * phase advances smoothly with screen row — so the error is not noise, it is a
+ * ramp, and it prints as horizontal bands at the texel grid's own frequency.
+ * Measured on the shipped build: exactly 6 screen pixels, which is 3 half-res
+ * texels, standing still relative to the world and identical over geometry at
+ * 60 m and fog at 300.
+ *
+ * ── THE NUMBER, AND WHERE IT COMES FROM ───────────────────────────────────
+ *
+ * Measured: with `AO_RADIUS` 0.25 the banding sets in between 20 and 25 m,
+ * which is where the radius spans **≈5 texels**. So five is the floor, and it
+ * is a measurement rather than a preference.
+ *
+ * ── WHY THIS IS COMPUTED AND NOT TWO METRES CONSTANTS ─────────────────────
+ *
+ * It WAS two metres constants — `AO_FADE_NEAR = 30`, `AO_FADE_FAR = 60` — and
+ * they were chosen against the wrong quantity. They were read off the mist's
+ * curve ("30 m is already 75 % fog, so nothing is being taken away that anyone
+ * could still see"), which answers *where can we afford to lose AO* and not
+ * *where does AO stop being true*. Those two windows did not overlap: the
+ * estimate degenerates at ~22 m and the fade did not start until 30, so the
+ * fade lived entirely inside the broken region and could not reach it. The
+ * test pinned the mist coupling, so tightening the numbers failed CI — the
+ * mitigation was locked to the criterion that made it useless.
+ *
+ * Stated in TEXELS it is also the only version that survives contact with a
+ * different machine. The threshold moves with the canvas, with the device pixel
+ * ratio a preset caps, with the AO scale and with the field of view, and every
+ * one of those is a thing a player or a preset changes. A metres constant is
+ * right for one window size — which is the shape of bug this codebase has
+ * already met once, as the volumetric seam that "only shows fullscreen"
+ * (`volumetric.view.ts`).
  */
-const AO_FADE_NEAR = 30 // m — full AO closer than this
-const AO_FADE_FAR = 60 // …and none past here
+const AO_TEXELS_MIN = 3.5 // …below this the estimate is phase, not occlusion
+const AO_TEXELS_OK = 5.5 // full AO while the radius spans at least this many
+/**
+ * GTAO's search radius, in metres of view space. Three's default, made
+ * explicit because it is now load-bearing: it sets how far AO reaches through
+ * the world AND — through `texels(d)` above — how far out the estimate stays
+ * honest. At 0.25 m and this buffer the answer is ~20 m; the relationship is
+ * linear, so 0.50 buys ~41 m and 0.75 buys ~61 m.
+ *
+ * Raising it is the lever that buys back distance, and it is NOT free: a wider
+ * radius is a broader, softer occlusion footprint (a ground shadow rather than
+ * a contact shadow) and it spreads the depth taps over more texels. Both want
+ * eyes and a `gpuMs` reading before anyone moves it.
+ */
+const AO_RADIUS = 0.25
 //     Two knobs on this node were tried and rejected, both MEASURED rather
 //     than reasoned about, so nobody has to try them again:
 //
@@ -440,6 +473,16 @@ export interface PostUniforms {
   mistHeight: FloatU
   /** The distance haze that survives above `mistHeight`. */
   mistAerial: FloatU
+  /**
+   * How many AO texels the search radius spans AT ONE METRE — so the span at
+   * any distance is `aoResolve / d`, one divide in the shader.
+   *
+   * A uniform rather than a constant because every term in it is a thing that
+   * changes without the graph being rebuilt: the canvas size, the device pixel
+   * ratio, and the camera's own projection. Driven per frame by
+   * `environment.view.ts`, which is the only place that can see all three.
+   */
+  aoResolve: FloatU
 }
 
 export function makePostUniforms(): PostUniforms {
@@ -454,6 +497,10 @@ export function makePostUniforms(): PostUniforms {
     mistDensity: uniform(MIST_DENSITY),
     mistHeight: uniform(MIST_HEIGHT),
     mistAerial: uniform(MIST_AERIAL),
+    // Overwritten on the first frame; this is only what the graph compiles
+    // against. 1e4 reads as "resolves everywhere", so a world that somehow
+    // never drives it gets today's behaviour rather than no AO at all.
+    aoResolve: uniform(1e4),
   }
 }
 
@@ -678,12 +725,17 @@ export function applyPost(
   if (q.ao) {
     const aoPass = ao(scenePass.getTextureNode('depth'), scenePass.getTextureNode('normal'), view.camera)
     aoPass.resolutionScale = AO_RESOLUTION_SCALE
-    // …and it lets go of the picture where the mist takes it (AO_FADE_NEAR).
-    // `getViewZNode` is negative down the view axis and is cached on the pass,
-    // so this shares the node the depth of field already asks for.
+    // Set explicitly rather than left at three's default: the fade below is
+    // derived FROM it, so the two must not be able to drift apart.
+    aoPass.radius.value = AO_RADIUS
+    // …and it lets go of the picture where its own radius stops resolving
+    // (AO_TEXELS_MIN). `getViewZNode` is negative down the view axis and is
+    // cached on the pass, so this shares the node the depth of field already
+    // asks for.
     const distance = asFloat(scenePass.getViewZNode()).negate()
+    const texels = asFloat(u.aoResolve.div(distance.max(0.01)))
     const occlusion = asFloat(
-      mix(asFloat(aoPass.getTextureNode().r), float(1), distance.smoothstep(AO_FADE_NEAR, AO_FADE_FAR)),
+      mix(float(1), asFloat(aoPass.getTextureNode().r), texels.smoothstep(AO_TEXELS_MIN, AO_TEXELS_OK)),
     )
     color = asVec4(color.mul(vec4(vec3(occlusion), 1)))
   }
@@ -777,11 +829,30 @@ export function restFor(q: Quality): { aberration: number; grain: number } {
 
 /**
  * Exported for the tests — the window over which ambient occlusion lets go of
- * the picture (AO_FADE_NEAR). What is pinned is not the two numbers but their
- * RELATION TO THE MIST: occlusion may only be taken away from fragments the
- * fog has already taken, which is the difference between a fix and a cut.
+ * the picture, and the two facts it is derived from.
+ *
+ * What is pinned is not the numbers but their RELATION TO THE ESTIMATE: AO may
+ * only be shown while its own search radius still spans enough texels to be
+ * measuring the scene rather than the texel grid. The previous version pinned
+ * the relation to the MIST instead — "only let AO go where the fog has already
+ * taken the picture" — which sounds like the same kind of statement and is the
+ * opposite one. It asks whether the LOSS would be noticed, not whether the
+ * VALUE is true, and it locked the fade into the region it was supposed to fix.
  */
-export const AO_FADE = { near: AO_FADE_NEAR, far: AO_FADE_FAR } as const
+export const AO_VALID = {
+  texelsMin: AO_TEXELS_MIN,
+  texelsOk: AO_TEXELS_OK,
+  radius: AO_RADIUS,
+  resolutionScale: AO_RESOLUTION_SCALE,
+} as const
+
+/** The span, in AO texels, of the search radius at `dist` — the same
+ *  arithmetic the shader does, in plain JS so the numbers in `AO_TEXELS_MIN`'s
+ *  comment are pinned by a test instead of asserted by a comment.
+ *  `p11` is the camera's projection [1][1] = 1/tan(fovY/2). */
+export function aoTexelsAt(dist: number, aoBufferHeight: number, p11: number, radius = AO_RADIUS): number {
+  return (radius * (aoBufferHeight / 2) * p11) / dist
+}
 
 /** Exported for the tests — the resting look, so a retune shows up as a diff
  *  in a pinned number rather than as a shrug. */

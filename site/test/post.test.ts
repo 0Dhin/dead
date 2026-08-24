@@ -13,7 +13,8 @@ import * as THREE from 'three'
 import type { View } from '@schizo/client'
 import { pass, uniform } from 'three/tsl'
 import {
-  AO_FADE,
+  AO_VALID,
+  aoTexelsAt,
   POST_REST,
   REACT_TUNING,
   applyPost,
@@ -383,23 +384,55 @@ describe('the mist curve', () => {
     expect(mistFactor(92, 1.7)).toBeGreaterThan(0.97)
   })
 
-  it('only lets AO go where the mist has already taken the picture', () => {
-    // The horizon band carried rows of dark dashes because GTAO was still
-    // multiplying a colour that was by then ~all fog — see AO_FADE_NEAR. The
-    // fade that fixes it is a CUT unless both ends land inside the mist, so
-    // that is what is pinned rather than the two metre values: retune the mist
-    // and this fails until the fade is retuned with it.
+  it('only shows AO while GTAO\'s own radius still resolves', () => {
+    // THE PIN THIS REPLACES ASKED THE WRONG QUESTION, and that is the whole
+    // bug. It pinned the fade against the MIST — "only let AO go where the fog
+    // has already taken the picture" — which is a statement about whether the
+    // LOSS would be noticed, not about whether the VALUE is true. Measured, the
+    // estimate degenerates at ~22 m and that test REQUIRED the fade to start no
+    // closer than 28 m and end no closer than 55 m. The two windows did not
+    // overlap, so the mitigation was locked inside the region it existed to
+    // fix, and tightening it failed CI.
     //
-    // By the far end the fog owns the pixel outright, so there is no shading
-    // left to lose…
-    expect(mistFactor(AO_FADE.far, 0)).toBeGreaterThan(0.99)
-    // …and even where the fade STARTS the surface is already the minority of
-    // what you are looking at.
-    expect(mistFactor(AO_FADE.near, 0)).toBeGreaterThan(0.7)
-    // Contact shading is a near-field effect and has to survive as one: the
-    // fade may not have started by the time a body is close enough to bite.
-    expect(AO_FADE.near).toBeGreaterThan(10)
-    expect(AO_FADE.far).toBeGreaterThan(AO_FADE.near)
+    // What is pinned now is the relation to the ESTIMATE. GTAO offsets by
+    // `radius` in view space, projects that to the screen and reads a depth, so
+    // once the radius spans only a few texels every sample lands on the same
+    // texel centres and the result is sub-texel phase rather than occlusion.
+    // Measured on the shipped build: banding from 20-25 m at radius 0.25, which
+    // is where the span passes ~5 texels.
+    expect(AO_VALID.texelsMin, 'a handful of texels is not an estimate').toBeGreaterThanOrEqual(3)
+    expect(AO_VALID.texelsOk, 'full AO needs the measured floor of ~5').toBeGreaterThanOrEqual(5)
+    expect(AO_VALID.texelsOk).toBeGreaterThan(AO_VALID.texelsMin)
+  })
+
+  it('puts the fade where the artifact actually was, on the shipped buffer', () => {
+    // The criterion is only worth anything if it lands on the measured range.
+    // A 1252 px canvas at renderScale 1, half-res AO, 75° vertical fov — the
+    // configuration the banding was measured on.
+    const aoH = 1252 * 1 * AO_VALID.resolutionScale
+    const p11 = 1 / Math.tan((75 * Math.PI) / 180 / 2)
+    const at = (d: number) => aoTexelsAt(d, aoH, p11)
+    // Full AO where the estimate was sound…
+    expect(at(15), '15 m is comfortably resolved').toBeGreaterThan(AO_VALID.texelsOk)
+    // …and gone by the time it was printing bands. The artifact was measured
+    // strongest over 20-47 m; the fade must be complete inside that, not after.
+    expect(at(30), '30 m is where the bands were').toBeLessThan(AO_VALID.texelsMin)
+    // The old constants for contrast: AO ran at FULL strength to 30 m and did
+    // not stop until 60, both deep inside the broken range.
+    expect(at(60), 'the old far edge was never resolvable').toBeLessThan(AO_VALID.texelsMin)
+  })
+
+  it('follows the buffer instead of assuming one, which metres could not', () => {
+    // Why this is computed. Every term is something a player or a preset moves,
+    // and a metres constant is right for exactly one of them — the shape of bug
+    // this codebase already met as the volumetric seam that "only shows
+    // fullscreen". Halve the buffer and the honest fade distance halves with it.
+    const p11 = 1 / Math.tan((75 * Math.PI) / 180 / 2)
+    const big = aoTexelsAt(30, 1252 * AO_VALID.resolutionScale, p11)
+    const small = aoTexelsAt(30, 626 * AO_VALID.resolutionScale, p11)
+    expect(small).toBeCloseTo(big / 2, 6)
+    // …and a wider radius buys distance linearly, which is the documented lever.
+    expect(aoTexelsAt(30, 1252 * AO_VALID.resolutionScale, p11, 0.5)).toBeCloseTo(big * 2, 6)
   })
 
   it('keeps the roof worth climbing', () => {

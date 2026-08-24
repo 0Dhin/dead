@@ -13,7 +13,9 @@ import {
   type View,
 } from '@schizo/client'
 import {
+  AO_VALID,
   FOCUS_RANGE,
+  aoTexelsAt,
   applyPost,
   driveUniforms,
   initialDrive,
@@ -212,6 +214,9 @@ export function environment(view: View): Environment {
   // probing simply parks the lens where it was and picks the subject back up
   // the moment HIGH is selected again.
   let focusing = false
+  /** Scratch for the drawing-buffer query below — reused, not allocated per
+   *  frame. */
+  const bufSize = new THREE.Vector2()
 
   const apply = (name: QualityName): void => {
     if (name === current) return
@@ -415,6 +420,30 @@ export function environment(view: View): Environment {
       rest,
     )
     driveUniforms(post, drive)
+
+    // HOW FAR AO IS STILL WORTH BELIEVING (ADR 0044), in the only place that
+    // can see both terms: the drawing buffer and the camera's own projection.
+    //
+    // THE BUFFER IS THE CANVAS, NOT THE SCENE PASS, and that is worth stating
+    // because the obvious guess is wrong: `renderScale` shrinks the scene pass,
+    // but `GTAONode.updateBefore` sizes itself off `renderer.getDrawingBufferSize`
+    // and applies `resolutionScale` to THAT. Multiplying by the tier's render
+    // scale here would describe a buffer that does not exist — inert today,
+    // since AO only runs on tiers whose scale is 1, and a silent mis-fade the
+    // day it does not. Asking the renderer the same question GTAO asks is what
+    // keeps the two from drifting.
+    //
+    // Per frame rather than on resize, because "on resize" is three listeners
+    // that have to agree — a window drag, a `setPixelRatio` from a preset, and
+    // a camera whose fov a future zoom could touch — and this is one divide
+    // against a graph that already runs a raycast here.
+    //
+    // `projectionMatrix.elements[5]` is P₁₁ = 1/tan(fovY/2). Read rather than
+    // recomputed from `.fov`, so an orthographic or otherwise unusual camera
+    // reports whatever it actually projects with instead of a lie.
+    view.renderer.getDrawingBufferSize(bufSize)
+    const aoH = bufSize.y * AO_VALID.resolutionScale
+    post.aoResolve.value = aoTexelsAt(1, aoH, view.camera.projectionMatrix.elements[5] ?? 1)
   }
 
   return Object.assign(env, { settings, update })

@@ -81,6 +81,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0041](0041-a-billboard-discards-or-ao-reads-its-corners.md) | A billboard discards, or AO reads its corners |
 | [0042](0042-a-game-mode-declares-its-world-and-its-hud.md) | A game mode declares its world and its HUD |
 | [0043](0043-the-frame-cap-is-not-a-graphics-tier.md) | The frame cap is not a graphics tier |
+| [0044](0044-ao-is-retired-where-its-estimate-stops-being-valid.md) | AO is retired where its estimate stops being valid, not where the fog hides it |
 
 ## Ancestors (cited from this codebase)
 
