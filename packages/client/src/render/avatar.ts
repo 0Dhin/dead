@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { geomHalfExtents, BODY, deriveBodyDims, AnimFlags, type EntityInst, type SimWorld } from '@schizo/engine'
+import { geomHalfExtents, BODY, deriveBodyDims, AnimFlags, type BodyMorph, type EntityInst, type SimWorld } from '@schizo/engine'
 import type { RigDef, Views } from '../def'
 import { morphRig } from './rig/morph'
 import { applyAvatarDissolve } from './cel'
@@ -836,6 +836,510 @@ export const makeSharedVrmLoader = (parse: (src: string) => Promise<VrmTemplate>
 
 const defaultLoader: VrmLoader = makeSharedVrmLoader()
 
+/** Module scratch for `poseTargets` — one set, reused per bone per body per
+ *  frame (the hot-loop allocation rule). Safe as module state: a frame is
+ *  single-threaded and every value is written before it is read. */
+const _pQ = new THREE.Quaternion()
+const _pParent = new THREE.Quaternion()
+const _pV = new THREE.Vector3()
+const _pM = new THREE.Matrix4()
+
+/**
+ * Drive a bound VRM's targets from posed prim-bone world matrices — the
+ * per-frame half of the retarget, shared by the hero tier and (ADR 0046) the
+ * crowd tier's reference clone. `hipLift` is the caller's already-resolved
+ * `hipOffsetY × onLegs`; `perTarget` is the hero's attach-frame publish,
+ * called with the node's matrices freshly maintained by the loop.
+ */
+export function poseTargets(
+  targets: readonly AvatarTarget[],
+  faceFix: THREE.Quaternion,
+  faceYaw: number,
+  bones: ReadonlyMap<string, THREE.Matrix4>,
+  hipLift: number,
+  perTarget?: (tgt: AvatarTarget, node: THREE.Object3D, worldM: THREE.Matrix4) => void,
+): void {
+    const root = targets[0]?.node.parent
+    root?.updateWorldMatrix(true, false)
+
+    for (const tgt of targets) {
+      const worldM = bones.get(tgt.fyName)
+      if (!worldM) continue
+      const node = tgt.node
+      const parent = node.parent!
+      // The fy bone world (already faces where the pawn faces), turned so the
+      // VRM bone's own local limb axis lands where fy's does: qFyWorld ∘ C.
+      _pQ.setFromRotationMatrix(worldM)
+      if (tgt.c) _pQ.multiply(tgt.c)
+      if (faceYaw) _pQ.premultiply(faceFix) // optional whole-body yaw
+      // node local = parentWorld⁻¹ ∘ target_world. The parent's world matrix is
+      // current: it is either the refreshed root or a target processed earlier.
+      parent.matrixWorld.decompose(_decP, _pParent, _decS)
+      _pParent.invert()
+      node.quaternion.copy(_pParent.multiply(_pQ))
+      // This node only — descendants are either targets we reach later or
+      // leaves nothing reads before three's own pre-draw update.
+      node.updateMatrix()
+      node.matrixWorld.multiplyMatrices(parent.matrixWorld, node.matrix)
+
+      if (tgt.hips) {
+        // Hips ride the pelvis bone's world position, lifted or dropped by
+        // this avatar's own leg-proportion difference so its FEET land where
+        // the prim's do (see AvatarInst.hipOffsetY) — but ONLY while the body
+        // is standing on those legs.
+        //
+        // The correction assumes the prim's pelvis is a leg's length above the
+        // floor; that assumption is the entire reason "my legs are shorter,
+        // drop me" is the right answer. Where the pelvis is placed by
+        // something OTHER than legs, subtracting a leg-length difference from
+        // it just buries the avatar. Both cases measured on the stock VRM,
+        // both were shipping:
+        //
+        //   ragdoll — the pelvis is wherever physics left it, already resting
+        //     on the ground. Settled on its back the prim pelvis sits at 0.109
+        //     and the avatar's hips were dragged to −0.081: a body half under
+        //     the world, which is what "the ragdoll is halfway through the
+        //     ground" was. Fades on the doll blend's own eased weight, so it
+        //     releases with the crash and returns as the character gets up.
+        //   seated — the pelvis is pinned to the seat mount. The truck seats a
+        //     rider at hip 1.011 and the avatar sat at 0.820, 0.19 m down
+        //     through the cushion. No ease: entering a seat is a hard pose
+        //     switch in the rig too, so matching it is what avoids a slide.
+        _pV.setFromMatrixPosition(worldM)
+        _pV.y += hipLift
+        _pM.copy(node.parent!.matrixWorld).invert()
+        node.position.copy(_pV.applyMatrix4(_pM))
+        // Explicit compose, not `updateMatrixWorld()`: the subtree is frozen
+        // (`matrixAutoUpdate` off — see `bind`), so the implicit call skips
+        // both the compose and the world multiply and the hip socket goes a
+        // frame stale — the EXACT holstered-pistol bug, and the pin below in
+        // avatar.test.ts fired the moment the freeze landed without this.
+        node.updateMatrix()
+        node.matrixWorld.multiplyMatrices(parent.matrixWorld, node.matrix)
+      }
+      // Publish the drawn frame for anything that attaches to this bone. The
+      // node's world rotation is `faceFix ∘ primWorld ∘ c`, so undoing `c`
+      // leaves it in the prim bone's basis and the rig can swap one for the
+      // other without knowing anything about VRMs. Read AFTER updateMatrixWorld
+      // above, or it would publish last frame's pose.
+      //
+      // …and after the HIPS correction below, which is why that block now runs
+      // first. The hips are the one bone whose POSITION this loop overrides, and
+      // publishing before it read `node.position` from the previous frame — so
+      // a hip socket was a frame older than the prim bone it is paired against,
+      // and `applyAttach`'s delta could not close the gap. Measured on a pawn
+      // running at 7 m/s with a holstered pistol: the gun sat 11.5 cm behind the
+      // hip, which is one frame of travel exactly, and it read as the holster
+      // floating along behind the body. Gear on the CHEST was always fine —
+      // nothing overrides that node's position — which is why a slung rifle
+      // looked attached while a holstered pistol did not.
+      perTarget?.(tgt, node, worldM)
+
+    }
+}
+
+/**
+ * THE ENTITY-INDEPENDENT HALF OF A BIND (ADR 0046) — corrections, fit,
+ * targets, attach frames, fingers — everything derivable from a fresh VRM
+ * clone, a rig definition and a body size, with no world, no entity and no
+ * AvatarSync in sight.
+ *
+ * Split out so the crowd tier can bind a REFERENCE clone per src through the
+ * SAME derivation the hero tier uses: the correction machinery here (limb-axis
+ * selection, roll pinning, the missing-child wrist rule) is hundreds of lines
+ * of hard-won geometry, and a second derivation against another rest basis is
+ * "a second retarget with its own basis to get wrong". One implementation,
+ * two callers — the hero `bind` is bookkeeping around this.
+ *
+ * MUTATES `vrm.scene` (the fit scale) — callers hand in a clone they own.
+ */
+export interface BoundVrmCore {
+  targets: AvatarTarget[]
+  fingers: FingerFollow[]
+  attach: Map<string, AttachFrame>
+  hipOffsetY: number
+  clipHipY: number
+  clipSitY: number
+  ankleY: number
+  /** Cull-sphere radius for the standing silhouette, sprawl-widened. */
+  cullR: number
+}
+
+export function bindCore(
+  vrm: VrmLike,
+  rigDef: RigDef,
+  skin: AvatarSkin,
+  morph: BodyMorph,
+  attachBones: Set<string>,
+): BoundVrmCore {
+  const map = skin.boneMap ?? DEFAULT_VRM_BONE_MAP
+
+    // Which mapped fy bones are children of which (for the limb-axis pass).
+    const fyChildren = new Map<string, string[]>()
+    for (const name of Object.keys(map)) {
+      const bone = rigDef.bones[name]
+      if (bone?.parent && map[bone.parent]) {
+        ;(fyChildren.get(bone.parent) ?? fyChildren.set(bone.parent, []).get(bone.parent)!).push(name)
+      }
+    }
+
+    // Each fy bone's REST world rotation — the composition of `BoneDef.rot`
+    // down its parent chain. Identity for most of the biped; the hands carry a
+    // 90° yaw ("thumbs forward") and the thumbs their own splay. Needed to
+    // express a world reference direction in a bone's own rest frame.
+    const fyRest = new Map<string, THREE.Quaternion>()
+    const restOf = (name: string): THREE.Quaternion => {
+      const hit = fyRest.get(name)
+      if (hit) return hit
+      const bone = rigDef.bones[name]
+      const q = new THREE.Quaternion()
+      if (bone) {
+        if (bone.parent) q.copy(restOf(bone.parent))
+        if (bone.rot) q.multiply(new THREE.Quaternion(bone.rot[0], bone.rot[1], bone.rot[2], bone.rot[3]))
+      }
+      fyRest.set(name, q)
+      return q
+    }
+
+    /**
+     * The correction for one bone, with its ROLL pinned.
+     *
+     * `setFromUnitVectors` alone gives the SHORTEST arc between two limb
+     * directions, which says nothing about rotation ABOUT that limb — so the
+     * roll came out arbitrary. On an upper arm that puts the elbow's bend
+     * plane wherever the arc happened to land; on a forearm it twists the
+     * wrist; and the fingers inherit both. That is one cause behind "the arms
+     * are stiff", "the wrists point wrong" and "the fingers are strange".
+     *
+     * The fix is the one this file already uses for the HAND (which pins its
+     * roll with the thumb), generalised: align a whole FRAME rather than a
+     * direction. The second reference is the body's forward axis, expressed in
+     * each skeleton's own rest frame — available for every bone, unlike a
+     * thumb. Where the limb runs nearly parallel to it the frame is
+     * ill-conditioned, and we fall back to the old shortest-arc rather than
+     * amplify noise.
+     */
+    const pinnedC = (fyName: string, fyDir: THREE.Vector3, vrmDir: THREE.Vector3): THREE.Quaternion => {
+      const FWD = new THREE.Vector3(0, 0, -1)
+      // Forward in each bone's own rest frame. A normalized VRM bone's rest
+      // world rotation is identity by definition, so its frame IS the world's.
+      const fySec = FWD.clone().applyQuaternion(restOf(fyName).clone().invert())
+      const vrmSec = FWD.clone()
+      // Orthogonalise each against its own limb axis.
+      const fyPerp = fySec.addScaledVector(fyDir, -fySec.dot(fyDir))
+      const vrmPerp = vrmSec.addScaledVector(vrmDir, -vrmSec.dot(vrmDir))
+      if (fyPerp.lengthSq() < 1e-4 || vrmPerp.lengthSq() < 1e-4) {
+        return new THREE.Quaternion().setFromUnitVectors(vrmDir, fyDir)
+      }
+      fyPerp.normalize()
+      vrmPerp.normalize()
+      const mf = new THREE.Matrix4().makeBasis(fyDir, fyPerp, new THREE.Vector3().crossVectors(fyDir, fyPerp))
+      const mv = new THREE.Matrix4().makeBasis(vrmDir, vrmPerp, new THREE.Vector3().crossVectors(vrmDir, vrmPerp))
+      return new THREE.Quaternion()
+        .setFromRotationMatrix(mf)
+        .multiply(new THREE.Quaternion().setFromRotationMatrix(mv).invert())
+    }
+
+    // Per bone, the correction C mapping the VRM bone's local child-direction
+    // onto the fy bone's. We match world ROTATIONS at pose time; C makes that
+    // also match limb DIRECTIONS despite the skeletons' differing local axes.
+    const correction = new Map<string, THREE.Quaternion>()
+    const af = new THREE.Vector3()
+    const av = new THREE.Vector3()
+    const wp = new THREE.Vector3()
+    const wc = new THREE.Vector3()
+    const qi = new THREE.Quaternion()
+    for (const [fyName, vrmName] of Object.entries(map)) {
+      const bone = rigDef.bones[fyName]
+      const node = vrm.humanoid.getNormalizedBoneNode(vrmName)
+      if (!bone || !node) continue
+      const kids = fyChildren.get(fyName) ?? []
+      // Primary child: the one whose pivot best continues this bone's own axis
+      // (so at a branch — chest → neck/arms — we follow the spine, not an arm).
+      const bdir = af.set(bone.offset[0], bone.offset[1], bone.offset[2])
+      const blen = bdir.length()
+      if (kids.length === 0 || blen < 1e-4) {
+        // Leaf bone → identity by default. EXCEPT finger/thumb tips: those
+        // point wrong (splayed thumb, weird fingers) without a direction
+        // correction, since their VRM local axis differs from fy's. Scoped to
+        // fingers BY NAME so the SHOULDER stubs (also leaves) stay identity —
+        // correcting those rotates the arm into the body (learned the hard way).
+        if (blen >= 1e-4 && /Thumb|Index|Middle|Ring|Little/.test(vrmName)) {
+          const child = node.children.find((c) => c.position.lengthSq() > 1e-8)
+          if (child) {
+            correction.set(fyName, pinnedC(fyName, bdir.normalize(), av.copy(child.position).normalize()))
+            continue
+          }
+        }
+        correction.set(fyName, new THREE.Quaternion())
+        continue
+      }
+      bdir.multiplyScalar(1 / blen)
+      let best = kids[0]
+      let bestDot = -Infinity
+      for (const k of kids) {
+        const p = rigDef.bones[k].pivot
+        const d = av.set(p[0], p[1], p[2])
+        if (d.lengthSq() < 1e-9) continue
+        const dot = d.normalize().dot(bdir)
+        if (dot > bestDot) { bestDot = dot; best = k }
+      }
+      const pf = rigDef.bones[best].pivot
+      af.set(pf[0], pf[1], pf[2])
+      const childNode = map[best] ? vrm.humanoid.getNormalizedBoneNode(map[best]) : null
+      if (af.lengthSq() < 1e-9 || !childNode) {
+        // THE CHILD IS NOT IN THIS AVATAR — and that is normal, not exotic. A
+        // minimal humanoid stops at the wrist: the stock `body.vrm` is a
+        // 21-bone Mixamo rig with NO finger bones at all, so `leftMiddleProximal`
+        // resolves to nothing and there is no child direction to read.
+        //
+        // Identity was the old answer here and it is the wrong one — it asserts
+        // the two skeletons' bone axes ALREADY agree, and they never do: a prim
+        // hand runs down its own −Y, a VRM hand runs outward along the arm.
+        // Measured on the stock avatar at idle, that left both hands 90.0° out,
+        // pointing straight forward from the wrist while the arm hung down —
+        // which is what "the hands are bent outwards" was. The forearms were
+        // exact in the same frame, because THEIR child (`leftHand`) exists.
+        //
+        // What is still known with the child missing is the axis the limb
+        // ARRIVES on: a normalized bone's own `position` is its offset from its
+        // parent bone, in world axes (rest rotations are identity), and a hand
+        // continues its forearm. Paired with the fy bone's OWN `offset` and the
+        // same roll pin every other bone gets, the wrist lands.
+        //
+        // True leaves (`kids.length === 0`, above) keep identity deliberately —
+        // that is where the shoulder-stub lesson lives.
+        af.set(bone.offset[0], bone.offset[1], bone.offset[2])
+        av.copy(node.position)
+        if (af.lengthSq() < 1e-9 || av.lengthSq() < 1e-9) {
+          correction.set(fyName, new THREE.Quaternion())
+          continue
+        }
+        correction.set(fyName, pinnedC(fyName, af.normalize(), av.normalize()))
+        continue
+      }
+      // VRM child direction in THIS node's local frame.
+      if (childNode.parent === node) {
+        av.copy(childNode.position)
+      } else {
+        childNode.getWorldPosition(wc)
+        node.getWorldPosition(wp)
+        av.copy(wc).sub(wp).applyQuaternion(node.getWorldQuaternion(qi).invert())
+      }
+      if (av.lengthSq() < 1e-9) {
+        correction.set(fyName, new THREE.Quaternion())
+        continue
+      }
+      av.normalize()
+      af.normalize()
+
+      // A HAND needs its ROLL pinned or the wrist twists. Use the THUMB as a
+      // second reference — real anatomy, not an axis-convention guess: align
+      // BOTH the middle-finger direction (av→af above) AND the thumb
+      // direction, which fixes the palm orientation. Scoped to hands only
+      // (a bone with a mapped *Thumb* child); every other bone keeps the
+      // baseline direction-only correction below, so arms/legs are untouched.
+      const thumbChild = kids.find((k) => map[k]?.includes('Thumb'))
+      const thumbNode = thumbChild ? vrm.humanoid.getNormalizedBoneNode(map[thumbChild]) : null
+      if (thumbChild && thumbNode) {
+        const tp = rigDef.bones[thumbChild].pivot
+        const fyThumb = new THREE.Vector3(tp[0], tp[1], tp[2])
+        const vrmThumb = new THREE.Vector3()
+        if (thumbNode.parent === node) {
+          vrmThumb.copy(thumbNode.position)
+        } else {
+          thumbNode.getWorldPosition(wc)
+          node.getWorldPosition(wp)
+          vrmThumb.copy(wc).sub(wp).applyQuaternion(node.getWorldQuaternion(qi).invert())
+        }
+        // Y = thumb component perpendicular to the limb; Z completes the frame.
+        const yF = fyThumb.addScaledVector(af, -fyThumb.dot(af))
+        const yV = vrmThumb.addScaledVector(av, -vrmThumb.dot(av))
+        if (yF.lengthSq() > 1e-6 && yV.lengthSq() > 1e-6) {
+          yF.normalize()
+          yV.normalize()
+          const mf = new THREE.Matrix4().makeBasis(af, yF, new THREE.Vector3().crossVectors(af, yF))
+          const mv = new THREE.Matrix4().makeBasis(av, yV, new THREE.Vector3().crossVectors(av, yV))
+          const qf = new THREE.Quaternion().setFromRotationMatrix(mf)
+          const qv = new THREE.Quaternion().setFromRotationMatrix(mv)
+          correction.set(fyName, qf.multiply(qv.invert())) // C: vrm frame → fy frame
+          continue
+        }
+      }
+      correction.set(fyName, pinnedC(fyName, af, av))
+    }
+
+    // Auto-fit: scale the VRM so its measured standing height matches the
+    // canonical BODY height, so a VRM authored at any scale lands at the
+    // pawn's size. Since the hips ride the pelvis and seating pins the hips
+    // (SeatDef.riderHalf), a fitted avatar sits at the right place instead of
+    // clipping the roof. The VRM keeps its OWN limb proportions
+    // (uniform fit only), so its hands are approximate against exact world
+    // contact points — the prim rig is exact, the avatar is close. skin.scale
+    // is a manual trim multiplied on top. Measured before we pose/add it, in
+    // the bind pose (≈ standing height).
+    vrm.scene.updateMatrixWorld(true)
+    const bbox = new THREE.Box3().setFromObject(vrm.scene, true)
+    const vrmH = bbox.max.y - bbox.min.y
+    // …to THIS body's height (ADR 0007), not the canonical adult's: a sized
+    // pawn wearing an avatar fitted to 1.75 m would stand in a capsule of a
+    // different size, which is the roof-clipping bug this fit exists to stop,
+    // reintroduced one level up.
+    vrm.scene.scale.setScalar(
+      avatarFitScale(vrmH, skin.scale ?? 1, deriveBodyDims(morph).capsuleHeight),
+    )
+    // The avatar's meshes stay at the scene origin; we drive it to the pawn by
+    // posing its BONES (hips → pawn position), which is why culling needs a
+    // sphere that follows the body rather than the bind-pose bounds — `cullTo`.
+    // Foot contact. The fit above matches total HEIGHT; legs are whatever
+    // fraction of it this avatar was authored with. Since the hips are pinned
+    // to the prim pelvis exactly, any difference in that fraction shows up as
+    // the whole character hovering above the floor or sunk into it. Measure
+    // both hip-above-sole heights in the bind pose and carry the difference.
+    vrm.scene.updateMatrixWorld(true)
+    const fitted = new THREE.Box3().setFromObject(vrm.scene, true)
+    const hipsNode = vrm.humanoid.getNormalizedBoneNode('hips')
+    let hipOffsetY = 0
+    if (hipsNode && Number.isFinite(fitted.min.y)) {
+      const vrmHip = new THREE.Vector3()
+      hipsNode.getWorldPosition(vrmHip)
+      const vrmHipAboveSole = vrmHip.y - fitted.min.y
+      // The prim's: its pelvis bone sits `pivot.y` above the body centre, and
+      // the centre sits `capsuleHalf` above the soles — both size-scaled.
+      const d = deriveBodyDims(morph)
+      const pelvisPivotY = (rigDef.bones.pelvis?.pivot[1] ?? 0) * d.heightFactor
+      // The hips are DRIVEN to the prim pelvis, so the avatar's soles land at
+      // (primPelvis + offset) − vrmHipAboveSole. Setting that to the prim's own
+      // sole plane (primPelvis − primHipAboveSole) gives the offset below.
+      // Sign matters and reads backwards at a glance: an avatar with SHORTER
+      // legs than the prim needs its hips pulled DOWN, because pinning short
+      // legs to a tall hip is precisely what leaves it hanging in the air.
+      // Both heights are measured legs-straight — the VRM in its bind pose, the
+      // prim at rest — so they are comparable; the live pelvis then dips with
+      // the stance and the avatar dips with it, which is what we want.
+      const raw = vrmHipAboveSole - (d.capsuleHalf + pelvisPivotY)
+      // Degenerate measurements fall back to NO correction rather than to a
+      // broken one — an unmeasurable mesh gives min.y = +Infinity, and an
+      // infinite hip offset is a character that vanishes rather than one that
+      // hovers. (The site's avatar test caught exactly that.) The clamp bounds
+      // it to a quarter of the body: past that the avatar is not merely
+      // differently proportioned, it is the wrong rig, and silently dragging
+      // it into place would hide that.
+      const limit = d.capsuleHeight * 0.25
+      hipOffsetY = Number.isFinite(raw) ? Math.max(-limit, Math.min(limit, raw)) : 0
+    }
+    // Clips drive RAW hips. The offset above is from the normalized proxy —
+    // seating raw with it leaves them hovering. Measure the raw sit too.
+    let clipHipY = hipOffsetY + (skin.hipFit ?? 0)
+    const rawHips = vrm.humanoid.getRawBoneNode?.('hips')
+    if (rawHips && Number.isFinite(fitted.min.y)) {
+      const rawHip = new THREE.Vector3()
+      rawHips.getWorldPosition(rawHip)
+      const d = deriveBodyDims(morph)
+      const pelvisPivotY = (rigDef.bones.pelvis?.pivot[1] ?? 0) * d.heightFactor
+      const raw = rawHip.y - fitted.min.y - (d.capsuleHalf + pelvisPivotY)
+      const limit = d.capsuleHeight * 0.25
+      if (Number.isFinite(raw)) {
+        clipHipY = Math.max(-limit, Math.min(limit, raw)) + (skin.hipFit ?? 0)
+      }
+    }
+    // Rest pelvis is bodyY + pivot. Clips must sit on THAT, not the live
+    // pelvis — gait bobY is still written on the prim and would bounce the
+    // whole mesh (and walk the drawn skull out of the head hit band).
+    const sitDims = deriveBodyDims(morph)
+    const sitPivot = (rigDef.bones.pelvis?.pivot[1] ?? 0) * sitDims.heightFactor
+    const clipSitY = clipHipY + sitPivot
+    let ankleY = 0.05
+    const bindFoot = destBone(vrm, 'leftFoot') ?? destBone(vrm, 'rightFoot')
+    if (bindFoot && Number.isFinite(fitted.min.y)) {
+      const fy = new THREE.Vector3()
+      bindFoot.getWorldPosition(fy)
+      const a = fy.y - fitted.min.y
+      if (Number.isFinite(a) && a > 0.01 && a < 0.2) ankleY = a
+    }
+    // Culling stays OFF for the scene graph in general (bones and helpers are
+    // not drawn, and their bind-pose bounds are meaningless) and is re-enabled
+    // per skinned MESH below, once that mesh has a bounding sphere that
+    // actually follows the body.
+    vrm.scene.traverse((o) => { o.frustumCulled = false })
+    stripEraseMeshes(vrm.scene)
+    vrm.scene.userData.schizoAvatar = 1
+    // Resolve the retarget list once: bone-map entries whose VRM node exists,
+    // with their correction baked in — retarget() just walks this array.
+    const gearScale = measureGearScale(vrm, map, morphRig(rigDef, morph), restOf, fitted, skin)
+    const targets: AvatarTarget[] = []
+    const attach = new Map<string, AttachFrame>()
+    for (const [fyName, vrmName] of Object.entries(map)) {
+      const node = vrm.humanoid.getNormalizedBoneNode(vrmName)
+      if (!node) continue
+      const c = correction.get(fyName) ?? null
+      let cInv: THREE.Quaternion | null = null
+      if (attachBones.has(fyName)) {
+        cInv = c ? c.clone().invert() : new THREE.Quaternion()
+        attach.set(fyName, {
+          primPos: new THREE.Vector3(),
+          pos: new THREE.Vector3(),
+          rot: new THREE.Quaternion(),
+          scale: gearScale.get(fyName) ?? new THREE.Vector3(1, 1, 1),
+        })
+      }
+      targets.push({ fyName, node, c, hips: vrmName === 'hips', cInv })
+    }
+    // PARENT-FIRST, once, here — `retarget` depends on it every frame and the
+    // map's own order is alphabetical-ish, not topological. Depth in the node
+    // tree is the sort key: a bone is only ever reached after everything it
+    // hangs off, so its parent's world matrix is current when it is read.
+    const depthOf = (n: THREE.Object3D): number => {
+      let d = 0
+      for (let p = n.parent; p; p = p.parent) d++
+      return d
+    }
+    targets.sort((a, b) => depthOf(a.node) - depthOf(b.node))
+    // …and the finger joints the map cannot reach (FINGER_MID). Resolved here,
+    // once: who follows which knuckle, by how much, and from what rest. An
+    // avatar with no finger bones resolves to an empty list and the per-frame
+    // pass walks nothing.
+    const fingers: FingerFollow[] = []
+    for (const side of ['L', 'R'] as const) {
+      const handName = map[`hand${side}`]
+      const hand = handName ? vrm.humanoid.getNormalizedBoneNode(handName) : null
+      if (!hand) continue
+      const cHandInv = (correction.get(`hand${side}`) ?? new THREE.Quaternion()).clone().invert()
+      const lead = side === 'L' ? 'left' : 'right'
+      for (const fam of FINGER_FAMILIES) {
+        const fyName = `${fam.fy}${side}`
+        const driverName = map[fyName]
+        const driver = driverName ? vrm.humanoid.getNormalizedBoneNode(driverName) : null
+        // The rest below is stated in the HAND's frame, so a chain hanging off
+        // anything else is not ours to drive.
+        if (!driver || driver.parent !== hand) continue
+        const thumb = fam.vrm === 'Thumb'
+        const ks = [1, thumb ? THUMB_MID : FINGER_MID, thumb ? THUMB_TIP : FINGER_TIP]
+        const joints: FingerFollow['joints'] = []
+        ;(['Proximal', 'Intermediate', 'Distal'] as const).forEach((joint, i) => {
+          const node = vrm.humanoid.getNormalizedBoneNode(`${lead}${fam.vrm}${joint}`)
+          // Skip the knuckle the retarget already drives — for Middle that IS
+          // the driver; for Ring and Little it is nobody's, and takes the
+          // middle's bend whole.
+          if (node && node !== driver) joints.push({ node, k: ks[i] })
+        })
+        if (joints.length === 0) continue
+        const rot = rigDef.bones[fyName]?.rot
+        const rest = cHandInv.clone()
+          .multiply(rot ? new THREE.Quaternion(rot[0], rot[1], rot[2], rot[3]) : new THREE.Quaternion())
+          .multiply(correction.get(fyName) ?? new THREE.Quaternion())
+        fingers.push({ driver, restInv: rest.invert(), joints })
+      }
+    }
+    // The standing silhouette's radius, from the bind pose measured in WORLD
+    // units (the fit scale is already on the scene root) — the cull sphere's
+    // size, widened to cover a sprawl.
+    const cullSize = new THREE.Vector3()
+    fitted.getSize(cullSize)
+    const cullR = Number.isFinite(cullSize.length()) ? (cullSize.length() / 2) * CULL_SLACK : 4
+    return { targets, fingers, attach, hipOffsetY, clipHipY, clipSitY, ankleY, cullR }
+}
+
 export class AvatarSync {
   private instances = new Map<number, AvatarInst>()
   private pending = new Set<number>()
@@ -852,11 +1356,7 @@ export class AvatarSync {
    *  so a far crowd updates in rotation rather than all on one frame. */
   private frameNo = 0
   private qF = new THREE.Quaternion()
-  private qB = new THREE.Quaternion()
-  private qParent = new THREE.Quaternion()
   private qC = new THREE.Quaternion()
-  private vA = new THREE.Vector3()
-  private mA = new THREE.Matrix4()
 
   private swept = false
 
@@ -1186,367 +1686,10 @@ export class AvatarSync {
       return
     }
     const rigDef = this.views[ent.defName]!.rig!
-    const map = skin.boneMap ?? DEFAULT_VRM_BONE_MAP
-
-    // Which mapped fy bones are children of which (for the limb-axis pass).
-    const fyChildren = new Map<string, string[]>()
-    for (const name of Object.keys(map)) {
-      const bone = rigDef.bones[name]
-      if (bone?.parent && map[bone.parent]) {
-        ;(fyChildren.get(bone.parent) ?? fyChildren.set(bone.parent, []).get(bone.parent)!).push(name)
-      }
-    }
-
-    // Each fy bone's REST world rotation — the composition of `BoneDef.rot`
-    // down its parent chain. Identity for most of the biped; the hands carry a
-    // 90° yaw ("thumbs forward") and the thumbs their own splay. Needed to
-    // express a world reference direction in a bone's own rest frame.
-    const fyRest = new Map<string, THREE.Quaternion>()
-    const restOf = (name: string): THREE.Quaternion => {
-      const hit = fyRest.get(name)
-      if (hit) return hit
-      const bone = rigDef.bones[name]
-      const q = new THREE.Quaternion()
-      if (bone) {
-        if (bone.parent) q.copy(restOf(bone.parent))
-        if (bone.rot) q.multiply(new THREE.Quaternion(bone.rot[0], bone.rot[1], bone.rot[2], bone.rot[3]))
-      }
-      fyRest.set(name, q)
-      return q
-    }
-
-    /**
-     * The correction for one bone, with its ROLL pinned.
-     *
-     * `setFromUnitVectors` alone gives the SHORTEST arc between two limb
-     * directions, which says nothing about rotation ABOUT that limb — so the
-     * roll came out arbitrary. On an upper arm that puts the elbow's bend
-     * plane wherever the arc happened to land; on a forearm it twists the
-     * wrist; and the fingers inherit both. That is one cause behind "the arms
-     * are stiff", "the wrists point wrong" and "the fingers are strange".
-     *
-     * The fix is the one this file already uses for the HAND (which pins its
-     * roll with the thumb), generalised: align a whole FRAME rather than a
-     * direction. The second reference is the body's forward axis, expressed in
-     * each skeleton's own rest frame — available for every bone, unlike a
-     * thumb. Where the limb runs nearly parallel to it the frame is
-     * ill-conditioned, and we fall back to the old shortest-arc rather than
-     * amplify noise.
-     */
-    const pinnedC = (fyName: string, fyDir: THREE.Vector3, vrmDir: THREE.Vector3): THREE.Quaternion => {
-      const FWD = new THREE.Vector3(0, 0, -1)
-      // Forward in each bone's own rest frame. A normalized VRM bone's rest
-      // world rotation is identity by definition, so its frame IS the world's.
-      const fySec = FWD.clone().applyQuaternion(restOf(fyName).clone().invert())
-      const vrmSec = FWD.clone()
-      // Orthogonalise each against its own limb axis.
-      const fyPerp = fySec.addScaledVector(fyDir, -fySec.dot(fyDir))
-      const vrmPerp = vrmSec.addScaledVector(vrmDir, -vrmSec.dot(vrmDir))
-      if (fyPerp.lengthSq() < 1e-4 || vrmPerp.lengthSq() < 1e-4) {
-        return new THREE.Quaternion().setFromUnitVectors(vrmDir, fyDir)
-      }
-      fyPerp.normalize()
-      vrmPerp.normalize()
-      const mf = new THREE.Matrix4().makeBasis(fyDir, fyPerp, new THREE.Vector3().crossVectors(fyDir, fyPerp))
-      const mv = new THREE.Matrix4().makeBasis(vrmDir, vrmPerp, new THREE.Vector3().crossVectors(vrmDir, vrmPerp))
-      return new THREE.Quaternion()
-        .setFromRotationMatrix(mf)
-        .multiply(new THREE.Quaternion().setFromRotationMatrix(mv).invert())
-    }
-
-    // Per bone, the correction C mapping the VRM bone's local child-direction
-    // onto the fy bone's. We match world ROTATIONS at pose time; C makes that
-    // also match limb DIRECTIONS despite the skeletons' differing local axes.
-    const correction = new Map<string, THREE.Quaternion>()
-    const af = new THREE.Vector3()
-    const av = new THREE.Vector3()
-    const wp = new THREE.Vector3()
-    const wc = new THREE.Vector3()
-    const qi = new THREE.Quaternion()
-    for (const [fyName, vrmName] of Object.entries(map)) {
-      const bone = rigDef.bones[fyName]
-      const node = vrm.humanoid.getNormalizedBoneNode(vrmName)
-      if (!bone || !node) continue
-      const kids = fyChildren.get(fyName) ?? []
-      // Primary child: the one whose pivot best continues this bone's own axis
-      // (so at a branch — chest → neck/arms — we follow the spine, not an arm).
-      const bdir = af.set(bone.offset[0], bone.offset[1], bone.offset[2])
-      const blen = bdir.length()
-      if (kids.length === 0 || blen < 1e-4) {
-        // Leaf bone → identity by default. EXCEPT finger/thumb tips: those
-        // point wrong (splayed thumb, weird fingers) without a direction
-        // correction, since their VRM local axis differs from fy's. Scoped to
-        // fingers BY NAME so the SHOULDER stubs (also leaves) stay identity —
-        // correcting those rotates the arm into the body (learned the hard way).
-        if (blen >= 1e-4 && /Thumb|Index|Middle|Ring|Little/.test(vrmName)) {
-          const child = node.children.find((c) => c.position.lengthSq() > 1e-8)
-          if (child) {
-            correction.set(fyName, pinnedC(fyName, bdir.normalize(), av.copy(child.position).normalize()))
-            continue
-          }
-        }
-        correction.set(fyName, new THREE.Quaternion())
-        continue
-      }
-      bdir.multiplyScalar(1 / blen)
-      let best = kids[0]
-      let bestDot = -Infinity
-      for (const k of kids) {
-        const p = rigDef.bones[k].pivot
-        const d = av.set(p[0], p[1], p[2])
-        if (d.lengthSq() < 1e-9) continue
-        const dot = d.normalize().dot(bdir)
-        if (dot > bestDot) { bestDot = dot; best = k }
-      }
-      const pf = rigDef.bones[best].pivot
-      af.set(pf[0], pf[1], pf[2])
-      const childNode = map[best] ? vrm.humanoid.getNormalizedBoneNode(map[best]) : null
-      if (af.lengthSq() < 1e-9 || !childNode) {
-        // THE CHILD IS NOT IN THIS AVATAR — and that is normal, not exotic. A
-        // minimal humanoid stops at the wrist: the stock `body.vrm` is a
-        // 21-bone Mixamo rig with NO finger bones at all, so `leftMiddleProximal`
-        // resolves to nothing and there is no child direction to read.
-        //
-        // Identity was the old answer here and it is the wrong one — it asserts
-        // the two skeletons' bone axes ALREADY agree, and they never do: a prim
-        // hand runs down its own −Y, a VRM hand runs outward along the arm.
-        // Measured on the stock avatar at idle, that left both hands 90.0° out,
-        // pointing straight forward from the wrist while the arm hung down —
-        // which is what "the hands are bent outwards" was. The forearms were
-        // exact in the same frame, because THEIR child (`leftHand`) exists.
-        //
-        // What is still known with the child missing is the axis the limb
-        // ARRIVES on: a normalized bone's own `position` is its offset from its
-        // parent bone, in world axes (rest rotations are identity), and a hand
-        // continues its forearm. Paired with the fy bone's OWN `offset` and the
-        // same roll pin every other bone gets, the wrist lands.
-        //
-        // True leaves (`kids.length === 0`, above) keep identity deliberately —
-        // that is where the shoulder-stub lesson lives.
-        af.set(bone.offset[0], bone.offset[1], bone.offset[2])
-        av.copy(node.position)
-        if (af.lengthSq() < 1e-9 || av.lengthSq() < 1e-9) {
-          correction.set(fyName, new THREE.Quaternion())
-          continue
-        }
-        correction.set(fyName, pinnedC(fyName, af.normalize(), av.normalize()))
-        continue
-      }
-      // VRM child direction in THIS node's local frame.
-      if (childNode.parent === node) {
-        av.copy(childNode.position)
-      } else {
-        childNode.getWorldPosition(wc)
-        node.getWorldPosition(wp)
-        av.copy(wc).sub(wp).applyQuaternion(node.getWorldQuaternion(qi).invert())
-      }
-      if (av.lengthSq() < 1e-9) {
-        correction.set(fyName, new THREE.Quaternion())
-        continue
-      }
-      av.normalize()
-      af.normalize()
-
-      // A HAND needs its ROLL pinned or the wrist twists. Use the THUMB as a
-      // second reference — real anatomy, not an axis-convention guess: align
-      // BOTH the middle-finger direction (av→af above) AND the thumb
-      // direction, which fixes the palm orientation. Scoped to hands only
-      // (a bone with a mapped *Thumb* child); every other bone keeps the
-      // baseline direction-only correction below, so arms/legs are untouched.
-      const thumbChild = kids.find((k) => map[k]?.includes('Thumb'))
-      const thumbNode = thumbChild ? vrm.humanoid.getNormalizedBoneNode(map[thumbChild]) : null
-      if (thumbChild && thumbNode) {
-        const tp = rigDef.bones[thumbChild].pivot
-        const fyThumb = new THREE.Vector3(tp[0], tp[1], tp[2])
-        const vrmThumb = new THREE.Vector3()
-        if (thumbNode.parent === node) {
-          vrmThumb.copy(thumbNode.position)
-        } else {
-          thumbNode.getWorldPosition(wc)
-          node.getWorldPosition(wp)
-          vrmThumb.copy(wc).sub(wp).applyQuaternion(node.getWorldQuaternion(qi).invert())
-        }
-        // Y = thumb component perpendicular to the limb; Z completes the frame.
-        const yF = fyThumb.addScaledVector(af, -fyThumb.dot(af))
-        const yV = vrmThumb.addScaledVector(av, -vrmThumb.dot(av))
-        if (yF.lengthSq() > 1e-6 && yV.lengthSq() > 1e-6) {
-          yF.normalize()
-          yV.normalize()
-          const mf = new THREE.Matrix4().makeBasis(af, yF, new THREE.Vector3().crossVectors(af, yF))
-          const mv = new THREE.Matrix4().makeBasis(av, yV, new THREE.Vector3().crossVectors(av, yV))
-          const qf = new THREE.Quaternion().setFromRotationMatrix(mf)
-          const qv = new THREE.Quaternion().setFromRotationMatrix(mv)
-          correction.set(fyName, qf.multiply(qv.invert())) // C: vrm frame → fy frame
-          continue
-        }
-      }
-      correction.set(fyName, pinnedC(fyName, af, av))
-    }
-
-    // Auto-fit: scale the VRM so its measured standing height matches the
-    // canonical BODY height, so a VRM authored at any scale lands at the
-    // pawn's size. Since the hips ride the pelvis and seating pins the hips
-    // (SeatDef.riderHalf), a fitted avatar sits at the right place instead of
-    // clipping the roof. The VRM keeps its OWN limb proportions
-    // (uniform fit only), so its hands are approximate against exact world
-    // contact points — the prim rig is exact, the avatar is close. skin.scale
-    // is a manual trim multiplied on top. Measured before we pose/add it, in
-    // the bind pose (≈ standing height).
-    vrm.scene.updateMatrixWorld(true)
-    const bbox = new THREE.Box3().setFromObject(vrm.scene, true)
-    const vrmH = bbox.max.y - bbox.min.y
-    // …to THIS body's height (ADR 0007), not the canonical adult's: a sized
-    // pawn wearing an avatar fitted to 1.75 m would stand in a capsule of a
-    // different size, which is the roof-clipping bug this fit exists to stop,
-    // reintroduced one level up.
-    vrm.scene.scale.setScalar(
-      avatarFitScale(vrmH, skin.scale ?? 1, deriveBodyDims(ent.morph).capsuleHeight),
-    )
-    // The avatar's meshes stay at the scene origin; we drive it to the pawn by
-    // posing its BONES (hips → pawn position), which is why culling needs a
-    // sphere that follows the body rather than the bind-pose bounds — `cullTo`.
-    // Foot contact. The fit above matches total HEIGHT; legs are whatever
-    // fraction of it this avatar was authored with. Since the hips are pinned
-    // to the prim pelvis exactly, any difference in that fraction shows up as
-    // the whole character hovering above the floor or sunk into it. Measure
-    // both hip-above-sole heights in the bind pose and carry the difference.
-    vrm.scene.updateMatrixWorld(true)
-    const fitted = new THREE.Box3().setFromObject(vrm.scene, true)
-    const hipsNode = vrm.humanoid.getNormalizedBoneNode('hips')
-    let hipOffsetY = 0
-    if (hipsNode && Number.isFinite(fitted.min.y)) {
-      const vrmHip = new THREE.Vector3()
-      hipsNode.getWorldPosition(vrmHip)
-      const vrmHipAboveSole = vrmHip.y - fitted.min.y
-      // The prim's: its pelvis bone sits `pivot.y` above the body centre, and
-      // the centre sits `capsuleHalf` above the soles — both size-scaled.
-      const d = deriveBodyDims(ent.morph)
-      const pelvisPivotY = (rigDef.bones.pelvis?.pivot[1] ?? 0) * d.heightFactor
-      // The hips are DRIVEN to the prim pelvis, so the avatar's soles land at
-      // (primPelvis + offset) − vrmHipAboveSole. Setting that to the prim's own
-      // sole plane (primPelvis − primHipAboveSole) gives the offset below.
-      // Sign matters and reads backwards at a glance: an avatar with SHORTER
-      // legs than the prim needs its hips pulled DOWN, because pinning short
-      // legs to a tall hip is precisely what leaves it hanging in the air.
-      // Both heights are measured legs-straight — the VRM in its bind pose, the
-      // prim at rest — so they are comparable; the live pelvis then dips with
-      // the stance and the avatar dips with it, which is what we want.
-      const raw = vrmHipAboveSole - (d.capsuleHalf + pelvisPivotY)
-      // Degenerate measurements fall back to NO correction rather than to a
-      // broken one — an unmeasurable mesh gives min.y = +Infinity, and an
-      // infinite hip offset is a character that vanishes rather than one that
-      // hovers. (The site's avatar test caught exactly that.) The clamp bounds
-      // it to a quarter of the body: past that the avatar is not merely
-      // differently proportioned, it is the wrong rig, and silently dragging
-      // it into place would hide that.
-      const limit = d.capsuleHeight * 0.25
-      hipOffsetY = Number.isFinite(raw) ? Math.max(-limit, Math.min(limit, raw)) : 0
-    }
-    // Clips drive RAW hips. The offset above is from the normalized proxy —
-    // seating raw with it leaves them hovering. Measure the raw sit too.
-    let clipHipY = hipOffsetY + (skin.hipFit ?? 0)
-    const rawHips = vrm.humanoid.getRawBoneNode?.('hips')
-    if (rawHips && Number.isFinite(fitted.min.y)) {
-      const rawHip = new THREE.Vector3()
-      rawHips.getWorldPosition(rawHip)
-      const d = deriveBodyDims(ent.morph)
-      const pelvisPivotY = (rigDef.bones.pelvis?.pivot[1] ?? 0) * d.heightFactor
-      const raw = rawHip.y - fitted.min.y - (d.capsuleHalf + pelvisPivotY)
-      const limit = d.capsuleHeight * 0.25
-      if (Number.isFinite(raw)) {
-        clipHipY = Math.max(-limit, Math.min(limit, raw)) + (skin.hipFit ?? 0)
-      }
-    }
-    // Rest pelvis is bodyY + pivot. Clips must sit on THAT, not the live
-    // pelvis — gait bobY is still written on the prim and would bounce the
-    // whole mesh (and walk the drawn skull out of the head hit band).
-    const sitDims = deriveBodyDims(ent.morph)
-    const sitPivot = (rigDef.bones.pelvis?.pivot[1] ?? 0) * sitDims.heightFactor
-    const clipSitY = clipHipY + sitPivot
-    let ankleY = 0.05
-    const bindFoot = destBone(vrm, 'leftFoot') ?? destBone(vrm, 'rightFoot')
-    if (bindFoot && Number.isFinite(fitted.min.y)) {
-      const fy = new THREE.Vector3()
-      bindFoot.getWorldPosition(fy)
-      const a = fy.y - fitted.min.y
-      if (Number.isFinite(a) && a > 0.01 && a < 0.2) ankleY = a
-    }
-    // Culling stays OFF for the scene graph in general (bones and helpers are
-    // not drawn, and their bind-pose bounds are meaningless) and is re-enabled
-    // per skinned MESH below, once that mesh has a bounding sphere that
-    // actually follows the body.
-    vrm.scene.traverse((o) => { o.frustumCulled = false })
-    stripEraseMeshes(vrm.scene)
-    vrm.scene.userData.schizoAvatar = 1
     this.pending.delete(ent.id)
-    // Resolve the retarget list once: bone-map entries whose VRM node exists,
-    // with their correction baked in — retarget() just walks this array.
-    const gearScale = measureGearScale(vrm, map, morphRig(rigDef, ent.morph), restOf, fitted, skin)
-    const attachBones = attachBonesOf(ent)
-    const targets: AvatarTarget[] = []
-    const attach = new Map<string, AttachFrame>()
-    for (const [fyName, vrmName] of Object.entries(map)) {
-      const node = vrm.humanoid.getNormalizedBoneNode(vrmName)
-      if (!node) continue
-      const c = correction.get(fyName) ?? null
-      let cInv: THREE.Quaternion | null = null
-      if (attachBones.has(fyName)) {
-        cInv = c ? c.clone().invert() : new THREE.Quaternion()
-        attach.set(fyName, {
-          primPos: new THREE.Vector3(),
-          pos: new THREE.Vector3(),
-          rot: new THREE.Quaternion(),
-          scale: gearScale.get(fyName) ?? new THREE.Vector3(1, 1, 1),
-        })
-      }
-      targets.push({ fyName, node, c, hips: vrmName === 'hips', cInv })
-    }
-    // PARENT-FIRST, once, here — `retarget` depends on it every frame and the
-    // map's own order is alphabetical-ish, not topological. Depth in the node
-    // tree is the sort key: a bone is only ever reached after everything it
-    // hangs off, so its parent's world matrix is current when it is read.
-    const depthOf = (n: THREE.Object3D): number => {
-      let d = 0
-      for (let p = n.parent; p; p = p.parent) d++
-      return d
-    }
-    targets.sort((a, b) => depthOf(a.node) - depthOf(b.node))
-    // …and the finger joints the map cannot reach (FINGER_MID). Resolved here,
-    // once: who follows which knuckle, by how much, and from what rest. An
-    // avatar with no finger bones resolves to an empty list and the per-frame
-    // pass walks nothing.
-    const fingers: FingerFollow[] = []
-    for (const side of ['L', 'R'] as const) {
-      const handName = map[`hand${side}`]
-      const hand = handName ? vrm.humanoid.getNormalizedBoneNode(handName) : null
-      if (!hand) continue
-      const cHandInv = (correction.get(`hand${side}`) ?? new THREE.Quaternion()).clone().invert()
-      const lead = side === 'L' ? 'left' : 'right'
-      for (const fam of FINGER_FAMILIES) {
-        const fyName = `${fam.fy}${side}`
-        const driverName = map[fyName]
-        const driver = driverName ? vrm.humanoid.getNormalizedBoneNode(driverName) : null
-        // The rest below is stated in the HAND's frame, so a chain hanging off
-        // anything else is not ours to drive.
-        if (!driver || driver.parent !== hand) continue
-        const thumb = fam.vrm === 'Thumb'
-        const ks = [1, thumb ? THUMB_MID : FINGER_MID, thumb ? THUMB_TIP : FINGER_TIP]
-        const joints: FingerFollow['joints'] = []
-        ;(['Proximal', 'Intermediate', 'Distal'] as const).forEach((joint, i) => {
-          const node = vrm.humanoid.getNormalizedBoneNode(`${lead}${fam.vrm}${joint}`)
-          // Skip the knuckle the retarget already drives — for Middle that IS
-          // the driver; for Ring and Little it is nobody's, and takes the
-          // middle's bend whole.
-          if (node && node !== driver) joints.push({ node, k: ks[i] })
-        })
-        if (joints.length === 0) continue
-        const rot = rigDef.bones[fyName]?.rot
-        const rest = cHandInv.clone()
-          .multiply(rot ? new THREE.Quaternion(rot[0], rot[1], rot[2], rot[3]) : new THREE.Quaternion())
-          .multiply(correction.get(fyName) ?? new THREE.Quaternion())
-        fingers.push({ driver, restInv: rest.invert(), joints })
-      }
-    }
+    const { targets, fingers, attach, hipOffsetY, clipHipY, clipSitY, ankleY, cullR } = bindCore(
+      vrm, rigDef, skin, ent.morph, attachBonesOf(ent),
+    )
     // Published to the rig, which reads it when it draws a wielded weapon.
     // Allocated ONCE here and rewritten in place per retarget — the rig holds
     // this exact map, so a per-frame rebuild would allocate for every avatar
@@ -1600,14 +1743,10 @@ export class AvatarSync {
     vrm.scene.traverse((n) => n.updateMatrix())
     vrm.scene.updateMatrixWorld(true)
 
-    // Arm frustum culling, now that there is a sphere to point at the body.
-    // `fitted` is the bind pose measured in WORLD units (the scale is already
-    // on the scene root), so its half-diagonal is the standing silhouette's
-    // radius; CULL_SLACK widens it to cover a sprawl.
+    // Arm frustum culling, now that there is a sphere to point at the body —
+    // the radius came out of `bindCore` with the rest of the bind-pose facts.
     const inst = this.instances.get(ent.id)!
-    const size = new THREE.Vector3()
-    fitted.getSize(size)
-    inst.cullR = Number.isFinite(size.length()) ? (size.length() / 2) * CULL_SLACK : 4
+    inst.cullR = cullR
     vrm.scene.traverse((o) => {
       const m = o as THREE.SkinnedMesh
       if (!m.isSkinnedMesh && !(o as THREE.Mesh).isMesh) return
@@ -1642,98 +1781,25 @@ export class AvatarSync {
     // The ancestors ABOVE the first target still need one refresh, because the
     // scene root's own transform is set per frame and three only rebuilds it at
     // draw time. One walk per avatar, not one per bone.
-    const root = inst.targets[0]?.node.parent
-    root?.updateWorldMatrix(true, false)
+    // The seat/ragdoll hip context is the hero tier's to resolve; the loop
+    // itself is shared with the crowd tier (`poseTargets`).
+    const seated = world.ownerSeatOf(ent) !== null
+    const onLegs = seated ? 0 : 1 - this.rig.ragdollBlendOf(ent.id)
+    poseTargets(inst.targets, inst.faceFix, inst.faceYaw, bones, inst.hipOffsetY * onLegs, (tgt, node, worldM) => {
+      if (!tgt.cInv) return
+      const slot = inst.attach.get(tgt.fyName)
+      if (!slot) return
+      slot.primPos.setFromMatrixPosition(worldM)
+      // From the matrix maintained by the pose loop, not `getWorldPosition` —
+      // that re-walks the ancestor chain to recompute what was just written.
+      slot.pos.setFromMatrixPosition(node.matrixWorld)
+      // rot = (nodeWorld ∘ c⁻¹) ∘ primWorld⁻¹ — the avatar bone's rotation
+      // put back in the prim's basis, then referred to the prim's own.
+      node.matrixWorld.decompose(_decP, slot.rot, _decS)
+      slot.rot.multiply(tgt.cInv)
+      slot.rot.multiply(this.qC.setFromRotationMatrix(worldM).invert())
+    })
 
-    for (const tgt of inst.targets) {
-      const worldM = bones.get(tgt.fyName)
-      if (!worldM) continue
-      const node = tgt.node
-      const parent = node.parent!
-      // The fy bone world (already faces where the pawn faces), turned so the
-      // VRM bone's own local limb axis lands where fy's does: qFyWorld ∘ C.
-      this.qB.setFromRotationMatrix(worldM)
-      if (tgt.c) this.qB.multiply(tgt.c)
-      if (inst.faceYaw) this.qB.premultiply(inst.faceFix) // optional whole-body yaw
-      // node local = parentWorld⁻¹ ∘ target_world. The parent's world matrix is
-      // current: it is either the refreshed root or a target processed earlier.
-      parent.matrixWorld.decompose(_decP, this.qParent, _decS)
-      this.qParent.invert()
-      node.quaternion.copy(this.qParent.multiply(this.qB))
-      // This node only — descendants are either targets we reach later or
-      // leaves nothing reads before three's own pre-draw update.
-      node.updateMatrix()
-      node.matrixWorld.multiplyMatrices(parent.matrixWorld, node.matrix)
-
-      if (tgt.hips) {
-        // Hips ride the pelvis bone's world position, lifted or dropped by
-        // this avatar's own leg-proportion difference so its FEET land where
-        // the prim's do (see AvatarInst.hipOffsetY) — but ONLY while the body
-        // is standing on those legs.
-        //
-        // The correction assumes the prim's pelvis is a leg's length above the
-        // floor; that assumption is the entire reason "my legs are shorter,
-        // drop me" is the right answer. Where the pelvis is placed by
-        // something OTHER than legs, subtracting a leg-length difference from
-        // it just buries the avatar. Both cases measured on the stock VRM,
-        // both were shipping:
-        //
-        //   ragdoll — the pelvis is wherever physics left it, already resting
-        //     on the ground. Settled on its back the prim pelvis sits at 0.109
-        //     and the avatar's hips were dragged to −0.081: a body half under
-        //     the world, which is what "the ragdoll is halfway through the
-        //     ground" was. Fades on the doll blend's own eased weight, so it
-        //     releases with the crash and returns as the character gets up.
-        //   seated — the pelvis is pinned to the seat mount. The truck seats a
-        //     rider at hip 1.011 and the avatar sat at 0.820, 0.19 m down
-        //     through the cushion. No ease: entering a seat is a hard pose
-        //     switch in the rig too, so matching it is what avoids a slide.
-        const seated = world.ownerSeatOf(ent) !== null
-        const onLegs = seated ? 0 : 1 - this.rig.ragdollBlendOf(ent.id)
-        this.vA.setFromMatrixPosition(worldM)
-        this.vA.y += inst.hipOffsetY * onLegs
-        this.mA.copy(node.parent!.matrixWorld).invert()
-        node.position.copy(this.vA.applyMatrix4(this.mA))
-        // Explicit compose, not `updateMatrixWorld()`: the subtree is frozen
-        // (`matrixAutoUpdate` off — see `bind`), so the implicit call skips
-        // both the compose and the world multiply and the hip socket goes a
-        // frame stale — the EXACT holstered-pistol bug, and the pin below in
-        // avatar.test.ts fired the moment the freeze landed without this.
-        node.updateMatrix()
-        node.matrixWorld.multiplyMatrices(parent.matrixWorld, node.matrix)
-      }
-      // Publish the drawn frame for anything that attaches to this bone. The
-      // node's world rotation is `faceFix ∘ primWorld ∘ c`, so undoing `c`
-      // leaves it in the prim bone's basis and the rig can swap one for the
-      // other without knowing anything about VRMs. Read AFTER updateMatrixWorld
-      // above, or it would publish last frame's pose.
-      //
-      // …and after the HIPS correction below, which is why that block now runs
-      // first. The hips are the one bone whose POSITION this loop overrides, and
-      // publishing before it read `node.position` from the previous frame — so
-      // a hip socket was a frame older than the prim bone it is paired against,
-      // and `applyAttach`'s delta could not close the gap. Measured on a pawn
-      // running at 7 m/s with a holstered pistol: the gun sat 11.5 cm behind the
-      // hip, which is one frame of travel exactly, and it read as the holster
-      // floating along behind the body. Gear on the CHEST was always fine —
-      // nothing overrides that node's position — which is why a slung rifle
-      // looked attached while a holstered pistol did not.
-      if (tgt.cInv) {
-        const slot = inst.attach.get(tgt.fyName)
-        if (slot) {
-          slot.primPos.setFromMatrixPosition(worldM)
-          // From the matrix maintained above, not `getWorldPosition` — that
-          // re-walks the ancestor chain to recompute what we just wrote.
-          slot.pos.setFromMatrixPosition(node.matrixWorld)
-          // rot = (nodeWorld ∘ c⁻¹) ∘ primWorld⁻¹ — the avatar bone's rotation
-          // put back in the prim's basis, then referred to the prim's own.
-          node.matrixWorld.decompose(_decP, slot.rot, _decS)
-          slot.rot.multiply(tgt.cInv)
-          slot.rot.multiply(this.qC.setFromRotationMatrix(worldM).invert())
-        }
-      }
-
-    }
     this.poseFingers(inst)
   }
 

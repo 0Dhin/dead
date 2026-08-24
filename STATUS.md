@@ -5,7 +5,43 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **The avatars are frozen out of the
+**2026-08-24 (latest, branch `dhin`).** **The crowd tier's seams are cut, and
+the hero tier did not move a hair.**
+
+ADR 0046's enabling surgery, landed alone so any drift would be attributable:
+
+- **`bindCore(vrm, rigDef, skin, morph, attachBones)`** — the entity-
+  independent half of a bind: the correction machinery (limb-axis selection,
+  roll pinning, the missing-child wrist rule), the fit, the hip/clip/ankle
+  measurements, the targets, the fingers, the cull radius. `bind` is now
+  bookkeeping around it. The crowd tier will bind its per-src reference clone
+  through the SAME derivation — one implementation, two callers, which is the
+  whole point: that machinery is hundreds of lines of hard-won geometry and a
+  second derivation against another rest basis is "a second retarget with its
+  own basis to get wrong".
+- **`poseTargets(targets, faceFix, faceYaw, bones, hipLift, perTarget?)`** —
+  the per-frame retarget loop (parent-first, every matrix maintained by hand),
+  with the hero's attach-frame publish as the callback so the pistol-offset
+  contract is untouched by construction. The seat/ragdoll hip context stays
+  hero-side, resolved before the call.
+
+Zero behavior change, proven rather than claimed: all 33 avatar tests
+(pistol pin, budget suite, frustum suite included), the full battery, and the
+CONTENT stamp did not move. Four orphaned scratch fields deleted.
+
+The ADR is updated with the reference-clone insight that reshaped its plan:
+the crowd does not need the `K_j` pure-math path to ship — one detached
+reference clone per src, posed per crowd body through these two seams and
+`humanoid.update()` (no springs), palettes read straight off the raw
+skeleton. Parity with the hero tier is then BY CONSTRUCTION, and `K_j`
+becomes a later optimization with a reference implementation to measure
+against. Next session starts at the crowd module itself: palette texture,
+TSL `positionNode` override (the one ranked unknown), membership, the
+`?crowdskin` flag.
+
+---
+
+**2026-08-24 (branch `dhin`).** **The avatars are frozen out of the
 per-pass matrix walk, and the crowd endgame is designed.**
 
 Two pieces. First, THE FREEZE: every render pass of the world scene was

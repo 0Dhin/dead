@@ -1,10 +1,22 @@
 # 0046 — The crowd wears one draw
 
-**Status: PROPOSED** — a design captured while its derivations were fresh
-(2026-08-24), not an implementation. Nothing in the tree implements it yet.
-The avatar budget (24→32, frustum-aimed) is the shipped stopgap; this is the
-endgame it points at: **every zombie skinned, at a cost that does not scale
-with how many**.
+**Status: PROPOSED — seams landed** (2026-08-24). The two extractions the
+plan depends on exist and are drift-free by the full avatar suite:
+`bindCore(vrm, rigDef, skin, morph, attachBones)` — the entity-independent
+half of a bind (corrections, fit, targets, fingers, cull radius) — and
+`poseTargets(targets, faceFix, faceYaw, bones, hipLift, perTarget?)` — the
+per-frame retarget loop, with the hero's attach publish as the callback. The
+crowd tier itself is NOT implemented. The avatar budget (24→32,
+frustum-aimed) is the shipped stopgap; this is the endgame it points at:
+**every zombie skinned, at a cost that does not scale with how many**.
+
+The reference-clone insight supersedes part of the original plan below: the
+crowd does not need the `K_j` pure-math path to ship. It keeps ONE detached
+reference clone per src (bound through `bindCore`), poses it per crowd body
+through `poseTargets` + `humanoid.update()` (no springs), and reads the raw
+skeleton's world matrices into the palette. Parity with the hero tier is then
+BY CONSTRUCTION, and the `K_j` derivation becomes a later optimization with a
+reference implementation to test against — measured first, as ever.
 
 ## The wall this removes
 
