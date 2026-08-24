@@ -20,5 +20,5 @@
  * views instead of defaulting to the engine's test fixtures, so the harness
  * no longer decides what world it is staging. Callers do.
  */
-export { buildStage, type Stage } from './stage'
+export { buildStage, type Stage, type StageOpts } from './stage'
 export { SCENARIOS, type Scenario, type StageProp } from './scenarios'

@@ -20,6 +20,11 @@
  */
 import type { ColorSlot, PrimGeom, Q4, SpawnParams, V3 } from '@schizo/engine'
 import type { MoveModule } from './render/rig/moves'
+import type { Euler3 } from './render/rig/tuning'
+
+/** Re-exported so CONTENT can name the euler targets a `gaitClip` writes —
+ *  content imports `@schizo/*` only, never a package's inner path (P1). */
+export type { Euler3 }
 
 // ---------------------------------------------------------------------------
 // Rigs — render-only prim-bone skeletons with procedural animation. Pure
@@ -188,6 +193,62 @@ export interface RigDef {
    * through the exact same machine — a parameter set, not a new path.
    */
   gait?: { walk: number; run: number }
+  /**
+   * AUTHORED GAIT — a baked clip drives the walk instead of the generator.
+   *
+   * The hook exists because the clip tables are CONTENT and the rig is
+   * framework: `packages/` must never import `content/`, so the rig cannot
+   * sample a clip itself. It calls back into whatever content hands it.
+   *
+   * Deliberately narrow. It does NOT replace the biped driver the way
+   * `pose: 'custom'` does — a zombie is a humanoid and wants the whole
+   * pipeline (foot IK, the doll blend, overlays, moves, the action lane).
+   * This substitutes one thing: where the leg and arm swing comes from.
+   *
+   * Absent, every path below is byte-identical to before, which is what keeps
+   * the goldens still.
+   */
+  gaitClip?: GaitClipSource
+}
+
+/** What the rig hands content on each posed frame (see `GaitClipSource`). */
+export interface GaitClipCtx {
+  /** The DISTANCE-driven gait phase in radians — `speed·dt·2π / stride`
+   *  accumulated, already carrying this entity's signature offset.
+   *
+   *  Sample the clip on THIS, never on wall time. It is what makes a foot
+   *  stay put on the ground: the clip advances because the body moved, so it
+   *  cannot slide however the speed changes. */
+  phase: number
+  /** Horizontal speed, m/s — for deciding how much authority the clip takes.
+   *  An authored walk is authored at one speed; a chase is not that speed. */
+  speed: number
+  /** This entity's id: the same seed `signature` derives from, so a per-body
+   *  choice made here lands identically on every replica with nothing on the
+   *  wire and nothing in state. */
+  id: number
+}
+
+/**
+ * Content's authored gait for one creature kind.
+ *
+ * `apply` is called AFTER the procedural gait has written `t`, so it can blend
+ * over a live pose rather than replacing it — the same "overlay, don't seize"
+ * discipline the action lane uses, and what lets the clip fade out as a walk
+ * becomes a run.
+ */
+export interface GaitClipSource {
+  /**
+   * Metres of ground this entity's clip covers in one full gait cycle.
+   *
+   * This is the phase↔distance lock and the whole reason feet do not slide:
+   * the rig advances phase by `speed·dt·2π / stride`, so declaring the clip's
+   * OWN stride makes one cycle of the clip cover exactly the ground the body
+   * travelled. Per entity, because which clip a body walks is per entity.
+   */
+  stride(id: number): number
+  /** Blend this entity's clip over the already-written procedural targets. */
+  apply(t: Record<string, Partial<Euler3>>, c: GaitClipCtx): void
 }
 
 /**

@@ -1311,9 +1311,32 @@ export class RigRenderer {
     // legs frantically, and a short one takes proportionally shorter steps
     // instead of moon-walking. Mirrors the sim's DRIVE_STRIDE, which takes
     // the same factor — the drawn gait and the doll's must agree.
-    const stride =
-      (STRIDE_WALK + runFrac * (STRIDE_RUN - STRIDE_WALK)) *
-      (1 + sprintFrac * SPRINT_STRIDE) * tune.strideScale * inst.body.leg * inst.sig.stride
+    // An AUTHORED gait declares its own metres-per-cycle, because the clip's
+    // feet travel a fixed distance and the phase has to advance at exactly the
+    // rate that keeps them on the ground (`GaitClipSource.stride`). Only the
+    // WALK term is substituted: the clip fades out as a run builds, so the run
+    // end of the lerp stays the generator's.
+    //
+    // With no `gaitClip` the two terms fold back to
+    // `(STRIDE_WALK + runFrac * (STRIDE_RUN - STRIDE_WALK)) * tune.strideScale`
+    // exactly — the same multiplication in the same order, so the goldens
+    // cannot move.
+    //
+    // Two spellings of the same algebra, and the split is NOT tidiness: IEEE
+    // multiplication is not associative, so folding `tune.strideScale` inside
+    // the lerp rounds differently in the last bits. The goldens caught exactly
+    // that on the first attempt. The no-clip branch is therefore the original
+    // expression, character for character.
+    let stride: number
+    if (rig.gaitClip !== undefined) {
+      const w = rig.gaitClip.stride(ent.id)
+      const r = STRIDE_RUN * tune.strideScale
+      stride = (w + runFrac * (r - w)) * (1 + sprintFrac * SPRINT_STRIDE) * inst.body.leg * inst.sig.stride
+    } else {
+      stride =
+        (STRIDE_WALK + runFrac * (STRIDE_RUN - STRIDE_WALK)) *
+        (1 + sprintFrac * SPRINT_STRIDE) * tune.strideScale * inst.body.leg * inst.sig.stride
+    }
     inst.phase += (speed * dt * Math.PI * 2) / stride
     inst.idle += dt
     // Idle breaks: while genuinely idle, count down to an occasional larger
@@ -1399,6 +1422,12 @@ export class RigRenderer {
       airTargets(t, inst, vy, speed, fwdFrac, latFrac, launchF, bank)
     } else if (speed > 0.25) {
       gaitTargets(t, tune, inst.phase, swing, swingN, fwdFrac, latFrac, runFrac, sprintFrac, landF, bank, inst.sig)
+      // …and an AUTHORED gait blends over the generated one, never instead of
+      // it. Over rather than instead is what keeps everything downstream
+      // working: the targets are the same eulers the overlays, the action lane,
+      // the foot IK and the doll blend all read, so a clip walk is still a
+      // walk that can flinch, swing, plant and be knocked down.
+      rig.gaitClip?.apply(t, { phase: inst.phase, speed, id: ent.id })
     } else {
       const idle = idleTargets(t, inst, landF)
       swayX = idle.swayX

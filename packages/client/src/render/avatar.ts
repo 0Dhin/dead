@@ -877,6 +877,31 @@ export class AvatarSync {
   /** Dev-console seam (kept on purpose, not dead): the loaded VRM for an
    *  entity, reached via `window.__schizo.avatars.debugVrm(id)` to inspect
    *  bones/materials live while tuning a retarget. */
+  /**
+   * Drop every bound skin, so the next frame binds fresh.
+   *
+   * Exists for the STUDIO, whose scrub model is reset-and-replay: `stepTo`
+   * throws the whole `SimWorld` away and boots a new one, and `stage.reset()`
+   * calls `rig.reset()` alongside it. That clears render-side sets an avatar
+   * owns but only writes at BIND time (`replacedEntities`, `avatarBones`), so a
+   * skin left bound across a reset draws its prim body AND an un-driven VRM
+   * parked at the world origin in bind pose.
+   *
+   * The game never needs this — its world outlives its renderer — which is why
+   * the gap existed until a tool rebuilt a world underneath one.
+   */
+  reset(): void {
+    for (const [id, inst] of this.instances) {
+      disposeAvatar(inst)
+      inst.vrm.scene.removeFromParent()
+      this.rig.replacedEntities.delete(id)
+      this.rig.avatarBones.delete(id)
+      this.rig.avatarYieldedArms.delete(id)
+    }
+    this.instances.clear()
+    this.pending.clear()
+  }
+
   debugVrm(entityId: number): VrmLike | null {
     return this.instances.get(entityId)?.vrm ?? null
   }

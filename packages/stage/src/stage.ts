@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { DT, LocalSequencer, PILOT_SEAT, Registry, SimWorld, gearOps, qIdent, seatEnterOps, unseatOps } from '@schizo/engine'
 import { humanoidIdentity } from '@schizo/body/identity'
-import { PrimPools, RigRenderer, type FirstPersonView } from '@schizo/client'
+import { AvatarSync, PrimPools, RigRenderer, type FirstPersonView } from '@schizo/client'
 import type { Views } from '@schizo/client/def'
 import type { Scenario } from './scenarios'
 
@@ -35,6 +35,28 @@ const mulberry32 = (seed: number) => (): number => {
 let rand = mulberry32(RNG_SEED)
 Math.random = () => rand()
 
+/**
+ * Optional, and every field defaults to today's exact behaviour.
+ *
+ * That is a hard requirement rather than politeness: `buildStage` is driven by
+ * six test suites including `golden-scenarios` and `golden-parity`, and the
+ * goldens are byte-exact (G1-G2). Anything here that changed the op sequence
+ * or the render pass for a caller that passes nothing would move them, and a
+ * moved golden means the change is wrong rather than the golden.
+ */
+export interface StageOpts {
+  /**
+   * Bind VRM skins over the posed prim rig, as the game does.
+   *
+   * OFF by default and the default is the load-bearing part — the goldens read
+   * prim bone transforms and `AvatarSync` must not be in that path. On, it is
+   * the single biggest gap between what the studio shows and what ships: the
+   * tool draws boxes while the game draws avatars, which taints every
+   * animation judgement made here, clips or not.
+   */
+  avatars?: boolean
+}
+
 export interface Stage {
   /** Reassigned by reset() — always read through the stage, never capture. */
   world: SimWorld
@@ -54,6 +76,18 @@ export interface Stage {
   reset(): Promise<void>
   /** Free the wasm-side world — the stage is dead after this (scenario switch). */
   dispose(): void
+  /**
+   * Re-run the SKIN pass without stepping the sim.
+   *
+   * Binding a VRM is asynchronous, and the stage only advances while an editor
+   * is playing — so a scrub to a tick and then a pause is exactly the case
+   * where a skin finishes loading with nothing left to bind it, and the body
+   * stays a prim. Which is the moment somebody is most likely to be looking.
+   *
+   * Costs nothing when no skins are bound, and never touches the sim or the
+   * rig, so a paused editor calling it every frame changes no pose.
+   */
+  refreshSkins(dt: number): void
 }
 
 /**
@@ -71,9 +105,13 @@ export async function buildStage(
   scenario: Scenario,
   scene: THREE.Scene,
   pack: { registry: Registry; views: Views },
+  opts?: StageOpts,
 ): Promise<Stage> {
   const pools = new PrimPools(scene)
   const rig = new RigRenderer(pools, pack.views)
+  // Constructed only when asked for. A caller that passes no opts gets the
+  // same object graph it always did, which is what keeps the goldens still.
+  const avatars = opts?.avatars === true ? new AvatarSync(scene, pack.views, rig) : null
 
   let pawnId = 0
   let seq = new LocalSequencer()
@@ -157,6 +195,11 @@ export async function buildStage(
       stage.world.setInput(CLIENT, scenario.input(t))
       stage.world.step(seq.drain()) // mirror hooks queue ops between ticks
       rig.frame(stage.world, 1, DT, undefined, stage.fp ?? undefined)
+      // AFTER the rig, always: `AvatarSync` retargets the bone transforms the
+      // rig has just written, so running it first would drape every skin over
+      // the PREVIOUS tick's pose — a one-frame lag that reads as rubbery
+      // limbs rather than as an ordering bug.
+      avatars?.frame(stage.world, DT, stage.fp?.entity ?? null)
       // Write the instance matrices too. Every user of this stage until the
       // studio read bone transforms and never looked at a pixel, so nothing
       // noticed the draw was frozen at spawn — including, memorably, the
@@ -171,6 +214,10 @@ export async function buildStage(
       // within minutes (this was the studio's "scrubbing crashes it" bug).
       for (const rec of stage.world.bodies.values()) pools.remove(rec)
       rig.reset()
+      // …and the avatars with it. `rig.reset()` clears the render-side sets an
+      // avatar owns but only writes at bind time, so a skin left bound across
+      // a reset draws its prim body AND an un-driven VRM parked at the origin.
+      avatars?.reset()
       stage.world.dispose()
       stage.world = await boot()
       stage.pawnId = pawnId
@@ -178,6 +225,7 @@ export async function buildStage(
     dispose() {
       for (const rec of stage.world.bodies.values()) pools.remove(rec)
       rig.reset()
+      avatars?.reset()
       stage.world.dispose()
       // …and take the pool meshes out of the SCENE. A stage owns render
       // objects as well as a physics world, and only the world was being
@@ -186,6 +234,9 @@ export async function buildStage(
       // meshes stayed behind, frozen at their last frame, drawn over the top
       // of the new one.
       pools.dispose()
+    },
+    refreshSkins(dt) {
+      avatars?.frame(stage.world, dt, stage.fp?.entity ?? null)
     },
     async stepTo(t, onTick) {
       await stage.reset()

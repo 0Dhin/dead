@@ -26,7 +26,7 @@ export interface StageProp {
 
 export interface Scenario {
   name: string
-  group: 'Ground' | 'Air' | 'Climb' | 'Rides' | 'Gear' | 'Actions' | 'Knockdown'
+  group: 'Ground' | 'Air' | 'Climb' | 'Rides' | 'Gear' | 'Actions' | 'Knockdown' | 'Creatures'
   /** Timeline length in sim ticks (60/s). */
   ticks: number
   /** Pawn spawn; default drops just above the floor at the origin. */
@@ -491,7 +491,152 @@ export const SCENARIOS: Scenario[] = [
       ent.ctx.part('pelvis').setAngvel(spin)
     },
   })),
+
+  // --- Creatures -----------------------------------------------------------
+  // A zombie is just a def, so it stages as a PROP — no stage change was
+  // needed for any of this. `props` already spawns anything in the registry,
+  // and the studio's pack registers shipped content, so the creature that
+  // walks in here is the one the game runs, brain and all.
+  //
+  // Every scenario below is `studioOnly`. That is not optional: `golden-parity`
+  // sweeps `SCENARIOS` by FILTER rather than by name
+  // (`s.group !== 'Knockdown' && !s.studioOnly`), so anything added anywhere is
+  // swept into it, and a scenario whose whole point is a second creature with
+  // its own AI makes no parity claim about the pawn's pose pipeline at all.
+  {
+    name: 'zombie walk',
+    group: 'Creatures',
+    // THE AUTHORED WALK (docs/animation-scale.md §3): a baked clip driving the
+    // drawn gait, blended over the generator and phase-locked to distance.
+    //
+    // What to look for, in order of how easily it hides:
+    //  · FEET SLIDING — the clip advances on distance, so a foot that is down
+    //    should stay on its patch of ground. This is the one a screenshot
+    //    cannot show and a slow scrub can.
+    //  · The two bodies should be walking DIFFERENTLY. They are given adjacent
+    //    ids on purpose: `clip-gait.view.ts` picks between two clips off the
+    //    id, and `signature` puts a phase/stride/limp on top, so neighbours
+    //    must not be in step.
+    //  · The foot IK planting a foot that is still swinging — the reason each
+    //    clip declares where its own heel strikes.
+    tuning: ['gait', 'foot-plant', 'doll'],
+    ticks: 900,
+    studioOnly: true,
+    spawnPos: [0, 1.1, 4],
+    props: [
+      { def: 'zombie', pos: [-4, 1.0, -2] },
+      { def: 'zombie', pos: [-4, 1.0, 1] },
+    ],
+    beats: [{ t: 30, label: 'walking' }],
+    input: () => f(),
+    at: (world, _pawnId, t) => {
+      // Point them across the stage and keep them off their rest timer. Pure
+      // in `t` — the same write on the same tick every replay, which is what
+      // the reset-and-replay scrub contract needs. Re-asserted every tick
+      // rather than once because the brain's own wander would otherwise pick a
+      // new heading and turn them around mid-shot.
+      if (t < 20) return
+      for (const ent of world.entities.values()) {
+        if (ent.defName !== 'zombie') continue
+        const st = ent.state as { wx: number; wz: number; rest: number; doll?: { mode: number } }
+        if (st.doll?.mode === 1) continue
+        st.wx = 1
+        st.wz = 0
+        st.rest = 0
+      }
+    },
+  },
+  {
+    name: 'zombie swipe',
+    group: 'Creatures',
+    // The acting tier, watchable (docs/animation-scale.md §5 phase 3): the
+    // zombie swings a BAKED CLIP through its muscles. What to look for is not
+    // that the arms move — it is that they are being ACTED OUT rather than
+    // played back, so the swing takes the doll blend and the world can cut it.
+    tuning: ['doll', 'stagger'],
+    ticks: 420,
+    studioOnly: true,
+    spawnPos: [0, 1.1, 0],
+    props: [{ def: 'zombie', pos: [1.7, 1.0, 0] }],
+    beats: [{ t: 90, label: 'gather' }, { t: 108, label: 'swing' }],
+    input: () => f(),
+    at: (world, _pawnId, t) => swingAt(world, t, 90),
+  },
+  {
+    name: 'zombie swipe, shoved',
+    group: 'Creatures',
+    // …and the same swing, interrupted. The acting tier's done-criterion is
+    // "a zombie's swipe can be shoved out of, visibly", which is a claim about
+    // what happens MID-CLIP — so the shove lands while the arm is still
+    // swinging, and the swing must DROP rather than finish on the way down.
+    //
+    // A mixer cannot do this: it owns the drawn pose for the clip's duration,
+    // which is exactly why the old GLB path had to carve out an exception so a
+    // ragdoll could cut it. Here there is no exception — the clip is a set of
+    // motor targets, so the body having something more urgent to do simply
+    // ends it.
+    tuning: ['doll', 'stagger', 'getup'],
+    ticks: 600,
+    studioOnly: true,
+    spawnPos: [0, 1.1, 0],
+    props: [{ def: 'zombie', pos: [1.7, 1.0, 0] }],
+    beats: [{ t: 108, label: 'swing' }, { t: 140, label: 'shoved' }],
+    input: () => f(),
+    at: (world, _pawnId, t) => {
+      swingAt(world, t, 90)
+      if (t !== 140) return
+      for (const ent of world.entities.values()) {
+        if (ent.defName !== 'zombie') continue
+        const st = ent.state as { doll?: { mode: number; ragTicks: number; settle: number; bh: unknown } }
+        if (!st.doll || st.doll.mode === 1) continue
+        ent.ctx.part('body').setVelocity([-7, 2.5, 0])
+        ent.ctx.part('pelvis').setAngvel([0, 6, 4])
+        st.doll.mode = 1
+        st.doll.ragTicks = 0
+        st.doll.settle = 90
+        st.doll.bh = {
+          phase: 0, phaseTicks: 0, writhePhase: 0, settleBeat: 55,
+          seeded: false, still: 0, roll: 0, gp: 0, from: null, anchor: null,
+          mirror: false, rate: 1,
+        }
+        return
+      }
+    },
+  },
 ]
+
+/**
+ * Make the staged zombie GATHER at tick `beat`, so its swing plays out.
+ *
+ * It has to be poked, and the reason is a genuine trap rather than a
+ * shortcut. The stage spawns the pawn under the def name **`player`**
+ * (`studioPack` registers the live pawn def under a second name — "that
+ * rename is the one piece of glue here"), while creature AI looks for
+ * entities named `pawn`. So `ctx.entityIds('pawn')` finds NOTHING on this
+ * stage and no staged creature can ever acquire the pawn as a target, however
+ * close it stands.
+ *
+ * Renaming the spawn would fix that and move every golden with it —
+ * `buildStage`'s op sequence is what `golden-scenarios` and `golden-parity`
+ * replay. So the scenario drives the strike directly, exactly as the Knockdown
+ * group drives a crash: "input cannot express 'and now get hit by a truck'".
+ *
+ * Pure in `t`, which the scrub contract requires — a seek is reset-and-replay,
+ * so this must do the same thing on tick `beat` every time it is replayed.
+ */
+function swingAt(world: SimWorld, t: number, beat: number): void {
+  if (t !== beat) return
+  for (const ent of world.entities.values()) {
+    if (ent.defName !== 'zombie') continue
+    const st = ent.state as { windup: number; doll?: { mode: number } }
+    if (st.doll?.mode === 1) continue
+    // The zombie's own gather length. Setting the WINDUP rather than the swipe
+    // clock means the whole authored chain runs — telegraph, release, clip —
+    // which is what should be watched, not just the clip.
+    st.windup = 18
+    return
+  }
+}
 
 /**
  * Put the pawn into RAGDOLL from a scenario.
