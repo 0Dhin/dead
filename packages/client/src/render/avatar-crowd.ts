@@ -120,6 +120,8 @@ export class AvatarCrowd {
     private readonly views: Views,
     private readonly rig: RigRenderer,
     private readonly loader: VrmLoader,
+    /** Test seam only — the shipped cap is CROWD_CAP. */
+    private readonly cap: number = CROWD_CAP,
   ) {}
 
   /** Ids the crowd is currently dressing — the prim pools hide these through
@@ -239,32 +241,50 @@ export class AvatarCrowd {
     this.frameNo++
     this.dressed.clear()
     for (const [defName, group] of this.groups) {
+      // ── Eligibility, then NEAREST-cap. Selection must be by distance, not
+      // entity-map order: over the cap, map order churns membership as ids
+      // enter and leave the ring, and every drop is a body handed back to the
+      // prims — the flap the exit overlap below exists for, multiplied.
       const members = this.members
       members.length = 0
-      const memberSet = this.memberSet
-      memberSet.clear()
+      this.rankD2.clear()
       for (const ent of world.entities.values()) {
         if (ent.defName !== defName) continue
         if (isHero(ent.id)) continue
         // A retiring corpse falls back to prims, which already dissolve.
         if (((ent.state as { gone?: number }).gone ?? 0) > 0) continue
-        if (this.rig.lodDist2Of(ent.id) > CROWD_MAX_D2) continue
+        const d2 = this.rig.lodDist2Of(ent.id)
+        if (d2 > CROWD_MAX_D2) continue
         if (this.rig.boneWorldOf(ent.id) === null) continue
-        if (members.length >= CROWD_CAP) break
         members.push(ent.id)
-        memberSet.add(ent.id)
+        this.rankD2.set(ent.id, d2)
+      }
+      if (members.length > this.cap) {
+        members.sort(this.rankCmp)
+        members.length = this.cap
+      }
+      const memberSet = this.memberSet
+      memberSet.clear()
+      for (const id of members) memberSet.add(id)
+
+      // ── Departures FIRST, with an EXIT OVERLAP. `rig.frame` ran before this
+      // pass, so a `replacedEntities.delete` here only shows prims NEXT frame
+      // — a body dropped from the draw list now would be drawn by nobody for
+      // one frame, which is the reported blink. So a departing body draws one
+      // LAST crowd frame while its prims are already on the way back: overlap,
+      // like the entry, never a gap. Its row frees at the end of this pass —
+      // valid through this frame's draw, reusable next frame.
+      const departing = this.departing
+      departing.length = 0
+      for (const [id] of group.rowOf) {
+        if (!memberSet.has(id)) departing.push(id)
+      }
+      for (const id of departing) {
+        this.freshRows.delete(id) // seated-then-departed before its first pose
+        if (!isHero(id)) this.rig.replacedEntities.delete(id)
       }
 
-      // Stable rows: free the departed, seat the arrived. A freshly-seated
-      // body must pose THIS frame whatever its stride says — its row holds
-      // another body's stale pose (or zeros) until the first write.
-      for (const [id, row] of group.rowOf) {
-        if (!memberSet.has(id)) {
-          group.rowOf.delete(id)
-          group.freeRows.push(row)
-          this.freshRows.delete(id) // seated-then-departed before its first pose
-        }
-      }
+      // Seat the arrived. Fresh bodies pose immediately whatever their stride.
       for (const id of members) {
         if (!group.rowOf.has(id)) {
           group.rowOf.set(id, group.freeRows.pop()!)
@@ -272,11 +292,14 @@ export class AvatarCrowd {
         }
       }
 
+      let draw = 0
       let dirty = false
+      const seat = (id: number): void => {
+        group.rowIndex.array[draw++] = group.rowOf.get(id)!
+      }
       for (let i = 0; i < members.length; i++) {
         const id = members[i]!
-        const row = group.rowOf.get(id)!
-        group.rowIndex.array[i] = row
+        seat(id)
         this.dressed.add(id)
         this.rig.replacedEntities.add(id)
 
@@ -303,6 +326,7 @@ export class AvatarCrowd {
         group.ref.scene.updateMatrixWorld(true)
 
         // world × (invBind × bindMatrix) per bone into this body's row.
+        const row = group.rowOf.get(id)!
         const base = row * group.bones.length * 16
         for (let b = 0; b < group.bones.length; b++) {
           _pm.multiplyMatrices(group.bones[b]!.matrixWorld, group.invBindBind[b]!)
@@ -310,22 +334,24 @@ export class AvatarCrowd {
         }
         dirty = true
       }
+      // The exit-overlap draws: departing bodies (unless the hero took them —
+      // it is already drawing those), on their still-valid rows.
+      for (const id of departing) {
+        if (isHero(id)) continue
+        seat(id)
+        this.dressed.add(id)
+      }
+      // Now the rows free — after the draw list was built against them.
+      for (const id of departing) {
+        const row = group.rowOf.get(id)!
+        group.rowOf.delete(id)
+        group.freeRows.push(row)
+      }
 
       if (dirty) group.tex.needsUpdate = true
       group.rowIndex.needsUpdate = true
-      for (const m of group.meshes) m.count = members.length
+      for (const m of group.meshes) m.count = draw
     }
-
-    // Un-dress the departed — only bodies THIS tier dressed, and only when
-    // the hero tier has not taken them over (the same-frame handoff is what
-    // keeps a hero eviction from flashing a prim).
-    for (const id of this.wasDressed) {
-      if (!this.dressed.has(id)) {
-        this.wasDressed.delete(id)
-        if (!isHero(id)) this.rig.replacedEntities.delete(id)
-      }
-    }
-    for (const id of this.dressed) this.wasDressed.add(id)
 
     // Lazily build a group the first time an eligible body appears.
     for (const ent of world.entities.values()) {
@@ -337,12 +363,16 @@ export class AvatarCrowd {
     }
   }
 
+  /** Distance ranking scratch — same shape as the hero tier's. */
+  private readonly rankD2 = new Map<number, number>()
+  private readonly rankCmp = (a: number, b: number): number =>
+    (this.rankD2.get(a)! - this.rankD2.get(b)!) || (a - b)
+  private readonly departing: number[] = []
+
   private readonly memberSet = new Set<number>()
 
   /** Rows seated this frame that must pose immediately, stride or not. */
   private readonly freshRows = new Set<number>()
-  /** Ids this crowd dressed last frame — the set it may un-dress. */
-  private readonly wasDressed = new Set<number>()
 
   dispose(): void {
     for (const g of this.groups.values()) {

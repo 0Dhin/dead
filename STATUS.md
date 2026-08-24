@@ -5,7 +5,38 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **The blink of nothing at the hero
+**2026-08-24 (latest, branch `dhin`).** **The second blink was the mirror of
+the first, one layer down — and the crowd now exits the way it enters.**
+
+The look passed ("we like the crowdskin") with one residue: a quick flash of
+nothing, still. Traced to the frame ORDER: `rig.frame` (which hides prims for
+`replacedEntities`) runs before the crowd's pass, so a crowd→prim exit —
+leaving the 60 m ring, cap overflow, a corpse retiring — deleted the entry
+AFTER the rig had already hidden the prims that frame: skin dropped, prims
+not back until next frame, nobody drawing for one. And the cap selection was
+ENTITY-MAP order, not nearest, so at horde 300 membership churned constantly
+and scattered those one-frame exits everywhere along an approach.
+
+Two fixes, one shape: **exits overlap like entries.** A departing body draws
+one last crowd frame on its still-valid row while `replacedEntities.delete`
+sends the prims back for the next rig pass — overlap, never a gap — and the
+row frees only after the draw list was built against it. Selection over the
+cap is now NEAREST-first (the hero tier's own ranking shape), so the bodies
+that fall to prims are at the far edge of the ring, in fog, and membership
+stops flapping. The `wasDressed` sweep is retired — every exit goes through
+the departing path, one mechanism instead of two.
+
+`avatar-crowd.test.ts` is 8 tests now: the new pins are the EXACT departure
+frame (prims already returning AND the skin still drawn — overlap asserted on
+that single frame) and nearest-cap selection via the constructor's test seam.
+
+Recorded, not churned: the HERO tier's own distance-drop (50 m, default mode
+without the flag) has the same one-frame shape — inside ~98 % fog, never
+reported, and covered by the crowd overlap the moment crowdskin defaults on.
+
+---
+
+**2026-08-24 (branch `dhin`).** **The blink of nothing at the hero
 radius was the crowd letting go one bind too early.**
 
 Reported within the hour of the crowd tier shipping — the feedback loop

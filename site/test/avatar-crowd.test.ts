@@ -88,7 +88,7 @@ const makeCrowdFake = (): VrmLike => {
 
 const DT = 1 / 60
 
-const setup = async (xs: number[]) => {
+const setup = async (xs: number[], cap?: number) => {
   const registry = new Registry()
   registerAll(registry)
   const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
@@ -98,7 +98,7 @@ const setup = async (xs: number[]) => {
   world.onBodyRemoved = (rec) => pools.remove(rec)
   const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
   const rig = new RigRenderer(pools, views)
-  const crowd = new AvatarCrowd(scene, views, rig, async () => makeCrowdFake())
+  const crowd = new AvatarCrowd(scene, views, rig, async () => makeCrowdFake(), cap)
   const seq = new LocalSequencer()
   seq.spawn('ground', [0, 0, 0], qIdent(), 0)
   const ids = xs.map((x) => seq.spawn('pawn', [x, 1.2, 0], qIdent(), 0))
@@ -243,5 +243,34 @@ describe('the crowd tier', () => {
     await run(2)
     expect(crowd.dressed.has(ids[0]!), 'gone > 0 leaves the crowd').toBe(false)
     expect(rig.replacedEntities.has(ids[0]!), 'and the prim comes back to fade').toBe(false)
+  })
+
+  it('an exit OVERLAPS: the departing frame draws the skin while the prims return', async () => {
+    // The second reported blink. `rig.frame` runs before the crowd pass, so a
+    // same-frame `replacedEntities.delete` only shows prims NEXT frame — a
+    // body dropped from the draw list immediately would be drawn by nobody
+    // for one frame. The departing body must draw one last crowd frame.
+    const { world, rig, crowd, ids, run } = await setup([2, 4])
+    await run(20)
+    const leaver = ids[0]!
+    ;(world.entities.get(leaver)!.state as { gone?: number }).gone = 1
+    // ONE frame exactly: the departure frame.
+    await run(1)
+    expect(rig.replacedEntities.has(leaver), 'prims already on their way back').toBe(false)
+    expect(crowd.dressed.has(leaver), 'but the skin still drew this frame — overlap, not gap').toBe(true)
+    await run(1)
+    expect(crowd.dressed.has(leaver), 'gone next frame, prims visible by now').toBe(false)
+  })
+
+  it('over the cap, the NEAREST bodies keep the skins', async () => {
+    // Selection by entity-map order churned membership as ids crossed the
+    // ring, scattering one-frame exits everywhere. Distance order is stable
+    // and puts the prims where they are least visible — the far edge.
+    const { rig, crowd, ids, run } = await setup([3, 6, 20], 2)
+    await run(20)
+    expect(crowd.dressed.has(ids[0]!), 'nearest dressed').toBe(true)
+    expect(crowd.dressed.has(ids[1]!), 'second dressed').toBe(true)
+    expect(crowd.dressed.has(ids[2]!), 'farthest over the cap keeps prims').toBe(false)
+    expect(rig.replacedEntities.has(ids[2]!)).toBe(false)
   })
 })
