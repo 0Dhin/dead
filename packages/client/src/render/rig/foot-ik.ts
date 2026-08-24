@@ -321,7 +321,26 @@ export function footPlant(
       }
     }
 
-    blendAngle(inst.angles, `thigh${side}`, inst.ikBlend, ik.pitch, ik.roll)
+    // ALL THREE AXES of the thigh, twist included — a leg the IK is planting is
+    // the IK's whole leg, not two of its three components.
+    //
+    // The twist is the one nothing else in the rig writes: the procedural gait
+    // states a thigh as `{x, z}` and every overlay does the same, so for years
+    // the y stayed 0 and leaving it out cost nothing. A CLIP is not so tidy —
+    // `applyClipToRig` writes a hip as a full quaternion — and an authored twist
+    // that the solve could not reach simply stayed on the bone. Measured on the
+    // drawn pose: 35.8° of hip twist at a run and 64.9° crouched on the pawn,
+    // 15.5–18° on every zombie since its walk was authored. A leg twisted about
+    // its own axis bends its knee sideways, which reads as "the legs are wrong"
+    // rather than as a retarget bug, and no amount of tuning the clip helps
+    // because the IK is drawing the leg either way.
+    //
+    // `ik.twist` is 0 here — the leg solve takes no swivel — so this writes the
+    // zero it always meant. The ARM IK has always passed all three; this is the
+    // leg catching up. A body past the IK's reach (`ikBlend` → 0 in the far LOD
+    // band) still keeps its authored legs, twist and all, which is the one place
+    // that whole quaternion was ever wanted.
+    blendAngle(inst.angles, `thigh${side}`, inst.ikBlend, ik.pitch, ik.roll, ik.twist)
     blendAngle(inst.angles, `shin${side}`, inst.ikBlend, ik.bend)
     blendAngle(inst.angles, `foot${side}`, inst.ikBlend, fx)
   }

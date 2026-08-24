@@ -5,7 +5,51 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-25 (latest, branch `dhin`).** **The pawn's stances are authored —
+**2026-08-25, later (latest, branch `dhin`).** **A leg the foot IK is planting
+is now the IK's WHOLE leg.**
+
+Reported as "the legs bend the wrong way when crouch-walking" and "the feet do
+not move properly walking, running or sprinting", and it was one bug with a
+two-line cause. The solve wrote a thigh's PITCH and ROLL and left its TWIST
+alone — which cost nothing for years, because the procedural gait states a thigh
+as `{x, z}` and so does every overlay, so the y was always 0 and writing it
+would have been writing a zero. A CLIP is not so tidy: `applyClipToRig` writes a
+hip as a full quaternion, so an authored twist the solve could not reach simply
+stayed on the bone while the IK drew the rest of the leg around it.
+
+Measured on the drawn pose, clip on against clip off:
+
+| state | thigh twist before | after |
+|---|---|---|
+| walk | 11.3° | 0.0° |
+| run | 35.8° | 0.0° |
+| sprint | 4.7° | 0.0° |
+| crouch | **64.9°** | 0.0° |
+
+A leg twisted about its own axis bends its knee sideways, which is why the
+crouch — the deepest twist — read as the legs being broken outright.
+
+**It was not only the pawn.** Every zombie has carried 15.5–18° of the same
+twist since its walk was authored; the pawn's clips only made it big enough to
+name. The fix is in the rig, so both are fixed at once, and the ARM IK had been
+passing all three axes all along — this is the leg catching up.
+
+Two measurements say it is right. The drawn LEG bones are now **bit-identical**
+between clips on and off across 421 frames of walk/run/sprint/crouch (worst
+component 7.1e-15), so the legs are exactly the IK's again and the clips
+contribute the torso, arms and head they were scoped to. And a planted foot's
+ground point moves **0.0 mm/frame** in every state — there was never a slide;
+the phase/stride lock has been holding.
+
+The goldens do not move: writing 0 over 0 is 0, so a body with no clip is
+untouched. `packages/client/test/leg-twist.test.ts` pins both halves — a planted
+leg carries no twist the solve did not put there, and a body past the IK's reach
+(far LOD) keeps its authored hip, which is the one place that whole quaternion
+was ever wanted.
+
+---
+
+**2026-08-25 (branch `dhin`).** **The pawn's stances are authored —
 walk, run, crouch and hover — and the clip mechanism is now shared.**
 
 Three clips baked (`walkLoop`, `crouchIdleLoop`, `levitateIdle`; +91 KB, table
