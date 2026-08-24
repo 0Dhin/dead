@@ -388,7 +388,27 @@ separation.
 commanded path is detectable (the get-up's `|v − commanded|`, `getup.md` §16).
 Pinned by a test. Goldens unmoved — the pawn is untouched.
 
-### ~~Phase 4 — the avatar distance LOD~~ — **LANDED 2026-08-23**
+### ~~Phase 4 — the avatar distance LOD~~ — **LANDED 2026-08-23**, and the BUDGET on top — **LANDED 2026-08-24**
+
+**Distance alone does not bound the count, and the miss was measured live:**
+at `?mode=sandbox&horde=300`, 83 bodies stood inside the 50 m drop radius —
+~10,000 extra Object3Ds that every world pass traverses and matrix-updates.
+Render CPU read 15.4 ms/frame against 3.0 with prims, and the fps halved. The
+cost is ~0.15 ms per avatar per frame and it scales with CROWD DENSITY, the
+one thing a horde game guarantees.
+
+`AVATAR_BUDGET` (avatar.ts): at most the nearest **24** bodies wear skins,
+ranked by the rig's own cached distance, with RANK hysteresis (+6) so a body
+oscillating around the boundary does not bind/tear-down per crossing, a
+2-per-frame bind budget so a wave crossing the keep radius resolves out of
+the fog instead of hitching, and the first-person body exempt on both
+admission and eviction. Measured live at MEDIUM, horde=300: **18 → 51 fps**,
+render CPU 23.1 → 7.5 ms, and the double-tick spiral broke on its own once
+frames fit (2.48 → 1.17 ticks/frame). Pinned by the budget suite in
+`site/test/avatar.test.ts`.
+
+**Owed eyes:** a rank-25 body in a crush now wears prims at ~15–25 m. The
+argument says the press hides it; the argument has not been watched.
 
 VRM near, prims far, crossing inside the fog — the same bind/teardown the
 Bodies switch uses, driven by distance instead of a setting.

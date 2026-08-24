@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { AnimFlags, DEFAULT_MORPH, DT, LocalSequencer, Registry, SimWorld, box, deriveBodyDims, neutralInput, qIdent } from '@schizo/engine'
-import { AVATARS_SETTING_KEY, AvatarSync, PrimPools, RigRenderer, avatarsEnabled, fitGearOffset, type VrmLike } from '@schizo/client'
+import { AVATARS_SETTING_KEY, AVATAR_BUDGET, AvatarSync, PrimPools, RigRenderer, avatarsEnabled, fitGearOffset, type VrmLike } from '@schizo/client'
 import { pawnView } from '@schizo/body'
 import { registerAll } from './fixtures'
 
@@ -1531,5 +1531,103 @@ describe('avatar frustum culling', () => {
       after.distanceTo(new THREE.Vector3(rec.currPos[0], rec.currPos[1], rec.currPos[2])),
       'and landed on it, not somewhere between',
     ).toBeLessThan(1)
+  })
+})
+
+describe('the avatar budget (nearest-K)', () => {
+  /**
+   * Distance alone does not bound the skinned count — measured live, 83
+   * bodies stood inside the 50 m drop radius and every world pass traversed
+   * their ~10k extra Object3Ds (render CPU 15.4 ms against 3.0 with prims).
+   * The budget caps the skins at the nearest AVATAR_BUDGET.max, with rank
+   * hysteresis so a body oscillating around the boundary does not bind and
+   * tear down per crossing, and the first-person body exempt.
+   */
+  const build = async (xs: number[]) => {
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    // A FRESH fake per bind — instances must not share a scene subtree.
+    const avatars = new AvatarSync(scene, views, rig, async () => makeFakeVrm())
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const ids = xs.map((x) => seq.spawn('pawn', [x, 1.2, 0], qIdent(), 0))
+    world.step(seq.drain())
+    const settle = async (frames: number) => {
+      for (let t = 0; t < frames; t++) {
+        world.step()
+        rig.frame(world, 1, DT, [0, 1, 0])
+        avatars.frame(world, DT, null)
+        if (t % 2 === 0) await new Promise((r) => setTimeout(r, 0)) // let binds land
+      }
+    }
+    return { world, rig, avatars, seq, ids, settle }
+  }
+
+  it('caps the skins at the budget, nearest first', async () => {
+    // 34 bodies at 1 m spacing, all inside the keep radius: only the nearest
+    // `max` may bind, however long the world runs.
+    const xs = Array.from({ length: 34 }, (_, i) => 1 + i)
+    const { rig, ids, settle } = await build(xs)
+    await settle(80)
+    expect(rig.replacedEntities.size, 'exactly the budget is skinned').toBe(AVATAR_BUDGET.max)
+    for (let i = 0; i < AVATAR_BUDGET.max - 2; i++) {
+      expect(rig.replacedEntities.has(ids[i]!), `rank ${i} is skinned`).toBe(true)
+    }
+    expect(rig.replacedEntities.has(ids[33]!), 'the far tail is not').toBe(false)
+  })
+
+  it('evicts by rank with hysteresis, not at the boundary', async () => {
+    // Fill the budget from x=10, then spawn `hyst + 2` NEARER bodies: the old
+    // tail is pushed past max+hyst and must hand its skins over; a body
+    // sitting between max and max+hyst keeps its skin (no flapping).
+    const xs = Array.from({ length: AVATAR_BUDGET.max }, (_, i) => 10 + i)
+    const { world, rig, ids, seq, settle } = await build(xs)
+    await settle(80)
+    expect(rig.replacedEntities.size).toBe(AVATAR_BUDGET.max)
+
+    const nearer = Array.from({ length: AVATAR_BUDGET.hyst + 2 }, (_, i) =>
+      seq.spawn('pawn', [1 + i * 0.5, 1.2, 0], qIdent(), 0),
+    )
+    world.step(seq.drain())
+    await settle(120)
+
+    // Old ranks shifted by hyst+2: the last two of the original set now sit
+    // past max+hyst and are evicted; the one at rank max+hyst−1 survives.
+    const evicted = ids.slice(AVATAR_BUDGET.max - 2)
+    for (const id of evicted) {
+      expect(rig.replacedEntities.has(id), `pushed past max+hyst: ${id}`).toBe(false)
+    }
+    expect(
+      rig.replacedEntities.has(ids[AVATAR_BUDGET.max - AVATAR_BUDGET.hyst]!),
+      'inside the hysteresis band, keeps its skin',
+    ).toBe(true)
+    // …and the nearer arrivals took the freed slots.
+    let nearerBound = 0
+    for (const id of nearer) if (rig.replacedEntities.has(id)) nearerBound++
+    expect(nearerBound, 'the arrivals got the slots').toBeGreaterThan(0)
+    expect(rig.replacedEntities.size, 'still at the budget').toBeLessThanOrEqual(AVATAR_BUDGET.max)
+  })
+
+  it('never evicts the first-person body', async () => {
+    // The camera's own avatar is exempt whatever its rank — it is the one the
+    // player is inside, and its hands are the viewmodel.
+    const xs = Array.from({ length: AVATAR_BUDGET.max + 4 }, (_, i) => 1 + i)
+    const { world, rig, ids, avatars, settle } = await build(xs)
+    await settle(80)
+    const fp = ids[ids.length - 1]! // the FARTHEST body — rank max+3
+    for (let t = 0; t < 120; t++) {
+      world.step()
+      rig.frame(world, 1, DT, [0, 1, 0])
+      avatars.frame(world, DT, fp)
+      if (t % 2 === 0) await new Promise((r) => setTimeout(r, 0))
+    }
+    expect(rig.replacedEntities.has(fp), 'first person keeps its skin at any rank').toBe(true)
   })
 })

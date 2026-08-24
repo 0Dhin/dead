@@ -5,7 +5,52 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **The zombie brains stopped paying for
+**2026-08-24 (latest, branch `dhin`).** **Eighty-three avatars were standing
+inside the drop radius, and every render pass paid for all of them.**
+
+The live frame decomposition at `?mode=sandbox&horde=300` (the measurement the
+whole performance arc kept demanding) found the render half's monster: render
+CPU 15.4 ms/frame at tier OFF — three passes, 36 draws, no shadows, no post.
+Flipping avatars to prims dropped it to 3.0 and doubled the fps, and the scene
+census said why: **12,321 objects with avatars, 2,543 without** — 83 VRM
+subtrees, 4,181 bones, traversed and matrix-updated by every world pass. The
+distance LOD (drop at 50 m) is correct and insufficient: distance does not
+bound COUNT, and crowd density is the one thing a horde game guarantees.
+
+**`AVATAR_BUDGET`: at most the nearest 24 bodies wear skins.** Ranked by the
+rig's own cached distance (no new measurement), rank hysteresis +6 so the
+boundary cannot flap a bind/tear-down cycle, 2 binds/frame so a wave crossing
+the keep radius resolves out of the fog instead of hitching, first person
+exempt on both admission and eviction. A cap is honest about what fidelity
+buys: nobody parses eighty skinned zombies — the nearest two dozen carry the
+look.
+
+Measured live, MEDIUM tier, horde=300, avatars on:
+
+| | before | after |
+|---|---|---|
+| fps | 18 | **51** |
+| render CPU/frame | 23.1 ms | 7.5 ms |
+| ticks/frame | 2.48 (spiraling) | 1.17 |
+| bound skins | 83 | 24 exactly |
+
+The double-tick spiral broke on its own once frames fit — the sim share fell
+from 17.8 to 7.6 ms/frame with no sim change in this commit.
+
+Pinned by the budget suite in `avatar.test.ts` (cap exact and nearest-first,
+rank hysteresis survives arrivals, first person unevictable — the first draft
+of that last one caught a real hole: the exemption protected a bound body but
+nothing ADMITTED it, so first person now jumps the queue on both sides).
+Render-only: CONTENT untouched.
+
+**Owed eyes:** a rank-25 body in a crush wears prims at ~15–25 m now. The
+argument says the press hides it; the argument has not been watched. If it
+reads, the knob is one constant, and a settings row beside Bodies is the
+obvious follow-up.
+
+---
+
+**2026-08-24 (branch `dhin`).** **The zombie brains stopped paying for
 rays that answer questions nobody re-asked.**
 
 The crush's remaining walls after ADR 0045 were Rapier (~56 %) and the brains

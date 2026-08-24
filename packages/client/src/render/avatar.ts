@@ -218,6 +218,47 @@ const AVATAR_KEEP_M = 42
 const AVATAR_DROP_D2 = AVATAR_DROP_M * AVATAR_DROP_M
 const AVATAR_KEEP_D2 = AVATAR_KEEP_M * AVATAR_KEEP_M
 
+/**
+ * THE AVATAR BUDGET — at most this many skinned bodies exist at once, the
+ * nearest ones, whatever the crowd density (2026-08-24).
+ *
+ * Distance alone does not bound the count: measured live at
+ * `?mode=sandbox&horde=300`, 83 bodies stood inside 50 m, and 83 VRM subtrees
+ * is ~10,000 extra Object3Ds that every world pass traverses and
+ * matrix-updates — render CPU read 15.4 ms/frame with avatars against 3.0
+ * with prims, GPU 4.5 against 1.6, and the fps halved. The cost is
+ * ~0.15 ms/avatar/frame and it scales with CROWD DENSITY, which is the one
+ * thing a horde game guarantees.
+ *
+ * A cap is honest about what fidelity buys: nobody visually parses eighty
+ * skinned zombies — the nearest two dozen carry the look, and a prim body at
+ * rank 30 in a crush is indistinguishable in the press. 24 puts the avatar
+ * pass near 3.5 ms CPU at worst, inside a 60 fps frame's render share.
+ *
+ * The RANK hysteresis is the same argument as the 42/50 m distance pair one
+ * block up: a bind clones a scene graph and rebuilds a spring-bone manager,
+ * so a body oscillating around rank 24 must not bind and tear down per
+ * crossing. Bound bodies survive to rank `AVATAR_MAX + AVATAR_MAX_HYST`;
+ * candidates bind only while a slot is genuinely free.
+ */
+const AVATAR_MAX = 24
+const AVATAR_MAX_HYST = 6
+/**
+ * Binds admitted per frame. A wave crossing the keep radius together would
+ * otherwise clone up to `AVATAR_MAX` scene graphs in one frame — a visible
+ * hitch on the exact frame the horde arrives. Two per frame fills an empty
+ * budget in ~0.2 s, which reads as bodies resolving out of the fog rather
+ * than as a stall.
+ */
+const AVATAR_BINDS_PER_FRAME = 2
+/** Exported for the tests — the budget's three numbers, so the suite pins the
+ *  contract against the real constants instead of retyping them. */
+export const AVATAR_BUDGET = {
+  max: AVATAR_MAX,
+  hyst: AVATAR_MAX_HYST,
+  bindsPerFrame: AVATAR_BINDS_PER_FRAME,
+} as const
+
 function destBone(vrm: VrmLike, hum: string): THREE.Object3D | null {
   return vrm.humanoid.getRawBoneNode?.(hum) ?? vrm.humanoid.getNormalizedBoneNode(hum)
 }
@@ -767,6 +808,15 @@ const defaultLoader: VrmLoader = makeSharedVrmLoader()
 export class AvatarSync {
   private instances = new Map<number, AvatarInst>()
   private pending = new Set<number>()
+  /** Rank scratch, reused per frame (hot-loop allocation rule): candidate
+   *  ids, their distances, and the resulting rank. The comparator is built
+   *  ONCE and reads `rankD2` — (distance, id) ordering, so equal distances
+   *  cannot flap ranks between frames. */
+  private readonly rankScratch: number[] = []
+  private readonly rankD2 = new Map<number, number>()
+  private readonly rankOf = new Map<number, number>()
+  private readonly rankCmp = (a: number, b: number): number =>
+    (this.rankD2.get(a)! - this.rankD2.get(b)!) || (a - b)
   /** Frames since mount — the phase the distance stride is staggered against,
    *  so a far crowd updates in rotation rather than all on one frame. */
   private frameNo = 0
@@ -837,16 +887,56 @@ export class AvatarSync {
     }
     // The master switch, read once for the whole pass rather than per entity.
     const avatarsOn = avatarsEnabled()
+    // Rank every candidate by the rig's cached distance — the same number the
+    // distance LOD already reads, so this adds no measurement of its own. The
+    // scratch arrays are reused (hot-loop allocation rule); the sort is a few
+    // hundred numbers and stable-ordered by (distance, id) so equal distances
+    // cannot flap ranks between frames.
+    const cand = this.rankScratch
+    cand.length = 0
     if (avatarsOn) {
+      this.rankD2.clear()
       for (const ent of world.entities.values()) {
         const view = this.views[ent.defName]
         if (!view?.avatar || !view.rig) continue
-        if (this.instances.has(ent.id) || this.pending.has(ent.id)) continue
+        const d2 = this.rig.lodDist2Of(ent.id)
+        if (d2 > AVATAR_DROP_D2) continue
+        cand.push(ent.id)
+        this.rankD2.set(ent.id, d2)
+      }
+      cand.sort(this.rankCmp)
+      this.rankOf.clear()
+      for (let i = 0; i < cand.length; i++) this.rankOf.set(cand[i]!, i)
+
+      // First person jumps the queue entirely: it binds regardless of rank
+      // and outside the budget (one extra slot at most). It is the avatar the
+      // camera is inside — the eviction exemption below keeps it, and this is
+      // what admits it in the first place even when the budget is spoken for.
+      if (firstPersonEntity !== null && !this.instances.has(firstPersonEntity) && !this.pending.has(firstPersonEntity)) {
+        const fpEnt = world.entities.get(firstPersonEntity)
+        const fpView = fpEnt ? this.views[fpEnt.defName] : undefined
+        if (fpEnt && fpView?.avatar && this.rig.lodDist2Of(firstPersonEntity) <= AVATAR_KEEP_D2) {
+          this.pending.add(firstPersonEntity)
+          void this.bind(world, fpEnt, fpView.avatar)
+        }
+      }
+
+      let binds = 0
+      for (let i = 0; i < cand.length && binds < AVATAR_BINDS_PER_FRAME; i++) {
+        // Slots include in-flight binds, or a slow load would over-admit.
+        if (this.instances.size + this.pending.size >= AVATAR_MAX) break
+        const id = cand[i]!
+        if (this.instances.has(id) || this.pending.has(id)) continue
+        const ent = world.entities.get(id)
+        if (!ent) continue
         // The FAR side of the hysteresis: a body only takes a skin once it is
         // comfortably inside the keep radius, so one that is drifting around
         // the drop boundary does not bind, tear down and bind again.
-        if (this.rig.lodDist2Of(ent.id) > AVATAR_KEEP_D2) continue
-        this.pending.add(ent.id)
+        if (this.rig.lodDist2Of(id) > AVATAR_KEEP_D2) continue
+        const view = this.views[ent.defName]
+        if (!view?.avatar) continue
+        this.pending.add(id)
+        binds++
         void this.bind(world, ent, view.avatar)
       }
     }
@@ -861,7 +951,15 @@ export class AvatarSync {
       // …or too far away to be worth a skinned mesh. Dropping it is the same
       // teardown a despawn takes, and the prim rig underneath has been posed
       // the whole time — `replacedEntities` was the only thing hiding it.
-      if (!ent || !avatarsOn || this.rig.lodDist2Of(id) > AVATAR_DROP_D2) {
+      // Rank eviction rides the same teardown as distance: a bound body past
+      // `AVATAR_MAX + AVATAR_MAX_HYST` in the sorted candidates hands its skin
+      // to whoever pushed it out. The first-person body is exempt — it is the
+      // avatar the camera is inside, and its hands are the viewmodel.
+      const rank = this.rankOf.get(id)
+      const evicted =
+        id !== firstPersonEntity &&
+        (rank === undefined || rank >= AVATAR_MAX + AVATAR_MAX_HYST)
+      if (!ent || !avatarsOn || evicted || this.rig.lodDist2Of(id) > AVATAR_DROP_D2) {
         disposeAvatar(inst)
         inst.vrm.scene.removeFromParent()
         this.instances.delete(id)
