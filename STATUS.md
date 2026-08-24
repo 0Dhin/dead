@@ -61,14 +61,18 @@ already trails its commanded target by a **median 1.52 rad, peak 2.60** — the
 noise floor is the whole range, so no threshold separates a shove from spring
 lag. Recorded in code so nobody re-adds it.
 
-**The mixer path is still there.** Deleting it was attempted and REVERTED: it
-typechecked, passed 1,110 tests, bound 13 avatars, logged no console errors —
-and broke the game, every avatar in bind pose stacked at the origin with the
-real bodies invisible underneath. The live `retarget` is entangled with the
-dead path through `autoUpdateHumanBones` and raw-vs-normalized bone choice, and
-nothing in the suite covers which skeleton is actually driven. PLAN §3 carries
-the finding and the warning; the blocking question it was held on IS answered
-(the retarget does not want `retargetLibClip`/`libToHumanoid`).
+**The mixer path is gone** — 262 lines out of `render/avatar.ts`, on the second
+attempt. The first one broke the game and the cause is now diagnosed rather
+than guessed: `retarget` writes a VRM's NORMALIZED bones, the mesh is skinned
+to its RAW ones, and `autoUpdateHumanBones` is the only bridge between them.
+The rewrite set it false, so every write still happened and every normalized
+assertion still passed while the body froze in bind pose at the origin.
+
+What made the retry safe was building the detector FIRST. The fake VRM had no
+raw skeleton and no flag, so that branch never ran headlessly — which is how a
+broken build passed 1,110 tests. It models both now, and the detector was
+proved by reintroducing the exact shipped line and watching two independent
+tests go red before deleting anything.
 
 **Known gaps.** The clip viewer and the acting tier have been watched in the
 studio on this machine, and the game boots with its avatars driven and placed
