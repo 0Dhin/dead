@@ -315,6 +315,29 @@ export interface WorldJointOp {
 /** Ticks an entire held entity must sleep before release-to-neutral. */
 export const REST_RELEASE_TICKS = 30
 
+/**
+ * Below this many held non-fixed parts the island poll runs ungated, exactly
+ * as it always did (ADR 0045). The grid exists to spare a CRUSH its four
+ * hundred no-op contact queries; at rest the held set is a pawn and maybe a
+ * truck, and building an 11k-insert grid of the neutral far field to gate two
+ * queries would cost more than the queries. 32 parts is ~2 vehicles + a pawn
+ * — comfortably above anything solo play holds at rest, comfortably below the
+ * first wave of a crush.
+ */
+const ISLAND_DIRECT_MAX = 32
+/**
+ * Island-grid cell edge (m). Must comfortably exceed the widest COMMON
+ * contact reach (two ~1 m parts touching) so the 3x3 neighbourhood sweep is
+ * conservative for ordinary bodies; anything wider (a blueprint slab) widens
+ * the sweep itself via `neutralMaxHoriz`, so correctness never depends on
+ * this number — only the constant factor does.
+ */
+const ISLAND_CELL = 8
+/** Contact slack added to the sweep reach (m) — colliders touch at surfaces,
+ *  positions are centres, and prediction margins let pairs form slightly
+ *  before overlap. Generous because a false positive costs one query. */
+const ISLAND_SLOP = 0.5
+
 /** The kill floor: any dynamic body below this Y is parked in place — zero
  *  velocity, put to sleep. Worlds are finite and floors can be tunneled by
  *  fast debris (measured live: a crash-detached truck mirror at y = −4.6e6 m
@@ -1889,15 +1912,125 @@ export class SimWorld {
     this.cfg.onLocalTake?.(entityId)
   }
 
+  /**
+   * Island-poll gating (ADR 0045). The island take asks one question — "is a
+   * body I hold touching a NEUTRAL body?" — and it used to ask Rapier for the
+   * contact pairs of EVERY held awake body, every tick, to answer it. In a
+   * crush that is one wasm query per zombie per tick finding nothing, because
+   * the pile claimed itself within its first seconds and props at rest are
+   * asleep on the far side of the plaza: measured, 26 % of the crush-400 tick
+   * spent proving no take exists.
+   *
+   * The answer is knowable for almost nothing from the JS side: a take needs a
+   * neutral body WITHIN CONTACT REACH, so an occupancy grid of neutral parts
+   * (a Set of cell keys — no identities, no arrays) lets each held body skip
+   * the wasm query unless its neighbourhood is actually occupied. Conservative
+   * by construction: occupancy includes SLEEPING neutral bodies (a held body
+   * pushing a resting crate still polls and still takes, same tick as before),
+   * false cell-positives merely poll, and the sweep radius widens with the
+   * largest neutral part on the field so a big blueprint slab cannot hide
+   * outside a fixed window.
+   *
+   * TWO MODES, because the grid itself has a cost where it buys nothing. At
+   * rest the held set is a handful (the pawn, a possessed truck) while the
+   * neutral set is the whole far field — building the grid there is thousands
+   * of inserts to gate two queries. So below ISLAND_DIRECT_MAX held parts the
+   * pass polls exactly as it always did, and above it (a crush — the case
+   * that hurts) it pays the small grid to skip the large poll. Both modes take
+   * the same set of entities; the threshold only decides who does the walking.
+   */
+  private readonly islandCells = new Set<number>()
+
+  /** Reused census scratch — `authorityPass` runs every tick and a fresh
+   *  array per tick is exactly the allocation habit the hot loops ban. */
+  private readonly islandHeld: EntityInst[] = []
+  private readonly islandNeutral: EntityInst[] = []
+
+
   /** Per-tick holder-side duties: island takes spread, rested islands release. */
   private authorityPass(me: number): void {
+    // Census: who is mine, who is neutral, how many pollable parts do I hold.
+    const held = this.islandHeld
+    const neutral = this.islandNeutral
+    held.length = 0
+    neutral.length = 0
+    let heldParts = 0
+    let neutralParts = 0
     for (const ent of this.entities.values()) {
-      if (this.effectiveHolder(ent) !== me) continue
+      const holder = this.effectiveHolder(ent)
+      if (holder === me) {
+        held.push(ent)
+        heldParts += ent.partIds.size
+      } else if (holder === null) {
+        neutral.push(ent)
+        neutralParts += ent.partIds.size
+      }
+    }
 
+    // Grid mode: hash every non-fixed neutral part into coarse cells. Cell
+    // identity only — the poll that follows is what identifies WHO is there.
+    //
+    // BOTH sides of the trade gate it, because each mode's cost scales with a
+    // different population: the direct poll costs a wasm contact query per
+    // held AWAKE body (~11 µs each, measured), the grid costs a JS insert per
+    // NEUTRAL part (~0.1 µs). A crush is thousands held / nothing neutral —
+    // grid wins outright. Rest is a pawn held / the whole far field neutral —
+    // the grid there is eleven thousand inserts to gate two queries, measured
+    // as +41 % on rest-800 when the first version gated on held size alone.
+    // `neutralParts < heldParts` is deliberately coarse: with a ~100× per-item
+    // cost gap either mode is safely cheap anywhere near the boundary, and a
+    // half-claimed pile that starts direct flips to grid as the claims spread.
+    const useGrid = heldParts > ISLAND_DIRECT_MAX && neutralParts < heldParts
+    let neutralMaxHoriz = 0
+    if (useGrid) {
+      this.islandCells.clear()
+      for (const ent of neutral) {
+        for (const bodyId of ent.partIds.values()) {
+          const rec = this.bodies.get(bodyId)
+          if (!rec || rec.fixed) continue
+          const e = geomHalfExtents(rec.geom)
+          const horiz = e[0] > e[2] ? e[0] : e[2]
+          if (horiz > neutralMaxHoriz) neutralMaxHoriz = horiz
+          const cx = Math.floor(rec.currPos[0] / ISLAND_CELL)
+          const cz = Math.floor(rec.currPos[2] / ISLAND_CELL)
+          this.islandCells.add(((cx + 0x8000) << 16) | ((cz + 0x8000) & 0xffff))
+        }
+      }
+    }
+
+    // Nothing neutral on the whole field: the island section is a no-op for
+    // every held entity, so don't even walk their parts — the walk itself is
+    // a wasm `isSleeping` per part, and a crush holds six thousand parts.
+    const gridEmpty = useGrid && this.islandCells.size === 0
+
+    for (const ent of held) {
       // Island propagation: touching a neutral dynamic entity takes it.
-      for (const bodyId of ent.partIds.values()) {
+      // Skipped entirely in grid mode when the neighbourhood holds nothing
+      // takeable — the common tick of every crush. Order matters in the body
+      // loop: the occupancy sweep is pure JS and the sleep check is a wasm
+      // crossing, so the sweep goes first and the getter only runs for the
+      // rare body that actually stands near something takeable.
+      if (!gridEmpty) for (const bodyId of ent.partIds.values()) {
         const rec = this.bodies.get(bodyId)
-        if (!rec || rec.fixed || rec.rb.isSleeping()) continue
+        if (!rec || rec.fixed) continue
+        if (useGrid) {
+          const e = geomHalfExtents(rec.geom)
+          const reach = (e[0] > e[2] ? e[0] : e[2]) + neutralMaxHoriz + ISLAND_SLOP
+          const sweep = Math.ceil(reach / ISLAND_CELL)
+          const cx = Math.floor(rec.currPos[0] / ISLAND_CELL)
+          const cz = Math.floor(rec.currPos[2] / ISLAND_CELL)
+          let occupied = false
+          for (let gx = cx - sweep; gx <= cx + sweep && !occupied; gx++) {
+            for (let gz = cz - sweep; gz <= cz + sweep; gz++) {
+              if (this.islandCells.has(((gx + 0x8000) << 16) | ((gz + 0x8000) & 0xffff))) {
+                occupied = true
+                break
+              }
+            }
+          }
+          if (!occupied) continue
+        }
+        if (rec.rb.isSleeping()) continue
         for (let i = 0, n = rec.rb.numColliders(); i < n; i++) {
           this.world.contactPairsWith(rec.rb.collider(i), (other) => {
             const otherBodyId = this.colliderToBody.get(other.handle)

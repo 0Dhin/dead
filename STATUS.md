@@ -5,7 +5,70 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **The scan lines were ambient occlusion,
+**2026-08-24 (latest, branch `dhin`).** **The crush had grown a second wall,
+and it was authority bookkeeping about nothing.**
+
+Asked for: lots of zombies, smooth. The research pass re-profiled crush-400 and
+found the 2026-08-12 story obsolete — phase 1's peer grid really did remove the
+ball-query wall (40 % then, absent now), and behind it sat a NEW top bucket no
+document knew about: **`authorityPass` → `contactPairsWith`, 26 % inclusive**.
+The Fiedler island take ("a body I hold touching a neutral entity claims it")
+answered its question by polling Rapier for the contact pairs of every held
+awake body, every tick. A crush claims itself in its first seconds — the pile
+touches the pawn and the take spreads hop by hop — after which four hundred
+wasm queries per tick existed to prove nothing takeable remains. Scripts never
+cared: neutral scripts run on every replica by design.
+
+**Fixed by asking the JS side first (ADR 0045).** A census walk sorts entities
+into held/neutral, then either polls directly (small held set — rest) or hashes
+neutral parts into a Set of coarse cells and lets each held body skip the wasm
+query unless its neighbourhood is occupied (crush). Conservative by
+construction: sleeping neutrals occupy cells, the sweep widens with the largest
+neutral part, false positives cost one query, false negatives cannot happen.
+Same-sitting A/B, all four regime scenes:
+
+| scene | before | after | Δ |
+|---|---|---|---|
+| crush-400 | 17.45 | 11.86 | **−32 %** |
+| rest-800 | 16.50 | 15.78 | −4 % |
+| dynamic-200 | 8.30 | 7.69 | −7 % |
+| driving-200 | 6.30 | 6.21 | −1 % |
+
+The first version gated on held size alone and cost **rest-800 +41 %** — the
+shipped world at rest holds just over the threshold while its neutral far field
+is ~11k parts, so the grid was eleven thousand inserts to gate two queries.
+Both costs scale with different populations (~11 µs a poll, ~0.1 µs an insert),
+so both sides gate the mode now. That regression lived in one working tree for
+under an hour and is recorded because the shape will recur.
+
+`authority-island.test.ts` pins the gate from both modes with ballast-forced
+thresholds, cell-boundary and negative-quadrant keys, and a double-run hash.
+Post-fix profile: authorityPass is gone from the top buckets; a crush tick is
+now Rapier's step (~56 %) and zombie-brain rays (~33 %) — the named next
+levers (PLAN §4).
+
+**Also landed: update-range instance uploads** (horde-procgen §5a). The bone
+pool re-uploaded its whole buffer at CAPACITY every frame — 2 MiB/frame at
+horde 800 — to describe mostly unmoved rows. `frame()` now queues one merged
+span of the slots actually written; marking is `touch()`-only (a write that
+set `dirty` without widening the span would leave a stale row on the GPU — a
+body frozen mid-air, no error, no failing test), and the pool never clears
+ranges (the backend clears after upload; an invisible pool's pending rows must
+survive to its next visible frame). `pools-ranges.test.ts` pins span coverage,
+accumulation, the swap-release backfill and growth. **GPU-side effect
+unmeasured** — the bench has no GPU and the live sweep is still owed.
+
+The ray budget was deliberately NOT rushed: three ray species with different
+correctness stakes (gaze latency is feel, ground is slopes, wander is walls).
+It is queued in PLAN §4 with the measurement that motivates it.
+
+CONTENT restamped (`de0fbe81d13a8509` — engine sim changed, old solo replays refuse
+at the door by design). Not watched live: the browser window stayed hidden all
+session (`document.hidden`), so the frame-rate effect on screen is owed eyes.
+
+---
+
+**2026-08-24 (branch `dhin`).** **The scan lines were ambient occlusion,
 and the fix for them was pinned to a criterion that made it useless.**
 
 Reported as scan lines in the distance, mid-screen, with fog suspected. Measured

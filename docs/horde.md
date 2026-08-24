@@ -227,6 +227,27 @@ holds the positions — and it is a FEEL risk as much as a cost one: bodies at
 15 m are big enough that popping a doll behind another one may read. Wants
 eyes before code.
 
+### Re-measured 2026-08-24 — the crush's second wall, found and removed
+
+The 2026-08-12 profile above is now history twice over: phase 1 removed the
+ball-query wall it names, and a fresh crush-400 profile found what had been
+hiding behind it — **`authorityPass` → `contactPairsWith` at 26 % inclusive**,
+the Fiedler island take polling contact pairs of every held awake body every
+tick to prove a settled pile holds nothing takeable. Gated by a JS occupancy
+grid (ADR 0045); measured same-sitting:
+
+| scene | before | after | Δ |
+|---|---|---|---|
+| crush-400 | 17.45 | 11.86 | **−32 %** |
+| rest-800 | 16.50 | 15.78 | −4 % |
+| dynamic-200 | 8.30 | 7.69 | −7 % |
+| driving-200 | 6.30 | 6.21 | −1 % |
+
+What remains of a crush tick is Rapier's step (~56 %) and the zombie brains
+(~33 %, mostly rays: gaze hops, the per-think ground probe — ~200/tick at
+crush-400 — and wander wall probes). The ray budget is the named next lever
+(PLAN §4); the Rapier floor stays Phase 3's problem.
+
 ---
 
 ## Part 2 — What Left 4 Dead teaches

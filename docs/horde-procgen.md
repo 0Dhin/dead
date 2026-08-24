@@ -393,7 +393,7 @@ which.
 
 ## Part 5 — Two concrete leads, both verified in source, neither measured
 
-### 5a. The instance buffer re-uploads at full CAPACITY every frame
+### ~~5a. The instance buffer re-uploads at full CAPACITY every frame~~ — LANDED 2026-08-24 (`pools-ranges.test.ts`; GPU-side effect unmeasured, the live sweep is owed)
 
 Phase 5 made uploads *dirty-tracked per pool* (`pool.dirty`), which fixed the
 pools that never change. It did not help the one pool that matters: **every bone

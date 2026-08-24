@@ -416,7 +416,25 @@ ranked by what a player would notice, with the dependencies made explicit.
       cheap lever the 4 ms ceiling assumed; the post-mortem lives on the
       hibernate entry in `packages/body/src/doll.ts`. A future attempt
       starts by profiling Rapier's setEnabled itself, not with a flag.
-- [ ] **Update-range instance uploads** — measure before building
+- [x] **The island poll** — DONE (ADR 0045): the crush's second wall, found
+      by re-profiling after phase 1 removed the first. `authorityPass` polled
+      contact pairs of every held awake body every tick (26 % of crush-400);
+      now a JS occupancy grid of neutral parts gates the wasm, with a direct
+      mode where the held set is small. Same-sitting: crush-400 −32 %, no
+      scene regressed. The first gate (held size alone) cost rest-800 +41 %
+      for one working-tree commit — the both-sides rule is the lesson.
+- [x] **Update-range instance uploads** — DONE (`pools-ranges.test.ts`): one
+      merged span per pool per frame instead of the capacity-sized upload
+      (2 MiB/frame at horde 800). Span marking is `touch()`-only, ranges are
+      never cleared pool-side (the backend clears after upload — an invisible
+      pool's pending rows must survive). **GPU-side effect unmeasured** — the
+      bench has no GPU and the live sweep is still owed.
+- [ ] **The crush's ray budget** — the next sim lever, measured 2026-08-24:
+      after ADR 0045 the zombie brains are ~33 % of a crush tick, mostly rays
+      — gaze hops, the per-think ground probe (~200/tick at crush-400), and
+      wander wall probes. Three species with different correctness stakes
+      (sight latency is feel; ground is slopes/steps; wander is walls), so
+      this wants its own design pass and bench cycle, not a cap bolted on.
 - [ ] **Phase 2's two leftovers:** wanderers as sector COUNTS, and spawn
       visibility as a real occlusion test rather than a distance
 

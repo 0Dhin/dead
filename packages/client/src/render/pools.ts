@@ -117,6 +117,27 @@ interface Pool {
    *  buffer whether anything moved or not — the bone pool genuinely changes
    *  each frame, but a hidden-capsule pool never does. */
   dirty: boolean
+  /**
+   * The SLOT SPAN this frame's writes landed in, inclusive — what turns
+   * `needsUpdate` from "re-send the buffer" into "re-send these rows".
+   *
+   * With no update ranges, three uploads the whole array at CAPACITY, not
+   * `used` — `grow()` doubles capacity, so a 32k-capacity bone pool was
+   * 2 MiB per frame (~126 MiB/s at 60) to describe mostly bodies that had
+   * not moved (the far field re-poses on a 2/4-frame stride, and its parked
+   * doll parts skip their writes entirely). One merged span is deliberately
+   * coarse — the rig writes are clustered by acquisition order, and per-write
+   * ranges would hand the backend hundreds of `writeBuffer` calls instead.
+   *
+   * Marked ONLY through `touch()`, and that is load-bearing: a write that
+   * set `dirty` without widening the span would upload a range that misses
+   * its own edit, and the stale rows on the GPU would look like a body
+   * frozen mid-air — a visual bug with no error and no failing test. If a
+   * future site cannot name its slot, it must widen the span to `[0, used-1]`
+   * — do not invent a second flag.
+   */
+  dirtyMin: number
+  dirtyMax: number
   /** Buffer capacity. `mesh.count` is the DRAW count — frame() shrinks it to
    *  `used` every frame — so it must never be read back as capacity: doing
    *  so made every post-frame acquire look full and trigger a spurious
@@ -162,7 +183,7 @@ export class PrimPools {
     const loc = this.slotOf.get(bodyId)
     if (loc) {
       loc.pool.hidden--
-      loc.pool.dirty = true // the real pose must land again
+      this.touch(loc.pool, loc.slot) // the real pose must land again
     }
   }
 
@@ -236,7 +257,7 @@ export class PrimPools {
     const { pool, slot } = this.acquireSlot(rec.geom, rec.id, rec.color, custom)
     if (this.hiddenBodies.has(rec.id)) pool.hidden++
     this.writeMatrix(pool, slot, rec, 1)
-    pool.dirty = true
+    this.touch(pool, slot)
   }
 
   remove(rec: BodyRec): void {
@@ -269,7 +290,7 @@ export class PrimPools {
       this.slotOf.set(movedId, { pool, slot })
     }
     pool.used--
-    pool.dirty = true
+    this.touch(pool, slot)
     this.slotOf.delete(id)
   }
 
@@ -313,7 +334,7 @@ export class PrimPools {
     const loc = this.slotOf.get(vid)
     const geom = this.virtualGeom.get(vid)
     if (!loc || !geom) return
-    loc.pool.dirty = true
+    this.touch(loc.pool, loc.slot)
     if (hidden) {
       this.tMat.makeScale(0, 0, 0)
       loc.pool.mesh.setMatrixAt(loc.slot, this.tMat)
@@ -391,7 +412,7 @@ export class PrimPools {
         if (this.hiddenWritten.has(rec.id)) continue
         this.writeMatrix(loc.pool, loc.slot, rec, alpha)
         this.hiddenWritten.add(rec.id)
-        loc.pool.dirty = true
+        this.touch(loc.pool, loc.slot)
         rec.stillWritten = false // the zero write is not the real pose
         continue
       }
@@ -401,7 +422,7 @@ export class PrimPools {
         !this.rotOverrides.has(rec.id) && !this.scaleOverrides.has(rec.id)
       ) continue
       this.writeMatrix(loc.pool, loc.slot, rec, alpha)
-      loc.pool.dirty = true
+      this.touch(loc.pool, loc.slot)
       rec.stillWritten = rec.still > 0
     }
     for (const pool of this.pools.values()) {
@@ -409,8 +430,21 @@ export class PrimPools {
       // buffer, and a pool of parked hidden capsules never changes. The bone
       // pool changes every frame and pays as before.
       if (pool.dirty) {
+        // One merged span instead of the whole buffer (see `dirtyMin`). The
+        // backend clears the range list AFTER it uploads, so ranges added
+        // while a pool is invisible (it never renders, never uploads) simply
+        // accumulate and are all honoured at the next visible frame — never
+        // clear them here, or those pending rows are lost and the GPU keeps
+        // a stale pose. Accumulation is bounded: an invisible pool is one
+        // whose every body is hidden, and `hiddenWritten` latches those after
+        // a single zero-scale write.
+        if (pool.dirtyMax >= pool.dirtyMin) {
+          pool.mesh.instanceMatrix.addUpdateRange(pool.dirtyMin * 16, (pool.dirtyMax - pool.dirtyMin + 1) * 16)
+        }
         pool.mesh.instanceMatrix.needsUpdate = true
         pool.dirty = false
+        pool.dirtyMin = pool.capacity
+        pool.dirtyMax = -1
       }
       // Same discipline for the dissolve, and it matters more here than for
       // the matrices: nothing fades on the overwhelming majority of frames, so
@@ -497,6 +531,14 @@ export class PrimPools {
   }
   private scaleOverrides = new Map<number, [number, number, number]>()
 
+  /** Mark one slot's matrix as needing upload. The ONLY writer of `dirty` —
+   *  see `dirtyMin` for why the span and the flag must move together. */
+  private touch(pool: Pool, slot: number): void {
+    pool.dirty = true
+    if (slot < pool.dirtyMin) pool.dirtyMin = slot
+    if (slot > pool.dirtyMax) pool.dirtyMax = slot
+  }
+
   private writeMatrix(pool: Pool, slot: number, rec: BodyRec, alpha: number): void {
     if (this.hiddenBodies.has(rec.id)) {
       this.tMat.makeScale(0, 0, 0)
@@ -534,7 +576,7 @@ export class PrimPools {
     const fade = makeFadeAttribute(capacity)
     mesh.geometry.setAttribute('aFade', fade)
     this.scene.add(mesh)
-    return { mesh, used: 0, bodyIds: [], capacity, hidden: 0, dirty: true, fade, dirtyFade: false }
+    return { mesh, used: 0, bodyIds: [], capacity, hidden: 0, dirty: true, dirtyMin: 0, dirtyMax: -1, fade, dirtyFade: false }
   }
 
   private grow(key: string, pool: Pool): void {
@@ -562,6 +604,12 @@ export class PrimPools {
     pool.mesh.dispose()
     this.scene.add(bigger)
     pool.mesh = bigger
+    // The new attribute's update-range list starts empty, which is what a
+    // fresh buffer wants: creation uploads the whole array, and a stale span
+    // from the old attribute would partial-upload a buffer that needs all of
+    // it. The span restarts with the next write.
+    pool.dirtyMin = 0
+    pool.dirtyMax = -1
     // slotOf entries hold the pool object, not the mesh — nothing to rewire.
   }
 
