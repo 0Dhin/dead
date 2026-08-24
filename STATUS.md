@@ -5,7 +5,43 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **The budget was spending skins on
+**2026-08-24 (latest, branch `dhin`).** **The avatars are frozen out of the
+per-pass matrix walk, and the crowd endgame is designed.**
+
+Two pieces. First, THE FREEZE: every render pass of the world scene was
+recomposing every avatar node's matrices — including redoing work the pose
+loop had ALREADY done by hand (its target loop maintains `matrixWorld`
+explicitly). Avatar subtrees now carry `matrixAutoUpdate = false`, so a pass
+visit is two boolean checks, and one explicit recompose per POSED frame
+(after the springs) is the only full walk. The first attempt at this was
+deferred as holstered-pistol territory; the second look found the publish
+reads the loop's own matrices, never `getWorldPosition` — and the ONE implicit
+`updateMatrixWorld()` in the hips branch was the whole hazard.
+**`avatar.test.ts`'s pistol pin fired on exactly that line** when the freeze
+landed without the fix, which is the pin doing precisely what it was built
+for. Strided skip frames recompose nothing: stale-but-static matrices are
+what the renderer should keep drawing. All 33 avatar tests green; live delta
+owed (the window was in use — both probe attempts found `document.hidden`).
+
+Second, **ADR 0046 (PROPOSED): the crowd wears one draw** — the design for
+every zombie skinned at O(1) draw cost, captured while the derivations were
+fresh rather than implemented at the tail of a long session. The two facts
+that took real reading: the correction constants must come FROM `bind`
+(refactor `deriveCorrections` out; a second derivation against the raw rest
+basis is "a second retarget with its own basis to get wrong"), and
+normalized→raw is a constant right-multiply, so the whole crowd pose is one
+quat multiply per mapped joint: `rawWorldQ = fyWorldQ ∘ K_j`,
+`K_j = c_j ∘ rawRestWorldQ_j`. Parity gate: the hero path IS the reference —
+a crowd palette must match the hero body it would have been. Honest unknowns
+ranked, MToon `positionNode` override first; the §5a post-mortem is cited so
+the palette upload never touches attribute update ranges.
+
+Also: ADR 0045 was missing from the decisions index — caught here, both
+indexed.
+
+---
+
+**2026-08-24 (branch `dhin`).** **The budget was spending skins on
 zombies behind the camera.**
 
 The avatar budget's first live viewing came back within the hour: "some

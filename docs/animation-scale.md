@@ -425,13 +425,25 @@ visible crowd where 24 could not cover the field. Pinned by two more tests:
 budget-many bodies ahead at 20–25 m beat budget-many NEARER bodies behind,
 and a half-grace 180° flick tears nothing down.
 
-**A lead deliberately NOT taken here:** freezing avatar subtrees out of
-three's per-pass matrix recursion (compose once per posed frame; passes
-visit-only). Worth ~0.6 ms at this budget — but `matrixAutoUpdate = false`
-makes `getWorldPosition` compose from stale locals, and the attach-frame
-publish reads bone world transforms mid-pose. That is the exact class of the
-holstered-pistol bug (STATUS 2026-08-24), so it needs the publish ordering
-restructured first, not a flag.
+**The matrix freeze — LANDED, second look.** The first look deferred it as
+holstered-pistol territory; the second look found the pose loop ALREADY
+maintains its targets' matrices by hand and publishes attach frames from
+those, never from `getWorldPosition` — so the hazard was one implicit
+`updateMatrixWorld()` in the hips branch, and the pistol pin in
+`avatar.test.ts` fired on exactly that line the moment the freeze landed
+without it. Avatar subtrees now carry `matrixAutoUpdate = false`, the pose
+loop's hips branch composes explicitly, and one recompose per POSED frame
+after the springs replaces both three's per-pass recursion over every avatar
+node AND the renderer's re-doing of work the loop had already done. A strided
+skip frame recomposes nothing — its matrices are stale-but-static, which is
+what the renderer should keep drawing.
+
+The endgame past every budget is **ADR 0046 (proposed)** — the crowd tier as
+one instanced draw with palettes in a storage texture, every zombie skinned
+at O(1) draw cost. The derivations are captured there (the correction
+constants must come FROM `bind`, never re-derived; normalized→raw is the
+constant `K_j = c_j ∘ rawRestWorldQ_j`), along with the parity gate and the
+honest unknowns, MToon-override first among them.
 
 VRM near, prims far, crossing inside the fog — the same bind/teardown the
 Bodies switch uses, driven by distance instead of a setting.

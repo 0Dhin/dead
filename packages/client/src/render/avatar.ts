@@ -283,6 +283,10 @@ export const AVATAR_BUDGET = {
   bindsPerFrame: AVATAR_BINDS_PER_FRAME,
 } as const
 
+/** Hoisted for the per-frame frozen-subtree recompose — a fresh closure per
+ *  avatar per frame is the allocation the hot loops ban. */
+const refreshNode = (n: THREE.Object3D): void => n.updateMatrix()
+
 function destBone(vrm: VrmLike, hum: string): THREE.Object3D | null {
   return vrm.humanoid.getRawBoneNode?.(hum) ?? vrm.humanoid.getNormalizedBoneNode(hum)
 }
@@ -1108,6 +1112,13 @@ export class AvatarSync {
       if (hideArms) this.rig.avatarYieldedArms.add(id)
       else this.rig.avatarYieldedArms.delete(id)
       this.dissolve(ent, inst)
+      // The one recompose per posed frame (see the freeze note in `bind`).
+      // After `vrm.update` (springs moved raw bones) and the head/arm scale
+      // writes above — everything that mutates node transforms this frame has
+      // run. A strided skip frame changes no transforms, so its stale-but-
+      // static matrices are exactly what the renderer should keep drawing.
+      inst.vrm.scene.traverse(refreshNode)
+      inst.vrm.scene.updateMatrixWorld(true)
     }
   }
 
@@ -1568,7 +1579,26 @@ export class AvatarSync {
       yaw: Number.NaN,
       dissolve: null,
     })
+    // FROZEN OUT OF THE PER-PASS MATRIX RECURSION (2026-08-24). Three's
+    // `updateMatrixWorld` walk always VISITS every node, but with
+    // `matrixAutoUpdate` off and no dirty flags a visit is two boolean checks
+    // — the compose and the world multiply are skipped. The pose loop below
+    // already maintains its targets' matrices by hand, and `refreshFrozen`
+    // recomposes the whole subtree exactly once per POSED frame (after the
+    // springs, which move raw bones outside the target set) — so the extra
+    // world passes (shadow, volumetric) stop re-doing ~118 nodes × every
+    // avatar × every pass, and stop re-doing even the scene pass's copy of
+    // work the loop had already done.
+    //
+    // The attach-frame publish is untouched by construction: it reads the
+    // pose loop's own maintained `matrixWorld`, never `getWorldPosition` —
+    // which is what keeps this out of the holstered-pistol class of bug, and
+    // the pistol-offset pin in `avatar.test.ts` is the tripwire if that ever
+    // stops being true.
+    vrm.scene.traverse((n) => { n.matrixAutoUpdate = false })
     this.scene.add(vrm.scene)
+    vrm.scene.traverse((n) => n.updateMatrix())
+    vrm.scene.updateMatrixWorld(true)
 
     // Arm frustum culling, now that there is a sphere to point at the body.
     // `fitted` is the bind pose measured in WORLD units (the scale is already
@@ -1664,7 +1694,13 @@ export class AvatarSync {
         this.vA.y += inst.hipOffsetY * onLegs
         this.mA.copy(node.parent!.matrixWorld).invert()
         node.position.copy(this.vA.applyMatrix4(this.mA))
-        node.updateMatrixWorld()
+        // Explicit compose, not `updateMatrixWorld()`: the subtree is frozen
+        // (`matrixAutoUpdate` off — see `bind`), so the implicit call skips
+        // both the compose and the world multiply and the hip socket goes a
+        // frame stale — the EXACT holstered-pistol bug, and the pin below in
+        // avatar.test.ts fired the moment the freeze landed without this.
+        node.updateMatrix()
+        node.matrixWorld.multiplyMatrices(parent.matrixWorld, node.matrix)
       }
       // Publish the drawn frame for anything that attaches to this bone. The
       // node's world rotation is `faceFix ∘ primWorld ∘ c`, so undoing `c`
