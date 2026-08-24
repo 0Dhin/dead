@@ -90,9 +90,12 @@ example).
      wave spawns on one tick, so without the offset a crowd breathes in unison.
    - AIRBORNE rides **`ctx.vy`**: a fall can last any length of time, so
      neither a stride nor a clock describes it.
-   - A REACTION rides **its own physical envelope** (a landing's
-     compress/recover), which also keeps the game's timing when the clip's
-     authored timing is wrong for it.
+   - A REACTION rides **its own physical envelope** (`landT`/`landSev` for a
+     landing), which also keeps the game's timing when the clip's authored
+     timing is wrong for it — the pawn's landing is the worked example: the
+     clip bottoms ~0.3 s in at face value and the game compresses in 0.06 s,
+     so the map is piecewise time-warp, shape from the clip, timing from the
+     game (`content/pawn/pose-clips.view.ts`).
    - A one-shot ACT rides its own clock and exits on a **physical condition**,
      not a tick count.
 

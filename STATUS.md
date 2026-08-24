@@ -40,6 +40,67 @@ silent in half the body. The reference is stated instead (source rest ↔ the
 doll's T-pose), and the real check is that every limb points where the source
 points it. The doc has been corrected.
 
+**The pawn's whole jump is authored** (`content/pawn/pose-clips.view.ts`) —
+takeoff, air and landing, each on its honest driver, all at content altitude so
+the goldens never move. The ASCENT plays `jumpStart`'s extension→tuck arc
+driven by vy against the pawn's own JUMP_VELOCITY (imported — one definition);
+the EARLY FALL holds `jumpLoop`'s tuck, released as the fall speeds up so the
+procedural landing reach returns before a landing can register. Both air clips
+were REJECTED at first measurement and earned their way back used surgically —
+the rejection was for replacing `airTargets` wholesale, and the apex plus the
+fast-fall reach stay procedural because those parts are genuinely better. The
+APEX is deliberately nobody's: both clips fade to zero near vy 0, so the sim's
+own APEX_HANG beat keeps the procedural tuck — and the apex-silence test
+caught the fall tuck ramping in during the hang (a third visible at |vy| 0.3)
+and moved its ramp clear. Running jumps keep the directional stride leap: the
+clips fade with ground speed so a strafe jump still reads as a sideways vault.
+`PoseClipCtx.airborne` became `mode: 'ground' | 'air' | 'hover'` — a hover is
+also off the ground, and an air clip over the hover pose was the bug the
+boolean could not express.
+
+The second feel pass, all three complaints measured before touching anything:
+the LEGS still pumped (riding the clip to its −131° tuck meant an 80° unfold
+across the apex, then a refold for the fall) — the legs now play ONLY the
+push-off, a crouch-flash at the launch instant sweeping to extension, then hand
+to the procedural curve, and the fall never touches them; live, the shin makes
+ONE reversal per jump (the push-off itself) where it made several. The
+crouch-flash doubles as the ANTICIPATION beat the forward jump lacked, and the
+spine still gathers at every speed. The ARMS went too far behind (−74° at
+launch, the procedural throw, golden-pinned) — tempered in content instead: a
+fixed lerp toward a mild ready-raise, peak backswing −0.82 rad from −1.07,
+which preserves monotonicity so the flap cannot return.
+
+The first FLAP, found by feel and fixed by measurement: clip arms reversed direction
+FOUR times across one jump — every phase handoff swung them 0.3–0.4 rad against
+the procedural air arms, which read as flapping wings. The air clips drive legs
+and spine only now (`ClipToRigOpts.armW`/`legW`); the procedural arm curve is
+monotone in vy and cannot reverse. Verified live: 0 arm reversals, and the one
+shin reversal left is the authored extension→gather itself. The FORWARD jump's
+share is the spine: the bank holds no real run-leap clip (`ninjaJump*` is a
+−160° somersault tuck, `airDive` near-static), so the clip's direction-agnostic
+takeoff curl now plays at every speed while the legs still yield to the
+directional stride leap.
+
+The LANDING half, from the previous pass: Only
+the landing: measured, `jumpLoop` is a flat spine and a ±7° knee against
+`airTargets`' vy-blended phases and apex tuck, and `jumpStart`'s push-off has no
+anticipation window to play in (the sim applies jump velocity instantly). The
+clip's authored compress is ~0.3 s — mud, five times the game's — so it is
+TIME-WARPED: the game keeps its 0.06 s snap and the clip contributes its shape
+(knee to −119°, spine curl, the recovery arm swing). Severity-scaled off the
+rig's own SOFT→HARD ramp, which also means light hops get NO clip — a normal
+jump lands under `SOFT_VY` and never fires a landing event, which is the
+procedural absorb's job and stays it. The wield passes run after the seam, so
+an armed pawn's weapon arm is re-claimed by its mount and the landing plays
+legs-and-body — no gating needed. Content altitude, so all three golden suites
+are untouched (`golden-parity` builds its live pawn from `pawnView()`, not from
+`content/pawn/`). Watched in the studio: touchdown to deepest in 0.05 s, arm
+swing peaking at +1.05 rad through the recovery, handed back by 0.46 s.
+`PoseClipSource.stride` became OPTIONAL — a reaction clip must not hijack the
+distance a gait covers per cycle, and the pawn is the case that forced the
+split. `landT`/`landSev`/`airborne` joined `PoseClipCtx` with their first
+reader, per the rule.
+
 **A swiping zombie was playing the friendly wave emote.** `AnimAction.WAVE` is
 `1` and the zombie fired `triggerAnim(1)` for its landed swipe; the rig looks an
 action id up in a SHARED stock table, so the strike drew the wave over itself.
