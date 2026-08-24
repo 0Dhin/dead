@@ -1725,7 +1725,7 @@ exports[`golden pose > matches the accepted look at every sampled beat 2`] = `
   "air": "a467ba1d",
   "crouch-walk": "9f105683",
   "idle": "b8721f8b",
-  "landed": "ac9fbdf2",
+  "landed": "344bffe9",
   "run": "f6baf4da",
   "settle": "4d833788",
   "sprint": "3540ce65",

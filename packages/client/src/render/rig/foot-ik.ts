@@ -109,6 +109,32 @@ export function footPlant(
     if (u < foot.prevU) foot.released = false // new cycle
     foot.prevU = u
 
+    // FIRST FRAME BACK UNDER THE IK — and the reason a running landing used to
+    // kick one leg straight out. `hasTarget` is cleared whenever the IK lets go
+    // (airborne, seated, ragdolling, far — the `wantIK` reset in rig.ts), and
+    // everything this foot remembers about its swing is then from BEFORE the
+    // gap: `lift` is a world point the body has since flown metres away from,
+    // and `swingFrom` can sit AHEAD of `u`, which takes the swing's smoothstep
+    // negative and EXTRAPOLATES the target away from the ground point instead
+    // of interpolating toward it. Either way the solve is handed a target far
+    // outside the leg's reach, clamps to it, and draws one locked leg pointing
+    // at nothing — measured at 8.7 m of over-reach on a running drop from 14 m,
+    // against 0.085 m for a healthy stride, and held for 10–25 frames.
+    // So the swing restarts from where the foot IS: the last drawn ankle, which
+    // is a real position, costs no raycast, and (with `s` starting at 0) makes
+    // the first IK target the pose the air left behind — no pop to blend away.
+    if (!foot.hasTarget) {
+      const drawn = inst.posed ? inst.boneWorld.get(`foot${side}`) : undefined
+      if (drawn !== undefined) {
+        const e = drawn.elements
+        foot.lift.set(e[12], e[13] - ANKLE_H * inst.body.leg, e[14])
+      } else {
+        foot.lift.set(hipX, groundFallbackY, hipZ) // never drawn yet — the capsule's own floor
+      }
+      foot.swingFrom = u
+      foot.released = false
+    }
+
     if (moving) {
       foot.stepT = -1
       const inStance = u < stanceFrac && !foot.released
