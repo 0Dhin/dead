@@ -29,8 +29,8 @@ const runFracFor = (speed: number, sp: Anchors = ZOMBIE_SPEEDS.zombie): number =
 
 /** A posed frame's worth of facts, defaulting to a mid-walk moving body. */
 type Mode = 'ground' | 'air' | 'hover'
-const ctx = (o: Partial<{ phase: number; idleT: number; runFrac: number; speed: number; crouch: number; wield: number; mode: Mode; vy: number; landT: number; landSev: number; id: number }> = {}) =>
-  ({ phase: 1.0, idleT: 0, runFrac: 0, speed: 1.0, crouch: 0, wield: 0, mode: 'ground' as Mode, vy: 0, landT: 99, landSev: 0, id: 3, ...o })
+const ctx = (o: Partial<{ phase: number; idleT: number; runFrac: number; speed: number; crouch: number; wield: number; groundDist: number; mode: Mode; vy: number; landT: number; landSev: number; id: number }> = {}) =>
+  ({ phase: 1.0, idleT: 0, runFrac: 0, speed: 1.0, crouch: 0, wield: 0, groundDist: 1, mode: 'ground' as Mode, vy: 0, landT: 99, landSev: 0, id: 3, ...o })
 
 describe('the walk each zombie gets', () => {
   it('uses BOTH clips, split roughly evenly across ids', () => {

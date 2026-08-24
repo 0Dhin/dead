@@ -294,6 +294,21 @@ export interface PoseClipCtx {
    */
   wield: number
   /**
+   * Metres of clear air below the body's CENTRE, or `Infinity` when the probe
+   * finds nothing (`FALL_RAY` is 7 body heights).
+   *
+   * The driver a fall needs and `vy` cannot be. Vertical speed saturates about
+   * half a second into any drop — a body 60 m up and a body 2 m up report the
+   * same number — so a pose that wants to brace for an impact has to be told
+   * one is coming. Distance rather than time-to-impact on purpose: the ray is
+   * what the renderer actually measured, and `dist / |vy|` is content's to
+   * compute with whatever pacing it wants, the same way `landT` hands over
+   * seconds and lets content state its own envelope.
+   *
+   * The SOLE sits a capsule-half below this; subtract it if that matters.
+   */
+  groundDist: number
+  /**
    * Which pose the state dispatch wrote this frame. One discriminant rather
    * than accumulating booleans, because the distinctions carry gates:
    * a landing clip must not play while `air` (a bunny-hop would drag its

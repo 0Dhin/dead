@@ -81,6 +81,17 @@ export const PATH_MIN_SPEED = 0.6
 export const BANK_LEAD = 0.22
 export const GROUND_RAY = 1.35 // grounded probe length from the body center (bottom at 0.875)
 export const GROUNDED_DIST = 1.05 // …counts as grounded within this
+/**
+ * …and how far an AIRBORNE body looks instead (body heights).
+ *
+ * Long enough to brace at the speeds a long fall reaches: 9 body heights is
+ * 15.75 m, which at the 28 m/s of a 60 m drop is 0.56 s of warning — enough for
+ * a 0.45 s anticipation to play out rather than being clipped by the probe's
+ * own reach, which 7 heights (0.43 s) was. Short enough to stay cheap: it is the same ray the ground probe already casts every posed
+ * frame, only extended while there is nothing under the feet, and a raycast
+ * returns its first hit — so `grounded` is bit-identical either way.
+ */
+export const FALL_RAY = 9
 export const HOVER_VY = 1.5 // airborne with |vy| below this long enough = flying
 export const HOVER_AFTER = 0.45 // long enough that a held jump's apex hang can't trigger it
 // --- Landing absorb. A two-phase envelope (fast compress → eased recover with

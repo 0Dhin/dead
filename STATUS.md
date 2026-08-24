@@ -5,7 +5,51 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-25, later still (latest, branch `dhin`).** **The pawn declares that
+**2026-08-26 (latest, branch `dhin`).** **A long fall stops being one frozen
+pose, and learns that the ground is coming.**
+
+Measured first, and the measurement is the whole story: a 60 m drop drew **one
+pose for 170 straight frames**. `airTargets` saturates its fall weight at
+`vy = −6`, which arrives half a second into any drop, so from there down every
+bone is identical — and the pose it holds is the JUMP's throw: arms 43° BEHIND
+the body and 24° out, elbows bent 29°, legs 11° FORWARD, head 30° down. Right
+for the beat after a leap, wrong for the two and a half seconds after that.
+
+`airDive` (17 frames, ~12 KB) is the opposite shape and the right one: arms
+level and 38° out, elbows straight, legs trailing 22° back, head up. It ramps in
+on `|vy|` — the honest measure of how long a fall has been going on, since it
+keeps growing long after `airTargets` stopped listening — over a band that a hop
+never reaches. Measured after: **2.5 m and 5 m falls are untouched**, 12 m leans
+in partway, 60 m commits.
+
+**And the driver that was missing: `PoseClipCtx.groundDist`.** A pose that wants
+to brace for an impact has to know one is coming, and `vy` cannot say — it
+reports the same number 60 m up and 2 m up. The rig already casts a down-ray
+every posed frame for `grounded`; while airborne it now casts it `FALL_RAY`
+(9 body heights, 15.75 m) instead and publishes the distance. That costs one
+already-existing raycast and cannot change `grounded`, which compares the hit
+against its own threshold either way — a raycast returns its FIRST hit, so
+nothing inside the short range moves. The goldens confirm it: unchanged.
+
+Content states the pacing in SECONDS to impact (`dist / |vy|`), not metres,
+because the same 4 m is 0.14 s at 28 m/s and 0.66 s at 6. The dive hands back to
+the landing reach between 0.45 s and 0.18 s out. Measured on a 60 m drop: a
+smooth ten-frame handover finishing 0.13 s before touchdown.
+
+**Reviewed the session's work while here, and found one miss of my own.** The
+hover stance and its flight tip both pose the CHEST, and a weapon is seated in
+it — the gait and crouch stances stand down on `wield` and the hover did not.
+The gun suites do not fly, so nothing would have reported the muzzle swinging
+with a flight lean. Fixed and pinned. Everything else checked out: `AnimState.FLY`
+reaches no move (`moveFrame` tests membership, so a sixth value simply matches
+nothing), the debug label resolves it by name, and the pawn's vault/wallrun/
+ledge paths all return before the fly branch publishes.
+
+**Not looked at on real hardware.**
+
+---
+
+**2026-08-25, later still (branch `dhin`).** **The pawn declares that
 it is flying, so a hover no longer has to be guessed at from physics.**
 
 Reported as "entering the hover looks real bad — our legs spread out and our

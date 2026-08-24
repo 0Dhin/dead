@@ -34,7 +34,7 @@ import {
   DOLL_ARM_BONES, FP_ARM_BONES, FP_SUPPORT_BONES, GAIT_CROUCH, GAIT_RUN, GAIT_WALK, GROUNDED_DIST, GROUND_RAY,
   HAND_OPEN, HAND_PISTOL, HAND_POINT, HAND_RELAX,
   HOVER_AFTER, HOVER_POSE, HOVER_VY, IDLE_BREAK_DUR, IDLE_BREAK_MAX,
-  IDLE_BREAK_MIN, LAND_DIP, LAND_DIP_HARD,
+  FALL_RAY, IDLE_BREAK_MIN, LAND_DIP, LAND_DIP_HARD,
   LAUNCH_DUR,
   LAND_COMPRESS, LAND_RECOVER, LAND_HAND_SEV, LAND_HAND_FWD, LAND_HAND_SIDE, SOFT_VY, HARD_VY, landAbsorb,
   ARM_MIN_D, MIDLINE_HAND, MIDLINE_HAND_MOUNTED,
@@ -253,6 +253,7 @@ const poseClipCtx = (
   airborne: boolean, hovering: boolean, vy: number,
 ): PoseClipCtx => ({
   phase: inst.phase, idleT: inst.idle, runFrac, speed, crouch: inst.crouch, wield: inst.wieldBlend,
+  groundDist: inst.groundDist,
   mode: hovering ? 'hover' : airborne ? 'air' : 'ground', vy,
   landT: inst.land.clock, landSev: inst.land.sev, id,
 })
@@ -1116,11 +1117,23 @@ export class RigRenderer {
       inst.groundAge--
       grounded = inst.groundedCache
     } else {
-      const groundRay = GROUND_RAY * inst.body.height
-      const ray = world.raycast([rec.currPos[0], rec.currPos[1], rec.currPos[2]], [0, -1, 0], groundRay, ent.id, undefined, {
+      // FALLING BODIES PROBE FURTHER, on the same ray. A pose that wants to
+      // brace for an impact needs to know one is coming, and `vy` cannot say:
+      // it saturates half a second into any fall, so a body 60 m up and a body
+      // 2 m up are the same number. The DISTANCE is the honest driver, and it
+      // costs nothing extra to ask for — this ray is already cast every posed
+      // frame, and lengthening it cannot change `grounded`, which compares the
+      // hit distance against its own threshold either way (a raycast returns
+      // the FIRST hit, so nothing inside the short range moves).
+      const reach = inst.groundedCache ? GROUND_RAY : FALL_RAY
+      const ray = world.raycast([rec.currPos[0], rec.currPos[1], rec.currPos[2]], [0, -1, 0], reach * inst.body.height, ent.id, undefined, {
         excludeSensors: true, // ghosted pawns parked at mounts are not floors
       })
       grounded = ray !== null && ray.distance <= GROUNDED_DIST * inst.body.height
+      // Metres of clear air below the body CENTRE, or Infinity past the probe.
+      // The sole sits `capsuleHalf` under that, which is content's to subtract
+      // if it cares — this stays the raw measurement.
+      inst.groundDist = ray !== null ? ray.distance : Infinity
       inst.groundedCache = grounded
       inst.groundAge = inst.far ? GROUND_RECHECK : 0
     }

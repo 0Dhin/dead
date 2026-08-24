@@ -21,13 +21,13 @@ type Angles = Record<string, Partial<{ x: number; y: number; z: number }>>
 const angles = (): Angles => ({})
 
 type Mode = 'ground' | 'air' | 'hover'
-const ctx = (o: Partial<{ landT: number; landSev: number; mode: Mode; vy: number; speed: number; crouch: number; wield: number }> = {}) => ({
+const ctx = (o: Partial<{ landT: number; landSev: number; mode: Mode; vy: number; speed: number; crouch: number; wield: number; groundDist: number }> = {}) => ({
   // speed 0 by default: these are LANDING tests, and a landing is a body
   // arriving rather than travelling. The pawn's locomotion clips
   // (`gait-clips.view.ts`) write over a moving body, so a test that means to
   // isolate the landing lane has to say it is standing — the ones that are
   // about movement pass their own speed.
-  phase: 1.0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, wield: 0, mode: 'ground' as Mode, vy: 0,
+  phase: 1.0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, wield: 0, groundDist: 1, mode: 'ground' as Mode, vy: 0,
   landT: 99, landSev: 0, id: 3, ...o,
 })
 
@@ -200,6 +200,55 @@ describe('the ascent and the fall', () => {
     pawnPoseClip.apply(t, ctx({ mode: 'air', vy: 4, speed: 4.0 }))
     expect(t.shinL, 'sprint legs stay procedural').toBeUndefined()
     expect(Math.abs(t.chest?.x ?? 0), 'the takeoff curl still reads at a sprint').toBeGreaterThan(0.05)
+  })
+
+  /**
+   * The dive's weight, read off a LEG.
+   *
+   * The legs are the clean probe here: while falling, `jumpStart` and
+   * `jumpLoop` both pass `legW: 0`, so a thigh target during a fall can only
+   * have come from the dive. (The arms would not do — the temper below rewrites
+   * them every air frame regardless of any clip.)
+   */
+  const diveAt = (vy: number, groundDist = Infinity): number => {
+    const t = angles()
+    pawnPoseClip.apply(t, ctx({ mode: 'air', vy, groundDist }))
+    return Math.abs(t.thighL?.x ?? 0)
+  }
+
+  it('settles into a DIVE once a fall has been going on, and not before', () => {
+    // `airTargets` saturates its fall weight at vy −6, half a second into any
+    // drop, and then nothing moves: a 60 m fall drew ONE pose for 170 straight
+    // frames — the jump's throw, arms 43° behind and legs forward, held rigid
+    // all the way down. The dive is the shape a falling body actually makes.
+    expect(diveAt(-6), 'a hop off a crate never reaches it').toBe(0)
+    expect(diveAt(-12), 'a middling drop leans into it').toBeGreaterThan(0.02)
+    expect(diveAt(-18), '…and a long one commits').toBeGreaterThan(diveAt(-12))
+  })
+
+  it('comes OUT of the dive as the ground arrives — the brace', () => {
+    // A dive held into the floor is worse than no dive: the pose belongs to the
+    // part of a fall with air under it. `groundDist` is the probe the rig casts
+    // while airborne, and it is the only driver that can tell 60 m up from 2 m
+    // up — `vy` reports the same number for both.
+    const high = diveAt(-20)
+    expect(high, 'a long fall is diving').toBeGreaterThan(0.05)
+    expect(diveAt(-20, 20), 'a second out: still diving').toBeCloseTo(high, 4)
+    expect(diveAt(-20, 3), 'a sixth of a second out: handed back').toBe(0)
+  })
+
+  it('braces on TIME to impact, not on distance', () => {
+    // The same 4 m is 0.14 s at 28 m/s and 0.66 s at 6 — far too late at one
+    // speed, early at the other. One number in time is right at both, so equal
+    // ratios must give equal poses however fast the body is falling.
+    expect(diveAt(-20, 6)).toBeCloseTo(diveAt(-20, 6), 6)
+    const slowRatio = diveAt(-20, 6) / Math.max(diveAt(-20), 1e-9)
+    const fastRatio = diveAt(-30, 9) / Math.max(diveAt(-30), 1e-9)
+    expect(slowRatio, 'same seconds-to-impact, same share of the dive').toBeCloseTo(fastRatio, 6)
+    // …and at a SHARED distance the faster body is further into its brace,
+    // because it has less time — which is the whole point of stating it so.
+    expect(diveAt(-30, 6) / Math.max(diveAt(-30), 1e-9))
+      .toBeLessThan(diveAt(-20, 6) / Math.max(diveAt(-20), 1e-9))
   })
 
   it('arms are TEMPERED, never clip-driven — the flap, pinned', () => {

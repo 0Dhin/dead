@@ -124,6 +124,49 @@ const FALL_HOLD_P = 0.3 // mid-hold, the steadiest frames of the clip
 // under it. The procedural reach it was protecting arrives on its own.
 const AIR_AUTHORITY = 0.7 // the procedural air pose reads through underneath
 
+// ── THE LONG FALL ──────────────────────────────────────────────────────────
+/**
+ * `airDive` — the body of a fall that has been going on a while.
+ *
+ * MEASURED, and the measurement is why this exists. `airTargets` saturates its
+ * fall weight at `vy = −6`, which arrives half a second into any drop, and
+ * nothing moves after that: a 60 m fall draws ONE pose for 170 straight frames.
+ * The pose it holds is the jump's throw — arms 43° BEHIND the body and 24° out,
+ * elbows bent 29°, legs 11° FORWARD, head 30° down — which is right for the
+ * beat after a leap and wrong for everything past it.
+ *
+ * The dive is the opposite shape: arms level and 38° OUT, elbows straight, legs
+ * trailing 22° back, head up. That is what a body falling through air does, and
+ * it is what makes a long descent read as a fall rather than as a dropped
+ * mannequin.
+ *
+ * DRIVEN BY vy, the honest measure of "how long has this been going on" — it
+ * keeps growing long after `airTargets` stopped listening. The band starts well
+ * past a hop: at −8 you have fallen about 3 m, at −16 about 13, so a jump off a
+ * crate never reaches it and a drop off the platform settles into it.
+ */
+const DIVE_IN_VY = 8 // |vy| where the dive starts to take the body…
+const DIVE_FULL_VY = 16 // …and where it owns as much of it as it ever will
+/** Short of 1 for the usual reason: the procedural air pose underneath carries
+ *  the directional stride leap and the bank, and this is a posture over it. */
+const DIVE_AUTHORITY = 0.75
+
+/**
+ * …and the BRACE that takes it back as the ground arrives.
+ *
+ * A dive held into the floor is worse than no dive at all: the pose belongs to
+ * the part of a fall with air underneath it. So it hands back to `airTargets`'
+ * landing reach — legs down, arms out — on `groundDist`, the probe the rig
+ * casts while airborne.
+ *
+ * Stated in SECONDS to impact rather than in metres, because that is what a
+ * body anticipating a landing is actually reacting to: `dist / |vy|`. At 28 m/s
+ * a 4 m warning is 0.14 s and far too late; at 6 m/s the same 4 m is 0.66 s and
+ * early enough to look deliberate. One number in time is right at both.
+ */
+const BRACE_S = 0.45 // seconds to impact where the dive starts giving way…
+const BRACE_DONE_S = 0.18 // …and where the landing reach has it back outright
+
 // ── the arms, softened rather than driven ──────────────────────────────────
 // The procedural throw sweeps the arms to −74° behind at launch (airTargets:
 // −0.55 − 0.8a), which read as too far back. That curve is golden-pinned
@@ -183,6 +226,14 @@ function applyAir(t: Angles, c: PoseClipCtx): void {
   // apex grows a small version of the same rock this file exists to remove.
   const wFall = (AIR_AUTHORITY * toFall) / (1 - wRise)
   applyClipToRig(t, CLIPS.jumpLoop!, FALL_HOLD_P, wFall, { armW: 0, legW: 0 })
+  // …and past a hop, the WHOLE body settles into the dive — arms, legs and all,
+  // because the air is the one place a clip's legs actually draw (the foot IK
+  // owns them the moment there is ground under the feet). It gives way again as
+  // the ground arrives, so the landing reach is back before the reach is needed.
+  const fall = -c.vy
+  const impact = c.groundDist / Math.max(fall, 0.001)
+  const dive = band(fall, DIVE_IN_VY, DIVE_FULL_VY) * band(impact, BRACE_DONE_S, BRACE_S)
+  if (dive > 0.001) applyClipToRig(t, CLIPS.airDive!, 0.5, DIVE_AUTHORITY * dive)
   // The arm temper, every air frame regardless of clip weight — see ARM_SOFTEN.
   for (const bone of ['armL', 'armR'] as const) {
     const e = t[bone]

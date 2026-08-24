@@ -125,6 +125,14 @@ const WANTED = [
   'VRM|CrouchIdleLoop@70',
   // The hover pose (`Fly (dev)`), which is a static table today.
   'VRM|LevitateIdle@48',
+  // The body of a LONG fall (`pawn/pose-clips.view.ts`). Measured against what
+  // `airTargets` draws at full fall — arms 43° BEHIND and 24° out, elbows bent
+  // 29°, legs 11° FORWARD, head 30° down, all of it the jump's throw held
+  // rigid for the whole descent — this is the opposite shape and the right one:
+  // arms level and 38° out, elbows straight, legs trailing 22° back, head up.
+  // A hold rather than a motion (6° of drift across its 0.67 s), which is what
+  // a settled fall is; the drift a long one needs is content's, not the clip's.
+  'VRM|AirDive@16',
 ] as const
 
 /**

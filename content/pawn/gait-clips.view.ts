@@ -211,10 +211,17 @@ function applyStance(t: Angles, clip: typeof CROUCH, clock: number, rate: number
 
 /** The hover stance, plus what a hover in motion does about the motion. */
 export function applyHoverClip(t: Angles, c: PoseClipCtx): void {
-  applyStance(t, HOVER, c.idleT, HOVER_RATE, HOVER_AUTHORITY)
-  const fly = band(c.speed, FLY_STILL, FLY_REF)
+  // The same stand-down the ground stances take, and for the identical reason:
+  // both the stance and the flight tip below pose the CHEST, and a held weapon
+  // is seated in it (ADR 0024). A flier with a gun keeps the framework's own
+  // `HOVER_POSE` — which the mount has always coexisted with — and gives up the
+  // authored layer on top of it rather than swinging the muzzle with a lean.
+  const free = 1 - c.wield
+  if (free <= 0.01) return
+  applyStance(t, HOVER, c.idleT, HOVER_RATE, free * HOVER_AUTHORITY)
+  const fly = free * band(c.speed, FLY_STILL, FLY_REF)
   // Climb/dive is signed, so it is a clamp rather than a band.
-  const climb = Math.max(-1, Math.min(1, c.vy / FLY_CLIMB_REF))
+  const climb = free * Math.max(-1, Math.min(1, c.vy / FLY_CLIMB_REF))
   if (fly < 0.01 && climb > -0.01 && climb < 0.01) return
   // Added to the stance rather than blended with it: this is a lean the body
   // takes ON TOP of the pose it is holding, not a different pose.

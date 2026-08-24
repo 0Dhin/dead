@@ -23,10 +23,10 @@ type Mode = 'ground' | 'air' | 'hover'
 const ctx = (
   o: Partial<{
     phase: number; idleT: number; runFrac: number; speed: number
-    crouch: number; wield: number; mode: Mode; vy: number; landT: number; landSev: number; id: number
+    crouch: number; wield: number; groundDist: number; mode: Mode; vy: number; landT: number; landSev: number; id: number
   }> = {},
 ) => ({
-  phase: 1.0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, wield: 0,
+  phase: 1.0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, wield: 0, groundDist: 1,
   mode: 'ground' as Mode, vy: 0, landT: 99, landSev: 0, id: 3, ...o,
 })
 
@@ -205,5 +205,21 @@ describe('the hover, and what a hover in motion does about the motion', () => {
     expect(up, 'a climb lifts the gaze').toBeGreaterThan(0.2)
     expect(down, 'a dive drops it').toBeLessThan(-0.2)
     expect(up).toBeCloseTo(-down, 6)
+  })
+
+  it('stands down for a weapon, like every other stance that poses a torso', () => {
+    // Caught in review rather than by a failing suite: the gun tests do not
+    // fly, so nothing would have reported a muzzle swinging with a flight lean.
+    // The stance AND the tip both pose the chest, and a weapon is seated in it.
+    const armed = angles()
+    pawnPoseClip.apply(armed, ctx({ mode: 'hover', speed: 8, vy: 4, wield: 1 }))
+    expect(Object.keys(armed).length, 'an armed flier keeps the framework pose').toBe(0)
+    // …and it eases, so drawing a weapon mid-flight is not a snap.
+    const half = angles()
+    pawnPoseClip.apply(half, ctx({ mode: 'hover', speed: 8, wield: 0.5 }))
+    const free = angles()
+    pawnPoseClip.apply(free, ctx({ mode: 'hover', speed: 8 }))
+    expect(Math.abs(half.chest!.x!)).toBeLessThan(Math.abs(free.chest!.x!))
+    expect(Math.abs(half.chest!.x!)).toBeGreaterThan(0)
   })
 })
