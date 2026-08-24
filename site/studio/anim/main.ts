@@ -129,6 +129,16 @@ followBtn.addEventListener('click', () => {
   orbit.follow = !orbit.follow
   followBtn.classList.toggle('on', orbit.follow)
 })
+// Avatars are a REBUILD (see `Transport.avatars`), so this reloads rather than
+// toggling a flag — and reloads into the same scenario, because losing your
+// place every time you want to check a pose on the real skin would make the
+// switch cost more than it is worth.
+$('avatars').addEventListener('click', () => {
+  transport.avatars = !transport.avatars
+  $('avatars').classList.toggle('on', transport.avatars)
+  const at = transport.tick
+  void transport.load(transport.scenario.name).then(() => transport.seek(at))
+})
 $('first').addEventListener('click', () => { pause(); void transport.seek(0) })
 $('last').addEventListener('click', () => { pause(); void transport.seek(transport.scenario.ticks) })
 $('prev').addEventListener('click', () => { pause(); void transport.seek(transport.tick - 1) })
@@ -198,6 +208,11 @@ const frame = (now: number): void => {
   const dt = Math.min(0.1, (now - last) / 1000)
   last = now
   transport.advance(dt)
+  // A skin binds asynchronously and the stage only advances while playing, so
+  // a paused editor would sit next to a VRM that finished loading with nothing
+  // left to attach it — the body stuck as prims at exactly the tick somebody
+  // scrubbed to in order to look at it.
+  if (!transport.playing) transport.stage?.refreshSkins(dt)
   if (!transport.playing) playBtn.textContent = '▶'
   scrub.value = String(transport.tick)
   const stage = transport.stage

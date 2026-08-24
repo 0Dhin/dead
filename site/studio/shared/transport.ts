@@ -35,6 +35,16 @@ export class Transport {
    *  replay, not dozens. */
   private seeking = false
   private queued: number | null = null
+  /**
+   * Bind VRM skins, as the game does.
+   *
+   * A REBUILD, not a per-frame flag: `AvatarSync` is constructed with the
+   * stage and binds at spawn, so flipping this reloads the scenario. Worth the
+   * reload — the studio drawing boxes while the game draws avatars is the
+   * single biggest gap between what this tool shows and what ships, and every
+   * judgement made here inherits it.
+   */
+  avatars = false
 
   /**
    * Called after every stepped or REPLAYED tick. Anything the editor wants to
@@ -53,7 +63,7 @@ export class Transport {
     while (this.seeking) await new Promise((r) => setTimeout(r, 0))
     this.stage?.dispose()
     this.scenario = next
-    this.stage = await buildStage(next, this.scene, studioPack())
+    this.stage = await buildStage(next, this.scene, studioPack(), { avatars: this.avatars })
     this.tick = 0
     this.acc = 0
     this.onLoad?.(next)
@@ -110,7 +120,7 @@ export class Transport {
 }
 
 /** The scenario picker, grouped. Shared so every editor lists them the same. */
-export const GROUPS = ['Ground', 'Air', 'Climb', 'Rides', 'Gear', 'Actions', 'Knockdown'] as const
+export const GROUPS = ['Ground', 'Air', 'Climb', 'Rides', 'Gear', 'Actions', 'Knockdown', 'Creatures'] as const
 
 export function fillScenarioSelect(sel: HTMLSelectElement): void {
   for (const group of GROUPS) {
