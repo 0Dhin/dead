@@ -33,6 +33,7 @@ import type { ZombieSpeedRow } from './speeds'
 import attack1Url from './attack1.mp3?url'
 import deathUrl from './death.mp3?url'
 import hurtUrl from './hurt.mp3?url'
+import { zombieGaitClip } from './clip-gait.view'
 
 /** The flinch block (ids 8..31) — one hurt sound answers any of them. */
 const FLINCH_IDS = Array.from({ length: 24 }, (_, i) => AnimAction.FLINCH_BASE + i)
@@ -258,6 +259,13 @@ export function zombieView(skin: ZombieSkin): ViewDef {
       // = walk, lurch = run. The chase reads as a full run through the same
       // machine; the sim still owns how fast it actually goes.
       gait: { walk: skin.speeds.SHAMBLE_SPEED, run: skin.speeds.LURCH_SPEED },
+      // …and the SHAMBLE itself is authored: a baked clip, one of two picked
+      // by entity id, blended over the generated gait and fading out as the
+      // chase builds (`clip-gait.view.ts`). The generator stays underneath —
+      // this is an overlay, not a replacement — which is what keeps the foot
+      // IK, the doll blend, the flinch overlays and the swipe all working on
+      // a body whose legs are being driven by a clip.
+      gaitClip: zombieGaitClip,
       bones: {
         ...base.rig!.bones,
         eyeL: { ...base.rig!.bones.eyeL, color: skin.eyeColor },
