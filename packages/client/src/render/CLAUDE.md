@@ -96,8 +96,13 @@ this file's citations are ancestors' unless said otherwise).
   write-out. A whole-body movement state is a module in `rig/states/` with
   its instance memory as ONE sub-object on `RigInst`; always-on body
   language is a pure writer in `rig/overlays.ts`; a new locomotion pose goes
-  in `rig/poses.ts`, an emote/one-shot in `rig/actions.ts` + `rig/clips.ts`,
-  tuning in `rig/tuning.ts` — never a new inline block in `pose()`.
+  in `rig/poses.ts`, tuning in `rig/tuning.ts` — never a new inline block in
+  `pose()`. **A one-shot for a CREATURE does not go here at all**: content
+  registers it on `RigDef.actions` keyed by the def's own id, built with
+  `bakedAction` off a baked clip (`content/clips/`, recipe in
+  docs/animation.md). `rig/actions.ts` + `rig/clips.ts` are the STOCK set and
+  the older euler format — the pawn's wave lives there because it is
+  golden-pinned, not because it is the pattern to copy.
 
 ## Adding a movement state (the recipe — schizo ADR 0009)
 
@@ -157,8 +162,10 @@ the byte-identity guarantee and why a default pawn allocates nothing),
 body language: crouch/momentum/land/recoil/flinch/aim/wall-avoid/wall-brace —
 flinch decodes the action lane's FLINCH block, combat HIT-2 — rigs WITH
 `RigDef.doll` tracks skip this FK flinch for the driver's physical blend),
-`actions.ts` (triggered one-shot registry — emotes), `clips.ts`
-(keyframed clip data). Then `pools.ts` (instanced prim draw; per-def custom-material pools are
+`actions.ts` (the STOCK triggered one-shots — a def's own live on
+`RigDef.actions` and are consulted first; a rigged def's ids belong in the
+reserved 32-up range, because a low id here collides with these), `clips.ts`
+(the older hand-authored euler clip format — prefer baked tables). Then `pools.ts` (instanced prim draw; per-def custom-material pools are
 the schizo ADR 0016 seam — `ViewDef.partMaterial` extends it per PART so tyres/rims
 take their own material without repainting the hull; `overrideRot`/
 `overrideScale`, read in `writeMatrix`, are the render-only spin + world-axis

@@ -40,6 +40,35 @@ silent in half the body. The reference is stated instead (source rest ↔ the
 doll's T-pose), and the real check is that every limb points where the source
 points it. The doc has been corrected.
 
+**A swiping zombie was playing the friendly wave emote.** `AnimAction.WAVE` is
+`1` and the zombie fired `triggerAnim(1)` for its landed swipe; the rig looks an
+action id up in a SHARED stock table, so the strike drew the wave over itself.
+The id space is per-def by design — that is why two guns both call their shot
+`1` — but a RIGGED def also hits the stock table, and the zombie was the one
+entity that was both rigged and using low ids. The pawn had it right with
+`ACTION_EQUIP = 32`. Zombie actions live at 32/33/34 now, pinned.
+
+**The clip system moved to `content/clips/`** and its drawn half is shared. The
+conversion was four unexported functions inside the zombie's gait file, which
+was the copy-paste waiting to happen the moment a second consumer wanted one;
+`clip-gait.view.ts` is 360 → 274 lines and holds only policy. `RigDef.gaitClip`
+became `poseClip`, called ONCE after the state dispatch instead of once per
+branch — so a new state needs no new hook. `RigDef.actions` lets content
+register triggered poses, and `bakedAction` builds one off a baked table, which
+retires `rig/clips.ts`'s euler format for everything new.
+
+**The zombie yells when it first sees you** — the beat that had no body
+language. `zombieYell` is the biggest motion in the bank (39° spine, 36° arm)
+and it rides the REPLICATED anim lane rather than a script clock, because a
+drawn pose driven from script state plays on the hub and nowhere else. An
+overlay at 0.7 authority and cut to 1.2 s from its authored 3.71 s: measured
+live, spine −54° → −71° at peak → back, ending exactly on time.
+
+**The recipe is written down** (docs/animation.md): pick the lane, pick what
+drives `p` — distance for locomotion, wall clock for idles, `vy` for airborne, a
+physical envelope for reactions, a replicated trigger for acts — band on
+`runFrac` not m/s, blend over never replace, and measure the clip first.
+
 **The zombie shamble is an authored clip.** Two of them — `zombieWalk` and
 `zombieWalk2` — picked per body by entity id, blended OVER the procedural gait
 rather than replacing it, and faded out as a chase builds. Blending over is
