@@ -1,6 +1,6 @@
 # Authored motion and the horde — how they coexist, and in what order
 
-*Plan, 2026-08-23. **Phases 1, 2 and 4 have landed; 0, 3 and 5 have not** —
+*Plan, 2026-08-23. **Phases 1, 2 and 4 have landed, and 3 is most of the way — the bake carries a rest pose, the retarget is in and pinned, and a clip viewer at `/studio/clip/` shows all 116; what is left of 3 is driving the muscles. Phases 0 and 5 have not started** —
 each phase in §5 says which. §1 is what we have, measured; §2 is the one idea
 the rest hangs off; §3–4 are the design; §6 is what must not break. Every
 number names where it came from, and an estimate says so.*
@@ -314,14 +314,62 @@ worth building before the consumer that needs it:
 - **No allocation.** Per animated joint per body per tick at horde scale; the
   horde work already paid for this lesson once in `setVirtual`'s array form.
 
-**What is left is the part that needs eyes: the retarget.** The table's bones
-are the source skeleton's (`upper_arm.L`, `lower_leg.R`); the doll has twelve
-joints with their own rest orientation. Mapping one onto the other is a fixed
-per-bone basis change, and getting it wrong produces poses that pass every
-headless assertion and are visibly wrong on screen. It wants the studio
-(`site/studio/anim/`) and a person, not another test. The check that makes it
-falsifiable: pushing the SOURCE REST through the mapping must land on the
-doll's `REST` — if the basis change is right, rest maps to rest.
+~~**What is left is the part that needs eyes: the retarget.**~~ **LANDED
+2026-08-23** — `content/creatures/clip-retarget.ts`, pinned by
+`site/test/clip-retarget.test.ts`, watchable in `/studio/clip/`.
+
+It needed the bake to grow a **`CLIP_REST` block** first. A track holds a
+bone's absolute local rotation stated in its own BIND frame, and 23 of the 24
+bones rest in non-trivial ones (`upper_leg.L` at ~180° about X, `shoulder.L` a
+full axis permutation) — so a table without the bind pose is un-retargetable in
+principle, not merely unfinished. That is where this phase had stalled.
+
+⚠ **The check this section used to propose is WRONG, and following it produces
+arms a quarter-turn out.** It read: *"pushing the SOURCE REST through the
+mapping must land on the doll's `REST` — if the basis change is right, rest maps
+to rest."* That only holds when both skeletons rest in the same SHAPE. Measured,
+they do not: the source rests in a **T-pose** (`upper_arm.L` points along +X)
+and the doll rests **arms-down**. Legs and spine agree, arms are 90° apart, so
+the error is silent in half the body — the first implementation shipped it and
+only a limb-direction check caught it (agreement 0.05 where 1.0 is exact).
+
+A delta needs a shared reference, so the reference is stated: **source rest ↔
+the doll's T-pose**, derived from the source's own measured rest rather than
+typed as 90°, which carries the arms' real 2.7° droop and the legs' 3.7° splay
+for free. The invariant is `source rest → the doll's T-pose, exactly`, and the
+real check is the one a rest-to-rest identity could never give: **every limb
+points where the source points it, across a whole clip**.
+
+**Phase 3 is DONE.** The swipe acts out through the muscles
+(`content/creatures/zombie-brain.ts`, pinned by
+`site/test/zombie-swipe-clip.test.ts`): `zombieScratch` retargeted onto the
+doll's arm targets, blended over the authored reach pose, and cut by a physical
+condition. Watchable at `/studio/anim/` → Creatures → `zombie swipe` and
+`zombie swipe, shoved`. Goldens unmoved — the pawn is untouched.
+
+Three findings the build turned up that no assertion asked for:
+
+- **`zombieScratch` exceeds the doll's cones** — its lunge commands the spine
+  well past ±0.5 rad (`spine`, `neck`, `hipR` all clamp). The clip will act out
+  much flatter than it reads raw. The viewer tints an over-limit joint so this
+  reads as the doll being honest rather than as a broken mapping.
+- **A foot is not a limb that hangs.** Deriving its reference from a −Y hang
+  direction pinned the ankle at exactly its +0.5 limit — a silently clamped
+  joint, which looks like a stiff ankle rather than an error.
+- **A deviation cut cannot work here, and that is measured.** The obvious way
+  to make "shoved out of it" physical is to compare the arm's actual angle
+  against the commanded one. On a FREE, unobstructed swing that difference is
+  already **median 1.52 rad, peak 2.60** (857 samples) — the muscles are
+  springs with finite gain and the clip is fast. Any threshold below that cuts
+  every swipe (at 0.9 rad the swing died after six ticks); any above it is past
+  what a shove would add. The doll's own state flags are the honest signal: a
+  hit heavy enough to interrupt a swing sets them via `dollStagger`/`dollCrash`.
+
+**A clock measures WALL ticks, not think ticks.** The swipe clock initially sat
+after the horde LOD's early return, so a zombie thinking every 2nd or 4th tick
+stretched a 108-tick swing to 192. This is the same bug phase 1 fixed one layer
+up for spring bones ("a strided avatar handed one frame of dt for four frames of
+travel swings at quarter speed") — worth naming as a class, not an incident.
 
 The scratch, as an authored `Pose` timeline `qNlerp`'d over `drivePose()`'s
 result and written to the motors — the shape `doll.ts` already uses for clutch
@@ -330,6 +378,11 @@ and brace (grab is the other shape: an absolute target that overrides it). Exit 
 This is **content altitude**: `@schizo/body` exports `track`, `applyPose` and
 `drivePose`, and `zombie-brain.ts:413` already calls `driveDoll` itself with the
 ordering contract documented.
+
+⚠ **The dead mixer path is NOT deleted.** Removing it was attempted and
+reverted — see PLAN §3. It is unreachable, and it is also entangled with the
+live retarget through `autoUpdateHumanBones`; a green suite does not prove the
+separation.
 
 **Done:** a zombie's swipe can be shoved out of, visibly. Deviation from the
 commanded path is detectable (the get-up's `|v − commanded|`, `getup.md` §16).
@@ -372,6 +425,61 @@ has to remember.
 identically in a static shot (verified), but the real test is walking toward a
 crowd and watching for a pop, which needs pointer lock and a focused window.
 The dissolve is already there if it does pop.
+
+### ~~Phase 3 — the acting tier~~ — **LANDED 2026-08-23** *(see above)*
+
+### ~~The drawn tier — an authored WALK~~ — **LANDED 2026-08-23**
+
+The zombie shamble is a baked clip: `content/creatures/clip-gait.view.ts`,
+pinned by `site/test/clip-gait.test.ts`, watchable at `/studio/anim/` →
+Creatures → `zombie walk`.
+
+**It blends OVER the generator, never instead of it.** The clip writes the same
+euler targets everything downstream reads, so the foot IK, the flinch overlays,
+the action lane, the doll blend and the swipe all keep working on a body whose
+legs are clip-driven. That is the same "overlay, don't seize" rule the action
+lane follows and the reason the old mixer path could not be made to work.
+
+**Two clips, picked by entity id** — `zombieWalk` and `zombieWalk2` — using the
+irrational-multiple trick `gaitSigOf` already uses, so a spawn wave does not
+stripe. `signature` keeps its continuous per-body phase/stride/limp on top of
+that: measured on two adjacent ids, stride 1.45 m vs 1.87 m, phase 1.48 rad vs
+5.37, limp −0.187 vs +0.037. Two clips × continuous variation reads as a crowd;
+either alone reads as copies.
+
+**`zombieWalkFwdLoop` is deliberately unused.** Measured, its feet strike 0.12
+of a cycle apart instead of half a cycle — a drag, not an alternating walk, and
+the foot IK has no correct footfall to plant on.
+
+Three things that had to be right, each measured rather than guessed:
+
+- **Sample on PHASE, not on time.** `inst.phase` is distance-driven
+  (`speed·dt·2π / stride`), so a clip sampled on it cannot slide. Each clip
+  declares its own metres-per-cycle (`GaitClipSource.stride`) to make the lock
+  exact. Verified live: ground per gait cycle matches the declared stride ×
+  signature.
+- **The footfall must meet the IK's schedule.** `foot-ik.ts` plants on "L
+  strikes at phase π/2, R half a cycle later". `zombieWalk` really strikes at
+  0.34 and `zombieWalk2` at 0.29, so each declares its strike and the sampler
+  shifts by the difference.
+- **The drawn rig takes the pose UNCLAMPED.** The clip→rig path reuses
+  `retargetToDoll`, which clamps hinges to the doll's anatomical cones — and
+  that was NOT inert: `zombieWalk`'s ankle reaches 0.483 against a 0.5 limit,
+  so the drawn toe-off was being flattened by a constraint that belongs to a
+  physics body. `retargetToDoll(..., false)` for the drawing, clamped for the
+  doll, both halves pinned.
+
+**The clip fades out as the chase builds** (1 at ≤1.4 m/s, 0 by 2.8). An
+authored walk is authored at one speed — `zombieWalk` is ≈1.1 m/s, which is
+`SHAMBLE_SPEED` almost exactly — and a walk played three times over reads as a
+sped-up walk, not a run. The generator is speed-adaptive by construction, so
+the chase stays its.
+
+**The goldens caught a real one here.** The first attempt refactored the stride
+expression into a shape that was algebraically identical and NOT bit-identical
+— IEEE multiplication is not associative, so factoring `tune.strideScale` inside
+the lerp rounds differently. The no-clip branch is now the original expression
+character for character.
 
 ### Phase 5 — the crowd tier · *only if Phase 0 says so*
 

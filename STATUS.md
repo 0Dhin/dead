@@ -5,7 +5,82 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-23 (latest, branch `dhin`).** **The game has modes, bodies are a
+**2026-08-23 (latest, branch `dhin`).** **Authored motion reaches a body
+through the muscles, and there is a tool for looking at it.**
+
+**The bake keeps the bind pose.** A clip track holds a bone's absolute local
+rotation stated in its OWN bind frame, and 23 of the 24 bones rest in
+non-trivial ones (`upper_leg.L` ~180° about X, `shoulder.L` a full axis
+permutation) — so the old table was un-retargetable *in principle*, not merely
+unfinished. `CLIP_REST` fixes that. The root channel (`hips`) is now held out of
+`tracks` structurally, so no consumer can pose a joint with it by accident
+(ADR 0004). Two bugs fell out: `root` is a childless SIBLING of `hips`, not the
+skeleton root; and the key function silently collapsed
+`IdleTalkingLoop@70`/`@88` into one entry, baking 116 clips into 115.
+
+**Two studio tools now, not one.** `/studio/clip/` is new: the whole bank on its
+own skeleton, source beside the retargeted doll, 116 clips grouped and
+filterable, ✓ marking the 12 that ship. Joints commanded past their cone are
+tinted and named — which is how we know `zombieScratch` asks the spine for far
+more than its ±0.5 rad. `/studio/anim/` grew an **avatars** toggle (VRM skins,
+as the game draws) and a **Creatures** group staging a real zombie.
+
+**Shipped 3 clips (94 KB); 116 surveyed** to a gitignored studio-only table.
+Surveying and shipping are different questions: `content/` is sim domain and
+inside the CONTENT stamp, so a clip nothing reads weights the stamp forever.
+The shipped table briefly held twelve, nine of which had no reader — 224 KB of
+motion nothing could play. Trimmed to the three a consumer actually reads
+(the scratch and the two walks); the survey is where the other 113 live.
+
+**The retarget is derived, not authored** (`content/creatures/clip-retarget.ts`).
+⚠ `docs/animation-scale.md`'s own stated check — "rest maps to rest" — is WRONG
+for this pair and produces arms a quarter-turn out: the source rests in a
+**T-pose**, the doll rests **arms-down**. Legs and spine agree, so the error is
+silent in half the body. The reference is stated instead (source rest ↔ the
+doll's T-pose), and the real check is that every limb points where the source
+points it. The doc has been corrected.
+
+**The zombie shamble is an authored clip.** Two of them — `zombieWalk` and
+`zombieWalk2` — picked per body by entity id, blended OVER the procedural gait
+rather than replacing it, and faded out as a chase builds. Blending over is
+what keeps the foot IK, the flinch overlays, the doll blend and the swipe all
+working on clip-driven legs. Sampled on the rig's DISTANCE-driven phase so the
+feet cannot slide, each clip declaring its own metres-per-cycle and its own
+heel-strike point (the foot IK plants on a fixed schedule and a clip that
+strikes elsewhere plants a foot that is still swinging). Verified live: two
+adjacent ids walk with strides 1.45 m and 1.87 m, phases 1.48 and 5.37 rad, and
+opposite limps. `/studio/anim/` → Creatures → `zombie walk`.
+
+**The swipe acts out.** `zombieScratch` drives the zombie's arm motors over the
+authored reach pose and is cut by a physical condition — ragdoll, stagger,
+clutch. A mixer cannot be interrupted; this can. Watchable at Creatures →
+`zombie swipe, shoved`.
+
+**A deviation cut was built, measured, and removed.** On a free swing the arm
+already trails its commanded target by a **median 1.52 rad, peak 2.60** — the
+noise floor is the whole range, so no threshold separates a shove from spring
+lag. Recorded in code so nobody re-adds it.
+
+**The mixer path is still there.** Deleting it was attempted and REVERTED: it
+typechecked, passed 1,110 tests, bound 13 avatars, logged no console errors —
+and broke the game, every avatar in bind pose stacked at the origin with the
+real bodies invisible underneath. The live `retarget` is entangled with the
+dead path through `autoUpdateHumanBones` and raw-vs-normalized bone choice, and
+nothing in the suite covers which skeleton is actually driven. PLAN §3 carries
+the finding and the warning; the blocking question it was held on IS answered
+(the retarget does not want `retargetLibClip`/`libToHumanoid`).
+
+**Known gaps.** The clip viewer and the acting tier have been watched in the
+studio on this machine, and the game boots with its avatars driven and placed
+(player hips tracking its body, 9 bodies replaced at `?mode=sandbox&horde=8`) — but
+the swipe has NOT been felt in gameplay at speed, and feel is not a thing tests
+answer. `zombieScratch` exceeds the doll's spine cone, so it acts out flatter
+than it reads raw; whether that is acceptable is an eye question. Phases 0 and 5
+of `docs/animation-scale.md` are untouched.
+
+---
+
+**2026-08-23, earlier (branch `dhin`).** **The game has modes, bodies are a
 switch, and the avatar finally has an LOD.**
 
 **Modes.** A mode owns the POPULATION layer and declares which HUD it wants

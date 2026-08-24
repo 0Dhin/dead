@@ -252,8 +252,28 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       want into key tables (308 KB against the 6.9 MB GLB) and point muscles,
       the rig and a GPU tier at the same data.
       → [docs/animation-scale.md](docs/animation-scale.md)
-- [ ] **The zombie scratch animation can never play** (found 2026-08-23 in
-      review; shipped in `00e6746`). `driveClips` is gated on `clipped`, which
+- [ ] **Delete the unreachable mixer path** (~150 lines: `driveClips`,
+      `fadeTo`, `bindClips`, `clipOwnsPose`, `retargetLibClip`,
+      `libToHumanoid`, `rotationOnlyClip`, `clipFootPlant`, the `attackClips`
+      def field). **The blocking question is now ANSWERED**: the bake's
+      retarget does NOT want `retargetLibClip`/`libToHumanoid` — it works off
+      the baked table's own `CLIP_REST` block, not off three.js clips. The
+      scratch itself no longer needs the mixer at all; it reaches the body
+      through the MUSCLES (`content/creatures/clip-retarget.ts` +
+      `zombie-brain.ts`, pinned by `site/test/zombie-swipe-clip.test.ts`).
+
+      ⚠ **ATTEMPTED 2026-08-23 AND REVERTED — read this before retrying.** The
+      deletion typechecked, passed all 1,110 tests, bound 13 avatars and logged
+      no console errors, and still **broke the game**: every avatar rendered in
+      bind pose stacked at the world origin, with the real bodies invisible
+      because `replacedEntities` had already suppressed their prims. The
+      surviving `retarget` path is entangled with the deleted one through
+      `autoUpdateHumanBones` and `destBone`'s raw-vs-normalized choice, and
+      neither the type system nor the suite covers which skeleton is actually
+      driven. **A retry needs eyes on a posed body at every step, not test
+      counts** — that is what the first attempt trusted and it is exactly what
+      does not catch this.
+      (found 2026-08-23 in review; shipped in `00e6746`). `driveClips` is gated on `clipped`, which
       requires `attackLive`, which requires `inst.playing === 'attack'` — and
       that is set ONLY inside `driveClips`. The state cannot bootstrap, and the
       else-branch resets `playing` every frame. So `VRM|ZombieScratch` never

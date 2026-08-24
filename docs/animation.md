@@ -51,6 +51,17 @@ choice of SURFACE over that posed skeleton — the bones' own prims, or an
 `avatar` (a VRM draped over it) — plus tuning overrides. (A third backend, a
 welded procedural `skin`, was removed with the body-shape work — schizo ADR 0025.)
 
+**Authored motion** (2026-08-23) enters at two of these layers, never as a
+fourth: a baked key table (`content/creatures/clip-table.ts`,
+docs/animation-scale.md) is sampled and retargeted, then either written to the
+doll's MOTORS (sim — the zombie's swipe, interruptible by physics) or blended
+over the generated gait through `RigDef.gaitClip` (render — the zombie's walk).
+Both are OVERLAYS on the machine already described; neither replaces the
+driver, which is why foot IK, the doll blend, the overlays and the action lane
+keep working underneath. A clip that OWNED the drawn pose was tried and
+removed — that is what `pose: 'custom'` would be, and it is the wrong shape for
+a humanoid.
+
 **Sim side**: the `AnimState`/`AnimFlags` enum is the fixed HUMANOID
 contract (ADR 0008) — the shared vocabulary of the humanoid pawn (which
 sets it) and the humanoid rig (which reads it to pose). A NON-humanoid
