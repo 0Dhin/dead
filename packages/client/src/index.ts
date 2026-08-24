@@ -12,6 +12,18 @@ export { DefaultCameraRig } from './render/default-camera'
 export { OrbitCamera, CameraJuice, WALLRUN_CAM_ROLL } from './render/camera'
 export { DefaultHud } from './ui/default-hud'
 export { DomHud, readSetting, readSettingIndex, writeSetting } from './ui/hud'
+// The frame-rate cap (ADR 0043). The key and the ladder are exported because
+// content declares the menu row against them and `site/main.ts` writes the
+// same key from `?fps=` — one definition, three readers, which is what stops a
+// URL toggle and a settings row becoming two settings.
+export {
+  FrameGate,
+  FPS_CAPS,
+  FPS_CAP_DEFAULT_INDEX,
+  FPS_CAP_LABELS,
+  FPS_CAP_SETTING_KEY,
+  frameCapHz,
+} from './frame-cap'
 export { ToolController } from './tools/tool'
 export type { Tool, ToolActions } from './tools/tool'
 export { grabTool } from './tools/grab'

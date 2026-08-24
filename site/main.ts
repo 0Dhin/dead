@@ -1,4 +1,11 @@
-import { AVATARS_SETTING_KEY, createSchizoApp, readSettingIndex, writeSetting } from '@schizo/client'
+import {
+  AVATARS_SETTING_KEY,
+  FPS_CAPS,
+  FPS_CAP_SETTING_KEY,
+  createSchizoApp,
+  readSettingIndex,
+  writeSetting,
+} from '@schizo/client'
 import { normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/engine'
 import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
 import { bootstrap, camera, defs, hud, hudExtra, setHudPolicy, views } from './manifest.client'
@@ -114,6 +121,37 @@ const avatarsParam = q.get('avatars')
 if (avatarsParam === 'off' || avatarsParam === 'on') {
   writeSetting(AVATARS_SETTING_KEY, avatarsParam === 'off' ? '1' : '0')
   console.log(`[schizo] bodies: ${avatarsParam === 'off' ? 'prims' : 'avatars'} (?avatars)`)
+}
+
+// --- FRAME RATE: how often the app is allowed to draw (ADR 0043).
+//   ?fps=60               → cap at 60
+//   ?fps=off  /  ?fps=0   → the display's own rate
+// Written THROUGH to the key Settings → Graphics → Frame Rate drives, the same
+// shape `?gfx` and `?avatars` use, so a link and the menu cannot disagree. Only
+// values the ladder offers are honoured: the cap is a stored INDEX, and a page
+// that wrote an arbitrary Hz would leave the menu showing a pick that is not
+// the one running.
+//
+// `?fps=off` is the setting a perf sweep is taken at: a capped loop idles, and
+// an idling loop's `gpuMs` is not a measurement of anything (docs/performance.md).
+//
+// The empty check is not defensive noise: `Number('')` is **0**, which is a
+// VALID entry on this ladder (Display) — so a bare `?fps` would silently pick
+// it. Same trap `readSettingIndex` documents, in a new place.
+const fpsParam = q.get('fps')?.trim()
+if (fpsParam) {
+  const hz = fpsParam === 'off' ? 0 : Number(fpsParam)
+  // `indexOf` answers "is it on the ladder" and "which entry" at once, and
+  // returns -1 for `Number('sixty')` — NaN is never strictly equal to itself,
+  // so junk cannot match an entry.
+  const i = FPS_CAPS.indexOf(hz)
+  if (i >= 0) {
+    writeSetting(FPS_CAP_SETTING_KEY, String(i))
+    console.log(`[schizo] frame rate: ${hz === 0 ? 'display' : `${hz} cap`} (?fps)`)
+  } else {
+    const offered = FPS_CAPS.filter((h) => h > 0).join(', ')
+    console.warn(`[schizo] ?fps=${fpsParam} is not on the ladder (${offered}, or off) — ignored`)
+  }
 }
 
 // --- Dev toggle: drape a DIFFERENT VRM over the pawn to test the retarget.

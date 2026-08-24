@@ -5,7 +5,66 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-27 (latest, branch `dhin`).** **A holstered pistol was one frame of
+**2026-08-24 (latest, branch `dhin`).** **The frame rate is a player's
+setting now, and the naive way to write it loses a fifth of it.**
+
+Asked for because the game runs *too fast* on a strong machine — which is not
+the complaint it sounds like. A loop drawing 144 frames of a 60 Hz sim spends
+most of its budget on interpolation nobody asked for, and what a player feels
+is the fans, the heat, the battery, and a picture whose pacing keeps changing
+as they walk around.
+
+**Settings → Graphics → Frame Rate.** `30 · 60 · 90 · 120 · 144 · Display`,
+default 60, `?fps=60|off` writing through to the same key. Its own row and not
+a preset field, for the reason BODIES is not one either: the tiers are a
+monotone ladder ("down is never dearer") and a cap is orthogonal to all of it
+— a machine that holds HIGH may still want 60 for heat, one on OFF may want
+everything its panel gives. `quality.test.ts` pins the tier key set precisely
+so that question gets asked out loud.
+
+**The gate is where the work was.** The version everyone writes first —
+`if (now - last < 1000 / cap) return` — undershoots, because rAF only fires on
+refresh boundaries and a threshold the display cannot land on exactly is always
+crossed a whole vsync late. Measured against synthetic vsyncs:
+
+| panel | asked for | naive gate delivers |
+|---|---|---|
+| 144 Hz | 60 | **48** |
+| 165 Hz | 60 | 55 |
+| 120 Hz | 90 | **60** |
+| 240 Hz | 144 | 120 |
+
+A player asks for 90 on a 120 Hz panel and gets 60. Fixed by advancing the
+deadline BY the interval rather than TO `now` (so this frame's lateness is the
+next one's earliness) and admitting the vsync NEAREST the deadline rather than
+the first one past it, with the refresh period measured from the raw callback
+cadence. Every cap now lands within 1 fps on 60/75/120/144/165/240 Hz panels,
+and holds over a ten-minute run.
+
+**What it does not touch:** the sim. `dt` accumulates across refused callbacks,
+so the fixed 60 Hz accumulator steps the ticks its elapsed time owes at any cap
+— the CONTENT stamp did not move, which is the proof. The gate skips the WHOLE
+frame rather than just the draw, because `input.pump` latches the frame's
+action edges and clears its pulses at the end of itself: pumping on a callback
+that then does not read them eats a tap.
+
+Legal in a match (render-only, no hub agreement). The dev panel's fps label
+said `vsync-capped` unconditionally and now names what is actually limiting the
+number — with the rule that follows: **a perf sweep is taken at Display**,
+because a capped loop is idling and an idling loop's `gpuMs` measures nothing.
+
+Pinned by `packages/client/test/frame-cap.test.ts` — the ladder and its
+labels, the storage reader's fresh-profile default, and the gate driven by
+synthetic vsyncs at six refresh rates against every cap. ADR 0043.
+
+**Not looked at on real hardware, and one question a test cannot answer:** 60
+on a 144 Hz panel alternates 13.9 and 20.8 ms gaps forever (exact 60 average,
+7 ms sawtooth). Whether that reads as judder decides whether the ladder wants
+½/⅓-of-display options beside the absolute numbers. Filed in PLAN §2.5.
+
+---
+
+**2026-08-27 (branch `dhin`).** **A holstered pistol was one frame of
 travel behind the hip.**
 
 Reported as guns floating behind the body while moving, with the note that the

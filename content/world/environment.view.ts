@@ -1,6 +1,9 @@
 import * as THREE from 'three'
 import {
   AVATARS_SETTING_KEY,
+  FPS_CAP_DEFAULT_INDEX,
+  FPS_CAP_LABELS,
+  FPS_CAP_SETTING_KEY,
   defaultEnvironment,
   readSettingIndex,
   writeSetting,
@@ -310,6 +313,37 @@ export function environment(view: View): Environment {
       label: 'Bodies',
       options: ['Avatars', 'Prims'],
       initial: 0,
+      onSelect: () => {},
+    },
+    {
+      /**
+       * FRAME RATE — how often the app is allowed to draw (ADR 0043).
+       *
+       * The same argument BODIES makes above, and it lands the same way: this
+       * is not a rung on the graphics ladder. The presets are
+       * monotone ("down is never dearer") and a cap is orthogonal to all of it
+       * — a machine that holds HIGH comfortably may still want 60 for heat,
+       * fans, battery or a picture that does not swing between 90 and 144, and
+       * a machine on OFF may want everything its panel will give it. As a tier
+       * field neither could move alone.
+       *
+       * It needs no `onSelect` work: the app loop polls the key every callback
+       * (the way `AvatarSync` polls its own), so writing it — which the menu's
+       * control already does — IS the action, and the change lands on the next
+       * frame in both directions.
+       *
+       * The labels and the ladder come from the kit rather than from here, and
+       * that is the one place this differs from the presets: a preset is the
+       * LOOK, which is dead's identity, while an interval names no colour,
+       * panel, tab, readout or key. What content owns is the ROW.
+       *
+       * It is render-only, so it is legal in a match and needs no hub
+       * agreement — unlike `?mode`, and for the same reason `?avatars` is fine.
+       */
+      key: FPS_CAP_SETTING_KEY,
+      label: 'Frame Rate',
+      options: [...FPS_CAP_LABELS],
+      initial: FPS_CAP_DEFAULT_INDEX,
       onSelect: () => {},
     },
   ]

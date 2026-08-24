@@ -18,7 +18,7 @@ Both the browser client and the hub embed the SAME deterministic
 | Where | What | Rule |
 |---|---|---|
 | `packages/engine` | sim core: SimWorld, ops, entity def/ctx, det math, replay, the wire (`/net`), the check script (`src/check/`) | generic mechanisms only — no entity-specific branches |
-| `packages/client` | `createSchizoApp`: WebGPU/TSL render, pools, rigs, avatars, audio, tools, camera/HUD slots, the Authority seam + session + predictor (`src/net/`) | **derives** from replicated state; never mutates the sim |
+| `packages/client` | `createSchizoApp`: WebGPU/TSL render, pools, rigs, avatars, audio, tools, camera/HUD slots, the frame-rate gate (`src/frame-cap.ts`), the Authority seam + session + predictor (`src/net/`) | **derives** from replicated state; never mutates the sim |
 | `packages/body` | character machinery: pawn assembly, movement/abilities, the active ragdoll (muscle/drive/behaviors/doll) and the get-up (getup.ts — classification, the roll, the authored sequence, the pins), the humanoid rig views | registers no entity — the site assembles its own pawn |
 | `packages/server` | `createHub`: the authoritative hub, runtime-agnostic (no node:, no ws, no fs, injected clock/transport/persistence) + `testkit.ts` (loopback Mirror) | policy from config, never def names hardcoded |
 | `packages/stage` | the offline scenario harness (`buildStage` + `scenarios.ts`): a real `SimWorld` + real `RigRenderer` driven by a scripted input timeline, scrubbed by reset-and-replay | ONE harness for two consumers — the goldens digest it, the studio draws it, so a watched scenario is a pinned scenario. Never imported by the game |
@@ -71,6 +71,7 @@ Both the browser client and the hub embed the SAME deterministic
 | Control scheme | `content/ui/bindings.view.ts` (wired at `site/main.ts`) | actions and their default bindings (ADR 0018). Omit and the kit's `STOCK_SCHEME` applies |
 | Environment | `content/world/environment.view.ts` | the look — retune, recompose, or replace. The returned `Environment` handle carries `update(EnvFrame)` (per frame, before the draw) and `settings` (named choices in the ` sidebar) — ADR 0016 |
 | The post stack | `View.post` + `View.scenePass` | a world rebuilds `post.outputNode` for its own chain; graphics presets are content, not framework |
+| How often the loop DRAWS | `FPS_CAP_SETTING_KEY` + `FrameGate` (`client/src/frame-cap.ts`) | the player's Frame Rate pick (ADR 0043). A polled setting key, not a callback: the loop reads it every rAF the way `AvatarSync` reads its own, so the menu row's `onSelect` is empty and `?fps=` writes the same key. Render-only — `dt` accumulates across refused callbacks, so the sim steps identically at any cap |
 
 When adding a feature, ask which seam it hangs off before writing a new
 one. The engine never knows what a "pawn" or a "truck" is.

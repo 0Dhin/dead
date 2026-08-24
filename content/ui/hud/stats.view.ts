@@ -7,12 +7,16 @@
  * on what "honest" means, and three of its rules are built into the layout
  * rather than left in a document nobody has open while measuring:
  *
- * 1. **`gpuMs` is the number; fps is not.** fps is vsync-capped, so it reads
- *    144 whether the frame costs 2 ms or 6. It is shown small and labelled as
- *    capped; the GPU time is the hero.
+ * 1. **`gpuMs` is the number; fps is not.** fps is capped, so it reads 144
+ *    whether the frame costs 2 ms or 6. It is shown small and labelled with
+ *    WHAT is capping it — the display, or the player's own Frame Rate pick
+ *    (ADR 0043), which is the same statement about headroom but a different
+ *    fact about the machine. The GPU time is the hero.
  * 2. **A reading names its tier.** Presets change what a frame costs by
  *    design, so a number without its graphics tier means nothing — the tier is
- *    on the panel beside the number.
+ *    on the panel beside the number. A cap in force is named for the same
+ *    reason, and a sweep is taken with it OFF: a capped loop is idling, and an
+ *    idling loop's `gpuMs` says nothing about what the frame could do.
  * 3. **An unfocused window lies.** This is not hypothetical: it is why two
  *    figures in performance.md are inferred rather than measured, and why the
  *    HIGH preset once read *cheaper* than MEDIUM. The panel says so, loudly,
@@ -94,11 +98,23 @@ export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, 
   }
   y += SPACE.s3 + TYPE.label
 
-  // fps is deliberately demoted: it is capped by the display, so it says "the
-  // frame fit" and never "by how much".
+  // fps is deliberately demoted: it is capped, so it says "the frame fit" and
+  // never "by how much". WHAT is capping it has to be named, though — the
+  // label read `vsync-capped` unconditionally, and the moment Settings →
+  // Graphics → Frame Rate existed that became a lie: a player on 60 with a
+  // 144 Hz panel would read a number the panel had nothing to do with, and a
+  // perf sweep taken there is not a sweep at all (docs/performance.md, and
+  // ADR 0043). A cap in force is the louder fact, so it gets INK_DIM.
   label(ctx, 'fps', body.x, y, INK_FAINT)
   const fw = value(ctx, s.fps.toFixed(0), body.x + 32, y, INK_DIM)
-  label(ctx, 'vsync-capped', body.x + 32 + fw + SPACE.s2, y, INK_FAINT)
+  const capped = s.fpsCap > 0
+  label(
+    ctx,
+    capped ? `${s.fpsCap} cap` : 'vsync-capped',
+    body.x + 32 + fw + SPACE.s2,
+    y,
+    capped ? INK_DIM : INK_FAINT,
+  )
   y += GAP
   y = divide(ctx, body, y) + TYPE.label
 

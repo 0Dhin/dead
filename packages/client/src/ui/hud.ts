@@ -49,6 +49,18 @@ export function readSettingIndex(key: string, count: number, fallback: number): 
 
 export interface HudStats {
   fps: number
+  /**
+   * The frame cap that was actually applied this frame, in Hz — 0 for the
+   * display's own rate (ADR 0043).
+   *
+   * Reported rather than re-read from storage because the panel's whole job is
+   * to be honest about the conditions a number was taken under: `fps` is
+   * meaningless without knowing what is limiting it, and "vsync-capped" is a
+   * LIE the moment a player picks 60 on a 144 Hz panel. A perf sweep is taken
+   * with this at 0, for the same reason `gpuMs` and not `fps` is the hero
+   * number (docs/performance.md).
+   */
+  fpsCap: number
   tick: number
   bodies: number
   entities: number

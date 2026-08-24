@@ -134,6 +134,15 @@ Ordered by what gates what, not by size.
 
 COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 
+- [ ] **Watch the frame cap on a high-refresh panel.** Built, defaulted to 60,
+      pinned against synthetic vsyncs at six refresh rates
+      (`packages/client/test/frame-cap.test.ts`) — but a pacing test cannot
+      answer whether the 2/3-vsync sawtooth at 60-on-144 is VISIBLE, which is
+      the only question that decides whether the ladder needs ½/⅓-of-display
+      options beside its absolute numbers. Also unwatched: whether 30 feels
+      like a playable option or only a thermal one, given `input.pump` polls
+      the pad once per drawn frame. → ADR 0043,
+      `packages/client/src/frame-cap.ts`
 - [ ] **Plug in a gamepad.** The four things that made a pad unplayable are
       fixed and proven headlessly (STATUS, "a pad can now actually play"); what
       is left is everything a fake pad cannot have an opinion about — deadzone

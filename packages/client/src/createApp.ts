@@ -28,6 +28,7 @@ import { makeView, defaultEnvironment } from './render/view'
 import { InputController } from './input/input'
 import { HIP_SHARE, type AssistCandidate } from './input/aim-assist'
 import { DefaultHud } from './ui/default-hud'
+import { FrameGate, frameCapHz } from './frame-cap'
 import { ToolController, type ToolActions } from './tools/tool'
 import { grabTool } from './tools/grab'
 import { PlaceTool } from './tools/place'
@@ -819,6 +820,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // --- Frame loop. Local mode steps here; online mode steps in the session.
   let last = performance.now()
   let fps = 60
+  // How often we are allowed to DRAW (ADR 0043). Polled from the setting key
+  // each callback rather than pushed, the way `AvatarSync` reads its own —
+  // a setting is a plain localStorage key with no change event, and polling is
+  // what makes the menu pick land on the next frame instead of the next reload.
+  const frameCap = new FrameGate()
   // The CPU half of the frame. Smoothed on the same window as `fps` — one
   // frame's timing is noise, and these exist to be READ off a HUD.
   let simMs = 0
@@ -847,6 +853,28 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     })
 
   function frame(now: number): void {
+    // --- THE FRAME CAP, first and before anything else in the frame (ADR 0043).
+    //
+    // A refused callback does no frame work — one storage read for the cap, and
+    // out — and returns: `dt` keeps accumulating
+    // toward the next admitted one, so the sim's fixed 60 Hz accumulator steps
+    // exactly the ticks its elapsed time owes and the cap cannot change the
+    // world. The 0.25 s `dt` clamp below is 7.5× the slowest cap's interval, so
+    // no cap can starve it either.
+    //
+    // WHY IT DOES NOT SKIP ONLY THE DRAW, which is the tidier-looking version:
+    // `input.pump` a few lines down LATCHES this frame's action edges and
+    // clears the key/mouse pulses at the end of itself, and the readers that
+    // consume those edges are in this function. Pumping on a callback that then
+    // does not read them EATS a tap — the failure its own docblock warns about
+    // ("the menu key just does nothing, occasionally"). Draw-only skipping also
+    // saves almost nothing: the rig pose, the overlays and the HUD are the CPU
+    // half of the frame, and the cap exists to stop paying for them.
+    frameCap.setCap(frameCapHz())
+    if (!frameCap.admit(now)) {
+      requestAnimationFrame(frame)
+      return
+    }
     const dt = Math.min((now - last) / 1000, 0.25)
     last = now
     fps = fps * 0.95 + (dt > 0 ? 1 / dt : 60) * 0.05
@@ -1383,6 +1411,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         })
       lastStats = {
         fps,
+        // What was LIMITING that number — the gate's own value, not a re-read
+        // of storage, so the panel reports the cap the frame actually ran at.
+        fpsCap: frameCap.cap,
         tick: world.tick,
         bodies: world.bodies.size,
         entities: world.entities.size,

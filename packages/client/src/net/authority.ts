@@ -65,9 +65,18 @@ export interface Authority {
   freeze(id: number, on: boolean): void
 
   /**
-   * Advance by `dt` seconds, sampling input as the authority needs it (a local
-   * authority samples once per fixed step it runs; a remote one samples once
-   * per frame and sends). Returns the render interpolation alpha.
+   * Advance by `dt` seconds, sampling input as the authority needs it. BOTH
+   * sample once per fixed step they run — a local one through its sequencer, a
+   * remote one inside `stepToClock`, which also sends that frame to the hub.
+   * Returns the render interpolation alpha.
+   *
+   * This said "a remote one samples once per frame and sends", which
+   * `session.ts` has never done: the sampler is called inside the tick loop, so
+   * a client that renders slowly still delivers one input frame per tick rather
+   * than starving the hub. That distinction became load-bearing when the frame
+   * rate turned into a player setting (ADR 0043) — a 30 fps cap in a match
+   * clumps the sends into pairs, which `stepToward` already accounts for, but
+   * does not thin them.
    */
   step(dt: number, sample: () => InputFrame): number
 

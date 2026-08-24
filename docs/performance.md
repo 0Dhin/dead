@@ -5,6 +5,18 @@ ceiling is architectural, not micro. Optimize with that order in mind.
 
 ## The budgets
 
+- **Render rate is a player setting, and it defaults to 60.** Settings →
+  Graphics → Frame Rate gates how often the loop draws at all (ADR 0043); the
+  ladder is 30 / 60 / 90 / 120 / 144 / Display. It changes nothing below —
+  `dt` accumulates across the callbacks the gate refuses, so the sim steps the
+  same ticks either way — but it does mean **the frame rate a player sees is
+  not evidence about the frame's cost** unless the cap is off. Two consequences
+  worth carrying: a cap that is not an integer divisor of the panel's refresh
+  cannot be evenly paced (60 on 144 Hz alternates 13.9 and 20.8 ms gaps, at an
+  exact 60 average), and `input.pump` runs once per DRAWN frame, so the pad is
+  polled at the cap rather than at the panel's. Taps and mouse deltas survive
+  either way — `keyPulse` exists for exactly this, and look is accumulated from
+  events.
 - **Sim: 60Hz fixed tick.** Every entity's `onTick` + one Rapier step must fit in
   ~16.6ms, and the *server* runs the sim too (its own replica, plus every held
   client's world). Per-tick work is multiplied by entity count and, on the hub,
@@ -83,8 +95,9 @@ in the encoder — the settled-tail trim needed an explicit corrective.
 - **Press ` for the dev panel.** It leads with real GPU frame time
   (`X.XX ms gpu`, via WebGPU timestamp-query where the adapter has it) and
   names the graphics tier beside it, because a perf number without its preset
-  means nothing. fps is shown small and labelled `vsync-capped` — it says the
-  frame fit and never by how much. Below that: draw calls (the one to watch
+  means nothing. fps is shown small and labelled with WHAT is limiting it —
+  `vsync-capped`, or `60 cap` when the player has picked a frame rate — and it
+  says the frame fit, never by how much. Below that: draw calls (the one to watch
   when adding visuals — instancing should keep them flat; each active impact
   burst is 12 sprite draws), entity/body counts, tick, the camera, and the net
   block. `pointer: UNLOCKED` is a bug detector rather than a statistic — it is
@@ -196,6 +209,12 @@ difference at all (3.15/3.34/3.47/3.67 against 3.60/3.21), and
 - **Do not use fps.** It is vsync-capped (144 here), so `off` and `low` are
   pinned to the panel and the reading says nothing about headroom. `gpuMs` is
   the only preset-sensitive number.
+- **Sweep with Frame Rate on `Display`** (Settings → Graphics, or `?fps=off`).
+  A capped loop is deliberately idling: it refuses callbacks it could have
+  drawn, so `gpuMs` measures a frame the machine was in no hurry to finish and
+  says nothing about what it could do. The dev panel names the cap beside fps
+  for exactly this reason — `60 cap` there invalidates the sweep the same way
+  an unfocused window does (ADR 0043).
 - **`?horde=500` is not measurable this way at all.** Three medium runs
   minutes apart read 30.4 / 53.5 / 49.8 fps and 5.51 / 4.00 / 4.13 gpu ms —
   the crush's own variance swamps any preset delta, and `high` even read

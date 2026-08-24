@@ -379,4 +379,30 @@ describe('the store', () => {
       ).toBe(true)
     }
   })
+
+  /**
+   * The INVERSE of the bug above, and the one a poll-driven setting is prone to.
+   *
+   * `settings.x` with no consumer is a value nothing applies. A framework key
+   * whose consumer is the frame loop has the opposite failure: delete the menu
+   * row and everything still WORKS — the cap keeps applying at its default,
+   * `?fps=` keeps writing it — so nothing fails, and the only thing lost is the
+   * player's ability to reach it. That is invisible from every test that asks
+   * whether the machinery runs.
+   *
+   * `environment.view.ts` cannot be imported here (it pulls in three), so this
+   * reads the source, the way the consumer scan above does. It asserts the row
+   * is declared against the KIT's key and labels rather than a hand-typed
+   * string: two definitions of `gfx.fps` would be a row that persists to a key
+   * the loop does not read, which looks exactly like a setting that does
+   * nothing (ADR 0043).
+   */
+  it('the world offers the frame cap as a row, against the kit key', () => {
+    const env = readFileSync(new URL('../../content/world/environment.view.ts', import.meta.url), 'utf8')
+    expect(env, 'the Frame Rate row is not keyed off the kit').toContain('key: FPS_CAP_SETTING_KEY')
+    expect(env, 'the Frame Rate row spells its own options').toContain('FPS_CAP_LABELS')
+    expect(env, 'the Frame Rate row invents its own default').toContain('initial: FPS_CAP_DEFAULT_INDEX')
+    // A hand-typed key beside the imported one is the drift this guards.
+    expect(env.includes("'gfx.fps'"), 'gfx.fps is spelled out as a literal — that is a second definition').toBe(false)
+  })
 })
