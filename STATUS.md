@@ -5,7 +5,85 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **The frame rate is a player's
+**2026-08-24 (latest, branch `dhin`).** **Half of every crowd was wearing a
+walk clip animated for a body 1.6× slower.**
+
+Reported as zombies "walking and flailing their arms — sometimes a bit too fast
+or jarring", with the note that most of the time it looks good. Both halves of
+that sentence turned out to be load-bearing.
+
+**A phase-locked clip has no say in how fast it plays.** The rig advances
+`phase += speed·dt·2π / stride` to keep the feet on the ground, which fixes the
+playback rate at `bodySpeed / nativeSpeed` — and `nativeSpeed = strideM /
+duration` is a fact about the clip, not a preference. The two walks were being
+handed out on id parity alone:
+
+| variant | shamble | zombieWalk (1.09 m/s) | zombieWalk2 (0.68 m/s) |
+|---|---|---|---|
+| zombie | 1.10 | 1.01× | **1.62×** |
+| zombie-tank | 0.45 | 0.41× | 0.66× |
+| zombie-tiny | 2.40 | **2.20×** | **3.53×** |
+| zombie-super | 1.00 | 0.92× | **1.47×** |
+
+201 of 400 ids picked the 0.68 m/s clip, so **half a crowd played its walk 1.6×
+fast while merely shambling** — and the other half was the "most of the time it
+is good". The look it makes is specific: that clip's stride is LONGER, so its
+cycle was actually slower (1.11 steps/s against 1.52) while everything inside
+the cycle ran 1.6× fast. Gesture decoupled from cadence — arms whipping against
+a long slow stride.
+
+It is the same bug the blend band already fixed and this half never inherited.
+The band moved to `runFrac` because "a window written in m/s is written for one
+body"; the clip CHOICE stayed a coin flip that knew nothing about the body it
+was dressing. The pool is now filtered at each variant's own anchor (TEMPO_OK
+1.35×) and whatever survives yields authority for the stretch left over — the
+generated gait underneath has no authored cadence to be wrong about. The tank
+ends up with the slow clip *because* it is slow; normal and super keep BOTH
+chase clips, so the two-clip variety survives on the gait a player watches.
+
+**Two transition bugs found on the way, both in the arithmetic.**
+
+1. A CROSSFADE IS NOT TWO LERPS. `applyClipToRig` blends from whatever is
+   already in the target set, so `1-rb` then `rb` nests instead of crossfading:
+   the generated pose came back weighted `rb·(1-rb)` — **24% at halfway,
+   measured** — with the walk squashed to `(1-rb)²`. Mid-acceleration the arms
+   were a three-way mix of generator, walk and run on three different phases.
+   The endpoints are exact, which is why it survived: the test watching the
+   crossover started from an EMPTY pose, so there was nothing there to leak.
+   `blendWeights` now takes the weights each layer must end up with (and writes
+   into caller-owned scratch — the readable `{w, apply}[]` shape would have been
+   ~84k allocations a second at 200 bodies, in `pose()`).
+2. THE IDLE EDGE WAS A BRANCH. `if (speed <= 0.25) return applyIdle(…)` cut
+   between two clips with nothing in common — one on a wall clock folding its
+   spine at 0.3, the other on the distance phase folding at 0.5 — so a body
+   crossing 0.25 m/s changed sampling basis and spine angle in one frame. A
+   zombie jostled in a crowd sits exactly there. Now a band (0.10→0.45), not
+   hysteresis: the policy is re-run per posed frame, so a band is a pure
+   function of an already-smoothed speed and cannot chatter.
+
+Also corrected a test that passed by luck: "the legs are out of phase" measured
+SIGN disagreement, which is a fact about a clip's stance rather than its gait.
+`zombieWalk` hunches with both thighs ahead of the hip and scores 120/120
+"agreement" while alternating perfectly at 0.55 of a cycle. It now measures the
+phase lag.
+
+A standing body is unchanged — `smoothstep` clamps, so `moving` is exactly 0 at
+rest and the idle applies at precisely the authority it always did. The goldens
+are all eight pawn scenarios and cover none of this, so their passing is not
+evidence: `site/test/clip-gait.test.ts` is the gate, and it now pins the tempo
+window from BOTH sides (below 1.332 the normal loses its chase pair; at 1.473
+the slow walk returns to the super — checked by moving the constant and watching
+it fail), the leak coefficient across the whole crossover, `blendWeights`'
+composition against a scalar model, and the idle edge for step changes.
+
+**Watched live** (40 zombies: 27 shambling, 7 chasing, 4 mid-crossover) and it
+runs clean — **but nobody has judged the LOOK yet**, which is the only question
+that matters here. A third baked walk near 1.1 m/s would restore the coarse
+two-clip variety the normal zombie just lost; that is an asset, not a tuning.
+
+---
+
+**2026-08-24 (branch `dhin`).** **The frame rate is a player's
 setting now, and the naive way to write it loses a fifth of it.**
 
 Asked for because the game runs *too fast* on a strong machine — which is not

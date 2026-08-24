@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { emptyPose, retargetToDoll } from '../../content/clips/retarget'
-import { RUN_CLIPS, WALK_CLIPS, runIndexOf, walkIndexOf, zombieGaitClip } from '../../content/creatures/clip-gait.view'
+import { blendWeights } from '../../content/clips/rig.view'
+import {
+  IDLE_BAND,
+  RUN_CLIPS,
+  TEMPO,
+  WALK_CLIPS,
+  makeZombieGait,
+  nativeSpeed,
+  pickIndex,
+  poolFor,
+  stretchAt,
+  tempoAuthority,
+} from '../../content/creatures/clip-gait.view'
 import { ZOMBIE_SPEEDS } from '../../content/creatures/speeds'
 
 /**
@@ -32,24 +44,46 @@ type Mode = 'ground' | 'air' | 'hover'
 const ctx = (o: Partial<{ phase: number; idleT: number; runFrac: number; speed: number; crouch: number; wield: number; groundDist: number; mode: Mode; vy: number; landT: number; landSev: number; id: number }> = {}) =>
   ({ phase: 1.0, idleT: 0, runFrac: 0, speed: 1.0, crouch: 0, wield: 0, groundDist: 1, mode: 'ground' as Mode, vy: 0, landT: 99, landSev: 0, id: 3, ...o })
 
+/** The normal zombie's gait — what the old module-level constant was, now that
+ *  the clip pool is a function of which body is wearing it. */
+const zombieGaitClip = makeZombieGait(ZOMBIE_SPEEDS.zombie)
+const walksFor = (sp: Anchors) => poolFor(WALK_CLIPS, sp.SHAMBLE_SPEED)
+const runsFor = (sp: Anchors) => poolFor(RUN_CLIPS, sp.LURCH_SPEED)
+const walkIndexOf = (id: number) => pickIndex(id, walksFor(ZOMBIE_SPEEDS.zombie).length, 0.6180339887498949)
+const runIndexOf = (id: number) => pickIndex(id, runsFor(ZOMBIE_SPEEDS.zombie).length, 0.754877666246693)
+
 describe('the walk each zombie gets', () => {
-  it('uses BOTH clips, split roughly evenly across ids', () => {
-    // One authored walk is worse than the generator in the one way a horde
-    // cannot afford: every body identical, forever. Two is the coarse split;
-    // `signature` keeps the continuous variation on top of it.
-    const counts = [0, 0]
-    for (let id = 1; id <= 400; id++) counts[walkIndexOf(id)]!++
-    expect(WALK_CLIPS).toHaveLength(2)
-    expect(counts[0], 'clip 0 share').toBeGreaterThan(120)
-    expect(counts[1], 'clip 1 share').toBeGreaterThan(120)
+  it('spreads a pool evenly across ids, whatever size the pool is', () => {
+    // One authored clip is worse than the generator in the one way a horde
+    // cannot afford: every body identical, forever. Where the bank can afford
+    // two, both must actually get worn; `signature` keeps the continuous
+    // variation on top of either.
+    for (const n of [2, 3]) {
+      const counts = new Array(n).fill(0) as number[]
+      for (let id = 1; id <= 600; id++) counts[pickIndex(id, n, 0.6180339887498949)]!++
+      for (let i = 0; i < n; i++) expect(counts[i], `slot ${i} of ${n}`).toBeGreaterThan(600 / n - 60)
+    }
+    // …and a one-clip pool is a legal answer, not a crash.
+    expect(pickIndex(7, 1, 0.6180339887498949)).toBe(0)
+  })
+
+  it('keeps the CHASE pair on the bodies that can wear it', () => {
+    // The gait a player actually watches. Both run clips sit inside TEMPO_OK
+    // for a normal and a super, so the coarse two-clip variety survives
+    // exactly where it is most visible.
+    expect(runsFor(ZOMBIE_SPEEDS.zombie), 'normal keeps both chases').toHaveLength(2)
+    expect(runsFor(ZOMBIE_SPEEDS['zombie-super']), 'super keeps both chases').toHaveLength(2)
   })
 
   it('does not stripe — neighbouring ids are not a perfect alternation', () => {
-    // Ids arrive from an incrementing counter, so `id % 2` would lay the two
-    // walks out in a stripe and every other body in a spawn wave would march
-    // with its neighbour-but-one. The irrational multiple is what avoids that.
+    // Ids arrive from an incrementing counter, so `id % n` would lay the pool
+    // out in a stripe and every other body in a spawn wave would march with its
+    // neighbour-but-one. The irrational multiple is what avoids that. Asserted
+    // on the PICKER rather than on one variant's pool, which may be a single
+    // clip once the tempo filter has had its say.
     let alternations = 0
-    for (let id = 1; id < 200; id++) if (walkIndexOf(id) !== walkIndexOf(id + 1)) alternations++
+    const pick = (id: number) => pickIndex(id, 2, 0.6180339887498949)
+    for (let id = 1; id < 200; id++) if (pick(id) !== pick(id + 1)) alternations++
     expect(alternations, 'a perfect stripe would alternate every time').toBeLessThan(180)
     expect(alternations, '…and a constant would never alternate').toBeGreaterThan(20)
   })
@@ -69,12 +103,16 @@ describe('the phase-to-distance lock — why the feet do not slide', () => {
   it('declares each clip\'s OWN stride, not a shared constant', () => {
     // The rig advances `phase += speed·dt·2π / stride`, so this number is what
     // makes one cycle of the clip cover exactly the ground the body travelled.
-    // A shared constant would slide one of the two clips.
-    const strides = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => zombieGaitClip.stride!(i, 0)))
-    expect(strides.size, 'the two clips have different strides').toBe(2)
-    for (const s of strides) {
-      expect(s, 'a stride is metres per cycle, human scale').toBeGreaterThan(0.8)
-      expect(s).toBeLessThan(3)
+    // A shared constant would slide whichever clip it did not describe.
+    //
+    // Read at the CHASE end, because that is where the normal zombie still has
+    // two clips to tell apart — its walk pool is one clip now, which is the
+    // tempo filter working rather than a stride that stopped mattering.
+    const strides = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => zombieGaitClip.stride!(i, 1)))
+    expect(strides.size, 'the two chase clips have different strides').toBe(2)
+    for (const v of [...strides, ...[1, 2, 3].map((i) => zombieGaitClip.stride!(i, 0))]) {
+      expect(v, 'a stride is metres per cycle, human scale').toBeGreaterThan(0.8)
+      expect(v).toBeLessThan(3)
     }
   })
 
@@ -84,15 +122,85 @@ describe('the phase-to-distance lock — why the feet do not slide', () => {
     }
   })
 
-  it('implies a cadence near the zombie\'s own shamble speed', () => {
-    // Not a requirement — phase-locking keeps the feet planted at ANY speed —
-    // but it is why the clip reads naturally at a shamble and is faded out by
-    // the chase. `zombieWalk`: 1.45 m per 1.33 s cycle ≈ 1.1 m/s, and
-    // SHAMBLE_SPEED is 1.1.
-    const w = WALK_CLIPS[0]!
-    const natural = w.strideM / w.clip.duration
-    expect(natural).toBeGreaterThan(0.6)
-    expect(natural).toBeLessThan(ZOMBIE_SPEEDS.zombie.LURCH_SPEED)
+  it('plays every chosen clip near the tempo it was animated at', () => {
+    // THE BUG THIS FIXES, and it is arithmetic rather than taste. Phase-locking
+    // keeps the feet planted at any speed, but it does so by FORCING the
+    // playback rate to `speed / nativeSpeed` — so a clip animated at 0.68 m/s
+    // on a body that shambles at 1.1 plays 1.6× fast, whatever anyone intended.
+    //
+    // Measured, that is exactly what shipped: `zombieWalk2` is a 0.68 m/s clip
+    // and `walkIndexOf` handed it to half of every crowd of normal zombies.
+    // Its stride is LONGER, so its cycle was slower while everything inside the
+    // cycle ran 1.6× fast — the arm swing whipping against a long slow stride,
+    // reported as "walking and flailing their arms, a bit too fast", and
+    // reported as SOMETIMES because the other half of the crowd was fine.
+    for (const [name, sp] of Object.entries(ZOMBIE_SPEEDS)) {
+      for (const g of poolFor(WALK_CLIPS, sp.SHAMBLE_SPEED)) {
+        const stretch = stretchAt(g, sp.SHAMBLE_SPEED)
+        // Either it is inside the window, or it is the least-bad clip in the
+        // bank AND it has already given authority back for the difference.
+        // Inside the window it is drawn as authored; outside it, it has
+        // already yielded — and yielded MORE the further out it is, which is
+        // the property that matters rather than any one threshold.
+        const a = tempoAuthority(g, sp.SHAMBLE_SPEED)
+        if (stretch <= TEMPO.ok) expect(a, `${name} walk fits, so it is drawn whole`).toBeCloseTo(1, 6)
+        else expect(a, `${name} walk yields for its stretch`).toBeLessThan(1)
+        expect(stretch, `${name} walk is not wildly off tempo`).toBeLessThan(TEMPO.max)
+      }
+    }
+  })
+
+  it('picks the clip that FITS the body, not the one its id landed on', () => {
+    // The same lesson the bands already learned one block down: a number that
+    // is right for the normal zombie is wrong for the other three. The tank
+    // shambles at 0.45 and the slow clip is genuinely its clip; the normal
+    // shambles at 1.1 and it is genuinely not.
+    const normal = poolFor(WALK_CLIPS, ZOMBIE_SPEEDS.zombie.SHAMBLE_SPEED)
+    const tank = poolFor(WALK_CLIPS, ZOMBIE_SPEEDS['zombie-tank'].SHAMBLE_SPEED)
+    expect(normal, 'the normal drops the 0.68 m/s clip').toHaveLength(1)
+    expect(nativeSpeed(normal[0]!), 'and keeps the 1.09 m/s one').toBeCloseTo(1.09, 1)
+    expect(nativeSpeed(tank[0]!), 'the tank gets the slow clip instead').toBeCloseTo(0.68, 1)
+    // Nothing is ever left with no walk at all.
+    for (const sp of Object.values(ZOMBIE_SPEEDS)) {
+      expect(poolFor(WALK_CLIPS, sp.SHAMBLE_SPEED).length).toBeGreaterThan(0)
+      expect(poolFor(RUN_CLIPS, sp.LURCH_SPEED).length).toBeGreaterThan(0)
+    }
+  })
+
+  it('sits TEMPO_OK inside the only window the shipped bank leaves', () => {
+    // Both walls of the window are a real clip, so this is not a preference
+    // with a comment attached — it is the one range that keeps the chase pair
+    // and keeps the 0.68 m/s walk off the bodies it is wrong for. A rebake that
+    // moves any clip's duration fails HERE, loudly, rather than quietly
+    // re-admitting a clip nobody meant to bring back.
+    const stretchOf = (pool: readonly (typeof WALK_CLIPS)[number][], anchor: number) =>
+      pool.map((g) => stretchAt(g, anchor))
+    const z = ZOMBIE_SPEEDS.zombie
+    const su = ZOMBIE_SPEEDS['zombie-super']
+    // FLOOR: the normal's second chase clip must survive, or the gait a player
+    // watches loses its variety.
+    const secondChase = Math.max(...stretchOf(RUN_CLIPS, z.LURCH_SPEED))
+    expect(secondChase, 'the chase pair sets the floor').toBeLessThanOrEqual(TEMPO.ok)
+    // CEILING: the slow walk must stay out of BOTH the normal and the super —
+    // the super is the tighter of the two and therefore the real wall.
+    const slowWalkOnSuper = Math.min(...stretchOf([WALK_CLIPS[1]!], su.SHAMBLE_SPEED))
+    expect(slowWalkOnSuper, 'the slow walk sets the ceiling').toBeGreaterThan(TEMPO.ok)
+    // …and the window is not empty, which is the thing that would actually be
+    // unfixable without a new bake.
+    expect(secondChase).toBeLessThan(slowWalkOnSuper)
+  })
+
+  it('never lets a stretched clip fall silent', () => {
+    // The floor is not 0 on purpose: the POSTURE — hunched, arms hanging wrong
+    // — is why the clip is here at all, and a zombie that straightened into the
+    // generator's ready stance whenever its tempo drifted would be a worse bug
+    // than the one this fixes. The TINY zombie is the case: its best walk is
+    // 2.20× and it still has to look like a zombie.
+    const tiny = ZOMBIE_SPEEDS['zombie-tiny']
+    const g = poolFor(WALK_CLIPS, tiny.SHAMBLE_SPEED)[0]!
+    const a = tempoAuthority(g, tiny.SHAMBLE_SPEED)
+    expect(a, 'stretched hard, so it yields a lot').toBeLessThan(0.6)
+    expect(a, '…but never to nothing').toBeGreaterThanOrEqual(TEMPO.floor)
   })
 })
 
@@ -286,27 +394,178 @@ describe('the pose it produces', () => {
     // The failure this catches is a mapping that fed both legs the same track:
     // the body would bob with both thighs moving together, which reads as
     // hopping rather than walking.
-    let agree = 0
-    for (let i = 0; i <= 60; i++) {
+    //
+    // MEASURED AS A PHASE LAG, not as a sign disagreement. The sign version
+    // this replaces asserted the two thighs spend most of the cycle on opposite
+    // sides of zero, which is a fact about a clip's STANCE and not about its
+    // gait: `zombieWalk` hunches with both thighs ahead of the hip (mean +0.82
+    // and +0.70 rad, neither crossing zero), so it scores 120/120 "agreement"
+    // while alternating perfectly at 0.55 of a cycle. It passed only because
+    // the id it happened to test picked the other clip.
+    const N = 120
+    const L: number[] = [], R: number[] = []
+    for (let i = 0; i < N; i++) {
       const t = angles()
-      zombieGaitClip.apply(t, ctx({ phase: (i / 60) * Math.PI * 2 }))
-      const l = t.thighL?.x ?? 0
-      const r = t.thighR?.x ?? 0
-      if (Math.sign(l) === Math.sign(r)) agree++
+      zombieGaitClip.apply(t, ctx({ phase: (i / N) * Math.PI * 2 }))
+      L.push(t.thighL?.x ?? 0)
+      R.push(t.thighR?.x ?? 0)
     }
-    expect(agree, 'legs should mostly oppose, not march together').toBeLessThan(45)
+    const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length
+    const mL = mean(L), mR = mean(R)
+    let bestLag = 0, best = -Infinity
+    for (let lag = 0; lag < N; lag++) {
+      let acc = 0
+      for (let i = 0; i < N; i++) acc += (L[i]! - mL) * (R[(i + lag) % N]! - mR)
+      if (acc > best) { best = acc; bestLag = lag }
+    }
+    // Half a cycle apart is a walk; near 0 is both legs on the same track.
+    expect(bestLag / N, 'the legs alternate rather than hopping together').toBeGreaterThan(0.35)
+    expect(bestLag / N).toBeLessThan(0.65)
   })
 
   it('blends OVER what the generator already wrote, never replacing it', () => {
     // The whole reason the overlays, the action lane, the foot IK and the doll
     // blend all keep working: the clip writes the same targets everything else
-    // reads, at partial authority, rather than seizing the pose.
+    // reads, rather than seizing the pose.
     const seeded = angles()
     seeded.thighL = { x: 5, y: 5, z: 5 }
     zombieGaitClip.apply(seeded, ctx({ runFrac: 0.55 })) // mid-crossover
     const x = seeded.thighL.x!
     expect(x, 'the seeded value is still in there').not.toBeCloseTo(5, 3)
     expect(Math.abs(x), '…but not wiped either').toBeGreaterThan(0.2)
+  })
+
+  it('does not leak the generated pose back in at mid-crossover', () => {
+    // THE ARITHMETIC BUG. `applyClipToRig` lerps FROM whatever is in `t`, so
+    // two calls at `1-rb` and `rb` do not crossfade — they nest, leaving the
+    // GENERATED pose weighted `rb·(1-rb)`: 24% at halfway, measured. The
+    // endpoints are exact, which is why it survived the crossover test above —
+    // that one starts from an EMPTY pose, so there was nothing to leak.
+    //
+    // Measured by seeding a marker and reading back how much of it survives:
+    // the coefficient of the seed IS the leak.
+    const leakAt = (runFrac: number): number => {
+      const probe = (seed: number): number => {
+        const t = angles()
+        t.armL = { x: seed, y: 0, z: 0 }
+        zombieGaitClip.apply(t, ctx({ runFrac, speed: 1.1 + runFrac * 2.3 }))
+        return t.armL.x!
+      }
+      return probe(1) - probe(0) // d(out)/d(seed)
+    }
+    for (const rf of [0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7]) {
+      expect(leakAt(rf), `runFrac ${rf} must not resurrect the generated pose`).toBeLessThan(0.02)
+    }
+    // …and the endpoints, which were always right, still are.
+    expect(leakAt(0), 'pure walk').toBeLessThan(0.02)
+    expect(leakAt(1), 'pure run').toBeLessThan(0.02)
+  })
+
+  it('hands the generator exactly the authority the clips did not take', () => {
+    // The other half of the same claim: where a clip HAS yielded on tempo, the
+    // generator must get precisely that much and no more — a blend that
+    // over-counts is as wrong as one that leaks.
+    const tiny = makeZombieGait(ZOMBIE_SPEEDS['zombie-tiny'])
+    const g = poolFor(WALK_CLIPS, ZOMBIE_SPEEDS['zombie-tiny'].SHAMBLE_SPEED)[0]!
+    const want = 1 - tempoAuthority(g, ZOMBIE_SPEEDS['zombie-tiny'].SHAMBLE_SPEED)
+    const probe = (seed: number): number => {
+      const t = angles()
+      t.armL = { x: seed, y: 0, z: 0 }
+      tiny.apply(t, ctx({ runFrac: 0, speed: ZOMBIE_SPEEDS['zombie-tiny'].SHAMBLE_SPEED }))
+      return t.armL.x!
+    }
+    expect(probe(1) - probe(0), 'the generator gets 1 - clip authority').toBeCloseTo(want, 3)
+  })
+})
+
+describe('blendWeights — the composition the crossover rides on', () => {
+  /** Apply `n` layers at `lerp[i]` to a scalar stand-in for `ball()`, and report
+   *  what each layer and the base pose ended up weighing. This IS the operation
+   *  the real thing composes, one dimension instead of three. */
+  const compose = (lerp: readonly number[]): { got: number[]; base: number } => {
+    const got = new Array(lerp.length).fill(0) as number[]
+    let base = 1
+    for (let i = 0; i < lerp.length; i++) {
+      const w = lerp[i]!
+      base *= 1 - w
+      for (let k = 0; k < got.length; k++) got[k] = got[k]! * (1 - w)
+      got[i] = got[i]! + w
+    }
+    return { got, base }
+  }
+
+  it('gives every layer exactly the weight it was asked for', () => {
+    // The claim `rig.view.ts` makes and this pins.
+    for (const want of [[0.2, 0.3, 0.4], [0, 0.5, 0.5], [0.75, 0, 0], [0.1, 0.1, 0.1], [0.5, 0.5, 0], [0.33, 0.33, 0.34], [1, 0, 0], [0, 0, 1]]) {
+      const lerp = [0, 0, 0]
+      blendWeights(want, lerp)
+      const { got, base } = compose(lerp)
+      for (let i = 0; i < 3; i++) expect(got[i], `layer ${i} of [${want}]`).toBeCloseTo(want[i]!, 9)
+      expect(base, `base of [${want}]`).toBeCloseTo(1 - want[0]! - want[1]! - want[2]!, 9)
+    }
+  })
+
+  it('is the fix for a nested pair, not a restatement of it', () => {
+    // What the old spelling did, kept here so the bug cannot come back as a
+    // "simplification": two sequential lerps at 1-w and w leave the BASE
+    // weighted w(1-w) — 25% at halfway — instead of nothing.
+    expect(compose([0.5, 0.5]).base, 'the bug: a quarter of the base survives').toBeCloseTo(0.25, 9)
+    const fixed = [0, 0]
+    blendWeights([0.5, 0.5], fixed)
+    expect(compose(fixed).base, 'the fix: none of it does').toBeCloseTo(0, 9)
+  })
+
+  it('allocates nothing — it writes into the caller\'s array', () => {
+    // Why the signature is shaped this way at all: `apply` runs once per drawn
+    // body per posed frame, and the readable `{w, apply}[]` spelling would
+    // allocate an array, an object and a closure per layer every time.
+    const out = [0, 0, 0]
+    const same = out
+    blendWeights([0.3, 0.3, 0.3], out)
+    expect(out, 'the same array is filled in place').toBe(same)
+    expect(out.some((v) => v !== 0)).toBe(true)
+  })
+})
+
+describe('the idle handover', () => {
+  it('bands across the standing/walking edge instead of cutting', () => {
+    // This was `if (speed <= 0.25) return applyIdle(...)` — a hard branch
+    // between two clips with nothing in common: one sampled on a wall clock and
+    // folding its spine at 0.3, the other on the distance phase folding at 0.5.
+    // A body crossing 0.25 m/s changed sampling basis AND spine angle on one
+    // frame, and a zombie jostled in a crowd or pulling up to swipe sits right
+    // on that number. Reported as "jarring".
+    const spineAt = (speed: number): number => {
+      const t = angles()
+      zombieGaitClip.apply(t, ctx({ speed, runFrac: runFracFor(speed), idleT: 3, phase: 1.0 }))
+      return t.chest?.x ?? 0
+    }
+    let worst = 0
+    let prev = spineAt(0)
+    for (let v = 0.01; v <= 1.2; v += 0.01) {
+      const x = spineAt(v)
+      worst = Math.max(worst, Math.abs(x - prev))
+      prev = x
+    }
+    // 0.01 m/s of speed may not move the spine more than this. The hard cut
+    // stepped ~0.1 rad in one frame at the threshold.
+    expect(worst, 'no step change anywhere across the idle edge').toBeLessThan(0.02)
+  })
+
+  it('still stands a body genuinely still, and walks one genuinely moving', () => {
+    // A band is only an improvement if both ends still mean what they meant.
+    const at = (speed: number) => {
+      const t = angles()
+      zombieGaitClip.apply(t, ctx({ speed, runFrac: runFracFor(speed), idleT: 3, phase: 1.0 }))
+      return t
+    }
+    const stand = at(0)
+    const walk = at(ZOMBIE_SPEEDS.zombie.SHAMBLE_SPEED)
+    expect(Object.keys(stand).length, 'standing is still authored').toBeGreaterThan(6)
+    expect(stand.thighL?.x, 'and is a different pose from walking').not.toBeCloseTo(walk.thighL?.x ?? 0, 2)
+    // The band's own ends, so a retune of IDLE_BAND has to face this.
+    expect(IDLE_BAND.out).toBeLessThan(IDLE_BAND.in)
+    expect(IDLE_BAND.in, 'a body at its shamble is fully walking').toBeLessThan(ZOMBIE_SPEEDS.zombie.SHAMBLE_SPEED)
   })
 })
 

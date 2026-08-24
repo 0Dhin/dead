@@ -33,7 +33,7 @@ import type { ZombieSpeedRow } from './speeds'
 import attack1Url from './attack1.mp3?url'
 import deathUrl from './death.mp3?url'
 import hurtUrl from './hurt.mp3?url'
-import { zombieGaitClip } from './clip-gait.view'
+import { makeZombieGait } from './clip-gait.view'
 import { bakedAction } from '../clips/rig.view'
 import { CLIPS } from '../clips/sample'
 import { ZOMBIE_ACTION } from './zombie-brain'
@@ -262,13 +262,20 @@ export function zombieView(skin: ZombieSkin): ViewDef {
       // = walk, lurch = run. The chase reads as a full run through the same
       // machine; the sim still owns how fast it actually goes.
       gait: { walk: skin.speeds.SHAMBLE_SPEED, run: skin.speeds.LURCH_SPEED },
-      // …and the SHAMBLE itself is authored: a baked clip, one of two picked
-      // by entity id, blended over the generated gait and fading out as the
-      // chase builds (`clip-gait.view.ts`). The generator stays underneath —
-      // this is an overlay, not a replacement — which is what keeps the foot
-      // IK, the doll blend, the flinch overlays and the swipe all working on
-      // a body whose legs are being driven by a clip.
-      poseClip: zombieGaitClip,
+      // …and the SHAMBLE itself is authored: a baked clip picked by entity id,
+      // blended over the generated gait and fading out as the chase builds
+      // (`clip-gait.view.ts`). The generator stays underneath — this is an
+      // overlay, not a replacement — which is what keeps the foot IK, the doll
+      // blend, the flinch overlays and the swipe all working on a body whose
+      // legs are being driven by a clip.
+      //
+      // BOUND TO THIS VARIANT'S SPEEDS, the same row `gait` above reads. A
+      // phase-locked clip's playback rate is `speed / nativeSpeed`, so which
+      // clips a body can honestly wear is a fact about how fast that body
+      // moves: `zombieWalk2` is animated at 0.68 m/s and plays 1.6× fast on a
+      // normal's 1.1 shamble, and correctly on the tank's 0.45. Picking by id
+      // alone dressed half of every crowd in a clip that was wrong for it.
+      poseClip: makeZombieGait(skin.speeds),
       // THE YELL — the pose for "that one has seen you".
       //
       // An overlay, not a stop: `bakedAction` blends at the lane's own eased

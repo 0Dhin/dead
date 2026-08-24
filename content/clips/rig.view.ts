@@ -286,6 +286,57 @@ export function applyGaitClip(
 }
 
 /**
+ * Turn the weights each clip layer should END UP with into the lerp weights
+ * that actually produce them.
+ *
+ * THE TRAP THIS EXISTS FOR, and it is not hypothetical — it shipped:
+ * `applyClipToRig` lerps FROM whatever is already in `t` toward the clip, so
+ * calling it twice does not crossfade, it NESTS. Two calls at `1-w` and `w`
+ * leave the GENERATED pose weighted `w·(1-w)` — peaking at 25% halfway — and
+ * squash the first clip to `(1-w)²` instead of `1-w`:
+ *
+ * ```
+ *   rb     generated   walk    run        (asked for: 0, 1-rb, rb)
+ *   0.25     19%       56%     25%
+ *   0.50     25%       25%     50%
+ *   0.75     19%        6%     75%
+ * ```
+ *
+ * Measured on the zombie's walk→run handover, that is a quarter of the
+ * procedural gait reappearing at exactly the moment two clips are already
+ * fighting over the arms, on three different phases. The ENDPOINTS are exact,
+ * which is why it survived: the test that watched the crossover started from an
+ * empty pose, so there was nothing there to leak.
+ *
+ * Hand this the weights you MEAN, apply the layers in the same order at the
+ * weights it writes back, and the generated pose keeps exactly `1 − Σw`. Layers
+ * are applied FIRST-listed-first, so put the thing being handed over FROM at
+ * the front.
+ *
+ * WHY IT WRITES INTO `out` INSTEAD OF TAKING CALLBACKS: this runs per body per
+ * posed frame, and the obvious `{w, apply}[]` spelling allocates an array, an
+ * object per layer and a closure per layer every time — ~84k allocations a
+ * second at 200 zombies, which is the exact thing `pose()` is not allowed to do
+ * (docs/performance.md). Both arrays are the caller's to keep at module scope.
+ *
+ * `Σw` above 1 is a caller bug — it would ask for more than the whole pose —
+ * and is clamped rather than thrown, because the alternative is a limb snapping
+ * on a frame nobody can reproduce.
+ */
+export function blendWeights(want: readonly number[], out: number[]): void {
+  // Walking backwards, `tail` is how much authority is still to be applied
+  // AFTER this layer. The product `Π(1-w_j)` for j > i collapses to `1 - tail`,
+  // which is the room layer i has left to spend — `site/test/clip-gait.test.ts`
+  // pins that against a scalar model of the lerp it composes.
+  let tail = 0
+  for (let i = want.length - 1; i >= 0; i--) {
+    const room = 1 - tail
+    out[i] = room > 1e-6 ? Math.min(1, want[i]! / room) : 1
+    tail += want[i]!
+  }
+}
+
+/**
  * 0..1 across a pair of edges, smoothstepped — the shape every clip policy
  * bands its authority with.
  *

@@ -1,7 +1,8 @@
 import type { PoseClipCtx, PoseClipSource } from '@schizo/client/def'
 import { CLIPS, type Clip } from '../clips/sample'
 import { GOLDEN_FRAC } from './zombie-brain'
-import { applyClipToRig, applyGaitClip, band, type Angles } from '../clips/rig.view'
+import { applyClipToRig, applyGaitClip, band, blendWeights, type Angles } from '../clips/rig.view'
+import type { ZombieSpeedRow } from './speeds'
 
 /**
  * THE ZOMBIE'S AUTHORED WALK — a baked clip driving the drawn gait
@@ -54,6 +55,13 @@ interface WalkClip {
    * Metres of ground per full cycle. MEASURED off the baked table by running
    * the source skeleton's FK with the hips held at rest and taking the foot's
    * fore-aft excursion (one step), doubled — a cycle is two steps.
+   *
+   * With the clip's own `duration` this fixes its NATIVE SPEED — the metres per
+   * second it was animated at (`nativeSpeed`). That number is not a free
+   * parameter and it is the whole of `TEMPO_OK` below: the phase lock forces
+   * the playback rate to `bodySpeed / nativeSpeed`, so a clip authored at
+   * 0.68 m/s worn by a body that shambles at 1.1 plays 1.6× fast whatever
+   * anyone wants.
    */
   strideM: number
   /** Where this clip's LEFT heel actually strikes, in normalised clip time,
@@ -64,18 +72,27 @@ interface WalkClip {
 }
 
 /**
- * The walks a zombie can have. TWO, on purpose.
+ * The walks a zombie MAY have — a pool, not a pair.
  *
  * A single authored clip is worse than the generator it replaces in the one
  * way a horde cannot afford: every body walks identically, forever. The
  * procedural gait already fights that with `signature` — a per-id phase
- * offset, stride scale and limp — and a clip does not get that for free.
+ * offset, stride scale and limp — and a clip does not get that for free. So
+ * the variation is stacked rather than swapped: a coarse, visible split in
+ * CHARACTER, with the signature's continuous variation on top.
  *
- * So the variation is stacked rather than swapped. Two clips give a coarse,
- * visible split in CHARACTER (a trudge and a heavier, longer-strided lurch);
- * the signature keeps its continuous per-body variation on top. Two clips ×
- * continuous phase/stride/limp reads as a crowd, where either alone reads as
- * copies.
+ * THE SPLIT IS NOT FREE, and pretending it was is what went wrong. These two
+ * are animated at 1.09 and 0.68 m/s, and a phase-locked clip plays at
+ * `bodySpeed / nativeSpeed` whatever anyone wants — so handing them out on id
+ * parity dressed half of every crowd of normal zombies in a clip that ran 1.6×
+ * fast. `poolFor` therefore filters this list per variant before the id gets a
+ * say, which is why it is a POOL: which of these a body may wear is a fact
+ * about how fast that body moves, and the tank ends up in the slow one because
+ * it is genuinely the tank's clip.
+ *
+ * The coarse split survives wherever the bank can afford it — both CHASE clips
+ * fit a normal and a super, which is the gait a player actually watches.
+ * Getting it back for the walk wants a third baked clip near 1.1 m/s.
  *
  * `zombieWalkFwdLoop` is deliberately NOT here. Measured, its feet strike
  * 0.12 of a cycle apart instead of half a cycle — it is a drag, not an
@@ -155,33 +172,137 @@ const IDLE_AUTHORITY = 0.75
 const IDLE_SPINE = 0.3
 
 /**
- * Which walk this body has, from its id alone.
+ * ── THE TEMPO RULE ────────────────────────────────────────────────────────
+ *
+ * A phase-locked clip has no say in how fast it plays. The rig advances
+ * `phase += speed·dt·2π / stride` so the feet stay on the ground, which fixes
+ * the playback rate at `bodySpeed / nativeSpeed` — and a clip shown far from
+ * the tempo it was animated at reads as a different, worse animation. Measured
+ * across the bank and the four variants, at each one's own SHAMBLE anchor,
+ * where the walk clip owns the pose outright:
+ *
+ * ```
+ *   variant        shamble   zombieWalk (1.09 m/s)   zombieWalk2 (0.68 m/s)
+ *   zombie          1.10          1.01x                    1.62x
+ *   zombie-tank     0.45          0.41x                    0.66x
+ *   zombie-tiny     2.40          2.20x                    3.53x
+ *   zombie-super    1.00          0.92x                    1.47x
+ * ```
+ *
+ * The clip was being picked by id parity alone, so HALF of every crowd of
+ * normal zombies wore `zombieWalk2` at 1.62× while merely shambling. That is
+ * not a subtle miss. Its stride is LONGER, so its cycle is actually slower
+ * (1.11 steps/s against 1.52) while everything inside the cycle runs 1.6× fast
+ * — the arm swing and weight shift whip while the legs stride long and slow.
+ * Gesture decoupled from cadence is precisely what "walking and flailing their
+ * arms, a bit too fast" describes, and it was reported as happening SOMETIMES,
+ * which is the other half of the crowd looking correct.
+ *
+ * This is the same bug the blend band already fixed and this half did not
+ * inherit: the band moved to `runFrac` because "a window written in m/s is
+ * written for one body", and then the CLIP CHOICE stayed a coin flip that knew
+ * nothing about which body it was dressing.
+ *
+ * So the pool is filtered per variant, at that variant's own anchor, and
+ * whatever survives yields authority in proportion to what stretch is left.
+ * The generated gait underneath is tempo-correct by construction — it has no
+ * authored cadence to be wrong about — so handing it the difference is not a
+ * degradation, it is the honest fallback.
+ */
+
+/** Metres per second the clip was ANIMATED at. Derived, never declared: the
+ *  stride is measured off the table and the duration is the table's, so a third
+ *  number could only ever disagree with the two that are already facts. */
+const nativeSpeed = (g: WalkClip): number => g.strideM / g.clip.duration
+
+/** How far from its authored tempo a clip is asked to play. Symmetric — 2
+ *  means twice as fast OR half as fast, because both look equally wrong. */
+const stretchAt = (g: WalkClip, speed: number): number => {
+  const rate = speed / nativeSpeed(g)
+  return rate >= 1 ? rate : 1 / rate
+}
+
+/**
+ * Within this factor of its authored tempo a clip is drawn as authored.
+ *
+ * 1.35 is not a taste: it is the value that separates the shipped bank into the
+ * right piles. Quoted as STRETCH, which is what it is compared against — the
+ * symmetric measure, so a clip played at 0.92× of its authored tempo reads here
+ * as 1.09 rather than as a number that would wave anything through:
+ *
+ * ```
+ *                        zombieWalk  zombieWalk2   sprintLoop  jogFwdLoop
+ *   zombie   @1.10/3.40     1.01        1.62          1.16        1.33
+ *   super    @1.00/3.20     1.09        1.47          1.09        1.25
+ * ```
+ *
+ * So it keeps `zombieWalk` on both, drops `zombieWalk2` from both, and — the
+ * part worth having — keeps BOTH chase clips on both, so the gait a player
+ * actually watches keeps its coarse variety.
+ *
+ * The window is genuinely narrow, and both walls are a clip: below **1.332**
+ * the normal loses `jogFwdLoop` and the chase pair with it; at **1.473**
+ * `zombieWalk2` returns to the super (and at 1.620 to the normal), which is the
+ * bug this exists to stop. 1.35 sits in `[1.332, 1.473)` with room on the side
+ * that matters. `site/test/clip-gait.test.ts` pins both walls, so a rebake that
+ * moves a clip's duration fails here rather than quietly re-admitting one.
+ */
+const TEMPO_OK = 1.35
+/** …and past this a clip is mostly decoration, so the generated gait carries
+ *  it. 2.5 rather than 2 because the TINY zombie's best walk is 2.20× and the
+ *  clip's POSTURE — hunched, arms hanging wrong — is still worth most of that
+ *  body's silhouette even when its cadence is not worth trusting. */
+const TEMPO_MAX = 2.5
+/** How much a hopelessly-stretched clip still keeps. Not 0: the posture is the
+ *  reason the clip is here at all, and a zombie that straightened into the
+ *  generator's ready stance whenever its tempo drifted would be a worse bug
+ *  than the one this fixes. */
+const TEMPO_FLOOR = 0.3
+
+/** A clip's authority, judged at the speed it EXISTS to draw — its variant's
+ *  own anchor, not the live speed. Per variant and constant, so a body
+ *  navigating a corner does not watch its own animation fade in and out. */
+const tempoAuthority = (g: WalkClip, anchor: number): number =>
+  1 - band(stretchAt(g, anchor), TEMPO_OK, TEMPO_MAX) * (1 - TEMPO_FLOOR)
+
+/**
+ * The clips of a pool this variant may actually wear, judged at `anchor`.
+ *
+ * Everything inside `TEMPO_OK` survives, which keeps the variety wherever the
+ * bank can afford it. When nothing does, the single least-stretched clip is
+ * used rather than none: a body still needs a walk, and `tempoAuthority` is
+ * what stops a bad one shouting.
+ */
+function poolFor(all: readonly WalkClip[], anchor: number): readonly WalkClip[] {
+  const fits = all.filter((g) => stretchAt(g, anchor) <= TEMPO_OK)
+  if (fits.length > 0) return fits
+  let best = all[0]!
+  for (const g of all) if (stretchAt(g, anchor) < stretchAt(best, anchor)) best = g
+  return [best]
+}
+
+/**
+ * Which clip of a pool this body wears, from its id alone.
  *
  * The same rule `signature` uses and for the same reasons: the id is already
- * replicated, so every client picks the same walk with nothing on the wire and
- * nothing in state, and a body keeps its walk for life instead of changing it
- * when something re-sorts.
+ * replicated, so every client picks the same clip with nothing on the wire and
+ * nothing in state, and a body keeps it for life instead of changing it when
+ * something re-sorts.
  *
- * `GOLDEN_FRAC` rather than `id % 2`, because ids arrive from an incrementing
- * counter and a modulo would lay the two walks out in a perfect stripe — every
- * other body in a spawn wave marching the same way as its neighbour-but-one.
- * The same constant `gaitSigOf` and the Director's morph striding already use,
- * imported rather than retyped for the reason its own comment gives.
+ * An irrational multiple rather than `id % n`, because ids arrive from an
+ * incrementing counter and a modulo would lay the pool out in a perfect stripe
+ * — every other body in a spawn wave marching the same way as its
+ * neighbour-but-one.
  */
-export const walkIndexOf = (id: number): number => {
-  const f = id * GOLDEN_FRAC
-  return f - Math.floor(f) < 0.5 ? 0 : 1
+export const pickIndex = (id: number, n: number, mul: number): number => {
+  if (n <= 1) return 0
+  const f = id * mul
+  return Math.min(n - 1, Math.floor((f - Math.floor(f)) * n))
 }
 
-const walkOf = (id: number): WalkClip => WALKS[walkIndexOf(id)]!
-
-/** …and the chase clip, off a DIFFERENT irrational multiple so a body's run is
- *  not implied by its walk — four combinations across a crowd, not two. */
-export const runIndexOf = (id: number): number => {
-  const f = id * 0.754877666246693
-  return f - Math.floor(f) < 0.5 ? 0 : 1
-}
-const runOf = (id: number): WalkClip => RUNS[runIndexOf(id)]!
+/** …and the chase clip comes off a DIFFERENT irrational multiple, so a body's
+ *  run is not implied by its walk. */
+const RUN_MUL = 0.754877666246693
 
 /**
  * Where the bands sit on the walk→run blend.
@@ -199,35 +320,93 @@ const runOf = (id: number): WalkClip => RUNS[runIndexOf(id)]!
 const RUN_IN = 0.35 // runFrac where the run clip starts to take over…
 const RUN_FULL = 0.8 // …and where it owns the stride outright
 
-/** Below this speed the body is standing, not travelling, and the idle clip
- *  applies instead. Matches the rig's own idle threshold. */
-const IDLE_SPEED = 0.25
+/**
+ * The idle→locomotion handover, in m/s.
+ *
+ * This was a HARD CUT — `if (speed <= 0.25) return applyIdle(...)` — and the
+ * two sides of it have nothing in common: the idle is sampled on a wall clock
+ * and folds its spine at 0.3, the gait is sampled on the distance phase and
+ * folds at 0.5. So a body crossing 0.25 m/s changed sampling basis and spine
+ * angle on one frame. A zombie jostled in a crowd, or pulling up to swipe, sits
+ * right on that number and pops every time it does — the other half of the
+ * "jarring" report.
+ *
+ * A BAND rather than hysteresis, deliberately. Hysteresis needs state, and this
+ * policy is re-run from scratch on every posed frame for every body (the
+ * `choiceFromSpec` trap, one layer up); a band is a pure function of a speed
+ * that the rig has already EMA-smoothed, and it cannot chatter because it never
+ * decides anything — it weighs.
+ *
+ * Straddling 0.25 keeps agreeing with the rig's own `canIdle` gate, which
+ * schedules the generated idle breaks at the same number.
+ */
+const IDLE_OUT = 0.1 // at or below this the body is standing…
+const IDLE_IN = 0.45 // …and at or above it, walking
 
 /** 0 at a walk, 1 at a run, smooth between — the axis both the pose blend and
  *  the stride lerp ride, so they cannot disagree about which gait is showing. */
 const runBlend = (runFrac: number): number => band(runFrac, RUN_IN, RUN_FULL)
 
-export const zombieGaitClip: PoseClipSource = {
-  // The ground this body covers per cycle at this blend point. Content owns the
-  // whole lerp because only content knows which two clips it is between, and
-  // it must be the SAME axis the pose blend uses or the feet slide through the
-  // crossover — the stride would be describing one gait while the legs drew
-  // another.
-  stride(id, runFrac) {
-    const w = walkOf(id).strideM
-    const r = runOf(id).strideM
-    return w + (r - w) * runBlend(runFrac)
-  },
+/** Scratch for the three-layer blend, reused every call. `apply` runs once per
+ *  drawn body per posed frame — a fresh array here is the allocation
+ *  `docs/performance.md` bans from `pose()`, and at 200 zombies it is tens of
+ *  thousands a second. Safe as module state for the reason `rig.view.ts`'s own
+ *  `pose`/`euler` scratch is: a frame is single-threaded, and both are written
+ *  and consumed inside one call. */
+const WANT = [0, 0, 0]
+const LERP = [0, 0, 0]
 
-  apply(t, c: PoseClipCtx) {
-    if (c.speed <= IDLE_SPEED) return applyIdle(t, c.idleT, c.id)
-    const rb = runBlend(c.runFrac)
-    // Both gaits, blended — the crossover is a lerp because both write the same
-    // euler targets. A body accelerating out of a shamble eases into its run
-    // rather than snapping between two clips.
-    if (rb < 0.999) applyGaitClip(t, walkOf(c.id).clip, walkOf(c.id).strikeP, c.phase, 1 - rb)
-    if (rb > 0.001) applyGaitClip(t, runOf(c.id).clip, runOf(c.id).strikeP, c.phase, rb)
-  },
+/**
+ * The zombie gait, bound to ONE variant's speed row.
+ *
+ * A factory rather than a constant because the clip choice is now a function of
+ * the body being dressed, and the anchors live in the speed table the kit
+ * already reads (`kit.view.ts` passes `skin.speeds`). Exactly the seam
+ * `RigDef.gait` uses one line above the call site, for the same reason.
+ */
+export function makeZombieGait(speeds: Pick<ZombieSpeedRow, 'SHAMBLE_SPEED' | 'LURCH_SPEED'>): PoseClipSource {
+  const walks = poolFor(WALKS, speeds.SHAMBLE_SPEED)
+  const runs = poolFor(RUNS, speeds.LURCH_SPEED)
+  // Judged once, at the anchor each pool exists to draw.
+  const walkAuth = walks.map((g) => tempoAuthority(g, speeds.SHAMBLE_SPEED))
+  const runAuth = runs.map((g) => tempoAuthority(g, speeds.LURCH_SPEED))
+  const walkAt = (id: number): number => pickIndex(id, walks.length, GOLDEN_FRAC)
+  const runAt = (id: number): number => pickIndex(id, runs.length, RUN_MUL)
+
+  return {
+    // The ground this body covers per cycle at this blend point. Content owns
+    // the whole lerp because only content knows which two clips it is between,
+    // and it must be the SAME axis the pose blend uses or the feet slide
+    // through the crossover — the stride would be describing one gait while the
+    // legs drew another.
+    //
+    // NOT scaled by tempo authority, and that is the point: the stride is what
+    // keeps the CLIP's feet on the ground, so it has to describe the clip in
+    // full even on a frame where the generator is carrying most of the drawing.
+    stride(id, runFrac) {
+      const w = walks[walkAt(id)]!.strideM
+      const r = runs[runAt(id)]!.strideM
+      return w + (r - w) * runBlend(runFrac)
+    },
+
+    apply(t, c: PoseClipCtx) {
+      const moving = band(c.speed, IDLE_OUT, IDLE_IN)
+      const rb = runBlend(c.runFrac)
+      const wi = walkAt(c.id), ri = runAt(c.id)
+      const walk = walks[wi]!, run = runs[ri]!
+      // What each layer must END UP weighing — idle, then walk, then run.
+      // `blendWeights` turns those into the nested lerp weights that actually
+      // produce them, which is the arithmetic that was wrong here before and
+      // leaked a quarter of the generated pose back in at mid-crossover.
+      WANT[0] = (1 - moving) * IDLE_AUTHORITY
+      WANT[1] = moving * (1 - rb) * walkAuth[wi]!
+      WANT[2] = moving * rb * runAuth[ri]!
+      blendWeights(WANT, LERP)
+      if (LERP[0]! > 0.001) applyIdleAt(t, c.idleT, c.id, LERP[0]!)
+      if (LERP[1]! > 0.001) applyGaitClip(t, walk.clip, walk.strikeP, c.phase, LERP[1]!)
+      if (LERP[2]! > 0.001) applyGaitClip(t, run.clip, run.strikeP, c.phase, LERP[2]!)
+    },
+  }
 }
 
 /**
@@ -242,13 +421,30 @@ export const zombieGaitClip: PoseClipSource = {
  * two zombies staged together stood breathing in exact lockstep, down to the
  * last decimal of every bone. The same failure `signature.phase` exists to
  * prevent for the gait, and the same fix: a fraction of the cycle off the id.
+ *
+ * `w` is passed in rather than baked, because the idle is now a LAYER that
+ * fades out across `IDLE_OUT..IDLE_IN` instead of a branch that wins outright.
  */
-function applyIdle(t: Angles, idleT: number, id: number): void {
+function applyIdleAt(t: Angles, idleT: number, id: number, w: number): void {
   const off = id * GOLDEN_FRAC
   const turns = (idleT * IDLE_RATE) / IDLE.duration + (off - Math.floor(off))
-  applyClipToRig(t, IDLE, turns - Math.floor(turns), IDLE_AUTHORITY, { spineScale: IDLE_SPINE })
+  applyClipToRig(t, IDLE, turns - Math.floor(turns), w, { spineScale: IDLE_SPINE })
 }
 
 /** Exported so the test can assert the measured constants against the tables. */
 export const WALK_CLIPS = WALKS
 export const RUN_CLIPS = RUNS
+/**
+ * …and the tempo model itself, so the test can check it against the shipped
+ * bank rather than against a restatement of it.
+ *
+ * Test-only exports, which is a smell worth naming rather than hiding: they are
+ * here because the failure this file now guards against is INVISIBLE from the
+ * outside. A clip played 1.6× fast produces a pose — a plausible one — every
+ * frame. Nothing throws, nothing is NaN, and a snapshot of it looks like an
+ * animation. The only place to catch it before a player does is the arithmetic
+ * that picks the clip.
+ */
+export const TEMPO = { ok: TEMPO_OK, max: TEMPO_MAX, floor: TEMPO_FLOOR } as const
+export const IDLE_BAND = { out: IDLE_OUT, in: IDLE_IN } as const
+export { nativeSpeed, stretchAt, tempoAuthority, poolFor }

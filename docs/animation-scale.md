@@ -440,12 +440,54 @@ the action lane, the doll blend and the swipe all keep working on a body whose
 legs are clip-driven. That is the same "overlay, don't seize" rule the action
 lane follows and the reason the old mixer path could not be made to work.
 
-**Two clips, picked by entity id** — `zombieWalk` and `zombieWalk2` — using the
-irrational-multiple trick `gaitSigOf` already uses, so a spawn wave does not
-stripe. `signature` keeps its continuous per-body phase/stride/limp on top of
-that: measured on two adjacent ids, stride 1.45 m vs 1.87 m, phase 1.48 rad vs
-5.37, limp −0.187 vs +0.037. Two clips × continuous variation reads as a crowd;
-either alone reads as copies.
+**A clip pool, filtered by TEMPO and then picked by entity id**, using the
+irrational-multiple trick `gaitSigOf` already uses so a spawn wave does not
+stripe. `signature` keeps its continuous per-body phase/stride/limp on top:
+measured on two adjacent ids, stride 1.45 m vs 1.87 m, phase 1.48 rad vs 5.37,
+limp −0.187 vs +0.037.
+
+**The tempo filter is the correction of 2026-08-24, and it is arithmetic rather
+than taste.** A phase-locked clip has no say in how fast it plays: the rig
+advances `phase += speed·dt·2π / stride`, which fixes the rate at
+`bodySpeed / nativeSpeed`, where `nativeSpeed = strideM / duration` is a fact
+about the clip. The pair were being handed out on id parity alone:
+
+```
+  variant        shamble   zombieWalk (1.09 m/s)   zombieWalk2 (0.68 m/s)
+  zombie          1.10          1.01x                    1.62x
+  zombie-tank     0.45          0.41x                    0.66x
+  zombie-tiny     2.40          2.20x                    3.53x
+  zombie-super    1.00          0.92x                    1.47x
+```
+
+So **half of every crowd of normal zombies wore a 0.68 m/s clip at 1.62×** while
+merely shambling. Its stride is longer, so its cycle was actually slower
+(1.11 steps/s against 1.52) while everything inside the cycle ran 1.6× fast —
+the arm swing whipping against a long slow stride. Reported as "walking and
+flailing their arms, a bit too fast", and reported as *sometimes*, which is the
+other half of the crowd being fine.
+
+This is the same bug the blend band already fixed and this half did not inherit:
+the band moved to `runFrac` because "a window written in m/s is written for one
+body", and the clip CHOICE stayed a coin flip that knew nothing about which body
+it was dressing. Now the pool is filtered at each variant's own anchor
+(`TEMPO_OK` 1.35×), and whatever survives yields authority in proportion to the
+stretch that is left — the generated gait underneath has no authored cadence to
+be wrong about, so handing it the difference is the honest fallback, not a
+degradation. What that produces:
+
+| variant | walk kept | run kept |
+|---|---|---|
+| zombie | 1.09 m/s @ 1.01×, full | **both**, 1.16× / 1.33×, full |
+| zombie-super | 1.09 m/s @ 1.09×, full | **both**, 1.09× / 1.25×, full |
+| zombie-tank | 0.68 m/s @ 1.51×, 0.96 | 2.55 m/s @ 1.82×, 0.74 |
+| zombie-tiny | 1.09 m/s @ 2.21×, 0.41 | 2.92 m/s @ 2.05×, 0.54 |
+
+The tank ends up with the slow clip *because* it is slow, which is the whole
+point of judging at the anchor. The coarse two-clip variety survives on the
+chase — the gait a player actually watches — for both bodies that can wear it.
+Restoring it for the WALK wants a third baked clip near 1.1 m/s; that is an
+asset, not a tuning.
 
 **`zombieWalkFwdLoop` is deliberately unused.** Measured, its feet strike 0.12
 of a cycle apart instead of half a cycle — a drag, not an alternating walk, and
@@ -462,6 +504,24 @@ Three things that had to be right, each measured rather than guessed:
   strikes at phase π/2, R half a cycle later". `zombieWalk` really strikes at
   0.34 and `zombieWalk2` at 0.29, so each declares its strike and the sampler
   shifts by the difference.
+- **A crossfade is not two lerps.** `applyClipToRig` blends FROM whatever is
+  already in the target set, so calling it twice at `1-w` and `w` nests instead
+  of crossfading: the GENERATED pose comes back weighted `w·(1-w)` — 24 % at
+  halfway, measured — and the first clip is squashed to `(1-w)²`. The endpoints
+  are exact, which is why it survived; the test that watched the crossover
+  started from an empty pose, so there was nothing there to leak. `blendWeights`
+  (`content/clips/rig.view.ts`) takes the weights each layer should END UP with
+  and returns the ones that produce them — writing into a caller-owned array,
+  because this runs per body per posed frame.
+- **The idle edge is a band, not a branch.** It was
+  `if (speed <= 0.25) return applyIdle(…)`, cutting between two clips with
+  nothing in common — one sampled on a wall clock folding its spine at 0.3, the
+  other on the distance phase folding at 0.5 — so a body crossing 0.25 m/s
+  changed sampling basis and spine angle on one frame. A zombie jostled in a
+  crowd or pulling up to swipe sits exactly there. Now a band (0.10 → 0.45 m/s),
+  not hysteresis: the policy is re-run from scratch every posed frame, so a band
+  is a pure function of an already-EMA-smoothed speed and cannot chatter because
+  it never decides anything — it weighs.
 - **The drawn rig takes the pose UNCLAMPED.** The clip→rig path reuses
   `retargetToDoll`, which clamps hinges to the doll's anatomical cones — and
   that was NOT inert: `zombieWalk`'s ankle reaches 0.483 against a 0.5 limit,
