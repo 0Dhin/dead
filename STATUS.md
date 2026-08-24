@@ -5,7 +5,51 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-25, later (latest, branch `dhin`).** **A leg the foot IK is planting
+**2026-08-25, later still (latest, branch `dhin`).** **The pawn declares that
+it is flying, so a hover no longer has to be guessed at from physics.**
+
+Reported as "entering the hover looks real bad — our legs spread out and our
+arms point behind us". The rig inferred a hover from physics alone: airborne,
+`|vy|` under `HOVER_VY` (1.5), for `HOVER_AFTER` (0.45 s). That is right about a
+body already floating and wrong about every entry into one — and worse than the
+0.45 s it looks like, because a pawn climbing into a hover does it at
+`FLY_SPEED` (8), so the test never fired AT ALL while it climbed. Measured on
+the live pawn: the arm sat at **−58°** and the legs split **26°** for the whole
+ascent, because what was drawing was `airTargets` — the JUMP pose.
+
+`AnimState.FLY` is the documented answer to exactly this ("a pose that needs
+info the physics cannot show rides the render-only intent lane",
+`render/CLAUDE.md`), and it is free on the wire: `state` is a u8 carrying 0–5,
+so a sixth value costs no format change and no PROTOCOL_VERSION bump. The pawn
+sets it with its fly toggle; the rig hovers from that frame. Measured after:
+the arm eases from standing to the hover stance's **−19°**, legs 11°, with no
+jump pose at any point. The physics timer stays as the fallback for anything
+that floats without declaring it.
+
+**And a hover that is going somewhere now does something about it.** The stance
+clip is a body hanging still, which is the right pose for exactly that and reads
+as a mannequin being dragged at speed. Content adds a delta over it from drivers
+already in the ctx: `speed` tips the torso in and trails the legs (chest −1° →
+−15°, thigh +19° → −1° at `FLY_SPEED`), `vy` puts the nose up on a climb and
+down on a dive (+18° / −17°, symmetric). The tip tops out at the pawn's own
+`FLY_SPEED`, so a 26 m/s boost leans no further than a flight — a body folded
+three times as far is a diver, not a flier. No new clips; nothing here needed
+one.
+
+`golden-parity` drops the `hover` scenario, using its own "deliberate
+divergence" clause rather than dodging it: the shipped pawn can declare the
+intent and the frozen fixture cannot, so the two now pose a take-off
+differently on purpose. Everything else that scenario exercised is covered by
+`jump arc` and `hard land`, which still match bit for bit.
+
+**Not looked at on real hardware.** Six new tests; the framework one drives its
+world by hand because the ORDER is the test — an intent has to land between the
+sim step and the pose, and both runs must pose exactly once per tick or the
+comparison measures an extra frame of easing instead.
+
+---
+
+**2026-08-25, later (branch `dhin`).** **A leg the foot IK is planting
 is now the IK's WHOLE leg.**
 
 Reported as "the legs bend the wrong way when crouch-walking" and "the feet do

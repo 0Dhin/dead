@@ -1,3 +1,4 @@
+import { DEFAULT_PAWN_TUNING } from '@schizo/body'
 import type { PoseClipCtx } from '@schizo/client/def'
 import { applyClipToRig, applyGaitClip, band, type Angles } from '../clips/rig.view'
 import { CLIPS } from '../clips/sample'
@@ -158,6 +159,48 @@ const HOVER = CLIPS.levitateIdle!
 const HOVER_RATE = 0.6
 const HOVER_AUTHORITY = 0.8
 
+/**
+ * …and what a hover that is GOING somewhere does about it.
+ *
+ * The stance above is a body hanging still, and it is the right pose for
+ * exactly that. Flown at speed it reads as a mannequin being dragged: the
+ * clip has no idea the world is going past, and the rig's own hover branch
+ * contributes only a turn bank.
+ *
+ * So the flight response is a DELTA over the stance rather than a second clip —
+ * a body tips into the direction it is driving and its legs trail. Both drivers
+ * are already in the ctx (`speed`, `vy`), and both are the honest ones: a lean
+ * is about how hard you are going, and a nose is about whether you are climbing
+ * or diving. Nothing here needs to know WHICH way is forward, because flight is
+ * look-relative — the pawn flies where it faces (`pawn.ts`, `qRotate(look, …)`),
+ * so travel is forward travel almost by construction.
+ *
+ * `FLY_REF` is the pawn's own `FLY_SPEED`, imported rather than retyped: one
+ * definition for a number the sim and the drawing both use.
+ */
+const FLY_REF = DEFAULT_PAWN_TUNING.FLY_SPEED
+/** Below this a hover is holding station, not flying anywhere. */
+const FLY_STILL = 0.6
+/** Torso pitch into the travel at full speed (rad). Upright bones take a
+ *  forward lean NEGATIVE — the rig's own pitch-sign rule. Modest on purpose:
+ *  the hover stance is the pose that was asked for, and this only has to say
+ *  the body is committed to a direction. */
+const FLY_TIP = 0.4
+/** …the head giving some of it back, so the eyes stay on where you are going
+ *  rather than on the floor. The same reflex the gait's `HEAD_STABLE` is. */
+const FLY_HEAD = 0.45
+/** Legs trail as the body drives forward — hanging bones take backward
+ *  NEGATIVE. Sized against the stance's own −0.2/−0.32 thighs. */
+const FLY_LEG_TRAIL = 0.45
+/** …and the arms sweep back with them, a little less than the legs so the
+ *  silhouette stays a body flying rather than a diver. */
+const FLY_ARM_BACK = 0.22
+/** Nose up on a climb, down on a dive, full by this rate (m/s). Separate from
+ *  the speed tip because they are different facts: one is how fast, the other
+ *  is which way. */
+const FLY_CLIMB = 0.3
+const FLY_CLIMB_REF = 6
+
 /** A clock-driven stance, looped. Stances have no stride to lock to, so they
  *  ride wall time — and unlike the zombie's idle this needs no per-body offset:
  *  a pawn is one body, not a crowd that would breathe in lockstep. */
@@ -166,9 +209,26 @@ function applyStance(t: Angles, clip: typeof CROUCH, clock: number, rate: number
   applyClipToRig(t, clip, turns - Math.floor(turns), w)
 }
 
-/** The hover pose. Returns true when it owned the frame. */
+/** The hover stance, plus what a hover in motion does about the motion. */
 export function applyHoverClip(t: Angles, c: PoseClipCtx): void {
   applyStance(t, HOVER, c.idleT, HOVER_RATE, HOVER_AUTHORITY)
+  const fly = band(c.speed, FLY_STILL, FLY_REF)
+  // Climb/dive is signed, so it is a clamp rather than a band.
+  const climb = Math.max(-1, Math.min(1, c.vy / FLY_CLIMB_REF))
+  if (fly < 0.01 && climb > -0.01 && climb < 0.01) return
+  // Added to the stance rather than blended with it: this is a lean the body
+  // takes ON TOP of the pose it is holding, not a different pose.
+  const tip = (bone: string, x: number): void => {
+    const e = t[bone] ?? (t[bone] = {})
+    e.x = (e.x ?? 0) + x
+  }
+  tip('belly', -FLY_TIP * 0.4 * fly)
+  tip('chest', -FLY_TIP * 0.6 * fly)
+  tip('head', FLY_TIP * FLY_HEAD * fly + FLY_CLIMB * climb)
+  for (const side of ['L', 'R'] as const) {
+    tip(`thigh${side}`, -FLY_LEG_TRAIL * fly)
+    tip(`arm${side}`, -FLY_ARM_BACK * fly)
+  }
 }
 
 /** The moving pose and the crouch stance, over the procedural gait. */

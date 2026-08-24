@@ -152,3 +152,58 @@ describe('what the stances must not touch', () => {
     for (const [bone, e] of Object.entries(air)) expect(e, bone).toEqual(crouched[bone])
   })
 })
+
+describe('the hover, and what a hover in motion does about the motion', () => {
+  it('holds its stance when holding station', () => {
+    const t = angles()
+    pawnPoseClip.apply(t, ctx({ mode: 'hover' }))
+    expect(Object.keys(t).length, 'the stance plays').toBeGreaterThan(0)
+  })
+
+  it('tips into the flight, and trails its legs, as the speed builds', () => {
+    // A hover that is GOING somewhere and does nothing about it reads as a
+    // mannequin being dragged: the stance clip has no idea the world is going
+    // past, and the rig's hover branch contributes only a turn bank.
+    const at = (speed: number) => {
+      const t = angles()
+      pawnPoseClip.apply(t, ctx({ mode: 'hover', speed }))
+      return t
+    }
+    const still = at(0)
+    const flying = at(8)
+    // Upright bones take a forward lean NEGATIVE (the rig's pitch-sign rule).
+    expect(flying.chest!.x!, 'the torso tips into it').toBeLessThan(still.chest!.x! - 0.1)
+    // …and hanging bones take backward negative, so the legs trail.
+    expect(flying.thighL!.x!, 'the legs trail').toBeLessThan(still.thighL!.x! - 0.2)
+    // Half speed is half the lean — a body committing gradually, not a switch.
+    const half = at(4)
+    expect(half.chest!.x!).toBeGreaterThan(flying.chest!.x!)
+    expect(half.chest!.x!).toBeLessThan(still.chest!.x!)
+  })
+
+  it('does not lean further for a boost than for a flight', () => {
+    // The band tops out at the pawn's own FLY_SPEED. A 26 m/s boost is three
+    // times that, and a body folded three times as far is a diver, not a flier.
+    const fast = angles()
+    pawnPoseClip.apply(fast, ctx({ mode: 'hover', speed: 8 }))
+    const boosting = angles()
+    pawnPoseClip.apply(boosting, ctx({ mode: 'hover', speed: 26 }))
+    expect(boosting.chest!.x!).toBeCloseTo(fast.chest!.x!, 6)
+  })
+
+  it('puts the nose up on a climb and down on a dive, evenly', () => {
+    // Signed, so this is a clamp rather than a band: the two are the same
+    // gesture in opposite directions and should not need separate tuning.
+    const nose = (vy: number) => {
+      const t = angles()
+      pawnPoseClip.apply(t, ctx({ mode: 'hover', vy }))
+      return t.head!.x!
+    }
+    const level = nose(0)
+    const up = nose(8) - level
+    const down = nose(-8) - level
+    expect(up, 'a climb lifts the gaze').toBeGreaterThan(0.2)
+    expect(down, 'a dive drops it').toBeLessThan(-0.2)
+    expect(up).toBeCloseTo(-down, 6)
+  })
+})

@@ -1135,7 +1135,13 @@ export class RigRenderer {
     const mv = moveFrame(rig.moves ?? NO_MOVES, ent.animState)
     // A low-|vy| WALL-RUN is not a hover — its pose owns the body below.
     inst.hoverTime = airborne && Math.abs(vy) < HOVER_VY && !mv.blocksHover ? inst.hoverTime + dt : 0
-    const hovering = inst.hoverTime > HOVER_AFTER
+    // DECLARED first, inferred second. A body that says it is flying hovers from
+    // the frame it says so — no 0.45 s of jump pose while the physics catches
+    // up, and no walk cycle for the first few centimetres off the floor either,
+    // since this also outranks `grounded` in the dispatch below. The timer stays
+    // for anything that floats WITHOUT declaring it (a wisp, a lift-borne body),
+    // which is the case it was written for.
+    const hovering = ent.animState === AnimState.FLY || inst.hoverTime > HOVER_AFTER
     // Landing absorb: a severity-graded, two-phase envelope played from the
     // touchdown clock. Severity (from impact |vy|) sets the DEPTH — a flat jump
     // lands light, a big drop lands hard (deep knee + hip fold + a hand plant

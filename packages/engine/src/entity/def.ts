@@ -369,6 +369,26 @@ export const AnimState = {
    * identity, zero ops.
    */
   RAGDOLL: 5,
+  /**
+   * Flying under the body's own power (rig: the hover stance, from the frame
+   * the toggle lands).
+   *
+   * An INTENT, because the physics cannot show it: a driven ascent and a jump
+   * are the same upward velocity, and the renderer used to infer a hover from
+   * "airborne with |vy| below 1.5 for 0.45 s". That inference is right about a
+   * body already floating and wrong about every entry into one — for those
+   * 0.45 s a body taking off drew the JUMP air pose, arms 31° behind it and its
+   * legs split by the stride leap, which is what "the hover entrance looks bad"
+   * was. The physics test stays as the fallback for anything that floats
+   * without declaring it.
+   *
+   * FREE ON THE WIRE: `state` is a u8 carrying values 0–5, so a sixth costs no
+   * format change and no PROTOCOL_VERSION bump (`net/state.ts` bumps for a new
+   * FIELD, not a new value). An older client decodes it as an unknown state and
+   * poses NORMAL — anim is derived on every replica and never hashed, so the
+   * worst case is a plainer pose, never a desync.
+   */
+  FLY: 6,
 } as const
 
 /**

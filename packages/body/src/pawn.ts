@@ -735,7 +735,11 @@ export function pawnEntity(
       if (pressed(Buttons.LIGHT)) st.light = !st.light
 
       ctx.setAnim(
-        AnimState.NORMAL,
+        // FLY is an intent the physics cannot show: a driven ascent and a jump
+        // are the same upward velocity, so the renderer used to wait 0.45 s for
+        // a hover to look like one and drew the jump pose meanwhile. Declaring
+        // it costs nothing — `state` is a u8 with room, and anim is derived.
+        st.flying ? AnimState.FLY : AnimState.NORMAL,
         (crouched ? AnimFlags.CROUCH : 0) |
           (st.weapon && st.stowing === null ? AnimFlags.WIELD : 0) |
           // HOLSTER now marks only the stow-in-flight beat: the rig keeps its

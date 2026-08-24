@@ -119,7 +119,20 @@ describe('shipped pawn ≡ frozen fixture (golden parity)', () => {
   // …and `studioOnly` scenarios sit it out for the sibling reason: they are
   // built for the eye, not for lockstep, and their parity claim is carried by
   // a tighter scenario running the same pipeline (see Scenario.studioOnly).
-  for (const scenario of SCENARIOS.filter((s) => s.group !== 'Knockdown' && !s.studioOnly)) {
+  //
+  // HOVER is the third, and it is this file's "deliberate divergence" clause
+  // being used rather than dodged. The shipped pawn declares `AnimState.FLY`
+  // when its fly toggle lands, so the rig poses a hover from that frame instead
+  // of inferring one 0.45 s later from the physics; the frozen fixture predates
+  // the intent and cannot say it. The two therefore pose a take-off
+  // differently ON PURPOSE, which — like the auto-pickup case above — tells you
+  // nothing about whether they share a pose pipeline. Everything the hover
+  // scenario exercises besides the intent (the air pose, the FK dispatch, the
+  // write-out) is covered by `jump arc` and `hard land`, which still match.
+  const DIVERGED = new Set(['hover'])
+  for (const scenario of SCENARIOS.filter(
+    (s) => s.group !== 'Knockdown' && !s.studioOnly && !DIVERGED.has(s.name),
+  )) {
     it(`${scenario.name} — bone parity within one rounding step`, async () => {
       const fixture = await runSamples(scenario, false)
       const live = await runSamples(scenario, true)
