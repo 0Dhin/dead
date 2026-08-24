@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { emptyPose, retargetToDoll } from '../../content/creatures/clip-retarget'
+import { emptyPose, retargetToDoll } from '../../content/clips/retarget'
 import { RUN_CLIPS, WALK_CLIPS, runIndexOf, walkIndexOf, zombieGaitClip } from '../../content/creatures/clip-gait.view'
 import { ZOMBIE_SPEEDS } from '../../content/creatures/speeds'
 

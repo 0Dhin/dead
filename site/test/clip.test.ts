@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CLIPS, REST, clipBone, clipBones, clipRoot, nlerpInto } from '../../content/creatures/clip'
+import { CLIPS, REST, clipBone, clipBones, clipRoot, nlerpInto } from '../../content/clips/sample'
 import type { Q4 } from '@schizo/engine'
 
 /**

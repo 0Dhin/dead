@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { LocalSequencer, Registry, SimWorld, qIdent, qRel, qToRotVec, type Q4 } from '@schizo/engine'
 import { defs } from '../manifest.sim'
-import { CLIPS } from '../../content/creatures/clip'
-import { emptyPose, retargetToDoll } from '../../content/creatures/clip-retarget'
+import { CLIPS } from '../../content/clips/sample'
+import { emptyPose, retargetToDoll } from '../../content/clips/retarget'
 
 /**
  * THE ACTING TIER (docs/animation-scale.md §5 phase 3) — a baked clip driving

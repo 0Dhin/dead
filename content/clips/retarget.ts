@@ -1,6 +1,6 @@
 import { clamp, qConj, qMul, qRotate, qToRotVec, type Q4, type V3 } from '@schizo/engine'
 import type { Pose } from '@schizo/body'
-import { REST, clipBone, type Clip } from './clip'
+import { REST, clipBone, type Clip } from './sample'
 
 /**
  * RETARGETING A BAKED CLIP ONTO THE DOLL (docs/animation-scale.md §5 phase 3).

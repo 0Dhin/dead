@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { RestBone } from '../../../content/creatures/clip'
+import type { RestBone } from '../../../content/clips/sample'
 
 /**
  * THE SOURCE SKELETON, drawn from the bake's rest table.

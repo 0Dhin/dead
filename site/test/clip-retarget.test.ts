@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { qMul, qRotate, type Q4 } from '@schizo/engine'
-import { REST, CLIPS, clipBone, type Clip } from '../../content/creatures/clip'
+import { REST, CLIPS, clipBone, type Clip } from '../../content/clips/sample'
 import {
   RETARGET_CHAIN,
   SOURCE_TO_BODY,
   emptyPose,
   retargetToDoll,
-} from '../../content/creatures/clip-retarget'
+} from '../../content/clips/retarget'
 
 /**
  * THE RETARGET (docs/animation-scale.md §5 phase 3).

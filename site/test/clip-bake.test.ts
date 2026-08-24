@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
  *   CLIP_BAKE_LIST=1 npx vitest run site/test/clip-bake.test.ts
  *
  *   # bake the WANTED list
- *   CLIP_BAKE_OUT=content/creatures/clip-table.ts npx vitest run site/test/clip-bake.test.ts
+ *   CLIP_BAKE_OUT=content/clips/table.ts npx vitest run site/test/clip-bake.test.ts
  *
  *   # bake something else, without editing the list
  *   CLIP_BAKE_ONLY='VRM|PistolReload@40,VRM|Roll@35' CLIP_BAKE_OUT=... npx vitest ...
@@ -21,7 +21,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
  *   CLIP_BAKE_SURVEY=1 npx vitest run site/test/clip-bake.test.ts
  *
  * **THE BANK IS A LIBRARY, NOT A LEFTOVER.** `animlib.glb` holds 116 clips and
- * `clip-table.ts` holds the six a consumer reads; the rest are not dead, they
+ * `clip-table.ts` holds the seven a consumer reads; the rest are not dead, they
  * are unbaked.
  * Reaching for one later is a line in `WANTED` and a re-bake — no new tooling,
  * no new format, no decision to re-litigate. That is why the tool takes clip
@@ -85,7 +85,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
  * clip can be watched, judged and compared without shipping it. Promotion is
  * one line here plus a re-bake and a re-stamp.
  *
- * Six of 116. The other 110 are not rejected, they are unbaked: the bank
+ * Seven of 116. The other 110 are not rejected, they are unbaked: the bank
  * carries a pistol set, a sword set, emotes, sitting and driving loops, all of
  * which this game plausibly wants later. Nothing here assumes zombies.
  */
@@ -101,6 +101,8 @@ const WANTED = [
   'VRM|SprintLoop@16',
   // …and the idle the same body stands in when it has nothing to chase.
   'VRM|ZombieIdleLoop@32',
+  // The yell: the pose for first sight (`kit.view.ts`, the action lane).
+  'ZombieYell@89',
 ] as const
 
 /**

@@ -1,5 +1,5 @@
 import type { Q4 } from '@schizo/engine'
-import { CLIP_REST, CLIP_TABLE } from './clip-table'
+import { CLIP_REST, CLIP_TABLE } from './table'
 
 /**
  * SAMPLING A BAKED CLIP — the one reader every consumer shares

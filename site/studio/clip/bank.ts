@@ -1,4 +1,4 @@
-import { CLIPS as SHIPPED, REST, type Clip, type RestBone } from '../../../content/creatures/clip'
+import { CLIPS as SHIPPED, REST, type Clip, type RestBone } from '../../../content/clips/sample'
 
 /**
  * WHAT THE CLIP VIEWER HAS TO LOOK AT — the shipped table, plus the survey

@@ -1,0 +1,211 @@
+import type { ActionDef } from '@schizo/client'
+import type { Euler3 } from '@schizo/client/def'
+import { emptyPose, retargetToDoll } from './retarget'
+import type { Clip } from './sample'
+
+/**
+ * A BAKED CLIP ONTO THE DRAWN RIG — the shared half of every clip that shows.
+ *
+ * RENDER domain (`.view.ts`), so the trig here is legal; nothing in this file
+ * reaches a motor. The sim-side half is `retarget.ts`, which turns a clip into
+ * doll joint targets.
+ *
+ * ── WHY THIS IS A SHARED MODULE AND NOT A CREATURE'S PRIVATE HELPER ────────
+ *
+ * It began as four unexported functions inside the zombie's gait file, which
+ * was fine while the zombie was the only thing playing clips. The moment a
+ * SECOND consumer wants one — the pawn's landing, an emote, a hit reaction —
+ * that file's contents get copy-pasted, and then there are two conversions
+ * that have to be fixed in two places when the bone map changes.
+ *
+ * So the split is: this file is the MECHANISM (a clip, a time, a weight → rig
+ * targets) and each consumer keeps its POLICY (which clip, what drives the
+ * time, how much authority it takes). The policy is where the real decisions
+ * live and it belongs next to the thing making them.
+ *
+ * ── WHY IT GOES THROUGH THE DOLL RETARGET ─────────────────────────────────
+ *
+ * Because the prim rig and the doll rest the same way — `armL` hangs from the
+ * chest, `thighL` from the pelvis — and both state a joint as the child's
+ * rotation relative to its parent in the body frame. So the rotations
+ * `retargetToDoll` already produces ARE the rotations the rig wants, and this
+ * is a name map plus a quaternion→euler conversion rather than a second
+ * retarget with its own basis to get wrong.
+ *
+ * ── HOW TO USE IT ─────────────────────────────────────────────────────────
+ *
+ * Blend OVER whatever is already in `t`, never instead of it. `t` holds the
+ * generated pose for this frame — the gait, the idle, the air shape — and
+ * everything downstream (foot IK, the overlays, the action lane, the doll
+ * blend) reads those same targets. A clip that replaced them would take all of
+ * that with it, which is exactly why the old mixer path had to carve out an
+ * exception so a ragdoll could cut it.
+ *
+ * The one thing a caller must decide honestly is what drives `p`:
+ *
+ *  · LOCOMOTION rides DISTANCE (the rig's `phase`), never wall time — that is
+ *    what stops feet sliding when the speed changes.
+ *  · An IDLE rides a wall clock, because there is no ground going past.
+ *  · A REACTION rides its own physical envelope (a landing's compress/recover).
+ *  · A one-shot ACT rides its own clock, and exits on a physical condition.
+ */
+
+/** Bone-local YXZ eulers — the vocabulary `rig/clips.ts` states rig targets in. */
+export type Angles = Record<string, Partial<Euler3>>
+
+/** Scratch, reused every call: this runs per bone per body per posed frame, and
+ *  allocating a pose or an euler here is the cost the whole thing is trying to
+ *  avoid. Safe as module state because a frame is single-threaded and both are
+ *  written and consumed inside one call. */
+const pose = emptyPose()
+const euler = { x: 0, y: 0, z: 0 }
+
+/**
+ * Quaternion → bone-local YXZ euler.
+ *
+ * YXZ because that is the order the rig's targets are stated in
+ * (`rig/clips.ts`: "bone-local YXZ euler targets"). Written out rather than
+ * built on `THREE.Euler`/`THREE.Quaternion` because this runs per bone per body
+ * per posed frame and those would be two throwaway objects each time.
+ *
+ * Agreement with three's own extraction is pinned by `site/test/clip-gait.test.ts`
+ * — a bespoke euler conversion with one sign wrong produces limbs that look
+ * articulated and point the wrong way, which reads as an art problem.
+ */
+function toYXZ(q: readonly number[], out: { x: number; y: number; z: number }): void {
+  const x = q[0]!, y = q[1]!, z = q[2]!, w = q[3]!
+  const m11 = 1 - 2 * (y * y + z * z)
+  const m13 = 2 * (x * z + w * y)
+  const m21 = 2 * (x * y + w * z)
+  const m22 = 1 - 2 * (x * x + z * z)
+  const m23 = 2 * (y * z - w * x)
+  const m31 = 2 * (x * z - w * y)
+  const m33 = 1 - 2 * (x * x + y * y)
+  const c = m23 < -1 ? -1 : m23 > 1 ? 1 : m23
+  out.x = Math.asin(-c)
+  if (Math.abs(m23) < 0.9999999) {
+    out.y = Math.atan2(m13, m33)
+    out.z = Math.atan2(m21, m22)
+  } else {
+    // Gimbal: pitch at ±90° collapses yaw and roll onto one axis.
+    out.y = Math.atan2(-m31, m11)
+    out.z = 0
+  }
+}
+
+/** One doll joint's quaternion onto one rig bone, blended at `w`. */
+function ball(t: Angles, bone: string, q: readonly number[], w: number, scale = 1): void {
+  toYXZ(q, euler)
+  const cur = t[bone] ?? (t[bone] = {})
+  cur.x = (cur.x ?? 0) * (1 - w) + euler.x * scale * w
+  cur.y = (cur.y ?? 0) * (1 - w) + euler.y * scale * w
+  cur.z = (cur.z ?? 0) * (1 - w) + euler.z * scale * w
+}
+
+/** One doll hinge onto one rig bone's x, blended at `w`.
+ *
+ *  No sign flip: the doll and the drawn rig already agree on which way a hinge
+ *  bends — `muscle.ts` gives the knee limits `[-2.2, 0.05]` and `tuning.ts`
+ *  says "knee bend is NEGATIVE shin pitch". Both negative, so the doll's angle
+ *  is the rig's angle. */
+function hinge(t: Angles, bone: string, angle: number, w: number): void {
+  const cur = t[bone] ?? (t[bone] = {})
+  cur.x = (cur.x ?? 0) * (1 - w) + angle * w
+}
+
+export interface ClipToRigOpts {
+  /**
+   * How much of the doll's SINGLE spine rotation each of the rig's TWO spine
+   * bones takes. 0.5 each reproduces the clip's fold exactly, which is the
+   * default and usually what you want.
+   *
+   * Lower it when a clip's authored fold is wrong for the state it is being
+   * used in — the zombie idle is the worked example: measured, it carries
+   * −88°..−82° of spine against its own walk's −54°..−45°, so at face value it
+   * stands a body nearly horizontal and folded MORE at rest than mid-stride.
+   */
+  spineScale?: number
+}
+
+/**
+ * Sample `clip` at normalised time `p` and blend it into `t` at authority `w`.
+ *
+ * The pose is taken UNCLAMPED: `retargetToDoll`'s hinge clamps are the doll's
+ * anatomical cones, which are a fact about a physics body, and this is a
+ * drawing. It is not a theoretical distinction — measured, `zombieWalk`'s ankle
+ * reaches 0.483 rad against the doll's 0.5 limit, so clamping here flattened
+ * the top of every toe-off.
+ */
+export function applyClipToRig(
+  t: Angles,
+  clip: Clip,
+  p: number,
+  w: number,
+  opts?: ClipToRigOpts,
+): void {
+  if (w <= 0.001) return
+  const spineScale = opts?.spineScale ?? 0.5
+  retargetToDoll(clip, p, pose, false)
+
+  // Legs.
+  ball(t, 'thighL', pose.hipL, w)
+  ball(t, 'thighR', pose.hipR, w)
+  hinge(t, 'shinL', pose.kneeL, w)
+  hinge(t, 'shinR', pose.kneeR, w)
+  hinge(t, 'footL', pose.ankleL, w)
+  hinge(t, 'footR', pose.ankleR, w)
+  // Arms.
+  ball(t, 'armL', pose.shoulderL, w)
+  ball(t, 'armR', pose.shoulderR, w)
+  hinge(t, 'foreArmL', pose.elbowL, w)
+  hinge(t, 'foreArmR', pose.elbowR, w)
+  // The rig's two-part spine both reads the ONE torso rotation the doll
+  // carries — the same split `kit.view.ts` uses for its doll tracks ("the belly
+  // leans with it, the chest lands on it"). Halved rather than doubled:
+  // applying the full turn to each would bend the body twice as far as the clip.
+  ball(t, 'belly', pose.spine, w, spineScale)
+  ball(t, 'chest', pose.spine, w, spineScale)
+  ball(t, 'neck', pose.neck, w, 0.5)
+  ball(t, 'head', pose.neck, w, 0.5)
+}
+
+/**
+ * A TRIGGERED pose backed by a baked clip — the third driving pattern.
+ *
+ * The action lane already exists for one-shots, and it is the right home for
+ * anything with a TRIGGER: `ctx.triggerAnim` is replicated, so a remote replica
+ * plays the same beat. Script state is not — the zombie's swipe only gets away
+ * with a script clock because it drives MUSCLES and the physical result
+ * replicates. A drawn pose driven the same way would play on the hub and
+ * nowhere else.
+ *
+ * What this adds is the clip SOURCE. The stock actions read hand-authored euler
+ * keyframes (`rig/clips.ts`), a second clip format kept alongside the baked
+ * tables; this reads the baked tables, so a triggered pose is authored the same
+ * way as everything else — bake it, measure it, name it.
+ *
+ * `weight` is the lane's own eased envelope (0 → 1 → 0 across the action), so
+ * this stays an OVERLAY: the legs keep striding under an upper-body beat, which
+ * is what lets a zombie yell without stopping.
+ */
+export function bakedAction(
+  clip: Clip,
+  opts?: ClipToRigOpts & {
+    /** Seconds to play over. Defaults to the clip's own length — override when
+     *  the authored length is wrong for the beat, as a long clip on a body that
+     *  should keep moving usually is. */
+    duration?: number
+    /** Scale on the lane's envelope. Below 1 leaves the pose underneath
+     *  reading through, which is usually what an overlay wants. */
+    authority?: number
+  },
+): ActionDef {
+  const duration = opts?.duration ?? clip.duration
+  const authority = opts?.authority ?? 1
+  return {
+    duration,
+    apply(t, p, w) {
+      applyClipToRig(t, clip, p, w * authority, opts)
+    },
+  }
+}

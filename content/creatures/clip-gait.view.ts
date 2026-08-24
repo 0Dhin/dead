@@ -1,7 +1,7 @@
-import type { Euler3, GaitClipCtx, GaitClipSource } from '@schizo/client/def'
-import { CLIPS, type Clip } from './clip'
+import type { PoseClipCtx, PoseClipSource } from '@schizo/client/def'
+import { CLIPS, type Clip } from '../clips/sample'
 import { GOLDEN_FRAC } from './zombie-brain'
-import { emptyPose, retargetToDoll } from './clip-retarget'
+import { applyClipToRig, type Angles } from '../clips/rig.view'
 
 /**
  * THE ZOMBIE'S AUTHORED WALK — a baked clip driving the drawn gait
@@ -218,68 +218,7 @@ function runBlend(runFrac: number): number {
   return u * u * (3 - 2 * u) // smoothstep, so neither end kinks
 }
 
-/** Bone-local YXZ eulers, matching `clips.ts`'s convention for the rig. */
-type Angles = Record<string, Partial<Euler3>>
-
-// Scratch, reused every frame: this runs per walking body per posed frame, and
-// the whole point of hand-rolling the euler conversion is to allocate nothing
-// on that path. Safe as module state because a frame is single-threaded and
-// both are written and consumed inside one `apply`.
-const pose = emptyPose()
-const euler = { x: 0, y: 0, z: 0 }
-
-/**
- * Quaternion → bone-local YXZ euler.
- *
- * YXZ because that is the order the rig's targets are stated in
- * (`rig/clips.ts`: "bone-local YXZ euler targets"). Written out rather than
- * built on `THREE.Euler`/`THREE.Quaternion` because this runs per bone per
- * body per posed frame and those would be two throwaway objects each time —
- * the lesson `setVirtual`'s array form already paid for once.
- */
-function toYXZ(q: readonly number[], out: { x: number; y: number; z: number }): void {
-  const x = q[0]!, y = q[1]!, z = q[2]!, w = q[3]!
-  // Rotation matrix from the quaternion, three's element naming.
-  const m11 = 1 - 2 * (y * y + z * z)
-  const m13 = 2 * (x * z + w * y)
-  const m21 = 2 * (x * y + w * z)
-  const m22 = 1 - 2 * (x * x + z * z)
-  const m23 = 2 * (y * z - w * x)
-  const m31 = 2 * (x * z - w * y)
-  const m33 = 1 - 2 * (x * x + y * y)
-  const c = m23 < -1 ? -1 : m23 > 1 ? 1 : m23
-  out.x = Math.asin(-c)
-  if (Math.abs(m23) < 0.9999999) {
-    out.y = Math.atan2(m13, m33)
-    out.z = Math.atan2(m21, m22)
-  } else {
-    // Gimbal: pitch at ±90° collapses yaw and roll onto one axis.
-    out.y = Math.atan2(-m31, m11)
-    out.z = 0
-  }
-}
-
-/** One doll joint's quaternion onto one rig bone, blended at `w`. */
-function ball(t: Angles, bone: string, q: readonly number[], w: number, scale = 1): void {
-  toYXZ(q, euler)
-  const cur = t[bone] ?? (t[bone] = {})
-  cur.x = (cur.x ?? 0) * (1 - w) + euler.x * scale * w
-  cur.y = (cur.y ?? 0) * (1 - w) + euler.y * scale * w
-  cur.z = (cur.z ?? 0) * (1 - w) + euler.z * scale * w
-}
-
-/** One doll hinge onto one rig bone's x, blended at `w`.
- *
- *  No sign flip: the doll and the drawn rig already agree on which way a hinge
- *  bends — `muscle.ts` gives the knee limits `[-2.2, 0.05]` and `tuning.ts`
- *  says "knee bend is NEGATIVE shin pitch". Both negative, so the doll's angle
- *  is the rig's angle. */
-function hinge(t: Angles, bone: string, angle: number, w: number): void {
-  const cur = t[bone] ?? (t[bone] = {})
-  cur.x = (cur.x ?? 0) * (1 - w) + angle * w
-}
-
-export const zombieGaitClip: GaitClipSource = {
+export const zombieGaitClip: PoseClipSource = {
   // The ground this body covers per cycle at this blend point. Content owns the
   // whole lerp because only content knows which two clips it is between, and
   // it must be the SAME axis the pose blend uses or the feet slide through the
@@ -291,7 +230,7 @@ export const zombieGaitClip: GaitClipSource = {
     return w + (r - w) * runBlend(runFrac)
   },
 
-  apply(t, c: GaitClipCtx) {
+  apply(t, c: PoseClipCtx) {
     if (c.speed <= IDLE_SPEED) return applyIdle(t, c.idleT, c.id)
     const rb = runBlend(c.runFrac)
     // Both gaits, blended — the crossover is a lerp because both write the same
@@ -308,7 +247,7 @@ function applyLoco(t: Angles, walk: WalkClip, phase: number, w: number): void {
   // where the IK schedules one. `phase` already carries the signature offset,
   // so two neighbours are out of step for free.
   const turns = phase / (Math.PI * 2) + (walk.strikeP - RIG_STRIKE_P)
-  writePose(t, walk.clip, turns - Math.floor(turns), w)
+  applyClipToRig(t, walk.clip, turns - Math.floor(turns), w)
 }
 
 /**
@@ -327,36 +266,7 @@ function applyLoco(t: Angles, walk: WalkClip, phase: number, w: number): void {
 function applyIdle(t: Angles, idleT: number, id: number): void {
   const off = id * GOLDEN_FRAC
   const turns = (idleT * IDLE_RATE) / IDLE.duration + (off - Math.floor(off))
-  writePose(t, IDLE, turns - Math.floor(turns), IDLE_AUTHORITY, IDLE_SPINE)
-}
-
-/** Shared write-out: retarget the clip and blend every mapped bone at `w`. */
-function writePose(t: Angles, clip: Clip, p: number, w: number, spineScale = 0.5): void {
-  // …unclamped: the doll's cones are a fact about a physics body, and this is a
-  // drawing. Measured, `zombieWalk`'s ankle reaches 0.483 against the doll's
-  // 0.5 limit, so clamping here flattened the top of every toe-off.
-  retargetToDoll(clip, p, pose, false)
-
-  // Legs, which are the walk.
-  ball(t, 'thighL', pose.hipL, w)
-  ball(t, 'thighR', pose.hipR, w)
-  hinge(t, 'shinL', pose.kneeL, w)
-  hinge(t, 'shinR', pose.kneeR, w)
-  hinge(t, 'footL', pose.ankleL, w)
-  hinge(t, 'footR', pose.ankleR, w)
-  // Arms, which are most of what makes a zombie read as a zombie.
-  ball(t, 'armL', pose.shoulderL, w)
-  ball(t, 'armR', pose.shoulderR, w)
-  hinge(t, 'foreArmL', pose.elbowL, w)
-  hinge(t, 'foreArmR', pose.elbowR, w)
-  // The two-part spine both reads the ONE torso rotation the doll carries — the
-  // same split `kit.view.ts` uses for the doll tracks ("the belly leans with it,
-  // the chest lands on it"). Halved rather than doubled: applying the full turn
-  // to each would bend the body twice as far as the clip.
-  ball(t, 'belly', pose.spine, w, spineScale)
-  ball(t, 'chest', pose.spine, w, spineScale)
-  ball(t, 'neck', pose.neck, w, 0.5)
-  ball(t, 'head', pose.neck, w, 0.5)
+  applyClipToRig(t, IDLE, turns - Math.floor(turns), IDLE_AUTHORITY, { spineScale: IDLE_SPINE })
 }
 
 /** Exported so the test can assert the measured constants against the tables. */
