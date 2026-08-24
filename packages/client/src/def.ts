@@ -21,8 +21,9 @@
 import type { ColorSlot, PrimGeom, Q4, SpawnParams, V3 } from '@schizo/engine'
 import type { MoveModule } from './render/rig/moves'
 import type { Euler3 } from './render/rig/tuning'
+import type { ActionDef } from './render/rig/actions'
 
-/** Re-exported so CONTENT can name the euler targets a `gaitClip` writes —
+/** Re-exported so CONTENT can name the euler targets a `poseClip` writes —
  *  content imports `@schizo/*` only, never a package's inner path (P1). */
 export type { Euler3 }
 
@@ -194,7 +195,7 @@ export interface RigDef {
    */
   gait?: { walk: number; run: number }
   /**
-   * AUTHORED GAIT — a baked clip drives the walk instead of the generator.
+   * AUTHORED POSE — baked clips drive this creature's locomotion states.
    *
    * The hook exists because the clip tables are CONTENT and the rig is
    * framework: `packages/` must never import `content/`, so the rig cannot
@@ -205,14 +206,42 @@ export interface RigDef {
    * pipeline (foot IK, the doll blend, overlays, moves, the action lane).
    * This substitutes one thing: where the leg and arm swing comes from.
    *
+   * Called ONCE per posed frame, after the state dispatch has written the
+   * generated pose — gait, idle or air — so content sees the composed pose and
+   * blends over it. One call site rather than one per state is deliberate: it
+   * is what stops the framework needing a new hook every time content wants
+   * another clip, which is the whole point of having a seam.
+   *
    * Absent, every path below is byte-identical to before, which is what keeps
    * the goldens still.
    */
-  gaitClip?: GaitClipSource
+  poseClip?: PoseClipSource
+  /**
+   * TRIGGERED poses this creature owns, keyed by its own action id.
+   *
+   * The action id space is PER DEF — the same convention the weapons state
+   * ("the deagle's own action namespace, per-def, like anim flags"), which is
+   * why two guns can both call their shot `1`. What makes a RIGGED def
+   * different is that the drawn rig also consults a SHARED registry of stock
+   * actions, so a low id on a rigged creature can collide with one of those.
+   * Ids from 32 up are the reserved content range (`AnimAction`), and the pawn
+   * already sits there with `ACTION_EQUIP = 32`.
+   *
+   * Consulted BEFORE the stock table, so a def may also override a stock id
+   * deliberately rather than by accident.
+   *
+   * Why this lane and not `poseClip`: a triggered pose needs a TRIGGER, and
+   * script state never reaches a replica. The one-shot anim lane is already
+   * replicated (`ctx.triggerAnim`), which is the rule docs/animation.md
+   * states — "if a pose needs information physics can't show, it rides an
+   * intent lane, never a new stream". The zombie's swipe gets away with script
+   * state only because it drives MUSCLES and the physical result replicates.
+   */
+  actions?: Record<number, ActionDef>
 }
 
-/** What the rig hands content on each posed frame (see `GaitClipSource`). */
-export interface GaitClipCtx {
+/** What the rig hands content on each posed frame (see `PoseClipSource`). */
+export interface PoseClipCtx {
   /** The DISTANCE-driven gait phase in radians — `speed·dt·2π / stride`
    *  accumulated, already carrying this entity's signature offset.
    *
@@ -249,7 +278,7 @@ export interface GaitClipCtx {
   id: number
 }
 
-export interface GaitClipSource {
+export interface PoseClipSource {
   /**
    * Metres of ground this entity covers in one full gait cycle, at this point
    * in the walk→run blend.
@@ -260,12 +289,12 @@ export interface GaitClipSource {
    *
    * Takes `runFrac` because a walk clip and a run clip cover different ground
    * per cycle, and content is the only thing that knows which pair this body
-   * is blending between. When a `gaitClip` is present the rig does no stride
+   * is blending between. When a `poseClip` is present the rig does no stride
    * lerp of its own — one owner, not two.
    */
   stride(id: number, runFrac: number): number
   /** Blend this entity's clip over the already-written procedural targets. */
-  apply(t: Record<string, Partial<Euler3>>, c: GaitClipCtx): void
+  apply(t: Record<string, Partial<Euler3>>, c: PoseClipCtx): void
 }
 
 /**

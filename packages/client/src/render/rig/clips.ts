@@ -4,6 +4,14 @@
  * targets blended OVER the live locomotion pose at the action's eased
  * weight; between keys the evaluator smoothsteps, outside the first/last
  * key it clamps. Hand-authored in git, diffed in review (docs/animation.md).
+ *
+ * ⚠ THE OLDER OF TWO CLIP FORMATS, and kept deliberately rather than by
+ * omission. Triggered poses are authored as BAKED tables now
+ * (`content/clips/rig.view.ts`'s `bakedAction`), which is one format for every
+ * clip in the game. This euler form survives because the WAVE is golden-pinned:
+ * converting it re-baselines `golden-scenarios` as a deliberate feel change,
+ * which is a decision to take on its own rather than as a tidy-up. Do not add a
+ * third format, and prefer `bakedAction` for anything new.
  */
 
 export interface ClipKey {

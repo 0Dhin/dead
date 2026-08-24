@@ -21,7 +21,7 @@ import {
   type WieldViewmodel,
   geomHalfExtents,
 } from '@schizo/engine'
-import type { BoneDef, CustomRigCtx, RigDef, Views, GaitClipCtx } from '../def'
+import type { BoneDef, CustomRigCtx, RigDef, Views, PoseClipCtx } from '../def'
 import { weaponStateOf } from '../pawn-state'
 import { sampleBodyPose, type PrimPools } from './pools'
 import {
@@ -247,15 +247,10 @@ const RIG_LOD_STRIDE_FAR = 4 // beyond 50 m: every 4th (a few pixels tall)
  *  on a body a few pixels tall. Near bodies never reuse. */
 const GROUND_RECHECK = 8
 
-/** One posed frame's worth of facts for a content `gaitClip`. Built in one
- *  place so the moving and standing branches cannot drift apart. */
-const gaitClipCtx = (inst: RigInst, id: number, speed: number, runFrac: number): GaitClipCtx => ({
-  phase: inst.phase,
-  idleT: inst.idle,
-  runFrac,
-  speed,
-  id,
-})
+/** One posed frame's worth of facts for a content `poseClip`. */
+const poseClipCtx = (
+  inst: RigInst, id: number, speed: number, runFrac: number,
+): PoseClipCtx => ({ phase: inst.phase, idleT: inst.idle, runFrac, speed, id })
 
 export class RigRenderer {
   private instances = new Map<number, RigInst>()
@@ -1327,7 +1322,7 @@ export class RigRenderer {
     // WALK term is substituted: the clip fades out as a run builds, so the run
     // end of the lerp stays the generator's.
     //
-    // With no `gaitClip` the two terms fold back to
+    // With no `poseClip` the two terms fold back to
     // `(STRIDE_WALK + runFrac * (STRIDE_RUN - STRIDE_WALK)) * tune.strideScale`
     // exactly — the same multiplication in the same order, so the goldens
     // cannot move.
@@ -1338,11 +1333,11 @@ export class RigRenderer {
     // that on the first attempt. The no-clip branch is therefore the original
     // expression, character for character.
     let stride: number
-    if (rig.gaitClip !== undefined) {
+    if (rig.poseClip !== undefined) {
       // Content returns the metres-per-cycle for THIS blend point, so the rig
       // does no lerp of its own — a walk clip and a run clip cover different
       // ground and only content knows which pair this body is between.
-      stride = rig.gaitClip.stride(ent.id, runFrac) *
+      stride = rig.poseClip.stride(ent.id, runFrac) *
         (1 + sprintFrac * SPRINT_STRIDE) * inst.body.leg * inst.sig.stride
     } else {
       stride =
@@ -1434,21 +1429,26 @@ export class RigRenderer {
       airTargets(t, inst, vy, speed, fwdFrac, latFrac, launchF, bank)
     } else if (speed > 0.25) {
       gaitTargets(t, tune, inst.phase, swing, swingN, fwdFrac, latFrac, runFrac, sprintFrac, landF, bank, inst.sig)
-      // …and an AUTHORED gait blends over the generated one, never instead of
-      // it. Over rather than instead is what keeps everything downstream
-      // working: the targets are the same eulers the overlays, the action lane,
-      // the foot IK and the doll blend all read, so a clip walk is still a
-      // walk that can flinch, swing, plant and be knocked down.
-      rig.gaitClip?.apply(t, gaitClipCtx(inst, ent.id, speed, runFrac))
     } else {
       const idle = idleTargets(t, inst, landF)
       swayX = idle.swayX
       breathSquash = idle.breathSquash
-      // …and STANDING STILL is a pose a creature can author too. Same rule as
-      // the gait: over the generated idle, not instead of it, so the weight
-      // shifts, the breathing and the idle breaks keep running underneath a
-      // clip that supplies the posture.
-      rig.gaitClip?.apply(t, gaitClipCtx(inst, ent.id, speed, runFrac))
+    }
+
+    // AUTHORED POSE — content's clips, blended OVER whatever the state dispatch
+    // just wrote, never instead of it. Over rather than instead is what keeps
+    // everything downstream working: these are the same euler targets the
+    // overlays, the action lane, the foot IK and the doll blend all read, so a
+    // clip-driven body can still flinch, swing, plant and be knocked down.
+    //
+    // ONE call site, after the chain rather than inside its branches. Content
+    // sees the composed pose and decides for itself which state it is in, which
+    // is what stops this file needing a new hook every time content reaches for
+    // another clip. A move that OWNS the body (vault, hang, mantle, wallrun)
+    // and a seat both sit it out — they have already claimed the pose, and a
+    // clip layered over a mantle would fight the thing carrying the body.
+    if (rig.poseClip !== undefined && !mv.ownsBody && !seated) {
+      rig.poseClip.apply(t, poseClipCtx(inst, ent.id, speed, runFrac))
     }
 
     // The airborne reach/gaze telegraph (states/air.ts) — no whole-body
@@ -1503,7 +1503,9 @@ export class RigRenderer {
     // stances only; a hang/vault/seat/air pose owns the whole body, so an
     // action in progress is cancelled if the state leaves normal locomotion.
     if (inst.action.t >= 0) {
-      const def = ACTIONS[inst.action.id]
+      // The DEF's own actions first: the id space is per-def, and a rigged
+      // creature that names its swipe `1` would otherwise get the stock WAVE.
+      const def = rig.actions?.[inst.action.id] ?? ACTIONS[inst.action.id]
       const canAct = def !== undefined && !seated && !climbing && !airborne && !hovering
       if (canAct) {
         inst.action.t += dt / def.duration
