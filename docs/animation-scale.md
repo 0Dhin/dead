@@ -250,7 +250,7 @@ ones stop costing GPU (landed in code, owed on eyes).
 `blueprint.test.ts`):
 
 ```bash
-CLIP_BAKE_OUT=content/creatures/clip-table.ts npx vitest run site/test/clip-bake.test.ts
+CLIP_BAKE_OUT=content/clips/table.ts npx vitest run site/test/clip-bake.test.ts
 ```
 
 MEASURED output: **12 clips × 24 bones, 319 KB of readable TypeScript** against
@@ -272,9 +272,9 @@ bones the consumers map through. A checked-in table whose provenance has
 silently changed is otherwise unnoticeable.
 
 **Only what a consumer needs gets baked.** Generated data with no reader is
-dead weight, in the repo and in the CONTENT stamp alike, so `clip-table.ts`
-holds exactly one clip today — the scratch, for phase 3. Reproduce it with
-`CLIP_BAKE_ONLY='VRM|ZombieScratch@43'`.
+dead weight, in the repo and in the CONTENT stamp alike, so `content/clips/table.ts`
+holds the ten a consumer reads today. Reproduce any one of them with
+`CLIP_BAKE_ONLY='VRM|ZombieScratch@43'` (and see `WANTED` for the shipped set).
 
 **The bank is a library, not a leftover.** One of 116 is baked; the other
 115 are *unbaked*, not rejected — there is a pistol set, a sword set, emotes,
@@ -296,9 +296,9 @@ tables land with their first runtime reader.
 
 ### Phase 3 — the acting tier · *the gameplay win*
 
-**Started. The SAMPLER has landed** (`content/creatures/clip.ts`, sim domain,
+**Started. The SAMPLER has landed** (`content/clips/sample.ts`, sim domain,
 pinned by `site/test/clip.test.ts`), along with the scratch's table
-(`clip-table.ts`, 28 KB). It is the reader all three consumers share, so it was
+(`content/clips/table.ts`, 273 KB across ten clips today). It is the reader all three consumers share, so it was
 worth building before the consumer that needs it:
 
 - **NLERP, never slerp** — `acos` is banned by D1, and the bake's uniform grid
@@ -315,7 +315,7 @@ worth building before the consumer that needs it:
   horde work already paid for this lesson once in `setVirtual`'s array form.
 
 ~~**What is left is the part that needs eyes: the retarget.**~~ **LANDED
-2026-08-23** — `content/creatures/clip-retarget.ts`, pinned by
+2026-08-23** — `content/clips/retarget.ts`, pinned by
 `site/test/clip-retarget.test.ts`, watchable in `/studio/clip/`.
 
 It needed the bake to grow a **`CLIP_REST` block** first. A track holds a

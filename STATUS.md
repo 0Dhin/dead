@@ -30,8 +30,9 @@ normalized bone's own `position`, rest rotations being identity — and a hand
 continues its forearm), paired with the same roll pin every other bone gets.
 Measured on the stock avatar: **90.0° → 0.0°** on both wrists, palm roll 0.0°
 too, and 0.03° worst across a walk — the correction is a bind-time constant, so
-it holds in every pose. `body-dhin.vrm` (fingers, not the default) is
-byte-identical before and after: it takes the thumb-pinned path, untouched.
+it holds in every pose. The 51-bone rig then beside it as `body-dhin.vrm` (and
+since promoted to `body.vrm`) measured byte-identical before and after: it takes
+the thumb-pinned path, untouched.
 True leaves keep identity deliberately — that is where the shoulder-stub lesson
 lives.
 
@@ -186,7 +187,7 @@ The shipped table briefly held twelve, nine of which had no reader — 224 KB of
 motion nothing could play. Trimmed to the three a consumer actually reads
 (the scratch and the two walks); the survey is where the other 113 live.
 
-**The retarget is derived, not authored** (`content/creatures/clip-retarget.ts`).
+**The retarget is derived, not authored** (`content/clips/retarget.ts`).
 ⚠ `docs/animation-scale.md`'s own stated check — "rest maps to rest" — is WRONG
 for this pair and produces arms a quarter-turn out: the source rests in a
 **T-pose**, the doll rests **arms-down**. Legs and spine agree, so the error is

@@ -5,9 +5,9 @@ import { CLIPS as SHIPPED, REST, type Clip, type RestBone } from '../../../conte
  * table when somebody has baked one.
  *
  * Two tables exist because surveying and shipping are different questions.
- * `content/creatures/clip-table.ts` is sim domain and inside the CONTENT stamp,
+ * `content/clips/table.ts` is sim domain and inside the CONTENT stamp,
  * so a clip nothing reads still weights the stamp, churns it on every re-bake,
- * and rides into the bundle — which is why it holds the twelve a consumer
+ * and rides into the bundle — which is why it holds the ten a consumer
  * wants and not the bank's 116. But you cannot decide whether a clip is worth
  * shipping from its name and frame count, so:
  *
@@ -19,8 +19,8 @@ import { CLIPS as SHIPPED, REST, type Clip, type RestBone } from '../../../conte
  * The survey is loaded through `import.meta.glob` rather than a bare dynamic
  * import for one reason: a bare `import('./clip-bank.gen')` is a hard build
  * error when the file is absent, and it is absent on every fresh clone. The
- * glob resolves to an empty object instead, so the tool boots on the twelve
- * shipped clips and simply says so.
+ * glob resolves to an empty object instead, so the tool boots on the shipped
+ * clips and simply says so.
  */
 
 export interface BankEntry {

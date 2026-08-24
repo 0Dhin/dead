@@ -924,7 +924,7 @@ export class AvatarSync {
       // it shipped — its gate needed `inst.mixer`, which only `bindClips` sets,
       // which only ran for content declaring `attackClips`, which nothing does
       // — and it is superseded rather than merely dead. Authored motion reaches
-      // a body through the MUSCLES now (`content/creatures/clip-retarget.ts`),
+      // a body through the MUSCLES now (`content/clips/retarget.ts`),
       // where physics can interrupt it, and through the gait seam, which blends
       // over the pose instead of replacing it.
       //

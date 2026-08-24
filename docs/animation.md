@@ -115,7 +115,7 @@ example).
    by the suite.
 
 **Authored motion** (2026-08-23) enters at two of these layers, never as a
-fourth: a baked key table (`content/creatures/clip-table.ts`,
+fourth: a baked key table (`content/clips/table.ts`,
 docs/animation-scale.md) is sampled and retargeted, then either written to the
 doll's MOTORS (sim — the zombie's swipe, interruptible by physics) or blended
 over the generated pose through `RigDef.poseClip` (render — the zombie's walk
