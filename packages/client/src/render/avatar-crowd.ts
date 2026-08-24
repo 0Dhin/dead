@@ -227,8 +227,13 @@ export class AvatarCrowd {
   }
 
   /**
-   * Dress every eligible body the hero tier did not take. `isHero` is the
-   * hero tier's own membership (bound OR pending) so a body never wears both.
+   * Dress every eligible body the hero tier did not take. `isHero` must be
+   * BOUND-only — never "bound or pending". Excluding pending ids was the
+   * reported blink-of-nothing: for the frames an async hero bind takes, the
+   * crowd had dropped the body while the un-dress sweep kept its prims hidden
+   * because "the hero has it", and nobody drew it. The crowd dresses straight
+   * through the pending window and hands over the frame the instance appears;
+   * `avatar-crowd.test.ts` pins the invariant with a deliberately slow bind.
    */
   frame(world: SimWorld, isHero: (id: number) => boolean): void {
     this.frameNo++
@@ -257,6 +262,7 @@ export class AvatarCrowd {
         if (!memberSet.has(id)) {
           group.rowOf.delete(id)
           group.freeRows.push(row)
+          this.freshRows.delete(id) // seated-then-departed before its first pose
         }
       }
       for (const id of members) {
@@ -342,6 +348,7 @@ export class AvatarCrowd {
     for (const g of this.groups.values()) {
       for (const m of g.meshes) {
         this.scene.remove(m)
+        m.geometry.dispose() // the crowd's clone — the template keeps its own
         m.dispose()
       }
       g.tex.dispose()

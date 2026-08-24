@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { PrimPools, RigRenderer, type VrmLike } from '@schizo/client'
+import { AvatarSync, PrimPools, RigRenderer, type VrmLike } from '@schizo/client'
 import { AvatarCrowd } from '../../packages/client/src/render/avatar-crowd'
 import { LocalSequencer, Registry, SimWorld, qIdent } from '@schizo/engine'
 import { registerAll } from './fixtures'
@@ -185,6 +185,54 @@ describe('the crowd tier', () => {
     await run(2) // the "eviction": isHero now false
     expect(crowd.dressed.has(hero), 'handed over to the crowd').toBe(true)
     expect(rig.replacedEntities.has(hero), 'no prim flash across the handoff').toBe(true)
+  })
+
+  it('NOBODY-DRAWS-IT can never happen across the hero bind — the reported flash', async () => {
+    // The bug as reported: approach a crowd-dressed zombie, and at the hero
+    // radius it blinks out for the frames the async bind takes, then returns.
+    // The mechanism: the crowd excluded PENDING hero ids, while the un-dress
+    // sweep kept their prims hidden because "the hero has it" — so nobody
+    // drew the body. The invariant pinned here: on EVERY frame, an id whose
+    // prims are hidden is either crowd-dressed or hero-BOUND. The hero's fake
+    // loader is deliberately slowed so the pending window spans real frames.
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const heroFake = makeCrowdFake()
+    const avatars = new AvatarSync(scene, views, rig, async () => {
+      await new Promise((r) => setTimeout(r, 4)) // a slow bind: frames pass
+      return heroFake
+    })
+    const crowd = new AvatarCrowd(scene, views, rig, async () => makeCrowdFake())
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const z = seq.spawn('pawn', [5, 1.2, 0], qIdent(), 0)
+    world.step(seq.drain())
+
+    let uncovered = 0
+    let sawHeroBound = false
+    let sawCrowdOnly = false
+    for (let t = 0; t < 120; t++) {
+      world.step()
+      rig.frame(world, 1, DT, [0, 1, 0])
+      avatars.frame(world, DT, null)
+      crowd.frame(world, (id) => avatars.isBound(id))
+      const hero = avatars.isBound(z)
+      const dressed = crowd.dressed.has(z)
+      if (hero) sawHeroBound = true
+      if (dressed && !hero) sawCrowdOnly = true
+      if (rig.replacedEntities.has(z) && !hero && !dressed) uncovered++
+      await new Promise((r) => setTimeout(r, 1))
+    }
+    expect(sawCrowdOnly, 'the crowd carried it before the hero bound').toBe(true)
+    expect(sawHeroBound, 'the hero eventually bound it').toBe(true)
+    expect(uncovered, 'frames where hidden prims had no skin').toBe(0)
   })
 
   it('a retiring corpse falls back to the prims, which dissolve', async () => {

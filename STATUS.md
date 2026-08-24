@@ -5,7 +5,37 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **A hundred and fifty-one zombies wore
+**2026-08-24 (latest, branch `dhin`).** **The blink of nothing at the hero
+radius was the crowd letting go one bind too early.**
+
+Reported within the hour of the crowd tier shipping — the feedback loop
+working exactly as the flag intended: approach a crowd-dressed zombie, and at
+the hero keep radius it blinked out for a beat, then came back moving. The
+mechanism: the crowd excluded PENDING hero ids while the un-dress sweep kept
+their prims hidden because "the hero has it" — so for the frames an async
+bind takes, the body was drawn by NOBODY. The very gap the same-frame handoff
+was built to prevent, reintroduced from the other side.
+
+`AvatarSync.isBound` is BOUND-only now: the crowd dresses straight through
+the pending window and hands over the frame the hero instance appears.
+Pinned by a new invariant test that drives a deliberately SLOW hero bind and
+asserts, on every frame, that an id with hidden prims is either crowd-dressed
+or hero-bound — zero uncovered frames, with both the crowd-only and
+hero-bound phases proven to occur.
+
+The requested review sweep over the day: island-pass fields and match-client
+semantics clean; every ray-cache state field initialised; no stale
+bound-or-pending assumptions left in the crowd; no debug leftovers. Found and
+fixed in passing: a per-rAF closure allocation in the crowd wiring (hoisted),
+a `freshRows` leak for bodies seated-then-departed before their first pose,
+and the crowd's cloned geometries missing from `dispose`.
+
+Still yours to judge with `?crowdskin`: the transition (now gapless by
+construction), and the close-range look that decides the default.
+
+---
+
+**2026-08-24 (branch `dhin`).** **A hundred and fifty-one zombies wore
 skins in four draws.**
 
 ADR 0046 Phase 1 is BUILT, flag-gated behind `?crowdskin` (default OFF until

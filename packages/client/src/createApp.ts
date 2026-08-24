@@ -127,6 +127,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const crowd = new URLSearchParams(location.search).has('crowdskin')
     ? new AvatarCrowd(view.scene, views, rig, defaultLoader)
     : null
+  /** Hoisted: `crowd.frame` runs per rAF and a fresh closure there is the
+   *  allocation habit the hot loops ban. BOUND-only by contract — see the
+   *  blink-of-nothing note on `AvatarCrowd.frame`. */
+  const heroBound = (id: number): boolean => avatars.isBound(id)
   if (crowd) console.log('[schizo] crowd skinning: ON (?crowdskin)')
   const audio = new AudioSync(view.scene, views, view.camera)
   const spins = new SpinSync(pools, views)
@@ -1336,7 +1340,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     avatars.frame(world, dt, firstPerson && playerId !== null ? playerId : null, view.camera)
     // After the hero tier, same frame — a hero eviction hands its body to the
     // crowd inside one rAF, so the swap never flashes a prim.
-    crowd?.frame(world, (id) => avatars.isBound(id))
+    crowd?.frame(world, heroBound)
     avatarMs = avatarMs * 0.9 + (performance.now() - avT0) * 0.1
     audio.frame(world, dt, vehicleFx)
     // Pooled zombie groans — scan nearby zombies, play from their positions

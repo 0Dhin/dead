@@ -1349,11 +1349,18 @@ export class AvatarSync {
   private instances = new Map<number, AvatarInst>()
   private pending = new Set<number>()
 
-  /** Is this id the HERO tier's (bound or mid-bind)? The crowd tier excludes
-   *  these so a body never wears two skins — and the same-frame handoff on a
-   *  hero eviction is what keeps the swap primless. */
+  /**
+   * Is this id ACTUALLY wearing a hero skin? Bound only — a PENDING bind does
+   * not count, and that is the fix for a reported flash: the crowd used to
+   * exclude pending ids too, and the un-dress sweep kept their prims hidden
+   * because "the hero has it" — so for the frames an async bind takes, a body
+   * approaching the hero radius was drawn by NOBODY. A blink of nothing at
+   * exactly the moment a zombie gets close enough to matter. The crowd now
+   * dresses a body straight through the pending window and hands over on the
+   * same frame the hero instance appears.
+   */
   isBound(id: number): boolean {
-    return this.instances.has(id) || this.pending.has(id)
+    return this.instances.has(id)
   }
   /** Rank scratch, reused per frame (hot-loop allocation rule): candidate
    *  ids, their distances, and the resulting rank. The comparator is built
