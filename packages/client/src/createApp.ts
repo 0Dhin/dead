@@ -14,6 +14,8 @@ import {
  *  frame and never written, so one object is the whole allocation. */
 const NO_EXTRA: HudExtra = Object.freeze({ primary: null, secondary: null })
 import { PrimPools, type CustomPoolMaterial } from './render/pools'
+import { PhysDebug } from './render/phys-debug'
+import { FlowDebug } from './render/flow-debug'
 import { LampSync } from './render/lamps'
 import { SpinSync } from './render/spin'
 import { WheelSync } from './render/wheels'
@@ -232,6 +234,13 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   }
   // ?rigdebug probe — wield-pairing gates + animState edges.
   rig.debugPairing = urlParams.has('rigdebug')
+  // ?physdebug — wireframe every live body at the pools' interpolated pose.
+  // URL flag only (ponytail v1); a HUD setting row can flip `enabled` later.
+  const physDebug = new PhysDebug(view.scene)
+  physDebug.enabled = urlParams.has('physdebug')
+  // ?flowdebug — the flow field's blocked cells (ADR 0013) as ground squares.
+  const flowDebug = new FlowDebug(view.scene)
+  flowDebug.enabled = urlParams.has('flowdebug')
   let smoothPrevClock: number | null = null
   let smoothPrevCorrections = 0
   let online: OnlineGame | null = null
@@ -1048,6 +1057,8 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     spins.frame(world) // before pools.frame — overrides are read by writeMatrix
     wheels.frame(world, dt)
     pools.frame(alpha, world.bodies.values(), dt)
+    physDebug.frame(world, alpha)
+    flowDebug.frame(world, view.camera.position.x, view.camera.position.z)
     models.frame(world, alpha, dt, rig, fpView)
     lamps.frame(world, alpha) // alpha: a beam samples the pose its lens is drawn at
     vehicleFx.frame(world, dt) // FIRST: shared per-vehicle slip + tire-heat, read below
