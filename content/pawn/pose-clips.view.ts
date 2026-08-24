@@ -9,15 +9,31 @@ import { CLIPS } from '../clips/sample'
  * Three phases, three treatments, all blended OVER the procedural pose:
  *
  *  · ASCENT — `jumpStart`'s extension→tuck arc, driven by `vy`.
- *  · EARLY FALL — `jumpLoop`'s tucked hold, driven by `vy`, released as the
- *    fall speeds up so the procedural landing reach comes back.
+ *  · FALL — `jumpLoop`'s tucked hold, crossfaded in across the apex.
  *  · LANDING — `jumpLand`'s absorb-and-recover, driven by the land envelope.
  *
- * The APEX is deliberately nobody's: both air clips fade to zero near vy = 0,
- * so the procedural apex tuck — which is tied to the sim's own APEX_HANG and
- * is the good part of `airTargets` — owns the hang. Fading through the
- * procedural pose is also what makes the ascent→fall handover continuous
- * without the two clips having to agree at the seam.
+ * The APEX hands the LEGS and the ARMS to the procedural tuck — tied to the
+ * sim's own APEX_HANG, and the good part of `airTargets`. The legs are already
+ * released by `LEG_OFF_VY` on the way up and the arms are never clip-driven, so
+ * the hang is theirs without anything having to be switched off for it.
+ *
+ * ── WHY THE TORSO IS NOT HANDED OVER WITH THEM ────────────────────────────
+ *
+ * It was, until 2026-08-24, and that is what "the upper body tilts forward and
+ * back while jumping" was. Both air clips CURL the torso forward (chest −0.29
+ * to −0.37 rad) while the procedural air pose leans it BACK (+0.14 at a running
+ * jump, where the stride leap owns it). So every fade of clip authority swung
+ * the torso across that gap, and there were four of them in one jump — in at
+ * launch, out at the apex, in for the fall, out again as the fall sped up.
+ * Measured on a running jump: the back line went 13.5° forward → 7.8° BACK →
+ * 11.5° forward inside 0.45 s of airtime, and a fall from height rocked back
+ * again mid-drop for no physical reason.
+ *
+ * This is the ARMS lesson (below) on the other bone group, and it has the same
+ * answer: ONE owner for the whole flight. The torso is the clips' from launch
+ * to touchdown — takeoff gather crossfading into the falling hold, the two
+ * poses being 0.08 rad apart at the seam — and the procedural curve reads
+ * through underneath at 1 − AIR_AUTHORITY the whole way, apex included.
  *
  * The REACTION pattern from the recipe (docs/animation.md): a landing rides its
  * own physical envelope — not a stride, not a wall clock, not a trigger. The
@@ -69,9 +85,12 @@ import { CLIPS } from '../clips/sample'
 // definition), so "how far into the leap" is exact at launch and 1 by apex.
 const ASCENT_CLIP_P0 = 0.0 // the anticipation crouch — a launch-instant flash
 const ASCENT_CLIP_P1 = 0.4 // the gathered tuck the SPINE eases into while rising
-/** vy below which the ascent clip fades out and hands the APEX to the
- *  procedural tuck (which carries the sim's own hang-time). */
-const APEX_FADE_VY = 1.6
+/** Half-width (m/s) of the vy band the torso crossfades from the takeoff
+ *  gather into the falling hold over — centred on the apex, ~8 frames of the
+ *  hang. The width barely matters and that is the point: the two poses it
+ *  crossfades are 0.08 rad apart, so anywhere in this band reads the same. It
+ *  is the AUTHORITY that must not dip (see the header), not the pose. */
+const APEX_CROSS_VY = 1.2
 /**
  * The LEGS leave the clip long before the spine does. The clip's arc runs
  * crouch → extension → deep tuck (−131°), and letting the legs ride it all the
@@ -85,26 +104,23 @@ const APEX_FADE_VY = 1.6
 const LEG_FULL_VY = 4.2 // legs fully clip-driven above this…
 const LEG_OFF_VY = 2.4 // …and fully procedural below it — released pre-tuck
 
-// ── THE EARLY FALL ─────────────────────────────────────────────────────────
+// ── THE FALL ───────────────────────────────────────────────────────────────
 // `jumpLoop`, measured: a tucked HOLD (knee −98..−112°, spine flat at −33°) —
-// useless as a loop, right as a falling pose. Held through the early drop,
-// then RELEASED as the fall speeds up: past FALL_RELEASE the procedural
-// falling reach (legs down, arms out for the landing) takes back over —
-// which is also before SOFT_VY, so the reach is fully back by the time a
-// landing could register.
+// useless as a loop, right as a falling pose. The torso takes it from the apex
+// crossfade all the way to touchdown.
 const FALL_HOLD_P = 0.3 // mid-hold, the steadiest frames of the clip
 // LEGS SIT THE FALL OUT entirely: the hold's knees (−110°) measured barely
 // apart from the procedural reach (−0.5 vs −0.45 rad live), yet ramping them
 // in and out added two more micro-folds to the pump. The fall keeps the
 // clip's spine curl only.
-// The ramp-in starts CLEAR of the apex hang: the sim relaxes gravity near the
-// apex (APEX_HANG), so the body lingers at small |vy| — a tuck ramping in from
-// zero was already a third visible during the hang, which is exactly the beat
-// the procedural apex tuck owns. Found by the apex-silence test.
-const FALL_IN_START_VY = 0.9 // |vy| where the fall tuck begins…
-const FALL_IN_VY = 2.2 // …and where it is fully in
-const FALL_RELEASE_VY = 3.4 // …starts releasing…
-const FALL_GONE_VY = 5.2 // …and is fully handed back to the reach
+//
+// …which is also why the fall no longer RELEASES as the drop speeds up. That
+// release was written to hand the landing reach — legs down, arms out — back
+// before a landing could register, and it is a good reason about bones this
+// call does not touch: `legW: 0`, `armW: 0`. All it could actually release was
+// the torso, and releasing the torso is a 20° rock backward in mid-air (from
+// the fall's forward curl to the procedural lean-back) with nothing physical
+// under it. The procedural reach it was protecting arrives on its own.
 const AIR_AUTHORITY = 0.7 // the procedural air pose reads through underneath
 
 // ── the arms, softened rather than driven ──────────────────────────────────
@@ -148,24 +164,32 @@ const band = (v: number, lo: number, hi: number): number => {
   return u * u * (3 - 2 * u)
 }
 
-/** The two air phases. Split out of `apply` so the landing stays readable. */
+/** The flight, as ONE crossfade. Split out of `apply` so the landing stays
+ *  readable. */
 function applyAir(t: Angles, c: PoseClipCtx): void {
   const legGate = 1 - band(c.speed, AIR_FULL_SPEED, AIR_ZERO_SPEED)
-  if (c.vy > 0) {
-    // Rising: the crouch-flash → extension push-off for the legs, the longer
-    // gather for the spine, everything fading for the apex.
-    const rise = Math.min(1, 1 - c.vy / JUMP_VY)
-    const p = ASCENT_CLIP_P0 + rise * (ASCENT_CLIP_P1 - ASCENT_CLIP_P0)
-    const w = AIR_AUTHORITY * band(c.vy, 0, APEX_FADE_VY)
-    const legW = legGate * band(c.vy, LEG_OFF_VY, LEG_FULL_VY)
-    applyClipToRig(t, CLIPS.jumpStart!, p, w, { armW: 0, legW })
-  } else {
-    // Falling: the spine keeps the curl; the legs stay procedural throughout.
-    const fall = -c.vy
-    const w = AIR_AUTHORITY * band(fall, FALL_IN_START_VY, FALL_IN_VY) *
-      (1 - band(fall, FALL_RELEASE_VY, FALL_GONE_VY))
-    applyClipToRig(t, CLIPS.jumpLoop!, FALL_HOLD_P, w, { armW: 0, legW: 0 })
-  }
+  // Where the torso is between the two clips: 0 on the way up, 1 once the fall
+  // is under way, crossing over the apex.
+  const toFall = band(-c.vy, -APEX_CROSS_VY, APEX_CROSS_VY)
+  // The ascent's own time: 0 at launch (the crouch flash), P1 by the apex.
+  // Past the apex `vy` is negative and this clamps to 1, so the gather simply
+  // HOLDS at P1 while it hands over — it never plays backwards.
+  const rise = Math.min(1, 1 - c.vy / JUMP_VY)
+  const p = ASCENT_CLIP_P0 + rise * (ASCENT_CLIP_P1 - ASCENT_CLIP_P0)
+  // The legs keep their own gate, unchanged: they are fully released by
+  // LEG_OFF_VY (2.4), which is above the crossfade band, so `wRise` is still
+  // exactly AIR_AUTHORITY everywhere `legW` is nonzero.
+  const legW = c.vy > 0 ? legGate * band(c.vy, LEG_OFF_VY, LEG_FULL_VY) : 0
+  const wRise = AIR_AUTHORITY * (1 - toFall)
+  applyClipToRig(t, CLIPS.jumpStart!, p, wRise, { armW: 0, legW })
+  // …and the falling hold over the top of it. The weight is COMPENSATED for
+  // the blend that just happened: two sequential lerps at w₁ then w₂ leave the
+  // procedural pose reading through at (1−w₁)(1−w₂), so w₂ is solved to hold
+  // that product at exactly 1 − AIR_AUTHORITY. Without it the total authority
+  // sags mid-crossfade (0.58 at the middle, against 0.7 either side) and the
+  // apex grows a small version of the same rock this file exists to remove.
+  const wFall = (AIR_AUTHORITY * toFall) / (1 - wRise)
+  applyClipToRig(t, CLIPS.jumpLoop!, FALL_HOLD_P, wFall, { armW: 0, legW: 0 })
   // The arm temper, every air frame regardless of clip weight — see ARM_SOFTEN.
   for (const bone of ['armL', 'armR'] as const) {
     const e = t[bone]

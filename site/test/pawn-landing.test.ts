@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import * as THREE from 'three'
+import { Buttons, Registry, bodyIdOf, neutralInput } from '@schizo/engine'
+import { buildStage, type Scenario } from '../../packages/stage/src/index'
+import { defs } from '../manifest.sim'
+import { views } from '../manifest.client'
 import { pawnPoseClip } from '../../content/pawn/pose-clips.view'
 import pawnViewDef from '../../content/pawn/view'
 
@@ -54,16 +59,32 @@ describe('the time warp — the game keeps its timing, the clip keeps its shape'
 })
 
 describe('the gates', () => {
-  it('never landed, too soft, or airborne again — all no-ops', () => {
+  it('never landed or too soft — no-ops', () => {
     for (const c of [
       ctx(), // landT 99: a fresh body
       ctx({ landT: 0.1, landSev: 0.01 }), // a curb step below the read floor
-      ctx({ landT: 0.1, landSev: 1, mode: 'air' }), // bunny-hop: airborne again
     ]) {
       const t = angles()
       pawnPoseClip.apply(t, c)
       expect(Object.keys(t).length).toBe(0)
     }
+  })
+
+  it('airborne again — the landing envelope is not consulted at all', () => {
+    // A bunny-hop leaves `landT`/`landSev` hot while the body is already back
+    // in the air, and the air path must not read them. Stated as "the air pose
+    // is the same either way" rather than "nothing is written": since the
+    // torso is clip-owned for the whole flight (see the header), the air path
+    // legitimately writes belly/chest/neck/head here.
+    const air = (o: object): Angles => {
+      const t = angles()
+      pawnPoseClip.apply(t, ctx({ mode: 'air', vy: -2, ...o }))
+      return t
+    }
+    const hot = air({ landT: 0.1, landSev: 1 })
+    const cold = air({})
+    expect(Object.keys(hot).sort()).toEqual(Object.keys(cold).sort())
+    for (const [bone, e] of Object.entries(hot)) expect(e, bone).toEqual(cold[bone])
   })
 
   it('scales with severity — a hop reads lighter than a crash', () => {
@@ -107,18 +128,56 @@ describe('the ascent and the fall', () => {
     }
   })
 
-  it('hands the APEX to the procedural tuck — both clips near-silent at vy 0', () => {
+  it('hands the APEX to the procedural tuck — the LEGS and ARMS, at least', () => {
     // The apex hang (the sim's own APEX_HANG beat) is the good part of
-    // airTargets, and fading both clips through it is also what makes the
-    // ascent→fall handover continuous without the clips agreeing at the seam.
+    // airTargets. The legs are released by LEG_OFF_VY on the way up and the
+    // arms are never clip-driven, so the hang is theirs with nothing needing to
+    // be switched off for it.
     for (const vy of [0.3, 0, -0.3]) {
       const t = angles()
       pawnPoseClip.apply(t, ctx({ mode: 'air', vy }))
-      // Per-bone max, not a sum over 14 bones — a sum scales with the skeleton
-      // and calls a 6% blend loud.
-      const worst = Math.max(0, ...Object.values(t).map((e) => Math.abs(e.x ?? 0)))
-      expect(worst, `near-silent at vy=${vy}`).toBeLessThan(0.16)
+      for (const bone of ['thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR', 'foreArmL', 'foreArmR']) {
+        expect(t[bone], `${bone} is the procedural tuck's at vy=${vy}`).toBeUndefined()
+      }
     }
+  })
+
+  it('the TORSO has one owner for the whole flight — the tilt, pinned', () => {
+    // THE BUG: "the upper body tilts forward and back while jumping". Both air
+    // clips curl the torso FORWARD while the procedural air pose leans it BACK
+    // (+0.14 rad chest at a running jump), so every fade of clip authority swung
+    // the torso across that gap — and there were four in one jump: in at launch,
+    // out at the apex, in for the fall, out again as the fall sped up. Measured
+    // on the drawn body: 13.5° forward → 7.8° back → 11.5° forward in 0.45 s.
+    //
+    // The fix is the ARMS lesson on the other bone group — one owner, no fades —
+    // so what this pins is the AUTHORITY, not the pose. Measured by INFLUENCE:
+    // seed the same bone with two values and the gap between the results is
+    // exactly 1 − authority, whatever the clip happens to be sampling.
+    const authorityAt = (vy: number, speed = 0.5): number => {
+      const run = (seed: number): number => {
+        const t = angles()
+        t.chest = { x: seed }
+        pawnPoseClip.apply(t, ctx({ mode: 'air', vy, speed }))
+        return t.chest!.x!
+      }
+      return 1 - (run(1) - run(0))
+    }
+    // The whole flight of a jump off a tower: launch, apex, and a fall fast
+    // enough that the old fast-fall release would have handed the torso back.
+    const sweep = [5.6, 4, 2.4, 1.2, 0.4, 0, -0.4, -1.2, -2.4, -3.4, -5.2, -8, -12, -16]
+    const at = sweep.map((vy) => authorityAt(vy))
+    for (let i = 0; i < sweep.length; i++) {
+      expect(at[i], `torso authority at vy=${sweep[i]}`).toBeGreaterThan(0.5)
+      // …and not merely non-zero: CONSTANT. The crossfade compensates its second
+      // blend so the procedural share stays put through the handover — the
+      // 0.58-vs-0.7 sag of two naive sequential lerps is a small version of the
+      // very rock this test exists to prevent.
+      expect(at[i], `constant across the flight (vy=${sweep[i]})`).toBeCloseTo(at[0], 2)
+    }
+    // A running jump keeps it too — the curl is direction-agnostic, which is
+    // the whole reason the torso (unlike the legs) does not fade with speed.
+    for (const vy of [4, 0, -4]) expect(authorityAt(vy, 7)).toBeCloseTo(at[0], 2)
   })
 
 
@@ -200,5 +259,110 @@ describe('what it must not touch', () => {
     // The goldens pin `pawnView()`'s own pipeline; content's poseClip rides on
     // top and is outside all three suites — same pattern as the zombie's walk.
     expect(pawnViewDef.rig?.poseClip).toBe(pawnPoseClip)
+  })
+})
+
+/**
+ * …and the same claim on a REAL timeline, with the live pawn.
+ *
+ * The unit tests above pin the mechanism (who owns the torso, and how much).
+ * This pins the SYMPTOM: what the drawn back actually does across a flight,
+ * composed out of the procedural air pose, the clips, the overlays and the
+ * per-frame easing — none of which the unit tests can see.
+ */
+describe('the jump, composed (live pawn on a real timeline)', () => {
+  // Spawn high and running: one long FALL, then a running JUMP once settled.
+  const scenario: Scenario = {
+    name: 'fall, then a running jump',
+    group: 'Air',
+    ticks: 260,
+    spawnPos: [0, 8, 0],
+    input: (t) => {
+      const fr = neutralInput()
+      fr.move = [0, 0, -1]
+      if (t === 180) fr.buttons = Buttons.JUMP
+      return fr
+    },
+  }
+
+  /** The BACK: the pelvis→head line's tilt off vertical, + when the head is
+   *  forward of the hips. What a player reads as "the upper body tilting". */
+  const backDeg = (bones: ReadonlyMap<string, THREE.Matrix4>): number => {
+    const p = new THREE.Vector3()
+    const q = new THREE.Quaternion()
+    const s = new THREE.Vector3()
+    bones.get('pelvis')!.decompose(p, q, s)
+    const hips = p.clone()
+    bones.get('head')!.decompose(p, q, s)
+    const back = p.clone().sub(hips)
+    return (Math.atan2(-back.z, back.y) * 180) / Math.PI
+  }
+
+  /** Monotone runs of a series, as signed amplitudes — one entry per change of
+   *  direction. A clean flight is a couple of big arcs; a wobble is many. */
+  const runs = (series: number[]): number[] => {
+    const out: number[] = []
+    let dir = 0
+    let acc = 0
+    for (let i = 1; i < series.length; i++) {
+      const d = series[i] - series[i - 1]
+      if (d === 0) continue
+      const s = d > 0 ? 1 : -1
+      if (s !== dir) {
+        if (dir !== 0) out.push(acc)
+        dir = s
+        acc = d
+      } else acc += d
+    }
+    if (dir !== 0) out.push(acc)
+    return out
+  }
+
+  it('one arc per flight — the torso never tilts forward, back, and forward again', async () => {
+    const registry = new Registry()
+    for (const [name, def] of Object.entries(defs)) registry.register(name, def)
+    registry.register('player', defs.pawn)
+    const stage = await buildStage(scenario, new THREE.Scene(), {
+      registry,
+      views: { ...views, player: views.pawn },
+    })
+    const y: number[] = []
+    const lean: number[] = []
+    for (let t = 0; t <= scenario.ticks; t++) {
+      stage.stepOne(t)
+      const bones = stage.rig.boneWorldOf(stage.pawnId)
+      y.push(stage.world.bodies.get(bodyIdOf(stage.pawnId, 0))!.rb.translation().y)
+      lean.push(bones ? backDeg(bones) : 0)
+    }
+    stage.dispose()
+
+    // Airborne windows, from the physics rather than a rig internal: settled
+    // height is where the capsule sits at the end of the run.
+    const restY = y[y.length - 1]
+    const flights: number[][] = []
+    let open: number[] | null = null
+    for (let t = 0; t < y.length; t++) {
+      if (y[t] > restY + 0.06) (open ??= flights[flights.push([]) - 1]).push(t)
+      else open = null
+    }
+    expect(flights.length, 'a fall and a jump').toBe(2)
+    const [fall, jump] = flights
+    expect(fall.length, 'a long fall').toBeGreaterThan(45)
+    expect(jump.length, 'a real jump').toBeGreaterThan(15)
+
+    // THE JUMP. The authored leap is an arc: the push-off extends the body
+    // (the torso opens), then it gathers forward and holds. That is two runs,
+    // and the third — the one that used to come from the apex handoff — is the
+    // tilt this pins. Before the fix: four runs and a 20° swing back.
+    const jumpRuns = runs(jump.slice(3).map((t) => lean[t])).filter((r) => Math.abs(r) > 4)
+    expect(jumpRuns.length, `torso arcs in one jump (${jumpRuns.map((r) => r.toFixed(1))})`).toBeLessThanOrEqual(2)
+    for (const r of jumpRuns) expect(Math.abs(r), 'no arc bigger than the leap itself').toBeLessThan(14)
+
+    // THE FALL. Nothing physical happens in the middle of a drop, so the back
+    // should be still: settled by ~0.4 s in, and steady until the landing
+    // begins. The old fast-fall release rocked it 20° back for no reason at all.
+    const mid = fall.slice(25, -6).map((t) => lean[t])
+    const travel = mid.reduce((sum, v, i) => (i === 0 ? 0 : sum + Math.abs(v - mid[i - 1])), 0)
+    expect(travel, 'the back is still through the middle of a fall').toBeLessThan(4)
   })
 })
