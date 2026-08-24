@@ -50,8 +50,8 @@ import {
   type PawnTuning,
   type PlayerState,
 } from '@schizo/body'
-import { CLIPS } from './clip'
-import { emptyPose, retargetToDoll } from './clip-retarget'
+import { CLIPS } from '../clips/sample'
+import { emptyPose, retargetToDoll } from '../clips/retarget'
 import { reportDeath, spawnWave, waveHeadshotLethal, waveHealth } from './waves'
 import { BUFF_DAMAGE, BUFF_KILL, peekBuff, timeScaleOf, tryDrop } from './powerups'
 import { CORPSE_LINGER, DOLL_PART_NAMES, LIMB_LINGER, retire, retireTotal } from './corpse'
@@ -118,6 +118,27 @@ const SURGE_TICKS = 48 // …of which 0.8 s is the burst
  *  too, and a magic literal in two files is a literal that can be retyped
  *  wrong in one of them. */
 export const GOLDEN_FRAC = 0.618033988749895
+
+/**
+ * THE ZOMBIE'S OWN ACTION NAMESPACE.
+ *
+ * The one-shot id space is per-def — "the deagle's own action namespace
+ * (per-def, like anim flags)" — which is why two guns can both call their shot
+ * `1`. A RIGGED creature is the exception: the drawn rig also consults a shared
+ * table of stock actions, so a low id there collides with one of those. The
+ * zombie used to fire `1` for its swipe, and `AnimAction.WAVE` is `1` — a
+ * landed swipe reached `ACTIONS[1]` and drew the friendly WAVE emote over the
+ * strike. `AnimAction`'s own comment reserves "32 up" for exactly this, and the
+ * pawn already sits there (`ACTION_EQUIP = 32`).
+ */
+export const ZOMBIE_ACTION = {
+  /** Swipe landed — the audio one-shot, and the edge the hit rides out on. */
+  SWIPE: 32,
+  /** The 0-crossing: the same edge that reports the kill to the wave ledger. */
+  DEATH: 33,
+  /** First sight of a target — see the yell in `kit.view.ts`. */
+  YELL: 34,
+} as const
 const frac = (n: number): number => n - Math.floor(n)
 const SLACK_HEAD = 0.8
 const ARMS_OUT = true
@@ -379,7 +400,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
       st.health = Math.max(0, st.health - amount)
       if (hit.impulse > 0) body.applyImpulseAt(vScale(hit.dir, hit.impulse), hit.point)
       if (wasAlive && st.health === 0) {
-        ctx.triggerAnim(2)
+        ctx.triggerAnim(ZOMBIE_ACTION.DEATH)
         dollCrash(ctx, st, { deadTicks: cfg.RESPAWN_TICKS, wound: zone })
         // "I just died", for the wave ledger (waves.ts). THE 0-CROSSING is the
         // only correct edge: it fires once per life, on the tick the kill
@@ -540,6 +561,10 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
       const body = ctx.part('body')
       const p = body.position()
       const v = body.velocity()
+      // `st.seen` is written from three places; the YELL wants the EDGE, so it
+      // is detected once here rather than instrumented at each of them — the
+      // shape that cannot go stale when a fourth site is added.
+      const wasSeen = st.seen
 
       // --- THE ACTED-OUT SWIPE'S CLOCK, and it runs BEFORE the think-LOD.
       //
@@ -643,6 +668,18 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         }
         if (sighted && fresh) {
           st.lsx = tpx; st.lsz = tpz
+          if (st.seen === 0) {
+            // FIRST SIGHT — the beat that had no body language. The speed
+            // changes and a sound plays, but nothing about the body said "that
+            // one has noticed me", which is a readability moment in a game
+            // whose whole tension is which of them has seen you.
+            //
+            // On the ANIM LANE rather than a script clock, because this is a
+            // DRAWN pose: script state never reaches a replica, so a clock here
+            // would yell on the hub and nowhere else. The swipe gets away with
+            // a clock only because it drives muscles and physics replicates.
+            ctx.triggerAnim(ZOMBIE_ACTION.YELL)
+          }
           st.seen = 1; st.trail = 1
         }
       } else if (targetId !== 0 && best <= HORDE_LOD.sleepDist) {
@@ -741,7 +778,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         // reads as a bug rather than as a miss.
         if (st.windup === 0) st.swipe = SWIPE_CLIP_TICKS
         if (st.windup === 0 && targetId !== 0 && best <= cfg.SWIPE_RANGE && inSwipeHeight(tpy, p[1])) {
-          ctx.triggerAnim(1)
+          ctx.triggerAnim(ZOMBIE_ACTION.SWIPE)
           ctx.requestHit(
             { entityId: targetId, part: 'body' },
             { point: [tpx, p[1] + 0.2, tpz], dir: [tx, 0, tz], amount: cfg.SWIPE_DAMAGE, impulse: cfg.SWIPE_IMPULSE, kind: 'swipe' })
@@ -825,6 +862,16 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         }
       }
       st.pitch += ((sighted || st.seen === 1 ? HUNT_PITCH : DROOP_PITCH) - st.pitch) * PITCH_BLEND
+      // FIRST SIGHT — the beat that had no body language. The speed changes and
+      // a sound plays, but nothing about the body said "that one has noticed
+      // me", which is a readability moment in a game whose whole tension is
+      // which of them has seen you.
+      //
+      // On the replicated ANIM LANE rather than a script clock, because this is
+      // a DRAWN pose and script state never reaches a replica — a clock here
+      // would yell on the hub and nowhere else. The swipe gets away with a
+      // script clock only because it drives MUSCLES, and physics replicates.
+      if (wasSeen === 0 && st.seen === 1) ctx.triggerAnim(ZOMBIE_ACTION.YELL)
       ctx.setAnim(AnimState.NORMAL, st.doll.stagger > 0 ? AnimFlags.STAGGER : 0, st.pitch)
       st.prevVel = body.velocity()
     },

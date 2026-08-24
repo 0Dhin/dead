@@ -34,6 +34,9 @@ import attack1Url from './attack1.mp3?url'
 import deathUrl from './death.mp3?url'
 import hurtUrl from './hurt.mp3?url'
 import { zombieGaitClip } from './clip-gait.view'
+import { bakedAction } from '../clips/rig.view'
+import { CLIPS } from '../clips/sample'
+import { ZOMBIE_ACTION } from './zombie-brain'
 
 /** The flinch block (ids 8..31) — one hurt sound answers any of them. */
 const FLINCH_IDS = Array.from({ length: 24 }, (_, i) => AnimAction.FLINCH_BASE + i)
@@ -265,7 +268,23 @@ export function zombieView(skin: ZombieSkin): ViewDef {
       // this is an overlay, not a replacement — which is what keeps the foot
       // IK, the doll blend, the flinch overlays and the swipe all working on
       // a body whose legs are being driven by a clip.
-      gaitClip: zombieGaitClip,
+      poseClip: zombieGaitClip,
+      // THE YELL — the pose for "that one has seen you".
+      //
+      // An overlay, not a stop: `bakedAction` blends at the lane's own eased
+      // envelope, so the legs keep lurching underneath while the torso and arms
+      // perform it. A zombie that froze for the length of a yell while it
+      // should be charging would be worse than no yell at all.
+      //
+      // Cut to 1.2s from the clip's authored 3.71s for the same reason. It is
+      // the biggest motion in the bank — measured, 39° of spine against the
+      // walks' 50° total fold, 36° of arm — and the first second is where that
+      // lives; the rest is a slow settle a charging body has no time for.
+      //
+      // Authority 0.7 so the gait still reads through the beat.
+      actions: {
+        [ZOMBIE_ACTION.YELL]: bakedAction(CLIPS.zombieYell!, { duration: 1.2, authority: 0.7 }),
+      },
       bones: {
         ...base.rig!.bones,
         eyeL: { ...base.rig!.bones.eyeL, color: skin.eyeColor },
@@ -282,11 +301,11 @@ export function zombieView(skin: ZombieSkin): ViewDef {
     // source art for the bake (ASSETS.md); it just stops shipping.
     avatar: { src: skin.avatarUrl },
     audio: {
-      // Swipe landed — the brain fires triggerAnim(1) when the windup completes.
-      attack: { src: attack1Url, refDistance: 8, volume: 0.8, onAction: 1 },
+      // Swipe landed — the brain fires it when the windup completes.
+      attack: { src: attack1Url, refDistance: 8, volume: 0.8, onAction: ZOMBIE_ACTION.SWIPE },
       // Death — triggerAnim(2) on the 0-crossing, the same edge that reports
       // the kill to the wave ledger.
-      death: { src: deathUrl, refDistance: 12, volume: 0.9, onAction: 2 },
+      death: { src: deathUrl, refDistance: 12, volume: 0.9, onAction: ZOMBIE_ACTION.DEATH },
       // Hurt — the flinch block plays one hurt sound.
       hurt: { src: hurtUrl, refDistance: 6, volume: 0.75, onAction: FLINCH_IDS },
     },

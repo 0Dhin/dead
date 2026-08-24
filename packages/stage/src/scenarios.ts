@@ -504,6 +504,39 @@ export const SCENARIOS: Scenario[] = [
   // swept into it, and a scenario whose whole point is a second creature with
   // its own AI makes no parity claim about the pawn's pose pipeline at all.
   {
+    name: 'zombie yell',
+    group: 'Creatures',
+    // FIRST SIGHT — the beat that had no body language until now. In the game
+    // it fires on the 0→1 edge of `seen`; here it is fired directly, because
+    // the stage spawns the pawn as `player` and creature AI looks for `pawn`,
+    // so nothing staged can ever acquire it as a target.
+    //
+    // What to look for: the yell is an OVERLAY. The body should keep doing
+    // whatever it was doing underneath — a zombie that froze for the length of
+    // a yell while it should be charging would be worse than no yell at all.
+    // And it should END: the lane's envelope eases 0 → 1 → 0, so the pose must
+    // hand back rather than stick.
+    tuning: ['idle breaks', 'gait'],
+    ticks: 480,
+    studioOnly: true,
+    spawnPos: [0, 1.1, 4],
+    props: [{ def: 'zombie', pos: [0, 1.0, 0] }],
+    beats: [{ t: 120, label: 'sights you' }],
+    input: () => f(),
+    at: (world, _pawnId, t) => {
+      if (t !== 120) return
+      for (const ent of world.entities.values()) {
+        if (ent.defName !== 'zombie') continue
+        const st = ent.state as { doll?: { mode: number } }
+        if (st.doll?.mode === 1) continue
+        // 34 = the zombie's own YELL id. Written out rather than imported: the
+        // stage is framework and must not reach into content.
+        ent.ctx.triggerAnim(34)
+        return
+      }
+    },
+  },
+  {
     name: 'zombie idle',
     group: 'Creatures',
     // THE IDLE — the posture a zombie stands in with nothing to chase.
