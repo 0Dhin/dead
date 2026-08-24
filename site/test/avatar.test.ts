@@ -25,6 +25,42 @@ beforeAll(() => {
 const FAKE_H = 1.6 // total mesh height (m), spanning y ∈ [0, 1.6]
 const FAKE_HIP_Y = 0.6 // hips above the sole in the fake's own bind pose
 
+/**
+ * Local rest offsets (m) for the chain below — a real minimal humanoid's shape:
+ * spine up, arms out along ±X in a T-pose, legs down. The numbers are the
+ * shipped `body.vrm`'s own measurements.
+ *
+ * This used to be nothing at all: every node sat at (0, 0, 0) except the hips,
+ * so the fake had no bone AXES — and a skeleton with no axes has none to get
+ * wrong. That is exactly why it could not catch the wrist bug (the retarget's
+ * missing-child branch): the whole class of "these two skeletons point their
+ * bones different ways" is invisible to a fixture whose bones are points.
+ *
+ * FINGER-LESS on purpose, like the real thing: `body.vrm` is a 21-bone Mixamo
+ * rig that stops at the wrist, which is the case that broke.
+ */
+const FAKE_OFFSETS: Record<string, [number, number, number]> = {
+  hips: [0, FAKE_HIP_Y, 0],
+  spine: [0, 0.085, 0],
+  chest: [0, 0.101, 0],
+  neck: [0, 0.243, 0],
+  head: [0, 0.097, 0],
+  leftShoulder: [-0.05, 0.199, 0.015],
+  leftUpperArm: [-0.125, 0, 0],
+  leftLowerArm: [-0.232, 0, 0],
+  leftHand: [-0.261, 0, 0],
+  rightShoulder: [0.05, 0.199, 0.015],
+  rightUpperArm: [0.125, 0, 0],
+  rightLowerArm: [0.232, 0, 0],
+  rightHand: [0.261, 0, 0],
+  leftUpperLeg: [-0.09, -0.06, 0],
+  leftLowerLeg: [0, -0.39, 0],
+  leftFoot: [0, -0.39, 0.02],
+  rightUpperLeg: [0.09, -0.06, 0],
+  rightLowerLeg: [0, -0.39, 0],
+  rightFoot: [0, -0.39, 0.02],
+}
+
 /** Normalized-humanoid stand-in: parent-chained nodes, rest = identity. */
 const makeFakeVrm = (): VrmLike & { updates: number } => {
   const root = new THREE.Group()
@@ -42,7 +78,7 @@ const makeFakeVrm = (): VrmLike & { updates: number } => {
   for (const [name, parent] of chain) {
     const node = new THREE.Object3D()
     node.name = name
-    if (name === 'hips') node.position.y = FAKE_HIP_Y
+    node.position.fromArray(FAKE_OFFSETS[name] ?? [0, 0, 0])
     ;(parent ? bones.get(parent)! : root).add(node)
     bones.set(name, node)
   }
@@ -55,7 +91,7 @@ const makeFakeVrm = (): VrmLike & { updates: number } => {
   for (const [name, parent] of chain) {
     const node = new THREE.Object3D()
     node.name = `raw_${name}`
-    if (name === 'hips') node.position.y = FAKE_HIP_Y
+    node.position.fromArray(FAKE_OFFSETS[name] ?? [0, 0, 0])
     ;(parent ? rawBones.get(parent)! : root).add(node)
     rawBones.set(name, node)
   }
@@ -168,6 +204,78 @@ describe('VRM avatar retarget', () => {
     expect(fake.scene.visible).toBe(true)
     avatars.frame(world, DT, null)
     expect(fake.scene.visible).toBe(true)
+  })
+
+  it('points the WRISTS where the prim points them, on a rig that stops at the wrist', async () => {
+    // THE BUG. The stock `body.vrm` is a 21-bone Mixamo rig with no finger
+    // bones at all, so the hand's mapped child (`leftMiddleProximal`) resolves
+    // to nothing and the correction pass had no child direction to read. It
+    // fell back to IDENTITY — which asserts the two skeletons' bone axes
+    // already agree, and they never do: a prim hand runs down its own −Y, a VRM
+    // hand runs outward along the arm. Measured on the stock avatar at idle,
+    // both hands sat 90.0° out, pointing straight forward from the wrist while
+    // the arm hung down. That was "the hands are bent outwards", and it showed
+    // only on avatars because only avatars are retargeted.
+    //
+    // The FOREARM was exact in the same frame — its child (`leftHand`) exists —
+    // which is why this measures the pair. A hand is only as right as the
+    // forearm above it, and asserting the hand alone would not say which of the
+    // two the retarget had lost.
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const fake = makeFakeVrm()
+    const avatars = new AvatarSync(scene, views, rig, async () => fake)
+
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    for (let t = 0; t < 200; t++) { world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null) }
+    await new Promise((r) => setTimeout(r, 0))
+    for (let t = 0; t < 30; t++) { world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null) }
+
+    const primBones = rig.boneWorldOf(pawn)!
+    const q = new THREE.Quaternion()
+    const p = new THREE.Vector3()
+    const s = new THREE.Vector3()
+    /** Where a PRIM bone points: its own `offset` axis, carried to world. */
+    const primDir = (name: string): THREE.Vector3 => {
+      primBones.get(name)!.decompose(p, q, s)
+      const off = pawnView().rig!.bones[name].offset
+      return new THREE.Vector3(off[0], off[1], off[2]).normalize().applyQuaternion(q)
+    }
+    /** Where an AVATAR bone points: the axis it arrives on from its parent
+     *  (a normalized bone's own `position`, rest rotations being identity),
+     *  carried by the rotation the retarget just gave it. A hand continues its
+     *  forearm, which is the whole reason that axis is the right reference when
+     *  there is no finger to read. */
+    const avatarDir = (name: string): THREE.Vector3 => {
+      const node = fake.humanoid.getNormalizedBoneNode(name)!
+      const rest = node.position.clone().normalize()
+      return rest.applyQuaternion(node.getWorldQuaternion(q))
+    }
+    const deg = (a: THREE.Vector3, b: THREE.Vector3): number => (a.angleTo(b) * 180) / Math.PI
+
+    for (const [side, hand, lowerArm] of [
+      ['L', 'leftHand', 'leftLowerArm'],
+      ['R', 'rightHand', 'rightLowerArm'],
+    ] as const) {
+      const forearm = deg(primDir(`foreArm${side}`), avatarDir(lowerArm))
+      const wrist = deg(primDir(`hand${side}`), avatarDir(hand))
+      expect(forearm, `foreArm${side} tracks the prim`).toBeLessThan(2)
+      // The budget is the forearm's, not a looser one: the hand is retargeted
+      // by the same machinery and has no excuse to be worse. Pre-fix this read
+      // 90.0° while the forearm read 0.0°.
+      expect(wrist, `hand${side} tracks the prim as closely as its forearm does`).toBeLessThan(2)
+    }
   })
 
   it('first person hides named head meshes, not the whole avatar', async () => {

@@ -1073,7 +1073,34 @@ export class AvatarSync {
       af.set(pf[0], pf[1], pf[2])
       const childNode = map[best] ? vrm.humanoid.getNormalizedBoneNode(map[best]) : null
       if (af.lengthSq() < 1e-9 || !childNode) {
-        correction.set(fyName, new THREE.Quaternion())
+        // THE CHILD IS NOT IN THIS AVATAR — and that is normal, not exotic. A
+        // minimal humanoid stops at the wrist: the stock `body.vrm` is a
+        // 21-bone Mixamo rig with NO finger bones at all, so `leftMiddleProximal`
+        // resolves to nothing and there is no child direction to read.
+        //
+        // Identity was the old answer here and it is the wrong one — it asserts
+        // the two skeletons' bone axes ALREADY agree, and they never do: a prim
+        // hand runs down its own −Y, a VRM hand runs outward along the arm.
+        // Measured on the stock avatar at idle, that left both hands 90.0° out,
+        // pointing straight forward from the wrist while the arm hung down —
+        // which is what "the hands are bent outwards" was. The forearms were
+        // exact in the same frame, because THEIR child (`leftHand`) exists.
+        //
+        // What is still known with the child missing is the axis the limb
+        // ARRIVES on: a normalized bone's own `position` is its offset from its
+        // parent bone, in world axes (rest rotations are identity), and a hand
+        // continues its forearm. Paired with the fy bone's OWN `offset` and the
+        // same roll pin every other bone gets, the wrist lands.
+        //
+        // True leaves (`kids.length === 0`, above) keep identity deliberately —
+        // that is where the shoulder-stub lesson lives.
+        af.set(bone.offset[0], bone.offset[1], bone.offset[2])
+        av.copy(node.position)
+        if (af.lengthSq() < 1e-9 || av.lengthSq() < 1e-9) {
+          correction.set(fyName, new THREE.Quaternion())
+          continue
+        }
+        correction.set(fyName, pinnedC(fyName, af.normalize(), av.normalize()))
         continue
       }
       // VRM child direction in THIS node's local frame.
