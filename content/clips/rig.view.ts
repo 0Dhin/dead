@@ -1,3 +1,4 @@
+import { smoothstep } from '@schizo/engine'
 import type { ActionDef } from '@schizo/client'
 import type { Euler3 } from '@schizo/client/def'
 import { emptyPose, retargetToDoll } from './retarget'
@@ -228,4 +229,55 @@ export function bakedAction(
       applyClipToRig(t, clip, p, w * authority, opts)
     },
   }
+}
+
+/**
+ * How the rig's foot IK schedules a heel strike: left foot at phase π/2 — a
+ * quarter of the way through the cycle — right foot half a cycle later
+ * (`rig/foot-ik.ts`). A fact about the renderer, not about any one clip.
+ */
+export const RIG_STRIKE_P = 0.25
+
+/**
+ * A LOCOMOTION clip onto the rig, sampled on the gait phase rather than a clock.
+ *
+ * The rig advances `phase += speed·dt·2π / stride`, so one cycle of the clip
+ * always covers exactly the ground the body travelled — which is what stops
+ * feet sliding, and why a locomotion clip needs no speed of its own: it plays
+ * as fast as the body walks.
+ *
+ * `strikeP` is where the clip's own LEFT heel actually strikes, in normalised
+ * clip time (measured as the frame at which `foot.L` sits lowest relative to
+ * the hips). Sampling is shifted by its distance from `RIG_STRIKE_P` so the
+ * footfall the IK schedules is one the clip genuinely has. A clip whose feet
+ * are not half a cycle apart has no honest footfall to align and does not
+ * belong here at all — `runAnime` (0.33) and `zombieWalkFwdLoop` (0.12) are
+ * both rejected on that measurement.
+ *
+ * `phase` already carries the rig's per-body signature offset, so two
+ * neighbours are out of step for free.
+ */
+export function applyGaitClip(
+  t: Angles,
+  clip: Clip,
+  strikeP: number,
+  phase: number,
+  w: number,
+  opts?: ClipToRigOpts,
+): void {
+  const turns = phase / (Math.PI * 2) + (strikeP - RIG_STRIKE_P)
+  applyClipToRig(t, clip, turns - Math.floor(turns), w, opts)
+}
+
+/**
+ * 0..1 across a pair of edges, smoothstepped — the shape every clip policy
+ * bands its authority with.
+ *
+ * The engine's `smoothstep` is the unit-interval form; this is the two-edge one
+ * (GLSL's `smoothstep(edge0, edge1, x)`). It lives here because three copies of
+ * `u * u * (3 - 2 * u)` had already accumulated across the two policies that
+ * import this module, and every one of them wanted exactly this.
+ */
+export function band(v: number, lo: number, hi: number): number {
+  return smoothstep((v - lo) / (hi - lo))
 }

@@ -112,6 +112,19 @@ const WANTED = [
   // used surgically they finally have readers (`pawn/pose-clips.view.ts`).
   'VRM|JumpStart@32',
   'VRM|JumpLoop@60',
+  // The pawn's WALK, over its procedural gait (`pawn/gait-clips.view.ts`).
+  // Measured: strides 1.31 m per cycle, feet exactly half a cycle apart, and a
+  // left strike at p=0.25 — which is the rig's own `RIG_STRIKE_P`, so it needs
+  // no phase shift at all. Its RUN half is `SprintLoop`, already baked above
+  // for the zombies. `RunAnime` is rejected for the reason the zombie file
+  // already records: 0.33 of a cycle between footfalls, not half.
+  'VRM|WalkLoop@32',
+  // …and the CROUCH posture, on the same footing as `ZombieIdleLoop`: a stance,
+  // not a stride. `CrouchFwdLoop` is not here — it is a 2 s creep authored at
+  // 0.69 m/s, and the pawn crouches at 3, so it would play 3.55× over.
+  'VRM|CrouchIdleLoop@70',
+  // The hover pose (`Fly (dev)`), which is a static table today.
+  'VRM|LevitateIdle@48',
 ] as const
 
 /**

@@ -273,6 +273,27 @@ export interface PoseClipCtx {
    *  prefer `runFrac` for anything that bands by pace. */
   speed: number
   /**
+   * Eased crouch weight, 0..1 — the same one the rig folds its own crouch on.
+   *
+   * A STANCE, not a state: it is 1 while prowling and mid-way through the fold,
+   * so a clip banded on it eases in with the body instead of snapping at the
+   * button. Content cannot derive this — the flag is replicated intent and the
+   * ease is the renderer's — which is why it is here rather than inferred from
+   * speed. First read by the pawn's crouch posture (`pawn/gait-clips.view.ts`).
+   */
+  crouch: number
+  /**
+   * Eased weapon-in-hands weight, 0..1 — the rig's own `wieldBlend`.
+   *
+   * A held weapon is SEATED IN THE CHEST FRAME (ADR 0024), so an authored
+   * torso rotation does not just move a torso: it swings the gun. Content that
+   * poses the upper body has to be able to stand down for it, and cannot
+   * derive this — the pairing rule is the sim's and the ease is the
+   * renderer's. First read by the pawn's gait clips, which fade out as the
+   * weapon takes the body.
+   */
+  wield: number
+  /**
    * Which pose the state dispatch wrote this frame. One discriminant rather
    * than accumulating booleans, because the distinctions carry gates:
    * a landing clip must not play while `air` (a bunny-hop would drag its

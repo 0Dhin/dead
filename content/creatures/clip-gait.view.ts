@@ -1,7 +1,7 @@
 import type { PoseClipCtx, PoseClipSource } from '@schizo/client/def'
 import { CLIPS, type Clip } from '../clips/sample'
 import { GOLDEN_FRAC } from './zombie-brain'
-import { applyClipToRig, type Angles } from '../clips/rig.view'
+import { applyClipToRig, applyGaitClip, band, type Angles } from '../clips/rig.view'
 
 /**
  * THE ZOMBIE'S AUTHORED WALK — a baked clip driving the drawn gait
@@ -47,12 +47,6 @@ import { applyClipToRig, type Angles } from '../clips/rig.view'
  * measured stride (`STRIDE_PER_CYCLE`) is what makes that lock exact, and it is
  * why the clip needs no speed of its own: it plays as fast as the body walks.
  */
-
-/** How the rig's foot IK schedules a heel strike: left foot at phase π/2, i.e.
- *  a quarter of the way through the cycle, right foot half a cycle later
- *  (`foot-ik.ts`). A clip whose own footfall lands elsewhere plants the wrong
- *  foot, so each clip declares where its strike actually is. */
-const RIG_STRIKE_P = 0.25
 
 interface WalkClip {
   clip: Clip
@@ -211,12 +205,7 @@ const IDLE_SPEED = 0.25
 
 /** 0 at a walk, 1 at a run, smooth between — the axis both the pose blend and
  *  the stride lerp ride, so they cannot disagree about which gait is showing. */
-function runBlend(runFrac: number): number {
-  if (runFrac <= RUN_IN) return 0
-  if (runFrac >= RUN_FULL) return 1
-  const u = (runFrac - RUN_IN) / (RUN_FULL - RUN_IN)
-  return u * u * (3 - 2 * u) // smoothstep, so neither end kinks
-}
+const runBlend = (runFrac: number): number => band(runFrac, RUN_IN, RUN_FULL)
 
 export const zombieGaitClip: PoseClipSource = {
   // The ground this body covers per cycle at this blend point. Content owns the
@@ -236,18 +225,9 @@ export const zombieGaitClip: PoseClipSource = {
     // Both gaits, blended — the crossover is a lerp because both write the same
     // euler targets. A body accelerating out of a shamble eases into its run
     // rather than snapping between two clips.
-    if (rb < 0.999) applyLoco(t, walkOf(c.id), c.phase, 1 - rb)
-    if (rb > 0.001) applyLoco(t, runOf(c.id), c.phase, rb)
+    if (rb < 0.999) applyGaitClip(t, walkOf(c.id).clip, walkOf(c.id).strikeP, c.phase, 1 - rb)
+    if (rb > 0.001) applyGaitClip(t, runOf(c.id).clip, runOf(c.id).strikeP, c.phase, rb)
   },
-}
-
-/** One locomotion clip onto the rig, at authority `w`. */
-function applyLoco(t: Angles, walk: WalkClip, phase: number, w: number): void {
-  // Sample on the rig's own phase, shifted so the clip's real footfall lands
-  // where the IK schedules one. `phase` already carries the signature offset,
-  // so two neighbours are out of step for free.
-  const turns = phase / (Math.PI * 2) + (walk.strikeP - RIG_STRIKE_P)
-  applyClipToRig(t, walk.clip, turns - Math.floor(turns), w)
 }
 
 /**

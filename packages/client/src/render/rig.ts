@@ -252,7 +252,7 @@ const poseClipCtx = (
   inst: RigInst, id: number, speed: number, runFrac: number,
   airborne: boolean, hovering: boolean, vy: number,
 ): PoseClipCtx => ({
-  phase: inst.phase, idleT: inst.idle, runFrac, speed,
+  phase: inst.phase, idleT: inst.idle, runFrac, speed, crouch: inst.crouch, wield: inst.wieldBlend,
   mode: hovering ? 'hover' : airborne ? 'air' : 'ground', vy,
   landT: inst.land.clock, landSev: inst.land.sev, id,
 })

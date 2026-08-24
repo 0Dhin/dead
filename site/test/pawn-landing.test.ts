@@ -21,8 +21,13 @@ type Angles = Record<string, Partial<{ x: number; y: number; z: number }>>
 const angles = (): Angles => ({})
 
 type Mode = 'ground' | 'air' | 'hover'
-const ctx = (o: Partial<{ landT: number; landSev: number; mode: Mode; vy: number; speed: number }> = {}) => ({
-  phase: 1.0, idleT: 0, runFrac: 0, speed: 1.0, mode: 'ground' as Mode, vy: 0,
+const ctx = (o: Partial<{ landT: number; landSev: number; mode: Mode; vy: number; speed: number; crouch: number; wield: number }> = {}) => ({
+  // speed 0 by default: these are LANDING tests, and a landing is a body
+  // arriving rather than travelling. The pawn's locomotion clips
+  // (`gait-clips.view.ts`) write over a moving body, so a test that means to
+  // isolate the landing lane has to say it is standing — the ones that are
+  // about movement pass their own speed.
+  phase: 1.0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, wield: 0, mode: 'ground' as Mode, vy: 0,
   landT: 99, landSev: 0, id: 3, ...o,
 })
 
@@ -224,10 +229,19 @@ describe('the ascent and the fall', () => {
     expect(t.foreArmR.x).toBe(0.5)
   })
 
-  it('a hover gets nothing at all — it owns its own pose', () => {
-    const t = angles()
-    pawnPoseClip.apply(t, ctx({ mode: 'hover', vy: 0.2 }))
-    expect(Object.keys(t).length).toBe(0)
+  it('a hover plays its own stance and nothing from the other lanes', () => {
+    // The hover used to get nothing; it has an authored float now
+    // (`gait-clips.view.ts`) over what was a single static pose table. What
+    // still must not reach it is the AIR and LANDING lanes — a hover is off the
+    // ground, and an envelope left hot by the last touchdown would drag that
+    // recovery into a body hanging in the air.
+    const hot = angles()
+    pawnPoseClip.apply(hot, ctx({ mode: 'hover', vy: 0.2, landT: 0.1, landSev: 1 }))
+    const cold = angles()
+    pawnPoseClip.apply(cold, ctx({ mode: 'hover', vy: 0.2 }))
+    expect(Object.keys(hot).length, 'the hover stance writes').toBeGreaterThan(0)
+    expect(Object.keys(hot).sort()).toEqual(Object.keys(cold).sort())
+    for (const [bone, e] of Object.entries(hot)) expect(e, bone).toEqual(cold[bone])
   })
 })
 

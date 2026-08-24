@@ -1,6 +1,7 @@
 import { DEFAULT_PAWN_TUNING } from '@schizo/body'
 import type { PoseClipCtx, PoseClipSource } from '@schizo/client/def'
-import { applyClipToRig, type Angles } from '../clips/rig.view'
+import { applyClipToRig, band, type Angles } from '../clips/rig.view'
+import { applyGroundClips, applyHoverClip } from './gait-clips.view'
 import { CLIPS } from '../clips/sample'
 
 /**
@@ -156,14 +157,6 @@ const AIR_ZERO_SPEED = 3.5
 
 const JUMP_VY = DEFAULT_PAWN_TUNING.JUMP_VELOCITY
 
-/** 0..1 smoothstep between two edges — the same easing every band here uses. */
-const band = (v: number, lo: number, hi: number): number => {
-  if (v <= lo) return 0
-  if (v >= hi) return 1
-  const u = (v - lo) / (hi - lo)
-  return u * u * (3 - 2 * u)
-}
-
 /** The flight, as ONE crossfade. Split out of `apply` so the landing stays
  *  readable. */
 function applyAir(t: Angles, c: PoseClipCtx): void {
@@ -222,16 +215,22 @@ const AUTHORITY_MIN_FRAC = 0.35
 const FADE_TAIL = 0.3
 
 export const pawnPoseClip: PoseClipSource = {
-  // No `stride`: the pawn's clips do not own locomotion, and a reaction must
-  // not hijack the distance the gait covers per cycle. The rig keeps its
-  // procedural stride — this absence is the whole reason `stride` is optional.
+  // No `stride`, and now for two reasons rather than one: a REACTION must not
+  // hijack the distance the gait covers per cycle, and the pawn's locomotion
+  // clips deliberately do not own it either (`gait-clips.view.ts` has the
+  // measurements). The rig keeps its procedural stride — this absence is the
+  // whole reason `stride` is optional.
 
   apply(t, c: PoseClipCtx) {
-    // The air clips own their two phases; the hover owns itself entirely.
-    if (c.mode === 'hover') return
+    // The air clips own their two phases; the hover owns its own stance.
+    if (c.mode === 'hover') return applyHoverClip(t, c)
     if (c.mode === 'air') return applyAir(t, c)
 
-    // On the ground: the landing, riding its own envelope.
+    // On the ground, in layers: the STANCE the body is holding first — walk,
+    // run, crouch — then the landing REACTION over the top of it, because a
+    // reaction is a thing that happens to a pose rather than a pose of its own.
+    applyGroundClips(t, c)
+
     // Not landing at all: never landed (landT starts at 99) or too light to
     // read — a curb step stays the procedural absorb's.
     if (c.landSev <= 0.02) return

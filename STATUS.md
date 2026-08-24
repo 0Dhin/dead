@@ -5,7 +5,55 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **Three animation bugs, one shape: a
+**2026-08-25 (latest, branch `dhin`).** **The pawn's stances are authored —
+walk, run, crouch and hover — and the clip mechanism is now shared.**
+
+Three clips baked (`walkLoop`, `crouchIdleLoop`, `levitateIdle`; +91 KB, table
+now 364 KB across 13) and one already in the table reused: `sprintLoop`, which
+the zombies' chase reads. `content/pawn/gait-clips.view.ts` is the policy;
+`content/clips/rig.view.ts` gained the mechanism it shares with the zombie —
+`RIG_STRIKE_P`, `applyGaitClip` (the footfall-aligned sampler) and `band`,
+which replaced three inlined copies of `u*u*(3-2*u)` across two files that
+could have been reaching for the engine's `smoothstep` all along.
+
+**The pawn declares NO stride, and that is the whole design.** Two measurements
+say so. Its legs are not on offer: inside the LOD near band the foot IK writes
+`thigh`/`shin`/`foot` outright, so a locomotion clip's legs are overwritten
+before they draw — what a clip gives a near pawn is the torso, arms and head,
+with the far tier getting the legs for free. And moving the stride would be a
+feel change nobody asked for: handing the rig `walkLoop`'s 1.31 m against its
+own 3.2 m at a run takes the cadence from 4.4 steps/s to 6.0. So the clips ride
+the phase the tuned stride already produces.
+
+**Authority fades because the bank is authored for a human and the pawn is a
+video-game character.** Playback rate is `(speed / stride) × duration`:
+`walkLoop` runs 0.89× at 1 m/s and 3.66× at a sprint; `sprintLoop` 1.18× at a
+walk and 1.95× at 11. So `walkLoop` owns the slow analog band it was authored
+for, `sprintLoop` takes everything above it, and the authored share eases to
+nothing by `SPRINT_REF` — measured live, the sprint's drawn chest is identical
+with the clips on and off, while a 2.1 m/s walk gains 3.5° of authored lean.
+
+**A held weapon takes the torso back.** A weapon is seated in the CHEST frame
+(ADR 0024), so an authored torso rotation swings the gun: the live rifle and
+pistol suites caught it at 0.086 m of eye-to-sights (budget 0.08) and 0.191 m
+of grip separation (0.18). Both stances now stand down on `wield`. The crouch
+stance likewise takes the torso FROM the gait rather than stacking on it —
+two authored poses lerping one chest compound rather than blend.
+`PoseClipCtx` gained `crouch` and `wield` for it, each landing with its first
+reader.
+
+Rejected on measurement, and recorded so nobody re-litigates: `crouchFwdLoop`
+(a 2 s creep at 0.69 m/s — 3.55× over at the pawn's crouch speed) and
+`runAnime` (feet 0.33 of a cycle apart, not half — no honest footfall). The
+hover clip is the `Fly (dev)` toggle's, so it is the least valuable of the
+four; it cost one line and ~25 KB.
+
+**Not looked at on real hardware.** Nine new tests pin the policy by INFLUENCE
+rather than by pose, so a re-bake does not re-baseline them.
+
+---
+
+**2026-08-24 (branch `dhin`).** **Three animation bugs, one shape: a
 pose handed between two owners who disagree.** The foot IK's swing memory
 across the airborne gap, the jump clips' torso authority across the apex, and
 the VRM retarget's hand correction across a missing bone. None was visible to a
