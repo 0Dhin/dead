@@ -1,5 +1,5 @@
 import type { Q4 } from '@schizo/engine'
-import { CLIP_TABLE } from './clip-table'
+import { CLIP_REST, CLIP_TABLE } from './clip-table'
 
 /**
  * SAMPLING A BAKED CLIP — the one reader every consumer shares
@@ -39,13 +39,50 @@ export interface Clip {
   /** Samples per track. Every track has exactly this many — that is what the
    *  bake's resample guarantees, and what makes one index serve all bones. */
   readonly frames: number
+  /**
+   * The ROOT channel — the hips bone's own rotation, `frames * 4`, xyzw.
+   *
+   * Separate from `tracks` on purpose, and structurally rather than by
+   * convention: ADR 0004 says do not re-merge the root channel into the pose
+   * channel. The sim owns where a body is and which way it faces; this is the
+   * clip's facing and lean, and a consumer has to reach for it deliberately.
+   * Posing a joint with it is the bug the separation exists to prevent.
+   */
+  readonly root?: readonly number[]
   /** Bone name → `frames * 4` quaternion components, xyzw, flat. Bone names
-   *  are the source skeleton's (`hips`, `upper_arm.L`, …); mapping them onto a
-   *  doll joint or a rig bone is the consumer's job, not the table's. */
+   *  are the source skeleton's (`upper_arm.L`, `lower_leg.R`, …); mapping them
+   *  onto a doll joint or a rig bone is the consumer's job, not the table's.
+   *  Values are ABSOLUTE local rotations in each bone's own bind frame — see
+   *  `REST`, without which they cannot be interpreted at all. */
   readonly tracks: Readonly<Record<string, readonly number[]>>
 }
 
+/** One bone's bind pose. `pos` is its offset in the PARENT's frame, so a rest
+ *  world transform composes by walking `parent` up to the root. */
+export interface RestBone {
+  readonly parent: string | null
+  readonly rot: readonly [number, number, number, number]
+  readonly pos: readonly [number, number, number]
+}
+
 export const CLIPS: Readonly<Record<string, Clip>> = CLIP_TABLE
+
+/**
+ * THE SOURCE SKELETON'S BIND POSE — the frame every track value is stated in.
+ *
+ * A track holds a bone's absolute local rotation, and those local frames are
+ * not identity: `upper_leg.L` rests at (0.999, 0, 0, 0.039), roughly 180° about
+ * X, and `shoulder.L` at (-0.5, -0.5, -0.5, 0.5), a full axis permutation. 23
+ * of the 24 source bones carry a non-trivial one.
+ *
+ * So a consumer cannot read a track without this table. What it wants is the
+ * rotation AWAY from rest — `bind⁻¹ ⊗ clip` — carried into its own frame by a
+ * basis change built from both skeletons' rest world transforms. That is
+ * arithmetic, not taste, and it comes with its own proof: feed a bone its bind
+ * rotation and the delta is identity, so source rest maps to the target's rest
+ * exactly (docs/animation-scale.md §5 phase 3).
+ */
+export const REST: Readonly<Record<string, RestBone>> = CLIP_REST
 
 
 /** Every bone this clip animates. Stable order (the bake writes them sorted by
@@ -68,17 +105,40 @@ export const clipBones = (clip: Clip): string[] => Object.keys(clip.tracks)
 export function clipBone(clip: Clip, bone: string, p: number, out: Q4): boolean {
   const track = clip.tracks[bone]
   if (track === undefined) return false
-  const last = clip.frames - 1
+  sampleTrack(track, clip.frames, p, out)
+  return true
+}
+
+/**
+ * The clip's ROOT rotation at normalised time `p`, written into `out`.
+ *
+ * Same clamp and same grid as `clipBone`; a separate entry point because the
+ * separation is the point (see `Clip.root`). Returns false when the clip has no
+ * root channel, leaving `out` alone.
+ *
+ * What a caller does with it is a decision, not a default: the sim owns facing,
+ * so this is at most a lean or a twist layered over it — never the body's
+ * heading, and never routed into a joint.
+ */
+export function clipRoot(clip: Clip, p: number, out: Q4): boolean {
+  const track = clip.root
+  if (track === undefined) return false
+  sampleTrack(track, clip.frames, p, out)
+  return true
+}
+
+/** The shared index-and-one-lerp both entry points use. Split out so the root
+ *  channel cannot drift onto a different sampling rule than the pose bones —
+ *  they must agree frame for frame or the lean slides against the pose. */
+function sampleTrack(track: readonly number[], frames: number, p: number, out: Q4): void {
+  const last = frames - 1
   const t = p < 0 ? 0 : p > 1 ? 1 : p
   const x = t * last
   // `| 0` truncates toward zero, which is floor for a non-negative x — and x
   // cannot be negative here because t is clamped above.
   const i = x < last ? x | 0 : last - 1 < 0 ? 0 : last - 1
   const f = x - i
-  const a = i * 4
-  const b = (i + 1 <= last ? i + 1 : last) * 4
-  nlerpInto(track, a, track, b, f, out)
-  return true
+  nlerpInto(track, i * 4, track, (i + 1 <= last ? i + 1 : last) * 4, f, out)
 }
 
 /**

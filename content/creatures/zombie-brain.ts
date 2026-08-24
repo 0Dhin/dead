@@ -17,12 +17,14 @@ import {
   flinchAction,
   morphOf,
   qConj,
+  qNlerp,
   qRotate,
   slot,
   vScale,
   type Ctx,
   type EntityDef,
   type HitEvent,
+  type Q4,
 } from '@schizo/engine'
 import {
   DEFAULT_PAWN_TUNING,
@@ -48,6 +50,8 @@ import {
   type PawnTuning,
   type PlayerState,
 } from '@schizo/body'
+import { CLIPS } from './clip'
+import { emptyPose, retargetToDoll } from './clip-retarget'
 import { reportDeath, spawnWave, waveHeadshotLethal, waveHealth } from './waves'
 import { BUFF_DAMAGE, BUFF_KILL, peekBuff, timeScaleOf, tryDrop } from './powerups'
 import { CORPSE_LINGER, DOLL_PART_NAMES, LIMB_LINGER, retire, retireTotal } from './corpse'
@@ -125,6 +129,54 @@ const REACH_ELBOW = 0.35 // slack forearm droop — straighter than the gait's s
 const WINDUP_PITCH = 1.5 // the gather: arms rear high…
 const WINDUP_SPLAY = 0.45 // …and wide over the windup's stiffening tone
 const WINDUP_ELBOW = 0.9 // cocked, so the strike's release swings the forearms down
+
+// --- THE SWIPE, ACTED OUT (docs/animation-scale.md §5 phase 3, the acting tier)
+//
+// The strike's arms come from the BAKED CLIP rather than from authored
+// constants — `zombieScratch`, retargeted onto the doll and written to the
+// motors, so physics acts it out and the world can cut it short. That is the
+// whole reason a clip is a key table here instead of a GLB: a mixer owns the
+// drawn pose outright and cannot be shoved.
+//
+// ARMS ONLY, and both halves of that are measured rather than assumed:
+//
+//  · The LEGS keep the sim's lunge. Locomotion is the sim's and a clip that
+//    seized the legs would fight `LUNGE_SPEED` for the body's position — the
+//    tier table (§3) says a clip composes OVER locomotion, not instead of it.
+//  · The SPINE is left to the drive pose because the clip does not fit it.
+//    Watched in `/studio/clip/`: the scratch's lunge commands `spine`, `neck`
+//    and `hipR` past their cones, so driving them would command an angle the
+//    solver clamps and read as a stiffer motion than the authored one, at the
+//    cost of overriding a spine the gait is using.
+const SWIPE_CLIP = CLIPS.zombieScratch!
+/** The clip's own length decides this — not a tuned number. */
+const SWIPE_CLIP_TICKS = Math.max(1, Math.round(SWIPE_CLIP.duration / DT))
+/** Ticks to ease the clip in at the strike and out at the end, so the arms
+ *  lift out of the reach pose rather than snapping to the first key. */
+const SWIPE_BLEND = 5
+// WHAT IS DELIBERATELY NOT HERE: a deviation cut.
+//
+// The obvious way to make "shoved out of it" physical is to compare the arm's
+// actual angle against the commanded one and cut the swing when they diverge —
+// the shape the get-up uses (`|v − commanded|`, getup.md §16). It was built,
+// MEASURED, and removed, because the signal is not there:
+//
+//   free, unobstructed swing, 857 samples — median 1.52 rad, peak 2.60
+//
+// The muscles are springs with finite gain and the scratch is fast, so an arm
+// that nothing is touching already trails its target by ~87° on average. Any
+// threshold below that cuts every swipe (measured: at 0.9 rad the swing died
+// after six ticks); any threshold above it is past what a shove would add. The
+// noise floor IS the whole range.
+//
+// The state exits below are the honest version, and they are not a weaker
+// substitute: a hit heavy enough to interrupt a swing goes through
+// `dollStagger` or `dollCrash`, which set exactly those flags. Physics still
+// decides — it just reports through the doll rather than through an angle.
+
+/** The retargeted pose for this tick. Module scratch: written and consumed
+ *  inside one entity's tick, and the sim is single-threaded. */
+const swipePose = emptyPose()
 const REACH_BLEND = 0.05 // per-tick weight ease — no pop at the stagger/clutch/brace seams
 const WAKE_EASE = 26
 const DROOP_PITCH = -0.35 // rad — hanging head while nothing is worth eating
@@ -211,6 +263,8 @@ interface ZombieState extends PlayerState {
   trail: number
   windup: number
   swipeCd: number
+  /** Ticks left of the acted-out swipe clip, 0 when none is playing. */
+  swipe: number
   pitch: number
   reach: number
   farGrounded: number
@@ -296,7 +350,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         lsz: mark !== null ? mark[1] : 0,
         seen: mark !== null ? 1 : 0,
         trail: mark !== null ? 1 : 0,
-        windup: 0, swipeCd: 0,
+        windup: 0, swipeCd: 0, swipe: 0,
         pitch: DROOP_PITCH, reach: 0,
         farGrounded: 0, wasHib: 0, wake: 0,
         gazeCd: -1, gaze: 0, ranks: 0,
@@ -442,6 +496,13 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         ctx.setAnim(AnimState.RAGDOLL, st.health === 0 ? AnimFlags.DEAD : 0, 0)
         st.prevVel = null
         st.windup = 0
+        // …and the acted-out swipe, for the same reason the windup goes: this
+        // branch RETURNS before the swipe clock below ever runs, so a clip
+        // left alone here is not cut but FROZEN — and a zombie knocked down
+        // mid-swing would stand back up and finish the swing it was
+        // interrupted out of, which is precisely the mixer behaviour the
+        // acting tier exists to avoid (docs/animation-scale.md §5 phase 3).
+        st.swipe = 0
         const dp = ctx.part('body').position()
         let nearest = Infinity
         for (const id of ctx.entityIds('pawn')) {
@@ -479,6 +540,34 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
       const body = ctx.part('body')
       const p = body.position()
       const v = body.velocity()
+
+      // --- THE ACTED-OUT SWIPE'S CLOCK, and it runs BEFORE the think-LOD.
+      //
+      // A clock measures wall ticks, not think ticks. Below this line a horde
+      // zombie thinks every 2nd or 4th tick, so a clip advanced down there
+      // stretches to two or four times its authored length — MEASURED in the
+      // studio: a 108-tick swing took 192 and was still going.
+      //
+      // This is the same bug the avatar LOD already carries a fix for one
+      // layer up (docs/animation-scale.md phase 1: a strided avatar "handed
+      // one frame of dt for four frames of travel swings at quarter speed
+      // under a body moving at full speed"). Same shape, same cause — time
+      // must not be sampled on the LOD's beat.
+      //
+      // It is also outside the ARMS_OUT block further down, and for a second
+      // reason: the clip has to be able to END while something else is driving
+      // the arms, or a zombie knocked down mid-swing would stand back up and
+      // finish the swing it was interrupted out of.
+      if (st.swipe > 0) {
+        const d = st.doll
+        // EXIT ON A PHYSICAL CONDITION, not a tick count. Each of these is the
+        // body having something more urgent to do than finish a swing, and a
+        // clip that played through them would be the mixer behaviour this
+        // design exists to avoid — a mixer owns the drawn pose for the clip's
+        // duration and has to have a ragdoll exception carved out of it.
+        if (d.mode === 1 || d.stagger > 0 || d.clutch > 0 || st.staggerTicks > 0) st.swipe = 0
+        else st.swipe--
+      }
 
       if (lodSkipsThink(ctx, st, HORDE_LOD)) {
         if (st.farGrounded === 0) {
@@ -646,6 +735,11 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         dirx = tx !== 0 || tz !== 0 ? tx : st.hx
         dirz = tx !== 0 || tz !== 0 ? tz : st.hz
         speed = cfg.LUNGE_SPEED
+        // The clip starts when the gather RELEASES, whether or not the swipe
+        // connects. A whiffed strike is still a strike — gating the motion on
+        // the hit would make a zombie that misses simply stop moving, which
+        // reads as a bug rather than as a miss.
+        if (st.windup === 0) st.swipe = SWIPE_CLIP_TICKS
         if (st.windup === 0 && targetId !== 0 && best <= cfg.SWIPE_RANGE && inSwipeHeight(tpy, p[1])) {
           ctx.triggerAnim(1)
           ctx.requestHit(
@@ -685,23 +779,49 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
 
       if (ARMS_OUT && !st.doll.hibernate) {
         const d = st.doll
+        // `st.swipe` joins the list for exactly the reason `st.windup` is on
+        // it: a body mid-action is DOING something, even standing still. Left
+        // off, a zombie that gathers and swings without moving its feet passes
+        // the gate for the gather and fails it for the swing — the clip runs
+        // its clock while the arms hang at its sides, which looks like the
+        // retarget failing and is really the reach gate saying "idle".
         const active = d.stagger === 0 && d.clutch === 0 && d.braceT <= 0.03 &&
-          (d.settle > 0 || st.windup > 0 || v[0] * v[0] + v[1] * v[1] + v[2] * v[2] >= STILL_SQ)
+          (d.settle > 0 || st.windup > 0 || st.swipe > 0 ||
+            v[0] * v[0] + v[1] * v[1] + v[2] * v[2] >= STILL_SQ)
         st.reach += ((active ? 1 : 0) - st.reach) * REACH_BLEND
         if (active && st.reach > 0.02) {
           const w = st.reach; const k = t.DOLL_MUSCLE_SCALE
+          // The authored arm pair for this tick…
+          let shL: Q4; let shR: Q4; let elL: number; let elR: number
           if (st.windup > 0) {
-            track(ctx, 'shoulderL', armFwd(WINDUP_PITCH, -WINDUP_SPLAY), SHOULDER_K * k, d.tone.armL)
-            track(ctx, 'shoulderR', armFwd(WINDUP_PITCH, WINDUP_SPLAY), SHOULDER_K * k, d.tone.armR)
-            bend(ctx, 'elbowL', WINDUP_ELBOW, ELBOW_K * k, d.tone.armL)
-            bend(ctx, 'elbowR', WINDUP_ELBOW, ELBOW_K * k, d.tone.armR)
+            shL = armFwd(WINDUP_PITCH, -WINDUP_SPLAY)
+            shR = armFwd(WINDUP_PITCH, WINDUP_SPLAY)
+            elL = WINDUP_ELBOW
+            elR = WINDUP_ELBOW
           } else {
             const sway = REACH_SWAY * dSin(d.phase)
-            track(ctx, 'shoulderL', armFwd((REACH_PITCH + sway) * w, -REACH_SPLAY * w), SHOULDER_K * k, d.tone.armL)
-            track(ctx, 'shoulderR', armFwd((REACH_PITCH - REACH_SPLIT - sway) * w, REACH_SPLAY * w), SHOULDER_K * k, d.tone.armR)
-            bend(ctx, 'elbowL', REACH_ELBOW * w, ELBOW_K * k, d.tone.armL)
-            bend(ctx, 'elbowR', REACH_ELBOW * w, ELBOW_K * k, d.tone.armR)
+            shL = armFwd((REACH_PITCH + sway) * w, -REACH_SPLAY * w)
+            shR = armFwd((REACH_PITCH - REACH_SPLIT - sway) * w, REACH_SPLAY * w)
+            elL = REACH_ELBOW * w
+            elR = REACH_ELBOW * w
           }
+          // …and the BAKED CLIP over the top of it while a swipe acts out.
+          // Blended rather than switched, both ends: the arms lift out of the
+          // reach pose into the swing and settle back, so a strike does not
+          // snap to the clip's first key and drop off its last.
+          if (st.swipe > 0) {
+            const elapsed = SWIPE_CLIP_TICKS - st.swipe
+            retargetToDoll(SWIPE_CLIP, elapsed / SWIPE_CLIP_TICKS, swipePose)
+            const cw = Math.min(1, elapsed / SWIPE_BLEND) * Math.min(1, st.swipe / SWIPE_BLEND)
+            shL = qNlerp(shL, swipePose.shoulderL, cw)
+            shR = qNlerp(shR, swipePose.shoulderR, cw)
+            elL = elL * (1 - cw) + swipePose.elbowL * cw
+            elR = elR * (1 - cw) + swipePose.elbowR * cw
+          }
+          track(ctx, 'shoulderL', shL, SHOULDER_K * k, d.tone.armL)
+          track(ctx, 'shoulderR', shR, SHOULDER_K * k, d.tone.armR)
+          bend(ctx, 'elbowL', elL, ELBOW_K * k, d.tone.armL)
+          bend(ctx, 'elbowR', elR, ELBOW_K * k, d.tone.armR)
         }
       }
       st.pitch += ((sighted || st.seen === 1 ? HUNT_PITCH : DROOP_PITCH) - st.pitch) * PITCH_BLEND
