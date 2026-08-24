@@ -6,6 +6,7 @@ import hurtUrl from './hurt.wav?url'
 import equipUrl from './equip.mp3?url'
 import avatarUrl from './body.vrm?url'
 import { ACTION_EQUIP } from './entity'
+import { pawnPoseClip } from './pose-clips.view'
 
 /**
  * This world's pawn: the stock prim-bone biped, wearing the bundled VRM.
@@ -59,7 +60,10 @@ export default {
   // What this pawn can traverse (ADR 0005). Declared HERE, in content,
   // because it is the line a game deletes: drop it and hang, vault and
   // wallrun leave the bundle, not just the behaviour.
-  rig: { ...base.rig!, moves: STOCK_MOVES },
+  // The landing rides a baked clip over the procedural absorb — content
+  // altitude, so the goldens (which pin `pawnView()`'s own pipeline) never see
+  // it, exactly like the zombie's walk. `pose-clips.view.ts` has the argument.
+  rig: { ...base.rig!, moves: STOCK_MOVES, poseClip: pawnPoseClip },
   // The VRM, draped over the prim bones — which still pose either way; an
   // avatar only changes what DRAWS. Turning bodies to prims is a render
   // setting (Settings → Graphics → Bodies), not an edit here: this line says
