@@ -5,7 +5,44 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **The crush had grown a second wall,
+**2026-08-24 (latest, branch `dhin`).** **The upload-ranges half of the perf
+commit was a live regression, and it is reverted on its own measurements.**
+
+Reported as "even lower fps now", and it was: 15 fps median / p90 278 ms at
+`?mode=sandbox&horde=300`. Bisected live by swapping ONE file back — old
+`pools.ts` + new engine ran ~6-10× faster, so the island fix was innocent and
+the update-ranges change was guilty. Then the mechanism, with
+`GPUQueue.writeBuffer` patched to count:
+
+| | whole-buffer uploads | ranged uploads |
+|---|---|---|
+| writeBuffer traffic | 39 MB/s | **792 MB/s** |
+| writeBuffer CPU | 6.6 ms/s | **504 ms/s** |
+
+A subrange that uploads twenty times the bytes of the full buffer it replaced.
+The span math caps at buffer size, so the inflation is inside three r185's
+WebGPU backend — the WebGL fallback verifiably honours float-indexed attribute
+ranges, but on WebGPU the update flows through node/binding machinery whose own
+range bookkeeping is in different units, consistent with a float-indexed range
+re-scaled by an item stride a second time. Post-mortem and the method that
+caught it: docs/horde-procgen.md §5a; the PLAN entry is reopened pointing at
+three's `WebGPUAttributeUtils` as where any re-attempt starts.
+
+The honest accounting: the previous entry labelled this half "GPU-side effect
+unmeasured — the bench has no GPU", shipped it anyway, and the doc it
+implemented had said "measure before building". The headless tests pinned the
+attribute-side contract perfectly and were blind to the backend. It was not
+nothing; it was negative.
+
+**The island fix survives and is now verified live**: after the revert,
+`horde=300` uncapped reads 28 fps median / p90 42 ms, sim 6.54 ms/tick at 300
+packed — in line with the headless A/B. What limits that scene now is the
+double-tick spiral (2.2 ticks/frame) plus render, which is where the ranked
+plan continues (rays, then the GPU tranche).
+
+---
+
+**2026-08-24 (branch `dhin`).** **The crush had grown a second wall,
 and it was authority bookkeeping about nothing.**
 
 Asked for: lots of zombies, smooth. The research pass re-profiled crush-400 and

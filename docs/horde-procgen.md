@@ -393,7 +393,36 @@ which.
 
 ## Part 5 — Two concrete leads, both verified in source, neither measured
 
-### ~~5a. The instance buffer re-uploads at full CAPACITY every frame~~ — LANDED 2026-08-24 (`pools-ranges.test.ts`; GPU-side effect unmeasured, the live sweep is owed)
+### 5a. The instance buffer re-uploads at full CAPACITY every frame — ATTEMPTED AND REVERTED 2026-08-24, and the post-mortem is the valuable part
+
+Built exactly as sketched (one merged span per pool per flush, `touch()`-only
+marking, ranges never cleared pool-side), correct by its own headless tests —
+and **reported as lower fps the first time anyone ran it live.** Measured in
+the browser, same scene (`?mode=sandbox&horde=300`), `GPUQueue.writeBuffer`
+patched to count:
+
+| | whole-buffer uploads | ranged uploads |
+|---|---|---|
+| writeBuffer traffic | 39 MB/s | **792 MB/s** |
+| writeBuffer CPU | 6.6 ms/s | **504 ms/s** |
+| render CPU per pass | 1.36 ms | 19.6 ms |
+
+A subrange that uploads TWENTY TIMES the bytes of the full buffer it was
+meant to shrink. The span arithmetic caps at buffer size, so the inflation is
+inside three r185's WebGPU backend: the WebGL fallback's `updateAttribute`
+verifiably honours float-indexed ranges (and clears them after upload — this
+section's original sketch was read from that path), but on WebGPU an
+instanced attribute's update flows through the node/binding machinery, whose
+own range bookkeeping speaks of "uniform indices" — different units. The ~16×
+byte inflation is consistent with a float-indexed range being re-scaled by an
+item stride a second time. Not diagnosed to the exact line; diagnosed to the
+backend, by measurement, twice.
+
+**Re-attempting this requires reading `WebGPUAttributeUtils`/`NodeUniformsGroup`
+in three's current release first, and a live writeBuffer count as the gate**
+— the headless tests pinned the attribute-side contract perfectly and were
+blind to the backend, which is exactly what "NOT MEASURED, and it may be
+nothing" was warning about. It was not nothing; it was negative.
 
 Phase 5 made uploads *dirty-tracked per pool* (`pool.dirty`), which fixed the
 pools that never change. It did not help the one pool that matters: **every bone

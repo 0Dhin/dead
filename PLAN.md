@@ -423,12 +423,12 @@ ranked by what a player would notice, with the dependencies made explicit.
       mode where the held set is small. Same-sitting: crush-400 −32 %, no
       scene regressed. The first gate (held size alone) cost rest-800 +41 %
       for one working-tree commit — the both-sides rule is the lesson.
-- [x] **Update-range instance uploads** — DONE (`pools-ranges.test.ts`): one
-      merged span per pool per frame instead of the capacity-sized upload
-      (2 MiB/frame at horde 800). Span marking is `touch()`-only, ranges are
-      never cleared pool-side (the backend clears after upload — an invisible
-      pool's pending rows must survive). **GPU-side effect unmeasured** — the
-      bench has no GPU and the live sweep is still owed.
+- [ ] **Update-range instance uploads** — ATTEMPTED AND REVERTED 2026-08-24:
+      live, ranged uploads moved 792 MB/s where whole-buffer moved 39 —
+      three r185's WebGPU binding path inflates float-indexed attribute
+      ranges ~16-20×. The post-mortem (and the writeBuffer-count method that
+      caught it) lives in [docs/horde-procgen.md](docs/horde-procgen.md) §5a;
+      any re-attempt starts inside three's `WebGPUAttributeUtils`, not here.
 - [ ] **The crush's ray budget** — the next sim lever, measured 2026-08-24:
       after ADR 0045 the zombie brains are ~33 % of a crush tick, mostly rays
       — gaze hops, the per-think ground probe (~200/tick at crush-400), and
