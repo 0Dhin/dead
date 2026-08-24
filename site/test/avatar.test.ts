@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { AnimFlags, DEFAULT_MORPH, DT, LocalSequencer, Registry, SimWorld, box, deriveBodyDims, qIdent } from '@schizo/engine'
+import { AnimFlags, DEFAULT_MORPH, DT, LocalSequencer, Registry, SimWorld, box, deriveBodyDims, neutralInput, qIdent } from '@schizo/engine'
 import { AVATARS_SETTING_KEY, AvatarSync, PrimPools, RigRenderer, avatarsEnabled, fitGearOffset, type VrmLike } from '@schizo/client'
 import { pawnView } from '@schizo/body'
 import { registerAll } from './fixtures'
@@ -667,6 +667,81 @@ describe('VRM avatar retarget', () => {
     // prim bone would hang in the air above the character's hip.
     expect(withAvatar.distanceTo(withPrim), 'the holster actually moved').toBeGreaterThan(0.02)
     expect(withAvatar.distanceTo(af!.pos)).toBeLessThan(withPrim.distanceTo(af!.pos))
+  })
+
+  it('keeps a HIP holster on the hip at speed — the socket is not a frame stale', async () => {
+    // THE BUG. The hips are the one bone whose POSITION the retarget overrides
+    // (the leg-proportion correction), and the attach frame was published
+    // BEFORE that — so a hip socket carried `node.position` from the previous
+    // frame and was a frame older than the prim bone `applyAttach` pairs it
+    // against. The delta could not close the gap, so the gear sat one frame of
+    // TRAVEL behind: measured at 7 m/s, 11.5 cm astern of the hip, which reads
+    // as a holstered pistol floating along behind the body.
+    //
+    // Gear on the CHEST was always fine — nothing overrides that node's
+    // position — which is exactly how it was reported: "the rifle seems to stay
+    // attached to our back just fine".
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = {
+      pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } },
+      deagle: { rig: { pose: 'static' as const, hideParts: ['body'], bones: {
+        barrel: { geom: box(0.05, 0.05, 0.3), pivot: [0, 0, 0] as [number, number, number], offset: [0, 0, 0] as [number, number, number] },
+      } } },
+    }
+    const rig = new RigRenderer(pools, views)
+    const fake = makeFakeVrm()
+    const avatars = new AvatarSync(scene, views, rig, async () => fake)
+
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
+    const gun = seq.spawn('deagle', [0.3, 1, 0.2], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    seq.submit({ t: 'gear', id: pawn, slot: 'hipR', item: gun })
+    world.step(seq.drain())
+
+    const step = (move: number): void => {
+      const f = neutralInput()
+      f.move = [0, 0, -move]
+      world.setInput(1, f)
+      world.step()
+      rig.frame(world, 1, DT)
+      avatars.frame(world, DT, null)
+    }
+    for (let t = 0; t < 150; t++) step(0)
+    await new Promise((r) => setTimeout(r, 0))
+    for (let t = 0; t < 10; t++) step(0)
+    expect(world.entities.get(pawn)!.gear.hipR, 'the gun is holstered').toBe(gun)
+
+    /** Where the gun sits in the wearer's PELVIS frame — the frame the slot's
+     *  `boneOffset` is authored in, so it is the number that must not move. */
+    const inPelvisFrame = (): THREE.Vector3 => {
+      const g = rig.boneWorldOf(gun)
+      const w = rig.boneWorldOf(pawn)!
+      expect(g, 'the gun is drawn').toBeTruthy()
+      const p = new THREE.Vector3().setFromMatrixPosition([...g!.values()][0]!)
+      const m = w.get('pelvis')!
+      const sp = new THREE.Vector3().setFromMatrixPosition(m)
+      const sq = new THREE.Quaternion().setFromRotationMatrix(m).invert()
+      return p.sub(sp).applyQuaternion(sq)
+    }
+
+    const still = inPelvisFrame()
+    for (let t = 0; t < 120; t++) step(1) // up to a full run
+    const running = inPelvisFrame()
+
+    // Fore-aft is the axis a travel lag shows on, and it must not move at all.
+    expect(running.z, 'the holster does not trail').toBeCloseTo(still.z, 3)
+    // The whole offset stays put bar the pelvis's own gait yaw, which is real
+    // motion the gun should share rather than a socket coming adrift.
+    expect(running.distanceTo(still), 'the holster stays on the hip').toBeLessThan(0.03)
   })
 
   it('draws a wielded weapon on the AVATAR hand, not the prim one', async () => {

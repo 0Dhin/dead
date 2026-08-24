@@ -5,7 +5,37 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-26, later still (latest, branch `dhin`).** **The harsh idle
+**2026-08-27 (latest, branch `dhin`).** **A holstered pistol was one frame of
+travel behind the hip.**
+
+Reported as guns floating behind the body while moving, with the note that the
+rifle on the back was fine — and that second half is what found it.
+
+The HIPS are the one bone whose POSITION the retarget overrides (the
+leg-proportion correction that lands an avatar's soles where the prim's are),
+and the attach frame every worn item hangs off was published BEFORE that
+correction. So a hip socket carried `node.position` from the previous frame:
+one frame older than the prim bone `applyAttach` pairs it against, and the delta
+it adds cannot close a gap it does not know about. Measured on a pawn running at
+7 m/s with a holstered pistol, in the pelvis's own frame:
+
+| | standing | running |
+|---|---|---|
+| before | z +0.098 | z +0.213 |
+| after | z +0.098 | z +0.098 |
+
+0.115 m is one frame of travel at 7 m/s, exactly. Nothing overrides the CHEST
+node's position, which is why a slung rifle looked attached the whole time.
+
+The publish now runs after the correction. Sprint holds too (z +0.098 at
+11 m/s), the goldens cannot move (they read prim bones with avatars off), and
+`avatar.test.ts` pins it — the test fails at 0.1152 m without the fix.
+
+**Not looked at on real hardware.**
+
+---
+
+**2026-08-26, later still (branch `dhin`).** **The harsh idle
 transition was not the clips.**
 
 Reported as the idle clip changing "all of a sudden". Measured instead of

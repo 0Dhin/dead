@@ -1483,26 +1483,6 @@ export class AvatarSync {
       node.updateMatrix()
       node.matrixWorld.multiplyMatrices(parent.matrixWorld, node.matrix)
 
-      // Publish the drawn frame for anything that attaches to this bone. The
-      // node's world rotation is `faceFix ∘ primWorld ∘ c`, so undoing `c`
-      // leaves it in the prim bone's basis and the rig can swap one for the
-      // other without knowing anything about VRMs. Read AFTER updateMatrixWorld
-      // above, or it would publish last frame's pose.
-      if (tgt.cInv) {
-        const slot = inst.attach.get(tgt.fyName)
-        if (slot) {
-          slot.primPos.setFromMatrixPosition(worldM)
-          // From the matrix maintained above, not `getWorldPosition` — that
-          // re-walks the ancestor chain to recompute what we just wrote.
-          slot.pos.setFromMatrixPosition(node.matrixWorld)
-          // rot = (nodeWorld ∘ c⁻¹) ∘ primWorld⁻¹ — the avatar bone's rotation
-          // put back in the prim's basis, then referred to the prim's own.
-          node.matrixWorld.decompose(_decP, slot.rot, _decS)
-          slot.rot.multiply(tgt.cInv)
-          slot.rot.multiply(this.qC.setFromRotationMatrix(worldM).invert())
-        }
-      }
-
       if (tgt.hips) {
         // Hips ride the pelvis bone's world position, lifted or dropped by
         // this avatar's own leg-proportion difference so its FEET land where
@@ -1534,6 +1514,37 @@ export class AvatarSync {
         node.position.copy(this.vA.applyMatrix4(this.mA))
         node.updateMatrixWorld()
       }
+      // Publish the drawn frame for anything that attaches to this bone. The
+      // node's world rotation is `faceFix ∘ primWorld ∘ c`, so undoing `c`
+      // leaves it in the prim bone's basis and the rig can swap one for the
+      // other without knowing anything about VRMs. Read AFTER updateMatrixWorld
+      // above, or it would publish last frame's pose.
+      //
+      // …and after the HIPS correction below, which is why that block now runs
+      // first. The hips are the one bone whose POSITION this loop overrides, and
+      // publishing before it read `node.position` from the previous frame — so
+      // a hip socket was a frame older than the prim bone it is paired against,
+      // and `applyAttach`'s delta could not close the gap. Measured on a pawn
+      // running at 7 m/s with a holstered pistol: the gun sat 11.5 cm behind the
+      // hip, which is one frame of travel exactly, and it read as the holster
+      // floating along behind the body. Gear on the CHEST was always fine —
+      // nothing overrides that node's position — which is why a slung rifle
+      // looked attached while a holstered pistol did not.
+      if (tgt.cInv) {
+        const slot = inst.attach.get(tgt.fyName)
+        if (slot) {
+          slot.primPos.setFromMatrixPosition(worldM)
+          // From the matrix maintained above, not `getWorldPosition` — that
+          // re-walks the ancestor chain to recompute what we just wrote.
+          slot.pos.setFromMatrixPosition(node.matrixWorld)
+          // rot = (nodeWorld ∘ c⁻¹) ∘ primWorld⁻¹ — the avatar bone's rotation
+          // put back in the prim's basis, then referred to the prim's own.
+          node.matrixWorld.decompose(_decP, slot.rot, _decS)
+          slot.rot.multiply(tgt.cInv)
+          slot.rot.multiply(this.qC.setFromRotationMatrix(worldM).invert())
+        }
+      }
+
     }
     this.poseFingers(inst)
   }
