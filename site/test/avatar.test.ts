@@ -319,17 +319,10 @@ describe('VRM avatar retarget', () => {
   })
 
   it('curls the finger joints the bone map cannot reach — the paddle hand, pinned', async () => {
-    // THE BUG. The map drives ONE joint per finger because the prim rig has one
-    // bone per finger; a VRM has three. So the two joints below each knuckle
-    // were mapped by nothing and sat at their rest forever — and `fingers` on
-    // the prim is the middle/ring/little BLOCK, so the ring and little fingers
-    // had no driver at all. Measured on the stock avatar at idle: 39.5° at the
-    // index knuckle, 44.2° at the middle, and 0.0° at all ten other joints.
-    // Two bent knuckles and three dead-straight fingers — the play-paddle.
-    //
-    // Note this is NOT a missing pose: `HAND_RELAX` has been applied to every
-    // prim hand all along (rig.ts). The curl existed; it just stopped at the
-    // knuckle, on the one skeleton with somewhere further to go.
+    // The map drives one joint per finger and a VRM has three, so ten joints a
+    // hand had no driver and sat at their rest: two bent knuckles and three
+    // dead-straight fingers. `FINGER_MID` in avatar.ts carries the measurements
+    // and the ratios; this pins the shape of the result.
     const registry = new Registry()
     registerAll(registry)
     const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
