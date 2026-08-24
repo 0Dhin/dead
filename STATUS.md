@@ -5,7 +5,55 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **The upload-ranges half of the perf
+**2026-08-24 (latest, branch `dhin`).** **The zombie brains stopped paying for
+rays that answer questions nobody re-asked.**
+
+The crush's remaining walls after ADR 0045 were Rapier (~56 %) and the brains
+(~33 %, mostly rays). The rays got caches — and the design rule is the point:
+**every invalidation is correct by construction for what its ray actually
+answers; none is a blind cooldown**, because a blind cooldown is how a zombie
+walks through a wall for a quarter second.
+
+- **Ground probe** (the volume item, ~200/tick at crush-400) feeds exactly one
+  boolean — grounded, apply fall gravity or not; physics owns placement either
+  way. A cached GROUNDED stands while the body has not moved 0.25 m
+  vertically since the probe, is not obviously falling (vy > −1 — the tell
+  fires ~0.1 s into any drop), and a ~0.5 s safety recheck holds. A cached
+  NOT-grounded is never trusted: falling is transient and the landing wants
+  tick accuracy.
+- **Wander wall probe** — geometric, not temporal: walls are static, so a
+  CLEAR answer remains provably clear until the body has travelled half the
+  probe's length or turned ~20° out of the corridor it asked about. A blocked
+  answer is never cached; blocked immediately turns the leg, which
+  invalidates anyway.
+- **Gaze** — bodies ≥3 ranks deep re-check sight at 3× SIGHT_PERIOD; three
+  bodies deep is invisible from the outside whatever it does. Front ranks
+  (0–2) and the ATTACK_RANGE bypass are untouched, so nothing about a zombie
+  a player can see reacts later.
+
+Same-sitting A/B: crush-400 9.93 → 8.84 (−11 %), rest-800 −6 %, arc −4 %,
+hibernation counts unmoved. Composed with ADR 0045, a crush tick is ~39 %
+cheaper than this morning. Live, `?mode=sandbox&horde=300` uncapped holds
+31 fps median / p90 36 ms with sim at 6.6 ms/tick — the wall at that count is
+now clearly the double-tick spiral plus render, which is where the GPU tranche
+(PLAN §4) picks up.
+
+`zombie-rays.test.ts` pins the three silent catastrophes: a faller stuck
+cached-grounded over a despawned bridge (the vy tell must drag it down), a
+wanderer aimed at the office's closed east face (a fresh probe must say
+blocked before the shell), and a stretched front rank (a clear-line gaze must
+reset to the plain period). The first draft of the wall test aimed at the
+warehouse and the zombie walked in through its open truck bay — the content
+being right and the test being wrong, kept in the comment.
+
+CONTENT restamped (`2dd22216bbdde693`). Feel note owed eyes: sight latency
+for DEEP-pile zombies is now up to ~0.8 s worst-case (3 ranks deep, stretched
+period, think stride) — invisible by the argument above, but the argument has
+not been watched.
+
+---
+
+**2026-08-24 (branch `dhin`).** **The upload-ranges half of the perf
 commit was a live regression, and it is reverted on its own measurements.**
 
 Reported as "even lower fps now", and it was: 15 fps median / p90 278 ms at

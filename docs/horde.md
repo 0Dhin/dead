@@ -243,10 +243,12 @@ grid (ADR 0045); measured same-sitting:
 | dynamic-200 | 8.30 | 7.69 | −7 % |
 | driving-200 | 6.30 | 6.21 | −1 % |
 
-What remains of a crush tick is Rapier's step (~56 %) and the zombie brains
-(~33 %, mostly rays: gaze hops, the per-think ground probe — ~200/tick at
-crush-400 — and wander wall probes). The ray budget is the named next lever
-(PLAN §4); the Rapier floor stays Phase 3's problem.
+What remained was Rapier's step (~56 %) and the zombie brains (~33 %, mostly
+rays) — and the rays landed the same day (PLAN §4, `zombie-rays.test.ts`):
+per-species caches with construction-correct invalidation, same-sitting
+crush-400 9.93 → 8.84 (−11 %), rest-800 −6 %, arc −4 %. Composed, a crush
+tick is ~39 % cheaper than the morning's baseline. The Rapier floor is now
+the clear majority of what is left, and it stays Phase 3's problem.
 
 ---
 

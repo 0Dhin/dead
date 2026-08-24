@@ -106,6 +106,50 @@ const REST_JITTER = 720 // …to 20 s
 const SIGHT_HOPS = 4
 const SIGHT_SKIN = 0.05 // m nudge past a hit, so the next ray can't re-hit it
 const SIGHT_PERIOD = 4
+/**
+ * THE RAY BUDGET (2026-08-24). After ADR 0045 removed the island poll, a
+ * crush tick was ~56 % Rapier step and ~33 % zombie brains — and the brains'
+ * cost is mostly rays: the per-think ground probe (~200/tick at crush-400),
+ * the gaze hops, and the wander wall probe. Each species below gets a cache
+ * with an invalidation rule that is CORRECT BY CONSTRUCTION for what the ray
+ * actually answers, never a blind cooldown — a blind cooldown is how a
+ * zombie walks through a wall for a quarter second.
+ */
+/** Deep-pile gaze stretch: a zombie whose last sight check counted this many
+ *  bodies between it and the target re-checks at SIGHT_PERIOD × the
+ *  multiplier. Three ranks deep it is invisible from the outside whatever it
+ *  does, and in a crush the deep interior is most of the pile — the front
+ *  ranks (0–2) keep the fast cadence, and the ATTACK_RANGE bypass is
+ *  untouched, so nothing about a zombie you can actually see slows down. */
+const GAZE_DEEP_RANKS = 3
+const GAZE_DEEP_MULT = 3
+/**
+ * Ground-probe cache. The ray feeds exactly one boolean — grounded, i.e.
+ * "apply fall gravity or not" — and the capsule's placement belongs to
+ * physics either way. A cached GROUNDED answer stands while all three hold:
+ *
+ *  · the body has not moved vertically since the probe (`GROUND_DRIFT`) —
+ *    walking off a ledge or up a ramp invalidates by the geometry itself;
+ *  · it is not obviously falling (`vy > GROUND_FALL_VY`) — the fastest
+ *    tell, ~0.1 s into any drop;
+ *  · the safety recheck has not elapsed (`GROUND_RECHECK` thinks).
+ *
+ * A cached NOT-grounded answer is never trusted: falling is transient, rare,
+ * and the landing wants tick-accurate detection.
+ */
+const GROUND_RECHECK = 15 // thinks — ~0.5 s at full rate; a net, not the mechanism
+const GROUND_DRIFT = 0.25 // m of vertical travel since the probe that invalidates it
+const GROUND_FALL_VY = -1 // m/s — obviously airborne, always probe
+/**
+ * Wander wall-probe cache, and this one is geometric rather than temporal:
+ * the probe asks "is a STATIC wall within WALL_PROBE ahead", walls do not
+ * move, so a CLEAR answer remains provably clear until the body has either
+ * travelled half the probe's length or turned enough to be asking about a
+ * different corridor. A blocked answer is never cached — blocked immediately
+ * picks a new leg, which turns the heading, which invalidates anyway.
+ */
+const WALL_RECHECK_M2 = 0.25 // (0.5 m)² of travel — half the 1.0 m probe
+const WALL_TURN_DOT = 0.94 // cos ~20° — the heading has become a different question
 const ATTACK_RANGE = 1.3 // m — start winding up just past reach, so the lunge closes it
 const SWIPE_LIFT = 2.0
 const SWIPE_WINDUP = 18 // ticks — 0.3 s telegraph; still readable, less of a free hit
@@ -289,6 +333,17 @@ interface ZombieState extends PlayerState {
   pitch: number
   reach: number
   farGrounded: number
+  /** Ground-probe cache: the y the last probe was taken at, and thinks until
+   *  the safety recheck forces a fresh one. */
+  gy: number
+  gcd: number
+  /** Wall-probe cache: where and which way the last CLEAR answer was taken
+   *  (`wcl` 1 = that answer was clear; anything else never caches). */
+  wpx: number
+  wpz: number
+  whx: number
+  whz: number
+  wcl: number
   wasHib: number
   wake: number
   band: number
@@ -373,7 +428,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         trail: mark !== null ? 1 : 0,
         windup: 0, swipeCd: 0, swipe: 0,
         pitch: DROOP_PITCH, reach: 0,
-        farGrounded: 0, wasHib: 0, wake: 0,
+        farGrounded: 0, gy: 0, gcd: 0, wpx: 0, wpz: 0, whx: 0, whz: 0, wcl: 0, wasHib: 0, wake: 0,
         gazeCd: -1, gaze: 0, ranks: 0,
         limb: {} as Record<string, number>,
         gone: 0,
@@ -664,7 +719,11 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
           }
           st.gaze = sighted ? 1 : 0
           st.ranks = ranksAhead
-          st.gazeCd = SIGHT_PERIOD
+          // Deep in the pile the answer is stable and the body is invisible
+          // from the outside — stretch the recheck (GAZE_DEEP_RANKS). The
+          // front ranks keep the fast cadence, and the ATTACK_RANGE bypass
+          // above never comes through here at all.
+          st.gazeCd = ranksAhead >= GAZE_DEEP_RANKS ? SIGHT_PERIOD * GAZE_DEEP_MULT : SIGHT_PERIOD
         }
         if (sighted && fresh) {
           st.lsx = tpx; st.lsz = tpz
@@ -750,8 +809,22 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
           dirx = st.hx; dirz = st.hz; speed = 0
         } else {
           st.think -= tickStep
-          const ahead = ctx.raycast(p, [st.hx, 0, st.hz], WALL_PROBE, { excludeSensors: true })
-          const blocked = ahead !== null && !ahead.body.isDynamic() && Math.abs(ahead.normal[1]) < 0.5
+          // A cached CLEAR stands until the geometry says the question
+          // changed: half the probe length travelled, or the heading turned
+          // out of the corridor it was asked about (see WALL_RECHECK_M2).
+          const wdx = p[0] - st.wpx
+          const wdz = p[2] - st.wpz
+          let blocked: boolean
+          if (
+            st.wcl === 1 && wdx * wdx + wdz * wdz < WALL_RECHECK_M2 &&
+            st.hx * st.whx + st.hz * st.whz >= WALL_TURN_DOT
+          ) blocked = false
+          else {
+            const ahead = ctx.raycast(p, [st.hx, 0, st.hz], WALL_PROBE, { excludeSensors: true })
+            blocked = ahead !== null && !ahead.body.isDynamic() && Math.abs(ahead.normal[1]) < 0.5
+            st.wpx = p[0]; st.wpz = p[2]; st.whx = st.hx; st.whz = st.hz
+            st.wcl = blocked ? 0 : 1
+          }
           if (st.think <= 0 || blocked) {
             if (st.doll.hibernating) {
               st.rest = REST_MIN + Math.floor(ctx.rng() * REST_JITTER)
@@ -794,8 +867,23 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
 
       const stillNow = v[0] * v[0] + v[1] * v[1] + v[2] * v[2] < STILL_SQ
       const restingStill = st.rest > 0 && stillNow
-      const ground = restingStill ? null : ctx.raycast(p, [0, -1, 0], t.GROUND_RAY, { excludeSensors: true })
-      const grounded = restingStill ? st.farGrounded === 1 : ground !== null && ground.distance <= t.GROUNDED_DIST
+      let grounded: boolean
+      if (restingStill) grounded = st.farGrounded === 1
+      else if (
+        // The cached GROUNDED answer, while its three conditions hold (see
+        // GROUND_RECHECK). Cached NOT-grounded is never trusted — a faller
+        // probes every think, because the landing wants tick accuracy.
+        st.farGrounded === 1 && v[1] > GROUND_FALL_VY &&
+        (p[1] - st.gy < GROUND_DRIFT && st.gy - p[1] < GROUND_DRIFT) && st.gcd > 0
+      ) {
+        st.gcd--
+        grounded = true
+      } else {
+        const ground = ctx.raycast(p, [0, -1, 0], t.GROUND_RAY, { excludeSensors: true })
+        grounded = ground !== null && ground.distance <= t.GROUNDED_DIST
+        st.gy = p[1]
+        st.gcd = GROUND_RECHECK
+      }
       st.farGrounded = grounded ? 1 : 0
       let vy = v[1]
       if (!grounded) vy -= t.GRAVITY * t.FALL_GRAVITY_MULT * DT

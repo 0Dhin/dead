@@ -429,12 +429,19 @@ ranked by what a player would notice, with the dependencies made explicit.
       ranges ~16-20×. The post-mortem (and the writeBuffer-count method that
       caught it) lives in [docs/horde-procgen.md](docs/horde-procgen.md) §5a;
       any re-attempt starts inside three's `WebGPUAttributeUtils`, not here.
-- [ ] **The crush's ray budget** — the next sim lever, measured 2026-08-24:
-      after ADR 0045 the zombie brains are ~33 % of a crush tick, mostly rays
-      — gaze hops, the per-think ground probe (~200/tick at crush-400), and
-      wander wall probes. Three species with different correctness stakes
-      (sight latency is feel; ground is slopes/steps; wander is walls), so
-      this wants its own design pass and bench cycle, not a cap bolted on.
+- [x] **The crush's ray budget** — DONE (`zombie-rays.test.ts`): each ray
+      species got a cache whose invalidation is correct by construction for
+      what the ray answers, never a blind cooldown. Ground (feeds one
+      boolean): cached GROUNDED stands while Δy < 0.25 m, vy > −1 and the
+      safety recheck holds; cached NOT-grounded is never trusted. Wander wall
+      (static walls): a CLEAR stands until half the probe length travelled or
+      ~20° of turn — geometric, so a wall provably cannot enter the window.
+      Gaze: bodies ≥3 ranks deep re-check at 3× the period; front ranks and
+      the ATTACK_RANGE bypass untouched. Same-sitting: crush-400 −11 %,
+      rest-800 −6 %, arc −4 %; hib counts unmoved. The suite pins the three
+      silent catastrophes: a faller stuck cached-grounded over a despawned
+      bridge, a wanderer walking through the office's closed east face, and a
+      stretched front rank.
 - [ ] **Phase 2's two leftovers:** wanderers as sector COUNTS, and spawn
       visibility as a real occlusion test rather than a distance
 
