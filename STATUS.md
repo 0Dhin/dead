@@ -5,7 +5,53 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-26 (latest, branch `dhin`).** **A long fall stops being one frozen
+**2026-08-26, later (latest, branch `dhin`).** **The standing idle stands on
+one hip at a time, and changes its mind about what to do with its arms.**
+
+Measured first. Over 30 s of standing the whole body moved inside a 7° envelope
+and a foot travelled **0.9 cm** — the sway was `sin(idle · 0.35)`, a body gliding
+from hip to hip forever without ever standing on either, which is the one thing
+a person standing still never does.
+
+**The weight shift now HOLDS** (`STANCE_HOLD` 6.5 s on a hip, 1.1 s to
+transfer). Two measurements bounded it: at an 18 cm ride the feet travelled
+276 cm in 28 s, because a pelvis past ~7.5 cm puts the near foot on the wrong
+side of its own hip and trips the foot IK's midline guard. 5.5 cm is double the
+old amplitude and holds. A transfer is also the only moment the freed foot gets
+to re-place itself — occasionally (0.4), or it is a metronome tapping a foot
+down every 15 s. Result: **14 cm of held pelvis travel, 2 re-plants a minute at
+5.3 cm each.**
+
+**And TWO postures, because one authored idle is a different statue rather than
+a better one.** The bank's idles move about as much as the procedural idle
+already does (6–13° against its own 6.9° sway and 14.8° head wander), so a clip
+buys a POSTURE — and the value is in changing between them. `idleLoop`
+(arms down) and `idleFoldArmsLoop` (elbow 93° against 30°) crossfade every
+~21 s. `ClipToRigOpts` gained `headW`, and the postures pass 0: measured, letting
+them own the head traded 14.8° of gaze wander for 5.5° of tilt, and the wander is
+most of what makes a standing body read as looking at things.
+
+Standing, over 58 s: chest 1.6° → 7.2°, upper arm ~0 → 56°, elbow 2.1° → 41.5°,
+shin 5.0° → 24.2°, gaze kept at 13.8°.
+
+**Two regressions the suites caught, both the same shape.** An aimed pistol put
+the gun 0.119 m from the eye (budget 0.1) — the sights line up against the
+CAPSULE's eye, which never sways, while the weapon rides the drawn chest, which
+the pelvis carries. A body lining up a shot plants its stance, so the shift
+squares up on `aimBlend`. And the standing posture stacked with the landing clip,
+leaving the generated pose reading at 6%: the landing's weight is now worked out
+first and the posture stands down for it, the same one-owner rule the crouch and
+the gait already follow.
+
+Goldens re-baselined twice, deliberately: the idle beat moved ~5 cm (the shift
+itself), and seven scenarios moved **digest-only** — every sampled value inside
+the 4-decimal contract, which is the standing lead-in leaving a sub-0.1 mm trace.
+
+**Not looked at on real hardware.**
+
+---
+
+**2026-08-26 (branch `dhin`).** **A long fall stops being one frozen
 pose, and learns that the ground is coming.**
 
 Measured first, and the measurement is the whole story: a 60 m drop drew **one

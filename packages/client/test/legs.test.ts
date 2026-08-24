@@ -6,7 +6,10 @@ import type { PoseClipSource } from '../src/def'
 import { fixturePack } from './fixture-pack'
 
 /**
- * A LEG THE FOOT IK IS PLANTING IS THE IK'S WHOLE LEG.
+ * THE LEGS OF A BODY THE FOOT IK IS DRIVING — two properties, both invisible in
+ * a screenshot and both reported as "the legs look wrong".
+ *
+ * ── A LEG THE FOOT IK IS PLANTING IS THE IK'S WHOLE LEG ───────────────────
  *
  * THE BUG THIS PINS. The solve used to write a thigh's pitch and roll and leave
  * its TWIST alone, which cost nothing for years: the procedural gait states a
@@ -103,5 +106,68 @@ describe('the foot IK owns all three axes of a leg', () => {
     stage.dispose()
     expect(inst.ikBlend, 'the IK has let go out here').toBeLessThan(0.05)
     expect(twist, 'the authored hip survives where nothing is planting it').toBeGreaterThan(TWIST * 0.5)
+  })
+})
+
+/**
+ * THE STANDING WEIGHT SHIFT.
+ *
+ * A body standing still used to glide side to side on `sin(idle · 0.35)` — the
+ * one thing a person standing still never does. Measured over 30 s: the whole
+ * body moved inside a 7° envelope and a foot travelled 0.9 cm. Weight goes over
+ * a hip and STAYS there; the transfer is also the only moment the freed foot
+ * gets to re-place itself.
+ */
+describe('the idle stands on one hip at a time', () => {
+  const stand = async (seconds: number) => {
+    const pack = fixturePack()
+    const still: Scenario = {
+      name: 'stand',
+      group: 'Ground',
+      ticks: Math.ceil(seconds * 60),
+      input: () => neutralInput(),
+    }
+    const stage = await buildStage(still, new THREE.Scene(), pack)
+    const p = new THREE.Vector3()
+    let lo = Infinity
+    let hi = -Infinity
+    let steps = 0
+    let stepping = false
+    for (let t = 0; t <= still.ticks; t++) {
+      stage.stepOne(t)
+      const inst = (stage.rig as unknown as {
+        instances: Map<number, { footL: { stepT: number }; stance: number }>
+      }).instances.get(stage.pawnId)
+      const bones = stage.rig.boneWorldOf(stage.pawnId)
+      if (!inst || !bones || t < 120) continue
+      p.setFromMatrixPosition(bones.get('pelvis')!)
+      lo = Math.min(lo, p.x)
+      hi = Math.max(hi, p.x)
+      const now = inst.footL.stepT >= 0
+      if (now && !stepping) steps++
+      stepping = now
+    }
+    stage.dispose()
+    return { sway: hi - lo, steps }
+  }
+
+  it('rides a real distance onto a hip, and holds it', async () => {
+    // Both halves matter: a body that never leaves centre is a mannequin, and
+    // one that rides too far trips the foot IK's own midline guard and shuffles
+    // in place instead — measured at an 18 cm ride, the feet travelled 276 cm
+    // in 28 s. The hip pivots sit 9.5 cm off centre and that is the ceiling.
+    const { sway } = await stand(30)
+    expect(sway, 'the pelvis genuinely transfers').toBeGreaterThan(0.08)
+    expect(sway, '…without riding past the foot it stands on').toBeLessThan(0.16)
+  })
+
+  it('lets the freed foot re-place itself, occasionally', async () => {
+    // Not on every transfer — that is a metronome, a foot tapping down every
+    // 15 s forever. A minute holds four transfers and the chance is 0.4, so one
+    // or two is the shape. Deterministic despite the coin: the stage pins
+    // `Math.random` to a seeded PRNG, which is what makes a scrub replay.
+    const { steps } = await stand(60)
+    expect(steps, 'a standing body is not a statue').toBeGreaterThan(0)
+    expect(steps, '…nor a shuffler').toBeLessThan(6)
   })
 })

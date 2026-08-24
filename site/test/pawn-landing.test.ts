@@ -57,22 +57,28 @@ describe('the time warp — the game keeps its timing, the clip keeps its shape'
     // compress+recover the clip contributes nothing at all.
     const nearEnd = Math.abs(kneeAt(0.44))
     expect(nearEnd, 'the tail is nearly handed back').toBeLessThan(0.35)
-    const t = angles()
-    pawnPoseClip.apply(t, ctx({ landT: 0.47, landSev: 1 }))
-    expect(Object.keys(t).length, 'past the window: not a single bone written').toBe(0)
+    // Past the window the LANDING lane contributes nothing. Asked as "the pose
+    // is the same as if it had never landed" rather than "no bone is written",
+    // because a standing body wears the idle posture either way.
+    const after = angles()
+    pawnPoseClip.apply(after, ctx({ landT: 0.47, landSev: 1 }))
+    const never = angles()
+    pawnPoseClip.apply(never, ctx())
+    expect(Object.keys(after).sort()).toEqual(Object.keys(never).sort())
+    for (const [bone, e] of Object.entries(after)) expect(e, bone).toEqual(never[bone])
   })
 })
 
 describe('the gates', () => {
-  it('never landed or too soft — no-ops', () => {
-    for (const c of [
-      ctx(), // landT 99: a fresh body
-      ctx({ landT: 0.1, landSev: 0.01 }), // a curb step below the read floor
-    ]) {
-      const t = angles()
-      pawnPoseClip.apply(t, c)
-      expect(Object.keys(t).length).toBe(0)
-    }
+  it('never landed, or too soft to read — the landing lane stays out', () => {
+    // Both compared against a body that has simply been standing: a curb step
+    // below the read floor must leave the pose exactly as it found it.
+    const base = angles()
+    pawnPoseClip.apply(base, ctx()) // landT 99: a fresh body
+    const curb = angles()
+    pawnPoseClip.apply(curb, ctx({ landT: 0.1, landSev: 0.01 }))
+    expect(Object.keys(curb).sort()).toEqual(Object.keys(base).sort())
+    for (const [bone, e] of Object.entries(curb)) expect(e, bone).toEqual(base[bone])
   })
 
   it('airborne again — the landing envelope is not consulted at all', () => {
@@ -307,15 +313,19 @@ describe('what it must not touch', () => {
     // the seeded value must still be in the blend, not wiped.
     // Measured by INFLUENCE: two different seeds must land a seed-share apart,
     // which is what a lerp at authority w produces and a wipe produces not.
-    const run = (seed: number): number => {
+    const run = (seed: number, landing: boolean): number => {
       const t = angles()
       t.shinL = { x: seed }
-      pawnPoseClip.apply(t, ctx({ landT: 0.06, landSev: 1 }))
+      pawnPoseClip.apply(t, landing ? ctx({ landT: 0.06, landSev: 1 }) : ctx())
       return t.shinL.x!
     }
-    const gap = run(1) - run(0)
+    // Against the standing body's own share, not against nothing: a pawn that
+    // has just landed is also a pawn standing, and the idle posture takes a
+    // little of the same bone.
+    const gap = run(1, true) - run(0, true)
+    const idleGap = run(1, false) - run(0, false)
     expect(gap, 'the seed reads through at 1 − authority').toBeGreaterThan(0.1)
-    expect(gap, '…and the clip still takes most of it').toBeLessThan(0.4)
+    expect(gap, '…and the landing still takes most of it').toBeLessThan(idleGap * 0.7)
   })
 
   it('is wired into the shipped pawn, at content altitude', () => {

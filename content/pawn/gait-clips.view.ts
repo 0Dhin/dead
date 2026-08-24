@@ -146,6 +146,38 @@ const CROUCH_RATE = 0.5
 const CROUCH_STILL = 0.6
 const CROUCH_MOVING = 0.25
 
+// ── THE STANDING IDLE ──────────────────────────────────────────────────────
+/**
+ * TWO postures, because one authored idle is a different statue rather than a
+ * better one.
+ *
+ * Measured on the bank's idles: they MOVE about as much as the procedural idle
+ * already does — 6–13° of excursion against its own 6.9° pelvis sway and 14.8°
+ * head wander — so what a clip buys a standing body is not motion, it is a
+ * POSTURE. And a posture held for as long as a player stands somewhere is the
+ * thing that reads as a mannequin, however good the posture is.
+ *
+ * So the idle changes its mind. `idleLoop` is arms-down and loose;
+ * `idleFoldArmsLoop` folds them (elbow 93° against 30°, upper arm 86° out
+ * against 15°) — two silhouettes far enough apart to notice from across a room,
+ * crossfading on a slow clock. The procedural breathing, the held weight shift
+ * and the three idle breaks all keep running underneath.
+ */
+const IDLES = [CLIPS.idleLoop!, CLIPS.idleFoldArmsLoop!]
+/** Seconds on one posture before drifting to the next, and the crossfade. Long
+ *  enough that it is a change of mind rather than a fidget; short enough that a
+ *  player who stands still for a minute sees it happen. */
+const IDLE_HOLD = 19
+const IDLE_CROSS = 2.5
+/** Seconds of clip per real second. Slower than authored — a body doing
+ *  nothing should read as barely animate, the same call the zombie's idle
+ *  makes. */
+const IDLE_RATE = 0.7
+/** How much of the posture the clip takes. Short of 1 so the generated idle
+ *  underneath still reads: it carries the breathing, the weight shift and the
+ *  idle breaks, none of which a 2.5 s loop has. */
+const IDLE_AUTHORITY = 0.6
+
 // ── THE HOVER ──────────────────────────────────────────────────────────────
 /**
  * `levitateIdle` over `HOVER_POSE`, which is a static table — a body hanging in
@@ -239,7 +271,35 @@ export function applyHoverClip(t: Angles, c: PoseClipCtx): void {
 }
 
 /** The moving pose and the crouch stance, over the procedural gait. */
-export function applyGroundClips(t: Angles, c: PoseClipCtx): void {
+/**
+ * The standing posture, and the drift between postures.
+ *
+ * On the wall clock, like every stance: a standing body has no ground going
+ * past to lock to. The crossfade is two sequential blends, and unlike the jump's
+ * apex the weights are NOT compensated — here the sag is welcome, because
+ * halfway between two postures is exactly where the generated idle underneath
+ * should read most.
+ */
+function applyIdlePosture(t: Angles, c: PoseClipCtx, w: number): void {
+  const period = IDLE_HOLD + IDLE_CROSS
+  const cycles = c.idleT / period
+  const turn = (cycles - Math.floor(cycles)) * period
+  const from = Math.floor(cycles) % IDLES.length
+  const to = (from + 1) % IDLES.length
+  const cross = band(turn, IDLE_HOLD, IDLE_HOLD + IDLE_CROSS)
+  const play = (clip: (typeof IDLES)[number], weight: number): void => {
+    if (weight <= 0.001) return
+    const turns = (c.idleT * IDLE_RATE) / clip.duration
+    // …but not the GAZE: see `headW`. The generated wander is most of what
+    // makes a standing body read as looking at things, and these postures have
+    // a head tilt rather than head motion to put in its place.
+    applyClipToRig(t, clip, turns - Math.floor(turns), weight, { headW: 0 })
+  }
+  play(IDLES[from]!, w * (1 - cross))
+  play(IDLES[to]!, w * cross)
+}
+
+export function applyGroundClips(t: Angles, c: PoseClipCtx, landing = 0): void {
   // Everything below poses the TORSO, and a held weapon is seated in it, so
   // everything below yields to one together (see the note above).
   const free = 1 - c.wield
@@ -256,6 +316,13 @@ export function applyGroundClips(t: Angles, c: PoseClipCtx): void {
     const w = free * upright * GAIT_MAX * (1 - band(c.speed, FADE_IN, FADE_OUT))
     applyGaitClip(t, WALK.clip, WALK.strikeP, c.phase, w * (1 - rb))
     applyGaitClip(t, RUN.clip, RUN.strikeP, c.phase, w * rb)
+  }
+  // Standing still, upright: the postures. A crouched body has its own stance
+  // below and a moving one has the gait above, so this is the one that is left.
+  if (c.speed <= MOVE_SPEED && c.crouch <= 0.01) {
+    // …and it gives way to a LANDING, which is a reaction that wants the
+    // procedural absorb underneath it rather than a posture.
+    applyIdlePosture(t, c, free * IDLE_AUTHORITY * (1 - landing))
   }
   if (c.crouch > 0.01) {
     const moving = band(c.speed, MOVE_SPEED, RUN_FULL)

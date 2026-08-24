@@ -51,11 +51,17 @@ const authority = (o: Parameters<typeof ctx>[0], bone = 'chest'): number => {
 
 describe('the walk and the run', () => {
   it('says nothing while the body is standing still', () => {
-    // The procedural idle owns a standing pawn — breathing, contrapposto weight
-    // shifts and three kinds of idle break, none of which a locomotion clip has.
-    const t = angles()
-    pawnPoseClip.apply(t, ctx({ speed: 0.1 }))
-    expect(Object.keys(t).length).toBe(0)
+    // A standing pawn is the IDLE POSTURE's (below), so "nothing written" is no
+    // longer the way to ask. What must be true is that the LOCOMOTION clips are
+    // out of it — and they are sampled on the gait `phase`, so the test is that
+    // a standing pose does not depend on it. A moving one plainly does.
+    const at = (phase: number, speed: number): number => {
+      const t = angles()
+      pawnPoseClip.apply(t, ctx({ phase, speed }))
+      return t.chest?.x ?? 0
+    }
+    expect(at(0, 0.1), 'standing: phase is not in it').toBeCloseTo(at(3, 0.1), 9)
+    expect(at(0, 5)).not.toBeCloseTo(at(3, 5), 3)
   })
 
   it('crosses from the walk to the run on SPEED, not on runFrac', () => {
@@ -111,12 +117,21 @@ describe('the crouch stance', () => {
     // A stance, not a state: `crouch` is the rig's own eased weight, 1 while
     // prowling and mid-way through the fold, so the clip arrives with the body
     // instead of snapping at the button.
-    expect(authority({ crouch: 0 }), 'upright: nothing').toBeLessThan(0.001)
-    const half = authority({ crouch: 0.5 })
-    const full = authority({ crouch: 1 })
-    expect(full, 'crouched: the stance reads').toBeGreaterThan(0.3)
-    expect(half).toBeGreaterThan(0.001)
-    expect(half).toBeLessThan(full)
+    //
+    // Measured as a POSE difference rather than an authority, because upright
+    // is not empty any more — it is the standing posture, which takes a similar
+    // share of the same chest. What distinguishes a crouch is where it puts it.
+    const chestAt = (crouch: number): number => {
+      const t = angles()
+      pawnPoseClip.apply(t, ctx({ crouch }))
+      return t.chest!.x!
+    }
+    const upright = chestAt(0)
+    const half = chestAt(0.5)
+    const full = chestAt(1)
+    expect(Math.abs(full - upright), 'a crouch is a different pose').toBeGreaterThan(0.1)
+    expect(Math.abs(half - upright), '…arrived at gradually').toBeGreaterThan(0.01)
+    expect(Math.abs(half - upright)).toBeLessThan(Math.abs(full - upright))
   })
 
   it('gives most of it back at a full prowl', () => {
@@ -128,7 +143,9 @@ describe('the crouch stance', () => {
   })
 
   it('stands down for a weapon too — it poses the same torso', () => {
-    expect(authority({ crouch: 1, wield: 1 }), 'armed and crouched').toBeLessThan(0.001)
+    const t = angles()
+    pawnPoseClip.apply(t, ctx({ crouch: 1, wield: 1 }))
+    expect(Object.keys(t).length, 'armed and crouched: the weapon has the body').toBe(0)
   })
 })
 

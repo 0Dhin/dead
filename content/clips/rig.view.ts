@@ -130,6 +130,19 @@ export interface ClipToRigOpts {
   armW?: number
   legW?: number
   /**
+   * …and the HEAD (with the neck), same idea, added for the pawn's standing
+   * postures.
+   *
+   * The generated idle wanders its gaze on two frequencies — measured at 14.8°
+   * over half a minute, and it is most of what makes a standing body read as
+   * looking at things rather than switched off. An authored idle has a head
+   * POSTURE and almost no head motion (the bank's move under 7°), so blending
+   * one in at any real authority trades the wander for a tilt: measured, 14.8°
+   * of gaze became 5.5°. A posture that wants the body but not the gaze passes
+   * 0 here.
+   */
+  headW?: number
+  /**
    * How much of the doll's SINGLE spine rotation each of the rig's TWO spine
    * bones takes. 0.5 each reproduces the clip's fold exactly, which is the
    * default and usually what you want.
@@ -186,8 +199,11 @@ export function applyClipToRig(
   // applying the full turn to each would bend the body twice as far as the clip.
   ball(t, 'belly', pose.spine, w, spineScale)
   ball(t, 'chest', pose.spine, w, spineScale)
-  ball(t, 'neck', pose.neck, w, 0.5)
-  ball(t, 'head', pose.neck, w, 0.5)
+  const headW = w * (opts?.headW ?? 1)
+  if (headW > 0.001) {
+    ball(t, 'neck', pose.neck, headW, 0.5)
+    ball(t, 'head', pose.neck, headW, 0.5)
+  }
 }
 
 /**

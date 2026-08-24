@@ -265,6 +265,32 @@ const AUTHORITY_MIN_FRAC = 0.35
  *  so the pose hands back to the gait rather than releasing on a step. */
 const FADE_TAIL = 0.3
 
+/**
+ * How much of the pose the landing takes this frame, 0 when it is not playing:
+ * severity-scaled, and eased out across the tail so the pose hands back to the
+ * gait rather than releasing on a step.
+ */
+function landWeight(c: PoseClipCtx): number {
+  // Not landing at all: never landed (landT starts at 99) or too light to read
+  // — a curb step stays the procedural absorb's.
+  if (c.landSev <= 0.02) return 0
+  const total = COMPRESS_S + RECOVER_S
+  if (c.landT >= total) return 0
+  let fade = 1
+  if (c.landT >= COMPRESS_S) {
+    const r = (c.landT - COMPRESS_S) / RECOVER_S
+    if (r > 1 - FADE_TAIL) fade = 1 - band(r, 1 - FADE_TAIL, 1)
+  }
+  return AUTHORITY_MAX * (AUTHORITY_MIN_FRAC + (1 - AUTHORITY_MIN_FRAC) * c.landSev) * fade
+}
+
+/** The piecewise time warp: game time → clip time. */
+function landClipTime(c: PoseClipCtx): number {
+  if (c.landT < COMPRESS_S) return (c.landT / COMPRESS_S) * P_DEEP
+  const r = (c.landT - COMPRESS_S) / RECOVER_S
+  return P_DEEP + r * (P_END - P_DEEP)
+}
+
 export const pawnPoseClip: PoseClipSource = {
   // No `stride`, and now for two reasons rather than one: a REACTION must not
   // hijack the distance the gait covers per cycle, and the pawn's locomotion
@@ -278,31 +304,17 @@ export const pawnPoseClip: PoseClipSource = {
     if (c.mode === 'air') return applyAir(t, c)
 
     // On the ground, in layers: the STANCE the body is holding first — walk,
-    // run, crouch — then the landing REACTION over the top of it, because a
-    // reaction is a thing that happens to a pose rather than a pose of its own.
-    applyGroundClips(t, c)
-
-    // Not landing at all: never landed (landT starts at 99) or too light to
-    // read — a curb step stays the procedural absorb's.
-    if (c.landSev <= 0.02) return
-    const total = COMPRESS_S + RECOVER_S
-    if (c.landT >= total) return
-
-    // The piecewise time warp: game time → clip time.
-    let p: number
-    let fade = 1
-    if (c.landT < COMPRESS_S) {
-      p = (c.landT / COMPRESS_S) * P_DEEP
-    } else {
-      const r = (c.landT - COMPRESS_S) / RECOVER_S
-      p = P_DEEP + r * (P_END - P_DEEP)
-      if (r > 1 - FADE_TAIL) {
-        const u = (r - (1 - FADE_TAIL)) / FADE_TAIL
-        fade = 1 - u * u * (3 - 2 * u) // smoothstep out
-      }
-    }
-
-    const authority = AUTHORITY_MAX * (AUTHORITY_MIN_FRAC + (1 - AUTHORITY_MIN_FRAC) * c.landSev)
-    applyClipToRig(t, CLIPS.jumpLand!, p, authority * fade)
+    // run, crouch, or the standing posture — then the landing REACTION over the
+    // top of it, because a reaction is a thing that happens to a pose rather
+    // than a pose of its own.
+    //
+    // The landing's weight is worked out FIRST so the stance can stand down for
+    // it. Two authored layers lerping one chest compound rather than blend: at
+    // full authority each, the generated pose underneath was left reading at 6%
+    // — and the procedural absorb is exactly what a landing wants underneath it.
+    const landing = landWeight(c)
+    applyGroundClips(t, c, landing)
+    if (landing <= 0.001) return
+    applyClipToRig(t, CLIPS.jumpLand!, landClipTime(c), landing)
   },
 }

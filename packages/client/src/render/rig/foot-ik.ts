@@ -5,7 +5,7 @@ import type { RigInst } from './types'
 import {
   ANKLE_H, BRACE_LEG_GATE, CLEARANCE, HEEL_UP, IDLE_STEP_DIST, IDLE_STEP_TIME,
   MIDLINE_FOOT, PLANT_RAY, ROCKER_HEEL, ROCKER_TOE, RUN_LIFT, RUN_SINK, RUN_TUCK, SPREAD_MAX,
-  STANCE_RUN, STANCE_WALK, STRAFE_LIFT, STRAFE_SWAY, TOE_OFF, WALK_REF, WALK_SINK,
+  STANCE_ADJUST_CHANCE, STANCE_RUN, STANCE_WALK, STRAFE_LIFT, STRAFE_SWAY, TOE_OFF, WALK_REF, WALK_SINK,
   fract,
 } from './tuning'
 
@@ -219,7 +219,20 @@ export function footPlant(
         // world-fixed plants; without this the legs cross).
         ctx.vT.copy(foot.plant).applyMatrix4(ctx.mPelvisInv)
         const wrongSide = side === 'L' ? ctx.vT.x > -0.02 : ctx.vT.x < 0.02
-        if (foot.plant.distanceTo(ctx.vG) > IDLE_STEP_DIST * inst.body.leg || wrongSide) {
+        // …and the STANCE ADJUST. A weight transfer does not move a foot — that
+        // is not what people do — but it is when the freed foot gets the chance
+        // to, and a body that stands for a minute without ever re-placing one
+        // reads as a statue: measured, the old idle moved a foot 0.9 cm in 28 s.
+        // The step target is the ground under this hip, so an adjust is exactly
+        // as big as the shift that freed it (~5.5 cm), not a stride.
+        // OCCASIONAL, or a metronome: every transfer would tap a foot down
+        // every 15 s forever. Render-side randomness is fine here and the
+        // studio pins it, so a scrub still replays identically.
+        const freed = side === 'L' ? inst.stance > 0 : inst.stance < 0
+        const transfer = inst.stance !== foot.stanceSeen
+        if (transfer) foot.stanceSeen = inst.stance
+        const adjust = transfer && freed && Math.random() < STANCE_ADJUST_CHANCE
+        if (adjust || foot.plant.distanceTo(ctx.vG) > IDLE_STEP_DIST * inst.body.leg || wrongSide) {
           foot.stepT = 0
           foot.lift.copy(foot.plant)
         }

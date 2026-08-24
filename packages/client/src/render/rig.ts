@@ -1452,11 +1452,13 @@ export class RigRenderer {
     } else if (airborne) {
       airTargets(t, inst, vy, speed, fwdFrac, latFrac, launchF, bank)
     } else if (speed > 0.25) {
+      inst.stance = 0
       gaitTargets(t, tune, inst.phase, swing, swingN, fwdFrac, latFrac, runFrac, sprintFrac, landF, bank, inst.sig)
     } else {
       const idle = idleTargets(t, inst, landF)
       swayX = idle.swayX
       breathSquash = idle.breathSquash
+      inst.stance = idle.stance
     }
 
     // AUTHORED POSE — content's clips, blended OVER whatever the state dispatch

@@ -133,6 +133,15 @@ const WANTED = [
   // A hold rather than a motion (6° of drift across its 0.67 s), which is what
   // a settled fall is; the drift a long one needs is content's, not the clip's.
   'VRM|AirDive@16',
+  // The pawn's STANDING postures (`pawn/gait-clips.view.ts`). Two, because one
+  // authored idle is a different statue rather than a better one: measured, the
+  // bank's idles MOVE about as much as the procedural idle already does (6–13°
+  // against its own 6.9° sway and 14.8° head wander), so what a clip buys here
+  // is a POSTURE, and the value is in changing between them. These two are
+  // visibly different silhouettes — arms down and loose against arms folded
+  // (elbow 30° vs 93°, upper arm 15° out vs 86°).
+  'VRM|IdleLoop@60',
+  'VRM|IdleFoldArmsLoop@60',
 ] as const
 
 /**

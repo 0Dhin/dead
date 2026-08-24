@@ -24,6 +24,9 @@ export interface FootState {
   /** Where in the cycle this foot lifted (early when reach ran out). */
   swingFrom: number
   released: boolean
+  /** The stance this foot has already reacted to — so one transfer offers it
+   *  one adjustment, not one per frame. */
+  stanceSeen: number
   prevU: number
 }
 
@@ -37,6 +40,7 @@ export const mkFoot = (): FootState => ({
   hasTarget: false,
   swingFrom: STANCE_WALK,
   released: false,
+  stanceSeen: 0,
   prevU: 0,
 })
 
@@ -395,6 +399,10 @@ export interface RigInst {
   accel: number
   settle: number
   idleBreak: IdleBreakState
+  /** Which hip the idle's weight is on: +1 the body's right, −1 its left, 0
+   *  while it is not standing. A transfer is what frees the other foot to
+   *  adjust its plant (`foot-ik.ts`). */
+  stance: number
   action: ActionState
   hiddenPartIds: number[]
   /** Chest parent chain (root → armL.parent), resolved once on first use —
@@ -448,7 +456,7 @@ export function mkRigInst(
     vaultT: 0,
     reach: { blend: 0, hit: false, x: 0, y: 0, z: 0 },
     crouch: 0, prevSpeed: 0, accel: 0, settle: 0,
-    idleBreak: { next: 5, t: -1, kind: 0 },
+    idleBreak: { next: 5, t: -1, kind: 0 }, stance: 0,
     action: { seen: ent.animActionSeq, id: AnimAction.NONE, t: -1 },
     hiddenPartIds,
   }

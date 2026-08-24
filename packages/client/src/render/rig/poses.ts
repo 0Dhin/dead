@@ -1,3 +1,4 @@
+import { smoothstep } from '@schizo/engine'
 import {
   APEX_ARM,
   APEX_CURL,
@@ -24,6 +25,10 @@ import {
   STRAFE_LEAN,
   TOE_OFF,
   TORSO_COUNTER,
+  STANCE_EASE,
+  STANCE_HOLD,
+  STANCE_ROLL,
+  STANCE_SHIFT,
   type Euler3,
   type GaitTuning,
 } from './tuning'
@@ -227,18 +232,41 @@ export function idleTargets(
   t: Record<string, Partial<Euler3>>,
   inst: RigInst,
   landF: number,
-): { swayX: number; breathSquash: number } {
+): { swayX: number; breathSquash: number; stance: number } {
   // WEIGHT SHIFTS over one foot and back — the pelvis translates laterally
   // at the root and the planted-leg IK follows: real contrapposto.
+  //
+  // The shift HOLDS (see STANCE_HOLD). It used to be `sin(idle · 0.35)`, a body
+  // gliding from hip to hip forever without ever standing on either — which is
+  // the one thing a person standing still never does. Measured over 30 s, the
+  // whole body moved inside a 7° envelope and the feet travelled 0.9 cm.
+  //
+  // A pure function of the idle clock, so it needs no state of its own and two
+  // bodies that spawned at different moments are out of step for free — the
+  // same property `idleT` already buys the zombie's idle.
   const breathe = Math.sin(inst.idle * 1.1)
-  const sway = Math.sin(inst.idle * 0.35)
+  const period = STANCE_HOLD + STANCE_EASE
+  const cycles = inst.idle / period
+  const turn = cycles - Math.floor(cycles)
+  // −1 or +1: which hip carries the weight this cycle.
+  const stance = Math.floor(cycles) % 2 === 0 ? 1 : -1
+  // …eased across the transfer, then held for the rest of the cycle.
+  const settling = smoothstep((turn * period) / STANCE_EASE)
+  // …and SQUARED UP to aim. A body lining up a shot plants its stance; it does
+  // not lounge on one hip. That is also the difference between a drawn pose and
+  // a correct one here: the eye the sights line up against is the CAPSULE's
+  // (`EYE_HEIGHT` off a centre that never sways), while the weapon rides the
+  // drawn chest, which the pelvis carries. Measured, a 5.5 cm ride under an
+  // aimed pistol put the gun 0.119 m from the eye against a 0.1 budget — the
+  // sights drifting off the line as the body leaned.
+  const sway = stance * settling * (1 - inst.aimBlend)
   const fidget = Math.sin(inst.idle * 0.171 + 2.1)
   // Idle break: a 0→1→0 envelope over the break clock; the kind picks the move.
   const bp = inst.idleBreak.t >= 0 ? Math.sin(inst.idleBreak.t * Math.PI) : 0
   const shift = inst.idleBreak.kind === 0 ? bp : 0 // deeper weight shift + look down
   const look = inst.idleBreak.kind === 1 ? bp : 0 // scan the horizon
   const settle = inst.idleBreak.kind === 2 ? bp : 0 // shoulders roll/settle
-  t.pelvis = { z: -0.035 * sway - 0.06 * shift } // hips drop toward the weighted side
+  t.pelvis = { z: -STANCE_ROLL * sway - 0.06 * shift } // hips drop toward the weighted side
   t.thighL = { x: landF * 0.3 }
   t.thighR = { x: landF * 0.3 }
   t.shinL = { x: -0.05 - landF * 0.6 }
@@ -259,5 +287,15 @@ export function idleTargets(
   t.armR = { x: 0.02 * breathe + landF * 0.5, z: ARM_SPLAY - 0.02 * sway }
   t.foreArmL = { x: ELBOW_BASE * 0.6 + landF * 0.3 + 0.02 * fidget + 0.06 * settle }
   t.foreArmR = { x: ELBOW_BASE * 0.6 + landF * 0.3 - 0.02 * fidget + 0.06 * settle }
-  return { swayX: 0.028 * sway + 0.03 * shift, breathSquash: 1 + 0.014 * breathe }
+  return {
+    // The lateral ride is a body RADIUS (ADR 0007), so a wide body stands wide.
+    swayX: STANCE_SHIFT * inst.body.radius * sway + 0.03 * shift,
+    breathSquash: 1 + 0.014 * breathe,
+    // SETTLED on this hip, not merely heading for it — 0 through the transfer.
+    // The foot IK reads this to offer the freed foot an adjustment, and the
+    // offer has to arrive once the pelvis has actually ARRIVED: fired at the
+    // start of the ease instead, the step target is still under the old hip and
+    // the foot re-places itself 0.9 cm, which is a re-plant nobody can see.
+    stance: settling > 0.99 ? stance : 0,
+  }
 }

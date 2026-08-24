@@ -542,6 +542,42 @@ export const IDLE_BREAK_MIN = 7 // seconds between idle breaks (min)
 export const IDLE_BREAK_MAX = 15 // …and max
 export const IDLE_BREAK_DUR = 2.6 // seconds an idle break plays
 
+/**
+ * THE WEIGHT SHIFT — how a standing body stands on one leg, then the other.
+ *
+ * Measured over 30 s of the idle before this existed: the whole body moved
+ * inside a 7° envelope, and the left foot travelled 0.9 cm. The sway was a
+ * continuous `sin(idle · 0.35)` — a body gliding side to side forever, which
+ * is the one thing a person standing still never does. Real weight goes over a
+ * hip and STAYS there for a few seconds.
+ *
+ * So the sway holds: `STANCE_HOLD` seconds on one leg, `STANCE_EASE` to
+ * transfer, and the transfer is what lets the free foot adjust its plant
+ * (`foot-ik.ts`). The offset is a body WIDTH, not a metre value — a wide body
+ * stands wider (ADR 0007).
+ */
+export const STANCE_HOLD = 6.5 // seconds standing on one hip…
+export const STANCE_EASE = 1.1 // …and to transfer to the other
+/**
+ * How far the pelvis rides over the weighted hip (m, times the body's radius
+ * FACTOR — 1 at the canonical size, ADR 0007).
+ *
+ * 5.5 cm: double the old sine's 2.8 and, more to the point, HELD, which is the
+ * part that reads. Bounded from above by the foot IK's own midline guard — a
+ * hip pivot sits 9.5 cm off centre, so a pelvis riding past ~7.5 cm puts the
+ * near foot on the wrong side of its own hip and the idle re-steps it every
+ * cycle. Measured at 18 cm: 39 cm of pelvis travel and a body shuffling in
+ * place rather than standing on a hip.
+ */
+export const STANCE_SHIFT = 0.055
+/** …and how far the hip DROPS on the unweighted side (rad), which is the half
+ *  of contrapposto that reads even when the lateral offset is subtle. */
+export const STANCE_ROLL = 0.055
+/** How often a weight transfer also lets the freed foot re-place itself. Not
+ *  every time: at one adjust per transfer a body taps a foot down every 15 s
+ *  forever, which is its own kind of mechanical. */
+export const STANCE_ADJUST_CHANCE = 0.4
+
 // --- Recoil reaction: a shot kicks a brief upper-body reaction that recovers.
 // Holder-view (the shot tick is the wielder's local state; remote replicas see
 // the steady gun). Tune per feel.
