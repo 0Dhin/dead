@@ -250,7 +250,12 @@ const GROUND_RECHECK = 8
 /** One posed frame's worth of facts for a content `poseClip`. */
 const poseClipCtx = (
   inst: RigInst, id: number, speed: number, runFrac: number,
-): PoseClipCtx => ({ phase: inst.phase, idleT: inst.idle, runFrac, speed, id })
+  airborne: boolean, hovering: boolean, vy: number,
+): PoseClipCtx => ({
+  phase: inst.phase, idleT: inst.idle, runFrac, speed,
+  mode: hovering ? 'hover' : airborne ? 'air' : 'ground', vy,
+  landT: inst.land.clock, landSev: inst.land.sev, id,
+})
 
 export class RigRenderer {
   private instances = new Map<number, RigInst>()
@@ -1333,11 +1338,11 @@ export class RigRenderer {
     // that on the first attempt. The no-clip branch is therefore the original
     // expression, character for character.
     let stride: number
-    if (rig.poseClip !== undefined) {
+    if (rig.poseClip?.stride !== undefined) {
       // Content returns the metres-per-cycle for THIS blend point, so the rig
       // does no lerp of its own — a walk clip and a run clip cover different
       // ground and only content knows which pair this body is between.
-      stride = rig.poseClip.stride(ent.id, runFrac) *
+      stride = rig.poseClip.stride!(ent.id, runFrac) *
         (1 + sprintFrac * SPRINT_STRIDE) * inst.body.leg * inst.sig.stride
     } else {
       stride =
@@ -1448,7 +1453,7 @@ export class RigRenderer {
     // and a seat both sit it out — they have already claimed the pose, and a
     // clip layered over a mantle would fight the thing carrying the body.
     if (rig.poseClip !== undefined && !mv.ownsBody && !seated) {
-      rig.poseClip.apply(t, poseClipCtx(inst, ent.id, speed, runFrac))
+      rig.poseClip.apply(t, poseClipCtx(inst, ent.id, speed, runFrac, airborne, hovering, vy))
     }
 
     // The airborne reach/gaze telegraph (states/air.ts) — no whole-body

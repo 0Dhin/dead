@@ -28,8 +28,9 @@ const runFracFor = (speed: number, sp: Anchors = ZOMBIE_SPEEDS.zombie): number =
   Math.min(Math.max((speed - sp.SHAMBLE_SPEED) / (sp.LURCH_SPEED - sp.SHAMBLE_SPEED), 0), 1)
 
 /** A posed frame's worth of facts, defaulting to a mid-walk moving body. */
-const ctx = (o: Partial<{ phase: number; idleT: number; runFrac: number; speed: number; id: number }> = {}) =>
-  ({ phase: 1.0, idleT: 0, runFrac: 0, speed: 1.0, id: 3, ...o })
+type Mode = 'ground' | 'air' | 'hover'
+const ctx = (o: Partial<{ phase: number; idleT: number; runFrac: number; speed: number; mode: Mode; vy: number; landT: number; landSev: number; id: number }> = {}) =>
+  ({ phase: 1.0, idleT: 0, runFrac: 0, speed: 1.0, mode: 'ground' as Mode, vy: 0, landT: 99, landSev: 0, id: 3, ...o })
 
 describe('the walk each zombie gets', () => {
   it('uses BOTH clips, split roughly evenly across ids', () => {
@@ -59,7 +60,7 @@ describe('the walk each zombie gets', () => {
     // walk whenever something re-sorted.
     for (const id of [1, 7, 42, 1000]) {
       expect(walkIndexOf(id)).toBe(walkIndexOf(id))
-      expect(zombieGaitClip.stride(id, 0)).toBe(zombieGaitClip.stride(id, 0))
+      expect(zombieGaitClip.stride!(id, 0)).toBe(zombieGaitClip.stride!(id, 0))
     }
   })
 })
@@ -69,7 +70,7 @@ describe('the phase-to-distance lock — why the feet do not slide', () => {
     // The rig advances `phase += speed·dt·2π / stride`, so this number is what
     // makes one cycle of the clip cover exactly the ground the body travelled.
     // A shared constant would slide one of the two clips.
-    const strides = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => zombieGaitClip.stride(i, 0)))
+    const strides = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => zombieGaitClip.stride!(i, 0)))
     expect(strides.size, 'the two clips have different strides').toBe(2)
     for (const s of strides) {
       expect(s, 'a stride is metres per cycle, human scale').toBeGreaterThan(0.8)
@@ -79,7 +80,7 @@ describe('the phase-to-distance lock — why the feet do not slide', () => {
 
   it('the stride matches the clip the id actually picked', () => {
     for (const id of [1, 2, 3, 5, 8, 13, 21]) {
-      expect(zombieGaitClip.stride(id, 0)).toBe(WALK_CLIPS[walkIndexOf(id)]!.strideM)
+      expect(zombieGaitClip.stride!(id, 0)).toBe(WALK_CLIPS[walkIndexOf(id)]!.strideM)
     }
   })
 
@@ -169,14 +170,14 @@ describe('the bands, and the axis they are stated on', () => {
     // through the crossover, which is the failure the whole lock exists to
     // prevent.
     const id = 3
-    const walk = zombieGaitClip.stride(id, 0)
-    const run = zombieGaitClip.stride(id, 1)
+    const walk = zombieGaitClip.stride!(id, 0)
+    const run = zombieGaitClip.stride!(id, 1)
     expect(walk).toBeCloseTo(WALK_CLIPS[walkIndexOf(id)]!.strideM, 6)
     expect(run).toBeCloseTo(RUN_CLIPS[runIndexOf(id)]!.strideM, 6)
     // …and monotonic in between, never overshooting either end.
     let prev = walk
     for (let rf = 0.05; rf <= 1.0001; rf += 0.05) {
-      const v = zombieGaitClip.stride(id, rf)
+      const v = zombieGaitClip.stride!(id, rf)
       expect(v).toBeGreaterThanOrEqual(Math.min(walk, run) - 1e-9)
       expect(v).toBeLessThanOrEqual(Math.max(walk, run) + 1e-9)
       prev = v

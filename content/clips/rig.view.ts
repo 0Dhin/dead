@@ -115,6 +115,20 @@ function hinge(t: Angles, bone: string, angle: number, w: number): void {
 
 export interface ClipToRigOpts {
   /**
+   * Per-group weight multipliers on `w`, 0..1, default 1.
+   *
+   * A clip is not obliged to own the whole body, and the first consumer that
+   * needed less is the reason these exist: the pawn's air clips play LEGS AND
+   * SPINE ONLY. Measured, driving the arms produced four direction reversals
+   * across one jump — each phase handoff swung them 0.3–0.4 rad against the
+   * procedural air arms, which read as flapping — while the procedural arm
+   * curve is monotone in vy and cannot reverse. The same split is what lets a
+   * running jump keep the clip's spine curl (direction-agnostic) while its
+   * legs yield to the directional stride leap.
+   */
+  armW?: number
+  legW?: number
+  /**
    * How much of the doll's SINGLE spine rotation each of the rig's TWO spine
    * bones takes. 0.5 each reproduces the clip's fold exactly, which is the
    * default and usually what you want.
@@ -145,20 +159,26 @@ export function applyClipToRig(
 ): void {
   if (w <= 0.001) return
   const spineScale = opts?.spineScale ?? 0.5
+  const legW = w * (opts?.legW ?? 1)
+  const armW = w * (opts?.armW ?? 1)
   retargetToDoll(clip, p, pose, false)
 
   // Legs.
-  ball(t, 'thighL', pose.hipL, w)
-  ball(t, 'thighR', pose.hipR, w)
-  hinge(t, 'shinL', pose.kneeL, w)
-  hinge(t, 'shinR', pose.kneeR, w)
-  hinge(t, 'footL', pose.ankleL, w)
-  hinge(t, 'footR', pose.ankleR, w)
+  if (legW > 0.001) {
+    ball(t, 'thighL', pose.hipL, legW)
+    ball(t, 'thighR', pose.hipR, legW)
+    hinge(t, 'shinL', pose.kneeL, legW)
+    hinge(t, 'shinR', pose.kneeR, legW)
+    hinge(t, 'footL', pose.ankleL, legW)
+    hinge(t, 'footR', pose.ankleR, legW)
+  }
   // Arms.
-  ball(t, 'armL', pose.shoulderL, w)
-  ball(t, 'armR', pose.shoulderR, w)
-  hinge(t, 'foreArmL', pose.elbowL, w)
-  hinge(t, 'foreArmR', pose.elbowR, w)
+  if (armW > 0.001) {
+    ball(t, 'armL', pose.shoulderL, armW)
+    ball(t, 'armR', pose.shoulderR, armW)
+    hinge(t, 'foreArmL', pose.elbowL, armW)
+    hinge(t, 'foreArmR', pose.elbowR, armW)
+  }
   // The rig's two-part spine both reads the ONE torso rotation the doll
   // carries — the same split `kit.view.ts` uses for its doll tracks ("the belly
   // leans with it, the chest lands on it"). Halved rather than doubled:

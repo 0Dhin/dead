@@ -272,6 +272,36 @@ export interface PoseClipCtx {
   /** Horizontal speed, m/s. Mostly to tell a standing body from a moving one —
    *  prefer `runFrac` for anything that bands by pace. */
   speed: number
+  /**
+   * Which pose the state dispatch wrote this frame. One discriminant rather
+   * than accumulating booleans, because the distinctions carry gates:
+   * a landing clip must not play while `air` (a bunny-hop would drag its
+   * recovery into the next jump), and an air clip must not play while `hover`
+   * (the hover owns its own pose and is also off the ground).
+   */
+  mode: 'ground' | 'air' | 'hover'
+  /**
+   * Vertical velocity, m/s — the AIRBORNE driver from the recipe. A fall can
+   * last any length of time, so neither a stride nor a wall clock describes
+   * the air; `vy` does: positive decelerating to 0 at the apex, negative
+   * growing while falling. Content maps it against its own creature's jump
+   * velocity, which is what makes "how far into the leap" a per-creature
+   * answer.
+   */
+  vy: number
+  /**
+   * Seconds since the last touchdown, and how hard it was (0..1, the rig's
+   * own SOFT→HARD ramp — 0 is a light step-down, 1 a crash).
+   *
+   * The REACTION driver from the recipe: a landing rides its own physical
+   * envelope, not a stride and not a wall clock. Time-since rather than a
+   * normalised phase on purpose — the rig's envelope shape stays the rig's,
+   * and content states its own pacing as policy, the same way the zombie
+   * states its bands. `landT` starts at 99 on a fresh body, so "never landed"
+   * is simply far past any window.
+   */
+  landT: number
+  landSev: number
   /** This entity's id: the same seed `signature` derives from, so a per-body
    *  choice made here lands identically on every replica with nothing on the
    *  wire and nothing in state. */
@@ -289,10 +319,15 @@ export interface PoseClipSource {
    *
    * Takes `runFrac` because a walk clip and a run clip cover different ground
    * per cycle, and content is the only thing that knows which pair this body
-   * is blending between. When a `poseClip` is present the rig does no stride
-   * lerp of its own — one owner, not two.
+   * is blending between. When declared, the rig does no stride lerp of its
+   * own — one owner, not two.
+   *
+   * OPTIONAL, and absent means "my clips do not own locomotion": the rig keeps
+   * its procedural stride untouched. The pawn is the case that forced the
+   * split — its landing is a REACTION clip, and a reaction must not hijack the
+   * distance the gait covers per cycle.
    */
-  stride(id: number, runFrac: number): number
+  stride?(id: number, runFrac: number): number
   /** Blend this entity's clip over the already-written procedural targets. */
   apply(t: Record<string, Partial<Euler3>>, c: PoseClipCtx): void
 }
