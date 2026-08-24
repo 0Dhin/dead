@@ -1631,3 +1631,102 @@ describe('the avatar budget (nearest-K)', () => {
     expect(rig.replacedEntities.has(fp), 'first person keeps its skin at any rank').toBe(true)
   })
 })
+
+describe('the avatar budget, aimed where the player looks', () => {
+  it('on-screen bodies outrank nearer bodies behind the camera', async () => {
+    // The budget's first live viewing: "some zombies stay as prims" in a big
+    // horde — while skinned slots stood BEHIND the camera. A skin nobody can
+    // see is a slot spent on nothing, so visibility outranks distance.
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const avatars = new AvatarSync(scene, views, rig, async () => makeFakeVrm())
+    const cam = new THREE.PerspectiveCamera(75, 16 / 9, 0.05, 200)
+    cam.position.set(0, 1.5, 0)
+    cam.lookAt(30, 1.5, 0) // facing +x
+    cam.updateMatrixWorld(true)
+
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    // Budget-many AHEAD at 20-25 m, budget-many BEHIND at a NEARER 10-15 m.
+    // Pure distance would dress the ones behind; the frustum rank must not.
+    const ahead: number[] = []
+    const behind: number[] = []
+    for (let i = 0; i < AVATAR_BUDGET.max; i++) {
+      ahead.push(seq.spawn('pawn', [20 + (i % 8), 1.2, -6 + Math.floor(i / 8) * 4], qIdent(), 0))
+      behind.push(seq.spawn('pawn', [-(10 + (i % 8)), 1.2, -6 + Math.floor(i / 8) * 4], qIdent(), 0))
+    }
+    world.step(seq.drain())
+    for (let t = 0; t < 100; t++) {
+      world.step()
+      rig.frame(world, 1, DT, [0, 1.5, 0])
+      avatars.frame(world, DT, null, cam)
+      if (t % 2 === 0) await new Promise((r) => setTimeout(r, 0))
+    }
+    let aheadBound = 0
+    let behindBound = 0
+    for (const id of ahead) if (rig.replacedEntities.has(id)) aheadBound++
+    for (const id of behind) if (rig.replacedEntities.has(id)) behindBound++
+    expect(aheadBound, 'the visible crowd takes the budget').toBeGreaterThan(AVATAR_BUDGET.max * 0.8)
+    expect(behindBound, 'the nearer-but-invisible crowd does not').toBeLessThan(4)
+  })
+
+  it('a camera flick does not tear skins down — the eviction grace', async () => {
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const avatars = new AvatarSync(scene, views, rig, async () => makeFakeVrm())
+    const cam = new THREE.PerspectiveCamera(75, 16 / 9, 0.05, 200)
+    cam.position.set(0, 1.5, 0)
+    cam.lookAt(30, 1.5, 0)
+    cam.updateMatrixWorld(true)
+
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const ahead: number[] = []
+    for (let i = 0; i < AVATAR_BUDGET.max; i++) {
+      ahead.push(seq.spawn('pawn', [15 + (i % 8) * 2, 1.2, -6 + Math.floor(i / 8) * 4], qIdent(), 0))
+    }
+    // …and a full second crowd behind, so the flick genuinely re-ranks.
+    for (let i = 0; i < AVATAR_BUDGET.max; i++) {
+      seq.spawn('pawn', [-(15 + (i % 8) * 2), 1.2, -6 + Math.floor(i / 8) * 4], qIdent(), 0)
+    }
+    world.step(seq.drain())
+    const run = async (frames: number) => {
+      for (let t = 0; t < frames; t++) {
+        world.step()
+        rig.frame(world, 1, DT, [0, 1.5, 0])
+        avatars.frame(world, DT, null, cam)
+        if (t % 2 === 0) await new Promise((r) => setTimeout(r, 0))
+      }
+    }
+    await run(100)
+    let boundBefore = 0
+    for (const id of ahead) if (rig.replacedEntities.has(id)) boundBefore++
+    expect(boundBefore).toBeGreaterThan(AVATAR_BUDGET.max * 0.8)
+
+    // Flick 180° for HALF the grace, then back. Nothing may have been torn
+    // down: the fight the player was looking at is still dressed.
+    cam.lookAt(-30, 1.5, 0)
+    cam.updateMatrixWorld(true)
+    await run(20)
+    cam.lookAt(30, 1.5, 0)
+    cam.updateMatrixWorld(true)
+    await run(5)
+    let boundAfter = 0
+    for (const id of ahead) if (rig.replacedEntities.has(id)) boundAfter++
+    expect(boundAfter, 'the flick tore nothing down').toBe(boundBefore)
+  })
+})

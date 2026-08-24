@@ -5,7 +5,44 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **Eighty-three avatars were standing
+**2026-08-24 (latest, branch `dhin`).** **The budget was spending skins on
+zombies behind the camera.**
+
+The avatar budget's first live viewing came back within the hour: "some
+zombies stay as prims" in a big horde — the press did not hide the mix, and
+the owed-eyes note on the previous entry is settled: it reads. The fix is not
+a bigger cap paying the fps back; it is aiming the cap.
+
+- **Visibility outranks distance** (`AVATAR_OFFSCREEN_PENALTY`): an
+  off-screen candidate ranks after every on-screen one, with 2 m of frustum
+  slack so a body half a step off the edge stays dressed. The slots that were
+  dressing zombies behind the camera now dress the wall of them in front.
+- **An eviction grace (~0.75 s)** on top of the rank hysteresis: a camera
+  flick re-ranks the whole field twice in a second, and without the grace a
+  look-behind was a teardown-and-rebind storm for the fight the player was
+  standing in. A flick comes back inside the grace; a real turn commits past
+  it and the new view dresses at 2 binds/frame.
+- **The cap rises 24 → 32** — affordable because it is no longer wasted, and
+  32 on-screen covers a crush's visible wall.
+
+Pinned by two more suite entries: budget-many bodies ahead at 20–25 m beat
+budget-many NEARER bodies behind the camera, and a half-grace 180° flick
+tears nothing down. 33 avatar tests total; render-only, CONTENT untouched.
+
+A lead considered and deliberately not taken: freezing avatar subtrees out of
+three's per-pass matrix recursion (~0.6 ms at this budget). `matrixAutoUpdate
+= false` makes `getWorldPosition` compose from stale locals while the
+attach-frame publish reads bone world transforms mid-pose — the holstered-
+pistol class of bug. Recorded in animation-scale.md with the hazard named.
+
+**Live verification owed for the aim specifically** — the measuring tab was
+backgrounded mid-probe (the machine was in use). The check is one look: stand
+in a horde; the wall in FRONT should be skinned to ~32 deep, prims only at
+the edges of vision and behind.
+
+---
+
+**2026-08-24 (branch `dhin`).** **Eighty-three avatars were standing
 inside the drop radius, and every render pass paid for all of them.**
 
 The live frame decomposition at `?mode=sandbox&horde=300` (the measurement the

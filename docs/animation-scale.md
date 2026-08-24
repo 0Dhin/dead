@@ -407,8 +407,31 @@ render CPU 23.1 → 7.5 ms, and the double-tick spiral broke on its own once
 frames fit (2.48 → 1.17 ticks/frame). Pinned by the budget suite in
 `site/test/avatar.test.ts`.
 
-**Owed eyes:** a rank-25 body in a crush now wears prims at ~15–25 m. The
-argument says the press hides it; the argument has not been watched.
+**Watched same day, and the press did NOT hide it** — "some zombies stay as
+prims" in a big horde. Two corrections, neither of which is raising the cap
+and paying the fps back:
+
+- **Visibility outranks distance.** Several skinned slots were standing
+  BEHIND the camera — a skin nobody can see is a slot spent on nothing. An
+  off-screen candidate's d² takes `AVATAR_OFFSCREEN_PENALTY`, so every
+  on-screen body outranks every off-screen one, with 2 m of frustum slack so
+  a body half a step off the edge stays dressed.
+- **An eviction GRACE (~0.75 s)** on top of the rank hysteresis, because the
+  camera re-ranks the whole field in one flick: a look behind and back must
+  not be a teardown-and-rebind storm for the fight the player was in.
+
+With the budget no longer wasted behind the camera, 32 skins covers the
+visible crowd where 24 could not cover the field. Pinned by two more tests:
+budget-many bodies ahead at 20–25 m beat budget-many NEARER bodies behind,
+and a half-grace 180° flick tears nothing down.
+
+**A lead deliberately NOT taken here:** freezing avatar subtrees out of
+three's per-pass matrix recursion (compose once per posed frame; passes
+visit-only). Worth ~0.6 ms at this budget — but `matrixAutoUpdate = false`
+makes `getWorldPosition` compose from stale locals, and the attach-frame
+publish reads bone world transforms mid-pose. That is the exact class of the
+holstered-pistol bug (STATUS 2026-08-24), so it needs the publish ordering
+restructured first, not a flag.
 
 VRM near, prims far, crossing inside the fog — the same bind/teardown the
 Bodies switch uses, driven by distance instead of a setting.

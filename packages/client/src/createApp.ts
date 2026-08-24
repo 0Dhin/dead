@@ -1325,7 +1325,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // Avatars retarget AFTER the fp toggle above — a bound avatar re-hides
     // the prim rig (idempotent) and hides ITSELF in first person instead.
     const avT0 = performance.now()
-    avatars.frame(world, dt, firstPerson && playerId !== null ? playerId : null)
+    avatars.frame(world, dt, firstPerson && playerId !== null ? playerId : null, view.camera)
     avatarMs = avatarMs * 0.9 + (performance.now() - avT0) * 0.1
     audio.frame(world, dt, vehicleFx)
     // Pooled zombie groans — scan nearby zombies, play from their positions

@@ -241,8 +241,32 @@ const AVATAR_KEEP_D2 = AVATAR_KEEP_M * AVATAR_KEEP_M
  * crossing. Bound bodies survive to rank `AVATAR_MAX + AVATAR_MAX_HYST`;
  * candidates bind only while a slot is genuinely free.
  */
-const AVATAR_MAX = 24
+const AVATAR_MAX = 32
 const AVATAR_MAX_HYST = 6
+/**
+ * Rank penalty for a body OUTSIDE the camera frustum: added to its d² so
+ * every on-screen candidate outranks every off-screen one, with distance
+ * ordering preserved inside each group.
+ *
+ * The budget's first live viewing found the miss (2026-08-24): "some zombies
+ * stay as prims" in a big horde — and several of the skinned slots were
+ * standing BEHIND the camera. A skin you cannot see is a slot spent on
+ * nothing, so visibility outranks distance. Larger than any reachable d²
+ * (DROP_D2 is 2500), so the two groups can never interleave.
+ */
+const AVATAR_OFFSCREEN_PENALTY = 1e6
+/** Metres of slack on the frustum test, so a body half a step off-screen
+ *  keeps its skin — the camera pans back and it is already dressed. */
+const AVATAR_FRUSTUM_SLACK = 2
+/**
+ * Frames a body must stay evicted-ranked before its skin is torn down. Rank
+ * hysteresis handles bodies drifting across the boundary; this handles the
+ * CAMERA — a quick look behind re-ranks the whole field twice in a second,
+ * and without the grace that is a teardown-and-rebind storm for bodies that
+ * were on screen the whole fight. ~0.75 s: a flick comes back inside it, a
+ * real turn commits past it.
+ */
+const AVATAR_EVICT_GRACE_FRAMES = 45
 /**
  * Binds admitted per frame. A wave crossing the keep radius together would
  * otherwise clone up to `AVATAR_MAX` scene graphs in one frame — a visible
@@ -641,6 +665,9 @@ interface AvatarInst {
    *  body moving at full speed — the same bug `RigInst.lodDt` exists to avoid,
    *  one layer up. */
   lodDt: number
+  /** Consecutive frames this instance has ranked past eviction — the grace
+   *  countdown (AVATAR_EVICT_GRACE_FRAMES). */
+  evictT: number
   /** What `setFirstPersonMeshes` was last called with, so a full scene
    *  traverse only happens when the answer actually changes. */
   fpMeshes: boolean
@@ -870,7 +897,13 @@ export class AvatarSync {
 
   /** Call after the rig frame (needs this frame's bone worlds) and after
    *  the app's first-person toggle (it re-hides the prim rig itself). */
-  frame(world: SimWorld, dt: number, firstPersonEntity: number | null): void {
+  /** Frustum scratch, rebuilt per frame from the camera the app hands in —
+   *  reused objects, the hot-loop allocation rule. */
+  private readonly frustum = new THREE.Frustum()
+  private readonly frustumMat = new THREE.Matrix4()
+  private readonly frustumSphere = new THREE.Sphere(new THREE.Vector3(), AVATAR_FRUSTUM_SLACK)
+
+  frame(world: SimWorld, dt: number, firstPersonEntity: number | null, camera?: THREE.Camera): void {
     this.frameNo++
     // One-shot: HMR and old setup() copies leave T-pose VRMs in the world.
     if (!this.swept) {
@@ -895,12 +928,28 @@ export class AvatarSync {
     const cand = this.rankScratch
     cand.length = 0
     if (avatarsOn) {
+      // Visibility first, then distance: an off-screen body's d² is pushed
+      // past every on-screen one (AVATAR_OFFSCREEN_PENALTY). No camera — the
+      // tests, a headless world — degrades to pure distance.
+      const frustum = camera ? this.frustum : null
+      if (camera && frustum) {
+        this.frustumMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+        frustum.setFromProjectionMatrix(this.frustumMat)
+      }
       this.rankD2.clear()
       for (const ent of world.entities.values()) {
         const view = this.views[ent.defName]
         if (!view?.avatar || !view.rig) continue
-        const d2 = this.rig.lodDist2Of(ent.id)
+        let d2 = this.rig.lodDist2Of(ent.id)
         if (d2 > AVATAR_DROP_D2) continue
+        if (frustum) {
+          const bid = ent.partIds.get('body')
+          const rec = bid !== undefined ? world.bodies.get(bid) : undefined
+          if (rec) {
+            this.frustumSphere.center.set(rec.currPos[0], rec.currPos[1], rec.currPos[2])
+            if (!frustum.intersectsSphere(this.frustumSphere)) d2 += AVATAR_OFFSCREEN_PENALTY
+          }
+        }
         cand.push(ent.id)
         this.rankD2.set(ent.id, d2)
       }
@@ -953,12 +1002,16 @@ export class AvatarSync {
       // the whole time — `replacedEntities` was the only thing hiding it.
       // Rank eviction rides the same teardown as distance: a bound body past
       // `AVATAR_MAX + AVATAR_MAX_HYST` in the sorted candidates hands its skin
-      // to whoever pushed it out. The first-person body is exempt — it is the
-      // avatar the camera is inside, and its hands are the viewmodel.
+      // to whoever pushed it out — after the GRACE, so a camera flick that
+      // re-ranks the whole field twice in a second is not a teardown storm.
+      // The first-person body is exempt — it is the avatar the camera is
+      // inside, and its hands are the viewmodel.
       const rank = this.rankOf.get(id)
-      const evicted =
+      const evictRanked =
         id !== firstPersonEntity &&
         (rank === undefined || rank >= AVATAR_MAX + AVATAR_MAX_HYST)
+      inst.evictT = evictRanked ? inst.evictT + 1 : 0
+      const evicted = evictRanked && inst.evictT > AVATAR_EVICT_GRACE_FRAMES
       if (!ent || !avatarsOn || evicted || this.rig.lodDist2Of(id) > AVATAR_DROP_D2) {
         disposeAvatar(inst)
         inst.vrm.scene.removeFromParent()
@@ -1506,6 +1559,7 @@ export class AvatarSync {
       playing: '',
       seenActionSeq: -1,
       lodDt: 0,
+      evictT: 0,
       skins: [],
       cullR: 1,
       // `true` so the first frame always runs the traverse: a fresh clone has
