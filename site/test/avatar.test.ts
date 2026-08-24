@@ -61,13 +61,41 @@ const FAKE_OFFSETS: Record<string, [number, number, number]> = {
   rightFoot: [0, -0.39, 0.02],
 }
 
+/**
+ * The stock avatar's OWN finger offsets (metres), left side; the right mirrors
+ * in x. Fifteen bones a hand — the shape the retarget's finger pass exists for,
+ * and the shape `body.vrm` gained when it was swapped for the rig with hands.
+ *
+ * Opt-in, because the finger-LESS fake is load-bearing too: it is the 21-bone
+ * Mixamo shape the wrist test needs, where `leftMiddleProximal` resolves to
+ * nothing.
+ */
+const FAKE_FINGERS: Record<string, [number, number, number]> = {
+  ThumbProximal: [-0.0372, -0.022, -0.0335],
+  ThumbIntermediate: [-0.0258, 0, -0.0258],
+  ThumbDistal: [-0.0248, 0, -0.0248],
+  IndexProximal: [-0.0873, -0.0023, -0.0356],
+  IndexIntermediate: [-0.0332, 0, 0],
+  IndexDistal: [-0.0321, 0, 0],
+  MiddleProximal: [-0.1054, 0.003, -0.0118],
+  MiddleIntermediate: [-0.0433, 0, 0],
+  MiddleDistal: [-0.0376, 0, 0],
+  RingProximal: [-0.1127, 0.0006, 0.0144],
+  RingIntermediate: [-0.0366, 0, 0],
+  RingDistal: [-0.0256, 0, 0],
+  LittleProximal: [-0.1037, -0.0013, 0.0352],
+  LittleIntermediate: [-0.0275, 0, 0],
+  LittleDistal: [-0.023, 0, 0],
+}
+
 /** Normalized-humanoid stand-in: parent-chained nodes, rest = identity. */
-const makeFakeVrm = (): VrmLike & { updates: number } => {
+const makeFakeVrm = (opts?: { fingers?: boolean }): VrmLike & { updates: number } => {
   const root = new THREE.Group()
   const skin = new THREE.Mesh(new THREE.BoxGeometry(0.4, FAKE_H, 0.25))
   skin.position.y = FAKE_H / 2
   root.add(skin)
   const bones = new Map<string, THREE.Object3D>()
+  const offsets: Record<string, [number, number, number]> = { ...FAKE_OFFSETS }
   const chain: Array<[string, string | null]> = [
     ['hips', null], ['spine', 'hips'], ['chest', 'spine'], ['neck', 'chest'], ['head', 'neck'],
     ['leftShoulder', 'chest'], ['leftUpperArm', 'leftShoulder'], ['leftLowerArm', 'leftUpperArm'], ['leftHand', 'leftLowerArm'],
@@ -75,10 +103,22 @@ const makeFakeVrm = (): VrmLike & { updates: number } => {
     ['leftUpperLeg', 'hips'], ['leftLowerLeg', 'leftUpperLeg'], ['leftFoot', 'leftLowerLeg'],
     ['rightUpperLeg', 'hips'], ['rightLowerLeg', 'rightUpperLeg'], ['rightFoot', 'rightLowerLeg'],
   ]
+  if (opts?.fingers) {
+    for (const side of ['left', 'right'] as const) {
+      for (const [joint, off] of Object.entries(FAKE_FINGERS)) {
+        const name = `${side}${joint}`
+        const parent = joint.endsWith('Proximal')
+          ? `${side}Hand`
+          : side + joint.replace('Intermediate', 'Proximal').replace('Distal', 'Intermediate')
+        chain.push([name, parent])
+        offsets[name] = side === 'left' ? off : [-off[0], off[1], off[2]]
+      }
+    }
+  }
   for (const [name, parent] of chain) {
     const node = new THREE.Object3D()
     node.name = name
-    node.position.fromArray(FAKE_OFFSETS[name] ?? [0, 0, 0])
+    node.position.fromArray(offsets[name] ?? [0, 0, 0])
     ;(parent ? bones.get(parent)! : root).add(node)
     bones.set(name, node)
   }
@@ -91,7 +131,7 @@ const makeFakeVrm = (): VrmLike & { updates: number } => {
   for (const [name, parent] of chain) {
     const node = new THREE.Object3D()
     node.name = `raw_${name}`
-    node.position.fromArray(FAKE_OFFSETS[name] ?? [0, 0, 0])
+    node.position.fromArray(offsets[name] ?? [0, 0, 0])
     ;(parent ? rawBones.get(parent)! : root).add(node)
     rawBones.set(name, node)
   }
@@ -276,6 +316,65 @@ describe('VRM avatar retarget', () => {
       // 90.0° while the forearm read 0.0°.
       expect(wrist, `hand${side} tracks the prim as closely as its forearm does`).toBeLessThan(2)
     }
+  })
+
+  it('curls the finger joints the bone map cannot reach — the paddle hand, pinned', async () => {
+    // THE BUG. The map drives ONE joint per finger because the prim rig has one
+    // bone per finger; a VRM has three. So the two joints below each knuckle
+    // were mapped by nothing and sat at their rest forever — and `fingers` on
+    // the prim is the middle/ring/little BLOCK, so the ring and little fingers
+    // had no driver at all. Measured on the stock avatar at idle: 39.5° at the
+    // index knuckle, 44.2° at the middle, and 0.0° at all ten other joints.
+    // Two bent knuckles and three dead-straight fingers — the play-paddle.
+    //
+    // Note this is NOT a missing pose: `HAND_RELAX` has been applied to every
+    // prim hand all along (rig.ts). The curl existed; it just stopped at the
+    // knuckle, on the one skeleton with somewhere further to go.
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const fake = makeFakeVrm({ fingers: true })
+    const avatars = new AvatarSync(scene, views, rig, async () => fake)
+
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    for (let t = 0; t < 200; t++) { world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null) }
+    await new Promise((r) => setTimeout(r, 0))
+    for (let t = 0; t < 30; t++) { world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null) }
+
+    /** How far a joint has bent from ITS rest. Sound for the followers and only
+     *  for them: a normalized bone rests at identity, while a driven knuckle
+     *  carries the skeletons' axis correction and does not. */
+    const bend = (name: string): number => {
+      const n = fake.humanoid.getNormalizedBoneNode(name)
+      expect(n, `${name} is in this avatar`).not.toBeNull()
+      return (2 * Math.acos(Math.min(1, Math.abs(n!.quaternion.w))) * 180) / Math.PI
+    }
+
+    for (const finger of ['Index', 'Middle', 'Ring', 'Little', 'Thumb'] as const) {
+      for (const joint of ['Intermediate', 'Distal'] as const) {
+        expect(bend(`left${finger}${joint}`), `left${finger}${joint} bends`).toBeGreaterThan(3)
+        expect(bend(`right${finger}${joint}`), `right${finger}${joint} bends`).toBeGreaterThan(3)
+      }
+    }
+    // The two fingers the prim has no bone for take the middle's bend whole —
+    // on the prim they ARE the middle, so anything else would be invention.
+    expect(bend('leftRingProximal'), 'ring follows the middle').toBeCloseTo(bend('leftMiddleIntermediate'), 4)
+    expect(bend('leftLittleProximal'), 'little follows the middle').toBeCloseTo(bend('leftMiddleIntermediate'), 4)
+    // …and the curl tapers toward the fingertip rather than hinging flat.
+    expect(bend('leftMiddleDistal')).toBeLessThan(bend('leftMiddleIntermediate'))
+    // The thumb opposes rather than curls: it lends less of its bend on than a
+    // finger does, or it reads as a claw.
+    expect(bend('leftThumbIntermediate')).toBeLessThan(bend('leftMiddleIntermediate'))
   })
 
   it('first person hides named head meshes, not the whole avatar', async () => {

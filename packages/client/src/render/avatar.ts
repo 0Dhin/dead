@@ -94,6 +94,49 @@ export const DEFAULT_VRM_BONE_MAP: Record<string, string> = {
 }
 
 /**
+ * THE JOINTS BELOW THE KNUCKLE — why a retargeted hand needs a second pass.
+ *
+ * The bone map above drives ONE joint per finger, because the prim rig has one
+ * bone per finger. A VRM has three, and the two below the knuckle are mapped by
+ * nothing: `leftIndexIntermediate` and `leftIndexDistal` sit at their rest
+ * forever. Worse, `fingers` on the prim is the middle/ring/little BLOCK, so the
+ * ring and little fingers have no driver at all — measured on the stock avatar
+ * at idle, the drawn hand bent 39.5° at the index knuckle, 44.2° at the middle,
+ * and 0.0° everywhere else: two bent knuckles and three dead-straight fingers,
+ * which is the play-paddle.
+ *
+ * So each mapped knuckle lends its bend to the joints under it, and the two
+ * fingers nobody maps take the middle's — which is what that block already
+ * means on the prim.
+ *
+ * ANATOMY, not a guess: a relaxed hand carries roughly MCP 25° / PIP 40° /
+ * DIP 15°, a firm grip roughly 75° / 90° / 60°. One fixed pair of ratios cannot
+ * hit both, and this pair splits the difference where it matters — it draws
+ * HAND_RELAX as 29°/29°/17° (a soft curl) and HAND_PISTOL as 76°/76°/45° (a
+ * closed fist), which are the two poses the game actually holds a hand in.
+ */
+const FINGER_MID = 1 // the middle joint bends with the knuckle…
+const FINGER_TIP = 0.6 // …and the tip takes rather less
+/** The thumb opposes rather than curls, and one that rolls up like a finger
+ *  reads as a claw — so it lends less of its bend down the chain. */
+const THUMB_MID = 0.6
+const THUMB_TIP = 0.4
+
+/** VRM finger families and which prim bone bends each. Ring and little are
+ *  deliberately driven by `fingers`: on the prim they ARE the middle. */
+const FINGER_FAMILIES = [
+  { fy: 'index', vrm: 'Index' },
+  { fy: 'fingers', vrm: 'Middle' },
+  { fy: 'fingers', vrm: 'Ring' },
+  { fy: 'fingers', vrm: 'Little' },
+  { fy: 'thumb', vrm: 'Thumb' },
+] as const
+
+/** Identity, for slerping a partial bend out of a full one. Module-level and
+ *  never written — the per-frame pass must not allocate. */
+const NO_BEND = new THREE.Quaternion()
+
+/**
  * Uniform scale that fits a VRM of measured standing height `vrmHeight` to the
  * canonical BODY height, times an optional manual trim. Pure so the fit law is
  * unit-tested without three.js/VRM. A zero/degenerate measurement falls back to
@@ -200,6 +243,26 @@ export type VrmLoader = (src: string) => Promise<VrmLike>
  *  fy bone's world ROTATION makes the VRM limb point the right DIRECTION
  *  (the two skeletons use different bone-local axes — fy arm is -Y, a VRM
  *  arm is +X). */
+/** One finger chain's followers: the joints under a driven knuckle (and, for
+ *  the ring and little, the knuckle itself), resolved at bind. */
+interface FingerFollow {
+  /** The knuckle the retarget drives — where the bend is read from. */
+  driver: THREE.Object3D
+  /**
+   * The inverse of that knuckle's local rotation when the prim finger sits at
+   * its OWN rest.
+   *
+   * Identity is not this joint's zero: its local rotation carries both
+   * skeletons' axis corrections baked in (`c_hand⁻¹ ∘ rot ∘ c_finger`), which
+   * is why the stock avatar's straight-fingered idle measures 39.5° at the
+   * index knuckle rather than the 20° `HAND_RELAX` actually asks for. Measuring
+   * the bend from here is what stops that offset being lent down the finger —
+   * most visibly on the thumb, whose prim bone rests splayed.
+   */
+  restInv: THREE.Quaternion
+  joints: Array<{ node: THREE.Object3D; k: number }>
+}
+
 interface AvatarTarget {
   fyName: string
   node: THREE.Object3D
@@ -495,6 +558,9 @@ interface AvatarInst {
    *  the rig holds), rewritten in place each retarget. */
   attach: Map<string, AttachFrame>
   targets: AvatarTarget[]
+  /** Finger joints the bone map cannot reach (see FINGER_MID). Empty for an
+   *  avatar with no finger bones, which is the whole cost it pays. */
+  fingers: FingerFollow[]
   faceFix: THREE.Quaternion
   faceYaw: number
   /**
@@ -704,6 +770,7 @@ export class AvatarSync {
   /** Frames since mount — the phase the distance stride is staggered against,
    *  so a far crowd updates in rotation rather than all on one frame. */
   private frameNo = 0
+  private qF = new THREE.Quaternion()
   private qB = new THREE.Quaternion()
   private qParent = new THREE.Quaternion()
   private qC = new THREE.Quaternion()
@@ -1282,6 +1349,42 @@ export class AvatarSync {
       return d
     }
     targets.sort((a, b) => depthOf(a.node) - depthOf(b.node))
+    // …and the finger joints the map cannot reach (FINGER_MID). Resolved here,
+    // once: who follows which knuckle, by how much, and from what rest. An
+    // avatar with no finger bones resolves to an empty list and the per-frame
+    // pass walks nothing.
+    const fingers: FingerFollow[] = []
+    for (const side of ['L', 'R'] as const) {
+      const handName = map[`hand${side}`]
+      const hand = handName ? vrm.humanoid.getNormalizedBoneNode(handName) : null
+      if (!hand) continue
+      const cHandInv = (correction.get(`hand${side}`) ?? new THREE.Quaternion()).clone().invert()
+      const lead = side === 'L' ? 'left' : 'right'
+      for (const fam of FINGER_FAMILIES) {
+        const fyName = `${fam.fy}${side}`
+        const driverName = map[fyName]
+        const driver = driverName ? vrm.humanoid.getNormalizedBoneNode(driverName) : null
+        // The rest below is stated in the HAND's frame, so a chain hanging off
+        // anything else is not ours to drive.
+        if (!driver || driver.parent !== hand) continue
+        const thumb = fam.vrm === 'Thumb'
+        const ks = [1, thumb ? THUMB_MID : FINGER_MID, thumb ? THUMB_TIP : FINGER_TIP]
+        const joints: FingerFollow['joints'] = []
+        ;(['Proximal', 'Intermediate', 'Distal'] as const).forEach((joint, i) => {
+          const node = vrm.humanoid.getNormalizedBoneNode(`${lead}${fam.vrm}${joint}`)
+          // Skip the knuckle the retarget already drives — for Middle that IS
+          // the driver; for Ring and Little it is nobody's, and takes the
+          // middle's bend whole.
+          if (node && node !== driver) joints.push({ node, k: ks[i] })
+        })
+        if (joints.length === 0) continue
+        const rot = rigDef.bones[fyName]?.rot
+        const rest = cHandInv.clone()
+          .multiply(rot ? new THREE.Quaternion(rot[0], rot[1], rot[2], rot[3]) : new THREE.Quaternion())
+          .multiply(correction.get(fyName) ?? new THREE.Quaternion())
+        fingers.push({ driver, restInv: rest.invert(), joints })
+      }
+    }
     // Published to the rig, which reads it when it draws a wielded weapon.
     // Allocated ONCE here and rewritten in place per retarget — the rig holds
     // this exact map, so a per-frame rebuild would allocate for every avatar
@@ -1291,6 +1394,7 @@ export class AvatarSync {
       vrm,
       attach,
       targets,
+      fingers,
       faceFix: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), skin.faceYaw ?? 0),
       faceYaw: skin.faceYaw ?? 0,
       hipOffsetY,
@@ -1430,6 +1534,26 @@ export class AvatarSync {
         node.position.copy(this.vA.applyMatrix4(this.mA))
         node.updateMatrixWorld()
       }
+    }
+    this.poseFingers(inst)
+  }
+
+  /**
+   * Lend each driven knuckle's bend to the joints under it (FINGER_MID).
+   *
+   * Local rotations only, and deliberately: three-vrm's normalized → raw copy
+   * reads `node.quaternion` against rest constants captured at setup, and three
+   * composes the matrices before it draws, so nothing here needs a matrix
+   * maintained by hand the way the loop above does. That also makes it cheap —
+   * a handful of slerps against the twenty-odd decompose/multiply pairs the
+   * retarget already pays — and it rides the caller's distance stride, so a far
+   * body works its fingers exactly as often as it works the rest of itself.
+   */
+  private poseFingers(inst: AvatarInst): void {
+    for (const f of inst.fingers) {
+      // The knuckle's own bend, measured from where its rest leaves it.
+      this.qF.copy(f.restInv).multiply(f.driver.quaternion)
+      for (const j of f.joints) j.node.quaternion.slerpQuaternions(NO_BEND, this.qF, j.k)
     }
   }
 }
