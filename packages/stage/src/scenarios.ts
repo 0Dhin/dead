@@ -504,6 +504,40 @@ export const SCENARIOS: Scenario[] = [
   // swept into it, and a scenario whose whole point is a second creature with
   // its own AI makes no parity claim about the pawn's pose pipeline at all.
   {
+    name: 'zombie idle',
+    group: 'Creatures',
+    // THE IDLE — the posture a zombie stands in with nothing to chase.
+    //
+    // What to look for: that the two bodies are NOT breathing in unison (the
+    // idle rides a per-instance clock from spawn), and that the generated idle
+    // still reads through the clip — weight shifts, breathing, and the
+    // occasional idle break. The clip supplies posture at partial authority
+    // precisely so none of that is traded away for a subtle sway.
+    tuning: ['idle breaks', 'gait'],
+    ticks: 900,
+    studioOnly: true,
+    spawnPos: [0, 1.1, 5],
+    props: [
+      { def: 'zombie', pos: [-1.2, 1.0, 0] },
+      { def: 'zombie', pos: [1.2, 1.0, 0] },
+    ],
+    input: () => f(),
+    at: (world, _pawnId, t) => {
+      // Park them: no wander leg, no rest countdown running them off. Pure in
+      // `t`, and re-asserted every tick because the brain's own wander would
+      // otherwise pick a heading and walk them out of frame.
+      if (t < 10) return
+      for (const ent of world.entities.values()) {
+        if (ent.defName !== 'zombie') continue
+        const st = ent.state as { wx: number; wz: number; rest: number; doll?: { mode: number } }
+        if (st.doll?.mode === 1) continue
+        st.wx = 0
+        st.wz = 0
+        st.rest = 600
+      }
+    },
+  },
+  {
     name: 'zombie walk',
     group: 'Creatures',
     // THE AUTHORED WALK (docs/animation-scale.md §3): a baked clip driving the
@@ -527,7 +561,7 @@ export const SCENARIOS: Scenario[] = [
       { def: 'zombie', pos: [-4, 1.0, -2] },
       { def: 'zombie', pos: [-4, 1.0, 1] },
     ],
-    beats: [{ t: 30, label: 'walking' }],
+    beats: [{ t: 30, label: 'shamble' }, { t: 450, label: 'chase' }],
     input: () => f(),
     at: (world, _pawnId, t) => {
       // Point them across the stage and keep them off their rest timer. Pure
@@ -538,11 +572,14 @@ export const SCENARIOS: Scenario[] = [
       if (t < 20) return
       for (const ent of world.entities.values()) {
         if (ent.defName !== 'zombie') continue
-        const st = ent.state as { wx: number; wz: number; rest: number; doll?: { mode: number } }
+        const st = ent.state as { wx: number; wz: number; rest: number; seen: number; doll?: { mode: number } }
         if (st.doll?.mode === 1) continue
-        st.wx = 1
+        st.wx = t < 450 ? 1 : -1
         st.wz = 0
         st.rest = 0
+        // Past the beat they have "seen" something and lurch, which is what
+        // crosses the walk→run band. Watch the crossover, not just the ends.
+        st.seen = t < 450 ? 0 : 1
       }
     },
   },
