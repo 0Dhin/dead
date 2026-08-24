@@ -5,10 +5,46 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **Two jump bugs, one shape: a pose
-handed between two owners who disagree.** One was in the framework (the foot
-IK's swing memory), one in content (the jump clips' torso authority). Neither
-was visible to a test until the thing each actually breaks was measured.
+**2026-08-24 (latest, branch `dhin`).** **Three animation bugs, one shape: a
+pose handed between two owners who disagree.** The foot IK's swing memory
+across the airborne gap, the jump clips' torso authority across the apex, and
+the VRM retarget's hand correction across a missing bone. None was visible to a
+test until the thing each actually breaks was measured — and in all three the
+drawn skeleton could not tell you, because a clamp, a blend, or an identity
+quaternion had already swallowed the evidence.
+
+**The hands were bent outwards because the avatar has no fingers.** The retarget
+builds a per-bone correction mapping the VRM bone's local limb axis onto the
+prim's, read from where each skeleton puts that bone's CHILD. The pawn's own
+skin, `body.vrm`, is a 21-bone Mixamo rig that stops at the wrist — no finger
+bones at all — so `leftMiddleProximal` resolved to nothing and the hand fell
+back to an IDENTITY correction. Identity asserts the two skeletons' bone axes
+already agree; they never do. A prim hand runs down its own −Y, a VRM hand runs
+outward along the arm, so both hands drew **90.0° out** — pointing forward from
+the wrist while the arm hung down. The forearms were exact in the same frame,
+because THEIR child (`leftHand`) exists. Prims were never affected: only
+avatars are retargeted.
+
+A bone whose child is missing now falls back to the axis it ARRIVES on (a
+normalized bone's own `position`, rest rotations being identity — and a hand
+continues its forearm), paired with the same roll pin every other bone gets.
+Measured on the stock avatar: **90.0° → 0.0°** on both wrists, palm roll 0.0°
+too, and 0.03° worst across a walk — the correction is a bind-time constant, so
+it holds in every pose. `body-dhin.vrm` (fingers, not the default) is
+byte-identical before and after: it takes the thumb-pinned path, untouched.
+True leaves keep identity deliberately — that is where the shoulder-stub lesson
+lives.
+
+Of the six VRMs in the repo, `body.vrm` is the ONLY one without fingers; all
+four zombie skins carry 30 each. So this was the player's own hands and nothing
+else's — and it means the pawn's avatar has no finger articulation at all
+today: the prim's index/middle/thumb bones drive nothing on it. `body-dhin.vrm`
+would articulate them.
+
+The site's fake VRM had zero-length bones — every node at the origin — so it had
+no bone AXES, and a skeleton with no axes has none to get wrong. It carries the
+shipped rig's real T-pose offsets now, finger-less on purpose, and the wrist
+test fails at 89.99° without the fix.
 
 **The torso tilt was four authority handoffs in one jump.** The upper body
 tilted forward, back, and forward again through a flight. Both air clips CURL
