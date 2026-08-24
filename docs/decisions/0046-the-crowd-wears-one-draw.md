@@ -1,14 +1,24 @@
 # 0046 — The crowd wears one draw
 
-**Status: PROPOSED — seams landed** (2026-08-24). The two extractions the
-plan depends on exist and are drift-free by the full avatar suite:
-`bindCore(vrm, rigDef, skin, morph, attachBones)` — the entity-independent
-half of a bind (corrections, fit, targets, fingers, cull radius) — and
-`poseTargets(targets, faceFix, faceYaw, bones, hipLift, perTarget?)` — the
-per-frame retarget loop, with the hero's attach publish as the callback. The
-crowd tier itself is NOT implemented. The avatar budget (24→32,
-frustum-aimed) is the shipped stopgap; this is the endgame it points at:
-**every zombie skinned, at a cost that does not scale with how many**.
+**Status: ACCEPTED — Phase 1 landed, flag-gated** (2026-08-24).
+`packages/client/src/render/avatar-crowd.ts`, wired behind `?crowdskin`
+(default OFF until the look is judged live), pinned by
+`site/test/avatar-crowd.test.ts`. Verified on hardware the same day: at
+`?mode=sandbox&horde=300&crowdskin`, **151 crowd bodies drew skinned in 4
+instanced draws** (one per zombie variant) beside the hero tier's clones —
+the WGSL compiled under MToonNodeMaterial's `positionNode` override (the
+ranked unknown, and it held), poses were genuine retargets rather than
+T-poses, and there was no origin blob and no vertex explosion. What remains
+before the flag defaults ON is the close-range look, which is the player's
+call, not a test's.
+
+The seams it stands on: `bindCore(vrm, rigDef, skin, morph, attachBones)` —
+the entity-independent half of a bind — and `poseTargets(...)` — the
+per-frame retarget loop with the hero's attach publish as a callback. Both
+landed drift-free by the full avatar suite before a line of crowd code
+existed. The avatar budget (24→32, frustum-aimed) remains the default-path
+behaviour; this is the endgame it points at: **every zombie skinned, at a
+cost that does not scale with how many**.
 
 The reference-clone insight supersedes part of the original plan below: the
 crowd does not need the `K_j` pure-math path to ship. It keeps ONE detached
@@ -82,21 +92,25 @@ real gate: pose one live zombie through both tiers and diff the palettes —
 the hero path IS the reference implementation. A crowd body must be
 byte-close to the hero body it would have been.
 
-## The honest unknowns, in order of risk
+## The unknowns, updated by the Phase-1 landing
 
-1. **MToon + `positionNode` override.** MToonNodeMaterial is a NodeMaterial,
-   so the seam exists, but nobody has driven it with palette skinning; the
-   outline pass and normal-dependent terms may fight the override. Fallback:
-   a plain toon NodeMaterial wearing the VRM's textures — a LOOK change that
-   needs eyes at the 5–15 m the crowd tier actually starts at in a crush.
-2. **Palette upload.** One texture write per frame (~54 joints × 4 texels ×
-   N). Do NOT use attribute update ranges — that path inflates 20× on the
-   WebGPU backend (the §5a post-mortem); a whole `DataTexture` upload is one
-   `writeTexture` and is the safe shape.
-3. **No springs in the crowd.** Hair and coats freeze at rank 33+. Judged
-   acceptable at the distance/occlusion the tier serves; needs eyes.
-4. **Variants.** Each zombie variant wears its own src; one instanced mesh
-   per src (4 draws, not 1 — still O(1) in crowd size).
+1. **MToon + `positionNode` override — HELD.** Compiled and drew correctly
+   on the first hardware it met. The outline/normal-dependent terms did not
+   fight it at distance; close-range judgment stays with the player.
+2. **Palette upload — safe shape used, cost unmeasured.** One whole
+   `DataTexture` per src per frame (never attribute update ranges — the §5a
+   post-mortem's 20× inflation). ~0.9 MB resident per group; a live
+   writeBuffer count is owed before the flag defaults on.
+3. **No springs in the crowd** — hair/coats hold their bind drape. Needs the
+   same close-range eyes as the material.
+4. **Crowd shadows are OFF in Phase 1**, deliberately: whether the WebGPU
+   depth path honours `positionNode` is checkable only on hardware, and the
+   failure mode is one giant unskinned shadow blob at the origin. Turn on and
+   look, or leave crowd bodies shadowless (hero bodies still cast).
+5. **Per-body dissolve** — a retiring corpse (`state.gone > 0`) exits the
+   crowd and fades on its prims. A per-instance fade attribute is the later
+   refinement.
+6. **Variants — CONFIRMED**: 4 srcs, 4 draws, O(1) in crowd size.
 
 ## What it unlocks after
 

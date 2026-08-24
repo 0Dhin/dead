@@ -83,7 +83,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0043](0043-the-frame-cap-is-not-a-graphics-tier.md) | The frame cap is not a graphics tier |
 | [0044](0044-ao-is-retired-where-its-estimate-stops-being-valid.md) | AO is retired where its estimate stops being valid, not where the fog hides it |
 | [0045](0045-the-island-poll-is-gated-by-occupancy.md) | The island poll asks the JS side first |
-| [0046](0046-the-crowd-wears-one-draw.md) | The crowd wears one draw — PROPOSED |
+| [0046](0046-the-crowd-wears-one-draw.md) | The crowd wears one draw |
 
 ## Ancestors (cited from this codebase)
 

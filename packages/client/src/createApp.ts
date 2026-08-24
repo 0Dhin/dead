@@ -24,7 +24,8 @@ import { EmitterSync } from './render/emitters'
 import { VehicleFxState } from './render/vehicleFx'
 import { SkidSync } from './render/skids'
 import { hullSlip } from './render/vehicleSlip'
-import { AvatarSync } from './render/avatar'
+import { AvatarSync, defaultLoader } from './render/avatar'
+import { AvatarCrowd } from './render/avatar-crowd'
 import { ModelSync } from './render/models'
 import { makeView, defaultEnvironment } from './render/view'
 import { InputController } from './input/input'
@@ -120,6 +121,13 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const lamps = new LampSync(pools, views, view.scene)
   const models = new ModelSync(view.scene, views, pools)
   const avatars = new AvatarSync(view.scene, views, rig)
+  // ?crowdskin — THE CROWD TIER (ADR 0046), flag-gated until its look has
+  // been judged live: every zombie past the hero budget wears the shared
+  // instanced skin instead of prims. Render-only, legal in a match.
+  const crowd = new URLSearchParams(location.search).has('crowdskin')
+    ? new AvatarCrowd(view.scene, views, rig, defaultLoader)
+    : null
+  if (crowd) console.log('[schizo] crowd skinning: ON (?crowdskin)')
   const audio = new AudioSync(view.scene, views, view.camera)
   const spins = new SpinSync(pools, views)
   const wheels = new WheelSync(pools, views)
@@ -1326,6 +1334,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // the prim rig (idempotent) and hides ITSELF in first person instead.
     const avT0 = performance.now()
     avatars.frame(world, dt, firstPerson && playerId !== null ? playerId : null, view.camera)
+    // After the hero tier, same frame — a hero eviction hands its body to the
+    // crowd inside one rAF, so the swap never flashes a prim.
+    crowd?.frame(world, (id) => avatars.isBound(id))
     avatarMs = avatarMs * 0.9 + (performance.now() - avT0) * 0.1
     audio.frame(world, dt, vehicleFx)
     // Pooled zombie groans — scan nearby zombies, play from their positions

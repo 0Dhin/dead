@@ -135,28 +135,42 @@ const makeFakeVrm = (opts?: { fingers?: boolean }): VrmLike & { updates: number 
     ;(parent ? rawBones.get(parent)! : root).add(node)
     rawBones.set(name, node)
   }
+  // A minimal SKINNED mesh over the raw bones — the crowd tier reads its
+  // skeleton for the palette, exactly as it would a real VRM's.
+  const skinnedGeom = new THREE.BufferGeometry()
+  skinnedGeom.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.1, 0, 0, 0, 0.1, 0]), 3))
+  skinnedGeom.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9).fill(0), 3))
+  skinnedGeom.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(12), 4))
+  skinnedGeom.setAttribute('skinWeight', new THREE.BufferAttribute(new Float32Array([1,0,0,0, 1,0,0,0, 1,0,0,0]), 4))
+  const rawList = [...rawBones.values()] as THREE.Bone[]
+  const skinnedMesh = new THREE.SkinnedMesh(skinnedGeom, new THREE.MeshBasicMaterial())
+  skinnedMesh.bind(new THREE.Skeleton(rawList, rawList.map(() => new THREE.Matrix4())), new THREE.Matrix4())
+  root.add(skinnedMesh)
+
+  const humanoidUpdate = (): void => {
+    fake.updates++
+    for (const [name, node] of bones) {
+      const raw = rawBones.get(name)
+      if (!raw) continue
+      raw.quaternion.copy(node.quaternion)
+      raw.position.copy(node.position)
+    }
+    root.updateMatrixWorld(true)
+  }
   const fake = {
     scene: root,
     humanoid: {
       getNormalizedBoneNode: (n: string) => bones.get(n) ?? null,
       getRawBoneNode: (n: string) => rawBones.get(n) ?? null,
       autoUpdateHumanBones: true,
+      update: humanoidUpdate,
     },
     updates: 0,
     update(_dt: number) {
-      fake.updates++
-      // three-vrm: "copies pose from normalizedHumanBones to rawHumanBones on
-      // update". The real copy accounts for each bone's rest orientation; this
-      // models the DEPENDENCY rather than the arithmetic, which is what the
-      // tests below are about — whether the write reaches raw at all.
+      // Routed through the humanoid's own transfer, as the real VRM wrapper
+      // does — the crowd tier calls `humanoid.update()` directly (no springs).
       if (!fake.humanoid.autoUpdateHumanBones) return
-      for (const [name, node] of bones) {
-        const raw = rawBones.get(name)
-        if (!raw) continue
-        raw.quaternion.copy(node.quaternion)
-        raw.position.copy(node.position)
-      }
-      root.updateMatrixWorld(true)
+      humanoidUpdate()
     },
   }
   return fake

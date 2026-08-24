@@ -298,6 +298,9 @@ export interface VrmLike {
     getNormalizedBoneNode(name: string): THREE.Object3D | null
     getRawBoneNode?(name: string): THREE.Object3D | null
     autoUpdateHumanBones?: boolean
+    /** three-vrm's normalized→raw pose transfer, alone — the crowd tier calls
+     *  this instead of `VrmLike.update`, which would also run the springs. */
+    update?(): void
   }
   /** VRM 0.0 dest — yexzu flips quat X/Z when playing baked clips on raw bones. */
   vrm0?: boolean
@@ -834,7 +837,9 @@ export const makeSharedVrmLoader = (parse: (src: string) => Promise<VrmTemplate>
   }
 }
 
-const defaultLoader: VrmLoader = makeSharedVrmLoader()
+/** The module's shared template cache — exported so the crowd tier (ADR
+ *  0046) parses each src once for BOTH tiers instead of twice. */
+export const defaultLoader: VrmLoader = makeSharedVrmLoader()
 
 /** Module scratch for `poseTargets` — one set, reused per bone per body per
  *  frame (the hot-loop allocation rule). Safe as module state: a frame is
@@ -1343,6 +1348,13 @@ export function bindCore(
 export class AvatarSync {
   private instances = new Map<number, AvatarInst>()
   private pending = new Set<number>()
+
+  /** Is this id the HERO tier's (bound or mid-bind)? The crowd tier excludes
+   *  these so a body never wears two skins — and the same-frame handoff on a
+   *  hero eviction is what keeps the swap primless. */
+  isBound(id: number): boolean {
+    return this.instances.has(id) || this.pending.has(id)
+  }
   /** Rank scratch, reused per frame (hot-loop allocation rule): candidate
    *  ids, their distances, and the resulting rank. The comparator is built
    *  ONCE and reads `rankD2` — (distance, id) ordering, so equal distances

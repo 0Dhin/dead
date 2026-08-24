@@ -5,7 +5,43 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **The crowd tier's seams are cut, and
+**2026-08-24 (latest, branch `dhin`).** **A hundred and fifty-one zombies wore
+skins in four draws.**
+
+ADR 0046 Phase 1 is BUILT, flag-gated behind `?crowdskin` (default OFF until
+the close-range look is judged). `avatar-crowd.ts`: one detached reference
+clone per src, bound through `bindCore` — the same corrections, fit and
+targets the hero tier derives — posed per crowd body through `poseTargets` +
+`humanoid.update()` (no springs), the raw skeleton's world matrices read into
+a palette `DataTexture` row, and the whole crowd drawn as one `InstancedMesh`
+per src with an MToon clone whose `positionNode`/`normalNode` do the palette
+skinning. Rows are STABLE via a slot free-list, because strided bodies are
+not re-posed every frame and a shuffled row would dress one body in another's
+pose; a freshly-seated body poses immediately whatever its stride says.
+
+**Verified live the same day**: `?mode=sandbox&horde=300&crowdskin` drew
+**151 crowd bodies in 4 instanced draws** beside 17 hero clones — the WGSL
+compiled under MToon's `positionNode` override (the design's top-ranked
+unknown, and it held), the poses were genuine retargets mid-stride, no origin
+blob, no vertex explosion. The forced-frame screenshot method from
+docs/performance.md is what made the check possible with the window in use.
+
+The deliberate Phase-1 exclusions, each with its reason in the module header:
+springs (bind drape at crowd distance — eyes), crowd shadows OFF (whether the
+depth path honours `positionNode` is only checkable live, and the failure is
+a giant unskinned blob), retiring corpses (fall back to prims, which already
+dissolve), first person (always hero). `avatar-crowd.test.ts` pins the
+headless half: membership, the palette hips row landing on the pelvis, row
+stability under churn, the hero handoff with no prim flash, and the corpse
+fallback.
+
+**What decides the default:** stand in a horde with `?crowdskin` and look.
+If a crowd body at 10 m passes beside a hero body, the flag flips on and the
+"some zombies stay as prims" era ends — every zombie skinned, at four draws.
+
+---
+
+**2026-08-24 (branch `dhin`).** **The crowd tier's seams are cut, and
 the hero tier did not move a hair.**
 
 ADR 0046's enabling surgery, landed alone so any drift would be attributable:
