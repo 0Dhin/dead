@@ -35,16 +35,54 @@ byte-identical before and after: it takes the thumb-pinned path, untouched.
 True leaves keep identity deliberately — that is where the shoulder-stub lesson
 lives.
 
-Of the six VRMs in the repo, `body.vrm` is the ONLY one without fingers; all
-four zombie skins carry 30 each. So this was the player's own hands and nothing
-else's — and it means the pawn's avatar has no finger articulation at all
-today: the prim's index/middle/thumb bones drive nothing on it. `body-dhin.vrm`
-would articulate them.
+That finger-less rig was the only one of the six VRMs in the repo without
+fingers — all four zombie skins carry 30 each — so this was the player's own
+hands and nothing else's. **The pawn has since been swapped onto the 51-bone
+rig** (the old Mixamo skin kept beside it as `body-alt.vrm`), which both
+articulates its fingers and takes the thumb-pinned path instead. The fix stays
+where it is: `body-alt.vrm`, any Mixamo-derived VRM, and anything loaded through
+`?avatar=` still land on the missing-child branch.
 
 The site's fake VRM had zero-length bones — every node at the origin — so it had
 no bone AXES, and a skeleton with no axes has none to get wrong. It carries the
-shipped rig's real T-pose offsets now, finger-less on purpose, and the wrist
-test fails at 89.99° without the fix.
+shipped rig's real T-pose offsets now, finger-less on purpose (that is the shape
+the wrist test needs), and the wrist test fails at 89.99° without the fix.
+
+**…and then the hands were paddles, for a second reason.** With fingers finally
+present, the bone map drives ONE joint per finger because the prim rig has one
+bone per finger — a VRM has three. The two joints below each knuckle were mapped
+by nothing, and `fingers` on the prim is the middle/ring/little BLOCK, so the
+ring and little had no driver at all. Measured on the new avatar at idle: 39.5°
+at the index knuckle, 44.2° at the middle, **0.0° at all ten other joints**. Two
+bent knuckles and three dead-straight fingers.
+
+Not a missing pose — `HAND_RELAX` has been applied to every prim hand all along.
+The curl existed; it stopped at the knuckle, on the one skeleton with somewhere
+further to go. So each driven knuckle now lends its bend to the joints under it
+(1.0 to the middle joint, 0.6 to the tip; 0.6/0.4 for a thumb, which opposes
+rather than curls), and ring and little take the middle's whole — which is what
+that block already means on the prim. The bend is measured from where the
+retarget RESTS each knuckle, not from identity: a driven knuckle carries both
+skeletons' axis corrections, which is why a straight-fingered idle measures
+39.5° where `HAND_RELAX` asks for 20°, and lending that offset down the finger
+would splay it.
+
+Idle now reads 20/20/12 on the index, 29/29/17 on the middle, ring and little,
+7/5 past the thumb knuckle — a soft curl, and the trigger finger straighter than
+the rest because `HAND_RELAX` says so. The propagation is exactly linear in the
+driver, verified at two different angles (0.35 and 0.5 rad, both landing on
+their authored value to a tenth of a degree), so a pistol grip's 1.32 rad closes
+to 76°/76°/45° — a fist. Local rotations only: three-vrm's normalized→raw copy
+reads them against rest constants captured at setup, so no matrix is maintained
+by hand and the pass rides the avatar's own distance stride.
+
+Every mapped bone on the new avatar now aims within **0.0°** of where the prim
+aims it, soles flat to 0.0°, head level to 0.0°; the fit auto-scales 0.9223× and
+drops the hips 19 cm (its legs are 40.8% of its height against the prim's
+51.7%), leaving 4.4 cm of foot offset that varies by 0.2 cm through a walk — an
+offset, not a slide. What is left is the FACE: the asset ships 17 blendshapes
+(blink, visemes, emotions, look directions) and nothing drives any of them, so
+prims blink and avatars never do.
 
 **The torso tilt was four authority handoffs in one jump.** The upper body
 tilted forward, back, and forward again through a flight. Both air clips CURL
