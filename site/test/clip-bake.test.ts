@@ -21,7 +21,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
  *   CLIP_BAKE_SURVEY=1 npx vitest run site/test/clip-bake.test.ts
  *
  * **THE BANK IS A LIBRARY, NOT A LEFTOVER.** `animlib.glb` holds 116 clips and
- * `clip-table.ts` holds the three a consumer reads; the rest are not dead, they
+ * `clip-table.ts` holds the six a consumer reads; the rest are not dead, they
  * are unbaked.
  * Reaching for one later is a line in `WANTED` and a re-bake — no new tooling,
  * no new format, no decision to re-litigate. That is why the tool takes clip
@@ -85,16 +85,22 @@ import { readFileSync, writeFileSync } from 'node:fs'
  * clip can be watched, judged and compared without shipping it. Promotion is
  * one line here plus a re-bake and a re-stamp.
  *
- * Three of 116. The other 113 are not rejected, they are unbaked: the bank
+ * Six of 116. The other 110 are not rejected, they are unbaked: the bank
  * carries a pistol set, a sword set, emotes, sitting and driving loops, all of
  * which this game plausibly wants later. Nothing here assumes zombies.
  */
 const WANTED = [
   // The swipe, acted out through the muscles (`zombie-brain.ts`).
   'VRM|ZombieScratch@43',
-  // The two authored walks, one per zombie by entity id (`clip-gait.view.ts`).
+  // Locomotion, all read by `clip-gait.view.ts`, all picked per zombie by
+  // entity id — two walks and two runs, so a crowd has four gaits rather than
+  // one and neither of any pair is dead weight.
   'ZombieWalk@32',
   'ZombieWalk2@70',
+  'VRM|JogFwdLoop@22',
+  'VRM|SprintLoop@16',
+  // …and the idle the same body stands in when it has nothing to chase.
+  'VRM|ZombieIdleLoop@32',
 ] as const
 
 /**
