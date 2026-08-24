@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { AnimFlags, DEFAULT_MORPH, DT, LocalSequencer, Registry, SimWorld, box, deriveBodyDims, qIdent } from '@schizo/engine'
-import { AVATARS_SETTING_KEY, AvatarSync, PrimPools, RigRenderer, avatarsEnabled, clipFootPlant, clipOwnsPose, fitGearOffset, libToHumanoid, retargetLibClip, rotationOnlyClip, ZOMBIE_WALK_HYSTERESIS, type VrmLike } from '@schizo/client'
+import { AVATARS_SETTING_KEY, AvatarSync, PrimPools, RigRenderer, avatarsEnabled, fitGearOffset, type VrmLike } from '@schizo/client'
 import { pawnView } from '@schizo/body'
 import { registerAll } from './fixtures'
 
@@ -46,12 +46,41 @@ const makeFakeVrm = (): VrmLike & { updates: number } => {
     ;(parent ? bones.get(parent)! : root).add(node)
     bones.set(name, node)
   }
+  // A RAW skeleton beside the normalized one, because that is the shape the
+  // real thing has and the difference is load-bearing (see the block comment
+  // on `the retarget's writes have to reach the skinned skeleton`). The mesh
+  // is skinned to RAW; `retarget` writes NORMALIZED; `update()` is the only
+  // thing that carries one to the other.
+  const rawBones = new Map<string, THREE.Object3D>()
+  for (const [name, parent] of chain) {
+    const node = new THREE.Object3D()
+    node.name = `raw_${name}`
+    if (name === 'hips') node.position.y = FAKE_HIP_Y
+    ;(parent ? rawBones.get(parent)! : root).add(node)
+    rawBones.set(name, node)
+  }
   const fake = {
     scene: root,
-    humanoid: { getNormalizedBoneNode: (n: string) => bones.get(n) ?? null },
+    humanoid: {
+      getNormalizedBoneNode: (n: string) => bones.get(n) ?? null,
+      getRawBoneNode: (n: string) => rawBones.get(n) ?? null,
+      autoUpdateHumanBones: true,
+    },
     updates: 0,
     update(_dt: number) {
       fake.updates++
+      // three-vrm: "copies pose from normalizedHumanBones to rawHumanBones on
+      // update". The real copy accounts for each bone's rest orientation; this
+      // models the DEPENDENCY rather than the arithmetic, which is what the
+      // tests below are about — whether the write reaches raw at all.
+      if (!fake.humanoid.autoUpdateHumanBones) return
+      for (const [name, node] of bones) {
+        const raw = rawBones.get(name)
+        if (!raw) continue
+        raw.quaternion.copy(node.quaternion)
+        raw.position.copy(node.position)
+      }
+      root.updateMatrixWorld(true)
     },
   }
   return fake
@@ -521,71 +550,22 @@ describe('VRM avatar retarget', () => {
   })
 })
 
-describe('clipOwnsPose', () => {
-  it('the scratch owns the pose only while it plays; the doll owns the crash', () => {
-    expect(clipOwnsPose(0, true, true)).toBe(true) // attack live, upright
-    expect(clipOwnsPose(5, true, true)).toBe(false) // ragdoll cuts the scratch
-    expect(clipOwnsPose(0, false, true)).toBe(false) // no clip bank bound
-    expect(clipOwnsPose(0, true, false)).toBe(false) // procgen owns — not attacking
-  })
-
-  it('plants a hovering stance foot and never pulls through the floor', () => {
-    expect(clipFootPlant(0.25, 0, 0.05)).toBeCloseTo(0.20)
-    expect(clipFootPlant(0.04, 0, 0.05)).toBe(0)
-  })
-
-  it('drops position and scale tracks', () => {
-    const clip = new THREE.AnimationClip('VRM|ZombieIdleLoop@32', 1, [
-      new THREE.VectorKeyframeTrack('hips.position', [0], [0, 0, 0]),
-      new THREE.QuaternionKeyframeTrack('hips.quaternion', [0], [0, 0, 0, 1]),
-      new THREE.VectorKeyframeTrack('hips.scale', [0], [1, 1, 1]),
-    ])
-    const only = rotationOnlyClip(clip)
-    expect(only.tracks).toHaveLength(1)
-    expect(only.tracks[0].name).toBe('hips.quaternion')
-  })
-
-  it('maps blender-vrm raw names onto three-vrm humanoid names', () => {
-    expect(libToHumanoid('hips')).toBe('hips')
-    expect(libToHumanoid('upper_arm.L')).toBe('leftUpperArm')
-    expect(libToHumanoid('upper_armL')).toBe('leftUpperArm')
-    expect(libToHumanoid('upper_leg.R')).toBe('rightUpperLeg')
-    expect(libToHumanoid('root')).toBeNull()
-  })
-
-  it('bakes Mixamo rest to identity (yexzu / three-vrm#1032)', () => {
-    const parent = new THREE.Object3D()
-    const hips = new THREE.Object3D()
-    hips.name = 'hips'
-    parent.add(hips)
-    hips.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI)
-    parent.updateMatrixWorld(true)
-
-    const rest = hips.quaternion.toArray()
-    const bent = hips.quaternion.clone().multiply(
-      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.3),
-    )
-    const clip = new THREE.AnimationClip('VRM|ZombieIdleLoop@32', 1, [
-      new THREE.QuaternionKeyframeTrack('hips.quaternion', [0, 1], [...rest, ...bent.toArray()]),
-    ])
-    const baked = retargetLibClip(clip, parent)
-    expect(baked.tracks).toHaveLength(1)
-    expect(baked.tracks[0].name).toBe('hips.quaternion')
-    const t0 = new THREE.Quaternion().fromArray(baked.tracks[0].values, 0)
-    const t1 = new THREE.Quaternion().fromArray(baked.tracks[0].values, 4)
-    expect(t0.angleTo(new THREE.Quaternion()), 'rest → identity').toBeLessThan(1e-6)
-    expect(t1.angleTo(new THREE.Quaternion()), 'bent is not identity').toBeGreaterThan(0.2)
-    expect(t1.angleTo(new THREE.Quaternion()), 'delta stays a small bend').toBeLessThan(0.4)
-  })
-
-  it('keeps idle/walk from flickering across the speed line', () => {
-    // ATTACK-ONLY era: the mixer no longer drives idle↔walk, but the
-    // documented hysteresis pair stays exported as clip-era calibration.
-    expect(ZOMBIE_WALK_HYSTERESIS.on).toBeGreaterThan(0.3)
-    expect(ZOMBIE_WALK_HYSTERESIS.off).toBeLessThan(0.2)
-    expect(ZOMBIE_WALK_HYSTERESIS.on).toBeGreaterThan(ZOMBIE_WALK_HYSTERESIS.off)
-  })
-})
+/**
+ * The MIXER path's tests went with it (2026-08-23).
+ *
+ * `clipOwnsPose`, `retargetLibClip`, `libToHumanoid`, `rotationOnlyClip`,
+ * `clipFootPlant` and `ZOMBIE_WALK_HYSTERESIS` all served a
+ * `THREE.AnimationMixer` that owned the drawn pose for a clip's duration. It
+ * was unreachable from the day it shipped (its gate required a state only it
+ * set) and is superseded rather than merely deleted: authored motion reaches a
+ * body through the MUSCLES now, where physics can interrupt it, and through
+ * `RigDef.gaitClip`, which blends over the pose instead of seizing it.
+ *
+ * The deletion was attempted once before and reverted after it broke the game.
+ * What made the second attempt safe is directly above this comment: the fake
+ * VRM grew a raw skeleton and the `autoUpdateHumanBones` bridge, so the suite
+ * can finally see the thing that broke.
+ */
 
 /**
  * THE BODIES SWITCH — skinned avatars, or the prim rig underneath them.
@@ -603,6 +583,109 @@ describe('clipOwnsPose', () => {
  * shape prevents is a switch that only works one way, which reads as "the
  * toggle is broken" the second time anybody touches it.
  */
+/**
+ * THE RETARGET'S WRITES HAVE TO REACH THE SKINNED SKELETON.
+ *
+ * This is the coverage hole that let a broken build past 1,110 green tests.
+ *
+ * A VRM carries TWO skeletons. `retarget` poses the NORMALIZED bones — that is
+ * what `bind` collects into `inst.targets`
+ * (`vrm.humanoid.getNormalizedBoneNode`). The mesh is skinned to the RAW ones.
+ * The only thing joining them is `autoUpdateHumanBones`, which three-vrm
+ * documents as "copies pose from normalizedHumanBones to rawHumanBones on
+ * update". Turn it off and every write still happens, every assertion about
+ * normalized bones still passes, and the character freezes in its bind pose at
+ * the world origin while `replacedEntities` hides the prim body underneath it.
+ *
+ * That is exactly what shipped, and the suite could not see it: the fake VRM
+ * had no raw bones and no flag, so `!== undefined` was false and the branch
+ * never ran headlessly. Verified against the live game before writing this —
+ * raw `hips` and `Normalized_hips` are distinct nodes, the flag is `true`, and
+ * all 23 targets are normalized.
+ */
+describe('the retarget\'s writes have to reach the skinned skeleton', () => {
+  /** Boot a world with one bound avatar, using this file's own idiom. */
+  const bound = async (): Promise<{
+    world: SimWorld; rig: RigRenderer; avatars: AvatarSync
+    fake: ReturnType<typeof makeFakeVrm>; pawn: number
+  }> => {
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    const fake = makeFakeVrm()
+    const avatars = new AvatarSync(scene, views, rig, async () => fake)
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    // OFF THE ORIGIN, deliberately. A VRM whose bones are never driven sits at
+    // the world origin in its bind pose, so a pawn spawned at 0,0 makes
+    // "tracking the body" and "frozen at bind" the same answer in plan — the
+    // assertion below would pass either way, which is how a vacuous test looks.
+    const pawn = seq.spawn('pawn', [2.5, 3, -1.5], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    for (let t = 0; t < 60; t++) {
+      world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null)
+    }
+    await new Promise((r) => setTimeout(r, 0)) // let the fake "load" resolve
+    world.step(); rig.frame(world, 1, DT); avatars.frame(world, DT, null)
+    return { world, rig, avatars, fake, pawn }
+  }
+
+  it('drives the RAW bones, not just the normalized ones it writes', async () => {
+    const { rig, fake, pawn } = await bound()
+    expect(rig.replacedEntities.has(pawn), 'the avatar is actually bound').toBe(true)
+
+    // The same invariant the normalized test above asserts, read off the RAW
+    // skeleton instead — because raw is what the mesh is skinned to, and raw is
+    // what stayed in its bind pose when the bridge went down.
+    const pelvis = rig.boneWorldOf(pawn)!.get('pelvis')!
+    const want = new THREE.Vector3().setFromMatrixPosition(pelvis)
+    const got = fake.humanoid.getRawBoneNode!('hips')!.getWorldPosition(new THREE.Vector3())
+    expect(Math.hypot(got.x - want.x, got.z - want.z), 'raw hips track the pelvis in plan')
+      .toBeLessThan(0.01)
+  })
+
+  it('leaves autoUpdateHumanBones ON, because it is the only bridge', async () => {
+    // The single assertion that would have caught the shipped bug outright:
+    // `retarget` writes normalized, and nothing else copies normalized to raw.
+    const { fake } = await bound()
+    expect(fake.humanoid.autoUpdateHumanBones, 'the bridge must be up').toBe(true)
+  })
+
+  it('…and with the bridge down the mesh freezes — the failure itself, pinned', async () => {
+    // Proves the two above are not vacuous. Holding the flag off every frame
+    // stands in for the code that set it wrong, and reproduces exactly what a
+    // player saw: a body frozen in its bind pose while the prim underneath it
+    // stays hidden.
+    const { world, rig, avatars, fake, pawn } = await bound()
+    // Hold the flag off every frame, standing in for the code that set it wrong.
+    // Move the body well away from where it was bound so "frozen" and "tracking"
+    // cannot be confused.
+    for (let t = 0; t < 60; t++) {
+      world.step(); rig.frame(world, 1, DT)
+      fake.humanoid.autoUpdateHumanBones = false
+      avatars.frame(world, DT, null)
+      fake.humanoid.autoUpdateHumanBones = false
+    }
+    const pelvis = rig.boneWorldOf(pawn)!.get('pelvis')!
+    const want = new THREE.Vector3().setFromMatrixPosition(pelvis)
+    const got = fake.humanoid.getRawBoneNode!('hips')!.getWorldPosition(new THREE.Vector3())
+    // The normalized bones ARE being written — the retarget ran all along.
+    const norm = fake.humanoid.getNormalizedBoneNode('hips')!.getWorldPosition(new THREE.Vector3())
+    expect(Math.hypot(norm.x - want.x, norm.z - want.z), 'the retarget still ran')
+      .toBeLessThan(0.01)
+    // …and none of it reached the skeleton the mesh actually uses.
+    expect(Math.abs(got.y - want.y), 'bridge down ⇒ the skinned skeleton is frozen')
+      .toBeGreaterThan(0.05)
+  })
+})
+
 describe('the bodies switch', () => {
   const KEY = `schizo.setting.${AVATARS_SETTING_KEY}`
   let store: Map<string, string>
