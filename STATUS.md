@@ -5,7 +5,87 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-23 (latest, branch `dhin`).** **Authored motion reaches a body
+**2026-08-24 (latest, branch `dhin`).** **Two jump bugs, one shape: a pose
+handed between two owners who disagree.** One was in the framework (the foot
+IK's swing memory), one in content (the jump clips' torso authority). Neither
+was visible to a test until the thing each actually breaks was measured.
+
+**The torso tilt was four authority handoffs in one jump.** The upper body
+tilted forward, back, and forward again through a flight. Both air clips CURL
+the torso forward (chest −0.29 to −0.37 rad) while the procedural air pose
+leans it BACK (+0.14 at a running jump, where the stride leap owns it) — so
+every fade of clip authority swung the torso across that gap, and there were
+four: in at launch, out at the apex (which was "deliberately nobody's"), in for
+the fall, out again as the fall sped up. Measured on the shipped pawn, the
+drawn back line made arcs of **+9.9°, −21.3°, +19.2°** inside one jump, and a
+drop from height rocked 20° back mid-fall with nothing physical under it.
+
+`content/pawn/pose-clips.view.ts` now gives the torso ONE owner from launch to
+touchdown — the takeoff gather crossfading into the falling hold across the
+apex (the two poses are 0.08 rad apart at the seam), with the second blend's
+weight compensated so the procedural share stays at exactly 1 − AIR_AUTHORITY
+right through the handover. The fast-fall release is gone: it was written to
+hand back the landing reach — legs down, arms out — and the call it guards sets
+`legW: 0, armW: 0`, so all it could actually release was the torso. The apex
+still belongs to the procedural tuck for the LEGS and ARMS, which is where that
+beat's value was; nothing had to be switched off for it. Same jump now: **one
+arc, +12.1°**, and a fall holds its back still (< 4° of travel through the
+middle of a drop, against ~20°).
+
+This is the ARMS lesson already in that file — clip arms made four reversals a
+jump, so the arms went to one owner — applied to the other bone group. The
+goldens did not move, because content's `poseClip` rides on top of the pipeline
+they pin. `site/test/pawn-landing.test.ts` grew three tests: the torso's
+authority is CONSTANT across the flight (measured by influence, not by pose),
+the apex still hands the legs and arms over, and — on a real timeline with the
+live pawn — a flight makes at most two torso arcs and a fall holds still.
+
+**The landing leg-kick was the foot IK remembering a swing from before the
+jump.**
+
+Land from a height or at speed and one leg would sometimes shoot out straight
+and hold there for a fifth of a second. The foot IK's swing memory — `lift`
+(where the foot left the ground) and `swingFrom` (where in the gait cycle it
+left) — outlived the stretch where the IK is switched OFF: rig.ts's `wantIK`
+reset clears `planted`/`hasTarget` and nothing else. So the first grounded
+frame resumed a swing that had ended before the jump, toward a world point the
+body had since flown metres away from — and when `swingFrom` landed ahead of
+the cycle position, the swing's smoothstep went NEGATIVE and extrapolated the
+target away from the ground instead of interpolating to it. `solveTwoBone`
+clamps an unreachable target, so what drew was a locked leg pointing at
+nothing. A fresh foot now restarts its swing from the last drawn ankle
+(`rig/foot-ik.ts`): a real position, no raycast, and `s` starts at 0, so the
+first IK target IS the pose the air left behind.
+
+Measured over 144 landings (3 speeds × 24 heights × 2 phase offsets), worst
+foot target past the leg's own reach: **2.223 m mean / 8.740 m max / 96 of 144
+over half a metre → 0.082 m mean / 0.408 m max / none over half a metre.** A
+healthy running stride asks for 0.085 m. `landing-reach.test.ts` pins it, and
+asserts on the TARGET because the clamp means a leg flung 8 m and a leg at the
+end of a stride draw the same locked knee. Four goldens moved and were
+re-baselined — leg bones only, and only at the beats just after the body comes
+back to the ground (`landed`, the vault exit, the wallrun's t220, the mantle's
+t430/470); everything airborne or steady is byte-identical.
+
+**Neither has been looked at on real hardware.** Every number above is
+headless, and a jump is a feel question — `jump arc` and `hard land` in
+`/studio/anim/` are the beats. Two known residuals, both a different mechanism
+from what was fixed:
+
+- The remaining +12.1° torso arc is the AUTHORED leap: the push-off extends the
+  body (`jumpStart` runs upright at p≈0.05–0.1) before it gathers forward. If
+  that still reads as a rock rather than as effort, the lever is
+  `ASCENT_CLIP_P0` — enter the arc at the extension instead of at the crouch —
+  and it is a feel call, not a bug.
+- A plant made at the very start of a gait cycle by a body already at full
+  speed runs out of reach within four frames, and the early release's swing
+  takes most of a cycle to catch up: a trailing straight leg, 0.41 m of
+  over-reach on the fastest drops (2 landings in 144). That is the release
+  curve's business, not the swing memory's.
+
+---
+
+**2026-08-23 (branch `dhin`).** **Authored motion reaches a body
 through the muscles, and there is a tool for looking at it.**
 
 **The bake keeps the bind pose.** A clip track holds a bone's absolute local
