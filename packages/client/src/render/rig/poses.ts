@@ -259,7 +259,14 @@ export function idleTargets(
   // drawn chest, which the pelvis carries. Measured, a 5.5 cm ride under an
   // aimed pistol put the gun 0.119 m from the eye against a 0.1 budget — the
   // sights drifting off the line as the body leaned.
-  const sway = stance * settling * (1 - inst.aimBlend)
+  //
+  // The ease runs from the OTHER HIP, not from centre. `settling` restarts at 0
+  // each cycle while `stance` flips, so `stance * settling` snapped the pelvis
+  // from fully shifted to centre in a single frame and then eased out to the
+  // far side — a 5.5 cm jump every 7.6 s, which measured as a 317°/s spike in
+  // the thigh the leg IK solved around it. Reported as "the transition is harsh
+  // and all of a sudden", and blamed on the idle clips, which were innocent.
+  const sway = stance * (2 * settling - 1) * (1 - inst.aimBlend)
   const fidget = Math.sin(inst.idle * 0.171 + 2.1)
   // Idle break: a 0→1→0 envelope over the break clock; the kind picks the move.
   const bp = inst.idleBreak.t >= 0 ? Math.sin(inst.idleBreak.t * Math.PI) : 0

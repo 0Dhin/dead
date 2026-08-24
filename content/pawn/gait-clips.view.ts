@@ -86,10 +86,18 @@ const RUN = { clip: CLIPS.sprintLoop!, strikeP: 0.27 }
 const RUN_IN = 1.5
 const RUN_FULL = 3
 
-/** Below this the body is standing rather than travelling, and the procedural
- *  idle (breathing, weight shifts, three kinds of idle break) owns the pose.
- *  Matches the rig's own idle threshold. */
+/**
+ * Where a body stops standing and starts travelling.
+ *
+ * A BAND rather than a line. The rig's own idle threshold is 0.25 m/s, and
+ * hanging both stances off it as a hard `>` meant the standing posture switched
+ * off and the walk switched on inside one frame at a walking pace — two
+ * different poses swapped, with only the driver's per-bone ease between them.
+ * Crossfading over the first metre of travel costs nothing and means a body
+ * easing into a walk eases out of its stance at the same time.
+ */
 const MOVE_SPEED = 0.25
+const MOVE_FULL = 1.2
 
 /**
  * How much of the moving pose the clips take at their best, and where that
@@ -309,20 +317,24 @@ export function applyGroundClips(t: Angles, c: PoseClipCtx, landing = 0): void {
   // one chest twice — which compounds rather than blends, and is how you get
   // two authored poses arguing over the same bone.
   const upright = 1 - c.crouch
-  if (c.speed > MOVE_SPEED && upright > 0.01) {
+  // How much of the body is travelling rather than standing — the axis the
+  // stance and the gait hand over on, so neither can be on while the other is
+  // fully on.
+  const travelling = band(c.speed, MOVE_SPEED, MOVE_FULL)
+  if (travelling > 0.001 && upright > 0.01) {
     // Both clips, crossfaded — they write the same euler targets, so a body
     // picking up speed eases out of its walk rather than snapping.
     const rb = band(c.speed, RUN_IN, RUN_FULL)
-    const w = free * upright * GAIT_MAX * (1 - band(c.speed, FADE_IN, FADE_OUT))
+    const w = free * upright * travelling * GAIT_MAX * (1 - band(c.speed, FADE_IN, FADE_OUT))
     applyGaitClip(t, WALK.clip, WALK.strikeP, c.phase, w * (1 - rb))
     applyGaitClip(t, RUN.clip, RUN.strikeP, c.phase, w * rb)
   }
   // Standing still, upright: the postures. A crouched body has its own stance
   // below and a moving one has the gait above, so this is the one that is left.
-  if (c.speed <= MOVE_SPEED && c.crouch <= 0.01) {
+  if (travelling < 0.999 && c.crouch <= 0.01) {
     // …and it gives way to a LANDING, which is a reaction that wants the
     // procedural absorb underneath it rather than a posture.
-    applyIdlePosture(t, c, free * IDLE_AUTHORITY * (1 - landing))
+    applyIdlePosture(t, c, free * (1 - travelling) * IDLE_AUTHORITY * (1 - landing))
   }
   if (c.crouch > 0.01) {
     const moving = band(c.speed, MOVE_SPEED, RUN_FULL)

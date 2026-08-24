@@ -266,6 +266,8 @@ export interface RigInst {
   /** Metres of clear air below the body centre, Infinity past the probe.
    *  Published to content as `PoseClipCtx.groundDist`. */
   groundDist: number
+  /** The eased reach-backstop drop (m) — see `foot-ik.ts`. */
+  drop: number
   groundAge: number
   /** Seconds banked by distance-LOD frames this rig SKIPPED, handed to the
    *  next real pose as part of its `dt`. Every time-integrated quantity in
@@ -428,7 +430,7 @@ export function mkRigInst(
 ): RigInst {
   return {
     ent, rig, body, order, vids, boneWorld, posed: false, lodDt: 0,
-    far: false, lod: 0, lodD2: 0, groundedCache: true, groundAge: 0, groundDist: Infinity, squash: {},
+    far: false, lod: 0, lodD2: 0, groundedCache: true, groundAge: 0, groundDist: Infinity, drop: 0, squash: {},
     angles: {}, phase: 0, sig: GAIT_PLAIN, idle: 0, prevYaw: 0, yawRate: 0, svx: 0, svz: 0, phx: 0, phz: 0,
     nextBlink: 1 + Math.random() * 3, hoverTime: 0,
     land: { clock: 99, sev: 0, plantBlend: 0 },

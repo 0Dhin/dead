@@ -1422,6 +1422,11 @@ export class RigRenderer {
     const bank =
       Math.max(-0.35, Math.min(0.35, inst.yawRate * BANK + pathLead * BANK_LEAD)) *
       Math.min(1, speed / WALK_REF)
+    // Not standing until the idle says so — every branch below that is not the
+    // standing idle leaves it cleared, so `stance` means what its doc says and a
+    // body settling out of a vault or a seat gets a fresh transfer rather than
+    // resuming a stale one.
+    inst.stance = 0
     if (ragdolling) {
       // The write-out blend owns every TRACKED bone. The rest (neck, hands,
       // plus whatever the doll has no part for) get an explicit LIMP target
@@ -1452,7 +1457,6 @@ export class RigRenderer {
     } else if (airborne) {
       airTargets(t, inst, vy, speed, fwdFrac, latFrac, launchF, bank)
     } else if (speed > 0.25) {
-      inst.stance = 0
       gaitTargets(t, tune, inst.phase, swing, swingN, fwdFrac, latFrac, runFrac, sprintFrac, landF, bank, inst.sig)
     } else {
       const idle = idleTargets(t, inst, landF)

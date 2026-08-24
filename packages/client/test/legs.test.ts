@@ -6,8 +6,10 @@ import type { PoseClipSource } from '../src/def'
 import { fixturePack } from './fixture-pack'
 
 /**
- * THE LEGS OF A BODY THE FOOT IK IS DRIVING — two properties, both invisible in
- * a screenshot and both reported as "the legs look wrong".
+ * THE LEGS OF A BODY THE FOOT IK IS DRIVING — three properties, none of them
+ * visible in a screenshot, all three reported as the animation looking wrong:
+ * a leg twisted about its own axis, a body that never shifts its weight, and a
+ * pelvis that pops the frame a foot leaves or meets the ground.
  *
  * ── A LEG THE FOOT IK IS PLANTING IS THE IK'S WHOLE LEG ───────────────────
  *
@@ -159,6 +161,43 @@ describe('the idle stands on one hip at a time', () => {
     const { sway } = await stand(30)
     expect(sway, 'the pelvis genuinely transfers').toBeGreaterThan(0.08)
     expect(sway, '…without riding past the foot it stands on').toBeLessThan(0.16)
+  })
+
+  it('never jumps the pelvis when a foot lifts', async () => {
+    // The reach backstop's drop is computed from PLANTED feet, so the frame a
+    // foot leaves the ground its requirement vanishes and the pelvis teleports
+    // up — measured at 8 mm in one frame on a standing body re-placing a foot,
+    // which pops the whole body and reads as the animation snapping. Sinking
+    // stays instant (a planted foot needs its reach on the frame it needs it);
+    // only the release is eased, which can never leave a foot short.
+    const pack = fixturePack()
+    const still: Scenario = {
+      name: 'stand',
+      group: 'Ground',
+      ticks: 2400,
+      input: () => neutralInput(),
+    }
+    const stage = await buildStage(still, new THREE.Scene(), pack)
+    const p = new THREE.Vector3()
+    let worst = 0
+    let prev: number | null = null
+    for (let t = 0; t <= 2400; t++) {
+      stage.stepOne(t)
+      const bones = stage.rig.boneWorldOf(stage.pawnId)
+      if (!bones || t < 120) continue
+      p.setFromMatrixPosition(bones.get('pelvis')!)
+      if (prev !== null) worst = Math.max(worst, Math.abs(p.y - prev))
+      prev = p.y
+    }
+    stage.dispose()
+    // The budget is set against what the body does naturally: the weight shift
+    // moves the pelvis 0.9 mm in a frame at its fastest, and the pop this
+    // replaced was 8 mm. It does not go to zero, and the reason is structural —
+    // the hip sits about 4.5 cm above what the leg can reach, so the backstop is
+    // engaged the whole time a body stands and every re-plant necessarily
+    // changes it. What is left is a two-frame settle (2.2 mm then 3.1), which is
+    // a body taking up slack rather than teleporting.
+    expect(worst * 1000, 'mm of pelvis movement in a single frame').toBeLessThan(4)
   })
 
   it('lets the freed foot re-place itself, occasionally', async () => {

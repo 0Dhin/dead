@@ -143,6 +143,13 @@ export const CLEARANCE = 0.05 // base swing-arc foot clearance (m)
 export const PLANT_RAY = 1.6 // ground probe below the hip for plants
 export const IDLE_STEP_DIST = 0.26 // planted foot this far from home → take a step
 export const IDLE_STEP_TIME = 0.24 // idle repositioning step duration (s)
+/** How fast the pelvis TAKES a reach drop a newly planted foot needs, and how
+ *  slowly it gives one back once nothing does (ease rates). Taking is the
+ *  hurried one: lagging it leaves a leg a few millimetres over-extended for a
+ *  frame, while lagging the release only ever leaves the pelvis lower than
+ *  anything asked for. */
+export const DROP_TAKE = 30
+export const DROP_RELEASE = 12
 // Foot-plant robustness (these fix the legs "going crazy" near walls/objects and
 // while carrying). Each is disabled by setting it out of range: FOOT_MAX_RISE
 // huge → never reject a hit; BRACE_LEG_GATE > 1 → never clamp the swing.

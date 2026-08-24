@@ -5,7 +5,58 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-26, later (latest, branch `dhin`).** **The standing idle stands on
+**2026-08-26, later still (latest, branch `dhin`).** **The harsh idle
+transition was not the clips.**
+
+Reported as the idle clip changing "all of a sudden". Measured instead of
+believed, and the clips were innocent — the crossfade is 2.5 s and moves at
+22°/s. What the trace found was a one-frame pop of **317°/s in the thigh**,
+every 7.6 s, exactly on the weight-shift wrap.
+
+**Three discontinuities, each found by measuring the frame it happened on.**
+
+1. THE TRANSFER EASED FROM CENTRE. `settling` restarts at 0 each cycle while
+   `stance` flips, so `stance * settling` snapped the pelvis from fully shifted
+   to centre in one frame and then eased to the far side. It runs from the OTHER
+   HIP now (`stance * (2 * settling − 1)`), which is continuous at the wrap by
+   construction. 317°/s → 180.
+2. THE PELVIS POPPED WHEN A FOOT LEFT THE GROUND. The reach backstop's `drop` is
+   computed from PLANTED feet, so the frame a foot lifts its requirement
+   vanishes: 8 mm of pelvis in one frame, and 4 mm back as it landed. Eased
+   now — quickly on the way down, gently back — which can only ever leave the
+   pelvis lower than the reach demanded, never a foot short of the floor.
+3. …AND THE TWO USES OF `drop` HAD TO AGREE. It sinks the pelvis and the leg
+   solve adds it back to the target; easing one and not the other is the pelvis
+   moving under a leg that did not expect it. That was a bug introduced and
+   caught inside the same hour, by the thigh still popping 2.8° after the pelvis
+   was smooth.
+
+Standing now: the worst single-frame motion is **157°/s**, which is a foot
+mid-adjust — five times gentler than a walk stride (750–1050°/s) — and the
+median across a run is 0.8°/s. The pelvis's largest single-frame move is 3.1 mm
+against the 8 mm pop it replaced. It does not reach zero and the reason is
+structural: the hip sits ~4.5 cm above what the leg can reach, so the backstop
+is engaged the whole time a body stands and every re-plant necessarily changes
+it.
+
+**And the stances now hand over on a band rather than a line.** The standing
+posture and the gait clips both hung off the rig's 0.25 m/s idle threshold as a
+hard `>`, so two different poses swapped inside one frame at a walking pace.
+They crossfade over the first metre of travel instead.
+
+The goldens moved **digest-only** — every sampled value inside the 4-decimal
+contract — twice over, so the eased drop is invisible in a walk and only fixes
+the idle.
+
+**Cleanup found while here:** `inst.stance` is cleared before the pose dispatch
+rather than in the walking branch alone, so it means what its doc says for a
+body that is seated, ragdolling or mid-vault too.
+
+**Not looked at on real hardware.**
+
+---
+
+**2026-08-26, later (branch `dhin`).** **The standing idle stands on
 one hip at a time, and changes its mind about what to do with its arms.**
 
 Measured first. Over 30 s of standing the whole body moved inside a 7° envelope

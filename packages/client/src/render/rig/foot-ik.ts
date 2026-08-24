@@ -1,9 +1,9 @@
-import type { SimWorld } from '@schizo/engine'
+import { ease, type SimWorld } from '@schizo/engine'
 import { blendAngle, solveTwoBone } from './ik'
 import type { PoseCtx } from './ctx'
 import type { RigInst } from './types'
 import {
-  ANKLE_H, BRACE_LEG_GATE, CLEARANCE, HEEL_UP, IDLE_STEP_DIST, IDLE_STEP_TIME,
+  ANKLE_H, BRACE_LEG_GATE, CLEARANCE, DROP_RELEASE, DROP_TAKE, HEEL_UP, IDLE_STEP_DIST, IDLE_STEP_TIME,
   MIDLINE_FOOT, PLANT_RAY, ROCKER_HEEL, ROCKER_TOE, RUN_LIFT, RUN_SINK, RUN_TUCK, SPREAD_MAX,
   STANCE_ADJUST_CHANCE, STANCE_RUN, STANCE_WALK, STRAFE_LIFT, STRAFE_SWAY, TOE_OFF, WALK_REF, WALK_SINK,
   fract,
@@ -272,6 +272,26 @@ export function footPlant(
     }
   }
 
+  // …EASED, quickly down and gently back.
+  //
+  // `drop` is computed from PLANTED feet only, so it steps whenever a foot
+  // leaves or meets the ground: measured on a standing body re-placing a foot,
+  // 8 mm of pelvis in one frame as the foot lifted and 4 mm back as it landed,
+  // which pops the whole body. Both are the requirement changing all at once
+  // rather than the body doing anything.
+  //
+  // TAKEN faster than it is given back: a foot that has just planted wants its
+  // reach promptly, and lagging that side leaves the leg a few millimetres
+  // over-extended for a frame or two — the solve clamps and the foot floats by
+  // that much, which is 4 mm and invisible. Releasing can be lazier still,
+  // since a pelvis lower than the reach demanded is never a foot off the floor.
+  //
+  // Assigned back, because `drop` is used TWICE and the two must agree: the
+  // pelvis sinks by it here, and the leg solve below adds it back to the target
+  // so the foot stays where it was. Easing one and not the other is the pelvis
+  // moving under a leg that did not expect it.
+  drop = ease(inst.drop, drop, dt, drop > inst.drop ? DROP_TAKE : DROP_RELEASE)
+  inst.drop = drop
   bobY -= drop
 
   for (const side of ['L', 'R'] as const) {
