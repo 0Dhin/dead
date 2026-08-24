@@ -28,3 +28,9 @@ site/public/*.vrm
 *.blend
 *.blend1
 IDEA.md
+
+# The clip SURVEY table (CLIP_BAKE_SURVEY=1) — all 116 clips, for looking at
+# in the studio. Deliberately not committed and deliberately not in content/:
+# content is sim domain and in the CONTENT stamp, so a clip nothing imports
+# would weight the stamp forever. Ship what a consumer reads; survey the rest.
+site/studio/**/*.gen.ts
