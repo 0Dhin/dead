@@ -1,8 +1,9 @@
 import * as THREE from 'three'
-import { deriveBodyDims, type SimWorld } from '@schizo/engine'
+import { deriveBodyDims, type EntityInst, type SimWorld } from '@schizo/engine'
 import { attribute, int, ivec2, mat4, normalGeometry, positionGeometry, textureLoad, vec4 } from 'three/tsl'
 import type { Views } from '../def'
 import {
+  avatarsEnabled,
   bindCore,
   DEFAULT_VRM_BONE_MAP,
   poseTargets,
@@ -143,9 +144,8 @@ interface JointStep {
 
 interface KjProgram {
   joints: JointStep[]
-  /** Per driver: the fy bone whose posed world matrix feeds it, and the
-   *  bind's correction constant (folded into each joint's K already — kept
-   *  here only for naming the fy source). */
+  /** Per driver: the fy bone whose posed world matrix feeds it. (The bind's
+   *  correction constant is already folded into each joint's K.) */
   drivers: { fyName: string }[]
   /** The driver whose matrix also positions the hips. */
   hipsDriver: number
@@ -362,6 +362,8 @@ export class AvatarCrowd {
       meshes.push(inst)
     }
 
+    const kj = buildKjProgram(ref, core, skin, skeleton.bones)
+    if (!kj) console.warn(`crowd ${defName}: VRM refused the K_j fold — reference-clone pose path (slower)`)
     this.groups.set(defName, {
       src: skin.src,
       ref,
@@ -379,11 +381,8 @@ export class AvatarCrowd {
       rowOf: new Map(),
       freeRows: Array.from({ length: CROWD_CAP }, (_, i) => CROWD_CAP - 1 - i),
       rowIndex,
-      kj: buildKjProgram(ref, core, skin, skeleton.bones),
+      kj,
     })
-    if (!this.groups.get(defName)!.kj) {
-      console.warn(`crowd ${defName}: VRM refused the K_j fold — reference-clone pose path (slower)`)
-    }
     this.building.delete(defName)
   }
 
@@ -399,6 +398,11 @@ export class AvatarCrowd {
   frame(world: SimWorld, isHero: (id: number) => boolean): void {
     this.frameNo++
     this.dressed.clear()
+    // The gfx.avatars setting, polled per frame like the hero tier's own
+    // gate: with 'Prims' chosen, eligibility is EMPTY, so every dressed body
+    // departs through the ordinary exit overlap and the prims come back
+    // gap-free — the same machinery, not a second teardown path.
+    const on = avatarsEnabled()
     for (const [defName, group] of this.groups) {
       // ── Eligibility, then NEAREST-cap. Selection must be by distance, not
       // entity-map order: over the cap, map order churns membership as ids
@@ -407,17 +411,18 @@ export class AvatarCrowd {
       const members = this.members
       members.length = 0
       this.rankD2.clear()
-      for (const ent of world.entities.values()) {
-        if (ent.defName !== defName) continue
-        if (isHero(ent.id)) continue
-        // A retiring corpse falls back to prims, which already dissolve.
-        if (((ent.state as { gone?: number }).gone ?? 0) > 0) continue
-        const d2 = this.rig.lodDist2Of(ent.id)
-        if (d2 > CROWD_MAX_D2) continue
-        if (this.rig.boneWorldOf(ent.id) === null) continue
-        members.push(ent.id)
-        this.rankD2.set(ent.id, d2)
-      }
+      if (on)
+        for (const ent of world.entities.values()) {
+          if (ent.defName !== defName) continue
+          if (isHero(ent.id)) continue
+          // A retiring corpse falls back to prims, which already dissolve.
+          if (((ent.state as { gone?: number }).gone ?? 0) > 0) continue
+          const d2 = this.rig.lodDist2Of(ent.id)
+          if (d2 > CROWD_MAX_D2) continue
+          if (this.rig.boneWorldOf(ent.id) === null) continue
+          members.push(ent.id)
+          this.rankD2.set(ent.id, d2)
+        }
       if (members.length > this.cap) {
         members.sort(this.rankCmp)
         members.length = this.cap
@@ -472,14 +477,10 @@ export class AvatarCrowd {
         const bones = ent && this.rig.boneWorldOf(id)
         if (!ent || !bones) continue
 
-        // Per-body fit off the reference: uniform-morph exact ratios.
-        const dims = deriveBodyDims(ent.morph)
-        const k = dims.capsuleHeight / group.refHeight
-        const s = group.refScale * k
-        const hipLift = group.refHip * k * (1 - this.rig.ragdollBlendOf(id))
+        this.fitOf(group, ent)
         const base = group.rowOf.get(id)! * group.bones.length * 16
-        if (group.kj) this.poseRowKj(group, group.kj, bones, s, hipLift, base, group.palette)
-        else this.poseRowReference(group, bones, s, hipLift, base, group.palette)
+        if (group.kj) this.poseRowKj(group, group.kj, bones, this.fit.s, this.fit.hipLift, base, group.palette)
+        else this.poseRowReference(group, bones, this.fit.s, this.fit.hipLift, base, group.palette)
         dirty = true
       }
       // The exit-overlap draws: departing bodies (unless the hero took them —
@@ -501,14 +502,27 @@ export class AvatarCrowd {
       for (const m of group.meshes) m.count = draw
     }
 
-    // Lazily build a group the first time an eligible body appears.
-    for (const ent of world.entities.values()) {
-      const view = this.views[ent.defName]
-      if (!view?.avatar || !view.rig) continue
-      if (this.groups.has(ent.defName) || this.building.has(ent.defName)) continue
-      this.building.add(ent.defName)
-      void this.build(ent.defName, world, ent.id)
-    }
+    // Lazily build a group the first time an eligible body appears — not
+    // while the setting says prims, so 'Prims' from boot never parses a VRM.
+    if (on)
+      for (const ent of world.entities.values()) {
+        const view = this.views[ent.defName]
+        if (!view?.avatar || !view.rig) continue
+        if (this.groups.has(ent.defName) || this.building.has(ent.defName)) continue
+        this.building.add(ent.defName)
+        void this.build(ent.defName, world, ent.id)
+      }
+  }
+
+  /** Per-body fit off the reference — uniform-morph exact ratios. ONE
+   *  definition, shared by the shipping pose and `parityProbe`: the gate must
+   *  measure exactly the fit that ships. Writes the reusable scratch (hot
+   *  loop — no per-body object). */
+  private readonly fit = { s: 0, hipLift: 0 }
+  private fitOf(group: CrowdGroup, ent: EntityInst): void {
+    const k = deriveBodyDims(ent.morph).capsuleHeight / group.refHeight
+    this.fit.s = group.refScale * k
+    this.fit.hipLift = group.refHip * k * (1 - this.rig.ragdollBlendOf(ent.id))
   }
 
   /** One palette row by K_j pure math — no Object3D is touched. `s` is the
@@ -595,15 +609,12 @@ export class AvatarCrowd {
       const ent = world.entities.get(id)
       const bones = ent && this.rig.boneWorldOf(id)
       if (!ent || !bones) return null
-      const dims = deriveBodyDims(ent.morph)
-      const k = dims.capsuleHeight / group.refHeight
-      const s = group.refScale * k
-      const hipLift = group.refHip * k * (1 - this.rig.ragdollBlendOf(id))
+      this.fitOf(group, ent)
       const n = group.bones.length * 16
       const kjOut = new Float32Array(n)
       const refOut = new Float32Array(n)
-      this.poseRowKj(group, group.kj, bones, s, hipLift, 0, kjOut)
-      this.poseRowReference(group, bones, s, hipLift, 0, refOut)
+      this.poseRowKj(group, group.kj, bones, this.fit.s, this.fit.hipLift, 0, kjOut)
+      this.poseRowReference(group, bones, this.fit.s, this.fit.hipLift, 0, refOut)
       let worst = 0
       for (let i = 0; i < n; i++) {
         const d = Math.abs(kjOut[i]! - refOut[i]!)

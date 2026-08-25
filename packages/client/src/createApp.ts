@@ -121,17 +121,19 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const lamps = new LampSync(pools, views, view.scene)
   const models = new ModelSync(view.scene, views, pools)
   const avatars = new AvatarSync(view.scene, views, rig)
-  // ?crowdskin — THE CROWD TIER (ADR 0046), flag-gated until its look has
-  // been judged live: every zombie past the hero budget wears the shared
-  // instanced skin instead of prims. Render-only, legal in a match.
-  const crowd = new URLSearchParams(location.search).has('crowdskin')
+  // THE CROWD TIER (ADR 0046) — every zombie past the hero budget wears the
+  // shared instanced skin instead of prims. Render-only, legal in a match.
+  // Default ON since 2026-08-25: the perf case closed (K_j) and the look
+  // passed its live judging. `?crowdskin=off` keeps the prim A/B; the
+  // gfx.avatars setting is honoured inside `AvatarCrowd.frame` itself.
+  const crowd = new URLSearchParams(location.search).get('crowdskin') !== 'off'
     ? new AvatarCrowd(view.scene, views, rig, defaultLoader)
     : null
   /** Hoisted: `crowd.frame` runs per rAF and a fresh closure there is the
    *  allocation habit the hot loops ban. BOUND-only by contract — see the
    *  blink-of-nothing note on `AvatarCrowd.frame`. */
   const heroBound = (id: number): boolean => avatars.isBound(id)
-  if (crowd) console.log('[schizo] crowd skinning: ON (?crowdskin)')
+  if (!crowd) console.log('[schizo] crowd skinning: OFF (?crowdskin=off)')
   const audio = new AudioSync(views, view.camera)
   const spins = new SpinSync(pools, views)
   const wheels = new WheelSync(pools, views)
@@ -833,8 +835,8 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     online,
     rig,
     avatars,
-    // ?crowdskin only — `crowd.parityProbe(__schizo.world, id)` is ADR 0046's
-    // live gate: K_j vs the reference clone, on a real VRM, on real hardware.
+    // Null only under ?crowdskin=off — `crowd.parityProbe(__schizo.world, id)`
+    // is ADR 0046's live gate: K_j vs the reference clone, on real hardware.
     crowd,
     models,
     audio,

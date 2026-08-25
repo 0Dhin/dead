@@ -402,12 +402,12 @@ ranked by what a player would notice, with the dependencies made explicit.
       writers set both, the lifecycle is pinned by the two-flags describe in
       `site/test/horde.test.ts`. Split precisely so the depth-blind-spot work
       above can diverge them without a fourth regression.
-- [x] **The crowd instanced-skinning tier** — DONE, flag-gated behind
-      `?crowdskin` (ADR 0046 phase 1): every zombie past the hero budget
-      wears ONE draw per variant — reference clone posed per body, palettes
-      in a whole-uploaded DataTexture, MToon `positionNode` override held on
-      hardware (151 bodies, 4 draws). Default-ON waits on the close-range
-      look — the player's call.
+- [x] **The crowd instanced-skinning tier** — DONE and **DEFAULT ON**
+      (ADR 0046; `?crowdskin=off` keeps the prim A/B): every zombie past the
+      hero budget wears ONE draw per variant — K_j pure-math pose per body,
+      palettes in a whole-uploaded DataTexture, MToon `positionNode`
+      override held on hardware (151 bodies, 4 draws). The close-range look
+      passed its live judging 2026-08-25.
       **Known issue, tracked:** a residual one-frame blink remains at the
       crowd→hero handoff even after the two shipped fixes (bound-only
       `isBound`, exit-overlap + nearest-cap). Quick, cosmetic, cause not yet
@@ -426,8 +426,8 @@ ranked by what a player would notice, with the dependencies made explicit.
       Remaining if more headroom is ever wanted: the palette row-range
       upload (~0.4 ms, safe), the 333 pooled Sprites still composing in the
       walk (~0.1 ms), and the ×2 spiral hysteresis (did not reproduce cold —
-      park until a thermal session shows it). Ears owed on ADR 0049; the
-      crowdskin close-range look still gates the flag default.
+      park until a thermal session shows it). Ears on ADR 0049: listened,
+      passed; crowdskin look: passed, flag defaulted ON.
 - [ ] **GPU per-instance culling / indirect draw** — funds the two below
 - [ ] **A render-only far horde on the GPU** — "endless" you can see
 - [ ] **Far-tier pose in a compute shader**

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { AvatarSync, PrimPools, RigRenderer, type VrmLike } from '@schizo/client'
+import { AVATARS_SETTING_KEY, AvatarSync, PrimPools, RigRenderer, type VrmLike } from '@schizo/client'
 import { AvatarCrowd } from '../../packages/client/src/render/avatar-crowd'
 import { LocalSequencer, Registry, SimWorld, qIdent } from '@schizo/engine'
 import { registerAll } from './fixtures'
@@ -326,6 +326,38 @@ describe('the crowd tier', () => {
     expect(got.distanceTo(want), 'tail = chest ∘ rest offset').toBeLessThan(1e-5)
     // …and the chest itself is genuinely posed (not at the world origin).
     expect(want.length()).toBeGreaterThan(0.5)
+  })
+
+  it("the gfx.avatars 'Prims' setting un-dresses the crowd, with the exit overlap", async () => {
+    // The crowd is default-ON now (ADR 0046), so it must honour the same
+    // per-frame settings poll the hero tier does — 'Prims' means PRIMS, not
+    // "prims except the crowd". The teardown is the ordinary departure path:
+    // one overlap frame (skin still drawn, prims already returning), never a
+    // gap. Same localStorage stub as avatar.test.ts's bodies-switch suite.
+    const store = new Map<string, string>()
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+      },
+    })
+    try {
+      const { rig, crowd, ids, run } = await setup([2, 4])
+      await run(20)
+      expect(crowd.dressed.size, 'dressed while the setting is absent').toBe(2)
+      store.set(`schizo.setting.${AVATARS_SETTING_KEY}`, '1')
+      await run(1) // the departure frame: overlap, not gap
+      expect(crowd.dressed.size, 'the skins draw one last frame').toBe(2)
+      expect(rig.replacedEntities.has(ids[0]!), 'prims already on their way back').toBe(false)
+      await run(1)
+      expect(crowd.dressed.size, 'fully handed back to prims').toBe(0)
+      store.set(`schizo.setting.${AVATARS_SETTING_KEY}`, '0')
+      await run(4)
+      expect(crowd.dressed.size, 'and re-dresses when avatars come back').toBe(2)
+    } finally {
+      Reflect.deleteProperty(globalThis as object, 'localStorage')
+    }
   })
 
   it('over the cap, the NEAREST bodies keep the skins', async () => {

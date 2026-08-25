@@ -5,9 +5,9 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-25 (latest, branch `dhin`).** **The render campaign opened with a
-map, and its first lever landed: the crowd poses by pure math (ADR 0046
-`K_j`).**
+**2026-08-25 (latest, branch `dhin`).** **The render campaign: measured,
+two levers landed, 60 fps at horde-300 passed — and crowdskin is now the
+default.**
 
 Measured first, as PLAN §4 ordered. A fresh-boot reading on a cold machine
 put horde-300 crowdskin at **48–51 fps** (yesterday's 34–37 was ~40 %
@@ -31,9 +31,7 @@ its spec: the K_j palette matches the reference clone **bit-exactly at
 f32** on the real VRM, live (`__schizo.crowd.parityProbe`, verified to
 detect a perturbed input), and headlessly across settling poses
 (avatar-crowd.test.ts, 10 tests). The reference path stays as oracle and as
-fallback for a VRM the fold refuses. Crowd walkers eyeballed live at range:
-posed, walking, no artifacts — the CLOSE-range look still gates the flag
-default, unchanged.
+fallback for a VRM the fold refuses.
 
 **The second lever landed the same sitting: audio emitters left the scene
 graph (ADR 0049).** The 924 holders + 924 sounds (~1,850 of the graph's
@@ -49,9 +47,18 @@ PASSED with headroom (CPU ~11.4 of ~15 ms; sim ~3.8, rig ~5.0, avatars
 centimetres while detached — and verified BY EAR the same day: the horde
 soundscape was listened to after the change and passed.
 
+**Then the flag flipped: crowdskin is DEFAULT ON** (ADR 0046). The
+close-range look passed its live judging — it fixes prim-era issues
+besides — which was the last gate. `?crowdskin=off` keeps the prim A/B,
+and the gfx.avatars 'Prims' setting now un-dresses the crowd through the
+ordinary exit overlap (new pin in avatar-crowd.test.ts). A same-day review
+pass tightened both new systems: one shared per-body fit for the shipping
+pose AND the parity probe (the gate must measure what ships), and the dead
+scene-membership code dropped from audio.ts.
+
 ### Picking up here
 
-Tree clean, `dhin` pushed, all three gates green by exit code (613 tests).
+Tree clean, `dhin` pushed, all three gates green by exit code (614 tests).
 The guard is still OFF from the framework stretch (`npm run guard:on`
 restores it).
 
@@ -66,11 +73,10 @@ optional now that the target is passed:
 4. The ×2 spiral hysteresis — could not reproduce on a cold machine; park
    it until a thermal session shows it again.
 
-**Eyes owed:** the gun at a full sprint, the phantom ring live, and the
-crowdskin close-range look — which is now the ONLY thing between the
-crowdskin flag and defaulting ON, with the perf case closed. Ears: the
-ADR 0049 soundscape was listened to and passed. The K_j change alters no
-pose (bit-exact parity).
+**Eyes owed:** the gun at a full sprint and the phantom ring live — the
+crowdskin look and the ADR 0049 soundscape have both been judged and
+passed. Tracked, not owed: the residual one-frame blink at the crowd→hero
+handoff (PLAN §4 carries the next probe).
 
 ---
 

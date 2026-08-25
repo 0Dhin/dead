@@ -21,13 +21,13 @@ const _lp = new THREE.Vector3()
 
 // --- Emitters live OUTSIDE the scene graph (ADR 0049). A PositionalAudio
 // needs exactly one thing from three: a current `matrixWorld` for its
-// panner. It does not need scene membership for that — `emitterTick` composes the detached
-// holder by hand (`updateMatrixWorld(true)` on a parentless root is the same
-// matrices, the same panner write). In the scene, the 924 holders + 924
-// sounds at horde-300 were ~1,850 of the graph's 6,610 nodes, recomposed by
-// EVERY frame's walk (three's walk visits every child, visible or not —
-// 2026-08-25 profile); detached, they cost only their own tick, and only
-// while audible.
+// panner. It does not need scene membership for that — `emitterTick`
+// composes the detached holder by hand (`updateMatrixWorld(true)` on a
+// parentless root is the same matrices, the same panner write). In the
+// scene, the 924 holders + 924 sounds at horde-300 were ~1,850 of the
+// graph's 6,610 nodes, recomposed by EVERY frame's walk (three's walk
+// visits every child, visible or not — 2026-08-25 profile); detached, they
+// cost only their own tick, and only while audible.
 //
 // --- The audibility cull on top: at 15× refDistance the panner rolloff has
 // a sound under 1/15 gain — inaudible under any horde mix — so beyond OUT
@@ -85,7 +85,8 @@ interface EmitterInst {
   em: AudioEmitter
   prev: { flags: number; actionSeq: number }
   bodyPart: string | undefined
-  /** Audibility-culled: the holder is out of the scene, the loop stopped. */
+  /** Audibility-culled: any loop is stopped and the tick skips this
+   *  emitter's matrix + panner work until it walks back into earshot. */
   culled: boolean
 }
 
@@ -159,10 +160,7 @@ export class AudioSync {
     for (const [id, insts] of this.instances) {
       const ent = world.entities.get(id)
       if (!ent) {
-        for (const i of insts) {
-          i.sound.stop()
-          i.holder.removeFromParent()
-        }
+        for (const i of insts) i.sound.stop()
         this.instances.delete(id)
         continue
       }

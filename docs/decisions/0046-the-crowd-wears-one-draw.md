@@ -1,18 +1,18 @@
 # 0046 — The crowd wears one draw
 
-**Status: ACCEPTED — Phase 1 landed, flag-gated** (2026-08-24); **the `K_j`
-pure-math pose path landed on top** (2026-08-25, ~77 % off the crowd pose
-cost, bit-exact parity — see the update block below).
-`packages/client/src/render/avatar-crowd.ts`, wired behind `?crowdskin`
-(default OFF until the look is judged live), pinned by
-`site/test/avatar-crowd.test.ts`. Verified on hardware the same day: at
-`?mode=sandbox&horde=300&crowdskin`, **151 crowd bodies drew skinned in 4
-instanced draws** (one per zombie variant) beside the hero tier's clones —
-the WGSL compiled under MToonNodeMaterial's `positionNode` override (the
-ranked unknown, and it held), poses were genuine retargets rather than
-T-poses, and there was no origin blob and no vertex explosion. What remains
-before the flag defaults ON is the close-range look, which is the player's
-call, not a test's.
+**Status: ACCEPTED — Phase 1 landed** (2026-08-24); **the `K_j` pure-math
+pose path landed on top** (2026-08-25, ~77 % off the crowd pose cost,
+bit-exact parity — see the update block below); **DEFAULT ON**
+(2026-08-25): the close-range look passed its live judging — the player's
+call, and the player made it — with the perf case already closed.
+`packages/client/src/render/avatar-crowd.ts`; `?crowdskin=off` keeps the
+prim A/B, and the gfx.avatars 'Prims' setting un-dresses the crowd through
+the ordinary exit overlap (pinned in `site/test/avatar-crowd.test.ts`).
+Verified on hardware the day Phase 1 landed: **151 crowd bodies drew
+skinned in 4 instanced draws** (one per zombie variant) beside the hero
+tier's clones — the WGSL compiled under MToonNodeMaterial's `positionNode`
+override (the ranked unknown, and it held), poses were genuine retargets
+rather than T-poses, and there was no origin blob and no vertex explosion.
 
 The seams it stands on: `bindCore(vrm, rigDef, skin, morph, attachBones)` —
 the entity-independent half of a bind — and `poseTargets(...)` — the
