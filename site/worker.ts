@@ -1,12 +1,13 @@
+import { handleAccount, isAccountPath } from './account/handle'
 import { MatchDO, type Env } from './match-do'
 
 /**
- * THE WORKER ENTRY — the front door to a match, and nothing else.
+ * THE WORKER ENTRY — matches, and the account door.
  *
- * It is scoped by `run_worker_first: ["/match/*"]` in wrangler.jsonc, so this
- * handler only ever sees match traffic: the game client itself is static
- * assets, served without touching a worker at all, which is why hosting it
- * stays free. Everything else that reaches here is a mistake and gets a 404.
+ * Scoped by `run_worker_first: ["/match/*", "/account/*"]` in wrangler.jsonc.
+ * Everything else is static assets, served without running this, which is
+ * why hosting the solo game stays free. A path that is neither is a
+ * mistake and gets a 404 — never a Durable Object.
  *
  * That single-worker shape has a property worth naming, because it deletes a
  * whole class of bug: the client and the hub SHIP IN THE SAME DEPLOY. A
@@ -24,31 +25,25 @@ import { MatchDO, type Env } from './match-do'
  * The code IS the routing key — `getByName(code)` resolves to one live
  * Durable Object anywhere on earth — so it is also the entire security model
  * for now. Guessing a short code and landing in a stranger's match is a real
- * (if minor) hazard; it is what Phase 4's rate limit and, eventually, Privy
- * are for. Worth remembering before this is advertised as private.
+ * (if minor) hazard; it is what Phase 4's rate limit is for, and later a
+ * wallet-bound `resolvePlayer` (ADR 0049). Worth remembering before this is
+ * advertised as private.
  */
 const MATCH_PATH = /^\/match\/([^/]+)\/?$/
 const CODE = /^[A-Z2-9]{4,8}$/
 
-/** Who is asking. Anonymous today; a Privy DID tomorrow. */
+/** Who is asking. Anonymous per match today; a `wallet:<address>` later. */
 export interface PlayerRef {
   id: string
 }
 
 /**
- * THE AUTH SEAM (plan Phase 2). Everything an account will ever need to
- * change about joining a match happens in this function and nowhere else.
- *
- * Today: mint an anonymous id, refuse nobody. There are no accounts, so there
- * is nothing to verify and pretending otherwise would be theatre.
- *
- * When Privy lands, this reads the bearer token off the request, verifies it
- * against Privy's JWKS (`jose`, with the app id as the audience and the
- * verification key in a Worker secret), returns the DID on success and `null`
- * on failure. The 401 path below is already wired for that day. The id then
- * rides into the DO as a header and is parked on the socket's attachment —
- * so the only NEW work at that point is teaching `HubConfig.identity` to read
- * it, rather than re-cutting the join path.
+ * THE AUTH SEAM for a MATCH JOIN. Wallet login (ADR 0049) is a different
+ * door — `/account/*` — because a match is still a fresh world that ends
+ * when the last player leaves, and the gold is already shared without
+ * binding the socket. When that lands, this reads the proof off the
+ * request, returns `wallet:<address>`, and the 401 path below is already
+ * wired. Until then: mint an anonymous id, refuse nobody.
  */
 async function resolvePlayer(_request: Request, _env: Env): Promise<PlayerRef | null> {
   return { id: crypto.randomUUID() }
@@ -56,7 +51,10 @@ async function resolvePlayer(_request: Request, _env: Env): Promise<PlayerRef | 
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const path = MATCH_PATH.exec(new URL(request.url).pathname)
+    const pathname = new URL(request.url).pathname
+    if (isAccountPath(pathname)) return handleAccount(request, env)
+
+    const path = MATCH_PATH.exec(pathname)
     if (!path) return new Response('not found', { status: 404 })
 
     const code = path[1].toUpperCase()

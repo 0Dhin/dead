@@ -54,7 +54,7 @@ const SIZES: Array<[number, number]> = [
 
 const DIRS: Dir[] = ['up', 'down', 'left', 'right']
 
-/** What the menu ships with today: HOME, MULTIPLAYER, LOADOUT, PROGRESSION,
+/** What the menu ships with today: HOME, ACCOUNT, MULTIPLAYER, LOADOUT,
  *  SETTINGS. A mirror of a list in `hud.view.ts` — which is exactly why the fit
  *  is NOT proven at this number: the mirror said four for as long as it took
  *  Multiplayer to land and nobody to notice. The sweep below is the real

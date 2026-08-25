@@ -19,7 +19,7 @@ const _lp = new THREE.Vector3()
  * pointer-lock click.
  */
 
-// --- Emitters live OUTSIDE the scene graph (ADR 0049). A PositionalAudio
+// --- Emitters live OUTSIDE the scene graph (ADR 0052). A PositionalAudio
 // needs exactly one thing from three: a current `matrixWorld` for its
 // panner. It does not need scene membership for that — `emitterTick`
 // composes the detached holder by hand (`updateMatrixWorld(true)` on a

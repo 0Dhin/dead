@@ -1,4 +1,4 @@
-# 0049 — Audio emitters live outside the scene graph
+# 0052 — Audio emitters live outside the scene graph
 
 **Status: ACCEPTED** (2026-08-25). `packages/client/src/render/audio.ts`;
 the cull decision is pinned in `site/test/audio.test.ts`.

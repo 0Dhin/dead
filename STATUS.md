@@ -56,7 +56,7 @@ detect a perturbed input), and headlessly across settling poses
 fallback for a VRM the fold refuses.
 
 **The second lever landed the same sitting: audio emitters left the scene
-graph (ADR 0049).** The 924 holders + 924 sounds (~1,850 of the graph's
+graph (ADR 0052).** The 924 holders + 924 sounds (~1,850 of the graph's
 6,610 nodes — three's walk visits every child, silent or not) were the
 render bucket's biggest single tenant. A `PositionalAudio` needs only a
 current `matrixWorld` for its panner, so holders are detached roots now,
@@ -95,10 +95,14 @@ press-aware deterministic striding, content altitude.
 
 ### Picking up here
 
-All three gates green by exit code (620 tests). The guard is still OFF
-from the framework stretch (`npm run guard:on` restores it). **Next:
-Phase 2's brain striding** (content/creatures/zombie-brain.ts — safe
-zone), measured against the crush bench; the staged-press recipe for live
+All three gates green by exit code (647 tests) with `main` merged in —
+the wallet/account work below now rides on this branch. The guard is back
+ON. Note the renumber the merge forced: both branches had independently
+claimed **ADR 0049**, so the audio-emitter one became
+[ADR 0052](docs/decisions/0052-audio-emitters-live-outside-the-scene-graph.md)
+and 0049 is the wallet ADR alone. **Next: Phase 2's brain striding**
+(content/creatures/zombie-brain.ts — safe zone), measured against the
+crush bench; the staged-press recipe for live
 checks: teleport a 70-zombie ring to the pawn via the console (the pawn
 itself refuses teleports — its controller re-asserts).
 
@@ -107,6 +111,25 @@ the governor's L1/L2 look during a real fight (the shed strides read fine
 in screenshots — feel wants a human). Tracked, not owed: the residual
 one-frame blink at the crowd→hero handoff (PLAN §4 carries the next
 probe).
+
+---
+
+**2026-08-25 (branch `akuma`).** **A Solana wallet is the account,
+and gold is Axe's gold** ([ADR 0049](docs/decisions/0049-a-wallet-is-the-account.md)).
+
+Menu → Account connects Phantom / Solflare / Wallet Standard through
+anza-xyz/wallet-adapter (no React — the UI is still a canvas). The signed
+message is Axe's `Axe login <addr> <ts>`, so the player_id is
+`wallet:<address>` and the gold row is the same `player_points` row Axe
+already writes. The Worker verifies the signature and the Schizodio NFT
+(hybrid RPC + Helius DAS, same pool as Axe), then **reads** gold from
+`https://axe.schizod.io/api/account/me`. It does not open a second
+Postgres connection. Matches stay anonymous; binding `resolvePlayer` to
+the wallet is a later cut.
+
+`HELIUS_KEY` is a Worker secret. Without it, login still works and Holder
+reads false. Local `npm run dev` has no Worker and falls back to Axe
+directly.
 
 ---
 

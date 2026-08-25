@@ -107,11 +107,14 @@ Ordered by what gates what, not by size.
       deadaxe.com, and `dead-akuma` ← `akuma` → akuma.deadaxe.com. Each runs
       `npm run green` before the build, so a red commit can land on a branch
       but cannot deploy. → [docs/platform.md](docs/platform.md)
+- [x] **Wallet login + shared gold** — DONE, [ADR 0049](docs/decisions/0049-a-wallet-is-the-account.md).
+      anza-xyz/wallet-adapter (no React), hybrid RPC, Schizodio DAS, gold
+      read from Axe `player_points` via `/api/account/me`. Match join is
+      still anonymous (`resolvePlayer`).
 - [x] **The MatchDO** — DONE, [ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md).
       One DO per match code, hibernatable sockets → `hub.connection`, a 4 ms
       pump loop → `hub.pump`, the rapier-workerd shim, a 6-player cap at two
-      doors, the Privy seam shaped but empty, and a rate limit on match
-      creation. No persistence: a match is one run.
+      doors, and a rate limit on match creation. No persistence: a match is one run.
       *Done when: two tabs anywhere join it* — **two Chrome tabs did**, on
       `wrangler dev`, seeing each other's pawns.
 - [x] **Deploy the match path and read the clock probe** — DONE, and the
@@ -420,12 +423,12 @@ ranked by what a player would notice, with the dependencies made explicit.
       crowd 2.2, heroes 2.1. **First lever DONE:** the crowd tier's `K_j`
       pure-math pose path (ADR 0046) — crowd 2.2 → ~0.5 ms, 56 fps same
       sitting, bit-exact parity with the reference clone. **Second lever
-      DONE:** audio emitters left the scene graph (ADR 0049) — 6,610 →
+      DONE:** audio emitters left the scene graph (ADR 0052) — 6,610 →
       4,782 nodes, and with both levers **horde-300 crowdskin reached
       65–68 fps: the 60 fps target is PASSED** (CPU ~11.4 of ~15 ms).
       Remaining if more headroom is ever wanted: the palette row-range
       upload (~0.4 ms, safe), the 333 pooled Sprites still composing in the
-      walk (~0.1 ms). Ears on ADR 0049: listened, passed; crowdskin look:
+      walk (~0.1 ms). Ears on ADR 0052: listened, passed; crowdskin look:
       passed, flag defaulted ON.
 - [ ] **The 120-fps campaign** — accepted 2026-08-25; the staged plan
       (diagnosis, research, budget math) lives in the session artifact "A

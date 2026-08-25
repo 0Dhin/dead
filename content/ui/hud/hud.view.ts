@@ -78,6 +78,7 @@ import { clusterRev, paintCluster, paintFire, paintStick, stickRev } from './pad
 import { MenuShell } from '../menu/shell.view'
 import { emptyTab, homeTab, settingsTab, type TabModel } from '../menu/tabs.view'
 import { multiplayerTab } from '../menu/multiplayer.view'
+import { accountTab, type AccountHandle } from '../menu/account.view'
 import type { MenuCameraRig } from '../menu/character.view'
 
 /** Seconds of no thumb before the combat pad vanishes. A tap brings it back. */
@@ -168,6 +169,7 @@ export class ColdLightHud implements Hud {
     ammo: null as { mag: number; size: number } | null,
     peers: null as number | null,
     fps: 60,
+    gold: null as string | null,
   }
   private lastScale = 0
   private lastPadScale = 0
@@ -190,6 +192,13 @@ export class ColdLightHud implements Hud {
    */
   round: WaveData | null = null
 
+  /**
+   * Wallet login + shared gold. Set by the site (site/manifest.client.ts).
+   * Null = the Account tab explains that it is unwired, rather than hiding:
+   * an empty tab that appears the day the feature lands is the kit's rule.
+   */
+  account: AccountHandle | null = null
+
   mount(): void {
     // Nothing. There is no DOM in this HUD, and that is the point — the panels
     // live in the UI surface, which the post chain composites.
@@ -203,6 +212,9 @@ export class ColdLightHud implements Hud {
 
     const tabs: TabModel[] = [
       homeTab(() => this.facts),
+      // Account sits next to Home: it is the other thing you open the menu
+      // to DO (ADR 0049). The handle is the site's — content only draws it.
+      accountTab(() => this.account),
       // Multiplayer sits next to Home because it is the other thing you open
       // the menu to DO, rather than to look at (ADR 0029).
       multiplayerTab(
@@ -214,7 +226,6 @@ export class ColdLightHud implements Hud {
         'Loadout',
         'No gear slots are declared yet. The back and head slots exist and nothing fills them.',
       ),
-      emptyTab('progression', 'Progression', 'No progression yet.'),
       settingsTab(() => buildSettings(this.specs, c.input.actions)),
     ]
     this.menu = new MenuShell(s, tabs)
@@ -646,6 +657,10 @@ export class ColdLightHud implements Hud {
       // of a session, not the absence of a stats tick.
       peers: state.stats?.online?.peers ?? this.facts.peers,
       fps: state.stats?.fps ?? this.facts.fps,
+      gold: (() => {
+        const a = this.account?.snapshot()
+        return a?.status === 'ready' ? a.goldLabel : null
+      })(),
     }
 
     // --- the menu button. The one control that is up in BOTH states, because
