@@ -465,7 +465,14 @@ export interface WorldState {
     state: Record<string, unknown>
     rngState: number
     bodyHandles: Array<{ part: string; handle: number }>
-    jointHandles: Array<{ name: string; handle: number }>
+    /** `latch`: the last values written through the joint's MotorCap (the
+     *  identical-write latch). Rapier's snapshot preserves motor CONFIG
+     *  bit-exactly (probed), so the latch must survive with it — a resumed
+     *  world whose latch was dropped would re-apply its first identical
+     *  write with a WAKE its uninterrupted twin never fired, and the
+     *  motor-track round-trip test diverges on exactly that. Absent in
+     *  pre-latch saves — first write then configures + wakes, once. */
+    jointHandles: Array<{ name: string; handle: number; latch?: Record<string, number> }>
   }>
 }
 
@@ -2988,6 +2995,29 @@ export class SimWorld {
    *  simply "phantom and non-fixed". */
   private readonly phantomParts = new Set<number>()
 
+  /** Last values written through each joint's MotorCap — the identical-write
+   *  latch (see the cap for the doctrine and the measured parked-truck cost).
+   *  WeakMap by joint object: importState's fresh joints carry no latch, and
+   *  a despawned joint's entry is GC's problem, never iterated. */
+  private readonly motorLatches = new WeakMap<object, {
+    vt?: number; vf?: number
+    pt?: number; ps?: number; pd?: number
+    rx?: number; ry?: number; rz?: number; rs?: number; rd?: number
+  }>()
+
+  motorLatch(j: object): {
+    vt?: number; vf?: number
+    pt?: number; ps?: number; pd?: number
+    rx?: number; ry?: number; rz?: number; rs?: number; rd?: number
+  } {
+    let l = this.motorLatches.get(j)
+    if (!l) {
+      l = {}
+      this.motorLatches.set(j, l)
+    }
+    return l
+  }
+
   /**
    * Flip every part of an entity between physical and PHANTOM (ADR 0047).
    * Demote strips colliders and fixes the bodies; promote rebuilds the def's
@@ -3397,6 +3427,26 @@ export class SimWorld {
         // Motor commands wake the joint's bodies — Rapier configures motors
         // on sleeping islands without waking them, which reads as "the car
         // won't start".
+        //
+        // …but only commands that CHANGE something. A vehicle script
+        // re-asserts its suspension preload and steer center every tick
+        // (regime doctrine — see BodyRec.groupBits), and waking on every
+        // re-assert is why a parked, unmanned truck could never sleep:
+        // measured 1.05 ms/tick of Rapier step for an empty field's parked
+        // truck, ~30 % of a horde-300 tick. The latch below skips the wasm
+        // configure AND the wake when the values are exactly the ones
+        // already on the joint, which is the rule the trailer's axle comment
+        // was already promising ("constant motor targets never wake a
+        // sleeping body"). Any change writes and wakes exactly as before, so
+        // the first throttle press still starts the car. Keyed by the JOINT
+        // OBJECT: importState builds fresh joints, so a restored world
+        // carries no latch and the first write lands for real — the same
+        // structural safety as every other cache in this file.
+        //
+        // Known, accepted edge: a body that fell asleep physically jammed
+        // UNDER an unchanged nonzero motor target stays asleep until the
+        // target moves. For a driven vehicle that requires holding an input
+        // perfectly constant through the jam — any change wakes it.
         const wake = (j: unknown): void => {
           const joint = j as { body1?: () => { wakeUp(): void }; body2?: () => { wakeUp(): void } }
           joint.body1?.()?.wakeUp()
@@ -3414,6 +3464,10 @@ export class SimWorld {
             // contract instead: factor <= 0 means "exert nothing" via an
             // epsilon max force (measured to free a previously locked wheel).
             const f = factor > 0 ? factor : 1e-9
+            const l = world.motorLatch(j)
+            if (l.vt === target && l.vf === f) return
+            l.vt = target
+            l.vf = f
             ;(j as unknown as { configureMotorVelocity?: (t: number, f: number) => void })
               .configureMotorVelocity?.(target, f)
             if (target !== 0) wake(j)
@@ -3421,6 +3475,11 @@ export class SimWorld {
           targetAngle(target: number, stiffness = 1000, damping = 100): void {
             const j = ent.joints.get(jointName)
             if (!j) return
+            const l = world.motorLatch(j)
+            if (l.pt === target && l.ps === stiffness && l.pd === damping) return
+            l.pt = target
+            l.ps = stiffness
+            l.pd = damping
             ;(j as unknown as { configureMotorPosition?: (t: number, s: number, d: number) => void })
               .configureMotorPosition?.(target, stiffness, damping)
             if (target !== 0) wake(j)
@@ -3448,6 +3507,9 @@ export class SimWorld {
             const relax = stiffness <= 0
             const s = relax ? 1e-9 : stiffness
             const d = relax ? 0 : damping
+            const l = world.motorLatch(j)
+            if (l.rx === rv[0] && l.ry === rv[1] && l.rz === rv[2] && l.rs === s && l.rd === d) return
+            l.rx = rv[0]; l.ry = rv[1]; l.rz = rv[2]; l.rs = s; l.rd = d
             raw.jointConfigureMotorPosition(j.handle, RAW_ANG_X, rv[0], s, d)
             raw.jointConfigureMotorPosition(j.handle, RAW_ANG_X + 1, rv[1], s, d)
             raw.jointConfigureMotorPosition(j.handle, RAW_ANG_X + 2, rv[2], s, d)
@@ -3763,7 +3825,12 @@ export class SimWorld {
           part,
           handle: this.bodies.get(bodyId)!.rb.handle,
         })),
-        jointHandles: [...ent.joints.entries()].map(([name, j]) => ({ name, handle: j.handle })),
+        jointHandles: [...ent.joints.entries()].map(([name, j]) => {
+          const latch = this.motorLatches.get(j)
+          return latch && Object.keys(latch).length > 0
+            ? { name, handle: j.handle, latch: { ...latch } as Record<string, number> }
+            : { name, handle: j.handle }
+        }),
       })),
     }
   }
@@ -3947,7 +4014,11 @@ export class SimWorld {
       }
       for (const jh of rec.jointHandles) {
         const j = jointByHandle.get(jh.handle)
-        if (j) ent.joints.set(jh.name, j)
+        if (!j) continue
+        ent.joints.set(jh.name, j)
+        // Restore the identical-write latch WITH the joint: the motor config
+        // it mirrors rode the Rapier snapshot (see the save-shape comment).
+        if (jh.latch) this.motorLatches.set(j, structuredClone(jh.latch))
       }
       ent.ctx = this.buildCtx(ent)
       this.entities.set(rec.id, ent)

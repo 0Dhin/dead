@@ -7,6 +7,7 @@ import {
   prop,
   scaleMasses,
   shell,
+  parkAssembly,
   tickSwings,
   tubeAlongZ,
   CHROME,
@@ -235,6 +236,7 @@ function buildTrailer() {
   // so the whole assembly scales uniformly (see kit scaleMasses).
   scaleMasses(parts, TRAILER_MASS_SCALE)
 
+  const PART_NAMES = Object.keys(parts)
   const def = defineEntity({
     parts,
     joints,
@@ -275,6 +277,9 @@ function buildTrailer() {
       const park = hitched ? 0 : PARK_TORQUE
       ctx.motor('axle_wL').velocity(0, park)
       ctx.motor('axle_wR').velocity(0, park)
+      // The weld lattice rings below Rapier's sleep threshold forever —
+      // hand-park it once settled (see parkAssembly for the measurements).
+      parkAssembly(ctx, PART_NAMES, hitched, speed)
     },
   })
   const view: ViewDef = {

@@ -5,7 +5,28 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **Phase 3 landed: a far walker is a
+**2026-08-24 (latest, branch `dhin`).** **The 15–30 fps report, part 1: a
+parked truck never slept (ADR 0048).**
+
+Reproduced live at horde-300: 34 fps, the frame sim-bound and stepping ×2 in
+a catch-up spiral. Inside the sim, an EMPTY field's Rapier step measured
+1.59 ms — the parked truck 1.05 of it, the trailer 0.33, forever. Three
+wakers, each defeating a sleep the kit's comments already promised: the
+motor cap woke on every nonzero re-assert (suspension preload = every tick),
+the auto-hold's impulse fired every idle tick (an impulse is a wake at any
+magnitude), and the trailer's 34-part weld lattice rings at 1–6 cm/s below
+the sleep threshold indefinitely. Fixes: the MotorCap identical-write latch
+(persisted through snapshots — the motor-track round-trip test caught the
+one-extra-wake divergence), the hold's 2 cm/s creep floor, and
+`parkAssembly` for the lattice. Paired: empty field 1.59 → 0.27 ms,
+rest-300 −25 %, rest-800 11.48 → 9.05, crush/driving flat. Pinned by
+`site/test/vehicle-sleep.test.ts`. CONTENT `abd7474e21dd2242`.
+Part 2 (the render half: rig ~5.6 ms, crowdskin ~2.5 ms, and the wielded-gun
+lag report) is in progress.
+
+---
+
+**2026-08-24 (branch `dhin`).** **Phase 3 landed: a far walker is a
 phantom, and rest-800 met the retired target (ADR 0047).**
 
 A far hibernating zombie's bodies stay but leave the broadphase — fixed and

@@ -85,6 +85,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0045](0045-the-island-poll-is-gated-by-occupancy.md) | The island poll asks the JS side first |
 | [0046](0046-the-crowd-wears-one-draw.md) | The crowd wears one draw |
 | [0047](0047-a-far-walker-is-a-phantom.md) | A far walker is a phantom |
+| [0048](0048-a-parked-vehicle-sleeps.md) | A parked vehicle sleeps |
 
 ## Ancestors (cited from this codebase)
 

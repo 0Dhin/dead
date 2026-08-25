@@ -101,6 +101,20 @@ const CREEP_STOP = 0.4 // m/s
 // 1 = dead stop in one tick; a touch under keeps the stop from feeling like a
 // wall if you nudge a parked vehicle. Only ever applied while `holding`.
 const HOLD_DAMP = 0.85
+/** m/s of horizontal creep the auto-hold IGNORES. The hold used to fire its
+ *  impulse every idle tick — and an impulse is a wake, so a parked unmanned
+ *  truck could never sleep and cost ~1 ms/tick of solver forever (measured,
+ *  empty field). Under this floor the truck is at rest and the hold stays
+ *  its hand; past it (the standing spring creep, a nudge) one impulse
+ *  re-zeros it and it settles again. 2 cm/s is far below anything visible. */
+const HOLD_MIN_CREEP = 0.02
+/** Hand-park thresholds — see {@link parkAssembly}. The speed floor must sit
+ *  ABOVE the assembly's own ring (the trailer's weld lattice was measured
+ *  ringing at up to 0.065 m/s forever), or the ring itself would read as
+ *  motion and the park would never engage. */
+const PARK_SPEED = 0.1 // m/s of chassis motion that counts as real
+const PARK_DEBOUNCE = 90 // ticks under the floor before the first park
+const PARK_REASSERT = 120 // ticks between re-sleeps while parked — catches a sub-floor nudge that set the lattice ringing again
 // A NEUTRAL vehicle must idle this many ticks before the auto-hold engages, so
 // it never fires during the SPAWN SETTLE — a vehicle dropping onto its springs
 // is momentarily "idle" too, and damping the hull then shifts the settled pose
@@ -1002,7 +1016,9 @@ export function driveScript(spec: VehicleSpec) {
       // Driver aboard → hold at once (a seated idle shouldn't creep); neutral →
       // only after the settle debounce (see REST_DEBOUNCE).
       const holding = idle && (ctx.possessor() !== null || st.restTicks > REST_DEBOUNCE)
-      if (holding) {
+      // Only when there is genuinely creep to kill: the impulse is a WAKE,
+      // and a parked truck's road to zero cost runs through sleeping.
+      if (holding && v[0] * v[0] + v[2] * v[2] > HOLD_MIN_CREEP * HOLD_MIN_CREEP) {
         const m = chassis.mass()
         chassis.applyImpulse([-v[0] * m * HOLD_DAMP, 0, -v[2] * m * HOLD_DAMP])
       }
@@ -1325,4 +1341,45 @@ export function dressWheel(
     color: CHROME,
   }
   joints[`weld_${boss}`] = fixedJoint(w.name, boss, [hubX, 0, 0], [0, 0, 0])
+}
+
+
+/**
+ * Hand-park a jointed assembly that cannot reach sleep on its own. Rapier
+ * sleeps an island when every body stays under the velocity threshold long
+ * enough — and a big weld lattice never does: the solver keeps it ringing at
+ * centimetres per second forever (the unhitched trailer, measured: all 34
+ * parts awake at 1–6.5 cm/s, 0.33 ms of step, indefinitely). So after a
+ * debounce below `PARK_SPEED`, zero and SLEEP every part by hand — the
+ * kill-floor's own gesture — and re-assert on a slow clock in case a
+ * sub-threshold nudge set it ringing again. Any real disturbance (a contact,
+ * a hitch pull, a shot's impulse) wakes bodies through Rapier as ever, the
+ * chassis speed crosses the floor, and the park stands down until the next
+ * settle. `active` pins it awake regardless (a towed trailer must not park).
+ *
+ * Deterministic: reads replicated body state + its own hashed counters, so
+ * every replica of a neutral entity parks on the same tick.
+ */
+export function parkAssembly(
+  ctx: Ctx,
+  partNames: readonly string[],
+  active: boolean,
+  speed: number,
+): void {
+  const st = ctx.state as { parkTicks: number; parked: number }
+  if (active || speed > PARK_SPEED) {
+    st.parkTicks = 0
+    st.parked = 0
+    return
+  }
+  st.parkTicks = (st.parkTicks ?? 0) + 1
+  if (st.parkTicks < PARK_DEBOUNCE) return
+  if (st.parked === 1 && (st.parkTicks - PARK_DEBOUNCE) % PARK_REASSERT !== 0) return
+  for (const name of partNames) {
+    const p = ctx.part(name)
+    p.setVelocity([0, 0, 0])
+    p.setAngvel([0, 0, 0])
+    p.sleep()
+  }
+  st.parked = 1
 }
