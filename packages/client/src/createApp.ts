@@ -1071,7 +1071,6 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     pools.frame(alpha, world.bodies.values(), dt)
     physDebug.frame(world, alpha)
     flowDebug.frame(world, view.camera.position.x, view.camera.position.z)
-    models.frame(world, alpha, dt, rig, fpView)
     lamps.frame(world, alpha) // alpha: a beam samples the pose its lens is drawn at
     vehicleFx.frame(world, dt) // FIRST: shared per-vehicle slip + tire-heat, read below
     emitters.frame(world, dt, vehicleFx) // burnout smoke + exhaust + backfire, heat-driven
@@ -1342,6 +1341,13 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // crowd inside one rAF, so the swap never flashes a prim.
     crowd?.frame(world, heroBound)
     avatarMs = avatarMs * 0.9 + (performance.now() - avT0) * 0.1
+    // AFTER the retarget on purpose: a GLB weapon skin glues to the drawn
+    // hand through `avatarBones`, and running before `avatars.frame` handed
+    // it LAST frame's delta — at 30 fps and a 7 m/s run the skin oscillated
+    // ±6 cm against the hand every frame (the "gun is not attached" report;
+    // rig.reglueWielded's comment has the probe numbers). Everything models
+    // places is consumed by the draw, not by the passes above.
+    models.frame(world, alpha, dt, rig, fpView)
     audio.frame(world, dt, vehicleFx)
     // Pooled zombie groans — scan nearby zombies, play from their positions
     if (groans) groans.update(dt, audio.listener.position, world.entities.values(), world.bodies)

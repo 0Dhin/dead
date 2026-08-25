@@ -414,6 +414,11 @@ ranked by what a player would notice, with the dependencies made explicit.
       isolated; the hero 50 m drop shows the same one-frame shape in default
       mode, so suspicion sits on the hero bind's first visible frame, not on
       the crowd side. Next probe: forced-frame capture around a staged bind.
+- [ ] **The render half of 60 fps at horde-300** — after ADR 0048 the frame
+      still catch-up-steps ×2: rig ~5.3 ms + avatars ~4.9 (crowdskin ~2.5 of
+      it) hold CPU over the vsync budget. Levers, unmeasured: the crowd
+      tier's `K_j` pure-math pose path (ADR 0046 names it), rig pass
+      profiling, and the ×2 spiral's own hysteresis. Measure first.
 - [ ] **GPU per-instance culling / indirect draw** — funds the two below
 - [ ] **A render-only far horde on the GPU** — "endless" you can see
 - [ ] **Far-tier pose in a compute shader**

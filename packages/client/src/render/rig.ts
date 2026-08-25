@@ -98,9 +98,17 @@ import { footPlant, type CapsuleDims } from './rig/foot-ik'
  * a delta is very nearly fixed in the bone's own frame, so it changes only as
  * fast as that bone ROTATES. At 0.136 m and a brisk 5 rad/s flick that is ~1 cm
  * for one frame at 60 Hz, against the 13.6 cm it exists to remove, and exactly
- * zero whenever the bone is steady. The alternative is splitting `rig.frame`
- * into pose and write-out passes, which is a real restructuring of a
- * golden-pinned file for a centimetre.
+ * zero whenever the bone is steady.
+ *
+ * That argument holds ONLY while the frame is internally consistent — `pos`
+ * and `primPos` sampled from the same instant, so translation cancels in the
+ * delta. It silently wasn't for hand frames (the pose loop's maintained-
+ * matrix walk skipped unmapped intermediates — `AvatarTarget.gap` is the fix
+ * and has the measured ±6 cm oscillation), and the residual one-frame
+ * rotation phase is now gone too for the paths that matter: the rig re-glues
+ * wielded weapons the moment fresh frames publish (`reglueWielded`), and GLB
+ * skins place after `avatars.frame` (createApp order). `wield-glue.test.ts`
+ * pins all of it at interleaved render alphas.
  *
  * Zero-initialised is deliberately a NO-OP (`p − 0`, rotated by identity,
  * `+ 0`), which is what makes the one frame between an avatar binding and its
@@ -329,6 +337,77 @@ export class RigRenderer {
    *  Entries go stale by frameNo when a gun stops being wielded and are
    *  dropped with the instance. */
   private wieldDelta = new Map<number, { m: THREE.Matrix4; frameNo: number }>()
+
+  /**
+   * Everything needed to RE-GLUE a wielded weapon after the avatar retarget
+   * republishes its bone frames. The static pose glues the gun during
+   * `rig.frame`, when `avatarBones` still holds LAST frame's delta — one
+   * render frame of staleness the AttachFrame doc priced at "a centimetre"
+   * for rotation. What it did not price is the interpolation-time mismatch:
+   * at 30 fps and 7 m/s the drawn gun oscillated ±6 cm fore-aft against the
+   * hand every frame (measured, wield-lag probe) — "the gun is not attached
+   * to our player". So the pose stores its PRE-remap root here, and
+   * `reglueWielded` — called by AvatarSync the moment the fresh frames are
+   * published — re-applies the remap and re-writes the weapon's few bones.
+   * `pos`/`rot` are the prim-glued root; `socket` (when socketed) re-derives
+   * `wieldDelta` so the muzzle fx follow the re-glued barrel too.
+   */
+  private wieldGlueCtx = new Map<number, {
+    host: number
+    pos: THREE.Vector3
+    rot: THREE.Quaternion
+    socket: THREE.Matrix4
+    socketed: boolean
+    hide: boolean
+    inst: RigInst
+    frameNo: number
+  }>()
+
+  /** Capture the pre-remap glue of `ctx.vA`/`ctx.qB` for {@link reglueWielded}.
+   *  Alloc-once per weapon; `socket` null on the socket-less path (no
+   *  wieldDelta to re-derive there). */
+  private storeWieldGlue(entId: number, host: number, inst: RigInst, hide: boolean, socket: THREE.Matrix4 | null): void {
+    let g = this.wieldGlueCtx.get(entId)
+    if (!g) {
+      this.wieldGlueCtx.set(entId, (g = {
+        host: 0,
+        pos: new THREE.Vector3(),
+        rot: new THREE.Quaternion(),
+        socket: new THREE.Matrix4(),
+        socketed: false,
+        hide: false,
+        inst,
+        frameNo: 0,
+      }))
+    }
+    g.host = host
+    g.pos.copy(this.ctx.vA)
+    g.rot.copy(this.ctx.qB)
+    g.socketed = socket !== null
+    if (socket) g.socket.copy(socket)
+    g.hide = hide
+    g.inst = inst
+    g.frameNo = this.frameNo
+  }
+
+  /** Re-glue every wielded weapon of `hostId` against the attach frames just
+   *  published. No-op (and free) for hosts that wield nothing this frame. */
+  reglueWielded(hostId: number): void {
+    for (const [entId, g] of this.wieldGlueCtx) {
+      if (g.host !== hostId || g.frameNo !== this.frameNo) continue
+      this.ctx.vA.copy(g.pos)
+      this.ctx.qB.copy(g.rot)
+      if (!this.fp || this.fp.entity !== hostId) this.remapToAvatarHand(entId, this.ctx.vA, this.ctx.qB)
+      this.ctx.mRoot.compose(this.ctx.vA, this.ctx.qB, this.ctx.vS.set(1, 1, 1))
+      if (g.socketed) {
+        let d = this.wieldDelta.get(entId)
+        if (!d) this.wieldDelta.set(entId, (d = { m: new THREE.Matrix4(), frameNo: 0 }))
+        d.m.copy(this.ctx.mRoot).multiply(g.socket)
+        d.frameNo = this.frameNo
+      }
+      this.writeStaticBones(g.inst, g.hide)
+    }
+  }
   /** One shared per-frame pass: first loose entity each client holds. */
   private heldByOwner = new Map<number, EntityInst>()
   /** …and the weapon each client wields (pinned by their pawn script). */
@@ -783,6 +862,7 @@ export class RigRenderer {
     this.hiddenEntities.delete(inst.ent.id)
     this.replacedEntities.delete(inst.ent.id)
     this.wieldDelta.delete(inst.ent.id)
+    this.wieldGlueCtx.delete(inst.ent.id)
   }
 
   private boneColor(ent: EntityInst, bone: string): number {
@@ -926,6 +1006,22 @@ export class RigRenderer {
     return af
   }
 
+  /** The static skin's bone write-out, rooted at `ctx.mRoot`. Extracted so
+   *  `reglueWielded` can re-run it with a re-remapped root — byte-identical
+   *  to the inline loop it replaced for every other caller. */
+  private writeStaticBones(inst: RigInst, hide: boolean): void {
+    const locals = inst.staticLocals!
+    for (const name of inst.order) {
+      const bone = inst.rig.bones[name]
+      const parentWorld = bone.parent ? inst.boneWorld.get(bone.parent)! : this.ctx.mRoot
+      const worldM = inst.boneWorld.get(name)!
+      worldM.multiplyMatrices(parentWorld, locals.get(name)!)
+      this.ctx.vB.set(bone.offset[0], bone.offset[1], bone.offset[2]).applyMatrix4(worldM)
+      this.ctx.qA.setFromRotationMatrix(worldM)
+      this.pools.setVirtualFrom(inst.vids.get(name)!, this.ctx.vB, this.ctx.qA, hide)
+    }
+  }
+
   private pose(world: SimWorld, inst: RigInst, alpha: number, dt: number): void {
     const { ent, rig } = inst
     const rec = world.bodies.get(ent.partIds.values().next().value ?? -1)
@@ -1021,6 +1117,7 @@ export class RigRenderer {
           this.ctx.vT.sub(this.ctx.vG.set(grip[0], grip[1], grip[2]).applyQuaternion(this.ctx.qD))
           this.ctx.vA.lerp(this.ctx.vT, wb)
           this.ctx.qB.slerp(this.ctx.qD, wb)
+          this.storeWieldGlue(ent.id, hostId!, inst, hide, this.mSocket)
           this.remapToAvatarHand(ent.id, this.ctx.vA, this.ctx.qB)
           this.ctx.mRoot.compose(this.ctx.vA, this.ctx.qB, this.ctx.vS.set(1, 1, 1))
           let d = this.wieldDelta.get(ent.id)
@@ -1028,6 +1125,7 @@ export class RigRenderer {
           d.m.copy(this.ctx.mRoot).multiply(this.mSocket)
           d.frameNo = this.frameNo
         } else {
+          if (hostId !== undefined) this.storeWieldGlue(ent.id, hostId, inst, hide, null)
           this.remapToAvatarHand(ent.id, this.ctx.vA, this.ctx.qB)
           this.ctx.mRoot.compose(this.ctx.vA, this.ctx.qB, this.ctx.vS.set(1, 1, 1))
         }
@@ -1045,15 +1143,7 @@ export class RigRenderer {
           locals.set(name, m)
         }
       }
-      for (const name of inst.order) {
-        const bone = rig.bones[name]
-        const parentWorld = bone.parent ? inst.boneWorld.get(bone.parent)! : this.ctx.mRoot
-        const worldM = inst.boneWorld.get(name)!
-        worldM.multiplyMatrices(parentWorld, locals.get(name)!)
-        this.ctx.vB.set(bone.offset[0], bone.offset[1], bone.offset[2]).applyMatrix4(worldM)
-        this.ctx.qA.setFromRotationMatrix(worldM)
-        this.pools.setVirtualFrom(inst.vids.get(name)!, this.ctx.vB, this.ctx.qA, hide)
-      }
+      this.writeStaticBones(inst, hide)
       return
     }
 

@@ -29,6 +29,8 @@ const mkRec = (id: number, x: number): BodyRec =>
     fixed: false,
     dynamic: true,
     asleep: false,
+  phantom: false,
+  phantomVel: [0, 0, 0],
     mass: 1,
     massFresh: true,
     bornEpoch: 0,

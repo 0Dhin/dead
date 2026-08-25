@@ -345,6 +345,20 @@ interface AvatarTarget {
    *  by this recovers a rotation in the PRIM bone's basis. Null when this bone
    *  is not published (most of the skeleton — see `attachBonesOf`). */
   cInv: THREE.Quaternion | null
+  /**
+   * NON-target ancestors between this node and its nearest maintained
+   * ancestor (a shallower target, or the refreshed root), top-down. The pose
+   * loop recomposes these before trusting `parent.matrixWorld` — its old
+   * claim, "the parent is either the refreshed root or a target processed
+   * earlier", is FALSE across an unmapped intermediate like the VRM's
+   * shoulder: nothing maintains that node mid-frame, so every attach frame
+   * below it published a world position one render frame old. Measured with
+   * the wield-lag probe: the drawn gun oscillated ±6 cm fore-aft against
+   * the hand every frame at a 7 m/s run. Their locals are static (the
+   * frozen subtree — springs move RAW bones, never these), so recomposing
+   * is two matrix multiplies for the usual body: the two shoulders.
+   */
+  gap: readonly THREE.Object3D[]
 }
 
 /**
@@ -872,6 +886,13 @@ export function poseTargets(
       if (!worldM) continue
       const node = tgt.node
       const parent = node.parent!
+      // Refresh the unmapped ancestors first — see AvatarTarget.gap. Their
+      // parents are maintained (a shallower target or the root), so one
+      // multiply each brings the chain current.
+      for (let i = 0; i < tgt.gap.length; i++) {
+        const g = tgt.gap[i]!
+        g.matrixWorld.multiplyMatrices(g.parent!.matrixWorld, g.matrix)
+      }
       // The fy bone world (already faces where the pawn faces), turned so the
       // VRM bone's own local limb axis lands where fy's does: qFyWorld ∘ C.
       _pQ.setFromRotationMatrix(worldM)
@@ -1288,7 +1309,20 @@ export function bindCore(
           scale: gearScale.get(fyName) ?? new THREE.Vector3(1, 1, 1),
         })
       }
-      targets.push({ fyName, node, c, hips: vrmName === 'hips', cInv })
+      targets.push({ fyName, node, c, hips: vrmName === 'hips', cInv, gap: [] })
+    }
+    // The gap walk needs to know which nodes ARE targets — resolvable only
+    // now that the full list exists. See AvatarTarget.gap.
+    {
+      const targetNodes = new Set(targets.map((t) => t.node))
+      const sceneRoot = vrm.scene
+      for (const t of targets) {
+        const gap: THREE.Object3D[] = []
+        for (let p = t.node.parent; p && p !== sceneRoot && !targetNodes.has(p); p = p.parent) {
+          gap.unshift(p)
+        }
+        if (gap.length > 0) (t as { gap: readonly THREE.Object3D[] }).gap = gap
+      }
     }
     // PARENT-FIRST, once, here — `retarget` depends on it every frame and the
     // map's own order is alphabetical-ish, not topological. Depth in the node
@@ -1820,6 +1854,10 @@ export class AvatarSync {
     })
 
     this.poseFingers(inst)
+    // The attach frames above are now THIS frame's — re-glue any weapon this
+    // body wields before anything draws (rig.reglueWielded's block comment
+    // has the measured oscillation the stale frame caused).
+    if (inst.attach.size > 0) this.rig.reglueWielded(ent.id)
   }
 
   /**

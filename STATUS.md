@@ -20,9 +20,31 @@ the sleep threshold indefinitely. Fixes: the MotorCap identical-write latch
 one-extra-wake divergence), the hold's 2 cm/s creep floor, and
 `parkAssembly` for the lattice. Paired: empty field 1.59 → 0.27 ms,
 rest-300 −25 %, rest-800 11.48 → 9.05, crush/driving flat. Pinned by
-`site/test/vehicle-sleep.test.ts`. CONTENT `abd7474e21dd2242`.
-Part 2 (the render half: rig ~5.6 ms, crowdskin ~2.5 ms, and the wielded-gun
-lag report) is in progress.
+`site/test/vehicle-sleep.test.ts`.
+
+**Part 2, the gun that "lags behind us": the attach frame was internally
+inconsistent.** Reproduced headlessly with a live-loop-shaped probe
+(interleaved render alphas at a 7 m/s run): the drawn gun oscillated ±6 cm
+fore-aft against the hand EVERY render frame. The AttachFrame delta's
+"one frame late is cheap" doctrine assumes `pos` and `primPos` are sampled
+the same instant — but the pose loop's maintained-matrix walk skipped
+unmapped intermediates (the VRM's shoulders: targets' parents that are
+nobody's target), so every hand frame carried the previous frame's
+translation while `primPos` was current, and the delta double-counted a
+frame of travel. Three fixes, layered: `AvatarTarget.gap` (recompose the
+unmapped ancestors in the walk — the root cause), `rig.reglueWielded`
+(AvatarSync re-glues wielded weapons the moment fresh frames publish, so
+prim guns like the deagle/rifle sample THIS frame), and `models.frame`
+moved after `avatars.frame` (GLB guns like the combat-pistol get the same
+freshness). Post-fix the gun-to-drawn-hand offset is constant to
+millimetres at every alpha. Pinned by `site/test/wield-glue.test.ts`.
+
+Live after both parts (same session, thermally degraded machine): horde-300
+crowdskin 34 → 37 fps, sim/tick 4.75 → 3.9 ms browser. The frame is still
+catch-up-stepping ×2 — the remaining wall is the RENDER half (rig ~5.3 ms,
+avatars ~4.9 of which crowdskin ~2.5), which is the next campaign.
+CONTENT `326b312024437e5b`. **Eyes owed: the gun glue at a live run** —
+headless geometry says glued; feel says nothing yet.
 
 ---
 

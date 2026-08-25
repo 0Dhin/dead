@@ -138,7 +138,7 @@ describe('the shot', () => {
     seq.submit({
       t: 'hit', target: z, part: 'body',
       point: [zp.x, zp.y, zp.z], dir: [0, 0, 1],
-      amount: 10, impulse: 5, kind: 'bullet',
+      amount: 10, impulse: 5, kind: 'bullet', source: pawn,
     })
     world.step(seq.drain())
     expect(recOf(world, z).phantom, 'physical the tick the hit landed').toBe(false)

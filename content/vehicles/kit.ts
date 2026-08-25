@@ -1361,7 +1361,7 @@ export function dressWheel(
  * every replica of a neutral entity parks on the same tick.
  */
 export function parkAssembly(
-  ctx: Ctx,
+  ctx: Parameters<NonNullable<import('@schizo/engine').EntityDef['onTick']>>[0],
   partNames: readonly string[],
   active: boolean,
   speed: number,
