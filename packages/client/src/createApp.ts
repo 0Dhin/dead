@@ -132,7 +132,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
    *  blink-of-nothing note on `AvatarCrowd.frame`. */
   const heroBound = (id: number): boolean => avatars.isBound(id)
   if (crowd) console.log('[schizo] crowd skinning: ON (?crowdskin)')
-  const audio = new AudioSync(view.scene, views, view.camera)
+  const audio = new AudioSync(views, view.camera)
   const spins = new SpinSync(pools, views)
   const wheels = new WheelSync(pools, views)
   const vehicleFx = new VehicleFxState(views)

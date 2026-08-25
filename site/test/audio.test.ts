@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { emitterFrame } from '@schizo/client'
+import { cullDecision, emitterFrame } from '@schizo/client'
 
 /**
  * The audio decision core, headless (WebAudio plumbing is the browser's):
@@ -60,5 +60,23 @@ describe('audio emitters (derived state)', () => {
     expect(emitterFrame(em, s, 2, 11, prev).fire).toBe(true) // another member
     expect(emitterFrame(em, s, 3, 12, prev).fire).toBe(false) // outside it
     expect(emitterFrame(em, s, 3, 9, prev).fire).toBe(false) // no seq bump — silent
+  })
+
+  it('the audibility cull has hysteresis, and its band holds both states', () => {
+    // A far emitter leaves the scene graph (three's matrix walk visits every
+    // child, visible or not — only absence is free); a near one rejoins. The
+    // OUT radius sits beyond the IN radius so a body pacing at the boundary
+    // cannot churn the scene-children array — inside the band, BOTH states
+    // hold. refDistance 4 → in at 48 m, out at 60 m.
+    const d2 = (m: number): number => m * m
+    expect(cullDecision(false, d2(61), 4)).toBe('out')
+    expect(cullDecision(false, d2(59), 4)).toBeNull() // inside OUT — stays
+    expect(cullDecision(true, d2(47), 4)).toBe('in')
+    expect(cullDecision(true, d2(49), 4)).toBeNull() // outside IN — stays out
+    expect(cullDecision(false, d2(50), 4)).toBeNull() // the band holds…
+    expect(cullDecision(true, d2(50), 4)).toBeNull() // …both states
+    // Ambience-scale refDistance pushes the radii past any walkable map —
+    // the class never calls this for ambience, but the scale is sane anyway.
+    expect(cullDecision(false, d2(500), 50)).toBeNull()
   })
 })

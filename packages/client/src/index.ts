@@ -41,7 +41,7 @@ export { LampSync } from './render/lamps'
 // the kit asks for them.
 export { softParticleFade } from './render/puff'
 export { ModelSync } from './render/models'
-export { AudioSync, emitterFrame, type EmitterSignals } from './render/audio'
+export { AudioSync, cullDecision, emitterFrame, type EmitterSignals } from './render/audio'
 export type { ActionDef } from './render/rig/actions'
 export { AvatarSync, AVATARS_SETTING_KEY, AVATAR_BUDGET, DEFAULT_VRM_BONE_MAP, avatarsEnabled, makeSharedVrmLoader, parseVrm, type AvatarSkin, type VrmLike, type VrmLoader } from './render/avatar'
 export { SpinSync } from './render/spin'
