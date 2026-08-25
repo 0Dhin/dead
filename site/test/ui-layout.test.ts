@@ -672,9 +672,11 @@ describe('the HUD readouts fit their panels', () => {
   })
 
   it('puts the combat pad in the thumb rest, missing the corner instruments', () => {
-    // Face diamond + AIM left of Y + FIRE on the right. Bounding boxes of
-    // the four poles may overlap (nearest-centre picks the verb); they
-    // must not land on the magazine or the wave card.
+    // One right-edge column: diamond under the wave card, magazine under the
+    // diamond, fire disc on the bezel. The pad marks must clear the menu
+    // button and the wave card; the magazine now lives IN the column (above
+    // the fire disc), so the pad's contract with it is adjacency, not
+    // separation: fire must not overlap the ammo block, and must sit below it.
     const phones: Array<[number, number]> = [
       [800, 390],
       [844, 390],
@@ -688,14 +690,23 @@ describe('the HUD readouts fit their panels', () => {
       const menu = rect(box.margin, box.margin, box.size, box.size)
       const wave = rect(fw - HUD_MARGIN * k - HUD_SIZE.wave.w * k, HUD_MARGIN * k, HUD_SIZE.wave.w * k, HUD_SIZE.wave.h * k)
       const vitals = rect(HUD_MARGIN * k, fh - HUD_MARGIN * k - HUD_SIZE.vitals.h * k, HUD_SIZE.vitals.w * k, HUD_SIZE.vitals.h * k)
-      const ammo = rect(fw - HUD_MARGIN * k - HUD_SIZE.ammo.w * k, fh - HUD_MARGIN * k - HUD_SIZE.ammo.h * k, HUD_SIZE.ammo.w * k, HUD_SIZE.ammo.h * k)
       for (const id of [...PAD_VERBS, 'cluster'] as const) {
         const r = pad[id]!
         expect(overlaps(r, menu), `${id} hits the menu button at ${fw}×${fh}`).toBe(false)
         expect(overlaps(r, wave), `${id} hits the wave card at ${fw}×${fh}`).toBe(false)
         expect(overlaps(r, vitals), `${id} hits vitals at ${fw}×${fh}`).toBe(false)
-        expect(overlaps(r, ammo), `${id} hits the magazine at ${fw}×${fh}`).toBe(false)
       }
+      // The magazine's block sits directly above the cluster (the HUD places
+      // it at the cluster's right edge, cluster.y minus its own height).
+      const ammoBlock = rect(
+        pad.cluster.x + pad.cluster.w - HUD_SIZE.ammo.w * k,
+        pad.cluster.y - HUD_SIZE.ammo.h * k,
+        HUD_SIZE.ammo.w * k,
+        HUD_SIZE.ammo.h * k,
+      )
+      expect(overlaps(pad.cluster, ammoBlock), `cluster overlaps the magazine at ${fw}×${fh}`).toBe(false)
+      expect(pad.cluster.y, `magazine is not above the cluster at ${fw}×${fh}`).toBeGreaterThan(ammoBlock.y)
+      expect(overlaps(pad.fire, ammoBlock), `fire overlaps the magazine at ${fw}×${fh}`).toBe(false)
       expect(pad.cluster.w, `cluster ate the left half at ${fw}×${fh}`).toBeLessThan(fw * 0.5)
       expect(pad.fire.x, `fire is the corner rest at ${fw}×${fh}`).toBeGreaterThan(pad.interact.x)
       expect(pad.fire.y, `fire sits below the diamond at ${fw}×${fh}`).toBeGreaterThan(pad.jump.y)
