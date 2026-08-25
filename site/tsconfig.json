@@ -5,6 +5,7 @@
   },
   "include": [
     "*.ts",
+    "account/**/*.ts",
     "test/**/*.ts",
     "../content/**/*.ts",
     "../packages/engine/src/globals.d.ts"

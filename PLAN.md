@@ -107,11 +107,14 @@ Ordered by what gates what, not by size.
       deadaxe.com, and `dead-akuma` ← `akuma` → akuma.deadaxe.com. Each runs
       `npm run green` before the build, so a red commit can land on a branch
       but cannot deploy. → [docs/platform.md](docs/platform.md)
+- [x] **Wallet login + shared gold** — DONE, [ADR 0049](docs/decisions/0049-a-wallet-is-the-account.md).
+      anza-xyz/wallet-adapter (no React), hybrid RPC, Schizodio DAS, gold
+      read from Axe `player_points` via `/api/account/me`. Match join is
+      still anonymous (`resolvePlayer`).
 - [x] **The MatchDO** — DONE, [ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md).
       One DO per match code, hibernatable sockets → `hub.connection`, a 4 ms
       pump loop → `hub.pump`, the rapier-workerd shim, a 6-player cap at two
-      doors, the Privy seam shaped but empty, and a rate limit on match
-      creation. No persistence: a match is one run.
+      doors, and a rate limit on match creation. No persistence: a match is one run.
       *Done when: two tabs anywhere join it* — **two Chrome tabs did**, on
       `wrangler dev`, seeing each other's pawns.
 - [x] **Deploy the match path and read the clock probe** — DONE, and the

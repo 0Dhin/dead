@@ -9,9 +9,11 @@ workerd exactly as production will; `npm run deploy` ships it (needs
 **Solo is still static files, and still the cheap half**: the sim runs in
 the player's browser and static asset requests are free and unlimited, so
 hosting N solo players costs the $5/month Workers Paid minimum, total.
-The Worker script exists only for `/match/*`, carved out by
-`assets.run_worker_first` — every other path is served without running
-code at all.
+The Worker script exists only for `/match/*` and `/account/*`, carved out
+by `assets.run_worker_first` — every other path is served without running
+code at all. `/account/*` is the wallet login and the shared-gold read
+([ADR 0049](decisions/0049-a-wallet-is-the-account.md)); it does not mint
+a Durable Object.
 
 That single-worker shape buys one thing worth naming: **the client and the
 hub ship in the same deploy**, so a player cannot be served one build and
@@ -114,7 +116,7 @@ deadaxe.com/?match=PARTY7   →  wss://deadaxe.com/match/PARTY7
 
 | File | Job |
 |---|---|
-| `site/worker.ts` | The front door. Validates the code, resolves the player (`resolvePlayer` — the Privy seam), rate-limits, routes to the DO. |
+| `site/worker.ts` | The front door. `/account/*` is the wallet/gold door (ADR 0049). `/match/*` validates the code, resolves the player (`resolvePlayer` — still anonymous per match), rate-limits, routes to the DO. |
 | `site/match-do.ts` | One match. Hibernatable sockets → `hub.connection`, a 4 ms pump loop → `hub.pump`, the cap, `persist: null`. |
 | `site/hub-config.ts` | The world's policy, shared by the DO and the node entry so they cannot drift into different games. |
 | `site/rapier-workerd.ts` | The wasm shim below. |
@@ -208,7 +210,13 @@ per message) cuts the request cost ~3×.
 **Deliberately unused, so nobody adds them "just in case":** R2 (the largest
 asset is 3.3 MB against a 25 MiB cap), KV, D1, Queues, Hyperdrive. A
 quick-play directory would have wanted a second DO class; match codes mean it
-does not exist.
+does not exist. Shared gold does not use Hyperdrive either — it is a read of
+Axe's existing Postgres through `https://axe.schizod.io/api/account/me`
+(ADR 0049), so two games cannot dual-write one balance.
+
+`HELIUS_KEY` is a Worker secret (`wrangler secret put HELIUS_KEY`), used by
+the hybrid RPC pool for Schizodio DAS verification. Without it, login still
+works and holder reads false.
 
 ## Explicitly out of scope (documented, not built)
 
@@ -216,8 +224,8 @@ Accounts, cloud saves, matchmaking, shared R2 assets, a portal — the
 platform layer from schizo PLAN.md Part 7. Local-first design keeps the
 door open; nothing in the kit assumes an account exists.
 
-**Accounts are the next one**, and the seam is already cut:
-`resolvePlayer()` in `site/worker.ts` is the single function Privy changes —
-verify the JWT against their JWKS, return the DID, and the 401 path plus the
-id's ride into the DO are already wired. Workers Secrets holds the app
-secret when that day comes.
+**Accounts are a wallet, not Privy** ([ADR 0049](decisions/0049-a-wallet-is-the-account.md)).
+`/account/*` verifies Sign-In-With-Solana, checks the Schizodio NFT, and
+reads shared gold from Axe. `resolvePlayer()` is still the match-join seam
+and still anonymous — binding a socket to the wallet is a later cut of that
+function, not a second join path.

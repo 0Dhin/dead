@@ -5,7 +5,26 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **The 15–30 fps report, part 1: a
+**2026-08-25 (latest, branch `akuma`).** **A Solana wallet is the account,
+and gold is Axe's gold** ([ADR 0049](docs/decisions/0049-a-wallet-is-the-account.md)).
+
+Menu → Account connects Phantom / Solflare / Wallet Standard through
+anza-xyz/wallet-adapter (no React — the UI is still a canvas). The signed
+message is Axe's `Axe login <addr> <ts>`, so the player_id is
+`wallet:<address>` and the gold row is the same `player_points` row Axe
+already writes. The Worker verifies the signature and the Schizodio NFT
+(hybrid RPC + Helius DAS, same pool as Axe), then **reads** gold from
+`https://axe.schizod.io/api/account/me`. It does not open a second
+Postgres connection. Matches stay anonymous; binding `resolvePlayer` to
+the wallet is a later cut.
+
+`HELIUS_KEY` is a Worker secret. Without it, login still works and Holder
+reads false. Local `npm run dev` has no Worker and falls back to Axe
+directly.
+
+---
+
+**2026-08-24 (branch `dhin`).** **The 15–30 fps report, part 1: a
 parked truck never slept (ADR 0048).**
 
 Reproduced live at horde-300: 34 fps, the frame sim-bound and stepping ×2 in

@@ -1,0 +1,210 @@
+/**
+ * Browser account client. Talks to THIS origin's `/account/*` (the Worker),
+ * falling back to Axe directly when the Worker is not in front of the page
+ * (`npm run dev` on vite, no wrangler).
+ *
+ * Storage keys are dead-prefixed so they cannot collide with Axe's on a
+ * shared localhost origin during local work, but the SIGNED MESSAGE is
+ * Axe's (`Axe login …`) so the gold API accepts it.
+ */
+
+import type { Adapter } from '@solana/wallet-adapter-base'
+import type { AccountHandle, AccountSnapshot, AccountStatus } from '../../content/ui/menu/account.view'
+import { AXE_ACCOUNT_DEFAULT, formatGold, type AccountMe } from './gold'
+import { buildAuthMessage, type WalletProof } from './wallet-auth'
+import {
+  asSigner,
+  disconnectAdapter,
+  listWallets,
+  sigToB64,
+  type ListedWallet,
+} from './wallets'
+
+export type { AccountHandle, AccountSnapshot, AccountStatus }
+
+const STORAGE_KEY = 'dead_wallet_proof'
+const AXE_FALLBACK = AXE_ACCOUNT_DEFAULT
+
+interface StoredProof extends WalletProof {
+  walletAddress: string
+  authMessage: string
+  authSignature: string
+}
+
+function shortOf(addr: string): string {
+  return addr.length > 8 ? `${addr.slice(0, 4)}…${addr.slice(-4)}` : addr
+}
+
+function readStored(): StoredProof | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return null
+    const p = JSON.parse(raw) as StoredProof
+    if (!p.walletAddress || !p.authMessage || !p.authSignature) return null
+    return p
+  } catch {
+    return null
+  }
+}
+
+function writeStored(p: StoredProof | null): void {
+  try {
+    if (p) localStorage.setItem(STORAGE_KEY, JSON.stringify(p))
+    else localStorage.removeItem(STORAGE_KEY)
+  } catch {
+    /* private mode */
+  }
+}
+
+async function postAccount(path: string, proof: StoredProof): Promise<AccountMe & { goldSource?: string } | null> {
+  const body = JSON.stringify(proof)
+  const headers = { 'content-type': 'application/json' }
+  try {
+    const res = await fetch(path, { method: 'POST', headers, body })
+    if (res.ok) return (await res.json()) as AccountMe
+  } catch {
+    /* vite has no worker — fall through */
+  }
+  try {
+    const res = await fetch(`${AXE_FALLBACK}/api/account/me`, { method: 'POST', headers, body })
+    if (!res.ok) return null
+    return (await res.json()) as AccountMe
+  } catch {
+    return null
+  }
+}
+
+function goldLine(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return '—'
+  return formatGold(n)
+}
+
+export function createAccountClient(): AccountHandle {
+  let status: AccountStatus = 'guest'
+  let wallet: string | null = null
+  let gold: number | null = null
+  let deposited: number | null = null
+  let holder: boolean | null = null
+  let error: string | null = null
+  let adapter: Adapter | null = null
+  let inflight = false
+
+  const applyMe = (me: AccountMe | null, addr: string) => {
+    wallet = addr
+    if (!me) {
+      gold = null
+      deposited = null
+      holder = holder ?? false
+      status = 'ready'
+      return
+    }
+    gold = me.gold
+    deposited = me.deposited
+    holder = me.holder === true
+    status = 'ready'
+  }
+
+  const restore = async () => {
+    const stored = readStored()
+    if (!stored) return
+    status = 'loading'
+    const me = await postAccount('/account/me', stored)
+    if (!me) {
+      status = 'guest'
+      return
+    }
+    applyMe(me, stored.walletAddress)
+  }
+
+  void restore()
+
+  return {
+    snapshot(): AccountSnapshot {
+      const listed = listWallets()
+      return {
+        status,
+        wallet,
+        short: wallet ? shortOf(wallet) : null,
+        goldLabel: goldLine(gold),
+        depositedLabel: goldLine(deposited),
+        holder,
+        error,
+        wallets: listed.map((w) => ({ name: w.name, ready: w.ready })),
+      }
+    },
+
+    connect(walletName?: string): void {
+      if (inflight) return
+      inflight = true
+      error = null
+      status = 'connecting'
+      void (async () => {
+        let chosen: ListedWallet | undefined
+        try {
+          const listed = listWallets()
+          chosen = walletName
+            ? listed.find((w) => w.name === walletName)
+            : listed.find((w) => w.ready) ?? listed[0]
+          if (!chosen) throw new Error('No Solana wallet found. Install Phantom or Solflare.')
+          adapter = chosen.adapter
+          const ts = Date.now()
+          // connect() is the first await in this click task, so the wallet
+          // prompt stays a user gesture. The address is only known after.
+          await chosen.adapter.connect()
+          const pubkey = chosen.adapter.publicKey
+          const address = pubkey?.toBase58?.() ?? pubkey?.toString?.() ?? ''
+          if (!address) throw new Error('Wallet returned no public key')
+          const signer = asSigner(chosen.adapter)
+          if (!signer) throw new Error(`${chosen.name} cannot sign a message`)
+          status = 'signing'
+          const message = buildAuthMessage(address, ts)
+          const raw = await signer.signMessage(new TextEncoder().encode(message))
+          const signature = sigToB64(raw)
+          if (!signature) throw new Error('Wallet returned no signature')
+          const proof: StoredProof = { walletAddress: address, authMessage: message, authSignature: signature }
+          writeStored(proof)
+          status = 'loading'
+          const me = await postAccount('/account/login', proof)
+          applyMe(me, address)
+          if (!me) error = 'Logged in. Gold service unreachable — balance will appear when Axe is up.'
+        } catch (e) {
+          status = wallet ? 'ready' : 'error'
+          error = e instanceof Error ? e.message : 'Wallet connect failed'
+          try {
+            await disconnectAdapter(chosen?.adapter ?? adapter)
+          } catch {
+            /* */
+          }
+        } finally {
+          inflight = false
+        }
+      })()
+    },
+
+    disconnect(): void {
+      writeStored(null)
+      void disconnectAdapter(adapter)
+      adapter = null
+      wallet = null
+      gold = null
+      deposited = null
+      holder = null
+      error = null
+      status = 'guest'
+    },
+
+    refresh(): void {
+      const stored = readStored()
+      if (!stored || inflight) return
+      inflight = true
+      void (async () => {
+        try {
+          const me = await postAccount('/account/me', stored)
+          applyMe(me, stored.walletAddress)
+        } finally {
+          inflight = false
+        }
+      })()
+    },
+  }
+}

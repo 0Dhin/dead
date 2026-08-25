@@ -52,6 +52,8 @@ export interface HomeFacts {
   ammo: { mag: number; size: number } | null
   peers: number | null
   fps: number
+  /** Shared gold, already formatted. Null while guest or while Axe is down. */
+  gold: string | null
 }
 
 export function homeTab(facts: () => HomeFacts): TabModel {
@@ -72,6 +74,7 @@ export function homeTab(facts: () => HomeFacts): TabModel {
         { kind: 'info', label: 'Session', value: f.peers === null ? 'Solo' : `${f.peers} online` },
         { kind: 'info', label: 'Frame', value: `${f.fps.toFixed(0)} fps` },
       ]
+      if (f.gold) out.push({ kind: 'info', label: 'Gold', value: f.gold })
       return out
     },
   }

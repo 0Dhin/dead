@@ -25,6 +25,16 @@ export interface Env {
   MATCH: DurableObjectNamespace<MatchDO>
   /** Per-IP brake on match creation — see wrangler.jsonc. */
   MATCH_LIMIT: RateLimit
+  /** Optional. DAS NFT verify + hybrid RPC prefer Helius when present. */
+  HELIUS_KEY?: string
+  HELIUS_API_KEY?: string
+  HELIUS_RPC_URL?: string
+  SOLANA_RPC_URLS?: string
+  SOLANA_RPC_URL?: string
+  SOLANA_READ_FANOUT?: string
+  /** Axe origin for the shared gold read. Defaults in site/account/gold.ts. */
+  AXE_ACCOUNT_URL?: string
+  SCHIZODIO_COLLECTION?: string
 }
 
 /** ms — the pump interval, matching site/server.ts. It is deliberately far

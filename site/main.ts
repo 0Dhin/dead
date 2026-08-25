@@ -9,6 +9,7 @@ import {
 import { normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/engine'
 import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
 import { bootstrap, camera, defs, hud, hudExtra, setHudPolicy, views } from './manifest.client'
+import { createAccountClient } from './account/client'
 import { DEFAULT_MODE, MODE_IDS, MODE_KEY, MODE_PARAM, isModeId, modeOf } from '../content/modes/kit'
 import { MODE_UI } from '../content/modes/kit.view'
 import { CONTENT, NET } from './config'
@@ -33,6 +34,12 @@ import { DEAD_SCHEME } from '../content/ui/kit.view'
 // of the parameter AND of how a code is normalized, and it lives in content
 // because the site may import content and never the reverse (P2).
 import { currentCode } from '../content/ui/menu/multiplayer.view'
+
+// Wallet-adapter login + shared Axe gold (ADR 0049). The HUD draws it; this
+// file is the only place that may construct the client (content must not
+// import the site — P2). Lives here rather than in manifest.client.ts so
+// site tests that import views do not boot a wallet session.
+hud.account = createAccountClient()
 
 const q = new URLSearchParams(location.search)
 

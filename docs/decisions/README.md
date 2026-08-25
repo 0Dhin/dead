@@ -86,6 +86,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0046](0046-the-crowd-wears-one-draw.md) | The crowd wears one draw |
 | [0047](0047-a-far-walker-is-a-phantom.md) | A far walker is a phantom |
 | [0048](0048-a-parked-vehicle-sleeps.md) | A parked vehicle sleeps |
+| [0049](0049-a-wallet-is-the-account.md) | A wallet is the account, and gold has one database |
 
 ## Ancestors (cited from this codebase)
 
