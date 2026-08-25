@@ -42,6 +42,16 @@ export { LampSync } from './render/lamps'
 export { softParticleFade } from './render/puff'
 export { ModelSync } from './render/models'
 export { AudioSync, cullDecision, emitterFrame, type EmitterSignals } from './render/audio'
+export {
+  GOV_DOWN_FRAMES,
+  GOV_HI_MS,
+  GOV_LO_MS,
+  GOV_MAX_LEVEL,
+  GOV_UP_FRAMES,
+  governorStep,
+  mkGovernor,
+  type GovernorState,
+} from './render/governor'
 export type { ActionDef } from './render/rig/actions'
 export { AvatarSync, AVATARS_SETTING_KEY, AVATAR_BUDGET, DEFAULT_VRM_BONE_MAP, avatarsEnabled, makeSharedVrmLoader, parseVrm, type AvatarSkin, type VrmLike, type VrmLoader } from './render/avatar'
 export { SpinSync } from './render/spin'

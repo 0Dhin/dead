@@ -425,9 +425,38 @@ ranked by what a player would notice, with the dependencies made explicit.
       65–68 fps: the 60 fps target is PASSED** (CPU ~11.4 of ~15 ms).
       Remaining if more headroom is ever wanted: the palette row-range
       upload (~0.4 ms, safe), the 333 pooled Sprites still composing in the
-      walk (~0.1 ms), and the ×2 spiral hysteresis (did not reproduce cold —
-      park until a thermal session shows it). Ears on ADR 0049: listened,
-      passed; crowdskin look: passed, flag defaulted ON.
+      walk (~0.1 ms). Ears on ADR 0049: listened, passed; crowdskin look:
+      passed, flag defaulted ON.
+- [ ] **The 120-fps campaign** — accepted 2026-08-25; the staged plan
+      (diagnosis, research, budget math) lives in the session artifact "A
+      Thousand Zombies at 120" and its phases land here as they go:
+      - [x] **Phase 0, the press profiled:** staged 80-zombie press, live —
+            SIM 117.9 ms ×15 at 29 fps (the unclamped accumulator's spiral),
+            press tick ~12.9 ms vs ~4 idle, rig 11.7 ms (a press is all
+            band 0). The crush bench is the headless proxy for Phase 2.
+      - [x] **Phase 1, overload degrades on purpose (ADR 0050):** the
+            2-step catch-up clamp (refused ticks SHED — fractional slow-mo,
+            never a spiral) + the render-only load governor (stride shed
+            incl. band 0, hero budget halving, possessed bodies exempt,
+            panel line). Same staging after: **88–99 fps, SIM ×1, governor
+            L2, recovery verified live.**
+      - [ ] **Phase 2, the press sim diet** — gated on the crush profile:
+            zombie-vs-zombie contacts as capsule-vs-capsule (full parts kept
+            vs player/bullets/world), press-aware DETERMINISTIC brain
+            striding. Target: press tick ~13 → ~5–6 ms.
+      - [ ] **Phase 3, render half to ~4 ms:** far-tier bone LOD (#5 above),
+            GPU per-instance culling / indirect draw (#6), the small
+            leftovers.
+      - [ ] **Phase 4, the thousand:** far-tier pose in a TSL compute shader
+            (A3/4e-2 — K_j is the reference implementation + parity harness
+            the port needs) and the render-only horizon horde (4e-1).
+      - [ ] **Phase 5, the sim leaves the render thread:** Worker +
+            SharedArrayBuffer transform mirror — shape (a), DEFAULT. Shape
+            (b) "solo is a match" is PARKED: matches feel worse than solo
+            today (reported delays), and solo must not import that. The
+            match-feel investigation (input-to-photon solo vs match, interp
+            buffer, prediction window, send cadence) is its own item and a
+            prerequisite for ever revisiting (b).
 - [ ] **GPU per-instance culling / indirect draw** — funds the two below
 - [ ] **A render-only far horde on the GPU** — "endless" you can see
 - [ ] **Far-tier pose in a compute shader**

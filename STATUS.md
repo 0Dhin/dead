@@ -5,7 +5,29 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-25 (latest, branch `dhin`).** **The render campaign: measured,
+**2026-08-25 (latest, branch `dhin`).** **The 120-fps campaign opened: the
+press profiled, the spiral killed, overload now degrades on purpose
+(ADR 0050).**
+
+The reported in-horde 30 fps dip was reproduced on demand (a staged
+80-zombie press): **SIM 117.9 ms ×15 at 29 fps** — the fixed-step
+accumulator had no ceiling, so a ~13 ms press tick (vs ~4 idle) owed more
+ticks every frame, the textbook spiral. Phase 1 landed same-day: the
+2-step catch-up clamp (refused ticks are SHED — fractional slow-mo under
+overload, never a spiral; local authority only, determinism untouched) and
+the render-only load governor (every pose stride doubles per level, band 0
+included; hero budget halves; player-possessed bodies exempt; the panel
+prints `governor shedding L<n>`). Same staging after: **88–99 fps, SIM ×1,
+governor at L2 while the press ate the pawn on screen; recovery L2→L1→off
+verified live.** Pinned by `site/test/governor.test.ts` (6 tests); goldens
+structurally untouched. The full staged plan (Phases 2–5: press sim diet,
+render half to ~4 ms, GPU compute pose + horizon horde, sim in a Worker —
+SAB mirror by default, "solo is a match" parked on match feel) is in
+PLAN §4 and the "A Thousand Zombies at 120" artifact.
+
+---
+
+**2026-08-25 (branch `dhin`).** **The render campaign: measured,
 two levers landed, 60 fps at horde-300 passed — and crowdskin is now the
 default.**
 
@@ -58,25 +80,19 @@ scene-membership code dropped from audio.ts.
 
 ### Picking up here
 
-Tree clean, `dhin` pushed, all three gates green by exit code (614 tests).
-The guard is still OFF from the framework stretch (`npm run guard:on`
-restores it).
+All three gates green by exit code (620 tests); Phase-1 work uncommitted
+(authority.ts clamp, governor.ts + rig/avatar/HUD wiring, ADR 0050, tests,
+this file, PLAN). The guard is still OFF from the framework stretch
+(`npm run guard:on` restores it). **Next: Phase 2** — the press sim diet,
+gated on pairing the crush bench with the live press profile (the staged
+press recipe: teleport a 70-zombie ring to the pawn via the console; the
+pawn itself refuses teleports — its controller re-asserts).
 
-**The remaining render-half levers, measured and ranked (PLAN §4)** — all
-optional now that the target is passed:
-
-1. Hero avatars ~2.1 ms (24–32 clones, springs) and rig ~5 ms
-   (golden-pinned) — both structurally expensive; no cheap lever named.
-2. **Palette row-range upload (~0.4 ms):** whole 256-row texture per src
-   per frame, 151 rows used — measured, small, safe.
-3. 333 pooled Sprites still recompose in the walk (~0.1 ms) — minor.
-4. The ×2 spiral hysteresis — could not reproduce on a cold machine; park
-   it until a thermal session shows it again.
-
-**Eyes owed:** the gun at a full sprint and the phantom ring live — the
-crowdskin look and the ADR 0049 soundscape have both been judged and
-passed. Tracked, not owed: the residual one-frame blink at the crowd→hero
-handoff (PLAN §4 carries the next probe).
+**Eyes owed:** the gun at a full sprint and the phantom ring live; and now
+the governor's L1/L2 look during a real fight (the shed strides read fine
+in screenshots — feel wants a human). Tracked, not owed: the residual
+one-frame blink at the crowd→hero handoff (PLAN §4 carries the next
+probe).
 
 ---
 

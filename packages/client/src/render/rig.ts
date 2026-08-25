@@ -269,6 +269,11 @@ const poseClipCtx = (
 export class RigRenderer {
   private instances = new Map<number, RigInst>()
   /** Entities whose rig is not drawn (own pawn in first person). */
+  /** The load governor's current shed level (render/governor.ts): each level
+   *  doubles every pose stride, band 0 included, except player-possessed
+   *  bodies. Written by the app's frame loop; 0 = full quality. */
+  loadShed = 0
+
   readonly hiddenEntities = new Set<number>()
   /**
    * Entities whose body is drawn by ANOTHER backend — a VRM avatar
@@ -614,14 +619,18 @@ export class RigRenderer {
         // Published whole for `AvatarSync` (see `RigInst.lod`) — the avatar
         // layer had no distance LOD of its own and undid this one.
         inst.lod = band
+        // THE GOVERNOR'S SHED (render/governor.ts) widens every stride —
+        // including band 0, because a press is all band 0 and range-gated
+        // LODs are exactly what a press deletes. Player-POSSESSED bodies are
+        // exempt: the player's own pose is the feel, and it never degrades.
+        // Zero for the goldens by construction (nothing sets loadShed there).
+        const shed = inst.ent.possessedBy !== null ? 0 : this.loadShed
+        const stride =
+          (band === 0 ? 1 : band === 1 ? RIG_LOD_STRIDE_MID : RIG_LOD_STRIDE_FAR) << shed
         // A skipped frame BANKS its dt (RigInst.lodDt) rather than dropping
         // it: the pose is sampled coarsely out there, but every clock it
         // integrates still advances in real time.
-        if (
-          band > 0 &&
-          inst.posed &&
-          (this.frameNo + inst.ent.id) % (band === 1 ? RIG_LOD_STRIDE_MID : RIG_LOD_STRIDE_FAR) !== 0
-        ) {
+        if (stride > 1 && inst.posed && (this.frameNo + inst.ent.id) % stride !== 0) {
           inst.lodDt += dt
           continue
         }

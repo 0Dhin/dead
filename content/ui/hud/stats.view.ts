@@ -153,6 +153,9 @@ export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, 
   // triangles per skinned body against the prim rig's 324, plus a draw call
   // each, plus every shadow pass.
   y = line(ctx, body, y, 'cpu', `${(s.simMs + s.rigMs + s.avatarMs).toFixed(1)} ms of ${(1000 / Math.max(1, s.fps)).toFixed(1)}`)
+  // Only under load: every number above was taken DEGRADED, and a perf
+  // reading that hides that is worse than no reading.
+  if (s.shed > 0) y = line(ctx, body, y, 'governor', `shedding L${s.shed}`, INK)
   y = divide(ctx, body, y - ROW + GAP) + TYPE.label
 
   // --- the camera. `input` is the one field here that is a bug detector

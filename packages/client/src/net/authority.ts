@@ -27,6 +27,23 @@ import type { OnlineGame } from './session'
 type JointDefKind = 'fixed' | 'revolute' | 'spherical'
 
 /**
+ * The catch-up ceiling — at most this many fixed steps per rendered frame.
+ *
+ * Without it the accumulator loop is the textbook "spiral of death": when a
+ * tick costs more than its share of the frame, the frame overruns, owes MORE
+ * ticks, and each one makes the next frame longer. Captured live 2026-08-25
+ * in a staged 80-zombie press: the only bound was the outer 0.25 s dt clamp,
+ * and the panel read SIM 117.9 ms ×15 at 29 fps — fifteen 7.9 ms ticks in
+ * one frame, forever. Two is the standard choice (one tick of genuine
+ * catch-up headroom; more just deepens the hole — Gaffer on Games' "free
+ * the physics", every engine's maxSubSteps). The refused whole ticks are
+ * shed in `step` below, which is a deliberate trade: under sustained
+ * overload the WORLD runs slightly slower than the wall clock, which nobody
+ * perceives, instead of the FRAME dying, which everybody does.
+ */
+const MAX_CATCHUP_STEPS = 2
+
+/**
  * The Authority — the thing that OWNS the world and advances it.
  *
  * schizo's central seam. The client submits intents and pumps frames; it never
@@ -313,7 +330,8 @@ export class LocalAuthority implements Authority {
    */
   step(dt: number, sample: () => InputFrame): number {
     this.accumulator += dt
-    while (this.accumulator >= DT) {
+    let stepped = 0
+    while (this.accumulator >= DT && stepped < MAX_CATCHUP_STEPS) {
       const frame = sample()
       const envs = this.seq.drain()
       // Record BEFORE stepping: a replay is the inputs that produced the
@@ -326,7 +344,14 @@ export class LocalAuthority implements Authority {
       this.world.step(envs)
       this.recorder?.stepped(this.world)
       this.accumulator -= DT
+      stepped++
     }
+    // Whole ticks the cap refused are SHED, not owed: an overloaded machine
+    // runs fractionally slow instead of spiraling. The sub-tick remainder is
+    // kept — it is the render alpha, and dropping it would pop the
+    // interpolation. Only this LOCAL authority sheds time; a hub ticks on
+    // its own interval and a match client tracks the hub's clock.
+    if (this.accumulator >= DT) this.accumulator %= DT
     return this.accumulator / DT
   }
 

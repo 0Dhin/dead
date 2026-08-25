@@ -39,6 +39,7 @@ import { deleteTool } from './tools/delete'
 import { DefaultCameraRig } from './render/default-camera'
 import { CameraJuice, WALLRUN_CAM_ROLL, DRIFT_ROLL_GAIN, DRIFT_ROLL_MAX } from './render/camera'
 import { AimSystem, type HeldInfo } from './render/aim'
+import { GOV_HI_MS, GOV_LO_MS, governorStep, mkGovernor } from './render/governor'
 import { RigRenderer, type FirstPersonView } from './render/rig'
 import { ShotFX, FootstepFX, GroanFX } from './render/fx'
 import { pawnStateOf, weaponStateOf, wieldedWeaponOf } from './pawn-state'
@@ -857,6 +858,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   let rigMs = 0
   let avatarMs = 0
   let ticks = 1
+  // THE LOAD GOVERNOR (render/governor.ts): sustained overload sheds render
+  // quality (pose strides, hero-avatar budget) instead of frame rate, and
+  // gives it back when the load passes. Render-only by rule — it must never
+  // reach the sim.
+  const gov = mkGovernor()
   let hudTimer = 0
   let lastHelp = ''
   let lastStats: import('./ui/hud').HudStats | null = null
@@ -961,6 +967,15 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     const alpha = auth.step(dt, sampleFrame)
     simMs = simMs * 0.9 + (performance.now() - simT0) * 0.1
     ticks = world.tick - tick0
+
+    // The governor's two signals: the sim is catch-up-stepping (a press), or
+    // the smoothed CPU half cannot close a 60 Hz frame. `rigMs`/`avatarMs`
+    // are last frame's smoothed values here, which is what a slow-twitch
+    // governor wants anyway.
+    const govCpu = simMs + rigMs + avatarMs
+    const level = governorStep(gov, ticks >= 2 || govCpu > GOV_HI_MS, ticks <= 1 && govCpu < GOV_LO_MS)
+    rig.loadShed = level
+    avatars.setLoadShed(level)
 
     if (gliding) {
       // The LOCAL pawn snaps with its camera — you expect to have kept
@@ -1464,6 +1479,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         simMs,
         rigMs,
         avatarMs,
+        shed: gov.level,
         ticks,
         cam: {
           ...(cameraRig.debug?.() ?? {}),
