@@ -402,6 +402,18 @@ ranked by what a player would notice, with the dependencies made explicit.
       writers set both, the lifecycle is pinned by the two-flags describe in
       `site/test/horde.test.ts`. Split precisely so the depth-blind-spot work
       above can diverge them without a fourth regression.
+- [x] **The crowd instanced-skinning tier** — DONE, flag-gated behind
+      `?crowdskin` (ADR 0046 phase 1): every zombie past the hero budget
+      wears ONE draw per variant — reference clone posed per body, palettes
+      in a whole-uploaded DataTexture, MToon `positionNode` override held on
+      hardware (151 bodies, 4 draws). Default-ON waits on the close-range
+      look — the player's call.
+      **Known issue, tracked:** a residual one-frame blink remains at the
+      crowd→hero handoff even after the two shipped fixes (bound-only
+      `isBound`, exit-overlap + nearest-cap). Quick, cosmetic, cause not yet
+      isolated; the hero 50 m drop shows the same one-frame shape in default
+      mode, so suspicion sits on the hero bind's first visible frame, not on
+      the crowd side. Next probe: forced-frame capture around a staged bind.
 - [ ] **GPU per-instance culling / indirect draw** — funds the two below
 - [ ] **A render-only far horde on the GPU** — "endless" you can see
 - [ ] **Far-tier pose in a compute shader**
@@ -429,6 +441,17 @@ ranked by what a player would notice, with the dependencies made explicit.
       ranges ~16-20×. The post-mortem (and the writeBuffer-count method that
       caught it) lives in [docs/horde-procgen.md](docs/horde-procgen.md) §5a;
       any re-attempt starts inside three's `WebGPUAttributeUtils`, not here.
+- [x] **Phase 3 — a far walker is a phantom** — DONE (ADR 0047): far
+      hibernating walkers leave the broadphase (fixed + colliderless, brain-
+      integrated, caps route a logical velocity, weapon rays sweep phantoms
+      in JS). Same-sitting: rest-800 −48…−55 % (5.86–6.75 ms, 772/800
+      phantom) — the retired ≤ 6 ms target, met; crush unchanged; driving
+      −10 %. Pinned by `packages/engine/test/phantom.test.ts` +
+      `site/test/zombie-phantom.test.ts`.
+      **Phase 3b, later:** a wire bit so REPLICAS drop their dynamic bodies
+      too (today the win is solo + hub); promote-on-blast when a far-field
+      explosion exists. **Eyes owed:** the phantom field live — walking,
+      resting, promoting at the ring without a visible seam.
 - [x] **The crush's ray budget** — DONE (`zombie-rays.test.ts`): each ray
       species got a cache whose invalidation is correct by construction for
       what the ray answers, never a blind cooldown. Ground (feeds one

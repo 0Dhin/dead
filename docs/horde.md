@@ -684,6 +684,33 @@ was 39 % of the patched profile; most walkers leave it); the live
 through a far pack still bowls them (promotion beats the bumper);
 shooting a far walker still staggers it.
 
+#### What LANDED (2026-08-24, ADR 0047): the phantom
+
+The engine ADR the section called for, and it un-retires the target the
+loiter had written off. A far hibernating walker becomes a **phantom** —
+its rigid bodies stay (renderer, wire, hash and peer index all read them
+unchanged) but they are FIXED and COLLIDERLESS: no broadphase, no islands,
+no contacts, no solver. The brain keeps its entire think path and moves the
+capsule by hand off the same velocity it used to hand the solver; the caps
+route `velocity`/`setVelocity` through a JS mirror the wire streams.
+Demote past 34 m from the nearest pawn, promote inside 26 m (6 m outside
+the doll wake band, so the LOD chain never sees a gap), both directions
+through a shared flip budget; a landed hit and a heavy unmanned mover
+promote past it. Weapon rays opt into a JS capsule sweep so a shot connects
+at any range — the broadphase cannot see a phantom, and rifles reach 160 m.
+
+**Measured, same sitting: rest-800 12.96 → 5.86–6.75 ms (−48…−55 %,
+772/800 phantom) — ON the retired ≤ 6 ms target. rest-200 −26 %. Crush
+unchanged at every N (a crush is inside the promote ring; zero phantoms by
+construction — the `setEnabled` lesson, answered with distance hysteresis
+instead of hibernation churn). Driving −10 %.** What it deliberately does
+NOT cover: replicas still hold dynamic bodies (phantom is holder-side —
+solo and the hub — until a Phase-3b wire bit), and `nearby()`-based effects
+(explosions) skip phantoms. Pinned by `packages/engine/test/phantom.test.ts`
+and `site/test/zombie-phantom.test.ts`; the sneaky lessons — a fixed body
+reports NOT-sleeping forever, a rester needs hand-rolled friction, nothing
+physical can catch a phantom whose floor despawned — live in the ADR.
+
 ### ~~Phase 4 — Flow over procedural ground~~ — LANDED (`0489d1f`, ADR 0013)
 
 Built as specified minus the portal graph (sectors exist so that layer has
@@ -856,7 +883,7 @@ A/Bs — the machine drifts between sittings, so never compare across them):
 |---|---|---|---|---|
 | crush, 240 packed | 16.0 ms/tick | **7.6** | ≤ 8 | **met** |
 | crush, 400 packed | 25.8 ms/tick | **12.3** | ≤ 16 | **met** |
-| at rest, 800 maintained | 13.7 ms/tick | **12.4** | ~~≤ 6~~ | target RETIRED — see phase 3: unreachable while far bodies stay physical, and they must (trucks, bullets). Honest floor ≈ 10–11 |
+| at rest, 800 maintained | 13.7 ms/tick | **5.9–6.8** | ≤ 6 | target UN-RETIRED and MET (ADR 0047): far bodies stopped being physical without giving up trucks or bullets — promotion beats the bumper, the ray sweep beats the fog |
 | at rest, 200 (shipped size) | 4.9 ms/tick | **4.6** | — | the shipped config was never the sim's problem |
 | population | placed once | **maintained**: cap + pending flow, retire behind / arrive unseen, waves marked, four-state pacing | 2,000+ nominal | counts-in-sectors still open (phase 2 leftover) |
 | navigation | straight lines | **flow field** (ADR 0013), arrival-around-the-warehouse pinned | proc-gen-derived | met for one-world scale; portals when kilometres |

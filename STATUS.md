@@ -5,7 +5,37 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **The second blink was the mirror of
+**2026-08-24 (latest, branch `dhin`).** **Phase 3 landed: a far walker is a
+phantom, and rest-800 met the retired target (ADR 0047).**
+
+A far hibernating zombie's bodies stay but leave the broadphase — fixed and
+colliderless, moved by the brain's own integration off the same think path,
+with the caps routing a logical velocity the wire streams. Demote at 34 m
+from the nearest pawn, promote at 26 m (outside the doll wake band — the LOD
+chain never gaps), both through a flip budget; a landed hit and an unmanned
+heavy mover promote past it; weapon rays opt into a JS capsule sweep so a
+160 m rifle still connects. Same-sitting bench: **rest-800 12.96 →
+5.86–6.75 ms (−48…−55 %, 772/800 phantom)** — on the ≤ 6 ms target the
+loiter had retired as unreachable; rest-200 −26 %; crush unchanged at every
+N (zero phantoms in a crush by construction — the setEnabled lesson answered
+with distance hysteresis); driving −10 %, its peakRag 1→0 investigated and
+noise (the bench pawn chases the truck, shielding its path; the unmanned
+case has its own test). Scope honestly held back: replicas keep dynamic
+bodies until a Phase-3b wire bit, and explosions (`nearby()`) skip phantoms.
+
+Engine mechanism `setEntityPhantom` + `ctx.setPhantom` (15 new tests across
+`packages/engine/test/phantom.test.ts` and `site/test/zombie-phantom.test.ts`);
+CONTENT restamped `37bbf0d82222c1e1`. The three lessons that cost the most:
+a fixed body reports NOT-sleeping forever (the wire and still-pass needed
+phantom clauses), a resting phantom needs hand-rolled friction (0.07 m/s of
+sub-threshold residue walked it forever — the loiter test caught it), and
+nothing physical can catch a phantom whose floor despawned (mandatory
+bounded-clock ground recheck). **Not yet seen on a screen** — the phantom
+field wants the live sweep like everything else in §0.
+
+---
+
+**2026-08-24 (branch `dhin`).** **The second blink was the mirror of
 the first, one layer down — and the crowd now exits the way it enters.**
 
 The look passed ("we like the crowdskin") with one residue: a quick flash of

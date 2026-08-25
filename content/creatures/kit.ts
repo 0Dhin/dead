@@ -741,6 +741,27 @@ function claimTumble(ctx: Ctx, max: number): boolean {
 }
 
 /**
+ * The phantom-transition budget (ADR 0047) — the attack budget's shape a
+ * third time, because the number that matters is again one no creature can
+ * know alone: how many OTHERS are flipping this tick. A demote or promote
+ * re-inserts colliders into the broadphase, and the `setEnabled` probe
+ * (PLAN §4) measured what unbudgeted transitions cost a frame. One shared
+ * budget covers both directions; the correctness-critical promotes (a pawn
+ * already inside the urgent ring, a landed hit) bypass it at the call site,
+ * because a refused promote is a body a bullet passes through.
+ */
+const phantomBudgets = new WeakMap<object, BudgetState>()
+
+/** May this creature flip between phantom and physical this tick? */
+export function claimPhantomFlip(ctx: Ctx, max: number): boolean {
+  const b = budgetIn(phantomBudgets, ctx)
+  if (b.prev + b.claims >= max) return false
+  b.claims++
+  b.now++
+  return true
+}
+
+/**
  * Set `st.doll.quiet` for a creature that is (or is not) worth tumbling in
  * full. Call every tick — the request is re-derived, never latched, so a body
  * that fell quietly in the far field stands up properly once someone walks

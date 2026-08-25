@@ -260,3 +260,72 @@ export const packUnitLanes = (v: readonly number[]): number => {
 /** Read one lane back as 0..1 — exact at both ends (0 → 0, 15 → 1). */
 export const unitLane = (packed: number, i: number): number =>
   ((packed >>> (i * 4)) & 0xf) / 15
+
+// ---------------------------------------------------------------------------
+// Ray-vs-primitive intersection, in JS, for bodies the broadphase cannot see.
+//
+// A phantom body (ADR 0047) has no collider, so Rapier's `castRay` skips it by
+// construction — yet a rifle shot at 40 m must still connect. These are the
+// pure-math tests the phantom sweep runs per candidate. Deterministic by the
+// same argument as everything above: f64 arithmetic and `Math.sqrt` only,
+// both IEEE-exact (D-rules).
+// ---------------------------------------------------------------------------
+
+/**
+ * First hit of ray `origin + t·dir` (dir unit) against a sphere. Returns the
+ * entry distance, `0` when the origin starts inside (a solid hit, matching
+ * Rapier's `solid: true` convention), or `-1` for a miss beyond `maxDist`.
+ */
+export const raySphereT = (origin: V3, dir: V3, maxDist: number, center: V3, r: number): number => {
+  const mx = origin[0] - center[0], my = origin[1] - center[1], mz = origin[2] - center[2]
+  const b = mx * dir[0] + my * dir[1] + mz * dir[2]
+  const c = mx * mx + my * my + mz * mz - r * r
+  if (c <= 0) return 0
+  const disc = b * b - c
+  if (disc < 0) return -1
+  const t = -b - Math.sqrt(disc)
+  return t >= 0 && t <= maxDist ? t : -1
+}
+
+/**
+ * First hit against a capsule: core segment `center ± axis·hh` (axis unit),
+ * radius `r`. Infinite-cylinder quadratic clamped to the core span, then the
+ * two cap spheres. Same solid/miss conventions as {@link raySphereT}.
+ */
+export const rayCapsuleT = (
+  origin: V3, dir: V3, maxDist: number,
+  center: V3, axis: V3, hh: number, r: number,
+): number => {
+  const mx = origin[0] - center[0], my = origin[1] - center[1], mz = origin[2] - center[2]
+  const md = mx * axis[0] + my * axis[1] + mz * axis[2]
+  const dd = dir[0] * axis[0] + dir[1] * axis[1] + dir[2] * axis[2]
+  // Components perpendicular to the axis — the infinite-cylinder problem.
+  const px = mx - md * axis[0], py = my - md * axis[1], pz = mz - md * axis[2]
+  const qx = dir[0] - dd * axis[0], qy = dir[1] - dd * axis[1], qz = dir[2] - dd * axis[2]
+  const a = qx * qx + qy * qy + qz * qz
+  const b = px * qx + py * qy + pz * qz
+  const c = px * px + py * py + pz * pz - r * r
+  let best = -1
+  if (a > 1e-12) {
+    const disc = b * b - a * c
+    if (disc >= 0) {
+      const t = (-b - Math.sqrt(disc)) / a
+      if (t >= 0 && t <= maxDist) {
+        // Inside the core span → a side hit; outside → defer to the caps.
+        const s = md + t * dd
+        if (s >= -hh && s <= hh) best = t
+      } else if (t < 0 && c <= 0) {
+        const s = md
+        if (s >= -hh && s <= hh) return 0 // origin inside the cylinder core
+      }
+    }
+  } else if (c <= 0 && md >= -hh && md <= hh) {
+    return 0 // ray parallel to the axis, origin inside
+  }
+  for (const sign of [-1, 1]) {
+    const capT = raySphereT(origin, dir, maxDist,
+      [center[0] + sign * hh * axis[0], center[1] + sign * hh * axis[1], center[2] + sign * hh * axis[2]], r)
+    if (capT >= 0 && (best < 0 || capT < best)) best = capT
+  }
+  return best
+}

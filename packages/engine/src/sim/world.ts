@@ -35,6 +35,8 @@ import {
   qNorm,
   qToRotVec,
   qRotate,
+  rayCapsuleT,
+  raySphereT,
   vAdd,
   vCross,
   vScale,
@@ -549,6 +551,25 @@ export interface BodyRec {
    */
   asleep: boolean
   /**
+   * PHANTOM (ADR 0047): the body is fixed-type and colliderless — a free
+   * transform holder the owning script moves by hand. Set/cleared only by
+   * `setEntityPhantom`; import re-derives it from the live body (a fixed
+   * Rapier type under a non-fixed PartDef can mean nothing else). While
+   * true: the caps route `velocity`/`setVelocity` through `phantomVel`, the
+   * still pass trusts the sleep hint without a wasm verify, the wire's
+   * awake gate reads `still` instead of `isSleeping` (a fixed body reports
+   * awake forever), and the opt-in ray sweep tests the primitive by hand.
+   */
+  phantom: boolean
+  /**
+   * The phantom's LOGICAL velocity — what `setVelocity` stored and what the
+   * wire streams so replicas integrate smoothly. A pure cache of the owning
+   * script's hashed state (the brain re-asserts it every think), so it is
+   * NOT hashed and arrives zeroed after an import, self-healing within one
+   * think. Alloc-once; only meaningful while `phantom`.
+   */
+  phantomVel: V3
+  /**
    * Cached script capabilities for this body, keyed by the entity acting
    * through them (`via` decides authority-taking, everything else reads live
    * state through `ref()`). A crowd's proximity queries were building a
@@ -912,6 +933,9 @@ export class SimWorld {
       // same tick — the check is merely deferred one tick, for a net that
       // exists to catch multi-second free-falls.
       if (!rec.dynamic || rec.asleep) continue
+      // A phantom is moved by its script, which owns its grounding — and a
+      // fixed body cannot be slept or velocity-parked anyway (ADR 0047).
+      if (rec.phantom) continue
       const rb = rec.rb
       if (rb.isSleeping()) continue
       if (rb.translation().y < KILL_FLOOR_Y) {
@@ -937,7 +961,10 @@ export class SimWorld {
       // here is exactly "something moved this body"; fall through and track.
       // still must already be > 0 so prev/curr hold the settled pose.
       if (rec.asleep && rec.still > 0) {
-        if (rec.rb.isSleeping()) {
+        // A phantom's hint needs no wasm verify: nothing but the caps can
+        // move it, and those clear the hint by hand (ADR 0047). A fixed body
+        // would in fact verify-FAIL forever — Rapier reports it awake.
+        if (rec.phantom || rec.rb.isSleeping()) {
           rec.still++
           continue
         }
@@ -958,7 +985,7 @@ export class SimWorld {
         // Once per stillness run (===, see the constant), dynamic bodies only:
         // an at-rest kinematic puppet never sleeps and would verify-fail every
         // tick forever.
-        if (rec.dynamic && rec.still === STILL_ASLEEP_HINT) rec.asleep = true
+        if ((rec.dynamic || rec.phantom) && rec.still === STILL_ASLEEP_HINT) rec.asleep = true
         continue
       }
       rec.still = same ? 1 : 0
@@ -1665,6 +1692,10 @@ export class SimWorld {
       w.f64(lv.x); w.f64(lv.y); w.f64(lv.z)
       w.f64(av.x); w.f64(av.y); w.f64(av.z)
       w.u8(rec.rb.isSleeping() ? 1 : 0)
+      // Phantom-ness decides which integrator owns the body next tick (ADR
+      // 0047). `phantomVel` is NOT hashed — it is a cache of script state
+      // that already is.
+      w.u8(rec.phantom ? 1 : 0)
     }
     const entityIds = [...this.entities.keys()].sort((a, b) => a - b)
     for (const id of entityIds) {
@@ -1697,6 +1728,10 @@ export class SimWorld {
   private allPartsSleeping(ent: EntityInst): boolean {
     for (const bodyId of ent.partIds.values()) {
       const rec = this.bodies.get(bodyId)
+      // A phantom part answers from JS: its fixed rb would report awake
+      // forever anyway, and a phantom entity must never rest-release — its
+      // motion is script state, not solver state (ADR 0047).
+      if (rec?.phantom) return false
       if (rec && !rec.fixed && !rec.rb.isSleeping()) return false
     }
     return true
@@ -2012,7 +2047,10 @@ export class SimWorld {
       // rare body that actually stands near something takeable.
       if (!gridEmpty) for (const bodyId of ent.partIds.values()) {
         const rec = this.bodies.get(bodyId)
-        if (!rec || rec.fixed) continue
+        // Phantom parts carry no colliders — no contact pairs to poll, and
+        // skipping here is what spares the direct mode a wasm isSleeping per
+        // phantom part per tick (ADR 0047).
+        if (!rec || rec.fixed || rec.phantom) continue
         if (useGrid) {
           const e = geomHalfExtents(rec.geom)
           const reach = (e[0] > e[2] ? e[0] : e[2]) + neutralMaxHoriz + ISLAND_SLOP
@@ -2302,7 +2340,10 @@ export class SimWorld {
     const recs: BodyRec[] = []
     for (const bodyId of ent.partIds.values()) {
       const rec = this.bodies.get(bodyId)!
-      if (!rec.fixed && !rec.rb.isSleeping()) anyAwake = true
+      // A phantom's rb reports awake forever, so its gate is the still
+      // counter: inside the hold it may have moved since the last packet;
+      // past it the settled-tail rule already covers it (ADR 0047).
+      if (rec.phantom ? rec.still < STREAM_STILL_HOLD : !rec.fixed && !rec.rb.isSleeping()) anyAwake = true
       recs.push(rec)
     }
     if (!full && !anyAwake) return null
@@ -2360,8 +2401,13 @@ export class SimWorld {
       const rec = recs[i]
       const t = rec.rb.translation()
       const q = rec.rb.rotation()
-      const lv = rec.rb.linvel()
-      const av = rec.rb.angvel()
+      // Replicas keep dynamic bodies (phase 3a) and integrate the streamed
+      // velocity between snapshots — a phantom's rb would stream zeros and
+      // stutter them at snapshot rate (ADR 0047).
+      const lv = rec.phantom
+        ? { x: rec.phantomVel[0], y: rec.phantomVel[1], z: rec.phantomVel[2] }
+        : rec.rb.linvel()
+      const av = rec.phantom ? { x: 0, y: 0, z: 0 } : rec.rb.angvel()
       parts.push({
         pos: [t.x, t.y, t.z],
         rot: [q.x, q.y, q.z, q.w],
@@ -2817,6 +2863,7 @@ export class SimWorld {
       }
       this.world.removeRigidBody(rec.rb)
       this.bodies.delete(bodyId)
+      this.phantomParts.delete(bodyId)
       this.onBodyRemoved?.(rec)
     }
     this.entities.delete(id)
@@ -2853,27 +2900,8 @@ export class SimWorld {
     if (part.ccd) desc = desc.setCcdEnabled(true)
     const rb = this.world.createRigidBody(desc)
 
-    let col = this.colliderDescFor(part.geometry)
-      .setDensity(part.density ?? 1)
-      .setFriction(part.friction ?? 0.6)
-      .setRestitution(part.restitution ?? 0.1)
-    if (part.frictionCombine !== undefined) {
-      col = col.setFrictionCombineRule(
-        part.frictionCombine === 'min' ? R.CoefficientCombineRule.Min
-        : part.frictionCombine === 'multiply' ? R.CoefficientCombineRule.Multiply
-        : part.frictionCombine === 'max' ? R.CoefficientCombineRule.Max
-        : R.CoefficientCombineRule.Average,
-      )
-    }
     const geomRot = part.geomRot ?? qIdent()
-    if (part.geomRot) col = col.setRotation({ x: geomRot[0], y: geomRot[1], z: geomRot[2], w: geomRot[3] })
-    if (part.sensor) col = col.setSensor(true)
-    // Collision groups (schizo ADR 0026): def gives the spawn-time baseline; a
-    // one-sided spec defaults the other side to "everything".
-    if (part.group !== undefined || part.collidesWith !== undefined) {
-      col = col.setCollisionGroups(packGroups(part.group ?? 0xffff, part.collidesWith ?? 0xffff))
-    }
-    const collider = this.world.createCollider(col, rb)
+    const collider = this.world.createCollider(this.partColliderDesc(part), rb)
     this.colliderToBody.set(collider.handle, bodyId)
     // selfCollide:false — the hook bit routes this collider's candidate pairs
     // through physicsHooks, which drops the same-entity ones.
@@ -2890,6 +2918,8 @@ export class SimWorld {
       fixed: part.fixed ?? false,
       dynamic: !(part.fixed ?? false),
       asleep: false,
+      phantom: false,
+      phantomVel: [0, 0, 0],
       mass: rb.mass(),
       // Not trustworthy yet, and nothing may touch physics to make it so:
       // Rapier folds `setAdditionalMass` (PartDef.extraMass — most of a
@@ -2918,6 +2948,107 @@ export class SimWorld {
     }
     this.bodies.set(bodyId, rec)
     this.onBodyAdded?.(rec)
+  }
+
+  /** The def's whole collider recipe — geometry, material, orientation,
+   *  sensor bit, spawn-time groups. Extracted from spawn so a phantom
+   *  promote (ADR 0047) rebuilds the SAME collider rather than a second
+   *  derivation that could drift; runtime group/friction state is the
+   *  regimes' to re-assert, per the `BodyRec.groupBits` doctrine. */
+  private partColliderDesc(part: PartDef): RAPIER.ColliderDesc {
+    const R = this.R
+    let col = this.colliderDescFor(part.geometry)
+      .setDensity(part.density ?? 1)
+      .setFriction(part.friction ?? 0.6)
+      .setRestitution(part.restitution ?? 0.1)
+    if (part.frictionCombine !== undefined) {
+      col = col.setFrictionCombineRule(
+        part.frictionCombine === 'min' ? R.CoefficientCombineRule.Min
+        : part.frictionCombine === 'multiply' ? R.CoefficientCombineRule.Multiply
+        : part.frictionCombine === 'max' ? R.CoefficientCombineRule.Max
+        : R.CoefficientCombineRule.Average,
+      )
+    }
+    if (part.geomRot) {
+      const gr = part.geomRot
+      col = col.setRotation({ x: gr[0], y: gr[1], z: gr[2], w: gr[3] })
+    }
+    if (part.sensor) col = col.setSensor(true)
+    // Collision groups (schizo ADR 0026): def gives the spawn-time baseline; a
+    // one-sided spec defaults the other side to "everything".
+    if (part.group !== undefined || part.collidesWith !== undefined) {
+      col = col.setCollisionGroups(packGroups(part.group ?? 0xffff, part.collidesWith ?? 0xffff))
+    }
+    return col
+  }
+
+  /** Bodies currently phantom (ADR 0047) whose colliders would have been
+   *  tangible — the candidate set the opt-in ray sweep walks. Ghosted and
+   *  sensor tangibility is re-checked per ray off the rec, so membership is
+   *  simply "phantom and non-fixed". */
+  private readonly phantomParts = new Set<number>()
+
+  /**
+   * Flip every part of an entity between physical and PHANTOM (ADR 0047).
+   * Demote strips colliders and fixes the bodies; promote rebuilds the def's
+   * colliders and wakes a body only if it carries logical velocity — a
+   * loitering phantom returns asleep and the next setVelocity wakes it,
+   * which is also what lets a hibernated doll part round-trip without a
+   * spurious wake. Holder-side scripts only (exposed as `ctx.setPhantom`);
+   * idempotent per part.
+   */
+  setEntityPhantom(entityId: number, on: boolean): void {
+    const ent = this.entities.get(entityId)
+    if (!ent) return
+    const R = this.R
+    const parts = on ? null : resolveFactory(ent.def.parts, ent.params)
+    for (const [name, bodyId] of ent.partIds.entries()) {
+      const rec = this.bodies.get(bodyId)
+      if (!rec || rec.fixed || rec.phantom === on) continue
+      if (on) {
+        for (let i = rec.rb.numColliders() - 1; i >= 0; i--) {
+          const col = rec.rb.collider(i)
+          this.colliderToBody.delete(col.handle)
+          this.world.removeCollider(col, false)
+        }
+        rec.rb.setBodyType(R.RigidBodyType.Fixed, false)
+        rec.phantom = true
+        rec.phantomVel[0] = 0; rec.phantomVel[1] = 0; rec.phantomVel[2] = 0
+        // The still pass trusts this hint without a wasm verify while
+        // phantom; the movers (setPosition/setVelocity) clear it by hand.
+        rec.asleep = true
+        rec.dynamic = false
+        this.phantomParts.add(bodyId)
+      } else {
+        const pv = rec.phantomVel
+        const moving = pv[0] !== 0 || pv[1] !== 0 || pv[2] !== 0
+        rec.rb.setBodyType(R.RigidBodyType.Dynamic, moving)
+        const part = parts?.[name]
+        if (part) {
+          const col = this.world.createCollider(this.partColliderDesc(part), rec.rb)
+          this.colliderToBody.set(col.handle, bodyId)
+          if (ent.def.selfCollide === false) col.setActiveHooks(R.ActiveHooks.FILTER_CONTACT_PAIRS)
+          // Runtime lock flags do not survive the type flip — re-assert the
+          // def's, and let the regimes' per-tick re-assertion own the rest.
+          if (part.lockRotations) rec.rb.lockRotations(true, false)
+          if (part.lockTranslations) rec.rb.lockTranslations(true, false)
+          if (part.ccd) rec.rb.enableCcd(true)
+        }
+        if (moving) rec.rb.setLinvel({ x: pv[0], y: pv[1], z: pv[2] }, true)
+        rec.phantom = false
+        rec.phantomVel[0] = 0; rec.phantomVel[1] = 0; rec.phantomVel[2] = 0
+        rec.dynamic = true
+        rec.asleep = !moving
+        // Fresh collider, stale caches: the write-latches and mass mirror
+        // the importState doctrine — clear, and the next derive/read is real.
+        rec.groupBits = undefined
+        rec.frictionSet = undefined
+        rec.lockBits = undefined
+        rec.massFresh = false
+        rec.bornEpoch = this.stepEpoch
+        this.phantomParts.delete(bodyId)
+      }
+    }
   }
 
   private colliderDescFor(g: PrimGeom): RAPIER.ColliderDesc {
@@ -3062,6 +3193,9 @@ export class SimWorld {
       velocity: () => {
         const r = ref()
         if (!r) return [0, 0, 0]
+        // A phantom's rb reads zero forever — the logical velocity lives in
+        // the JS mirror the script's setVelocity filled (ADR 0047).
+        if (r.phantom) return [r.phantomVel[0], r.phantomVel[1], r.phantomVel[2]]
         const v = r.rb.linvel()
         return [v.x, v.y, v.z]
       },
@@ -3133,7 +3267,15 @@ export class SimWorld {
       },
       setVelocity: (v: V3) => {
         maybeTake()
-        ref()?.rb.setLinvel({ x: v[0], y: v[1], z: v[2] }, true)
+        const r = ref()
+        if (!r) return
+        if (r.phantom) {
+          // Store, don't push: the owning script integrates position itself
+          // (ADR 0047). The wire streams this so replicas move smoothly.
+          r.phantomVel[0] = v[0]; r.phantomVel[1] = v[1]; r.phantomVel[2] = v[2]
+          return
+        }
+        r.rb.setLinvel({ x: v[0], y: v[1], z: v[2] }, true)
       },
       setAngvel: (v: V3) => {
         maybeTake()
@@ -3141,11 +3283,19 @@ export class SimWorld {
       },
       setPosition: (p: V3) => {
         maybeTake()
-        ref()?.rb.setTranslation({ x: p[0], y: p[1], z: p[2] }, true)
+        const r = ref()
+        if (!r) return
+        r.rb.setTranslation({ x: p[0], y: p[1], z: p[2] }, true)
+        // "Every mover wakes what it moves" — a fixed body cannot be woken,
+        // so a phantom's hint is cleared by hand (see BodyRec.asleep).
+        if (r.phantom) r.asleep = false
       },
       setRotation: (q: Q4) => {
         maybeTake()
-        ref()?.rb.setRotation({ x: q[0], y: q[1], z: q[2], w: q[3] }, true)
+        const r = ref()
+        if (!r) return
+        r.rb.setRotation({ x: q[0], y: q[1], z: q[2], w: q[3] }, true)
+        if (r.phantom) r.asleep = false
       },
       setCapsuleHeight: (total: number) => {
         maybeTake()
@@ -3314,15 +3464,19 @@ export class SimWorld {
         origin: V3,
         dir: V3,
         maxDist: number,
-        opts?: { includeSelf?: boolean; excludeSensors?: boolean; exclude?: number },
+        opts?: { includeSelf?: boolean; excludeSensors?: boolean; exclude?: number; phantoms?: boolean },
       ): RaycastHit | null {
         return world.raycast(origin, dir, maxDist, opts?.includeSelf ? undefined : ent.id, ent, {
           excludeSensors: opts?.excludeSensors,
           exclude: opts?.exclude,
+          phantoms: opts?.phantoms,
         })
       },
       nearby(center: V3, radius: number, opts?: { minMass?: number }): NearbyBody[] {
         return world.nearby(center, radius, ent.id, ent, opts)
+      },
+      setPhantom(on: boolean): void {
+        world.setEntityPhantom(ent.id, on)
       },
       peers(center: V3, radius: number): readonly PeerBody[] {
         return world.peers(center, radius, ent.id)
@@ -3627,6 +3781,7 @@ export class SimWorld {
     this.entitiesRev++
     this.bodies.clear()
     this.colliderToBody.clear()
+    this.phantomParts.clear()
     this.worldJoints.clear()
     this.wornBy.clear()
     // Stale stream samples must not survive a re-import: the puppet would
@@ -3745,6 +3900,12 @@ export class SimWorld {
           // arrives with its parts already asleep — hint them for free).
           dynamic: rb.isDynamic(),
           asleep: rb.isSleeping(),
+          // A fixed Rapier type under a non-fixed PartDef survives only one
+          // way: the body was a phantom when the snapshot was taken (ADR
+          // 0047). `phantomVel` starts zeroed — the owning brain re-asserts
+          // it on its next think, and until then the wire streams rest.
+          phantom: rb.isFixed() && !(part.fixed ?? false),
+          phantomVel: [0, 0, 0],
           // A restored body's mass properties ride inside the Rapier snapshot,
           // so this one is true as read.
           mass: rb.mass(),
@@ -3780,6 +3941,7 @@ export class SimWorld {
           if (def.selfCollide === false) rb.collider(i).setActiveHooks(this.R.ActiveHooks.FILTER_CONTACT_PAIRS)
         }
         this.bodies.set(bodyId, bodyRec)
+        if (bodyRec.phantom) this.phantomParts.add(bodyId)
         ent.partIds.set(name, bodyId)
         this.onBodyAdded?.(bodyRec)
       }
@@ -3833,7 +3995,7 @@ export class SimWorld {
     maxDist: number,
     excludeEntityId?: number,
     via?: EntityInst,
-    opts?: { excludeSensors?: boolean; exclude?: number },
+    opts?: { excludeSensors?: boolean; exclude?: number; phantoms?: boolean },
   ): RaycastHit | null {
     const R = this.R
     const d = vScale(dir, 1) // defensive copy
@@ -3859,10 +4021,72 @@ export class SimWorld {
         return true
       },
     )
+    // The opt-in phantom sweep (ADR 0047): phantoms have no colliders, so
+    // Rapier cannot see them — a JS test against each candidate's primitive
+    // decides whether one stands closer than whatever the wasm ray found.
+    // Weapons opt in; probes stay out (a phantom is 30 m+ from every pawn,
+    // so it cannot be a floor, a wall, or a sight blocker).
+    let hitDist = Infinity
+    if (hit) {
+      hitDist = (hit as unknown as { timeOfImpact?: number; toi?: number }).timeOfImpact
+        ?? (hit as unknown as { toi?: number }).toi
+        ?? 0
+    }
+    if (opts?.phantoms && this.phantomParts.size > 0) {
+      let pBest = Infinity
+      let pBid = -1
+      for (const bid of this.phantomParts) {
+        if (excludeEntityId !== undefined && entityIdOf(bid) === excludeEntityId) continue
+        if (opts.exclude !== undefined && entityIdOf(bid) === opts.exclude) continue
+        const rec = this.bodies.get(bid)
+        if (!rec || rec.ghosted) continue
+        if (opts.excludeSensors && rec.sensor) continue
+        const g = rec.geom
+        let t: number
+        if (g.kind === 'capsule') {
+          // The part's capsule axis is local +Y through geomRot and the
+          // body rotation; currPos/currRot are exact for a phantom — the
+          // still pass mirrored the very transform the script last wrote.
+          const ax = qRotate(qMul(rec.currRot, rec.geomRot), [0, 1, 0])
+          t = rayCapsuleT(origin, d, maxDist, rec.currPos, ax, g.hh, g.r)
+        } else {
+          t = raySphereT(origin, d, maxDist, rec.currPos, geomBoundRadius(g))
+        }
+        // Ordered (distance, bodyId) so two replicas never disagree on a tie.
+        if (t >= 0 && (t < pBest || (t === pBest && bid < pBid))) {
+          pBest = t
+          pBid = bid
+        }
+      }
+      if (pBid >= 0 && pBest < hitDist) {
+        const rec = this.bodies.get(pBid)!
+        const point = vAdd(origin, vScale(d, pBest))
+        // Surface normal off the core segment — exact for the capsule side
+        // and caps alike; radial for the sphere fallback.
+        let nx = 0, ny = 1, nz = 0
+        const g = rec.geom
+        const cx = rec.currPos[0], cy = rec.currPos[1], cz = rec.currPos[2]
+        let px = point[0] - cx, py = point[1] - cy, pz = point[2] - cz
+        if (g.kind === 'capsule') {
+          const ax = qRotate(qMul(rec.currRot, rec.geomRot), [0, 1, 0])
+          const along = px * ax[0] + py * ax[1] + pz * ax[2]
+          const cl = along < -g.hh ? -g.hh : along > g.hh ? g.hh : along
+          px -= cl * ax[0]; py -= cl * ax[1]; pz -= cl * ax[2]
+        }
+        const nl = Math.sqrt(px * px + py * py + pz * pz)
+        if (nl > 1e-9) { nx = px / nl; ny = py / nl; nz = pz / nl }
+        return {
+          ref: { entityId: entityIdOf(pBid), part: rec.part },
+          body: this.capFor(pBid, via),
+          point,
+          normal: [nx, ny, nz],
+          distance: pBest,
+          surface: rec.surface,
+        }
+      }
+    }
     if (!hit) return null
-    const dist = (hit as unknown as { timeOfImpact?: number; toi?: number }).timeOfImpact
-      ?? (hit as unknown as { toi?: number }).toi
-      ?? 0
+    const dist = hitDist
     const bid = this.colliderToBody.get(hit.collider.handle)
     if (bid === undefined) return null
     return {

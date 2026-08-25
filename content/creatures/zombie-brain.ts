@@ -64,6 +64,7 @@ import {
   askQuietTumble,
   bandOf,
   claimAttack,
+  claimPhantomFlip,
   estimateRanks,
   holdAttack,
   lodSkipsThink,
@@ -97,6 +98,19 @@ const DEAD_HEAD_TONE = 0.1
 const WALL_PROBE = 1.0 // m chest-height probe — a wall in the face ends the leg early
 const SENSE_RANGE = 12 // m — gaze + lurch. Past this they still SMELL you (AGGRO_RANGE); they just don't spend the ray.
 const AGGRO_RANGE = 20 // m — sleepDist. Fog-band walk-in. Past this the plaza rests.
+// --- PHANTOM (ADR 0047) — a far walker leaves the broadphase entirely.
+// The chain must stay strictly ordered: PHANTOM_ON > PHANTOM_OFF >
+// PHANTOM_URGENT > HORDE_LOD.sleepDist, so a body is always physical again
+// well before its doll could be asked to wake.
+const PHANTOM_ON = 34 // m — demote past this. 8 m of hysteresis over OFF, because a flip is a broadphase transition (the setEnabled lesson)
+const PHANTOM_OFF = 26 // m — promote inside this. 6 m over sleepDist(20): the doll LOD never meets a phantom
+const PHANTOM_URGENT = 22 // m — a pawn this close promotes PAST the flip budget; a refused promote here is a body a bullet passes through
+const PHANTOM_FLIPS = 12 // flips/tick across the horde — a truck at 30 m/s crossing the OFF ring still promotes a dense field with metres to spare
+const PHANTOM_GROUND_THINKS = 25 // thinks (~1.2 s at stride 3) between MANDATORY floor rechecks: no physics can catch a phantom whose cached floor despawned, so a clock must
+const PHANTOM_GROUND_EASE = 0.25 // per-tick pull onto the held floor height — a landing settles in ~4 ticks; exact on flat ground once converged
+const PHANTOM_HEAVY_R = 15 // m — an UNMANNED heavy mover promotes what it bears near: a driven truck carries its pawn (the distance ring covers it), a runaway carries nothing. 30 m/s + a think of latency still rebuilds the collider metres ahead
+const PHANTOM_HEAVY_MASS = 300 // kg — the doll brace's own THREAT_MASS: what can flatten a body is what must not pass through one
+const PHANTOM_HEAVY_V2 = 9 // (m/s)² — 3 m/s. A PARKED truck beside a resting field must never promote it; only a mover does
 const REACH = 1.1 // m — press to crowd-force range and loom; never orbit the target
 const TURN_BLEND = 0.11 // per-tick heading — they used to turn like barges; you could stroll a circle around a pack
 const WANDER_MIN = 180 // ticks — a wander leg lasts 3 s…
@@ -346,6 +360,15 @@ interface ZombieState extends PlayerState {
   wcl: number
   wasHib: number
   wake: number
+  /** PHANTOM (ADR 0047): 1 while this body is fixed + colliderless and the
+   *  brain integrates its motion by hand. `psh` is the stand height captured
+   *  at demote (body centre above the floor hit), `pgy` the current held
+   *  ground-level body y, `pgc` the mandatory-floor-recheck countdown in
+   *  thinks — see PHANTOM_GROUND_THINKS. */
+  phantom: number
+  psh: number
+  pgy: number
+  pgc: number
   band: number
   rest: number
   gazeCd: number
@@ -429,6 +452,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         windup: 0, swipeCd: 0, swipe: 0,
         pitch: DROOP_PITCH, reach: 0,
         farGrounded: 0, gy: 0, gcd: 0, wpx: 0, wpz: 0, whx: 0, whz: 0, wcl: 0, wasHib: 0, wake: 0,
+        phantom: 0, psh: 0, pgy: 0, pgc: 0,
         gazeCd: -1, gaze: 0, ranks: 0,
         limb: {} as Record<string, number>,
         gone: 0,
@@ -438,6 +462,13 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
     },
     onHit(ctx: Ctx, hit: HitEvent) {
       const st = ctx.state as unknown as ZombieState
+      // The one promote that cannot wait a think (ADR 0047): the impulse
+      // below and any dollCrash need a dynamic body. Budget bypassed — a
+      // landed hit already paid for its consequences.
+      if (st.phantom === 1) {
+        ctx.setPhantom(false)
+        st.phantom = 0
+      }
       const body = ctx.part('body')
       const bp = body.position()
       const from = qRotate(qConj(body.rotation()), [-hit.dir[0], -hit.dir[1], -hit.dir[2]])
@@ -614,6 +645,24 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         return
       }
       const body = ctx.part('body')
+      // --- PHANTOM integration (ADR 0047), EVERY tick, before the position
+      // read so the think sees where the body now is. The physics never
+      // moves a phantom; this line is its whole locomotion. Grounded it
+      // eases onto the held floor height (exact on flat ground — the ease
+      // reaches a fixed point and the still counter takes over); airborne it
+      // integrates the same gravity droop the strided path banks into the
+      // velocity mirror. A resting phantom's velocity is zero and this
+      // whole block is skipped — zero boundary crossings.
+      if (st.phantom === 1) {
+        const pv = body.velocity()
+        if (pv[0] !== 0 || pv[1] !== 0 || pv[2] !== 0) {
+          const pp = body.position()
+          const ny = st.farGrounded === 1
+            ? pp[1] + (st.pgy - pp[1]) * PHANTOM_GROUND_EASE
+            : pp[1] + pv[1] * DT
+          body.setPosition([pp[0] + pv[0] * DT, ny, pp[2] + pv[2] * DT])
+        }
+      }
       const p = body.position()
       const v = body.velocity()
       // `st.seen` is written from three places; the YELL wants the EDGE, so it
@@ -883,10 +932,14 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         grounded = ground !== null && ground.distance <= t.GROUNDED_DIST
         st.gy = p[1]
         st.gcd = GROUND_RECHECK
+        // The phantom's floor follows the probe: slopes track at probe
+        // cadence, a landing snaps to stand height (ADR 0047).
+        if (st.phantom === 1 && grounded && ground !== null) st.pgy = ground.point[1] + st.psh
       }
       st.farGrounded = grounded ? 1 : 0
       let vy = v[1]
       if (!grounded) vy -= t.GRAVITY * t.FALL_GRAVITY_MULT * DT
+      else if (st.phantom === 1) vy = 0 // no contact will absorb it — the floor hold does (see the integration block)
       else if (vy < -2) vy = -2
 
       const legHurtF = (side: 'L' | 'R'): number => limbHurt(st, side === 'L' ? 'hipL' : 'hipR')
@@ -900,6 +953,65 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
           v[2] + (st.hz * speed - v[2]) * blend + sz,
         ])
         body.setRotation(yawFacingWall([-st.hx, 0, -st.hz]))
+      } else if (st.phantom === 1 && (v[0] !== 0 || v[1] !== 0 || v[2] !== 0)) {
+        // A dynamic rester is stopped by FRICTION; the mirror has none, so
+        // whatever residue slipped under the still threshold would walk the
+        // body forever. Zero it by hand — once, then this writes nothing.
+        body.setVelocity([0, 0, 0])
+      }
+
+      // --- PHANTOM transitions (ADR 0047). AFTER the velocity write, so a
+      // promote's wake-iff-moving rule hands this very tick's walk speed
+      // back to the solver, and a demote's re-assert below hands it to the
+      // mirror — both directions are seamless by construction.
+      if (st.phantom === 1) {
+        // The mandatory floor recheck: force the cache to re-probe on a
+        // bounded clock, because gravity cannot fire the fall tell for a
+        // body it no longer touches.
+        st.pgc--
+        if (st.pgc <= 0) {
+          st.gcd = 0
+          st.pgc = PHANTOM_GROUND_THINKS
+        }
+        if (
+          targetId !== 0 && best <= PHANTOM_OFF &&
+          (best <= PHANTOM_URGENT || claimPhantomFlip(ctx, PHANTOM_FLIPS))
+        ) {
+          ctx.setPhantom(false)
+          st.phantom = 0
+        } else {
+          // A heavy MOVER promotes past the budget — the pawn-distance ring
+          // covers every driven vehicle (the driver rides in it), so this is
+          // the runaway: an unmanned truck must not plow through bodies the
+          // broadphase cannot show it. Heavy-index query — JS, no wasm.
+          for (const nb of ctx.nearby(p, PHANTOM_HEAVY_R, { minMass: PHANTOM_HEAVY_MASS })) {
+            const hv = nb.body.velocity()
+            if (hv[0] * hv[0] + hv[2] * hv[2] > PHANTOM_HEAVY_V2) {
+              ctx.setPhantom(false)
+              st.phantom = 0
+              break
+            }
+          }
+        }
+      } else if (
+        st.doll.hibernating && st.doll.mode === 0 && grounded &&
+        (targetId === 0 || best > PHANTOM_ON) &&
+        st.doll.severed.length === 0 && st.health > 0 &&
+        claimPhantomFlip(ctx, PHANTOM_FLIPS)
+      ) {
+        // Demote wants its own fresh floor hit — the stand height it
+        // captures is what every later probe re-anchors to.
+        const g = ctx.raycast(p, [0, -1, 0], t.GROUND_RAY, { excludeSensors: true })
+        if (g !== null && g.distance <= t.GROUNDED_DIST) {
+          st.psh = p[1] - g.point[1]
+          st.pgy = p[1]
+          st.pgc = PHANTOM_GROUND_THINKS
+          ctx.setPhantom(true)
+          st.phantom = 1
+          // Walk on without a hitch: the solver's velocity died with the
+          // body type; re-assert it into the mirror.
+          body.setVelocity([v[0], 0, v[2]])
+        }
       }
 
       if (ARMS_OUT && !st.doll.hibernate) {

@@ -231,7 +231,9 @@ export const fireShot = (ctx: Ctx, w: WielderCtx, muzzle: V3, spec: FireSpec): S
   // crosshair promises; the bullet leaves the MUZZLE and converges on it.
   // Both rays exclude the gun (the ctx entity, auto-excluded) AND the
   // wielder — the eye ray starts inside its capsule.
-  const rayOpts = { excludeSensors: true, exclude: w.wielder }
+  // `phantoms: true` — a far walker leaves the broadphase (ADR 0047), and a
+  // shot is exactly the ray that must still connect at any range.
+  const rayOpts = { excludeSensors: true, exclude: w.wielder, phantoms: true }
   const aimHit = ctx.raycast(w.eye, w.fwd, spec.range, rayOpts)
   const target = aimHit ? aimHit.point : vAdd(w.eye, vScale(w.fwd, spec.range))
   const toTarget = vSub(target, muzzle)

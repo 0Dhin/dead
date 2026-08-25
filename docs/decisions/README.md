@@ -84,6 +84,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0044](0044-ao-is-retired-where-its-estimate-stops-being-valid.md) | AO is retired where its estimate stops being valid, not where the fog hides it |
 | [0045](0045-the-island-poll-is-gated-by-occupancy.md) | The island poll asks the JS side first |
 | [0046](0046-the-crowd-wears-one-draw.md) | The crowd wears one draw |
+| [0047](0047-a-far-walker-is-a-phantom.md) | A far walker is a phantom |
 
 ## Ancestors (cited from this codebase)
 

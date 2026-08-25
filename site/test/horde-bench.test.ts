@@ -99,6 +99,7 @@ interface Stats {
   zombies: number
   hibernating: number
   ragdolling: number
+  phantoms: number
   peakRag: number
   bodies: number
   mean: number
@@ -333,12 +334,14 @@ const run = async (scene: Scene, n: number): Promise<Stats> => {
   let zombies = 0
   let hibernating = 0
   let ragdolling = 0
+  let phantoms = 0
   for (const ent of world.entities.values()) {
     if (ent.defName !== 'zombie') continue
     zombies++
-    const st = ent.state as { doll?: { hibernating?: boolean; mode?: number } }
+    const st = ent.state as { doll?: { hibernating?: boolean; mode?: number }; phantom?: number }
     if (st.doll?.hibernating) hibernating++
     if (st.doll?.mode === 1) ragdolling++
+    if (st.phantom === 1) phantoms++
   }
 
   const sorted = [...samples].sort((a, b) => a - b)
@@ -348,6 +351,7 @@ const run = async (scene: Scene, n: number): Promise<Stats> => {
     zombies,
     hibernating,
     ragdolling,
+    phantoms,
     peakRag,
     bodies: world.bodies.size,
     mean: samples.reduce((a, b) => a + b, 0) / MEASURE,
@@ -367,12 +371,12 @@ const out = (s: string): void => void process.stdout.write(s)
 
 const report = (rows: Stats[]): void => {
   out(
-    `\n| scene | N | zombies | hib | rag | peak | bodies | d m→m | mean | p50 | p95 | min |\n` +
-      `|---|---|---|---|---|---|---|---|---|---|---|---|\n` +
+    `\n| scene | N | zombies | hib | phm | rag | peak | bodies | d m→m | mean | p50 | p95 | min |\n` +
+      `|---|---|---|---|---|---|---|---|---|---|---|---|---|\n` +
       rows
         .map(
           (r) =>
-            `| ${r.scene} | ${r.n} | ${r.zombies} | ${r.hibernating} | ${r.ragdolling} | ${r.peakRag} | ` +
+            `| ${r.scene} | ${r.n} | ${r.zombies} | ${r.hibernating} | ${r.phantoms} | ${r.ragdolling} | ${r.peakRag} | ` +
             `${r.bodies} | ${r.dFrom.toFixed(0)}→${r.dTo.toFixed(0)} | ` +
             `**${f(r.mean)}** | ${f(r.p50)} | ${f(r.p95)} | ${f(r.min)} |`,
         )

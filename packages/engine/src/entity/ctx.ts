@@ -321,12 +321,32 @@ export interface Ctx {
   input(): InputFrame
   possessor(): number | null
 
+  /**
+   * `phantoms: true` extends the ray over PHANTOM bodies (ADR 0047) — bodies
+   * a far-field script has stripped out of the broadphase, which Rapier's
+   * ray therefore cannot see. Weapons opt in so a shot connects at any
+   * range; probes should not — a phantom is far from every pawn by
+   * construction, so it can never be the floor, the wall, or the sight
+   * blocker a probe is asking about, and the sweep walks every phantom.
+   */
   raycast(
     origin: V3,
     dir: V3,
     maxDist: number,
-    opts?: { includeSelf?: boolean; excludeSensors?: boolean; exclude?: number },
+    opts?: { includeSelf?: boolean; excludeSensors?: boolean; exclude?: number; phantoms?: boolean },
   ): RaycastHit | null
+
+  /**
+   * Flip this entity's whole body between physical and PHANTOM (ADR 0047):
+   * fixed-type, colliderless rigid bodies — free transform holders the
+   * script moves by hand (`setPosition`; `setVelocity`/`velocity` become a
+   * logical-velocity mirror the wire streams). Demote strips the colliders;
+   * promote rebuilds them from the def and restores momentum, waking only a
+   * body whose logical velocity is nonzero. The caller owns the policy —
+   * when to flip, how to integrate, how to stay grounded — and must be the
+   * authority holder, like any other physical write. Idempotent.
+   */
+  setPhantom(on: boolean): void
 
   /**
    * The proximity sense (ADR 0008): every non-ghosted, non-sensor body whose
