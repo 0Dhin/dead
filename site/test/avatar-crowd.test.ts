@@ -56,6 +56,18 @@ const makeCrowdFake = (): VrmLike => {
     ;(parent ? raw.get(parent)! : root).add(r)
     raw.set(name, r)
   }
+  // A raw-ONLY joint — no normalized counterpart, nothing drives it. The K_j
+  // program's unmapped follow path and the reference path must agree it rides
+  // its parent at its rest offset; the rest ROTATION makes the follow math
+  // load-bearing rather than an identity pass-through.
+  {
+    const tail = new THREE.Bone()
+    tail.name = 'raw_tail'
+    tail.position.set(0, 0.1, -0.06)
+    tail.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.4)
+    raw.get('chest')!.add(tail)
+    raw.set('tail', tail)
+  }
   const geom = new THREE.BufferGeometry()
   geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.1, 0, 0, 0, 0.1, 0]), 3))
   geom.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9).fill(0), 3))
@@ -206,7 +218,14 @@ describe('the crowd tier', () => {
     const rig = new RigRenderer(pools, views)
     const heroFake = makeCrowdFake()
     const avatars = new AvatarSync(scene, views, rig, async () => {
-      await new Promise((r) => setTimeout(r, 4)) // a slow bind: frames pass
+      // A slow bind, and deliberately SLOWER than a few loop frames: under a
+      // loaded machine one loop iteration can exceed the timer, and a 4 ms
+      // bind then completed before the crowd's (instant) build got its first
+      // dress pass — the `sawCrowdOnly` precondition flaked while the
+      // uncovered-frames invariant held. 25 ms guarantees the crowd is
+      // carrying the body when the hero arrives, which is the scenario this
+      // test exists to walk through.
+      await new Promise((r) => setTimeout(r, 25))
       return heroFake
     })
     const crowd = new AvatarCrowd(scene, views, rig, async () => makeCrowdFake())
@@ -260,6 +279,53 @@ describe('the crowd tier', () => {
     expect(crowd.dressed.has(leaver), 'but the skin still drew this frame — overlap, not gap').toBe(true)
     await run(1)
     expect(crowd.dressed.has(leaver), 'gone next frame, prims visible by now').toBe(false)
+  })
+
+  it('K_j parity: the pure-math palette matches the reference clone (ADR 0046 gate)', async () => {
+    // The headless half of the parity gate: every dressed body, posed through
+    // the shipping K_j program AND the reference clone, must produce the same
+    // palette row to float noise. A null probe would mean the program never
+    // built — assert the number, not just the bound.
+    const { world, crowd, ids, run } = await setup([2, 5, 9])
+    await run(24)
+    for (const id of ids) {
+      const worst = crowd.parityProbe(world, id)
+      expect(worst, `probe ran for ${id} (program built, body dressed)`).not.toBeNull()
+      expect(worst!, `palette Δ for ${id}`).toBeLessThan(1e-5)
+    }
+    // Poses change as the sim settles — parity must hold across frames, not
+    // at one lucky sample.
+    await run(17)
+    for (const id of ids) expect(crowd.parityProbe(world, id)!, `palette Δ for ${id}, later pose`).toBeLessThan(1e-5)
+  })
+
+  it('K_j carries an unmapped raw joint along with its posed parent', async () => {
+    // The fake's raw-only tail bone: nothing drives it, so it must ride the
+    // chest at its rest offset — through the pure-math path, not just the
+    // scene graph. If both paths agreed on a WRONG answer (say, stuck at its
+    // rest world), parity alone would not catch it; this pins the position.
+    const { crowd, ids, run } = await setup([3])
+    await run(24)
+    const group = (crowd as unknown as { groups: Map<string, { palette: Float32Array; bones: { name: string }[]; rowOf: Map<number, number> }> })
+      .groups.values().next().value!
+    const tailIx = group.bones.findIndex((b) => b.name === 'raw_tail')
+    expect(tailIx, 'the raw-only tail is in the palette').toBeGreaterThanOrEqual(0)
+    const chestIx = group.bones.findIndex((b) => b.name === 'raw_chest')
+    const rowBase = group.rowOf.get(ids[0]!)! * group.bones.length * 16
+    // invBind is identity here, so a palette column IS a world matrix. The
+    // exact pin: the undriven tail's world POSITION is its posed parent's
+    // matrix applied to its rest offset — it rode the chest, wherever the
+    // pose put the chest.
+    const chestM = new THREE.Matrix4().fromArray(group.palette, rowBase + chestIx * 16)
+    const want = new THREE.Vector3(0, 0.1, -0.06).applyMatrix4(chestM)
+    const got = new THREE.Vector3(
+      group.palette[rowBase + tailIx * 16 + 12]!,
+      group.palette[rowBase + tailIx * 16 + 13]!,
+      group.palette[rowBase + tailIx * 16 + 14]!,
+    )
+    expect(got.distanceTo(want), 'tail = chest ∘ rest offset').toBeLessThan(1e-5)
+    // …and the chest itself is genuinely posed (not at the world origin).
+    expect(want.length()).toBeGreaterThan(0.5)
   })
 
   it('over the cap, the NEAREST bodies keep the skins', async () => {

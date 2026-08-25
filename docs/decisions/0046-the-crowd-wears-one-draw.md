@@ -1,6 +1,8 @@
 # 0046 — The crowd wears one draw
 
-**Status: ACCEPTED — Phase 1 landed, flag-gated** (2026-08-24).
+**Status: ACCEPTED — Phase 1 landed, flag-gated** (2026-08-24); **the `K_j`
+pure-math pose path landed on top** (2026-08-25, ~77 % off the crowd pose
+cost, bit-exact parity — see the update block below).
 `packages/client/src/render/avatar-crowd.ts`, wired behind `?crowdskin`
 (default OFF until the look is judged live), pinned by
 `site/test/avatar-crowd.test.ts`. Verified on hardware the same day: at
@@ -20,13 +22,30 @@ existed. The avatar budget (24→32, frustum-aimed) remains the default-path
 behaviour; this is the endgame it points at: **every zombie skinned, at a
 cost that does not scale with how many**.
 
-The reference-clone insight supersedes part of the original plan below: the
-crowd does not need the `K_j` pure-math path to ship. It keeps ONE detached
-reference clone per src (bound through `bindCore`), poses it per crowd body
-through `poseTargets` + `humanoid.update()` (no springs), and reads the raw
-skeleton's world matrices into the palette. Parity with the hero tier is then
-BY CONSTRUCTION, and the `K_j` derivation becomes a later optimization with a
-reference implementation to test against — measured first, as ever.
+The reference-clone insight superseded part of the original plan below: the
+crowd did not need the `K_j` pure-math path to ship. Phase 1 kept ONE detached
+reference clone per src (bound through `bindCore`), posed it per crowd body
+through `poseTargets` + `humanoid.update()` (no springs), and read the raw
+skeleton's world matrices into the palette — parity with the hero tier BY
+CONSTRUCTION, and `K_j` a later optimization with a reference implementation
+to test against.
+
+**That later optimization LANDED (2026-08-25), measured first as promised.**
+A 30 s live sampling profile at `?mode=sandbox&horde=300&crowdskin` put the
+crowd pass at 10.8 % of wall (~2.2 ms/frame, ~29 µs per posed body) — nearly
+all of it the reference clone's scene-graph machine (`poseTargets`' walk,
+three-vrm's normalized→raw transfer, a forced `updateMatrixWorld` over the
+whole clone). `buildKjProgram` (avatar-crowd.ts) folds all of that into one
+constant per raw joint at group build; the per-frame path is quat math off
+the rig's posed matrices into the palette, no Object3D touched. Same profile
+after: **2.6 % of wall (~0.5 ms) — the crowd tier's pose cost fell ~77 %**,
+horde-300 48–51 → 56 fps in the same sitting. The parity gate held better
+than its 1e-6 spec: on the real VRM, live, the K_j palette matches the
+reference clone's **bit-exactly at f32** (`parityProbe`, verified against a
+deliberately perturbed input); headless pins in avatar-crowd.test.ts cover
+the fold, the unmapped-joint follow path, and parity across settling poses.
+The reference path stays in the class as the oracle and as the shipping
+fallback for any VRM the fold refuses (scaled joints, no raw-bone access).
 
 ## The wall this removes
 
@@ -97,10 +116,12 @@ byte-close to the hero body it would have been.
 1. **MToon + `positionNode` override — HELD.** Compiled and drew correctly
    on the first hardware it met. The outline/normal-dependent terms did not
    fight it at distance; close-range judgment stays with the player.
-2. **Palette upload — safe shape used, cost unmeasured.** One whole
+2. **Palette upload — safe shape used, cost now measured.** One whole
    `DataTexture` per src per frame (never attribute update ranges — the §5a
-   post-mortem's 20× inflation). ~0.9 MB resident per group; a live
-   writeBuffer count is owed before the flag defaults on.
+   post-mortem's 20× inflation). ~0.9 MB resident per group; the 2026-08-25
+   live profile put `copyExternalImageToTexture` at ~1.8 % of wall
+   (~0.37 ms/frame at horde-300) — real but not the wall; a row-range upload
+   is the refinement if it ever is.
 3. **No springs in the crowd** — hair/coats hold their bind drape. Needs the
    same close-range eyes as the material.
 4. **Crowd shadows are OFF in Phase 1**, deliberately: whether the WebGPU

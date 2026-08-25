@@ -32,5 +32,9 @@ export default defineConfig({
   },
   server: {
     fs: { allow: [r('..')] },
+    // Dev-only: unlocks the JS self-profiling API (`new Profiler(...)`) so a
+    // live frame can be sampled in-page without DevTools. Never shipped — the
+    // build is static and production sends its own headers.
+    headers: { 'Document-Policy': 'js-profiling' },
   },
 })

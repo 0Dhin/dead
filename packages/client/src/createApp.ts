@@ -833,6 +833,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     online,
     rig,
     avatars,
+    // ?crowdskin only — `crowd.parityProbe(__schizo.world, id)` is ADR 0046's
+    // live gate: K_j vs the reference clone, on a real VRM, on real hardware.
+    crowd,
     models,
     audio,
     fx,
