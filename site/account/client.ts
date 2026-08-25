@@ -10,7 +10,8 @@
 
 import type { Adapter } from '@solana/wallet-adapter-base'
 import type { AccountHandle, AccountSnapshot, AccountStatus } from '../../content/ui/menu/account.view'
-import { AXE_ACCOUNT_DEFAULT, formatGold, type AccountMe } from './gold'
+import { AXE_ACCOUNT_DEFAULT, formatGold } from './gold'
+import type { AccountReply } from './handle'
 import { buildAuthMessage, type WalletProof } from './wallet-auth'
 import {
   asSigner,
@@ -58,19 +59,19 @@ function writeStored(p: StoredProof | null): void {
   }
 }
 
-async function postAccount(path: string, proof: StoredProof): Promise<AccountMe & { goldSource?: string } | null> {
+async function postAccount(path: string, proof: StoredProof): Promise<AccountReply | null> {
   const body = JSON.stringify(proof)
   const headers = { 'content-type': 'application/json' }
   try {
     const res = await fetch(path, { method: 'POST', headers, body })
-    if (res.ok) return (await res.json()) as AccountMe
+    if (res.ok) return (await res.json()) as AccountReply
   } catch {
     /* vite has no worker — fall through */
   }
   try {
     const res = await fetch(`${AXE_FALLBACK}/api/account/me`, { method: 'POST', headers, body })
     if (!res.ok) return null
-    return (await res.json()) as AccountMe
+    return (await res.json()) as AccountReply
   } catch {
     return null
   }
@@ -87,11 +88,14 @@ export function createAccountClient(): AccountHandle {
   let gold: number | null = null
   let deposited: number | null = null
   let holder: boolean | null = null
+  let nftName: string | null = null
+  let nftCount = 0
+  let traits: Array<{ type: string; value: string }> = []
   let error: string | null = null
   let adapter: Adapter | null = null
   let inflight = false
 
-  const applyMe = (me: AccountMe | null, addr: string) => {
+  const applyMe = (me: AccountReply | null, addr: string) => {
     wallet = addr
     if (!me) {
       gold = null
@@ -103,7 +107,12 @@ export function createAccountClient(): AccountHandle {
     gold = me.gold
     deposited = me.deposited
     holder = me.holder === true
+    nftCount = Array.isArray(me.nfts) ? me.nfts.length : 0
+    nftName = me.nfts?.[0]?.name ?? null
+    traits = Array.isArray(me.traits) ? me.traits : []
     status = 'ready'
+    if (me.nftError) error = me.nftError
+    else if (me.goldSource === 'unavailable') error = 'Gold service unreachable — balance will appear when Axe is up.'
   }
 
   const restore = async () => {
@@ -131,6 +140,9 @@ export function createAccountClient(): AccountHandle {
         goldLabel: goldLine(gold),
         depositedLabel: goldLine(deposited),
         holder,
+        nftName,
+        nftCount,
+        traits,
         error,
         wallets: listed.map((w) => ({ name: w.name, ready: w.ready, mobile: w.mobile })),
       }
@@ -174,7 +186,6 @@ export function createAccountClient(): AccountHandle {
           status = 'loading'
           const me = await postAccount('/account/login', proof)
           applyMe(me, address)
-          if (!me) error = 'Logged in. Gold service unreachable — balance will appear when Axe is up.'
         } catch (e) {
           status = wallet ? 'ready' : 'error'
           error = e instanceof Error ? e.message : 'Wallet connect failed'
@@ -197,6 +208,9 @@ export function createAccountClient(): AccountHandle {
       gold = null
       deposited = null
       holder = null
+      nftName = null
+      nftCount = 0
+      traits = []
       error = null
       status = 'guest'
     },

@@ -124,6 +124,79 @@ describe('POST /account/login', () => {
     expect(body.goldSource).toBe('axe')
   })
 
+  it('falls back to Axe /api/profile when /api/account/me is not deployed', async () => {
+    const w = makeWallet()
+    const msg = loginMessage(w.address, Date.now())
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes('/api/account/me')) return new Response('{"error":"Not found"}', { status: 404 })
+        if (url.includes('/api/profile/')) {
+          return new Response(
+            JSON.stringify({
+              profile: {
+                player_id: `wallet:${w.address}`,
+                total_points: 2500,
+                lifetime_points: 9000,
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (url.includes('/api/helius')) {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: 1,
+              result: {
+                items: [
+                  {
+                    id: 'NftMint',
+                    content: {
+                      json_uri: 'https://schizod.io/12.json',
+                      metadata: {
+                        name: 'Schizodio #13',
+                        attributes: [{ trait_type: 'Body', value: 'Snowflake' }],
+                      },
+                    },
+                  },
+                ],
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        return rpcOk()
+      }),
+    )
+    const res = await handleAccount(
+      new Request('https://deadaxe.com/account/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          walletAddress: w.address,
+          authMessage: msg,
+          authSignature: w.sign(msg),
+        }),
+      }),
+      { AXE_ACCOUNT_URL: 'https://axe.schizod.io' },
+    )
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      gold: number
+      goldSource: string
+      holder: boolean
+      nfts: Array<{ name: string }>
+      traits: Array<{ type: string; value: string }>
+    }
+    expect(body.gold).toBe(2500)
+    expect(body.goldSource).toBe('axe')
+    expect(body.holder).toBe(true)
+    expect(body.nfts[0]?.name).toBe('Schizodio #12')
+    expect(body.traits).toEqual([{ type: 'Body', value: 'Snowflake' }])
+  })
+
   it('still logs in when Axe is down — gold reads unavailable, not zero', async () => {
     const w = makeWallet()
     const msg = loginMessage(w.address, Date.now())

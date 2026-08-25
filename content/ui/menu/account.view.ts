@@ -18,6 +18,9 @@ export interface AccountSnapshot {
   goldLabel: string
   depositedLabel: string
   holder: boolean | null
+  nftName: string | null
+  nftCount: number
+  traits: readonly { type: string; value: string }[]
   error: string | null
   wallets: readonly { name: string; ready: boolean; mobile?: boolean }[]
 }
@@ -56,8 +59,22 @@ export function accountTab(account: () => AccountHandle | null): TabModel {
       out.push({
         kind: 'info',
         label: 'Schizodio',
-        value: s.holder == null ? '—' : s.holder ? 'Holder' : 'Not held',
+        value:
+          s.holder == null
+            ? '—'
+            : s.holder
+              ? s.nftCount > 1
+                ? `Verified · ${s.nftCount}`
+                : 'Verified'
+              : 'Not held',
       })
+      if (s.nftName) out.push({ kind: 'info', label: 'Wearing', value: s.nftName })
+      for (const t of s.traits.slice(0, 8)) {
+        out.push({ kind: 'info', label: t.type, value: t.value })
+      }
+      if (s.traits.length > 8) {
+        out.push({ kind: 'note', text: `+${s.traits.length - 8} more traits` })
+      }
       out.push({ kind: 'info', label: 'Gold', value: s.goldLabel })
       out.push({ kind: 'info', label: 'Banked', value: s.depositedLabel })
       if (s.error) out.push({ kind: 'note', text: s.error })

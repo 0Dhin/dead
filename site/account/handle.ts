@@ -11,7 +11,7 @@
  */
 
 import { fetchAccountMe, axeAccountUrl, type GoldProof } from './gold'
-import { isSchizodioHolder } from './nft'
+import { flattenTraits, scanSchizodio, type SchizodioNft } from './nft'
 import type { RpcEnv } from './rpc'
 import {
   isSolanaAddress,
@@ -32,6 +32,9 @@ export interface AccountReply {
   deposited: number | null
   lifetime: number | null
   holder: boolean
+  nftError: string | null
+  nfts: SchizodioNft[]
+  traits: Array<{ type: string; value: string }>
   goldSource: 'axe' | 'unavailable'
 }
 
@@ -59,17 +62,22 @@ function readProof(body: Record<string, unknown>): GoldProof | null {
   return { walletAddress, authMessage, authSignature }
 }
 
-async function snapshot(env: AccountEnv, proof: GoldProof, holder: boolean): Promise<AccountReply> {
-  const me = await fetchAccountMe(axeAccountUrl(env.AXE_ACCOUNT_URL), proof)
+async function snapshot(env: AccountEnv, proof: GoldProof): Promise<AccountReply> {
+  const axe = axeAccountUrl(env.AXE_ACCOUNT_URL)
+  const [me, scan] = await Promise.all([
+    fetchAccountMe(axe, proof),
+    scanSchizodio(proof.walletAddress, { ...env, AXE_ACCOUNT_URL: axe }),
+  ])
   return {
     playerId: playerIdForWallet(proof.walletAddress),
     wallet: proof.walletAddress,
     gold: me ? me.gold : null,
     deposited: me ? me.deposited : null,
     lifetime: me ? me.lifetime : null,
-    // Axe may also have checked; the Worker check is the one we trust for
-    // the holder flag we show. Fall back to Axe's if DAS is unconfigured.
-    holder: holder || me?.holder === true,
+    holder: scan.holder || me?.holder === true,
+    nftError: scan.error,
+    nfts: scan.nfts,
+    traits: flattenTraits(scan.nfts),
     goldSource: me ? 'axe' : 'unavailable',
   }
 }
@@ -105,16 +113,14 @@ export async function handleAccount(request: Request, env: AccountEnv): Promise<
 
   if (path === '/account/login') {
     if (!(await verifyWalletLogin(proof))) return json(401, { error: 'unauthorized' }, origin)
-    const holder = await isSchizodioHolder(proof.walletAddress, env)
-    return json(200, await snapshot(env, proof, holder), origin)
+    return json(200, await snapshot(env, proof), origin)
   }
 
   if (path === '/account/me') {
     if (!(await verifyWalletOwnership(proof.walletAddress, proof.authMessage, proof.authSignature))) {
       return json(401, { error: 'unauthorized' }, origin)
     }
-    const holder = await isSchizodioHolder(proof.walletAddress, env)
-    return json(200, await snapshot(env, proof, holder), origin)
+    return json(200, await snapshot(env, proof), origin)
   }
 
   return json(404, { error: 'not found' }, origin)

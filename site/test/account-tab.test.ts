@@ -11,6 +11,9 @@ function snap(partial: Partial<AccountSnapshot>): AccountSnapshot {
     goldLabel: '—',
     depositedLabel: '—',
     holder: null,
+    nftName: null,
+    nftCount: 0,
+    traits: [],
     error: null,
     wallets: [],
     ...partial,
@@ -81,11 +84,16 @@ describe('the Account tab', () => {
           goldLabel: '1.5 g',
           depositedLabel: '0 g',
           holder: true,
+          nftName: 'Schizodio #12',
+          nftCount: 1,
+          traits: [{ type: 'Body', value: 'Snowflake' }],
         }),
       ),
     ).rows(0, 0)
     expect(rows.find((r) => r.kind === 'info' && r.label === 'Gold')).toMatchObject({ value: '1.5 g' })
-    expect(rows.find((r) => r.kind === 'info' && r.label === 'Schizodio')).toMatchObject({ value: 'Holder' })
+    expect(rows.find((r) => r.kind === 'info' && r.label === 'Schizodio')).toMatchObject({ value: 'Verified' })
+    expect(rows.find((r) => r.kind === 'info' && r.label === 'Wearing')).toMatchObject({ value: 'Schizodio #12' })
+    expect(rows.find((r) => r.kind === 'info' && r.label === 'Body')).toMatchObject({ value: 'Snowflake' })
     const actions = rows.filter(isFocusable)
     expect(actions.some((r) => r.kind === 'action' && r.label === 'Disconnect')).toBe(true)
     expect(actions.some((r) => r.kind === 'action' && r.label.startsWith('Connect'))).toBe(false)
