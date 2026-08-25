@@ -50,6 +50,27 @@ describe('the Account tab', () => {
     expect(rows.some((r) => r.kind === 'info' && r.label === 'Gold')).toBe(true)
   })
 
+  it('lists every connectable wallet, not only Solflare, and a phone chooser', () => {
+    const rows = accountTab(() =>
+      handle(
+        snap({
+          wallets: [
+            { name: 'Mobile Wallet Adapter', ready: true, mobile: true },
+            { name: 'Phantom', ready: true },
+            { name: 'Solflare', ready: true },
+          ],
+        }),
+      ),
+    ).rows(0, 0)
+    const labels = rows.filter((r) => r.kind === 'action').map((r) => (r.kind === 'action' ? r.label : ''))
+    expect(labels).toEqual([
+      'Connect wallet',
+      'Connect Mobile Wallet Adapter',
+      'Connect Phantom',
+      'Connect Solflare',
+    ])
+  })
+
   it('shows gold and a disconnect once signed in', () => {
     const rows = accountTab(() =>
       handle(

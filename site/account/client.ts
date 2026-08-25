@@ -14,9 +14,11 @@ import { AXE_ACCOUNT_DEFAULT, formatGold, type AccountMe } from './gold'
 import { buildAuthMessage, type WalletProof } from './wallet-auth'
 import {
   asSigner,
+  defaultWallet,
   disconnectAdapter,
   listWallets,
   sigToB64,
+  warmMobileWallet,
   type ListedWallet,
 } from './wallets'
 
@@ -116,6 +118,7 @@ export function createAccountClient(): AccountHandle {
     applyMe(me, stored.walletAddress)
   }
 
+  warmMobileWallet()
   void restore()
 
   return {
@@ -129,7 +132,7 @@ export function createAccountClient(): AccountHandle {
         depositedLabel: goldLine(deposited),
         holder,
         error,
-        wallets: listed.map((w) => ({ name: w.name, ready: w.ready })),
+        wallets: listed.map((w) => ({ name: w.name, ready: w.ready, mobile: w.mobile })),
       }
     },
 
@@ -141,11 +144,10 @@ export function createAccountClient(): AccountHandle {
       void (async () => {
         let chosen: ListedWallet | undefined
         try {
-          const listed = listWallets()
           chosen = walletName
-            ? listed.find((w) => w.name === walletName)
-            : listed.find((w) => w.ready) ?? listed[0]
-          if (!chosen) throw new Error('No Solana wallet found. Install Phantom or Solflare.')
+            ? listWallets().find((w) => w.name === walletName)
+            : defaultWallet() ?? undefined
+          if (!chosen) throw new Error('No Solana wallet available on this device.')
           adapter = chosen.adapter
           const ts = Date.now()
           // connect() is the first await in this click task, so the wallet
@@ -153,7 +155,13 @@ export function createAccountClient(): AccountHandle {
           await chosen.adapter.connect()
           const pubkey = chosen.adapter.publicKey
           const address = pubkey?.toBase58?.() ?? pubkey?.toString?.() ?? ''
-          if (!address) throw new Error('Wallet returned no public key')
+          if (!address) {
+            // Phantom/Solflare iOS adapters navigate to their in-app browser
+            // and never return a key on this page. That is the connect.
+            status = 'connecting'
+            error = 'Opening wallet… return here after it loads.'
+            return
+          }
           const signer = asSigner(chosen.adapter)
           if (!signer) throw new Error(`${chosen.name} cannot sign a message`)
           status = 'signing'

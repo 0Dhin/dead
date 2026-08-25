@@ -19,7 +19,7 @@ export interface AccountSnapshot {
   depositedLabel: string
   holder: boolean | null
   error: string | null
-  wallets: readonly { name: string; ready: boolean }[]
+  wallets: readonly { name: string; ready: boolean; mobile?: boolean }[]
 }
 
 export interface AccountHandle {
@@ -77,20 +77,30 @@ export function accountTab(account: () => AccountHandle | null): TabModel {
         return out
       }
 
-      const ready = s.wallets.filter((w) => w.ready)
-      const listed = ready.length > 0 ? ready : s.wallets
+      const listed = s.wallets.filter((w) => w.ready)
       if (listed.length === 0) {
         out.push({
           kind: 'note',
-          text: 'Install Phantom or Solflare, then come back to this tab.',
+          text: 'No wallet is available in this browser. On a phone, install Phantom, Solflare or any Solana wallet and return here.',
         })
         return out
+      }
+      // One tap opens the phone's wallet chooser (Mobile Wallet Adapter).
+      // Named rows remain so a desktop user can pick an extension, and so
+      // an iOS user can follow Phantom/Solflare's in-app browse link.
+      if (listed.some((w) => w.mobile) || listed.length > 1) {
+        out.push({
+          kind: 'action',
+          label: 'Connect wallet',
+          hint: 'Any installed wallet',
+          run: () => handle.connect(),
+        })
       }
       for (const w of listed) {
         out.push({
           kind: 'action',
           label: `Connect ${w.name}`,
-          hint: w.ready ? 'Solana' : 'Not detected',
+          hint: w.mobile ? 'Phone chooser' : 'Solana',
           run: () => handle.connect(w.name),
         })
       }

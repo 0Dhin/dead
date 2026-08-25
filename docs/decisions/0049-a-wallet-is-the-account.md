@@ -22,10 +22,12 @@ Axe already verifies: `Axe login <address> <epoch-ms>`. The prefix is
 Axe's on purpose — a second prefix would be a second account, and the
 gold database would not see it.
 
-**anza-xyz/wallet-adapter, without React.** `@solana/wallet-adapter-base`
-plus Phantom, Solflare, and Wallet Standard adapters. The Account tab
-lists them as canvas rows; `adapter.connect()` is the first `await` in
-the click path so the prompt stays a user gesture.
+**anza-xyz/wallet-adapter, without React.** Same adapters WalletProvider
+would have registered: Wallet Standard (every in-app / extension wallet),
+Mobile Wallet Adapter (any MWA wallet on a phone — the Android chooser),
+and the Phantom / Solflare legacy adapters (iOS universal-link browse).
+The Account tab lists them as canvas rows; `adapter.connect()` is the
+first `await` in the click path so the prompt stays a user gesture.
 
 **Hybrid RPC is the on-chain path.** Port of Axe's `server/lib/rpcHybrid.js`
 into `site/account/rpc.ts`. Reads race the fastest few endpoints; DAS
