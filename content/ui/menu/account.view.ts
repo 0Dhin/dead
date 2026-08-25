@@ -30,6 +30,8 @@ export interface AccountHandle {
   connect(walletName?: string): void
   disconnect(): void
   refresh(): void
+  /** Spend (negative) or credit (positive) milligrams on the shared Axe gold row. */
+  spend(deltaMg: number, reason: string, ref?: string): void
 }
 
 const STATUS_LABEL: Record<AccountStatus, string> = {

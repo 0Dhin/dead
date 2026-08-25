@@ -228,5 +228,27 @@ export function createAccountClient(): AccountHandle {
         }
       })()
     },
+
+    spend(deltaMg: number, reason: string, ref?: string): void {
+      const stored = readStored()
+      if (!stored || inflight) return
+      inflight = true
+      void (async () => {
+        try {
+          const res = await fetch('/account/gold', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ ...stored, delta: Math.trunc(deltaMg), reason, ref }),
+          })
+          const me = (await res.json().catch(() => null)) as AccountReply | null
+          if (me && stored.walletAddress) applyMe(me, stored.walletAddress)
+          if (!res.ok) error = (me && 'error' in me && typeof (me as { error?: string }).error === 'string')
+            ? (me as { error: string }).error
+            : 'Gold write failed'
+        } finally {
+          inflight = false
+        }
+      })()
+    },
   }
 }

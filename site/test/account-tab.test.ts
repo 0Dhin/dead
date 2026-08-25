@@ -26,6 +26,7 @@ function handle(s: AccountSnapshot, extras: Partial<AccountHandle> = {}): Accoun
     connect: () => {},
     disconnect: () => {},
     refresh: () => {},
+    spend: () => {},
     ...extras,
   }
 }

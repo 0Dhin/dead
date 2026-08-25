@@ -94,7 +94,7 @@ async function fromProfile(base: string, proof: GoldProof): Promise<AccountMe | 
     const res = await fetch(url, { method: 'GET' })
     if (!res.ok) return null
     const json = (await res.json()) as {
-      profile?: { player_id?: string; total_points?: number; lifetime_points?: number }
+      profile?: { player_id?: string; total_points?: number; lifetime_points?: number; deposited?: number }
     }
     const p = json.profile
     if (!p || p.player_id !== `wallet:${proof.walletAddress}`) return null
@@ -102,7 +102,7 @@ async function fromProfile(base: string, proof: GoldProof): Promise<AccountMe | 
       playerId: p.player_id,
       gold: p.total_points,
       lifetime: p.lifetime_points,
-      deposited: 0,
+      deposited: p.deposited,
       holder: false,
     })
   } catch {
@@ -113,4 +113,48 @@ async function fromProfile(base: string, proof: GoldProof): Promise<AccountMe | 
 /** POST Axe `/api/account/me`, then the live `/api/profile` read. Null on total failure. */
 export async function fetchAccountMe(base: string, proof: GoldProof): Promise<AccountMe | null> {
   return (await fromAccountMe(base, proof)) ?? (await fromProfile(base, proof))
+}
+
+export interface GoldWriteResult {
+  ok: boolean
+  gold: number
+  deposited: number
+  lifetime: number
+  error?: string
+}
+
+/** Credit (positive) or spend (negative) the shared Axe gold row. */
+export async function writeArcadeGold(
+  base: string,
+  proof: GoldProof,
+  delta: number,
+  reason: string,
+  ref?: string,
+): Promise<GoldWriteResult | null> {
+  const url = `${base.replace(/\/$/, '')}/api/account/gold`
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        ...proof,
+        delta: Math.trunc(delta),
+        reason,
+        ref: ref || undefined,
+        game: 'dead',
+      }),
+    })
+    const json = (await res.json().catch(() => ({}))) as GoldWriteResult
+    if (!res.ok && json && typeof json.gold === 'number') return json
+    if (!res.ok) return null
+    return {
+      ok: json.ok !== false,
+      gold: Math.max(0, Math.floor(Number(json.gold) || 0)),
+      deposited: Math.max(0, Math.floor(Number(json.deposited) || 0)),
+      lifetime: Math.max(0, Math.floor(Number(json.lifetime) || 0)),
+      error: json.error,
+    }
+  } catch {
+    return null
+  }
 }

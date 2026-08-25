@@ -10,7 +10,7 @@
  * diverge a balance.
  */
 
-import { fetchAccountMe, axeAccountUrl, type GoldProof } from './gold'
+import { fetchAccountMe, writeArcadeGold, axeAccountUrl, type GoldProof } from './gold'
 import { flattenTraits, scanSchizodio, type SchizodioNft } from './nft'
 import type { RpcEnv } from './rpc'
 import {
@@ -121,6 +121,26 @@ export async function handleAccount(request: Request, env: AccountEnv): Promise<
       return json(401, { error: 'unauthorized' }, origin)
     }
     return json(200, await snapshot(env, proof), origin)
+  }
+
+  if (path === '/account/gold') {
+    if (!(await verifyWalletOwnership(proof.walletAddress, proof.authMessage, proof.authSignature))) {
+      return json(401, { error: 'unauthorized' }, origin)
+    }
+    const delta = Number(body.delta)
+    if (!Number.isFinite(delta) || !Number.isInteger(delta)) {
+      return json(400, { error: 'integer delta required' }, origin)
+    }
+    const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : 'dead'
+    const ref = typeof body.ref === 'string' ? body.ref : undefined
+    const wrote = await writeArcadeGold(axeAccountUrl(env.AXE_ACCOUNT_URL), proof, delta, reason, ref)
+    if (!wrote) return json(502, { error: 'gold write failed' }, origin)
+    const snap = await snapshot(env, proof)
+    snap.gold = wrote.gold
+    snap.deposited = wrote.deposited
+    snap.lifetime = wrote.lifetime
+    snap.goldSource = 'axe'
+    return json(wrote.ok ? 200 : 409, { ...snap, ok: wrote.ok, error: wrote.error }, origin)
   }
 
   return json(404, { error: 'not found' }, origin)
