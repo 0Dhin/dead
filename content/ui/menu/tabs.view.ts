@@ -52,9 +52,19 @@ export interface HomeFacts {
   ammo: { mag: number; size: number } | null
   peers: number | null
   fps: number
+  /** Shared gold, already formatted. Null while guest or while Axe is down. */
+  gold: string | null
 }
 
-export function homeTab(facts: () => HomeFacts): TabModel {
+/**
+ * @param multiplayer False when the site has parked multiplayer (ADR 0053),
+ *   which drops the Session row: `peers` is then null forever, so the row can
+ *   only ever read "Solo" — a fact about a feature that is not there, printed
+ *   at the top of the menu every time it opens. Injected rather than read,
+ *   because the flag is the SITE's (site/config.ts MULTIPLAYER) and content
+ *   must not reach into the site (P2) — the route `maxPlayers` already takes.
+ */
+export function homeTab(facts: () => HomeFacts, multiplayer: () => boolean = () => true): TabModel {
   return {
     id: 'home',
     label: 'Home',
@@ -69,9 +79,13 @@ export function homeTab(facts: () => HomeFacts): TabModel {
       const out: MenuRow[] = [
         { kind: 'info', label: 'Condition', value: `${Math.ceil(f.hp)} / ${Math.round(f.max)}` },
         { kind: 'info', label: 'Magazine', value: f.ammo ? `${f.ammo.mag} / ${f.ammo.size}` : '—' },
-        { kind: 'info', label: 'Session', value: f.peers === null ? 'Solo' : `${f.peers} online` },
-        { kind: 'info', label: 'Frame', value: `${f.fps.toFixed(0)} fps` },
       ]
+      // Above Frame when there is a session to have at all.
+      if (multiplayer()) {
+        out.push({ kind: 'info', label: 'Session', value: f.peers === null ? 'Solo' : `${f.peers} online` })
+      }
+      out.push({ kind: 'info', label: 'Frame', value: `${f.fps.toFixed(0)} fps` })
+      if (f.gold) out.push({ kind: 'info', label: 'Gold', value: f.gold })
       return out
     },
   }

@@ -438,12 +438,13 @@ node AND the renderer's re-doing of work the loop had already done. A strided
 skip frame recomposes nothing — its matrices are stale-but-static, which is
 what the renderer should keep drawing.
 
-The endgame past every budget is **ADR 0046 (proposed)** — the crowd tier as
-one instanced draw with palettes in a storage texture, every zombie skinned
-at O(1) draw cost. The derivations are captured there (the correction
-constants must come FROM `bind`, never re-derived; normalized→raw is the
-constant `K_j = c_j ∘ rawRestWorldQ_j`), along with the parity gate and the
-honest unknowns, MToon-override first among them.
+The endgame past every budget is **ADR 0046 — SHIPPED, default ON since
+2026-08-25** — the crowd tier as one instanced draw per variant with
+palettes in a data texture, every zombie skinned at O(1) draw cost, posed
+by the `K_j = c_j ∘ rawRestWorldQ_j` pure-math fold with the reference
+clone kept as the parity oracle (bit-exact at f32, live). The derivations,
+the gate and the once-unknowns (MToon-override first among them — it held)
+are all in the ADR.
 
 VRM near, prims far, crossing inside the fog — the same bind/teardown the
 Bodies switch uses, driven by distance instead of a setting.

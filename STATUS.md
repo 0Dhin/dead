@@ -5,7 +5,163 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **The 15–30 fps report, part 1: a
+**2026-08-25 (latest, branch `dhin`).** **Multiplayer is parked behind one
+flag — solo is the game now (ADR 0053).**
+
+`MULTIPLAYER = false` in `site/config.ts` is the whole switch. `site/main.ts`
+forces `net = 'solo'` and refuses `?net=match` and `?match=CODE`; a stale
+invite link falls into the solo world with one line under the reticle
+(`hud.bootNotice`, nine seconds, then gone) rather than a red banner retrying a
+hub forever. `menuTabs()` in `content/ui/hud/hud.view.ts` drops the Multiplayer
+tab and the Home tab's Session row, which could only ever have read "Solo".
+
+**Nothing was deleted** — not the netcode, not `packages/server`, not the
+Durable Object in `wrangler.jsonc` (dropping `MatchDO` would need a
+`deleted_classes` migration to undo later, for no saving), and above all not
+the ten `site/test/*-online.test.ts` files. Those do not read the flag and
+stay green: they are what keeps un-parking a flag flip instead of a
+re-derivation of ADRs 0028–0040. `npm run dev:server` + `?net=match` is still
+a working local match loop for whoever picks it back up.
+
+No CONTENT re-stamp (`326b312024437e5b` unchanged — views and site files are
+outside the digest). Pinned by `site/test/multiplayer-off.test.ts` (10 tests),
+which asserts the absence in BOTH directions. `npm test` 657 passed / 14
+skipped, typecheck and check green by exit code.
+
+It follows the branch: **deadaxe.com still offers multiplayer until this
+reaches `main`.**
+
+---
+
+**2026-08-25 (branch `dhin`).** **The 120-fps campaign opened: the
+press profiled, the spiral killed, overload now degrades on purpose
+(ADR 0050).**
+
+The reported in-horde 30 fps dip was reproduced on demand (a staged
+80-zombie press): **SIM 117.9 ms ×15 at 29 fps** — the fixed-step
+accumulator had no ceiling, so a ~13 ms press tick (vs ~4 idle) owed more
+ticks every frame, the textbook spiral. Phase 1 landed same-day: the
+2-step catch-up clamp (refused ticks are SHED — fractional slow-mo under
+overload, never a spiral; local authority only, determinism untouched) and
+the render-only load governor (every pose stride doubles per level, band 0
+included; hero budget halves; player-possessed bodies exempt; the panel
+prints `governor shedding L<n>`). Same staging after: **88–99 fps, SIM ×1,
+governor at L2 while the press ate the pawn on screen; recovery L2→L1→off
+verified live.** Pinned by `site/test/governor.test.ts` (6 tests); goldens
+structurally untouched. The full staged plan (Phases 2–5: press sim diet,
+render half to ~4 ms, GPU compute pose + horizon horde, sim in a Worker —
+SAB mirror by default, "solo is a match" parked on match feel) is in
+PLAN §4 and the "A Thousand Zombies at 120" artifact.
+
+---
+
+**2026-08-25 (branch `dhin`).** **The render campaign: measured,
+two levers landed, 60 fps at horde-300 passed — and crowdskin is now the
+default.**
+
+Measured first, as PLAN §4 ordered. A fresh-boot reading on a cold machine
+put horde-300 crowdskin at **48–51 fps** (yesterday's 34–37 was ~40 %
+thermal drift on top of the real number), and a 30 s in-page sampling
+profile (JS self-profiling API — the dev server now sends
+`Document-Policy: js-profiling`, dev-only, in vite.config.ts) attributed the
+~18 ms of frame JS: rig 4.9 ms (golden-pinned FK — not safely compressible),
+sim 4.3, renderer 4.0 (the scene graph is 6,610 nodes; ~1.6 ms of matrix
+walk + 0.7 ms `_projectObject` — 924 pooled Audio nodes and 333 Sprites
+still `matrixAutoUpdate`), crowd tier 2.2, hero avatars 2.1. The ×2
+catch-up spiral did NOT reproduce cold — ticks sat at 1; it was largely the
+thermal machine.
+
+The lever: `buildKjProgram` folds the crowd's whole reference-clone machine
+(`poseTargets` walk, three-vrm normalized→raw, forced `updateMatrixWorld`)
+into one constant per raw joint — K_j = c_j ∘ rawRestWorldQ_j — and the
+per-frame row is quat math off the rig's posed bones, no Object3D touched.
+Crowd pass **10.8 % → 2.6 % of wall (~2.2 → ~0.5 ms)**; panel avatars
+5.1–5.3 → 3.1 ms; **fps 48–51 → 56, same sitting**. The parity gate beat
+its spec: the K_j palette matches the reference clone **bit-exactly at
+f32** on the real VRM, live (`__schizo.crowd.parityProbe`, verified to
+detect a perturbed input), and headlessly across settling poses
+(avatar-crowd.test.ts, 10 tests). The reference path stays as oracle and as
+fallback for a VRM the fold refuses.
+
+**The second lever landed the same sitting: audio emitters left the scene
+graph (ADR 0052).** The 924 holders + 924 sounds (~1,850 of the graph's
+6,610 nodes — three's walk visits every child, silent or not) were the
+render bucket's biggest single tenant. A `PositionalAudio` needs only a
+current `matrixWorld` for its panner, so holders are detached roots now,
+composed by hand ONLY while their sound is playing, with an audibility cull
+(15×/12× refDistance hysteresis, `cullDecision` pinned headlessly) on top.
+Scene 6,610 → 4,782 nodes; audio's whole tick 1.2 % of wall; **horde-300
+crowdskin 48–51 → 65–68 fps over the two levers** — the 60 fps target is
+PASSED with headroom (CPU ~11.4 of ~15 ms; sim ~3.8, rig ~5.0, avatars
+~2.8). Verified live: a forced one-shot's panner tracks its body to
+centimetres while detached — and verified BY EAR the same day: the horde
+soundscape was listened to after the change and passed.
+
+**Then the flag flipped: crowdskin is DEFAULT ON** (ADR 0046). The
+close-range look passed its live judging — it fixes prim-era issues
+besides — which was the last gate. `?crowdskin=off` keeps the prim A/B,
+and the gfx.avatars 'Prims' setting now un-dresses the crowd through the
+ordinary exit overlap (new pin in avatar-crowd.test.ts). A same-day review
+pass tightened both new systems: one shared per-body fit for the shipping
+pose AND the parity probe (the gate must measure what ships), and the dead
+scene-membership code dropped from audio.ts.
+
+**Phase 2 opened with the crush profiled and closed its solver half with a
+recorded negative result (ADR 0051).** The press tick is ~58 % Rapier and
+the census killed the guessed contact diet (zombie-vs-zombie was already
+capsule-only — standing dolls are ghosted and asleep). The real lever — 
+world solver 4 + stiff per-body boosts, raw ceiling **crush-240 −59 %** — 
+was probed to working code and KILLED on its own measurements: Rapier's
+additional iterations do not reproduce base-16's position phase, and four
+tuned behaviours broke in a row (a tumble foot 0.35 m under the floor, the
+leg sweep bulldozing, the elevated get-up landing short, the corpse sprawl
+propping). Reverted bit-clean the same sitting — goldens untouched, 620
+tests green. The ADR carries the census, the numbers, and two explicit
+retry conditions (an equivalence proof, or an island-splitting upright
+pelvis). Phase 2's remaining lever is brains (~12–15 % of the press tick):
+press-aware deterministic striding, content altitude.
+
+### Picking up here
+
+All three gates green by exit code (647 tests) with `main` merged in —
+the wallet/account work below now rides on this branch. The guard is back
+ON. Note the renumber the merge forced: both branches had independently
+claimed **ADR 0049**, so the audio-emitter one became
+[ADR 0052](docs/decisions/0052-audio-emitters-live-outside-the-scene-graph.md)
+and 0049 is the wallet ADR alone. **Next: Phase 2's brain striding**
+(content/creatures/zombie-brain.ts — safe zone), measured against the
+crush bench; the staged-press recipe for live
+checks: teleport a 70-zombie ring to the pawn via the console (the pawn
+itself refuses teleports — its controller re-asserts).
+
+**Eyes owed:** the gun at a full sprint and the phantom ring live; and now
+the governor's L1/L2 look during a real fight (the shed strides read fine
+in screenshots — feel wants a human). Tracked, not owed: the residual
+one-frame blink at the crowd→hero handoff (PLAN §4 carries the next
+probe).
+
+---
+
+**2026-08-25 (branch `akuma`).** **A Solana wallet is the account,
+and gold is Axe's gold** ([ADR 0049](docs/decisions/0049-a-wallet-is-the-account.md)).
+
+Menu → Account connects Phantom / Solflare / Wallet Standard through
+anza-xyz/wallet-adapter (no React — the UI is still a canvas). The signed
+message is Axe's `Axe login <addr> <ts>`, so the player_id is
+`wallet:<address>` and the gold row is the same `player_points` row Axe
+already writes. The Worker verifies the signature and the Schizodio NFT
+(hybrid RPC + Helius DAS, same pool as Axe), then **reads** gold from
+`https://axe.schizod.io/api/account/me`. It does not open a second
+Postgres connection. Matches stay anonymous; binding `resolvePlayer` to
+the wallet is a later cut.
+
+`HELIUS_KEY` is a Worker secret. Without it, login still works and Holder
+reads false. Local `npm run dev` has no Worker and falls back to Axe
+directly.
+
+---
+
+**2026-08-24 (branch `dhin`).** **The 15–30 fps report, part 1: a
 parked truck never slept (ADR 0048).**
 
 Reproduced live at horde-300: 34 fps, the frame sim-bound and stepping ×2 in
@@ -46,30 +202,9 @@ avatars ~4.9 of which crowdskin ~2.5), which is the next campaign.
 CONTENT `326b312024437e5b`. **Eyes owed: the gun glue at a live run** —
 headless geometry says glued; feel says nothing yet.
 
-### Picking up here
-
-Tree clean, `dhin` pushed, all three gates green by exit code (610 tests).
-The content-altitude guard is still **OFF** (`.claude/guard-off`) from this
-run of framework work — `npm run guard:on` restores it. The untracked
-`content/pawn/body-alt.vrm` is deliberately untracked; ASSETS.md says why.
-
-**Owed to eyes, in the order they'd change a decision:**
-
-1. **A fresh-boot fps reading at `?mode=sandbox&horde=300&crowdskin`.**
-   Today's 34 → 37 was measured on a machine that had drifted ~40 % slower
-   over an hour of benching, so the real number is unknown and the headline
-   claim of both sim fixes rests on paired headless runs, not the panel.
-2. **The gun at a full sprint** — the wield-glue fix is geometry-verified
-   only.
-3. The phantom field (ADR 0047) walking, resting and promoting at the ring;
-   and the crowdskin close-range look, which is still what gates the flag
-   defaulting on.
-
-**Next campaign: the render half.** The frame still catch-up-steps ×2 with
-the sim at ~3.9 ms, so the wall has moved to rig ~5.3 ms + avatars ~4.9
-(crowdskin ~2.5 of it). PLAN §4 carries it with the named first lever (the
-crowd tier's `K_j` pure-math pose path, ADR 0046). Measure before touching
-anything — and pair the runs in one sitting.
+(Its "picking up here" — the fresh-boot reading, the render-half campaign —
+was answered by the 2026-08-25 entry above. The untracked
+`content/pawn/body-alt.vrm` is deliberately untracked; ASSETS.md says why.)
 
 ---
 

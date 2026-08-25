@@ -39,6 +39,7 @@ import { deleteTool } from './tools/delete'
 import { DefaultCameraRig } from './render/default-camera'
 import { CameraJuice, WALLRUN_CAM_ROLL, DRIFT_ROLL_GAIN, DRIFT_ROLL_MAX } from './render/camera'
 import { AimSystem, type HeldInfo } from './render/aim'
+import { GOV_HI_MS, GOV_LO_MS, governorStep, mkGovernor } from './render/governor'
 import { RigRenderer, type FirstPersonView } from './render/rig'
 import { ShotFX, FootstepFX, GroanFX } from './render/fx'
 import { pawnStateOf, weaponStateOf, wieldedWeaponOf } from './pawn-state'
@@ -121,18 +122,20 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const lamps = new LampSync(pools, views, view.scene)
   const models = new ModelSync(view.scene, views, pools)
   const avatars = new AvatarSync(view.scene, views, rig)
-  // ?crowdskin — THE CROWD TIER (ADR 0046), flag-gated until its look has
-  // been judged live: every zombie past the hero budget wears the shared
-  // instanced skin instead of prims. Render-only, legal in a match.
-  const crowd = new URLSearchParams(location.search).has('crowdskin')
+  // THE CROWD TIER (ADR 0046) — every zombie past the hero budget wears the
+  // shared instanced skin instead of prims. Render-only, legal in a match.
+  // Default ON since 2026-08-25: the perf case closed (K_j) and the look
+  // passed its live judging. `?crowdskin=off` keeps the prim A/B; the
+  // gfx.avatars setting is honoured inside `AvatarCrowd.frame` itself.
+  const crowd = new URLSearchParams(location.search).get('crowdskin') !== 'off'
     ? new AvatarCrowd(view.scene, views, rig, defaultLoader)
     : null
   /** Hoisted: `crowd.frame` runs per rAF and a fresh closure there is the
    *  allocation habit the hot loops ban. BOUND-only by contract — see the
    *  blink-of-nothing note on `AvatarCrowd.frame`. */
   const heroBound = (id: number): boolean => avatars.isBound(id)
-  if (crowd) console.log('[schizo] crowd skinning: ON (?crowdskin)')
-  const audio = new AudioSync(view.scene, views, view.camera)
+  if (!crowd) console.log('[schizo] crowd skinning: OFF (?crowdskin=off)')
+  const audio = new AudioSync(views, view.camera)
   const spins = new SpinSync(pools, views)
   const wheels = new WheelSync(pools, views)
   const vehicleFx = new VehicleFxState(views)
@@ -833,6 +836,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     online,
     rig,
     avatars,
+    // Null only under ?crowdskin=off — `crowd.parityProbe(__schizo.world, id)`
+    // is ADR 0046's live gate: K_j vs the reference clone, on real hardware.
+    crowd,
     models,
     audio,
     fx,
@@ -852,6 +858,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   let rigMs = 0
   let avatarMs = 0
   let ticks = 1
+  // THE LOAD GOVERNOR (render/governor.ts): sustained overload sheds render
+  // quality (pose strides, hero-avatar budget) instead of frame rate, and
+  // gives it back when the load passes. Render-only by rule — it must never
+  // reach the sim.
+  const gov = mkGovernor()
   let hudTimer = 0
   let lastHelp = ''
   let lastStats: import('./ui/hud').HudStats | null = null
@@ -956,6 +967,15 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     const alpha = auth.step(dt, sampleFrame)
     simMs = simMs * 0.9 + (performance.now() - simT0) * 0.1
     ticks = world.tick - tick0
+
+    // The governor's two signals: the sim is catch-up-stepping (a press), or
+    // the smoothed CPU half cannot close a 60 Hz frame. `rigMs`/`avatarMs`
+    // are last frame's smoothed values here, which is what a slow-twitch
+    // governor wants anyway.
+    const govCpu = simMs + rigMs + avatarMs
+    const level = governorStep(gov, ticks >= 2 || govCpu > GOV_HI_MS, ticks <= 1 && govCpu < GOV_LO_MS)
+    rig.loadShed = level
+    avatars.setLoadShed(level)
 
     if (gliding) {
       // The LOCAL pawn snaps with its camera — you expect to have kept
@@ -1459,6 +1479,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         simMs,
         rigMs,
         avatarMs,
+        shed: gov.level,
         ticks,
         cam: {
           ...(cameraRig.debug?.() ?? {}),

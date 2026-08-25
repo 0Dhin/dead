@@ -38,3 +38,28 @@ export function paintNotice(
   ctx.restore()
 }
 
+/**
+ * A SYSTEM notice for the opening seconds of a session — the game telling the
+ * player something about the game, at full strength.
+ *
+ * Deliberately not an opening whisper (`wave.view.ts`): those are diegetic
+ * flavour, drawn faint, and a sentence like "multiplayer is parked" wearing
+ * that styling reads as lore rather than as an answer. Its one consumer today
+ * is a `?match=` link that could not be honoured (ADR 0053) — a player who
+ * clicked an invite is owed a reason, and the console is not where they will
+ * look for it.
+ *
+ * Wall-clock from session start, like the whispers, because there is nothing
+ * to dismiss it with: the notice strip has no input.
+ */
+/** Seconds a boot notice owns the strip, fade included. Exported because the
+ *  opening whispers have to start their clock AFTER it — sharing one strip,
+ *  they would otherwise resume mid-fade and flicker in at half strength. */
+export const BOOT_HOLD = 9
+const BOOT_FADE = 1.5
+
+export function bootNotice(text: string | null, ageSec: number): { text: string; alpha: number } {
+  if (!text || ageSec < 0 || ageSec > BOOT_HOLD) return { text: '', alpha: 0 }
+  const a = ageSec > BOOT_HOLD - BOOT_FADE ? (BOOT_HOLD - ageSec) / BOOT_FADE : 1
+  return { text, alpha: a < 0 ? 0 : a > 1 ? 1 : a }
+}

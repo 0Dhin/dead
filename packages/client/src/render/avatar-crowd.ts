@@ -1,8 +1,17 @@
 import * as THREE from 'three'
-import { deriveBodyDims, type SimWorld } from '@schizo/engine'
+import { deriveBodyDims, type EntityInst, type SimWorld } from '@schizo/engine'
 import { attribute, int, ivec2, mat4, normalGeometry, positionGeometry, textureLoad, vec4 } from 'three/tsl'
 import type { Views } from '../def'
-import { bindCore, poseTargets, type BoundVrmCore, type VrmLike, type VrmLoader } from './avatar'
+import {
+  avatarsEnabled,
+  bindCore,
+  DEFAULT_VRM_BONE_MAP,
+  poseTargets,
+  type AvatarSkin,
+  type BoundVrmCore,
+  type VrmLike,
+  type VrmLoader,
+} from './avatar'
 import type { RigRenderer } from './rig'
 
 /**
@@ -11,13 +20,14 @@ import type { RigRenderer } from './rig'
  * indexed by `instanceIndex`. No cloned scene subtree, no springs, no
  * per-body draw: the cost of a skinned crowd stops scaling with how many.
  *
- * HOW A BODY GETS ITS POSE — parity with the hero tier by construction: one
- * detached REFERENCE clone per src is bound through the hero's own `bindCore`
- * (same corrections, same fit, same everything), and each crowd body poses
- * that reference through the hero's own `poseTargets` + `humanoid.update()`,
- * then its raw skeleton's world matrices are read into the palette. The crowd
- * IS the hero pipeline run against shared bones — only the scene-graph
- * residency and the springs are gone.
+ * HOW A BODY GETS ITS POSE — the K_j pure-math program (`buildKjProgram`):
+ * one detached REFERENCE clone per src is bound through the hero's own
+ * `bindCore` (same corrections, same fit, same everything), and at build time
+ * the whole normalized→raw scene-graph walk is FOLDED into one constant per
+ * joint; per frame, a palette row is quat math straight off the rig's posed
+ * bone matrices — no Object3D is touched. The reference clone stays as the
+ * PARITY ORACLE (`parityProbe` — the hero pipeline run against shared bones)
+ * and as the shipping fallback for a VRM the fold refuses.
  *
  * WHAT IS DELIBERATELY NOT HERE (Phase 1): springs (hair/coat hold their
  * bind drape — judged at crowd distance, owed eyes); fingers (rest pose);
@@ -70,6 +80,9 @@ interface CrowdGroup {
   /** Members drawn this frame, in instance order — instance i reads row
    *  `rowIndex[i]`, carried to the shader as a per-instance attribute. */
   rowIndex: THREE.InstancedBufferAttribute
+  /** The K_j pure-math pose program (ADR 0046) — null means this VRM refused
+   *  the fold and rows pose through the reference clone instead. */
+  kj: KjProgram | null
 }
 
 /**
@@ -106,6 +119,148 @@ function crowdSkinNodes(tex: THREE.DataTexture): { positionNode: Tsl; normalNode
   const positionNode = blend(vec4(positionGeometry, 1)).xyz
   const normalNode = blend(vec4(normalGeometry, 0)).xyz.normalize()
   return { positionNode, normalNode }
+}
+
+/** One raw joint in the K_j program — see `buildKjProgram`. */
+interface JointStep {
+  /** Parent's index in the program (parents precede children); -1 = the ref
+   *  scene root. */
+  parent: number
+  /** This joint's palette slot (index into `CrowdGroup.bones`), or -1 for an
+   *  ancestor that skins no vertices itself. */
+  palette: number
+  restPos: THREE.Vector3
+  restQ: THREE.Quaternion
+  /** Mapped joints: the whole normalized→raw turn as ONE constant,
+   *  K_j = c_j ∘ rawRestWorldQ_j (ADR 0046 §derivation 2), so the pose-time
+   *  world rotation is a single multiply, driver ∘ K. Null = unmapped, which
+   *  follows its parent: world = parentWorld ∘ restQ. */
+  k: THREE.Quaternion | null
+  /** Index into `KjProgram.drivers`; -1 when unmapped. */
+  driver: number
+  /** The one joint whose POSITION is driven: pelvis world + hip lift. */
+  hips: boolean
+}
+
+interface KjProgram {
+  joints: JointStep[]
+  /** Per driver: the fy bone whose posed world matrix feeds it. (The bind's
+   *  correction constant is already folded into each joint's K.) */
+  drivers: { fyName: string }[]
+  /** The driver whose matrix also positions the hips. */
+  hipsDriver: number
+  /** The ref scene root's own rest frame — the clone is detached, so root ∘
+   *  chain IS world. Scale is NOT captured: the per-body fit `s` is it. */
+  rootQ: THREE.Quaternion
+  rootPos: THREE.Vector3
+  /** Pose-time scratch, sized at build — the hot loop allocates nothing. */
+  driveQ: THREE.Quaternion[]
+  driveOk: boolean[]
+  worldQ: THREE.Quaternion[]
+  worldPos: THREE.Vector3[]
+}
+
+/**
+ * THE K_j PURE-MATH POSE PATH (ADR 0046, "the derivations worth not
+ * re-deriving"). The reference-clone path runs a whole scene-graph machine
+ * per posed row — `poseTargets`' maintained-matrix walk, three-vrm's
+ * normalized→raw transfer, a forced `updateMatrixWorld` over the entire
+ * clone — measured at ~29 µs a body, ~2.2 ms a frame at horde-300. Every
+ * step of it is CONSTANT except the fy driver rotations, so it folds: a
+ * normalized bone's rest world rotation is identity, hence
+ * rawWorldQ_j = normWorldQ_j ∘ rawRestWorldQ_j, and with
+ * normWorldQ = faceFix ∘ fyWorldQ ∘ c_j the whole turn is one precomputed
+ * K_j = c_j ∘ rawRestWorldQ_j per mapped joint. Unmapped joints ride their
+ * parent (world = parentWorld ∘ restLocal); positions accumulate
+ * parentPos + s·(parentQ · restLocalPos) under the uniform fit scale s; the
+ * hips alone take a driven position (pelvis world + hip lift), the same rule
+ * `poseTargets` applies.
+ *
+ * The reference path stays in the class as THE PARITY ORACLE — the hero
+ * pipeline is the reference implementation (`parityProbe`, pinned headlessly
+ * in avatar-crowd.test.ts and diffed live on a real VRM). Returns null —
+ * reference path ships — for anything the fold cannot express: no raw-bone
+ * access, a scaled joint, a bone outside the clone's scene, unmapped hips.
+ */
+const buildKjProgram = (
+  ref: VrmLike,
+  core: BoundVrmCore,
+  skin: AvatarSkin,
+  skeletonBones: THREE.Object3D[],
+): KjProgram | null => {
+  const humanoid = ref.humanoid
+  if (!humanoid.getRawBoneNode) return null
+  const map = skin.boneMap ?? DEFAULT_VRM_BONE_MAP
+  const targetByFy = new Map<string, BoundVrmCore['targets'][number]>()
+  for (const t of core.targets) targetByFy.set(t.fyName, t)
+  const drivers: KjProgram['drivers'] = []
+  const driven = new Map<THREE.Object3D, { c: THREE.Quaternion | null; driver: number; hips: boolean }>()
+  let hipsDriver = -1
+  for (const [fyName, vrmName] of Object.entries(map)) {
+    const t = targetByFy.get(fyName)
+    if (!t) continue
+    const raw = humanoid.getRawBoneNode(vrmName)
+    if (!raw) continue
+    if (t.hips) hipsDriver = drivers.length
+    driven.set(raw, { c: t.c, driver: drivers.length, hips: t.hips })
+    drivers.push({ fyName })
+  }
+  if (hipsDriver < 0) return null
+  // The node set: palette bones ∪ driven raws ∪ every ancestor up to the
+  // scene root. A pre-order traverse then yields parents-first, which is the
+  // program's evaluation order.
+  const root = ref.scene
+  const wanted = new Set<THREE.Object3D>()
+  const addChain = (n: THREE.Object3D): boolean => {
+    let cur: THREE.Object3D | null = n
+    while (cur !== null && cur !== root) {
+      wanted.add(cur)
+      cur = cur.parent
+    }
+    return cur === root
+  }
+  for (const b of skeletonBones) if (!addChain(b)) return null
+  for (const r of driven.keys()) if (!addChain(r)) return null
+  const ordered: THREE.Object3D[] = []
+  root.traverse((o) => {
+    if (wanted.has(o)) ordered.push(o)
+  })
+  const index = new Map(ordered.map((o, i) => [o, i]))
+  const paletteOf = new Map(skeletonBones.map((b, i) => [b, i]))
+  // Raw rest WORLD rotations, root frame included, accumulated parents-first.
+  const restWorld: THREE.Quaternion[] = []
+  const joints: JointStep[] = []
+  for (let i = 0; i < ordered.length; i++) {
+    const o = ordered[i]!
+    // The fold carries ONE uniform scale — a joint with its own rest scale
+    // would need a scale chain. No VRM in the kit has one; refuse rather
+    // than approximate, and the reference path ships for that model.
+    if (Math.abs(o.scale.x - 1) + Math.abs(o.scale.y - 1) + Math.abs(o.scale.z - 1) > 1e-6) return null
+    const parent = o.parent === root ? -1 : index.get(o.parent!)!
+    const rw = (parent < 0 ? root.quaternion.clone() : restWorld[parent]!.clone()).multiply(o.quaternion)
+    restWorld.push(rw)
+    const d = driven.get(o)
+    joints.push({
+      parent,
+      palette: paletteOf.get(o) ?? -1,
+      restPos: o.position.clone(),
+      restQ: o.quaternion.clone(),
+      k: d ? (d.c ? rw.clone().premultiply(d.c) : rw.clone()) : null,
+      driver: d ? d.driver : -1,
+      hips: d?.hips ?? false,
+    })
+  }
+  return {
+    joints,
+    drivers,
+    hipsDriver,
+    rootQ: root.quaternion.clone(),
+    rootPos: root.position.clone(),
+    driveQ: drivers.map(() => new THREE.Quaternion()),
+    driveOk: drivers.map(() => false),
+    worldQ: joints.map(() => new THREE.Quaternion()),
+    worldPos: joints.map(() => new THREE.Vector3()),
+  }
 }
 
 export class AvatarCrowd {
@@ -207,6 +362,8 @@ export class AvatarCrowd {
       meshes.push(inst)
     }
 
+    const kj = buildKjProgram(ref, core, skin, skeleton.bones)
+    if (!kj) console.warn(`crowd ${defName}: VRM refused the K_j fold — reference-clone pose path (slower)`)
     this.groups.set(defName, {
       src: skin.src,
       ref,
@@ -224,6 +381,7 @@ export class AvatarCrowd {
       rowOf: new Map(),
       freeRows: Array.from({ length: CROWD_CAP }, (_, i) => CROWD_CAP - 1 - i),
       rowIndex,
+      kj,
     })
     this.building.delete(defName)
   }
@@ -240,6 +398,11 @@ export class AvatarCrowd {
   frame(world: SimWorld, isHero: (id: number) => boolean): void {
     this.frameNo++
     this.dressed.clear()
+    // The gfx.avatars setting, polled per frame like the hero tier's own
+    // gate: with 'Prims' chosen, eligibility is EMPTY, so every dressed body
+    // departs through the ordinary exit overlap and the prims come back
+    // gap-free — the same machinery, not a second teardown path.
+    const on = avatarsEnabled()
     for (const [defName, group] of this.groups) {
       // ── Eligibility, then NEAREST-cap. Selection must be by distance, not
       // entity-map order: over the cap, map order churns membership as ids
@@ -248,17 +411,18 @@ export class AvatarCrowd {
       const members = this.members
       members.length = 0
       this.rankD2.clear()
-      for (const ent of world.entities.values()) {
-        if (ent.defName !== defName) continue
-        if (isHero(ent.id)) continue
-        // A retiring corpse falls back to prims, which already dissolve.
-        if (((ent.state as { gone?: number }).gone ?? 0) > 0) continue
-        const d2 = this.rig.lodDist2Of(ent.id)
-        if (d2 > CROWD_MAX_D2) continue
-        if (this.rig.boneWorldOf(ent.id) === null) continue
-        members.push(ent.id)
-        this.rankD2.set(ent.id, d2)
-      }
+      if (on)
+        for (const ent of world.entities.values()) {
+          if (ent.defName !== defName) continue
+          if (isHero(ent.id)) continue
+          // A retiring corpse falls back to prims, which already dissolve.
+          if (((ent.state as { gone?: number }).gone ?? 0) > 0) continue
+          const d2 = this.rig.lodDist2Of(ent.id)
+          if (d2 > CROWD_MAX_D2) continue
+          if (this.rig.boneWorldOf(ent.id) === null) continue
+          members.push(ent.id)
+          this.rankD2.set(ent.id, d2)
+        }
       if (members.length > this.cap) {
         members.sort(this.rankCmp)
         members.length = this.cap
@@ -313,25 +477,10 @@ export class AvatarCrowd {
         const bones = ent && this.rig.boneWorldOf(id)
         if (!ent || !bones) continue
 
-        // Per-body fit off the reference: uniform-morph exact ratios.
-        const dims = deriveBodyDims(ent.morph)
-        const k = dims.capsuleHeight / group.refHeight
-        group.ref.scene.scale.setScalar(group.refScale * k)
-        const onLegs = 1 - this.rig.ragdollBlendOf(id)
-        poseTargets(group.core.targets, group.faceFix, group.faceYaw, bones, group.refHip * k * onLegs)
-        // Normalized → raw. NOT `ref.update(dt)`: that would also run the
-        // springs, whose solve reads world matrices that are mid-rewrite here
-        // — the crowd has no springs by design.
-        group.ref.humanoid.update?.()
-        group.ref.scene.updateMatrixWorld(true)
-
-        // world × (invBind × bindMatrix) per bone into this body's row.
-        const row = group.rowOf.get(id)!
-        const base = row * group.bones.length * 16
-        for (let b = 0; b < group.bones.length; b++) {
-          _pm.multiplyMatrices(group.bones[b]!.matrixWorld, group.invBindBind[b]!)
-          _pm.toArray(group.palette, base + b * 16)
-        }
+        this.fitOf(group, ent)
+        const base = group.rowOf.get(id)! * group.bones.length * 16
+        if (group.kj) this.poseRowKj(group, group.kj, bones, this.fit.s, this.fit.hipLift, base, group.palette)
+        else this.poseRowReference(group, bones, this.fit.s, this.fit.hipLift, base, group.palette)
         dirty = true
       }
       // The exit-overlap draws: departing bodies (unless the hero took them —
@@ -353,14 +502,127 @@ export class AvatarCrowd {
       for (const m of group.meshes) m.count = draw
     }
 
-    // Lazily build a group the first time an eligible body appears.
-    for (const ent of world.entities.values()) {
-      const view = this.views[ent.defName]
-      if (!view?.avatar || !view.rig) continue
-      if (this.groups.has(ent.defName) || this.building.has(ent.defName)) continue
-      this.building.add(ent.defName)
-      void this.build(ent.defName, world, ent.id)
+    // Lazily build a group the first time an eligible body appears — not
+    // while the setting says prims, so 'Prims' from boot never parses a VRM.
+    if (on)
+      for (const ent of world.entities.values()) {
+        const view = this.views[ent.defName]
+        if (!view?.avatar || !view.rig) continue
+        if (this.groups.has(ent.defName) || this.building.has(ent.defName)) continue
+        this.building.add(ent.defName)
+        void this.build(ent.defName, world, ent.id)
+      }
+  }
+
+  /** Per-body fit off the reference — uniform-morph exact ratios. ONE
+   *  definition, shared by the shipping pose and `parityProbe`: the gate must
+   *  measure exactly the fit that ships. Writes the reusable scratch (hot
+   *  loop — no per-body object). */
+  private readonly fit = { s: 0, hipLift: 0 }
+  private fitOf(group: CrowdGroup, ent: EntityInst): void {
+    const k = deriveBodyDims(ent.morph).capsuleHeight / group.refHeight
+    this.fit.s = group.refScale * k
+    this.fit.hipLift = group.refHip * k * (1 - this.rig.ragdollBlendOf(ent.id))
+  }
+
+  /** One palette row by K_j pure math — no Object3D is touched. `s` is the
+   *  uniform world scale (refScale × body ratio), `hipLift` is
+   *  hipOffsetY × onLegs in world metres, `base` the row's float offset. */
+  private poseRowKj(
+    group: CrowdGroup,
+    prog: KjProgram,
+    bones: ReadonlyMap<string, THREE.Matrix4>,
+    s: number,
+    hipLift: number,
+    base: number,
+    out: Float32Array,
+  ): void {
+    const { joints, drivers, driveQ, driveOk, worldQ, worldPos } = prog
+    for (let d = 0; d < drivers.length; d++) {
+      const m = bones.get(drivers[d]!.fyName)
+      driveOk[d] = m !== undefined
+      if (!m) continue
+      driveQ[d]!.setFromRotationMatrix(m)
+      if (group.faceYaw) driveQ[d]!.premultiply(group.faceFix)
     }
+    const hipM = driveOk[prog.hipsDriver] ? bones.get(drivers[prog.hipsDriver]!.fyName) : undefined
+    for (let j = 0; j < joints.length; j++) {
+      const st = joints[j]!
+      const pq = st.parent < 0 ? prog.rootQ : worldQ[st.parent]!
+      const pp = st.parent < 0 ? prog.rootPos : worldPos[st.parent]!
+      const wq = worldQ[j]!
+      const wp = worldPos[j]!
+      // A joint whose driver went missing follows its parent like an unmapped
+      // one — rest-relative, never another body's stale pose.
+      if (st.k !== null && driveOk[st.driver]) wq.copy(driveQ[st.driver]!).multiply(st.k)
+      else wq.copy(pq).multiply(st.restQ)
+      if (st.hips && hipM !== undefined) {
+        wp.setFromMatrixPosition(hipM)
+        wp.y += hipLift
+      } else {
+        wp.copy(st.restPos).multiplyScalar(s).applyQuaternion(pq).add(pp)
+      }
+      if (st.palette >= 0) {
+        _pm.compose(wp, wq, _psc.setScalar(s)).multiply(group.invBindBind[st.palette]!)
+        _pm.toArray(out, base + st.palette * 16)
+      }
+    }
+  }
+
+  /** The reference-clone path — the hero pipeline run against the shared
+   *  clone: `poseTargets`, three-vrm's normalized→raw transfer, a full
+   *  matrix-world pass, then the raw skeleton read out. THE PARITY ORACLE
+   *  for the K_j program (ADR 0046: the hero path IS the reference
+   *  implementation), and the shipping path for a VRM that refuses the fold. */
+  private poseRowReference(
+    group: CrowdGroup,
+    bones: ReadonlyMap<string, THREE.Matrix4>,
+    s: number,
+    hipLift: number,
+    base: number,
+    out: Float32Array,
+  ): void {
+    group.ref.scene.scale.setScalar(s)
+    poseTargets(group.core.targets, group.faceFix, group.faceYaw, bones, hipLift)
+    // Normalized → raw. NOT `ref.update(dt)`: that would also run the
+    // springs, whose solve reads world matrices that are mid-rewrite here
+    // — the crowd has no springs by design.
+    group.ref.humanoid.update?.()
+    group.ref.scene.updateMatrixWorld(true)
+    // world × (invBind × bindMatrix) per bone into this body's row.
+    for (let b = 0; b < group.bones.length; b++) {
+      _pm.multiplyMatrices(group.bones[b]!.matrixWorld, group.invBindBind[b]!)
+      _pm.toArray(out, base + b * 16)
+    }
+  }
+
+  /**
+   * ADR 0046's real gate, callable: pose one dressed body through BOTH paths
+   * and return the largest |Δ| across its palette row — null when the body
+   * is not dressed, has no pose input yet, or its group has no K_j program.
+   * Headless pins call it per body; live, from the console on real hardware:
+   * `__schizo.avatars.crowd?.parityProbe(__schizo.world, id)`.
+   */
+  parityProbe(world: SimWorld, id: number): number | null {
+    for (const group of this.groups.values()) {
+      if (!group.rowOf.has(id) || group.kj === null) continue
+      const ent = world.entities.get(id)
+      const bones = ent && this.rig.boneWorldOf(id)
+      if (!ent || !bones) return null
+      this.fitOf(group, ent)
+      const n = group.bones.length * 16
+      const kjOut = new Float32Array(n)
+      const refOut = new Float32Array(n)
+      this.poseRowKj(group, group.kj, bones, this.fit.s, this.fit.hipLift, 0, kjOut)
+      this.poseRowReference(group, bones, this.fit.s, this.fit.hipLift, 0, refOut)
+      let worst = 0
+      for (let i = 0; i < n; i++) {
+        const d = Math.abs(kjOut[i]! - refOut[i]!)
+        if (d > worst) worst = d
+      }
+      return worst
+    }
+    return null
   }
 
   /** Distance ranking scratch — same shape as the hero tier's. */
@@ -389,3 +651,4 @@ export class AvatarCrowd {
 
 /** Module scratch for the palette write. */
 const _pm = new THREE.Matrix4()
+const _psc = new THREE.Vector3()

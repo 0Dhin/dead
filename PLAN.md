@@ -21,6 +21,15 @@ Ordered by what gates what, not by size.
 
 ## 1 — Multiplayer, which is where the horde work was heading
 
+> **PARKED, 2026-08-25** ([ADR 0053](docs/decisions/0053-multiplayer-is-parked-not-deleted.md)).
+> `MULTIPLAYER = false` in `site/config.ts`; the focus is the single-player
+> run. Nothing below was undone — the code, the hub and the `*-online` tests
+> are all still here and still green on every `npm test`, which is the whole
+> reason it is a flag. Un-parking: flip it to `true`, `npm run green`, then
+> **play a real match** — the tests prove replication, not feel, and feel is
+> the half that was not working.
+
+
 - [x] **Hordes in a match** — DONE (horde plan phase 6, ADR 0028): per-client
       interest with hysteresis at the hub (collect once, encode per client;
       freeze-never-despawn; the untrimmed corrective for bodies that moved
@@ -107,11 +116,14 @@ Ordered by what gates what, not by size.
       deadaxe.com, and `dead-akuma` ← `akuma` → akuma.deadaxe.com. Each runs
       `npm run green` before the build, so a red commit can land on a branch
       but cannot deploy. → [docs/platform.md](docs/platform.md)
+- [x] **Wallet login + shared gold** — DONE, [ADR 0049](docs/decisions/0049-a-wallet-is-the-account.md).
+      anza-xyz/wallet-adapter (no React), hybrid RPC, Schizodio DAS, gold
+      read from Axe `player_points` via `/api/account/me`. Match join is
+      still anonymous (`resolvePlayer`).
 - [x] **The MatchDO** — DONE, [ADR 0029](docs/decisions/0029-a-match-is-a-durable-object.md).
       One DO per match code, hibernatable sockets → `hub.connection`, a 4 ms
       pump loop → `hub.pump`, the rapier-workerd shim, a 6-player cap at two
-      doors, the Privy seam shaped but empty, and a rate limit on match
-      creation. No persistence: a match is one run.
+      doors, and a rate limit on match creation. No persistence: a match is one run.
       *Done when: two tabs anywhere join it* — **two Chrome tabs did**, on
       `wrangler dev`, seeing each other's pawns.
 - [x] **Deploy the match path and read the clock probe** — DONE, and the
@@ -295,7 +307,7 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       `attackClips`, so nothing fetches the bank at runtime. What is left is
       deleting the unreachable code, and that waits on phase 3: the bake's
       retarget may want `retargetLibClip`/`libToHumanoid`, in the same block.
-- [ ] **The tab strip has no plan for a fifth tab.** Multiplayer landed past a guard that was mirroring a stale count; at 640×480 with a 200 px header inset the tabs are 45 px against a 48 px legibility floor. The remedy the strip's author named is abbreviated labels or a scrolling row. Extent pinned by `site/test/ui-layout.test.ts`.
+- [ ] **The tab strip has no plan for a fifth tab.** *(Relieved, not solved, while multiplayer is parked — the strip is back to four. It returns with the tab: ADR 0053.)* Multiplayer landed past a guard that was mirroring a stale count; at 640×480 with a 200 px header inset the tabs are 45 px against a 48 px legibility floor. The remedy the strip's author named is abbreviated labels or a scrolling row. Extent pinned by `site/test/ui-layout.test.ts`.
 - [x] **Variant TTK** — tanks/supers never dump on a headshot; normals lose the one-tap after wave 6; HP +4%/wave to 1.5×. Pinned by `site/test/variant-combat.test.ts`.
 - [x] **Three drops** — insta-kill, double damage, bullet-time. Walk-over orbs after wave 3. Same test file.
 - [x] **Plaza buildings** — car park + workshop + office, staged extra guns. Pinned by `site/test/buildings.test.ts`. Eyes still owed (drive the ramp, rest silhouette).
@@ -402,23 +414,69 @@ ranked by what a player would notice, with the dependencies made explicit.
       writers set both, the lifecycle is pinned by the two-flags describe in
       `site/test/horde.test.ts`. Split precisely so the depth-blind-spot work
       above can diverge them without a fourth regression.
-- [x] **The crowd instanced-skinning tier** — DONE, flag-gated behind
-      `?crowdskin` (ADR 0046 phase 1): every zombie past the hero budget
-      wears ONE draw per variant — reference clone posed per body, palettes
-      in a whole-uploaded DataTexture, MToon `positionNode` override held on
-      hardware (151 bodies, 4 draws). Default-ON waits on the close-range
-      look — the player's call.
+- [x] **The crowd instanced-skinning tier** — DONE and **DEFAULT ON**
+      (ADR 0046; `?crowdskin=off` keeps the prim A/B): every zombie past the
+      hero budget wears ONE draw per variant — K_j pure-math pose per body,
+      palettes in a whole-uploaded DataTexture, MToon `positionNode`
+      override held on hardware (151 bodies, 4 draws). The close-range look
+      passed its live judging 2026-08-25.
       **Known issue, tracked:** a residual one-frame blink remains at the
       crowd→hero handoff even after the two shipped fixes (bound-only
       `isBound`, exit-overlap + nearest-cap). Quick, cosmetic, cause not yet
       isolated; the hero 50 m drop shows the same one-frame shape in default
       mode, so suspicion sits on the hero bind's first visible frame, not on
       the crowd side. Next probe: forced-frame capture around a staged bind.
-- [ ] **The render half of 60 fps at horde-300** — after ADR 0048 the frame
-      still catch-up-steps ×2: rig ~5.3 ms + avatars ~4.9 (crowdskin ~2.5 of
-      it) hold CPU over the vsync budget. Levers, unmeasured: the crowd
-      tier's `K_j` pure-math pose path (ADR 0046 names it), rig pass
-      profiling, and the ×2 spiral's own hysteresis. Measure first.
+- [ ] **The render half of 60 fps at horde-300** — measured 2026-08-25 (30 s
+      in-page sampling profile, cold machine, 48–51 fps): rig 4.9 ms
+      (golden-pinned FK — not safely compressible), sim 4.3, renderer 4.0,
+      crowd 2.2, heroes 2.1. **First lever DONE:** the crowd tier's `K_j`
+      pure-math pose path (ADR 0046) — crowd 2.2 → ~0.5 ms, 56 fps same
+      sitting, bit-exact parity with the reference clone. **Second lever
+      DONE:** audio emitters left the scene graph (ADR 0052) — 6,610 →
+      4,782 nodes, and with both levers **horde-300 crowdskin reached
+      65–68 fps: the 60 fps target is PASSED** (CPU ~11.4 of ~15 ms).
+      Remaining if more headroom is ever wanted: the palette row-range
+      upload (~0.4 ms, safe), the 333 pooled Sprites still composing in the
+      walk (~0.1 ms). Ears on ADR 0052: listened, passed; crowdskin look:
+      passed, flag defaulted ON.
+- [ ] **The 120-fps campaign** — accepted 2026-08-25; the staged plan
+      (diagnosis, research, budget math) lives in the session artifact "A
+      Thousand Zombies at 120" and its phases land here as they go:
+      - [x] **Phase 0, the press profiled:** staged 80-zombie press, live —
+            SIM 117.9 ms ×15 at 29 fps (the unclamped accumulator's spiral),
+            press tick ~12.9 ms vs ~4 idle, rig 11.7 ms (a press is all
+            band 0). The crush bench is the headless proxy for Phase 2.
+      - [x] **Phase 1, overload degrades on purpose (ADR 0050):** the
+            2-step catch-up clamp (refused ticks SHED — fractional slow-mo,
+            never a spiral) + the render-only load governor (stride shed
+            incl. band 0, hero budget halving, possessed bodies exempt,
+            panel line). Same staging after: **88–99 fps, SIM ×1, governor
+            L2, recovery verified live.**
+      - [ ] **Phase 2, the press sim diet** — the crush profile attributed
+            the press tick: ~58 % Rapier, ~12–15 % brains. Two findings
+            close the contact half: zombie-vs-zombie was ALREADY
+            capsule-vs-capsule (standing dolls are ghosted — the guessed
+            diet did not exist), and the solver split (world 4 + stiff
+            boosts) was **PROBED AND KILLED** (ADR 0051: −59 % ceiling
+            real, but base+boost ≠ base-16 — position-phase behaviour
+            broke four tuned crash/corpse behaviours; reverted bit-clean).
+            Remaining lever: press-aware DETERMINISTIC brain striding
+            (content altitude, zombie-brain.ts), plus ADR 0051's named
+            retry conditions if Rapier's iteration semantics ever allow
+            an equivalence proof.
+      - [ ] **Phase 3, render half to ~4 ms:** far-tier bone LOD (#5 above),
+            GPU per-instance culling / indirect draw (#6), the small
+            leftovers.
+      - [ ] **Phase 4, the thousand:** far-tier pose in a TSL compute shader
+            (A3/4e-2 — K_j is the reference implementation + parity harness
+            the port needs) and the render-only horizon horde (4e-1).
+      - [ ] **Phase 5, the sim leaves the render thread:** Worker +
+            SharedArrayBuffer transform mirror — shape (a), DEFAULT. Shape
+            (b) "solo is a match" is PARKED: matches feel worse than solo
+            today (reported delays), and solo must not import that. The
+            match-feel investigation (input-to-photon solo vs match, interp
+            buffer, prediction window, send cadence) is its own item and a
+            prerequisite for ever revisiting (b).
 - [ ] **GPU per-instance culling / indirect draw** — funds the two below
 - [ ] **A render-only far horde on the GPU** — "endless" you can see
 - [ ] **Far-tier pose in a compute shader**

@@ -83,6 +83,10 @@ export interface HudStats {
    *  from `rigMs` because they are two different backends drawing the same
    *  bodies, and "avatars off gains 90 fps" has to be attributable to one. */
   avatarMs: number
+  /** The load governor's shed level (render/governor.ts) — 0 full quality.
+   *  On the panel because a degraded reading taken without knowing it was
+   *  degraded is the exact honesty failure this panel exists to prevent. */
+  shed: number
   /**
    * Sim ticks stepped during the last frame — the number that turns a slow
    * frame into a spiral.

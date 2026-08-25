@@ -1408,6 +1408,18 @@ export class AvatarSync {
   /** Frames since mount — the phase the distance stride is staggered against,
    *  so a far crowd updates in rotation rather than all on one frame. */
   private frameNo = 0
+  /** The load governor's shed level (render/governor.ts): each level halves
+   *  the hero budget — the evicted bodies hand their skins to the crowd tier,
+   *  which costs ~nothing per body since K_j. 0 = full budget. */
+  private loadShed = 0
+  setLoadShed(level: number): void {
+    this.loadShed = level
+  }
+  /** The budget under the current shed (32 → 16 → 8). The hysteresis margin
+   *  rides on top unscaled — flap protection matters MORE under load. */
+  private budgetMax(): number {
+    return AVATAR_MAX >> this.loadShed
+  }
   private qF = new THREE.Quaternion()
   private qC = new THREE.Quaternion()
 
@@ -1530,7 +1542,7 @@ export class AvatarSync {
       let binds = 0
       for (let i = 0; i < cand.length && binds < AVATAR_BINDS_PER_FRAME; i++) {
         // Slots include in-flight binds, or a slow load would over-admit.
-        if (this.instances.size + this.pending.size >= AVATAR_MAX) break
+        if (this.instances.size + this.pending.size >= this.budgetMax()) break
         const id = cand[i]!
         if (this.instances.has(id) || this.pending.has(id)) continue
         const ent = world.entities.get(id)
@@ -1566,7 +1578,7 @@ export class AvatarSync {
       const rank = this.rankOf.get(id)
       const evictRanked =
         id !== firstPersonEntity &&
-        (rank === undefined || rank >= AVATAR_MAX + AVATAR_MAX_HYST)
+        (rank === undefined || rank >= this.budgetMax() + AVATAR_MAX_HYST)
       inst.evictT = evictRanked ? inst.evictT + 1 : 0
       const evicted = evictRanked && inst.evictT > AVATAR_EVICT_GRACE_FRAMES
       if (!ent || !avatarsOn || evicted || this.rig.lodDist2Of(id) > AVATAR_DROP_D2) {

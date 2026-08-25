@@ -9,7 +9,7 @@ import type { HudExtra } from '@schizo/client'
 import type { SimWorld } from '@schizo/engine'
 import type { ModeUi } from '../content/modes/kit.view'
 import { ColdLightHud, MenuCameraRig } from '../content/ui/kit.view'
-import { MAX_PLAYERS } from './config'
+import { MAX_PLAYERS, MULTIPLAYER } from './config'
 import { views as props_views } from '../content/props'
 import deagle_view from '../content/weapons/deagle/view'
 import combatPistol_view from '../content/weapons/combat-pistol/view'
@@ -53,6 +53,10 @@ hud.cameraRig = camera
 // because content must not import the site (P2) — one definition, in
 // config.ts, read by the hub's door and by the menu.
 hud.maxPlayers = MAX_PLAYERS
+// Whether this site has matches at all (ADR 0053). Same route, same reason:
+// the flag is the site's, and the menu only draws what it is told. Read once,
+// in `controls()`, so it is a property of the build.
+hud.multiplayer = MULTIPLAYER
 
 /**
  * The wave/score readout's source, supplied to the kit as `hudExtra`.

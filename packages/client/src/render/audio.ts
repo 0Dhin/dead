@@ -3,6 +3,9 @@ import type { EntityInst, SimWorld } from '@schizo/engine'
 import type { AudioDriveState, AudioEmitter, Views } from '../def'
 import type { VehicleFxState } from './vehicleFx'
 
+/** Module scratch (hot-loop allocation rule): the listener world position. */
+const _lp = new THREE.Vector3()
+
 /**
  * Positional audio, the derived-state way (ViewDef.audio): every sound is a
  * pure function of replicated state — loop gain/rate from `drive`,
@@ -15,6 +18,34 @@ import type { VehicleFxState } from './vehicleFx'
  * starts suspended by autoplay policy — the app resumes it on the first
  * pointer-lock click.
  */
+
+// --- Emitters live OUTSIDE the scene graph (ADR 0052). A PositionalAudio
+// needs exactly one thing from three: a current `matrixWorld` for its
+// panner. It does not need scene membership for that — `emitterTick`
+// composes the detached holder by hand (`updateMatrixWorld(true)` on a
+// parentless root is the same matrices, the same panner write). In the
+// scene, the 924 holders + 924 sounds at horde-300 were ~1,850 of the
+// graph's 6,610 nodes, recomposed by EVERY frame's walk (three's walk
+// visits every child, visible or not — 2026-08-25 profile); detached, they
+// cost only their own tick, and only while audible.
+//
+// --- The audibility cull on top: at 15× refDistance the panner rolloff has
+// a sound under 1/15 gain — inaudible under any horde mix — so beyond OUT
+// the loop stops and the tick skips the matrix + panner work entirely; back
+// inside IN it resumes. Two radii so a pacing body at the boundary cannot
+// flap. Ambience (refDistance ≥ 40 — the Director's ring) and bodyless
+// emitters are never culled.
+const AUDIO_CULL_OUT = 15 // × refDistance — silence and stop updating beyond this
+const AUDIO_CULL_IN = 12 // × refDistance — resume inside this
+
+/** Pure cull decision — the testable half of the audibility cull. `null`
+ *  means hold the current state (the hysteresis band, or already there). */
+export function cullDecision(culled: boolean, d2: number, refDistance: number): 'out' | 'in' | null {
+  const r2 = refDistance * refDistance
+  if (!culled && d2 > r2 * AUDIO_CULL_OUT * AUDIO_CULL_OUT) return 'out'
+  if (culled && d2 < r2 * AUDIO_CULL_IN * AUDIO_CULL_IN) return 'in'
+  return null
+}
 
 export interface EmitterSignals {
   drive: { gain: number; rate: number } | null
@@ -54,6 +85,9 @@ interface EmitterInst {
   em: AudioEmitter
   prev: { flags: number; actionSeq: number }
   bodyPart: string | undefined
+  /** Audibility-culled: any loop is stopped and the tick skips this
+   *  emitter's matrix + panner work until it walks back into earshot. */
+  culled: boolean
 }
 
 export class AudioSync {
@@ -65,8 +99,10 @@ export class AudioSync {
   private sfxMul = 1
   private ambienceMul = 0.8
 
+  // No scene parameter, deliberately: emitters never join the scene graph
+  // (the block at the top of this file) — the listener rides the camera and
+  // every holder is a detached root this class composes itself.
   constructor(
-    private scene: THREE.Scene,
     private views: Views,
     camera: THREE.Camera,
   ) {
@@ -109,6 +145,9 @@ export class AudioSync {
     this.listener.setMasterVolume(master)
     this.sfxMul = sfx
     this.ambienceMul = ambience
+    // The listener's world position, once per frame — every emitter's cull
+    // distance measures against it.
+    this.listener.getWorldPosition(_lp)
 
     for (const ent of world.entities.values()) {
       const audio = this.views[ent.defName]?.audio
@@ -121,10 +160,7 @@ export class AudioSync {
     for (const [id, insts] of this.instances) {
       const ent = world.entities.get(id)
       if (!ent) {
-        for (const i of insts) {
-          i.sound.stop()
-          i.holder.removeFromParent()
-        }
+        for (const i of insts) i.sound.stop()
         this.instances.delete(id)
         continue
       }
@@ -143,27 +179,51 @@ export class AudioSync {
     for (const em of Object.values(audio)) {
       const buf = await this.buffer(em.src)
       if (!buf || !world.entities.has(ent.id)) continue
+      // Deliberately NOT scene.add'd — see the emitters-outside-the-graph
+      // block at the top. The holder is a detached root `emitterTick`
+      // composes by hand; the sound's own local transform never changes.
       const holder = new THREE.Group()
-      this.scene.add(holder)
       const sound = new THREE.PositionalAudio(this.listener)
       sound.setBuffer(buf)
       sound.setRefDistance(em.refDistance ?? 4)
       sound.setVolume(em.volume ?? 1)
+      sound.matrixAutoUpdate = false
       holder.add(sound)
       if (em.drive) {
         sound.setLoop(true)
         sound.setVolume(0) // idles until the drive raises it
         sound.play()
       }
-      insts.push({ sound, holder, em, prev: { flags: ent.animFlags, actionSeq: ent.animActionSeq ?? 0 }, bodyPart: em.part })
+      insts.push({
+        sound,
+        holder,
+        em,
+        prev: { flags: ent.animFlags, actionSeq: ent.animActionSeq ?? 0 },
+        bodyPart: em.part,
+        culled: false,
+      })
     }
   }
 
   private emitterTick(world: SimWorld, ent: EntityInst, i: EmitterInst, maxWheelSlip: number): void {
     const bodyId = i.bodyPart ? ent.partIds.get(i.bodyPart) : ent.partIds.values().next().value
     const rec = bodyId !== undefined ? world.bodies.get(bodyId) : undefined
-    if (rec) {
-      i.holder.position.set(rec.currPos[0], rec.currPos[1], rec.currPos[2])
+    // Ambience = high refDistance (Director=50). Everything else = SFX.
+    const isAmbience = (i.em.refDistance ?? 4) >= 40
+    // The audibility cull (tunables at the top). Never for ambience or a
+    // bodyless emitter — there is no distance to be far at.
+    if (rec && !isAmbience) {
+      const dx = rec.currPos[0] - _lp.x
+      const dy = rec.currPos[1] - _lp.y
+      const dz = rec.currPos[2] - _lp.z
+      const d = cullDecision(i.culled, dx * dx + dy * dy + dz * dz, i.em.refDistance ?? 4)
+      if (d === 'out') {
+        if (i.sound.isPlaying) i.sound.stop()
+        i.culled = true
+      } else if (d === 'in') {
+        if (i.em.drive && i.sound.buffer) i.sound.play()
+        i.culled = false
+      }
     }
     // Bodyless entities (Director) still run drive/fire — ambience is a loop
     // that needs its gain set even when there's no body to position.
@@ -174,9 +234,11 @@ export class AudioSync {
       animState: ent.animState,
       maxWheelSlip,
     }
+    // `emitterFrame` runs even while culled — its `prev` edge bookkeeping
+    // must stay current, or a stale action seq would mis-fire a one-shot the
+    // frame the emitter walks back into earshot. Only the OUTPUTS are muted.
     const sig = emitterFrame(i.em, s, ent.animActionSeq ?? 0, ent.animAction ?? 0, i.prev)
-    // Ambience = high refDistance (Director=50). Everything else = SFX.
-    const isAmbience = (i.em.refDistance ?? 4) >= 40
+    if (i.culled) return
     const channelMul = isAmbience ? this.ambienceMul : this.sfxMul
     if (sig.drive) {
       i.sound.setVolume(sig.drive.gain * (i.em.volume ?? 1) * channelMul)
@@ -186,6 +248,15 @@ export class AudioSync {
       i.sound.setVolume((i.em.volume ?? 1) * channelMul)
       if (i.sound.isPlaying) i.sound.stop()
       i.sound.play()
+    }
+    // The matrix + panner pass — the work the scene walk used to do for the
+    // holder — ONLY while the sound is playing: a silent emitter's panner
+    // position cannot matter, and at an idle horde-300 that is ~900 one-shot
+    // emitters paying nothing. Runs AFTER the fire above, so a fresh
+    // one-shot's first audio frame already carries its position.
+    if (rec && i.sound.isPlaying) {
+      i.holder.position.set(rec.currPos[0], rec.currPos[1], rec.currPos[2])
+      i.holder.updateMatrixWorld(true)
     }
   }
 }

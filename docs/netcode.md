@@ -1,5 +1,13 @@
 # Netcode — the authoritative model (protocol v10)
 
+> **PARKED, 2026-08-25.** `MULTIPLAYER = false` in `site/config.ts` means the
+> shipped game never dials a hub
+> ([ADR 0053](decisions/0053-multiplayer-is-parked-not-deleted.md)). Everything
+> in this document is still true, still compiled, and still asserted by
+> `site/test/*-online.test.ts` on every `npm test` — which is exactly why it
+> was parked behind a flag rather than deleted. Read it as current; flip the
+> flag to use it.
+
 > v10 is the second lag hunt (2026-08-19, ADRs [0037](decisions/0037-a-shot-is-resolved-once.md)–[0040](decisions/0040-a-corpse-tells-its-story-on-the-anim-lanes.md)):
 > a shot is resolved ONCE, by the shooter's replica (the hub had been
 > resolving the same trigger pull a second time — double damage, and a coin

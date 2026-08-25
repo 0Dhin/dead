@@ -48,7 +48,7 @@ import {
 } from '../layout/hud.view'
 import { hudScaleAt, uiScale } from '../layout/scale.view'
 import { settings } from '../settings/store.view'
-import { buildSettings } from '../settings/schema.view'
+import { buildSettings, type Category } from '../settings/schema.view'
 import { crossRev, paintCrosshair } from './crosshair.view'
 /**
  * What the interact key DOES to the thing under the reticle, in dead's voice.
@@ -69,16 +69,63 @@ const INTERACT_VERB: Record<string, string> = {
 }
 import { paintVitals, vitalsRev } from './vitals.view'
 import { ammoRev, paintAmmo, paintSpeed } from './ammo.view'
-import { paintNotice } from './notice.view'
+import { BOOT_HOLD, bootNotice, paintNotice } from './notice.view'
 import { buffLabel, openingWhisper, paintWave, waveRev, type WaveData } from './wave.view'
 import { paintStats, statsRev, type DevInfo } from './stats.view'
 import { DamageWash, paintHitTick } from './damage.view'
 import { menuIconRev, paintMenuIcon } from './menu-button.view'
 import { clusterRev, paintCluster, paintFire, paintStick, stickRev } from './pad.view'
 import { MenuShell } from '../menu/shell.view'
-import { emptyTab, homeTab, settingsTab, type TabModel } from '../menu/tabs.view'
+import { emptyTab, homeTab, settingsTab, type HomeFacts, type TabModel } from '../menu/tabs.view'
 import { multiplayerTab } from '../menu/multiplayer.view'
+import { accountTab, type AccountHandle } from '../menu/account.view'
 import type { MenuCameraRig } from '../menu/character.view'
+
+/** Everything the menu's tabs read, so {@link menuTabs} can be built and
+ *  asserted without a GPU, a surface or an input map. */
+export interface MenuTabSources {
+  facts: () => HomeFacts
+  account: () => AccountHandle | null
+  maxPlayers: () => number | null
+  settings: () => readonly Category[]
+  /** False parks the Multiplayer tab entirely (site/config.ts, ADR 0053). */
+  multiplayer: boolean
+}
+
+/**
+ * THE MENU'S TABS, in order.
+ *
+ * Pulled out of `controls()` and exported for one reason: a HIDDEN tab is the
+ * kind of thing that comes back by accident. `tabs.view.ts`'s own header says
+ * empty tabs are "built and MARKED rather than hidden", because a tab that
+ * appears later moves every tab beside it — Multiplayer is the deliberate
+ * exception (ADR 0053), and an exception to a house rule earns a test that
+ * says so out loud. Building the list needs a surface and an input map;
+ * asserting what is IN it should not.
+ */
+export function menuTabs(src: MenuTabSources): TabModel[] {
+  const tabs: TabModel[] = [
+    homeTab(src.facts, () => src.multiplayer),
+    // Account sits next to Home: it is the other thing you open the menu
+    // to DO (ADR 0049). The handle is the site's — content only draws it.
+    accountTab(src.account),
+  ]
+  // Multiplayer sat next to Home for the same reason (ADR 0029). Absent, not
+  // greyed: there is no code to mint and nothing to host, and a tab whose only
+  // content is an apology is worse than one tab fewer.
+  if (src.multiplayer) {
+    tabs.push(multiplayerTab(() => src.facts().peers, src.maxPlayers))
+  }
+  tabs.push(
+    emptyTab(
+      'loadout',
+      'Loadout',
+      'No gear slots are declared yet. The back and head slots exist and nothing fills them.',
+    ),
+    settingsTab(src.settings),
+  )
+  return tabs
+}
 
 /** Seconds of no thumb before the combat pad vanishes. A tap brings it back. */
 const PAD_IDLE_S = 10
@@ -173,6 +220,7 @@ export class ColdLightHud implements Hud {
     ammo: null as { mag: number; size: number } | null,
     peers: null as number | null,
     fps: 60,
+    gold: null as string | null,
   }
   private lastScale = 0
   private lastPadScale = 0
@@ -189,11 +237,34 @@ export class ColdLightHud implements Hud {
    *  site to find it (P2). Null = show the count with no denominator. */
   maxPlayers: number | null = null
   /**
+   * Whether this site HAS multiplayer at all (site/config.ts MULTIPLAYER,
+   * ADR 0053). False drops the Multiplayer tab and the Home tab's Session row.
+   *
+   * Read ONCE, in `controls()`, where the tab list is built — so it is a
+   * property of the build, not a thing that can change under an open menu.
+   * Defaults TRUE: the kit's shape is a game that has matches, and a site that
+   * says nothing gets the tab it has always had.
+   */
+  multiplayer = true
+  /**
+   * A one-line system notice for the opening seconds of the session, or null.
+   * Set by the site before boot — today, a `?match=` link that could not be
+   * honoured because multiplayer is parked (ADR 0053).
+   */
+  bootNotice: string | null = null
+  /**
    * The round card's data, or null to hide it (no director, or a match — see
    * the selector). Written once per frame from outside, like `maxPlayers`:
    * this class draws, it does not go looking for entities.
    */
   round: WaveData | null = null
+
+  /**
+   * Wallet login + shared gold. Set by the site (site/manifest.client.ts).
+   * Null = the Account tab explains that it is unwired, rather than hiding:
+   * an empty tab that appears the day the feature lands is the kit's rule.
+   */
+  account: AccountHandle | null = null
 
   mount(): void {
     // Nothing. There is no DOM in this HUD, and that is the point — the panels
@@ -206,23 +277,16 @@ export class ColdLightHud implements Hud {
     this.surface = s
     this.damage = new DamageWash(s)
 
-    const tabs: TabModel[] = [
-      homeTab(() => this.facts),
-      // Multiplayer sits next to Home because it is the other thing you open
-      // the menu to DO, rather than to look at (ADR 0029).
-      multiplayerTab(
-        () => this.facts.peers,
-        () => this.maxPlayers,
-      ),
-      emptyTab(
-        'loadout',
-        'Loadout',
-        'No gear slots are declared yet. The back and head slots exist and nothing fills them.',
-      ),
-      emptyTab('progression', 'Progression', 'No progression yet.'),
-      settingsTab(() => buildSettings(this.specs, c.input.actions)),
-    ]
-    this.menu = new MenuShell(s, tabs)
+    this.menu = new MenuShell(
+      s,
+      menuTabs({
+        facts: () => this.facts,
+        account: () => this.account,
+        maxPlayers: () => this.maxPlayers,
+        settings: () => buildSettings(this.specs, c.input.actions),
+        multiplayer: this.multiplayer,
+      }),
+    )
     this.menu.setMap(c.input.actions)
 
     this.devOpen = settings.showStats()
@@ -662,6 +726,10 @@ export class ColdLightHud implements Hud {
       // of a session, not the absence of a stats tick.
       peers: state.stats?.online?.peers ?? this.facts.peers,
       fps: state.stats?.fps ?? this.facts.fps,
+      gold: (() => {
+        const a = this.account?.snapshot()
+        return a?.status === 'ready' ? a.goldLabel : null
+      })(),
     }
 
     // --- the menu button. The one control that is up in BOTH states, because
@@ -770,15 +838,28 @@ export class ColdLightHud implements Hud {
     }
     if (this.notice) {
       this.sessionAge += state.dt
-      const whisper = openingWhisper(this.sessionAge)
+      // The whispers start their clock AFTER any boot notice has finished with
+      // the strip they share — otherwise the first one resumes already
+      // mid-fade and flickers in at half strength as the notice leaves.
+      // `openingWhisper` returns nothing for a negative age, so this is the
+      // whole of the handoff.
+      const whisper = openingWhisper(this.sessionAge - (this.bootNotice ? BOOT_HOLD : 0))
       const hinted = Boolean(state.wheelHint)
       const drop = buffLabel(this.round)
-      const text = state.wheelHint || drop || whisper.text
-      const alpha = hinted || drop ? 1 : whisper.alpha
+      // A boot notice outranks a whisper and yields to both of the things
+      // above it: a wheel hint is about what the player is doing RIGHT NOW,
+      // and a buff is a clock they are playing against. It is only ever the
+      // opening seconds, so the contention is nearly theoretical.
+      const boot = bootNotice(this.bootNotice, this.sessionAge)
+      const text = state.wheelHint || drop || boot.text || whisper.text
+      const alpha = hinted || drop ? 1 : boot.text ? boot.alpha : whisper.alpha
+      // Loud = the full strip with its rule. A whisper is faint and ruleless;
+      // a system sentence wearing that styling reads as lore.
+      const loud = hinted || boot.text !== ''
       this.notice.visible = showHud && text !== '' && alpha > 0.02
       if (this.notice.visible) {
         this.notice.paint(hash(text, Math.round(alpha * 40)), (ctx, w, h) =>
-          paintNotice(ctx, w, h, text, hinted ? undefined : { alpha, whisper: true }),
+          paintNotice(ctx, w, h, text, loud ? { alpha } : { alpha, whisper: true }),
         )
       }
     }
