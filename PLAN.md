@@ -21,6 +21,15 @@ Ordered by what gates what, not by size.
 
 ## 1 — Multiplayer, which is where the horde work was heading
 
+> **PARKED, 2026-08-25** ([ADR 0053](docs/decisions/0053-multiplayer-is-parked-not-deleted.md)).
+> `MULTIPLAYER = false` in `site/config.ts`; the focus is the single-player
+> run. Nothing below was undone — the code, the hub and the `*-online` tests
+> are all still here and still green on every `npm test`, which is the whole
+> reason it is a flag. Un-parking: flip it to `true`, `npm run green`, then
+> **play a real match** — the tests prove replication, not feel, and feel is
+> the half that was not working.
+
+
 - [x] **Hordes in a match** — DONE (horde plan phase 6, ADR 0028): per-client
       interest with hysteresis at the hub (collect once, encode per client;
       freeze-never-despawn; the untrimmed corrective for bodies that moved
@@ -298,7 +307,7 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       `attackClips`, so nothing fetches the bank at runtime. What is left is
       deleting the unreachable code, and that waits on phase 3: the bake's
       retarget may want `retargetLibClip`/`libToHumanoid`, in the same block.
-- [ ] **The tab strip has no plan for a fifth tab.** Multiplayer landed past a guard that was mirroring a stale count; at 640×480 with a 200 px header inset the tabs are 45 px against a 48 px legibility floor. The remedy the strip's author named is abbreviated labels or a scrolling row. Extent pinned by `site/test/ui-layout.test.ts`.
+- [ ] **The tab strip has no plan for a fifth tab.** *(Relieved, not solved, while multiplayer is parked — the strip is back to four. It returns with the tab: ADR 0053.)* Multiplayer landed past a guard that was mirroring a stale count; at 640×480 with a 200 px header inset the tabs are 45 px against a 48 px legibility floor. The remedy the strip's author named is abbreviated labels or a scrolling row. Extent pinned by `site/test/ui-layout.test.ts`.
 - [x] **Variant TTK** — tanks/supers never dump on a headshot; normals lose the one-tap after wave 6; HP +4%/wave to 1.5×. Pinned by `site/test/variant-combat.test.ts`.
 - [x] **Three drops** — insta-kill, double damage, bullet-time. Walk-over orbs after wave 3. Same test file.
 - [x] **Plaza buildings** — car park + workshop + office, staged extra guns. Pinned by `site/test/buildings.test.ts`. Eyes still owed (drive the ramp, rest silhouette).

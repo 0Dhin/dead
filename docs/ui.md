@@ -117,11 +117,19 @@ decides whether any of it gets rasterised. Four row kinds: `info` and `note` are
 `control` and `action` are focusable (`isFocusable`), and the shell builds its
 focus graph from that predicate alone. A fifth kind would need a fifth answer
 to "what does Left/Right do to it".
-Then add it to the `tabs` array in `hud/hud.view.ts`. Empty tabs use
+Then add it to `menuTabs()` in `hud/hud.view.ts`. Empty tabs use
 `emptyTab(id, label, note)` — **build them and mark them, never hide them**: a
 tab that appears the day its first feature lands moves every tab beside it.
 The converse is also true, which is why MAP was cut rather than left empty: a
 tab with nothing behind it and no plan to fill it is a permanent apology.
+
+**The one exception is a tab that is switched OFF rather than unbuilt.**
+Multiplayer is hidden, not marked, while `MULTIPLAYER = false`
+([ADR 0053](decisions/0053-multiplayer-is-parked-not-deleted.md)): the rule
+above is about features that have not landed, and this one landed and was
+parked. `menuTabs()` still builds it behind the flag, and
+`site/test/multiplayer-off.test.ts` asserts its absence in both directions —
+an exception to a house rule earns a test that says so out loud.
 
 **The strip holds about four.** Tabs shrink to fit rather than overflowing, so
 a fifth does not *break* anything — it just gets narrower than its own word, and

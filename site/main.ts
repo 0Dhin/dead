@@ -12,7 +12,7 @@ import { bootstrap, camera, defs, hud, hudExtra, setHudPolicy, views } from './m
 import { createAccountClient } from './account/client'
 import { DEFAULT_MODE, MODE_IDS, MODE_KEY, MODE_PARAM, isModeId, modeOf } from '../content/modes/kit'
 import { MODE_UI } from '../content/modes/kit.view'
-import { CONTENT, NET } from './config'
+import { CONTENT, MULTIPLAYER, NET } from './config'
 import { installMobileDisplay } from './display'
 import { PAWN_TUNING } from '../content/pawn/tuning'
 import { environment } from '../content/world/environment.view'
@@ -61,9 +61,31 @@ const q = new URLSearchParams(location.search)
 // `currentCode` reads AND normalizes (uppercase, trimmed) — one definition,
 // shared with the menu tab that mints these links, because a second copy of
 // "what counts as a code" is a rule that can disagree with itself.
-const matchCode = currentCode()
+//
+// …UNLESS MULTIPLAYER IS PARKED (site/config.ts, ADR 0053), which outranks
+// every line above it. The whole table then collapses to solo: a `?match=`
+// link somebody is still holding from when the game had matches, and a
+// developer's `?net=match` habit, both land in the solo world rather than
+// retrying a hub forever behind a red banner (`createApp.ts` retries UNTIL
+// the hub answers, on purpose — with nothing on the other end that is a tab
+// that never boots). The link case gets a sentence on screen, because a
+// player who clicked an invite is owed a reason and will not open the console.
+const matchCode = MULTIPLAYER ? currentCode() : null
 const netParam = q.get('net')
-const net = netParam === 'match' || netParam === 'solo' ? netParam : matchCode ? 'match' : NET
+const net = !MULTIPLAYER
+  ? 'solo'
+  : netParam === 'match' || netParam === 'solo'
+    ? netParam
+    : matchCode
+      ? 'match'
+      : NET
+if (!MULTIPLAYER && (currentCode() !== null || netParam === 'match')) {
+  // Only for a LINK. `?net=match` is a developer typing at their own URL bar
+  // and the console line below is the right audience for it; the notice strip
+  // is for the person who clicked something somebody sent them.
+  if (currentCode() !== null) hud.bootNotice = 'multiplayer is off for now — playing solo'
+  console.warn('[schizo] multiplayer is parked (site/config.ts MULTIPLAYER) — playing solo.')
+}
 /**
  * THE GAME MODE (ADR 0042) — which population the world seeds, decided once,
  * here, before `createApp` builds anything.

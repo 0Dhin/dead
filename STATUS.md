@@ -5,7 +5,35 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-25 (latest, branch `dhin`).** **The 120-fps campaign opened: the
+**2026-08-25 (latest, branch `dhin`).** **Multiplayer is parked behind one
+flag — solo is the game now (ADR 0053).**
+
+`MULTIPLAYER = false` in `site/config.ts` is the whole switch. `site/main.ts`
+forces `net = 'solo'` and refuses `?net=match` and `?match=CODE`; a stale
+invite link falls into the solo world with one line under the reticle
+(`hud.bootNotice`, nine seconds, then gone) rather than a red banner retrying a
+hub forever. `menuTabs()` in `content/ui/hud/hud.view.ts` drops the Multiplayer
+tab and the Home tab's Session row, which could only ever have read "Solo".
+
+**Nothing was deleted** — not the netcode, not `packages/server`, not the
+Durable Object in `wrangler.jsonc` (dropping `MatchDO` would need a
+`deleted_classes` migration to undo later, for no saving), and above all not
+the ten `site/test/*-online.test.ts` files. Those do not read the flag and
+stay green: they are what keeps un-parking a flag flip instead of a
+re-derivation of ADRs 0028–0040. `npm run dev:server` + `?net=match` is still
+a working local match loop for whoever picks it back up.
+
+No CONTENT re-stamp (`326b312024437e5b` unchanged — views and site files are
+outside the digest). Pinned by `site/test/multiplayer-off.test.ts` (10 tests),
+which asserts the absence in BOTH directions. `npm test` 657 passed / 14
+skipped, typecheck and check green by exit code.
+
+It follows the branch: **deadaxe.com still offers multiplayer until this
+reaches `main`.**
+
+---
+
+**2026-08-25 (branch `dhin`).** **The 120-fps campaign opened: the
 press profiled, the spiral killed, overload now degrades on purpose
 (ADR 0050).**
 

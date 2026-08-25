@@ -90,6 +90,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0050](0050-overload-degrades-on-purpose.md) | Overload degrades on purpose |
 | [0051](0051-the-solver-split-probe.md) | The solver split, probed and killed |
 | [0052](0052-audio-emitters-live-outside-the-scene-graph.md) | Audio emitters live outside the scene graph |
+| [0053](0053-multiplayer-is-parked-not-deleted.md) | Multiplayer is parked, not deleted |
 
 ## Ancestors (cited from this codebase)
 

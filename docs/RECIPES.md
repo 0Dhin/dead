@@ -100,6 +100,15 @@ Froude's √height, 0 keeps every size at the same speed for a competitive mode.
 
 ## Flip to multiplayer
 
+> **Multiplayer is PARKED.** `MULTIPLAYER = false` in `site/config.ts` forces
+> solo and hides the Multiplayer tab
+> ([ADR 0053](decisions/0053-multiplayer-is-parked-not-deleted.md)). Nothing
+> is deleted — the netcode, the hub and the `*-online` tests are all still
+> here and still green. **Set it back to `true` and everything below works
+> again.** While it is false, `?net=match` and `?match=CODE` are refused and
+> the steps below do nothing.
+
+- Turn it on: `MULTIPLAYER = true` in `site/config.ts`.
 - Per tab, for a quick test: run `npm run dev:server`, open
   `localhost:5173/?net=match` in two tabs.
 - For the site: set `NET = 'match'` in `site/config.ts`.

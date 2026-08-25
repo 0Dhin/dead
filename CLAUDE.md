@@ -44,6 +44,14 @@ npm run build       # site/dist — static, deployable
 npm run preview     # serve the build through workerd, as production will
 ```
 
+**Multiplayer is PARKED** — `MULTIPLAYER = false` in `site/config.ts` forces
+solo, refuses `?net=match` and `?match=CODE`, and hides the Multiplayer tab
+([ADR 0053](docs/decisions/0053-multiplayer-is-parked-not-deleted.md)). Nothing
+is deleted: the netcode, `packages/server`, the Durable Object and the
+`site/test/*-online.test.ts` suite are all still here and still green, and that
+suite is precisely what keeps un-parking a flag flip. Flip it to `true` and
+everything below works again — until then, both loops need that first.
+
 Multiplayer locally, two ways — and they test different things:
 
 - **Fast iteration:** `npm run dev` + `npm run dev:server`, two tabs at
