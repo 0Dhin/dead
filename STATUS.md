@@ -5,7 +5,76 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-24 (latest, branch `dhin`).** **The 15–30 fps report, part 1: a
+**2026-08-25 (latest, branch `dhin`).** **The render campaign opened with a
+map, and its first lever landed: the crowd poses by pure math (ADR 0046
+`K_j`).**
+
+Measured first, as PLAN §4 ordered. A fresh-boot reading on a cold machine
+put horde-300 crowdskin at **48–51 fps** (yesterday's 34–37 was ~40 %
+thermal drift on top of the real number), and a 30 s in-page sampling
+profile (JS self-profiling API — the dev server now sends
+`Document-Policy: js-profiling`, dev-only, in vite.config.ts) attributed the
+~18 ms of frame JS: rig 4.9 ms (golden-pinned FK — not safely compressible),
+sim 4.3, renderer 4.0 (the scene graph is 6,610 nodes; ~1.6 ms of matrix
+walk + 0.7 ms `_projectObject` — 924 pooled Audio nodes and 333 Sprites
+still `matrixAutoUpdate`), crowd tier 2.2, hero avatars 2.1. The ×2
+catch-up spiral did NOT reproduce cold — ticks sat at 1; it was largely the
+thermal machine.
+
+The lever: `buildKjProgram` folds the crowd's whole reference-clone machine
+(`poseTargets` walk, three-vrm normalized→raw, forced `updateMatrixWorld`)
+into one constant per raw joint — K_j = c_j ∘ rawRestWorldQ_j — and the
+per-frame row is quat math off the rig's posed bones, no Object3D touched.
+Crowd pass **10.8 % → 2.6 % of wall (~2.2 → ~0.5 ms)**; panel avatars
+5.1–5.3 → 3.1 ms; **fps 48–51 → 56, same sitting**. The parity gate beat
+its spec: the K_j palette matches the reference clone **bit-exactly at
+f32** on the real VRM, live (`__schizo.crowd.parityProbe`, verified to
+detect a perturbed input), and headlessly across settling poses
+(avatar-crowd.test.ts, 10 tests). The reference path stays as oracle and as
+fallback for a VRM the fold refuses. Crowd walkers eyeballed live at range:
+posed, walking, no artifacts — the CLOSE-range look still gates the flag
+default, unchanged.
+
+**The second lever landed the same sitting: audio emitters left the scene
+graph (ADR 0049).** The 924 holders + 924 sounds (~1,850 of the graph's
+6,610 nodes — three's walk visits every child, silent or not) were the
+render bucket's biggest single tenant. A `PositionalAudio` needs only a
+current `matrixWorld` for its panner, so holders are detached roots now,
+composed by hand ONLY while their sound is playing, with an audibility cull
+(15×/12× refDistance hysteresis, `cullDecision` pinned headlessly) on top.
+Scene 6,610 → 4,782 nodes; audio's whole tick 1.2 % of wall; **horde-300
+crowdskin 48–51 → 65–68 fps over the two levers** — the 60 fps target is
+PASSED with headroom (CPU ~11.4 of ~15 ms; sim ~3.8, rig ~5.0, avatars
+~2.8). Verified live: a forced one-shot's panner tracks its body to
+centimetres while detached — and verified BY EAR the same day: the horde
+soundscape was listened to after the change and passed.
+
+### Picking up here
+
+Tree clean, `dhin` pushed, all three gates green by exit code (613 tests).
+The guard is still OFF from the framework stretch (`npm run guard:on`
+restores it).
+
+**The remaining render-half levers, measured and ranked (PLAN §4)** — all
+optional now that the target is passed:
+
+1. Hero avatars ~2.1 ms (24–32 clones, springs) and rig ~5 ms
+   (golden-pinned) — both structurally expensive; no cheap lever named.
+2. **Palette row-range upload (~0.4 ms):** whole 256-row texture per src
+   per frame, 151 rows used — measured, small, safe.
+3. 333 pooled Sprites still recompose in the walk (~0.1 ms) — minor.
+4. The ×2 spiral hysteresis — could not reproduce on a cold machine; park
+   it until a thermal session shows it again.
+
+**Eyes owed:** the gun at a full sprint, the phantom ring live, and the
+crowdskin close-range look — which is now the ONLY thing between the
+crowdskin flag and defaulting ON, with the perf case closed. Ears: the
+ADR 0049 soundscape was listened to and passed. The K_j change alters no
+pose (bit-exact parity).
+
+---
+
+**2026-08-24 (branch `dhin`).** **The 15–30 fps report, part 1: a
 parked truck never slept (ADR 0048).**
 
 Reproduced live at horde-300: 34 fps, the frame sim-bound and stepping ×2 in
@@ -46,30 +115,9 @@ avatars ~4.9 of which crowdskin ~2.5), which is the next campaign.
 CONTENT `326b312024437e5b`. **Eyes owed: the gun glue at a live run** —
 headless geometry says glued; feel says nothing yet.
 
-### Picking up here
-
-Tree clean, `dhin` pushed, all three gates green by exit code (610 tests).
-The content-altitude guard is still **OFF** (`.claude/guard-off`) from this
-run of framework work — `npm run guard:on` restores it. The untracked
-`content/pawn/body-alt.vrm` is deliberately untracked; ASSETS.md says why.
-
-**Owed to eyes, in the order they'd change a decision:**
-
-1. **A fresh-boot fps reading at `?mode=sandbox&horde=300&crowdskin`.**
-   Today's 34 → 37 was measured on a machine that had drifted ~40 % slower
-   over an hour of benching, so the real number is unknown and the headline
-   claim of both sim fixes rests on paired headless runs, not the panel.
-2. **The gun at a full sprint** — the wield-glue fix is geometry-verified
-   only.
-3. The phantom field (ADR 0047) walking, resting and promoting at the ring;
-   and the crowdskin close-range look, which is still what gates the flag
-   defaulting on.
-
-**Next campaign: the render half.** The frame still catch-up-steps ×2 with
-the sim at ~3.9 ms, so the wall has moved to rig ~5.3 ms + avatars ~4.9
-(crowdskin ~2.5 of it). PLAN §4 carries it with the named first lever (the
-crowd tier's `K_j` pure-math pose path, ADR 0046). Measure before touching
-anything — and pair the runs in one sitting.
+(Its "picking up here" — the fresh-boot reading, the render-half campaign —
+was answered by the 2026-08-25 entry above. The untracked
+`content/pawn/body-alt.vrm` is deliberately untracked; ASSETS.md says why.)
 
 ---
 

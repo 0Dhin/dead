@@ -414,11 +414,20 @@ ranked by what a player would notice, with the dependencies made explicit.
       isolated; the hero 50 m drop shows the same one-frame shape in default
       mode, so suspicion sits on the hero bind's first visible frame, not on
       the crowd side. Next probe: forced-frame capture around a staged bind.
-- [ ] **The render half of 60 fps at horde-300** — after ADR 0048 the frame
-      still catch-up-steps ×2: rig ~5.3 ms + avatars ~4.9 (crowdskin ~2.5 of
-      it) hold CPU over the vsync budget. Levers, unmeasured: the crowd
-      tier's `K_j` pure-math pose path (ADR 0046 names it), rig pass
-      profiling, and the ×2 spiral's own hysteresis. Measure first.
+- [ ] **The render half of 60 fps at horde-300** — measured 2026-08-25 (30 s
+      in-page sampling profile, cold machine, 48–51 fps): rig 4.9 ms
+      (golden-pinned FK — not safely compressible), sim 4.3, renderer 4.0,
+      crowd 2.2, heroes 2.1. **First lever DONE:** the crowd tier's `K_j`
+      pure-math pose path (ADR 0046) — crowd 2.2 → ~0.5 ms, 56 fps same
+      sitting, bit-exact parity with the reference clone. **Second lever
+      DONE:** audio emitters left the scene graph (ADR 0049) — 6,610 →
+      4,782 nodes, and with both levers **horde-300 crowdskin reached
+      65–68 fps: the 60 fps target is PASSED** (CPU ~11.4 of ~15 ms).
+      Remaining if more headroom is ever wanted: the palette row-range
+      upload (~0.4 ms, safe), the 333 pooled Sprites still composing in the
+      walk (~0.1 ms), and the ×2 spiral hysteresis (did not reproduce cold —
+      park until a thermal session shows it). Ears owed on ADR 0049; the
+      crowdskin close-range look still gates the flag default.
 - [ ] **GPU per-instance culling / indirect draw** — funds the two below
 - [ ] **A render-only far horde on the GPU** — "endless" you can see
 - [ ] **Far-tier pose in a compute shader**
