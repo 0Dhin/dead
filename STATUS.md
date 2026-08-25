@@ -46,6 +46,31 @@ avatars ~4.9 of which crowdskin ~2.5), which is the next campaign.
 CONTENT `326b312024437e5b`. **Eyes owed: the gun glue at a live run** —
 headless geometry says glued; feel says nothing yet.
 
+### Picking up here
+
+Tree clean, `dhin` pushed, all three gates green by exit code (610 tests).
+The content-altitude guard is still **OFF** (`.claude/guard-off`) from this
+run of framework work — `npm run guard:on` restores it. The untracked
+`content/pawn/body-alt.vrm` is deliberately untracked; ASSETS.md says why.
+
+**Owed to eyes, in the order they'd change a decision:**
+
+1. **A fresh-boot fps reading at `?mode=sandbox&horde=300&crowdskin`.**
+   Today's 34 → 37 was measured on a machine that had drifted ~40 % slower
+   over an hour of benching, so the real number is unknown and the headline
+   claim of both sim fixes rests on paired headless runs, not the panel.
+2. **The gun at a full sprint** — the wield-glue fix is geometry-verified
+   only.
+3. The phantom field (ADR 0047) walking, resting and promoting at the ring;
+   and the crowdskin close-range look, which is still what gates the flag
+   defaulting on.
+
+**Next campaign: the render half.** The frame still catch-up-steps ×2 with
+the sim at ~3.9 ms, so the wall has moved to rig ~5.3 ms + avatars ~4.9
+(crowdskin ~2.5 of it). PLAN §4 carries it with the named first lever (the
+crowd tier's `K_j` pure-math pose path, ADR 0046). Measure before touching
+anything — and pair the runs in one sitting.
+
 ---
 
 **2026-08-24 (branch `dhin`).** **Phase 3 landed: a far walker is a
