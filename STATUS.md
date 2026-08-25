@@ -78,15 +78,29 @@ pass tightened both new systems: one shared per-body fit for the shipping
 pose AND the parity probe (the gate must measure what ships), and the dead
 scene-membership code dropped from audio.ts.
 
+**Phase 2 opened with the crush profiled and closed its solver half with a
+recorded negative result (ADR 0051).** The press tick is ~58 % Rapier and
+the census killed the guessed contact diet (zombie-vs-zombie was already
+capsule-only — standing dolls are ghosted and asleep). The real lever — 
+world solver 4 + stiff per-body boosts, raw ceiling **crush-240 −59 %** — 
+was probed to working code and KILLED on its own measurements: Rapier's
+additional iterations do not reproduce base-16's position phase, and four
+tuned behaviours broke in a row (a tumble foot 0.35 m under the floor, the
+leg sweep bulldozing, the elevated get-up landing short, the corpse sprawl
+propping). Reverted bit-clean the same sitting — goldens untouched, 620
+tests green. The ADR carries the census, the numbers, and two explicit
+retry conditions (an equivalence proof, or an island-splitting upright
+pelvis). Phase 2's remaining lever is brains (~12–15 % of the press tick):
+press-aware deterministic striding, content altitude.
+
 ### Picking up here
 
-All three gates green by exit code (620 tests); Phase-1 work uncommitted
-(authority.ts clamp, governor.ts + rig/avatar/HUD wiring, ADR 0050, tests,
-this file, PLAN). The guard is still OFF from the framework stretch
-(`npm run guard:on` restores it). **Next: Phase 2** — the press sim diet,
-gated on pairing the crush bench with the live press profile (the staged
-press recipe: teleport a 70-zombie ring to the pawn via the console; the
-pawn itself refuses teleports — its controller re-asserts).
+All three gates green by exit code (620 tests). The guard is still OFF
+from the framework stretch (`npm run guard:on` restores it). **Next:
+Phase 2's brain striding** (content/creatures/zombie-brain.ts — safe
+zone), measured against the crush bench; the staged-press recipe for live
+checks: teleport a 70-zombie ring to the pawn via the console (the pawn
+itself refuses teleports — its controller re-asserts).
 
 **Eyes owed:** the gun at a full sprint and the phantom ring live; and now
 the governor's L1/L2 look during a real fight (the shed strides read fine

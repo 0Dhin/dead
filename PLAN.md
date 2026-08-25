@@ -440,10 +440,18 @@ ranked by what a player would notice, with the dependencies made explicit.
             incl. band 0, hero budget halving, possessed bodies exempt,
             panel line). Same staging after: **88–99 fps, SIM ×1, governor
             L2, recovery verified live.**
-      - [ ] **Phase 2, the press sim diet** — gated on the crush profile:
-            zombie-vs-zombie contacts as capsule-vs-capsule (full parts kept
-            vs player/bullets/world), press-aware DETERMINISTIC brain
-            striding. Target: press tick ~13 → ~5–6 ms.
+      - [ ] **Phase 2, the press sim diet** — the crush profile attributed
+            the press tick: ~58 % Rapier, ~12–15 % brains. Two findings
+            close the contact half: zombie-vs-zombie was ALREADY
+            capsule-vs-capsule (standing dolls are ghosted — the guessed
+            diet did not exist), and the solver split (world 4 + stiff
+            boosts) was **PROBED AND KILLED** (ADR 0051: −59 % ceiling
+            real, but base+boost ≠ base-16 — position-phase behaviour
+            broke four tuned crash/corpse behaviours; reverted bit-clean).
+            Remaining lever: press-aware DETERMINISTIC brain striding
+            (content altitude, zombie-brain.ts), plus ADR 0051's named
+            retry conditions if Rapier's iteration semantics ever allow
+            an equivalence proof.
       - [ ] **Phase 3, render half to ~4 ms:** far-tier bone LOD (#5 above),
             GPU per-instance culling / indirect draw (#6), the small
             leftovers.
