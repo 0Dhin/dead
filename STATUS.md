@@ -5,8 +5,31 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-26 (latest, branch `dhin`).** **The model bench stopped lying, and
-the variants got watched.**
+**2026-08-26 (latest, branch `dhin`).** **The studio moved into a sidebar.**
+
+`chrome(...rows)` is gone. Every tool called it and got a bar across the bottom
+of the viewport — three stacked toolbars, flat, ungrouped, gaining a row every
+time a tool gained a control. `shared/shell.ts` replaces it with a floating
+left sidebar (accordion sections, height fitting content, capped at the
+viewport) and a full-width deck, and ONE RULE decides which a control goes in:
+**the deck is for what needs the width of the screen; everything else is in the
+sidebar.** In practice the deck holds only the scrubber. The model bench has no
+timeline, so it has no deck at all.
+
+It is a RE-LAYOUT, not a rewrite: `button`, `pick`, `filterField`, `readout`,
+`timeline`, `transport`, `tag`, `hint`, `Player` and `bindKeys` are untouched.
+Sections are declared as data, so open/shut, persistence, the chevron and the
+keyboard come free. Tabs exist and exactly one tool uses them — anim's key
+editor, which is a different mode of work rather than another group of
+controls, and which sets `wide: true` because ~500 tunables at 268px would have
+been worse than the drawer it replaced.
+
+Sidebar state is remembered under **`studio.ui.*`** and the hygiene test now
+FAILS any studio file that names `schizo.setting` in code, or that reaches
+`localStorage` outside `shell.ts`. That is this week's avatar bug turned into a
+rule rather than a memory.
+
+**2026-08-26. The model bench stopped lying, and the variants got watched.**
 
 The bench claimed to hold its subject still. It did not: a `biped` rig keeps
 its own clock, so drawing every rendered frame with a fixed `dt` over a world

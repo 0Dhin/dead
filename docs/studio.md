@@ -190,6 +190,7 @@ site/studio/
 │   ├── palette.ts        3D colour: PREVIEW (tokens, imported), STAGE + BENCH (rooms)
 │   ├── dom.ts            $, el, fill — the DOM helpers, once
 │   ├── chrome.ts         the widgets, the Player contract, the keyboard map
+│   ├── shell.ts          WHERE they go: the sidebar, its sections, the deck
 │   ├── url.ts            the address bar as the tool's state
 │   ├── scene.ts          the staged pack, the studio ENVIRONMENT, Orbit
 │   └── transport.ts      the reset-and-replay scrub model, and GROUPS
@@ -444,6 +445,66 @@ One trap worth not relearning: **`boneWorldOf` gives the PIVOT, not the
 geometry centre** — the prim is drawn at the bone's own `offset` through that
 matrix. Measuring pivot-to-pivot invents gaps that are not there.
 
+### The shell: a sidebar on the left, a deck for the scrubber
+
+`shared/shell.ts` decides WHERE a control goes; `chrome.ts` decides what it
+looks like. The two were one thing until the bar got too long to read.
+
+Every tool used to call `chrome(...rows)` and get a bar across the bottom:
+three stacked toolbars, flat, ungrouped, gaining a row each time a tool gained
+a control. The model bench had two rows of toggles before you reached its
+readout, and nothing in any row said which controls belonged together.
+
+**One rule decides every placement**, so no control is an argument:
+
+> The deck is for what needs the WIDTH OF THE SCREEN. Everything else is in
+> the sidebar.
+
+In practice the deck holds exactly one thing — the scrubber — because a
+timeline is the only control here whose usefulness scales with how wide it is.
+Transport glyphs, speed, loop, every toggle and every readout are sidebar. The
+model bench has no timeline, so it has no deck, and its viewport runs to the
+bottom of the window.
+
+```ts
+shell({
+  tool: 'clip',
+  head: [row(clipPick.node, badge.node), filter.node],   // never collapses
+  sections: [
+    { id: 'playback', title: 'Playback', body: [cluster.node] },
+    { id: 'display', title: 'Display', body: [rootBtn.node, restBtn.node] },
+    { id: 'facts', title: 'Facts', body: [read.node] },
+  ],
+  deck: [bar.node],
+  keys: KEY_HINT,
+})
+```
+
+A tool declares its CONTENT and never its layout. Sections are data, so
+open/shut, persistence, the chevron and the keyboard all come for free —
+which is the difference between three tools that look alike and three that
+are alike.
+
+**Tabs are used by one tool, deliberately.** Accordions cover clip and model
+completely, and a second navigation model in a panel that does not need one is
+what makes a sidebar feel heavy. The one genuine case is anim's key editor: not
+a section you scroll past but a different MODE of work, and already a modal
+drawer before this. It also sets `wide: true`, which widens the panel to 420px
+while that tab is up — a grid of ~500 tunables at 268px would have made the
+editor worse than the drawer it replaced. The trigger for a second tab, so it
+stays a decision rather than a habit: a tool needs tabs when its sections stop
+being a list you read down and become two sets you switch between.
+
+Two smaller things that are load-bearing:
+
+- **`\` folds the sidebar to a rail.** This is a viewport tool, and a panel
+  that cannot get out of the way is worse than the bar it replaced.
+- **Everything in the panel must be able to SHRINK.** `.field.subject select`
+  carries an 18ch min-width that is right in a bar with the screen to spend;
+  unshrunk in a 268px panel it pushed the clip viewer's tag outside the
+  sidebar's own border. `min-width: 0` on the flex item is the part that is
+  easy to forget.
+
 ### `Player` is the contract the chrome binds
 
 ```ts
@@ -477,7 +538,7 @@ genuinely owns state a caller cannot see:
 
 | | |
 |---|---|
-| `chrome(...rows)` · `toolbar(...)` · `spacer()` | assembly — `chrome` mounts the bar into `#app` |
+| `toolbar(...)` · `spacer()` | a row of controls; used inside the deck |
 | `crumb(here)` | `STUDIO ▸ ANIM` — where you are, and the way back |
 | `button(label, onClick, opts)` | plain or latching (`toggle: true`); a `glyph` button takes its accessible name from its `title` |
 | `pick(title, onChange, opts)` | a grouped `<select>`; `opts.subject` makes it the big one. `set()` returns the selection and **does not** fire `onChange`; `step()` walks the list as shown |
@@ -543,8 +604,8 @@ const btn = button('follow', (on) => { orbit.follow = on }, {
 })
 ```
 
-Then put `btn.node` in the toolbar, and add the key to the tool's `write({...})`
-call so a reload remembers it.
+Then put `btn.node` in a `shell()` section, and add the key to the tool's
+`write({...})` call so a reload remembers it.
 
 ### Remember something across a reload
 
@@ -575,8 +636,7 @@ What the three existing ones leave free:
 1. `site/studio/newtool/index.html` — copy `anim/index.html`; it is a head, a
    `<div id="app">` and a script tag.
 2. `newtool/main.ts` — `bootView()`, an `Orbit`, a `Player` over whatever it
-   scrubs, then `chrome(toolbar(...), toolbar(bar.node), read.node)` and
-   `bindKeys(player)`.
+   scrubs, then `shell({ tool, head, sections, deck })` and `bindKeys(player)`.
 3. A card on `site/studio/index.html`.
 
 The theme, the widgets, the keyboard and the URL are free. Do not add a

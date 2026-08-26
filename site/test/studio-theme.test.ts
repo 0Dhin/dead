@@ -221,6 +221,40 @@ describe('the studio wears the game\'s ink', () => {
     ).toEqual([])
   })
 
+  it('never writes into the GAME\'s settings namespace', () => {
+    // The studio and the game are served from ONE ORIGIN in dev, so they share
+    // `localStorage`. That is how the game's Avatars/Prims choice
+    // (`schizo.setting.gfx.avatars`) came to silently disable the studio's
+    // `skin` button in a different tab, with the button still lit — reported as
+    // a broken tool, fixed in 16e984f.
+    //
+    // The studio may READ a game setting through a client API; what it must not
+    // do is name that namespace itself, in either direction. Its own workspace
+    // state lives under `studio.ui.*`.
+    const offenders = walk(STUDIO)
+      .filter((f) => f.endsWith('.ts'))
+      // CODE, not comments: `shell.ts` names the namespace in a comment for
+      // the express purpose of saying never to use it.
+      .filter((f) => /schizo\.setting/.test(code(readFileSync(f, 'utf8'))))
+      .map(rel)
+    expect(
+      offenders,
+      'a dev tool must not write into a key the game reads — use studio.ui.*',
+    ).toEqual([])
+  })
+
+  it('keeps the studio\'s own storage under one prefix', () => {
+    // One prefix, so everything the studio remembers can be found and cleared
+    // in one go — and so a second tool cannot invent a second convention.
+    const shell = readFileSync(path.join(STUDIO, 'shared/shell.ts'), 'utf8')
+    expect(shell, 'the shell owns the storage prefix').toMatch(/`studio\.ui\.\$\{tool\}\.\$\{k\}`/)
+    const others = walk(STUDIO)
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('shell.ts'))
+      .filter((f) => /localStorage/.test(code(readFileSync(f, 'utf8'))))
+      .map(rel)
+    expect(others, 'storage goes through shared/shell.ts, not per tool').toEqual([])
+  })
+
   it('links the theme from every studio page', () => {
     // A page that forgets the link renders as unstyled HTML on a white ground,
     // which is both ugly and the exact opposite of the palette.

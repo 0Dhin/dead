@@ -21,6 +21,10 @@
  */
 
 :root {
+  /* The deck's height, read by BOTH the deck and the sidebar's height cap so
+     the two cannot disagree about it. */
+  --deck-h: 46px;
+
   /* --- Ink. Three tiers, solid tints rather than alpha ------------------ */
   --ink: #f2f6f8;
   --ink-dim: #a8b6bd;
@@ -217,6 +221,12 @@ button {
   padding: var(--s1) var(--s2);
 }
 
+/* A label is a label: `copy TS` broke across two lines the first time this
+   panel was 268px wide. */
+button {
+  white-space: nowrap;
+}
+
 button:hover {
   color: var(--ink);
 }
@@ -351,30 +361,291 @@ select optgroup {
 }
 
 /* --------------------------------------------------------------------------
- * Chrome — the bar every tool docks at the bottom of its viewport
+ * The SHELL — a floating sidebar on the left, and a deck for the scrubber
+ *
+ * This replaced a fixed bar across the bottom. The bar was a flat list: three
+ * toolbar rows, nothing grouped, nothing collapsible, and a new row every time
+ * a tool grew a control. One rule decides where a control goes now — the deck
+ * is for what needs THE WIDTH OF THE SCREEN, and in practice that is the
+ * scrubber and nothing else.
+ *
+ * SOLID, not translucent, and that is the tokens' own lesson applied one level
+ * out. `tokens.view.ts` chose solid tints over alpha because a mark composited
+ * against a live rendered frame lands at a different contrast every frame, and
+ * both of these sit over exactly such a frame. An alpha panel with a backdrop
+ * blur (what the studio had before ADR 0055) reads differently over the void,
+ * the mist and a headlight cone — and the tier that suffers is the label tier,
+ * which is every instrument caption in the tool.
+ *
+ * On `--ground` rather than `--rail`: the bar this replaces was `--ground`, and
+ * that darkness is the studio's look. `--rail` is kept for what sits INSIDE the
+ * sidebar and needs to read as raised — the key editor's drawer.
  * ----------------------------------------------------------------------- */
 
-.chrome {
+.sidebar {
   position: fixed;
-  inset: auto 0 0 0;
+  top: var(--s3);
+  left: var(--s3);
+  z-index: 2;
+  width: 268px;
+  display: flex;
+  flex-direction: column;
   background: var(--ground);
-  border-top: var(--rule-group-w) solid var(--rule-group);
-  padding: var(--s3);
-  display: grid;
-  /* Between BANDS, not between rows of one band — the three say different
-     kinds of thing (what, where, how) and want to be told apart by space. */
-  gap: var(--s3);
+  border: var(--rule-group-w) solid var(--rule-group);
+  /* HEIGHT FITS CONTENT, capped at the viewport. The model bench's readout is
+     four times the anim tool's, and neither should reserve the other's space.
+     Past the cap the body scrolls, not the head or the foot. */
+  max-height: calc(100vh - var(--s3) * 2);
+  min-height: 0;
 }
 
-/*
- * SOLID, not translucent, and that is the tokens' own lesson applied one
- * level out. `tokens.view.ts` chose solid tints over alpha because a mark
- * composited against a live rendered frame lands at a different contrast every
- * frame. This bar sits over exactly such a frame. An `ee`-alpha panel with a
- * backdrop blur (what the studio had) reads differently over the void, the
- * mist and a headlight cone — and the tier that suffers is the label tier,
- * which is every instrument caption in the tool.
- */
+/* A tool with a deck must not run its sidebar underneath it. */
+body.has-deck .sidebar {
+  max-height: calc(100vh - var(--s3) * 2 - var(--deck-h));
+}
+
+/* A tab that asked for room — see `TabSpec.wide`. Only while it is up. */
+.sidebar.wide {
+  width: 420px;
+}
+
+/* Folded to a rail: the crumb and the way back out, nothing else. This is a
+   viewport tool, and a panel that cannot get out of the way is worse than the
+   bar it replaced. */
+.sidebar.folded {
+  width: auto;
+}
+
+.sidebar.folded .sb-head > *:not(.sb-crumb),
+.sidebar.folded .sb-tabs,
+.sidebar.folded .sb-body,
+.sidebar.folded .sb-foot {
+  display: none;
+}
+
+.sidebar.folded .crumb .tick,
+.sidebar.folded .crumb .here {
+  display: none;
+}
+
+/* --- head: identity and selection, and it never collapses --- */
+
+.sb-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3) var(--s3);
+  border-bottom: var(--rule-group-w) solid var(--rule-group);
+}
+
+.sb-crumb {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+/* Pushes the fold control to the far end without a spacer element. */
+.sb-crumb > .crumb {
+  flex: 1 1 auto;
+}
+
+.fold {
+  font: var(--weight-normal) var(--type-value) / 1 var(--font-mono);
+  padding: 2px 6px;
+}
+
+/* --- tabs: sets you switch between, not a list you read down --- */
+
+.sb-tabs {
+  display: flex;
+  gap: var(--s3);
+  padding: var(--s2) var(--s3) 0;
+  border-bottom: var(--rule-group-w) solid var(--rule-group);
+}
+
+.sb-tab {
+  font: var(--weight-strong) var(--type-label) / 1.4 var(--font-ui);
+  letter-spacing: var(--tracking);
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  background: none;
+  border: 0;
+  border-bottom: var(--rule-section-w) solid transparent;
+  padding: 0 0 6px;
+  cursor: pointer;
+}
+
+.sb-tab:hover {
+  color: var(--ink-dim);
+}
+
+/* Rank by ink and a rule, never by a hue — the tokens' whole argument. */
+.sb-tab.on {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+
+/* --- body: the accordions --- */
+
+.sb-body {
+  overflow-y: auto;
+  /* Never sideways. A panel of a fixed width that scrolls horizontally has
+     simply failed to lay something out; everything in here wraps instead. */
+  overflow-x: hidden;
+  min-height: 0;
+  flex: 0 1 auto;
+}
+
+.sb-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+/* Everything in the sidebar must be able to SHRINK. `.field.subject select`
+   carries an 18ch min-width that is right in a bar with the screen to spend
+   and wrong in a 268px panel — unshrunk it pushed the clip viewer's shipped
+   tag clean outside the sidebar's own border. `min-width: 0` on the flex item
+   is the part people forget; without it a flex child refuses to go below its
+   content width however the parent is sized. */
+.sb-head .field,
+.sb-row .field {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sb-head .field select,
+.sb-head .field input {
+  min-width: 0;
+  width: 100%;
+}
+
+/* …except a tag, which is an annotation and takes only what it needs. */
+.sb-row > .tag {
+  flex: 0 0 auto;
+}
+
+/* The transport is seven controls in a row, which is wider than the panel.
+   In the bar it never had to wrap; here it does. */
+.acc-body .cluster {
+  flex-wrap: wrap;
+}
+
+.sb-panel {
+  display: none;
+}
+
+.sb-panel.on {
+  display: block;
+}
+
+.acc {
+  border-bottom: var(--rule-row-w) solid var(--rule-row);
+}
+
+.acc:last-child {
+  border-bottom: 0;
+}
+
+.acc-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  padding: var(--s2) var(--s3);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font: var(--weight-strong) var(--type-label) / 1.4 var(--font-ui);
+  letter-spacing: var(--tracking);
+  text-transform: uppercase;
+  color: var(--ink);
+  text-align: left;
+}
+
+.acc-head:hover {
+  background: var(--rail);
+}
+
+.acc-head .chev {
+  color: var(--ink-faint);
+  font-size: 10px;
+  letter-spacing: 0;
+}
+
+/* A word that lets a SHUT section still answer its question — `three-quarter`,
+   `1`. Without it an accordion only hides things. Mono, because what it
+   carries is data. */
+.acc-head .badge {
+  margin-left: auto;
+  font: var(--weight-normal) var(--type-value) / 1.3 var(--font-mono);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-faint);
+}
+
+.acc-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: 0 var(--s3) var(--s3);
+}
+
+.acc.shut .acc-body {
+  display: none;
+}
+
+/* A readout inside the sidebar is a COLUMN, not a wrapped row.
+   `.readout`'s own layout is a flex row that wraps, which is right in the deck
+   where it has the width of the screen — in a 268px panel it wraps into a
+   ragged grid where no two labels share a left edge, and a readout whose
+   labels do not line up is most of the way to not being a readout. */
+.acc-body > .readout {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s2);
+  width: 100%;
+}
+
+/* …and a value in there may WRAP. `nowrap` is right in the deck, where it
+   stops a number reflowing as its digits change, but the sidebar carries
+   values that are sentences — `parked — ghosts are stale (ADR 0009)` — and
+   nowrap simply cut that one off at the panel's edge. Numbers are short
+   enough that this never reaches them. */
+.acc-body > .readout .value {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+/* --- foot: the keyboard legend, quiet --- */
+
+.sb-foot {
+  padding: var(--s2) var(--s3);
+  border-top: var(--rule-group-w) solid var(--rule-group);
+}
+
+/* --------------------------------------------------------------------------
+ * The deck — the one control that wants the whole screen
+ * ----------------------------------------------------------------------- */
+
+.deck {
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 2;
+  height: var(--deck-h);
+  display: flex;
+  align-items: center;
+  background: var(--ground);
+  border-top: var(--rule-group-w) solid var(--rule-group);
+  padding: 0 var(--s3);
+}
+
+/* The scrubber is the deck's only occupant, so it takes the width. */
+.deck > .timeline {
+  flex: 1 1 auto;
+}
 
 /* A row of controls. Clusters inside one are separated by SPACE — grouping by
    proximity is the tokens' primary hierarchy lever, and it is what the drawn
@@ -603,20 +874,17 @@ select optgroup {
 }
 
 /* --------------------------------------------------------------------------
- * Panels — the drawer a tool opens under its bar (the key editor)
+ * The key editor — a tab's content, not a drawer
  * ----------------------------------------------------------------------- */
 
-.panel {
-  display: none;
-  max-height: 34vh;
-  overflow: auto;
+/* The key editor's body. `--rail` rather than `--ground`, and it is the only
+   thing in the sidebar that gets it: the panel is on the darker ground, and
+   this sits INSIDE the panel, so it needs to read as raised. It no longer
+   hides itself — it lives in a tab now, and a tab already decides that. */
+.keys {
   background: var(--rail);
-  border-top: var(--rule-group-w) solid var(--rule-group);
   padding: var(--s2) var(--s3);
-}
-
-.panel.on {
-  display: block;
+  width: 100%;
 }
 
 .panel-head {

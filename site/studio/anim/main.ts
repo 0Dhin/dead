@@ -9,19 +9,15 @@ import {
   KEY_HINT,
   bindKeys,
   button,
-  chrome,
-  crumb,
   filterField,
-  hint,
   pick,
   readout,
-  spacer,
   timeline,
-  toolbar,
   transport as transportCluster,
   type Field,
   type Player,
 } from '../shared/chrome'
+import { shell } from '../shared/shell'
 
 /**
  * The ANIMATION editor — one tool inside the studio (`/studio/`), dev only,
@@ -198,12 +194,12 @@ transport.looping = bool(boot, 'loop', true)
 
 const cluster = transportCluster(player)
 
-const keysPanel = el('div', { class: 'panel' })
-const keysBtn = button(
-  'keys',
-  (on) => keysPanel.classList.toggle('on', on),
-  { title: 'Edit the get-up key tables live', toggle: true },
-)
+// The key editor is a TAB, not a drawer. It used to be a `.panel` toggled by a
+// button — a modal thing that covered the bar it hung off. It is the one part
+// of this tool that is a different MODE of work rather than another group of
+// controls, which is exactly the case tabs exist for and the only one in the
+// studio.
+const keysPanel = el('div', { class: 'keys' })
 
 const followBtn = button(
   'follow',
@@ -240,14 +236,36 @@ const avatarsBtn = button(
 
 const read = readout()
 
-// Three bands, and the order is the question a reader asks in:
-//   what am I looking at · where am I in it · how do I move, and what is true
-chrome(
-  toolbar(crumb('anim'), scenarioPick.node, filter.node, spacer(), keysBtn.node, followBtn.node, avatarsBtn.node),
-  toolbar(bar.node),
-  toolbar(cluster.node, read.node, spacer(), hint(...KEY_HINT)),
-  keysPanel,
-)
+/**
+ * The shell. The scrubber gets the DECK because a timeline is the only control
+ * in the studio whose usefulness scales with how wide it is; everything else,
+ * transport included, is a set of buttons and lives in the sidebar with the
+ * rest of them.
+ */
+shell({
+  tool: 'anim',
+  head: [scenarioPick.node, filter.node],
+  tabs: [
+    {
+      id: 'scene',
+      label: 'Scene',
+      sections: [
+        { id: 'playback', title: 'Playback', body: [cluster.node] },
+        { id: 'display', title: 'Display', body: [followBtn.node, avatarsBtn.node] },
+        { id: 'facts', title: 'Facts', body: [read.node] },
+      ],
+    },
+    {
+      id: 'keys',
+      label: 'Keys',
+      // The one tab in the studio that asks for extra width — see `TabSpec.wide`.
+      wide: true,
+      sections: [{ id: 'keytables', title: 'Get-up keys', body: [keysPanel] }],
+    },
+  ],
+  deck: [bar.node],
+  keys: KEY_HINT,
+})
 
 bindKeys(player)
 

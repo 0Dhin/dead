@@ -1,4 +1,4 @@
-import { $, el, fill, type Child } from './dom'
+import { el, fill, type Child } from './dom'
 
 /**
  * THE STUDIO'S CHROME — every widget the tools share, built once (ADR 0055).
@@ -633,17 +633,6 @@ export function tag(label: string, on = false): Tag {
       node.textContent = v
     },
   }
-}
-
-/**
- * The bar every tool docks at the bottom of the viewport, mounted into the
- * page. Rows are toolbars, the readout, a timeline row — whatever the tool
- * passes, in order.
- */
-export function chrome(...rows: Child[]): HTMLElement {
-  const node = el('div', { class: 'chrome' }, ...rows)
-  $('app').append(node)
-  return node
 }
 
 // --------------------------------------------------------------------------

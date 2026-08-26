@@ -10,20 +10,16 @@ import {
   KEY_HINT,
   bindKeys,
   button,
-  chrome,
-  crumb,
   filterField,
-  hint,
   pick,
   readout,
-  spacer,
   tag,
   timeline,
-  toolbar,
   transport as transportCluster,
   type Field,
   type Player,
 } from '../shared/chrome'
+import { row, shell } from '../shared/shell'
 
 /**
  * THE CLIP VIEWER — the RAW lane (docs/animation-scale.md, the bake's first
@@ -220,13 +216,26 @@ const filter = filterField('filter…', (v) => {
 })
 filter.value = needle
 
-// The same three bands as the anim editor, which is most of what makes the
-// two tools read as one family.
-chrome(
-  toolbar(crumb('clip'), clipPick.node, badge.node, filter.node, spacer(), rootBtn.node, restBtn.node),
-  toolbar(bar.node),
-  toolbar(cluster.node, read.node, spacer(), hint(...KEY_HINT)),
-)
+/**
+ * The same shell as the other two, which is most of what makes them read as
+ * one family.
+ *
+ * The DECK holds the scrubber and nothing else — a timeline is the only
+ * control here whose usefulness scales with how wide it is, and the transport
+ * that used to sit beside it is a set of buttons like any other, so it lives
+ * in the sidebar with them.
+ */
+shell({
+  tool: 'clip',
+  head: [row(clipPick.node, badge.node), filter.node],
+  sections: [
+    { id: 'playback', title: 'Playback', body: [cluster.node] },
+    { id: 'display', title: 'Display', body: [rootBtn.node, restBtn.node] },
+    { id: 'facts', title: 'Facts', body: [read.node] },
+  ],
+  deck: [bar.node],
+  keys: KEY_HINT,
+})
 
 bindKeys(player)
 

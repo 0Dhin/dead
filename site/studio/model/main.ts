@@ -9,17 +9,13 @@ import { disposeOverlayMaterials, jointOverlay, wieldOverlay, type Overlay } fro
 import {
   bindKeys,
   button,
-  chrome,
-  crumb,
   filterField,
-  hint,
   pick,
   readout,
-  spacer,
-  toolbar,
   type Field,
   type Player,
 } from '../shared/chrome'
+import { shell } from '../shared/shell'
 
 /**
  * THE MODEL BENCH — the studio's third tool (docs/studio-model.md).
@@ -319,13 +315,31 @@ function turnKeyToEye(): void {
   key.target.updateMatrixWorld()
 }
 
-const read = readout()
+const readFacts = readout()
+const readChecks = readout()
 
-chrome(
-  toolbar(crumb('model'), subjectPick.node, filter.node, spacer(), primsBtn.node, colliderBtn.node, skinBtn.node),
-  toolbar(viewPick.node, sizesBtn.node, socketsBtn.node, conesBtn.node, spacer(), hint('drag to orbit', 'wheel to zoom')),
-  read.node,
-)
+/**
+ * The sidebar. No deck: nothing here needs the width of the screen, because
+ * there is no timeline — which is exactly why this tool was migrated first.
+ *
+ * Sections are grouped by the QUESTION they answer, not by widget type:
+ * what am I drawing (Layers), what is drawn over it (Overlays), where am I
+ * standing (Camera), what is true (Facts), what is wrong (Checks).
+ */
+const ui = shell({
+  tool: 'model',
+  head: [subjectPick.node, filter.node],
+  sections: [
+    { id: 'layers', title: 'Layers', body: [primsBtn.node, colliderBtn.node, skinBtn.node] },
+    { id: 'overlays', title: 'Overlays', body: [socketsBtn.node, conesBtn.node] },
+    { id: 'camera', title: 'Camera', open: false, body: [viewPick.node, sizesBtn.node] },
+    { id: 'facts', title: 'Facts', body: [readFacts.node] },
+    { id: 'checks', title: 'Checks', body: [readChecks.node] },
+  ],
+  // Keys only, and only the ones that DO something here: a tool with no
+  // timeline binds space and the arrows to nothing worth advertising.
+  keys: ['↑', '↓'],
+})
 
 /**
  * A `Player` with nothing to play.
@@ -381,7 +395,15 @@ async function load(name: string): Promise<void> {
 
 // --- The readout -----------------------------------------------------------
 
-const fields = (): Field[] => {
+/**
+ * WHAT IS TRUE about the subject — composed geometry, not judgement.
+ *
+ * Split from the checks below because they are different kinds of statement
+ * and now live in different sections: a fact is a measurement of what is
+ * there, a check is a claim that something is wrong. Reading them in one
+ * undifferentiated run was the readout's oldest weakness.
+ */
+const factFields = (): Field[] => {
   if (!bench) return [{ label: 'subject', value: 'loading…' }]
   const f = inspect(bench)
   const out: Field[] = [
@@ -404,7 +426,16 @@ const fields = (): Field[] => {
     // way and the reader decides.
     out.push({ label: `furthest from a collider`, value: `${f.divergence.bone} ${f.divergence.max.toFixed(2)} m` })
   }
-  // THE CHECKS. Prose claims, made answerable — see `checks.ts`.
+  if (f.wield) out.push({ label: 'wieldable', value: 'sockets drawn · studio.facts()' })
+  return out
+}
+
+/** WHAT IS WRONG, if anything. Prose claims made answerable — see
+ *  `checks.ts`, which also explains why the same number is a fault on a
+ *  weapon and merely a fact on a character. */
+const checkFields = (): Field[] => {
+  if (!bench) return []
+  const out: Field[] = []
   const c = runChecks(bench)
   if (c.unhidden.length > 0) {
     // The loudest possible fault: a collider drawn beside the model that is
@@ -439,7 +470,6 @@ const fields = (): Field[] => {
       value: `${float[0]!.a}→${float[0]!.b} ${(float[0]!.sep * 1000).toFixed(1)} mm`,
     })
   }
-  if (f.wield) out.push({ label: 'wieldable', value: 'sockets drawn · studio.facts()' })
   return out
 }
 
@@ -484,7 +514,17 @@ const frame = (): void => {
   }
   orbit.place()
   turnKeyToEye()
-  read.draw(fields())
+  const checks = checkFields()
+  readFacts.draw(factFields())
+  readChecks.draw(checks.length > 0 ? checks : [{ label: 'clear', value: 'nothing to report' }])
+  // A SHUT section still has to answer its question, which is the only reason
+  // closing one is free. `Camera · three-quarter`, `Checks · 2`.
+  ui.section('camera')?.setBadge(viewPick.value)
+  ui.section('checks')?.setBadge(
+    checks.filter((f) => f.warn === true).length > 0
+      ? String(checks.filter((f) => f.warn === true).length)
+      : null,
+  )
   write({
     def: bench?.def,
     view: viewPick.value,
