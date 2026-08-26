@@ -257,6 +257,33 @@ definition not — and on here, because the standing doll's 13 parts are all
 ghosted and with them skipped there was **no tool anywhere in the repo that
 could draw what the ragdoll is made of.**
 
+### 1⅞. The checks, and what they mean depends on the rig
+
+`model/checks.ts` turns three prose claims into arithmetic:
+
+- **Gaps** — OBB separation between every parent–child prim pair, by SAT.
+  `content/weapons/rifle/view.ts` claims *"every piece seated into its
+  neighbor"* and *"no float gap"*; that now verifies, and so does the deagle's.
+- **Symmetry** — left/right pairs that are not mirror images across x.
+- **Unhidden** — a tangible part still drawn beside the model meant to replace
+  it. `anatomy.test.ts` pins this for the doll (*"a bare box inside the
+  character"*); nothing pinned it for a weapon, whose failure is a collision
+  box swallowing nineteen prims.
+
+**What they MEAN depends on `Checks.posed`.** On a `static` rig the drawn shape
+IS the geometry, so a gap is a fault and an asymmetry is a typo. On a `biped`
+neither is: limbs are authored to overlap their parents at the joints precisely
+so no gap opens when they rotate (the pawn's pelvis and thigh interpenetrate by
+10 cm, deliberately), and the rest pose is an idle with sway and a gait phase in
+it. Both are still reported — a reader may want the number — but only warn on a
+static rig.
+
+One trap worth not relearning: **`boneWorldOf` gives the PIVOT, not the
+geometry centre.** The prim is drawn at the bone's own `offset` through that
+matrix. Measuring pivot-to-pivot reported a 43 mm float gap between the rifle's
+magazine and its baseplate, which are in fact seated together — the offset is
+exactly what carries a geometry off its joint.
+
 ### 2. `Player` is the contract the chrome binds
 
 ```ts
@@ -409,11 +436,15 @@ stylesheet.
 
 ## What is still owed
 
-- **The model bench is phase 1 of [studio-model.md](studio-model.md).** What is
-  built: any def on a turntable, prim and collider layers, named camera angles,
-  the readout, and `studio.facts()`. What is not: the prim-vs-skin and
-  size-vs-size comparisons, joint cones, the weapon bench (sockets as oriented
-  frames, the mount, the muzzle ray), and the whole headless track.
+- **The model bench's write-back.** Everything else in
+  [studio-model.md](studio-model.md) is built; the *tune live, copy TS* idiom
+  for geometry is not. Nudging a pivot still means editing `view.ts`.
+- **The headless blueprint draws COLLIDERS, not the drawn rig.** `RigRenderer`
+  needs three and a GPU context, so a weapon's nineteen prims are browser-only.
+  What node gives is bulk, proportion and placement — which is what the truck
+  blueprint was for.
+- **`hideParts` coverage for a GLB `ModelSkin`** is unchecked. `checks.ts` does
+  the prim case; the combat-pistol's mesh is a different path.
 - **The transport glyph cell width** (`2rem`) and the `--tl-*` timeline block
   are the studio's own numbers rather than token-derived ones, because the
   tokens have no opinion about control geometry. Same for the line-heights

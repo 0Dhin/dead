@@ -4,6 +4,8 @@ import * as THREE from 'three'
 import { bool, read as readUrl, str, write } from '../shared/url'
 import { buildBench, benchBounds, type Bench } from './bench'
 import { inspect } from './inspect'
+import { runChecks } from './checks'
+import { disposeOverlayMaterials, jointOverlay, wieldOverlay, type Overlay } from './overlay'
 import {
   bindKeys,
   button,
@@ -54,6 +56,11 @@ const VIEWS: Record<string, { yaw: number; pitch: number }> = {
  *  that would touch its bounding sphere to the frame edges. A silhouette is
  *  read against its surroundings, so it should not fill the viewport. */
 const FRAME_MARGIN = 1.25
+
+/** The size row, as height multipliers beside the canonical body. Deliberately
+ *  the extremes rather than a smooth ramp — a scaling fault shows at the ends
+ *  and hides in the middle. `?morph=` in the game offers the same shape. */
+const SIZE_ROW = [0.72, 1.3]
 
 /**
  * Where the key light sits relative to the EYE, in radians — up and to the
@@ -155,6 +162,67 @@ const colliderBtn = button(
   },
 )
 
+let overlays: Overlay[] = []
+
+/** Rebuild the socket/cone overlays for the current subject. They read the
+ *  live def, so they are torn down and remade rather than updated. */
+function refreshOverlays(): void {
+  for (const o of overlays) o.dispose()
+  overlays = []
+  if (!bench) return
+  if (socketsBtn.on) {
+    const w = wieldOverlay(bench)
+    if (w) {
+      view.scene.add(w.group)
+      overlays.push(w)
+    }
+  }
+  if (conesBtn.on) {
+    const j = jointOverlay(bench)
+    if (j) {
+      view.scene.add(j.group)
+      overlays.push(j)
+    }
+  }
+}
+
+const socketsBtn = button('sockets', () => refreshOverlays(), {
+  title:
+    "A wieldable's own numbers, drawn: grip and support as oriented frames, the muzzle and its ray, the mount's seat. Every one of them is a vector in entity.ts that nothing has ever drawn.",
+  toggle: true,
+  on: bool(boot, 'sockets', true),
+})
+
+const conesBtn = button('cones', () => refreshOverlays(), {
+  title: 'The angular limit each joint allows — what the clip viewer means by "N past the cone"',
+  toggle: true,
+  on: bool(boot, 'cones', false),
+})
+
+const sizesBtn = button(
+  'sizes',
+  () => {
+    if (bench) void load(bench.def)
+  },
+  {
+    title: 'The same body at several heights (ADR 0007). A rebuild — a morph is chosen at spawn.',
+    toggle: true,
+    on: bool(boot, 'sizes', false),
+  },
+)
+
+const skinBtn = button(
+  'skin',
+  () => {
+    if (bench) void load(bench.def)
+  },
+  {
+    title: 'Bind the VRM the game binds, over the prims it rides. A rebuild — a skin binds at spawn.',
+    toggle: true,
+    on: bool(boot, 'skin', false),
+  },
+)
+
 // --- The camera ------------------------------------------------------------
 
 const viewPick = pick('Angle', (name) => applyView(name))
@@ -212,8 +280,8 @@ function turnKeyToEye(): void {
 const read = readout()
 
 chrome(
-  toolbar(crumb('model'), subjectPick.node, filter.node, spacer(), primsBtn.node, colliderBtn.node),
-  toolbar(viewPick.node, spacer(), hint('drag to orbit', 'wheel to zoom')),
+  toolbar(crumb('model'), subjectPick.node, filter.node, spacer(), primsBtn.node, colliderBtn.node, skinBtn.node),
+  toolbar(viewPick.node, sizesBtn.node, socketsBtn.node, conesBtn.node, spacer(), hint('drag to orbit', 'wheel to zoom')),
   read.node,
 )
 
@@ -252,15 +320,24 @@ async function load(name: string): Promise<void> {
   try {
     bench?.dispose()
     bench = null
-    bench = await buildBench(name, view.scene)
+    bench = await buildBench(name, view.scene, {
+      sizes: sizesBtn.on ? SIZE_ROW : undefined,
+      avatars: skinBtn.on,
+    })
     bench.setPrims(primsBtn.on)
     bench.phys.enabled = colliderBtn.on
     bench.draw()
+    refreshOverlays()
     frameSubject()
   } finally {
     loading = false
   }
 }
+
+// Skins bind asynchronously and this tool never steps, so nothing would ever
+// draw the VRM once it finished loading — the same trap the anim editor hit
+// while paused. Ask every frame; it costs nothing with no skin bound.
+
 
 // --- The readout -----------------------------------------------------------
 
@@ -279,7 +356,42 @@ const fields = (): Field[] => {
     // way and the reader decides.
     out.push({ label: `furthest from a collider`, value: `${f.divergence.bone} ${f.divergence.max.toFixed(2)} m` })
   }
-  if (f.wield) out.push({ label: 'wieldable', value: 'sockets in studio.facts()' })
+  // THE CHECKS. Prose claims, made answerable — see `checks.ts`.
+  const c = runChecks(bench)
+  if (c.unhidden.length > 0) {
+    // The loudest possible fault: a collider drawn beside the model that is
+    // supposed to replace it. This is what a rifle's collision box looks like
+    // when `hideParts` does not land.
+    out.push({ label: 'PARTS DRAWN OVER THE MODEL', value: c.unhidden.join(' '), warn: true })
+  }
+  // Gaps and symmetry are FAULTS on a static rig and merely facts on a posed
+  // one — a character's limbs overlap their parents on purpose and its idle is
+  // not a mirror image. See `Checks.posed`.
+  const float = c.gaps.filter((g) => g.kind === 'float')
+  if (!c.posed) {
+    out.push(
+      float.length === 0
+        ? { label: 'seams', value: 'none' }
+        : {
+            label: `${float.length} float gap${float.length > 1 ? 's' : ''}`,
+            value: `${float[0]!.a}→${float[0]!.b} ${(float[0]!.sep * 1000).toFixed(1)} mm`,
+            warn: true,
+          },
+    )
+    if (c.symmetry.length > 0) {
+      out.push({
+        label: `${c.symmetry.length} asymmetric`,
+        value: `${c.symmetry[0]!.pair} ${(c.symmetry[0]!.off * 1000).toFixed(1)} mm`,
+        warn: true,
+      })
+    }
+  } else if (float.length > 0) {
+    out.push({
+      label: `${float.length} gap${float.length > 1 ? 's' : ''} (posed)`,
+      value: `${float[0]!.a}→${float[0]!.b} ${(float[0]!.sep * 1000).toFixed(1)} mm`,
+    })
+  }
+  if (f.wield) out.push({ label: 'wieldable', value: 'sockets drawn · studio.facts()' })
   return out
 }
 
@@ -297,8 +409,20 @@ applyView(viewPick.value)
   /** The composed truth about the subject — see `inspect.ts`. This is the
    *  half of the tool that serves an agent rather than a pair of eyes. */
   facts: () => (bench ? inspect(bench) : null),
+  /**
+   * The eye-tests as arithmetic — float gaps between neighbouring prims,
+   * left/right asymmetry, colliders drawn over the model they should hide.
+   * A finding here is meant to graduate into `site/test/`, not to live in a
+   * dev tool forever.
+   */
+  checks: () => (bench ? runChecks(bench) : null),
   load,
 }
+
+addEventListener('beforeunload', () => {
+  for (const o of overlays) o.dispose()
+  disposeOverlayMaterials()
+})
 
 let last = performance.now()
 const frame = (now: number): void => {
@@ -320,6 +444,10 @@ const frame = (now: number): void => {
     filter: needle,
     prims: primsBtn.on ? undefined : '0',
     collider: colliderBtn.on,
+    sockets: socketsBtn.on ? undefined : '0',
+    cones: conesBtn.on,
+    sizes: sizesBtn.on,
+    skin: skinBtn.on,
   })
   view.render()
   requestAnimationFrame(frame)

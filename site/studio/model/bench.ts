@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { DT, LocalSequencer, SimWorld, qIdent } from '@schizo/engine'
-import { PrimPools, RigRenderer, entityBounds } from '@schizo/client'
+import { AvatarSync, PrimPools, RigRenderer, entityBounds } from '@schizo/client'
 import { resolveFactory } from '../../../packages/engine/src/entity/def'
 import { defs } from '../../manifest.sim'
 import { PhysDebug } from '../../../packages/client/src/render/phys-debug'
@@ -44,6 +44,10 @@ const CLIENT = 1
  *  the floor plane does not z-fight it. */
 const CLEARANCE = 0.002
 
+/** Spacing between size copies, in metres, before the size multiplier. About
+ *  a shoulder width plus room to see between them. */
+const SIZE_GAP = 0.9
+
 /**
  * How high to spawn so the subject SITS ON the floor rather than through it.
  *
@@ -64,13 +68,33 @@ function liftOf(def: string): number {
   return entityBounds(parts).lift + CLEARANCE
 }
 
+export interface BenchOpts {
+  /**
+   * Extra copies of the subject at other body sizes, laid out beside it.
+   *
+   * [ADR 0007](../../../docs/decisions/0007-bodies-come-in-sizes.md) says
+   * bodies come in sizes and that different things scale by different factors.
+   * A row of them is the cheapest way to see that hold — or to catch the one
+   * thing scaling by the wrong factor, which reads as a broken character
+   * rather than as a wrong number.
+   *
+   * Ignored by a def with no morph, which is everything but a humanoid.
+   */
+  sizes?: number[]
+  /** Bind the VRM skin the game binds. A rebuild, like the anim tool's. */
+  avatars?: boolean
+}
+
 export interface Bench {
   world: SimWorld
   rig: RigRenderer
   pools: PrimPools
   phys: PhysDebug
-  /** The entity under inspection. */
+  /** The entity under inspection — the first, and the one every readout and
+   *  overlay is about. */
   id: number
+  /** Every spawned entity, including the extra sizes. */
+  ids: number[]
   /** The def name it was spawned from. */
   def: string
   /** Re-draw at the current state. Nothing here steps the sim — the subject is
@@ -96,10 +120,11 @@ export interface Bench {
  * serialises this the way `Transport.load` does, and for the same reason: two
  * worlds in flight free the same wasm heap twice.
  */
-export async function buildBench(def: string, scene: THREE.Scene): Promise<Bench> {
+export async function buildBench(def: string, scene: THREE.Scene, opts: BenchOpts = {}): Promise<Bench> {
   const pack = studioPack()
   const pools = new PrimPools(scene)
   const rig = new RigRenderer(pools, pack.views)
+  const avatars = opts.avatars === true ? new AvatarSync(scene, pack.views, rig) : null
   const phys = new PhysDebug(scene)
   // The whole reason this tool exists on the collider side: the standing
   // doll's parts are ghosted, so every other tool in the repo skips them.
@@ -114,11 +139,20 @@ export async function buildBench(def: string, scene: THREE.Scene): Promise<Bench
   const rigHidden = new Set<number>()
 
   const seq = new LocalSequencer()
-  const id = seq.spawn(def, [0, liftOf(def), 0], qIdent(), 0)
+  const lift = liftOf(def)
+  const ids: number[] = [seq.spawn(def, [0, lift, 0], qIdent(), 0)]
+  // Extra sizes, laid out to the subject's right with a gap that grows with
+  // the size so a giant does not stand inside its neighbour.
+  let x = 0
+  for (const h of opts.sizes ?? []) {
+    x += SIZE_GAP * Math.max(1, h)
+    ids.push(seq.spawn(def, [x, lift * h, 0], qIdent(), 0, { morph: { height: h } }))
+  }
   // The ONLY step. It exists to create the bodies, not to simulate — after it
   // nothing advances, so the subject stays exactly where its def puts it. One
   // tick of gravity is 1.4 mm and the lift above already clears the floor.
   world.step(seq.drain())
+  const id = ids[0]!
 
   const bench: Bench = {
     world,
@@ -126,17 +160,24 @@ export async function buildBench(def: string, scene: THREE.Scene): Promise<Bench
     pools,
     phys,
     id,
+    ids,
     def,
     draw() {
       // alpha 1, fixed DT: the subject does not move, so there is nothing to
       // interpolate and every frame is the same frame.
       rig.frame(world, 1, DT, undefined, undefined)
+      // AFTER the rig, always: `AvatarSync` retargets the bone transforms the
+      // rig has just written, so running it first drapes the skin over the
+      // previous pose. Same ordering note the stage carries.
+      avatars?.frame(world, DT, null)
       pools.frame(1, world.bodies.values(), DT)
       phys.frame(world, 1)
     },
     setPrims(on) {
-      if (on) rig.hiddenEntities.delete(id)
-      else rig.hiddenEntities.add(id)
+      for (const e of ids) {
+        if (on) rig.hiddenEntities.delete(e)
+        else rig.hiddenEntities.add(e)
+      }
       for (const rec of world.bodies.values()) {
         // Restore to the RIG's baseline, not to visible. `hideParts` is applied
         // once when the rig registers — not per frame — so blanket-unhiding
@@ -153,6 +194,7 @@ export async function buildBench(def: string, scene: THREE.Scene): Promise<Bench
     dispose() {
       for (const rec of world.bodies.values()) pools.remove(rec)
       rig.reset()
+      avatars?.reset()
       world.dispose()
       // …and take the meshes out of the SCENE, not just the pool. The studio
       // switches subject by disposing one bench and booting the next into the

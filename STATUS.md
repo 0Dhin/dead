@@ -91,6 +91,24 @@ that serves an agent: it removes the need to walk a `parent` chain and compose
 quaternions by hand, which is exactly the process that produced ADR 0024's
 wrong mount off correct-looking numbers.
 
+**It is complete now, not just phase 1.** The bench carries prims against
+colliders, the VRM skin over the parts it rides, a size row (ADR 0007 made
+legible in one frame), a weapon's own `WieldSpec` drawn — grip and support as
+oriented triads, the muzzle and its ray, the mount's seat — and the joint cones
+the clip viewer means by *"N past the cone"*. `model/checks.ts` turns three
+prose claims into arithmetic: OBB gaps between neighbouring prims by SAT,
+left/right symmetry, and colliders drawn over the model meant to replace them.
+**The rifle's and the deagle's "every piece seated into its neighbor, no float
+gap" now verifies.** What a check MEANS depends on the rig: on a static one a
+gap is a fault, on a biped it is the design (the pawn's pelvis and thigh
+interpenetrate by 10 cm on purpose, and an idle is not a mirror image).
+
+And there is a headless half — `site/test/model-blueprint.test.ts`, opt-in on
+`MODEL_BLUEPRINT=`, emitting an orthographic SVG plus JSON of any def's
+colliders from node with no GPU. It generalises the truck blueprint, which
+exists because *"the browser was unavailable"*, and it is the answer to
+*headless GPU is SwiftShader and lies*: a picture that is not pixels.
+
 **The rifle has now been looked at by itself, and the ragdoll has been drawn at
 all.** `PhysDebug` gained a `showGhosted` flag — off in the game, on here —
 because the standing doll's 13 parts are all ghosted and with them skipped

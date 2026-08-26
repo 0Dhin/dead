@@ -1,7 +1,9 @@
 # The model tool — what it is for, and what to build
 
-*Phase 1 is BUILT — `/studio/model/`, see [studio.md](studio.md). The rest of
-this remains a plan under review.*
+*BUILT — `/studio/model/` plus a headless emitter. See [studio.md](studio.md)
+for how it works and what it learned. What is left is listed there under "what
+is still owed": the geometry write-back, the drawn rig in the headless
+blueprint, and `hideParts` coverage for a GLB model skin.*
 
 *The original framing follows. The studio's landing page has
 carried a `model` card reading "not built yet — skeletons, prim bones, skin
@@ -273,21 +275,21 @@ it needs to show a doll at all), bone markers and bounds; a readout carrying par
 mass and the largest collider-to-drawn divergence; `studio.inspect()` on the
 console. **Stop here and weapons are inspectable for the first time.**
 
-### Phase 2 — the comparisons
+### Phase 2 — the comparisons ✅ BUILT
 
 What makes it a bench rather than a viewer — the clip viewer's side-by-side
 idiom applied to geometry. Prim against skin with the divergence measured; the
 same body at several sizes (ADR 0007); joint cones drawn, so the clip viewer's
 *"N past the cone"* becomes something you can see.
 
-### Phase 3 — the weapon bench
+### Phase 3 — the weapon bench ✅ BUILT
 
 The `WieldSpec` made visible: sockets as oriented frames, the mount's seat and
 blade, the muzzle ray, the viewmodel against a camera frustum, and the
 `bolt`/`knob`/`mag` bones on a scrub — so their motion has somewhere to be
 judged the day it exists.
 
-### The headless track — can run first, or in parallel
+### The headless track ✅ BUILT
 
 Independent of the page, and cheaper: the blueprint emitter for characters and
 weapons, the facts JSON, and the checks from §C as they are discovered. It rides

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { Bench } from './bench'
 import { benchBounds } from './bench'
+import { runChecks, type Checks } from './checks'
 
 /**
  * THE FACTS API — the composed truth about a def, as data.
@@ -42,8 +43,15 @@ export interface PartFacts {
 export interface BoneFacts {
   name: string
   kind: string
-  /** WORLD position of the drawn bone's geometry centre — the number that is
-   *  expensive to derive by hand and cheap to read here. */
+  /**
+   * WORLD position of the drawn bone's GEOMETRY CENTRE — pivot composed down
+   * the parent chain, then the bone's own `offset` applied through it.
+   *
+   * The number that is expensive to derive by hand and cheap to read here,
+   * and the one it is easy to get subtly wrong: `boneWorldOf` alone gives the
+   * PIVOT, which for the rifle's magazine baseplate is 5.7 cm from where the
+   * prim is actually drawn.
+   */
   pos: [number, number, number]
   parent?: string
 }
@@ -77,6 +85,8 @@ export interface ModelFacts {
    * `entity.ts` and drawn nowhere, which is what this row is for.
    */
   wield?: Record<string, unknown>
+  /** The eye-tests as arithmetic. See `checks.ts`. */
+  checks: Checks
 }
 
 export function inspect(bench: Bench): ModelFacts {
@@ -116,8 +126,13 @@ export function inspect(bench: Bench): ModelFacts {
   const centre = new THREE.Vector3()
   let worst: { max: number; bone: string } | null = null
   for (const [name, m] of worlds ?? []) {
-    centre.setFromMatrixPosition(m)
     const bone = rigDef?.bones?.[name]
+    // The GEOMETRY centre, not the pivot. `boneWorldOf` hands back the pivot's
+    // world matrix and the drawn prim sits at the bone's `offset` through it —
+    // which for a rifle's magazine baseplate is 5.7 cm away, i.e. the whole
+    // question of whether two pieces are seated together.
+    const off = (bone as { offset?: number[] } | undefined)?.offset
+    centre.set(off?.[0] ?? 0, off?.[1] ?? 0, off?.[2] ?? 0).applyMatrix4(m)
     bones.push({
       name,
       kind: (bone?.geom as { kind?: string } | undefined)?.kind ?? 'unknown',
@@ -146,6 +161,7 @@ export function inspect(bench: Bench): ModelFacts {
     bounds: { min: v3(box.min), max: v3(box.max), size: v3(size) },
     mass: r(mass),
     divergence: worst,
+    checks: runChecks(bench),
   }
   const wieldable = ent?.def?.wieldable
   if (wieldable) facts.wield = wieldable as unknown as Record<string, unknown>
