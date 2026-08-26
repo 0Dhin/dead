@@ -39,8 +39,19 @@ game's `THREAT`, caught by the new test on its first run.
 included `studio/**`, so none of it ever was; bringing it under the gate needed
 `vite/client` types and turned up a real pre-existing error.
 
-No sim code was touched anywhere in this work — the CONTENT stamp is unchanged
-and the goldens never moved.
+**A review pass then found the rule had a hole in it.** The checker matched CSS
+colour syntax, and three.js takes `0xRRGGBB` — so the clip viewer's skeleton and
+doll had gone on wearing that same amber, and the over-limit tint had gone on
+being a second red, in the 3D lane, beside the caption whose copy of the bug had
+just been fixed. `shared/palette.ts` now DERIVES the preview's colours by
+importing the tokens (TypeScript can, where CSS cannot), the figure is
+achromatic, and the fault tint is the only chroma in the frame. The same pass
+found the drift guard was checking presence rather than name-to-value pairing —
+swapping two definitions kept it green while the studio rendered inverted.
+
+Only `content/ui/tokens.view.ts` moved on the content side, and only to export
+two font stacks and let the palette import four inks. No sim code was touched —
+the CONTENT stamp is unchanged and the goldens never moved.
 
 ---
 

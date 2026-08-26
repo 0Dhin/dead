@@ -1,6 +1,6 @@
 import type { Q4 } from '@schizo/engine'
 import { clipBone, clipBones, clipRoot, type Clip } from '../../../content/clips/sample'
-import { Orbit, bootView } from '../shared/scene'
+import { MAX_DT, Orbit, bootView } from '../shared/scene'
 import { retargetToDoll, emptyPose } from '../../../content/clips/retarget'
 import { loadBank, hasSurvey, restPose, type BankEntry } from './bank'
 import { buildSkeleton } from './skeleton'
@@ -11,12 +11,11 @@ import {
   bindKeys,
   button,
   chrome,
+  crumb,
   filterField,
   hint,
-  homeLink,
   pick,
   readout,
-  sep,
   spacer,
   tag,
   timeline,
@@ -68,6 +67,9 @@ const bank = loadBank()
 // purpose. The question the retarget raises is never "does this look right"
 // in isolation; it is "does this match what the animator made". That is a
 // comparison, and a toggle makes the reader hold one of the two in memory.
+/** Half the gap between the two lanes, in metres. Wide enough that the two
+ *  figures never overlap at the widest pose in the bank (a jump, arms out),
+ *  tight enough that both stay in frame at the default orbit. */
 const SPLIT = 0.62
 const skel = buildSkeleton(restPose)
 skel.root.position.x = -SPLIT
@@ -92,6 +94,10 @@ let applyRoot = bool(boot, 'root', false)
 let showRest = bool(boot, 'rest', false)
 let needle = str(boot, 'filter', '')
 
+/** Rate for a clip that declares no duration. Nothing in the shipped bank
+ *  does; this only stops a malformed table dividing by zero. */
+const FALLBACK_FPS = 30
+
 /** Reused across every bone every frame — this runs at 60 Hz over ~22 bones. */
 const q: Q4 = [0, 0, 0, 1]
 
@@ -104,9 +110,6 @@ const q: Q4 = [0, 0, 0, 1]
 const player: Player = {
   get playing() {
     return playing
-  },
-  set playing(v: boolean) {
-    playing = v
   },
   toggle() {
     playing = !playing
@@ -143,21 +146,19 @@ const player: Player = {
   set loop(v: boolean) {
     looping = v
   },
-  /** Step through the list as SHOWN, so ↑/↓ agrees with the filter. */
+  /** Steps the list as SHOWN, so ↑/↓ agrees with the filter. */
   subject(d) {
-    const shown = clipPick.values
-    const i = shown.indexOf(current.name)
-    const next = shown[(i + d + shown.length) % shown.length]
+    const next = clipPick.step(current.name, d)
     if (next !== undefined) select(next)
   },
 }
 
 // --- The chrome -----------------------------------------------------------
 
-const clipPick = pick('Clip', (name) => select(name))
+const clipPick = pick('Clip', (name) => select(name), { subject: true })
 const badge = tag('shipped', true)
 const bar = timeline((pos) => player.seek(pos))
-const cluster = transportCluster(player, { ends: false })
+const cluster = transportCluster(player)
 const read = readout()
 
 const rootBtn = button(
@@ -191,22 +192,12 @@ const filter = filterField('filter…', (v) => {
 })
 filter.value = needle
 
+// The same three bands as the anim editor, which is most of what makes the
+// two tools read as one family.
 chrome(
-  toolbar(
-    homeLink(),
-    filter,
-    clipPick.node,
-    badge,
-    sep(),
-    ...cluster.nodes,
-    sep(),
-    rootBtn.node,
-    restBtn.node,
-    spacer(),
-    hint('drag to orbit · wheel to zoom', ...KEY_HINT),
-  ),
+  toolbar(crumb('clip'), clipPick.node, badge.node, filter.node, spacer(), rootBtn.node, restBtn.node),
   toolbar(bar.node),
-  read.node,
+  toolbar(cluster.node, read.node, spacer(), hint(...KEY_HINT)),
 )
 
 bindKeys(player)
@@ -236,10 +227,10 @@ function select(name: string): void {
   current = next
   frame = 0
   clipPick.value = name
-  badge.textContent = next.shipped ? 'shipped' : 'survey only'
   // Ink and weight, never a hue: a green "shipped" beside an amber "survey"
   // would be two accents fighting the one colour the palette protects.
-  badge.className = next.shipped ? 'tag on' : 'tag'
+  badge.label = next.shipped ? 'shipped' : 'survey only'
+  badge.on = next.shipped
 }
 
 // --- The pose. Every bone every frame: the clip's value if it animates that
@@ -325,11 +316,11 @@ if (frame > 0) playing = false
 // apparent speed, which is exactly the judgement this tool exists to support.
 let last = performance.now()
 const tick = (now: number): void => {
-  const dt = Math.min(0.1, (now - last) / 1000)
+  const dt = Math.min(MAX_DT, (now - last) / 1000)
   last = now
   if (playing) {
     const c = current.clip
-    const fps = c.duration > 0 ? (c.frames - 1) / c.duration : 30
+    const fps = c.duration > 0 ? (c.frames - 1) / c.duration : FALLBACK_FPS
     frame += dt * fps * speed
     if (frame >= c.frames - 1) {
       if (looping) frame -= c.frames - 1

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { SCENARIOS } from '@schizo/stage'
-import { Orbit, bootView } from '../shared/scene'
+import { MAX_DT, Orbit, bootView } from '../shared/scene'
 import { mountKeys } from './keys'
 import { GROUPS, Transport } from '../shared/transport'
 import { el } from '../shared/dom'
@@ -10,12 +10,11 @@ import {
   bindKeys,
   button,
   chrome,
+  crumb,
   filterField,
   hint,
-  homeLink,
   pick,
   readout,
-  sep,
   spacer,
   timeline,
   toolbar,
@@ -48,7 +47,26 @@ import {
 /** getup.ts's CLIPS, in order. */
 const CLIP_NAMES = ['prone→knees', 'supine→seated', 'side→seated', 'knees→stand', 'seated→stand']
 const PHASES = ['AIR', 'TUMBLE', 'SETTLED', 'ENTRY', 'RISE', 'DEAD']
-/** Eye height above the body centre — the game's own `camEyeH`. */
+/** The two phases that are actually playing a get-up clip, so the clip name
+ *  and its progress are worth printing. Named because `phase === 3 || 4` asks
+ *  a reader to count positions in the array above. */
+const PLAYING_A_CLIP = [PHASES.indexOf('ENTRY'), PHASES.indexOf('RISE')]
+/** `doll.mode` when the body is a ragdoll rather than driven. */
+const DOLL_MODE_RAGDOLL = 1
+/**
+ * Eye height above the BODY CENTRE, in metres.
+ *
+ * Not `camEyeH` itself, which the game derives from `pawnOpts.eyeHeight`
+ * (1.6 m, measured from the FEET) — this is that minus the canonical body
+ * centre. An earlier comment here called it "the game's own camEyeH", which
+ * asserted a shared definition that has never existed: this is the third
+ * hand-typed copy of the number, after the game's and
+ * `site/test/first-person.test.ts`'s.
+ *
+ * It is also unscaled, so it is only right for a canonical-sized body
+ * (ADR 0007). Both are fine for a tool that stages one pawn; neither is fine
+ * to forget, so they are written down rather than implied.
+ */
 const FP_EYE_H = 0.7
 
 /** Where the last page load left off — see `../shared/url.ts` for why. */
@@ -85,9 +103,6 @@ const player: Player = {
   get playing() {
     return transport.playing
   },
-  set playing(v: boolean) {
-    transport.playing = v
-  },
   toggle() {
     transport.playing = !transport.playing
   },
@@ -121,18 +136,18 @@ const player: Player = {
   set loop(v: boolean) {
     transport.looping = v
   },
+  /** Steps the list as SHOWN, so ↑/↓ agrees with the filter. */
   subject(d) {
-    const listed = scenarioPick.values
-    const i = listed.indexOf(transport.scenario.name)
-    const next = listed[(i + d + listed.length) % listed.length]
-    if (next !== undefined) scenarioPick.value = next
-    if (next !== undefined) void transport.load(next)
+    const next = scenarioPick.step(transport.scenario.name, d)
+    if (next === undefined) return
+    scenarioPick.value = next
+    void transport.load(next)
   },
 }
 
 // --- The chrome -----------------------------------------------------------
 
-const scenarioPick = pick('Scenario', (name) => void transport.load(name))
+const scenarioPick = pick('Scenario', (name) => void transport.load(name), { subject: true })
 
 /** The scenario list, narrowed. The clip viewer has had a filter since it was
  *  written and the anim editor never did — 30 scenarios is past the point
@@ -159,8 +174,27 @@ const listed = fillList()
 // A `?scenario=` from the URL wins over the list's own first entry, so a
 // reload after an edit lands on the scenario being worked on.
 const wanted = str(boot, 'scenario', listed)
-const booted = SCENARIOS.some((sc) => sc.name === wanted) ? wanted : listed
+const named = SCENARIOS.find((sc) => sc.name === wanted)
+// A named scenario WINS OVER the filter, and drops it. `?scenario=X&filter=y`
+// where y does not match X used to leave the picker blank while the tool
+// showed X — and a filter matching nothing at all left `booted` empty, so
+// nothing loaded and clearing the filter could not recover it (the fallback
+// equalled the constructor's default, so no load fired).
+const booted = named?.name ?? listed
+if (named !== undefined && !scenarioPick.values.includes(named.name)) {
+  needle = ''
+  filter.value = ''
+  fillList()
+}
 scenarioPick.value = booted
+
+// BEFORE the cluster is built: `transportCluster` reads `player.speed` and
+// `player.loop` once, to set its dropdown and its latch. Restoring them after
+// meant a reload at ¼× showed "1×" and a reload with looping off showed the
+// loop button lit — and because the latch was wrong, turning looping back on
+// took two clicks.
+transport.speed = num(boot, 'speed', 1)
+transport.looping = bool(boot, 'loop', true)
 
 const cluster = transportCluster(player)
 
@@ -206,22 +240,12 @@ const avatarsBtn = button(
 
 const read = readout()
 
+// Three bands, and the order is the question a reader asks in:
+//   what am I looking at · where am I in it · how do I move, and what is true
 chrome(
-  toolbar(
-    homeLink(),
-    filter,
-    scenarioPick.node,
-    sep(),
-    ...cluster.nodes,
-    sep(),
-    keysBtn.node,
-    followBtn.node,
-    avatarsBtn.node,
-    spacer(),
-    hint('drag to orbit · wheel to zoom', ...KEY_HINT),
-  ),
+  toolbar(crumb('anim'), scenarioPick.node, filter.node, spacer(), keysBtn.node, followBtn.node, avatarsBtn.node),
   toolbar(bar.node),
-  read.node,
+  toolbar(cluster.node, read.node, spacer(), hint(...KEY_HINT)),
   keysPanel,
 )
 
@@ -256,12 +280,12 @@ const fields = (): Field[] => {
   }
   const d = st?.doll
   if (d) {
-    if (d.mode === 1 && d.bh) {
+    if (d.mode === DOLL_MODE_RAGDOLL && d.bh) {
       // Which get-up clip is playing is the single most useful number when
       // looking at a knockdown: the whole design is that a supine landing and
       // a prone one play DIFFERENT motions.
       out.push({ label: 'ragdoll', value: PHASES[d.bh.phase] ?? String(d.bh.phase) })
-      if (d.bh.phase === 3 || d.bh.phase === 4) {
+      if (PLAYING_A_CLIP.includes(d.bh.phase)) {
         out.push({
           label: 'clip',
           value: `${CLIP_NAMES[d.bh.clip] ?? d.bh.clip}${d.bh.mirror ? ' ↔' : ''}`,
@@ -283,15 +307,31 @@ const fields = (): Field[] => {
 // The key editor. Edits mutate the live tables, so a re-scrub to the current
 // tick shows the change with no reload — which is the loop the studio exists
 // for (docs/getup.md §8.3: ~500 numbers, previously authored blind).
+/**
+ * Re-scrub after a key edit, at most once per rendered frame.
+ *
+ * A seek here is reset-and-replay of a whole physics world, and `Transport`'s
+ * own coalescing does not help: `stepTo` finishes inside its own microtask
+ * drain, so the next pointer event always finds the queue empty and starts a
+ * fresh replay. Sweeping a field at tick 800 therefore rebuilt a Rapier world
+ * and ran 800 steps PER POINTERMOVE, and the tab locked for the length of the
+ * drag — on the gesture added specifically to make sweeping cheap.
+ *
+ * One rAF is the right grain: it is the rate the result can actually be seen
+ * at, and it collapses a drag's worth of events into one replay per frame.
+ */
+let reseek = 0
 mountKeys(keysPanel, () => {
-  if (!transport.playing) void transport.seek(transport.tick)
+  if (transport.playing || reseek !== 0) return
+  reseek = requestAnimationFrame(() => {
+    reseek = 0
+    if (!transport.playing) void transport.seek(transport.tick)
+  })
 })
 
 // The pick chose it (or the URL did), and it does not fire its own onChange —
 // so this is the ONE load at boot rather than a second one racing the picker's.
 await transport.load(booted)
-transport.speed = num(boot, 'speed', 1)
-transport.looping = bool(boot, 'loop', true)
 // The tick the last page load was parked on. This is the whole point of the
 // URL: edit a pose table, save, and vite's reload lands you back on the frame
 // you were judging rather than at the top of the first scenario.
@@ -337,7 +377,7 @@ transport.onStep = () => {
 // of them a wall-clock frame is worth, which is what the speed control is.
 let last = performance.now()
 const frame = (now: number): void => {
-  const dt = Math.min(0.1, (now - last) / 1000)
+  const dt = Math.min(MAX_DT, (now - last) / 1000)
   last = now
   transport.advance(dt)
   // A skin binds asynchronously and the stage only advances while playing, so

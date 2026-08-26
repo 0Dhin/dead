@@ -45,10 +45,21 @@ const FIELDS: readonly [keyof GetupKey & string, number, number][] = [
 
 const NAMES = ['prone→knees', 'supine→seated', 'side→seated', 'knees→stand', 'seated→stand']
 
+/**
+ * Decimals kept when a value is written back or swept.
+ *
+ * Three is what the authored tables in `getup.ts` carry, so a value that has
+ * been through the editor diffs against one that has not. The sweep rounds to
+ * the same place for the same reason — if the two disagreed, `copy TS` would
+ * emit a number the tool was not actually simulating.
+ */
+const DECIMALS = 3
+const round = (v: number): number => Math.round(v * 10 ** DECIMALS) / 10 ** DECIMALS
+
 /** Re-emit a clip's keys as pasteable TypeScript. Poses are left as-is —
  *  they are quaternions and this editor does not touch them. */
 function toSource(clip: GetupClip): string {
-  const num = (v: number): string => String(Math.round(v * 1000) / 1000)
+  const num = (v: number): string => String(round(v))
   const body = clip.keys
     .map((k) => `    { p: ${num(k.p)}, ${FIELDS.map(([f]) => `${f}: ${num(k[f] as number)}`).join(', ')} },`)
     .join('\n')
@@ -74,6 +85,10 @@ function toSource(clip: GetupClip): string {
  * end; short enough to cross in one motion without lifting.
  */
 const SWEEP_PX = 260
+
+/** How long the copy button says "copied". Long enough to read without
+ *  looking for it, short enough not to outlast the paste. */
+const COPY_FLASH_MS = 1200
 
 function sweep(
   handle: HTMLElement,
@@ -123,7 +138,7 @@ export function mountKeys(root: HTMLElement, onEdit: () => void): void {
       copy.label = 'copied'
       setTimeout(() => {
         copy.label = 'copy TS'
-      }, 1200)
+      }, COPY_FLASH_MS)
     },
     { title: 'Copy these keys as TypeScript, to paste over the clip in getup.ts' },
   )
@@ -149,8 +164,8 @@ export function mountKeys(root: HTMLElement, onEdit: () => void): void {
               },
             })
             const set = (v: number): void => {
-              const clamped = Math.max(lo, Math.min(hi, v))
-              input.value = String(Math.round(clamped * 1000) / 1000)
+              const clamped = round(Math.max(lo, Math.min(hi, v)))
+              input.value = String(clamped)
               // Mutating the live table — see the header.
               ;(k as unknown as Record<string, number>)[field] = clamped
               onEdit()
@@ -158,8 +173,12 @@ export function mountKeys(root: HTMLElement, onEdit: () => void): void {
             input.addEventListener('input', () => {
               const v = Number(input.value)
               if (!Number.isFinite(v)) return
-              ;(k as unknown as Record<string, number>)[field] = v
-              onEdit()
+              // Through the same clamp the sweep uses. `min`/`max` on a number
+              // input do not stop a TYPED value, so `root: 5` (declared 0..1)
+              // used to reach the live table and then come back out of
+              // `copy TS` for pasting into getup.ts — while the next sweep on
+              // that field silently snapped it to 1.
+              set(v)
             })
             const caption = el('span', { class: 'label sweep', text: field })
             sweep(caption, () => Number(k[field]), set, lo, hi)

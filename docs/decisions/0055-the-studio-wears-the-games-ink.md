@@ -84,12 +84,25 @@ has needs a HUD does not. Four rules decide what transfers.
 
 **The stylesheet is a pinned COPY, and a test is what makes that safe.** CSS
 cannot import TypeScript, so `site/studio/shared/theme.css` restates the token
-values as `:root` custom properties. `site/test/studio-theme.test.ts` then
-asserts three things: every colour literal in `theme.css` equals a value
-`tokens.view.ts` exports, no colour literal appears anywhere else under
-`site/studio/`, and no studio HTML file carries a `<style>` block. That is the
-same idiom the repo already uses for the CONTENT stamp — a copy that cannot
-drift quietly, with the checker naming the value to re-paste.
+values as `:root` custom properties. `site/test/studio-theme.test.ts` holds
+the copy honest in both directions — every colour in `theme.css` is a token
+value, and every token is carried by the CSS property NAMED for it (pairing,
+not mere presence: a list of values alone cannot tell an inverted palette from
+a correct one). It also forbids a colour literal anywhere else under
+`site/studio/`, forbids a page-local `<style>` block, and requires every page
+to link the theme. Same idiom as the CONTENT stamp — a copy that cannot drift
+quietly, with the checker naming the value to re-paste.
+
+**The 3D lane is derived, not copied.** Anything drawn in the scene rather
+than in the chrome takes its colours from `site/studio/shared/palette.ts`,
+which IMPORTS the tokens — TypeScript can reach them where CSS cannot, so
+there is nothing to keep in step. That file exists because the rule above
+missed an entire domain on its first pass: the test matched CSS spellings, and
+three.js takes `0xRRGGBB`, so the skeleton and the doll went on wearing the
+amber this ADR had just declared dead, and the over-limit tint went on being a
+different red from `THREAT` — the exact defect the same commit removed from
+the readout caption beside it. The preview is achromatic now, which is what
+lets the one fault colour be the only chroma in the frame.
 
 **One `Player` interface is what the chrome binds.** The two tools scrub
 genuinely different things — the anim editor advances a sim tick through
@@ -138,8 +151,9 @@ signal the game's whole palette is arranged to protect.
   to one appears in both. This is a feature that reads as a constraint the
   first time a tool wants a key the other should not have — and the answer
   then is a tool-local binding on top of the shared map, not a second map.
-- **The amber accent is gone from the repo entirely.** Nothing in the studio
-  carries chroma except a warning.
+- **The amber accent is gone from the repo entirely** — including the 3D
+  preview, which survived the first pass because the checker only understood
+  CSS colour syntax. Nothing in the studio carries chroma except a fault.
 - **A third tool is now cheap.** The model editor card has said "not built
   yet" since the studio existed; after this it is a shell, a `Player` and a
   scene, with the chrome free.

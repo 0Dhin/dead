@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { RestBone } from '../../../content/clips/sample'
+import { PREVIEW } from '../shared/palette'
 
 /**
  * THE SOURCE SKELETON, drawn from the bake's rest table.
@@ -22,9 +23,9 @@ import type { RestBone } from '../../../content/clips/sample'
  * own; it gets a small marker so it is visible without inventing a limb.
  */
 
-const BONE_COLOR = 0x6f8fa3
-const SPINE_COLOR = 0xe8b563
-const LEAF_COLOR = 0x4b7c93
+const BONE_COLOR = PREVIEW.secondary
+const SPINE_COLOR = PREVIEW.primary
+const LEAF_COLOR = PREVIEW.tertiary
 /** Bones that read as the body's centre line, coloured apart so orientation is
  *  legible at a glance — the difference between a clip facing you and one
  *  facing away is otherwise a guess. */

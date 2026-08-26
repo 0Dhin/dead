@@ -19,9 +19,9 @@
  * decide what to do about it.
  */
 
-/** What a tool wants remembered. Values are stringified; `undefined` and
- *  empty strings drop the key rather than writing `?filter=`. */
-export type UrlState = Record<string, string | number | boolean | undefined>
+/** What a tool wants remembered. Values are stringified; `undefined`, `''`
+ *  and `false` drop the key rather than writing `?filter=` or `?rest=0`. */
+type UrlState = Record<string, string | number | boolean | undefined>
 
 /** Read the current query string. */
 export function read(): URLSearchParams {
@@ -90,7 +90,19 @@ export function write(state: UrlState): void {
     params.set(k, typeof v === 'boolean' ? '1' : String(v))
   }
   const query = params.toString()
-  if (query === last) return
+  if (query === last) {
+    // Back to what is already written — cancel anything queued, or the timer
+    // would later "restore" a state the tool has since left. Sequence: pause
+    // on tick 300, press → then ← inside half a second, save a pose table.
+    // Vite reloads and the page comes back on 301, because the queued write
+    // for 301 fired after the return to 300 was swallowed here.
+    pending = null
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+    return
+  }
 
   const now = performance.now()
   const wait = MIN_MS - (now - at)

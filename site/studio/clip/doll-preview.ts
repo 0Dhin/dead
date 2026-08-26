@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { qToRotVec } from '@schizo/engine'
 import { dollJoints, dollParts } from '@schizo/body'
 import type { Pose } from '@schizo/body'
+import { PREVIEW } from '../shared/palette'
 
 /**
  * THE COMMANDED POSE, drawn on the doll's own anatomy.
@@ -37,12 +38,12 @@ import type { Pose } from '@schizo/body'
 const HINGE_AXIS = new THREE.Vector3(1, 0, 0)
 
 const REGION_COLOR: Record<string, number> = {
-  pelvis: 0xe8b563,
-  torso: 0xe8b563,
-  head: 0xe8b563,
+  pelvis: PREVIEW.primary,
+  torso: PREVIEW.primary,
+  head: PREVIEW.primary,
 }
-const LIMB_COLOR = 0x6f8fa3
-const SHIN_COLOR = 0x4b7c93
+const LIMB_COLOR = PREVIEW.secondary
+const SHIN_COLOR = PREVIEW.tertiary
 
 /**
  * Parts whose joint is commanded OUTSIDE its anatomical cone are tinted.
@@ -58,7 +59,7 @@ const SHIN_COLOR = 0x4b7c93
  * asking — "is the retarget wrong" and "will the doll do this" — and they have
  * completely different answers.
  */
-const OVER_LIMIT_COLOR = 0xd4553f
+const OVER_LIMIT_COLOR = PREVIEW.fault
 
 export interface DollPreview {
   root: THREE.Object3D
@@ -157,7 +158,7 @@ export function buildDollPreview(): DollPreview {
     const part = childOf.get(joint)
     if (part === undefined) return
     const m = (nodes.get(part)?.children[0] as THREE.Mesh | undefined)?.material as THREE.MeshStandardMaterial | undefined
-    m?.color.setHex(exceeded ? OVER_LIMIT_COLOR : (baseColor.get(part) ?? 0xffffff))
+    m?.color.setHex(exceeded ? OVER_LIMIT_COLOR : (baseColor.get(part) ?? PREVIEW.primary))
   }
 
   const setBall = (joint: string, v: readonly number[]): void => {

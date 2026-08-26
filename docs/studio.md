@@ -53,10 +53,11 @@ site/studio/
 ├── index.html            the landing page — three cards, no script
 ├── shared/
 │   ├── theme.css         ALL studio style. The tokens, pinned.
+│   ├── palette.ts        the 3D lane's colours. The tokens, IMPORTED.
 │   ├── dom.ts            $, el, fill — the DOM helpers, once
 │   ├── chrome.ts         the widgets, the Player contract, the keyboard map
 │   ├── url.ts            the address bar as the tool's state
-│   ├── scene.ts          the staged content pack + the Orbit camera
+│   ├── scene.ts          the staged content pack, the Orbit camera, MAX_DT
 │   └── transport.ts      the reset-and-replay scrub model, and GROUPS
 ├── anim/
 │   ├── index.html        a mount point: <div id="app"> and a module script
@@ -84,12 +85,21 @@ CSS custom property. CSS cannot import TypeScript, so it is a copy — and
 `site/test/studio-theme.test.ts` is what makes that safe. It asserts:
 
 - every colour literal in `theme.css` is a value the tokens export;
-- every token colour appears in `theme.css` (so the copy cannot go stale);
-- **no colour literal exists anywhere else under `site/studio/`**;
+- every token is carried by the CSS property NAMED for it — the pairing, not
+  just the presence, because swapping two definitions leaves every literal in
+  the file while the studio renders inverted;
+- **no colour literal exists anywhere else under `site/studio/`** — in CSS
+  spelling *or* three.js `0xRRGGBB`, which is the one that got away first time;
 - no studio page carries a `<style>` block, and every page links the theme.
 
-**So: never type a colour into a studio file.** Use a `theme.css` class or a
-`var(--token)`. If the game's tokens move, the test goes red and names the
+The scans strip comments first: these rules are about what the code does, and
+prose about a rule is not a breach of it. (It failed twice on its own
+documentation before that.)
+
+**So: never type a colour into a studio file.** For chrome use a `theme.css`
+class or a `var(--token)`; for anything drawn in the 3D scene use
+`shared/palette.ts`, which imports the tokens directly and so needs no pinning
+at all. If the game's tokens move, the test goes red and names the
 value to re-paste — the same idiom as the CONTENT stamp.
 
 The dialect, in one line each (ADR 0055 has the reasoning):
@@ -114,7 +124,7 @@ colour form at all.
 
 ```ts
 export interface Player {
-  playing: boolean
+  readonly playing: boolean   // the chrome asks; it never sets
   toggle(): void
   pause(): void
   step(d: 1 | -1): void
@@ -143,28 +153,45 @@ genuinely owns state a caller cannot see:
 
 | | |
 |---|---|
-| `toolbar(...)` · `sep()` · `spacer()` · `homeLink()` | assembly |
-| `button(label, onClick, opts)` | plain or latching (`toggle: true`) |
-| `pick(title, onChange)` | a grouped `<select>`; `set()` returns the selection and **does not** fire `onChange` |
+| `chrome(...rows)` · `toolbar(...)` · `spacer()` | assembly — `chrome` mounts the bar into `#app` |
+| `crumb(here)` | `STUDIO ▸ ANIM` — where you are, and the way back |
+| `button(label, onClick, opts)` | plain or latching (`toggle: true`); a `glyph` button takes its accessible name from its `title` |
+| `pick(title, onChange, opts)` | a grouped `<select>`; `opts.subject` makes it the big one. `set()` returns the selection and **does not** fire `onChange`; `step()` walks the list as shown |
 | `filterField(placeholder, onInput)` | narrows a list |
-| `timeline(onSeek)` | the scrub bar, its playhead, its beats |
-| `transport(player, opts)` | the transport cluster + speed + loop, wired |
+| `timeline(onSeek)` | the scrub bar, its playhead, its beats — a `role="slider"` |
+| `transport(player)` | the transport cluster + speed + loop, wired |
 | `readout()` | label-over-value instruments; `warn: true` renders in threat |
-| `hint(text, ...keys)` · `tag(label, on)` | legends and one-word states |
-| `chrome(...rows)` | mounts the bar into `#app` |
+| `hint(...keys)` · `tag(label, on)` | the keyboard legend, and a one-word state |
 
-**If one of these starts wanting a lifecycle, a diff or a store, it is trying
-to become a framework — stop.** That is the altitude ADR 0055 fixes.
+**If one of these starts wanting a general diff over arbitrary trees, a
+lifecycle or a store, it is trying to become a framework — stop.** That is the
+altitude ADR 0055 fixes. (Three widgets do memoise their own single painted
+value — the readout, the timeline and the transport all skip a DOM write when
+nothing visible changed. That is a widget knowing what it last drew, which is
+not the same thing and is worth having at 60 Hz.)
 
-Two details that look arbitrary and are not. `pick.set()` deliberately does not
-fire its `onChange`: filling a list is not a human choosing from it, and a
-`set` that fired made the anim editor load its first scenario twice at boot —
-two `Transport.load` calls in flight, both disposing the same wasm world, which
-is the double-free `transport.ts` documents. And the timeline is divs rather
-than `<input type=range>`, because a range input cannot carry beat marks inside
-its own track; the old tool drew a second layer over one and the two disagreed
-about the ends, a range thumb being inset by half its width where the beat
-layer was not.
+Three details that look arbitrary and are not.
+
+`pick.set()` deliberately does not fire its `onChange`: filling a list is not a
+human choosing from it, and a `set` that fired made the anim editor load its
+first scenario twice at boot. `Transport.load` serialises for the same reason —
+the chrome mounts and binds keys before the first load resolves, so a ↓ pressed
+during boot used to put two stage builds in flight, which either double-frees
+one wasm world or leaves two stages drawn over each other with only one tracked.
+
+The timeline is divs rather than `<input type=range>`, because a range input
+cannot carry beat marks inside its own track; the old tool drew a second layer
+over one and the two disagreed about the ends, a range thumb being inset by half
+its width where the beat layer was not.
+
+**Scrubbing costs one full reset-and-replay per pointer event, deliberately.**
+`Transport.seek`'s queue only absorbs a request that arrives while a replay is
+genuinely in flight, and a replay finishes inside its own microtask drain — so
+nothing coalesces a drag, and the comment that used to claim otherwise was
+wrong. It is left that way because the whole value of scrubbing is that the
+frame under the cursor is the frame on screen. Where that cost is *not* worth
+paying — the key editor's sweep, which is not asking to see every intermediate
+tick — the caller coalesces to one seek per rendered frame.
 
 ## Recipes
 
@@ -222,7 +249,8 @@ writer that bypasses it.
 
 The favour phases 0–3 did for the model editor:
 
-1. `site/studio/newtool/index.html` — copy `anim/index.html`; it is eight lines.
+1. `site/studio/newtool/index.html` — copy `anim/index.html`; it is a head, a
+   `<div id="app">` and a script tag.
 2. `newtool/main.ts` — `bootView()`, an `Orbit`, a `Player` over whatever it
    scrubs, then `chrome(toolbar(...), toolbar(bar.node), read.node)` and
    `bindKeys(player)`.
@@ -245,6 +273,11 @@ stylesheet.
 ## What is still owed
 
 - **The model editor.** The third card still says "not built".
+- **The transport glyph cell width** (`2rem`) and the `--tl-*` timeline block
+  are the studio's own numbers rather than token-derived ones, because the
+  tokens have no opinion about control geometry. Same for the line-heights
+  throughout `theme.css`: `tokens.view.ts` carries size, weight and tracking
+  but no leading, since canvas has none to carry.
 - **`SWEEP_PX = 260`** — how far a drag on a key-editor field name travels to
   cross the field's whole range — is a guess that has never been held by a real
   hand. So is the 500 ms URL window, as a *feel* rather than as a measurement.

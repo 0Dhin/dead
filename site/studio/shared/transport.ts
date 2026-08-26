@@ -36,6 +36,25 @@ export class Transport {
   private seeking = false
   private queued: number | null = null
   /**
+   * Loads serialise too, and for a worse reason than seeks do.
+   *
+   * `seek` was guarded from the day the key editor started seeking on every
+   * keystroke; `load` never was, because until the chrome rewrite the only way
+   * to fire one was the picker, and a human cannot pick twice in a microtask.
+   * Arrow-key subject stepping and a filter that adopts a fallback are two new
+   * call sites that can.
+   *
+   * The window that matters is BOOT: the chrome mounts and binds keys before
+   * the first `load` resolves, and that first one does the real wasm fetch. So
+   * a reload followed immediately by ↓ — or by a keystroke in the filter — put
+   * two builds in flight. Both read `this.stage` before either assigned it: if
+   * it was set, both dispose the same wasm world (the `free()` crash this
+   * class already documents); if it was null, both build, and the scene keeps
+   * TWO stages with only the last one tracked — a second ragdoll drawn over
+   * the first, its Rapier world never freed.
+   */
+  private loading = false
+  /**
    * Bind VRM skins, as the game does.
    *
    * A REBUILD, not a per-frame flag: `AvatarSync` is constructed with the
@@ -59,13 +78,28 @@ export class Transport {
   async load(name: string): Promise<void> {
     const next = SCENARIOS.find((s) => s.name === name)
     if (!next) return
-    // Never dispose a stage that a seek is still replaying into.
-    while (this.seeking) await new Promise((r) => setTimeout(r, 0))
-    this.stage?.dispose()
-    this.scenario = next
-    this.stage = await buildStage(next, this.scene, studioPack(), { avatars: this.avatars })
-    this.tick = 0
-    this.acc = 0
+    // Never dispose a stage that a seek is still replaying into, and never
+    // start a second build while one is in flight — see `loading`.
+    while (this.seeking || this.loading) await new Promise((r) => setTimeout(r, 0))
+    // No "already loaded, skip it" shortcut here: reloading the SAME scenario
+    // is exactly what the avatars toggle does to rebuild with skins bound, so
+    // an identity check would silently make that button do nothing.
+    this.loading = true
+    try {
+      this.stage?.dispose()
+      // Null it across the await. `dispose()` frees the wasm world but leaves
+      // the field set, so every `if (!this.stage)` guard in this file would
+      // wave a freed stage through — `advance` would step it, `seek` would
+      // reset it. Nothing yields inside `buildStage` today, so that window
+      // holds no frame; it is one lazy import away from not holding.
+      this.stage = null
+      this.scenario = next
+      this.tick = 0
+      this.acc = 0
+      this.stage = await buildStage(next, this.scene, studioPack(), { avatars: this.avatars })
+    } finally {
+      this.loading = false
+    }
     this.onLoad?.(next)
   }
 

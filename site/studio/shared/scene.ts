@@ -39,6 +39,21 @@ export const studioPack = (): { registry: Registry; views: Views } => {
   }
 }
 
+/**
+ * The longest wall-clock step a rendered frame may claim, in seconds.
+ *
+ * A backgrounded tab returns with a multi-second gap; without the clamp the
+ * tool leaps forward by however long you were reading something else, which in
+ * the anim editor means replaying hundreds of sim ticks in one frame. 0.1 s is
+ * six ticks at 60 Hz — long enough to absorb an ordinary hitch, short enough
+ * that a resumed tab visibly pauses rather than jumping.
+ *
+ * Here because both tools' frame loops need it and both had it typed as a bare
+ * `0.1`. Two copies of a number nobody had named is exactly what the
+ * single-source rule is about (docs/conventions.md).
+ */
+export const MAX_DT = 0.1
+
 export const bootView = async (): Promise<Awaited<ReturnType<typeof makeView>>> => {
   const view = await makeView()
   defaultEnvironment(view)
