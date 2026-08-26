@@ -1,8 +1,8 @@
 import { defs } from '../../manifest.sim'
-import { Orbit, bootView, studioLights } from '../shared/scene'
+import { FLOOR_LIFT, Orbit, bootView, studioLights } from '../shared/scene'
 import * as THREE from 'three'
 import { bool, read as readUrl, str, write } from '../shared/url'
-import { buildBench, benchBounds, type Bench } from './bench'
+import { buildBench, benchBounds, drawnBounds, type Bench } from './bench'
 import { inspect } from './inspect'
 import { runChecks } from './checks'
 import { disposeOverlayMaterials, jointOverlay, wieldOverlay, type Overlay } from './overlay'
@@ -256,7 +256,11 @@ function applyView(name: string): void {
  */
 function frameSubject(): void {
   if (!bench) return
-  const box = benchBounds(bench)
+  // What is DRAWN, unioned with the colliders — because the collider layer is
+  // a thing a reader turns on and it has to be in shot when they do. Framing
+  // on colliders alone cropped the rifle (nineteen prims reaching past one
+  // box); framing on the drawn shape alone would crop a hidden collider.
+  const box = drawnBounds(bench).union(benchBounds(bench))
   if (box.isEmpty()) return
   const centre = box.getCenter(new THREE.Vector3())
   const radius = box.getSize(new THREE.Vector3()).length() / 2
@@ -265,6 +269,40 @@ function frameSubject(): void {
   const hFov = 2 * Math.atan(Math.tan(vFov / 2) * cam.aspect)
   orbit.target.copy(centre)
   orbit.dist = (radius / Math.sin(Math.min(vFov, hFov) / 2)) * FRAME_MARGIN
+}
+
+/**
+ * Put the floor under the subject, once what is drawn stops changing.
+ *
+ * Only for a subject the bench spawned no ground slab for — a weapon, a prop,
+ * anything whose rig does not stand it up. For those the floor is a backdrop
+ * rather than a surface anything rests on, so it can go wherever the model
+ * ends; for a character it must stay at zero, because that is where physics
+ * put the feet.
+ *
+ * Deferred to the frame loop rather than done at load because a `ViewDef.model`
+ * skin arrives whenever its GLB finishes loading, and until it does the drawn
+ * shape is not final. Cheap to re-check: it only acts when the answer moves.
+ */
+let floorPlaced = false
+function settleFloor(): void {
+  const floor = studioLights?.floor
+  if (floorPlaced || !bench || !floor) return
+  // Nothing to decide until every skin is in: measuring a half-loaded subject
+  // would place the floor twice and re-frame the camera under the reader.
+  if (bench.models.binding > 0) return
+  floorPlaced = true
+  if (bench.posed) {
+    floor.position.y = FLOOR_LIFT
+    return
+  }
+  const box = drawnBounds(bench)
+  if (box.isEmpty()) return
+  floor.position.y = box.min.y - FLOOR_LIFT
+  // The framing at load ran before the skin landed, so redo it now that the
+  // drawn shape is final. This is the last thing that moves the camera on its
+  // own; every later move is the reader's.
+  frameSubject()
 }
 
 /** Swing the key light to sit up-and-left of the current eye. */
@@ -332,6 +370,7 @@ async function load(name: string): Promise<void> {
     bench.phys.enabled = colliderBtn.on
     bench.draw()
     refreshOverlays()
+    floorPlaced = false
     frameSubject()
   } finally {
     loading = false
@@ -351,6 +390,14 @@ const fields = (): Field[] => {
     { label: 'size m', value: f.bounds.size.map((n) => n.toFixed(2)).join(' × ') },
     { label: 'mass kg', value: f.mass.toFixed(1) },
   ]
+  if (f.dollParked) {
+    // Said out loud because the collider layer draws ghosts and a parked doll
+    // is thirteen of them frozen where the body last drove them. Correct, and
+    // invisible in the game — see `ModelFacts.dollParked`. Without this the
+    // reader is looking at a character beside its own colliders with no
+    // explanation, and reasonably calls it a bug.
+    out.push({ label: 'doll', value: 'parked — ghosts are stale (ADR 0009)' })
+  }
   if (f.divergence) {
     // Not a fault on a weapon — one collision box under nineteen drawn prims is
     // the design. It IS a fault on a character, so the number is shown either
@@ -427,10 +474,14 @@ addEventListener('beforeunload', () => {
 })
 
 const frame = (): void => {
-  // The subject is frozen, so there is no sim to advance — but the rig still
-  // has to be asked, because a def with a `biped` rig poses itself and a lamp
-  // or a fade animates. One draw per frame, at alpha 1.
-  if (!loading) bench?.draw()
+  // The subject is frozen, so there is no sim to advance — but the renderers
+  // still have to be asked, because a skin binds asynchronously and a lamp or
+  // a fade animates. One draw per frame, at alpha 1 and dt 0: the sim has not
+  // moved, so neither may the rig's own gait clock (see `bench.ts`).
+  if (!loading) {
+    bench?.draw()
+    settleFloor()
+  }
   orbit.place()
   turnKeyToEye()
   read.draw(fields())

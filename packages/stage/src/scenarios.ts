@@ -20,6 +20,15 @@ export interface StageProp {
   pos: V3
   /** Spawn param for defs that take one (crate size). */
   size?: number
+  /**
+   * Identity height vs the adult capsule (ADR 0007), for a creature whose size
+   * is a SPAWN param rather than part of its def.
+   *
+   * Without it a scenario can only stage a variant at adult height, which is
+   * not the body the game puts on screen — and the gait is what a Creatures
+   * scenario exists to show, so staging the wrong body defeats it.
+   */
+  height?: number
   /** Freeze after spawn — walls/obstacles must not be shoved by the pawn. */
   freeze?: boolean
 }
@@ -670,6 +679,64 @@ export const SCENARIOS: Scenario[] = [
           mirror: false, rate: 1,
         }
         return
+      }
+    },
+  },
+  {
+    name: 'zombie variants',
+    group: 'Creatures',
+    // THE FOUR VARIANTS, SIDE BY SIDE, WALKING — the one thing no scenario had.
+    //
+    // Every Creatures scenario above stages `zombie` and only `zombie`, so the
+    // tank, the tiny and the super have never been watched move. That is a
+    // gap with a specific consequence, and `clip-gait.view.ts` states it in
+    // its own tempo table: a phase-locked clip has no say in its playback
+    // rate, so each variant plays the shared walk at `itsSpeed / nativeSpeed`
+    // — 0.41x for the tank, 2.20x for the tiny — and the same file warns that
+    // "a clip shown far from the tempo it was animated at reads as a
+    // different, worse animation". Those multipliers were COMPUTED. Nothing
+    // ever looked at them.
+    //
+    // Heights are the shipped ones (ADR 0007 identity height), because a tank
+    // at adult height is not the body the game draws and its stride would be
+    // wrong with it. They mirror `content/creatures/waves.ts`, which a package
+    // cannot import — `site/test/scenario-variants.test.ts` pins them equal so
+    // the copy cannot drift.
+    //
+    // What to look for, in the order it hides:
+    //  · TEMPO against size. A tank is slow because it is heavy, not because
+    //    someone slowed a film down; if it reads as the second, the anchor is
+    //    wrong rather than the clip.
+    //  · The tiny at 2.2x — the fastest playback in the game, and the one most
+    //    likely to whip.
+    //  · FEET SLIDING, per variant. The clip advances on distance, so a short
+    //    stride and a long one must both keep a planted foot planted.
+    tuning: ['gait', 'foot-plant', 'doll'],
+    ticks: 900,
+    studioOnly: true,
+    spawnPos: [0, 1.1, 5],
+    props: [
+      { def: 'zombie', pos: [-5, 1.0, -3] },
+      { def: 'zombie-tank', pos: [-5, 1.4, -1], height: 1.28 },
+      { def: 'zombie-super', pos: [-5, 1.3, 1], height: 1.18 },
+      { def: 'zombie-tiny', pos: [-5, 0.7, 3], height: 0.58 },
+    ],
+    beats: [{ t: 30, label: 'shamble' }, { t: 450, label: 'chase' }],
+    input: () => f(),
+    at: (world, _pawnId, t) => {
+      // Same drive as `zombie walk`, and pure in `t` for the same reason: the
+      // scrub is a reset-and-replay, so every tick's write must be a function
+      // of the tick alone. Re-asserted every tick because the wander would
+      // otherwise turn them around mid-shot.
+      if (t < 20) return
+      for (const ent of world.entities.values()) {
+        if (!ent.defName.startsWith('zombie')) continue
+        const st = ent.state as { wx: number; wz: number; rest: number; seen: number; doll?: { mode: number } }
+        if (st.doll?.mode === 1) continue
+        st.wx = t < 450 ? 1 : -1
+        st.wz = 0
+        st.rest = 0
+        st.seen = t < 450 ? 0 : 1
       }
     },
   },

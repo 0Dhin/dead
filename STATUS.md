@@ -5,7 +5,46 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-26 (latest, branch `dhin`).** **The studio wears the game's ink —
+**2026-08-26 (latest, branch `dhin`).** **The model bench stopped lying, and
+the variants got watched.**
+
+The bench claimed to hold its subject still. It did not: a `biped` rig keeps
+its own clock, so drawing every rendered frame with a fixed `dt` over a world
+that never steps **walks the subject on the spot** — 55° → 43° → 35° of thigh
+swing across three seconds at `world.tick` 31. Every "the zombie's arms are
+twisted" report was a body caught mid-stride. `draw(dt = 0)` is the contract
+now; only the settle loop passes `DT`.
+
+Four more, all measured: settling ran a fixed 30 ticks when ADR 0009 parks the
+doll at tick 14, after which the capsule walks away from its own colliders at
+1.56 cm/tick (24.8 cm by tick 30 — the "collider is in a weird position"
+report); lift, framing and the `size m` field came off COLLIDERS, so the
+rifle's magazine sank 10.4 cm through the floor and the gun measured
+0.07 × 0.14 × 0.95 instead of 0.14 × 0.25 × 0.95; the bench built no
+`ModelSync`, so the combat pistol drew as a bare black box with its GLB never
+loaded; and creatures spawned bare at adult height, making `zombie-tank` a
+1.75 m 80 kg body when it ships at 2.24 m and 103 kg.
+
+**`zombie variants` is a new scenario, and it found something in the game.**
+No Creatures scenario had ever staged anything but `zombie`, so the tank, tiny
+and super had never been watched move — their tempo multipliers (0.41× and
+2.20× against the walk clip) were computed and never looked at. Staged side by
+side at their shipped heights, chest pitch across `t = 200…800`: `zombie`
+48.7–54.8°, `zombie-super` 47.4–55.4°, `zombie-tiny` a flat 23.5–24.8°, and
+**`zombie-tank` 33.0–96.8°** — a 64° swing that folds it past horizontal
+mid-walk. The tank's authored shamble anchor is 0.45 m/s and `IDLE_IN` is
+0.45 m/s, so it walks along the floor of the idle→locomotion band; that band is
+still absolute m/s, which is the calibration bug `clip-gait.view.ts` records
+having already fixed for walk→run by switching to a per-variant fraction.
+**Not fixed** — it retunes how every zombie walks, and a feel change wants a
+human on real hardware.
+
+Also unfixed and now measured: the combat pistol's GLB is 0.196 m long against
+its 0.31 m collider, and the sim's `muzzle` socket sits 10 cm from the model's
+`Gun_Muzzle` node. Its `view.ts` says the fit is *"identity until"* a first
+look; this was the first look.
+
+**2026-08-26. The studio wears the game's ink —
 one theme, one chrome, one keyboard map ([ADR 0055](docs/decisions/0055-the-studio-wears-the-games-ink.md)).**
 
 The dev tools were three hand-rolled `<style>` blocks, a transport wired twice

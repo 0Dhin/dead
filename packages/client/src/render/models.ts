@@ -419,4 +419,47 @@ export class ModelSync {
     inst.root.removeFromParent()
     this.instances.delete(id)
   }
+
+  /** How many skins are still loading. Zero means what is drawn is final —
+   *  the studio's model bench waits on this before it measures the drawn
+   *  shape, which is not knowable until the GLB is in. */
+  get binding(): number {
+    return this.pending.size
+  }
+
+  /**
+   * Whether a bound skin is what is keeping this BODY hidden.
+   *
+   * `hideParts` is applied once, when the GLB lands — so a caller that hides
+   * and re-shows prims of its own accord cannot recover the answer by looking
+   * at the pool: unhide everything and the collision box a skin exists to
+   * replace comes back, drawn through the mesh. The studio's model bench does
+   * exactly that on its prims toggle, and this is what it asks first.
+   */
+  hidesBody(bodyId: number): boolean {
+    for (const inst of this.instances.values()) if (inst.hiddenBodies.includes(bodyId)) return true
+    return false
+  }
+
+  /** This entity's bound skin, for a caller that needs to MEASURE what is
+   *  drawn. A skin replaces its prims (`hideParts`), so on a def like the
+   *  combat pistol the colliders no longer bound the visible shape and this
+   *  is the only thing that does. Null until the GLB lands. */
+  rootOf(id: number): THREE.Object3D | null {
+    return this.instances.get(id)?.root ?? null
+  }
+
+  /**
+   * Drop every bound skin and forget the loader cache.
+   *
+   * The app never tears one of these down — it lives as long as the page. The
+   * studio's model bench builds one PER SUBJECT, so without this the previous
+   * subject's mesh stays parented to the scene, drawn over the next one.
+   * `PhysDebug.dispose` exists for the same reason and was added the same way.
+   */
+  dispose(): void {
+    for (const [id, inst] of this.instances) this.drop(id, inst)
+    this.pending.clear()
+    this.cache.clear()
+  }
 }

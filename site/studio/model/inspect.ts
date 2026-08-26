@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { Bench } from './bench'
-import { benchBounds } from './bench'
+import { benchBounds, drawnBounds } from './bench'
 import { runChecks, type Checks } from './checks'
 
 /**
@@ -61,9 +61,32 @@ export interface ModelFacts {
   /** Drawn bones: what you see. Empty for a def whose view declares no rig. */
   bones: BoneFacts[]
   counts: { parts: number; ghosted: number; bones: number }
+  /**
+   * How big the thing IS — the drawn shape unioned with its colliders.
+   *
+   * Not colliders alone. The rifle is one 0.075 × 0.14 × 0.95 box under prims
+   * that reach past it in every direction, so a collider-only answer to "how
+   * big is the rifle" is a description of something you cannot see. Unioned
+   * rather than drawn-only because a collider that sticks out past the model
+   * is itself worth knowing about.
+   */
   bounds: { min: [number, number, number]; max: [number, number, number]; size: [number, number, number] }
   /** Total mass of the tangible parts, kg. */
   mass: number
+  /**
+   * Whether this subject's ragdoll has PARKED (ADR 0009), which changes what
+   * the ghosted parts in the collider layer MEAN.
+   *
+   * A parked doll is asleep in place: those thirteen boxes are where the body
+   * last drove them, not where it is now, and they will not move again. It is
+   * the right answer for the game — nobody is near enough for the doll to be
+   * worth simulating, the parts are ghosted and never drawn, and waking re-lays
+   * them under the body — but a bench draws ghosts, so without saying this the
+   * tool shows a character standing beside its own colliders and looks broken.
+   *
+   * Every creature parks here, because a bench has no pawn on it.
+   */
+  dollParked: boolean
   /**
    * The biggest distance from a DRAWN bone centre to the nearest COLLIDER
    * centre — the headline number of this whole tool.
@@ -141,7 +164,7 @@ export function inspect(bench: Bench): ModelFacts {
     if (near !== Infinity && (worst === null || near > worst.max)) worst = { max: r(near), bone: name }
   }
 
-  const box = benchBounds(bench)
+  const box = drawnBounds(bench).union(benchBounds(bench))
   const size = new THREE.Vector3()
   box.getSize(size)
 
@@ -156,6 +179,8 @@ export function inspect(bench: Bench): ModelFacts {
     },
     bounds: { min: v3(box.min), max: v3(box.max), size: v3(size) },
     mass: r(mass),
+    dollParked:
+      (ent?.state as { doll?: { hibernating?: boolean } } | undefined)?.doll?.hibernating === true,
     divergence: worst,
     checks: runChecks(bench),
   }

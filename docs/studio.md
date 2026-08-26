@@ -149,6 +149,37 @@ is swept in — and this tool adds none.
 
 What they share is the chrome, not the model.
 
+### Adding a scenario, and the one flag that makes it safe
+
+`golden-parity`'s filter is `s.group !== 'Knockdown' && !s.studioOnly`, so a
+scenario added for the EYE must set `studioOnly: true` or it joins the goldens
+and re-baselines them. Every `Creatures` scenario sets it.
+
+`zombie variants` (added 2026-08-26) is the worked example, and it exists
+because of a gap worth naming: every Creatures scenario before it staged
+`zombie` and only `zombie`, so the tank, the tiny and the super had **never
+been watched move**. `clip-gait.view.ts` states the consequence in its own
+tempo table — each variant plays the shared walk clip at `itsSpeed /
+nativeSpeed`, 0.41× for the tank and 2.20× for the tiny — and warns that a clip
+far from its authored tempo *"reads as a different, worse animation"*. Those
+multipliers were computed, never looked at.
+
+Staging a variant needs its shipped height (`StageProp.height`), because size
+is a spawn param and a tank at adult height has the wrong stride with it. A
+package cannot import content, so the heights are literals in the scenario and
+`site/test/scenario-variants.test.ts` pins them equal to `WAVE_VARIANTS` from
+the level that can see both.
+
+**What it showed, first time it ran** (chest pitch off vertical, `t = 200…800`):
+`zombie` 48.7–54.8° and `zombie-super` 47.4–55.4° — stable, and the two whose
+speed is near the clip's native 1.09 m/s. `zombie-tiny` a flat 23.5–24.8°,
+barely leaning at any speed. `zombie-tank` **33.0–96.8°**, a 64° swing that
+puts it past horizontal mid-walk. Its authored shamble anchor is 0.45 m/s,
+which is exactly `IDLE_IN` — the bottom of the idle→locomotion band, and that
+band is still stated in absolute m/s. The same file records that the walk→run
+crossover was moved off m/s onto a per-variant fraction for exactly this
+reason; idle→locomotion never followed.
+
 ## The shape
 
 ```
@@ -317,25 +348,58 @@ same `RigRenderer`, same `PrimPools` the game draws through — and **no
 A `biped` rig poses itself from state that starts at zero — gait phase, foot
 plants, the doll blend — and its foot IK probes downward for ground. Spawned
 into an empty world it is in free fall on the frame it is born, so the rig
-poses it AIRBORNE: limbs thrown out, nothing planted. The zombie looked like
-its arms were twisted into knots, and that was **this tool lying**, not the
-zombie being broken. The bench spawns the fixtures' floor now and gives a
-self-posing rig `SETTLE_TICKS` before stopping time. A `static` rig gets
-neither — a weapon settled for half a second is a weapon lying on its side.
+poses it AIRBORNE: limbs thrown out, nothing planted. The bench spawns the
+fixtures' floor for a self-posing rig and settles it before stopping time. A
+`static` rig gets neither — a weapon settled for half a second is a weapon
+lying on its side, and with no slab at y = 0 the floor is free to move (below).
 
 The generalisable half: **prims expose pose errors that a skinned mesh
 hides.** A continuous VRM bound through correction quaternions absorbs a bad
 rotation; thirteen separate boxes turn every one into a seam. Judge on the
 prim lane.
 
-Two more traps, both explained where they bite — the header and `setPrims` in
-`model/bench.ts`:
+**Four traps, all of them once mistaken for a broken model.** Each is
+explained where it bites, in `model/bench.ts`:
 
+- **A stopped sim does not stop the RIG.** A `biped` rig keeps its own clock
+  and integrates a gait phase out of whatever `dt` it is handed — so a render
+  loop passing a fixed tick over a frozen world walks the subject on the spot.
+  Measured: 55° → 43° → 35° of thigh swing across three seconds with
+  `world.tick` sitting at 31. Every "the arms are twisted" report was a body
+  caught mid-stride. `draw(dt = 0)` is the contract; only the settle loop
+  passes `DT`, on the steps it actually takes.
+- **Settling stops when the DOLL PARKS, not when a counter runs out.** ADR
+  0009 hibernates a doll once no pawn is near, which on a bench is immediately:
+  the parts sleep IN PLACE and the capsule walks on without them. Measured on
+  the zombie — parks at tick 14, then separates at 1.56 cm/tick, so the old
+  fixed 30 ticks left a character standing 24.8 cm outside its own colliders.
+  Nothing past the park improves the pose. The readout says `doll: parked` when
+  it happens, because the ghosts are then stale by design.
 - **It holds still because time does not advance, not because it is frozen.**
   Freezing makes a body FIXED, and `PrimPools.frame` skips fixed bodies — so
   the zero-scale write that implements hiding never lands.
-- **`hideParts` is applied once, at rig registration.** A prims toggle must
-  restore to the rig's baseline, not to visible.
+- **Two renderers hide parts, on different clocks.** A rig applies `hideParts`
+  when it registers; a model skin applies its own only once the GLB lands. The
+  prims toggle restores to a live baseline AND asks `ModelSync.hidesBody`,
+  because with `?prims=0` in the URL there is no frame in which the baseline
+  could have seen the skin's hides — and unhiding blind drew the combat
+  pistol's collision box through its mesh.
+
+**Colliders are not the drawn shape, and the bench measures both.** The rifle
+hides one 0.075 × 0.14 × 0.95 box under nineteen prims that reach past it in
+every direction — its magazine hangs 8.4 cm below the box's floor, so a lift
+computed from colliders sank 10.4 cm of it through the floor. `drawnBounds`
+measures what is on screen (rig bones through `boneWorldOf`, a GLB through its
+scene graph, visible colliders where the parts ARE the model); framing and the
+size readout take that unioned with the colliders, and the floor is placed from
+it once every skin has landed. `?sizes` and the `size m` field therefore report
+the thing rather than its hitbox.
+
+**A creature is spawned at the height it SHIPS at.** Size is a spawn param, not
+part of a def: `waves.ts` hands `zombie-tank` a `morph.height` of 1.28,
+`zombie-tiny` 0.58, `zombie-super` 1.18. Spawned bare they were all adult-sized
+and all 80 kg, which is a tank that is not a tank. `shippedHeight` reads
+`WAVE_VARIANTS` so it cannot drift.
 
 `PhysDebug` gained a `showGhosted` flag for this tool. It is off by default —
 the game's `?physdebug` asks "what can I hit", where a doll ghost is by
@@ -528,6 +592,17 @@ stylesheet.
   blueprint was for.
 - **`hideParts` coverage for a GLB `ModelSkin`** is unchecked. `checks.ts` does
   the prim case; the combat-pistol's mesh is a different path.
+- **The combat pistol's fit was never tuned, and now the numbers exist.** Its
+  own `view.ts` says *"tuned live after first look; identity until then"* — the
+  first look happened here. Measured: the GLB is 0.196 m long against a
+  0.31 m collider, and the sim's `muzzle` socket sits 10 cm from the model's
+  own `Gun_Muzzle` node (7 cm past the end of the barrel). The grip lands
+  exactly, so the hold is right; the hitbox and the shot origin are not. Fixing
+  it is a content decision, and it moves the CONTENT stamp.
+- **Nothing checks a SOCKET against the mesh it belongs to.** The gap above was
+  found by hand in the console. `checks.ts` could compute it for any def with
+  both a `wieldable` and a `model.align`, which is the general form of the
+  pistol's problem.
 - **The checks have not graduated into tests.** The bench is where an invariant
   is discovered and `site/test/` is where it gets pinned — the rifle's clean gap
   result is a test nobody has written.

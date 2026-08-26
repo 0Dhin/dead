@@ -142,9 +142,19 @@ export async function buildStage(
     world.onBodyRemoved = (rec) => pools.remove(rec)
     seq = new LocalSequencer()
     seq.spawn('ground', [0, 0, 0], qIdent(), 0)
-    const propIds = (scenario.props ?? []).map((p) =>
-      seq.spawn(p.def, p.pos, qIdent(), 0, p.size !== undefined ? { size: p.size } : undefined),
-    )
+    const propIds = (scenario.props ?? []).map((p) => {
+      // Left UNDEFINED when a prop asks for neither, rather than passed as an
+      // empty object: `{}` and absent are not the same argument to a def's
+      // params, and every existing scenario spawns through this line.
+      const params =
+        p.size !== undefined || p.height !== undefined
+          ? {
+              ...(p.size !== undefined ? { size: p.size } : {}),
+              ...(p.height !== undefined ? { morph: { height: p.height } } : {}),
+            }
+          : undefined
+      return seq.spawn(p.def, p.pos, qIdent(), 0, params)
+    })
     pawnId = seq.spawn('player', scenario.spawnPos ?? [0, 2.2, 0], qIdent(), CLIENT, {
       ...humanoidIdentity(CLIENT),
     })

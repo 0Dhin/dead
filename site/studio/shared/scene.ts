@@ -132,6 +132,11 @@ const FLOOR_RADIUS = 80
  *  inside the fog so the two hand over gradually rather than at a line. */
 const FLOOR_FADE = 34
 
+/** How far the studio floor sits above the staged 512 m slab, so it is what
+ *  you see wherever the two overlap. 2 cm wins the depth test at every
+ *  distance the fog leaves visible. */
+export const FLOOR_LIFT = 0.02
+
 /**
  * Lights, in the order they matter for reading a body.
  *
@@ -171,6 +176,17 @@ export interface StudioLights {
   key: THREE.DirectionalLight
   fill: THREE.DirectionalLight
   rim: THREE.DirectionalLight
+  /**
+   * The floor disc, so a tool can set the height it sits at.
+   *
+   * Only the model bench moves it, and only for a subject that is not standing
+   * on anything. A def's origin is authored wherever its author liked, and on
+   * anything with a rig or a skin the colliders do not bound the drawn shape —
+   * so where the floor belongs is not knowable until the thing has been drawn
+   * and measured. A character never moves it: its feet are on y = 0 because
+   * physics put them there.
+   */
+  floor: THREE.Mesh
 }
 
 export interface EnvOpts {
@@ -237,13 +253,14 @@ export const studioEnvironment = (
   rim.position.set(...RIM_DIR).normalize().multiplyScalar(LIGHT_DIST)
   scene.add(rim)
 
-  scene.add(studioFloor(room.floor, room.horizon))
+  const floor = studioFloor(room.floor, room.horizon)
+  scene.add(floor)
   // Returned so a tool can drive them. The anim and clip tools want them
   // fixed — a scenario is a scene, and a light that chased the camera would
   // make a walk cycle change its own shading as you orbited it. The MODEL
   // bench wants the opposite: one object, turned in the hand, and the lighting
   // is furniture that should keep it readable from wherever you look.
-  return { key, fill, rim }
+  return { key, fill, rim, floor }
 }
 
 /**
@@ -290,8 +307,9 @@ function studioFloor(near: number, far: number): THREE.Mesh {
   mesh.receiveShadow = true
   // Just above the staged slab's top face (y = 0), so the studio's floor is
   // what you see wherever the two overlap. 2 cm is enough to win the depth
-  // test at every distance the fog leaves visible.
-  mesh.position.y = 0.02
+  // test at every distance the fog leaves visible. The model bench overrides
+  // this for a subject it spawns no slab for — see `StudioLights.floor`.
+  mesh.position.y = FLOOR_LIFT
   return mesh
 }
 
