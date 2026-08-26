@@ -131,137 +131,149 @@ the right size", and nothing answers it today.
 
 ---
 
-## Making it useful to an AI agent, not only to eyes
+## The half that serves an agent — and it already has prior art
 
-This is the part worth designing deliberately, because it changes what gets
-built. An agent cannot look — and this repo is explicit that it should not
-pretend to: **headless GPU is SwiftShader and lies** (CLAUDE.md). So the answer
-is not "screenshot it and squint". It is five specific affordances.
+This repo has answered a version of this question before, and the answer is on
+disk. **`site/test/blueprint.test.ts` is a dev tool wearing a test's clothes.**
+It emits an orthographic SVG of the truck — side, front and rear, to scale —
+drawn from its real spawned bodies. Its own header says why it exists:
 
-### A. A facts API — the single highest-value item in this document
+> *"Not a test: a dev tool, and the one that made the F-150 reproportioning
+> possible when the browser was unavailable (a minimised Chrome window pauses
+> rAF, so the game cannot render)."*
 
-```js
-studio.inspect('rifle')
-// → { parts, bones, bbox, sockets, mass, mismatch: {...}, symmetry: {...} }
-```
+That is the shape to copy. It is **vector, deterministic, diffable as text and
+GPU-free** — which is precisely the axis the repo's own rule objects to when it
+says *headless GPU is SwiftShader and lies*. It is a picture that is not pixels.
+And it is a house idiom rather than a one-off: `CLIP_BAKE_*`, `HORDE_BENCH=1`,
+`NET_BENCH` and `POSE_PROBE` are all vitests that are really CLIs, opt-in on an
+env var so `npm test` skips them.
 
-One call returning the **composed** truth about a def: every part and bone with
-its world transform at rest, the overall bounding box, socket positions, total
-mass, and the derived comparisons below.
+**So the model tool should be two things**, and the second is the one that
+serves an agent:
 
-Why this matters more than any picture: today an agent that wants to know where
-the rifle's muzzle is has to read `view.ts`, find `bore`'s pivot, walk its
-`parent` chain, compose the quaternions **in its head**, and hope. That is
-precisely the process that produced a wrong mount off correct-looking numbers.
-A tool that composes it and hands back the answer removes a whole class of
-confident-and-wrong.
+1. **`/studio/model/`** — the bench, in a browser, for eyes.
+2. **Headless emitters** — blueprint-shaped, for an agent, for a test, or for a
+   human whose GPU is busy.
 
-### B. Computable versions of the eye-checks nobody has written
+### A. A blueprint for a CHARACTER and a WEAPON
 
-[weapon-hold.md](weapon-hold.md) argues *"correct is not the same as good, and
-our tests only ever measured correct."* That is true and it is not an argument
-against measuring — it is an argument for measuring **better things**. Several
-of its own acceptance criteria are computable and simply have never been
-computed:
+`blueprint.test.ts` draws the truck from **physics bodies** (`rec.geom`,
+`rec.rb.translation()`). Nothing draws `rig.boneWorldOf()` + `BoneDef.geom` —
+which is the **drawn** model, and the one the 19 rifle prims live in. An
+orthographic SVG of a weapon or a character, from the four canonical angles, is
+a small amount of code on an already-proven path, and it is the single most
+useful artefact an agent could hand a human.
 
-| Check | What it catches | Status today |
+### B. A facts emitter
+
+The composed truth as JSON: every part and bone with its world transform at
+rest, bounds, sockets, mass. Today an agent that wants the rifle's muzzle
+position must read `view.ts`, walk a `parent` chain and compose quaternions **in
+its head** — which is exactly the process that produced a wrong mount off
+correct-looking numbers.
+
+Note what already exists to model this on: **`packages/body/test/anatomy.test.ts`
+is the one model-shaped suite in the repo.** It asserts that the humanoid's four
+independent encodings agree — `BODY` anthropometry, `dollParts`/`dollJoints`,
+the drawn `rig.bones`, and the `rig.doll` offsets between them — to 1–2 mm, and
+its header names the problem exactly: *nothing in the type system relates them*.
+**There is no weapon equivalent.** That suite is both the template and the
+evidence that this class of check pays.
+
+### C. The checks nobody has written
+
+*"Correct is not the same as good"* is an argument for measuring **better
+things**, not for abandoning measurement. Each of these has specific evidence in
+the repo that it matters, and none is checked today:
+
+| Check | The evidence it matters | Status |
 |---|---|---|
-| **Float gaps / interpenetration** between neighbouring prims at rest | the rifle's *"seated into its neighbor"* claims | nothing checks this |
-| **Left/right symmetry** where symmetry is intended | a mistyped `-0.031` | nothing checks this |
-| **Twinning** — matched elbow height and angle | *"the single loudest tell of procedural work"* | prose only |
-| **Collider ↔ drawn divergence** — max distance from skin to its collider | shots missing what looks hittable | nothing checks this |
-| **Socket reachability** — can the arm actually reach the socket | the 40° blade problem | measured per-weapon, ad hoc |
+| **Measure a VRM's bind pose live** instead of pasting it | `site/test/seat-fit.test.ts` hardcodes `AVATAR_CROWN = 1.036` with a prose recipe, because *"the VRM cannot load headless"* — while `clip-bake.test.ts` already parses GLB accessors from `readFileSync`, and a VRM **is** a GLB | a constant with a comment |
+| **Socket separation** as a first-class number | weapon-hold.md diagnoses the pistol viewmodel knot at 4.5 cm vs the rifle's 16 cm, and concludes *"a MODELLING problem before it is a pose problem"* | that threshold is in no test |
+| **Prim self-intersection / gaps** | *"The head floats. The neck box does not fill the gap between head and chest at aim angles. A rig-shape problem, not a pose one."* That is an OBB separation test | nothing checks it |
+| **Contact as surface-to-surface** | `gapSupport` measures socket point → hand pivot, not box → box; the doc's rule is *"a two-centimetre gap reads as floating"* | measured, but not the right distance |
+| **Twinning** — asserting the elbows **differ** | *"the single loudest tell of procedural work"*; the tests bound each elbow independently and never compare them | prose only |
+| **`hideParts` coverage for GLB model skins** | `anatomy.test.ts` does exactly this for doll parts; the failure mode (*"a bare box inside the character"*) is identical for a weapon | no weapon equivalent |
+| **Silhouette as projected area** | the acceptance test's first question; the ingredients (bone matrices + half-extents + a camera) are the same arithmetic `first-person.test.ts` and `blueprint.test.ts` already do | never attempted |
 
-Each of these is a number the tool can surface **and** a test somebody could
-then write. That is the real payoff: the tool is where you discover the
-invariant, `site/test/` is where it gets pinned.
+The payoff is the loop, not the list: **the tool is where you discover the
+invariant, `site/test/` is where it gets pinned.**
 
-### C. Named camera presets, so "look at it" becomes reproducible
+### D. Named camera presets — and exactly how far a screenshot is trusted
 
-`weapon-hold.md` prescribes an acceptance test of **four angles — front,
-front-3/4 on the weapon side, profile, rear-3/4**. If those are addressable
-(`?def=rifle&view=profile`), then an agent driving a real Chrome can produce
-exactly those four images, every time, and hand them to a human or to a
-vision-capable model. That converts an unrepeatable "go and look" into an
-artifact you can attach to an ADR and diff against next month.
+`weapon-hold.md` prescribes four angles — front, front-3/4 on the weapon side,
+profile, rear-3/4. Make them addressable and an agent driving a real Chrome
+produces exactly those four, every time.
 
-The presets must be *named after the judgement*, not after angles — the point
-is that the tool knows what the four canonical views of a held weapon are.
+The licence for this is narrow and worth quoting, because the repo is careful
+about it. `docs/performance.md`: *"**Screenshot capture forces a real frame, so
+automation can verify what the GPU DRAWS without being able to say what it
+COSTS.**"* So: a screenshot is trusted for *did it draw, and roughly what shape*
+— and is **not** a substitute for the C2/C3 eyes-and-feel gates. The presets
+make looking reproducible; they do not make looking optional.
 
-### D. Everything addressable by URL
+Related, and already owed: **no studio tool remembers the camera.** The URL
+keeps what you were looking at but not where you were looking from. That entry
+is in PLAN.md already and this tool is the reason to do it.
 
-The existing tools already do this and it has been the single most useful
-property of the studio for an agent all session. `?def=…&view=…&show=collider,prim,skin&size=…`
-means a finding can be linked, re-opened, and compared without describing how
-to get there.
+### E. URL state and a write-back path
 
-### E. A write-back path
-
-The key editor's *tune live, copy TS* idiom (and `npm run check`'s CONTENT
-stamp before it) is the house pattern. A model tool that lets you nudge a
-pivot and copy the block back into `view.ts` closes the same loop for geometry
-that the key editor closed for get-up poses.
+Everything addressable (`?def=…&view=…&show=…`) so a finding is a link. And the
+key editor's *tune live, copy TS* idiom applied to geometry, which is the same
+house pattern as the CONTENT stamp.
 
 ### And the honest half
 
-Some things stay eyes-only and the tool should make them **cheap to reach**
-rather than pretend to answer them: whether a silhouette reads, whether a
-proportion looks right, whether a weld looks natural in motion. The tool's job
-there is to get a human to the right frame in one click — which is what the
-camera presets are for.
+Some things stay eyes-only, and the tool's job is to make them **cheap to
+reach** rather than to pretend: whether a silhouette reads, whether a proportion
+looks right, whether a weld looks natural in motion, and the whole *line of
+action* and *weight* half of the acceptance test, for which the repo has never
+proposed a metric. One more caution the repo states about its own numbers:
+*"Sweep it; do not reason about it"* — a single reading is not the trustworthy
+shape; a curve across a parameter is.
 
 ---
 
 ## What to build, in what order
 
-Sized so each phase is useful on its own and can be stopped after. The shared
-chrome, theme, keyboard, URL layer and scene are free — `studio.md`'s
-"add a third tool" recipe is three files.
+Sized so each phase is useful alone and can be stopped after. The shared chrome,
+theme, keyboard, URL layer and scene are free — `studio.md`'s "add a third tool"
+recipe is an `index.html` mount point, a `main.ts` and a card.
+
+Two constraints that bound every phase: **the studio must not add a `SCENARIOS`
+entry** (`golden-parity` sweeps by filter, so a new scenario is swept into the
+goldens), and **never type a colour into a studio file** — chrome uses
+`theme.css`, 3D uses `shared/palette.ts`.
 
 ### Phase 1 — the bench
 
-One def on a turntable, and the facts about it.
-
-- `?def=…` picks any registered def. There are **19** today — `carpark
-  combat-pistol deagle director exitsign office pawn platform powerup rifle
-  trailer truck warehouse wisp workshop zombie zombie-super zombie-tank
-  zombie-tiny` — plus the four single-file props (`crate ball drum plank`).
-  Grouped the way the other tools group their pickers.
-- **Layers you can toggle**: `prim` (what draws), `collider` (`PhysDebug`,
-  lifted out of the game's `?physdebug`), `bones` (rig pivots as labelled
-  markers), `bbox`.
-- The readout carries the numbers: part count, bounds, mass, and the biggest
-  **collider ↔ drawn divergence** it can find.
-- `studio.inspect(def)` on the console, returning the composed transforms.
-
-Stop here and weapons are already inspectable for the first time.
+One def on a turntable and the facts about it. Any of the 19 registered defs;
+toggleable layers for prims, collider (`PhysDebug`, lifted out of the game's
+`?physdebug`), bone markers and bounds; a readout carrying part count, bounds,
+mass and the largest collider-to-drawn divergence; `studio.inspect()` on the
+console. **Stop here and weapons are inspectable for the first time.**
 
 ### Phase 2 — the comparisons
 
-The thing that makes it a *bench* rather than a viewer: two things side by
-side, the clip viewer's idiom applied to geometry.
-
-- **prim vs skin** — a VRM or GLB against the parts it rides, with the
-  divergence measured rather than eyeballed.
-- **size vs size** — the same body at several sizes (ADR 0007), which is the
-  cheapest way to catch something scaling by the wrong factor.
-- **joint cones** drawn, so *"N past the cone"* in the clip viewer becomes a
-  thing you can see.
+What makes it a bench rather than a viewer — the clip viewer's side-by-side
+idiom applied to geometry. Prim against skin with the divergence measured; the
+same body at several sizes (ADR 0007); joint cones drawn, so the clip viewer's
+*"N past the cone"* becomes something you can see.
 
 ### Phase 3 — the weapon bench
 
-Everything specific to a held thing: the `WieldSpec` sockets drawn as oriented
-frames rather than points (`grip`/`gripRot`, `support`/`supportRot`), the
-mount's seat and blade drawn, the muzzle ray, the viewmodel
-transform previewed against a camera frustum, and the `bolt`/`knob`/`mag`
-bones driven by a scrub so their motion — currently unbuilt — has somewhere to
-be judged the day it exists.
+The `WieldSpec` made visible: sockets as oriented frames, the mount's seat and
+blade, the muzzle ray, the viewmodel against a camera frustum, and the
+`bolt`/`knob`/`mag` bones on a scrub — so their motion has somewhere to be
+judged the day it exists.
 
-### Phase 4 — the agent surface
+### The headless track — can run first, or in parallel
 
-The camera presets, the checks from §B surfaced in the readout, and the
-copy-back. Deliberately last: it wants the first three phases' facts to exist
-before it is worth naming them.
+Independent of the page, and cheaper: the blueprint emitter for characters and
+weapons, the facts JSON, and the checks from §C as they are discovered. It rides
+the existing opt-in-vitest idiom, needs no browser, and is what makes the studio
+useful to an agent rather than only to a person.
 
 ---
 
@@ -280,16 +292,25 @@ before it is worth naming them.
 
 ## Open questions for you
 
-Worth settling before anyone builds:
+1. **Weapons first, or the body?** My recommendation is **weapons** — the
+   evidence is strongest, the value highest, and `anatomy.test.ts` already
+   covers a good deal of the body's geometry while nothing at all covers a
+   weapon's. That means relabelling the card.
 
-1. **Scope of the first cut** — do we start with weapons (highest value, most
-   evidence) or the body (what the card promised)? My recommendation is
-   **weapons first**, and to relabel the card accordingly.
-2. **Does the facts API justify existing outside the browser?** A version of
-   `inspect()` that runs in node would be usable from a test and from an agent
-   with no browser at all. That is a bigger, better thing — and a bigger build.
-3. **How far to take the checks in §B** — surface them in the tool only, or
-   land them as tests in `site/test/` as they are discovered? (I would do the
-   former first and let the latter follow the findings.)
-4. **Camera presets** — is `weapon-hold.md`'s four-angle set the right
-   canonical list to build in, or should each subject declare its own?
+2. **Does the headless track go first?** It is cheaper than the page, it rides
+   a proven idiom, and it is what an agent can use. The page is what you asked
+   for, so I have listed it first — but I would happily flip them, or run the
+   blueprint emitter first as a one-day spike.
+
+3. **How far to take the checks in §C** — surface them in the tool only, or land
+   them as tests in `site/test/` as they are found? I would do the former first
+   and let the tests follow the findings, so we pin what turns out to matter
+   rather than what sounded good.
+
+4. **Is `AVATAR_CROWN` worth fixing on the way past?** It is a hardcoded 1.036
+   with a written recipe for re-deriving it, justified by *"the VRM cannot load
+   headless"* — which `clip-bake.test.ts` shows is no longer true. Small, real,
+   and squarely in this tool's subject.
+
+5. **Whose camera presets?** Is weapon-hold.md's four-angle set the canonical
+   list to build in, or should each subject declare its own?
