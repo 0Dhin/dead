@@ -90,6 +90,13 @@ drawn**. `gripRot` is the sharpest example of the gap: it is a quaternion
 describing how a palm conforms to the weapon, and there is no way to see
 whether it points the way the comment says.
 
+**The reload pose was authored blind and still is.** STATUS records it
+plainly: *"NOT SEEN, and this one is a pose I authored blind… the numbers are
+first guesses off the carry poses."* There is no `rifle reload` scenario among
+the 25, so the anim tool cannot show it either — and the tool must not add one,
+because the goldens sweep `SCENARIOS` by filter. A bench that poses a weapon's
+own bones on a scrub is the way to reach it without touching that list.
+
 `content/weapons/combat-pistol/` deserves its own line: it is the **only** GLB
 `ModelSkin` in the repo — a mesh draped over prim parts — and it has zero
 tooling. This repo's own history (tapestry, the two-consumer lesson) says a
@@ -97,12 +104,19 @@ path with one consumer is the one that rots.
 
 ### 2. The body — what the card promised
 
-The pawn's prim parts, the joints between them, their cones, and the VRM welded
-over the top. The body is **13 parts** — `pelvis torso head` plus left/right
-`arm foreArm thigh shin foot` — small enough that every one of them can be
-labelled on screen at once and still be readable.
+The counts are the argument. A pawn is **14 sim parts** (a capsule plus 13
+doll parts), **27 drawn bones**, and **14 doll tracks** relating the two — the
+render skeleton has a two-piece spine where the sim has one `torso`, plus eyes,
+shoulder caps and four-piece hands that exist nowhere physically. Those are
+three different skeletons, and `packages/body/test/anatomy.test.ts` exists
+precisely because *"nothing in the type system relates them."*
 
-Three things worth seeing together that currently cannot be:
+**And the doll is invisible in every tool the repo has.** `PhysDebug` skips it
+outright — `if (rec.ghosted) continue`, and every doll part is ghosted — so the
+13 parts the ragdoll is actually made of have never been drawn anywhere. That
+is not a gap in the studio; it is a gap in the whole repo.
+
+Three more things worth seeing together that currently cannot be:
 
 - **prims vs collider** — the drawn body against what the sim will actually hit
 - **prims vs skin** — where the VRM's mesh leaves the box it is riding, which
@@ -194,6 +208,7 @@ the repo that it matters, and none is checked today:
 | **Prim self-intersection / gaps** | *"The head floats. The neck box does not fill the gap between head and chest at aim angles. A rig-shape problem, not a pose one."* That is an OBB separation test | nothing checks it |
 | **Contact as surface-to-surface** | `gapSupport` measures socket point → hand pivot, not box → box; the doc's rule is *"a two-centimetre gap reads as floating"* | measured, but not the right distance |
 | **Twinning** — asserting the elbows **differ** | *"the single loudest tell of procedural work"*; the tests bound each elbow independently and never compare them | prose only |
+| **Stale prim counts in the views' own headers** | both weapon views say "~17-prim" and "~16-prim"; both are 19. A count nobody can see is a count that rots | prose, already wrong |
 | **`hideParts` coverage for GLB model skins** | `anatomy.test.ts` does exactly this for doll parts; the failure mode (*"a bare box inside the character"*) is identical for a weapon | no weapon equivalent |
 | **Silhouette as projected area** | the acceptance test's first question; the ingredients (bone matrices + half-extents + a camera) are the same arithmetic `first-person.test.ts` and `blueprint.test.ts` already do | never attempted |
 
@@ -250,7 +265,8 @@ goldens), and **never type a colour into a studio file** — chrome uses
 
 One def on a turntable and the facts about it. Any of the 19 registered defs;
 toggleable layers for prims, collider (`PhysDebug`, lifted out of the game's
-`?physdebug`), bone markers and bounds; a readout carrying part count, bounds,
+`?physdebug` — **and taught to draw ghosted bodies**, which is the one change
+it needs to show a doll at all), bone markers and bounds; a readout carrying part count, bounds,
 mass and the largest collider-to-drawn divergence; `studio.inspect()` on the
 console. **Stop here and weapons are inspectable for the first time.**
 
