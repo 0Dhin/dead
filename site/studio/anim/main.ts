@@ -97,7 +97,7 @@ transport.avatars = bool(boot, 'avatars', false)
  *
  * `seek` pauses first: every seek in this tool came from a human dragging or
  * clicking, and continuing to play from where they let go is not what the
- * gesture means. `Transport.seek` coalesces the storm a drag produces.
+ * gesture means.
  */
 const player: Player = {
   get playing() {
@@ -333,8 +333,6 @@ mountKeys(keysPanel, () => {
 // so this is the ONE load at boot rather than a second one racing the picker's.
 await transport.load(booted)
 
-// Dev-tool affordance: the live stage on the console, for poking at a pose
-// that looks wrong without adding a print to the sim.
 // Hide the pawn while in first person, exactly as the game does — and through
 // `onStep`, because a scrub rebuilds the stage and drops the flag otherwise.
 transport.onStep = () => {
@@ -381,6 +379,8 @@ if (at > 0) {
   transport.onStep()
 }
 
+// The live stage on the console, for poking at a pose that looks wrong
+// without adding a print to the sim. `docs/studio.md` documents the shape.
 ;(globalThis as unknown as { studio: unknown }).studio = { tool: 'anim', transport, orbit, view }
 
 // --- The frame. Sim ticks are fixed 60 Hz; the studio just decides how many

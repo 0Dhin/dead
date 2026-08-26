@@ -9,10 +9,10 @@ import { studioPack } from './scene'
  * `input` and `at` must be pure in `t`, and it is what makes dragging the
  * timeline backwards show exactly the frame you saw on the way forward.
  *
- * Shared, because every editor needs it. A model editor scrubbing a rig
- * through a scenario is the same transport as an animation editor scrubbing a
- * pose — building it twice is how the second editor ends up subtly different
- * from the first.
+ * Used by the ANIM editor alone. It was written expecting the model editor to
+ * share it; that tool turned out to have no timeline at all and boots its own
+ * one-entity world instead (`model/bench.ts`), which is the better answer —
+ * a scenario is the wrong unit for looking at a thing at rest.
  */
 export class Transport {
   stage: Stage | null = null
@@ -29,10 +29,14 @@ export class Transport {
    *  Found the moment the key editor started seeking on every keystroke while
    *  the frame loop was also seeking on a wrap.
    *
-   *  So seeks are serialised and COALESCED: a request that arrives mid-seek
-   *  replaces any other queued one, because the only frame anybody wants is
-   *  the latest. Dragging a slider fires dozens of these and should cost one
-   *  replay, not dozens. */
+   *  So seeks are SERIALISED, and a request arriving mid-replay replaces any
+   *  other queued one.
+   *
+   *  It does NOT make a drag cheap, and an earlier version of this comment
+   *  claimed it did. The queue only absorbs a request that arrives while a
+   *  replay is genuinely in flight, and a replay finishes inside its own
+   *  microtask drain — so a drag pays one full reset-and-replay per pointer
+   *  event. `chrome.ts`'s `timeline` explains why that is left alone. */
   private seeking = false
   private queued: number | null = null
   /**

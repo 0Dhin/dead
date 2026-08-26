@@ -9,8 +9,9 @@ the half that is your eyes.
 npm run dev   →  localhost:5173/studio/
 ```
 
-Dev only. It is never in the build — `site/dist` is `index.html` and the game,
-and nothing in the game entry reaches `site/studio/`.
+Dev only, and never in the build: nothing in the game entry reaches
+`site/studio/`, so vite emits no studio page. Verified by `npm run build` —
+`site/dist` contains no `studio/`.
 
 | Tool | What it answers |
 |---|---|
@@ -82,7 +83,7 @@ studio.tool                       // 'anim' | 'clip' | 'model'
 
 | Tool | What hangs off it |
 |---|---|
-| anim | `transport` (the whole `Stage`: `world`, `rig`, `pools`, `stepTo`, `draw`), `orbit`, `view` |
+| anim | `transport` — and `transport.stage` is the whole `Stage` (`world`, `rig`, `pools`, `stepTo`, `draw`). Plus `orbit`, `view` |
 | clip | `bank`, `skel`, `doll`, `orbit`, `view` |
 | model | `facts()`, `checks()`, `bench`, `load(def)`, `orbit`, `view` |
 
@@ -126,7 +127,7 @@ natural in motion, line of action, weight. `weapon-hold.md` names these and the
 repo has never proposed a metric for them. The tool's job is to get a human to
 the right frame in one click — the named camera angles are for exactly that.
 
-## Why the tools are two tools
+## Why anim and clip are two tools
 
 Because their units of work are genuinely different, and pretending otherwise
 would cost more than it saved.
@@ -155,16 +156,23 @@ site/studio/
 ├── index.html            the landing page — three cards, no script
 ├── shared/
 │   ├── theme.css         ALL studio style. The tokens, pinned.
-│   ├── palette.ts        3D colour: PREVIEW (tokens, imported) + STAGE (the room)
+│   ├── palette.ts        3D colour: PREVIEW (tokens, imported), STAGE + BENCH (rooms)
 │   ├── dom.ts            $, el, fill — the DOM helpers, once
 │   ├── chrome.ts         the widgets, the Player contract, the keyboard map
 │   ├── url.ts            the address bar as the tool's state
-│   ├── scene.ts          the staged pack, the studio ENVIRONMENT, Orbit, MAX_DT
+│   ├── scene.ts          the staged pack, the studio ENVIRONMENT, Orbit
 │   └── transport.ts      the reset-and-replay scrub model, and GROUPS
 ├── anim/
 │   ├── index.html        a mount point: <div id="app"> and a module script
 │   ├── main.ts           scenario choice, the readout fields, first person
 │   └── keys.ts           the get-up key editor
+├── model/
+│   ├── index.html        a mount point
+│   ├── main.ts           subject choice, the layers, the camera angles
+│   ├── bench.ts          ONE def in its own world — no scenario, no pawn
+│   ├── inspect.ts        the facts API: composed transforms, as data
+│   ├── checks.ts         the eye-tests as arithmetic
+│   └── overlay.ts        sockets, the muzzle ray, joint cones
 └── clip/
     ├── index.html        the same mount point
     ├── main.ts           clip choice, the two lanes, the readout
@@ -178,9 +186,9 @@ Every page is a mount point on purpose. Markup in the HTML would be a second
 place a control is declared, and the drift between two such places is what
 ADR 0055 exists to end.
 
-## The three things to know before editing
+## What to know before editing
 
-### 1. The look is a pinned copy, and a test holds it
+### The look is a pinned copy, and a test holds it
 
 `shared/theme.css` restates every value from `content/ui/tokens.view.ts` as a
 CSS custom property. CSS cannot import TypeScript, so it is a copy — and
@@ -220,7 +228,7 @@ characters default to an EMOJI presentation and are drawn from a colour font.
 The transport glyphs are built from Geometric Shapes instead — see `GLYPH` in
 `chrome.ts` for what was tried first and why it failed.
 
-### 1½. The scene is a viewport, and the character is not part of it
+### The scene is a viewport, and the character is not part of it
 
 The tools used to boot `defaultEnvironment` — the kit's stock daylight, with a
 blue sky, clouds, a warm sun and a 512 m grid helper. That was never the game's
@@ -259,7 +267,7 @@ Two things worth knowing before tuning it:
   what happened first time, and why the character stood on the floor with no
   shadow under it.
 
-### 1¾. The anim tool draws between ticks, and why that is not optional
+### The anim tool draws between ticks, and why that is not optional
 
 The sim runs at 60 Hz; a panel does not. `Stage.stepOne` renders at **alpha 1**
 — exactly the tick, never a blend — because that is what a golden needs to be
@@ -294,7 +302,7 @@ Three things to keep true if you touch this:
 The clip viewer needs none of this: its `frame` counter is already fractional
 and `clipBone` lerps, so it was smooth all along.
 
-### 1¾. The model bench boots its own world, and holds still by not stepping
+### The model bench boots its own world, and holds still by not stepping
 
 `/studio/model/` does not use `@schizo/stage`. A scenario is a pawn, a ground
 and a scripted timeline — the right harness for watching motion and the wrong
@@ -335,7 +343,7 @@ definition not — and on here, because the standing doll's 13 parts are all
 ghosted and with them skipped there was **no tool anywhere in the repo that
 could draw what the ragdoll is made of.**
 
-### 1⅞. The checks, and what they mean depends on the rig
+### The checks, and what they mean depends on the rig
 
 `model/checks.ts` turns three prose claims into arithmetic:
 
@@ -351,8 +359,8 @@ could draw what the ragdoll is made of.**
 **What they MEAN depends on `Checks.posed`.** On a `static` rig the drawn shape
 IS the geometry, so a gap is a fault and an asymmetry is a typo. On a `biped`
 neither is: limbs are authored to overlap their parents at the joints precisely
-so no gap opens when they rotate (the pawn's pelvis and thigh interpenetrate by
-10 cm, deliberately), and the rest pose is an idle with sway and a gait phase in
+so no gap opens when they rotate (the pawn's drawn pelvis and thigh
+overlap by 5.3 cm at rest), and the rest pose is an idle with sway and a gait phase in
 it. Both are still reported — a reader may want the number — but only warn on a
 static rig.
 
@@ -360,7 +368,7 @@ One trap worth not relearning: **`boneWorldOf` gives the PIVOT, not the
 geometry centre** — the prim is drawn at the bone's own `offset` through that
 matrix. Measuring pivot-to-pivot invents gaps that are not there.
 
-### 2. `Player` is the contract the chrome binds
+### `Player` is the contract the chrome binds
 
 ```ts
 export interface Player {
@@ -383,10 +391,10 @@ would be a widget with an opinion about its consumer.
 
 The keyboard is bound **once**, against this interface, by `bindKeys(player)` —
 space, ←, →, ↑, ↓, Home, End, with the guard that stops a focused filter field
-eating the space bar. That is what stops the two tools drifting apart again;
+eating the space bar. That is what stops the tools drifting apart again;
 before it, one had ↑/↓ and the other had Home/End and neither had both.
 
-### 3. Everything else is a factory
+### Everything else is a factory
 
 `chrome.ts` is small functions returning DOM, plus a few methods where a widget
 genuinely owns state a caller cannot see:
@@ -437,7 +445,7 @@ tick — the caller coalesces to one seek per rendered frame.
 
 ### Add a readout field
 
-Both tools build a `Field[]` every frame and hand it to `readout().draw()`.
+Every tool builds a `Field[]` each frame and hands it to `readout().draw()`.
 Add an entry. Set `warn: true` only when the value means something is *wrong* —
 it renders in the one chroma the palette protects.
 
@@ -484,9 +492,9 @@ because Chrome silently throttles a frame-rate writer and the URL freezes with
 no error (`MIN_MS` in `shared/url.ts` has the measurement). Do not remove the
 throttle or add a second writer that bypasses it.
 
-### Add a third tool
+### Add a fourth tool
 
-The favour phases 0–3 did for the model editor:
+What the three existing ones leave free:
 
 1. `site/studio/newtool/index.html` — copy `anim/index.html`; it is a head, a
    `<div id="app">` and a script tag.
@@ -534,10 +542,10 @@ stylesheet.
 - **`SWEEP_PX = 260`** — how far a drag on a key-editor field name travels to
   cross the field's whole range — is a guess that has never been held by a real
   hand. So is the 500 ms URL window, as a *feel* rather than as a measurement.
-- **No tool remembers the camera.** The URL keeps what you were looking *at*
-  but not where you were looking *from*, and a weapon pose is judged from four
-  specific angles (weapon-hold.md). Orbit yaw/pitch/dist in the query string is
-  the obvious next entry.
+- **Only the model bench remembers the camera, and only as a preset.** Its
+  `?view=` names one of five angles; anim and clip remember nothing, and no
+  tool remembers an arbitrary yaw/pitch/dist. That is what a weapon pose judged
+  from four specific angles (weapon-hold.md) actually wants.
 - **First person is console-only.** `studio.orbit.fp = true` is how you get
   there; it has no button, so the one view that showed the rifle crossing the
   near plane is the one view you have to know a magic word to reach.

@@ -7,8 +7,8 @@ import { CLIPS as SHIPPED, REST, type Clip, type RestBone } from '../../../conte
  * Two tables exist because surveying and shipping are different questions.
  * `content/clips/table.ts` is sim domain and inside the CONTENT stamp,
  * so a clip nothing reads still weights the stamp, churns it on every re-bake,
- * and rides into the bundle — which is why it holds the ten a consumer
- * wants and not the bank's 116. But you cannot decide whether a clip is worth
+ * and rides into the bundle — which is why it holds the sixteen a
+ * consumer wants and not the bank's 116. But you cannot decide whether a clip is worth
  * shipping from its name and frame count, so:
  *
  *   CLIP_BAKE_SURVEY=1 npx vitest run site/test/clip-bake.test.ts

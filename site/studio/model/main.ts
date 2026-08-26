@@ -1,5 +1,5 @@
 import { defs } from '../../manifest.sim'
-import { MAX_DT, Orbit, bootView, studioLights } from '../shared/scene'
+import { Orbit, bootView, studioLights } from '../shared/scene'
 import * as THREE from 'three'
 import { bool, read as readUrl, str, write } from '../shared/url'
 import { buildBench, benchBounds, type Bench } from './bench'
@@ -36,14 +36,18 @@ import {
  * prims over a single collision box; a pawn is 14 sim parts, 27 drawn bones and
  * 14 tracks relating them. Nothing showed two of those at once until now.
  *
- * The subject is one def, alone, frozen at the origin (`bench.ts`). No
- * scenario, no pawn, no script — and no `SCENARIOS` entry, which is what keeps
- * this tool at zero risk to the goldens.
+ * The subject is one def on a floor of its own (`bench.ts`) — no scenario, no
+ * pawn, no script. With `sizes` on, the same def stands beside itself at other
+ * heights.
  */
 
-/** The four angles `docs/weapon-hold.md` prescribes for judging a held pose:
- *  front, front-3/4 on the weapon side, profile, rear-3/4. Named after the
- *  judgement rather than the number, so a finding can cite one. */
+/**
+ * Named angles, so a finding can cite one in a URL rather than describe it.
+ *
+ * The first four are `docs/weapon-hold.md`'s acceptance set for a held pose —
+ * front, front-3/4 on the weapon side, profile, rear-3/4. `top` is this tool's
+ * own, for reading a footprint.
+ */
 const VIEWS: Record<string, { yaw: number; pitch: number }> = {
   front: { yaw: 0, pitch: 0.12 },
   'three-quarter': { yaw: 0.7, pitch: 0.18 },
@@ -156,7 +160,7 @@ const colliderBtn = button(
   },
   {
     title:
-      'The colliders the sim can actually hit, INCLUDING the standing doll — which every other tool in the repo skips',
+      'The colliders the sim can actually hit, including the standing doll — which the game\'s own ?physdebug skips',
     toggle: true,
     on: bool(boot, 'collider', false),
   },
@@ -334,9 +338,6 @@ async function load(name: string): Promise<void> {
   }
 }
 
-// Skins bind asynchronously and this tool never steps, so nothing would ever
-// draw the VRM once it finished loading — the same trap the anim editor hit
-// while paused. Ask every frame; it costs nothing with no skin bound.
 
 
 // --- The readout -----------------------------------------------------------
@@ -425,13 +426,7 @@ addEventListener('beforeunload', () => {
   disposeOverlayMaterials()
 })
 
-let last = performance.now()
-const frame = (now: number): void => {
-  // Clamped like the other tools even though nothing here integrates time — a
-  // backgrounded tab must not hand the rig a multi-second step if one is ever
-  // added below.
-  void Math.min(MAX_DT, (now - last) / 1000)
-  last = now
+const frame = (): void => {
   // The subject is frozen, so there is no sim to advance — but the rig still
   // has to be asked, because a def with a `biped` rig poses itself and a lamp
   // or a fade animates. One draw per frame, at alpha 1.

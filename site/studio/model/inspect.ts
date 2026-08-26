@@ -18,7 +18,7 @@ import { runChecks, type Checks } from './checks'
  * a real world, drawn by the real rig — so it cannot disagree with what is on
  * screen, which a second reader of the same source files eventually would.
  *
- * `globalThis.studio.inspect()` in the browser console.
+ * `studio.facts()` in the browser console.
  */
 
 /** Rounded so a diff is readable and a paste is short. Sub-millimetre on a
@@ -35,8 +35,7 @@ export interface PartFacts {
   size: number[]
   /** World position at rest. */
   pos: [number, number, number]
-  /** Ghosted parts are the standing doll: present in the sim, intangible, and
-   *  skipped by every other tool in the repo. */
+  /** Ghosted parts are the standing doll — present in the sim, intangible. */
   ghosted: boolean
 }
 
@@ -47,10 +46,9 @@ export interface BoneFacts {
    * WORLD position of the drawn bone's GEOMETRY CENTRE — pivot composed down
    * the parent chain, then the bone's own `offset` applied through it.
    *
-   * The number that is expensive to derive by hand and cheap to read here,
-   * and the one it is easy to get subtly wrong: `boneWorldOf` alone gives the
-   * PIVOT, which for the rifle's magazine baseplate is 5.7 cm from where the
-   * prim is actually drawn.
+   * Expensive to derive by hand and easy to get subtly wrong: `boneWorldOf`
+   * alone gives the PIVOT, and a bone with a non-zero `offset` draws nowhere
+   * near it — the rifle's magazine is 5.5 cm from its own pivot.
    */
   pos: [number, number, number]
   parent?: string
@@ -127,10 +125,8 @@ export function inspect(bench: Bench): ModelFacts {
   let worst: { max: number; bone: string } | null = null
   for (const [name, m] of worlds ?? []) {
     const bone = rigDef?.bones?.[name]
-    // The GEOMETRY centre, not the pivot. `boneWorldOf` hands back the pivot's
-    // world matrix and the drawn prim sits at the bone's `offset` through it —
-    // which for a rifle's magazine baseplate is 5.7 cm away, i.e. the whole
-    // question of whether two pieces are seated together.
+    // The GEOMETRY centre, not the pivot: the prim sits at the bone's own
+    // `offset` through that matrix. See `checks.ts`, which measures with it.
     const off = (bone as { offset?: number[] } | undefined)?.offset
     centre.set(off?.[0] ?? 0, off?.[1] ?? 0, off?.[2] ?? 0).applyMatrix4(m)
     bones.push({
@@ -139,7 +135,7 @@ export function inspect(bench: Bench): ModelFacts {
       pos: v3(centre),
       ...(bone?.parent !== undefined ? { parent: bone.parent } : {}),
     })
-    // Nearest tangible collider to this drawn bone.
+    // Ghosts included — see `partPos` above.
     let near = Infinity
     for (const p of partPos) near = Math.min(near, centre.distanceTo(p))
     if (near !== Infinity && (worst === null || near > worst.max)) worst = { max: r(near), bone: name }

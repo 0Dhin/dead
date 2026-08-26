@@ -101,7 +101,7 @@ left/right symmetry, and colliders drawn over the model meant to replace them.
 **The rifle's and the deagle's "every piece seated into its neighbor, no float
 gap" now verifies.** What a check MEANS depends on the rig: on a static one a
 gap is a fault, on a biped it is the design (the pawn's pelvis and thigh
-interpenetrate by 10 cm on purpose, and an idle is not a mirror image).
+overlap by 5.3 cm on purpose, and an idle is not a mirror image).
 
 And there is a headless half — `site/test/model-blueprint.test.ts`, opt-in on
 `MODEL_BLUEPRINT=`, emitting an orthographic SVG plus JSON of any def's

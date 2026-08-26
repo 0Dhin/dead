@@ -20,9 +20,8 @@ import { studioPack } from '../shared/scene'
  * the studio's standing rule is that there is no second render path that could
  * drift from what ships (ADR 0055) — but no scenario, no pawn, no script.
  *
- * **It adds no `SCENARIOS` entry, and that is load-bearing.** `golden-parity`
- * sweeps scenarios by FILTER rather than by name, so anything added there is
- * swept into the goldens. A tool that spawns its own world cannot touch them.
+ * It adds no `SCENARIOS` entry, which is what keeps it at zero risk to the
+ * goldens (`packages/stage/src/scenarios.ts` explains why that matters).
  *
  * The subject holds still because **time does not advance**, not because it is
  * frozen. `draw()` never steps the world, so the boot steps are the only steps
@@ -118,8 +117,9 @@ export interface Bench {
   ids: number[]
   /** The def name it was spawned from. */
   def: string
-  /** Re-draw at the current state. Nothing here steps the sim — the subject is
-   *  frozen, so one draw is every draw. */
+  /** Re-draw at the current state. Does not step the sim — the tool calls
+   *  this every rendered frame, because a `biped` rig still poses itself and a
+   *  lamp or a fade still animates. */
   draw(): void
   /**
    * Show or hide the DRAWN model, leaving the colliders alone.
@@ -147,8 +147,7 @@ export async function buildBench(def: string, scene: THREE.Scene, opts: BenchOpt
   const rig = new RigRenderer(pools, pack.views)
   const avatars = opts.avatars === true ? new AvatarSync(scene, pack.views, rig) : null
   const phys = new PhysDebug(scene)
-  // The whole reason this tool exists on the collider side: the standing
-  // doll's parts are ghosted, so every other tool in the repo skips them.
+  // See `showGhosted` in `phys-debug.ts` for why this is off everywhere else.
   phys.showGhosted = true
 
   const world = await SimWorld.create({ registry: pack.registry, seed: 7, localClient: CLIENT })
@@ -194,8 +193,8 @@ export async function buildBench(def: string, scene: THREE.Scene, opts: BenchOpt
     ids,
     def,
     draw() {
-      // alpha 1, fixed DT: the subject does not move, so there is nothing to
-      // interpolate and every frame is the same frame.
+      // alpha 1: there is no previous tick to interpolate from — time is
+      // stopped, so the current state IS the frame.
       rig.frame(world, 1, DT, undefined, undefined)
       // AFTER the rig, always: `AvatarSync` retargets the bone transforms the
       // rig has just written, so running it first drapes the skin over the
@@ -244,8 +243,12 @@ export async function buildBench(def: string, scene: THREE.Scene, opts: BenchOpt
 }
 
 /**
- * World-space bounds of every body the subject owns — colliders, ghosts and
- * all.
+ * World-space bounds of every body the bench SPAWNED — colliders, ghosts, and
+ * the extra size copies with them.
+ *
+ * That last part matters to a caller: with `sizes` on this is the width of the
+ * whole ROW, which is what `frameSubject` wants and not what a reader of one
+ * subject's dimensions expects.
  *
  * Deliberately not the kit's `entityBounds`, which measures the AUTHORED parts
  * in the entity frame. That is the right number for spawn clearance and the

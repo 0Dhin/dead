@@ -80,7 +80,7 @@ has needs a HUD does not. Four rules decide what transfers.
    because the game needs its interface composited into the world's post
    chain, and a tool wants the opposite: inspectable, selectable, instantly
    iterable elements. No framework, no build step, and it is never shipped
-   (`site/dist` stays `index.html` only).
+   (nothing in the game entry reaches it, so vite emits no studio page).
 
 **The stylesheet is a pinned COPY, and a test is what makes that safe.** CSS
 cannot import TypeScript, so `site/studio/shared/theme.css` restates the token
@@ -154,9 +154,9 @@ signal the game's whole palette is arranged to protect.
 - **The amber accent is gone from the repo entirely** — including the 3D
   preview, which survived the first pass because the checker only understood
   CSS colour syntax. Nothing in the studio carries chroma except a fault.
-- **A third tool is now cheap.** The model editor card has said "not built
-  yet" since the studio existed; after this it is a shell, a `Player` and a
-  scene, with the chrome free.
+- **A third tool is now cheap.** The model editor card had said "not built
+  yet" since the studio existed; after this it was a shell, a `Player` and a
+  scene, with the chrome free — and it duly got built on exactly that.
 - **The studio's style cannot be edited in the file being looked at.** A
   one-off tweak inside `anim/index.html` now fails a test. Correct, and
   occasionally annoying — the tweak belongs in `theme.css` or it belongs

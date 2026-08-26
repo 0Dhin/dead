@@ -118,7 +118,7 @@ export function wieldOverlay(bench: Bench): Overlay | null {
         gripRot?: number[]
         support?: number[]
         supportRot?: number[]
-        mount?: { butt?: number[]; pocket?: number[] }
+        mount?: { butt?: number[] }
       }
     | undefined
   if (!ent || !w) return null
@@ -148,8 +148,9 @@ export function wieldOverlay(bench: Bench): Overlay | null {
     )
   }
 
-  // The mount's seat: where the buttplate meets the shoulder pocket. Two
-  // points that ADR 0024 spent its whole argument on and that no tool drew.
+  // The mount's BUTT — the plate that seats in the shoulder. Its partner,
+  // `pocket`, is not drawn here and cannot be: it is a point in the WIELDER's
+  // chest frame, and there is no wielder on a bench.
   const butt = v3(w.mount?.butt)
   if (butt) group.add(dot(butt, PREVIEW.secondary))
 

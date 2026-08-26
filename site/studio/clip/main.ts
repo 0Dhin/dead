@@ -43,9 +43,8 @@ import {
  * editor still replays a physics world. The keyboard and the widgets simply
  * stopped being written twice.
  *
- * Keeping them apart also keeps this tool at ZERO risk to the goldens.
- * `golden-parity` sweeps `SCENARIOS` by filter rather than by name, so every
- * scenario added anywhere is swept into it; this tool adds none.
+ * Keeping them apart also keeps this tool at zero risk to the goldens: it
+ * adds no `SCENARIOS` entry (`packages/stage/src/scenarios.ts`).
  *
  * WHAT THIS LANE IS FOR. It answers "what did the animator actually make",
  * with nothing interpreted — no retarget, no joint limits, no physics. That

@@ -47,7 +47,9 @@ import { INK, INK_DIM, INK_FAINT, THREAT } from '../../../content/ui/tokens.view
  * cannot be judged on it.
  */
 export const STAGE = {
+  /** Dome top — where a sweep falls away to nothing. */
   zenith: 0x11161b,
+  /** Mid-dome, between the bright band and that fall-off. */
   sky: 0x1e262e,
   /** The band a figure is silhouetted against, and the fog colour with it —
    *  light enough to read a dark limb, dark enough not to glare beside the
@@ -77,6 +79,7 @@ export const STAGE = {
  * black lens on light grey. Still achromatic.
  */
 export const BENCH = {
+  /** Lighter than STAGE's throughout: this room exists to read black objects. */
   zenith: 0x2b333c,
   sky: 0x3c4650,
   /** The sweep's bright band — light enough to silhouette a black barrel. */

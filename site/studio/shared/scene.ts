@@ -17,7 +17,7 @@ import { views as liveViews } from '../../manifest.client'
  * pack registered `packages/engine/test/fixtures` and nothing else, so the
  * only weapon any scenario names — `deagle` — was not a registered def, and
  * the Gear scenario staged a pawn miming at thin air. The rifle, its
- * seventeen-prim skin and its shoulder mount could not be looked at here AT
+ * nineteen-prim skin and its shoulder mount could not be looked at here AT
  * ALL, which is exactly the blindness this tool exists to end (ADR 0024's
  * geometry was authored off headless numbers for that reason).
  *
@@ -118,6 +118,8 @@ const STUDIO_SKY: SkyPalette = {
    * so the slab, the studio floor's own rim, and the dome all arrive at one
    * colour and the seam disappears. A studio is a room, and rooms end.
    */
+  /** Nothing inside a subject's own depth is hazed — the deepest thing on the
+   *  bench is a 5.6 m truck, and a character is under 2. */
   fogNear: 18,
   fogFar: 70,
 }
@@ -156,8 +158,9 @@ const LIGHT_DIST = 22
 /**
  * Half-width of the shadow box, in metres.
  *
- * A studio frames ONE character, so this is metres where the world's is ±45 —
- * which is most of why the contact shadow here has a readable edge. Wide
+ * A studio frames ONE character, so ±14 m against the world's ±45 — which is
+ * most of why the contact shadow here has a readable edge, since the same
+ * 2048 map covers a tenth of the area. Wide
  * enough to keep a walking scenario's subject inside it; a scenario that
  * travels further than this loses its shadow at the edges, and the fix then is
  * a box that follows the subject rather than a bigger one.
@@ -197,11 +200,18 @@ export const studioEnvironment = (
   // into the ground is a limb whose pose cannot be judged.
   // More ambient on a bench: an inspection wants every face legible, where a
   // scene wants a shadow side.
+  // Ambient floor, so nothing goes to pure black — a limb that vanishes into
+  // the ground is a limb whose pose cannot be judged. Double on a bench: an
+  // inspection wants every face legible where a scene wants a shadow side.
   scene.add(new THREE.HemisphereLight(r.hemiSky, r.hemiGround, opts.bench === true ? 1.1 : 0.55))
 
+  // 2.1 against the fill's 0.55 — a ~4:1 key:fill, the ratio that gives a
+  // cube-armed figure a lit side and a shaded one without losing the shade.
   const key = new THREE.DirectionalLight(STAGE.key, 2.1)
   key.position.set(...KEY_DIR).normalize().multiplyScalar(LIGHT_DIST)
   key.castShadow = true
+  // 2048 over a ±14 m box is ~73 texels/m — enough that a foot's contact edge
+  // is a line rather than a smudge. 4096 (the world's) buys nothing here.
   key.shadow.mapSize.set(2048, 2048)
   key.shadow.camera.left = -SHADOW_HALF
   key.shadow.camera.right = SHADOW_HALF
@@ -210,6 +220,9 @@ export const studioEnvironment = (
   key.shadow.camera.near = 1
   // Past the light's own distance, so the whole box in front of it is covered.
   key.shadow.camera.far = LIGHT_DIST * 2.5
+  // normalBias is the primary acne defence and the depth bias stays small —
+  // the same split, and the same reasoning, as `defaultLights`. Smaller here
+  // than the world's 0.04 because the texels are finer.
   key.shadow.bias = -0.0002
   key.shadow.normalBias = 0.02
   scene.add(key)
@@ -218,6 +231,8 @@ export const studioEnvironment = (
   fill.position.set(...FILL_DIR).normalize().multiplyScalar(LIGHT_DIST)
   scene.add(fill)
 
+  // Brighter than the fill and cooler than the key: a rim has to survive being
+  // seen against the backdrop's bright band, which the fill never competes with.
   const rim = new THREE.DirectionalLight(STAGE.rim, 1.25)
   rim.position.set(...RIM_DIR).normalize().multiplyScalar(LIGHT_DIST)
   scene.add(rim)
@@ -240,6 +255,9 @@ export const studioEnvironment = (
  * in step with the sky, and it dissolves instead of ending.
  */
 function studioFloor(near: number, far: number): THREE.Mesh {
+  // Enough segments that the disc's edge is never a visible polygon at the
+  // distances the fog leaves it visible; enough rings for the fade to have
+  // steps to interpolate across.
   const SEGMENTS = 96
   const RINGS = 16
   // A RING from radius 0 — not a circle — because a circle is a single fan and
@@ -253,8 +271,9 @@ function studioFloor(near: number, far: number): THREE.Mesh {
   const colors = new Float32Array(pos.count * 3)
   for (let i = 0; i < pos.count; i++) {
     const d = Math.hypot(pos.getX(i), pos.getY(i)) / FLOOR_FADE
-    // Ease the fade so the floor stays solid under the subject and gives way
-    // only out where nothing is being looked at.
+    // Eased above linear so the floor stays solid under the subject and gives
+    // way only out where nothing is being looked at; 1.6 holds full tone to
+    // roughly half the fade radius.
     const t = Math.min(1, d ** 1.6)
     const c = nearC.clone().lerp(farC, t)
     colors[i * 3] = c.r

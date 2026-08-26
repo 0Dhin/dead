@@ -16,8 +16,8 @@ import { button, pick } from '../shared/chrome'
  * and-replay scrub picks the change up with no reload at all. That is a
  * DELIBERATE mutation of sim-domain data from a dev tool. It is safe only
  * because the studio is a single offline process with no peers to desync from,
- * and it is why the editor is not reachable from the game (`site/dist` is
- * `index.html` only).
+ * and it is why the editor is not reachable from the game (nothing in the game
+ * entry imports the studio, so it is not in the build).
  *
  * The write-back half is a COPY button rather than a file write. That is the
  * idiom this repo already uses — `npm run check` prints a new CONTENT stamp

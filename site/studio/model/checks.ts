@@ -223,7 +223,7 @@ export interface Checks {
    *
    * On a `biped` — a character — neither is. Limbs are authored to overlap
    * their parents at the joints precisely so no gap opens when they rotate
-   * (the pawn's pelvis and thigh interpenetrate by 10 cm, deliberately), and
+   * (the pawn's drawn pelvis and thigh overlap by 5.3 cm at rest), and
    * the rest pose is an IDLE with sway and a gait phase in it, so the two
    * sides are not mirror images and are not supposed to be. Reported anyway,
    * because a reader may still want the number — but not as a fault.

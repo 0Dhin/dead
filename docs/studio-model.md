@@ -42,8 +42,8 @@ closed that for a gun being HELD; nobody could still orbit the gun itself.
 **`PhysDebug` already existed and already stated this tool's thesis** — a
 collider wireframe *"so 'is the VRM/clip mesh off the body?' is answerable by
 eye instead of guessed"* — wired to the game's `?physdebug` and to nothing in
-the studio. It also skipped ghosted bodies, so the standing doll's 13 parts had
-never been drawn anywhere in the repo.
+the studio, and skipping ghosted bodies — so the standing doll's 13 parts had
+never been drawn anywhere in the repo. The bench turns both on.
 
 **A `WieldSpec` is a dozen vectors and quaternions, none of them drawn.**
 `muzzle`, `grip` + `gripRot`, `support` + `supportRot`, the mount, the

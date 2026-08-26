@@ -1,7 +1,7 @@
 import { $, el, fill, type Child } from './dom'
 
 /**
- * THE STUDIO'S CHROME — every widget both tools use, built once (ADR 0055).
+ * THE STUDIO'S CHROME — every widget the tools share, built once (ADR 0055).
  *
  * Before this file, play/pause/step/scrub/speed/loop, the `.on` toggle idiom
  * and the keyboard map were written twice, once per tool, and had already
@@ -26,12 +26,13 @@ import { $, el, fill, type Child } from './dom'
 /**
  * What the chrome can drive.
  *
- * The two tools scrub genuinely different things and that difference stays:
- * the anim editor advances a SIM TICK by reset-and-replay through a physics
- * world, the clip viewer advances a normalised time through a table with no
- * sim under it at all. What they share is this — and because the keyboard is
- * bound against it rather than against either tool, they cannot drift apart
- * again.
+ * The tools drive genuinely different things and that difference stays: the
+ * anim editor advances a SIM TICK by reset-and-replay through a physics world,
+ * the clip viewer advances a normalised time through a table with no sim under
+ * it, and the model bench has no timeline at all — it implements this only to
+ * inherit ↑/↓ subject stepping. What they share is this, and because the
+ * keyboard is bound against it rather than against any one tool, they cannot
+ * drift apart again.
  *
  * `pos` and `length` are in the tool's OWN unit (ticks here, frames there).
  * The timeline only ever computes `pos / length`, so it does not need to know
