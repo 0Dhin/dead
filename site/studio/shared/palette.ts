@@ -47,19 +47,13 @@ import { INK, INK_DIM, INK_FAINT, THREAT } from '../../../content/ui/tokens.view
  * cannot be judged on it.
  */
 export const STAGE = {
-  /** Dome top — where a photographer's sweep falls away to nothing. */
   zenith: 0x11161b,
-  /** Mid-dome, between the bright band and that fall-off. */
   sky: 0x1e262e,
-  /**
-   * The band the figure is read against, and the fog colour with it.
-   *
-   * Light enough to silhouette a dark limb, dark enough not to glare beside
-   * the near-white doll. Both jobs matter: `weapon-hold.md`'s acceptance test
-   * opens on silhouette, and this is what a silhouette is read against.
-   */
+  /** The band a figure is silhouetted against, and the fog colour with it —
+   *  light enough to read a dark limb, dark enough not to glare beside the
+   *  near-white doll. Silhouette is what weapon-hold.md's test opens on. */
   horizon: 0x39434d,
-  /** The floor directly under the subject, before it gives way to `horizon`. */
+  /** The floor under the subject, before it gives way to `horizon`. */
   floor: 0x2b333b,
   /** KEY. Barely warm — enough that the lit side reads as lit rather than as
    *  brighter, which is what makes a cube-armed figure read as a body. */
@@ -74,18 +68,13 @@ export const STAGE = {
 } as const
 
 /**
- * THE BENCH's room — lighter, because a bench and a scene are different jobs.
+ * The BENCH's room — lighter than `STAGE`, because a bench and a scene differ.
  *
- * `STAGE` is a night, which is right for the anim and clip tools: they show a
- * character wearing the game's own colours, in something like the world it
- * lives in. The model bench shows an OBJECT, and the objects here are mostly
- * black. The rifle is `BLACK`, `BLACK_DEEP` and `STEEL_DARK` over nineteen
- * prims; on a night backdrop it reads as one unlit slab and every edge that
- * makes it a rifle is gone.
- *
- * So this is a photographer's grey sweep instead — the same reason a studio
- * shoots a black lens on light grey rather than on black. Still achromatic, so
- * the subject's own colour is still the only colour in frame.
+ * `STAGE` is a night, right for a character in the game's own colours. The
+ * bench shows OBJECTS, and most of them are black: the rifle is `BLACK`,
+ * `BLACK_DEEP` and `STEEL_DARK`, and on a night backdrop it reads as one unlit
+ * slab. This is a photographer's grey sweep, for the reason a studio shoots a
+ * black lens on light grey. Still achromatic.
  */
 export const BENCH = {
   zenith: 0x2b333c,

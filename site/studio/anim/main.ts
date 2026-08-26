@@ -381,7 +381,7 @@ if (at > 0) {
   transport.onStep()
 }
 
-;(globalThis as unknown as { studio: unknown }).studio = { transport, orbit, view }
+;(globalThis as unknown as { studio: unknown }).studio = { tool: 'anim', transport, orbit, view }
 
 // --- The frame. Sim ticks are fixed 60 Hz; the studio just decides how many
 // of them a wall-clock frame is worth, which is what the speed control is.

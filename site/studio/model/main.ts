@@ -401,6 +401,7 @@ await load(booted)
 applyView(viewPick.value)
 
 ;(globalThis as unknown as { studio: unknown }).studio = {
+  tool: 'model',
   get bench() {
     return bench
   },

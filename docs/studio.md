@@ -50,6 +50,82 @@ pelvis directly with the same delta, carried into the body frame the same way a
 bone is. The retarget is untouched; this is the PREVIEW being honest about what
 root looks like.
 
+## Driving it from a script
+
+Everything below is how an AGENT uses the studio. Two rules first, because
+they decide whether an answer is worth anything:
+
+- **A number from the studio is trustworthy. A screenshot is evidence, not a
+  verdict.** `performance.md`: *"Screenshot capture forces a real frame, so
+  automation can verify what the GPU DRAWS without being able to say what it
+  COSTS."* And headless GPU is SwiftShader and lies — so drive a REAL browser,
+  and never let a picture stand in for the eyes-and-feel gates (RULES C2/C3).
+- **Say what you did not look at.** That is the house rule, not a courtesy.
+
+### Every tool is a URL, and every URL is the whole state
+
+| Tool | Parameters |
+|---|---|
+| `/studio/anim/` | `scenario` `t` `filter` `speed` `loop` `follow` `avatars` |
+| `/studio/clip/` | `clip` `f` `filter` `speed` `loop` `root` `rest` |
+| `/studio/model/` | `def` `view` `filter` `prims` `collider` `sockets` `cones` `sizes` `skin` |
+
+Each tool reads exactly what it writes, so a URL copied out of the address bar
+reopens the same state. `?scenario=rifle%20hold&t=300` names a frame precisely
+enough to put in an ADR.
+
+### Every tool exposes `globalThis.studio`, tagged with which one
+
+```js
+studio.tool                       // 'anim' | 'clip' | 'model'
+```
+
+| Tool | What hangs off it |
+|---|---|
+| anim | `transport` (the whole `Stage`: `world`, `rig`, `pools`, `stepTo`, `draw`), `orbit`, `view` |
+| clip | `bank`, `skel`, `doll`, `orbit`, `view` |
+| model | `facts()`, `checks()`, `bench`, `load(def)`, `orbit`, `view` |
+
+The model tool's two are the ones worth reaching for first:
+
+```js
+studio.facts()    // parts, bones, bounds, mass, divergence, wield sockets — composed
+studio.checks()   // gaps, symmetry, unhidden, and `posed`, which says what they mean
+```
+
+`facts()` exists so nobody has to walk a bone's `parent` chain and compose
+quaternions by hand. That is the process that produced ADR 0024's wrong mount
+off numbers that all looked correct.
+
+### With no browser at all
+
+```
+MODEL_BLUEPRINT=rifle MODEL_OUT=/tmp/rifle.svg MODEL_FACTS=1 \
+  npx vitest run -c site/vitest.config.ts test/model-blueprint.test.ts
+```
+
+An orthographic SVG (side/front/top, to scale, ghosts dashed) plus JSON, from
+node, no GPU. It draws COLLIDERS — the drawn rig needs a GPU context, so a
+weapon's nineteen prims are browser-only. What this gives is bulk, proportion
+and placement.
+
+### Which tool answers which question
+
+| The question | Where |
+|---|---|
+| Does this motion read right? | anim, and then your eyes |
+| Is this pose what the animator made? | clip — raw beside retargeted |
+| Where is this socket / how big is this / do the colliders match the model? | model, `facts()` |
+| Is anything floating, asymmetric, or drawn over? | model, `checks()` |
+| What shape is this thing, with no browser? | the blueprint emitter |
+
+### What the studio cannot answer
+
+Silhouette readability, whether a proportion looks right, whether a weld looks
+natural in motion, line of action, weight. `weapon-hold.md` names these and the
+repo has never proposed a metric for them. The tool's job is to get a human to
+the right frame in one click — the named camera angles are for exactly that.
+
 ## Why the tools are two tools
 
 Because their units of work are genuinely different, and pretending otherwise
@@ -139,12 +215,10 @@ The dialect, in one line each (ADR 0055 has the reasoning):
 - **DOM stays DOM.** No in-scene UI, no framework, no build step, never
   shipped.
 
-One trap worth its own line: **a glyph can smuggle colour in.** `⏮ ⏸ ⏭`
-(U+23EE/23F8/23ED) carry `Emoji_Presentation=Yes`, so a browser draws them from
-a colour font — bright orange, on an achromatic UI. Neither U+FE0E nor
-`font-variant-emoji: text` moved Chrome off Noto Color Emoji. The transport
-glyphs are built from Geometric Shapes and an ASCII bar instead, which have no
-colour form at all.
+One trap worth its own line: **a glyph can smuggle colour in.** Several media
+characters default to an EMOJI presentation and are drawn from a colour font.
+The transport glyphs are built from Geometric Shapes instead — see `GLYPH` in
+`chrome.ts` for what was tried first and why it failed.
 
 ### 1½. The scene is a viewport, and the character is not part of it
 
@@ -176,14 +250,10 @@ the room.
 
 Two things worth knowing before tuning it:
 
-- **The fog closes the room deliberately.** Scenarios stand on a 512 m fixture
-  slab in a muted green, and it cannot be hidden — it is a fixed body, and the
-  rig's `hiddenEntities` does not reach the batch it lives in (verified: the
-  slab still drew with its id in that set, and setting the sky's own
-  below-horizon colour to magenta left the band green, which is what proved it
-  was geometry rather than the dome). So everything past `fogFar` arrives at
-  exactly the horizon band it sits under, and the seam disappears. A studio is
-  a room, and rooms end.
+- **The fog closes the room deliberately**, because the scenarios' 512 m floor
+  slab cannot be hidden and a room has to end somewhere. The reasoning, and
+  the evidence that it is geometry rather than the sky, is on `STUDIO_SKY` in
+  `shared/scene.ts`.
 - **A directional light's shadow camera is a box along its own distance.** Park
   the light further out than its `far` and it casts nothing at all — which is
   what happened first time, and why the character stood on the floor with no
@@ -245,30 +315,19 @@ zombie being broken. The bench spawns the fixtures' floor now and gives a
 self-posing rig `SETTLE_TICKS` before stopping time. A `static` rig gets
 neither — a weapon settled for half a second is a weapon lying on its side.
 
-That episode is worth generalising, because it is the studio's whole argument
-in miniature: **prims expose pose errors that a skinned mesh hides.** The same
-airborne flail was barely visible under the VRM — a continuous mesh bound
-through per-bone correction quaternions absorbs a bad rotation, where thirteen
-separate boxes turn every one of them into a visible seam. That is why the
-prim lane is the one to judge on, and it is the same lesson weapon-hold.md
-draws from the cheek weld: *prefer the component of a pose that survives being
-reduced to rectangles.*
+The generalisable half: **prims expose pose errors that a skinned mesh
+hides.** A continuous VRM bound through correction quaternions absorbs a bad
+rotation; thirteen separate boxes turn every one into a seam. Judge on the
+prim lane.
 
-Two more things it learned that are worth not relearning:
+Two more traps, both explained where they bite — the header and `setPrims` in
+`model/bench.ts`:
 
 - **It holds still because time does not advance, not because it is frozen.**
-  Freezing is the obvious way to stop a weapon falling over, and it makes the
-  body FIXED — and `PrimPools.frame` opens with `if (rec.fixed) continue`, so a
-  fixed body never receives another matrix write, *including the zero-scale
-  write that implements hiding*. The rifle's rig asks for its collision box to
-  be hidden (`hideParts: ['body']`), that request silently never landed, and
-  the box drew at full size straight through all nineteen prims — a black slab
-  with the sights poking out of it. `draw()` never steps, so one step to create
-  the bodies is the only step there is.
-- **`hideParts` is applied once, at rig registration — not per frame.** So a
-  prims toggle must restore to the RIG's baseline rather than to visible, or it
-  permanently reveals the parts a rig exists to replace. The bench captures
-  what the rig hid after its first draw and never unhides those.
+  Freezing makes a body FIXED, and `PrimPools.frame` skips fixed bodies — so
+  the zero-scale write that implements hiding never lands.
+- **`hideParts` is applied once, at rig registration.** A prims toggle must
+  restore to the rig's baseline, not to visible.
 
 `PhysDebug` gained a `showGhosted` flag for this tool. It is off by default —
 the game's `?physdebug` asks "what can I hit", where a doll ghost is by
@@ -298,10 +357,8 @@ it. Both are still reported — a reader may want the number — but only warn o
 static rig.
 
 One trap worth not relearning: **`boneWorldOf` gives the PIVOT, not the
-geometry centre.** The prim is drawn at the bone's own `offset` through that
-matrix. Measuring pivot-to-pivot reported a 43 mm float gap between the rifle's
-magazine and its baseplate, which are in fact seated together — the offset is
-exactly what carries a geometry off its joint.
+geometry centre** — the prim is drawn at the bone's own `offset` through that
+matrix. Measuring pivot-to-pivot invents gaps that are not there.
 
 ### 2. `Player` is the contract the chrome binds
 
@@ -422,11 +479,10 @@ the same tick of the same scenario with your change on screen. It also makes a
 pose a link — `?scenario=rifle%20hold&t=300` names a frame precisely enough to
 put in an ADR.
 
-`write` coalesces to one `replaceState` per 500 ms with a trailing flush.
-That is not tidiness — Chrome silently drops `replaceState` past roughly a
-hundred calls in a rolling window, and a frame-rate writer froze the URL at a
-stale tick with no error. Do not remove the throttle; do not add a second
-writer that bypasses it.
+`write` coalesces to one `replaceState` per 500 ms with a trailing flush,
+because Chrome silently throttles a frame-rate writer and the URL freezes with
+no error (`MIN_MS` in `shared/url.ts` has the measurement). Do not remove the
+throttle or add a second writer that bypasses it.
 
 ### Add a third tool
 
@@ -464,6 +520,12 @@ stylesheet.
   blueprint was for.
 - **`hideParts` coverage for a GLB `ModelSkin`** is unchecked. `checks.ts` does
   the prim case; the combat-pistol's mesh is a different path.
+- **The checks have not graduated into tests.** The bench is where an invariant
+  is discovered and `site/test/` is where it gets pinned — the rifle's clean gap
+  result is a test nobody has written.
+- **`AVATAR_CROWN`** (`site/test/seat-fit.test.ts`) is a hardcoded 1.036 with a
+  written recipe for re-deriving it, justified by *"the VRM cannot load
+  headless"* — which `clip-bake.test.ts` shows is no longer true.
 - **The transport glyph cell width** (`2rem`) and the `--tl-*` timeline block
   are the studio's own numbers rather than token-derived ones, because the
   tokens have no opinion about control geometry. Same for the line-heights

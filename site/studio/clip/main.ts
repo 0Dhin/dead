@@ -354,7 +354,7 @@ select(bank.some((b) => b.name === wanted) ? wanted : current.name)
 frame = Math.max(0, Math.min(current.clip.frames - 1, num(boot, 'f', 0)))
 if (frame > 0) playing = false
 
-;(globalThis as unknown as { clipStudio: unknown }).clipStudio = { bank, skel, view, orbit }
+;(globalThis as unknown as { studio: unknown }).studio = { tool: 'clip', bank, skel, doll, view, orbit }
 
 // --- The frame. A clip's own duration is authoritative: playing every table
 // at 60 Hz would run a 9-frame hit react and a 90-frame yell at the same
