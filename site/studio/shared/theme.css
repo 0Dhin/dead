@@ -225,6 +225,11 @@ button.glyph {
   min-width: 30px;
   text-align: center;
   padding: var(--s1) var(--s1);
+  /* Belt and braces with the U+FE0E selectors in chrome.ts: the transport
+     glyphs must never be drawn from a colour emoji font. They came out bright
+     orange on a UI whose entire argument is that nothing but a threat carries
+     chroma. */
+  font-variant-emoji: text;
 }
 
 /* Text entry is data, so it is mono — and it is not a pointer cursor. */
@@ -364,55 +369,69 @@ kbd {
   position: relative;
   flex: 1 1 260px;
   min-width: 260px;
-  height: 26px;
+  /* Two bands: named beats on top, the scrub channel underneath. They were
+     one band, and the labels sat on the track and on each other. */
+  height: 34px;
   cursor: pointer;
   touch-action: none;
 }
 
-/* The channel. Centred in the hit area — the bar is 26px tall so it is easy
-   to grab, but it reads as a thin rule, not a slab. */
-.timeline .track {
+/* The channel, along the bottom. Thin — it reads as a rule, not a slab —
+   inside a hit area tall enough to grab. */
+.timeline .track,
+.timeline .fill {
   position: absolute;
-  inset: 50% 0 auto 0;
-  transform: translateY(-50%);
+  left: 0;
+  bottom: 2px;
   height: 6px;
+}
+
+.timeline .track {
+  right: 0;
   background: var(--track);
 }
 
 /* The played portion. Faint: it is context, not the value. */
 .timeline .fill {
-  position: absolute;
-  inset: 50% auto auto 0;
-  transform: translateY(-50%);
-  height: 6px;
   background: var(--rule-group);
   pointer-events: none;
 }
 
-/* The value itself — the brightest mark on the bar. */
+/* The value itself — the brightest mark on the bar, and full height so it
+   reads against the beats as well as the channel. */
 .timeline .head {
   position: absolute;
-  top: 2px;
-  bottom: 2px;
+  top: 0;
+  bottom: 0;
   width: var(--rule-section-w);
   background: var(--ink);
   transform: translateX(-50%);
   pointer-events: none;
 }
 
-/* A beat: the scenario's own table of contents. A group-weight tick with its
-   label beside it, dimmed until hovered. */
+/* The beat layer spans the bar and is transparent to the pointer, so a drag
+   across it still seeks; only the marks themselves take clicks. */
+.timeline .beats {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* A beat: the scenario's own table of contents. A group-weight tick standing
+   on the channel, with its name beside it. */
 .timeline .beat {
+  pointer-events: auto;
   position: absolute;
   top: 0;
-  bottom: 0;
-  transform: translateX(-50%);
-  padding: 0 var(--s1);
+  bottom: 8px;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: var(--s1);
   cursor: pointer;
   color: var(--ink-faint);
+  /* The label is truncated to the gap before the NEXT beat — set per beat in
+     chrome.ts, because only it knows where the next one is. */
+  overflow: hidden;
 }
 
 .timeline .beat::before {
@@ -426,6 +445,10 @@ kbd {
 .timeline .beat:hover,
 .timeline .beat:focus-visible {
   color: var(--ink);
+  /* Hovering is asking for the whole name, so it stops being clipped and sits
+     over its neighbours rather than under them. */
+  overflow: visible;
+  z-index: 1;
 }
 
 .timeline .beat > span {
@@ -433,6 +456,8 @@ kbd {
   letter-spacing: var(--tracking);
   text-transform: uppercase;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* --------------------------------------------------------------------------
@@ -506,7 +531,20 @@ kbd {
 }
 
 .panel-row input {
-  width: 4.6rem;
+  width: 5.2rem;
+}
+
+/* No spinner arrows on a scalar. They eat the width a three-decimal value
+   needs (0.16 was rendering as "0.1("), and nobody tunes a pose by clicking
+   a 1-pixel arrow — the value is typed, or swept. */
+.panel-row input[type='number'] {
+  appearance: textfield;
+}
+
+.panel-row input[type='number']::-webkit-outer-spin-button,
+.panel-row input[type='number']::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
 }
 
 /* --------------------------------------------------------------------------

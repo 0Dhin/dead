@@ -58,7 +58,9 @@ export class Orbit {
   follow = true
   private dragging = false
 
-  constructor(private canvas: HTMLCanvasElement, private camera: THREE.Camera) {
+  // `canvas` is not `private`: it is only ever used to hang these listeners,
+  // so a field would be an unread property (and is, under noUnusedLocals).
+  constructor(canvas: HTMLCanvasElement, private camera: THREE.Camera) {
     canvas.addEventListener('pointerdown', (e) => {
       this.dragging = true
       canvas.setPointerCapture(e.pointerId)

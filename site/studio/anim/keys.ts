@@ -1,4 +1,6 @@
 import { CLIPS, type GetupClip, type GetupKey } from '@schizo/body'
+import { el, fill } from '../shared/dom'
+import { button, pick } from '../shared/chrome'
 
 /**
  * The KEY EDITOR — live numeric editing of a get-up clip, with the change
@@ -56,67 +58,63 @@ function toSource(clip: GetupClip): string {
 export function mountKeys(root: HTMLElement, onEdit: () => void): void {
   let clip = CLIPS[0]
 
-  const pick = document.createElement('select')
-  CLIPS.forEach((_, i) => {
-    const o = document.createElement('option')
-    o.value = String(i)
-    o.textContent = NAMES[i] ?? `clip ${i}`
-    pick.appendChild(o)
-  })
+  const rows = el('div')
 
-  const rows = document.createElement('div')
-  rows.className = 'keyrows'
-
-  const copy = document.createElement('button')
-  copy.textContent = 'copy TS'
-  copy.title = 'Copy these keys as TypeScript, to paste over the clip in getup.ts'
-  copy.addEventListener('click', () => {
-    void navigator.clipboard.writeText(toSource(clip))
-    copy.textContent = 'copied'
-    setTimeout(() => { copy.textContent = 'copy TS' }, 1200)
-  })
-
-  const draw = (): void => {
-    rows.innerHTML = ''
-    clip.keys.forEach((k, ki) => {
-      const row = document.createElement('div')
-      row.className = 'keyrow'
-      const lab = document.createElement('b')
-      lab.textContent = `p ${k.p}`
-      row.appendChild(lab)
-      for (const [field, lo, hi] of FIELDS) {
-        const wrap = document.createElement('label')
-        wrap.title = `${field} @ key ${ki}`
-        const nm = document.createElement('span')
-        nm.textContent = field
-        const inp = document.createElement('input')
-        inp.type = 'number'
-        inp.step = '0.01'
-        inp.min = String(lo)
-        inp.max = String(hi)
-        inp.value = String(k[field])
-        inp.addEventListener('input', () => {
-          const v = Number(inp.value)
-          if (!Number.isFinite(v)) return
-          // Mutating the live table — see the header.
-          ;(k as unknown as Record<string, number>)[field] = v
-          onEdit()
-        })
-        wrap.append(nm, inp)
-        row.appendChild(wrap)
-      }
-      rows.appendChild(row)
-    })
-  }
-
-  pick.addEventListener('change', () => {
-    clip = CLIPS[Number(pick.value)]
+  const clipPick = pick('Which get-up clip to edit', (v) => {
+    clip = CLIPS[Number(v)]
     draw()
   })
+  clipPick.set(CLIPS.map((_, i) => ({ value: String(i), label: NAMES[i] ?? `clip ${i}` })))
 
-  const head = document.createElement('div')
-  head.className = 'keyhead'
-  head.append('clip ', pick, copy)
-  root.append(head, rows)
+  const copy = button(
+    'copy TS',
+    () => {
+      void navigator.clipboard.writeText(toSource(clip))
+      copy.label = 'copied'
+      setTimeout(() => {
+        copy.label = 'copy TS'
+      }, 1200)
+    },
+    { title: 'Copy these keys as TypeScript, to paste over the clip in getup.ts' },
+  )
+
+  const draw = (): void => {
+    fill(
+      rows,
+      ...clip.keys.map((k, ki) =>
+        el(
+          'div',
+          { class: 'panel-row' },
+          // The key's own normalised time — the identifier for the row, so it
+          // is mono like every other identifier in the studio.
+          el('span', { class: 'key', text: `p ${k.p}` }),
+          ...FIELDS.map(([field, lo, hi]) => {
+            const input = el('input', {
+              attrs: {
+                type: 'number',
+                step: '0.01',
+                min: String(lo),
+                max: String(hi),
+                value: String(k[field]),
+              },
+            })
+            input.addEventListener('input', () => {
+              const v = Number(input.value)
+              if (!Number.isFinite(v)) return
+              // Mutating the live table — see the header.
+              ;(k as unknown as Record<string, number>)[field] = v
+              onEdit()
+            })
+            return el('label', { title: `${field} @ key ${ki}` }, el('span', { class: 'label', text: field }), input)
+          }),
+        ),
+      ),
+    )
+  }
+
+  root.append(
+    el('div', { class: 'panel-head' }, el('span', { class: 'label', text: 'clip' }), clipPick.node, copy.node),
+    rows,
+  )
   draw()
 }

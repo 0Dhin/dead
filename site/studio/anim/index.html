@@ -3,75 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>dead — anim editor</title>
-    <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #0c0f12;
-        font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: #cfd6dc; }
-      canvas { display: block; }
-
-      #ui { position: fixed; inset: auto 0 0 0; background: #12171bee; border-top: 1px solid #263038;
-        padding: 8px 12px 10px; display: grid; gap: 8px; backdrop-filter: blur(6px); }
-      #row1, #row2 { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-      button, select { background: #1b2228; color: #cfd6dc; border: 1px solid #2e3942;
-        border-radius: 4px; padding: 4px 9px; font: inherit; cursor: pointer; }
-      button:hover, select:hover { background: #232c33; border-color: #3d4a55; }
-      button.on { background: #2b4a5e; border-color: #4b7c93; }
-      #bar { position: relative; flex: 1; height: 26px; min-width: 260px; }
-      #scrub { width: 100%; margin: 0; height: 26px; }
-      #beats { position: absolute; inset: 0; pointer-events: none; }
-      #home { color: #8c9aa5; text-decoration: none; padding: 4px 6px; }
-      #home:hover { color: #cfd6dc; }
-      .beat { position: absolute; top: 1px; transform: translateX(-50%); color: #e8b563; font-size: 10px; }
-      #read { display: flex; gap: 14px; flex-wrap: wrap; color: #8c9aa5; }
-      #read b { color: #cfd6dc; font-weight: 600; }
-      .sep { width: 1px; height: 18px; background: #2e3942; }
-      kbd { background: #1b2228; border: 1px solid #2e3942; border-bottom-width: 2px;
-        border-radius: 3px; padding: 0 4px; color: #97a4ae; }
-      #hint { color: #6b7882; }
-      #keys { display: none; max-height: 34vh; overflow: auto; border-top: 1px solid #263038;
-        padding-top: 8px; margin-top: 2px; }
-      #keys.on { display: block; }
-      .keyhead { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; color: #8c9aa5; }
-      .keyrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 4px 0;
-        border-bottom: 1px solid #1b2228; }
-      .keyrow > b { color: #e8b563; min-width: 4.2rem; }
-      .keyrow label { display: flex; flex-direction: column; gap: 1px; }
-      .keyrow label span { color: #6b7882; font-size: 10px; }
-      .keyrow input { width: 4.4rem; background: #1b2228; color: #cfd6dc; border: 1px solid #2e3942;
-        border-radius: 3px; padding: 2px 4px; font: inherit; }
-    </style>
+    <title>dead — anim</title>
+    <!-- The look lives in ONE file, pinned to the game's tokens (ADR 0055). -->
+    <link rel="stylesheet" href="../shared/theme.css" />
   </head>
-  <body>
-    <div id="ui">
-      <div id="row1">
-        <a href="/studio/" id="home" title="Back to the studio">◀ studio</a>
-        <select id="scenario" title="Scenario"></select>
-        <div class="sep"></div>
-        <button id="first" title="Go to start (Home)">⏮</button>
-        <button id="prev" title="Step back (←)">◀</button>
-        <button id="play" title="Play / pause (Space)">▶</button>
-        <button id="next" title="Step forward (→)">▶|</button>
-        <button id="last" title="Go to end (End)">⏭</button>
-        <div class="sep"></div>
-        <select id="speed" title="Playback speed">
-          <option value="1">1×</option>
-          <option value="0.5">½×</option>
-          <option value="0.25">¼×</option>
-          <option value="0.1">⅒×</option>
-        </select>
-        <button id="loop" class="on" title="Loop the timeline">loop</button>
-        <button id="edit" title="Edit the get-up key tables live">keys</button>
-        <button id="follow" class="on" title="Keep the camera on the pawn (off = park it and let the body move through)">follow</button>
-        <button id="avatars" title="Draw the VRM skins the game draws, instead of the prim bones. Reloads the scenario — the avatar binds at spawn.">avatars</button>
-        <div class="sep"></div>
-        <span id="hint">drag to orbit · wheel to zoom · <kbd>space</kbd> <kbd>←</kbd> <kbd>→</kbd></span>
-      </div>
-      <div id="row2">
-        <div id="bar"><input id="scrub" type="range" min="0" max="100" value="0" step="1" /><div id="beats"></div></div>
-      </div>
-      <div id="read"></div>
-      <div id="keys"></div>
-    </div>
+  <body class="tool">
+    <!-- The chrome is built in main.ts, from shared/chrome.ts. This page is a
+         mount point on purpose: markup here would be a second place a control
+         is declared, and the drift between two such places is what ADR 0055
+         exists to end. -->
+    <div id="app"></div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

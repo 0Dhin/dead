@@ -119,21 +119,13 @@ export class Transport {
   }
 }
 
-/** The scenario picker, grouped. Shared so every editor lists them the same. */
+/**
+ * The order the scenario groups are listed in. Shared so every editor lists
+ * them the same.
+ *
+ * This used to sit beside a `fillScenarioSelect` that built the `<select>`
+ * too. `chrome.ts`'s `pick` owns building grouped lists now — for both tools,
+ * which is the point — so what is left here is the part that is genuinely
+ * about scenarios rather than about DOM: the order.
+ */
 export const GROUPS = ['Ground', 'Air', 'Climb', 'Rides', 'Gear', 'Actions', 'Knockdown', 'Creatures'] as const
-
-export function fillScenarioSelect(sel: HTMLSelectElement): void {
-  for (const group of GROUPS) {
-    const inGroup = SCENARIOS.filter((s) => s.group === group)
-    if (inGroup.length === 0) continue
-    const og = document.createElement('optgroup')
-    og.label = group
-    for (const s of inGroup) {
-      const o = document.createElement('option')
-      o.value = s.name
-      o.textContent = s.name
-      og.appendChild(o)
-    }
-    sel.appendChild(og)
-  }
-}

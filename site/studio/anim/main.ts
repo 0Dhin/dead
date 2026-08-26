@@ -2,7 +2,25 @@ import * as THREE from 'three'
 import { SCENARIOS } from '@schizo/stage'
 import { Orbit, bootView } from '../shared/scene'
 import { mountKeys } from './keys'
-import { Transport, fillScenarioSelect } from '../shared/transport'
+import { GROUPS, Transport } from '../shared/transport'
+import { el } from '../shared/dom'
+import {
+  KEY_HINT,
+  bindKeys,
+  button,
+  chrome,
+  hint,
+  homeLink,
+  pick,
+  readout,
+  sep,
+  spacer,
+  timeline,
+  toolbar,
+  transport as transportCluster,
+  type Field,
+  type Player,
+} from '../shared/chrome'
 
 /**
  * The ANIMATION editor — one tool inside the studio (`/studio/`), dev only,
@@ -18,9 +36,12 @@ import { Transport, fillScenarioSelect } from '../shared/transport'
  * It drives `@schizo/stage`, the same harness the goldens drive. That pairing
  * is the whole design: a scenario a human watched is a scenario the goldens
  * pin, and there is no second preview path that could drift from what ships.
+ *
+ * Its chrome comes from `../shared/chrome.ts` and its look from
+ * `../shared/theme.css` (ADR 0055) — what is left in this file is the part
+ * that is actually about animation: which scenario, what to read off the
+ * pawn, and how first person is staged.
  */
-
-const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
 
 /** getup.ts's CLIPS, in order. */
 const CLIP_NAMES = ['prone→knees', 'supine→seated', 'side→seated', 'knees→stand', 'seated→stand']
@@ -31,46 +52,153 @@ const FP_EYE_H = 0.7
 const view = await bootView()
 const orbit = new Orbit(view.renderer.domElement, view.camera)
 
-const scenarioSel = $<HTMLSelectElement>('scenario')
-const scrub = $<HTMLInputElement>('scrub')
-const beatsEl = $('beats')
-const readEl = $('read')
-const playBtn = $('play')
-const loopBtn = $('loop')
-const followBtn = $('follow')
-
-const drawBeats = (): void => {
-  beatsEl.innerHTML = ''
-  for (const b of transport.scenario.beats ?? []) {
-    const el = document.createElement('div')
-    el.className = 'beat'
-    el.style.left = `${(b.t / transport.scenario.ticks) * 100}%`
-    el.textContent = '▲'
-    el.title = `${b.label} (t=${b.t})`
-    el.style.pointerEvents = 'auto'
-    el.style.cursor = 'pointer'
-    el.addEventListener('click', () => {
-      transport.playing = false
-      playBtn.textContent = '▶'
-      void transport.seek(b.t)
-    })
-    beatsEl.appendChild(el)
-  }
-}
-
-const transport = new Transport(view.scene, (s) => {
-  scrub.max = String(s.ticks)
-  drawBeats()
+const bar = timeline((t) => {
+  transport.playing = false
+  void transport.seek(t)
 })
 
-fillScenarioSelect(scenarioSel)
+const transport = new Transport(view.scene, (s) => {
+  bar.beats(
+    (s.beats ?? []).map((b) => ({ pos: b.t, label: b.label })),
+    s.ticks,
+  )
+})
+
+/**
+ * The transport, as the chrome's contract.
+ *
+ * `seek` pauses first: every seek in this tool came from a human dragging or
+ * clicking, and continuing to play from where they let go is not what the
+ * gesture means. `Transport.seek` coalesces the storm a drag produces.
+ */
+const player: Player = {
+  get playing() {
+    return transport.playing
+  },
+  set playing(v: boolean) {
+    transport.playing = v
+  },
+  toggle() {
+    transport.playing = !transport.playing
+  },
+  pause() {
+    transport.playing = false
+  },
+  step(d) {
+    transport.playing = false
+    if (d === 1) transport.stepOne()
+    else void transport.seek(transport.tick - 1)
+  },
+  seek(t) {
+    transport.playing = false
+    void transport.seek(t)
+  },
+  get pos() {
+    return transport.tick
+  },
+  get length() {
+    return transport.scenario.ticks
+  },
+  get speed() {
+    return transport.speed
+  },
+  set speed(v: number) {
+    transport.speed = v
+  },
+  get loop() {
+    return transport.looping
+  },
+  set loop(v: boolean) {
+    transport.looping = v
+  },
+  subject(d) {
+    const listed = scenarioPick.values
+    const i = listed.indexOf(transport.scenario.name)
+    const next = listed[(i + d + listed.length) % listed.length]
+    if (next !== undefined) scenarioPick.value = next
+    if (next !== undefined) void transport.load(next)
+  },
+}
+
+// --- The chrome -----------------------------------------------------------
+
+const scenarioPick = pick('Scenario', (name) => void transport.load(name))
+const booted = scenarioPick.set(
+  GROUPS.flatMap((group) =>
+    SCENARIOS.filter((s) => s.group === group).map((s) => ({ value: s.name, label: s.name, group })),
+  ),
+)
+
+const cluster = transportCluster(player)
+
+const keysPanel = el('div', { class: 'panel' })
+const keysBtn = button(
+  'keys',
+  (on) => keysPanel.classList.toggle('on', on),
+  { title: 'Edit the get-up key tables live', toggle: true },
+)
+
+const followBtn = button(
+  'follow',
+  (on) => {
+    // Off = park the camera on a spot and let the body move through it, the
+    // studio equivalent of a tripod. On = keep the subject in frame.
+    orbit.follow = on
+  },
+  {
+    title: 'Keep the camera on the pawn (off = park it and let the body move through)',
+    toggle: true,
+    on: orbit.follow,
+  },
+)
+
+// Avatars are a REBUILD (see `Transport.avatars`), so this reloads rather than
+// toggling a flag — and reloads into the same scenario AND the same tick,
+// because losing your place every time you want to check a pose on the real
+// skin would make the switch cost more than it is worth.
+const avatarsBtn = button(
+  'avatars',
+  (on) => {
+    transport.avatars = on
+    const at = transport.tick
+    void transport.load(transport.scenario.name).then(() => transport.seek(at))
+  },
+  {
+    title:
+      'Draw the VRM skins the game draws, instead of the prim bones. Reloads the scenario — the avatar binds at spawn.',
+    toggle: true,
+  },
+)
+
+const read = readout()
+
+chrome(
+  toolbar(
+    homeLink(),
+    scenarioPick.node,
+    sep(),
+    ...cluster.nodes,
+    sep(),
+    keysBtn.node,
+    followBtn.node,
+    avatarsBtn.node,
+    spacer(),
+    hint('drag to orbit · wheel to zoom', ...KEY_HINT),
+  ),
+  toolbar(bar.node),
+  read.node,
+  keysPanel,
+)
+
+bindKeys(player)
 
 // --- Readout. Deliberately generic: it prints whatever the pawn's script
 // state exposes for the systems being worked on, so this stays useful for
 // animation work that has nothing to do with get-ups.
-const readout = (): void => {
+const fields = (): Field[] => {
   const stage = transport.stage
-  if (!stage) return
+  const out: Field[] = [{ label: 'tick', value: `${transport.tick} / ${transport.scenario.ticks}` }]
+  if (!stage) return out
   const ent = stage.world.entities.get(stage.pawnId)
   const rec = ent ? stage.world.bodies.get(ent.partIds.get('pelvis') ?? -1) : undefined
   const st = ent?.state as {
@@ -81,14 +209,15 @@ const readout = (): void => {
       tone?: Record<string, number>
     }
   } | undefined
-  const bits: string[] = [`t <b>${transport.tick}</b>/${transport.scenario.ticks}`]
-  if (ent) bits.push(`state <b>${ent.animState}</b>`, `flags <b>${ent.animFlags}</b>`)
+  if (ent) {
+    out.push({ label: 'state', value: String(ent.animState) }, { label: 'flags', value: String(ent.animFlags) })
+  }
   if (rec) {
     const q = rec.currRot
     // Pelvis up-vector: +1 standing, 0 lying, −1 inverted. The number the
     // get-up work lives and dies by.
-    bits.push(`up <b>${(1 - 2 * (q[0] * q[0] + q[2] * q[2])).toFixed(2)}</b>`)
-    bits.push(`y <b>${rec.currPos[1].toFixed(2)}</b>`)
+    out.push({ label: 'up', value: (1 - 2 * (q[0] * q[0] + q[2] * q[2])).toFixed(2) })
+    out.push({ label: 'y', value: rec.currPos[1].toFixed(2) })
   }
   const d = st?.doll
   if (d) {
@@ -96,78 +225,37 @@ const readout = (): void => {
       // Which get-up clip is playing is the single most useful number when
       // looking at a knockdown: the whole design is that a supine landing and
       // a prone one play DIFFERENT motions.
-      bits.push(`ragdoll <b>${PHASES[d.bh.phase] ?? d.bh.phase}</b>`)
+      out.push({ label: 'ragdoll', value: PHASES[d.bh.phase] ?? String(d.bh.phase) })
       if (d.bh.phase === 3 || d.bh.phase === 4) {
-        bits.push(`clip <b>${CLIP_NAMES[d.bh.clip] ?? d.bh.clip}</b>${d.bh.mirror ? ' ↔' : ''}`,
-          `gp <b>${d.bh.gp.toFixed(2)}</b>`)
+        out.push({
+          label: 'clip',
+          value: `${CLIP_NAMES[d.bh.clip] ?? d.bh.clip}${d.bh.mirror ? ' ↔' : ''}`,
+        })
+        out.push({ label: 'gp', value: d.bh.gp.toFixed(2) })
       }
     }
-    if (d.stagger > 0) bits.push(`stagger <b>${d.stagger}</b>`)
-    if (d.tone) bits.push(`tone <b>${['head', 'spine', 'armL', 'legL'].map((k) => (d.tone![k] ?? 1).toFixed(1)).join('/')}</b>`)
+    if (d.stagger > 0) out.push({ label: 'stagger', value: String(d.stagger) })
+    if (d.tone) {
+      out.push({
+        label: 'tone',
+        value: ['head', 'spine', 'armL', 'legL'].map((k) => (d.tone![k] ?? 1).toFixed(1)).join(' '),
+      })
+    }
   }
-  readEl.innerHTML = bits.join('<span class="sep"></span>')
+  return out
 }
-
-// --- Wiring
-const pause = (): void => {
-  transport.playing = false
-  playBtn.textContent = '▶'
-}
-scenarioSel.addEventListener('change', () => void transport.load(scenarioSel.value))
-scrub.addEventListener('input', () => { pause(); void transport.seek(Number(scrub.value)) })
-playBtn.addEventListener('click', () => {
-  transport.playing = !transport.playing
-  playBtn.textContent = transport.playing ? '⏸' : '▶'
-})
-loopBtn.addEventListener('click', () => {
-  transport.looping = !transport.looping
-  loopBtn.classList.toggle('on', transport.looping)
-})
-followBtn.addEventListener('click', () => {
-  // Off = park the camera on a spot and let the body move through it, the
-  // studio equivalent of a tripod. On = keep the subject in frame.
-  orbit.follow = !orbit.follow
-  followBtn.classList.toggle('on', orbit.follow)
-})
-// Avatars are a REBUILD (see `Transport.avatars`), so this reloads rather than
-// toggling a flag — and reloads into the same scenario, because losing your
-// place every time you want to check a pose on the real skin would make the
-// switch cost more than it is worth.
-$('avatars').addEventListener('click', () => {
-  transport.avatars = !transport.avatars
-  $('avatars').classList.toggle('on', transport.avatars)
-  const at = transport.tick
-  void transport.load(transport.scenario.name).then(() => transport.seek(at))
-})
-$('first').addEventListener('click', () => { pause(); void transport.seek(0) })
-$('last').addEventListener('click', () => { pause(); void transport.seek(transport.scenario.ticks) })
-$('prev').addEventListener('click', () => { pause(); void transport.seek(transport.tick - 1) })
-$('next').addEventListener('click', () => { pause(); transport.stepOne() })
-$<HTMLSelectElement>('speed').addEventListener('change', (e) => {
-  transport.speed = Number((e.target as HTMLSelectElement).value)
-})
-addEventListener('keydown', (e) => {
-  if (e.key === ' ') { e.preventDefault(); playBtn.click() }
-  else if (e.key === 'ArrowLeft') { e.preventDefault(); $('prev').click() }
-  else if (e.key === 'ArrowRight') { e.preventDefault(); $('next').click() }
-  else if (e.key === 'Home') { e.preventDefault(); $('first').click() }
-  else if (e.key === 'End') { e.preventDefault(); $('last').click() }
-})
 
 // The key editor. Edits mutate the live tables, so a re-scrub to the current
 // tick shows the change with no reload — which is the loop the studio exists
 // for (docs/getup.md §8.3: ~500 numbers, previously authored blind).
-const keysEl = $('keys')
-const editBtn = $('edit')
-mountKeys(keysEl, () => {
+mountKeys(keysPanel, () => {
   if (!transport.playing) void transport.seek(transport.tick)
 })
-editBtn.addEventListener('click', () => {
-  keysEl.classList.toggle('on')
-  editBtn.classList.toggle('on', keysEl.classList.contains('on'))
-})
 
-await transport.load(SCENARIOS[0].name)
+// The pick chose it (first scenario in the first non-empty group), and it does
+// not fire its own onChange — so this is the ONE load at boot rather than a
+// second one racing the picker's.
+await transport.load(booted)
 
 // Dev-tool affordance: the live stage on the console, for poking at a pose
 // that looks wrong without adding a print to the sim.
@@ -213,8 +301,8 @@ const frame = (now: number): void => {
   // left to attach it — the body stuck as prims at exactly the tick somebody
   // scrubbed to in order to look at it.
   if (!transport.playing) transport.stage?.refreshSkins(dt)
-  if (!transport.playing) playBtn.textContent = '▶'
-  scrub.value = String(transport.tick)
+  cluster.sync()
+  bar.draw(transport.tick, transport.scenario.ticks)
   const stage = transport.stage
   if (stage) {
     const ent = stage.world.entities.get(stage.pawnId)
@@ -231,7 +319,7 @@ const frame = (now: number): void => {
     }
   }
   orbit.place()
-  readout()
+  read.draw(fields())
   view.render()
   requestAnimationFrame(frame)
 }

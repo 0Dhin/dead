@@ -1,12 +1,18 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2022", "DOM", "DOM.Iterable"]
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    // `import.meta.glob` is vite's, and the clip viewer's bank uses it to
+    // pick up the gitignored survey table if it has been baked. Without these
+    // types the studio does not typecheck at all — which is how it went
+    // untypechecked until ADR 0055 brought it under the gate.
+    "types": ["vite/client"]
   },
   "include": [
     "*.ts",
     "account/**/*.ts",
     "test/**/*.ts",
+    "studio/**/*.ts",
     "../content/**/*.ts",
     "../packages/engine/src/globals.d.ts"
   ]
