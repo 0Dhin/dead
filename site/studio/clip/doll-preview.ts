@@ -63,6 +63,17 @@ const OVER_LIMIT_COLOR = PREVIEW.fault
 
 export interface DollPreview {
   root: THREE.Object3D
+  /**
+   * The pelvis — the top of the doll's own chain.
+   *
+   * Exposed so the clip viewer can drive the ROOT channel here, which the
+   * retarget deliberately cannot: `retargetToDoll` gives pelvis `joint: null`
+   * and reads `hips`, a bone the clip never animates, so root motion cannot
+   * leak into a `Pose` (ADR 0004, satisfied by construction). That is right
+   * for the game and wrong for a side-by-side, where the two lanes have to
+   * show the same thing or the comparison means nothing.
+   */
+  pelvis: THREE.Object3D
   /** Apply a commanded pose. Parts that no joint drives follow their parent. */
   apply(pose: Pose): void
   /** Joints commanded outside their cone by the last `apply`. */
@@ -92,7 +103,12 @@ export function buildDollPreview(): DollPreview {
       opacity: 0.9,
     })
     const holder = new THREE.Object3D()
-    holder.add(new THREE.Mesh(geo, mat))
+    const mesh = new THREE.Mesh(geo, mat)
+    // The studio lights one character and gives it a floor to land on; a lane
+    // that cast no shadow read as floating beside one that did.
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    holder.add(mesh)
     return holder
   }
 
@@ -186,6 +202,7 @@ export function buildDollPreview(): DollPreview {
 
   return {
     root,
+    pelvis,
     overLimit: () => [...over],
     apply(pose) {
       over.clear()

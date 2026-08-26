@@ -32,6 +32,47 @@ import { INK, INK_DIM, INK_FAINT, THREAT } from '../../../content/ui/tokens.view
  * back another.
  */
 
+/**
+ * THE ROOM the preview stands in — the studio's own colours, not the game's.
+ *
+ * These are NOT token-derived, and that is the honest answer rather than a gap:
+ * `tokens.view.ts` defines the ink a UI is drawn with, and it has no opinion
+ * about how warm a key light is or how a backdrop falls off, because the game's
+ * world answers those from a mood table instead (ADR 0054). A viewport is a
+ * third thing — a room built to show one character clearly — so its values are
+ * stated here, with reasons, in the one file the studio keeps scene colour in.
+ *
+ * They are all achromatic or near it, which is the rule that does carry over:
+ * the character's own colour must be the only colour in the frame, or a pose
+ * cannot be judged on it.
+ */
+export const STAGE = {
+  /** Dome top — where a photographer's sweep falls away to nothing. */
+  zenith: 0x11161b,
+  /** Mid-dome, between the bright band and that fall-off. */
+  sky: 0x1e262e,
+  /**
+   * The band the figure is read against, and the fog colour with it.
+   *
+   * Light enough to silhouette a dark limb, dark enough not to glare beside
+   * the near-white doll. Both jobs matter: `weapon-hold.md`'s acceptance test
+   * opens on silhouette, and this is what a silhouette is read against.
+   */
+  horizon: 0x39434d,
+  /** The floor directly under the subject, before it gives way to `horizon`. */
+  floor: 0x2b333b,
+  /** KEY. Barely warm — enough that the lit side reads as lit rather than as
+   *  brighter, which is what makes a cube-armed figure read as a body. */
+  key: 0xfff4e6,
+  /** FILL. Cool and weak: it keeps the shadow side legible without flattening
+   *  the form the key just built. */
+  fill: 0x9fb4c4,
+  /** RIM. The light a stock environment never has, and the one that separates
+   *  the body from the backdrop. Coolest of the three so the edge it draws
+   *  reads as an edge rather than as more key. */
+  rim: 0xdce8f0,
+} as const
+
 /** `#rrggbb` → the `0xRRGGBB` three.js materials want. */
 const hex = (css: string): number => Number.parseInt(css.slice(1), 16)
 

@@ -90,7 +90,9 @@ export function buildSkeleton(rest: Readonly<Record<string, RestBone>>): Skeleto
     if (kids.length === 0) {
       // A leaf has no length of its own — a marker, not an invented limb.
       const g = new THREE.BoxGeometry(0.022, 0.022, 0.022)
-      parent.add(new THREE.Mesh(g, mat))
+      const marker = new THREE.Mesh(g, mat)
+      marker.castShadow = true
+      parent.add(marker)
       continue
     }
 
@@ -104,6 +106,7 @@ export function buildSkeleton(rest: Readonly<Record<string, RestBone>>): Skeleto
       // joint→joint rather than straddling the midpoint.
       g.translate(0, len / 2, 0)
       const seg = new THREE.Mesh(g, mat)
+      seg.castShadow = true
       // …then aim +Y down the child's offset. The offset is in THIS bone's
       // frame, which is exactly the frame the segment is parented into.
       seg.quaternion.setFromUnitVectors(

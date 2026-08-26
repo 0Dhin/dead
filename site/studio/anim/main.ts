@@ -332,14 +332,6 @@ mountKeys(keysPanel, () => {
 // The pick chose it (or the URL did), and it does not fire its own onChange —
 // so this is the ONE load at boot rather than a second one racing the picker's.
 await transport.load(booted)
-// The tick the last page load was parked on. This is the whole point of the
-// URL: edit a pose table, save, and vite's reload lands you back on the frame
-// you were judging rather than at the top of the first scenario.
-const at = num(boot, 't', 0)
-if (at > 0) {
-  transport.playing = false
-  await transport.seek(at)
-}
 
 // Dev-tool affordance: the live stage on the console, for poking at a pose
 // that looks wrong without adding a print to the sim.
@@ -369,6 +361,24 @@ transport.onStep = () => {
     pos: [rec.currPos[0], rec.currPos[1] + FP_EYE_H, rec.currPos[2]],
     quat: [q.x, q.y, q.z, q.w],
   }
+}
+
+// The tick the last page load was parked on. This is the whole point of the
+// URL: edit a pose table, save, and vite's reload lands you back on the frame
+// you were judging rather than at the top of the first scenario.
+//
+// AFTER `onStep` is installed, and that ordering is load-bearing. A seek is a
+// replay, and the per-tick hooks are what re-apply the render flags a replay
+// drops — so a boot seek that ran first left the staged ground drawn and, in
+// first person, the pawn's own body drawn in front of the camera. Nothing
+// steps again while paused, so neither corrected itself.
+const at = num(boot, 't', 0)
+if (at > 0) {
+  transport.playing = false
+  await transport.seek(at)
+} else {
+  // Nothing to replay, so nothing has called the hooks yet.
+  transport.onStep()
 }
 
 ;(globalThis as unknown as { studio: unknown }).studio = { transport, orbit, view }

@@ -49,6 +49,26 @@ achromatic, and the fault tint is the only chroma in the frame. The same pass
 found the drift guard was checking presence rather than name-to-value pairing —
 swapping two definitions kept it green while the studio rendered inverted.
 
+**The scene became a viewport.** The tools booted the kit's stock daylight — a
+blue sky, clouds and a 512 m grid — which is not what the game shows either, so
+the studio was displaying a third environment chosen by nobody, with a green
+floor and ruled grid under the very silhouettes it exists to judge.
+`studioEnvironment()` replaces it with a room: a neutral cool sweep, three-point
+lighting whose RIM is what separates a body from its backdrop, and a fading
+floor with a tight shadow box so the contact shadow has an edge. The character
+is untouched — its skin, materials, weapon and animation are still exactly what
+the game draws, which is the whole promise of staging shipped content.
+
+**And the clip viewer's two lanes can finally be compared.** They were drawn
+back to back, because the source skeleton faces +Z and the body faces −Z, and
+the 180° `SOURCE_TO_BODY` that reconciles them lived inside the retarget where
+no viewer could see it. The `root` toggle leaned the raw lane while the doll
+stood up straight, because a `Pose` carries no root by construction (ADR 0004).
+Both were correct arithmetic behind a useless picture; both are now applied to
+the PREVIEW, which changes no data. The camera also sat at 2.1 m for a pair of
+figures spanning 2 m — so the doll was cropped at the knees and read as twice
+the skeleton's size when the two measure 1.81 m and 1.71 m.
+
 Only `content/ui/tokens.view.ts` moved on the content side, and only to export
 two font stacks and let the palette import four inks. No sim code was touched —
 the CONTENT stamp is unchanged and the goldens never moved.

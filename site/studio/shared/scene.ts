@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import type { EntityDef } from '@schizo/engine'
 import { Registry } from '@schizo/engine'
-import { defaultEnvironment, makeView } from '@schizo/client'
+import { makeSky, makeView, type SkyPalette } from '@schizo/client'
+import { STAGE } from './palette'
 import type { Views } from '@schizo/client/def'
 import { entities as fixtureEntities } from '../../../packages/engine/test/fixtures'
 import { views as fixtureViews } from '../../../packages/engine/test/fixtures/views'
@@ -54,9 +55,200 @@ export const studioPack = (): { registry: Registry; views: Views } => {
  */
 export const MAX_DT = 0.1
 
+/**
+ * THE STUDIO'S OWN ENVIRONMENT — a viewport, not a world.
+ *
+ * The tools used to boot `defaultEnvironment`, which is the kit's stock
+ * BotW-flavoured daylight: a blue sky with clouds, a warm sun, and a 512 m
+ * grid helper. None of that is what the game ships either — the world builds
+ * its look from a mood table (ADR 0054) — so the studio was never showing the
+ * game's environment. It was showing a third thing, chosen by nobody, and it
+ * fought the subject: a green floor and a ruled grid under a blocky character
+ * whose SILHOUETTE is the thing being judged (docs/weapon-hold.md).
+ *
+ * So this declares the studio an editor and lights it like one. The line it
+ * does not cross: **the CHARACTER is untouched**. Its skin, its materials, its
+ * weapon and its animation are exactly what the game draws, because that is
+ * the whole promise of staging shipped content. What changes is the room.
+ *
+ * Three ideas, all of them standard viewport practice:
+ *
+ * 1. **A neutral sweep instead of a sky.** Achromatic and cool, so the
+ *    character's own colour is the only colour in frame and can be judged
+ *    truly. It is a photographer's backdrop, not weather — no clouds, no sun
+ *    disc, nothing with an opinion.
+ * 2. **Three-point lighting.** A key to model the form, a cool fill to keep
+ *    the shadow side readable, and — the one that matters most here — a RIM
+ *    from behind to separate the body from the backdrop. Silhouette is the
+ *    first thing weapon-hold.md's acceptance test asks about, and a silhouette
+ *    needs an edge.
+ * 3. **A floor that fades out.** A disc, not a plane and not a grid: it
+ *    receives the contact shadow that tells you the feet are ON something,
+ *    and it dissolves into the backdrop rather than ending at a hard line.
+ */
+const STUDIO_SKY: SkyPalette = {
+  /** Deep and cool overhead — the top of a sweep, where a backdrop falls off. */
+  zenith: STAGE.zenith,
+  /** Mid-dome, between the bright band and the fall-off. */
+  sky: STAGE.sky,
+  /** The bright band the figure is read against. Light enough to silhouette a
+   *  dark limb, dark enough not to glare beside a near-white doll. ALSO the
+   *  fog colour, which is what closes the room — see `fogFar`. */
+  horizon: STAGE.horizon,
+  /** Equal to the horizon on purpose: below the line is all fogged geometry
+   *  (see `fogFar`), so any difference here would only show as a seam. */
+  ground: STAGE.horizon,
+  /** No weather in a viewport. */
+  cloudCover: 0,
+  /** The disc itself is off (see the key light below, which does the work). */
+  sunSize: 0,
+  sunColor: STAGE.rim,
+  /**
+   * The fog CLOSES THE ROOM, and that is its job here rather than depth cueing.
+   *
+   * The scenarios stand on a 512 m fixture slab in a muted green — scaffolding
+   * they need for physics, and not something any amount of set dressing can
+   * remove, because it is a fixed body and the rig's `hiddenEntities` does not
+   * reach the batch it lives in (verified: the slab still draws with its id in
+   * that set, and with the sky's own below-horizon colour set to magenta the
+   * band stayed green, which is what proved it was geometry and not the dome).
+   *
+   * So the answer is the one a real cyclorama uses: you do not see the far
+   * wall. Everything past `fogFar` is exactly the horizon band it sits under,
+   * so the slab, the studio floor's own rim, and the dome all arrive at one
+   * colour and the seam disappears. A studio is a room, and rooms end.
+   */
+  fogNear: 18,
+  fogFar: 70,
+}
+
+/** How far the floor reaches. Past `fogFar` on purpose, so its rim is never
+ *  something you can see — the fog gets there first. */
+const FLOOR_RADIUS = 80
+
+/** Where the floor's own tone has finished giving way to the backdrop. Well
+ *  inside the fog so the two hand over gradually rather than at a line. */
+const FLOOR_FADE = 34
+
+/**
+ * Lights, in the order they matter for reading a body.
+ *
+ * KEY is high and off to the camera's left, the classic 3/4 position: it is
+ * what gives a limb a lit side and a shaded side, which is what makes a
+ * cube-armed figure read as a body at all. FILL is opposite, cool and weak —
+ * enough that the shadow side is legible, not enough to flatten the form.
+ * RIM is behind and high, and it is the one a stock environment never has.
+ */
+const KEY_DIR: [number, number, number] = [-4, 7, 5]
+const FILL_DIR: [number, number, number] = [5, 2.5, 3]
+const RIM_DIR: [number, number, number] = [2, 5, -7]
+
+/**
+ * How far out the lights sit, in metres. Directional lights do not care, but
+ * the KEY's shadow camera does: it is a box from `near` to `far` ALONG this
+ * distance, so a light parked further away than its own `far` casts nothing at
+ * all. That is what happened first time — the direction vectors were scaled by
+ * 8, which put the key 76 m out with a 60 m frustum, and the character stood
+ * on the floor with no contact shadow under it.
+ */
+const LIGHT_DIST = 22
+
+/**
+ * Half-width of the shadow box, in metres.
+ *
+ * A studio frames ONE character, so this is metres where the world's is ±45 —
+ * which is most of why the contact shadow here has a readable edge. Wide
+ * enough to keep a walking scenario's subject inside it; a scenario that
+ * travels further than this loses its shadow at the edges, and the fix then is
+ * a box that follows the subject rather than a bigger one.
+ */
+const SHADOW_HALF = 14
+
+export const studioEnvironment = (view: Awaited<ReturnType<typeof makeView>>): void => {
+  const { scene } = view
+  const sky = makeSky(STUDIO_SKY)
+  scene.backgroundNode = sky.node
+  const r = sky.resolved
+  scene.fog = new THREE.Fog(r.fogColor, r.fogNear, r.fogFar)
+
+  // A touch of ambient so nothing goes to pure black — a limb that vanishes
+  // into the ground is a limb whose pose cannot be judged.
+  scene.add(new THREE.HemisphereLight(r.hemiSky, r.hemiGround, 0.55))
+
+  const key = new THREE.DirectionalLight(STAGE.key, 2.1)
+  key.position.set(...KEY_DIR).normalize().multiplyScalar(LIGHT_DIST)
+  key.castShadow = true
+  key.shadow.mapSize.set(2048, 2048)
+  key.shadow.camera.left = -SHADOW_HALF
+  key.shadow.camera.right = SHADOW_HALF
+  key.shadow.camera.top = SHADOW_HALF
+  key.shadow.camera.bottom = -SHADOW_HALF
+  key.shadow.camera.near = 1
+  // Past the light's own distance, so the whole box in front of it is covered.
+  key.shadow.camera.far = LIGHT_DIST * 2.5
+  key.shadow.bias = -0.0002
+  key.shadow.normalBias = 0.02
+  scene.add(key)
+
+  const fill = new THREE.DirectionalLight(STAGE.fill, 0.55)
+  fill.position.set(...FILL_DIR).normalize().multiplyScalar(LIGHT_DIST)
+  scene.add(fill)
+
+  const rim = new THREE.DirectionalLight(STAGE.rim, 1.25)
+  rim.position.set(...RIM_DIR).normalize().multiplyScalar(LIGHT_DIST)
+  scene.add(rim)
+
+  scene.add(studioFloor())
+}
+
+/**
+ * The floor: a disc that receives shadow and fades to nothing at its edge.
+ *
+ * The fade is vertex colour rather than a texture or a shader — the geometry
+ * is a fan, so its rim ring can simply be painted the backdrop's own horizon
+ * colour and let the interpolation do the gradient. Cheap, no material to keep
+ * in step with the sky, and it dissolves instead of ending.
+ */
+function studioFloor(): THREE.Mesh {
+  const SEGMENTS = 96
+  const RINGS = 16
+  // A RING from radius 0 — not a circle — because a circle is a single fan and
+  // its fade would have to interpolate in one hop from centre to rim. The
+  // radial subdivisions are what give the gradient somewhere to happen.
+  const ring = new THREE.RingGeometry(0, FLOOR_RADIUS, SEGMENTS, RINGS)
+
+  const near = new THREE.Color(STAGE.floor)
+  const far = new THREE.Color(STAGE.horizon)
+  const pos = ring.attributes.position
+  const colors = new Float32Array(pos.count * 3)
+  for (let i = 0; i < pos.count; i++) {
+    const d = Math.hypot(pos.getX(i), pos.getY(i)) / FLOOR_FADE
+    // Ease the fade so the floor stays solid under the subject and gives way
+    // only out where nothing is being looked at.
+    const t = Math.min(1, d ** 1.6)
+    const c = near.clone().lerp(far, t)
+    colors[i * 3] = c.r
+    colors[i * 3 + 1] = c.g
+    colors[i * 3 + 2] = c.b
+  }
+  ring.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+
+  const mesh = new THREE.Mesh(
+    ring,
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 }),
+  )
+  mesh.rotation.x = -Math.PI / 2
+  mesh.receiveShadow = true
+  // Just above the staged slab's top face (y = 0), so the studio's floor is
+  // what you see wherever the two overlap. 2 cm is enough to win the depth
+  // test at every distance the fog leaves visible.
+  mesh.position.y = 0.02
+  return mesh
+}
+
 export const bootView = async (): Promise<Awaited<ReturnType<typeof makeView>>> => {
   const view = await makeView()
-  defaultEnvironment(view)
+  studioEnvironment(view)
   view.camera.position.set(3.4, 1.9, 3.4)
   return view
 }

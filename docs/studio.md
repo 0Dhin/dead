@@ -24,6 +24,32 @@ wears the game's ink.**
 
 ---
 
+## The clip viewer's two lanes, and what they must agree on
+
+The raw lane and the commanded lane exist to be COMPARED — "does the retarget
+match what the animator made" is a comparison, not two separate readings. Two
+things used to make that comparison invalid, and both are worth knowing because
+both were correct arithmetic behind a useless picture.
+
+**The two skeletons disagree about forward.** The source faces **+Z** (its toes
+rest at positive z); the body faces **−Z** (`muscle.ts`). `SOURCE_TO_BODY` is
+the one 180° yaw that reconciles them, and `retargetToDoll` applies it to every
+bone — inside the arithmetic, where a viewer cannot see it. The preview never
+did, so the two lanes stood back to back. `clip/main.ts` now turns the raw
+lane's root by that same quaternion: no data changes, the conversion just
+happens where it can be seen.
+
+**A `Pose` has no root, by construction.** `retargetToDoll` gives `pelvis`
+`joint: null` and reads `hips`, a bone the clip never animates, so root motion
+cannot leak into a pose ([ADR 0004](decisions/0004-no-learned-motion-in-the-sim.md)
+satisfied by construction rather than by a rule someone follows). Correct for
+the game — and it meant the `root` toggle leaned the raw lane while the doll
+stood up straight, so the one mode where a reader most wants to trust the
+comparison was the one where it was invalid. The viewer now drives the doll's
+pelvis directly with the same delta, carried into the body frame the same way a
+bone is. The retarget is untouched; this is the PREVIEW being honest about what
+root looks like.
+
 ## Why the tools are two tools
 
 Because their units of work are genuinely different, and pretending otherwise
@@ -53,11 +79,11 @@ site/studio/
 ├── index.html            the landing page — three cards, no script
 ├── shared/
 │   ├── theme.css         ALL studio style. The tokens, pinned.
-│   ├── palette.ts        the 3D lane's colours. The tokens, IMPORTED.
+│   ├── palette.ts        3D colour: PREVIEW (tokens, imported) + STAGE (the room)
 │   ├── dom.ts            $, el, fill — the DOM helpers, once
 │   ├── chrome.ts         the widgets, the Player contract, the keyboard map
 │   ├── url.ts            the address bar as the tool's state
-│   ├── scene.ts          the staged content pack, the Orbit camera, MAX_DT
+│   ├── scene.ts          the staged pack, the studio ENVIRONMENT, Orbit, MAX_DT
 │   └── transport.ts      the reset-and-replay scrub model, and GROUPS
 ├── anim/
 │   ├── index.html        a mount point: <div id="app"> and a module script
@@ -119,6 +145,49 @@ a colour font — bright orange, on an achromatic UI. Neither U+FE0E nor
 `font-variant-emoji: text` moved Chrome off Noto Color Emoji. The transport
 glyphs are built from Geometric Shapes and an ASCII bar instead, which have no
 colour form at all.
+
+### 1½. The scene is a viewport, and the character is not part of it
+
+The tools used to boot `defaultEnvironment` — the kit's stock daylight, with a
+blue sky, clouds, a warm sun and a 512 m grid helper. That was never the game's
+environment either (the world builds its look from a mood table,
+[ADR 0054](decisions/0054-a-mood-is-a-table-the-clock-reads.md)), so the studio
+was showing a third thing, chosen by nobody, that fought the subject: a green
+floor and a ruled grid under a blocky character whose SILHOUETTE is the thing
+being judged.
+
+`studioEnvironment()` in `shared/scene.ts` replaces it with a room:
+
+- **A neutral sweep instead of a sky** — achromatic and cool, so the
+  character's own colour is the only colour in frame.
+- **Three-point lighting.** A key to model the form, a cool fill to keep the
+  shadow side readable, and a RIM from behind. The rim is the one a stock
+  environment never has and the one that matters most here: silhouette is what
+  [weapon-hold.md](weapon-hold.md)'s acceptance test opens on, and a silhouette
+  needs an edge.
+- **A floor that fades**, with a tight shadow box (±14 m against the world's
+  ±45) so the contact shadow has a readable edge. Contact is the fourth thing
+  that acceptance test asks about.
+
+**The line this does not cross: the CHARACTER is untouched.** Its skin, its
+materials, its weapon and its animation are exactly what the game draws,
+because that is the whole promise of staging shipped content. What changes is
+the room.
+
+Two things worth knowing before tuning it:
+
+- **The fog closes the room deliberately.** Scenarios stand on a 512 m fixture
+  slab in a muted green, and it cannot be hidden — it is a fixed body, and the
+  rig's `hiddenEntities` does not reach the batch it lives in (verified: the
+  slab still drew with its id in that set, and setting the sky's own
+  below-horizon colour to magenta left the band green, which is what proved it
+  was geometry rather than the dome). So everything past `fogFar` arrives at
+  exactly the horizon band it sits under, and the seam disappears. A studio is
+  a room, and rooms end.
+- **A directional light's shadow camera is a box along its own distance.** Park
+  the light further out than its `far` and it casts nothing at all — which is
+  what happened first time, and why the character stood on the floor with no
+  shadow under it.
 
 ### 2. `Player` is the contract the chrome binds
 
@@ -281,9 +350,6 @@ stylesheet.
 - **`SWEEP_PX = 260`** — how far a drag on a key-editor field name travels to
   cross the field's whole range — is a guess that has never been held by a real
   hand. So is the 500 ms URL window, as a *feel* rather than as a measurement.
-- **The clip viewer's framing is tight.** The two lanes sit 1.24 m apart with
-  the camera at 2.1 m, which crops both at the default orbit on a wide window.
-  Predates ADR 0055 and was left alone by it.
 - **No tool remembers the camera.** The URL keeps what you were looking *at*
   but not where you were looking *from*, and a weapon pose is judged from four
   specific angles (weapon-hold.md). Orbit yaw/pitch/dist in the query string is

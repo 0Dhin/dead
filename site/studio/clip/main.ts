@@ -1,7 +1,7 @@
-import type { Q4 } from '@schizo/engine'
+import { qConj, qMul, type Q4 } from '@schizo/engine'
 import { clipBone, clipBones, clipRoot, type Clip } from '../../../content/clips/sample'
 import { MAX_DT, Orbit, bootView } from '../shared/scene'
-import { retargetToDoll, emptyPose } from '../../../content/clips/retarget'
+import { retargetToDoll, emptyPose, SOURCE_TO_BODY } from '../../../content/clips/retarget'
 import { loadBank, hasSurvey, restPose, type BankEntry } from './bank'
 import { buildSkeleton } from './skeleton'
 import { buildDollPreview } from './doll-preview'
@@ -56,10 +56,15 @@ import {
 
 const view = await bootView()
 const orbit = new Orbit(view.renderer.domElement, view.camera)
-// The source skeleton stands on the floor with hips at ~0.94 m; frame the
-// torso rather than the feet.
-orbit.target.set(0, 0.95, 0)
-orbit.dist = 2.1
+// Frame BOTH lanes, which is the only framing this tool has a use for.
+//
+// It used to sit at 2.1 m, tuned when the right-hand lane was the only thing
+// anyone looked at: the two figures together span about 2 m across and 1.8 m
+// up, so at that distance the doll was cropped at the knees and read as twice
+// the skeleton's size. They are the same height (1.71 m and 1.81 m measured) —
+// the camera was just too close to say so.
+orbit.target.set(0, 0.9, 0)
+orbit.dist = 3.1
 
 const bank = loadBank()
 
@@ -73,6 +78,22 @@ const bank = loadBank()
 const SPLIT = 0.62
 const skel = buildSkeleton(restPose)
 skel.root.position.x = -SPLIT
+/**
+ * TURN THE RAW LANE TO FACE THE WAY THE DOLL DOES.
+ *
+ * The two skeletons disagree about forward, and that is a fact of the data
+ * rather than a mistake: the source faces **+Z** (its toes rest at positive z)
+ * and the body faces **−Z** (`muscle.ts`). `SOURCE_TO_BODY` is the one 180°
+ * yaw that reconciles them, and `retargetToDoll` already applies it to every
+ * bone — inside the arithmetic, where it is invisible.
+ *
+ * The PREVIEW never did, so the two lanes stood back to back. The retarget was
+ * right and the tool was useless: the question this window exists to answer is
+ * "does the commanded pose match what the animator made", and you cannot
+ * compare two figures facing opposite ways. Turning the raw lane changes no
+ * data — it is the same view transform, applied where a viewer can see it.
+ */
+skel.root.quaternion.set(...SOURCE_TO_BODY)
 view.scene.add(skel.root)
 
 const doll = buildDollPreview()
@@ -100,6 +121,14 @@ const FALLBACK_FPS = 30
 
 /** Reused across every bone every frame — this runs at 60 Hz over ~22 bones. */
 const q: Q4 = [0, 0, 0, 1]
+
+/** The source's hips at REST — what the root channel's values are a departure
+ *  from. Read once; `restPose` is the bind table and does not change. */
+const REST_HIPS: Q4 = [...restPose.hips!.rot] as Q4
+
+/** The doll pelvis's own rest orientation, so driving the root composes with
+ *  it rather than replacing it. Captured before anything is applied. */
+const DOLL_PELVIS_REST = doll.pelvis.quaternion.clone()
 
 /**
  * The frame counter, as the chrome's contract.
@@ -251,12 +280,28 @@ const pose = (): void => {
     else joint.quaternion.copy(skel.restRot.get(name)!)
   }
   const hips = skel.joints.get('hips')!
-  if (!showRest && applyRoot && clipRoot(c, p, q)) hips.quaternion.set(q[0], q[1], q[2], q[3])
+  const hasRoot = !showRest && applyRoot && clipRoot(c, p, q)
+  if (hasRoot) hips.quaternion.set(q[0], q[1], q[2], q[3])
   else hips.quaternion.copy(skel.restRot.get('hips')!)
 
   // The commanded lane reads the SAME clip at the SAME p — that is what makes
   // the two sides comparable rather than merely adjacent.
   doll.apply(retargetToDoll(showRest ? restAsClip : c, p, dollPose))
+
+  // …and the same ROOT, which it could not get from the retarget. A `Pose` has
+  // no root component by construction (ADR 0004), so with `root` on the raw
+  // lane leaned and the doll stood up straight — the one mode where a reader
+  // most wants to trust the comparison was the one where it was invalid.
+  //
+  // Same arithmetic the retarget uses for a bone: take the clip's departure
+  // from the source's own rest, then carry it into the body's frame.
+  if (hasRoot) {
+    const delta = qMul(q, qConj(REST_HIPS))
+    const body = qMul(qMul(SOURCE_TO_BODY, delta), qConj(SOURCE_TO_BODY))
+    doll.pelvis.quaternion.set(body[0], body[1], body[2], body[3]).multiply(DOLL_PELVIS_REST)
+  } else {
+    doll.pelvis.quaternion.copy(DOLL_PELVIS_REST)
+  }
 }
 
 /**
