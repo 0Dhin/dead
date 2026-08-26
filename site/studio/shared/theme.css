@@ -637,6 +637,13 @@ body.has-deck .sidebar {
   color: var(--ink-faint);
 }
 
+/* Only while SHUT. The badge exists to speak FOR a closed section; with the
+   section open it repeats what is directly underneath it — `Camera ·
+   three-quarter` sitting above a select reading `three-quarter`. */
+.acc:not(.shut) .acc-head .badge {
+  display: none;
+}
+
 /* The one place chroma is allowed, and the case it is reserved for: a SHUT
    section that has a fault inside it must be able to say so from its header. */
 .acc-head .badge.warn {
