@@ -25,6 +25,14 @@ rifle's magazine sank 10.4 cm through the floor and the gun measured
 loaded; and creatures spawned bare at adult height, making `zombie-tank` a
 1.75 m 80 kg body when it ships at 2.24 m and 103 kg.
 
+**The studio shares `localStorage` with the game, and it cost the skin button.**
+`gfx.avatars` is the Settings menu's Avatars/Prims choice. Set the GAME to prims
+— reasonable while studying prim models — and the studio's `skin` button became
+a silent no-op in another tab, still lit, for pawn and every zombie. Both tools
+set `AvatarSync.forceAvatars` now; it is off by default so shipped paths still
+obey the player. The shape generalises: every `schizo.setting.*` key reaches the
+studio the same way.
+
 **`zombie variants` is a new scenario, and it found something in the game.**
 No Creatures scenario had ever staged anything but `zombie`, so the tank, tiny
 and super had never been watched move — their tempo multipliers (0.41× and

@@ -1384,6 +1384,25 @@ export class AvatarSync {
   private pending = new Set<number>()
 
   /**
+   * Bind skins even when the player has chosen Prims.
+   *
+   * `avatarsEnabled()` is a per-client QUALITY setting (`gfx.avatars`, the
+   * Settings menu's Avatars/Prims choice) and the game is right to obey it. A
+   * DEV TOOL is not: the studio's `skin` button is a direct instruction to show
+   * the skin, and a graphics preference silently overruling it is a trap —
+   * the button stays lit, the VRM never appears, and the tool looks broken.
+   * Reported as exactly that.
+   *
+   * It bites there and nowhere else because the studio and the game share an
+   * origin, so they share `localStorage`: switching the GAME to prims (which is
+   * a reasonable thing to do while studying prim models) turned the studio's
+   * skins off too, in a different tab, with nothing said.
+   *
+   * Off by default, so every shipped path still answers to the setting.
+   */
+  forceAvatars = false
+
+  /**
    * Is this id ACTUALLY wearing a hero skin? Bound only — a PENDING bind does
    * not count, and that is the fix for a reported flash: the crowd used to
    * exclude pending ids too, and the un-dress sweep kept their prims hidden
@@ -1488,7 +1507,7 @@ export class AvatarSync {
       }
     }
     // The master switch, read once for the whole pass rather than per entity.
-    const avatarsOn = avatarsEnabled()
+    const avatarsOn = this.forceAvatars || avatarsEnabled()
     // Rank every candidate by the rig's cached distance — the same number the
     // distance LOD already reads, so this adds no measurement of its own. The
     // scratch arrays are reused (hot-loop allocation rule); the sort is a few
@@ -1746,7 +1765,7 @@ export class AvatarSync {
     // Despawned mid-load — or the switch went off while this was in flight.
     // Both are the same answer (drop it, clear the reserve) and both must be
     // checked AFTER the await, which is the lifecycle every binder here keeps.
-    if (!world.entities.has(ent.id) || !avatarsEnabled()) {
+    if (!world.entities.has(ent.id) || !(this.forceAvatars || avatarsEnabled())) {
       this.pending.delete(ent.id)
       return
     }

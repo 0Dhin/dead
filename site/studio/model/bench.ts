@@ -235,7 +235,11 @@ export async function buildBench(def: string, scene: THREE.Scene, opts: BenchOpt
   const pack = studioPack()
   const pools = new PrimPools(scene)
   const rig = new RigRenderer(pools, pack.views)
+  // The caller ASKED for skins (`avatars: true`), so a per-client graphics
+  // preference must not quietly answer "no" on its behalf — see
+  // `AvatarSync.forceAvatars`. Studio-only: nothing in the game sets this.
   const avatars = opts.avatars === true ? new AvatarSync(scene, pack.views, rig) : null
+  if (avatars) avatars.forceAvatars = true
   // Unconditional, unlike the VRM avatars. A `ViewDef.model` skin is not a
   // debug overlay a reader opts into — it IS the thing the game draws, and
   // `hideParts` means the prims under it are hidden whether or not anything

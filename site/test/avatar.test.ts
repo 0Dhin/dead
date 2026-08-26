@@ -1052,6 +1052,59 @@ describe('the bodies switch', () => {
     expect(rig.replacedEntities.has(pawn), 'the prim body must keep drawing').toBe(false)
   })
 
+  it('binds anyway for a dev tool that set forceAvatars', async () => {
+    // THE STUDIO'S BUG, pinned. The studio and the game share an origin, so
+    // they share localStorage — switching the GAME to prims (a reasonable
+    // thing to do while studying prim models) silently turned the studio's
+    // `skin` button into a no-op, in another tab, with the button still lit.
+    // A quality preference may veto the game; it may not veto a direct
+    // instruction from a dev tool.
+    stubStorage()
+    store.set(KEY, '1')
+    const registry = new Registry()
+    registerAll(registry)
+    const world = await SimWorld.create({ registry, seed: 3, localClient: 1 })
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    world.onBodyAdded = (rec) => pools.add(rec)
+    world.onBodyRemoved = (rec) => pools.remove(rec)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const rig = new RigRenderer(pools, views)
+    let loads = 0
+    const avatars = new AvatarSync(scene, views, rig, async () => {
+      loads++
+      return makeFakeVrm()
+    })
+    avatars.forceAvatars = true
+
+    const seq = new LocalSequencer()
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    const pawn = seq.spawn('pawn', [0, 3, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawn, client: 1, seat: 'pilot' })
+    world.step(seq.drain())
+    for (let t = 0; t < 20; t++) {
+      world.step()
+      rig.frame(world, 1, DT)
+      avatars.frame(world, DT, null)
+    }
+    await new Promise((r) => setTimeout(r, 0))
+    avatars.frame(world, DT, null)
+
+    expect(loads, 'the VRM must load despite the Prims setting').toBeGreaterThan(0)
+    expect(avatars.isBound(pawn), 'and it must actually be bound').toBe(true)
+  })
+
+  it('leaves the setting in charge by default', () => {
+    // The override is opt-in. Nothing in the game sets it, so a shipped path
+    // still answers to the player's choice — which is the whole reason the
+    // studio needed a flag rather than a change to `avatarsEnabled`.
+    const scene = new THREE.Scene()
+    const pools = new PrimPools(scene)
+    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const avatars = new AvatarSync(scene, views, new RigRenderer(pools, views))
+    expect(avatars.forceAvatars).toBe(false)
+  })
+
   it('tears down live when switched off, and rebinds when switched back on', async () => {
     stubStorage()
     const registry = new Registry()

@@ -385,6 +385,18 @@ explained where it bites, in `model/bench.ts`:
   could have seen the skin's hides — and unhiding blind drew the combat
   pistol's collision box through its mesh.
 
+**The studio and the game share an origin, so they share `localStorage`.** That
+is a trap with teeth: `gfx.avatars` is the Settings menu's Avatars/Prims choice,
+`avatarsEnabled()` polls it every frame, and switching the GAME to prims — a
+reasonable thing to do while studying prim models — silently turned the `skin`
+button into a no-op in another tab, with the button still lit. Both studio tools
+now set `AvatarSync.forceAvatars`: a quality preference may veto the game, it
+may not veto a direct instruction from a dev tool. Off by default, so every
+shipped path still answers to the player's choice
+(`site/test/avatar.test.ts` pins both halves). Any OTHER setting under
+`schizo.setting.*` reaches the studio the same way — that one is fixed, the
+shape is not.
+
 **Colliders are not the drawn shape, and the bench measures both.** The rifle
 hides one 0.075 × 0.14 × 0.95 box under nineteen prims that reach past it in
 every direction — its magazine hangs 8.4 cm below the box's floor, so a lift

@@ -131,7 +131,11 @@ export async function buildStage(
   const rig = new RigRenderer(pools, pack.views)
   // Constructed only when asked for. A caller that passes no opts gets the
   // same object graph it always did, which is what keeps the goldens still.
+  // The caller ASKED for skins (`avatars: true`), so a per-client graphics
+  // preference must not quietly answer "no" on its behalf — see
+  // `AvatarSync.forceAvatars`. Studio-only: nothing in the game sets this.
   const avatars = opts?.avatars === true ? new AvatarSync(scene, pack.views, rig) : null
+  if (avatars) avatars.forceAvatars = true
 
   let pawnId = 0
   let seq = new LocalSequencer()
