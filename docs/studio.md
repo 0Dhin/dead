@@ -16,7 +16,7 @@ and nothing in the game entry reaches `site/studio/`.
 |---|---|
 | [`/studio/anim/`](../site/studio/anim/) | *What does this scenario actually look like?* Any scenario from `@schizo/stage` — the same harness the goldens drive — scrubbed tick by tick through the real renderer. Gait, climbs, get-ups, weapon holds, first person, emotes. |
 | [`/studio/clip/`](../site/studio/clip/) | *What did the animator actually make, and did the retarget keep it?* The baked animation bank on its own skeleton, raw on the left and commanded-onto-the-doll on the right, side by side. |
-| `model` | Not built. The card is on the landing page saying so. |
+| [`/studio/model/`](../site/studio/model/) | *What IS this thing, and do its representations agree?* One def, alone, at rest — the drawn prims against the colliders the sim can hit, with counts, bounds, mass and a facts API. |
 
 The look and the chrome are one system, decided in
 [ADR 0055](decisions/0055-the-studio-wears-the-games-ink.md): **the studio
@@ -224,6 +224,39 @@ Three things to keep true if you touch this:
 The clip viewer needs none of this: its `frame` counter is already fractional
 and `clipBone` lerps, so it was smooth all along.
 
+### 1¾. The model bench boots its own world, and holds still by not stepping
+
+`/studio/model/` does not use `@schizo/stage`. A scenario is a pawn, a ground
+and a scripted timeline — the right harness for watching motion and the wrong
+one for looking at a thing, since a rifle staged through it has to be spawned,
+claimed and equipped before you can see it, and then it is in a fist.
+
+So `bench.ts` boots a `SimWorld` with exactly one entity in it. Same world,
+same `RigRenderer`, same `PrimPools` the game draws through — and **no
+`SCENARIOS` entry**, which is what keeps it at zero risk to the goldens.
+
+Two things it learned that are worth not relearning:
+
+- **It holds still because time does not advance, not because it is frozen.**
+  Freezing is the obvious way to stop a weapon falling over, and it makes the
+  body FIXED — and `PrimPools.frame` opens with `if (rec.fixed) continue`, so a
+  fixed body never receives another matrix write, *including the zero-scale
+  write that implements hiding*. The rifle's rig asks for its collision box to
+  be hidden (`hideParts: ['body']`), that request silently never landed, and
+  the box drew at full size straight through all nineteen prims — a black slab
+  with the sights poking out of it. `draw()` never steps, so one step to create
+  the bodies is the only step there is.
+- **`hideParts` is applied once, at rig registration — not per frame.** So a
+  prims toggle must restore to the RIG's baseline rather than to visible, or it
+  permanently reveals the parts a rig exists to replace. The bench captures
+  what the rig hid after its first draw and never unhides those.
+
+`PhysDebug` gained a `showGhosted` flag for this tool. It is off by default —
+the game's `?physdebug` asks "what can I hit", where a doll ghost is by
+definition not — and on here, because the standing doll's 13 parts are all
+ghosted and with them skipped there was **no tool anywhere in the repo that
+could draw what the ragdoll is made of.**
+
 ### 2. `Player` is the contract the chrome binds
 
 ```ts
@@ -376,8 +409,11 @@ stylesheet.
 
 ## What is still owed
 
-- **The model editor.** The third card still says "not built" — there is a
-  plan for it under review at [studio-model.md](studio-model.md).
+- **The model bench is phase 1 of [studio-model.md](studio-model.md).** What is
+  built: any def on a turntable, prim and collider layers, named camera angles,
+  the readout, and `studio.facts()`. What is not: the prim-vs-skin and
+  size-vs-size comparisons, joint cones, the weapon bench (sockets as oriented
+  frames, the mount, the muzzle ray), and the whole headless track.
 - **The transport glyph cell width** (`2rem`) and the `--tl-*` timeline block
   are the studio's own numbers rather than token-derived ones, because the
   tokens have no opinion about control geometry. Same for the line-heights

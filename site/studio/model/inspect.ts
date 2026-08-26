@@ -1,0 +1,153 @@
+import * as THREE from 'three'
+import type { Bench } from './bench'
+import { benchBounds } from './bench'
+
+/**
+ * THE FACTS API — the composed truth about a def, as data.
+ *
+ * This is the half of the model bench that serves an agent rather than a pair
+ * of eyes, and the reason it exists is specific. A weapon's geometry is ~19
+ * bones, each stated as a `pivot` in its PARENT's frame with an optional
+ * rotation and an optional `parent`. To answer "where is the muzzle" from the
+ * source you must walk that chain and compose the quaternions in your head —
+ * which is precisely the process that produced ADR 0024's wrong mount off
+ * numbers that all looked correct.
+ *
+ * So: ask the tool. Everything here is read off a LIVE bench — real bodies in
+ * a real world, drawn by the real rig — so it cannot disagree with what is on
+ * screen, which a second reader of the same source files eventually would.
+ *
+ * `globalThis.studio.inspect()` in the browser console.
+ */
+
+/** Rounded so a diff is readable and a paste is short. Sub-millimetre on a
+ *  metre-scale body, which is finer than any authored number here. */
+const P = 4
+const r = (n: number): number => Math.round(n * 10 ** P) / 10 ** P
+const v3 = (v: THREE.Vector3): [number, number, number] => [r(v.x), r(v.y), r(v.z)]
+
+export interface PartFacts {
+  name: string
+  /** `box` / `sphere` / `cylinder` / `cone` / `capsule`. */
+  kind: string
+  /** Half-extents, or radius/half-height — whatever the kind carries. */
+  size: number[]
+  /** World position at rest. */
+  pos: [number, number, number]
+  /** Ghosted parts are the standing doll: present in the sim, intangible, and
+   *  skipped by every other tool in the repo. */
+  ghosted: boolean
+}
+
+export interface BoneFacts {
+  name: string
+  kind: string
+  /** WORLD position of the drawn bone's geometry centre — the number that is
+   *  expensive to derive by hand and cheap to read here. */
+  pos: [number, number, number]
+  parent?: string
+}
+
+export interface ModelFacts {
+  def: string
+  /** Sim parts: what the world can hit. */
+  parts: PartFacts[]
+  /** Drawn bones: what you see. Empty for a def whose view declares no rig. */
+  bones: BoneFacts[]
+  counts: { parts: number; ghosted: number; bones: number }
+  bounds: { min: [number, number, number]; max: [number, number, number]; size: [number, number, number] }
+  /** Total mass of the tangible parts, kg. */
+  mass: number
+  /**
+   * The biggest distance from a DRAWN bone centre to the nearest COLLIDER
+   * centre — the headline number of this whole tool.
+   *
+   * Measured against EVERY collider, ghosts included — on a character the
+   * ghosted doll is what the drawn bones track, and excluding it reports every
+   * limb as a metre from the capsule, which is true and useless.
+   *
+   * A weapon is one collision box under nineteen drawn prims, so a large value
+   * there is expected and correct; what matters is being able to read it at
+   * all. On a character it should be small, and a large one means the thing you
+   * see is not the thing you can hit.
+   */
+  divergence: { max: number; bone: string } | null
+  /**
+   * Where a wieldable's sockets sit. Every one is a vector typed into
+   * `entity.ts` and drawn nowhere, which is what this row is for.
+   */
+  wield?: Record<string, unknown>
+}
+
+export function inspect(bench: Bench): ModelFacts {
+  const ent = bench.world.entities.get(bench.id)
+
+  const parts: PartFacts[] = []
+  const partPos: THREE.Vector3[] = []
+  let mass = 0
+  for (const [name, partId] of ent?.partIds ?? []) {
+    const rec = bench.world.bodies.get(partId)
+    if (!rec) continue
+    const g = rec.geom
+    const size =
+      g.kind === 'box' ? [r(g.he[0]), r(g.he[1]), r(g.he[2])]
+      : g.kind === 'sphere' ? [r(g.r)]
+      : [r(g.r), r(g.hh)]
+    const pos = new THREE.Vector3(rec.currPos[0], rec.currPos[1], rec.currPos[2])
+    parts.push({ name, kind: g.kind, size, pos: v3(pos), ghosted: rec.ghosted === true })
+    // GHOSTS COUNT for the divergence. They are intangible to the world but
+    // they are still colliders, and on a character they are THE colliders the
+    // drawn bones are supposed to track — measuring against the capsule alone
+    // reported every limb as a metre adrift, which is true and useless.
+    partPos.push(pos)
+    // Read from the physics body rather than re-derived from density × volume:
+    // the body is what the sim actually shoves, and `mass-budget.test.ts` uses
+    // the same source for the same reason. Tangible only — a frozen body reads
+    // as fixed and carries no mass, so this is the AUTHORED mass, which is the
+    // number the budget is written in.
+    if (rec.ghosted !== true) mass += rec.rb.mass()
+  }
+
+  // The drawn skeleton, composed. `boneWorldOf` is the same seam the VRM
+  // retarget and the golden tests read, so this is not a parallel derivation.
+  const bones: BoneFacts[] = []
+  const rigDef = bench.rig.rigDefOf(bench.id)
+  const worlds = bench.rig.boneWorldOf(bench.id)
+  const centre = new THREE.Vector3()
+  let worst: { max: number; bone: string } | null = null
+  for (const [name, m] of worlds ?? []) {
+    centre.setFromMatrixPosition(m)
+    const bone = rigDef?.bones?.[name]
+    bones.push({
+      name,
+      kind: (bone?.geom as { kind?: string } | undefined)?.kind ?? 'unknown',
+      pos: v3(centre),
+      ...(bone?.parent !== undefined ? { parent: bone.parent } : {}),
+    })
+    // Nearest tangible collider to this drawn bone.
+    let near = Infinity
+    for (const p of partPos) near = Math.min(near, centre.distanceTo(p))
+    if (near !== Infinity && (worst === null || near > worst.max)) worst = { max: r(near), bone: name }
+  }
+
+  const box = benchBounds(bench)
+  const size = new THREE.Vector3()
+  box.getSize(size)
+
+  const facts: ModelFacts = {
+    def: bench.def,
+    parts,
+    bones,
+    counts: {
+      parts: parts.length,
+      ghosted: parts.filter((p) => p.ghosted).length,
+      bones: bones.length,
+    },
+    bounds: { min: v3(box.min), max: v3(box.max), size: v3(size) },
+    mass: r(mass),
+    divergence: worst,
+  }
+  const wieldable = ent?.def?.wieldable
+  if (wieldable) facts.wield = wieldable as unknown as Record<string, unknown>
+  return facts
+}

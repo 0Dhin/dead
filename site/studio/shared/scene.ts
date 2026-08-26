@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import type { EntityDef } from '@schizo/engine'
 import { Registry } from '@schizo/engine'
 import { makeSky, makeView, type SkyPalette } from '@schizo/client'
-import { STAGE } from './palette'
+import { BENCH, STAGE } from './palette'
 import type { Views } from '@schizo/client/def'
 import { entities as fixtureEntities } from '../../../packages/engine/test/fixtures'
 import { views as fixtureViews } from '../../../packages/engine/test/fixtures/views'
@@ -164,16 +164,40 @@ const LIGHT_DIST = 22
  */
 const SHADOW_HALF = 14
 
-export const studioEnvironment = (view: Awaited<ReturnType<typeof makeView>>): void => {
+export interface StudioLights {
+  key: THREE.DirectionalLight
+  fill: THREE.DirectionalLight
+  rim: THREE.DirectionalLight
+}
+
+export interface EnvOpts {
+  /**
+   * A BENCH rather than a scene: a lighter grey sweep and more fill.
+   *
+   * The anim and clip tools want the night — they show a character in
+   * something like the world it lives in. The model bench shows an object, and
+   * most of the objects here are black; on a night backdrop the rifle is one
+   * unlit slab. See `BENCH` in `palette.ts`.
+   */
+  bench?: boolean
+}
+
+export const studioEnvironment = (
+  view: Awaited<ReturnType<typeof makeView>>,
+  opts: EnvOpts = {},
+): StudioLights => {
   const { scene } = view
-  const sky = makeSky(STUDIO_SKY)
+  const room = opts.bench === true ? BENCH : STAGE
+  const sky = makeSky({ ...STUDIO_SKY, zenith: room.zenith, sky: room.sky, horizon: room.horizon, ground: room.horizon })
   scene.backgroundNode = sky.node
   const r = sky.resolved
   scene.fog = new THREE.Fog(r.fogColor, r.fogNear, r.fogFar)
 
   // A touch of ambient so nothing goes to pure black — a limb that vanishes
   // into the ground is a limb whose pose cannot be judged.
-  scene.add(new THREE.HemisphereLight(r.hemiSky, r.hemiGround, 0.55))
+  // More ambient on a bench: an inspection wants every face legible, where a
+  // scene wants a shadow side.
+  scene.add(new THREE.HemisphereLight(r.hemiSky, r.hemiGround, opts.bench === true ? 1.1 : 0.55))
 
   const key = new THREE.DirectionalLight(STAGE.key, 2.1)
   key.position.set(...KEY_DIR).normalize().multiplyScalar(LIGHT_DIST)
@@ -190,7 +214,7 @@ export const studioEnvironment = (view: Awaited<ReturnType<typeof makeView>>): v
   key.shadow.normalBias = 0.02
   scene.add(key)
 
-  const fill = new THREE.DirectionalLight(STAGE.fill, 0.55)
+  const fill = new THREE.DirectionalLight(STAGE.fill, opts.bench === true ? 1.0 : 0.55)
   fill.position.set(...FILL_DIR).normalize().multiplyScalar(LIGHT_DIST)
   scene.add(fill)
 
@@ -198,7 +222,13 @@ export const studioEnvironment = (view: Awaited<ReturnType<typeof makeView>>): v
   rim.position.set(...RIM_DIR).normalize().multiplyScalar(LIGHT_DIST)
   scene.add(rim)
 
-  scene.add(studioFloor())
+  scene.add(studioFloor(room.floor, room.horizon))
+  // Returned so a tool can drive them. The anim and clip tools want them
+  // fixed — a scenario is a scene, and a light that chased the camera would
+  // make a walk cycle change its own shading as you orbited it. The MODEL
+  // bench wants the opposite: one object, turned in the hand, and the lighting
+  // is furniture that should keep it readable from wherever you look.
+  return { key, fill, rim }
 }
 
 /**
@@ -209,7 +239,7 @@ export const studioEnvironment = (view: Awaited<ReturnType<typeof makeView>>): v
  * colour and let the interpolation do the gradient. Cheap, no material to keep
  * in step with the sky, and it dissolves instead of ending.
  */
-function studioFloor(): THREE.Mesh {
+function studioFloor(near: number, far: number): THREE.Mesh {
   const SEGMENTS = 96
   const RINGS = 16
   // A RING from radius 0 — not a circle — because a circle is a single fan and
@@ -217,8 +247,8 @@ function studioFloor(): THREE.Mesh {
   // radial subdivisions are what give the gradient somewhere to happen.
   const ring = new THREE.RingGeometry(0, FLOOR_RADIUS, SEGMENTS, RINGS)
 
-  const near = new THREE.Color(STAGE.floor)
-  const far = new THREE.Color(STAGE.horizon)
+  const nearC = new THREE.Color(near)
+  const farC = new THREE.Color(far)
   const pos = ring.attributes.position
   const colors = new Float32Array(pos.count * 3)
   for (let i = 0; i < pos.count; i++) {
@@ -226,7 +256,7 @@ function studioFloor(): THREE.Mesh {
     // Ease the fade so the floor stays solid under the subject and gives way
     // only out where nothing is being looked at.
     const t = Math.min(1, d ** 1.6)
-    const c = near.clone().lerp(far, t)
+    const c = nearC.clone().lerp(farC, t)
     colors[i * 3] = c.r
     colors[i * 3 + 1] = c.g
     colors[i * 3 + 2] = c.b
@@ -246,9 +276,13 @@ function studioFloor(): THREE.Mesh {
   return mesh
 }
 
-export const bootView = async (): Promise<Awaited<ReturnType<typeof makeView>>> => {
+/** The lights the last `bootView` installed, for a tool that wants to drive
+ *  them (the model bench turns the key to follow the eye). */
+export let studioLights: StudioLights | null = null
+
+export const bootView = async (opts: EnvOpts = {}): Promise<Awaited<ReturnType<typeof makeView>>> => {
   const view = await makeView()
-  studioEnvironment(view)
+  studioLights = studioEnvironment(view, opts)
   view.camera.position.set(3.4, 1.9, 3.4)
   return view
 }

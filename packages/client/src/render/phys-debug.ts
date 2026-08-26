@@ -9,8 +9,14 @@ import { sampleBodyPose } from './pools'
  * guessed. Off by default; a `.hermes/plans/2026-08-18_170347` plan.
  *
  * ponytail: one LineSegments per body (500 bodies was measured fine for a
- * debug overlay), no instancing, no ghosted bodies, no joints — merge or add
- * when a real session needs them.
+ * debug overlay), no instancing, no joints — merge or add when a real session
+ * needs them.
+ *
+ * `ghosted` was on that list too, and the studio's model bench is the session
+ * that needed it: the standing doll's 13 parts are ALL ghosted, so with them
+ * skipped there was no tool anywhere in the repo that could draw the thing the
+ * ragdoll is actually made of. It stays OFF by default — the game's
+ * `?physdebug` asks "what can I hit", and there the ghosts are clutter.
  */
 
 const WIRE_MATERIAL = new THREE.LineBasicMaterial({ color: 0x66ffcc })
@@ -50,10 +56,21 @@ const scaleForWire = (g: PrimGeom, out: THREE.Vector3): void => {
 
 export class PhysDebug {
   enabled = false
+  /**
+   * Draw ghosted bodies too — the standing doll.
+   *
+   * Off by default: `?physdebug` in the game asks "what is TANGIBLE", and a
+   * doll ghost is by definition not. A model bench asks the opposite question,
+   * so it turns this on.
+   */
+  showGhosted = false
   private group = new THREE.Group()
   private wires = new Map<number, THREE.LineSegments>()
   private cache = new Map<string, THREE.BufferGeometry>()
   private tQuat = new THREE.Quaternion()
+  /** What `showGhosted` was on the last drawn frame, so a live toggle can
+   *  drop the wires that no longer belong. */
+  private shown = false
 
   constructor(scene: THREE.Scene) {
     this.group.name = 'physdebug'
@@ -67,9 +84,18 @@ export class PhysDebug {
       this.group.visible = false
       return
     }
+    // A body that stops matching the filter must lose its wire, not keep a
+    // stale one — `showGhosted` can be toggled live.
+    if (this.shown !== this.showGhosted) {
+      this.shown = this.showGhosted
+      for (const [id, wire] of this.wires) {
+        this.group.remove(wire)
+        this.wires.delete(id)
+      }
+    }
     this.group.visible = true
     for (const [id, rec] of world.bodies) {
-      if (rec.ghosted) continue // standing-doll ghosts would clutter; tangibles are the question
+      if (rec.ghosted && !this.showGhosted) continue // tangibles are the question, unless asked
       let wire = this.wires.get(id)
       if (!wire) {
         wire = new THREE.LineSegments(wireEdges(this.cache, rec.geom), WIRE_MATERIAL)
@@ -89,5 +115,17 @@ export class PhysDebug {
         this.wires.delete(id)
       }
     }
+  }
+
+  /** Take the wires out of the SCENE and free the shared edge geometries.
+   *  The game keeps one of these for its lifetime; a tool that rebuilds its
+   *  world per subject would otherwise leave a wireframe of the last one
+   *  hanging over the next. */
+  dispose(): void {
+    for (const wire of this.wires.values()) this.group.remove(wire)
+    this.wires.clear()
+    for (const geo of this.cache.values()) geo.dispose()
+    this.cache.clear()
+    this.group.removeFromParent()
   }
 }

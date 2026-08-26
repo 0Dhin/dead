@@ -80,6 +80,24 @@ draws once per rendered frame at the fraction of a tick the clock has reached �
 the same thing the game's loop does. `stepOne` still draws at alpha 1, so no
 golden moved.
 
+**And the studio has a third tool.** `/studio/model/` is the bench phase 1 of
+`docs/studio-model.md` argues for: one def, alone, at rest, in its own world —
+no scenario, no pawn, no `SCENARIOS` entry, so zero risk to the goldens. Any of
+the registered defs, a prims layer against a collider layer, the four camera
+angles `weapon-hold.md` prescribes, and a readout carrying part count, drawn
+bone count, bounds, mass and the furthest a drawn bone sits from any collider.
+`studio.facts()` returns the same composed truth as data, which is the half
+that serves an agent: it removes the need to walk a `parent` chain and compose
+quaternions by hand, which is exactly the process that produced ADR 0024's
+wrong mount off correct-looking numbers.
+
+**The rifle has now been looked at by itself, and the ragdoll has been drawn at
+all.** `PhysDebug` gained a `showGhosted` flag — off in the game, on here —
+because the standing doll's 13 parts are all ghosted and with them skipped
+there was no tool anywhere in the repo that could draw what the ragdoll is made
+of. The bench reports the pawn as 14 parts (13 ghost) against 27 drawn bones,
+the truck as 111 parts and 2010 kg, the warehouse as 153 parts across 44 m.
+
 Only `content/ui/tokens.view.ts` moved on the content side, and only to export
 two font stacks and let the palette import four inks. No sim code was touched —
 the CONTENT stamp is unchanged and the goldens never moved.

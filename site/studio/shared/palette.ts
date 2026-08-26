@@ -73,6 +73,29 @@ export const STAGE = {
   rim: 0xdce8f0,
 } as const
 
+/**
+ * THE BENCH's room — lighter, because a bench and a scene are different jobs.
+ *
+ * `STAGE` is a night, which is right for the anim and clip tools: they show a
+ * character wearing the game's own colours, in something like the world it
+ * lives in. The model bench shows an OBJECT, and the objects here are mostly
+ * black. The rifle is `BLACK`, `BLACK_DEEP` and `STEEL_DARK` over nineteen
+ * prims; on a night backdrop it reads as one unlit slab and every edge that
+ * makes it a rifle is gone.
+ *
+ * So this is a photographer's grey sweep instead — the same reason a studio
+ * shoots a black lens on light grey rather than on black. Still achromatic, so
+ * the subject's own colour is still the only colour in frame.
+ */
+export const BENCH = {
+  zenith: 0x2b333c,
+  sky: 0x3c4650,
+  /** The sweep's bright band — light enough to silhouette a black barrel. */
+  horizon: 0x77828d,
+  /** The table. A shade under the sweep so the subject sits ON something. */
+  floor: 0x545e68,
+} as const
+
 /** `#rrggbb` → the `0xRRGGBB` three.js materials want. */
 const hex = (css: string): number => Number.parseInt(css.slice(1), 16)
 

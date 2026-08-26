@@ -1,6 +1,9 @@
 # The model tool — what it is for, and what to build
 
-*A PLAN, for review. Nothing here is built. The studio's landing page has
+*Phase 1 is BUILT — `/studio/model/`, see [studio.md](studio.md). The rest of
+this remains a plan under review.*
+
+*The original framing follows. The studio's landing page has
 carried a `model` card reading "not built yet — skeletons, prim bones, skin
 welds" since the studio existed; this is the argument for what that card should
 actually become, and why it is worth more than that line suggests.*
@@ -261,7 +264,7 @@ entry** (`golden-parity` sweeps by filter, so a new scenario is swept into the
 goldens), and **never type a colour into a studio file** — chrome uses
 `theme.css`, 3D uses `shared/palette.ts`.
 
-### Phase 1 — the bench
+### Phase 1 — the bench ✅ BUILT
 
 One def on a turntable and the facts about it. Any of the 19 registered defs;
 toggleable layers for prims, collider (`PhysDebug`, lifted out of the game's
