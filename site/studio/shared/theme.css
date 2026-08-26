@@ -1,0 +1,599 @@
+/*
+ * COLD LIGHT, in the dev tools — the studio's ONE stylesheet (ADR 0055).
+ *
+ * Every value in the `:root` block below is a PINNED COPY of an export from
+ * `content/ui/tokens.view.ts`, which is the game's single source of truth for
+ * the look. CSS cannot import TypeScript, so this is a copy — and
+ * `site/test/studio-theme.test.ts` is what stops it being a second definition:
+ * it fails if any colour here is not a token value, if a colour literal
+ * appears anywhere else under `site/studio/`, or if a studio page grows a
+ * `<style>` block of its own. Same idiom as the CONTENT stamp: when the game
+ * moves, the test names the value to re-paste.
+ *
+ * SO: never type a colour into this file, or any other studio file. Add the
+ * token to `tokens.view.ts` and copy it here.
+ *
+ * The dialect, in one line each (ADR 0055 has the reasoning):
+ *   - the inks verbatim, rank by RULE weight, RADIUS stays 0
+ *   - grotesque is the voice, mono is for data — every numeral, always
+ *   - chroma means "something is wrong", and nothing else
+ *   - DOM stays DOM: no framework, no build step, never shipped
+ */
+
+:root {
+  /* --- Ink. Three tiers, solid tints rather than alpha ------------------ */
+  --ink: #f2f6f8;
+  --ink-dim: #a8b6bd;
+  --ink-faint: #6f7d84;
+
+  /* --- Ground. The night, and the one elevation step above it ---------- */
+  --ground: #080c11;
+  --rail: #101820;
+
+  /* --- Threat. Warnings only. Never chrome, never a selection ---------- */
+  --threat: #ff4a3a;
+
+  /* --- Rules. Rank is the WEIGHT of the line, not ornament ------------- */
+  --rule-section: rgba(242, 246, 248, 0.55);
+  --rule-section-w: 2px;
+  --rule-group: rgba(242, 246, 248, 0.22);
+  --rule-group-w: 1px;
+  --rule-row: rgba(242, 246, 248, 0.09);
+  --rule-row-w: 1px;
+
+  /* The unfilled half of any proportional bar. Same value as `--rule-row`
+     in the tokens too — a scrub track and a row rule are one idiom there,
+     and naming it twice is what lets either move without the other. */
+  --track: rgba(242, 246, 248, 0.09);
+
+  /* --- Type. Two families, and which one a thing uses carries meaning --- */
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', system-ui,
+    'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', 'Roboto Mono', Menlo,
+    Consolas, monospace;
+
+  --type-label: 11px;
+  --type-value: 13px;
+  --type-name: 16px;
+  --type-title: 22px;
+  --type-hero: 40px;
+
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-strong: 700;
+
+  --tracking: 0.16em;
+
+  /* --- Space. The PRIMARY hierarchy lever ------------------------------ */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 16px;
+  --s4: 40px;
+  --s5: 64px;
+
+  /* Square. A radius would be the first thing that made this look like a
+     web page rather than an instrument. */
+  --radius: 0;
+}
+
+/* --------------------------------------------------------------------------
+ * Base
+ * ----------------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--ground);
+  color: var(--ink-dim);
+  font: var(--weight-normal) var(--type-value) / 1.5 var(--font-ui);
+}
+
+/* Every tool is a full-viewport canvas with chrome over it. */
+body.tool {
+  overflow: hidden;
+}
+
+canvas {
+  display: block;
+}
+
+/* The focus ring is ink, like everything else that says "here". Square, and
+   offset so it never sits on top of the thing it is pointing at. */
+:focus-visible {
+  outline: var(--rule-group-w) solid var(--ink);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--rule-group);
+  color: var(--ink);
+}
+
+/* --------------------------------------------------------------------------
+ * Type roles. Use these rather than restating sizes at a call site.
+ * ----------------------------------------------------------------------- */
+
+/* Instrument labels: uppercase, tracked, never a sentence. */
+.label {
+  font: var(--weight-medium) var(--type-label) / 1 var(--font-ui);
+  letter-spacing: var(--tracking);
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+/* Live values — mono, tabular, so a readout does not jitter as it changes. */
+.value {
+  font: var(--weight-medium) var(--type-value) / 1.3 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+/* Names and identifiers — the voice, at reading size. */
+.name {
+  font: var(--weight-medium) var(--type-name) / 1.3 var(--font-ui);
+  color: var(--ink);
+}
+
+.title {
+  font: var(--weight-strong) var(--type-title) / 1.2 var(--font-ui);
+  color: var(--ink);
+  margin: 0;
+}
+
+/* Anything the reader does not need until they need it. */
+.quiet {
+  color: var(--ink-faint);
+}
+
+/* The one chroma. Reserved for a warning — see the header. */
+.warn {
+  color: var(--threat);
+  font-weight: var(--weight-strong);
+}
+
+/* --------------------------------------------------------------------------
+ * Links
+ * ----------------------------------------------------------------------- */
+
+a {
+  color: var(--ink-dim);
+  text-decoration: none;
+}
+
+a:hover,
+a:focus-visible {
+  color: var(--ink);
+}
+
+/* --------------------------------------------------------------------------
+ * Controls
+ *
+ * State is ink + weight, exactly the game's STATE table:
+ *   selected  ink   / strong     focused   ink      / medium
+ *   available dim   / medium     inactive  faint    / normal
+ * Nothing here changes hue, and nothing changes size — a control that resized
+ * on hover would move its neighbours.
+ * ----------------------------------------------------------------------- */
+
+button,
+select,
+input[type='text'],
+input[type='number'],
+input[type='search'] {
+  background: transparent;
+  color: var(--ink-dim);
+  border: var(--rule-group-w) solid var(--rule-group);
+  border-radius: var(--radius);
+  padding: var(--s1) var(--s2);
+  font: var(--weight-medium) var(--type-value) / 1.3 var(--font-ui);
+  cursor: pointer;
+}
+
+button:hover,
+select:hover,
+input:hover {
+  color: var(--ink);
+  border-color: var(--rule-section);
+}
+
+button:disabled {
+  color: var(--ink-faint);
+  border-color: var(--rule-row);
+  cursor: default;
+}
+
+/* A latched toggle. The mark is a section rule UNDER the label — the
+   technical-drawing device the whole language leans on — drawn as an inset
+   shadow so latching cannot shift the layout by a pixel. */
+button.on {
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+  border-color: var(--rule-section);
+  box-shadow: inset 0 calc(-1 * var(--rule-section-w)) 0 0 var(--rule-section);
+}
+
+/* Transport glyphs are square and sit in a row; give them equal cells so
+   ⏮ ◀ ▶ ▶| ⏭ reads as one instrument rather than five buttons. */
+button.glyph {
+  min-width: 30px;
+  text-align: center;
+  padding: var(--s1) var(--s1);
+}
+
+/* Text entry is data, so it is mono — and it is not a pointer cursor. */
+input[type='text'],
+input[type='number'],
+input[type='search'] {
+  font-family: var(--font-mono);
+  color: var(--ink);
+  cursor: text;
+}
+
+input::placeholder {
+  color: var(--ink-faint);
+}
+
+/* A select's own list is drawn by the OS and cannot be themed past this. */
+select {
+  font-family: var(--font-mono);
+}
+
+select option,
+select optgroup {
+  background: var(--rail);
+  color: var(--ink);
+}
+
+select optgroup {
+  font-style: normal;
+  color: var(--ink-faint);
+}
+
+kbd {
+  font: var(--weight-medium) var(--type-label) / 1.4 var(--font-mono);
+  color: var(--ink-dim);
+  border: var(--rule-group-w) solid var(--rule-group);
+  border-radius: var(--radius);
+  padding: 1px var(--s1);
+}
+
+/* --------------------------------------------------------------------------
+ * Chrome — the bar every tool docks at the bottom of its viewport
+ * ----------------------------------------------------------------------- */
+
+.chrome {
+  position: fixed;
+  inset: auto 0 0 0;
+  background: var(--ground);
+  border-top: var(--rule-section-w) solid var(--rule-section);
+  padding: var(--s2) var(--s3) var(--s2);
+  display: grid;
+  gap: var(--s2);
+}
+
+/*
+ * SOLID, not translucent, and that is the tokens' own lesson applied one
+ * level out. `tokens.view.ts` chose solid tints over alpha because a mark
+ * composited against a live rendered frame lands at a different contrast every
+ * frame. This bar sits over exactly such a frame. An `ee`-alpha panel with a
+ * backdrop blur (what the studio had) reads differently over the void, the
+ * mist and a headlight cone — and the tier that suffers is the label tier,
+ * which is every instrument caption in the tool.
+ */
+
+.toolbar {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* A vertical rule between clusters in a toolbar. Group rank: it separates
+   related controls, it does not divide the bar. */
+.sep {
+  width: var(--rule-group-w);
+  align-self: stretch;
+  min-height: 18px;
+  background: var(--rule-group);
+  flex: none;
+}
+
+/* Pushes everything after it to the far end of the bar. */
+.spacer {
+  flex: 1 1 auto;
+}
+
+.hint {
+  color: var(--ink-faint);
+  font-size: var(--type-label);
+  display: flex;
+  gap: var(--s1);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* --------------------------------------------------------------------------
+ * Readout — label over value, the instrument idiom
+ *
+ * The game's HUD puts a tracked cap over a mono numeral and lets proximity do
+ * the grouping. Same here: tight between a label and its value (s1), generous
+ * between instruments (s3), and no rules at all — spacing is the primary
+ * lever, so nothing else has to be spent.
+ * ----------------------------------------------------------------------- */
+
+.readout {
+  display: flex;
+  gap: var(--s3);
+  flex-wrap: wrap;
+  align-items: flex-start;
+  min-height: 30px;
+}
+
+.instrument {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.instrument > .label {
+  white-space: nowrap;
+}
+
+.instrument > .value {
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+ * Timeline — the scrub bar, its playhead and its beats
+ *
+ * A bar whose filled fraction means something: same idiom as the menu's
+ * sliders and scrollbars, so it takes the same TRACK value for its unfilled
+ * half. Built from divs rather than <input type=range> because a range input
+ * cannot carry beat marks inside its own track, and because the browser's
+ * thumb is the one piece of chrome no stylesheet fully owns.
+ * ----------------------------------------------------------------------- */
+
+.timeline {
+  position: relative;
+  flex: 1 1 260px;
+  min-width: 260px;
+  height: 26px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+/* The channel. Centred in the hit area — the bar is 26px tall so it is easy
+   to grab, but it reads as a thin rule, not a slab. */
+.timeline .track {
+  position: absolute;
+  inset: 50% 0 auto 0;
+  transform: translateY(-50%);
+  height: 6px;
+  background: var(--track);
+}
+
+/* The played portion. Faint: it is context, not the value. */
+.timeline .fill {
+  position: absolute;
+  inset: 50% auto auto 0;
+  transform: translateY(-50%);
+  height: 6px;
+  background: var(--rule-group);
+  pointer-events: none;
+}
+
+/* The value itself — the brightest mark on the bar. */
+.timeline .head {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: var(--rule-section-w);
+  background: var(--ink);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* A beat: the scenario's own table of contents. A group-weight tick with its
+   label beside it, dimmed until hovered. */
+.timeline .beat {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  transform: translateX(-50%);
+  padding: 0 var(--s1);
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  cursor: pointer;
+  color: var(--ink-faint);
+}
+
+.timeline .beat::before {
+  content: '';
+  width: var(--rule-group-w);
+  height: 12px;
+  background: currentColor;
+  flex: none;
+}
+
+.timeline .beat:hover,
+.timeline .beat:focus-visible {
+  color: var(--ink);
+}
+
+.timeline .beat > span {
+  font: var(--weight-medium) var(--type-label) / 1 var(--font-ui);
+  letter-spacing: var(--tracking);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+ * Tags — a one-word state beside a name
+ * ----------------------------------------------------------------------- */
+
+.tag {
+  font: var(--weight-medium) var(--type-label) / 1 var(--font-ui);
+  letter-spacing: var(--tracking);
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  border: var(--rule-row-w) solid var(--rule-row);
+  border-radius: var(--radius);
+  padding: var(--s1) var(--s2);
+  white-space: nowrap;
+}
+
+/* The thing this tag marks is in force. Ink and weight, never a hue — a
+   green "shipped" and an amber "survey" would be two accents fighting the
+   one colour the palette protects. */
+.tag.on {
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+  border-color: var(--rule-group);
+}
+
+/* --------------------------------------------------------------------------
+ * Panels — the drawer a tool opens under its bar (the key editor)
+ * ----------------------------------------------------------------------- */
+
+.panel {
+  display: none;
+  max-height: 34vh;
+  overflow: auto;
+  background: var(--rail);
+  border-top: var(--rule-group-w) solid var(--rule-group);
+  padding: var(--s2) var(--s3);
+}
+
+.panel.on {
+  display: block;
+}
+
+.panel-head {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+  margin-bottom: var(--s2);
+}
+
+/* A row of scalars. Row rank: it separates, it does not divide. */
+.panel-row {
+  display: flex;
+  gap: var(--s2);
+  align-items: flex-end;
+  flex-wrap: wrap;
+  padding: var(--s2) 0;
+  border-bottom: var(--rule-row-w) solid var(--rule-row);
+}
+
+.panel-row > .key {
+  font: var(--weight-strong) var(--type-value) / 1.3 var(--font-mono);
+  color: var(--ink);
+  min-width: 4.4rem;
+}
+
+.panel-row label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.panel-row input {
+  width: 4.6rem;
+}
+
+/* --------------------------------------------------------------------------
+ * The landing page — the only studio page that is a document, not a tool
+ * ----------------------------------------------------------------------- */
+
+.page {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 12vh var(--s3) var(--s5);
+}
+
+.page header {
+  margin-bottom: var(--s4);
+}
+
+.page header .title {
+  letter-spacing: var(--tracking);
+  text-transform: uppercase;
+  margin-bottom: var(--s2);
+}
+
+.page header p {
+  margin: 0;
+  color: var(--ink-faint);
+}
+
+/* A tool, as a card. The rule above it carries the rank; there is no box. */
+.tool-card {
+  display: block;
+  padding: var(--s3) 0;
+  border-top: var(--rule-group-w) solid var(--rule-group);
+  color: var(--ink-dim);
+}
+
+/* The heaviest rule opens the list, and it is selected by POSITION rather than
+   `:first-of-type` — the cards are a mix of <a> and <div> (a tool that is not
+   built yet is not a link), and `:first-of-type` counts each tag separately,
+   which put a section rule above the last card as well as the first. */
+.page header + .tool-card {
+  border-top-color: var(--rule-section);
+  border-top-width: var(--rule-section-w);
+}
+
+.tool-card .name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  margin-bottom: var(--s1);
+}
+
+/* Available, not inactive — a tool's description is the `available` tier, and
+   FAINT is what an empty state or a disabled row gets. At faint on this ground
+   it read as something switched off. */
+.tool-card p {
+  margin: 0;
+  max-width: 58ch;
+  color: var(--ink-dim);
+}
+
+.tool-card:hover,
+.tool-card:focus-visible {
+  border-top-color: var(--ink);
+}
+
+.tool-card:hover .name,
+.tool-card:focus-visible .name {
+  font-weight: var(--weight-strong);
+}
+
+/* Not built yet. Inactive: faint, normal weight, and it does not respond. */
+.tool-card.soon {
+  pointer-events: none;
+}
+
+.tool-card.soon .name,
+.tool-card.soon p {
+  color: var(--ink-faint);
+  font-weight: var(--weight-normal);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

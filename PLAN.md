@@ -245,6 +245,10 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [ ] **Price it.** The UI declares ≤ 0.3 ms GPU with the HUD up and ≈ 0 closed;
       that is a target, not a measurement. Sweep it in the sidebar within one
       page load (a reload is not an A/B — docs/performance.md).
+- [ ] **The studio redesign.** The dev tools wear the game's ink: one theme
+      pinned to `content/ui/tokens.view.ts`, one shared chrome, one keyboard
+      map, URL place-keeping. Phased for agents, with a follow-along ledger.
+      → [docs/studio.md](docs/studio.md)
 
 ## 3 — The game
 

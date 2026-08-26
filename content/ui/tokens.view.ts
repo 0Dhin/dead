@@ -100,9 +100,12 @@ export const RULE = {
 // there is nothing to download, nothing to block the first frame on, and
 // nothing to fail when the tab is offline.
 
-const FONT_UI =
+// Exported because the STUDIO reads them (ADR 0055). Its stylesheet is a
+// pinned copy of this file's values, so the dev tools and the game share one
+// definition of the look rather than two that drift.
+export const FONT_UI =
   '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "Helvetica Neue", Arial, sans-serif'
-const FONT_MONO =
+export const FONT_MONO =
   'ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace'
 
 /**
