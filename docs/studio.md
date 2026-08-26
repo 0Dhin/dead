@@ -376,7 +376,8 @@ stylesheet.
 
 ## What is still owed
 
-- **The model editor.** The third card still says "not built".
+- **The model editor.** The third card still says "not built" — there is a
+  plan for it under review at [studio-model.md](studio-model.md).
 - **The transport glyph cell width** (`2rem`) and the `--tl-*` timeline block
   are the studio's own numbers rather than token-derived ones, because the
   tokens have no opinion about control geometry. Same for the line-heights

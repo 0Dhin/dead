@@ -249,6 +249,12 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       The dev tools wear the game's ink: one theme pinned to
       `content/ui/tokens.view.ts` by a test, one shared chrome, one keyboard
       map, URL place-keeping. → [docs/studio.md](docs/studio.md)
+- [ ] **Build the studio's model tool.** The third card has said "not built"
+      since the studio existed. What it is for, the evidence that it is the
+      right hole, and a four-phase build — including the half that makes the
+      studio useful to an AI agent rather than only to eyes.
+      → [docs/studio-model.md](docs/studio-model.md) — **a plan under review,
+      not agreed**
 - [ ] **The anim transport's loop-wrap races its own frame loop.** At the end
       of a looping timeline `Transport.advance` fires `void seek(0)` and returns,
       while the frame loop keeps calling `advance` — which can step the tick
