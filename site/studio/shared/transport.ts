@@ -132,6 +132,39 @@ export class Transport {
     }
   }
 
+  /**
+   * True while a load or a seek is rebuilding the world.
+   *
+   * Anything that READS the world from outside a tick has to check this. A
+   * reset disposes the wasm world and boots a new one across an await, so for
+   * that window `stage.world` is a freed handle that still looks like an
+   * object — and a caller that touches it takes the tab down with
+   * `Cannot read properties of undefined`. That is exactly what the studio's
+   * new per-frame `draw` did the first time it existed: it raycast into a
+   * world that had just been freed, the exception killed the rAF chain, and
+   * the tool sat there with a stale readout looking merely frozen.
+   */
+  get busy(): boolean {
+    return this.seeking || this.loading
+  }
+
+  /**
+   * How far PAST the last stepped tick the wall clock has reached, 0…1 — the
+   * interpolation alpha a rendered frame should draw at.
+   *
+   * This is the standard fixed-timestep remainder, so a drawn frame lands
+   * between the last two ticks rather than snapping to whichever one most
+   * recently happened. It costs up to one tick (16.7 ms) of display lag and
+   * buys smooth motion, which is the same trade the game's own loop makes.
+   *
+   * 1 while PAUSED, deliberately: a paused studio is being used to inspect an
+   * exact tick, and a blend between two of them is a pose the sim never
+   * produced. Stepping with ◀ / ▶| therefore always lands on the real thing.
+   */
+  get alpha(): number {
+    return this.playing ? this.acc : 1
+  }
+
   /** Advance by wall-clock dt. Returns true if the timeline wrapped. */
   advance(dt: number): boolean {
     if (!this.playing || !this.stage) return false

@@ -390,11 +390,28 @@ const frame = (now: number): void => {
   const dt = Math.min(MAX_DT, (now - last) / 1000)
   last = now
   transport.advance(dt)
-  // A skin binds asynchronously and the stage only advances while playing, so
-  // a paused editor would sit next to a VRM that finished loading with nothing
-  // left to attach it — the body stuck as prims at exactly the tick somebody
-  // scrubbed to in order to look at it.
-  if (!transport.playing) transport.stage?.refreshSkins(dt)
+  // Draw ONCE per rendered frame, at the fraction of a tick the wall clock has
+  // actually reached. `stepOne` draws at alpha 1 because a golden needs the
+  // exact tick; a viewer needs the opposite, and without this the tool drew a
+  // staircase — measured at 59 of 120 frames advancing no tick at all on a
+  // 120 Hz panel, which is the jitter that showed up on fast moves like the
+  // wallrun and hid on an idle.
+  //
+  // dt 0: this re-samples the pose, it does not advance time. Every tick has
+  // already contributed its own DT inside `stepOne`.
+  //
+  // Never while `busy`: a seek or a load is rebuilding the wasm world behind
+  // this, and drawing into a freed one is a crash rather than a glitch. While
+  // scrubbing, `stepOne`'s own alpha-1 draws are what you see — which is what
+  // you want with a hand on the timeline anyway.
+  if (!transport.busy) {
+    transport.stage?.draw(transport.alpha, 0)
+    // A skin binds asynchronously and the stage only advances while playing,
+    // so a paused editor would sit next to a VRM that finished loading with
+    // nothing left to attach it — the body stuck as prims at exactly the tick
+    // somebody scrubbed to in order to look at it.
+    if (!transport.playing) transport.stage?.refreshSkins(dt)
+  }
   cluster.sync()
   bar.draw(transport.tick, transport.scenario.ticks)
   const stage = transport.stage

@@ -249,6 +249,12 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       The dev tools wear the game's ink: one theme pinned to
       `content/ui/tokens.view.ts` by a test, one shared chrome, one keyboard
       map, URL place-keeping. → [docs/studio.md](docs/studio.md)
+- [ ] **The anim transport's loop-wrap races its own frame loop.** At the end
+      of a looping timeline `Transport.advance` fires `void seek(0)` and returns,
+      while the frame loop keeps calling `advance` — which can step the tick
+      into a replay that is still running. It no longer crashes (the per-frame
+      draw is guarded on `busy`), but the wrap is not clean and a scrub started
+      on the last tick can wedge. → `site/studio/shared/transport.ts`
 - [ ] **Hold the studio's two guesses in a real hand.** `SWEEP_PX = 260` (how
       far a drag crosses a key field's whole range) and the 500 ms URL
       coalescing window are both measured-correct and unfelt. Also unfelt:

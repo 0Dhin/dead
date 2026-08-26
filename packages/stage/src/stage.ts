@@ -69,6 +69,26 @@ export interface Stage {
   scenario: Scenario
   /** Advance one timeline tick (deterministic: fixed DT, alpha 1). */
   stepOne(t: number): void
+  /**
+   * Re-draw the CURRENT world at an interpolation alpha, without stepping it.
+   *
+   * `stepOne` renders at alpha 1 — exactly the tick, never a blend — because
+   * that is what a golden needs to be byte-exact. A real-time viewer needs the
+   * opposite: the game's own loop draws once per rendered FRAME at a
+   * fractional alpha between the last two ticks, and anything that does not is
+   * a staircase.
+   *
+   * That is what the studio was, and on a 120 Hz panel against a 60 Hz sim it
+   * measured 59 of 120 drawn frames advancing zero ticks — half the frames
+   * redrawing an identical pose. Invisible on an idle, obvious on a wallrun,
+   * because the artifact scales with how fast the body crosses the screen.
+   *
+   * Pass `dt: 0` for a pure redraw. The rate estimators inside the rig are
+   * guarded on `dt > 0`, so a zero-dt draw re-samples the pose and advances no
+   * smoothing — which keeps the total dt each tick contributes at exactly DT
+   * however many times a frame is drawn.
+   */
+  draw(alpha: number, dt: number): void
   /** Jump the stage to timeline tick t: reset + replay. `onTick` fires after
    *  every replayed tick — the ghost capture rides it. */
   stepTo(t: number, onTick?: (tick: number) => void): Promise<void>
@@ -194,18 +214,22 @@ export async function buildStage(
       scenario.at?.(stage.world, stage.pawnId, t)
       stage.world.setInput(CLIENT, scenario.input(t))
       stage.world.step(seq.drain()) // mirror hooks queue ops between ticks
-      rig.frame(stage.world, 1, DT, undefined, stage.fp ?? undefined)
+      // alpha 1 and a fixed DT: exactly the tick, which is what a golden pins.
+      stage.draw(1, DT)
+    },
+    draw(alpha, dt) {
+      rig.frame(stage.world, alpha, dt, undefined, stage.fp ?? undefined)
       // AFTER the rig, always: `AvatarSync` retargets the bone transforms the
       // rig has just written, so running it first would drape every skin over
       // the PREVIOUS tick's pose — a one-frame lag that reads as rubbery
       // limbs rather than as an ordering bug.
-      avatars?.frame(stage.world, DT, stage.fp?.entity ?? null)
+      avatars?.frame(stage.world, dt, stage.fp?.entity ?? null)
       // Write the instance matrices too. Every user of this stage until the
       // studio read bone transforms and never looked at a pixel, so nothing
       // noticed the draw was frozen at spawn — including, memorably, the
       // hide that `rig.frame` had just requested for the pawn's capsule,
       // which is consulted HERE and nowhere else.
-      pools.frame(1, stage.world.bodies.values(), DT)
+      pools.frame(alpha, stage.world.bodies.values(), dt)
     },
     async reset() {
       // The old world is abandoned, not stepped — unhook its render side by

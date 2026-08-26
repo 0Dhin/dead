@@ -189,6 +189,41 @@ Two things worth knowing before tuning it:
   what happened first time, and why the character stood on the floor with no
   shadow under it.
 
+### 1¾. The anim tool draws between ticks, and why that is not optional
+
+The sim runs at 60 Hz; a panel does not. `Stage.stepOne` renders at **alpha 1**
+— exactly the tick, never a blend — because that is what a golden needs to be
+byte-exact, and that is right. A real-time viewer needs the opposite, and the
+studio used to have only the first: it drew whatever the last whole tick left
+behind.
+
+Measured on a 120 Hz panel: **59 of 120 drawn frames advanced zero sim ticks**
+and redrew an identical pose. That is a staircase, and it scales with how fast
+the body crosses the screen — invisible on an idle, obvious on a wallrun, which
+is why it looks like an animation problem and is not one.
+
+`Stage.draw(alpha, dt)` is the fix: the studio steps whole ticks as before, then
+draws ONCE per rendered frame at the fraction of a tick the wall clock has
+actually reached — the same thing the game's own loop does. `stepOne` still
+calls `draw(1, DT)`, so nothing a golden sees has moved.
+
+Three things to keep true if you touch this:
+
+- **`dt` is 0 for the per-frame draw.** Every tick already contributed its own
+  `DT` inside `stepOne`; passing it again would double-advance the rig's
+  smoothing. Zero re-samples the pose and advances no time, and the rate
+  estimators inside the rig are guarded on `dt > 0` so it is safe.
+- **Never draw while `transport.busy`.** A seek or a load disposes the wasm
+  world and boots a new one across an await, so for that window `stage.world`
+  is a freed handle that still looks like an object. The first cut of this
+  drew straight into one and took the tab down inside `castRayAndGetNormal`.
+- **Alpha is 1 while paused**, deliberately. A paused studio is being used to
+  inspect an exact tick, and a blend between two of them is a pose the sim
+  never produced — so ◀ / ▶| always land on the real thing.
+
+The clip viewer needs none of this: its `frame` counter is already fractional
+and `clipBone` lerps, so it was smooth all along.
+
 ### 2. `Player` is the contract the chrome binds
 
 ```ts

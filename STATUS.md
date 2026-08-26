@@ -69,6 +69,17 @@ the PREVIEW, which changes no data. The camera also sat at 2.1 m for a pair of
 figures spanning 2 m — so the doll was cropped at the knees and read as twice
 the skeleton's size when the two measure 1.81 m and 1.71 m.
 
+**And the studio drew a staircase.** The sim is 60 Hz and a panel is not;
+`Stage.stepOne` renders at alpha 1 — exactly the tick, which is what a golden
+needs — and the studio had no second path. Measured on a 120 Hz panel, **59 of
+120 drawn frames advanced zero ticks** and redrew an identical pose. It reads as
+jitter, it scales with how fast the body crosses the screen, and so it looks
+like an animation problem and is not one: an idle hides it, a wallrun shows it.
+`Stage.draw(alpha, dt)` splits drawing from stepping, and the anim tool now
+draws once per rendered frame at the fraction of a tick the clock has reached —
+the same thing the game's loop does. `stepOne` still draws at alpha 1, so no
+golden moved.
+
 Only `content/ui/tokens.view.ts` moved on the content side, and only to export
 two font stacks and let the palette import four inks. No sim code was touched —
 the CONTENT stamp is unchanged and the goldens never moved.
