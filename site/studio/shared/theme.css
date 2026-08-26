@@ -423,8 +423,10 @@ body.has-deck .sidebar {
   display: none;
 }
 
-.sidebar.folded .crumb .tick,
-.sidebar.folded .crumb .here {
+/* All of it, so the rail is the width of one control. The way back is one
+   unfold away, which is cheaper than a permanent 114px of chrome over the
+   frame. */
+.sidebar.folded .crumb {
   display: none;
 }
 
@@ -496,6 +498,45 @@ body.has-deck .sidebar {
   flex: 0 1 auto;
 }
 
+/*
+ * The scrollbars, which had never been styled.
+ *
+ * `tokens.view.ts` says of `TRACK`: "a reader who has learned the slider
+ * should recognise the scrollbar without being told" — and then the studio
+ * shipped a default OS scrollbar, which is the single most out-of-place thing
+ * on a surface this deliberate. Same token as the timeline's track, so they
+ * are the same object in two places rather than two greys.
+ */
+.sb-body,
+.keys {
+  scrollbar-width: thin;
+  scrollbar-color: var(--track) transparent;
+}
+
+.sb-body::-webkit-scrollbar,
+.keys::-webkit-scrollbar {
+  width: 10px;
+}
+
+.sb-body::-webkit-scrollbar-track,
+.keys::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sb-body::-webkit-scrollbar-thumb,
+.keys::-webkit-scrollbar-thumb {
+  background: var(--track);
+  /* Inset by a border in the panel's own colour — square, so the thumb reads
+     as a bar rather than as a pill, which is the RADIUS 0 rule applied to the
+     one widget the OS would otherwise round for us. */
+  border: 3px solid var(--ground);
+}
+
+.sb-body::-webkit-scrollbar-thumb:hover,
+.keys::-webkit-scrollbar-thumb:hover {
+  background: var(--rule-group);
+}
+
 .sb-row {
   display: flex;
   align-items: center;
@@ -519,6 +560,13 @@ body.has-deck .sidebar {
 .sb-head .field input {
   min-width: 0;
   width: 100%;
+}
+
+/* The one thing in the panel at title size. A sidebar without a focal point
+   reads as a list of equal things; this is what you are looking at, so it is
+   what you see first. */
+.sb-head .field.subject select {
+  font-size: var(--type-title);
 }
 
 /* …except a tag, which is an annotation and takes only what it needs. */
@@ -560,12 +608,16 @@ body.has-deck .sidebar {
   font: var(--weight-strong) var(--type-label) / 1.4 var(--font-ui);
   letter-spacing: var(--tracking);
   text-transform: uppercase;
-  color: var(--ink);
+  /* DIM, not ink. Five section headers at full ink is five things competing
+     with the numbers, and the numbers are what the tool is for — so the
+     furniture steps back a tier and the data keeps the top one. */
+  color: var(--ink-dim);
   text-align: left;
 }
 
 .acc-head:hover {
   background: var(--rail);
+  color: var(--ink);
 }
 
 .acc-head .chev {
@@ -583,6 +635,13 @@ body.has-deck .sidebar {
   letter-spacing: 0;
   text-transform: none;
   color: var(--ink-faint);
+}
+
+/* The one place chroma is allowed, and the case it is reserved for: a SHUT
+   section that has a fault inside it must be able to say so from its header. */
+.acc-head .badge.warn {
+  color: var(--threat);
+  font-weight: var(--weight-strong);
 }
 
 .acc-body {
@@ -605,15 +664,38 @@ body.has-deck .sidebar {
 .acc-body > .readout {
   flex-direction: column;
   align-items: stretch;
-  gap: var(--s2);
+  gap: 0;
   width: 100%;
+}
+
+/*
+ * …and each instrument puts its label and value on ONE LINE WHEN THEY FIT.
+ *
+ * `space-between` with `wrap` is doing something worth naming: a short pair
+ * (`PARTS  14`) reads as a row of a spec sheet, and a pair too wide for the
+ * panel (`FURTHEST FROM A COLLIDER` / `footR 0.81 m`) drops the value onto its
+ * own line and becomes the stacked HUD idiom again. One rule, both layouts,
+ * chosen per instrument by whether it fits — no measuring and no variants.
+ */
+.acc-body > .readout .instrument {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0 var(--s2);
+  padding: 5px 0;
+  border-bottom: var(--rule-row-w) solid var(--rule-row);
+}
+
+.acc-body > .readout .instrument:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
 }
 
 /* …and a value in there may WRAP. `nowrap` is right in the deck, where it
    stops a number reflowing as its digits change, but the sidebar carries
    values that are sentences — `parked — ghosts are stale (ADR 0009)` — and
-   nowrap simply cut that one off at the panel's edge. Numbers are short
-   enough that this never reaches them. */
+   nowrap simply cut that one off at the panel's edge. */
 .acc-body > .readout .value {
   white-space: normal;
   overflow-wrap: break-word;
@@ -624,6 +706,29 @@ body.has-deck .sidebar {
 .sb-foot {
   padding: var(--s2) var(--s3);
   border-top: var(--rule-group-w) solid var(--rule-group);
+}
+
+/*
+ * Movement, and only where a thing CHANGES STATE under the pointer.
+ *
+ * No layout is animated: an accordion opening is a `display` change, and
+ * faking a height transition on one costs a measurement every frame to hide a
+ * 120ms gap nobody asked about. What is worth easing is the colour a control
+ * takes when you arrive at it, which is the difference between a UI that
+ * responds and one that flicks.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .acc-head,
+  .sb-tab,
+  .fold,
+  button,
+  .tool-card,
+  .tool-card .name {
+    transition:
+      color 120ms ease,
+      background-color 120ms ease,
+      border-color 120ms ease;
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -647,17 +752,6 @@ body.has-deck .sidebar {
   flex: 1 1 auto;
 }
 
-/* A row of controls. Clusters inside one are separated by SPACE — grouping by
-   proximity is the tokens' primary hierarchy lever, and it is what the drawn
-   separators here used to stand in for. */
-.toolbar {
-  display: flex;
-  gap: var(--s3);
-  align-items: center;
-  flex-wrap: wrap;
-  min-height: 26px;
-}
-
 /* Tight inside a group. */
 .cluster {
   display: flex;
@@ -669,11 +763,6 @@ body.has-deck .sidebar {
    width, and looked squeezed against the glyph run at the shared default. */
 .field.compact select {
   min-width: 4ch;
-}
-
-/* Pushes everything after it to the far end of the row. */
-.spacer {
-  flex: 1 1 auto;
 }
 
 /* --------------------------------------------------------------------------
@@ -994,10 +1083,10 @@ body.has-deck .sidebar {
   color: var(--ink-dim);
 }
 
-/* The heaviest rule opens the list, and it is selected by POSITION rather than
-   `:first-of-type` — the cards are a mix of <a> and <div> (a tool that is not
-   built yet is not a link), and `:first-of-type` counts each tag separately,
-   which put a section rule above the last card as well as the first. */
+/* The heaviest rule opens the list, selected by POSITION rather than
+   `:first-of-type`, which counts each tag separately — so if a card is ever a
+   <div> again (a tool not built yet is not a link) the rule stays on the
+   first one only. */
 .page header + .tool-card {
   border-top-color: var(--rule-section);
   border-top-width: var(--rule-section-w);
@@ -1029,14 +1118,4 @@ body.has-deck .sidebar {
   font-weight: var(--weight-strong);
 }
 
-/* Not built yet. Inactive: faint, normal weight, and it does not respond. */
-.tool-card.soon {
-  pointer-events: none;
-}
-
-.tool-card.soon .name,
-.tool-card.soon p {
-  color: var(--ink-faint);
-  font-weight: var(--weight-normal);
-}
 

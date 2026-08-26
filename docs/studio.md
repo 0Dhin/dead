@@ -495,10 +495,33 @@ editor worse than the drawer it replaced. The trigger for a second tab, so it
 stays a decision rather than a habit: a tool needs tabs when its sections stop
 being a list you read down and become two sets you switch between.
 
+**Four rules the sidebar's look follows**, all of them the tokens applied to a
+268px column rather than new taste:
+
+- **Furniture is dim; DATA keeps the top ink tier.** Five section headers at
+  full ink is five things competing with the numbers, and the numbers are what
+  the tool is for. Headers are `--ink-dim`, going `--ink` under the pointer.
+- **One thing is at title size** — the subject. A panel with no focal point
+  reads as a list of equal things.
+- **An instrument puts its label and value on ONE LINE WHEN THEY FIT.**
+  `space-between` plus `wrap` gives both layouts from one rule, chosen per
+  instrument by whether it fits: `PARTS  14` reads as a spec-sheet row, and
+  `FURTHEST FROM A COLLIDER` drops its value to the next line and becomes the
+  stacked HUD idiom again. No measuring, no variants.
+- **A shut section still answers its question.** `Camera · three-quarter`,
+  `Checks · 2` — and a fault count is painted THREAT, which is the one use
+  that token is reserved for. Without that, collapsing Checks would hide a
+  fault, and an accordion that can hide a fault is worse than no accordion.
+
 Two smaller things that are load-bearing:
 
 - **`\` folds the sidebar to a rail.** This is a viewport tool, and a panel
   that cannot get out of the way is worse than the bar it replaced.
+- **A focused BUTTON owns space and enter.** Before the sidebar nothing worth
+  focusing was anything but a select or an input, so `bindKeys` could take
+  space for play/pause unconditionally. Every accordion header is a button now,
+  and space on one played the scenario instead of opening the section
+  (measured, then fixed). Arrows still belong to the transport.
 - **Everything in the panel must be able to SHRINK.** `.field.subject select`
   carries an 18ch min-width that is right in a bar with the screen to spend;
   unshrunk in a 268px panel it pushed the clip viewer's tag outside the

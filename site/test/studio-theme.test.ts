@@ -255,6 +255,18 @@ describe('the studio wears the game\'s ink', () => {
     expect(others, 'storage goes through shared/shell.ts, not per tool').toEqual([])
   })
 
+  it('leaves space and enter to a focused button', () => {
+    // Every accordion header in the sidebar is a <button>, and `bindKeys`
+    // binds space to play/pause. Without this guard, space on a focused
+    // section header played the scenario instead of opening the section —
+    // measured, not theorised. Arrows still belong to the transport: a button
+    // has no use for them.
+    const src = readFileSync(path.join(STUDIO, 'shared/chrome.ts'), 'utf8')
+    expect(src, 'bindKeys must not steal space from a focused button').toMatch(
+      /focused instanceof HTMLButtonElement &&[\s\S]{0,80}'Enter'/,
+    )
+  })
+
   it('links the theme from every studio page', () => {
     // A page that forgets the link renders as unstyled HTML on a white ground,
     // which is both ugly and the exact opposite of the palette.

@@ -24,6 +24,22 @@ editor, which is a different mode of work rather than another group of
 controls, and which sets `wide: true` because ~500 tunables at 268px would have
 been worse than the drawer it replaced.
 
+A design pass on top of it: furniture stepped back to `--ink-dim` so the DATA
+keeps the top ink tier; the subject alone at title size, so the panel has a
+focal point; an instrument that puts label and value on one line when they fit
+and stacks them when they do not, from one rule; the scrollbars styled to the
+same `TRACK` token as the timeline, which `tokens.view.ts` had asked for and
+nothing had ever done; folding to a real 54px rail rather than 114px of
+leftover crumb; and a fault count on a shut section painted THREAT, because an
+accordion that can hide a fault is worse than no accordion.
+
+Two things the pass found. `bindKeys` took space unconditionally — fine when
+nothing focusable was anything but a select or an input, wrong the moment every
+section header became a button, so space on a header played the scenario
+instead of opening the section. And `toolbar()`, `spacer()`, `.toolbar`,
+`.spacer` and `.tool-card.soon` were all dead; the commit before this one
+claimed `toolbar` survived in the deck, and it did not.
+
 Sidebar state is remembered under **`studio.ui.*`** and the hygiene test now
 FAILS any studio file that names `schizo.setting` in code, or that reaches
 `localStorage` outside `shell.ts`. That is this week's avatar bug turned into a

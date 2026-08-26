@@ -1,4 +1,4 @@
-import { el, fill, type Child } from './dom'
+import { el, fill } from './dom'
 
 /**
  * THE STUDIO'S CHROME — every widget the tools share, built once (ADR 0055).
@@ -565,8 +565,6 @@ export function readout(): Readout {
 // --------------------------------------------------------------------------
 
 /** Pushes everything after it to the far end of the bar. */
-export const spacer = (): HTMLElement => el('div', { class: 'spacer' })
-
 /**
  * Where you are, and the way back.
  *
@@ -582,9 +580,6 @@ export const crumb = (here: string): HTMLElement =>
     el('span', { class: 'tick', text: '▸' }),
     el('span', { class: 'here', text: here }),
   )
-
-/** A row of controls inside the chrome. */
-export const toolbar = (...children: Child[]): HTMLElement => el('div', { class: 'toolbar' }, ...children)
 
 /**
  * The keyboard legend, at the quiet end of a row.
@@ -657,6 +652,13 @@ export function bindKeys(player: Player): void {
     // one widget answered two different owners depending on which way you
     // pressed.
     if (focused instanceof HTMLSelectElement && e.key.startsWith('Arrow')) return
+    // A focused BUTTON owns space and enter, because that is how a button is
+    // activated. Before the sidebar there was nothing worth focusing that was
+    // not a select or an input, so this never came up; now every accordion
+    // header is a button, and space on one played the scenario instead of
+    // opening the section. Arrows still belong to the transport — a button has
+    // no use for them.
+    if (focused instanceof HTMLButtonElement && (e.key === ' ' || e.key === 'Enter')) return
     if (e.metaKey || e.ctrlKey || e.altKey) return
 
     switch (e.key) {

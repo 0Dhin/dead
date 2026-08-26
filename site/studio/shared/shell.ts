@@ -105,8 +105,12 @@ export interface Section {
    * The reason a shut section is allowed to exist: `Camera · three-quarter`
    * and `Checks · 1` still answer their question from the header, so closing
    * one costs nothing. Without this an accordion just hides information.
+   *
+   * `warn` paints it THREAT, which is the one use the token reserves and
+   * exactly this case: a shut Checks section with two faults inside it has to
+   * be able to say so from the header, or collapsing it hides a fault.
    */
-  setBadge(text: string | null): void
+  setBadge(text: string | null, warn?: boolean): void
 }
 
 function buildSection(tool: string, spec: SectionSpec): Section {
@@ -150,12 +154,13 @@ function buildSection(tool: string, spec: SectionSpec): Section {
       paint()
       writeUi(tool, spec.id, v ? '1' : '0')
     },
-    setBadge(text) {
+    setBadge(text, warn = false) {
       // Written through `textContent` and a class rather than rebuilt, because
       // this is called from the frame loop on at least one tool.
       const next = text ?? ''
       if (badge.textContent !== next) badge.textContent = next
       badge.classList.toggle('on', next !== '')
+      badge.classList.toggle('warn', warn && next !== '')
     },
   }
 }

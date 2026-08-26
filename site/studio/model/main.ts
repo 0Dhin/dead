@@ -520,11 +520,8 @@ const frame = (): void => {
   // A SHUT section still has to answer its question, which is the only reason
   // closing one is free. `Camera · three-quarter`, `Checks · 2`.
   ui.section('camera')?.setBadge(viewPick.value)
-  ui.section('checks')?.setBadge(
-    checks.filter((f) => f.warn === true).length > 0
-      ? String(checks.filter((f) => f.warn === true).length)
-      : null,
-  )
+  const faults = checks.filter((f) => f.warn === true).length
+  ui.section('checks')?.setBadge(faults > 0 ? String(faults) : null, true)
   write({
     def: bench?.def,
     view: viewPick.value,
