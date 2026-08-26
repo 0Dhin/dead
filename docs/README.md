@@ -26,7 +26,7 @@ stopped being read.)
 | [horde.md](horde.md) | Hordes at scale: the measured walls (the crush curve), what L4D + crowd tech teach, the phased plan to L4D-class hordes on proc-gen ground | Until built, then findings graduate to STATUS/ADRs |
 | [animation-scale.md](animation-scale.md) | How do authored clips and a horde of hundreds coexist? The bake, the three tiers, and in what order | Until built, then findings graduate |
 | [horde-procgen.md](horde-procgen.md) | What does being fully procedural (bodies, skeletons, animation) buy the horde? Why does nothing run on the GPU, and what could? What to build next, ranked by what a player feels. A research pass over horde.md, nothing built | Until acted on, then findings graduate |
-| [studio.md](studio.md) | The studio (`npm run dev`, then `/studio/`) — the anim and clip tools, and the redesign plan that gives them one chrome in the game's ink. Dev only; never shipped | Until built, then it becomes the record |
+| [studio.md](studio.md) | The studio (`npm run dev`, then `/studio/`) — the anim and clip tools: what each answers, the shared chrome, and how to add a third. Dev only; never shipped | With the tools |
 | [conventions.md](conventions.md) | House style: tunables, comments, file size | Rarely |
 | [platform.md](platform.md) | Cloudflare: what ships now, the DO recipe + spike numbers | With the platform |
 | [performance.md](performance.md) | Budgets and the frame | With the budgets |

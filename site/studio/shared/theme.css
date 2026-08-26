@@ -147,11 +147,6 @@ canvas {
   margin: 0;
 }
 
-/* Anything the reader does not need until they need it. */
-.quiet {
-  color: var(--ink-faint);
-}
-
 /* The one chroma. Reserved for a warning — see the header. */
 .warn {
   color: var(--threat);

@@ -245,10 +245,21 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [ ] **Price it.** The UI declares ≤ 0.3 ms GPU with the HUD up and ≈ 0 closed;
       that is a target, not a measurement. Sweep it in the sidebar within one
       page load (a reload is not an A/B — docs/performance.md).
-- [ ] **The studio redesign.** The dev tools wear the game's ink: one theme
-      pinned to `content/ui/tokens.view.ts`, one shared chrome, one keyboard
-      map, URL place-keeping. Phased for agents, with a follow-along ledger.
-      → [docs/studio.md](docs/studio.md)
+- [x] **The studio redesign** — DONE, [ADR 0055](docs/decisions/0055-the-studio-wears-the-games-ink.md).
+      The dev tools wear the game's ink: one theme pinned to
+      `content/ui/tokens.view.ts` by a test, one shared chrome, one keyboard
+      map, URL place-keeping. → [docs/studio.md](docs/studio.md)
+- [ ] **Hold the studio's two guesses in a real hand.** `SWEEP_PX = 260` (how
+      far a drag crosses a key field's whole range) and the 500 ms URL
+      coalescing window are both measured-correct and unfelt. Also unfelt:
+      whether truncating beat labels to their gap is the right trade against
+      abbreviating them. → [docs/studio.md](docs/studio.md), "what is still owed"
+- [ ] **The studio does not remember the camera.** The URL keeps what you were
+      looking at, not where you were looking from — and a weapon pose is judged
+      from four specific angles (docs/weapon-hold.md). Orbit yaw/pitch/dist in
+      the query string, plus a button for first person, which is console-only
+      (`studio.orbit.fp`) and is the one view that caught the rifle crossing
+      the near plane.
 
 ## 3 — The game
 

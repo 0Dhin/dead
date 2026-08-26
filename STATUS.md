@@ -5,7 +5,46 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-25 (latest, branch `dhin`).** **The look is a table the clock reads —
+**2026-08-26 (latest, branch `dhin`).** **The studio wears the game's ink —
+one theme, one chrome, one keyboard map ([ADR 0055](docs/decisions/0055-the-studio-wears-the-games-ink.md)).**
+
+The dev tools were three hand-rolled `<style>` blocks, a transport wired twice
+with drift already in the keyboard (one tool had ↑/↓, the other Home/End,
+neither had both), and a look — amber accent, rounded web chrome — that
+belonged to nobody. They are now one family in COLD LIGHT.
+
+`site/studio/shared/theme.css` is the only stylesheet, and every value in it is
+a pinned copy of a `content/ui/tokens.view.ts` export. `site/test/studio-theme.test.ts`
+holds the copy honest in both directions and forbids a colour literal or a
+`<style>` block anywhere else under `site/studio/` — the CONTENT-stamp idiom,
+applied to a palette. `shared/chrome.ts` is the widgets once, bound to a
+`Player` interface both tools implement; the models underneath stay as
+different as they were (a sim tick replayed through physics on one side, a
+normalised time into a table on the other), which is what the interface exists
+to bridge without flattening. `shared/url.ts` makes the address bar the state,
+so vite's reload after a pose edit lands you on the same tick of the same
+scenario instead of at the top of the first one.
+
+**Three things it found by being looked at.** The transport glyphs
+(`⏮ ⏸ ⏭`) rendered BRIGHT ORANGE from Noto Color Emoji, on a UI whose whole
+argument is that only a threat carries chroma — neither U+FE0E nor
+`font-variant-emoji: text` moved Chrome off it, so they are Geometric Shapes
+now. `write()` at frame rate issued 60 `replaceState` calls a second, which
+Chrome silently throttles: the URL froze at a stale tick with no error, in
+exactly the case the feature exists for. And `clip/main.ts` carried a
+hand-typed `#d4553f` for its over-limit warning — a *different* red from the
+game's `THREAT`, caught by the new test on its first run.
+
+**The studio is typechecked for the first time.** `site/tsconfig.json` never
+included `studio/**`, so none of it ever was; bringing it under the gate needed
+`vite/client` types and turned up a real pre-existing error.
+
+No sim code was touched anywhere in this work — the CONTENT stamp is unchanged
+and the goldens never moved.
+
+---
+
+**2026-08-25.** **The look is a table the clock reads —
 a day/night cycle, six moods, god rays (ADR 0054).**
 
 `content/world/mood.view.ts` holds the look as DATA: a `Look` is every number

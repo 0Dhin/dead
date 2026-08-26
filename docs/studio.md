@@ -1,136 +1,116 @@
-# The studio — what it is, and the redesign plan
+# The studio — the dev tools, and how to work on them
 
-*The studio (`/studio/`, `npm run dev` only, never in the build) is where poses
-and clips get LOOKED AT — the other half of "measure what must not break, look
-at everything else" ([weapon-hold.md](weapon-hold.md)). Two tools exist:
-`/studio/anim/` scrubs any scenario through the real renderer, and
-`/studio/clip/` plays the baked animation bank raw-vs-retargeted, side by
-side. This doc is their doc. Right now it is mostly a PLAN — the redesign
-below, phased for agents to build one commit at a time. When the phases are
-done, the plan graduates and this becomes the record of how the studio works.*
+The studio is where poses and clips get **looked at**. It is the other half of
+the method [weapon-hold.md](weapon-hold.md) states: *measure what must not
+break, look at everything else.* The measured half is a test suite; this is
+the half that is your eyes.
 
----
+```
+npm run dev   →  localhost:5173/studio/
+```
 
-## Follow-along ledger
+Dev only. It is never in the build — `site/dist` is `index.html` and the game,
+and nothing in the game entry reaches `site/studio/`.
 
-One line per phase, ticked by the agent that lands it — this table is how a
-human follows the work without reading diffs. No commit hashes: git holds
-those, and a hash copied into a doc is a fact with two homes.
+| Tool | What it answers |
+|---|---|
+| [`/studio/anim/`](../site/studio/anim/) | *What does this scenario actually look like?* Any scenario from `@schizo/stage` — the same harness the goldens drive — scrubbed tick by tick through the real renderer. Gait, climbs, get-ups, weapon holds, first person, emotes. |
+| [`/studio/clip/`](../site/studio/clip/) | *What did the animator actually make, and did the retarget keep it?* The baked animation bank on its own skeleton, raw on the left and commanded-onto-the-doll on the right, side by side. |
+| `model` | Not built. The card is on the landing page saying so. |
 
-| Phase | What lands | Done |
-|---|---|---|
-| 0 | ADR 0055 + the theme: game tokens become the studio's stylesheet; landing page wears it; the drift-guard test exists | ✅ |
-| 1 | The shared chrome (widgets + one keyboard map + `Player`), proven by rebuilding the anim editor on it | ✅ |
-| 2 | The clip viewer joins the same chrome; the last legacy stylesheet dies | ✅ |
-| 3 | The loop gets shorter: URL place-keeping, subject filters and stepping in both tools, the key editor's sweep pass | ✅ |
-| 4 | Closeout: dead code swept, docs graduated, STATUS/PLAN updated, the human look pass | ☐ |
-
-Build them **in order** — each phase stands on the one before. Every phase
-ends green (`npm test` · `npm run typecheck` · `npm run check`), committed on
-`dhin`, and *looked at* (`npm run dev` → `localhost:5173/studio/`).
+The look and the chrome are one system, decided in
+[ADR 0055](decisions/0055-the-studio-wears-the-games-ink.md): **the studio
+wears the game's ink.**
 
 ---
 
-## The problem
+## Why the tools are two tools
 
-The studio grew tool by tool, and it shows in exactly the way this repo
-teaches you to expect:
+Because their units of work are genuinely different, and pretending otherwise
+would cost more than it saved.
 
-- **Three hand-rolled `<style>` blocks**, one per HTML file, copy-pasted and
-  already drifted (`#row1`/`#row2` in one, `.row` in the other; tag styles
-  bolted onto one copy). Nothing shares anything.
-- **The transport UI is wired twice.** Play/pause/step/scrub/speed/loop, the
-  keyboard shortcuts, the `.on` toggle idiom, the `$` helper, the
-  `bits.join('<span class="sep">')` readout — all duplicated between
-  `anim/main.ts` and `clip/main.ts`, with drift: the clip tool has ↑/↓ and a
-  filter guard, the anim tool has Home/End, and neither has the other's.
-- **The look belongs to no one.** Blue-grey web chrome, an amber accent
-  (`#e8b563`), rounded corners — while the game one tab over is COLD LIGHT:
-  achromatic ink on near-black, rank carried by rule weight and type size,
-  square everything, and chroma reserved for exactly one meaning
-  (`content/ui/tokens.view.ts`).
+The anim editor's unit is a **scenario**: a real offline sim, where seeking to
+tick *t* is reset-and-replay of 0..*t*. That is what makes dragging the
+timeline backwards show exactly the frame you saw on the way forward, and it is
+why a scenario's `input` and `at` must be pure in `t`.
 
-The 3D half is in good shape and is **not the subject**: `shared/scene.ts`
-and `shared/transport.ts` are already the shared model layer, and the clip
-tool's `bank`/`skeleton`/`doll-preview` are domain code. This plan is about
-the chrome around them.
+The clip viewer's unit is a **table sampled at a normalised time**. No sim, no
+physics, no tick. Its whole value is that nothing is interpreted — which is
+what makes it the reference the other lanes are judged against.
 
-## The decision (→ ADR 0055, written in phase 0)
+Bolting them together would have meant a transport that means two different
+things behind a mode flag, and a stage that spawns a pawn nobody is looking at.
+Keeping them apart also keeps the clip viewer at **zero risk to the goldens**:
+`golden-parity` sweeps `SCENARIOS` by filter, so every scenario added anywhere
+is swept in — and this tool adds none.
 
-**The studio wears the game's ink.** Not "inspired by" — the studio's
-stylesheet takes its every colour from `content/ui/tokens.view.ts`, the same
-single source the HUD and menu paint from, and a test pins the conformance so
-it cannot drift silently. When the game's look changes, the studio's follows.
+What they share is the chrome, not the model.
 
-The import direction is legal and already trodden: the studio is dev-only
-site machinery and `clip/main.ts` imports from `content/clips` today. Content
-never learns the studio exists.
-
-**But it is a dialect, not a costume.** The game draws marks on angled glass
-through a render target; the studio is DOM in a browser tab, and a dev tool
-has needs a HUD does not. The dialect rules:
-
-1. **The inks, verbatim.** `INK`/`INK_DIM`/`INK_FAINT` on `GROUND`, `RAIL`
-   for the one recessed step, `TRACK` for every unfilled channel (the scrub
-   track — same idiom, same value). Rank by `RULE` weight, space by the
-   `SPACE` scale, `RADIUS` stays 0. Square corners are the fastest single
-   change that stops this looking like a web page.
-2. **Type carries the same meaning.** The grotesque stack is the voice
-   (labels, names, tool titles); mono is for data (every numeral, every
-   identifier, everything that sits in a column). The game's sizes transfer
-   directly — `label` 11px tracked caps, `value` 13px mono, `name` 16,
-   `title` 22 — because they were chosen for legibility under WORSE
-   conditions than DOM.
-3. **Chroma means "something is wrong", and nothing else.** The game reserves
-   red for threat; the studio's translation is `THREAT` for warnings only —
-   the over-limit joints readout (already red today), a stale/failed state.
-   The amber accent dies. Selection, focus, beats, shipped-vs-survey — all of
-   it becomes ink tier + weight, exactly the game's `STATE` table
-   (`selected`/`focused`/`available`/`inactive`).
-4. **DOM stays DOM.** No in-scene UI for the studio (that surface exists for
-   a game reason; a tool wants inspectable, selectable, instantly-iterable
-   elements), no framework (vanilla TS factories, matching how the studio is
-   already built), no build step, no shipping (`site/dist` stays
-   `index.html` only).
-
-## The shape after
+## The shape
 
 ```
 site/studio/
-├── index.html            landing shell (links theme.css, minimal markup)
+├── index.html            the landing page — three cards, no script
 ├── shared/
-│   ├── scene.ts          UNCHANGED — the staged pack + Orbit
-│   ├── transport.ts      UNCHANGED — reset-and-replay scrub model
-│   ├── theme.css         ALL studio style. :root tokens copied from
-│   │                     content/ui/tokens.view.ts + every widget rule,
-│   │                     written only against those vars
-│   ├── dom.ts            $ and el() — the two helpers, once
-│   └── chrome.ts         the widget factories + Player + one keyboard map
+│   ├── theme.css         ALL studio style. The tokens, pinned.
+│   ├── dom.ts            $, el, fill — the DOM helpers, once
+│   ├── chrome.ts         the widgets, the Player contract, the keyboard map
+│   ├── url.ts            the address bar as the tool's state
+│   ├── scene.ts          the staged content pack + the Orbit camera
+│   └── transport.ts      the reset-and-replay scrub model, and GROUPS
 ├── anim/
-│   ├── index.html        thin shell: head + <div id=app> + module script
-│   ├── main.ts           builds its chrome from shared/, keeps its readout
-│   │                     fields, fp/onStep logic, globalThis.studio
-│   └── keys.ts           the key editor, on theme.css classes
+│   ├── index.html        a mount point: <div id="app"> and a module script
+│   ├── main.ts           scenario choice, the readout fields, first person
+│   └── keys.ts           the get-up key editor
 └── clip/
-    ├── index.html        thin shell
-    ├── main.ts           same chrome, its own pose loop
-    └── bank.ts / skeleton.ts / doll-preview.ts / clip-bank.gen.ts  UNCHANGED
+    ├── index.html        the same mount point
+    ├── main.ts           clip choice, the two lanes, the readout
+    ├── bank.ts           shipped clips + the optional survey table
+    ├── skeleton.ts       the raw lane's skeleton
+    ├── doll-preview.ts   the commanded lane's doll
+    └── clip-bank.gen.ts  the survey bake (gitignored; CLIP_BAKE_SURVEY=1)
 ```
 
-Two ideas carry the DRY weight:
+Every page is a mount point on purpose. Markup in the HTML would be a second
+place a control is declared, and the drift between two such places is what
+ADR 0055 exists to end.
 
-**`theme.css` is a pinned copy, not a second definition.** CSS cannot import
-TypeScript, so the token values are *copied* into `:root` custom properties —
-and `site/test/studio-theme.test.ts` asserts every colour literal in the file
-equals a `tokens.view.ts` export, and that **no colour literal exists anywhere
-else under `site/studio/`**. The same shape as the CONTENT stamp: a copy that
-cannot drift silently, and the test tells you exactly which value to re-paste
-when the game moves.
+## The three things to know before editing
 
-**`Player` is the one interface the chrome binds.** The two tools scrub
-different things (a sim tick via reset-and-replay; a clip frame via a local
-loop) and that difference is real and stays — but play/pause/step/seek/
-speed/loop/subject-stepping is one contract:
+### 1. The look is a pinned copy, and a test holds it
+
+`shared/theme.css` restates every value from `content/ui/tokens.view.ts` as a
+CSS custom property. CSS cannot import TypeScript, so it is a copy — and
+`site/test/studio-theme.test.ts` is what makes that safe. It asserts:
+
+- every colour literal in `theme.css` is a value the tokens export;
+- every token colour appears in `theme.css` (so the copy cannot go stale);
+- **no colour literal exists anywhere else under `site/studio/`**;
+- no studio page carries a `<style>` block, and every page links the theme.
+
+**So: never type a colour into a studio file.** Use a `theme.css` class or a
+`var(--token)`. If the game's tokens move, the test goes red and names the
+value to re-paste — the same idiom as the CONTENT stamp.
+
+The dialect, in one line each (ADR 0055 has the reasoning):
+
+- **The inks verbatim.** Rank by `RULE` weight, space by the `SPACE` scale,
+  `RADIUS` stays 0.
+- **Type carries meaning.** Grotesque is the voice; mono is for data — every
+  numeral, every identifier, always.
+- **Chroma means "something is wrong".** `--threat`, for warnings only.
+  Selection and focus are ink tier plus weight, the game's own `STATE` table.
+- **DOM stays DOM.** No in-scene UI, no framework, no build step, never
+  shipped.
+
+One trap worth its own line: **a glyph can smuggle colour in.** `⏮ ⏸ ⏭`
+(U+23EE/23F8/23ED) carry `Emoji_Presentation=Yes`, so a browser draws them from
+a colour font — bright orange, on an achromatic UI. Neither U+FE0E nor
+`font-variant-emoji: text` moved Chrome off Noto Color Emoji. The transport
+glyphs are built from Geometric Shapes and an ASCII bar instead, which have no
+colour form at all.
+
+### 2. `Player` is the contract the chrome binds
 
 ```ts
 export interface Player {
@@ -143,224 +123,138 @@ export interface Player {
   readonly length: number      // ticks or frames — the timeline doesn't care
   speed: number
   loop: boolean
-  subject(d: 1 | -1): void     // ↑/↓ — next scenario, or next clip
+  subject?(d: 1 | -1): void    // ↑/↓ — next scenario, or next clip
 }
 ```
 
-`chrome.ts` exposes factories, each returning an element plus a tiny API —
-roughly: `toolbar(...)`, `button(label, opts)` (toggle-capable, replaces the
-`.on` idiom), `pick(title)` (a grouped `<select>`, subsuming
-`fillScenarioSelect` and the clip list fill), `filterField()`,
-`timeline({beats?, onSeek})` (the custom scrub: `TRACK` channel, ink
-playhead, clickable beat ticks with labels), `transportCluster(player)`
-(⏮ ◀ ▶ ▶| ⏭ + speed + loop, wired), `readout()` (label-over-value
-instruments — label tier caps over mono values, `warn` renders in `THREAT`),
-`hintRow(...)`, and `bindKeys(player)` — the ONE keyboard map
-(space/←/→/Home/End/↑/↓, with the typing-in-an-input guard), so the two
-tools can never disagree about what space does again.
+`pos` and `length` are in the tool's own unit. The timeline only computes
+`pos / length`, so it does not need to know which, and a widget that asked
+would be a widget with an opinion about its consumer.
 
-Keep the factories at this altitude: small functions returning DOM. If a
-widget wants state management, it is trying to become a framework — stop.
+The keyboard is bound **once**, against this interface, by `bindKeys(player)` —
+space, ←, →, ↑, ↓, Home, End, with the guard that stops a focused filter field
+eating the space bar. That is what stops the two tools drifting apart again;
+before it, one had ↑/↓ and the other had Home/End and neither had both.
 
----
+### 3. Everything else is a factory
 
-## Rules for every phase (the agent contract)
+`chrome.ts` is small functions returning DOM, plus a few methods where a widget
+genuinely owns state a caller cannot see:
 
-- **Branch `dhin`. One commit per phase**, message in house style:
-  `studio: <what happened> — <phase/ADR ref>`. Tick your ledger row and fill
-  the commit hash *in the same commit*.
-- **The guard will ask.** Everything under `site/studio/` and `site/test/` is
-  outside the safe zone, so each write prompts a human — that is the system
-  working, not an obstacle. For the stretch, the human may run
-  `npm run guard:off` first and `npm run guard:on` after; never route around
-  it yourself.
-- **Green means all three**: `npm test`, `npm run typecheck`,
-  `npm run check`. This work touches **no sim code**, so if `check` asks for
-  a new CONTENT stamp, you edited something you should not have — stop and
-  look. Same if `golden-pose`/`golden-scenarios` flip: the studio adds no
-  scenarios and changes no behavior.
-- **Phases 1–2 are restructure-and-restyle with ZERO feature loss.** The
-  parity checklist in the phase brief is the contract; walk it item by item
-  in the running tool before committing.
-- **Do not touch**: `shared/scene.ts` / `shared/transport.ts` internals
-  (consume them), `clip/bank.ts` / `skeleton.ts` / `doll-preview.ts` /
-  `clip-bank.gen.ts`, anything under `packages/`, anything under `content/`
-  except the one sanctioned export in phase 0.
-- **End with eyes.** `npm run dev` → `/studio/`, both tools, real browser.
-  Say plainly in the commit body what you looked at — and what you didn't.
+| | |
+|---|---|
+| `toolbar(...)` · `sep()` · `spacer()` · `homeLink()` | assembly |
+| `button(label, onClick, opts)` | plain or latching (`toggle: true`) |
+| `pick(title, onChange)` | a grouped `<select>`; `set()` returns the selection and **does not** fire `onChange` |
+| `filterField(placeholder, onInput)` | narrows a list |
+| `timeline(onSeek)` | the scrub bar, its playhead, its beats |
+| `transport(player, opts)` | the transport cluster + speed + loop, wired |
+| `readout()` | label-over-value instruments; `warn: true` renders in threat |
+| `hint(text, ...keys)` · `tag(label, on)` | legends and one-word states |
+| `chrome(...rows)` | mounts the bar into `#app` |
 
----
+**If one of these starts wanting a lifecycle, a diff or a store, it is trying
+to become a framework — stop.** That is the altitude ADR 0055 fixes.
 
-## Phase 0 — the ground
+Two details that look arbitrary and are not. `pick.set()` deliberately does not
+fire its `onChange`: filling a list is not a human choosing from it, and a
+`set` that fired made the anim editor load its first scenario twice at boot —
+two `Transport.load` calls in flight, both disposing the same wasm world, which
+is the double-free `transport.ts` documents. And the timeline is divs rather
+than `<input type=range>`, because a range input cannot carry beat marks inside
+its own track; the old tool drew a second layer over one and the two disagreed
+about the ends, a range thumb being inset by half its width where the beat
+layer was not.
 
-**Goal: the look exists as one file, the landing page wears it, and the test
-that keeps it honest is in place.**
+## Recipes
 
-1. **Export the font stacks.** `content/ui/tokens.view.ts` keeps `FONT_UI`
-   and `FONT_MONO` private; export them (safe-zone edit, two keywords). Run
-   `site/test/ui-tokens.test.ts` to confirm nothing pins the export surface.
-2. **Write the ADR** — `docs/decisions/0055-the-studio-wears-the-games-ink.md`.
-   Context: three drifted style blocks, a look belonging to no one, and a
-   tokens file one import away. Decision: the dialect rules above (inks
-   verbatim; type roles transfer; chroma = wrong; DOM, no framework; pinned
-   CSS copy + conformance test rather than runtime injection — chosen so the
-   pages style before script and stay plain CSS, accepting a paste step the
-   test enforces). Consequences: game restyles propagate via a failing test;
-   the amber accent is gone; the studio can never silently invent a look.
-3. **Build `site/studio/shared/theme.css`.** `:root` block: every colour from
-   `tokens.view.ts` (`--ink`, `--ink-dim`, `--ink-faint`, `--ground`,
-   `--rail`, `--threat`, `--track`, the three `--rule-*` colours), the font
-   stacks, the type scale (`--type-label: 11px` … `--type-title: 22px`), the
-   space scale, weights, tracking. Below it, the base rules — `body`, links,
-   `button`, `select`, `input`, `kbd`, `.toolbar`, `.readout`, `.timeline`,
-   `.tag`, states — written ONLY against the vars. Square corners
-   throughout. States follow the game's table: selected = ink+strong,
-   focused/hover = ink+medium, available = dim, disabled = faint.
-4. **Write `site/studio/shared/dom.ts`**: the `$` helper and a small `el()`
-   builder, exported once.
-5. **Re-skin the landing page** (`site/studio/index.html`): delete its inline
-   style block, `<link rel="stylesheet" href="./shared/theme.css">`, keep the
-   three cards (anim / clip / model-soon) as the first consumer of the
-   language — tool names at `name` size in ink, descriptions dim, the `soon`
-   card faint, hover by ink/weight not colour.
-6. **Write `site/test/studio-theme.test.ts`** (three asserts, grep-shaped
-   like `ui-tokens.test.ts`):
-   - every colour literal (`#…`/`rgba(…)`) in `theme.css` equals a value
-     exported by `content/ui/tokens.view.ts`;
-   - no colour literal appears in any other file under `site/studio/` —
-     seeded with an explicit legacy allowlist
-     `LEGACY = ['anim/index.html', 'clip/index.html']` that phases 1–2
-     shrink and phase 3 asserts empty;
-   - no `<style>` block in any studio HTML file outside that same allowlist.
+### Add a readout field
 
-**Accept when:** landing page is fully in the language (screenshot it); anim
-and clip tools still work untouched; new test green; all three gates green;
-ledger row 0 ticked.
+Both tools build a `Field[]` every frame and hand it to `readout().draw()`.
+Add an entry. Set `warn: true` only when the value means something is *wrong* —
+it renders in the one chroma the palette protects.
 
-## Phase 1 — the chrome, proven on the anim editor
+```ts
+out.push({ label: 'stagger', value: String(d.stagger) })
+out.push({ label: `${over.length} past the cone`, value: over.join(' '), warn: true })
+```
 
-**Goal: the widgets exist once, and the anim editor is rebuilt on them with
-nothing lost.**
+`draw` skips the DOM write when nothing visible changed, so a field that is
+expensive to compute is the caller's problem, not the widget's.
 
-1. **Write `site/studio/shared/chrome.ts`**: the `Player` interface and the
-   factories listed above. The timeline is the one real widget: a `TRACK`
-   channel (26px stays a good height), a 2px ink playhead, played-portion
-   fill in faint ink, beat ticks as clickable rule-weight marks whose labels
-   surface on hover (`title` today's way is fine; a small ink label is
-   better), pointer-capture drag to seek. Seek storms are already coalesced
-   by `Transport` — do not debounce in the widget.
-2. **Thin the shell**: `anim/index.html` becomes head + `#app` + module
-   script; its style block dies; remove `'anim/index.html'` from `LEGACY`.
-3. **Rebuild `anim/main.ts` on the chrome.** Wrap `Transport` in a `Player`
-   (`seek` pauses-and-seeks as today; `subject` steps the scenario list).
-   The readout becomes `readout()` instruments — same fields, now
-   label-over-value: `t`, `state`, `flags`, `up`, `y`, ragdoll
-   phase/clip/mirror/`gp`, `stagger`, `tone`. Keep intact and prove by eye:
-   the fp/onStep pawn-hide logic, avatars-reload-reseek, follow, the frame
-   loop, `globalThis.studio`.
-4. **Re-dress `keys.ts`** on theme classes (a mono table: `p` in ink strong,
-   fields as label-tier captions over inputs, `RULE.row` separators, copy-TS
-   as a standard button). Behavior untouched — its sweep pass is phase 3.
+### Add a toggle
 
-**Parity checklist (walk it live):** scenario picker grouped as before ·
-⏮ ◀ ▶ ▶| ⏭ · speed 1/½/¼/⅒ · loop · keys panel toggles and edits live ·
-follow toggles · avatars reloads into the same tick · beats jump on click
-and name themselves · scrub drags smoothly · readout shows every field above
-· space/←/→/Home/End · ↑/↓ now steps scenarios · home link · console rig
-still `studio.{transport,orbit,view}` · fp still works from the console.
+```ts
+const btn = button('follow', (on) => { orbit.follow = on }, {
+  title: 'Keep the camera on the pawn',
+  toggle: true,
+  on: orbit.follow,   // the initial state, usually read from the URL
+})
+```
 
-**Accept when:** the checklist passes in the browser, the tool reads as COLD
-LIGHT (no amber, no radius, ink states), gates green, ledger row 1 ticked.
+Then put `btn.node` in the toolbar, and add the key to the tool's `write({...})`
+call so a reload remembers it.
 
-## Phase 2 — the clip viewer joins
+### Remember something across a reload
 
-**Goal: the second consumer proves the chrome is general; the last legacy
-stylesheet dies.**
+`shared/url.ts`. Read at boot, write every frame:
 
-1. Thin `clip/index.html` to a shell; remove it from `LEGACY` (now empty —
-   delete the allowlist mechanism so the test holds the whole tree).
-2. Rebuild `clip/main.ts` on the chrome: a `Player` over its frame loop
-   (`seek` = set frame; `subject` = step the *filtered* clip list, as
-   today). Where the chrome lacks something the clip tool needs, generalise
-   the factory rather than forking it — `tag()` for shipped/survey (now ink
-   tiers: shipped = ✓ + ink; survey = faint — not green/amber),
-   `filterField()` wired to the pick, the readout's `warn` carrying the
-   past-the-cone joints in `THREAT`.
-3. The two tools should now share every pixel of chrome and differ only in
-   their toolbar contents and readout fields. Read both `main.ts` files side
-   by side and delete anything duplicated that `chrome.ts` should own —
-   this is the moment the DRY debt is actually paid.
+```ts
+const boot = readUrl()
+let showRest = bool(boot, 'rest', false)
+// …in the frame loop:
+write({ clip: current.name, f: Math.round(frame), rest: showRest })
+```
 
-**Parity checklist:** filter narrows the list and ↑/↓ respects it · grouped
-clip list with ✓/frames/duration · shipped/survey tag · play/pause/step ·
-speed · loop · root toggle · rest toggle (both lanes) · scrub · readout
-(frame, t, bones, root, lanes, limits-with-warning, bank count) ·
-space/←/→/↑/↓/Home with the filter-typing guard · `globalThis.clipStudio`.
+**This is why the tools keep your place**, and it is the single biggest thing
+that shortens the loop: edit `getup.ts`, save, and vite's reload lands you on
+the same tick of the same scenario with your change on screen. It also makes a
+pose a link — `?scenario=rifle%20hold&t=300` names a frame precisely enough to
+put in an ADR.
 
-**Accept when:** checklist passes live, both tools are visibly ONE family,
-`studio-theme.test.ts` holds with no allowlist, gates green, row 2 ticked.
+`write` coalesces to one `replaceState` per 500 ms with a trailing flush.
+That is not tidiness — Chrome silently drops `replaceState` past roughly a
+hundred calls in a rolling window, and a frame-rate writer froze the URL at a
+stale tick with no error. Do not remove the throttle; do not add a second
+writer that bypasses it.
 
-## Phase 3 — the loop gets shorter
+### Add a third tool
 
-**Goal: the UX work — everything here shortens the tune-look-tune loop the
-studio exists for.**
+The favour phases 0–3 did for the model editor:
 
-1. **URL place-keeping, both tools.** `?scenario=…&t=…` / `?clip=…&f=…` plus
-   the cheap toggles (anim: `follow`, `avatars`, `speed`, `loop`; clip:
-   `root`, `rest`, `speed`, `loop`, `filter`), written with
-   `history.replaceState` on change, read at boot. The payoff is the whole
-   point: a vite reload after editing `getup.ts` lands you at the SAME tick
-   of the SAME scenario — today it boots to `SCENARIOS[0]` and the loop the
-   key editor exists for pays a re-navigation every save. Also makes a pose
-   shareable as a URL. Keep it in one small `shared/url.ts` with
-   `read()`/`write(partial)` and no opinions about which keys exist.
-2. **The anim tool gets the filter field** the clip tool already has, on the
-   scenario list — parity in the other direction.
-3. **Beat labels earn their place**: beats render their `label` text (label
-   tier, dim) when the bar has room, not only on hover — the beats are the
-   scenario's table of contents and today they are six identical ▲.
-4. **The key editor's sweep pass.** Each numeric field becomes a
-   drag-to-sweep scalar (pointer-capture horizontal drag scrubs the value
-   through its `FIELDS` range; click still types) — "sweep it; do not reason
-   about it" is the documented method and today it costs a keystroke per
-   step. Re-seek on change stays as-is; copy-TS stays the write-back.
+1. `site/studio/newtool/index.html` — copy `anim/index.html`; it is eight lines.
+2. `newtool/main.ts` — `bootView()`, an `Orbit`, a `Player` over whatever it
+   scrubs, then `chrome(toolbar(...), toolbar(bar.node), read.node)` and
+   `bindKeys(player)`.
+3. A card on `site/studio/index.html`.
 
-**Accept when:** reload lands where you were in both tools (demonstrate:
-edit a getup key, save, land at the same tick with the change visible);
-filters/beats/sweep verified live; gates green; row 3 ticked.
+The theme, the widgets, the keyboard and the URL are free. Do not add a
+stylesheet.
 
-## Phase 4 — closeout
+## Standing gates
 
-**Goal: the record matches the code, and a human has looked.**
+- **`npm run typecheck` covers the studio** (since ADR 0055 — it did not
+  before, and nothing under `site/studio/` had ever been typechecked).
+- **The studio touches no sim code.** If `npm run check` asks for a new CONTENT
+  stamp, or `golden-pose`/`golden-scenarios` flip, something was edited that
+  should not have been. Stop and look.
+- **`site/studio/` is outside the content safe zone**, so writes there ask a
+  human (`.claude/hooks/content-guard.mjs`). For a planned stretch,
+  `npm run guard:off` / `npm run guard:on`.
 
-1. Sweep the tree: no dead helpers left in either `main.ts`, no unused CSS,
-   `dom.ts`/`chrome.ts` exports all consumed.
-2. **Graduate this doc**: rewrite it as the studio's record — what the
-   studio is, the tool inventory, the chrome contract (`Player`, the
-   factories, the theme test), how to add a third tool (the model editor
-   card is still waiting) — and shrink the plan to a line pointing at the
-   ADR. Keep the docs/README.md row pointing here.
-3. STATUS.md gains the *replaced* present ("the studio: two tools, one
-   chrome, the game's ink — ADR 0055"); PLAN.md's studio line gets its ✓.
-4. **The human look pass** — the acceptance test is eyes, same as the poses:
-   both tools plus the landing page, on real hardware, judged against the
-   game's own menu one tab over. List what was looked at in the commit body;
-   anything that reads wrong becomes a line back in PLAN.md, not a silent
-   fix-later.
+## What is still owed
 
-**Accept when:** docs/STATUS/PLAN all say the same true thing, the tree is
-clean, rows 0–4 ticked with commits.
-
----
-
-## Explicitly not in this plan
-
-- **The model editor.** The third card stays "soon"; this plan makes it
-  cheap to build later (shell + chrome + a scene), which is the favour it
-  needed.
-- **In-scene studio UI, frameworks, a build step, shipping the studio.** See
-  the dialect rules — each is a "no" with a reason, recorded in ADR 0055.
-- **New scenarios, sim changes, golden re-baselines.** The studio looks; it
-  does not touch what it looks at.
-- **A settings/persistence system.** The URL is the state. If a preference
-  ever outgrows it, that is the day to decide, not today.
+- **The model editor.** The third card still says "not built".
+- **`SWEEP_PX = 260`** — how far a drag on a key-editor field name travels to
+  cross the field's whole range — is a guess that has never been held by a real
+  hand. So is the 500 ms URL window, as a *feel* rather than as a measurement.
+- **The clip viewer's framing is tight.** The two lanes sit 1.24 m apart with
+  the camera at 2.1 m, which crops both at the default orbit on a wide window.
+  Predates ADR 0055 and was left alone by it.
+- **No tool remembers the camera.** The URL keeps what you were looking *at*
+  but not where you were looking *from*, and a weapon pose is judged from four
+  specific angles (weapon-hold.md). Orbit yaw/pitch/dist in the query string is
+  the obvious next entry.
+- **First person is console-only.** `studio.orbit.fp = true` is how you get
+  there; it has no button, so the one view that showed the rifle crossing the
+  near plane is the one view you have to know a magic word to reach.
