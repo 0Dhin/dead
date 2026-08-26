@@ -109,6 +109,17 @@ colliders from node with no GPU. It generalises the truck blueprint, which
 exists because *"the browser was unavailable"*, and it is the answer to
 *headless GPU is SwiftShader and lies*: a picture that is not pixels.
 
+**And it caught its own first false positive, which is worth recording.** A
+zombie on the bench looked like its arms were twisted into knots while the VRM
+over the same body looked fine. The zombie was not broken: the bench spawned
+its subject into a world with NO FLOOR, so a self-posing rig had nothing to
+plant on and posed an airborne body from the frame it was born. Fixed — the
+bench spawns a floor and gives a `biped` half a second to settle; a `static`
+rig gets neither, because a weapon settled for half a second is a weapon lying
+on its side. The generalisable half: **prims expose pose errors a skinned mesh
+hides**, because a continuous VRM bound through correction quaternions absorbs
+a bad rotation where thirteen separate boxes turn each one into a seam.
+
 **The rifle has now been looked at by itself, and the ragdoll has been drawn at
 all.** `PhysDebug` gained a `showGhosted` flag — off in the game, on here —
 because the standing doll's 13 parts are all ghosted and with them skipped

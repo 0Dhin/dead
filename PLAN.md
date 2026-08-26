@@ -254,6 +254,19 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       drew before), sockets and joint cones, a size row, the VRM skin, the
       checks, `studio.facts()`, and a headless SVG blueprint emitter.
       → [docs/studio-model.md](docs/studio-model.md), [docs/studio.md](docs/studio.md)
+- [ ] **A fixed body can never be hidden.** `PrimPools.frame` opens with
+      `if (rec.fixed) continue`, so `pools.hide()` on a fixed body marks it and
+      the zero-scale write never lands. Nothing in the game hits this today —
+      no `hideParts` names a fixed part — but it is a silent no-op waiting for
+      the first def that does, and the failure mode is a collider drawn through
+      the model meant to replace it. Either honour the hide before the fixed
+      skip, or make `hide()` throw on one. → `packages/client/src/render/pools.ts`
+- [ ] **`boneWorldOf` is the PIVOT, and its name does not say so.** The drawn
+      geometry sits at the bone's own `offset` through it. Consumers are fine
+      today (the VRM retarget uses it on both sides of a relative frame, and the
+      goldens sample rotations), but it cost this session a wrong measurement
+      and it will cost the next reader one too. A doc line on the accessor, or
+      a sibling that returns the centre. → `packages/client/src/render/rig.ts`
 - [ ] **Graduate the model bench's findings into tests.** The bench is where
       an invariant is discovered; `site/test/` is where it gets pinned. The
       rifle and deagle now verify clean on gaps and symmetry — that is a test

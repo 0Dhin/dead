@@ -235,7 +235,26 @@ So `bench.ts` boots a `SimWorld` with exactly one entity in it. Same world,
 same `RigRenderer`, same `PrimPools` the game draws through — and **no
 `SCENARIOS` entry**, which is what keeps it at zero risk to the goldens.
 
-Two things it learned that are worth not relearning:
+**A character needs a FLOOR and time to settle, and the first cut had neither.**
+A `biped` rig poses itself from state that starts at zero — gait phase, foot
+plants, the doll blend — and its foot IK probes downward for ground. Spawned
+into an empty world it is in free fall on the frame it is born, so the rig
+poses it AIRBORNE: limbs thrown out, nothing planted. The zombie looked like
+its arms were twisted into knots, and that was **this tool lying**, not the
+zombie being broken. The bench spawns the fixtures' floor now and gives a
+self-posing rig `SETTLE_TICKS` before stopping time. A `static` rig gets
+neither — a weapon settled for half a second is a weapon lying on its side.
+
+That episode is worth generalising, because it is the studio's whole argument
+in miniature: **prims expose pose errors that a skinned mesh hides.** The same
+airborne flail was barely visible under the VRM — a continuous mesh bound
+through per-bone correction quaternions absorbs a bad rotation, where thirteen
+separate boxes turn every one of them into a visible seam. That is why the
+prim lane is the one to judge on, and it is the same lesson weapon-hold.md
+draws from the cheek weld: *prefer the component of a pose that survives being
+reduced to rectangles.*
+
+Two more things it learned that are worth not relearning:
 
 - **It holds still because time does not advance, not because it is frozen.**
   Freezing is the obvious way to stop a weapon falling over, and it makes the

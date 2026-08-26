@@ -25,8 +25,16 @@ import { studioPack } from '../shared/scene'
  * swept into the goldens. A tool that spawns its own world cannot touch them.
  *
  * The subject holds still because **time does not advance**, not because it is
- * frozen. `draw()` never steps the world, so one step to create the bodies is
- * the only step there is.
+ * frozen. `draw()` never steps the world, so the boot steps are the only steps
+ * there are.
+ *
+ * A CHARACTER needs more than one of them, and needs a floor. A `biped` rig
+ * poses itself from state that starts at zero — gait phase, foot plants, the
+ * ragdoll blend — and its foot IK probes downward for ground. Spawned into an
+ * empty world it is in free fall on the frame it is born, so the rig poses it
+ * AIRBORNE: limbs thrown out, no plant, nothing settled. That is what made the
+ * zombie look like it had its arms twisted up, and it was this tool lying
+ * rather than the zombie being broken.
  *
  * That distinction cost an hour. Freezing looks like the obvious way to hold a
  * weapon still, and it makes the body FIXED — and `PrimPools.frame` opens with
@@ -47,6 +55,19 @@ const CLEARANCE = 0.002
 /** Spacing between size copies, in metres, before the size multiplier. About
  *  a shoulder width plus room to see between them. */
 const SIZE_GAP = 0.9
+
+/**
+ * Ticks a self-posing rig is given to settle before the bench stops time.
+ *
+ * Half a second at 60 Hz. Enough for the foot IK to find the floor, the gait
+ * to reach its idle and the doll blend to resolve; short enough that a body
+ * has not wandered anywhere.
+ *
+ * Only for rigs that POSE themselves. A `static` rig is its geometry — a
+ * weapon settled for half a second is a weapon lying on its side, which is a
+ * true fact about gravity and the wrong thing to inspect.
+ */
+const SETTLE_TICKS = 30
 
 /**
  * How high to spawn so the subject SITS ON the floor rather than through it.
@@ -139,6 +160,11 @@ export async function buildBench(def: string, scene: THREE.Scene, opts: BenchOpt
   const rigHidden = new Set<number>()
 
   const seq = new LocalSequencer()
+  // A FLOOR, first. Without one a character is airborne on the frame it is
+  // born and the rig poses it accordingly. It is the fixtures' 512 m slab and
+  // it draws — but the studio's own floor sits above it and the fog closes the
+  // room well inside its edge, so it is never the thing you see.
+  seq.spawn('ground', [0, 0, 0], qIdent(), 0)
   const lift = liftOf(def)
   const ids: number[] = [seq.spawn(def, [0, lift, 0], qIdent(), 0)]
   // Extra sizes, laid out to the subject's right with a gap that grows with
@@ -148,11 +174,16 @@ export async function buildBench(def: string, scene: THREE.Scene, opts: BenchOpt
     x += SIZE_GAP * Math.max(1, h)
     ids.push(seq.spawn(def, [x, lift * h, 0], qIdent(), 0, { morph: { height: h } }))
   }
-  // The ONLY step. It exists to create the bodies, not to simulate — after it
-  // nothing advances, so the subject stays exactly where its def puts it. One
-  // tick of gravity is 1.4 mm and the lift above already clears the floor.
   world.step(seq.drain())
   const id = ids[0]!
+
+  // Let a self-posing rig settle. `rigDefOf` needs one drawn frame before it
+  // can answer, so the pose mode is read off the VIEW pack rather than the
+  // rig — the same source the rig itself is built from.
+  const poses = (pack.views[def] as { rig?: { pose?: string } } | undefined)?.rig?.pose
+  if (poses !== undefined && poses !== 'static') {
+    for (let i = 0; i < SETTLE_TICKS; i++) world.step([])
+  }
 
   const bench: Bench = {
     world,
@@ -225,7 +256,16 @@ export function benchBounds(bench: Bench): THREE.Box3 {
   const box = new THREE.Box3()
   const half = new THREE.Vector3()
   const centre = new THREE.Vector3()
+  // The SUBJECT's own bodies, not the world's. The bench spawns a floor for a
+  // character to stand on, and that floor is 512 m across — measured in, it
+  // takes the framing with it and the subject becomes a speck.
+  const mine = new Set<number>()
+  for (const e of bench.ids) {
+    const ent = bench.world.entities.get(e)
+    for (const partId of ent?.partIds.values() ?? []) mine.add(partId)
+  }
   for (const rec of bench.world.bodies.values()) {
+    if (!mine.has(rec.id)) continue
     const g = rec.geom
     // A conservative box: the prim's own half-extents, unrotated. Exact for a
     // box at rest and an over-estimate for a rotated one, which is the right
