@@ -139,18 +139,22 @@ export const PAD_CLUSTER = {
  */
 const PAD_REF_H = 520
 
-/** Cluster stacked over FIRE, both in the wave↔ammo slot and the right half. */
-function padFitScale(fw: number, fh: number, padScale: number): number {
+/** Cluster stacked over the fire disc, magazine above the cluster — one
+ *  right-edge column, bottom-up: fire → cluster → ammo. The fit reserves the
+ *  magazine's SHRUNKEN handheld height (AMMO_HANDHELD_SCALE in hud.view.ts)
+ *  so the column clears the wave card; reserving the FULL height here is
+ *  what previously shrank the diamond. */
+const AMMO_HANDHELD_SCALE = 0.8
+
+function padFit(fw: number, fh: number, padScale: number): number {
   const want = Math.max(uiScale(fh), fh / PAD_REF_H) * padScale
   const hk = hudScaleAt(fh)
-  const gap = PAD_GAP * hk
-  const top = HUD_MARGIN * hk + HUD_SIZE.wave.h * hk + gap
-  const bot = fh - HUD_MARGIN * hk - HUD_SIZE.ammo.h * hk - gap
-  const maxH = Math.max(1, bot - top)
-  const maxW = Math.max(1, fw * 0.48)
-  const stackH = PAD_CLUSTER.h + PAD_GAP + PAD_FIRE
-  const stackW = Math.max(PAD_CLUSTER.w, PAD_FIRE)
-  return Math.min(want, maxH / stackH, maxW / stackW)
+  const column =
+    PAD_CLUSTER.h + PAD_GAP + PAD_FIRE + PAD_MARGIN + PAD_FIRE_BEZEL +
+    PAD_GAP + HUD_SIZE.ammo.h * hk * AMMO_HANDHELD_SCALE
+  const top = HUD_MARGIN * hk + HUD_SIZE.wave.h * hk + PAD_GAP * hk
+  const room = fh - top
+  return Math.max(0.1, Math.min(want, room / column, (fw * 0.48) / Math.max(PAD_CLUSTER.w, PAD_FIRE)))
 }
 
 export const CLUSTER_VERBS = ['jump', 'crouch', 'interact', 'slotNext', 'aim'] as const
@@ -211,20 +215,24 @@ export interface PadLayout {
   readonly cluster: Rect
 }
 
-/** Screen-space boxes. FIRE sits in the corner rest, cluster stacked above it. */
+/** Screen-space boxes. ONE right-edge column (see `padFit`): the diamond
+ *  hangs under the wave card, the magazine sits under it, the fire disc
+ *  rests on the bezel at the bottom — everything right-aligned to the same
+ *  edge, so nothing floats mid-screen and the ammo reads right above the
+ *  shoot thumb's rest. */
 export function padLayout(fw: number, fh: number, padScale = 1): PadLayout {
-  const k = padFitScale(fw, fh, padScale)
+  const k = padFit(fw, fh, padScale)
   const hk = hudScaleAt(fh)
-  const m = PAD_MARGIN * k
   const g = PAD_GAP * k
-  const ammoTop = fh - HUD_MARGIN * hk - HUD_SIZE.ammo.h * hk
-  const fireW = PAD_FIRE * k
-  const fireH = PAD_FIRE * k
-  const bezel = (PAD_MARGIN + PAD_FIRE_BEZEL) * k
-  const fire = rect(fw - bezel - fireW, Math.min(ammoTop - g, fh - bezel) - fireH, fireW, fireH)
   const clusterW = PAD_CLUSTER.w * k
   const clusterH = PAD_CLUSTER.h * k
-  const cluster = rect(fw - m - clusterW, fire.y - g - clusterH, clusterW, clusterH)
+  // Right edge for the pad marks — inside the bezel, at the frame edge.
+  const right = fw - (PAD_MARGIN + PAD_FIRE_BEZEL) * k
+  // Bottom-up: fire on the bezel, magazine above it (its own scale), cluster
+  // above that, all sharing the right edge.
+  const fire = rect(right - PAD_FIRE * k, fh - (PAD_MARGIN + PAD_FIRE_BEZEL) * k - PAD_FIRE * k, PAD_FIRE * k, PAD_FIRE * k)
+  const ammoTop = fh - HUD_MARGIN * hk - HUD_SIZE.ammo.h * hk
+  const cluster = rect(right - clusterW, Math.min(fire.y - g, ammoTop - g) - clusterH, clusterW, clusterH)
   const cells = padCells()
   const placed = (id: (typeof CLUSTER_VERBS)[number]) =>
     rect(cluster.x + cells[id].x * k, cluster.y + cells[id].y * k, cells[id].w * k, cells[id].h * k)

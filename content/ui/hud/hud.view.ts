@@ -157,6 +157,11 @@ const edgeReadout =
  *  opposite of what a bigger HUD is for. */
 const centred = (_fw: number, fh: number): PanelLayout => ({ scale: hudScaleAt(fh) })
 
+/** The magazine's shrink on a handheld, where it sits in the pad column
+ *  above the cluster: the hero numeral is desktop furniture, a phone wants
+ *  a glance. */
+const AMMO_HANDHELD_SCALE = 0.8
+
 export class ColdLightHud implements Hud {
   private surface: UiSurface | null = null
   private controlsRef: HudControls | null = null
@@ -487,7 +492,18 @@ export class ColdLightHud implements Hud {
       yaw: YAW_RIGHT,
       pitch: PITCH_BOTTOM,
       bow: HUD_BOW,
-      responsive: edgeReadout(-1, -1),
+      // On a handheld the magazine lives in the pad's right-edge column —
+      // directly ABOVE the button cluster (fire → cluster → ammo), so the
+      // count reads just past the thumb's verbs, and scaled down: a hero
+      // numeral is desktop furniture, a phone wants a glance. Desktop keeps
+      // the corner at full size.
+      responsive: (fw, fh) => {
+        const base = edgeReadout(-1, -1)(fw, fh)
+        if (!isHandheld()) return base
+        const cluster = padLayout(fw, fh, settings.padScale()).cluster
+        const s = (base.scale ?? 1) * AMMO_HANDHELD_SCALE
+        return { scale: s, offset: [cluster.x + cluster.w - fw, cluster.y - HUD_SIZE.ammo.h * s - fh] }
+      },
     })
     this.notice = s.panel({
       cssW: HUD_SIZE.notice.w,
