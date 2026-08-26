@@ -55,6 +55,56 @@ function toSource(clip: GetupClip): string {
   return `// keys, edited in the studio — merge these numbers into the clip\n${body}`
 }
 
+/**
+ * Drag a field's NAME sideways to sweep its value.
+ *
+ * "Sweep it; do not reason about it" is the documented method for every
+ * angle in this repo (docs/weapon-hold.md), and until now it cost one
+ * keystroke per step through a range — so in practice a value got three
+ * samples and a guess. A drag across the label walks the whole range in one
+ * gesture, with the pose re-scrubbing under it.
+ *
+ * The gesture is on the LABEL rather than the input because the input still
+ * has to be typeable: a number you can drag but not type is a worse control
+ * than the one this replaces, and dragging inside a focused text field fights
+ * the browser's own selection.
+ *
+ * SWEEP_PX is how far the pointer travels to cross the field's whole range.
+ * Wide enough that a normal drag lands somewhere deliberate rather than at an
+ * end; short enough to cross in one motion without lifting.
+ */
+const SWEEP_PX = 260
+
+function sweep(
+  handle: HTMLElement,
+  get: () => number,
+  set: (v: number) => void,
+  lo: number,
+  hi: number,
+): void {
+  let from = 0
+  let at = 0
+  let dragging = false
+  handle.addEventListener('pointerdown', (e) => {
+    dragging = true
+    from = e.clientX
+    at = get()
+    handle.setPointerCapture(e.pointerId)
+    e.preventDefault()
+  })
+  handle.addEventListener('pointermove', (e) => {
+    if (!dragging) return
+    set(at + ((e.clientX - from) / SWEEP_PX) * (hi - lo))
+  })
+  const release = (e: PointerEvent): void => {
+    if (!dragging) return
+    dragging = false
+    if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId)
+  }
+  handle.addEventListener('pointerup', release)
+  handle.addEventListener('pointercancel', release)
+}
+
 export function mountKeys(root: HTMLElement, onEdit: () => void): void {
   let clip = CLIPS[0]
 
@@ -98,14 +148,22 @@ export function mountKeys(root: HTMLElement, onEdit: () => void): void {
                 value: String(k[field]),
               },
             })
+            const set = (v: number): void => {
+              const clamped = Math.max(lo, Math.min(hi, v))
+              input.value = String(Math.round(clamped * 1000) / 1000)
+              // Mutating the live table — see the header.
+              ;(k as unknown as Record<string, number>)[field] = clamped
+              onEdit()
+            }
             input.addEventListener('input', () => {
               const v = Number(input.value)
               if (!Number.isFinite(v)) return
-              // Mutating the live table — see the header.
               ;(k as unknown as Record<string, number>)[field] = v
               onEdit()
             })
-            return el('label', { title: `${field} @ key ${ki}` }, el('span', { class: 'label', text: field }), input)
+            const caption = el('span', { class: 'label sweep', text: field })
+            sweep(caption, () => Number(k[field]), set, lo, hi)
+            return el('label', { title: `${field} @ key ${ki} — drag the name to sweep` }, caption, input)
           }),
         ),
       ),

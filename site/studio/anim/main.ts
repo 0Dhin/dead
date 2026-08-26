@@ -4,11 +4,13 @@ import { Orbit, bootView } from '../shared/scene'
 import { mountKeys } from './keys'
 import { GROUPS, Transport } from '../shared/transport'
 import { el } from '../shared/dom'
+import { bool, num, read as readUrl, str, write } from '../shared/url'
 import {
   KEY_HINT,
   bindKeys,
   button,
   chrome,
+  filterField,
   hint,
   homeLink,
   pick,
@@ -49,8 +51,13 @@ const PHASES = ['AIR', 'TUMBLE', 'SETTLED', 'ENTRY', 'RISE', 'DEAD']
 /** Eye height above the body centre — the game's own `camEyeH`. */
 const FP_EYE_H = 0.7
 
+/** Where the last page load left off — see `../shared/url.ts` for why. */
+const boot = readUrl()
+let needle = str(boot, 'filter', '')
+
 const view = await bootView()
 const orbit = new Orbit(view.renderer.domElement, view.camera)
+orbit.follow = bool(boot, 'follow', true)
 
 const bar = timeline((t) => {
   transport.playing = false
@@ -63,6 +70,9 @@ const transport = new Transport(view.scene, (s) => {
     s.ticks,
   )
 })
+// Before the button reads it and before the first load: `avatars` is a
+// property of the STAGE BUILD, so setting it afterwards would need a reload.
+transport.avatars = bool(boot, 'avatars', false)
 
 /**
  * The transport, as the chrome's contract.
@@ -123,11 +133,34 @@ const player: Player = {
 // --- The chrome -----------------------------------------------------------
 
 const scenarioPick = pick('Scenario', (name) => void transport.load(name))
-const booted = scenarioPick.set(
-  GROUPS.flatMap((group) =>
-    SCENARIOS.filter((s) => s.group === group).map((s) => ({ value: s.name, label: s.name, group })),
-  ),
-)
+
+/** The scenario list, narrowed. The clip viewer has had a filter since it was
+ *  written and the anim editor never did — 30 scenarios is past the point
+ *  where naming the one you want beats scrolling to it. */
+function fillList(): string {
+  const shown = GROUPS.flatMap((group) =>
+    SCENARIOS.filter((sc) => sc.group === group && (needle === '' || sc.name.toLowerCase().includes(needle))).map(
+      (sc) => ({ value: sc.name, label: sc.name, group }),
+    ),
+  )
+  return scenarioPick.set(shown)
+}
+
+const filter = filterField('filter…', (v) => {
+  needle = v
+  const chosen = fillList()
+  // The pick does not fire its own onChange: if the filter pushed the loaded
+  // scenario out of the list, adopt what it fell back to.
+  if (chosen !== '' && chosen !== transport.scenario.name) void transport.load(chosen)
+})
+filter.value = needle
+
+const listed = fillList()
+// A `?scenario=` from the URL wins over the list's own first entry, so a
+// reload after an edit lands on the scenario being worked on.
+const wanted = str(boot, 'scenario', listed)
+const booted = SCENARIOS.some((sc) => sc.name === wanted) ? wanted : listed
+scenarioPick.value = booted
 
 const cluster = transportCluster(player)
 
@@ -167,6 +200,7 @@ const avatarsBtn = button(
     title:
       'Draw the VRM skins the game draws, instead of the prim bones. Reloads the scenario — the avatar binds at spawn.',
     toggle: true,
+    on: transport.avatars,
   },
 )
 
@@ -175,6 +209,7 @@ const read = readout()
 chrome(
   toolbar(
     homeLink(),
+    filter,
     scenarioPick.node,
     sep(),
     ...cluster.nodes,
@@ -252,10 +287,19 @@ mountKeys(keysPanel, () => {
   if (!transport.playing) void transport.seek(transport.tick)
 })
 
-// The pick chose it (first scenario in the first non-empty group), and it does
-// not fire its own onChange — so this is the ONE load at boot rather than a
-// second one racing the picker's.
+// The pick chose it (or the URL did), and it does not fire its own onChange —
+// so this is the ONE load at boot rather than a second one racing the picker's.
 await transport.load(booted)
+transport.speed = num(boot, 'speed', 1)
+transport.looping = bool(boot, 'loop', true)
+// The tick the last page load was parked on. This is the whole point of the
+// URL: edit a pose table, save, and vite's reload lands you back on the frame
+// you were judging rather than at the top of the first scenario.
+const at = num(boot, 't', 0)
+if (at > 0) {
+  transport.playing = false
+  await transport.seek(at)
+}
 
 // Dev-tool affordance: the live stage on the console, for poking at a pose
 // that looks wrong without adding a print to the sim.
@@ -320,6 +364,18 @@ const frame = (now: number): void => {
   }
   orbit.place()
   read.draw(fields())
+  // The address bar IS the state (../shared/url.ts). Written every frame
+  // because the tick changes every frame; `write` skips the DOM call when the
+  // string has not actually moved.
+  write({
+    scenario: transport.scenario.name,
+    t: transport.tick,
+    filter: needle,
+    speed: transport.speed === 1 ? undefined : transport.speed,
+    loop: transport.looping ? undefined : '0',
+    follow: orbit.follow ? undefined : '0',
+    avatars: transport.avatars,
+  })
   view.render()
   requestAnimationFrame(frame)
 }

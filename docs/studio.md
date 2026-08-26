@@ -22,7 +22,7 @@ those, and a hash copied into a doc is a fact with two homes.
 | 0 | ADR 0055 + the theme: game tokens become the studio's stylesheet; landing page wears it; the drift-guard test exists | ✅ |
 | 1 | The shared chrome (widgets + one keyboard map + `Player`), proven by rebuilding the anim editor on it | ✅ |
 | 2 | The clip viewer joins the same chrome; the last legacy stylesheet dies | ✅ |
-| 3 | The loop gets shorter: URL place-keeping, subject filters and stepping in both tools, the key editor's sweep pass | ☐ |
+| 3 | The loop gets shorter: URL place-keeping, subject filters and stepping in both tools, the key editor's sweep pass | ✅ |
 | 4 | Closeout: dead code swept, docs graduated, STATUS/PLAN updated, the human look pass | ☐ |
 
 Build them **in order** — each phase stands on the one before. Every phase

@@ -5,6 +5,7 @@ import { retargetToDoll, emptyPose } from '../../../content/clips/retarget'
 import { loadBank, hasSurvey, restPose, type BankEntry } from './bank'
 import { buildSkeleton } from './skeleton'
 import { buildDollPreview } from './doll-preview'
+import { bool, num, read as readUrl, str, write } from '../shared/url'
 import {
   KEY_HINT,
   bindKeys,
@@ -79,14 +80,17 @@ view.scene.add(doll.root)
 /** The commanded pose, reused every frame — the retarget writes into it. */
 const dollPose = emptyPose()
 
+/** Where the last page load left off — see `../shared/url.ts` for why. */
+const boot = readUrl()
+
 let current: BankEntry = bank.find((b) => b.shipped) ?? bank[0]!
 let frame = 0
 let playing = true
-let speed = 1
-let looping = true
-let applyRoot = false
-let showRest = false
-let needle = ''
+let speed = num(boot, 'speed', 1)
+let looping = bool(boot, 'loop', true)
+let applyRoot = bool(boot, 'root', false)
+let showRest = bool(boot, 'rest', false)
+let needle = str(boot, 'filter', '')
 
 /** Reused across every bone every frame — this runs at 60 Hz over ~22 bones. */
 const q: Q4 = [0, 0, 0, 1]
@@ -165,6 +169,7 @@ const rootBtn = button(
     title:
       "Apply the clip's root channel (hips facing/lean). Off by default: the SIM owns facing, so this is never automatic (ADR 0004)",
     toggle: true,
+    on: applyRoot,
   },
 )
 
@@ -173,13 +178,18 @@ const restBtn = button(
   (on) => {
     showRest = on
   },
-  { title: 'Show the rest pose instead of the clip — what every track value is stated relative to', toggle: true },
+  {
+    title: 'Show the rest pose instead of the clip — what every track value is stated relative to',
+    toggle: true,
+    on: showRest,
+  },
 )
 
 const filter = filterField('filter…', (v) => {
   needle = v
   fillList()
 })
+filter.value = needle
 
 chrome(
   toolbar(
@@ -300,8 +310,13 @@ const fields = (): Field[] => {
   return out
 }
 
-select(current.name)
 fillList()
+// A `?clip=` from the URL wins over the bank's own first shipped entry, so a
+// reload after a bake or a retarget edit lands on the clip being judged.
+const wanted = str(boot, 'clip', '')
+select(bank.some((b) => b.name === wanted) ? wanted : current.name)
+frame = Math.max(0, Math.min(current.clip.frames - 1, num(boot, 'f', 0)))
+if (frame > 0) playing = false
 
 ;(globalThis as unknown as { clipStudio: unknown }).clipStudio = { bank, skel, view, orbit }
 
@@ -329,6 +344,15 @@ const tick = (now: number): void => {
   pose()
   orbit.place()
   read.draw(fields())
+  write({
+    clip: current.name,
+    f: Math.round(frame),
+    filter: needle,
+    speed: speed === 1 ? undefined : speed,
+    loop: looping ? undefined : '0',
+    root: applyRoot,
+    rest: showRest,
+  })
   view.render()
   requestAnimationFrame(tick)
 }

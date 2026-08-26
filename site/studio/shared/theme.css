@@ -530,6 +530,19 @@ kbd {
   gap: var(--s1);
 }
 
+/* A field name that is also the drag handle for sweeping its value. The
+   cursor is the whole affordance — an icon beside 13 captions per row would
+   be more ornament than the rows themselves. */
+.sweep {
+  cursor: ew-resize;
+  user-select: none;
+  touch-action: none;
+}
+
+.sweep:hover {
+  color: var(--ink);
+}
+
 .panel-row input {
   width: 5.2rem;
 }
