@@ -56,22 +56,6 @@ import { TICK_RATE } from '@schizo/engine'
 // ---------------------------------------------------------------------------
 
 /**
- * WHERE THE HANDS POINT. Phase is 0…1 around one turn, and these are the four
- * quarters — midnight at 0, so the number reads like a clock face and a stop
- * table sorts into the order you'd say it out loud.
- *
- * Exported because the settings row and the tests both name hours, and two
- * spellings of "noon is halfway" is exactly the drift that makes a scrub
- * control disagree with the sky it scrubs.
- */
-export const HOUR = {
-  midnight: 0,
-  dawn: 0.25,
-  noon: 0.5,
-  dusk: 0.75,
-} as const
-
-/**
  * Seconds of SIM time for one full turn of a cycling mood.
  *
  * Ten minutes, which is a compromise with its thumb on the scale: a real day
@@ -253,9 +237,9 @@ export interface Look {
    * It reads like `dustDensity` and for the same physical reason: a HIGH light
    * throws its shafts straight down where nothing crosses them, and a LOW one
    * rakes them through every building on the plaza. So this tracks elevation,
-   * not mood — `NOON` is nearly off at 0.2 while `DUSK` and `DAWN` carry the
-   * most in the file, and `ashfall` cuts it to almost nothing because a deck
-   * that thick has no direction left to cast from.
+   * not mood — `NOON` is nearly off at 0.2 while the low-sun looks
+   * (`goldenhour`, dusk, dawn) carry the most, and `ashfall` cuts it to almost
+   * nothing because a deck that thick has no direction left to cast from.
    *
    * The tier still decides whether the pass exists (it needs a shadow map to
    * march); this only says how much of it a look wants.
@@ -807,7 +791,7 @@ const LATE_NIGHT = look({
  * picture: both an orange soup with the horde silhouetted in it, and a day
  * whose two ends are indistinguishable has a cycle nobody can feel turning.
  * So the light here is PALE (0xffd0a8, not 0xffb37a), the horizon is dusty
- * rather than incandescent, saturation sits at 0.72 — the second lowest in the
+ * rather than incandescent, saturation sits at 0.72 — among the lowest in the
  * table — and the mist is thin enough that the plaza stays cold and legible
  * with the warmth confined to the band. Light ARRIVING, thin and without heat
  * in it yet. `DUSK` keeps the fire.
@@ -1083,7 +1067,7 @@ const NEON = look({
 /**
  * BLACKOUT. The floor of what this engine can show and still be playable.
  *
- * `fillI` at 0.13 is well under half of `NIGHT`'s, which is the whole mood: the
+ * `fillI` at 0.13 against the night's 0.22 is the whole mood: the
  * hemisphere fill is the floor of what is visible with NO lights, so cutting it
  * is what makes the truck's headlights stop being decoration and start being
  * the only way to see the road. `shafts` at 2.2 is the highest in the file for

@@ -239,11 +239,11 @@ export function dustCount(density: number): number {
  * never draws cannot see it. It is the reason `resize` clamps below AND the
  * reason `site/test/mood.test.ts` refuses a mood that authors past this.
  *
- * 3 rather than 2, and the difference is the point: `ashfall` multiplies the
- * day's own `dustDensity` rather than replacing it, so it peaks at 1.7 × 1.2 =
- * 2.04 at the dawn stop — a ceiling of 2 was already breached by the first mood
- * that used the field, which is precisely how much room a derived mood needs
- * that a hand-authored one does not. 3 leaves headroom for the next one.
+ * 3 rather than 2, and the difference is the point: `ashfall` MULTIPLIES the
+ * day's own `dustDensity` rather than replacing it, so its peak is the product
+ * of two numbers that move independently — it already clears 2 at the dawn
+ * stop. That is how much room a derived mood needs and a hand-authored one does
+ * not. `mood.test.ts` is the authority on the actual peak; this is the headroom.
  *
  * It costs 20 bytes per extra instance of buffer that is allocated once and
  * usually not drawn — a few hundred KB for a class of bug that cannot be seen

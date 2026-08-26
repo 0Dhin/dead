@@ -263,6 +263,55 @@ function todScrub(): number | null {
  * a radial bias would be pulling toward a point nobody is looking at, and the
  * shafts should just be the shafts.
  */
+/**
+ * THE SHADOW BIAS, AND WHY IT HAD TO BECOME A DERIVATION.
+ *
+ * `defaultLights` builds the shadow box and a fixed `normalBias = 0.04`,
+ * documented as "~a texel". That was measured against the
+ * 4096 map it sits beside — but every tier below the top resizes the map, and a
+ * bias in world units does not resize with it. What the four tiers actually got
+ * was 0.46 texels at LOW, 0.91 at MEDIUM, 1.82 at HIGH: too little where acne
+ * starts, too much where peter-panning does, correct in one place by accident.
+ *
+ * ── WHY IT STARTED MATTERING NOW ──
+ *
+ * `normalBias` slides a shadow along the ground by `bias / tan(elevation)`, and
+ * before the day/night cycle this world had exactly ONE key elevation: 48.9°,
+ * the moon's. That is 3.5 cm — genuinely invisible at this scale, exactly as
+ * the note beside it says.
+ *
+ * The cycle made elevation a variable, and `MIN_ELEVATION` puts its floor at
+ * 14° — which dawn, dusk and `goldenhour` all sit on, because a raking light is
+ * the entire point of those looks. At 15° the same 0.04 slides the shadow
+ * **14.9 cm**. On a zombie that is nothing. On a 40 cm gun held in the air it is
+ * a third of the object, with no ground contact anywhere near it to anchor the
+ * eye — which is why a HELD or HOLSTERED weapon shows it and one lying on the
+ * floor does not.
+ *
+ * ── ONE TEXEL, CAPPED — and the cap is the careful half ──
+ *
+ * A texel is what acne cares about, so that is the derivation. But acne and
+ * peter-panning pull opposite ways and a coarse map cannot have both: one texel
+ * at LOW is 8.8 cm of bias, which would slide a shadow 33 cm at a raking sun —
+ * trading a reported bug for a worse unreported one, on the tier least able to
+ * show me it happened.
+ *
+ * So the derivation only ever LOWERS it. 0.04 is the value that has shipped on
+ * every tier without acne, which makes it a known-good ceiling rather than a
+ * guess; where the map is fine enough that one texel is smaller than that, the
+ * finer number is taken and nothing else moves:
+ *
+ *   LOW 1024  → 0.04   (unchanged — 8.8 cm/texel cannot afford less)
+ *   MEDIUM    → 0.04   (unchanged — the tier the look was tuned in)
+ *   HIGH 4096 → 0.022  (one texel, and half the slip)
+ *
+ * What it cannot do is make a low sun stop being a low sun: ~8 cm remains at
+ * 15° on HIGH. That is shadow mapping, not a bug — the remaining lever would be
+ * raising `MIN_ELEVATION`, and a raking light is the whole point of the looks
+ * that sit on it.
+ */
+const SHADOW_BIAS_MAX = 0.04
+
 const SUN_PROBE_DIST = 1000
 const SUN_PROBE_FADE = -0.2
 
@@ -447,7 +496,24 @@ export function environment(view: View): Environment {
     // one. A preset change is a menu click; nothing here is on a gameplay
     // path.
     env.sun.castShadow = q.shadowMap > 0
-    if (q.shadowMap > 0) env.sun.shadow.mapSize.set(q.shadowMap, q.shadowMap)
+    if (q.shadowMap > 0) {
+      env.sun.shadow.mapSize.set(q.shadowMap, q.shadowMap)
+      // …AND THE BIAS WITH IT. `defaultLights` sets `normalBias = 0.04` and
+      // describes it as "pushes each sample ~a texel along the surface
+      // normal" — which was true of the map size it was written beside (4096)
+      // and of nothing else. The tier ladder moves the map and the bias is a
+      // fixed WORLD distance, so the claim silently stopped holding on three
+      // of the four tiers: 0.46 texels at LOW (under-biased, which is acne)
+      // and 1.82 at HIGH (over-biased, which is peter-panning).
+      //
+      // Derived, so "about one texel" is true everywhere. See
+      // `SHADOW_BIAS_TEXELS` for why the displacement this causes stopped
+      // being invisible.
+      // The box is ASKED FOR, not restated: `defaultLights` owns ±45 m, and a
+      // second copy of that number here would go quietly wrong the day it moved.
+      const box = env.sun.shadow.camera.right - env.sun.shadow.camera.left
+      env.sun.shadow.normalBias = Math.min(box / q.shadowMap, SHADOW_BIAS_MAX)
+    }
 
     // The cheapest lever in the table, and the one a laptop panel pretending
     // to be a 4K display needs most. Applied here rather than in `applyPost`

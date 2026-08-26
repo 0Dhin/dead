@@ -1820,6 +1820,35 @@ export class AvatarSync {
       // own so `cullTo` has somewhere to write each frame.
       m.boundingSphere = new THREE.Sphere(new THREE.Vector3(), inst.cullR)
       m.frustumCulled = true
+      /**
+       * AN AVATAR CASTS A SHADOW. It did not, and nothing said so.
+       *
+       * `Object3D.castShadow` defaults to false, and this backend never set it
+       * — so with the shipped default (Bodies: Avatars) NO CHARACTER IN THE
+       * GAME cast a shadow, the player included. Everything else did: the prim
+       * pools set it, so the world, the truck and every dropped weapon threw
+       * one onto a plaza where nobody standing on it threw anything.
+       *
+       * It surfaced as a WEAPON bug, which is why it survived this long. A held
+       * or holstered gun is a prim entity riding a pawn, so its shadow was the
+       * only one anywhere near a character — a small gun-shaped mark on the
+       * ground beside a person who cast nothing. That reads as the gun's shadow
+       * being in the wrong place, and it is the one part of it that was always
+       * right.
+       *
+       * THE CROWD TIER STAYS OFF, and its reason does not apply here.
+       * `avatar-crowd.ts` skins in a `positionNode` override and notes that the
+       * depth pass may ignore it and "cast one giant unskinned blob at the
+       * origin". This path has no such override — it is three's own skinning on
+       * an ordinary `SkinnedMesh`, which the depth material skins the same way
+       * it draws. Different backend, different answer.
+       *
+       * Priced: the hero budget is `AVATAR_MAX` (32), so this is at most 32
+       * skinned meshes added to the depth pass, and in the common case one
+       * player plus whatever is close enough to matter. Measured — see STATUS.
+       */
+      m.castShadow = true
+      m.receiveShadow = true
       inst.skins.push(m)
     })
 

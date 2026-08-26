@@ -5,44 +5,24 @@ import { godrays } from 'three/addons/tsl/display/GodraysNode.js'
 import type { View } from '@schizo/client'
 
 /**
- * GOD RAYS — shafts of the KEY LIGHT itself, which is the one thing the
- * volumetric raymarch next door structurally cannot do.
+ * GOD RAYS — shafts of the KEY LIGHT, which is the one thing the volumetric
+ * raymarch next door structurally cannot do.
  *
- * `volumetric.view.ts` puts light in the air for every SpotLight in the scene:
- * headlights, lamps, the beam a zombie cuts a shadow out of. It has a stated
- * blind spot, and the note there names it — three's `VolumetricLightingModel`
- * skips any light with no `distance`, and a `DirectionalLight` has none. So the
- * sun and the moon, the two brightest things in this world, have never put a
- * single shaft in the air.
+ * `volumetric.view.ts` lights the air for every SpotLight (headlights, lamps)
+ * and states its own blind spot: three's `VolumetricLightingModel` skips any
+ * light with no `distance`, and a `DirectionalLight` has none. So the sun and
+ * the moon put nothing in the air. The two modules are complements — the same
+ * note that rules `GodraysNode` out for the lamps is what makes it right for
+ * the one light that is not local.
  *
- * That gap is exactly what three's own `GodraysNode` covers, and the two
- * modules are complements rather than alternatives — the same comment that
- * rules `GodraysNode` out for the lamps ("branches on isPointLight/
- * isDirectionalLight only") is what makes it right here. One of them does every
- * local light; this one does the one light that is not local.
+ * SHADOW-MARCHED, NOT SCREEN-SPACE, which decides where it works: the shafts
+ * are cast by the geometry actually blocking the light, so they are there
+ * whether or not the sun is on screen. The limit that follows is that they
+ * exist only where the shadow map does — `defaultLights`' box, the same edge
+ * the shadows themselves stop at.
  *
- * ── IT IS SHADOW-MARCHED, NOT SCREEN-SPACE ──
- *
- * Worth knowing because it decides where the effect works. The classic god-ray
- * is a radial blur from the sun's screen position, which needs the sun to be ON
- * SCREEN and produces nothing when it is not. This one marches the light's own
- * SHADOW MAP, so the shafts are cast by the real geometry that is really
- * blocking the real sun, and they are there whether or not you are looking at
- * it. Turn your back on a low sun and the warehouse still throws bars across
- * the plaza in front of you.
- *
- * The consequence, and the limit to know before widening anything: the shafts
- * exist only where the shadow map does. `defaultLights` gives the key a ±45 m
- * orthographic box centred on the origin, so the effect covers the plaza and
- * stops at the car park. That is the same box the shadows themselves stop at,
- * so nothing disagrees — it is simply the edge of where this world casts.
- *
- * ── WHY IT IS A TIER LEVER ──
- *
- * It marches, and it needs a shadow map to march. A tier with `shadowMap: 0`
- * has no map to sample, so this cannot be a mood field that a player might
- * switch on at OFF — the mood scales its DENSITY and the tier decides whether
- * it exists at all, which is the same division of labour `dustDensity` uses.
+ * A TIER LEVER because it needs a shadow map to march: the tier decides whether
+ * the pass exists, the mood scales it. Same division of labour as `dustDensity`.
  */
 
 /**
@@ -132,24 +112,19 @@ const GODRAY_RADIAL_SPAN = 0.8
  * reference anywhere in it to the light's colour or its intensity. Added
  * straight into the scene that means two things that are both wrong here:
  *
- *  · Shafts come out WHITE. Over a blue-black night that does not read as
- *    moonlight in the air, it reads as the picture being washed out — which is
- *    exactly what it did on the first look, grey sky and blown stars.
- *  · A 0.34-intensity moon throws the same shafts as a 2.2 noon sun, because
- *    nothing in the pass knows the difference.
+ *  · Shafts come out WHITE, which over a blue-black night reads as the picture
+ *    being washed out rather than as moonlight in the air.
+ *  · A 0.34-intensity moon throws the same shafts as a 2.2 noon sun.
  *
  * So the output is multiplied by a tint this module owns: the luminary's own
- * colour, scaled by the mood's `godRays`. The shafts are then the same colour
- * as the light casting them, by construction rather than by two palettes being
- * kept in agreement — the same coupling the mist's inscattering already uses.
+ * colour, scaled by the mood's `godRays`. Shafts are then the colour of the
+ * light casting them by construction — the same coupling the mist's
+ * inscattering already uses.
  *
- * The gain is what turns an authored 0…1.3 into linear light. It went 0.16 →
- * 0.3 together with `GODRAY_SHAPE`, and the two are one decision rather than
- * two: the curve throws away most of the effect's energy — specifically the
- * ambient half of it — so the peaks have to come up or the whole thing just
- * gets dimmer. Roughly four times the peak brightness for about the same total
- * light in the frame, which IS the change in one sentence: the same energy,
- * spent on beams instead of on fog.
+ * The gain turns an authored 0…1.75 into linear light, and it is set high
+ * BECAUSE of `GODRAY_SHAPE`: the curve throws away the ambient half of the
+ * effect, so the peaks come up to compensate. Tune the two together or the
+ * whole thing just gets dimmer.
  */
 const GODRAY_GAIN = 0.3
 

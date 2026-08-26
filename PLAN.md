@@ -262,7 +262,7 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       left is the DESIGN question, not the plumbing — which waves get which
       mood, and whether a wave's mood outranks the player's Mood row or only
       overrides it for the wave's duration.
-      → ADR 0054's postscript
+      → ADR 0054
 - [ ] **The soundscape is mood-blind.** The ambience beds are wave-driven;
       `ashfall` ought to muffle the world and `blackout` ought to empty it.
       Wants either per-mood assets or a filter/gain node on the bed — a
@@ -276,6 +276,24 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       aberration and 1.5× dust. Two HIGH samples (45.6, 34.3 ms) were discarded
       as transient spikes — the closing anchor proves the adapter was healthy
       through the run, which is exactly what the anchor is for.
+- [x] **Gun shadows in the wrong place** — DONE, and it was not the guns: NO
+      CHARACTER cast a shadow with Avatars on (`castShadow` defaults false and
+      `avatar.ts` never set it), so a held gun's shadow was the only mark near
+      a person who cast none. Fixed in the hero avatar path; the crowd tier
+      stays off (its `positionNode` skinning is the documented hazard). ~0.5 ms
+      at HIGH with 100 bodies. ADR 0054, trap 4.
+- [ ] **Look at the residual shadow slip at a raking sun.** Separate, real, and
+      unverified by eye: `normalBias` was a fixed world distance while the tier
+      ladder resizes the map, so HIGH was biased 1.82 texels. Now derived and
+      capped, halving HIGH's peter-panning (14.9 → 8.2 cm at 15°). If shadows
+      still read detached at dawn/dusk/golden hour, the next lever is
+      `MIN_ELEVATION`, not more bias.
+- [ ] **Judge `bloodmoon` and `neon` after the retune.** Both were reported as
+      wrong (blood too harsh, neon disliked) and both were rebuilt rather than
+      nudged — blood gained a cool shade side because a red key under a red dome
+      has no tonal opposition anywhere, neon was rebuilt around magenta-vs-cyan
+      with a much darker dome. Retuned on screen, but not by the person who
+      reported them.
 - [ ] **Measure god rays on a second machine.** They are HIGH-only on one
       sitting's evidence (~0.3 ms, inside a 0.7 ms spread — a bound, not a
       number). If a second GPU agrees they belong in MEDIUM, where the look was

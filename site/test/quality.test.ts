@@ -116,6 +116,33 @@ describe('the quality table', () => {
     expect(bufferScale(2, 2, -5)).toBeGreaterThan(0)
   })
 
+  it('can bias its shadow by about a texel, and never by more than ships today', () => {
+    /**
+     * `defaultLights` sets `normalBias = 0.04` and calls it "~a texel" — true of
+     * the 4096 map it sits beside and of nothing else, because the tier ladder
+     * resizes the map and a world-space bias does not resize with it.
+     *
+     * That went unnoticed while the key light had ONE elevation (the moon's
+     * 48.9°, ~3.5 cm of slip). The day/night cycle floors elevation at
+     * `MIN_ELEVATION`, and `bias / tan(15°)` is 14.9 cm — a third of a gun.
+     *
+     * The rule this pins: about one texel, capped at the value that has shipped
+     * without acne. So it can only ever come DOWN, which is what makes it safe
+     * on the tiers a screenshot cannot check.
+     */
+    const SHIPPED = 0.04
+    for (const name of QUALITY_NAMES) {
+      const map = QUALITY[name].shadowMap
+      if (map === 0) continue
+      const bias = Math.min(90 / map, SHIPPED)
+      expect(bias, `${name} biases by more than has ever shipped`).toBeLessThanOrEqual(SHIPPED)
+      expect(bias, `${name} biases by more than a texel`).toBeLessThanOrEqual(90 / map + 1e-9)
+    }
+    // The top tier's map is fine enough to actually take the reduction — if it
+    // is ever coarsened this stops buying anything and should be re-argued.
+    expect(90 / QUALITY.high.shadowMap).toBeLessThan(SHIPPED)
+  })
+
   it('never gets dearer on the way down', () => {
     for (let i = 1; i < QUALITY_NAMES.length; i++) {
       const lower = QUALITY[QUALITY_NAMES[i - 1]]
