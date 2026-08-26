@@ -5,6 +5,25 @@ import { retargetToDoll, emptyPose } from '../../../content/clips/retarget'
 import { loadBank, hasSurvey, restPose, type BankEntry } from './bank'
 import { buildSkeleton } from './skeleton'
 import { buildDollPreview } from './doll-preview'
+import {
+  KEY_HINT,
+  bindKeys,
+  button,
+  chrome,
+  filterField,
+  hint,
+  homeLink,
+  pick,
+  readout,
+  sep,
+  spacer,
+  tag,
+  timeline,
+  toolbar,
+  transport as transportCluster,
+  type Field,
+  type Player,
+} from '../shared/chrome'
 
 /**
  * THE CLIP VIEWER — the RAW lane (docs/animation-scale.md, the bake's first
@@ -18,6 +37,12 @@ import { buildDollPreview } from './doll-preview'
  * that means two different things depending on a mode flag, and a stage that
  * spawns a pawn nobody is looking at.
  *
+ * That difference survives ADR 0055 intact: what the two tools now share is
+ * the CHROME and the `Player` contract, not the model underneath. This file
+ * still advances a frame counter against a clip's own duration; the anim
+ * editor still replays a physics world. The keyboard and the widgets simply
+ * stopped being written twice.
+ *
  * Keeping them apart also keeps this tool at ZERO risk to the goldens.
  * `golden-parity` sweeps `SCENARIOS` by filter rather than by name, so every
  * scenario added anywhere is swept into it; this tool adds none.
@@ -28,8 +53,6 @@ import { buildDollPreview } from './doll-preview'
  * retargeted pose looks wrong, the question is always whether the mapping is
  * wrong or the clip is, and only a side-by-side answers it.
  */
-
-const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
 
 const view = await bootView()
 const orbit = new Orbit(view.renderer.domElement, view.camera)
@@ -56,16 +79,6 @@ view.scene.add(doll.root)
 /** The commanded pose, reused every frame — the retarget writes into it. */
 const dollPose = emptyPose()
 
-const clipSel = $<HTMLSelectElement>('clip')
-const filterEl = $<HTMLInputElement>('filter')
-const scrub = $<HTMLInputElement>('scrub')
-const readEl = $('read')
-const badgeEl = $('badge')
-const playBtn = $('play')
-const loopBtn = $('loop')
-const rootBtn = $('root')
-const restBtn = $('restBtn')
-
 let current: BankEntry = bank.find((b) => b.shipped) ?? bank[0]!
 let frame = 0
 let playing = true
@@ -73,35 +86,138 @@ let speed = 1
 let looping = true
 let applyRoot = false
 let showRest = false
+let needle = ''
 
 /** Reused across every bone every frame — this runs at 60 Hz over ~22 bones. */
 const q: Q4 = [0, 0, 0, 1]
 
+/**
+ * The frame counter, as the chrome's contract.
+ *
+ * `pos`/`length` are FRAMES here where the anim editor's are ticks — which is
+ * exactly the difference the `Player` interface is built not to care about.
+ */
+const player: Player = {
+  get playing() {
+    return playing
+  },
+  set playing(v: boolean) {
+    playing = v
+  },
+  toggle() {
+    playing = !playing
+  },
+  pause() {
+    playing = false
+  },
+  step(d) {
+    playing = false
+    // Round first: `frame` carries a fraction while playing (it advances by
+    // dt·fps), and stepping from 12.7 to 13.7 would land the tool between two
+    // keys while claiming to be on one.
+    frame = Math.max(0, Math.min(current.clip.frames - 1, Math.round(frame) + d))
+  },
+  seek(pos) {
+    playing = false
+    frame = Math.max(0, Math.min(current.clip.frames - 1, pos))
+  },
+  get pos() {
+    return frame
+  },
+  get length() {
+    return current.clip.frames - 1
+  },
+  get speed() {
+    return speed
+  },
+  set speed(v: number) {
+    speed = v
+  },
+  get loop() {
+    return looping
+  },
+  set loop(v: boolean) {
+    looping = v
+  },
+  /** Step through the list as SHOWN, so ↑/↓ agrees with the filter. */
+  subject(d) {
+    const shown = clipPick.values
+    const i = shown.indexOf(current.name)
+    const next = shown[(i + d + shown.length) % shown.length]
+    if (next !== undefined) select(next)
+  },
+}
+
+// --- The chrome -----------------------------------------------------------
+
+const clipPick = pick('Clip', (name) => select(name))
+const badge = tag('shipped', true)
+const bar = timeline((pos) => player.seek(pos))
+const cluster = transportCluster(player, { ends: false })
+const read = readout()
+
+const rootBtn = button(
+  'root',
+  (on) => {
+    applyRoot = on
+  },
+  {
+    title:
+      "Apply the clip's root channel (hips facing/lean). Off by default: the SIM owns facing, so this is never automatic (ADR 0004)",
+    toggle: true,
+  },
+)
+
+const restBtn = button(
+  'rest',
+  (on) => {
+    showRest = on
+  },
+  { title: 'Show the rest pose instead of the clip — what every track value is stated relative to', toggle: true },
+)
+
+const filter = filterField('filter…', (v) => {
+  needle = v
+  fillList()
+})
+
+chrome(
+  toolbar(
+    homeLink(),
+    filter,
+    clipPick.node,
+    badge,
+    sep(),
+    ...cluster.nodes,
+    sep(),
+    rootBtn.node,
+    restBtn.node,
+    spacer(),
+    hint('drag to orbit · wheel to zoom', ...KEY_HINT),
+  ),
+  toolbar(bar.node),
+  read.node,
+)
+
+bindKeys(player)
+
 // --- The clip list. Grouped, because 116 in one flat list is not a list
 // anyone can think with, and filtered, because naming the one you want beats
 // scrolling to it.
-const fillList = (): void => {
-  const needle = filterEl.value.trim().toLowerCase()
+function fillList(): void {
   const shown = bank.filter((b) => needle === '' || b.name.toLowerCase().includes(needle))
-  clipSel.innerHTML = ''
-  let group = ''
-  let og: HTMLOptGroupElement | null = null
-  for (const b of shown) {
-    if (b.group !== group) {
-      group = b.group
-      og = document.createElement('optgroup')
-      og.label = group
-      clipSel.appendChild(og)
-    }
-    const o = document.createElement('option')
-    o.value = b.name
-    // A tick marks the clips the GAME can use today. The survey exists to make
-    // "we have this" and "we could have this" visibly different things.
-    o.textContent = `${b.shipped ? '✓ ' : '  '}${b.name}  ${b.clip.frames}f  ${b.clip.duration.toFixed(2)}s`
-    og!.appendChild(o)
-  }
-  if (shown.length > 0 && !shown.some((b) => b.name === current.name)) select(shown[0]!.name)
-  clipSel.value = current.name
+  const chosen = clipPick.set(
+    shown.map((b) => ({
+      value: b.name,
+      group: b.group,
+      // A tick marks the clips the GAME can use today. The survey exists to
+      // make "we have this" and "we could have this" visibly different.
+      label: `${b.shipped ? '✓ ' : '  '}${b.name}  ${b.clip.frames}f  ${b.clip.duration.toFixed(2)}s`,
+    })),
+  )
+  // The pick does not fire its own onChange (see chrome.ts): if filtering
+  // pushed the current clip out of the list, adopt what it fell back to.
+  if (chosen !== '' && chosen !== current.name) select(chosen)
 }
 
 function select(name: string): void {
@@ -109,19 +225,11 @@ function select(name: string): void {
   if (!next) return
   current = next
   frame = 0
-  scrub.max = String(current.clip.frames - 1)
-  clipSel.value = name
-  badgeEl.innerHTML = current.shipped
-    ? '<span class="tag ship">shipped</span>'
-    : '<span class="tag survey">survey only</span>'
-}
-
-/** Step through the list as SHOWN, so ↑/↓ agrees with the filter. */
-const stepClip = (dir: number): void => {
-  const shown = [...clipSel.querySelectorAll('option')].map((o) => o.value)
-  const i = shown.indexOf(current.name)
-  const next = shown[(i + dir + shown.length) % shown.length]
-  if (next !== undefined) select(next)
+  clipPick.value = name
+  badge.textContent = next.shipped ? 'shipped' : 'survey only'
+  // Ink and weight, never a hue: a green "shipped" beside an amber "survey"
+  // would be two accents fighting the one colour the palette protects.
+  badge.className = next.shipped ? 'tag on' : 'tag'
 }
 
 // --- The pose. Every bone every frame: the clip's value if it animates that
@@ -164,79 +272,33 @@ const restAsClip: Clip = {
   ),
 }
 
-const readout = (): void => {
+const fields = (): Field[] => {
   const c = current.clip
-  const bones = clipBones(c).length
-  const bits = [
-    `frame <b>${Math.round(frame)}</b>/${c.frames - 1}`,
-    `t <b>${((frame / Math.max(1, c.frames - 1)) * c.duration).toFixed(2)}</b>s`,
-    `bones <b>${bones}</b>`,
-    `root <b>${c.root ? (applyRoot ? 'on' : 'off') : '—'}</b>`,
-  ]
-  bits.push('<b>left</b> source skeleton (raw)', '<b>right</b> doll (commanded)')
   const over = doll.overLimit()
-  // Names the joints the doll physically cannot reach, so a pose that looks
-  // extreme can be read as "the clip asks for more than a body has" rather
-  // than as a broken retarget.
-  bits.push(
+  const out: Field[] = [
+    { label: 'frame', value: `${Math.round(frame)} / ${c.frames - 1}` },
+    { label: 't', value: `${((frame / Math.max(1, c.frames - 1)) * c.duration).toFixed(2)}s` },
+    { label: 'bones', value: String(clipBones(c).length) },
+    { label: 'root', value: c.root ? (applyRoot ? 'on' : 'off') : '—' },
+    { label: 'left', value: 'source (raw)' },
+    { label: 'right', value: 'doll (commanded)' },
+    // Names the joints the doll physically cannot reach, so a pose that looks
+    // extreme can be read as "the clip asks for more than a body has" rather
+    // than as a broken retarget. THREAT, because it is the one thing on
+    // screen that means something is wrong.
     over.length === 0
-      ? 'limits <b>ok</b>'
-      : `<b style="color:#d4553f">${over.length} joint${over.length > 1 ? 's' : ''} past the cone</b> — ${over.join(' ')}`,
-  )
-  if (showRest) bits.push('<b>REST</b> — the right side must read as the doll\'s own rest pose')
-  bits.push(
-    hasSurvey
-      ? `bank <b>${bank.length}</b> (survey loaded)`
-      : `bank <b>${bank.length}</b> shipped — CLIP_BAKE_SURVEY=1 for all 116`,
-  )
-  readEl.innerHTML = bits.join('<span class="sep"></span>')
+      ? { label: 'limits', value: 'ok' }
+      : { label: `${over.length} past the cone`, value: over.join(' '), warn: true },
+    {
+      label: 'bank',
+      value: hasSurvey ? `${bank.length} (survey)` : `${bank.length} shipped · CLIP_BAKE_SURVEY=1 for all 116`,
+    },
+  ]
+  if (showRest) {
+    out.push({ label: 'rest', value: "the right side must read as the doll's own rest" })
+  }
+  return out
 }
-
-// --- Wiring
-const pause = (): void => { playing = false; playBtn.textContent = '▶' }
-const stepFrame = (d: number): void => {
-  pause()
-  // Round first: `frame` carries a fraction while playing (it advances by
-  // dt·fps), and stepping from 12.7 to 13.7 would land the tool between two
-  // keys while claiming to be on one.
-  frame = Math.max(0, Math.min(current.clip.frames - 1, Math.round(frame) + d))
-}
-
-clipSel.addEventListener('change', () => select(clipSel.value))
-filterEl.addEventListener('input', fillList)
-$('prevClip').addEventListener('click', () => stepClip(-1))
-$('nextClip').addEventListener('click', () => stepClip(1))
-scrub.addEventListener('input', () => { pause(); frame = Number(scrub.value) })
-playBtn.addEventListener('click', () => {
-  playing = !playing
-  playBtn.textContent = playing ? '⏸' : '▶'
-})
-$('prev').addEventListener('click', () => stepFrame(-1))
-$('next').addEventListener('click', () => stepFrame(1))
-$<HTMLSelectElement>('speed').addEventListener('change', (e) => {
-  speed = Number((e.target as HTMLSelectElement).value)
-})
-loopBtn.addEventListener('click', () => {
-  looping = !looping
-  loopBtn.classList.toggle('on', looping)
-})
-rootBtn.addEventListener('click', () => {
-  applyRoot = !applyRoot
-  rootBtn.classList.toggle('on', applyRoot)
-})
-restBtn.addEventListener('click', () => {
-  showRest = !showRest
-  restBtn.classList.toggle('on', showRest)
-})
-addEventListener('keydown', (e) => {
-  if (e.target === filterEl) return // typing a filter, not driving the tool
-  if (e.key === ' ') { e.preventDefault(); playBtn.click() }
-  else if (e.key === 'ArrowLeft') { e.preventDefault(); stepFrame(-1) }
-  else if (e.key === 'ArrowRight') { e.preventDefault(); stepFrame(1) }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); stepClip(-1) }
-  else if (e.key === 'ArrowDown') { e.preventDefault(); stepClip(1) }
-  else if (e.key === 'Home') { e.preventDefault(); pause(); frame = 0 }
-})
 
 select(current.name)
 fillList()
@@ -256,13 +318,17 @@ const tick = (now: number): void => {
     frame += dt * fps * speed
     if (frame >= c.frames - 1) {
       if (looping) frame -= c.frames - 1
-      else { frame = c.frames - 1; pause() }
+      else {
+        frame = c.frames - 1
+        playing = false
+      }
     }
   }
-  scrub.value = String(Math.round(frame))
+  cluster.sync()
+  bar.draw(frame, current.clip.frames - 1)
   pose()
   orbit.place()
-  readout()
+  read.draw(fields())
   view.render()
   requestAnimationFrame(tick)
 }

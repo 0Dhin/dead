@@ -3,66 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>dead — clip viewer</title>
-    <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #0c0f12;
-        font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: #cfd6dc; }
-      canvas { display: block; }
-
-      #ui { position: fixed; inset: auto 0 0 0; background: #12171bee; border-top: 1px solid #263038;
-        padding: 8px 12px 10px; display: grid; gap: 8px; backdrop-filter: blur(6px); }
-      .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-      button, select, input[type="text"] { background: #1b2228; color: #cfd6dc; border: 1px solid #2e3942;
-        border-radius: 4px; padding: 4px 9px; font: inherit; cursor: pointer; }
-      button:hover, select:hover { background: #232c33; border-color: #3d4a55; }
-      button.on { background: #2b4a5e; border-color: #4b7c93; }
-      input[type="text"] { cursor: text; width: 9rem; }
-      #clip { max-width: 22rem; }
-      #bar { position: relative; flex: 1; height: 26px; min-width: 260px; }
-      #scrub { width: 100%; margin: 0; height: 26px; }
-      #home { color: #8c9aa5; text-decoration: none; padding: 4px 6px; }
-      #home:hover { color: #cfd6dc; }
-      #read { display: flex; gap: 14px; flex-wrap: wrap; color: #8c9aa5; }
-      #read b { color: #cfd6dc; font-weight: 600; }
-      .sep { width: 1px; height: 18px; background: #2e3942; }
-      kbd { background: #1b2228; border: 1px solid #2e3942; border-bottom-width: 2px;
-        border-radius: 3px; padding: 0 4px; color: #97a4ae; }
-      #hint { color: #6b7882; }
-      .tag { font-size: 10px; padding: 1px 5px; border-radius: 3px; border: 1px solid #2e3942; color: #8c9aa5; }
-      .tag.ship { color: #9ad07f; border-color: #3c5c34; }
-      .tag.survey { color: #e8b563; border-color: #5c4a2a; }
-    </style>
+    <title>dead — clip</title>
+    <!-- The look lives in ONE file, pinned to the game's tokens (ADR 0055). -->
+    <link rel="stylesheet" href="../shared/theme.css" />
   </head>
-  <body>
-    <div id="ui">
-      <div class="row">
-        <a href="/studio/" id="home" title="Back to the studio">◀ studio</a>
-        <input id="filter" type="text" placeholder="filter…" title="Filter the clip list by name" />
-        <select id="clip" title="Clip"></select>
-        <button id="prevClip" title="Previous clip (↑)">▲</button>
-        <button id="nextClip" title="Next clip (↓)">▼</button>
-        <span id="badge"></span>
-        <div class="sep"></div>
-        <button id="play" title="Play / pause (Space)">⏸</button>
-        <button id="prev" title="Step back one frame (←)">◀</button>
-        <button id="next" title="Step forward one frame (→)">▶|</button>
-        <select id="speed" title="Playback speed">
-          <option value="1">1×</option>
-          <option value="0.5">½×</option>
-          <option value="0.25">¼×</option>
-          <option value="0.1">⅒×</option>
-        </select>
-        <button id="loop" class="on" title="Loop the clip">loop</button>
-        <div class="sep"></div>
-        <button id="root" title="Apply the clip's root channel (hips facing/lean). Off by default: the SIM owns facing, so this is never automatic (ADR 0004)">root</button>
-        <button id="restBtn" title="Show the rest pose instead of the clip — what every track value is stated relative to">rest</button>
-        <span id="hint">drag to orbit · wheel to zoom · <kbd>space</kbd> <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></span>
-      </div>
-      <div class="row">
-        <div id="bar"><input id="scrub" type="range" min="0" max="100" value="0" step="1" /></div>
-      </div>
-      <div id="read"></div>
-    </div>
+  <body class="tool">
+    <!-- The chrome is built in main.ts, from shared/chrome.ts — the same
+         widgets the anim editor uses. -->
+    <div id="app"></div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

@@ -41,21 +41,6 @@ function walk(dir: string): string[] {
 }
 
 const rel = (f: string): string => path.relative(STUDIO, f).split(path.sep).join('/')
-
-/**
- * The tools still carrying their own pre-ADR-0055 stylesheet.
- *
- * A MIGRATION LIST, not an exemption: it shrinks by one entry per phase
- * (docs/studio.md) and the last removal deletes the constant along with it.
- * Written down rather than left implicit so the half-migrated state is a
- * visible, shrinking thing instead of a test that quietly covers one file.
- *
- * `clip/main.ts` is on it for a hand-typed `#d4553f` in its over-limit
- * readout — a DIFFERENT red from the game's `THREAT`, which is the exact
- * second definition this test exists to catch. Phase 2 replaces it.
- */
-const LEGACY: readonly string[] = ['anim/index.html', 'clip/index.html', 'clip/main.ts']
-
 /**
  * Hex or rgb()/rgba() literals. Deliberately NOT matching CSS colour keywords:
  * `transparent` and `currentColor` carry no value of their own, so they cannot
@@ -121,7 +106,6 @@ describe('the studio wears the game\'s ink', () => {
     const offenders: string[] = []
     for (const file of walk(STUDIO)) {
       if (file === THEME) continue
-      if (LEGACY.includes(rel(file))) continue
       if (!/\.(ts|css|html)$/.test(file)) continue
       for (const literal of readFileSync(file, 'utf8').match(COLOUR) ?? []) {
         offenders.push(`${rel(file)}: ${literal}`)
@@ -137,7 +121,6 @@ describe('the studio wears the game\'s ink', () => {
   it('keeps every studio page free of its own stylesheet', () => {
     const offenders = walk(STUDIO)
       .filter((f) => f.endsWith('.html'))
-      .filter((f) => !LEGACY.includes(rel(f)))
       .filter((f) => /<style[\s>]/i.test(readFileSync(f, 'utf8')))
       .map(rel)
     expect(
@@ -150,7 +133,7 @@ describe('the studio wears the game\'s ink', () => {
   it('links the theme from every studio page', () => {
     // A page that forgets the link renders as unstyled HTML on a white ground,
     // which is both ugly and the exact opposite of the palette.
-    const pages = walk(STUDIO).filter((f) => f.endsWith('.html') && !LEGACY.includes(rel(f)))
+    const pages = walk(STUDIO).filter((f) => f.endsWith('.html'))
     for (const file of pages) {
       expect(
         readFileSync(file, 'utf8').includes('theme.css'),
