@@ -113,27 +113,34 @@ describe('the settings frame', () => {
     ).toContain('writeSetting(spec.key')
   })
 
-  it('puts each restore at the TOP of the page it restores', () => {
+  it('puts each restore in its own group at the FOOT of the page it restores', () => {
     // `resetAll` existed in the store from the beginning and NOTHING called it
     // — a reset that ships as an unreferenced export is the same shape as the
     // four settings that had a reader and no consumer.
     //
-    // WHERE it sits is the other half. A reset belongs on the page it affects,
-    // because that is where somebody looks for it, and FIRST, because a reset
-    // nobody can find is not much of a reset. `settingsTab` draws a group's
-    // actions after its controls, so being first means being its own group.
+    // WHERE it sits is the other half, and it MOVED. A reset belongs on the
+    // page it affects, because that is where somebody looks for it, and in a
+    // group of its own, because `settingsTab` draws a group's actions after its
+    // controls and a destructive row among value rows invites being pressed
+    // while scanning. It used to be FIRST as well — and that inverted the
+    // page's hierarchy, opening every settings page with "undo everything"
+    // before the reader had met anything to undo. Last is where a reset lives
+    // in every application, and its own group still keeps it unmixed.
     const graphics = cats.find((c) => c.id === 'graphics')!
-    expect(graphics.groups?.[0]?.actions?.[0]?.id, 'graphics does not open with its restore').toBe('resetSettings')
-    expect(graphics.groups?.[0]?.controls, 'graphics mixes its restore with controls').toEqual([])
-    // EVERY Controls page opens with its OWN device's restore. One global
+    const gLast = graphics.groups?.[graphics.groups.length - 1]
+    expect(gLast?.actions?.[0]?.id, 'graphics does not END with its restore').toBe('resetSettings')
+    expect(gLast?.controls, 'graphics mixes its restore with controls').toEqual([])
+    // …and it is no longer what the page opens with.
+    expect(graphics.groups?.[0]?.actions ?? [], 'graphics still opens with an action row').toEqual([])
+    // EVERY Controls page ends with its OWN device's restore. One global
     // restore repeated on both pages would be two rows doing the same thing,
     // which is the ambiguity the device split exists to remove.
     const controls = cats.find((c) => c.id === 'controls')!
     expect(controls.pages?.length, 'Controls lost its device pages').toBe(2)
     for (const page of controls.pages ?? []) {
-      const first = page.groups[0]
-      expect(first?.actions?.[0]?.id, `${page.label} does not open with its restore`).toMatch(/^resetBindings\./)
-      expect(first?.controls, `${page.label} mixes its restore with controls`).toEqual([])
+      const last = page.groups[page.groups.length - 1]
+      expect(last?.actions?.[0]?.id, `${page.label} does not end with its restore`).toMatch(/^resetBindings\./)
+      expect(last?.controls, `${page.label} mixes its restore with controls`).toEqual([])
     }
   })
 
@@ -404,5 +411,63 @@ describe('the store', () => {
     expect(env, 'the Frame Rate row invents its own default').toContain('initial: FPS_CAP_DEFAULT_INDEX')
     // A hand-typed key beside the imported one is the drift this guards.
     expect(env.includes("'gfx.fps'"), 'gfx.fps is spelled out as a literal — that is a second definition').toBe(false)
+  })
+
+  /**
+   * The same guard for RESOLUTION, and it earns it for the same reason the
+   * frame cap does: `bootResolution` reads the stored index whether or not a
+   * row exists to write it. Delete the row and a player who once picked 50%
+   * is rendering at 50% forever with nothing in the menu that explains it —
+   * a setting that still APPLIES but can no longer be reached, which is
+   * invisible from every test that only asks whether the machinery runs.
+   */
+  it('groups the graphics page by key namespace, and loses no row doing it', () => {
+    /**
+     * The page used to be one undifferentiated block labelled "Presets" holding
+     * six rows that answer two different questions — how hard the machine
+     * should work, and what the world looks like. It is split on the key
+     * NAMESPACE, so a new `gfx.*` row lands under Display without anybody
+     * teaching the schema about it.
+     *
+     * Built from its own specs rather than the shipped list, because what is
+     * under test is the RULE: `gfx.*` leads, `mood.*` follows, and — the
+     * property that matters most — a row matching NO known root is still
+     * drawn. A setting that exists, persists and cannot be reached is the
+     * failure this whole file keeps finding.
+     */
+    const spec = (key: string, label: string): SettingSpec => ({
+      key,
+      label,
+      options: ['a', 'b'],
+      initial: 0,
+      onSelect: () => {},
+    })
+    const built = buildSettings(
+      [
+        spec('gfx', 'Graphics'),
+        spec('gfx.resolution', 'Resolution'),
+        spec('mood', 'Mood'),
+        spec('somethingelse', 'Unclaimed'),
+      ],
+      fakeMap(),
+    )
+    const groups = groupsOf(built.find((c) => c.id === 'graphics')).filter((g) => g.controls.length > 0)
+    expect(groups.map((g) => g.label), 'the graphics page lost its hierarchy').toEqual(['Display', 'World', 'Other'])
+    // The two rows a player came for open the page, in that order.
+    expect(groups[0]?.controls.map((c) => c.label)).toEqual(['Graphics', 'Resolution'])
+    expect(groups[1]?.controls.map((c) => c.label)).toEqual(['Mood'])
+    // …and nothing is ever silently dropped for not being recognised.
+    expect(groups[2]?.controls.map((c) => c.label)).toEqual(['Unclaimed'])
+  })
+
+  it('the world offers resolution as a row, against the quality module keys', () => {
+    const env = readFileSync(new URL('../../content/world/environment.view.ts', import.meta.url), 'utf8')
+    expect(env, 'the Resolution row is not keyed off the module').toContain('key: RESOLUTION_KEY')
+    expect(env, 'the Resolution row spells its own options').toContain('RESOLUTION_LABELS')
+    expect(env, 'the Resolution row invents its own default').toContain('initial: RESOLUTION_DEFAULT_INDEX')
+    expect(
+      env.includes("'gfx.resolution'"),
+      'gfx.resolution is spelled out as a literal — that is a second definition',
+    ).toBe(false)
   })
 })

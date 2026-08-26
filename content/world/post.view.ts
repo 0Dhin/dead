@@ -34,6 +34,7 @@ import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js'
 import { surfaceIfBuilt } from '../ui/surface.view'
 import { hasPostChain, type Quality } from './quality.view'
 import { type Volumetrics } from './volumetric.view'
+import { type GodRays } from './godrays.view'
 
 /**
  * The post stack — the FRAME around the night, and the half of horror a
@@ -51,7 +52,7 @@ import { type Volumetrics } from './volumetric.view'
  * ORDER IS LOAD-BEARING, and getting it wrong looks like a washed-out picture
  * rather than an error:
  *
- *   scene ─▸ CA ─▸ ×AO ─▸ +volumetric ─▸ +bloom │ renderOutput │ ─▸ FSR1 ─▸ grade ─▸ selective sat ─▸ local contrast ─▸ DoF ─▸ vignette ─▸ grain
+ *   scene ─▸ CA ─▸ ×AO ─▸ +volumetric ─▸ +godrays ─▸ +bloom │ renderOutput │ ─▸ FSR1 ─▸ grade ─▸ selective sat ─▸ local contrast ─▸ DoF ─▸ vignette ─▸ grain
  *   ───────────────── linear HDR ─────────────────┤ tone + sRGB  ├─────────────────────── display space ───────────────────────
  *
  * AO multiplies light, so it belongs in linear. Bloom's threshold (1.15) was
@@ -137,6 +138,10 @@ const MIST_SUN_STRENGTH = 0.5
 //     moment when readability was already the complaint. The split costs no
 //     brightness — it moves colour, not level — so the direction is pushed
 //     and the overall crush is left where it was.
+// These are now the value the uniforms BOOT at rather than the value the graph
+// compiles in — the mood writes them every frame (`mood.view.ts`'s `BASE`
+// carries the same triple). Kept here as the shipped night's grade, and pinned
+// against `BASE` by `site/test/mood.test.ts` so the two cannot drift.
 const GRADE_SLOPE: [number, number, number] = [1.08, 1.0, 0.94]
 const GRADE_OFFSET: [number, number, number] = [-0.048, -0.036, -0.012]
 const GRADE_POWER: [number, number, number] = [1.1, 1.08, 1.02]
@@ -430,14 +435,22 @@ const asVec3 = (n: unknown): Vec3Tsl => n as Vec3Tsl
 const asVec4 = (n: unknown): Vec4Tsl => n as Vec4Tsl
 
 /**
- * What the mist needs to know about the light in the sky. The colour is a
- * plain `THREE.Color` because it is baked at build time (it is the sky's
- * horizon, glued there by `resolveSky`); the direction and light colour are
- * the sky's LIVE uniforms, so a world that drives time-of-day gets the fog's
- * inscattering following the sun for free.
+ * What the mist needs to know about the light in the sky. All three are the
+ * sky's OWN LIVE UNIFORMS, so a world driving time-of-day gets the fog
+ * following it with nothing wired up.
+ *
+ * `fogColor` used to be a plain `THREE.Color`, baked into the graph at build
+ * time — which was correct while there was one night and quietly fatal the
+ * moment there were nine: a dawn whose sky went orange over fog that stayed
+ * navy is not a sunrise, it is a bug you can see. It is now expected to BE
+ * `sky.uniforms.horizon` rather than a copy of it, which makes `resolveSky`'s
+ * fog-colour-equals-horizon coupling structural instead of a value someone
+ * has to remember to re-copy.
  */
 export interface MistEnv {
-  fogColor: THREE.Color
+  /** The sky's horizon uniform. Unit-typed as `unknown` for the same
+   *  `@types/three` colour-node gap the file's other two carry. */
+  fogColor: unknown
   /** Unit, pointing TOWARD the light. */
   sunDir: unknown
   sunColor: unknown
@@ -473,6 +486,27 @@ export interface PostUniforms {
   mistHeight: FloatU
   /** The distance haze that survives above `mistHeight`. */
   mistAerial: FloatU
+  /** Bank-noise amplitude on the ground mist: 0 = an even wall of it,
+   *  high = weather. */
+  mistBanks: FloatU
+  /** How hard the mist lights up looking toward the luminary. */
+  mistGlow: FloatU
+  /**
+   * HOW FAR THE WIND HAS BLOWN, in metres — an integral of `windSpeed`, not a
+   * multiple of it.
+   *
+   * The obvious spelling is `time.mul(wind)`, and it has a bug in it that only
+   * shows up once wind can change: the pattern's POSITION is then a function of
+   * the current speed, so a mood that doubles the wind at t = 600 s does not
+   * speed the fog up, it teleports it half an hour downwind over the length of
+   * the fade. Accumulating on the CPU (`environment.view.ts`) and passing the
+   * total makes a wind change alter the speed and only the speed.
+   */
+  windPhase: FloatU
+  /** ASC-CDL, per channel — the split tone, a mood's largest colour lever. */
+  gradeSlope: UniformNode<'vec3', THREE.Vector3>
+  gradeOffset: UniformNode<'vec3', THREE.Vector3>
+  gradePower: UniformNode<'vec3', THREE.Vector3>
   /**
    * How many AO texels the search radius spans AT ONE METRE — so the span at
    * any distance is `aoResolve / d`, one divide in the shader.
@@ -497,6 +531,12 @@ export function makePostUniforms(): PostUniforms {
     mistDensity: uniform(MIST_DENSITY),
     mistHeight: uniform(MIST_HEIGHT),
     mistAerial: uniform(MIST_AERIAL),
+    mistBanks: uniform(MIST_NOISE_AMOUNT),
+    mistGlow: uniform(MIST_SUN_STRENGTH),
+    windPhase: uniform(0),
+    gradeSlope: uniform(new THREE.Vector3(...GRADE_SLOPE)),
+    gradeOffset: uniform(new THREE.Vector3(...GRADE_OFFSET)),
+    gradePower: uniform(new THREE.Vector3(...GRADE_POWER)),
     // Overwritten on the first frame; this is only what the graph compiles
     // against. 1e4 reads as "resolves everywhere", so a world that somehow
     // never drives it gets today's behaviour rather than no AO at all.
@@ -612,12 +652,15 @@ function mistNode(u: PostUniforms, env: MistEnv): Vec4Tsl {
   // Banks: two octaves in world XZ, sliding and churning. `.max()` keeps a
   // thin floor so a trough can never open a clear corridor through the fog,
   // which would show the horde at a distance the design says you cannot see.
-  const drift = time.mul(MIST_DRIFT * MIST_NOISE_SCALE)
+  // The banks SLIDE on the accumulated wind (see `windPhase`) and CHURN on
+  // plain time: travel is something the wind does to the fog, where the shapes
+  // changing is the fog doing it to itself.
+  const drift = asFloat(u.windPhase.mul(MIST_DRIFT * MIST_NOISE_SCALE))
   const p = positionWorld.xz.mul(MIST_NOISE_SCALE)
   const n = asFloat(
     mx_fractal_noise_float(vec3(p.x.add(drift), p.y.add(drift.mul(0.6)), time.mul(MIST_CHURN)), 2, 2, 0.5),
   )
-  const banks = n.mul(MIST_NOISE_AMOUNT).add(1).max(0.15)
+  const banks = n.mul(u.mistBanks).add(1).max(0.15)
 
   const ground = asFloat(exponentialHeightFogFactor(u.mistDensity.mul(banks), u.mistHeight))
   const aerial = asFloat(densityFogFactor(u.mistAerial))
@@ -626,8 +669,7 @@ function mistNode(u: PostUniforms, env: MistEnv): Vec4Tsl {
   // …and the colour leans toward the moon as you look toward it.
   const toFrag = positionWorld.sub(cameraPosition).normalize()
   const sunward = asFloat(toFrag.dot(asVec3(env.sunDir)).max(0).pow(MIST_SUN_POWER))
-  const flat = vec3(env.fogColor.r, env.fogColor.g, env.fogColor.b)
-  const lit = mix(flat, asVec3(env.sunColor), sunward.mul(MIST_SUN_STRENGTH))
+  const lit = mix(asVec3(env.fogColor), asVec3(env.sunColor), sunward.mul(u.mistGlow))
   return asVec4(fog(lit, combined))
 }
 
@@ -655,6 +697,7 @@ export function applyPost(
   u: PostUniforms,
   env: MistEnv,
   vol: Volumetrics | null = null,
+  rays: GodRays | null = null,
 ): void {
   const previous = view.scenePass
 
@@ -724,7 +767,11 @@ export function applyPost(
 
   if (q.ao) {
     const aoPass = ao(scenePass.getTextureNode('depth'), scenePass.getTextureNode('normal'), view.camera)
-    aoPass.resolutionScale = AO_RESOLUTION_SCALE
+    // THE TIER'S, not the module's — the top tier runs this at 1 and doubles
+    // the distance AO survives to (see `Quality.aoScale`). The constant below
+    // is still the shipped default and still what the fade's numbers were
+    // measured at; it is just no longer the only value.
+    aoPass.resolutionScale = q.aoScale
     // Set explicitly rather than left at three's default: the fade below is
     // derived FROM it, so the two must not be able to drift apart.
     aoPass.radius.value = AO_RADIUS
@@ -759,6 +806,21 @@ export function applyPost(
     color = asVec4(color.add(vol.buildNode(view, asFloat(scenePass.getTextureNode('depth')))))
   }
 
+  // …and the KEY light's own shafts, which the raymarch above structurally
+  // cannot do (`godrays.view.ts`). Added in the same place and for the same
+  // reason: both are INSCATTERING — light arriving at the eye from the air
+  // rather than off a surface — so both belong in the linear scene colour
+  // before the tone map, and both want to be there before bloom so a bright
+  // shaft blooms like every other bright thing.
+  //
+  // The pass takes the depth texture in its own type rather than flattened to
+  // a float: it samples the texture itself, where the volumetric only needs a
+  // value.
+  if (q.godRays && rays !== null) {
+    const built = rays.buildNode(view, scenePass.getTextureNode('depth'), q.shadowMap > 0)
+    if (built !== null) color = asVec4(color.add(built))
+  }
+
   // Linear HDR, and the last thing that may be: the bloom threshold was
   // dialled here and a grade upstream of it would move what blooms.
   if (q.bloom) color = asVec4(color.add(bloom(color, BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD)))
@@ -770,9 +832,13 @@ export function applyPost(
   if (q.upscale) node = asVec4(fsr1(node, FSR_SHARPNESS))
 
   if (q.grade) {
-    const slope = vec3(GRADE_SLOPE[0], GRADE_SLOPE[1], GRADE_SLOPE[2])
-    const offset = vec3(GRADE_OFFSET[0], GRADE_OFFSET[1], GRADE_OFFSET[2])
-    const power = vec3(GRADE_POWER[0], GRADE_POWER[1], GRADE_POWER[2])
+    // LIVE, not baked. These were three `vec3` constants, which made the split
+    // tone the one part of the look no mood could reach: every palette came out
+    // through the night's cold-shadow grade, including the two that most need
+    // their own (`neon`'s violet darks, `bloodmoon`'s red ones).
+    const slope = u.gradeSlope
+    const offset = u.gradeOffset
+    const power = u.gradePower
     // Saturation is NOT cdl's job any more — `selectiveSaturation` below
     // needs to see the graded colour to decide what counts as red, so cdl
     // runs neutral (1) and the drain happens after.
@@ -817,13 +883,40 @@ export function applyPost(
   previous.dispose()
 }
 
-/** The resting values a tier implies, for the uniforms whose rest depends on
- *  the tier rather than on play. Called on every tier switch so a step down
- *  to a tier without always-on aberration actually stops fringing. */
-export function restFor(q: Quality): { aberration: number; grain: number } {
+/**
+ * WHERE THE PICTURE SITS WHEN NOTHING IS HAPPENING TO YOU.
+ *
+ * Two of these are the TIER's to say and two are the MOOD's, and the split is
+ * the reason they share one struct. A tier answers "what can this machine
+ * afford" — a preset without always-on aberration must actually stop fringing,
+ * a preset without grain must stay clean however hard you aim. A mood answers
+ * "what does the world feel like right now" — `bloodmoon` rests more saturated
+ * and more closed-in than `noon` does, before the Director or a wound has
+ * added a thing.
+ *
+ * `reactTo` takes the whole struct and never asks which half a number came
+ * from, which is what keeps the reaction one set of curves rather than one per
+ * mood. A mood moves the FLOOR; the response on top of it is the same
+ * response.
+ */
+export interface PostRest {
+  aberration: number
+  grain: number
+  vignette: number
+  saturation: number
+  localContrast: number
+}
+
+/** The tier's half, plus the shipped defaults for the mood's three — so a
+ *  caller that never drives a mood gets exactly today's frame. Called on every
+ *  tier switch. */
+export function restFor(q: Quality): PostRest {
   return {
     aberration: q.aberration === 'always' ? CA_REST : 0,
     grain: q.grain ? GRAIN_REST : 0,
+    vignette: VIG_REST,
+    saturation: GRADE_SATURATION,
+    localContrast: LC_STRENGTH,
   }
 }
 
@@ -843,6 +936,9 @@ export const AO_VALID = {
   texelsMin: AO_TEXELS_MIN,
   texelsOk: AO_TEXELS_OK,
   radius: AO_RADIUS,
+  /** The scale the fade's numbers were measured at, and every tier's default.
+   *  The TOP tier overrides it (`Quality.aoScale`); `quality.test.ts` pins that
+   *  this and MEDIUM's value stay the same number. */
   resolutionScale: AO_RESOLUTION_SCALE,
 } as const
 
@@ -864,7 +960,12 @@ export const POST_REST = {
   grain: GRAIN_REST,
   mistDensity: MIST_DENSITY,
   mistHeight: MIST_HEIGHT,
+  mistBanks: MIST_NOISE_AMOUNT,
+  mistGlow: MIST_SUN_STRENGTH,
   focus: DOF_FOCUS_MAX,
+  gradeSlope: GRADE_SLOPE,
+  gradeOffset: GRADE_OFFSET,
+  gradePower: GRADE_POWER,
 } as const
 
 // ---------------------------------------------------------------------------
@@ -908,6 +1009,14 @@ const VIG_HIT = 0.18
  * only a few tenths of headroom. Against 0.34 it would let the worst case run
  * nearly three times the resting darkness, which is the tunnel this change
  * exists to remove.
+ *
+ * POSTSCRIPT, once moods could move the rest: this stopped being a number with
+ * comfortable headroom and became a real CEILING. `blackout` rests at 0.52, so
+ * a bad wound in a pressing wave clamps there rather than summing to 1.06 — and
+ * that is the behaviour wanted, not a tuning accident. It is also why
+ * `site/test/mood.test.ts` asserts no mood rests above it: a mood that did
+ * would have its own resting frame quietly darkened by the clamp, which is a
+ * palette bug wearing a physics hat.
  */
 const VIG_MAX = 0.72
 
@@ -999,11 +1108,7 @@ const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v)
  * rather than to `CA_REST` — and a tier without grain must stay at zero
  * however hard you aim.
  */
-export function reactTo(
-  inp: ReactInput,
-  prev: PostDrive,
-  rest: { aberration: number; grain: number },
-): PostDrive {
+export function reactTo(inp: ReactInput, prev: PostDrive, rest: PostRest): PostDrive {
   const wound = Math.pow(clamp01(inp.wound), WOUND_CURVE)
   const hit = inp.hit ? 1 : Math.max(0, prev.hit - inp.dt / HIT_DECAY)
   const tension = ease(prev.tension, clamp01(inp.tension), inp.dt, TENSION_EASE)
@@ -1013,12 +1118,12 @@ export function reactTo(
   // Aiming RELIEVES the frame — see AIM_VIGNETTE_RELIEF. Applied last, as a
   // multiplier, so it lifts whatever the damage and the Director have piled
   // on rather than fighting them for the same number.
-  const vignette = Math.min(VIG_MAX, VIG_REST + wound * VIG_WOUND + tension * VIG_TENSION + hit * VIG_HIT)
+  const vignette = Math.min(VIG_MAX, rest.vignette + wound * VIG_WOUND + tension * VIG_TENSION + hit * VIG_HIT)
   return {
     vignette: vignette * (1 - aim * AIM_VIGNETTE_RELIEF),
     aberration: rest.aberration + hit * CA_HIT + wound * CA_WOUND,
-    localContrast: LC_STRENGTH + tension * LC_TENSION,
-    saturation: GRADE_SATURATION * (1 - wound * DESAT_WOUND),
+    localContrast: rest.localContrast + tension * LC_TENSION,
+    saturation: rest.saturation * (1 - wound * DESAT_WOUND),
     grain: rest.grain * (1 - aim * AIM_GRAIN_RELIEF),
     focus,
     aim,

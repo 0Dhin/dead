@@ -150,9 +150,17 @@ const HEIGHT_ZERO = 18
 /** The two ends of a mote's value range. Both sit in the night palette's cool
  *  blue-grey family so the field belongs to this world's light rather than
  *  reading as white confetti; the spread is what stops the whole field being
- *  one flat tone. */
-const MOTE_DIM = 0x3a4356
-const MOTE_LIT = 0xa8b4c8
+ *  one flat tone.
+ *
+ *  These are the RESTING pair — what the field looks like with nobody driving
+ *  it, which is still the night the game shipped with. A mood overrides them
+ *  per frame through `setTint`, and it is the highest-leverage colour in the
+ *  whole look for one reason: the mote field is the only part of the picture
+ *  that sits centimetres from the lens, so it is the one colour the player is
+ *  reading at all times without noticing. `neon` tints it cyan against a
+ *  magenta sky and that single choice is most of what makes that mood work. */
+export const MOTE_DIM = 0x3a4356
+export const MOTE_LIT = 0xa8b4c8
 
 /**
  * Alpha below which a mote fragment is DISCARDED rather than blended
@@ -178,9 +186,24 @@ const ALPHA_CUTOFF = 0.02
  *  the moment you can point at individual sprites it has failed. */
 const OPACITY = 0.55
 
-/** Mote count at density 1.0 (the MEDIUM tier). Over the 8112 m³ box that is
- *  one mote per ~4 m³, of which the near ~11 m carries most of what reads. */
-const DUST_BASE = 2000
+/**
+ * Mote count at density 1.0 (the MEDIUM tier) — over the 8112 m³ box, one mote
+ * per ~13 m³, of which the near ~11 m carries most of what reads.
+ *
+ * 2000 → 620, and the reason is the header's own rule turned back on the
+ * field: "the moment you can point at individual sprites it has failed." At
+ * 2000 you could. It was tuned as a texture for ONE look and then moods started
+ * multiplying it — `goldenhour` and `ashfall` ran it past 1.4× — and what came
+ * out was not thicker air, it was visible confetti drifting across the frame.
+ * Dust reads as air when it is felt and not counted, and the honest amount for
+ * that is a third of what was here.
+ *
+ * The cut is at the BASE rather than spread across the moods on purpose: the
+ * per-mood numbers are a comparison between scenes and they were right relative
+ * to each other, so scaling them individually would have re-tuned fourteen
+ * looks to fix one. One number, one reason.
+ */
+const DUST_BASE = 620
 
 /** Falloff exponent of the procedural mote (see `moteAlpha`). 2.2 puts the
  *  half-alpha point near a third of the radius — a soft speck with no visible
@@ -196,11 +219,44 @@ export function dustCount(density: number): number {
   return Math.max(0, Math.round(DUST_BASE * density))
 }
 
-/** The most any tier in the table asks for — what the buffers are sized to.
- *  Read off `QUALITY` rather than hardcoded, so adding a richer tier cannot
- *  quietly ask for more instances than exist (`dust.test.ts` pins that). */
+/**
+ * THE MOST A MOOD MAY ASK FOR, on top of the tier — and a hard ceiling rather
+ * than a suggestion, because overshooting it does not degrade, it BLACKS THE
+ * SCREEN.
+ *
+ * The mote field is instanced, and `instanceCount` is a promise about buffers
+ * that were sized once at construction. Ask for more instances than were
+ * allocated and WebGPU does not clamp or drop the mesh — it rejects the draw,
+ * which invalidates the whole command buffer, which takes the entire frame with
+ * it. Every frame. The symptom is a black window with a healthy frame rate, and
+ * nothing in the picture to suggest that dust is what did it:
+ *
+ *   Instance range (first: 0, count: 3570) requires a larger buffer (42840)
+ *   than the bound buffer size (36000) of the vertex buffer at slot 1
+ *
+ * That is not hypothetical — it is what shipped the moment `dustDensity`
+ * arrived, and it went unnoticed through three green gates because a test that
+ * never draws cannot see it. It is the reason `resize` clamps below AND the
+ * reason `site/test/mood.test.ts` refuses a mood that authors past this.
+ *
+ * 3 rather than 2, and the difference is the point: `ashfall` multiplies the
+ * day's own `dustDensity` rather than replacing it, so it peaks at 1.7 × 1.2 =
+ * 2.04 at the dawn stop — a ceiling of 2 was already breached by the first mood
+ * that used the field, which is precisely how much room a derived mood needs
+ * that a hand-authored one does not. 3 leaves headroom for the next one.
+ *
+ * It costs 20 bytes per extra instance of buffer that is allocated once and
+ * usually not drawn — a few hundred KB for a class of bug that cannot be seen
+ * without a GPU.
+ */
+export const DUST_MOOD_MAX = 3
+
+/** The most any tier AND mood together can ask for — what the buffers are
+ *  sized to. Read off `QUALITY` rather than hardcoded, so adding a richer tier
+ *  cannot quietly ask for more instances than exist (`dust.test.ts` pins that),
+ *  and multiplied by the mood ceiling for the same reason one layer up. */
 export function dustAlloc(): number {
-  return dustCount(Math.max(...QUALITY_NAMES.map((n) => QUALITY[n].dust)))
+  return dustCount(Math.max(...QUALITY_NAMES.map((n) => QUALITY[n].dust)) * DUST_MOOD_MAX)
 }
 
 /**
@@ -304,6 +360,24 @@ function quad(count: number): THREE.InstancedBufferGeometry {
 export interface Dust {
   /** Once per frame, before the draw. */
   update(view: View, dt: number): void
+  /** The mood's two tints, as sRGB hex — the same integers a palette is
+   *  written in. Live: a uniform write, no rebuild, no allocation. */
+  setTint(dim: number, lit: number): void
+  /**
+   * The mood's mote population, as a multiplier on whatever the TIER already
+   * allows — so the two owners compose rather than fight, and a low tier stays
+   * cheap in an ashstorm.
+   *
+   * Cheap enough to call every frame: `instanceCount` is a draw parameter, so
+   * this reallocates nothing and recompiles nothing (the same reason `setTier`
+   * is allowed to exist at all). It early-outs on an unchanged count anyway,
+   * because the common case is that nothing moved.
+   */
+  setDensity(scale: number): void
+  /** How fast the motes drift, as a multiple of the world's wind. Scales the
+   *  same `windSpeed` the clouds and the mist banks read — one wind, and the
+   *  air in front of your face agrees with the sky. */
+  setWind(scale: number): void
   /** On a graphics-preset change. Sets the instance COUNT, which is a draw
    *  parameter — no buffer is reallocated and no shader is recompiled, so this
    *  stays on the right side of ADR 0016 even though it runs from a menu. */
@@ -403,9 +477,14 @@ export function makeDust(view: View): Dust {
   mat.scaleNode = drawPx.mul(viewZ).div(uPx)
   // Hex in, working space out: `THREE.Color` converts from sRGB on set, so
   // these components are already linear and go straight into the node.
-  const dim = new THREE.Color(MOTE_DIM)
-  const lit = new THREE.Color(MOTE_LIT)
-  mat.colorNode = mix(vec3(dim.r, dim.g, dim.b), vec3(lit.r, lit.g, lit.b), tint)
+  //
+  // UNIFORMS rather than baked vec3s, because the mood moves them per frame and
+  // a colour baked into the graph could only change by rebuilding it — which is
+  // the one thing the frame path may never do (ADR 0016). `setHex` writes the
+  // same Color object in place, so driving these allocates nothing.
+  const uDim = uniform(new THREE.Color(MOTE_DIM))
+  const uLit = uniform(new THREE.Color(MOTE_LIT))
+  mat.colorNode = mix(uDim, uLit, tint)
   mat.opacityNode = moteAlpha()
     .mul(fade)
     .mul(OPACITY)
@@ -425,12 +504,34 @@ export function makeDust(view: View): Dust {
   view.scene.add(mesh)
 
   const buf = new THREE.Vector2()
+  /** The two owners of the mote population, held apart so either can move
+   *  without asking the other: the tier's allowance and the mood's multiplier.
+   *  `dustCount` is applied to their product, once, whenever either changes. */
+  let tierDust = 0
+  let moodDust = 1
+  /** How fast the field drifts, as a multiple of `WIND` — the mood's
+   *  `windSpeed`. */
+  let windScale = 1
+
+  const resize = (): void => {
+    // CLAMPED TO WHAT WAS ALLOCATED, and this is a safety net rather than a
+    // policy: `DUST_MOOD_MAX` sizes `alloc` so a legal mood never reaches the
+    // clamp, and a mood that somehow does gets a thinner field instead of a
+    // black screen. See `DUST_MOOD_MAX` for what the unclamped version does.
+    const n = Math.min(alloc, dustCount(tierDust * moodDust))
+    if (n === geo.instanceCount) return
+    geo.instanceCount = n
+    mesh.visible = n > 0
+  }
 
   return {
     update(v: View, dt: number): void {
       if (!mesh.visible) return
       uTime.value += dt
-      wind.addScaledVector(WIND, dt)
+      // ACCUMULATED, and scaled on the way in — so changing the wind changes
+      // how fast the motes travel from here on and never where they are now.
+      // The same argument, and the same integral, as `PostUniforms.windPhase`.
+      wind.addScaledVector(WIND, dt * windScale)
       // Fold each axis back into [0, BOX): invisible to the shader, which takes
       // the whole thing modulo BOX anyway, and it is what keeps `wind` from
       // growing until float32 stops resolving the drift it is made of.
@@ -442,10 +543,21 @@ export function makeDust(view: View): Dust {
       v.renderer.getDrawingBufferSize(buf)
       uPx.value = buf.y / (2 * Math.tan((v.camera.fov * Math.PI) / 360))
     },
+    setTint(dim: number, lit: number): void {
+      uDim.value.setHex(dim)
+      uLit.value.setHex(lit)
+    },
+    setDensity(scale: number): void {
+      if (scale === moodDust) return
+      moodDust = scale
+      resize()
+    },
+    setWind(scale: number): void {
+      windScale = scale
+    },
     setTier(q: Quality): void {
-      const n = dustCount(q.dust)
-      geo.instanceCount = n
-      mesh.visible = n > 0
+      tierDust = q.dust
+      resize()
     },
   }
 }

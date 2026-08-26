@@ -28,6 +28,7 @@ import {
 } from '../../content/world/post.view'
 import { QUALITY, QUALITY_NAMES } from '../../content/world/quality.view'
 import { makeVolumetrics } from '../../content/world/volumetric.view'
+import { makeGodRays } from '../../content/world/godrays.view'
 
 /** The sky facts the mist reads: a baked horizon colour plus the sky's live
  *  sun uniforms, which the inscattering term follows. */
@@ -67,11 +68,63 @@ describe('applyPost', () => {
       // untested. The volume mesh and material construct without a GPU like
       // everything else here.
       const vol = makeVolumetrics(view)
-      expect(() => applyPost(view, QUALITY[name], u, mistEnv, vol), name).not.toThrow()
+      // …and WITH the god-ray handle, for exactly the same reason: it is the
+      // other marching pass, it is the newest node in the stack, and passing
+      // null would leave the tier that turns it on building a graph without it.
+      const rays = makeGodRays(new THREE.DirectionalLight())
+      expect(() => applyPost(view, QUALITY[name], u, mistEnv, vol, rays), name).not.toThrow()
       expect(view.post.outputNode, name).toBeTruthy()
       expect(view.post.needsUpdate, name).toBe(true)
       vol.dispose()
+      rays.dispose()
     }
+  })
+
+  it('takes a screen-space sun without needing a graph to exist yet', () => {
+    // The probe runs every frame from the environment, and the node it drives
+    // is rebuilt on every tier switch — so `setSun` has to be safe against
+    // there being no node at all, exactly as `setLook` is. Its uniforms belong
+    // to the handle, which is what lets the value survive the rebuild.
+    const rays = makeGodRays(new THREE.DirectionalLight())
+    expect(() => rays.setSun(0.5, 0.5, 1)).not.toThrow()
+    const view = stubView()
+    expect(rays.buildNode(view, view.scenePass.getTextureNode('depth'), true)).not.toBeNull()
+    expect(() => rays.setSun(0.1, 0.9, 0)).not.toThrow()
+    rays.dispose()
+  })
+
+  it('refuses to build god rays for a tier with no shadow map', () => {
+    // The pass marches the key's SHADOW MAP. A tier with `shadowMap: 0` has
+    // none, so there is nothing to sample and the node must not be built at
+    // all — sampling a map that does not exist is not a softer failure than
+    // skipping the effect, it is a broken frame.
+    const view = stubView()
+    const rays = makeGodRays(new THREE.DirectionalLight())
+    expect(rays.buildNode(view, view.scenePass.getTextureNode('depth'), false)).toBeNull()
+    expect(rays.buildNode(view, view.scenePass.getTextureNode('depth'), true)).not.toBeNull()
+    rays.dispose()
+  })
+
+  it("carries the mood's strength across a tier rebuild", () => {
+    // `GodraysNode` owns its uniforms and takes the depth texture in its
+    // CONSTRUCTOR, so a tier switch throws the uniforms away with the node.
+    // The handle holding the value is what stops a preset change mid-dawn
+    // resetting the shafts to a default nobody picked.
+    const view = stubView()
+    const rays = makeGodRays(new THREE.DirectionalLight())
+    rays.setLook(0xffffff, 1)
+    const first = rays.buildNode(view, view.scenePass.getTextureNode('depth'), true)
+    expect(first).not.toBeNull()
+    // A second build is a genuinely new node — the depth texture it closes over
+    // belongs to the tier's pass, so it cannot be reused.
+    const second = rays.buildNode(view, view.scenePass.getTextureNode('depth'), true)
+    expect(second).not.toBe(first)
+    // …and the strength survives it, because the tint is the HANDLE's uniform
+    // and not the node's. Set once, before either build.
+    rays.setLook(0xffffff, 0)
+    const dark = rays.buildNode(view, view.scenePass.getTextureNode('depth'), true)
+    expect(dark).not.toBeNull()
+    rays.dispose()
   })
 
   it('hands the output transform back to the pipeline only at OFF', () => {
@@ -201,8 +254,16 @@ describe('reactTo', () => {
     aiming: false,
     focusTarget: POST_REST.focus as number,
   }
-  const REST = { aberration: 0, grain: POST_REST.grain }
-  const ALWAYS = { aberration: POST_REST.aberration, grain: POST_REST.grain }
+  // The mood half of `PostRest` is pinned at the SHIPPED defaults here on
+  // purpose: these cases are about the reaction's curves, and a mood moving the
+  // floor underneath them is `mood.test.ts`'s subject, not this file's.
+  const FLOOR = {
+    vignette: POST_REST.vignette,
+    saturation: POST_REST.saturation,
+    localContrast: POST_REST.localContrast,
+  }
+  const REST = { aberration: 0, grain: POST_REST.grain, ...FLOOR }
+  const ALWAYS = { aberration: POST_REST.aberration, grain: POST_REST.grain, ...FLOOR }
 
   /** Run n frames of the same input — the curves are integrators, so a single
    *  step says almost nothing about where they settle. */

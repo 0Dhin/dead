@@ -1,6 +1,6 @@
 // The ambient dust field, headlessly. Node CONSTRUCTION is pure JS — no GPU is
 // touched until a renderer compiles the graph — which is the property
-// `post.test.ts` and `night-sky.test.ts` already lean on. That buys three real
+// `post.test.ts` and `sky.test.ts` already lean on. That buys three real
 // things here: the graph is proven to BUILD, the tier lever is proven to move
 // only a draw parameter (ADR 0016), and the two invariants the fold depends on
 // are pinned as assertions rather than as comments.

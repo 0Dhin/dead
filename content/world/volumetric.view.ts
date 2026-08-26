@@ -159,6 +159,13 @@ export interface Volumetrics {
   /** Live dials, built once and surviving every tier rebuild (ADR 0016). */
   density: UniformNode<'float', number>
   intensity: UniformNode<'float', number>
+  /** Metres the wind has blown, accumulated by the caller — the banks slide on
+   *  this rather than on `time.mul(wind)`, so a mood that changes the wind
+   *  changes the SPEED of the drift and never jumps its position. Same
+   *  reasoning, and the same number, as `PostUniforms.windPhase`; the two are
+   *  driven from one accumulator so the ground mist and the lit air agree about
+   *  which way the weather is going. */
+  windPhase: UniformNode<'float', number>
   /**
    * The pass node, rebuilt with the rest of the graph on a tier switch — and
    * OWNED here, which is the point of it being a method rather than a free
@@ -189,9 +196,15 @@ const LIGHT_SWEEP_SEC = 0.5
  * the dials outlive every tier switch; only the pass node is rebuilt, by
  * `volumetricNode`.
  */
+/** Exported for the tests — the resting air, so a retune over here shows up as
+ *  a diff against `mood.view.ts`'s `BASE` rather than as a night that quietly
+ *  stopped matching the one we shipped. */
+export const VOL_REST = { density: VOL_DENSITY, intensity: VOL_INTENSITY } as const
+
 export function makeVolumetrics(view: View): Volumetrics {
   const density = uniform(VOL_DENSITY)
   const intensity = uniform(VOL_INTENSITY)
+  const windPhase = uniform(0)
 
   const material = new VolumeNodeMaterial()
   material.steps = VOL_STEPS
@@ -203,7 +216,7 @@ export function makeVolumetrics(view: View): Volumetrics {
     // Thickest at the ground, gone by VOL_TOP — the same shape the absorption
     // mist has, so the two halves agree about where the air is.
     const height = p.y.smoothstep(VOL_TOP, 0)
-    const drift = time.mul(VOL_DRIFT * VOL_NOISE_SCALE)
+    const drift = windPhase.mul(VOL_DRIFT * VOL_NOISE_SCALE)
     const n = mx_fractal_noise_float(
       vec3(p.x.mul(VOL_NOISE_SCALE).add(drift), p.z.mul(VOL_NOISE_SCALE), time.mul(VOL_CHURN)),
       2,
@@ -244,6 +257,7 @@ export function makeVolumetrics(view: View): Volumetrics {
   return {
     density,
     intensity,
+    windPhase,
     buildNode(v: View, sceneDepth: Node<'float'>): Node<'vec4'> {
       // The depth node belongs to the scene pass, which is rebuilt per tier,
       // so the march is re-pointed at the new one here.

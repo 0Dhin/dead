@@ -396,6 +396,40 @@ export function sliderTrack(row: Rect): Rect {
   return rect(value.x, row.y + row.h / 2 - 2, value.w - SLIDER_VALUE_GAP, 4)
 }
 
+/**
+ * One cell of a choice row's segmented strip.
+ *
+ * SHARED FOR THE SAME REASON `sliderTrack` IS, and it was missing for the same
+ * reason: the paint drew the segments and the pointer had nothing to hit-test,
+ * so clicking a choice row advanced it by ONE wherever you clicked. The strip
+ * looked like a set of buttons and behaved like a spinner — to get from the
+ * first option to the fifth you clicked the fifth four times and watched it go
+ * somewhere else three of them.
+ *
+ * The vertical inset matches the fill the paint draws, so the lit cell and the
+ * clickable cell are the same rectangle rather than two that nearly agree.
+ */
+const CHOICE_INSET_Y = 6
+export function choiceCell(row: Rect, i: number, n: number): Rect {
+  const { value } = controlRow(row)
+  const w = value.w / Math.max(1, n)
+  return rect(value.x + i * w, row.y + CHOICE_INSET_Y, w, row.h - CHOICE_INSET_Y * 2)
+}
+
+/**
+ * Which cell of a choice row a pointer landed in, or -1 for the label half.
+ *
+ * The label half is deliberately dead rather than falling back to "advance by
+ * one": a strip of named options is a set of targets, and a click that lands
+ * beside them should do nothing rather than something arbitrary.
+ */
+export function choiceCellAt(row: Rect, n: number, x: number): number {
+  const { value } = controlRow(row)
+  if (n <= 0 || x < value.x || x > value.x + value.w) return -1
+  const w = value.w / n
+  return Math.max(0, Math.min(n - 1, Math.floor((x - value.x) / w)))
+}
+
 /** Split a control row into its label half and its value half. The value half
  *  is fixed-width so every row's value starts at the same x — a column you can
  *  read down is worth more than a few pixels of label. */

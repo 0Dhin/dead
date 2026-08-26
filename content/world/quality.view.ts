@@ -31,6 +31,81 @@
  * fps / draws / gpu readout. The numbers above have not been re-taken since.
  */
 
+/**
+ * THE RESOLUTION LADDER — a multiplier on whatever the preset already caps the
+ * device pixel ratio at, and deliberately NOT a rung on the preset ladder.
+ *
+ * The presets are monotone ("down is never dearer") and resolution is
+ * orthogonal to every one of them: a Retina laptop may want the whole filmic
+ * stack and a quarter of the pixels, and a desktop on a 1× panel may want the
+ * opposite. As a tier field neither could move alone — which is the same
+ * argument `Bodies` and `Frame Rate` already make for themselves.
+ *
+ * ── WHY THE PIXEL RATIO AND NOT `renderScale` ──
+ *
+ * `renderScale` shrinks the SCENE PASS only. Everything after `renderOutput` —
+ * the grade, the selective saturation, local contrast, depth of field, the
+ * vignette, the grain — and the UI composite all run at the FULL drawing
+ * buffer, whatever the scene pass did. So on a 2× panel `renderScale` leaves
+ * most of the post chain paying full price, and the pixel ratio is the only
+ * lever that moves all of it. That is exactly the MacBook-Air case: a 1440×900
+ * window at HIGH is a 2880×1800 buffer, 5.2 megapixels of post per frame.
+ *
+ * The cost of using it: the UI softens with the world, because they share the
+ * buffer. Every game's resolution slider does this; it is worth knowing rather
+ * than worth avoiding.
+ *
+ * It is applied LIVE — `setPixelRatio` resizes the drawing buffer and the
+ * passes follow, so unlike the preset row this one rebuilds no graph at all
+ * and can be swept while looking at the frame.
+ */
+export const RESOLUTION_LABELS = ['100%', '85%', '75%', '65%', '50%'] as const
+
+/** Parallel to `RESOLUTION_LABELS`, and LINEAR — 50% is half the pixel ratio,
+ *  which is a quarter of the pixels. That is the convention every render-scale
+ *  slider uses and the one players read it with. */
+export const RESOLUTION_SCALES = [1, 0.85, 0.75, 0.65, 0.5] as const
+
+/**
+ * 100%, and it has to be.
+ *
+ * Every tier states its own resolution intent — MEDIUM is documented as "native
+ * resolution", HIGH caps the ratio at 2 — and a default below 100% would make
+ * all of those statements false and mean the shipped look is not the one
+ * anybody tuned. The row exists to be REACHED for, not to be arrived at.
+ *
+ * What to reach for: on a 2× panel MEDIUM already caps at 1.5 rather than 2, so
+ * it is ~44% fewer pixels than HIGH before this row is touched at all. From
+ * there, **MEDIUM + 75%** lands just above native (1.125×) and is the sweet
+ * spot for a MacBook Air; **HIGH + 50%** keeps the whole effect stack at
+ * exactly native pixels.
+ */
+export const RESOLUTION_DEFAULT_INDEX = 0
+
+/** The settings key the resolution is remembered under. Bare — the framework's
+ *  `writeSetting` adds the `schizo.setting.` namespace. */
+export const RESOLUTION_KEY = 'gfx.resolution'
+
+/** The URL override, in the spirit of `?gfx`: `?res=75`. */
+export const RESOLUTION_PARAM = 'res'
+
+/**
+ * The drawing-buffer scale a preset and a resolution pick imply together.
+ *
+ * The device's own ratio is the ceiling on the TIER's cap — asking a 1× panel
+ * for 2 buys nothing but memory — and the row's scale is applied AFTER that, so
+ * it means the same thing on every display: a fraction of what this preset
+ * would otherwise have used. On a 1× desktop 75% renders below native and looks
+ * it; on a 2× laptop it lands at 1.5 and looks fine. Both are what was asked
+ * for.
+ *
+ * Floored at 0.25 against a future option (or a bad `?res=`) asking for a
+ * buffer with no pixels in it.
+ */
+export function bufferScale(tierPixelRatio: number, devicePixelRatio: number, resolution: number): number {
+  return Math.max(0.25, Math.min(devicePixelRatio, tierPixelRatio) * resolution)
+}
+
 /** Cheapest first — this order IS the ordering the monotonicity rule is
  *  checked against, and the order the sidebar shows. */
 export const QUALITY_NAMES = ['off', 'low', 'medium', 'high'] as const
@@ -98,12 +173,39 @@ export interface Quality {
    *  line here and the one that most makes a body look like it is standing
    *  ON the ground. */
   ao: boolean
+  /**
+   * The AO buffer's size, as a fraction of the canvas.
+   *
+   * A quality lever with an unusually direct consequence, because the AO fade
+   * is DERIVED from it: `aoTexelsAt` measures how many AO texels the search
+   * radius spans at a distance, and `post.view.ts` fades the term out once
+   * that drops below what an estimate needs. So the buffer's height is
+   * literally the distance at which ambient occlusion stops existing —
+   * doubling the scale doubles how far contact shadows survive, on top of
+   * making the near ones sharper.
+   *
+   * Half is what the look was tuned at and what every tier below the top gets
+   * (measured at ~0.3 ms, the best quality-per-millisecond in the stack).
+   * Ignored entirely where `ao` is false.
+   */
+  aoScale: number
   /** Autofocused depth of field, engaged by aiming. The focal plane tracks a
    *  per-frame camera raycast, so the subject is sharp and the world behind
    *  it is not. ~1.2 ms and twelve draw calls — the priciest line here, and
    *  paid every frame because the graph cannot be rebuilt on a keypress
    *  (ADR 0016). */
   dof: boolean
+  /**
+   * Shafts of the KEY light through the world's own geometry
+   * (`godrays.view.ts`) — the sun and moon half of scattering, which the
+   * volumetric raymarch structurally cannot do.
+   *
+   * It marches the key's SHADOW MAP, so it is only meaningful where there is
+   * one: a tier with `shadowMap: 0` has nothing to sample and the pass is not
+   * built at all. Half resolution over 32 steps, and like everything else that
+   * marches, its cost is set by step count rather than by scene complexity.
+   */
+  godRays: boolean
 }
 
 /**
@@ -128,7 +230,9 @@ const OFF: Quality = {
   grain: false,
   aberration: 'off',
   ao: false,
+  aoScale: 0.5,
   dof: false,
+  godRays: false,
 }
 
 /**
@@ -208,6 +312,70 @@ const HIGH: Quality = {
   aberration: 'always',
   dust: 1.5,
   dof: true,
+  /**
+   * FULL-RESOLUTION AMBIENT OCCLUSION, and it buys more than sharper contact
+   * shadows.
+   *
+   * The fade is derived from the buffer height (`aoTexelsAt`), so this is the
+   * one field on the tier that changes WHERE an effect exists rather than how
+   * well it is drawn: at half resolution AO gives up a few metres out, and at
+   * full it survives twice as far. On a plaza whose whole read is bodies
+   * standing on ground, that is the difference between the near ones being
+   * planted and all of them being planted.
+   *
+   * Priced as four times the AO fill — but AO was measured at ~0.3 ms at half
+   * resolution and called the best quality-per-millisecond in the stack, so
+   * four times it is still around a millisecond, which is what a top tier is
+   * for spending.
+   */
+  aoScale: 1,
+  /**
+   * THE FULL SHADOW MAP, and it is back because its removal rested on a fact
+   * that stopped being true.
+   *
+   * `defaultLights` builds 4096² and every tier down to MEDIUM cut it to 2048.
+   * The argument for that cut was written when the key light was ALWAYS the
+   * moon at 0.5 intensity — "at 0.5 the moon barely draws an edge at all", so
+   * a quarter of the fill bought a texel size nobody could see. The day/night
+   * cycle made the key anything from 0.14 to 2.2, and at noon it draws a hard
+   * edge on a flat cel backdrop, which is the case 4096 was sized for in the
+   * first place.
+   *
+   * The numbers: ±45 m over 2048 is ~4.4 cm per texel, and the same comment
+   * puts stair-stepping and self-shadowing at ~7 cm. So 2048 is not broken at
+   * noon — it is inside its own margin, with about a third of it left. 4096
+   * halves the texel to ~2.2 cm and takes the margin back, which is what the
+   * top tier is FOR: MEDIUM is where the look is tuned and HIGH is where it is
+   * shown at its best.
+   *
+   * Priced honestly, because this is the expensive kind of lever: the depth
+   * pass re-renders the WHOLE instanced set (every pool sets
+   * `frustumCulled = false` — ADR 0011's postscript), so this is 4× the fill
+   * on one of the two or three most expensive passes in the frame. Measured
+   * back-to-back at noon, where the shadows are hardest and the map is worked
+   * hardest — see STATUS.
+   */
+  shadowMap: 4096,
+  /**
+   * GOD RAYS, and they start here because that is where they were MEASURED —
+   * not because the price turned out to be high.
+   *
+   * Back-to-back on one machine in one sitting, `goldenhour` at this tier,
+   * seven samples each way: **3.91 ms mean with them off, 4.20 with them on**.
+   * That is ~0.3 ms, and the honest reading of it is a BOUND rather than a
+   * number, because the run-to-run spread was ~0.7 ms — wider than the effect,
+   * with the two ranges overlapping (off peaked at 4.33, on troughed at 3.80).
+   * What can be said is that the pass costs under about half a millisecond at
+   * half resolution and 32 steps on that GPU. What cannot be said is what it
+   * costs anywhere else.
+   *
+   * On that evidence they would probably survive in MEDIUM, which is where the
+   * look was tuned and where most people will see it. They are not there yet
+   * for one reason: MEDIUM is the tier that is already choosing between AO and
+   * MSAA, and "probably" is not what the ladder's monotonicity rule is built
+   * on. Moving them down is one line, once somebody has a second machine.
+   */
+  godRays: true,
 }
 
 export const QUALITY: Record<QualityName, Quality> = {

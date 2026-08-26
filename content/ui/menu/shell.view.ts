@@ -24,6 +24,8 @@ import {
   menuFocus,
   parseFocus,
   entryFocus,
+  choiceCell,
+  choiceCellAt,
   sliderTrack,
   dragTo,
   scrollThumb,
@@ -496,6 +498,34 @@ export class MenuShell {
     return true
   }
 
+  /**
+   * A click ON a cell of a choice strip picks THAT option.
+   *
+   * The counterpart of `setSliderAt`, and it closes the same class of hole. A
+   * choice row painted as a segmented strip was hit-tested as one row: every
+   * click ran `adjust(+1)`, so getting from `Golden` to `Neon` meant clicking
+   * `Neon` four times and watching the value land on three other moods first.
+   * The control looked like buttons and behaved like a spinner.
+   *
+   * Pointer-only, deliberately. `activate` still steps by one for `confirm`,
+   * because a gamepad has no pointer and stepping is the only thing a button
+   * CAN mean there — this adds what a mouse affords without taking away what a
+   * pad needs.
+   *
+   * Returns false for anything that is not a choice, and for a click on the
+   * label half, so the caller can fall through to `activate`.
+   */
+  private setChoiceAt(rowIndex: number, panelX: number): boolean {
+    const model = this.rows[this.rowOffset + rowIndex]
+    const rr = this.rowRects[rowIndex]
+    if (!model || !rr || model.kind !== 'control' || model.control.kind !== 'choice') return false
+    const c = model.control
+    const i = choiceCellAt(rr, c.options.length, panelX)
+    if (i < 0) return false
+    c.set(i)
+    return true
+  }
+
   private activate(): void {
     const at = parseFocus(this.focusId)
     if (!at) return
@@ -955,7 +985,7 @@ export class MenuShell {
         const at = parseFocus(id)
         if (at?.kind === 'tab') this.selectTab(at.index)
         else if (at?.kind === 'sub') this.selectSub(at.index)
-        else if (at?.kind === 'row' && this.setSliderAt(at.index, hit.x)) {
+        else if (at?.kind === 'row' && (this.setSliderAt(at.index, hit.x) || this.setChoiceAt(at.index, hit.x))) {
           // handled: a slider takes the click POSITION, not a step
         } else this.activate()
         this.bump()
@@ -1184,10 +1214,12 @@ export class MenuShell {
       // A segmented strip rather than a dropdown, so the whole range is
       // readable at a glance while it is swept against the frame time.
       const opts = c.options
-      const cellW = valueRect.w / Math.max(1, opts.length)
       opts.forEach((opt, i) => {
         const on = i === c.get()
-        const cell = rect(valueRect.x + i * cellW, r.y + 6, cellW, r.h - 12)
+        // THE SAME rectangle `setChoiceAt` hit-tests against — the strip is a
+        // row of targets, and two spellings of a target put the click off the
+        // ink (the note on `sliderTrack` learned this the hard way).
+        const cell = choiceCell(r, i, opts.length)
         if (on) railFill(ctx, cell)
         drawClipped(ctx, opt, cell.x + cell.w / 2, baseline, cell.w - 6, {
           font: font('value', on ? 'strong' : 'normal'),

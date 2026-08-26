@@ -5,6 +5,243 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
+**2026-08-25 (latest, branch `dhin`).** **The look is a table now: a day/night
+cycle and six moods, all of it content (ADR 0054).**
+
+`content/world/mood.view.ts` is the new file and the whole idea: a `Look` is
+every number the world's appearance is made of at one instant — dome colours,
+luminary elevation/azimuth, key and fill intensity, which disc is drawn, mist
+band, shaft strength, dust tints, resting saturation and vignette — and a
+`Mood` is a table of them pinned around a 0…1 clock. **Nine stops is the
+day/night cycle; one stop is a still.** Same mechanism, no branch anywhere.
+
+**The phase is `world.tick`.** Not a wall clock — every client already agrees on
+the tick, so every client's sky agrees with nothing new on the wire (S4), the
+sky slows with the world on a hitching machine, and a replay replays its own
+weather. `DAY_SECONDS = 600`, and `DAY_START_PHASE = 0.12` puts the night stop
+under frame one, so a fresh world still opens on the frame it always did.
+
+**The shipped night is a row in the table** (`SHIPPED_NIGHT`), moved field by
+field out of `post.view.ts`, `volumetric.view.ts` and `dust.view.ts`. Those
+modules keep their constants as their own resting defaults, so the two can
+drift — `site/test/mood.test.ts` asserts the row against them, which is the
+load-bearing test of the change.
+
+Six moods: **Cycle** (`deadlight`, the day), **Golden**, **Blood**, **Ashfall**,
+**Neon**, **Pitch**. Two settings rows (Mood, Time) through ADR 0016's
+`SettingSpec[]` seam, plus `?mood=` and `?tod=<0…1>` — the latter a raw phase
+scrub, unpersisted, because tuning a stop means standing in it and the frames
+worth judging are the ones between stops.
+
+Three things had to go live, all content: `MistEnv.fogColor` is now
+`sky.uniforms.horizon` **itself** rather than a build-time copy (a dawn over
+navy fog was the one real bug in the way), `PostRest` grew `vignette` and
+`saturation` so a mood moves the floor while the reaction stays shared, and the
+dust tints became uniforms. `night-sky.view.ts` → `sky.view.ts`, now composing
+three crossfaded discs (1.6° / 2.6° / 6.0°) on one shared direction — so sunset
+is a crossfade in place and the shadow direction is continuous all the way
+round the clock.
+
+**No framework file touched. No CONTENT re-stamp** (`326b312024437e5b`
+unchanged) — render-domain by construction, and `npm run check` says so rather
+than us. `npm test` 685 passed / 14 skipped (was 657 — 26 new in `mood.test.ts`, 2 in
+`sky.test.ts`), typecheck and check green by exit
+code.
+
+**Looked at, on the real GPU, at `gfx=high`** — and it changed four things.
+Dawn shipped at the night's mist density over a hot horizon and the plaza
+vanished into one flat orange glow: **mist density is not independent of
+`horizon`**, because the mist takes its colour from it, and every bright-horizon
+stop had to come down (roughly half at dawn/dusk, a third at noon). Dawn and
+dusk then read as the same picture, so dawn was pushed COLD (pale light, dusty
+horizon, saturation 0.72) and dusk hot — the two ends of a day have to look
+like two things. `blackout` at 0.07 fill was a black screen with the truck's
+lights off, so its floor and horizon came up. And the settings strip divides
+its width evenly, so "Deadlight/Golden Hour/Blood Moon/Blackout" rendered as
+"Dea… Gold… Bloo… Blac…" — the labels are short now, the ids are not.
+
+**Not attached to the waves yet, on purpose.** The Director already publishes
+`wave`, and `environment.view.ts` already reads that entity for `intensity`, so
+it is one function from a wave number to a `MoodId`.
+
+**SECOND PASS, same day — the system reviewed against everything the
+environment actually is.** Six levers it could not reach, now it can: the ASC-CDL
+**split tone** (three baked `vec3`s → live uniforms; the largest colour lever in
+the stack, and the reason every mood used to come out through the *night's*
+grade), **fog character** (`mistBanks`, `mistGlow`), **shaft density**, **dust
+population** (`dustDensity`, a multiplier on the tier), **local contrast /
+grain / exposure**. `windSpeed` is now the world's ONE wind — clouds, mist
+banks, volumetric churn and dust all read it, integrated as `windPhase` so a
+mood changes the drift's SPEED rather than teleporting its position.
+
+Three structural changes: `look(partial)` spreads over a `BASE` at module load
+(a reversal of ADR 0054's own "every stop states everything" — right at 24
+fields, wrong at 34; the interpolation still only ever sees complete Looks);
+`variant()` derives a mood from another by mapping a FUNCTION over its stops, and
+**`ashfall` is now the day put through an ash filter** rather than a still, so an
+ash-choked dawn exists; and **a mood is never cut to** — each carries its own
+`fade` (blood 2 s, ash 9 s) and the environment snapshots what is ON SCREEN, so
+an interrupted fade keeps its place. That last one is what the wave hookup was
+actually blocked on.
+
+**The live check earned its keep: a BLACK SCREEN at 100 fps.** `dustDensity`
+pushed `instanceCount` past buffers sized for the richest *tier*, and WebGPU
+answers an over-long instanced draw by rejecting the whole command buffer — so
+every frame died, in four of six moods, with nothing in the picture pointing at
+dust. `deadlight` mostly worked only because its noon density is below 1. Three
+gates were green through all of it, which is C3's point at its sharpest: **a
+test that never draws cannot see a draw-call bug.** `dustAlloc` is sized for
+`DUST_MOOD_MAX` now, `resize` clamps, and `mood.test.ts` refuses a mood that
+authors past the ceiling — it caught `ashfall` at 2.04 on the first run.
+
+Still mood-blind and named in PLAN: the **soundscape**, **lamps/headlights by
+hour**, **weather as an orthogonal axis**. Shadows stay a tier lever (toggling
+`castShadow` recompiles — ADR 0011).
+
+**THIRD PASS — a review, the dust cut, and god rays.** The review found two
+holes: the `MIN_ELEVATION` floor was applied by `blend` and not by `look()`, so
+an authored 5° read as 5 in the table and showed 14 on screen; and nothing
+guarded that a `Look` field is actually used — a field added and forgotten in
+`applyLook` fails nothing at all. Both closed, the second by two source scans
+that assert every field is read by `applyLook` and written by `blend`.
+
+**Dust: `DUST_BASE` 2000 → 620.** The header's own rule turned back on the field
+("the moment you can point at individual sprites it has failed") — at 2000 you
+could, and moods multiplying it past 1.4× produced confetti rather than air. Cut
+at the BASE rather than across the moods, whose numbers were right relative to
+each other. The spread then widened to five-to-one and changed meaning:
+`dustDensity` tracks the LIGHT ANGLE now, not how grim a mood is — a high sun
+lights motes from behind where they read as dirt on the lens (`NOON` 0.3), a low
+one rakes through them (`goldenhour` 1.6).
+
+**God rays** (`content/world/godrays.view.ts`), covering the blind spot
+`volumetric.view.ts` has always documented: three's volumetric model skips any
+light with no `distance`, so the sun and moon never put anything in the air.
+Shadow-marched rather than screen-space, so the shafts are cast by the geometry
+really blocking the light and exist whether or not it is on screen; they stop
+where the ±45 m shadow box does, which is where the shadows stop anyway.
+
+Two bugs on the way in, both invisible to the gates: `raymarchSteps.value =
+uint(32)` retyped the uniform as `"node"` and the shader silently failed to
+compile; and **the node is colourless** — it emits `vec3(illum)` with no
+reference to the light at all, so shafts came out WHITE over a blue-black night
+and a 0.34 moon threw the same rays as a 2.2 noon sun. Now multiplied by a tint
+this module owns: the luminary's colour, scaled by the mood.
+
+**Measured** back-to-back, one machine, one sitting, `goldenhour` at HIGH, seven
+samples each way: **3.91 ms mean off, 4.20 on**. ~0.3 ms — and a BOUND rather
+than a number, because the spread was ~0.7 ms and the ranges overlap. HIGH only
+until a second machine agrees.
+
+`npm test` 701 passed / 14 skipped, typecheck and check green by exit code;
+CONTENT stamp still `326b312024437e5b`.
+
+**FOURTH PASS — the four presets, audited against everything the moods added.**
+Twelve fields, three passes and a tier flag arrived over two days; this checked
+`off/low/medium/high` still mean something with all of it in. Most of the
+surface was already right (OFF's early-out, the god rays double-gated on
+`godRays` AND `shadowMap > 0`, grain tier-ceilinged and mood-scaled, exposure
+and the sky dials reaching every tier because neither is in the post chain).
+Three things were not:
+
+1. **HIGH's shadow map was MEDIUM's** (2048). The cut rested on "at 0.5 the moon
+   barely draws an edge" — true when the key was always the moon, false once the
+   cycle made it 0.14–2.2. At noon 2048 sits on a third of its stair-stepping
+   margin. HIGH takes 4096 back.
+2. **AO resolution was a module constant on every tier** — and it is the one that
+   matters most, because the AO fade is DERIVED from the buffer height
+   (`aoTexelsAt`): the buffer size is literally how far AO exists. It is
+   `Quality.aoScale` now and HIGH runs 1.0, roughly doubling the distance before
+   AO lets go. `quality.test.ts` pins MEDIUM at the value the fade was measured at.
+3. **OFF was the one preset whose AIR was not the mood's** — a build-time
+   25 → 150 m band, so `NOON` (wants to see the car park) and `blackout` (wants
+   70 m) both got 150. A preset changes how WELL the world is drawn, never what
+   the world IS. Derived from `mistAerial` now via `fogFarFor` in `mood.view.ts`,
+   with `FOG_FAR_K` chosen so the shipped night still lands on exactly 150.
+
+Worth knowing: **`pixelRatio: 2` is inert on a 1× monitor** (`min(dpr, 2)`), so
+HIGH and MEDIUM render at the same resolution on most desktops — which is
+exactly why the two fixes above are what HIGH now actually buys there.
+
+**SIXTH PASS — the god rays became rays.** Shipped, they read as HAZE: the
+frame got brighter near the light with nothing in it you could point at. Two
+things were missing and neither was a tuning value.
+
+**`GODRAY_SHAPE`** — the node accumulates smoothly, so its raw output is a
+gradient, and multiplying it by a flat tint (all this module did) preserves the
+gradient exactly. More gain made a brighter haze; there was no setting that made
+a beam. Raising the normalised accumulation to a power crushes the ambient half
+toward nothing while the peaks barely move, leaving the DIFFERENCE between air
+the light reaches and air it does not. `GODRAY_GAIN` 0.16 → 0.3 and the mood
+amounts up with it — one decision, not three: the curve throws away most of the
+energy, so the peaks rise or the whole thing dims. Same light in the frame,
+spent on beams instead of fog.
+
+**A radial lean toward the light**, which the march cannot know — so
+`aimGodRays` projects the luminary each frame and hands over its screen UV. Two
+traps: `project` INVERTS behind the camera (mirrors the light to the opposite
+corner and drags the bright half there), so the facing term is computed
+independently from the camera's forward vector; and NDC is y-up while UV is
+y-down. A BIAS not a mask, so the warehouse still throws bars whether or not you
+are looking at the sun.
+
+**A/B'd rather than asserted**: same frame, old vs new — the old lifted the whole
+lower frame uniformly and washed the horde, the new concentrates toward the moon
+and leaves the far side clean. Checked the two highest-energy stops (`DUSK` 1.6,
+`DAWN` 1.5) for clipping; neither blows. Distinct BARS still need geometry with
+gaps between camera and light, and the boot camera faces a solid wall — judging
+that wants a free camera.
+
+**FIFTH PASS — Resolution is a row now.** The preset ladder coupled resolution
+to quality (`pixelRatio` 1/1/1.5/2), so on a 2× laptop panel HIGH is a
+5.2-megapixel buffer and the only way down was to give up the whole effect stack
+with it. It is orthogonal — same argument `Bodies` and `Frame Rate` already make
+— so it is its own row: **100% / 85% / 75% / 65% / 50%**, plus `?res=75`.
+
+It drives the PIXEL RATIO rather than `renderScale`, and that is the whole
+point: `renderScale` shrinks only the scene pass, while the grade, DoF, vignette,
+grain and the UI composite all run at the full drawing buffer regardless. On a
+Retina panel the pixel ratio is the only lever that moves all of it. Applied
+LIVE — `setPixelRatio` resizes the buffer, the passes follow, and the AO fade
+re-derives from `getDrawingBufferSize` each frame — so unlike Graphics it
+rebuilds no graph and is free to sweep while watching the frame. Cost worth
+naming: the UI softens with the world, since they share the buffer.
+
+**The default is 100% and has to be** — every tier documents its own resolution
+intent ("MEDIUM … native resolution"), and a lower default would make all of
+them false. For a MacBook Air: **MEDIUM + 75%** (effective 1.125×, just above
+native) is the sweet spot; **HIGH + 50%** keeps the whole effect stack at
+exactly native pixels.
+
+**HIGH IS MEASURED NOW, and the anchor rule is what made it possible.** Noon,
+`deadlight`, one sitting, an OFF-tier reading at BOTH ends to prove the adapter
+did not move under the run (0.59–2.10 ms, healthy): **MEDIUM 3.11 ms mean
+(2.75–3.41), HIGH 4.11 (3.67–4.65)**. About **1.0 ms**, and the ranges do not
+overlap — a clean separation, unlike the god-ray A/B. That millisecond buys the
+4096 shadow map, full-resolution AO, god rays, DoF, always-on aberration and
+1.5× dust. Two HIGH samples read 45.6 and 34.3 ms and were discarded as
+transient spikes; the closing anchor is what distinguishes a spike from a
+degraded adapter, which is the whole reason the rule exists.
+
+**(superseded) The two HIGH upgrades were UNMEASURED, and that sitting could not fix it.**
+Chrome's GPU adapter crashed and a new tab recovered it on a DEGRADED adapter.
+The proof is the OFF tier — no post chain, no shadows, no AO, no dust, untouched
+by any of this — reading **1.18 ms before the crash and 9.83 ms after**, with
+MEDIUM going 3.47 → ~25 ms. Everything measured after that point is void. The
+rule is now in the project's live-reading notes: anchor any A/B with an OFF-tier
+reading at both ends.
+
+**⚠ (original note) The two HIGH upgrades are UNMEASURED.** Chrome's GPU adapter dropped
+mid-session and came back without `timestamp-query`. All four presets were
+confirmed rendering at noon (OFF 1.18 / LOW 3.34 / MEDIUM 3.47 / HIGH 3.15 ms)
+but those numbers predate the changes. Both are 4× fill on expensive passes.
+PLAN carries the re-measure.
+
+`npm test` 697 passed / 14 skipped, typecheck and check green by exit code;
+CONTENT stamp still `326b312024437e5b`.
+
+---
+
 **2026-08-25 (latest, branch `dhin`).** **Multiplayer is parked behind one
 flag — solo is the game now (ADR 0053).**
 
@@ -3934,7 +4171,7 @@ value and looks right; the comment was the thing that was wrong.
 **Breath of the Wild supplies the colour language, Left 4 Dead supplies the
 frame.**
 
-- **The sky is alive** — `night-sky.view.ts`, the repo's first Tier-2 sky
+- **The sky is alive** — `sky.view.ts` (then `night-sky.view.ts`), the repo's first Tier-2 sky
   recomposition (schizo ADR 0017): a procedural starfield that twinkles and
   fades at the horizon, a moon drawn at landmark size (2.6°, past the bloom
   threshold so it glows), clouds occluding both because the stars ride under

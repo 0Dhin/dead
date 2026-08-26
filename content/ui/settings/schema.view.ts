@@ -25,6 +25,11 @@ import {
   MODE_OPTIONS,
   MODE_PARAM,
 } from '../../modes/kit.view'
+// The two key namespaces the graphics page is grouped by. Imported from the
+// pure content modules that own them (neither pulls in three) so the roots have
+// exactly one definition — see `specGroups`.
+import { RESOLUTION_KEY } from '../../world/quality.view'
+import { MOOD_KEY } from '../../world/mood.view'
 // Same category, and the single definition of "am I in a match" that
 // `site/main.ts` reads. The reverse edges (menu → settings) are type-only, so
 // this adds no runtime cycle.
@@ -187,14 +192,60 @@ function choiceFromSpec(spec: SettingSpec): Control {
 }
 
 /**
- * A restore row, in its OWN group at the TOP of the page it restores.
+ * THE GRAPHICS PAGE'S HIERARCHY, from a flat list the world hands over.
  *
- * Two rules pulling opposite ways, and both survive. A group's actions are
- * drawn after its controls (`settingsTab`) because "a row that DOES something
- * sitting among rows that hold a value invites pressing it while scanning" —
- * and a reset nobody can find is not much of a reset. Giving it a group of its
- * own satisfies the first (it is never interleaved with value rows) and lets
- * group ORDER satisfy the second.
+ * `Environment.settings` is one `SettingSpec[]` and the framework has no idea
+ * what any of it means (ADR 0016) — which is right, and left this page as a
+ * single undifferentiated block labelled "Presets" holding six rows that answer
+ * two completely different questions. "How hard should this machine work" and
+ * "what does this world look like" were sitting in one column with no seam.
+ *
+ * They are split by the KEY NAMESPACE, which already carries the distinction:
+ * `gfx.*` is what the machine does and `mood.*` is what the world is. So the
+ * grouping is derived from the keys rather than from a list of row labels that
+ * would need updating every time the world adds a row — a new `gfx.something`
+ * lands under Display on its own.
+ *
+ * The roots come from the constants, never from a literal: two spellings of
+ * `gfx` is exactly the drift `ui-settings.test.ts` guards elsewhere.
+ *
+ * Anything matching NO known root still gets drawn, in a trailing group of its
+ * own. A world row that silently vanished because nobody taught this function
+ * about it would be a setting that exists, persists and cannot be reached.
+ */
+const rootOf = (key: string): string => key.split('.')[0] ?? key
+
+function specGroups(specs: readonly SettingSpec[]): Group[] {
+  const known = [
+    { root: rootOf(RESOLUTION_KEY), label: 'Display' },
+    { root: rootOf(MOOD_KEY), label: 'World' },
+  ]
+  const out: Group[] = []
+  for (const { root, label } of known) {
+    const mine = specs.filter((sp) => rootOf(sp.key) === root)
+    if (mine.length > 0) out.push({ label, controls: mine.map(choiceFromSpec) })
+  }
+  const rest = specs.filter((sp) => !known.some((k) => k.root === rootOf(sp.key)))
+  if (rest.length > 0) out.push({ label: 'Other', controls: rest.map(choiceFromSpec) })
+  return out
+}
+
+/**
+ * A restore row, in its OWN group at the FOOT of the page it restores.
+ *
+ * Two rules pulling opposite ways, and both still survive. A group's actions
+ * are drawn after its controls (`settingsTab`) because "a row that DOES
+ * something sitting among rows that hold a value invites pressing it while
+ * scanning"; and a reset nobody can find is not much of a reset. Its own group
+ * satisfies the first — it is never interleaved with value rows — and group
+ * ORDER satisfies the second.
+ *
+ * THE ORDER CHANGED: it used to be first. Its own group made it safe, but not
+ * being interleaved is not the same as leading, and a destructive action as the
+ * first thing on a page inverts the page's hierarchy — the reader meets "undo
+ * everything" before they have met anything to undo. Last is where every
+ * application puts a reset, it is still one keystroke from the end of the list,
+ * and it lets the controls the page exists for actually open it.
  *
  * It is a destructive row one press from a d-pad wandering down a list, which
  * is why `confirmed` makes it take two.
@@ -315,10 +366,7 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
     set: (v) => setBool(KEY.invertY, v),
   }
 
-  const graphics: Group[] = [
-    restoreSettings,
-    ...(specs.length > 0 ? [{ label: 'Presets', controls: specs.map(choiceFromSpec) }] : []),
-  ]
+  const graphics: Group[] = [...specGroups(specs), restoreSettings]
 
   // Only rebindable verbs, and only the ones a player should be trusted with:
   // `fixed` covers dev toggles and the menu navigation itself. Unbinding "move
@@ -455,7 +503,6 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
         {
           label: 'Keyboard & Mouse',
           groups: [
-            restoreDevice('kbm', 'Restore keyboard & mouse'),
             {
               label: 'Look',
               controls: [
@@ -474,12 +521,12 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
               ],
             },
             ...bindGroups('kbm'),
+            restoreDevice('kbm', 'Restore keyboard & mouse'),
           ],
         },
         {
           label: 'Gamepad',
           groups: [
-            restoreDevice('pad', 'Restore gamepad'),
             {
               label: 'Look',
               controls: [
@@ -598,6 +645,7 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
               ],
             },
             ...bindGroups('pad'),
+            restoreDevice('pad', 'Restore gamepad'),
           ],
         },
       ],

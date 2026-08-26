@@ -248,6 +248,49 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 
 ## 3 — The game
 
+- [x] **A day/night cycle and moods** — DONE ([ADR 0054](docs/decisions/0054-a-mood-is-a-table-the-clock-reads.md)):
+      the look is a `Look` struct and a mood is a table of them read at a phase
+      derived from `world.tick`. Nine stops is the day; one stop is a still.
+      Six moods, two settings rows, `?mood=` / `?tod=`. Content-only, no CONTENT
+      re-stamp. Pinned by `site/test/mood.test.ts`; the palettes were tuned live
+      on real hardware (STATUS carries what that changed).
+      → `content/world/mood.view.ts`
+- [ ] **Waves pick the mood.** Now genuinely one function: the Director
+      publishes `wave` on replicated script state, `environment.view.ts`
+      already reads that entity for `intensity`, and the transition envelope
+      that used to block this is built (`setMood` + per-mood `fade`). What is
+      left is the DESIGN question, not the plumbing — which waves get which
+      mood, and whether a wave's mood outranks the player's Mood row or only
+      overrides it for the wave's duration.
+      → ADR 0054's postscript
+- [ ] **The soundscape is mood-blind.** The ambience beds are wave-driven;
+      `ashfall` ought to muffle the world and `blackout` ought to empty it.
+      Wants either per-mood assets or a filter/gain node on the bed — a
+      decision about audio, not another `Look` field.
+      → `content/world/soundscape.view.ts`
+- [x] **Re-measure HIGH** — DONE. Noon, `deadlight`, one sitting, bracketed by
+      an OFF anchor at both ends (0.59–2.10 ms, healthy): **MEDIUM 3.11 ms mean
+      (2.75–3.41), HIGH 4.11 (3.67–4.65)** — about **1.0 ms**, and the ranges do
+      not overlap, so unlike the god-ray A/B this one separates cleanly. That
+      buys 4096 shadows, full-resolution AO, god rays, DoF, always-on
+      aberration and 1.5× dust. Two HIGH samples (45.6, 34.3 ms) were discarded
+      as transient spikes — the closing anchor proves the adapter was healthy
+      through the run, which is exactly what the anchor is for.
+- [ ] **Measure god rays on a second machine.** They are HIGH-only on one
+      sitting's evidence (~0.3 ms, inside a 0.7 ms spread — a bound, not a
+      number). If a second GPU agrees they belong in MEDIUM, where the look was
+      tuned and where most people will see them. One line.
+      → `content/world/quality.view.ts`, the `HIGH` note
+- [ ] **Lamps and headlights do not know the hour.** Exposure papers over it
+      (an exit sign is a marker at noon and a beacon in `blackout`), but they
+      should actually switch at dusk. That is lamp lifecycle, not palette —
+      and ADR 0011 says adding/removing a light recompiles, so it wants
+      intensity ramps on lights that already exist.
+- [ ] **Weather as an orthogonal axis.** Rain and snow cut ACROSS time of day;
+      as moods they would need one per hour × per weather. Wants its own axis
+      over the mood, and a precipitation system to drive — neither exists.
+      Note `ashfall` is deliberately not this: it is a mood, and it is the
+      proof that `variant` can carry a whole day.
 - [x] **Game modes** — DONE (ADR 0042): a mode owns the population layer and declares its HUD, in `content/modes/`. `survival` (waves) and `sandbox` (a fixed field, no Director — the live fps sweep, working again). Settings → Gameplay picks one; a match runs the default. Pinned by `site/test/modes.test.ts`. **Eyes owed: the live sweep itself** (§0).
 - [ ] **LAST LIGHT** — the generator siege now has a seam to land in (ADR 0042); the design and its three non-code gates are unchanged. → [docs/game-mode.md](docs/game-mode.md)
 - [x] **Avatars take the rig's distance LOD** — DONE (animation-scale.md

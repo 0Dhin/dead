@@ -24,45 +24,98 @@ import {
   restFor,
   type PostDrive,
 } from './post.view'
-import { QUALITY_NAMES, isQualityName, resolveQuality, QUALITY_DEFAULT, type QualityName } from './quality.view'
+import {
+  QUALITY_NAMES,
+  QUALITY_DEFAULT,
+  RESOLUTION_DEFAULT_INDEX,
+  RESOLUTION_KEY,
+  RESOLUTION_LABELS,
+  RESOLUTION_PARAM,
+  RESOLUTION_SCALES,
+  bufferScale,
+  isQualityName,
+  resolveQuality,
+  type QualityName,
+} from './quality.view'
 import { makeVolumetrics } from './volumetric.view'
-import { composeNightSky } from './night-sky.view'
+import { makeGodRays } from './godrays.view'
+import { composeSky, makeSkyDials } from './sky.view'
 import { makeDust } from './dust.view'
 import { makeSoundscape } from './soundscape.view'
+import {
+  DEFAULT_MOOD,
+  MOODS,
+  MOOD_IDS,
+  MOOD_KEY,
+  MOOD_LABELS,
+  MOOD_PARAM,
+  SHIPPED_NIGHT,
+  TOD_CYCLE_INDEX,
+  TOD_KEY,
+  TOD_LABELS,
+  TOD_PARAM,
+  TOD_PHASES,
+  FOG_NEAR_FRAC,
+  blend,
+  blankLook,
+  copyLook,
+  dirOf,
+  fogFarFor,
+  isMoodId,
+  lookInto,
+  phaseAt,
+  smooth,
+  type Look,
+  type Mood,
+  type MoodId,
+} from './mood.view'
 
 /**
- * NIGHT. The plaza after dark — a moonlit, blue-black world where the horde
- * arrives out of the fog and the truck's headlights are the only thing that
- * genuinely shows you the road.
+ * THE LOOK, ASSEMBLED — where the sky, the lights, the air, the frame and the
+ * mood all meet, because this is the only file that holds every handle at once.
  *
- * A Tier-1 palette override for the colours PLUS the repo's first Tier-2 sky
- * recomposition (schizo ADR 0017 — stars, a landmark moon, night-sky.view.ts),
- * the two light intensities a colour cannot express — and a post stack on top
- * (`post.view.ts`, ADR 0016), because the palette only gets you as far as the
- * geometry. Everything past it — the falloff at the edges, the grade, the
- * grain, the mist that pools on the ground, and the way all of it reacts when
- * something bites you — is the frame, and the frame is where the horror is.
+ * It used to be one hand-written NIGHT: a Tier-1 palette override for the
+ * colours, the two light intensities a colour cannot express, a Tier-2 sky
+ * recomposition on top (schizo ADR 0017 — stars, a landmark moon) and the post
+ * stack over all of it (`post.view.ts`, ADR 0016). That night is not gone; it
+ * moved. Every number of it is now the `NIGHT` row of `mood.view.ts`, where it
+ * is one of nine stops of one of six moods, and where it is data a test can
+ * read rather than literals at a construction site.
  *
- * The three palette numbers that make it work, and why they are where they are:
+ * What is left here is the WIRING, and it is three jobs:
  *
- *  · MOONLIGHT is a KEY light, not an ambient wash. Dropping the sun to
- *    0.5 keeps shape and direction on everything — a zombie still has a lit
- *    side and a dark side — where a flat fill would turn the horde into
- *    cardboard.
- *  · The HEMI fill sets the floor of what you can see with no lights at all.
- *    Too low and the plaza is unnavigable black; too high and darkness stops
- *    being a threat. 0.22 leaves silhouettes and ground shapes readable and
- *    nothing else.
- *  · FOG pulled in HARD (25→150 m, from 110→460). These are the LINEAR band,
- *    which now only the OFF preset uses — every other tier replaces it with
- *    the two-term mist in `post.view.ts`. Kept honest anyway: the fog colour
- *    is glued to `horizon` by `resolveSky`'s coupling, and the mist reads it
- *    from there, so retuning the palette retunes the mist with it.
+ *  1. BUILD ONCE. The sky and its dials, the post uniforms, the volume, the
+ *     dust, the soundscape — all constructed at boot and all outliving every
+ *     graph any tier builds over them (ADR 0016). Nothing below ever rebuilds
+ *     on a mood change, which is the whole reason a mood may change per frame.
+ *  2. DRIVE PER FRAME. `applyLook` is the one place a `Look` becomes uniforms
+ *     and light properties. Everything it writes is live; it allocates nothing.
+ *  3. OFFER THE CHOICES. Graphics, Bodies, Frame Rate — and now Mood and Time
+ *     — as `SettingSpec` rows the framework paints and remembers without ever
+ *     learning what any of them mean.
+ *
+ * ── THE ONE COUPLING WORTH KNOWING ──
+ *
+ * `resolveSky` glues the fog colour to `horizon`, and the mist in
+ * `post.view.ts` now reads `sky.uniforms.horizon` DIRECTLY rather than a copy
+ * taken at build time. So a mood that moves the horizon moves the air with it,
+ * structurally — which is what makes `DAWN` put the whole plaza inside the
+ * sunrise instead of under it, and what would otherwise have been the first
+ * thing to break.
+ *
+ * ── FOG, THE LINEAR BAND ──
+ *
+ * 25→150 m (from the stock 110→460) — pulled in HARD. Only the OFF preset uses
+ * it; every other tier replaces it with the two-term mist. Kept honest anyway,
+ * and its colour is driven from the same `horizon` every frame.
  */
 
-/** The moon as a key light — see the note above. */
-const MOON_INTENSITY = 0.5
-const HEMI_FILL = 0.22
+/**
+ * THE LOOK, ASSEMBLED — see `mood.view.ts` for the fog band this used to hold
+ * as two build-time constants. It is derived from the mood's own air now
+ * (`fogFarFor`), which is what stops the OFF preset being the one tier whose
+ * air ignores the mood.
+ */
 
 /** The settings key the graphics preset is remembered under, and the same
  *  key the sidebar writes. One definition, read through the framework's
@@ -126,43 +179,144 @@ function bootQuality(): QualityName {
   return QUALITY_NAMES[stored] ?? QUALITY_DEFAULT
 }
 
-export function environment(view: View): Environment {
-  const env = defaultEnvironment(view, {
-    // A dome that reads as LUMINOUS blue, not as blackness — the Breath of
-    // the Wild night rule, and the correction of an earlier palette that
-    // pushed everything toward near-black navy. Its cel ramp lifts shadows
-    // (0.45, "shadows read as color, not darkness"); a sky that IS darkness
-    // fights that from above. These blues are dark but chromatic, so the
-    // night reads as a blue place rather than an underexposed grey one.
-    zenith: 0x0a1434,
-    sky: 0x152a52,
-    // The horizon is also the fog + haze colour (the coupling) — lifting it
-    // is the value-structure move: silhouettes stage against a GLOWING band,
-    // which is both the BotW read and classic horror staging (backlight the
-    // fog, silhouette what walks out of it).
-    horizon: 0x28456e,
-    ground: 0x0a101c,
-    // The moon: high, behind and to the left, so the plaza gets a raking
-    // light and the warehouse throws a long shadow across the approach.
-    sunDir: new THREE.Vector3(-50, 70, -35),
-    sunColor: 0xb6d2f2, // cool — the warm/cool split flips after dark
-    // sunSize is left at the palette default and then IGNORED — the night
-    // composition below draws the moon at its own size (MOON_SIZE_DEG).
-    cloudCover: 0.34, // enough clear sky for the stars to matter
-    cloudTint: 0x3a5484, // cloud tops catching moonlight, not sunlit white
-    windSpeed: 0.7,
-    fogNear: 25,
-    fogFar: 150,
-  })
-  // Night is a LIGHTING statement as much as a colour one — see the note
-  // above. Everything else about the environment stays stock.
-  env.sun.intensity = MOON_INTENSITY
-  env.hemi.intensity = HEMI_FILL
+/**
+ * Which resolution to boot at — `?res=75` wins and is written through, the same
+ * way `?gfx` does and for the reason given there.
+ *
+ * The URL form is the LABEL without its percent sign, so the thing you type is
+ * the thing the menu shows. An unrecognised value is ignored rather than
+ * rounded to the nearest option: silently rendering at a resolution nobody
+ * asked for is worse than ignoring a typo.
+ */
+function bootResolution(): number {
+  const url = new URLSearchParams(location.search).get(RESOLUTION_PARAM)
+  if (url !== null) {
+    const i = RESOLUTION_LABELS.indexOf(`${url.replace('%', '')}%` as (typeof RESOLUTION_LABELS)[number])
+    if (i >= 0) {
+      writeSetting(RESOLUTION_KEY, String(i))
+      console.log(`[schizo] resolution: ${RESOLUTION_LABELS[i]} (?${RESOLUTION_PARAM})`)
+      return i
+    }
+  }
+  return readSettingIndex(RESOLUTION_KEY, RESOLUTION_LABELS.length, RESOLUTION_DEFAULT_INDEX)
+}
 
-  // The sky itself goes ALIVE: stars, a moon worth steering by, clouds
-  // occluding both — the first Tier-2 recomposition (schizo ADR 0017), built
-  // from the same live uniforms so `setSunDir` still moves the moon.
-  view.scene.backgroundNode = composeNightSky(env.sky)
+/** Which mood to boot in — `?mood=bloodmoon` wins and is written through,
+ *  exactly as `?gfx` is and for the reason given there. */
+function bootMood(): MoodId {
+  const url = new URLSearchParams(location.search).get(MOOD_PARAM)
+  if (url !== null && isMoodId(url)) {
+    writeSetting(MOOD_KEY, String(MOOD_IDS.indexOf(url)))
+    console.log(`[schizo] mood: ${url} (?${MOOD_PARAM})`)
+    return url
+  }
+  const stored = readSettingIndex(MOOD_KEY, MOOD_IDS.length, MOOD_IDS.indexOf(DEFAULT_MOOD))
+  return MOOD_IDS[stored] ?? DEFAULT_MOOD
+}
+
+/** Which named hour the clock is pinned at, or `TOD_CYCLE_INDEX` for "let it
+ *  run". A remembered index only — the raw `?tod=` scrub below is a separate
+ *  thing and deliberately does NOT write through to it. */
+function bootTod(): number {
+  return readSettingIndex(TOD_KEY, TOD_LABELS.length, TOD_CYCLE_INDEX)
+}
+
+/**
+ * THE SCRUB. `?tod=0.28` pins the clock at a raw phase and outranks both the
+ * Time row and the mood's own period.
+ *
+ * It is the authoring tool this whole system needs, and it is why it is a raw
+ * float rather than a named hour: tuning a stop means STANDING IN IT, and the
+ * interesting frames are the ones between the stops — the two seconds where
+ * `DAWN` is halfway into `MORNING` and the mist is still warm. A row of names
+ * cannot reach those. Ten minutes of waiting for one, per attempt, is how a
+ * palette goes untuned.
+ *
+ * Not persisted, unlike `?mood` and `?gfx`, because it is not a preference: a
+ * player who once opened a scrub link should not find their sky frozen a week
+ * later with no row in the menu that explains it.
+ *
+ * Returns null when absent or unparseable; any value is wrapped into 0…1, so
+ * `?tod=1.25` means quarter past midnight rather than nothing at all.
+ */
+function todScrub(): number | null {
+  const raw = new URLSearchParams(location.search).get(TOD_PARAM)
+  if (raw === null) return null
+  const v = Number(raw)
+  if (!Number.isFinite(v)) return null
+  const p = v - Math.floor(v)
+  console.log(`[schizo] time of day: pinned at ${p.toFixed(3)} (?${TOD_PARAM})`)
+  return p
+}
+
+/**
+ * How far along its own direction the luminary is placed for the screen-space
+ * probe, and how head-on it has to be before the god rays' radial lean fades in
+ * at all.
+ *
+ * The distance is arbitrary — the light is DIRECTIONAL, so only the direction
+ * it is projected from matters and any point far enough down it lands in the
+ * same place. Measured from the camera rather than from the origin so the
+ * answer does not drift as the player walks across the plaza.
+ *
+ * `SUN_PROBE_FADE` is a cosine: below it the light is far enough off-axis that
+ * a radial bias would be pulling toward a point nobody is looking at, and the
+ * shafts should just be the shafts.
+ */
+const SUN_PROBE_DIST = 1000
+const SUN_PROBE_FADE = -0.2
+
+export function environment(view: View): Environment {
+  // Scratch, all of it — the frame path allocates nothing
+  // (docs/performance.md). `sunPos` is reused by every `setSunDir`, `hemiMix`
+  // by the hemisphere derivation below.
+  const sunPos = new THREE.Vector3()
+  const hemiMix = new THREE.Color()
+  /** Scratch for the god rays' screen-space sun probe — see `aimGodRays`. */
+  const sunNdc = new THREE.Vector3()
+  const camFwd = new THREE.Vector3()
+
+  /**
+   * THE PALETTE IS THE NIGHT ROW, not a second copy of it.
+   *
+   * `defaultEnvironment` needs a palette to build against, and the honest
+   * value is the look the world boots at — which `mood.view.ts` already owns
+   * as `SHIPPED_NIGHT`, the row this file's literals became. Passing it here
+   * rather than re-typing the same twelve numbers is what stops the boot frame
+   * and the night stop from drifting apart, and it means the FIRST frame is
+   * already correct rather than being corrected by the first `update`.
+   *
+   * What the palette still uniquely decides is the linear fog band, which is
+   * build-time on the `THREE.Fog` object and therefore not a mood's to move.
+   * `sunSize` is passed and then ignored — `sky.view.ts` draws its three discs
+   * at their own sizes.
+   */
+  dirOf(SHIPPED_NIGHT, sunPos)
+  const env = defaultEnvironment(view, {
+    zenith: SHIPPED_NIGHT.zenith,
+    sky: SHIPPED_NIGHT.sky,
+    horizon: SHIPPED_NIGHT.horizon,
+    ground: SHIPPED_NIGHT.ground,
+    sunDir: sunPos.clone(),
+    sunColor: SHIPPED_NIGHT.light,
+    cloudCover: SHIPPED_NIGHT.cloudCover,
+    cloudTint: SHIPPED_NIGHT.cloudTint,
+    windSpeed: SHIPPED_NIGHT.windSpeed,
+    // The band the shipped night implies, by the same derivation `applyLook`
+    // uses every frame — so the very first frame is already right rather than
+    // being corrected by the first update.
+    fogNear: fogFarFor(SHIPPED_NIGHT) * FOG_NEAR_FRAC,
+    fogFar: fogFarFor(SHIPPED_NIGHT),
+  })
+  env.sun.intensity = SHIPPED_NIGHT.keyI
+  env.hemi.intensity = SHIPPED_NIGHT.fillI
+
+  // The sky goes ALIVE: stars, three crossfaded discs, clouds occluding all of
+  // it (schizo ADR 0017's Tier 2, `sky.view.ts`). Built from the SAME live
+  // uniforms, so `setSunDir` still moves whichever body is up — and the dials
+  // are built once here and driven forever, never rebuilt (ADR 0016).
+  const skyDials = makeSkyDials()
+  view.scene.backgroundNode = composeSky(env.sky, skyDials)
 
   // Uniforms are built ONCE and outlive every graph the tiers build over
   // them (ADR 0016) — that is what lets a player change preset mid-fight
@@ -175,6 +329,12 @@ export function environment(view: View): Environment {
   // volumetrics simply never renders it, and building it lazily would put a
   // pipeline compile on a menu click.
   const volumetrics = makeVolumetrics(view)
+  // The KEY light's own shafts. Built once and held for the same reason the
+  // volume is — except that this one's pass node genuinely has to be rebuilt
+  // per tier, because `GodraysNode` takes the scene depth in its constructor;
+  // the handle is what carries the mood's strength across that rebuild
+  // (`godrays.view.ts`).
+  const godRays = makeGodRays(env.sun)
   const soundscape = makeSoundscape(view)
   // Built once and kept, same as the volume above: the mote buffers are sized
   // for the richest tier at construction, and a preset change only moves the
@@ -202,11 +362,38 @@ export function environment(view: View): Environment {
   env.grid.material.dispose()
 
   let current: QualityName | null = null
-  // The tier's resting values, resolved ONCE per switch. `update` runs every
-  // frame and neither of these can change between switches, so recomputing
-  // them there would be a per-frame object allocation for a constant
-  // (docs/performance.md — don't rebuild what didn't change).
-  let rest = restFor(resolveQuality(QUALITY_DEFAULT))
+  /** The Resolution row's pick, as an index into `RESOLUTION_SCALES`. Held
+   *  rather than read from storage per use so the two owners of the drawing
+   *  buffer — the preset and this row — are resolved in one place. */
+  let resolution = bootResolution()
+
+  /**
+   * THE DRAWING BUFFER, from the preset and the Resolution row together.
+   *
+   * Called from BOTH owners: the preset switch below, and the row's own
+   * `onSelect`. That is the whole reason it is a function — either can change
+   * without the other, and each has to end up asking the same question.
+   *
+   * It rebuilds nothing. `setPixelRatio` resizes the buffer and every pass
+   * follows on the next render, and the AO fade re-derives itself from
+   * `getDrawingBufferSize` every frame — so unlike the preset row this one is
+   * free to sweep while watching the frame.
+   */
+  const applyResolution = (): void => {
+    const q = resolveQuality(current ?? QUALITY_DEFAULT)
+    view.renderer.setPixelRatio(bufferScale(q.pixelRatio, window.devicePixelRatio, RESOLUTION_SCALES[resolution] ?? 1))
+  }
+  /**
+   * WHERE THE PICTURE RESTS, and the one struct with two owners (`PostRest`).
+   *
+   * Held and MUTATED rather than replaced, which it did not used to be. The
+   * tier half (`aberration`, `grain`) still changes only on a menu click, so
+   * resolving it per frame would be an allocation for a constant. The mood
+   * half (`vignette`, `saturation`) changes EVERY frame, so it cannot be
+   * resolved on a switch. One object written by both, and `reactTo` never
+   * learns which half a number came from.
+   */
+  const rest = restFor(resolveQuality(QUALITY_DEFAULT))
   // Whether the autofocus probe is worth casting. Only `dof` reads the focus
   // uniform, and it lives in ONE tier — casting a world ray every frame on
   // the other three buys a number nothing looks at. Held rather than skipped
@@ -214,6 +401,14 @@ export function environment(view: View): Environment {
   // probing simply parks the lens where it was and picks the subject back up
   // the moment HIGH is selected again.
   let focusing = false
+  /** What the current tier allows of grain — the ceiling the mood's
+   *  `grainScale` multiplies. See `apply`. */
+  let tierGrain = 0
+  /** The tier's AO buffer scale. Held because the per-frame fade below is
+   *  derived from it and must describe the buffer that actually exists — the
+   *  top tier runs AO at full resolution, and a fade still computed against a
+   *  half-res buffer would give up at half the distance AO is really good to. */
+  let aoScale: number = AO_VALID.resolutionScale
   /** Scratch for the drawing-buffer query below — reused, not allocated per
    *  frame. */
   const bufSize = new THREE.Vector2()
@@ -223,7 +418,7 @@ export function environment(view: View): Environment {
     current = name
     const q = resolveQuality(name)
 
-    // The moon's shadow map is the biggest single lever in the table, and
+    // The key light's shadow map is the biggest single lever in the table, and
     // `defaultLights` sizes it for a NOON sun: 4096² so a 2.4-intensity key
     // lands crisp edges on the cel bands' flat backdrop. At 0.5 the moon
     // barely draws an edge at all, and the depth pass is one of the two or
@@ -237,6 +432,16 @@ export function environment(view: View): Environment {
     // shrinking it would take the warehouse's long shadow across the approach
     // with it, and the box costs nothing.
     //
+    // POSTSCRIPT, once the day/night cycle arrived: the argument above was
+    // written when the key was ALWAYS 0.5, and it is now anywhere from 0.14
+    // (`blackout`) to 2.2 (`NOON`). That did not just weaken the reasoning, it
+    // reversed the conclusion for the TOP tier — HIGH takes the full 4096 back
+    // (see the note there), because noon on a flat cel backdrop is exactly the
+    // case 4096 was sized for. MEDIUM and below still cut it: a lower tier
+    // wants a smaller map whatever the hour. The ±45 m box is also why
+    // `MIN_ELEVATION` exists: a light nearer the horizon throws shadows longer
+    // than the box can hold.
+    //
     // Toggling `castShadow` recompiles materials, same as adding a light
     // (ADR 0011) — which is exactly why it is a tier lever and not a runtime
     // one. A preset change is a menu click; nothing here is on a gameplay
@@ -247,26 +452,41 @@ export function environment(view: View): Environment {
     // The cheapest lever in the table, and the one a laptop panel pretending
     // to be a 4K display needs most. Applied here rather than in `applyPost`
     // so that module never has to touch `window`.
-    view.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q.pixelRatio))
+    applyResolution()
 
-    rest = restFor(q)
+    // The TIER half only — the mood owns the other three and writes them every
+    // frame in `applyLook`, so copying a fresh `restFor` wholesale here would
+    // stamp the shipped defaults over a live mood for exactly one frame.
+    //
+    // `tierGrain` is held rather than written straight through because grain
+    // has TWO owners: this is the ceiling, and the mood scales it.
+    const tier = restFor(q)
+    rest.aberration = tier.aberration
+    tierGrain = tier.grain
+    aoScale = q.aoScale
+    rest.grain = tierGrain
     focusing = q.dof
     dust.setTier(q)
     post.aberration.value = rest.aberration
     post.grain.value = rest.grain
-    // The mist reads the sky's LIVE sun uniforms, not a snapshot — so a world
-    // that ever drives time-of-day gets the fog's inscattering following the
-    // sun round with it, for nothing.
+    // ALL THREE ARE LIVE UNIFORMS, and the first one used not to be.
+    // `env.sky.resolved.fogColor` is a build-time snapshot of the horizon;
+    // handing it over baked the night's navy into every graph, so a dawn
+    // turned the sky orange over fog that stayed blue. Passing the horizon
+    // UNIFORM makes `resolveSky`'s fog-equals-horizon coupling structural, and
+    // the mist now follows the mood the way the inscattering already followed
+    // the sun.
     applyPost(
       view,
       q,
       post,
       {
-        fogColor: env.sky.resolved.fogColor,
+        fogColor: env.sky.uniforms.horizon,
         sunDir: env.sky.uniforms.sunDir,
         sunColor: env.sky.uniforms.sunColor,
       },
       volumetrics,
+      godRays,
     )
   }
 
@@ -275,6 +495,181 @@ export function environment(view: View): Environment {
   // the framework's stock stack and quietly look like a different game.
   const boot = bootQuality()
   apply(boot)
+
+  // ---- THE MOOD ----------------------------------------------------------
+  //
+  // Three pieces of state and one function. `mood` and `todIndex` are what the
+  // menu writes; `scrub` is the URL's pin and outranks both; `look` is the
+  // scratch every frame is resolved into, allocated exactly once.
+  let mood: Mood = MOODS[bootMood()]
+  let todIndex = bootTod()
+  const scrub = todScrub()
+  /** What is on screen. */
+  const look: Look = blankLook()
+  /** Where the current mood says the clock stands — before any fade. */
+  const target: Look = blankLook()
+  /** Where the picture was when the mood last changed. */
+  const from: Look = blankLook()
+  /**
+   * 0…1 through the arriving mood's fade; 1 = arrived. Starts arrived, because
+   * booting is not a transition — there is nothing to come from.
+   */
+  let fade = 1
+
+  /**
+   * A MOOD IS NEVER CUT TO (`MOOD_FADE`). Every field in a `Look` is a physical
+   * claim about the world, and a world does not change those between two
+   * frames: cut to `bloodmoon` and the player reads a bug; fade to it and they
+   * read the sky changing, which is the whole point of putting this on the
+   * waves later.
+   *
+   * The snapshot is taken from `look` — what is ACTUALLY on screen — rather
+   * than from the outgoing mood's table. The two are the same thing only when
+   * nothing was already in flight; taking it from the table would make a mood
+   * changed mid-fade snap back to a frame nobody was looking at.
+   */
+  const setMood = (next: Mood): void => {
+    if (next === mood) return
+    copyLook(from, look)
+    mood = next
+    fade = 0
+  }
+
+  /**
+   * HOW FAR THE WIND HAS BLOWN, in metres — integrated here because this is the
+   * only place that has both `dt` and the live `windSpeed`, and shared by the
+   * mist banks, the volumetric churn and the dust so all three agree about
+   * which way the weather is going. See `PostUniforms.windPhase` for why it is
+   * an integral and not `time × wind`.
+   *
+   * Never wrapped. It grows at `windSpeed` per second, so a ten-hour session
+   * reaches ~25 000 — float32 still resolves a frame's worth of movement three
+   * orders of magnitude below that, and the noise fields it feeds are periodic
+   * anyway. Dust folds its own copy because its offset is a POSITION in a 26 m
+   * box, where the same number would lose centimetres.
+   */
+  let windPhase = 0
+
+  /**
+   * A `Look` becomes the world — the ONE place in the codebase where the mood
+   * table meets three.js, and the reason `mood.view.ts` gets to stay pure.
+   *
+   * Everything written here is a uniform or a plain light property, so nothing
+   * in it can rebuild a graph or recompile a pipeline however fast the mood
+   * changes (ADR 0016). And nothing in it allocates: colours are written with
+   * `setHex` onto objects that already exist, and the one vector goes through
+   * the `sunPos` scratch.
+   *
+   * The order is the order a look is authored in — dome, luminary, discs, air,
+   * grade — so a field that stops working is findable by reading the two files
+   * side by side.
+   */
+  const applyLook = (l: Look): void => {
+    const u = env.sky.uniforms
+
+    // --- the dome
+    u.zenith.value.setHex(l.zenith)
+    u.sky.value.setHex(l.sky)
+    u.horizon.value.setHex(l.horizon)
+    u.ground.value.setHex(l.ground)
+    u.cloudCover.value = l.cloudCover
+    u.cloudTint.value.setHex(l.cloudTint)
+    u.windSpeed.value = l.windSpeed
+
+    // --- the luminary. `setSunDir` is the framework's one-sun-direction
+    //     coupling kept at runtime: it moves the dome's discs AND the light
+    //     that casts the shadows, so there is no way to move one and forget
+    //     the other.
+    dirOf(l, sunPos)
+    env.setSunDir(sunPos)
+    env.sun.color.setHex(l.light)
+    env.sun.intensity = l.keyI
+    u.sunColor.value.setHex(l.light)
+
+    // --- the fill, on `resolveSky`'s own derivation rather than a fourth
+    //     authored colour: sky side = horizon a quarter of the way to zenith,
+    //     ground side = the ground tone. Re-deriving it here is what keeps a
+    //     mood from having to state a colour that is a function of two it has
+    //     already stated.
+    env.hemi.intensity = l.fillI
+    env.hemi.color.setHex(l.horizon).lerp(hemiMix.setHex(l.zenith), 0.25)
+    // …then leaned toward the mood's own shade colour, if it has one. Almost
+    // no look does (`fillMix` rests at 0 and the derivation above stands); the
+    // two that do are the ones whose dome and key are the SAME hue, where the
+    // derived fill gives them a shade side that is just a darker lit side. See
+    // `Look.fillTint`.
+    if (l.fillMix > 0) env.hemi.color.lerp(hemiMix.setHex(l.fillTint), l.fillMix)
+    env.hemi.groundColor.setHex(l.ground)
+
+    // --- the linear fog band. Only the OFF tier draws it; every other tier
+    //     replaced it with the mist, which reads `u.horizon` directly and so
+    //     needs no colour written here.
+    //
+    //     The DISTANCES are driven too, and that is what stops OFF being the
+    //     one preset whose air ignores the mood (see `FOG_FAR_K`). Written
+    //     unconditionally rather than only when the tier needs them: it is two
+    //     property writes, and gating them on the tier would mean a preset
+    //     change had to remember to re-derive a band it had let go stale.
+    const fog = view.scene.fog
+    if (fog !== null) {
+      fog.color.setHex(l.horizon)
+      if (fog instanceof THREE.Fog) {
+        const far = fogFarFor(l)
+        fog.far = far
+        fog.near = far * FOG_NEAR_FRAC
+      }
+    }
+
+    // --- which body is in the sky
+    skyDials.sunDisc.value = l.sunDisc
+    skyDials.moonDisc.value = l.moonDisc
+    skyDials.moonHuge.value = l.moonHuge
+    skyDials.stars.value = l.stars
+
+    // --- the air, in three layers that have to agree: what it ABSORBS (the
+    //     mist), what it SCATTERS (the raymarch) and what is floating in it
+    //     (the motes). A mood that moved one and not the others reads as a
+    //     filter over the world rather than as weather in it.
+    post.mistDensity.value = l.mistDensity
+    post.mistHeight.value = l.mistHeight
+    post.mistAerial.value = l.mistAerial
+    post.mistBanks.value = l.mistBanks
+    post.mistGlow.value = l.mistGlow
+    volumetrics.intensity.value = l.shafts
+    volumetrics.density.value = l.shaftDensity
+    godRays.setLook(l.light, l.godRays)
+    dust.setTint(l.dustDim, l.dustLit)
+    dust.setDensity(l.dustDensity)
+    dust.setWind(l.windSpeed)
+    // …and the one wind all three of them drift on.
+    post.windPhase.value = windPhase
+    volumetrics.windPhase.value = windPhase
+
+    // --- the grade. The split tone is the mood's own, live (it used to be
+    //     baked, which made it the one thing a mood could not say).
+    post.gradeSlope.value.set(l.gradeSlope[0], l.gradeSlope[1], l.gradeSlope[2])
+    post.gradeOffset.value.set(l.gradeOffset[0], l.gradeOffset[1], l.gradeOffset[2])
+    post.gradePower.value.set(l.gradePower[0], l.gradePower[1], l.gradePower[2])
+
+    // --- EXPOSURE, the only lever that moves the whole picture rather than the
+    //     lit surfaces in it — emissives ride with it, which is why a green
+    //     exit sign is a marker at noon and a beacon in `blackout`. A live
+    //     renderer reference in three's tone-map node, so this is a uniform
+    //     write and not a rebuild.
+    view.renderer.toneMappingExposure = l.exposure
+
+    // --- the grade's FLOOR. `reactTo` reads these off `rest` and piles the
+    //     wound, the Director and the hit spike on top, so a mood moves where
+    //     the picture sits at peace and never how it answers being bitten.
+    //
+    //     Grain is the exception and is a MULTIPLIER: the tier has the last
+    //     word on it (a preset without grain must stay clean however hard you
+    //     aim), so a mood may only scale what the tier already allows.
+    rest.vignette = l.vignette
+    rest.saturation = l.saturation
+    rest.localContrast = l.localContrast
+    rest.grain = tierGrain * l.grainScale
+  }
 
   const settings: SettingSpec[] = [
     {
@@ -294,6 +689,38 @@ export function environment(view: View): Environment {
       // `bootQuality` just applied.
       onSelect: (_i, option) => {
         if (isQualityName(option)) apply(option)
+      },
+    },
+    {
+      /**
+       * RESOLUTION — how many pixels the world is actually drawn at, as a
+       * fraction of what the preset would use.
+       *
+       * It sits directly under Graphics because it is the other half of the
+       * same question and the two are read together: the preset says what
+       * EFFECTS you get, this says how many pixels they are computed over. A
+       * Retina laptop wanting the whole filmic stack at a quarter of the pixels
+       * is a completely reasonable ask that no single preset can express, which
+       * is exactly why this is not a rung on that ladder — the same argument
+       * Bodies and Frame Rate make below.
+       *
+       * IT IS FREE TO CHANGE, unlike Graphics: no graph is rebuilt, no shader
+       * recompiled, nothing reallocated but the drawing buffer itself. So this
+       * is the row to sweep while actually looking at the frame, and the first
+       * one to reach for on a machine that cannot hold its preset.
+       *
+       * The default is 100% and has to be — every tier documents its own
+       * resolution intent ("MEDIUM … native resolution"), and a default below
+       * 100% would make all of those false. See `RESOLUTION_DEFAULT_INDEX` for
+       * what to reach for instead on a 2× panel.
+       */
+      key: RESOLUTION_KEY,
+      label: 'Resolution',
+      options: [...RESOLUTION_LABELS],
+      initial: RESOLUTION_DEFAULT_INDEX,
+      onSelect: (i) => {
+        resolution = i
+        applyResolution()
       },
     },
     {
@@ -350,7 +777,49 @@ export function environment(view: View): Environment {
       options: [...FPS_CAP_LABELS],
       initial: FPS_CAP_DEFAULT_INDEX,
       onSelect: () => {},
+    },    {
+      /**
+       * MOOD — the whole look, as one named choice.
+       *
+       * It sits above Graphics deliberately: a preset answers "what will this
+       * machine do", and this answers "what is this world", which is the
+       * question a player actually came to the menu with. It costs nothing to
+       * change — every field it moves is a uniform — so unlike the graphics
+       * row it can be swept back and forth with no hitch at all, which is
+       * exactly how anyone will want to compare six of them.
+       */
+      key: MOOD_KEY,
+      label: 'Mood',
+      options: [...MOOD_LABELS],
+      initial: MOOD_IDS.indexOf(DEFAULT_MOOD),
+      onSelect: (i) => {
+        const id = MOOD_IDS[i]
+        if (id !== undefined) setMood(MOODS[id])
+      },
     },
+    {
+      /**
+       * TIME — pin the clock, or let it run.
+       *
+       * Named hours rather than a slider, because the thing this row exists
+       * for is comparing two moods AT THE SAME HOUR, and a slider makes that
+       * something you have to get right twice by hand.
+       *
+       * It is INERT under a still mood (`period: 0`), and stays on screen
+       * anyway: a row that appears and disappears with another row's value is
+       * harder to understand than a row that is sometimes quiet, and the
+       * moment it goes quiet is the moment the player just chose a mood that
+       * has no hours.
+       */
+      key: TOD_KEY,
+      label: 'Time',
+      options: [...TOD_LABELS],
+      initial: TOD_CYCLE_INDEX,
+      onSelect: (i) => {
+        todIndex = i
+      },
+    },
+
   ]
 
   // --- The reaction. Everything below drives UNIFORMS; nothing here ever
@@ -381,14 +850,14 @@ export function environment(view: View): Environment {
 
   // Scratch for the per-frame focus probe — reused, never reallocated
   // (docs/performance.md: nothing in a frame path allocates).
-  const look = new THREE.Vector3()
+  const lookDir = new THREE.Vector3()
 
   const focusTarget = (f: EnvFrame): number => {
-    view.camera.getWorldDirection(look)
+    view.camera.getWorldDirection(lookDir)
     const eye = view.camera.position
     const hit = f.world.raycast(
       [eye.x, eye.y, eye.z],
-      [look.x, look.y, look.z],
+      [lookDir.x, lookDir.y, lookDir.z],
       FOCUS_RANGE.max,
       // Do not focus on your own body: the camera sits behind the pawn, so
       // without this the lens would lock onto the back of its own head.
@@ -400,7 +869,83 @@ export function environment(view: View): Environment {
     return d < FOCUS_RANGE.min ? FOCUS_RANGE.min : d
   }
 
+  /**
+   * WHERE THE CLOCK STANDS THIS FRAME.
+   *
+   * Three sources, in strict order of who outranks whom: the `?tod=` scrub
+   * (an authoring pin, and the whole reason it exists is to beat everything
+   * else), then the Time row if it names an hour, then the mood's own clock
+   * driven by `world.tick`.
+   *
+   * THE TICK IS THE POINT. Not `Date.now`, not a render clock — the tick is
+   * the one number every client already agrees on, so every client's sky
+   * agrees too, with nothing new on the wire (S4). It also means the sky slows
+   * with the world on a hitching machine instead of running ahead of it, and
+   * that a replay replays its own weather.
+   */
+  const phaseNow = (f: EnvFrame): number => {
+    if (scrub !== null) return scrub
+    if (todIndex !== TOD_CYCLE_INDEX) return TOD_PHASES[todIndex] ?? 0
+    return phaseAt(f.world.tick, mood.period)
+  }
+
+  /**
+   * WHERE THE LUMINARY IS ON SCREEN, for the god rays' radial lean.
+   *
+   * The march knows where the light is in the WORLD and has no idea where it
+   * landed in the frame, which is why it used to light every pixel equally and
+   * read as haze rather than as rays. This is the missing half: project the
+   * light, hand over the UV, and let the shader put the drama where the eye is
+   * already looking (`GODRAY_RADIAL_FLOOR`).
+   *
+   * `project` is a perspective divide, and behind the camera it does not
+   * degrade — it INVERTS, mirroring the light to the opposite corner and
+   * dragging the brightest part of the effect there with it. So the facing term
+   * is computed independently, from the camera's own forward vector against the
+   * light's direction, and it is what gates the whole bias. Faded over the last
+   * of the frustum rather than cut, or turning past the sun would pop.
+   *
+   * Per frame, and it has to be: this is the one part of the look that is a
+   * fact about the CAMERA rather than about the world. Nothing here allocates.
+   */
+  const aimGodRays = (): void => {
+    view.camera.getWorldDirection(camFwd)
+    // `sunPos` still holds the unit direction `applyLook` just wrote into it.
+    const facing = camFwd.dot(sunPos)
+    sunNdc.copy(sunPos).multiplyScalar(SUN_PROBE_DIST).add(view.camera.position).project(view.camera)
+    godRays.setSun(
+      sunNdc.x * 0.5 + 0.5,
+      // NDC is y-UP and UV is y-DOWN. Getting this backwards mirrors the lean
+      // into the wrong half of the screen, which reads as the effect being
+      // broken rather than as a flipped axis.
+      1 - (sunNdc.y * 0.5 + 0.5),
+      Math.max(0, (facing - SUN_PROBE_FADE) / (1 - SUN_PROBE_FADE)),
+    )
+  }
+
   const update = (f: EnvFrame): void => {
+    // THE MOOD FIRST, and that ordering is load-bearing: `applyLook` writes
+    // the `rest` fields that `reactTo` reads at the bottom of this function, so
+    // resolving it after would drive this frame's vignette from last frame's
+    // mood. One frame of lag nobody would ever see, and exactly the kind of
+    // thing that is impossible to find later.
+    lookInto(target, mood, phaseNow(f))
+    if (fade < 1) {
+      // Eased with the SAME curve a stop is (`smooth`), so a mood arriving and
+      // an hour turning feel like one kind of change rather than two.
+      fade = Math.min(1, fade + f.dt / Math.max(1e-3, mood.fade))
+      blend(look, from, target, smooth(fade))
+    } else {
+      copyLook(look, target)
+    }
+    // Integrated on the look that is actually on screen, so a fade's wind ramps
+    // with everything else it is carrying.
+    windPhase += f.dt * look.windSpeed
+    applyLook(look)
+    // AFTER `applyLook`, which is what writes `sunPos` — so the probe reads the
+    // direction this frame's mood just chose rather than last frame's.
+    aimGodRays()
+
     // Keep the volume around the camera, and let newly-built lamp beams into
     // the scattering layer (they are created lazily — ADR 0011).
     volumetrics.update(view, f.dt)
@@ -442,7 +987,7 @@ export function environment(view: View): Environment {
     // recomputed from `.fov`, so an orthographic or otherwise unusual camera
     // reports whatever it actually projects with instead of a lie.
     view.renderer.getDrawingBufferSize(bufSize)
-    const aoH = bufSize.y * AO_VALID.resolutionScale
+    const aoH = bufSize.y * aoScale
     post.aoResolve.value = aoTexelsAt(1, aoH, view.camera.projectionMatrix.elements[5] ?? 1)
   }
 

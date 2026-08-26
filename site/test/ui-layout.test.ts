@@ -14,6 +14,8 @@ import {
   focusIdOf,
   parseFocus,
   entryFocus,
+  choiceCell,
+  choiceCellAt,
   sliderTrack,
   scrollThumb,
   withScrollGutter,
@@ -616,6 +618,63 @@ describe('a slider can be clicked, not just nudged', () => {
         expect(contains(r, track), 'track escapes its row').toBe(true)
       }
     }
+  })
+})
+
+describe('a choice can be clicked, not just stepped', () => {
+  it('lays its cells side by side across the value half, without gaps or overlap', () => {
+    // The strip is PAINTED as segments and used to be HIT-TESTED as one row:
+    // every click advanced by one wherever it landed, so reaching the fifth
+    // option meant clicking it four times and watching the value go somewhere
+    // else three of them. Paint and hit-test now share this rectangle.
+    for (const [w, h] of SIZES) {
+      const chrome = menuChrome(w, h, 4)
+      const col = readableColumn(chrome.content)
+      for (const r of rowsIn(col, 6)) {
+        const { value } = controlRow(r)
+        for (const n of [2, 5, 6, 8]) {
+          let prevRight = value.x
+          for (let i = 0; i < n; i++) {
+            const cell = choiceCell(r, i, n)
+            expect(cell.w, 'a cell with no width cannot be clicked').toBeGreaterThan(0)
+            expect(cell.x, 'cells overlap or leave a dead gap').toBeCloseTo(prevRight, 6)
+            expect(contains(r, cell), 'a cell escapes its row').toBe(true)
+            prevRight = cell.x + cell.w
+          }
+          expect(prevRight, 'the strip does not fill its value half').toBeCloseTo(value.x + value.w, 6)
+        }
+      }
+    }
+  })
+
+  it('maps a click back to the cell that was drawn under it', () => {
+    // The round trip is the whole contract: click the middle of cell i and the
+    // control must land on i, for every i. An off-by-one here is a menu that
+    // picks the option beside the one you pointed at.
+    const chrome = menuChrome(1280, 800, 4)
+    const r = rowsIn(readableColumn(chrome.content), 6)[2]!
+    for (const n of [2, 5, 6, 8]) {
+      for (let i = 0; i < n; i++) {
+        const cell = choiceCell(r, i, n)
+        expect(choiceCellAt(r, n, cell.x + cell.w / 2)).toBe(i)
+        // …and the edges belong to the cell they are drawn inside.
+        expect(choiceCellAt(r, n, cell.x + 0.5)).toBe(i)
+        expect(choiceCellAt(r, n, cell.x + cell.w - 0.5)).toBe(i)
+      }
+    }
+  })
+
+  it('leaves the label half dead rather than guessing', () => {
+    // A click beside the options should do nothing, not "advance by one" —
+    // that was the old behaviour and it is what made the strip feel arbitrary.
+    const chrome = menuChrome(1280, 800, 4)
+    const r = rowsIn(readableColumn(chrome.content), 6)[2]!
+    const { value } = controlRow(r)
+    expect(choiceCellAt(r, 5, value.x - 10)).toBe(-1)
+    expect(choiceCellAt(r, 5, value.x + value.w + 10)).toBe(-1)
+    expect(choiceCellAt(r, 5, r.x + 4)).toBe(-1)
+    // …and a strip with no options can never be indexed into.
+    expect(choiceCellAt(r, 0, value.x + 10)).toBe(-1)
   })
 })
 
