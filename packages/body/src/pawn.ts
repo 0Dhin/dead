@@ -267,6 +267,7 @@ export function pawnEntity(
         COYOTE_TICKS,
         CROUCH_BLEND,
         CROUCH_HEIGHT,
+        AIM_SPEED_MULT,
         CROUCH_SPEED,
         CROWD_PUSH,
         CROWD_RADIUS,
@@ -584,6 +585,10 @@ export function pawnEntity(
         let speed = crouched
           ? CROUCH_SPEED * backpedal
           : (inp.buttons & Buttons.BOOST && !staggered ? SPRINT_SPEED : RUN_SPEED) * backpedal
+        // AIMED movement is slower (AIM_SPEED_MULT). Off LAST tick's answer:
+        // `runWield` owns the whole rule for what counts as aiming and runs
+        // later in this one (see PlayerState.aimingPrev).
+        if (st.aimingPrev) speed *= AIM_SPEED_MULT
         if (staggered) speed *= STAGGER_SPEED_MULT
         const wishDir = vClampLen(qRotate(yawQ, [inp.move[0], 0, inp.move[2]]), 1)
         const wish = vScale(wishDir, speed)
@@ -731,6 +736,7 @@ export function pawnEntity(
       if (wield) runAutoPickup(ctx, st, body, yawQ)
 
       const aiming = wield ? runWield(ctx, st, body, inp, pressed, look, fwd, yawQ, eye, crouched) : false
+      st.aimingPrev = aiming
 
       if (pressed(Buttons.LIGHT)) st.light = !st.light
 

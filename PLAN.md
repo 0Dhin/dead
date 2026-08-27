@@ -471,8 +471,12 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       light + shell casings + slide cycling, then hitmarker/kill confirm +
       honest crosshair bloom, then decals + surface-kind impacts, then weapon
       inertia + a rifle recoil pattern. **Manual reload is done** — what is
-      left of it is the off-hand magazine fetch and the slide, both rig work.
-      → [docs/combat-feel.md](docs/combat-feel.md)
+      left of it is REAL SOUNDS, the muzzle light, casings, the hitmarker, the
+      honest bloom and the decals. The off-hand magazine fetch and the slide
+      both landed with [ADR 0058](docs/decisions/0058-a-reload-is-the-window-a-clip-fits-through.md),
+      and so did a measured multi-joint recoil — what is still owed on THAT is a
+      learnable rifle recoil PATTERN, which is nearly free because ours is
+      deterministic by construction. → [docs/combat-feel.md](docs/combat-feel.md)
 - [x] **An elbow POLE for `solveTwoBone`** — DONE, `swivel`, and done TWICE:
       the first one rotated about bone-space Y, which is not a pole and only
       worked on limbs that happen to lie near Y. It is Rodrigues about the
@@ -498,25 +502,53 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       somebody plays it, alongside the `gearDenied` notice that already exists.
 - [ ] **The one-handed pistol carry has had no pass.** Only the aimed pose was
       worked; `deagle hold` t 200–240 shows the carry and nobody has looked at
-      what the free arm is doing. → [docs/weapon-hold.md](docs/weapon-hold.md)
+      what the free arm is doing. `VRM|PistolIdleLoop` is the bank's answer and
+      it is a TWO-handed ready — so the first move is the design call, not the
+      clip: does the deagle carry one-handed or two?
+      → [docs/weapon-hold.md](docs/weapon-hold.md)
+- [ ] **Is 0.55 the right ADS speed to PLAY at?** It is a gameplay change, not
+      only a look — the aimed walk went from 4.9 m/s to 3.85, which is what
+      stopped the stride splaying but also changes every fight in the horde.
+      Wants hands on a controller, not a screenshot.
+      → [ADR 0059](docs/decisions/0059-the-sight-line-is-the-contact-point.md)
+- [ ] **The rifle's crouch stance reads as a lunge.** One leg forward and bent,
+      the other back on its toe, under a very upright torso. Watched during the
+      weapon pass and left alone: it may not be weapon-specific at all, and
+      nobody has compared it against an unarmed crouch.
+- [ ] **The point-shoot lean may be too much at speed.** `POINT_LEAN` 0.13 reads
+      as commitment standing; hip-firing on the move has not been watched in
+      motion. → `rig/tuning.ts`
+- [ ] **A teammate's gun does not kick.** The recoil reads the holder's own
+      `shotTick`; the reload and the moving parts both ride replicated lanes and
+      do not have this problem. Symmetric with `WieldSpec.reloadFlag` — a
+      `fireAction` the rig edge-detects on the action lane. Parked with
+      multiplayer, since it cannot be watched until that is.
+      → [ADR 0058](docs/decisions/0058-a-reload-is-the-window-a-clip-fits-through.md)
 - [ ] **Every hand on every weapon is the same four numbers.** `HAND_PISTOL`
       poses lead and support alike on both guns; a magwell grip, a forend grip
       and a pistol's support wrap are three different hands.
-- [ ] **The weapon HANDLING verbs are still pose lerps.** `ACTION_FIRE` and
-      `ACTION_RELOAD` have exactly one consumer each — audio. The `mag`, `bolt`
-      and `knob` bones never move, the off hand never leaves the weapon to fetch
-      a magazine, and the draw is a 16-tick lerp from wherever the gun was
-      lying. The mount fixed where the rifle IS; this is what it DOES. Content:
-      a `pose: 'custom'` driver in the rifle's own folder (which would also be
-      that hook's first consumer anywhere in the repo).
-      → [docs/weapon-hold.md](docs/weapon-hold.md)
+- [x] **The weapon HANDLING verbs** — DONE ([ADR 0058](docs/decisions/0058-a-reload-is-the-window-a-clip-fits-through.md)):
+      the off hand fetches a magazine (`VRM|PistolReload` on the pawn's off arm
+      and head), the slide/bolt cycle and the magazine leaves its well
+      (`RigDef.partMotion`), and all three weapons' reload pins moved from thigh
+      height to where hands actually work. **Not** via `pose: 'custom'`, which
+      this line proposed and which would have broken ADR 0014 — custom rigs pose
+      in the first draw pass and the hand-glue lives in the second.
+      What is LEFT of it: the draw is still a 16-tick lerp from wherever the gun
+      was lying. → [docs/weapon-hold.md](docs/weapon-hold.md)
+- [x] **A pistol held above the eye** — DONE
+      ([ADR 0059](docs/decisions/0059-the-sight-line-is-the-contact-point.md)):
+      `WieldMount.follow`, the aim-pitch lift, a support socket that reads as a
+      second hand, an ADS movement penalty, and a body behind hip fire. The
+      studio can also draw `ViewDef.model` weapons now (`StageOpts.models`),
+      which is why `combat-pistol` had never been judged.
 - [ ] **Breathing should start in the body.** The aimed weapon wanders on a
       `dSin` applied to the GUN (`AIM_SWAY`); now that the seat rides the chest
       it should be a slow chest rise the weapon follows. A sim↔render pair —
       move the wander out and cut `AIM_SWAY` to match — rather than a second
       wobble stacked on the first. → [docs/weapon-hold.md](docs/weapon-hold.md)
-- [ ] **The aim raise is a lerp.** `mountBlend` eases linearly into the
-      shoulder; a weapon coming up should overshoot slightly and settle.
+- [x] **The aim raise is a lerp** — DONE: a damped spring, ~5.7% past the seat
+      at 0.25 s, settled by 0.52. Pinned by `site/test/gun-anim.test.ts`.
 - [ ] **Nobody shifts their weight.** Legs straight and parallel in every
       stance. Contrapposto is the cheapest remaining win on the whole figure
       and it is not weapon-specific.

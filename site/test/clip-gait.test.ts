@@ -41,8 +41,8 @@ const runFracFor = (speed: number, sp: Anchors = ZOMBIE_SPEEDS.zombie): number =
 
 /** A posed frame's worth of facts, defaulting to a mid-walk moving body. */
 type Mode = 'ground' | 'air' | 'hover'
-const ctx = (o: Partial<{ phase: number; idleT: number; runFrac: number; speed: number; crouch: number; wield: number; groundDist: number; mode: Mode; vy: number; landT: number; landSev: number; id: number }> = {}) =>
-  ({ phase: 1.0, idleT: 0, runFrac: 0, speed: 1.0, crouch: 0, wield: 0, groundDist: 1, mode: 'ground' as Mode, vy: 0, landT: 99, landSev: 0, id: 3, ...o })
+const ctx = (o: Partial<{ phase: number; idleT: number; runFrac: number; speed: number; crouch: number; wield: number; reload: number; reloadT: number; groundDist: number; mode: Mode; vy: number; landT: number; landSev: number; id: number }> = {}) =>
+  ({ phase: 1.0, idleT: 0, runFrac: 0, speed: 1.0, crouch: 0, wield: 0, reload: 0, reloadT: 99, groundDist: 1, mode: 'ground' as Mode, vy: 0, landT: 99, landSev: 0, id: 3, ...o })
 
 /** The normal zombie's gait — what the old module-level constant was, now that
  *  the clip pool is a function of which body is wearing it. */

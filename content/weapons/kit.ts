@@ -159,12 +159,21 @@ export const reloadWeight = (reload: number, len: number): number => {
 export const WeaponFlags = {
   LIGHT: 1 << 0,
   RELOAD: 1 << 1,
+  /** POINT-SHOOTING: the trigger is down with the aim UP, so the weapon has
+   *  come off its carry to a waist-level point along the look. Streamed for the
+   *  same reason RELOAD is — the BODY has a pose for it (`pointStanceOverlay`),
+   *  and the renderer cannot see `hipW`, which is script state on the holder. */
+  POINT: 1 << 2,
 } as const
 
-/** The gun's per-tick animFlags word — one definition so both guns stream
- *  the same facts the same way (the LIGHT latch + the RELOAD level). */
-export const weaponFlags = (light: boolean, st: MagState): number =>
-  (light ? WeaponFlags.LIGHT : 0) | (st.reload > 0 ? WeaponFlags.RELOAD : 0)
+/** The gun's per-tick animFlags word — one definition so every gun streams the
+ *  same facts the same way (the LIGHT latch, the RELOAD level, the POINT
+ *  level). `point` is a boolean rather than read off `st` because `hipW` is
+ *  each gun's own field and this kit only knows the magazine. */
+export const weaponFlags = (light: boolean, st: MagState, point = false): number =>
+  (light ? WeaponFlags.LIGHT : 0) |
+  (st.reload > 0 ? WeaponFlags.RELOAD : 0) |
+  (point ? WeaponFlags.POINT : 0)
 
 /** How fast the REMOTE reload pose chases its replicated flag (per tick).
  *  Reaches ~90 % in RELOAD_EASE ticks — the same swing the holder's

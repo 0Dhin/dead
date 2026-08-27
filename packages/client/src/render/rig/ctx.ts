@@ -25,6 +25,13 @@ export class PoseCtx {
   readonly mPelvisInv = new THREE.Matrix4()
   readonly mChest = new THREE.Matrix4()
   readonly mChestInv = new THREE.Matrix4()
+  /** The chest's REST position under the same root — see `buildRestChestFrame`. */
+  readonly mRest = new THREE.Matrix4()
+  /** …and the same pair carried up to the HEAD, plus the delta between them —
+   *  see `buildFollowDelta`. */
+  readonly mFollow = new THREE.Matrix4()
+  readonly mFollowRest = new THREE.Matrix4()
+  readonly vFollow = new THREE.Vector3()
   /** Wield scratch: the predicted drawn-hand world matrix (ADR 0014) — the
    *  support-hand pass rebuilds the lead arm's FK chain here to aim at the
    *  gun WHERE IT WILL DRAW, and must not alias the chest/draw matrices. */
@@ -237,5 +244,64 @@ export class PoseCtx {
     }
     this.mChestInv.copy(this.mChest).invert()
     this.chestBuilt = true
+  }
+
+  /**
+   * …and where that same chest would be with the body UNANIMATED — the rest
+   * chain under the same interpolated root.
+   *
+   * The difference between the two is everything the drawn body is doing that
+   * the rigid capsule is not: the gait bob, the crouch fold, the momentum lean,
+   * the landing dip. An unseated weapon rides a fraction of it
+   * (`WieldMount.follow`), which is the only way a pistol pinned in the yaw
+   * frame can stay on a sight line carried by the drawn head.
+   *
+   * Reuses `chestChain`, so it must run after `buildChestFrame` — which is also
+   * where the chain is discovered.
+   */
+  buildRestChestFrame(inst: RigInst, rig: RigDef): void {
+    this.mRest.copy(this.mRoot)
+    for (const link of inst.chestChain ?? []) {
+      this.boneLocal(rig.bones[link], undefined, 0, 0, this.mLocal)
+      this.mRest.multiply(this.mLocal)
+    }
+  }
+
+  /**
+   * How far the drawn HEAD has moved from where an unanimated body would put
+   * it — written into `vFollow`, for `WieldMount.follow`.
+   *
+   * SPLIT, and the split is the measurement. HEIGHT comes from the head,
+   * because the head is what carries the shooting eye and a crouch folds the
+   * chest AND counters at the neck (`CROUCH_HEAD_UP`, `CROUCH_AIM_UNFOLD`) —
+   * a chest-only follow left the aimed barrel swinging 9.8 cm between a still
+   * crouch and a crouch-walk. REACH comes from the chest, because a crouch
+   * pitches the head forward and following that pushed the gun to 61.5 cm out,
+   * past the arm's own 58. How far the weapon sits in front of the body is the
+   * ARM's business and the sim pin already has it right; only the sight line
+   * was broken.
+   *
+   * Position only. The head's ROTATION is the look, and the gun's direction is
+   * the sim's — following it would hand the aim to the renderer.
+   *
+   * `buildChestFrame` must have run (it discovers `chestChain`).
+   */
+  buildFollowDelta(inst: RigInst, rig: RigDef): void {
+    this.buildRestChestFrame(inst, rig)
+    this.mFollow.copy(this.mChest)
+    this.mFollowRest.copy(this.mRest)
+    for (const link of ['neck', 'head'] as const) {
+      const bone = rig.bones[link]
+      if (bone === undefined) continue
+      this.boneLocal(bone, inst.angles[link], 0, 0, this.mLocal)
+      this.mFollow.multiply(this.mLocal)
+      this.boneLocal(bone, undefined, 0, 0, this.mLocal)
+      this.mFollowRest.multiply(this.mLocal)
+    }
+    this.vFollow.set(
+      this.mChest.elements[12] - this.mRest.elements[12],
+      this.mFollow.elements[13] - this.mFollowRest.elements[13],
+      this.mChest.elements[14] - this.mRest.elements[14],
+    )
   }
 }

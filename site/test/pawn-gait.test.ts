@@ -23,10 +23,12 @@ type Mode = 'ground' | 'air' | 'hover'
 const ctx = (
   o: Partial<{
     phase: number; idleT: number; runFrac: number; speed: number
-    crouch: number; wield: number; groundDist: number; mode: Mode; vy: number; landT: number; landSev: number; id: number
+    crouch: number; wield: number; reload: number; reloadT: number
+    groundDist: number; mode: Mode; vy: number; landT: number; landSev: number; id: number
   }> = {},
 ) => ({
   phase: 1.0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, wield: 0, groundDist: 1,
+  reload: 0, reloadT: 99,
   mode: 'ground' as Mode, vy: 0, landT: 99, landSev: 0, id: 3, ...o,
 })
 

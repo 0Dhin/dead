@@ -28,6 +28,7 @@ import {
   startReload,
   tickReload,
   weaponFlags,
+  WeaponFlags,
   type MagSpec,
   type MagState,
 } from '../kit'
@@ -115,8 +116,8 @@ const MOVE_BLOOM = 0.004
 // The reload pose: the rifle comes off the across-the-body carry, squares up
 // a little and rolls the magwell out to meet the support hand. Less cant than
 // the pistol's — a rifle is worked with two hands and barely turns.
-const RELOAD_HOLD: V3 = [0.02, 0.14, -0.3]
-const RELOAD_HOLD_CROUCHED: V3 = [0.02, 0.035, -0.34] // rides the centre sink like the carry
+const RELOAD_HOLD: V3 = [0.02, 0.4, -0.34]
+const RELOAD_HOLD_CROUCHED: V3 = [0.02, 0.295, -0.38] // rides the centre sink like the carry
 const RELOAD_YAW = 0.34 // squared up from RIFLE_YAW's 0.75 across the body
 const RELOAD_TILT = -0.22 // muzzle just below level
 const RELOAD_CANT = 0.5 // magwell over toward the off hand
@@ -202,6 +203,20 @@ export default defineEntity({
   attach: { fits: ['longgun'], rot: qMul(qAxisAngle([0, 0, 1], 1.05), qAxisAngle([0, 1, 0], -Math.PI / 2)) },
   wieldable: {
     muzzle: MUZZLE,
+    // The rig reads a reload off THIS bit (ADR 0031's level flag), not off
+    // the holder's countdown — script state never rides the wire, so before
+    // this a teammate's swap left their weapon welded to the shoulder with
+    // the off hand still on the magwell it was emptying.
+    reloadFlag: WeaponFlags.RELOAD,
+    // …and the POINT level, which is what gives hip fire a BODY. Without it the
+    // rig sees an un-aimed carry and poses one: measured before this, the
+    // point-shoot was a weapon at the waist under a torso doing nothing at all.
+    pointFlag: WeaponFlags.POINT,
+    // How much of the shot the BODY wears: a braced long gun eats more of its own round than a hand does — and this one
+    // fires every six ticks, so the envelope is always re-triggering: at a
+    // pistol's amplitude the arms would sit folded at full absorb for as long as
+    // the trigger is down.
+    recoilAbsorb: 0.5,
     grip: [0.03, -0.05, 0.14],
     gripRot: PISTOL_GRIP_ROT,
     // The off hand grips the MAGWELL, not the forend's nose — the modern
@@ -337,7 +352,7 @@ export default defineEntity({
     // F: the flashlight latch → the gun's own animFlags (deagle precedent),
     // with the RELOAD level beside it for remote derive paths (ADR 0031).
     if (w.light) st.light = !st.light
-    ctx.setAnim(0, weaponFlags(st.light, st))
+    ctx.setAnim(0, weaponFlags(st.light, st, st.hipW > 0.5))
 
     // R: reload EARLY — the kit owns the rule, the gun owns what counts as busy.
     askReload(ctx, st, MAG, w.reload === true, st.drawTicks > 0)

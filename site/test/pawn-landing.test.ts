@@ -21,13 +21,14 @@ type Angles = Record<string, Partial<{ x: number; y: number; z: number }>>
 const angles = (): Angles => ({})
 
 type Mode = 'ground' | 'air' | 'hover'
-const ctx = (o: Partial<{ landT: number; landSev: number; mode: Mode; vy: number; speed: number; crouch: number; wield: number; groundDist: number }> = {}) => ({
+const ctx = (o: Partial<{ landT: number; landSev: number; mode: Mode; vy: number; speed: number; crouch: number; wield: number; reload: number; reloadT: number; groundDist: number }> = {}) => ({
   // speed 0 by default: these are LANDING tests, and a landing is a body
   // arriving rather than travelling. The pawn's locomotion clips
   // (`gait-clips.view.ts`) write over a moving body, so a test that means to
   // isolate the landing lane has to say it is standing — the ones that are
   // about movement pass their own speed.
   phase: 1.0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, wield: 0, groundDist: 1, mode: 'ground' as Mode, vy: 0,
+  reload: 0, reloadT: 99,
   landT: 99, landSev: 0, id: 3, ...o,
 })
 

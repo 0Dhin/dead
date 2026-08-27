@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { DT, LocalSequencer, PILOT_SEAT, Registry, SimWorld, gearOps, qIdent, seatEnterOps, unseatOps } from '@schizo/engine'
 import { humanoidIdentity } from '@schizo/body/identity'
-import { AvatarSync, PrimPools, RigRenderer, type FirstPersonView } from '@schizo/client'
+import { AvatarSync, ModelSync, PrimPools, RigRenderer, type FirstPersonView } from '@schizo/client'
 import type { Views } from '@schizo/client/def'
 import type { Scenario } from './scenarios'
 
@@ -55,6 +55,19 @@ export interface StageOpts {
    * animation judgement made here, clips or not.
    */
   avatars?: boolean
+  /**
+   * Draw `ViewDef.model` weapons — the skinned GLBs — as the game does.
+   *
+   * OFF by default for the same reason `avatars` is, and it had the same cost:
+   * the stage never built a `ModelSync`, so a model-backed weapon drew as its
+   * raw collider box. `hideParts: 'all'` is applied by the sync when the GLB
+   * lands, and with no sync it never lands and never hides.
+   *
+   * That is why `combat-pistol` had never been looked at in the studio. It was
+   * not an oversight about the weapon; the tool could not show it, and the one
+   * thing the tool exists for is showing things.
+   */
+  models?: boolean
 }
 
 export interface Stage {
@@ -136,6 +149,7 @@ export async function buildStage(
   // `AvatarSync.forceAvatars`. Studio-only: nothing in the game sets this.
   const avatars = opts?.avatars === true ? new AvatarSync(scene, pack.views, rig) : null
   if (avatars) avatars.forceAvatars = true
+  const models = opts?.models === true ? new ModelSync(scene, pack.views, pools) : null
 
   let pawnId = 0
   let seq = new LocalSequencer()
@@ -238,6 +252,10 @@ export async function buildStage(
       // the PREVIOUS tick's pose — a one-frame lag that reads as rubbery
       // limbs rather than as an ordering bug.
       avatars?.frame(stage.world, dt, stage.fp?.entity ?? null)
+      // …and the skinned weapons, after the rig for the same reason: a wielded
+      // model is glued to the palm the rig has just posed (ADR 0014), so it
+      // must read this tick's hand rather than the last one's.
+      models?.frame(stage.world, alpha, dt, rig, stage.fp ?? undefined)
       // Write the instance matrices too. Every user of this stage until the
       // studio read bone transforms and never looked at a pixel, so nothing
       // noticed the draw was frozen at spawn — including, memorably, the

@@ -5,7 +5,156 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-26 (latest, branch `dhin`).** **A thing lives in a category, and
+**2026-08-26 (latest, branch `dhin`).** **The sight line is the contact point**
+([ADR 0059](docs/decisions/0059-the-sight-line-is-the-contact-point.md)) — the
+other half of ADR 0024, plus the three things that came out of looking for it.
+
+**A pistol was held above the eye.** ADR 0024 fixed weapons that SEAT on the
+body; a pistol seats on nothing, so it stayed pinned to the rigid capsule while
+the eye it is supposed to sit under rides the drawn head. Measured, aimed
+barrel against the shooting eye: **4.8 cm above standing, 14.8 walking, 23.6
+crouch-walking** — a gun above the head of a character looking down it, and an
+18.8 cm swing between stances a player switches between constantly. The
+per-stance ceilings never caught it because each is satisfied by a gun in a
+DIFFERENT place; there was no assertion that the stances agreed.
+
+`WieldMount.follow` moves an unseated weapon by a fraction of the offset
+between the drawn body and where the same body would be unanimated. SPLIT —
+height from the head (which carries the eye; a chest-only follow still swung
+9.8 cm between a still crouch and a crouch-walk) and reach from the chest
+(following the head's forward pitch put the gun 61.5 cm out, past the arm's
+own 58). BOUNDED at 8 cm, because the drawn gun and the sim pin may part
+company but the BULLET still leaves the sim muzzle, and uncapped it reached
+21 cm. Result: **2.9 below the eye standing, 0.3 below walking, 4.6 below
+crouched, 1.8 above crouch-walking — under 5 cm of spread, from 18.8.**
+
+**The two hands were one mass.** 9.5 cm apart against the rifle's 18, on a body
+whose hands are 8.5 cm boxes. Now 13.2–14.5, by sitting the support hand down
+and LEFT of the grip — the first attempt moved it down and *forward*, which
+widened the gap and pushed the off arm to 0.98 of its length, locked straight,
+which is exactly the defect `pistol-hold.test.ts` exists to prevent. The
+arm-reach spread actually improved on the shipped numbers too: ~0.10 from ~0.18.
+
+**An armed walk splayed, and it was not an animation bug.** There was no
+aim-down-sights movement penalty at all — the pawn walked its full 4.9 m/s with
+a rifle shouldered, and at that pace the gait's 1.5 m stride splays the legs
+nearly straight under an upper body the mount is holding still. No amount of
+animation fixes a body moving faster than the pose it is in.
+`PawnTuning.AIM_SPEED_MULT` is 0.55; read one tick stale, because speed is
+chosen at the top of the tick and `runWield` owns the aim rule near the bottom.
+
+**Hip fire had no body.** `aimStanceOverlay` keys on `aimBlend`, which is 0 by
+definition when the trigger is down and the sights are up — so the point-shoot
+was a weapon at the waist under a torso doing nothing. `WieldSpec.pointFlag` +
+`pointStanceOverlay`: the chest leans into the weapon, the head drops over the
+barrel, a small blade squares the shoulders — a third of the aimed stance in
+every term, which is the difference between shooting from the hip and shooting
+properly. Replicated, on ADR 0058's flag seam.
+
+**And the studio could not draw the third gun.** `combat-pistol` had never been
+staged; adding a scenario found out why. `packages/stage` never built a
+`ModelSync`, so a `ViewDef.model` weapon drew as its raw collider box — a flat
+black slab where a pistol should be. `StageOpts.models` is opt-in exactly as
+`avatars` is (the goldens read the same builder). **Second time this week that
+a thing nobody had looked at turned out to be a thing the tool could not
+show**; the first was the reload beat that held a semi-auto's trigger down.
+
+**Owed to eyes:** stills again, in a real browser — the rifle's aim-walk before
+and after the ADS change, its crouch-aim, hip fire standing and walking, the
+deagle aimed, and the combat pistol finally drawing as a pistol. **Nothing in
+motion, nothing feel-tested.** The three that most need it: whether 0.55 is the
+right ADS speed to PLAY at (it is a gameplay change, not only a look), whether
+the point-shoot's forward lean is too much at speed, and the rifle's crouch
+stance, whose legs read as a lunge rather than a crouch — unchanged by this
+pass and possibly not weapon-specific at all.
+
+CONTENT re-stamped (`23f39cab55030097`). No golden re-baseline — `wield + fire`
+aims standing, so the ADS multiplier does not touch it. `npm test` 755 passed /
+15 skipped in the site suite, typecheck and check green by exit code.
+
+---
+
+**2026-08-26 (branch `dhin`).** **A reload is the window a clip fits
+through** ([ADR 0058](docs/decisions/0058-a-reload-is-the-window-a-clip-fits-through.md)).
+
+A pawn holding a gun had **no authored animation at all** — the pawn's clip
+policy opens every entry point with `if (1 - c.wield <= 0.01) return`, and that
+was correct: a held weapon is seated in the CHEST frame, so an authored torso
+swings the gun (measured, 0.086 m of eye-off-sight against an 0.08 budget). The
+trap is thinking the fix is turning some of it back on. For a near pawn the foot
+IK owns the legs outright, so a clip can only contribute torso, arms and head —
+and while a weapon is up, the mount owns the torso, the wield IK owns both arms
+and the aim owns the head. **There is no bone left to give.**
+
+The question with an answer is *when do those owners let go*, and they all let go
+at once during a reload: the mount comes down, the support hand must be released
+to fetch a magazine, the weapon cannot fire, and the ballistics never cared
+(`fireShot` is aim-true — ADR 0014). So the reload gets the off arm and the head.
+
+**What that bought.** `VRM|PistolReload` is baked (17 of 116 now) and drives the
+pawn's off arm and head. Measured on the drawn rig through the rifle's reload:
+the off hand leaves the weapon, drops **0.28 m** to the belt — hand separation
+0.18 → **0.66 m** — works, and comes back, with the head swinging **34°** onto
+the job and off it. The lead arm is never taken from the clip: it stays IK'd to
+the weapon, which is what lets ONE pistol-authored clip dress a rifle's reload
+too. All three weapons' reload pins moved from thigh height to chest height,
+which is where the clip says a weapon hand actually goes.
+
+**The bank has no long gun, and none can be sourced — so the clips that could
+not be played were measured, and the numbers shipped instead of the tables.**
+`VRM|PistolShoot`, retargeted: the firing elbow gives **0.32 rad** where
+`RECOIL_ELBOW` gave 0.18; the SUPPORT elbow gives 0.28 where we moved it not at
+all; both upper arms roll in; the chest moves a measured **zero**; and the
+recovery passes THROUGH rest into a 26% undershoot before settling. That curve
+is `RECOIL_ENV` now, with the head on its own slower one — a head nods after a
+shot rather than recoiling with it. A clip could not have served here anyway: a
+full-auto rifle re-triggers every six ticks and a restarted clip never leaves
+its first frames.
+
+**The guns move.** `RigDef.partMotion` is a translation-only driver inside the
+STATIC draw branch: the deagle's slide assembly cycles 3.2 cm per shot, the
+rifle's bolt 5 cm, and both magazines leave their wells on a reload. Not
+`pose: 'custom'`, which `weapon-hold.md` proposed and which would have broken
+ADR 0014 — custom rigs pose in the first draw pass and the hand-glue lives in
+the second, so the gun would have cycled beautifully while floating off the palm.
+
+**And the raise settles.** `mountBlend` was an exponential ease, which arrives
+and stops. It is a damped spring now: ~5.7% past the seat at 0.25 s, back inside
+half a percent by 0.52. Worth recording because the first version measured 0.2%
+— the spring has to stay engaged while its VELOCITY is positive, not merely
+while the target exceeds the weight, or it hands over on the frame it crosses
+the seat.
+
+**Two seams for two facts the renderer could not see.** `WieldSpec.reloadFlag`
+names the bit of a weapon's own animFlags that means "reloading" — the rig was
+reading holder-only script state, which is why a teammate's reload used to leave
+their gun welded to the shoulder. `PoseClipCtx.reload`/`reloadT` carry the eased
+weight and the envelope to content, which cannot derive either (a sim script may
+not read another entity's anim lanes at all — they land at wire-arrival ticks).
+
+**The scenarios were lying.** `deagle hold`'s last beat is labelled *"aimed fire
+→ dry → reload"* and held `AIM|GRAB` for sixty ticks — on a SEMI-AUTO, where one
+press is one round. Swept live: mag 7 → 6 at tick 802 and nothing after. So the
+reload pose, shipped and tested since ADR 0031, **had never once played in the
+tool built for looking at poses**. It pulses the trigger now and runs dry;
+`rifle hold` gained a reload beat of its own; both run to 1100 ticks.
+
+**Owed to eyes:** everything above was watched as STILLS in the studio — the
+rifle's reload at four angles, the deagle's at one, the slide back mid-shot, and
+the shouldered pose confirmed unchanged. **Nothing was watched in MOTION and
+nothing was feel-tested.** The two that most need it: whether the head's 34°
+swing reads as a glance or a flinch at speed, and whether the deagle's recoil
+now over-kicks with the sim's own 0.5 rad pin on top of a doubled elbow absorb.
+
+CONTENT re-stamped (`96697fa0e154e5a0` — the clip table and three weapon defs
+are sim domain). `golden-scenarios > wield + fire` **deliberately re-baselined**
+under G2; every other golden is byte-identical, which is the confinement that
+matters. `npm test` 751 passed / 15 skipped in the site suite (11 of them new,
+`site/test/gun-anim.test.ts`), typecheck and check green by exit code.
+
+---
+
+**2026-08-26 (branch `dhin`).** **A thing lives in a category, and
 the studio reads the tree**
 ([ADR 0057](docs/decisions/0057-a-thing-lives-in-a-category-and-the-studio-reads-the-tree.md)).
 

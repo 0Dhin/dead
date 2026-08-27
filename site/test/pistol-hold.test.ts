@@ -199,6 +199,24 @@ describe('pistol hold', () => {
         .toBeLessThan(0.09)
     }
 
+    // THE SIGHT LINE HOLDS ACROSS STANCES, which is what `WieldMount.follow`
+    // buys and what nothing here measured before it.
+    //
+    // A pistol has no seat, so it stayed pinned where the sim put it — on the
+    // RIGID CAPSULE, which cannot bob, fold or lean — while the eye it is meant
+    // to sit under rides the drawn head, which does all three. Every stance
+    // therefore had its own answer: measured on the shipped numbers the aimed
+    // barrel sat 4.8 cm above the eye standing and 23.6 crouch-walking, an
+    // 18.8 cm swing between two poses the player switches between constantly.
+    //
+    // The per-stance ceilings above cannot see that: each is satisfied by a
+    // gun in a different place. This is the one that says they agree.
+    const stanceOff = [...samples.values()].map(
+      (rows) => rows.reduce((s2, r) => s2 + r.eyeOffBarrel, 0) / rows.length,
+    )
+    expect(Math.max(...stanceOff) - Math.min(...stanceOff), 'the gun sits in the same place in every stance')
+      .toBeLessThan(0.05)
+
     // Inertia, same contract as the rifle's: welded standing, trailing turning.
     const lagOf = (stance: string): number => Math.max(...samples.get(stance)!.map((r) => r.lagFromPin))
     expect(lagOf('aim, standing'), 'a still pistol sits on its pin').toBeLessThan(1)

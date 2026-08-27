@@ -100,7 +100,16 @@ export class Transport {
       this.scenario = next
       this.tick = 0
       this.acc = 0
-      this.stage = await buildStage(next, this.scene, studioPack(), { avatars: this.avatars })
+      // `models: true` always. The tool exists to show what the GAME draws, and
+      // a `ViewDef.model` weapon drew as its raw collider box without a
+      // `ModelSync` — `hideParts: 'all'` is applied by the sync when the GLB
+      // lands, so with no sync it never lands and never hides. That is why
+      // `combat-pistol` had never been looked at: not an oversight about the
+      // weapon, the tool could not show it.
+      this.stage = await buildStage(next, this.scene, studioPack(), {
+        avatars: this.avatars,
+        models: true,
+      })
     } finally {
       this.loading = false
     }

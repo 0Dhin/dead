@@ -1,6 +1,7 @@
 import { box, cylinder, qAxisAngle } from '@schizo/engine'
 import type { ViewDef } from '@schizo/client/def'
 import { BLACK, BLACK_DEEP, STEEL, STEEL_DARK, TORCH_TINT } from '../kit'
+import { weaponParts } from '../kit.view'
 import { ACTION_FIRE, ACTION_RELOAD } from './entity'
 import fireUrl from './fire.wav?url'
 import reloadUrl from './reload.wav?url'
@@ -15,6 +16,21 @@ export default {
   rig: {
     pose: 'static',
     hideParts: ['body'],
+    // The slide cycles on every shot and the magazine drops on a reload
+    // (`kit.view.ts`) — this gun has had a modelled slide assembly since it was
+    // built and it has never once moved. The whole assembly travels together:
+    // `serration`, `port` and `rib` are SIBLINGS of `slide`, not children, so
+    // each has to be named or the slide would leave its own furniture behind.
+    // 0.032 m is a .50AE's real travel and reads at this scale; 0.09 s home is
+    // slower than the rifle's bolt, which is what a big pistol looks like.
+    partMotion: weaponParts({
+      fire: ACTION_FIRE,
+      reload: ACTION_RELOAD,
+      cycle: { bones: ['slide', 'serration', 'port', 'rib'], travel: 0.032, time: 0.09 },
+      // A pistol's magazine lives inside the grip; the baseplate is the only
+      // part of it a prim build shows, so the baseplate IS the magazine here.
+      mag: { bones: ['magBase'], drop: 0.06 },
+    }),
     bones: {
       slide: { geom: box(0.05, 0.058, 0.3), pivot: [0, 0.052, -0.02], offset: [0, 0, 0], color: STEEL },
       // Rear grasp serrations: a hair wider AND taller than the slide, darker.

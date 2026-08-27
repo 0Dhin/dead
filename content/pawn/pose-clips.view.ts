@@ -2,6 +2,7 @@ import { DEFAULT_PAWN_TUNING } from '@schizo/body'
 import type { PoseClipCtx, PoseClipSource } from '@schizo/client/def'
 import { applyClipToRig, band, type Angles } from '../clips/rig.view'
 import { applyGroundClips, applyHoverClip } from './gait-clips.view'
+import { applyReloadClip } from './gun-clips.view'
 import { CLIPS } from '../clips/sample'
 
 /**
@@ -303,6 +304,13 @@ export const pawnPoseClip: PoseClipSource = {
     if (c.mode === 'hover') return applyHoverClip(t, c)
     if (c.mode === 'air') return applyAir(t, c)
 
+    // THE RELOAD, and it goes on regardless of what the legs are doing — a
+    // magazine change is an upper-body act (the clip's chest moves 0.2° and its
+    // legs under 1°, measured), so it layers over a walk, a crouch or a stand
+    // without any of them having to stand down for it. Applied LAST of the
+    // ground lanes for the same reason, below.
+    const reloading = c.reload > 0.01
+
     // On the ground, in layers: the STANCE the body is holding first — walk,
     // run, crouch, or the standing posture — then the landing REACTION over the
     // top of it, because a reaction is a thing that happens to a pose rather
@@ -314,7 +322,12 @@ export const pawnPoseClip: PoseClipSource = {
     // — and the procedural absorb is exactly what a landing wants underneath it.
     const landing = landWeight(c)
     applyGroundClips(t, c, landing)
-    if (landing <= 0.001) return
-    applyClipToRig(t, CLIPS.jumpLand!, landClipTime(c), landing)
+    if (landing > 0.001) applyClipToRig(t, CLIPS.jumpLand!, landClipTime(c), landing)
+    // …and the reload over the top of all of it. Last because it is the only
+    // lane here with no second owner: the stance and the landing are both
+    // blending against a generated pose that still has to read through, and the
+    // reload's arms are blending against nothing at all (the wield IK has let
+    // go of them for the duration — `gun-clips.view.ts`).
+    if (reloading) applyReloadClip(t, c)
   },
 }

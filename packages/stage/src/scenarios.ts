@@ -357,7 +357,7 @@ export const SCENARIOS: Scenario[] = [
     // (~3e-3, the aim-walk and crouch ramps). All three are one blend ramp
     // resolving a fraction of a tick apart, and the pose either side matches.
     studioOnly: true,
-    ticks: 900,
+    ticks: 1200,
     props: [{ def: 'rifle', pos: [0, 0.3, -2.5] }],
     beats: [
       { t: 94, label: 'equip' },
@@ -369,7 +369,11 @@ export const SCENARIOS: Scenario[] = [
       { t: 600, label: 'look down' },
       { t: 660, label: 'look up' },
       { t: 720, label: 'turnaround (yaw sweep)' },
-      { t: 820, label: 'aimed burst' },
+      { t: 800, label: 'HIP FIRE, standing' },
+      { t: 860, label: 'hip fire, walking' },
+      { t: 920, label: 'aimed burst' },
+      { t: 980, label: 'RELOAD (the mag fetch)' },
+      { t: 1110, label: 'back on target' },
     ],
     input: (t) => {
       const aim = (mut?: (fr: InputFrame) => void): InputFrame =>
@@ -393,7 +397,20 @@ export const SCENARIOS: Scenario[] = [
       // playback alone gives the silhouette from every side. Absolute yaw, so
       // scrubbing backwards lands on the same angle it did going forwards.
       if (t < 800) return aim((fr) => (fr.yaw = ((t - 700) / 100) * Math.PI * 2))
-      if (t < 860) return aim((fr) => (fr.buttons = Buttons.AIM | Buttons.GRAB)) // aimed burst → dry → reload
+      // HIP FIRE — the trigger down with the aim UP. Its own beats because it
+      // is its own pose: the gun comes off the shoulder to a point along the
+      // look, the body squares up, and until this was staged nobody had ever
+      // watched it. Standing, then walking, because the point-shoot is the
+      // pose you move in.
+      if (t < 860) return f((fr) => (fr.buttons = Buttons.GRAB))
+      if (t < 920) return f((fr) => { fr.buttons = Buttons.GRAB; fr.move = [0, 0, -0.8] })
+      // …then a burst, then an EARLY reload — R rather than a run to dry.
+      // Emptying this magazine takes 30 rounds at a six-tick cadence, which is
+      // 180 ticks of held trigger to reach the one beat worth watching; the
+      // button exists precisely so a player need not spend it to change it.
+      if (t < 960) return aim((fr) => (fr.buttons = Buttons.AIM | Buttons.GRAB))
+      if (t === 980) return aim((fr) => (fr.buttons = Buttons.AIM | Buttons.RELOAD))
+      if (t < 1110) return aim() // the swap, held aimed — the mount comes down for it
       return f((fr) => (fr.move = [0, 0, -0.5])) // back down to the carry
     },
   },
@@ -407,7 +424,7 @@ export const SCENARIOS: Scenario[] = [
     tuning: ['aim stance', 'grip', 'recoil', 'gait'],
     group: 'Gear',
     studioOnly: true,
-    ticks: 900,
+    ticks: 1220,
     props: [{ def: 'deagle', pos: [0, 0.3, -2.5] }],
     beats: [
       { t: 94, label: 'equip' },
@@ -419,7 +436,11 @@ export const SCENARIOS: Scenario[] = [
       { t: 600, label: 'look down' },
       { t: 660, label: 'look up' },
       { t: 720, label: 'turnaround (yaw sweep)' },
-      { t: 820, label: 'aimed fire → dry → reload' },
+      { t: 800, label: 'HIP FIRE, standing' },
+      { t: 860, label: 'hip fire, walking' },
+      { t: 920, label: 'aimed fire — seven rounds' },
+      { t: 1050, label: 'DRY → the mag fetch' },
+      { t: 1140, label: 'back on target' },
     ],
     input: (t) => {
       const aim = (mut?: (fr: InputFrame) => void): InputFrame =>
@@ -440,8 +461,95 @@ export const SCENARIOS: Scenario[] = [
       if (t < 640) return aim((fr) => (fr.pitch = -0.7))
       if (t < 700) return aim((fr) => (fr.pitch = 0.5))
       if (t < 800) return aim((fr) => (fr.yaw = ((t - 700) / 100) * Math.PI * 2))
-      if (t < 860) return aim((fr) => (fr.buttons = Buttons.AIM | Buttons.GRAB))
+      // HIP FIRE, its own beats — see `rifle hold`. A pistol's point-shoot is a
+      // different pose again: the off hand never joins it, so what there is to
+      // look at is one arm and the body behind it.
+      if (t < 860) return f((fr) => { if ((t - 800) % 18 < 3) fr.buttons = Buttons.GRAB })
+      if (t < 920) return f((fr) => {
+        fr.move = [0, 0, -0.8]
+        if ((t - 860) % 18 < 3) fr.buttons = Buttons.GRAB
+      })
+      // SEVEN PRESSES, not one hold. This beat promised "fire → dry → reload"
+      // and held the trigger down for sixty ticks — on a SEMI-AUTO, where
+      // `fire = w.use && !st.prevUse` means exactly one round leaves the gun.
+      // Measured before the fix: mag 7 → 6 at tick 802 and nothing after it for
+      // the rest of the scenario, so the reload pose this scenario exists to
+      // show had never once played in the tool built for looking at poses.
+      //
+      // Eighteen ticks apart, against a 16-tick cooldown: the seventh round
+      // goes at 908, the empty reload runs 90 ticks from there, and the gun is
+      // back up around 1010.
+      if (t < 1040) {
+        return aim((fr) => {
+          if ((t - 920) % 18 < 3) fr.buttons = Buttons.AIM | Buttons.GRAB
+        })
+      }
+      if (t < 1140) return aim() // the swap, held aimed
       return f((fr) => (fr.move = [0, 0, -0.5]))
+    },
+  },
+
+  {
+    // THE THIRD GUN, and the first time it has been staged at all. Same shape
+    // as `deagle hold` — it is the same class of weapon and the comparison is
+    // the point — but it is NOT the same thing to look at: this one is a
+    // skinned GLB riding the hidden sim box (`ViewDef.model`) rather than a
+    // prim build, so what it tests is the OTHER draw path. A pose that reads on
+    // sixteen boxes can still land wrong on a mesh whose grip is 2 cm from
+    // where the socket says it is, and nothing has ever checked.
+    //
+    // It also carries the moving parts the prim guns get from `partMotion`
+    // through a different door: `EmoteShoot`/`EmoteReload` on the mesh itself,
+    // fired off the same action lane.
+    name: 'combat-pistol hold',
+    tuning: ['aim stance', 'grip', 'recoil', 'gait'],
+    group: 'Gear',
+    studioOnly: true,
+    ticks: 1000,
+    props: [{ def: 'combat-pistol', pos: [0, 0.3, -2.5] }],
+    beats: [
+      { t: 94, label: 'equip' },
+      { t: 170, label: 'low carry (one-handed)' },
+      { t: 250, label: 'EXTENDED — the pose' },
+      { t: 360, label: 'aim walk' },
+      { t: 440, label: 'crouch aim' },
+      { t: 520, label: 'crouch aim walk' },
+      { t: 600, label: 'look down' },
+      { t: 660, label: 'look up' },
+      { t: 720, label: 'HIP FIRE' },
+      { t: 800, label: 'aimed fire → dry' },
+      { t: 900, label: 'the mag fetch' },
+    ],
+    input: (t) => {
+      const aim = (mut?: (fr: InputFrame) => void): InputFrame =>
+        f((fr) => {
+          fr.buttons = Buttons.AIM
+          mut?.(fr)
+        })
+      if (t < 60) return f()
+      if (t < 90) return fwd(0.5)
+      if (t === 94) return f((fr) => { fr.buttons = Buttons.INTERACT; fr.pitch = -1.1 })
+      if (t < 240) return t < 200 ? f() : fwd(0.6)
+      if (t < 340) return aim()
+      if (t < 420) return aim((fr) => (fr.move = [0, 0, -0.7]))
+      if (t === 420) return aim((fr) => (fr.buttons = Buttons.AIM | Buttons.CROUCH))
+      if (t < 500) return aim()
+      if (t < 580) return aim((fr) => (fr.move = [0, 0, -0.7]))
+      if (t === 580) return aim((fr) => (fr.buttons = Buttons.AIM | Buttons.CROUCH))
+      if (t < 640) return aim((fr) => (fr.pitch = -0.7))
+      if (t < 700) return aim((fr) => (fr.pitch = 0.5))
+      // Hip fire, walking — a service pistol's point-shoot is the pose it
+      // actually gets used in.
+      if (t < 800) {
+        return f((fr) => {
+          fr.move = [0, 0, -0.7]
+          if ((t - 720) % 12 < 3) fr.buttons = Buttons.GRAB
+        })
+      }
+      // Fifteen rounds at a ten-tick cooldown: pressed every twelve, the
+      // magazine is dry around 980 and the swap runs from there.
+      if (t < 900) return aim((fr) => { if ((t - 800) % 12 < 3) fr.buttons = Buttons.AIM | Buttons.GRAB })
+      return aim()
     },
   },
 

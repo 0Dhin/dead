@@ -85,9 +85,17 @@ import { readFileSync, writeFileSync } from 'node:fs'
  * clip can be watched, judged and compared without shipping it. Promotion is
  * one line here plus a re-bake and a re-stamp.
  *
- * Ten of 116. The other 110 are not rejected, they are unbaked: the bank
- * carries a pistol set, a sword set, emotes, sitting and driving loops, all of
- * which this game plausibly wants later. Nothing here assumes zombies.
+ * Seventeen of 116. The other 99 are not rejected, they are unbaked: the bank
+ * carries a sword set, emotes, sitting and driving loops, all of which this game
+ * plausibly wants later. Nothing here assumes zombies.
+ *
+ * Five of the six GUN clips are among the unbaked, and deliberately: they were
+ * measured and their NUMBERS were kept where their tables could not be. A
+ * full-auto rifle re-triggers a recoil every six ticks and a clip restarted
+ * every 0.1 s never leaves its first frames, so `PistolShoot`'s envelope lives
+ * in `rig/tuning.ts` as a curve instead ([ADR 0058](../../docs/decisions/0058-a-reload-is-the-window-a-clip-fits-through.md)).
+ * Measuring a clip you will not ship is not waste — it is the cheapest way to
+ * find out what an animator knew.
  */
 const WANTED = [
   // The swipe, acted out through the muscles (`zombie-brain.ts`).
@@ -119,6 +127,20 @@ const WANTED = [
   // for the zombies. `RunAnime` is rejected for the reason the zombie file
   // already records: 0.33 of a cycle between footfalls, not half.
   'VRM|WalkLoop@32',
+  // THE RELOAD, and it is the off HAND that earns it (`pawn/gun-clips.view.ts`).
+  // Measured in rig space: the support arm dives from its grip to the belt
+  // (`armL` 22.9,-47.7,-77.8 → -13.4,57.9,-35.7 across p 0.10→0.25, elbow
+  // folding 56°→99°), works the magwell through p 0.40–0.55, and eases home by
+  // p 0.9 — with the head turning 22° onto the work while it happens. Chest and
+  // legs move under a degree the whole way, which is what lets it play over a
+  // walk. The LEAD arm is not taken from the table at all: it stays IK'd to the
+  // gun, which the gun's own reload pin moves (ADR 0014's relationship, intact).
+  //
+  // The only gun clip in the bank a long gun can also wear: a rifle's off hand
+  // fetches a magazine from the same belt, and its lead hand is the sim pin's
+  // either way. Its siblings are pistol-shaped in ways a rifle is not, which is
+  // why they stayed in the survey and this one did not.
+  'VRM|PistolReload@40',
   // …and the CROUCH posture, on the same footing as `ZombieIdleLoop`: a stance,
   // not a stride. `CrouchFwdLoop` is not here — it is a 2 s creep authored at
   // 0.69 m/s, and the pawn crouches at 3, so it would play 3.55× over.

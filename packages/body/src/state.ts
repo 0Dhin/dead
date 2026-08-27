@@ -117,6 +117,16 @@ export interface PlayerState {
   /** Last slot a weapon was stowed into — Q with empty hands draws here first
    *  (two pistols: last in, first out). */
   lastGearSlot: string | null
+  /**
+   * Was the pawn AIMING on the previous tick?
+   *
+   * Read one tick stale on purpose, and it has to be: ground speed is chosen
+   * near the top of the tick and `runWield` — which owns the whole rule for
+   * what counts as aiming (a weapon in hand, not stowing, not mid-draw) — runs
+   * near the bottom. One tick of lag on a movement multiplier is 16 ms and
+   * invisible; duplicating that rule at the top would be two copies of it.
+   */
+  aimingPrev: boolean
   /** Tick of the last refused gear action (nothing fits / no slot free) —
    *  the HUD reads this for a transient "no fitting slot" hint. */
   gearDenied: number
@@ -207,6 +217,7 @@ export const state = (
   autoSkip: null,
   pendingWear: null,
   lastGearSlot: null,
+  aimingPrev: false,
   gearDenied: -999,
   hang: null,
   hangHold: 0,

@@ -12,6 +12,7 @@ import {
   FLINCH_HEAD_ZONE, FLINCH_LEAN, FLINCH_LEG_DIP, FLINCH_TWIST,
   GLANCE_CHEST, GLANCE_DOWN, GLANCE_YAW,
   LAND_LEAN_HARD, LAND_PELVIS_PITCH,
+  POINT_BELLY, POINT_BLADE, POINT_HEAD, POINT_LEAN,
   RECOIL_CHEST, RECOIL_HEAD, TOUCH_BELLY_SHARE, TOUCH_BLADE, TOUCH_GLANCE,
   TOUCH_HIP_ROLL, TOUCH_LEAN_AWAY, TOUCH_LOOK, TURN_LEAD, TURN_LEAD_MAX,
   type Euler3,
@@ -132,8 +133,15 @@ export function hardLandOverlay(t: Record<string, Partial<Euler3>>, hardLand: nu
   hh.x = (hh.x ?? 0) + LAND_LEAN_HARD * 0.4 * hardLand
 }
 
-/** Recoil: the chest and head ride BACK on the kick (+x tips upright bones
- *  back). The arms absorb it in the wield IK. Grounded/air agnostic. */
+/**
+ * Recoil, the part of it above the shoulders: the head rides BACK on the kick
+ * and the chest tips a little with it (+x tips upright bones back). The arms
+ * take the rest of it in the wield IK, on their own faster curve.
+ *
+ * `recoilK` is the HEAD envelope (`RECOIL_HEAD_ENV`), already weapon-scaled —
+ * it lags the arms by about an eighth of a second and never crosses rest, which
+ * is what a head does after a shot as against what a firing arm does.
+ */
 export function recoilOverlay(t: Record<string, Partial<Euler3>>, recoilK: number): void {
   const rc = t.chest ?? (t.chest = {})
   rc.x = (rc.x ?? 0) + RECOIL_CHEST * recoilK
@@ -248,6 +256,39 @@ export function aimStanceOverlay(
   // head coming DOWN onto a stock on the RIGHT is negative in both.
   if (weldPitch !== 0) ah.x = (ah.x ?? 0) - weldPitch * aw
   if (weldRoll !== 0) ah.z = (ah.z ?? 0) - weldRoll * aw
+}
+
+/**
+ * POINT-SHOOTING stance: the body commits to a weapon it cannot sight down.
+ *
+ * The chest tips FORWARD into the gun (−x tips an upright bone forward), the
+ * head comes down over the barrel, and a small blade squares the shoulders to
+ * the target. Deliberately a third of the aimed stance in every term — the
+ * whole read is "this is the compromise pose", and a body that gathered as hard
+ * as it does for the sights would say the opposite.
+ *
+ * The ARMS are untouched. They are IK'd to the weapon and the weapon is already
+ * where the gun's own script put it; what was missing was everything else.
+ */
+export function pointStanceOverlay(
+  t: Record<string, Partial<Euler3>>, w: number, aimBlade?: number,
+): void {
+  // The weapon's aimed blade decides only the SIGN — a long gun leads with its
+  // support shoulder and a pistol with its firing one, and a point-shoot leans
+  // the same way it would aim. The AMOUNT is this overlay's own and much
+  // smaller: squaring up is most of what firing from the hip is.
+  const blade = POINT_BLADE * (aimBlade !== undefined && aimBlade < 0 ? -1 : 1)
+  const ac = t.chest ?? (t.chest = {})
+  ac.x = (ac.x ?? 0) - POINT_LEAN * w
+  ac.y = (ac.y ?? 0) + blade * (1 - POINT_BELLY) * w
+  const ab = t.belly ?? (t.belly = {})
+  ab.x = (ab.x ?? 0) - POINT_LEAN * POINT_BELLY * w
+  ab.y = (ab.y ?? 0) + blade * POINT_BELLY * w
+  const ah = t.head ?? (t.head = {})
+  // Down over the barrel, and countering the blade so the eyes stay on the
+  // target — the same reflex `aimStanceOverlay` gives the sighted pose.
+  ah.x = (ah.x ?? 0) - POINT_HEAD * w
+  ah.y = (ah.y ?? 0) - blade * 0.8 * w
 }
 
 /**

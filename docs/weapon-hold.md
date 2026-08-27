@@ -241,10 +241,18 @@ still measured that way.
 | The elbows | `solveTwoBone`'s `swivel` (`rig/ik.ts`), asked for by `mount.leadSwivel` / `supportSwivel` |
 | The stance the body takes | `aimStanceOverlay` (`rig/overlays.ts`) |
 | Weapon inertia | `MOUNT_LAG_*` (`rig/tuning.ts`), applied in `mountWeapon` |
+| The raise, and its settle | `MOUNT_SPRING`/`MOUNT_DAMP` (`rig/tuning.ts`), the branch in `pose()` |
+| An UNSEATED weapon's sight line | `WieldMount.follow` + `buildFollowDelta` ([ADR 0059](decisions/0059-the-sight-line-is-the-contact-point.md)) |
+| The point-shoot stance | `WieldSpec.pointFlag` + `pointStanceOverlay` (`POINT_*` in `rig/tuning.ts`) |
+| What aiming costs | `PawnTuning.AIM_SPEED_MULT` — sim, and it is most of why an armed walk reads |
+| The recoil, per joint | `RECOIL_ENV` + `RECOIL_LEAD_*`/`RECOIL_SUPPORT_*` (`rig/tuning.ts`) — measured off `VRM|PistolShoot` |
+| The reload's off hand | `content/pawn/gun-clips.view.ts`, on `PoseClipCtx.reload`/`reloadT` |
+| The gun's own moving parts | `RigDef.partMotion` + `content/weapons/kit.view.ts` |
 | Each weapon's numbers | `content/weapons/*/entity.ts` — all of them, with why-comments |
 | The floor, rifle side | `site/test/gun-mount.test.ts` |
 | The floor, pistol side | `site/test/pistol-hold.test.ts` |
 | The window | `site/studio/anim/`, scenarios `rifle hold` / `deagle hold` |
+| The gun-anim floors | `site/test/gun-anim.test.ts`, and the fetch in `gun-pose.test.ts` |
 
 ## Still owed
 
@@ -256,13 +264,29 @@ Ordered by what a player would notice first.
   wander from the sim to a render overlay and cutting `AIM_SWAY` to match, a
   sim↔render pair worth its own pass rather than a second wobble stacked on the
   first.
-- **The raise is a lerp.** `mountBlend` eases linearly into the shoulder. A
-  weapon coming up should overshoot slightly and settle.
-- **The weapon's own moving parts.** `ACTION_FIRE` and `ACTION_RELOAD` still
-  drive audio and nothing else; the `bolt`, `knob` and `mag` bones never move,
-  and the off hand never leaves the weapon to fetch a magazine. This needs the
-  rifle's view to become a `pose: 'custom'` driver — which would also be that
-  hook's first consumer anywhere in the repo.
+- ~~**The raise is a lerp.**~~ DONE ([ADR 0058](decisions/0058-a-reload-is-the-window-a-clip-fits-through.md)):
+  it is a damped spring, overshooting ~5.7% past the seat at 0.25 s and settled
+  by 0.52. One note for whoever tunes it — the spring has to stay engaged while
+  its VELOCITY is still positive, not merely while the target exceeds the
+  weight, or it hands over to the ease on the frame it crosses the seat and the
+  overshoot is one step wide.
+- ~~**The weapon's own moving parts.**~~ DONE ([ADR 0058](decisions/0058-a-reload-is-the-window-a-clip-fits-through.md)),
+  and **not** the way this paragraph proposed. `pose: 'custom'` would have
+  broken ADR 0014: custom rigs pose in the FIRST pass of `frame()` and static
+  skins in a SECOND pass that runs after, and the second pass exists precisely
+  so a wielded weapon can read its holder's already-posed hand — moving a gun to
+  `custom` moves it out of the pass that glues it to the palm. The seam is
+  `RigDef.partMotion`, a translation-only driver INSIDE the static branch.
+  The off hand's magazine fetch landed with it, on `VRM|PistolReload`.
+- ~~**A pistol is held above the eye.**~~ DONE ([ADR 0059](decisions/0059-the-sight-line-is-the-contact-point.md)).
+  It was 4.8 cm above the shooting eye standing and 23.6 crouch-walking,
+  because a weapon with no seat stayed pinned to the rigid capsule while the
+  eye rode the drawn head. `WieldMount.follow` closed it: under 5 cm of spread
+  across every stance now, and the gun sits *below* the eye in four of five.
+- ~~**Hip fire has no body.**~~ DONE, same ADR: `pointStanceOverlay`.
+- ~~**An armed walk splays.**~~ DONE, and it was not an animation bug — there
+  was no aim-down-sights movement penalty at all, so the pawn walked 4.9 m/s
+  with a rifle shouldered. `PawnTuning.AIM_SPEED_MULT`.
 - **Nobody shifts their weight.** Legs are straight and parallel in every
   stance. Contrapposto is the cheapest remaining win on the whole figure and it
   is not weapon-specific.
@@ -277,6 +301,16 @@ Ordered by what a player would notice first.
   it (t 200–240) and only the AIMED pose was worked on. The off hand hangs free
   there by design (`supportRest` is unset), which is right, but nothing has
   looked at what the free arm is doing.
+- **A teammate's gun does not kick.** The recoil reads the wielder's own
+  `shotTick` — holder-only script state. The fix is symmetric with
+  `WieldSpec.reloadFlag`: a `fireAction` the rig edge-detects on the replicated
+  action lane. Left undone because multiplayer is parked and it cannot be
+  watched. The reload and the moving parts both ride replicated lanes already.
+- **Two box hands still cannot interlock.** They read as two now (13–14.5 cm
+  apart, up from 9.5) by sitting the support hand down and left of the grip
+  rather than wrapped around it, which is a compromise with the modelling
+  rather than a solution to it. `WieldViewmodel.hideSupport` remains the
+  first-person answer.
 - **Both guns' fingers are the same four numbers.** `HAND_PISTOL` poses the
   lead hand and the support hand alike on both weapons; a magwell grip, a
   forend grip and a pistol's support wrap are three different hands.

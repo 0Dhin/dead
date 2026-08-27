@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { AnimAction, UNIT_LANES, type EntityInst } from '@schizo/engine'
-import type { CustomRigCtx, RigDef } from '../../def'
+import type { CustomRigCtx, PartMotionCtx, RigDef } from '../../def'
 import { STANCE_WALK, type Euler3, type PoseTable } from './tuning'
 
 /**
@@ -343,6 +343,28 @@ export interface RigInst {
    *  weight rather than a second reading of `aimBlend`. */
   mountBlend: number
   /**
+   * …and how far through a RELOAD the weapon is, eased, 0..1.
+   *
+   * Off the weapon's own replicated `animFlags` (`WieldSpec.reloadFlag`), not
+   * the holder's script countdown — which is why a remote teammate's reload now
+   * takes their weapon off the shoulder and puts their off hand on a magazine,
+   * instead of being a sound with no picture (ADR 0031 streamed the fact; this
+   * is the first thing in the RENDERER to read it).
+   *
+   * Two consumers, and they pull in opposite directions on purpose: the mount
+   * comes DOWN by it, and the support hand comes OFF the weapon by it — that is
+   * what a reload is.
+   */
+  reloadBlend: number
+  /** …and how far into a POINT-SHOOT (`WieldSpec.pointFlag`) — the stance a
+   *  weapon fired from the hip asks for. Replicated like the reload, so a
+   *  teammate hosing from the waist reads as one. */
+  pointBlend: number
+  /** Seconds since the current reload's flag went up, for content to map a
+   *  clip onto — the REACTION pattern (docs/animation.md): a swap rides its own
+   *  envelope, not a stride and not a wall clock. Reset on the rising edge. */
+  reloadT: number
+  /**
    * Weapon INERTIA: the aim direction the mounted weapon is lagging toward,
    * eased (yaw, pitch) — and `mountLagSeen`, whether it has been seeded.
    *
@@ -355,6 +377,14 @@ export interface RigInst {
   mountLagY: number
   mountLagX: number
   mountLagSeen: boolean
+  /** A STATIC rig's own moving parts (`RigDef.partMotion`): the driver's live
+   *  ctx, and the offset map `writeStaticBones` reads. Both undefined for the
+   *  rigs — every animated character — that declare no such driver. */
+  partCtx?: PartMotionCtx
+  partMove?: Record<string, { x: number; y: number; z: number }>
+  /** The mount raise's spring velocity — see the settle in `pose()`. Zeroed on
+   *  the way down, where the movement is controlled rather than released. */
+  mountVel: number
   /** How far the SUPPORT hand is on the weapon this frame (0 = off it). Kept
    *  because the first-person write-out has to know, and by then the weapon
    *  and its `supportRest` are long out of scope. */
@@ -436,8 +466,9 @@ export function mkRigInst(
     land: { clock: 99, sev: 0, plantBlend: 0 },
     launchTimer: 0, prevAirborne: false, prevVy: 0,
     footL: mkFoot(), footR: mkFoot(), ikBlend: 0, leadLeft: true,
-    carryBlend: 0, carryId: 0, wieldBlend: 0, aimBlend: 0, mountBlend: 0, ragBlend: 0,
-    mountLagY: 0, mountLagX: 0, mountLagSeen: false, supportOn: 0,
+    carryBlend: 0, carryId: 0, wieldBlend: 0, aimBlend: 0, mountBlend: 0,
+    reloadBlend: 0, reloadT: 99, pointBlend: 0, ragBlend: 0,
+    mountLagY: 0, mountLagX: 0, mountLagSeen: false, mountVel: 0, supportOn: 0,
     // Fully toned: an instance starts with the rig owning its pose outright,
     // so the very first frame blends nothing (a doll that has not been
     // streamed yet must never yank a fresh character toward part origins).

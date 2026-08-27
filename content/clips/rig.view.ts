@@ -1,6 +1,7 @@
 import { smoothstep } from '@schizo/engine'
 import type { ActionDef } from '@schizo/client'
 import type { Euler3 } from '@schizo/client/def'
+import type { Pose } from '@schizo/body'
 import { emptyPose, retargetToDoll } from './retarget'
 import type { Clip } from './sample'
 
@@ -130,6 +131,19 @@ export interface ClipToRigOpts {
   armW?: number
   legW?: number
   /**
+   * …and the SPINE. Note this is a WEIGHT, where `spineScale` below is a VALUE
+   * scale, and the difference is the whole reason it exists: `spineScale: 0`
+   * does not exclude the spine, it blends the live chest toward ZERO — which on
+   * a body holding a weapon flattens the aim blade, the crouch fold and the
+   * momentum lean together.
+   *
+   * The first caller that needed it is the pawn's RELOAD, which wants a clip's
+   * arms and nothing else: a held weapon is seated in the chest frame (ADR
+   * 0024), so any authored torso at all swings the gun, and this clip's torso
+   * moves under a degree in the first place.
+   */
+  spineW?: number
+  /**
    * …and the HEAD (with the neck), same idea, added for the pawn's standing
    * postures.
    *
@@ -197,13 +211,96 @@ export function applyClipToRig(
   // carries — the same split `kit.view.ts` uses for its doll tracks ("the belly
   // leans with it, the chest lands on it"). Halved rather than doubled:
   // applying the full turn to each would bend the body twice as far as the clip.
-  ball(t, 'belly', pose.spine, w, spineScale)
-  ball(t, 'chest', pose.spine, w, spineScale)
+  const spineW = w * (opts?.spineW ?? 1)
+  if (spineW > 0.001) {
+    ball(t, 'belly', pose.spine, spineW, spineScale)
+    ball(t, 'chest', pose.spine, spineW, spineScale)
+  }
   const headW = w * (opts?.headW ?? 1)
   if (headW > 0.001) {
     ball(t, 'neck', pose.neck, headW, 0.5)
     ball(t, 'head', pose.neck, headW, 0.5)
   }
+}
+
+/**
+ * A clip's motion AWAY FROM ITS OWN REST, ADDED to whatever is in `t`.
+ *
+ * `applyClipToRig` blends TOWARD the clip's absolute pose, which is right when
+ * the clip owns that bone and wrong when something else already does. The head
+ * is the case that forced this: the reload's 22° turn onto the magazine is
+ * worth having, and its absolute head carries the authored idle's 16° of yaw
+ * with it — slam that on and the character stops looking where the player is
+ * aiming for the length of the swap.
+ *
+ * So this reads the delta from the clip's OWN frame 0 and adds it. A pose that
+ * happens TO a body rather than instead of it, which is what a reaction is.
+ * The rest pose is retargeted once per clip and kept (`RESTS`) — this runs per
+ * posed frame and a second retarget every call is exactly the cost the whole
+ * module is built to avoid.
+ */
+const RESTS = new Map<Clip, Pose>()
+const restOf = (clip: Clip): Pose => {
+  let r = RESTS.get(clip)
+  if (r === undefined) RESTS.set(clip, (r = retargetToDoll(clip, 0, emptyPose(), false)))
+  return r
+}
+/** One bone's delta, added. Quaternion deltas would be the pure form; these are
+ *  small angles on an already-eulered rig, and subtracting the eulers keeps
+ *  this on the same conversion `ball` uses rather than a second one. */
+function addBall(t: Angles, bone: string, q: readonly number[], rest: readonly number[], w: number, scale = 1): void {
+  toYXZ(q, euler)
+  const x = euler.x, y = euler.y, z = euler.z
+  toYXZ(rest, euler)
+  const cur = t[bone] ?? (t[bone] = {})
+  cur.x = (cur.x ?? 0) + (x - euler.x) * scale * w
+  cur.y = (cur.y ?? 0) + (y - euler.y) * scale * w
+  cur.z = (cur.z ?? 0) + (z - euler.z) * scale * w
+}
+
+export function addClipToRig(
+  t: Angles,
+  clip: Clip,
+  p: number,
+  w: number,
+  opts?: ClipToRigOpts,
+): void {
+  if (w <= 0.001) return
+  const rest = restOf(clip)
+  const spineScale = opts?.spineScale ?? 0.5
+  retargetToDoll(clip, p, pose, false)
+  const legW = w * (opts?.legW ?? 1)
+  if (legW > 0.001) {
+    addBall(t, 'thighL', pose.hipL, rest.hipL, legW)
+    addBall(t, 'thighR', pose.hipR, rest.hipR, legW)
+    addHinge(t, 'shinL', pose.kneeL - rest.kneeL, legW)
+    addHinge(t, 'shinR', pose.kneeR - rest.kneeR, legW)
+    addHinge(t, 'footL', pose.ankleL - rest.ankleL, legW)
+    addHinge(t, 'footR', pose.ankleR - rest.ankleR, legW)
+  }
+  const armW = w * (opts?.armW ?? 1)
+  if (armW > 0.001) {
+    addBall(t, 'armL', pose.shoulderL, rest.shoulderL, armW)
+    addBall(t, 'armR', pose.shoulderR, rest.shoulderR, armW)
+    addHinge(t, 'foreArmL', pose.elbowL - rest.elbowL, armW)
+    addHinge(t, 'foreArmR', pose.elbowR - rest.elbowR, armW)
+  }
+  const spineW = w * (opts?.spineW ?? 1)
+  if (spineW > 0.001) {
+    addBall(t, 'belly', pose.spine, rest.spine, spineW, spineScale)
+    addBall(t, 'chest', pose.spine, rest.spine, spineW, spineScale)
+  }
+  const headW = w * (opts?.headW ?? 1)
+  if (headW > 0.001) {
+    addBall(t, 'neck', pose.neck, rest.neck, headW, 0.5)
+    addBall(t, 'head', pose.neck, rest.neck, headW, 0.5)
+  }
+}
+
+/** One hinge's delta, added — the `hinge` counterpart of `addBall`. */
+function addHinge(t: Angles, bone: string, delta: number, w: number): void {
+  const cur = t[bone] ?? (t[bone] = {})
+  cur.x = (cur.x ?? 0) + delta * w
 }
 
 /**

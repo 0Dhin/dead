@@ -85,6 +85,7 @@ describe('gun poses (rifle, live content)', () => {
     const hipUp: number[] = []
     const hipGap: number[] = []
     const carryGap: number[] = []
+    const reloadGap: number[] = []
     let shots = 0
     for (let t = 0; t <= 530; t++) {
       stage.stepOne(t)
@@ -103,7 +104,13 @@ describe('gun poses (rifle, live content)', () => {
       if (t >= 215 && t < 230) hipDown.push(pitchDeg(qDrawn))
       if (t >= 245 && t < 260) hipUp.push(pitchDeg(qDrawn))
       // Off-hand-on-forend gap, against the wrist target the IK aims at.
-      if ((t >= 270 && t < 300) || (t >= 490 && t < 525)) {
+      //
+      // The carry window starts at 500, not 490: this sweep runs the rifle DRY
+      // around t 374 and the empty reload lands at 493, so the ten ticks before
+      // it are the off hand travelling back from a magazine, not a quiet carry.
+      // That window used to read as quiet because the off hand never left the
+      // weapon at all — the reload was a sound with both hands still welded on.
+      if ((t >= 270 && t < 300) || (t >= 500 && t < 530) || (t >= 400 && t < 470)) {
         const sp = gun.def.wieldable!.support!
         const sr = gun.def.wieldable!.supportRot!
         const qPalm = qDrawn.clone().multiply(new THREE.Quaternion(sr[0], sr[1], sr[2], sr[3]))
@@ -111,7 +118,7 @@ describe('gun poses (rifle, live content)', () => {
           .applyMatrix4(root)
           .add(new THREE.Vector3(0, 0.0425, 0.025).applyQuaternion(qPalm))
         const hl = new THREE.Vector3().setFromMatrixPosition(stage.rig.boneWorldOf(stage.pawnId)!.get('handL')!)
-        ;(t < 300 ? hipGap : carryGap).push(wrist.distanceTo(hl))
+        ;(t < 300 ? hipGap : t < 470 ? reloadGap : carryGap).push(wrist.distanceTo(hl))
       }
     }
     const avg = (a: number[]): number => a.reduce((s, v) => s + v, 0) / Math.max(1, a.length)
@@ -125,6 +132,15 @@ describe('gun poses (rifle, live content)', () => {
     // 15 cm before supportRest + the refinement pass.
     expect(avg(hipGap), 'off hand at the hip point').toBeLessThan(0.04)
     expect(avg(carryGap), 'off hand on the carry forend').toBeLessThan(0.02)
+    // …and it LEAVES, which is the other half of the same invariant. A rifle
+    // declares `supportRest: 1` — both hands on through walk and sprint — and
+    // that used to hold through a magazine change too, so the off hand stayed
+    // clamped to the magwell it was emptying. Measured now: 0.54 m off the
+    // forend at the deepest point of the fetch, averaging ~0.24 across the
+    // swap. The floor is well under both, because what must not regress is
+    // that the hand goes AWAY, not how far.
+    expect(avg(reloadGap), 'off hand fetches a magazine mid-reload').toBeGreaterThan(0.12)
+    expect(Math.max(...reloadGap), 'off hand reaches the belt').toBeGreaterThan(0.35)
     stage.dispose()
   }, 120_000)
 })

@@ -1,6 +1,7 @@
 import { box, cylinder, qAxisAngle, sphere } from '@schizo/engine'
 import type { ViewDef } from '@schizo/client/def'
 import { BLACK, BLACK_DEEP, STEEL, STEEL_DARK, TORCH_TINT } from '../kit'
+import { weaponParts } from '../kit.view'
 import { ACTION_FIRE, ACTION_RELOAD } from './entity'
 import fireUrl from './fire.wav?url'
 import reloadUrl from './reload.wav?url'
@@ -18,6 +19,22 @@ export default {
   rig: {
     pose: 'static',
     hideParts: ['body'],
+    // The bolt reciprocates on every round and the magazine leaves the well on
+    // a reload (`kit.view.ts`). Both ride REPLICATED lanes, so they cycle on a
+    // teammate's rifle too. Travel is the modelled length, not a real one: the
+    // bolt prim is 0.055 long and 0.05 of travel is the whole of it clearing
+    // the port, which is what reads at this fidelity. 0.06 s home leaves it
+    // seated for 40 ms between rounds at the 6-tick cadence — a reciprocation
+    // you can see rather than a blur.
+    //
+    // `magPlate` is a CHILD of `mag` and is deliberately not listed: it rides
+    // its parent, and moving both would drop it twice.
+    partMotion: weaponParts({
+      fire: ACTION_FIRE,
+      reload: ACTION_RELOAD,
+      cycle: { bones: ['bolt', 'knob'], travel: 0.05, time: 0.06 },
+      mag: { bones: ['mag'], drop: 0.14 }, // 0.12 of magazine — it clears the well
+    }),
     bones: {
       // Barrel runs to a FLAT muzzle with a dark bore disc — the bullet's
       // exit, not an ornament (a cone tip read as a spike).

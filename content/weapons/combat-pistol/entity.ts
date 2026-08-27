@@ -27,6 +27,7 @@ import {
   startReload,
   tickReload,
   weaponFlags,
+  WeaponFlags,
   type MagSpec,
   type MagState,
 } from '../kit'
@@ -55,8 +56,30 @@ const AIM_ROOT: V3 = [-0.005, 0.555, -0.05] // yaw frame, from body center — s
 // Crouched the torso FOLDS, which carries both shoulders forward — so the
 // gun has to go forward with them or the arms fold up to meet it (measured
 // 0.53 of the firing arm's length at the standing offset, against a 0.55 floor).
-const AIM_ROOT_CROUCHED: V3 = [-0.005, 0.45, -0.13] // from the body center — which itself sinks ~0.28m crouched (crouch collider), so this sits ~0.28m ABOVE the old fixed-center value
-const AIM_EXTEND: V3 = [0, 0.14, -0.53] // look frame, from the root — eye height, and inside both arms
+const AIM_ROOT_CROUCHED: V3 = [-0.005, 0.52, -0.13] // from the body center — which itself sinks ~0.28m crouched (crouch collider), so this sits ~0.28m ABOVE the old fixed-center value
+const AIM_EXTEND: V3 = [0, 0.1, -0.53]
+/**
+ * …and how much of that height a STEEP look gives back.
+ *
+ * The extension rides the look frame, so the gun pitches 1:1 with the aim while
+ * the HEAD only pitches 0.45 of it (`aimPitchOverlay`) plus the cheek's own
+ * nudge. At a level aim the two agree; at 40° down the gun has gone half a
+ * radian further than the eye that is supposed to be behind it, and the eye
+ * ends up 10.3 cm off the barrel line against 7.0 standing.
+ *
+ * So the gun is lifted, in its own look frame, by the sine of the aim pitch —
+ * which comes free off the look quaternion (`qRotate(look, FWD)[1]`) and needs
+ * no trig, which sim code may not have anyway (D1).
+ *
+ * UNSIGNED, which is the part that had to be measured rather than reasoned.
+ * The obvious form is signed — lift looking down, drop looking up — and it made
+ * the up case worse, 10.7 cm off the barrel to 13.3. Steep in EITHER direction
+ * wants the gun higher in its own look frame, because the arm pivots at a
+ * shoulder well below the eye and the geometry is not symmetric about level.
+ * Measured at ±0.5–0.7 rad, `|sin|` lands both inside 7.1.
+ */
+const AIM_PITCH_LIFT = 0.075
+const FWD: V3 = [0, 0, -1] // look frame, from the root — eye height, and inside both arms
 const HOLD_ANCHOR: V3 = [0.26, 0.10, -0.38] // idle aim — a bit above the thigh so arms aren't in the lap
 const HOLD_ANCHOR_CROUCHED: V3 = [0.26, -0.005, -0.42]
 const HOLD_TILT = -0.85 // muzzle-down carry tilt
@@ -89,16 +112,30 @@ const AIM_SWAY = 0.013 // breathing wander on the aimed muzzle (rad) — alive, 
 const HIP_SPREAD = 0.018 // rad — a hair tighter than the deagle's hip cone
 const MOVE_BLOOM = 0.0035 // rad per m/s of horizontal speed
 /**
- * The reload pose, in the yaw frame: the gun comes IN toward the centreline
- * and up off the thigh, and rolls the magazine well over toward the support
- * hand — which is what a real reload looks like from behind, and is the only
- * part of it a prim skin can express. It rides OUTSIDE the hip↔aim blend
- * (see `pinPose`), so it reads the same whether you were carrying low or
- * shouldered when you asked.
+ * The reload pose, in the yaw frame: the gun comes IN toward the centreline and
+ * UP to where hands work, and rolls the magazine well over toward the support
+ * hand. It rides OUTSIDE the hip↔aim blend (see `pinPose`), so it reads the same
+ * whether you were carrying low or shouldered when you asked.
+ *
+ * ── WHY IT NO LONGER GOES TO THE HIP ──────────────────────────────────────
+ *
+ * It used to sit at y 0.10 — thigh height — which is where a gun goes when you
+ * are putting it AWAY, not when you are working on it. Measured off
+ * `VRM|PistolReload` (the clip the pawn's off hand now plays,
+ * `content/pawn/gun-clips.view.ts`): across the whole swap the weapon hand
+ * never drops. It holds 0.32–0.38 of an arm's length ABOVE the chest — shoulder
+ * height — and comes in and across instead, ending 0.25 of an arm left of the
+ * chest centreline with the elbow folded to 0.80 of its reach.
+ *
+ * Taken literally that would put the gun at eye height and a quarter-metre past
+ * the midline, which is a two-handed isoceles bringing the weapon to a hand
+ * that is already up; ours sends the hand DOWN to a belt and back. So this is
+ * the clip's direction at a measured fraction of its distance: centreline, low
+ * chest, forearm's length out — a workspace both hands can meet in.
  */
-const RELOAD_ANCHOR: V3 = [0.15, 0.1, -0.32]
-const RELOAD_ANCHOR_CROUCHED: V3 = [0.15, -0.005, -0.36] // rides the centre sink, like the carry
-const RELOAD_TILT = -0.5 // muzzle down, but less than the carry's — it is being worked on
+const RELOAD_ANCHOR: V3 = [0.02, 0.42, -0.4]
+const RELOAD_ANCHOR_CROUCHED: V3 = [0.02, 0.315, -0.44] // rides the centre sink, like the carry
+const RELOAD_TILT = -0.35 // muzzle down, but less than the carry's — it is being worked on
 const RELOAD_CANT = 0.75 // roll about the barrel: the magwell turns out to meet the off hand
 // Damage falloff: full to 25 m, sliding to 60% at 90 m.
 const FALLOFF = { falloffNear: 25, falloffFar: 90, falloffFloor: 0.6 }
@@ -165,7 +202,10 @@ function pinPose(bodyPos: V3, yawQ: Q4, look: Q4, crouched: boolean, aimW: numbe
   const swayY = dSin(tick * 0.041 + 1.7) * AIM_SWAY
   const aimRot = qMul(qMul(look, qAxisAngle([1, 0, 0], recoil + swayP)), qAxisAngle([0, 1, 0], swayY))
   const shoulder = vAdd(bodyPos, qRotate(yawQ, crouched ? AIM_ROOT_CROUCHED : AIM_ROOT))
-  const aimPos = vAdd(shoulder, qRotate(aimRot, vAdd(AIM_EXTEND, [0, 0, recoil * 0.12])))
+  // The head under-pitches the look; the gun does not. Lift it back toward the
+  // eye by the pitch's own sine — see AIM_PITCH_LIFT.
+  const lift = Math.abs(qRotate(look, FWD)[1]) * AIM_PITCH_LIFT
+  const aimPos = vAdd(shoulder, qRotate(aimRot, vAdd(AIM_EXTEND, [0, lift, recoil * 0.12])))
   const blend = smoothstep(aimW)
   const pos = vLerp(holdPos, aimPos, blend)
   const rot = qNlerp(holdRot, aimRot, blend)
@@ -196,6 +236,17 @@ export default defineEntity({
   attach: { fits: ['pistol'], rot: qAxisAngle([1, 0, 0], -1.15) },
   wieldable: {
     muzzle: MUZZLE,
+    // The rig reads a reload off THIS bit (ADR 0031's level flag), not off
+    // the holder's countdown — script state never rides the wire, so before
+    // this a teammate's swap left their weapon welded to the shoulder with
+    // the off hand still on the magwell it was emptying.
+    reloadFlag: WeaponFlags.RELOAD,
+    // …and the POINT level, which is what gives hip fire a BODY. Without it the
+    // rig sees an un-aimed carry and poses one: measured before this, the
+    // point-shoot was a weapon at the waist under a torso doing nothing at all.
+    pointFlag: WeaponFlags.POINT,
+    // How much of the shot the BODY wears: a lighter slug than the .50AE the tables came from, and it says so.
+    recoilAbsorb: 0.65,
     // Primary hand: seated a touch lower + further to the RIGHT on the grip so
     // the palm sits on the handle instead of clipping through the gun.
     grip: [0.055, -0.07, 0.108],
@@ -203,7 +254,7 @@ export default defineEntity({
     // Support hand: the off hand wraps UNDER the primary on the grip, cupping
     // it from the mirror orientation — the rig brings the free arm here as the
     // aim raises, so the pistol reads two-handed. Pulled IN close to the grip.
-    support: [0.018, -0.095, 0.1],
+    support: [-0.02, -0.115, 0.105],
     supportRot: PISTOL_SUPPORT_ROT,
     // How a PISTOL is held — a stance and no seat (WieldMount): it is pushed
     // out into empty air and touches nothing, so there is no `butt`/`pocket`
@@ -215,6 +266,12 @@ export default defineEntity({
     // — it drives the support arm straight. Nearly square is the isoceles, and
     // the small residual keeps the torso from reading like a turret.
     mount: {
+      // No seat — nothing on this weapon touches the body — but it still has to
+      // ride the drawn one, or the sight line walks away from it (see
+      // WieldMount.follow). Short of 1: a pistol held out in front of a bobbing
+      // body is what stabilising looks like, and taking all of the bob would
+      // weld it to the chest like a rifle.
+      follow: 0.9,
       blade: 0.1,
       weldPitch: 0.06, // the head addresses the gun; a pistol has no comb to weld to
       // The elbows, swept in the studio: the arc runs from 0.04 OUT at −1.2 to
@@ -329,7 +386,7 @@ export default defineEntity({
     st.lastUseTick = ctx.tick
 
     // RELOAD level on the gun's own animFlags (ADR 0031). No flashlight.
-    ctx.setAnim(0, weaponFlags(false, st))
+    ctx.setAnim(0, weaponFlags(false, st, st.hipW > 0.5))
 
     // R: reload EARLY — the kit owns the rule (three silent refusals, and no
     // queueing), the gun owns what counts as busy.

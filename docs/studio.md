@@ -128,7 +128,25 @@ and placement.
 | Is anything floating, asymmetric, or drawn over? | model, `checks()` |
 | What shape is this thing, with no browser? | the blueprint emitter |
 
-### What the studio cannot answer
+### What it draws, and what it used to leave out
+
+The anim tool builds its stage with `models: true` and, on the toggle,
+`avatars`. Both are opt-in on `StageOpts` and the DEFAULT is load-bearing: the
+goldens drive the same `buildStage`, and a caller that passes nothing must get
+the object graph it always had.
+
+`models` was missing until 2026-08-26, and the cost was concrete: a
+`ViewDef.model` weapon drew as its raw collider box, because `hideParts: 'all'`
+is applied by `ModelSync` when the GLB lands and there was no sync to land it.
+`combat-pistol` therefore appeared as a flat black slab, which is why nobody had
+ever judged its hold ([ADR 0059](decisions/0059-the-sight-line-is-the-contact-point.md)).
+
+The general shape is worth keeping in mind when something has never been looked
+at: **it is usually a thing the tool cannot show.** The other example from the
+same week is a scenario beat labelled "fire → dry → reload" that held a
+semi-auto's trigger down and fired one round of seven.
+
+## What the studio cannot answer
 
 Silhouette readability, whether a proportion looks right, whether a weld looks
 natural in motion, line of action, weight. `weapon-hold.md` names these and the

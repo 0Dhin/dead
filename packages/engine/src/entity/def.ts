@@ -548,6 +548,45 @@ export interface WieldSpec {
    *  to the body (distinct from the ready carry, which rides out front). */
   holsterAnchor?: V3
   holsterTilt?: number
+  /**
+   * Which bit of THIS weapon's `animFlags` means "a reload is running".
+   *
+   * The rig needs to know, and until this existed it asked the holder's SCRIPT
+   * STATE (`weaponStateOf(gun).reload`), which never rides the wire: a
+   * teammate's reload was audible and invisible, and their weapon stayed
+   * mounted on the shoulder through the whole magazine swap. The level flag it
+   * should have been asking is already streamed (ADR 0031) — what was missing
+   * was any way for a framework file to know WHICH bit, since an action and
+   * flag namespace is per-def by design.
+   *
+   * So the weapon names it. Pure data, one number, and it is the same fact the
+   * item's own derive path already reads out of `WielderCtx.itemFlags`.
+   * Absent = the rig falls back to the holder-only script read.
+   */
+  reloadFlag?: number
+  /**
+   * …and the bit that means "point-shooting" — the trigger down with the aim
+   * UP, so the weapon has come off its carry to a waist-level point along the
+   * look.
+   *
+   * Same shape and same reason as `reloadFlag`. The raise itself is the
+   * weapon's own business and it already worked; what did not exist was any
+   * BODY behind it. A shooter firing from the hip leans into the weapon and
+   * drops the head over it, and the renderer could not know it was happening —
+   * the hip weight is script state on the holder, and the aim flag, which is
+   * what the stance overlay keys on, is precisely NOT set.
+   */
+  pointFlag?: number
+  /**
+   * How much of the body's recoil absorb THIS weapon asks for (default 1).
+   *
+   * The rig's envelope was measured off an authored pistol shot, so 1 IS a
+   * heavy pistol. A carbine round moves a braced shooter less than a .50AE
+   * does, and — more to the point — a full-auto weapon re-triggers the envelope
+   * every six ticks, which at a pistol's amplitude would hold the arms folded
+   * at full absorb for as long as the trigger is down.
+   */
+  recoilAbsorb?: number
   /** How this weapon SEATS on a body when the aim comes up (see WieldMount).
    *  Absent = the pose falls out of the sim pin alone, as it always did. */
   mount?: WieldMount
@@ -628,6 +667,33 @@ export interface WieldMount {
    */
   butt?: V3
   pocket?: V3
+  /**
+   * How much of the DRAWN body's displacement an UNSEATED weapon rides, 0..1.
+   *
+   * The other half of ADR 0024, and it took a measurement to notice. A seated
+   * weapon names a `pocket` and the rig puts it on the drawn chest, which is
+   * what makes a rifle sit still relative to the eye in every stance. A pistol
+   * has no seat — "pushed out into empty air", the mount's own words — so it
+   * stayed pinned where the sim put it, which is the RIGID CAPSULE.
+   *
+   * The capsule cannot bob, fold or lean. The EYE is on the drawn head, which
+   * does all three. So every pose that moves the head relative to the capsule
+   * moves the gun relative to the sight line, and it is not small: measured on
+   * the shipped deagle, the aimed barrel sat 4.8 cm ABOVE the shooting eye
+   * standing, 14.8 walking, and **23.6 crouch-walking** — a gun held above the
+   * head of a character who is supposed to be looking down it.
+   *
+   * So the weapon takes this fraction of the offset between the drawn chest and
+   * the chest's own REST position under the same root. The sim pin keeps
+   * everything it was already right about — the look direction, the recoil, the
+   * reload swing, the ballistics — and only the origin is corrected.
+   *
+   * Short of 1 on purpose, and this is the part `pistol-hold.test.ts` already
+   * argued: a rifle is bolted to a shoulder and SHOULD bob with the body, while
+   * a pistol is held out in front of a body bobbing underneath it. That is what
+   * stabilising a weapon looks like, and 1 would take it away.
+   */
+  follow?: number
   /**
    * Torso blade (rad) the stance asks for while mounted, POSITIVE turning the
    * firing shoulder toward the target.

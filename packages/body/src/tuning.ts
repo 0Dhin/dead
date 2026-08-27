@@ -27,6 +27,22 @@ export interface PawnTuning {
   RUN_SPEED: number
   SPRINT_SPEED: number
   CROUCH_SPEED: number
+  /**
+   * Ground speed while AIMING, as a fraction of whatever the stance would
+   * otherwise give (1 = no penalty).
+   *
+   * It was 1, which is to say it did not exist, and that is the loudest thing
+   * wrong with a shouldered rifle in motion: the pawn walked its full 4.9 m/s
+   * with the weapon up, and at that pace the gait's own 1.5 m stride reads as a
+   * scissor — legs splayed nearly straight, a stance nobody could shoot from,
+   * under an upper body the mount is holding perfectly still. No amount of
+   * animation fixes a body moving faster than the pose it is in.
+   *
+   * A shooter slowing while aimed is also the oldest balance rule in the genre:
+   * precision costs mobility, and the sprint is right there for whoever wants
+   * the other trade.
+   */
+  AIM_SPEED_MULT: number
   BACKPEDAL_SCALE: number
   GROUND_BLEND: number
   AIR_BLEND: number
@@ -197,6 +213,11 @@ export const DEFAULT_PAWN_TUNING: PawnTuning = {
   RUN_SPEED: 7,
   SPRINT_SPEED: 11,
   CROUCH_SPEED: 3,
+  // Aimed: a deliberate walk (3.85 m/s standing, 1.65 crouched) against a
+  // 4.9 m/s hip-carry and an 11 m/s sprint. Sized so the gait clears the
+  // procedural walk band rather than the run — which is what stops the stride
+  // from splaying under a weapon the mount is holding level.
+  AIM_SPEED_MULT: 0.55,
   BACKPEDAL_SCALE: 0.6,
   GROUND_BLEND: 0.4, // velocity blend per tick on the ground (snappy)
   AIR_BLEND: 0.2, // mid-air steering — strong, WoW-style

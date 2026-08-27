@@ -119,6 +119,13 @@ produces and fade out where the pawn outruns what they were authored at.
    the action lane, the foot IK and the doll blend all read. A clip that owned
    the pose is what the deleted mixer path was, and it had to carve out an
    exception so a ragdoll could cut it.
+   · …and when even blending over is too much, `addClipToRig` ADDS the clip's
+   delta from its own frame 0 instead. Reach for it when the bone already has an
+   owner you must not evict: the reload's 22° turn onto the magazine is worth
+   having, and its ABSOLUTE head carries the authored idle's standing yaw with
+   it, which would stop the character looking where the player is aiming for the
+   length of the swap ([ADR 0058](decisions/0058-a-reload-is-the-window-a-clip-fits-through.md)).
+   The identity that makes it safe: at frame 0 an additive layer is a no-op.
 
 7. **Watch it.** A studio scenario (`Creatures` group, `studioOnly: true` —
    `golden-parity` sweeps `SCENARIOS` by filter, not by name), a test for each
@@ -138,6 +145,14 @@ driver, which is why foot IK, the doll blend, the overlays and the action lane
 keep working underneath. A clip that OWNED the drawn pose was tried and
 removed — that is what `pose: 'custom'` would be, and it is the wrong shape for
 a humanoid.
+
+**A clip on a body that is holding something** is its own problem, and the
+answer is not a bone-group weight. `content/pawn/gun-clips.view.ts` is the
+worked example: while a weapon is up, the mount owns the torso, the wield IK
+owns both arms and the aim owns the head, so there is no bone left to give — and
+the question that DOES have an answer is *when do those owners let go*. A reload
+is the window ([ADR 0058](decisions/0058-a-reload-is-the-window-a-clip-fits-through.md)),
+and it is the only one.
 
 **Sim side**: the `AnimState`/`AnimFlags` enum is the fixed HUMANOID
 contract (ADR 0008) — the shared vocabulary of the humanoid pawn (which

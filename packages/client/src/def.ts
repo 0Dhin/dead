@@ -93,6 +93,48 @@ export interface CustomRigCtx {
 
 
 /**
+ * What a STATIC rig's `partMotion` driver receives each frame — the hook for a
+ * weapon's OWN moving parts.
+ *
+ * A slide cycling, a bolt travelling, a magazine leaving its well. Every one of
+ * those is a local translation of one bone along the weapon's own axes, so that
+ * is all this offers: write metres into `move[bone]` and the static composition
+ * adds them to that bone's pivot in its parent's frame (a weapon's local −z is
+ * its muzzle, so a slide going back is `+z`).
+ *
+ * ── WHY NOT `pose: 'custom'`, WHICH IS THE OBVIOUS ANSWER ─────────────────
+ *
+ * Because it would break ADR 0014. Animated rigs are posed in the FIRST pass of
+ * `frame()` and static skins in a SECOND pass that runs after, and the whole
+ * reason the second pass exists is that a wielded weapon reads its holder's
+ * already-posed hand (`winst.posed`) to draw itself IN that hand. Moving a
+ * weapon to `custom` moves it out of the pass that glues it to the hand — the
+ * gun would animate its slide beautifully while floating off the palm.
+ *
+ * So this is a driver INSIDE the static branch instead. It is deliberately much
+ * smaller than `CustomRigCtx`: no bone rotations, no root adjustments, no pose
+ * ownership — a static skin still rides its body rigidly, and this only says
+ * which of its parts have slid.
+ *
+ * RENDER domain like every `*.view.ts`, and driven off REPLICATED lanes
+ * (`intent()`), so a teammate's slide cycles too — unlike the recoil, which
+ * still reads the holder's own script state.
+ */
+export interface PartMotionCtx {
+  /** The weapon's entity instance. */
+  ent: unknown
+  dt: number
+  /** Bone name → local translation (metres, parent frame). An entry exists for
+   *  every bone; all-zero is the authored rest, which is what a driver should
+   *  ease back to rather than assigning once and forgetting. */
+  move: Record<string, { x: number; y: number; z: number }>
+  /** The same replicated anim lanes `CustomRigCtx` exposes — for a weapon that
+   *  is its OWN namespace: its `ACTION_FIRE`/`ACTION_RELOAD` and its own flags.
+   *  Edge-detect `actionSeq` in driver scratch and run a local clock. */
+  intent(): { state: number; flags: number; action: number; actionSeq: number }
+}
+
+/**
  * One drawn bone's link to a standing-doll physics part (schizo ADR 0026 R2 — the
  * cohesion contract): while a hit has a region's tone down, the rig blends
  * this bone's world transform toward the streamed part's pose. Pure data —
@@ -151,6 +193,9 @@ export interface RigDef {
   pose: 'biped' | 'static' | 'custom'
   /** Required when pose === 'custom'. */
   driver?: (c: CustomRigCtx) => void
+  /** STATIC rigs only: a weapon's own moving parts, per drawn frame. See
+   *  `PartMotionCtx` — including why this is not `pose: 'custom'`. */
+  partMotion?: (c: PartMotionCtx) => void
   /**
    * Standing-doll tracks (schizo ADR 0026 R2), bone name → DollTrack. Presence
    * REPLACES the FK flinch overlay with the physical one: the flinch lane's
@@ -293,6 +338,28 @@ export interface PoseClipCtx {
    * weapon takes the body.
    */
   wield: number
+  /**
+   * Eased RELOAD weight, 0..1 — off the held weapon's own replicated flag
+   * (`WieldSpec.reloadFlag`), so it is right on a teammate and not only on the
+   * holder.
+   *
+   * Here rather than derived for the same reason `wield` is: content cannot see
+   * it. A neutral script may not read another entity's anim lanes at all — the
+   * lanes land at wire-arrival ticks, which differ per replica, so a sim read
+   * would desync (`WielderCtx.itemFlags` exists precisely to confine that fact
+   * to a derive call). The renderer is under no such rule, and this is the one
+   * place a POSE can be told a magazine is being changed.
+   *
+   * What it is FOR: the reload is the one window where an authored upper body
+   * does not fight the weapon. The mount is already down, the gun cannot fire,
+   * and the support hand has been let go — so the off arm and the head are free
+   * for the length of the swap, and nothing else in the frame wants them.
+   */
+  reload: number
+  /** Seconds since this reload began (`RigInst.reloadT`) — the envelope to map
+   *  a swap clip onto, the way `landT` is for a landing. Large and meaningless
+   *  when `reload` is 0. */
+  reloadT: number
   /**
    * Metres of clear air below the body's CENTRE, or `Infinity` when the probe
    * finds nothing (`FALL_RAY` is 7 body heights).

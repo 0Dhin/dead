@@ -93,6 +93,10 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0053](0053-multiplayer-is-parked-not-deleted.md) | Multiplayer is parked, not deleted |
 | [0054](0054-a-mood-is-a-table-the-clock-reads.md) | A mood is a table the clock reads |
 | [0055](0055-the-studio-wears-the-games-ink.md) | The studio wears the game's ink |
+| [0056](0056-the-map-is-a-table-the-studio-edits.md) | The map is a table the studio edits |
+| [0057](0057-a-thing-lives-in-a-category-and-the-studio-reads-the-tree.md) | A thing lives in a category, and the studio reads the tree |
+| [0058](0058-a-reload-is-the-window-a-clip-fits-through.md) | A reload is the window a clip fits through |
+| [0059](0059-the-sight-line-is-the-contact-point.md) | The sight line is the contact point |
 
 ## Ancestors (cited from this codebase)
 

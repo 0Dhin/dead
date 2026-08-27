@@ -21,7 +21,7 @@ import {
   type WieldViewmodel,
   geomHalfExtents,
 } from '@schizo/engine'
-import type { BoneDef, CustomRigCtx, RigDef, Views, PoseClipCtx } from '../def'
+import type { BoneDef, CustomRigCtx, PartMotionCtx, RigDef, Views, PoseClipCtx } from '../def'
 import { weaponStateOf } from '../pawn-state'
 import { sampleBodyPose, type PrimPools } from './pools'
 import {
@@ -38,9 +38,12 @@ import {
   LAUNCH_DUR,
   LAND_COMPRESS, LAND_RECOVER, LAND_HAND_SEV, LAND_HAND_FWD, LAND_HAND_SIDE, SOFT_VY, HARD_VY, landAbsorb,
   ARM_MIN_D, MIDLINE_HAND, MIDLINE_HAND_MOUNTED,
-  MOUNT_LAG_EASE, MOUNT_LAG_GAIN, MOUNT_LAG_MAX, MOUNT_MIN_W, PALM_PIVOT_OFFSET,
+  MOUNT_LAG_EASE, MOUNT_LAG_GAIN, MOUNT_LAG_MAX, MOUNT_MIN_W, MOUNT_SPRING, MOUNT_DAMP,
+  MOUNT_OVERSHOOT_MAX, MOUNT_FOLLOW_MAX, RELOAD_BLEND_EASE, RELOAD_RETURN_EASE, PALM_PIVOT_OFFSET,
   FLINCH_TIME, GLANCE_TIME, TONE_EASE, TONE_EPS,
-  GRIP_ROLL_MIN_MOUNTED, GRIP_WRIST_MAX, RECOIL_ELBOW, RECOIL_TIME,
+  GRIP_ROLL_MIN_MOUNTED, GRIP_WRIST_MAX, RECOIL_TIME,
+  RECOIL_ENV, RECOIL_HEAD_ENV, recoilEnv,
+  RECOIL_LEAD_ARM, RECOIL_LEAD_ELBOW, RECOIL_SUPPORT_ARM, RECOIL_SUPPORT_ELBOW,
   POSTURE_POSES, RUN_REF, SEATED_POSE, SETTLE_DECEL, SETTLE_DIP, SETTLE_TIME,
   SPRINT_REF, SPRINT_STRIDE,
   STRIDE_RUN,
@@ -55,6 +58,7 @@ import { NO_MOVES, moveFrame } from './rig/moves'
 import { decayReach, reachOverlay } from './rig/states/air'
 import {
   aimPitchOverlay, aimStanceOverlay, crouchOverlay, flinchOverlay, hardLandOverlay,
+  pointStanceOverlay,
   momentumOverlay, recoilOverlay, threatGlanceOverlay, wallAvoidOverlay, wallBraceOverlay,
 } from './rig/overlays'
 
@@ -261,6 +265,7 @@ const poseClipCtx = (
   airborne: boolean, hovering: boolean, vy: number,
 ): PoseClipCtx => ({
   phase: inst.phase, idleT: inst.idle, runFrac, speed, crouch: inst.crouch, wield: inst.wieldBlend,
+  reload: inst.reloadBlend, reloadT: inst.reloadT,
   groundDist: inst.groundDist,
   mode: hovering ? 'hover' : airborne ? 'air' : 'ground', vy,
   landT: inst.land.clock, landSev: inst.land.sev, id,
@@ -336,6 +341,9 @@ export class RigRenderer {
   private attachHost = new Map<number, number>()
   /** Scratch for a worn item's avatar-remapped socket (see `avatarSocket`). */
   private mSocket = new THREE.Matrix4()
+  /** Scratch for one moved static bone (`RigDef.partMotion`) — the cached local
+   *  stays the authored rest, so the offset needs somewhere to live. */
+  private mPart = new THREE.Matrix4()
   /** Wielded gun id → this frame's sim→drawn rigid delta (ADR 0014): the
    *  static pass writes it when it glues the drawn gun to the drawn hand;
    *  `remapPoint` applies it so muzzle FX leave the barrel the player SEES.
@@ -428,6 +436,13 @@ export class RigRenderer {
   /** Current aim-raise weight for a pawn (0 carry … 1 aimed). */
   aimBlendOf(entityId: number): number {
     return this.instances.get(entityId)?.aimBlend ?? 0
+  }
+  /** …and the SEAT weight, which is not a second reading of it: it comes down
+   *  for a reload, and it OVERSHOOTS 1 on the way up (the raise is a spring —
+   *  see `pose()`). Exposed so the settle can be measured rather than inferred
+   *  from a drawn position that several other things also move. */
+  mountBlendOf(entityId: number): number {
+    return this.instances.get(entityId)?.mountBlend ?? 0
   }
 
   /**
@@ -1020,11 +1035,25 @@ export class RigRenderer {
    *  to the inline loop it replaced for every other caller. */
   private writeStaticBones(inst: RigInst, hide: boolean): void {
     const locals = inst.staticLocals!
+    const move = inst.partMove
     for (const name of inst.order) {
       const bone = inst.rig.bones[name]
       const parentWorld = bone.parent ? inst.boneWorld.get(bone.parent)! : this.ctx.mRoot
       const worldM = inst.boneWorld.get(name)!
-      worldM.multiplyMatrices(parentWorld, locals.get(name)!)
+      // A part content has SLID (`RigDef.partMotion`) — a slide, a bolt, a
+      // magazine. The cached local is authored and shared; the offset is added
+      // into a scratch copy so the cache stays the rest pose. Translation only,
+      // in the parent's frame, which is the weapon's own axes for every bone
+      // that hangs off its root.
+      const mv = move?.[name]
+      let local = locals.get(name)!
+      if (mv !== undefined && (mv.x !== 0 || mv.y !== 0 || mv.z !== 0)) {
+        local = this.mPart.copy(local)
+        local.elements[12] += mv.x
+        local.elements[13] += mv.y
+        local.elements[14] += mv.z
+      }
+      worldM.multiplyMatrices(parentWorld, local)
       this.ctx.vB.set(bone.offset[0], bone.offset[1], bone.offset[2]).applyMatrix4(worldM)
       this.ctx.qA.setFromRotationMatrix(worldM)
       this.pools.setVirtualFrom(inst.vids.get(name)!, this.ctx.vB, this.ctx.qA, hide)
@@ -1151,6 +1180,25 @@ export class RigRenderer {
           this.ctx.boneLocal(rig.bones[name], undefined, 0, 0, m)
           locals.set(name, m)
         }
+      }
+      // The weapon's own moving parts, before the write-out (see PartMotionCtx).
+      if (rig.partMotion !== undefined) {
+        const c = (inst.partCtx ??= (() => {
+          const move: Record<string, { x: number; y: number; z: number }> = {}
+          for (const name of inst.order) move[name] = { x: 0, y: 0, z: 0 }
+          const ctx: PartMotionCtx = {
+            ent, dt: 0, move,
+            intent() {
+              const e = ctx.ent as EntityInst
+              return { state: e.animState, flags: e.animFlags, action: e.animAction, actionSeq: e.animActionSeq }
+            },
+          }
+          return ctx
+        })())
+        c.ent = ent
+        c.dt = dt
+        inst.partMove = c.move
+        rig.partMotion(c)
       }
       this.writeStaticBones(inst, hide)
       return
@@ -1307,7 +1355,18 @@ export class RigRenderer {
       inst.recoilT += dt / RECOIL_TIME
       if (inst.recoilT >= 1) inst.recoilT = -1
     }
-    const recoilK = inst.recoilT >= 0 ? 1 - inst.recoilT : 0 // sharp kick, linear recover
+    // The kick, sampled off the measured envelopes (rig/tuning.ts) rather than
+    // decayed linearly: the arms peak on the shot tick and recover THROUGH rest
+    // into a small undershoot, while the head lags and never crosses it. Two
+    // curves because they are two different motions, not one scaled twice.
+    const recoilU = inst.recoilT >= 0 ? inst.recoilT : -1
+    const recoilA = recoilU >= 0 ? recoilEnv(RECOIL_ENV, recoilU) : 0 // arms (signed)
+    const recoilH = recoilU >= 0 ? recoilEnv(RECOIL_HEAD_ENV, recoilU) : 0 // head/chest
+    // How much of it THIS weapon puts into the body. The tables were measured
+    // off a heavy pistol; a carbine round moves a braced shooter less, and a
+    // full-auto weapon re-triggering every six ticks would otherwise hold the
+    // body at a pistol's full absorb continuously.
+    const recoilScale = wieldedGun?.def.wieldable?.recoilAbsorb ?? 1
 
     // Gait speed anchors: this def's own walk/run references when it declares
     // them (a zombie whose chase IS its run), the player calibration otherwise.
@@ -1343,10 +1402,64 @@ export class RigRenderer {
     // do not un-blade to change a magazine, you just bring the gun down.
     // Holder-view like the recoil above — a remote replica's script never ticks
     // the countdown, so it keeps the weapon mounted through the swap.
-    const reloading = (weaponStateOf(wieldedGun).reload ?? 0) > 0
-    inst.mountBlend = ease(
-      inst.mountBlend, (ent.animFlags & AnimFlags.AIM) !== 0 && !reloading ? 1 : 0, dt, 10,
+    // RELOADING, off the weapon's own REPLICATED flag where it names one
+    // (`WieldSpec.reloadFlag`, ADR 0031) and off the holder's script countdown
+    // where it does not. The flag is the one that works on a teammate: script
+    // state never rides the wire, so before this a remote reload was a sound
+    // with the weapon still welded to the shoulder and the off hand still on
+    // the magwell.
+    const reloadFlag = wieldedGun?.def.wieldable?.reloadFlag
+    const reloading =
+      reloadFlag !== undefined
+        ? (wieldedGun!.animFlags & reloadFlag) !== 0
+        : (weaponStateOf(wieldedGun).reload ?? 0) > 0
+    // ASYMMETRIC, and the asymmetry is the movement: a hand LETS GO fast and
+    // COMES BACK slowly. Eased in at RELOAD_BLEND_EASE the off hand is off the
+    // weapon before the weapon has left the shoulder, which is the order it
+    // happens in; eased out at RELOAD_RETURN_EASE it travels back from the
+    // magwell to the grip over about a quarter-second instead of snapping.
+    if (reloading && inst.reloadT > 0.2 && inst.reloadBlend < 0.5) inst.reloadT = 0
+    inst.reloadT += dt
+    inst.reloadBlend = ease(
+      inst.reloadBlend, reloading ? 1 : 0, dt,
+      reloading ? RELOAD_BLEND_EASE : RELOAD_RETURN_EASE,
     )
+    if (inst.reloadBlend < 1e-4) inst.reloadBlend = 0
+    // POINT-SHOOTING, the same replicated-flag trick. Eased slower than the
+    // weapon's own raise (its HIP_EASE snaps up in ~8 ticks): the gun flicks up
+    // and the BODY leans in behind it, which is the order it happens in.
+    const pointFlag = wieldedGun?.def.wieldable?.pointFlag
+    const pointing =
+      pointFlag !== undefined && wieldedGun !== undefined &&
+      (wieldedGun.animFlags & pointFlag) !== 0 && (ent.animFlags & AnimFlags.AIM) === 0
+    inst.pointBlend = ease(inst.pointBlend, pointing ? 1 : 0, dt, 8)
+    if (inst.pointBlend < 1e-4) inst.pointBlend = 0
+    // THE RAISE IS A SPRING, not a lerp (docs/weapon-hold.md, "still owed").
+    // A weapon eased into the shoulder arrives and stops, which is what a
+    // weightless thing does; a real one comes up a shade past its seat and
+    // settles back into it. Under-damped by design — MOUNT_DAMP against
+    // MOUNT_SPRING is ζ ≈ 0.68, one visible overshoot of ~7% and gone.
+    //
+    // Settling is only meaningful on the way UP. Coming down (aim released, or
+    // a reload taking the weapon off the shoulder) is a controlled movement,
+    // not a release, so it keeps the old ease and cannot bounce below zero.
+    const mountTarget = (ent.animFlags & AnimFlags.AIM) !== 0 ? 1 - inst.reloadBlend : 0
+    // `|| mountVel > 0` is what makes the overshoot exist at all. Branching on
+    // the instantaneous comparison alone hands the weight to the ease on the
+    // very frame it crosses the seat — which zeroes the velocity and caps the
+    // travel at one step, measured at 0.2% instead of the ~6% intended.
+    if (mountTarget >= inst.mountBlend || inst.mountVel > 0) {
+      inst.mountVel += (mountTarget - inst.mountBlend) * MOUNT_SPRING * dt
+      inst.mountVel -= inst.mountVel * Math.min(1, MOUNT_DAMP * dt)
+      inst.mountBlend = Math.min(MOUNT_OVERSHOOT_MAX, inst.mountBlend + inst.mountVel * dt)
+    } else {
+      // Coming DOWN — off the shoulder for a reload, or the aim released — and
+      // also the last of the overshoot easing back onto the seat. Both are
+      // controlled movements rather than releases, so neither should ring.
+      inst.mountBlend = ease(inst.mountBlend, mountTarget, dt, 10)
+      inst.mountVel = 0
+    }
+    if (inst.mountBlend < 1e-4) inst.mountBlend = 0
     // Weapon inertia: ease a shadow of the aim direction and hand the mount
     // the miss. Seeded on first sight so a spawn does not start with the gun
     // swung 180° behind the character, and yaw-unwrapped so crossing ±π reads
@@ -1596,7 +1709,7 @@ export class RigRenderer {
     if (hardLand > 0.001 && !seated && !airborne && !hovering && !climbing) {
       hardLandOverlay(t, hardLand)
     }
-    if (recoilK > 0.001 && !seated && !climbing) recoilOverlay(t, recoilK)
+    if (recoilU >= 0 && !seated && !climbing) recoilOverlay(t, recoilH * recoilScale)
     // Flinch runs even airborne (you CAN be shot mid-jump) — only a seat or a
     // climb owns the torso harder than a hit does. A rig with standing-doll
     // tracks takes the PHYSICAL flinch instead (the write-out blend below):
@@ -1610,6 +1723,13 @@ export class RigRenderer {
       // blades the other way from a pistol and welds a cheek to its comb.
       const mount = wieldedGun?.def.wieldable?.mount
       aimStanceOverlay(t, inst.aimBlend, ent.aimPitch, mount?.blade, mount?.weldPitch, mount?.weldRoll)
+    }
+    // …and the point-shoot's, which is the same slot for the opposite pose: the
+    // aim stance above runs when the sights are up, this when they are not and
+    // the trigger is down. They cannot both be on (the flag is gated on the aim
+    // being off), so there is no order to get wrong between them.
+    if (inst.pointBlend > 0.01 && !seated && !airborne && !hovering) {
+      pointStanceOverlay(t, inst.pointBlend, wieldedGun?.def.wieldable?.mount?.blade)
     }
     if (inst.touch.avoid > 0.01 && !seated && !airborne && !hovering) wallAvoidOverlay(t, inst)
     if (
@@ -1713,7 +1833,7 @@ export class RigRenderer {
       const busy = inst.climbBlend > 0.3
       // Wielded weapon first, then carry/beam — each owns arms via the
       // hoisted passes below (same file: they share this.heldByOwner etc).
-      const gunRec = this.wieldArm(world, inst, alpha, dt, busy, recoilK, swayX, bobY, yaw)
+      const gunRec = this.wieldArm(world, inst, alpha, dt, busy, recoilA * recoilScale, swayX, bobY, yaw)
       const { heldRec, carried } = this.carryArms(world, inst, alpha, dt, busy, gunRec, swayX, bobY)
 
       // Whatever hand is left free may reach for a nearby wall: wield owns
@@ -1908,10 +2028,24 @@ export class RigRenderer {
     if (lagY !== 0 || lagX !== 0) {
       this.ctx.qD.multiply(this.ctx.qMount.setFromEuler(this.ctx.tEuler.set(-lagX, -lagY, 0, 'YXZ')))
     }
-    // …and the SEAT, if this weapon has one. A pistol declares a stance and no
-    // seat: it is pushed out into empty air, and the sim's extended-arm pin is
-    // already the right place for it.
+    // …and the FOLLOW, for a weapon with no seat. The sim pinned it in the yaw
+    // frame off the rigid capsule, which cannot bob, fold or lean — while the
+    // eye it is supposed to sit under rides the drawn head, which does all
+    // three. Take the fraction of that offset the weapon asked for.
+    //
+    // Before the seat below, and skipped entirely when a weapon has one: a
+    // pocket already puts the thing ON the drawn chest, so this would be the
+    // same correction applied twice.
     const { pocket, butt } = mount
+    if (mount.follow !== undefined && (!pocket || !butt)) {
+      this.ctx.buildFollowDelta(inst, inst.rig)
+      // Bounded — see MOUNT_FOLLOW_MAX. The scale is applied to the CLAMPED
+      // vector rather than clamping afterwards, so a weapon asking for half the
+      // follow gets half of a correction that is already inside the envelope.
+      const len = this.ctx.vFollow.length()
+      if (len > MOUNT_FOLLOW_MAX) this.ctx.vFollow.multiplyScalar(MOUNT_FOLLOW_MAX / len)
+      this.ctx.vT.addScaledVector(this.ctx.vFollow, mount.follow * mw)
+    }
     if (!pocket || !butt) return
     // ADR 0007: x/z are measured off the body's SHELL, y off its height.
     const b = inst.body
@@ -1974,7 +2108,7 @@ export class RigRenderer {
    */
   private wieldArm(
     world: SimWorld, inst: RigInst, alpha: number, dt: number,
-    busy: boolean, recoilK: number, swayX: number, bobY: number, aimYaw: number,
+    busy: boolean, recoil: number, swayX: number, bobY: number, aimYaw: number,
   ): BodyRec | undefined {
     const rig = inst.rig
     const ent = inst.ent
@@ -2066,13 +2200,24 @@ export class RigRenderer {
         // boneLocal clobbered qC — rebuild the palm target for the conform.
         if (socket) this.ctx.qC.set(socket[0], socket[1], socket[2], socket[3]).premultiply(this.ctx.qD)
       }
-      // Recoil absorb BEFORE the wrist conform: the elbow gives a touch on
-      // the kick and the wrist then re-conforms against the bent forearm.
-      // The gun rides the hand now (ADR 0014), so a post-conform elbow bend
-      // rotated the whole weapon skyward instead of reading as absorb.
-      if (recoilK > 0.001) {
+      // Recoil absorb BEFORE the wrist conform: the elbow gives on the kick and
+      // the wrist then re-conforms against the bent forearm. The gun rides the
+      // hand now (ADR 0014), so a post-conform elbow bend rotated the whole
+      // weapon skyward instead of reading as absorb.
+      //
+      // The SHOULDER goes with it, which the single-bone version could not say:
+      // in the clip the upper arm rolls a full 11° into the kick, and an elbow
+      // folding under a shoulder that has not moved is the read of a hinge
+      // rather than a body taking a shove.
+      if (recoil !== 0) {
+        const aR = inst.angles.armR
+        if (aR) {
+          aR.x += RECOIL_LEAD_ARM[0] * recoil * w
+          aR.y += RECOIL_LEAD_ARM[1] * recoil * w
+          aR.z += RECOIL_LEAD_ARM[2] * recoil * w
+        }
         const fR = inst.angles.foreArmR
-        if (fR) fR.x += RECOIL_ELBOW * recoilK * w
+        if (fR) fR.x += RECOIL_LEAD_ELBOW * recoil * w
       }
 
       if (socket) {
@@ -2098,7 +2243,14 @@ export class RigRenderer {
       // primary solve; no midline clamp (both hands meet at the centered
       // weapon).
       const support = spec?.support
-      const supportW = w * Math.max(inst.aimBlend, spec?.supportRest ?? 0)
+      // …and the RELOAD takes it off again. Without this the off hand stays
+      // welded to the socket for the whole magazine swap — worst on a long gun,
+      // whose `supportRest: 1` glues it to the magwell through a reload that is
+      // supposed to be emptying that magwell. Released here, the arm keeps
+      // whatever the pose targets left in it, which is where content's reload
+      // clip lands (`content/pawn/gun-clips.view.ts`).
+      const supportW =
+        w * Math.max(inst.aimBlend, spec?.supportRest ?? 0) * (1 - inst.reloadBlend)
       // …and whether that hand is DRAWN in first person, which the pistol
       // opts out of (see WieldViewmodel.hideSupport). Third person never reads
       // this — the arm is posed and drawn either way.
@@ -2193,10 +2345,18 @@ export class RigRenderer {
           // boneLocal clobbered qC — rebuild the palm target for the conform.
           if (sSocket) this.ctx.qC.set(sSocket[0], sSocket[1], sSocket[2], sSocket[3]).premultiply(this.ctx.qD)
         }
-        // Same order as the lead arm: elbow absorb, THEN the conform.
-        if (recoilK > 0.001) {
+        // Same order as the lead arm: absorb, THEN the conform. The support
+        // side takes 85% of the firing elbow and rolls the other way (the two
+        // arms close on the weapon from opposite sides), both measured.
+        if (recoil !== 0) {
+          const aL = inst.angles.armL
+          if (aL) {
+            aL.x += RECOIL_SUPPORT_ARM[0] * recoil * supportW
+            aL.y += RECOIL_SUPPORT_ARM[1] * recoil * supportW
+            aL.z += RECOIL_SUPPORT_ARM[2] * recoil * supportW
+          }
           const fL = inst.angles.foreArmL
-          if (fL) fL.x += RECOIL_ELBOW * recoilK * supportW
+          if (fL) fL.x += RECOIL_SUPPORT_ELBOW * recoil * supportW
         }
         if (sSocket) this.ctx.conformHand(inst, rig, 'L', supportW, GRIP_WRIST_MAX)
         else blendAngle(inst.angles, 'handL', supportW, 0.3)

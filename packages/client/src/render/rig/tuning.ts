@@ -394,6 +394,18 @@ export const PALM_PIVOT_OFFSET: V3 = [0, 0.0425, 0.025]
 // a pistol pushes out square and opens the gun shoulder into the target, a
 // long gun leads with the SUPPORT shoulder or the off hand cannot reach the
 // forend at all. These are the DEFAULTS, which is to say the pistol's.
+// --- POINT-SHOOTING, the stance. Hip fire had none: the aim overlay keys on
+// `aimBlend`, which is 0 by definition when the trigger is down and the sights
+// are not up, so the body stood square and slack behind a weapon at its waist.
+//
+// What it should read as is COMMITMENT — a shooter who cannot use the sights
+// leans into the weapon, squares to the target and drops the head over the
+// barrel. Smaller than the aimed stance in every term, because that is the
+// difference between shooting from the hip and shooting properly.
+export const POINT_LEAN = 0.13 // chest tips FORWARD into the weapon (rad)
+export const POINT_BELLY = 0.45 // …the belly's share of it
+export const POINT_HEAD = 0.1 // head comes down over the barrel
+export const POINT_BLADE = 0.12 // a small square-up, a third of the aimed blade
 export const AIM_BLADE = 0.3 // total torso yaw (rad), + = firing shoulder toward the target
 export const AIM_BLADE_BELLY = 0.1 // …the belly's share of it
 export const AIM_BLADE_CHEST = 0.2 // …and the chest's (one hinge reads stiff, two read alive)
@@ -404,6 +416,26 @@ export const AIM_TORSO_PITCH = 0.2 // chest pitch per rad of aim pitch — the s
 // is an EASE on the replicated aim direction, and the weapon rotates about its
 // own seat — the stock stays in the shoulder and the muzzle swings, which is
 // what a pinned butt makes happen. Derived on every replica, nothing streamed.
+// --- The raise, as a spring. A weapon eased into the shoulder arrives and
+// stops — the read of something weightless. These give it one overshoot and a
+// settle: simulated at the fixed step, ~5.7% past the seat at 0.25 s and back
+// inside half a percent by 0.52. Snappier than the 10/s ease it replaces (which
+// was still at 92% when this peaks), which is also what a gun coming up wants.
+//
+// The ceiling is a BACKSTOP, not a target: the seat lerp EXTRAPOLATES past the
+// pocket at weights over 1 — that IS the effect — and an unbounded spring would
+// drive the buttplate through the far shoulder on a frame where dt spiked.
+export const MOUNT_SPRING = 300 // 1/s² — stiffness of the raise
+export const MOUNT_DAMP = 18 // 1/s — …and its damping
+export const MOUNT_OVERSHOOT_MAX = 1.1
+/** How fast the drawn body answers the weapon's replicated RELOAD flag (1/s).
+ *  Matched to the guns' own `RELOAD_EASE` (8 ticks ≈ 0.13 s to full), so the
+ *  body and the weapon swing on the same clock. */
+export const RELOAD_BLEND_EASE = 18
+/** …and how fast it comes back OUT of one (1/s). Slower on purpose: the hand
+ *  travels from the magwell back to the grip, which is a reach, where letting
+ *  go is a release. Symmetric easing made the return read as a snap. */
+export const RELOAD_RETURN_EASE = 9
 export const MOUNT_LAG_EASE = 9 // 1/s — how fast the weapon catches the look up
 export const MOUNT_LAG_GAIN = 0.55 // fraction of the miss the muzzle actually wears
 export const MOUNT_LAG_MAX = 0.16 // rad — hard cap; a whipped 180 must not spin the gun
@@ -411,6 +443,22 @@ export const MOUNT_LAG_MAX = 0.16 // rad — hard cap; a whipped 180 must not sp
  *  raise, and below this the seat is not worth computing — the sim pin already
  *  puts an un-raised weapon where it belongs (that is the hip carry, which was
  *  never the broken half). */
+/**
+ * How far `WieldMount.follow` may carry the drawn weapon off its sim pin (m).
+ *
+ * A bound, not a taste. The drawn gun and the pin are allowed to part company —
+ * ADR 0014 built that on purpose and publishes the delta so the flash and the
+ * tracer stay on the weapon you can see — but the BULLET still leaves the sim
+ * muzzle, so a large divergence is a shot starting somewhere the player's gun
+ * is not. Uncapped, the follow reached 21 cm crouch-walking, which is the same
+ * number the fake-swivel bug produced and for the same reason: the drawn body
+ * had gone somewhere the capsule could not.
+ *
+ * Capped, the correction takes the whole of a stand and a walk (1–11 cm of
+ * drawn-vs-rest offset) and saturates in a deep crouch-walk, where the weapon's
+ * own crouched anchor is doing the bulk of the work anyway.
+ */
+export const MOUNT_FOLLOW_MAX = 0.08
 export const MOUNT_MIN_W = 0.02
 
 // --- Environmental wall avoidance (the Uncharted / AC move): lateral probes
@@ -588,10 +636,72 @@ export const STANCE_ADJUST_CHANCE = 0.4
 // --- Recoil reaction: a shot kicks a brief upper-body reaction that recovers.
 // Holder-view (the shot tick is the wielder's local state; remote replicas see
 // the steady gun). Tune per feel.
-export const RECOIL_TIME = 0.22 // reaction duration (s)
-export const RECOIL_CHEST = 0.05 // chest tips BACK (rad) at the peak
-export const RECOIL_HEAD = 0.035 // head rides back a touch
-export const RECOIL_ELBOW = 0.18 // elbows bend to absorb (rad) — the gun rises via its own recoil pin
+/**
+ * THE RECOIL, MEASURED OFF `VRM|PistolShoot` — not invented.
+ *
+ * What was here was one number on one bone: `RECOIL_ELBOW = 0.18` added to the
+ * firing forearm, decaying linearly to zero over 0.22 s. The bank holds an
+ * authored pistol shot, and putting the two side by side is the whole argument
+ * for these tables. The clip is a shoulders-and-arms event lasting 0.58 s: the
+ * firing elbow gives **0.32 rad**, nearly twice what we had; the SUPPORT elbow
+ * gives 0.28 and we moved it not at all; both upper arms roll into the kick;
+ * and the recovery is not a ramp — it passes THROUGH rest and undershoots 26%
+ * before settling, which is the part that reads as a gun being controlled
+ * rather than a limb relaxing.
+ *
+ * We cannot play the clip itself here (a full-auto rifle re-triggers every 6
+ * ticks and a clip restarted every 0.1 s never leaves its first frames), so
+ * what the clip contributes is its SHAPE, sampled per bone as a ratio of the
+ * loudest channel. That is the same trade the pawn's landing makes: shape from
+ * the clip, timing from the game.
+ */
+// The envelope, one entry per source frame, 0.0417 s apart. The clip's own
+// frame 0 is the pre-shot rest and is DROPPED: the game raises recoil ON the
+// shot tick, so u = 0 has to be the peak — which also makes a re-trigger
+// seamless, where starting from zero flickered the arm open for a frame on
+// every round of a burst.
+export const RECOIL_ENV = [
+  1.000, 0.943, 0.825, 0.666, 0.484, 0.294, 0.105,
+  -0.068, -0.195, -0.257, -0.229, -0.141, -0.071, -0.023, -0.002,
+] as const
+/** …and the HEAD's, which is a different curve, not a scaled one: it keeps
+ *  rising for 0.125 s after the arms have peaked and then decays without ever
+ *  crossing rest. A head nods after a shot; it does not recoil with it. */
+export const RECOIL_HEAD_ENV = [
+  0.25, 0.69, 0.98, 1.00, 0.93, 0.82, 0.67, 0.50, 0.34, 0.22, 0.13, 0.06, 0.03, 0.01, 0.00,
+] as const
+export const RECOIL_TIME = 0.583 // the envelope's own length (s), 15 frames at 24fps
+
+/** Sample an envelope table at 0..1, linearly, holding the last entry past the
+ *  end. Two callers and one shape — the arms and the head must not drift onto
+ *  different sampling rules or the beat splits in two. */
+export const recoilEnv = (table: readonly number[], u: number): number => {
+  if (u <= 0) return table[0]!
+  const last = table.length - 1
+  const x = u * last
+  if (x >= last) return table[last]!
+  const i = x | 0
+  const f = x - i
+  return table[i]! + (table[i + 1]! - table[i]!) * f
+}
+
+// Peak amplitudes (rad), read off the clip at the frame its firing elbow peaks.
+// Signs are the rig's: +x folds an arm bone forward, and the y/z pair on an
+// upper arm is the shoulder rolling into the kick.
+export const RECOIL_LEAD_ELBOW = 0.325
+export const RECOIL_LEAD_ARM: readonly [number, number, number] = [0.147, -0.194, -0.141]
+export const RECOIL_SUPPORT_ELBOW = 0.276
+export const RECOIL_SUPPORT_ARM: readonly [number, number, number] = [0.091, 0.065, 0.153]
+export const RECOIL_HEAD = 0.042 // head rides back a touch — the clip's own 2.4°
+/**
+ * The chest, and the clip says ZERO — it does not move at all, on any axis, for
+ * the whole shot. Kept at a token amount rather than deleted because this one
+ * is not only a pose: the drawn chest carries the seated weapon (ADR 0024), so
+ * a little tip back is what puts the visible kick INTO the gun on a body whose
+ * arms are already absorbing. Cut from 0.05 to a fifth of it, which is as far
+ * as the measurement can justify keeping it at all.
+ */
+export const RECOIL_CHEST = 0.01
 
 // --- Flinch: the directional hit reaction. Every replica
 // poses it from the action lane's flinch block (octant + zone in the id) —
