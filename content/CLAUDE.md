@@ -1,10 +1,16 @@
 # content/ — the safe zone
 
-You are in the right place to create. A thing is a folder: sim in
+You are in the right place to create. A thing is a folder **inside a
+category**: `weapons/`, `creatures/`, `vehicles/`, `scenery/` — sim in
 `entity.ts` (default-exports the def), looks in `view.ts`, animation in
-`anim/*.view.ts`, audio beside them. Trivial data joins a single-file
-category (`props.ts`). The world itself is `content/world/` — a folder
-like any other.
+`anim/*.view.ts`, audio beside them. Code two things in a category share
+goes in its `kit.ts`, beside the folders. Trivial data joins a single-file
+category (`props.ts`). The world itself is `content/world/` — `layout.ts`
+is the map, and the studio's world tool edits it.
+
+`pawn/` is the one folder at the root, because it is the player rather
+than one of a kind. `site/test/registered.test.ts` holds both halves of
+this: every folder registered, and no second root singular.
 
 Register a new thing with two lines in `site/manifest.sim.ts` (+1 in
 `site/manifest.client.ts` if it has a view), then run `npm run check` and

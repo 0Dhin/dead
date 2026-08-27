@@ -15,7 +15,7 @@ import {
 import { bootstrap, defs } from '../manifest.sim'
 
 /**
- * THE PLATFORM (content/platform/entity.ts) — the raised stand the game
+ * THE PLATFORM (content/scenery/platform/entity.ts) — the raised stand the game
  * starts on, and the four claims it makes. Three of them are arithmetic that
  * would be silently wrong forever if it drifted, and the fourth is the one a
  * comment cannot hold: that the horde really cannot get up there.
@@ -39,7 +39,7 @@ import { bootstrap, defs } from '../manifest.sim'
  * …and the way home: a standing jump at any face finds the lip.
  */
 
-const DECK_TOP = 3.0 // m — content/platform/entity.ts's own number, re-derived below
+const DECK_TOP = 3.0 // m — content/scenery/platform/entity.ts's own number, re-derived below
 const PLATFORM_Z = 6 // m — content/world/world.ts places it under the spawn circle
 
 /** SWIPE_LIFT, from content/creatures/zombie/entity.ts: a swipe connects when

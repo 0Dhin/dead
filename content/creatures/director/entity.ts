@@ -54,14 +54,38 @@ const BEHIND_SHARE = 0.75
 const BEHIND_ARC = 1.7
 const TWO_PI = 6.283185307179586
 
-/** Footprints the director must not spawn inside. World-space AABBs of
- *  CLOSED shells (spawn pos ± half-extents, padded 1 m). Car park and
- *  workshop stay off this list: they are open, and a body in a bay / on
- *  the shop floor is wanted. P1: these literals are duplicated from
- *  world.ts + the entity plans on purpose. */
-const inClosedShell = (x: number, z: number): boolean =>
-  (x > -22 && x < 22 && z > -62 && z < -22) || // warehouse at [0,0,-40]
-  (x > 32 && x < 48 && z > 29 && z < 43) // office at [40,0,36], 14×12 + pad
+/**
+ * A world-space box no body may be spawned inside: `[minX, maxX, minZ, maxZ]`.
+ *
+ * Declared locally rather than imported, and that is the point of the whole
+ * shape. This folder contains an `entity.ts`, so it is a COPY-PORTABLE UNIT
+ * (P1) — it may not reach into `content/world/` to find out where the
+ * warehouse is, and a four-number tuple is not an abstraction worth a shared
+ * module anyway.
+ *
+ * It used to reach for the answer the only other way available: two AABBs
+ * written out by hand, under a comment that said "these literals are
+ * duplicated from world.ts + the entity plans on purpose". True at the time —
+ * there was nothing to be handed. Now there is. `content/world/layout.ts`
+ * derives them from the placements themselves and the world hands them to
+ * whichever mode owns the population, which passes them here as a spawn param
+ * (`content/modes/survival.ts`). Params are replicated with the op, so every
+ * replica's director refuses exactly the same ground.
+ *
+ * Car park and workshop are deliberately NOT among them: they are open, and a
+ * body in a bay or on the shop floor is wanted (ADR 0020).
+ */
+type Shell = [number, number, number, number]
+
+/** Read defensively: this arrives as untyped JSON on a spawn op, and a world
+ *  that passes nothing simply has no closed shells. */
+const shellsOf = (v: unknown): Shell[] =>
+  Array.isArray(v) ? (v.filter((b) => Array.isArray(b) && b.length === 4) as Shell[]) : []
+
+const inClosedShell = (shells: readonly Shell[], x: number, z: number): boolean => {
+  for (const s of shells) if (x > s[0] && x < s[1] && z > s[2] && z < s[3]) return true
+  return false
+}
 
 interface DirectorState {
   /** Population ceiling — a spawn param, so `?horde=N` still means what it
@@ -69,6 +93,11 @@ interface DirectorState {
    *  own quota is `waveTarget`, and this only stops the total alive from
    *  climbing past the tick budget on a wave bigger than it. */
   target: number
+  /** The map's closed shells, handed over at spawn (see `inClosedShell`).
+   *  State rather than a module constant because it is a property of the
+   *  WORLD this director was spawned into, and `ctx.worldKey` exists for
+   *  exactly the class of fact that must not become a module global. */
+  shells: Shell[]
   cd: number
   pace: Pace
   paceT: number
@@ -125,6 +154,7 @@ export default defineEntity({
     const { queue, total } = buildWaveQueue(WAVE_START)
     return {
       target: typeof params.target === 'number' ? params.target : HORDE_POP.target,
+      shells: shellsOf(params.shells),
       cd: 0,
       pace: Pace.BUILD_UP,
       paceT: 0,
@@ -355,7 +385,7 @@ export default defineEntity({
       // Round-robin the team so a split party is fed evenly rather than
       // whoever happens to be first in the entity map.
       const a = st.made % px.length
-      const spot = findSpot(ctx, pawns, px[a]!, pz[a]!, pfx[a]!, pfz[a]!)
+      const spot = findSpot(ctx, pawns, st.shells, px[a]!, pz[a]!, pfx[a]!, pfz[a]!)
       if (spot === null) break
       const variant = WAVE_VARIANTS[st.spawnQueue.shift()!]!
       // Book the slot immediately: a burst places two bodies in one tick and
@@ -406,7 +436,15 @@ export default defineEntity({
  * feature. A band whose every sector is full simply gets no more bodies, which
  * is the correct answer and is how quiet ground stays quiet.
  */
-function findSpot(ctx: Ctx, pawns: readonly number[], ax: number, az: number, fx: number, fz: number): V3 | null {
+function findSpot(
+  ctx: Ctx,
+  pawns: readonly number[],
+  shells: readonly Shell[],
+  ax: number,
+  az: number,
+  fx: number,
+  fz: number,
+): V3 | null {
   const pop = HORDE_POP
   for (let t = 0; t < SPAWN_TRIES * 2; t++) {
     const strict = t < SPAWN_TRIES
@@ -432,7 +470,7 @@ function findSpot(ctx: Ctx, pawns: readonly number[], ax: number, az: number, fx
     const r = pop.spawnMin + ctx.rng() * (pop.spawnMax - pop.spawnMin)
     const x = ax + dx * r
     const z = az + dz * r
-    if (inClosedShell(x, z)) continue
+    if (inClosedShell(shells, x, z)) continue
     // Does this ground have room? Floor (not truncation) so the grid stays
     // continuous across the origin, and inline rather than through
     // `sectorAt` so the search allocates nothing.

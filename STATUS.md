@@ -5,7 +5,209 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-26 (latest, branch `dhin`).** **The studio moved into a sidebar.**
+**2026-08-26 (latest, branch `dhin`).** **A thing lives in a category, and
+the studio reads the tree**
+([ADR 0057](docs/decisions/0057-a-thing-lives-in-a-category-and-the-studio-reads-the-tree.md)).
+
+A review of the tree after the world tool landed found `content/` carrying two
+shapes for one thing: twelve entity folders inside a category, seven at the
+root — and six of those seven were the same kind of thing, buildings.
+
+That was not untidiness. **P3 says shared code lives in a category `kit.ts`
+beside the folders, and there was no category, so there was nowhere to put
+it.** P1 stops the buildings importing each other, so what they shared got
+re-typed: the fixed-prim factory in SIX files, and NINE colour literals across
+five — including the safety yellow `0xd7b23a` in all five, which is the colour
+that means *you can grab this*.
+
+`content/scenery/` now holds the six with a `kit.ts`. Six prim factories → one;
+nine duplicated literals → **zero**; 62 net lines gone. A building's own wall,
+cladding and roof stay in its own file, because that is what tells the
+warehouse from the office.
+
+**Provably pure.** Every part of all six defs was fingerprinted before and
+after — name, geometry, position, rotation, colour, friction, 45 KB of it — and
+the dumps are byte-identical. 736 tests green with no test edited.
+
+`pawn/` stays at the root and that is not the exception it looks like: it is
+the PLAYER rather than one of a kind, and `pawn/view.ts` already says copying
+that folder brings the character with it. The rule is now "in a category,
+unless it is a deliberate root singular", and the count is pinned at one.
+
+**The studio stopped keeping its own copy of the same fact.** The model bench
+grouped its subject list with a regex over def names —
+`/rifle|deagle|pistol/ ? 'Weapons' : …` — a hand-kept restatement of the
+directory layout that dropped anything new into `Props` in silence; the world
+tool grouped by something else again. `studio/shared/catalog.ts` globs
+`content/**/entity.ts` and reads the category off the PATH, the name off the
+MANIFEST, joined by IDENTITY (a folder name is not a def name —
+`creatures/superzombie/` registers as `zombie-super`). Both tools group from
+that one source, and a category invented tomorrow appears without a studio
+edit.
+
+**And the gate the add-a-thing recipe never had.** Its four steps: make the
+folder, register it, re-stamp, go green. Three had enforcers; **registration
+had none** — write `content/foo/entity.ts`, forget the manifest line, and all
+three gates stayed green while the def simply did not exist.
+`site/test/registered.test.ts` closes it, matched by identity so a renamed
+folder keeps working. Verified by planting an unregistered folder: it names it.
+
+**Recorded, not fixed:** `TONE.steel` and `TONE.steelDark` are two names for
+one role (`0x64707c` on three buildings, `0x5c6670` on two, both called `STEEL`
+in their own files). That reads as drift, but collapsing them is a visible
+change to three buildings and wants eyes (C2/C3). PLAN carries it.
+
+Three gates green by exit code (**740 tests**), build clean.
+
+One thing the pass fixed along the way: the plan view flattened `scene.fog`
+but a MIST graphics tier overrides that with a `scene.fogNode`, so at `gfx=3`
+the whole-map view was a white sheet with the buildings barely in it. The node
+is lifted while the plan is up and put back on leaving — and `G` now restores
+the pitch it took, so the toggle is a round trip.
+
+**Eyes owed:** unchanged from below. The plaza has been looked at since the
+scenery move (plan view, `gfx=3`, everything where it was), which the
+fingerprint already made a formality.
+
+---
+
+**2026-08-26 (branch `dhin`).** **The map is a table, and the studio
+edits it** ([ADR 0056](docs/decisions/0056-the-map-is-a-table-the-studio-edits.md)).
+
+The ask was a world editor. What the research found first was that **the map's
+coordinates had no single home.** The warehouse's footprint
+`x ∈ (−22, 22), z ∈ (−62, −22)` was hand-typed in **five files** — two of them
+sim: `content/creatures/director/entity.ts` and `content/modes/sandbox.ts` —
+plus the office's box in three and the car park's in two. The director's own
+comment said so (*"duplicated from world.ts + the entity plans on purpose"*)
+and was RIGHT at the time: P1 forbids an entity folder reaching into a sibling,
+and while the world was a *function* there was nothing to reach for. The
+consequence only shows when you build an editor: drag the warehouse ten metres
+and nothing goes red, while the director starts spawning inside it.
+
+So the change is two halves that need each other.
+
+**`content/world/layout.ts` — the map as data.** Twenty-two placements,
+`{ def, pos, yaw?, params?, exclude?, note? }`, one per line, and `world.ts` is
+a loop over it. `exclude` is a closed shell's no-spawn box RELATIVE to its
+`pos`, so it moves with the building; `closedShells()` derives the world-space
+boxes and `world.ts` hands them to `seedMode` → the mode → the Director as a
+**spawn param**. Every folder stays copy-portable: the director never learns
+where the warehouse is, it is told where not to spawn. Two of the five copies
+die; the three in tests stay, because a test that derives its expectation from
+the code under test asserts nothing.
+
+Two properties were comments and are now enforcers (`site/test/layout.test.ts`):
+**order** (two suites take the first match by def name, so the opening guns
+precede the loot copies) and **one placement per line** (a file-format
+contract, and what lets the write-back replace lines by index without a
+TypeScript parser).
+
+**`/studio/world/` — the fourth tool.** It boots the game's own `bootstrap`,
+not a copy. Time does not advance, so what you see is the world AS SPAWNED —
+the guns visibly hover the 30 cm they are staged above the deck, which is what
+the table says and what keeps the gizmo and the mesh in the same place. Editing
+is despawn-and-respawn: no `move` op invented, and **the side effect is the
+point** — `FlowField.raster` is keyed on `entitiesRev`, so the nav grid
+re-derives the instant you let go of a drag. Verified live: moving the
+warehouse 26 m took blocked cells 1179 → 1149 and the exclusion box to
+`[4, 48]`, i.e. `26 ± 22`, with the building.
+
+Six overlays that all existed and could never be drawn together: the flow
+raster, the colliders (`showGhosted`), the closed shells, a mode's seed rings,
+the selection and the handle.
+
+**Three calls that will read as surprising, all measured:**
+
+- **It wears the WORLD's light, not `studioEnvironment()`.** The neutral sweep
+  exists to judge a silhouette; this tool's subject is the world. So it **pins
+  the mood and the time** and opens at **Noon** (the game's live cycle changes the light under you, and a night
+  plan view is close to a black rectangle — `?tod=0.12` from 140 m up is
+  outlines and nothing else) and the **plan view flattens the fog** (562 m at
+  noon, 150 m at night — correct for a player at eye height, and the reason a
+  whole-map view came out as grey ghosts). It cannot flatten a `fogNode`, so a
+  MIST tier keeps its haze and the readout says so.
+- **The gizmo is monochrome.** `TransformControls` is in the tree and refused:
+  RGB axes would put a second colour language on the thing your eye is locked
+  to, and `--threat` would stop being the only chroma in frame. Ink tiers plus
+  a letter cap. The one chroma left is `FlowDebug`'s own red, reused rather
+  than reskinned so the editor shows byte-for-byte what `?flowdebug` shows.
+- **The studio writes to `content/`.** `POST /__studio/layout`, a vite plugin
+  marked `apply: 'serve'`, one path. It carries a PLAN (replace/append/remove
+  by index + the entry `count` it believes), never source text — so the
+  author's constants and comments survive (**verified: a one-building move is a
+  one-line diff**) and a stale tab is refused by name. It then shells out to
+  the real `npm run check` and reports what it printed, because importing
+  `check/main.ts` would `process.exit` the dev server and a second stamp
+  implementation is the drift the stamp exists to prevent.
+
+`Orbit` gained pan, a plan view (a 24° lens, distance-compensated so the toggle
+changes the projection and nothing else) and `frame()` — all opt-in, so the
+three older tools are untouched. `sandbox.ts` exports `R_IN`, `PACK_SPREAD`,
+`DENSITY_REF` and `fieldRadius` so the seed overlay draws the field the mode
+places rather than a picture of a number.
+
+**What the tool found on its first run, and did not fix.** The exclusion boxes
+were transcribed byte-for-byte so the refactor moved no body — then measured
+against the real geometry. The office's covers its shell with ~0.8 m of margin
+all round. **The warehouse's misses 1.70 m of the plaza-facing end** (box stops
+at z −22, the building reaches −20.30) while over-reaching 6.85 m of open
+ground behind itself. A spawn roll in that strip puts a body against the north
+face. Widening it moves where the horde arrives, which is a feel change that
+wants eyes rather than a refactor's side effect (C2), so `layout.test.ts` pins
+the overhang as non-growing and PLAN carries the fix.
+
+Three gates green by exit code (**736 tests**), `npm run build` emits no
+`studio/`, and `studio-theme.test.ts` confirms no colour literal leaked into
+the new tool.
+
+**A review pass then found the one that would have hurt.** `rebuild()` seeded
+its working table from the FILE, so toggling the population preview or nudging
+the body count — both "let me look at this" gestures — silently reverted every
+unsaved edit, with nothing in the change list to say it had happened. Edits are
+carried across a rebuild now, entry by entry so only what differs re-spawns.
+
+The same pass found the write-back diffing by INDEX, which made a deletion
+re-describe everything after it: removing the sixth of twenty-two placements
+reported seventeen changes and would have rewritten seventeen file lines —
+flattening arithmetic and notes on entries nobody touched — to express one
+removal. The stage tracks which FILE LINE each entry came from now; that
+deletion is one line. Verified on the real file: a move, an add and a delete in
+one save produce a three-line diff.
+
+It also turned up the DRY failure that mattered most: `layers.ts` was computing
+`pos + offset` itself to draw the no-spawn boxes — a fourth copy of the fact,
+inside the tool built to end the copies. It goes through `closedShells()` now,
+which took a layout parameter to make that possible.
+
+**Added because the tool is meant to be used:** ctrl+Z (inverse operations, not
+snapshots — `remove` returns the placement AND its file line so undo restores
+both), ctrl+S, a `reset` that re-spawns from the table after a step, a live
+subject line that names the selection, a `•` on every row that differs from the
+file, and a list that scrolls to follow the selection. The `unsaved` tag is
+DERIVED from the change list rather than a flag, so undoing back to the
+original map says `saved` again — which the flag could never do.
+
+**Three bugs the live drive found, all fixed and all worth the shape:** a press
+on the gizmo depended on a previous pointer MOVE having set the hover, so a
+scripted or touch drag worked only intermittently (`begin` hit-tests for
+itself now); the `click` that follows `pointerup` re-picked whatever was under
+the cursor, so every drag ended by selecting the ground; and the sidebar's mood
+picker lied — `?mood` absent means "whatever the GAME last remembered", and the
+studio shares an origin with it in dev, so a stored `goldenhour` lit the map
+while the panel said `deadlight`. `shell.ts` already said a dev tool must never
+WRITE a key the game reads; this is the other half.
+
+**Eyes owed:** the tool has been driven in a real Chrome — select, drag, add,
+remove, save, and the whole-map plan view all confirmed on screen — but nobody
+has yet used it to actually *design* anything, which is the only test of
+whether the loop is short enough. The 1.70 m warehouse overhang is owed a
+decision. And the horde has not been watched arriving with the derived
+exclusions in force.
+
+---
+
+**2026-08-26 (branch `dhin`).** **The studio moved into a sidebar.**
 
 `chrome(...rows)` is gone. Every tool called it and got a bar across the bottom
 of the viewport — three stacked toolbars, flat, ungrouped, gaining a row every
@@ -418,6 +620,43 @@ and 0049 is the wallet ADR alone. **Next: Phase 2's brain striding**
 crush bench; the staged-press recipe for live
 checks: teleport a 70-zombie ring to the pawn via the console (the pawn
 itself refuses teleports — its controller re-asserts).
+
+**A review pass then found the one that would have hurt.** `rebuild()` seeded
+its working table from the FILE, so toggling the population preview or nudging
+the body count — both "let me look at this" gestures — silently reverted every
+unsaved edit, with nothing in the change list to say it had happened. Edits are
+carried across a rebuild now, entry by entry so only what differs re-spawns.
+
+The same pass found the write-back diffing by INDEX, which made a deletion
+re-describe everything after it: removing the sixth of twenty-two placements
+reported seventeen changes and would have rewritten seventeen file lines —
+flattening arithmetic and notes on entries nobody touched — to express one
+removal. The stage tracks which FILE LINE each entry came from now; that
+deletion is one line. Verified on the real file: a move, an add and a delete in
+one save produce a three-line diff.
+
+It also turned up the DRY failure that mattered most: `layers.ts` was computing
+`pos + offset` itself to draw the no-spawn boxes — a fourth copy of the fact,
+inside the tool built to end the copies. It goes through `closedShells()` now,
+which took a layout parameter to make that possible.
+
+**Added because the tool is meant to be used:** ctrl+Z (inverse operations, not
+snapshots — `remove` returns the placement AND its file line so undo restores
+both), ctrl+S, a `reset` that re-spawns from the table after a step, a live
+subject line that names the selection, a `•` on every row that differs from the
+file, and a list that scrolls to follow the selection. The `unsaved` tag is
+DERIVED from the change list rather than a flag, so undoing back to the
+original map says `saved` again — which the flag could never do.
+
+**Three bugs the live drive found, all fixed and all worth the shape:** a press
+on the gizmo depended on a previous pointer MOVE having set the hover, so a
+scripted or touch drag worked only intermittently (`begin` hit-tests for
+itself now); the `click` that follows `pointerup` re-picked whatever was under
+the cursor, so every drag ended by selecting the ground; and the sidebar's mood
+picker lied — `?mood` absent means "whatever the GAME last remembered", and the
+studio shares an origin with it in dev, so a stored `goldenhour` lit the map
+while the panel said `deadlight`. `shell.ts` already said a dev tool must never
+WRITE a key the game reads; this is the other half.
 
 **Eyes owed:** the gun at a full sprint and the phantom ring live; and now
 the governor's L1/L2 look during a real fight (the shed strides read fine

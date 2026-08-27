@@ -11,10 +11,8 @@ import {
   revolute,
   type JointDef,
   type PartDef,
-  type PrimGeom,
-  type Q4,
-  type V3,
-} from '@schizo/engine'
+  } from '@schizo/engine'
+import { TONE, prim } from '../kit'
 
 /**
  * The warehouse: the movement test course, indoors. Replaces the open-air
@@ -68,23 +66,7 @@ import {
 const WALL = 0xb7b1a5 // corrugated light grey — shell walls + hang wall
 const CLAD = 0xa8a296 // cladding seam ribs — a shade off the wall grey
 const PLINTH = 0x7e7a70 // concrete base band around the shell
-const CONCRETE = 0x9b968c // floor slab
-const ROOF = 0x5f5b54 // dark roof panels, fascia + roof kit
-const GLASS = 0x46525e // clerestory ribbon windows + the person door
-const STEEL = 0x64707c // blue-grey structure — columns, rafters, posts, bar
 const RACK = 0xa96335 // safety-orange racking (the wall-run faces)
-const WOOD = 0x8a6a43 // shelf planks + pallet stacks
-const LIP = 0xd7b23a // safety yellow — every grabbable lip/rail/edge
-
-/** Fixed warehouse prim: high-friction static geometry. */
-const p = (geometry: PrimGeom, pos: V3, color: number, rot?: Q4): PartDef => ({
-  geometry,
-  pos,
-  rot,
-  fixed: true,
-  friction: 0.8,
-  color,
-})
 
 const parts: Record<string, PartDef> = {}
 
@@ -93,31 +75,31 @@ const parts: Record<string, PartDef> = {}
 // below is measured from it), four walls, a 7×4.6 door (truck-size) in the
 // south face, and a roof of three panels leaving two 3m skylight strips.
 // ============================================================================
-parts.floor = p(box(44, 0.2, 30), [0, 0.1, 0], CONCRETE)
+parts.floor = prim(box(44, 0.2, 30), [0, 0.1, 0], TONE.floor)
 parts.floor.surface = 'concrete' // drivable slab — tire marks + burnout smoke key to it (schizo ADR 0021)
-parts.wallN = p(box(44, 11, 0.4), [0, 5.7, -14.8], WALL)
-parts.wallSW = p(box(18.5, 11, 0.4), [-12.75, 5.7, 14.8], WALL)
-parts.wallSE = p(box(18.5, 11, 0.4), [12.75, 5.7, 14.8], WALL)
-parts.doorHeader = p(box(7, 6.4, 0.4), [0, 8, 14.8], WALL)
-parts.wallW = p(box(0.5, 11, 29.2), [-21.75, 5.7, 0], WALL)
-parts.wallE = p(box(0.4, 11, 29.2), [21.8, 5.7, 0], WALL)
-parts.roofN = p(box(44, 0.25, 8), [0, 11.325, -11], ROOF)
-parts.roofC = p(box(44, 0.25, 8), [0, 11.325, 0], ROOF)
-parts.roofS = p(box(44, 0.25, 8), [0, 11.325, 11], ROOF)
+parts.wallN = prim(box(44, 11, 0.4), [0, 5.7, -14.8], WALL)
+parts.wallSW = prim(box(18.5, 11, 0.4), [-12.75, 5.7, 14.8], WALL)
+parts.wallSE = prim(box(18.5, 11, 0.4), [12.75, 5.7, 14.8], WALL)
+parts.doorHeader = prim(box(7, 6.4, 0.4), [0, 8, 14.8], WALL)
+parts.wallW = prim(box(0.5, 11, 29.2), [-21.75, 5.7, 0], WALL)
+parts.wallE = prim(box(0.4, 11, 29.2), [21.8, 5.7, 0], WALL)
+parts.roofN = prim(box(44, 0.25, 8), [0, 11.325, -11], TONE.roof)
+parts.roofC = prim(box(44, 0.25, 8), [0, 11.325, 0], TONE.roof)
+parts.roofS = prim(box(44, 0.25, 8), [0, 11.325, 11], TONE.roof)
 
 // Steel columns dress the long walls; rafters span the width at 8.3m —
 // 0.3m wide, walkable: the balance-beam test moved to where a warehouse
 // actually keeps its beams. Reached from the hang-wall perch (+1.2 jump).
 const colX = [-10.75, 10.75]
 colX.forEach((x, i) => {
-  parts[`colN${i}`] = p(box(0.4, 11, 0.4), [x, 5.7, -14.35], STEEL)
-  parts[`colS${i}`] = p(box(0.4, 11, 0.4), [x, 5.7, 14.35], STEEL)
+  parts[`colN${i}`] = prim(box(0.4, 11, 0.4), [x, 5.7, -14.35], TONE.steel)
+  parts[`colS${i}`] = prim(box(0.4, 11, 0.4), [x, 5.7, 14.35], TONE.steel)
 })
-parts.colW = p(box(0.4, 11, 0.4), [-21.25, 5.7, 7], STEEL)
-parts.colE = p(box(0.4, 11, 0.4), [21.35, 5.7, -7], STEEL)
+parts.colW = prim(box(0.4, 11, 0.4), [-21.25, 5.7, 7], TONE.steel)
+parts.colE = prim(box(0.4, 11, 0.4), [21.35, 5.7, -7], TONE.steel)
 const rafterZ = [-12, -6, 0, 6, 12]
 rafterZ.forEach((z, i) => {
-  parts[`rafter${i}`] = p(box(42.6, 0.35, 0.3), [0, 8.3, z], STEEL)
+  parts[`rafter${i}`] = prim(box(42.6, 0.35, 0.3), [0, 8.3, z], TONE.steel)
 })
 
 // ============================================================================
@@ -131,73 +113,73 @@ rafterZ.forEach((z, i) => {
 // ============================================================================
 
 // Concrete plinth, 1.1m — the south run splits around the door.
-parts.plinthN = p(box(44.3, 1.1, 0.14), [0, 0.75, -15.06], PLINTH)
-parts.plinthSW = p(box(18.4, 1.1, 0.14), [-12.8, 0.75, 15.06], PLINTH)
-parts.plinthSE = p(box(18.4, 1.1, 0.14), [12.8, 0.75, 15.06], PLINTH)
-parts.plinthW = p(box(0.14, 1.1, 29.2), [-22.07, 0.75, 0], PLINTH)
-parts.plinthE = p(box(0.14, 1.1, 29.2), [22.07, 0.75, 0], PLINTH)
+parts.plinthN = prim(box(44.3, 1.1, 0.14), [0, 0.75, -15.06], PLINTH)
+parts.plinthSW = prim(box(18.4, 1.1, 0.14), [-12.8, 0.75, 15.06], PLINTH)
+parts.plinthSE = prim(box(18.4, 1.1, 0.14), [12.8, 0.75, 15.06], PLINTH)
+parts.plinthW = prim(box(0.14, 1.1, 29.2), [-22.07, 0.75, 0], PLINTH)
+parts.plinthE = prim(box(0.14, 1.1, 29.2), [22.07, 0.75, 0], PLINTH)
 
 // Cladding seam ribs on an 8m module, plinth to fascia. They cross the
 // window band, reading as mullions there.
 const ribNX = [-16, -8, 0, 8, 16]
 ribNX.forEach((x, i) => {
-  parts[`ribN${i}`] = p(box(0.16, 9.6, 0.1), [x, 6.1, -15.05], CLAD)
+  parts[`ribN${i}`] = prim(box(0.16, 9.6, 0.1), [x, 6.1, -15.05], CLAD)
 })
 const ribSX = [-16, -8, 8, 16] // none across the door bay
 ribSX.forEach((x, i) => {
-  parts[`ribS${i}`] = p(box(0.16, 9.6, 0.1), [x, 6.1, 15.05], CLAD)
+  parts[`ribS${i}`] = prim(box(0.16, 9.6, 0.1), [x, 6.1, 15.05], CLAD)
 })
 const ribSideZ = [-8, 0, 8]
 ribSideZ.forEach((z, i) => {
-  parts[`ribW${i}`] = p(box(0.1, 9.6, 0.16), [-22.05, 6.1, z], CLAD)
-  parts[`ribE${i}`] = p(box(0.1, 9.6, 0.16), [22.05, 6.1, z], CLAD)
+  parts[`ribW${i}`] = prim(box(0.1, 9.6, 0.16), [-22.05, 6.1, z], CLAD)
+  parts[`ribE${i}`] = prim(box(0.1, 9.6, 0.16), [22.05, 6.1, z], CLAD)
 })
 
 // Clerestory ribbon windows (dark "glass" strips high on every face) under
 // a dark fascia band that caps the wall–roof junction.
-parts.windowN = p(box(36, 1.0, 0.08), [0, 9.4, -15.04], GLASS)
-parts.windowSW = p(box(13, 1.0, 0.08), [-11, 9.4, 15.04], GLASS)
-parts.windowSE = p(box(13, 1.0, 0.08), [11, 9.4, 15.04], GLASS)
-parts.windowW = p(box(0.08, 1.0, 24), [-22.04, 9.4, 0], GLASS)
-parts.windowE = p(box(0.08, 1.0, 24), [22.04, 9.4, 0], GLASS)
-parts.fasciaN = p(box(44.4, 0.5, 0.16), [0, 10.95, -15.07], ROOF)
-parts.fasciaS = p(box(44.4, 0.5, 0.16), [0, 10.95, 15.07], ROOF)
-parts.fasciaW = p(box(0.16, 0.5, 29.2), [-22.08, 10.95, 0], ROOF)
-parts.fasciaE = p(box(0.16, 0.5, 29.2), [22.08, 10.95, 0], ROOF)
+parts.windowN = prim(box(36, 1.0, 0.08), [0, 9.4, -15.04], TONE.glass)
+parts.windowSW = prim(box(13, 1.0, 0.08), [-11, 9.4, 15.04], TONE.glass)
+parts.windowSE = prim(box(13, 1.0, 0.08), [11, 9.4, 15.04], TONE.glass)
+parts.windowW = prim(box(0.08, 1.0, 24), [-22.04, 9.4, 0], TONE.glass)
+parts.windowE = prim(box(0.08, 1.0, 24), [22.04, 9.4, 0], TONE.glass)
+parts.fasciaN = prim(box(44.4, 0.5, 0.16), [0, 10.95, -15.07], TONE.roof)
+parts.fasciaS = prim(box(44.4, 0.5, 0.16), [0, 10.95, 15.07], TONE.roof)
+parts.fasciaW = prim(box(0.16, 0.5, 29.2), [-22.08, 10.95, 0], TONE.roof)
+parts.fasciaE = prim(box(0.16, 0.5, 29.2), [22.08, 10.95, 0], TONE.roof)
 
 // The roller-shutter door: steel jambs, the rolled-up drum over the
 // opening, yellow crash bollards, a concrete apron off the threshold, and
 // a person door further along the south face.
-parts.doorJambW = p(box(0.35, 4.9, 0.5), [-3.7, 2.65, 15.05], STEEL)
-parts.doorJambE = p(box(0.35, 4.9, 0.5), [3.7, 2.65, 15.05], STEEL)
-parts.doorDrum = p(box(7.6, 0.55, 0.5), [0, 5.15, 15.15], STEEL)
-parts.bollardW = p(box(0.18, 0.9, 0.18), [-4.3, 0.45, 16.2], LIP)
-parts.bollardE = p(box(0.18, 0.9, 0.18), [4.3, 0.45, 16.2], LIP)
-parts.apron = p(box(9, 0.12, 4.6), [0, 0.06, 17.4], CONCRETE)
+parts.doorJambW = prim(box(0.35, 4.9, 0.5), [-3.7, 2.65, 15.05], TONE.steel)
+parts.doorJambE = prim(box(0.35, 4.9, 0.5), [3.7, 2.65, 15.05], TONE.steel)
+parts.doorDrum = prim(box(7.6, 0.55, 0.5), [0, 5.15, 15.15], TONE.steel)
+parts.bollardW = prim(box(0.18, 0.9, 0.18), [-4.3, 0.45, 16.2], TONE.lip)
+parts.bollardE = prim(box(0.18, 0.9, 0.18), [4.3, 0.45, 16.2], TONE.lip)
+parts.apron = prim(box(9, 0.12, 4.6), [0, 0.06, 17.4], TONE.floor)
 parts.apron.surface = 'concrete' // entrance apron — same drivable concrete as the floor
-parts.personDoor = p(box(1.1, 2.3, 0.06), [7.5, 1.35, 15.03], GLASS)
+parts.personDoor = prim(box(1.1, 2.3, 0.06), [7.5, 1.35, 15.03], TONE.glass)
 
 // Roof kit: two HVAC units, a vent stack, and curbs framing the skylight
 // strips so the openings read as skylights from outside, not holes.
-parts.hvacA = p(box(2.2, 1.0, 1.6), [-12, 11.95, -6], STEEL)
-parts.hvacB = p(box(1.6, 0.8, 1.2), [8, 11.85, 4], STEEL)
-parts.ventStack = p(box(0.4, 1.4, 0.4), [15, 12.15, -9], ROOF)
+parts.hvacA = prim(box(2.2, 1.0, 1.6), [-12, 11.95, -6], TONE.steel)
+parts.hvacB = prim(box(1.6, 0.8, 1.2), [8, 11.85, 4], TONE.steel)
+parts.ventStack = prim(box(0.4, 1.4, 0.4), [15, 12.15, -9], TONE.roof)
 const curbZ = [-7.09, -3.91, 3.91, 7.09]
 curbZ.forEach((z, i) => {
-  parts[`skyCurb${i}`] = p(box(44, 0.3, 0.18), [0, 11.5, z], ROOF)
+  parts[`skyCurb${i}`] = prim(box(44, 0.3, 0.18), [0, 11.5, z], TONE.roof)
 })
 
 // Corner downspouts on the gable faces.
-parts.spoutNW = p(box(0.16, 10.7, 0.16), [-22.1, 5.55, -13.5], STEEL)
-parts.spoutNE = p(box(0.16, 10.7, 0.16), [22.1, 5.55, -13.5], STEEL)
-parts.spoutSW = p(box(0.16, 10.7, 0.16), [-22.1, 5.55, 13.5], STEEL)
-parts.spoutSE = p(box(0.16, 10.7, 0.16), [22.1, 5.55, 13.5], STEEL)
+parts.spoutNW = prim(box(0.16, 10.7, 0.16), [-22.1, 5.55, -13.5], TONE.steel)
+parts.spoutNE = prim(box(0.16, 10.7, 0.16), [22.1, 5.55, -13.5], TONE.steel)
+parts.spoutSW = prim(box(0.16, 10.7, 0.16), [-22.1, 5.55, 13.5], TONE.steel)
+parts.spoutSE = prim(box(0.16, 10.7, 0.16), [22.1, 5.55, 13.5], TONE.steel)
 
 // Painted floor markings: a hazard band inside the door and the two lane
 // lines that walk you into the course. 2cm plates — under the step-up.
-parts.hazardLine = p(box(7, 0.02, 0.5), [0, 0.215, 13.9], LIP)
-parts.laneW = p(box(0.12, 0.02, 20), [-1.8, 0.215, 2.5], LIP)
-parts.laneE = p(box(0.12, 0.02, 20), [1.8, 0.215, 2.5], LIP)
+parts.hazardLine = prim(box(7, 0.02, 0.5), [0, 0.215, 13.9], TONE.lip)
+parts.laneW = prim(box(0.12, 0.02, 20), [-1.8, 0.215, 2.5], TONE.lip)
+parts.laneE = prim(box(0.12, 0.02, 20), [1.8, 0.215, 2.5], TONE.lip)
 
 // ============================================================================
 // W — Hang / climb wall (freestanding, lips face the plaza-side interior).
@@ -208,17 +190,17 @@ parts.laneE = p(box(0.12, 0.02, 20), [1.8, 0.215, 2.5], LIP)
 // ============================================================================
 const HW_X = -17
 const HW_H = 6.8
-parts.hangWall = p(box(0.5, HW_H, 10), [HW_X, 0.2 + HW_H / 2, -6], WALL)
-parts.hangShimmy = p(box(0.22, 0.14, 9.2), [HW_X + 0.36, 2.2, -6], LIP)
+parts.hangWall = prim(box(0.5, HW_H, 10), [HW_X, 0.2 + HW_H / 2, -6], WALL)
+parts.hangShimmy = prim(box(0.22, 0.14, 9.2), [HW_X + 0.36, 2.2, -6], TONE.lip)
 const hangLedges: Array<[number, number]> = [
   [3.4, -8.5],
   [4.6, -6],
   [5.8, -3.5],
 ]
 hangLedges.forEach(([y, z], i) => {
-  parts[`hangLedge${i}`] = p(box(0.22, 0.14, 1.6), [HW_X + 0.36, y, z], LIP)
+  parts[`hangLedge${i}`] = prim(box(0.22, 0.14, 1.6), [HW_X + 0.36, y, z], TONE.lip)
 })
-parts.hangPerch = p(box(3.0, 0.28, 4.0), [HW_X, 0.2 + HW_H + 0.14, -6], WALL)
+parts.hangPerch = prim(box(3.0, 0.28, 4.0), [HW_X, 0.2 + HW_H + 0.14, -6], WALL)
 
 // ============================================================================
 // N — Vault row, along the north wall (approach east–west at a sprint).
@@ -227,7 +209,7 @@ parts.hangPerch = p(box(3.0, 0.28, 4.0), [HW_X, 0.2 + HW_H + 0.14, -6], WALL)
 // ============================================================================
 const vaultH = [0.5, 0.75, 1.0, 1.25]
 vaultH.forEach((h, i) => {
-  parts[`vault${i}`] = p(box(0.65, h, 2.6), [-4 + i * 4, 0.2 + h / 2, -13], WALL)
+  parts[`vault${i}`] = prim(box(0.65, h, 2.6), [-4 + i * 4, 0.2 + h / 2, -13], WALL)
 })
 
 // ============================================================================
@@ -237,12 +219,12 @@ vaultH.forEach((h, i) => {
 // ============================================================================
 const gapX = [-14, -9, -3, 4, 12]
 gapX.forEach((x, i) => {
-  parts[`gapP${i}`] = p(box(3.0, 2.0, 3.0), [x, 1.2, -10], WALL)
-  parts[`gapT${i}`] = p(box(3.2, 0.12, 3.2), [x, 2.26, -10], WALL)
+  parts[`gapP${i}`] = prim(box(3.0, 2.0, 3.0), [x, 1.2, -10], WALL)
+  parts[`gapT${i}`] = prim(box(3.2, 0.12, 3.2), [x, 2.26, -10], WALL)
 })
 const gapStepH = [0.55, 1.1, 1.65]
 gapStepH.forEach((h, i) => {
-  parts[`gapS${i}`] = p(box(1.8, h, 1.0), [-14, 0.2 + h / 2, -7.4 - i * 1.1], WALL)
+  parts[`gapS${i}`] = prim(box(1.8, h, 1.0), [-14, 0.2 + h / 2, -7.4 - i * 1.1], WALL)
 })
 
 // ============================================================================
@@ -251,18 +233,18 @@ gapStepH.forEach((h, i) => {
 // ============================================================================
 const stepHeights = [0.3, 0.6, 0.9, 1.2, 1.5, 1.8]
 stepHeights.forEach((h, i) => {
-  parts[`jump${i}`] = p(box(2.4, h, 2.2), [17, 0.2 + h / 2, -12 + i * 4], WALL)
+  parts[`jump${i}`] = prim(box(2.4, h, 2.2), [17, 0.2 + h / 2, -12 + i * 4], WALL)
 })
 
 // ============================================================================
 // Center — Monkey bar (2.85m — a standing jump should just reach it) and a
 // couple of pallet stacks: warehouse dressing that doubles as low hops.
 // ============================================================================
-parts.mbPostA = p(box(0.22, 2.8, 0.22), [5, 1.6, -4], STEEL)
-parts.mbPostB = p(box(0.22, 2.8, 0.22), [11, 1.6, -4], STEEL)
-parts.mbBar = p(box(6.2, 0.14, 0.14), [8, 2.85, -4], LIP)
-parts.palletA = p(box(1.6, 0.9, 1.6), [4.6, 0.65, 2], WOOD)
-parts.palletB = p(box(1.6, 0.45, 1.6), [6.8, 0.425, 3.2], WOOD)
+parts.mbPostA = prim(box(0.22, 2.8, 0.22), [5, 1.6, -4], TONE.steel)
+parts.mbPostB = prim(box(0.22, 2.8, 0.22), [11, 1.6, -4], TONE.steel)
+parts.mbBar = prim(box(6.2, 0.14, 0.14), [8, 2.85, -4], TONE.lip)
+parts.palletA = prim(box(1.6, 0.9, 1.6), [4.6, 0.65, 2], TONE.plank)
+parts.palletB = prim(box(1.6, 0.45, 1.6), [6.8, 0.425, 3.2], TONE.plank)
 
 // ============================================================================
 // SW — Crouch bars. Clearance 1.6 then 1.3: standing (1.75) is blocked,
@@ -273,9 +255,9 @@ const crouchClear: Array<[number, number]> = [
   [1.3, 8],
 ]
 crouchClear.forEach(([c, z], i) => {
-  parts[`crouchRoof${i}`] = p(box(3.6, 0.2, 3.0), [-11, 0.2 + c + 0.1, z], WALL)
-  parts[`crouchPostA${i}`] = p(box(0.25, c, 0.25), [-12.4, 0.2 + c / 2, z], STEEL)
-  parts[`crouchPostB${i}`] = p(box(0.25, c, 0.25), [-9.6, 0.2 + c / 2, z], STEEL)
+  parts[`crouchRoof${i}`] = prim(box(3.6, 0.2, 3.0), [-11, 0.2 + c + 0.1, z], WALL)
+  parts[`crouchPostA${i}`] = prim(box(0.25, c, 0.25), [-12.4, 0.2 + c / 2, z], TONE.steel)
+  parts[`crouchPostB${i}`] = prim(box(0.25, c, 0.25), [-9.6, 0.2 + c / 2, z], TONE.steel)
 })
 
 // ============================================================================
@@ -287,18 +269,17 @@ crouchClear.forEach(([c, z], i) => {
 const RACK_H = 4.6
 const rackZ = [10.0, 12.8]
 rackZ.forEach((z, i) => {
-  parts[`rack${i}`] = p(box(16, RACK_H, 0.4), [11.5, 0.2 + RACK_H / 2, z], RACK)
-  parts[`rackRail${i}`] = p(box(16, 0.12, 0.28), [11.5, 0.2 + RACK_H + 0.06, z], LIP)
+  parts[`rack${i}`] = prim(box(16, RACK_H, 0.4), [11.5, 0.2 + RACK_H / 2, z], RACK)
+  parts[`rackRail${i}`] = prim(box(16, 0.12, 0.28), [11.5, 0.2 + RACK_H + 0.06, z], TONE.lip)
 })
-parts.rackShelfNLow = p(box(16, 0.15, 1.1), [11.5, 1.75, 9.35], WOOD)
-parts.rackShelfNHigh = p(box(16, 0.15, 1.1), [11.5, 3.35, 9.35], WOOD)
-parts.rackShelfSLow = p(box(16, 0.15, 1.1), [11.5, 1.75, 13.45], WOOD)
-parts.rackShelfSHigh = p(box(16, 0.15, 1.1), [11.5, 3.35, 13.45], WOOD)
+parts.rackShelfNLow = prim(box(16, 0.15, 1.1), [11.5, 1.75, 9.35], TONE.plank)
+parts.rackShelfNHigh = prim(box(16, 0.15, 1.1), [11.5, 3.35, 9.35], TONE.plank)
+parts.rackShelfSLow = prim(box(16, 0.15, 1.1), [11.5, 1.75, 13.45], TONE.plank)
+parts.rackShelfSHigh = prim(box(16, 0.15, 1.1), [11.5, 3.35, 13.45], TONE.plank)
 
 // Cargo on the shelves (a loaded rack reads real; the gaps between boxes
 // are also the shelf-hop landing spots) and a few banded floor stacks in
 // the corners the course doesn't use.
-const CARGO = 0xb0916b // cardboard tan, a shade off the pallets
 const shelfCargo: Array<[string, number, number, number, number]> = [
   // [name, x, shelf-top y, z, width]
   ['cargoNa', 5.5, 1.825, 9.35, 1.6],
@@ -312,11 +293,11 @@ const shelfCargo: Array<[string, number, number, number, number]> = [
   ['cargoSd', 16, 3.425, 13.45, 1.2],
 ]
 shelfCargo.forEach(([name, x, top, z, wdt]) => {
-  parts[name] = p(box(wdt, 0.85, 0.95), [x, top + 0.425, z], CARGO)
+  parts[name] = prim(box(wdt, 0.85, 0.95), [x, top + 0.425, z], TONE.cargo)
 })
-parts.stackNE = p(box(2.2, 1.3, 1.8), [19.8, 0.85, -13], CARGO)
-parts.stackNEtop = p(box(1.4, 0.8, 1.2), [19.6, 1.9, -12.9], WOOD)
-parts.stackSW = p(box(1.8, 1.1, 2.4), [-20, 0.75, 12.8], CARGO)
+parts.stackNE = prim(box(2.2, 1.3, 1.8), [19.8, 0.85, -13], TONE.cargo)
+parts.stackNEtop = prim(box(1.4, 0.8, 1.2), [19.6, 1.9, -12.9], TONE.plank)
+parts.stackSW = prim(box(1.8, 1.1, 2.4), [-20, 0.75, 12.8], TONE.cargo)
 
 // ============================================================================
 // Ceiling fans — the windmill's motor lesson, part of the building now: a
@@ -335,8 +316,8 @@ const FANS: Array<[string, number, number]> = [
   ['fanB', 7, 3],
 ]
 FANS.forEach(([f, fx, fz]) => {
-  parts[`${f}Mount`] = p(box(0.7, 0.12, 0.7), [fx, 11.14, fz], ROOF)
-  parts[`${f}Rod`] = p(cylinder(3.0, 0.09), [fx, 9.65, fz], STEEL)
+  parts[`${f}Mount`] = prim(box(0.7, 0.12, 0.7), [fx, 11.14, fz], TONE.roof)
+  parts[`${f}Rod`] = prim(cylinder(3.0, 0.09), [fx, 9.65, fz], TONE.steel)
   parts[`${f}Hub`] = {
     geometry: cylinder(0.5, 0.45),
     pos: [fx, FAN_HUB_Y, fz],
@@ -371,8 +352,8 @@ const DOOR = 0xc9c6bd // sectional panel face
 const DOOR_ALT = 0xbfbcb2 // alternating sections — the seam read
 const DOOR_S0_Y = 0.795 // bottom section center, closed (bottom at 0.22)
 const DOOR_TRAVEL = 4.7
-parts.doorTrackW = p(box(0.15, 9.6, 0.25), [-3.95, 5.0, 14.42], STEEL)
-parts.doorTrackE = p(box(0.15, 9.6, 0.25), [3.95, 5.0, 14.42], STEEL)
+parts.doorTrackW = prim(box(0.15, 9.6, 0.25), [-3.95, 5.0, 14.42], TONE.steel)
+parts.doorTrackE = prim(box(0.15, 9.6, 0.25), [3.95, 5.0, 14.42], TONE.steel)
 const doorSection = (y: number, color: number): PartDef => ({
   geometry: box(7.4, 1.15, 0.12),
   pos: [0, y, 14.45],
@@ -395,7 +376,7 @@ parts.doorWindow = {
   geometry: box(6.0, 0.5, 0.05),
   pos: [0, DOOR_S0_Y + 2.3, 14.36],
   density: 1,
-  color: GLASS,
+  color: TONE.glass,
 }
 // The yellow bumper is the door's GRAB RAIL and it carries the assembly's
 // real mass (~22 kg) on purpose: the grab beam's force scales with the
@@ -408,7 +389,7 @@ parts.doorBumper = {
   pos: [0, 0.285, 14.5],
   density: 133,
   friction: 0.6,
-  color: LIP,
+  color: TONE.lip,
 }
 
 const joints: Record<string, JointDef> = {

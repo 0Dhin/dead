@@ -2,16 +2,21 @@
 
 ## Add a thing (an entity)
 
-1. `mkdir content/<thing>` — sim in `entity.ts` (default-exports the def),
-   looks in `view.ts`, animation in `anim/*.view.ts`, audio beside them.
-   Trivial data things join a single-file category instead
-   (`content/props.ts` exports `defs` + `views`).
+1. `mkdir content/<category>/<thing>` — pick the category it belongs to
+   (`weapons/`, `creatures/`, `vehicles/`, `scenery/`), or add one. Sim in
+   `entity.ts` (default-exports the def), looks in `view.ts`, animation in
+   `anim/*.view.ts`, audio beside them. Trivial data things join a
+   single-file category instead (`content/props.ts` exports `defs` +
+   `views`). Code the category shares lives in its `kit.ts`, beside the
+   folders — never inside one of them (P1/P3).
 2. Register it — two lines in `site/manifest.sim.ts` (import + key), one
    more in `site/manifest.client.ts` if it has a view. Keys sorted.
 3. `npm run check` — it will fail with the new CONTENT value; paste it
    into `site/config.ts`. (That stamp is the hello door: a hub and client
    running different sim code refuse each other instead of drifting.)
 4. Green means all three: `npm test`, `npm run typecheck`, `npm run check`.
+   `site/test/registered.test.ts` is the enforcer on step 2 — it names any
+   folder with no manifest line, which nothing used to catch.
 5. Multiplayer needs nothing: the entity picks a lane by its def shape
    (docs/netcode.md, "what just works").
 
@@ -29,10 +34,30 @@ like any other.
 
 ## Change the world (the curated scene)
 
-`content/world/world.ts` spawns by def name through the SpawnSubmitter —
-the GROUND every mode plays on. Who is standing on it belongs to a game
-mode (below). The look lives in `content/world/environment.view.ts` (sky
-palette, lights); control hints in `help.view.ts`. Sim change → re-stamp.
+**Easiest: `npm run dev` → `/studio/world/`.** Drag a thing, or type its
+coordinates, then *save to layout.ts* — the tool writes the changed LINES and
+prints the CONTENT value to paste ([ADR 0056](decisions/0056-the-map-is-a-table-the-studio-edits.md)).
+It also draws what you cannot otherwise see about a change: the nav raster the
+horde walks (which re-derives the instant you let go of a drag), the boxes no
+body may spawn inside, and where a mode seeds.
+
+By hand it is `content/world/layout.ts` — a table of `{ def, pos, yaw?, params?,
+exclude?, note? }`, drained in order by `world.ts` through the SpawnSubmitter.
+Two rules the file states and `site/test/layout.test.ts` pins: **order is
+load-bearing** (two suites take the first match by def name, so the platform's
+opening guns precede the loot copies), and **one placement per line** (that is
+what lets the tool write back without a TypeScript parser).
+
+`exclude` is a closed shell's no-spawn box, RELATIVE to its `pos` so it moves
+with the building. Never re-type it anywhere else: `world.ts` derives the
+world-space boxes and hands them to whichever mode owns the population, which
+hands them to the Director as a spawn param. That replaced three hand-typed
+copies of the warehouse's footprint.
+
+Who is standing on the map belongs to a game mode (below). The look lives in
+`content/world/environment.view.ts` (sky palette, lights) and
+`mood.view.ts` (the mood table); control hints in `help.view.ts`.
+Sim change → re-stamp.
 
 ## Add a game mode
 

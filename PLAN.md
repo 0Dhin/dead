@@ -279,6 +279,40 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       into a replay that is still running. It no longer crashes (the per-frame
       draw is guarded on `busy`), but the wrap is not clean and a scrub started
       on the last tick can wedge. → `site/studio/shared/transport.ts`
+- [x] **The world tool, and the map as data** — DONE,
+      [ADR 0056](docs/decisions/0056-the-map-is-a-table-the-studio-edits.md).
+      `content/world/layout.ts` is the map; `/studio/world/` edits it and
+      writes it back. The warehouse footprint was hand-typed in five files
+      (two of them sim); it is derived now and travels to both population
+      authorities as a spawn param.
+      → [docs/studio.md](docs/studio.md), [docs/RECIPES.md](docs/RECIPES.md)
+- [x] **`content/scenery/`, and the studio reads the tree** — DONE,
+      [ADR 0057](docs/decisions/0057-a-thing-lives-in-a-category-and-the-studio-reads-the-tree.md).
+      Six buildings into a category with a `kit.ts`; the prim factory went from
+      six copies to one and nine duplicated colour literals to none. The model
+      bench's def grouping was a regex over names and is now derived from the
+      folder layout, shared with the world tool. `site/test/registered.test.ts`
+      is the enforcer the add-a-thing recipe's step 2 never had.
+- [ ] **`TONE.steel` and `TONE.steelDark` are two names for one role.**
+      `0x64707c` on the warehouse, car park and platform; `0x5c6670` on the
+      office and workshop; both were called `STEEL` in their own files, which
+      reads as drift rather than a decision. Collapsing them is a VISIBLE
+      change to three buildings, so it wants eyes rather than a refactor's side
+      effect (C2/C3). → `content/scenery/kit.ts`
+- [ ] **The warehouse's no-spawn box misses 1.70 m of its plaza-facing end.**
+      Found by the world tool's shell overlay, then measured: the office's box
+      covers its shell with ~0.8 m of margin; the warehouse's stops at z −22
+      while the building reaches −20.30, and over-reaches 6.85 m of open ground
+      behind itself. A spawn roll landing in that strip puts a body against the
+      north face. NOT fixed with the refactor, because widening it moves where
+      the horde arrives and that wants eyes (C2). `site/test/layout.test.ts`
+      pins the overhang as non-growing meanwhile.
+      → `content/world/layout.ts`, the `exclude` on the warehouse
+- [ ] **Anim and clip still forget the camera.** The world tool remembers an
+      arbitrary yaw/pitch/dist/target in its URL because a 150 m map is
+      unusable otherwise, and the model bench remembers a preset. The pattern
+      exists twice now; anim is the copy that would pay for itself, since a
+      weapon pose is judged from four specific angles (weapon-hold.md).
 - [ ] **Hold the studio's two guesses in a real hand.** `SWEEP_PX = 260` (how
       far a drag crosses a key field's whole range) and the 500 ms URL
       coalescing window are both measured-correct and unfelt. Also unfelt:

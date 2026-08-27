@@ -1,4 +1,5 @@
-import { box, defineEntity, qAxisAngle, type PartDef, type PrimGeom, type Q4, type V3 } from '@schizo/engine'
+import { box, defineEntity, qAxisAngle, type PartDef } from '@schizo/engine'
+import { TONE, prim } from '../kit'
 
 /**
  * THE CAR PARK — three playable levels west of the plaza: ground tarmac
@@ -45,19 +46,7 @@ const PARAPET = 1.0
 /** m — painted grip band on the deck edge. Flush plate, not a kerb. */
 const EDGE = 0.5
 
-const CONCRETE = 0x8d8a82
-const YELLOW = 0xd7b23a
-const STEEL = 0x64707c
 const PAINT = 0xc9c4b0
-
-const p = (geometry: PrimGeom, pos: V3, color: number, rot?: Q4): PartDef => ({
-  geometry,
-  pos,
-  rot,
-  fixed: true,
-  friction: 0.8,
-  color,
-})
 
 export const CARPARK_L1 = STORY
 export const CARPARK_L2 = STORY * 2
@@ -86,18 +75,18 @@ const placeRamp = (name: string, x: number, y0: number, z0: number, y1: number, 
   const cy = (y0 + y1) / 2 - (RAMP_T / 2) * RAMP_COS
   const cz = (z0 + z1) / 2 + sign * (RAMP_T / 2) * RAMP_SIN
   const rot = qAxisAngle([1, 0, 0], -sign * RAMP_ANGLE)
-  parts[name] = p(box(RAMP_W, RAMP_T, RAMP_LEN), [x, cy, cz], CONCRETE, rot)
+  parts[name] = prim(box(RAMP_W, RAMP_T, RAMP_LEN), [x, cy, cz], TONE.deck, rot)
   parts[name].surface = 'concrete'
   const curb = RAMP_W / 2 - 0.12
-  parts[`${name}L`] = p(box(0.18, 0.28, RAMP_LEN), [x - curb, cy + 0.2, cz], YELLOW, rot)
-  parts[`${name}R`] = p(box(0.18, 0.28, RAMP_LEN), [x + curb, cy + 0.2, cz], YELLOW, rot)
+  parts[`${name}L`] = prim(box(0.18, 0.28, RAMP_LEN), [x - curb, cy + 0.2, cz], TONE.lip, rot)
+  parts[`${name}R`] = prim(box(0.18, 0.28, RAMP_LEN), [x + curb, cy + 0.2, cz], TONE.lip, rot)
 }
 
 placeRamp('ramp01', ramp01X, 0, ramp01Z0, STORY, ramp01Z1)
 placeRamp('ramp12', ramp12X, STORY, ramp12Z0, STORY * 2, ramp12Z1)
 
 // Flat apron at grade so a truck can square up before the slope.
-parts.apron = p(box(RAMP_W, 0.08, APPROACH + 0.4), [ramp01X, 0.04, ramp01Z0 + 0.1], CONCRETE)
+parts.apron = prim(box(RAMP_W, 0.08, APPROACH + 0.4), [ramp01X, 0.04, ramp01Z0 + 0.1], TONE.deck)
 parts.apron.surface = 'concrete'
 
 // --- L1 split around the east ramp bay -----------------------------------
@@ -105,27 +94,27 @@ const L1_Y = STORY - SLAB / 2
 const BAY = RAMP_W + 0.3
 const eastBay0 = hx - BAY // 18.7
 // Main plate: everything west of the east ramp.
-parts.deck1W = p(box(eastBay0 - -hx, SLAB, DECK_Z), [(eastBay0 + -hx) / 2, L1_Y, 0], CONCRETE)
+parts.deck1W = prim(box(eastBay0 - -hx, SLAB, DECK_Z), [(eastBay0 + -hx) / 2, L1_Y, 0], TONE.deck)
 parts.deck1W.surface = 'concrete'
 // East landing: south of the ramp end (plus a 0.6 m overlap so the lip is a floor).
 const land1Z0 = ramp01Z1 - 0.6
-parts.deck1E = p(
+parts.deck1E = prim(
   box(BAY, SLAB, hz - land1Z0),
   [(eastBay0 + hx) / 2, L1_Y, (land1Z0 + hz) / 2],
-  CONCRETE,
+  TONE.deck,
 )
 parts.deck1E.surface = 'concrete'
 
 // --- L2 split around the west ramp bay -----------------------------------
 const L2_Y = STORY * 2 - SLAB / 2
 const westBay1 = -hx + BAY // -18.7
-parts.deck2E = p(box(hx - westBay1, SLAB, DECK_Z), [(westBay1 + hx) / 2, L2_Y, 0], CONCRETE)
+parts.deck2E = prim(box(hx - westBay1, SLAB, DECK_Z), [(westBay1 + hx) / 2, L2_Y, 0], TONE.deck)
 parts.deck2E.surface = 'concrete'
 const land2Z1 = ramp12Z1 + 0.6
-parts.deck2W = p(
+parts.deck2W = prim(
   box(BAY, SLAB, land2Z1 - -hz),
   [(-hx + westBay1) / 2, L2_Y, (-hz + land2Z1) / 2],
-  CONCRETE,
+  TONE.deck,
 )
 parts.deck2W.surface = 'concrete'
 
@@ -136,7 +125,7 @@ const colZ = [-15, -5, 5, 15]
 let ci = 0
 for (const x of colX) {
   for (const z of colZ) {
-    parts[`col${ci++}`] = p(box(COL, COL_H, COL), [x, COL_H / 2, z], STEEL)
+    parts[`col${ci++}`] = prim(box(COL, COL_H, COL), [x, COL_H / 2, z], TONE.steel)
   }
 }
 
@@ -146,33 +135,33 @@ for (const x of colX) {
 const paraT = 0.16
 const para1Y = STORY + PARAPET / 2
 const para2Y = STORY * 2 + PARAPET / 2
-parts.para1N = p(box(DECK_X - BAY, PARAPET, paraT), [-BAY / 2, para1Y, -(hz - paraT / 2)], CONCRETE)
-parts.para1S = p(box(DECK_X, PARAPET, paraT), [0, para1Y, hz - paraT / 2], CONCRETE)
-parts.para1W = p(box(paraT, PARAPET, DECK_Z), [-(hx - paraT / 2), para1Y, 0], CONCRETE)
-parts.para1E = p(box(paraT, PARAPET, DECK_Z), [hx - paraT / 2, para1Y, 0], CONCRETE)
-parts.para2N = p(box(DECK_X, PARAPET, paraT), [0, para2Y, -(hz - paraT / 2)], CONCRETE)
-parts.para2S = p(box(DECK_X - BAY, PARAPET, paraT), [BAY / 2, para2Y, hz - paraT / 2], CONCRETE)
-parts.para2E = p(box(paraT, PARAPET, DECK_Z), [hx - paraT / 2, para2Y, 0], CONCRETE)
-parts.para2W = p(box(paraT, PARAPET, DECK_Z), [-(hx - paraT / 2), para2Y, 0], CONCRETE)
+parts.para1N = prim(box(DECK_X - BAY, PARAPET, paraT), [-BAY / 2, para1Y, -(hz - paraT / 2)], TONE.deck)
+parts.para1S = prim(box(DECK_X, PARAPET, paraT), [0, para1Y, hz - paraT / 2], TONE.deck)
+parts.para1W = prim(box(paraT, PARAPET, DECK_Z), [-(hx - paraT / 2), para1Y, 0], TONE.deck)
+parts.para1E = prim(box(paraT, PARAPET, DECK_Z), [hx - paraT / 2, para1Y, 0], TONE.deck)
+parts.para2N = prim(box(DECK_X, PARAPET, paraT), [0, para2Y, -(hz - paraT / 2)], TONE.deck)
+parts.para2S = prim(box(DECK_X - BAY, PARAPET, paraT), [BAY / 2, para2Y, hz - paraT / 2], TONE.deck)
+parts.para2E = prim(box(paraT, PARAPET, DECK_Z), [hx - paraT / 2, para2Y, 0], TONE.deck)
+parts.para2W = prim(box(paraT, PARAPET, DECK_Z), [-(hx - paraT / 2), para2Y, 0], TONE.deck)
 
 // Safety-yellow edge paint — flush plates, the warehouse lip rule.
 const paintY1 = STORY + 0.01
 const paintY2 = STORY * 2 + 0.01
 const coreZ = DECK_Z - EDGE * 2
-parts.edge1N = p(box(DECK_X - BAY, 0.02, EDGE), [-BAY / 2, paintY1, -(hz - EDGE / 2)], YELLOW)
-parts.edge1S = p(box(DECK_X, 0.02, EDGE), [0, paintY1, hz - EDGE / 2], YELLOW)
-parts.edge1W = p(box(EDGE, 0.02, coreZ), [-(hx - EDGE / 2), paintY1, 0], YELLOW)
-parts.edge1E = p(box(EDGE, 0.02, coreZ), [hx - EDGE / 2, paintY1, 0], YELLOW)
-parts.edge2N = p(box(DECK_X, 0.02, EDGE), [0, paintY2, -(hz - EDGE / 2)], YELLOW)
-parts.edge2S = p(box(DECK_X - BAY, 0.02, EDGE), [BAY / 2, paintY2, hz - EDGE / 2], YELLOW)
-parts.edge2W = p(box(EDGE, 0.02, coreZ), [-(hx - EDGE / 2), paintY2, 0], YELLOW)
-parts.edge2E = p(box(EDGE, 0.02, coreZ), [hx - EDGE / 2, paintY2, 0], YELLOW)
+parts.edge1N = prim(box(DECK_X - BAY, 0.02, EDGE), [-BAY / 2, paintY1, -(hz - EDGE / 2)], TONE.lip)
+parts.edge1S = prim(box(DECK_X, 0.02, EDGE), [0, paintY1, hz - EDGE / 2], TONE.lip)
+parts.edge1W = prim(box(EDGE, 0.02, coreZ), [-(hx - EDGE / 2), paintY1, 0], TONE.lip)
+parts.edge1E = prim(box(EDGE, 0.02, coreZ), [hx - EDGE / 2, paintY1, 0], TONE.lip)
+parts.edge2N = prim(box(DECK_X, 0.02, EDGE), [0, paintY2, -(hz - EDGE / 2)], TONE.lip)
+parts.edge2S = prim(box(DECK_X - BAY, 0.02, EDGE), [BAY / 2, paintY2, hz - EDGE / 2], TONE.lip)
+parts.edge2W = prim(box(EDGE, 0.02, coreZ), [-(hx - EDGE / 2), paintY2, 0], TONE.lip)
+parts.edge2E = prim(box(EDGE, 0.02, coreZ), [hx - EDGE / 2, paintY2, 0], TONE.lip)
 
 // Stall marks on the interior plate (away from both ramp bays).
 const stallZ = [-12, -4, 4, 12]
 stallZ.forEach((z, i) => {
-  parts[`bayLine1_${i}`] = p(box(0.08, 0.02, 5), [-6, paintY1, z], PAINT)
-  parts[`bayLine2_${i}`] = p(box(0.08, 0.02, 5), [6, paintY2, z], PAINT)
+  parts[`bayLine1_${i}`] = prim(box(0.08, 0.02, 5), [-6, paintY1, z], PAINT)
+  parts[`bayLine2_${i}`] = prim(box(0.08, 0.02, 5), [6, paintY2, z], PAINT)
 })
 
 export default defineEntity({ parts })

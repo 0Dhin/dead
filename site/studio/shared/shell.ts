@@ -23,8 +23,8 @@ import { crumb, hint } from './chrome'
  * its viewport runs to the bottom of the window.
  *
  * A tool declares its CONTENT; it never declares its layout. That is the whole
- * DRY claim, and it is what keeps three tools that look alike from drifting
- * into three tools that merely resemble each other.
+ * DRY claim, and it is what keeps four tools that look alike from drifting
+ * into four tools that merely resemble each other.
  *
  * Nothing in `chrome.ts` changed to make this work. `button`, `pick`,
  * `filterField`, `readout`, `timeline`, `transport`, `tag` and `hint` are the

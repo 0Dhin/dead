@@ -1,4 +1,5 @@
 import { BODY, dCos, dSin, qIdent, type SpawnSubmitter } from '@schizo/engine'
+import { inShell, type Shell } from '../world/layout'
 import type { HordeSpawnParams } from '../creatures/kit'
 
 /**
@@ -34,9 +35,16 @@ import type { HordeSpawnParams } from '../creatures/kit'
  *  or rings for the eye to lock onto. */
 const GOLDEN = 2.399963229728653
 
-/** m — the field starts past every curated spawn, so the fresh-spawn circle at
- *  the plaza is never inside a pack's smell range on tick one. */
-const R_IN = 26
+/**
+ * m — the field starts past every curated spawn, so the fresh-spawn circle at
+ * the plaza is never inside a pack's smell range on tick one.
+ *
+ * EXPORTED for the same reason `CURATED_COUNT` is: the studio's world tool
+ * draws this field over the map, and a dev tool that re-typed the radius would
+ * be drawing a picture of a number rather than of the field. One definition,
+ * or the picture lies the first time the tuning moves.
+ */
+export const R_IN = 26
 
 /** Zombies per huddle. Seven reads as "a group" at a glance — enough to have a
  *  shape from across the plaza, few enough that one pack is a fight you can
@@ -46,7 +54,7 @@ const PACK_SIZE = 7
 /** m — huddle radius. Seven inside 3.5 m sit ~2.3 m apart: shoulder to
  *  shoulder for a crowd this size, and still clear of CROWD_RADIUS 0.9, so a
  *  pack stands there instead of shoving itself apart on the first tick. */
-const PACK_SPREAD = 3.5
+export const PACK_SPREAD = 3.5
 
 /**
  * The ring population the 58 m base was tuned against — and a FIXED number
@@ -69,8 +77,11 @@ const PACK_SPREAD = 3.5
  * field it replaced. Read a `?horde` sweep as "this many bodies in THIS
  * arrangement", and do not subtract two sizes and call the difference
  * per-body cost.
+ *
+ * Exported alongside `R_IN` and `PACK_SPREAD`, so the world tool's overlay
+ * computes the same √n outer radius this file does rather than a copy of it.
  */
-const DENSITY_REF = 170
+export const DENSITY_REF = 170
 
 /** The curated pack — the characters, hand-placed. Thirty of them, spread so
  *  the map never feels empty but the fresh-spawn circle starts just outside
@@ -129,6 +140,22 @@ export const CURATED_COUNT = PACK.length
 const fr = (n: number): number => n - Math.floor(n)
 
 /**
+ * m — the outer edge of the field, for `rest` procedurally-placed bodies.
+ *
+ * A function rather than an expression inline below, because the studio's
+ * world tool draws this circle: the radius grows as √n so that a bigger horde
+ * is a bigger world rather than a denser one, and an overlay that re-derived
+ * that relationship by hand would be one refactor away from drawing a field
+ * the mode does not place.
+ *
+ * `Math.sqrt` is legal here and everywhere in this file — D1 bans the
+ * transcendentals whose results differ across platforms (`sin`, `pow`, `exp`),
+ * and `sqrt` is IEEE-exact by the standard, which is why the determinism guard
+ * does not list it.
+ */
+export const fieldRadius = (rest: number): number => 58 * Math.sqrt(Math.max(1, rest) / DENSITY_REF)
+
+/**
  * Place `total` bodies and spawn NO Director.
  *
  * `total` is the literal count walking the map, curated pack included — the
@@ -136,7 +163,7 @@ const fr = (n: number): number => n - Math.floor(n)
  * against. That is the whole difference from `survival`, where the same
  * argument is a ceiling the wave quota never reaches.
  */
-export function seedSandbox(s: SpawnSubmitter, total: number): void {
+export function seedSandbox(s: SpawnSubmitter, total: number, shells: readonly Shell[] = []): void {
   // EVERY BODY CARRIES `band`, and a field without it is not a field.
   // A zombie derives its own retirement radius from the population it was
   // placed for (`hordeBand`, content/creatures/kit.ts); with no `band` it
@@ -173,7 +200,7 @@ export function seedSandbox(s: SpawnSubmitter, total: number): void {
   // rather than a denser one: area goes as r², so radius goes as √n. A sweep
   // then changes how MANY there are without silently changing how PACKED they
   // are — which would confound the measurement the sweep exists to take.
-  const R_OUT = 58 * Math.sqrt(Math.max(1, rest) / DENSITY_REF)
+  const R_OUT = fieldRadius(rest)
   // Centres keep a pack's width clear of R_IN, so no MEMBER lands inside it.
   const C_IN = R_IN + PACK_SPREAD
   const C_OUT = Math.max(C_IN, R_OUT - PACK_SPREAD)
@@ -196,7 +223,11 @@ export function seedSandbox(s: SpawnSubmitter, total: number): void {
       const ma = (g * 3 + k) * GOLDEN
       const x = cx + dCos(ma) * mr
       const z = cz + dSin(ma) * mr
-      if (x > -22 && x < 22 && z > -62 && z < -22) continue // the warehouse block
+      // The map's closed shells, handed over by the world rather than
+      // re-typed here. This line used to be the warehouse's box written out by
+      // hand — a third copy of four numbers that had no way to notice the
+      // building move. See `content/world/layout.ts`.
+      if (inShell(shells, x, z)) continue
       const height = 0.9 + 0.22 * fr(n * 0.618033988749895)
       const girth = 0.9 + 0.32 * fr(n * 0.754877666246693)
       const arm = 1 + 0.14 * fr(n * 0.569840290998053)

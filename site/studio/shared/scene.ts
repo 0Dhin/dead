@@ -328,34 +328,186 @@ export const bootView = async (opts: EnvOpts = {}): Promise<Awaited<ReturnType<t
  * A studio camera has one job the game camera cannot do: stay where you put
  * it while the subject thrashes around.
  */
+/**
+ * How near a plan view gets to being orthographic, in degrees of field.
+ *
+ * A TRUE ortho view would mean swapping `View.camera`, and `makeView` bakes
+ * one `PerspectiveCamera` into the render pass at boot — so a second camera
+ * means rebuilding the post graph, which is a lot of machinery for a viewing
+ * angle. A long lens from far away is the photographer's answer to the same
+ * problem and it is one number: at 24° the convergence across a 60 m span is
+ * small enough that two walls the same length measure the same on screen,
+ * which is all a plan view is for.
+ */
+const PLAN_FOV = 24
+
+/** The default field, restored when a plan view is left. `makeView`'s own. */
+const WIDE_FOV = 75
+
+/** rad — how far up a plan view tips the camera. Not exactly π/2: straight
+ *  down degenerates the yaw (every heading looks the same) and the eye loses
+ *  which way is north between one glance and the next. A few degrees off
+ *  vertical keeps the building faces just readable. */
+const PLAN_PITCH = 1.44
+
 export class Orbit {
   yaw = 0.7
   pitch = 0.32
   dist = 5.2
   readonly target = new THREE.Vector3(0, 0.9, 0)
   follow = true
+  /**
+   * How far out the wheel may pull, in metres.
+   *
+   * 24 is right for a tool framing ONE character and hopeless for one framing
+   * a map: the plaza's buildings span 140 m, so the world tool raises it. Kept
+   * a property rather than a constructor argument because the three older
+   * tools never think about it.
+   */
+  maxDist = 24
+  /**
+   * Whether a drag may MOVE the target as well as turn around it.
+   *
+   * Off by default, and that is deliberate rather than shy. An orbit around a
+   * fixed point is exactly right when the subject is one character and the
+   * question is what it looks like from over there. It is useless on a map,
+   * where most of what you want to look at is somewhere the target is not.
+   *
+   * Middle-drag, or shift with the left button — the two gestures every
+   * viewport in the industry already uses for this.
+   */
+  panEnabled = false
   private dragging = false
+  private panning = false
 
   // `canvas` is not `private`: it is only ever used to hang these listeners,
   // so a field would be an unread property (and is, under noUnusedLocals).
   constructor(canvas: HTMLCanvasElement, private camera: THREE.Camera) {
     canvas.addEventListener('pointerdown', (e) => {
       this.dragging = true
+      this.panning = this.panEnabled && (e.button === 1 || e.shiftKey)
       canvas.setPointerCapture(e.pointerId)
     })
     canvas.addEventListener('pointerup', (e) => {
       this.dragging = false
+      this.panning = false
       canvas.releasePointerCapture(e.pointerId)
     })
     canvas.addEventListener('pointermove', (e) => {
       if (!this.dragging) return
+      if (this.panning) {
+        this.pan(e.movementX, e.movementY)
+        return
+      }
       this.yaw -= e.movementX * 0.006
-      this.pitch = Math.max(-1.2, Math.min(1.35, this.pitch - e.movementY * 0.005))
+      this.pitch = Math.max(-1.2, Math.min(1.5, this.pitch - e.movementY * 0.005))
     })
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault()
-      this.dist = Math.max(1.2, Math.min(24, this.dist * (1 + Math.sign(e.deltaY) * 0.12)))
+      this.dist = Math.max(1.2, Math.min(this.maxDist, this.dist * (1 + Math.sign(e.deltaY) * 0.12)))
     }, { passive: false })
+  }
+
+  /**
+   * Let go of a drag this orbit should never have started.
+   *
+   * The canvas has ONE pointer stream and two consumers: this, and whatever
+   * gizmo or picker a tool has laid over the scene. Listeners fire in
+   * registration order and this one is registered first (it is built at boot),
+   * so it has already claimed a press by the time a tool decides the press was
+   * on a handle. Rather than teach the orbit about handles — which would make
+   * a viewport control know about a tool's furniture — the tool tells it to
+   * let go.
+   */
+  release(): void {
+    this.dragging = false
+    this.panning = false
+  }
+
+  /**
+   * Slide the target across the ground, in the camera's own screen plane.
+   *
+   * Scaled by DISTANCE, which is the part that is easy to leave out and
+   * immediately obvious when you do: a fixed metres-per-pixel that feels right
+   * pulled all the way out crawls when you are down among the crates. The
+   * factor is roughly "one screen height moves one view width", which is what
+   * makes a drag feel like dragging the ground itself rather than nudging a
+   * camera.
+   */
+  private pan(dx: number, dy: number): void {
+    // Panning is a deliberate choice of where to look, so it takes the camera
+    // off any subject it was following — otherwise the next frame drags it
+    // straight back and the gesture appears to do nothing.
+    this.follow = false
+    const k = this.dist * 0.0022
+    const cy = Math.cos(this.yaw)
+    const sy = Math.sin(this.yaw)
+    // Screen-right in the ground plane, then screen-up projected onto it. In a
+    // plan view "up the screen" IS a ground direction, which is why this uses
+    // the ground projection rather than the camera's own up vector.
+    this.target.x -= (dx * cy - dy * sy) * k
+    this.target.z -= (-dx * sy - dy * cy) * k
+  }
+
+  /**
+   * Look straight down through a long lens — the level editor's plan view.
+   *
+   * Writes `pitch` and the camera's field of view together, because neither
+   * alone is the thing: a steep perspective view of a map splays the buildings
+   * outward from the centre of the screen, and a narrow field at a shallow
+   * angle is just a zoom.
+   */
+  set plan(on: boolean) {
+    if (on === this.planning) return
+    this.planning = on
+    // Remember the angle we came from, so the toggle is a round trip. Without
+    // this, `G` twice left the camera looking straight down through a wide
+    // lens — a valid view, and not the one anybody asked to come back to.
+    if (on) {
+      this.wasPitch = this.pitch
+      this.pitch = PLAN_PITCH
+    } else {
+      this.pitch = this.wasPitch
+    }
+    if (this.camera instanceof THREE.PerspectiveCamera) {
+      this.camera.fov = on ? PLAN_FOV : WIDE_FOV
+      this.camera.updateProjectionMatrix()
+      // …AND MOVE THE CAMERA TO MATCH, which is the half that is easy to miss
+      // and immediately wrong without: narrowing the lens from 75° to 24° at a
+      // fixed distance is a 3.6× zoom, so toggling plan view landed on a tight
+      // crop of whatever was under the cursor rather than on a plan of the map.
+      // Scaling the distance by the ratio of the half-angle tangents keeps the
+      // ground COVERAGE the same, so the toggle changes the projection and
+      // nothing else.
+      const rad = (d: number): number => (d * Math.PI) / 360
+      const k = Math.tan(rad(WIDE_FOV)) / Math.tan(rad(PLAN_FOV))
+      this.dist = Math.max(1.2, Math.min(this.maxDist, on ? this.dist * k : this.dist / k))
+    }
+  }
+
+  get plan(): boolean {
+    return this.planning
+  }
+
+  private planning = false
+  /** The pitch before the plan view took it. */
+  private wasPitch = 0.32
+
+  /**
+   * Put a box on screen: centre the target on it and pull back far enough to
+   * see all of it.
+   *
+   * `1.6` is headroom — framing a thing exactly to the edges of the viewport
+   * makes it impossible to see what it is NEXT to, which on a map is most of
+   * the question being asked.
+   */
+  frame(box: THREE.Box3): void {
+    if (box.isEmpty()) return
+    const size = new THREE.Vector3()
+    box.getSize(size)
+    box.getCenter(this.target)
+    this.follow = false
+    this.dist = Math.max(2.5, Math.min(this.maxDist, Math.max(size.x, size.y, size.z) * 1.6))
   }
 
   /** Ease toward a world point — only when following. */

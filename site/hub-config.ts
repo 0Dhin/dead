@@ -49,7 +49,7 @@ export function matchHubConfig(over: {
     // than the 10 m deck; 3.4 seats a full lobby on it without anybody landing
     // on a gun (they are staged at radius ~1.8) or over the edge (the deck
     // reaches 5.0, and a pawn is ~0.32 wide). Golden-angle strides so two
-    // joins in a row are never the same spot. See content/platform/entity.ts
+    // joins in a row are never the same spot. See content/scenery/platform/entity.ts
     // for why y is 5.
     spawnPoint: (id: number): [number, number, number] => {
       const angle = (id * 2.399963) % (Math.PI * 2)

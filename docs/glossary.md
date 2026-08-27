@@ -19,6 +19,19 @@ grouped, not alphabetized, so related ideas sit together.
   is a MODE of the doll" below. Three axes, one overloaded word: this one is
   the rules, that one is the controls, the third is the body. In prose, write
   *game mode* for this one.
+- **Category** — a folder directly under `content/` holding related things and
+  the `kit.ts` they share: `weapons/`, `creatures/`, `vehicles/`, `scenery/`.
+  Every entity folder lives in one ([ADR 0057](decisions/0057-a-thing-lives-in-a-category-and-the-studio-reads-the-tree.md));
+  `pawn/` is the one deliberate exception, being the player rather than one of
+  a kind. P1 stops the folders importing each other, so the kit is the only
+  place two of them may share code. `site/test/registered.test.ts` pins both
+  halves.
+- **Placement** — one line of `content/world/layout.ts`: a def name, a
+  position, an optional yaw, spawn params, a `note`, and — for a closed shell —
+  the `exclude` box no body may spawn inside, held RELATIVE to the position so
+  it moves with the building. The map is a table of these
+  ([ADR 0056](decisions/0056-the-map-is-a-table-the-studio-edits.md)), and
+  `/studio/world/` edits it.
 - **Entity** — the unit of everything in the world: a prim assembly + optional
   script. Players, crates, cars, weapons, the ground, ragdolls are all entities.
   Defined with `defineEntity(...)` in `content/`.

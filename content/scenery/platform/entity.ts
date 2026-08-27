@@ -1,4 +1,5 @@
-import { box, defineEntity, type PartDef, type PrimGeom, type V3 } from '@schizo/engine'
+import { box, defineEntity, type PartDef } from '@schizo/engine'
+import { TONE, prim } from '../kit'
 
 /**
  * THE PLATFORM — the raised concrete stand the game starts on, and where the
@@ -76,7 +77,7 @@ import { box, defineEntity, type PartDef, type PrimGeom, type V3 } from '@schizo
  * drop, which is a landing rather than an event.
  *
  * Look: a poured slab on steel legs, with the plaza's own materials. The
- * outer 0.5 m of the deck is SAFETY YELLOW because it is a grip — the
+ * outer 0.5 m of the deck is SAFETY TONE.lip because it is a grip — the
  * warehouse's one readability rule ("an invisible lip breaks the course"),
  * and here the lip IS the route home. It is painted as four flush bands
  * rather than a raised kerb so nothing stands proud of the surface you
@@ -117,19 +118,6 @@ const STOOP_D = 1.2
  *  because it is the same thing — the lip your hands actually find. */
 const STOOP_CAP = 0.3
 
-const CONCRETE = 0x8d8a82 // poured deck — a shade cooler than the warehouse floor
-const YELLOW = 0xd7b23a // safety yellow: the grip edge, same rule as the warehouse's lips
-const STEEL = 0x64707c // blue-grey legs, the warehouse's structure colour
-
-/** Fixed platform prim: high-friction static geometry, like the warehouse. */
-const p = (geometry: PrimGeom, pos: V3, color: number): PartDef => ({
-  geometry,
-  pos,
-  fixed: true,
-  friction: 0.8,
-  color,
-})
-
 const H = DECK / 2
 const SLAB_Y = DECK_TOP - SLAB / 2
 const CORE = DECK - EDGE * 2 // the unpainted middle of the deck
@@ -139,12 +127,12 @@ const parts: Record<string, PartDef> = {}
 // The deck, in five flush pieces that tile the 10 × 10 exactly: one concrete
 // core and four painted bands. Tiled rather than overlaid — coincident faces
 // z-fight, and a band laid ON the slab would be a kerb to trip the mantle.
-parts.deck = p(box(CORE, SLAB, CORE), [0, SLAB_Y, 0], CONCRETE)
+parts.deck = prim(box(CORE, SLAB, CORE), [0, SLAB_Y, 0], TONE.deck)
 parts.deck.surface = 'concrete' // schizo ADR 0021: the surface tag drives contact effects
-parts.edgeN = p(box(DECK, SLAB, EDGE), [0, SLAB_Y, -(H - EDGE / 2)], YELLOW)
-parts.edgeS = p(box(DECK, SLAB, EDGE), [0, SLAB_Y, H - EDGE / 2], YELLOW)
-parts.edgeW = p(box(EDGE, SLAB, CORE), [-(H - EDGE / 2), SLAB_Y, 0], YELLOW)
-parts.edgeE = p(box(EDGE, SLAB, CORE), [H - EDGE / 2, SLAB_Y, 0], YELLOW)
+parts.edgeN = prim(box(DECK, SLAB, EDGE), [0, SLAB_Y, -(H - EDGE / 2)], TONE.lip)
+parts.edgeS = prim(box(DECK, SLAB, EDGE), [0, SLAB_Y, H - EDGE / 2], TONE.lip)
+parts.edgeW = prim(box(EDGE, SLAB, CORE), [-(H - EDGE / 2), SLAB_Y, 0], TONE.lip)
+parts.edgeE = prim(box(EDGE, SLAB, CORE), [H - EDGE / 2, SLAB_Y, 0], TONE.lip)
 
 // Eight legs: four corners and four mid-spans. The CENTRE is deliberately
 // empty — that is the cell the pawn's own flow-field goal lands in while it
@@ -162,7 +150,7 @@ for (const [i, [x, z]] of (
     [LEG_OFF, LEG_OFF],
   ] as Array<[number, number]>
 ).entries()) {
-  parts[`leg${i}`] = p(box(LEG, LEG_H, LEG), [x, LEG_H / 2, z], STEEL)
+  parts[`leg${i}`] = prim(box(LEG, LEG_H, LEG), [x, LEG_H / 2, z], TONE.steel)
 }
 
 // THE STOOP — a solid pier against the south face (+Z), ground to deck, in
@@ -173,8 +161,8 @@ for (const [i, [x, z]] of (
 // starts and the cap covers the shaft entirely, so the ledge probe can never
 // find an intermediate top and hang you under the deck.
 const STOOP_Z = H + STOOP_D / 2 // just outside the slab edge, flush against it
-parts.stoop = p(box(STOOP_W, DECK_TOP - STOOP_CAP, STOOP_D), [0, (DECK_TOP - STOOP_CAP) / 2, STOOP_Z], CONCRETE)
-parts.stoopCap = p(box(STOOP_W, STOOP_CAP, STOOP_D), [0, DECK_TOP - STOOP_CAP / 2, STOOP_Z], YELLOW)
+parts.stoop = prim(box(STOOP_W, DECK_TOP - STOOP_CAP, STOOP_D), [0, (DECK_TOP - STOOP_CAP) / 2, STOOP_Z], TONE.deck)
+parts.stoopCap = prim(box(STOOP_W, STOOP_CAP, STOOP_D), [0, DECK_TOP - STOOP_CAP / 2, STOOP_Z], TONE.lip)
 parts.stoopCap.surface = 'concrete'
 
 /** Where the deck's walking surface is, for anything that stages something on

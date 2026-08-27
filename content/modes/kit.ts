@@ -1,4 +1,5 @@
 import type { SpawnSubmitter } from '@schizo/engine'
+import type { Shell } from '../world/layout'
 import { seedSandbox } from './sandbox'
 import { seedSurvival } from './survival'
 
@@ -63,15 +64,22 @@ export const DEFAULT_MODE: ModeId = 'survival'
 export const HORDE_DEFAULT = 100
 
 /**
- * A mode is one function. It gets the world's submitter and a resolved body
- * count, and it spawns whatever owns the population — a director, a field, or
- * (later) a generator and the things that besiege it.
+ * A mode is one function. It gets the world's submitter, a resolved body count
+ * and the map's no-spawn boxes, and it spawns whatever owns the population — a
+ * director, a field, or (later) a generator and the things that besiege it.
  *
  * `total` arrives already defaulted and rounded so neither mode repeats the
  * arithmetic, and so `?horde=0` means the same thing in both.
+ *
+ * `shells` arrives because a mode may not go and LOOK. Where the buildings are
+ * is the world's fact (`content/world/layout.ts`), and a mode that imported the
+ * layout to find out would be a mode with an opinion about the map — which is
+ * the half of ADR 0042's split that is not a mode's to have. It used to be
+ * worse than an opinion: both authorities carried a hand-typed copy of the
+ * warehouse's box, and nothing anywhere could notice the warehouse moving.
  */
 export interface GameMode {
-  seed(s: SpawnSubmitter, total: number): void
+  seed(s: SpawnSubmitter, total: number, shells: readonly Shell[]): void
 }
 
 export const MODES: Record<ModeId, GameMode> = {
@@ -98,10 +106,21 @@ export const modeOf = (v: unknown): ModeId => (isModeId(v) ? v : DEFAULT_MODE)
  * `?? DEFAULT_MODE` itself would be a second copy of the rule, and the second
  * copy is the one that disagrees later.
  */
-export const seedMode = (s: SpawnSubmitter, mode?: ModeId, horde?: number): void => {
+export const seedMode = (
+  s: SpawnSubmitter,
+  mode?: ModeId,
+  horde?: number,
+  shells: readonly Shell[] = [],
+): void => {
   // Through `modeOf`, not a bare `??`. The type says this is a `ModeId`, but
   // the value reaches here from a URL and a save file by way of the site, and
   // the rule this module states is that an unknown mode plays the default
   // rather than throwing. `MODES[bad]` would be `undefined.seed(...)`.
-  MODES[modeOf(mode)].seed(s, Math.max(0, Math.round(horde ?? HORDE_DEFAULT)))
+  // `shells` defaults to none rather than being required, so a test that
+  // stands a mode up on bare ground still can. A world that HAS closed shells
+  // and forgets to pass them spawns bodies inside its buildings, which is
+  // exactly what `site/test/modes.test.ts` looks for through the real
+  // bootstrap — the default is a convenience for synthetic callers, not a
+  // licence for the real one.
+  MODES[modeOf(mode)].seed(s, Math.max(0, Math.round(horde ?? HORDE_DEFAULT)), shells)
 }

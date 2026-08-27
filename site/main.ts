@@ -302,7 +302,7 @@ void createSchizoApp({
   // `identity` assigns the outfit colors locally in solo; in a match the hub
   // owns it and this mirrors what the hub would have picked.
   // `spawnPos` puts the solo pawn over THE PLATFORM's deck
-  // (content/platform/entity.ts, placed by content/world/world.ts) — the game
+  // (content/scenery/platform/entity.ts, placed by content/world/world.ts) — the game
   // starts a storey up, out of the horde's reach, with the two guns beside
   // you. site/server.ts's `spawnPoint` is the match half of the same call and
   // the two must agree; y 5 is the number that makes them safe for every

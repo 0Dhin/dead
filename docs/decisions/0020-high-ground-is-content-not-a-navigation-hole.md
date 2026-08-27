@@ -41,7 +41,7 @@ so the reach ceiling is a designed affordance with a documented consequence,
 not an oversight the platform is exploiting.
 
 So: **height is a thing content may grant, and the platform grants it
-deliberately.** `content/platform/` is a sealed perch — 3.0 m of deck on
+deliberately.** `content/scenery/platform/` is a sealed perch — 3.0 m of deck on
 eight legs, no stair, no ramp — and the arithmetic that seals it is written
 where the number lives: a swipe connects within `SWIPE_LIFT` 2.0 m of
 centre-to-centre, so the deck is out of reach when

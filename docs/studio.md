@@ -18,6 +18,7 @@ Dev only, and never in the build: nothing in the game entry reaches
 | [`/studio/anim/`](../site/studio/anim/) | *What does this scenario actually look like?* Any scenario from `@schizo/stage` — the same harness the goldens drive — scrubbed tick by tick through the real renderer. Gait, climbs, get-ups, weapon holds, first person, emotes. |
 | [`/studio/clip/`](../site/studio/clip/) | *What did the animator actually make, and did the retarget keep it?* The baked animation bank on its own skeleton, raw on the left and commanded-onto-the-doll on the right, side by side. |
 | [`/studio/model/`](../site/studio/model/) | *What IS this thing, and do its representations agree?* One def, alone, at rest — the drawn prims against the colliders the sim can hit, with counts, bounds, mass and a facts API. |
+| [`/studio/world/`](../site/studio/world/) | *Where does everything go, and does the map still work?* The shipped map, editable — move things, place things, change their spawn params — over six overlays that all existed and could never be drawn together: the nav raster, the colliders, the closed shells, a mode's seed rings. Writes back to `content/world/layout.ts`. |
 
 The look and the chrome are one system, decided in
 [ADR 0055](decisions/0055-the-studio-wears-the-games-ink.md): **the studio
@@ -70,6 +71,7 @@ they decide whether an answer is worth anything:
 | `/studio/anim/` | `scenario` `t` `filter` `speed` `loop` `follow` `avatars` |
 | `/studio/clip/` | `clip` `f` `filter` `speed` `loop` `root` `rest` |
 | `/studio/model/` | `def` `view` `filter` `prims` `collider` `sockets` `cones` `sizes` `skin` |
+| `/studio/world/` | `sel` `filter` `flow` `col` `shells` `seed` `plan` `snap` `pop` `horde` `look` `mood` `tod` `yaw` `pitch` `dist` `tx` `ty` `tz` |
 
 Each tool reads exactly what it writes, so a URL copied out of the address bar
 reopens the same state. `?scenario=rifle%20hold&t=300` names a frame precisely
@@ -78,7 +80,7 @@ enough to put in an ADR.
 ### Every tool exposes `globalThis.studio`, tagged with which one
 
 ```js
-studio.tool                       // 'anim' | 'clip' | 'model'
+studio.tool                       // 'anim' | 'clip' | 'model' | 'world'
 ```
 
 | Tool | What hangs off it |
@@ -86,6 +88,11 @@ studio.tool                       // 'anim' | 'clip' | 'model'
 | anim | `transport` — and `transport.stage` is the whole `Stage` (`world`, `rig`, `pools`, `stepTo`, `draw`). Plus `orbit`, `view` |
 | clip | `bank`, `skel`, `doll`, `orbit`, `view` |
 | model | `facts()`, `checks()`, `bench`, `load(def)`, `orbit`, `view` |
+| world | `layout`, `selected`, `select(i)`, `move(pos, yaw?)`, `changes()`, `source()`, `save()`, `stage`, `orbit`, `view` |
+
+⚠ **`studio.move` is the whole gesture; `studio.stage.commit` is not.** The
+stage method moves the world and nothing else — the selection outline, the
+shell overlay and the change list all stay where they were. Reach for `move`.
 
 The model tool's two are the ones worth reaching for first:
 
@@ -114,6 +121,7 @@ and placement.
 
 | The question | Where |
 |---|---|
+| Where does this go, and what does moving it break? | world |
 | Does this motion read right? | anim, and then your eyes |
 | Is this pose what the animator made? | clip — raw beside retargeted |
 | Where is this socket / how big is this / do the colliders match the model? | model, `facts()` |
@@ -198,6 +206,14 @@ site/studio/
 │   ├── index.html        a mount point: <div id="app"> and a module script
 │   ├── main.ts           scenario choice, the readout fields, first person
 │   └── keys.ts           the get-up key editor
+├── world/
+│   ├── index.html        a mount point
+│   ├── main.ts           the shell, the inspector, the change list, the look
+│   ├── stage.ts          the REAL bootstrap in a real world; commit = despawn+respawn
+│   ├── select.ts         raycast pick (the SIM's ray, not three's), the outline
+│   ├── gizmo.ts          translate + yaw, in ink rather than in colour
+│   ├── layers.ts         shells and seed rings; flow/colliders are the framework's
+│   └── emit.ts           a placement as one LINE, and what changed
 ├── model/
 │   ├── index.html        a mount point
 │   ├── main.ts           subject choice, the layers, the camera angles
@@ -482,7 +498,7 @@ shell({
 
 A tool declares its CONTENT and never its layout. Sections are data, so
 open/shut, persistence, the chevron and the keyboard all come for free —
-which is the difference between three tools that look alike and three that
+which is the difference between four tools that look alike and four that
 are alike.
 
 **Tabs are used by one tool, deliberately.** Accordions cover clip and model
@@ -652,15 +668,21 @@ because Chrome silently throttles a frame-rate writer and the URL freezes with
 no error (`MIN_MS` in `shared/url.ts` has the measurement). Do not remove the
 throttle or add a second writer that bypasses it.
 
-### Add a fourth tool
+### Add a fifth tool
 
-What the three existing ones leave free:
+What the four existing ones leave free:
 
 1. `site/studio/newtool/index.html` — copy `anim/index.html`; it is a head, a
    `<div id="app">` and a script tag.
 2. `newtool/main.ts` — `bootView()`, an `Orbit`, a `Player` over whatever it
    scrubs, then `shell({ tool, head, sections, deck })` and `bindKeys(player)`.
 3. A card on `site/studio/index.html`.
+
+A tool with no timeline implements `Player` anyway — the model bench and the
+world tool both do. The keyboard is bound ONCE against that interface, so
+declining it means ↑/↓ silently doing nothing in one tool while doing something
+in every other. Give them whatever "next subject" means to you (the world tool
+steps the selection and frames it).
 
 The theme, the widgets, the keyboard and the URL are free. Do not add a
 stylesheet.
@@ -676,11 +698,53 @@ stylesheet.
   human (`.claude/hooks/content-guard.mjs`). For a planned stretch,
   `npm run guard:off` / `npm run guard:on`.
 
+## The world tool, and the three things about it that are not like the others
+
+[ADR 0056](decisions/0056-the-map-is-a-table-the-studio-edits.md) has the
+reasoning; these are the parts that will surprise a reader of the other tools.
+
+**It wears the GAME's environment, not `studioEnvironment()`.** The neutral
+sweep exists so a character's silhouette can be judged; this tool's subject is
+the world, and a map judged under a rig nobody ships is judged wrong.
+`?look=studio` falls back. Two consequences, both measured: it opens at **Noon**
+(the live cycle changes the light under you, and a night plan view is close to
+a black rectangle), and the **plan view takes the weather off** (fog is 562 m at
+noon and 150 m at night — correct for a player at eye height, and the reason a
+whole-map view came out as grey ghosts). A mist tier's `scene.fogNode` is
+lifted with it and put back on leaving; without that, `gfx=3` made the plan
+view a white sheet.
+
+**It writes.** `POST /__studio/layout`, a vite plugin marked `apply: 'serve'`,
+replacing whole LINES so the author's constants, comments and untouched entries
+stay byte-identical — verified as a three-line diff for a move, an add and a
+delete in one save. Which line is decided by ORIGIN (the file line an entry came
+from), not by position: diffing by position makes a deletion re-describe
+everything after it, which reported seventeen changes for one removal and would
+have rewritten seventeen lines to express it. It then shells out to the real
+`npm run check` and reports what that printed, because a layout edit is a sim
+edit and moves the CONTENT stamp.
+
+**ctrl+Z undoes, ctrl+S saves**, and the `unsaved` tag is derived from the
+change list rather than kept as a flag — so undoing back to the original map
+says `saved` again. The rows that differ from the file carry a `•`.
+
+**Editing is despawn-and-respawn, and the side effect is the point.** No `move`
+op is invented. `FlowField.raster` is keyed on `entitiesRev`, so the nav grid
+re-derives the instant you let go of a drag — *did I just seal that doorway
+with the 1 m cells?* answers itself, with no button. A drag therefore shows a
+GHOST and commits on release; respawning per pointer event would re-raster the
+world sixty times a second.
+
 ## What is still owed
 
-- **The model bench's write-back.** Everything else in
-  [studio-model.md](studio-model.md) is built; the *tune live, copy TS* idiom
-  for geometry is not. Nudging a pivot still means editing `view.ts`.
+- **The model bench's write-back.** `content/world/layout.ts` proved the idiom
+  (a placement is one line; the tool replaces lines by index), but the model
+  bench's subject is geometry inside a `view.ts`, which has no such contract.
+  Nudging a pivot still means editing the file.
+- **The warehouse's no-spawn box misses 1.70 m of the plaza-facing end.**
+  Measured by the world tool's own shell overlay and pinned as a
+  non-growing overhang by `site/test/layout.test.ts`. Not fixed here: widening
+  it moves where the horde arrives, which wants eyes (C2). PLAN carries it.
 - **The headless blueprint draws COLLIDERS, not the drawn rig.** `RigRenderer`
   needs three and a GPU context, so a weapon's nineteen prims are browser-only.
   What node gives is bulk, proportion and placement — which is what the truck
@@ -712,10 +776,11 @@ stylesheet.
 - **`SWEEP_PX = 260`** — how far a drag on a key-editor field name travels to
   cross the field's whole range — is a guess that has never been held by a real
   hand. So is the 500 ms URL window, as a *feel* rather than as a measurement.
-- **Only the model bench remembers the camera, and only as a preset.** Its
-  `?view=` names one of five angles; anim and clip remember nothing, and no
-  tool remembers an arbitrary yaw/pitch/dist. That is what a weapon pose judged
-  from four specific angles (weapon-hold.md) actually wants.
+- **Anim and clip still do not remember the camera.** The world tool does —
+  `?yaw&pitch&dist&tx&ty&tz`, because a 150 m map is unusable without it — and
+  the model bench remembers a preset (`?view=`). The pattern now exists twice;
+  what anim wants is the third copy, which is what a weapon pose judged from
+  four specific angles (weapon-hold.md) actually needs.
 - **First person is console-only.** `studio.orbit.fp = true` is how you get
   there; it has no button, so the one view that showed the rifle crossing the
   near plane is the one view you have to know a magic word to reach.

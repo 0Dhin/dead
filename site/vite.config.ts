@@ -1,9 +1,16 @@
 import { defineConfig } from 'vite'
 import { fileURLToPath } from 'node:url'
+import { studioWrite } from './studio-write.ts'
 
 const r = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 
 export default defineConfig({
+  // Dev-only, and `apply: 'serve'` inside it says so structurally: the one
+  // endpoint the studio writes through (`/studio/world/` →
+  // `content/world/layout.ts`). See `site/studio-write.ts` for why it replaces
+  // LINES rather than writing a file, and why it shells out to the real
+  // `npm run check` instead of computing a stamp of its own.
+  plugins: [studioWrite()],
   resolve: {
     alias: {
       // Subpath before the barrel: the wire lives at @schizo/engine/net.

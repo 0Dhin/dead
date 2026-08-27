@@ -1,4 +1,5 @@
 import { defs } from '../../manifest.sim'
+import { catalog } from '../shared/catalog'
 import { FLOOR_LIFT, Orbit, bootView, studioLights } from '../shared/scene'
 import * as THREE from 'three'
 import { bool, read as readUrl, str, write } from '../shared/url'
@@ -93,31 +94,15 @@ let loading = false
 
 // --- The subject list ------------------------------------------------------
 
-/**
- * Every registered def, grouped.
- *
- * The groups are this tool's own, because the manifest has no opinion — and the
- * ordering is the order the plan argues they earn their keep, weapons first.
- */
-const GROUP_OF = (name: string): string =>
-  /rifle|deagle|pistol/.test(name) ? 'Weapons'
-  : /pawn|zombie|director|wisp|powerup/.test(name) ? 'Characters'
-  : /truck|trailer/.test(name) ? 'Vehicles'
-  : /carpark|office|warehouse|workshop|platform|exitsign|ground/.test(name) ? 'World'
-  : 'Props'
-
-const GROUPS = ['Weapons', 'Characters', 'Vehicles', 'Props', 'World'] as const
-
 const subjectPick = pick('Subject', (name) => void load(name), { subject: true })
 
+/** Grouped by the TREE — see `shared/catalog.ts`. This used to be a regex over
+ *  def names kept by hand here, which put `powerup` under Characters and let
+ *  anything new fall silently into Props. */
 function fillList(): string {
-  const all = Object.keys(defs).sort()
-  const shown = GROUPS.flatMap((group) =>
-    all
-      .filter((n) => GROUP_OF(n) === group && (needle === '' || n.toLowerCase().includes(needle)))
-      .map((n) => ({ value: n, label: n, group })),
+  return subjectPick.set(
+    catalog().filter((it) => needle === '' || it.value.toLowerCase().includes(needle)),
   )
-  return subjectPick.set(shown)
 }
 
 const filter = filterField('filter…', (v) => {
