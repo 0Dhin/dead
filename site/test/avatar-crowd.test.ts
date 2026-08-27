@@ -100,6 +100,26 @@ const makeCrowdFake = (): VrmLike => {
 
 const DT = 1 / 60
 
+/**
+ * The views both harnesses hand the renderers. The `fade` driver is the point:
+ * the crowd's exit is keyed on `rig.isFading`, because one instanced skin
+ * cannot dissolve one of its instances. `solid` is the case that regressed —
+ * a driver returning numbers that are all 1 (a corpse lying out its 45 s
+ * linger, `content/creatures/corpse.ts`) must NOT read as fading, or a whole
+ * pile is drawn as prim boxes.
+ */
+const makeViews = () => ({
+  pawn: {
+    ...pawnView(),
+    avatar: { src: 'fake.vrm' },
+    fade: (ent: unknown): number | null => {
+      const st = (ent as { state?: { faded?: number; solid?: number } }).state
+      if (st?.faded === 1) return 0.5
+      return st?.solid === 1 ? 1 : null
+    },
+  },
+})
+
 const setup = async (xs: number[], cap?: number) => {
   const registry = new Registry()
   registerAll(registry)
@@ -108,7 +128,7 @@ const setup = async (xs: number[], cap?: number) => {
   const pools = new PrimPools(scene)
   world.onBodyAdded = (rec) => pools.add(rec)
   world.onBodyRemoved = (rec) => pools.remove(rec)
-  const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+  const views = makeViews()
   const rig = new RigRenderer(pools, views)
   const crowd = new AvatarCrowd(scene, views, rig, async () => makeCrowdFake(), cap)
   const seq = new LocalSequencer()
@@ -214,7 +234,7 @@ describe('the crowd tier', () => {
     const pools = new PrimPools(scene)
     world.onBodyAdded = (rec) => pools.add(rec)
     world.onBodyRemoved = (rec) => pools.remove(rec)
-    const views = { pawn: { ...pawnView(), avatar: { src: 'fake.vrm' } } }
+    const views = makeViews()
     const rig = new RigRenderer(pools, views)
     const heroFake = makeCrowdFake()
     const avatars = new AvatarSync(scene, views, rig, async () => {
@@ -254,14 +274,28 @@ describe('the crowd tier', () => {
     expect(uncovered, 'frames where hidden prims had no skin').toBe(0)
   })
 
-  it('a retiring corpse falls back to the prims, which dissolve', async () => {
+  it('a DISSOLVING body falls back to the prims, which dissolve', async () => {
     const { world, rig, crowd, ids, run } = await setup([2, 4])
     await run(20)
     expect(crowd.dressed.has(ids[0]!)).toBe(true)
-    ;(world.entities.get(ids[0]!)!.state as { gone?: number }).gone = 1
+    ;(world.entities.get(ids[0]!)!.state as { faded?: number }).faded = 1
     await run(2)
-    expect(crowd.dressed.has(ids[0]!), 'gone > 0 leaves the crowd').toBe(false)
+    expect(crowd.dressed.has(ids[0]!), 'fading leaves the crowd').toBe(false)
     expect(rig.replacedEntities.has(ids[0]!), 'and the prim comes back to fade').toBe(false)
+  })
+
+  it('a corpse that is merely LYING there keeps its skin', async () => {
+    // The regression this gate was rewritten for. The test used to be
+    // `gone > 0`, which goes true the tick a body LANDS — harmless while a
+    // corpse lasted 1.5 s, and a field of prim boxes now that
+    // `content/creatures/corpse.ts` holds one for 45 s. A driver returning
+    // solid numbers is not a driver that is fading.
+    const { world, rig, crowd, ids, run } = await setup([2, 4])
+    await run(20)
+    ;(world.entities.get(ids[0]!)!.state as { solid?: number }).solid = 1
+    await run(4)
+    expect(crowd.dressed.has(ids[0]!), 'a lying corpse was thrown out of the crowd').toBe(true)
+    expect(rig.replacedEntities.has(ids[0]!), 'and its prims stay hidden').toBe(true)
   })
 
   it('an exit OVERLAPS: the departing frame draws the skin while the prims return', async () => {
@@ -272,7 +306,7 @@ describe('the crowd tier', () => {
     const { world, rig, crowd, ids, run } = await setup([2, 4])
     await run(20)
     const leaver = ids[0]!
-    ;(world.entities.get(leaver)!.state as { gone?: number }).gone = 1
+    ;(world.entities.get(leaver)!.state as { faded?: number }).faded = 1
     // ONE frame exactly: the departure frame.
     await run(1)
     expect(rig.replacedEntities.has(leaver), 'prims already on their way back').toBe(false)

@@ -22,6 +22,7 @@ import {
   slot,
   vScale,
   type Ctx,
+  type V3,
   type EntityDef,
   type HitEvent,
   type Q4,
@@ -54,7 +55,21 @@ import { CLIPS } from '../clips/sample'
 import { emptyPose, retargetToDoll } from '../clips/retarget'
 import { reportDeath, spawnWave, waveHeadshotLethal, waveHealth } from './waves'
 import { BUFF_DAMAGE, BUFF_KILL, peekBuff, timeScaleOf, tryDrop } from './powerups'
-import { CORPSE_LINGER, DOLL_PART_NAMES, LIMB_LINGER, retire, retireTotal } from './corpse'
+import {
+  CORPSE_FROZEN_STRIDE,
+  CORPSE_LINGER,
+  CORPSE_SOLID,
+  CORPSE_THAW_HOLD,
+  DOLL_PART_NAMES,
+  LIMB_LINGER,
+  atRest,
+  evict,
+  evicting,
+  freezingEarly,
+  reportCorpse,
+  retire,
+  retireTotal,
+} from './corpse'
 import {
   HORDE_LOD,
   HORDE_POP,
@@ -381,8 +396,58 @@ interface ZombieState extends PlayerState {
   gone: number
   /** The same counter per severed JOINT, keyed as `limb` is. */
   limbGone: Record<string, number>
+  /** 1 once this corpse has FROZEN — gone phantom, the doll driver switched
+   *  off (corpse.ts tier 3). Cleared by `onHit`, so a shot corpse comes back
+   *  into the solver, tumbles, re-settles and freezes again. */
+  frozen: number
+  /** Horizontal distance² to the nearest pawn, refreshed on a stride while
+   *  frozen. The eviction pick reads it; a frozen corpse cannot afford to
+   *  scan the pawns every tick, and it is not going anywhere in four. */
+  pd2: number
+  /** Ticks left of the hold that keeps a thawed corpse physical
+   *  (`CORPSE_THAW_HOLD`). Re-armed for as long as a heavy mover is still
+   *  near, so an approach is one flip rather than one every stride. */
+  thaw: number
   /** Round this body spawned on — drop rate and the one-tap window. */
   wave: number
+}
+
+/**
+ * Is a heavy mover bearing down on this point? ADR 0047's runaway rule, lifted
+ * out of the think because a CORPSE needs the same answer from two places —
+ * the frozen fast path, to come back into the solver before the wheel arrives,
+ * and the settled-but-dynamic path, to hold off freezing while it is still
+ * coming. Heavy-index query: JS, no wasm.
+ */
+/**
+ * Horizontal distance² from `p` to the nearest pawn — Infinity when there is no
+ * pawn at all, which is NOT the same as "far away": the retirement band has to
+ * tell them apart or an empty world retires the whole horde.
+ *
+ * Squared, and compared squared, because the only caller that wants metres is
+ * `askQuietTumble` and it wants one number rather than one per pawn — the
+ * version this replaced took a `Math.sqrt` inside the loop.
+ */
+function nearestPawnD2(ctx: Ctx, p: V3): number {
+  let best = Infinity
+  for (const id of ctx.entityIds('pawn')) {
+    const cap = ctx.body({ entityId: id, part: 'body' })
+    if (!cap) continue
+    const mp = cap.position()
+    const dx = mp[0] - p[0]
+    const dz = mp[2] - p[2]
+    const d2 = dx * dx + dz * dz
+    if (d2 < best) best = d2
+  }
+  return best
+}
+
+function heavyNear(ctx: Ctx, p: V3): boolean {
+  for (const nb of ctx.nearby(p, PHANTOM_HEAVY_R, { minMass: PHANTOM_HEAVY_MASS })) {
+    const hv = nb.body.velocity()
+    if (hv[0] * hv[0] + hv[2] * hv[2] > PHANTOM_HEAVY_V2) return true
+  }
+  return false
 }
 
 /** Build one zombie entity def from a variant config. */
@@ -457,6 +522,9 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         limb: {} as Record<string, number>,
         gone: 0,
         limbGone: {} as Record<string, number>,
+        frozen: 0,
+        pd2: 0,
+        thaw: 0,
         wave,
       }
     },
@@ -465,6 +533,13 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
       // The one promote that cannot wait a think (ADR 0047): the impulse
       // below and any dollCrash need a dynamic body. Budget bypassed — a
       // landed hit already paid for its consequences.
+      // …and a FROZEN corpse (corpse.ts tier 3) is a phantom too, so the same
+      // promote thaws it. Clearing the latch is what hands it back to the
+      // ordinary doll driver: the impulse below lands on a real ragdoll, it
+      // tumbles, and it freezes again when it next comes to rest. A corpse
+      // that could not be shot would be a corpse you stop shooting at.
+      st.frozen = 0
+      st.thaw = CORPSE_THAW_HOLD
       if (st.phantom === 1) {
         ctx.setPhantom(false)
         st.phantom = 0
@@ -528,6 +603,51 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
     onTick(ctx: Ctx) {
       const st = ctx.state as unknown as ZombieState
       const t = st.t
+      // --- A FROZEN CORPSE (ADR 0060, corpse.ts tier 3) — the cheap tick, and
+      // the whole point of the tier. No doll driver, no leash, no rest gate:
+      // the body is a phantom, so its parts cannot move and there is nothing
+      // to derive. 1.3–3.7 µs against the 210–292 a settled corpse cost while
+      // the doll still owned it, which is what makes 150 of them affordable.
+      if (st.frozen === 1) {
+        // The DEAD level, every tick, for ADR 0040's reason exactly — a late
+        // joiner or an interest re-entrant must find a corpse already reading
+        // as one.
+        ctx.setAnim(AnimState.RAGDOLL, AnimFlags.DEAD, 0)
+        st.gone++
+        const lying = st.gone < CORPSE_LINGER
+        reportCorpse(ctx, { lying, d2: st.pd2, solidT: -1 })
+        if (lying && evicting(ctx)) evict(st)
+        if (st.gone > retireTotal(CORPSE_LINGER)) {
+          ctx.despawn()
+          return
+        }
+        // The pawn distance and the heavy-mover thaw, on a stride. A frozen
+        // body is not going anywhere, and a truck at its own top speed crosses
+        // less than a metre in four ticks against a 15 m promote ring — so the
+        // stride is free and the two scans are the only wasm this path does.
+        if ((ctx.tick + ctx.id) % CORPSE_FROZEN_STRIDE === 0) {
+          const cp = ctx.part('body').position()
+          const nd2 = nearestPawnD2(ctx, cp)
+          st.pd2 = nd2 === Infinity ? 0 : nd2
+          if (nd2 !== Infinity && nd2 > st.band * st.band) {
+            ctx.despawn()
+            return
+          }
+          // A HEAVY MOVER THAWS IT — ADR 0047's own rule, which the living
+          // reach at the bottom of the think and a corpse never used to reach
+          // at all. Without it a runaway truck drives through a field of
+          // bodies the broadphase cannot show it, which is exactly the case
+          // that ADR carved the promote out for. The hold is what keeps this
+          // from being a flip every stride for the whole approach.
+          if (heavyNear(ctx, cp)) {
+            ctx.setPhantom(false)
+            st.phantom = 0
+            st.frozen = 0
+            st.thaw = CORPSE_THAW_HOLD
+          }
+        }
+        return
+      }
       if (st.windup > 0) holdAttack(ctx)
 
       if (st.doll.hibernating) st.wasHib = 1
@@ -611,36 +731,82 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         // acting tier exists to avoid (docs/animation-scale.md §5 phase 3).
         st.swipe = 0
         const dp = ctx.part('body').position()
-        let nearest = Infinity
-        for (const id of ctx.entityIds('pawn')) {
-          const cap = ctx.body({ entityId: id, part: 'body' })
-          if (!cap) continue
-          const mp = cap.position()
-          const ddx = mp[0] - dp[0]
-          const ddz = mp[2] - dp[2]
-          const dd = Math.sqrt(ddx * ddx + ddz * ddz)
-          if (dd < nearest) nearest = dd
-        }
-        askQuietTumble(ctx, st, HORDE_LOD, { nearestPawn: nearest })
+        const nd2 = nearestPawnD2(ctx, dp)
+        askQuietTumble(ctx, st, HORDE_LOD, { nearestPawn: Math.sqrt(nd2) })
         // Retire outright if the player walked clean away: a corpse serving out
         // its linger a hundred metres behind you is a body the director could
-        // be spending in front of you. Guarded on a pawn EXISTING — `nearest`
-        // stays Infinity in an empty world, which would retire the whole horde.
-        if (nearest !== Infinity && nearest > st.band) {
+        // be spending in front of you. Guarded on a pawn EXISTING — the scan
+        // returns Infinity in an empty world, which would retire the horde.
+        if (nd2 !== Infinity && nd2 > st.band * st.band) {
           ctx.despawn()
           return
         }
         // THE CORPSE ITSELF, once it is one rather than a knockdown —
         // `health === 0` is the difference, since a body flattened by a truck
         // is in this same block and is going to get up. Rest-gated (corpse.ts):
-        // a body still rolling holds at 0 and its five seconds start when it
+        // a body still rolling holds at 0 and its linger starts when it
         // lands. What this replaced was a flat count off `doll.ragTicks`, which
         // increments from the crash whatever the body is doing — so a variant
         // killed mid-tumble deleted itself in front of you while the normal
         // zombie beside it lay down and dissolved.
         if (st.health === 0) {
           st.gone = retire(ctx, DOLL_PART_NAMES, st.gone, CORPSE_LINGER)
-          if (st.gone > retireTotal(CORPSE_LINGER)) ctx.despawn()
+          if (st.gone > retireTotal(CORPSE_LINGER)) {
+            ctx.despawn()
+            return
+          }
+          st.pd2 = nd2 === Infinity ? 0 : nd2
+          const lying = st.gone < CORPSE_LINGER
+          // `gone > 0` is what SETTLED means here, so a body still tumbling
+          // reports −1 for both picks: it holds no solid slot it is not using,
+          // and the eviction pick can never choose it — dissolving something
+          // mid-tumble is the artifact the rest gate above exists to prevent.
+          reportCorpse(ctx, {
+            lying,
+            d2: st.gone > 0 ? st.pd2 : -1,
+            solidT: st.gone > 0 ? st.gone : -1,
+          })
+          if (lying && evicting(ctx)) evict(st)
+          if (st.thaw > 0) st.thaw--
+          // FREEZE (tier 3) once it has had its stacking window — or early, if
+          // the field is over the solid ceiling and this is the oldest body
+          // holding a slot.
+          //
+          // The window's own freeze is decided ON THE STRIDE, so the heavy scan
+          // below and the freeze that reads its verdict are always the same
+          // tick: a freeze delayed three ticks is invisible, and one that lands
+          // in the gap after a stale scan is a body a truck reaches before the
+          // next scan runs. The CEILING's pick bypasses the stride the way ADR
+          // 0047's urgent promote bypasses the flip budget — it is already at
+          // most one body a tick, and a drain that fires on a quarter of them
+          // takes four times as long to hand the arriving bodies their slots.
+          //
+          // A body with parts off it is exempt either way: `deriveSevered`
+          // hands debris its collisions back every tick from inside the doll
+          // driver, and this path switches that driver off.
+          const due =
+            freezingEarly(ctx) ||
+            (st.gone > CORPSE_SOLID && (ctx.tick + ctx.id) % CORPSE_FROZEN_STRIDE === 0)
+          if (due && st.doll.severed.length === 0 && atRest(ctx, DOLL_PART_NAMES)) {
+            // The hold, re-armed for as long as a mover is still coming. Only
+            // a body that is otherwise ready to freeze ever pays for the scan.
+            if (heavyNear(ctx, dp)) st.thaw = CORPSE_THAW_HOLD
+            if (st.thaw === 0) {
+              for (const name of DOLL_PART_NAMES) {
+                const cap = ctx.part(name)
+                cap.setVelocity([0, 0, 0])
+                cap.setAngvel([0, 0, 0])
+              }
+              ctx.part('body').setVelocity([0, 0, 0])
+              // The demote is what actually ends the cost: fixed-type and
+              // colliderless, so the 13-part island stops ringing (it never
+              // sleeps on its own — corpse.ts has the measurement) and leaves
+              // the solver entirely. The pose is whatever it settled into.
+              ctx.setPhantom(true)
+              st.phantom = 1
+              st.frozen = 1
+            }
+          }
         }
         return
       }

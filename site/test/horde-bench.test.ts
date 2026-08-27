@@ -14,11 +14,11 @@ import { defs } from '../manifest.sim'
  *   HORDE_BENCH=1 HORDE_SCENE=crush HORDE_N=240 HORDE_PROF=/tmp/crush.cpuprofile \
  *     npx vitest run site/test/horde-bench.test.ts
  *
- * Knobs: `HORDE_SCENE` (rest|crush|approach|arc|dynamic|driving|all, default all) · `HORDE_N`
+ * Knobs: `HORDE_SCENE` (rest|crush|approach|arc|dynamic|driving|corpses|all, default all) · `HORDE_N`
  * (comma-separated counts; defaults per scene) · `HORDE_WARMUP` / `HORDE_MEASURE`
  * ticks · `HORDE_PROF` writes a V8 cpuprofile of the MEASURE window only.
  *
- * SIX SCENES, because they fail differently:
+ * SEVEN SCENES, because they fail differently:
  *
  *  · **rest** — the shipped world (`bootstrap`, packs and all) with a pawn at
  *    spawn. The far-field case: almost everything hibernating, and the number
@@ -34,9 +34,20 @@ import { defs } from '../manifest.sim'
  *  · **driving** — the truck swept back and forth THROUGH the ring at speed,
  *    with the pawn riding alongside. The only scene that makes ragdolls, and
  *    it exists because the other three all measure `rag: 0`: a body being
- *    bowled over costs ~6x a hibernating one and lasts a 10 s dirt nap, so a
- *    horde you drive through is a different workload from a horde you stand
- *    in. Reports PEAK ragdolls as well as the count at the end.
+ *    bowled over costs several times a hibernating one for as long as it is
+ *    tumbling, so a horde you drive through is a different workload from a
+ *    horde you stand in. Reports PEAK ragdolls as well as the count at the
+ *    end. What it does NOT measure is what the bodies cost once they have
+ *    STOPPED — that is `corpses` below, and it is why that scene exists.
+ *  · **corpses** — N bodies killed on the spot round a pinned pawn, warmed
+ *    past the settle AND past `CORPSE_SOLID`, so the window reads the steady
+ *    FROZEN field rather than the tumble. It exists because the cost of a
+ *    corpse had never been measured by anything: `driving` is the only other
+ *    scene that makes ragdolls and it reports `rag: 0`, and a settled corpse
+ *    turned out to be the most expensive body in the game — 210–292 µs against
+ *    a live crusher's 31–60 (ADR 0060, docs/horde.md). Read it against
+ *    `HORDE_WARMUP=120`, which is mid-settle and the only steady state the
+ *    pre-0060 code had, to see the tiers land.
  *  · **approach** — a marked WAVE walking in from 45 m on a pinned pawn.
  *    Added after it turned out the other four could not see an 8.2 ms/tick
  *    hole that had been shipped for the whole of phase 2, because they all
@@ -68,11 +79,16 @@ import { defs } from '../manifest.sim'
  * curve and the size of a win.
  */
 
-type Scene = 'rest' | 'crush' | 'dynamic' | 'driving' | 'approach' | 'arc'
+type Scene = 'rest' | 'crush' | 'dynamic' | 'driving' | 'approach' | 'arc' | 'corpses'
 
 /** Where an `approach` wave starts, and how wide the band is. 45 m sits just
  *  inside the director's own 52-78 m spawn ring, so the measured window is
  *  the part of that walk a player can actually see coming. */
+/** The golden angle. Every scene that scatters bodies over a disc walks it, so
+ *  the layout is a crowd rather than a spiral arm and no two bodies land on
+ *  each other. */
+const GOLDEN_ANGLE = 2.399963229728653
+
 const APPROACH_FROM = 45
 const APPROACH_BAND = 12
 
@@ -80,8 +96,8 @@ const APPROACH_BAND = 12
  *  the whole point of the scene: it is a transient, so a 900-tick warmup
  *  would spend the entire walk-in before the clock started and measure the
  *  crush at the other end of it. 180 puts the window on the band. */
-const SCENE_WARMUP: Partial<Record<Scene, number>> = { approach: 180, arc: 180 }
-const SCENE_MEASURE: Partial<Record<Scene, number>> = { approach: 900, arc: 900 }
+const SCENE_WARMUP: Partial<Record<Scene, number>> = { approach: 180, arc: 180, corpses: 600 }
+const SCENE_MEASURE: Partial<Record<Scene, number>> = { approach: 900, arc: 900, corpses: 300 }
 const warmupOf = (s: Scene): number => Number(process.env.HORDE_WARMUP ?? SCENE_WARMUP[s] ?? 900)
 const measureOf = (s: Scene): number => Number(process.env.HORDE_MEASURE ?? SCENE_MEASURE[s] ?? 600)
 const DEFAULT_N: Record<Scene, number[]> = {
@@ -91,6 +107,7 @@ const DEFAULT_N: Record<Scene, number[]> = {
   driving: [200],
   approach: [50, 100],
   arc: [100],
+  corpses: [40, 120, 300],
 }
 
 interface Stats {
@@ -128,8 +145,36 @@ const build = async (scene: Scene, n: number): Promise<{ world: SimWorld; pawnId
     seq.submit({ t: 'possess', id: pawnId, client: 1, seat: '' } as never)
     for (let i = 0; i < n; i++) {
       const r = 0.5 * Math.sqrt(i + 1)
-      const a = i * 2.399963229728653
+      const a = i * GOLDEN_ANGLE
       seq.spawn('zombie', [Math.cos(a) * r, 0.9, Math.sin(a) * r], qIdent(), 0)
+    }
+  } else if (scene === 'corpses') {
+    // A FIELD OF THE DEAD — the scene that was missing while a corpse was the
+    // most expensive body in the game, and the reason nobody knew it was.
+    // `driving` is the only other scene that makes ragdolls and it reports
+    // rag 0 (ADR 0047), so the corpse tiers had no instrument at all.
+    //
+    // N bodies scattered over a disc wide enough that this is a FIELD and not
+    // one pile, killed on the spot, and warmed past the settle AND past
+    // `CORPSE_SOLID` — so what the window reads is the steady frozen state
+    // rather than the tumble. The pawn is pinned in the middle by `walk`,
+    // because a corpse the LOD has switched off measures the cheap case.
+    seq.spawn('ground', [0, 0, 0], qIdent(), 0)
+    pawnId = seq.spawn('pawn', [0, 0.9, 0], qIdent(), 1)
+    seq.submit({ t: 'possess', id: pawnId, client: 1, seat: '' } as never)
+    const dead: number[] = []
+    for (let i = 0; i < n; i++) {
+      const r = 1.6 * Math.sqrt(i + 1)
+      const a = i * GOLDEN_ANGLE
+      dead.push(seq.spawn('zombie', [Math.cos(a) * r, 0.9, Math.sin(a) * r], qIdent(), 0))
+    }
+    world.step(seq.drain())
+    for (const id of dead) {
+      const rec = world.bodies.get(world.entities.get(id)!.partIds.get('body')!)!.rb.translation()
+      seq.submit({
+        t: 'hit', target: id, part: '', point: [rec.x, rec.y + 0.5, rec.z], dir: [0, 0, 1],
+        amount: 500, impulse: 0, kind: 'bullet', source: pawnId,
+      } as never)
     }
   } else if (scene === 'approach') {
     // A wave, the way the Director makes one: a band of bodies out past
@@ -141,7 +186,7 @@ const build = async (scene: Scene, n: number): Promise<{ world: SimWorld; pawnId
     seq.submit({ t: 'possess', id: pawnId, client: 1, seat: '' } as never)
     for (let i = 0; i < n; i++) {
       const r = APPROACH_FROM - APPROACH_BAND * ((i + 0.5) / n)
-      const a = i * 2.399963229728653
+      const a = i * GOLDEN_ANGLE
       seq.spawn('zombie', [Math.cos(a) * r, 0.9, Math.sin(a) * r], qIdent(), 0, {
         mark: [0, 0],
       })
@@ -169,7 +214,7 @@ const build = async (scene: Scene, n: number): Promise<{ world: SimWorld; pawnId
       const cz = Math.sin(ca) * cr
       for (let k = 0; k < 7 && placed < n; k++) {
         const mr = 1.75 * Math.sqrt((k + 1) / 7)
-        const ma = (g * 7 + k) * 2.399963229728653
+        const ma = (g * 7 + k) * GOLDEN_ANGLE
         seq.spawn('zombie', [cx + Math.cos(ma) * mr, 0.9, cz + Math.sin(ma) * mr], qIdent(), 0, {
           mark: [0, 0],
         })
@@ -234,7 +279,7 @@ const run = async (scene: Scene, n: number): Promise<Stats> => {
       const r = 30 + 25 * Math.sin(tick / 300)
       const a = tick / 900
       pawnBody.rb.setTranslation({ x: r * Math.cos(a), y: 0.9, z: r * Math.sin(a) }, true)
-    } else if (scene === 'crush' || scene === 'approach' || scene === 'arc') {
+    } else if (scene === 'crush' || scene === 'approach' || scene === 'arc' || scene === 'corpses') {
       // `approach` pins the mark for `crush`'s reason and one more: a wave
       // that shoves the pawn even slightly turns the measured window into a
       // chase, and the distances the numbers are read against stop meaning
@@ -389,7 +434,7 @@ const report = (rows: Stats[]): void => {
 
 const scenes = ((): Scene[] => {
   const s = process.env.HORDE_SCENE
-  if (!s || s === 'all') return ['rest', 'crush', 'approach', 'arc', 'dynamic', 'driving']
+  if (!s || s === 'all') return ['rest', 'crush', 'approach', 'arc', 'dynamic', 'driving', 'corpses']
   return s.split(',') as Scene[]
 })()
 

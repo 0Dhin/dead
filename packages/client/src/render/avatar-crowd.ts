@@ -415,8 +415,13 @@ export class AvatarCrowd {
         for (const ent of world.entities.values()) {
           if (ent.defName !== defName) continue
           if (isHero(ent.id)) continue
-          // A retiring corpse falls back to prims, which already dissolve.
-          if (((ent.state as { gone?: number }).gone ?? 0) > 0) continue
+          // A DISSOLVING body falls back to prims, which already fade — one
+          // instanced skin cannot fade one of its instances. Note "dissolving"
+          // and not "dead": a corpse now lies where it fell for 45 s
+          // (`content/creatures/corpse.ts`), and the old `gone > 0` test went
+          // true the tick it LANDED, so every body in a pile would have been
+          // drawn as prim boxes for its whole life.
+          if (this.rig.isFading(ent.id)) continue
           const d2 = this.rig.lodDist2Of(ent.id)
           if (d2 > CROWD_MAX_D2) continue
           if (this.rig.boneWorldOf(ent.id) === null) continue

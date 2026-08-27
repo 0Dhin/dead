@@ -250,6 +250,49 @@ crush-400 9.93 → 8.84 (−11 %), rest-800 −6 %, arc −4 %. Composed, a crus
 tick is ~39 % cheaper than the morning's baseline. The Rapier floor is now
 the clear majority of what is left, and it stays Phase 3's problem.
 
+
+### The most expensive body in the game was the dead one — 2026-08-27
+
+A seventh scene, `corpses`, and the reason it was missing is the finding:
+**`driving` is the only other scene that makes ragdolls and it reports
+`rag: 0`** (ADR 0047 explains why), so the cost of a corpse had never been
+instrumented at all. Chasing a feel report ("they fade away too fast, we want
+bodies to pile up"), a bench of N bodies killed on the spot round a pinned
+pawn:
+
+| body | µs/tick |
+|---|---|
+| hibernating zombie (ADR 0009) | ~19 |
+| zombie in a live crush | 31–60 |
+| **settled corpse** | **210–292** |
+
+120 corpses read **31 ms/tick**. Probed: **0 of 560 corpse parts were asleep**
+— ADR 0048's trailer lattice again, a jointed 13-part ragdoll ringing below
+the sleep threshold forever. And a corpse was the one body no LOD could reach:
+`mode === 1` blocks the hibernate grant, and the dead branch returns before
+the phantom decision. The 1.5 s linger was not a framing choice; it was the
+only thing keeping that off the frame.
+
+Fixed by ADR 0060 — a settled corpse goes phantom and stops being driven:
+
+```bash
+HORDE_BENCH=1 HORDE_SCENE=corpses npx vitest run -c site/vitest.config.ts site/test/horde-bench.test.ts
+# and the A/B, at a window the old code survives (it despawned everything by 600):
+HORDE_BENCH=1 HORDE_SCENE=corpses HORDE_WARMUP=120 HORDE_MEASURE=50 npx vitest run …
+```
+
+| N | before (warmup 120) | after (warmup 120) | after, frozen (warmup 600) |
+|---|---|---|---|
+| 40 | 7.48 ms | 2.52 | **0.23–0.26** |
+| 120 | 23.57 | 15.72 | **0.34–0.35** |
+| 300 | 59.36 | 44.30 | **0.39–0.44** (150 held by `CORPSE_CAP`) |
+
+**1.3–3.7 µs per frozen corpse** — cheaper than a hibernating live zombie. The
+linger went 1.5 s → 45 s on the strength of it. `crush`, `rest` and `driving`
+are unchanged same-machine and inside their own run-to-run spread, which is the
+regression gate that matters: the tiers only exist below the dead branch, and
+all three of those scenes report `rag: 0`.
+
 ---
 
 ## Part 2 — What Left 4 Dead teaches

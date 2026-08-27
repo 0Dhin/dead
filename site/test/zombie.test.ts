@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LocalSequencer, Registry, SimWorld, qIdent, qRotate, type HitInfo, type Q4 } from '@schizo/engine'
 import { defs } from '../manifest.sim'
+import { CORPSE_LINGER, retireTotal } from '../../content/creatures/corpse'
 
 /**
  * The zombie's behavior contract, tested SOLO (the hub-driven wiring itself
@@ -224,11 +225,13 @@ describe('zombie (behavior, solo)', () => {
 
     // This used to be a 10 s dirt nap that ended with it back on its feet and
     // refilled — the horde's answer to depletion. It is now an ending: the
-    // corpse lies, sinks and leaves the world (site/test/corpse.test.ts pins
-    // the timeline). What this one holds is the half that matters at the point
-    // of the kill: walk well past the old 600-tick rise and it has neither
-    // stood up nor healed on any tick along the way.
-    for (let t = 0; t < 700; t++) {
+    // corpse lies, freezes, dissolves and leaves the world
+    // (site/test/corpse.test.ts pins the timeline). What this one holds is the
+    // half that matters at the point of the kill: walk its WHOLE life — well
+    // past the old 600-tick rise, and through the freeze, which is the second
+    // way a body could have risen — and it has neither stood up nor healed on
+    // any tick along the way.
+    for (let t = 0; t < retireTotal(CORPSE_LINGER) + 120; t++) {
       if (!world.entities.get(z)) break
       expect(st.health, `healed at tick ${t}`).toBe(0)
       expect(st.doll.mode, `rose again at tick ${t}`).toBe(1)

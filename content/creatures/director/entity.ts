@@ -1,6 +1,7 @@
 import { BODY, dCos, dSin, defineEntity, qRotate, type Ctx, type V3 } from '@schizo/engine'
 import { HORDE_PACE, HORDE_POP, HORDE_SECTORS, Pace, sectorKey, sectorKeyAt, sectorPop, type HordeSpawnParams } from '../kit'
 import { WAVE_PAUSE_TICKS, WAVE_START, WAVE_VARIANTS, buildWaveQueue, drainDeaths } from '../waves'
+import { isCorpse } from '../corpse'
 import { peekBuff } from '../powerups'
 import { GOLDEN_FRAC } from '../zombie-brain'
 
@@ -250,8 +251,21 @@ export default defineEntity({
     const banked = drainDeaths(ctx)
     st.waveKills += banked.kills
     st.points += banked.points
+    // …and a CORPSE is not one of the living. The census counts entities,
+    // which is right for "is the map empty" and was harmless while a body
+    // lasted 1.5 s. It is not harmless now: corpse.ts holds one for 45 s and
+    // up to `CORPSE_CAP` of them at once, so counting them would spend the
+    // hard cap below on the dead and the clear condition could never fire —
+    // a wave that never ends, in front of a plaza full of bodies.
+    //
+    // The corpse ledger answers it because the Director cannot: it sees ids
+    // and bodies, and "am I dead" is script state, which never leaves the
+    // entity that owns it. Last tick's set, which is a tick of lag on a fact
+    // that changes twice per life.
     let waveAlive = 0
-    for (const v of WAVE_VARIANTS) waveAlive += ctx.entityIds(v.defName).length
+    for (const v of WAVE_VARIANTS) {
+      for (const id of ctx.entityIds(v.defName)) if (!isCorpse(ctx, id)) waveAlive++
+    }
     st.waveAlive = waveAlive
 
     // --- THE WAVE CLOCK. A wave is over when its queue is empty AND its last
@@ -372,6 +386,9 @@ export default defineEntity({
     occupied.clear()
     for (const v of WAVE_VARIANTS) {
       for (const id of ctx.entityIds(v.defName)) {
+        // The dead hold no ground. A sector paved with corpses would refuse
+        // the reinforcements the fight there just earned.
+        if (isCorpse(ctx, id)) continue
         const cap = ctx.body({ entityId: id, part: 'body' })
         if (!cap) continue
         const q = cap.position()

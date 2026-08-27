@@ -255,6 +255,15 @@ const AVATAR_MAX_HYST = 6
  * (DROP_D2 is 2500), so the two groups can never interleave.
  */
 const AVATAR_OFFSCREEN_PENALTY = 1e6
+/**
+ * …and what a CORPSE adds, for the same reason one tier down: a corpse now
+ * lies where it fell for 45 s (`content/creatures/corpse.ts`), so on distance
+ * alone a body at your feet takes one of the 32 skins from the one walking at
+ * you. Half the off-screen penalty, so the four groups stay ordered and can no
+ * more interleave than the two above: visible-living (≤ 2 500) →
+ * visible-dead (≤ 502 500) → hidden-living (≤ 1 002 500) → hidden-dead.
+ */
+const AVATAR_DEAD_PENALTY = 5e5
 /** Metres of slack on the frustum test, so a body half a step off-screen
  *  keeps its skin — the camera pans back and it is already dressed. */
 const AVATAR_FRUSTUM_SLACK = 2
@@ -1538,6 +1547,10 @@ export class AvatarSync {
             if (!frustum.intersectsSphere(this.frustumSphere)) d2 += AVATAR_OFFSCREEN_PENALTY
           }
         }
+        // THE LIVING OUTRANK THE DEAD, at any distance. Penalised rather than
+        // excluded: with the field quiet the corpses still get skins, which is
+        // the whole point of keeping them around.
+        if (((ent.animFlags ?? 0) & AnimFlags.DEAD) !== 0) d2 += AVATAR_DEAD_PENALTY
         cand.push(ent.id)
         this.rankD2.set(ent.id, d2)
       }

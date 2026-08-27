@@ -293,6 +293,10 @@ export class RigRenderer {
    * inside the VRM. The two meanings had been conflated; this separates them.
    */
   readonly replacedEntities = new Set<number>()
+  /** Entities whose fade driver asked for something under solid on the last
+   *  `dissolve` pass — read through {@link isFading}, rebuilt there and
+   *  nowhere else. The crowd tier's exit gate (ADR 0046, ADR 0060). */
+  private readonly fading = new Set<number>()
   /** Bones a procedural skin draws instead of the pools — their prim
    *  instances are suppressed. Per ENTITY, not per def: a skin binds per
    *  character.
@@ -680,6 +684,7 @@ export class RigRenderer {
    * the fade buffer entirely.
    */
   private dissolve(): void {
+    this.fading.clear()
     for (const inst of this.instances.values()) {
       const drive = this.views[inst.ent.defName]?.fade
       if (drive === undefined) continue
@@ -690,11 +695,22 @@ export class RigRenderer {
         for (const vid of inst.vids.values()) if (this.pools.fadeOf(vid) !== 1) this.pools.setFade(vid, 1)
         continue
       }
+      // A driver that returns numbers is not the same as one that is FADING —
+      // a corpse lying out its linger returns a solid 1 for its whole life.
+      // `isFading` is what the crowd tier reads, so the difference is taken
+      // here, inside the write loop that was walking these values anyway.
       if (typeof out === 'number') {
+        if (out < 1) this.fading.add(inst.ent.id)
         for (const vid of inst.vids.values()) this.pools.setFade(vid, out)
         continue
       }
-      for (const [name, vid] of inst.vids) this.pools.setFade(vid, out[name] ?? 1)
+      let any = false
+      for (const [name, vid] of inst.vids) {
+        const f = out[name] ?? 1
+        if (f < 1) any = true
+        this.pools.setFade(vid, f)
+      }
+      if (any) this.fading.add(inst.ent.id)
     }
   }
 
@@ -702,6 +718,25 @@ export class RigRenderer {
    *  retarget and the golden tests sample bones through this one seam. */
   boneWorldOf(entityId: number): ReadonlyMap<string, THREE.Matrix4> | null {
     return this.instances.get(entityId)?.boneWorld ?? null
+  }
+
+  /**
+   * Is this body mid-DISSOLVE — did its content fade driver actually ask for
+   * anything under solid on the last pass?
+   *
+   * The crowd tier (ADR 0046) draws every body in one instanced skin and
+   * cannot fade one of them, so a dissolving body has to leave it for the
+   * prims. It used to ask the entity's own state (`gone > 0`), which is a
+   * content field the renderer had no business knowing and, worse, went true
+   * the moment a corpse LANDED — fine when a corpse lasted 1.5 s, and a pile
+   * of prim boxes now that `content/creatures/corpse.ts` holds one for 45 s.
+   *
+   * The honest question is "is it fading", and the fade driver is the only
+   * thing that can answer it. Recorded by the pass that already calls it, so
+   * this costs a set membership test rather than a second drive.
+   */
+  isFading(entityId: number): boolean {
+    return this.fading.has(entityId)
   }
 
   /**

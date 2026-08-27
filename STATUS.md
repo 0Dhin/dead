@@ -5,7 +5,82 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-26 (latest, branch `dhin`).** **The sight line is the contact point**
+**2026-08-27 (latest, branch `dhin`).** **A corpse leaves the solver**
+([ADR 0060](docs/decisions/0060-a-corpse-leaves-the-solver.md)). The report was
+a feel one — "the zombies fade away too fast, we want bodies to pile up" — and
+the answer was not a fade curve.
+
+**A settled corpse was the most expensive body in the game: 210–292 µs/tick,
+against a live crusher's 31–60 and a hibernating zombie's ~19.** 120 corpses
+read 31 ms/tick, twice the whole budget, from bodies doing nothing. Probed:
+**0 of 560 corpse parts were asleep** — a 13-part jointed ragdoll rings below
+Rapier's sleep threshold forever (ADR 0048's trailer lattice again), `mode 1`
+blocks the hibernate grant, and the dead branch returns before the phantom
+decision, so a corpse was the one body in the world no LOD could reach. The
+1.5 s linger was not a framing choice; it was the only thing keeping that off
+the frame. **Nothing had ever measured it** — `driving` is the only bench scene
+that makes ragdolls and it reports `rag: 0`.
+
+**Hand-sleeping does not rescue it.** Re-asserting the sleep every 10 or 30
+ticks measured no better than not sleeping at all; only a re-sleep on EVERY
+tick held the parts down, and that still cost 104 µs in wasm writes. A corpse
+has to leave the solver, not be quieted inside it.
+
+**Four tiers now** (`content/creatures/corpse.ts`): falling → **solid** (3 s
+dynamic, so the next body lands ON it — this is what makes a pile) → **frozen**
+(phantom, ADR 0047, pose locked where it settled) → **retiring** (dissolve,
+then despawn, farthest first). `CORPSE_LINGER` **90 → 2700 ticks (1.5 s → 45
+s)**, `CORPSE_CAP` 150.
+
+| N corpses | before | after (frozen) |
+|---|---|---|
+| 40 | 7.48 ms | **0.23–0.26** |
+| 120 | 23.57 | **0.34–0.35** |
+| 300 | 59.36 | **0.39–0.44** (150 held by the cap) |
+
+**1.3–3.7 µs per frozen corpse — cheaper than a hibernating live zombie**, and
+60–200× cheaper than what it replaced. Measured with a new seventh bench scene
+(`HORDE_SCENE=corpses`); `crush`, `rest` and `driving` are unchanged
+same-machine and inside their own run-to-run spread (crush-240 6.51 → 6.28,
+rest-800 7.72 → 7.28, driving-200 5.05–6.05 against a baseline 5.21–5.33) —
+none of them enters the corpse tiers, all three report `rag: 0`.
+
+**What the cheap tier does NOT cost.** A frozen corpse is still shot — `onHit`
+already promotes a phantom, and clearing the freeze latch beside it hands the
+body back to the doll driver, so the shove lands on a real ragdoll which
+re-settles and re-freezes. It is still bowled by a runaway truck — the
+heavy-index promote is ADR 0047's own rule, run here on a 4-tick stride.
+Neither is new machinery; neither had ever been reachable from the dead branch.
+
+**Three things were correct at 1.5 s and wrong at 45**, and none of them was in
+the corpse code:
+
+- **The Director counted corpses as alive** (`waveAlive` is an entity count),
+  so 150 bodies against a target of 30 would have shut the population cap and
+  frozen the wave counter at 1 over a plaza full of corpses. It reads the
+  corpse ledger now; the sector census skips them too.
+- **The crowd tier dropped every corpse to prims** — its gate was `gone > 0`,
+  which goes true the tick a body LANDS. A 45 s pile would have been prim
+  boxes. The gate is `rig.isFading` now: the fade driver is the only thing that
+  can answer "is it dissolving", and the pass that already calls it records it.
+- **Corpses outranked the living for the 32 hero avatar slots** on distance
+  alone. Penalised, not excluded, so a quiet field still dresses its dead.
+
+**Eviction moves the CLOCK, not the linger** — one corpse a tick, the farthest
+one, its `gone` set forward to the start of the fade. So there is still exactly
+one `CORPSE_LINGER` for the sim and the view to read, and **nothing ever pops**:
+`corpse.test.ts` walks 154 bodies over a full drain and asserts no corpse ever
+left the world without dissolving first.
+
+**NOT YET LOOKED AT ON REAL HARDWARE.** Every number here is headless node
+(browser ≈ 0.6×). Whether 45 s of bodies READS as a pile, whether the 3 s
+stacking window is long enough for the piles a player actually makes, and
+whether the far-first eviction is as invisible as it should be, are all
+feel questions that a test cannot answer — the tuning pass is owed.
+
+---
+
+**2026-08-26 (branch `dhin`).** **The sight line is the contact point**
 ([ADR 0059](docs/decisions/0059-the-sight-line-is-the-contact-point.md)) — the
 other half of ADR 0024, plus the three things that came out of looking for it.
 

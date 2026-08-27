@@ -404,3 +404,47 @@ describe('the horde is a property of PLACE', () => {
     expect(zombies(world).length, 'nothing arrived while the field was empty').toBeGreaterThan(0)
   }, 60_000)
 })
+
+describe('the dead hold no slot', () => {
+  it('a cleared plaza refills while the bodies are still lying in it', async () => {
+    // The census counts ENTITIES, which is right for "is the map empty" and
+    // was harmless while a corpse lasted 1.5 s. `content/creatures/corpse.ts`
+    // now holds one for 45 s, and up to `CORPSE_CAP` of them — so counting
+    // them would spend the hard cap on the dead: nothing would spawn, the
+    // clear could never fire, and the wave counter would sit at 1 over a plaza
+    // full of bodies. The Director reads the corpse ledger instead.
+    const { world, seq, pawn, dir } = await setup({ target: 10 })
+    for (let t = 0; t < 400; t++) world.step()
+    const first = zombies(world)
+    expect(first.length, 'filled to target before the killing starts').toBe(10)
+
+    for (const id of first) {
+      const p = posOf(world, id)
+      seq.submit({
+        t: 'hit', target: id, part: '', point: [p[0], p[1] + 0.5, p[2]], dir: [0, 0, 1],
+        amount: 500, impulse: 0, kind: 'bullet', source: pawn,
+      } as never)
+    }
+    world.step(seq.drain())
+
+    // Past the wave pause and then some. The corpses are STILL there — that is
+    // the point of the test, not an accident of timing.
+    for (let t = 0; t < 900; t++) world.step()
+
+    const healthOf = (id: number): number => (world.entities.get(id)!.state as { health: number }).health
+    const all = zombies(world)
+    const corpses = all.filter((id) => healthOf(id) === 0)
+    const live = all.filter((id) => healthOf(id) > 0)
+    const dst = world.entities.get(dir)!.state as unknown as { waveAlive: number; spawnQueue: number[] }
+    expect(corpses.length, 'the bodies were gone before the test could mean anything').toBeGreaterThan(0)
+
+    // The discriminating numbers. Counting corpses, `waveAlive` would read 10
+    // against a target of 10 — the hard cap shuts, the rest of the wave never
+    // walks in, and `live` is 0 over a plaza of bodies. (The wave does not go
+    // on to CLEAR here, and should not: two stragglers are still up, and a
+    // straggler is exactly what the clear condition is asking about.)
+    expect(dst.waveAlive, 'the census counted the dead').toBe(live.length)
+    expect(dst.spawnQueue.length, 'the rest of the wave never got out of the queue').toBe(0)
+    expect(live.length, 'the corpses held the population cap shut').toBeGreaterThan(0)
+  }, 60_000)
+})
