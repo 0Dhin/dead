@@ -212,6 +212,11 @@ export const driveHang = (
   // regime caps a lane (doll.ts recovers each toward 1 by
   // `1/DOLL_RECOVER_TICKS` a tick, so a cap re-applied here holds and simply
   // stops holding when the hang ends — nothing has to remember to put it back).
+  // …and the world may STOP them. Ghosted legs swing through whatever is under
+  // the lip, which is fine over a drop and wrong against a wall — and a hang is
+  // usually against a wall. Asked every tick because the request lapses
+  // (doll.ts consumes it), so it cannot outlive the hang.
+  st.doll.legsSolid = true
   st.hangTense += (Math.min(1, Math.abs(d)) - st.hangTense) * HANG_TENSE_EASE
   const legCap = HANG_LEG_TONE + (HANG_LEG_TONE_MOVE - HANG_LEG_TONE) * st.hangTense
   st.doll.tone.legL = Math.min(st.doll.tone.legL, legCap)

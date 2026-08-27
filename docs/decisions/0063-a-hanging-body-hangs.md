@@ -182,6 +182,43 @@ wall face for about ten bone-frames as the hands snap onto the lip. It is
 identical before and after everything here — a pre-existing property of the
 grab's IK, not of the hang.
 
+## Third pass — the world can stop the legs
+
+"When we jump into a wall that is a solid wall sometimes our legs will go
+through it… when there is no wall there to block our legs it makes sense to
+swing how it currently does, but if there is something in the way it looks
+bad."
+
+Exactly right, and the cause is one line of the doll's own regime: a STANDING
+doll is ghosted — `deriveUpright` gives every part `collidesWith: 0`, because
+the capsule does the colliding and, in its own words, "legs never — footwork is
+the capsule's". That is correct for a body standing on its legs. A hanging
+body's legs do no footwork at all: the capsule is pinned in the air and they
+are pure dangle, so nothing could ever stop them and the swing was free-space
+physics with the world switched off.
+
+Measured on the studio's crate, which stands the hang 179 mm off the face — the
+mildest possible case:
+
+| | before | after |
+|---|---|---|
+| drawn leg, deepest past the face, zombie swipe | −43 mm | **0** |
+| …at 200 N·s | worse | **0** |
+
+**`HANG_COLLIDERS` is the exact complement of `STAGGER_COLLIDERS`**: legs only,
+where the stagger takes the upper body only. Requested per tick through
+`DollState.legsSolid` and CONSUMED by `driveDoll` — the `hibernate`/`quiet`
+shape, so a move cannot leave a body's legs solid behind it.
+
+`PAWN_FILTER`, not `DOLL_STAGGER_FILTER`: the WORLD may stop these legs, other
+bodies may not. A player hanging over a crowd should not have their dangle
+shoved around by the horde underneath them, and a zombie should not be able to
+climb a wall by walking into someone's boot.
+
+The dangle is stopped, not stiffened — the free hang measures exactly as it did
+and passes the same per-frame smoothness bound, so a contact that chattered
+would fail it.
+
 ## Not yet answered
 
 Every number here is geometry. Whether the dangle reads as weight rather than

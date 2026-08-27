@@ -255,6 +255,15 @@ export interface DollState {
    */
   quiet: boolean
   /**
+   * A REQUEST, per tick: let this body's LEGS collide with the world.
+   *
+   * Consumed by `driveDoll` — ask again next tick or it lapses. A standing
+   * doll is ghosted entirely (the capsule does the colliding), which is right
+   * until the legs are the only thing moving and the capsule is pinned in the
+   * air: a hang. See `HANG_COLLIDERS`.
+   */
+  legsSolid: boolean
+  /**
    * DISMEMBERMENT ([ADR 0015](../../../docs/decisions/0015-a-limb-is-a-row-in-a-table.md))
    * — content asks, the doll grants, the same shape as `hibernate` and
    * `quiet` and for the same reason: only the game knows whether this
@@ -298,6 +307,7 @@ export const dollState = (): DollState => ({
   hibernate: false,
   hibernating: false,
   quiet: false,
+  legsSolid: false,
   sever: [],
   severed: [],
 })
@@ -318,6 +328,24 @@ const RECOVER_INPUT = 0.3
  *  only — legs never (footwork is the capsule's), the locked pelvis never
  *  (solver-immovable; it would bulldoze). */
 const STAGGER_COLLIDERS = new Set(['torso', 'head', 'armL', 'armR'])
+
+/**
+ * …and the parts a HANGING body flips to collide with, which is the exact
+ * complement: legs only.
+ *
+ * The rule above says "legs never — footwork is the capsule's", and that is
+ * right for a body standing on them. A hanging body's legs do no footwork at
+ * all: the capsule is pinned in the air and they are pure dangle. Ghosted,
+ * nothing could ever stop them — which is fine over a drop and wrong the
+ * moment there is a wall under the lip, a sill, or an inside corner. The swing
+ * is only convincing if the world can interrupt it.
+ *
+ * `PAWN_FILTER`, not `DOLL_STAGGER_FILTER`: the WORLD may stop these legs,
+ * other bodies may not. A player hanging over a crowd should not have their
+ * dangle shoved around by the horde underneath them, and a zombie should not
+ * be able to climb a wall by walking into someone's boot.
+ */
+const HANG_COLLIDERS = new Set(['thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR'])
 
 /**
  * Lay the WHOLE doll out at the carrier's rest pose. Used for a teleport-sized
@@ -350,12 +378,17 @@ function layoutDoll(ctx: Ctx, pos: V3, rot: Q4, vel: V3, layout: [string, V3][])
  * unlocked. Deriving here closes it for good, and costs only active pawns —
  * a parked silent doll returns before this and keeps sleeping.
  */
-function deriveUpright(ctx: Ctx, staggering: boolean, layout: [string, V3][]): void {
+function deriveUpright(
+  ctx: Ctx, staggering: boolean, legsSolid: boolean, layout: [string, V3][],
+): void {
   ctx.part('pelvis').setLockedMotion(true, true)
-  const filter = staggering ? DOLL_STAGGER_FILTER : 0
   for (const [name] of layout) {
     // The pelvis is solver-immovable; colliding it would bulldoze the world.
-    const f = name !== 'pelvis' && staggering && STAGGER_COLLIDERS.has(name) ? filter : 0
+    const f =
+      name === 'pelvis' ? 0
+        : staggering && STAGGER_COLLIDERS.has(name) ? DOLL_STAGGER_FILTER
+          : legsSolid && HANG_COLLIDERS.has(name) ? PAWN_FILTER
+            : 0
     ctx.part(name).setCollisionGroups(DOLL_GROUP, f)
   }
   ctx.part('body').setCollisionGroups(PAWN_GROUP, PAWN_FILTER)
@@ -765,7 +798,7 @@ export function driveDoll(ctx: Ctx, st: PlayerState, crouch: number): void {
   if (seat !== null) {
     d.stagger = 0
     d.staggerMax = 0
-    deriveUpright(ctx, false, layout)
+    deriveUpright(ctx, false, false, layout)
     applyPose(ctx, REST, tone, { wobble: t.DOLL_WOBBLE, gainScale: t.DOLL_MUSCLE_SCALE })
     ctx.setTone(packTones(tone))
     return
@@ -831,7 +864,12 @@ export function driveDoll(ctx: Ctx, st: PlayerState, crouch: number): void {
     if (d.staggerMax !== 0) d.staggerMax = 0
     if (d.jolt !== null) d.jolt = null
   }
-  deriveUpright(ctx, d.stagger > 0, layout)
+  // `legsSolid` is a per-tick REQUEST and is consumed here: whoever wants it
+  // asks again next tick or it lapses, so a move cannot leave a body's legs
+  // solid behind it (the `hibernate` / `quiet` shape, self-limiting).
+  const legsSolid = d.legsSolid
+  d.legsSolid = false
+  deriveUpright(ctx, d.stagger > 0, legsSolid, layout)
 
   // --- Locomotion read (the same derivations the pawn itself makes).
   const speed = Math.sqrt(vel[0] * vel[0] + vel[2] * vel[2])
@@ -1363,7 +1401,7 @@ function exitRag(ctx: Ctx, st: PlayerState, toneAfter: number): void {
   // tick's derive: physics steps once more after this returns, and a capsule
   // still ghosted for that step falls through the floor. Same function, so
   // there is exactly one definition of what "upright" means physically.
-  deriveUpright(ctx, false, bodyLayout(st.morph).layout)
+  deriveUpright(ctx, false, false, bodyLayout(st.morph).layout)
   st.prevVel = null
   d.settle = SETTLE_TICKS
 }

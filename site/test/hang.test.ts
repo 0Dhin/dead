@@ -68,6 +68,8 @@ interface Row {
   /** How far past the wall's own face the deepest ARM bone sits, metres.
    *  Negative is inside the geometry the body is gripping. */
   armPastFace: number
+  /** …and the same for the LEG bones. */
+  legPastFace: number
   tone: { legL: number; legR: number; armL: number; armR: number; spine: number }
   lane: { leg: number; arm: number }
   foot: THREE.Vector3
@@ -83,10 +85,13 @@ interface Row {
  */
 const WALL_FACE_Z = -6.2
 const ARM_BONES = ['handL', 'handR', 'foreArmL', 'foreArmR', 'armL', 'armR'] as const
+const LEG_BONES = ['thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR'] as const
 
 /** Every frame of a scenario, with the hanging ones picked out. `hit` fires a
  *  zombie swipe (15 damage, 48 N·s) on that tick. */
-const runHang = async (name: string, hit?: number): Promise<{ stage: Stage; hang: Row[] }> => {
+const runHang = async (
+  name: string, hit?: number, impulse = 48,
+): Promise<{ stage: Stage; hang: Row[] }> => {
   const stage = await stageOf(name)
   const id = stage.pawnId
   const rows: Row[] = []
@@ -94,8 +99,8 @@ const runHang = async (name: string, hit?: number): Promise<{ stage: Stage; hang
     if (t === hit) {
       const p = stage.world.bodies.get(stage.world.entities.get(id)!.partIds.get('body')!)!.rb.translation()
       stage.world.step([{ seq: 9000, op: {
-        t: 'hit', target: id, part: '', point: [p.x, p.y + 0.3, p.z], dir: [0, 0, -1],
-        amount: 15, impulse: 48, kind: 'melee', source: 0,
+        t: 'hit', target: id, part: '', point: [p.x, p.y - 0.3, p.z], dir: [0, 0, -1],
+        amount: 15, impulse, kind: 'melee', source: 0,
       } }] as never)
     }
     stage.stepOne(t)
@@ -110,6 +115,7 @@ const runHang = async (name: string, hit?: number): Promise<{ stage: Stage; hang
       tone: { ...(ent.state as { doll: { tone: Row['tone'] } }).doll.tone },
       lane: { leg: unitLane(word, 4), arm: unitLane(word, 2) },
       armPastFace: Math.min(...ARM_BONES.map((b) => bone(stage.rig, id, b).z - WALL_FACE_Z)),
+      legPastFace: Math.min(...LEG_BONES.map((b) => bone(stage.rig, id, b).z - WALL_FACE_Z)),
       foot: bone(stage.rig, id, 'footL').sub(cap),
       hand,
       handRel: hand.clone().sub(cap),
@@ -293,4 +299,51 @@ describe('the legs tense to travel and relax to hang', () => {
     still.stage.dispose()
     moving.stage.dispose()
   }, 180_000)
+})
+
+describe('the world can stop the hanging legs', () => {
+  it('a kicked leg does not swing through the wall it hangs on', async () => {
+    // THE REPORT: "when we jump into a wall that is a solid wall sometimes our
+    // legs will go through it… when there is no wall there to block our legs it
+    // makes sense to swing how it currently does, but if there is something in
+    // the way it looks bad."
+    //
+    // Exactly right, and the cause was that a standing doll is GHOSTED — every
+    // part gets `collidesWith: 0`, because the capsule does the colliding and
+    // "footwork is the capsule's". A hanging body's legs do no footwork at all,
+    // so nothing could ever stop them: the swing was free-space physics with
+    // the world switched off. Measured on a zombie swipe, the drawn shin
+    // reached 43 mm inside the crate; a harder hit reached further, and the
+    // only reason it is not worse here is that the hang stands 179 mm off the
+    // face to begin with.
+    //
+    // Tested with a HEAVY hit rather than a swipe, so the assertion is about
+    // the collider existing and not about the swipe being gentle.
+    const { stage, hang } = await runHang('hang shimmy', 260, 200)
+    const after = hang.filter((r) => r.t >= 260 && r.t < 340)
+    expect(after.length, 'the hit did not land inside the hang').toBeGreaterThan(40)
+    const deepest = Math.min(...after.map((r) => r.legPastFace))
+    expect(deepest, `a leg bone reached ${(-deepest * 1000).toFixed(0)} mm into the wall`)
+      .toBeGreaterThan(-0.02)
+    stage.dispose()
+  }, 120_000)
+
+  it('…and the dangle survives being solid — it is stopped, not stiffened', async () => {
+    // A collider that killed the swing would trade one bad look for another.
+    // The free hang has nothing in the legs' way at this standoff, so it must
+    // read exactly as it did: the world only shows up when there is something
+    // to hit.
+    const { stage, hang } = await runHang('hang + mantle')
+    const feet = settled(hang).map((r) => r.foot)
+    const box = new THREE.Box3()
+    for (const f of feet) box.expandByPoint(f)
+    const size = box.getSize(new THREE.Vector3())
+    expect(Math.max(size.x, size.y, size.z), 'the legs stopped dangling').toBeGreaterThan(0.1)
+    let worst = 0
+    for (let i = 1; i < feet.length; i++) worst = Math.max(worst, feet[i]!.distanceTo(feet[i - 1]!))
+    // A leg resting on a collider can buzz. This is the same bound the free
+    // dangle passes, so a contact that chattered would fail here.
+    expect(worst, `the drawn foot jumped ${(worst * 1000).toFixed(0)} mm in one frame`).toBeLessThan(0.25)
+    stage.dispose()
+  }, 120_000)
 })

@@ -5,7 +5,52 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-27 (latest, branch `dhin`).** **The hang, second pass** — the
+**2026-08-27 (latest, branch `dhin`).** **The world can stop the hanging legs**
+— third pass on [ADR 0063](docs/decisions/0063-a-hanging-body-hangs.md).
+
+**Reported:** "when we jump into a wall that is a solid wall sometimes our legs
+will go through it… when there is no wall there to block our legs it makes
+sense to swing how it currently does, but if there is something in the way it
+looks bad."
+
+**The cause is one line of the doll's own regime.** A STANDING doll is ghosted
+— `deriveUpright` gives every part `collidesWith: 0`, because the capsule does
+the colliding and, in its own words, "legs never — footwork is the capsule's".
+Right for a body standing on its legs. A hanging body's legs do no footwork at
+all: the capsule is pinned in the air and they are pure dangle, so nothing
+could ever stop them. The swing was free-space physics with the world switched
+off.
+
+Measured on the studio's crate, which stands the hang 179 mm off the face —
+the mildest case there is:
+
+| drawn leg, deepest past the wall face | before | after |
+|---|---|---|
+| zombie swipe (48 N·s) | −43 mm | **0** |
+| a 200 N·s hit | worse | **0** |
+
+**`HANG_COLLIDERS` is the exact complement of `STAGGER_COLLIDERS`** — legs
+only, where the stagger takes the upper body only. Requested per tick through
+`DollState.legsSolid` and CONSUMED by `driveDoll` (the `hibernate`/`quiet`
+shape), so a move cannot leave a body's legs solid behind it. `PAWN_FILTER`
+rather than `DOLL_STAGGER_FILTER`: the WORLD may stop these legs, other bodies
+may not — a player hanging over a crowd should not have their dangle shoved by
+the horde, and a zombie should not climb a wall by walking into a boot.
+
+**Stopped, not stiffened:** the free hang measures exactly as before and passes
+the same per-frame smoothness bound, so a contact that chattered would fail it.
+
+**NOT YET LOOKED AT ON REAL HARDWARE**, and three things are still open by
+measurement rather than by opinion: the CATCH still puts an arm bone 149 mm
+past the face for ~10 bone-frames (pre-existing, the grab's IK); a still hang
+has no shoulder shrug, which is the most characteristic thing about hanging off
+your hands; and the legs now REST on geometry rather than bracing against it,
+because the climber-feet brace is authored and the legs are three-quarters
+physics.
+
+---
+
+**2026-08-27 (branch `dhin`).** **The hang, second pass** — the
 follow-up on [ADR 0063](docs/decisions/0063-a-hanging-body-hangs.md), including
 that ADR's own regression.
 
