@@ -211,12 +211,18 @@ describe('a pad can reach both ends of the camera', () => {
     expect(Math.max(...FRAMINGS), 'nothing far enough to see the pawn').toBeGreaterThanOrEqual(6)
   })
 
-  it('opens at the SHOULDER on a handheld, and at first person everywhere else', () => {
-    // A phone has no wheel, no `Z` key and no pad, so the orbit's
-    // first-person start is a state it cannot leave — the game simply is an
-    // FPS there, which is not what it is. Observed through the ring rather
-    // than through a private field: opening at SHOULDER means the first press
-    // steps to WIDE, where a desktop's first press steps to SHOULDER.
+  it('opens at the SHOULDER, on every device', () => {
+    // This is a game about a body — the ragdoll, the get-up, the flinch, the
+    // dismemberment and the whole standing-doll blend are things you can only
+    // see from outside your own head. The orbit's own field starts at 0, and
+    // opening there hid all of it behind a viewmodel until the player thought
+    // to scroll. It was fixed for handhelds first (no wheel, no `Z`, no pad:
+    // a state a phone could not leave at all) and is now the opening framing
+    // everywhere. Observed through the ring rather than a private field:
+    // opening at SHOULDER means the first press steps to WIDE.
+    expect(rig().cycleFraming(), 'desktop did not open at the shoulder').toBe(FRAMINGS[2])
+
+    // …and the handheld case it was first written for has not regressed.
     const saved = new Map<string, PropertyDescriptor | undefined>()
     const stub = (name: string, value: unknown): void => {
       saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
@@ -233,9 +239,6 @@ describe('a pad can reach both ends of the camera', () => {
         else delete (globalThis as Record<string, unknown>)[name]
       }
     }
-    // And with no touch device in sight, nothing moved: the first press is
-    // still the step off first person that the desktop comment describes.
-    expect(rig().cycleFraming(), 'desktop framing changed').toBe(FRAMINGS[1])
   })
 
   it('reaches every framing by pressing one button, and wraps', () => {
@@ -274,10 +277,13 @@ describe('a pad can reach both ends of the camera', () => {
     // wheel already wears, and for the same reason: whatever else is true, the
     // menu owns the camera while it is showing your character.
     const r = rig()
+    // Read the orbit BEFORE the portrait goes up: the rig opens at SHOULDER
+    // now, so "did not move" is a comparison, not a zero.
+    const before = (r.debug() as { target: number }).target
     r.target = 1
     const d = r.cycleFraming()
     expect(d, 'the ring still advances').not.toBe(0)
-    expect((r.debug() as { target: number }).target, 'but the orbit must not have moved').toBe(0)
+    expect((r.debug() as { target: number }).target, 'but the orbit must not have moved').toBe(before)
   })
 })
 

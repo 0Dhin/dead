@@ -23,7 +23,7 @@
  */
 
 import * as THREE from 'three'
-import { DefaultCameraRig, isHandheld, type CameraFrame, type CameraRig } from '@schizo/client'
+import { DefaultCameraRig, type CameraFrame, type CameraRig } from '@schizo/client'
 
 /** Metres back from the pawn, and up, for the portrait. Framed for a
  *  head-to-knee read at the canonical body size; `setBodyScale` moves it, or a
@@ -82,23 +82,29 @@ export class MenuCameraRig implements CameraRig {
   private framing = 0
 
   /**
-   * A HANDHELD OPENS AT THE SHOULDER, not at first person.
+   * THE GAME OPENS AT THE SHOULDER, not at first person.
    *
-   * The orbit starts at distance 0 and every way out of it is a device a phone
-   * does not have: the wheel, the `Z` key, the pad's VIEW button. So the
-   * first-person start — deliberate and fine on a desktop, where one scroll
-   * leaves it — is on a phone a state the player is simply stuck in, which is
-   * the "we don't start in third person, it goes into FPS" report.
+   * The orbit's own field starts at distance 0, and for a while so did the
+   * game. That was wrong on a phone first — every way out of first person is a
+   * device a phone does not have (the wheel, `Z`, the pad's VIEW button), so
+   * it was a state a touch player was simply stuck in — and this constructor
+   * used to fix it for handhelds alone.
+   *
+   * It is wrong everywhere, for a plainer reason: this is a game about a body.
+   * The ragdoll, the get-up, the flinch, the dismemberment and the whole
+   * standing-doll blend are things you can only see from outside your own
+   * head, and a first-person start hides all of it behind a viewmodel until
+   * the player thinks to scroll. SHOULDER is the framing `camera.ts` composes
+   * for — just past `FRAME_NEAR`, pawn low-left of the crosshair — so opening
+   * there is opening on the camera the rest of the system was tuned against.
+   *
+   * First person is one scroll (or one framing press) away and loses nothing.
    *
    * Stepping the same `framing` index rather than poking a distance keeps one
-   * definition of what the framings ARE: if a touch player ever gets a way to
-   * cycle, it steps from here to WIDE exactly as a pad does.
-   *
-   * Desktop is untouched — `isHandheld` is false with a precise pointer, and
-   * the field keeps the 0 the comment above describes.
+   * definition of what the framings ARE: the next press steps to WIDE from
+   * here, on every device, exactly as a pad already did.
    */
   constructor() {
-    if (!isHandheld()) return
     this.framing = 1
     this.zoomTo(FRAMINGS[1]!)
   }
