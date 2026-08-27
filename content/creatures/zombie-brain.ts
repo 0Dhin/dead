@@ -273,6 +273,25 @@ const SWIPE_BLEND = 5
 const swipePose = emptyPose()
 const REACH_BLEND = 0.05 // per-tick weight ease — no pop at the stagger/clutch/brace seams
 const WAKE_EASE = 26
+/**
+ * Ticks the arm/head slack takes to come BACK after a windup releases.
+ *
+ * A windup lifts the slack caps outright (the gather needs a firm arm), so the
+ * tick the strike releases they used to reapply as a hard `min` — arm tone
+ * 1.0 → 0.55 on one frame, which the rig then took whole. MEASURED: the drawn
+ * hand jumped 580 mm while its own physics forearm moved 27 mm, on every
+ * swipe, of every zombie. That is the "jerky flailing" report, and it opened
+ * the elbow 1 mm → 140 mm on the same frame (ADR 0061).
+ *
+ * The muscles relaxing is a MOTION, not an event, and the sim is the layer
+ * that knows which it is — the rig cannot tell this from a hit. 20 ticks
+ * (~0.33 s): long enough that the step falls under the arm's own travel per
+ * frame, short enough that the strike still reads as a release rather than a
+ * slump. Worst single-frame drawn hand step across a swipe: 580 mm → 94 mm,
+ * which is the swing's own speed. `site/test/doll-blend.test.ts` holds it
+ * under 150.
+ */
+const RELAX_EASE = 20
 const DROOP_PITCH = -0.35 // rad — hanging head while nothing is worth eating
 const HUNT_PITCH = 0.1 // rad — it sees you; the head comes up
 const PITCH_BLEND = 0.04 // per-tick ease between the two
@@ -404,6 +423,11 @@ interface ZombieState extends PlayerState {
    *  frozen. The eviction pick reads it; a frozen corpse cannot afford to
    *  scan the pawns every tick, and it is not going anywhere in four. */
   pd2: number
+  /** Edge latch + ramp for the WINDUP's release, the `wasHib`/`wake` pair's
+   *  twin: the slack caps lift for a gather and must come back as a motion
+   *  (`RELAX_EASE`), not as a step. */
+  wasWind: number
+  relax: number
   /** Ticks left of the hold that keeps a thawed corpse physical
    *  (`CORPSE_THAW_HOLD`). Re-armed for as long as a heavy mover is still
    *  near, so an approach is one flip rather than one every stride. */
@@ -525,6 +549,8 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         frozen: 0,
         pd2: 0,
         thaw: 0,
+        wasWind: 0,
+        relax: 0,
         wave,
       }
     },
@@ -656,9 +682,23 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         st.wake = WAKE_EASE
       }
       if (st.wake > 0) st.wake--
+      // …and the same shape for the WINDUP's release, which is the other way
+      // the slack caps below come back on. Edge-detected rather than set at
+      // the strike, because a windup also ends by being interrupted (a
+      // stagger, a knockdown) and those releases pop exactly as hard.
+      if (st.windup > 0) st.wasWind = 1
+      else if (st.wasWind === 1) {
+        st.wasWind = 0
+        st.relax = RELAX_EASE
+      }
+      if (st.relax > 0) st.relax--
 
       if (st.doll.mode === 0 && st.windup === 0 && !st.doll.hibernate) {
-        const w = st.wake > 0 ? 1 - st.wake / WAKE_EASE : 1
+        // Both ramps mean the same thing — how fully this body's own slack has
+        // come back — so the deeper one wins rather than them multiplying.
+        const wakeW = st.wake > 0 ? 1 - st.wake / WAKE_EASE : 1
+        const relaxW = st.relax > 0 ? 1 - st.relax / RELAX_EASE : 1
+        const w = wakeW < relaxW ? wakeW : relaxW
         const capArms = 1 - (1 - cfg.SLACK_ARMS) * w
         const capHead = 1 - (1 - SLACK_HEAD) * w
         const tn = st.doll.tone

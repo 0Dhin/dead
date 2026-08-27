@@ -157,7 +157,8 @@ torque-PD fallback was never needed.
                      │  (the doll's bodies — replicated parts)
    ──────────────────┼──────────────────────────────────────────
    RENDER            ▼
-             drawn bone = slerp( rig pose , doll body pose , 1 − tone )
+             drawn ROTATION = slerp( rig pose , doll body pose , 1 − tone )
+             drawn POSITION  = the parent bone's  (ADR 0061)
                      │
              prim bones / VRM draped over the SAME blended skeleton
 ```
@@ -166,6 +167,15 @@ torque-PD fallback was never needed.
   drawn pose is 100 % rig — the golden digests do not move. As tone drops,
   the drawn bones read the doll's actual bodies. One skeleton, one blend, no
   second animation system.
+- **Only the rotation blends** ([ADR 0061](decisions/0061-the-drawn-body-is-one-body.md)).
+  Position comes from the parent bone, so the drawn skeleton is continuous at
+  every weight. Blending positions too — which is what shipped first — pulls
+  each bone toward its own part independently and opens the joints by roughly
+  f·(1 − f) times however far the rig and the doll disagree; measured at 61.5 mm
+  mean on a shambling zombie's elbow, which is what "the arms look
+  disconnected" was. Three things still take the part's own position, and all
+  three are the sim saying physics owns the bone outright: the root of the
+  chain, a RAGDOLL, and a limb cut off (`SEVER_LANE` pins its tone at 0).
 - The **sim drive pose is deliberately compact** — gait phase, air pose,
   AnimState-keyed tables; a few hundred lines, not a port of the client rig.
   It only has to be *roughly* right: muscle tracking smooths it, and wherever

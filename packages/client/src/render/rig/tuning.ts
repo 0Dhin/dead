@@ -362,6 +362,7 @@ export const FP_SUPPORT_BONES = new Set(['foreArmL', 'handL', 'indexL', 'fingers
  *  doll parts and this list still only named `armL`/`armR`. */
 export const DOLL_ARM_BONES = new Set(['armL', 'armR', 'foreArmL', 'foreArmR'])
 
+
 /** Wrist cone: how far the conformed palm may rotate off the forearm. */
 export const WRIST_MAX = 1.5
 /** Wrist cone while conforming to a WEAPON GRIP (ADR 0014). A hand on a
@@ -720,9 +721,27 @@ export const FLINCH_LEG_DIP = 0.1 // rad: leg-zone pelvis hinge — the foot IK 
 // `1 − tone`, read off the sim's replicated tone word rather than any
 // envelope of ours. These two are the only render-side numbers left in it,
 // and neither is a duration — the sim owns how long a reaction lasts.
-export const TONE_EASE = 26 // 1/s: smooths the 20 Hz, 4-bit tone staircase on
-// the RISE only (a dip is taken on the frame it lands). ~1.5 frames of lag at
-// 60 fps — under the 3-tick snapshot spacing it exists to hide.
+/**
+ * 1/s, BOTH ways: smooths the 20 Hz, 4-bit tone staircase on the rise, and
+ * carries the dip on the frame a hit lands. ~1.5 frames of lag at 60 fps —
+ * under the 3-tick snapshot spacing it exists to hide.
+ *
+ * The dip used to be taken INSTANTLY, and that was right while the blend moved
+ * each bone's POSITION toward its own part: a weight step largely cancelled
+ * itself, because the bone was dragged toward the very part it was meant to
+ * follow. The blend takes position from the skeleton now (rig.ts), so a weight
+ * step turns entirely into ROTATION, multiplied by the lever arm of everything
+ * hanging off it. Measured on the frame a hit lands, drawn hand against the
+ * 51 mm its own physics part actually moved: **614 mm** — not a flinch, a
+ * teleport.
+ *
+ * At this one rate the same hit reads 318 → 186 → 117 → 40 mm over four
+ * frames: a decaying burst instead of a cut, the same peak magnitude the
+ * positional blend used to produce (292 mm), and 43 % of the drop still lands
+ * on the frame the hit does. So the asymmetry went with the thing that needed
+ * it, and there is one number again instead of two.
+ */
+export const TONE_EASE = 26
 export const TONE_EPS = 1e-4 // tone this close to 1 counts as fully toned, and
 // the blend is skipped outright. Not a feel number: 4-bit lanes decode 15 to
 // exactly 1, so this only absorbs the ease's asymptotic approach to it.

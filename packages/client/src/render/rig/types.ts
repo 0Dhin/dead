@@ -394,11 +394,12 @@ export interface RigInst {
    * (`ctx.setTone`). One lane per `ToneLane`; the standing-doll blend weight
    * is `1 − tone[lane]`.
    *
-   * Smoothed ASYMMETRICALLY, and that asymmetry is the whole point: a dip is
-   * taken instantly (a hit must read as a jerk on the frame it lands) while a
-   * recovery eases (the wire samples at 20 Hz and quantizes to 4 bits, so the
-   * rise arrives as a staircase that would otherwise shimmer). Exactly the
-   * shape the sim's own tone has — min-composed down, gradual up.
+   * Smoothed at ONE rate both ways (`TONE_EASE`). It used to be asymmetric —
+   * a dip taken instantly, so a hit read as a jerk on the frame it landed —
+   * and that was right while the blend moved each bone's POSITION toward its
+   * own part, where a weight step largely cancelled itself. The blend takes
+   * position from the skeleton now, so a step turns entirely into rotation
+   * times a lever arm; the constant's own doc carries the measurement.
    */
   tone: Float32Array
   /** Eased AnimState.RAGDOLL weight (schizo ADR 0027): full-body blend to the

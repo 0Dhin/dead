@@ -1928,15 +1928,28 @@ export class RigRenderer {
     // games have no doll at all.
     const dollGate = rig.doll !== undefined && !seated && !climbing
     let dollSlack = false
+    // Lanes the sim has pinned at EXACTLY zero — "the physics is the truth
+    // here, entirely". Two things say it and both mean the same thing to the
+    // draw loop below: a full ragdoll (`TONES_LIMP`) and a SEVERED limb, whose
+    // lane `SEVER_LANE` pins at 0 forever precisely so the drawn bone ends up
+    // on the floor with the physical one. Read off the RAW word rather than
+    // the eased value, because the ease approaches 0 and does not reach it.
+    let limpLanes = 0
     if (rig.doll !== undefined) {
       for (let i = 0; i < UNIT_LANES; i++) {
         // Off-gate (seated, climbing) reads as fully toned: the rig takes its
         // pose back. Eased rather than cut, so boarding a seat mid-flinch
         // releases the blend over a few frames instead of snapping.
         const want = dollGate ? unitLane(ent.animTone, i) : 1
-        // Down instantly, up eased — see RigInst.tone. A hit has to jerk on
-        // the frame it lands; the recovery arrives as a 20 Hz, 4-bit staircase.
-        const v = want < inst.tone[i] ? want : ease(inst.tone[i], want, dt, TONE_EASE)
+        if (want === 0) limpLanes |= 1 << i
+        // Eased both ways — see TONE_EASE — with ONE exception. A body that
+        // has just become a RAGDOLL is not flinching, it is being handed to
+        // physics wholesale, and there is no standing pose left to ease from:
+        // the sim publishes TONES_LIMP on the crash tick and the drawn body
+        // has to follow it there and then. Easing that one dip left the rig's
+        // own launch pose showing at 57 % for a frame, which put an avatar
+        // foot 59 mm under the floor (`avatar.test.ts`).
+        const v = ragdolling && want < inst.tone[i] ? want : ease(inst.tone[i], want, dt, TONE_EASE)
         inst.tone[i] = v
         // The skip that keeps a fully-toned body byte-identical: below this
         // the blend is not merely weighted 0, it never runs.
@@ -1971,11 +1984,26 @@ export class RigRenderer {
       const worldM = inst.boneWorld.get(name)!
       worldM.multiplyMatrices(parentWorld, this.ctx.mLocal)
 
-      // The doll blend: pos-lerp + rot-slerp this bone's world toward its
-      // tracked part's interpolated pose ∘ rest offset. Tone and the RAGDOLL
-      // lane combine by max — a tumble owns every bone outright regardless of
-      // what the muscles are doing, and a hit mid-stumble simply means a
-      // deeper dip, which the sim's own min-composed tone already expresses.
+      // The doll blend: rot-slerp this bone's world toward its tracked part's
+      // interpolated pose, and take the POSITION from the skeleton. Tone and
+      // the RAGDOLL lane combine by max — a tumble owns every bone outright
+      // regardless of what the muscles are doing, and a hit mid-stumble simply
+      // means a deeper dip, which the sim's own min-composed tone already
+      // expresses.
+      //
+      // THE POSITION IS THE SKELETON'S, and that is what keeps the body in one
+      // piece. Both halves used to lerp: every bone was pulled toward its OWN
+      // part independently, so a chain came apart by (roughly) f·(1−f) times
+      // however much the rig and the doll disagreed — worst exactly halfway,
+      // which is where a slack arm lives. Measured on a shambling zombie
+      // (tone 0.6, so f = 0.4): the drawn elbow sat 61.5 mm from the end of
+      // its own upper arm, mean, peaking at 92 mm around f = 0.6 — on a 330 mm
+      // bone. That is the reported "arms look disconnected".
+      //
+      // Rotation blends; position is FK from the already-blended parent, so
+      // the chain is continuous at EVERY weight by construction. At tone 1 no
+      // blend runs at all — the goldens pin that — and the three cases below
+      // still take the part's own position, so a ragdoll is untouched too.
       if (dollSlack || dollR > 0) {
         const track = rig.doll![name]
         if (track !== undefined && !(dollArmsBusy && DOLL_ARM_BONES.has(name))) {
@@ -1983,10 +2011,33 @@ export class RigRenderer {
           const drec = f > 0 ? world.bodies.get(ent.partIds.get(track.part) ?? -1) : undefined
           if (drec) {
             sampleBodyPose(drec, alpha, this.ctx.vDoll, this.ctx.qDoll)
+            // Where the doll puts this bone's PIVOT.
             this.ctx.vDoll.add(
               this.ctx.vDoll2.set(track.offset[0], track.offset[1], track.offset[2]).applyQuaternion(this.ctx.qDoll),
             )
-            this.ctx.vDoll2.setFromMatrixPosition(worldM).lerp(this.ctx.vDoll, f)
+            // …and where the skeleton does.
+            this.ctx.vDoll2.setFromMatrixPosition(worldM)
+            // Three cases still want the part's own position, and all three
+            // are the sim saying the physics owns this bone OUTRIGHT rather
+            // than merely tinting it:
+            //
+            //  · the ROOT of the tracked chain, which has no blended parent to
+            //    hang from and is therefore the one anchor the body follows;
+            //  · a LIMP lane — a limb CUT OFF (ADR 0015), whose lane
+            //    `SEVER_LANE` pins at 0 forever for exactly this reason.
+            //    Everything below such a bone rides it through FK, so a
+            //    severed upper arm carries its forearm and hand down with it
+            //    without either being named here;
+            //  · a RAGDOLL, where the drawn body IS the doll and every drawn
+            //    bone belongs on its own part. Left bit-for-bit as it was:
+            //    positioning a tumble off the skeleton instead put a foot
+            //    59 mm under the floor through the crash (`avatar.test.ts`).
+            //
+            // Everything else — the standing-doll blend, which is a flinch, a
+            // stagger, or a zombie's slack arms — takes the skeleton's.
+            if (bone.parent === undefined || dollR > 0 || (limpLanes & (1 << track.region)) !== 0) {
+              this.ctx.vDoll2.lerp(this.ctx.vDoll, f)
+            }
             this.ctx.qDoll2.setFromRotationMatrix(worldM).slerp(this.ctx.qDoll, f)
             worldM.compose(this.ctx.vDoll2, this.ctx.qDoll2, this.ctx.vS.set(1, 1, 1))
           }

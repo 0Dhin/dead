@@ -5,7 +5,73 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-27 (latest, branch `dhin`).** **A corpse leaves the solver**
+**2026-08-27 (latest, branch `dhin`).** **The drawn body is one body**
+([ADR 0061](docs/decisions/0061-the-drawn-body-is-one-body.md)). Reported as
+"the zombies' arms seem connected weird… a little disconnect on the arms with
+the prim model on, and the animation is jerky when they flail" — two defects
+that turned out to share a frame.
+
+**A per-bone world lerp cannot hold a chain.** The standing-doll blend
+(ADR 0006) lerped each bone's whole world transform toward its own part
+independently, so a child started attached to its blended parent and was then
+pulled `f` of the way to wherever its own part was. The gap opens as roughly
+`f·(1 − f)` times however far the rig's pose and the doll's disagree — and the
+middle of that range is where a zombie LIVES: `SLACK_ARMS` 0.55 parks a
+shambling zombie's arms at f = 0.4 permanently, with the sim holding them out
+in front while the rig draws a walk swinging them at the sides.
+
+**Measured on an ordinary shambling zombie** (330 mm upper arm, 250 mm
+forearm):
+
+| | before | after |
+|---|---|---|
+| shoulder gap | mean 38.1 mm, max 143.7 | **0.0** |
+| elbow gap | mean 62.6 mm, max 235.3 | **0.0** |
+| elbow gap, staggering | mean 27.1 mm, max 93.7 | **0.0** |
+| worst 1-frame drawn hand step | **580 mm** | 94 mm |
+| mean drawn hand jerk | 13.3 mm | 5.8 mm |
+
+**Only the rotation blends now**; position comes from the parent bone, so the
+chain is continuous at every weight — and so are the untracked bones (shoulder
+caps, hands, fingers) that ride it through FK. Three cases still take the
+part's own position, and all three are the sim saying physics owns the bone
+outright: the root of the chain, a RAGDOLL (left bit-for-bit — positioning a
+tumble off the skeleton put an avatar foot 59 mm under the floor), and a limb
+CUT OFF, whose lane `SEVER_LANE` already pins at 0 for exactly this reason. A
+distance threshold was tried for that last case and **killed on its own
+numbers**: at 0.35 m it fired 327 times on an INTACT body over 600 ticks.
+
+**The jerk was the slack caps snapping back.** A windup lifts the arm caps so
+the gather has a firm arm; the tick the strike released they reapplied as a
+hard `min` — tone 1.0 → 0.55 on one frame, which the rig took instantly. The
+drawn hand moved **580 mm while its own physics forearm moved 27 mm**, on every
+swipe of every zombie, and it opened the elbow gap from 1 mm to 140 mm on that
+same frame. The sim ramps it now (`RELAX_EASE`, 20 ticks), the same shape as
+the hibernation-wake ease directly above it.
+
+**And the tone ease stopped being asymmetric.** Taking a dip instantly was
+right while the blend moved POSITIONS — a weight step largely cancelled itself.
+With position coming from the skeleton it turns entirely into rotation times a
+lever arm: the same hit measured 614 mm. One rate both ways reads
+318 → 186 → 117 → 40 mm, a decaying burst at the same peak the old blend
+produced. The one exception is a body that has just become a RAGDOLL, which is
+not flinching — it is being handed to physics wholesale.
+
+**Nothing caught any of it because the goldens sample full-tone poses**, where
+the blend is weighted 0 and never runs — which its own comment states as a
+feature. The whole blended range was untested. `site/test/doll-blend.test.ts`
+asserts the invariant rather than a snapshot: every bone's drawn origin IS its
+parent's transform of its own pivot, every frame, at every weight a hunt
+reaches. It fails at 210 mm against the old code, and at 281 mm without the
+release ease.
+
+**NOT YET LOOKED AT ON REAL HARDWARE.** The numbers are geometry, not feel:
+whether the shamble now reads as one body, and whether the softened hit dip
+still lands as a flinch, are both live questions.
+
+---
+
+**2026-08-27 (branch `dhin`).** **A corpse leaves the solver**
 ([ADR 0060](docs/decisions/0060-a-corpse-leaves-the-solver.md)). The report was
 a feel one — "the zombies fade away too fast, we want bodies to pile up" — and
 the answer was not a fade curve.
