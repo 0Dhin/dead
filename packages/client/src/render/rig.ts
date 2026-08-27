@@ -780,6 +780,19 @@ export class RigRenderer {
     return this.instances.get(entityId)?.brace.blend ?? 0
   }
 
+  /**
+   * The HANDS-BEARING weight (0..1) — hang, mantle and vault, eased.
+   *
+   * `mv.ownsBody`'s own blend, published because the avatar retarget needs the
+   * one thing this weight means: *the pelvis is being placed by the arms, not
+   * by the legs*. Everything the avatar does to make a differently-proportioned
+   * body's FEET land where the prim's do is wrong in exactly those frames
+   * (render/avatar.ts, ADR 0065).
+   */
+  climbBlendOf(entityId: number): number {
+    return this.instances.get(entityId)?.climbBlend ?? 0
+  }
+
   /** This entity's rig — the bone table actually drawn and IK-solved
    *  for it, not the shared def. A procedural skin builds from this so a
    *  tall/short pawn's mesh matches its own proportions. */

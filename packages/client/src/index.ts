@@ -53,7 +53,7 @@ export {
   type GovernorState,
 } from './render/governor'
 export type { ActionDef } from './render/rig/actions'
-export { AvatarSync, AVATARS_SETTING_KEY, AVATAR_BUDGET, DEFAULT_VRM_BONE_MAP, avatarsEnabled, makeSharedVrmLoader, parseVrm, type AvatarSkin, type VrmLike, type VrmLoader } from './render/avatar'
+export { AvatarSync, AVATARS_SETTING_KEY, AVATAR_BUDGET, GRIP_TRIM, DEFAULT_VRM_BONE_MAP, avatarsEnabled, makeSharedVrmLoader, parseVrm, type AvatarSkin, type VrmLike, type VrmLoader } from './render/avatar'
 export { SpinSync } from './render/spin'
 export { WheelSync } from './render/wheels'
 export { AimSystem, type CursorState, type HeldInfo } from './render/aim'

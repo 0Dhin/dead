@@ -9,6 +9,7 @@ import {
   type SchizoApp,
   type SchizoAppOptions,
 } from './api'
+import { guardFrame } from './frame-guard'
 
 /** A site with no `hudExtra` selector. Frozen and shared — it is read every
  *  frame and never written, so one object is the whole allocation. */
@@ -884,7 +885,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       if (!document.hidden) refocusPending = true
     })
 
-  function frame(now: number): void {
+  function frameBody(now: number): void {
     // --- THE FRAME CAP, first and before anything else in the frame (ADR 0043).
     //
     // A refused callback does no frame work — one storage read for the cap, and
@@ -903,10 +904,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // saves almost nothing: the rig pose, the overlays and the HUD are the CPU
     // half of the frame, and the cap exists to stop paying for them.
     frameCap.setCap(frameCapHz())
-    if (!frameCap.admit(now)) {
-      requestAnimationFrame(frame)
-      return
-    }
+    if (!frameCap.admit(now)) return
     const dt = Math.min((now - last) / 1000, 0.25)
     last = now
     fps = fps * 0.95 + (dt > 0 ? 1 / dt : 60) * 0.05
@@ -1535,9 +1533,12 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       // hardcoded content def name, on the frame path, twice.
       extra: opts.hudExtra?.(world) ?? NO_EXTRA,
     })
-    requestAnimationFrame(frame)
   }
-  requestAnimationFrame(frame)
+  // A throw in ANY of the above used to skip the reschedule below and end the
+  // loop for good — a frozen picture, a live tab and no sign of why
+  // (`frame-guard.ts`). The guard drops the bad frame instead, and says so.
+  const guard = guardFrame(frameBody, requestAnimationFrame)
+  requestAnimationFrame(guard.frame)
 
   return appHandle
 }

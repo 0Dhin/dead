@@ -5,7 +5,102 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-27 (latest, branch `dhin`).** **The arms behind the head, on a pole**
+**2026-08-27 (latest, branch `dhin`).** **The avatar is a different body** —
+[ADR 0065](docs/decisions/0065-the-avatar-is-a-different-body.md).
+
+**Reported:** with prims the wall hang is good; with the VRM the character
+hangs too low and is not holding the top of the ledge.
+
+**Not a tuning error — the stock avatar's arms cannot reach the ledge.** The
+retarget copies bone ANGLES, never hand positions, so wherever the prim solves
+IK to a world point the avatar misses it by its own limb-length error. Measured
+after the height fit, against the prim's 0.585 m shoulder→wrist:
+
+| VRM | arm | vs prim | reach above hips | vs the 0.970 m lip |
+|---|---|---|---|---|
+| prim | 0.585 | — | 1.112 | +142 mm slack |
+| **body.vrm** | 0.427 | **−27%** | 0.883 | **−87 mm, arms straight** |
+| body-alt | 0.437 | −25% | 0.778 | −192 mm |
+| tinyzombie | 0.344 | −41% | 0.714 | −256 mm |
+
+All six shipped VRMs are short in the arm, none by the same fraction as in the
+leg — one uniform scale cannot fix both ends.
+
+It is a VECTOR, not a height — the first cut corrected Y only, and what came
+back was the other half: *"too far away from the wall, only our fingertips are
+touching."* The arm at the grip points 0.62 out and 0.78 up, so body.vrm's
+158 mm splits into 123 mm vertical and **99 mm horizontal** (a hand's length).
+The third axis, along the ledge, is deliberately left: the two hands' errors
+are equal and opposite there, so a shared hip offset cannot move a spread.
+
+`hipOffsetY` already solved this at the FEET, and its own docblock states the
+rule: where the pelvis is placed by something other than legs, the leg
+correction must sit out. Seated and ragdoll were carved out; **hanging — placed
+by the arms — was not**. Now `onLegs` and `onHands` partition on `climbBlend`
+(the arms' own eased weight), and `gripLiftY` is MEASURED off the drawn pose
+each frame — exact after one frame, because lifting the hips moves the hands
+one-for-one. Nothing authored per asset, which is what "any VRM the player
+picks" needs.
+
+The last knuckle is a TRIM, not a measurement: aligning wrists still drew the
+bent hand inside the face, and no humanoid bone reports where a palm surface is
+(a 21-bone rig stops at the wrist). `GRIP_TRIM` aims the loop at `primHand +
+trim` — 20 mm along the body's facing, 12 mm up, scaled by height and
+`skin.gripFit`. It has to sit in the TARGET: added to the applied lift, the
+loop cancels it the next frame. Its direction comes from the body's facing, not
+the hand bone — `handL`/`handR` carry opposite quarter-turn bases, so a trim
+read off one goes sideways on both.
+
+**Still unhandled, same root cause** (ADR 0065 has the table): the weapon's
+SUPPORT hand and two-handed carry (the main hand is fine — the gun is glued to
+the avatar's), foot plant during stride/crouch/slopes, the wallrun hand brace,
+and ragdoll limbs. Sim reach uses the morph's `armReach`, not the VRM's.
+
+**NOT YET LOOKED AT ON REAL HARDWARE.**
+
+---
+
+**2026-08-27 (branch `dhin`).** **A dropped frame is not a dead loop**
+— [ADR 0064](docs/decisions/0064-a-dropped-frame-is-not-a-dead-loop.md).
+
+**Reported:** "when we try to hang the game freezes now."
+
+**The freeze is NOT REPRODUCED, and this does not claim to have fixed it.**
+What it fixes is why the report carried no evidence. The frame loop ended with
+`requestAnimationFrame(frame)` as its last statement with nothing catching, so
+**one throw anywhere in a frame ended the game** — frozen picture, live tab,
+stopped sim, one console line nobody was told to look for. A recoverable fault
+and a fatal GPU stall drew the same screen.
+
+`guardFrame` moves the reschedule outside the `try`: a frame that throws is a
+dropped frame, reported once per distinct fault (message + top stack frame),
+never swallowed. So the next occurrence tells us which half it is — console
+line present ⇒ a throw, named; console empty and still frozen ⇒ the stall is
+below the loop.
+
+**What was searched, and came back clean** — the hang path was driven end to
+end with a per-tick watchdog, throw trap and bone-finiteness check:
+
+| | |
+|---|---|
+| studio `hang + mantle` / `hang shimmy`, engine fixture views | 900 ticks, worst tick 4.8 ms, no NaN |
+| the same, with the **shipped content views** (pose-clips, gait-clips) | clean; brace 0.12, legsSolid 223/544 ticks |
+| **shipped world**, forced hang on a pole, a solid block and the platform lip | 1200 ticks each, no throw, bones finite, farthest 1.95 m |
+| the live game in Chrome, forced hang on the platform lip | 200+ ticks, mantled out clean, no console error |
+| `braceStep`, `resolveLip` | bounded; no loop in any file this arc touched |
+
+Two apparent freezes in the browser were **the tab going hidden** (no rAF), not
+the bug — every reading here records `document.hidden`.
+
+**Not covered by any of it, and where the freeze most likely lives:** the VRM
+avatar retarget and the WebGPU draw. Node loads neither, and Chrome is not
+mapped on this compositor, so the frame loop could not be run visibly. The
+uncovered SIM regime is the **tuck** brace — `hangTired`/`hangRest` never leave
+0 in any test; only the resting brace (0.12) is exercised anywhere.
+
+---
+
+**2026-08-27 (branch `dhin`).** **The arms behind the head, on a pole**
 — fifth pass on [ADR 0063](docs/decisions/0063-a-hanging-body-hangs.md).
 
 **Reported with a screenshot:** hanging on a thin beam, both arms thrown up and

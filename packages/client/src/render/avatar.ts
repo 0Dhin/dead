@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { geomHalfExtents, BODY, deriveBodyDims, AnimFlags, type BodyMorph, type EntityInst, type SimWorld } from '@schizo/engine'
+import { geomHalfExtents, BODY, deriveBodyDims, qRotate, AnimFlags, type BodyMorph, type EntityInst, type SimWorld } from '@schizo/engine'
 import type { RigDef, Views } from '../def'
 import { morphRig } from './rig/morph'
 import { applyAvatarDissolve } from './cel'
@@ -47,6 +47,11 @@ export interface AvatarSkin {
    *  floor — Mixamo idle/walk sit above the capsule sole. Doll retarget
    *  keeps the measured offset. */
   hipFit?: number
+  /** Manual TRIM on the hanging grip's palm nudge (`GRIP_TRIM_IN`/`UP`). The
+   *  LIFT that puts a hanging avatar's hands on the ledge is measured and needs
+   *  nothing here; this scales only the last knuckle-sized push onto the hold,
+   *  which no humanoid bone reports. 1 / omitted = the stock knuckle. */
+  gripFit?: number
   /** Manual TRIM on the measured gear fit (see `measureGearScale`), for the
    *  case the measurement cannot cover: how far a pack stands off a back is
    *  set by torso DEPTH, and no humanoid bone reports it, so the fit borrows
@@ -131,6 +136,52 @@ const FINGER_FAMILIES = [
   { fy: 'fingers', vrm: 'Little' },
   { fy: 'thumb', vrm: 'Thumb' },
 ] as const
+
+/**
+ * The bones a hands-bearing pose puts on the hold — the ones whose landing
+ * `gripLift` is measured against. Both, averaged: a hang grips the lip with
+ * two hands and a vault plants one, and averaging what is there is right for
+ * both (one hand's own sideways offset is not a vertical error to chase).
+ */
+const GRIP_BONES = new Set(['handL', 'handR'])
+
+/**
+ * How far the grip correction may move a body, in metres.
+ *
+ * Same reasoning and the same quarter-of-a-body scale as `hipOffsetY`'s clamp:
+ * past this the avatar is not differently proportioned, it is the wrong rig,
+ * and silently dragging it into place would hide that. Absolute rather than a
+ * fraction because this one is applied to bodies of every size in the same
+ * scene, and the shipped spread already runs from −0.04 m (superzombie, which
+ * over-reaches) to +0.26 m (tinyzombie).
+ */
+const GRIP_LIFT_LIMIT = 0.45
+
+/**
+ * THE LAST MILLIMETRES, and the one part of the grip that is a TRIM rather than
+ * a measurement (ADR 0065).
+ *
+ * `gripLift` aligns the two skeletons' WRISTS exactly. It cannot align their
+ * PALMS, because the prim's authored grip puts its own palm box on the lip —
+ * 85 mm long and 50 mm thick, with the knuckles a further 60 mm on — and no
+ * humanoid bone reports where a VRM's palm surface is. A rig that stops at the
+ * wrist (`body-alt.vrm`, 21 bones) has nothing to measure even in principle.
+ * Same shape of gap as `gearFit`'s: "DEPTH has no skeletal span to measure".
+ *
+ * So wrists aligned still drew the bent knuckles a knuckle's depth INSIDE the
+ * face. These aim the avatar's hand at `primHand + trim` instead of at the prim
+ * hand itself — IN along the facing direction and UP along the lip's normal,
+ * along the body's own facing (which the sim holds square to the wall through
+ * a hang) so the nudge follows the hold rather than a world axis.
+ *
+ * Sized as a knuckle, not by taste: 20 mm is the prim palm's half-thickness
+ * plus a little, 12 mm lifts the palm clear of the edge it is resting on. Both
+ * scale with the body (a giant's knuckles are a giant's), and `skin.gripFit`
+ * trims them per avatar for a hand far off the usual proportions.
+ */
+export const GRIP_TRIM = { in: 0.02, up: 0.012 } as const
+const GRIP_TRIM_IN = GRIP_TRIM.in
+const GRIP_TRIM_UP = GRIP_TRIM.up
 
 /** Identity, for slerping a partial bend out of a full one. Module-level and
  *  never written — the per-frame pass must not allocate. */
@@ -676,6 +727,39 @@ interface AvatarInst {
    * its selection box, and holds its gun below its hand" all were.
    */
   hipOffsetY: number
+  /**
+   * THE OTHER END OF THE SAME PROBLEM: how far to MOVE the hips, in world
+   * metres, so a hanging avatar's HANDS land where the prim's do (ADR 0065).
+   *
+   * A VECTOR, not a height. An arm at the grip points 0.62 out and 0.78 up, so
+   * a shortfall along it lands in both: on the stock body.vrm's 158 mm, 123 mm
+   * of it is vertical and **99 mm is horizontal**. Correcting only the vertical
+   * put the hand at the right HEIGHT and left it a hand's length short of the
+   * wall — which is exactly "we are a little too far away and only our
+   * fingertips are touching". One axis of a three-axis error only moves which
+   * part of the hand misses.
+   *
+   * `hipOffsetY` above makes the feet meet the floor, because a standing body
+   * is placed by its legs. A HANGING one is placed by its arms — and the
+   * retarget copies bone ANGLES, not hand positions, so an avatar whose arms
+   * are shorter than the prim's reaches less far with the same angles and its
+   * hands come up short of the ledge the prim is gripping. Every shipped VRM is
+   * short: the stock body.vrm reaches 0.883 m above its hips where the prim
+   * reaches 1.112, and the lip sits 0.970 up, so it cannot touch the ledge with
+   * its arms straight. That is the "hanging too low, not holding the top of the
+   * ledge" report.
+   *
+   * MEASURED, not authored, because the requirement is "any VRM the player
+   * picks": each frame the loop already has both hands' prim matrix and the
+   * avatar node it drove, so it reads the shortfall off the pose actually drawn
+   * and asks for exactly that lift. Lifting the hips by `d` moves the hands by
+   * exactly `d` (the subtree is rigid), so the correction is EXACT after one
+   * frame rather than an approach — no gain, no oscillation, and no pose-shape
+   * assumption for it to be wrong about.
+   */
+  gripLift: THREE.Vector3
+  /** `AvatarSkin.gripFit`, resolved at bind — the palm trim's per-skin scale. */
+  gripFit: number
   /** hipOffsetY measured on the RAW hips, plus skin.hipFit. Add to pelvis. */
   clipHipY: number
   /** Clip hip world-Y minus body centre. Capsule Y, not the bobbing pelvis. */
@@ -871,12 +955,23 @@ const _pQ = new THREE.Quaternion()
 const _pParent = new THREE.Quaternion()
 const _pV = new THREE.Vector3()
 const _pM = new THREE.Matrix4()
+/** Scratch for the grip measurement and the summed hip offset — same hot-loop
+ *  allocation rule as `_pQ` above: one set, reused per body per frame. */
+const _gripErr = new THREE.Vector3()
+const _gripOne = new THREE.Vector3()
+const _gripHand = new THREE.Vector3()
+const _hipLift = new THREE.Vector3()
+const _gripTrim = new THREE.Vector3()
 
 /**
  * Drive a bound VRM's targets from posed prim-bone world matrices — the
  * per-frame half of the retarget, shared by the hero tier and (ADR 0046) the
- * crowd tier's reference clone. `hipLift` is the caller's already-resolved
- * `hipOffsetY × onLegs`; `perTarget` is the hero's attach-frame publish,
+ * crowd tier's reference clone. `hipLift` is the caller's already-resolved hip
+ * correction IN WORLD METRES — vertical only for a body on its legs, but a full
+ * offset for one on its hands (ADR 0065): the arm-length shortfall that leaves
+ * a short-armed avatar below a ledge leaves it short of the WALL by the same
+ * proportion, and correcting one axis of a three-axis error just moves which
+ * part of the hand misses. `perTarget` is the hero's attach-frame publish,
  * called with the node's matrices freshly maintained by the loop.
  */
 export function poseTargets(
@@ -884,7 +979,7 @@ export function poseTargets(
   faceFix: THREE.Quaternion,
   faceYaw: number,
   bones: ReadonlyMap<string, THREE.Matrix4>,
-  hipLift: number,
+  hipLift: THREE.Vector3,
   perTarget?: (tgt: AvatarTarget, node: THREE.Object3D, worldM: THREE.Matrix4) => void,
 ): void {
     const root = targets[0]?.node.parent
@@ -941,7 +1036,7 @@ export function poseTargets(
         //     through the cushion. No ease: entering a seat is a hard pose
         //     switch in the rig too, so matching it is what avoids a slide.
         _pV.setFromMatrixPosition(worldM)
-        _pV.y += hipLift
+        _pV.add(hipLift)
         _pM.copy(node.parent!.matrixWorld).invert()
         node.position.copy(_pV.applyMatrix4(_pM))
         // Explicit compose, not `updateMatrixWorld()`: the subtree is frozen
@@ -1800,6 +1895,8 @@ export class AvatarSync {
       faceFix: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), skin.faceYaw ?? 0),
       faceYaw: skin.faceYaw ?? 0,
       hipOffsetY,
+      gripLift: new THREE.Vector3(),
+      gripFit: skin.gripFit ?? 1,
       clipHipY,
       clipSitY,
       ankleY,
@@ -1910,8 +2007,61 @@ export class AvatarSync {
     // The seat/ragdoll hip context is the hero tier's to resolve; the loop
     // itself is shared with the crowd tier (`poseTargets`).
     const seated = world.ownerSeatOf(ent) !== null
-    const onLegs = seated ? 0 : 1 - this.rig.ragdollBlendOf(ent.id)
-    poseTargets(inst.targets, inst.faceFix, inst.faceYaw, bones, inst.hipOffsetY * onLegs, (tgt, node, worldM) => {
+    // HANGING IS THE THIRD CASE THE LEG CORRECTION MUST SIT OUT (ADR 0065).
+    // `hipOffsetY`'s own docblock already states the rule — it assumes the
+    // pelvis is a leg's length above the floor, so "where the pelvis is placed
+    // by something OTHER than legs, subtracting a leg-length difference from it
+    // just buries the avatar". Seated and ragdoll were carved out for exactly
+    // that. A body hanging by its hands is placed by its ARMS, and was not.
+    const onHands = seated ? 0 : this.rig.climbBlendOf(ent.id) * (1 - this.rig.ragdollBlendOf(ent.id))
+    const onLegs = seated ? 0 : (1 - this.rig.ragdollBlendOf(ent.id)) * (1 - this.rig.climbBlendOf(ent.id))
+    // …and what the arms need instead. The two weights PARTITION: whatever
+    // fraction of the body's weight is on the hands is the fraction that wants
+    // the hands corrected and the feet left alone, so a mantle crosses from one
+    // law to the other on the same eased blend the arms themselves ride.
+    _gripErr.set(0, 0, 0)
+    let gripN = 0
+    // The two laws, summed into one world offset: the feet correction is
+    // vertical by construction (a leg-length difference along gravity), the
+    // grip correction is a full vector (an arm reaches up AND out).
+    _hipLift.set(0, inst.hipOffsetY * onLegs, 0).addScaledVector(inst.gripLift, onHands)
+    // THE PALM TRIM GOES IN THE TARGET, NOT IN THE LIFT. The loop below drives
+    // the measured hand error to zero, so a nudge added to the applied offset is
+    // a nudge the very next frame cancels — it would read as no change at all.
+    // Aiming the avatar's hand at `primHand + trim` instead makes the trim the
+    // thing the loop CONVERGES ON, and it survives.
+    //
+    // In the GRIP's own frame rather than the world's, so it stays "onto the
+    // hold" whichever way the body is facing (`states/hang.ts` builds that
+    // basis: −y_h is forward over the edge, +z_h is up).
+    _gripTrim.set(0, 0, 0)
+    if (onHands > 0.001) {
+      // FACING, from the body itself — the same `qRotate(yaw, [0,0,-1])` that
+      // `driveLedgeCatch` used to find this wall, and while hanging the sim
+      // holds the body square to it. NOT the hand bone's own matrix: `handL`
+      // and `handR` carry opposite quarter-turn base rotations (view.ts, so a
+      // relaxed arm rests palm-to-thigh), so their columns are the grip basis
+      // turned 90° apart and a trim read off one goes sideways on both.
+      const bid = ent.partIds.get('body')
+      const rec = bid !== undefined ? world.bodies.get(bid) : undefined
+      if (rec) {
+        const f = qRotate(rec.currRot, [0, 0, -1])
+        const fl = Math.hypot(f[0], f[2])
+        if (fl > 1e-4) {
+          const k = onHands * inst.gripFit * deriveBodyDims(ent.morph).heightFactor
+          _gripTrim.set((f[0] / fl) * GRIP_TRIM_IN * k, GRIP_TRIM_UP * k, (f[2] / fl) * GRIP_TRIM_IN * k)
+        }
+      }
+    }
+    poseTargets(inst.targets, inst.faceFix, inst.faceYaw, bones, _hipLift, (tgt, node, worldM) => {
+      // The GRIP measurement, before the attach early-outs below: this needs
+      // the hands, and a hand is only an attach bone on a body that wields.
+      if (GRIP_BONES.has(tgt.fyName)) {
+        _gripOne.setFromMatrixPosition(worldM).add(_gripTrim)
+          .sub(_gripHand.setFromMatrixPosition(node.matrixWorld))
+        _gripErr.add(_gripOne)
+        gripN++
+      }
       if (!tgt.cInv) return
       const slot = inst.attach.get(tgt.fyName)
       if (!slot) return
@@ -1925,6 +2075,20 @@ export class AvatarSync {
       slot.rot.multiply(tgt.cInv)
       slot.rot.multiply(this.qC.setFromRotationMatrix(worldM).invert())
     })
+
+    // WHAT THE LIFT SHOULD HAVE BEEN, from the pose just drawn. `gripErr` is
+    // the shortfall that SURVIVED the lift already applied, so adding the two
+    // back together gives the full correction — and because the hip lift moves
+    // the hands one-for-one, that sum is exact rather than a step toward the
+    // answer. Tracked every frame, including frames where none of it is applied
+    // (`onHands` 0), so a grab finds the number already right instead of easing
+    // into it over the first few frames of the hang.
+    if (gripN > 0) {
+      _gripErr.divideScalar(gripN).addScaledVector(inst.gripLift, onHands)
+      if (_gripErr.lengthSq() > GRIP_LIFT_LIMIT * GRIP_LIFT_LIMIT) _gripErr.setLength(GRIP_LIFT_LIMIT)
+      if (Number.isFinite(_gripErr.lengthSq())) inst.gripLift.copy(_gripErr)
+      else inst.gripLift.set(0, 0, 0)
+    }
 
     this.poseFingers(inst)
     // The attach frames above are now THIS frame's — re-glue any weapon this

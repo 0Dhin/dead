@@ -14,6 +14,9 @@ import {
 } from './avatar'
 import type { RigRenderer } from './rig'
 
+/** Scratch for the crowd's feet-only hip correction (see `poseRowReference`). */
+const _crowdLift = new THREE.Vector3()
+
 /**
  * THE CROWD TIER (ADR 0046) — every zombie past the hero budget wears the
  * SAME skinned mesh in one instanced draw, its bone palette in a texture row
@@ -588,7 +591,10 @@ export class AvatarCrowd {
     out: Float32Array,
   ): void {
     group.ref.scene.scale.setScalar(s)
-    poseTargets(group.core.targets, group.faceFix, group.faceYaw, bones, hipLift)
+    // The crowd tier corrects FEET only: its bodies are the distant ones, they
+    // never hang (the grip correction is the hero path's, gated on a move that
+    // owns the body), and a vector per row would be an allocation per body.
+    poseTargets(group.core.targets, group.faceFix, group.faceYaw, bones, _crowdLift.set(0, hipLift, 0))
     // Normalized → raw. NOT `ref.update(dt)`: that would also run the
     // springs, whose solve reads world matrices that are mid-rewrite here
     // — the crowd has no springs by design.
