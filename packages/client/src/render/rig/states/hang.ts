@@ -39,10 +39,126 @@ export const HANG_POSE: PoseTable = {
 export const CLIMB_RISE = 1.9 // hang bottom → standing on top, meters (normalizes the beat)
 export const CLIMB_HAND_RELEASE = 0.65 // fraction climbed before the hands leave the ledge
 
+// --- THE SHIMMY (ADR 0063). Travelling the lip had no pose at all: the sim
+// slid the pinned capsule sideways and every drawn bone came from the same
+// static table, so a body crossed two metres of ledge as a statue on rails.
+// Measured over 281 shimmying ticks, the drawn foot moved 88 mm relative to
+// the body — all 88 of it the idle pendulum, identical to standing still.
+//
+// Nothing about it is streamed and nothing needs to be: `driveHang` sets no
+// anim flags and `AnimFlags` has no bit left (ADR 0040 spent the last one).
+// The body's POSITION is streamed to every replica, and a shimmy is exactly a
+// body moving along a wall — so the speed is DERIVED, the same argument ADR
+// 0040 makes for the corpse dissolve.
+
+/** m/s of lip travel that counts as a full-strength shimmy. `SHIMMY_SPEED` is
+ *  1.3, so the pose is at full weight through an ordinary traverse and eases
+ *  in over the first fifth of it. */
+const SHIMMY_REF = 1.0
+/**
+ * m/s of lip travel below which there is no shimmy at all.
+ *
+ * A DERIVED signal needs a floor, and this one has a sharp answer available:
+ * `SHIMMY_SPEED` is 1.3, and the only other thing that moves a pinned hanging
+ * body is the sub-millimetre settle as the catch snaps it onto the hold. 0.1
+ * is an order under the one and orders over the other.
+ *
+ * Without it a still hang is not quite still: the catch's own settle leaked
+ * into the lean and the hand phase at a magnitude too small to see and large
+ * enough to move the golden digest at t170 — which is exactly the class of
+ * "nothing changed but the bytes did" this suite exists to refuse.
+ */
+const SHIMMY_MIN = 0.1
+/** 1/s ease on the derived speed. Fast enough that the reach starts with the
+ *  input, slow enough that a one-frame probe rejection (the lip checks in
+ *  `driveHang` refuse a step at a corner) does not flicker the hands. */
+const SHIMMY_EASE = 9
+/** Metres of lip per hand-over-hand CYCLE — both hands move once. Phased on
+ *  DISTANCE, not time, for the reason every gait here is: the hands advance
+ *  because the body did, so they cannot skate when the speed changes. 0.62 m
+ *  is a little over one shoulder width, which is the reach a hand actually
+ *  makes on a ledge. Rides the ARM (ADR 0007) — reaching along a ledge is what
+ *  an arm does, the same factor the grip and the lip probe use. */
+const SHIMMY_STRIDE = 0.62
+/** Fraction of a cycle a hand spends IN FLIGHT. Under half so both hands are
+ *  on the lip most of the time — a climber does not let go with one hand until
+ *  the other is set, and two hands off at once reads as a fall. */
+const SHIMMY_FLIGHT = 0.36
+/**
+ * How far along the lip a hand sits from its own base grip, at the extremes of
+ * the sawtooth — DERIVED, not tuned, and that is what stops the hands skating.
+ *
+ * While a hand is planted it must be still IN THE WORLD, so relative to the
+ * body it has to drift backward at exactly the body's speed. The planted half
+ * of a cycle is `1 − FLIGHT` of `STRIDE` metres of travel, and the sawtooth
+ * covers that span from `+REACH` to `−REACH` — so the amplitude is half of it.
+ * Any other number and the hold slides along the ledge under the hand, which
+ * is the same "feet skating" tell the gait is phased on distance to avoid.
+ *
+ * The first cut had this as a free 0.9 and multiplied it by `inst.body.radius`
+ * — which is a FACTOR, 1 at the canonical body, not a length. So the reach was
+ * ±0.9 m and the drawn hand crossed 513 mm in a frame.
+ */
+const SHIMMY_REACH = (SHIMMY_STRIDE * (1 - SHIMMY_FLIGHT)) / 2
+/** …and how far it lifts clear of the lip mid-flight. Small: the hand skims
+ *  the edge, it does not salute. */
+const SHIMMY_LIFT = 0.055
+/** Radians the torso rolls INTO the direction of travel at full speed. The
+ *  spine keeps tone 1 through a hang, so this is the rig's to state — the legs
+ *  are the doll's and swing on their own. */
+const SHIMMY_LEAN = 0.17
+
+/**
+ * Where one hand sits along the lip this frame, as a fraction of
+ * `SHIMMY_REACH`, and how far it is lifted clear of it.
+ *
+ * A hand's life relative to the BODY is a sawtooth: planted, it slides
+ * backward as the body travels past it; in flight, it swings forward to the
+ * next hold. The two hands run half a cycle apart, so one is always set.
+ */
+const shimmyHand = (phase: number, side: 'L' | 'R'): { along: number; lift: number } => {
+  const u = (phase + (side === 'R' ? 0.5 : 0)) % 1
+  if (u < SHIMMY_FLIGHT) {
+    const k = u / SHIMMY_FLIGHT
+    // Ease the swing rather than running it linearly — a hand accelerates off
+    // the lip and settles onto the new hold.
+    return { along: -1 + 2 * smoothstep(k), lift: Math.sin(Math.PI * k) }
+  }
+  // Planted: the body slides past a stationary hand, linearly, because the
+  // body's own travel is linear. Anything else would drag the hold.
+  return { along: 1 - 2 * ((u - SHIMMY_FLIGHT) / (1 - SHIMMY_FLIGHT)), lift: 0 }
+}
+
 /** Blend/clock lifecycle (every frame — blends must ease OUT after exit):
  *  climber-feet brace weight + the height-based mantle progress. */
-export function updateHang(inst: RigInst, dt: number, hanging: boolean, mantling: boolean, bodyY: number): void {
+export function updateHang(
+  inst: RigInst, dt: number, hanging: boolean, mantling: boolean, ctx: PoseCtx,
+): void {
+  const bodyY = ctx.vA.y
   inst.hang.braced = ease(inst.hang.braced, inst.hang.bracedWant && hanging ? 1 : 0, dt, 8)
+  // --- THE SHIMMY, derived from the body's own travel along its right axis.
+  const h = inst.hang
+  let along = 0
+  if (hanging && h.has && dt > 0) {
+    // The capsule's right in world: the pin faces it at the wall, so its local
+    // +x runs along the lip. Read off the streamed rotation, so a replica
+    // derives the same number from the same facts.
+    ctx.vB.set(1, 0, 0).applyQuaternion(ctx.qB)
+    along = (ctx.vA.x - h.lastX) * ctx.vB.x + (ctx.vA.z - h.lastZ) * ctx.vB.z
+  }
+  h.lastX = ctx.vA.x
+  h.lastZ = ctx.vA.z
+  h.has = hanging
+  // Under the floor there is no shimmy — and `along` is zeroed with it, so the
+  // phase does not creep either. A body that is merely hanging holds both.
+  if (Math.abs(along) < SHIMMY_MIN * dt) along = 0
+  const want = hanging && dt > 0 ? along / dt : 0
+  h.shimmy = ease(h.shimmy, want, dt, SHIMMY_EASE)
+  // The phase advances on DISTANCE — one cycle per `SHIMMY_STRIDE` of lip —
+  // and only while the hands are actually working. A still hang holds its
+  // phase rather than winding it, so the next traverse starts where the last
+  // one stopped instead of on whatever the wall clock happened to be.
+  h.shimmyPhase = (h.shimmyPhase + Math.abs(along) / SHIMMY_STRIDE) % 1
   if (mantling) {
     // Height-based climb progress (0 hang → 1 standing on top). Monotonic —
     // the body only rises through a mantle — so the beats never stall or
@@ -64,11 +180,27 @@ export function updateHang(inst: RigInst, dt: number, hanging: boolean, mantling
  *  the mantle's height-keyed beats (pull → over → stand). */
 export function hangTargets(t: Record<string, Partial<Euler3>>, inst: RigInst, mantling: boolean): void {
   applyPose(t, HANG_POSE)
-  // A slow pendulum sway keeps the dangle alive.
+  // A slow pendulum sway keeps the dangle alive. The LEGS are the doll's now
+  // (ADR 0063) and swing on their own, so this is what is left of it: the
+  // pelvis, and the leg targets the doll blends away from at 0.75 weight.
   const sw = Math.sin(inst.idle * 0.9) * 0.05
   t.pelvis!.z = sw * 0.5
   t.thighL!.z = sw
   t.thighR!.z = sw
+  // THE SHIMMY'S LEAN. A body travelling a ledge hangs off the leading arm and
+  // rolls into the direction it is going; the trailing arm straightens. On the
+  // SPINE because a hang holds it at tone 1, so the rig owns it outright —
+  // whereas an authored leg here would be blended 3/4 away by the doll.
+  const sh = Math.max(-1, Math.min(1, inst.hang.shimmy / SHIMMY_REF))
+  if (Math.abs(sh) > 0.01) {
+    const lean = SHIMMY_LEAN * sh
+    t.belly!.z = (t.belly!.z ?? 0) + lean * 0.45
+    t.chest!.z = (t.chest!.z ?? 0) + lean * 0.55
+    // The head leads — you look where you are going along the ledge, and it is
+    // the cheapest thing on a body that says "this is deliberate".
+    t.head!.y = (t.head!.y ?? 0) + lean * 0.9
+    t.pelvis!.z = (t.pelvis!.z ?? 0) - lean * 0.3 // hips trail the shoulders
+  }
   // Climber feet: with wall under the knees (probed in hangArms), the
   // legs come up and the toes brace against it. Pads keep the dangle.
   const b = inst.hang.braced
@@ -200,19 +332,38 @@ export function hangArms(ctx: PoseCtx, world: SimWorld, inst: RigInst, swayX: nu
 
   // Fingers relax from a hook (hanging) toward a flatter press as we crest.
   const press = mantling ? smoothstep(Math.min(1, inst.hang.mantlePhase * 1.6)) : 0
-  for (const side of ['L', 'R'] as const) {
+  // HAND OVER HAND while travelling. Zero-weight when still, so a body just
+  // hanging there grips exactly where it always did — the reach and the lift
+  // are both multiplied by it, and at 0 the expressions below are the old ones
+  // unchanged. Never during a mantle: those hands are pressing the lip to
+  // climb, not walking along it.
+  const shim = mantling ? 0 : Math.max(-1, Math.min(1, inst.hang.shimmy / SHIMMY_REF))
+  const shimW = Math.abs(shim)
+  const dir = shim < 0 ? -1 : 1
+  for (const side of ['L' as const, 'R' as const]) {
     const sgn = side === 'L' ? -1 : 1
-    // Grip: shoulder-width along the lip, a hair in past the edge.
+    // Where this hand is in its own cycle: along the lip, and clear of it.
+    const hs = shimmyHand(inst.hang.shimmyPhase, side)
+    const along = hs.along * SHIMMY_REACH * arm * shimW * dir
+    const lift = hs.lift * SHIMMY_LIFT * arm * shimW
+    // Grip: shoulder-width along the lip, a hair in past the edge — plus this
+    // hand's own place in the traverse. A hand in flight also comes OFF the
+    // wall a little (`lift` on the outward axis as well as up), or it would
+    // scrape the face on its way to the next hold.
     ctx.reachArm(
       inst, rig, side,
-      edgeX - fz * sgn * 0.19 * inst.body.radius + fx * 0.05 * arm,
-      lipY + 0.015 * arm,
-      edgeZ + fx * sgn * 0.19 * inst.body.radius + fz * 0.05 * arm,
+      edgeX - fz * (sgn * 0.19 * inst.body.radius + along) + fx * (0.05 * arm - lift * 0.6),
+      lipY + 0.015 * arm + lift,
+      edgeZ + fx * (sgn * 0.19 * inst.body.radius + along) + fz * (0.05 * arm - lift * 0.6),
       w, side === 'L' ? -1.5 : -0.3, side === 'L' ? 0.3 : 1.5,
     )
     ctx.conformHand(inst, rig, side, w, 1.9) // hang grips flex past the cone
-    blendAngle(inst.angles, `index${side}`, w, 0.6 - 0.5 * press)
-    blendAngle(inst.angles, `fingers${side}`, w, 0.7 - 0.5 * press)
-    blendAngle(inst.angles, `thumb${side}`, w, 0.3 - 0.1 * press)
+    // …and the fingers OPEN as the hand leaves the lip. A hook that stayed
+    // clenched through the reach is the tell that the hand is being dragged
+    // rather than moved.
+    const open = 1 - 0.75 * hs.lift * shimW
+    blendAngle(inst.angles, `index${side}`, w, (0.6 - 0.5 * press) * open)
+    blendAngle(inst.angles, `fingers${side}`, w, (0.7 - 0.5 * press) * open)
+    blendAngle(inst.angles, `thumb${side}`, w, (0.3 - 0.1 * press) * open)
   }
 }

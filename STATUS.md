@@ -5,7 +5,82 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-27 (latest, branch `dhin`).** **The snare wears a posture**
+**2026-08-27 (latest, branch `dhin`).** **A hanging body hangs**
+([ADR 0063](docs/decisions/0063-a-hanging-body-hangs.md)) — the wall hang's
+legs are gravity's now, and the traverse is hand over hand.
+
+**Measured first, on the studio's own `hang shimmy` scenario:** every tone lane
+read **1.00** while hanging — legs, arms, spine — which means "the rig owns
+this bone entirely". So the sim was actively muscling the legs into the
+standing drive pose while the capsule dangled, the renderer was gating the doll
+blend off wholesale for any move that owns the body, and every drawn bone came
+from one static table plus a 2.9° sine. Travelling 2.38 m of ledge, the drawn
+foot moved **88 mm in x, 5 in y, 1 in z** relative to the body — all of it that
+same sine, identical to standing still. A statue on rails.
+
+**The legs are the doll's.** The sim drops the LEG lanes to 0.25 while the hang
+is live, capped the way every regime caps a lane (`doll.ts` recovers each
+toward 1 each tick, so a cap re-applied holds and simply stops holding when the
+hang ends). The renderer stops overriding it: the hang module declares a new
+**`Keep.DOLL`** and the driver reads the flag rather than the state's name —
+`moves.test.ts` failed the first cut for naming `AnimState.HANG`, which is
+exactly what ADR 0005 exists to prevent.
+
+**No per-lane switch was needed, and that is the good part:** the sim decides
+which parts are physical by what it does to the TONE, and a lane left at 1 has
+a blend weight of exactly 0. The arms stay IK'd to the real lip for free. The
+mantle takes its legs straight back on the tick it starts, because its beats
+are shorter than the recovery ramp.
+
+| drawn foot, relative to the body | before | after |
+|---|---|---|
+| while shimmying 2.38 m | 88 / 5 / 1 mm | **419 / 66 / 225 mm** |
+| per-frame step / jerk | — | 11.9 mm / 1.9 mm |
+
+A pendulum, not a solver fight — and the swing as the body traverses is
+secondary motion nobody authored.
+
+**The shimmy is DERIVED.** `driveHang` publishes no flags and `AnimFlags` has
+no bit left (ADR 0040 spent the last one) — but the body's POSITION streams to
+every replica, and a shimmy is exactly a body moving along a wall. Same
+argument ADR 0040 makes for the corpse dissolve. It gets a noise floor
+(0.1 m/s): without one the catch's sub-millimetre settle leaked into the pose
+and moved a golden digest, which is "nothing changed but the bytes did".
+
+**The hands take turns**, phased on DISTANCE — the hands advance because the
+body did, so they cannot skate. Each hand's life relative to the body is a
+sawtooth: planted, it slides back as the body passes; in flight (36 % of a
+cycle, so both are set most of the time) it swings to the next hold, lifting
+clear and opening its fingers.
+
+**The reach amplitude is DERIVED, not tuned**, and that is what kills the
+skating: a planted hand must be still in the WORLD, which fixes the amplitude
+at `STRIDE · (1 − FLIGHT) / 2` and nothing else. Measured mid-traverse with the
+body doing 21.7 mm/frame, the drawn hand's world speed is a **median
+4.1 mm/frame, planted on 58 % of frames** against the cycle's own 64 %. The
+first cut had the reach as a free 0.9 multiplied by `inst.body.radius` — which
+is a FACTOR, not a length — so it was ±0.9 m and the hand crossed 513 mm in a
+frame.
+
+**The torso leans** ±8° into the traverse, on the spine (tone 1, so the rig
+owns it outright), head leading, hips trailing.
+
+**The conscious casualty:** `golden-parity` compares the shipped pawn against a
+frozen fixture that has no doll and cannot dangle, so the two hang scenarios
+diverge on purpose. Re-scoped, not loosened — which is what that file's own
+header prescribes. Sixteen scenarios still compare, and `site/test/hang.test.ts`
+pins the new behaviour directly. `golden-scenarios` is untouched and
+byte-identical.
+
+**NOT YET LOOKED AT ON REAL HARDWARE.** Every number here is geometry. Whether
+the dangle reads as weight or as noodle legs, whether 0.25 is the right amount
+of muscle, whether a 0.62 m hand stride looks like the reach a hand makes, and
+whether ±8° of lean is too much are all feel questions — and the studio's
+`hang shimmy` scenario is where they get answered.
+
+---
+
+**2026-08-27 (branch `dhin`).** **The snare wears a posture**
 ([ADR 0062](docs/decisions/0062-the-snare-wears-a-posture.md)) — and the game
 opens at the shoulder now, which is what makes it worth having.
 

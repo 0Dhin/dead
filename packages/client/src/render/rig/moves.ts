@@ -68,6 +68,21 @@ export const Keep = {
   AIM: 1,
   /** The gait bob keeps running even though the body is airborne (wallrun). */
   BOB: 2,
+  /**
+   * The standing-doll blend keeps running even though the move owns the pose.
+   *
+   * `Suppress.BODY` reads the tone lanes as fully toned, which is right for a
+   * move that is a rig-driven SEQUENCE — a mantle, a vault — where a doll
+   * trailing behind the pose would fight it. A HANG is not that: the arms are
+   * IK'd onto a real lip and the legs are simply hanging, so the honest thing
+   * for them to follow is gravity (ADR 0063).
+   *
+   * Whole-module, and it does not need to be finer: the SIM decides which
+   * parts are physical by what it does to the tone, and a lane left at 1 has a
+   * blend weight of exactly 0. A hang drops only its leg lanes; a mantle takes
+   * them straight back.
+   */
+  DOLL: 4,
 } as const
 
 export interface MoveModule {
@@ -118,6 +133,7 @@ export interface MoveFrame {
   blocksHover: boolean
   keepsAim: boolean
   keepsBob: boolean
+  keepsDoll: boolean
 }
 
 const NONE: MoveFrame = {
@@ -127,6 +143,7 @@ const NONE: MoveFrame = {
   blocksHover: false,
   keepsAim: false,
   keepsBob: false,
+  keepsDoll: false,
 }
 
 /** The driver's default: a rig that declares nothing has no moves. */
@@ -142,6 +159,7 @@ export function moveFrame(moves: readonly MoveModule[], animState: number): Move
       blocksHover: (m.suppresses & Suppress.HOVER) !== 0,
       keepsAim: (m.keeps & Keep.AIM) !== 0,
       keepsBob: (m.keeps & Keep.BOB) !== 0,
+      keepsDoll: (m.keeps & Keep.DOLL) !== 0,
     }
   }
   return NONE

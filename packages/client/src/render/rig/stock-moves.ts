@@ -22,9 +22,12 @@ export const HANG_MOVE: MoveModule = {
   name: 'hang',
   states: [AnimState.HANG, AnimState.MANTLE],
   suppresses: Suppress.BODY | Suppress.ARMS,
-  keeps: Keep.AIM, // a hanging head stays on the player's look
+  // A hanging head stays on the player's look, and a hanging body's LEGS stay
+  // gravity's — the sim drops their tone while `st.hang` is live and takes it
+  // back the tick a mantle starts, so this one flag covers both states.
+  keeps: Keep.AIM | Keep.DOLL,
   update: (inst, ent, dt, ctx) =>
-    updateHang(inst, dt, ent.animState === AnimState.HANG, ent.animState === AnimState.MANTLE, ctx.vA.y),
+    updateHang(inst, dt, ent.animState === AnimState.HANG, ent.animState === AnimState.MANTLE, ctx),
   targets: (t, inst, ent) => hangTargets(t, inst, ent.animState === AnimState.MANTLE),
   arms: hangArms,
 }

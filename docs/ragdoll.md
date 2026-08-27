@@ -167,6 +167,13 @@ torque-PD fallback was never needed.
   drawn pose is 100 % rig — the golden digests do not move. As tone drops,
   the drawn bones read the doll's actual bodies. One skeleton, one blend, no
   second animation system.
+- **A move can keep the blend.** A traversal state normally takes its pose
+  back from the doll wholesale, which is right for a rig-driven sequence (a
+  mantle, a vault). A HANG declares `Keep.DOLL` instead and drops only its LEG
+  tone lanes, so the legs dangle off the pinned pelvis under gravity while the
+  arms stay IK'd to the lip ([ADR 0063](decisions/0063-a-hanging-body-hangs.md)).
+  No per-lane switch is involved: the sim decides which parts are physical by
+  what it does to the tone, and a lane left at 1 has a blend weight of 0.
 - **Only the rotation blends** ([ADR 0061](decisions/0061-the-drawn-body-is-one-body.md)).
   Position comes from the parent bone, so the drawn skeleton is continuous at
   every weight. Blending positions too — which is what shipped first — pulls

@@ -47,6 +47,12 @@ describe('the move registry', () => {
     // A low-|vy| wallrun is not a hover, and it keeps the gait bob.
     expect(moveFrame(STOCK_MOVES, AnimState.WALLRUN).blocksHover).toBe(true)
     expect(moveFrame(STOCK_MOVES, AnimState.WALLRUN).keepsBob).toBe(true)
+    // A HANG keeps the doll: its legs hang off a pinned pelvis and gravity is
+    // the honest thing for them to follow (ADR 0063). A rig-driven SEQUENCE
+    // does not — a doll trailing behind a mantle or a vault fights the pose.
+    expect(moveFrame(STOCK_MOVES, AnimState.HANG).keepsDoll).toBe(true)
+    expect(moveFrame(STOCK_MOVES, AnimState.VAULT).keepsDoll).toBe(false)
+    expect(moveFrame(STOCK_MOVES, AnimState.WALLRUN).keepsDoll).toBe(false)
   })
 
   it('a module that owns the arms provides them, and vice versa', () => {
@@ -59,7 +65,12 @@ describe('the move registry', () => {
       // Owning the body and composing over the gait are contradictory.
       expect(Boolean(m.suppresses & Suppress.BODY) && m.overGait === true).toBe(false)
       expect(m.states.length).toBeGreaterThan(0)
-      expect(m.keeps & ~(Keep.AIM | Keep.BOB)).toBe(0)
+      // `keeps` is a closed set — an undeclared bit is a module asking for a
+      // capability the driver does not implement, which fails silently.
+      expect(m.keeps & ~(Keep.AIM | Keep.BOB | Keep.DOLL)).toBe(0)
+      // …and DOLL only means anything to a move that took the pose away in the
+      // first place. On anything else it is a no-op nobody would notice.
+      if (m.keeps & Keep.DOLL) expect(m.suppresses & Suppress.BODY, `${m.name} keeps DOLL`).toBeTruthy()
     }
   })
 

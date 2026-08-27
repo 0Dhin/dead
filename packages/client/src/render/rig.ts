@@ -1934,7 +1934,12 @@ export class RigRenderer {
     // entirely rather than easing six values toward the 1 they already hold —
     // this runs per visible character per frame, and most characters in most
     // games have no doll at all.
-    const dollGate = rig.doll !== undefined && !seated && !climbing
+    // A move that owns the body takes its pose back from the doll, unless it
+    // declares `Keep.DOLL` — which a hang does, because its legs are gravity's
+    // (ADR 0063). Read off the registry rather than named here: the driver
+    // knowing a move by name is exactly what `moves.test.ts` guards against,
+    // and it is what made a move undroppable in the first place.
+    const dollGate = rig.doll !== undefined && !seated && (!climbing || mv.keepsDoll)
     let dollSlack = false
     // Lanes the sim has pinned at EXACTLY zero — "the physics is the truth
     // here, entirely". Two things say it and both mean the same thing to the

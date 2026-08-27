@@ -129,7 +129,23 @@ describe('shipped pawn ≡ frozen fixture (golden parity)', () => {
   // nothing about whether they share a pose pipeline. Everything the hover
   // scenario exercises besides the intent (the air pose, the FK dispatch, the
   // write-out) is covered by `jump arc` and `hard land`, which still match.
-  const DIVERGED = new Set(['hover'])
+  // THE TWO HANGS are the same clause used a second time, and for a change
+  // that is the whole point of the move rather than a side effect of it. The
+  // shipped pawn hands its hanging LEGS to the doll — it drops their tone
+  // lanes to 0.25 while `st.hang` is live, and its hang module declares
+  // `Keep.DOLL` so the blend runs through a move that owns the pose
+  // (ADR 0063). The frozen fixture has no doll at all, so it cannot dangle:
+  // its legs are the static HANG_POSE and always will be. Measured, that is
+  // 422 mm of drawn foot travel against 88, which is a behaviour difference
+  // by design and says nothing about whether the two share a pose pipeline.
+  //
+  // What the hangs were carrying for this suite is not lost. The lip IK, the
+  // arm ownership, the mantle beats and the write-out are all still compared —
+  // the ARMS and SPINE stay at tone 1 through a hang, where the blend weight
+  // is exactly 0, so those bones would still match; it is the four leg bones
+  // that diverge. `site/test/hang.test.ts` pins the new behaviour directly,
+  // and `pawn-coupling.test.ts` still pins the sim↔render span they share.
+  const DIVERGED = new Set(['hover', 'hang + mantle', 'hang shimmy'])
   for (const scenario of SCENARIOS.filter(
     (s) => s.group !== 'Knockdown' && !s.studioOnly && !DIVERGED.has(s.name),
   )) {

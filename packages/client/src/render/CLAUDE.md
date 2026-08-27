@@ -124,7 +124,7 @@ this file's citations are ancestors' unless said otherwise).
    `PoseCtx`.
 5. **Registry entry** in `rig/moves.ts` — a `MoveModule` naming its states and
    DECLARING what it suppresses (`Suppress.BODY`/`ARMS`/`HOVER`) and keeps
-   (`Keep.AIM`/`BOB`). The driver never learns the name.
+   (`Keep.AIM`/`BOB`/`DOLL`). The driver never learns the name.
    ([ADR 0005](../../../../docs/decisions/0005-moves-are-declared-not-named.md)
    — this replaced "five deliberate insertions in `pose()`", the last of which
    was sweeping a dozen scattered entanglement gates.)

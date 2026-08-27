@@ -87,6 +87,27 @@ export interface HangState {
   lipY: number
   lipZ: number
   lipHit: boolean
+  /**
+   * THE SHIMMY, derived rather than streamed — signed speed along the lip in
+   * m/s (+ = the body's right), eased, and the distance-driven phase the
+   * hand-over-hand runs on.
+   *
+   * Derived because the sim publishes nothing about it: `driveHang` pins the
+   * capsule and calls `setAnim(HANG, 0, pitch)` with no flags at all, and
+   * `AnimFlags` has no bit left to spend (ADR 0040 took the last one). It does
+   * not need one — the body's own POSITION is streamed to every replica, and a
+   * shimmy is exactly a body moving along a wall. Same argument ADR 0040 makes
+   * for the corpse dissolve: derive from facts every replica already has.
+   *
+   * `lastX/lastZ` is last frame's body position, and `has` guards the first
+   * frame (where there is no delta yet and the difference against a zeroed
+   * vector would read as a teleport).
+   */
+  shimmy: number
+  shimmyPhase: number
+  lastX: number
+  lastZ: number
+  has: boolean
 }
 
 /** Wall-run (`states/wallrun.ts`): eased weight, the latched side (true =
@@ -490,7 +511,10 @@ export function mkRigInst(
       hit: 0, prevFwd: 0,
     },
     climbBlend: 0,
-    hang: { braced: 0, bracedWant: false, mantlePhase: 0, lipX: 0, lipY: 0, lipZ: 0, lipHit: false },
+    hang: {
+      braced: 0, bracedWant: false, mantlePhase: 0, lipX: 0, lipY: 0, lipZ: 0, lipHit: false,
+      shimmy: 0, shimmyPhase: 0, lastX: 0, lastZ: 0, has: false,
+    },
     wallrun: { blend: 0, left: false, point: new THREE.Vector3(), normal: new THREE.Vector3(1, 0, 0) },
     vaultT: 0,
     reach: { blend: 0, hit: false, x: 0, y: 0, z: 0 },

@@ -1,0 +1,144 @@
+# 0063 — A hanging body hangs
+
+**Status: ACCEPTED** (2026-08-27). The leg slack + the mantle's take-back in
+`packages/body/src/moves/hang.ts`; `Keep.DOLL` in
+`packages/client/src/render/rig/moves.ts`, declared by the hang module in
+`stock-moves.ts` and read by the driver; the derived shimmy and the
+hand-over-hand in `render/rig/states/hang.ts`. Pinned by
+`site/test/hang.test.ts` and `packages/client/test/moves.test.ts`.
+
+## The report
+
+"Improve how our wall hang looks… can we use our ragdoll physics with this
+wall hang somehow too? We want it to look real and natural. Also… when we move
+left or right when wall hanging, currently that doesn't even have an animation
+for it."
+
+Both halves measured, on the studio's own `hang shimmy` scenario with the
+shipped pawn:
+
+| | |
+|---|---|
+| tone lanes while hanging | **legL 1.00 · legR 1.00 · spine 1.00 · armL 1.00** |
+| drawn foot travel, relative to the body, over 384 hanging ticks | 88 mm |
+| …of which the idle sine accounts for | 88 mm |
+| drawn foot travel while SHIMMYING 2.38 m | **x 88 mm · y 5 mm · z 1 mm** |
+
+A tone lane at 1 means "the rig owns this bone entirely". So the sim was
+actively muscling the legs into the standing drive pose while the capsule
+dangled, the renderer was gating the doll blend off for any move that owns the
+body, and every drawn bone came from one static table plus a 2.9° sine. A body
+crossed two metres of ledge as a statue on rails.
+
+## Decision 1 — the legs are gravity's
+
+**The sim drops the LEG lanes to 0.25 while `st.hang` is live**, capped the way
+every other regime caps a lane: `doll.ts` recovers each toward 1 by
+`1/DOLL_RECOVER_TICKS` a tick, so a cap re-applied each tick holds and simply
+stops holding when the hang ends. Nothing has to remember to put it back.
+
+**The renderer stops overriding that.** `Suppress.BODY` read the lanes as fully
+toned, which is right for a rig-driven SEQUENCE — a mantle, a vault — where a
+doll trailing behind the pose would fight it. A hang is not that. The hang
+module declares **`Keep.DOLL`** and the driver reads the flag; it does not
+learn the state's name, which `moves.test.ts` guards and ADR 0005 exists for.
+
+**No per-lane switch was needed**, and that is the part worth keeping: the SIM
+decides which parts are physical by what it does to the tone, and a lane left
+at 1 has a blend weight of exactly 0. The arms are IK'd onto the real lip and
+stay the rig's for free. The mantle takes its legs straight back on the tick it
+starts, because its beats are shorter than the recovery ramp.
+
+Not zero, either: a dead leg reads as unconscious. 0.25 keeps the knee from
+fully collapsing and gives gravity the rest.
+
+| drawn foot, relative to the body | before | after |
+|---|---|---|
+| while shimmying | 88 / 5 / 1 mm | **419 / 66 / 225 mm** |
+| per-frame step | — | mean 11.9 mm, p99 40.2 |
+| per-frame jerk | — | mean 1.9 mm |
+
+A pendulum, not a solver fight — and the swing when the body traverses is
+secondary motion nobody authored.
+
+## Decision 2 — the shimmy is derived, and hand over hand
+
+**Nothing about the traverse is streamed, and nothing needed to be.**
+`driveHang` pins the capsule and calls `setAnim(HANG, 0, pitch)` with no flags
+at all, and `AnimFlags` has no bit left — ADR 0040 spent the last one. But the
+body's POSITION is streamed to every replica, and a shimmy is exactly a body
+moving along a wall. So the renderer derives the signed speed from the body's
+own travel along its right axis: the same argument ADR 0040 makes for the
+corpse dissolve, and it works on a replica by construction.
+
+A derived signal gets a **noise floor** (`SHIMMY_MIN`, 0.1 m/s). Without it the
+catch's own sub-millimetre settle leaked into the lean and the hand phase, at a
+magnitude too small to see and large enough to move a golden digest — exactly
+the "nothing changed but the bytes did" the suite refuses.
+
+**The hands take turns**, phased on DISTANCE — one cycle per `SHIMMY_STRIDE` of
+lip — for the reason every gait here is: the hands advance because the body
+did, so they cannot skate when the speed changes. Each hand's life relative to
+the body is a sawtooth: planted, it slides backward as the body travels past
+it; in flight (36 % of a cycle, so both hands are set most of the time) it
+swings forward to the next hold, lifting clear of the lip and opening its
+fingers on the way.
+
+**The reach amplitude is DERIVED, not tuned**, and that is what stops the
+skating: a planted hand must be still in the world, so relative to the body it
+has to drift back at exactly the body's speed — which makes the amplitude
+`STRIDE · (1 − FLIGHT) / 2` and nothing else. The first cut had it as a free
+0.9 multiplied by `inst.body.radius`, which is a FACTOR and not a length, so
+the reach was ±0.9 m and the drawn hand crossed 513 mm in a frame.
+
+Measured mid-traverse, body travelling 21.7 mm/frame:
+
+| | |
+|---|---|
+| drawn hand, world speed, median | **4.1 mm/frame** |
+| frames under 5 mm (planted) | 58 % |
+| the cycle's own planted fraction | 64 % |
+| hand travel relative to the body | 341 mm |
+| worst single-frame hand step inside the traverse | 52 mm |
+
+**And the torso leans** into the direction of travel — on the SPINE, because a
+hang holds it at tone 1 so the rig owns it outright, where an authored leg
+would be blended three-quarters away by the doll. ±8° through the traverse,
+with the head leading and the hips trailing the shoulders.
+
+## The conscious casualty
+
+`golden-parity.test.ts` compares the shipped pawn against the frozen fixture,
+and the fixture has no doll at all — it cannot dangle, and its legs will always
+be the static `HANG_POSE`. The two hang scenarios therefore diverge on purpose.
+Re-scoped rather than loosened, which is what that file's own header
+prescribes: "re-scope it to the still-shared scenarios or retire it with an ADR
+line — never loosen digests." Sixteen scenarios still compare. The arms and
+spine would still have matched — they stay at tone 1 through a hang — so it is
+the four leg bones that diverge, and `site/test/hang.test.ts` pins the new
+behaviour directly.
+
+`golden-scenarios` is untouched and byte-identical: it stages the fixture pawn,
+and the noise floor keeps a still hang exactly still.
+
+## Alternatives rejected
+
+- **Authoring a dangle.** A sine on the thighs is what was already there, and
+  it is what "88 mm whatever the body is doing" looks like. The doll is a
+  thirteen-part ragdoll hanging off a pinned pelvis with a knee cone; the
+  honest dangle was one `Math.min` away.
+- **A per-lane render gate.** Considered and unnecessary — see Decision 1. The
+  tone IS the per-lane gate.
+- **Naming `AnimState.HANG` in the driver.** What the first cut did, and
+  `moves.test.ts` failed it within the minute: "someone added a fifth insertion
+  back into `pose()`. The fix is a declared capability on the module."
+- **A new `AnimFlags` bit for the shimmy direction.** There is none free, and a
+  wire-format change for a fact the position stream already carries.
+
+## Not yet answered
+
+Every number here is geometry. Whether the dangle reads as weight rather than
+as noodle legs, whether `HANG_LEG_TONE` 0.25 is the right amount of muscle,
+whether `SHIMMY_STRIDE` 0.62 m is the reach a hand looks like it makes, and
+whether the ±8° lean is too much or too little are all feel questions, and the
+studio's `hang shimmy` scenario is where they get answered.

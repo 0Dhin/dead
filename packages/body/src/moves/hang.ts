@@ -3,6 +3,29 @@ import { type PlayerState } from '../state'
 import { stowedOrPinned, yawFacingWall } from '../shared'
 
 /**
+ * How much muscle the LEGS keep while hanging — the rest is gravity's.
+ *
+ * A hang used to hold every lane at tone 1.00, which means "the rig owns this
+ * bone entirely": the sim actively muscled the legs into the drive pose while
+ * the capsule dangled, and the drawn legs came from a static table with a 2.9°
+ * sine on them. Measured over 384 hanging ticks, the drawn foot moved 88 mm
+ * relative to the body — and 88 of those 88 were that one sine, unchanged
+ * whether the body was still or shimmying two metres along the ledge.
+ *
+ * Dropping the LEG lanes hands the legs to the doll, which is hanging off a
+ * pinned pelvis with a knee that already has a cone: they fall, they swing when
+ * the body moves, and they scuff the wall they are against, for free and
+ * without a single authored frame (ADR 0063).
+ *
+ * NOT zero. A dead leg reads as unconscious; a hanging climber's legs carry a
+ * little tone and the knee does not fully collapse. 0.25 keeps that much and
+ * gives gravity the rest. The ARMS and SPINE stay at 1 on purpose — the arms
+ * are IK'd onto the real lip and the rig owns them, which is also what makes
+ * the render gate a matter of tone rather than a second switch.
+ */
+const HANG_LEG_TONE = 0.25
+
+/**
  * Hang: pinned under the lip, facing the wall. A/D shimmies while the ledge
  * continues, S/Ctrl drops, Space/W mantles given headroom.
  *
@@ -96,6 +119,13 @@ export const driveHang = (
       kind: 'mantle', exit: [-n[0] * 1.6, 0, -n[2] * 1.6], hump: 0,
     }
     st.hang = null
+    // THE MANTLE TAKES ITS LEGS BACK, on the tick it starts. A climb is a
+    // rig-driven sequence — pull, crest, stand — and the doll trailing behind
+    // it would fight the pose. Left to recover on its own the legs would still
+    // be a quarter physical two thirds of the way up, because the ramp is
+    // `1/DOLL_RECOVER_TICKS` a tick and a mantle is shorter than that.
+    st.doll.tone.legL = 1
+    st.doll.tone.legR = 1
     return true
   }
   if (pressed(Buttons.JUMP)) {
@@ -125,6 +155,16 @@ export const driveHang = (
     st.regrab = REGRAB_TICKS
     body.setVelocity([n[0] * 1.5, 0, n[2] * 1.5])
   }
+  // THE LEGS ARE GRAVITY'S while we hang. Capped the way every other regime
+  // caps a lane (doll.ts recovers each toward 1 by `1/DOLL_RECOVER_TICKS` a
+  // tick, so a cap re-applied here holds and simply stops holding when the
+  // hang ends — nothing has to remember to put it back).
+  //
+  // Written AFTER `driveDoll`, which runs first in the pawn's tick, so it
+  // lands on the next one. A hang is hundreds of ticks and the recovery ramp
+  // is 27 of them; one tick of lag at each end is not observable.
+  st.doll.tone.legL = Math.min(st.doll.tone.legL, HANG_LEG_TONE)
+  st.doll.tone.legR = Math.min(st.doll.tone.legR, HANG_LEG_TONE)
   ctx.setAnim(AnimState.HANG, 0, inp.pitch)
   return true
 }
