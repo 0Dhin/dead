@@ -8,6 +8,8 @@ import { entities } from '../../packages/engine/test/fixtures'
 import { views as fixtureViews } from '../../packages/engine/test/fixtures/views'
 import { DEFAULT_PAWN_TUNING, pawnEntity, pawnView } from '@schizo/body'
 import { braceStep } from '../../packages/body/src/moves/hang'
+import { resolveLip, type LipCast } from '../../packages/client/src/render/rig/states/hang'
+import type { RigInst } from '../../packages/client/src/render/rig/types'
 
 /**
  * THE WALL HANG — the legs are gravity's, and the traverse is hand over hand
@@ -75,6 +77,10 @@ interface Row {
   tired: number
   resting: number
   thighDeg: number
+  /** Drawn hand relative to the drawn CHEST, along the facing: + is toward the
+   *  wall it grips, − is behind the body. */
+  handFwd: number
+  lipHit: boolean
   tone: { legL: number; legR: number; armL: number; armR: number; spine: number }
   lane: { leg: number; arm: number }
   foot: THREE.Vector3
@@ -121,6 +127,16 @@ const runHang = async (
       lane: { leg: unitLane(word, 4), arm: unitLane(word, 2) },
       armPastFace: Math.min(...ARM_BONES.map((b) => bone(stage.rig, id, b).z - WALL_FACE_Z)),
       legPastFace: Math.min(...LEG_BONES.map((b) => bone(stage.rig, id, b).z - WALL_FACE_Z)),
+      handFwd: (() => {
+        const ch = bone(stage.rig, id, 'chest')
+        const hd = bone(stage.rig, id, 'handL')
+        // The pawn faces the crate, which sits at −z, so "toward the wall" is
+        // −z in this scenario's world.
+        return ch.z - hd.z
+      })(),
+      lipHit: (stage.rig as unknown as {
+        instances: Map<number, { hang: { lipHit: boolean } }>
+      }).instances.get(id)!.hang.lipHit,
       brace: (ent.state as { hangBrace: number }).hangBrace,
       tired: (ent.state as { hangTired: number }).hangTired,
       resting: (ent.state as { hangRest: number }).hangRest,
@@ -449,5 +465,113 @@ describe('a strenuous brace tires', () => {
     const st = { hangTired: 0, hangRest: 0 }
     expect(braceStep(st, false, false), 'braced against thin air').toBe(0)
     expect(st.hangTired, 'hanging in free space cost something').toBe(0)
+  })
+})
+
+describe('the hands stay on the ledge', () => {
+  it('never throws the arms behind the head', async () => {
+    // THE REPORT, with a screenshot: hanging on a pole, the arms end up behind
+    // the head and body. The lip IK overrides the arm bones on every frame it
+    // finds an edge, so what was UNDER it went unseen for a long time — and
+    // `HANG_POSE` asked for the hand 425 mm BEHIND the chest. Overhead, and
+    // thrown back over the head. Any frame the probe missed drew that.
+    //
+    // Asserted as the physical fact rather than as an angle, because the angle
+    // depends on a convention and this does not: a body hanging off a ledge has
+    // its hands IN FRONT of it, between it and the thing it is holding.
+    for (const name of ['hang + mantle', 'hang shimmy']) {
+      const { stage, hang } = await runHang(name)
+      const worst = Math.min(...settled(hang).map((r) => r.handFwd))
+      expect(worst, `${name}: the drawn hand went ${(-worst * 1000).toFixed(0)} mm BEHIND the chest`)
+        .toBeGreaterThan(0.1)
+      stage.dispose()
+    }
+  }, 180_000)
+
+  it('finds the ledge on every frame of a hang, and keeps it', async () => {
+    // Two fixes behind this, and the second is the one that matters on a thin
+    // hold: the probe now runs at several heights (the sim's own catch uses
+    // three, "to cover thin lips anywhere in the window" — this used ONE, at
+    // 0.15 m under the lip, exactly grazing the bottom edge of a thin one),
+    // and a lip once found is REMEMBERED. A hang always has a ledge — the sim
+    // pinned the body to one — so a miss is a fact about the raycast, not
+    // about the world, and throwing the grip away for it is what drew the
+    // screenshot.
+    for (const name of ['hang + mantle', 'hang shimmy']) {
+      const { stage, hang } = await runHang(name)
+      const misses = settled(hang).filter((r) => !r.lipHit).length
+      expect(misses, `${name}: lost the ledge on ${misses} settled frames`).toBe(0)
+      stage.dispose()
+    }
+  }, 180_000)
+
+  it('does not hang on to a STALE ledge through a traverse', async () => {
+    // The memory has to be bounded, or it trades one stretched-arm bug for the
+    // other: a shimmy walks the body along the wall, and an edge remembered
+    // two metres back would pull the hands just as far the wrong way.
+    const { stage, hang } = await runHang('hang shimmy')
+    const reach = settled(hang).map((r) => r.hand.distanceTo(r.cap))
+    expect(Math.max(...reach), 'the hands were left behind by the traverse').toBeLessThan(1.3)
+    stage.dispose()
+  }, 120_000)
+})
+
+describe('finding a thin ledge', () => {
+  // `resolveLip` takes its raycast as an argument for exactly this: the two
+  // ways it used to fail need geometry the studio has no scenario for — a
+  // pole, and a probe that misses mid-hang — and both drew the same picture.
+  const HANG = { braced: 0, bracedWant: false, mantlePhase: 0, lipX: 0, lipY: 0, lipZ: 0, lipHit: false,
+    shimmy: 0, shimmyPhase: 0, lastX: 0, lastZ: 0, has: false }
+  const inst = (): RigInst =>
+    ({ hang: { ...HANG }, body: { arm: 1 } } as unknown as RigInst)
+
+  /** A body hanging at the origin, facing −z. Its ledge is at z −0.5, with a
+   *  face `thick` metres tall whose top is `topY` above the body. */
+  const ledge = (thick: number, topY = 1): LipCast => (o, d, r) => {
+    if (d[1] === -1) {
+      // The down probe finds the top, from anywhere above it.
+      return o[1] >= topY ? { point: [o[0], topY, o[2]], normal: [0, 1, 0] } : null
+    }
+    // The forward probe only finds the face across its own thickness.
+    if (o[1] > topY || o[1] < topY - thick || r < 0.5) return null
+    return { point: [o[0], o[1], -0.5], normal: [0, 0, 1] }
+  }
+
+  it('finds a POLE — a face one probe height would fall straight through', () => {
+    // 0.12 m of face, hanging 1 m below its top. The single height this used
+    // to run sat 0.15 m under the lip: past the bottom of a hold like this,
+    // every frame, so the arms never gripped it at all.
+    const i = inst()
+    expect(resolveLip(i, 0, 0, 0, 0, -1, 1, false, ledge(0.12)), 'lost a thin ledge').toBe(true)
+    expect(i.hang.lipY).toBeCloseTo(1, 6)
+    // …and the height that used to be the only one really does miss it.
+    const single: LipCast = (o, d, r) => (d[1] === -1 || Math.abs(o[1] - 0.85) < 1e-9 ? ledge(0.12)(o, d, r) : null)
+    const j = inst()
+    expect(resolveLip(j, 0, 0, 0, 0, -1, 1, false, single), 'the old probe found it after all').toBe(false)
+  })
+
+  it('keeps the ledge when a probe misses mid-hang', () => {
+    const i = inst()
+    expect(resolveLip(i, 0, 0, 0, 0, -1, 1, false, ledge(0.5))).toBe(true)
+    const found = { ...i.hang }
+    // The world stops answering. A hang always has a ledge — the sim pinned
+    // the body to one — so the grip must survive it.
+    expect(resolveLip(i, 0, 0, 0, 0, -1, 1, false, () => null), 'dropped the grip on one miss').toBe(true)
+    expect(i.hang.lipX).toBe(found.lipX)
+    expect(i.hang.lipY).toBe(found.lipY)
+  })
+
+  it('…but lets go of one it has travelled away from', () => {
+    // The bound is what stops the memory becoming the same bug pointing the
+    // other way: a shimmy walks the body along the wall.
+    const i = inst()
+    expect(resolveLip(i, 0, 0, 0, 0, -1, 1, false, ledge(0.5))).toBe(true)
+    expect(resolveLip(i, 5, 0, 0, 0, -1, 1, false, () => null), 'held an edge 5 m back').toBe(false)
+    expect(i.hang.lipHit).toBe(false)
+  })
+
+  it('never invents one it has not found', () => {
+    const i = inst()
+    expect(resolveLip(i, 0, 0, 0, 0, -1, 1, false, () => null), 'gripped thin air').toBe(false)
   })
 })

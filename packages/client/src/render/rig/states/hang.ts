@@ -1,4 +1,4 @@
-import { AnimState, ease, smoothstep, type SimWorld } from '@schizo/engine'
+import { AnimState, ease, smoothstep, type SimWorld, type V3 } from '@schizo/engine'
 import { CLIMB_HANG, applyPose, type Euler3, type PoseTable } from '../tuning'
 import { blendAngle } from '../ik'
 import type { RigInst } from '../types'
@@ -19,14 +19,32 @@ import type { PoseCtx } from '../ctx'
  * and one definition of a shared number is the rule.
  */
 
-/** Ledge hang: arms stretched overhead (the lip IK refines them), torso
- *  long, legs dangling with a soft asymmetric bend, eyes up the wall. */
+/**
+ * Ledge hang: arms stretched overhead (the lip IK refines them), torso long,
+ * legs dangling with a soft asymmetric bend, eyes up the wall.
+ *
+ * THE ARM PITCH IS THE FALLBACK, and it has to be a pose and not a placeholder.
+ * The lip IK overrides these bones on every frame it finds an edge, so for a
+ * long time nobody saw them — and what was underneath was `-2.75`, which puts
+ * the hand 433 mm above the shoulder and **425 mm BEHIND the chest**. Overhead,
+ * and thrown back over the head. The moment a probe missed — a pole, a rail,
+ * anything thin — that is what drew, and it is the "arms going behind our head
+ * and body" report. The mantle's own release pose carries a comment about
+ * exactly this shape ("the old -2.75 start was the arms thrown up behind him
+ * bug"); it was fixed there and left standing here.
+ *
+ * -4.2 is measured, not taste: it puts the hand 429 mm above the shoulder and
+ * 338 mm in front of the chest, against the IK grip's own 424 and 339. So the
+ * pose the arms fall back to is now the pose they were reaching for, and a
+ * probe that misses costs a few millimetres instead of three quarters of a
+ * metre.
+ */
 export const HANG_POSE: PoseTable = {
   pelvis: {},
   thighL: { x: 0.34 }, thighR: { x: 0.22 },
   shinL: { x: -0.8 }, shinR: { x: -0.55 },
   footL: { x: 0.38 }, footR: { x: 0.3 },
-  armL: { x: -2.75, z: -0.16 }, armR: { x: -2.75, z: 0.16 },
+  armL: { x: -4.2, z: -0.16 }, armR: { x: -4.2, z: 0.16 },
   foreArmL: { x: 0.2 }, foreArmR: { x: 0.2 },
   belly: { x: 0.1 }, chest: { x: 0.14 }, head: { x: 0.3 },
 }
@@ -142,6 +160,87 @@ const shimmyHand = (phase: number, side: 'L' | 'R'): { along: number; lift: numb
   // Planted: the body slides past a stationary hand, linearly, because the
   // body's own travel is linear. Anything else would drag the hold.
   return { along: 1 - 2 * ((u - SHIMMY_FLIGHT) / (1 - SHIMMY_FLIGHT)), lift: 0 }
+}
+
+/**
+ * Heights above the body centre to look for the wall face at, as fractions of
+ * arm length, nearest the lip first.
+ *
+ * A hang drops the body `CLIMB_HANG` below the lip, so 0.95 is just under the
+ * edge and 0.45 is a good way down a full-height face. Spaced 0.1 of an arm
+ * apart, so a face has to be under ~10 cm tall to fall between two of them —
+ * and what does is caught by the remembered edge below instead.
+ */
+const LIP_PROBE_HEIGHTS = [0.95, 0.85, 0.75, 0.65, 0.55, 0.45] as const
+
+/** Is the remembered lip still somewhere this body could be holding? A hang
+ *  cannot move away from its own ledge, but a SHIMMY walks along it, and a
+ *  stale edge left behind is as wrong as no edge at all. Generous — this is a
+ *  sanity bound on memory, not a reach test. */
+const LIP_MEMORY_RANGE = 1.2
+const withinReach = (inst: RigInst, px: number, py: number, pz: number): boolean => {
+  const dx = inst.hang.lipX - px
+  const dy = inst.hang.lipY - py
+  const dz = inst.hang.lipZ - pz
+  const r = LIP_MEMORY_RANGE * inst.body.arm
+  return dx * dx + dy * dy + dz * dz < r * r
+}
+
+/** What `resolveLip` needs of the world — the one call, bound by the caller. */
+export type LipCast = (origin: V3, dir: V3, range: number) => { point: V3; normal: V3 } | null
+
+/**
+ * Find the ledge this body is hanging from, and remember it.
+ *
+ * Split out and given the raycast as an argument so the two ways it used to
+ * fail can be tested without staging geometry the studio has no scenario for:
+ * a thin hold, and a probe that misses mid-hang. Both drew the same picture —
+ * `hangArms` bailing, and the arms falling back to the FK pose.
+ *
+ * Writes the edge onto `inst.hang` and returns whether there is one to grip.
+ */
+export function resolveLip(
+  inst: RigInst,
+  px: number, py: number, pz: number, fx: number, fz: number,
+  arm: number, mantling: boolean, cast: LipCast,
+): boolean {
+  // SEVERAL HEIGHTS, for the reason `driveLedgeCatch` uses three: "thin lips
+  // anywhere in the window". This used ONE, at 0.85 arm above the body — which
+  // for a canonical hang is 0.15 m under the lip, i.e. exactly grazing the
+  // bottom edge of a thin one. A pole or a rail fell straight through the gap.
+  let wall: { point: V3; normal: V3 } | null = null
+  for (const h of LIP_PROBE_HEIGHTS) {
+    wall = cast([px, py + h * arm, pz], [fx, 0, fz], 0.8 * arm)
+    if (wall) break
+  }
+  if (wall) {
+    const top = cast(
+      [wall.point[0] + fx * 0.1 * arm, py + 1.2 * arm, wall.point[2] + fz * 0.1 * arm],
+      [0, -1, 0], 0.8 * arm,
+    )
+    if (top && top.normal[1] >= 0.6) {
+      inst.hang.lipX = wall.point[0]
+      inst.hang.lipZ = wall.point[2]
+      inst.hang.lipY = top.point[1]
+      inst.hang.lipHit = true
+      return true
+    }
+    // A face with no top over it is not a ledge — but it is also not a reason
+    // to forget the one we were holding, so fall through to the memory.
+  }
+  // KEEP THE EDGE WE FOUND. Two cases wanting the same answer: the body has
+  // climbed OVER the lip mid-mantle and the forward probe now clears it (grip
+  // → press-down, never overhead), or a probe simply missed on this frame. A
+  // hang ALWAYS has a ledge — the sim pinned the body to one — so a miss is a
+  // fact about the raycast, not about the world, and throwing the grip away
+  // for it is what put the arms behind the head.
+  //
+  // Bounded by REACH, because a shimmy walks the body along the wall: an edge
+  // remembered two metres back would stretch the arms exactly as badly the
+  // other way.
+  if (inst.hang.lipHit && withinReach(inst, px, py, pz)) return true
+  inst.hang.lipHit = false
+  return false
 }
 
 /** Blend/clock lifecycle (every frame — blends must ease OUT after exit):
@@ -314,39 +413,12 @@ export function hangArms(ctx: PoseCtx, world: SimWorld, inst: RigInst, swayX: nu
   const arm = inst.body.arm
   inst.hang.bracedWant =
     world.raycast([px, py - 0.3 * leg, pz], [fx, 0, fz], 0.7 * leg, inst.ent.id, undefined, { excludeSensors: true }) !== null
-  // Find the lip while we hang below it (wall face → its top). Once the body
-  // has climbed OVER the lip the forward probe clears — then keep pressing on
-  // the REMEMBERED edge so the arms travel grip → press-down, not overhead.
-  const wall = world.raycast([px, py + 0.85 * arm, pz], [fx, 0, fz], 0.8 * arm, inst.ent.id, undefined, {
-    excludeSensors: true,
-  })
-  let edgeX: number
-  let edgeZ: number
-  let lipY: number
-  if (wall) {
-    const top = world.raycast(
-      [wall.point[0] + fx * 0.1 * arm, py + 1.2 * arm, wall.point[2] + fz * 0.1 * arm],
-      [0, -1, 0], 0.8 * arm, inst.ent.id, undefined, { excludeSensors: true },
-    )
-    if (!top || top.normal[1] < 0.6) {
-      inst.hang.lipHit = false
-      return
-    }
-    edgeX = wall.point[0]
-    edgeZ = wall.point[2]
-    lipY = top.point[1]
-    inst.hang.lipX = edgeX
-    inst.hang.lipZ = edgeZ
-    inst.hang.lipY = lipY
-    inst.hang.lipHit = true
-  } else if (mantling && inst.hang.lipHit) {
-    edgeX = inst.hang.lipX // body cleared the lip mid-climb — press the remembered edge
-    edgeZ = inst.hang.lipZ
-    lipY = inst.hang.lipY
-  } else {
-    inst.hang.lipHit = false
-    return
-  }
+  // Find the ledge we are hanging from (`resolveLip`), and grip it.
+  if (!resolveLip(inst, px, py, pz, fx, fz, arm, mantling, (o, d, r) =>
+    world.raycast(o, d, r, inst.ent.id, undefined, { excludeSensors: true }))) return
+  const edgeX = inst.hang.lipX
+  const edgeZ = inst.hang.lipZ
+  const lipY = inst.hang.lipY
 
   ctx.buildChestFrame(inst, rig, swayX, bobY)
   // Hand frame, shared by both hands: palm DOWN on the lip (z_h = up),

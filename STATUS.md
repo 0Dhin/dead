@@ -5,7 +5,56 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-27 (latest, branch `dhin`).** **The feet look for a hold, and holding
+**2026-08-27 (latest, branch `dhin`).** **The arms behind the head, on a pole**
+— fifth pass on [ADR 0063](docs/decisions/0063-a-hanging-body-hangs.md).
+
+**Reported with a screenshot:** hanging on a thin beam, both arms thrown up and
+back over the head.
+
+**The lip IK overrides the arm bones on every frame it finds an edge, so what
+was underneath went unseen.** `HANG_POSE` asked for the hand 433 mm above the
+shoulder and **425 mm BEHIND the chest** — against the IK grip's 424 above and
+339 in FRONT. Any frame the probe missed drew that. The mantle's own release
+pose already carries a comment about this exact shape ("the old -2.75 start was
+the arms thrown up behind him bug") — fixed there in passing, left standing
+here.
+
+Three causes, and the first two are why a POLE in particular:
+
+- **One probe height.** `driveLedgeCatch` uses three "to cover thin lips
+  anywhere in the window"; this used one, 0.15 m under the lip — exactly the
+  bottom edge of a thin hold. A rail fell through the gap. Six heights now.
+- **The remembered edge was only reused while MANTLING.** During a plain hang a
+  miss threw the grip away, though the body is pinned to that lip and it cannot
+  have moved. Bounded by reach, or the memory becomes the same bug pointing the
+  other way when a shimmy walks the body along the wall.
+- **The fallback pose**, now −4.2: measured, not chosen — 429 mm above and
+  338 mm in front, against the IK's 424 and 339. The pose the arms fall back to
+  is the pose they were reaching for.
+
+Measured by injecting the failure — the probe stops answering mid-hang:
+
+| | `lipHit` | drawn upper arm | hand reach |
+|---|---|---|---|
+| before | 31/281 frames | −22° | 1.12 m |
+| after | **281/281** | **66°** | 1.05 m |
+
+It also fired **once per catch** even on a good wall: the first hanging frame
+resolved no lip and drew −43°, a one-frame 109° flick at every grab.
+
+`golden-scenarios`' hang snapshot is re-baselined deliberately (G2) — fourth
+decimal on the arm bones at all five sampled ticks.
+
+**Tested where it can be:** `resolveLip` takes its raycast as an argument, so
+the pole and the mid-hang miss are tested directly rather than through geometry
+no scenario stages — the same split `braceStep` uses. Both were verified to
+fail against the old single height and the old mantle-only memory.
+
+**NOT YET LOOKED AT ON REAL HARDWARE.**
+
+---
+
+**2026-08-27 (branch `dhin`).** **The feet look for a hold, and holding
 one costs** — fourth pass on
 [ADR 0063](docs/decisions/0063-a-hanging-body-hangs.md).
 

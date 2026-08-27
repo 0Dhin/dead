@@ -263,6 +263,55 @@ geometry that produces a tuck-only hold is a raised parapet no scenario stages.
 Rather than fake it, `braceStep` is pure and exported and the clock is unit
 tested — the hold, the release, the rest, and a wall paying the debt down.
 
+## Fifth pass — the arms behind the head, on a pole
+
+Reported with a screenshot: hanging on a thin beam, both arms thrown up and
+back over the head.
+
+**The lip IK overrides the arm bones on every frame it finds an edge, so what
+was underneath went unseen.** `HANG_POSE` asked for `armL: { x: -2.75 }`, which
+puts the hand 433 mm above the shoulder and **425 mm BEHIND the chest** —
+against the IK grip's 424 above and 339 in FRONT. Overhead, and thrown back.
+Any frame the probe missed drew that, and the mantle's own release pose already
+carries a comment about this exact shape ("the old -2.75 start was the arms
+thrown up behind him bug"): it was fixed there in passing and left standing
+here.
+
+Three things, and the first two are why a POLE in particular:
+
+- **One probe height.** `driveLedgeCatch` uses three "to cover thin lips
+  anywhere in the window"; this used one, at 0.85 arm above the body — for a
+  canonical hang, 0.15 m under the lip, which is exactly the bottom edge of a
+  thin hold. A rail fell straight through the gap. Six heights now, 0.1 of an
+  arm apart.
+- **The remembered edge was only reused while MANTLING.** During a plain hang a
+  miss threw the grip away, even though the body is pinned to that lip and it
+  cannot have moved. A hang always has a ledge; a miss is a fact about the
+  raycast. Bounded by reach, or the memory becomes the same bug pointing the
+  other way when a shimmy walks the body along the wall.
+- **The fallback pose itself**, now `-4.2`: measured, not chosen — hand 429 mm
+  above the shoulder and 338 mm in front, against the IK's own 424 and 339. So
+  the pose the arms fall back to is the pose they were reaching for, and a miss
+  costs millimetres instead of three quarters of a metre.
+
+Measured by injecting the failure — the probe stops answering mid-hang:
+
+| | `lipHit` | drawn upper arm | hand reach |
+|---|---|---|---|
+| before | 31/281 frames | −22° | 1.12 m |
+| after | 281/281 | 66° | 1.05 m |
+
+It also fired **once per catch** even on a good wall: the first hanging frame
+resolved no lip and drew −43°, a one-frame 109° flick at every grab.
+
+`golden-scenarios`' hang snapshot is re-baselined deliberately (G2) — the pose
+change moves the arm bones in the fourth decimal at all five sampled ticks.
+
+**Tested where it can be**: `resolveLip` takes its raycast as an argument, so
+the pole and the mid-hang miss are tested directly rather than through geometry
+no scenario stages — the same split `braceStep` uses. Both new cases were
+verified to fail against the old single height and the old mantle-only memory.
+
 ## Not yet answered
 
 Every number here is geometry. Whether the dangle reads as weight rather than
