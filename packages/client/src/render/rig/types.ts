@@ -426,6 +426,11 @@ export interface RigInst {
   reach: ReachState
   /** Eased crouch weight (from replicated AnimFlags). */
   crouch: number
+  /** Eased STAGGER weight (from replicated AnimFlags), 0..1 — the doll's
+   *  stumble window as a blend axis. Asymmetric: in with the hit, out slower,
+   *  so a body straightens up rather than snapping upright. See
+   *  `PoseClipCtx.stagger`. */
+  stagger: number
   /** Momentum: last frame's speed, the eased felt acceleration (lean into
    *  starts / rock back on stops), and the decaying stop-settle weight. */
   prevSpeed: number
@@ -489,7 +494,7 @@ export function mkRigInst(
     wallrun: { blend: 0, left: false, point: new THREE.Vector3(), normal: new THREE.Vector3(1, 0, 0) },
     vaultT: 0,
     reach: { blend: 0, hit: false, x: 0, y: 0, z: 0 },
-    crouch: 0, prevSpeed: 0, accel: 0, settle: 0,
+    crouch: 0, stagger: 0, prevSpeed: 0, accel: 0, settle: 0,
     idleBreak: { next: 5, t: -1, kind: 0 }, stance: 0,
     action: { seen: ent.animActionSeq, id: AnimAction.NONE, t: -1 },
     hiddenPartIds,

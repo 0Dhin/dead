@@ -292,6 +292,39 @@ function landClipTime(c: PoseClipCtx): number {
   return P_DEEP + r * (P_END - P_DEEP)
 }
 
+/**
+ * THE HURT POSTURE — how much of the torso the tired stance takes at full
+ * stagger.
+ *
+ * `VRM|Tired` is an idle stance, and what earns it here is the fold: measured
+ * against the neutral `idleLoop` it carries **17° more spine pitch and 14° more
+ * head drop**, held flat across its whole 1.67 s while it breathes ±1.4°. So it
+ * is a POSTURE with a little life in it, which is exactly what a body that has
+ * just been clubbed is doing while it walks the hit off.
+ *
+ * 0.55 rather than 1: at full authority the absolute blend would take the run's
+ * own lean with it, and the fold has to read as something laid over the gait
+ * rather than instead of it. ~9° of extra fold at the peak — plainly visible on
+ * the shoulder camera, not a crouch.
+ */
+const TIRED_AUTHORITY = 0.55
+
+/**
+ * …and the WHOLE POINT of using this lane rather than the action lane.
+ *
+ * The snare after a zombie swipe runs 89 ticks (1.48 s) at 0.55× speed with no
+ * sprint, and it was signalled by the impact alone: the drawn eye jumps 137 mm
+ * on the frame the hit lands and is back inside its 5.9 mm standing wander by
+ * t+60, with a third of the window still to run (ADR 0062). A one-shot cannot
+ * cover a window — it plays and ends. A posture weighted by the window's own
+ * replicated flag covers it exactly, and stops exactly when the legs get their
+ * speed back.
+ *
+ * LEGS AND ARMS SIT IT OUT. The legs are carrying the slowed locomotion, which
+ * is the mechanic itself and must keep reading; the arms are holding a weapon
+ * (a seated gun swings with any authored arm — ADR 0024). The spine and head
+ * are the whole of what a hunch is anyway.
+ */
 export const pawnPoseClip: PoseClipSource = {
   // No `stride`, and now for two reasons rather than one: a REACTION must not
   // hijack the distance the gait covers per cycle, and the pawn's locomotion
@@ -322,6 +355,23 @@ export const pawnPoseClip: PoseClipSource = {
     // — and the procedural absorb is exactly what a landing wants underneath it.
     const landing = landWeight(c)
     applyGroundClips(t, c, landing)
+    // THE HURT POSTURE, over the stance and under the landing. Sampled on the
+    // WALL CLOCK, not the stagger's own elapsed time: the clip closes its loop
+    // to 0.1° (measured — tighter than `idleLoop`'s 0.2–0.4°), so it can be
+    // entered at any phase and left at any phase without a seam, and the
+    // breathing keeps running rather than restarting on every hit. The ease is
+    // the renderer's (`PoseClipCtx.stagger`), so there is nothing to clock here.
+    //
+    // UNDER the landing because a landing is the sharper, shorter reaction and
+    // has to read through: `applyClipToRig` blends TOWARD its pose, so the
+    // landing lerps out of whatever fold this left rather than adding to it,
+    // and a body clubbed mid-air still absorbs its touchdown properly.
+    if (c.stagger > 0.001) {
+      applyClipToRig(t, CLIPS.tired!, (c.idleT / CLIPS.tired!.duration) % 1, TIRED_AUTHORITY * c.stagger, {
+        legW: 0,
+        armW: 0,
+      })
+    }
     if (landing > 0.001) applyClipToRig(t, CLIPS.jumpLand!, landClipTime(c), landing)
     // …and the reload over the top of all of it. Last because it is the only
     // lane here with no second owner: the stance and the landing are both

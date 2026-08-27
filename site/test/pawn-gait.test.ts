@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { pawnPoseClip } from '../../content/pawn/pose-clips.view'
+import type { PoseClipCtx } from '@schizo/client/def'
 
 /**
  * THE PAWN'S AUTHORED STANCES — walk, run, crouch, hover.
@@ -19,17 +20,12 @@ import { pawnPoseClip } from '../../content/pawn/pose-clips.view'
 type Angles = Record<string, Partial<{ x: number; y: number; z: number }>>
 const angles = (): Angles => ({})
 
-type Mode = 'ground' | 'air' | 'hover'
-const ctx = (
-  o: Partial<{
-    phase: number; idleT: number; runFrac: number; speed: number
-    crouch: number; wield: number; reload: number; reloadT: number
-    groundDist: number; mode: Mode; vy: number; landT: number; landSev: number; id: number
-  }> = {},
-) => ({
-  phase: 1.0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, wield: 0, groundDist: 1,
+/** Typed as the real `PoseClipCtx` rather than re-listing its fields: a field
+ *  added to the contract then fails HERE, once, instead of at every call. */
+const ctx = (o: Partial<PoseClipCtx> = {}): PoseClipCtx => ({
+  phase: 1.0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, stagger: 0, wield: 0, groundDist: 1,
   reload: 0, reloadT: 99,
-  mode: 'ground' as Mode, vy: 0, landT: 99, landSev: 0, id: 3, ...o,
+  mode: 'ground', vy: 0, landT: 99, landSev: 0, id: 3, ...o,
 })
 
 /**

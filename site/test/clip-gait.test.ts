@@ -15,6 +15,7 @@ import {
   tempoAuthority,
 } from '../../content/creatures/clip-gait.view'
 import { ZOMBIE_SPEEDS } from '../../content/creatures/speeds'
+import type { PoseClipCtx } from '@schizo/client/def'
 
 /**
  * THE AUTHORED WALK (docs/animation-scale.md §3, the "drawn" tier).
@@ -39,10 +40,14 @@ type Anchors = { SHAMBLE_SPEED: number; LURCH_SPEED: number }
 const runFracFor = (speed: number, sp: Anchors = ZOMBIE_SPEEDS.zombie): number =>
   Math.min(Math.max((speed - sp.SHAMBLE_SPEED) / (sp.LURCH_SPEED - sp.SHAMBLE_SPEED), 0), 1)
 
-/** A posed frame's worth of facts, defaulting to a mid-walk moving body. */
-type Mode = 'ground' | 'air' | 'hover'
-const ctx = (o: Partial<{ phase: number; idleT: number; runFrac: number; speed: number; crouch: number; wield: number; reload: number; reloadT: number; groundDist: number; mode: Mode; vy: number; landT: number; landSev: number; id: number }> = {}) =>
-  ({ phase: 1.0, idleT: 0, runFrac: 0, speed: 1.0, crouch: 0, wield: 0, reload: 0, reloadT: 99, groundDist: 1, mode: 'ground' as Mode, vy: 0, landT: 99, landSev: 0, id: 3, ...o })
+/** A posed frame's worth of facts, defaulting to a mid-walk moving body.
+ *  Typed as the real `PoseClipCtx` rather than re-listing its fields: a field
+ *  added to the contract then fails HERE, once, instead of at every call. */
+const ctx = (o: Partial<PoseClipCtx> = {}): PoseClipCtx => ({
+  phase: 1.0, idleT: 0, runFrac: 0, speed: 1.0, crouch: 0, stagger: 0, wield: 0,
+  reload: 0, reloadT: 99, groundDist: 1, mode: 'ground', vy: 0, landT: 99, landSev: 0, id: 3,
+  ...o,
+})
 
 /** The normal zombie's gait — what the old module-level constant was, now that
  *  the clip pool is a function of which body is wearing it. */

@@ -722,6 +722,19 @@ export const FLINCH_LEG_DIP = 0.1 // rad: leg-zone pelvis hinge — the foot IK 
 // envelope of ours. These two are the only render-side numbers left in it,
 // and neither is a duration — the sim owns how long a reaction lasts.
 /**
+ * The STAGGER pose weight's two ease rates, 1/s (`PoseClipCtx.stagger`).
+ *
+ * Asymmetric, and the asymmetry is the point: a hit is something that HAPPENS
+ * to the body, so the posture drops onto it with the hit — 0.13 s, inside the
+ * window where the impact's own flinch and camera kick are still landing, so
+ * the two read as one event. Straightening back up is something the body DOES,
+ * so it takes its own time: 0.37 s, trailing the moment the sim gives the legs
+ * their speed back rather than snapping upright on the same tick.
+ */
+export const STAGGER_POSE_IN = 16
+export const STAGGER_POSE_OUT = 6
+
+/**
  * 1/s, BOTH ways: smooths the 20 Hz, 4-bit tone staircase on the rise, and
  * carries the dip on the frame a hit lands. ~1.5 frames of lag at 60 fps —
  * under the 3-tick snapshot spacing it exists to hide.

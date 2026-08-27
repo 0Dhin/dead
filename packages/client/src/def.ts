@@ -328,6 +328,19 @@ export interface PoseClipCtx {
    */
   crouch: number
   /**
+   * Eased STAGGER weight, 0..1 — the doll's stumble window as a blend axis.
+   *
+   * `crouch`'s reasoning exactly: the flag is replicated intent
+   * (`AnimFlags.STAGGER`, set for the whole of the doll's stumble) and the ease
+   * is the renderer's, so content can derive neither from what else it is
+   * given. Asymmetric — in with the hit, out slower as the body straightens.
+   *
+   * What it is FOR: the window is 1.48 s after a zombie swipe and the physical
+   * stumble is over in a third of it, so a hurt POSTURE is the only thing that
+   * can cover the rest (`pawn/pose-clips.view.ts`, ADR 0062).
+   */
+  stagger: number
+  /**
    * Eased weapon-in-hands weight, 0..1 — the rig's own `wieldBlend`.
    *
    * A held weapon is SEATED IN THE CHEST FRAME (ADR 0024), so an authored

@@ -108,6 +108,14 @@ produces and fade out where the pawn outruns what they were authored at.
      clip bottoms ~0.3 s in at face value and the game compresses in 0.06 s,
      so the map is piecewise time-warp, shape from the clip, timing from the
      game (`content/pawn/pose-clips.view.ts`).
+   - A STATE with a duration rides the **replicated flag that defines it**,
+     eased by the renderer into a 0..1 (`ctx.crouch`, `ctx.stagger`). Not a
+     one-shot: a one-shot plays and ends, and the thing being drawn is a window
+     — the pawn's hurt posture is the worked example
+     ([ADR 0062](decisions/0062-the-snare-wears-a-posture.md)), where the
+     asymmetric ease IS the transition quality (in with the hit, out slower as
+     the body straightens). A clip sampled on a wall clock underneath it is
+     safe only if the clip closes its own loop; measure that, do not assume it.
    - A one-shot ACT rides its own clock and exits on a **physical condition**,
      not a tick count.
 

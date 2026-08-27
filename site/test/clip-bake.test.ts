@@ -120,6 +120,12 @@ const WANTED = [
   // used surgically they finally have readers (`pawn/pose-clips.view.ts`).
   'VRM|JumpStart@32',
   'VRM|JumpLoop@60',
+  // THE HURT POSTURE (`pawn/pose-clips.view.ts`) — the stagger window's own
+  // pose. An idle stance, and it is the HUNCH in it that earns the bake: the
+  // snare after a zombie hit runs 1.48 s and had no signal at all past its
+  // first third (ADR 0062), and a folded torso is what a body that has just
+  // been hit does for the rest of it.
+  'VRM|Tired@32',
   // The pawn's WALK, over its procedural gait (`pawn/gait-clips.view.ts`).
   // Measured: strides 1.31 m per cycle, feet exactly half a cycle apart, and a
   // left strike at p=0.25 — which is the rig's own `RIG_STRIKE_P`, so it needs

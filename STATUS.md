@@ -5,7 +5,79 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-27 (latest, branch `dhin`).** **The drawn body is one body**
+**2026-08-27 (latest, branch `dhin`).** **The snare wears a posture**
+([ADR 0062](docs/decisions/0062-the-snare-wears-a-posture.md)) — and the game
+opens at the shoulder now, which is what makes it worth having.
+
+**The camera started inside your own head.** The orbit's field opens at
+distance 0; it had been fixed for handhelds (no wheel, no `Z`, no pad — a
+state a phone could not leave) and left alone on desktop as "one scroll leaves
+it". This is a game about a body — the ragdoll, the get-up, the flinch, the
+dismemberment and the whole standing-doll blend are only visible from outside
+your head — so SHOULDER (3.2 m) is the opening framing on every device now.
+Three lines: the `isHandheld` early-return goes and the ring index it already
+seeded for phones seeds for everyone.
+
+**A zombie swipe snares you for 89 ticks (1.48 s) at 0.55× with no sprint**,
+and nothing said so past its first third:
+
+| | drawn eye displacement |
+|---|---|
+| peak (t+6) | **137 mm** |
+| t+20 | 36 mm |
+| t+50 | 13 mm |
+| t+60 → t+89 | 8–11 mm — the 5.9 mm standing wander |
+
+Every existing signal — the aim punch, the rumble, the HUD octant pulse, the
+0.45 s vignette — is an IMPACT signal. Two findings behind that: **the body was
+already labouring on exactly the right clock** (the sim ramps spine tone
+0.06 → 1.00 across precisely this window, reaching 1 the tick the stagger
+ends), and **nobody could see it**, because of the camera above.
+
+**`VRM|Tired`, baked and wired as a POSTURE.** A window cannot be covered by a
+one-shot — it plays and ends — so it rides the pose-clip lane on
+`PoseClipCtx.stagger`, a new eased 0..1 off `AnimFlags.STAGGER` (which the pawn
+has published for the whole stumble since R3, for this exact reason). That is
+`crouch`'s argument verbatim: the flag is replicated intent, the ease is the
+renderer's, content can derive neither.
+
+The clip earns its 23 KB on measurement: against the neutral `idleLoop` it
+carries **17° more spine pitch and 14° more head drop**, held flat across its
+1.67 s while it breathes ±1.4°. And it **closes its own loop to 0.1°** —
+tighter than `idleLoop`'s 0.2–0.4° — so it is sampled on the wall clock, can be
+entered and left at any phase with no seam, and needs no clock of its own.
+
+**Spine and head only.** The legs are carrying the slowed locomotion, which is
+the mechanic itself; the arms are holding a weapon. The torso fold DOES move
+the drawn gun with it (a weapon seats in the chest frame, ADR 0024) and that is
+wanted — a heavy weapon is the first-person half of the signal.
+
+**The transitions are the asymmetry**: in over 0.13 s, inside the window where
+the impact's own flinch is still landing so the two read as one event; out over
+0.37 s, trailing the tick the legs get their speed back so the body straightens
+rather than snapping upright.
+
+**The two halves hand over.** Measured against an unhurt body running the same
+gait, extra fold in the drawn back line: −5.3° at t0 (physics owns the torso
+and the impulse snaps it BACKWARD — that is the hit), crossing zero at t≈22,
+then 3.2° at t40, 6.1° at t60, 10.0° at t80, 11.8° at t90, back to 2.2° by
+t110. The authored fold takes over exactly where the eye signal died.
+
+**Known and accepted:** the fold peaks at the release rather than mid-window,
+because what is visible is `clipWeight × tone` and the tone gating it is the
+same tone recovering. Engineering around it means the sim publishing a
+remaining-fraction — a wire field for a shape the ease-out already reads as
+effort → recovery.
+
+**NOT YET LOOKED AT ON REAL HARDWARE.** `TIRED_AUTHORITY` 0.55 gives ~12° of
+peak fold; whether that is the right depth, whether the straighten-up tracks
+the speed return closely enough, and whether a torso fold is welcome while
+aiming down sights are all feel questions. `VRM|TiredHunched` is a one-line
+swap if the pass prefers it.
+
+---
+
+**2026-08-27 (branch `dhin`).** **The drawn body is one body**
 ([ADR 0061](docs/decisions/0061-the-drawn-body-is-one-body.md)). Reported as
 "the zombies' arms seem connected weird… a little disconnect on the arms with
 the prim model on, and the animation is jerky when they flail" — two defects

@@ -40,7 +40,7 @@ import {
   ARM_MIN_D, MIDLINE_HAND, MIDLINE_HAND_MOUNTED,
   MOUNT_LAG_EASE, MOUNT_LAG_GAIN, MOUNT_LAG_MAX, MOUNT_MIN_W, MOUNT_SPRING, MOUNT_DAMP,
   MOUNT_OVERSHOOT_MAX, MOUNT_FOLLOW_MAX, RELOAD_BLEND_EASE, RELOAD_RETURN_EASE, PALM_PIVOT_OFFSET,
-  FLINCH_TIME, GLANCE_TIME, TONE_EASE, TONE_EPS,
+  FLINCH_TIME, GLANCE_TIME, STAGGER_POSE_IN, STAGGER_POSE_OUT, TONE_EASE, TONE_EPS,
   GRIP_ROLL_MIN_MOUNTED, GRIP_WRIST_MAX, RECOIL_TIME,
   RECOIL_ENV, RECOIL_HEAD_ENV, recoilEnv,
   RECOIL_LEAD_ARM, RECOIL_LEAD_ELBOW, RECOIL_SUPPORT_ARM, RECOIL_SUPPORT_ELBOW,
@@ -265,6 +265,7 @@ const poseClipCtx = (
   airborne: boolean, hovering: boolean, vy: number,
 ): PoseClipCtx => ({
   phase: inst.phase, idleT: inst.idle, runFrac, speed, crouch: inst.crouch, wield: inst.wieldBlend,
+  stagger: inst.stagger,
   reload: inst.reloadBlend, reloadT: inst.reloadT,
   groundDist: inst.groundDist,
   mode: hovering ? 'hover' : airborne ? 'air' : 'ground', vy,
@@ -1428,6 +1429,13 @@ export class RigRenderer {
     // jump or takeoff unfolds it.
     const wantCrouch = (ent.animFlags & AnimFlags.CROUCH) !== 0 && !seated && !airborne && !hovering
     inst.crouch = ease(inst.crouch, wantCrouch ? 1 : 0, dt, 10)
+    // …and the STAGGER window, eased here for the reason the crouch is: the
+    // flag is replicated intent and the shape of the transition is the
+    // renderer's, and content can derive neither. ASYMMETRIC on purpose — a
+    // hit arrives, so the posture drops onto the body with it; recovering is
+    // something the body does, so it straightens back up over its own time.
+    const wantStagger = (ent.animFlags & AnimFlags.STAGGER) !== 0 && !seated
+    inst.stagger = ease(inst.stagger, wantStagger ? 1 : 0, dt, wantStagger ? STAGGER_POSE_IN : STAGGER_POSE_OUT)
     const cr = inst.crouch
     // Aim-stance weight (replicated intent) — used by the pose overlay below
     // and the wield arm IK, eased here so both agree.
