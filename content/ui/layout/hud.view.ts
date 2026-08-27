@@ -140,20 +140,21 @@ export const PAD_CLUSTER = {
 const PAD_REF_H = 520
 
 /** Cluster stacked over the fire disc, magazine above the cluster — one
- *  right-edge column, bottom-up: fire → cluster → ammo. The fit reserves the
- *  magazine's SHRUNKEN handheld height (AMMO_HANDHELD_SCALE in hud.view.ts)
- *  so the column clears the wave card; reserving the FULL height here is
- *  what previously shrank the diamond. */
-const AMMO_HANDHELD_SCALE = 0.8
+ *  right-edge column, bottom-up: fire → cluster → ammo. The fit reserves this
+ *  shrunken height so the column clears the wave card; reserving the FULL
+ *  height here is what previously shrank the diamond. */
+export const AMMO_HANDHELD_SCALE = 0.8
 
 function padFit(fw: number, fh: number, padScale: number): number {
   const want = Math.max(uiScale(fh), fh / PAD_REF_H) * padScale
   const hk = hudScaleAt(fh)
+  // Ammo is hud-scaled, not pad-scaled — subtracting it from room (not
+  // folding it into `column`) is what keeps k from eating the magazine.
+  const ammoH = HUD_SIZE.ammo.h * hk * AMMO_HANDHELD_SCALE
   const column =
-    PAD_CLUSTER.h + PAD_GAP + PAD_FIRE + PAD_MARGIN + PAD_FIRE_BEZEL +
-    PAD_GAP + HUD_SIZE.ammo.h * hk * AMMO_HANDHELD_SCALE
+    PAD_CLUSTER.h + PAD_GAP + PAD_FIRE + PAD_MARGIN + PAD_FIRE_BEZEL + PAD_GAP
   const top = HUD_MARGIN * hk + HUD_SIZE.wave.h * hk + PAD_GAP * hk
-  const room = fh - top
+  const room = fh - top - ammoH
   return Math.max(0.1, Math.min(want, room / column, (fw * 0.48) / Math.max(PAD_CLUSTER.w, PAD_FIRE)))
 }
 
@@ -222,17 +223,16 @@ export interface PadLayout {
  *  shoot thumb's rest. */
 export function padLayout(fw: number, fh: number, padScale = 1): PadLayout {
   const k = padFit(fw, fh, padScale)
-  const hk = hudScaleAt(fh)
   const g = PAD_GAP * k
   const clusterW = PAD_CLUSTER.w * k
   const clusterH = PAD_CLUSTER.h * k
   // Right edge for the pad marks — inside the bezel, at the frame edge.
   const right = fw - (PAD_MARGIN + PAD_FIRE_BEZEL) * k
-  // Bottom-up: fire on the bezel, magazine above it (its own scale), cluster
-  // above that, all sharing the right edge.
+  // Bottom-up: fire on the bezel, cluster above it. Magazine is placed by
+  // the HUD above the cluster — hanging the diamond from the desktop ammo
+  // slot shoved both into the wave card.
   const fire = rect(right - PAD_FIRE * k, fh - (PAD_MARGIN + PAD_FIRE_BEZEL) * k - PAD_FIRE * k, PAD_FIRE * k, PAD_FIRE * k)
-  const ammoTop = fh - HUD_MARGIN * hk - HUD_SIZE.ammo.h * hk
-  const cluster = rect(right - clusterW, Math.min(fire.y - g, ammoTop - g) - clusterH, clusterW, clusterH)
+  const cluster = rect(right - clusterW, fire.y - g - clusterH, clusterW, clusterH)
   const cells = padCells()
   const placed = (id: (typeof CLUSTER_VERBS)[number]) =>
     rect(cluster.x + cells[id].x * k, cluster.y + cells[id].y * k, cells[id].w * k, cells[id].h * k)

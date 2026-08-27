@@ -24,7 +24,7 @@ import {
   SCROLL_THUMB_MIN,
 } from '../../content/ui/layout/menu.view'
 import { MENU_FILL, hudScaleAt, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
-import { ammoLayout, vitalsLayout, waveLayout, menuButtonBox, padLayout, padVerbAt, padCells, PAD_CLUSTER, PAD_VERBS, HUD_SIZE, HUD_MARGIN } from '../../content/ui/layout/hud.view'
+import { ammoLayout, vitalsLayout, waveLayout, menuButtonBox, padLayout, padVerbAt, padCells, AMMO_HANDHELD_SCALE, PAD_CLUSTER, PAD_VERBS, HUD_SIZE, HUD_MARGIN } from '../../content/ui/layout/hud.view'
 import { TYPE } from '../../content/ui/tokens.view'
 
 /**
@@ -756,16 +756,20 @@ describe('the HUD readouts fit their panels', () => {
         expect(overlaps(r, vitals), `${id} hits vitals at ${fw}×${fh}`).toBe(false)
       }
       // The magazine's block sits directly above the cluster (the HUD places
-      // it at the cluster's right edge, cluster.y minus its own height).
+      // it at the cluster's right edge; bottom-right anchor puts the panel
+      // bottom on cluster.y). Same shrink padFit reserved.
+      const ammoH = HUD_SIZE.ammo.h * k * AMMO_HANDHELD_SCALE
+      const ammoW = HUD_SIZE.ammo.w * k * AMMO_HANDHELD_SCALE
       const ammoBlock = rect(
-        pad.cluster.x + pad.cluster.w - HUD_SIZE.ammo.w * k,
-        pad.cluster.y - HUD_SIZE.ammo.h * k,
-        HUD_SIZE.ammo.w * k,
-        HUD_SIZE.ammo.h * k,
+        pad.cluster.x + pad.cluster.w - ammoW,
+        pad.cluster.y - ammoH,
+        ammoW,
+        ammoH,
       )
       expect(overlaps(pad.cluster, ammoBlock), `cluster overlaps the magazine at ${fw}×${fh}`).toBe(false)
       expect(pad.cluster.y, `magazine is not above the cluster at ${fw}×${fh}`).toBeGreaterThan(ammoBlock.y)
       expect(overlaps(pad.fire, ammoBlock), `fire overlaps the magazine at ${fw}×${fh}`).toBe(false)
+      expect(overlaps(wave, ammoBlock), `magazine hits the wave card at ${fw}×${fh}`).toBe(false)
       expect(pad.cluster.w, `cluster ate the left half at ${fw}×${fh}`).toBeLessThan(fw * 0.5)
       expect(pad.fire.x, `fire is the corner rest at ${fw}×${fh}`).toBeGreaterThan(pad.interact.x)
       expect(pad.fire.y, `fire sits below the diamond at ${fw}×${fh}`).toBeGreaterThan(pad.jump.y)
