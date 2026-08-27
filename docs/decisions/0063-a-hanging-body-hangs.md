@@ -135,6 +135,53 @@ and the noise floor keeps a still hang exactly still.
 - **A new `AnimFlags` bit for the shimmy direction.** There is none free, and a
   wire-format change for a fact the position stream already carries.
 
+## Follow-up, same day — what the first cut got wrong
+
+Three things came back from looking at it, and one of them was this ADR's own
+regression.
+
+**A hit put the arms through the wall.** `Keep.DOLL` lets a hang's tone lanes
+reach the blend, and `dollImpact` drops the struck region's lane on any hit — a
+zombie swipe took the SPINE to 0.09. The drawn chest followed it toward a
+physical torso swinging on the end of a pin, and the arm chain, whose bones are
+positioned by their parent (ADR 0061), went with it: **the drawn hand reached
+246 mm inside the crate it was gripping.** Isolated by removing `Keep.DOLL` and
+watching it go to zero, so the cause is not in doubt.
+
+The fix is a statement about what a hanging body IS. It carries its whole
+weight through two hands, a pair of arms and a braced torso; that chain is
+under maximal tension and is exactly the part that does not go slack when
+something hits you — if it did you would not be hanging. So the move PINS the
+arm and spine lanes at 1 rather than merely leaving them alone, and only the
+legs stay free. The head is left free too: it is a leaf, nothing hangs off it,
+and a flinch there is the reaction worth keeping.
+
+**And it had to be published on the same tick.** `driveDoll` runs first in the
+pawn's tick and had already sent whatever `onHit` left behind, so pinning alone
+left one frame where the wire said the grip was slack — worth 124 mm of the
+246, because the rig eases a tone change at 0.43 of the gap per frame and the
+arm it eases toward is dangling. `driveHang` re-publishes the corrected word
+itself.
+
+**The legs scissored while travelling.** Measured, a still hang was already
+right — hips splay −3°…−1°, feet 229–268 mm apart against hips 190 apart. The
+SHIMMY was what came loose: the body translates and the slack legs pendulum
+after it unopposed, from 86 mm (crossed) to 533 mm (spread). So the legs TENSE
+to move and relax to hang (`HANG_LEG_TONE_MOVE`, eased), which is what a
+climber does — foot gap 195–346 mm while traversing, and the still hang's
+dangle untouched. 0.45 was tried and rejected: an 11 mm range is a mannequin.
+
+**The torso now twists toward the reaching hand** (`SHIMMY_TWIST`), on the hand
+cycle rather than the traverse. It does real work as well as reading: the arm
+IK solves each hand from the shoulder it hangs off, so twisting the chest
+carries the reaching shoulder toward the next hold and the arm extends less to
+get there.
+
+One thing measured and NOT fixed: the CATCH puts an arm bone 149 mm past the
+wall face for about ten bone-frames as the hands snap onto the lip. It is
+identical before and after everything here — a pre-existing property of the
+grab's IK, not of the hang.
+
 ## Not yet answered
 
 Every number here is geometry. Whether the dangle reads as weight rather than

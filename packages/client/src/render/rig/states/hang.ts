@@ -107,6 +107,21 @@ const SHIMMY_LIFT = 0.055
  *  spine keeps tone 1 through a hang, so this is the rig's to state — the legs
  *  are the doll's and swing on their own. */
 const SHIMMY_LEAN = 0.17
+/**
+ * Radians the torso TWISTS toward whichever hand is reaching.
+ *
+ * The lean above says which way you are going; this says which hand is doing
+ * it, and it is what turns a sliding torso into hand-over-hand. It also does
+ * real work rather than only reading: the arm IK solves each hand from the
+ * shoulder it hangs off, so twisting the chest CARRIES the reaching shoulder
+ * toward the next hold and the arm extends less to get there — which is how a
+ * body actually reaches along a ledge.
+ *
+ * Half the lean's magnitude. The twist alternates at the hand cycle while the
+ * lean holds through the whole traverse, so equal amounts would read as the
+ * torso doing the shimmy rather than the arms.
+ */
+const SHIMMY_TWIST = 0.085
 
 /**
  * Where one hand sits along the lip this frame, as a fraction of
@@ -200,6 +215,18 @@ export function hangTargets(t: Record<string, Partial<Euler3>>, inst: RigInst, m
     // the cheapest thing on a body that says "this is deliberate".
     t.head!.y = (t.head!.y ?? 0) + lean * 0.9
     t.pelvis!.z = (t.pelvis!.z ?? 0) - lean * 0.3 // hips trail the shoulders
+    // …and the TWIST toward the reaching hand, on the hand cycle rather than
+    // the traverse. `shimmyHand`'s `along` is already the sawtooth: +1 is the
+    // hand out ahead, −1 behind, so the difference between the two sides IS
+    // which way the shoulders are turned.
+    const l = shimmyHand(inst.hang.shimmyPhase, 'L').along
+    const r = shimmyHand(inst.hang.shimmyPhase, 'R').along
+    const twist = SHIMMY_TWIST * ((r - l) / 2) * Math.abs(sh) * (sh < 0 ? -1 : 1)
+    t.belly!.y = (t.belly!.y ?? 0) + twist * 0.4
+    t.chest!.y = (t.chest!.y ?? 0) + twist * 0.6
+    // The head holds its line while the chest turns under it — you keep
+    // looking along the ledge, not at your own shoulder.
+    t.head!.y = (t.head!.y ?? 0) - twist * 0.5
   }
   // Climber feet: with wall under the knees (probed in hangArms), the
   // legs come up and the toes brace against it. Pads keep the dangle.

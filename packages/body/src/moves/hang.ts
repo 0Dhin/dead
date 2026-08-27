@@ -1,5 +1,6 @@
 import { AnimState, Buttons, DT, type BodyCap, type Ctx, type InputFrame, type V3 } from '@schizo/engine'
 import { type PlayerState } from '../state'
+import { packTones } from '../muscle'
 import { stowedOrPinned, yawFacingWall } from '../shared'
 
 /**
@@ -24,6 +25,29 @@ import { stowedOrPinned, yawFacingWall } from '../shared'
  * the render gate a matter of tone rather than a second switch.
  */
 const HANG_LEG_TONE = 0.25
+
+/**
+ * …and how much they keep while TRAVELLING the lip.
+ *
+ * A body that is merely hanging holds its legs together on its own: measured
+ * over a still hang, the hip splays −3°…−1° and the feet sit 229–268 mm apart
+ * against hips 190 mm apart. That is a dangle, and it is right.
+ *
+ * A SHIMMY is what came loose. The body translates sideways and the slack legs
+ * pendulum after it with nothing to oppose them: splay −26°…+14°, and the feet
+ * ranging from 86 mm (crossed) to 533 mm (spread) — a scissor, not a swing,
+ * and the "legs move in ways they wouldn't" report.
+ *
+ * So the legs TENSE to move and relax to hang, which is also what a climber
+ * does. 0.35 takes the foot gap to 195–346 mm: the legs still swing as a pair,
+ * they just stop crossing and splaying. Higher locks them — at 0.45 the gap is
+ * an 11 mm range, which is a mannequin.
+ */
+const HANG_LEG_TONE_MOVE = 0.35
+/** Per-tick ease between the two. The tone system recovers UP on its own but a
+ *  cap DROPS instantly, so without this letting go of the stick slackens the
+ *  legs on one tick. ~0.2 s each way. */
+const HANG_TENSE_EASE = 0.08
 
 /**
  * Hang: pinned under the lip, facing the wall. A/D shimmies while the ledge
@@ -163,8 +187,42 @@ export const driveHang = (
   // Written AFTER `driveDoll`, which runs first in the pawn's tick, so it
   // lands on the next one. A hang is hundreds of ticks and the recovery ramp
   // is 27 of them; one tick of lag at each end is not observable.
-  st.doll.tone.legL = Math.min(st.doll.tone.legL, HANG_LEG_TONE)
-  st.doll.tone.legR = Math.min(st.doll.tone.legR, HANG_LEG_TONE)
+  // WHAT IS LOAD-BEARING STAYS THE RIG'S, AND ONLY THE LEGS ARE FREE.
+  //
+  // A hanging body carries its whole weight through two hands, a pair of arms
+  // and a braced torso. That chain is under maximal tension and is precisely
+  // the part that does NOT go slack when something hits you — if it did, you
+  // would not be hanging any more. The legs are the only thing with nothing
+  // to do.
+  //
+  // So this PINS the upper chain rather than merely leaving it alone. Leaving
+  // it alone was not the same thing: `dollImpact` drops the struck region's
+  // tone on any hit, and a zombie swipe took the SPINE lane to 0.09. The arms
+  // are positioned by their parent (ADR 0061), so a chest blended nine tenths
+  // of the way toward a physical torso swinging on the end of a pin dragged
+  // the whole grip with it — measured, the drawn hand went 246 mm INSIDE the
+  // wall it was gripping.
+  //
+  // The head is deliberately left free: it is a leaf, nothing hangs off it,
+  // and a flinch there is the reaction worth keeping.
+  st.doll.tone.armL = 1
+  st.doll.tone.armR = 1
+  st.doll.tone.spine = 1
+  // …and the LEGS are gravity's, tensing to travel. Capped the way every other
+  // regime caps a lane (doll.ts recovers each toward 1 by
+  // `1/DOLL_RECOVER_TICKS` a tick, so a cap re-applied here holds and simply
+  // stops holding when the hang ends — nothing has to remember to put it back).
+  st.hangTense += (Math.min(1, Math.abs(d)) - st.hangTense) * HANG_TENSE_EASE
+  const legCap = HANG_LEG_TONE + (HANG_LEG_TONE_MOVE - HANG_LEG_TONE) * st.hangTense
+  st.doll.tone.legL = Math.min(st.doll.tone.legL, legCap)
+  st.doll.tone.legR = Math.min(st.doll.tone.legR, legCap)
+  // …and PUBLISH the corrected word on THIS tick rather than the next one.
+  // `driveDoll` runs first in the pawn's tick and has already sent whatever
+  // `onHit` left behind, so without this there is a single frame where the
+  // wire says the grip went slack. One frame is enough: the rig eases a tone
+  // change at 0.43 of the gap per frame and the arm it eases toward is
+  // dangling, which is 124 mm of the 246.
+  ctx.setTone(packTones(st.doll.tone))
   ctx.setAnim(AnimState.HANG, 0, inp.pitch)
   return true
 }

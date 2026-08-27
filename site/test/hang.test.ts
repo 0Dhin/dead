@@ -65,6 +65,9 @@ const capsuleOf = (world: SimWorld, id: number): THREE.Vector3 => {
 interface Row {
   t: number
   hanging: boolean
+  /** How far past the wall's own face the deepest ARM bone sits, metres.
+   *  Negative is inside the geometry the body is gripping. */
+  armPastFace: number
   tone: { legL: number; legR: number; armL: number; armR: number; spine: number }
   lane: { leg: number; arm: number }
   foot: THREE.Vector3
@@ -74,12 +77,27 @@ interface Row {
   chestZ: number
 }
 
-/** Every frame of a scenario, with the hanging ones picked out. */
-const runHang = async (name: string): Promise<{ stage: Stage; hang: Row[] }> => {
+/**
+ * The near FACE of the crate every hang scenario stages: it sits at z −7.5
+ * with `size` 2.6, so its half-depth puts the face the body grips at −6.2.
+ */
+const WALL_FACE_Z = -6.2
+const ARM_BONES = ['handL', 'handR', 'foreArmL', 'foreArmR', 'armL', 'armR'] as const
+
+/** Every frame of a scenario, with the hanging ones picked out. `hit` fires a
+ *  zombie swipe (15 damage, 48 N·s) on that tick. */
+const runHang = async (name: string, hit?: number): Promise<{ stage: Stage; hang: Row[] }> => {
   const stage = await stageOf(name)
   const id = stage.pawnId
   const rows: Row[] = []
   for (let t = 0; t <= stage.scenario.ticks; t++) {
+    if (t === hit) {
+      const p = stage.world.bodies.get(stage.world.entities.get(id)!.partIds.get('body')!)!.rb.translation()
+      stage.world.step([{ seq: 9000, op: {
+        t: 'hit', target: id, part: '', point: [p.x, p.y + 0.3, p.z], dir: [0, 0, -1],
+        amount: 15, impulse: 48, kind: 'melee', source: 0,
+      } }] as never)
+    }
     stage.stepOne(t)
     const ent = stage.world.entities.get(id)!
     const cap = capsuleOf(stage.world, id)
@@ -91,6 +109,7 @@ const runHang = async (name: string): Promise<{ stage: Stage; hang: Row[] }> => 
       hanging: stateOf(stage.world, id) === AnimState.HANG,
       tone: { ...(ent.state as { doll: { tone: Row['tone'] } }).doll.tone },
       lane: { leg: unitLane(word, 4), arm: unitLane(word, 2) },
+      armPastFace: Math.min(...ARM_BONES.map((b) => bone(stage.rig, id, b).z - WALL_FACE_Z)),
       foot: bone(stage.rig, id, 'footL').sub(cap),
       hand,
       handRel: hand.clone().sub(cap),
@@ -207,4 +226,71 @@ describe('the shimmy', () => {
     expect(Math.sign(mr), 'both directions lean the same way').not.toBe(Math.sign(ml))
     stage.dispose()
   }, 120_000)
+})
+
+describe('a hit while hanging', () => {
+  it('does not put the arms through the wall they are gripping', async () => {
+    // THE REPORT, and it was a regression from the change directly above:
+    // `Keep.DOLL` let a hang's tone lanes through the blend, and `dollImpact`
+    // drops the struck region's lane on any hit. A zombie swipe took the SPINE
+    // to 0.09, the drawn chest followed it toward a physical torso swinging on
+    // the end of a pin, and the arm chain — whose bones are positioned by their
+    // parent (ADR 0061) — went with it. Measured: the drawn hand 246 mm INSIDE
+    // the crate it was holding on to.
+    //
+    // The fix is a statement about what a hanging body IS: the arms and torso
+    // are carrying its whole weight through two hands, and that chain is the
+    // one part that does not go slack when something hits you. Only the legs
+    // are free.
+    const { stage, hang } = await runHang('hang shimmy', 260)
+    const after = hang.filter((r) => r.t >= 260 && r.t < 340)
+    expect(after.length, 'the hit did not land inside the hang').toBeGreaterThan(40)
+    // The hit really did land — the head still flinches, deliberately: it is a
+    // leaf, nothing hangs off it, and it is the reaction worth keeping.
+    expect(Math.min(...after.map((r) => r.tone.legL)), 'nothing reacted to the hit')
+      .toBeLessThan(0.9)
+    // …and the load-bearing chain held.
+    for (const r of after) {
+      expect(r.tone.spine, `the spine went slack at t${r.t}`).toBe(1)
+      expect(r.tone.armL, `the arm went slack at t${r.t}`).toBe(1)
+    }
+    const deepest = Math.min(...after.map((r) => r.armPastFace))
+    expect(deepest, `an arm bone reached ${(-deepest * 1000).toFixed(0)} mm into the wall`)
+      .toBeGreaterThan(-0.02)
+    stage.dispose()
+  }, 120_000)
+
+  it('keeps the grip through a traverse too', async () => {
+    // The same claim over the whole shimmy, unhit: the hand-over-hand reaches
+    // ALONG the lip and lifts clear of it, so no part of the cycle is allowed
+    // to push a hand through the face.
+    const { stage, hang } = await runHang('hang shimmy')
+    const deepest = Math.min(...settled(hang).map((r) => r.armPastFace))
+    expect(deepest, `an arm bone reached ${(-deepest * 1000).toFixed(0)} mm into the wall`)
+      .toBeGreaterThan(-0.02)
+    stage.dispose()
+  }, 120_000)
+})
+
+describe('the legs tense to travel and relax to hang', () => {
+  it('stops the shimmy scissoring the legs, without locking the dangle', async () => {
+    // Measured on a still hang the legs are already right — hips splay −3°…−1°,
+    // feet 229–268 mm apart against hips 190 apart. The SHIMMY was what came
+    // loose: the body translates and the slack legs pendulum after it with
+    // nothing to oppose them, ranging from 86 mm (crossed) to 533 mm (spread).
+    //
+    // So the legs tense to move and relax to hang, which is what a climber
+    // does. Asserted as the RELATIONSHIP rather than as either number: a
+    // traverse must hold the feet together better than a free swing would, and
+    // a still hang must not be stiffened to get there.
+    const still = await runHang('hang + mantle')
+    const moving = await runHang('hang shimmy')
+    const legTone = (h: Row[]): number => median(settled(h).map((r) => r.tone.legL))
+    expect(legTone(moving.hang), 'a traverse did not tense the legs at all')
+      .toBeGreaterThan(legTone(still.hang) + 0.03)
+    // …and the still hang keeps its slack — the dangle is the feature.
+    expect(legTone(still.hang), 'a hanging body stiffened its legs').toBeLessThan(0.35)
+    still.stage.dispose()
+    moving.stage.dispose()
+  }, 180_000)
 })

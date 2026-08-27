@@ -182,6 +182,10 @@ export interface PlayerState {
   /** Stagger window: ticks left of the hit's speed damp +
    *  traversal-START gate (a move already in flight is never cancelled). */
   staggerTicks: number
+  /** 0..1 — how much a HANGING body is tensing to travel the lip. Eased from
+   *  the strafe input; scales the leg tone cap between hanging and shimmying
+   *  (`moves/hang.ts`). */
+  hangTense: number
   /** Last landed hit — the victim's OWN view reads this for the camera kick
    *  (local script state, like st.weapon; never replicated). */
   lastHit: { tick: number; octant: number; zone: number; amount: number } | null
@@ -241,6 +245,7 @@ export const state = (
   jumpBuffer: 0,
   health: base.MAX_HEALTH,
   staggerTicks: 0,
+  hangTense: 0,
   lastHit: null,
   spawnPos: null,
   doll: dollState(),
