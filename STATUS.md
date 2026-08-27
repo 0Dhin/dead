@@ -5,7 +5,55 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-27 (latest, branch `dhin`).** **The world can stop the hanging legs**
+**2026-08-27 (latest, branch `dhin`).** **The feet look for a hold, and holding
+one costs** — fourth pass on
+[ADR 0063](docs/decisions/0063-a-hanging-body-hangs.md).
+
+**The brace was already there and had stopped reading.** The rig has posed a
+climber-feet tuck since long before any of this; the legs going physical is
+what muted it. At the hanging leg tone the doll blends three quarters of the
+authored pose away, so the drawn thigh lifted **12°** where the pose asks for
+53°. A brace TENSES the legs now — the same "act, then relax" rule the shimmy
+uses — measured back to **46°**.
+
+**Two braces, not one, and the difference is the mechanic asked for.** A wall
+at knee height is somewhere to STAND: legs nearly straight under the body, it
+costs almost nothing and holds indefinitely. Something only up near the lip is
+a knees-to-chest TUCK: the whole body working, and a few seconds is all anyone
+has. Probed separately — rest first, because a body with somewhere to stand has
+no reason to fold up:
+
+| | effort | leg tone | tires? |
+|---|---|---|---|
+| nothing in reach | 0 | 0.25 | — |
+| wall at knee height | 0.12 | ~0.32 | never, and it pays a tuck's debt down |
+| only a hold by the lip | 1 | 0.80 | after 2.5 s |
+
+Giving up drops the legs for 3.7 s — longer than the hold, because recovering
+costs more than spending — and only then allows another attempt.
+
+**The first cut got this wrong** and the existing tests caught it in one run: a
+single brace at full effort killed the dangle on every ordinary wall. "Sort of
+like how it currently is" is a requirement, and the restful figure is chosen to
+meet it.
+
+**What is tested where, and why it is split.** The RESTFUL branch runs
+end-to-end on the studio's scenarios. The strenuous one cannot: a block the
+pawn can catch reaches the ground, so it always has a knee-height face, and the
+geometry that produces a tuck-only hold is a raised parapet no scenario stages.
+Rather than fake it, `braceStep` is pure and exported and the clock is unit
+tested — the hold, the release, the rest, and a wall paying the debt down.
+
+**NOT YET LOOKED AT ON REAL HARDWARE, and one thing needs your eyes before the
+rest is worth tuning:** I could not reproduce the case as described — on every
+geometry I could stage, "no wall in the way" gives a straight hang and the legs
+only come up when there IS a wall. The rule is built as stated regardless, but
+if what you are seeing is something else, the numbers above are the wrong ones
+to be tuning.
+
+---
+
+**2026-08-27 (branch `dhin`).** **The world can stop the hanging legs**
 — third pass on [ADR 0063](docs/decisions/0063-a-hanging-body-hangs.md).
 
 **Reported:** "when we jump into a wall that is a solid wall sometimes our legs

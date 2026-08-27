@@ -219,6 +219,50 @@ The dangle is stopped, not stiffened — the free hang measures exactly as it di
 and passes the same per-frame smoothness bound, so a contact that chattered
 would fail it.
 
+## Fourth pass — the feet look for a hold, and holding one costs
+
+"We really like how when we try to wall hang on something that doesn't have a
+wall in the way our feet and legs go up to try to find something… if there is
+not much wall there and we have to lift our legs all the way up to what we are
+hanging on, the legs get tired and go back to a regular hang… if there is a
+wall still there we would use that as the rest point, sort of like how it
+currently is."
+
+**The brace was already there and had stopped reading.** The rig has posed a
+climber-feet tuck since long before any of this; the legs going physical is
+what muted it. At the hanging leg tone the doll blends three quarters of the
+authored pose away, so the drawn thigh lifted **12°** where the pose asks for
+53°. So a brace TENSES the legs, the same "act, then relax" rule the shimmy
+uses — measured back to **46°**.
+
+**Two braces, not one, and the difference is the whole mechanic.** A wall at
+knee height is somewhere to STAND: the legs are nearly straight under the body,
+it costs almost nothing, and it holds indefinitely. Something only up near the
+lip is a knees-to-chest TUCK: the whole body working, and a few seconds is all
+anyone has. So they are probed separately (rest first — a body with somewhere
+to stand has no reason to fold up) and they carry different EFFORT:
+
+| | effort | leg tone | tires? |
+|---|---|---|---|
+| nothing in reach | 0 | 0.25 | — |
+| wall at knee height | 0.12 | ~0.32 | never, and it pays a tuck's debt down |
+| only a hold by the lip | 1 | 0.80 | after `BRACE_TIRE_TICKS` (2.5 s) |
+
+The restful figure is chosen so the free hang barely changes — "sort of like
+how it currently is" is a requirement, not a coincidence, and the first cut got
+this wrong: one brace at full effort killed the dangle on every ordinary wall,
+which the existing tests caught immediately.
+
+Giving up drops the legs for `BRACE_REST_TICKS` (3.7 s, longer than the hold —
+recovering costs more than spending) and only then allows another attempt.
+
+**What is tested where, and why it is split.** The RESTFUL branch runs
+end-to-end on the studio's scenarios. The strenuous one cannot: a block the
+pawn can catch reaches the ground, so it always has a knee-height face, and the
+geometry that produces a tuck-only hold is a raised parapet no scenario stages.
+Rather than fake it, `braceStep` is pure and exported and the clock is unit
+tested — the hold, the release, the rest, and a wall paying the debt down.
+
 ## Not yet answered
 
 Every number here is geometry. Whether the dangle reads as weight rather than

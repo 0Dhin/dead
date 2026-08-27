@@ -186,6 +186,13 @@ export interface PlayerState {
    *  the strafe input; scales the leg tone cap between hanging and shimmying
    *  (`moves/hang.ts`). */
   hangTense: number
+  /** 0..1 — how much a hanging body is BRACING its feet on something. Raises
+   *  the leg tone so the rig's climber-feet tuck survives the doll blend. */
+  hangBrace: number
+  /** Ticks a STRENUOUS brace (feet up near the lip) has been held, and the
+   *  ticks left of the rest that follows giving it up (`moves/hang.ts`). */
+  hangTired: number
+  hangRest: number
   /** Last landed hit — the victim's OWN view reads this for the camera kick
    *  (local script state, like st.weapon; never replicated). */
   lastHit: { tick: number; octant: number; zone: number; amount: number } | null
@@ -246,6 +253,9 @@ export const state = (
   health: base.MAX_HEALTH,
   staggerTicks: 0,
   hangTense: 0,
+  hangBrace: 0,
+  hangTired: 0,
+  hangRest: 0,
   lastHit: null,
   spawnPos: null,
   doll: dollState(),

@@ -49,6 +49,117 @@ const HANG_LEG_TONE_MOVE = 0.35
  *  legs on one tick. ~0.2 s each way. */
 const HANG_TENSE_EASE = 0.08
 
+// --- THE BRACE, AND WHAT IT COSTS (ADR 0063, fourth pass)
+//
+// A hanging body looks for something to put its feet on. The rig has posed
+// that since before any of this — the climber-feet tuck in `states/hang.ts` —
+// and the legs going physical is what stopped it reading: at the hanging leg
+// tone the doll blends three quarters of the authored tuck away, so the drawn
+// thigh lifts 12° where the pose asks for 53°.
+//
+// So a brace TENSES the legs, the same rule the shimmy uses. And then it costs
+// something, which is the part that was asked for: "if there is not much wall
+// there and we have to lift our legs all the way up to what we are hanging on,
+// the legs get tired and go back to a regular hang… if there is a wall still
+// there we would use that as the rest point".
+//
+// That is two different braces, and the difference is HOW HIGH the feet have
+// to go. A wall at knee height is somewhere to stand: the legs are nearly
+// straight under the body and it holds indefinitely. A wall only up near the
+// lip is a knees-to-chest tuck — the shape a climber can hold for a few
+// seconds and no longer.
+
+/** Metres below the body centre the RESTFUL probe looks for a wall — knee
+ *  height on a hanging body, where the legs are nearly straight down. Rides
+ *  the leg, because that is what its length is measuring. */
+const BRACE_REST_DROP = 0.62
+/** …and the STRENUOUS one, up near the lip: the only thing left to push on
+ *  when the wall runs out. Between the hip and the lip, so it cannot be
+ *  reached without folding the knees toward the chest. */
+const BRACE_TUCK_DROP = 0.18
+/** How far either probe reaches from the body toward the wall. Past
+ *  `HANG_WALL_GAP` (0.37) by enough to find a face the body is standing off. */
+const BRACE_RAY = 0.62
+/** Leg tone at FULL brace effort. High enough that the authored tuck survives
+ *  the doll blend and reads — at 0.25 only a quarter of it does — and short of
+ *  1 so the legs still answer to the world they are pushing against. */
+const HANG_BRACE_TONE = 0.8
+/**
+ * …and how much EFFORT a restful brace is, as a fraction of that.
+ *
+ * The two braces are not the same act and must not read the same. Standing on
+ * a wall at knee height is nearly free — the legs are almost straight under
+ * the body and they still dangle around the contact, which is what a hang on
+ * an ordinary wall looks like and what was already there. Folding the knees to
+ * the chest to reach something up by the lip is the whole body working, and it
+ * is the one that tires.
+ *
+ * 0.12 leaves a restful brace at leg tone ~0.32 against the free hang's 0.25:
+ * the feet find the wall, the tuck reads faintly, and the dangle survives.
+ * A tuck runs the full 0.8 and plainly does not.
+ */
+const BRACE_REST_EFFORT = 0.12
+/** Per-tick ease onto and off the brace. Slower than the shimmy's tense: feet
+ *  find a hold deliberately, and losing one is the interesting half. */
+const BRACE_EASE = 0.05
+/**
+ * Ticks a STRENUOUS brace can be held before the legs give up. ~2.5 s, which
+ * is about how long a knees-to-chest tuck lasts on a real wall — long enough
+ * to read as a deliberate attempt, short enough that it plainly fails.
+ */
+const BRACE_TIRE_TICKS = 150
+/** …and how long they stay given up. The legs hang, the body rests, and only
+ *  then is another attempt allowed. Longer than the hold: recovering costs
+ *  more than spending. */
+const BRACE_REST_TICKS = 220
+
+/**
+ * One tick of the brace's fatigue: how hard the legs are working this tick,
+ * 0 (hanging) to 1 (folded up and reaching).
+ *
+ * Pure and exported so the arithmetic can be tested without staging the
+ * geometry: the RESTFUL case is reachable in the studio (any wall the pawn can
+ * catch has something at knee height, because a block that reaches the ground
+ * always does), and the STRENUOUS one needs a raised parapet that no scenario
+ * stages. Rather than pretend otherwise, the classification is end-to-end and
+ * the clock is here.
+ *
+ * `rest` wins over `tuck` when both are true, and asking in that order is what
+ * makes "there is still a wall there" mean "rest": a body with somewhere to
+ * stand has no reason to fold up.
+ *
+ * Returns the EFFORT the legs want this tick; the caller eases onto it and
+ * turns it into leg tone.
+ */
+export function braceStep(
+  st: Pick<PlayerState, 'hangTired' | 'hangRest'>, rest: boolean, tuck: boolean,
+): number {
+  if (st.hangRest > 0) {
+    // Given up, and staying given up: the legs hang while the body recovers.
+    st.hangRest--
+    st.hangTired = 0
+    return 0
+  }
+  if (rest) {
+    // Somewhere to stand. It never tires, it pays the tuck's debt down, and it
+    // costs almost nothing — the legs keep dangling around the contact.
+    if (st.hangTired > 0) st.hangTired--
+    return BRACE_REST_EFFORT
+  }
+  if (tuck) {
+    st.hangTired++
+    if (st.hangTired >= BRACE_TIRE_TICKS) {
+      st.hangRest = BRACE_REST_TICKS
+      st.hangTired = 0
+      return 0
+    }
+    return 1
+  }
+  // Nothing to push on: hang, and recover from whatever the last hold cost.
+  if (st.hangTired > 0) st.hangTired--
+  return 0
+}
+
 /**
  * Hang: pinned under the lip, facing the wall. A/D shimmies while the ledge
  * continues, S/Ctrl drops, Space/W mantles given headroom.
@@ -217,8 +328,24 @@ export const driveHang = (
   // usually against a wall. Asked every tick because the request lapses
   // (doll.ts consumes it), so it cannot outlive the hang.
   st.doll.legsSolid = true
+
+  // --- THE BRACE: what the feet can reach, and what holding it costs.
+  const legF = st.dims.legFactor
+  const probe = (drop: number): boolean =>
+    ctx.raycast(
+      [pos[0], pos[1] - drop * legF, pos[2]],
+      [-n[0], 0, -n[2]], BRACE_RAY * legF, { excludeSensors: true },
+    ) !== null
+  // RESTFUL first, and only fall through to the tuck if it misses: a body with
+  // a wall at knee height has no reason to fold up, and asking in this order
+  // is what makes "there is still a wall there" mean "rest".
+  st.hangBrace += (braceStep(st, probe(BRACE_REST_DROP), probe(BRACE_TUCK_DROP)) - st.hangBrace) * BRACE_EASE
+
   st.hangTense += (Math.min(1, Math.abs(d)) - st.hangTense) * HANG_TENSE_EASE
-  const legCap = HANG_LEG_TONE + (HANG_LEG_TONE_MOVE - HANG_LEG_TONE) * st.hangTense
+  const loose = HANG_LEG_TONE + (HANG_LEG_TONE_MOVE - HANG_LEG_TONE) * st.hangTense
+  // A braced leg is a working leg. Take whichever is tenser rather than
+  // multiplying: shimmying with the feet planted is both, not half of each.
+  const legCap = loose + (HANG_BRACE_TONE - loose) * st.hangBrace
   st.doll.tone.legL = Math.min(st.doll.tone.legL, legCap)
   st.doll.tone.legR = Math.min(st.doll.tone.legR, legCap)
   // …and PUBLISH the corrected word on THIS tick rather than the next one.

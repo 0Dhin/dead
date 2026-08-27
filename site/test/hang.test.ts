@@ -7,6 +7,7 @@ import { STOCK_MOVES } from '../../packages/client/src/render/rig/stock-moves'
 import { entities } from '../../packages/engine/test/fixtures'
 import { views as fixtureViews } from '../../packages/engine/test/fixtures/views'
 import { DEFAULT_PAWN_TUNING, pawnEntity, pawnView } from '@schizo/body'
+import { braceStep } from '../../packages/body/src/moves/hang'
 
 /**
  * THE WALL HANG — the legs are gravity's, and the traverse is hand over hand
@@ -70,6 +71,10 @@ interface Row {
   armPastFace: number
   /** …and the same for the LEG bones. */
   legPastFace: number
+  brace: number
+  tired: number
+  resting: number
+  thighDeg: number
   tone: { legL: number; legR: number; armL: number; armR: number; spine: number }
   lane: { leg: number; arm: number }
   foot: THREE.Vector3
@@ -116,6 +121,16 @@ const runHang = async (
       lane: { leg: unitLane(word, 4), arm: unitLane(word, 2) },
       armPastFace: Math.min(...ARM_BONES.map((b) => bone(stage.rig, id, b).z - WALL_FACE_Z)),
       legPastFace: Math.min(...LEG_BONES.map((b) => bone(stage.rig, id, b).z - WALL_FACE_Z)),
+      brace: (ent.state as { hangBrace: number }).hangBrace,
+      tired: (ent.state as { hangTired: number }).hangTired,
+      resting: (ent.state as { hangRest: number }).hangRest,
+      thighDeg: (() => {
+        const q = (n: string): THREE.Quaternion =>
+          new THREE.Quaternion().setFromRotationMatrix(stage.rig.boneWorldOf(id)!.get(n)!)
+        return (new THREE.Euler().setFromQuaternion(
+          q('pelvis').invert().multiply(q('thighL')), 'YXZ',
+        ).x * 180) / Math.PI
+      })(),
       foot: bone(stage.rig, id, 'footL').sub(cap),
       hand,
       handRel: hand.clone().sub(cap),
@@ -346,4 +361,93 @@ describe('the world can stop the hanging legs', () => {
     expect(worst, `the drawn foot jumped ${(worst * 1000).toFixed(0)} mm in one frame`).toBeLessThan(0.25)
     stage.dispose()
   }, 120_000)
+})
+
+describe('the feet look for something to stand on', () => {
+  it('braces hard enough to read, where it used to be blended away', async () => {
+    // The rig has posed a climber-feet tuck since long before any of this, and
+    // the legs going physical is what stopped it reading: at the hanging leg
+    // tone the doll blends three quarters of it away, so the drawn thigh
+    // lifted 12° where the pose asks for 53°. A brace TENSES the legs — the
+    // same "act, then relax" rule the shimmy uses — and the tuck comes back.
+    const { stage, hang } = await runHang('hang + mantle')
+    const r = settled(hang)
+    expect(r.length, 'never hung').toBeGreaterThan(80)
+    // A crate the pawn can catch always has wall at knee height, so this is
+    // the RESTFUL brace, and it should be fully engaged.
+    // A crate the pawn can catch always has wall at knee height, so this is
+    // the RESTFUL brace: the feet find it, the tuck reads faintly, and the
+    // dangle survives — "sort of like how it currently is".
+    expect(median(r.map((x) => x.brace)), 'the feet never found the wall').toBeGreaterThan(0.05)
+    expect(median(r.map((x) => x.brace)), 'a wall at knee height was treated as a haul-up')
+      .toBeLessThan(0.5)
+    expect(median(r.map((x) => x.tone.legL)), 'a restful brace stiffened the legs')
+      .toBeLessThan(0.5)
+    stage.dispose()
+  }, 120_000)
+
+  it('a restful brace never tires — there is somewhere to stand', async () => {
+    // Held for the whole scenario. The tiring case is the one with nothing at
+    // knee height, and no staged geometry can produce it: a block the pawn can
+    // catch reaches the ground, so it always has a knee-height face. The clock
+    // itself is unit-tested below rather than faked here.
+    const { stage, hang } = await runHang('hang + mantle')
+    expect(Math.max(...hang.map((r) => r.tired)), 'a wall at knee height tired the legs').toBe(0)
+    expect(Math.max(...hang.map((r) => r.resting)), 'the legs gave up on a good wall').toBe(0)
+    stage.dispose()
+  }, 120_000)
+})
+
+describe('a strenuous brace tires', () => {
+  // `braceStep` is the clock, pure and exported for exactly this: the geometry
+  // that produces a tuck-only hold is a raised parapet, which the studio does
+  // not stage. What IS staged covers the restful branch end-to-end (above).
+  const run = (n: number, rest: boolean, tuck: boolean, st = { hangTired: 0, hangRest: 0 }) => {
+    let last = 0
+    for (let i = 0; i < n; i++) last = braceStep(st, rest, tuck)
+    return { ...st, last }
+  }
+
+  it('holds a knees-to-chest tuck for a while, then lets go', () => {
+    const short = run(60, false, true)
+    expect(short.last, 'gave up almost immediately').toBe(1)
+    // A tuck is FULL effort where standing on a wall is nearly free — the two
+    // braces are not the same act and must not read the same.
+    expect(braceStep({ hangTired: 0, hangRest: 0 }, true, false), 'a rest costs as much as a tuck')
+      .toBeLessThan(0.5)
+    expect(short.hangTired, 'the hold cost nothing').toBeGreaterThan(50)
+    const long = run(200, false, true)
+    expect(long.last, 'held a tuck indefinitely').toBe(0)
+    expect(long.hangRest, 'let go without needing to rest').toBeGreaterThan(0)
+  })
+
+  it('rests, and only then tries again', () => {
+    const st = { hangTired: 0, hangRest: 0 }
+    run(200, false, true, st) // tire out
+    expect(braceStep(st, false, true), 'went straight back to the tuck').toBe(0)
+    // Wait the rest out — still refusing the whole way. The bound is captured
+    // because the counter it reads is the one being decremented.
+    const owed = st.hangRest
+    for (let i = 0; i < owed; i++) {
+      expect(braceStep(st, false, true), `braced again ${owed - i} ticks into the rest`).toBe(0)
+    }
+    expect(braceStep(st, false, true), 'never recovered').toBe(1)
+  })
+
+  it('a wall at knee height pays the debt down instead of adding to it', () => {
+    // "If there is a wall still there we would use that as the rest point."
+    const st = { hangTired: 0, hangRest: 0 }
+    run(100, false, true, st)
+    const owed = st.hangTired
+    expect(owed, 'the tuck cost nothing').toBeGreaterThan(50)
+    run(100, true, false, st) // …then find somewhere to stand
+    expect(st.hangTired, 'standing on a wall did not recover anything').toBeLessThan(owed)
+    expect(braceStep(st, true, false), 'a restful brace was refused').toBeGreaterThan(0)
+  })
+
+  it('and nothing to push on is a plain hang, not a hold', () => {
+    const st = { hangTired: 0, hangRest: 0 }
+    expect(braceStep(st, false, false), 'braced against thin air').toBe(0)
+    expect(st.hangTired, 'hanging in free space cost something').toBe(0)
+  })
 })
