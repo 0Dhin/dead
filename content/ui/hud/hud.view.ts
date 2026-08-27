@@ -32,6 +32,7 @@ import type { Panel, PanelLayout, UiSurface } from '@schizo/ui'
 import { hash, hit, panelAt, rect } from '@schizo/ui'
 import { uiSurface } from '../surface.view'
 import {
+  AMMO_HANDHELD_SCALE,
   HUD_BOW,
   HUD_MARGIN,
   HUD_SIZE,
@@ -156,11 +157,6 @@ const edgeReadout =
  *  magnified crosshair covers the thing you are aiming at, which is the
  *  opposite of what a bigger HUD is for. */
 const centred = (_fw: number, fh: number): PanelLayout => ({ scale: hudScaleAt(fh) })
-
-/** The magazine's shrink on a handheld, where it sits in the pad column
- *  above the cluster: the hero numeral is desktop furniture, a phone wants
- *  a glance. */
-const AMMO_HANDHELD_SCALE = 0.8
 
 export class ColdLightHud implements Hud {
   private surface: UiSurface | null = null
@@ -502,7 +498,9 @@ export class ColdLightHud implements Hud {
         if (!isHandheld()) return base
         const cluster = padLayout(fw, fh, settings.padScale()).cluster
         const s = (base.scale ?? 1) * AMMO_HANDHELD_SCALE
-        return { scale: s, offset: [cluster.x + cluster.w - fw, cluster.y - HUD_SIZE.ammo.h * s - fh] }
+        // Bottom-right already subtracts cssH*scale. Minus ammo height here
+        // lifts the magazine into the wave card (the smashed 30 on WAVE 1).
+        return { scale: s, offset: [cluster.x + cluster.w - fw, cluster.y - fh] }
       },
     })
     this.notice = s.panel({
