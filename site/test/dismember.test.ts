@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { LocalSequencer, Registry, SimWorld, qIdent, type V3 } from '@schizo/engine'
 import { defs } from '../manifest.sim'
+// ADR 0069 re-baseline: aim at the PART — selection is geometric now.
+import { partPos as partAim } from './fixtures'
 
 
 /**
@@ -89,15 +91,6 @@ const dollOf = (world: SimWorld, id: number) =>
  * zombie's `limbAt` classifies. Recomputed per shot because a zombie turns:
  * a fixed world offset would wander across its anatomy as it faces you.
  */
-
-/** ADR 0069 re-baseline: aim at the PART (see corpse.test.ts — selection is
- *  geometric now). */
-const partAim = (world: SimWorld, zombie: number, part: string): V3 => {
-  const e = world.entities.get(zombie)!
-  const rec = world.bodies.get(e.partIds.get(part)!)!
-  const t = rec.rb.translation()
-  return [t.x, t.y, t.z]
-}
 
 const shoot = (
   world: SimWorld,

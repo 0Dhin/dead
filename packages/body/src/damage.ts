@@ -1,6 +1,6 @@
 import { flinchAction, qConj, qRotate, vScale, type Ctx, type HitEvent } from '@schizo/engine'
 import type { PlayerState } from './state'
-import { dollCrash, dollImpact, dollStagger, suppressedStumble } from './doll'
+import { dollCrash, dollImpact, hitStagger } from './doll'
 import { selectStruckPart } from './struck'
 
 /**
@@ -89,25 +89,7 @@ export const pawnTakeHit = (ctx: Ctx, hit: HitEvent): void => {
   // struck doll part and knocks that region's tone down — the rig reads the
   // action id above for the blend weight, the doll acts the hit out.
   dollImpact(ctx, st.doll, zone, oct, hit, st.t, struck?.part)
-  // Escalation's middle shelf (R3): a shove-class impulse staggers ON TOP
-  // of its flinch — both stock guns sit under the bar (impulse honesty:
-  // bullets flinch; melee/charges stumble). The same window also feeds the
-  // carrier slow below, so the body and the movement stumble together.
-  // Window scales with the impulse (capped ×2); the horizontal push
-  // direction feeds grabForSupport's probe (R4).
-  if (hit.impulse >= st.t.STAGGER_IMPULSE && st.doll.mode === 0) {
-    const w = Math.round(st.t.STAGGER_BODY_TICKS * Math.min(2, hit.impulse / st.t.STAGGER_IMPULSE))
-    const hl = Math.sqrt(hit.dir[0] * hit.dir[0] + hit.dir[2] * hit.dir[2])
-    dollStagger(st.doll, w, hl > 0.3 ? [hit.dir[0] / hl, 0, hit.dir[2] / hl] : null)
-    st.staggerTicks = Math.max(st.staggerTicks, w)
-  } else if (suppressedStumble(st.doll)) {
-    // SUPPRESSION (ADR 0069): stacked hits inside the window earn the
-    // stumble one round's impulse never buys — impulse honesty holds per
-    // round; sustained fire is cumulative momentum.
-    const hl = Math.sqrt(hit.dir[0] * hit.dir[0] + hit.dir[2] * hit.dir[2])
-    dollStagger(st.doll, st.t.STAGGER_BODY_TICKS, hl > 0.3 ? [hit.dir[0] / hl, 0, hit.dir[2] / hl] : null)
-    st.staggerTicks = Math.max(st.staggerTicks, st.t.STAGGER_BODY_TICKS)
-  }
+  hitStagger(st, hit)
 
   // Stagger: damp ground speed + break the sprint + gate traversal STARTS
   // for a beat (pawn.ts reads the window) — never cancels a move in flight.
@@ -117,3 +99,4 @@ export const pawnTakeHit = (ctx: Ctx, hit: HitEvent): void => {
   // The victim's own view feedback (camera kick) keys off this tick edge.
   st.lastHit = { tick: ctx.tick, octant: oct, zone, amount }
 }
+

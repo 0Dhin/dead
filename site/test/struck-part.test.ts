@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { LocalSequencer, Registry, SimWorld, qIdent, type V3 } from '@schizo/engine'
-import { registerAll } from './fixtures'
+import { partPos, registerAll } from './fixtures'
 
 /**
  * ADR 0069's probe harness: the struck part is GEOMETRIC (the bullet segment
@@ -20,9 +20,6 @@ const setup = async () => {
   for (let t = 0; t < 90; t++) world.step() // settle on its feet
   return { world, target }
 }
-
-const partPos = (world: SimWorld, id: number, part: string): V3 =>
-  world.entities.get(id)!.ctx.part(part).position()
 
 let seqN = 900
 const hit = (world: SimWorld, target: number, point: V3, dir: V3, amount: number, impulse: number): void => {

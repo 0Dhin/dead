@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { LocalSequencer, Registry, SimWorld, qIdent, type V3 } from '@schizo/engine'
 import { defs } from '../manifest.sim'
+// ADR 0069 re-baseline: aim at the PART — selection is geometric now.
+import { partPos as partAim } from './fixtures'
 import zombieView from '../../content/creatures/zombie/view'
 import {
   CORPSE_CAP,
@@ -97,18 +99,6 @@ const until = (tick: (n?: number) => void, pred: () => boolean, max = 400): numb
 const partY = (world: SimWorld, id: number, part: string): number =>
   world.bodies.get(world.entities.get(id)!.partIds.get(part)!)!.rb.translation().y
 
-
-/** ADR 0069 re-baseline: aim at the PART, not a capsule band — struck-part
- *  selection is geometric now, so the harness says which flesh it means (a
- *  band-center shot on a walking body legitimately crosses a swung thigh,
- *  and with `detach: true` that severed a hip, whose corpse deliberately
- *  never freezes — the doll driver keeps its debris colliding). */
-const partAim = (world: SimWorld, zombie: number, part: string): V3 => {
-  const e = world.entities.get(zombie)!
-  const rec = world.bodies.get(e.partIds.get(part)!)!
-  const t = rec.rb.translation()
-  return [t.x, t.y, t.z]
-}
 
 const shoot = (world: SimWorld, seq: LocalSequencer, zombie: number, source: number, point: V3, amount: number): void => {
   seq.submit({ t: 'hit', target: zombie, part: '', point, dir: [0, 0, 1], amount, impulse: 0, kind: 'bullet', source })

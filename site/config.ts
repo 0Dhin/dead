@@ -54,7 +54,7 @@ export const MULTIPLAYER: boolean = false
  * constant is stale — edit sim code, run check, paste. (Replaces the old
  * codegen-time worldHash.)
  */
-export const CONTENT = '7ddd07941f47efbd'
+export const CONTENT = 'c470c16f16b3c2aa'
 
 /** World seed for the solo/local sim. */
 export const SEED = 7

@@ -1,4 +1,5 @@
 import { DT, dSin, qConj, qNlerp, qRotate, vAdd, vScale, type BodyMorph, type Ctx, type HitEvent, type Q4, type V3 } from '@schizo/engine'
+import { ARM_PARTS } from './struck'
 import { ANKLE_Y, DOLL_GROUP, DOLL_STAGGER_FILTER, ELBOW_Y, KNEE_Y, PAWN_FILTER, PAWN_GROUP, ANKLE_K, ELBOW_K, HIP_K, KNEE_K, NECK_K, REST, SEVER_LANE, SEVER_PARTS, SHOULDER_K, SPINE_K, TONES_LIMP, TORSO_HALF_W, applyPose, armFwd, bend, dollParts, packTones, spineRot, track, type Tones } from './muscle'
 import { DRIVE_STRIDE, drivePose } from './drive'
 import { behaviorState, ragdollBehavior, type BehaviorState } from './behaviors'
@@ -1448,8 +1449,6 @@ function exitRag(ctx: Ctx, st: PlayerState, toneAfter: number): void {
  * joints redistribute an impulse across a whole limb inside one tick, which
  * makes "who is moving afterwards" a useless witness for "who was hit".
  */
-const IMPACT_ARM_PARTS = new Set(['armL', 'armR', 'foreArmL', 'foreArmR'])
-
 export function impactPart(zone: number, lp: V3): string {
   const side = lp[0] >= 0 ? 'R' : 'L'
   if (zone === 0) return 'head'
@@ -1503,7 +1502,7 @@ export function dollImpact(ctx: Ctx, d: DollState, zone: number, oct: number, hi
   // inference otherwise. Dip families branch on the PART, so a raised
   // forearm taking a chest-height round reacts as an arm.
   const part = struckPart ?? impactPart(zone, lp)
-  const armHit = IMPACT_ARM_PARTS.has(part)
+  const armHit = ARM_PARTS.has(part)
   // Side-ness: an arm/leg part names its own side; everything else takes the
   // hit point's (which is what the inference used too).
   const partRight = armHit || part.startsWith('thigh') || part.startsWith('shin') || part.startsWith('foot')
@@ -1570,3 +1569,29 @@ export function dollImpact(ctx: Ctx, d: DollState, zone: number, oct: number, hi
  *  and the doll stumble together, exactly like the impulse shelf. */
 export const suppressedStumble = (d: DollState): boolean =>
   d.hitAccum >= ACCUM_STAGGER && d.stagger <= 0 && d.mode === 0
+
+/**
+ * Escalation's middle shelf, both ways in (R3 + ADR 0069): a shove-class
+ * impulse staggers on top of its flinch — both stock guns sit under the bar
+ * (impulse honesty: bullets flinch; melee/charges stumble) — and stacked
+ * bullet-class hits earn the SAME stumble through suppression, because
+ * sustained fire is cumulative momentum. The window scales with the impulse
+ * (capped ×2); the horizontal push direction feeds grabForSupport's probe
+ * (R4), and `staggerTicks` slows the carrier so the body and the movement
+ * stumble together. Shared by the pawn and every creature that mirrors its
+ * onHit (the zombie).
+ */
+export const hitStagger = (st: PlayerState, hit: HitEvent): void => {
+  const t = st.t
+  const w =
+    hit.impulse >= t.STAGGER_IMPULSE && st.doll.mode === 0
+      ? Math.round(t.STAGGER_BODY_TICKS * Math.min(2, hit.impulse / t.STAGGER_IMPULSE))
+      : suppressedStumble(st.doll)
+        ? t.STAGGER_BODY_TICKS
+        : 0
+  if (w === 0) return
+  const hl = Math.sqrt(hit.dir[0] * hit.dir[0] + hit.dir[2] * hit.dir[2])
+  dollStagger(st.doll, w, hl > 0.3 ? [hit.dir[0] / hl, 0, hit.dir[2] / hl] : null)
+  st.staggerTicks = Math.max(st.staggerTicks, w)
+}
+

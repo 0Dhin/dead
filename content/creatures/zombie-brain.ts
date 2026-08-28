@@ -48,9 +48,9 @@ import {
   state,
   track,
   yawFacingWall,
+  hitStagger,
   partJoint,
   selectStruckPart,
-  suppressedStumble,
   type PawnTuning,
   type PlayerState,
 } from '@schizo/body'
@@ -628,17 +628,9 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
       }
       ctx.triggerAnim(flinchAction(zone, oct))
       dollImpact(ctx, st.doll, zone, oct, hit, st.t, struck?.part)
-      if (hit.impulse >= st.t.STAGGER_IMPULSE && st.doll.mode === 0) {
-        const w = Math.round(st.t.STAGGER_BODY_TICKS * Math.min(2, hit.impulse / st.t.STAGGER_IMPULSE))
-        const hl = Math.sqrt(hit.dir[0] * hit.dir[0] + hit.dir[2] * hit.dir[2])
-        dollStagger(st.doll, w, hl > 0.3 ? [hit.dir[0] / hl, 0, hit.dir[2] / hl] : null)
-        st.staggerTicks = Math.max(st.staggerTicks, w)
-      } else if (suppressedStumble(st.doll)) {
-        // Suppression stumble — the pawn's rule (ADR 0069).
-        const hl = Math.sqrt(hit.dir[0] * hit.dir[0] + hit.dir[2] * hit.dir[2])
-        dollStagger(st.doll, st.t.STAGGER_BODY_TICKS, hl > 0.3 ? [hit.dir[0] / hl, 0, hit.dir[2] / hl] : null)
-        st.staggerTicks = Math.max(st.staggerTicks, st.t.STAGGER_BODY_TICKS)
-      }
+      // Both stagger shelves — shove-class impulse, or suppression from
+      // stacked rounds — are the pawn's rule, shared (R3 + ADR 0069).
+      hitStagger(st, hit)
       const hl2 = Math.sqrt(hit.dir[0] * hit.dir[0] + hit.dir[2] * hit.dir[2])
       if (hl2 > 0.3) {
         const p = body.position()

@@ -3,7 +3,8 @@
 **Status:** accepted, 2026-08-27
 **Where:** `selectStruckPart`/`partZone`/`partJoint` (`body/src/struck.ts`),
 `dollImpact(…, struckPart)` + the suppression accumulator + `DOWN_KICK` +
-`suppressedStumble` (`body/src/doll.ts`), the two hit paths
+`suppressedStumble`/`hitStagger` — the one stagger shelf both hit paths
+share (`body/src/doll.ts`) — and the paths themselves
 (`body/src/damage.ts`, `content/creatures/zombie-brain.ts`).
 **Pinned by:** `site/test/struck-part.test.ts` (the probe harness: arm
 reaction, geometric headshot + band demotion, suppression shelf, down-body
