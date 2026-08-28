@@ -37,6 +37,20 @@ const _lp = new THREE.Vector3()
 // emitters are never culled.
 const AUDIO_CULL_OUT = 15 // × refDistance — silence and stop updating beyond this
 const AUDIO_CULL_IN = 12 // × refDistance — resume inside this
+/** Nodes a ONE-SHOT emitter may ring at once (ADR 0068): a 6-tick rifle
+ *  cadence over a ~0.4 s report needs 3 for gapless tails; a 4th would be
+ *  buried under the newest anyway. Loops always use exactly one. */
+const ONESHOT_POOL = 3
+
+/** Pure pick of the next one-shot take (ADR 0068): uniform over the OTHER
+ *  takes, so two fires in a row never repeat a buffer (with one take there is
+ *  nothing to avoid). `rand` is the caller's 0..1 draw — injected so the
+ *  choice is testable. */
+export function nextAlt(last: number, count: number, rand: number): number {
+  if (count <= 1) return 0
+  const step = 1 + Math.min(count - 2, Math.floor(rand * (count - 1)))
+  return (last + step) % count
+}
 
 /** Pure cull decision — the testable half of the audibility cull. `null`
  *  means hold the current state (the hysteresis band, or already there). */
@@ -80,7 +94,15 @@ export function emitterFrame(
 }
 
 interface EmitterInst {
+  /** The loop node — and one-shot pool slot 0 (`shots[0] === sound`). */
   sound: THREE.PositionalAudio
+  /** One-shot pool (ADR 0068), grown lazily to ONESHOT_POOL: a new fire takes
+   *  a free node so the previous report's tail rings out instead of being
+   *  cut by its own successor. All parented to the one holder. */
+  shots: THREE.PositionalAudio[]
+  /** The takes: [src, ...alts] resolved to buffers, and the last one played. */
+  bufs: AudioBuffer[]
+  lastBuf: number
   holder: THREE.Group
   em: AudioEmitter
   prev: { flags: number; actionSeq: number }
@@ -177,7 +199,9 @@ export class AudioSync {
     const insts = this.instances.get(ent.id)
     if (!insts) return
     for (const em of Object.values(audio)) {
-      const buf = await this.buffer(em.src)
+      const loaded = await Promise.all([em.src, ...(em.alts ?? [])].map((u) => this.buffer(u)))
+      const bufs = loaded.filter((b): b is AudioBuffer => b !== null)
+      const buf = bufs[0]
       if (!buf || !world.entities.has(ent.id)) continue
       // Deliberately NOT scene.add'd — see the emitters-outside-the-graph
       // block at the top. The holder is a detached root `emitterTick`
@@ -196,6 +220,9 @@ export class AudioSync {
       }
       insts.push({
         sound,
+        shots: [sound],
+        bufs,
+        lastBuf: 0,
         holder,
         em,
         prev: { flags: ent.animFlags, actionSeq: ent.animActionSeq ?? 0 },
@@ -218,7 +245,7 @@ export class AudioSync {
       const dz = rec.currPos[2] - _lp.z
       const d = cullDecision(i.culled, dx * dx + dy * dy + dz * dz, i.em.refDistance ?? 4)
       if (d === 'out') {
-        if (i.sound.isPlaying) i.sound.stop()
+        for (const n of i.shots) if (n.isPlaying) n.stop()
         i.culled = true
       } else if (d === 'in') {
         if (i.em.drive && i.sound.buffer) i.sound.play()
@@ -244,19 +271,43 @@ export class AudioSync {
       i.sound.setVolume(sig.drive.gain * (i.em.volume ?? 1) * channelMul)
       i.sound.setPlaybackRate(sig.drive.rate)
     }
-    if (sig.fire && i.sound.buffer) {
-      i.sound.setVolume((i.em.volume ?? 1) * channelMul)
-      if (i.sound.isPlaying) i.sound.stop()
-      i.sound.play()
+    if (sig.fire && i.bufs.length > 0) {
+      // ADR 0068: a free pool node (grown to the cap, else steal slot 0) so
+      // the last report's tail rings out; a fresh take, never the same one
+      // twice in a row; a small pitch jitter. A DRIVEN emitter keeps its one
+      // node — a loop restarting on another buffer would be two loops.
+      let node = i.em.drive ? i.sound : i.shots.find((n) => !n.isPlaying)
+      if (!node) {
+        if (i.shots.length < ONESHOT_POOL) {
+          node = new THREE.PositionalAudio(this.listener)
+          node.setRefDistance(i.em.refDistance ?? 4)
+          node.matrixAutoUpdate = false
+          i.holder.add(node)
+          i.shots.push(node)
+        } else {
+          node = i.shots[0]
+        }
+      }
+      i.lastBuf = nextAlt(i.lastBuf, i.bufs.length, Math.random())
+      if (node.isPlaying) node.stop()
+      node.setBuffer(i.bufs[i.lastBuf])
+      node.setVolume((i.em.volume ?? 1) * channelMul)
+      const j = i.em.rateJitter ?? 0
+      node.setPlaybackRate(j > 0 ? 1 + (Math.random() * 2 - 1) * j : 1)
+      node.play()
     }
     // The matrix + panner pass — the work the scene walk used to do for the
-    // holder — ONLY while the sound is playing: a silent emitter's panner
+    // holder — ONLY while a node is playing: a silent emitter's panner
     // position cannot matter, and at an idle horde-300 that is ~900 one-shot
     // emitters paying nothing. Runs AFTER the fire above, so a fresh
     // one-shot's first audio frame already carries its position.
-    if (rec && i.sound.isPlaying) {
-      i.holder.position.set(rec.currPos[0], rec.currPos[1], rec.currPos[2])
-      i.holder.updateMatrixWorld(true)
+    if (rec) {
+      let playing = false
+      for (const n of i.shots) if (n.isPlaying) { playing = true; break }
+      if (playing) {
+        i.holder.position.set(rec.currPos[0], rec.currPos[1], rec.currPos[2])
+        i.holder.updateMatrixWorld(true)
+      }
     }
   }
 }

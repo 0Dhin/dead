@@ -87,7 +87,7 @@ export default {
   // Crack + clack (combat HIT-4/5): one-shots on the rifle's own action lane
   // — remote rifles sound for free. Synthesized placeholders.
   audio: {
-    fire: { src: fireUrl, refDistance: 20, volume: 0.85, onAction: ACTION_FIRE },
+    fire: { src: fireUrl, rateJitter: 0.05, refDistance: 20, volume: 0.85, onAction: ACTION_FIRE },
     reload: { src: reloadUrl, refDistance: 6, volume: 0.8, onAction: ACTION_RELOAD },
   },
   // The carbine's shot (ViewDef.shot): small and FAST — the Destiny lesson is

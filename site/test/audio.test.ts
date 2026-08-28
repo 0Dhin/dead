@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cullDecision, emitterFrame } from '@schizo/client'
+import { cullDecision, emitterFrame, nextAlt } from '@schizo/client'
 
 /**
  * The audio decision core, headless (WebAudio plumbing is the browser's):
@@ -78,5 +78,24 @@ describe('audio emitters (derived state)', () => {
     // Ambience-scale refDistance pushes the radii past any walkable map —
     // the class never calls this for ambience, but the scale is sane anyway.
     expect(cullDecision(false, d2(500), 50)).toBeNull()
+  })
+})
+
+describe('one-shot takes (ADR 0068)', () => {
+  it('never repeats the last take, covers all others, and handles one take', () => {
+    expect(nextAlt(0, 1, 0.99)).toBe(0) // one take: nothing to avoid
+    for (const count of [2, 3, 5]) {
+      for (let last = 0; last < count; last++) {
+        const seen = new Set<number>()
+        for (let r = 0; r < 20; r++) {
+          const pick = nextAlt(last, count, r / 20)
+          expect(pick).not.toBe(last)
+          expect(pick).toBeGreaterThanOrEqual(0)
+          expect(pick).toBeLessThan(count)
+          seen.add(pick)
+        }
+        expect(seen.size).toBe(count - 1) // uniform over the OTHERS
+      }
+    }
   })
 })

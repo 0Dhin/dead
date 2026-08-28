@@ -77,7 +77,7 @@ export default {
   // Synthesized placeholder (crack + body + thump; the generator script was
   // not kept) — replace with a recorded .50AE when one exists. See ASSETS.md.
   audio: {
-    fire: { src: fireUrl, refDistance: 18, volume: 0.9, onAction: ACTION_FIRE },
+    fire: { src: fireUrl, rateJitter: 0.05, refDistance: 18, volume: 0.9, onAction: ACTION_FIRE },
     reload: { src: reloadUrl, refDistance: 5, volume: 0.8, onAction: ACTION_RELOAD },
   },
   // What a .50AE shot looks and feels like (ViewDef.shot) — the heavy end of

@@ -31,6 +31,8 @@ import { CORPSE_LINGER, LIMB_LINGER, fadeAt } from './corpse'
 import type { ZombieSpeedRow } from './speeds'
 
 import attack1Url from './attack1.mp3?url'
+import attack2Url from './attack2.mp3?url'
+import attack3Url from './attack3.mp3?url'
 import deathUrl from './death.mp3?url'
 import hurtUrl from './hurt.mp3?url'
 import { makeZombieGait } from './clip-gait.view'
@@ -308,13 +310,16 @@ export function zombieView(skin: ZombieSkin): ViewDef {
     // source art for the bake (ASSETS.md); it just stops shipping.
     avatar: { src: skin.avatarUrl },
     audio: {
-      // Swipe landed — the brain fires it when the windup completes.
-      attack: { src: attack1Url, refDistance: 8, volume: 0.8, onAction: ZOMBIE_ACTION.SWIPE },
+      // Swipe landed — the brain fires it when the windup completes. Three
+      // takes + a pitch wobble (ADR 0068): a horde of swipes stops sounding
+      // like one file on a key.
+      attack: { src: attack1Url, alts: [attack2Url, attack3Url], rateJitter: 0.07, refDistance: 8, volume: 0.8, onAction: ZOMBIE_ACTION.SWIPE },
       // Death — triggerAnim(2) on the 0-crossing, the same edge that reports
       // the kill to the wave ledger.
       death: { src: deathUrl, refDistance: 12, volume: 0.9, onAction: ZOMBIE_ACTION.DEATH },
-      // Hurt — the flinch block plays one hurt sound.
-      hurt: { src: hurtUrl, refDistance: 6, volume: 0.75, onAction: FLINCH_IDS },
+      // Hurt — the flinch block plays one hurt sound; the jitter is what
+      // keeps a mag-dump from ringing the same sample seven times (ADR 0068).
+      hurt: { src: hurtUrl, rateJitter: 0.09, refDistance: 6, volume: 0.75, onAction: FLINCH_IDS },
     },
   }
 }

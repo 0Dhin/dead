@@ -41,7 +41,7 @@ export { LampSync } from './render/lamps'
 // the kit asks for them.
 export { softParticleFade } from './render/puff'
 export { ModelSync } from './render/models'
-export { AudioSync, cullDecision, emitterFrame, type EmitterSignals } from './render/audio'
+export { AudioSync, cullDecision, emitterFrame, nextAlt, type EmitterSignals } from './render/audio'
 export { surfaceImpactKind, type ImpactKind } from './render/fx'
 export {
   GOV_DOWN_FRAMES,

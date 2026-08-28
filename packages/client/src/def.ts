@@ -663,6 +663,19 @@ export interface AudioDriveState {
  */
 export interface AudioEmitter {
   src: string
+  /**
+   * Alternate takes for ONE-SHOTS (ADR 0068): each fire picks a different
+   * buffer from [src, ...alts] — never the same one twice in a row — so a
+   * horde of swipes (or a magazine of shots) stops sounding like one file
+   * on a key. Loops ignore this.
+   */
+  alts?: string[]
+  /**
+   * ± fraction of playback-rate randomization per one-shot (0.06 ≈ ±one
+   * semitone). The cheapest variation there is — it helps even a single
+   * placeholder file — and it is render-side randomness, nothing streamed.
+   */
+  rateJitter?: number
   /** Part the sound emits from (default: the def's first part). */
   part?: string
   volume?: number

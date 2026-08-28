@@ -56,6 +56,14 @@ wired at last. Also retired a stale PLAN line: the horde was never silent —
 swipe/death/hurt one-shots have been on the zombie kit's action lane all
 along, plus the GroanFX ambience.
 
+**And the lane the recordings will land in** — [ADR 0068](docs/decisions/0068-a-one-shot-rings-out.md):
+one-shot emitters pool up to 3 nodes (rapid fire keeps its tails instead of
+beheading them), round-robin `alts` takes (never the same file twice in a
+row), and per-fire pitch `rateJitter`. First customers: the zombie swipe now
+cycles three takes (`attack2/3.mp3` finally play — moved beside the kit),
+hurt and all three gun fires wear a small jitter. `emitterFrame` untouched;
+`nextAlt` pinned in `site/test/audio.test.ts`.
+
 **MOSTLY NOT YET LOOKED AT ON REAL HARDWARE.** The first live look caught the
 muzzle-light pipeline stall (fixed, ADR 0011's dimmer rule) and confirmed the
 chord fires; every number — kick pitches, flash sizes, light intensities,

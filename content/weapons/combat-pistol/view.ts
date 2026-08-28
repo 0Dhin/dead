@@ -23,7 +23,7 @@ export default {
     ],
   },
   audio: {
-    fire: { src: shootUrl, refDistance: 16, volume: 0.85, onAction: ACTION_FIRE },
+    fire: { src: shootUrl, rateJitter: 0.05, refDistance: 16, volume: 0.85, onAction: ACTION_FIRE },
     reload: { src: reloadUrl, refDistance: 5, volume: 0.8, onAction: ACTION_RELOAD },
   },
   // A service pistol's shot (ViewDef.shot): between the .50AE and the carbine
