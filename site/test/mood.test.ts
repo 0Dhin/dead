@@ -36,6 +36,10 @@ import {
   variant,
   type Look,
   type MoodId,
+  WAVE_BLOOD_FROM,
+  WAVE_MILESTONE,
+  waveMood,
+  waveSky,
 } from '../../content/world/mood.view'
 import { POST_REST, REACT_TUNING } from '../../content/world/post.view'
 import { VOL_REST } from '../../content/world/volumetric.view'
@@ -543,5 +547,131 @@ describe('blending', () => {
     expect(smooth(1)).toBe(1)
     expect(smooth(2)).toBe(1)
     expect(smooth(0.5)).toBeCloseTo(0.5, 6)
+  })
+})
+
+/**
+ * THE WAVES PICK THE MOOD (ADR 0072). A pure function of the wave number, so
+ * it is answerable here rather than only by playing to wave ten.
+ */
+describe('waveMood', () => {
+  it('leaves the ordinary waves alone — the trough is what makes the peak', () => {
+    for (const w of [1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 13, 14]) {
+      expect(waveMood(w), `wave ${w}`).toBeNull()
+    }
+  })
+
+  it('turns the air on the wave the heavy bodies arrive, and the sky on the supers', () => {
+    // Both numbers are quotas in content/creatures/waves.ts, not taste:
+    // wave 5 is the first tank + tiny, wave 10 the first super.
+    expect(waveMood(WAVE_MILESTONE)).toBe('ashfall')
+    expect(waveMood(WAVE_BLOOD_FROM)).toBe('bloodmoon')
+  })
+
+  it('keeps escalating past the point the quota table cannot', () => {
+    // ADR 0036: "every wave past 17 is the same fight". The sky is the only
+    // escalation left, which is why the blood moon recurs.
+    for (const w of [15, 20, 25, 100]) expect(waveMood(w)).toBe('bloodmoon')
+  })
+
+  it('never names a mood that is not in the table', () => {
+    for (let w = 0; w <= 60; w++) {
+      const id = waveMood(w)
+      if (id !== null) expect(MOOD_IDS).toContain(id)
+    }
+  })
+
+  it('is total over the number line, so no caller has to pre-check', () => {
+    // A sandbox has no Director and a match may hand over a frozen one, so
+    // `directorNum` reports 0 — which has to mean "no wave mood", not a throw.
+    for (const w of [0, -1, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(waveMood(w), String(w)).toBeNull()
+    }
+    expect(waveMood(10.5), 'floors rather than misses').toBe('bloodmoon')
+  })
+
+  it('only ever asks for moods that stay READABLE to fight in', () => {
+    /**
+     * The bar is `blackout`, the deliberate floor of the table, which is why
+     * it is the one mood a wave never asks for. The measure is key PLUS
+     * fill rather than key alone: `ashfall` is a derived CYCLE, so its
+     * darkest frame is an ashen midnight, and it survives that hour on flat
+     * ambient light exactly the way an overcast day does. Checking only the
+     * first stop would have graded a nine-stop mood on its midnight.
+     */
+    const lit = (id: MoodId): number =>
+      Math.min(...MOODS[id].stops.map((s) => s.look.keyI + s.look.fillI))
+    const floor = lit('blackout')
+    const asked = new Set<MoodId>()
+    for (let w = 1; w <= 60; w++) {
+      const id = waveMood(w)
+      if (id !== null) asked.add(id)
+    }
+    expect(asked.size, 'the waves ask for something').toBeGreaterThan(0)
+    expect(asked.has('blackout'), "the floor is never a wave's doing").toBe(false)
+    for (const id of asked) {
+      expect(lit(id), `${id} at its darkest`).toBeGreaterThan(floor)
+    }
+  })
+})
+
+/**
+ * The edge and the precedence rule — the two decisions most likely to regress
+ * and the two a scene cannot test, which is why `waveSky` is pure.
+ */
+describe('waveSky', () => {
+  const CYCLE = false // "the player is on Cycle", i.e. not pinned
+
+  it('paints on the breather OPENING, which is where the wave is named', () => {
+    // The Director bumps `wave` at the clear and then holds the pause, so the
+    // rising edge is the frame the incoming wave becomes known.
+    expect(waveSky(0, 240, 10, CYCLE)).toBe('bloodmoon')
+  })
+
+  it('says nothing on the breather closing, or mid-pause, or mid-fight', () => {
+    expect(waveSky(240, 0, 10, CYCLE), 'breather ends').toBeUndefined()
+    expect(waveSky(240, 239, 10, CYCLE), 'pause ticking down').toBeUndefined()
+    expect(waveSky(0, 0, 10, CYCLE), 'fighting').toBeUndefined()
+  })
+
+  it('SEEDS on first sight instead of painting — the match bug', () => {
+    // A match hands a client the Director frozen at whatever was true when
+    // they joined (ADR 0036). Arriving mid-breather on a milestone wave, a
+    // cold `prev` of 0 would read as an edge and lock that sky for the
+    // session, because it can never fire again.
+    expect(waveSky(null, 240, 10, CYCLE)).toBeUndefined()
+    expect(waveSky(null, 0, 10, CYCLE)).toBeUndefined()
+  })
+
+  it('gives the sky back on an ordinary wave', () => {
+    expect(waveSky(0, 240, 11, CYCLE)).toBeNull()
+  })
+
+  it('a pinned mood opts out — and the answer is give it back, not leave it', () => {
+    // `null` rather than `undefined` matters: a player who pins a mood DURING
+    // a wave sky must get their own world at the next edge, not keep the
+    // Director's.
+    expect(waveSky(0, 240, 10, true)).toBeNull()
+    expect(waveSky(0, 240, 5, true)).toBeNull()
+  })
+
+  it('walks a whole run without ever painting off an edge', () => {
+    // Ten waves of 4 s breather and a fight, one tick at a time.
+    let prev: number | null = null
+    const painted: Array<{ wave: number; mood: string | null }> = []
+    for (let wave = 1; wave <= 20; wave++) {
+      for (const pause of [240, 120, 1, 0, 0, 0]) {
+        const want = waveSky(prev, pause, wave, CYCLE)
+        prev = pause
+        if (want !== undefined) painted.push({ wave, mood: want })
+      }
+    }
+    // One decision per wave, on the breather, never twice for one wave — and
+    // NINETEEN, not twenty: the very first observation seeds the edge instead
+    // of painting off it, so wave 1 passes silently. That is the match guard
+    // doing its job on the solo path too.
+    expect(painted.length).toBe(19)
+    expect(painted.filter((p) => p.mood === 'bloodmoon').map((p) => p.wave)).toEqual([10, 15, 20])
+    expect(painted.filter((p) => p.mood === 'ashfall').map((p) => p.wave)).toEqual([5])
   })
 })

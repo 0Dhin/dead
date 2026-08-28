@@ -334,14 +334,21 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       re-stamp. Pinned by `site/test/mood.test.ts`; the palettes were tuned live
       on real hardware (STATUS carries what that changed).
       → `content/world/mood.view.ts`
-- [ ] **Waves pick the mood.** Now genuinely one function: the Director
-      publishes `wave` on replicated script state, `environment.view.ts`
-      already reads that entity for `intensity`, and the transition envelope
-      that used to block this is built (`setMood` + per-mood `fade`). What is
-      left is the DESIGN question, not the plumbing — which waves get which
-      mood, and whether a wave's mood outranks the player's Mood row or only
-      overrides it for the wave's duration.
-      → ADR 0054
+- [x] **Waves pick the mood.** Every fifth wave borrows the sky and gives it
+      back: `ashfall` at wave 5 (the first tank and tiny), `bloodmoon` from
+      wave 10 (the first super), the four between left as the player's own
+      world. Painted on the BREATHER's rising edge, where `wave` already names
+      the wave that is coming — so the blood moon's 2 s fade finishes before
+      the bodies arrive (ashfall's 9 s is a creep, still settling into wave 5
+      on purpose). The Cycle opts in; a pinned mood opts out. → ADR 0072
+- [ ] **The arc: waves drive the CLOCK.** Stage two, deliberately deferred.
+      Today the day laps three or four times a session on its own 600 s
+      period while the horde escalates underneath it. Mapping the wave number
+      to the phase instead would make the nine authored stops the campaign —
+      open at dusk, sink to the dead hour, dawn as the payoff for surviving.
+      It composes over ADR 0072 (accents over a meter). Wants tuning against
+      a felt session length rather than a guess, and an answer for what
+      happens past the quota table's saturation at ~wave 17.
 - [ ] **The soundscape is mood-blind.** The ambience beds are wave-driven;
       `ashfall` ought to muffle the world and `blackout` ought to empty it.
       Wants either per-mood assets or a filter/gain node on the bed — a

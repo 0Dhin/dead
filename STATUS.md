@@ -5,7 +5,26 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-28 (latest, branch `dhin`).** **The reticle reads everywhere** —
+**2026-08-28 (latest, branch `dhin`).** **The waves pick the mood** —
+[ADR 0072](docs/decisions/0072-the-waves-pick-the-mood.md), closing the item
+ADR 0054 and PLAN both left open. Every fifth wave borrows the sky and gives
+it back: `ashfall` at wave 5 (the first tank and tiny), `bloodmoon` from wave
+10 (the first super), the four waves between left as the world the player
+chose. Those intervals are quotas out of `waves.ts`, not a rhythm — the sky
+turns when the fight actually changes. It paints on the BREATHER's rising
+edge, where `wave` already names the wave that is COMING, so the blood moon
+finishes its 2 s fade about two seconds before the first body arrives —
+opening the window the soundscape's stinger closes when the breather ends. The Cycle opts in; a pinned
+mood opts out. A match is inert — a `hubDriven` Director's frozen `pauseCd`
+never transitions, and a join mid-breather seeds rather than paints (a
+mid-session resync is the one gap left, and multiplayer is parked). Seen live at all
+three: wave 10 turns it, wave 11 gives it back, a pinned neon ignores wave 15.
+UNWATCHED: whether the telegraph reads as a warning or a spoiler across a real
+run, and the arc (waves driving the clock) is deliberately stage two.
+
+---
+
+**2026-08-28 (branch `dhin`).** **The reticle reads everywhere** —
 [ADR 0071](docs/decisions/0071-the-reticle-reads-everywhere.md). The cursor
 review found three small, real things. The centre marks now carry a
 `CONTOUR` under-stroke (GROUND's own tone, one pixel proud) — the named

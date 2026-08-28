@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { directorNum, directorReader } from './director.view'
 import type { EnvFrame, View } from '@schizo/client'
 import { settings } from '../ui/kit.view'
 import { crossfadeGains } from './soundscape-mix.view'
@@ -54,8 +55,6 @@ const WAVE_STINGER_FROM = 2
 const BASE_GAIN = 0.42
 const BED_GAIN = 0.38
 const WAVE_GAIN = 0.72
-
-const DIRECTOR_DEF = 'director'
 
 const load = (src: string): Promise<AudioBuffer | null> =>
   new THREE.AudioLoader().loadAsync(src).catch((err: unknown) => {
@@ -222,27 +221,13 @@ export function makeSoundscape(view: View): { update: (f: EnvFrame) => void } {
   })
 
   let intro = 0
-  let directorId: number | null = null
   let prevPause = 0
   let waveAge = -1
 
+  const readDirector = directorReader()
   const directorOf = (f: EnvFrame): { wave: number; pauseCd: number } => {
-    let ent = directorId === null ? undefined : f.world.entities.get(directorId)
-    if (ent === undefined || ent.defName !== DIRECTOR_DEF) {
-      directorId = null
-      for (const [id, e] of f.world.entities) {
-        if (e.defName === DIRECTOR_DEF) {
-          directorId = id
-          ent = e
-          break
-        }
-      }
-    }
-    const st = ent?.state as { wave?: unknown; pauseCd?: unknown } | undefined
-    return {
-      wave: typeof st?.wave === 'number' ? st.wave : 0,
-      pauseCd: typeof st?.pauseCd === 'number' ? st.pauseCd : 0,
-    }
+    const st = readDirector(f)
+    return { wave: directorNum(st?.wave), pauseCd: directorNum(st?.pauseCd) }
   }
 
   const boot = (got: THREE.AudioListener): void => {

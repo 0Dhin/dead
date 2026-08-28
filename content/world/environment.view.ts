@@ -42,6 +42,7 @@ import { makeGodRays } from './godrays.view'
 import { composeSky, makeSkyDials } from './sky.view'
 import { makeDust } from './dust.view'
 import { makeSoundscape } from './soundscape.view'
+import { directorNum, directorReader, type DirectorLook } from './director.view'
 import {
   DEFAULT_MOOD,
   MOODS,
@@ -65,6 +66,7 @@ import {
   lookInto,
   phaseAt,
   smooth,
+  waveSky,
   type Look,
   type Mood,
   type MoodId,
@@ -136,8 +138,10 @@ const GFX_KEY = 'gfx'
  * already being computed one folder over and replicated for free. Two slow
  * terms summed into one uniform is a dial nobody can tune; this one is
  * strictly better motivated, and it is dynamic, which the proxy never was.
+ *
+ * Finding the entity is `director.view.ts`'s job now — three systems in this
+ * folder had written the same lookup.
  */
-const DIRECTOR_DEF = 'director'
 
 /**
  * AUTOFOCUS. One ray per frame down the camera's own look direction; whatever
@@ -568,6 +572,20 @@ export function environment(view: View): Environment {
   // menu writes; `scrub` is the URL's pin and outranks both; `look` is the
   // scratch every frame is resolved into, allocated exactly once.
   let mood: Mood = MOODS[bootMood()]
+  /**
+   * The mood the PLAYER asked for, held apart from the one on screen.
+   *
+   * They are the same object until the Director paints (below), and the split
+   * is what lets a wave borrow the sky and give it back. It is also the
+   * precedence rule in one line: the Director may only paint over the CYCLE,
+   * so pinning any named mood is how a player says "leave my sky alone".
+   */
+  let chosenMood: Mood = mood
+  /** The wave's mood while one is in force, else null. */
+  let activeWaveMood: MoodId | null = null
+  /** Last seen breather countdown; null until the Director has been seen once,
+   *  because a first sight must seed the edge rather than read as one. */
+  let lastPause: number | null = null
   let todIndex = bootTod()
   const scrub = todScrub()
   /** What is on screen. */
@@ -860,7 +878,13 @@ export function environment(view: View): Environment {
       initial: MOOD_IDS.indexOf(DEFAULT_MOOD),
       onSelect: (i) => {
         const id = MOOD_IDS[i]
-        if (id !== undefined) setMood(MOODS[id])
+        if (id === undefined) return
+        // An explicit choice always wins, including over a wave that is
+        // currently painting: the player reached for the row mid-fight and
+        // the sky has to answer them, not the Director.
+        chosenMood = MOODS[id]
+        activeWaveMood = null
+        setMood(chosenMood)
       },
     },
     {
@@ -891,27 +915,31 @@ export function environment(view: View): Environment {
   // --- The reaction. Everything below drives UNIFORMS; nothing here ever
   //     rebuilds the graph, which is the whole rule (ADR 0016).
   let drive: PostDrive = initialDrive()
-  // The Director is spawned once at bootstrap and lives forever, so its id is
-  // worth caching — the scan below only re-runs if it ever goes away, rather
-  // than walking 200-odd entities every frame to find one.
-  let directorId: number | null = null
 
-  const tensionOf = (f: EnvFrame): number => {
-    let ent = directorId === null ? undefined : f.world.entities.get(directorId)
-    if (ent === undefined || ent.defName !== DIRECTOR_DEF) {
-      directorId = null
-      for (const [id, e] of f.world.entities) {
-        if (e.defName === DIRECTOR_DEF) {
-          directorId = id
-          ent = e
-          break
-        }
-      }
-    }
-    // A world with no Director simply has no tension — the look degrades to
-    // its resting values rather than to an error.
-    const v = (ent?.state as { intensity?: unknown } | undefined)?.intensity
-    return typeof v === 'number' ? v : 0
+  /**
+   * The Director's script state, or undefined in a world without one (a
+   * sandbox, or the first frames of any world). Cache the id, re-scan only
+   * when it goes missing — the shape `soundscape.view.ts` and `hudExtra` both
+   * keep, and ONE lookup now that two readers want it in the same frame.
+   */
+  const directorState = directorReader()
+
+  // A world with no Director simply has no tension — the look degrades to
+  // its resting values rather than to an error.
+  const tensionOf = (st: DirectorLook | undefined): number => directorNum(st?.intensity)
+
+  /**
+   * The sky a wave asks for (ADR 0072). The decision is `waveSky`, kept pure
+   * in `mood.view.ts` where a test can reach it; this is the half that owns
+   * the state and the fade.
+   */
+  const paintWaveSky = (st: DirectorLook | undefined): void => {
+    const pause = directorNum(st?.pauseCd)
+    const want = waveSky(lastPause, pause, directorNum(st?.wave), chosenMood.id !== DEFAULT_MOOD)
+    lastPause = pause
+    if (want === undefined || want === activeWaveMood) return
+    activeWaveMood = want
+    setMood(want === null ? chosenMood : MOODS[want])
   }
 
   // Scratch for the per-frame focus probe — reused, never reallocated
@@ -990,6 +1018,14 @@ export function environment(view: View): Environment {
   }
 
   const update = (f: EnvFrame): void => {
+    // ONE lookup for the frame, shared by both readers. Finding the Director
+    // is a Map hit once its id is cached, but a world without one (a sandbox)
+    // falls through to a scan of every entity — so asking twice would pay for
+    // that twice, every frame, to answer the same question.
+    const director = directorState(f)
+    // A wave may change WHICH mood before the look is resolved, so the sky
+    // starts turning on the frame the breather opens rather than one after.
+    paintWaveSky(director)
     // THE MOOD FIRST, and that ordering is load-bearing: `applyLook` writes
     // the `rest` fields that `reactTo` reads at the bottom of this function, so
     // resolving it after would drive this frame's vignette from last frame's
@@ -1023,7 +1059,7 @@ export function environment(view: View): Environment {
         dt: f.dt,
         wound: f.health === null ? 0 : 1 - f.health.hp / f.health.max,
         hit: f.hitPulse !== null,
-        tension: tensionOf(f),
+        tension: tensionOf(director),
         aiming: f.aiming,
         focusTarget: focusing ? focusTarget(f) : drive.focus,
       },

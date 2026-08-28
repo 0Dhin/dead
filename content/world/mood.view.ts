@@ -1282,3 +1282,76 @@ export const TOD_KEY = 'mood.tod'
  */
 export const MOOD_PARAM = 'mood'
 export const TOD_PARAM = 'tod'
+
+// ---------------------------------------------------------------------------
+// What the waves ask for (ADR 0072)
+// ---------------------------------------------------------------------------
+
+/** Where `content/creatures/waves.ts` actually changes the fight: wave 5 is
+ *  the first tank and the first tiny, wave 10 the first super. The sky turns
+ *  on those, so it is telling the truth about the wave behind it. */
+export const WAVE_MILESTONE = 5
+export const WAVE_BLOOD_FROM = 10
+
+/**
+ * Which mood a wave asks for, or `null` for "the world the player chose".
+ *
+ * The escalation reads as a sentence, and each mood's own `fade` is doing
+ * half the work: the air goes bad when the heavy bodies arrive (`ashfall`
+ * takes 9 s to settle — a creep that is still arriving after the wave starts,
+ * deliberately), and the sky turns when the supers do (`bloodmoon`, 2 s, and
+ * that one is meant to land ON you).
+ *
+ * Returning `null` on the four waves between is the load-bearing half: a
+ * trough is what makes a peak legible.
+ *
+ * Total over the number line so a caller never has to pre-check — a missing
+ * Director reads as wave 0.
+ */
+export function waveMood(wave: number): MoodId | null {
+  if (!Number.isFinite(wave) || wave < WAVE_MILESTONE) return null
+  if (Math.floor(wave) % WAVE_MILESTONE !== 0) return null
+  return wave >= WAVE_BLOOD_FROM ? 'bloodmoon' : 'ashfall'
+}
+
+/**
+ * THE DECISION, as a pure function, because it is the part most likely to
+ * regress and the part a scene cannot test.
+ *
+ * `prev` is the last `pauseCd` seen, or null for "never looked". The paint
+ * happens on the breather's RISING edge: the Director bumps `wave` at the
+ * clear and then holds the pause, so through it `wave` already names the wave
+ * that is COMING — the telegraph window, sitting ready-made in the sim.
+ *
+ * FIRST SIGHT ONLY SEEDS, and that is not defensiveness. A match hands a
+ * client the Director's state frozen at whatever was true when they joined
+ * (ADR 0036); arrive mid-breather and a cold `prev` of 0 would read as an
+ * edge and paint a frozen wave's sky permanently.
+ *
+ * That covers the JOIN. It does not cover a mid-session `importState` resync,
+ * which can swap a frozen `pauseCd` from 0 to mid-breather in one step and
+ * look exactly like an edge; the sky would then stick, because the frozen
+ * state never falls back to 0 to revert it. Multiplayer is parked
+ * (ADR 0053), and the real fix is the hub-driven script-state lane ADR 0036
+ * names as follow-up — a render-side heuristic cannot tell a resync from a
+ * breather without one.
+ *
+ * `pinned` is answered here rather than by the caller so the function is
+ * total: the settings row nulls the active wave mood as well, so in practice
+ * this branch is belt to that braces.
+ *
+ * Returns `undefined` for "leave the sky alone", which is every frame but the
+ * handful that are edges.
+ */
+export function waveSky(
+  prev: number | null,
+  pause: number,
+  wave: number,
+  pinned: boolean,
+): MoodId | null | undefined {
+  if (prev === null) return undefined
+  if (!(pause > 0 && prev === 0)) return undefined
+  // A pinned mood is the player saying what their world looks like; a wave is
+  // not entitled to argue, so the answer is "give it back", not "leave it".
+  return pinned ? null : waveMood(wave)
+}
