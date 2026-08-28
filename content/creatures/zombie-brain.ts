@@ -48,6 +48,9 @@ import {
   state,
   track,
   yawFacingWall,
+  partJoint,
+  selectStruckPart,
+  suppressedStumble,
   type PawnTuning,
   type PlayerState,
 } from '@schizo/body'
@@ -574,8 +577,12 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
       const bp = body.position()
       const from = qRotate(qConj(body.rotation()), [-hit.dir[0], -hit.dir[1], -hit.dir[2]])
       const oct = octantOf(-from[2], from[0])
+      // Struck part by geometry (ADR 0069), zone from it; a graze that
+      // crossed no part demotes a head-band read to chest — the pawn's rule.
+      const struck = selectStruckPart(ctx, hit, st.morph)
       const ly = (hit.point[1] - bp[1]) / st.dims.capsuleHalf
-      const zone = ly > HEAD_LY ? 0 : ly < LEG_LY ? 2 : 1
+      const bandZone = ly > HEAD_LY ? 0 : ly < LEG_LY ? 2 : 1
+      const zone = struck ? struck.zone : bandZone === 0 ? 1 : bandZone
       const buff = peekBuff(ctx)
       const instakill = buff?.kind === BUFF_KILL
       let amount =
@@ -585,7 +592,13 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
       if (!instakill && buff?.kind === BUFF_DAMAGE) amount *= 2
       const wasAlive = st.health > 0
       st.health = Math.max(0, st.health - amount)
-      if (hit.impulse > 0) body.applyImpulseAt(vScale(hit.dir, hit.impulse), hit.point)
+      // A DOWN body's bullet-class hit is a localized jolt on the struck
+      // part (dollImpact's DOWN_KICK); shove-class impulses (stagger shelf
+      // and up) still bowl the corpse — the pawn's rule, pinned by the
+      // corpse suite.
+      if (hit.impulse > 0 && (st.doll.mode === 0 || hit.impulse >= st.t.STAGGER_IMPULSE)) {
+        body.applyImpulseAt(vScale(hit.dir, hit.impulse), hit.point)
+      }
       if (wasAlive && st.health === 0) {
         ctx.triggerAnim(ZOMBIE_ACTION.DEATH)
         dollCrash(ctx, st, { deadTicks: cfg.RESPAWN_TICKS, wound: zone })
@@ -598,8 +611,12 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         reportDeath(ctx, cfg.defName)
         tryDrop(ctx, bp, cfg.defName, st.wave)
       }
+      // The limb ledger keys on the TRUE joint when the narrow phase found
+      // the part; the old capsule-surface inference only covers a graze.
       const lp = qRotate(qConj(body.rotation()), [hit.point[0] - bp[0], hit.point[1] - bp[1], hit.point[2] - bp[2]])
-      const joint = (ly > HEAD_LY ? 'neck' : ly < LEG_LY ? (lp[0] < 0 ? 'hipL' : 'hipR') : Math.abs(lp[0] / st.dims.capsuleRadius) > ARM_LATERAL ? (lp[0] < 0 ? 'shoulderL' : 'shoulderR') : '')
+      const joint = struck
+        ? partJoint(struck.part)
+        : (ly > HEAD_LY ? 'neck' : ly < LEG_LY ? (lp[0] < 0 ? 'hipL' : 'hipR') : Math.abs(lp[0] / st.dims.capsuleRadius) > ARM_LATERAL ? (lp[0] < 0 ? 'shoulderL' : 'shoulderR') : '')
       if (joint !== '') {
         const taken = (st.limb[joint] ?? 0) + amount
         st.limb[joint] = taken
@@ -610,12 +627,17 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         if (off && st.detach === 1 && !st.doll.severed.includes(joint)) st.doll.sever.push(joint)
       }
       ctx.triggerAnim(flinchAction(zone, oct))
-      dollImpact(ctx, st.doll, zone, oct, hit, st.t)
+      dollImpact(ctx, st.doll, zone, oct, hit, st.t, struck?.part)
       if (hit.impulse >= st.t.STAGGER_IMPULSE && st.doll.mode === 0) {
         const w = Math.round(st.t.STAGGER_BODY_TICKS * Math.min(2, hit.impulse / st.t.STAGGER_IMPULSE))
         const hl = Math.sqrt(hit.dir[0] * hit.dir[0] + hit.dir[2] * hit.dir[2])
         dollStagger(st.doll, w, hl > 0.3 ? [hit.dir[0] / hl, 0, hit.dir[2] / hl] : null)
         st.staggerTicks = Math.max(st.staggerTicks, w)
+      } else if (suppressedStumble(st.doll)) {
+        // Suppression stumble — the pawn's rule (ADR 0069).
+        const hl = Math.sqrt(hit.dir[0] * hit.dir[0] + hit.dir[2] * hit.dir[2])
+        dollStagger(st.doll, st.t.STAGGER_BODY_TICKS, hl > 0.3 ? [hit.dir[0] / hl, 0, hit.dir[2] / hl] : null)
+        st.staggerTicks = Math.max(st.staggerTicks, st.t.STAGGER_BODY_TICKS)
       }
       const hl2 = Math.sqrt(hit.dir[0] * hit.dir[0] + hit.dir[2] * hit.dir[2])
       if (hl2 > 0.3) {

@@ -1,6 +1,7 @@
 import { flinchAction, qConj, qRotate, vScale, type Ctx, type HitEvent } from '@schizo/engine'
 import type { PlayerState } from './state'
-import { dollCrash, dollImpact, dollStagger } from './doll'
+import { dollCrash, dollImpact, dollStagger, suppressedStumble } from './doll'
+import { selectStruckPart } from './struck'
 
 /**
  * The pawn's damage handling (combat ledger). Arrives via
@@ -34,8 +35,15 @@ export const pawnTakeHit = (ctx: Ctx, hit: HitEvent): void => {
   // wing. From-octant + zone also drive the flinch id below.
   const from = qRotate(qConj(body.rotation()), [-hit.dir[0], -hit.dir[1], -hit.dir[2]])
   const oct = octantOf(-from[2], from[0])
+  // The struck PART, by geometry (ADR 0069): the bullet segment tested
+  // against the posed doll parts. Zone comes from the part when one was
+  // crossed; a capsule graze that crossed none falls back to the height
+  // band — except the head band, which demotes to chest: the head is the
+  // precision contract, and geometry alone may award it.
+  const struck = selectStruckPart(ctx, hit, st.morph)
   const ly = (hit.point[1] - body.position()[1]) / st.dims.capsuleHalf
-  const zone = ly > 0.55 ? 0 : ly < -0.2 ? 2 : 1 // head / chest / legs
+  const bandZone = ly > 0.55 ? 0 : ly < -0.2 ? 2 : 1 // head / chest / legs
+  const zone = struck ? struck.zone : bandZone === 0 ? 1 : bandZone
   // A headshot is LETHAL when the world says so (this game's pawn does —
   // content/pawn/tuning.ts): the classic precision contract. The multiplier
   // path is the framework default and stays for worlds that would rather
@@ -51,7 +59,15 @@ export const pawnTakeHit = (ctx: Ctx, hit: HitEvent): void => {
   // the movement integrator inherits — deagle-class impulses (10 N·s on
   // ~80 kg) read as a twitch, not displacement; vehicles staying the big
   // knock source is intended (schizo ADR 0016).
-  if (hit.impulse > 0) body.applyImpulseAt(vScale(hit.dir, hit.impulse), hit.point)
+  // The capsule shove. On a DOWN body, bullet-class impulses skip it — the
+  // whole-corpse shove read as a re-tumble where a localized jolt (the
+  // struck part's amplified kick, dollImpact's DOWN_KICK) is the reaction a
+  // shot deserves. Shove-class impulses (the stagger shelf and up: melee,
+  // charges, a truck) keep bowling the body whatever state it is in — that
+  // contract is pinned by the corpse suite.
+  if (hit.impulse > 0 && (st.doll.mode === 0 || hit.impulse >= st.t.STAGGER_IMPULSE)) {
+    body.applyImpulseAt(vScale(hit.dir, hit.impulse), hit.point)
+  }
 
   // Death, on the 0-crossing edge only: the pawn's OWN doll becomes
   // the corpse (schizo ADR 0027 — no swap, no ops): tone drains, the near hand
@@ -72,7 +88,7 @@ export const pawnTakeHit = (ctx: Ctx, hit: HitEvent): void => {
   // …and the PHYSICAL flinch (schizo ADR 0026 R2): the same impulse lands on the
   // struck doll part and knocks that region's tone down — the rig reads the
   // action id above for the blend weight, the doll acts the hit out.
-  dollImpact(ctx, st.doll, zone, oct, hit, st.t)
+  dollImpact(ctx, st.doll, zone, oct, hit, st.t, struck?.part)
   // Escalation's middle shelf (R3): a shove-class impulse staggers ON TOP
   // of its flinch — both stock guns sit under the bar (impulse honesty:
   // bullets flinch; melee/charges stumble). The same window also feeds the
@@ -84,6 +100,13 @@ export const pawnTakeHit = (ctx: Ctx, hit: HitEvent): void => {
     const hl = Math.sqrt(hit.dir[0] * hit.dir[0] + hit.dir[2] * hit.dir[2])
     dollStagger(st.doll, w, hl > 0.3 ? [hit.dir[0] / hl, 0, hit.dir[2] / hl] : null)
     st.staggerTicks = Math.max(st.staggerTicks, w)
+  } else if (suppressedStumble(st.doll)) {
+    // SUPPRESSION (ADR 0069): stacked hits inside the window earn the
+    // stumble one round's impulse never buys — impulse honesty holds per
+    // round; sustained fire is cumulative momentum.
+    const hl = Math.sqrt(hit.dir[0] * hit.dir[0] + hit.dir[2] * hit.dir[2])
+    dollStagger(st.doll, st.t.STAGGER_BODY_TICKS, hl > 0.3 ? [hit.dir[0] / hl, 0, hit.dir[2] / hl] : null)
+    st.staggerTicks = Math.max(st.staggerTicks, st.t.STAGGER_BODY_TICKS)
   }
 
   // Stagger: damp ground speed + break the sprint + gate traversal STARTS

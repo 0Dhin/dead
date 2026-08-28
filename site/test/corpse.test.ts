@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LocalSequencer, Registry, SimWorld, qIdent, qRotate, type V3 } from '@schizo/engine'
+import { LocalSequencer, Registry, SimWorld, qIdent, type V3 } from '@schizo/engine'
 import { defs } from '../manifest.sim'
 import zombieView from '../../content/creatures/zombie/view'
 import {
@@ -97,14 +97,17 @@ const until = (tick: (n?: number) => void, pred: () => boolean, max = 400): numb
 const partY = (world: SimWorld, id: number, part: string): number =>
   world.bodies.get(world.entities.get(id)!.partIds.get(part)!)!.rb.translation().y
 
-const shotAt = (world: SimWorld, zombie: number, lx: number, ly: number): V3 => {
+
+/** ADR 0069 re-baseline: aim at the PART, not a capsule band — struck-part
+ *  selection is geometric now, so the harness says which flesh it means (a
+ *  band-center shot on a walking body legitimately crosses a swung thigh,
+ *  and with `detach: true` that severed a hip, whose corpse deliberately
+ *  never freezes — the doll driver keeps its debris colliding). */
+const partAim = (world: SimWorld, zombie: number, part: string): V3 => {
   const e = world.entities.get(zombie)!
-  const rec = world.bodies.get(e.partIds.get('body')!)!
+  const rec = world.bodies.get(e.partIds.get(part)!)!
   const t = rec.rb.translation()
-  const q = rec.rb.rotation()
-  const dims = (e.state as { dims: { capsuleHalf: number; capsuleRadius: number } }).dims
-  const w = qRotate([q.x, q.y, q.z, q.w], [lx * dims.capsuleRadius, 0, 0])
-  return [t.x + w[0], t.y + ly * dims.capsuleHalf, t.z + w[2]]
+  return [t.x, t.y, t.z]
 }
 
 const shoot = (world: SimWorld, seq: LocalSequencer, zombie: number, source: number, point: V3, amount: number): void => {
@@ -115,7 +118,7 @@ const shoot = (world: SimWorld, seq: LocalSequencer, zombie: number, source: num
 describe('the dead stay dead', () => {
   it('never stands back up, and does leave in the end', async () => {
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, 0, 0), 500)
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'torso'), 500)
     expect(stateOf(world, zombie).health, 'killed').toBe(0)
 
     // The rise fired at tick 600. Walk the corpse's WHOLE life a tick at a time
@@ -144,7 +147,7 @@ describe('the dead stay dead', () => {
     // mid-tumble deleted itself in front of you. Nothing failed, because this
     // file only ever spawned `zombie`.
     const { world, seq, pawn, zombie, tick } = await setup(defName)
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, 0, 0), 500)
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'torso'), 500)
     expect(stateOf(world, zombie).health, `${defName} died`).toBe(0)
 
     // The clock does not start until it lands.
@@ -162,7 +165,7 @@ describe('the dead stay dead', () => {
 
   it('lies where it fell before it goes', async () => {
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, 0, 0), 500)
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'torso'), 500)
     // The clock starts when it stops moving.
     until(tick, () => stateOf(world, zombie).gone > 0)
 
@@ -178,7 +181,7 @@ describe('the dead stay dead', () => {
 
   it('fades where it lies — the sim never moves it to hide it', async () => {
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, 0, 0), 500)
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'torso'), 500)
     until(tick, () => stateOf(world, zombie).gone > CORPSE_LINGER, retireTotal(CORPSE_LINGER))
     const lay = partY(world, zombie, 'torso')
 
@@ -195,7 +198,7 @@ describe('the dead stay dead', () => {
 describe('a limb that comes off is on the same clock', () => {
   it('lands, lies, and then goes under', async () => {
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, -0.9, 0), LIMB_HP)
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'foreArmL'), LIMB_HP)
     tick()
     expect(stateOf(world, zombie).doll.severed, 'the arm came off').toContain('shoulderL')
 
@@ -281,7 +284,7 @@ describe('a settled corpse leaves the solver', () => {
 
   it.each(ZOMBIE_DEFS)('%s: freezes after its stacking window, and stays put', async (defName) => {
     const { world, seq, pawn, zombie, tick } = await setup(defName)
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, 0, 0), 500)
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'torso'), 500)
 
     // TIER 2 — SOLID. It has landed and it is still dynamic, because the next
     // body to drop has to land ON it and not through it. This window is the
@@ -312,7 +315,7 @@ describe('a settled corpse leaves the solver', () => {
     // is a corpse you stop shooting at. `onHit` promotes the phantom and clears
     // the freeze latch, so the impulse lands on a real ragdoll.
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, 0, 0), 500)
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'torso'), 500)
     until(tick, () => stateOf(world, zombie).frozen === 1, CORPSE_SOLID + 300)
     const before = partPos(world, zombie, 'torso')
 
@@ -351,7 +354,7 @@ describe('a settled corpse leaves the solver', () => {
     // body is a body a truck passes through, which is the one thing a field of
     // corpses must not be.
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, 0, 0), 500)
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'torso'), 500)
     until(tick, () => stateOf(world, zombie).frozen === 1, CORPSE_SOLID + 300)
 
     const at = partPos(world, zombie, 'torso')

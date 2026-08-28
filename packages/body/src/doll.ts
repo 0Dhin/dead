@@ -221,6 +221,12 @@ export interface DollState {
   ragTicks: number
   /** > 0 marks a DEATH ragdoll: no get-up; respawn after this many ticks. */
   deadTicks: number
+  /** SUPPRESSION (ADR 0069): stacked-hit accumulator + the tick of the last
+   *  hit. Decays linearly with the gap (event-time math — no per-tick cost),
+   *  deepens the dips, and past a shelf earns the stumble a single round's
+   *  impulse never buys. */
+  hitAccum: number
+  hitTick: number
   /** ragTicks at the last deliberate-rest tick — the failsafe measures from
    *  here, so lying down by choice never triggers a "rescue". */
   restBase: number
@@ -303,6 +309,8 @@ export const dollState = (): DollState => ({
   ragTicks: 0,
   restBase: 0,
   deadTicks: 0,
+  hitAccum: 0,
+  hitTick: -9999,
   wound: -1,
   hibernate: false,
   hibernating: false,
@@ -1051,6 +1059,22 @@ const FLINCH_MAX_DV = 8
 /** The impulse the dip tables were AUTHORED at (the deagle's 10 N·s) — at it,
  *  every dip is exactly its table value; see dollImpact's idScale. */
 const DIP_REF_IMPULSE = 10
+// --- SUPPRESSION (ADR 0069): hits stacked inside a short window read as one
+// escalating event, not N identical flinches. A stack fades in ~0.67 s; each
+// live stack deepens the dips by GAIN; past the shelf the body stumbles —
+// impulse honesty holds per ROUND (bullets flinch), but sustained fire is
+// cumulative momentum and earns the middle shelf.
+const ACCUM_DECAY = 1 / 40
+const ACCUM_MAX = 3
+const ACCUM_GAIN = 0.25
+const ACCUM_STAGGER = 2.2
+// A DOWN body's hit is localized, not re-tumbled: the capsule shove is gated
+// off by the callers (the doll owns the body), and the struck part's kick is
+// amplified instead — tone is already drained, so the slack limb takes the
+// whole read. Measured on the struck-part probe: at 1.5 the joints ate the
+// impulse down to ~1.05 m/s of post-solver limb speed (a sub-visible twitch);
+// 2 lands ~1.4, a jolt you can see on a corpse.
+const DOWN_KICK = 2
 
 /**
  * Enter (or extend) the STAGGER window — the escalation's middle shelf
@@ -1424,6 +1448,8 @@ function exitRag(ctx: Ctx, st: PlayerState, toneAfter: number): void {
  * joints redistribute an impulse across a whole limb inside one tick, which
  * makes "who is moving afterwards" a useless witness for "who was hit".
  */
+const IMPACT_ARM_PARTS = new Set(['armL', 'armR', 'foreArmL', 'foreArmR'])
+
 export function impactPart(zone: number, lp: V3): string {
   const side = lp[0] >= 0 ? 'R' : 'L'
   if (zone === 0) return 'head'
@@ -1441,12 +1467,18 @@ export function impactPart(zone: number, lp: V3): string {
  * ahead, clockwise). Physics does the acting from here — direction, depth,
  * and recovery all fall out of the impulse + tone + muscles.
  */
-export function dollImpact(ctx: Ctx, d: DollState, zone: number, oct: number, hit: HitEvent, t: PawnTuning): void {
+export function dollImpact(ctx: Ctx, d: DollState, zone: number, oct: number, hit: HitEvent, t: PawnTuning, struckPart?: string): void {
   // A PARKED pawn's doll has gone silent (the settle gate) — restart the
   // window so the muscles run the reaction and the tone recovery, then
   // sleep again. Neutral scripts run identically on every replica.
   d.settle = SETTLE_TICKS
   const tone = d.tone
+  // Suppression stacks (constants above). Event-time decay: a fresh hit
+  // after a quiet spell computes to exactly 1, so a lone shot's dips are
+  // byte-identical to the day the tables were tuned.
+  d.hitAccum = Math.min(ACCUM_MAX, Math.max(0, d.hitAccum - (ctx.tick - d.hitTick) * ACCUM_DECAY) + 1)
+  d.hitTick = ctx.tick
+  const suppress = 1 + (d.hitAccum - 1) * ACCUM_GAIN
   // WEAPON REACTION IDENTITY (combat-feel 4/5): the dip tables were authored
   // watching the deagle (impulse 10), so 10 is the reference and the deagle
   // is bit-identical to the day they were tuned. Everything else scales its
@@ -1454,7 +1486,7 @@ export function dollImpact(ctx: Ctx, d: DollState, zone: number, oct: number, hi
   // the rifle's light fast rounds (4) pepper at s 0.5 where the .50AE slams
   // at 1, and a future shotgun (25+) hits the 1.4 cap instead of zeroing
   // every muscle. Floor 0.5: even a BB visibly flinches.
-  const idScale = Math.min(1.4, Math.max(0.5, hit.impulse / DIP_REF_IMPULSE))
+  const idScale = Math.min(1.4, Math.max(0.5, hit.impulse / DIP_REF_IMPULSE)) * suppress
   const dip = (k: keyof Tones, v: number): void => {
     tone[k] = Math.min(tone[k], Math.max(0.02, 1 - (1 - v) * idScale))
   }
@@ -1466,8 +1498,18 @@ export function dollImpact(ctx: Ctx, d: DollState, zone: number, oct: number, hi
     hit.point[2] - body.position()[2],
   ])
   const right = lp[0] >= 0
-  const part = impactPart(zone, lp)
-  if (zone === 0) {
+  // The struck part: the caller's narrow-phase answer (ADR 0069 — the part
+  // the bullet actually crossed) when it has one, the capsule-surface
+  // inference otherwise. Dip families branch on the PART, so a raised
+  // forearm taking a chest-height round reacts as an arm.
+  const part = struckPart ?? impactPart(zone, lp)
+  const armHit = IMPACT_ARM_PARTS.has(part)
+  // Side-ness: an arm/leg part names its own side; everything else takes the
+  // hit point's (which is what the inference used too).
+  const partRight = armHit || part.startsWith('thigh') || part.startsWith('shin') || part.startsWith('foot')
+    ? part.endsWith('R')
+    : right
+  if (part === 'head') {
     dip('head', DIP_HEAD.head)
     dip('spine', DIP_HEAD.spine)
     dip('armL', DIP_HEAD.arm)
@@ -1482,18 +1524,18 @@ export function dollImpact(ctx: Ctx, d: DollState, zone: number, oct: number, hi
     dip('armL', fromLeft ? DIP_CHEST.armNear : fromRight ? DIP_CHEST.armFar : DIP_CHEST.armNear)
     dip('legL', DIP_CHEST.leg)
     dip('legR', DIP_CHEST.leg)
-  } else if (zone === 1) {
+  } else if (armHit) {
     // An ARM. The struck arm goes slack so the impulse can throw it; the
     // body itself stays composed.
-    dip(right ? 'armR' : 'armL', DIP_ARM.near)
-    dip(right ? 'armL' : 'armR', DIP_ARM.far)
+    dip(partRight ? 'armR' : 'armL', DIP_ARM.near)
+    dip(partRight ? 'armL' : 'armR', DIP_ARM.far)
     dip('spine', DIP_ARM.spine)
     dip('head', DIP_ARM.head)
   } else {
     // A leg. The tone dip is per-LEG whichever segment was hit — a leg is one
     // tone region from hip to sole.
-    dip(right ? 'legR' : 'legL', DIP_LEGS.legNear)
-    dip(right ? 'legL' : 'legR', DIP_LEGS.legFar)
+    dip(partRight ? 'legR' : 'legL', DIP_LEGS.legNear)
+    dip(partRight ? 'legL' : 'legR', DIP_LEGS.legFar)
     dip('spine', DIP_LEGS.spine)
   }
   // Latch the wound clutch: which part, and which HAND goes to it — the
@@ -1502,8 +1544,7 @@ export function dollImpact(ctx: Ctx, d: DollState, zone: number, oct: number, hi
   d.clutchPart = part
   d.clutch = CLUTCH_TICKS
   d.clutchMax = CLUTCH_TICKS
-  const armHit = part === 'armL' || part === 'armR' || part === 'foreArmL' || part === 'foreArmR'
-  d.clutchRight = armHit ? !right : right
+  d.clutchRight = armHit ? !partRight : right
   if (hit.impulse > 0) {
     const target = ctx.part(part)
     // Cap the flinch by the STRUCK PART'S OWN MASS, not by the impulse alone.
@@ -1514,7 +1555,18 @@ export function dollImpact(ctx: Ctx, d: DollState, zone: number, oct: number, hi
     // chest, so the fix is a ceiling on how fast a flinch may throw a limb,
     // not a smaller kick — heavy segments never reach the cap and keep their
     // tuning exactly.
-    const kick = Math.min(hit.impulse * t.DOLL_KICK, target.mass() * FLINCH_MAX_DV)
+    // ALREADY down only (ragTicks > 0), never the killing tick itself — the
+    // crash entry runs first, so mode alone cannot tell them apart, and a
+    // 1.5× kick on a fresh low-tone corpse is the launch pathology ADR 0033
+    // measured. The mortal beat is the drain + wound press, not extra energy.
+    const downMul = d.mode !== 0 && d.ragTicks > 0 ? DOWN_KICK : 1
+    const kick = Math.min(hit.impulse * t.DOLL_KICK * downMul, target.mass() * FLINCH_MAX_DV * downMul)
     target.applyImpulseAt(vScale(hit.dir, kick), hit.point)
   }
 }
+
+/** Has suppression crossed its shelf while the body still stands? The caller
+ *  applies the stumble (dollStagger + its own carrier slow) so the movement
+ *  and the doll stumble together, exactly like the impulse shelf. */
+export const suppressedStumble = (d: DollState): boolean =>
+  d.hitAccum >= ACCUM_STAGGER && d.stagger <= 0 && d.mode === 0

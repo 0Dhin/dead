@@ -5,7 +5,35 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-27 (latest, branch `dhin`).** **The gun-feel arc: a weapon declares
+**2026-08-27 (latest, branch `dhin`).** **A bullet finds the part it hit** —
+[ADR 0069](docs/decisions/0069-a-bullet-finds-the-part-it-hit.md). The
+reaction machinery was already per-part (dips, clutch, buckle, ledger); the
+ADDRESS was a T-pose rectangle map of the capsule. Now the bullet segment is
+tested against the posed doll in the victim's onHit — event-driven, thirteen
+closed-form tests per landed hit, doll parts still out of the broadphase.
+Depth decides limb-vs-core (a mid-stride inner-thigh graze belongs to the
+mass behind it — measured, it was severing hips on center-mass kills in the
+corpse suite); the pelvis covers but the torso answers (locked root — a kick
+on it measured 0.00004 m); the head band DEMOTES on a geometric miss, so
+headshots are honestly the head's box + a grace pad, not the capsule width.
+On top: SUPPRESSION (stacked hits deepen dips; three quick rifle rounds earn
+the stumble one never buys) and the down-body hit as a LOCALIZED jolt
+(`DOWN_KICK` 2, measured ~1.4 m/s limb speed; shove-class impulses still
+bowl — pinned). Surfaced along the way: a severed-limb corpse deliberately
+never freezes (its debris needs the doll driver), which the honest address
+made constant under the corpse suite's `detach: true` — those aims, the
+doll/zombie head probes, and dismember's re-baselined to PART-true points.
+Pinned by `site/test/struck-part.test.ts`; CONTENT restamped; the goldens
+never moved (no locomotion path touched, no new rng).
+
+**UNWATCHED — the probe numbers are measurements, not looks.** The suppression
+stumble cadence, the corpse jolt, and geometric-headshot difficulty all want
+the live loop, and the ADR 0065 avatar divergence bounds how honest a limb
+hit can LOOK on a VRM.
+
+---
+
+**2026-08-27 ( branch `dhin`).** **The gun-feel arc: a weapon declares
 its shot, a bullet leaves a mark, a one-shot rings out** — ADRs
 [0066](docs/decisions/0066-a-weapon-declares-its-own-shot.md),
 [0067](docs/decisions/0067-a-bullet-leaves-a-mark.md),

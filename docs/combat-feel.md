@@ -34,7 +34,7 @@ Graded against today: ✔ have, ◐ partial, ✘ missing.
 | layer | state | what to do |
 |---|---|---|
 | **Sound** | ◐ | The single biggest win available. Both fire sounds are **synthesized placeholders** (deagle's own comment says replace with a recorded .50AE). AAA guns layer: mechanical *crack* + low *body* + a **distance tail** (indoor slap vs outdoor echo). **The LANE is ready for them now** (ADR 0068): one-shots pool 3 nodes so rapid fire keeps its tails, round-robin `alts` takes, and pitch `rateJitter` — recordings drop in as `src` + a couple of `alts`. Per-surface impact sounds shipped as synthesized thuds (tink/thock/clink — ADR 0067); real recordings can replace those too. **All content** — audio files + `ViewDef.audio` entries. |
-| **Enemy reaction** | ◐ | Our strongest layer already (tone dips, per-part routing, stagger). The gap is *differentiation* — see Part 2. |
+| **Enemy reaction** | ✔ | The strongest layer, and now honestly addressed: the struck part is GEOMETRIC ([ADR 0069](decisions/0069-a-bullet-finds-the-part-it-hit.md) — the bullet segment vs the posed doll, so a raised forearm reacts as an arm and a headshot is the head's actual box), stacked hits SUPPRESS (deeper dips + a stumble shelf for sustained fire), and a downed body takes a localized jolt instead of a re-tumble. |
 | **Camera** | ✔ | The look-kick (recoil the player fights) is now **per-weapon** — pitch/yaw-jitter from `ViewDef.shot.kick` (ADR 0066), so the .50AE climbs three times what the carbine does — and the involuntary layer landed beside it: a per-shot **FOV punch** riding `CameraJuice`'s fast-in/slow-out spring (full-auto stacks to a sustained widen). Deliberately no per-shot positional shake yet: punch + kick carry the read; add shake only if the live look asks for it. |
 | **Weapon animation** | ◐ | Muzzle rise + elbow absorb exist; the slide/bolt **cycle per shot** and the mag drops on a reload (ADR 0058, replicated — a teammate's slide moves); the off-hand magazine fetch shipped with the reload window. **A teammate's gun now kicks too**: the rig's recoil edge-detects the replicated `WieldSpec.fireAction` lane instead of holder-only script state (ADR 0066). Still missing: weapon inertia (the gun lagging look-turns), and first person has none of it. |
 | **VFX** | ✔ | Flash + tracer + **muzzle light** (per-weapon via `ViewDef.shot`, ADR 0066) + **surface-keyed impacts** (metal sparks / wood chips / concrete grit / **glass shards** / dust, each with its own thud — ADR 0067), **bullet-hole decals** on still surfaces (pale crazing on glass), **ejected brass** with a floor bounce, and a **muzzle smoke wisp** that stacks into a haze under sustained fire. (The **flashlight** beam lives on the PAWN's head lamp — the gun's F latch re-tints its torch lens via view `lamps`.) |
@@ -139,10 +139,10 @@ with a measurement instead of a feeling.
    exception, mass-gated at 300 kg).
 3. ✔ Weapon reaction identity (dip depth rides the impulse; deagle is the
    bit-true reference, rifles pepper, shotgun-class slams).
-4. ◐ Shot-while-down ships as tested plumbing; its visible press — and the
-   pre-existing death press and settled writhe — are blocked on ragdoll.md
-   §11's finding: a SETTLED body's motors are ~inert (9 mm at 4× gain) while
-   a TUMBLING body's provably reach their targets.
+4. ✔ Shot-while-down landed as the IMPULSE-led localized jolt (ADR 0069):
+   §11's inert motors stop mattering when the read is the slack limb thrown
+   by the round itself — `DOWN_KICK` measured to a visible ~1.4 m/s, the
+   whole-corpse shove gated to shove-class impulses only.
 5. ✔ Protect-the-head existed; now proven and pinned. ✔ Brace-before-impact
    landed on `ctx.nearby` (ADR 0008): arms up 4.69 m before an 8 m/s
    vehicle arrives; traffic-speed and crate-mass correctly ignored.

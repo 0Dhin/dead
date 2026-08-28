@@ -1,18 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { LocalSequencer, Registry, SimWorld, qIdent, qRotate, type V3 } from '@schizo/engine'
+import { LocalSequencer, Registry, SimWorld, qIdent, type V3 } from '@schizo/engine'
 import { defs } from '../manifest.sim'
-import { ARM_LATERAL, HEAD_LY, LEG_LY } from '../../content/creatures/zombie-brain'
 
-/**
- * Where an ARM is, derived rather than guessed: the middle of the band between
- * the leg and head cutoffs, and far enough out laterally to clear
- * `ARM_LATERAL`. Hardcoding a height is what broke these tests when the
- * planted-hunch gait dropped `HEAD_LY` from 0.55 to 0.08 — the old aim became
- * a headshot, `joint` resolved to 'neck', and four tests reported that
- * dismemberment had stopped working when only the aim had.
- */
-const ARM_LY = (HEAD_LY + LEG_LY) / 2
-const ARM_LX = -(ARM_LATERAL + 0.3)
 
 /**
  * DISMEMBERMENT ([ADR 0015](../../docs/decisions/0015-a-limb-is-a-row-in-a-table.md)).
@@ -100,15 +89,14 @@ const dollOf = (world: SimWorld, id: number) =>
  * zombie's `limbAt` classifies. Recomputed per shot because a zombie turns:
  * a fixed world offset would wander across its anatomy as it faces you.
  */
-const shotAt = (world: SimWorld, zombie: number, lx: number, ly: number): V3 => {
-  const e = ent(world, zombie)
-  const rec = world.bodies.get(e.partIds.get('body')!)!
+
+/** ADR 0069 re-baseline: aim at the PART (see corpse.test.ts — selection is
+ *  geometric now). */
+const partAim = (world: SimWorld, zombie: number, part: string): V3 => {
+  const e = world.entities.get(zombie)!
+  const rec = world.bodies.get(e.partIds.get(part)!)!
   const t = rec.rb.translation()
-  const q = rec.rb.rotation()
-  const dims = (e.state as { dims: { capsuleHalf: number; capsuleRadius: number } }).dims
-  const local: V3 = [lx * dims.capsuleRadius, 0, 0]
-  const w = qRotate([q.x, q.y, q.z, q.w], local)
-  return [t.x + w[0], t.y + ly * dims.capsuleHalf, t.z + w[2]]
+  return [t.x, t.y, t.z]
 }
 
 const shoot = (
@@ -140,7 +128,7 @@ describe('a limb is a row in a table', () => {
 
     // Two shots to the outboard third of the silhouette at arm height. The
     // point is recomputed each time because the zombie turns to face the pawn.
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, ARM_LX, ARM_LY), LIMB_HP)
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'foreArmL'), LIMB_HP)
     tick()
     expect(ent(world, zombie).joints.has('shoulderL'), 'the joint is gone').toBe(false)
     expect(detaches.map((d) => d.joint), 'one detach, for the arm').toEqual(['shoulderL'])
@@ -157,7 +145,7 @@ describe('a limb is a row in a table', () => {
 
   it('pins the severed lane at 0 so the rig draws the arm where the arm is', async () => {
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, ARM_LX, ARM_LY), LIMB_HP)
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'foreArmL'), LIMB_HP)
     tick(120)
     // Tone recovers toward 1 every tick and 1 means "the rig owns this bone",
     // so an unpinned lane would draw the arm back onto the shoulder about half
@@ -175,7 +163,7 @@ describe('a limb is a row in a table', () => {
     // awake for the rest of that body's life — 0.23 ms/tick each, on precisely
     // the bodies a player has been shooting at.
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, ARM_LX, ARM_LY), LIMB_HP)
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'foreArmL'), LIMB_HP)
     tick(60)
     // Past the LOD's sleep radius (20 m) but INSIDE the retirement band (95 m):
     // walk further and the body retires itself and there is nothing to assert.
@@ -199,7 +187,7 @@ describe('a limb is a row in a table', () => {
     // that body's life, and the damage ledger behind it does not quietly
     // reset, which is what would let a limb come off twice.
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, ARM_LX, ARM_LY), LIMB_HP)
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'foreArmL'), LIMB_HP)
     tick()
     expect(ent(world, zombie).joints.has('shoulderL')).toBe(false)
 
@@ -218,8 +206,8 @@ describe('a limb is a row in a table', () => {
     // down to single figures would otherwise keep its head on the shot that
     // takes it off. Decapitation is the one everybody tries on purpose.
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, 0, 0), 90) // soften the body first
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, 0, 0.8), 5) // …then a small headshot
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'torso'), 90) // soften the body first
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'head'), 5) // …then a small headshot
     tick()
     expect(ent(world, zombie).joints.has('neck'), 'the head stayed on').toBe(false)
     expect(dollOf(world, zombie).tone.head).toBe(0)
@@ -231,7 +219,7 @@ describe('a limb is a row in a table', () => {
     // already gone.
     const { world, seq, pawn, zombie, detaches, tick } = await setup()
     for (let i = 0; i < 8; i++) {
-      shoot(world, seq, zombie, pawn, shotAt(world, zombie, ARM_LX, ARM_LY), LIMB_HP)
+      shoot(world, seq, zombie, pawn, partAim(world, zombie, 'foreArmL'), LIMB_HP)
       tick(5)
     }
     expect(detaches.length, 'the stump kept detaching').toBe(1)
@@ -252,8 +240,8 @@ describe('a limb is a row in a table', () => {
       if (wound) {
         // Two shots low and to the left: LEGSHOT_MULT scales damage down, so
         // one is not enough to cross LIMB_HP.
-        shoot(world, seq, zombie, pawn, shotAt(world, zombie, -0.5, -0.6), LIMB_HP)
-        shoot(world, seq, zombie, pawn, shotAt(world, zombie, -0.5, -0.6), LIMB_HP)
+        shoot(world, seq, zombie, pawn, partAim(world, zombie, 'thighL'), LIMB_HP)
+        shoot(world, seq, zombie, pawn, partAim(world, zombie, 'thighL'), LIMB_HP)
         tick(2)
       }
       const from = partPos(world, zombie, 'body')
@@ -278,7 +266,7 @@ describe('a limb is a row in a table', () => {
     // cap that does not stand aside for the LOD's ramp costs the doll saving
     // on every body a player has winged.
     const { world, seq, pawn, zombie, tick } = await setup()
-    shoot(world, seq, zombie, pawn, shotAt(world, zombie, -0.5, -0.6), 20) // hurt, not severed
+    shoot(world, seq, zombie, pawn, partAim(world, zombie, 'thighL'), 20) // hurt, not severed
     tick(60)
     const st = ent(world, zombie).state as { limb: Record<string, number> }
     expect(st.limb.hipL, 'the leg took nothing — the test proves nothing').toBeGreaterThan(0)

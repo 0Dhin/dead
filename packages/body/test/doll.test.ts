@@ -107,11 +107,15 @@ describe('standing doll (R2)', () => {
 
   it('a head hit snaps the head hardest — zone-true reactions', async () => {
     const world = await mk()
-    const c = partPos(world, 'body')
+    // Re-baselined for ADR 0069: the struck part is GEOMETRIC now — the old
+    // aim point (capsule centre + 0.6) was inside the height band but below
+    // the actual head box, which honest selection reads as upper torso. Aim
+    // at the head part itself; the dir [0,0,-1] ray crosses it.
+    const h = partPos(world, 'head')
     // Impulse 10 = DIP_REF_IMPULSE: at the reference the dip is exactly its
     // table value (weapon identity scales it either side — an 8 would land
     // shallower now, which is the dial working, not the table moving).
-    world.step([hit(50, [c[0], c[1] + 0.6, c[2] + 0.2], 10)]) // ly > 0.55 → zone 0
+    world.step([hit(50, [h[0], h[1], h[2] + 0.2], 10)])
     expect(doll(world).tone.head).toBeLessThanOrEqual(0.08 + 1 / 27 + 1e-9)
     let headPeak = 0
     let legPeak = 0

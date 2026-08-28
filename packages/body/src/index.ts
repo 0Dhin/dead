@@ -23,6 +23,7 @@ export * from './abilities'
 // characters get the same physical body the stock pawn carries.
 export * from './muscle'
 export * from './doll'
+export * from './struck'
 export * from './drive'
 
 /** The client-side aim/cursor rules for a pawn with this tuning — the cursor

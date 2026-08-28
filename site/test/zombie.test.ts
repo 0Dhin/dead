@@ -206,14 +206,16 @@ describe('zombie (behavior, solo)', () => {
     world.step(seq.drain())
     for (let t = 0; t < 60; t++) world.step() // settle on its feet
 
-    const p = posOf(world, z)
-    // Head zone: > 0.55 × capsuleHalf above center (damage.ts vocabulary).
+    // ADR 0069 re-baseline: the struck part is GEOMETRIC — aim at the head
+    // part itself (the old capsule-band point sat below the actual head box,
+    // which honest selection reads as upper torso).
+    const head = world.entities.get(z)!.ctx.part('head').position()
     world.step([
       {
         seq: 900,
         op: {
           t: 'hit', target: z, part: 'body',
-          point: [p[0], p[1] + 0.6, p[2]], dir: [0, 0, -1],
+          point: [head[0], head[1], head[2]], dir: [0, 0, -1],
           amount: 50, impulse: 10, kind: 'bullet', source: 0,
         },
       },
