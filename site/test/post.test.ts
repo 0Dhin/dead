@@ -231,8 +231,14 @@ describe('makePostUniforms', () => {
 })
 
 describe('restFor', () => {
-  it('stops fringing on the tiers that do not carry it', () => {
-    expect(restFor(QUALITY.high).aberration).toBe(POST_REST.aberration)
+  it('stops fringing on the tiers that do not carry it — which is now all of them', () => {
+    // No SHIPPED tier rests fringing any more: HIGH used to, and on a 1×
+    // panel that made the top preset the softest one (its `pixelRatio: 2`
+    // clamps to 1 there, so it bought no pixels to pay for the fringe).
+    // The MECHANISM is what this pins, not the table — a tier set to
+    // `'always'` must still rest at CA_REST.
+    expect(restFor({ ...QUALITY.high, aberration: 'always' }).aberration).toBe(POST_REST.aberration)
+    expect(restFor(QUALITY.high).aberration).toBe(0)
     expect(restFor(QUALITY.medium).aberration).toBe(0) // damage-only
     expect(restFor(QUALITY.off).aberration).toBe(0)
   })

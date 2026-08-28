@@ -291,8 +291,24 @@ const MEDIUM: Quality = {
 }
 
 /**
- * HIGH is the full-resolution tier: always-on lens fringing, and the one
- * genuinely expensive effect in the stack — AUTOFOCUSED depth of field.
+ * HIGH is the full-resolution tier, and the one genuinely expensive effect in
+ * the stack — AUTOFOCUSED depth of field.
+ *
+ * ── IT USED TO FRINGE AT REST, AND THAT WAS BACKWARDS ──
+ *
+ * `aberration: 'always'` was HIGH's other signature, and on a HiDPI panel it
+ * reads as a lens. On a 1× panel it reads as a fault, because of what the tier
+ * does NOT do there: `bufferScale` clamps to `min(devicePixelRatio, …)`, so
+ * HIGH's `pixelRatio: 2` collapses to 1 and the tier buys no pixels at all
+ * over MEDIUM. What was left was the difference — ~2 px of colour fringing
+ * toward the corners — with nothing bought to pay for it, so on the commonest
+ * desktop display the TOP preset was the softest one. Measured side by side at
+ * an identical 1893×946 buffer, MEDIUM was visibly the crisper picture.
+ *
+ * So HIGH fringes on damage like every other tier and rests clean. The
+ * mechanism is untouched: `'always'` is still a legal value, `CA_REST` is
+ * still what a tier that wants it rests at, and every tier still fringes when
+ * something hits you — which is the read the effect was bought for.
  *
  * It is priced honestly at ~1.2 ms and twelve draw calls, more than the whole
  * rest of the post chain together, and paid every frame whether or not you
@@ -309,7 +325,8 @@ const MEDIUM: Quality = {
 const HIGH: Quality = {
   ...MEDIUM,
   pixelRatio: 2,
-  aberration: 'always',
+  // Damage-only, like MEDIUM — see the note above.
+  aberration: 'damage',
   dust: 1.5,
   dof: true,
   /**
