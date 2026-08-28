@@ -430,6 +430,16 @@ export interface RigInst {
   /** Recoil: last-seen weapon shot tick + the reaction clock (0..1, -1 idle). */
   recoilSeen: number
   recoilT: number
+  /** …and the replicated path (WieldSpec.fireAction): which gun the seq
+   *  high-water belongs to (-1 none — a swap must re-seed, not replay), and
+   *  the last-seen action seq (-1 = first sighting, record without kicking). */
+  recoilGunId: number
+  recoilSeqSeen: number
+  /** First-person viewmodel sway (rig/tuning VM_*): eased turn-rate lags, the
+   *  bob clock, and the RESULT offsets — computed once per frame in the
+   *  driver (viewmodelWeapon runs twice a frame and easing there would
+   *  double-integrate), read-only after. */
+  vmSway: { lagYaw: number; lagPitch: number; prevPitch: number; clock: number; x: number; y: number; rotYaw: number; rotPitch: number }
   /** Directional hit reaction: octant/zone decoded from the
    *  action lane's flinch block + the local clock (0..1, -1 idle). */
   flinch: FlinchState
@@ -500,7 +510,8 @@ export function mkRigInst(
     // so the very first frame blends nothing (a doll that has not been
     // streamed yet must never yank a fresh character toward part origins).
     tone: Float32Array.from({ length: UNIT_LANES }, () => 1),
-    recoilSeen: 0, recoilT: -1,
+    recoilSeen: 0, recoilT: -1, recoilGunId: -1, recoilSeqSeen: -1,
+    vmSway: { lagYaw: 0, lagPitch: 0, prevPitch: 0, clock: 0, x: 0, y: 0, rotYaw: 0, rotPitch: 0 },
     flinch: { oct: 0, zone: 1, t: -1, glanceT: -1 },
     touch: {
       side: 'R', avoid: 0, blend: 0, close: 0, point: new THREE.Vector3(),

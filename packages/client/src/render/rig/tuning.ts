@@ -437,6 +437,25 @@ export const RELOAD_BLEND_EASE = 18
  *  travels from the magwell back to the grip, which is a reach, where letting
  *  go is a release. Symmetric easing made the return read as a snap. */
 export const RELOAD_RETURN_EASE = 9
+// --- First-person viewmodel sway (ADR 0025 addendum). The FP gun is glued
+// to the camera, so without this it is the one thing in view with NO inertia
+// at all — a decal on the lens. A turn drags it a few cm behind (and rolls it
+// a few degrees into the turn), walking floats it on a small figure-8, and
+// aiming calms most of it. Camera-space metres/radians; the drawn arms
+// follow the gun for free (they solve to wherever the grip is).
+export const VM_LAG_EASE = 10 // 1/s — how fast the lag chases the turn rate
+export const VM_LAG_YAW = 0.012 // m of sideways trail per rad/s of yaw
+export const VM_LAG_PITCH = 0.009 // m of vertical trail per rad/s of pitch
+export const VM_LAG_MAX = 0.04 // m cap — a whipped 180 must not yank the gun offscreen
+export const VM_ROT_LAG = 0.05 // rad of counter-rotation per rad/s of turn…
+export const VM_ROT_MAX = 0.1 // …capped
+export const VM_PITCH_RATE_MAX = 10 // rad/s — clamps the stale-frame spike on FP entry
+export const VM_BOB_WALK = 0.007 // m of figure-8 at full run
+export const VM_BOB_IDLE = 0.0016 // m of breathing at a standstill
+export const VM_BOB_RATE = 1.9 // clock rad/s at rest…
+export const VM_BOB_RATE_SPEED = 0.85 // …plus per m/s of ground speed
+export const VM_AIM_CALM = 0.7 // fraction of all of it ADS removes
+
 export const MOUNT_LAG_EASE = 9 // 1/s — how fast the weapon catches the look up
 export const MOUNT_LAG_GAIN = 0.55 // fraction of the miss the muzzle actually wears
 export const MOUNT_LAG_MAX = 0.16 // rad — hard cap; a whipped 180 must not spin the gun

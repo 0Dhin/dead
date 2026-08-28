@@ -467,6 +467,9 @@ export function assemble(spec: VehicleSpec): {
     chassis: {
       geometry: box(cw, ch, cd),
       pos: [0, spec.chassis.y, 0],
+      // A vehicle hull is sheet steel to a bullet (schizo ADR 0021's tag,
+      // read render-side for sparks) — every vehicle, no opt-in.
+      surface: 'metal',
       density: spec.chassis.density,
       ...(spec.chassis.extraMass !== undefined ? { extraMass: spec.chassis.extraMass } : {}),
       friction: 0.4,

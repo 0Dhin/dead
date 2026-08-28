@@ -1,6 +1,6 @@
 import { box, cylinder, qAxisAngle } from '@schizo/engine'
 import type { ViewDef } from '@schizo/client/def'
-import { BLACK, BLACK_DEEP, STEEL, STEEL_DARK, TORCH_TINT } from '../kit'
+import { BLACK, BLACK_DEEP, STEEL, STEEL_DARK, TORCH_TINT, WeaponFlags } from '../kit'
 import { weaponParts } from '../kit.view'
 import { ACTION_FIRE, ACTION_RELOAD } from './entity'
 import fireUrl from './fire.wav?url'
@@ -69,7 +69,7 @@ export default {
       // Rail torch under the dust cover (seated up into it, no float gap),
       // warm lens disc at its mouth — the flashlight the F latch throws.
       torch: { geom: cylinder(0.07, 0.014), pivot: [0, -0.052, -0.15], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: BLACK_DEEP },
-      torchLens: { geom: cylinder(0.008, 0.011), pivot: [0, -0.052, -0.19], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: TORCH_TINT },
+      torchLens: { geom: cylinder(0.008, 0.011), pivot: [0, -0.052, -0.19], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: BLACK_DEEP },
     },
   },
   // The bang: a one-shot on the SAME fire edge every replica
@@ -80,4 +80,22 @@ export default {
     fire: { src: fireUrl, refDistance: 18, volume: 0.9, onAction: ACTION_FIRE },
     reload: { src: reloadUrl, refDistance: 5, volume: 0.8, onAction: ACTION_RELOAD },
   },
+  // What a .50AE shot looks and feels like (ViewDef.shot) — the heavy end of
+  // the roster: the biggest flash and muzzle light, the hardest camera climb,
+  // the heaviest buzz. First pass reasoned against the rifle/pistol below;
+  // feel-tune live in the studio, not from a test.
+  shot: {
+    flash: { size: 1.6 },
+    light: { intensity: 6, range: 7 },
+    kick: { pitch: 0.026, yaw: 0.004, fov: 2 },
+    rumble: { strong: 0.45, weak: 0.7, ms: 90 },
+    casing: { size: 1.1 },
+    hole: { size: 1.3 }, // a .50 leaves a .50-sized hole
+  },
+  // The torch lens answers the F latch (the gun's own streamed LIGHT bit) —
+  // dark glass until thrown, warm while on. The BEAM stays the pawn's head
+  // lamp: two overlapping spots per armed pawn is a real-light bill for no
+  // extra read. A tossed lit gun glows without throwing light — revisit if
+  // that ever reads wrong live.
+  lamps: [{ parts: ['torchLens'], color: TORCH_TINT, when: { flag: WeaponFlags.LIGHT } }],
 } satisfies ViewDef

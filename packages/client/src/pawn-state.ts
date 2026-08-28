@@ -49,6 +49,19 @@ export interface WeaponStateView {
   /** What the shot struck: 0/undefined miss, 1 surface,
    *  2 flesh — keys the impact burst at shotTo. */
   shotHit?: number
+  /** …and WHICH entity (id, -1/undefined none) — the kill-confirm watch:
+   *  the hit op is fire-and-forget, so the shooter's HUD learns of the kill
+   *  by watching the entity it hit, not by being told. */
+  shotRef?: number
+  /** The cone the next shot would wear (rad), republished every tick —
+   *  drives the honest crosshair bloom. */
+  spread?: number
+  /** The struck part's surface tag ('' none) — keys the impact kind. */
+  shotSurface?: string
+  /** Hit normal + whether the struck body was fixed — a bullet hole lies in
+   *  its surface, and only a `still` hit may take one. */
+  shotNormal?: V3
+  shotStill?: boolean
   /** Magazine: rounds left / capacity, and the reload
    *  countdown (>0 while reloading) — the HUD ammo readout. */
   mag?: number

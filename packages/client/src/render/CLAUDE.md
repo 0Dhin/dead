@@ -210,8 +210,13 @@ so it publishes a whole TRANSFORM, never a pair of positions to subtract, or
 a fresh prim bone would get paired with a stale avatar bone and the answer
 would depend on entity iteration order. ADR 0007 has the measurements),
 `camera.ts` (shoulder cam + framing + the drive-vehicle FOV/roll juice), `aim.ts` (aim-true cursor / crosshair),
-`fx.ts` (muzzle flash, tracers, sprite impact puffs — HDR colors are what
-bloom; Points are 1 px on WebGPU, hence sprites).
+`fx.ts` (muzzle flash + muzzle light — the light is constructor-built and
+dimmed by intensity, never toggled: a light-count change recompiles every
+pipeline, ADR 0011 — tracers, surface-keyed sprite impact puffs — HDR colors
+are what bloom; Points are 1 px on WebGPU, hence sprites), `impacts.ts`
+(the marks a shot leaves, ADR 0067: `BulletHoles` — the skids.ts recipe as
+normal-oriented scorch quads on `still` hits — and `CasingFX`, instanced
+brass with a one-probe floor bounce).
 
 The VEHICLE render systems (all DERIVED from replicated state, zero wire data —
 the lamps/spin pattern): `vehicleSlip.ts` (pure per-wheel + hull slip from body

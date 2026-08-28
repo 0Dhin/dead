@@ -578,6 +578,19 @@ export interface WieldSpec {
    */
   pointFlag?: number
   /**
+   * Which value on THIS weapon's action one-shot lane means "a shot left the
+   * barrel" (its own `ACTION_FIRE`).
+   *
+   * Same shape and same reason as `reloadFlag`: the fact is already streamed
+   * (every gun announces its shot with `ctx.triggerAnim`), but a framework
+   * file cannot know which per-def id it is. Until the weapon named it, the
+   * rig's recoil read the holder's script `shotTick` — which never rides the
+   * wire, so a teammate's gun did not kick — and the remote-shot scanner had
+   * to treat EVERY seq bump as a shot, so a teammate's reload drew a tracer.
+   * Absent = both fall back to those holder-only / unfiltered reads.
+   */
+  fireAction?: number
+  /**
    * How much of the body's recoil absorb THIS weapon asks for (default 1).
    *
    * The rig's envelope was measured off an authored pistol shot, so 1 IS a

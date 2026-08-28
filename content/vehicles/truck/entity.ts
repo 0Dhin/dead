@@ -388,10 +388,10 @@ const truckSpec: VehicleSpec = {
     // compression; walls SIT ON the floor's top face (1.17) and BUTT its edges
     // (±0.81, z 0.55/2.45) — solid siblings must never interpenetrate, even
     // filtered ones: the layout should mean what it says (schizo ADR 0013).
-    bedFloor: { geometry: box(1.62, 0.1, 1.9), pos: [0, 1.12, 1.5], density: 1.1, extraMass: 8, color: slot(1) },
-    bedSideL: { geometry: box(0.09, 0.5, 1.9), pos: [-0.855, 1.42, 1.5], density: 1.1, extraMass: 1, color: slot(1) },
-    bedSideR: { geometry: box(0.09, 0.5, 1.9), pos: [0.855, 1.42, 1.5], density: 1.1, extraMass: 1, color: slot(1) },
-    bedFront: { geometry: box(1.62, 0.52, 0.09), pos: [0, 1.43, 0.505], density: 1.1, extraMass: 1, color: slot(1) },
+    bedFloor: { geometry: box(1.62, 0.1, 1.9), pos: [0, 1.12, 1.5], surface: 'metal', density: 1.1, extraMass: 8, color: slot(1) },
+    bedSideL: { geometry: box(0.09, 0.5, 1.9), pos: [-0.855, 1.42, 1.5], surface: 'metal', density: 1.1, extraMass: 1, color: slot(1) },
+    bedSideR: { geometry: box(0.09, 0.5, 1.9), pos: [0.855, 1.42, 1.5], surface: 'metal', density: 1.1, extraMass: 1, color: slot(1) },
+    bedFront: { geometry: box(1.62, 0.52, 0.09), pos: [0, 1.43, 0.505], surface: 'metal', density: 1.1, extraMass: 1, color: slot(1) },
     // (bedTail is a SWING panel now — see truckSpec.swing below.)
 
     // —— SHELL closed cab (SuperCrew: 4 doors, roof, tinted front/rear glass;

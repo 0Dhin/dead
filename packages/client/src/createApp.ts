@@ -42,7 +42,8 @@ import { CameraJuice, WALLRUN_CAM_ROLL, DRIFT_ROLL_GAIN, DRIFT_ROLL_MAX } from '
 import { AimSystem, type HeldInfo } from './render/aim'
 import { GOV_HI_MS, GOV_LO_MS, governorStep, mkGovernor } from './render/governor'
 import { RigRenderer, type FirstPersonView } from './render/rig'
-import { ShotFX, FootstepFX, GroanFX } from './render/fx'
+import { ShotFX, FootstepFX, GroanFX, surfaceImpactKind } from './render/fx'
+import { BulletHoles, CasingFX } from './render/impacts'
 import { pawnStateOf, weaponStateOf, wieldedWeaponOf } from './pawn-state'
 import type { OnlineGame } from './net/session'
 import { LocalAuthority, RemoteAuthority, type Authority } from './net/authority'
@@ -358,9 +359,50 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   aim.pairedWeapon = (owner) => rig.wieldedWeaponOf(owner)
   // Muzzle flash + tracer for the local pawn's shots.
   const fx = new ShotFX(view.scene, audio.listener)
+  // The marks a fight leaves (ADR 0067): bullet holes on still surfaces,
+  // brass on the floor. Fed from the same two shot feeds as fx.
+  const holes = new BulletHoles(view.scene)
+  const casings = new CasingFX(view.scene)
   const footsteps = opts.footstepUrls ? new FootstepFX(view.scene, audio.listener, opts.footstepUrls) : null
   const groans = opts.groanUrls ? new GroanFX(view.scene, audio.listener, opts.groanUrls) : null
   let lastShotSeen = 0
+  // Kill watch: flesh hits the LOCAL pawn landed, awaiting their verdict. The
+  // hit op is fire-and-forget (ADR 0037) — nothing ever answers it — so the
+  // shooter learns of the kill by watching the entity it hit: alive at the
+  // shot, dead (health <= 0, or despawned) within the window = OUR kill, and
+  // the HUD gets its confirm beat. The window absorbs op latency; solo it is
+  // a tick or two.
+  const killWatch: Array<{ id: number; until: number }> = []
+  const KILL_WATCH_MS = 600
+  // Recoil-pattern cursor (ShotSpec.kick.pattern): which shot of the current
+  // burst this is. A pause — or a different gun — starts the sequence over,
+  // which is what makes the path learnable rather than a treadmill.
+  let burstIdx = 0
+  let burstLastAt = 0
+  let burstGunId = -1
+  const BURST_RESET_MS = 350
+  // Brass out the port: gun-frame right + up off the gun's drawn pose (the
+  // avatar remap the flash uses), with ONE downward probe for the floor the
+  // casing will land on — the whole collision model (render/impacts.ts).
+  const EJECT_OFFSET: V3 = [0.04, 0.06, -0.02]
+  const ejectCasing = (gunEnt: { id: number; partIds: Map<string, number> }, size: number): void => {
+    const body = world.bodies.get(gunEnt.partIds.values().next().value ?? -1)
+    if (!body) return
+    const rot = body.currRot
+    const at = rig.remapPoint(
+      gunEnt.id,
+      vAdd([body.currPos[0], body.currPos[1], body.currPos[2]], qRotate(rot, EJECT_OFFSET)),
+    )
+    const right = qRotate(rot, [1, 0, 0])
+    const up = qRotate(rot, [0, 1, 0])
+    const vel: V3 = [
+      right[0] * 2.1 + up[0] * 1.7 + (Math.random() - 0.5) * 0.7,
+      right[1] * 2.1 + up[1] * 1.7 + (Math.random() - 0.5) * 0.7,
+      right[2] * 2.1 + up[2] * 1.7 + (Math.random() - 0.5) * 0.7,
+    ]
+    const floor = world.raycast(at, [0, -1, 0], 4, gunEnt.id, undefined, { excludeSensors: true })
+    casings.spawn(at, vel, floor ? floor.point[1] : at[1] - 1.4, size)
+  }
   // Victim feedback: last-seen tick of a hit landed on OUR
   // pawn — the edge kicks the camera. Seeded high-water on first read so a
   // join/resync never replays an old hit.
@@ -1169,18 +1211,23 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     input.sensScale = pawnAiming ? 0.55 : 1
 
     // --- Shots: the wielded weapon records each shot in ITS state; flash it,
-    // trace it, and kick the camera (recoil the player actually fights).
+    // trace it, and kick the camera (recoil the player actually fights). The
+    // NUMBERS are the weapon's own (ViewDef.shot) — before that seam the
+    // .50AE flashed, kicked and buzzed exactly like the carbine; the ?? are
+    // the pre-seam constants, kept as the defaults.
     const weaponEnt = wieldedWeaponOf(world, pawnEnt)
     const shot = weaponStateOf(weaponEnt)
     const shotTick = shot.shotTick ?? 0
+    let hudDealt: 'hit' | 'kill' | null = null
     if (weaponEnt && shot.shotFrom && shot.shotTo && shotTick > lastShotSeen) {
       lastShotSeen = shotTick
+      const shotSpec = views[weaponEnt.defName]?.shot
       // The ray is cast from the PINNED weapon (replicated truth), but when
       // the wielder draws as an avatar the weapon is DRAWN on the avatar's
       // hand — so the flash and the tracer's near end move with it, or the
       // shot leaves thin air beside the barrel. Only the origin: `shotTo` is
       // the real impact and must not move. No-op without an avatar.
-      fx.shot(models.muzzleOf(weaponEnt.id) ?? rig.remapPoint(weaponEnt.id, shot.shotFrom), shot.shotTo)
+      fx.shot(models.muzzleOf(weaponEnt.id) ?? rig.remapPoint(weaponEnt.id, shot.shotFrom), shot.shotTo, shotSpec)
       // Exact impact burst from the authoritative ray: spray back
       // along the shot line; red on flesh (the sequenced-hit target class).
       if (shot.shotHit) {
@@ -1188,13 +1235,57 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         const by = shot.shotFrom[1] - shot.shotTo[1]
         const bz = shot.shotFrom[2] - shot.shotTo[2]
         const bl = Math.hypot(bx, by, bz) || 1
-        fx.impact(shot.shotTo, [bx / bl, by / bl, bz / bl], shot.shotHit === 2 ? 'flesh' : 'dust')
+        // Impact keyed by the SIM's surface tag (flesh outranks); a hole only
+        // on a hit the sim marked still — a decal on a mover would float.
+        const kind = shot.shotHit === 2 ? 'flesh' : surfaceImpactKind(shot.shotSurface || undefined)
+        fx.impact(shot.shotTo, [bx / bl, by / bl, bz / bl], kind)
+        if (shot.shotHit === 1 && shot.shotStill && shot.shotNormal) {
+          holes.add(shot.shotTo, shot.shotNormal, kind, shotSpec?.hole?.size ?? 1)
+        }
       }
-      input.addLook((Math.random() - 0.5) * 0.006, 0.017)
+      if (shotSpec?.casing) ejectCasing(weaponEnt, shotSpec.casing.size ?? 1)
+      if (shot.shotHit === 2) {
+        hudDealt = 'hit' // the hitmarker beat — this frame only
+        const targetId = shot.shotRef ?? -1
+        const targetHp = pawnStateOf(world.entities.get(targetId)).health
+        // Only a target that was ALIVE at the shot can become OUR kill —
+        // without the gate every corpse shot would ring the confirm.
+        if (targetId >= 0 && typeof targetHp === 'number' && targetHp > 0) {
+          killWatch.push({ id: targetId, until: now + KILL_WATCH_MS })
+        }
+      }
+      const kick = shotSpec?.kick
+      if (burstGunId !== weaponEnt.id || now - burstLastAt > BURST_RESET_MS) burstIdx = 0
+      burstGunId = weaponEnt.id
+      burstLastAt = now
+      const pat = kick?.pattern
+      if (pat && pat.length > 0) {
+        // The learnable path: the camera walks a fixed per-burst sequence the
+        // player counters. Deterministic on purpose — no jitter beside it.
+        const [kp, ky] = pat[Math.min(burstIdx, pat.length - 1)]
+        input.addLook(ky, kp)
+      } else {
+        input.addLook((Math.random() - 0.5) * 2 * (kick?.yaw ?? 0.003), kick?.pitch ?? 0.017)
+      }
+      burstIdx++
+      if (kick?.fov) juice.firePunch(kick.fov)
       // Beside the view-kick deliberately: recoil the player SEES and recoil
       // they FEEL are one event, and splitting them across two call sites is
       // how they drift apart when one gains a condition.
-      input.rumble.shot(now)
+      input.rumble.shot(now, shotSpec?.rumble)
+    }
+    // The kill watch's verdicts: a watched target at 0 health — or gone —
+    // inside its window is our kill.
+    for (let i = killWatch.length - 1; i >= 0; i--) {
+      const wch = killWatch[i]
+      const target = world.entities.get(wch.id)
+      const hp = pawnStateOf(target).health
+      if (!target || (typeof hp === 'number' && hp <= 0)) {
+        hudDealt = 'kill'
+        killWatch.splice(i, 1)
+      } else if (now > wch.until) {
+        killWatch.splice(i, 1)
+      }
     }
     // --- Taking a hit: OUR pawn's onHit records the landed
     // hit; the tick edge jolts the view away from the source (+yaw = left,
@@ -1232,6 +1323,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       const seen = shotSeqSeen.get(ent.id)
       shotSeqSeen.set(ent.id, ent.animActionSeq)
       if (seen === undefined || ent.animActionSeq === seen) continue
+      // A gun that names its fire action (WieldSpec.fireAction) only flashes
+      // on THAT value — before this, every seq bump was treated as a shot,
+      // so a teammate's RELOAD announce drew a tracer out of their barrel.
+      const fireAction = ent.def.wieldable.fireAction
+      if (fireAction !== undefined && ent.animAction !== fireAction) continue
       if (weaponEnt && ent.id === weaponEnt.id) continue
       const gunBody = world.bodies.get(ent.partIds.values().next().value ?? -1)
       if (!gunBody) continue
@@ -1257,14 +1353,23 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         // Same origin remap as the local shot above — a remote pawn wearing an
         // avatar draws its gun on the avatar's hand too. The probe ray keeps
         // the PINNED muzzle: it is standing in for the authoritative shot.
-        fx.shot(models.muzzleOf(ent.id) ?? rig.remapPoint(ent.id, muzzle), hit ? hit.point : vAdd(muzzle, vScale(dir, REMOTE_TRACER_RANGE)))
-        // Derived impact burst: the probe ray is this replica's best
-        // guess at the hit — cosmetic, so close-enough is enough.
-        if (hit) fx.impact(hit.point, vScale(dir, -1), hit.body.hittable() ? 'flesh' : 'dust')
+        const rSpec = views[ent.defName]?.shot
+        fx.shot(models.muzzleOf(ent.id) ?? rig.remapPoint(ent.id, muzzle), hit ? hit.point : vAdd(muzzle, vScale(dir, REMOTE_TRACER_RANGE)), rSpec)
+        // Derived impact burst + hole + brass: the probe ray is this
+        // replica's best guess at the hit — cosmetic, so close-enough is
+        // enough, and it carries surface/normal/dynamic like the sim's ray.
+        if (hit) {
+          const kind = hit.body.hittable() ? 'flesh' : surfaceImpactKind(hit.surface)
+          fx.impact(hit.point, vScale(dir, -1), kind)
+          if (!hit.body.hittable() && !hit.body.isDynamic()) holes.add(hit.point, hit.normal, kind, rSpec?.hole?.size ?? 1)
+        }
+        if (rSpec?.casing) ejectCasing(ent, rSpec.casing.size ?? 1)
         break
       }
     }
     fx.frame(dt)
+    holes.frame(dt)
+    casings.frame(dt)
 
     // --- Camera focus: pawn eye or the driven vehicle's hull.
     let focusEntity = playerId ?? -1
@@ -1528,6 +1633,8 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         weaponEnt && magHud.mag !== undefined
           ? { mag: magHud.mag, size: magHud.magSize ?? magHud.mag, reloading: (magHud.reload ?? 0) > 0 }
           : null,
+      spread: weaponEnt ? (magHud.spread ?? null) : null,
+      dealt: hudDealt,
       // The site's selector, or nulls. What used to be here was two IIFEs
       // scanning every entity for `defName === 'director'` — the kit's only
       // hardcoded content def name, on the frame path, twice.

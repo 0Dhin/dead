@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { V3 } from '@schizo/engine'
+import type { ShotSpec } from '../def'
 import { puffTexture } from './puff'
 
 /**
@@ -20,6 +21,11 @@ import { puffTexture } from './puff'
 
 const TRACER_LIFE = 0.09
 const FLASH_LIFE = 0.05
+// The pre-seam constants, now the DEFAULTS a weapon overrides via
+// ViewDef.shot (see ShotSpec): a def that declares nothing renders exactly
+// as every gun did before the seam existed.
+const FLASH_TINT = 0xffd992
+const LIGHT_RANGE = 6
 
 /**
  * Alpha below which a burst sprite fragment is DISCARDED rather than blended
@@ -37,20 +43,42 @@ const FLASH_LIFE = 0.05
 const BURST_ALPHA_CUTOFF = 0.02
 
 // --- Impact bursts: a pooled particle puff + a positional
-// thud at the hit point. Two kinds by what the ray struck — 'flesh' (a small
-// red burst: the LIGHT BLOOD call) and 'dust' (a tan puff for everything
-// else). Metal sparks wait on a surface-material field (ledger note).
+// thud at the hit point. Kind by what the ray struck: 'flesh' (a small red
+// burst: the LIGHT BLOOD call), and the rest keyed off the part's surface tag
+// (schizo ADR 0021, via surfaceImpactKind) — 'metal' sparks, 'wood' chips,
+// 'concrete' pale grit, 'dust' the tan catch-all for dirt and the untagged.
 const IMPACT_PARTICLES = 12
-// BotW-style puffs: dust is a soft sand cloud that blooms
-// out, hangs (slight buoyancy + drag), and fades; flesh stays small, quick,
-// and dark — the combat ledger's LIGHT-blood rule outranks style.
-const IMPACT_LIFE: Record<ImpactKind, number> = { flesh: 0.32, dust: 0.7 }
-const IMPACT_COLOR: Record<ImpactKind, number> = { flesh: 0x9c1f14, dust: 0xcfc0a0 }
-const IMPACT_SIZE: Record<ImpactKind, number> = { flesh: 0.09, dust: 0.22 }
-const IMPACT_GRAV: Record<ImpactKind, number> = { flesh: 7, dust: -0.4 }
-const IMPACT_DRAG: Record<ImpactKind, number> = { flesh: 0, dust: 2.5 }
+// BotW-style puffs: dust/concrete are soft clouds that bloom out, hang
+// (slight buoyancy + drag), and fade; flesh stays small, quick, and dark —
+// the combat ledger's LIGHT-blood rule outranks style; metal is a handful of
+// tiny fast HDR sparks that die young (the one kind that must BLOOM); wood
+// throws heavier chips that drop.
+const IMPACT_LIFE: Record<ImpactKind, number> = { flesh: 0.32, dust: 0.7, concrete: 0.5, metal: 0.22, wood: 0.45 }
+const IMPACT_COLOR: Record<ImpactKind, number> = { flesh: 0x9c1f14, dust: 0xcfc0a0, concrete: 0xa8a49b, metal: 0xffc86e, wood: 0x6f5433 }
+const IMPACT_SIZE: Record<ImpactKind, number> = { flesh: 0.09, dust: 0.22, concrete: 0.15, metal: 0.05, wood: 0.09 }
+const IMPACT_GRAV: Record<ImpactKind, number> = { flesh: 7, dust: -0.4, concrete: 2, metal: 6, wood: 7 }
+const IMPACT_DRAG: Record<ImpactKind, number> = { flesh: 0, dust: 2.5, concrete: 1.8, metal: 0.4, wood: 0.6 }
+const IMPACT_SPREAD: Record<ImpactKind, number> = { flesh: 1.6, dust: 1.1, concrete: 1.3, metal: 2.6, wood: 1.7 }
+// Sparks must clear the bloom threshold or they are grit; everything else
+// stays matte (1).
+const IMPACT_HDR: Record<ImpactKind, number> = { flesh: 1, dust: 1, concrete: 1, metal: 2.6, wood: 1 }
 
-export type ImpactKind = 'flesh' | 'dust'
+export type ImpactKind = 'flesh' | 'dust' | 'concrete' | 'metal' | 'wood'
+
+/** Surface tag → impact kind: the framework's default read of schizo ADR
+ *  0021's vocabulary. Untagged (and anything unknown) falls back to the tan
+ *  dust every surface got before tags reached the shot. Glass chips grey
+ *  until a real shatter kind exists. */
+export function surfaceImpactKind(surface: string | undefined): ImpactKind {
+  switch (surface) {
+    case 'metal': return 'metal'
+    case 'wood': return 'wood'
+    case 'concrete':
+    case 'tarmac':
+    case 'glass': return 'concrete'
+    default: return 'dust'
+  }
+}
 
 // Bursts are SPRITES, not THREE.Points: WebGPU's point-list topology is a
 // hard 1px (isPoints → PointList in the backend; PointsMaterial.size is
@@ -85,6 +113,17 @@ export class ShotFX {
   private flash: THREE.Mesh
   private flashMat: THREE.MeshBasicMaterial
   private flashT = FLASH_LIFE
+  private flashSize = 1
+  // The muzzle light: ONE point light repositioned per shot (like the flash
+  // mesh — the newest shot wins a same-frame collision, which nobody can see
+  // at 50 ms). BUILT ONCE IN THE CONSTRUCTOR, AND IT STAYS (ADR 0011): a
+  // light entering or leaving the scene — visible counts — changes the light
+  // count and recompiles every lit material's pipeline, and the first cut of
+  // this toggled `visible` per shot, which recompiled the WORLD on every
+  // trigger pull. Felt immediately as shooting being choppy. On and off are
+  // an intensity dimmer; the cost is one light slot that shades to nothing.
+  private muzzleLight: THREE.PointLight
+  private lightPeak = 0
   // Impact thuds: buffers synthesized ONCE per kind on the listener's own
   // context (no asset files at the framework layer), played through a small
   // pool of positional nodes at the hit point. No listener → silent FX.
@@ -102,6 +141,10 @@ export class ShotFX {
     this.flash = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), this.flashMat)
     this.flash.visible = false
     scene.add(this.flash)
+    // In the scene from frame one so its pipelines compile during load — see
+    // the field's ADR 0011 note. Intensity 0 until a weapon's shot asks.
+    this.muzzleLight = new THREE.PointLight(FLASH_TINT, 0, LIGHT_RANGE)
+    scene.add(this.muzzleLight)
     puffTexture() // warm the shared burst sprite texture — not on the first shot
   }
 
@@ -123,7 +166,7 @@ export class ShotFX {
     return tr
   }
 
-  shot(from: V3, to: V3): void {
+  shot(from: V3, to: V3, spec?: ShotSpec): void {
     // Grab the first idle slot (no closure — this runs on every shot); grow only
     // when every pooled tracer is still mid-fade.
     let tr: Tracer | undefined
@@ -138,9 +181,25 @@ export class ShotFX {
     tr.mat.opacity = 0.9
     tr.line.visible = true
     tr.t = 0
+    const tint = spec?.flash?.tint ?? FLASH_TINT
+    this.flashSize = spec?.flash?.size ?? 1
+    // Same HDR push the constructor applies — the tint may change per shot,
+    // and it still has to clear the bloom threshold.
+    this.flashMat.color.setHex(tint).multiplyScalar(3)
     this.flash.position.set(from[0], from[1], from[2])
+    this.flash.scale.setScalar(this.flashSize)
     this.flash.visible = true
     this.flashT = 0
+    const peak = spec?.light?.intensity ?? 0
+    this.lightPeak = peak
+    if (peak > 0) {
+      // Color/distance/intensity/position are all uniforms — no pipeline
+      // event (ADR 0011). `visible` is never touched.
+      this.muzzleLight.color.setHex(tint)
+      this.muzzleLight.distance = spec?.light?.range ?? LIGHT_RANGE
+      this.muzzleLight.intensity = peak
+      this.muzzleLight.position.set(from[0], from[1], from[2])
+    }
   }
 
   /** Add one idle burst to the pool (same growth discipline as tracers). */
@@ -171,7 +230,7 @@ export class ShotFX {
     let buf = this.thuds.get(kind) ?? null
     if (buf) return buf
     const ctx = this.listener.context
-    const dur = kind === 'flesh' ? 0.09 : 0.14
+    const dur = kind === 'flesh' ? 0.09 : kind === 'metal' ? 0.16 : kind === 'wood' ? 0.1 : 0.14
     const n = Math.floor(ctx.sampleRate * dur)
     buf = ctx.createBuffer(1, n, ctx.sampleRate)
     const d = buf.getChannelData(0)
@@ -182,8 +241,16 @@ export class ShotFX {
       if (kind === 'flesh') {
         lp += (w - lp) * 0.12 // heavy lowpass: a wet thup
         d[i] = (lp * 2.4 + Math.sin(2 * Math.PI * 130 * t) * 0.5) * Math.exp(-t * 42)
+      } else if (kind === 'metal') {
+        // A tink: two close inharmonic partials ringing out — noise stays low.
+        d[i] = (Math.sin(2 * Math.PI * 2350 * t) * 0.5 + Math.sin(2 * Math.PI * 3170 * t) * 0.3 + lp * 0.2) * Math.exp(-t * 30)
+        lp += (w - lp) * 0.5
+      } else if (kind === 'wood') {
+        // A thock: a knock's low partial under a fast noise attack.
+        lp += (w - lp) * 0.22
+        d[i] = (lp * 1.8 + Math.sin(2 * Math.PI * 420 * t) * 0.4) * Math.exp(-t * 48)
       } else {
-        lp += (w - lp) * 0.3 // brighter: dirt scatter
+        lp += (w - lp) * 0.3 // brighter: dirt/grit scatter
         d[i] = lp * 1.6 * Math.exp(-t * 26)
       }
     }
@@ -207,7 +274,7 @@ export class ShotFX {
     }
     slot.holder.position.set(at[0], at[1], at[2])
     slot.sound.setBuffer(buf)
-    slot.sound.setVolume(kind === 'flesh' ? 0.8 : 0.55)
+    slot.sound.setVolume(kind === 'flesh' ? 0.8 : kind === 'metal' ? 0.5 : 0.55)
     slot.sound.play()
   }
 
@@ -224,10 +291,10 @@ export class ShotFX {
     }
     if (!b) b = this.makeBurst()
     b.kind = kind
-    b.mat.color.setHex(IMPACT_COLOR[kind])
+    b.mat.color.setHex(IMPACT_COLOR[kind]).multiplyScalar(IMPACT_HDR[kind])
     b.mat.opacity = 1
     const size = IMPACT_SIZE[kind]
-    const spread = kind === 'flesh' ? 1.6 : 1.1
+    const spread = IMPACT_SPREAD[kind]
     for (let i = 0; i < IMPACT_PARTICLES; i++) {
       const s = b.sprites[i]
       s.position.set(point[0], point[1], point[2])
@@ -275,11 +342,16 @@ export class ShotFX {
     }
     if (this.flash.visible) {
       this.flashT += dt
-      if (this.flashT >= FLASH_LIFE) this.flash.visible = false
-      else {
-        const s = 1 + (this.flashT / FLASH_LIFE) * 1.6 // bloom out as it dies
+      if (this.flashT >= FLASH_LIFE) {
+        this.flash.visible = false
+        this.muzzleLight.intensity = 0 // dimmed, never hidden — ADR 0011
+      } else {
+        const k = this.flashT / FLASH_LIFE
+        const s = this.flashSize * (1 + k * 1.6) // bloom out as it dies
         this.flash.scale.set(s, s, s)
-        this.flashMat.opacity = 0.95 * (1 - this.flashT / FLASH_LIFE)
+        this.flashMat.opacity = 0.95 * (1 - k)
+        // The light dies WITH the flash — one event, one envelope.
+        if (this.lightPeak > 0) this.muzzleLight.intensity = this.lightPeak * (1 - k)
       }
     }
   }

@@ -118,6 +118,15 @@ export interface HudState {
   /** The wielded weapon's magazine; null = nothing wielded
    *  or the weapon keeps no ammo. */
   ammo: { mag: number; size: number; reloading: boolean } | null
+  /** The wielded weapon's live spread cone (rad) — deterministic sim state
+   *  the weapon republishes every tick, so the crosshair can bloom with the
+   *  TRUTH rather than a decorative constant. null = nothing wielded or the
+   *  weapon doesn't publish one. */
+  spread: number | null
+  /** Dealing-side pulse, set ONLY on its frame (hitPulse's mirror): 'hit'
+   *  when the local shot struck flesh, 'kill' when a target it hit died
+   *  within the watch window — the two beats of the kill-confirm chord. */
+  dealt: 'hit' | 'kill' | null
   /**
    * Whatever the SITE's `hudExtra` selector returned this frame, or nulls if
    * it supplied none. Deliberately shapeless from here: this game fills it

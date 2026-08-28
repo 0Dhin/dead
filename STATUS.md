@@ -5,7 +5,58 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-27 (latest, branch `dhin`).** **The avatar is a different body** —
+**2026-08-27 (latest, branch `dhin`).** **A weapon declares its own shot** —
+[ADR 0066](docs/decisions/0066-a-weapon-declares-its-own-shot.md). The one
+place the codebase hardcoded content in the framework — createApp's shot
+block, where every gun flashed, kicked and rumbled identically — is now a
+seam: `ViewDef.shot` (flash size/tint, muzzle light, camera kick + FOV punch,
+rumble), declared per gun with its own numbers. Beside it, three long-owed
+fixes landed as one shape: `WieldSpec.fireAction` (a teammate's gun kicks —
+the rig reads the replicated action lane; their reload also stops drawing a
+phantom tracer), the **honest crosshair** (each gun republishes its
+deterministic cone every tick and fires with that same value — aimed sits at
+true-zero brackets, the rifle's reticle climbs under auto), and the
+**dealing-side HUD** (hitmarker X on flesh, a heavier kill confirm off a
+render-side kill watch on `shotRef` — the hit op is fire-and-forget, so the
+shooter watches the entity it hit). The gun torch lens now answers the F
+latch via `lamps` (the BEAM stays the pawn's head lamp — one light, not two).
+Pinned by `site/test/shot-feedback.test.ts`; the goldens moved **zero
+bytes** — render is invisible to them and the sim edits draw no new rng.
+CONTENT restamped. First live look found the muzzle light re-creating ADR
+0011's stall (it toggled `visible` per shot — a light-count change recompiles
+every pipeline, felt as shooting being choppy); it is a constructor-built
+intensity dimmer now, the lamps' own pattern.
+
+**Same day, the world answers back** — [ADR 0067](docs/decisions/0067-a-bullet-leaves-a-mark.md).
+The shot ray now reports `surface`/`normal`/`still`; impacts key off the tag
+(metal sparks that bloom, wood chips, concrete grit, each with its own
+synthesized thud), **bullet holes** persist on still surfaces (the skids.ts
+ring-buffer recipe as scorch quads), and **brass ejects** with a one-probe
+floor bounce (`render/impacts.ts`, both driven from the same two shot feeds).
+The world tags itself at the kit altitude: scenery infers surface from TONE
+(the palette IS the material), every vehicle chassis is metal, the plaza was
+already tarmac. Pinned in `site/test/shot-feedback.test.ts`; goldens still
+zero-byte.
+
+**And the handling row closed** (ADR 0066 addendum): the rifle's recoil
+pattern landed on the CAMERA — `ShotSpec.kick.pattern`, a 12-step per-burst
+path the player learns to counter; sim-side would make the crosshair lie,
+which is ADR 0019's magnetism refusal — and first person got its missing
+weapon inertia as the `VM_*` viewmodel sway (turn lag + bob, ADS calms it,
+once-per-frame in the driver). Render-only: no restamp, goldens zero-byte.
+Combat-feel Part 1 is now code-complete through item 5; what remains there is
+real recordings (assets), viewmodel FOV/depth scale, muzzle smoke, glass.
+
+**MOSTLY NOT YET LOOKED AT ON REAL HARDWARE.** The first live look caught the
+muzzle-light pipeline stall (fixed, ADR 0011's dimmer rule) and confirmed the
+chord fires; every number — kick pitches, flash sizes, light intensities,
+spark/brass/hole scales — is a reasoned first pass for the studio loop, and
+REAL GUN RECORDINGS remain the single biggest available win (they need
+recorded assets, not code).
+
+---
+
+**2026-08-27 ( branch `dhin`).** **The avatar is a different body** —
 [ADR 0065](docs/decisions/0065-the-avatar-is-a-different-body.md).
 
 **Reported:** with prims the wall hang is good; with the VRM the character

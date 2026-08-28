@@ -93,8 +93,11 @@ export class Rumble {
    */
   constructor(private readonly actuator: () => Actuator | null) {}
 
-  shot(now: number): void {
-    this.play(SHOT, 1, now)
+  /** A weapon may bring its own numbers (ViewDef.shot.rumble) — partial on
+   *  purpose, so a gun that only wants to be heavier says one field and
+   *  inherits the SHOT shape for the rest. */
+  shot(now: number, effect?: { strong?: number; weak?: number; ms?: number }): void {
+    this.play(effect ? { ...SHOT, ...effect } : SHOT, 1, now)
   }
 
   /** `punch` is the view-kick's own 0.5–1.6 severity. */

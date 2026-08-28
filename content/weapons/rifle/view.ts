@@ -1,6 +1,6 @@
 import { box, cylinder, qAxisAngle, sphere } from '@schizo/engine'
 import type { ViewDef } from '@schizo/client/def'
-import { BLACK, BLACK_DEEP, STEEL, STEEL_DARK, TORCH_TINT } from '../kit'
+import { BLACK, BLACK_DEEP, STEEL, STEEL_DARK, TORCH_TINT, WeaponFlags } from '../kit'
 import { weaponParts } from '../kit.view'
 import { ACTION_FIRE, ACTION_RELOAD } from './entity'
 import fireUrl from './fire.wav?url'
@@ -81,7 +81,7 @@ export default {
       // Torch slung under the forend's nose (seated up into the wood), warm
       // lens at its mouth — the flashlight the F latch throws.
       torch: { geom: cylinder(0.08, 0.015), pivot: [0, -0.045, -0.34], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: BLACK_DEEP },
-      torchLens: { geom: cylinder(0.008, 0.012), pivot: [0, -0.045, -0.385], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: TORCH_TINT },
+      torchLens: { geom: cylinder(0.008, 0.012), pivot: [0, -0.045, -0.385], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: BLACK_DEEP },
     },
   },
   // Crack + clack (combat HIT-4/5): one-shots on the rifle's own action lane
@@ -90,4 +90,35 @@ export default {
     fire: { src: fireUrl, refDistance: 20, volume: 0.85, onAction: ACTION_FIRE },
     reload: { src: reloadUrl, refDistance: 6, volume: 0.8, onAction: ACTION_RELOAD },
   },
+  // The carbine's shot (ViewDef.shot): small and FAST — the Destiny lesson is
+  // that an auto weapon reads powerful through cadence, not per-round violence,
+  // and a pistol-sized kick re-triggered 10×/s is unfightable. The per-shot
+  // camera climb is a third of the deagle's; the FOV punch stacks toward a
+  // sustained-fire widen instead of spiking. Feel-tune live.
+  shot: {
+    flash: { size: 0.9 },
+    light: { intensity: 3.5, range: 6 },
+    // The LEARNABLE burst path (ShotSpec.kick.pattern, rad per shot): a hard
+    // front-loaded climb for four rounds, a drift right, a pull back left,
+    // then a settled gentle S the tail clamps on. Total drift over a 12-round
+    // burst ≈ 7° up, ±0.3° laterally — enough to learn, not a treadmill.
+    // `pitch`/`yaw` stay as the fallback numbers; the pattern owns the kick
+    // while it exists. Feel-tune the WHOLE table live, not one entry.
+    kick: {
+      pitch: 0.008,
+      yaw: 0.0035,
+      fov: 0.7,
+      pattern: [
+        [0.011, 0], [0.013, 0.001], [0.013, 0.002], [0.012, 0.003],
+        [0.010, 0.0045], [0.009, 0.005], [0.008, 0.0025], [0.008, -0.002],
+        [0.008, -0.0045], [0.008, -0.005], [0.008, -0.002], [0.008, 0.002],
+      ],
+    },
+    rumble: { strong: 0.16, weak: 0.5, ms: 55 },
+    casing: { size: 1.25 }, // rifle brass runs longer than pistol
+    hole: { size: 1 },
+  },
+  // Torch lens answers the F latch; the beam stays the head lamp (deagle has
+  // the why).
+  lamps: [{ parts: ['torchLens'], color: TORCH_TINT, when: { flag: WeaponFlags.LIGHT } }],
 } satisfies ViewDef

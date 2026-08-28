@@ -35,11 +35,11 @@ Graded against today: ✔ have, ◐ partial, ✘ missing.
 |---|---|---|
 | **Sound** | ◐ | The single biggest win available. Both fire sounds are **synthesized placeholders** (deagle's own comment says replace with a recorded .50AE). AAA guns layer: mechanical *crack* + low *body* + a **distance tail** (indoor slap vs outdoor echo). Get real recordings; add a quiet mechanical foley layer (slide cycling) under the report. Per-surface impact sounds (metal tink, wood thock, concrete crack) beside the existing thud. **All content** — audio files + `ViewDef.audio` entries. |
 | **Enemy reaction** | ◐ | Our strongest layer already (tone dips, per-part routing, stagger). The gap is *differentiation* — see Part 2. |
-| **Camera** | ◐ | We kick the look (`input.addLook`) per shot — the recoil the player fights, which is right. Missing the *involuntary* layer: a 1–2 frame **FOV punch** (~0.5–1°) and a tiny decaying shake per shot, scaled by the weapon. Render-only, `camera.ts` seam. |
-| **Weapon animation** | ◐ | Muzzle rise + elbow absorb exist. The deagle's rig has a **`slide` bone that never moves** — cycling it per shot (back 1 frame, spring forward) is the classic semi-auto read and costs a per-shot clock in the view. The **manual reload** shipped (R / tap X) with a reload POSE rather than a clip: the gun pins itself to a magwell-out pose and the rig's hand chases it, which is the same route the draw sweep already takes and costs no anim lane. Still missing: the off hand actually FETCHING a magazine (rig work — `support`/`supportRot` are a fixed grip), and the slide. |
-| **VFX** | ◐ | Flash + tracer + two impact kinds exist. Add, in value order: **muzzle light** (a real point light for 1–2 frames — it lights the scene and sells the shot more than the flash sprite does); **shell casings** (pooled sprites with a small arc + bounce, render-only `Math.random` fine); **impact decals** (pooled bullet-hole quads, the persistence layer that makes shooting feel consequential); more **impact kinds** (`metal` sparks, `wood` splinters) — needs a surface tag on the hit, a small seam (def-level `surface` field or infer from the entity's material). Lingering **smoke wisp** from the muzzle after sustained fire. (The F-toggled **flashlight** shipped 2026-08-13 as a real shadow-casting spot per gun via view `lamps` — the muzzle light can follow the same LampSync route or a pooled point light in fx.ts.) |
-| **UI** | ◐ | We pulse the HUD when *taking* hits. Missing the dealing side: **hitmarker** on confirmed flesh hits (`shotHit === 2` is already replicated — free), a distinct **kill confirm** (sound + marker), and a **crosshair that blooms with the real spread** — hip/move bloom is deterministic sim state, so the crosshair can be *honest* rather than decorative. |
-| **Handling** | ◐ | Aim-true first-shot accuracy and movement bloom exist and are good design. ADS FOV zoom EXISTS (`default-camera.ts` FOV 75 → 58, eased — this row predated it). Still missing: **viewmodel/weapon inertia** (the gun lagging look-turns by a few degrees, eased — reads as mass), and a **recoil pattern** for the rifle (a deterministic per-shot kick sequence the player can learn, vs pure random decay — Counter-Strike's lesson; ours is deterministic by construction, so this is nearly free). |
+| **Camera** | ✔ | The look-kick (recoil the player fights) is now **per-weapon** — pitch/yaw-jitter from `ViewDef.shot.kick` (ADR 0066), so the .50AE climbs three times what the carbine does — and the involuntary layer landed beside it: a per-shot **FOV punch** riding `CameraJuice`'s fast-in/slow-out spring (full-auto stacks to a sustained widen). Deliberately no per-shot positional shake yet: punch + kick carry the read; add shake only if the live look asks for it. |
+| **Weapon animation** | ◐ | Muzzle rise + elbow absorb exist; the slide/bolt **cycle per shot** and the mag drops on a reload (ADR 0058, replicated — a teammate's slide moves); the off-hand magazine fetch shipped with the reload window. **A teammate's gun now kicks too**: the rig's recoil edge-detects the replicated `WieldSpec.fireAction` lane instead of holder-only script state (ADR 0066). Still missing: weapon inertia (the gun lagging look-turns), and first person has none of it. |
+| **VFX** | ✔ | Flash + tracer + **muzzle light** (per-weapon via `ViewDef.shot`, ADR 0066) + **surface-keyed impacts** (metal sparks / wood chips / concrete grit / dust, each with its own thud — ADR 0067), **bullet-hole decals** on still surfaces, and **ejected brass** with a floor bounce. Still open: a lingering muzzle **smoke wisp** after sustained fire; a real glass shatter kind (glass chips grey for now). (The **flashlight** beam lives on the PAWN's head lamp — the gun's F latch re-tints its torch lens via view `lamps`.) |
+| **UI** | ◐ | Both directions pulse now: taking hits (the wash + tick) AND dealing them — a **hitmarker** X on flesh hits, a heavier slower **kill confirm** off the kill watch, and the crosshair **blooms with the real deterministic spread** the gun republishes every tick (ADR 0066 — aimed sits at true-zero brackets, the rifle's reticle visibly climbs under auto fire). Missing: the confirm's SOUND (waits on the audio pass), damage direction for the marker is deliberately not shown. |
+| **Handling** | ✔ | Aim-true first-shot accuracy + movement bloom + ADS zoom. **Weapon inertia**: third person via `MOUNT_LAG_*`; first person landed as the `VM_*` viewmodel sway (turn lag + bob, ADS calms it — ADR 0066 addendum). **Recoil pattern** landed on the CAMERA (`ShotSpec.kick.pattern`, rifle declares a 12-step path) — sim-side would make the crosshair lie (ADR 0019's magnetism refusal). Still open: viewmodel FOV/depth scale (the FP wall-clip fix). |
 | **Cadence** | ✔ | Semi 16-tick deagle vs full-auto 6-tick rifle with climbing recoil — the identity split is right. |
 
 **Deliberately skip: hitstop.** The classic kill "impact frame" pauses time —
@@ -49,14 +49,14 @@ gets most of the read without touching the tick.
 
 ### Suggested order (guns)
 
-1. Real fire/impact **sounds** (content-only, biggest single lift).
-2. **Muzzle light** + shell casings + slide cycling (render, small).
-3. **Hitmarker/kill confirm** + honest crosshair bloom (render/UI, small).
-4. **Decals** + surface-kind impacts (one small seam + content).
-5. ADS zoom, weapon inertia, rifle recoil pattern (feel work, tune live).
-6. ~~Manual reload~~ — DONE. What is left of it: the off-hand magazine fetch,
-   and the reload pose is HOLDER-ONLY (a replica hears a teammate reload and
-   does not see it — the same gap `hipW` and recoil have).
+1. Real fire/impact **sounds** (content-only, biggest single lift). **← still the front of the queue**
+2. ~~Muzzle light + slide cycling + shell casings~~ — DONE (ADR 0066 / 0058 / 0067).
+3. ~~Hitmarker/kill confirm + honest crosshair bloom~~ — DONE (ADR 0066); the confirm's sound waits on 1.
+4. ~~Decals + surface-kind impacts~~ — DONE (ADR 0067: the shot ray reports surface/normal/stillness; scenery tags itself by TONE).
+5. ~~ADS zoom, weapon inertia, rifle recoil pattern~~ — DONE (the pattern is camera-side data, `ShotSpec.kick.pattern`; FP inertia is the `VM_*` sway). Open: viewmodel FOV/depth scale.
+6. ~~Manual reload~~ — DONE, including the off-hand fetch (ADR 0058) and the
+   remote reload pose (ADR 0031's `reloadFlag`); the recoil half of that gap
+   closed with ADR 0066's `fireAction`.
 
 ---
 

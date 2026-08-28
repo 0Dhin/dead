@@ -829,6 +829,59 @@ export interface SkidMark {
  * runs its own clock, ahead of the corpse it came off — and a declarative
  * spec general enough to say that would be a small language nobody asked for.
  */
+/**
+ * What THIS weapon's shot looks and feels like — per-def numbers for the
+ * pooled shot FX, the camera, and the pad (see ViewDef.shot).
+ *
+ * Before this, every layer of the shot chord was one hardcoded constant in
+ * createApp: the .50AE flashed, kicked and buzzed exactly like the carbine,
+ * and giving either its own read meant editing the framework. Now the weapon
+ * declares numbers and the framework renders them — the same shape as
+ * `audio`/`lamps`/`emitters`. Every field is optional; an absent field (or an
+ * absent block) keeps the framework default, which is the pre-seam behavior.
+ */
+export interface ShotSpec {
+  /** Muzzle flash: scale on the shared flash mesh (1 = the default pistol
+   *  flash) and its tint (default the shared warm 0xffd992). Kept SHORT by
+   *  the framework on purpose — a flash that lingers makes a gun feel slow. */
+  flash?: { size?: number; tint?: number }
+  /**
+   * Muzzle light: a real pooled point light for the flash's life, so the shot
+   * lights the wall beside it — which sells the bang more than the sprite
+   * does. Absent/0 intensity = no light (the default; a real light is a real
+   * cost, so a weapon asks for it).
+   */
+  light?: { intensity?: number; range?: number }
+  /**
+   * The camera's involuntary share of the shot, HOLDER-ONLY. `pitch`/`yaw`
+   * write the real look accumulator — recoil the player fights back down, so
+   * it stays permanent by design (`yaw` is the half-range of a random jitter).
+   * `fov` is degrees of punch that decays on the juice spring — the
+   * involuntary flinch, which never moves the crosshair (aim is
+   * orientation-based).
+   *
+   * `pattern` replaces the pitch+jitter pair with a LEARNABLE per-burst
+   * sequence: `[pitch, yaw]` rad per consecutive shot, clamped at the last
+   * entry, index reset after a pause (Counter-Strike's lesson). It lives on
+   * the CAMERA on purpose — the bullets stay on the crosshair and the
+   * pattern is what the player's hand learns to counter; a sim-side pattern
+   * would make the crosshair lie, which is the same reason ADR 0019 refused
+   * bullet magnetism.
+   */
+  kick?: { pitch?: number; yaw?: number; fov?: number; pattern?: ReadonlyArray<readonly [number, number]> }
+  /** Haptics for this weapon's shot (see rumble.ts SHOT for the default —
+   *  bright, not heavy). */
+  rumble?: { strong?: number; weak?: number; ms?: number }
+  /** Ejected brass per shot (render/impacts.ts). Absent = none — a weapon
+   *  asks for its own litter; `size` scales the shared brass box (a rifle
+   *  case is longer than a pistol's). */
+  casing?: { size?: number }
+  /** Bullet-hole decal scale (default 1). Holes are laid for every gun on
+   *  `still` surface hits — permanence is the world's response, like the
+   *  impact puff — so this only tunes how big a calibre reads. */
+  hole?: { size?: number }
+}
+
 export type FadeDriver = (ent: unknown) => number | Record<string, number> | null
 
 export interface ViewDef {
@@ -854,6 +907,9 @@ export interface ViewDef {
   wheelPose?: WheelPose[]
   /** Colocated positional sound emitters (see AudioEmitter). */
   audio?: Record<string, AudioEmitter>
+  /** What this weapon's shot looks and feels like (see ShotSpec). Only read
+   *  for defs with `wieldable`; absent = the framework defaults. */
+  shot?: ShotSpec
   /** Continuous particle emitters — exhaust smoke, tire dust (see VehicleEmitter). */
   emitters?: Record<string, VehicleEmitter>
   /** Ground skid marks laid by slipping wheels (see SkidMark). */

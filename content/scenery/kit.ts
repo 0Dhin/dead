@@ -38,7 +38,33 @@ export const prim = (geometry: PrimGeom, pos: V3, color: number, rot?: Q4): Part
   fixed: true,
   friction: FRICTION,
   color,
+  surface: surfaceOfTone(color),
 })
+
+/**
+ * What a bullet finds a prim to be made of (schizo ADR 0021's tag, read
+ * render-side for sparks/chips/holes). In this palette the TONE already IS
+ * the material — steel is steel, planks are wood — so the surface is
+ * inferred from it rather than asked for at ninety call sites. A building's
+ * own local colour (brick, cladding) falls through to 'concrete', which is
+ * what an unrecognised piece of a shed most plausibly is.
+ */
+export function surfaceOfTone(color: number): string {
+  switch (color) {
+    case TONE.steel:
+    case TONE.steelDark:
+    case TONE.lip:
+    case TONE.roof:
+      return 'metal'
+    case TONE.plank:
+    case TONE.cargo:
+      return 'wood'
+    case TONE.glass:
+      return 'glass'
+    default:
+      return 'concrete'
+  }
+}
 
 /**
  * The tones more than one building uses.

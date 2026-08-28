@@ -184,6 +184,17 @@ interface DeagleState extends MagState {
   /** What the shot struck: 0 miss, 1 surface, 2 flesh (an onHit target) —
    * keys the local impact burst. */
   shotHit: number
+  /** …and WHICH entity (-1 none) — the shooter's HUD watches it for the kill
+   *  confirm, since the hit op is fire-and-forget and nothing answers it. */
+  shotRef: number
+  /** …its surface tag ('' none), the hit normal, and whether the struck body
+   *  was fixed — the render impact/decal read all three (kit ShotResult). */
+  shotSurface: string
+  shotNormal: V3
+  shotStill: boolean
+  /** The cone the NEXT shot would wear (rad), republished every tick — the
+   *  honest crosshair reads it. Purely derived; never an rng draw. */
+  spread: number
   /** Flashlight latch (F). A physical switch on the gun: OFF at spawn, and
    *  it persists through stow/drop like the mag — a tossed lit gun keeps
    *  lighting the alley it lands in. */
@@ -258,6 +269,10 @@ export default defineEntity({
     // rig sees an un-aimed carry and poses one: measured before this, the
     // point-shoot was a weapon at the waist under a torso doing nothing at all.
     pointFlag: WeaponFlags.POINT,
+    // …and which action id IS the shot (same shape as reloadFlag): the rig's
+    // recoil and the remote-shot scanner key on this replicated edge, so a
+    // teammate's gun kicks — and their reload stops drawing a tracer.
+    fireAction: ACTION_FIRE,
     // How much of the shot the BODY wears: a heavy .50AE — the reference the rig's recoil tables were measured off.
     recoilAbsorb: 1,
     // Primary hand: seated a touch lower + further to the RIGHT on the grip so
@@ -355,6 +370,11 @@ export default defineEntity({
     shotFrom: [0, 0, 0],
     shotTo: [0, 0, 0],
     shotHit: 0,
+    shotRef: -1,
+    shotSurface: '',
+    shotNormal: [0, 0, 0],
+    shotStill: false,
+    spread: 0,
     mag: MAG.size,
     magSize: MAG.size, // static, but the HUD contract reads it generically
     reload: 0,
@@ -433,6 +453,15 @@ export default defineEntity({
     if (st.hipW < 1e-4) st.hipW = 0
     else if (st.hipW > 1 - 1e-4) st.hipW = 1
 
+    // Spread the NEXT shot would wear: aimed = TRUE (cone 0, no rng — the
+    // golden's promise), hip = the cone, real movement blooms both. Computed
+    // every tick rather than on the fire edge because it is also the
+    // crosshair — the HUD blooms with the real deterministic cone instead of
+    // a decorative constant. No draw happens here; rng stays inside fireShot.
+    const hs = Math.sqrt(w.vel[0] * w.vel[0] + w.vel[2] * w.vel[2])
+    const bloom = hs > 0.5 ? hs * MOVE_BLOOM : 0
+    st.spread = (st.aimW > 0.5 ? 0 : HIP_SPREAD) + bloom * (st.aimW > 0.5 ? 0.3 : 1)
+
     const base = pinPose(w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, st.hipW, st.recoil, ctx.tick, reloadWeight(st.reload, st.reloadLen))
     let gunPos = base.pos
     let gunRot = base.rot
@@ -465,20 +494,17 @@ export default defineEntity({
         st.fireCooldown = FIRE_COOLDOWN_TICKS
         st.recoil = Math.min(st.recoil + RECOIL_KICK, 1)
         st.mag--
-        // Spread this shot wears: aimed = TRUE (cone 0, no rng —
-        // the golden's promise), hip = the cone, real movement blooms both.
-        const hs = Math.sqrt(w.vel[0] * w.vel[0] + w.vel[2] * w.vel[2])
-        const bloom = hs > 0.5 ? hs * MOVE_BLOOM : 0
-        const cone = (st.aimW > 0.5 ? 0 : HIP_SPREAD) + bloom * (st.aimW > 0.5 ? 0.3 : 1)
         const muzzle = vAdd(gunPos, qRotate(gunRot, MUZZLE))
         // The shot itself (kit.fireShot): aim-true convergence, falloff,
         // and the routing split — sequenced hit op for onHit targets (their
         // authority reacts, schizo ADR 0014), direct impulse for plain dynamics.
+        // The cone is the one published above — the shot and the crosshair
+        // cannot disagree.
         const res = fireShot(ctx, w, muzzle, {
           range: FIRE_RANGE,
           damage: FIRE_DAMAGE,
           impulse: FIRE_IMPULSE,
-          cone,
+          cone: st.spread,
           kind: 'bullet',
           ...FALLOFF,
         })
@@ -486,6 +512,10 @@ export default defineEntity({
         st.shotFrom = res.from
         st.shotTo = res.to
         st.shotHit = res.hit
+        st.shotRef = res.ref
+        st.shotSurface = res.surface ?? ''
+        st.shotNormal = res.normal
+        st.shotStill = res.still
         // The shot rides the anim-intent ONE-SHOT lane (never a new stream):
         // remote replicas see the seq edge and derive flash/tracer from the
         // gun pose they already have. A flags bit was rejected — a 1-tick bit

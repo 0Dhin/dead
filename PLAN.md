@@ -467,16 +467,22 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       death. Content-only when picked up (audio beside the entity folder),
       and it needs ears on real speakers, not a headless pass.
 - [ ] **Combat feel, in the doc's own order** — real gun recordings first
-      (content-only, ranked the single biggest available win), then muzzle
-      light + shell casings + slide cycling, then hitmarker/kill confirm +
-      honest crosshair bloom, then decals + surface-kind impacts, then weapon
-      inertia + a rifle recoil pattern. **Manual reload is done** — what is
-      left of it is REAL SOUNDS, the muzzle light, casings, the hitmarker, the
-      honest bloom and the decals. The off-hand magazine fetch and the slide
-      both landed with [ADR 0058](docs/decisions/0058-a-reload-is-the-window-a-clip-fits-through.md),
-      and so did a measured multi-joint recoil — what is still owed on THAT is a
-      learnable rifle recoil PATTERN, which is nearly free because ours is
-      deterministic by construction. → [docs/combat-feel.md](docs/combat-feel.md)
+      (content-only, ranked the single biggest available win); code-side, the
+      list is now DONE through item 5. **Landed so far:** manual reload + off-hand
+      fetch + slide cycling + multi-joint recoil ([ADR 0058](docs/decisions/0058-a-reload-is-the-window-a-clip-fits-through.md));
+      the shot-declaration seam — per-weapon camera kick + FOV punch + muzzle
+      light + rumble (`ViewDef.shot`), the hitmarker + kill confirm, and the
+      honest crosshair bloom ([ADR 0066](docs/decisions/0066-a-weapon-declares-its-own-shot.md));
+      surface-keyed impacts + bullet holes + ejected brass, with scenery
+      tagging itself by TONE ([ADR 0067](docs/decisions/0067-a-bullet-leaves-a-mark.md));
+      the rifle's learnable recoil pattern on the CAMERA (`kick.pattern` —
+      sim-side would make the crosshair lie) and first-person viewmodel sway
+      (`VM_*`) — ADR 0066's addendum. **Most of 0066/0067 is unwatched** —
+      the muzzle-light stall was caught live and fixed (ADR 0011's dimmer
+      rule); every other number is a reasoned first pass awaiting the studio
+      loop. Still open code-side: viewmodel FOV/depth scale (the FP
+      wall-clip pair), a muzzle smoke wisp, a glass shatter kind.
+      → [docs/combat-feel.md](docs/combat-feel.md)
 - [x] **An elbow POLE for `solveTwoBone`** — DONE, `swivel`, and done TWICE:
       the first one rotated about bone-space Y, which is not a pole and only
       worked on limbs that happen to lie near Y. It is Rodrigues about the
@@ -518,12 +524,13 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [ ] **The point-shoot lean may be too much at speed.** `POINT_LEAN` 0.13 reads
       as commitment standing; hip-firing on the move has not been watched in
       motion. → `rig/tuning.ts`
-- [ ] **A teammate's gun does not kick.** The recoil reads the holder's own
-      `shotTick`; the reload and the moving parts both ride replicated lanes and
-      do not have this problem. Symmetric with `WieldSpec.reloadFlag` — a
-      `fireAction` the rig edge-detects on the action lane. Parked with
-      multiplayer, since it cannot be watched until that is.
-      → [ADR 0058](docs/decisions/0058-a-reload-is-the-window-a-clip-fits-through.md)
+- [x] **A teammate's gun does not kick** — DONE, exactly the named fix:
+      `WieldSpec.fireAction`, edge-detected on the replicated action lane by
+      the rig (holder timing bit-identical — the goldens never moved). Also
+      fixed the remote scanner treating a reload announce as a shot. Cannot be
+      WATCHED until multiplayer un-parks; the mechanism is pinned by
+      `site/test/shot-feedback.test.ts`.
+      → [ADR 0066](docs/decisions/0066-a-weapon-declares-its-own-shot.md)
 - [ ] **Every hand on every weapon is the same four numbers.** `HAND_PISTOL`
       poses lead and support alike on both guns; a magwell grip, a forend grip
       and a pistol's support wrap are three different hands.

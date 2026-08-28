@@ -39,6 +39,8 @@ import {
   LAND_COMPRESS, LAND_RECOVER, LAND_HAND_SEV, LAND_HAND_FWD, LAND_HAND_SIDE, SOFT_VY, HARD_VY, landAbsorb,
   ARM_MIN_D, MIDLINE_HAND, MIDLINE_HAND_MOUNTED,
   MOUNT_LAG_EASE, MOUNT_LAG_GAIN, MOUNT_LAG_MAX, MOUNT_MIN_W, MOUNT_SPRING, MOUNT_DAMP,
+  VM_LAG_EASE, VM_LAG_YAW, VM_LAG_PITCH, VM_LAG_MAX, VM_ROT_LAG, VM_ROT_MAX,
+  VM_PITCH_RATE_MAX, VM_BOB_WALK, VM_BOB_IDLE, VM_BOB_RATE, VM_BOB_RATE_SPEED, VM_AIM_CALM,
   MOUNT_OVERSHOOT_MAX, MOUNT_FOLLOW_MAX, RELOAD_BLEND_EASE, RELOAD_RETURN_EASE, PALM_PIVOT_OFFSET,
   FLINCH_TIME, GLANCE_TIME, STAGGER_POSE_IN, STAGGER_POSE_OUT, TONE_EASE, TONE_EPS,
   GRIP_ROLL_MIN_MOUNTED, GRIP_WRIST_MAX, RECOIL_TIME,
@@ -1393,13 +1395,64 @@ export class RigRenderer {
       if (pathLead < -Math.PI) pathLead += Math.PI * 2
     }
 
-    // Recoil: a new shot (shotTick edge) on the wielded weapon kicks a brief
-    // upper-body reaction that recovers. Holder-view — the shot tick is the
-    // wielder's LOCAL script state (remote replicas see the steady gun).
+    // Recoil: a new shot on the wielded weapon kicks a brief upper-body
+    // reaction that recovers. A gun that names its fire action
+    // (WieldSpec.fireAction) is read off the REPLICATED action seq lane, so a
+    // teammate's gun kicks their body too; the holder sees identical timing
+    // (triggerAnim lands the same sim tick shotTick does). The script-state
+    // fallback below is the old holder-only read, kept for guns that don't.
     const wieldedGun = this.wieldedByOwner.get(ent.owner)
-    const shotTick = weaponStateOf(wieldedGun).shotTick ?? 0
-    if (shotTick > inst.recoilSeen) inst.recoilT = 0
-    inst.recoilSeen = shotTick
+    const fireAction = wieldedGun?.def.wieldable?.fireAction
+    if (wieldedGun && fireAction !== undefined) {
+      const seq = wieldedGun.animActionSeq
+      if (inst.recoilGunId !== wieldedGun.id || inst.recoilSeqSeen < 0) {
+        // First sighting of THIS gun (join, swap): record, never replay.
+        inst.recoilGunId = wieldedGun.id
+        inst.recoilSeqSeen = seq
+      } else if (seq !== inst.recoilSeqSeen) {
+        // One value rides one bump — a reload announce must not kick.
+        if (wieldedGun.animAction === fireAction) inst.recoilT = 0
+        inst.recoilSeqSeen = seq
+      }
+    } else {
+      inst.recoilGunId = -1
+      inst.recoilSeqSeen = -1
+      const shotTick = weaponStateOf(wieldedGun).shotTick ?? 0
+      if (shotTick > inst.recoilSeen) inst.recoilT = 0
+      inst.recoilSeen = shotTick
+    }
+
+    // First-person viewmodel sway (VM_* in rig/tuning.ts): computed ONCE here
+    // — `viewmodelWeapon` runs twice a frame (lead + support passes) and an
+    // ease there would double-integrate. Camera-space offsets, read-only
+    // after; only the pawn the camera is inside pays for it. Lag signs are a
+    // feel call (drift-roll precedent) — confirm live.
+    if (this.fp?.entity === ent.id) {
+      const vs = inst.vmSway
+      let pitchRate = dt > 0 ? (ent.aimPitch - vs.prevPitch) / dt : 0
+      // Stale-frame guard: entering FP after a while divides an old delta by
+      // one frame's dt — clamp instead of spiking the gun across the screen.
+      if (pitchRate > VM_PITCH_RATE_MAX) pitchRate = VM_PITCH_RATE_MAX
+      else if (pitchRate < -VM_PITCH_RATE_MAX) pitchRate = -VM_PITCH_RATE_MAX
+      vs.prevPitch = ent.aimPitch
+      vs.lagYaw = ease(vs.lagYaw, inst.yawRate, dt, VM_LAG_EASE)
+      vs.lagPitch = ease(vs.lagPitch, pitchRate, dt, VM_LAG_EASE)
+      const calm = 1 - VM_AIM_CALM * inst.aimBlend
+      vs.clock += dt * (VM_BOB_RATE + Math.min(speed, 11) * VM_BOB_RATE_SPEED)
+      const amp = (VM_BOB_IDLE + Math.min(1, speed / 7) * VM_BOB_WALK) * calm
+      const lagX = Math.max(-VM_LAG_MAX, Math.min(VM_LAG_MAX, -vs.lagYaw * VM_LAG_YAW)) * calm
+      const lagY = Math.max(-VM_LAG_MAX, Math.min(VM_LAG_MAX, -vs.lagPitch * VM_LAG_PITCH)) * calm
+      vs.x = lagX + Math.sin(vs.clock) * amp
+      vs.y = lagY + Math.sin(vs.clock * 2) * amp * 0.6
+      vs.rotYaw = Math.max(-VM_ROT_MAX, Math.min(VM_ROT_MAX, -vs.lagYaw * VM_ROT_LAG)) * calm
+      vs.rotPitch = Math.max(-VM_ROT_MAX, Math.min(VM_ROT_MAX, -vs.lagPitch * VM_ROT_LAG)) * calm
+    } else if (inst.vmSway.x !== 0 || inst.vmSway.y !== 0) {
+      // Out of FP: zero the result so a later re-entry starts from rest
+      // (state eases from live rates; the RESULT must not be stale).
+      inst.vmSway.x = inst.vmSway.y = inst.vmSway.rotYaw = inst.vmSway.rotPitch = 0
+      inst.vmSway.lagYaw = inst.vmSway.lagPitch = 0
+      inst.vmSway.prevPitch = ent.aimPitch
+    }
     if (inst.recoilT >= 0) {
       inst.recoilT += dt / RECOIL_TIME
       if (inst.recoilT >= 1) inst.recoilT = -1
@@ -2190,12 +2243,22 @@ export class RigRenderer {
     const a = inst.aimBlend
     const to = vm.aimPos ?? vm.pos
     // Camera space → world: the eye, plus the offset turned by the camera.
+    // The sway offsets ride camera space too — computed once per frame in the
+    // driver (see the VM_* block), so this stays idempotent across the lead
+    // and support passes.
+    const vs = inst.vmSway
     this.ctx.vMount.set(
-      vm.pos[0] + (to[0] - vm.pos[0]) * a,
-      vm.pos[1] + (to[1] - vm.pos[1]) * a,
+      vm.pos[0] + (to[0] - vm.pos[0]) * a + vs.x,
+      vm.pos[1] + (to[1] - vm.pos[1]) * a + vs.y,
       vm.pos[2] + (to[2] - vm.pos[2]) * a,
     )
     this.ctx.qMount.set(fp.quat[0], fp.quat[1], fp.quat[2], fp.quat[3])
+    if (vs.rotYaw !== 0 || vs.rotPitch !== 0) {
+      // Small-angle quat (<0.1 rad by the caps): the gun turns a touch into
+      // the lag, which is most of what "the gun has mass" reads as.
+      this.ctx.qC.set(vs.rotPitch * 0.5, vs.rotYaw * 0.5, 0, 1).normalize()
+      this.ctx.qMount.multiply(this.ctx.qC)
+    }
     this.ctx.vMount.applyQuaternion(this.ctx.qMount)
     this.ctx.vMount.x += fp.pos[0]
     this.ctx.vMount.y += fp.pos[1]

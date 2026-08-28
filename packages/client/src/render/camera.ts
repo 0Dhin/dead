@@ -214,6 +214,11 @@ const DIP_ZETA = 0.45 // …damping ratio (<1 → a slight overshoot back up = a
 const SHAKE_AMOUNT = 0.04 // camera shake magnitude at full severity (m) — subtle thud
 const SHAKE_DECAY = 11 // 1/s shake envelope decay (a quick settle)
 const LAUNCH_VY = 3 // vy that counts as a launch (punch trigger)
+// Ceiling on accumulated per-shot punches (deg). Full-auto reaches an
+// equilibrium of kick-rate/FOV_PUNCH_OUT — ~4.7° for a 1.5°-per-shot rifle —
+// which reads as sustained-fire intensity; the cap only exists so a burst of
+// overlapping heavy shots cannot fish-eye the picture.
+const FIRE_PUNCH_MAX = 8
 
 // --- Vehicle "juice" (createApp feeds these while driving; the on-foot juice
 // is skipped there). A speed-scaled FOV widen reads as pace; a drift-lean roll
@@ -278,6 +283,15 @@ export class CameraJuice {
       offY: this.dipPos + right[1] * sx + up[1] * sy,
       offZ: right[2] * sx + up[2] * sy,
     }
+  }
+
+  /** A per-shot FOV punch (deg, from the weapon's ShotSpec.kick.fov): rides
+   *  the same fast-in/slow-out spring as the jump punch, so a shot flinches
+   *  the frame without ever moving the crosshair (aim is orientation-based).
+   *  Additive — full-auto stacks toward an equilibrium that reads as
+   *  sustained fire — and capped so it cannot fish-eye. */
+  firePunch(deg: number): void {
+    this.punch = Math.min(this.punch + deg, FIRE_PUNCH_MAX)
   }
 
   /** FOV widen for a driven vehicle — the sprint-widen shape keyed on vehicle

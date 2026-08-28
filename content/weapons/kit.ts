@@ -226,6 +226,21 @@ export interface ShotResult {
   to: V3
   /** 0 miss, 1 surface, 2 flesh — feeds the weapon's shotHit state. */
   hit: 0 | 1 | 2
+  /** Entity the shot struck, or -1 — feeds the weapon's shotRef state, which
+   *  is how the shooter's own HUD can later notice the target died (the hit
+   *  op is fire-and-forget; nothing ever answers it). */
+  ref: number
+  /** The struck part's surface tag ('tarmac' / 'concrete' / 'metal' / 'wood',
+   *  schizo ADR 0021) or undefined — keys the render impact (sparks vs chips
+   *  vs dust) and the decal tint. */
+  surface?: string
+  /** Surface normal at the hit (unit; [0,0,0] on a miss) — a bullet hole lies
+   *  on the surface it is in, not on world +Y. */
+  normal: V3
+  /** True when the struck body cannot move (fixed scenery/ground) — the only
+   *  hits a world-space decal may mark; one laid on a crate would hang in the
+   *  air the moment the crate moved. */
+  still: boolean
 }
 
 /**
@@ -260,7 +275,7 @@ export const fireShot = (ctx: Ctx, w: WielderCtx, muzzle: V3, spec: FireSpec): S
     dir = vNorm(vAdd(dir, vAdd(vScale(u, dCos(theta) * r), vScale(v, dSin(theta) * r))))
   }
   const hit = ctx.raycast(vAdd(muzzle, vScale(dir, 0.02)), dir, spec.range, rayOpts)
-  if (!hit) return { from: muzzle, to: vAdd(muzzle, vScale(dir, spec.range)), hit: 0 }
+  if (!hit) return { from: muzzle, to: vAdd(muzzle, vScale(dir, spec.range)), hit: 0, ref: -1, normal: [0, 0, 0], still: false }
   if (hit.body.hittable()) {
     // Falloff shaves the sequenced damage only — the physics impulse is the
     // round's momentum, which these ranges don't meaningfully spend.
@@ -274,8 +289,9 @@ export const fireShot = (ctx: Ctx, w: WielderCtx, muzzle: V3, spec: FireSpec): S
       kind: spec.kind,
       source: w.wielder,
     })
-    return { from: muzzle, to: hit.point, hit: 2 }
+    return { from: muzzle, to: hit.point, hit: 2, ref: hit.ref.entityId, surface: hit.surface, normal: hit.normal, still: false }
   }
-  if (hit.body.isDynamic()) hit.body.applyImpulseAt(vScale(dir, spec.impulse), hit.point)
-  return { from: muzzle, to: hit.point, hit: 1 }
+  const dynamic = hit.body.isDynamic()
+  if (dynamic) hit.body.applyImpulseAt(vScale(dir, spec.impulse), hit.point)
+  return { from: muzzle, to: hit.point, hit: 1, ref: hit.ref.entityId, surface: hit.surface, normal: hit.normal, still: !dynamic }
 }

@@ -148,6 +148,17 @@ interface RifleState extends MagState {
   shotFrom: V3
   shotTo: V3
   shotHit: number
+  /** Which entity the shot struck, -1 none — the kill-confirm watch
+   *  (deagle has the why). */
+  shotRef: number
+  /** …its surface tag ('' none), the hit normal, and whether the struck body
+   *  was fixed — the render impact/decal read all three (kit ShotResult). */
+  shotSurface: string
+  shotNormal: V3
+  shotStill: boolean
+  /** The cone the NEXT shot would wear (rad), republished every tick for the
+   *  honest crosshair. Derived only; never an rng draw. */
+  spread: number
   /** Flashlight latch (F) — OFF at spawn, persists through stow/drop like
    *  the mag (the deagle has the full why). */
   light: boolean
@@ -212,6 +223,9 @@ export default defineEntity({
     // rig sees an un-aimed carry and poses one: measured before this, the
     // point-shoot was a weapon at the waist under a torso doing nothing at all.
     pointFlag: WeaponFlags.POINT,
+    // Which action id IS the shot (deagle precedent): the rig recoil and the
+    // remote-shot scanner key on this replicated edge.
+    fireAction: ACTION_FIRE,
     // How much of the shot the BODY wears: a braced long gun eats more of its own round than a hand does — and this one
     // fires every six ticks, so the envelope is always re-triggering: at a
     // pistol's amplitude the arms would sit folded at full absorb for as long as
@@ -306,6 +320,11 @@ export default defineEntity({
     shotFrom: [0, 0, 0],
     shotTo: [0, 0, 0],
     shotHit: 0,
+    shotRef: -1,
+    shotSurface: '',
+    shotNormal: [0, 0, 0],
+    shotStill: false,
+    spread: 0,
     mag: MAG.size,
     magSize: MAG.size, // static, but the HUD contract reads it generically
     reload: 0,
@@ -373,6 +392,19 @@ export default defineEntity({
     if (st.hipW < 1e-4) st.hipW = 0
     else if (st.hipW > 1 - 1e-4) st.hipW = 1
 
+    // Spread the NEXT shot would wear: aimed near-true, hip loose, movement
+    // blooms, and the CLIMB — sustained fire wears the recoil as extra cone.
+    // Republished every tick (deagle precedent) so the crosshair blooms with
+    // the real deterministic cone and visibly settles as the recoil decays.
+    // One function for the tick's readout and the shot itself, because the
+    // fire edge samples it AFTER its own kick lands. No rng drawn here.
+    const hs = Math.sqrt(w.vel[0] * w.vel[0] + w.vel[1] * w.vel[1] + w.vel[2] * w.vel[2])
+    const bloom = hs > 0.5 ? hs * MOVE_BLOOM : 0
+    const aimed = st.aimW > 0.5
+    const spreadAt = (recoil: number): number =>
+      (aimed ? AIM_SPREAD : HIP_SPREAD) + bloom * (aimed ? 0.35 : 1) + recoil * 0.012
+    st.spread = spreadAt(st.recoil)
+
     const base = pinPose(w.bodyPos, w.yaw, w.look, w.crouched, st.aimW, st.hipW, st.recoil, ctx.tick, reloadWeight(st.reload, st.reloadLen))
     let pos = base.pos
     let rot = base.rot
@@ -398,15 +430,10 @@ export default defineEntity({
         st.fireCooldown = FIRE_COOLDOWN_TICKS
         st.recoil = Math.min(st.recoil + RECOIL_KICK, RECOIL_MAX)
         st.mag--
-        // Spread: aimed near-true, hip loose, movement blooms, and the
-        // CLIMB — sustained fire wears the recoil as extra cone. Never
-        // exactly 0, so full-auto always draws rng (rifle-owned feel; the
-        // deagle owns the true-zero aimed promise).
-        const hs = Math.sqrt(w.vel[0] * w.vel[0] + w.vel[1] * w.vel[1] + w.vel[2] * w.vel[2])
-        const bloom = hs > 0.5 ? hs * MOVE_BLOOM : 0
-        const aimed = st.aimW > 0.5
-        const cone =
-          (aimed ? AIM_SPREAD : HIP_SPREAD) + bloom * (aimed ? 0.35 : 1) + st.recoil * 0.012
+        // Never exactly 0, so full-auto always draws rng (rifle-owned feel;
+        // the deagle owns the true-zero aimed promise). Sampled after the
+        // kick above, so this round wears its own recoil.
+        const cone = spreadAt(st.recoil)
         const muzzle = vAdd(pos, qRotate(rot, MUZZLE))
         const res = fireShot(ctx, w, muzzle, {
           range: FIRE_RANGE,
@@ -420,6 +447,10 @@ export default defineEntity({
         st.shotFrom = res.from
         st.shotTo = res.to
         st.shotHit = res.hit
+        st.shotRef = res.ref
+        st.shotSurface = res.surface ?? ''
+        st.shotNormal = res.normal
+        st.shotStill = res.still
         ctx.triggerAnim(ACTION_FIRE)
         if (st.mag === 0) startReload(ctx, st, MAG, true)
       }

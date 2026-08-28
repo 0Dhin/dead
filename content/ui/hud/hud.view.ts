@@ -50,7 +50,7 @@ import {
 import { hudScaleAt, uiScale } from '../layout/scale.view'
 import { settings } from '../settings/store.view'
 import { buildSettings, type Category } from '../settings/schema.view'
-import { crossRev, paintCrosshair } from './crosshair.view'
+import { crossRev, gunSpreadPx, paintCrosshair, DealtMarker } from './crosshair.view'
 /**
  * What the interact key DOES to the thing under the reticle, in dead's voice.
  *
@@ -162,6 +162,9 @@ export class ColdLightHud implements Hud {
   private surface: UiSurface | null = null
   private controlsRef: HudControls | null = null
   private damage: DamageWash | null = null
+  // The dealing-side marker's clock — pulsed off HudState.dealt, painted by
+  // the crosshair panel (the DamageWash shape, on the other side of the gun).
+  private dealt = new DealtMarker()
   private menu: MenuShell | null = null
   private specs: readonly SettingSpec[] = []
 
@@ -709,6 +712,8 @@ export class ColdLightHud implements Hud {
       // warnings about the same thing, and the noisier one wins.
       dmg.update(state.dt, settings.damageWash() && !menuOpen)
     }
+    if (state.dealt !== null) this.dealt.pulse(state.dealt)
+    this.dealt.update(state.dt)
 
     // --- facts for HOME
     this.facts = {
@@ -801,6 +806,9 @@ export class ColdLightHud implements Hud {
         // repeating one spec four times over there.
         state: verb ? 'interact' : state.cursor,
         promptKey: verb ? `${map.glyph('interact', device)}  ${verb}` : '',
+        // Armed: the brackets ARE the weapon's live cone (already quantized).
+        spreadPx: state.spread !== null ? gunSpreadPx(state.spread) : 0,
+        dealt: this.dealt.tick,
       }
       this.crosshair.paint(
         crossRev(cross) * 31 + (tick ? Math.round(tick.alpha * 20) * 9 + tick.octant : 0),
