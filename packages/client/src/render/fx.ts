@@ -52,14 +52,15 @@ const WISP_RISE = 0.35 // m/s of buoyant drift
 const BURST_ALPHA_CUTOFF = 0.02
 
 // --- Impact bursts: a pooled particle puff + a positional
-// thud at the hit point. Kind by what the ray struck: 'flesh' (a small red
-// burst: the LIGHT BLOOD call), and the rest keyed off the part's surface tag
-// (schizo ADR 0021, via surfaceImpactKind) — 'metal' sparks, 'wood' chips,
-// 'concrete' pale grit, 'dust' the tan catch-all for dirt and the untagged.
+// thud at the hit point. Kind by what the ray struck: 'flesh' (the chunky
+// core of a hit — BloodFX layers the spray, mist and splats over it, ADR
+// 0070), and the rest keyed off the part's surface tag (schizo ADR 0021, via
+// surfaceImpactKind) — 'metal' sparks, 'wood' chips, 'concrete' pale grit,
+// 'dust' the tan catch-all for dirt and the untagged.
 const IMPACT_PARTICLES = 12
 // BotW-style puffs: dust/concrete are soft clouds that bloom out, hang
 // (slight buoyancy + drag), and fade; flesh stays small, quick, and dark —
-// the combat ledger's LIGHT-blood rule outranks style; metal is a handful of
+// it is the wound's core, and the volume rides BloodFX; metal is a handful of
 // tiny fast HDR sparks that die young (the one kind that must BLOOM); wood
 // throws heavier chips that drop.
 const IMPACT_LIFE: Record<ImpactKind, number> = { flesh: 0.32, dust: 0.7, concrete: 0.5, metal: 0.22, wood: 0.45, glass: 0.3 }

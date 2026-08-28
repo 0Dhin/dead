@@ -5,7 +5,28 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-27 (latest, branch `dhin`).** **A bullet finds the part it hit** —
+**2026-08-28 (latest, branch `dhin`).** **A flesh hit bleeds onto the world**
+— [ADR 0070](docs/decisions/0070-a-flesh-hit-bleeds-onto-the-world.md). The
+LIGHT-blood call is repealed. A wound is four layers now — entry spray, the
+exit cone, a hanging mist, and splats that land on their own flight time on
+the wall behind, the floor under, and as a pool under the corpse. Three draw
+calls, constant at any volume: the airborne half is ballistics in the vertex
+shader, the decals dry in-shader off a birth attribute. Pools ride the
+replicated DEAD flag, so replicas pool for free. Pinned by
+`packages/client/test/blood.test.ts`; render-only, CONTENT stamp unmoved.
+
+**UNWATCHED, and that is the whole caveat** — every number in `blood.ts` is a
+first guess and gore is 100 % feel; headless GPU cannot judge it. The review
+pass caught what tests could: probes must EXCLUDE the struck body (a corpse's
+doll parts go solid, so the pool probe was hitting its own pelvis and no
+zombie would ever have pooled). What it cannot catch is whether any of it
+looks good. Follow-ups named in the ADR: a `ShotSpec.bleed` weight, blood ON
+the body via the tone lanes, a quality tier, and the splatmap RT if sieges
+ever recycle wet stains.
+
+---
+
+**2026-08-27 (branch `dhin`).** **A bullet finds the part it hit** —
 [ADR 0069](docs/decisions/0069-a-bullet-finds-the-part-it-hit.md). The
 reaction machinery was already per-part (dips, clutch, buckle, ledger); the
 ADDRESS was a T-pose rectangle map of the capsule. Now the bullet segment is

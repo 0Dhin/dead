@@ -44,6 +44,7 @@ import { GOV_HI_MS, GOV_LO_MS, governorStep, mkGovernor } from './render/governo
 import { RigRenderer, type FirstPersonView } from './render/rig'
 import { ShotFX, ConfirmFX, FootstepFX, GroanFX, surfaceImpactKind } from './render/fx'
 import { BulletHoles, CasingFX } from './render/impacts'
+import { BloodFX } from './render/blood'
 import { pawnStateOf, weaponStateOf, wieldedWeaponOf } from './pawn-state'
 import type { OnlineGame } from './net/session'
 import { LocalAuthority, RemoteAuthority, type Authority } from './net/authority'
@@ -363,6 +364,28 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // brass on the floor. Fed from the same two shot feeds as fx.
   const holes = new BulletHoles(view.scene)
   const casings = new CasingFX(view.scene)
+  // Blood (ADR 0070): spray/mist from flesh hits, probe-scheduled splats on
+  // still surfaces, pools under corpses. This wrapper is where the holes rule
+  // lives — pawns and movers answer null, so blood only ever marks the world.
+  //
+  // `exclude` is the body the blood came out of, and it is required, not an
+  // optimisation: every probe starts on that body's own surface, and a
+  // ragdolling corpse's doll parts go SOLID for three seconds after death, so
+  // without it a centre-mass hit probes the target and gets refused.
+  const blood = new BloodFX(view.scene, (origin, dir, maxDist, exclude) => {
+    const h = world.raycast(origin, dir, maxDist, playerId ?? -1, undefined, { excludeSensors: true, exclude })
+    if (!h || h.body.hittable() || h.body.isDynamic()) return null
+    // A probe that began INSIDE a static collider comes back at distance 0
+    // with a zero normal (Rapier's `solid` cast). Taking it would lay a
+    // face-up splat inside the wall, on no delay — refuse it instead.
+    if (h.distance <= 1e-4) return null
+    return { point: h.point, normal: h.normal }
+  })
+  // Pools wait for the corpse to SETTLE: the DEAD edge fires mid-collapse, and
+  // a pool laid then sits under where the body stood, not where it lies.
+  const deadSeen = new Map<number, boolean>()
+  const poolQueue: Array<{ id: number; at: number }> = []
+  const POOL_DELAY_MS = 1400
   const confirms = new ConfirmFX(audio.listener)
   for (const v of Object.values(views)) {
     if (v.shot?.confirm?.src) confirms.preload(v.shot.confirm.src)
@@ -890,6 +913,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     models,
     audio,
     fx,
+    // Beside `fx` for the same reason, and it earns its place twice over:
+    // ADR 0070's numbers are all first-pass and gore can only be judged live,
+    // so `__schizo.blood.wound([x,y,z], [dx,dy,dz])` is the tuning loop.
+    blood,
   }
 
   // --- Frame loop. Local mode steps here; online mode steps in the session.
@@ -1244,6 +1271,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         // on a hit the sim marked still — a decal on a mover would float.
         const kind = shot.shotHit === 2 ? 'flesh' : surfaceImpactKind(shot.shotSurface || undefined)
         fx.impact(shot.shotTo, [bx / bl, by / bl, bz / bl], kind)
+        // The bleed rides the burst, off the authoritative ray: exact point,
+        // exact travel direction, and the struck entity for the probes.
+        if (kind === 'flesh') blood.wound(shot.shotTo, [-bx / bl, -by / bl, -bz / bl], shot.shotRef)
         if (shot.shotHit === 1 && shot.shotStill && shot.shotNormal) {
           holes.add(shot.shotTo, shot.shotNormal, kind, shotSpec?.hole?.size ?? 1)
         }
@@ -1377,15 +1407,42 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         if (hit) {
           const kind = hit.body.hittable() ? 'flesh' : surfaceImpactKind(hit.surface)
           fx.impact(hit.point, vScale(dir, -1), kind)
+          // Derived bleed — the probe hit is this replica's best guess, which
+          // is exactly as good as its burst and hole already are.
+          if (kind === 'flesh') blood.wound(hit.point, dir, hit.ref.entityId)
           if (!hit.body.hittable() && !hit.body.isDynamic()) holes.add(hit.point, hit.normal, kind, rSpec?.hole?.size ?? 1)
         }
         if (rSpec?.casing) ejectCasing(ent, rSpec.casing.size ?? 1)
         break
       }
     }
+    // --- Death pools: the DEAD flag is replicated (ADR 0040), so every
+    // client sees every corpse — pools work on replicas with zero wire data.
+    // First sighting records without pooling (a join must not carpet the map
+    // under every corpse that predates it).
+    for (const id of deadSeen.keys()) {
+      if (!world.entities.has(id)) deadSeen.delete(id)
+    }
+    for (const ent of world.entities.values()) {
+      if (!ent.partIds.has('pelvis')) continue // only doll-bodied things bleed out
+      const dead = (ent.animFlags & AnimFlags.DEAD) !== 0
+      const prev = deadSeen.get(ent.id)
+      deadSeen.set(ent.id, dead)
+      if (prev === false && dead) poolQueue.push({ id: ent.id, at: now + POOL_DELAY_MS })
+    }
+    for (let i = poolQueue.length - 1; i >= 0; i--) {
+      if (now < poolQueue[i].at) continue
+      const ent = world.entities.get(poolQueue[i].id)
+      poolQueue.splice(i, 1)
+      // The pool goes under the PELVIS as it lies now, not where death struck
+      // — and the corpse excludes itself, or the probe hits its own pelvis.
+      const pb = ent ? world.bodies.get(ent.partIds.get('pelvis') ?? -1) : undefined
+      if (pb && ent) blood.death(pb.currPos, ent.id)
+    }
     fx.frame(dt)
     holes.frame(dt)
     casings.frame(dt)
+    blood.frame(dt)
 
     // --- Camera focus: pawn eye or the driven vehicle's hull.
     let focusEntity = playerId ?? -1

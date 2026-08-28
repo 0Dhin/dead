@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { cameraFar, cameraNear, linearDepth, smoothstep, viewportLinearDepth } from 'three/tsl'
+import { cameraFar, cameraNear, linearDepth, oneMinus, pow, smoothstep, uv, viewportLinearDepth } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 
 /**
@@ -72,6 +72,25 @@ export function puffTexture(): THREE.DataTexture {
 }
 
 /**
+ * The soft radial disc, per FRAGMENT: 1 at the quad's centre, 0 at its
+ * inscribed edge, so a billboard is a disc and its corners are always empty.
+ *
+ * The same argument as the ideal named in this file's header, and the reason
+ * `content/world/dust.view.ts` reaches for it: evaluated in the shader there
+ * is no sampling grid to lose the shape to — exact at 1 px and at 200 px —
+ * where a mipmapped texture flattens to a uniform value at the sizes a mote or
+ * a blood drop is actually drawn. Costs a few ALU ops instead of a fetch.
+ *
+ * `falloff` is the exponent: higher is a tighter core. Only materials that can
+ * take a node can use this; the plain `SpriteMaterial` paths still need
+ * `puffTexture()` above.
+ */
+export function radialAlpha(falloff: number): Node<'float'> {
+  const r = uv().sub(0.5).length().mul(2)
+  return pow(oneMinus(r.saturate()), falloff)
+}
+
+/**
  * The depth-soft particle fade: 0 where this fragment sits on the opaque scene
  * behind it, rising to 1 once it is `metres` in front of it. Multiply into a
  * particle's `opacityNode` and a billboard melts into the floor instead of
@@ -94,6 +113,18 @@ export function softParticleFade(metres: number): Node<'float'> {
 
 const smooth01 = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t))
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x)
+
+/**
+ * Linear-space rgb of an sRGB hex — what a `THREE.Color` material would have
+ * uploaded, so a per-instance `aTint` attribute reads identically to a plain
+ * `material.color`. Every decal layer in the renderer needs it (skids, bullet
+ * holes, blood), which is why it lives here beside the other shared bits
+ * rather than a fourth time in the fourth file.
+ */
+export function colorToLinear(hex: number): [number, number, number] {
+  const c = new THREE.Color(hex)
+  return [c.r, c.g, c.b]
+}
 
 /**
  * Tire-tread ALPHA texture for the skid decal (white RGB; the mark colour comes

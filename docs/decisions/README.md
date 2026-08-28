@@ -97,6 +97,17 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0057](0057-a-thing-lives-in-a-category-and-the-studio-reads-the-tree.md) | A thing lives in a category, and the studio reads the tree |
 | [0058](0058-a-reload-is-the-window-a-clip-fits-through.md) | A reload is the window a clip fits through |
 | [0059](0059-the-sight-line-is-the-contact-point.md) | The sight line is the contact point |
+| [0060](0060-a-corpse-leaves-the-solver.md) | A corpse leaves the solver |
+| [0061](0061-the-drawn-body-is-one-body.md) | The drawn body is one body |
+| [0062](0062-the-snare-wears-a-posture.md) | The snare wears a posture |
+| [0063](0063-a-hanging-body-hangs.md) | A hanging body hangs |
+| [0064](0064-a-dropped-frame-is-not-a-dead-loop.md) | A dropped frame is not a dead loop |
+| [0065](0065-the-avatar-is-a-different-body.md) | The avatar is a different body |
+| [0066](0066-a-weapon-declares-its-own-shot.md) | A weapon declares its own shot |
+| [0067](0067-a-bullet-leaves-a-mark.md) | A bullet leaves a mark |
+| [0068](0068-a-one-shot-rings-out.md) | A one-shot rings out |
+| [0069](0069-a-bullet-finds-the-part-it-hit.md) | A bullet finds the part it hit |
+| [0070](0070-a-flesh-hit-bleeds-onto-the-world.md) | A flesh hit bleeds onto the world |
 
 ## Ancestors (cited from this codebase)
 

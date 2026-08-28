@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { attribute, texture } from 'three/tsl'
 import type { V3 } from '@schizo/engine'
-import { puffTexture } from './puff'
+import { colorToLinear, puffTexture } from './puff'
 import type { ImpactKind } from './fx'
 
 /**
@@ -55,11 +55,6 @@ const CASING_HDR = 1.25 // a faint glint over the bloom floor, not a tracer
 const CASING_BOUNCE = 0.35 // vertical restitution of the floor hit
 const CASING_FLOOR_DRAG = 0.55 // horizontal speed kept per bounce
 const CASING_REST_VY = 0.5 // m/s below which the brass stops bouncing and lies
-
-function colorToLinear(hex: number): [number, number, number] {
-  const c = new THREE.Color(hex)
-  return [c.r, c.g, c.b]
-}
 
 export class BulletHoles {
   private mesh: THREE.InstancedMesh

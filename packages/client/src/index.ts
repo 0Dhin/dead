@@ -39,7 +39,7 @@ export { LampSync } from './render/lamps'
 // needs the same formula the kit's own emitters use, and it is not guessable
 // (see its note). The sprite textures beside it stay internal: nothing outside
 // the kit asks for them.
-export { softParticleFade } from './render/puff'
+export { radialAlpha, softParticleFade } from './render/puff'
 export { ModelSync } from './render/models'
 export { AudioSync, cullDecision, emitterFrame, nextAlt, type EmitterSignals } from './render/audio'
 export { surfaceImpactKind, type ImpactKind } from './render/fx'

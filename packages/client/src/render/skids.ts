@@ -3,7 +3,7 @@ import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { attribute, texture } from 'three/tsl'
 import type { EntityInst, SimWorld, V3 } from '@schizo/engine'
 import type { SkidMark, Views } from '../def'
-import { skidTexture } from './puff'
+import { colorToLinear, skidTexture } from './puff'
 import type { VehicleFxState } from './vehicleFx'
 
 /**
@@ -65,13 +65,6 @@ interface SkidInst {
    *  means "mark every grounded surface with baseTint". */
   tints: Map<string, [number, number, number]> | null
   baseTint: [number, number, number]
-}
-
-/** Linear-space rgb of a hex colour (matches what a THREE.Color material.color
- *  would upload, so the per-instance tint reads identically to the old path). */
-function colorToLinear(hex: number): [number, number, number] {
-  const c = new THREE.Color(hex)
-  return [c.r, c.g, c.b]
 }
 
 /** Per-surface mark policy (headless-testable). With a `tints` allow-list, only

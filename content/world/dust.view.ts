@@ -1,6 +1,5 @@
 import * as THREE from 'three'
 import { SpriteNodeMaterial } from 'three/webgpu'
-import type { Node } from 'three/webgpu'
 import {
   attribute,
   cameraPosition,
@@ -9,15 +8,13 @@ import {
   mix,
   mx_fractal_noise_vec3,
   oneMinus,
-  pow,
   smoothstep,
   uniform,
-  uv,
   varying,
   vec3,
   vec4,
 } from 'three/tsl'
-import { softParticleFade, type View } from '@schizo/client'
+import { radialAlpha, softParticleFade, type View } from '@schizo/client'
 import { QUALITY, QUALITY_NAMES, type Quality } from './quality.view'
 
 /**
@@ -313,30 +310,6 @@ export function seedMotes(n: number, seed = 0x5eed): { seed: Float32Array; rand:
 // The draw
 // ---------------------------------------------------------------------------
 
-/**
- * The mote's soft radial alpha, computed PER FRAGMENT from the quad's own uv
- * rather than sampled from a texture.
- *
- * A sprite texture is the obvious way to do this and it is the wrong one at
- * this size. Motes are 1.6–8 px, and a mipmapped source flattens to a uniform
- * value by the time the sampler reaches that scale (`render/puff.ts` measures
- * it: 0 % alpha contrast at 2x2 and below), while turning mipmaps off trades
- * that for undersampling shimmer. Evaluated in the shader there is no sampling
- * grid to lose the shape to — exact at 1 px and at 200 px — and it costs a few
- * ALU ops instead of a texture fetch, a canvas, an upload, and the
- * premultiplied-alpha question that comes with one.
- *
- * (This was NOT the black-squares bug, though it was mistaken for it twice.
- * That was the AO normal buffer — ADR 0041, and `ALPHA_CUTOFF` above.)
- */
-function moteAlpha(): Node<'float'> {
-  // 0 at the quad centre, 1 at its inscribed edge — so the mote is a disc and
-  // the corners of the quad are always zero. That is what keeps a billboard
-  // from ever showing its own outline.
-  const r = uv().sub(0.5).length().mul(2)
-  return pow(oneMinus(r.saturate()), MOTE_FALLOFF)
-}
-
 /** One quad, hand-built. A `PlaneGeometry` would do the same thing and leave a
  *  second geometry owning the buffers this one shares. */
 function quad(count: number): THREE.InstancedBufferGeometry {
@@ -485,7 +458,13 @@ export function makeDust(view: View): Dust {
   const uDim = uniform(new THREE.Color(MOTE_DIM))
   const uLit = uniform(new THREE.Color(MOTE_LIT))
   mat.colorNode = mix(uDim, uLit, tint)
-  mat.opacityNode = moteAlpha()
+  // The soft disc is the KIT's (radialAlpha) rather than a local copy: a mote
+  // is 1.6–8 px, the size at which a mipmapped texture has flattened to a
+  // uniform value, so it must be evaluated per fragment — the same reason a
+  // blood drop needs it. (This was NOT the black-squares bug, though it was
+  // mistaken for it twice. That was the AO normal buffer — ADR 0041, and
+  // `ALPHA_CUTOFF` above.)
+  mat.opacityNode = radialAlpha(MOTE_FALLOFF)
     .mul(fade)
     .mul(OPACITY)
     // Melt into whatever is behind the mote rather than showing the line where

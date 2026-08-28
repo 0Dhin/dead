@@ -216,7 +216,12 @@ pipeline, ADR 0011 — tracers, surface-keyed sprite impact puffs — HDR colors
 are what bloom; Points are 1 px on WebGPU, hence sprites), `impacts.ts`
 (the marks a shot leaves, ADR 0067: `BulletHoles` — the skids.ts recipe as
 normal-oriented scorch quads on `still` hits — and `CasingFX`, instanced
-brass with a one-probe floor bounce).
+brass with a one-probe floor bounce), `blood.ts` (ADR 0070: the layered read
+of a flesh hit — GPU-ballistic drops/mist in ONE instanced draw off the
+dust.view.ts pattern, probe-scheduled splat decals through a seeded atlas
+with in-shader drying, growing pools keyed off the replicated DEAD flag;
+still-surfaces-only is enforced by createApp's probe wrapper, never learned
+here).
 
 The VEHICLE render systems (all DERIVED from replicated state, zero wire data —
 the lamps/spin pattern): `vehicleSlip.ts` (pure per-wheel + hull slip from body
