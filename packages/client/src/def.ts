@@ -880,6 +880,13 @@ export interface ShotSpec {
    *  `still` surface hits — permanence is the world's response, like the
    *  impact puff — so this only tunes how big a calibre reads. */
   hole?: { size?: number }
+  /**
+   * Shooter-side confirm sounds, played FLAT on the listener (not positional
+   * — this is for the shooter's ear, not the world): `src` on a flesh hit,
+   * `killSrc` (falling back to `src`) on the kill confirm. The audio half of
+   * the hitmarker/kill chord — the deliberate hitstop substitute.
+   */
+  confirm?: { src?: string; volume?: number; killSrc?: string; killVolume?: number }
 }
 
 export type FadeDriver = (ent: unknown) => number | Record<string, number> | null

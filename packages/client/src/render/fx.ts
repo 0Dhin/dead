@@ -26,6 +26,15 @@ const FLASH_LIFE = 0.05
 // as every gun did before the seam existed.
 const FLASH_TINT = 0xffd992
 const LIGHT_RANGE = 6
+// The wisp: a couple of slow grey sprites that rise off the muzzle after the
+// flash dies — the lingering evidence combat-feel.md's VFX row asks for.
+// Scaled by the weapon's flash size; sustained fire stacks them into a haze.
+const WISP_PER_SHOT = 2
+const WISP_LIFE = 0.9
+const WISP_TINT = 0x9aa0a6
+const WISP_OPACITY = 0.16 // a breath, not a smokescreen — the flash must stay readable
+const WISP_SIZE = 0.06
+const WISP_RISE = 0.35 // m/s of buoyant drift
 
 /**
  * Alpha below which a burst sprite fragment is DISCARDED rather than blended
@@ -53,29 +62,28 @@ const IMPACT_PARTICLES = 12
 // the combat ledger's LIGHT-blood rule outranks style; metal is a handful of
 // tiny fast HDR sparks that die young (the one kind that must BLOOM); wood
 // throws heavier chips that drop.
-const IMPACT_LIFE: Record<ImpactKind, number> = { flesh: 0.32, dust: 0.7, concrete: 0.5, metal: 0.22, wood: 0.45 }
-const IMPACT_COLOR: Record<ImpactKind, number> = { flesh: 0x9c1f14, dust: 0xcfc0a0, concrete: 0xa8a49b, metal: 0xffc86e, wood: 0x6f5433 }
-const IMPACT_SIZE: Record<ImpactKind, number> = { flesh: 0.09, dust: 0.22, concrete: 0.15, metal: 0.05, wood: 0.09 }
-const IMPACT_GRAV: Record<ImpactKind, number> = { flesh: 7, dust: -0.4, concrete: 2, metal: 6, wood: 7 }
-const IMPACT_DRAG: Record<ImpactKind, number> = { flesh: 0, dust: 2.5, concrete: 1.8, metal: 0.4, wood: 0.6 }
-const IMPACT_SPREAD: Record<ImpactKind, number> = { flesh: 1.6, dust: 1.1, concrete: 1.3, metal: 2.6, wood: 1.7 }
+const IMPACT_LIFE: Record<ImpactKind, number> = { flesh: 0.32, dust: 0.7, concrete: 0.5, metal: 0.22, wood: 0.45, glass: 0.3 }
+const IMPACT_COLOR: Record<ImpactKind, number> = { flesh: 0x9c1f14, dust: 0xcfc0a0, concrete: 0xa8a49b, metal: 0xffc86e, wood: 0x6f5433, glass: 0xd8ecf4 }
+const IMPACT_SIZE: Record<ImpactKind, number> = { flesh: 0.09, dust: 0.22, concrete: 0.15, metal: 0.05, wood: 0.09, glass: 0.05 }
+const IMPACT_GRAV: Record<ImpactKind, number> = { flesh: 7, dust: -0.4, concrete: 2, metal: 6, wood: 7, glass: 8 }
+const IMPACT_DRAG: Record<ImpactKind, number> = { flesh: 0, dust: 2.5, concrete: 1.8, metal: 0.4, wood: 0.6, glass: 0.3 }
+const IMPACT_SPREAD: Record<ImpactKind, number> = { flesh: 1.6, dust: 1.1, concrete: 1.3, metal: 2.6, wood: 1.7, glass: 2.2 }
 // Sparks must clear the bloom threshold or they are grit; everything else
 // stays matte (1).
-const IMPACT_HDR: Record<ImpactKind, number> = { flesh: 1, dust: 1, concrete: 1, metal: 2.6, wood: 1 }
+const IMPACT_HDR: Record<ImpactKind, number> = { flesh: 1, dust: 1, concrete: 1, metal: 2.6, wood: 1, glass: 1.7 }
 
-export type ImpactKind = 'flesh' | 'dust' | 'concrete' | 'metal' | 'wood'
+export type ImpactKind = 'flesh' | 'dust' | 'concrete' | 'metal' | 'wood' | 'glass'
 
 /** Surface tag → impact kind: the framework's default read of schizo ADR
  *  0021's vocabulary. Untagged (and anything unknown) falls back to the tan
- *  dust every surface got before tags reached the shot. Glass chips grey
- *  until a real shatter kind exists. */
+ *  dust every surface got before tags reached the shot. */
 export function surfaceImpactKind(surface: string | undefined): ImpactKind {
   switch (surface) {
     case 'metal': return 'metal'
     case 'wood': return 'wood'
+    case 'glass': return 'glass'
     case 'concrete':
-    case 'tarmac':
-    case 'glass': return 'concrete'
+    case 'tarmac': return 'concrete'
     default: return 'dust'
   }
 }
@@ -100,6 +108,14 @@ interface Burst {
   t: number // seconds since spawned; >= its life means idle
 }
 
+interface Wisp {
+  sprite: THREE.Sprite
+  mat: THREE.SpriteMaterial
+  vel: Float32Array // one xyz
+  size: number
+  t: number // >= WISP_LIFE means idle
+}
+
 interface Tracer {
   line: THREE.Line
   mat: THREE.LineBasicMaterial
@@ -110,6 +126,7 @@ interface Tracer {
 export class ShotFX {
   private tracers: Tracer[] = []
   private bursts: Burst[] = []
+  private wisps: Wisp[] = []
   private flash: THREE.Mesh
   private flashMat: THREE.MeshBasicMaterial
   private flashT = FLASH_LIFE
@@ -190,6 +207,33 @@ export class ShotFX {
     this.flash.scale.setScalar(this.flashSize)
     this.flash.visible = true
     this.flashT = 0
+    // Muzzle smoke, scaled by the same flash size (a bigger bang smokes more).
+    for (let i = 0; i < WISP_PER_SHOT; i++) {
+      let wp: Wisp | undefined
+      for (const c of this.wisps) {
+        if (c.t >= WISP_LIFE) { wp = c; break }
+      }
+      if (!wp) {
+        const mat = new THREE.SpriteMaterial({
+          map: puffTexture(), color: WISP_TINT, transparent: true,
+          opacity: WISP_OPACITY, depthWrite: false, alphaTest: BURST_ALPHA_CUTOFF, // ADR 0041
+        })
+        const sprite = new THREE.Sprite(mat)
+        sprite.visible = false
+        this.scene.add(sprite)
+        wp = { sprite, mat, vel: new Float32Array(3), size: WISP_SIZE, t: WISP_LIFE }
+        this.wisps.push(wp)
+      }
+      wp.sprite.position.set(from[0], from[1], from[2])
+      wp.size = WISP_SIZE * this.flashSize
+      wp.sprite.scale.set(wp.size, wp.size, 1)
+      wp.mat.opacity = WISP_OPACITY
+      wp.sprite.visible = true
+      wp.vel[0] = (Math.random() - 0.5) * 0.25
+      wp.vel[1] = WISP_RISE * (0.7 + Math.random() * 0.6)
+      wp.vel[2] = (Math.random() - 0.5) * 0.25
+      wp.t = 0
+    }
     const peak = spec?.light?.intensity ?? 0
     this.lightPeak = peak
     if (peak > 0) {
@@ -230,7 +274,7 @@ export class ShotFX {
     let buf = this.thuds.get(kind) ?? null
     if (buf) return buf
     const ctx = this.listener.context
-    const dur = kind === 'flesh' ? 0.09 : kind === 'metal' ? 0.16 : kind === 'wood' ? 0.1 : 0.14
+    const dur = kind === 'flesh' ? 0.09 : kind === 'metal' ? 0.16 : kind === 'glass' ? 0.12 : kind === 'wood' ? 0.1 : 0.14
     const n = Math.floor(ctx.sampleRate * dur)
     buf = ctx.createBuffer(1, n, ctx.sampleRate)
     const d = buf.getChannelData(0)
@@ -241,6 +285,10 @@ export class ShotFX {
       if (kind === 'flesh') {
         lp += (w - lp) * 0.12 // heavy lowpass: a wet thup
         d[i] = (lp * 2.4 + Math.sin(2 * Math.PI * 130 * t) * 0.5) * Math.exp(-t * 42)
+      } else if (kind === 'glass') {
+        // A clink shading into scatter: high inharmonic partials + late noise.
+        d[i] = (Math.sin(2 * Math.PI * 3600 * t) * 0.4 + Math.sin(2 * Math.PI * 5150 * t) * 0.25 + lp * 0.45) * Math.exp(-t * 34)
+        lp += (w - lp) * 0.65
       } else if (kind === 'metal') {
         // A tink: two close inharmonic partials ringing out — noise stays low.
         d[i] = (Math.sin(2 * Math.PI * 2350 * t) * 0.5 + Math.sin(2 * Math.PI * 3170 * t) * 0.3 + lp * 0.2) * Math.exp(-t * 30)
@@ -274,7 +322,7 @@ export class ShotFX {
     }
     slot.holder.position.set(at[0], at[1], at[2])
     slot.sound.setBuffer(buf)
-    slot.sound.setVolume(kind === 'flesh' ? 0.8 : kind === 'metal' ? 0.5 : 0.55)
+    slot.sound.setVolume(kind === 'flesh' ? 0.8 : kind === 'metal' || kind === 'glass' ? 0.5 : 0.55)
     slot.sound.play()
   }
 
@@ -340,6 +388,21 @@ export class ShotFX {
       }
       b.mat.opacity = 1 - b.t / life
     }
+    for (const wp of this.wisps) {
+      if (wp.t >= WISP_LIFE) continue
+      wp.t += dt
+      if (wp.t >= WISP_LIFE) {
+        wp.sprite.visible = false
+        continue
+      }
+      const k = wp.t / WISP_LIFE
+      wp.sprite.position.x += wp.vel[0] * dt
+      wp.sprite.position.y += wp.vel[1] * dt
+      wp.sprite.position.z += wp.vel[2] * dt
+      const sz = wp.size * (1 + k * 3) // thins as it spreads
+      wp.sprite.scale.set(sz, sz, 1)
+      wp.mat.opacity = WISP_OPACITY * (1 - k)
+    }
     if (this.flash.visible) {
       this.flashT += dt
       if (this.flashT >= FLASH_LIFE) {
@@ -354,6 +417,53 @@ export class ShotFX {
         if (this.lightPeak > 0) this.muzzleLight.intensity = this.lightPeak * (1 - k)
       }
     }
+  }
+}
+
+/**
+ * Shooter-side confirm sounds (ADR 0066's dealing lane): the weapon's OWN
+ * hit/kill one-shots (ShotSpec.confirm), played FLAT on the listener — this
+ * is feedback for the shooter's ear, not an event in the world, which is why
+ * it is not a positional emitter. Buffers cached per URL; a tiny node pool so
+ * a fast string can overlap; volume rides the sfx setting like footsteps.
+ */
+export class ConfirmFX {
+  private buffers = new Map<string, AudioBuffer | null>()
+  private pool: THREE.Audio[] = []
+
+  constructor(private listener?: THREE.AudioListener) {}
+
+  /** Start a URL's load now — createApp warms every declared confirm at
+   *  startup, or the FIRST kill of a session would be the silent one. */
+  preload(url: string): void {
+    if (this.buffers.has(url)) return
+    this.buffers.set(url, null) // reserve — never double-load one URL
+    new THREE.AudioLoader()
+      .loadAsync(url)
+      .then((b) => { this.buffers.set(url, b) })
+      .catch(() => { /* a missing confirm stays silent, never throws */ })
+  }
+
+  play(url: string, volume: number): void {
+    const listener = this.listener
+    if (!listener) return
+    const buf = this.buffers.get(url)
+    if (buf === undefined) {
+      this.preload(url) // late warm; this one stays silent, the next plays
+      return
+    }
+    if (!buf) return
+    const sfxRaw = localStorage.getItem('schizo.setting.audio.sfx')
+    const sfxMul = sfxRaw === null || sfxRaw.trim() === '' ? 1 : Math.max(0, Math.min(1, Number(sfxRaw)))
+    let node = this.pool.find((n) => !n.isPlaying)
+    if (!node && this.pool.length >= 4) return // a volley of kills is one chord, not a klaxon
+    if (!node) {
+      node = new THREE.Audio(listener)
+      this.pool.push(node)
+    }
+    node.setBuffer(buf)
+    node.setVolume(volume * sfxMul)
+    node.play()
   }
 }
 

@@ -101,3 +101,12 @@ bob, ADS calming most of it — computed once per frame in the driver because
 double-integrate. Third person already had its inertia (`MOUNT_LAG_*`).
 Still owed from ADR 0025's list: viewmodel FOV/depth scale (the wall-clip
 fix) — it needs the static composition to learn a scale, and eyes.
+
+Later the same day the dealing chord got its sound half: `ShotSpec.confirm` —
+per-weapon hit/kill one-shots played FLAT on the listener (feedback for the
+shooter's ear, not an event in the world, hence not a positional emitter),
+pulsing off the same `HudState.dealt` edge the marker draws from so ear and
+eye cannot disagree. The combat pistol's long-orphaned `SFXHit.mp3` is its
+first customer (ASSETS.md's "no hit-audio lane" note retires). Buffers warm
+at startup — a lane that loads on first use makes the first kill of every
+session the silent one.

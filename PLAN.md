@@ -462,10 +462,11 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       Bodies switch does not settle it — it makes the cost of each side
       measurable and lets ADR 0015's dismemberment finally be watched.
       → STATUS, "The pawn"
-- [ ] **Zombie vocalizations — the horde is silent.** The pawn has `hurt.wav`
-      and the weapons fire/reload; a zombie has no groan, no swipe hit, no
-      death. Content-only when picked up (audio beside the entity folder),
-      and it needs ears on real speakers, not a headless pass.
+- [x] **Zombie vocalizations** — DONE, and this line had gone stale: the
+      shared zombie view (`creatures/kit.view.ts`) wires swipe/death/hurt
+      one-shots on the action lane, and `GroanFX` plays the ambient bank from
+      `site/main.ts`. Unused spares (`attack2/3.mp3`) stay for variation when
+      the audio lane learns round-robin. Needs ears on real speakers.
 - [ ] **Combat feel, in the doc's own order** — real gun recordings first
       (content-only, ranked the single biggest available win); code-side, the
       list is now DONE through item 5. **Landed so far:** manual reload + off-hand

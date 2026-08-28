@@ -40,6 +40,9 @@ const HOLE_TINT: Record<ImpactKind, number> = {
   concrete: 0x2b2a26,
   metal: 0x121419,
   wood: 0x2e1f10,
+  // Pale, not scorched: a round through glazing reads as crazing, and a
+  // dark blot on a bright pane reads as a sticker.
+  glass: 0xc8d6dd,
 }
 
 // --- Casings

@@ -47,6 +47,15 @@ once-per-frame in the driver). Render-only: no restamp, goldens zero-byte.
 Combat-feel Part 1 is now code-complete through item 5; what remains there is
 real recordings (assets), viewmodel FOV/depth scale, muzzle smoke, glass.
 
+**The tail of the list, same day:** a real **glass** impact kind (bright
+shards, a clink, pale crazing instead of a scorch hole), the **muzzle smoke
+wisp** (stacks into a haze under sustained fire), and the confirm lane's
+SOUND half — `ShotSpec.confirm`, flat on the listener, pulsing off the same
+`dealt` edge as the marker; the combat pistol's orphaned `SFXHit.mp3` is
+wired at last. Also retired a stale PLAN line: the horde was never silent —
+swipe/death/hurt one-shots have been on the zombie kit's action lane all
+along, plus the GroanFX ambience.
+
 **MOSTLY NOT YET LOOKED AT ON REAL HARDWARE.** The first live look caught the
 muzzle-light pipeline stall (fixed, ADR 0011's dimmer rule) and confirmed the
 chord fires; every number — kick pitches, flash sizes, light intensities,

@@ -194,6 +194,7 @@ describe('surface vocabulary', () => {
     expect(surfaceImpactKind('wood')).toBe('wood')
     expect(surfaceImpactKind('tarmac')).toBe('concrete')
     expect(surfaceImpactKind('concrete')).toBe('concrete')
+    expect(surfaceImpactKind('glass')).toBe('glass')
     expect(surfaceImpactKind('dirt')).toBe('dust')
     expect(surfaceImpactKind(undefined)).toBe('dust')
   })

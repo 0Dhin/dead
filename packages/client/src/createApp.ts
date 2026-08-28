@@ -42,7 +42,7 @@ import { CameraJuice, WALLRUN_CAM_ROLL, DRIFT_ROLL_GAIN, DRIFT_ROLL_MAX } from '
 import { AimSystem, type HeldInfo } from './render/aim'
 import { GOV_HI_MS, GOV_LO_MS, governorStep, mkGovernor } from './render/governor'
 import { RigRenderer, type FirstPersonView } from './render/rig'
-import { ShotFX, FootstepFX, GroanFX, surfaceImpactKind } from './render/fx'
+import { ShotFX, ConfirmFX, FootstepFX, GroanFX, surfaceImpactKind } from './render/fx'
 import { BulletHoles, CasingFX } from './render/impacts'
 import { pawnStateOf, weaponStateOf, wieldedWeaponOf } from './pawn-state'
 import type { OnlineGame } from './net/session'
@@ -363,6 +363,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // brass on the floor. Fed from the same two shot feeds as fx.
   const holes = new BulletHoles(view.scene)
   const casings = new CasingFX(view.scene)
+  const confirms = new ConfirmFX(audio.listener)
+  for (const v of Object.values(views)) {
+    if (v.shot?.confirm?.src) confirms.preload(v.shot.confirm.src)
+    if (v.shot?.confirm?.killSrc) confirms.preload(v.shot.confirm.killSrc)
+  }
   const footsteps = opts.footstepUrls ? new FootstepFX(view.scene, audio.listener, opts.footstepUrls) : null
   const groans = opts.groanUrls ? new GroanFX(view.scene, audio.listener, opts.groanUrls) : null
   let lastShotSeen = 0
@@ -1285,6 +1290,17 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         killWatch.splice(i, 1)
       } else if (now > wch.until) {
         killWatch.splice(i, 1)
+      }
+    }
+    // The confirm's SOUND half — same pulse the hitmarker draws from, so ear
+    // and eye cannot disagree. The weapon names its own sounds (or stays
+    // silent until it has them).
+    if (hudDealt !== null) {
+      const cSpec = weaponEnt ? views[weaponEnt.defName]?.shot?.confirm : undefined
+      if (cSpec) {
+        const src = hudDealt === 'kill' ? (cSpec.killSrc ?? cSpec.src) : cSpec.src
+        const vol = hudDealt === 'kill' ? (cSpec.killVolume ?? cSpec.volume ?? 0.5) : (cSpec.volume ?? 0.5)
+        if (src) confirms.play(src, vol)
       }
     }
     // --- Taking a hit: OUR pawn's onHit records the landed
