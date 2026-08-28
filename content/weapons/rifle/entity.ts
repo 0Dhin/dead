@@ -27,10 +27,14 @@ import {
   remoteReloadWeight,
   startReload,
   tickReload,
+  recordShot,
+  shotState,
   weaponFlags,
   WeaponFlags,
+  type FireSpec,
   type MagSpec,
   type MagState,
+  type ShotState,
 } from '../kit'
 
 // --- Rifle: the long two-hander FIRES now — full-auto, a
@@ -122,6 +126,12 @@ const RELOAD_YAW = 0.34 // squared up from RIFLE_YAW's 0.75 across the body
 const RELOAD_TILT = -0.22 // muzzle just below level
 const RELOAD_CANT = 0.5 // magwell over toward the off hand
 const FALLOFF = { falloffNear: 35, falloffFar: 120, falloffFloor: 0.65 }
+/**
+ * The ballistic identity, whole and exported: `fireShot` takes it (cone is
+ * the tick's published spread), and a future loadout/stats UI reads THIS
+ * object rather than a copy of its numbers. One definition per gun.
+ */
+export const FIRE: FireSpec = { range: FIRE_RANGE, damage: FIRE_DAMAGE, impulse: FIRE_IMPULSE, cone: 0, kind: 'bullet', ...FALLOFF }
 
 // The rifle's own action namespace (per-def).
 export const ACTION_FIRE = 1
@@ -131,9 +141,9 @@ export const ACTION_RELOAD = 2
 // entity has the why for the two lengths; the rifle pays more for both (a
 // longer gun with a longer magazine) and more again for running dry, where
 // the bolt has to be released on top of the swap.
-const MAG: MagSpec = { size: 30, ticks: 90, emptyTicks: 120, action: ACTION_RELOAD }
+export const MAG: MagSpec = { size: 30, ticks: 90, emptyTicks: 120, action: ACTION_RELOAD }
 
-interface RifleState extends MagState {
+interface RifleState extends MagState, ShotState {
   recoil: number
   aimW: number
   /** Eased carry↔point-shoot raise (hip-fire; aim overrides). Holder-only
@@ -144,21 +154,6 @@ interface RifleState extends MagState {
   drawFrom: V3
   drawFromRot: Q4
   lastUseTick: number
-  shotTick: number
-  shotFrom: V3
-  shotTo: V3
-  shotHit: number
-  /** Which entity the shot struck, -1 none — the kill-confirm watch
-   *  (deagle has the why). */
-  shotRef: number
-  /** …its surface tag ('' none), the hit normal, and whether the struck body
-   *  was fixed — the render impact/decal read all three (kit ShotResult). */
-  shotSurface: string
-  shotNormal: V3
-  shotStill: boolean
-  /** The cone the NEXT shot would wear (rad), republished every tick for the
-   *  honest crosshair. Derived only; never an rng draw. */
-  spread: number
   /** Flashlight latch (F) — OFF at spawn, persists through stow/drop like
    *  the mag (the deagle has the full why). */
   light: boolean
@@ -316,15 +311,7 @@ export default defineEntity({
     drawFrom: [0, 0, 0],
     drawFromRot: [0, 0, 0, 1],
     lastUseTick: -999,
-    shotTick: 0,
-    shotFrom: [0, 0, 0],
-    shotTo: [0, 0, 0],
-    shotHit: 0,
-    shotRef: -1,
-    shotSurface: '',
-    shotNormal: [0, 0, 0],
-    shotStill: false,
-    spread: 0,
+    ...shotState(),
     mag: MAG.size,
     magSize: MAG.size, // static, but the HUD contract reads it generically
     reload: 0,
@@ -435,22 +422,8 @@ export default defineEntity({
         // kick above, so this round wears its own recoil.
         const cone = spreadAt(st.recoil)
         const muzzle = vAdd(pos, qRotate(rot, MUZZLE))
-        const res = fireShot(ctx, w, muzzle, {
-          range: FIRE_RANGE,
-          damage: FIRE_DAMAGE,
-          impulse: FIRE_IMPULSE,
-          cone,
-          kind: 'bullet',
-          ...FALLOFF,
-        })
-        st.shotTick = ctx.tick
-        st.shotFrom = res.from
-        st.shotTo = res.to
-        st.shotHit = res.hit
-        st.shotRef = res.ref
-        st.shotSurface = res.surface ?? ''
-        st.shotNormal = res.normal
-        st.shotStill = res.still
+        const res = fireShot(ctx, w, muzzle, { ...FIRE, cone })
+        recordShot(st, ctx.tick, res)
         ctx.triggerAnim(ACTION_FIRE)
         if (st.mag === 0) startReload(ctx, st, MAG, true)
       }

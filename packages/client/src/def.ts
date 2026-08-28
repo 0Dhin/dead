@@ -117,8 +117,8 @@ export interface CustomRigCtx {
  * which of its parts have slid.
  *
  * RENDER domain like every `*.view.ts`, and driven off REPLICATED lanes
- * (`intent()`), so a teammate's slide cycles too — unlike the recoil, which
- * still reads the holder's own script state.
+ * (`intent()`), so a teammate's slide cycles too — the same lane the body's
+ * recoil reads since `WieldSpec.fireAction` (ADR 0066).
  */
 export interface PartMotionCtx {
   /** The weapon's entity instance. */

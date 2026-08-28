@@ -15,9 +15,9 @@ import { registerAll } from './fixtures'
 import { surfaceOfTone, TONE } from '../../content/scenery/kit'
 import { defs } from '../manifest.sim'
 import { views } from '../manifest.client'
-import { ACTION_FIRE as DEAGLE_FIRE } from '../../content/weapons/deagle/entity'
-import { ACTION_FIRE as RIFLE_FIRE } from '../../content/weapons/rifle/entity'
-import { ACTION_FIRE as CP_FIRE } from '../../content/weapons/combat-pistol/entity'
+import { ACTION_FIRE as DEAGLE_FIRE, FIRE as DEAGLE_SPEC, MAG as DEAGLE_MAG } from '../../content/weapons/deagle/entity'
+import { ACTION_FIRE as RIFLE_FIRE, FIRE as RIFLE_SPEC, MAG as RIFLE_MAG } from '../../content/weapons/rifle/entity'
+import { ACTION_FIRE as CP_FIRE, FIRE as CP_SPEC, MAG as CP_MAG } from '../../content/weapons/combat-pistol/entity'
 import { DealtMarker, gunSpreadPx } from '../../content/ui/hud/crosshair.view'
 
 /**
@@ -98,6 +98,24 @@ describe('the shot is declared (ADR 0066)', () => {
     for (const [pitch] of pat!) expect(pitch).toBeGreaterThan(0)
     // Front-loaded: the first rounds climb harder than the settled tail.
     expect(pat![1][0]).toBeGreaterThan(pat![pat!.length - 1][0])
+  })
+
+  it('every gun exports its ballistic identity whole — the future stats-UI read', () => {
+    // FIRE and MAG are one definition per gun, exported: a loadout screen or
+    // stats panel reads the object the shot actually fires with, never a
+    // copy of its numbers. This pin is the shape of that promise.
+    for (const [name, fire, mag] of [
+      ['deagle', DEAGLE_SPEC, DEAGLE_MAG],
+      ['rifle', RIFLE_SPEC, RIFLE_MAG],
+      ['combat-pistol', CP_SPEC, CP_MAG],
+    ] as const) {
+      expect(fire.damage, `${name} damage`).toBeGreaterThan(0)
+      expect(fire.range, `${name} range`).toBeGreaterThan(0)
+      expect(fire.impulse, `${name} impulse`).toBeGreaterThan(0)
+      expect(fire.falloffFar, `${name} falloff`).toBeGreaterThan(fire.falloffNear)
+      expect(mag.size, `${name} mag`).toBeGreaterThan(0)
+      expect(mag.emptyTicks, `${name} dry reload`).toBeGreaterThan(mag.ticks)
+    }
   })
 
   it('every gun declares its own shot read (ViewDef.shot)', () => {

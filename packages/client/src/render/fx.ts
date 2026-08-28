@@ -151,10 +151,10 @@ export class ShotFX {
     private scene: THREE.Scene,
     private listener?: THREE.AudioListener,
   ) {
-    this.flashMat = new THREE.MeshBasicMaterial({ color: 0xffd992, transparent: true, opacity: 0.95 })
-    // HDR push: lit scene surfaces top out ~1.1 in the linear pass, so the
+    // Color is set per shot (the weapon may tint it); shot() applies the HDR
+    // push there — lit scene surfaces top out ~1.1 in the linear pass, so the
     // bloom threshold (view.ts) can only isolate emitters that go brighter.
-    this.flashMat.color.multiplyScalar(3)
+    this.flashMat = new THREE.MeshBasicMaterial({ color: FLASH_TINT, transparent: true, opacity: 0.95 })
     this.flash = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), this.flashMat)
     this.flash.visible = false
     scene.add(this.flash)

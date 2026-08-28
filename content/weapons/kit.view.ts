@@ -21,9 +21,8 @@ import { WeaponFlags } from './kit'
  *
  * Off the REPLICATED lanes only (`PartMotionCtx.intent`): the one-shot action
  * seq for the shot, the level flag for the reload. So a teammate's slide cycles
- * and their magazine drops, which is more than the body's recoil manages — that
- * still reads the holder's own `shotTick` and stops at the edge of the local
- * client.
+ * and their magazine drops — and since `WieldSpec.fireAction` (ADR 0066) the
+ * body's recoil rides the same lane, so their shoulders kick too.
  *
  * ── THE MAGAZINE'S TIMING IS THE VIEW'S OWN, AND HAS TO BE ────────────────
  *

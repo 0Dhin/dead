@@ -5,71 +5,52 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-27 (latest, branch `dhin`).** **A weapon declares its own shot** —
-[ADR 0066](docs/decisions/0066-a-weapon-declares-its-own-shot.md). The one
-place the codebase hardcoded content in the framework — createApp's shot
-block, where every gun flashed, kicked and rumbled identically — is now a
-seam: `ViewDef.shot` (flash size/tint, muzzle light, camera kick + FOV punch,
-rumble), declared per gun with its own numbers. Beside it, three long-owed
-fixes landed as one shape: `WieldSpec.fireAction` (a teammate's gun kicks —
-the rig reads the replicated action lane; their reload also stops drawing a
-phantom tracer), the **honest crosshair** (each gun republishes its
-deterministic cone every tick and fires with that same value — aimed sits at
-true-zero brackets, the rifle's reticle climbs under auto), and the
-**dealing-side HUD** (hitmarker X on flesh, a heavier kill confirm off a
-render-side kill watch on `shotRef` — the hit op is fire-and-forget, so the
-shooter watches the entity it hit). The gun torch lens now answers the F
-latch via `lamps` (the BEAM stays the pawn's head lamp — one light, not two).
-Pinned by `site/test/shot-feedback.test.ts`; the goldens moved **zero
-bytes** — render is invisible to them and the sim edits draw no new rng.
-CONTENT restamped. First live look found the muzzle light re-creating ADR
-0011's stall (it toggled `visible` per shot — a light-count change recompiles
-every pipeline, felt as shooting being choppy); it is a constructor-built
-intensity dimmer now, the lamps' own pattern.
+**2026-08-27 (latest, branch `dhin`).** **The gun-feel arc: a weapon declares
+its shot, a bullet leaves a mark, a one-shot rings out** — ADRs
+[0066](docs/decisions/0066-a-weapon-declares-its-own-shot.md),
+[0067](docs/decisions/0067-a-bullet-leaves-a-mark.md),
+[0068](docs/decisions/0068-a-one-shot-rings-out.md). Combat-feel Part 1 is
+code-complete.
 
-**Same day, the world answers back** — [ADR 0067](docs/decisions/0067-a-bullet-leaves-a-mark.md).
-The shot ray now reports `surface`/`normal`/`still`; impacts key off the tag
-(metal sparks that bloom, wood chips, concrete grit, each with its own
-synthesized thud), **bullet holes** persist on still surfaces (the skids.ts
-ring-buffer recipe as scorch quads), and **brass ejects** with a one-probe
-floor bounce (`render/impacts.ts`, both driven from the same two shot feeds).
-The world tags itself at the kit altitude: scenery infers surface from TONE
-(the palette IS the material), every vehicle chassis is metal, the plaza was
-already tarmac. Pinned in `site/test/shot-feedback.test.ts`; goldens still
-zero-byte.
+**The seam (0066).** createApp's hardcoded shot block — every gun flashing,
+kicking and rumbling identically — is `ViewDef.shot` now: per-weapon flash,
+muzzle light, camera kick / FOV punch (or a learnable per-burst `pattern` on
+the CAMERA — sim-side would make the crosshair lie, ADR 0019's refusal),
+rumble, brass, hole scale, confirm sounds. `WieldSpec.fireAction` puts the
+rig's recoil and the remote-shot scanner on the replicated action lane (a
+teammate's gun kicks; their reload stops drawing a phantom tracer). Each gun
+republishes its deterministic cone every tick and fires with that same value
+— the crosshair blooms with the truth. `HudState.dealt` pulses the hitmarker
+and a kill-watch confirm off `shotRef`. First person got its missing weapon
+inertia (`VM_*` viewmodel sway). The kit owns the mechanism as `ShotState` /
+`shotState()` / `recordShot`, and each gun exports `FIRE`/`MAG` whole — the
+read a future stats/loadout UI takes.
 
-**And the handling row closed** (ADR 0066 addendum): the rifle's recoil
-pattern landed on the CAMERA — `ShotSpec.kick.pattern`, a 12-step per-burst
-path the player learns to counter; sim-side would make the crosshair lie,
-which is ADR 0019's magnetism refusal — and first person got its missing
-weapon inertia as the `VM_*` viewmodel sway (turn lag + bob, ADS calms it,
-once-per-frame in the driver). Render-only: no restamp, goldens zero-byte.
-Combat-feel Part 1 is now code-complete through item 5; what remains there is
-real recordings (assets), viewmodel FOV/depth scale, muzzle smoke, glass.
+**The world answers (0067).** The shot ray reports `surface`/`normal`/
+`still`: metal sparks, wood chips, concrete grit, glass shards — each with
+its own synthesized thud — bullet holes persist on still surfaces (the
+skids ring-buffer recipe; pale crazing on glass), brass bounces off a
+one-probe floor, muzzles smoke into a haze under sustained fire. Scenery
+tags itself by TONE (the palette IS the material); every vehicle chassis is
+metal.
 
-**The tail of the list, same day:** a real **glass** impact kind (bright
-shards, a clink, pale crazing instead of a scorch hole), the **muzzle smoke
-wisp** (stacks into a haze under sustained fire), and the confirm lane's
-SOUND half — `ShotSpec.confirm`, flat on the listener, pulsing off the same
-`dealt` edge as the marker; the combat pistol's orphaned `SFXHit.mp3` is
-wired at last. Also retired a stale PLAN line: the horde was never silent —
-swipe/death/hurt one-shots have been on the zombie kit's action lane all
-along, plus the GroanFX ambience.
+**The lane recordings will land in (0068).** One-shot emitters pool 3 nodes
+(rapid fire keeps its tails), round-robin `alts` takes, per-fire
+`rateJitter`. The zombie swipe cycles three takes; `SFXHit.mp3` wired as the
+combat pistol's confirm; a stale PLAN line retired (the horde was never
+silent). The recipe for the next twenty guns is
+[docs/RECIPES.md](docs/RECIPES.md) § "Add a weapon".
 
-**And the lane the recordings will land in** — [ADR 0068](docs/decisions/0068-a-one-shot-rings-out.md):
-one-shot emitters pool up to 3 nodes (rapid fire keeps its tails instead of
-beheading them), round-robin `alts` takes (never the same file twice in a
-row), and per-fire pitch `rateJitter`. First customers: the zombie swipe now
-cycles three takes (`attack2/3.mp3` finally play — moved beside the kit),
-hurt and all three gun fires wear a small jitter. `emitterFrame` untouched;
-`nextAlt` pinned in `site/test/audio.test.ts`.
+Pinned by `site/test/shot-feedback.test.ts` + `audio.test.ts`; the goldens
+moved **zero bytes** throughout; CONTENT restamped.
 
-**MOSTLY NOT YET LOOKED AT ON REAL HARDWARE.** The first live look caught the
-muzzle-light pipeline stall (fixed, ADR 0011's dimmer rule) and confirmed the
-chord fires; every number — kick pitches, flash sizes, light intensities,
-spark/brass/hole scales — is a reasoned first pass for the studio loop, and
-REAL GUN RECORDINGS remain the single biggest available win (they need
-recorded assets, not code).
+**MOSTLY NOT YET LOOKED AT ON REAL HARDWARE.** The first live look caught
+the muzzle-light pipeline stall (fixed — ADR 0011's dimmer rule: built once,
+never visibility-toggled) and confirmed the chord fires; every feel number
+is a reasoned first pass for the studio loop. Still open: REAL GUN
+RECORDINGS (the single biggest win — assets, not code), viewmodel FOV/depth
+scale (the FP wall-clip pair), the ammo-economy design call (no reserve ammo
+exists).
 
 ---
 

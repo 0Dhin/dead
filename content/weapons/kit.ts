@@ -206,6 +206,64 @@ export const remoteReloadWeight = (st: Record<string, unknown>, itemFlags: numbe
  *  read as carrying the same torch. */
 export const TORCH_TINT = 0xfff3d6
 
+// ---------------------------------------------------------------------------
+// The shot record
+// ---------------------------------------------------------------------------
+
+/**
+ * What a gun's state says about its last shot, plus the live spread — THE
+ * read contract with the framework client (`WeaponStateView` mirrors it):
+ * the local flash/tracer/impact, the kill watch, and the honest crosshair
+ * all read these fields generically off whatever weapon is wielded. A new
+ * gun gets all of that by spreading `shotState()` into its state factory
+ * and calling `recordShot` on the fire edge.
+ */
+export interface ShotState {
+  /** Tick of the last shot — the edge every local effect keys on. */
+  shotTick: number
+  shotFrom: V3
+  shotTo: V3
+  /** 0 miss, 1 surface, 2 flesh. */
+  shotHit: number
+  /** Entity struck (-1 none) — the kill-confirm watch. */
+  shotRef: number
+  /** Surface tag ('' none), hit normal, and whether the struck body was
+   *  fixed — the impact kind and the decal gate. */
+  shotSurface: string
+  shotNormal: V3
+  shotStill: boolean
+  /** The cone the NEXT shot would wear (rad), republished every tick — the
+   *  honest crosshair. Derived only; never an rng draw. */
+  spread: number
+}
+
+/** Fresh shot-record fields for a state factory. A function, not a shared
+ *  object — state is mutated per instance. */
+export const shotState = (): ShotState => ({
+  shotTick: 0,
+  shotFrom: [0, 0, 0],
+  shotTo: [0, 0, 0],
+  shotHit: 0,
+  shotRef: -1,
+  shotSurface: '',
+  shotNormal: [0, 0, 0],
+  shotStill: false,
+  spread: 0,
+})
+
+/** Bank one fired shot — the one writer, so the record and the ray cannot
+ *  drift apart gun by gun. */
+export const recordShot = (st: ShotState, tick: number, res: ShotResult): void => {
+  st.shotTick = tick
+  st.shotFrom = res.from
+  st.shotTo = res.to
+  st.shotHit = res.hit
+  st.shotRef = res.ref
+  st.shotSurface = res.surface ?? ''
+  st.shotNormal = res.normal
+  st.shotStill = res.still
+}
+
 export interface FireSpec {
   range: number
   damage: number

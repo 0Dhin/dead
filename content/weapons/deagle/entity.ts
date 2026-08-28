@@ -26,10 +26,14 @@ import {
   remoteReloadWeight,
   startReload,
   tickReload,
+  recordShot,
+  shotState,
   weaponFlags,
   WeaponFlags,
+  type FireSpec,
   type MagSpec,
   type MagState,
+  type ShotState,
 } from '../kit'
 
 // --- Behavior tuning (the deagle's own — not generic wield data). The aim
@@ -141,6 +145,12 @@ const RELOAD_TILT = -0.35 // muzzle down, but less than the carry's — it is be
 const RELOAD_CANT = 0.75 // roll about the barrel: the magwell turns out to meet the off hand
 // Damage falloff: full to 25 m, sliding to 60% at 90 m.
 const FALLOFF = { falloffNear: 25, falloffFar: 90, falloffFloor: 0.6 }
+/**
+ * The ballistic identity, whole and exported: `fireShot` takes it (cone is
+ * the tick's published spread), and a future loadout/stats UI reads THIS
+ * object rather than a copy of its numbers. One definition per gun.
+ */
+export const FIRE: FireSpec = { range: FIRE_RANGE, damage: FIRE_DAMAGE, impulse: FIRE_IMPULSE, cone: 0, kind: 'bullet', ...FALLOFF }
 // The deagle's own action namespace (per-def, like anim flags): FIRE is the
 // one-shot the shot rides to remote replicas — flash/tracer derive from it.
 // Exported for the sibling view (the bang plays on the same edge).
@@ -160,9 +170,9 @@ export const ACTION_RELOAD = 2
  * only way to reload is to run out. The mechanism is the kit's; these four
  * numbers are the gun's. (Declared after ACTION_RELOAD because it holds it.)
  */
-const MAG: MagSpec = { size: 7, ticks: 66, emptyTicks: 90, action: ACTION_RELOAD }
+export const MAG: MagSpec = { size: 7, ticks: 66, emptyTicks: 90, action: ACTION_RELOAD }
 
-interface DeagleState extends MagState {
+interface DeagleState extends MagState, ShotState {
   recoil: number
   /** Eased carry↔aim raise (0 = low carry, 1 = extended). */
   aimW: number
@@ -177,24 +187,6 @@ interface DeagleState extends MagState {
   /** Fire edge-detection + fresh-equip detection (gap since last driven). */
   prevUse: boolean
   lastUseTick: number
-  /** Last shot, for render-side effects (read via the wielder's st.weapon). */
-  shotTick: number
-  shotFrom: V3
-  shotTo: V3
-  /** What the shot struck: 0 miss, 1 surface, 2 flesh (an onHit target) —
-   * keys the local impact burst. */
-  shotHit: number
-  /** …and WHICH entity (-1 none) — the shooter's HUD watches it for the kill
-   *  confirm, since the hit op is fire-and-forget and nothing answers it. */
-  shotRef: number
-  /** …its surface tag ('' none), the hit normal, and whether the struck body
-   *  was fixed — the render impact/decal read all three (kit ShotResult). */
-  shotSurface: string
-  shotNormal: V3
-  shotStill: boolean
-  /** The cone the NEXT shot would wear (rad), republished every tick — the
-   *  honest crosshair reads it. Purely derived; never an rng draw. */
-  spread: number
   /** Flashlight latch (F). A physical switch on the gun: OFF at spawn, and
    *  it persists through stow/drop like the mag — a tossed lit gun keeps
    *  lighting the alley it lands in. */
@@ -366,15 +358,7 @@ export default defineEntity({
     drawFromRot: [0, 0, 0, 1],
     prevUse: false,
     lastUseTick: -999,
-    shotTick: 0,
-    shotFrom: [0, 0, 0],
-    shotTo: [0, 0, 0],
-    shotHit: 0,
-    shotRef: -1,
-    shotSurface: '',
-    shotNormal: [0, 0, 0],
-    shotStill: false,
-    spread: 0,
+    ...shotState(),
     mag: MAG.size,
     magSize: MAG.size, // static, but the HUD contract reads it generically
     reload: 0,
@@ -500,22 +484,8 @@ export default defineEntity({
         // authority reacts, schizo ADR 0014), direct impulse for plain dynamics.
         // The cone is the one published above — the shot and the crosshair
         // cannot disagree.
-        const res = fireShot(ctx, w, muzzle, {
-          range: FIRE_RANGE,
-          damage: FIRE_DAMAGE,
-          impulse: FIRE_IMPULSE,
-          cone: st.spread,
-          kind: 'bullet',
-          ...FALLOFF,
-        })
-        st.shotTick = ctx.tick
-        st.shotFrom = res.from
-        st.shotTo = res.to
-        st.shotHit = res.hit
-        st.shotRef = res.ref
-        st.shotSurface = res.surface ?? ''
-        st.shotNormal = res.normal
-        st.shotStill = res.still
+        const res = fireShot(ctx, w, muzzle, { ...FIRE, cone: st.spread })
+        recordShot(st, ctx.tick, res)
         // The shot rides the anim-intent ONE-SHOT lane (never a new stream):
         // remote replicas see the seq edge and derive flash/tracer from the
         // gun pose they already have. A flags bit was rejected — a 1-tick bit

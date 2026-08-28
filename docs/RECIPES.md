@@ -25,6 +25,49 @@ that's what makes the folder copyable into another site built on this kit.
 Code two things share goes BESIDE their folders (a category `kit.ts`),
 never inside one.
 
+## Add a weapon (a gun)
+
+The general recipe above, plus the weapon seams. Copy the closest existing
+gun's folder (`content/weapons/deagle` for a pistol, `rifle` for a long gun)
+and change what differs — the mechanisms are all kit- or framework-owned, so
+a new gun is numbers and assets, not engineering.
+
+**`entity.ts` (sim — the determinism domain):**
+
+- `export const FIRE: FireSpec` and `export const MAG: MagSpec` — the
+  ballistic and magazine identity, whole and exported (a stats/loadout UI
+  reads these objects, so keep them the one definition).
+- `wieldable`: muzzle, grips, `mount`/`viewmodel` (how it is held — sweep in
+  the studio, docs/weapon-hold.md), `reloadFlag`/`pointFlag`/`fireAction`
+  (which replicated bits/ids mean reload/point/shot — ADR 0031/0066).
+- In `onUse`: publish `st.spread` every tick (the honest crosshair reads
+  it), fire with `fireShot(ctx, w, muzzle, { ...FIRE, cone: st.spread })`,
+  bank it with `recordShot(st, ctx.tick, res)`, announce it with
+  `ctx.triggerAnim(ACTION_FIRE)`. The magazine is `askReload`/`tickReload`/
+  `startReload` — kit mechanism, your numbers.
+- State: spread `...shotState()` into the factory. The kit's `ShotState` is
+  the read contract the framework client (`WeaponStateView`) and the HUD
+  depend on — do not rename its fields.
+
+**`view.ts` (render):**
+
+- Looks: a prim `rig` or a GLB `model`; moving parts via
+  `weaponParts({ fire, reload, cycle, mag })` (ADR 0058).
+- `audio`: `fire`/`reload` one-shots on your own action ids; give fire
+  `alts` + `rateJitter` when you have takes (ADR 0068).
+- `shot` (ADR 0066/0067 — the whole feedback chord as data): `flash`,
+  `light`, `kick` (or a `pattern` for autos), `rumble`, `casing`, `hole`,
+  `confirm`. Absent fields keep framework defaults.
+
+**Arrives free, from those declarations:** hitmarker + kill confirm, honest
+crosshair bloom, surface-keyed impacts + bullet holes, teammates seeing the
+kick/flash/reload/slide, ammo HUD, aim assist.
+
+**Acceptance is your eyes** (docs/weapon-hold.md): the hold in the studio,
+the chord on real hardware. Tests pin mechanism, never feel —
+`site/test/shot-feedback.test.ts` is where a new gun's declarations get
+their line.
+
 ## Copy a thing from another site (including this one)
 
 Copy the folder into `content/`, add its manifest lines, re-stamp. The

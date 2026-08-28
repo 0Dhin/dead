@@ -82,7 +82,7 @@ export default {
   },
   // What a .50AE shot looks and feels like (ViewDef.shot) — the heavy end of
   // the roster: the biggest flash and muzzle light, the hardest camera climb,
-  // the heaviest buzz. First pass reasoned against the rifle/pistol below;
+  // the heaviest buzz. First pass reasoned against the other two guns;
   // feel-tune live in the studio, not from a test.
   shot: {
     flash: { size: 1.6 },

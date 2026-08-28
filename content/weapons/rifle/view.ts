@@ -102,11 +102,9 @@ export default {
     // front-loaded climb for four rounds, a drift right, a pull back left,
     // then a settled gentle S the tail clamps on. Total drift over a 12-round
     // burst ≈ 7° up, ±0.3° laterally — enough to learn, not a treadmill.
-    // `pitch`/`yaw` stay as the fallback numbers; the pattern owns the kick
-    // while it exists. Feel-tune the WHOLE table live, not one entry.
+    // No pitch/yaw beside it: the pattern owns the whole kick (deleting it
+    // falls back to the framework defaults). Feel-tune the WHOLE table live.
     kick: {
-      pitch: 0.008,
-      yaw: 0.0035,
       fov: 0.7,
       pattern: [
         [0.011, 0], [0.013, 0.001], [0.013, 0.002], [0.012, 0.003],
