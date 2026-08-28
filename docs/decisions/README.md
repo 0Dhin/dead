@@ -110,6 +110,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0070](0070-a-flesh-hit-bleeds-onto-the-world.md) | A flesh hit bleeds onto the world |
 | [0071](0071-the-reticle-reads-everywhere.md) | The reticle reads everywhere, and the highlight speaks the world's ink |
 | [0072](0072-the-waves-pick-the-mood.md) | The waves pick the mood |
+| [0073](0073-a-gun-earns-its-reaction.md) | A gun earns its reaction, and the snap says which way |
 
 ## Ancestors (cited from this codebase)
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { AnimState, LocalSequencer, Registry, SimWorld, qIdent, qRotate, unitLane, type V3 } from '@schizo/engine'
+import { AnimState, LocalSequencer, Registry, SimWorld, flinchAction, qIdent, qRotate, unitLane, type V3 } from '@schizo/engine'
 import { PrimPools, RigRenderer } from '@schizo/client'
 import { pawnView } from '@schizo/body'
 import { defs } from '../manifest.sim'
@@ -217,4 +217,61 @@ describe('the drawn body is one body', () => {
     const hand = new THREE.Vector3().setFromMatrixPosition(bones.get('handL')!)
     expect(hand.distanceTo(arm), 'the hand stayed behind on the body').toBeLessThan(0.8)
   }, 60_000)
+})
+
+/**
+ * THE DIRECTIONAL SNAP a doll rig keeps (ADR 0073).
+ *
+ * A doll-rigged body takes the PHYSICAL flinch, and the FK envelope that used
+ * to approximate the whole reaction was removed because it drifted from the
+ * sim's own recovery dial. What it keeps is `FLINCH_DOLL_SNAP` of the pose,
+ * because tone is six SCALARS — it says how hard and never from where, while
+ * the action id carries the octant on the same replicated event.
+ *
+ * The gate is isolated here by triggering the action WITHOUT a hit: tone stays
+ * at 1, so the blend weight is 0 and the drawn pose is pure FK. Anything that
+ * moves is the snap and only the snap — which is why this fails on the version
+ * that skipped the overlay for doll rigs, where the answer was exactly zero.
+ */
+describe('the doll rig keeps a directional snap', () => {
+  /** Where the chest's own +X axis points, in world Z. A yaw twist is the
+   *  component that moves; the body's facing is identical across runs, so any
+   *  difference between them is the flinch's doing. */
+  const chestTwist = (rig: RigRenderer, id: number): number => {
+    const chest = rig.boneWorldOf(id)?.get('chest')
+    if (!chest) throw new Error('no chest bone')
+    const q = new THREE.Quaternion()
+    chest.decompose(new THREE.Vector3(), q, new THREE.Vector3())
+    return new THREE.Vector3(1, 0, 0).applyQuaternion(q).z
+  }
+
+  /** Settle, then fire ONE flinch on the replicated action lane and pose. */
+  const twistAfter = async (oct: number | null): Promise<number> => {
+    const { world, rig, zombie, tick } = await setup()
+    tick(30)
+    if (oct !== null) {
+      const ent = world.entities.get(zombie)!
+      ent.ctx.triggerAnim(flinchAction(1, oct)) // zone 1 = chest
+    }
+    tick(1)
+    return chestTwist(rig, zombie)
+  }
+
+  it('twists the chest, and the opposite way for the opposite side', async () => {
+    const rest = await twistAfter(null)
+    const fromRight = await twistAfter(2)
+    const fromLeft = await twistAfter(6)
+    // The snap is the ONLY thing that differs from rest here — no hit landed,
+    // so no tone moved and the blend never ran.
+    expect(Math.abs(fromRight - rest), 'a hit from the right twisted nothing').toBeGreaterThan(1e-4)
+    expect(Math.abs(fromLeft - rest), 'a hit from the left twisted nothing').toBeGreaterThan(1e-4)
+    // …and mirrored, which is the half tone cannot carry.
+    expect(Math.sign(fromRight - rest)).toBe(-Math.sign(fromLeft - rest))
+    // Magnitude is not asserted here on purpose: one tick of the pose ease
+    // (~21 %) times flinchK times the share puts this near 0.012 rad, and a
+    // bound loose enough to be stable would pass at any share in (0, 1] —
+    // i.e. it would pin nothing. The share's linearity is pinned as a pure
+    // function in `packages/client/test/flinch-snap.test.ts`.
+  })
+
 })

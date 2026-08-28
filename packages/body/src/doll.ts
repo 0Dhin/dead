@@ -1058,8 +1058,10 @@ const DIP_ARM = { near: 0.1, far: 0.8, spine: 0.55, head: 0.7 }
  *  not a settled number. */
 const FLINCH_MAX_DV = 8
 /** The impulse the dip tables were AUTHORED at (the deagle's 10 N·s) — at it,
- *  every dip is exactly its table value; see dollImpact's idScale. */
-const DIP_REF_IMPULSE = 10
+ *  every dip is exactly its table value; see dollImpact's idScale. Exported so
+ *  `shot-feedback.test.ts` can hold every shipped gun to a readable share of
+ *  it rather than copying the number (ADR 0073). */
+export const DIP_REF_IMPULSE = 10
 // --- SUPPRESSION (ADR 0069): hits stacked inside a short window read as one
 // escalating event, not N identical flinches. A stack fades in ~0.67 s; each
 // live stack deepens the dips by GAIN; past the shelf the body stumbles —
@@ -1482,7 +1484,7 @@ export function dollImpact(ctx: Ctx, d: DollState, zone: number, oct: number, hi
   // watching the deagle (impulse 10), so 10 is the reference and the deagle
   // is bit-identical to the day they were tuned. Everything else scales its
   // dip DEPTH by its own impulse — the number every FireSpec already carries:
-  // the rifle's light fast rounds (4) pepper at s 0.5 where the .50AE slams
+  // the rifle's light fast rounds (7) pepper at s 0.7 where the .50AE slams
   // at 1, and a future shotgun (25+) hits the 1.4 cap instead of zeroing
   // every muscle. Floor 0.5: even a BB visibly flinches.
   const idScale = Math.min(1.4, Math.max(0.5, hit.impulse / DIP_REF_IMPULSE)) * suppress

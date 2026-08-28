@@ -166,8 +166,12 @@ export interface FlinchState {
   t: number
   /** Threat-glance clock (0..1, -1 idle) — the LONGER envelope (R4): after
    *  the physical jerk, the head turns toward where the hit came from.
-   *  Doll rigs only (their write-out blend replaced the FK flinch that
-   *  used to carry the head-turn). */
+   *  Doll rigs only. It used to be their ONLY head-turn, the write-out blend
+   *  having replaced the FK flinch; since ADR 0073 the flinch is back at
+   *  `FLINCH_DOLL_SNAP` and carries a share of it too. The two reinforce
+   *  rather than fight — same sign, and the envelopes barely overlap (this
+   *  one is a 1.3 s sin-bell peaking at 0.65 s, by which point the flinch's
+   *  0.38 s linear decay is long done). */
   glanceT: number
 }
 

@@ -42,6 +42,7 @@ import {
   VM_LAG_EASE, VM_LAG_YAW, VM_LAG_PITCH, VM_LAG_MAX, VM_ROT_LAG, VM_ROT_MAX,
   VM_PITCH_RATE_MAX, VM_BOB_WALK, VM_BOB_IDLE, VM_BOB_RATE, VM_BOB_RATE_SPEED, VM_AIM_CALM,
   MOUNT_OVERSHOOT_MAX, MOUNT_FOLLOW_MAX, RELOAD_BLEND_EASE, RELOAD_RETURN_EASE, PALM_PIVOT_OFFSET,
+  FLINCH_DOLL_SNAP,
   FLINCH_TIME, GLANCE_TIME, STAGGER_POSE_IN, STAGGER_POSE_OUT, TONE_EASE, TONE_EPS,
   GRIP_ROLL_MIN_MOUNTED, GRIP_WRIST_MAX, RECOIL_TIME,
   RECOIL_ENV, RECOIL_HEAD_ENV, recoilEnv,
@@ -1643,8 +1644,10 @@ export class RigRenderer {
     }
     const flinchK = inst.flinch.t >= 0 ? 1 - inst.flinch.t : 0 // sharp jerk, linear recover
     // The threat glance (R4): a sin-bell on its own longer clock — peaks
-    // once the physical jerk is releasing. Doll rigs only (the FK flinch
-    // that carried the head-turn is theirs no longer).
+    // once the physical jerk is releasing. Doll rigs only; since ADR 0073 the
+    // FK flinch carries a share of the head-turn too (FLINCH_DOLL_SNAP), and
+    // the two reinforce — same sign, and this one's bell is near zero exactly
+    // where the flinch's share is largest.
     if (inst.flinch.glanceT >= 0) {
       inst.flinch.glanceT += dt / GLANCE_TIME
       if (inst.flinch.glanceT >= 1) inst.flinch.glanceT = -1
@@ -1820,10 +1823,11 @@ export class RigRenderer {
     }
     if (recoilU >= 0 && !seated && !climbing) recoilOverlay(t, recoilH * recoilScale)
     // Flinch runs even airborne (you CAN be shot mid-jump) — only a seat or a
-    // climb owns the torso harder than a hit does. A rig with standing-doll
-    // tracks takes the PHYSICAL flinch instead (the write-out blend below):
-    // same lane, same envelope — the doll's streamed bodies act it out.
-    if (flinchK > 0.001 && !seated && !climbing && !rig.doll) flinchOverlay(t, inst.flinch, flinchK)
+    // climb owns the torso harder than a hit does. A doll rig takes the
+    // PHYSICAL flinch and keeps a SEASONING of this one (FLINCH_DOLL_SNAP):
+    // direction is the half tone cannot carry (ADR 0073).
+    const snapK = rig.doll !== undefined ? flinchK * FLINCH_DOLL_SNAP : flinchK
+    if (snapK > 0.001 && !seated && !climbing) flinchOverlay(t, inst.flinch, snapK)
     if (glanceK > 0.001 && !seated && !climbing) threatGlanceOverlay(t, inst.flinch, glanceK)
     // Air poses own the head; a hanging head stays on the player's look.
     if ((!airborne && !hovering) || mv.keepsAim) aimPitchOverlay(t, ent.aimPitch)
@@ -1990,6 +1994,8 @@ export class RigRenderer {
     // 0.38 s while the sim's recovery is a per-WORLD dial, and a shot arm
     // (the biggest, slowest reaction) was still 13 % deviated when the
     // envelope hit zero, so its settle was replaced by a linear fade.
+    // (ADR 0073 gives a doll rig back FLINCH_DOLL_SNAP of the FK pose — the
+    // DIRECTION the six lanes cannot encode, never a second magnitude.)
     //
     // Gates are unchanged, and at tone 1 the weight is exactly 0, so the
     // write-out below is untouched byte-for-byte (the goldens pin that).

@@ -191,7 +191,7 @@ export function flinchOverlay(t: Record<string, Partial<Euler3>>, fl: FlinchStat
 /**
  * Threat glance (schizo ADR 0026 R4, doll rigs only): after the physical jerk, the
  * head turns toward where the hit came from — the "who did that?" beat the
- * FK flinch used to carry in its head-turn, restored on a longer envelope
+ * FK flinch carries a share of in its head-turn, on a longer envelope
  * that peaks once the doll blend is already releasing. A hit from dead
  * behind yields no yaw (OCT_RIGHT is 0 there — you can't glance 180°); a
  * LEG hit looks DOWN at the wound instead. Same derived lane as the flinch.

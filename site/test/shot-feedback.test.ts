@@ -11,6 +11,7 @@ import {
   type WielderCtx,
 } from '@schizo/engine'
 import { surfaceImpactKind } from '@schizo/client'
+import { DIP_REF_IMPULSE } from '@schizo/body'
 import { registerAll } from './fixtures'
 import { surfaceOfTone, TONE } from '../../content/scenery/kit'
 import { defs } from '../manifest.sim'
@@ -104,14 +105,24 @@ describe('the shot is declared (ADR 0066)', () => {
     // FIRE and MAG are one definition per gun, exported: a loadout screen or
     // stats panel reads the object the shot actually fires with, never a
     // copy of its numbers. This pin is the shape of that promise.
-    for (const [name, fire, mag] of [
+    const guns = [
       ['deagle', DEAGLE_SPEC, DEAGLE_MAG],
       ['rifle', RIFLE_SPEC, RIFLE_MAG],
       ['combat-pistol', CP_SPEC, CP_MAG],
-    ] as const) {
+    ] as const
+    // The list is written out so the SPECS can be imported whole, but the
+    // invariants below claim to hold for every shipped gun — so prove the
+    // list is every shipped gun, or a fourth one escapes them in silence.
+    const wieldables = Object.entries(defs).filter(([, d]) => d.wieldable !== undefined)
+    expect(guns.length, 'a wieldable is missing from this list').toBe(wieldables.length)
+    for (const [name, fire, mag] of guns) {
       expect(fire.damage, `${name} damage`).toBeGreaterThan(0)
       expect(fire.range, `${name} range`).toBeGreaterThan(0)
       expect(fire.impulse, `${name} impulse`).toBeGreaterThan(0)
+      // …and hard enough that the hit READS: `dollImpact` clamps dip depth at
+      // `impulse / DIP_REF_IMPULSE`, so a gun on that floor flinches like a
+      // gun with no punch at all (ADR 0073).
+      expect(fire.impulse / DIP_REF_IMPULSE, `${name}: a gun may be weak, not unreadable`).toBeGreaterThanOrEqual(0.65)
       expect(fire.falloffFar, `${name} falloff`).toBeGreaterThan(fire.falloffNear)
       expect(mag.size, `${name} mag`).toBeGreaterThan(0)
       expect(mag.emptyTicks, `${name} dry reload`).toBeGreaterThan(mag.ticks)

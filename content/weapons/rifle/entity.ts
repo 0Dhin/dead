@@ -106,10 +106,20 @@ const AIM_BLADE = -0.45
 const AIM_CANT = 0.3
 const AIM_EASE = 0.16 // a touch slower to shoulder than the pistol raises
 const AIM_SWAY = 0.008 // two hands steady it — half the pistol's wander
-// Fire: 10 rounds/s, light per-round punch, felt through VOLUME of fire.
+// Fire: 10 rounds/s, felt through VOLUME of fire.
 const FIRE_RANGE = 160
 const FIRE_DAMAGE = 18 // ~6 rounds on the body; at 6-tick cadence that is a ~0.6 s TTK
-const FIRE_IMPULSE = 4
+/**
+ * The round's REACTION, not its damage (ADR 0073). `dollImpact` scales dip
+ * depth by `clamp(impulse / DIP_REF_IMPULSE, 0.5, 1.4)`, and 4 sat ON that
+ * floor — a 0.54 spine where the deagle reaches 0.08, so the gun fired most
+ * was the one whose hits did not read. 7 gives a 0.36 spine on one round;
+ * held down, the suppression stack bleeds `ACCUM_DECAY` between rounds, so
+ * the THIRD lands at 0.08 — the deagle's single-hit depth — and the fourth at
+ * 0.03. Still under every shipped body's `STAGGER_IMPULSE`: a bullet can
+ * never shove on its own.
+ */
+const FIRE_IMPULSE = 7
 const FIRE_COOLDOWN_TICKS = 6
 const RECOIL_KICK = 0.16 // per round — small, but it COMPOUNDS:
 const RECOIL_MAX = 1.1 // …a held trigger climbs toward this

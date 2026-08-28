@@ -14,6 +14,7 @@ import {
   type WielderCtx,
 } from '@schizo/engine'
 import { registerAll } from './fixtures'
+import { FIRE as RIFLE_FIRE } from '../../content/weapons/rifle/entity'
 
 /**
  * Combat HIT-1 in this world's content: the deagle routes hits on damageable
@@ -236,7 +237,9 @@ describe('hit wiring (combat HIT-1)', () => {
     expect(requests.length).toBe(4)
     for (const r of requests) {
       expect(r.target).toBe(target)
-      expect(r).toMatchObject({ amount: 18, impulse: 4, kind: 'bullet' })
+      // The gun's own FIRE spec is the one definition — a hardcoded 4 here is
+      // exactly what went stale when the reaction impulse was retuned.
+      expect(r).toMatchObject({ amount: RIFLE_FIRE.damage, impulse: RIFLE_FIRE.impulse, kind: 'bullet' })
     }
     expect((gunEnt.state as { mag: number }).mag).toBe(30 - 4)
   })

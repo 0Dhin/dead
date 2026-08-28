@@ -5,7 +5,36 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-28 (latest, branch `dhin`).** **The waves pick the mood** —
+**2026-08-28 (latest, branch `dhin`).** **A gun earns its reaction** —
+[ADR 0073](docs/decisions/0073-a-gun-earns-its-reaction.md). The Euphoria-class
+reaction machinery was all there and had never been watched; watching it found
+the fault. `dollImpact` scales every dip by `clamp(impulse/10, 0.5, 1.4)` and
+the RIFLE sat on that clamp floor at impulse 4 — a 0.54 spine floor, which
+photographs as a body standing still, on the gun fired most. Held at each depth
+on a live body: 0.08 is a visible hunch, 0.54 is nothing. Rifle 4 → 7 (0.36 on
+one round, and 0.08 by the third as the suppression stack builds), pistol
+6 → 8, deagle stays 10 as the bit-true reference; all still under every
+shipped body's `STAGGER_IMPULSE` (size-scaled — 40 at identity, ~17.7 on a
+`zombie-tiny`, so the pistol clears by 2.2×), so a bullet still cannot shove
+and the suppression stumble stays the escalation for sustained fire. A gun may be weak, it may not be
+unreadable — that is a test now, reading the exported `DIP_REF_IMPULSE` rather
+than a copy. And doll rigs get a directional SNAP back at 0.45: the FK envelope
+was removed because it drifted from the sim's own recovery, but that argument
+is about MAGNITUDE, and tone is six scalars that cannot say from WHERE. The
+write-out blend sorts the two out for free — `lerp(FK + snap, doll, 1 − tone)`,
+so physics carries deep hits and the authored jerk carries light ones. CONTENT
+restamped; goldens unmoved.
+
+**WATCHED, NOT PLAYED.** Dip depths and the snap's direction were confirmed by
+holding a live body at each state and photographing it. Browser automation
+cannot drive the interact hold and pointer lock together, so nobody has fired
+the retuned rifle at a zombie in a real fight yet. Still open and named:
+`shotShockSpin`, `shotFallToKnees`, the unreachable shove shelf, and
+ragdoll.md's settled-body bug.
+
+---
+
+**2026-08-28 (branch `dhin`).** **The waves pick the mood** —
 [ADR 0072](docs/decisions/0072-the-waves-pick-the-mood.md), closing the item
 ADR 0054 and PLAN both left open. Every fifth wave borrows the sky and gives
 it back: `ashfall` at wave 5 (the first tank and tiny), `bloodmoon` from wave

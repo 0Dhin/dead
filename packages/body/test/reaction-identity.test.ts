@@ -53,7 +53,7 @@ describe('weapon reaction identity', () => {
       world.step([hitOp(900, [c[0], c[1] + 0.35, c[2] + 0.3], impulse)])
       return doll(world).tone.spine
     }
-    const rifle = await at(4) // the rifle's actual FIRE_IMPULSE
+    const rifle = await at(4) // rifle-CLASS: a light round, well under the reference
     const deagle = await at(10) // the reference — the authored table exactly
     const heavy = await at(25) // a future shotgun-class round
     // The read happens after one driveDoll recovery tick (+1/27) — the same

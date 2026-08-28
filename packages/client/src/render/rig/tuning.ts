@@ -734,6 +734,20 @@ export const FLINCH_TWIST = 0.14 // rad: the hit-side shoulder twists back
 export const FLINCH_HEAD = 0.1 // rad: the head rides the jerk
 export const FLINCH_HEAD_TURN = 0.25 // rad: glance TOWARD the hit (0 when it came from behind)
 export const FLINCH_HEAD_ZONE = 1.8 // head-zone hits snap the head this much harder (torso halves)
+/**
+ * How much of the FK flinch a body with standing-doll tracks still gets
+ * (ADR 0073).
+ *
+ * That body takes the PHYSICAL flinch, and re-deriving the whole reaction in
+ * FK is the drift `rig.ts`'s write-out note describes. But tone is SIX
+ * SCALARS: it carries how hard a body was hit and never from where, while the
+ * action id carries the octant on the same replicated event. This is that
+ * half — a direction read off sim truth, not a second guess at the magnitude.
+ *
+ * A share, because the write-out blend then weights it by `tone`: a deep dip
+ * hands the moment to physics, a light one keeps the jerk.
+ */
+export const FLINCH_DOLL_SNAP = 0.45
 export const FLINCH_LEG_DIP = 0.1 // rad: leg-zone pelvis hinge — the foot IK reads it as a buckle
 
 // --- Standing-doll blend (schizo ADR 0026 R2 / ADR 0006): the weight is

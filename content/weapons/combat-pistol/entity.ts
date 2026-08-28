@@ -98,11 +98,17 @@ const HIPFIRE_HOLD_TICKS = 45 // ~0.75s: the point lingers after the last shot
 const DRAW_TICKS = 14 // equip: sweep from where the gun lay into the carry (~0.23s)
 const AIM_EASE = 0.2 // carry ↔ aim raise per tick (90% in ~10 ticks)
 const FIRE_RANGE = 120
-// Punch at the hit point, sized for the real-mass world (schizo ADR 0016,
-// "punchy-realistic"): ~0.5 m/s knock on a 20 kg crate, a visible spin on a
-// drum, and 0.005 m/s on the 2.2 t truck — i.e. nothing, correctly. A true
-// .50AE is ~9 N·s; this sits just above for game feel.
-const FIRE_IMPULSE = 6
+/**
+ * Punch at the hit point, sized for the real-mass world (schizo ADR 0016,
+ * "punchy-realistic"): ~0.4 m/s knock on a 20 kg crate, a visible spin on a
+ * drum, and nothing at all on the 2.2 t truck, correctly.
+ *
+ * 6 → 8 for the reason the rifle moved (ADR 0073): at 6 the dip scale was 0.6
+ * and a chest hit rested at 0.45, which reads as a shrug. 8 lands 0.26.
+ * (The deagle's block above this one is a .50AE's momentum; a service pistol
+ * is not, and the two were the same paragraph until they disagreed.)
+ */
+const FIRE_IMPULSE = 8
 // Service pistol, not a .50AE: four body shots on 100 hp. Headshot still dumps.
 const FIRE_DAMAGE = 24
 const FIRE_COOLDOWN_TICKS = 10 // ~0.17s: faster semi than the deagle
