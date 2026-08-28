@@ -108,6 +108,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0068](0068-a-one-shot-rings-out.md) | A one-shot rings out |
 | [0069](0069-a-bullet-finds-the-part-it-hit.md) | A bullet finds the part it hit |
 | [0070](0070-a-flesh-hit-bleeds-onto-the-world.md) | A flesh hit bleeds onto the world |
+| [0071](0071-the-reticle-reads-everywhere.md) | The reticle reads everywhere, and the highlight speaks the world's ink |
 
 ## Ancestors (cited from this codebase)
 

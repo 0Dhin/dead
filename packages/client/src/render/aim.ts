@@ -68,6 +68,11 @@ const MINE_SKIPS = 6
  *  it just left. */
 const SKIP_EPS = 0.01
 
+/** The KIT'S stock bracket hues — the same family as the DomHud fallback's
+ *  crosshair, so the stock composition stays coherent. They are a default,
+ *  not a rule: a world with its own ink overrides per state through
+ *  `SchizoAppOptions.cursorBrackets` (ADR 0071 — dead's COLD LIGHT UI is
+ *  achromatic, and hued brackets were the one state colour left on screen). */
 const BRACKET_COLORS: Partial<Record<CursorState, number>> = {
   beam: 0x7dc4ff,
   carry: 0x7dff9a,
@@ -79,6 +84,14 @@ const BRACKET_COLORS: Partial<Record<CursorState, number>> = {
   board: 0xffe36a,
   interact: 0xffe36a,
   holding: 0xffffff,
+}
+
+/** The stock hues with a world's overrides on top — split out so the merge
+ *  rule is testable without a scene. */
+export function bracketPalette(
+  overrides?: Partial<Record<CursorState, number>>,
+): Partial<Record<CursorState, number>> {
+  return { ...BRACKET_COLORS, ...overrides }
 }
 
 /** Hover pop: lerp each channel 45% toward white. */
@@ -135,11 +148,15 @@ export class AimSystem {
    *  asking the world directly — same rule, same answer. */
   pairedWeapon: ((owner: number) => EntityInst | undefined) | null = null
 
+  private bracketInks: Partial<Record<CursorState, number>>
+
   constructor(
     scene: THREE.Scene,
     private pools: PrimPools,
     private policy: InteractionPolicy,
+    bracketInks?: Partial<Record<CursorState, number>>,
   ) {
+    this.bracketInks = bracketPalette(bracketInks)
     this.bracketMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 })
     this.brackets = new THREE.LineSegments(
       new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
@@ -380,7 +397,7 @@ export class AimSystem {
     this.brackets.position.copy(this.tPos)
     this.brackets.quaternion.copy(this.tQuat)
     this.brackets.scale.set(he[0] * 2 + BRACKET_PAD, he[1] * 2 + BRACKET_PAD, he[2] * 2 + BRACKET_PAD)
-    this.bracketMat.color.setHex(BRACKET_COLORS[state] ?? 0xffffff)
+    this.bracketMat.color.setHex(this.bracketInks[state] ?? 0xffffff)
     this.brackets.visible = true
   }
 }

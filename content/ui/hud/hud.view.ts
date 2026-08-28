@@ -800,12 +800,18 @@ export class ColdLightHud implements Hud {
       // exist), and a bare glyph made the player guess which. dead names them
       // here because naming things is content's job, not the kit's.
       const verb = INTERACT_VERB[state.cursor]
+      // A handheld has no E key: `DeviceKind` only knows kbm|pad, so a phone
+      // classifies as kbm and the prompt printed a key that does not exist.
+      // The touch gesture for interact is the look-tap (ADR 0035), so say so.
+      // Resolved INSIDE the `verb` guard below: `map.glyph` allocates, and
+      // most frames have nothing interactable under the crosshair.
+      const glyph = (): string => (isHandheld() && device === 'kbm' ? 'TAP' : map.glyph('interact', device))
       const cross = {
         // The four interact flavours draw as one reticle and differ only in
         // the word, so they collapse to a single `CROSS` key here rather than
         // repeating one spec four times over there.
         state: verb ? 'interact' : state.cursor,
-        promptKey: verb ? `${map.glyph('interact', device)}  ${verb}` : '',
+        promptKey: verb ? `${glyph()}  ${verb}` : '',
         // Armed: the brackets ARE the weapon's live cone (already quantized).
         spreadPx: state.spread !== null ? gunSpreadPx(state.spread) : 0,
         dealt: this.dealt.tick,

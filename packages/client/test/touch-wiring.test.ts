@@ -430,3 +430,19 @@ describe('a finger reaches the shipped InputController', () => {
     expect(input.sample().buttons & Buttons.GRAB).toBe(0)
   })
 })
+
+/**
+ * The one line that IS the touch interact path (ADR 0035 addendum, restored by
+ * ADR 0071) — lost once through a merge with every test green, because the
+ * seam's two halves each have suites and nothing asserted the join.
+ *
+ * createApp needs WebGPU to construct, so the pin is a source scan: crude, and
+ * exactly as crude as the failure it catches.
+ */
+describe('the tap-interact wiring', () => {
+  it('createApp assigns tapInteracts from the aim system', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../src/createApp.ts', import.meta.url), 'utf8')
+    expect(src).toMatch(/input\.tapInteracts\s*=\s*\(\)\s*=>\s*aim\.interactable/)
+  })
+})

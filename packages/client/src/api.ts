@@ -402,6 +402,11 @@ export interface SchizoAppOptions {
   protectedDefs?: string[]
   camera?: CameraRig
   hud?: Hud | null
+  /** Per-state ink of the in-world target brackets (the box the crosshair
+   *  draws around what it is on). Omitted, the kit's stock hues match its own
+   *  DomHud fallback; a world whose UI has its own palette passes it here —
+   *  dead's achromatic COLD LIGHT inks ride this seam (ADR 0071). */
+  cursorBrackets?: Partial<Record<CursorState, number>>
   /** The world's control scheme — actions and their default bindings (ADR
    *  0018). Omit for `STOCK_SCHEME`, which is a faithful copy of what the
    *  input layer used to hardcode. */

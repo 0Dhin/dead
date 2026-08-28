@@ -354,10 +354,15 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const tools = new ToolController(opts.tools ?? [grabTool(), placeTool, deleteTool(protectedDefs)])
   const juice = new CameraJuice()
   // Crosshair probe + highlight (reactive crosshair, hover tint, brackets).
-  const aim = new AimSystem(view.scene, pools, interaction)
+  const aim = new AimSystem(view.scene, pools, interaction, opts.cursorBrackets)
   // The rig already computes the wield pairing once per frame (it poses
   // before aim probes); share it so the frame never walks wieldPairs twice.
   aim.pairedWeapon = (owner) => rig.wieldedWeaponOf(owner)
+  // A look-tap asks the crosshair whether it is a shot or an interact (ADR
+  // 0035 addendum): on a door or a loose gun the tap interacts, anywhere else
+  // it fires. This one line IS the touch interact path — it was lost once in
+  // a merge with nothing failing (touch-wiring.test.ts now scans for it).
+  input.tapInteracts = () => aim.interactable
   // Muzzle flash + tracer for the local pawn's shots.
   const fx = new ShotFX(view.scene, audio.listener)
   // The marks a fight leaves (ADR 0067): bullet holes on still surfaces,

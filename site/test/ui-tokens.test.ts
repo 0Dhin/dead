@@ -105,6 +105,25 @@ describe('the UI carries no hue', () => {
     // thing that stands out — which is the whole reason it is allowed to exist.
     expect(chroma(tokens.THREAT)).toBeGreaterThan(120)
   })
+
+  it('keeps the reticle contour on GROUND, not a new colour', () => {
+    // The contour is the one permitted under-stroke (ADR 0071); it must stay
+    // the night's own tone or it becomes an outline style of its own.
+    const [r, g, b] = rgb(tokens.CONTOUR)
+    const [gr, gg, gb] = rgb(tokens.GROUND)
+    expect([r, g, b]).toEqual([gr, gg, gb])
+  })
+
+  it('keeps the in-world brackets achromatic — the last state hue is gone', () => {
+    // ADR 0071: the brackets were the one place a state still wore a colour
+    // after COLD LIGHT retired the DOM crosshair's four hues.
+    for (const [state, hex] of Object.entries(tokens.BRACKETS)) {
+      const r = (hex >> 16) & 255
+      const g = (hex >> 8) & 255
+      const b = hex & 255
+      expect(Math.max(r, g, b) - Math.min(r, g, b), `BRACKETS.${state}`).toBeLessThanOrEqual(NEUTRAL_MAX)
+    }
+  })
 })
 
 describe('the type scale can carry rank', () => {

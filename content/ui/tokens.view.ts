@@ -60,6 +60,43 @@ export const RAIL = '#101820'
  *  chrome, never a selection, never an accent. See the header. */
 export const THREAT = '#ff4a3a'
 
+/**
+ * The reticle's under-stroke — GROUND at partial coverage, drawn one pixel
+ * proud beneath the centre marks (dot, brackets, hitmarker, hit tick) and
+ * NOWHERE else.
+ *
+ * A deliberate exception to "no halo, nothing painted behind the marks" (the
+ * ink note above), and it exists because the reticle is the one mark whose
+ * worst backdrop is guaranteed: the muzzle flash blooms at screen centre on
+ * exactly the frame the reticle is being read. Every other mark may pick its
+ * moment; the reticle cannot. (ADR 0071.)
+ *
+ * 0.6 rather than 1.0 because a solid ground makes the mark read as a sticker
+ * sitting on the picture; at partial coverage it reads as the night under it.
+ */
+export const CONTOUR = 'rgba(8, 12, 17, 0.6)'
+
+/**
+ * The in-world target brackets' ink, handed to the kit through
+ * `SchizoAppOptions.cursorBrackets` (ADR 0071 — see that seam for why the
+ * kit's own default is hued).
+ *
+ * One ink for every prospective state, because the reticle already carries
+ * the state (spread, stroke, and the verb) — the bracket only has to say
+ * WHICH object. `holding` steps to full white: an active grip is the one
+ * relationship worth a brighter mark. NUMBERS, not CSS strings — three.js
+ * materials take hex.
+ */
+export const BRACKETS = {
+  beam: 0xf2f6f8,
+  carry: 0xf2f6f8,
+  equip: 0xf2f6f8,
+  wear: 0xf2f6f8,
+  board: 0xf2f6f8,
+  interact: 0xf2f6f8,
+  holding: 0xffffff,
+} as const
+
 // --- Rules. Rank is carried by WEIGHT of line, not by ornament ------------
 //
 // This replaces the corner ticks an earlier draft had. A tick is decoration

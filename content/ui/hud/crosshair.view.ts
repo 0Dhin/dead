@@ -6,11 +6,14 @@
  * are carried by SPREAD and STROKE instead, and the interact state names its
  * own key rather than implying one — which is more legible than the yellow
  * ever was, and it is device-aware for free.
+ *
+ * Every mark here also carries a CONTOUR under it (ADR 0071): the reticle is
+ * read on the frame the muzzle flash blooms behind it.
  */
 
-import { hash, line } from '@schizo/ui'
+import { hash } from '@schizo/ui'
 import { CROSS } from '../layout/hud.view'
-import { INK, INK_DIM } from '../tokens.view'
+import { CONTOUR, INK, INK_DIM } from '../tokens.view'
 import { label } from '../paint/chrome.view'
 
 export interface CrossData {
@@ -81,15 +84,49 @@ export class DealtMarker {
   }
 }
 
+/** How far the contour stands proud of its mark, every side (px). One pixel
+ *  separates a mark from a bloom; two starts reading as an outline. */
+const CONTOUR_PAD = 1
+
+/**
+ * One `beginPath`/`stroke` for a whole set of segments, because `line()` in
+ * `@schizo/ui` composites each call separately — and a PARTIALLY transparent
+ * colour drawn twice is not the same colour. The contour is 0.6 alpha, so two
+ * overlapping strokes gave `1 − 0.4² = 0.84` where they crossed: a visibly
+ * darker knuckle at every bracket corner, and 0.94 with a hitmarker over it.
+ * Stroking one path composites the union exactly once.
+ *
+ * The half-pixel offset is `line()`'s own rule, kept identical so the contour
+ * and the ink land on the same grid.
+ */
+function strokeAll(
+  ctx: CanvasRenderingContext2D,
+  segs: readonly (readonly [number, number, number, number])[],
+  color: string,
+  width: number,
+): void {
+  const off = width % 2 === 1 ? 0.5 : 0
+  ctx.strokeStyle = color
+  ctx.lineWidth = width
+  ctx.beginPath()
+  for (const [x0, y0, x1, y1] of segs) {
+    ctx.moveTo(Math.round(x0) + (y0 === y1 ? 0 : off), Math.round(y0) + (x0 === x1 ? 0 : off))
+    ctx.lineTo(Math.round(x1) + (y0 === y1 ? 0 : off), Math.round(y1) + (x0 === x1 ? 0 : off))
+  }
+  ctx.stroke()
+}
+
+const CORNERS = [
+  [-1, -1],
+  [1, -1],
+  [-1, 1],
+  [1, 1],
+] as const
+
 export function paintCrosshair(ctx: CanvasRenderingContext2D, w: number, h: number, d: CrossData): void {
   const spec = CROSS[d.state] ?? CROSS.none
   const cx = Math.round(w / 2)
   const cy = Math.round(h / 2)
-
-  // The dot is always there. It is the only mark on screen whose position
-  // never changes, and it is what the whole reticle is measured from.
-  ctx.fillStyle = INK
-  ctx.fillRect(cx - DOT / 2, cy - DOT / 2, DOT, DOT)
 
   // Which brackets: an interaction state keeps its fixed spec (the prompt is
   // the point there); an armed idle reticle ('none' + a published cone) draws
@@ -98,38 +135,58 @@ export function paintCrosshair(ctx: CanvasRenderingContext2D, w: number, h: numb
   const s = gun ? d.spreadPx : spec.spread
   const a = gun ? GUN_ARM : spec.arm
   const t = gun ? GUN_STROKE : spec.stroke
-  if (s > 0) {
-    // Four corner brackets. Two strokes each, drawn from the corner outward,
-    // so the shape opens rather than growing.
-    for (const [sx, sy] of [
-      [-1, -1],
-      [1, -1],
-      [-1, 1],
-      [1, 1],
-    ] as const) {
+
+  // Every centre mark draws TWICE: its CONTOUR one pixel proud, then its ink
+  // over it. Contours for ALL of them land before any ink, or the hitmarker's
+  // contour cuts the bracket ink it crosses at the corner — reachable at a
+  // snug gun reticle, where the brackets sit at 6 px and the marker starts at
+  // 7. See CONTOUR (ADR 0071) for why the reticle gets a ground at all.
+  const P = CONTOUR_PAD
+  type Seg = readonly [number, number, number, number]
+  const bracketSegs = (pad: number): Seg[] => {
+    const out: Seg[] = []
+    for (const [sx, sy] of CORNERS) {
       const x = cx + sx * s
       const y = cy + sy * s
-      line(ctx, x, y, x + sx * a, y, INK, t)
-      line(ctx, x, y, x, y + sy * a, INK, t)
+      out.push([x - sx * pad, y, x + sx * (a + pad), y])
+      out.push([x, y - sy * pad, x, y + sy * (a + pad)])
     }
+    return out
+  }
+  const dealt = d.dealt
+  const r = dealt ? (dealt.kill ? KILL_R : HIT_R) : 0
+  const len = dealt ? (dealt.kill ? KILL_LEN : HIT_LEN) : 0
+  const tk = dealt ? (dealt.kill ? 3 : 2) : 0
+  // The X rides INSIDE the brackets at a fixed radius — spread says where the
+  // next shot may go, the marker says where the last one landed, and tying the
+  // two together would make both lie.
+  const tickSegs = (pad: number): Seg[] =>
+    CORNERS.map(([sx, sy]) => [
+      cx + sx * (r - pad), cy + sy * (r - pad),
+      cx + sx * (r + len + pad), cy + sy * (r + len + pad),
+    ] as const)
+
+  // --- every contour…
+  ctx.fillStyle = CONTOUR
+  ctx.fillRect(cx - DOT / 2 - P, cy - DOT / 2 - P, DOT + P * 2, DOT + P * 2)
+  if (s > 0) strokeAll(ctx, bracketSegs(P), CONTOUR, t + P * 2)
+  if (dealt) {
+    ctx.globalAlpha = dealt.alpha
+    strokeAll(ctx, tickSegs(P), CONTOUR, tk + P * 2)
+    ctx.globalAlpha = 1
   }
 
-  if (d.dealt) {
-    // The X rides INSIDE the brackets at a fixed radius — spread says where
-    // the next shot may go, the marker says where the last one landed, and
-    // tying the two together would make both lie.
-    const r = d.dealt.kill ? KILL_R : HIT_R
-    const len = d.dealt.kill ? KILL_LEN : HIT_LEN
-    const tk = d.dealt.kill ? 3 : 2
-    ctx.globalAlpha = d.dealt.alpha
-    for (const [sx, sy] of [
-      [-1, -1],
-      [1, -1],
-      [-1, 1],
-      [1, 1],
-    ] as const) {
-      line(ctx, cx + sx * r, cy + sy * r, cx + sx * (r + len), cy + sy * (r + len), INK, tk)
-    }
+  // --- …then every ink.
+  // The dot is always there. It is the only mark on screen whose position
+  // never changes, and it is what the whole reticle is measured from.
+  ctx.fillStyle = INK
+  ctx.fillRect(cx - DOT / 2, cy - DOT / 2, DOT, DOT)
+  // Four corner brackets. Two strokes each, drawn from the corner outward, so
+  // the shape opens rather than growing.
+  if (s > 0) strokeAll(ctx, bracketSegs(0), INK, t)
+  if (dealt) {
+    ctx.globalAlpha = dealt.alpha
+    strokeAll(ctx, tickSegs(0), INK, tk)
     ctx.globalAlpha = 1
   }
 

@@ -5,7 +5,25 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-28 (latest, branch `dhin`).** **A flesh hit bleeds onto the world**
+**2026-08-28 (latest, branch `dhin`).** **The reticle reads everywhere** —
+[ADR 0071](docs/decisions/0071-the-reticle-reads-everywhere.md). The cursor
+review found three small, real things. The centre marks now carry a
+`CONTOUR` under-stroke (GROUND's own tone, one pixel proud) — the named
+exception to "no halo", because the muzzle flash blooms at screen centre on
+exactly the frame the reticle is read. The in-world target brackets stop
+being the last state hue on screen: `SchizoAppOptions.cursorBrackets` is a
+new seam (kit default unchanged), and dead passes achromatic `BRACKETS` from
+its tokens. And the **touch tap-interact wiring is restored** — the one line
+joining `AimSystem.interactable` to `input.tapInteracts` was lost in the
+mid-August merges with every test green, so a phone tap always fired; it is
+back, pinned by a source scan, and the handheld prompt says "TAP Equip"
+instead of naming an E key that does not exist. UNWATCHED: the contour wants
+a look over a muzzle flash on real hardware, and the tap flow wants a real
+phone.
+
+---
+
+**2026-08-28 (branch `dhin`).** **A flesh hit bleeds onto the world**
 — [ADR 0070](docs/decisions/0070-a-flesh-hit-bleeds-onto-the-world.md). The
 LIGHT-blood call is repealed. A wound is four layers now — entry spray, the
 exit cone, a hanging mist, and splats that land on their own flight time on

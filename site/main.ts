@@ -16,6 +16,7 @@ import { CONTENT, MULTIPLAYER, NET } from './config'
 import { installMobileDisplay } from './display'
 import { PAWN_TUNING } from '../content/pawn/tuning'
 import { environment } from '../content/world/environment.view'
+import { BRACKETS } from '../content/ui/tokens.view'
 import { worldHelp } from '../content/world/help.view'
 import { PAWN_AVATAR } from '../content/pawn/view'
 import { HEIGHT_MORPH, isHeightBand } from '../content/pawn/height'
@@ -318,6 +319,10 @@ void createSchizoApp({
   protectedDefs: ['ground', 'pawn', 'platform'],
   camera,
   hud,
+  // The in-world target brackets wear COLD LIGHT's ink, not the kit's stock
+  // hues — the reticle already names the state, the bracket only points
+  // (ADR 0071). Content defines the look; the site is where it is composed.
+  cursorBrackets: BRACKETS,
   // dead's control scheme (ADR 0018). Actions and their DEFAULT bindings;
   // what a player rebinds is theirs and lives in localStorage.
   bindings: DEAD_SCHEME,

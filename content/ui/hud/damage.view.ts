@@ -20,7 +20,7 @@
 
 import * as THREE from 'three'
 import type { UiSurface } from '@schizo/ui'
-import { THREAT } from '../tokens.view'
+import { CONTOUR, THREAT } from '../tokens.view'
 
 /** Seconds for a hit spike to fall back to the health floor. */
 const SPIKE_DECAY = 0.45
@@ -95,6 +95,13 @@ export class DamageWash {
   }
 }
 
+/** The bar itself: width, thickness, and how far out it sits from the dot. */
+const TICK_W = 32
+const TICK_H = 3
+const TICK_Y = -46
+/** One pixel proud on every side, matching the reticle's CONTOUR_PAD. */
+const TICK_PAD = 1
+
 /**
  * The directional tick: a short bar at the hit's bearing, drawn around the
  * reticle. Body-local octant 0 is ahead and it runs clockwise, which matches
@@ -113,8 +120,14 @@ export function paintHitTick(
   ctx.translate(cx, cy)
   ctx.rotate(angle)
   ctx.globalAlpha = tick.alpha
+  // Contoured like every centre mark (ADR 0071): threat red disappears into a
+  // muzzle flash exactly as readily as bone white does. Derived from the same
+  // three numbers so the pair cannot drift apart. This tick is deliberately
+  // OUTSIDE the reticle's contour pass — a different painter, over the top.
+  ctx.fillStyle = CONTOUR
+  ctx.fillRect(-TICK_W / 2 - TICK_PAD, TICK_Y - TICK_PAD, TICK_W + TICK_PAD * 2, TICK_H + TICK_PAD * 2)
   ctx.fillStyle = THREAT
-  ctx.fillRect(-16, -46, 32, 3)
+  ctx.fillRect(-TICK_W / 2, TICK_Y, TICK_W, TICK_H)
   ctx.restore()
   ctx.globalAlpha = 1
 }

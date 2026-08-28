@@ -633,6 +633,15 @@ Hierarchy is therefore carried by four levers, none of them colour: a wide type
 scale (11/13/16/22/40), three weights, three rule ranks, and spacing. A pleasant
 side effect: it is colourblind-safe by construction.
 
+Two reticle-specific rulings ride on this (ADR 0071). The centre marks — dot,
+brackets, hitmarker, the hit tick — are the ONE place a mark paints its own
+ground: a `CONTOUR` under-stroke, because the muzzle flash blooms at screen
+centre on exactly the frame the reticle is read, and the contour must stay
+GROUND's tone (the tokens test holds that line). And the in-world target
+brackets wear `BRACKETS` from the same file, passed through
+`SchizoAppOptions.cursorBrackets` — the last place a state wore a hue after
+COLD LIGHT retired the DOM crosshair's four colours.
+
 **Before reaching for a fifth lever**, read ADR 0017's addenda. Three separate
 attempts to make the surface more dramatic — a stronger bow, depth parallax, a
 wider lens — all landed worse, for one shared reason: the only cue this surface
