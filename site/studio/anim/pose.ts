@@ -89,6 +89,14 @@ import { PREVIEW } from '../shared/palette'
  *  across a 400 px drag: fine enough to place a shoulder, coarse enough that
  *  the pose moves while you are looking at it. */
 const ROT_PER_PX = Math.PI / 800
+/** What CTRL multiplies a drag by. A fifth, because the coarse gain is right
+ *  for finding a pose and hopeless for settling one — the last centimetre of a
+ *  hand on a haft is a different job from the first ten. */
+const FINE = 0.2
+/** Radians of ROLL per wheel notch. Roll is the one turn a screen drag cannot
+ *  express (it is the axis pointing at you), so it gets the wheel rather than a
+ *  third modifier — and 6° a notch makes a half-turn about five flicks. */
+const ROLL_PER_NOTCH = Math.PI / 30
 /** Drag pixels → metres, at the target's own distance from the camera. Scaled
  *  by depth so the gain is the same near and far. 0.6 rather than 1.0 — a
  *  drag that tracked the cursor exactly turned out to be far too fast for the
@@ -379,7 +387,7 @@ export function mountPose(
     onEdit(true)
   })
 
-  const HINT = 'click a handle · drag it · shift+drag turns · empty space orbits'
+  const HINT = 'click a handle · drag · shift+drag turns · shift+wheel rolls · ctrl = fine'
   fill(copyNote, HINT)
 
   const targetPick = pick('target', (v) => {
@@ -444,8 +452,9 @@ export function mountPose(
       canvas.style.cursor = hover ? 'grab' : ''
       return
     }
-    const dx = e.clientX - last.x
-    const dy = e.clientY - last.y
+    const fine = e.ctrlKey ? FINE : 1
+    const dx = (e.clientX - last.x) * fine
+    const dy = (e.clientY - last.y) * fine
     last = { x: e.clientX, y: e.clientY }
     const cam = getCamera()
     if (!cam || !target) return
@@ -493,6 +502,32 @@ export function mountPose(
     e.preventDefault()
     e.stopPropagation()
   }
+  /**
+   * ROLL, on the wheel, and only with a handle selected and SHIFT held.
+   *
+   * The third rotation axis points at the camera, so no amount of dragging the
+   * cursor across the screen can ask for it — the only way to reach it before
+   * this was to orbit ninety degrees and use pitch instead, which moves the
+   * view you were judging the pose from. Shift-gated so a plain wheel is still
+   * the zoom it has always been, and claimed in CAPTURE like the drag so the
+   * orbit never sees the ones we take.
+   */
+  const onWheel = (e: WheelEvent): void => {
+    if (!e.shiftKey || target === null || target === 'elbow') return
+    const step = Math.sign(e.deltaY) * ROLL_PER_NOTCH * (e.ctrlKey ? FINE : 1)
+    if (target === 'weapon') edit().dr[2] += step
+    else {
+      const b = (edit().bones[target] ??= { x: 0, y: 0, z: 0 })
+      b.z += step
+      needsTick = true
+    }
+    stamp()
+    onEdit(needsTick)
+    needsTick = false
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  canvas.addEventListener('wheel', onWheel, { capture: true, passive: false })
   canvas.addEventListener('pointerdown', onDown, { capture: true })
   canvas.addEventListener('pointermove', onMove, { capture: true })
   canvas.addEventListener('pointerup', onUp, { capture: true })

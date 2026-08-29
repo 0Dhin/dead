@@ -27,6 +27,64 @@ const makeFadeAttribute = (capacity: number): THREE.InstancedBufferAttribute => 
   return a
 }
 
+/**
+ * A GLOBALLY UNIQUE id for a three object we create, replacing the one three
+ * generated for it.
+ *
+ * three builds `uuid` from `Math.random()`, and `packages/stage` REPLACES
+ * `Math.random` with a seeded PRNG that it reseeds on every reset, so the
+ * studio's cosmetic jitter (blink, idle breaks) replays identically across a
+ * scrub. Those two reasonable facts collide: objects created after a reset draw
+ * the same numbers as the ones created after the previous reset and come out
+ * with the SAME uuid — and three's WebGPU backend keys its GPU buffers by uuid,
+ * so the second one silently inherits the first one's buffers.
+ *
+ * Measured: after a `?t=` deep link — a seek, which is a reset plus a replay —
+ * the box and cylinder pools both held uuid `d9a8c4b5-…` while having 6 and 3
+ * geometry groups, the boxes drew and the cylinders did not. That is why the
+ * axe had a head and no haft in the one tool built to look at it, and why it
+ * looked like "the studio hides cylinders after a reset" for so long.
+ *
+ * The shipped game never sees it: `@schizo/stage` is studio- and test-only, and
+ * nothing in `site/main.ts` reaches it. That is precisely why it survived.
+ *
+ * A counter cannot collide, seeded RNG or not. `uuid` is an opaque map key to
+ * three, so the format does not matter — only the uniqueness.
+ *
+ * This is NOT sufficient on its own for a node material: a TSL graph is made of
+ * nodes that each take a uuid the same way, and stamping the material object
+ * leaves the graph inside it colliding. See `stockMaterial`.
+ */
+let poolUid = 0
+const unique = <T extends { uuid: string }>(o: T): T => {
+  o.uuid = `schizo-pool:${++poolUid}`
+  return o
+}
+
+/**
+ * THE STOCK CEL MATERIAL, built ONCE for the page rather than once per `Pools`.
+ *
+ * Sharing it is a small win; building it once is the whole point. A TSL node
+ * material is a graph of nodes that each take a `uuid` from `Math.random()`,
+ * and three's node system caches compiled shaders by those uuids — so a
+ * material built inside a reset window (where `packages/stage` has reseeded the
+ * PRNG, see `unique`) gets a graph whose node ids collide with the graph of the
+ * material built after the LAST reset, and inherits its disposed pipeline.
+ *
+ * What that looked like: after a `?t=` deep link the box pool drew and the
+ * cylinder pool drew nothing, with identical materials, correct matrices and a
+ * correct shadow — the axe had a head and no haft in the one tool built to look
+ * at it. Swapping in a freshly-built cel material fixed it outright, which is
+ * what identified this rather than the geometry or the fade buffer.
+ *
+ * Built lazily, and the laziness is load-bearing: the FIRST `Pools` is
+ * constructed at boot, before any reset, so the graph this captures is a clean
+ * one. Never disposed with a `Pools` — it outlives all of them.
+ */
+let stockMat: THREE.Material | null = null
+const stockMaterial = (): THREE.Material => (stockMat ??= unique(makeCelMaterial()))
+
+
 const makeGeometry = (g: PrimGeom): THREE.BufferGeometry => {
   switch (g.kind) {
     case 'box': return new THREE.BoxGeometry(1, 1, 1)
@@ -139,7 +197,10 @@ export interface CustomPoolMaterial {
 export class PrimPools {
   private pools = new Map<string, Pool>()
   private slotOf = new Map<number, { pool: Pool; slot: number }>()
-  private material = makeCelMaterial()
+  // Stamped for the same reason the geometry is — a reseeded PRNG makes three's
+  // uuids repeat across resets, and a material that inherits a disposed one's
+  // pipeline is the same bug wearing different clothes.
+  private material: THREE.Material = stockMaterial()
   /** Bodies rendered at zero scale (e.g. your own pawn in first person). */
   private readonly hiddenBodies = new Set<number>()
   /** Hidden bodies whose zero-scale write has LANDED — after that, frame()
@@ -523,7 +584,7 @@ export class PrimPools {
   }
 
   private makePool(geom: PrimGeom, capacity: number, material: THREE.Material = this.material): Pool {
-    const mesh = new THREE.InstancedMesh(makeGeometry(geom), material, capacity)
+    const mesh = new THREE.InstancedMesh(unique(makeGeometry(geom)), material, capacity)
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     mesh.castShadow = true
     mesh.receiveShadow = true

@@ -381,10 +381,30 @@ moved that far. Sweep the roll at the lift AND cock you mean to ship.
   (see `packages/engine/src/entity/def.ts`), and which the studio can drag. What
   is still open is the VALUE — a constant is a floor, and driving it from the
   clip's own twist is the thing that would actually track a cross-body arc.
-- **The studio hides cylinders after a reset.** `/studio/anim/?t=N` deep-links
-  through a world reset, and the cylinder pool draws nothing for the rest of the
-  session — so the axe's haft is invisible in the one tool used to judge it.
-  Boot at `?t=0` and step in. The game is unaffected.
+- **The studio draws no CYLINDERS after a seek**, which is why the axe has a
+  head and no haft in the one tool built to judge it. Any seek does it — a
+  `?t=N` deep link or a timeline scrub — because a seek is a reset plus a
+  replay that builds a second stage. Boot without `?t=` and step or play, and
+  the haft is there. The game is unaffected: `@schizo/stage`, whose seeded
+  `Math.random` is entangled in this, is studio- and test-only.
+
+  Narrowed a long way and not solved. Ruled OUT, each verified on the broken
+  page: pool visibility (`used > hidden` is true), instance matrices and scales
+  (correct, and the shadow pass draws the haft from them), the fade buffer (all
+  1s, and forcing every upload changes nothing), per-instance colour, frustum
+  culling (off), geometry validity, and object identity — a counter-based uuid
+  fix landed as part of this and did not move the symptom. The ONE thing that
+  fixes it is assigning a freshly-built `makeCelMaterial()` at runtime, after
+  the replay; a fresh *geometry* does not, and neither does
+  `material.needsUpdate`. So it is a stale compiled pipeline for the cylinder's
+  attribute layout, not identity and not data.
+
+  Why the obvious fix is not in: `makeCelMaterial()` draws from that seeded
+  PRNG, so building one extra material shifts the cosmetic-jitter stream and
+  **moves six golden tests**. Any real fix has to leave the stream alone. The
+  most promising direction is to stop destroying and rebuilding three objects
+  across a reset at all — keep one `Pools` and re-acquire into it — which would
+  also delete the "GL churn storm" `pools.ts` already complains about.
 
 ---
 

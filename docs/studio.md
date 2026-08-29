@@ -33,7 +33,11 @@ Drag the thing, read the numbers back. `keys.ts` did this for get-up clips with
 sliders; this does it for the parts of a pose that are not a clip at all.
 
 **Click a handle to select it, then drag it.** Shift+drag turns instead of
-moving. Clicking empty space clears the selection; dragging empty space orbits
+moving, **shift+wheel rolls** (the third rotation axis points at the camera, so
+no screen drag can ask for it — before this the only way to reach roll was to
+orbit ninety degrees, which moves the view you were judging the pose from), and
+**ctrl** is fine mode at a fifth of the gain, for the last centimetre of a hand
+on a haft. Clicking empty space clears the selection; dragging empty space orbits
 the way it always did. The selected handle wears the scene's one chroma and
 whatever the cursor is over wears a dimmer marker, because handles are points
 in space and a tool that hides its targets is a guessing game.
