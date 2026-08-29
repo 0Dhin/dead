@@ -122,6 +122,10 @@ export const LAYOUT: readonly Placement[] = [
   { def: 'deagle', pos: [-1.6, DECK_TOP + STAGE_LIFT, 5.2], note: 'opening gun — platform deck' },
   { def: 'combat-pistol', pos: [-1.6, DECK_TOP + STAGE_LIFT, 6.8], note: 'opening gun — platform deck' },
   { def: 'rifle', pos: [1.6, DECK_TOP + STAGE_LIFT, 6.8], note: 'opening gun — platform deck' },
+  // …and the axe, on the same deck, because a weapon nobody can find is a
+  // weapon that does not exist: it shipped registered but unplaced, and the
+  // only way to hold one was to spawn it by hand.
+  { def: 'axe', pos: [1.6, DECK_TOP + STAGE_LIFT, 5.2], note: 'opening weapon — platform deck' },
 
   // --- THE SHELLS ----------------------------------------------------------
   { def: 'warehouse', pos: [0, 0, -40], exclude: [-22, 22, -22, 18], note: 'closed shell — no body spawns inside' },
@@ -139,6 +143,8 @@ export const LAYOUT: readonly Placement[] = [
   { def: 'rifle', pos: [-62, 6.7, 18], note: 'car park L2, west bays' },
   { def: 'combat-pistol', pos: [46, 1.25, -26], note: 'workshop bench' },
   { def: 'deagle', pos: [40, 3.5, 36], note: 'office L2' },
+  { def: 'axe', pos: [52, 0.6, -24], note: 'workshop — a tool where tools live' },
+  { def: 'axe', pos: [-58, 3.8, 20], note: 'car park L1' },
   { def: 'crate', pos: [48, 0.55, -18] },
   { def: 'crate', pos: [-50, 3.75, 14], note: 'car park L1' },
   { def: 'drum', pos: [54, 0.55, -20] },

@@ -185,6 +185,11 @@ export class ShotFX {
   }
 
   shot(from: V3, to: V3, spec?: ShotSpec): void {
+    // A weapon that is not a gun (ADR 0074) opts out of the barrel half of this
+    // — flash, tracer and smoke together — and keeps everything the CALLER does
+    // with a landed hit: the burst, the bleed, the hitmarker, the kick. An axe
+    // has a hit; it does not have a muzzle.
+    if (spec?.tracer === false) return
     // Grab the first idle slot (no closure — this runs on every shot); grow only
     // when every pooled tracer is still mid-fade.
     let tr: Tracer | undefined

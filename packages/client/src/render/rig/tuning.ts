@@ -437,6 +437,21 @@ export const RELOAD_BLEND_EASE = 18
  *  travels from the magwell back to the grip, which is a reach, where letting
  *  go is a release. Symmetric easing made the return read as a snap. */
 export const RELOAD_RETURN_EASE = 9
+/**
+ * How fast the drawn body answers a weapon's replicated SWING flag (1/s, both
+ * directions — ADR 0074).
+ *
+ * Faster than either reload ease, and the light attack's own measurement is
+ * why: it strikes 0.23 s after the swing begins (`VRM|SwordRegularA`, p 0.54 of
+ * 0.42 s), so a body that took the reload's 0.13 s to commit would still be
+ * arriving when the blade landed. At 26 the weight is past 0.9 in 0.09 s — the
+ * torso is turning before the arc opens, which is the order it happens in.
+ *
+ * Symmetric, unlike the reload: letting go and reaching back are two different
+ * movements, but a swing is simply on or off, and what softens its exit is the
+ * clip's own recovery rather than the weight.
+ */
+export const SWING_BLEND_EASE = 26
 // --- First-person viewmodel sway (ADR 0025 addendum). The FP gun is glued
 // to the camera, so without this it is the one thing in view with NO inertia
 // at all — a decal on the lens. A turn drags it a few cm behind (and rolls it

@@ -390,6 +390,25 @@ export interface RigInst {
    *  envelope, not a stride and not a wall clock. Reset on the rising edge. */
   reloadT: number
   /**
+   * …and the SWING pair (`WieldSpec.swingFlag`, ADR 0074) — the melee window.
+   *
+   * Same shape as the reload's weight and clock, and eased fast in BOTH
+   * directions where the reload's ease is asymmetric: a hand lets go slowly and
+   * comes back slowly, but a swing is over when it is over. The clip's own tail
+   * is what softens the exit, not the weight.
+   */
+  swingBlend: number
+  swingT: number
+  /** …and the STATE beside that window: how much of a swung weapon's stance the
+   *  body is wearing (`PoseClipCtx.melee`). `wieldBlend` gated on the held
+   *  weapon declaring `swingFlag`, so it is 0 for every gun. */
+  meleeBlend: number
+  /** …and WHICH stance (`WieldSpec.stanceMask`), latched while the swing weight
+   *  is up so the follow-through still knows what it is following through.
+   *  `meleeStance`, not `stance`: this instance already has one of those, and it
+   *  is the idle's hip weight. */
+  meleeStance: number
+  /**
    * Weapon INERTIA: the aim direction the mounted weapon is lagging toward,
    * eased (yaw, pitch) — and `mountLagSeen`, whether it has been seeded.
    *
@@ -509,6 +528,9 @@ export function mkRigInst(
     footL: mkFoot(), footR: mkFoot(), ikBlend: 0, leadLeft: true,
     carryBlend: 0, carryId: 0, wieldBlend: 0, aimBlend: 0, mountBlend: 0,
     reloadBlend: 0, reloadT: 99, pointBlend: 0, ragBlend: 0,
+    // 99 for the same reason `reloadT`/`landT` are: "never swung" should read
+    // as far past any window, not as "swinging right now, at t=0".
+    swingBlend: 0, swingT: 99, meleeBlend: 0, meleeStance: 0,
     mountLagY: 0, mountLagX: 0, mountLagSeen: false, mountVel: 0, supportOn: 0,
     // Fully toned: an instance starts with the rig owning its pose outright,
     // so the very first frame blends nothing (a doll that has not been

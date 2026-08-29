@@ -11,6 +11,7 @@ import type { ModeUi } from '../content/modes/kit.view'
 import { ColdLightHud, MenuCameraRig } from '../content/ui/kit.view'
 import { MAX_PLAYERS, MULTIPLAYER } from './config'
 import { views as props_views } from '../content/props'
+import axe_view from '../content/weapons/axe/view'
 import deagle_view from '../content/weapons/deagle/view'
 import combatPistol_view from '../content/weapons/combat-pistol/view'
 import exitsign_view from '../content/scenery/exitsign/view'
@@ -27,6 +28,7 @@ import superzombie_view from '../content/creatures/superzombie/view'
 
 export const views: Views = {
   ...props_views,
+  axe: axe_view,
   deagle: deagle_view,
   'combat-pistol': combatPistol_view,
   exitsign: exitsign_view,

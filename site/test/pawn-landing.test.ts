@@ -30,7 +30,7 @@ const ctx = (o: Partial<PoseClipCtx> = {}): PoseClipCtx => ({
   // isolate the landing lane has to say it is standing — the ones that are
   // about movement pass their own speed.
   phase: 1.0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, stagger: 0, wield: 0, groundDist: 1, mode: 'ground', vy: 0,
-  reload: 0, reloadT: 99,
+  reload: 0, reloadT: 99, swing: 0, swingT: 99, melee: 0, stance: 0,
   landT: 99, landSev: 0, id: 3, ...o,
 })
 

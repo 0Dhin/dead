@@ -5,6 +5,111 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
+**2026-08-29 (latest, branch `dhin`).** **THE AXE, cut back to one strike** —
+and the reason it needed cutting is one measurement
+([docs/melee.md](docs/melee.md)'s amendment,
+[ADR 0074](docs/decisions/0074-a-swing-is-a-window-the-body-fills.md)).
+
+The whole weapon was designed off where the weapon HAND goes, which is what
+`melee-clips.test.ts` measures. **The hand is not the weapon.** The axe head
+sits 0.575 m further out along the same forearm, so a clip whose hand
+accelerates across the body has a head that accelerates SIDEWAYS. Measured on
+the head (`axe-arc-survey.test.ts`, new): the shipped follow-up's edge never got
+past **0.47 m in front** while sweeping 1.8 m laterally — it could not reach a
+zombie standing where zombies stand — and the heavy spent ten ticks of its live
+window on a head that had stopped moving, because `TreeChoppingLoop` is an
+animation of an axe buried in a stump.
+
+So: **one strike**, on `SwordRegularA`, whose head crosses 0.63 → **0.98 m in
+front** at up to 18 m/s. The chain, the per-attack blade rolls, the recovery
+clip, `WieldSpec.swingKindMask` and `PoseClipCtx.swingKind` are all gone — three
+mediocre attacks fighting each other is worse than one good one, and the
+framework channel had no reader left.
+
+**The carry is now the strike's own frame 0.** The melee set opens every attack
+from one hanging pose (haft along (0.37, −0.77, −0.52)), so the rest pose is
+`clipArc` of the swing's first frame rather than a constant beside it: no join
+at either end, nothing to keep in step, and no way to optimise the pose away
+from what was drawn — which is how the previous carry came to present the axe
+forward like a rifle at a beautiful 5.8° of wrist. Measured now: 32° at the
+settled carry against the deagle's 31.5°, the elbow at 88% rather than locked
+straight, and the axe trails the body on an inertial swing when you move.
+
+Also: holding the button swings again on a beat (it used to give one swing and
+then nothing at all), the head is single-bitted since one strike wants one roll,
+and the studio scenario's walking beats now actually swing.
+
+**Watched again, and the blow was still passing beside the player.** Three
+fixes, each measured: an authored `WIND_PULL` anticipation (the clip's own first
+ten ticks move the head 0.13 m — there is no wind-up in the source, only an
+absence); a `SWING_YAW` that turns the arc with the drawn chest, pivoted on the
+ARM ROOT rather than the centreline so the reach stays invariant; and
+`REACH_MAX` 0.42 → 0.48, which measures better on the drawn hand now one arc no
+longer shares a clamp with two others. The live window opens at 0.82 m in front
+(was 0.68) and peaks at 1.05 (was 0.97), crossing from 0.44 m outboard to 0.21
+inboard where it used to run 0.71 → 0.05.
+
+**And the body stands like it is holding one.** The swing was a window with
+nothing either side of it, so between blows the pawn stood normally with an axe
+attached. `PoseClipCtx.melee` is the STATE beside that window — the wield blend
+gated on the weapon declaring `swingFlag`, so no new per-def bit and 0 for every
+gun — and the pawn spends it on `SwordIdle` (whose value is the OFF arm, set
+down and away) plus an authored lean, because a clip with 1° of spine has no
+opinion about a 1.4 kg head hanging off one hand. The lean only works with its
+second half: the head is a child of the chest, so at 7° of chest roll it rolled
+7.7° too and the pose read as a hunch rather than a carry. Levelling it is the
+difference.
+
+**Two strikes, and a loop rather than a chain.** The single strike ended HIGH
+and the guard held the axe HIGH, so the second strike is the chop that falls out
+of it: swing up from the carry, hold RMB before it lands to catch the arm in the
+guard, chop down, fall back to the carry. All three poses are the source's own
+frames — the carry is `SwordRegularA`'s first, the guard is its LAST (the
+authored ready pose is gone), and `SwordRegularCombo`'s descent returns to
+within 0.01 m of the carry — so nothing between them blends across a gap. The
+chop's clip loads itself too: p 0.505→0.52 snaps the head up 0.46 m at 15 m/s,
+then drops 0.81 m at 1.03 m of reach.
+
+The timing IS the mechanic, and it cost one line: the guard weight used to be
+refused while a swing ran, which bought nothing (the weight only moves the rest
+pose) and prevented the player from ever committing early. `Defend` has a reader
+at last — not for the weapon hand it barely moves, but for the OFF arm coming up
+to cover. `WieldSpec.stanceMask` is back (ADR 0074's amendment) with two readers
+this time.
+
+**Then watched, and three things about the chop were wrong.** It led with the
+POLL — geometry, not tuning: swept signed, EVERY descending stretch in the bank
+scores −0.50 to −0.96 at the roll the up-cut wants, and the rolls that would fix
+them sit 120–170° away. A single-bitted axe cannot cut both ways, so
+`MELEE_ROLL` carries the choice: a half-turn that gives the edge to the CHOP,
+the slower and more readable blow, leaving the up-stroke to lead with its poll.
+It also fell the wrong way across the body and then punched straight out; it is
+`SwordRegularARec` p 0.30…0.80 now, falling 0.97 m to the carry's side, coming
+IN 0.27 m as it drops, landing 0.03 m from the carry, with the haft rotating
+from pointing up to pointing down. `Strike.windTicks` gives the load its own
+length, because a clip that opens already extended has no frames to wind up in. And the guard was the up-stroke's last frame — free to catch, and
+placed where a swing ENDS rather than where a person covers; it is authored now,
+haft crossing the body and face with the fist in close, sitting below where the
+chop's arc opens so the gap is the wind-up.
+
+**And the head now points where each stroke is going.** The weapon rides the
+forearm, so at the START of a stroke it is still oriented by the pose being
+left: the up-cut carried its head pointing DOWN through the first third of its
+window and the chop carried its UP. `Strike.leadPitch` tips it about the grip,
+on a hump — held from tick 0 it would eat the swing's own height, since tipping
+the head about the grip moves the head. The chop's "circular outward" motion was
+its APPROACH rather than its clip (that clip scores the straightest in the bank
+against the ideal diagonal); a ten-tick blend and a cocked-back wind-up became
+five ticks and a lift.
+
+**Still owed.** First person does not swing — `viewmodelWeapon` returns before
+the pin and reads nothing from `swingBlend`. And cross-body arcs wring the wrist
+past `GRIP_WRIST_MAX`, which is why the best-looking clips are unusable; the
+lever is the elbow `swivel` driven from the clip's own twist. Gates green: 871
+tests, typecheck, CONTENT restamped.
+
+---
+
 **2026-08-28 (latest, branch `dhin`).** **A gun earns its reaction** —
 [ADR 0073](docs/decisions/0073-a-gun-earns-its-reaction.md). The Euphoria-class
 reaction machinery was all there and had never been watched; watching it found

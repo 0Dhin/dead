@@ -3,6 +3,8 @@ import type { PoseClipCtx, PoseClipSource } from '@schizo/client/def'
 import { applyClipToRig, band, type Angles } from '../clips/rig.view'
 import { applyGroundClips, applyHoverClip } from './gait-clips.view'
 import { applyReloadClip } from './gun-clips.view'
+import { MeleeFlags as MF } from '../weapons/melee'
+import { applyCarryStance, applyGuardStance, applySwingClip } from './melee-clips.view'
 import { CLIPS } from '../clips/sample'
 
 /**
@@ -379,5 +381,24 @@ export const pawnPoseClip: PoseClipSource = {
     // reload's arms are blending against nothing at all (the wield IK has let
     // go of them for the duration — `gun-clips.view.ts`).
     if (reloading) applyReloadClip(t, c)
+    // …and the SWING over even that (ADR 0074). Last of all, because it is the
+    // one lane that takes the body rather than borrowing from it: a reload is
+    // the window where a weapon's owners let go, and a swing is the window
+    // where they take the torso, the legs and the free arm together. Nothing
+    // under it wants those while an axe is coming down.
+    //
+    // The two cannot both be up — a weapon that is swinging is not reloading —
+    // so the order between them is a formality rather than a blend decision.
+    // …and, UNDER the swing, the stance a body holds a swung weapon in at all
+    // other times (`PoseClipCtx.melee`). Below the swing because a window
+    // outranks a state: while the axe is coming down the stance has nothing to
+    // say, and `applyCarryStance` yields to it rather than blending against it.
+    // GUARDING outranks carrying — a body cannot be casually holding an axe and
+    // braced behind it at once — and both yield to the swing above them.
+    if (c.melee > 0.01) {
+      if ((c.stance & MF.GUARD) !== 0) applyGuardStance(t, c)
+      else applyCarryStance(t, c)
+    }
+    if (c.swing > 0.01) applySwingClip(t, c)
   },
 }

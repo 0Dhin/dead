@@ -85,9 +85,11 @@ import { readFileSync, writeFileSync } from 'node:fs'
  * clip can be watched, judged and compared without shipping it. Promotion is
  * one line here plus a re-bake and a re-stamp.
  *
- * Seventeen of 116. The other 99 are not rejected, they are unbaked: the bank
- * carries a sword set, emotes, sitting and driving loops, all of which this game
- * plausibly wants later. Nothing here assumes zombies.
+ * Thirty-two of 116. The other 84 are not rejected, they are unbaked: the bank
+ * carries emotes, sitting and driving loops, a farming set and a spell set, all
+ * of which this game plausibly wants later. Nothing here assumes zombies.
+ * (The sword set left that list on 2026-08-28 — docs/melee.md measured it and
+ * the axe reads it.)
  *
  * Five of the six GUN clips are among the unbaked, and deliberately: they were
  * measured and their NUMBERS were kept where their tables could not be. A
@@ -170,6 +172,55 @@ const WANTED = [
   // (elbow 30° vs 93°, upper arm 15° out vs 86°).
   'VRM|IdleLoop@60',
   'VRM|IdleFoldArmsLoop@60',
+  // ---------------------------------------------------------------------
+  // THE ONE-HANDED MELEE SET (docs/melee.md) — the axe, and the vocabulary
+  // every single-handed weapon after it reads from.
+  //
+  // Measured before any of it was wired, and two of those measurements are
+  // why this is a SET rather than a clip: none of them is a two-handed grip
+  // (hand separation runs a 0.4–1.5 m spread against `IdleFoldArmsLoop`'s
+  // constant 0.19 — the off hand is free in all of them), and the
+  // attack→recovery→follow-up chaining is authored seamlessly (2–5° and
+  // ≤0.05 m at every join). The combo structure is the animator's, not ours.
+  //
+  // Honest note, because this list's own rule is "only bake what a consumer
+  // READS": six have readers at the axe's first landing. `Defend`/`SwordBlock`
+  // get theirs with the guard, and the last five wait on the second and third
+  // one-handed weapon. If those slip, they belong back in the survey table.
+  // ---------------------------------------------------------------------
+  // The carry posture — the 99% of the time. Legs 6°, spine 1°: it plays over
+  // anything, which is what a stance has to do.
+  'VRM|SwordIdle@40',
+  // The light attack and its two exits. A→ARec is the no-follow-up path
+  // (3°/1°/2°, 0.02 m at the join); A→B is the follow-up (5°/6°/14°, 0.05 m).
+  // ARec→B is NOT a join (134°, 0.89 m) — which is exactly what makes the
+  // window a window.
+  'VRM|SwordRegularA@10',
+  'VRM|SwordRegularARec@23',
+  'VRM|SwordRegularB@12',
+  'VRM|SwordRegularBRec@24',
+  // THE HEAVY. Reaches furthest forward of the set (z −0.60 at the strike),
+  // moves its legs 29° where `SwordRegularC` moves 146°, and closes its own
+  // loop to 0° — so it can be entered and left anywhere, and it can play over
+  // a walk. A tree chop is an axe swing; the name is the only thing about it
+  // that is about trees.
+  'VRM|TreeChoppingLoop@23',
+  // The guard, and they are two different things despite the names: `Defend`
+  // is the STANCE (0.14 m of travel, legs 8°, and it raises the OFF arm while
+  // the weapon hand stays low — which is the shape a one-handed axe can
+  // afford), `SwordBlock` is the parry REACTION (1.5 m of travel, legs 75°).
+  'VRM|Defend@23',
+  'VRM|SwordBlock@29',
+  // Unread until the second and third one-handed weapons (docs/melee.md §8):
+  // the big lunging cleave, the three-hit chain, the closing dash, and the
+  // unarmed pair — whose strike lands BEHIND the shoulder line (z +0.06), so
+  // it is a boxer's hook and never the axe's.
+  'VRM|SwordRegularC@48',
+  'VRM|SwordRegularCombo@72',
+  'VRM|SwordAttack@36',
+  'VRM|SwordDash@37',
+  'VRM|MeleeHook@11',
+  'VRM|MeleeHookRec@14',
 ] as const
 
 /**

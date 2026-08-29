@@ -20,6 +20,7 @@ stopped being read.)
 | [animation.md](animation.md) | The anim lanes and the rig contract | With the rig |
 | [combat-feel.md](combat-feel.md) | AAA gun feel + Euphoria-class hit reactions: what we have, what to build, in what order | Until built, then findings graduate |
 | [weapon-hold.md](weapon-hold.md) | The other 99% of the time: how a gun POSE gets judged, and the studio loop that judges it | Living — findings, and what is still owed |
+| [melee.md](melee.md) | The first up-close weapon: what the bank's one-handed melee set actually measures, why a swing's arc must be sim truth, and the axe in phases. Nothing built | Until built, then findings graduate |
 | [getup.md](getup.md) | Standing back up from a ragdoll: what's wrong now (measured), what the research says, the phased plan | Until it's built, then it becomes the record |
 | [game-mode.md](game-mode.md) | What a RUN of dead is: the LAST LIGHT proposal — a generator siege on a fuel clock. Its wave half is built (ADR 0036); the generator is not | Until built, then findings graduate to STATUS/ADRs |
 | [decisions/0042](decisions/0042-a-game-mode-declares-its-world-and-its-hud.md) | How game modes work: what a mode owns, how one is added, and why picking one reloads | With the modes |

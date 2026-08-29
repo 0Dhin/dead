@@ -41,7 +41,7 @@ import {
   MOUNT_LAG_EASE, MOUNT_LAG_GAIN, MOUNT_LAG_MAX, MOUNT_MIN_W, MOUNT_SPRING, MOUNT_DAMP,
   VM_LAG_EASE, VM_LAG_YAW, VM_LAG_PITCH, VM_LAG_MAX, VM_ROT_LAG, VM_ROT_MAX,
   VM_PITCH_RATE_MAX, VM_BOB_WALK, VM_BOB_IDLE, VM_BOB_RATE, VM_BOB_RATE_SPEED, VM_AIM_CALM,
-  MOUNT_OVERSHOOT_MAX, MOUNT_FOLLOW_MAX, RELOAD_BLEND_EASE, RELOAD_RETURN_EASE, PALM_PIVOT_OFFSET,
+  MOUNT_OVERSHOOT_MAX, MOUNT_FOLLOW_MAX, RELOAD_BLEND_EASE, RELOAD_RETURN_EASE, SWING_BLEND_EASE, PALM_PIVOT_OFFSET,
   FLINCH_DOLL_SNAP,
   FLINCH_TIME, GLANCE_TIME, STAGGER_POSE_IN, STAGGER_POSE_OUT, TONE_EASE, TONE_EPS,
   GRIP_ROLL_MIN_MOUNTED, GRIP_WRIST_MAX, RECOIL_TIME,
@@ -270,6 +270,7 @@ const poseClipCtx = (
   phase: inst.phase, idleT: inst.idle, runFrac, speed, crouch: inst.crouch, wield: inst.wieldBlend,
   stagger: inst.stagger,
   reload: inst.reloadBlend, reloadT: inst.reloadT,
+  swing: inst.swingBlend, swingT: inst.swingT, melee: inst.meleeBlend, stance: inst.meleeStance,
   groundDist: inst.groundDist,
   mode: hovering ? 'hover' : airborne ? 'air' : 'ground', vy,
   landT: inst.land.clock, landSev: inst.land.sev, id,
@@ -1535,6 +1536,39 @@ export class RigRenderer {
       reloading ? RELOAD_BLEND_EASE : RELOAD_RETURN_EASE,
     )
     if (inst.reloadBlend < 1e-4) inst.reloadBlend = 0
+    // THE SWING WINDOW (`WieldSpec.swingFlag`, ADR 0074) — the same replicated
+    // -flag trick a third time, for the melee case the other two cannot cover.
+    //
+    // SYMMETRIC where the reload's ease is deliberately not: a hand letting go
+    // and coming back are different movements, but a swing simply is or is not
+    // happening, and the clip's own tail is what softens the exit. Fast enough
+    // (SWING_BLEND_EASE) that the body is already committed by the strike —
+    // measured, the light attack strikes 0.23 s in, so anything slower would
+    // land the hit before the torso had turned.
+    const swingFlag = wieldedGun?.def.wieldable?.swingFlag
+    const swinging =
+      swingFlag !== undefined && wieldedGun !== undefined && (wieldedGun.animFlags & swingFlag) !== 0
+    // The rising edge restarts the clock. Gated on the WEIGHT rather than on
+    // the flag's own edge so a combo's second hit — which raises the flag again
+    // while the first is still easing out — is a fresh envelope, exactly as the
+    // reload's guard does it.
+    if (swinging && inst.swingT > 0.1 && inst.swingBlend < 0.5) inst.swingT = 0
+    inst.swingT += dt
+    inst.swingBlend = ease(inst.swingBlend, swinging ? 1 : 0, dt, SWING_BLEND_EASE)
+    if (inst.swingBlend < 1e-4) inst.swingBlend = 0
+    // …and the STATE the window sits inside: a weapon that declares a swing is
+    // a weapon whose holder should be STANDING like they are holding it. Rides
+    // `wieldBlend` rather than easing separately, so drawing and stowing carry
+    // the stance in and out with the weapon and there is no second clock.
+    inst.meleeBlend = swingFlag !== undefined ? inst.wieldBlend : 0
+    // WHICH stance — live while anything is up, latched while a swing eases
+    // out. The weapon drops its flags on the tick the arc ends and the weight
+    // takes a few more frames, so a live read would call the follow-through
+    // "some other swing" for exactly the frames it is being drawn.
+    const mask = wieldedGun?.def.wieldable?.stanceMask ?? 0
+    if (mask !== 0 && (swinging || inst.swingBlend === 0)) {
+      inst.meleeStance = (wieldedGun!.animFlags & mask) >>> 0
+    } else if (mask === 0) inst.meleeStance = 0
     // POINT-SHOOTING, the same replicated-flag trick. Eased slower than the
     // weapon's own raise (its HIP_EASE snaps up in ~8 ticks): the gun flicks up
     // and the BODY leans in behind it, which is the order it happens in.
@@ -2331,10 +2365,31 @@ export class RigRenderer {
       // hands are out front where the free-hand bounds are already right.
       const seatW = spec?.mount?.pocket ? inst.mountBlend : 0
       const mountW = spec?.mount ? inst.mountBlend : 0
-      const leadRollMin = -0.3 * (1 - seatW) + GRIP_ROLL_MIN_MOUNTED * seatW
+      /**
+       * …and a SWING relaxes them exactly as a seat does (ADR 0074).
+       *
+       * The clamps above answer to the seat because a weapon pinned to the
+       * shoulder drags the lead hand across the chest's midline, and the
+       * free-hand bounds are wrong for a hand that is not free. A swing is the
+       * same situation arriving from the other direction: the pin owns the arm
+       * for the length of the window, and the arc it owns it along crosses the
+       * body — the opener's hand finishes a quarter-metre PAST the centreline.
+       *
+       * Measured with the free-hand guard still applied: the drawn hand sat
+       * 0.45 m off the haft at the peak of the swing, because the midline
+       * clamp was holding it on the right side of a body the weapon had
+       * already left. The axe carried on through the air beside a hand that
+       * was no longer holding it.
+       *
+       * Exactly 0 for a weapon that never swings, so every gun in the kit — and
+       * every golden — is byte-identical (G1).
+       */
+      const swingW = spec?.swingFlag !== undefined ? inst.swingBlend : 0
+      const freeW = Math.max(seatW, swingW)
+      const leadRollMin = -0.3 * (1 - freeW) + GRIP_ROLL_MIN_MOUNTED * freeW
       this.ctx.vT.x = Math.max(
         this.ctx.vT.x,
-        MIDLINE_HAND * inst.body.radius * (1 - seatW) + MIDLINE_HAND_MOUNTED * inst.body.radius * seatW,
+        MIDLINE_HAND * inst.body.radius * (1 - freeW) + MIDLINE_HAND_MOUNTED * inst.body.radius * freeW,
       )
       const armDef = rig.bones.armR
       const ik = solveTwoBone(
@@ -2355,8 +2410,12 @@ export class RigRenderer {
       // weapon puts the lead hand — across the chest's midline. Measured 7 cm
       // short there, which the drawn gun then wore as the butt lifting out of
       // its pocket. FK the solved chain, mirror the miss onto the target, solve
-      // again. Gated on the mount so an unmounted grip keeps its bytes (G1).
-      if (mountW > 0.001) {
+      // again. Gated on the mount — or on a SWING, which needs it for the same
+      // reason and more: `roll = asin(x/d)` is worst where the hand crosses the
+      // midline, and an arc that crosses it at 11 m/s spends most of its live
+      // window there. Still exactly 0 for a weapon that neither mounts nor
+      // swings, so an unmounted grip keeps its bytes (G1).
+      if (mountW > 0.001 || swingW > 0.001) {
         this.ctx.boneLocal(rig.bones.armR, inst.angles.armR, 0, 0, this.ctx.mWield)
         this.ctx.boneLocal(rig.bones.foreArmR, inst.angles.foreArmR, 0, 0, this.ctx.mLocal)
         this.ctx.mWield.multiply(this.ctx.mLocal)

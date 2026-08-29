@@ -491,6 +491,31 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       loop. Still open code-side: viewmodel FOV/depth scale (the FP
       wall-clip pair), a muzzle smoke wisp, a glass shatter kind.
       → [docs/combat-feel.md](docs/combat-feel.md)
+- [x] **THE AXE — the first melee weapon** — DONE, phases 0–5
+      ([ADR 0074](docs/decisions/0074-a-swing-is-a-window-the-body-fills.md)):
+      the swing window seam, the arc sampled from the same clip the body is
+      posed from, the swept-segment hit, the authored A→B→chop chain, an
+      11-prim build on a hip `tool` slot. **UNWATCHED** — measured headless
+      against the real rig (`axe-swing-pose.test.ts`), never looked at.
+      → [docs/melee.md](docs/melee.md)
+- [x] **Look at the axe** — DONE, and it cost the chain: measured on the HEAD
+      rather than the hand, the follow-up could not reach and the heavy froze
+      mid-window. Cut to one strike, carry derived from its own frame 0.
+      → [docs/melee.md](docs/melee.md)'s amendment
+- [ ] **First person does not swing.** `viewmodelWeapon` short-circuits the pin
+      and reads nothing from `swingBlend`/`swingT`, so the axe is static in the
+      main play view while damage lands. Framework, `render/rig.ts`.
+- [ ] **Cross-body arcs wring the wrist past `GRIP_WRIST_MAX`.** The weapon
+      rides the CLIP's forearm; the drawn one is placed by IK and its twist is
+      the solver's. They diverge exactly where a good axe cut goes. The lever is
+      the elbow `swivel`, driven from the clip's own twist.
+- [ ] **The studio hides cylinder prims after a world reset**, so `?t=N` shows
+      the axe with no haft — in the one tool used to judge it. `?t=0` and step
+      in is the workaround; the game is unaffected.
+- [ ] **The axe's BLOCK** — `Defend` is measured and baked and has no reader.
+      It needs a second seam (a held item reducing incoming damage, in
+      `packages/body/src/damage.ts`), which is a bigger ADR than the pose
+      window. → [docs/melee.md](docs/melee.md) §8
 - [x] **An elbow POLE for `solveTwoBone`** — DONE, `swivel`, and done TWICE:
       the first one rotated about bone-space Y, which is not a pole and only
       worked on limbs that happen to lie near Y. It is Rodrigues about the

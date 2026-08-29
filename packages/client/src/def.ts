@@ -374,6 +374,58 @@ export interface PoseClipCtx {
    *  when `reload` is 0. */
   reloadT: number
   /**
+   * Eased SWING weight, 0..1 — off the held weapon's own replicated flag
+   * (`WieldSpec.swingFlag`), the melee counterpart of `reload`
+   * ([ADR 0074](../../../../docs/decisions/0074-a-swing-is-a-window-the-body-fills.md)).
+   *
+   * Here rather than derived for the reason `reload` is: content cannot see it.
+   * The swing's countdown is script state on the ITEM and script state never
+   * rides the wire, so a body swinging an axe would otherwise be a body
+   * standing still with a weapon moving through the air beside it.
+   *
+   * What it is FOR is the inverse of the reload's job. A reload is the window
+   * where the weapon's owners LET GO of the body; a swing is the window where
+   * they take it — the torso turns into the arc, the legs plant, the free arm
+   * counterbalances. Both are windows, which is why they are the same shape.
+   */
+  swing: number
+  /**
+   * Seconds since this swing began, reset on the flag's rising edge.
+   *
+   * Load-bearing in a way `reloadT` is not: a combo has to know *how far into
+   * which hit* it is, and a 0..1 ease cannot say. The weight is the authority,
+   * the clock is the envelope, and a melee policy reads both.
+   */
+  swingT: number
+  /**
+   * Eased 0..1: the held weapon is one that SWINGS, and this is how much of it
+   * the body is wearing — `wield`, gated on the weapon declaring `swingFlag`.
+   *
+   * `swing` is a WINDOW and this is a STATE, which is the whole difference. A
+   * body only spends a fraction of a second in a swing and the rest of a fight
+   * standing there holding the thing, and standing there is what the shipped
+   * axe had nothing at all for: the pin put the weapon in the hand, the IK
+   * dragged one arm down to it, and everything else was a person standing
+   * normally with an axe attached.
+   *
+   * No new per-def bit, deliberately. `swingFlag` already means "this is a
+   * weapon that gets swung", which is exactly the population that wants a
+   * stance — so this is derived rather than declared, and it is 0 for every gun
+   * in the kit, which keeps the goldens where they are.
+   */
+  melee: number
+  /**
+   * WHICH stance, as the held weapon's own flag bits say
+   * (`WieldSpec.stanceMask`, masked and un-shifted — compare against the same
+   * constants the weapon sets).
+   *
+   * LATCHED for the drawn window rather than read live: a weapon drops its
+   * flags on the tick a swing ends while `swing` is still easing out over the
+   * next few frames, so a live read would report "some other swing" for exactly
+   * the frames the follow-through is being drawn.
+   */
+  stance: number
+  /**
    * Metres of clear air below the body's CENTRE, or `Infinity` when the probe
    * finds nothing (`FALL_RAY` is 7 body heights).
    *
@@ -858,6 +910,21 @@ export interface ShotSpec {
    *  flash) and its tint (default the shared warm 0xffd992). Kept SHORT by
    *  the framework on purpose — a flash that lingers makes a gun feel slow. */
   flash?: { size?: number; tint?: number }
+  /**
+   * Draw the flash, the tracer and the muzzle smoke at all (default true).
+   *
+   * `false` is what lets a weapon that is NOT a gun reuse everything else on
+   * this record. The whole hit chord — the impact burst, the flesh bleed, the
+   * hitmarker, the kill confirm, the camera punch — is keyed off the weapon's
+   * generic shot state (`WeaponStateView`), so an axe that records its hit gets
+   * all of it for free. What it must not also get is a bullet streak leaving
+   * its haft and a muzzle flash on its blade.
+   *
+   * Named for the tracer because that is the loudest of the three; it gates the
+   * flash and the smoke wisp with it, since no weapon wants one without the
+   * others (ADR 0074).
+   */
+  tracer?: boolean
   /**
    * Muzzle light: a real pooled point light for the flash's life, so the shot
    * lights the wall beside it — which sells the bang more than the sprite

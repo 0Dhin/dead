@@ -113,8 +113,15 @@ describe('the shot is declared (ADR 0066)', () => {
     // The list is written out so the SPECS can be imported whole, but the
     // invariants below claim to hold for every shipped gun — so prove the
     // list is every shipped gun, or a fourth one escapes them in silence.
+    //
+    // A wieldable is no longer necessarily a GUN (ADR 0074): a weapon that
+    // names a `swingFlag` is a melee weapon, and has no ballistics, no
+    // magazine and no falloff to check. Partitioned rather than counted loosely
+    // — the point of this pin is that nothing escapes, and widening the count
+    // would let the next gun escape too.
     const wieldables = Object.entries(defs).filter(([, d]) => d.wieldable !== undefined)
-    expect(guns.length, 'a wieldable is missing from this list').toBe(wieldables.length)
+    const shooters = wieldables.filter(([, d]) => d.wieldable!.swingFlag === undefined)
+    expect(guns.length, 'a gun is missing from this list').toBe(shooters.length)
     for (const [name, fire, mag] of guns) {
       expect(fire.damage, `${name} damage`).toBeGreaterThan(0)
       expect(fire.range, `${name} range`).toBeGreaterThan(0)
@@ -126,6 +133,15 @@ describe('the shot is declared (ADR 0066)', () => {
       expect(fire.falloffFar, `${name} falloff`).toBeGreaterThan(fire.falloffNear)
       expect(mag.size, `${name} mag`).toBeGreaterThan(0)
       expect(mag.emptyTicks, `${name} dry reload`).toBeGreaterThan(mag.ticks)
+    }
+    // …and the other half of the partition: a MELEE weapon declares the window
+    // its holder's body poses from (ADR 0074). Without both halves of that pair
+    // the weapon swings and the body stands still, which is the exact failure
+    // the seam was added to prevent — and it fails silently, because a missing
+    // optional field is just a weapon that never tells anyone anything.
+    for (const [name, d] of wieldables) {
+      if (d.wieldable!.swingFlag === undefined) continue
+      expect(views[name]?.shot?.tracer, `${name}: a weapon with no muzzle draws no tracer`).toBe(false)
     }
   })
 

@@ -591,6 +591,44 @@ export interface WieldSpec {
    */
   fireAction?: number
   /**
+   * …and the bit that means "this weapon is mid-SWING" — the melee window
+   * ([ADR 0074](../../../../docs/decisions/0074-a-swing-is-a-window-the-body-fills.md)).
+   *
+   * The fourth member of a family this file has now built three times
+   * (`reloadFlag`, `pointFlag`, `fireAction`), and it exists for the same
+   * reason all three do: the fact is already streamed — the weapon's script
+   * sets it on its own `animFlags` — but a framework file cannot know which
+   * per-def bit carries it.
+   *
+   * What makes a swing DIFFERENT from the three above is that the body is the
+   * whole point. A gun's pose is decoration: the shot is aim-true, so the drawn
+   * weapon may diverge and only the muzzle has to be honest. A melee weapon's
+   * arc IS its hitbox, so the body has to be dressed to agree with it or the
+   * player watches a hit land somewhere the blade visibly is not. This bit is
+   * what lets content dress it (`PoseClipCtx.swing`/`swingT`).
+   *
+   * Absent = no swing window, and every path stays byte-identical — which is
+   * what keeps every gun in the kit, and the goldens, exactly where they were.
+   */
+  swingFlag?: number
+  /**
+   * …and which OTHER bits of this weapon's `animFlags` its holder's pose policy
+   * may see (`PoseClipCtx.stance`, masked and un-shifted).
+   *
+   * This existed once as `swingKindMask` — "which of three swings is running" —
+   * and was REMOVED when the axe came down to a single strike and nothing read
+   * it any more. It is back because two things now do, and between them they
+   * are more than the name it had: a weapon can be GUARDING (a state the body
+   * has to stand in, not a window it passes through) and a swing can be the
+   * downward one rather than the opener. One channel, both facts.
+   *
+   * A MASK the weapon opts into rather than the whole word, so a weapon's
+   * private flag namespace stays private: it publishes exactly the bits it
+   * means its holder to pose from, and content on both ends compares against
+   * the same constants. Absent = nothing published, and `stance` is 0.
+   */
+  stanceMask?: number
+  /**
    * How much of the body's recoil absorb THIS weapon asks for (default 1).
    *
    * The rig's envelope was measured off an authored pistol shot, so 1 IS a

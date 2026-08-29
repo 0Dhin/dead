@@ -553,6 +553,93 @@ export const SCENARIOS: Scenario[] = [
     },
   },
 
+  {
+    /**
+     * THE AXE (docs/melee.md) — and what there is to look at here is not what
+     * the gun scenarios show.
+     *
+     * A gun's pose is judged at REST, because that is where a shooter spends
+     * 99% of its time and the shot itself is aim-true whatever the arms are
+     * doing. An axe is the other way round: the arc IS the hitbox, so the
+     * frames that matter are the fast ones, and the question at each is
+     * whether the drawn body agrees with where the damage was computed.
+     *
+     * So the beats park on the carry, tap once, then run THE LOOP — swing up,
+     * hold RMB through the back half of it so the arm is already raised when
+     * the arc ends, chop down out of the guard, release, repeat — before
+     * swinging on the move, which is where the legs argument shows up (the clip
+     * moves its own legs 115°, so the stride has to win that argument or a body
+     * stops to swing).
+     *
+     * WHAT TO CHECK, beyond the silhouette rules in weapon-hold.md:
+     *  · does the EDGE lead the arc, or is it being swung flat?
+     *  · does the body commit BEFORE the strike, or arrive after it?
+     *  · and the loop's own question: does the axe CATCH in the guard where the
+     *    up-stroke left it, or jump to get there? Both poses are ends of the
+     *    same clip, so any jump is the pin's, not the animation's.
+     *  · does it walk home, or snap? There is no recovery CLIP any more — the
+     *    pin blends back to the carry, which measured better than the source's
+     *    own spliced recovery and is a segment less to keep.
+     *  · and the two the CARRY beats are for: does a hanging axe read as held
+     *    rather than presented, and does it trail the body when you move? Both
+     *    are poses a measurement can only bound, not judge.
+     */
+    name: 'axe swing',
+    tuning: ['melee arc', 'swing window', 'gait'],
+    group: 'Gear',
+    studioOnly: true,
+    ticks: 1200,
+    props: [{ def: 'axe', pos: [0, 0.3, -2.5] }],
+    beats: [
+      { t: 94, label: 'equip' },
+      { t: 200, label: 'the carry — orbit this one' },
+      { t: 270, label: 'GUARD (RMB) from rest' },
+      { t: 360, label: 'ONE tap — the up-stroke' },
+      { t: 470, label: 'THE LOOP: up, catch it in the guard, chop down' },
+      { t: 700, label: 'held LMB — it swings up on a beat' },
+      { t: 830, label: 'walking' },
+      { t: 950, label: 'running' },
+      { t: 1060, label: 'crouched' },
+      { t: 1140, label: 'back to the carry' },
+    ],
+    input: (t) => {
+      if (t < 60) return f()
+      if (t < 90) return fwd(0.5)
+      if (t === 94) return f((fr) => { fr.buttons = Buttons.INTERACT; fr.pitch = -1.1 })
+      // The draw sweep, then the carry — held still, because a stance is judged
+      // standing still.
+      if (t < 250) return f()
+      if (t < 340) return f((fr) => (fr.buttons = Buttons.AIM)) // the guard, from rest
+      // ONE tap: four ticks of press, then nothing — a single up-stroke and its
+      // fall back to the carry.
+      if (t < 440) return f((fr) => { if (t >= 360 && t < 364) fr.buttons = Buttons.GRAB })
+      // THE LOOP, and the beat this scenario exists for. Swing up; hold RMB
+      // through the back half of it so the arm is already raised when the arc
+      // ends; chop down out of the guard; release and swing up again.
+      if (t < 700) {
+        return f((fr) => {
+          const k = (t - 440) % 130
+          if (k < 4) fr.buttons = Buttons.GRAB                       // up
+          else if (k < 40) fr.buttons = Buttons.AIM                  // catch it
+          else if (k < 46) fr.buttons = Buttons.AIM | Buttons.GRAB   // chop down
+          // …then nothing: it falls to the carry and the loop repeats.
+        })
+      }
+      // HELD LMB with no guard: the up-stroke repeats on `REARM_TICKS`.
+      if (t < 800) return f((fr) => (fr.buttons = Buttons.GRAB))
+      // …and now the legs have a second owner. Walk, then run.
+      if (t < 900) return f((fr) => { fr.buttons = Buttons.GRAB; fr.move = [0, 0, -0.55] })
+      if (t < 1010) return f((fr) => { fr.buttons = Buttons.GRAB; fr.move = [0, 0, -1] })
+      // Carrying it at a run with NO swing — the other half of what a carry has
+      // to survive, and the beat that shows the inertial trail.
+      if (t < 1040) return f((fr) => (fr.move = [0, 0, -1]))
+      if (t === 1040) return f((fr) => (fr.buttons = Buttons.CROUCH))
+      if (t < 1130) return f((fr) => (fr.buttons = Buttons.GRAB))
+      if (t === 1130) return f((fr) => (fr.buttons = Buttons.CROUCH))
+      return f()
+    },
+  },
+
   // --- Actions --------------------------------------------------------------
   {
     name: 'wave',
