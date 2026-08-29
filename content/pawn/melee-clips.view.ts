@@ -1,6 +1,13 @@
 import type { PoseClipCtx } from '@schizo/client/def'
 import { addClipToRig, applyClipToRig, band, type Angles } from '../clips/rig.view'
-import { MELEE_CLIPS, MELEE_DOWN, MELEE_SWING, MeleeFlags } from '../weapons/melee'
+import {
+  MELEE_CLIPS,
+  MELEE_DOWN,
+  MELEE_SWING,
+  MeleeFlags,
+  meleeSlot,
+  type MeleeSlot,
+} from '../weapons/melee'
 
 /**
  * THE PAWN SWINGING SOMETHING — the other half of ADR 0074, and the mirror
@@ -131,12 +138,32 @@ const CHOP_SECONDS = 0.33
  * target, so it rides the clip rather than replacing it and stays correct as
  * the window's weight blends in and out.
  */
-export const POSE_TRIM: Record<string, { x?: number; y?: number; z?: number }> = {}
+export const POSE_TRIM: Record<MeleeSlot, Record<string, Trim>> = {
+  carry: {},
+  charge: {},
+  guard: {},
+  strike: {},
+  chop: {},
+}
+interface Trim {
+  x?: number
+  y?: number
+  z?: number
+}
 
-/** Lay `POSE_TRIM` over whatever the melee lanes just wrote. */
-export function applyPoseTrim(t: Angles): void {
-  for (const bone in POSE_TRIM) {
-    const d = POSE_TRIM[bone]!
+/**
+ * Lay the CURRENT slot's trim over whatever the melee lanes just wrote.
+ *
+ * Keyed by slot and not global, because the lanes are: a shoulder that wants
+ * three degrees while the axe hangs does not want them while the same body is
+ * braced behind a guard, and one table for both would be an edit that fixed
+ * one pose by breaking another. `meleeSlot` is the kit's own answer to which
+ * pose this is, shared with the studio's editor so the two cannot disagree.
+ */
+export function applyPoseTrim(t: Angles, c: PoseClipCtx): void {
+  const trim = POSE_TRIM[meleeSlot(c.stance, c.swing > 0.01)]
+  for (const bone in trim) {
+    const d = trim[bone]!
     const a = (t[bone] ??= {})
     if (d.x) a.x = (a.x ?? 0) + d.x
     if (d.y) a.y = (a.y ?? 0) + d.y

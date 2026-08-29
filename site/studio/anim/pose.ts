@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { POSE_TRIM } from '../../../content/pawn/melee-clips.view'
+import { MeleeFlags, meleeSlot, type MeleeSlot } from '../../../content/weapons/melee'
 import { el, fill } from '../shared/dom'
 import { button, pick, readout, type Field } from '../shared/chrome'
 import { PREVIEW } from '../shared/palette'
@@ -108,6 +109,10 @@ const CLICK_SLOP_PX = 4
 const MARK_SEL = 0.075
 const MARK_HOVER = 0.055
 
+/** Emitted in this order, which is the order a session tends to go in: the
+ *  pose you stand in, then the ones you enter from it. */
+const SLOTS: readonly MeleeSlot[] = ['carry', 'charge', 'guard', 'strike', 'chop']
+
 /** The bones worth a handle: everything the melee lanes actually dress, minus
  *  the lead arm, which the wield IK owns (see the header). */
 const BONES = ['chest', 'belly', 'head', 'armL', 'foreArmL', 'hipL', 'hipR'] as const
@@ -127,16 +132,25 @@ interface Edit {
 
 const zeroEdit = (): Edit => ({ dp: [0, 0, 0], dr: [0, 0, 0], leadSwivel: 0, bones: {} })
 
+/** Has this slot been touched at all? Drives the readout and the emit. */
+const isZero = (e: Edit): boolean =>
+  e.dp.every((n) => Math.abs(n) < 1e-5) &&
+  e.dr.every((n) => Math.abs(n) < 1e-5) &&
+  Math.abs(e.leadSwivel) < 1e-5 &&
+  Object.values(e.bones).every((d) => Math.abs(d.x) + Math.abs(d.y) + Math.abs(d.z) < 1e-5)
+
 /** What the pointer is currently pushing around. */
 type Target = 'weapon' | 'elbow' | (typeof BONES)[number]
 
 export interface PoseEditor {
   /** The sidebar panel. */
   node: HTMLElement
-  /** The live edit, exposed on `globalThis.studio.pose` — readable for a
-   *  console poke and writable for a scripted repro, which is how this was
-   *  tested in a tab where `requestAnimationFrame` does not fire. */
-  edit: Edit
+  /** The live edits, keyed by slot, exposed on `globalThis.studio.pose` —
+   *  readable for a console poke and writable for a scripted repro, which is
+   *  how this is tested in a tab where `requestAnimationFrame` never fires. */
+  edits: Partial<Record<MeleeSlot, Edit>>
+  /** …and the way to get one, creating it if the slot is untouched. */
+  editFor: (slot: MeleeSlot) => Edit
   /** Patch the drawn state. Call once per FRAME, before `stage.draw` — the
    *  weapon patch has to land on the transform the rig reads, and the rig
    *  re-poses every frame so a paused drag has to be re-applied every frame
@@ -159,6 +173,9 @@ export interface PoseStage {
 }
 interface EntityLike {
   def: { wieldable?: { leadSwivel?: number } }
+  /** The weapon's replicated flags — the slot, and nothing else, comes off
+   *  this (see `meleeSlot`). */
+  animFlags: number
   partIds: Map<string, number> & { values: () => IterableIterator<number> }
   /** The weapon script's own state. Read only to LABEL the emitted block —
    *  see `poseName`. */
@@ -188,7 +205,36 @@ export function mountPose(
   tick: () => number,
   onEdit: (needsTick: boolean) => void,
 ): PoseEditor {
-  const edit = zeroEdit()
+  /**
+   * ONE EDIT PER SLOT, and this is the difference between a toy and a tool.
+   *
+   * A single shared edit meant that nudging the carry also nudged the guard and
+   * every tick of every swing, because the patch was applied unconditionally —
+   * so the second pose you looked at was already wrong before you touched it,
+   * and the block you copied could only ever describe one of them.
+   *
+   * Keyed by `meleeSlot`, the kit's own answer to which pose is on screen, so
+   * an edit lands exactly where it was made and the emitted block carries all
+   * of them at once. Allocated on demand: an untouched slot has no entry, which
+   * is also what makes "which slots have edits" a cheap question.
+   */
+  const edits: Partial<Record<MeleeSlot, Edit>> = {}
+  /** Where each slot's edit was SAMPLED — the tick, and the charge or swing
+   *  tick that makes an envelope divisible. Recorded on first touch, because
+   *  the point you started dragging is the point the numbers describe. */
+  const sampledAt: Partial<Record<MeleeSlot, string>> = {}
+  /** The slot on screen right now, cached each frame so the pointer handlers
+   *  and the readout agree with what `apply` just patched. */
+  let slot: MeleeSlot = 'carry'
+  const editFor = (k: MeleeSlot): Edit => (edits[k] ??= zeroEdit())
+  /** Record where the current slot's edit was sampled, once. */
+  const stamp = (): void => {
+    const stage = getStage()
+    if (stage && !sampledAt[slot]) sampledAt[slot] = poseName(stage, tick())
+  }
+  /** The edit being dragged — always the CURRENT slot's. */
+  const edit = (): Edit => editFor(slot)
+
   let target: Target | null = 'weapon'
   /** Rotate instead of translate — shift, or the mode toggle. */
   let rotating = false
@@ -278,30 +324,44 @@ export function mountPose(
   }
 
   // --- The block that goes back to the code. ---------------------------------
-  let context = ''
+  /**
+   * EVERY slot that was touched, in one block — because a pose session is
+   * normally several: fix the carry, scrub to the guard, fix that, run a swing
+   * and fix a tick of it. A block that carried only whatever happened to be on
+   * screen when you pressed copy would quietly drop the rest.
+   *
+   * The per-slot header is the load-bearing line. It names the pose AND the
+   * sample point, because most of these constants are envelopes rather than
+   * values: an edit made at tick 13 of a strike has to be folded into whatever
+   * weight is live at tick 13, and without the sample point the number cannot
+   * be divided back out. docs/studio.md, "Reading a block back".
+   */
   const emit = (): string => {
-    const L: string[] = []
-    L.push(`AXE POSE EDIT — ${context || 'no pose'}   [SIM — re-stamp CONTENT]`)
-    const moved = edit.dp.some((n) => Math.abs(n) > 1e-4)
-    const turned = edit.dr.some((n) => Math.abs(n) > 1e-4)
-    if (moved) L.push(`  grip moved   ${f3(edit.dp)} m      (the ARM must follow)`)
-    if (turned) L.push(`  axe turned   ${f3(edit.dr, DEG, 1)} deg about the GRIP  (the hand does not move)`)
-    if (Math.abs(edit.leadSwivel) > 1e-4)
-      L.push(`  leadSwivel   0 -> ${edit.leadSwivel.toFixed(3)}   (WieldSpec.leadSwivel)`)
-    const bones = Object.entries(edit.bones).filter(([, d]) =>
-      Math.abs(d.x) + Math.abs(d.y) + Math.abs(d.z) > 1e-4,
-    )
-    if (bones.length) {
-      L.push('  POSE_TRIM = {')
-      for (const [b, d] of bones)
-        L.push(`    ${b}: { x: ${d.x.toFixed(4)}, y: ${d.y.toFixed(4)}, z: ${d.z.toFixed(4)} },`)
-      L.push('  }')
+    const L: string[] = ['AXE POSE EDIT   [SIM — re-stamp CONTENT]']
+    let any = false
+    for (const k of SLOTS) {
+      const e = edits[k]
+      if (!e || isZero(e)) continue
+      any = true
+      L.push('')
+      L.push(`── ${k.toUpperCase()}${sampledAt[k] ? `  (sampled ${sampledAt[k]})` : ''}`)
+      if (e.dp.some((n) => Math.abs(n) > 1e-4))
+        L.push(`  grip moved   ${f3(e.dp)} m      (the ARM must follow)`)
+      if (e.dr.some((n) => Math.abs(n) > 1e-4))
+        L.push(`  axe turned   ${f3(e.dr, DEG, 1)} deg about the GRIP  (the hand does not move)`)
+      if (Math.abs(e.leadSwivel) > 1e-4)
+        L.push(`  leadSwivel   0 -> ${e.leadSwivel.toFixed(3)}   (WieldSpec.leadSwivel)`)
+      const bones = Object.entries(e.bones).filter(
+        ([, d]) => Math.abs(d.x) + Math.abs(d.y) + Math.abs(d.z) > 1e-4,
+      )
+      if (bones.length) {
+        L.push(`  POSE_TRIM.${k} = {`)
+        for (const [b, d] of bones)
+          L.push(`    ${b}: { x: ${d.x.toFixed(4)}, y: ${d.y.toFixed(4)}, z: ${d.z.toFixed(4)} },`)
+        L.push('  }')
+      }
     }
-    if (L.length === 1) L.push('  (nothing dragged)')
-    // The split above is the whole point of the emit: a grip MOVE and an axe
-    // TURN land on different constants — one is a position the arm has to
-    // reach, the other is free (rolling a haft about its own axis cannot move
-    // the head). Reporting one delta would hide which kind of edit was made.
+    if (!any) L.push('  (nothing dragged)')
     return L.join('\n')
   }
 
@@ -310,13 +370,12 @@ export function mountPose(
     fill(copyNote, 'copied — paste it back')
     setTimeout(() => fill(copyNote, HINT), COPY_FLASH_MS)
   })
-  const reset = button('reset', () => {
-    const z = zeroEdit()
-    edit.dp = z.dp
-    edit.dr = z.dr
-    edit.leadSwivel = 0
-    for (const k of Object.keys(edit.bones)) delete edit.bones[k]
-    for (const k of Object.keys(POSE_TRIM)) delete POSE_TRIM[k]
+  const reset = button('reset all', () => {
+    for (const k of SLOTS) {
+      delete edits[k]
+      delete sampledAt[k]
+      for (const b of Object.keys(POSE_TRIM[k])) delete POSE_TRIM[k][b]
+    }
     onEdit(true)
   })
 
@@ -395,14 +454,14 @@ export function mountPose(
       // One scalar, so one axis of the drag. Horizontal, because the elbow
       // swings sideways and a control that moves the way the thing moves needs
       // no label.
-      edit.leadSwivel += dx * ROT_PER_PX * 2
+      edit().leadSwivel += dx * ROT_PER_PX * 2
     } else if (target === 'weapon') {
       if (rotating) {
         // Screen axes → the two turns you can see: horizontal drag yaws, and
         // vertical drag pitches. Roll is the third and is reachable by orbiting
         // ninety degrees, which is cheaper than a third modifier.
-        edit.dr[1] += dx * ROT_PER_PX
-        edit.dr[0] += dy * ROT_PER_PX
+        edit().dr[1] += dx * ROT_PER_PX
+        edit().dr[0] += dy * ROT_PER_PX
       } else {
         // Screen plane → world, using the camera's OWN basis so the axe tracks
         // the cursor from wherever you are standing. Scaled by depth so the
@@ -411,16 +470,24 @@ export function mountPose(
         const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1)
         const k = (depth * DRAG_GAIN) / canvas.clientHeight
         const d = right.multiplyScalar(dx * k).add(up.multiplyScalar(-dy * k))
-        edit.dp[0] += d.x
-        edit.dp[1] += d.y
-        edit.dp[2] += d.z
+        const e = edit()
+        e.dp[0] += d.x
+        e.dp[1] += d.y
+        e.dp[2] += d.z
       }
     } else {
-      const b = (edit.bones[target] ??= { x: 0, y: 0, z: 0 })
+      const b = (edit().bones[target] ??= { x: 0, y: 0, z: 0 })
       b.y += dx * ROT_PER_PX
       b.x += dy * ROT_PER_PX
       needsTick = true
     }
+    // Stamp the sample point HERE — at the drag, where the slot is certainly
+    // the one being edited. Doing it from `refresh` meant the stamp landed on
+    // whatever pose happened to be on screen at the next frame, which for a
+    // scrub is a different pose entirely: measured, a carry edit made at tick
+    // 545 was labelled `tick 1150`. Same class of bug as reading the stage
+    // from a cache — a fact recorded somewhere other than where it is known.
+    stamp()
     onEdit(needsTick)
     needsTick = false
     e.preventDefault()
@@ -472,9 +539,20 @@ export function mountPose(
     // the state. The handler used to write `POSE_TRIM` itself, which meant a
     // programmatic edit (a console poke, a scripted repro) moved the panel and
     // not the pawn — two sources of truth, one of them silent.
-    wielded.def.wieldable.leadSwivel = edit.leadSwivel || undefined
-    for (const k of Object.keys(POSE_TRIM)) if (!(k in edit.bones)) delete POSE_TRIM[k]
-    for (const [k, d] of Object.entries(edit.bones)) POSE_TRIM[k] = { x: d.x, y: d.y, z: d.z }
+    // WHICH POSE is on screen, off the replicated flags — the same answer the
+    // body's own pose lane gets, because it is the same function.
+    const flags = wielded.animFlags ?? 0
+    slot = meleeSlot(flags, (flags & MeleeFlags.SWING) !== 0)
+    const e = edits[slot]
+    // The fallback for an edit that arrived without a drag — a console poke or
+    // a scripted repro. The drag stamps itself; this catches the rest.
+    if (e && !isZero(e)) stamp()
+    wielded.def.wieldable.leadSwivel = e?.leadSwivel || undefined
+    // Only THIS slot's bones, and only this slot's table: a trim left standing
+    // in another slot is that slot's business and must not be cleared here.
+    const trim = POSE_TRIM[slot]
+    for (const b of Object.keys(trim)) if (!e || !(b in e.bones)) delete trim[b]
+    for (const [b, d] of Object.entries(e?.bones ?? {})) trim[b] = { x: d.x, y: d.y, z: d.z }
 
     const rec = stage.world.bodies.get(wielded.partIds.values().next().value!)
     if (!rec) return
@@ -486,8 +564,8 @@ export function mountPose(
     }
     base = { p: [...rec.currPos], r: [...rec.currRot] }
 
-    const moved = edit.dp.some((n) => n !== 0)
-    const turned = edit.dr.some((n) => n !== 0)
+    const moved = e !== undefined && e.dp.some((n) => n !== 0)
+    const turned = e !== undefined && e.dr.some((n) => n !== 0)
     if (!moved && !turned) {
       wrote = null
       return
@@ -505,7 +583,7 @@ export function mountPose(
       // the weapon's own, so the hand stays and only the axe turns.
       const g = (wielded.def.wieldable as { grip?: number[] }).grip ?? [0, 0, 0]
       vGrip.set(g[0]!, g[1]!, g[2]!).applyQuaternion(q)
-      dq.setFromEuler(eul.set(edit.dr[0], edit.dr[1], edit.dr[2], 'YXZ'))
+      dq.setFromEuler(eul.set(e!.dr[0], e!.dr[1], e!.dr[2], 'YXZ'))
       const palm = vPos.set(rec.currPos[0]!, rec.currPos[1]!, rec.currPos[2]!).add(vGrip)
       q.premultiply(dq)
       vGrip.set(g[0]!, g[1]!, g[2]!).applyQuaternion(q)
@@ -518,21 +596,25 @@ export function mountPose(
       rec.currRot[3] = q.w
     }
     if (moved) {
-      rec.currPos[0] = rec.currPos[0]! + edit.dp[0]
-      rec.currPos[1] = rec.currPos[1]! + edit.dp[1]
-      rec.currPos[2] = rec.currPos[2]! + edit.dp[2]
+      rec.currPos[0] = rec.currPos[0]! + e!.dp[0]
+      rec.currPos[1] = rec.currPos[1]! + e!.dp[1]
+      rec.currPos[2] = rec.currPos[2]! + e!.dp[2]
     }
     wrote = { p: [...rec.currPos], r: [...rec.currRot] }
   }
 
   /**
-   * WHICH POSE this edit was made in, for the emitted block's first line.
+   * WHERE IN A SLOT this edit was sampled, for the block's per-slot header.
    *
-   * Without it the block is a set of numbers with no address: the same axe has
-   * a carry, a guard, a raise at eight charge steps and twenty-six ticks of
-   * arc, and a delta that is right for one of them is wrong for the rest. This
-   * reads the weapon's own script state, so it stays a label rather than a
-   * second model of what the weapon is doing.
+   * The SLOT says which constants own an edit; this says which point inside it
+   * the numbers describe, and the two answer different halves of the same
+   * question. `CHARGE` names the constants; `CHARGE 0.74 held` is what lets
+   * the eased weight be divided back out of the delta, which is the difference
+   * between a number you can fold in and a number you can only stare at.
+   *
+   * Read off the weapon's own script state, so it stays a LABEL rather than a
+   * second model of what the weapon is doing — the slot itself comes from the
+   * replicated flags, which is the half that has to agree with the pose lane.
    */
   const poseName = (stage: PoseStage, tick: number): string => {
     const w = [...stage.world.entities.values()].find((e) => e.def.wieldable)
@@ -551,15 +633,21 @@ export function mountPose(
 
   const refresh = (): void => {
     const stage = getStage()
+    const e = edits[slot]
+    const touched = SLOTS.filter((k) => edits[k] && !isZero(edits[k]!))
     const fields: Field[] = [
+      // The slot FIRST, because it is the answer to "what am I about to
+      // change" and every number under it is scoped to it.
+      { label: 'pose', value: slot },
       { label: 'selected', value: target ?? '—', warn: target === null },
-      { label: 'grip Δ', value: f3(edit.dp) },
-      { label: 'turn Δ°', value: f3(edit.dr, DEG, 1) },
-      { label: 'swivel', value: edit.leadSwivel.toFixed(3) },
-      { label: 'bones', value: String(Object.keys(edit.bones).length) },
+      { label: 'grip Δ', value: f3(e?.dp ?? [0, 0, 0]) },
+      { label: 'turn Δ°', value: f3(e?.dr ?? [0, 0, 0], DEG, 1) },
+      { label: 'swivel', value: (e?.leadSwivel ?? 0).toFixed(3) },
+      // …and which OTHER poses are carrying edits, so a session that spans
+      // several never loses track of what is already in the block.
+      { label: 'edited', value: touched.length ? touched.join(' ') : '—' },
     ]
     out.draw(fields)
-    if (stage) context = poseName(stage, tick())
     // The markers, every frame: bones move, so a selection that did not follow
     // would point at where the elbow WAS. Re-parented if something took them —
     // a scenario change rebuilds the stage into this same scene, and a marker
@@ -580,5 +668,5 @@ export function mountPose(
     el('div', { class: 'row' }, copy.node, reset.node),
     copyNote,
   )
-  return { node, edit, apply, refresh }
+  return { node, edits, editFor, apply, refresh }
 }

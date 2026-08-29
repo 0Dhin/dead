@@ -359,6 +359,15 @@ moved that far. Sweep the roll at the lift AND cock you mean to ship.
   lead arm's own solve, not anything the weapon can ask for.
   `axe-swing-pose.test.ts` pins it separately so it cannot quietly get worse.
 
+- **`SWING_ACROSS` and the charge's lift are the same turn about the same axis
+  and are still applied at two different points.** Folding them into one angle
+  is the obvious simplification and was measured: the arc lands in exactly the
+  same place but runs up to 0.16 m further across at mid-swing, because the two
+  compose differently either side of the lead and the draw-back. That is a feel
+  change wearing a refactor's clothes, so it was not taken during a cleanup —
+  but the merged form is arguably the more coherent design (a body turn should
+  carry what the hand is already holding), and it is the first thing to try in
+  the next tuning pass, with the pose editor open.
 - **First person does not swing.** `viewmodelWeapon` returns before the pin and
   reads nothing from `swingBlend`/`swingT`. For a gun that is right; for a melee
   weapon the swing is the weapon.

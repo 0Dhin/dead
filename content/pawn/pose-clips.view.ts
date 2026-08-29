@@ -402,6 +402,6 @@ export const pawnPoseClip: PoseClipSource = {
     if (c.swing > 0.01) applySwingClip(t, c)
     // …and the authored trim last, over whichever lane ran — it is an offset
     // on the result, not a competitor to it. Empty by default (see POSE_TRIM).
-    applyPoseTrim(t)
+    applyPoseTrim(t, c)
   },
 }

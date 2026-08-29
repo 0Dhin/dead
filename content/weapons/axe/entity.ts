@@ -632,6 +632,17 @@ export function strikePose(a: Strike, t: number, charge = 0): { pos: V3; rot: Q4
   // The tilt that trades height for width — see `SWING_ACROSS`. Ramps to full
   // by `hitTo` and HOLDS, because letting it unwind would lift the axe back
   // over the head during the recovery, which is the shape it exists to remove.
+  //
+  // Applied HERE and not with the charge's lift at the end, even though both
+  // are turns about `SHOULDER` about the same axis and folding them into one
+  // angle is the obvious simplification. It was tried: the two compose
+  // differently either side of the lead and the draw-back, and the merged arc
+  // runs up to 0.16 m further across at mid-swing (lat 0.694 → 0.537 at t 11)
+  // while landing in exactly the same place. That is a feel change wearing a
+  // refactor's clothes, so it is not one — but the merged version is arguably
+  // the more coherent design (a body turn should carry what the hand is
+  // already holding), and it is the first thing to try in the next tuning
+  // pass, with eyes on it. See docs/melee.md, "Still open".
   {
     const acrossW = smoothstep(Math.min(1, t / a.hitTo))
     const tilted = turnAbout({ pos, rot }, SHOULDER, [0, 0, 1], SWING_ACROSS * acrossW)

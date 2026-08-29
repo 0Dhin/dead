@@ -70,29 +70,64 @@ swing, where the tick you step to is no longer the frame you were posing.
 Nothing here writes a file. The round trip is the one this repo already uses
 everywhere: tune live, copy the block, paste it back.
 
+### One edit per POSE, and a block that carries them all
+
+A session is normally several poses: fix the carry, scrub to the guard, fix
+that, run a swing and fix a tick of it. So edits are keyed by **slot** — the
+editor holds one per slot, applies only the slot on screen, and copies all of
+them at once. Nothing you did to the carry follows you into the guard.
+
+The slots are `carry`, `charge`, `guard`, `strike`, `chop`, and they come from
+`meleeSlot` in `content/weapons/melee.ts` — the same function the body's own
+pose lane uses to pick which `POSE_TRIM` table to apply, so the two cannot
+disagree about which pose is on screen. The panel shows the current slot and
+which others are already carrying edits.
+
+The list is deliberately that coarse. It is exactly the granularity of the
+constants that own each pose: a finer split (per tick, per charge step) would
+emit numbers with nowhere to go, and a coarser one would emit numbers that are
+right for half the poses they cover.
+
 ### Reading a block back — for whoever receives one
 
 A pasted block looks like this, and every line is an instruction:
 
 ```
-AXE POSE EDIT — CHARGE 0.74 held (tick 812)   [SIM — re-stamp CONTENT]
-  grip moved   [0.177, 0.235, -0.251] m      (the ARM must follow)
-  axe turned   [0.0, 22.5, 0.0] deg about the GRIP  (the hand does not move)
-  leadSwivel   0 -> 0.310   (WieldSpec.leadSwivel)
-  POSE_TRIM = { chest: { x: 0.0600, y: 0.0000, z: -0.0300 } }
+AXE POSE EDIT   [SIM — re-stamp CONTENT]
+
+── CARRY  (sampled CARRY (tick 545))
+  axe turned   [0.0, 12.0, 0.0] deg about the GRIP  (the hand does not move)
+
+── CHARGE  (sampled CHARGE 0.74 held (tick 812))
+  POSE_TRIM.charge = {
+    chest: { x: 0.0500, y: 0.0000, z: -0.0200 },
+  }
+
+── STRIKE  (sampled STRIKE t=13 charged 1.00 (tick 838))
+  grip moved   [0.060, 0.000, 0.000] m      (the ARM must follow)
 ```
 
-**The header names the pose, and that decides which constants own the edit.**
-This is the line to read first and the one most likely to be skipped. The same
-axe has a carry, a guard, eight charge steps and twenty-six ticks of arc; a
-delta that is right for one is wrong for the rest. For the axe:
+**Each `──` section is a separate pose with its own owners.** Treat them as
+separate edits that happen to have travelled together; nothing about one
+constrains another.
 
-| header says | the edit belongs to |
+**The `sampled` note is how an envelope gets divided back out.** The slot says
+WHICH constants own the edit; the sample point says which point inside the pose
+the numbers describe. `CHARGE` names the constants, `CHARGE 0.74 held` is what
+lets the eased weight be divided out of the delta — the difference between a
+number you can fold in and one you can only stare at.
+
+For the axe, slot → owners:
+
+| slot | the edit belongs to |
 |---|---|
 | `CARRY` | `restLocal` / `CARRY_ROLL_TRIM`, and the lag constants |
+| `CHARGE` | `CHARGE_LIFT` / `CHARGE_ROLL` / `CHARGE_KNEE` / `CHARGE_UPRIGHT` / `CHARGE_COCK` / `CHARGE_REACH*` |
 | `GUARD` | `GUARD_PALM` / `GUARD_PITCH` / `GUARD_CROSS` / `GUARD_ROLL` |
-| `CHARGE n held` | `CHARGE_LIFT` / `CHARGE_ROLL` / `CHARGE_KNEE` / `CHARGE_UPRIGHT` / `CHARGE_COCK` / `CHARGE_REACH*` |
-| `STRIKE t=n` / `CHOP t=n` | that strike's `Strike` fields, or `SWING_YAW` / `SWING_ACROSS` / `leadPitch` |
+| `STRIKE` / `CHOP` | that strike's `Strike` fields, or `SWING_YAW` / `SWING_ACROSS` / `leadPitch` |
+
+A `POSE_TRIM.<slot>` line is already keyed and pastes literally into
+`content/pawn/melee-clips.view.ts`.
 
 **`grip moved` and `axe turned` are deliberately separate.** A grip move is a
 position the arm has to reach, so it costs reach and can pull the hand off the
@@ -118,6 +153,11 @@ number you folded in is not the number you dragged.
 `POSE_TRIM` and `leadSwivel` are the two exceptions to all of the above: both
 are literal, both paste where the block says, and neither needs a stamp
 (`POSE_TRIM` is view-side, `leadSwivel` is a def field the rig reads).
+
+Where the beats are: the `axe swing` scenario parks in each of these in turn —
+the carry, the guard from rest, one tap, the timing loop, three charge lengths,
+then the carry under a walk, a run and a crouch. Jump to a beat, and the slot
+in the panel is the slot you are editing.
 
 ## The clip viewer's two lanes, and what they must agree on
 

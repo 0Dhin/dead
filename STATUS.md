@@ -129,6 +129,13 @@ write, the same round trip `keys.ts` and the CONTENT stamp already use. It
 exists because sweeping constants picked a raise that measured best on every
 metric and was, on screen, a straight arm holding an axe at the sky.
 
+Edits are keyed by POSE — `carry`, `charge`, `guard`, `strike`, `chop`, off
+`meleeSlot`, the same function the body's pose lane uses to pick its
+`POSE_TRIM` table. Only the slot on screen is applied, so nothing done to the
+carry follows you into the guard, and one copy carries every slot you touched
+with the point each was sampled at (an envelope cannot be divided back out
+without it).
+
 Three targets because "drag a body part" is three problems: the weapon is the
 sim pin (drag it and the arm follows — measured, a 12 cm drag took the hand
 with it), the elbow is `WieldSpec.leadSwivel` (new, defaults 0, goldens

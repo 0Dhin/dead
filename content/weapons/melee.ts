@@ -315,6 +315,34 @@ export const chargeOf = (flags: number): number =>
   ((flags & CHARGE_MASK) >>> CHARGE_SHIFT) / CHARGE_STEPS
 
 /**
+ * THE SLOTS A POSE EDIT CAN BELONG TO.
+ *
+ * A weapon is not in one pose, it is in one of SEVERAL, and an adjustment that
+ * is right for the carry is wrong for the guard. This is the list, and it is
+ * deliberately the same granularity as the constants that own each one
+ * (docs/studio.md's "which constants own the edit" table) — a finer split would
+ * emit numbers with nowhere to go, and a coarser one would emit numbers that
+ * are right for half the poses they cover.
+ */
+export type MeleeSlot = 'carry' | 'charge' | 'guard' | 'strike' | 'chop'
+
+/**
+ * …and the ONE place that decides which. Read off the replicated flags rather
+ * than any script state, so the body's pose lane and the studio's editor
+ * cannot disagree about which pose is on screen — they are looking at the same
+ * word, and a slot the two computed separately is a slot that drifts.
+ *
+ * `swinging` is separate because `SWING` is not in `MELEE_STANCE_MASK` (the
+ * framework eases that one into its own weight), so a pose lane holds it as a
+ * number and this cannot read it out of the stance.
+ */
+export const meleeSlot = (stance: number, swinging: boolean): MeleeSlot =>
+  swinging ? ((stance & MeleeFlags.DOWN) !== 0 ? 'chop' : 'strike')
+  : (stance & MeleeFlags.GUARD) !== 0 ? 'guard'
+  : chargeOf(stance) > 0 ? 'charge'
+  : 'carry'
+
+/**
  * The charge is in the STANCE mask, so a body pose can read how far the arm is
  * raised without the framework learning what a charge is: `stanceMask` is a
  * plain mask over `animFlags` and the rig hands the masked word straight to
