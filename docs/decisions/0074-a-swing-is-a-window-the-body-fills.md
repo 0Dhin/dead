@@ -129,6 +129,29 @@ all windows and this is not one:
 A window outranks a state, so the stance yields to the swing outright rather
 than blending underneath it — two owners on one shoulder reads as neither.
 
+## What the stance word grew into (added 2026-08-29)
+
+`stanceMask` was added above so a hold could say WHICH pose it is in rather than
+just how much. It turned out to be the seam that carried a whole mechanic.
+
+The axe's attack CHARGES: hold it and the arm raises, release and it swings from
+that height. The raise has to be on the wire — a replica must raise its arm to
+the same place — and the body's pose lanes have to be able to read it, because a
+cocked arm is a different stance from a hanging one. Both fall out of the mask
+for free: three bits of the weapon's own `animFlags` (a **u8**, `u8Field('flags')`
+in `net/state.ts`, with five spare) carry a quantised 0…1, and putting those bits
+inside `stanceMask` hands them to `PoseClipCtx.stance` without the framework
+learning what a charge is.
+
+That is the property worth keeping. A per-def bit would have needed an engine
+change and a client change per mechanic; a masked WORD needs neither, and the
+rig still cannot name a single thing content is doing with it.
+
+Those bits are private to the weapon's own script, and that is not an accident
+either: `wieldPairs()` skips entities that have a `wieldable` when it scans for
+`AnimFlags.WIELD`, so a wieldable's `animFlags` is its own vocabulary. Without
+that skip, bit 1 would mean WIELD and GUARD at the same time.
+
 ## What it does not do
 
 **It does not move the arm.** The lead arm stays IK'd to the weapon, and the

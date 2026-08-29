@@ -26,6 +26,99 @@ wears the game's ink.**
 
 ---
 
+
+## The pose editor (anim → Pose)
+
+Drag the thing, read the numbers back. `keys.ts` did this for get-up clips with
+sliders; this does it for the parts of a pose that are not a clip at all.
+
+**Click a handle to select it, then drag it.** Shift+drag turns instead of
+moving. Clicking empty space clears the selection; dragging empty space orbits
+the way it always did. The selected handle wears the scene's one chroma and
+whatever the cursor is over wears a dimmer marker, because handles are points
+in space and a tool that hides its targets is a guessing game.
+
+There is no modifier and no mode, and that is the second attempt: the first
+held ALT, which was already the camera's, so every pose edit spun the view at
+the same time. It works because `Orbit` binds its pointer handlers in the
+BUBBLE phase, so the editor binds in CAPTURE and claims the event only when the
+cursor is actually over a handle. Miss, and it reaches the camera untouched.
+
+Three targets, and they are three genuinely different problems:
+
+| target | what it edits | lands in |
+|---|---|---|
+| weapon | the sim pin — moves the grip, and the arm follows it | the weapon's own constants (`entity.ts`) |
+| elbow | `WieldSpec.leadSwivel` — the pole vector the two-bone solve swings around | the def |
+| bone | `POSE_TRIM` — an additive offset over the borrowed clip | `content/pawn/melee-clips.view.ts` |
+
+Two things to know before you trust what you see.
+
+**The weapon edit is a render-side lie.** The arc IS the hitbox: the sim samples
+the same clip the renderer poses from, so a dragged axe is drawn somewhere the
+sim does not think it is and the damage sweep still runs down the old path.
+Good for judging a pose, useless for judging a hit — which is why the emitted
+block is headed `[SIM — re-stamp CONTENT]`.
+
+**Bones need ticks; the weapon and elbow do not.** The weapon and the elbow are
+read by passes that run on every DRAW, so they move under a paused transport.
+Bone trims are read by the per-TICK pose lane and then eased toward, so a bone
+drag asks the transport for a tick as it goes. That is right for the carry and
+the guard — poses the body settles into — and wrong for dressing one frame of a
+swing, where the tick you step to is no longer the frame you were posing.
+
+Nothing here writes a file. The round trip is the one this repo already uses
+everywhere: tune live, copy the block, paste it back.
+
+### Reading a block back — for whoever receives one
+
+A pasted block looks like this, and every line is an instruction:
+
+```
+AXE POSE EDIT — CHARGE 0.74 held (tick 812)   [SIM — re-stamp CONTENT]
+  grip moved   [0.177, 0.235, -0.251] m      (the ARM must follow)
+  axe turned   [0.0, 22.5, 0.0] deg about the GRIP  (the hand does not move)
+  leadSwivel   0 -> 0.310   (WieldSpec.leadSwivel)
+  POSE_TRIM = { chest: { x: 0.0600, y: 0.0000, z: -0.0300 } }
+```
+
+**The header names the pose, and that decides which constants own the edit.**
+This is the line to read first and the one most likely to be skipped. The same
+axe has a carry, a guard, eight charge steps and twenty-six ticks of arc; a
+delta that is right for one is wrong for the rest. For the axe:
+
+| header says | the edit belongs to |
+|---|---|
+| `CARRY` | `restLocal` / `CARRY_ROLL_TRIM`, and the lag constants |
+| `GUARD` | `GUARD_PALM` / `GUARD_PITCH` / `GUARD_CROSS` / `GUARD_ROLL` |
+| `CHARGE n held` | `CHARGE_LIFT` / `CHARGE_ROLL` / `CHARGE_KNEE` / `CHARGE_UPRIGHT` / `CHARGE_COCK` / `CHARGE_REACH*` |
+| `STRIKE t=n` / `CHOP t=n` | that strike's `Strike` fields, or `SWING_YAW` / `SWING_ACROSS` / `leadPitch` |
+
+**`grip moved` and `axe turned` are deliberately separate.** A grip move is a
+position the arm has to reach, so it costs reach and can pull the hand off the
+haft; a turn about the grip is free, because rolling a haft about its own axis
+cannot move the head. If a block has only a turn, the fix is almost always a
+roll constant and almost never a translation.
+
+**Do not paste a delta straight into a constant.** The deltas are a snapshot at
+one pose, and most of these constants are not values but SHAPES — a hump, a
+ramp, a weight that winds in over `hitFrom` and out by `hitTo`. A `CHARGE`
+delta has to be divided by the charge's own eased weight before it means
+anything as a constant, and a `STRIKE t=13` delta has to be folded into
+whichever envelope is live at tick 13. Read the constant's comment; they all
+say which shape they ride.
+
+**Then do the normal thing.** A weapon edit is sim-domain, so `npm run check`
+will ask for a new CONTENT stamp — that is what the `[SIM — re-stamp CONTENT]`
+header is warning about, and it is also the reminder that what you were looking
+at was render-only: the studio drew the dragged pose but the damage sweep did
+not move. Re-run all three gates, and look at it again afterwards, because the
+number you folded in is not the number you dragged.
+
+`POSE_TRIM` and `leadSwivel` are the two exceptions to all of the above: both
+are literal, both paste where the block says, and neither needs a stamp
+(`POSE_TRIM` is view-side, `leadSwivel` is a def field the rig reads).
+
 ## The clip viewer's two lanes, and what they must agree on
 
 The raw lane and the commanded lane exist to be COMPARED — "does the retarget

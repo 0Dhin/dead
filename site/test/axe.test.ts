@@ -20,8 +20,22 @@ import { registerAll } from './fixtures'
 import { defs } from '../manifest.sim'
 import { emptyPose, retargetToDoll } from '../../content/clips/retarget'
 import { CLIPS } from '../../content/clips/sample'
-import { HAFT_GRIP_ROT, MELEE_ROLL, MeleeFlags, clipArc } from '../../content/weapons/melee'
-import { ACTION_IMPACT, ACTION_SWING, STRIKE_DOWN, STRIKE_UP, strikePose } from '../../content/weapons/axe/entity'
+import {
+  HAFT_GRIP_ROT,
+  MELEE_ROLL,
+  MeleeFlags,
+  chargeOf,
+  clipArc,
+  meleeFlags,
+} from '../../content/weapons/melee'
+import {
+  ACTION_IMPACT,
+  ACTION_SWING,
+  STRIKE_DOWN,
+  STRIKE_UP,
+  chargeRestPose,
+  strikePose,
+} from '../../content/weapons/axe/entity'
 
 /**
  * THE AXE (docs/melee.md) — the measured floor under the first melee weapon.
@@ -108,6 +122,10 @@ interface AxeStateView {
   shotTick: number
   shotHit: number
   shotRef: number
+  /** How far the held attack has raised the arm, and what the running swing
+   *  was released at — see `the charge`. */
+  charge: number
+  charged: number
 }
 const axeState = (world: SimWorld, id: number): AxeStateView =>
   world.entities.get(id)!.state as unknown as AxeStateView
@@ -354,6 +372,20 @@ describe('the arc the damage is computed from IS the arc that is drawn', () => {
   })
 })
 
+/**
+ * A TAP is press-then-RELEASE, because the release is what swings now: the
+ * button is a charge, and holding it raises the arm instead of repeating.
+ * One tick of hold is 1/34 of a lift, so a tap is still the opener it was.
+ */
+const tap = (
+  world: Parameters<typeof drive>[0],
+  axe: number,
+  inp: Record<string, unknown>,
+): void => {
+  drive(world, axe, { ...inp, use: true } as never)
+  drive(world, axe, { ...inp, use: false } as never)
+}
+
 describe('the swing', () => {
   const eye: V3 = [0, 1.76, 0]
   const fwd: V3 = [0, 0, -1]
@@ -371,35 +403,46 @@ describe('the swing', () => {
 
   it('a TAP is one swing and it ends', async () => {
     const { world, axe, wielder } = await armed()
-    drive(world, axe, { eye, fwd, wielder, use: true })
-    expect(axeState(world, axe).t, 'the press opens the swing').toBe(0)
+    tap(world, axe, { eye, fwd, wielder })
+    expect(axeState(world, axe).t, 'the release opens the swing').toBe(0)
     // Released immediately: the chain window never sees the button, so the
     // recovery commits and nothing follows.
     for (let t = 0; t < 60; t++) drive(world, axe, { eye, fwd, wielder })
     expect(axeState(world, axe).t, 'the swing should be over').toBe(-1)
   })
 
-  it('a HELD button swings again after a beat', async () => {
+  /**
+   * ── HOLDING RAISES THE ARM; RELEASING SWINGS FROM WHERE IT GOT TO ──────
+   *
+   * This replaced an auto-repeat, and the two genuinely cannot coexist: a hold
+   * that re-fires can never also be a hold that loads, because the first repeat
+   * spends the charge the player is still building.
+   *
+   * What the repeat existed for is still handled. The bug it fixed was that
+   * opening used to be edge-triggered ONLY, so a panicking player holding the
+   * button got one swing and then a walk with a still axe. A held button now
+   * visibly does something for every tick it is held, and the release always
+   * spends it.
+   */
+  it('a HELD button raises the arm, and the release swings from there', async () => {
     const { world, axe, wielder } = await armed()
-    let swings = 0
-    let was = false
-    for (let t = 0; t < 220; t++) {
-      drive(world, axe, { eye, fwd, wielder, use: true })
-      const now = axeState(world, axe).t >= 0
-      if (now && !was) swings++
-      was = now
-    }
-    /**
-     * Opening the swing used to be edge-triggered ONLY, so holding the button
-     * gave one swing and then nothing at all until the player let go — which is
-     * exactly the input a panicking player gives. Measured in the studio
-     * scenario, four seconds of held button after a swing produced a walk with
-     * a still axe, over the exact beats written to judge a swing during a walk.
-     *
-     * The rhythm the edge-trigger was protecting is real, and it is bought with
-     * `REARM_TICKS` instead: a beat between swings, none on a fresh press.
-     */
-    expect(swings, 'holding the button should keep swinging').toBeGreaterThan(2)
+    for (let t = 0; t < 40; t++) drive(world, axe, { eye, fwd, wielder, use: true })
+    const held = axeState(world, axe)
+    expect(held.charge, 'holding should charge to full').toBe(1)
+    expect(held.t, 'and must NOT have swung on its own').toBe(-1)
+
+    drive(world, axe, { eye, fwd, wielder })
+    const swinging = axeState(world, axe)
+    expect(swinging.t, 'the release opens the swing').toBe(0)
+    expect(swinging.charged, 'and it carries the charge it was released at').toBe(1)
+    expect(swinging.charge, 'while the builder resets, so the next hold starts clean').toBe(0)
+  })
+
+  /** A quick tap spends almost nothing, which is what keeps the opener quick. */
+  it('a tap is very nearly an uncharged swing', async () => {
+    const { world, axe, wielder } = await armed()
+    tap(world, axe, { eye, fwd, wielder })
+    expect(axeState(world, axe).charged).toBeLessThan(0.05)
   })
 
   it('announces the swing and the hit on different ids', async () => {
@@ -408,7 +451,9 @@ describe('the swing', () => {
     const seen = new Set<number>()
     let lastSeq = ent.animActionSeq
     for (let t = 0; t < 200; t++) {
-      drive(world, axe, { eye, fwd, wielder, use: true })
+      // MASHING, not holding: a held button charges, so a test that never lets
+      // go never swings.
+      drive(world, axe, { eye, fwd, wielder, use: t % 4 === 0 })
       if (ent.animActionSeq !== lastSeq) {
         lastSeq = ent.animActionSeq
         seen.add(ent.animAction)
@@ -424,7 +469,7 @@ describe('the swing', () => {
     const { world, axe, wielder } = await armed()
     const ent = world.entities.get(axe)!
     expect(ent.animFlags & MeleeFlags.SWING, 'at rest, no window').toBe(0)
-    drive(world, axe, { eye, fwd, wielder, use: true })
+    tap(world, axe, { eye, fwd, wielder })
     expect(ent.animFlags & MeleeFlags.SWING, 'swinging').toBeTruthy()
   })
 
@@ -443,14 +488,14 @@ describe('the swing', () => {
   it('swings UP from the carry and DOWN from the guard', async () => {
     const { world, axe, wielder } = await armed()
     const ent = world.entities.get(axe)!
-    drive(world, axe, { eye, fwd, wielder, use: true })
+    tap(world, axe, { eye, fwd, wielder })
     expect(ent.animFlags & MeleeFlags.DOWN, 'a swing from the carry is the opener').toBe(0)
     for (let t = 0; t < 80; t++) drive(world, axe, { eye, fwd, wielder })
 
     // Raise the guard, then attack out of it.
     for (let t = 0; t < 30; t++) drive(world, axe, { eye, fwd, wielder, aim: true })
     expect(ent.animFlags & MeleeFlags.GUARD, 'RMB should raise the guard').toBeTruthy()
-    drive(world, axe, { eye, fwd, wielder, aim: true, use: true })
+    tap(world, axe, { eye, fwd, wielder, aim: true })
     expect(ent.animFlags & MeleeFlags.DOWN, 'a swing from the guard is the chop').toBeTruthy()
   })
 
@@ -466,6 +511,115 @@ describe('the swing', () => {
       if (s.t >= 0 && (ent.animFlags & MeleeFlags.GUARD) !== 0) sawGuardMidSwing = true
     }
     expect(sawGuardMidSwing, 'the guard cannot be armed during a swing, so the loop cannot be timed').toBe(true)
+  })
+})
+
+/**
+ * ── THE CHARGE FANS THE ARC FROM A COMMON FINISH ───────────────────────────
+ *
+ * The mechanic in one picture: hold to raise the arm, release to swing from
+ * whatever height it reached. What makes it AIM rather than just look different
+ * is that the finish is pinned — the arcs fan open from one end point, so the
+ * charge chooses the LINE the edge travels and therefore what it passes
+ * through, instead of sliding the whole stroke upward until it sails over
+ * everything.
+ */
+describe('the charge', () => {
+  const headAt = (t: number, charge: number): V3 => {
+    const p = strikePose(STRIKE_UP, t, charge)
+    return vAdd(p.pos, qRotate(p.rot, HEAD_POINT))
+  }
+
+  it('fans the OPENING and pins the FINISH', () => {
+    const finish = headAt(STRIKE_UP.hitTo, 0)
+    for (const c of [0.25, 0.5, 1]) {
+      const open = headAt(STRIKE_UP.hitFrom, c)
+      const end = headAt(STRIKE_UP.hitTo, c)
+      // Every charge lands in the same place, within a millimetre.
+      expect(vLen(vSub(end, finish)), `charge ${c} must finish where the opener does`).toBeLessThan(0.001)
+      // …and opens somewhere else, monotonically higher the longer it was held.
+      expect(open[1]!, `charge ${c} must open higher than the tap`).toBeGreaterThan(
+        headAt(STRIKE_UP.hitFrom, 0)[1]!,
+      )
+    }
+  })
+
+  it('rises monotonically with the hold, so the height is aimable', () => {
+    // The property that makes it a CONTROL rather than a flourish: more hold is
+    // always more height, at every step of the three-bit grid.
+    let last = -Infinity
+    for (let i = 0; i <= 7; i++) {
+      const y = headAt(STRIKE_UP.hitFrom, i / 7)[1]!
+      expect(y, `step ${i} must open above step ${i - 1}`).toBeGreaterThan(last)
+      last = y
+    }
+  })
+
+  it('goes ACROSS rather than up, at every charge', () => {
+    const rise = (c: number): number => headAt(STRIKE_UP.hitTo, c)[1]! - headAt(STRIKE_UP.hitFrom, c)[1]!
+    const across = (c: number): number =>
+      Math.abs(headAt(STRIKE_UP.hitTo, c)[0]! - headAt(STRIKE_UP.hitFrom, c)[0]!)
+    // WIDTH BEATS HEIGHT — `SWING_ACROSS` tilts the whole stroke so it crosses
+    // the body instead of climbing it. Even the TAP now travels further sideways
+    // than up (1.11 m across against 0.35 up); before the tilt it climbed 0.77
+    // and finished half a metre over the shoulder, which is a blow passing
+    // through where a head was rather than across it.
+    expect(across(0), 'even a tap crosses further than it climbs').toBeGreaterThan(rise(0) * 2)
+    expect(rise(1), 'and a full charge is flatter still').toBeLessThan(rise(0))
+    // …and the finish is a little over the shoulder, not over the head.
+    // SHOULDER sits at y 0.557; the stroke lands 0.14 m above it.
+    expect(headAt(STRIKE_UP.hitTo, 0)[1]!, 'the finish is shoulder height, not overhead')
+      .toBeLessThan(SHOULDER[1]! + 0.25)
+    expect(headAt(STRIKE_UP.hitFrom, 1)[1]!, 'a full charge still opens far higher').toBeGreaterThan(
+      headAt(STRIKE_UP.hitFrom, 0)[1]! + 0.2,
+    )
+  })
+
+  /**
+   * The reason the lift is a turn about `SHOULDER` and not about anything else.
+   * About the arm root the shoulder→grip distance cannot change, so raising the
+   * arm asks the IK for exactly the reach it already had — which is what keeps
+   * the drawn hand on the haft. About the centreline it would not, and this
+   * file has already paid for that mistake once (see `SWING_YAW`).
+   */
+  it('barely changes what the arm is asked to reach', () => {
+    const reachAt = (t: number, c: number): number => {
+      const p = strikePose(STRIKE_UP, t, c)
+      return vLen(vSub(vAdd(p.pos, qRotate(p.rot, GRIP)), SHOULDER))
+    }
+    for (let t = 0; t <= STRIKE_UP.hitTo; t++)
+      for (const c of [0.25, 0.5, 1])
+        // 0.02 and not zero, because the COCK is a translation and translations
+        // do not preserve a radius the way the raise's rotation does. It is
+        // deliberately tiny (`CHARGE_COCK` is 0.12 m long, and only past the
+        // knee): measured worst case 0.023 m, against an arm of 0.58.
+        expect(Math.abs(reachAt(t, c) - reachAt(t, 0)), `tick ${t}, charge ${c}`).toBeLessThan(0.03)
+  })
+
+  it('bends the elbow as the arm comes up', () => {
+    // A straight arm at shoulder height reads as a signpost. Asking for less
+    // reach is the whole mechanism — the rig IKs to the pin, so a shorter ask
+    // folds the elbow.
+    const held = (c: number): number =>
+      vLen(vSub(vAdd(chargeRestPose(c).pos, qRotate(chargeRestPose(c).rot, GRIP)), SHOULDER))
+    expect(held(1), 'a raised arm is a loaded one').toBeLessThan(held(0) - 0.05)
+  })
+
+  it('survives the wire, which is a byte', () => {
+    // Three bits of the weapon's own `animFlags`, alongside the window bits —
+    // so a replica raises its arm to the height the holder actually held.
+    for (const c of [0, 0.25, 0.5, 1]) {
+      const packed = meleeFlags({ t: -1 } as never, false, false, c)
+      expect(packed & 0xff, 'must fit the u8 the state packet writes').toBe(packed)
+      // Within half a step of the three-bit grid, which is what quantising is.
+      expect(Math.abs(chargeOf(packed) - c), `charge ${c} round-trips`).toBeLessThanOrEqual(0.5 / 7)
+    }
+    // …and it must not collide with the window bits it shares the byte with.
+    const both = meleeFlags({ t: 0 } as never, true, true, 1)
+    expect(both & MeleeFlags.SWING).toBeTruthy()
+    expect(both & MeleeFlags.GUARD).toBeTruthy()
+    expect(both & MeleeFlags.DOWN).toBeTruthy()
+    expect(chargeOf(both)).toBe(1)
   })
 })
 
@@ -497,7 +651,7 @@ describe('the strike', () => {
     drive(world, axe, { eye, fwd, wielder }, seq.drain())
     requests.length = 0
 
-    drive(world, axe, { eye, fwd, wielder, use: true })
+    tap(world, axe, { eye, fwd, wielder })
     let hits = 0
     for (let t = 0; t < 50; t++) {
       const before = axeState(world, axe).hits.length
@@ -537,7 +691,7 @@ describe('the strike', () => {
     for (let t = 0; t < 20; t++) drive(world, axe, { eye, fwd, wielder })
     requests.length = 0
 
-    drive(world, axe, { eye, fwd, wielder, use: true })
+    tap(world, axe, { eye, fwd, wielder })
     for (let t = 0; t < 50; t++) drive(world, axe, { eye, fwd, wielder })
     expect(axeHits(requests).length, 'a whiff is a whiff').toBe(0)
   })
@@ -566,7 +720,8 @@ describe('the strike', () => {
     drive(world, axe, { eye, fwd, wielder }, seq.drain())
     requests.length = 0
 
-    for (let t = 0; t < 200; t++) drive(world, axe, { eye, fwd, wielder, use: true })
+    tap(world, axe, { eye, fwd, wielder })
+    for (let t = 0; t < 60; t++) drive(world, axe, { eye, fwd, wielder })
     const hits = requests.filter((r) => r.kind === 'axe')
     expect(hits.length, 'the strike never reached a body 1.2 m dead ahead').toBeGreaterThan(0)
     expect(hits[0]!.impulse!, 'the strike bowls a body').toBeGreaterThan(40)

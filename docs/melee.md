@@ -263,17 +263,115 @@ through `HAFT_GRIP_ROT` but not through `clipArc` — a half-turn there lands as
 half-turn of WRIST, 180° of ask against a 137.5° cone, held all through a block.
 `GUARD_ROLL = π` cancels it exactly; the drawn guard wrist is unmoved at 34°.
 
+### The charge fans the arc from a common finish (2026-08-29)
+
+Hold the attack and the arm raises; release and it swings from whatever height
+it reached. What makes that AIM rather than decoration is where the arcs meet:
+the lift is held through the wind-up and then **unwound to zero by `hitTo`**, so
+the finish is pinned and only the opening moves. A tap rises steeply from the
+hip, a full charge opens 0.22 m higher and climbs 0.59 m instead of 0.81 — a
+line into the neck rather than one up through the belly — and every hold between
+is a different line into the same recovery. Measured, all charges land within a
+millimetre of each other.
+
+Three things it reuses rather than invents:
+
+- **The pivot is `SHOULDER`**, the same arm root the swing's yaw turns about,
+  because there the shoulder→grip distance is invariant: raising the arm asks
+  the IK for exactly the reach it already had. Measured at 0.480 at every
+  charge.
+- **The lift goes LAST**, after the lead and after the draw-back, because it is
+  an arm raising and an arm carries what hangs off it. Applied to the raw arc
+  instead, its turn about Z fought the lead's tip about X and a quarter charge
+  opened 0.011 m *lower* than no charge — a fan nobody can learn to aim.
+- **The wire is the flags byte**, three bits at 3–5 beside the window bits. It
+  fits because `wieldPairs()` skips entities that have a `wieldable`, so a
+  weapon's `animFlags` is private to its own script. Those bits are in
+  `stanceMask` too, which is how a body pose can read the raise without the
+  framework learning what a charge is.
+
+Two things the studio caught that no test would have.
+
+**`REARM_TICKS` was gating the CHARGE, not just the swing.** A player holding
+the button through a swing's recovery silently lost the first twenty ticks of
+their next raise — a hold begun at t 785 was still only 0.35 at t 818. The beat
+exists to stop a machine-gun mash, which is about when a blow may LAND, not
+about when an arm may start lifting. Charging is now ungated and a release
+during the beat keeps its charge until the weapon is free.
+
+**The wrist sweep picked a raise that looks wrong.** On the numbers 1.55 rad was
+the best lift tried; on screen it is a straight arm overhead with the axe
+pointing at the sky, which is neither the picture nor a pose anyone swings from.
+0.75 is the picture. Going back to the sweep with the smaller lift showed the
+numbers had been read wrong: **the roll and the lift interact, so a roll swept
+at one lift says nothing about another.** Judged at its own best roll, 0.75 wins
+on both counts — 0.085 m off the haft against 0.21, and a 41° wrist against 81°.
+
+Those two numbers are the comparison AS IT WAS MADE, before the cock below
+existed; the raise costs more now (0.086 m and 89°) because it does more. The
+verdict is unchanged and the method is the point: compare two lifts only at the
+best roll each can have.
+
+### The raise has a knee, and the stroke goes across (2026-08-29)
+
+Two changes from watching it, both about shape rather than numbers.
+
+**Past `CHARGE_KNEE` the raise stops being a raise and becomes a wind-up.** Up
+to 0.45 the arm simply comes up and the axe rides it, still hanging outboard —
+that half is the AIM, and it wants to be a plain readable sweep from hip to
+shoulder. Past it the elbow folds further (`CHARGE_REACH_TOP`), draws back and
+down (`CHARGE_COCK`), and the axe stands upright in the hand
+(`CHARGE_UPRIGHT`, a turn about the GRIP so the fist stays where the arm put
+it). Measured on the haft's up component: −0.77 hanging, −0.56 at half charge,
+**+0.49 at 0.70 and +0.84 at full** — sideways becomes upright exactly where the
+knee is. The head draws in from 1.01 m outboard to 0.65 as it cocks.
+
+The cock UNWINDS over the wind-up rather than over the window, because an arm
+uncocks *into* a blow: carried at full through the wind-up the drawn hand came
+0.26 m off the haft against 0.22 with the unwind — it was being asked to swing
+from a pose it had already left.
+
+**`SWING_ACROSS` trades height for width.** The clip finishes its own arc 0.50 m
+above the shoulder, which is over the head — a blow passing through where a
+skull was rather than across it, and a long fall back to the carry afterwards.
+A 0.61 rad tilt about the arm root, ramped in over the swing so the opening
+stays on the carry and only the finish moves, puts it **0.14 m above the
+shoulder and 0.41 m across the centreline**. Even a tap now travels 1.11 m
+sideways against 0.35 m of climb — before the tilt it climbed 0.77.
+
+The aim survives it: opening height still rises monotonically across all eight
+charge steps, 0.409 → 0.783.
+
+And a third reminder that the sweeps are coupled. `CHARGE_ROLL` was 0.6 for a
+plain raise and is 1.2 for a cocked one — re-swept once the cock existed, and it
+moved that far. Sweep the roll at the lift AND cock you mean to ship.
+
 ### Still open
+
+- **A charged SWING pins the wrist at the cone, and the cock made its grip
+  worse.** The hold is good (0.086 m off socket, 89°) but the stroke out of it
+  reads 138° — the 137.5° clamp — whatever the roll, and the hand now sits
+  0.21 m off the haft through it against 0.13 before the cock. Uncocking faster
+  does not help (0.202 at every unwind length tried), shortening the arc's reach
+  does not (0.48→0.36 made it worse), and neither does drawing the pose in
+  toward the arm root. The drawn arm reads 0.99 of its length throughout while
+  the target measures 0.976, so it is reaching and only just. The lever is the
+  lead arm's own solve, not anything the weapon can ask for.
+  `axe-swing-pose.test.ts` pins it separately so it cannot quietly get worse.
 
 - **First person does not swing.** `viewmodelWeapon` returns before the pin and
   reads nothing from `swingBlend`/`swingT`. For a gun that is right; for a melee
   weapon the swing is the weapon.
-- **Cross-body arcs wring the wrist.** The weapon rides the CLIP's forearm while
-  the drawn forearm is placed by IK to a position, its twist chosen by the
-  solver. Those agree for an arc that stays on the weapon side and diverge past
-  `GRIP_WRIST_MAX` (2.4 rad) for one that crosses the body — which is what the
-  best-looking clips do. The lever is the elbow `swivel`, driven from the clip's
-  own twist instead of left to the solver. That is the next framework question.
+- **Cross-body arcs wring the wrist**, and half of this one is now answered.
+  The weapon rides the CLIP's forearm while the drawn forearm is placed by IK to
+  a position, its twist chosen by the solver. Those agree for an arc that stays
+  on the weapon side and diverge past `GRIP_WRIST_MAX` (2.4 rad) for one that
+  crosses the body — which is what the best-looking clips do. The lever named
+  here was the elbow swivel, and the SEAM for it exists as of the pose editor:
+  `WieldSpec.leadSwivel`, which a weapon can set without declaring a `mount`
+  (see `packages/engine/src/entity/def.ts`), and which the studio can drag. What
+  is still open is the VALUE — a constant is a floor, and driving it from the
+  clip's own twist is the thing that would actually track a cross-body arc.
 - **The studio hides cylinders after a reset.** `/studio/anim/?t=N` deep-links
   through a world reset, and the cylinder pool draws nothing for the rest of the
   session — so the axe's haft is invisible in the one tool used to judge it.

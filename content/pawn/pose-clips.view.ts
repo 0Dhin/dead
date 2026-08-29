@@ -4,7 +4,7 @@ import { applyClipToRig, band, type Angles } from '../clips/rig.view'
 import { applyGroundClips, applyHoverClip } from './gait-clips.view'
 import { applyReloadClip } from './gun-clips.view'
 import { MeleeFlags as MF } from '../weapons/melee'
-import { applyCarryStance, applyGuardStance, applySwingClip } from './melee-clips.view'
+import { applyCarryStance, applyGuardStance, applyPoseTrim, applySwingClip } from './melee-clips.view'
 import { CLIPS } from '../clips/sample'
 
 /**
@@ -400,5 +400,8 @@ export const pawnPoseClip: PoseClipSource = {
       else applyCarryStance(t, c)
     }
     if (c.swing > 0.01) applySwingClip(t, c)
+    // …and the authored trim last, over whichever lane ran — it is an offset
+    // on the result, not a competitor to it. Empty by default (see POSE_TRIM).
+    applyPoseTrim(t)
   },
 }

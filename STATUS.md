@@ -102,7 +102,44 @@ its APPROACH rather than its clip (that clip scores the straightest in the bank
 against the ideal diagonal); a ten-tick blend and a cocked-back wind-up became
 five ticks and a lift.
 
-**Still owed.** First person does not swing — `viewmodelWeapon` returns before
+**And the attack CHARGES.** Hold it and the arm raises; release and it swings
+from that height, with the lift unwound to zero by `hitTo` so every release
+lands in the same place and only the opening moves. Full charge opens 0.22 m
+higher and climbs 0.59 m against a tap's 0.81. Three bits of the flags byte
+carry it, `stanceMask` included, so a replica raises to the same height and a
+body pose can read it without the framework learning what a charge is.
+
+Two things only the studio could have caught: `REARM_TICKS` was gating the
+charge and not just the swing (a hold through a recovery silently lost twenty
+ticks), and the wrist sweep's favourite raise — 1.55 rad — is a straight arm
+overhead with the axe at the sky. 0.75 is the picture, and re-sweeping there
+showed the roll and the lift interact, so a roll swept at one lift says nothing
+about another.
+
+**The raise has a knee and the stroke goes across.** Past 0.45 charge the arm
+stops raising and starts winding up: the elbow folds and draws back, and the axe
+stands upright in the hand (haft up −0.56 → +0.84). `SWING_ACROSS` tilts the
+whole stroke so it finishes 0.14 m above the shoulder instead of 0.50 — even a
+tap now travels 1.11 m sideways against 0.35 m of climb. Both were checked on
+screen.
+
+**And the studio can pose it by hand now.** The anim tool's Pose tab drags the
+weapon, the elbow or a spine bone and emits a block to paste back — no file
+write, the same round trip `keys.ts` and the CONTENT stamp already use. It
+exists because sweeping constants picked a raise that measured best on every
+metric and was, on screen, a straight arm holding an axe at the sky.
+
+Three targets because "drag a body part" is three problems: the weapon is the
+sim pin (drag it and the arm follows — measured, a 12 cm drag took the hand
+with it), the elbow is `WieldSpec.leadSwivel` (new, defaults 0, goldens
+unmoved), and a bone is `POSE_TRIM`, an additive offset over the borrowed clip.
+The weapon edit is a render-side lie — the arc is still the hitbox — so the
+block says so.
+
+**Still owed.** A charged swing pins the wrist at the cone (138°) and the cock
+pushed its grip to 0.21 m off the haft, against 0.05 for the carry; every lever
+the weapon has was tried and the residual is the lead arm's own solve. First
+person does not swing — `viewmodelWeapon` returns before
 the pin and reads nothing from `swingBlend`. And cross-body arcs wring the wrist
 past `GRIP_WRIST_MAX`, which is why the best-looking clips are unusable; the
 lever is the elbow `swivel` driven from the clip's own twist. Gates green: 871

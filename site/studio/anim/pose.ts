@@ -1,0 +1,584 @@
+import * as THREE from 'three'
+import { POSE_TRIM } from '../../../content/pawn/melee-clips.view'
+import { el, fill } from '../shared/dom'
+import { button, pick, readout, type Field } from '../shared/chrome'
+import { PREVIEW } from '../shared/palette'
+
+/**
+ * THE POSE EDITOR — drag the thing, read the numbers back.
+ *
+ * Why it exists, and it is the same reason `keys.ts` exists one file over: this
+ * kit's poses are code, and code is authored BLIND. The axe's hold took four
+ * rounds of sweep-a-constant / screenshot / read-a-scalar, and the sweep picked
+ * a raise (1.55 rad) that measured best on every metric and turned out, on
+ * screen, to be a straight arm holding an axe at the sky. A number that is
+ * optimal and wrong is exactly what a tool like this is for.
+ *
+ * ── WHAT IT EDITS, AND WHY THOSE THREE ────────────────────────────────────
+ *
+ * "Drag a body part" is three different problems wearing one sentence, and
+ * they have three different owners:
+ *
+ *   WEAPON — the sim pin (`restLocal`/`guardLocal`/`strikePose`). Dragging it
+ *     patches the weapon's streamed transform after the step, so the drawn axe
+ *     moves AND the arm follows it, because the rig reaches the lead arm to
+ *     wherever the weapon streams. This is where nearly all the pain has been.
+ *
+ *   ELBOW — `WieldSpec.leadSwivel`, which exists because this editor needed a
+ *     handle and which is a real authoring knob regardless. One scalar: the
+ *     pole vector the two-bone solve swings the elbow around.
+ *
+ *   BONES — `POSE_TRIM` in `content/pawn/melee-clips.view.ts`, an additive
+ *     offset over the borrowed clips. Spine, head, off arm.
+ *
+ * What it deliberately does NOT offer is a handle on anything the IK fully
+ * owns — the lead arm's own bones. You would drag it and it would snap back on
+ * the next tick, and a tool that fights you is worse than no tool.
+ *
+ * ── HOW IT TAKES THE POINTER ──────────────────────────────────────────────
+ *
+ * Click a handle to select it, then drag it. No modifier key, which is the
+ * whole point of the second attempt: the first held ALT, and alt-drag was
+ * already the camera's, so every pose edit spun the view at the same time.
+ *
+ * It works because `Orbit` binds its pointer handlers in the BUBBLE phase, so
+ * this one binds in CAPTURE and stops the event when — and only when — the
+ * cursor is actually over a handle. Miss, and the event goes through untouched
+ * and the camera orbits exactly as it always did. There is no mode to be in
+ * and nothing to remember: over a handle the pointer poses, everywhere else it
+ * orbits.
+ *
+ * Selection is a click, deselection is a click on empty space (a CLICK, not a
+ * drag — an orbit that ended over nothing must not clear what you were working
+ * on). Hover previews what a click would take, because handles are invisible
+ * points in space and a tool that hides its targets is a guessing game.
+ *
+ * ── WHY BONES FEEL DIFFERENT TO DRAG ──────────────────────────────────────
+ *
+ * The weapon and the elbow are read by passes that run on every DRAW, so they
+ * move under a paused transport and a drag is live. Bone trims are read by the
+ * pose-clip lane, which runs once per TICK, and the angles it writes are then
+ * EASED toward — so a bone drag shows nothing at all while paused, and takes
+ * several ticks to arrive once it does. Measured: a 1.2 rad chest trim moved
+ * the drawn basis by 0.02 on the first tick.
+ *
+ * So a bone drag asks the transport for a tick as it goes (`onEdit`). That is
+ * honest for what bone trims are FOR — the carry and the guard, poses the body
+ * settles into and holds — and it is the wrong tool for dressing one frame of
+ * a swing, where the tick you step to is no longer the frame you were posing.
+ * Use the weapon handle for a swing; it is live.
+ *
+ * ── THE ONE THING TO BE CAREFUL ABOUT ─────────────────────────────────────
+ *
+ * The weapon edit is a RENDER-SIDE LIE. The arc IS the hitbox (docs/melee.md):
+ * the sim samples the same clip the renderer poses from, so a dragged axe is
+ * drawn somewhere the sim does not think it is, and the damage sweep still
+ * runs down the old path. That is fine for judging a pose and fatal for
+ * judging a hit, so the panel says so and the emitted block is headed
+ * `[SIM — re-stamp CONTENT]`. Nothing here writes a file; the round trip is
+ * copy-and-paste, the same one `keys.ts` and `npm run check` already use.
+ *
+ * That also answers the obvious "why not persist it": an override file that
+ * the game could read is a second source of truth for a pose, and the first
+ * time it disagreed with the constants we would be debugging the tool instead
+ * of the axe.
+ */
+
+/** Drag pixels → radians, for a bone or a weapon rotation. A quarter-turn
+ *  across a 400 px drag: fine enough to place a shoulder, coarse enough that
+ *  the pose moves while you are looking at it. */
+const ROT_PER_PX = Math.PI / 800
+/** Drag pixels → metres, at the target's own distance from the camera. Scaled
+ *  by depth so the gain is the same near and far. 0.6 rather than 1.0 — a
+ *  drag that tracked the cursor exactly turned out to be far too fast for the
+ *  job, which is placing a hand to the centimetre. */
+const DRAG_GAIN = 0.6
+/** How long the copy button says "copied". Matches `keys.ts`. */
+const COPY_FLASH_MS = 1200
+/** How near the cursor a handle must be to be picked, in CSS pixels. Generous,
+ *  because a handle is a point rather than a shape and a body at a framing
+ *  that shows all of it puts a shoulder and an elbow within a thumb of each
+ *  other. */
+const PICK_PX = 26
+/** How far the pointer may travel and still count as a CLICK rather than a
+ *  drag — the difference between deselecting and finishing an orbit. */
+const CLICK_SLOP_PX = 4
+/** Marker sizes, in metres. The selected one is bigger because it is the
+ *  answer to "what am I about to move" and the hover is only a maybe. */
+const MARK_SEL = 0.075
+const MARK_HOVER = 0.055
+
+/** The bones worth a handle: everything the melee lanes actually dress, minus
+ *  the lead arm, which the wield IK owns (see the header). */
+const BONES = ['chest', 'belly', 'head', 'armL', 'foreArmL', 'hipL', 'hipR'] as const
+
+/** The live edit. Zero is "nothing dragged", and the panel reads the same. */
+interface Edit {
+  /** Grip translation in the WIELDER'S YAW FRAME — the frame every constant in
+   *  `entity.ts` is written in, so the numbers paste back without a change of
+   *  basis. Moving this moves the hand: the arm has to follow. */
+  dp: [number, number, number]
+  /** …and the turn ABOUT THE GRIP, so the hand stays put and only the axe
+   *  turns in it. Radians, YXZ. */
+  dr: [number, number, number]
+  leadSwivel: number
+  bones: Record<string, { x: number; y: number; z: number }>
+}
+
+const zeroEdit = (): Edit => ({ dp: [0, 0, 0], dr: [0, 0, 0], leadSwivel: 0, bones: {} })
+
+/** What the pointer is currently pushing around. */
+type Target = 'weapon' | 'elbow' | (typeof BONES)[number]
+
+export interface PoseEditor {
+  /** The sidebar panel. */
+  node: HTMLElement
+  /** The live edit, exposed on `globalThis.studio.pose` — readable for a
+   *  console poke and writable for a scripted repro, which is how this was
+   *  tested in a tab where `requestAnimationFrame` does not fire. */
+  edit: Edit
+  /** Patch the drawn state. Call once per FRAME, before `stage.draw` — the
+   *  weapon patch has to land on the transform the rig reads, and the rig
+   *  re-poses every frame so a paused drag has to be re-applied every frame
+   *  too. Idempotent: see `apply`. */
+  apply: () => void
+  /** Refresh the readout and the markers. Cheap; call once per rendered frame. */
+  refresh: () => void
+}
+
+/** The slice of the studio's stage this needs. Structural rather than the
+ *  real `Stage`, so the editor does not drag the whole harness into its
+ *  imports for four fields. */
+export interface PoseStage {
+  pawnId: number
+  world: {
+    entities: Map<number, EntityLike>
+    bodies: Map<number, { currPos: number[]; currRot: number[] }>
+  }
+  rig: { boneWorldOf: (id: number) => ReadonlyMap<string, THREE.Matrix4> | null }
+}
+interface EntityLike {
+  def: { wieldable?: { leadSwivel?: number } }
+  partIds: Map<string, number> & { values: () => IterableIterator<number> }
+  /** The weapon script's own state. Read only to LABEL the emitted block —
+   *  see `poseName`. */
+  state?: Record<string, unknown>
+}
+
+const qScratch = new THREE.Quaternion()
+const vScratch = new THREE.Vector3()
+const vPick = new THREE.Vector3()
+
+const DEG = 180 / Math.PI
+const f3 = (v: readonly number[], k = 1, d = 3): string =>
+  `[${v.map((n) => (n * k).toFixed(d)).join(', ')}]`
+
+/**
+ * Mount the editor.
+ *
+ * `getCamera` and `canvas` are how it turns a drag into a world-space move; it
+ * takes them as accessors rather than values because the studio's view is
+ * built asynchronously and this panel is constructed before it exists.
+ */
+export function mountPose(
+  canvas: HTMLCanvasElement,
+  getCamera: () => THREE.Camera | null,
+  getStage: () => PoseStage | null,
+  scene: THREE.Scene,
+  tick: () => number,
+  onEdit: (needsTick: boolean) => void,
+): PoseEditor {
+  const edit = zeroEdit()
+  let target: Target | null = 'weapon'
+  /** Rotate instead of translate — shift, or the mode toggle. */
+  let rotating = false
+  let dragging = false
+  /** Set when this edit will not show without a tick — see the header. */
+  let needsTick = false
+  /** What the cursor is over, and where a press began — the two facts the
+   *  click-vs-drag distinction needs. */
+  let hover: Target | null = null
+  let downAt: { x: number; y: number } | null = null
+  let last: { x: number; y: number } | null = null
+  /** Where the picked handle was in world space when the drag began, for the
+   *  depth the screen→world conversion needs. */
+  let depth = 4
+
+  // --- The two markers. Wire, depth-tested OFF and drawn last, for the reason
+  //     the world tool's selection outline is: from some angles the thing you
+  //     are about to grab is inside the body.
+  const mark = (color: number, r: number): THREE.LineSegments => {
+    const m = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.OctahedronGeometry(r)),
+      new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }),
+    )
+    m.visible = false
+    m.renderOrder = 999
+    scene.add(m)
+    return m
+  }
+  const selMark = mark(PREVIEW.fault, MARK_SEL)
+  const hoverMark = mark(PREVIEW.secondary, MARK_HOVER)
+
+  const out = readout()
+  const modeTag = el('div', { class: 'hint' })
+  const copyNote = el('div', { class: 'hint' })
+
+  // --- Where each handle IS, which is what makes it clickable. ---------------
+  /**
+   * The elbow's handle is the forearm bone's own origin, because that is
+   * literally where an elbow is — the joint the swivel rotates around. The
+   * weapon's is its GRIP rather than its origin, so the thing you grab is the
+   * part the hand is holding rather than a point inside the haft.
+   */
+  const handleAt = (stage: PoseStage, id: Target, v: THREE.Vector3): boolean => {
+    if (id === 'weapon') {
+      const w = [...stage.world.entities.values()].find((e) => e.def.wieldable)
+      const rec = w && stage.world.bodies.get(w.partIds.values().next().value!)
+      if (!rec || !w) return false
+      const g = (w.def.wieldable as { grip?: number[] }).grip ?? [0, 0, 0]
+      v.set(g[0]!, g[1]!, g[2]!)
+        .applyQuaternion(qScratch.set(rec.currRot[0]!, rec.currRot[1]!, rec.currRot[2]!, rec.currRot[3]!))
+        .add(vScratch.set(rec.currPos[0]!, rec.currPos[1]!, rec.currPos[2]!))
+      return true
+    }
+    const bones = stage.rig.boneWorldOf(stage.pawnId)
+    const m = bones?.get(id === 'elbow' ? 'foreArmR' : id)
+    if (!m) return false
+    v.setFromMatrixPosition(m)
+    return true
+  }
+
+  const HANDLES: readonly Target[] = ['weapon', 'elbow', ...BONES]
+
+  /** The handle nearest the cursor, if any is near enough. Screen-space rather
+   *  than a ray cast, because handles are points: a ray needs something to
+   *  hit, and inventing collision shapes for them would be a second geometry
+   *  to keep in step with the first. */
+  const pickAt = (cx: number, cy: number): Target | null => {
+    const cam = getCamera()
+    const stage = getStage()
+    if (!stage || !cam) return null
+    const r = canvas.getBoundingClientRect()
+    let best: Target | null = null
+    let bestD = PICK_PX
+    for (const id of HANDLES) {
+      if (!handleAt(stage, id, vPick)) continue
+      vPick.project(cam)
+      if (vPick.z > 1) continue // behind the camera
+      const sx = r.left + ((vPick.x + 1) / 2) * r.width
+      const sy = r.top + ((1 - vPick.y) / 2) * r.height
+      const d = Math.hypot(sx - cx, sy - cy)
+      if (d < bestD) {
+        bestD = d
+        best = id
+      }
+    }
+    return best
+  }
+
+  // --- The block that goes back to the code. ---------------------------------
+  let context = ''
+  const emit = (): string => {
+    const L: string[] = []
+    L.push(`AXE POSE EDIT — ${context || 'no pose'}   [SIM — re-stamp CONTENT]`)
+    const moved = edit.dp.some((n) => Math.abs(n) > 1e-4)
+    const turned = edit.dr.some((n) => Math.abs(n) > 1e-4)
+    if (moved) L.push(`  grip moved   ${f3(edit.dp)} m      (the ARM must follow)`)
+    if (turned) L.push(`  axe turned   ${f3(edit.dr, DEG, 1)} deg about the GRIP  (the hand does not move)`)
+    if (Math.abs(edit.leadSwivel) > 1e-4)
+      L.push(`  leadSwivel   0 -> ${edit.leadSwivel.toFixed(3)}   (WieldSpec.leadSwivel)`)
+    const bones = Object.entries(edit.bones).filter(([, d]) =>
+      Math.abs(d.x) + Math.abs(d.y) + Math.abs(d.z) > 1e-4,
+    )
+    if (bones.length) {
+      L.push('  POSE_TRIM = {')
+      for (const [b, d] of bones)
+        L.push(`    ${b}: { x: ${d.x.toFixed(4)}, y: ${d.y.toFixed(4)}, z: ${d.z.toFixed(4)} },`)
+      L.push('  }')
+    }
+    if (L.length === 1) L.push('  (nothing dragged)')
+    // The split above is the whole point of the emit: a grip MOVE and an axe
+    // TURN land on different constants — one is a position the arm has to
+    // reach, the other is free (rolling a haft about its own axis cannot move
+    // the head). Reporting one delta would hide which kind of edit was made.
+    return L.join('\n')
+  }
+
+  const copy = button('copy block', () => {
+    void navigator.clipboard.writeText(emit())
+    fill(copyNote, 'copied — paste it back')
+    setTimeout(() => fill(copyNote, HINT), COPY_FLASH_MS)
+  })
+  const reset = button('reset', () => {
+    const z = zeroEdit()
+    edit.dp = z.dp
+    edit.dr = z.dr
+    edit.leadSwivel = 0
+    for (const k of Object.keys(edit.bones)) delete edit.bones[k]
+    for (const k of Object.keys(POSE_TRIM)) delete POSE_TRIM[k]
+    onEdit(true)
+  })
+
+  const HINT = 'click a handle · drag it · shift+drag turns · empty space orbits'
+  fill(copyNote, HINT)
+
+  const targetPick = pick('target', (v) => {
+    target = v as Target
+    fill(modeTag, describe(target))
+  })
+  targetPick.set([
+    { value: 'weapon', label: 'weapon (the pin)' },
+    { value: 'elbow', label: 'elbow (leadSwivel)' },
+    ...BONES.map((b) => ({ value: b, label: b })),
+  ])
+
+  const describe = (t: Target | null): string =>
+    t === null ? 'nothing selected — click a handle' :
+    t === 'weapon' ? 'moves the grip; the arm follows. Render-only — paste back.'
+    : t === 'elbow' ? 'drag sideways: swings the elbow around the shoulder→wrist line. Live.'
+    : 'drag turns this bone, added over the clip. Settles over a few TICKS — see the header.'
+  fill(modeTag, describe(target))
+
+  // --- Dragging. -------------------------------------------------------------
+  /**
+   * CAPTURE phase, and it only claims the event when the cursor is over a
+   * handle — see the header. Everything it does not claim reaches `Orbit`
+   * untouched, which is what lets the same plain left-drag both pose and orbit
+   * without a mode or a modifier.
+   */
+  const onDown = (e: PointerEvent): void => {
+    if (e.button !== 0) return
+    downAt = { x: e.clientX, y: e.clientY }
+    const hit = pickAt(e.clientX, e.clientY)
+    if (!hit) return // let the camera have it
+    target = hit
+    targetPick.value = hit
+    fill(modeTag, describe(target))
+    dragging = true
+    rotating = e.shiftKey
+    last = { x: e.clientX, y: e.clientY }
+    canvas.setPointerCapture(e.pointerId)
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  const onUp = (e: PointerEvent): void => {
+    // A CLICK on empty space clears the selection; a DRAG that ended there was
+    // an orbit and must not.
+    if (!dragging && downAt) {
+      const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y)
+      if (moved <= CLICK_SLOP_PX && !pickAt(e.clientX, e.clientY)) {
+        target = null
+        fill(modeTag, 'nothing selected — click a handle')
+      }
+    }
+    downAt = null
+    if (!dragging) return
+    dragging = false
+    last = null
+    if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId)
+  }
+  const onMove = (e: PointerEvent): void => {
+    if (!dragging || !last) {
+      // Not dragging: preview what a click would take.
+      hover = pickAt(e.clientX, e.clientY)
+      canvas.style.cursor = hover ? 'grab' : ''
+      return
+    }
+    const dx = e.clientX - last.x
+    const dy = e.clientY - last.y
+    last = { x: e.clientX, y: e.clientY }
+    const cam = getCamera()
+    if (!cam || !target) return
+
+    if (target === 'elbow') {
+      // One scalar, so one axis of the drag. Horizontal, because the elbow
+      // swings sideways and a control that moves the way the thing moves needs
+      // no label.
+      edit.leadSwivel += dx * ROT_PER_PX * 2
+    } else if (target === 'weapon') {
+      if (rotating) {
+        // Screen axes → the two turns you can see: horizontal drag yaws, and
+        // vertical drag pitches. Roll is the third and is reachable by orbiting
+        // ninety degrees, which is cheaper than a third modifier.
+        edit.dr[1] += dx * ROT_PER_PX
+        edit.dr[0] += dy * ROT_PER_PX
+      } else {
+        // Screen plane → world, using the camera's OWN basis so the axe tracks
+        // the cursor from wherever you are standing. Scaled by depth so the
+        // gain is the same near and far.
+        const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0)
+        const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1)
+        const k = (depth * DRAG_GAIN) / canvas.clientHeight
+        const d = right.multiplyScalar(dx * k).add(up.multiplyScalar(-dy * k))
+        edit.dp[0] += d.x
+        edit.dp[1] += d.y
+        edit.dp[2] += d.z
+      }
+    } else {
+      const b = (edit.bones[target] ??= { x: 0, y: 0, z: 0 })
+      b.y += dx * ROT_PER_PX
+      b.x += dy * ROT_PER_PX
+      needsTick = true
+    }
+    onEdit(needsTick)
+    needsTick = false
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  canvas.addEventListener('pointerdown', onDown, { capture: true })
+  canvas.addEventListener('pointermove', onMove, { capture: true })
+  canvas.addEventListener('pointerup', onUp, { capture: true })
+  canvas.addEventListener('pointercancel', onUp, { capture: true })
+
+  // --- Applying, per tick. ---------------------------------------------------
+  const q = new THREE.Quaternion()
+  const dq = new THREE.Quaternion()
+  const eul = new THREE.Euler()
+  const vGrip = new THREE.Vector3()
+  const vPos = new THREE.Vector3()
+
+  /**
+   * The last patch written, and the value it was written over.
+   *
+   * This runs once per FRAME rather than once per tick, because the rig
+   * re-poses on every draw and a paused editor is the whole point — a patch
+   * applied only on a step would do nothing while you were dragging. Applying
+   * a delta to a live value every frame ACCUMULATES, though, so the patch has
+   * to be undone before it is re-applied.
+   *
+   * Undone conditionally: if the transform still reads exactly what was
+   * written, this is the same tick and the old baseline is still the truth. If
+   * it does not, the sim has stepped and written its own, and THAT is the new
+   * baseline. Comparing against what was written (rather than tracking ticks)
+   * is what keeps a scrub, a step and a pause all correct without any of them
+   * being special-cased.
+   */
+  let base: { p: number[]; r: number[] } | null = null
+  let wrote: { p: number[]; r: number[] } | null = null
+  const same = (a: number[], b: number[]): boolean =>
+    a.length === b.length && a.every((n, i) => n === b[i])
+
+  const apply = (): void => {
+    const stage = getStage()
+    if (!stage) return
+    const wielded = [...stage.world.entities.values()].find((e) => e.def.wieldable)
+    if (!wielded?.def.wieldable) return
+    // The ELBOW rides the def and the BONES ride `POSE_TRIM`, both mutated in
+    // place — `keys.ts`'s trick, and safe for the same reason: the studio is
+    // one offline process with no peers to desync from.
+    //
+    // Synced HERE rather than in the drag handler so `edit` is the one owner of
+    // the state. The handler used to write `POSE_TRIM` itself, which meant a
+    // programmatic edit (a console poke, a scripted repro) moved the panel and
+    // not the pawn — two sources of truth, one of them silent.
+    wielded.def.wieldable.leadSwivel = edit.leadSwivel || undefined
+    for (const k of Object.keys(POSE_TRIM)) if (!(k in edit.bones)) delete POSE_TRIM[k]
+    for (const [k, d] of Object.entries(edit.bones)) POSE_TRIM[k] = { x: d.x, y: d.y, z: d.z }
+
+    const rec = stage.world.bodies.get(wielded.partIds.values().next().value!)
+    if (!rec) return
+
+    // Undo, or re-baseline — see `base` above.
+    if (base && wrote && same(rec.currPos, wrote.p) && same(rec.currRot, wrote.r)) {
+      rec.currPos.splice(0, rec.currPos.length, ...base.p)
+      rec.currRot.splice(0, rec.currRot.length, ...base.r)
+    }
+    base = { p: [...rec.currPos], r: [...rec.currRot] }
+
+    const moved = edit.dp.some((n) => n !== 0)
+    const turned = edit.dr.some((n) => n !== 0)
+    if (!moved && !turned) {
+      wrote = null
+      return
+    }
+
+    // Remember the depth for the drag gain, before the patch.
+    const cam = getCamera()
+    if (cam) depth = Math.max(0.5, cam.position.distanceTo(vPos.set(rec.currPos[0]!, rec.currPos[1]!, rec.currPos[2]!)))
+
+    q.set(rec.currRot[0]!, rec.currRot[1]!, rec.currRot[2]!, rec.currRot[3]!)
+    if (turned) {
+      // ABOUT THE GRIP, not the origin: turning a weapon about its own origin
+      // drags the grip out of the fist and makes the arm chase it, which is the
+      // one failure `entity.ts` has already paid for twice. The grip point is
+      // the weapon's own, so the hand stays and only the axe turns.
+      const g = (wielded.def.wieldable as { grip?: number[] }).grip ?? [0, 0, 0]
+      vGrip.set(g[0]!, g[1]!, g[2]!).applyQuaternion(q)
+      dq.setFromEuler(eul.set(edit.dr[0], edit.dr[1], edit.dr[2], 'YXZ'))
+      const palm = vPos.set(rec.currPos[0]!, rec.currPos[1]!, rec.currPos[2]!).add(vGrip)
+      q.premultiply(dq)
+      vGrip.set(g[0]!, g[1]!, g[2]!).applyQuaternion(q)
+      rec.currPos[0] = palm.x - vGrip.x
+      rec.currPos[1] = palm.y - vGrip.y
+      rec.currPos[2] = palm.z - vGrip.z
+      rec.currRot[0] = q.x
+      rec.currRot[1] = q.y
+      rec.currRot[2] = q.z
+      rec.currRot[3] = q.w
+    }
+    if (moved) {
+      rec.currPos[0] = rec.currPos[0]! + edit.dp[0]
+      rec.currPos[1] = rec.currPos[1]! + edit.dp[1]
+      rec.currPos[2] = rec.currPos[2]! + edit.dp[2]
+    }
+    wrote = { p: [...rec.currPos], r: [...rec.currRot] }
+  }
+
+  /**
+   * WHICH POSE this edit was made in, for the emitted block's first line.
+   *
+   * Without it the block is a set of numbers with no address: the same axe has
+   * a carry, a guard, a raise at eight charge steps and twenty-six ticks of
+   * arc, and a delta that is right for one of them is wrong for the rest. This
+   * reads the weapon's own script state, so it stays a label rather than a
+   * second model of what the weapon is doing.
+   */
+  const poseName = (stage: PoseStage, tick: number): string => {
+    const w = [...stage.world.entities.values()].find((e) => e.def.wieldable)
+    const st = w?.state
+    if (!st) return `tick ${tick}`
+    const t = typeof st.t === 'number' ? st.t : -1
+    const charge = typeof st.charge === 'number' ? st.charge : 0
+    const charged = typeof st.charged === 'number' ? st.charged : 0
+    const ready = typeof st.readyW === 'number' ? st.readyW : 0
+    const down = st.down === true
+    if (t >= 0) return `${down ? 'CHOP' : 'STRIKE'} t=${t}${charged > 0.01 ? ` charged ${charged.toFixed(2)}` : ''} (tick ${tick})`
+    if (charge > 0.01) return `CHARGE ${charge.toFixed(2)} held (tick ${tick})`
+    if (ready > 0.5) return `GUARD (tick ${tick})`
+    return `CARRY (tick ${tick})`
+  }
+
+  const refresh = (): void => {
+    const stage = getStage()
+    const fields: Field[] = [
+      { label: 'selected', value: target ?? '—', warn: target === null },
+      { label: 'grip Δ', value: f3(edit.dp) },
+      { label: 'turn Δ°', value: f3(edit.dr, DEG, 1) },
+      { label: 'swivel', value: edit.leadSwivel.toFixed(3) },
+      { label: 'bones', value: String(Object.keys(edit.bones).length) },
+    ]
+    out.draw(fields)
+    if (stage) context = poseName(stage, tick())
+    // The markers, every frame: bones move, so a selection that did not follow
+    // would point at where the elbow WAS. Re-parented if something took them —
+    // a scenario change rebuilds the stage into this same scene, and a marker
+    // that silently vanished would read as a broken tool rather than a lost
+    // child.
+    if (selMark.parent !== scene) scene.add(selMark, hoverMark)
+    selMark.visible = target !== null && stage !== null && handleAt(stage, target, selMark.position)
+    hoverMark.visible =
+      hover !== null && hover !== target && stage !== null && handleAt(stage, hover, hoverMark.position)
+  }
+
+  const node = el(
+    'div',
+    {},
+    targetPick.node,
+    modeTag,
+    out.node,
+    el('div', { class: 'row' }, copy.node, reset.node),
+    copyNote,
+  )
+  return { node, edit, apply, refresh }
+}

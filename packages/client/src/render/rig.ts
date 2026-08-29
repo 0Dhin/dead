@@ -2392,6 +2392,11 @@ export class RigRenderer {
         MIDLINE_HAND * inst.body.radius * (1 - freeW) + MIDLINE_HAND_MOUNTED * inst.body.radius * freeW,
       )
       const armDef = rig.bones.armR
+      // Two sources, summed: the SEATED ask (scaled by how seated the weapon
+      // is) and the unseated one, which a weapon with no `mount` has no other
+      // way to express. Both default to 0, so this is the old expression
+      // exactly whenever neither is set.
+      const leadSwivel = (spec?.mount?.leadSwivel ?? 0) * mountW + (spec?.leadSwivel ?? 0)
       const ik = solveTwoBone(
         this.ctx.vT.x - armDef.pivot[0],
         this.ctx.vT.y - armDef.pivot[1],
@@ -2400,7 +2405,7 @@ export class RigRenderer {
         1,
         leadRollMin, // roll far inward: a SEATED gun crosses the chest
         1.5, ARM_MIN_D * inst.body.arm, inst.body.arm,
-        (spec?.mount?.leadSwivel ?? 0) * mountW, // the elbow the weapon ASKED for
+        leadSwivel, // the elbow the weapon ASKED for
       )
       blendAngle(inst.angles, 'armR', w, ik.pitch, ik.roll, ik.twist)
       blendAngle(inst.angles, 'foreArmR', w, ik.bend)
@@ -2432,7 +2437,7 @@ export class RigRenderer {
             -rig.bones.foreArmR.pivot[1], -rig.bones.handR.pivot[1],
             1, leadRollMin, 1.5,
             ARM_MIN_D * inst.body.arm, inst.body.arm,
-            (spec?.mount?.leadSwivel ?? 0) * mountW,
+            leadSwivel,
           )
           blendAngle(inst.angles, 'armR', w, ik2.pitch, ik2.roll, ik2.twist)
           blendAngle(inst.angles, 'foreArmR', w, ik2.bend)

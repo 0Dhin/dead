@@ -596,7 +596,9 @@ export const SCENARIOS: Scenario[] = [
       { t: 270, label: 'GUARD (RMB) from rest' },
       { t: 360, label: 'ONE tap — the up-stroke' },
       { t: 470, label: 'THE LOOP: up, catch it in the guard, chop down' },
-      { t: 700, label: 'held LMB — it swings up on a beat' },
+      { t: 700, label: 'CHARGE — a short hold, a low line' },
+      { t: 740, label: 'CHARGE — half, across the chest' },
+      { t: 785, label: 'CHARGE — full, raised, across the neck' },
       { t: 830, label: 'walking' },
       { t: 950, label: 'running' },
       { t: 1060, label: 'crouched' },
@@ -625,16 +627,27 @@ export const SCENARIOS: Scenario[] = [
           // …then nothing: it falls to the carry and the loop repeats.
         })
       }
-      // HELD LMB with no guard: the up-stroke repeats on `REARM_TICKS`.
-      if (t < 800) return f((fr) => (fr.buttons = Buttons.GRAB))
-      // …and now the legs have a second owner. Walk, then run.
-      if (t < 900) return f((fr) => { fr.buttons = Buttons.GRAB; fr.move = [0, 0, -0.55] })
-      if (t < 1010) return f((fr) => { fr.buttons = Buttons.GRAB; fr.move = [0, 0, -1] })
+      // THE CHARGE FAN — three holds of different length, each RELEASED, so
+      // the same arc opens from three heights and lands in the same place.
+      // 12 / 22 / 40 ticks against `CHARGE_TICKS` 34: about a third, two
+      // thirds, and full. Watch the arm between the release points, not only
+      // the swings: the raise is half of what this beat is for.
+      if (t < 830) {
+        return f((fr) => {
+          if ((t >= 700 && t < 712) || (t >= 740 && t < 762) || (t >= 785 && t < 825))
+            fr.buttons = Buttons.GRAB
+        })
+      }
+      // …and now the legs have a second owner. Walk, then run — TAPPING, since
+      // a held button charges rather than repeating.
+      const tap = (from: number): boolean => (t - from) % 40 < 4
+      if (t < 900) return f((fr) => { if (tap(830)) fr.buttons = Buttons.GRAB; fr.move = [0, 0, -0.55] })
+      if (t < 1010) return f((fr) => { if (tap(830)) fr.buttons = Buttons.GRAB; fr.move = [0, 0, -1] })
       // Carrying it at a run with NO swing — the other half of what a carry has
       // to survive, and the beat that shows the inertial trail.
       if (t < 1040) return f((fr) => (fr.move = [0, 0, -1]))
       if (t === 1040) return f((fr) => (fr.buttons = Buttons.CROUCH))
-      if (t < 1130) return f((fr) => (fr.buttons = Buttons.GRAB))
+      if (t < 1130) return f((fr) => { if (tap(1041)) fr.buttons = Buttons.GRAB })
       if (t === 1130) return f((fr) => (fr.buttons = Buttons.CROUCH))
       return f()
     },

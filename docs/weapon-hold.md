@@ -35,8 +35,18 @@ full turnaround under a held aim, then a burst. Beats on the timeline jump to
 each, and the worst cases come last so a regression reads as "it was fine and
 then it wasn't".
 
-The studio exposes `globalThis.studio = { transport, orbit, view }`, which is
-the whole tuning rig:
+Since 2026-08-29 there is a shorter path than sweeping a constant: the anim
+tool's **Pose** tab lets you click a handle and drag it — the weapon, the elbow,
+or a spine bone — and copy a block back into the code
+([docs/studio.md](studio.md), "The pose editor"). Reach for it when the question
+is "where should this actually BE"; the sweep below is still the answer when the
+question is "which of these two is better", because a sweep measures and an eye
+does not. The axe's charge cost a day of learning that the other way round: a
+lift swept to 1.55 rad measured best on every metric and was, on screen, a
+straight arm holding an axe at the sky.
+
+The studio exposes `globalThis.studio = { transport, orbit, view, pose }`, which
+is the whole tuning rig:
 
 ```js
 // park the camera off the body, not on it

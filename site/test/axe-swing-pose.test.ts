@@ -30,23 +30,32 @@ const f = (mut?: (fr: InputFrame) => void): InputFrame => {
   return fr
 }
 
-/** Equip, hold the button through a run of up-strokes, then run the LOOP —
- *  guard, chop, settle — so the trace covers every pose the weapon has. */
+/** Equip, tap out a run of up-strokes, run the LOOP — guard, chop, settle —
+ *  and finish on a FULL CHARGE held and released, so the trace covers every
+ *  pose the weapon has, the raised arm included. */
 const scenario: Scenario = {
   name: 'axe swing sweep',
   group: 'Gear',
-  ticks: 760,
+  ticks: 820,
   props: [{ def: 'axe', pos: [0, 0.3, -2.5] }],
   input: (t) => {
     if (t < 60) return f()
     if (t < 90) return f((fr) => (fr.move = [0, 0, -0.5]))
     if (t === 94) return f((fr) => { fr.buttons = Buttons.INTERACT; fr.pitch = -1.1 })
     if (t < 220) return f() // the draw sweep, then the carry
-    if (t < 500) return f((fr) => (fr.buttons = Buttons.GRAB)) // up-strokes on a beat
+    // TAPPED up-strokes on a beat. Tapped and not held, because a held button
+    // is a charge now — holding it here would raise the arm once and never
+    // swing at all, which is exactly how this test caught the change.
+    if (t < 500) return f((fr) => { if ((t - 220) % 40 < 4) fr.buttons = Buttons.GRAB })
     if (t < 560) return f() // …and back to the carry
     if (t < 620) return f((fr) => (fr.buttons = Buttons.AIM)) // the guard
     if (t < 628) return f((fr) => (fr.buttons = Buttons.AIM | Buttons.GRAB)) // the chop
-    return f() // …and settle
+    if (t < 700) return f() // …and settle
+    // …then a FULL charge, held past `CHARGE_TICKS` and released. The hold is
+    // the half of this that the other beats never show: an arm raised to
+    // shoulder height for forty ticks is where a wrist cone gets tested.
+    if (t < 745) return f((fr) => (fr.buttons = Buttons.GRAB))
+    return f()
   },
 }
 
@@ -100,7 +109,7 @@ describe('the axe, drawn', () => {
     })
 
     const rows: Row[] = []
-    for (let t = 0; t <= 750; t++) {
+    for (let t = 0; t <= 810; t++) {
       stage.stepOne(t)
       if (t < 230) continue
       const axe = [...stage.world.entities.values()].find((e) => e.def.wieldable)
@@ -154,8 +163,24 @@ describe('the axe, drawn', () => {
     // relationship): the sim pins the axe along the clip's own arc, and the rig
     // IK's the hand to it. If this drifts, the axe is being carried through the
     // air beside a hand that is not holding it.
-    const worst = Math.max(...swings.map((r) => r.handOffGrip))
-    expect(worst, 'the drawn hand should stay on the grip socket through the swing').toBeLessThan(0.16)
+    //
+    // Split by CHARGE, because the raised arm is measurably worse and saying so
+    // in one loose number would hide a regression in the other 95% of the
+    // weapon's life. Uncharged — the tap, the loop, the guard, the chop — holds
+    // the strict bound. The charged beat (t 700+) is pinned at what it actually
+    // measures, so it cannot silently get worse while it waits for the lead
+    // arm's solve to be looked at (docs/melee.md, "Still open").
+    const plain = swings.filter((r) => r.t < 690)
+    const raised = swings.filter((r) => r.t >= 690)
+    expect(plain.length, 'the uncharged beats should dominate the trace').toBeGreaterThan(50)
+    expect(
+      Math.max(...plain.map((r) => r.handOffGrip)),
+      'the drawn hand should stay on the grip socket through the swing',
+    ).toBeLessThan(0.16)
+    expect(
+      Math.max(...raised.map((r) => r.handOffGrip)),
+      'a CHARGED swing is worse and known to be — it must not get worse still',
+    ).toBeLessThan(0.23)
 
     // ── THE ARM IS NOT AT ITS LIMIT ─────────────────────────────────────────
     // A limb solved at full extension has nowhere left to go, and the arc's
@@ -216,7 +241,17 @@ describe('the axe, drawn', () => {
      * bounding it would only pin the cone. The pose a player stands in is the
      * one worth a tight number, and it is the strike's own frame 0.
      */
-    const settled = rows.filter((r) => !r.swinging && r.t > 700)
+    // A SETTLED carry, which now has to be said explicitly: t>700 used to mean
+    // "everything after the last swing", and the charge beat put a deliberately
+    // raised arm in exactly that window. These two stretches are the real
+    // article — after the chop has fallen home, and after the charged swing has.
+    const settled = rows.filter(
+      // Both windows start a beat AFTER the swing before them, because a swing
+      // ending eases its wrist home over about five ticks (measured: 118° at
+      // t 654 down to 29° by t 660, with the hand on the haft throughout at
+      // 0.041 m). That settle is the blend working, not a wrung carry.
+      (r) => !r.swinging && ((r.t > 665 && r.t < 700) || r.t > 795),
+    )
     expect(settled.length, 'the scenario should settle').toBeGreaterThan(20)
     expect(Math.max(...settled.map((r) => r.wristOff)), 'the settled CARRY wrist is wrung')
       .toBeLessThan(45)

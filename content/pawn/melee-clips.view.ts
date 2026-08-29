@@ -111,6 +111,39 @@ const CHOP_SECONDS = 0.33
  * weapon's replicated flag, and it is the only thing that can say the swing has
  * ENDED, since the clock keeps running either way.
  */
+/**
+ * THE POSE TRIM — hand-authored per-bone offsets laid over the borrowed clips.
+ *
+ * The melee lanes dress the body from clips written for a SWORD, and a clip
+ * that is 90% right is the normal case rather than a failure: the spine timing
+ * is what we borrowed it for, and the last few degrees on a shoulder or a head
+ * are ours to author. Until now there was nowhere to put those degrees except
+ * inside the bake, which is shared, or a bespoke `roll()` call per bone, which
+ * is what `applyCarryStance` already grew.
+ *
+ * It is EMPTY by default and the loop below does nothing, so this costs a
+ * shipped frame one `for…in` over no keys. It is filled by pasting values the
+ * studio's pose editor emits — the same round trip `keys.ts` uses for get-up
+ * clips and `npm run check` uses for the CONTENT stamp: tune live, copy the
+ * block, paste it here.
+ *
+ * Radians, YXZ, ADDED to whatever the lanes already wrote — an offset, not a
+ * target, so it rides the clip rather than replacing it and stays correct as
+ * the window's weight blends in and out.
+ */
+export const POSE_TRIM: Record<string, { x?: number; y?: number; z?: number }> = {}
+
+/** Lay `POSE_TRIM` over whatever the melee lanes just wrote. */
+export function applyPoseTrim(t: Angles): void {
+  for (const bone in POSE_TRIM) {
+    const d = POSE_TRIM[bone]!
+    const a = (t[bone] ??= {})
+    if (d.x) a.x = (a.x ?? 0) + d.x
+    if (d.y) a.y = (a.y ?? 0) + d.y
+    if (d.z) a.z = (a.z ?? 0) + d.z
+  }
+}
+
 export function applySwingClip(t: Angles, c: PoseClipCtx): void {
   const w = c.swing
   if (w <= 0.01) return

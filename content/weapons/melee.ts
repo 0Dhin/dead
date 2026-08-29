@@ -1,4 +1,5 @@
 import {
+  clamp,
   qAxisAngle,
   qConj,
   qMul,
@@ -237,6 +238,27 @@ const foreToWeapon = (roll: number): Q4 =>
 export const HAFT_GRIP_ROT: Q4 = qConj(foreToWeapon(MELEE_ROLL))
 
 /**
+ * A rigid turn of a whole POSE about a pivot — what an arm ROOT does to
+ * everything hanging off it.
+ *
+ * Extracted because there are now two of them and they must not drift: the
+ * swing's chest yaw and the charge's shoulder lift are the same operation
+ * about the same pivot, differing only in axis. Doing it by hand a second time
+ * is how one of them ends up pivoting on the centreline again, which is the
+ * mistake this file has already made once — see `SHOULDER`.
+ */
+export const turnAbout = (
+  p: { pos: V3; rot: Q4 },
+  pivot: V3,
+  axis: V3,
+  angle: number,
+): { pos: V3; rot: Q4 } => {
+  if (angle === 0) return p
+  const q = qAxisAngle(axis, angle)
+  return { pos: vAdd(pivot, qRotate(q, vSub(p.pos, pivot))), rot: qMul(q, p.rot) }
+}
+
+/**
  * The flags a melee weapon streams on its own `animFlags`, and the ONE
  * vocabulary both ends of the pose channel read (ADR 0074).
  *
@@ -264,7 +286,41 @@ export const MeleeFlags = {
 /** The bits a melee weapon publishes to its holder's pose policy
  *  (`WieldSpec.stanceMask`). `SWING` is not among them — the framework eases
  *  that one itself into `PoseClipCtx.swing`. */
-export const MELEE_STANCE_MASK = MeleeFlags.GUARD | MeleeFlags.DOWN
+/**
+ * THE CHARGE, quantised into bits 3–5 of that same byte.
+ *
+ * It rides the flags rather than a new stream because it is exactly what the
+ * flags already are: replicated render-and-placement intent, never hashed, and
+ * `animFlags` is a **u8 on the wire** (`net/state.ts`, `u8Field('flags')`) with
+ * five bits spare here. Spare HERE and not in general — a wieldable's word is
+ * private to its own script, because `wieldPairs()` skips entities that have a
+ * `wieldable` when it scans for `AnimFlags.WIELD`. Without that skip bit 1
+ * would mean WIELD and GUARD at once.
+ *
+ * Three bits is eight rests over a 1.15 rad lift — 8° apart, finer than the
+ * eased hold moves in one tick — so quantising costs the look nothing and buys
+ * a replica that raises its arm to the same height the holder did.
+ */
+const CHARGE_SHIFT = 3
+const CHARGE_STEPS = 7
+const CHARGE_MASK = 0b111 << CHARGE_SHIFT
+
+/** Pack a 0…1 charge into those bits. Internal: `meleeFlags` is the only
+ *  caller, because a weapon should never be assembling this word by hand. */
+const chargeBits = (charge: number): number =>
+  (Math.round(clamp(charge, 0, 1) * CHARGE_STEPS) << CHARGE_SHIFT) & CHARGE_MASK
+
+/** …and read it back, on the holder and on a replica alike. */
+export const chargeOf = (flags: number): number =>
+  ((flags & CHARGE_MASK) >>> CHARGE_SHIFT) / CHARGE_STEPS
+
+/**
+ * The charge is in the STANCE mask, so a body pose can read how far the arm is
+ * raised without the framework learning what a charge is: `stanceMask` is a
+ * plain mask over `animFlags` and the rig hands the masked word straight to
+ * `PoseClipCtx.stance`.
+ */
+export const MELEE_STANCE_MASK = MeleeFlags.GUARD | MeleeFlags.DOWN | CHARGE_MASK
 
 /**
  * A SEGMENT — which slice of which clip, and the one shape a swing is made of.
@@ -547,10 +603,16 @@ export function sweepHit(
 
 /** The flags word a melee weapon streams each tick — one definition, so two
  *  weapons cannot publish the same facts differently. */
-export const meleeFlags = (st: SwingState, guard: boolean, down: boolean): number =>
+export const meleeFlags = (
+  st: SwingState,
+  guard: boolean,
+  down: boolean,
+  charge = 0,
+): number =>
   (st.t >= 0 ? MeleeFlags.SWING : 0) |
   (guard ? MeleeFlags.GUARD : 0) |
-  (st.t >= 0 && down ? MeleeFlags.DOWN : 0)
+  (st.t >= 0 && down ? MeleeFlags.DOWN : 0) |
+  chargeBits(charge)
 
 /** The clips this kit's weapons swing. Named here rather than reached for by
  *  string in each weapon, so a missing bake fails in one place. */

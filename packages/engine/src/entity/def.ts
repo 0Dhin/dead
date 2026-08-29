@@ -638,6 +638,26 @@ export interface WieldSpec {
    * at full absorb for as long as the trigger is down.
    */
   recoilAbsorb?: number
+  /**
+   * The elbow this weapon wants, WITHOUT seating — `WieldMount.leadSwivel`'s
+   * twin for a weapon whose pose falls out of the sim pin alone.
+   *
+   * The mount's version multiplies by the seat weight, which is exactly right
+   * for a gun that comes up to the shoulder and exactly useless for a weapon
+   * that never seats: an axe declares no `mount` on purpose (the pin owns the
+   * pose), and so had no way to ask for an elbow at all. The lead arm's pole
+   * vector was then whatever `roll = asin(x/d)` happened to produce, which is
+   * fine hanging at rest and is not fine with the arm raised.
+   *
+   * Added for the studio's pose editor, which needs a handle to DRAG — but it
+   * is a real authoring knob, not a tool artifact: what the editor emits is a
+   * number that belongs here.
+   *
+   * Sign is `solveTwoBone`'s: positive swings the elbow the way the shoulder's
+   * own +Y turns. Absent or 0 is byte-identical to before it existed, which is
+   * what keeps the goldens still.
+   */
+  leadSwivel?: number
   /** How this weapon SEATS on a body when the aim comes up (see WieldMount).
    *  Absent = the pose falls out of the sim pin alone, as it always did. */
   mount?: WieldMount

@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { SCENARIOS } from '@schizo/stage'
 import { MAX_DT, Orbit, bootView } from '../shared/scene'
 import { mountKeys } from './keys'
+import { mountPose, type PoseStage } from './pose'
 import { GROUPS, Transport } from '../shared/transport'
 import { el } from '../shared/dom'
 import { bool, num, read as readUrl, str, write } from '../shared/url'
@@ -242,6 +243,25 @@ const read = readout()
  * transport included, is a set of buttons and lives in the sidebar with the
  * rest of them.
  */
+/**
+ * The POSE editor — drag the axe, the elbow or a bone and read the numbers
+ * back out. Mounted here rather than inside `pose.ts` because it needs the
+ * view's canvas and camera, which this file owns.
+ */
+const poser = mountPose(
+  view.renderer.domElement as HTMLCanvasElement,
+  () => view.camera,
+  () => transport.stage as unknown as PoseStage | null,
+  view.scene,
+  () => transport.tick,
+  (needsTick) => {
+    // The weapon and the elbow are live on the next draw; a BONE trim is read
+    // by the per-tick pose lane and eased toward, so it shows nothing at all
+    // under a paused transport. Give it the tick it needs — see `pose.ts`.
+    if (needsTick && !transport.playing) transport.stepOne()
+  },
+)
+
 shell({
   tool: 'anim',
   head: [scenarioPick.node, filter.node],
@@ -261,6 +281,11 @@ shell({
       // The one tab in the studio that asks for extra width — see `TabSpec.wide`.
       wide: true,
       sections: [{ id: 'keytables', title: 'Get-up keys', body: [keysPanel] }],
+    },
+    {
+      id: 'pose',
+      label: 'Pose',
+      sections: [{ id: 'poseedit', title: 'Drag to pose', body: [poser.node] }],
     },
   ],
   deck: [bar.node],
@@ -399,7 +424,7 @@ if (at > 0) {
 
 // The live stage on the console, for poking at a pose that looks wrong
 // without adding a print to the sim. `docs/studio.md` documents the shape.
-;(globalThis as unknown as { studio: unknown }).studio = { tool: 'anim', transport, orbit, view }
+;(globalThis as unknown as { studio: unknown }).studio = { tool: 'anim', transport, orbit, view, pose: poser }
 
 // --- The frame. Sim ticks are fixed 60 Hz; the studio just decides how many
 // of them a wall-clock frame is worth, which is what the speed control is.
@@ -423,6 +448,9 @@ const frame = (now: number): void => {
   // scrubbing, `stepOne`'s own alpha-1 draws are what you see — which is what
   // you want with a hand on the timeline anyway.
   if (!transport.busy) {
+    // BEFORE the draw: the rig re-poses every frame off the weapon's streamed
+    // transform, so the pose editor's patch has to be in place first.
+    poser.apply()
     transport.stage?.draw(transport.alpha, 0)
     // A skin binds asynchronously and the stage only advances while playing,
     // so a paused editor would sit next to a VRM that finished loading with
@@ -449,6 +477,7 @@ const frame = (now: number): void => {
   }
   orbit.place()
   read.draw(fields())
+  poser.refresh()
   // The address bar IS the state (../shared/url.ts). Written every frame
   // because the tick changes every frame; `write` skips the DOM call when the
   // string has not actually moved.
