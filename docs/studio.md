@@ -32,6 +32,12 @@ wears the game's ink.**
 Drag the thing, read the numbers back. `keys.ts` did this for get-up clips with
 sliders; this does it for the parts of a pose that are not a clip at all.
 
+**Every handle is drawn**, always, in the faintest tier — the one under the
+cursor steps up and the selected one takes the scene's single chroma. The first
+version drew only the selection and the hover, which is a chicken and egg: a
+handle is a point in space with nothing at it, so you cannot hover what you
+cannot see and the tool reads as broken rather than subtle.
+
 **Click a handle to select it, then drag it.** Shift+drag turns instead of
 moving, **shift+wheel rolls** (the third rotation axis points at the camera, so
 no screen drag can ask for it — before this the only way to reach roll was to
@@ -55,6 +61,30 @@ Three targets, and they are three genuinely different problems:
 | weapon | the sim pin — moves the grip, and the arm follows it | the weapon's own constants (`entity.ts`) |
 | elbow | `WieldSpec.leadSwivel` — the pole vector the two-bone solve swings around | the def |
 | bone | `POSE_TRIM` — an additive offset over the borrowed clip | `content/pawn/melee-clips.view.ts` |
+| arc end | where the STROKE finishes — see below | `SWING_ACROSS`, and the arc's reach |
+
+### The arc, and dragging where a stroke ends
+
+While a stroke is the pose on screen the studio draws the head's whole path: the
+full swing in the faintest tier and the LIVE window over it in the brightest,
+because those are different facts — the first is where the axe travels and the
+second is where it cuts. The handle at the end of that line is the finish.
+
+Dragging it sideways TURNS the finish about the arm root; up and down scales how
+far out it reaches. Two axes rather than a free point, and that is the whole
+idea: **the arc is a baked clip and a clip cannot be edited by pulling on it.**
+What can be edited is the rigid turn the weapon already applies on top of it,
+and the finish is exactly what that turn controls. So the handle is not moving
+the path — it is solving for the constant that would put the path there, which
+is why what it emits is a line you can paste:
+
+```
+  SWING_ACROSS += 0.275 rad   (where the stroke finishes)
+  arc reach    x1.080   (scale the head's distance from SHOULDER)
+```
+
+It rides `SWING_ACROSS`'s own ramp, so the opening stays on the carry and only
+the finish moves — the same fan the charge makes, from the other end.
 
 Two things to know before you trust what you see.
 

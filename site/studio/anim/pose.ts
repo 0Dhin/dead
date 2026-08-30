@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { POSE_TRIM } from '../../../content/pawn/melee-clips.view'
-import { MeleeFlags, meleeSlot, type MeleeSlot } from '../../../content/weapons/melee'
+import { MeleeFlags, SHOULDER, meleeSlot, type MeleeSlot } from '../../../content/weapons/melee'
+import { STRIKE_DOWN, STRIKE_UP, strikePose } from '../../../content/weapons/axe/entity'
 import { el, fill } from '../shared/dom'
 import { button, pick, readout, type Field } from '../shared/chrome'
 import { PREVIEW } from '../shared/palette'
@@ -121,6 +122,18 @@ const MARK_HOVER = 0.055
  *  pose you stand in, then the ones you enter from it. */
 const SLOTS: readonly MeleeSlot[] = ['carry', 'charge', 'guard', 'strike', 'chop']
 
+/** Which `Strike` a slot swings, for plotting its arc. */
+const strikeOfSlot = (k: MeleeSlot): typeof STRIKE_UP | null =>
+  k === 'strike' ? STRIKE_UP : k === 'chop' ? STRIKE_DOWN : null
+
+/** How many points the drawn arc is sampled at. One per tick is the honest
+ *  number — the sim moves the head once per tick and a smoother line would be
+ *  drawing a path the blade never takes. */
+const ARC_STEPS = 40
+/** The head offset in the weapon's own frame, for plotting the arc. The tip
+ *  the player watches, not the origin inside the haft. */
+const HEAD_POINT: [number, number, number] = [0, 0.312, -0.07]
+
 /** The bones worth a handle: everything the melee lanes actually dress, minus
  *  the lead arm, which the wield IK owns (see the header). */
 const BONES = ['chest', 'belly', 'head', 'armL', 'foreArmL', 'hipL', 'hipR'] as const
@@ -136,19 +149,35 @@ interface Edit {
   dr: [number, number, number]
   leadSwivel: number
   bones: Record<string, { x: number; y: number; z: number }>
+  /**
+   * WHERE THE STROKE ENDS — a turn about the arm root and a radial scale, both
+   * applied to the whole arc on the same ramp `SWING_ACROSS` rides, so the
+   * opening stays on the carry and only the finish moves.
+   *
+   * That pairing is the reason dragging the end of the line is meaningful at
+   * all: the arc is a clip, and a clip cannot be edited by pulling on it. What
+   * CAN be edited is the rigid turn the weapon already applies on top of it,
+   * and the finish of the stroke is exactly what that turn controls. So the
+   * handle is not moving the path — it is solving for the constant that would
+   * put the path there.
+   */
+  arcTurn: number
+  arcScale: number
 }
 
-const zeroEdit = (): Edit => ({ dp: [0, 0, 0], dr: [0, 0, 0], leadSwivel: 0, bones: {} })
+const zeroEdit = (): Edit => ({ dp: [0, 0, 0], dr: [0, 0, 0], leadSwivel: 0, bones: {}, arcTurn: 0, arcScale: 1 })
 
 /** Has this slot been touched at all? Drives the readout and the emit. */
 const isZero = (e: Edit): boolean =>
   e.dp.every((n) => Math.abs(n) < 1e-5) &&
   e.dr.every((n) => Math.abs(n) < 1e-5) &&
   Math.abs(e.leadSwivel) < 1e-5 &&
+  Math.abs(e.arcTurn) < 1e-5 &&
+  Math.abs(e.arcScale - 1) < 1e-5 &&
   Object.values(e.bones).every((d) => Math.abs(d.x) + Math.abs(d.y) + Math.abs(d.z) < 1e-5)
 
 /** What the pointer is currently pushing around. */
-type Target = 'weapon' | 'elbow' | (typeof BONES)[number]
+type Target = 'weapon' | 'elbow' | 'arcEnd' | (typeof BONES)[number]
 
 export interface PoseEditor {
   /** The sidebar panel. */
@@ -193,6 +222,9 @@ interface EntityLike {
 const qScratch = new THREE.Quaternion()
 const vScratch = new THREE.Vector3()
 const vPick = new THREE.Vector3()
+const vArc = new THREE.Vector3()
+const vHead = new THREE.Vector3()
+const zAxis = new THREE.Vector3(0, 0, 1)
 
 const DEG = 180 / Math.PI
 const f3 = (v: readonly number[], k = 1, d = 3): string =>
@@ -258,21 +290,114 @@ export function mountPose(
    *  depth the screen→world conversion needs. */
   let depth = 4
 
-  // --- The two markers. Wire, depth-tested OFF and drawn last, for the reason
-  //     the world tool's selection outline is: from some angles the thing you
-  //     are about to grab is inside the body.
-  const mark = (color: number, r: number): THREE.LineSegments => {
-    const m = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.OctahedronGeometry(r)),
-      new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }),
-    )
-    m.visible = false
-    m.renderOrder = 999
-    scene.add(m)
+  // --- The handles, DRAWN. ------------------------------------------------
+  /**
+   * Every handle gets a marker, and they are always on screen.
+   *
+   * The first version drew only the selection and the hover, which is a
+   * chicken and egg: a handle is a point in space with nothing at it, so you
+   * cannot hover what you cannot see, and the tool reads as broken rather than
+   * subtle. Now the whole set is visible at rest in the faintest tier, the one
+   * under the cursor steps up, and the selected one takes the scene's single
+   * chroma — the same three-tier read `palette.ts` already uses for the rig.
+   */
+  const mkMat = (color: number): THREE.LineBasicMaterial =>
+    new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true })
+  const MAT = {
+    idle: mkMat(PREVIEW.tertiary),
+    hover: mkMat(PREVIEW.secondary),
+    sel: mkMat(PREVIEW.fault),
+  }
+  const marks = new Map<Target, THREE.LineSegments>()
+  const markOf = (id: Target): THREE.LineSegments => {
+    let m = marks.get(id)
+    if (!m) {
+      m = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.OctahedronGeometry(MARK_HOVER)),
+        MAT.idle,
+      )
+      m.renderOrder = 999
+      m.visible = false
+      marks.set(id, m)
+      scene.add(m)
+    }
     return m
   }
-  const selMark = mark(PREVIEW.fault, MARK_SEL)
-  const hoverMark = mark(PREVIEW.secondary, MARK_HOVER)
+
+  /**
+   * THE ARC, DRAWN — the path the head takes through the stroke, so "where does
+   * this attack reach to" stops being a thing you infer from a blur.
+   *
+   * Two lines: the whole swing faint, and the LIVE window over it in the
+   * brighter tier, because those are different facts — the first is where the
+   * axe travels and the second is where it cuts.
+   */
+  const arcAll = new THREE.Line(
+    new THREE.BufferGeometry().setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(ARC_STEPS * 3), 3),
+    ),
+    mkMat(PREVIEW.tertiary),
+  )
+  const arcLive = new THREE.Line(
+    new THREE.BufferGeometry().setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(ARC_STEPS * 3), 3),
+    ),
+    mkMat(PREVIEW.primary),
+  )
+  for (const l of [arcAll, arcLive]) {
+    l.renderOrder = 998
+    l.visible = false
+    l.frustumCulled = false
+    scene.add(l)
+  }
+
+  /** The wielder's yaw frame, which is what every local pose in `entity.ts` is
+   *  stated in — `toWorld` there is this, and this is the studio's copy of it
+   *  because the editor has to plot poses the sim has not run yet. */
+  const wielder = (stage: PoseStage): { pos: THREE.Vector3; yaw: THREE.Quaternion } | null => {
+    const ent = stage.world.entities.get(stage.pawnId)
+    const rec = ent && stage.world.bodies.get(ent.partIds.get('body') ?? -1)
+    if (!rec) return null
+    return {
+      pos: new THREE.Vector3(rec.currPos[0]!, rec.currPos[1]!, rec.currPos[2]!),
+      yaw: new THREE.Quaternion(rec.currRot[0]!, rec.currRot[1]!, rec.currRot[2]!, rec.currRot[3]!),
+    }
+  }
+
+  /** The arc's own ramp — `SWING_ACROSS`'s, so a dragged finish maps onto that
+   *  constant rather than onto a shape only this tool knows. */
+  const arcRamp = (a: typeof STRIKE_UP, t: number): number => {
+    const x = Math.min(1, Math.max(0, t / a.hitTo))
+    return x * x * (3 - 2 * x)
+  }
+
+  /** Head position at tick `t` of `a`, in WORLD, with the current edit's arc
+   *  adjustment folded in — so the line you see is the line you are dragging. */
+  const headAt = (
+    a: typeof STRIKE_UP,
+    t: number,
+    charge: number,
+    w: { pos: THREE.Vector3; yaw: THREE.Quaternion },
+    e: Edit | undefined,
+    out: THREE.Vector3,
+  ): THREE.Vector3 => {
+    const p = strikePose(a, t, charge)
+    out
+      .set(HEAD_POINT[0], HEAD_POINT[1], HEAD_POINT[2])
+      .applyQuaternion(qScratch.set(p.rot[0], p.rot[1], p.rot[2], p.rot[3]))
+      .add(vScratch.set(p.pos[0], p.pos[1], p.pos[2]))
+    if (e && (e.arcTurn !== 0 || e.arcScale !== 1)) {
+      const k = arcRamp(a, t)
+      const sh = vArc.set(SHOULDER[0], SHOULDER[1], SHOULDER[2])
+      out.sub(sh)
+      if (e.arcScale !== 1) out.multiplyScalar(1 + (e.arcScale - 1) * k)
+      if (e.arcTurn !== 0) out.applyAxisAngle(zAxis, e.arcTurn * k)
+      out.add(sh)
+    }
+    return out.applyQuaternion(w.yaw).add(w.pos)
+  }
 
   const out = readout()
   const modeTag = el('div', { class: 'hint' })
@@ -286,6 +411,16 @@ export function mountPose(
    * part the hand is holding rather than a point inside the haft.
    */
   const handleAt = (stage: PoseStage, id: Target, v: THREE.Vector3): boolean => {
+    if (id === 'arcEnd') {
+      // Only while a stroke is the pose on screen: an arc end is meaningless
+      // standing still, and a handle floating in space with nothing to do is
+      // worse than no handle.
+      const a = strikeOfSlot(slot)
+      const w = wielder(stage)
+      if (!a || !w) return false
+      headAt(a, a.hitTo, chargeNow(stage), w, edits[slot], v)
+      return true
+    }
     if (id === 'weapon') {
       const w = [...stage.world.entities.values()].find((e) => e.def.wieldable)
       const rec = w && stage.world.bodies.get(w.partIds.values().next().value!)
@@ -303,7 +438,14 @@ export function mountPose(
     return true
   }
 
-  const HANDLES: readonly Target[] = ['weapon', 'elbow', ...BONES]
+  const HANDLES: readonly Target[] = ['weapon', 'elbow', 'arcEnd', ...BONES]
+
+  /** What the running stroke was released at, for plotting its arc. */
+  const chargeNow = (stage: PoseStage): number => {
+    const w = [...stage.world.entities.values()].find((e) => e.def.wieldable)
+    const c = w?.state?.charged
+    return typeof c === 'number' ? c : 0
+  }
 
   /** The handle nearest the cursor, if any is near enough. Screen-space rather
    *  than a ray cast, because handles are points: a ray needs something to
@@ -359,6 +501,10 @@ export function mountPose(
         L.push(`  axe turned   ${f3(e.dr, DEG, 1)} deg about the GRIP  (the hand does not move)`)
       if (Math.abs(e.leadSwivel) > 1e-4)
         L.push(`  leadSwivel   0 -> ${e.leadSwivel.toFixed(3)}   (WieldSpec.leadSwivel)`)
+      if (Math.abs(e.arcTurn) > 1e-4)
+        L.push(`  SWING_ACROSS += ${e.arcTurn.toFixed(3)} rad   (where the stroke finishes)`)
+      if (Math.abs(e.arcScale - 1) > 1e-4)
+        L.push(`  arc reach    x${e.arcScale.toFixed(3)}   (scale the head's distance from SHOULDER)`)
       const bones = Object.entries(e.bones).filter(
         ([, d]) => Math.abs(d.x) + Math.abs(d.y) + Math.abs(d.z) > 1e-4,
       )
@@ -403,6 +549,7 @@ export function mountPose(
   const describe = (t: Target | null): string =>
     t === null ? 'nothing selected — click a handle' :
     t === 'weapon' ? 'moves the grip; the arm follows. Render-only — paste back.'
+    : t === 'arcEnd' ? 'where the stroke ENDS — drag sideways to turn it, up/down to reach further.'
     : t === 'elbow' ? 'drag sideways: swings the elbow around the shoulder→wrist line. Live.'
     : 'drag turns this bone, added over the clip. Settles over a few TICKS — see the header.'
   fill(modeTag, describe(target))
@@ -464,6 +611,14 @@ export function mountPose(
       // swings sideways and a control that moves the way the thing moves needs
       // no label.
       edit().leadSwivel += dx * ROT_PER_PX * 2
+    } else if (target === 'arcEnd') {
+      // Horizontal drag TURNS the finish about the arm root; vertical SCALES
+      // how far out it reaches. Two axes for the two things a stroke's end
+      // actually is — which way it goes and how far — rather than a free
+      // point, because a free point has no constant behind it.
+      const e = edit()
+      e.arcTurn += dx * ROT_PER_PX
+      e.arcScale = Math.max(0.4, Math.min(1.8, e.arcScale - dy * 0.002))
     } else if (target === 'weapon') {
       if (rotating) {
         // Screen axes → the two turns you can see: horizontal drag yaws, and
@@ -630,6 +785,36 @@ export function mountPose(
       rec.currRot[2] = q.z
       rec.currRot[3] = q.w
     }
+    // THE ARC ADJUSTMENT, on the drawn weapon, on `SWING_ACROSS`'s own ramp —
+    // so what you see while dragging is what the constant would do.
+    const a = strikeOfSlot(slot)
+    const tNow = typeof wielded.state?.t === 'number' ? wielded.state.t : -1
+    if (a && e && tNow >= 0 && (e.arcTurn !== 0 || e.arcScale !== 1)) {
+      const w = wielder(stage)
+      if (w) {
+        const k = arcRamp(a, tNow)
+        const shoulderW = vArc
+          .set(SHOULDER[0], SHOULDER[1], SHOULDER[2])
+          .applyQuaternion(w.yaw)
+          .add(w.pos)
+        const axis = vHead.set(0, 0, 1).applyQuaternion(w.yaw)
+        vPos.set(rec.currPos[0]!, rec.currPos[1]!, rec.currPos[2]!).sub(shoulderW)
+        if (e.arcScale !== 1) vPos.multiplyScalar(1 + (e.arcScale - 1) * k)
+        if (e.arcTurn !== 0) {
+          vPos.applyAxisAngle(axis, e.arcTurn * k)
+          q.set(rec.currRot[0]!, rec.currRot[1]!, rec.currRot[2]!, rec.currRot[3]!)
+          q.premultiply(dq.setFromAxisAngle(axis, e.arcTurn * k))
+          rec.currRot[0] = q.x
+          rec.currRot[1] = q.y
+          rec.currRot[2] = q.z
+          rec.currRot[3] = q.w
+        }
+        vPos.add(shoulderW)
+        rec.currPos[0] = vPos.x
+        rec.currPos[1] = vPos.y
+        rec.currPos[2] = vPos.z
+      }
+    }
     if (moved) {
       rec.currPos[0] = rec.currPos[0]! + e!.dp[0]
       rec.currPos[1] = rec.currPos[1]! + e!.dp[1]
@@ -678,20 +863,49 @@ export function mountPose(
       { label: 'grip Δ', value: f3(e?.dp ?? [0, 0, 0]) },
       { label: 'turn Δ°', value: f3(e?.dr ?? [0, 0, 0], DEG, 1) },
       { label: 'swivel', value: (e?.leadSwivel ?? 0).toFixed(3) },
+      { label: 'arc °/×', value: `${(((e?.arcTurn ?? 0) * 180) / Math.PI).toFixed(1)} / ${(e?.arcScale ?? 1).toFixed(2)}` },
       // …and which OTHER poses are carrying edits, so a session that spans
       // several never loses track of what is already in the block.
       { label: 'edited', value: touched.length ? touched.join(' ') : '—' },
     ]
     out.draw(fields)
-    // The markers, every frame: bones move, so a selection that did not follow
+    // Every marker, every frame: bones move, so a handle that did not follow
     // would point at where the elbow WAS. Re-parented if something took them —
     // a scenario change rebuilds the stage into this same scene, and a marker
     // that silently vanished would read as a broken tool rather than a lost
     // child.
-    if (selMark.parent !== scene) scene.add(selMark, hoverMark)
-    selMark.visible = target !== null && stage !== null && handleAt(stage, target, selMark.position)
-    hoverMark.visible =
-      hover !== null && hover !== target && stage !== null && handleAt(stage, hover, hoverMark.position)
+    // The arc, when a stroke is the pose on screen.
+    const arcA = strikeOfSlot(slot)
+    const w = stage && wielder(stage)
+    const showArc = arcA !== null && !!w && !!stage
+    arcAll.visible = showArc
+    arcLive.visible = showArc
+    if (showArc && arcA && w) {
+      const charge = chargeNow(stage)
+      const e = edits[slot]
+      const pa = arcAll.geometry.attributes.position as THREE.BufferAttribute
+      const pl = arcLive.geometry.attributes.position as THREE.BufferAttribute
+      for (let i = 0; i < ARC_STEPS; i++) {
+        const f = i / (ARC_STEPS - 1)
+        headAt(arcA, f * arcA.ticks, charge, w, e, vHead)
+        pa.setXYZ(i, vHead.x, vHead.y, vHead.z)
+        // …and the live window stretched over its own span, so the bright line
+        // is exactly the ticks that can cut.
+        headAt(arcA, arcA.hitFrom + f * (arcA.hitTo - arcA.hitFrom), charge, w, e, vHead)
+        pl.setXYZ(i, vHead.x, vHead.y, vHead.z)
+      }
+      pa.needsUpdate = true
+      pl.needsUpdate = true
+    }
+
+    for (const id of HANDLES) {
+      const m = markOf(id)
+      if (m.parent !== scene) scene.add(m)
+      m.visible = stage !== null && handleAt(stage, id, m.position)
+      m.material = id === target ? MAT.sel : id === hover ? MAT.hover : MAT.idle
+      const k = id === target ? MARK_SEL / MARK_HOVER : 1
+      m.scale.setScalar(k)
+    }
   }
 
   const node = el(
