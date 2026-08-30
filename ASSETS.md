@@ -80,7 +80,6 @@ able to tell a decision from an oversight.
 | `content/creatures/director/ambience.mp3` | 13.3 MB | Byte-identical to `content/world/ambience.mp3` — the **same git blob** `21547f47`, so the repo pays for one copy, not two, but a build that imported both would ship both. The live import is the `content/world/` path (`soundscape.view.ts:5`); this one is the original, from when ambience hung off the Director's view. |
 | `content/weapons/combat-pistol/SFXHit.mp3` | 11 KB | ~~Not wired~~ — **wired 2026-08-27** as the pistol's shooter-side hit/kill confirm (`ViewDef.shot.confirm`, the ADR 0066 dealing lane). Listed here only until the other guns have their own confirm sounds and the row stops being an exception. |
 | `content/weapons/combat-pistol/PawnPistolShoot.glb` / `PawnPistolReload.glb` | 254 KB | Pawn-side shoot/reload clips for the combat pistol. Parked with the animlib overlay — the same VRM retarget problem blocks both. |
-| `content/ui/achievement-badge-pop-.mp3`, `action-negative-19.mp3`, `arcade-ui-6.mp3` | 143 KB | UI one-shots dropped in ahead of a UI sound lane that does not exist yet. |
 
 ## Not committed
 

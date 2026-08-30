@@ -77,6 +77,7 @@ import { DamageWash, paintHitTick } from './damage.view'
 import { menuIconRev, paintMenuIcon } from './menu-button.view'
 import { clusterRev, paintCluster, paintFire, paintStick, stickRev } from './pad.view'
 import { MenuShell } from '../menu/shell.view'
+import { playUi } from '../sfx.view'
 import { emptyTab, homeTab, settingsTab, type HomeFacts, type TabModel } from '../menu/tabs.view'
 import { multiplayerTab } from '../menu/multiplayer.view'
 import { accountTab, type AccountHandle } from '../menu/account.view'
@@ -191,6 +192,7 @@ export class ColdLightHud implements Hud {
   private pointerY: number | undefined
   /** Seconds since HUD mount — drives the opening-round whispers. */
   private sessionAge = 0
+  private lastBuff = 0
   /**
    * The dev panel's live state, seeded from the remembered setting.
    *
@@ -858,6 +860,9 @@ export class ColdLightHud implements Hud {
       const whisper = openingWhisper(this.sessionAge - (this.bootNotice ? BOOT_HOLD : 0))
       const hinted = Boolean(state.wheelHint)
       const drop = buffLabel(this.round)
+      const buffId = this.round?.buff ?? 0
+      if (buffId && buffId !== this.lastBuff) playUi('pop')
+      this.lastBuff = buffId
       // A boot notice outranks a whisper and yields to both of the things
       // above it: a wheel hint is about what the player is doing RIGHT NOW,
       // and a buff is a clock they are playing against. It is only ever the
