@@ -368,6 +368,16 @@ moved that far. Sweep the roll at the lift AND cock you mean to ship.
   but the merged form is arguably the more coherent design (a body turn should
   carry what the hand is already holding), and it is the first thing to try in
   the next tuning pass, with the pose editor open.
+- **`WieldSpec.leadSwivel` cannot be used on a weapon that SWINGS.** The seam
+  works and the studio drives it, but a pose session's −0.668 for the guard
+  cost the swing 0.20 m of hand-off-haft, and so did every smaller value
+  (0.369 at −0.15 — the intermediate values are the harmful ones), and so did
+  easing it out across the swing (0.380, worse again, for that same reason).
+  Held poses are untouched: the settled carry stays 0.043 m off the socket with
+  a slightly BETTER wrist. So the elbow is real and free for a hold and poison
+  for an arc, because a pole vector the weapon chose fights the refinement pass
+  that keeps the hand on a moving weapon. Nothing sets it today. Whoever picks
+  this up should look at that refinement pass rather than at the swivel value.
 - **First person does not swing.** `viewmodelWeapon` returns before the pin and
   reads nothing from `swingBlend`/`swingT`. For a gun that is right; for a melee
   weapon the swing is the weapon.

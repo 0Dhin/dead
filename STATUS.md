@@ -143,6 +143,18 @@ unmoved), and a bone is `POSE_TRIM`, an additive offset over the borrowed clip.
 The weapon edit is a render-side lie — the arc is still the hitbox — so the
 block says so.
 
+**A pose session landed (2026-08-29).** The guard moved to
+`GUARD_PALM [0.258, 0.285, -0.383]` — up and in, so it crosses the chest — the
+stroke's finish turned by `SWING_ACROSS 0.61 → 0.705`, and the carry swung
+0.347 rad about the arm root with `REST_REACH` opened 0.47 → 0.48.
+
+Three of the block's asks were NOT applied and each for a measured reason: the
+carry's full 0.161 m drop needs the grip 0.587 m from a 0.580 m arm; the
+strike's grip move is unramped, so it would drag the swing's opening 0.29 m off
+the carry it is supposed to start on; and `arc reach x0.754` would fold the
+striking arm to 38% of its length. The elbow the session asked for is a seam
+that cannot ship on a swinging weapon at all — see docs/melee.md.
+
 **Still owed.** A charged swing pins the wrist at the cone (138°) and the cock
 pushed its grip to 0.21 m off the haft, against 0.05 for the carry; every lever
 the weapon has was tried and the residual is the lead arm's own solve. First

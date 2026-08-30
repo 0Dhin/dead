@@ -2396,6 +2396,16 @@ export class RigRenderer {
       // is) and the unseated one, which a weapon with no `mount` has no other
       // way to express. Both default to 0, so this is the old expression
       // exactly whenever neither is set.
+      //
+      // NOTHING SETS THE UNSEATED ONE YET, and that is a finding rather than an
+      // oversight. A pose session asked the axe's guard for −0.668: held, it
+      // costs nothing (the settled carry stays 0.043 m off the grip socket and
+      // its wrist improves), but through a SWING it takes the drawn hand 0.20 m
+      // off the haft — and so does every smaller value (0.369 at −0.15, worse
+      // than the full ask), and so does easing it out across the swing (0.380,
+      // worse again, because the harm lives in the intermediate values). A pole
+      // vector the weapon chose fights the refinement pass that keeps the hand
+      // on a MOVING weapon. See docs/melee.md, "Still open".
       const leadSwivel = (spec?.mount?.leadSwivel ?? 0) * mountW + (spec?.leadSwivel ?? 0)
       const ik = solveTwoBone(
         this.ctx.vT.x - armDef.pivot[0],

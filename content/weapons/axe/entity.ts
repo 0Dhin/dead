@@ -116,6 +116,32 @@ const EDGE_RADIUS = 0.3
  */
 const CARRY_ROLL_TRIM = -1.9
 
+/**
+ * …and where the hanging arm POINTS, from a pose session (docs/studio.md).
+ *
+ * The ask was the grip 0.161 m lower and 0.144 m further back. Only part of it
+ * is possible and the reason is the arm: that position measures **0.587 m from
+ * the shoulder against an arm of 0.580**, so it is not a pose the limb has —
+ * asking for it would lock the arm straight and take the hand off the haft,
+ * which is the failure `axe-swing-pose.test.ts` exists to catch.
+ *
+ * What IS possible is the DIRECTION, which is a turn about the arm root and
+ * therefore free of the reach question entirely: 0.347 rad about the axis
+ * between where the grip hung and where it was dragged. That lands the whole
+ * of the "further back" — 0.150 m against 0.144 asked.
+ *
+ * The "lower" is what the arm cannot pay for. `REST_REACH` opened 0.47 → 0.48
+ * and stops there, because the ASKED reach and the DRAWN one are not the same
+ * number: the drawn chest sits the shoulder somewhere the pin only assumes, so
+ * an asked 0.48 measures 0.94 of the limb and an asked 0.485 measures exactly
+ * the 0.95 at which `axe-swing-pose.test.ts` calls the elbow locked. That buys
+ * 0.058 m of the 0.161 m of drop.
+ *
+ * The remaining 0.103 m is not tuning that was skipped; it is arm.
+ */
+const CARRY_SWING = 0.347
+const CARRY_SWING_AXIS: V3 = [-0.92, -0.238, -0.311]
+
 /** The carry's own orientation, for the survey and the tests. */
 export const carryRot = (): Q4 => restLocal().rot
 
@@ -125,7 +151,14 @@ const restLocal = (reach = REST_REACH): { pos: V3; rot: Q4 } => {
   // Rolling about the haft moves the grip socket off the palm, so the origin
   // moves back to put it where the clip had it.
   const palm = vAdd(a.pos, qRotate(a.rot, GRIP))
-  return { pos: vSub(palm, qRotate(rot, GRIP)), rot }
+  // …then swing the whole thing about the arm root, which is where the hand
+  // hangs rather than how the axe sits in it — see `CARRY_SWING`.
+  return turnAbout(
+    { pos: vSub(palm, qRotate(rot, GRIP)), rot },
+    SHOULDER,
+    CARRY_SWING_AXIS,
+    CARRY_SWING,
+  )
 }
 
 /**
@@ -173,7 +206,7 @@ const CARRY_LAG_EASE = 0.12 // ~90% in 18 ticks: a swing settling, not a snap
  * wind-up: pressing LMB lifts the axe from here up and further across before it
  * falls, which is the load a chop needs and the clip has no frames for.
  */
-const GUARD_PALM: V3 = [0.2, 0.15, -0.3] // yaw frame: out, chest height, in close
+const GUARD_PALM: V3 = [0.258, 0.285, -0.383] // yaw frame: out, chest height, in close
 /** …and the haft's line from there — up and across to the off side. Stated as
  *  the two rotations that build it so the pitch and the cross can be tuned
  *  separately; `site/test/axe-swing-pose.test.ts` pins where it lands. */
@@ -595,7 +628,7 @@ const SWING_YAW = 0.32
  * asked for does not change — and RAMPED rather than held, because at t 0 the
  * stroke has to still be sitting on the carry.
  */
-const SWING_ACROSS = 0.61
+const SWING_ACROSS = 0.705
 
 /**
  * THE LIVE WINDOW'S OWN FALL — 1 at `hitFrom`, 0 at `hitTo`, smooth between.

@@ -123,7 +123,7 @@ const REACH_MAX = 0.48
  * hand pushed forward — an axe presented in front of the body instead of
  * hanging beside it, on the pose a player looks at most.
  */
-export const REST_REACH = 0.47
+export const REST_REACH = 0.48
 /**
  * How far down the FOREARM a grip sits.
  *
