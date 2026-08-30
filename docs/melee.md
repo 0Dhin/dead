@@ -392,8 +392,7 @@ moved that far. Sweep the roll at the lift AND cock you mean to ship.
   page: pool visibility (`used > hidden` is true), instance matrices and scales
   (correct, and the shadow pass draws the haft from them), the fade buffer (all
   1s, and forcing every upload changes nothing), per-instance colour, frustum
-  culling (off), geometry validity, and object identity — a counter-based uuid
-  fix landed as part of this and did not move the symptom. The ONE thing that
+  culling (off), geometry validity, and object identity. The ONE thing that
   fixes it is assigning a freshly-built `makeCelMaterial()` at runtime, after
   the replay; a fresh *geometry* does not, and neither does
   `material.needsUpdate`. So it is a stale compiled pipeline for the cylinder's
@@ -405,6 +404,19 @@ moved that far. Sweep the roll at the lift AND cock you mean to ship.
   most promising direction is to stop destroying and rebuilding three objects
   across a reset at all — keep one `Pools` and re-acquire into it — which would
   also delete the "GL churn storm" `pools.ts` already complains about.
+
+  One thing found on the way and NOT acted on, because acting on it made
+  everything worse. `packages/stage` replaces `Math.random` with a seeded PRNG
+  it reseeds per reset; three builds `uuid` from `Math.random`; so objects
+  created after a reset come out with the same uuid as the ones after the
+  previous reset — measured, the box and cylinder pools both held
+  `d9a8c4b5-…` while having 6 and 3 geometry groups. That is a real latent
+  hazard. But stamping counter-based ids on pool geometry and sharing one cel
+  material across `Pools` instances — the obvious fixes — **broke the render
+  far worse**: the axe head and most of the pawn stopped drawing, and what was
+  left stopped animating. Both were reverted. Whatever three's WebGPU backend
+  is keying, it is not simply "uuid must be unique", and a fix here needs to
+  understand that first rather than guess at it.
 
 ---
 
