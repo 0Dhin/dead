@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { cameraFar, cameraNear, float, linearDepth, max, oneMinus, pow, smoothstep, uv, viewportLinearDepth } from 'three/tsl'
+import { cameraFar, cameraNear, float, linearDepth, max, oneMinus, pow, smoothstep, uv, vec2, viewportLinearDepth } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 
 /**
@@ -119,9 +119,20 @@ export function flameAlpha(falloff: number, taper: number): Node<'float'> {
   const t = p.y.add(1).mul(0.5).saturate()
   // The half-width the tongue is allowed at this point along its length.
   const width = oneMinus(t.mul(taper))
-  // Guarded against a zero divide at the very tip, which would blow the
-  // fragment to NaN and draw a hole rather than a point.
-  const r = p.x.div(max(width, float(0.02))).abs().max(p.y.abs())
+  /**
+   * An ELLIPSE — `length` of the squeezed offset, not `max` of its components.
+   *
+   * The first cut used `max(|x/width|, |y|)`, which is Chebyshev distance, and
+   * Chebyshev distance is a SQUARE. Every particle drew as a hard-edged box,
+   * and a column of them read as a stack of little crates — visibly worse than
+   * the round sprite it replaced. Found by looking at it, which is the only way
+   * it was ever going to be found: the shape is not in any assertion, and the
+   * word "teardrop" in the comment was doing the reassuring.
+   *
+   * The guard is against a zero divide at the tip, which would take the
+   * fragment to NaN and punch a hole rather than come to a point.
+   */
+  const r = vec2(p.x.div(max(width, float(0.05))), p.y).length()
   return pow(oneMinus(r.saturate()), falloff)
 }
 

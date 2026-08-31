@@ -5,7 +5,52 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-31 (latest, branch `dhin`).** **A FLAME IS A TONGUE, NOT A DISC**
+**2026-08-31 (latest, branch `dhin`).** **I LOOKED AT THE FIRE, AND FOUND TWO
+BUGS NO TEST COULD** (ADR 0080's addendum).
+
+Four rounds of visual fixes had been shipped on reasoning. Running the game —
+a pack pinned in mid-air under `blackout`, sprite colours read back through
+`scene.traverse` — found two defects in minutes, and neither was findable from
+the code.
+
+**`flameAlpha` drew SQUARES.** `max(|x|, |y|)` is Chebyshev distance, which is
+a square, not an ellipse. Every particle was a hard-edged box and a column of
+them read as a stack of little crates — visibly worse than the round sprite it
+replaced. The comment above it said "teardrop"; the word was doing the
+reassuring.
+
+**The ramp was entirely above the bloom threshold.** Measured live, every
+particle sat at R 2.6 / G 1.9 / B 1.0 against a threshold of 1.15 — all three
+channels over it is white. Four of `FLAME_JET`'s five stops had R = 0xff, and
+an emissive emitter multiplies by HDR 2.6, so R stayed pinned across almost the
+whole ramp. **The temperature gradient three ADRs are named after had never
+once been visible**, and every shape and spacing fix was invisible underneath
+it. Ramps re-authored; `site/test/flame-ramps.test.ts` pins the rule — only the
+HEAD of a flame ramp may bloom — because that part IS arithmetic.
+
+Also re-tuned from what the screen showed: `spread`/`turbulence` far too low
+(the plume was two rigid parallel bars), `opacity` 0.5 → 0.10 (additive overlap
+saturates to white regardless of the ramp), `stretch` 2.6 → 0.6 (a strongly
+stretched teardrop reads as a repeated DART, which gives away a particle system
+faster than a blob does).
+
+Verified good while in there: the pack's silhouette, the light pool it throws,
+and the `E EQUIP` prompt from ADR 0079.
+
+**The process lesson is the real one.** Every one of the four rounds' misses was
+a number or an expression I could not see the result of, described by a comment
+saying what I meant. Tests caught none, because none are propositions about
+behaviour. What made this round different is `npm run dev` and reading pixels
+back — and **the studio should be able to do that and cannot: it runs no
+emitters at all**, so the tool built for judging looks is blind to every
+particle effect in the game. That is now PLAN's top FX item.
+
+929 site green. **The two bugs are confirmed fixed on screen; the new tuning is
+one pass and still wants eyes in flight.**
+
+---
+
+**2026-08-31 (earlier, branch `dhin`).** **A FLAME IS A TONGUE, NOT A DISC**
 ([ADR 0080](docs/decisions/0080-a-flame-is-a-tongue-not-a-disc.md)).
 
 Reported after ADR 0079 had already closed the gaps: the flames still read as

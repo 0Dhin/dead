@@ -103,3 +103,73 @@ particles are born and how they move; it did not make them touch.
   `FLAME_FALLOFF`, `STRETCH_REF_SPEED` and the stretch multiple are reasoned
   and unmeasured, and this is the third consecutive round where the fix for a
   visual complaint was a number I had guessed.
+
+
+---
+
+## Addendum (2026-08-31) — I finally looked at it, and found two real bugs
+
+Everything above was reasoned and shipped unwatched, across four rounds. Asked
+to research the look properly, I ran the game, pinned a burning pack in mid-air
+under the `blackout` mood, and read the plume's actual pixels and its actual
+sprite state. Two defects fell out immediately, and **neither was findable from
+the code or from any test.**
+
+### 1. `flameAlpha` drew SQUARES
+
+```
+const r = p.x.div(width).abs().max(p.y.abs())   // ← Chebyshev distance
+```
+
+`max(|x|, |y|)` is a SQUARE. Every particle drew as a hard-edged box, and a
+column of them read as a stack of little crates — visibly worse than the round
+sprite it replaced. The fix is `length()` of the squeezed offset, an ellipse.
+
+The comment above it said "teardrop" and the ADR said "teardrop", and both
+were describing intent rather than the expression underneath. **The word in the
+comment was doing the reassuring.**
+
+### 2. The ramp was entirely above the bloom threshold
+
+Sampled off the live scene, every particle sat at **R 2.6 / G 1.9 / B 1.0**
+against a bloom threshold of 1.15. All three channels over it is white.
+
+The cause is arithmetic that reads fine in hex: four of `FLAME_JET`'s five
+stops had `R = 0xff`, and an emissive emitter multiplies by `HDR` 2.6 — so R
+stayed pinned at 2.6 through almost the whole ramp. **The temperature gradient
+these ADRs are named after had never once been visible.** The plume was a blown
+white bar from nozzle to tail, at every age, and every shape and spacing fix
+above was invisible underneath it.
+
+The ramps are re-authored to fall below the threshold after the head, and
+`site/test/flame-ramps.test.ts` now pins the rule: **only the head of a flame
+ramp may bloom.** That one IS unit-testable, because it is arithmetic.
+
+### And the tuning, which was also wrong
+
+Two rigid parallel bars — `spread` and `turbulence` far too low for a plume
+this fast, so it was laminar. Raised hard. `opacity` 0.5 → 0.10: additive
+overlap at a rate of 110 saturates to white regardless of what the ramp says.
+`stretch` 2.6 → 0.6, because a strongly stretched teardrop reads as a repeated
+DART, and a recognisable repeated shape gives away a particle system faster
+than a blob does.
+
+## The lesson, and it is about the process rather than the fire
+
+Four rounds of visual fixes were shipped on reasoning. Each round's fix was
+plausible, well-argued, tested where testable, and **wrong in a way only a
+screenshot could show** — a "few centimetres" that was 38, a birth size
+narrower than the particle spacing, a normalised vector read as a speed, a box
+falloff called a teardrop, a gradient that was solid white.
+
+The pattern is exact: **every one was a number or an expression I could not
+see the result of, described by a comment that said what I meant.** Tests
+caught none of them because none of them are propositions about behaviour;
+they are propositions about pixels.
+
+What made this round different is not more care. It is `npm run dev`, a pinned
+body, and `scene.traverse` reading the colours back. That loop should have been
+the first thing, not the fifth — and `docs/studio.md` should be able to do it,
+which it currently cannot: **the studio runs no emitters**, so the one tool
+built for judging looks is blind to every particle effect in the game. That is
+in PLAN now, and it is the actual fix for this whole class of failure.

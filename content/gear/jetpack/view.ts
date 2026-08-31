@@ -111,13 +111,13 @@ const thruster = (side: 'nozzleL' | 'nozzleR', light: boolean) =>
     // 7 m/s over a 0.26 s life ≈ a 1.8 m plume before drag and buoyancy curl
     // the tail — long enough to read from the third-person camera, short
     // enough not to wash the ground out on a low hover.
-    jet: [0, -7, 0],
+    jet: [0, -5.5, 0],
     ramp: FLAME_JET,
-    life: 0.26,
+    life: 0.22,
     // Overlapping at birth — see the builder's own note. The first pass ran
     // 0.11 against a 6.4 cm birth spacing, which is where "circles too spaced
     // apart" came from even after the beading fix.
-    size: [0.19, 0.4],
+    size: [0.13, 0.5],
     drive: (s) => (s.worn?.animState === AnimState.FLY ? 1 : 0),
   })
 

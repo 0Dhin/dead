@@ -474,6 +474,22 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       magnitude: a worn body sits 38 cm behind the capsule centre.
       `ParticleEmitter.bone` anchors at a drawn bone, which any static-skinned
       def can now use (a muzzle flash on the barrel, sparks at a wheel).
+- [ ] **THE STUDIO RUNS NO EMITTERS, and that is why four rounds of fire were
+      shipped blind.** `site/studio/` is the tool for judging looks, and
+      `EmitterSync` lives in `createApp` — so every particle effect in the game
+      (exhaust, tyre dust, impact bursts, blood, the jetpack's flame) is
+      invisible to it. Judging fire meant running the whole game, staging a
+      pack, pinning a body from the console and reading sprite colours back
+      with `scene.traverse`
+      ([ADR 0080](docs/decisions/0080-a-flame-is-a-tongue-not-a-disc.md)'s
+      addendum has the loop). An FX bench — one emitter, one background, a
+      mood switch and a colour readout — is the fix for the whole class.
+- [ ] **Look at the re-tuned flame.** ADR 0080's addendum fixed two bugs found
+      by looking (square particles, a ramp entirely above the bloom threshold)
+      and re-tuned spread/turbulence/opacity/stretch on top. The BUGS are
+      confirmed fixed on screen; the new tuning is one pass and wants a second
+      pair of eyes — especially in flight, which is the only place the plume
+      has air under it.
 - [ ] **Spend `stretch` on the other directional effects.** Sparks, a muzzle
       bloom, blood in flight and rain are all things that are elongated by
       their own motion and are currently drawn round

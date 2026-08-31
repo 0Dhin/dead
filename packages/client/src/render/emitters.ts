@@ -60,8 +60,8 @@ const IDENTITY: Q4 = [0, 0, 0, 1] // jet frame fallback when the hull body is mi
  *  has no rim, it has a glow that runs out — and a strong taper, so the tail
  *  comes to a point and neighbouring particles read as one flowing plume
  *  rather than as a row of heads. */
-const FLAME_FALLOFF = 1.15
-const FLAME_TAPER = 0.85
+const FLAME_FALLOFF = 2.4
+const FLAME_TAPER = 0.3
 /** Speed (m/s) at which `stretch` reaches its declared multiple. A jetpack's
  *  plume leaves at ~7 and the exhaust drifts at ~2, so the elongation reads on
  *  the fire and barely touches the smoke — which is what you want, since smoke

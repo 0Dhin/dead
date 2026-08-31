@@ -45,15 +45,15 @@ import type { ParticleEmitter } from '@schizo/client/def'
  * job; a plume that genuinely needs smoke wants a second, non-emissive emitter
  * with a longer life, which is a different look and should say so.
  */
-export const FLAME: readonly number[] = [0xfff3d0, 0xffd166, 0xff8c2b, 0xd63a12, 0x40100a]
+export const FLAME: readonly number[] = [0xffe8c0, 0xd8913a, 0x8f4614, 0x431a07, 0x140702]
 
 /** Hotter and shorter — a thruster or a muzzle, where the fuel is under
  *  pressure and most of what you see is the white core. */
-export const FLAME_JET: readonly number[] = [0xffffff, 0xfff0c2, 0xffab3d, 0xe0490f, 0x36100c]
+export const FLAME_JET: readonly number[] = [0xfff2dc, 0xe8a24a, 0x9c4d16, 0x431a07, 0x120602]
 
 /** Cooler and lazier — a burning barrel, a torch, anything at rest. Starts at
  *  straw rather than white: nothing at atmospheric pressure burns that hot. */
-export const FLAME_LAZY: readonly number[] = [0xffe08a, 0xffab3d, 0xe8571a, 0x8f2408, 0x2e0c06]
+export const FLAME_LAZY: readonly number[] = [0xf0c073, 0xc47a2a, 0x77330e, 0x2e1005, 0x0e0401]
 
 export interface FlameSpec {
   /** Where it burns — in the named `bone`'s frame when given, else the anchor
@@ -124,7 +124,7 @@ export const flame = (s: FlameSpec): ParticleEmitter => ({
   // read as a string of dots the moment the pack moved — sub-frame spawning and
   // `inherit` fixed the SPACING, and this is what fills it in. Cheap: the pool
   // is `rate × life × 1.3`, so a 0.26 s flame is ~37 sprites.
-  rate: s.rate ?? 110,
+  rate: s.rate ?? 200,
   // Most of the emitter's motion, so the plume flies with the pack rather than
   // being left behind it a particle at a time. Not all of it — the gas
   // decouples almost at once, and at 1 the flame reads as a rigid attachment.
@@ -138,9 +138,9 @@ export const flame = (s: FlameSpec): ParticleEmitter => ({
   // half of "spaced apart": at 7 m/s and 110/s they are born 6.4 cm apart, so
   // a 0.11 sprite barely touched its neighbour. 0.2 overlaps properly, and
   // additive blending turns overlap into a continuous plume.
-  size: s.size ?? [0.2, 0.42],
+  size: s.size ?? [0.14, 0.55],
   life: s.life ?? 0.34,
-  opacity: s.opacity ?? 0.5,
+  opacity: s.opacity ?? 0.10,
   emissive: true,
   // The teardrop, evaluated per fragment — no texture (ADR 0080). A DISC is
   // the wrong silhouette for fire at any density, and it is what makes a plume
@@ -150,12 +150,12 @@ export const flame = (s: FlameSpec): ParticleEmitter => ({
   // reading as separate objects: a stretched particle reaches its neighbour's
   // birthplace, so the plume closes up instead of beading. 2.6 is a 3.6:1
   // tongue at full pace, relaxing back to a disc as drag takes the tail.
-  stretch: 2.6,
+  stretch: 0.6,
   flicker: 0.35,
   light: s.light === false ? undefined : (s.light ?? FLAME_LIGHT),
   buoyancy: 1.4,
-  spread: 0.55,
-  turbulence: 0.7,
+  spread: 1.7,
+  turbulence: 2.4,
   // No `spin`: a stretched sprite's rotation belongs to its velocity, and the
   // two are exclusive. The variety comes from `sizeJitter` and the ramp.
   sizeJitter: 0.35,
