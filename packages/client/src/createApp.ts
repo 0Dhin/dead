@@ -1,4 +1,4 @@
-import { DT, TICK_RATE, Registry, SimWorld, bodyIdOf, geomBoundRadius, qAxisAngle, qConj, qFromYawPitch, qMul, qNorm, qRotate, resolveFactory, vAdd, vScale, type V3 } from '@schizo/engine'
+import { DT, TICK_RATE, Registry, SimWorld, bodyIdOf, geomBoundRadius, qAxisAngle, qConj, qFromYawPitch, qMul, qNorm, qRotate, vAdd, vScale, type V3 } from '@schizo/engine'
 import { AnimFlags, AnimState, Buttons, deriveBodyDims, verifyReplay, type BodyMorph, type Replay } from '@schizo/engine'
 import {
   DEFAULT_INTERACTION,
@@ -33,10 +33,6 @@ import { InputController } from './input/input'
 import { HIP_SHARE, type AssistCandidate } from './input/aim-assist'
 import { DefaultHud } from './ui/default-hud'
 import { FrameGate, frameCapHz } from './frame-cap'
-import { ToolController, type ToolActions } from './tools/tool'
-import { grabTool } from './tools/grab'
-import { PlaceTool } from './tools/place'
-import { deleteTool } from './tools/delete'
 import { DefaultCameraRig } from './render/default-camera'
 import { CameraJuice, WALLRUN_CAM_ROLL, DRIFT_ROLL_GAIN, DRIFT_ROLL_MAX } from './render/camera'
 import { AimSystem, type HeldInfo } from './render/aim'
@@ -70,7 +66,6 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const views = opts.views ?? {}
   const pawnOpts = opts.pawn
   const interaction = pawnOpts?.interaction ?? DEFAULT_INTERACTION
-  const protectedDefs = opts.protectedDefs ?? ['ground', ...(pawnOpts ? [pawnOpts.def] : [])]
   // Crash-out policy, validated at the door (mirrors createHub). Default
   // null since schizo ADR 0027: crashes resolve on the pawn's own standing doll,
   // so no crash-out entity exists to demand; a world that still wants the
@@ -349,9 +344,6 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // null in pawnless (spectator) games: nothing spawns for the local client.
   const playerId = auth.playerId
 
-  // --- Tools: every action is an op; only the sequencer differs.
-  const placeTool = new PlaceTool(view.scene, opts.defs, views)
-  const tools = new ToolController(opts.tools ?? [grabTool(), placeTool, deleteTool(protectedDefs)])
   const juice = new CameraJuice()
   // Crosshair probe + highlight (reactive crosshair, hover tint, brackets).
   const aim = new AimSystem(view.scene, pools, interaction, opts.cursorBrackets)
@@ -465,7 +457,6 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // looking through. (The input layer hands the hook every wheel event now,
     // locked or not, so the UI can have one; this is where that stops.)
     if (!input.locked) return true
-    if (drivingId === null && tools.handleWheel(dir)) return true
     if (drivingId === null && isBeamHolding()) return false
     cameraRig.zoom?.(dir)
     return true
@@ -603,37 +594,6 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     }
   }
 
-  const toolActions: ToolActions = {
-    spawn(def, pos, rot, params) {
-      auth.spawn(def, pos, rot, params)
-    },
-    despawn(id) {
-      auth.despawn(id)
-    },
-    joint(kind, a, b, anchorA, anchorB, axis) {
-      auth.joint(kind, a, b, anchorA, anchorB, axis)
-    },
-    freeze(id, on) {
-      auth.freeze(id, on)
-    },
-  }
-
-  // Runtime defs (prefab ops from the op lane / late-join baseline) land in
-  // the place palette on every replica — no tool creates them here, but a
-  // peer's might, and placed prefabs must work everywhere.
-  const paletteAdd = (name: string): void =>
-    placeTool.addPrefab(name, resolveFactory(registry.get(name).parts, {}))
-  world.reconfigure({
-    onDefAdded: (name) => paletteAdd(name),
-  })
-  for (const name of Object.keys(registry.runtimeDefs())) paletteAdd(name)
-
-  // Tool rays start at the camera, not the eye: with the framing offset the
-  // pawn no longer marks screen center, so this keeps the crosshair exact.
-  const aimRay = (): { origin: V3; dir: V3 } => ({
-    origin: [view.camera.position.x, view.camera.position.y, view.camera.position.z],
-    dir: qRotate(qFromYawPitch(input.yaw, input.pitch), [0, 0, -1]),
-  })
   document.addEventListener('keydown', (e) => {
     if (!input.locked) return
     // Keyboard zoom (-/= like map apps): a fallback that goes STRAIGHT to the
@@ -643,21 +603,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // splits "events lost" from "camera stuck" in one keypress.
     if (e.code === 'Minus') return cameraRig.zoom?.(1)
     if (e.code === 'Equal') return cameraRig.zoom?.(-1)
-    // Tool keys stay RAW rather than becoming actions, and gated on the build
-    // context rather than on nothing. Raw because a tool's own keys are its
-    // private business (the place tool cycles its palette) and putting them in
-    // the rebinding screen would list a dev affordance beside the player's
-    // controls; gated because the digit row is the desktop's natural "give me
-    // that one" and the tool switcher was holding all of it during play, so a
-    // player had nowhere intuitive to put item slots. Same call as `-`/`=`
-    // above: a dev fallback is allowed to be raw, as long as it is honest
-    // about being one.
-    if (input.actions.contexts.has('build')) tools.handleKey(e.code)
   })
   // While a weapon is wielded the gun owns the mouse — LMB fires, G tosses —
-  // so tools (place/delete/…) are suspended whatever the tool mode, and the
-  // fire/toss buttons must reach the pawn script. One source of truth for both
-  // the tool-click guard and the button strip below.
+  // so the fire/toss buttons must reach the pawn script whatever else is true.
+  // It used to guard the tool click too, and that is the half ADR 0076 removed.
   const pawnWieldingNow = () =>
     playerId !== null && ((world.entities.get(playerId)?.animFlags ?? 0) & AnimFlags.WIELD) !== 0
 
@@ -666,13 +615,6 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // Keyboard counts as the user gesture too — kills the autoplay warning for
   // key-first sessions (studio scrubbing, ?avatar viewing).
   document.addEventListener('keydown', () => audio.resume(), { once: true })
-  view.renderer.domElement.addEventListener('mousedown', (e) => {
-    if (!input.locked || e.button !== 0 || tools.activeId === 'grab' || drivingId !== null || pawnWieldingNow())
-      return
-    if (playerId === null) return
-    const { origin, dir } = aimRay()
-    tools.click(world, origin, dir, playerId, toolActions)
-  })
 
   // Per-tick smoothing of the aim-corrected look, scaled by (1 − weight) so it
   // only softens the near-wall fade band and is a NO-OP at range (zero aim lag).
@@ -688,11 +630,29 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   let aimYaw = Number.NaN
   let aimPitch = Number.NaN
 
-  // Grab/throw only reach the pawn script in grab mode — or, while wielding,
-  // as the fire/toss channel (GRAB=fire, THROW=toss) regardless of tool mode.
+  /**
+   * WHO MAY BEAM — asked of the SIM, not of a client-side mode (ADR 0076).
+   *
+   * The mask used to read `tools.activeId !== 'grab'`: the grab TOOL was how
+   * these bits reached the pawn, and it was the default tool, so bare hands
+   * beamed. The tools are gone, and the replacement is not a constant here —
+   * it is `PlayerState.canGrab`, which the pawn resolves every tick from
+   * whatever its world says grants the beam.
+   *
+   * Reading the sim rather than keeping a local copy is the whole point. The
+   * same field gates the crosshair's `beam`/`carry` bracket below, so the
+   * prompt and the verb cannot disagree — which is the failure `AimSystem`'s
+   * header calls out about mirroring the pawn's rules by hand.
+   *
+   * Wielding still overrides: GRAB is the fire channel with something in your
+   * hands, whatever the grant says.
+   */
+  const pawnMayGrab = (): boolean =>
+    playerId !== null && pawnStateOf(world.entities.get(playerId)).canGrab === true
+
   const sampleFrame = () => {
     const f = input.sample()
-    if (tools.activeId !== 'grab' && !pawnWieldingNow()) f.buttons &= ~(Buttons.GRAB | Buttons.THROW)
+    if (!pawnWieldingNow() && !pawnMayGrab()) f.buttons &= ~(Buttons.GRAB | Buttons.THROW)
     // Aim correction: re-derive look angles as eye→crosshair-point, so the
     // sim's eye ray lands exactly where the crosshair shows despite the
     // camera's shoulder offset. Faded toward the raw mouse yaw as the crosshair
@@ -1004,15 +964,6 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     if (input.actions.pressed('unhitch')) {
       if (hitchJointId === null) showNotice('nothing hitched')
       else tryUnhitch()
-    }
-    // The build mode's door. Exclusive, so entering it hands the digit row to
-    // the tools and takes it back from the item slots — one input, one owner,
-    // decided by which mode is up rather than by who checked first.
-    if (input.actions.pressed('buildMode')) {
-      const on = input.actions.contexts.has('build')
-      if (on) input.actions.contexts.pop('build')
-      else input.actions.contexts.push('build')
-      showNotice(on ? 'build tools off' : 'build tools on — 1/2/3 select')
     }
     // Flip-upright while hitched: the vehicle's recover script refuses to
     // teleport a jointed rig (it would leave the trailer behind and yank the
@@ -1553,11 +1504,6 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // Pooled zombie groans — scan nearby zombies, play from their positions
     if (groans) groans.update(dt, audio.listener.position, world.entities.values(), world.bodies)
 
-    if (drivingId === null && playerId !== null) {
-      const { origin: go, dir: gd } = aimRay()
-      tools.frame(world, go, gd, playerId)
-    }
-
     // --- Cursor: probe what the crosshair is on, then show it — reactive
     // crosshair (HUD) plus tint/brackets on the target itself.
     const heldInfo =
@@ -1570,7 +1516,12 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         // an interact/grab prompt at all, and a pad player is holding a verb
         // they can absolutely perform. Gating them on pointer lock left the
         // controller with a live INTERACT bit and no prompt telling them so.
-        grab: drivingId === null && tools.activeId === 'grab' && input.engaged && !pawnWielding,
+        // `beam`/`carry` are the states the build tools owned (ADR 0076), and
+        // in dead nothing grants them — so the box and the hover tint are left
+        // to `equip`/`wear`/`board`/`interact`, the things you can pick up or
+        // use. Asked of the pawn, not hardcoded: the day an item hands the beam
+        // over, the bracket follows it with no change here.
+        grab: drivingId === null && input.engaged && !pawnWielding && pawnMayGrab(),
         interact: drivingId === null && input.engaged,
         held: heldInfo,
       })
@@ -1589,8 +1540,6 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     const wheelHint =
       drivingId !== null ? null
       : gearDeniedRecently ? 'no free slot fits that — stow or drop something first'
-      : tools.activeId === 'place' ? 'place tool — wheel cycles the palette · 1 = grab mode'
-      : tools.activeId !== 'grab' ? `${tools.activeId} tool — 1 = grab mode`
       : heldInfo?.mode === 'beam' ? 'wheel: reach — release LMB to zoom'
       : null
     // Minimal speedometer: km/h from the driven hull's velocity, shown only
@@ -1613,6 +1562,13 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     const psHud = pawnStateOf(pawnEnt)
     const healthHud =
       psHud.health !== undefined ? { hp: psHud.health, max: psHud.t?.MAX_HEALTH ?? 100 } : null
+    // Flight is reported only by a pawn that HAS it (ADR 0076) — `canFly`
+    // false is a pawn with no jetpack, and the readout's ABSENCE is the answer
+    // rather than a zeroed gauge. Derived beside health off the same `psHud`
+    // read; unlike health it does not reach the environment, which has no look
+    // that answers to a fuel level.
+    const flightHud =
+      psHud.canFly === true ? { fuel: psHud.flyFuel ?? 1, flying: psHud.flying === true } : null
     environment?.update?.({
       dt,
       world,
@@ -1639,7 +1595,6 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
           hitched: hitchJointId !== null,
           hanging: pawnHanging,
           wielding: pawnWielding,
-          toolStatus: tools.statusLine(),
           glyph: (a: string) => input.actions.glyph(a, input.device.kind),
         })
       lastStats = {
@@ -1706,6 +1661,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       stats: lastStats,
       dt,
       health: healthHud,
+      flight: flightHud,
       hitPulse: hudHitPulse,
       ammo:
         weaponEnt && magHud.mag !== undefined

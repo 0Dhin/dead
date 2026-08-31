@@ -136,10 +136,22 @@ export interface CustomPoolMaterial {
   make: () => THREE.Material
 }
 
+/**
+ * Native `Math.random`, captured at module load — before `@schizo/stage`
+ * replaces the global with a seeded PRNG so goldens scrub deterministically.
+ * Building a cel material consumes a uuid off `Math.random`; doing that on
+ * the seeded stream after a reset shifts the cosmetic-jitter sequence and
+ * moves six golden tests. The studio's cylinder-pipeline repair has to
+ * restore the native RNG around the extra material, then put the seed back.
+ */
+const nativeRandom = Math.random
+
 export class PrimPools {
   private pools = new Map<string, Pool>()
   private slotOf = new Map<number, { pool: Pool; slot: number }>()
   private material = makeCelMaterial()
+  /** Materials this class built after construction, so dispose can free them. */
+  private extraMats: THREE.Material[] = []
   /** Bodies rendered at zero scale (e.g. your own pawn in first person). */
   private readonly hiddenBodies = new Set<number>()
   /** Hidden bodies whose zero-scale write has LANDED — after that, frame()
@@ -585,8 +597,50 @@ export class PrimPools {
     this.pools.clear()
     this.slotOf.clear()
     this.hiddenBodies.clear()
+    this.hiddenWritten.clear()
     this.virtualGeom.clear()
     this.rotOverrides.clear()
     this.scaleOverrides.clear()
+    for (const m of this.extraMats) m.dispose()
+    this.extraMats = []
+  }
+
+  /**
+   * A world was thrown away. Body ids restart, and a hide left standing in
+   * `hiddenBodies` would zero-scale a NEW body that happens to reuse the id —
+   * the axe-haft-after-seek class of bug, one layer down.
+   */
+  forgetWorld(): void {
+    this.hiddenBodies.clear()
+    this.hiddenWritten.clear()
+  }
+
+  /**
+   * Recompile the cylinder pool's pipeline.
+   *
+   * After a reset-and-replay the axe haft (four cylinder prims) stops drawing
+   * in the main pass while its instance matrices stay correct and the shadow
+   * pass still draws it. Assigning a freshly-built `makeCelMaterial()` after
+   * the replay is the one fix that has been shown to work; a fresh geometry
+   * does not, and `material.needsUpdate` does not. Three's WebGPU backend
+   * keys the compiled pipeline on a uuid that the seeded `Math.random` can
+   * collide across resets (docs/melee.md).
+   *
+   * Native RNG around the extra material so the seeded stream the goldens
+   * (and the studio's own blink/idle jitter) ride is untouched.
+   */
+  repairCelPipelines(): void {
+    const was = Math.random
+    Math.random = nativeRandom
+    try {
+      for (const [key, pool] of this.pools) {
+        if (key !== 'cyl' && !key.endsWith('|cyl')) continue
+        const mat = makeCelMaterial()
+        this.extraMats.push(mat)
+        pool.mesh.material = mat
+      }
+    } finally {
+      Math.random = was
+    }
   }
 }

@@ -66,8 +66,7 @@ export class Engagement {
   }
 
   /** Pointer-lock state on its own — still the right question for the things
-   *  that are genuinely mouse concerns (raw look deltas, the wheel, a
-   *  click-to-place tool). */
+   *  that are genuinely mouse concerns (raw look deltas, the wheel). */
   get locked(): boolean {
     return this.lock
   }

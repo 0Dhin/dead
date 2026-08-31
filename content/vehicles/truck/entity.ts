@@ -37,15 +37,13 @@ import {
  * the windows without a see-through material.
  */
 const BODY_C = 0x2f5f9e // Ford "Antimatter"-ish blue (slot 1); slot 0 = dark frame
-// Factory paint jobs (T key in the place tool): [frame, body] per colorSlots.
-// The frame stays dark on all of them — only the body color sells the variant.
-const TRUCK_PAINTS: number[][] = [
-  [0x2a2e32, BODY_C], // stock blue
-  [0x2a2e32, 0x8f3226], // oxide red
-  [0x2a2e32, 0x3c5f42], // forest green
-  [0x2a2e32, 0x2b2d31], // graphite
-  [0x2a2e32, 0xd9d7cf], // oxford white
-]
+// The five factory paint jobs that used to live here rode `paletteHints.
+// variants`, and the ONLY thing that could select one was the place tool's T
+// key — so they died with it (ADR 0076). The MECHANISM is untouched: a spawn
+// param `colors` still overrides `colorSlots` on any def
+// (`world.ts` resolveColor), so a picker in the studio, or a mode that paints
+// its trucks, needs the data back and not the plumbing. `git show` this file
+// before ADR 0076 for the five values.
 const GLASS_C = 0x121820 // tinted windscreen / rear window
 // Lens OFF colors sit well below their LIT colors (EntityDef.lamps swaps the
 // instance color) — an off lens as bright as the beam reads as always-on.
@@ -703,7 +701,7 @@ function buildTruck() {
     // Explicit footprint — auto-derive ignores geomRot, so the spun wheels
     // would skew it. The item owns its own palette metadata. Width covers the
     // arch flares (outer edge ±1.18), the truck's widest fixed point.
-    paletteHints: { size: [2.4, 2.0 + CAB_LIFT, 5.8], lift: 0.05, variants: TRUCK_PAINTS },
+    paletteHints: { size: [2.4, 2.0 + CAB_LIFT, 5.8], lift: 0.05 },
     // The cab wheel + spoke turn with the real steering: derived render-side
     // from the replicated front-hub rotation (ViewDef.spin) about the
     // raked column axis (part-local z). Ratio 6 ≈ 140° at full lock.

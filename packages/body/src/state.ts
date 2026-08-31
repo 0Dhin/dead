@@ -157,6 +157,39 @@ export interface PlayerState {
   justSeated: boolean
   wasRiding: boolean
   flying: boolean
+  /**
+   * MAY this pawn fly right now? (ADR 0076.)
+   *
+   * Read by the pawn script and written by NOBODY inside it — whoever composes
+   * the pawn owns the answer, which is what lets flight be something an item
+   * GRANTS rather than something every body has. Under
+   * `PawnEntityOptions.fly: 'always'` (the kit default) the script ignores this
+   * field entirely; under `'granted'` it is the whole gate, checked on the
+   * toggle AND every tick of the flight, so losing the grant in mid-air drops
+   * you rather than leaving you hovering.
+   *
+   * Sim state, so it replicates and every replica agrees. Set it BEFORE the
+   * base tick runs (`content/pawn/entity.ts` is the worked example) — set
+   * after, and a pawn without the grant flies for the one tick between.
+   */
+  canFly: boolean
+  /**
+   * MAY this pawn use the grab beam? (ADR 0076.) `canFly`'s twin, same shape
+   * and same reason.
+   *
+   * The beam is the telekinesis that used to hang off the in-game build
+   * tools — hover any dynamic body, reel it in, throw it. With the tools gone
+   * it is a POWER, not a bare-handed default: `PawnEntityOptions.grab:
+   * 'always'` keeps the kit's sandbox behaviour, `'granted'` waits for
+   * something to hand it over. Client-readable, so the crosshair's `beam` and
+   * `carry` brackets can ask the sim rather than guess.
+   */
+  canGrab: boolean
+  /**
+   * Jetpack fuel, 0..1. Burns while flying, refills on the ground; empty cuts
+   * the flight. Inert under `fly: 'always'`, where nothing burns it.
+   */
+  flyFuel: number
   /** Toggled crouch intent — flips on each CROUCH press, cleared by jump/fly. */
   crouching: boolean
   /** Chest flashlight latch — F / pad B. Surfaced as {@link ANIM_LIGHT}. */
@@ -242,6 +275,9 @@ export const state = (
   justSeated: false,
   wasRiding: false,
   flying: false,
+  canFly: false,
+  canGrab: false,
+  flyFuel: 1,
   crouching: false,
   light: false,
   crouchAmt: 0,

@@ -6,7 +6,6 @@ import type { CursorState } from './render/aim'
 // Type-only, and type-only in the other direction too (view.ts imports
 // EnvFrame/SettingSpec from here) — the cycle erases at compile time.
 import type { Environment, View } from './render/view'
-import type { Tool } from './tools/tool'
 import type { InputController } from './input/input'
 import type { ControlScheme } from './input/stock'
 
@@ -112,6 +111,18 @@ export interface HudState {
   /** The local pawn's health, when it exposes one — drives
    *  the low-health vignette + readout. null: no pawn / no health system. */
   health: { hp: number; max: number } | null
+  /**
+   * The local pawn's FLIGHT, when something grants it (ADR 0076) — `fuel` is
+   * the tank 0..1 and `flying` says whether it is holding you up right now.
+   *
+   * null for a pawn that cannot fly at all, which is the state a world wants
+   * a readout to disappear in: `canGrab`'s twin question is answered by the
+   * bracket, and this one is answered by the gauge not being there. A pawn
+   * built with the kit's default `fly: 'always'` reports a full tank forever
+   * — nothing burns it — so a stock HUD showing a gauge sees a constant, which
+   * is the honest picture of an unlimited dev toggle.
+   */
+  flight: { fuel: number; flying: boolean } | null
   /** Set ONLY on the frame a hit lands on the local pawn: the body-local
    *  octant it came from (0 = ahead, clockwise) — one damage pulse. */
   hitPulse: number | null
@@ -256,8 +267,6 @@ export interface HelpContext {
   hanging: boolean
   /** A weapon is wielded (aim/fire prompts apply). */
   wielding: boolean
-  /** The active tool's status line — the on-foot prompt leads with it. */
-  toolStatus: string
   /**
    * What to print for an action, on the device the player is actually
    * holding — `ActionMap.glyph`, handed over so a help line never has to name
@@ -281,7 +290,7 @@ export function defaultHelpText(ctx: HelpContext): string {
   const g = ctx.glyph
   return ctx.hanging
     ? `${g('moveLeft')}/${g('moveRight')} shimmy · ${g('moveForward')} mantle · ${g('jump')} leap · ${g('crouch')} drop`
-    : `${ctx.toolStatus}  ·  ${g('jump')} jump · ${g('sprint')} sprint · ${g('crouch')} crouch · ${g('fire')} grab · ${g('interact')} interact`
+    : `${g('jump')} jump · ${g('sprint')} sprint · ${g('crouch')} crouch · ${g('fire')} grab · ${g('interact')} interact`
 }
 
 // ---------------------------------------------------------------------------
@@ -397,9 +406,6 @@ export interface SchizoAppOptions {
   hudExtra?: (world: SimWorld) => HudExtra
   /** The local player; null = spectator (no spawn, free camera). */
   pawn: PawnOptions | null
-  /** Defs the delete tool refuses to remove (the hub enforces its own list
-   *  server-side; this only shapes the local tool). */
-  protectedDefs?: string[]
   camera?: CameraRig
   hud?: Hud | null
   /** Per-state ink of the in-world target brackets (the box the crosshair
@@ -427,8 +433,6 @@ export interface SchizoAppOptions {
   /** Control-hint formatter for the HUD help line; omit for `defaultHelpText`
    *  (fy vocabulary). The app prepends transient notices to what it returns. */
   help?: (ctx: HelpContext) => string
-  /** Replaces the default grab/place/delete set entirely when given. */
-  tools?: Tool[]
   /** DOM element to mount into (default: document.body). Honored by both the
    *  canvas and the HUD. */
   mount?: HTMLElement

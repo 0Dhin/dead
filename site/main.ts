@@ -316,7 +316,6 @@ void createSchizoApp({
   // they are: the place tool would otherwise let you drop the floor every
   // future spawn arrives on, and a world where joining means falling to the
   // plaza is broken rather than edited.
-  protectedDefs: ['ground', 'pawn', 'platform'],
   camera,
   hud,
   // The in-world target brackets wear COLD LIGHT's ink, not the kit's stock

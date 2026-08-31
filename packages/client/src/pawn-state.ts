@@ -27,6 +27,29 @@ export interface PawnStateView {
   /** Sim tick a gear action was last refused — the HUD shows a brief notice
    *  while `world.tick - gearDenied` is small. */
   gearDenied?: number
+  /**
+   * May this pawn use the GRAB BEAM right now? (ADR 0076.)
+   *
+   * The client asks so the crosshair's `beam`/`carry` bracket and the
+   * GRAB/THROW input mask follow the pawn's own rule instead of a second copy
+   * of it — a bracket that promises a grab the sim will refuse is the exact
+   * failure `AimSystem` exists to prevent.
+   *
+   * Optional like every field here: a pawn that never sets it simply never
+   * gets the beam bracket, and a pawn built with the kit's default
+   * `grab: 'always'` sets it true every tick.
+   */
+  canGrab?: boolean
+  /**
+   * May this pawn FLY, and how much tank is left (0..1)? A jetpack-style item
+   * sets the first; the pawn burns and refills the second. Read for a fuel
+   * readout — a granted pawn with no gauge is a resource you cannot see.
+   */
+  canFly?: boolean
+  flyFuel?: number
+  /** Airborne under its own power right now — the gauge only earns screen
+   *  space while this or a part-full tank is true. */
+  flying?: boolean
   /** Last hit landed on this pawn — the VICTIM's own client
    *  kicks its camera off the tick edge. `octant` is the body-local
    *  direction the hit came from (0 = ahead, clockwise); zone 0/1/2 =

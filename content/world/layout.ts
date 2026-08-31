@@ -145,6 +145,7 @@ export const LAYOUT: readonly Placement[] = [
   { def: 'deagle', pos: [40, 3.5, 36], note: 'office L2' },
   { def: 'axe', pos: [52, 0.6, -24], note: 'workshop — a tool where tools live' },
   { def: 'axe', pos: [-58, 3.8, 20], note: 'car park L1' },
+  { def: 'jetpack', pos: [-64, 6.7, 28], note: 'car park L2, the top deck — the pack is the reward for the climb' },
   { def: 'crate', pos: [48, 0.55, -18] },
   { def: 'crate', pos: [-50, 3.75, 14], note: 'car park L1' },
   { def: 'drum', pos: [54, 0.55, -20] },

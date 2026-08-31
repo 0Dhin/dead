@@ -45,11 +45,13 @@ PoseClipCtx.swingT: number        // seconds since it began
 > back to ONE strike, the mask had no reader, and it came out: an unread channel
 > is a channel that rots.
 >
-> It is back, as `WieldSpec.stanceMask` → `PoseClipCtx.stance`, because the axe
-> now has TWO strikes that are a loop rather than a chain — an up-stroke out of
-> the carry and a chop out of a raised guard — and the body has to know which is
-> running *and* whether the guard is up. Two readers, and between them more than
-> the old name covered, hence the new one.
+> It is back, as `WieldSpec.stanceMask` → `PoseClipCtx.stance`, because a charge
+> height has to reach the holder's body pose. The axe then grew a second strike
+> (up / catch-in-guard / chop); that combo loop is gone — the block is a still,
+> and the attack from it is the down clip plus a blend, not a second authored
+> chop. The mask carries charge bits plus `GUARD` / `DOWN`, which have readers
+> again (`applyGuardStance`, `applySwingClip` picking `MELEE_DOWN`). Same
+> discipline: unread bits stay out; these two are read.
 >
 > That is the discipline working rather than a flip-flop: the channel was
 > removed when nothing read it and re-added when something did, and the round

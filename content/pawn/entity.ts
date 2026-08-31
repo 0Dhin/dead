@@ -14,6 +14,13 @@ import { PAWN_TUNING } from './tuning'
  * The HUD's red vignette floor is (1 − hp/max)^1.6, so healing is also what
  * clears the screen. A composition here, not a body edit: regen is a WORLD
  * combat rule (like HEADSHOT_LETHAL), and the base onTick runs untouched.
+ *
+ * And THIS world's pawn does not fly on its own (ADR 0076). `fly: 'granted'`
+ * makes the base script ask `PlayerState.canFly` before every takeoff and on
+ * every tick of the flight; the line that answers is below. Same composition
+ * as the regen: the body machinery owns the mechanism, this file owns the
+ * rule, and neither has to learn the other's vocabulary — `pawnEntity` never
+ * hears the word "jetpack", and the jetpack has no script at all.
  */
 
 const REGEN_DELAY_TICKS = 300 // 5 s untouched before healing starts — a zombie pressing the attack denies it
@@ -25,13 +32,53 @@ export const ACTION_EQUIP = 32
 
 const lastWeapon = new Map<number, number>()
 
-const base = pawnEntity(PAWN_TUNING, { wield: true })
+/** The def name of the thing that grants flight. Content may know a def name
+ *  — that is the whole difference between this file and `packages/body`. */
+const JETPACK = 'jetpack'
+
+/**
+ * `fly: 'granted'` — see the header. `grab: 'granted'` for the same reason and
+ * with nothing granting it yet: the telekinesis beam was the build tools'
+ * verb, and a bare hand that can hover a truck across the plaza is a
+ * creative-mode power, not a survival one. The machinery is intact and dormant
+ * (`body/abilities/grab.ts`); a "gravity gun" item grants it exactly the way
+ * the jetpack grants flight, and the crosshair's beam bracket comes back with
+ * it because the client reads `canGrab` rather than assuming.
+ */
+const base = pawnEntity(PAWN_TUNING, { wield: true, fly: 'granted', grab: 'granted' })
 
 export default {
   ...base,
   onTick(ctx: Ctx) {
-    base.onTick!(ctx)
+    /**
+     * FLIGHT IS SOMETHING YOU WEAR — and it is decided BEFORE the base tick,
+     * not after.
+     *
+     * The base script reads `canFly` on the same tick it reads the toggle, so
+     * a grant written afterwards is a grant that arrives one tick late: press
+     * the key with no pack and you would fly for exactly one frame — 8 m/s for
+     * 1/60 s, a visible 13 cm lurch — before this line took it back. Written
+     * first, the answer is simply true when the key is read.
+     *
+     * `entityIds` is spawn-ordered and identical on every replica, and `gear`
+     * is an op-replicated fact, so this is the same answer everywhere with no
+     * clock and no rng (D1–D3). Both are cheap: the id list is cached until
+     * the entity set changes, and a pawn wears at most four things.
+     *
+     * Any slot counts, not just `back`. The pack only FITS the back slot
+     * (`attach.fits: ['pack']` against `PLAYER_SLOTS`), so asking about the
+     * slot as well would be a second copy of a rule the engine already
+     * enforces — and the copy is the one that would disagree if the slot were
+     * ever renamed.
+     */
     const st = ctx.state as unknown as PlayerState
+    const worn = ctx.gear()
+    st.canFly = ctx.entityIds(JETPACK).some((id) => {
+      for (const k in worn) if (worn[k] === id) return true
+      return false
+    })
+
+    base.onTick!(ctx)
     // Alive, hurt, and unbothered for the delay window (lastHit is stamped by
     // the combat ledger on every damage source — guns, swipes, vehicles).
     // Deterministic on every replica that runs this script: tick-counted,

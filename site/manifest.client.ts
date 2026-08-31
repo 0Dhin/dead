@@ -15,6 +15,7 @@ import axe_view from '../content/weapons/axe/view'
 import deagle_view from '../content/weapons/deagle/view'
 import combatPistol_view from '../content/weapons/combat-pistol/view'
 import exitsign_view from '../content/scenery/exitsign/view'
+import jetpack_view from '../content/gear/jetpack/view'
 import pawn_view from '../content/pawn/view'
 import powerup_view from '../content/creatures/powerup/view'
 import rifle_view from '../content/weapons/rifle/view'
@@ -32,6 +33,7 @@ export const views: Views = {
   deagle: deagle_view,
   'combat-pistol': combatPistol_view,
   exitsign: exitsign_view,
+  jetpack: jetpack_view,
   pawn: pawn_view,
   powerup: powerup_view,
   rifle: rifle_view,

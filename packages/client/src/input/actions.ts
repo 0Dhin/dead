@@ -238,11 +238,9 @@ export class ContextStack {
  * Verbs that must survive the switch (the menu, the dev panel, the camera)
  * list every context they belong to and are unaffected.
  *
- * `build` is the dev tool mode, and it is here for the same reason at a
- * smaller scale: the digit row is the desktop's natural "give me that one",
- * and the tool switcher was holding all of it during play. Building is a mode,
- * so it takes the digits by BEING one — the pawn's own verbs list `build`
- * alongside `gameplay` and keep working, and only the verbs the mode wants
- * back (the item slots) are shadowed.
+ * `build` used to be here too, for the same reason at a smaller scale: the
+ * tool switcher was holding the whole digit row during play. The build tools
+ * are gone (ADR 0076 — the studio is the level editor), so the context went
+ * with them and the digits belong to the item slots outright.
  */
-const EXCLUSIVE = new Set(['menu', 'vehicle', 'build'])
+const EXCLUSIVE = new Set(['menu', 'vehicle'])

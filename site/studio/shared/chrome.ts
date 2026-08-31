@@ -59,6 +59,11 @@ export interface Player {
   /** ↑/↓ — the next or previous SUBJECT: a scenario in one tool, a clip in
    *  the other. Optional: a tool with one subject has nothing to step. */
   subject?(d: 1 | -1): void
+  /** Shift+←/→ — jump a named beat (anim) or a chunk of frames (clip). */
+  skip?(d: 1 | -1): void
+  /** `[` / `]` — mark the loop in/out at the playhead. */
+  markIn?(): void
+  markOut?(): void
 }
 
 // --------------------------------------------------------------------------
@@ -271,7 +276,17 @@ export interface Timeline {
    *  only touches the DOM when the rounded position actually changed. */
   draw(pos: number, length: number): void
   beats(beats: readonly Beat[], length: number): void
+  /** Inclusive loop range. `out <= in` hides the span. */
+  range(inn: number, out: number, length: number): void
 }
+
+/**
+ * How far a Shift-drag has to travel to step one unit. Unshifted, the bar
+ * maps its whole width onto the length (a 1200-tick scenario on a 1000 px
+ * bar is 1.2 ticks/px — too coarse for a 25-tick strike). Shift is the
+ * opposite: 8 px per tick, so a strike window is a deliberate drag.
+ */
+const FINE_PX = 8
 
 /**
  * The scrub bar.
@@ -282,24 +297,19 @@ export interface Timeline {
  * about where the ends were. They did not quite — a range thumb is inset by
  * half its width at both ends, and the beat layer was not.
  *
- * Seeks are NOT throttled here, and the reason is NOT that something else
- * coalesces them — an earlier version of this comment claimed `Transport.seek`
- * did, and that is false in the case that matters. Its queue only absorbs a
- * request that arrives while a replay is genuinely in flight, and a replay
- * finishes inside its own microtask drain, so the next pointer event always
- * finds it idle. Dragging this bar costs one full reset-and-replay per pointer
- * event, exactly as it did before the rewrite.
- *
- * It is left that way because scrubbing is the one gesture whose whole value
- * is that the frame under your cursor is the frame you are looking at, and a
- * throttle here is felt immediately. Where the same cost is NOT worth paying —
- * the key editor's sweep, which is not asking to see every intermediate tick —
- * the caller coalesces to one seek per rendered frame (`anim/main.ts`).
+ * Seeks coalesce to one per animation frame. A 1200-tick reset-and-replay
+ * per pointermove made the tab hitch, so the frame under the cursor was
+ * never the frame on screen — the thing the un-coalesced path was defending.
+ * The playhead tracks the cursor immediately; the world catches up on rAF.
+ * Shift-drag is fine (one unit per 8 px). `[` / `]` set a loop range, drawn
+ * as a span on the channel.
  */
 export function timeline(onSeek: (pos: number) => void): Timeline {
   const track = el('div', { class: 'track' })
   const fillBar = el('div', { class: 'fill' })
-  const head = el('div', { class: 'head' })
+  const span = el('div', { class: 'span' })
+  const headTick = el('span', { class: 'head-tick' })
+  const head = el('div', { class: 'head' }, headTick)
   const beatLayer = el('div', { class: 'beats' })
   const node = el(
     'div',
@@ -312,6 +322,7 @@ export function timeline(onSeek: (pos: number) => void): Timeline {
       attrs: { role: 'slider', tabindex: '0', 'aria-label': 'Timeline', 'aria-valuemin': '0' },
     },
     track,
+    span,
     fillBar,
     beatLayer,
     head,
@@ -319,35 +330,103 @@ export function timeline(onSeek: (pos: number) => void): Timeline {
 
   let length = 1
   let dragging = false
+  let fine = false
+  let fineFrom = 0
+  let fineAt = 0
+  let pending: number | null = null
+  let raf = 0
+  let paintedTick = -1
+  /** Beat under the pointer when the drag began, if any. A click (no travel)
+   *  jumps to it; a drag scrubs, so starting on a label is not a selection. */
+  let beatAt: number | null = null
+  let downX = 0
 
   /** Pointer x → position, clamped. */
   const at = (clientX: number): number => {
+    if (fine) {
+      const delta = Math.round((clientX - fineFrom) / FINE_PX)
+      return Math.max(0, Math.min(length, fineAt + delta))
+    }
     const box = node.getBoundingClientRect()
     const frac = box.width > 0 ? (clientX - box.left) / box.width : 0
     return Math.round(Math.max(0, Math.min(1, frac)) * length)
+  }
+
+  const paintHead = (pos: number): void => {
+    const pct = (Math.max(0, Math.min(length, pos)) / length) * 100
+    head.style.left = `${pct}%`
+    fillBar.style.width = `${pct}%`
+    const tick = Math.round(pos)
+    if (tick !== paintedTick) {
+      paintedTick = tick
+      headTick.textContent = String(tick)
+    }
+    node.setAttribute('aria-valuemax', String(length))
+    node.setAttribute('aria-valuenow', String(tick))
+  }
+
+  const flush = (): void => {
+    raf = 0
+    if (pending === null) return
+    const pos = pending
+    pending = null
+    onSeek(pos)
+  }
+
+  const ask = (pos: number): void => {
+    paintHead(pos)
+    pending = pos
+    if (raf === 0) raf = requestAnimationFrame(flush)
   }
 
   node.addEventListener('pointerdown', (e) => {
     // Primary button only. Right-clicking the bar to reach a context menu
     // used to pause playback and seek to wherever the cursor was first.
     if (e.button !== 0) return
-    // A click on a beat is a jump to that beat, not a seek to the pixel the
-    // label happens to start at.
-    if (e.target !== node && (e.target as HTMLElement).closest('.beat') !== null) return
+    // Kill any existing selection and claim the gesture. Without this a
+    // drag that starts on a beat LABEL becomes a text highlight, the
+    // browser takes the pointer, and the scrub dies.
+    e.preventDefault()
+    window.getSelection()?.removeAllRanges()
+    const beatEl = e.target instanceof Element ? e.target.closest('.beat') : null
+    beatAt = beatEl instanceof HTMLElement && beatEl.dataset.pos !== undefined
+      ? Number(beatEl.dataset.pos)
+      : null
     dragging = true
+    downX = e.clientX
+    fine = e.shiftKey
+    fineFrom = e.clientX
+    fineAt = paintedTick < 0 ? at(e.clientX) : paintedTick
     node.setPointerCapture(e.pointerId)
-    onSeek(at(e.clientX))
+    // Don't seek yet if this might be a beat click — wait to see if it
+    // travels. A drag that started on empty track seeks immediately.
+    if (beatAt === null) ask(at(e.clientX))
   })
   node.addEventListener('pointermove', (e) => {
-    if (dragging) onSeek(at(e.clientX))
+    if (!dragging) return
+    if (beatAt !== null && Math.abs(e.clientX - downX) <= 4) return
+    beatAt = null
+    ask(at(e.clientX))
   })
   const release = (e: PointerEvent): void => {
     if (!dragging) return
+    const jumped = beatAt
     dragging = false
+    fine = false
+    beatAt = null
     if (node.hasPointerCapture(e.pointerId)) node.releasePointerCapture(e.pointerId)
+    if (jumped !== null && Math.abs(e.clientX - downX) <= 4) {
+      ask(jumped)
+    }
+    // Last sample must land, even if rAF already ran with an earlier one.
+    if (pending !== null) {
+      if (raf !== 0) cancelAnimationFrame(raf)
+      flush()
+    }
   }
   node.addEventListener('pointerup', release)
   node.addEventListener('pointercancel', release)
+  node.addEventListener('selectstart', (e) => e.preventDefault())
 
   let painted = -1
   return {
@@ -357,12 +436,19 @@ export function timeline(onSeek: (pos: number) => void): Timeline {
       const pct = (Math.max(0, Math.min(length, pos)) / length) * 100
       // Below this the playhead would not move a pixel on any plausible bar
       // width, so the DOM write is pure cost — and this runs every frame.
-      if (Math.abs(pct - painted) < REPAINT_EPSILON) return
+      if (Math.abs(pct - painted) < REPAINT_EPSILON && Math.round(pos) === paintedTick) return
       painted = pct
-      head.style.left = `${pct}%`
-      fillBar.style.width = `${pct}%`
-      node.setAttribute('aria-valuemax', String(length))
-      node.setAttribute('aria-valuenow', String(Math.round(pos)))
+      paintHead(pos)
+    },
+    range(inn, out, len) {
+      length = Math.max(1, len)
+      if (out <= inn) {
+        span.style.display = 'none'
+        return
+      }
+      span.style.display = ''
+      span.style.left = `${(inn / length) * 100}%`
+      span.style.width = `${((out - inn) / length) * 100}%`
     },
     beats(list, len) {
       length = Math.max(1, len)
@@ -372,7 +458,11 @@ export function timeline(onSeek: (pos: number) => void): Timeline {
         ...sorted.map((b, i) => {
           const mark = el(
             'div',
-            { class: 'beat', title: `${b.label} (${b.pos})`, attrs: { role: 'button', tabindex: '0' } },
+            {
+              class: 'beat',
+              title: `${b.label} (${b.pos})`,
+              attrs: { role: 'button', tabindex: '0', 'data-pos': String(b.pos) },
+            },
             el('span', { text: b.label }),
           )
           const left = (b.pos / length) * 100
@@ -666,10 +756,12 @@ export function bindKeys(player: Player): void {
         player.toggle()
         break
       case 'ArrowLeft':
-        player.step(-1)
+        if (e.shiftKey && player.skip) player.skip(-1)
+        else player.step(-1)
         break
       case 'ArrowRight':
-        player.step(1)
+        if (e.shiftKey && player.skip) player.skip(1)
+        else player.step(1)
         break
       case 'ArrowUp':
         player.subject?.(-1)
@@ -684,6 +776,12 @@ export function bindKeys(player: Player): void {
       case 'End':
         player.pause()
         player.seek(player.length)
+        break
+      case '[':
+        player.markIn?.()
+        break
+      case ']':
+        player.markOut?.()
         break
       default:
         return
@@ -700,4 +798,43 @@ export function bindKeys(player: Player): void {
  * CLAUDE.md warns about. There is no mechanism forcing these to agree; what
  * there is, is one list and one binder in one file, twenty lines apart.
  */
-export const KEY_HINT = ['space', '←', '→', '↑', '↓', 'home', 'end'] as const
+export const KEY_HINT = ['space', '←', '→', '⇧←', '⇧→', '[', ']', '↑', '↓', 'home', 'end'] as const
+
+/**
+ * Drag a field's NAME sideways to sweep its value.
+ *
+ * "Sweep it; do not reason about it" is the documented method
+ * (docs/weapon-hold.md). The gesture is on the LABEL rather than the input
+ * because the input still has to be typeable. `px` is how far the pointer
+ * travels to cross the field's whole range.
+ */
+export function sweep(
+  handle: HTMLElement,
+  get: () => number,
+  set: (v: number) => void,
+  lo: number,
+  hi: number,
+  px = 260,
+): void {
+  let from = 0
+  let at = 0
+  let dragging = false
+  handle.addEventListener('pointerdown', (e) => {
+    dragging = true
+    from = e.clientX
+    at = get()
+    handle.setPointerCapture(e.pointerId)
+    e.preventDefault()
+  })
+  handle.addEventListener('pointermove', (e) => {
+    if (!dragging) return
+    set(at + ((e.clientX - from) / px) * (hi - lo))
+  })
+  const release = (e: PointerEvent): void => {
+    if (!dragging) return
+    dragging = false
+    if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId)
+  }
+  handle.addEventListener('pointerup', release)
+  handle.addEventListener('pointercancel', release)
+}

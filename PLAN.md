@@ -179,9 +179,11 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       It is an action now (`unhitch`, T / D-Down), along with flip-upright,
       which was the same bug one layer down: it rode the `fixed` keyboard-only
       fly toggle, so a pad player who rolled the truck was finished. The tool
-      switcher's Digit1-3 went the same way — it is behind the `build` context
-      instead of holding the digit row during play. (`-`/`=` stay raw on
-      purpose: they are the wheel's fallback, not a verb.)
+      switcher's Digit1-3 went the same way — behind the `build` context
+      instead of holding the digit row during play, and since
+      [ADR 0076](docs/decisions/0076-the-studio-is-the-level-editor.md) gone
+      altogether. (`-`/`=` stay raw on purpose: they are the wheel's fallback,
+      not a verb.)
 - [x] **Aim assist** — DONE, [ADR 0019](docs/decisions/0019-aim-assist-moves-the-crosshair.md).
       Friction near a target plus a pull gated on the stick actually moving;
       bullet magnetism rejected because ADR 0014 makes the crosshair the truth.
@@ -273,12 +275,10 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       nobody has written. Same for `hideParts` coverage on a weapon, which
       `anatomy.test.ts` only does for the doll.
       → `site/studio/model/checks.ts`
-- [ ] **The anim transport's loop-wrap races its own frame loop.** At the end
-      of a looping timeline `Transport.advance` fires `void seek(0)` and returns,
-      while the frame loop keeps calling `advance` — which can step the tick
-      into a replay that is still running. It no longer crashes (the per-frame
-      draw is guarded on `busy`), but the wrap is not clean and a scrub started
-      on the last tick can wedge. → `site/studio/shared/transport.ts`
+- [x] **The anim transport's loop-wrap races its own frame loop.** DONE
+      (ADR 0075): `advance` refuses while `busy`. Incremental forward seek,
+      rAF-coalesced scrub, in/out loop, Shift-drag fine, Shift+←/→ beats.
+      → `site/studio/shared/transport.ts`
 - [x] **The world tool, and the map as data** — DONE,
       [ADR 0056](docs/decisions/0056-the-map-is-a-table-the-studio-edits.md).
       `content/world/layout.ts` is the map; `/studio/world/` edits it and
@@ -313,11 +313,11 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       unusable otherwise, and the model bench remembers a preset. The pattern
       exists twice now; anim is the copy that would pay for itself, since a
       weapon pose is judged from four specific angles (weapon-hold.md).
-- [ ] **Hold the studio's two guesses in a real hand.** `SWEEP_PX = 260` (how
-      far a drag crosses a key field's whole range) and the 500 ms URL
-      coalescing window are both measured-correct and unfelt. Also unfelt:
-      whether truncating beat labels to their gap is the right trade against
-      abbreviating them. → [docs/studio.md](docs/studio.md), "what is still owed"
+- [ ] **Hold the studio's two guesses in a real hand.** `sweep`'s 260 px
+      (how far a drag crosses a field's whole range) and the 500 ms URL
+      coalescing window are both measured-correct and unfelt. The Pose tab's
+      constant board uses the same sweep; Shift-drag on the timeline is 8 px
+      per tick — also unfelt. → [docs/studio.md](docs/studio.md), "what is still owed"
 - [ ] **The studio does not remember the camera.** The URL keeps what you were
       looking at, not where you were looking from — and a weapon pose is judged
       from four specific angles (docs/weapon-hold.md). Orbit yaw/pitch/dist in
@@ -395,6 +395,40 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       over the mood, and a precipitation system to drive — neither exists.
       Note `ashfall` is deliberately not this: it is a mood, and it is the
       proof that `variant` can carry a whole day.
+- [x] **The build mode is gone; the studio is the editor** — DONE
+      ([ADR 0076](docs/decisions/0076-the-studio-is-the-level-editor.md)).
+      `packages/client/src/tools/` deleted, with the `build` context, the `B`
+      door and the kit's `flyToggle` binding. `buildPalette` moved to
+      `render/palette.ts` (the studio reads it) and `ExternalRef` to
+      `net/authority.ts` (the tow hitch runs on it). Flight and the grab beam
+      became `'always' | 'granted'` pawn options; dead grants flight from a
+      worn **jetpack** (`content/gear/`) and grants the beam to nothing yet.
+      Pinned by `site/test/jetpack.test.ts`. **Eyes owed: the pack in a real
+      hand** (§0) — the tank's feel, the gauge's placement, and the pack's
+      silhouette on the back.
+- [ ] **The gravity gun, if we want the beam back.** The machinery is intact
+      and dormant (`packages/body/src/abilities/grab.ts`): granting `canGrab`
+      turns the beam, the reach wheel and the `beam`/`carry` brackets back on
+      together. Two things to decide first — the ability requires EMPTY HANDS
+      today (`!st.weapon`), which a held gravity gun would have to reconsider;
+      and `reachIn`/`reachOut` lost their pad buttons to the jetpack, so the
+      pair idiom ([ADR 0021](docs/decisions/0021-a-mode-owns-its-inputs.md))
+      is where they come back from.
+- [ ] **The tank belongs to the PACK, not the pawn.** `PlayerState.flyFuel`
+      today, which means two packs share one tank and a spent one cannot be
+      swapped for a fresh one — a real item would let you carry a spare. Moving
+      it costs the pack a script, and the pack having NO script is currently a
+      design claim `site/test/jetpack.test.ts` asserts. Worth doing, worth
+      deciding out loud first.
+- [ ] **A studio variant picker**, if the truck should have paint jobs again.
+      `paletteHints.variants` and `TRUCK_PAINTS` died with the place tool's `T`
+      key ([ADR 0076](docs/decisions/0076-the-studio-is-the-level-editor.md));
+      the spawn-param mechanism (`colors` over `colorSlots`) is untouched, so
+      this is a picker in `site/studio/world/` writing `params`, not plumbing.
+- [ ] **A model skin for the jetpack.** It is one grey box on your back today,
+      which is what a single-part wearable costs (a multi-part item scatters
+      when dropped — the pack's own header has the argument). Detail belongs
+      in a `ModelSkin` over the one collider, the deagle's route.
 - [x] **Game modes** — DONE (ADR 0042): a mode owns the population layer and declares its HUD, in `content/modes/`. `survival` (waves) and `sandbox` (a fixed field, no Director — the live fps sweep, working again). Settings → Gameplay picks one; a match runs the default. Pinned by `site/test/modes.test.ts`. **Eyes owed: the live sweep itself** (§0).
 - [ ] **LAST LIGHT** — the generator siege now has a seam to land in (ADR 0042); the design and its three non-code gates are unchanged. → [docs/game-mode.md](docs/game-mode.md)
 - [x] **Avatars take the rig's distance LOD** — DONE (animation-scale.md
@@ -494,14 +528,23 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [x] **THE AXE — the first melee weapon** — DONE, phases 0–5
       ([ADR 0074](docs/decisions/0074-a-swing-is-a-window-the-body-fills.md)):
       the swing window seam, the arc sampled from the same clip the body is
-      posed from, the swept-segment hit, the authored A→B→chop chain, an
-      11-prim build on a hip `tool` slot. **UNWATCHED** — measured headless
-      against the real rig (`axe-swing-pose.test.ts`), never looked at.
+      posed from, the swept-segment hit, one opener plus charge, RMB block
+      and an attack from it that is the down clip plus a blend (no second
+      authored chop). Damage reduction on a held block is still owed.
+      11-prim build on a hip `tool` slot.
+      **UNWATCHED** — measured headless against the real rig
+      (`axe-swing-pose.test.ts`), never looked at.
       → [docs/melee.md](docs/melee.md)
 - [x] **Look at the axe** — DONE, and it cost the chain: measured on the HEAD
       rather than the hand, the follow-up could not reach and the heavy froze
       mid-window. Cut to one strike, carry derived from its own frame 0.
       → [docs/melee.md](docs/melee.md)'s amendment
+- [ ] **Pose tab: ghost the joins and onion-skin the live window.** The head
+      path is already drawn; what is missing is a faint axe at t=0 and at
+      rest-after, and two or three ghost hafts along the live ticks, so a
+      mid-stroke overlay that does not meet the stills is visible as a flail.
+      One-click "loop this strike" on `[`/`]`. Do not add a second overlay.
+      → [docs/studio.md](docs/studio.md) "What would actually make swings cleaner"
 - [ ] **First person does not swing.** `viewmodelWeapon` short-circuits the pin
       and reads nothing from `swingBlend`/`swingT`, so the axe is static in the
       main play view while damage lands. Framework, `render/rig.ts`.
@@ -509,9 +552,10 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       rides the CLIP's forearm; the drawn one is placed by IK and its twist is
       the solver's. They diverge exactly where a good axe cut goes. The lever is
       the elbow `swivel`, driven from the clip's own twist.
-- [ ] **The studio hides cylinder prims after a world reset**, so `?t=N` shows
-      the axe with no haft — in the one tool used to judge it. `?t=0` and step
-      in is the workaround; the game is unaffected.
+- [x] **The studio hides cylinder prims after a world reset** — DONE
+      (ADR 0075): after a full replay, cylinder pools get a fresh cel material
+      with the native RNG restored around the uuid. Incremental forward seeks
+      skip the reset, so they never hit it.
 - [ ] **The axe's BLOCK** — `Defend` is measured and baked and has no reader.
       It needs a second seam (a held item reducing incoming damage, in
       `packages/body/src/damage.ts`), which is a bigger ADR than the pose

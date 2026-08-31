@@ -18,7 +18,7 @@ Dev only, and never in the build: nothing in the game entry reaches
 | [`/studio/anim/`](../site/studio/anim/) | *What does this scenario actually look like?* Any scenario from `@schizo/stage` — the same harness the goldens drive — scrubbed tick by tick through the real renderer. Gait, climbs, get-ups, weapon holds, first person, emotes. |
 | [`/studio/clip/`](../site/studio/clip/) | *What did the animator actually make, and did the retarget keep it?* The baked animation bank on its own skeleton, raw on the left and commanded-onto-the-doll on the right, side by side. |
 | [`/studio/model/`](../site/studio/model/) | *What IS this thing, and do its representations agree?* One def, alone, at rest — the drawn prims against the colliders the sim can hit, with counts, bounds, mass and a facts API. |
-| [`/studio/world/`](../site/studio/world/) | *Where does everything go, and does the map still work?* The shipped map, editable — move things, place things, change their spawn params — over six overlays that all existed and could never be drawn together: the nav raster, the colliders, the closed shells, a mode's seed rings. Writes back to `content/world/layout.ts`. |
+| [`/studio/world/`](../site/studio/world/) | *Where does everything go, and does the map still work?* The shipped map, editable — move things, place things, change their spawn params — over six overlays that all existed and could never be drawn together: the nav raster, the colliders, the closed shells, a mode's seed rings. Writes back to `content/world/layout.ts`. **The only way the map is edited** — the game ships no build mode ([ADR 0076](decisions/0076-the-studio-is-the-level-editor.md)). |
 
 The look and the chrome are one system, decided in
 [ADR 0055](decisions/0055-the-studio-wears-the-games-ink.md): **the studio
@@ -32,21 +32,26 @@ wears the game's ink.**
 Drag the thing, read the numbers back. `keys.ts` did this for get-up clips with
 sliders; this does it for the parts of a pose that are not a clip at all.
 
+**This tab is the axe's.** It writes the live pin only while the pawn holds a
+weapon that declares `WieldSpec.swingFlag`. Other scenarios leave the streamed
+pin alone — switch to `axe swing` to edit.
+
 **Every handle is drawn**, always, in the faintest tier — the one under the
 cursor steps up and the selected one takes the scene's single chroma. The first
 version drew only the selection and the hover, which is a chicken and egg: a
 handle is a point in space with nothing at it, so you cannot hover what you
 cannot see and the tool reads as broken rather than subtle.
 
-**Click a handle to select it, then drag it.** Shift+drag turns instead of
-moving, **shift+wheel rolls** (the third rotation axis points at the camera, so
-no screen drag can ask for it — before this the only way to reach roll was to
-orbit ninety degrees, which moves the view you were judging the pose from), and
-**ctrl** is fine mode at a fifth of the gain, for the last centimetre of a hand
-on a haft. Clicking empty space clears the selection; dragging empty space orbits
-the way it always did. The selected handle wears the scene's one chroma and
-whatever the cursor is over wears a dimmer marker, because handles are points
-in space and a tool that hides its targets is a guessing game.
+**Click a handle to select it, then drag it.** **Turn** latches rotate
+instead of move (Shift still works for a one-shot), **shift+wheel rolls**,
+and **ctrl** is fine mode at a fifth of the gain. Pulling the lead arm
+(`armR` / `foreArmR` / `handR`) moves the pin — the IK follows — which is
+how you extend a swing. Turn rotates that bone on top of the solve. Clicking
+empty space clears the selection; dragging empty space orbits.
+
+The timeline does not steal the pointer into a text selection: a drag that
+starts on a beat label scrubs, a click jumps. `user-select: none` on the
+studio chrome is the rest of that.
 
 There is no modifier and no mode, and that is the second attempt: the first
 held ALT, which was already the camera's, so every pose edit spun the view at
@@ -60,8 +65,10 @@ Three targets, and they are three genuinely different problems:
 |---|---|---|
 | weapon | the sim pin — moves the grip, and the arm follows it | the weapon's own constants (`entity.ts`) |
 | elbow | `WieldSpec.leadSwivel` — the pole vector the two-bone solve swings around | the def |
+| lead arm | pull = the pin (IK follows); Turn = `POSE_TRIM` after IK | overlay / `melee-clips.view.ts` |
 | bone | `POSE_TRIM` — an additive offset over the borrowed clip | `content/pawn/melee-clips.view.ts` |
-| arc end | where the STROKE finishes — see below | `SWING_ACROSS`, and the arc's reach |
+| arc opening / wind / hit / mid / end | overlay at t=0, `windPull`, overlay keys, `SWING_ACROSS` | `AXE_TUNE` + `STRIKE_*` |
+| constant board | the named knobs that own the motion | `content/weapons/axe/tune.ts`, pasted as values |
 
 ### The arc, and dragging where a stroke ends
 
@@ -70,17 +77,26 @@ full swing in the faintest tier and the LIVE window over it in the brightest,
 because those are different facts — the first is where the axe travels and the
 second is where it cuts. The handle at the end of that line is the finish.
 
-Dragging it sideways TURNS the finish about the arm root; up and down scales how
-far out it reaches. Two axes rather than a free point, and that is the whole
-idea: **the arc is a baked clip and a clip cannot be edited by pulling on it.**
-What can be edited is the rigid turn the weapon already applies on top of it,
-and the finish is exactly what that turn controls. So the handle is not moving
-the path — it is solving for the constant that would put the path there, which
-is why what it emits is a line you can paste:
+Dragging it sideways TURNS the finish about the arm root — that writes
+`AXE_TUNE.swingAcross`, the constant, not a parallel delta. Wind-up, hitFrom
+and mid-stroke handles write `windPull` or an overlay key at that tick
+([ADR 0075](decisions/0075-studio-poses-with-constants-and-a-cheap-scrub.md)).
+The arc is still a baked clip and a clip cannot be edited by pulling on it.
+What can be edited is the rigid turn and the small additive dress on top.
+A grip drag is clamped to the **palm** at `ARM_TO_WRIST` (the pin origin sits
+down the haft). The readout shows reach, off-haft and wrist, in threat ink
+when they fail. Overlay identity at t=0 is only implied when no key is there
+— a drag on the one-tap beat (t=0 of the swing) keys the opening.
+
+The constant board (same sweep-the-name gesture as the get-up Keys tab) is
+the half that lets you author the MOTION rather than a still. The copy block
+emits the folded value:
 
 ```
-  SWING_ACROSS += 0.275 rad   (where the stroke finishes)
-  arc reach    x1.080   (scale the head's distance from SHOULDER)
+  SWING_ACROSS       0.705 -> 0.820   content/weapons/axe/tune.ts
+  AXE_TUNE.overlayUp = [
+    { t: 13, dp: [0.020, 0, 0], dr: [0, 0, 0] },
+  ]
 ```
 
 It rides `SWING_ACROSS`'s own ramp, so the opening stays on the carry and only
@@ -94,28 +110,28 @@ sim does not think it is and the damage sweep still runs down the old path.
 Good for judging a pose, useless for judging a hit — which is why the emitted
 block is headed `[SIM — re-stamp CONTENT]`.
 
-**Bones need ticks; the weapon and elbow do not.** The weapon and the elbow are
-read by passes that run on every DRAW, so they move under a paused transport.
-Bone trims are read by the per-TICK pose lane and then eased toward, so a bone
-drag asks the transport for a tick as it goes. That is right for the carry and
-the guard — poses the body settles into — and wrong for dressing one frame of a
-swing, where the tick you step to is no longer the frame you were posing.
+**Spine/off-arm bones need ticks; the weapon, elbow and lead-arm pull do not.**
+Those last three are read every DRAW, so they move under a paused transport.
+Other bone trims are read by the per-TICK pose lane and then eased toward, so
+they ask the transport for a tick as they go. That is right for the carry —
+a pose the body settles into — and wrong for dressing one frame of a swing,
+where the tick you step to is no longer the frame you were posing.
 
 Nothing here writes a file. The round trip is the one this repo already uses
 everywhere: tune live, copy the block, paste it back.
 
 ### One edit per POSE, and a block that carries them all
 
-A session is normally several poses: fix the carry, scrub to the guard, fix
-that, run a swing and fix a tick of it. So edits are keyed by **slot** — the
-editor holds one per slot, applies only the slot on screen, and copies all of
-them at once. Nothing you did to the carry follows you into the guard.
+A session is normally several poses: fix the carry, hold a charge, run a
+swing and fix a tick of it. So edits are keyed by **slot** — the editor holds
+one per slot, applies only the slot on screen, and copies all of them at once.
+Nothing you did to the carry follows you into the swing.
 
-The slots are `carry`, `charge`, `guard`, `strike`, `chop`, and they come from
-`meleeSlot` in `content/weapons/melee.ts` — the same function the body's own
-pose lane uses to pick which `POSE_TRIM` table to apply, so the two cannot
-disagree about which pose is on screen. The panel shows the current slot and
-which others are already carrying edits.
+The slots are `carry`, `charge`, `guard`, `strike`, and they come from `meleeSlot` in
+`content/weapons/melee.ts` — the same function the body's own pose lane uses
+to pick which `POSE_TRIM` table to apply, so the two cannot disagree about
+which pose is on screen. The panel shows the current slot and which others are
+already carrying edits.
 
 The list is deliberately that coarse. It is exactly the granularity of the
 constants that own each pose: a finer split (per tick, per charge step) would
@@ -156,9 +172,9 @@ For the axe, slot → owners:
 | slot | the edit belongs to |
 |---|---|
 | `CARRY` | `restLocal` / `CARRY_ROLL_TRIM`, and the lag constants |
+| `GUARD` | `AXE_TUNE.guardPalm` / `guardPitch` / `guardCross` / `guardRoll` |
 | `CHARGE` | `CHARGE_LIFT` / `CHARGE_ROLL` / `CHARGE_KNEE` / `CHARGE_UPRIGHT` / `CHARGE_COCK` / `CHARGE_REACH*` |
-| `GUARD` | `GUARD_PALM` / `GUARD_PITCH` / `GUARD_CROSS` / `GUARD_ROLL` |
-| `STRIKE` / `CHOP` | that strike's `Strike` fields, or `SWING_YAW` / `SWING_ACROSS` / `leadPitch` |
+| `STRIKE` | opener: `Strike` fields, `SWING_YAW` / `SWING_ACROSS` / `leadPitch`. From the block: `blendIn` / `blendOut` only — the clip is the attack. |
 
 A `POSE_TRIM.<slot>` line is already keyed and pastes literally into
 `content/pawn/melee-clips.view.ts`.
@@ -169,13 +185,16 @@ haft; a turn about the grip is free, because rolling a haft about its own axis
 cannot move the head. If a block has only a turn, the fix is almost always a
 roll constant and almost never a translation.
 
-**Do not paste a delta straight into a constant.** The deltas are a snapshot at
-one pose, and most of these constants are not values but SHAPES — a hump, a
-ramp, a weight that winds in over `hitFrom` and out by `hitTo`. A `CHARGE`
-delta has to be divided by the charge's own eased weight before it means
-anything as a constant, and a `STRIKE t=13` delta has to be folded into
-whichever envelope is live at tick 13. Read the constant's comment; they all
-say which shape they ride.
+**Constants in the `── CONSTANTS` section paste as values.** The board already
+divided the envelope; `SWING_ACROSS  0.705 -> 0.820` is the number that lives
+in `AXE_TUNE`. Overlay tables paste as tables. `grip moved` / `axe turned` on
+a hold are still snapshot deltas — do not paste those into a constant, they
+have nowhere to go but the next pose session's eye.
+
+**Do not paste a leftover snapshot delta into an envelope.** If a block still
+has a `grip moved` under `── STRIKE`, that is an overlay the session did not
+commit; prefer the `overlayUp` table if one is present. The attack from the
+block has no overlay — it is the down clip.
 
 **Then do the normal thing.** A weapon edit is sim-domain, so `npm run check`
 will ask for a new CONTENT stamp — that is what the `[SIM — re-stamp CONTENT]`
@@ -189,9 +208,48 @@ are literal, both paste where the block says, and neither needs a stamp
 (`POSE_TRIM` is view-side, `leadSwivel` is a def field the rig reads).
 
 Where the beats are: the `axe swing` scenario parks in each of these in turn —
-the carry, the guard from rest, one tap, the timing loop, three charge lengths,
+the carry, the block from rest, one tap, an attack from the block, two charge lengths,
 then the carry under a walk, a run and a crouch. Jump to a beat, and the slot
 in the panel is the slot you are editing.
+
+### What would actually make swings cleaner (and what would not)
+
+The clip is the motion. Pose dresses it: constants, a small overlay, a blend
+off a still. A tool that lets you freely keyframe the axe will re-author the
+chop we just threw away. The way to a *natural* swing is to see the joins and
+to refuse poses the arm cannot hold — not to add another clip.
+
+What the Pose tab already shows: the head's whole path (faint) and the live
+window (bright), handles at opening / wind-up / hit / mid / finish, reach /
+off-haft / wrist in threat ink when they fail, `[` / `]` to loop a strike
+without replaying 1200 ticks.
+
+What would actually help, in the order it would pay:
+
+1. **Ghost the joins, not just the path.** A faint axe at t=0 (the carry it
+   must open on) and at `ticks` (the rest it returns to — carry, or the block
+   if RMB is held). Mid-stroke overlay that does not meet those stills is the
+   motion that reads as a flail. The opening handle is the first half of this;
+   a ghost of the *return* still is the other.
+2. **Onion-skin a few ticks ahead and behind**, same faint tier as the full
+   arc. The path is a line of the HEAD; the read is the haft's angle changing.
+   Three ghost axes along the live window would show whether the edge leads
+   or the poll is being dragged.
+3. **Park-and-loop the current strike.** `[` / `]` exist; a one-click "loop
+   this window" that sets them to the running swing's `0..ticks` (plus a
+   little blendOut) is the difference between judging a blow and scrubbing a
+   1200-tick scenario to find it.
+4. **Keep the board honest per strike.** The opener's `windPull` / `leadPitch`
+   / `SWING_ACROSS` must not appear while the down clip is on screen — those
+   knobs do not dress it, and sweeping them would mutate the *other* attack.
+   (This one is done.)
+5. **Do not add a second overlay or a chop board.** The attack from the block
+   is the clip plus `blendIn`. A tool that invites you to pose it as a second
+   weapon is how we got the circular outward flail.
+
+What will not get you there: dragging the baked clip itself (it cannot be
+edited by pulling on it), a free spline, or posing the lead arm as if it
+were not IK'd to the pin. Those fight the hitbox.
 
 ## The clip viewer's two lanes, and what they must agree on
 
@@ -390,7 +448,9 @@ site/studio/
 ├── anim/
 │   ├── index.html        a mount point: <div id="app"> and a module script
 │   ├── main.ts           scenario choice, the readout fields, first person
-│   └── keys.ts           the get-up key editor
+│   ├── keys.ts           the get-up key editor
+│   ├── pose.ts           drag the axe / bones; honest handles; overlay keys
+│   └── board.ts          the constant board — sweep named knobs, copy values
 ├── world/
 │   ├── index.html        a mount point
 │   ├── main.ts           the shell, the inspector, the change list, the look
@@ -793,14 +853,15 @@ cannot carry beat marks inside its own track; the old tool drew a second layer
 over one and the two disagreed about the ends, a range thumb being inset by half
 its width where the beat layer was not.
 
-**Scrubbing costs one full reset-and-replay per pointer event, deliberately.**
-`Transport.seek`'s queue only absorbs a request that arrives while a replay is
-genuinely in flight, and a replay finishes inside its own microtask drain — so
-nothing coalesces a drag, and the comment that used to claim otherwise was
-wrong. It is left that way because the whole value of scrubbing is that the
-frame under the cursor is the frame on screen. Where that cost is *not* worth
-paying — the key editor's sweep, which is not asking to see every intermediate
-tick — the caller coalesces to one seek per rendered frame.
+**Scrubbing coalesces to one seek per animation frame, and a seek that is
+ahead of the playhead steps forward** rather than throwing the world away
+([ADR 0075](decisions/0075-studio-poses-with-constants-and-a-cheap-scrub.md)).
+The playhead tracks the cursor immediately; the world catches up on rAF.
+Backward seeks and constant-edit re-seeks still reset-and-replay, because
+the pin has to be rebuilt. `[` / `]` mark a loop range so a strike can loop
+without replaying the whole scenario. Shift-drag is fine (8 px per tick);
+Shift+←/→ jumps beats. The loop-wrap race (`advance` stepping while a seek
+is in flight) is refused on `busy`.
 
 ## Recipes
 
@@ -958,9 +1019,10 @@ world sixty times a second.
   tokens have no opinion about control geometry. Same for the line-heights
   throughout `theme.css`: `tokens.view.ts` carries size, weight and tracking
   but no leading, since canvas has none to carry.
-- **`SWEEP_PX = 260`** — how far a drag on a key-editor field name travels to
-  cross the field's whole range — is a guess that has never been held by a real
-  hand. So is the 500 ms URL window, as a *feel* rather than as a measurement.
+- **`sweep`'s default 260 px** — how far a drag on a field name travels to
+  cross the field's whole range (`chrome.ts`) — is a guess that has never been
+  held by a real hand. So is the 500 ms URL window, as a *feel* rather than as
+  a measurement.
 - **Anim and clip still do not remember the camera.** The world tool does —
   `?yaw&pitch&dist&tx&ty&tz`, because a 150 m map is unusable without it — and
   the model bench remembers a preset (`?view=`). The pattern now exists twice;

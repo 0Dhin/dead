@@ -498,6 +498,15 @@ export interface PoseClipSource {
   stride?(id: number, runFrac: number): number
   /** Blend this entity's clip over the already-written procedural targets. */
   apply(t: Record<string, Partial<Euler3>>, c: PoseClipCtx): void
+  /**
+   * After the wield IK has placed the lead arm.
+   *
+   * `apply` runs BEFORE the two-bone solve, so a trim on `armR` / `foreArmR`
+   * / `handR` is overwritten the moment a weapon is in the hand — which is
+   * exactly when you want to dress the hold. This pass is additive on the
+   * IK result, empty by default, so the goldens do not move (ADR 0075).
+   */
+  afterIk?(t: Record<string, Partial<Euler3>>, c: PoseClipCtx): void
 }
 
 /**
@@ -512,12 +521,6 @@ export interface PaletteHints {
   size?: V3
   lift?: number
   params?: SpawnParams
-  /**
-   * Spawn-time paint jobs: each entry is a full `colors` array (matching the
-   * sim def's colorSlots) the place tool can cycle through; the pick rides
-   * spawn params, so prefabs/saves/replication all work unchanged.
-   */
-  variants?: number[][]
 }
 
 /**

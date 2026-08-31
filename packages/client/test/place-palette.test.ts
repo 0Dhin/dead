@@ -3,15 +3,18 @@ import { box, cylinder, sphere } from '@schizo/engine'
 import { entities } from '../../engine/test/fixtures'
 import { views } from '../../engine/test/fixtures/views'
 import { entityBounds } from '../src/render/pools'
-import { buildPalette } from '../src/tools/place'
+import { buildPalette } from '../src/render/palette'
 
 /**
- * The place-palette is DERIVED from the content registry: a def is placeable iff
+ * The palette is DERIVED from the content registry: a def is placeable iff
  * it declares `paletteHints`, and its ghost footprint auto-derives from geometry
  * unless the hints override it. This guards that seam — adding/removing a
- * placeable item must be a content-only change, never a `tools/place.ts` edit. If this
- * fails, either a def gained/lost `paletteHints` (update the list below on
- * purpose) or the derivation regressed.
+ * placeable item must be a content-only change, never a `render/palette.ts`
+ * edit. If this fails, either a def gained/lost `paletteHints` (update the list
+ * below on purpose) or the derivation regressed.
+ *
+ * Its production consumer is the STUDIO's world tool now, not the retired
+ * in-game place tool (ADR 0076) — the seam is the same and so is this test.
  */
 
 // The curated set of placeable items in the FROZEN FIXTURE content (the fy
@@ -46,8 +49,6 @@ describe('place palette (registry-derived)', () => {
     // Vehicles/windmill spin their prims via geomRot, which the bounds pass
     // ignores — so they declare the footprint themselves.
     expect(byDef.get('truck')).toMatchObject({ size: [2.4, 2.0, 5.8], lift: 0.05 })
-    // Paint variants surface on the palette item (T-key cycling).
-    expect(byDef.get('truck')!.variants).toHaveLength(5)
     expect(byDef.get('windmill')).toMatchObject({ size: [3.5, 8.2, 3.2], lift: 0 })
   })
 

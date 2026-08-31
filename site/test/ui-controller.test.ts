@@ -438,20 +438,23 @@ describe('every MODE is complete on both devices', () => {
     }
   })
 
-  it('keeps the digit row for the player, not for the dev tools', () => {
-    // The tool switcher held Digit1-3 unconditionally, outside the binding
-    // table — a creative-mode affordance occupying the three most valuable
-    // keys on a desktop keyboard during play. It is a MODE now (`build`), so
-    // the digits belong to whichever mode is up.
-    const build = new ActionMap(ACTIONS, BINDINGS, stubRaw())
-    build.contexts.push('build')
-    for (const id of ['slot1', 'slot2', 'slot3']) {
-      expect(build.contexts.live(spec(id)), `${id} still eats the digit in build mode`).toBe(false)
+  it('keeps the digit row for the player, unconditionally', () => {
+    // THE HISTORY, because the current answer looks too obvious to test. The
+    // tool switcher held Digit1-3 outside the binding table entirely — a
+    // creative-mode affordance occupying the three most valuable keys on a
+    // desktop keyboard during play. ADR 0021 moved it behind a `build` context
+    // so the digits went to whichever mode was up; ADR 0076 removed the build
+    // tools, so there is no other mode to lose them to.
+    //
+    // What this now guards is that the retirement was COMPLETE. A leftover
+    // `build` in any action's contexts would be dead weight that reads as a
+    // live mode to the next person, and — because `build` is no longer
+    // EXCLUSIVE — one that silently stopped shadowing anything.
+    const map = new ActionMap(ACTIONS, BINDINGS, stubRaw())
+    for (const id of ['slot1', 'slot2', 'slot3', 'moveForward', 'jump', 'fire']) {
+      expect(map.contexts.live(spec(id)), `${id} is not live on foot`).toBe(true)
     }
-    // …and the pawn's own verbs survive it, or you could not walk to the thing
-    // you wanted to place.
-    for (const id of ['moveForward', 'jump', 'fire']) {
-      expect(build.contexts.live(spec(id)), `${id} died in build mode`).toBe(true)
-    }
+    const stale = ACTIONS.filter((a) => (a.contexts as readonly string[]).includes('build')).map((a) => a.id)
+    expect(stale, 'the build context outlived the build mode').toEqual([])
   })
 })

@@ -4,7 +4,7 @@ import { applyClipToRig, band, type Angles } from '../clips/rig.view'
 import { applyGroundClips, applyHoverClip } from './gait-clips.view'
 import { applyReloadClip } from './gun-clips.view'
 import { MeleeFlags as MF } from '../weapons/melee'
-import { applyCarryStance, applyGuardStance, applyPoseTrim, applySwingClip } from './melee-clips.view'
+import { applyCarryStance, applyGuardStance, applyLeadTrim, applyPoseTrim, applySwingClip } from './melee-clips.view'
 import { CLIPS } from '../clips/sample'
 
 /**
@@ -393,8 +393,8 @@ export const pawnPoseClip: PoseClipSource = {
     // other times (`PoseClipCtx.melee`). Below the swing because a window
     // outranks a state: while the axe is coming down the stance has nothing to
     // say, and `applyCarryStance` yields to it rather than blending against it.
-    // GUARDING outranks carrying — a body cannot be casually holding an axe and
-    // braced behind it at once — and both yield to the swing above them.
+    // GUARDING outranks carrying — a body cannot be casually holding an axe
+    // and braced behind it at once — and both yield to the swing above them.
     if (c.melee > 0.01) {
       if ((c.stance & MF.GUARD) !== 0) applyGuardStance(t, c)
       else applyCarryStance(t, c)
@@ -403,5 +403,8 @@ export const pawnPoseClip: PoseClipSource = {
     // …and the authored trim last, over whichever lane ran — it is an offset
     // on the result, not a competitor to it. Empty by default (see POSE_TRIM).
     applyPoseTrim(t, c)
+  },
+  afterIk(t, c) {
+    applyLeadTrim(t, c)
   },
 }

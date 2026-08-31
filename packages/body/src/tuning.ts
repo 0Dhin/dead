@@ -60,6 +60,13 @@ export interface PawnTuning {
   FLY_BOOST_SPEED: number
   FLY_BLEND: number
   FLY_STOP_BLEND: number
+  /** Tank drained per tick of ordinary flight (ADR 0076). Only pawns built
+   *  with `fly: 'granted'` burn anything. */
+  FLY_BURN: number
+  /** …and per tick under boost, which is ~3x the speed for ~3x the cost. */
+  FLY_BURN_BOOST: number
+  /** Tank refilled per tick with your feet on the ground. */
+  FLY_REFUEL: number
   EYE_HEIGHT: number
   EYE_HEIGHT_CROUCHED: number
   SEAT_EXIT_LIFT: number
@@ -237,6 +244,15 @@ export const DEFAULT_PAWN_TUNING: PawnTuning = {
   FLY_BOOST_SPEED: 26,
   FLY_BLEND: 0.16,
   FLY_STOP_BLEND: 0.24,
+  // 1/720 per tick = a 12 s flight from full at 60 Hz. Long enough to cross
+  // the plaza (~90 m at FLY_SPEED 8) and get onto a roof with a margin; short
+  // enough that it is a traversal tool and never a way to sit out a wave in
+  // the air. Boost eats it in 4 s, matching the ~3x speed it buys.
+  FLY_BURN: 1 / 720,
+  FLY_BURN_BOOST: 1 / 240,
+  // 1/300 = 5 s on the ground for a full tank, so a short hop costs a short
+  // wait and a full burn costs a real one.
+  FLY_REFUEL: 1 / 300,
 
   // Eye heights, exported: the camera focus and aim correction (client) must
   // agree with the grab/interact rays (here) about where the eye is.

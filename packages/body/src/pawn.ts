@@ -39,6 +39,34 @@ export interface PawnEntityOptions {
    *  (hips/sling/back/head) for holstering and worn gear. Off by default: a
    *  lean pawn ships no weapons or slots. */
   wield?: boolean
+  /**
+   * WHO MAY FLY (ADR 0076).
+   *
+   * `'always'` — the default, and what this pawn has always done: the toggle
+   * works, unconditionally, for anyone holding the bit. That is right for a
+   * starter kit whose lean pawn is a sandbox to poke at.
+   *
+   * `'granted'` — the toggle answers only while `PlayerState.canFly` is set,
+   * and the flight cuts the moment it clears or the tank runs dry. Flight
+   * becomes something the world hands out: a jetpack you wear, a vehicle, a
+   * powerup. dead uses this.
+   *
+   * It is an option rather than a `canFly` default of `true` because the two
+   * failure directions are not symmetric. Defaulting to granted would silently
+   * ground every pawn in every game built on this kit, with the fly code still
+   * there and no error to read. Defaulting to always keeps the kit's promise
+   * and makes the restriction something a world asks for out loud.
+   */
+  fly?: 'always' | 'granted'
+  /**
+   * WHO MAY USE THE GRAB BEAM (ADR 0076) — `fly`'s twin, same two words and
+   * the same asymmetry behind the default.
+   *
+   * `'always'` (default) is the kit's sandbox: empty hands beam and carry
+   * anything dynamic. `'granted'` waits for `PlayerState.canGrab`, so
+   * telekinesis becomes a thing you hold rather than a thing you are.
+   */
+  grab?: 'always' | 'granted'
 }
 
 /**
@@ -99,6 +127,10 @@ export function pawnEntity(
 ): EntityDef {
   // Weapons + gear slots ride together, opt-in; a lean pawn gets neither.
   const wield = opts.wield ?? false
+  // Resolved once at define time, not per tick: a def does not change its mind
+  // about whether flight is grantable.
+  const flyAlways = (opts.fly ?? 'always') === 'always'
+  const grabAlways = (opts.grab ?? 'always') === 'always'
   const gearSlots = wield ? PLAYER_SLOTS : undefined
   // The body model (engine/src/body.ts) is read per-spawn below: capsule
   // geometry, mass, crouch-fold heights and the doll all derive from the same
@@ -276,6 +308,9 @@ export function pawnEntity(
         FALL_GRAVITY_MULT,
         FLY_BLEND,
         FLY_BOOST_SPEED,
+        FLY_BURN,
+        FLY_BURN_BOOST,
+        FLY_REFUEL,
         FLY_SPEED,
         FLY_STOP_BLEND,
         GRAVITY,
@@ -495,13 +530,34 @@ export function pawnEntity(
         return
       }
 
-      if (pressed(Buttons.FLY_TOGGLE)) {
+      // THE TWO GRANTS (ADR 0076), resolved onto STATE rather than kept as
+      // locals — which matters because the client reads them. The crosshair
+      // decides whether to offer a `beam`/`carry` bracket, and the only
+      // correct answer is the sim's own; a second copy in `createApp` is a
+      // promise the pawn is free to break.
+      //
+      // An `'always'` pawn simply asserts the grant every tick. That is the
+      // kit's unconditional behaviour, spelled as data instead of as a
+      // branch, so everything downstream has one field to read.
+      if (flyAlways) st.canFly = true
+      if (grabAlways) st.canGrab = true
+
+      // MAY I FLY? Under `'granted'` this is the grant — set by whoever
+      // composes the pawn, from something it is WEARING — AND a non-empty tank.
+      //
+      // Checked every tick rather than only on the press, which is the whole
+      // reason it is a gate and not a permission: drop the pack in mid-air, or
+      // run the tank dry, and the flight ends where you are. A permission
+      // checked once would leave you hovering on a grant you no longer hold.
+      const mayFly = st.canFly && st.flyFuel > 0
+      if (mayFly && pressed(Buttons.FLY_TOGGLE)) {
         st.flying = !st.flying
         if (st.flying) {
           st.crouching = false // take off standing, not stuck crouched
           st.wallrun = null // and off the wall — fly owns the body now
         }
       }
+      if (st.flying && !mayFly) st.flying = false
 
       const look = qFromYawPitch(inp.yaw, inp.pitch)
       const fwd = qRotate(look, [0, 0, -1])
@@ -517,6 +573,11 @@ export function pawnEntity(
           st.crouchAmt = Math.max(0, st.crouchAmt - CROUCH_BLEND)
           body.setCapsuleHeight(CAPSULE_HEIGHT - (CAPSULE_HEIGHT - CROUCH_HEIGHT) * st.crouchAmt)
         }
+        // The tank drains while the thing is holding you up, faster under
+        // boost — which is what makes a jetpack an item with a cost rather
+        // than a noclip key. `flyAlways` pawns burn nothing: the kit's toggle
+        // is a dev affordance and a dev affordance that runs out is a bug.
+        if (!flyAlways) st.flyFuel = Math.max(0, st.flyFuel - (inp.buttons & Buttons.BOOST ? FLY_BURN_BOOST : FLY_BURN))
         // --- Fly: full 3D velocity control, look-relative, Space/Ctrl vertical.
         const speed = inp.buttons & Buttons.BOOST ? FLY_BOOST_SPEED : FLY_SPEED
         const horiz = qRotate(look, [inp.move[0], 0, inp.move[2]])
@@ -533,6 +594,12 @@ export function pawnEntity(
         const hit = ctx.raycast(body.position(), [0, -1, 0], GROUND_RAY, { excludeSensors: true })
         const grounded = hit !== null && hit.distance <= GROUNDED_DIST
         st.coyote = grounded ? COYOTE_TICKS : Math.max(0, st.coyote - 1)
+        // The tank refills with your feet on something, and only there —
+        // touching down IS the recharge, so a flight has a rhythm (climb,
+        // cross, land, wait) instead of being a resource you watch a bar for.
+        // Deliberately NOT while airborne after a burnout: falling out of the
+        // sky and gliding back up on a trickle is the failure this avoids.
+        if (!flyAlways && grounded && st.flyFuel < 1) st.flyFuel = Math.min(1, st.flyFuel + FLY_REFUEL)
         // Moving-platform support: while standing on a DYNAMIC body (a driven
         // truck's bed, a lift, the seesaw) the pawn RIDES it — the wish below is
         // composed on top of the support's velocity at the contact point

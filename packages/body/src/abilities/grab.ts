@@ -21,7 +21,14 @@ import { canCarry } from '../shared'
  * Grab beam: a spring-damper at the grabbed point, never a hard snap.
  * Wielding owns LMB (fire) — the beam and carry wait for empty hands. A NEAR,
  * loose, light prop is picked UP (carry to the chest anchor); everything else
- * stays the beam (the build tool).
+ * stays the beam.
+ *
+ * It used to say "the build tool" there, and that was the honest description:
+ * the in-game place/delete/grab tools were what this existed for. They are
+ * gone (ADR 0076) and this is not — `st.canGrab` is the gate now, so the beam
+ * is a power a world hands out rather than something every bare hand has. A
+ * kit pawn built with the default `grab: 'always'` has it unconditionally, as
+ * it always did.
  */
 export const runGrab = (
   ctx: Ctx,
@@ -45,7 +52,7 @@ export const runGrab = (
     THROW_REF_MASS,
     THROW_SPEED,
   } = st.t
-  if (!st.weapon && (inp.buttons & Buttons.GRAB) !== 0) {
+  if (st.canGrab && !st.weapon && (inp.buttons & Buttons.GRAB) !== 0) {
     if (!st.held) {
       // Sensors (ghosted pawns riding seats/ragdolls) are not grabbable.
       const hit = ctx.raycast(eye, fwd, GRAB_RANGE, { excludeSensors: true })

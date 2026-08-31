@@ -79,11 +79,14 @@ const bar = timeline((t) => {
   void transport.seek(t)
 })
 
+let poseOnLoad = (): void => {}
 const transport = new Transport(view.scene, (s) => {
   bar.beats(
     (s.beats ?? []).map((b) => ({ pos: b.t, label: b.label })),
     s.ticks,
   )
+  // Drop leftover POSE_TRIM / slot edits. Constants stay (Reset all restores those).
+  poseOnLoad()
 })
 // Before the button reads it and before the first load: `avatars` is a
 // property of the STAGE BUILD, so setting it afterwards would need a reload.
@@ -139,6 +142,38 @@ const player: Player = {
     if (next === undefined) return
     scenarioPick.value = next
     void transport.load(next)
+  },
+  skip(d) {
+    transport.playing = false
+    const beats = transport.scenario.beats ?? []
+    if (beats.length === 0) {
+      void transport.seek(transport.tick + d * 10)
+      return
+    }
+    const t = transport.tick
+    if (d === 1) {
+      const next = beats.find((b) => b.t > t)
+      void transport.seek(next ? next.t : transport.scenario.ticks)
+    } else {
+      let prev = 0
+      for (const b of beats) {
+        if (b.t < t) prev = b.t
+      }
+      void transport.seek(prev)
+    }
+  },
+  markIn() {
+    transport.playing = false
+    transport.loopIn = transport.tick
+    if (transport.loopOut > 0 && transport.loopOut <= transport.loopIn) transport.loopOut = 0
+  },
+  markOut() {
+    transport.playing = false
+    transport.loopOut = transport.tick
+    if (transport.loopOut <= transport.loopIn) {
+      transport.loopIn = 0
+      transport.loopOut = 0
+    }
   },
 }
 
@@ -248,6 +283,31 @@ const read = readout()
  * back out. Mounted here rather than inside `pose.ts` because it needs the
  * view's canvas and camera, which this file owns.
  */
+/**
+ * Re-scrub after a key or pose edit, at most once per rendered frame.
+ *
+ * A seek here is reset-and-replay of a whole physics world, and `Transport`'s
+ * own coalescing does not help: `stepTo` finishes inside its own microtask
+ * drain, so the next pointer event always finds the queue empty and starts a
+ * fresh replay. Sweeping a field at tick 800 therefore rebuilt a Rapier world
+ * and ran 800 steps PER POINTERMOVE, and the tab locked for the length of the
+ * drag — on the gesture added specifically to make sweeping cheap.
+ *
+ * One rAF is the right grain: it is the rate the result can actually be seen
+ * at, and it collapses a drag's worth of events into one replay per frame.
+ * The Pose tab draws from `axeLocal` every frame when the pawn is holding
+ * melee, so the picture is live; this replay is what keeps the HITBOX on
+ * the same path. Guns leave the streamed pin alone.
+ */
+let reseek = 0
+const requestReseek = (): void => {
+  if (transport.playing || reseek !== 0) return
+  reseek = requestAnimationFrame(() => {
+    reseek = 0
+    if (!transport.playing) void transport.seek(transport.tick)
+  })
+}
+
 const poser = mountPose(
   view.renderer.domElement as HTMLCanvasElement,
   () => view.camera,
@@ -255,12 +315,12 @@ const poser = mountPose(
   view.scene,
   () => transport.tick,
   (needsTick) => {
-    // The weapon and the elbow are live on the next draw; a BONE trim is read
-    // by the per-tick pose lane and eased toward, so it shows nothing at all
-    // under a paused transport. Give it the tick it needs — see `pose.ts`.
-    if (needsTick && !transport.playing) transport.stepOne()
+    if (!needsTick || transport.playing) return
+    transport.dirty = true
+    requestReseek()
   },
 )
+poseOnLoad = () => poser.clearSession()
 
 shell({
   tool: 'anim',
@@ -285,6 +345,7 @@ shell({
     {
       id: 'pose',
       label: 'Pose',
+      wide: true,
       sections: [{ id: 'poseedit', title: 'Drag to pose', body: [poser.node] }],
     },
   ],
@@ -350,31 +411,16 @@ const fields = (): Field[] => {
 // The key editor. Edits mutate the live tables, so a re-scrub to the current
 // tick shows the change with no reload — which is the loop the studio exists
 // for (docs/getup.md §8.3: ~500 numbers, previously authored blind).
-/**
- * Re-scrub after a key edit, at most once per rendered frame.
- *
- * A seek here is reset-and-replay of a whole physics world, and `Transport`'s
- * own coalescing does not help: `stepTo` finishes inside its own microtask
- * drain, so the next pointer event always finds the queue empty and starts a
- * fresh replay. Sweeping a field at tick 800 therefore rebuilt a Rapier world
- * and ran 800 steps PER POINTERMOVE, and the tab locked for the length of the
- * drag — on the gesture added specifically to make sweeping cheap.
- *
- * One rAF is the right grain: it is the rate the result can actually be seen
- * at, and it collapses a drag's worth of events into one replay per frame.
- */
-let reseek = 0
 mountKeys(keysPanel, () => {
-  if (transport.playing || reseek !== 0) return
-  reseek = requestAnimationFrame(() => {
-    reseek = 0
-    if (!transport.playing) void transport.seek(transport.tick)
-  })
+  transport.dirty = true
+  requestReseek()
 })
 
 // The pick chose it (or the URL did), and it does not fire its own onChange —
 // so this is the ONE load at boot rather than a second one racing the picker's.
 await transport.load(booted)
+transport.loopIn = num(boot, 'in', 0)
+transport.loopOut = num(boot, 'out', 0)
 
 // Hide the pawn while in first person, exactly as the game does — and through
 // `onStep`, because a scrub rebuilds the stage and drops the flag otherwise.
@@ -460,6 +506,7 @@ const frame = (now: number): void => {
   }
   cluster.sync()
   bar.draw(transport.tick, transport.scenario.ticks)
+  bar.range(transport.loopIn, transport.loopOut || 0, transport.scenario.ticks)
   const stage = transport.stage
   if (stage) {
     const ent = stage.world.entities.get(stage.pawnId)
@@ -489,6 +536,8 @@ const frame = (now: number): void => {
     loop: transport.looping ? undefined : '0',
     follow: orbit.follow ? undefined : '0',
     avatars: transport.avatars,
+    in: transport.loopIn || undefined,
+    out: transport.loopOut || undefined,
   })
   view.render()
   requestAnimationFrame(frame)

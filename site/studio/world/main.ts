@@ -14,7 +14,7 @@ import {
   type Player,
 } from '../shared/chrome'
 import { FlowDebug } from '../../../packages/client/src/render/flow-debug'
-import { buildPalette } from '../../../packages/client/src/tools/place'
+import { buildPalette } from '../../../packages/client/src/render/palette'
 import { defs } from '../../manifest.sim'
 import { catalog } from '../shared/catalog'
 import { views } from '../../manifest.client'

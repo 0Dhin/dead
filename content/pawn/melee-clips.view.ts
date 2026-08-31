@@ -106,9 +106,9 @@ const IN_HI = 0.35
  * second clip assumed it was.
  */
 const SWING_SECONDS = 0.42
-/** …and the chop's, matched to `STRIKE_DOWN.ticks`. Shorter, because the arc is
- *  a tenth of a three-second clip played at 0.7×. */
-const CHOP_SECONDS = 0.33
+/** Matched to `STRIKE_DOWN.ticks` (26 → 0.43 s). The SHAPE is the kit's
+ *  `MELEE_DOWN`; this is the half that is the game's timing. */
+const DOWN_SECONDS = 0.43
 
 /**
  * The swing, over whatever the body is otherwise doing.
@@ -143,7 +143,6 @@ export const POSE_TRIM: Record<MeleeSlot, Record<string, Trim>> = {
   charge: {},
   guard: {},
   strike: {},
-  chop: {},
 }
 interface Trim {
   x?: number
@@ -160,14 +159,35 @@ interface Trim {
  * one pose by breaking another. `meleeSlot` is the kit's own answer to which
  * pose this is, shared with the studio's editor so the two cannot disagree.
  */
+/** Bones the wield IK owns. Trimmed in `afterIk`, not in `apply` — a
+ *  pre-IK write is overwritten the moment a weapon is in the hand. */
+export const LEAD_BONES = new Set(['armR', 'foreArmR', 'handR'])
+
+const addTrim = (a: { x?: number; y?: number; z?: number }, d: Trim): void => {
+  if (d.x) a.x = (a.x ?? 0) + d.x
+  if (d.y) a.y = (a.y ?? 0) + d.y
+  if (d.z) a.z = (a.z ?? 0) + d.z
+}
+
 export function applyPoseTrim(t: Angles, c: PoseClipCtx): void {
+  // POSE_TRIM is melee, keyed by meleeSlot. Skip unless the holder is
+  // wearing a swung weapon — meleeSlot on a gun's flags is meaningless.
+  if (c.melee <= 0.01) return
   const trim = POSE_TRIM[meleeSlot(c.stance, c.swing > 0.01)]
   for (const bone in trim) {
-    const d = trim[bone]!
-    const a = (t[bone] ??= {})
-    if (d.x) a.x = (a.x ?? 0) + d.x
-    if (d.y) a.y = (a.y ?? 0) + d.y
-    if (d.z) a.z = (a.z ?? 0) + d.z
+    if (LEAD_BONES.has(bone)) continue
+    addTrim((t[bone] ??= {}), trim[bone]!)
+  }
+}
+
+/** Additive on the IK result. Empty by default, so a body with no lead
+ *  trim is byte-identical to before this pass existed. */
+export function applyLeadTrim(t: Angles, c: PoseClipCtx): void {
+  if (c.melee <= 0.01) return
+  const trim = POSE_TRIM[meleeSlot(c.stance, c.swing > 0.01)]
+  for (const bone of LEAD_BONES) {
+    const d = trim[bone]
+    if (d) addTrim((t[bone] ??= {}), d)
   }
 }
 
@@ -182,13 +202,9 @@ export function applySwingClip(t: Angles, c: PoseClipCtx): void {
   // The SPAN is the weapon's, not this file's: the pin walks `from`→`from+span`
   // over the attack's ticks and the body has to walk the same stretch or the
   // torso is dressing a frame the blade is not on.
-  // WHICH swing, off the bits the weapon published (`WieldSpec.stanceMask`).
-  // The two are visibly different motions — one comes up out of a carry and the
-  // other down out of a guard — and a single generic swing pose for both would
-  // be most of the loop thrown away.
   const down = (c.stance & MeleeFlags.DOWN) !== 0
   const seg = down ? MELEE_DOWN : MELEE_SWING
-  const p = seg.from + seg.span * Math.min(1, c.swingT / (down ? CHOP_SECONDS : SWING_SECONDS))
+  const p = seg.from + seg.span * Math.min(1, c.swingT / (down ? DOWN_SECONDS : SWING_SECONDS))
   // Ramp the authority in over the first sliver of the window so the handover
   // from whatever the body was doing is a blend rather than a cut, then let the
   // weight itself carry the ramp out.
@@ -281,26 +297,22 @@ export function applyCarryStance(t: Angles, c: PoseClipCtx): void {
 }
 
 /**
- * THE GUARD — the body behind a raised axe.
+ * THE BLOCK — the body behind a raised axe.
  *
- * `Defend` was measured and set aside: it "barely moves the weapon hand at all"
- * and "as a 'the axe is up' gesture it reads as nothing happening". Both true,
- * and both about the WEAPON hand, which is the one bone this clip has no
- * business with — the pin holds the axe up and the wield IK follows it there.
+ * `Defend` was measured and set aside as "barely moving the weapon hand".
+ * Both true, and both about the WEAPON hand, which this clip has no
+ * business with — the pin holds the axe up and the wield IK follows it.
  *
- * What `Defend` actually carries is the rest of the body, and measured it is
- * exactly the shape a one-handed guard wants: it raises the OFF arm (left hand
- * at y +0.21) while the weapon hand stays low, over legs that move 8° and a
- * spine that moves 2°. A free arm coming up to cover while the axe is held high
- * is the whole read, and nothing else in the pawn wants that arm.
+ * What `Defend` actually carries is the rest of the body: it raises the
+ * OFF arm while the weapon hand stays low, over legs that move 8° and a
+ * spine that moves 2°. A free arm coming up to cover is the whole read.
  *
- * It rides the same weight as the carry stance and simply outranks it: a body
- * cannot be casually holding an axe and braced behind it at once.
+ * It rides the same weight as the carry stance and simply outranks it.
  */
 const GUARD_ARM = 1
 const GUARD_SPINE = 0.7
-/** The guard squares up — less lean than the carry, because the weight is no
- *  longer hanging off one arm, it is held up in front. */
+/** The block squares up — less lean than the carry, because the weight is
+ *  no longer hanging off one arm, it is held up in front. */
 const GUARD_LEAN = 0.35
 
 export function applyGuardStance(t: Angles, c: PoseClipCtx): void {

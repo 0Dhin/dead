@@ -248,7 +248,8 @@ since reload has to have the tap of `X` and a keyboard should not pay for that.
 on the hold — and `pair` is how they say so: both halves name each other, and
 exactly one must be the `longPress`. Declare it or `conflicts()` will report the
 overlap, which is the point. The rule used to be inferred from the modes alone
-and that made it blind: `dropItem` was moved onto `B`, which the build mode
+and that made it blind: `dropItem` was moved onto `B`, which the (since
+retired — [ADR 0076](decisions/0076-the-studio-is-the-level-editor.md)) build mode
 already owned, and nothing said a word because one of the two happened to be a
 hold. Two shipped pairs today, one idiom: `R` reloads and holds to drop, `X`
 reloads and holds to interact.
@@ -333,6 +334,14 @@ What you may need:
   ORDER is what the digits mean, so inserting one renumbers the row.
 - **A prompt word** — `INTERACT_VERB` in `content/ui/hud/hud.view.ts`, if the
   thing wants a verb other than Equip / Wear / Enter / Use.
+- **To GRANT the wearer something** — a capability, not an input. The pawn
+  machinery exposes the ones it has as `'always' | 'granted'` options
+  (`PawnEntityOptions.fly`, `.grab`), and a `'granted'` pawn reads
+  `PlayerState.canFly` / `canGrab` every tick. The rule that answers them
+  belongs in the world's own pawn (`content/pawn/entity.ts`), set BEFORE
+  `base.onTick` runs — content may know a def name, `packages/body` may not.
+  `content/gear/jetpack/` is the worked example and has no script at all
+  ([ADR 0076](decisions/0076-the-studio-is-the-level-editor.md)).
 - **To react to being put away** — read `WielderCtx.stow` in your `onUse`
   ([ADR 0023](decisions/0023-one-path-into-the-hands.md)). It is a
   NOTIFICATION: settle your own state and RETURN, without firing, aiming or
@@ -547,8 +556,8 @@ there rather than here when a controller is the problem.
 (`locked || pad in hand`), and gating on `locked` alone is what made the game
 unplayable on a controller while every piece of gamepad code was correct — there
 is no way to request lock from a pad. Gate sim-facing behaviour on `engaged`;
-keep `locked` for the genuinely mouse-shaped things (raw look deltas, the wheel,
-click-to-place). ADR 0018's addendum has the three transitions and why it is a
+keep `locked` for the genuinely mouse-shaped things (raw look deltas, the
+wheel). ADR 0018's addendum has the three transitions and why it is a
 latch rather than a read of the active device.
 
 **A CONTROL BUILT FROM A THUNK MUST BE STATELESS.** The settings tree is

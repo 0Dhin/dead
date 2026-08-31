@@ -564,22 +564,17 @@ export const SCENARIOS: Scenario[] = [
      * frames that matter are the fast ones, and the question at each is
      * whether the drawn body agrees with where the damage was computed.
      *
-     * So the beats park on the carry, tap once, then run THE LOOP — swing up,
-     * hold RMB through the back half of it so the arm is already raised when
-     * the arc ends, chop down out of the guard, release, repeat — before
-     * swinging on the move, which is where the legs argument shows up (the clip
-     * moves its own legs 115°, so the stride has to win that argument or a body
-     * stops to swing).
+     * So the beats park on the carry, hold a BLOCK, tap the one strike, then
+     * attack from the block, then charge (tap vs full hold), then swing on the
+     * move — where the legs argument shows up (the clip moves its own legs
+     * 115°, so the stride has to win that argument or a body stops to swing).
      *
      * WHAT TO CHECK, beyond the silhouette rules in weapon-hold.md:
      *  · does the EDGE lead the arc, or is it being swung flat?
      *  · does the body commit BEFORE the strike, or arrive after it?
-     *  · and the loop's own question: does the axe CATCH in the guard where the
-     *    up-stroke left it, or jump to get there? Both poses are ends of the
-     *    same clip, so any jump is the pin's, not the animation's.
-     *  · does it walk home, or snap? There is no recovery CLIP any more — the
-     *    pin blends back to the carry, which measured better than the source's
-     *    own spliced recovery and is a segment less to keep.
+     *  · does the block read as covering, fist in, haft across the face?
+     *  · does the attack from the block just FALL, or wind around first?
+     *  · does it walk home (or back to the block if RMB is held), or snap?
      *  · and the two the CARRY beats are for: does a hanging axe read as held
      *    rather than presented, and does it trail the body when you move? Both
      *    are poses a measurement can only bound, not judge.
@@ -593,11 +588,10 @@ export const SCENARIOS: Scenario[] = [
     beats: [
       { t: 94, label: 'equip' },
       { t: 200, label: 'the carry — orbit this one' },
-      { t: 270, label: 'GUARD (RMB) from rest' },
-      { t: 360, label: 'ONE tap — the up-stroke' },
-      { t: 470, label: 'THE LOOP: up, catch it in the guard, chop down' },
-      { t: 700, label: 'CHARGE — a short hold, a low line' },
-      { t: 740, label: 'CHARGE — half, across the chest' },
+      { t: 270, label: 'BLOCK (RMB) from rest' },
+      { t: 360, label: 'ONE tap' },
+      { t: 500, label: 'attack from the block' },
+      { t: 700, label: 'CHARGE — tap, the low line' },
       { t: 785, label: 'CHARGE — full, raised, across the neck' },
       { t: 830, label: 'walking' },
       { t: 950, label: 'running' },
@@ -611,30 +605,28 @@ export const SCENARIOS: Scenario[] = [
       // The draw sweep, then the carry — held still, because a stance is judged
       // standing still.
       if (t < 250) return f()
-      if (t < 340) return f((fr) => (fr.buttons = Buttons.AIM)) // the guard, from rest
-      // ONE tap: four ticks of press, then nothing — a single up-stroke and its
+      if (t < 340) return f((fr) => (fr.buttons = Buttons.AIM)) // the block, from rest
+      // ONE tap: four ticks of press, then nothing — a single stroke and its
       // fall back to the carry.
       if (t < 440) return f((fr) => { if (t >= 360 && t < 364) fr.buttons = Buttons.GRAB })
-      // THE LOOP, and the beat this scenario exists for. Swing up; hold RMB
-      // through the back half of it so the arm is already raised when the arc
-      // ends; chop down out of the guard; release and swing up again.
+      // Attack FROM the block: raise RMB, tap LMB while it is up, stay blocked
+      // through the fall. Not the old catch-in-guard combo — the down clip
+      // just plays off the still.
       if (t < 700) {
         return f((fr) => {
-          const k = (t - 440) % 130
-          if (k < 4) fr.buttons = Buttons.GRAB                       // up
-          else if (k < 40) fr.buttons = Buttons.AIM                  // catch it
-          else if (k < 46) fr.buttons = Buttons.AIM | Buttons.GRAB   // chop down
-          // …then nothing: it falls to the carry and the loop repeats.
+          const k = t - 440
+          if (k < 40) fr.buttons = Buttons.AIM
+          else if (k < 46) fr.buttons = Buttons.AIM | Buttons.GRAB
+          else if (k < 100) fr.buttons = Buttons.AIM
         })
       }
-      // THE CHARGE FAN — three holds of different length, each RELEASED, so
-      // the same arc opens from three heights and lands in the same place.
-      // 12 / 22 / 40 ticks against `CHARGE_TICKS` 34: about a third, two
-      // thirds, and full. Watch the arm between the release points, not only
-      // the swings: the raise is half of what this beat is for.
+      // THE CHARGE FAN — two authored ends, everything between interpolated.
+      // A short tap (12 ticks) and a full hold (40 against CHARGE_TICKS 34).
+      // The half-charge used to be a third beat; it is the lerp of these two
+      // and does not need its own hold (ADR 0075).
       if (t < 830) {
         return f((fr) => {
-          if ((t >= 700 && t < 712) || (t >= 740 && t < 762) || (t >= 785 && t < 825))
+          if ((t >= 700 && t < 712) || (t >= 785 && t < 825))
             fr.buttons = Buttons.GRAB
         })
       }

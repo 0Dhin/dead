@@ -33,8 +33,9 @@ export interface SchizoConfig {
    *  `@schizo/body/identity`) so this file stays env-neutral. Omit for the
    *  def's fallback colors. */
   identity?: (clientId: number) => SpawnParams
-  /** Defs the delete tool and the hub refuse to despawn. The pawn def is
-   *  implicitly protected. */
+  /** Defs the hub refuses to despawn. The pawn def is implicitly protected.
+   *  (It named the in-game delete tool too, until ADR 0076 removed it — the
+   *  hub's guard is the one that was always load-bearing.) */
   protectedDefs?: string[]
   /** World seed (default 7). */
   seed?: number

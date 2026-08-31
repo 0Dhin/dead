@@ -69,6 +69,7 @@ const INTERACT_VERB: Record<string, string> = {
   interact: 'Use',
 }
 import { paintVitals, vitalsRev } from './vitals.view'
+import { paintFlight, flightRev } from './flight.view'
 import { ammoRev, paintAmmo, paintSpeed } from './ammo.view'
 import { BOOT_HOLD, bootNotice, paintNotice } from './notice.view'
 import { buffLabel, openingWhisper, paintWave, waveRev, type WaveData } from './wave.view'
@@ -170,6 +171,7 @@ export class ColdLightHud implements Hud {
 
   private crosshair: Panel | null = null
   private vitals: Panel | null = null
+  private flight: Panel | null = null
   private corner: Panel | null = null
   private notice: Panel | null = null
   private wave: Panel | null = null
@@ -483,6 +485,31 @@ export class ColdLightHud implements Hud {
       pitch: PITCH_BOTTOM,
       bow: HUD_BOW,
       responsive: edgeReadout(1, -1),
+    })
+    /**
+     * THE TANK, stacked on health rather than given a corner of its own.
+     *
+     * Its own `responsive` instead of `edgeReadout`, because it is the one
+     * readout positioned relative to ANOTHER readout: the y offset carries the
+     * vitals panel's own height, so the two move together at every UI scale and
+     * on every screen. Hardcoding a second margin would drift the moment
+     * `HUD_SIZE.vitals` changed. Same form as the pad's ammo stack below.
+     *
+     * Health is the one you look at under pressure, so health keeps the corner
+     * and the tank sits above it — the bottom-left column reads bottom-up in
+     * order of how urgently it matters.
+     */
+    this.flight = s.panel({
+      cssW: HUD_SIZE.flight.w,
+      cssH: HUD_SIZE.flight.h,
+      anchor: 'bottom-left',
+      yaw: YAW_LEFT,
+      pitch: PITCH_BOTTOM,
+      bow: HUD_BOW,
+      responsive: (_fw, fh) => {
+        const k = hudScaleAt(fh) * settings.hudScale()
+        return { scale: k, offset: [HUD_MARGIN * k, -(HUD_MARGIN + HUD_SIZE.vitals.h) * k] }
+      },
     })
     this.corner = s.panel({
       cssW: HUD_SIZE.ammo.w,
@@ -830,6 +857,18 @@ export class ColdLightHud implements Hud {
       if (show && state.health) {
         const d = { hp: state.health.hp, max: state.health.max }
         this.vitals.paint(vitalsRev(d), (ctx, w, h) => paintVitals(ctx, w, h, d))
+      }
+    }
+    if (this.flight) {
+      // The same rule vitals runs on, one resource over: silent at a full
+      // tank, and absent entirely for a pawn that cannot fly (`state.flight`
+      // is null — the kit reports it only for a pawn something has granted).
+      const f = state.flight
+      const show = showHud && f !== null && (f.flying || f.fuel < 1)
+      this.flight.visible = show
+      if (show && f) {
+        const d = { fuel: f.fuel, flying: f.flying }
+        this.flight.paint(flightRev(d), (ctx, w, h) => paintFlight(ctx, w, h, d))
       }
     }
     if (this.corner) {

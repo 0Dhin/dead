@@ -1,10 +1,25 @@
 import * as THREE from 'three'
-import { POSE_TRIM } from '../../../content/pawn/melee-clips.view'
-import { MeleeFlags, SHOULDER, meleeSlot, type MeleeSlot } from '../../../content/weapons/melee'
-import { STRIKE_DOWN, STRIKE_UP, strikePose } from '../../../content/weapons/axe/entity'
+import { LEAD_BONES, POSE_TRIM } from '../../../content/pawn/melee-clips.view'
+import {
+  ARM_TO_WRIST,
+  MeleeFlags,
+  SHOULDER,
+  meleeSlot,
+  type MeleeSlot,
+  type Strike,
+} from '../../../content/weapons/melee'
+import {
+  HEAD_POINT,
+  STRIKE_DOWN,
+  STRIKE_UP,
+  axeLocal,
+  strikePose,
+} from '../../../content/weapons/axe/entity'
+import { AXE_TUNE, upsertOverlay, type OverlayKey } from '../../../content/weapons/axe/tune'
 import { el, fill } from '../shared/dom'
 import { button, pick, readout, type Field } from '../shared/chrome'
 import { PREVIEW } from '../shared/palette'
+import { mountBoard } from './board'
 
 /**
  * THE POSE EDITOR — drag the thing, read the numbers back.
@@ -33,9 +48,11 @@ import { PREVIEW } from '../shared/palette'
  *   BONES — `POSE_TRIM` in `content/pawn/melee-clips.view.ts`, an additive
  *     offset over the borrowed clips. Spine, head, off arm.
  *
- * What it deliberately does NOT offer is a handle on anything the IK fully
- * owns — the lead arm's own bones. You would drag it and it would snap back on
- * the next tick, and a tool that fights you is worse than no tool.
+ * The lead arm used to be off-limits — the wield IK overwrote it every
+ * frame, so a drag snapped back. Dragging it without Turn now MOVES THE PIN
+ * (the arm follows via IK), which is how you extend a swing. Turn still
+ * applies `POSE_TRIM` after the solve — a cocked elbow, a wrist — on top of
+ * that reach.
  *
  * ── HOW IT TAKES THE POINTER ──────────────────────────────────────────────
  *
@@ -84,6 +101,13 @@ import { PREVIEW } from '../shared/palette'
  * the game could read is a second source of truth for a pose, and the first
  * time it disagreed with the constants we would be debugging the tool instead
  * of the axe.
+ *
+ * ── THIS TAB IS THE AXE'S ──────────────────────────────────────────────────
+ *
+ * The live pin write is how a swept constant is the picture without a re-seek.
+ * Gated on `WieldSpec.swingFlag` (`isMeleeWield`): a gun's `animFlags` uses
+ * the same bits as `MeleeFlags`, so writing `axeLocal` onto that body posed
+ * the deagle as an axe. Other scenarios leave the streamed pin alone.
  */
 
 /** Drag pixels → radians, for a bone or a weapon rotation. A quarter-turn
@@ -120,23 +144,23 @@ const MARK_HOVER = 0.055
 
 /** Emitted in this order, which is the order a session tends to go in: the
  *  pose you stand in, then the ones you enter from it. */
-const SLOTS: readonly MeleeSlot[] = ['carry', 'charge', 'guard', 'strike', 'chop']
+const SLOTS: readonly MeleeSlot[] = ['carry', 'charge', 'guard', 'strike']
 
-/** Which `Strike` a slot swings, for plotting its arc. */
-const strikeOfSlot = (k: MeleeSlot): typeof STRIKE_UP | null =>
-  k === 'strike' ? STRIKE_UP : k === 'chop' ? STRIKE_DOWN : null
+/** Which `Strike` a slot swings, for plotting its arc. The down clip is
+ *  still a strike slot — there is no chop board. */
+const strikeOfSlot = (k: MeleeSlot, flags = 0): typeof STRIKE_UP | typeof STRIKE_DOWN | null =>
+  k !== 'strike' ? null
+  : (flags & MeleeFlags.DOWN) !== 0 ? STRIKE_DOWN
+  : STRIKE_UP
 
 /** How many points the drawn arc is sampled at. One per tick is the honest
  *  number — the sim moves the head once per tick and a smoother line would be
  *  drawing a path the blade never takes. */
 const ARC_STEPS = 40
-/** The head offset in the weapon's own frame, for plotting the arc. The tip
- *  the player watches, not the origin inside the haft. */
-const HEAD_POINT: [number, number, number] = [0, 0.312, -0.07]
 
-/** The bones worth a handle: everything the melee lanes actually dress, minus
- *  the lead arm, which the wield IK owns (see the header). */
-const BONES = ['chest', 'belly', 'head', 'armL', 'foreArmL', 'hipL', 'hipR'] as const
+/** The bones worth a handle. Lead-arm bones (`LEAD_BONES`) are trimmed AFTER
+ *  the wield IK, so dragging them sticks instead of snapping back to the solve. */
+const BONES = ['chest', 'belly', 'head', 'armR', 'foreArmR', 'handR', 'armL', 'foreArmL', 'hipL', 'hipR'] as const
 
 /** The live edit. Zero is "nothing dragged", and the panel reads the same. */
 interface Edit {
@@ -149,35 +173,19 @@ interface Edit {
   dr: [number, number, number]
   leadSwivel: number
   bones: Record<string, { x: number; y: number; z: number }>
-  /**
-   * WHERE THE STROKE ENDS — a turn about the arm root and a radial scale, both
-   * applied to the whole arc on the same ramp `SWING_ACROSS` rides, so the
-   * opening stays on the carry and only the finish moves.
-   *
-   * That pairing is the reason dragging the end of the line is meaningful at
-   * all: the arc is a clip, and a clip cannot be edited by pulling on it. What
-   * CAN be edited is the rigid turn the weapon already applies on top of it,
-   * and the finish of the stroke is exactly what that turn controls. So the
-   * handle is not moving the path — it is solving for the constant that would
-   * put the path there.
-   */
-  arcTurn: number
-  arcScale: number
 }
 
-const zeroEdit = (): Edit => ({ dp: [0, 0, 0], dr: [0, 0, 0], leadSwivel: 0, bones: {}, arcTurn: 0, arcScale: 1 })
+const zeroEdit = (): Edit => ({ dp: [0, 0, 0], dr: [0, 0, 0], leadSwivel: 0, bones: {} })
 
 /** Has this slot been touched at all? Drives the readout and the emit. */
 const isZero = (e: Edit): boolean =>
   e.dp.every((n) => Math.abs(n) < 1e-5) &&
   e.dr.every((n) => Math.abs(n) < 1e-5) &&
   Math.abs(e.leadSwivel) < 1e-5 &&
-  Math.abs(e.arcTurn) < 1e-5 &&
-  Math.abs(e.arcScale - 1) < 1e-5 &&
   Object.values(e.bones).every((d) => Math.abs(d.x) + Math.abs(d.y) + Math.abs(d.z) < 1e-5)
 
 /** What the pointer is currently pushing around. */
-type Target = 'weapon' | 'elbow' | 'arcEnd' | (typeof BONES)[number]
+type Target = 'weapon' | 'elbow' | 'arcStart' | 'arcWind' | 'arcHit' | 'arcMid' | 'arcEnd' | (typeof BONES)[number]
 
 export interface PoseEditor {
   /** The sidebar panel. */
@@ -191,10 +199,13 @@ export interface PoseEditor {
   /** Patch the drawn state. Call once per FRAME, before `stage.draw` — the
    *  weapon patch has to land on the transform the rig reads, and the rig
    *  re-poses every frame so a paused drag has to be re-applied every frame
-   *  too. Idempotent: see `apply`. */
+   *  too. Idempotent: see `apply`. A no-op unless the pawn is holding melee. */
   apply: () => void
   /** Refresh the readout and the markers. Cheap; call once per rendered frame. */
   refresh: () => void
+  /** Drop session edits and `POSE_TRIM`. Call on scenario load. Does not
+   *  restore `AXE_TUNE` — that is Reset all. */
+  clearSession: () => void
 }
 
 /** The slice of the studio's stage this needs. Structural rather than the
@@ -205,13 +216,15 @@ export interface PoseStage {
   world: {
     entities: Map<number, EntityLike>
     bodies: Map<number, { currPos: number[]; currRot: number[] }>
+    /** The sim's wielder↔weapon pairing. Used so a parked prop is not
+     *  treated as the thing in the hand. */
+    wieldPairs?: () => Map<number, { weapon: EntityLike; pawn: EntityLike }>
   }
   rig: { boneWorldOf: (id: number) => ReadonlyMap<string, THREE.Matrix4> | null }
 }
 interface EntityLike {
-  def: { wieldable?: { leadSwivel?: number } }
-  /** The weapon's replicated flags — the slot, and nothing else, comes off
-   *  this (see `meleeSlot`). */
+  def: { wieldable?: { leadSwivel?: number; grip?: number[]; swingFlag?: number } }
+  /** The weapon's replicated flags — the slot comes off this (see `meleeSlot`). */
   animFlags: number
   partIds: Map<string, number> & { values: () => IterableIterator<number> }
   /** The weapon script's own state. Read only to LABEL the emitted block —
@@ -219,12 +232,20 @@ interface EntityLike {
   state?: Record<string, unknown>
 }
 
+/**
+ * Pose pin / swivel / trim apply only to a swung weapon. Guns share
+ * `MeleeFlags` bit positions on their own `animFlags` word, so `meleeSlot`
+ * on that word is meaningless.
+ */
+export const isMeleeWield = (w?: { swingFlag?: number } | null): boolean =>
+  w?.swingFlag !== undefined
+
 const qScratch = new THREE.Quaternion()
 const vScratch = new THREE.Vector3()
 const vPick = new THREE.Vector3()
 const vArc = new THREE.Vector3()
 const vHead = new THREE.Vector3()
-const zAxis = new THREE.Vector3(0, 0, 1)
+
 
 const DEG = 180 / Math.PI
 const f3 = (v: readonly number[], k = 1, d = 3): string =>
@@ -267,6 +288,23 @@ export function mountPose(
    *  and the readout agree with what `apply` just patched. */
   let slot: MeleeSlot = 'carry'
   const editFor = (k: MeleeSlot): Edit => (edits[k] ??= zeroEdit())
+  /** The thing in the pawn's hand, not a parked prop on the ground. */
+  const heldWeapon = (stage: PoseStage): EntityLike | undefined => {
+    const pairs = stage.world.wieldPairs?.()
+    if (pairs) {
+      const pawn = stage.world.entities.get(stage.pawnId)
+      for (const { weapon, pawn: holder } of pairs.values()) {
+        if (holder === pawn) return weapon
+      }
+      return undefined
+    }
+    return [...stage.world.entities.values()].find((e) => e.def.wieldable)
+  }
+  const meleeHeld = (stage: PoseStage | null): EntityLike | undefined => {
+    if (!stage) return undefined
+    const w = heldWeapon(stage)
+    return isMeleeWield(w?.def.wieldable) ? w : undefined
+  }
   /** Record where the current slot's edit was sampled, once. */
   const stamp = (): void => {
     const stage = getStage()
@@ -276,7 +314,8 @@ export function mountPose(
   const edit = (): Edit => editFor(slot)
 
   let target: Target | null = 'weapon'
-  /** Rotate instead of translate — shift, or the mode toggle. */
+  /** Rotate instead of translate — the latch, or Shift. */
+  let turning = false
   let rotating = false
   let dragging = false
   /** Set when this edit will not show without a tick — see the header. */
@@ -366,21 +405,13 @@ export function mountPose(
     }
   }
 
-  /** The arc's own ramp — `SWING_ACROSS`'s, so a dragged finish maps onto that
-   *  constant rather than onto a shape only this tool knows. */
-  const arcRamp = (a: typeof STRIKE_UP, t: number): number => {
-    const x = Math.min(1, Math.max(0, t / a.hitTo))
-    return x * x * (3 - 2 * x)
-  }
-
-  /** Head position at tick `t` of `a`, in WORLD, with the current edit's arc
-   *  adjustment folded in — so the line you see is the line you are dragging. */
+  /** Head position at tick `t` of `a`, in WORLD. `strikePose` already includes
+   *  the live bag, so the line you see is the line you are dragging. */
   const headAt = (
-    a: typeof STRIKE_UP,
+    a: Strike,
     t: number,
     charge: number,
     w: { pos: THREE.Vector3; yaw: THREE.Quaternion },
-    e: Edit | undefined,
     out: THREE.Vector3,
   ): THREE.Vector3 => {
     const p = strikePose(a, t, charge)
@@ -388,14 +419,6 @@ export function mountPose(
       .set(HEAD_POINT[0], HEAD_POINT[1], HEAD_POINT[2])
       .applyQuaternion(qScratch.set(p.rot[0], p.rot[1], p.rot[2], p.rot[3]))
       .add(vScratch.set(p.pos[0], p.pos[1], p.pos[2]))
-    if (e && (e.arcTurn !== 0 || e.arcScale !== 1)) {
-      const k = arcRamp(a, t)
-      const sh = vArc.set(SHOULDER[0], SHOULDER[1], SHOULDER[2])
-      out.sub(sh)
-      if (e.arcScale !== 1) out.multiplyScalar(1 + (e.arcScale - 1) * k)
-      if (e.arcTurn !== 0) out.applyAxisAngle(zAxis, e.arcTurn * k)
-      out.add(sh)
-    }
     return out.applyQuaternion(w.yaw).add(w.pos)
   }
 
@@ -411,21 +434,31 @@ export function mountPose(
    * part the hand is holding rather than a point inside the haft.
    */
   const handleAt = (stage: PoseStage, id: Target, v: THREE.Vector3): boolean => {
-    if (id === 'arcEnd') {
-      // Only while a stroke is the pose on screen: an arc end is meaningless
+    if (id === 'arcEnd' || id === 'arcWind' || id === 'arcHit' || id === 'arcMid' || id === 'arcStart') {
+      // Only while a stroke is the pose on screen: an arc handle is meaningless
       // standing still, and a handle floating in space with nothing to do is
       // worse than no handle.
-      const a = strikeOfSlot(slot)
+      const flags = meleeHeld(stage)?.animFlags ?? 0
+      const a = strikeOfSlot(slot, flags)
       const w = wielder(stage)
       if (!a || !w) return false
-      headAt(a, a.hitTo, chargeNow(stage), w, edits[slot], v)
+      // The down clip has no wind-up and no overlay — those handles would
+      // dress the opener while you are looking at the fall.
+      if ((id === 'arcWind' || id === 'arcStart') && a === STRIKE_DOWN) return false
+      const t =
+        id === 'arcStart' ? 0
+        : id === 'arcEnd' ? a.hitTo
+        : id === 'arcHit' ? a.hitFrom
+        : id === 'arcMid' ? Math.round((a.hitFrom + a.hitTo) / 2)
+        : Math.max(1, Math.round((a.windTicks ?? a.hitFrom) / 2))
+      headAt(a, t, chargeNow(stage), w, v)
       return true
     }
     if (id === 'weapon') {
-      const w = [...stage.world.entities.values()].find((e) => e.def.wieldable)
+      const w = meleeHeld(stage)
       const rec = w && stage.world.bodies.get(w.partIds.values().next().value!)
       if (!rec || !w) return false
-      const g = (w.def.wieldable as { grip?: number[] }).grip ?? [0, 0, 0]
+      const g = w.def.wieldable?.grip ?? [0, 0, 0]
       v.set(g[0]!, g[1]!, g[2]!)
         .applyQuaternion(qScratch.set(rec.currRot[0]!, rec.currRot[1]!, rec.currRot[2]!, rec.currRot[3]!))
         .add(vScratch.set(rec.currPos[0]!, rec.currPos[1]!, rec.currPos[2]!))
@@ -438,12 +471,24 @@ export function mountPose(
     return true
   }
 
-  const HANDLES: readonly Target[] = ['weapon', 'elbow', 'arcEnd', ...BONES]
+  const ghost = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.OctahedronGeometry(MARK_HOVER)),
+    MAT.idle,
+  )
+  ghost.renderOrder = 998
+  ghost.visible = false
+  scene.add(ghost)
+
+  const HANDLES: readonly Target[] = ['weapon', 'elbow', 'arcStart', 'arcWind', 'arcHit', 'arcMid', 'arcEnd', ...BONES]
+
+const overlayOf = (_k: MeleeSlot): OverlayKey[] => AXE_TUNE.overlayUp
+
+const GRIP_WRIST_MAX_DEG = (2.4 * 180) / Math.PI
+const HAND_REST = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2)
 
   /** What the running stroke was released at, for plotting its arc. */
   const chargeNow = (stage: PoseStage): number => {
-    const w = [...stage.world.entities.values()].find((e) => e.def.wieldable)
-    const c = w?.state?.charged
+    const c = meleeHeld(stage)?.state?.charged
     return typeof c === 'number' ? c : 0
   }
 
@@ -454,7 +499,7 @@ export function mountPose(
   const pickAt = (cx: number, cy: number): Target | null => {
     const cam = getCamera()
     const stage = getStage()
-    if (!stage || !cam) return null
+    if (!stage || !cam || !meleeHeld(stage)) return null
     const r = canvas.getBoundingClientRect()
     let best: Target | null = null
     let bestD = PICK_PX
@@ -473,6 +518,11 @@ export function mountPose(
     return best
   }
 
+  const board = mountBoard(() => {
+    stamp()
+    onEdit(true)
+  })
+
   // --- The block that goes back to the code. ---------------------------------
   /**
    * EVERY slot that was touched, in one block — because a pose session is
@@ -489,6 +539,13 @@ export function mountPose(
   const emit = (): string => {
     const L: string[] = ['AXE POSE EDIT   [SIM — re-stamp CONTENT]']
     let any = false
+    const knobs = board.emit()
+    if (knobs.length) {
+      any = true
+      L.push('')
+      L.push('── CONSTANTS  (paste these; they are the folded values, not a snapshot)')
+      L.push(...knobs)
+    }
     for (const k of SLOTS) {
       const e = edits[k]
       if (!e || isZero(e)) continue
@@ -501,10 +558,6 @@ export function mountPose(
         L.push(`  axe turned   ${f3(e.dr, DEG, 1)} deg about the GRIP  (the hand does not move)`)
       if (Math.abs(e.leadSwivel) > 1e-4)
         L.push(`  leadSwivel   0 -> ${e.leadSwivel.toFixed(3)}   (WieldSpec.leadSwivel)`)
-      if (Math.abs(e.arcTurn) > 1e-4)
-        L.push(`  SWING_ACROSS += ${e.arcTurn.toFixed(3)} rad   (where the stroke finishes)`)
-      if (Math.abs(e.arcScale - 1) > 1e-4)
-        L.push(`  arc reach    x${e.arcScale.toFixed(3)}   (scale the head's distance from SHOULDER)`)
       const bones = Object.entries(e.bones).filter(
         ([, d]) => Math.abs(d.x) + Math.abs(d.y) + Math.abs(d.z) > 1e-4,
       )
@@ -515,6 +568,8 @@ export function mountPose(
         L.push('  }')
       }
     }
+    if (askedReach > paidReach + 0.005)
+      L.push(`  // asked ${askedReach.toFixed(3)} m from shoulder; arm pays ${paidReach.toFixed(3)} (ARM_TO_WRIST ${ARM_TO_WRIST})`)
     if (!any) L.push('  (nothing dragged)')
     return L.join('\n')
   }
@@ -524,17 +579,28 @@ export function mountPose(
     fill(copyNote, 'copied — paste it back')
     setTimeout(() => fill(copyNote, HINT), COPY_FLASH_MS)
   })
-  const reset = button('reset all', () => {
+  const clearSession = (): void => {
     for (const k of SLOTS) {
       delete edits[k]
       delete sampledAt[k]
       for (const b of Object.keys(POSE_TRIM[k])) delete POSE_TRIM[k][b]
     }
+  }
+  const reset = button('reset all', () => {
+    clearSession()
+    board.reset()
     onEdit(true)
   })
 
-  const HINT = 'click a handle · drag · shift+drag turns · shift+wheel rolls · ctrl = fine'
+  const HINT = 'drag moves (arm pulls the pin) · Turn rotates · shift+wheel rolls · ctrl = fine'
   fill(copyNote, HINT)
+  const turnBtn = button(
+    'turn',
+    (on) => {
+      turning = on
+    },
+    { toggle: true, title: 'Rotate the weapon or bone instead of moving it (Shift also works)' },
+  )
 
   const targetPick = pick('target', (v) => {
     target = v as Target
@@ -543,16 +609,64 @@ export function mountPose(
   targetPick.set([
     { value: 'weapon', label: 'weapon (the pin)' },
     { value: 'elbow', label: 'elbow (leadSwivel)' },
+    { value: 'arcStart', label: 'arc · opening' },
+    { value: 'arcWind', label: 'arc · wind-up' },
+    { value: 'arcHit', label: 'arc · hitFrom' },
+    { value: 'arcMid', label: 'arc · mid' },
+    { value: 'arcEnd', label: 'arc · finish' },
     ...BONES.map((b) => ({ value: b, label: b })),
   ])
 
   const describe = (t: Target | null): string =>
     t === null ? 'nothing selected — click a handle' :
-    t === 'weapon' ? 'moves the grip; the arm follows. Render-only — paste back.'
-    : t === 'arcEnd' ? 'where the stroke ENDS — drag sideways to turn it, up/down to reach further.'
+    t === 'weapon' ? 'moves the grip. On a stroke this writes an overlay key; on a hold it is a still.'
+    : t === 'arcEnd' ? 'where the stroke ENDS — drag sideways to turn SWING_ACROSS.'
+    : t === 'arcStart' ? 'the OPENING (t=0) — drag writes an overlay key. This is the join with the carry.'
+    : t === 'arcWind' ? 'the WIND-UP peak — drag to author windPull.'
+    : t === 'arcHit' ? 'live-window OPEN — drag writes an overlay key at hitFrom.'
+    : t === 'arcMid' ? 'mid-stroke — drag writes an overlay key.'
     : t === 'elbow' ? 'drag sideways: swings the elbow around the shoulder→wrist line. Live.'
-    : 'drag turns this bone, added over the clip. Settles over a few TICKS — see the header.'
+    : LEAD_BONES.has(t) ? 'pulls the pin — the arm follows. Turn rotates this bone on top of the IK.'
+    : 'drag turns this bone, added over the clip. Settles over a few TICKS.'
   fill(modeTag, describe(target))
+
+  const stroking = (): boolean =>
+    slot === 'strike' && ((meleeHeld(getStage())?.animFlags ?? 0) & MeleeFlags.DOWN) === 0
+  const overlayTick = (): number => {
+    const a = strikeOfSlot(slot, meleeHeld(getStage())?.animFlags ?? 0)
+    const tState = meleeHeld(getStage())?.state?.t
+    return typeof tState === 'number' && tState >= 0 ? tState : (a?.hitFrom ?? 0)
+  }
+  const nudgePin = (d: THREE.Vector3): void => {
+    if (stroking()) {
+      const tKey = overlayTick()
+      const keys = overlayOf(slot)
+      const cur = keys.find((k) => Math.abs(k.t - tKey) < 0.5)
+      upsertOverlay(keys, tKey, {
+        dp: [(cur?.dp[0] ?? 0) + d.x, (cur?.dp[1] ?? 0) + d.y, (cur?.dp[2] ?? 0) + d.z],
+      })
+    } else {
+      const e = edit()
+      e.dp[0] += d.x
+      e.dp[1] += d.y
+      e.dp[2] += d.z
+    }
+  }
+  const turnWeapon = (dPitch: number, dYaw: number, dRoll = 0): void => {
+    if (stroking()) {
+      const tKey = overlayTick()
+      const keys = overlayOf(slot)
+      const cur = keys.find((k) => Math.abs(k.t - tKey) < 0.5)
+      upsertOverlay(keys, tKey, {
+        dr: [(cur?.dr[0] ?? 0) + dPitch, (cur?.dr[1] ?? 0) + dYaw, (cur?.dr[2] ?? 0) + dRoll],
+      })
+    } else {
+      const e = edit()
+      e.dr[0] += dPitch
+      e.dr[1] += dYaw
+      e.dr[2] += dRoll
+    }
+  }
 
   // --- Dragging. -------------------------------------------------------------
   /**
@@ -570,8 +684,12 @@ export function mountPose(
     targetPick.value = hit
     fill(modeTag, describe(target))
     dragging = true
-    rotating = e.shiftKey
+    rotating = e.shiftKey || turning
     last = { x: e.clientX, y: e.clientY }
+    if (handleAt(getStage()!, hit, ghost.position)) {
+      ghost.visible = true
+      if (ghost.parent !== scene) scene.add(ghost)
+    }
     canvas.setPointerCapture(e.pointerId)
     e.preventDefault()
     e.stopPropagation()
@@ -590,6 +708,7 @@ export function mountPose(
     if (!dragging) return
     dragging = false
     last = null
+    ghost.visible = false
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId)
   }
   const onMove = (e: PointerEvent): void => {
@@ -600,11 +719,22 @@ export function mountPose(
       return
     }
     const fine = e.ctrlKey ? FINE : 1
+    rotating = e.shiftKey || turning
     const dx = (e.clientX - last.x) * fine
     const dy = (e.clientY - last.y) * fine
     last = { x: e.clientX, y: e.clientY }
     const cam = getCamera()
     if (!cam || !target) return
+
+    const yawDelta = (): THREE.Vector3 => {
+      const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0)
+      const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1)
+      const k = (depth * DRAG_GAIN) / canvas.clientHeight
+      const d = right.multiplyScalar(dx * k).add(up.multiplyScalar(-dy * k))
+      const w = getStage() && wielder(getStage()!)
+      if (w) d.applyQuaternion(w.yaw.clone().invert())
+      return d
+    }
 
     if (target === 'elbow') {
       // One scalar, so one axis of the drag. Horizontal, because the elbow
@@ -612,38 +742,49 @@ export function mountPose(
       // no label.
       edit().leadSwivel += dx * ROT_PER_PX * 2
     } else if (target === 'arcEnd') {
-      // Horizontal drag TURNS the finish about the arm root; vertical SCALES
-      // how far out it reaches. Two axes for the two things a stroke's end
-      // actually is — which way it goes and how far — rather than a free
-      // point, because a free point has no constant behind it.
-      const e = edit()
-      e.arcTurn += dx * ROT_PER_PX
-      e.arcScale = Math.max(0.4, Math.min(1.8, e.arcScale - dy * 0.002))
-    } else if (target === 'weapon') {
-      if (rotating) {
-        // Screen axes → the two turns you can see: horizontal drag yaws, and
-        // vertical drag pitches. Roll is the third and is reachable by orbiting
-        // ninety degrees, which is cheaper than a third modifier.
-        edit().dr[1] += dx * ROT_PER_PX
-        edit().dr[0] += dy * ROT_PER_PX
-      } else {
-        // Screen plane → world, using the camera's OWN basis so the axe tracks
-        // the cursor from wherever you are standing. Scaled by depth so the
-        // gain is the same near and far.
-        const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0)
-        const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1)
-        const k = (depth * DRAG_GAIN) / canvas.clientHeight
-        const d = right.multiplyScalar(dx * k).add(up.multiplyScalar(-dy * k))
-        const e = edit()
-        e.dp[0] += d.x
-        e.dp[1] += d.y
-        e.dp[2] += d.z
+      // Horizontal drag TURNS the finish about the arm root — that IS
+      // SWING_ACROSS, so write the constant, not a parallel delta.
+      AXE_TUNE.swingAcross = Math.max(0, Math.min(1.4, AXE_TUNE.swingAcross + dx * ROT_PER_PX))
+    } else if (target === 'arcWind') {
+      const a = strikeOfSlot(slot, meleeHeld(getStage())?.animFlags ?? 0)
+      // The down clip has no wind-up — dragging it would re-author the chop.
+      if (a && a !== STRIKE_DOWN) {
+        const d = yawDelta()
+        a.windPull[0] += d.x
+        a.windPull[1] += d.y
+        a.windPull[2] += d.z
       }
+    } else if (target === 'arcHit' || target === 'arcMid' || target === 'arcStart') {
+      const a = strikeOfSlot(slot, meleeHeld(getStage())?.animFlags ?? 0)
+      if (a && a !== STRIKE_DOWN) {
+        const tKey =
+          target === 'arcStart' ? 0
+          : target === 'arcHit' ? a.hitFrom
+          : Math.round((a.hitFrom + a.hitTo) / 2)
+        const keys = overlayOf(slot)
+        const cur = keys.find((k) => Math.abs(k.t - tKey) < 0.5)
+        const d = yawDelta()
+        upsertOverlay(keys, tKey, {
+          dp: [
+            (cur?.dp[0] ?? 0) + d.x,
+            (cur?.dp[1] ?? 0) + d.y,
+            (cur?.dp[2] ?? 0) + d.z,
+          ],
+        })
+      }
+    } else if (target === 'weapon' || (LEAD_BONES.has(target) && !rotating)) {
+      // Pulling the weapon OR the lead arm is the same job: the pin moves and
+      // the IK follows. Bone rotation (Turn) is the other job — folding the
+      // limb on top of that reach. A lead-arm drag that only rotated is why
+      // the one-tap pose could bend but not extend.
+      if (rotating) turnWeapon(dy * ROT_PER_PX, dx * ROT_PER_PX)
+      else nudgePin(yawDelta())
     } else {
       const b = (edit().bones[target] ??= { x: 0, y: 0, z: 0 })
       b.y += dx * ROT_PER_PX
       b.x += dy * ROT_PER_PX
-      needsTick = true
+      // Lead-arm trim is applied after IK every draw, so it is live paused.
+      needsTick = !LEAD_BONES.has(target)
     }
     // Stamp the sample point HERE — at the drag, where the slot is certainly
     // the one being edited. Doing it from `refresh` meant the stamp landed on
@@ -670,11 +811,11 @@ export function mountPose(
   const onWheel = (e: WheelEvent): void => {
     if (!e.shiftKey || target === null || target === 'elbow') return
     const step = Math.sign(e.deltaY) * ROLL_PER_NOTCH * (e.ctrlKey ? FINE : 1)
-    if (target === 'weapon') edit().dr[2] += step
+    if (target === 'weapon') turnWeapon(0, 0, step)
     else {
       const b = (edit().bones[target] ??= { x: 0, y: 0, z: 0 })
       b.z += step
-      needsTick = true
+      needsTick = !LEAD_BONES.has(target)
     }
     stamp()
     onEdit(needsTick)
@@ -696,30 +837,22 @@ export function mountPose(
   const vPos = new THREE.Vector3()
 
   /**
-   * The last patch written, and the value it was written over.
+   * Drawn pose comes from `axeLocal` every frame (the same function the sim
+   * pin uses), so a swept constant is the picture without a re-seek. Reach
+   * meters are the same numbers `axe-swing-pose.test.ts` asserts.
    *
-   * This runs once per FRAME rather than once per tick, because the rig
-   * re-poses on every draw and a paused editor is the whole point — a patch
-   * applied only on a step would do nothing while you were dragging. Applying
-   * a delta to a live value every frame ACCUMULATES, though, so the patch has
-   * to be undone before it is re-applied.
-   *
-   * Undone conditionally: if the transform still reads exactly what was
-   * written, this is the same tick and the old baseline is still the truth. If
-   * it does not, the sim has stepped and written its own, and THAT is the new
-   * baseline. Comparing against what was written (rather than tracking ticks)
-   * is what keeps a scrub, a step and a pause all correct without any of them
-   * being special-cased.
+   * Only while a melee weapon is in the hand (see `isMeleeWield`).
    */
-  let base: { p: number[]; r: number[] } | null = null
-  let wrote: { p: number[]; r: number[] } | null = null
-  const same = (a: number[], b: number[]): boolean =>
-    a.length === b.length && a.every((n, i) => n === b[i])
+  let askedReach = 0
+  let paidReach = 0
+  let handOff = 0
+  let wristDeg = 0
+  let armFrac = 0
 
   const apply = (): void => {
     const stage = getStage()
     if (!stage) return
-    const wielded = [...stage.world.entities.values()].find((e) => e.def.wieldable)
+    const wielded = meleeHeld(stage)
     if (!wielded?.def.wieldable) return
     // The ELBOW rides the def and the BONES ride `POSE_TRIM`, both mutated in
     // place — `keys.ts`'s trick, and safe for the same reason: the studio is
@@ -745,82 +878,92 @@ export function mountPose(
     for (const [b, d] of Object.entries(e?.bones ?? {})) trim[b] = { x: d.x, y: d.y, z: d.z }
 
     const rec = stage.world.bodies.get(wielded.partIds.values().next().value!)
-    if (!rec) return
+    const w = wielder(stage)
+    if (!rec || !w) return
 
-    // Undo, or re-baseline — see `base` above.
-    if (base && wrote && same(rec.currPos, wrote.p) && same(rec.currRot, wrote.r)) {
-      rec.currPos.splice(0, rec.currPos.length, ...base.p)
-      rec.currRot.splice(0, rec.currRot.length, ...base.r)
-    }
-    base = { p: [...rec.currPos], r: [...rec.currRot] }
-
-    const moved = e !== undefined && e.dp.some((n) => n !== 0)
-    const turned = e !== undefined && e.dr.some((n) => n !== 0)
-    if (!moved && !turned) {
-      wrote = null
-      return
-    }
-
-    // Remember the depth for the drag gain, before the patch.
-    const cam = getCamera()
-    if (cam) depth = Math.max(0.5, cam.position.distanceTo(vPos.set(rec.currPos[0]!, rec.currPos[1]!, rec.currPos[2]!)))
-
-    q.set(rec.currRot[0]!, rec.currRot[1]!, rec.currRot[2]!, rec.currRot[3]!)
-    if (turned) {
-      // ABOUT THE GRIP, not the origin: turning a weapon about its own origin
-      // drags the grip out of the fist and makes the arm chase it, which is the
-      // one failure `entity.ts` has already paid for twice. The grip point is
-      // the weapon's own, so the hand stays and only the axe turns.
-      const g = (wielded.def.wieldable as { grip?: number[] }).grip ?? [0, 0, 0]
-      vGrip.set(g[0]!, g[1]!, g[2]!).applyQuaternion(q)
-      dq.setFromEuler(eul.set(e!.dr[0], e!.dr[1], e!.dr[2], 'YXZ'))
-      const palm = vPos.set(rec.currPos[0]!, rec.currPos[1]!, rec.currPos[2]!).add(vGrip)
-      q.premultiply(dq)
-      vGrip.set(g[0]!, g[1]!, g[2]!).applyQuaternion(q)
-      rec.currPos[0] = palm.x - vGrip.x
-      rec.currPos[1] = palm.y - vGrip.y
-      rec.currPos[2] = palm.z - vGrip.z
-      rec.currRot[0] = q.x
-      rec.currRot[1] = q.y
-      rec.currRot[2] = q.z
-      rec.currRot[3] = q.w
-    }
-    // THE ARC ADJUSTMENT, on the drawn weapon, on `SWING_ACROSS`'s own ramp —
-    // so what you see while dragging is what the constant would do.
-    const a = strikeOfSlot(slot)
-    const tNow = typeof wielded.state?.t === 'number' ? wielded.state.t : -1
-    if (a && e && tNow >= 0 && (e.arcTurn !== 0 || e.arcScale !== 1)) {
-      const w = wielder(stage)
-      if (w) {
-        const k = arcRamp(a, tNow)
-        const shoulderW = vArc
-          .set(SHOULDER[0], SHOULDER[1], SHOULDER[2])
-          .applyQuaternion(w.yaw)
-          .add(w.pos)
-        const axis = vHead.set(0, 0, 1).applyQuaternion(w.yaw)
-        vPos.set(rec.currPos[0]!, rec.currPos[1]!, rec.currPos[2]!).sub(shoulderW)
-        if (e.arcScale !== 1) vPos.multiplyScalar(1 + (e.arcScale - 1) * k)
-        if (e.arcTurn !== 0) {
-          vPos.applyAxisAngle(axis, e.arcTurn * k)
-          q.set(rec.currRot[0]!, rec.currRot[1]!, rec.currRot[2]!, rec.currRot[3]!)
-          q.premultiply(dq.setFromAxisAngle(axis, e.arcTurn * k))
-          rec.currRot[0] = q.x
-          rec.currRot[1] = q.y
-          rec.currRot[2] = q.z
-          rec.currRot[3] = q.w
-        }
-        vPos.add(shoulderW)
-        rec.currPos[0] = vPos.x
-        rec.currPos[1] = vPos.y
-        rec.currPos[2] = vPos.z
+    const st = wielded.state
+    const local = axeLocal({
+      t: typeof st?.t === 'number' ? st.t : -1,
+      charged: typeof st?.charged === 'number' ? st.charged : 0,
+      charge: typeof st?.charge === 'number' ? st.charge : 0,
+      lagPitch: typeof st?.lagPitch === 'number' ? st.lagPitch : 0,
+      lagRoll: typeof st?.lagRoll === 'number' ? st.lagRoll : 0,
+      readyW: typeof st?.readyW === 'number' ? st.readyW : 0,
+      down: st?.down === true || (flags & MeleeFlags.DOWN) !== 0,
+    })
+    // A hold-drag is still a still: apply the session's dp/dr on top of the
+    // live bag. A stroke writes overlay keys instead, which axeLocal already
+    // includes.
+    if (e && slot !== 'strike') {
+      local.pos = [local.pos[0] + e.dp[0], local.pos[1] + e.dp[1], local.pos[2] + e.dp[2]]
+      if (e.dr.some((n) => Math.abs(n) > 1e-8)) {
+        const g = wielded.def.wieldable.grip ?? [0, 0, 0]
+        q.set(local.rot[0], local.rot[1], local.rot[2], local.rot[3])
+        vGrip.set(g[0]!, g[1]!, g[2]!).applyQuaternion(q)
+        dq.setFromEuler(eul.set(e.dr[0], e.dr[1], e.dr[2], 'YXZ'))
+        const palm = vPos.set(local.pos[0], local.pos[1], local.pos[2]).add(vGrip)
+        q.premultiply(dq)
+        vGrip.set(g[0]!, g[1]!, g[2]!).applyQuaternion(q)
+        local.pos = [palm.x - vGrip.x, palm.y - vGrip.y, palm.z - vGrip.z]
+        local.rot = [q.x, q.y, q.z, q.w]
       }
     }
-    if (moved) {
-      rec.currPos[0] = rec.currPos[0]! + e!.dp[0]
-      rec.currPos[1] = rec.currPos[1]! + e!.dp[1]
-      rec.currPos[2] = rec.currPos[2]! + e!.dp[2]
+    // Clamp the PALM, not the pin origin. The origin sits 0.26 m down the
+    // haft from the hand; capping it against ARM_TO_WRIST either refused
+    // reach the arm still had or allowed a hand the IK cannot pay.
+    const g = wielded.def.wieldable.grip ?? [0, 0, 0]
+    q.set(local.rot[0], local.rot[1], local.rot[2], local.rot[3])
+    vGrip.set(g[0]!, g[1]!, g[2]!).applyQuaternion(q)
+    vPos.set(local.pos[0], local.pos[1], local.pos[2]).add(vGrip)
+    const from = [vPos.x - SHOULDER[0], vPos.y - SHOULDER[1], vPos.z - SHOULDER[2]]
+    const len = Math.hypot(from[0], from[1], from[2])
+    askedReach = len
+    if (len > ARM_TO_WRIST && len > 1e-6) {
+      const s = ARM_TO_WRIST / len
+      vPos.set(SHOULDER[0] + from[0] * s, SHOULDER[1] + from[1] * s, SHOULDER[2] + from[2] * s)
+      local.pos = [vPos.x - vGrip.x, vPos.y - vGrip.y, vPos.z - vGrip.z]
+      paidReach = ARM_TO_WRIST
+    } else {
+      paidReach = len
     }
-    wrote = { p: [...rec.currPos], r: [...rec.currRot] }
+
+    vPos.set(local.pos[0], local.pos[1], local.pos[2]).applyQuaternion(w.yaw).add(w.pos)
+    q.set(w.yaw.x, w.yaw.y, w.yaw.z, w.yaw.w).multiply(
+      dq.set(local.rot[0], local.rot[1], local.rot[2], local.rot[3]),
+    )
+    rec.currPos[0] = vPos.x
+    rec.currPos[1] = vPos.y
+    rec.currPos[2] = vPos.z
+    rec.currRot[0] = q.x
+    rec.currRot[1] = q.y
+    rec.currRot[2] = q.z
+    rec.currRot[3] = q.w
+
+    const cam = getCamera()
+    if (cam) depth = Math.max(0.5, cam.position.distanceTo(vPos))
+
+    const bones = stage.rig.boneWorldOf(stage.pawnId)
+    if (bones) {
+      const hand = bones.get('handR')
+      const sh = bones.get('armR')
+      const fore = bones.get('foreArmR')
+      const g = wielded.def.wieldable.grip ?? [0, 0, 0]
+      vGrip.set(g[0]!, g[1]!, g[2]!).applyQuaternion(q).add(vPos)
+      if (hand) {
+        vHead.setFromMatrixPosition(hand)
+        handOff = vHead.distanceTo(vGrip)
+      }
+      if (sh && hand) {
+        vArc.setFromMatrixPosition(sh)
+        vHead.setFromMatrixPosition(hand)
+        armFrac = vArc.distanceTo(vHead) / ARM_TO_WRIST
+      }
+      if (fore && hand) {
+        const fq = new THREE.Quaternion().setFromRotationMatrix(fore).multiply(HAND_REST)
+        const hq = new THREE.Quaternion().setFromRotationMatrix(hand)
+        wristDeg = (fq.angleTo(hq) * 180) / Math.PI
+      }
+    }
   }
 
   /**
@@ -837,22 +980,53 @@ export function mountPose(
    * replicated flags, which is the half that has to agree with the pose lane.
    */
   const poseName = (stage: PoseStage, tick: number): string => {
-    const w = [...stage.world.entities.values()].find((e) => e.def.wieldable)
-    const st = w?.state
+    const st = meleeHeld(stage)?.state
     if (!st) return `tick ${tick}`
     const t = typeof st.t === 'number' ? st.t : -1
     const charge = typeof st.charge === 'number' ? st.charge : 0
     const charged = typeof st.charged === 'number' ? st.charged : 0
-    const ready = typeof st.readyW === 'number' ? st.readyW : 0
-    const down = st.down === true
-    if (t >= 0) return `${down ? 'CHOP' : 'STRIKE'} t=${t}${charged > 0.01 ? ` charged ${charged.toFixed(2)}` : ''} (tick ${tick})`
+    if (t >= 0) {
+      const down = st.down === true
+      return `${down ? 'DOWN' : 'STRIKE'} t=${t}${charged > 0.01 ? ` charged ${charged.toFixed(2)}` : ''} (tick ${tick})`
+    }
+    const readyW = typeof st.readyW === 'number' ? st.readyW : 0
+    if (readyW > 0.5) return `GUARD ${readyW.toFixed(2)} (tick ${tick})`
     if (charge > 0.01) return `CHARGE ${charge.toFixed(2)} held (tick ${tick})`
-    if (ready > 0.5) return `GUARD (tick ${tick})`
     return `CARRY (tick ${tick})`
   }
 
+  const meleeBox = el(
+    'div',
+    {},
+    targetPick.node,
+    modeTag,
+    out.node,
+    el('div', { class: 'row' }, turnBtn.node, copy.node, reset.node),
+    copyNote,
+    board.node,
+  )
+  const idleHint = el('div', {
+    class: 'hint',
+    text: "Pose is the axe's. This scenario leaves the streamed pin alone — pick `axe swing` to edit.",
+  })
+  meleeBox.style.display = 'none'
+
+  const hideMeleeUi = (): void => {
+    meleeBox.style.display = 'none'
+    idleHint.style.display = ''
+    for (const id of HANDLES) markOf(id).visible = false
+    ghost.visible = false
+    arcAll.visible = false
+    arcLive.visible = false
+  }
   const refresh = (): void => {
     const stage = getStage()
+    if (!stage || !meleeHeld(stage)) {
+      hideMeleeUi()
+      return
+    }
+    meleeBox.style.display = ''
+    idleHint.style.display = 'none'
     const e = edits[slot]
     const touched = SLOTS.filter((k) => edits[k] && !isZero(edits[k]!))
     const fields: Field[] = [
@@ -863,35 +1037,39 @@ export function mountPose(
       { label: 'grip Δ', value: f3(e?.dp ?? [0, 0, 0]) },
       { label: 'turn Δ°', value: f3(e?.dr ?? [0, 0, 0], DEG, 1) },
       { label: 'swivel', value: (e?.leadSwivel ?? 0).toFixed(3) },
-      { label: 'arc °/×', value: `${(((e?.arcTurn ?? 0) * 180) / Math.PI).toFixed(1)} / ${(e?.arcScale ?? 1).toFixed(2)}` },
+      { label: 'reach m', value: `${paidReach.toFixed(3)}${askedReach > paidReach + 0.005 ? ` (asked ${askedReach.toFixed(3)})` : ''}`, warn: askedReach > paidReach + 0.005 },
+      { label: 'arm', value: armFrac.toFixed(2), warn: armFrac > 0.97 },
+      { label: 'off-haft', value: `${handOff.toFixed(3)} m`, warn: handOff > 0.16 },
+      { label: 'wrist °', value: wristDeg.toFixed(0), warn: wristDeg > GRIP_WRIST_MAX_DEG - 1 },
+      { label: 'across', value: AXE_TUNE.swingAcross.toFixed(3) },
       // …and which OTHER poses are carrying edits, so a session that spans
       // several never loses track of what is already in the block.
       { label: 'edited', value: touched.length ? touched.join(' ') : '—' },
     ]
     out.draw(fields)
+    board.refresh(slot, (meleeHeld(stage)?.animFlags ?? 0) & MeleeFlags.DOWN ? true : false)
     // Every marker, every frame: bones move, so a handle that did not follow
     // would point at where the elbow WAS. Re-parented if something took them —
     // a scenario change rebuilds the stage into this same scene, and a marker
     // that silently vanished would read as a broken tool rather than a lost
     // child.
     // The arc, when a stroke is the pose on screen.
-    const arcA = strikeOfSlot(slot)
+    const arcA = strikeOfSlot(slot, meleeHeld(stage)?.animFlags ?? 0)
     const w = stage && wielder(stage)
     const showArc = arcA !== null && !!w && !!stage
     arcAll.visible = showArc
     arcLive.visible = showArc
     if (showArc && arcA && w) {
       const charge = chargeNow(stage)
-      const e = edits[slot]
       const pa = arcAll.geometry.attributes.position as THREE.BufferAttribute
       const pl = arcLive.geometry.attributes.position as THREE.BufferAttribute
       for (let i = 0; i < ARC_STEPS; i++) {
         const f = i / (ARC_STEPS - 1)
-        headAt(arcA, f * arcA.ticks, charge, w, e, vHead)
+        headAt(arcA, f * arcA.ticks, charge, w, vHead)
         pa.setXYZ(i, vHead.x, vHead.y, vHead.z)
         // …and the live window stretched over its own span, so the bright line
         // is exactly the ticks that can cut.
-        headAt(arcA, arcA.hitFrom + f * (arcA.hitTo - arcA.hitFrom), charge, w, e, vHead)
+        headAt(arcA, arcA.hitFrom + f * (arcA.hitTo - arcA.hitFrom), charge, w, vHead)
         pl.setXYZ(i, vHead.x, vHead.y, vHead.z)
       }
       pa.needsUpdate = true
@@ -908,14 +1086,6 @@ export function mountPose(
     }
   }
 
-  const node = el(
-    'div',
-    {},
-    targetPick.node,
-    modeTag,
-    out.node,
-    el('div', { class: 'row' }, copy.node, reset.node),
-    copyNote,
-  )
-  return { node, edits, editFor, apply, refresh }
+  const node = el('div', {}, meleeBox, idleHint)
+  return { node, edits, editFor, apply, refresh, clearSession }
 }

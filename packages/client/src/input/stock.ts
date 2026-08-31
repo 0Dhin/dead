@@ -28,17 +28,17 @@ import { PAD } from './pad-layout'
  * panel, the camera. Everything else belongs to exactly one mode, which is
  * what lets RT be the trigger on foot and the accelerator in a car.
  */
-const ANY = ['gameplay', 'vehicle', 'menu', 'build'] as const
+const ANY = ['gameplay', 'vehicle', 'menu'] as const
 /**
- * On foot, in either the playing or the building mode — the pawn's own verbs,
- * which a dev placing crates still wants. `vehicle` is EXCLUSIVE (actions.ts),
- * so none of these are read while driving: that is what frees their inputs for
- * the driving set below.
+ * On foot — the pawn's own verbs. `vehicle` is EXCLUSIVE (actions.ts), so none
+ * of these are read while driving: that is what frees their inputs for the
+ * driving set below.
+ *
+ * It used to read `['gameplay', 'build']`, with a second constant beside it for
+ * the handful of verbs the build mode took back. There is no build mode
+ * (ADR 0076), so the split collapsed: on foot is on foot.
  */
-const FOOT = ['gameplay', 'build'] as const
-/** On foot and PLAYING — the verbs the build mode takes back for itself. Only
- *  the digit row, which is the one thing both modes want. */
-const ITEMS = ['gameplay'] as const
+const FOOT = ['gameplay'] as const
 const DRIVE = ['vehicle'] as const
 
 /** Left stick, by axis index — see `Binding.code` for the ordering. */
@@ -95,8 +95,6 @@ export const STOCK_ACTIONS: readonly ActionSpec[] = [
   { id: 'lights', label: 'Lights', bit: Buttons.LIGHT, contexts: FOOT, mode: 'hold' },
   { id: 'throwItem', label: 'Throw', bit: Buttons.THROW, contexts: FOOT, mode: 'hold' },
   { id: 'emote', label: 'Emote', bit: Buttons.EMOTE, contexts: FOOT, mode: 'hold' },
-  { id: 'flyToggle', label: 'Fly (dev)', bit: Buttons.FLY_TOGGLE, contexts: FOOT, mode: 'hold', fixed: true },
-
   // --- ITEMS (ADR 0021). A slot is the unit, and one verb covers every use of
   //     it: draw it if your hands are empty, put it back if you are holding
   //     it, take it OFF if it is worn. Before this there was no way to choose
@@ -105,13 +103,13 @@ export const STOCK_ACTIONS: readonly ActionSpec[] = [
   //
   //     `slot` is a scalar rather than a bit per slot for the reason `reach`
   //     is one: N slots would cost N bits and still not reach the N+1th.
-  { id: 'slot1', label: 'Slot 1', scalar: { field: 'slot', value: 1 }, contexts: ITEMS, mode: 'tap' },
-  { id: 'slot2', label: 'Slot 2', scalar: { field: 'slot', value: 2 }, contexts: ITEMS, mode: 'tap' },
-  { id: 'slot3', label: 'Slot 3', scalar: { field: 'slot', value: 3 }, contexts: ITEMS, mode: 'tap' },
+  { id: 'slot1', label: 'Slot 1', scalar: { field: 'slot', value: 1 }, contexts: FOOT, mode: 'tap' },
+  { id: 'slot2', label: 'Slot 2', scalar: { field: 'slot', value: 2 }, contexts: FOOT, mode: 'tap' },
+  { id: 'slot3', label: 'Slot 3', scalar: { field: 'slot', value: 3 }, contexts: FOOT, mode: 'tap' },
   // The pad's answer to the same question. It has no row of digits and no
   // button to spare, so it cycles — `-1` asks the wearer to resolve "the next
   // occupied one", which is the only form a single input can take.
-  { id: 'slotNext', label: 'Next item', scalar: { field: 'slot', value: -1 }, contexts: ITEMS, mode: 'tap' },
+  { id: 'slotNext', label: 'Next item', scalar: { field: 'slot', value: -1 }, contexts: FOOT, mode: 'tap' },
   /**
    * Put it down, gently — and HELD, which is the point.
    *
@@ -138,15 +136,16 @@ export const STOCK_ACTIONS: readonly ActionSpec[] = [
    * once. Tap the verb you use in a fight, hold the one you have to mean.
    *
    * Two other keys were tried first and both were already spoken for, which
-   * is what a scheme this full does to you: `B` is the build mode and `Z` is
+   * is what a scheme this full does to you: `B` was the build mode and `Z` is
    * dead's own camera framing. Neither was caught by reading — `conflicts()`
-   * caught both, once it was made to.
+   * caught both, once it was made to. (`B` is free again since ADR 0076 —
+   * the note stays because the lesson is about `conflicts()`, not about B.)
    *
    * The pad keeps R3 rather than joining the X pair: it has the room, and a
    * stick click is a fine home for a verb you have to mean. The "(hold)" is
    * off the LABEL because the glyph carries it now.
    */
-  { id: 'dropItem', label: 'Drop', bit: Buttons.DROP, contexts: ITEMS, mode: 'longPress', pair: ['reload'] },
+  { id: 'dropItem', label: 'Drop', bit: Buttons.DROP, contexts: FOOT, mode: 'longPress', pair: ['reload'] },
 
   // --- reach: push and pull a held object. A scalar, not a bit, because it
   //     carries a magnitude and a direction that a bit cannot — and the rate
@@ -201,11 +200,6 @@ export const STOCK_ACTIONS: readonly ActionSpec[] = [
   { id: 'tabPrev', label: 'Previous tab', contexts: ['menu'], mode: 'tap' },
   { id: 'tabNext', label: 'Next tab', contexts: ['menu'], mode: 'tap' },
   { id: 'devPanel', label: 'Dev panel', contexts: ANY, mode: 'tap', fixed: true },
-  // Enter/leave the build mode. `fixed` and keyboard-only like the fly toggle:
-  // it is a creative-mode door, not a verb a player rebinds. NOT live while
-  // driving — `build` is exclusive, so pushing it from the driver's seat would
-  // shadow the throttle and leave a moving truck with no controls.
-  { id: 'buildMode', label: 'Build tools (dev)', contexts: ['gameplay', 'build'], mode: 'tap', fixed: true },
 ]
 
 export const STOCK_BINDINGS: BindingTable = {
@@ -236,13 +230,13 @@ export const STOCK_BINDINGS: BindingTable = {
   reload: [{ device: 'key', code: 'KeyR' }, { device: 'pad', code: PAD.X }],
   throwItem: [{ device: 'key', code: 'KeyG' }, { device: 'pad', code: PAD.DRIGHT }],
   emote: [{ device: 'key', code: 'KeyV' }, { device: 'pad', code: PAD.DUP }],
-  flyToggle: [{ device: 'key', code: 'KeyX' }],
   reachIn: [{ device: 'pad', code: PAD.RB }],
   reachOut: [{ device: 'pad', code: PAD.LB }],
 
-  // Items. The digits are the desktop convention for "give me that one" and
-  // they were being spent on the dev tool switcher, which is a creative-mode
-  // affordance a player never touches (it moved to the `build` context).
+  // Items. The digits are the desktop convention for "give me that one". They
+  // were spent on the dev tool switcher until ADR 0021 moved it behind the
+  // build context, and they are unconditionally the items' now that there is
+  // no build mode at all (ADR 0076).
   slot1: [{ device: 'key', code: 'Digit1' }],
   slot2: [{ device: 'key', code: 'Digit2' }],
   slot3: [{ device: 'key', code: 'Digit3' }],
@@ -290,7 +284,6 @@ export const STOCK_BINDINGS: BindingTable = {
   tabPrev: [{ device: 'key', code: 'KeyQ' }, { device: 'pad', code: PAD.LB }],
   tabNext: [{ device: 'key', code: 'KeyE' }, { device: 'pad', code: PAD.RB }],
   devPanel: [{ device: 'key', code: 'Backquote' }],
-  buildMode: [{ device: 'key', code: 'KeyB' }],
 }
 
 /** Specs + defaults together — what `SchizoAppOptions.bindings` takes. */

@@ -118,6 +118,29 @@ so a rolled torso takes it along — measured at 7° of chest roll the head roll
 lean is what turns it into a carry, and both numbers are pinned by
 `axe-swing-pose.test.ts` for that reason.
 
+### Block, and a regular attack from it (2026-08-30)
+
+RMB raises the authored guard still (`GUARD_PALM` / pitch / cross / roll)
+and `Defend` on the off arm. LMB from that still plays `MELEE_DOWN` as a
+regular swing: **the clip plus `blendIn`**, no opposite `windPull`, no
+`leadPitch`, no overlay, no chop pose slot. Same damage and impulse as
+the tap. Charge does not build while blocking — a block is a still, not
+a raise.
+
+What went wrong last time is the record below. The chop was a second
+fully authored attack, posed *below* the clip's opening so a gap needed
+envelopes, and catch-in-guard made a combo that multiplied slots. The
+block still looks the way it did; the attack from it is just the down
+clip walking off that pose.
+
+Damage reduction on a held block is still PLAN (`packages/body/src/damage.ts`).
+This restore is the picture and the follow-up swing.
+
+### The loop is gone (2026-08-30, earlier)
+
+The up → catch-in-guard → chop cycle was cut, then the block came back
+without the combo. What follows is the record of the loop that was cut.
+
 ### Two strikes, and the loop they make (2026-08-29, later still)
 
 The single strike ended HIGH and the guard held the axe HIGH, and once that is
@@ -391,42 +414,13 @@ moved that far. Sweep the roll at the lift AND cock you mean to ship.
   (see `packages/engine/src/entity/def.ts`), and which the studio can drag. What
   is still open is the VALUE — a constant is a floor, and driving it from the
   clip's own twist is the thing that would actually track a cross-body arc.
-- **The studio draws no CYLINDERS after a seek**, which is why the axe has a
-  head and no haft in the one tool built to judge it. Any seek does it — a
-  `?t=N` deep link or a timeline scrub — because a seek is a reset plus a
-  replay that builds a second stage. Boot without `?t=` and step or play, and
-  the haft is there. The game is unaffected: `@schizo/stage`, whose seeded
-  `Math.random` is entangled in this, is studio- and test-only.
-
-  Narrowed a long way and not solved. Ruled OUT, each verified on the broken
-  page: pool visibility (`used > hidden` is true), instance matrices and scales
-  (correct, and the shadow pass draws the haft from them), the fade buffer (all
-  1s, and forcing every upload changes nothing), per-instance colour, frustum
-  culling (off), geometry validity, and object identity. The ONE thing that
-  fixes it is assigning a freshly-built `makeCelMaterial()` at runtime, after
-  the replay; a fresh *geometry* does not, and neither does
-  `material.needsUpdate`. So it is a stale compiled pipeline for the cylinder's
-  attribute layout, not identity and not data.
-
-  Why the obvious fix is not in: `makeCelMaterial()` draws from that seeded
-  PRNG, so building one extra material shifts the cosmetic-jitter stream and
-  **moves six golden tests**. Any real fix has to leave the stream alone. The
-  most promising direction is to stop destroying and rebuilding three objects
-  across a reset at all — keep one `Pools` and re-acquire into it — which would
-  also delete the "GL churn storm" `pools.ts` already complains about.
-
-  One thing found on the way and NOT acted on, because acting on it made
-  everything worse. `packages/stage` replaces `Math.random` with a seeded PRNG
-  it reseeds per reset; three builds `uuid` from `Math.random`; so objects
-  created after a reset come out with the same uuid as the ones after the
-  previous reset — measured, the box and cylinder pools both held
-  `d9a8c4b5-…` while having 6 and 3 geometry groups. That is a real latent
-  hazard. But stamping counter-based ids on pool geometry and sharing one cel
-  material across `Pools` instances — the obvious fixes — **broke the render
-  far worse**: the axe head and most of the pawn stopped drawing, and what was
-  left stopped animating. Both were reverted. Whatever three's WebGPU backend
-  is keying, it is not simply "uuid must be unique", and a fix here needs to
-  understand that first rather than guess at it.
+- ~~**The studio draws no CYLINDERS after a seek**~~ DONE (ADR 0075): a full
+  replay reassigns a fresh cel material on the cylinder pool with the native
+  RNG restored around the uuid (so the seeded stream the goldens ride is
+  untouched), and a forward scrub no longer resets at all. The diagnosis that
+  landed the fix is kept in the ADR: instance matrices were correct, the
+  shadow pass drew the haft, `material.needsUpdate` did not, and a new
+  material after the replay did. Re-verify on a `?t=N` deep link of `axe swing`.
 
 ---
 
@@ -902,11 +896,11 @@ Three, and each one was found by measuring rather than by reading the code:
 
 ## 8 — Deliberately not in v1
 
-- **The block.** `Defend` is measured and ready (§1 finding 4), but a held
-  guard has to reduce incoming damage, and the pawn's damage path has no way
-  for a held item to say so. That is a second framework seam in
-  `packages/body/src/damage.ts` and a bigger ADR than the pose window. It is
-  the strongest melee verb there is; it should land second, not first.
+- **Block as damage reduction.** The picture is in (RMB still + attack from
+  it). A held guard still has to reduce incoming damage, and the pawn's
+  damage path has no way for a held item to say so. That is a second
+  framework seam in `packages/body/src/damage.ts` and a bigger ADR than the
+  pose window.
 - **`SwordDash`.** A lunge that closes distance is a movement state
   (`AnimState`), not a weapon behaviour, and it belongs with the moves registry.
 - **The GLB.** The prim build is the thing being judged; a model swap later is

@@ -37,6 +37,7 @@ import {
   type Strike,
   type SwingState,
 } from '../melee'
+import { AXE_TUNE, applyAxeOverlay } from './tune'
 
 /**
  * THE AXE — the first up-close weapon, and the base every one-handed item after
@@ -60,12 +61,13 @@ import {
 // crown, most of its 1.4 kg in the head. The numbers below are the model's, and
 // the sim box is a collision proxy for a dropped or thrown axe, not the shape
 // that cuts — what cuts is HEAD_POINT sweeping an arc.
-const GRIP: V3 = [0, -0.26, 0] // the haft passes through the fist, so the palm centres ON it
+/** Same array as `AXE_TUNE.grip` — the studio slides it and the IK follows. */
+const GRIP: V3 = AXE_TUNE.grip
 /** The head's centre of MASS — what the strike sweeps, and where effects hang.
  *  Forward of the haft line because the head is single-bitted now: the steel is
  *  0.19 forward and 0.09 back, so a point on the haft would drag the sweep
  *  behind the blade that is doing the cutting. */
-const HEAD_POINT: V3 = [0, 0.312, -0.07]
+export const HEAD_POINT: V3 = [0, 0.312, -0.07]
 /**
  * How far off that point the edge still connects.
  *
@@ -78,86 +80,31 @@ const HEAD_POINT: V3 = [0, 0.312, -0.07]
 const EDGE_RADIUS = 0.3
 
 /**
- * THE CARRY — the strike's own first frame, and nothing else.
+ * THE CARRY — frame 0 of the opener, plus a roll and a turn about the arm
+ * root. There is no second authored rest: the first tick of a swing is the
+ * last tick of standing still.
  *
- * This was two authored constants and a live sweep, and both of them existed
- * to work around a clip that was not being asked. `SwordAttack` opens from a
- * rest and closes back onto it, and that rest is a hanging carry: measured, the
- * haft points (0.39, −0.76, −0.52) — down, forward, a little outboard.
- *
- * So there is no carry pose in this file any more. The pin reads frame 0 of the
- * thing it is about to swing, which makes three problems stop existing rather
- * than get solved:
- *
- *  · the first tick of a swing IS the last tick of standing still, so the
- *    handover cannot drift and needs no blend;
- *  · there is no second orientation to keep in step with the first;
- *  · and the pose cannot be "optimised" away from what the animator drew, which
- *    is exactly how the previous carry ended up presenting the axe forward like
- *    a rifle — it hit 5.8° of wrist and looked wrong, because the metric was
- *    never the thing anybody wanted.
- *
- * Read at `REST_REACH`, not the swing's clamp: `melee.REACH_MAX` is short
- * because a swinging chest carries the shoulder away from a target the pin
- * cannot see move, and standing still no chest does.
+ * Read at `REST_REACH`, not the swing's clamp (`REACH_MAX` is short because a
+ * swinging chest carries the shoulder away from a target this pin cannot see
+ * move). The roll is free — the haft is the axis, so it cannot move the head
+ * and is the one DoF that can be solved for the wrist. The turn is the pose
+ * session that asked for the grip 0.161 m lower and 0.144 m further back: the
+ * direction is possible (0.347 rad about the arm root), the drop is not —
+ * that ask is 0.587 m from the shoulder against an arm of 0.580.
  */
-/**
- * …and the one thing added to it: a roll about the haft's own axis.
- *
- * Rolling a hanging axe cannot move its head — the haft is the axis — so this
- * changes which way the blade faces and nothing else about the silhouette. It
- * is therefore the one degree of freedom that can be solved for the WRIST
- * without costing the pose anything, which is the trade the carry it replaces
- * got backwards: that one solved all three axes for the wrist, scored 5.8°,
- * and pointed the axe forward like a rifle.
- *
- * Swept live against the drawn hand (`site/test/axe-swing-pose.test.ts`); the
- * clip's own roll reads 113° mean.
- */
-const CARRY_ROLL_TRIM = -1.9
-
-/**
- * …and where the hanging arm POINTS, from a pose session (docs/studio.md).
- *
- * The ask was the grip 0.161 m lower and 0.144 m further back. Only part of it
- * is possible and the reason is the arm: that position measures **0.587 m from
- * the shoulder against an arm of 0.580**, so it is not a pose the limb has —
- * asking for it would lock the arm straight and take the hand off the haft,
- * which is the failure `axe-swing-pose.test.ts` exists to catch.
- *
- * What IS possible is the DIRECTION, which is a turn about the arm root and
- * therefore free of the reach question entirely: 0.347 rad about the axis
- * between where the grip hung and where it was dragged. That lands the whole
- * of the "further back" — 0.150 m against 0.144 asked.
- *
- * The "lower" is what the arm cannot pay for. `REST_REACH` opened 0.47 → 0.48
- * and stops there, because the ASKED reach and the DRAWN one are not the same
- * number: the drawn chest sits the shoulder somewhere the pin only assumes, so
- * an asked 0.48 measures 0.94 of the limb and an asked 0.485 measures exactly
- * the 0.95 at which `axe-swing-pose.test.ts` calls the elbow locked. That buys
- * 0.058 m of the 0.161 m of drop.
- *
- * The remaining 0.103 m is not tuning that was skipped; it is arm.
- */
-const CARRY_SWING = 0.347
-const CARRY_SWING_AXIS: V3 = [-0.92, -0.238, -0.311]
-
-/** The carry's own orientation, for the survey and the tests. */
-export const carryRot = (): Q4 => restLocal().rot
-
 const restLocal = (reach = REST_REACH): { pos: V3; rot: Q4 } => {
   const a = clipArc(MELEE_SWING.clip, MELEE_SWING.from, GRIP, { reach })
-  const rot = qMul(a.rot, qAxisAngle([0, 1, 0], CARRY_ROLL_TRIM))
+  const rot = qMul(a.rot, qAxisAngle([0, 1, 0], AXE_TUNE.carryRollTrim))
   // Rolling about the haft moves the grip socket off the palm, so the origin
   // moves back to put it where the clip had it.
   const palm = vAdd(a.pos, qRotate(a.rot, GRIP))
   // …then swing the whole thing about the arm root, which is where the hand
-  // hangs rather than how the axe sits in it — see `CARRY_SWING`.
+  // hangs rather than how the axe sits in it.
   return turnAbout(
     { pos: vSub(palm, qRotate(rot, GRIP)), rot },
     SHOULDER,
-    CARRY_SWING_AXIS,
-    CARRY_SWING,
+    AXE_TUNE.carrySwingAxis,
+    AXE_TUNE.carrySwing,
   )
 }
 
@@ -180,82 +127,13 @@ const CARRY_LAG_GAIN = 0.07 // rad per m/s — a sprint is ~6 m/s, so ~24° of t
 const CARRY_LAG_MAX = 0.45
 const CARRY_LAG_EASE = 0.12 // ~90% in 18 ticks: a swing settling, not a snap
 
-/**
- * THE GUARD (RMB) — authored, in the two halves the carry taught.
- *
- * It has been two things already and both were wrong for the same reason. The
- * first was authored for its own sake ("head up, across the centreline, edge
- * turned out") with no relationship to the swings either side of it. The second
- * was the up-stroke's own LAST frame, which made catching the axe there free —
- * and put the guard where a SWING ends, which is high, far forward and reaching,
- * not where a person holds a weapon to cover themselves.
- *
- * There is no clip to take it from: `Defend` is the set's guard and it barely
- * moves the weapon hand at all, because it guards with the off arm. So this is
- * authored — and authored the way the carry is, in two independent halves:
- *
- *  · WHERE THE HAFT POINTS is the readable half and it is not a matter of
- *    taste. A guard covers the body and the face, so the haft crosses them:
- *    up and to the LEFT, head above the shoulder on the off side, with the
- *    fist held in near the chest rather than out at arm's length.
- *  · HOW IT IS ROLLED about that line is the third degree of freedom, it moves
- *    the head not at all, and so it is the one axis free to be swept for the
- *    wrist.
- *
- * It sits deliberately LOWER than the down-stroke's first frame. The gap is the
- * wind-up: pressing LMB lifts the axe from here up and further across before it
- * falls, which is the load a chop needs and the clip has no frames for.
- */
-const GUARD_PALM: V3 = [0.258, 0.285, -0.383] // yaw frame: out, chest height, in close
-/** …and the haft's line from there — up and across to the off side. Stated as
- *  the two rotations that build it so the pitch and the cross can be tuned
- *  separately; `site/test/axe-swing-pose.test.ts` pins where it lands. */
-const GUARD_PITCH = -0.14 // rad about X: the head tips a little FORWARD of vertical
-const GUARD_CROSS = 0.85 // rad about Z: how far across the body the haft lies
-/**
- * Roll about that line — free to be swept, because rolling a haft about its own
- * axis cannot move the head.
- *
- * It is a HALF-TURN and not zero, and the reason is that the guard is the one
- * hold in this weapon authored ABSOLUTELY rather than derived from `clipArc`:
- * no clip in the bank holds an axe up, so this pose is built out of two named
- * angles instead. Everything else inherits `MELEE_ROLL` through the arc and
- * cancels it again through `HAFT_GRIP_ROT`; this pose inherits neither, so a
- * half-turn of `MELEE_ROLL` lands as a half-turn of WRIST here — 180° of ask
- * against a 137.5° cone, i.e. a visibly cranked hand held all through a block.
- * This cancels it exactly (measured: the drawn wrist is unmoved at 34°), and it
- * keeps the blade facing the way the strokes either side of it face, so nothing
- * snaps on the way in or out.
- */
-const GUARD_ROLL = Math.PI
-const READY_ROT: Q4 = qMul(
-  qAxisAngle([0, 0, 1], GUARD_CROSS),
-  qMul(qAxisAngle([1, 0, 0], GUARD_PITCH), qAxisAngle([0, 1, 0], GUARD_ROLL)),
-)
-/** The guard's head position, for the survey and the tests. */
-export const guardHead = (): V3 => {
-  const g = guardLocal()
-  const h = vAdd(g.pos, qRotate(g.rot, HEAD_POINT))
-  return [-h[2]!, h[1]!, h[0]!]
-}
-
-const guardLocal = (): { pos: V3; rot: Q4 } => ({
-  pos: vSub(GUARD_PALM, qRotate(READY_ROT, GRIP)),
-  rot: READY_ROT,
-})
-const READY_EASE = 0.22 // ~90% in 10 ticks: a lift, not a snap
-/** How far up the guard has to be for LMB to mean the CHOP rather than the
- *  opener. Past halfway: the player has committed to the raise. */
-const GUARD_ARMED = 0.5
-
-/** Beat between chains while the button stays down — long enough that holding
+/** Beat between swings while the button stays down — long enough that holding
  *  reads as a rhythm rather than a blur, short enough to feel automatic. */
 const REARM_TICKS = 20
 const DRAW_TICKS = 16 // equip sweep from where it lay (~0.27 s) — an axe is heavier than a pistol
 
 // --- The action namespace (per-def, like every weapon's).
 export const ACTION_SWING = 1
-export const ACTION_CHOP = 3
 /** The swing CONNECTED — the meaty one, and the edge the view's impact plays
  *  on. Separate from the swing itself because a miss and a hit are different
  *  sounds, and a whiff that sounds like a kill is the worst lie a weapon
@@ -263,29 +141,9 @@ export const ACTION_CHOP = 3
 export const ACTION_IMPACT = 2
 
 /**
- * THE TWO STRIKES, and the loop they make.
- *
- * The axe swings UP out of a hanging carry and DOWN out of a raised guard, and
- * each one ends where the other begins. That is not a scheme laid over the
- * clips — it is what the clips already do, and finding it is what made a second
- * strike worth having when a chain of three had just been thrown away:
- *
- *      carry ──LMB──▶ UP ──▶ finishes HIGH ──RMB held──▶ guard
- *        ▲                                                 │
- *        └──────────────── DOWN ◀──────────── LMB ─────────┘
- *
- * The guard is the up-strike's own last frame, so catching the axe there costs
- * no blend at all; the down-strike returns to within 0.01 m of the carry, which
- * is the up-strike's first frame. Both joins are the source's, not ours.
- *
- * What the player is timing is the RMB: hold it before the up-strike lands and
- * the arm stays up for the chop, let it go and the axe falls back to the carry
- * ready to swing up again.
- *
- * Damage against a 100 hp zombie with `HEADSHOT_LETHAL`: the opener takes two
- * body hits, the chop takes one and a half. Impulse against the pawn's
- * `STAGGER_IMPULSE` of 40 — the opener sits just over it and the chop well
- * over, because the chop is what a correctly-timed guard is FOR.
+ * THE OPENER. Charge (hold LMB) fans the same arc from a higher opening.
+ * RMB is a block, not a second authored chop: LMB from the block plays
+ * `STRIKE_DOWN`, which is the down clip plus a blend — no extra envelopes.
  */
 export const STRIKE_UP: Strike = {
   ...MELEE_SWING,
@@ -307,55 +165,56 @@ export const STRIKE_UP: Strike = {
 }
 
 /**
- * …and the chop, whose shaping is all different because it starts from a raised
- * guard rather than a hanging carry.
+ * THE ATTACK FROM THE BLOCK — the down clip, as a regular swing.
  *
- * `blendIn` is longer than the opener's and `windPull` points UP and across,
- * and between them they are the wind-up: the guard holds the axe crossed and
- * about chest-high, the clip's own arc opens higher and further out, and the
- * axe travels up and over before it falls. The clip has no frames for that —
- * it opens at its own high point — so the load is the pin's to supply, and it
- * is the "lift a little further, cock back" a chop needs to read as loaded.
+ * What went wrong last time: the guard sat below the clip's opening, so a
+ * gap needed `windPull` / opposite `leadPitch` / a DOWN overlay / a chop
+ * pose slot, and that stack read as a circular outward flail. This time the
+ * clip is the attack. `blendIn` is the honest walk from the still to the
+ * clip's first frame; wind, lead and overlay stay off.
  */
 export const STRIKE_DOWN: Strike = {
   ...MELEE_DOWN,
-  ticks: 26, // 0.48 s of clip over 0.43 s — near its own pace, which is a fall
-  // The fall is p 0.40…0.70 of the clip: 0.97 m of descent that comes IN 0.27 m
-  // as it drops, so the arc closes toward the body instead of dropping at arm's
-  // length. It lands within 0.03 m of the carry, which is where the loop began.
-  hitFrom: 5,
+  ticks: 26, // ~0.43 s — the clip's own fall, near its pace
+  // Live where the clip is actually falling (p ~0.40…0.70 of the segment),
+  // after `blendIn` has put the pin on the arc.
+  hitFrom: 10,
   hitTo: 21,
-  // Out of a raised guard the load goes UP and BACK — the axe lifts past the
-  // guard and cocks before it falls. Over EIGHT ticks, not the three `hitFrom`
-  // would give: this clip's arc opens already extended, so without a wind-up
-  // that outlasts its approach the chop reads as a punch straight out followed
-  // by a drop.
-  //
-  // The small OUTBOARD component is what keeps it a cock rather than a fold.
-  // Pulled straight back the fist ends 0.12 m from the shoulder — inside the
-  // body, arm at 26% — where over the shoulder it stays at 0.39.
-  // A LIFT, not a cock, and short. The guard holds the axe in at the chest
-  // while the clip's arc opens high and forward, so a long blend across that
-  // gap sends the axe out and around before it falls — measured as the
-  // "circular, outward" motion it read as. Five ticks straight up to the top of
-  // the arc, and then the fall IS the attack.
-  windPull: [0.0, 0.1, 0.0],
-  windTicks: 5,
-  leadPitch: -0.7, // …and DOWN into a falling one
-  blendIn: 5,
-  blendOut: 8, // it lands on the carry, so there is little left to walk
-  damage: 80,
-  impulse: 60, // well over STAGGER_IMPULSE 40: the chop is what timing buys
-  action: ACTION_CHOP,
-  hitKind: 'axe-heavy',
+  windPull: [0, 0, 0],
+  blendIn: 6, // the gap from the guard still to this clip's opening
+  blendOut: 8,
+  damage: 55, // the tap's numbers — a second hitbox, not a heavier one
+  impulse: 45,
+  action: ACTION_SWING,
+  hitKind: 'axe',
 }
 
 /** Which arc is running — one lookup, so nothing has to remember the mapping. */
 const strikeOf = (st: { down: boolean }): Strike => (st.down ? STRIKE_DOWN : STRIKE_UP)
 
+const READY_EASE = 0.22 // ~90% in 10 ticks: a lift, not a snap
+/** Past halfway the player has committed to the block, so LMB means the
+ *  down clip rather than the opener. */
+const GUARD_ARMED = 0.5
+
+const guardRot = (): Q4 =>
+  qMul(
+    qAxisAngle([0, 0, 1], AXE_TUNE.guardCross),
+    qMul(qAxisAngle([1, 0, 0], AXE_TUNE.guardPitch), qAxisAngle([0, 1, 0], AXE_TUNE.guardRoll)),
+  )
+
+const guardLocal = (): { pos: V3; rot: Q4 } => {
+  const rot = guardRot()
+  return { pos: vSub(AXE_TUNE.guardPalm, qRotate(rot, GRIP)), rot }
+}
+
 interface AxeState extends ShotState, SwingState {
-  /** Eased carry↔ready raise (RMB). Holder-only, like the guns' recoil. */
+  /** Eased carry↔block raise (RMB). Holder-only, like the guns' recoil. */
   readyW: number
+  /** The running swing is the one launched from the block. Latched at the
+   *  press, because the guard eases out under it and the arc must not change
+   *  identity halfway. */
+  down: boolean
   /** Eased inertial trail on the CARRY, in the yaw frame — pitch (from forward
    *  speed) and roll (from lateral). Holder-only, like the guns' recoil. */
   lagPitch: number
@@ -363,9 +222,6 @@ interface AxeState extends ShotState, SwingState {
   /** Ticks before a HELD button may swing again. -1 while a swing is running
    *  or when nothing is pending. */
   rearm: number
-  /** The running swing is the DOWN-stroke. Latched at the press, because the
-   *  guard eases out under it and the arc must not change identity halfway. */
-  down: boolean
   /** Pin blend out of wherever the weapon was — the draw sweep and the arc
    *  handover share it, because they are the same problem. */
   blendTicks: number
@@ -377,9 +233,9 @@ interface AxeState extends ShotState, SwingState {
   /** How far the held attack has raised the arm, 0…1. Reset the moment the
    *  button goes, so a release always spends what it built. */
   charge: number
-  /** …and the value the RUNNING swing was released at. Latched for the same
-   *  reason `down` is: `charge` starts refilling the instant the player holds
-   *  the button again, and an arc whose lift changed halfway is not an arc. */
+  /** …and the value the RUNNING swing was released at. Latched because
+   *  `charge` starts refilling the instant the player holds the button again,
+   *  and an arc whose lift changed halfway is not an arc. */
   charged: number
 }
 
@@ -421,7 +277,7 @@ const CHARGE_TICKS = 34
  * What it buys is an opening 0.4 m higher and a climb of 0.59 m against the
  * tap's 0.81 — a line into the neck instead of one up through the belly.
  */
-const CHARGE_LIFT = 0.75
+
 /**
  * The arm BENDS as it comes up, because a raised arm holding an axe is not a
  * straight one — a straight arm at shoulder height reads as a signpost, and it
@@ -431,7 +287,7 @@ const CHARGE_LIFT = 0.75
  * 0.40 against the carry's 0.47 is about 15° of elbow, which is a loaded arm
  * rather than a bent one.
  */
-const CHARGE_REACH = 0.4
+
 /**
  * …and the ROLL about the haft that comes with the raise.
  *
@@ -463,7 +319,7 @@ const CHARGE_REACH = 0.4
  * lead arm's own solve rather than anything this file can ask for.
  * See docs/melee.md, "Still open".
  */
-const CHARGE_ROLL = 1.2
+
 
 /**
  * WHERE THE RAISE STOPS BEING A RAISE — the knee in the charge.
@@ -479,37 +335,26 @@ const CHARGE_ROLL = 1.2
  * player is pointing it. Cocking from the very start would hide the height the
  * charge is choosing behind a pose change.
  */
-const CHARGE_KNEE = 0.45
-/** How far the axe turns upright past the knee, about the GRIP so the hand
- *  stays where the arm put it: measured, the haft lies at −0.31 up (outboard
- *  and still falling) at the top of a plain raise, and this is what stands it
- *  up. */
-const CHARGE_UPRIGHT = 1.75
-/** …and the draw BACK and DOWN that comes with it. Small, because the elbow
- *  fold does most of the work — this is the part the fold cannot say, which is
- *  which way the cocked hand went. */
-const CHARGE_COCK: V3 = [0, -0.06, 0.1]
-/** The elbow folds further past the knee than the raise alone asks for. */
-const CHARGE_REACH_TOP = 0.33
-
 /** The second phase's weight, from the raise's own. */
-const kneeOf = (lift: number): number =>
-  lift <= CHARGE_KNEE ? 0 : smoothstep((lift - CHARGE_KNEE) / (1 - CHARGE_KNEE))
+const kneeOf = (lift: number): number => {
+  const knee = AXE_TUNE.chargeKnee
+  return lift <= knee ? 0 : smoothstep((lift - knee) / (1 - knee))
+}
 
 /** The raise, as one turn plus that roll and the cock — shared by the hold and
- *  the swing so the two cannot drift apart. */
+ *  the swing so the two cannot drift apart. Live numbers: `AXE_TUNE`. */
 const applyLift = (
   p: { pos: V3; rot: Q4 },
   lift: number,
   knee = kneeOf(lift),
 ): { pos: V3; rot: Q4 } => {
   if (lift === 0 && knee === 0) return p
-  const turned = turnAbout(p, SHOULDER, [0, 0, 1], CHARGE_LIFT * lift)
+  const turned = turnAbout(p, SHOULDER, [0, 0, 1], AXE_TUNE.chargeLift * lift)
   // (a zero roll would be the identity here; it is swept nonzero)
   // About the PALM, so the roll turns the axe in the hand rather than moving
   // the hand — the same reason the carry's trail is a rotation about the palm.
   const palm = vAdd(turned.pos, qRotate(turned.rot, GRIP))
-  let rot = qMul(turned.rot, qAxisAngle([0, 1, 0], CHARGE_ROLL * lift))
+  let rot = qMul(turned.rot, qAxisAngle([0, 1, 0], AXE_TUNE.chargeRoll * lift))
   let pos = vSub(palm, qRotate(rot, GRIP))
   // …and past the knee, the cock: the axe stands up in the hand and the hand
   // draws back and down. The turn is about the GRIP for the same reason the
@@ -517,10 +362,10 @@ const applyLift = (
   // that turns in it.
   const k = knee
   if (k > 0) {
-    const up = qMul(qAxisAngle([0, 0, 1], CHARGE_UPRIGHT * k), rot)
+    const up = qMul(qAxisAngle([0, 0, 1], AXE_TUNE.chargeUpright * k), rot)
     pos = vSub(vAdd(pos, qRotate(rot, GRIP)), qRotate(up, GRIP))
     rot = up
-    pos = vAdd(pos, vScale(CHARGE_COCK, k))
+    pos = vAdd(pos, vScale(AXE_TUNE.chargeCock, k))
   }
   return { pos, rot }
 }
@@ -543,32 +388,28 @@ export const chargeRestPose = (charge: number): { pos: V3; rot: Q4 } => {
   // a cocked arm is a closed one.
   const reach =
     REST_REACH +
-    (CHARGE_REACH - REST_REACH) * w +
-    (CHARGE_REACH_TOP - CHARGE_REACH) * kneeOf(w)
+    (AXE_TUNE.chargeReach - REST_REACH) * w +
+    (AXE_TUNE.chargeReachTop - AXE_TUNE.chargeReach) * kneeOf(w)
   return applyLift(restLocal(reach), w)
 }
 
 /**
  * The pose the weapon holds when it is not swinging: the carry, trailed by its
- * own inertia and lifted toward the ready. Shared by the holder's own drive and
- * the derived placement on a remote replica, so both agree.
+ * own inertia and raised by charge. Shared by the holder's own drive and the
+ * derived placement on a remote replica, so both agree.
  *
  * `lagPitch`/`lagRoll` turn the axe ABOUT THE PALM rather than moving it, which
  * is what a hanging weight does — the hand stays where the arm put it and the
  * head is what swings. Doing it as a translation instead would drag the grip
  * out of the fist and make the arm chase it.
  */
-function restPose(
-  readyW: number,
+export function restPose(
   lagPitch: number,
   lagRoll: number,
   charge = 0,
+  readyW = 0,
 ): { pos: V3; rot: Q4 } {
   const rest = chargeRestPose(charge)
-  // The trail turns the axe ABOUT THE PALM rather than moving it, which is what
-  // a hanging weight does: the hand stays where the arm put it and the head is
-  // what swings. As a translation it would drag the grip out of the fist and
-  // make the arm chase it.
   const palm = vAdd(rest.pos, qRotate(rest.rot, GRIP))
   const rot = qMul(qMul(qAxisAngle([1, 0, 0], lagPitch), qAxisAngle([0, 0, 1], lagRoll)), rest.rot)
   const carry = { pos: vSub(palm, qRotate(rot, GRIP)), rot }
@@ -579,56 +420,46 @@ function restPose(
 }
 
 /**
- * ANTICIPATION — the axe loads before it comes forward, because the clips do
- * not. Each strike carries its own (`Strike.windPull`); see there for why the
- * two point opposite ways.
- *
- * Measured on the head, `SwordRegularA`'s first ten ticks move it 0.13 m at
- * 1.2–4.0 m/s: the hand drifts down and the arm straightens while the axe
- * essentially sits still, and then everything happens at once. There is no
- * anticipation in the source to time, only an absence to fill.
- *
- * It rides a HUMP rather than a ramp, which is what keeps the rest poses
- * honest: the offset is zero on the tick the swing opens and back to zero
- * before the clip's own acceleration starts, so nothing is displaced during the
- * live window and a swing still begins exactly where standing still ended.
+ * The pin the sim would write for this weapon state — so the studio can draw
+ * the live tune without a re-seek (ADR 0075). Same function `onUse` calls.
  */
+export function axeLocal(st: {
+  t: number
+  charged: number
+  charge: number
+  lagPitch: number
+  lagRoll: number
+  readyW?: number
+  down?: boolean
+}): { pos: V3; rot: Q4 } {
+  return st.t >= 0
+    ? strikePose(st.down ? STRIKE_DOWN : STRIKE_UP, st.t, st.charged)
+    : restPose(st.lagPitch, st.lagRoll, st.charge, st.readyW ?? 0)
+}
 
-/**
- * …and the TURN, which is a correction rather than a flourish.
- *
- * The pin states the arc in the wielder's YAW frame — the hips — while the arm
- * swinging it hangs off a CHEST that turns into the blow. `melee-clips.view.ts`
- * gives that chest 0.7 of the clip's own spine and it measures ~28°, and the pin
- * cannot see any of it: the drawn body rotates into the swing and the weapon
- * does not go with it.
- *
- * That divergence is most of why the arc reads as passing beside the player
- * rather than in front of them. Measured at the strike's peak, the head sits
- * 0.36 m out to the right at 1.09 m forward; turned with the chest it crosses
- * to −0.09 and reaches 1.14. Swept live against the drawn hand rather than set
- * to the chest's number, because what matters is whether the arm can still
- * reach what the pin asks for.
- */
-const SWING_YAW = 0.32
-
-/**
- * …and the TILT that decides how much of the stroke is height and how much is
- * width. A turn about the arm root's FORWARD axis, ramped in over the swing so
- * the opening is untouched and only the finish moves.
- *
- * The clip finishes its own arc 0.50 m ABOVE the shoulder, which is over the
- * head — a blow that passes through where a skull was rather than across it,
- * and a recovery that has to fall a long way back to the carry. 0.61 rad swings
- * the finish down and left to 0.14 m above the shoulder and 0.41 m across the
- * centreline: a little over shoulder height, which is the height a one-handed
- * axe actually finishes at.
- *
- * About `SHOULDER`, like every other turn in this file, so the reach the arm is
- * asked for does not change — and RAMPED rather than held, because at t 0 the
- * stroke has to still be sitting on the carry.
- */
-const SWING_ACROSS = 0.705
+type StrikeTune = {
+  windPull: V3
+  windTicks: number | undefined
+  leadPitch: number | undefined
+  blendIn: number
+  blendOut: number
+}
+const snapshotStrike = (s: Strike): StrikeTune => ({
+  windPull: [s.windPull[0], s.windPull[1], s.windPull[2]],
+  windTicks: s.windTicks,
+  leadPitch: s.leadPitch,
+  blendIn: s.blendIn,
+  blendOut: s.blendOut,
+})
+export const STRIKE_UP_ORIGIN = snapshotStrike(STRIKE_UP)
+export const STRIKE_DOWN_ORIGIN = snapshotStrike(STRIKE_DOWN)
+export function restoreStrikeTune(s: Strike, o: StrikeTune): void {
+  s.windPull = [o.windPull[0], o.windPull[1], o.windPull[2]]
+  s.windTicks = o.windTicks
+  s.leadPitch = o.leadPitch
+  s.blendIn = o.blendIn
+  s.blendOut = o.blendOut
+}
 
 /**
  * THE LIVE WINDOW'S OWN FALL — 1 at `hitFrom`, 0 at `hitTo`, smooth between.
@@ -655,11 +486,14 @@ const fallAcrossWindow = (a: Strike, t: number): number =>
 export function strikePose(a: Strike, t: number, charge = 0): { pos: V3; rot: Q4 } {
   const seg = swingAt(a, t)
   const arc = clipArc(seg.clip, seg.p, GRIP)
+  // The attack from the block is the clip. Dressing it with the up-cut's
+  // turn, wind, lead or overlay is how it became a second authored strike.
+  if (a === STRIKE_DOWN) return { pos: arc.pos, rot: arc.rot }
   const yawW =
     t < a.hitFrom ? smoothstep(t / a.hitFrom)
     : t <= a.hitTo ? 1
     : 1 - smoothstep(Math.min(1, (t - a.hitTo) / Math.max(1, a.ticks - a.hitTo)))
-  const yawed = turnAbout(arc, SHOULDER, [0, 1, 0], SWING_YAW * yawW)
+  const yawed = turnAbout(arc, SHOULDER, [0, 1, 0], AXE_TUNE.swingYaw * yawW)
   let pos = yawed.pos
   let rot = yawed.rot
   // The tilt that trades height for width — see `SWING_ACROSS`. Ramps to full
@@ -678,7 +512,7 @@ export function strikePose(a: Strike, t: number, charge = 0): { pos: V3; rot: Q4
   // pass, with eyes on it. See docs/melee.md, "Still open".
   {
     const acrossW = smoothstep(Math.min(1, t / a.hitTo))
-    const tilted = turnAbout({ pos, rot }, SHOULDER, [0, 0, 1], SWING_ACROSS * acrossW)
+    const tilted = turnAbout({ pos, rot }, SHOULDER, [0, 0, 1], AXE_TUNE.swingAcross * acrossW)
     pos = tilted.pos
     rot = tilted.rot
   }
@@ -688,10 +522,9 @@ export function strikePose(a: Strike, t: number, charge = 0): { pos: V3; rot: Q4
   const lead = a.leadPitch ?? 0
   if (lead !== 0 && t < a.hitTo) {
     // A HUMP, not a ramp, and for the same reason `windPull` is one: at zero it
-    // has to leave both rest poses alone. Held from the first tick instead, the
-    // up-cut no longer opened on the carry and the chop started 0.46 m lower
-    // than its own arc — tipping the head about the grip MOVES the head, so a
-    // lead that is on at t 0 is a lead that has eaten the swing's own height.
+    // has to leave the carry alone. Held from the first tick instead, the
+    // up-cut no longer opened on the hang — tipping the head about the grip
+    // MOVES the head, so a lead that is on at t 0 has eaten the swing's height.
     const w = t <= a.hitFrom ? smoothstep(t / a.hitFrom) : fallAcrossWindow(a, t)
     const tip = qAxisAngle([1, 0, 0], lead * w)
     const palm = vAdd(pos, qRotate(rot, GRIP))
@@ -751,7 +584,9 @@ export function strikePose(a: Strike, t: number, charge = 0): { pos: V3; rot: Q4
     pos = lifted.pos
     rot = lifted.rot
   }
-  return { pos, rot }
+  // Additive overlay last, so a studio key dresses the composed pin rather
+  // than fighting the clip. Empty table is a no-op (ADR 0075). Up-cut only.
+  return applyAxeOverlay({ pos, rot }, AXE_TUNE.overlayUp, t, a.ticks, GRIP)
 }
 
 /** Yaw-frame pose → world, against the wielder's body. */
@@ -774,13 +609,13 @@ export default defineEntity({
     // agrees: measured, every clip in the melee set leaves the off hand free
     // (hand separation runs a 0.4–1.5 m spread where a real two-handed hold
     // sits at a constant 0.19).
-    grip: GRIP,
+    grip: AXE_TUNE.grip,
     gripRot: HAFT_GRIP_ROT,
     // The swing window (ADR 0074) — the body cannot see this weapon's script
     // state, and an axe swung by a body standing still is the failure this bit
     // exists to prevent.
     swingFlag: MeleeFlags.SWING,
-    // …and the bits the BODY poses from: guarding, and which swing is running.
+    // …and the bits the BODY poses from — charge height, currently.
     stanceMask: MELEE_STANCE_MASK,
     // The impact rides the one-shot lane the way a gun's shot does, so a
     // teammate's hit reads and sounds without anything new on the wire.
@@ -825,10 +660,10 @@ export default defineEntity({
     ...shotState(),
     ...swingState(),
     readyW: 0,
+    down: false,
     lagPitch: 0,
     lagRoll: 0,
     rearm: -1,
-    down: false,
     charge: 0,
     charged: 0,
     blendTicks: 0,
@@ -847,6 +682,8 @@ export default defineEntity({
       axe.setAngvel([4, 0, 1]) // a thrown axe tumbles; that is most of what makes it read as one
       st.prevUse = false
       st.t = -1
+      st.readyW = 0
+      st.down = false
       return
     }
 
@@ -855,6 +692,8 @@ export default defineEntity({
       // abandoned rather than finished — the hands are being asked for.
       st.t = -1
       st.rearm = -1
+      st.readyW = 0
+      st.down = false
       ctx.setAnim(0, 0)
       st.prevUse = false
       return
@@ -877,12 +716,17 @@ export default defineEntity({
     }
     st.lastUseTick = ctx.tick
 
+    // Capture the LMB edge BEFORE overwriting prevUse. The attack from the
+    // block is a tap (press then release) that must not wait on a charge the
+    // block refuses to build.
+    const released = !w.use && st.prevUse
     st.prevUse = w.use
 
     // --- Start or end the swing.
     if (st.t < 0) {
       if (st.rearm > 0) st.rearm--
       const armed = st.blendTicks === 0 && st.rearm <= 0
+      const guarding = st.readyW > GUARD_ARMED
       // HELD RAISES, RELEASED SWINGS — and that replaces the old auto-repeat,
       // where holding the button swung again every `rearm` ticks. The two
       // cannot coexist: a hold that re-fires can never also be a hold that
@@ -898,12 +742,16 @@ export default defineEntity({
       // Measured at the time — a hold begun at t 785 was still only 0.35 at
       // t 818. The beat is there to stop a machine-gun mash, which is about
       // when a blow may LAND, not about when an arm may start lifting.
-      if (w.use) st.charge = Math.min(1, st.charge + 1 / CHARGE_TICKS)
-      else if (st.charge > 0 && armed) {
-        // WHICH strike is the guard's answer: raised, LMB chops; hanging, LMB
-        // swings up. Latched into `st.down` for the whole arc, because the
-        // guard weight eases out underneath it the moment the swing begins.
-        startSwing(ctx, st, axe, st.readyW > GUARD_ARMED, st.charge)
+      //
+      // A block is a still. Charging on top of it would raise an arm that is
+      // already up, so LMB from the guard is a tap of the down clip.
+      if (guarding) {
+        st.charge = 0
+        if (released && armed) startSwing(ctx, st, axe, true, 0)
+      } else if (w.use) {
+        st.charge = Math.min(1, st.charge + 1 / CHARGE_TICKS)
+      } else if (st.charge > 0 && armed) {
+        startSwing(ctx, st, axe, false, st.charge)
         st.charge = 0
       }
       // …and a release that lands DURING the beat keeps its charge rather than
@@ -912,24 +760,25 @@ export default defineEntity({
       // they already committed to.
     } else {
       st.t++
-      if (st.t >= strikeOf(st).ticks) {
+      const a = strikeOf(st)
+      if (st.t >= a.ticks) {
         st.t = -1
         st.rearm = REARM_TICKS
         // …and ease the pin home rather than snapping to the carry, which is
         // what a swing ending used to do: `blendTicks` was armed on the way IN
-        // to an arc and never on the way out.
+        // to an arc and never on the way out. Home is the guard if RMB is
+        // still held — restPose reads readyW.
         st.blendFrom = axe.position()
         st.blendFromRot = axe.rotation()
-        st.blendTicks = strikeOf(st).blendOut
-        st.blendLen = strikeOf(st).blendOut
+        st.blendTicks = a.blendOut
+        st.blendLen = a.blendOut
       }
     }
 
-    // --- The guard (RMB), and it eases WHILE A SWING RUNS, which is the whole
-    //     timing game. The weight only moves the rest pose, so nothing fights
-    //     the arc — but it means a player who commits to the guard before the
-    //     up-stroke lands finds the arm already up when it ends, ready to chop,
-    //     and one who lets go finds the axe falling back to the carry.
+    // --- The block (RMB), and it eases WHILE A SWING RUNS. The weight only
+    //     moves the rest pose, so nothing fights the arc — a held RMB through
+    //     a blow is waiting when the blow ends, without being a combo to
+    //     author the clip around.
     st.readyW += ((w.aim ? 1 : 0) - st.readyW) * READY_EASE
     if (st.readyW < 1e-4) st.readyW = 0
     else if (st.readyW > 1 - 1e-4) st.readyW = 1
@@ -957,7 +806,7 @@ export default defineEntity({
     const local =
       st.t >= 0
         ? strikePose(strikeOf(st), st.t, st.charged)
-        : restPose(st.readyW, st.lagPitch, st.lagRoll, st.charge)
+        : restPose(st.lagPitch, st.lagRoll, st.charge, st.readyW)
     const world = toWorld(w, local)
     let pos = world.pos
     let rot = world.rot
@@ -1045,13 +894,12 @@ export default defineEntity({
     const nextReady = rw + ((ready ? 1 : 0) - rw) * READY_EASE
     ctx.state.remoteReady = nextReady < 1e-3 ? 0 : nextReady > 1 - 1e-3 ? 1 : nextReady
     const charge = chargeOf(w.itemFlags ?? 0)
-    if (t < 0) return toWorld(w, restPose(ctx.state.remoteReady as number, 0, 0, charge))
+    if (t < 0) return toWorld(w, restPose(0, 0, charge, ctx.state.remoteReady as number))
     return toWorld(w, strikePose(a, t, charge))
   },
 })
 
-/** Enter attack `i` of the chain: announce it, arm a fresh hit set, and blend
- *  the pin out of wherever the weapon currently is. */
+/** Arm a fresh hit set and blend the pin out of wherever the weapon currently is. */
 function startSwing(
   ctx: Ctx,
   st: AxeState,
@@ -1060,9 +908,8 @@ function startSwing(
   charge: number,
 ): void {
   st.down = down
-  // The CHOP is not chargeable: it is launched from the guard, which is already
-  // a raised arm, and a lift on top of it would drive the hand through the
-  // shoulder. Holding the button before a chop simply chops.
+  // The attack from the block is not chargeable: it launches from an arm
+  // that is already up. Holding LMB on a block just waits for the release.
   st.charged = down ? 0 : charge
   const blend = strikeOf(st).blendIn
   st.t = 0

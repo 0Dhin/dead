@@ -76,6 +76,11 @@ export interface Stage {
   rig: RigRenderer
   pools: PrimPools
   pawnId: number
+  /**
+   * Last `stepOne` tick, or −1 after a reset. The studio uses this to seek
+   * FORWARD without throwing the world away (ADR 0075).
+   */
+  tick: number
   /** The camera, when an editor has put it inside the pawn's head. Read on
    *  every step, so it survives the reset-and-replay a scrub does. */
   fp: FirstPersonView | null
@@ -102,9 +107,15 @@ export interface Stage {
    * however many times a frame is drawn.
    */
   draw(alpha: number, dt: number): void
-  /** Jump the stage to timeline tick t: reset + replay. `onTick` fires after
-   *  every replayed tick — the ghost capture rides it. */
-  stepTo(t: number, onTick?: (tick: number) => void): Promise<void>
+  /**
+   * Jump the stage to timeline tick t.
+   *
+   * Default: reset + replay 0..t, which is what a backward seek and a
+   * constant-edit re-seek need. Pass `{ from: 'here' }` to step forward from
+   * `stage.tick` when t is ahead — the input script is pure in t, so the
+   * worlds match (ADR 0075). `onTick` fires after every stepped tick.
+   */
+  stepTo(t: number, onTick?: (tick: number) => void, opts?: { from?: 'reset' | 'here' }): Promise<void>
   /** Back to timeline tick 0 (loop restarts ride this too). */
   reset(): Promise<void>
   /** Free the wasm-side world — the stage is dead after this (scenario switch). */
@@ -237,6 +248,7 @@ export async function buildStage(
     rig,
     pools,
     pawnId,
+    tick: -1,
     scenario,
     stepOne(t) {
       scenario.at?.(stage.world, stage.pawnId, t)
@@ -244,6 +256,7 @@ export async function buildStage(
       stage.world.step(seq.drain()) // mirror hooks queue ops between ticks
       // alpha 1 and a fixed DT: exactly the tick, which is what a golden pins.
       stage.draw(1, DT)
+      stage.tick = t
     },
     draw(alpha, dt) {
       rig.frame(stage.world, alpha, dt, undefined, stage.fp ?? undefined)
@@ -274,9 +287,13 @@ export async function buildStage(
       // avatar owns but only writes at bind time, so a skin left bound across
       // a reset draws its prim body AND an un-driven VRM parked at the origin.
       avatars?.reset()
+      // Body ids restart with the world. A hide left standing would zero-scale
+      // a new body that reused the id — forget the previous world's hides.
+      pools.forgetWorld()
       stage.world.dispose()
       stage.world = await boot()
       stage.pawnId = pawnId
+      stage.tick = -1
     },
     dispose() {
       for (const rec of stage.world.bodies.values()) pools.remove(rec)
@@ -294,12 +311,27 @@ export async function buildStage(
     refreshSkins(dt) {
       avatars?.frame(stage.world, dt, stage.fp?.entity ?? null)
     },
-    async stepTo(t, onTick) {
+    async stepTo(t, onTick, opts) {
+      const want = Math.max(0, t)
+      // Incremental forward: the scenario's input is pure in t, so stepping
+      // from here is the same world a reset-and-replay would produce, at a
+      // fraction of the cost. Goldens never call stepTo; they stepOne in a
+      // loop, so this cannot move a digest.
+      if (opts?.from === 'here' && stage.tick >= 0 && want > stage.tick) {
+        for (let i = stage.tick + 1; i <= want; i++) {
+          stage.stepOne(i)
+          onTick?.(i)
+        }
+        return
+      }
       await stage.reset()
-      for (let i = 0; i <= t; i++) {
+      for (let i = 0; i <= want; i++) {
         stage.stepOne(i)
         onTick?.(i)
       }
+      // After a full replay the cylinder pool's compiled pipeline is stale
+      // (axe haft vanishes; docs/melee.md). Repair once the pool exists.
+      pools.repairCelPipelines()
     },
   }
   return stage

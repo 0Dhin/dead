@@ -1,5 +1,5 @@
 // @schizo/client — the browser runtime: rendering, procedural animation,
-// tools, camera/HUD defaults, and the online session, composed by
+// camera/HUD defaults, and the online session, composed by
 // createSchizoApp. The three-free def types live in `@schizo/client/def`
 // (importable from node tooling); everything here may touch three/DOM.
 
@@ -24,11 +24,7 @@ export {
   FPS_CAP_SETTING_KEY,
   frameCapHz,
 } from './frame-cap'
-export { ToolController } from './tools/tool'
-export type { Tool, ToolActions } from './tools/tool'
-export { grabTool } from './tools/grab'
-export { PlaceTool, buildPalette, type PaletteItem } from './tools/place'
-export { deleteTool } from './tools/delete'
+export { buildPalette, type PaletteItem } from './render/palette'
 
 // Render internals — exposed for tests, custom visuals, and the anim system's
 // M5 generalization; interfaces below this line are less stable.

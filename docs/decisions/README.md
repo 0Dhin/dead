@@ -111,6 +111,9 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0071](0071-the-reticle-reads-everywhere.md) | The reticle reads everywhere, and the highlight speaks the world's ink |
 | [0072](0072-the-waves-pick-the-mood.md) | The waves pick the mood |
 | [0073](0073-a-gun-earns-its-reaction.md) | A gun earns its reaction, and the snap says which way |
+| [0074](0074-a-swing-is-a-window-the-body-fills.md) | A swing is a window the body fills |
+| [0075](0075-studio-poses-with-constants-and-a-cheap-scrub.md) | The studio poses with constants, overlays, and a cheap scrub |
+| [0076](0076-the-studio-is-the-level-editor.md) | The studio is the level editor; the game has no build mode |
 
 ## Ancestors (cited from this codebase)
 

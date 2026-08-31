@@ -289,8 +289,10 @@ Two things worth knowing before moving either:
   verb on the tap.
 
 **The digit row was not free** — `ToolController` held it unconditionally for
-grab/place/delete. Building is a mode now (`build`, on `B`), so the digits
-belong to whichever mode is up.
+grab/place/delete. ADR 0021 moved it behind a `build` context so the digits
+went to whichever mode was up; [ADR 0076](decisions/0076-the-studio-is-the-level-editor.md)
+deleted the tools outright (the studio is the level editor), so the digits are
+the item slots' and there is no other claimant.
 
 ---
 
@@ -301,7 +303,7 @@ belong to whichever mode is up.
 game unplayable on a pad while every line of gamepad code was correct — there is
 no way to request pointer lock from a controller. Gate sim-facing behaviour on
 `engaged`; keep `locked` for the genuinely mouse-shaped things (raw look deltas,
-the wheel, click-to-place).
+the wheel).
 
 **Focus suspends engagement, it must never clear it.** An unfocused document
 gets no gamepad updates from the browser, so clearing the latch on blur removes

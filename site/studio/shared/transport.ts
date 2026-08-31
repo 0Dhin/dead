@@ -21,6 +21,18 @@ export class Transport {
   playing = true
   speed = 1
   looping = true
+  /**
+   * Inclusive loop range. `loopOut === 0` means the scenario's last tick.
+   * `[` / `]` in the anim tool set these; wrap seeks to `loopIn` rather than 0.
+   */
+  loopIn = 0
+  loopOut = 0
+  /**
+   * A constant-edit (or overlay write) made the current tick's pin stale.
+   * The next seek, even to the same tick, must reset-and-replay so the sim
+   * pin matches the bag. Incremental forward is refused while this is set.
+   */
+  dirty = false
   private acc = 0
   /** Seek is async (reset + replay) and RE-ENTRANT if you let it be. Two
    *  overlapping calls both run `stage.reset()`, which disposes the same wasm
@@ -100,6 +112,9 @@ export class Transport {
       this.scenario = next
       this.tick = 0
       this.acc = 0
+      this.dirty = false
+      this.loopIn = 0
+      this.loopOut = 0
       // `models: true` always. The tool exists to show what the GAME draws, and
       // a `ViewDef.model` weapon drew as its raw collider box without a
       // `ModelSync` — `hideParts: 'all'` is applied by the sync when the GLB
@@ -127,9 +142,18 @@ export class Transport {
     try {
       let next: number | null = want
       while (next !== null) {
-        this.tick = next
+        const target = next
         this.queued = null
-        await this.stage.stepTo(next, () => this.onStep?.())
+        const replay = this.dirty || target < this.tick || this.stage.tick < 0
+        this.dirty = false
+        if (!replay && target === this.tick) {
+          // Already there, and the pin is live. A no-op seek used to rebuild
+          // the whole world, which is what made a slider at tick 800 hitch.
+          next = this.queued
+          continue
+        }
+        await this.stage.stepTo(target, () => this.onStep?.(), { from: replay ? 'reset' : 'here' })
+        this.tick = target
         next = this.queued
       }
     } finally {
@@ -181,15 +205,20 @@ export class Transport {
   /** Advance by wall-clock dt. Returns true if the timeline wrapped. */
   advance(dt: number): boolean {
     if (!this.playing || !this.stage) return false
+    // A seek is rebuilding the world. Stepping into a freed handle is the
+    // loop-wrap race PLAN.md names: `seek(0)` is in flight and this method
+    // keeps calling `stepOne`. Refuse until the seek finishes.
+    if (this.busy) return false
     this.acc += dt * 60 * this.speed
+    const end = this.loopOut > this.loopIn ? this.loopOut : this.scenario.ticks
     while (this.acc >= 1) {
       this.acc -= 1
-      if (this.tick >= this.scenario.ticks) {
+      if (this.tick >= end) {
         if (!this.looping) {
           this.playing = false
           return false
         }
-        void this.seek(0)
+        void this.seek(this.loopIn)
         return true
       }
       this.stage.stepOne(++this.tick)

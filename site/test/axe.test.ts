@@ -112,12 +112,10 @@ const drive = (
 
 /** Hits the AXE dealt. A live scene has other combatants in it — a zombie that
  *  reaches the pawn swipes back, and its hit lands in the same ledger. */
-const axeHits = (rs: HitInfo[]) => rs.filter((r) => r.kind === 'axe' || r.kind === 'axe-heavy')
+const axeHits = (rs: HitInfo[]) => rs.filter((r) => r.kind === 'axe')
 
 interface AxeStateView {
   t: number
-  which: number
-  queued: boolean
   hits: number[]
   shotTick: number
   shotHit: number
@@ -279,61 +277,6 @@ describe('the arc the damage is computed from IS the arc that is drawn', () => {
       .toBeGreaterThan(0.65)
   })
 
-  /**
-   * ── THE CARRY IS THE SWING'S OWN FIRST FRAME ──────────────────────────
-   *
-   * The property the whole simplification rests on, and the one that would
-   * rot silently: if the strike's clip or its `from` moves to a frame that is
-   * not the rest pose, the axe teleports every time the player attacks — and
-   * every position assertion above would still pass, because each frame is
-   * individually correct.
-   */
-  /**
-   * ── THE LOOP CLOSES ON THE SOURCE'S OWN FRAMES ────────────────────────
-   *
-   * The whole two-strike design rests on three poses being the same pose:
-   *
-   *   carry  = STRIKE_UP's FIRST frame
-   *   guard  = STRIKE_UP's LAST frame
-   *   …and STRIKE_DOWN, run on to the end of its clip's descent, lands back on
-   *   the carry.
-   *
-   * Move any clip or any `from`/`span` and the axe starts teleporting between
-   * states — while every other assertion here still passes, because each frame
-   * is individually correct. This is the one that would rot silently.
-   */
-  it('falls from the up-stroke\'s side of the body to the carry\'s', () => {
-    const at = (a: typeof STRIKE_UP, t: number): V3 => {
-      const p = a.from + a.span * (t / a.ticks)
-      const arc = clipArc(a.clip, p, GRIP)
-      return vAdd(arc.pos, qRotate(arc.rot, HEAD_POINT))
-    }
-    const carry = at(STRIKE_UP, 0)
-    const upEnd = at(STRIKE_UP, STRIKE_UP.ticks)
-    const top = at(STRIKE_DOWN, STRIKE_DOWN.hitFrom)
-    const low = at(STRIKE_DOWN, STRIKE_DOWN.hitTo)
-
-    // The up-stroke finishes on the FAR side of the body from the carry — that
-    // is what makes a second strike a loop rather than a repeat.
-    expect(upEnd[0]!, 'the up-stroke no longer finishes across the body').toBeLessThan(carry[0]! - 0.5)
-    // …and the chop comes back across it: top-left down to bottom-right, which
-    // is the direction the carry is in. Reversed, the chop finishes on the far
-    // side and the blend home has to drag the axe back across the body.
-    //
-    // Measured across the whole GESTURE rather than the clip's live window,
-    // because the guard is half of it: the axe is caught left of centre, and
-    // the arc carries it from there to the carry's side.
-    expect(low[0]! - top[0]!, 'the chop no longer crosses toward the carry').toBeGreaterThan(0.25)
-    expect(low[0]!, 'the chop no longer finishes on the carry\'s side').toBeGreaterThan(carry[0]! - 0.2)
-    expect(top[1]! - low[1]!, 'the chop does not come down').toBeGreaterThan(0.45)
-    // …in front of the player, like the opener.
-    expect(-low[2]!, 'the chop lands beside the player, not in front').toBeGreaterThan(0.45)
-    // …and close enough to the carry that `blendOut` is a hand relaxing rather
-    // than the axe being dragged across the body.
-    expect(vLen(vSub(at(STRIKE_DOWN, STRIKE_DOWN.ticks), carry)), 'the chop ends too far from the carry')
-      .toBeLessThan(0.7)
-  })
-
   it('opens the swing from the pose it rests in', () => {
     /**
      * The property the whole simplification rests on, and the one that would rot
@@ -474,44 +417,48 @@ describe('the swing', () => {
   })
 
   /**
-   * ── THE GUARD PICKS THE STRIKE, AND HOLDING IT THROUGH A SWING WORKS ───
-   *
-   * The loop the weapon is built around: swing up, catch the axe in the guard
-   * by holding RMB before it lands, chop down, fall back to the carry.
-   *
-   * The subtle half is the second assertion. The guard used to be refused while
-   * a swing ran (`w.aim && st.t < 0`) on the reasoning that the arc owns the
-   * weapon — true, but the guard WEIGHT only moves the rest pose, so refusing
-   * it bought nothing and cost the whole mechanic: a player pressing RMB during
-   * the up-stroke found the arm still hanging when it ended.
+   * RMB raises the block; LMB from it plays the down clip. Not the old
+   * catch-in-guard combo — the down attack is a tap off a still.
    */
-  it('swings UP from the carry and DOWN from the guard', async () => {
+  it('raises a guard on RMB and attacks down from it', async () => {
     const { world, axe, wielder } = await armed()
     const ent = world.entities.get(axe)!
     tap(world, axe, { eye, fwd, wielder })
     expect(ent.animFlags & MeleeFlags.DOWN, 'a swing from the carry is the opener').toBe(0)
     for (let t = 0; t < 80; t++) drive(world, axe, { eye, fwd, wielder })
 
-    // Raise the guard, then attack out of it.
     for (let t = 0; t < 30; t++) drive(world, axe, { eye, fwd, wielder, aim: true })
     expect(ent.animFlags & MeleeFlags.GUARD, 'RMB should raise the guard').toBeTruthy()
     tap(world, axe, { eye, fwd, wielder, aim: true })
-    expect(ent.animFlags & MeleeFlags.DOWN, 'a swing from the guard is the chop').toBeTruthy()
+    expect(ent.animFlags & MeleeFlags.DOWN, 'a swing from the guard is the down clip').toBeTruthy()
+    expect(ent.animFlags & MeleeFlags.SWING, 'and it is a swing').toBeTruthy()
   })
 
-  it('lets the guard rise WHILE the up-stroke is still running', async () => {
+  it('lets the guard rise WHILE a swing is still running', async () => {
     const { world, axe, wielder } = await armed()
     const ent = world.entities.get(axe)!
     drive(world, axe, { eye, fwd, wielder, use: true })
-    // Hold RMB from the first tick of the swing and never let go.
     let sawGuardMidSwing = false
     for (let t = 0; t < 40; t++) {
       drive(world, axe, { eye, fwd, wielder, aim: true })
       const s = axeState(world, axe)
       if (s.t >= 0 && (ent.animFlags & MeleeFlags.GUARD) !== 0) sawGuardMidSwing = true
     }
-    expect(sawGuardMidSwing, 'the guard cannot be armed during a swing, so the loop cannot be timed').toBe(true)
+    expect(
+      sawGuardMidSwing,
+      'a held RMB during a blow should arm the rest pose so the block is waiting when it ends',
+    ).toBe(true)
   })
+
+  it('the attack from the block is the down clip, not a second authored strike', () => {
+    expect(STRIKE_DOWN.windPull).toEqual([0, 0, 0])
+    expect(STRIKE_DOWN.leadPitch).toBeUndefined()
+    expect(STRIKE_DOWN.damage).toBe(STRIKE_UP.damage)
+    expect(STRIKE_DOWN.impulse).toBe(STRIKE_UP.impulse)
+    expect(STRIKE_DOWN.action).toBe(ACTION_SWING)
+    expect(STRIKE_DOWN.hitKind).toBe('axe')
+  })
+
 })
 
 /**

@@ -13,11 +13,19 @@ import { rect, splitTop, type Rect } from '@schizo/ui'
 import { SPACE, TYPE } from '../tokens.view'
 import { hudScaleAt, uiScale } from './scale.view'
 
+/** The bottom-left readout size, shared by the two that stack there. */
+const READOUT = { w: 300, h: 84 }
+
 /** Panel sizes in CSS px at scale 1. Fixed, never content-driven: a readout
  *  that grew would move a thing the player reads by position. */
 export const HUD_SIZE = {
   crosshair: { w: 180, h: 180 },
-  vitals: { w: 300, h: 84 },
+  // Health, and the jetpack tank stacked directly above it — ONE size, named
+  // twice. They must match: the two read as one instrument, and the tank's
+  // panel offsets itself by `vitals.h`, so a divergence would overlap them
+  // (ADR 0076).
+  vitals: READOUT,
+  flight: READOUT,
   ammo: { w: 260, h: 96 },
   notice: { w: 420, h: 40 },
   // 372 → 456: the CPU breakdown (sim/rig/avatars/cpu) added four rows at

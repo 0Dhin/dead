@@ -81,7 +81,11 @@ describe('bits match what the hardcoded sample() produced', () => {
       ['ShiftLeft', Buttons.BOOST],
       ['KeyE', Buttons.INTERACT],
       ['Space', Buttons.JUMP],
-      ['KeyX', Buttons.FLY_TOGGLE],
+      // `KeyX` → FLY_TOGGLE was here, and it is gone because the KIT no longer
+      // binds flight (ADR 0076): the toggle was a dev affordance shipped as a
+      // player verb in every game built on this. The BIT is untouched and so is
+      // the pawn's fly — a world that wants flight declares the verb, which is
+      // what `content/ui/bindings.view.ts` does for the jetpack.
       ['ControlLeft', Buttons.CROUCH],
       ['KeyC', Buttons.CROUCH],
       ['KeyV', Buttons.EMOTE],
@@ -578,12 +582,19 @@ describe('one button, two verbs — the escalating pair', () => {
     // it blind: `dropItem` (a hold) was moved onto `B`, which `buildMode` (a
     // tap) already owned, and nothing said a word. A pair is a decision, so
     // both halves have to name each other before the exemption applies.
+    //
+    // The original case cannot be spelled any more — `buildMode` and its `B`
+    // went with the build tools (ADR 0076) — so it is restaged on the collision
+    // that is now most likely to happen by accident: the digit row. `slot1` is
+    // a tap, `dropItem` is a longPress, they share `gameplay`, and they are not
+    // a declared pair. Same shape, same trap, a key somebody might really reach
+    // for.
     const b = new Bindings(STOCK_BINDINGS)
-    b.rebind('dropItem', { device: 'key', code: 'KeyB' })
+    b.rebind('dropItem', { device: 'key', code: 'Digit1' })
     expect(
-      b.conflicts('dropItem', { device: 'key', code: 'KeyB' }, STOCK_ACTIONS).map((s) => s.id),
+      b.conflicts('dropItem', { device: 'key', code: 'Digit1' }, STOCK_ACTIONS).map((s) => s.id),
       'an accidental overlap was waved through as a pair',
-    ).toContain('buildMode')
+    ).toContain('slot1')
   })
 
   it('gives the tap to a tap and the hold to a hold, on the same button', () => {

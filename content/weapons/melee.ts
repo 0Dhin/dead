@@ -95,9 +95,15 @@ const UPPER_ARM = 0.33
  * so with `EDGE_RADIUS` 0.3 the axe covers a body standing about 1.67 m away —
  * just past the thing biting you rather than level with it.
  */
-const REACH_MAX = 0.48
+export const REACH_MAX = 0.48
 /**
- * …and the ceiling for a pose that is NOT an arc, which is a different number
+ * Shoulder→wrist of the identity doll (`dollParts`: upper 0.33 + forearm 0.25).
+ * The studio clamps a grip drag to this so a pose session cannot ask the arm
+ * for a point it does not have.
+ */
+export const ARM_TO_WRIST = UPPER_ARM + 0.25
+/**
+ * The ceiling for a pose that is NOT an arc, which is a different number
  * because the reason for the low one does not apply.
  *
  * `REACH_MAX` is short because the drawn CHEST turns up to 28° into a swing and
@@ -123,7 +129,12 @@ const REACH_MAX = 0.48
  * hand pushed forward — an axe presented in front of the body instead of
  * hanging beside it, on the pose a player looks at most.
  */
-export const REST_REACH = 0.48
+export const REST_REACH_ORIGIN = 0.48
+export let REST_REACH = REST_REACH_ORIGIN
+/** Imported bindings are read-only; the studio writes through this. */
+export function setRestReach(n: number): void {
+  REST_REACH = n
+}
 /**
  * How far down the FOREARM a grip sits.
  *
@@ -178,16 +189,14 @@ const HAFT_RAKE = 0.22
  * with its edge pointing BACKWARD and outboard (fwd −0.51, lat 0.86) — the
  * player walked around behind their own axe. Here the edge leads the carry
  * forward, and the up-cut that opens ON the carry inherits it: +0.93 for the
- * rise, and the chop falls poll-first.
- *
- * That the two questions turn out to be ONE question is the whole reason this
- * constant is a single number: the carry, the rise and the fall cannot be
- * rolled independently without re-cranking the hand between them.
- *
- * The chop is not left looking wrong by it — `Strike.leadPitch` turns its head
- * down into the fall, so it reads as a heavy poll-first hammer blow rather than
- * a blade dragged backwards. Giving it the edge as well would take a poll
+ * rise. A fall from the block is necessarily poll-first (the two travel at
+ * a dot of −0.98); that is accepted — the down clip is the clip, not a
+ * second authored roll. Giving the fall an edge as well would take a poll
  * spike, which is a different weapon.
+ *
+ * That the rest and the rise turn out to be ONE question is the whole reason
+ * this constant is a single number: they cannot be rolled independently
+ * without re-cranking the hand between them.
  *
  * A double-bitted head made the sign stop mattering and both read 0.99. It also
  * made the axe a double-bitted axe, which is not the weapon this is.
@@ -263,23 +272,18 @@ export const turnAbout = (
  * vocabulary both ends of the pose channel read (ADR 0074).
  *
  * `SWING` is the level the framework itself acts on — the weapon names it as
- * `WieldSpec.swingFlag` and the rig eases `PoseClipCtx.swing` off it. `READY`
- * is the weapon's own, read by nothing outside its folder yet.
- *
- * There were two more, `ALT` and `HEAVY`, published through a
- * `WieldSpec.swingKindMask` so the holder's clip policy could tell three
- * swings apart. One strike does not need to be told apart from itself, and an
- * unread channel is a channel that rots — so the mask went back out of the
- * framework with them. The pattern is written down in ADR 0074 for whenever a
- * second strike earns it.
+ * `WieldSpec.swingFlag` and the rig eases `PoseClipCtx.swing` off it.
+ * `GUARD` / `DOWN` are the weapon's own: the body poses a block from `GUARD`,
+ * and `DOWN` is how it tells the down-clip from the up-clip on a replica.
+ * Both have readers, so both stay (an unread bit is a bit that rots).
  */
 export const MeleeFlags = {
   /** A swing is running — wind-up, strike and recovery alike. */
   SWING: 1 << 0,
-  /** The weapon is up in a guard. Not exclusive with `SWING`: the guard is
-   *  where the DOWN strike is launched from and returns to. */
+  /** The weapon is up in a block. Not exclusive with `SWING`: a held RMB
+   *  during a blow is how the arm is already waiting when the blow ends. */
   GUARD: 1 << 1,
-  /** …and the running swing is the DOWNWARD one rather than the opener. */
+  /** The running swing is the one launched from the block, not the opener. */
   DOWN: 1 << 2,
 } as const
 
@@ -318,13 +322,13 @@ export const chargeOf = (flags: number): number =>
  * THE SLOTS A POSE EDIT CAN BELONG TO.
  *
  * A weapon is not in one pose, it is in one of SEVERAL, and an adjustment that
- * is right for the carry is wrong for the guard. This is the list, and it is
+ * is right for the carry is wrong for the swing. This is the list, and it is
  * deliberately the same granularity as the constants that own each one
  * (docs/studio.md's "which constants own the edit" table) — a finer split would
  * emit numbers with nowhere to go, and a coarser one would emit numbers that
  * are right for half the poses they cover.
  */
-export type MeleeSlot = 'carry' | 'charge' | 'guard' | 'strike' | 'chop'
+export type MeleeSlot = 'carry' | 'charge' | 'guard' | 'strike'
 
 /**
  * …and the ONE place that decides which. Read off the replicated flags rather
@@ -335,9 +339,12 @@ export type MeleeSlot = 'carry' | 'charge' | 'guard' | 'strike' | 'chop'
  * `swinging` is separate because `SWING` is not in `MELEE_STANCE_MASK` (the
  * framework eases that one into its own weight), so a pose lane holds it as a
  * number and this cannot read it out of the stance.
+ *
+ * There is no `chop` slot. The attack from the block is the down clip blended
+ * off the guard still — not a second authored strike to pose.
  */
 export const meleeSlot = (stance: number, swinging: boolean): MeleeSlot =>
-  swinging ? ((stance & MeleeFlags.DOWN) !== 0 ? 'chop' : 'strike')
+  swinging ? 'strike'
   : (stance & MeleeFlags.GUARD) !== 0 ? 'guard'
   : chargeOf(stance) > 0 ? 'charge'
   : 'carry'
@@ -395,19 +402,12 @@ export interface Strike extends MeleeSeg {
    * Where the pin is pulled before the clip's own acceleration, in the yaw
    * frame — the anticipation, on a hump that opens and closes at zero.
    *
-   * Per-strike because the two are loaded in opposite directions: the opener
-   * draws back and DOWN out of a hanging carry, and the chop lifts UP and back
-   * out of a raised guard.
+   * The opener draws back and down out of a hanging carry. Zero (or omitted)
+   * on a strike that is the clip — the attack from the block has no wind-up.
    */
   windPull: V3
   /**
    * …and how long it takes, in ticks (default: up to `hitFrom`).
-   *
-   * Its own number because a strike whose clip opens ALREADY WOUND has no
-   * frames of its own to load over: the chop's arc begins at full extension, so
-   * `hitFrom` is 5 and a hump that short is a blip, not a wind-up. Measured,
-   * that read as the axe being punched straight out from the guard and then
-   * dropped — the load has to outlast the clip's own approach.
    */
   windTicks?: number
   /**
@@ -418,19 +418,14 @@ export interface Strike extends MeleeSeg {
    * The weapon rides the forearm, and a forearm at the START of a stroke is
    * still oriented by the pose the stroke is leaving. Measured, the up-cut
    * carries its head pointing DOWN (haft y −0.77) through the first third of
-   * its live window while travelling up, and the chop carries its head UP
-   * (+0.31) through the first third of its fall. Both read as the axe being
-   * dragged broadside before it catches up.
-   *
-   * So this is the catch-up, and it EASES OUT across the live window: full at
-   * the first live tick, gone by the last, because by then the clip's own
-   * forearm has rotated into the stroke and any more would over-turn it.
+   * its live window while travelling up. This is the catch-up: full at the
+   * first live tick, gone by the last, because by then the clip's own forearm
+   * has rotated into the stroke.
    */
   leadPitch?: number
   /** Ticks the pin takes to reach this arc from wherever the weapon was, and to
-   *  settle back on the rest pose when it ends. Per-strike because the gaps are
-   *  different sizes: the opener starts on the carry (no gap at all) while the
-   *  chop starts across the body from the guard. */
+   *  settle back on the rest pose when it ends. The opener starts on the carry
+   *  (almost no gap); the attack from the block starts on the guard still. */
   blendIn: number
   blendOut: number
   damage: number
@@ -703,28 +698,14 @@ export const MELEE_CLIPS = {
 export const MELEE_SWING: MeleeSeg = { clip: CLIPS.swordRegularA!, from: 0, span: 1 }
 
 /**
- * THE DOWN-STROKE — the chop launched from a raised guard, and the other half
- * of the loop.
+ * THE ATTACK FROM A BLOCK — the down clip, played as-is.
  *
- * `MeleeHook` p 0…0.155, and the reason is the direction it travels. The
- * up-stroke ends high and LEFT, the carry sits low and RIGHT, and the stroke
- * between them therefore has to fall from top-left to bottom-right or it is
- * fighting the loop it belongs to. Measured, this one does exactly that: the
- * head goes (0.46, 0.97, −0.21) → (0.53, 0.20, 1.02), dropping 0.77 m while
- * crossing 1.23 m of the body, at 0.65–0.84 m in front the whole way.
- *
- * What it replaces (`SwordRegularCombo` p 0.505…0.58) descended just as far and
- * went the WRONG WAY across — right to left, finishing on the far side from the
- * carry, so the return blend then had to drag the axe 0.75 m back. It also led
- * with the poll for most of its window; this one scores 0.99 on edge alignment
- * at its own roll.
- *
- * The plan rejected this clip twice, both times off the HAND: "a boxer's hook,
- * not a weapon arc". The head, out past the fist, sweeps the front — but the
- * hand really does finish behind the shoulder line, and that is what sets the
- * span. Past p ~0.16 the rig cannot put the drawn hand where the pin asks (the
- * midline guard will not take a fist that far in and back) and it comes 0.35 m
- * off the haft. `blendOut` carries the last of the fall instead, which is the
- * arm bringing the axe home and is a pose the rig can hold.
+ * It used to carry a second fully authored strike (opposite `windPull` /
+ * `leadPitch`, a DOWN overlay, a chop pose slot) so the pin could fake a
+ * wind-up the clip does not have. That is what read as circular and outward.
+ * The clip itself is a fall: `SwordRegularARec` p 0.30…0.80 drops 0.97 m
+ * from high-centre to low-right and lands near the carry. `blendIn` on the
+ * weapon is the honest gap from the guard still to that opening; the clip
+ * does the rest.
  */
 export const MELEE_DOWN: MeleeSeg = { clip: CLIPS.swordRegularARec!, from: 0.3, span: 0.5 }

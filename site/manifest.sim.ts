@@ -13,6 +13,7 @@ import deagle from '../content/weapons/deagle/entity'
 import combatPistol from '../content/weapons/combat-pistol/entity'
 import director from '../content/creatures/director/entity'
 import exitsign from '../content/scenery/exitsign/entity'
+import jetpack from '../content/gear/jetpack/entity'
 import office from '../content/scenery/office/entity'
 import pawn from '../content/pawn/entity'
 import platform from '../content/scenery/platform/entity'
@@ -36,6 +37,7 @@ export const defs: Record<string, EntityDef> = {
   'combat-pistol': combatPistol,
   director,
   exitsign,
+  jetpack,
   office,
   pawn,
   platform,

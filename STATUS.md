@@ -5,6 +5,96 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
+**2026-08-31 (branch `dhin`).** **NO BUILD MODE; THE STUDIO IS THE EDITOR —
+and flight is a thing you wear**
+([ADR 0076](docs/decisions/0076-the-studio-is-the-level-editor.md)).
+`packages/client/src/tools/` is deleted — `ToolController`, place, delete,
+grab, the `SchizoAppOptions.tools` seam, the client-side `protectedDefs`, and
+`HudState.toolStatus` — along with the `build` context, the `buildMode` action
+and its `B`. `site/studio/world/` is now the only way the map is edited.
+
+**Four leaks went with it, all of which were live in the shipped game:** the
+place tool survived leaving build mode (and the tool keys were gated on the
+context, so `1` could not take you back — you were stuck placing); the wheel
+cycled the palette instead of zooming the camera; `X` hovered the pawn in the
+middle of a fight, because the kit bound `flyToggle` in `gameplay`; and the
+`beam`/`carry` target box fired on every crate and corpse, since it needed
+only an empty hand and a dynamic body. The box now appears for `equip` /
+`wear` / `board` / `interact` and nothing else.
+
+**Two files in `tools/` were load-bearing elsewhere and moved first, which is
+why this was two commits.** `ExternalRef` → `net/authority.ts`: it is the type
+on `joint()`/`hitch()`, so the truck's tow coupling ran on it. `buildPalette`
+→ `render/palette.ts`: the STUDIO reads it to mark which defs carry an
+authored ghost footprint. `ViewDef.paletteHints` is untouched and no content
+file changed.
+
+**Fly and the beam are kept as GRANTS, not deleted.** `PawnEntityOptions` took
+`fly` and `grab`, each `'always' | 'granted'`, defaulting to `'always'` so the
+kit's lean pawn is unchanged for anybody else. A `'granted'` pawn reads
+`PlayerState.canFly` / `canGrab`, resolved onto STATE every tick so the client
+reads the sim's own answer rather than a second copy — the crosshair bracket
+and the GRAB input mask both ask `canGrab`. The gate is re-read every tick, so
+losing the grant in mid-air drops you where you are.
+
+**dead grants flight from a worn jetpack** (`content/gear/jetpack/`, the first
+`content/gear/` folder and dead's first wearable at all — the `back` slot and
+`PLAYER_SLOTS.sling`'s `whenWorn` rifle-on-a-pack rule had never been
+exercised). The pack is a box with an `attach` spec and **no script**; the rule
+joining it to flight is one expression in `content/pawn/entity.ts`, set before
+`base.onTick` so the grant is never a tick late. A tank burns while flying
+(12 s cruise, 4 s boosted), refills on the ground in 5 s, and cuts the flight
+at empty; `'always'` pawns burn nothing. The gauge is `content/ui/hud/flight.view.ts`,
+stacked above health, hidden at a full tank and absent entirely without a pack.
+
+**The verb cost a pad button, and the price is the interesting part.**
+`site/test/ui-controller.test.ts` requires every non-`fixed` sim verb to be
+pad-reachable; the old fly toggle escaped it by being `fixed`, and a real verb
+cannot. The pad was full. `reachIn`/`reachOut` on RB/LB push a BEAMED object
+and dead has no beam, so they were two Controls rows bound to verbs that could
+not fire — dropped, and the jetpack took RB (and `X` on the keyboard, the key
+the dev toggle used).
+
+Nothing grants the beam. `packages/body/src/abilities/grab.ts` is intact and
+dormant, and PLAN names what a gravity gun would change: it requires EMPTY
+HANDS today, and reach needs its pad buttons back through ADR 0021's pair.
+
+Goldens unmoved; CONTENT re-stamped (`ebcf7f0a`). 904 tests green.
+**Unwatched: all of it in a real hand** — the tank's feel, the gauge's
+placement, and the pack's silhouette on a back (it is one grey box; a model
+skin is owed).
+
+---
+
+**2026-08-30 (branch `dhin`).** **RMB BLOCK, attack from it is the down
+clip.** The catch-in-guard combo is still gone: the block is the authored
+still (`GUARD_PALM` etc.) plus `Defend` on the off arm, and LMB from it
+plays `MELEE_DOWN` with `blendIn` covering the gap — no `windPull`, no
+`leadPitch`, no overlay, no chop pose slot. Same damage as the tap.
+Charge does not build while blocking. Damage reduction on a held block is
+still PLAN. Pose slots: carry / charge / guard / strike. Unwatched: the
+block and the down swing in a real hand.
+
+---
+
+**2026-08-30 (earlier, branch `dhin`).** **THE STUDIO POSES WITH CONSTANTS**
+([ADR 0075](docs/decisions/0075-studio-poses-with-constants-and-a-cheap-scrub.md)).
+The Pose tab is a constant board — sweep `SWING_ACROSS`, `windPull`, charge
+lift/cock/roll — plus overlay keys on a stroke (`{ t, dp, dr }`, identity at
+both joins unless a key is authored there, empty = no-op). The copy block
+emits the folded value. Pulling the lead arm moves the pin (the IK follows);
+Turn rotates the bone after IK. The palm is clamped to `ARM_TO_WRIST`. Charge
+is two authored ends with a knee as cock-onset. Scrubbing steps forward when
+it can, coalesces to rAF, loops `[` / `]`, and a full replay repairs the
+cylinder pipeline.
+
+The tab is the axe's: the live pin write is gated on `WieldSpec.swingFlag`,
+so guns keep their streamed pin (a gun's `animFlags` bits collide with
+`MeleeFlags`). Timeline drags no longer steal a text selection. Goldens
+unmoved. Unwatched: the board and gun holds in a real hand, Shift-drag feel.
+
+---
+
 **2026-08-29 (latest, branch `dhin`).** **THE AXE, cut back to one strike** —
 and the reason it needed cutting is one measurement
 ([docs/melee.md](docs/melee.md)'s amendment,

@@ -85,13 +85,14 @@
      begins or the two overlap, so the beats' offset is DERIVED from the
      channel rather than typed beside it — change `--tl-channel` alone and
      the layout still holds. */
-  /* Thin enough to read as a rule rather than a slab. */
-  --tl-channel: 6px;
+  /* Thick enough to grab. 6px read as a rule and lost the pointer; 10px is
+     still a channel, not a slab, and Fitts is why the haft-judging loop
+     kept missing the bar. */
+  --tl-channel: 10px;
   /* Clear of the row's bottom edge, so the channel is not the last pixel. */
   --tl-floor: 2px;
-  /* Total. The beat band is the remainder — about 26px, which is a tracked
-     11px cap plus room for its tick. */
-  --tl-height: 34px;
+  /* Total. Room for beat labels AND the playhead's tick number above. */
+  --tl-height: 44px;
   /* The tick standing on the channel. */
   --tl-tick: 12px;
   /* Below this a scrub bar is a nudge bar; the row wraps instead. */
@@ -115,6 +116,16 @@ body {
   background: var(--ground);
   color: var(--ink-dim);
   font: var(--weight-normal) var(--type-value) / 1.5 var(--font-ui);
+  /* A 3D viewport tool. Dragging the timeline, the canvas or a handle
+     must not become a text selection — that was stealing the pointer and
+     killing the scrub. Inputs opt back in below. */
+  user-select: none;
+}
+
+input,
+textarea,
+select {
+  user-select: text;
 }
 
 /* Every tool is a full-viewport canvas with chrome over it. */
@@ -862,6 +873,7 @@ body.has-deck .sidebar {
   height: var(--tl-height);
   cursor: pointer;
   touch-action: none;
+  user-select: none;
 }
 
 /* The channel, along the bottom. Thin — it reads as a rule, not a slab —
@@ -885,6 +897,18 @@ body.has-deck .sidebar {
   pointer-events: none;
 }
 
+/* The loop in/out range. Dimmer than the fill, so a looping strike sits
+   on the channel without competing with the playhead. */
+.timeline .span {
+  position: absolute;
+  bottom: var(--tl-floor);
+  height: var(--tl-channel);
+  background: var(--ink-faint);
+  opacity: 0.35;
+  pointer-events: none;
+  display: none;
+}
+
 /* The value itself — the brightest mark on the bar, and full height so it
    reads against the beats as well as the channel. */
 .timeline .head {
@@ -895,6 +919,20 @@ body.has-deck .sidebar {
   background: var(--ink);
   transform: translateX(-50%);
   pointer-events: none;
+}
+
+/* The tick you are on, sitting on the playhead. You look at the bar while
+   scrubbing, not the sidebar. */
+.timeline .head-tick {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translate(-50%, -0.15em);
+  font: var(--weight-medium) var(--type-value) / 1 var(--font-mono);
+  color: var(--ink);
+  background: var(--ground);
+  padding: 0 0.25em;
+  white-space: nowrap;
 }
 
 /* The beat layer spans the bar and is transparent to the pointer, so a drag
@@ -918,6 +956,7 @@ body.has-deck .sidebar {
   gap: var(--s1);
   cursor: pointer;
   color: var(--ink-faint);
+  user-select: none;
   /* The label is truncated to the gap before the NEXT beat — set per beat in
      chrome.ts, because only it knows where the next one is. */
   overflow: hidden;

@@ -94,7 +94,7 @@ export class InputController {
   readonly focus = new Engagement()
 
   /** Pointer-lock state — still the right question for the genuinely
-   *  mouse-shaped concerns: raw look deltas, the wheel, click-to-place. */
+   *  mouse-shaped concerns: raw look deltas, the wheel. */
   get locked(): boolean {
     return this.focus.locked
   }

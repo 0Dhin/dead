@@ -1981,6 +1981,11 @@ export class RigRenderer {
       // Wielded weapon first, then carry/beam — each owns arms via the
       // hoisted passes below (same file: they share this.heldByOwner etc).
       const gunRec = this.wieldArm(world, inst, alpha, dt, busy, recoilA * recoilScale, swayX, bobY, yaw)
+      // Lead-arm trim AFTER the IK, so a hold dress is not overwritten by
+      // the two-bone solve (ADR 0075). Absent = this call is a no-op.
+      if (rig.poseClip?.afterIk !== undefined && !mv.ownsBody && !seated) {
+        rig.poseClip.afterIk(inst.angles, poseClipCtx(inst, ent.id, speed, runFrac, airborne, hovering, vy))
+      }
       const { heldRec, carried } = this.carryArms(world, inst, alpha, dt, busy, gunRec, swayX, bobY)
 
       // Whatever hand is left free may reach for a nearby wall: wield owns

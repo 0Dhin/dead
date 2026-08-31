@@ -20,6 +20,7 @@
  * common verbs, free to drift from the one the kit tests.
  */
 
+import { Buttons } from '@schizo/engine'
 import { PAD, STOCK_ACTIONS, STOCK_BINDINGS, type ControlScheme } from '@schizo/client'
 
 /**
@@ -52,19 +53,75 @@ import { PAD, STOCK_ACTIONS, STOCK_BINDINGS, type ControlScheme } from '@schizo/
 const CAMERA_FRAMING = {
   id: 'cameraFraming',
   label: 'Camera framing',
-  // Every play context, and it has to be spelled out now that `vehicle` and
-  // `build` are EXCLUSIVE (ADR 0021): an exclusive mode reads only the actions
-  // that name it, so a verb which should survive every mode says so once here
-  // rather than being special-cased in each. The camera is the clearest case —
-  // there is no mode in which "let me see" should stop working.
-  contexts: ['gameplay', 'vehicle', 'build'],
+  // Every play context, and it has to be spelled out because `vehicle` is
+  // EXCLUSIVE (ADR 0021): an exclusive mode reads only the actions that name
+  // it, so a verb which should survive every mode says so once here rather
+  // than being special-cased in each. The camera is the clearest case — there
+  // is no mode in which "let me see" should stop working. (`build` was the
+  // third until ADR 0076 retired it.)
+  contexts: ['gameplay', 'vehicle'],
   mode: 'tap',
 } as const
 
+/**
+ * THE JETPACK'S VERB — and the second thing this file predicted.
+ *
+ * The kit used to bind `Buttons.FLY_TOGGLE` itself, as `flyToggle`, labelled
+ * "Fly (dev)" and `fixed` so nobody could rebind it. That was a dev affordance
+ * shipped as a player verb: every pawn in every game built on the kit could fly
+ * by pressing X, in the middle of a fight, and nothing said so. ADR 0076 took
+ * the binding out of the kit and left the CAPABILITY where it was
+ * (`body/src/pawn.ts` still flies; `client/test/fly-intent.test.ts` still pins
+ * the hover pose it draws).
+ *
+ * So flight is dead's to declare, and dead grants it through a thing you WEAR
+ * (`content/gear/jetpack/`). The bit is the kit's, unchanged — this is ADR
+ * 0021's "a bit means whatever the possessed thing says it means", one layer
+ * out: `flipUpright` already reuses this exact bit from the driver's seat.
+ *
+ * NOT `fixed`, unlike the dev toggle it replaces: this is an ordinary verb a
+ * player may move.
+ *
+ * `X` is the key the dev toggle used, which is worth keeping for the muscle
+ * memory of everyone who has been flying this map for months.
+ *
+ * ── AND `RB` ON THE PAD, WHICH THIS CHANGE PAID FOR ──
+ *
+ * `site/test/ui-controller.test.ts` holds a rule worth more than it looks:
+ * every non-`fixed` sim verb must be reachable on a pad. The old fly toggle
+ * escaped it by being `fixed` — a dev affordance is allowed to be
+ * keyboard-only — and a real verb is not, so declaring this one honestly
+ * demanded a button on a pad `stock.ts` twice describes as full.
+ *
+ * The button came from the same deletion. `reachIn`/`reachOut` on RB/LB push
+ * and pull a BEAMED object, and dead no longer has a beam (`grab: 'granted'`,
+ * nothing granting) — so they were two rows in the Controls screen bound to
+ * two verbs that could not fire. They are dropped below, and the jetpack takes
+ * RB.
+ *
+ * WHEN THE BEAM COMES BACK, so does the problem: a gravity-gun item wants its
+ * reach again and the pad is full again. The answer then is ADR 0021's
+ * escalating pair rather than another eviction — reach is a hold by nature and
+ * the tap half beside it would have to be the recoverable verb.
+ */
+const JETPACK = {
+  id: 'jetpack',
+  label: 'Jetpack',
+  bit: Buttons.FLY_TOGGLE,
+  contexts: ['gameplay'],
+  mode: 'tap',
+} as const
+
+/** The beam's push/pull, dropped from dead's scheme — see the JETPACK note.
+ *  Nothing in this game can hold a beamed object, so these bound two verbs
+ *  that could not fire and spent the pad's last two inputs doing it. */
+const BEAMLESS = new Set(['reachIn', 'reachOut'])
+
 export const DEAD_SCHEME: ControlScheme = {
-  actions: [...STOCK_ACTIONS, CAMERA_FRAMING],
+  actions: [...STOCK_ACTIONS.filter((a) => !BEAMLESS.has(a.id)), CAMERA_FRAMING, JETPACK],
   defaults: {
     ...STOCK_BINDINGS,
+    jetpack: [{ device: 'key', code: 'KeyX' }, { device: 'pad', code: PAD.RB }],
     cameraFraming: [{ device: 'key', code: 'KeyZ' }, { device: 'pad', code: PAD.VIEW }],
     /**
      * Next-item needs a keyboard binding so the on-screen Y can hold it

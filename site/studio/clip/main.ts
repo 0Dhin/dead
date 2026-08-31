@@ -175,6 +175,10 @@ const player: Player = {
     const next = clipPick.step(current.name, d)
     if (next !== undefined) select(next)
   },
+  skip(d) {
+    playing = false
+    frame = Math.max(0, Math.min(current.clip.frames - 1, Math.round(frame) + d * 10))
+  },
 }
 
 // --- The chrome -----------------------------------------------------------

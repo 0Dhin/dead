@@ -147,7 +147,7 @@ account, where the feature is unavailable. A red commit can therefore *land* on
 | How do I add a readout, tab, setting or keybind? | [docs/ui.md](docs/ui.md) |
 | A controller isn't working. Where do I start? | [docs/controllers.md](docs/controllers.md) |
 | Does this pose actually look good? | [docs/weapon-hold.md](docs/weapon-hold.md) — the loop, and why tests can't answer it |
-| Somebody pasted me a POSE EDIT block. Now what? | [docs/studio.md](docs/studio.md) — "Reading a block back" |
+| Somebody pasted me a POSE EDIT block. Now what? | [docs/studio.md](docs/studio.md) — "Reading a block back"; constants paste as values ([ADR 0075](docs/decisions/0075-studio-poses-with-constants-and-a-cheap-scrub.md)) |
 | Why is this weird thing this way? | [docs/decisions/](docs/decisions/) — cited from code |
 | Cloudflare, now and next? | [docs/platform.md](docs/platform.md) |
 | Where are we right now? | [STATUS.md](STATUS.md) — the present only |

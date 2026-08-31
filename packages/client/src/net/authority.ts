@@ -20,10 +20,20 @@ import {
   type SpawnSubmitter,
   type V3,
 } from '@schizo/engine'
-import type { ExternalRef } from '../tools/tool'
 import type { OnlineGame } from './session'
 
-/** The joint kinds a tool/flow may build at runtime (the op lane's set). */
+/**
+ * One end of a runtime joint: an entity and the part on it.
+ *
+ * It lived in `tools/tool.ts` while the in-game build tools were the headline
+ * caller of `joint()`. They are gone (ADR 0076) and this is not — the truck's
+ * tow hitch runs on `hitch()`, and every flow that welds something at runtime
+ * takes a pair of these. It was always an op-lane type wearing a tool's
+ * clothes; this is its own house.
+ */
+export type ExternalRef = { ent: number; part: string }
+
+/** The joint kinds a flow may build at runtime (the op lane's set). */
 type JointDefKind = 'fixed' | 'revolute' | 'spherical'
 
 /**
