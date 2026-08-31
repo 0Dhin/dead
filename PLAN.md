@@ -468,11 +468,16 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       it). Deliberately not done in that change: the rig is golden-pinned, and
       the swap buys nothing visible — it is a duplication cleanup to do when
       something else is already opening that file.
-- [ ] **The flame anchors to the sim body, not the drawn bone socket.** A hard
-      lean slides the plume a few cm off the nozzles, because the worn body is
-      pinned to the wearer's capsule while the drawn pack rides the chest bone.
-      Accepted for a hover; the fix is plumbing the rig socket into
-      `emitAnchor`, which is bigger than the defect.
+- [x] **The flame anchors to the sim body, not the drawn bone socket** — DONE
+      ([ADR 0079](docs/decisions/0079-a-plume-is-born-where-you-can-see-it.md)),
+      and the "few cm" this line used to claim was a guess off by an order of
+      magnitude: a worn body sits 38 cm behind the capsule centre.
+      `ParticleEmitter.bone` anchors at a drawn bone, which any static-skinned
+      def can now use (a muzzle flash on the barrel, sparks at a wheel).
+- [ ] **Spend `bone` on the muzzle flash.** `ShotFX` positions its flash from
+      the gun's body pose; every weapon is a proxy collider with a bone
+      silhouette, so the flash has the same offset problem the jetpack had,
+      smaller. Worth checking before assuming it looks right.
 - [x] **Game modes** — DONE (ADR 0042): a mode owns the population layer and declares its HUD, in `content/modes/`. `survival` (waves) and `sandbox` (a fixed field, no Director — the live fps sweep, working again). Settings → Gameplay picks one; a match runs the default. Pinned by `site/test/modes.test.ts`. **Eyes owed: the live sweep itself** (§0).
 - [ ] **LAST LIGHT** — the generator siege now has a seam to land in (ADR 0042); the design and its three non-code gates are unchanged. → [docs/game-mode.md](docs/game-mode.md)
 - [x] **Avatars take the rig's distance LOD** — DONE (animation-scale.md

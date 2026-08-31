@@ -56,8 +56,13 @@ export const FLAME_JET: readonly number[] = [0xffffff, 0xfff0c2, 0xffab3d, 0xe04
 export const FLAME_LAZY: readonly number[] = [0xffe08a, 0xffab3d, 0xe8571a, 0x8f2408, 0x2e0c06]
 
 export interface FlameSpec {
-  /** Where it burns, in the anchor part's body frame. */
+  /** Where it burns — in the named `bone`'s frame when given, else the anchor
+   *  part's body frame. */
   offset: [number, number, number]
+  /** The DRAWN bone to burn from. Strongly preferred over a body offset on
+   *  anything whose collider is a proxy: that is where the nozzle you can see
+   *  actually is. */
+  bone?: string
   /** Which way it throws, m/s, same frame. The jet IS the flame's direction and
    *  length: particles live `life` seconds, so reach ≈ |jet| × life. */
   jet: [number, number, number]
@@ -112,9 +117,18 @@ const FLAME_LIGHT = { color: 0xffb257, range: 7, intensity: 9 }
  */
 export const flame = (s: FlameSpec): ParticleEmitter => ({
   offset: s.offset,
+  bone: s.bone,
   jet: s.jet,
   drive: s.drive,
-  rate: s.rate ?? 55,
+  // 110/s ≈ 1.8 particles per 60 Hz frame. The first pass ran 55 and the plume
+  // read as a string of dots the moment the pack moved — sub-frame spawning and
+  // `inherit` fixed the SPACING, and this is what fills it in. Cheap: the pool
+  // is `rate × life × 1.3`, so a 0.26 s flame is ~37 sprites.
+  rate: s.rate ?? 110,
+  // Most of the emitter's motion, so the plume flies with the pack rather than
+  // being left behind it a particle at a time. Not all of it — the gas
+  // decouples almost at once, and at 1 the flame reads as a rigid attachment.
+  inherit: 0.75,
   // `color` is the single-tint fallback and the ramp overrides it everywhere.
   // It is the ramp's hottest stop rather than a neutral, so a caller that
   // strips the ramp still gets fire rather than a white puff.

@@ -800,8 +800,24 @@ export interface EmitterDriveState {
 export interface ParticleEmitter {
   /** Hull anchor part (default: first part). Ignored when `wheels` is set. */
   part?: string
-  /** Emit offset in the anchor part's body frame. */
+  /** Emit offset in the anchor part's body frame — or, with `bone`, in that
+   *  drawn bone's frame. */
   offset?: V3
+  /**
+   * Emit at a DRAWN RIG BONE instead of at a physics body.
+   *
+   * The sim body is often not where the thing you can see is. A worn item is
+   * the sharp case: its body is pinned to the wearer's rigid CAPSULE while the
+   * rig draws it on the wearer's chest BONE, and those are tens of centimetres
+   * apart — enough that a jetpack's flame visibly detached from the jetpack.
+   * The same gap exists on anything with a static skin, where the collider is a
+   * proxy and the silhouette is bones (every weapon in this game).
+   *
+   * Named rather than indexed so it reads as the thing it is (`nozzleL`), and
+   * falls back to the body anchor when the rig has no instance yet or the bone
+   * is unknown — a first frame, a body too far to pose, a def without a rig.
+   */
+  bone?: string
   /** Emit at each of these wheels' ground contacts instead of part+offset;
    *  `drive(s, wheel)` is called per wheel with that wheel's slip. */
   wheels?: string[]
@@ -880,6 +896,19 @@ export interface ParticleEmitter {
   sizeJitter?: number
   /** Sideways turbulence sway (m/s) over life — curling smoke. */
   turbulence?: number
+  /**
+   * 0..1 of the EMITTER's own world velocity handed to each particle at birth.
+   *
+   * Without it a plume beads: particles are born at rest in world space, so a
+   * moving emitter leaves each one exactly where it was made and the gap
+   * between them is `speed / rate` — visibly separated dots at any real pace.
+   * Exhaust genuinely does leave the nozzle carrying the vehicle's motion, so
+   * this is physical rather than a cheat.
+   *
+   * Short of 1 for a flame: the gas decouples almost at once, and full
+   * inheritance makes the plume ride along as a rigid attachment.
+   */
+  inherit?: number
   /** Which sprite: the soft radial `puff` (smoke, dust) or the noise-chewed
    *  `flame`, whose ragged rim is what makes a plume read as tongues rather
    *  than as a stack of identical blobs. Default `puff`. */

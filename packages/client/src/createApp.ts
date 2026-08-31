@@ -350,6 +350,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // The rig already computes the wield pairing once per frame (it poses
   // before aim probes); share it so the frame never walks wieldPairs twice.
   aim.pairedWeapon = (owner) => rig.wieldedWeaponOf(owner)
+  // …and the same share for the particle emitters: an emitter that names a
+  // drawn `bone` anchors at the thing you can SEE rather than at the physics
+  // proxy under it, which on a worn item is tens of centimetres away (ADR 0079).
+  // The rig has already posed by the time emitters run.
+  emitters.bones = (id) => rig.boneWorldOf(id)
   // A look-tap asks the crosshair whether it is a shot or an interact (ADR
   // 0035 addendum): on a door or a loose gun the tap interacts, anywhere else
   // it fires. This one line IS the touch interact path — it was lost once in

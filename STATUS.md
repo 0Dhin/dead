@@ -5,7 +5,38 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-31 (latest, branch `dhin`).** **A FALL IS NOT A LEAP, AND THRUST IS A
+**2026-08-31 (latest, branch `dhin`).** **THE PLUME IS BORN WHERE YOU CAN SEE
+IT** ([ADR 0079](docs/decisions/0079-a-plume-is-born-where-you-can-see-it.md)).
+
+**The flame hung off the back of the pack, and ADR 0077's "accepted cost" was
+a guess that was wrong by an order of magnitude.** An emitter anchored in the
+SIM BODY's frame; a worn item's body is pinned 38 cm behind the wearer's
+capsule centre (`PLAYER_SLOTS.back`) while the rig draws the pack on the chest
+BONE. Not a few centimetres under a lean — visibly detached, at rest.
+`ParticleEmitter.bone` emits at a named DRAWN bone instead, through the same
+share `AimSystem.pairedWeapon` uses (the rig has already posed), falling back
+to the body when there is no instance yet. The pack already models `nozzleL`/
+`nozzleR`, so the offset is now ~zero and the flame rides every lean the pack
+does.
+
+**The particles beaded because they are born at rest in world space.** A moving
+emitter leaves each one where it was made — the gap is `speed / rate`, 25 cm at
+flight pace. Two fixes, both general: `inherit` hands each particle a share of
+the emitter's own velocity (0.75 for fire — the gas decouples fast, and 1 reads
+as a rigid attachment), and emission is now spread ALONG the path the anchor
+travelled during the frame rather than stamped at its end. Both need only last
+frame's anchor point, which is why neither asks a body for a velocity the bone
+path cannot give. Rate 55 → 110 fills in what is left.
+
+917 site green; no re-stamp (every file is client or `.view.ts`). **Unwatched.**
+
+The lesson kept in the ADR: an accepted cost written down with a plausible
+number in it reads as considered rather than guessed, and is the one nobody
+re-checks.
+
+---
+
+**2026-08-31 (earlier, branch `dhin`).** **A FALL IS NOT A LEAP, AND THRUST IS A
 FORCE** ([ADR 0078](docs/decisions/0078-a-fall-is-not-a-leap-and-thrust-is-a-force.md)).
 
 **The legs split because the renderer had ONE airborne pose and it was a

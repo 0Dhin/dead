@@ -407,14 +407,30 @@ describe('the thrusters (ADR 0077)', () => {
     expect(lit[0].light!.intensity).toBeGreaterThan(0)
   })
 
-  it('fires one plume per modelled nozzle, at the nozzles', () => {
-    // The pack draws two nozzles (view.ts bones). Two emitters that both sat
-    // at x 0 would read as one plume out of the pack's middle.
-    const xs = flames().map((e) => e.offset![0])
-    expect(xs[0]).toBe(-xs[1])
-    expect(Math.abs(xs[0]), 'the plumes are not spread to the nozzles').toBeGreaterThan(0.05)
-    // Below the proxy box's centre — the nozzles hang under it.
-    for (const em of all()) expect(em.offset![1]).toBeLessThan(0)
+  it('anchors at the DRAWN nozzles, not at the physics proxy', () => {
+    // The defect this pins (ADR 0079): a body-frame offset put the flame tens
+    // of centimetres off the pack, because a worn item's collider is pinned to
+    // the wearer's CAPSULE while the rig draws it on the chest BONE. Naming the
+    // bone is what makes the flame come out of the thing you can see.
+    const bones = flames().map((e) => e.bone)
+    expect(bones.every(Boolean), 'a thruster went back to a body offset').toBe(true)
+    expect(new Set(bones).size, 'both plumes share one nozzle').toBe(2)
+    // Those bones must actually exist on the pack's rig, or the emitter falls
+    // back to the proxy and the defect returns silently.
+    const rig = (views.jetpack as { rig?: { bones?: Record<string, unknown> } }).rig
+    for (const b of bones) expect(rig?.bones?.[b!], `no such bone: ${b}`).toBeDefined()
+  })
+
+  it('fills the plume rather than beading it', () => {
+    // Particles are born at rest in world space, so a moving emitter leaves
+    // each one where it was made — the gap is `speed / rate`, which at flight
+    // pace read as a string of dots. `inherit` carries the emitter's motion
+    // into each particle; the rate fills what is left.
+    for (const em of flames()) {
+      expect(em.inherit ?? 0, 'the plume does not travel with the pack').toBeGreaterThan(0.5)
+      expect(em.inherit!, 'full inheritance reads as a rigid attachment').toBeLessThan(1)
+      expect(em.rate, 'too sparse to read as a flame at speed').toBeGreaterThan(80)
+    }
   })
 
   it('trails smoke that is NOT additive', () => {

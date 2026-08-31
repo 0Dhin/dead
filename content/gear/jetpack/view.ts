@@ -89,9 +89,21 @@ const SPREAD = 0.082
  * "down" would be wrong the moment the pack is lying on a deck, which is most
  * of its life: a dropped pack would jet through its own side.
  */
-const thruster = (x: number, light: boolean) =>
+const thruster = (side: 'nozzleL' | 'nozzleR', light: boolean) =>
   flame({
-    offset: [x, -0.19, 0.035],
+    // AT THE DRAWN NOZZLE (ADR 0079). It used to be a body-frame offset, and
+    // the flame visibly hung away from the pack: while worn, the sim body is
+    // pinned to the wearer's rigid CAPSULE (`PLAYER_SLOTS.back` anchors it
+    // 0.38 m behind the capsule centre) while the rig draws the pack on the
+    // chest BONE. Those are tens of centimetres apart — the earlier note here
+    // called it "a couple of centimetres", which was wrong, and wrong in the
+    // direction of not looking.
+    //
+    // The bone is the nozzle this file already models, so the offset is zero:
+    // the flame starts exactly at the mouth, and follows every lean and bob the
+    // pack does because it is riding the same transform.
+    bone: side,
+    offset: [0, -0.04, 0],
     // ONE light for the pair. Two point lights 16 cm apart are one light at
     // twice the cost, and the left nozzle is an arbitrary but stable choice —
     // the asymmetry is invisible at a 7 m range.
@@ -139,8 +151,8 @@ export default {
     },
   },
   emitters: {
-    thrustL: thruster(-SPREAD, true),
-    thrustR: thruster(SPREAD, false),
+    thrustL: thruster('nozzleL', true),
+    thrustR: thruster('nozzleR', false),
     /**
      * THE EXHAUST — grey, slow, and NOT emissive, which is the whole reason it
      * is a second emitter rather than more stops on the flame's ramp.
@@ -157,7 +169,10 @@ export default {
      * DOES show a hard seam where it cuts the ground on a low hover.
      */
     exhaust: {
-      offset: [0, -0.24, 0.035],
+      // The smoke rides a nozzle too — a trail that starts where the flame
+      // does not is two effects, not one plume.
+      bone: 'nozzleL',
+      offset: [SPREAD, -0.1, 0],
       jet: [0, -2.2, 0],
       rate: 14,
       life: 1.4,

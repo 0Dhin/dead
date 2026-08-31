@@ -152,6 +152,77 @@ describe('the fire ramp', () => {
   })
 })
 
+describe('a moving emitter does not bead (ADR 0079)', () => {
+  /**
+   * A plume is born at rest in WORLD space, so an emitter that moves leaves
+   * each particle exactly where it was made. At a jetpack's pace that is a
+   * visible string of dots, and it is the artefact these two fixes exist for.
+   */
+  const movingWorld = (x: number) =>
+    ({
+      entities: new Map([
+        [1, { id: 1, defName: 'rig', partIds: new Map([['hull', 9]]), possessedBy: null, animFlags: 0, animState: 0 }],
+      ]),
+      bodies: new Map([[9, { currPos: [x, 0, 0], currRot: [0, 0, 0, 1] }]]),
+      wornOn: () => null,
+    }) as unknown as Parameters<EmitterSync['frame']>[0]
+
+  /** Run an emitter whose anchor slides along +x at `speed`, and report where
+   *  the live particles ended up. */
+  const sweep = (em: ParticleEmitter, speed: number, frames: number) => {
+    stubCanvas()
+    const scene = new THREE.Scene()
+    const views = { rig: { emitters: { fire: em } } } as unknown as Views
+    const sync = new EmitterSync(scene, views, new THREE.PerspectiveCamera())
+    const dt = 1 / 60
+    for (let i = 0; i < frames; i++) sync.frame(movingWorld(i * speed * dt), dt, new Map() as unknown as VehicleFxState)
+    const xs = sprites(scene)
+      .filter((s) => s.visible)
+      .map((s) => s.position.x)
+      .sort((a, b) => a - b)
+    vi.unstubAllGlobals()
+    return xs
+  }
+
+  /** The biggest gap between neighbouring particles along the sweep axis. */
+  const widestGap = (xs: number[]): number => {
+    let worst = 0
+    for (let i = 1; i < xs.length; i++) worst = Math.max(worst, xs[i] - xs[i - 1])
+    return worst
+  }
+
+  it('spawns ALONG the path travelled, not all at the frame end', () => {
+    // Emission is continuous and frames are not. Without sub-frame spawning a
+    // 60 Hz frame stamps every particle it owes into one 23 cm gap, so the
+    // plume is a row of clumps at exactly the frame interval.
+    const em = emitterWith({ rate: 240, life: 2, drive: () => 1 })
+    const xs = sweep(em, 14, 8)
+    expect(xs.length, 'nothing was emitted to measure').toBeGreaterThan(10)
+    // One frame of travel at 14 m/s is 0.233 m. Clumped, the widest gap is
+    // that whole step; spread along it, it is a fraction.
+    expect(widestGap(xs), 'the batch is clumping at the frame boundary').toBeLessThan(0.12)
+  })
+
+  it('hands the emitter’s motion to each particle, so the plume follows', () => {
+    // With no inheritance the particles sit still while the emitter runs away,
+    // so the plume's spread over its lifetime IS the distance travelled.
+    // Inheriting most of it keeps them together.
+    //
+    // `life` is deliberately short and the run deliberately longer than it: the
+    // FIRST frame has no previous anchor and so no velocity to inherit, and
+    // those particles would otherwise sit at the origin and define the spread
+    // for the whole measurement. Outliving them is the fix — the first draft of
+    // this test did not, measured the frame-0 stragglers, and reported that
+    // inheritance did nothing.
+    const still = sweep(emitterWith({ rate: 120, life: 0.2, inherit: 0 }), 14, 25)
+    const carried = sweep(emitterWith({ rate: 120, life: 0.2, inherit: 0.75 }), 14, 25)
+    const spread = (xs: number[]) => xs[xs.length - 1] - xs[0]
+    expect(still.length, 'nothing was emitted to measure').toBeGreaterThan(5)
+    expect(spread(still), 'nothing moved, so there is nothing to compare').toBeGreaterThan(1)
+    expect(spread(carried), 'inheritance did not draw the plume together').toBeLessThan(spread(still) * 0.6)
+  })
+})
+
 describe('a worn emitter reads its WEARER', () => {
   it('is null when nothing wears the entity', () => {
     let seen: unknown = 'unset'

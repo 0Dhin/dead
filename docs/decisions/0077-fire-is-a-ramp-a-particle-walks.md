@@ -115,12 +115,13 @@ reused, and it is now on a jetpack. The vehicle-shaped fields (`wheels`,
 - The jetpack burns two plumes from its modelled nozzles, driven by
   `AnimState.FLY` — the pawn's own declaration, so thrust lights on the frame
   the player asks for it rather than once the physics agrees.
-- **The flame anchors to the SIM body, not the drawn bone.** While worn, the
-  sim body is pinned to the wearer's rigid capsule while the drawn pack rides
-  the chest bone, so a hard lean can slide the plume a few centimetres off the
-  nozzle mouths. Accepted: in a hover — the only time it burns — the pawn is
-  upright and near-still. The fix, if it ever reads wrong, is plumbing the rig's
-  socket into the emitter anchor, which is a bigger change than the defect.
+- **The flame anchors to the SIM body, not the drawn bone.** ~~Accepted: a
+  hard lean can slide the plume a few centimetres off the nozzle mouths.~~
+  **SUPERSEDED by [ADR 0079](0079-a-plume-is-born-where-you-can-see-it.md) —
+  and that "few centimetres" was a guess, off by an order of magnitude.** A
+  worn body is pinned 38 cm behind the wearer's capsule centre while the pack
+  is drawn on the chest bone; the flame hung visibly off the pack at rest, not
+  just under a lean. `ParticleEmitter.bone` anchors it at the drawn nozzle.
 - Anything else that wants fire declares one: a flamethrower, a molotov, a
   burning barrel, a muzzle bloom. None of them need a framework change.
 - Goldens unmoved — nothing here touches pose. The CONTENT stamp moves: the

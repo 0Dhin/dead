@@ -157,6 +157,10 @@ interface EmitterInst {
   emitAcc: Map<string, number> // continuous emission accumulator
   prevBurst: Map<string, boolean> // burst edge detection
   cooldown: Map<string, number> // burst debounce timer
+  /** Last frame's anchor per source — the whole of what velocity inheritance
+   *  and sub-frame spawning need, and cheaper than asking for a velocity the
+   *  bone path does not have. */
+  prevPoint: Map<string, V3>
 }
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x)
@@ -183,6 +187,22 @@ export class EmitterSync {
 
   /** Seconds of rendered time, for `gutter`. */
   private t = 0
+  /**
+   * The frame's already-computed drawn bones for an entity, when a rig is
+   * around to share them (`RigRenderer.boneWorldOf` — the app wires it).
+   *
+   * The same seam `AimSystem.pairedWeapon` runs on, and for the same reason:
+   * the rig has posed by the time emitters run, so asking it is free where
+   * recomputing a bone's world transform would not be. Unset (tests, rig-less
+   * apps), a `bone` emitter falls back to its body anchor.
+   */
+  bones: ((id: number) => ReadonlyMap<string, THREE.Matrix4> | null) | null = null
+
+  /** Scratch for the bone anchor — this runs per emitter per frame. */
+  private mScratch = new THREE.Matrix4()
+  private vScratch = new THREE.Vector3()
+  private qScratch = new THREE.Quaternion()
+  private sScratch = new THREE.Vector3()
 
   frame(world: SimWorld, dt: number, fx: VehicleFxState): void {
     // A render clock for the guttering. View-side, so a wall-ish accumulator is
@@ -263,13 +283,60 @@ export class EmitterSync {
           i.pool.light.intensity = i.pool.lightPeak * intensity
         }
         if (intensity > 0 && point) {
-          let acc = (i.emitAcc.get(src) ?? 0) + i.em.rate * intensity * dt
-          while (acc >= 1) {
-            this.spawn(i.pool, i.em, point, jet, tint)
-            acc -= 1
+          /**
+           * TWO FIXES FOR ONE ARTEFACT: a plume that beads into separate dots
+           * once the emitter moves.
+           *
+           * Particles are born at rest in world space, so a moving emitter
+           * leaves each one exactly where it was made — the gap between them is
+           * `speed / rate`, which at a jetpack's pace is a visible string of
+           * beads rather than a flame.
+           *
+           * INHERIT hands each particle a share of the emitter's own velocity,
+           * so the plume travels with the thing making it and drag pulls it
+           * apart from there. That is also what actually happens: exhaust
+           * leaves the nozzle carrying the vehicle's motion.
+           *
+           * SUB-FRAME SPAWNING places this frame's batch ALONG the path the
+           * anchor travelled rather than all at its final position. Emission is
+           * continuous and frames are not; without this a 60 Hz frame at
+           * 14 m/s stamps every particle it owes into one 23 cm gap.
+           *
+           * Both need only last frame's anchor, which is why neither asks the
+           * body for a velocity — the bone path has none to give.
+           */
+          const prev = i.prevPoint.get(src)
+          const inherit = i.em.inherit ?? 0
+          const carry: V3 | undefined =
+            prev && inherit > 0 && dt > 0
+              ? [
+                  ((point[0] - prev[0]) / dt) * inherit,
+                  ((point[1] - prev[1]) / dt) * inherit,
+                  ((point[2] - prev[2]) / dt) * inherit,
+                ]
+              : undefined
+          const acc0 = (i.emitAcc.get(src) ?? 0) + i.em.rate * intensity * dt
+          const n = Math.floor(acc0)
+          for (let k = 0; k < n; k++) {
+            // Oldest first, at the far end of the travelled segment — so the
+            // batch reads as a trail laid down over the frame, not a clump.
+            const f = n > 1 ? (k + 1) / n : 1
+            const at: V3 =
+              prev ?
+                [
+                  prev[0] + (point[0] - prev[0]) * f,
+                  prev[1] + (point[1] - prev[1]) * f,
+                  prev[2] + (point[2] - prev[2]) * f,
+                ]
+              : point
+            this.spawn(i.pool, i.em, at, jet, tint, carry)
           }
-          i.emitAcc.set(src, acc)
+          i.emitAcc.set(src, acc0 - n)
         } else i.emitAcc.set(src, 0)
+        // Tracked whether or not we emitted, so the first particle after a
+        // pause does not inherit a stale velocity across the gap.
+        if (point) i.prevPoint.set(src, point)
+        else i.prevPoint.delete(src)
       }
       // Burst emission (backfire) — one-shot batch on the rising edge, debounced.
       if (i.em.burst) {
@@ -303,6 +370,23 @@ export class EmitterSync {
       const hb = hullId !== undefined ? world.bodies.get(hullId) : undefined
       return { point: p, rot: hb?.currRot ?? IDENTITY }
     }
+    // A DRAWN BONE wins when the emitter names one and the rig has posed it:
+    // the bone is where the thing you can see is, and the body underneath is
+    // often a proxy metres from it (see ParticleEmitter.bone).
+    if (em.bone) {
+      const bw = this.bones?.(ent.id)?.get(em.bone)
+      if (bw) {
+        this.mScratch.copy(bw).decompose(this.vScratch, this.qScratch, this.sScratch)
+        const rot: Q4 = [this.qScratch.x, this.qScratch.y, this.qScratch.z, this.qScratch.w]
+        const boff = qRotate(rot, em.offset ?? [0, 0, 0])
+        return {
+          point: [this.vScratch.x + boff[0], this.vScratch.y + boff[1], this.vScratch.z + boff[2]],
+          rot,
+        }
+      }
+      // Fall through to the body: a first frame, a body too far to pose, or a
+      // def whose rig lost the bone. A flame at the proxy beats no flame.
+    }
     const partId = em.part ? ent.partIds.get(em.part) : hullId
     const rec = partId !== undefined ? world.bodies.get(partId) : undefined
     if (!rec) return null
@@ -310,7 +394,7 @@ export class EmitterSync {
     return { point: [rec.currPos[0] + off[0], rec.currPos[1] + off[1], rec.currPos[2] + off[2]], rot: rec.currRot }
   }
 
-  private spawn(pool: Pool, em: ParticleEmitter, point: V3, jet?: V3, tint?: number): void {
+  private spawn(pool: Pool, em: ParticleEmitter, point: V3, jet?: V3, tint?: number, carry?: V3): void {
     let k = -1
     for (let j = 0; j < pool.age.length; j++)
       if (pool.age[j] >= pool.life[j]) {
@@ -319,9 +403,9 @@ export class EmitterSync {
       }
     if (k < 0) return // pool at its hard cap — drop (over-draw guard)
     const spread = em.spread ?? 0.3
-    pool.vel[k * 3] = (jet?.[0] ?? 0) + (Math.random() - 0.5) * spread
-    pool.vel[k * 3 + 1] = (jet?.[1] ?? 0) + Math.random() * 0.4 * spread + (em.emissive ? 0 : 0.1)
-    pool.vel[k * 3 + 2] = (jet?.[2] ?? 0) + (Math.random() - 0.5) * spread
+    pool.vel[k * 3] = (carry?.[0] ?? 0) + (jet?.[0] ?? 0) + (Math.random() - 0.5) * spread
+    pool.vel[k * 3 + 1] = (carry?.[1] ?? 0) + (jet?.[1] ?? 0) + Math.random() * 0.4 * spread + (em.emissive ? 0 : 0.1)
+    pool.vel[k * 3 + 2] = (carry?.[2] ?? 0) + (jet?.[2] ?? 0) + (Math.random() - 0.5) * spread
     pool.age[k] = 0
     pool.life[k] = em.life * (0.7 + Math.random() * 0.6)
     pool.sizeMul[k] = 1 + (Math.random() * 2 - 1) * (em.sizeJitter ?? 0)
@@ -402,6 +486,7 @@ export class EmitterSync {
         emitAcc: new Map(),
         prevBurst: new Map(),
         cooldown: new Map(),
+        prevPoint: new Map(),
       })
     }
     return insts
