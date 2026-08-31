@@ -172,6 +172,15 @@ export interface PlayerState {
    * base tick runs (`content/pawn/entity.ts` is the worked example) — set
    * after, and a pawn without the grant flies for the one tick between.
    */
+  /**
+   * Did this body PUSH OFF into the air it is in? (ADR 0078.)
+   *
+   * Set by the jump, cleared on landing. The renderer cannot tell a leap from
+   * a fall — both are the same downward velocity — and the two want opposite
+   * poses: a leap keeps the stride split along travel, a fall trails its legs.
+   * Published as `AnimState.FALL` when this is false and the body is airborne.
+   */
+  leapt: boolean
   canFly: boolean
   /**
    * MAY this pawn use the grab beam? (ADR 0076.) `canFly`'s twin, same shape
@@ -275,6 +284,7 @@ export const state = (
   justSeated: false,
   wasRiding: false,
   flying: false,
+  leapt: false,
   canFly: false,
   canGrab: false,
   flyFuel: 1,

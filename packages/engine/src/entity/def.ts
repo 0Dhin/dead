@@ -389,6 +389,25 @@ export const AnimState = {
    * worst case is a plainer pose, never a desync.
    */
   FLY: 6,
+  /**
+   * FALLING WITHOUT HAVING LEAPT — a jetpack cutting out, a foot off a ledge,
+   * a body dropped into the world (rig: the dive, legs trailing).
+   *
+   * The distinction `AnimState.FLY` made one state over, and for the same
+   * reason: the physics cannot show it. A jump and a fall are the same
+   * downward velocity, so the renderer's only airborne pose was the JUMP's —
+   * which SPLITS THE LEGS ALONG TRAVEL, because a running leap genuinely does
+   * (`content/pawn/pose-clips.view.ts` documents the stride leap and defends
+   * it). Right for a leap; wrong for every descent that never pushed off, and
+   * badly wrong sideways, where a strafing fall read as a mid-air vault.
+   *
+   * A whole-body pose, so a STATE rather than an `AnimFlags` bit — and the
+   * flags are full anyway (8 of 8; a ninth costs a wire-format change and a
+   * PROTOCOL_VERSION bump). This costs neither: `state` is a u8 carrying 0–6,
+   * so a seventh value is free exactly as FLY's sixth was, and an older client
+   * decodes it as unknown and poses NORMAL — a plainer pose, never a desync.
+   */
+  FALL: 7,
 } as const
 
 /**

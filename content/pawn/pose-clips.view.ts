@@ -154,6 +154,46 @@ const DIVE_FULL_VY = 16 // …and where it owns as much of it as it ever will
  *  the directional stride leap and the bank, and this is a posture over it. */
 const DIVE_AUTHORITY = 0.75
 
+// ── A FALL IS NOT A LEAP (ADR 0078) ────────────────────────────────────────
+/**
+ * The bands above are written for the descent of a JUMP, and they are right
+ * for one: a leap has a stride split along travel, so the dive comes in slowly
+ * and leaves a quarter of the body to the procedural pose underneath.
+ *
+ * A fall has no leap behind it. A jetpack cutting out, a foot off a ledge, a
+ * body dropped in — nothing pushed off, so there is no stride to preserve, and
+ * leaving one showing is exactly the defect this pair of constants fixes: the
+ * legs SPLIT along travel, and a sideways fall read as a mid-air vault.
+ *
+ * So on `mode: 'fall'` the dive engages from a standstill rather than at 8 m/s,
+ * and takes almost the whole body instead of three quarters. Everything else
+ * is unchanged — the brace still hands back as the ground arrives, because a
+ * dive held into the floor is worse than no dive either way.
+ */
+const FALL_DIVE_IN_VY = 0.5 // …the moment you are actually going down
+const FALL_DIVE_FULL_VY = 6 // …and settled well before a jump would even start
+/**
+ * …and it takes the LEGS, not the whole body.
+ *
+ * The first cut raised the dive's authority outright to 0.94 and
+ * `site/test/pawn-landing.test.ts` refused it: 7.5° of torso travel through
+ * the middle of a drop against a 4° budget. The test is right and it is the
+ * one this file exists to satisfy — a clip handed more of the spine swings it
+ * further when the brace hands back near the ground, which is exactly the
+ * mid-air rock the header spends forty lines on.
+ *
+ * It was also the wrong fix for the reported defect. Nothing was wrong with
+ * the torso: the complaint is that the LEGS split along travel, and legs are
+ * what a fall should be taking. So the shared dive — band AND authority — is
+ * left exactly as it was, and a fall adds a SECOND pass that takes only the
+ * legs, early and near-total. The stride leap underneath is overwritten rather
+ * than blended with, and the spine path through a fall is unchanged.
+ *
+ * Not 1: the last few percent lets the bank still read, and a clip at full
+ * authority is a mannequin.
+ */
+const FALL_DIVE_LEG_AUTHORITY = 0.95
+
 /**
  * …and the BRACE that takes it back as the ground arrives.
  *
@@ -235,8 +275,30 @@ function applyAir(t: Angles, c: PoseClipCtx): void {
   // the ground arrives, so the landing reach is back before the reach is needed.
   const fall = -c.vy
   const impact = c.groundDist / Math.max(fall, 0.001)
-  const dive = band(fall, DIVE_IN_VY, DIVE_FULL_VY) * band(impact, BRACE_DONE_S, BRACE_S)
+  // A declared FALL takes the dive immediately and almost whole; a leap's
+  // descent keeps the slow band that protects its stride (ADR 0078).
+  const brace = band(impact, BRACE_DONE_S, BRACE_S)
+  // The SHARED dive — torso, arms, head — on its original band and authority,
+  // untouched by ADR 0078. Every number a leap's descent draws is the number it
+  // drew before, which is what keeps `pawn-landing`'s torso budget honest.
+  const dive = band(fall, DIVE_IN_VY, DIVE_FULL_VY) * brace
   if (dive > 0.001) applyClipToRig(t, CLIPS.airDive!, 0.5, DIVE_AUTHORITY * dive)
+  // …and the LEGS again, harder and much earlier, but ONLY on a declared fall.
+  //
+  // A second layered pass rather than parameters threaded through the first,
+  // because the two answers differ in exactly one bone group and on exactly one
+  // axis — and because it makes the guarantee above structural: the shared call
+  // is not reachable from anything this addendum added.
+  if (c.mode === 'fall') {
+    const legDive = band(fall, FALL_DIVE_IN_VY, FALL_DIVE_FULL_VY) * brace
+    if (legDive > 0.001) {
+      applyClipToRig(t, CLIPS.airDive!, 0.5, FALL_DIVE_LEG_AUTHORITY * legDive, {
+        armW: 0,
+        spineW: 0,
+        headW: 0,
+      })
+    }
+  }
   // The arm temper, every air frame regardless of clip weight — see ARM_SOFTEN.
   for (const bone of ['armL', 'armR'] as const) {
     const e = t[bone]
@@ -337,7 +399,11 @@ export const pawnPoseClip: PoseClipSource = {
   apply(t, c: PoseClipCtx) {
     // The air clips own their two phases; the hover owns its own stance.
     if (c.mode === 'hover') return applyHoverClip(t, c)
-    if (c.mode === 'air') return applyAir(t, c)
+    // A fall runs the same painter as a leap's descent — the ascent half is
+    // simply never reached (`toRise` is a function of a positive vy) and the
+    // dive constants above swap. One code path, two sets of numbers, rather
+    // than a second painter that would drift from this one.
+    if (c.mode === 'air' || c.mode === 'fall') return applyAir(t, c)
 
     // THE RELOAD, and it goes on regardless of what the legs are doing — a
     // magazine change is an upper-body act (the clip's chest moves 0.2° and its

@@ -311,6 +311,13 @@ export function pawnEntity(
         FLY_BURN,
         FLY_BURN_BOOST,
         FLY_REFUEL,
+        THRUST_DRAG,
+        THRUST_KICK,
+        THRUST_MAX_H,
+        THRUST_MAX_UP,
+        THRUST_STEER,
+        THRUST_UP,
+        THRUST_UP_BOOST,
         FLY_SPEED,
         FLY_STOP_BLEND,
         GRAVITY,
@@ -586,6 +593,12 @@ export function pawnEntity(
       if (st.flying && !wasFlying) {
         st.crouching = false // take off standing, not stuck crouched
         st.wallrun = null // and off the wall — fly owns the body now
+        // …and the leap that got you here is spent (ADR 0078). Thrust is a
+        // held jump, so every takeoff begins with an ordinary jump — and
+        // without this the descent afterwards is still flagged as that leap's
+        // arc, so it draws the stride split this whole state exists to stop.
+        // Once the pack is holding you up, how you left the ground is history.
+        st.leapt = false
       }
 
       const look = qFromYawPitch(inp.yaw, inp.pitch)
@@ -607,12 +620,56 @@ export function pawnEntity(
         // than a noclip key. `flyAlways` pawns burn nothing: the kit's toggle
         // is a dev affordance and a dev affordance that runs out is a bug.
         if (!flyAlways) st.flyFuel = Math.max(0, st.flyFuel - (inp.buttons & Buttons.BOOST ? FLY_BURN_BOOST : FLY_BURN))
-        // --- Fly: full 3D velocity control, look-relative, Space/Ctrl vertical.
-        const speed = inp.buttons & Buttons.BOOST ? FLY_BOOST_SPEED : FLY_SPEED
-        const horiz = qRotate(look, [inp.move[0], 0, inp.move[2]])
-        const wish = vScale(vClampLen(vAdd(horiz, [0, inp.move[1], 0]), 1), speed)
-        const moving = wish[0] !== 0 || wish[1] !== 0 || wish[2] !== 0
-        body.setVelocity(vLerp(v, wish, moving ? FLY_BLEND : FLY_STOP_BLEND))
+        const boosting = (inp.buttons & Buttons.BOOST) !== 0
+        if (flyAlways) {
+          // --- NOCLIP (the dev toggle): full 3D velocity control, look-relative,
+          // Space/Ctrl vertical. Instant, weightless and exact, which is what a
+          // debug camera should be and what a jetpack should not.
+          const speed = boosting ? FLY_BOOST_SPEED : FLY_SPEED
+          const horiz = qRotate(look, [inp.move[0], 0, inp.move[2]])
+          const wish = vScale(vClampLen(vAdd(horiz, [0, inp.move[1], 0]), 1), speed)
+          const moving = wish[0] !== 0 || wish[1] !== 0 || wish[2] !== 0
+          body.setVelocity(vLerp(v, wish, moving ? FLY_BLEND : FLY_STOP_BLEND))
+        } else {
+          /**
+           * --- THRUST (ADR 0078): a FORCE, not a velocity.
+           *
+           * The noclip above sets velocity outright, which is exactly wrong for
+           * an item you are meant to enjoy: direction changes are instant, there
+           * is no weight to the machine, and releasing is a switch rather than
+           * an arc. Everything that makes flying FUN is momentum, so gravity
+           * keeps pulling the whole time and the pack pushes back against it.
+           *
+           * The numbers say what it feels like: lift nets ~9 m/s² over GRAVITY
+           * (you leave in a hurry but you feel the weight), steering is a third
+           * of that (you lean and wait — that is the skill), drag gives it a
+           * terminal speed and settles a drift, and the whole thing is capped
+           * rather than clamped per axis so a diagonal is not faster.
+           */
+          const up = boosting ? THRUST_UP_BOOST : THRUST_UP
+          // Gravity NEVER stops. Thrust out-pulls it; it does not replace it,
+          // which is what makes running out of fuel a fall rather than a stop.
+          let vy = v[1] + (up - GRAVITY) * DT
+          if (vy > THRUST_MAX_UP) vy = THRUST_MAX_UP
+          // Look-relative steering, horizontal only: the vertical channel is
+          // the thruster's, so `move[1]` is not read here — holding jump is
+          // already the whole "up".
+          const steer = qRotate(look, [inp.move[0], 0, inp.move[2]])
+          const wish = vClampLen([steer[0], 0, steer[2]], 1)
+          let vxN = (v[0] + wish[0] * THRUST_STEER * DT) * THRUST_DRAG
+          let vzN = (v[2] + wish[2] * THRUST_STEER * DT) * THRUST_DRAG
+          // Capped on the PLANE, not per axis — a per-axis clamp makes a
+          // diagonal 1.41x faster, the oldest bug in movement code.
+          const h = Math.sqrt(vxN * vxN + vzN * vzN)
+          if (h > THRUST_MAX_H) {
+            const k = THRUST_MAX_H / h
+            vxN *= k
+            vzN *= k
+          }
+          // The kick, once, on the frame the engine lights.
+          if (!wasFlying) vy += THRUST_KICK
+          body.setVelocity([vxN, vy, vzN])
+        }
       } else {
         // --- Walk: yaw-relative horizontal wish, script-integrated gravity.
         // `excludeSensors` matters and was missing here: every other probe in
@@ -730,9 +787,15 @@ export function pawnEntity(
         let vy = v[1] - GRAVITY * gMul * DT
         if (grounded && vy < -2) vy = -2 // contacts hold us up; don't wind up fall speed
         let jumped = false
+        // Landing clears the leap: from here the next descent is a FALL until
+        // something pushes off again (ADR 0078). Cleared on the ground rather
+        // than at the apex, because the whole DOWN half of a jump is still a
+        // jump — it is the arc you chose, and it keeps the stride split.
+        if (grounded) st.leapt = false
         if (st.jumpBuffer > 0 && st.coyote > 0) {
           vy = JUMP_VELOCITY + st.rideVel[1] // leap off a rising platform carries its lift
           jumped = true
+          st.leapt = true
           st.coyote = 0
           st.jumpBuffer = 0
           st.crouching = false // jumping stands you up (toggle convention)
@@ -837,11 +900,24 @@ export function pawnEntity(
       if (pressed(Buttons.LIGHT)) st.light = !st.light
 
       ctx.setAnim(
-        // FLY is an intent the physics cannot show: a driven ascent and a jump
-        // are the same upward velocity, so the renderer used to wait 0.45 s for
-        // a hover to look like one and drew the jump pose meanwhile. Declaring
-        // it costs nothing — `state` is a u8 with room, and anim is derived.
-        st.flying ? AnimState.FLY : AnimState.NORMAL,
+        // FLY and FALL are both intents the physics cannot show, and they are
+        // the same problem twice. A driven ascent and a jump are the same
+        // upward velocity; a fall and a jump's descent are the same downward
+        // one. The renderer had a single airborne pose — the jump's, which
+        // splits the legs along travel because a running leap does — so a
+        // hover entrance drew a leap for 0.45 s, and every drop that never
+        // pushed off drew one for its whole duration (ADR 0078).
+        //
+        // Declaring costs nothing: `state` is a u8 with room, and anim is
+        // derived on every replica rather than hashed.
+        //
+        // FALL is gated on `!grounded` from the LAST resolved frame via coyote
+        // rather than a fresh probe — the traversal states above have already
+        // returned by here, so what is left is walking, jumping and falling,
+        // and coyote is the ground truth all three already run on.
+        st.flying ? AnimState.FLY
+        : !st.leapt && st.coyote === 0 ? AnimState.FALL
+        : AnimState.NORMAL,
         (crouched ? AnimFlags.CROUCH : 0) |
           (st.weapon && st.stowing === null ? AnimFlags.WIELD : 0) |
           // HOLSTER now marks only the stow-in-flight beat: the rig keeps its

@@ -203,6 +203,114 @@ describe('flight is something you wear', () => {
   })
 })
 
+describe('a fall is not a leap (ADR 0078)', () => {
+  /**
+   * The renderer cannot tell them apart — both are the same downward velocity —
+   * and they want opposite legs: a leap keeps the stride split along travel,
+   * a fall trails. So the sim declares it, and these pin the declaration.
+   */
+  it('declares FALL after the thrust cuts, and while merely dropping', async () => {
+    const { world, pawn, run, st, thrust, release, wear } = await setup()
+    run(120)
+    wear()
+    thrust(60)
+    expect(world.entities.get(pawn)!.animState, 'thrusting is FLY').toBe(AnimState.FLY)
+
+    // Let go at altitude. The body coasts to an apex first, so step past it.
+    release(45)
+    expect(st().flying).toBe(false)
+    expect(world.entities.get(pawn)!.animState, 'a cut thruster is a FALL').toBe(AnimState.FALL)
+  })
+
+  it('does NOT declare FALL through a jump, which keeps its stride', async () => {
+    // The whole down-half of a jump is still the arc you chose. Reading it as a
+    // fall would flatten the leap this game's air pose is built around, and
+    // `pawn-landing`'s torso budget would notice.
+    const { world, pawn, run } = await setup()
+    run(120)
+    // A bare pawn (no pack): one ordinary jump.
+    run(1, { ...neutralInput(), buttons: Buttons.JUMP })
+    const seen = new Set<number>()
+    for (let i = 0; i < 40; i++) {
+      run(1)
+      seen.add(world.entities.get(pawn)!.animState)
+    }
+    expect(seen.has(AnimState.FALL), 'a jump was drawn as a fall').toBe(false)
+  })
+
+  it('goes back to NORMAL on the ground', async () => {
+    const { world, pawn, run } = await setup()
+    run(200)
+    expect(world.entities.get(pawn)!.animState).toBe(AnimState.NORMAL)
+  })
+})
+
+describe('thrust is a force, not a velocity (ADR 0078)', () => {
+  /**
+   * The noclip it replaced SET velocity: instant direction changes, no weight,
+   * and letting go was a switch. Everything that makes flying fun is momentum,
+   * so these pin that gravity never stops, that speed is capped on the PLANE
+   * rather than per axis, and that a release is an arc.
+   */
+  const vel = (world: SimWorld, pawn: number): [number, number, number] => {
+    const b = world.bodies.get(world.entities.get(pawn)!.partIds.get('body')!)!
+    const v = b.rb.linvel()
+    return [v.x, v.y, v.z]
+  }
+
+  it('carries momentum through a release — the arc, not a switch', async () => {
+    const { world, pawn, run, release, wear } = await setup()
+    run(120)
+    wear()
+    // Thrust forward and up for a while, then let go and read the NEXT frame.
+    // Driven with `run` rather than the `thrust` helper because this one needs
+    // a FORWARD lean too, which the helper does not carry.
+    run(60, { ...neutralInput(), buttons: Buttons.JUMP, move: [0, 1, -1] })
+    const flying = vel(world, pawn)
+    release(1)
+    const coasting = vel(world, pawn)
+    // Horizontal speed survives the release almost intact: a velocity-set
+    // model would have zeroed or re-blended it on the first walk frame.
+    const hFly = Math.hypot(flying[0], flying[2])
+    const hCoast = Math.hypot(coasting[0], coasting[2])
+    expect(hFly, 'never built any horizontal speed to carry').toBeGreaterThan(1)
+    // 0.75 rather than something tighter because the ONE walk frame after the
+    // release blends toward a null wish at `AIR_BLEND` — ordinary air control,
+    // not the release. What is being refused is the velocity-set model, which
+    // re-solved the whole vector every frame and would land far below this.
+    expect(hCoast, 'the release ate the momentum').toBeGreaterThan(hFly * 0.75)
+  })
+
+  it('never switches gravity off — an empty tank is a fall, not a stop', async () => {
+    const { world, pawn, run, thrust, wear } = await setup()
+    run(120)
+    wear()
+    thrust(400, Buttons.BOOST) // burn it dry while still holding
+    expect(vel(world, pawn)[1], 'a dry pack left the body hanging').toBeLessThan(0)
+  })
+
+  it('caps speed on the PLANE, so a diagonal is not faster', async () => {
+    // The oldest bug in movement code: clamping x and z separately makes a
+    // diagonal 1.41x quicker and every player finds it within a minute.
+    const straight = await setup()
+    straight.run(120)
+    straight.wear()
+    straight.run(240, { ...neutralInput(), buttons: Buttons.JUMP, move: [0, 1, -1] })
+    const s = vel(straight.world, straight.pawn)
+
+    const diag = await setup()
+    diag.run(120)
+    diag.wear()
+    diag.run(240, { ...neutralInput(), buttons: Buttons.JUMP, move: [1, 1, -1] })
+    const d = vel(diag.world, diag.pawn)
+
+    const hs = Math.hypot(s[0], s[2])
+    const hd = Math.hypot(d[0], d[2])
+    expect(hs, 'the straight run never reached the cap').toBeGreaterThan(5)
+    expect(hd, 'a diagonal outruns a straight line').toBeLessThan(hs * 1.06)
+  })
+})
+
 describe('you pick it up the way you pick anything up', () => {
   /**
    * THE PATH A PLAYER ACTUALLY TAKES, and it had never been tested — not for

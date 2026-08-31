@@ -115,6 +115,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0075](0075-studio-poses-with-constants-and-a-cheap-scrub.md) | The studio poses with constants, overlays, and a cheap scrub |
 | [0076](0076-the-studio-is-the-level-editor.md) | The studio is the level editor; the game has no build mode |
 | [0077](0077-fire-is-a-ramp-a-particle-walks.md) | Fire is a ramp a particle walks, and a worn thing asks its wearer |
+| [0078](0078-a-fall-is-not-a-leap-and-thrust-is-a-force.md) | A fall is not a leap, and thrust is a force |
 
 ## Ancestors (cited from this codebase)
 

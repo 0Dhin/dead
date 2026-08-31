@@ -445,6 +445,15 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       and had drifted. Worth one pass over the other places that claim to
       mirror the sim (the aim assist's target test, `canCarry`, the HUD's
       verb table) before assuming this was the only one.
+- [ ] **Fly it, and tune the thrust constants on feel** — ADR 0078 turned the
+      jetpack from a velocity-set noclip into a force (gravity always on,
+      steering a third of the lift, drag, a plane cap, a kick). Every number is
+      reasoned and none is watched, and feel is the category tests are worst
+      at. The knobs are all `THRUST_*` in `packages/body/src/tuning.ts`.
+- [ ] **The three-beat descent's missing first beat.** A cut thruster goes
+      straight from FLY to FALL. Artistically it wants a brief recoil in
+      between — the body sagging as the engine dies, ~0.2 s — before the dive
+      posture takes over. `AnimState.FALL` is the seam it would hang off.
 - [ ] **A thruster SOUND.** The pack is silent. `ViewDef.audio` already keys a
       positional emitter off an entity's own action lane; a worn item's host
       fact now reaches the particle emitters but not the audio ones, so this is

@@ -5,7 +5,45 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-31 (latest, branch `dhin`).** **THE FIRE LOOKS LIKE FIRE, AND THE
+**2026-08-31 (latest, branch `dhin`).** **A FALL IS NOT A LEAP, AND THRUST IS A
+FORCE** ([ADR 0078](docs/decisions/0078-a-fall-is-not-a-leap-and-thrust-is-a-force.md)).
+
+**The legs split because the renderer had ONE airborne pose and it was a
+leap's.** `airTargets` splits the legs along travel — right for a running jump,
+wrong for every descent that never pushed off, and worst sideways, where a
+strafing fall read as a mid-air vault. The physics cannot tell them apart (a
+jump's descent and a fall are the same downward velocity), which is
+`AnimState.FLY`'s problem verbatim one state over, so `AnimState.FALL` DECLARES
+it. Free on the wire: `state` is a u8 holding 0–6, where `AnimFlags` is full at
+8 of 8 and a ninth would cost a PROTOCOL_VERSION bump. `PlayerState.leapt` is
+the latch — set by the jump, cleared on landing, and cleared when thrust
+engages (a held jump means every takeoff begins with a jump, so otherwise the
+descent still carried that leap's flag).
+
+**The fix changes legs and nothing else.** The first cut raised the whole dive's
+authority and `site/test/pawn-landing.test.ts` refused it — 7.5° of torso travel
+against a 4° budget. The test was right and it is the one `pose-clips.view.ts`
+exists to satisfy. Nothing was wrong with the torso, so the shared dive is
+byte-identical and a fall adds a SECOND layered pass taking only the legs, from
+0.5 m/s instead of 8, at 0.95.
+
+**Thrust is a force now, for granted flight only** — the kit's `fly: 'always'`
+keeps its noclip, because a debug camera should be instant and weightless.
+Gravity never stops (an empty tank is a fall, not a stop); lift nets ~9 m/s²
+over GRAVITY 13; steering is a third of the lift, so you lean into a direction
+and wait, and momentum is the thing being managed; drag sets a terminal speed;
+speed caps on the PLANE, not per axis (a per-axis clamp makes a diagonal 1.41×
+faster — pinned); and a kick on engage, because a jetpack that ramps from zero
+reads as a lift.
+
+Goldens unmoved — `packages/stage` drives the engine's own fixture pawn, which
+publishes no FALL. 916 site green. **Unwatched: all of it, and this is a FEEL
+change** — every thrust constant and both fall-dive constants are reasoned, not
+seen.
+
+---
+
+**2026-08-31 (earlier, branch `dhin`).** **THE FIRE LOOKS LIKE FIRE, AND THE
 CROSSHAIR CAN SAY "WEAR"** (ADR 0077's three addenda).
 
 The first cut of the flame worked and read as a particle demo. **It cast no

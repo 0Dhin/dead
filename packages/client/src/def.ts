@@ -447,7 +447,7 @@ export interface PoseClipCtx {
    * recovery into the next jump), and an air clip must not play while `hover`
    * (the hover owns its own pose and is also off the ground).
    */
-  mode: 'ground' | 'air' | 'hover'
+  mode: 'ground' | 'air' | 'hover' | 'fall'
   /**
    * Vertical velocity, m/s — the AIRBORNE driver from the recipe. A fall can
    * last any length of time, so neither a stride nor a wall clock describes

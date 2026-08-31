@@ -67,6 +67,22 @@ export interface PawnTuning {
   FLY_BURN_BOOST: number
   /** Tank refilled per tick with your feet on the ground. */
   FLY_REFUEL: number
+  /** m/s² of lift a GRANTED flight makes (ADR 0078). Fights GRAVITY rather
+   *  than replacing it, so thrust is a force and flight is an arc. */
+  THRUST_UP: number
+  /** …and under boost. */
+  THRUST_UP_BOOST: number
+  /** m/s² of look-relative steering while thrusting. Well under the ground's,
+   *  so momentum is the thing you are managing. */
+  THRUST_STEER: number
+  /** Horizontal speed (m/s) thrust will not push you past — the drag knee. */
+  THRUST_MAX_H: number
+  /** Rising speed (m/s) thrust will not push you past. */
+  THRUST_MAX_UP: number
+  /** Per-tick horizontal velocity decay while airborne under thrust (1 = none). */
+  THRUST_DRAG: number
+  /** One-off m/s added on the frame thrust engages — the kick off the ground. */
+  THRUST_KICK: number
   EYE_HEIGHT: number
   EYE_HEIGHT_CROUCHED: number
   SEAT_EXIT_LIFT: number
@@ -253,6 +269,26 @@ export const DEFAULT_PAWN_TUNING: PawnTuning = {
   // 1/300 = 5 s on the ground for a full tank, so a short hop costs a short
   // wait and a full burn costs a real one.
   FLY_REFUEL: 1 / 300,
+  // --- THRUST (ADR 0078). A jetpack is a FORCE, not a velocity: GRAVITY is 13,
+  // so 22 nets ~9 m/s² of climb — strong enough to leave in a hurry, weak
+  // enough that you feel the weight it is lifting and that letting go is a
+  // real arc rather than a switch.
+  THRUST_UP: 22,
+  THRUST_UP_BOOST: 34,
+  // Steering is a THIRD of the climb, and that is the whole feel: you fly by
+  // leaning into a direction and waiting, which is what makes momentum
+  // something to manage instead of something to cancel.
+  THRUST_STEER: 7.5,
+  // Terminal speeds. 14 m/s horizontal is half again a sprint; 11 up gets you
+  // onto the car park's top deck (6.4 m) in about a second.
+  THRUST_MAX_H: 14,
+  THRUST_MAX_UP: 11,
+  // 0.985/tick ≈ 60 % of speed shed over a second of coasting — enough to
+  // settle a drift without making the air feel like syrup.
+  THRUST_DRAG: 0.985,
+  // The kick. A jetpack that ramps from zero reads as a lift; 2.2 m/s of
+  // instant lift is the punch that says an engine just lit.
+  THRUST_KICK: 2.2,
 
   // Eye heights, exported: the camera focus and aim correction (client) must
   // agree with the grab/interact rays (here) about where the eye is.

@@ -265,14 +265,14 @@ const GROUND_RECHECK = 8
 /** One posed frame's worth of facts for a content `poseClip`. */
 const poseClipCtx = (
   inst: RigInst, id: number, speed: number, runFrac: number,
-  airborne: boolean, hovering: boolean, vy: number,
+  airborne: boolean, hovering: boolean, falling: boolean, vy: number,
 ): PoseClipCtx => ({
   phase: inst.phase, idleT: inst.idle, runFrac, speed, crouch: inst.crouch, wield: inst.wieldBlend,
   stagger: inst.stagger,
   reload: inst.reloadBlend, reloadT: inst.reloadT,
   swing: inst.swingBlend, swingT: inst.swingT, melee: inst.meleeBlend, stance: inst.meleeStance,
   groundDist: inst.groundDist,
-  mode: hovering ? 'hover' : airborne ? 'air' : 'ground', vy,
+  mode: hovering ? 'hover' : falling ? 'fall' : airborne ? 'air' : 'ground', vy,
   landT: inst.land.clock, landSev: inst.land.sev, id,
 })
 
@@ -1355,6 +1355,21 @@ export class RigRenderer {
     // for anything that floats WITHOUT declaring it (a wisp, a lift-borne body),
     // which is the case it was written for.
     const hovering = ent.animState === AnimState.FLY || inst.hoverTime > HOVER_AFTER
+    /**
+     * A descent nothing pushed off into (ADR 0078) — a jetpack cut, a foot off
+     * a ledge, a body dropped in.
+     *
+     * DECLARED, not inferred, for the same reason `hovering` above stopped
+     * being inferred: a leap and a fall are the same downward velocity, so
+     * there is nothing here to measure. A body that does not publish it still
+     * gets the ordinary air pose, which is what every creature and every older
+     * replica does.
+     *
+     * `airborne` still gates it: the sim publishes FALL off its own ground
+     * test, and this one is the renderer's (a stepped-up body reads as
+     * grounded here and would otherwise flash a dive on a kerb).
+     */
+    const falling = airborne && ent.animState === AnimState.FALL
     // Landing absorb: a severity-graded, two-phase envelope played from the
     // touchdown clock. Severity (from impact |vy|) sets the DEPTH — a flat jump
     // lands light, a big drop lands hard (deep knee + hip fold + a hand plant
@@ -1836,7 +1851,7 @@ export class RigRenderer {
     // and a seat both sit it out — they have already claimed the pose, and a
     // clip layered over a mantle would fight the thing carrying the body.
     if (rig.poseClip !== undefined && !mv.ownsBody && !seated) {
-      rig.poseClip.apply(t, poseClipCtx(inst, ent.id, speed, runFrac, airborne, hovering, vy))
+      rig.poseClip.apply(t, poseClipCtx(inst, ent.id, speed, runFrac, airborne, hovering, falling, vy))
     }
 
     // The airborne reach/gaze telegraph (states/air.ts) — no whole-body
@@ -1984,7 +1999,7 @@ export class RigRenderer {
       // Lead-arm trim AFTER the IK, so a hold dress is not overwritten by
       // the two-bone solve (ADR 0075). Absent = this call is a no-op.
       if (rig.poseClip?.afterIk !== undefined && !mv.ownsBody && !seated) {
-        rig.poseClip.afterIk(inst.angles, poseClipCtx(inst, ent.id, speed, runFrac, airborne, hovering, vy))
+        rig.poseClip.afterIk(inst.angles, poseClipCtx(inst, ent.id, speed, runFrac, airborne, hovering, falling, vy))
       }
       const { heldRec, carried } = this.carryArms(world, inst, alpha, dt, busy, gunRec, swayX, bobY)
 
