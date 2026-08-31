@@ -2,7 +2,23 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { Buttons, LocalSequencer, Registry, SimWorld, neutralInput, qIdent } from '@schizo/engine'
 import { defs } from '../manifest.sim'
+import { AnimState } from '@schizo/engine'
+import type { EmitterDriveState, ParticleEmitter } from '@schizo/client/def'
 import { DEAD_SCHEME } from '../../content/ui/bindings.view'
+import { views } from '../manifest.client'
+
+/** A drive state with nothing happening — the fields a flame ignores. */
+const DRIVE: EmitterDriveState = {
+  worn: null,
+  speed: 0,
+  forwardSpeed: 0,
+  forwardAccel: 0,
+  possessed: false,
+  animFlags: 0,
+  animState: 0,
+  wheelSlip: {},
+  wheelHeat: {},
+}
 import { LAYOUT } from '../../content/world/layout'
 
 /**
@@ -239,6 +255,53 @@ describe('the verb', () => {
     // the vehicle's flip-upright does.
     const spec = DEAD_SCHEME.actions.find((a) => a.id === 'jetpack')
     expect(spec!.bit).toBe(Buttons.FLY_TOGGLE)
+  })
+})
+
+describe('the thrusters (ADR 0077)', () => {
+  /**
+   * The flame is declared in the VIEW and driven by the WEARER's replicated
+   * anim state, so what is testable headless is the declaration and its
+   * predicate — the pixels are not, and are owed to eyes.
+   */
+  const view = views.jetpack as { emitters?: Record<string, ParticleEmitter> }
+
+  it('burns from both nozzles, and only while the wearer flies', () => {
+    const ems = Object.values(view.emitters ?? {})
+    expect(ems, 'the pack lost its thrusters').toHaveLength(2)
+    for (const em of ems) {
+      // Idle pawn, worn pack: nothing. This is the assertion that would catch
+      // a predicate rewritten to read the PACK's own (permanently idle) lanes
+      // — which would burn never, or, inverted, burn always.
+      expect(em.drive!({ ...DRIVE, worn: { animState: AnimState.NORMAL, animFlags: 0 } })).toBe(0)
+      expect(em.drive!({ ...DRIVE, worn: { animState: AnimState.FLY, animFlags: 0 } })).toBe(1)
+      // Dropped on the floor with nobody wearing it, a jetpack does not burn.
+      expect(em.drive!({ ...DRIVE, worn: null }), 'a loose pack was on fire').toBe(0)
+    }
+  })
+
+  it('throws DOWN in its own frame, and blooms', () => {
+    for (const em of Object.values(view.emitters ?? {})) {
+      // −Y in the PACK's frame, not the world's: a pack lying on a deck must
+      // jet along its own axis, not through its own side.
+      expect(em.jet![1], 'the plume is not pointing down the pack').toBeLessThan(0)
+      expect(em.jet![0]).toBe(0)
+      expect(em.jet![2]).toBe(0)
+      // Additive + over the post chain's 1.15 threshold is what makes it read
+      // as fire rather than as orange paper.
+      expect(em.emissive, 'the flame does not bloom').toBe(true)
+      expect(em.ramp!.length, 'a flame without a ramp is a puff').toBeGreaterThan(2)
+    }
+  })
+
+  it('fires one plume per modelled nozzle, at the nozzles', () => {
+    // The pack draws two nozzles (view.ts bones). Two emitters that both sat
+    // at x 0 would read as one plume out of the pack's middle.
+    const xs = Object.values(view.emitters ?? {}).map((e) => e.offset![0])
+    expect(xs[0]).toBe(-xs[1])
+    expect(Math.abs(xs[0]), 'the plumes are not spread to the nozzles').toBeGreaterThan(0.05)
+    // Below the proxy box's centre — the nozzles hang under it.
+    for (const em of Object.values(view.emitters ?? {})) expect(em.offset![1]).toBeLessThan(0)
   })
 })
 

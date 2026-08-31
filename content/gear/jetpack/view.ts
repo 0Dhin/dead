@@ -1,5 +1,6 @@
-import { box, cylinder, sphere } from '@schizo/engine'
+import { AnimState, box, cylinder, sphere } from '@schizo/engine'
 import type { ViewDef } from '@schizo/client/def'
+import { FLAME_JET, flame } from '../../fx/flame.view'
 
 /**
  * The pack's looks: a twelve-prim static skin riding the hidden sim box —
@@ -47,6 +48,60 @@ const STRAP = 0x3c3a35
  *  bottle radius, so the pair spans the plate without overhanging it. */
 const SPREAD = 0.082
 
+/**
+ * One thruster. The two differ by which side of the pack they hang off and
+ * NOTHING else — spelling the pair out twice put five numbers and a predicate
+ * in two places, where a retune reaches one and the flames go asymmetric.
+ *
+ * ── WHERE THE "AM I FIRING" FACT COMES FROM ──
+ *
+ * Not from the pack. It has no script (that is the design), so its own anim
+ * lanes are permanently idle — whether it is thrusting is a fact about the
+ * PAWN's legs. `EmitterDriveState.worn` carries the wearer's replicated lanes
+ * to a worn item for exactly this (ADR 0077), so the predicate is one line and
+ * needs nothing new on the wire. It also means a REMOTE player's pack lights
+ * up for free: `animState` is already on every replica.
+ *
+ * `AnimState.FLY` is the pawn's own DECLARATION (`pawn.ts` publishes it from
+ * `st.flying`), not an inference from velocity — so the thrust lights on the
+ * frame the player asks for it rather than once the physics agrees. That lane
+ * exists because inferring a hover from velocity was measurably wrong through
+ * an entire climb (`client/test/fly-intent.test.ts`).
+ *
+ * ── WHY THE OFFSET IS NOT THE NOZZLE BONE'S ──
+ *
+ * An emitter anchors in the SIM BODY's frame, and that body is the hidden
+ * collision proxy — a 0.32 × 0.42 × 0.16 box centred on the pack. The drawn
+ * nozzles hang below it, so the flame starts at the proxy's underside at the
+ * same lateral spread: the same place to within a couple of centimetres, and
+ * no rig plumbing.
+ *
+ * The KNOWN cost, stated rather than discovered later: while worn, the sim
+ * body is pinned to the wearer's rigid capsule while the drawn pack rides the
+ * chest BONE (`rig.ts` — "the capsule can't lean, bob, fold, or turn its
+ * head"), so a hard lean can slide the flame a few centimetres off the nozzle
+ * mouths. In a hover — the only time this burns — the pawn is upright and
+ * near-still, which is the case it has to be right in.
+ *
+ * ── AND WHY IT THROWS DOWN ITS OWN AXIS ──
+ *
+ * −Y in the pack's frame, so it tracks the body's yaw for free. A world-space
+ * "down" would be wrong the moment the pack is lying on a deck, which is most
+ * of its life: a dropped pack would jet through its own side.
+ */
+const thruster = (x: number) =>
+  flame({
+    offset: [x, -0.19, 0.035],
+    // 7 m/s over a 0.26 s life ≈ a 1.8 m plume before drag and buoyancy curl
+    // the tail — long enough to read from the third-person camera, short
+    // enough not to wash the ground out on a low hover.
+    jet: [0, -7, 0],
+    ramp: FLAME_JET,
+    life: 0.26,
+    size: [0.11, 0.3],
+    drive: (s) => (s.worn?.animState === AnimState.FLY ? 1 : 0),
+  })
+
 export default {
   rig: {
     pose: 'static',
@@ -79,6 +134,7 @@ export default {
       nozzleR: { geom: cylinder(0.085, 0.048), pivot: [SPREAD, -0.19, 0.035], offset: [0, 0, 0], color: SCORCH },
     },
   },
+  emitters: { thrustL: thruster(-SPREAD), thrustR: thruster(SPREAD) },
   /** The studio's ghost-footprint opt-in — `paletteHints` stopped being the
    *  place tool's the day the tool went (ADR 0076) and is the world editor's
    *  now. Everything derives from the prim; nothing to override. */

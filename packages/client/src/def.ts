@@ -753,6 +753,20 @@ export interface AudioEmitter {
  *  `wheelSlip` is per named wheel (empty for hull-anchored emitters like the
  *  exhaust); a wheel emitter's `drive(s, wheel)` reads `s.wheelSlip[wheel]`. */
 export interface EmitterDriveState {
+  /**
+   * The facts of the thing WEARING this entity, or null when nothing is.
+   *
+   * A worn item has no motion, no throttle and no anim intent of its own — the
+   * jetpack is a box with no script, and whether it is firing is a fact about
+   * the pawn's legs. Without this an emitter on gear could only read its own
+   * (permanently idle) lanes, and the only way to draw a thruster would be to
+   * give every wearable a script whose one job is to copy its wearer.
+   *
+   * Only the replicated anim lanes, deliberately: they are what a worn thing
+   * can honestly ask about its host, and they are already on every replica, so
+   * a remote player's pack lights up for free.
+   */
+  worn: { animState: number; animFlags: number } | null
   speed: number
   forwardSpeed: number
   /** Δ forwardSpeed / dt — accelerating (engine load) is +, a lift/brake is −.
@@ -769,15 +783,21 @@ export interface EmitterDriveState {
 }
 
 /**
- * One continuous particle emitter on a vehicle (ViewDef.emitters, keyed by a
- * local name) — exhaust smoke or per-wheel tire dust. Soft billboard sprites
- * (THREE.Points is 1px on WebGPU), emitted over time at a rate scaled by a
- * derived 0..1 `drive` intensity, then buoyant + growing + fading over `life`.
- * Render-only, a pure function of replicated state. The anchor is a part+offset
- * (exhaust) OR a set of `wheels` whose ground-contact points emit, each driven
- * by that wheel's slip.
+ * One continuous particle emitter (ViewDef.emitters, keyed by a local name).
+ * Soft billboard sprites (THREE.Points is 1px on WebGPU), emitted over time at
+ * a rate scaled by a derived 0..1 `drive` intensity, then buoyant + growing +
+ * fading over `life`. Render-only, a pure function of replicated state. The
+ * anchor is a part+offset OR a set of `wheels` whose ground-contact points
+ * emit, each driven by that wheel's slip.
+ *
+ * It was `VehicleEmitter` while exhaust smoke and tire dust were the only
+ * things using it. `jet` + `emissive` + `ramp` make it a FIRE emitter too (the
+ * jetpack's thrusters, ADR 0077), and a type named for one of its callers is a
+ * type that gets copied rather than reused. The vehicle-shaped fields (`wheels`,
+ * `surfaceColors`, the wheel drive argument) stay: they are a real anchoring
+ * MODE, not a category.
  */
-export interface VehicleEmitter {
+export interface ParticleEmitter {
   /** Hull anchor part (default: first part). Ignored when `wheels` is set. */
   part?: string
   /** Emit offset in the anchor part's body frame. */
@@ -796,8 +816,31 @@ export interface VehicleEmitter {
   /** Particles per burst (default 8). */
   burstCount?: number
   /** Sprite tint (a soft, cel-consistent colour) — the fallback when
-   *  `surfaceColors` doesn't cover the wheel's surface. */
+   *  `surfaceColors` doesn't cover the wheel's surface, and the base a `ramp`
+   *  replaces. */
   color: number
+  /**
+   * COLOUR OVER LIFE — the difference between smoke and FIRE.
+   *
+   * Stops sampled evenly across `0..life` and lerped in RGB: `[white, yellow,
+   * orange, red, smoke]` is a flame cooling as it leaves the nozzle. Opacity
+   * still fades independently, so a ramp ending in a smoke tone reads as fire
+   * turning to smoke and then thinning out.
+   *
+   * Why a ramp and not a second emitter: fire's tell is the TEMPERATURE
+   * GRADIENT along one plume. Two emitters (a bright short one, a grey long
+   * one) produce two clouds that drift apart, because they are two clouds.
+   *
+   * Lerped in plain RGB rather than a perceptual space, and that is a real
+   * choice: a blackbody ramp travels along the warm edge of the gamut where
+   * RGB lerp barely differs from a smarter one, and staying in RGB keeps this
+   * a per-particle multiply in the frame loop. Ramps that cross the colour
+   * wheel will band; fire does not cross it.
+   *
+   * `ramp` wins over `color`; a per-surface `surfaceColors` tint wins over
+   * both (a wheel's dust never wants a flame ramp).
+   */
+  ramp?: number[]
   /**
    * Per-surface dust tint (option C): maps a `PartDef.surface` tag to the
    * sprite colour over that ground — grey burnout smoke on 'tarmac', tan dust
@@ -1000,8 +1043,8 @@ export interface ViewDef {
   /** What this weapon's shot looks and feels like (see ShotSpec). Only read
    *  for defs with `wieldable`; absent = the framework defaults. */
   shot?: ShotSpec
-  /** Continuous particle emitters — exhaust smoke, tire dust (see VehicleEmitter). */
-  emitters?: Record<string, VehicleEmitter>
+  /** Continuous particle emitters — exhaust smoke, tire dust (see ParticleEmitter). */
+  emitters?: Record<string, ParticleEmitter>
   /** Ground skid marks laid by slipping wheels (see SkidMark). */
   skid?: SkidMark
   /** Custom material for this def's prim instances (schizo ADR 0016 — the blessed

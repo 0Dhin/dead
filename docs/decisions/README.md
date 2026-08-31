@@ -114,6 +114,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0074](0074-a-swing-is-a-window-the-body-fills.md) | A swing is a window the body fills |
 | [0075](0075-studio-poses-with-constants-and-a-cheap-scrub.md) | The studio poses with constants, overlays, and a cheap scrub |
 | [0076](0076-the-studio-is-the-level-editor.md) | The studio is the level editor; the game has no build mode |
+| [0077](0077-fire-is-a-ramp-a-particle-walks.md) | Fire is a ramp a particle walks, and a worn thing asks its wearer |
 
 ## Ancestors (cited from this codebase)
 

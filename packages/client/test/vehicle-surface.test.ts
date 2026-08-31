@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { VehicleEmitter } from '../src/def'
+import type { ParticleEmitter } from '../src/def'
 import { dustPolicy } from '../src/render/emitters'
 import { skidTint } from '../src/render/skids'
 
@@ -11,7 +11,7 @@ import { skidTint } from '../src/render/skids'
  * untagged ground gets nothing); a map absent ⇒ the effect applies everywhere.
  */
 
-const emitter = (surfaceColors?: Record<string, number>): VehicleEmitter => ({
+const emitter = (surfaceColors?: Record<string, number>): ParticleEmitter => ({
   wheels: ['wRL'],
   rate: 40,
   life: 1,

@@ -23,7 +23,7 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { ShotFX } from '../src/render/fx'
 import { EmitterSync } from '../src/render/emitters'
-import type { VehicleEmitter, Views } from '../src/def'
+import type { ParticleEmitter, Views } from '../src/def'
 import type { VehicleFxState } from '../src/render/vehicleFx'
 
 /** Every material that ends up on a THREE.Sprite in a scene. */
@@ -58,7 +58,7 @@ describe('EmitterSync sprites', () => {
   // `SpriteNodeMaterial`. Both are billboards, so both need the cutoff; the
   // soft one is the easier of the two to forget, because its own depth fade
   // already makes it LOOK like it handles edges.
-  const emitterDef = (soft: boolean): VehicleEmitter => ({
+  const emitterDef = (soft: boolean): ParticleEmitter => ({
     rate: 20,
     life: 1,
     size: [0.1, 0.5],
@@ -86,6 +86,9 @@ describe('EmitterSync sprites', () => {
       const world = {
         entities: new Map([[1, { id: 1, defName: 'rig', partIds: new Map([['hull', 9]]), possessedBy: null, animFlags: 0, animState: 0 }]]),
         bodies: new Map([[9, { currPos: [0, 0, 0], currRot: [0, 0, 0, 1] }]]),
+        // Nothing here is worn — the reverse gear index the emitter asks for
+        // its wearer's anim lanes (ADR 0077).
+        wornOn: () => null,
       } as unknown as Parameters<EmitterSync['frame']>[0]
       sync.frame(world, 0.016, new Map() as unknown as VehicleFxState)
       const mats = spriteMaterials(scene)

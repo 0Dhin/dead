@@ -1,0 +1,113 @@
+import type { ParticleEmitter } from '@schizo/client/def'
+
+/**
+ * FIRE — the look, as data, and one builder that spends it.
+ *
+ * A shared content module (no `entity.ts`), so any folder may import it — the
+ * `content/clips/` arrangement, for the same reason: this is a vocabulary, not
+ * a thing. It is `.view.ts` because a colour is render domain, and the checker
+ * classifies content by filename.
+ *
+ * ── WHY A RAMP IS THE WHOLE IDEA ──
+ *
+ * Fire does not read as fire because it is orange. It reads as fire because it
+ * is a TEMPERATURE GRADIENT: white-hot where the fuel burns, yellow and orange
+ * as it cools, deep red at the edge, then smoke. One plume, one gradient. The
+ * emitter's `ramp` walks these stops over each particle's life, so a single
+ * pooled sprite stream carries the whole gradient — where two emitters (a
+ * bright short one, a grey long one) give you two clouds that drift apart,
+ * because they are two clouds.
+ *
+ * ── AND WHY IT IS ADDITIVE ──
+ *
+ * `emissive: true` puts the sprites over the bloom threshold the post chain
+ * reads (1.15, `view.ts`) and blends them additively, so overlapping particles
+ * ACCUMULATE toward white at the core exactly the way flame does, and the
+ * bloom does the glow for free. That is the one thing this game's frame already
+ * had that a fire system needs and could not fake.
+ *
+ * ── WHAT THIS IS FOR ──
+ *
+ * The jetpack's thrusters are the first caller. It is written to be the second
+ * and third too — a flamethrower, a burning barrel, a molotov, a muzzle bloom —
+ * which is why the ramps are exported separately from the builder: a barrel
+ * wants `FLAME` with different physics, not a jetpack with the rate turned
+ * down.
+ */
+
+/**
+ * The default blackbody-ish ramp: white-hot core → straw → orange → deep red →
+ * a dark ember that reads as the smoke it becomes as opacity runs out.
+ *
+ * The last stop is deliberately NOT grey smoke. Additive blending has no dark:
+ * a grey stop still ADDS light, so a "smoke" tail brightens the scene instead
+ * of dirtying it. The tail goes dim-red and lets the opacity fade finish the
+ * job; a plume that genuinely needs smoke wants a second, non-emissive emitter
+ * with a longer life, which is a different look and should say so.
+ */
+export const FLAME: readonly number[] = [0xfff3d0, 0xffd166, 0xff8c2b, 0xd63a12, 0x40100a]
+
+/** Hotter and shorter — a thruster or a muzzle, where the fuel is under
+ *  pressure and most of what you see is the white core. */
+export const FLAME_JET: readonly number[] = [0xffffff, 0xfff0c2, 0xffab3d, 0xe0490f, 0x36100c]
+
+/** Cooler and lazier — a burning barrel, a torch, anything at rest. Starts at
+ *  straw rather than white: nothing at atmospheric pressure burns that hot. */
+export const FLAME_LAZY: readonly number[] = [0xffe08a, 0xffab3d, 0xe8571a, 0x8f2408, 0x2e0c06]
+
+export interface FlameSpec {
+  /** Where it burns, in the anchor part's body frame. */
+  offset: [number, number, number]
+  /** Which way it throws, m/s, same frame. The jet IS the flame's direction and
+   *  length: particles live `life` seconds, so reach ≈ |jet| × life. */
+  jet: [number, number, number]
+  /** 0..1 this frame — the caller's own predicate. Fire is never "on": it
+   *  swells and dies, and this is the channel that says so. */
+  drive: ParticleEmitter['drive']
+  /** Ramp (default {@link FLAME}). */
+  ramp?: readonly number[]
+  /** Sprite scale [birth, death]. A jet flame GROWS as it cools and slows. */
+  size?: [number, number]
+  /** Seconds. With `jet`, this sets the plume's length as much as its life. */
+  life?: number
+  /** Particles/sec at full drive. */
+  rate?: number
+  /** Peak opacity. Additive, so this is "how much light", not "how solid". */
+  opacity?: number
+}
+
+/**
+ * Build a flame emitter. Every default here is a fire default rather than the
+ * emitter's own smoke-shaped ones — that is most of what this function is for.
+ *
+ * `buoyancy` is small and POSITIVE even on a downward jet: the tail of a flame
+ * curls up once the thrust in it is spent, and without it a jetpack's plume
+ * reads as a rigid painted cone. `turbulence` does the same job sideways;
+ * `spin` keeps the billboards from stacking into a visible grid.
+ *
+ * NOT `soft: true`. The depth fade exists to stop smoke showing a hard seam
+ * where it intersects the ground, and it costs a depth sample per fragment.
+ * Additive fire has no seam to hide — it adds light on both sides of the
+ * intersection — so it would be paying for nothing, on the effect most likely
+ * to be filling the screen.
+ */
+export const flame = (s: FlameSpec): ParticleEmitter => ({
+  offset: s.offset,
+  jet: s.jet,
+  drive: s.drive,
+  rate: s.rate ?? 55,
+  // `color` is the single-tint fallback and the ramp overrides it everywhere.
+  // It is the ramp's hottest stop rather than a neutral, so a caller that
+  // strips the ramp still gets fire rather than a white puff.
+  color: (s.ramp ?? FLAME)[0],
+  ramp: [...(s.ramp ?? FLAME)],
+  size: s.size ?? [0.13, 0.34],
+  life: s.life ?? 0.34,
+  opacity: s.opacity ?? 0.5,
+  emissive: true,
+  buoyancy: 1.4,
+  spread: 0.55,
+  turbulence: 0.7,
+  spin: 2.2,
+  sizeJitter: 0.35,
+})

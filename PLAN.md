@@ -432,12 +432,30 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       park's top deck, and does it sit right on a running back (the sling's
       `whenWorn` rule puts a slung rifle on its left side, and that pairing has
       never been drawn).
-- [ ] **A thruster tell while flying.** Nothing on the pack says it is firing —
-      no flame, no glow, no sound. The nozzles are modelled and scorched for
-      it. `ViewDef.lamps` swaps a part's colour on a replicated condition, but
-      it reads the ENTITY's own flags and the pack has no script; the wearer's
-      `AnimState.FLY` is the fact, so this wants either a lamp condition that
-      can read the wearer or an emitter on the pawn's view.
+- [x] **A thruster tell while flying** — DONE
+      ([ADR 0077](docs/decisions/0077-fire-is-a-ramp-a-particle-walks.md)): two
+      flame plumes out of the modelled nozzles, driven by the wearer's
+      `AnimState.FLY` through the new `EmitterDriveState.worn`. **Eyes owed —
+      every number in `content/fx/flame.view.ts` is reasoned, not seen** (§0).
+- [ ] **A thruster SOUND.** The pack is silent. `ViewDef.audio` already keys a
+      positional emitter off an entity's own action lane; a worn item's host
+      fact now reaches the particle emitters but not the audio ones, so this is
+      the same seam one system over — worth doing together with any second
+      wearable that needs it, not before.
+- [ ] **Spend the fire system on something else, which is the test of it.**
+      `content/fx/flame.view.ts` claims to be reusable and has exactly one
+      caller. A burning barrel (`FLAME_LAZY`, no jet, high buoyancy) is the
+      cheapest second one and would say whether the seam is real.
+- [ ] **`RigRenderer` should read `SimWorld.wornOn`** instead of rebuilding the
+      reverse gear index every frame (ADR 0077 exposed it; the rig predates
+      it). Deliberately not done in that change: the rig is golden-pinned, and
+      the swap buys nothing visible — it is a duplication cleanup to do when
+      something else is already opening that file.
+- [ ] **The flame anchors to the sim body, not the drawn bone socket.** A hard
+      lean slides the plume a few cm off the nozzles, because the worn body is
+      pinned to the wearer's capsule while the drawn pack rides the chest bone.
+      Accepted for a hover; the fix is plumbing the rig socket into
+      `emitAnchor`, which is bigger than the defect.
 - [x] **Game modes** — DONE (ADR 0042): a mode owns the population layer and declares its HUD, in `content/modes/`. `survival` (waves) and `sandbox` (a fixed field, no Director — the live fps sweep, working again). Settings → Gameplay picks one; a match runs the default. Pinned by `site/test/modes.test.ts`. **Eyes owed: the live sweep itself** (§0).
 - [ ] **LAST LIGHT** — the generator siege now has a seam to land in (ADR 0042); the design and its three non-code gates are unchanged. → [docs/game-mode.md](docs/game-mode.md)
 - [x] **Avatars take the rig's distance LOD** — DONE (animation-scale.md

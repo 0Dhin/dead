@@ -814,7 +814,8 @@ export class SimWorld {
     filterIntersectionPair: () => true,
   }
   /** Reverse gear index: worn item id → who wears it where. Maintained by the
-   *  gear op / import / despawn; read by the stream skip, rest skip, and pin. */
+   *  gear op / import / despawn; read by the stream skip, rest skip, and pin —
+   *  and, through {@link wornOn}, by the render side. */
   private wornBy = new Map<number, { wearer: number; slot: string }>()
   private inputs = new Map<number, InputFrame>()
   private neutral = neutralInput()
@@ -1228,6 +1229,24 @@ export class SimWorld {
    * exists only while a client holds several non-worn wieldables (the
    * swap window), and both sides of the render agree on the winner.
    */
+  /**
+   * Who wears this entity, and in which slot? Null when nothing does.
+   *
+   * A READ of the reverse index the gear op already maintains — no scan, no
+   * second copy. It is exposed because the render side keeps needing it and
+   * kept rebuilding it: `RigRenderer` walks every entity's `gear` once a frame
+   * to draw a worn item on its wearer's bone socket, and the particle emitters
+   * need the same answer to know whether a jetpack's host is flying
+   * (ADR 0077). Two private reconstructions of a map the sim maintains is the
+   * duplication, not the accessor.
+   *
+   * Read-only by construction: the returned record is the index's own, and
+   * nothing outside the op handlers ever writes it.
+   */
+  wornOn(itemId: number): { wearer: number; slot: string } | null {
+    return this.wornBy.get(itemId) ?? null
+  }
+
   wieldPairs(): Map<number, { weapon: EntityInst; pawn: EntityInst }> {
     const wielding = new Map<number, EntityInst>()
     const holstering = new Set<number>()

@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { SpriteNodeMaterial } from 'three/webgpu'
 import { materialOpacity, texture } from 'three/tsl'
 import { qRotate, type EntityInst, type Q4, type SimWorld, type V3 } from '@schizo/engine'
-import type { EmitterDriveState, VehicleEmitter, Views } from '../def'
+import type { EmitterDriveState, ParticleEmitter, Views } from '../def'
 import { puffTexture, softParticleFade } from './puff'
 import type { VehicleFx, VehicleFxState } from './vehicleFx'
 
@@ -57,6 +57,53 @@ const LOD_NEAR = 35 // m — full emission within this
 const LOD_FAR = 130 // m — zero emission beyond this
 const IDENTITY: Q4 = [0, 0, 0, 1] // jet frame fallback when the hull body is missing
 
+/**
+ * Flatten `ParticleEmitter.ramp` to r,g,b triples in 0..1, once at bind time.
+ * Per frame this is read per live particle, so the hex unpack must not be.
+ *
+ * `scale` carries the emissive HDR multiplier, baked in HERE rather than
+ * applied per particle. It has to be baked SOMEWHERE: the single-tint path
+ * multiplies the material's base colour once at construction, and a ramp that
+ * skipped it would write plain LDR colours straight over that base — a flame
+ * that silently stopped blooming, which is most of what makes it read as fire.
+ */
+const flattenRamp = (stops: number[] | undefined, scale: number): Float32Array => {
+  if (!stops || stops.length === 0) return new Float32Array(0)
+  const out = new Float32Array(stops.length * 3)
+  for (let i = 0; i < stops.length; i++) {
+    out[i * 3] = (((stops[i] >> 16) & 0xff) / 255) * scale
+    out[i * 3 + 1] = (((stops[i] >> 8) & 0xff) / 255) * scale
+    out[i * 3 + 2] = ((stops[i] & 0xff) / 255) * scale
+  }
+  return out
+}
+
+/**
+ * Sample a flattened ramp at `f` (0..1 of life) into `out`, lerping between
+ * the two bracketing stops. Writes through a THREE.Color the caller already
+ * owns — this runs per live particle per frame, so it allocates nothing.
+ */
+const rampAt = (ramp: Float32Array, f: number, out: THREE.Color): void => {
+  const n = ramp.length / 3
+  if (n === 1) {
+    out.setRGB(ramp[0], ramp[1], ramp[2])
+    return
+  }
+  // `f` can reach exactly 1 on the frame a particle expires, so clamp the
+  // upper index rather than reading past the end into zeros — which would
+  // flash the last particle of every burst black.
+  const x = Math.min(Math.max(f, 0), 1) * (n - 1)
+  const i = Math.min(Math.floor(x), n - 2)
+  const t = x - i
+  const a = i * 3
+  const b = a + 3
+  out.setRGB(
+    ramp[a] + (ramp[b] - ramp[a]) * t,
+    ramp[a + 1] + (ramp[b + 1] - ramp[a + 1]) * t,
+    ramp[a + 2] + (ramp[b + 2] - ramp[a + 2]) * t,
+  )
+}
+
 interface Pool {
   sprites: THREE.Sprite[]
   mats: Array<THREE.SpriteMaterial | SpriteNodeMaterial>
@@ -71,10 +118,17 @@ interface Pool {
   peakOpacity: number
   spin: number
   turbulence: number
+  /** Colour-over-life stops, flattened to r,g,b triples in 0..1 — the fire
+   *  ramp. Empty for a single-tint emitter, which skips the work entirely. */
+  ramp: Float32Array
+  /** A per-surface tint claimed this particle, so the ramp must not overwrite
+   *  it (dust never wants a flame ramp). One byte per particle, not a branch
+   *  on the emitter: the same pool serves both on a wheel emitter. */
+  tinted: Uint8Array
 }
 
 interface EmitterInst {
-  em: VehicleEmitter
+  em: ParticleEmitter
   sources: string[] // wheel names, or [''] for a hull-anchored emitter
   pool: Pool
   emitAcc: Map<string, number> // continuous emission accumulator
@@ -88,7 +142,7 @@ const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x)
  *  an ALLOW-LIST: emit only on a listed surface, tinted to its colour; an
  *  unlisted or unknown surface emits nothing. Without it, always emit with the
  *  base colour. */
-export function dustPolicy(em: VehicleEmitter, surface: string | undefined): { emit: boolean; tint?: number } {
+export function dustPolicy(em: ParticleEmitter, surface: string | undefined): { emit: boolean; tint?: number } {
   if (!em.surfaceColors) return { emit: true }
   if (surface === undefined) return { emit: false }
   const tint = em.surfaceColors[surface]
@@ -118,16 +172,22 @@ export class EmitterSync {
       }
       const vfx = fx.get(id)
       const lod = this.lod(world, ent)
-      const state = this.driveState(ent, vfx)
+      const state = this.driveState(world, ent, vfx)
       for (const i of insts) this.update(world, ent, i, state, vfx, lod, dt)
     }
   }
 
-  private driveState(ent: EntityInst, vfx: VehicleFx | undefined): EmitterDriveState {
+  private driveState(world: SimWorld, ent: EntityInst, vfx: VehicleFx | undefined): EmitterDriveState {
+    // A worn thing borrows its wearer's anim lanes — see EmitterDriveState.worn.
+    // `wornOn` is the sim's own reverse gear index, so this is a map lookup
+    // rather than a scan, and it is null for everything that is not gear.
+    const on = world.wornOn(ent.id)
+    const wearer = on ? world.entities.get(on.wearer) : undefined
     const wheelSlip: Record<string, number> = {}
     const wheelHeat: Record<string, number> = {}
     if (vfx) for (const [n, w] of Object.entries(vfx.wheels)) ((wheelSlip[n] = w.slip), (wheelHeat[n] = w.heat))
     return {
+      worn: wearer ? { animState: wearer.animState, animFlags: wearer.animFlags } : null,
       speed: vfx?.speed ?? 0,
       forwardSpeed: vfx?.forwardSpeed ?? 0,
       forwardAccel: vfx?.forwardAccel ?? 0,
@@ -192,7 +252,7 @@ export class EmitterSync {
   private emitAnchor(
     world: SimWorld,
     ent: EntityInst,
-    em: VehicleEmitter,
+    em: ParticleEmitter,
     src: string,
     vfx: VehicleFx | undefined,
   ): { point: V3; rot: Q4 } | null {
@@ -210,7 +270,7 @@ export class EmitterSync {
     return { point: [rec.currPos[0] + off[0], rec.currPos[1] + off[1], rec.currPos[2] + off[2]], rot: rec.currRot }
   }
 
-  private spawn(pool: Pool, em: VehicleEmitter, point: V3, jet?: V3, tint?: number): void {
+  private spawn(pool: Pool, em: ParticleEmitter, point: V3, jet?: V3, tint?: number): void {
     let k = -1
     for (let j = 0; j < pool.age.length; j++)
       if (pool.age[j] >= pool.life[j]) {
@@ -235,6 +295,10 @@ export class EmitterSync {
     mat.opacity = pool.peakOpacity
     if (pool.spin) mat.rotation = Math.random() * Math.PI * 2
     if (tint !== undefined) mat.color.set(tint) // per-surface dust colour
+    pool.tinted[k] = tint !== undefined ? 1 : 0
+    // Seed the ramp's head, or the first drawn frame wears the previous
+    // particle's dying colour — visible as a dull fleck at the nozzle mouth.
+    if (pool.ramp.length > 0 && tint === undefined) rampAt(pool.ramp, 0, mat.color)
   }
 
   private integrate(pool: Pool, dt: number): void {
@@ -264,6 +328,9 @@ export class EmitterSync {
       const mat = pool.mats[k]
       if (pool.spin) mat.rotation += pool.spin * dt
       mat.opacity = pool.peakOpacity * (1 - f)
+      // The fire ramp. Skipped whole when there is none, and skipped per
+      // particle when a surface tint already claimed the colour.
+      if (pool.ramp.length > 0 && pool.tinted[k] === 0) rampAt(pool.ramp, f, mat.color)
     }
   }
 
@@ -281,7 +348,7 @@ export class EmitterSync {
     return 1 - (d - LOD_NEAR) / (LOD_FAR - LOD_NEAR)
   }
 
-  private bind(emitters: Record<string, VehicleEmitter>): EmitterInst[] {
+  private bind(emitters: Record<string, ParticleEmitter>): EmitterInst[] {
     const insts: EmitterInst[] = []
     for (const em of Object.values(emitters)) {
       const sources = em.wheels && em.wheels.length ? em.wheels : ['']
@@ -300,7 +367,7 @@ export class EmitterSync {
     return insts
   }
 
-  private makePool(em: VehicleEmitter, n: number): Pool {
+  private makePool(em: ParticleEmitter, n: number): Pool {
     const tex = puffTexture()
     const sprites: THREE.Sprite[] = []
     const mats: Array<THREE.SpriteMaterial | SpriteNodeMaterial> = []
@@ -341,6 +408,8 @@ export class EmitterSync {
       peakOpacity: em.opacity ?? 0.5,
       spin: em.spin ?? 0,
       turbulence: em.turbulence ?? 0,
+      ramp: flattenRamp(em.ramp, em.emissive ? HDR : 1),
+      tinted: new Uint8Array(n),
     }
   }
 

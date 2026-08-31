@@ -5,7 +5,47 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-31 (branch `dhin`).** **NO BUILD MODE; THE STUDIO IS THE EDITOR —
+**2026-08-31 (latest, branch `dhin`).** **THE JETPACK BURNS, AND FIRE IS A
+SYSTEM** ([ADR 0077](docs/decisions/0077-fire-is-a-ramp-a-particle-walks.md)).
+
+`ParticleEmitter.ramp` — colour over a particle's life, lerped in RGB — is what
+turned the existing particle system into a fire system. Fire's tell is not that
+it is orange; it is a temperature gradient ALONG ONE PLUME, which is why this is
+a ramp and not two emitters (two emitters are two clouds, and they drift apart).
+The HDR multiplier is baked into the ramp at bind time or an emissive flame
+silently stops blooming; the sample index is clamped because `f` hits exactly 1
+on a particle's last frame, and reading past the array writes black — invisible
+on alpha, a dark fleck on additive.
+
+`EmitterDriveState.worn` carries a WEARER's replicated anim lanes to a worn
+item. The jetpack has no script by design, so whether it is thrusting is a fact
+about the pawn's legs; the alternative was a script on every wearable whose one
+job is to copy its host. `SimWorld.wornOn` exposes the reverse gear index the
+gear op already maintains rather than letting a second render system rebuild it
+(`RigRenderer` still keeps its own copy — it is on the golden-pinned path, and
+that cleanup is PLAN's).
+
+`content/fx/flame.view.ts` is the reusable half: three ramps and a `flame()`
+builder with fire defaults. The ramps are exported separately from the builder
+so a burning barrel is `FLAME` with its own physics, not a jetpack turned down.
+The tail stop is dim red rather than grey smoke — additive blending has no dark,
+so a grey stop would brighten the scene instead of dirtying it.
+
+The pack burns two plumes from its modelled nozzles on `AnimState.FLY` — the
+pawn's own declaration, so thrust lights on the frame the player asks for it.
+Remote packs light up for free. `VehicleEmitter` is `ParticleEmitter` now: a
+type named for one of its callers gets copied instead of reused.
+
+Known and accepted: the flame anchors to the SIM body (the hidden proxy box),
+not the drawn bone socket, so a hard lean slides the plume a few cm off the
+nozzles. In a hover — the only time it burns — the pawn is upright.
+
+908 site + 332 client green. Goldens unmoved. **Unwatched: every number in
+`flame.view.ts`.** Ramps and particle rates are exactly what tests cannot judge.
+
+---
+
+**2026-08-31 (earlier, branch `dhin`).** **NO BUILD MODE; THE STUDIO IS THE EDITOR —
 and flight is a thing you wear**
 ([ADR 0076](docs/decisions/0076-the-studio-is-the-level-editor.md)).
 `packages/client/src/tools/` is deleted — `ToolController`, place, delete,
