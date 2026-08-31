@@ -156,42 +156,33 @@ const DIVE_AUTHORITY = 0.75
 
 // ── A FALL IS NOT A LEAP (ADR 0078) ────────────────────────────────────────
 /**
- * The bands above are written for the descent of a JUMP, and they are right
- * for one: a leap has a stride split along travel, so the dive comes in slowly
- * and leaves a quarter of the body to the procedural pose underneath.
+ * The bands above are written for the descent of a JUMP and are right for one:
+ * a leap has a stride split along travel, so the dive comes in slowly and
+ * leaves a quarter of the body to the procedural pose underneath.
  *
- * A fall has no leap behind it. A jetpack cutting out, a foot off a ledge, a
- * body dropped in — nothing pushed off, so there is no stride to preserve, and
- * leaving one showing is exactly the defect this pair of constants fixes: the
- * legs SPLIT along travel, and a sideways fall read as a mid-air vault.
+ * A fall has no leap behind it — a jetpack cutting out, a foot off a ledge, a
+ * body dropped in. There is no stride to preserve, and leaving one showing IS
+ * the reported defect: the legs split along travel, and a sideways fall read
+ * as a mid-air vault.
  *
- * So on `mode: 'fall'` the dive engages from a standstill rather than at 8 m/s,
- * and takes almost the whole body instead of three quarters. Everything else
- * is unchanged — the brace still hands back as the ground arrives, because a
- * dive held into the floor is worse than no dive either way.
+ * ── AND THE FIX IS LEGS ONLY ──
+ *
+ * The first cut raised the shared dive's authority outright, and
+ * `site/test/pawn-landing.test.ts` refused it: 7.5° of torso travel through a
+ * drop against a 4° budget. The test is right, and it is the one this file
+ * exists to satisfy — more spine handed to a clip swings it further when the
+ * brace hands back near the ground, which is the mid-air rock the header
+ * spends forty lines on.
+ *
+ * It was also the wrong fix. Nothing was wrong with the torso. So the shared
+ * dive keeps its band AND its authority byte-for-byte, and a declared fall
+ * adds a SECOND pass that takes only the legs — early, and near-total, so the
+ * stride leap underneath is overwritten rather than blended with.
  */
 const FALL_DIVE_IN_VY = 0.5 // …the moment you are actually going down
 const FALL_DIVE_FULL_VY = 6 // …and settled well before a jump would even start
-/**
- * …and it takes the LEGS, not the whole body.
- *
- * The first cut raised the dive's authority outright to 0.94 and
- * `site/test/pawn-landing.test.ts` refused it: 7.5° of torso travel through
- * the middle of a drop against a 4° budget. The test is right and it is the
- * one this file exists to satisfy — a clip handed more of the spine swings it
- * further when the brace hands back near the ground, which is exactly the
- * mid-air rock the header spends forty lines on.
- *
- * It was also the wrong fix for the reported defect. Nothing was wrong with
- * the torso: the complaint is that the LEGS split along travel, and legs are
- * what a fall should be taking. So the shared dive — band AND authority — is
- * left exactly as it was, and a fall adds a SECOND pass that takes only the
- * legs, early and near-total. The stride leap underneath is overwritten rather
- * than blended with, and the spine path through a fall is unchanged.
- *
- * Not 1: the last few percent lets the bank still read, and a clip at full
- * authority is a mannequin.
- */
+/** Not 1: the last few percent lets the bank still read, and a clip at full
+ *  authority is a mannequin. */
 const FALL_DIVE_LEG_AUTHORITY = 0.95
 
 /**

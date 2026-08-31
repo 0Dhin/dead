@@ -1,5 +1,5 @@
 import { AnimState, box, cylinder, sphere } from '@schizo/engine'
-import type { ViewDef } from '@schizo/client/def'
+import type { ParticleEmitter, ViewDef } from '@schizo/client/def'
 import { FLAME_JET, flame } from '../../fx/flame.view'
 
 /**
@@ -49,76 +49,48 @@ const STRAP = 0x3c3a35
 const SPREAD = 0.082
 
 /**
- * One thruster. The two differ by which side of the pack they hang off and
- * NOTHING else — spelling the pair out twice put five numbers and a predicate
- * in two places, where a retune reaches one and the flames go asymmetric.
+ * IS THE PACK FIRING? — the one fact both plumes and the smoke ask.
  *
- * ── WHERE THE "AM I FIRING" FACT COMES FROM ──
- *
- * Not from the pack. It has no script (that is the design), so its own anim
- * lanes are permanently idle — whether it is thrusting is a fact about the
+ * Not of the pack. It has no script (that is the design), so its own anim
+ * lanes are permanently idle; whether it is thrusting is a fact about the
  * PAWN's legs. `EmitterDriveState.worn` carries the wearer's replicated lanes
- * to a worn item for exactly this (ADR 0077), so the predicate is one line and
- * needs nothing new on the wire. It also means a REMOTE player's pack lights
- * up for free: `animState` is already on every replica.
+ * to a worn item for exactly this (ADR 0077) — nothing new on the wire, and a
+ * remote player's pack lights up for free.
  *
- * `AnimState.FLY` is the pawn's own DECLARATION (`pawn.ts` publishes it from
- * `st.flying`), not an inference from velocity — so the thrust lights on the
- * frame the player asks for it rather than once the physics agrees. That lane
- * exists because inferring a hover from velocity was measurably wrong through
- * an entire climb (`client/test/fly-intent.test.ts`).
- *
- * ── WHY THE OFFSET IS NOT THE NOZZLE BONE'S ──
- *
- * An emitter anchors in the SIM BODY's frame, and that body is the hidden
- * collision proxy — a 0.32 × 0.42 × 0.16 box centred on the pack. The drawn
- * nozzles hang below it, so the flame starts at the proxy's underside at the
- * same lateral spread: the same place to within a couple of centimetres, and
- * no rig plumbing.
- *
- * The KNOWN cost, stated rather than discovered later: while worn, the sim
- * body is pinned to the wearer's rigid capsule while the drawn pack rides the
- * chest BONE (`rig.ts` — "the capsule can't lean, bob, fold, or turn its
- * head"), so a hard lean can slide the flame a few centimetres off the nozzle
- * mouths. In a hover — the only time this burns — the pawn is upright and
- * near-still, which is the case it has to be right in.
- *
- * ── AND WHY IT THROWS DOWN ITS OWN AXIS ──
- *
- * −Y in the pack's frame, so it tracks the body's yaw for free. A world-space
- * "down" would be wrong the moment the pack is lying on a deck, which is most
- * of its life: a dropped pack would jet through its own side.
+ * `AnimState.FLY` is the pawn's own DECLARATION, not an inference from
+ * velocity, so thrust lights on the frame the player asks for it rather than
+ * once the physics agrees.
  */
-const thruster = (side: 'nozzleL' | 'nozzleR', light: boolean) =>
+const THRUSTING: ParticleEmitter['drive'] = (s) => (s.worn?.animState === AnimState.FLY ? 1 : 0)
+
+/**
+ * One thruster. The two differ by which nozzle they hang off and whether they
+ * carry the light — spelling the pair out twice put five numbers in two
+ * places, where a retune reaches one and the flames go asymmetric.
+ *
+ * Anchored to the DRAWN nozzle bone, so the offset is nearly zero and the
+ * plume rides every lean the pack does. A body-frame offset put it 38 cm out,
+ * because a worn item's collider is pinned to the wearer's capsule while the
+ * rig draws it on the chest bone (ADR 0079).
+ *
+ * The jet is −Y in the PACK's frame, not the world's: a pack lying on a deck
+ * must fire along its own axis rather than through its own side.
+ */
+const thruster = (bone: 'nozzleL' | 'nozzleR', light?: false) =>
   flame({
-    // AT THE DRAWN NOZZLE (ADR 0079). It used to be a body-frame offset, and
-    // the flame visibly hung away from the pack: while worn, the sim body is
-    // pinned to the wearer's rigid CAPSULE (`PLAYER_SLOTS.back` anchors it
-    // 0.38 m behind the capsule centre) while the rig draws the pack on the
-    // chest BONE. Those are tens of centimetres apart — the earlier note here
-    // called it "a couple of centimetres", which was wrong, and wrong in the
-    // direction of not looking.
-    //
-    // The bone is the nozzle this file already models, so the offset is zero:
-    // the flame starts exactly at the mouth, and follows every lean and bob the
-    // pack does because it is riding the same transform.
-    bone: side,
+    bone,
     offset: [0, -0.04, 0],
-    // ONE light for the pair. Two point lights 16 cm apart are one light at
-    // twice the cost, and the left nozzle is an arbitrary but stable choice —
-    // the asymmetry is invisible at a 7 m range.
-    light: light ? undefined : false,
-    // 7 m/s over a 0.26 s life ≈ a 1.8 m plume before drag and buoyancy curl
-    // the tail — long enough to read from the third-person camera, short
-    // enough not to wash the ground out on a low hover.
+    light,
+    // 5.5 m/s over 0.22 s ≈ a 1.2 m plume before drag and buoyancy curl the
+    // tail — long enough to read from the third-person camera, short enough
+    // not to wash the ground out on a low hover.
     jet: [0, -5.5, 0],
     ramp: FLAME_JET,
     life: 0.22,
-    // Overlapping at birth — see the builder's own note. The first pass ran
-    // 0.11 against a 6.4 cm birth spacing, which is where "circles too spaced
-    // apart" came from even after the beading fix.
+    // Birth width comfortably over `|jet| / rate` (2.8 cm), so neighbours
+    // overlap and additive blending makes a plume rather than a row of dots.
     size: [0.13, 0.5],
-    drive: (s) => (s.worn?.animState === AnimState.FLY ? 1 : 0),
+    drive: THRUSTING,
   })
 
 export default {
@@ -154,27 +126,25 @@ export default {
     },
   },
   emitters: {
-    thrustL: thruster('nozzleL', true),
+    // One light for the pair: two point lights a hand's width apart are one
+    // light at twice the cost. The left nozzle is arbitrary but stable.
+    thrustL: thruster('nozzleL'),
     thrustR: thruster('nozzleR', false),
     /**
-     * THE EXHAUST — grey, slow, and NOT emissive, which is the whole reason it
-     * is a second emitter rather than more stops on the flame's ramp.
+     * THE EXHAUST — grey, slow, and NOT emissive, which is why it is a second
+     * emitter rather than more stops on the flame's ramp: additive blending
+     * has no dark, so a grey stop would brighten the scene where it should
+     * dirty it. Smoke has to be an alpha sprite, and a sprite cannot be both.
      *
-     * Additive blending has no dark: a "smoke" stop on an additive ramp still
-     * ADDS light and would brighten the scene where it should dirty it
-     * (`content/fx/flame.view.ts` says so at the ramp). Smoke has to be a
-     * normal alpha sprite, and a sprite cannot be both.
-     *
-     * It reads as one plume anyway because it is fed from the same nozzles at
-     * a fraction of the rate, and outlives the flame by 5× — so what you see
-     * is fire at the mouth thinning into a column that hangs after you pass.
-     * `soft` earns its depth sample here where the flame did not: grey alpha
-     * DOES show a hard seam where it cuts the ground on a low hover.
+     * It still reads as one plume — same nozzle, a fraction of the rate, and
+     * it outlives the flame 6×, so fire at the mouth thins into a column that
+     * hangs after you pass. `soft` earns its depth sample here where the flame
+     * did not: grey alpha DOES seam against the ground on a low hover.
      */
     exhaust: {
-      // The smoke rides a nozzle too — a trail that starts where the flame
-      // does not is two effects, not one plume.
       bone: 'nozzleL',
+      // Back to the pack's centreline: the bone sits at −SPREAD, so +SPREAD in
+      // its frame is the middle, between the two flames.
       offset: [SPREAD, -0.1, 0],
       jet: [0, -2.2, 0],
       rate: 14,
@@ -188,7 +158,7 @@ export default {
       turbulence: 0.5,
       spin: 0.8,
       sizeJitter: 0.4,
-      drive: (s) => (s.worn?.animState === AnimState.FLY ? 1 : 0),
+      drive: THRUSTING,
     },
   },
   /** The studio's ghost-footprint opt-in — `paletteHints` stopped being the

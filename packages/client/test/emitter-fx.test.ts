@@ -5,9 +5,11 @@ import type { ParticleEmitter, Views } from '../src/def'
 import type { VehicleFxState } from '../src/render/vehicleFx'
 
 /**
- * THE FIRE RAMP (ADR 0077) — colour over a particle's life, which is the one
- * thing that separates fire from smoke and the reason the emitter system could
- * not draw a flame before.
+ * THE EMITTER'S FX SEAMS — the ramp (ADR 0077), the bone anchor and velocity
+ * inheritance (0079), and the tongue shape and stretch (0080).
+ *
+ * The ramp is colour over a particle's life: the one thing separating fire
+ * from smoke, and the reason this system could not draw a flame before.
  *
  * These run the REAL `EmitterSync` rather than testing an exported helper,
  * because the two bugs worth pinning are both about the seams around the maths:

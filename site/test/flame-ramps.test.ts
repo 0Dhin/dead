@@ -1,27 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { FLAME, FLAME_JET, FLAME_LAZY } from '../../content/fx/flame.view'
+import { FLAME, FLAME_JET } from '../../content/fx/flame.view'
 
 /**
- * THE RAMPS MUST ACTUALLY COOL (ADR 0080 addendum) — and this is the assertion
- * that would have caught three rounds of "the fire looks wrong".
+ * THE RAMPS MUST ACTUALLY COOL (ADR 0080's addendum) — the assertion that
+ * would have caught three rounds of "the fire looks wrong".
  *
- * An emissive emitter multiplies its colour by HDR (2.6) so it clears the post
- * chain's bloom threshold (1.15, `view.ts`) and glows. That is what makes fire
- * read as fire — and it is why a ramp cannot be authored by eye in hex.
+ * An emissive emitter multiplies by HDR 2.6 so its core clears the post
+ * chain's bloom threshold (1.15) and glows. A ramp therefore cannot be
+ * authored by eye in hex: measured off the running game, every stop of the
+ * first three ramps cleared it in every channel — each particle sat at
+ * R 2.6 / G 1.9 / B 1.0, which is white, at every age. The gradient three ADRs
+ * are named after had never been visible.
  *
- * Measured live, the first three ramps put EVERY stop above the threshold in
- * every channel: sampled off the running game, each particle sat at
- * R 2.6 / G 1.9 / B 1.0. All three channels over 1.15 is white. The
- * "temperature gradient" three ADRs were written about was never once visible;
- * the plume was a blown-out white bar from nozzle to tail, at every age.
- *
- * The rule this pins: **only the HEAD of a flame ramp may bloom.** The head is
- * the white-hot core and should clip; everything after it has to fall below
- * the threshold, or the ramp is decorative and the plume is a light bulb.
- *
- * It is a real unit test because it is arithmetic. The SHAPE of a particle is
- * not — that one took looking at it, and cost a shader bug that stood for two
- * commits (see the addendum).
+ * The rule: **only the HEAD may bloom.** It is unit-testable because it is
+ * arithmetic. A particle's SHAPE is not — that one took looking, and cost a
+ * shader bug that stood for two commits.
  */
 
 /** `emitters.ts` — the multiplier an `emissive` emitter bakes into its ramp. */
@@ -41,7 +34,7 @@ const luma = (hex: number): number => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-const RAMPS = { FLAME, FLAME_JET, FLAME_LAZY }
+const RAMPS = { FLAME, FLAME_JET }
 
 describe('a flame ramp cools', () => {
   for (const [name, ramp] of Object.entries(RAMPS)) {

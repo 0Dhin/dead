@@ -571,21 +571,17 @@ export function pawnEntity(
          * jump is A. The dev toggle it replaces was an arbitrary `X` nobody
          * would guess.
          *
-         * A HOLD rather than a latch, and that is the feel decision: thrust is
-         * a resource you are spending, and a button you must keep down is the
-         * only input that says so continuously. A toggle lets you take off and
-         * forget, which is exactly how a tank runs dry in a fight.
+         * A HOLD rather than a latch is the feel decision: thrust is a resource
+         * you are spending, and a button you must keep down is the only input
+         * that says so continuously.
          *
-         * `st.coyote === 0` is the airborne test, and it does two jobs with one
-         * number. It gates takeoff on being genuinely off the ground, so a
-         * held jump on flat ground is still an ordinary jump — the coyote
-         * window (6 ticks) is the delay before thrust picks up, which is the
-         * beat that makes the two feel like different verbs. And because it is
-         * a window rather than an instant, walking off a ledge and THEN holding
-         * jump catches you, which is the manoeuvre a jetpack exists for.
-         *
-         * The walk branch owns `coyote` and does not run while flying, so it
-         * stays pinned at 0 for the whole flight and re-arms on landing.
+         * `st.coyote === 0` does two jobs with one number. It gates takeoff on
+         * being genuinely airborne, so a held jump on flat ground is still an
+         * ordinary jump and the coyote window is the beat that separates the
+         * two verbs. And being a WINDOW rather than an instant, it catches you
+         * when you walk off a ledge and then hold — the manoeuvre a jetpack
+         * exists for. The walk branch owns it and does not run while flying, so
+         * it stays 0 for the flight and re-arms on landing.
          */
         st.flying = mayFly && (inp.buttons & Buttons.JUMP) !== 0 && st.coyote === 0
       }
@@ -634,17 +630,13 @@ export function pawnEntity(
           /**
            * --- THRUST (ADR 0078): a FORCE, not a velocity.
            *
-           * The noclip above sets velocity outright, which is exactly wrong for
-           * an item you are meant to enjoy: direction changes are instant, there
-           * is no weight to the machine, and releasing is a switch rather than
-           * an arc. Everything that makes flying FUN is momentum, so gravity
-           * keeps pulling the whole time and the pack pushes back against it.
+           * The noclip above SETS velocity, which is right for a debug camera
+           * and wrong for an item: direction changes are instant, the machine
+           * has no weight, and releasing is a switch rather than an arc.
+           * Everything that makes flying fun is momentum, so gravity pulls the
+           * whole time and the pack pushes back against it.
            *
-           * The numbers say what it feels like: lift nets ~9 m/s² over GRAVITY
-           * (you leave in a hurry but you feel the weight), steering is a third
-           * of that (you lean and wait — that is the skill), drag gives it a
-           * terminal speed and settles a drift, and the whole thing is capped
-           * rather than clamped per axis so a diagonal is not faster.
+           * The feel is in the `THRUST_*` constants, each with its own why.
            */
           const up = boosting ? THRUST_UP_BOOST : THRUST_UP
           // Gravity NEVER stops. Thrust out-pulls it; it does not replace it,

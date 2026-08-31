@@ -45,7 +45,7 @@ back — and **the studio should be able to do that and cannot: it runs no
 emitters at all**, so the tool built for judging looks is blind to every
 particle effect in the game. That is now PLAN's top FX item.
 
-929 site green. **The two bugs are confirmed fixed on screen; the new tuning is
+925 site green. **The two bugs are confirmed fixed on screen; the new tuning is
 one pass and still wants eyes in flight.**
 
 ---

@@ -8,9 +8,17 @@ import type { VehicleFx, VehicleFxState } from './vehicleFx'
 
 /**
  * Continuous + burst particle emitters (ViewDef.emitters) — burnout smoke,
- * exhaust, backfire — the derived-state way (lamps/spin/audio pattern): scan
- * entities, read the emitter spec + the shared VehicleFxState, emit render-only
- * sprites. Nothing rides the wire.
+ * exhaust, backfire, and FIRE — the derived-state way (lamps/spin/audio
+ * pattern): scan entities, read the emitter spec + the shared VehicleFxState,
+ * emit render-only sprites. Nothing rides the wire.
+ *
+ * THE FIRE HALF (ADRs 0077, 0079, 0080), all opt-in and all off by default, so
+ * the vehicle emitters this started as are byte-identical without them:
+ * `ramp` walks a colour over each particle's life, `light` casts one pooled
+ * PointLight dimmed by the drive, `flicker` gutters the pair together, `bone`
+ * anchors at a DRAWN rig bone instead of a physics body, `inherit` hands each
+ * particle the emitter's own velocity, and `stretch` + `texture: 'flame'`
+ * make a tongue rather than a disc.
  *
  * Premium timing: smoke intensity keys off tire HEAT (VehicleFxState), so it
  * BUILDS during a sustained drift and LINGERS after — not the old instant on/off.
@@ -56,16 +64,24 @@ const BURST_COOLDOWN = 0.35 // s between bursts from one source (backfire deboun
 const LOD_NEAR = 35 // m — full emission within this
 const LOD_FAR = 130 // m — zero emission beyond this
 const IDENTITY: Q4 = [0, 0, 0, 1] // jet frame fallback when the hull body is missing
-/** Flame tongue shape (ADR 0080). A softer falloff than the puff's 1.6 — fire
- *  has no rim, it has a glow that runs out — and a strong taper, so the tail
- *  comes to a point and neighbouring particles read as one flowing plume
- *  rather than as a row of heads. */
+/**
+ * Flame tongue shape (ADR 0080), both tuned against the screen rather than
+ * reasoned — the values that read on paper did not read in the frame.
+ *
+ * A TIGHTER falloff than the puff's 1.6: additive particles overlap many deep,
+ * so a soft one saturates the whole plume to white before the ramp can show.
+ * The core has to be small for the gradient to survive.
+ *
+ * And a MILD taper. A strong one (0.85 first) drew each particle as a
+ * recognisable dart, and a repeated shape gives a particle system away faster
+ * than a round blob does.
+ */
 const FLAME_FALLOFF = 2.4
 const FLAME_TAPER = 0.3
-/** Speed (m/s) at which `stretch` reaches its declared multiple. A jetpack's
- *  plume leaves at ~7 and the exhaust drifts at ~2, so the elongation reads on
- *  the fire and barely touches the smoke — which is what you want, since smoke
- *  genuinely is round. */
+/** Speed (m/s) at which `stretch` reaches its declared multiple. Sits above a
+ *  jetpack's jet (5.5) and well above drifting smoke, so the elongation reads
+ *  on fire, eases off down a plume as drag takes it, and barely touches smoke
+ *  — which genuinely is round. */
 const STRETCH_REF_SPEED = 8
 
 /**
@@ -296,28 +312,11 @@ export class EmitterSync {
           i.pool.light.intensity = i.pool.lightPeak * intensity
         }
         if (intensity > 0 && point) {
-          /**
-           * TWO FIXES FOR ONE ARTEFACT: a plume that beads into separate dots
-           * once the emitter moves.
-           *
-           * Particles are born at rest in world space, so a moving emitter
-           * leaves each one exactly where it was made — the gap between them is
-           * `speed / rate`, which at a jetpack's pace is a visible string of
-           * beads rather than a flame.
-           *
-           * INHERIT hands each particle a share of the emitter's own velocity,
-           * so the plume travels with the thing making it and drag pulls it
-           * apart from there. That is also what actually happens: exhaust
-           * leaves the nozzle carrying the vehicle's motion.
-           *
-           * SUB-FRAME SPAWNING places this frame's batch ALONG the path the
-           * anchor travelled rather than all at its final position. Emission is
-           * continuous and frames are not; without this a 60 Hz frame at
-           * 14 m/s stamps every particle it owes into one 23 cm gap.
-           *
-           * Both need only last frame's anchor, which is why neither asks the
-           * body for a velocity — the bone path has none to give.
-           */
+          // Velocity inheritance and sub-frame spawning — the two halves of
+          // "a moving emitter must not bead" (see `ParticleEmitter.inherit`).
+          // Both derive from last frame's ANCHOR rather than from a body
+          // velocity, which is what makes them work for a `bone` emitter too:
+          // a drawn bone has no velocity to ask for.
           const prev = i.prevPoint.get(src)
           const inherit = i.em.inherit ?? 0
           const carry: V3 | undefined =
@@ -466,35 +465,16 @@ export class EmitterSync {
       const size = (pool.size0 + (pool.size1 - pool.size0) * f) * pool.sizeMul[k]
       const mat = pool.mats[k]
       if (pool.stretch > 0) {
-        /**
-         * VELOCITY STRETCH (ADR 0080) — the classic answer to "the particles
-         * look like circles", and it is about motion rather than shape: a fast
-         * particle genuinely IS elongated over the frame you are looking at
-         * it, and drawing it round is the tell.
-         *
-         * A sprite always faces the camera, so the alignment has to happen in
-         * SCREEN space. `mat.rotation` turns the quad there, and a non-uniform
-         * `scale` stretches it along its own local axis — so the two together
-         * point the tongue down the particle's apparent motion.
-         *
-         * Velocity goes to VIEW space by the camera's inverse world matrix,
-         * which for the direction is a pure rotation: no projection, no divide,
-         * no per-particle matrix build. `atan2(-vx, vy)` because the sprite's
-         * long axis is its local +Y and `rotation` is clockwise in screen
-         * space.
-         *
-         * A particle that is barely moving keeps its round head — the stretch
-         * scales with speed against `STRETCH_REF_SPEED`, so the tail of a plume
-         * relaxes back to a disc as drag takes it, which is what fire does.
-         */
+        // Align the quad to its own motion (see `ParticleEmitter.stretch`).
+        // A sprite faces the camera, so this is a SCREEN-space rotation plus a
+        // non-uniform scale along the quad's local +Y — hence `atan2(-x, y)`.
         const vX = pool.vel[k * 3]
         const vY = pool.vel[k * 3 + 1]
         const vZ = pool.vel[k * 3 + 2]
-        // `transformDirection` NORMALISES, so the magnitude has to be measured
-        // in world space and re-applied. Taking the length of the transformed
-        // vector instead gives 1 for every particle at every speed, which
-        // stretches a hovering ember exactly as hard as a jet — the first cut
-        // did that, and the test below is what caught it.
+        // THE TRAP: `transformDirection` NORMALISES. Measuring the transformed
+        // vector's length gives 1 for every particle at every speed, which
+        // stretches a hovering ember as hard as a jet. Speed in world space,
+        // direction in view space.
         const speed3 = Math.hypot(vX, vY, vZ)
         this.vScratch.set(vX, vY, vZ).transformDirection(this.camera.matrixWorldInverse)
         // How much of that motion is ACROSS the screen. A particle flying

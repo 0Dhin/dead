@@ -838,23 +838,24 @@ export interface ParticleEmitter {
   /**
    * COLOUR OVER LIFE — the difference between smoke and FIRE.
    *
-   * Stops sampled evenly across `0..life` and lerped in RGB: `[white, yellow,
-   * orange, red, smoke]` is a flame cooling as it leaves the nozzle. Opacity
-   * still fades independently, so a ramp ending in a smoke tone reads as fire
-   * turning to smoke and then thinning out.
+   * Stops sampled evenly across `0..life` and lerped in RGB. Fire's tell is a
+   * TEMPERATURE GRADIENT along one plume, which is why it is a ramp and not a
+   * second emitter: two emitters are two clouds and they drift apart.
    *
-   * Why a ramp and not a second emitter: fire's tell is the TEMPERATURE
-   * GRADIENT along one plume. Two emitters (a bright short one, a grey long
-   * one) produce two clouds that drift apart, because they are two clouds.
+   * **With `emissive`, only the first stop or two may exceed the bloom
+   * threshold.** The colour is scaled by an HDR multiplier so the core glows,
+   * and a ramp authored bright throughout puts every channel over it — which
+   * is white, at every age, with the gradient invisible underneath. That
+   * shipped once (ADR 0080); `site/test/flame-ramps.test.ts` now pins it for
+   * this game's ramps.
    *
-   * Lerped in plain RGB rather than a perceptual space, and that is a real
-   * choice: a blackbody ramp travels along the warm edge of the gamut where
-   * RGB lerp barely differs from a smarter one, and staying in RGB keeps this
-   * a per-particle multiply in the frame loop. Ramps that cross the colour
-   * wheel will band; fire does not cross it.
+   * RGB rather than a perceptual space is a real choice: a blackbody ramp
+   * hugs the warm edge of the gamut where the two barely differ, and RGB keeps
+   * this a per-particle multiply on the frame path. A ramp that crosses the
+   * colour wheel WILL band — fire does not cross it.
    *
-   * `ramp` wins over `color`; a per-surface `surfaceColors` tint wins over
-   * both (a wheel's dust never wants a flame ramp).
+   * `ramp` beats `color`; a per-surface `surfaceColors` tint beats both (a
+   * wheel's dust never wants a flame ramp).
    */
   ramp?: number[]
   /**
@@ -931,8 +932,12 @@ export interface ParticleEmitter {
    * The classic fix for "the particles look like circles", and it is about
    * motion rather than shape: a fast particle IS elongated — it covers ground
    * during the frame you are looking at it — and drawing it round is the tell.
-   * It also does most of the work of hiding the gaps between neighbours, since
-   * a stretched sprite reaches its neighbour's birthplace.
+   * It also helps close the gaps between neighbours, since a stretched sprite
+   * reaches its neighbour's birthplace.
+   *
+   * KEEP IT MILD. Past about 1 a tapered sprite reads as a repeated DART, and
+   * a recognisable repeated shape gives a particle system away faster than a
+   * round blob does — which is the opposite of the point.
    *
    * Costs one view-space transform per live particle per frame, so it is
    * opt-in: the horde's dust and smoke do not pay for the jetpack's flame.

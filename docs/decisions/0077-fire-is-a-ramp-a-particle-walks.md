@@ -90,7 +90,7 @@ so that is PLAN's, not this change's.
 
 ### 4. The look is content — `content/fx/flame.view.ts`
 
-Three ramps (`FLAME`, `FLAME_JET`, `FLAME_LAZY`) and one `flame()` builder
+Three ramps (`FLAME`, `FLAME_JET`, ~~`FLAME_LAZY`~~ — the third was speculative and never gained a caller; deleted in [0080](0080-a-flame-is-a-tongue-not-a-disc.md)) and one `flame()` builder
 whose defaults are fire defaults rather than the emitter's smoke-shaped ones.
 Ramps are exported separately from the builder on purpose: a burning barrel
 wants `FLAME` with its own physics, not a jetpack with the rate turned down.
