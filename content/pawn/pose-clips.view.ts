@@ -16,10 +16,10 @@ import { CLIPS } from '../clips/sample'
  *  · FALL — `jumpLoop`'s tucked hold, crossfaded in across the apex.
  *  · LANDING — `jumpLand`'s absorb-and-recover, driven by the land envelope.
  *
- * The APEX hands the LEGS and the ARMS to the procedural tuck — tied to the
- * sim's own APEX_HANG, and the good part of `airTargets`. The legs are already
- * released by `LEG_OFF_VY` on the way up and the arms are never clip-driven, so
- * the hang is theirs without anything having to be switched off for it.
+ * The LEGS ride the same two clips at their own authority for the whole
+ * flight (ADR 0082 — the stride-leap scissor is overridden, not blended
+ * with); the ARMS are never clip-driven and keep the procedural monotone
+ * throw, softened below.
  *
  * ── WHY THE TORSO IS NOT HANDED OVER WITH THEM ────────────────────────────
  *
@@ -95,28 +95,20 @@ const ASCENT_CLIP_P1 = 0.4 // the gathered tuck the SPINE eases into while risin
  *  crossfades are 0.08 rad apart, so anywhere in this band reads the same. It
  *  is the AUTHORITY that must not dip (see the header), not the pose. */
 const APEX_CROSS_VY = 1.2
-/**
- * The LEGS leave the clip long before the spine does. The clip's arc runs
- * crouch → extension → deep tuck (−131°), and letting the legs ride it all the
- * way meant an 80° unfold across the apex handoff, then a refold for the fall
- * tuck — the leg pump. So the legs play only the PUSH-OFF (crouch-flash →
- * extension, the first ~0.2 s) and hand to the procedural curve, which is
- * continuous through apex and fall by construction. The crouch flash at the
- * launch instant is also the anticipation beat: the body gathers for a blink
- * before the kick reads, which is what sells effort without a sim wind-up.
- */
-const LEG_FULL_VY = 4.2 // legs fully clip-driven above this…
-const LEG_OFF_VY = 2.4 // …and fully procedural below it — released pre-tuck
+// The crouch flash at the launch instant is the anticipation beat: the sim
+// applies jump velocity instantly, so the body gathers for a blink AFTER
+// leaving the ground — which still sells the effort, because the eye reads
+// the sequence, not the physics. It is also the whole of the takeoff intro,
+// so it plays at every speed now that the legs do (ADR 0082).
 
 // ── THE FALL ───────────────────────────────────────────────────────────────
 // `jumpLoop`, measured: a tucked HOLD (knee −98..−112°, spine flat at −33°) —
 // useless as a loop, right as a falling pose. The torso takes it from the apex
 // crossfade all the way to touchdown.
 const FALL_HOLD_P = 0.3 // mid-hold, the steadiest frames of the clip
-// LEGS SIT THE FALL OUT entirely: the hold's knees (−110°) measured barely
-// apart from the procedural reach (−0.5 vs −0.45 rad live), yet ramping them
-// in and out added two more micro-folds to the pump. The fall keeps the
-// clip's spine curl only.
+// The fall's legs are the hold's too (ADR 0082): knees at ~−110°, a genuine
+// tuck the ascent's gather eases into across the apex with no reversal. The
+// brace below is what unfolds them — once, into the landing reach.
 //
 // …which is also why the fall no longer RELEASES as the drop speeds up. That
 // release was written to hand the landing reach — legs down, arms out — back
@@ -218,26 +210,35 @@ const ARM_AIR_X = -0.45 // …toward this: just forward of a hang, arms ready
 // procedural arm curve is monotone in vy and cannot reverse, so it owns the
 // arms outright.
 //
-// LEGS: fade with ground speed. A RUNNING jump keeps the stride leap —
-// `airTargets` splits the legs along the travel direction (a strafe jump reads
-// as a sideways vault), and a symmetric clip over that mushes it into
-// pantomime. Full legs for a standing hop, gone by a sprint.
+// LEGS: the clips', at EVERY speed (ADR 0082). This inverts the original
+// policy, which faded clip legs out with ground speed so a running jump kept
+// `airTargets`' stride leap — legs split along travel, arms scissored. That
+// split was rejected on sight ("we don't like moving our legs like that at
+// all"), and the pantomime the old note feared from a symmetric tuck turned
+// out to be the lesser evil by a distance. The legs now ride one authored arc
+// for the whole flight — crouch-flash → extension → tuck (jumpStart, the
+// spine's own phase) → the fall hold (jumpLoop) — and are RELEASED into the
+// procedural landing reach by the same brace the dive uses, so they come down
+// before the ground does. Short of full authority so ~a tenth of the split
+// still reads through: the directional flavour without the scissor.
 //
-// SPINE: at every speed. The takeoff gather and the falling curl are
-// direction-agnostic, so they are precisely the part of the authored effort a
-// running jump can take without losing its directional read — which is also
-// what "improve the forward jump" comes down to, since the bank holds no real
-// run-leap clip (`ninjaJump*` is a somersault tuck at −160° knee, `airDive` a
-// near-static hold).
-const AIR_FULL_SPEED = 1.5
-const AIR_ZERO_SPEED = 3.5
+// This also retires the old leg pump concern at its root: the pump was the
+// apex HANDOFF (clip legs → procedural curve → fall refold, three reversals).
+// With the clip owning the legs continuously there is no mid-air handoff —
+// the tuck eases ~25° into the hold across the apex and unfolds ONCE, into
+// the landing reach.
+//
+// SPINE: at every speed, unchanged — the takeoff gather and the falling curl
+// are direction-agnostic. The bank holds no real run-leap clip (`ninjaJump*`
+// is a somersault tuck at −160° knee), so the directional read is the spine
+// lean plus the surviving fraction of the split.
+const JUMP_LEG_AUTHORITY = 0.9
 
 const JUMP_VY = DEFAULT_PAWN_TUNING.JUMP_VELOCITY
 
 /** The flight, as ONE crossfade. Split out of `apply` so the landing stays
  *  readable. */
 function applyAir(t: Angles, c: PoseClipCtx): void {
-  const legGate = 1 - band(c.speed, AIR_FULL_SPEED, AIR_ZERO_SPEED)
   // Where the torso is between the two clips: 0 on the way up, 1 once the fall
   // is under way, crossing over the apex.
   const toFall = band(-c.vy, -APEX_CROSS_VY, APEX_CROSS_VY)
@@ -246,12 +247,8 @@ function applyAir(t: Angles, c: PoseClipCtx): void {
   // HOLDS at P1 while it hands over — it never plays backwards.
   const rise = Math.min(1, 1 - c.vy / JUMP_VY)
   const p = ASCENT_CLIP_P0 + rise * (ASCENT_CLIP_P1 - ASCENT_CLIP_P0)
-  // The legs keep their own gate, unchanged: they are fully released by
-  // LEG_OFF_VY (2.4), which is above the crossfade band, so `wRise` is still
-  // exactly AIR_AUTHORITY everywhere `legW` is nonzero.
-  const legW = c.vy > 0 ? legGate * band(c.vy, LEG_OFF_VY, LEG_FULL_VY) : 0
   const wRise = AIR_AUTHORITY * (1 - toFall)
-  applyClipToRig(t, CLIPS.jumpStart!, p, wRise, { armW: 0, legW })
+  applyClipToRig(t, CLIPS.jumpStart!, p, wRise, { armW: 0, legW: 0 })
   // …and the falling hold over the top of it. The weight is COMPENSATED for
   // the blend that just happened: two sequential lerps at w₁ then w₂ leave the
   // procedural pose reading through at (1−w₁)(1−w₂), so w₂ is solved to hold
@@ -260,15 +257,24 @@ function applyAir(t: Angles, c: PoseClipCtx): void {
   // apex grows a small version of the same rock this file exists to remove.
   const wFall = (AIR_AUTHORITY * toFall) / (1 - wRise)
   applyClipToRig(t, CLIPS.jumpLoop!, FALL_HOLD_P, wFall, { armW: 0, legW: 0 })
-  // …and past a hop, the WHOLE body settles into the dive — arms, legs and all,
-  // because the air is the one place a clip's legs actually draw (the foot IK
-  // owns them the moment there is ground under the feet). It gives way again as
-  // the ground arrives, so the landing reach is back before the reach is needed.
+  // THE LEGS (ADR 0082): the same two clips, as their own passes at their own
+  // authority — the FALL leg-pass pattern, and for the same reason: the two
+  // answers differ in one bone group. Same phase and the same crossfade as the
+  // spine, so the whole body gathers and falls together; `brace` releases them
+  // into the procedural landing reach as the ground arrives, the one unfold of
+  // the flight. This is what overrides the stride-leap scissor at speed.
   const fall = -c.vy
   const impact = c.groundDist / Math.max(fall, 0.001)
-  // A declared FALL takes the dive immediately and almost whole; a leap's
-  // descent keeps the slow band that protects its stride (ADR 0078).
   const brace = band(impact, BRACE_DONE_S, BRACE_S)
+  const legRise = JUMP_LEG_AUTHORITY * brace * (1 - toFall)
+  if (legRise > 0.001) applyClipToRig(t, CLIPS.jumpStart!, p, legRise, { armW: 0, spineW: 0, headW: 0 })
+  const legFall = (JUMP_LEG_AUTHORITY * brace * toFall) / (1 - legRise)
+  if (legFall > 0.001) applyClipToRig(t, CLIPS.jumpLoop!, FALL_HOLD_P, legFall, { armW: 0, spineW: 0, headW: 0 })
+  // …and past a hop, the WHOLE body settles into the dive — arms and all. It
+  // gives way again as the ground arrives, so the landing reach is back before
+  // the reach is needed.
+  // A declared FALL takes the dive immediately and almost whole; a leap's
+  // descent keeps the slow band (ADR 0078).
   // The SHARED dive — torso, arms, head — on its original band and authority,
   // untouched by ADR 0078. Every number a leap's descent draws is the number it
   // drew before, which is what keeps `pawn-landing`'s torso budget honest.

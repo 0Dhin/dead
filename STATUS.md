@@ -5,7 +5,33 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-31 (latest, branch `dhin`).** **THE HOVER FEELS THE MACHINE**
+**2026-08-31 (latest, branch `dhin`).** **THE JUMP'S LEGS ARE AUTHORED AT
+EVERY SPEED** ([ADR 0082](docs/decisions/0082-the-air-belongs-to-the-clips.md)).
+
+The rejected thing was the stride-leap scissor: `airTargets` splits the legs
+along travel above ~4.5 m/s, and the content layer FED it by fading clip legs
+out with ground speed. The legs now ride one authored arc for the whole flight
+— `jumpStart`'s crouch-flash → extension → tuck (the spine's own phase), the
+apex crossfade into `jumpLoop`'s hold, released into the procedural landing
+reach by the dive's own brace clock. The FALL leg-pass pattern, at 0.9
+authority, so ~a tenth of the split survives as directional flavour. Torso path
+byte-identical; landings untouched. The old "leg pump" is retired at its root:
+it was the apex HANDOFF to the procedural curve, and there is no handoff now.
+
+Five tests pinned the rejected policy and were REWRITTEN to pin the new one,
+not loosened — a test is a record of a decision, and the decision reversed.
+The dive's probe moved to forearm influence (the legs stopped being its
+private signal).
+
+WATCHED in the studio (`?scenario=jump arc&t=N&speed=0`): the run stride
+gathers without a snap at t+3, the apex is a coherent tuck, the brace has the
+legs down and reaching four ticks before touchdown. A tap jump's tuck barely
+blooms (release gravity 2.1× shortens the arc) and a held jump's blooms fully
+— correct on both. **Not watched: motion at full speed in a real hand.**
+
+---
+
+**2026-08-31 (earlier, branch `dhin`).** **THE HOVER FEELS THE MACHINE**
 ([ADR 0081](docs/decisions/0081-velocity-says-how-fast-acceleration-says-what-is-being-done-to-you.md)).
 
 The hover's flight response was driven entirely by VELOCITY — `speed` and `vy`

@@ -116,42 +116,46 @@ describe('the ascent and the fall', () => {
     return t.shinL?.x ?? 0
   }
 
-  it('the legs play ONLY the push-off: crouch-flash, extension, then released', () => {
-    // The anticipation beat is the launch instant itself — the clip's crouch
-    // frame flashes as the body leaves the ground, the kick extends out of it,
-    // and the legs hand to the procedural curve BEFORE the clip's deep tuck.
-    // Riding the clip legs all the way to −131° meant an 80° unfold across the
-    // apex handoff and a refold for the fall — the leg pump this replaces.
+  it('the legs ride the clips for the WHOLE flight — launch flash to fall hold', () => {
+    // ADR 0082 inverted the leg policy: the old design released the legs to
+    // the procedural curve before the tuck and left a running jump to the
+    // stride-leap scissor, which was rejected on sight. One authored arc now —
+    // and the anticipation beat survives: the crouch frame still flashes as
+    // the body leaves the ground, the kick extends out of it.
     const atLaunch = Math.abs(shinAt(5.5)) // the crouch flash
     const kick = Math.abs(shinAt(4.6)) // extending out of it
     expect(atLaunch, 'launch gathers — the anticipation').toBeGreaterThan(kick)
-    const t = angles()
-    pawnPoseClip.apply(t, ctx({ mode: 'air', vy: 2.0, speed: 0.5 }))
-    expect(t.shinL, 'released to the procedural curve before the tuck').toBeUndefined()
-  })
-
-  it('the fall never touches the legs — the other half of the pump', () => {
-    // The hold's knees measured barely apart from the procedural reach
-    // (−0.5 vs −0.45 rad live), yet ramping them in and out added two more
-    // micro-folds. The fall keeps the spine curl only.
-    for (const vy of [-1.5, -2.5, -4]) {
+    // …and instead of releasing pre-tuck, the legs stay authored through the
+    // rise, the apex and the fall. `groundDist` defaults to 1 in ctx(), so the
+    // brace would strip a fast fall — Infinity says "air below".
+    for (const vy of [2.0, 0.3, 0, -0.3, -1.5, -4]) {
       const t = angles()
-      pawnPoseClip.apply(t, ctx({ mode: 'air', vy, speed: 0.5 }))
-      expect(t.shinL, `legs procedural at vy=${vy}`).toBeUndefined()
-      expect(t.thighL, `legs procedural at vy=${vy}`).toBeUndefined()
+      pawnPoseClip.apply(t, ctx({ mode: 'air', vy, groundDist: Infinity }))
+      expect(t.shinL, `legs authored at vy=${vy}`).toBeDefined()
+      expect(Math.abs(t.shinL!.x!), `a real tuck at vy=${vy}`).toBeGreaterThan(0.3)
     }
   })
 
-  it('hands the APEX to the procedural tuck — the LEGS and ARMS, at least', () => {
-    // The apex hang (the sim's own APEX_HANG beat) is the good part of
-    // airTargets. The legs are released by LEG_OFF_VY on the way up and the
-    // arms are never clip-driven, so the hang is theirs with nothing needing to
-    // be switched off for it.
-    for (const vy of [0.3, 0, -0.3]) {
-      const t = angles()
-      pawnPoseClip.apply(t, ctx({ mode: 'air', vy }))
-      for (const bone of ['thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR', 'foreArmL', 'foreArmR']) {
-        expect(t[bone], `${bone} is the procedural tuck's at vy=${vy}`).toBeUndefined()
+  it('the scissor cannot read through — leg authority holds at speed', () => {
+    // THE COMPLAINT this whole change answers: "we don't like our forward jump
+    // and side jumps where we are moving our legs like that at all." The
+    // framework's stride leap is golden-pinned, so it is OVERRIDDEN rather
+    // than removed — this pins how much of it can survive. Influence-probed
+    // like the torso test above: seed a thigh, and the seed's survival is
+    // exactly 1 − authority, whatever the clip sampled.
+    const legAuthorityAt = (vy: number, speed: number): number => {
+      const run = (seed: number): number => {
+        const t = angles()
+        t.thighL = { x: seed }
+        pawnPoseClip.apply(t, ctx({ mode: 'air', vy, speed, groundDist: Infinity }))
+        return t.thighL!.x!
+      }
+      return 1 - (run(1) - run(0))
+    }
+    // Rising, apex, falling — at a sprint and at a strafe pace alike.
+    for (const vy of [4, 0.5, -2]) {
+      for (const speed of [4, 7]) {
+        expect(legAuthorityAt(vy, speed), `split suppressed at vy=${vy} speed=${speed}`).toBeGreaterThan(0.85)
       }
     }
   })
@@ -196,40 +200,54 @@ describe('the ascent and the fall', () => {
 
 
 
-  it('legs yield to the stride leap; the spine curl stays — the forward jump', () => {
-    // airTargets poses a moving jump ALONG THE TRAVEL DIRECTION (a strafe jump
-    // reads as a sideways vault), so the clip's symmetric LEGS fade with
-    // ground speed. The SPINE gather is direction-agnostic and is exactly what
-    // a running jump can take without losing that read — the bank holds no
-    // real run-leap clip, so this is the forward jump's share of the authored
-    // effort.
-    const standing = Math.abs(shinAt(4, 0.5))
-    expect(standing).toBeGreaterThan(0.5)
+  it('a sprint jump poses like a standing one — legs authored, curl intact', () => {
+    // Speed no longer changes who owns the legs. The directional read is the
+    // spine lean plus the ~tenth of the split that survives the authority.
+    const standing = shinAt(4, 0.5)
+    const sprinting = shinAt(4, 7)
+    expect(Math.abs(standing)).toBeGreaterThan(0.5)
+    expect(sprinting, 'same authored legs at a sprint').toBeCloseTo(standing, 2)
     const t = angles()
-    pawnPoseClip.apply(t, ctx({ mode: 'air', vy: 4, speed: 4.0 }))
-    expect(t.shinL, 'sprint legs stay procedural').toBeUndefined()
+    pawnPoseClip.apply(t, ctx({ mode: 'air', vy: 4, speed: 7 }))
     expect(Math.abs(t.chest?.x ?? 0), 'the takeoff curl still reads at a sprint').toBeGreaterThan(0.05)
   })
 
+  it('the brace hands the legs back before the ground arrives', () => {
+    // The one unfold of the flight: the tuck releases into the procedural
+    // landing reach on seconds-to-impact, the same clock the dive brakes on.
+    // 0.1 s out at landing speed, the leg lanes are silent again.
+    const t = angles()
+    pawnPoseClip.apply(t, ctx({ mode: 'air', vy: -4, groundDist: 0.4 }))
+    expect(t.shinL, 'legs released to the landing reach').toBeUndefined()
+    expect(t.thighL, 'legs released to the landing reach').toBeUndefined()
+  })
+
   /**
-   * The dive's weight, read off a LEG.
+   * The dive's weight, read as INFLUENCE on a FOREARM.
    *
-   * The legs are the clean probe here: while falling, `jumpStart` and
-   * `jumpLoop` both pass `legW: 0`, so a thigh target during a fall can only
-   * have come from the dive. (The arms would not do — the temper below rewrites
-   * them every air frame regardless of any clip.)
+   * The legs used to be the clean value-probe (`legW: 0` everywhere while
+   * falling); ADR 0082 gives the fall the hold's legs, so a thigh now carries
+   * two signals. The forearm carries exactly one: during a fall the spine
+   * passes zero `armW`, the leg passes zero everything else, and the arm
+   * temper rewrites the upper arms only — so the dive is the sole blender of
+   * `foreArmL`, and seeding it measures the dive's authority alone, exactly
+   * proportional to weight × brace whatever the clip's forearm samples to.
    */
   const diveAt = (vy: number, groundDist = Infinity): number => {
-    const t = angles()
-    pawnPoseClip.apply(t, ctx({ mode: 'air', vy, groundDist }))
-    return Math.abs(t.thighL?.x ?? 0)
+    const run = (seed: number): number => {
+      const t = angles()
+      t.foreArmL = { x: seed }
+      pawnPoseClip.apply(t, ctx({ mode: 'air', vy, groundDist }))
+      return t.foreArmL!.x!
+    }
+    return 1 - (run(1) - run(0))
   }
 
   it('settles into a DIVE once a fall has been going on, and not before', () => {
     // `airTargets` saturates its fall weight at vy −6, half a second into any
     // drop, and then nothing moves: a 60 m fall drew ONE pose for 170 straight
-    // frames — the jump's throw, arms 43° behind and legs forward, held rigid
-    // all the way down. The dive is the shape a falling body actually makes.
+    // frames. The dive is the shape a falling body actually makes. −6 IS the
+    // baseline here, so the first assertion is the definition holding.
     expect(diveAt(-6), 'a hop off a crate never reaches it').toBe(0)
     expect(diveAt(-12), 'a middling drop leans into it').toBeGreaterThan(0.02)
     expect(diveAt(-18), '…and a long one commits').toBeGreaterThan(diveAt(-12))

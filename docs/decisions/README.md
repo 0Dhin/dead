@@ -119,6 +119,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0079](0079-a-plume-is-born-where-you-can-see-it.md) | A plume is born where you can see it, and moves with what made it |
 | [0080](0080-a-flame-is-a-tongue-not-a-disc.md) | A flame is a tongue, not a disc |
 | [0081](0081-velocity-says-how-fast-acceleration-says-what-is-being-done-to-you.md) | Velocity says how fast; acceleration says what is being done to you |
+| [0082](0082-the-air-belongs-to-the-clips.md) | The air belongs to the clips: a jump's legs are authored at every speed |
 
 ## Ancestors (cited from this codebase)
 

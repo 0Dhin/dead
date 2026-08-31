@@ -484,6 +484,11 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       ([ADR 0080](docs/decisions/0080-a-flame-is-a-tongue-not-a-disc.md)'s
       addendum has the loop). An FX bench — one emitter, one background, a
       mood switch and a colour readout — is the fix for the whole class.
+- [ ] **Feel the new jump in a real hand.** ADR 0082 gave the legs to the
+      clips at every speed (the stride-leap scissor is overridden, ~a tenth
+      reads through). Watched as studio stills — launch gather, apex tuck,
+      brace reach all read; MOTION at full speed is owed eyes. Knobs:
+      `JUMP_LEG_AUTHORITY`, and the brace pair shared with the dive.
 - [ ] **Fly the inertia layer.** ADR 0081 gives the hover a felt-acceleration
       response (limbs lag a lift, float a cut). The SIGNAL is measured live and
       the response is unit-tested both directions; the AMOUNT is a first pass.
