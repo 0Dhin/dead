@@ -5,7 +5,45 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-31 (latest, branch `dhin`).** **THE JETPACK BURNS, AND FIRE IS A
+**2026-08-31 (latest, branch `dhin`).** **THE FIRE LOOKS LIKE FIRE, AND THE
+CROSSHAIR CAN SAY "WEAR"** (ADR 0077's three addenda).
+
+The first cut of the flame worked and read as a particle demo. **It cast no
+light** — `ParticleEmitter.light` builds one PointLight per emitter and dims it
+with the same drive the emission uses (ADR 0011), a POINT not a spot because
+`volumetric.view.ts` raymarches every spot. **Every particle was the same soft
+blob** — `flameTexture()` is the disc with three octaves of value noise eating
+its rim, deterministic so it can be tuned against. **It was perfectly steady** —
+`flicker` modulates rate and light together off three incommensurate sines (one
+sine repeats at a period the eye catches). **It left nothing behind** — a
+separate non-emissive `exhaust` emitter, 5× the life, `soft` where the flame is
+not. Smoke has to be its own emitter: additive blending has no dark, so a grey
+ramp stop would brighten the scene where it should dirty it.
+
+**Two of the four cursor states were UNREACHABLE, and vehicles were affected
+too.** `AimSystem` tested `onInteract || wieldable`; `runInteract` accepts
+`wieldable`, `attach()` and `interactable()` (= `onInteract || seats`). So a
+pure-`attach` item (the pack) and a pure-`seats` entity (the truck) both showed
+no prompt and no bracket while E worked fine. ADR 0021 split `equip`/`wear`/
+`board` so the HUD could say the right word and two of the three had never
+fired — invisible because dead had no wearable, and because a truck that does
+not prompt reads as "vehicles just don't prompt".
+
+**Thrust is a HELD JUMP.** The `jetpack` action and its `X` are deleted, not
+rebound: a granted flight engages while the jump bit is down and `st.coyote`
+is 0. A hold rather than a latch because thrust is a resource you are spending
+— a toggle lets you take off and forget. The coyote window does two jobs with
+one number: a held jump on flat ground is still an ordinary jump, and walking
+off a ledge then holding jump catches you. The kit's `fly: 'always'` noclip
+keeps its toggle. The Controls screen needs no new row — "Jump / ascend" was
+always the honest name — and the pad gets it on A for free.
+
+910 site + 332 client green. **Unwatched: the new look.** Light range/intensity,
+flicker depth, the noise bite and the exhaust are all reasoned, not seen.
+
+---
+
+**2026-08-31 (earlier, branch `dhin`).** **THE JETPACK BURNS, AND FIRE IS A
 SYSTEM** ([ADR 0077](docs/decisions/0077-fire-is-a-ramp-a-particle-walks.md)).
 
 `ParticleEmitter.ramp` — colour over a particle's life, lerped in RGB — is what

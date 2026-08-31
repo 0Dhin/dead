@@ -74,7 +74,22 @@ export interface FlameSpec {
   rate?: number
   /** Peak opacity. Additive, so this is "how much light", not "how solid". */
   opacity?: number
+  /**
+   * Cast light, or `false` for none.
+   *
+   * On by default, because a flame that does not light the ground reads as a
+   * decal of a flame — it is the single biggest thing separating this from a
+   * particle demo. Pass `false` for the SECOND of a pair: two point lights
+   * sixteen centimetres apart are one light at twice the cost.
+   */
+  light?: { color: number; range: number; intensity: number } | false
 }
+
+/** A flame's own light: warm, short-range, and bright enough to matter at
+ *  night without flattening the mood grade. Its colour is the ramp's second
+ *  stop rather than the white core — the core is a highlight, and lighting a
+ *  whole courtyard with it reads as a floodlight. */
+const FLAME_LIGHT = { color: 0xffb257, range: 7, intensity: 9 }
 
 /**
  * Build a flame emitter. Every default here is a fire default rather than the
@@ -90,6 +105,10 @@ export interface FlameSpec {
  * Additive fire has no seam to hide — it adds light on both sides of the
  * intersection — so it would be paying for nothing, on the effect most likely
  * to be filling the screen.
+ *
+ * `flicker` is not decoration either. A constant emission rate is the loudest
+ * tell that fire is a particle system: real flame guts and surges, and the eye
+ * reads steadiness as "decal" long before it can say why.
  */
 export const flame = (s: FlameSpec): ParticleEmitter => ({
   offset: s.offset,
@@ -105,6 +124,9 @@ export const flame = (s: FlameSpec): ParticleEmitter => ({
   life: s.life ?? 0.34,
   opacity: s.opacity ?? 0.5,
   emissive: true,
+  texture: 'flame',
+  flicker: 0.35,
+  light: s.light === false ? undefined : (s.light ?? FLAME_LIGHT),
   buoyancy: 1.4,
   spread: 0.55,
   turbulence: 0.7,

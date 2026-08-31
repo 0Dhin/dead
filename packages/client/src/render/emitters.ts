@@ -3,7 +3,7 @@ import { SpriteNodeMaterial } from 'three/webgpu'
 import { materialOpacity, texture } from 'three/tsl'
 import { qRotate, type EntityInst, type Q4, type SimWorld, type V3 } from '@schizo/engine'
 import type { EmitterDriveState, ParticleEmitter, Views } from '../def'
-import { puffTexture, softParticleFade } from './puff'
+import { flameTexture, puffTexture, softParticleFade } from './puff'
 import type { VehicleFx, VehicleFxState } from './vehicleFx'
 
 /**
@@ -56,6 +56,22 @@ const BURST_COOLDOWN = 0.35 // s between bursts from one source (backfire deboun
 const LOD_NEAR = 35 // m — full emission within this
 const LOD_FAR = 130 // m — zero emission beyond this
 const IDENTITY: Q4 = [0, 0, 0, 1] // jet frame fallback when the hull body is missing
+
+/**
+ * Guttering: a smooth 0..1 wobble from three incommensurate sines.
+ *
+ * Cheap, allocation-free, and never repeats at any period the eye can catch —
+ * which a single sine does, immediately, and which reads worse than no flicker
+ * at all. `phase` separates two thrusters on one pack so they do not pulse in
+ * lockstep, and `t` is a render clock: this is view code, so no determinism
+ * rule applies (D1–D3 are the sim's).
+ */
+const gutter = (t: number, phase: number): number => {
+  const a = Math.sin(t * 13.1 + phase)
+  const b = Math.sin(t * 21.7 + phase * 1.7)
+  const c = Math.sin(t * 34.3 + phase * 2.3)
+  return (a + b * 0.6 + c * 0.35) / 1.95 // → about −1..1
+}
 
 /**
  * Flatten `ParticleEmitter.ramp` to r,g,b triples in 0..1, once at bind time.
@@ -118,6 +134,13 @@ interface Pool {
   peakOpacity: number
   spin: number
   turbulence: number
+  light: THREE.PointLight | null
+  /** Peak intensity the light dims UP to — `light.intensity` is the live
+   *  value, so the target has to live somewhere (ADR 0011). */
+  lightPeak: number
+  flicker: number
+  /** Per-pool phase, so two thrusters on one pack gutter independently. */
+  phase0: number
   /** Colour-over-life stops, flattened to r,g,b triples in 0..1 — the fire
    *  ramp. Empty for a single-tint emitter, which skips the work entirely. */
   ramp: Float32Array
@@ -158,7 +181,13 @@ export class EmitterSync {
     private camera: THREE.Camera,
   ) {}
 
+  /** Seconds of rendered time, for `gutter`. */
+  private t = 0
+
   frame(world: SimWorld, dt: number, fx: VehicleFxState): void {
+    // A render clock for the guttering. View-side, so a wall-ish accumulator is
+    // fine — nothing downstream of it reaches the sim.
+    this.t += dt
     for (const ent of world.entities.values()) {
       const emitters = this.views[ent.defName]?.emitters
       if (emitters && !this.instances.has(ent.id)) this.instances.set(ent.id, this.bind(emitters))
@@ -221,7 +250,18 @@ export class EmitterSync {
       if (i.em.drive) {
         const surface = src ? vfx?.wheels[src]?.surface : undefined
         const { emit, tint } = dustPolicy(i.em, surface)
-        const intensity = emit ? clamp01(i.em.drive(state, src || undefined)) * lod : 0
+        // Guttering rides on TOP of the drive and never above it: a flame that
+        // is off must stay off, so this scales 1 down rather than modulating
+        // around it. `flicker` 0 leaves every existing emitter byte-identical.
+        const flick = i.pool.flicker > 0 ? 1 - i.pool.flicker * (0.5 + 0.5 * gutter(this.t, i.pool.phase0)) : 1
+        const intensity = emit ? clamp01(i.em.drive(state, src || undefined)) * lod * flick : 0
+        // The light follows the SAME number the emission does, so the pool of
+        // light on the ground breathes with the plume instead of sitting under
+        // it as a constant lamp. Dimmed, never added/removed (ADR 0011).
+        if (i.pool.light && point) {
+          i.pool.light.position.set(point[0], point[1], point[2])
+          i.pool.light.intensity = i.pool.lightPeak * intensity
+        }
         if (intensity > 0 && point) {
           let acc = (i.emitAcc.get(src) ?? 0) + i.em.rate * intensity * dt
           while (acc >= 1) {
@@ -368,7 +408,7 @@ export class EmitterSync {
   }
 
   private makePool(em: ParticleEmitter, n: number): Pool {
-    const tex = puffTexture()
+    const tex = em.texture === 'flame' ? flameTexture() : puffTexture()
     const sprites: THREE.Sprite[] = []
     const mats: Array<THREE.SpriteMaterial | SpriteNodeMaterial> = []
     const base = new THREE.Color(em.color)
@@ -410,11 +450,32 @@ export class EmitterSync {
       turbulence: em.turbulence ?? 0,
       ramp: flattenRamp(em.ramp, em.emissive ? HDR : 1),
       tinted: new Uint8Array(n),
+      // Built once and dimmed (ADR 0011) — at intensity 0 it costs a light
+      // slot and nothing else, and a flame that flicks a light in and out of
+      // the scene graph is a rebuild per takeoff.
+      light: em.light ? this.makeLight(em.light) : null,
+      lightPeak: em.light?.intensity ?? 0,
+      flicker: em.flicker ?? 0,
+      phase0: Math.random() * Math.PI * 2,
     }
+  }
+
+  private makeLight(spec: NonNullable<ParticleEmitter['light']>): THREE.PointLight {
+    const l = new THREE.PointLight(spec.color, 0, spec.range)
+    // No shadow map. A flame is a big soft source and the shadow it would cast
+    // is mostly noise, at the cost of a cubemap render per frame on something
+    // that can be lit for a whole flight.
+    l.castShadow = false
+    this.scene.add(l)
+    return l
   }
 
   private dispose(inst: EmitterInst): void {
     for (const s of inst.pool.sprites) s.removeFromParent()
     for (const m of inst.pool.mats) m.dispose()
+    // The light is in the scene graph, not on a sprite — a despawned entity
+    // that left one behind would light the empty ground where it died.
+    inst.pool.light?.removeFromParent()
+    inst.pool.light?.dispose()
   }
 }

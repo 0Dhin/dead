@@ -880,6 +880,35 @@ export interface ParticleEmitter {
   sizeJitter?: number
   /** Sideways turbulence sway (m/s) over life — curling smoke. */
   turbulence?: number
+  /** Which sprite: the soft radial `puff` (smoke, dust) or the noise-chewed
+   *  `flame`, whose ragged rim is what makes a plume read as tongues rather
+   *  than as a stack of identical blobs. Default `puff`. */
+  texture?: 'puff' | 'flame'
+  /**
+   * CAST LIGHT while this emitter burns — the difference between fire and a
+   * decal of fire.
+   *
+   * A single `PointLight` at the emitter's anchor, built ONCE and dimmed
+   * ([ADR 0011](../../../docs/decisions/0011-a-light-is-built-once-and-dimmed.md)),
+   * never per particle. Its intensity follows the same 0..1 `drive` the
+   * emission does — including `flicker` — so the ground under a thruster
+   * pulses with the flame instead of sitting under a constant lamp.
+   *
+   * A POINT light, deliberately: `content/world/volumetric.view.ts` raymarches
+   * every SPOT in the scene, so a directional flame light would put a
+   * per-frame volumetric cost on a thing that can be on for a whole flight.
+   */
+  light?: { color: number; range: number; intensity: number }
+  /**
+   * 0..1 — how much the flame gutters. Modulates emission rate AND the light
+   * together, off a smooth per-emitter noise, so the plume and the pool of
+   * light it throws breathe as one thing.
+   *
+   * A constant `drive` is the loudest tell that fire is a particle system: real
+   * flame is never steady, and the eye reads steadiness as "decal" long before
+   * it can say why. Render-only, so it may use a wall clock and `Math` freely.
+   */
+  flicker?: number
 }
 
 /**

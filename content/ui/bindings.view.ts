@@ -20,7 +20,6 @@
  * common verbs, free to drift from the one the kit tests.
  */
 
-import { Buttons } from '@schizo/engine'
 import { PAD, STOCK_ACTIONS, STOCK_BINDINGS, type ControlScheme } from '@schizo/client'
 
 /**
@@ -64,64 +63,37 @@ const CAMERA_FRAMING = {
 } as const
 
 /**
- * THE JETPACK'S VERB — and the second thing this file predicted.
+ * THE BEAM'S push/pull, dropped from dead's scheme.
  *
- * The kit used to bind `Buttons.FLY_TOGGLE` itself, as `flyToggle`, labelled
- * "Fly (dev)" and `fixed` so nobody could rebind it. That was a dev affordance
- * shipped as a player verb: every pawn in every game built on the kit could fly
- * by pressing X, in the middle of a fight, and nothing said so. ADR 0076 took
- * the binding out of the kit and left the CAPABILITY where it was
- * (`body/src/pawn.ts` still flies; `client/test/fly-intent.test.ts` still pins
- * the hover pose it draws).
+ * `reachIn`/`reachOut` move a BEAMED object, and dead has no beam
+ * (ADR 0076 — `grab: 'granted'`, nothing granting). They bound the pad's last
+ * two free inputs to two verbs that could not fire, and listed two rows in the
+ * Controls screen for a power the player does not have.
  *
- * So flight is dead's to declare, and dead grants it through a thing you WEAR
- * (`content/gear/jetpack/`). The bit is the kit's, unchanged — this is ADR
- * 0021's "a bit means whatever the possessed thing says it means", one layer
- * out: `flipUpright` already reuses this exact bit from the driver's seat.
- *
- * NOT `fixed`, unlike the dev toggle it replaces: this is an ordinary verb a
- * player may move.
- *
- * `X` is the key the dev toggle used, which is worth keeping for the muscle
- * memory of everyone who has been flying this map for months.
- *
- * ── AND `RB` ON THE PAD, WHICH THIS CHANGE PAID FOR ──
- *
- * `site/test/ui-controller.test.ts` holds a rule worth more than it looks:
- * every non-`fixed` sim verb must be reachable on a pad. The old fly toggle
- * escaped it by being `fixed` — a dev affordance is allowed to be
- * keyboard-only — and a real verb is not, so declaring this one honestly
- * demanded a button on a pad `stock.ts` twice describes as full.
- *
- * The button came from the same deletion. `reachIn`/`reachOut` on RB/LB push
- * and pull a BEAMED object, and dead no longer has a beam (`grab: 'granted'`,
- * nothing granting) — so they were two rows in the Controls screen bound to
- * two verbs that could not fire. They are dropped below, and the jetpack takes
- * RB.
- *
- * WHEN THE BEAM COMES BACK, so does the problem: a gravity-gun item wants its
- * reach again and the pad is full again. The answer then is ADR 0021's
- * escalating pair rather than another eviction — reach is a hold by nature and
- * the tap half beside it would have to be the recoverable verb.
+ * They come back with the beam, and the note is here rather than in PLAN
+ * because this is the file that will have to find them a home.
  */
-const JETPACK = {
-  id: 'jetpack',
-  label: 'Jetpack',
-  bit: Buttons.FLY_TOGGLE,
-  contexts: ['gameplay'],
-  mode: 'tap',
-} as const
-
-/** The beam's push/pull, dropped from dead's scheme — see the JETPACK note.
- *  Nothing in this game can hold a beamed object, so these bound two verbs
- *  that could not fire and spent the pad's last two inputs doing it. */
 const BEAMLESS = new Set(['reachIn', 'reachOut'])
 
+/**
+ * NOTE ON THE JETPACK, which has no binding here on purpose.
+ *
+ * It had one — `jetpack` on `X`, inheriting the key from the dev fly toggle
+ * ADR 0076 retired. That was a verb the player had to be told about, on a key
+ * nobody would guess, and it cost the pad an escalating pair it could not
+ * afford.
+ *
+ * Thrust is a HELD JUMP now (ADR 0077 addendum): `packages/body/src/pawn.ts`
+ * engages a granted flight while the jump bit is down and the pawn is off the
+ * ground. So the binding is `jump`, which every player already has on Space
+ * and A, and the Controls screen's existing "Jump / ascend" row is the honest
+ * name for it. A verb that needs no row is better than a verb with one.
+ */
+
 export const DEAD_SCHEME: ControlScheme = {
-  actions: [...STOCK_ACTIONS.filter((a) => !BEAMLESS.has(a.id)), CAMERA_FRAMING, JETPACK],
+  actions: [...STOCK_ACTIONS.filter((a) => !BEAMLESS.has(a.id)), CAMERA_FRAMING],
   defaults: {
     ...STOCK_BINDINGS,
-    jetpack: [{ device: 'key', code: 'KeyX' }, { device: 'pad', code: PAD.RB }],
     cameraFraming: [{ device: 'key', code: 'KeyZ' }, { device: 'pad', code: PAD.VIEW }],
     /**
      * Next-item needs a keyboard binding so the on-screen Y can hold it

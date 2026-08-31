@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { Buttons, LocalSequencer, Registry, SimWorld, neutralInput, qIdent } from '@schizo/engine'
-import { defs } from '../manifest.sim'
-import { AnimState } from '@schizo/engine'
+import { AnimState, Buttons, LocalSequencer, Registry, SimWorld, neutralInput, qIdent } from '@schizo/engine'
 import type { EmitterDriveState, ParticleEmitter } from '@schizo/client/def'
-import { DEAD_SCHEME } from '../../content/ui/bindings.view'
+import { defs } from '../manifest.sim'
 import { views } from '../manifest.client'
+import { DEAD_SCHEME } from '../../content/ui/bindings.view'
+import { LAYOUT } from '../../content/world/layout'
 
 /** A drive state with nothing happening — the fields a flame ignores. */
 const DRIVE: EmitterDriveState = {
@@ -19,7 +19,6 @@ const DRIVE: EmitterDriveState = {
   wheelSlip: {},
   wheelHeat: {},
 }
-import { LAYOUT } from '../../content/world/layout'
 
 /**
  * THE JETPACK — flight is something you WEAR (ADR 0076).
@@ -67,13 +66,18 @@ const setup = async () => {
     }
   }
   const st = () => world.entities.get(pawn)!.state as Record<string, unknown>
-  /** Press the toggle for ONE tick and release. The pawn edge-detects it, so a
-   *  held bit would toggle once and then sit there — but a test that held it
-   *  would still pass, and later stop passing for a reason nobody could see. */
-  const tapFly = (): void => {
-    run(1, { ...neutralInput(), buttons: Buttons.FLY_TOGGLE })
-    run(1)
-  }
+  /**
+   * Hold the thruster. A granted flight is a HELD jump, not a toggle
+   * (ADR 0077): the first ticks are an ordinary jump, thrust picks up once the
+   * coyote window closes, and letting go drops you.
+   *
+   * `move: [0, 1, 0]` is the fly branch's own vertical wish — jump gets you
+   * airborne, the wish is what climbs.
+   */
+  const thrust = (ticks: number, buttons = 0): void =>
+    run(ticks, { ...neutralInput(), buttons: Buttons.JUMP | buttons, move: [0, 1, 0] })
+  /** Let go — the whole of "stop flying". */
+  const release = (ticks: number): void => run(ticks)
   const y = (): number => {
     const e = world.entities.get(pawn)!
     return world.bodies.get(e.partIds.get('body')!)!.rb.translation().y
@@ -86,47 +90,58 @@ const setup = async () => {
     run(5)
     return pack
   }
-  return { world, seq, pawn, run, st, tapFly, y, wear }
+  return { world, seq, pawn, run, st, thrust, release, y, wear }
 }
 
 describe('flight is something you wear', () => {
   it('refuses to take off with nothing on your back', async () => {
-    const { run, st, tapFly, y } = await setup()
+    const { run, st, thrust, y } = await setup()
     run(120) // land and settle
     const rest = y()
 
     expect(st().canFly, 'a bare pawn claims it can fly').toBe(false)
-    tapFly()
-    expect(st().flying, 'the toggle worked with no pack on').toBe(false)
-
-    // …and it is not merely the FLAG that is off: hold ascend for a second and
-    // the body is still on the floor. The flag test alone would pass against a
-    // pawn that flew anyway.
-    run(60, { ...neutralInput(), move: [0, 1, 0], buttons: Buttons.JUMP })
+    // Hold the thruster for a second. A packless pawn gets one ordinary jump
+    // out of it and nothing else — the flag test alone would pass against a
+    // pawn that flew anyway, so the height is the assertion that matters.
+    thrust(60)
+    expect(st().flying, 'a packless pawn engaged the thruster').toBe(false)
     run(90)
     expect(y(), 'a packless pawn left the ground').toBeLessThan(rest + 0.5)
   })
 
-  it('takes off wearing one, and climbs', async () => {
-    const { run, st, tapFly, y, wear } = await setup()
+  it('takes off on a HELD jump, and climbs', async () => {
+    const { run, st, thrust, y, wear } = await setup()
     run(120)
     const rest = y()
     wear()
 
     expect(st().canFly, 'the worn pack did not grant flight').toBe(true)
-    tapFly()
-    expect(st().flying, 'the toggle did nothing with a pack on').toBe(true)
-
-    run(60, { ...neutralInput(), move: [0, 1, 0] })
+    thrust(60)
+    expect(st().flying, 'holding jump with a pack on did not thrust').toBe(true)
     expect(y(), 'the pack granted the flag but not the lift').toBeGreaterThan(rest + 2)
   })
 
-  it('drops you when the pack comes off in mid-air', async () => {
-    const { pawn, seq, run, st, tapFly, y, wear } = await setup()
+  it('stops the moment you let go — it is a hold, not a toggle', async () => {
+    // The feel decision, asserted: thrust is a resource you are spending, and
+    // a latch would let you take off and forget. A toggle would leave `flying`
+    // true here and the pawn hovering on a button nobody is pressing.
+    const { run, st, thrust, release, y, wear } = await setup()
     run(120)
     wear()
-    tapFly()
-    run(45, { ...neutralInput(), move: [0, 1, 0] })
+    thrust(60)
+    expect(st().flying).toBe(true)
+    const high = y()
+    release(2)
+    expect(st().flying, 'still flying after letting go').toBe(false)
+    release(120)
+    expect(y(), 'let go and kept the altitude').toBeLessThan(high - 1)
+  })
+
+  it('drops you when the pack comes off in mid-air', async () => {
+    const { pawn, seq, run, st, thrust, y, wear } = await setup()
+    run(120)
+    wear()
+    thrust(45)
     const high = y()
     expect(high, 'never got airborne, so the drop proves nothing').toBeGreaterThan(3)
 
@@ -144,49 +159,47 @@ describe('flight is something you wear', () => {
     // draft of this test asserted a fall within 40 ticks and failed against
     // correct behaviour. What is actually being claimed is that nothing holds
     // the pawn up any more — so let it play out and land.
-    run(240, { ...neutralInput(), move: [0, 1, 0] })
+    thrust(240) // still asking for thrust, and getting none
     expect(y(), 'the pawn kept its altitude after losing the pack').toBeLessThan(high - 1)
     expect(y(), 'it did not come all the way down').toBeLessThan(2)
   })
 
-  it('burns the tank while flying and refills it on the ground', async () => {
-    const { run, st, tapFly, wear } = await setup()
+  it('burns the tank while thrusting and refills it on the ground', async () => {
+    const { run, st, thrust, release, wear } = await setup()
     run(120)
     wear()
     expect(st().flyFuel, 'a fresh pawn starts short of fuel').toBe(1)
 
-    tapFly()
-    run(120, { ...neutralInput(), move: [0, 1, 0] })
+    thrust(120)
     const spent = st().flyFuel as number
     expect(spent, 'two seconds of flight cost nothing').toBeLessThan(1)
 
     // Boost costs more per tick than cruise — the tank prices the speed.
     const beforeBoost = st().flyFuel as number
-    run(60, { ...neutralInput(), move: [0, 1, 0], buttons: Buttons.BOOST })
+    thrust(60, Buttons.BOOST)
     const boostCost = beforeBoost - (st().flyFuel as number)
-    expect(boostCost, 'boost burned no more than cruising').toBeGreaterThan((1 - spent) / 120 * 60)
+    expect(boostCost, 'boost burned no more than cruising').toBeGreaterThan(((1 - spent) / 120) * 60)
 
-    // Land and wait: the ground is the recharge.
-    tapFly()
-    run(400)
+    // Let go, land, and wait: the ground is the recharge.
+    release(400)
     expect(st().flyFuel, 'the tank did not refill on the ground').toBe(1)
   })
 
-  it('cuts the flight when the tank runs dry, and will not restart it', async () => {
-    const { run, st, tapFly, wear } = await setup()
+  it('cuts the thrust when the tank runs dry, and refuses to restart it', async () => {
+    const { run, st, thrust, wear } = await setup()
     run(120)
     wear()
-    tapFly()
-    // Boost drains a full tank in ~240 ticks; give it room and stay up.
-    run(400, { ...neutralInput(), move: [0, 1, 0], buttons: Buttons.BOOST })
+    // Boost drains a full tank in ~240 ticks; give it room and stay on the
+    // button the whole way, which is also the case that matters — you find out
+    // it is empty while you are still asking for thrust.
+    thrust(400, Buttons.BOOST)
     expect(st().flyFuel, 'the tank never emptied — retune the test, not the game').toBe(0)
     expect(st().flying, 'still flying on an empty tank').toBe(false)
 
-    // A dry tank refuses the toggle too. Without this the player taps X and
-    // gets one frame of thrust per press, which reads as a broken button
-    // rather than as an empty one.
-    tapFly()
-    expect(st().flying, 'an empty tank accepted a takeoff').toBe(false)
+    // Still holding, still nothing. A dry tank that answered every frame would
+    // read as a stuttering button rather than an empty one.
+    thrust(30)
+    expect(st().flying, 'an empty tank answered the thruster').toBe(false)
   })
 })
 
@@ -236,28 +249,6 @@ describe('the pack is reachable and inert', () => {
   })
 })
 
-describe('the verb', () => {
-  it('is declared, rebindable, and reachable on both devices', () => {
-    const spec = DEAD_SCHEME.actions.find((a) => a.id === 'jetpack')
-    expect(spec, 'dead lost the jetpack verb').toBeDefined()
-    // NOT `fixed`. The dev toggle this replaces was, which is how it escaped
-    // the pad-coverage rule for years — a dev affordance may be keyboard-only
-    // and a player verb may not.
-    expect(spec!.fixed ?? false, 'the jetpack verb is unrebindable').toBe(false)
-    const binds = DEAD_SCHEME.defaults.jetpack ?? []
-    expect(binds.some((b) => b.device === 'key'), 'no key').toBe(true)
-    expect(binds.some((b) => b.device === 'pad'), 'unreachable on a pad').toBe(true)
-  })
-
-  it('is the kit BIT, not a new one', () => {
-    // A mode costs no engine surface unless it needs a genuinely new payload
-    // (ADR 0021). Flight already had a bit; the jetpack reuses it, exactly as
-    // the vehicle's flip-upright does.
-    const spec = DEAD_SCHEME.actions.find((a) => a.id === 'jetpack')
-    expect(spec!.bit).toBe(Buttons.FLY_TOGGLE)
-  })
-})
-
 describe('the thrusters (ADR 0077)', () => {
   /**
    * The flame is declared in the VIEW and driven by the WEARER's replicated
@@ -265,11 +256,13 @@ describe('the thrusters (ADR 0077)', () => {
    * predicate — the pixels are not, and are owed to eyes.
    */
   const view = views.jetpack as { emitters?: Record<string, ParticleEmitter> }
+  const all = (): ParticleEmitter[] => Object.values(view.emitters ?? {})
+  /** The fire half — the exhaust below is the same plume's other material. */
+  const flames = (): ParticleEmitter[] => all().filter((e) => e.emissive === true)
 
   it('burns from both nozzles, and only while the wearer flies', () => {
-    const ems = Object.values(view.emitters ?? {})
-    expect(ems, 'the pack lost its thrusters').toHaveLength(2)
-    for (const em of ems) {
+    expect(flames(), 'the pack lost a thruster').toHaveLength(2)
+    for (const em of all()) {
       // Idle pawn, worn pack: nothing. This is the assertion that would catch
       // a predicate rewritten to read the PACK's own (permanently idle) lanes
       // — which would burn never, or, inverted, burn always.
@@ -280,8 +273,8 @@ describe('the thrusters (ADR 0077)', () => {
     }
   })
 
-  it('throws DOWN in its own frame, and blooms', () => {
-    for (const em of Object.values(view.emitters ?? {})) {
+  it('throws DOWN in its own frame, blooms, and guts', () => {
+    for (const em of flames()) {
       // −Y in the PACK's frame, not the world's: a pack lying on a deck must
       // jet along its own axis, not through its own side.
       expect(em.jet![1], 'the plume is not pointing down the pack').toBeLessThan(0)
@@ -291,17 +284,59 @@ describe('the thrusters (ADR 0077)', () => {
       // as fire rather than as orange paper.
       expect(em.emissive, 'the flame does not bloom').toBe(true)
       expect(em.ramp!.length, 'a flame without a ramp is a puff').toBeGreaterThan(2)
+      // The two things that separate this from a particle demo.
+      expect(em.texture, 'the flame is drawing the smoke sprite').toBe('flame')
+      expect(em.flicker ?? 0, 'a steady flame reads as a decal').toBeGreaterThan(0)
     }
+  })
+
+  it('lights the world ONCE, not once per nozzle', () => {
+    // Fire that does not light the ground is a decal of fire — but two point
+    // lights 16 cm apart are one light at twice the cost.
+    const lit = flames().filter((e) => e.light !== undefined)
+    expect(lit, 'the flame casts no light at all').toHaveLength(1)
+    expect(lit[0].light!.range).toBeGreaterThan(0)
+    expect(lit[0].light!.intensity).toBeGreaterThan(0)
   })
 
   it('fires one plume per modelled nozzle, at the nozzles', () => {
     // The pack draws two nozzles (view.ts bones). Two emitters that both sat
     // at x 0 would read as one plume out of the pack's middle.
-    const xs = Object.values(view.emitters ?? {}).map((e) => e.offset![0])
+    const xs = flames().map((e) => e.offset![0])
     expect(xs[0]).toBe(-xs[1])
     expect(Math.abs(xs[0]), 'the plumes are not spread to the nozzles').toBeGreaterThan(0.05)
     // Below the proxy box's centre — the nozzles hang under it.
-    for (const em of Object.values(view.emitters ?? {})) expect(em.offset![1]).toBeLessThan(0)
+    for (const em of all()) expect(em.offset![1]).toBeLessThan(0)
+  })
+
+  it('trails smoke that is NOT additive', () => {
+    // The exhaust has to be its own emitter: additive blending has no dark, so
+    // a grey stop on the flame's ramp would brighten the scene where it should
+    // dirty it. If this ever becomes emissive, the smoke has silently turned
+    // into more fire.
+    const smoke = all().filter((e) => e.emissive !== true)
+    expect(smoke, 'the pack lost its exhaust').toHaveLength(1)
+    expect(smoke[0].ramp, 'smoke does not want a fire ramp').toBeUndefined()
+    expect(smoke[0].life, 'the smoke should outlive the flame').toBeGreaterThan(
+      Math.max(...flames().map((f) => f.life)),
+    )
+    expect(smoke[0].soft, 'grey alpha needs the depth fade the flame does not').toBe(true)
+  })
+})
+
+describe('the jetpack needs no key of its own', () => {
+  it('is not an action — thrust is a HELD jump', () => {
+    // It had one (`jetpack` on X, inherited from the dev fly toggle) and that
+    // was a verb the player had to be told about, on a key nobody would guess,
+    // costing the pad a pair it could not afford. `pawn.ts` engages a granted
+    // flight off the jump bit, so the binding is one every player already has.
+    expect(DEAD_SCHEME.actions.find((a) => a.id === 'jetpack'), 'the jetpack grew a key again').toBeUndefined()
+    const jump = DEAD_SCHEME.actions.find((a) => a.id === 'jump')
+    expect(jump, 'jump is the jetpack verb now and it is missing').toBeDefined()
+    expect(jump!.bit).toBe(Buttons.JUMP)
+    const binds = DEAD_SCHEME.defaults.jump ?? []
+    expect(binds.some((b) => b.device === 'key'), 'no key').toBe(true)
+    expect(binds.some((b) => b.device === 'pad'), 'unreachable on a pad').toBe(true)
   })
 })
 

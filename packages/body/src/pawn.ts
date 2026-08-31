@@ -550,14 +550,43 @@ export function pawnEntity(
       // run the tank dry, and the flight ends where you are. A permission
       // checked once would leave you hovering on a grant you no longer hold.
       const mayFly = st.canFly && st.flyFuel > 0
-      if (mayFly && pressed(Buttons.FLY_TOGGLE)) {
-        st.flying = !st.flying
-        if (st.flying) {
-          st.crouching = false // take off standing, not stuck crouched
-          st.wallrun = null // and off the wall — fly owns the body now
-        }
+      const wasFlying = st.flying
+      if (flyAlways) {
+        // THE DEV NOCLIP: a latching toggle on its own bit, 6-DOF, free.
+        if (mayFly && pressed(Buttons.FLY_TOGGLE)) st.flying = !st.flying
+      } else {
+        /**
+         * A GRANTED FLIGHT IS A JETPACK, AND A JETPACK IS A HELD BUTTON.
+         *
+         * Hold JUMP while off the ground and it thrusts; let go and you fall.
+         * No new key, no toggle, and it is the button that already means "up" —
+         * so the verb costs nothing to teach and reads the same on a pad, where
+         * jump is A. The dev toggle it replaces was an arbitrary `X` nobody
+         * would guess.
+         *
+         * A HOLD rather than a latch, and that is the feel decision: thrust is
+         * a resource you are spending, and a button you must keep down is the
+         * only input that says so continuously. A toggle lets you take off and
+         * forget, which is exactly how a tank runs dry in a fight.
+         *
+         * `st.coyote === 0` is the airborne test, and it does two jobs with one
+         * number. It gates takeoff on being genuinely off the ground, so a
+         * held jump on flat ground is still an ordinary jump — the coyote
+         * window (6 ticks) is the delay before thrust picks up, which is the
+         * beat that makes the two feel like different verbs. And because it is
+         * a window rather than an instant, walking off a ledge and THEN holding
+         * jump catches you, which is the manoeuvre a jetpack exists for.
+         *
+         * The walk branch owns `coyote` and does not run while flying, so it
+         * stays pinned at 0 for the whole flight and re-arms on landing.
+         */
+        st.flying = mayFly && (inp.buttons & Buttons.JUMP) !== 0 && st.coyote === 0
       }
       if (st.flying && !mayFly) st.flying = false
+      if (st.flying && !wasFlying) {
+        st.crouching = false // take off standing, not stuck crouched
+        st.wallrun = null // and off the wall — fly owns the body now
+      }
 
       const look = qFromYawPitch(inp.yaw, inp.pitch)
       const fwd = qRotate(look, [0, 0, -1])

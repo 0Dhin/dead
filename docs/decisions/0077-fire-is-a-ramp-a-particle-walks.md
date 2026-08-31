@@ -127,3 +127,89 @@ reused, and it is now on a jetpack. The vehicle-shaped fields (`wheels`,
   engine accessor and the content are both in its closure.
 - **Unwatched.** Every number in `flame.view.ts` is reasoned, not seen. Colour
   ramps and particle rates are exactly the class of thing tests cannot judge.
+
+
+---
+
+## Addendum (2026-08-31) — it worked and it looked cheap
+
+Watched live, the first cut read as a particle demo. Four things were missing,
+and the first is worth more than the other three together.
+
+**It cast no light.** Fire that does not light the ground is a decal of fire.
+`ParticleEmitter.light` builds one `PointLight` per emitter at bind time and
+DIMS it with the same 0..1 `drive` the emission uses — [ADR 0011](0011-a-light-is-built-once-and-dimmed.md)'s
+rule, so a takeoff is not a scene-graph rebuild. A POINT light on purpose:
+`volumetric.view.ts` raymarches every SPOT, and a flame can be lit for a whole
+flight. No shadow map either — a big soft source casts mostly noise for the
+price of a cubemap render per frame.
+
+**Every particle was the same shape.** `puffTexture` is a soft radial blob: a
+SMOKE sprite, and additive blending stacks it into an even gradient with no
+structure at any distance. `flameTexture()` is the same disc with three
+octaves of value noise eating into its rim, hardest at the edge — a solid core
+that tears into tongues. Deterministic (a hash, not `Math.random`), so it is
+the same every run and can be tuned against.
+
+**It was perfectly steady.** A constant emission rate is the loudest tell that
+fire is a particle system; the eye reads steadiness as "decal" long before it
+can say why. `ParticleEmitter.flicker` modulates rate AND light together off
+three incommensurate sines — one sine repeats at a period the eye catches
+immediately, which is worse than no flicker. Per-pool phase, so two thrusters
+do not pulse in lockstep.
+
+**It left nothing behind.** The pack trails a separate grey `exhaust` emitter,
+non-emissive and outliving the flame 5×. It has to be a second emitter rather
+than more ramp stops for the reason the ramp's own docblock gives: additive
+blending has no dark, so a "smoke" stop would ADD light and brighten the scene
+where it should dirty it. This one takes `soft: true` where the flame does not
+— grey alpha genuinely does show a hard seam against the ground.
+
+## Addendum (2026-08-31) — the crosshair could not say "wear" or "board"
+
+Reported as *"we should be able to see the highlight to press e to equip"*, and
+it was a framework bug the jetpack was merely the first content to hit.
+
+`AimSystem`'s interactable predicate read `onInteract || wieldable`.
+`runInteract` accepts `wieldable`, `attach()` and `interactable()`
+(= `onInteract || seats`). So **two of the four cursor states were
+unreachable**: a pure `attach` item (a pack, a hat) and a pure `seats` entity
+(every vehicle in this game — the truck carries `seats` and no `onInteract`).
+E worked on both and the crosshair said nothing.
+
+[ADR 0021](0021-a-mode-owns-its-inputs.md) split `equip`/`wear`/`board`
+precisely so the HUD could say the right word, and two of the three had never
+once fired. It survived because dead shipped no wearable until the jetpack, and
+a truck that does not prompt reads as "vehicles just don't prompt".
+
+The predicate is now the sim's own set. The lesson is the one `AimSystem`'s
+header already claimed and did not keep: a mirror of another module's rules has
+to be checked against them, because a mirror that drifts fails silently and in
+the direction of saying nothing.
+
+## Addendum (2026-08-31) — thrust is a held jump
+
+The jetpack's verb was `jetpack` on `X`, inherited from the dev fly toggle
+ADR 0076 retired. Two things wrong with it: it was a key nobody would guess for
+a verb the player had to be told about, and declaring it honestly cost the pad
+its last free input (which is why `reachIn`/`reachOut` were evicted).
+
+A granted flight engages on a HELD `Buttons.JUMP` while the pawn is off the
+ground. `fly: 'always'` — the kit's dev noclip — keeps its latching toggle,
+because a noclip is not a jetpack.
+
+**A hold rather than a latch is the feel decision.** Thrust is a resource you
+are spending, and a button you must keep down is the only input that says so
+continuously; a toggle lets you take off and forget, which is how a tank runs
+dry in a fight.
+
+`st.coyote === 0` is the airborne test and does two jobs with one number. It
+gates takeoff on being genuinely off the ground, so a held jump on flat ground
+is still an ordinary jump — the 6-tick coyote window is the beat that makes the
+two read as different verbs. And because it is a window rather than an instant,
+walking off a ledge and THEN holding jump catches you, which is the manoeuvre a
+jetpack exists for.
+
+**The action is deleted, not rebound.** A verb that needs no row in the Controls
+screen is better than a verb with one: "Jump / ascend" was already the honest
+name, and the pad gets it on A for free.

@@ -437,6 +437,14 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       flame plumes out of the modelled nozzles, driven by the wearer's
       `AnimState.FLY` through the new `EmitterDriveState.worn`. **Eyes owed —
       every number in `content/fx/flame.view.ts` is reasoned, not seen** (§0).
+- [ ] **Two of four cursor states were dead — audit the rest of that mirror.**
+      Fixed in ADR 0077's addendum (`attach` and `seats` were missing from
+      `AimSystem`'s interactable predicate, so a worn item and EVERY VEHICLE
+      showed no prompt). The class of bug is a hand-written mirror of another
+      module's rules; `AimSystem` claims in its header to mirror `runInteract`
+      and had drifted. Worth one pass over the other places that claim to
+      mirror the sim (the aim assist's target test, `canCarry`, the HUD's
+      verb table) before assuming this was the only one.
 - [ ] **A thruster SOUND.** The pack is silent. `ViewDef.audio` already keys a
       positional emitter off an entity's own action lane; a worn item's host
       fact now reaches the particle emitters but not the audio ones, so this is

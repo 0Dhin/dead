@@ -89,9 +89,13 @@ const SPREAD = 0.082
  * "down" would be wrong the moment the pack is lying on a deck, which is most
  * of its life: a dropped pack would jet through its own side.
  */
-const thruster = (x: number) =>
+const thruster = (x: number, light: boolean) =>
   flame({
     offset: [x, -0.19, 0.035],
+    // ONE light for the pair. Two point lights 16 cm apart are one light at
+    // twice the cost, and the left nozzle is an arbitrary but stable choice —
+    // the asymmetry is invisible at a 7 m range.
+    light: light ? undefined : false,
     // 7 m/s over a 0.26 s life ≈ a 1.8 m plume before drag and buoyancy curl
     // the tail — long enough to read from the third-person camera, short
     // enough not to wash the ground out on a low hover.
@@ -134,7 +138,41 @@ export default {
       nozzleR: { geom: cylinder(0.085, 0.048), pivot: [SPREAD, -0.19, 0.035], offset: [0, 0, 0], color: SCORCH },
     },
   },
-  emitters: { thrustL: thruster(-SPREAD), thrustR: thruster(SPREAD) },
+  emitters: {
+    thrustL: thruster(-SPREAD, true),
+    thrustR: thruster(SPREAD, false),
+    /**
+     * THE EXHAUST — grey, slow, and NOT emissive, which is the whole reason it
+     * is a second emitter rather than more stops on the flame's ramp.
+     *
+     * Additive blending has no dark: a "smoke" stop on an additive ramp still
+     * ADDS light and would brighten the scene where it should dirty it
+     * (`content/fx/flame.view.ts` says so at the ramp). Smoke has to be a
+     * normal alpha sprite, and a sprite cannot be both.
+     *
+     * It reads as one plume anyway because it is fed from the same nozzles at
+     * a fraction of the rate, and outlives the flame by 5× — so what you see
+     * is fire at the mouth thinning into a column that hangs after you pass.
+     * `soft` earns its depth sample here where the flame did not: grey alpha
+     * DOES show a hard seam where it cuts the ground on a low hover.
+     */
+    exhaust: {
+      offset: [0, -0.24, 0.035],
+      jet: [0, -2.2, 0],
+      rate: 14,
+      life: 1.4,
+      size: [0.16, 0.75],
+      color: 0x6e6a66,
+      opacity: 0.13,
+      soft: true,
+      buoyancy: 0.5,
+      spread: 0.4,
+      turbulence: 0.5,
+      spin: 0.8,
+      sizeJitter: 0.4,
+      drive: (s) => (s.worn?.animState === AnimState.FLY ? 1 : 0),
+    },
+  },
   /** The studio's ghost-footprint opt-in — `paletteHints` stopped being the
    *  place tool's the day the tool went (ADR 0076) and is the world editor's
    *  now. Everything derives from the prim; nothing to override. */

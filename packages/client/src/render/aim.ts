@@ -327,10 +327,31 @@ export class AimSystem {
       if (hit && probed) {
         const grabbable = opts.grab && hit.body.isDynamic()
         const targetDef = world.entities.get(hit.ref.entityId)?.def
+        /**
+         * WHAT THE INTERACT KEY WOULD ACTUALLY TAKE — and this list has to be
+         * `runInteract`'s, not a shorter one that looks like it.
+         *
+         * It read `onInteract || wieldable`, which is neither the sim's set nor
+         * a subset that fails safe: `runInteract` accepts `wieldable`,
+         * `attach()` and `interactable()` (= `onInteract || seats`). Two of the
+         * four states below were therefore UNREACHABLE — a pure `attach` item
+         * (a pack, a hat) and a pure `seats` entity (every vehicle in the game)
+         * both fell through to `none`, so E worked and the crosshair said
+         * nothing. ADR 0021 split `equip`/`wear`/`board` precisely so the HUD
+         * could say the right word, and two of the three had never once fired.
+         *
+         * It went unnoticed for the same reason on both: dead shipped no
+         * wearable at all until the jetpack, and the truck carries `seats`
+         * without `onInteract`, so the missing prompt read as "vehicles just
+         * don't prompt".
+         */
         const interactable =
           opts.interact &&
           probed.distance <= this.policy.interactRange &&
-          (targetDef?.onInteract != null || targetDef?.wieldable != null)
+          (targetDef?.onInteract != null ||
+            targetDef?.wieldable != null ||
+            targetDef?.attach != null ||
+            targetDef?.seats != null)
         // Weapons read as EQUIP (E puts it in your hands) even though they
         // would also carry. Then the two other things one key does: a thing
         // with a body slot is WORN, and a thing with a seat is BOARDED — each

@@ -44,6 +44,104 @@ const PUFF_SIZE = 32
  *  close to the gradient stops this replaced (~0.55 alpha at half radius). */
 const PUFF_FALLOFF = 1.6
 
+/**
+ * FLAME SPRITE — a radial disc whose edge is chewed up by value noise, so a
+ * plume reads as tongues rather than as a stack of identical soft blobs.
+ *
+ * The soft radial `puffTexture` is a SMOKE sprite and looks like one: every
+ * particle is the same shape, and additive blending stacks them into an even
+ * gradient with no structure at any distance. Fire has structure — that is
+ * most of what separates it from a glow.
+ *
+ * Bigger than the puff (64 vs 32) because these carry detail worth resolving
+ * and are drawn large; the puff's shrink to 32 was to reduce undersampling
+ * shimmer on a blob with no detail to lose, and that argument runs the other
+ * way here.
+ *
+ * Same two defect fixes as the puff, and for the same reasons: no mipmaps (a
+ * mip averages the structure flat, which is the whole point of the texture),
+ * and a `DataTexture` so RGB stays white where alpha is zero (a canvas is
+ * premultiplied and would leave a dark halo on every sprite).
+ *
+ * DETERMINISTIC — a hash, not `Math.random`. Not for the sim's sake (this is
+ * render-only), but so the texture is the same every run: a sprite sheet that
+ * reshuffles per session is one nobody can tune against, and the emitter
+ * already varies each particle with its own random rotation and size.
+ */
+const FLAME_SIZE = 64
+/** Octaves of value noise. Three is where the edge stops reading as one wobble
+ *  and starts reading as tongues; a fourth is invisible at sprite scale. */
+const FLAME_OCTAVES = 3
+/** How much the noise eats into the disc. At 1 the sprite breaks into islands
+ *  and the plume sparkles; this leaves a solid core with a ragged rim. */
+const FLAME_BITE = 0.55
+
+/** Deterministic 2D value hash → 0..1. */
+const hash2 = (x: number, y: number): number => {
+  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453
+  return n - Math.floor(n)
+}
+
+/** Smooth value noise at a grid frequency. */
+const vnoise = (x: number, y: number): number => {
+  const xi = Math.floor(x)
+  const yi = Math.floor(y)
+  const xf = x - xi
+  const yf = y - yi
+  // Smoothstep the cell fraction, or the lattice shows as a visible grid.
+  const u = xf * xf * (3 - 2 * xf)
+  const v = yf * yf * (3 - 2 * yf)
+  const a = hash2(xi, yi)
+  const b = hash2(xi + 1, yi)
+  const c = hash2(xi, yi + 1)
+  const d = hash2(xi + 1, yi + 1)
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
+}
+
+let flameCached: THREE.DataTexture | null = null
+
+export function flameTexture(): THREE.DataTexture {
+  if (flameCached) return flameCached
+  const n = FLAME_SIZE
+  const data = new Uint8Array(n * n * 4)
+  const h = n / 2
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      // The disc, exactly as the puff builds it — corners always zero, so a
+      // billboard never shows its own outline (ADR 0041's neighbour).
+      const r = Math.min(1, Math.hypot(x + 0.5 - h, y + 0.5 - h) / h)
+      const disc = Math.pow(1 - r, PUFF_FALLOFF)
+      // fbm, sampled in the sprite's own uv so it does not swim.
+      let noise = 0
+      let amp = 1
+      let freq = 3
+      let norm = 0
+      for (let o = 0; o < FLAME_OCTAVES; o++) {
+        noise += vnoise((x / n) * freq, (y / n) * freq) * amp
+        norm += amp
+        amp *= 0.5
+        freq *= 2.1 // not 2 — an integer ratio lines the octaves' lattices up
+      }
+      noise /= norm
+      // Bite into the disc with the noise, hardest at the RIM: the core of a
+      // flame is solid and it is the edge that tears.
+      const a = disc * (1 - FLAME_BITE * (1 - noise) * r)
+      const i = (y * n + x) * 4
+      data[i] = 255
+      data[i + 1] = 255
+      data[i + 2] = 255
+      data[i + 3] = Math.max(0, Math.min(255, Math.round(a * 255)))
+    }
+  }
+  const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat)
+  tex.needsUpdate = true
+  tex.generateMipmaps = false
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  flameCached = tex
+  return tex
+}
+
 let cached: THREE.DataTexture | null = null
 
 export function puffTexture(): THREE.DataTexture {
