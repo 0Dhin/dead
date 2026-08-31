@@ -909,10 +909,35 @@ export interface ParticleEmitter {
    * inheritance makes the plume ride along as a rigid attachment.
    */
   inherit?: number
-  /** Which sprite: the soft radial `puff` (smoke, dust) or the noise-chewed
-   *  `flame`, whose ragged rim is what makes a plume read as tongues rather
-   *  than as a stack of identical blobs. Default `puff`. */
+  /**
+   * The sprite's SHAPE.
+   *
+   * `puff` — the soft radial disc, from a texture. Smoke, dust, a bullet
+   * spall: things that genuinely are round.
+   *
+   * `flame` — a per-fragment TEARDROP on a node material, no texture at all
+   * (ADR 0080). A disc is the wrong silhouette for fire at any density, and it
+   * is what makes a plume read as a row of circles however tightly they are
+   * packed. Pair it with `stretch`, which turns the quad to lie along the
+   * particle's own motion: together they draw a tongue instead of a dot.
+   *
+   * Default `puff`.
+   */
   texture?: 'puff' | 'flame'
+  /**
+   * Stretch each sprite along its own SCREEN-SPACE velocity, by this many
+   * multiples of its size at full pace (0 = round, the default).
+   *
+   * The classic fix for "the particles look like circles", and it is about
+   * motion rather than shape: a fast particle IS elongated — it covers ground
+   * during the frame you are looking at it — and drawing it round is the tell.
+   * It also does most of the work of hiding the gaps between neighbours, since
+   * a stretched sprite reaches its neighbour's birthplace.
+   *
+   * Costs one view-space transform per live particle per frame, so it is
+   * opt-in: the horde's dust and smoke do not pay for the jetpack's flame.
+   */
+  stretch?: number
   /**
    * CAST LIGHT while this emitter burns — the difference between fire and a
    * decal of fire.

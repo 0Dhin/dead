@@ -223,6 +223,82 @@ describe('a moving emitter does not bead (ADR 0079)', () => {
   })
 })
 
+describe('a flame is a tongue, not a disc (ADR 0080)', () => {
+  /**
+   * The complaint these answer: "the flames still look like circles that are
+   * too spaced apart" — after the beading fixes had already closed the GAPS.
+   * A disc is the wrong silhouette for fire at any density, so packing them
+   * tighter was never going to be the whole answer.
+   */
+  const stretched = (over: Partial<ParticleEmitter> = {}) =>
+    emitterWith({ texture: 'flame', stretch: 2.6, jet: [0, -7, 0], life: 1, ...over })
+
+  it('draws its shape per fragment, taking no texture at all', () => {
+    // A stretched quad samples a texture anisotropically and smears its texels
+    // into streaks along the stretch axis, so the shape has to be an
+    // expression. If this ever falls back to a plain SpriteMaterial the flame
+    // has quietly become a mipmapped disc again.
+    stubCanvas()
+    const scene = new THREE.Scene()
+    const views = { rig: { emitters: { fire: stretched() } } } as unknown as Views
+    const sync = new EmitterSync(scene, views, new THREE.PerspectiveCamera())
+    sync.frame(fakeWorld(), 1 / 60, new Map() as unknown as VehicleFxState)
+    const mats = sprites(scene).map((s) => s.material as THREE.SpriteMaterial & { opacityNode?: unknown })
+    vi.unstubAllGlobals()
+    expect(mats.length).toBeGreaterThan(0)
+    for (const m of mats) {
+      expect(m.opacityNode, 'the flame lost its per-fragment shape').toBeDefined()
+      expect((m as unknown as { map?: unknown }).map, 'a flame should carry no texture').toBeFalsy()
+      expect(m.alphaTest, 'ADR 0041 still applies').toBeGreaterThan(0)
+    }
+  })
+
+  it('elongates a moving particle and leaves a still one round', () => {
+    stubCanvas()
+    const camera = new THREE.PerspectiveCamera()
+    camera.updateMatrixWorld()
+    const run = (em: ParticleEmitter) => {
+      const scene = new THREE.Scene()
+      const sync = new EmitterSync(scene, { rig: { emitters: { fire: em } } } as unknown as Views, camera)
+      // Two frames: one to spawn, one to integrate (the stretch is applied
+      // where velocity is already to hand, in the integrate pass).
+      sync.frame(fakeWorld(), 1 / 60, new Map() as unknown as VehicleFxState)
+      sync.frame(fakeWorld(), 1 / 60, new Map() as unknown as VehicleFxState)
+      return sprites(scene)
+        .filter((s) => s.visible)
+        .map((s) => s.scale.y / s.scale.x)
+    }
+    // A jet straight down the screen: fast, so fully stretched.
+    const fast = run(stretched({ spread: 0 }))
+    // …and the same emitter with no jet and no scatter: nothing to align to.
+    const still = run(stretched({ jet: undefined, spread: 0, buoyancy: 0 }))
+    vi.unstubAllGlobals()
+    expect(fast.length, 'nothing was emitted').toBeGreaterThan(0)
+    expect(Math.max(...fast), 'a fast particle is still round').toBeGreaterThan(2)
+    expect(Math.max(...still), 'a still particle was stretched anyway').toBeLessThan(1.3)
+  })
+
+  it('leaves an unstretched emitter exactly as it was', () => {
+    // Every existing emitter — exhaust smoke, tyre dust, impact puffs — must
+    // be byte-identical: `stretch` defaults to 0 and this is the guard.
+    stubCanvas()
+    const scene = new THREE.Scene()
+    const sync = new EmitterSync(
+      scene,
+      { rig: { emitters: { smoke: emitterWith({ jet: [0, -7, 0], spread: 0 }) } } } as unknown as Views,
+      new THREE.PerspectiveCamera(),
+    )
+    sync.frame(fakeWorld(), 1 / 60, new Map() as unknown as VehicleFxState)
+    sync.frame(fakeWorld(), 1 / 60, new Map() as unknown as VehicleFxState)
+    const ratios = sprites(scene)
+      .filter((s) => s.visible)
+      .map((s) => s.scale.y / s.scale.x)
+    vi.unstubAllGlobals()
+    expect(ratios.length).toBeGreaterThan(0)
+    for (const r of ratios) expect(r, 'a round sprite got stretched').toBe(1)
+  })
+})
+
 describe('a worn emitter reads its WEARER', () => {
   it('is null when nothing wears the entity', () => {
     let seen: unknown = 'unset'

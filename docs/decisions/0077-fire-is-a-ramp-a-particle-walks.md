@@ -147,10 +147,12 @@ price of a cubemap render per frame.
 
 **Every particle was the same shape.** `puffTexture` is a soft radial blob: a
 SMOKE sprite, and additive blending stacks it into an even gradient with no
-structure at any distance. `flameTexture()` is the same disc with three
-octaves of value noise eating into its rim, hardest at the edge — a solid core
-that tears into tongues. Deterministic (a hash, not `Math.random`), so it is
-the same every run and can be tuned against.
+structure at any distance. ~~`flameTexture()` is the same disc with three
+octaves of value noise eating into its rim.~~ **SUPERSEDED by
+[ADR 0080](0080-a-flame-is-a-tongue-not-a-disc.md):** the idea was right and
+the medium was wrong — a disc with a ragged edge is still a disc, and a texture
+smears under the velocity stretch that actually fixes it. The shape is a
+per-fragment teardrop now, and `flameTexture()` is deleted.
 
 **It was perfectly steady.** A constant emission rate is the loudest tell that
 fire is a particle system; the eye reads steadiness as "decal" long before it

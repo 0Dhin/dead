@@ -5,7 +5,47 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-31 (latest, branch `dhin`).** **THE PLUME IS BORN WHERE YOU CAN SEE
+**2026-08-31 (latest, branch `dhin`).** **A FLAME IS A TONGUE, NOT A DISC**
+([ADR 0080](docs/decisions/0080-a-flame-is-a-tongue-not-a-disc.md)).
+
+Reported after ADR 0079 had already closed the gaps: the flames still read as
+circles, still spaced apart. Packing them tighter was never going to fix
+either half.
+
+**A disc is the wrong silhouette for fire.** Every sprite here was a soft
+radial blob — right for smoke, dust and a spall, which genuinely are round.
+Fire tapers. `flameAlpha` is a per-fragment TEARDROP in the quad's own uv: the
+head stays round, the tail comes to a point. Per fragment for `radialAlpha`'s
+reason plus one specific to this — a STRETCHED quad samples a texture
+anisotropically and smears its texels into streaks, so the shape has to be an
+expression. This RETIRES `flameTexture()` from hours earlier: right idea, wrong
+medium, no other caller, and `puff.ts` had already named "no texture at all"
+as the ideal.
+
+**And a fast particle is not round** — it covers ground during the frame you
+are looking at it. `ParticleEmitter.stretch` rotates each sprite to its
+screen-space motion and elongates it, which is also what closes the residual
+gaps: a stretched particle reaches its neighbour's birthplace. Two traps, one
+of which I fell into: `transformDirection` NORMALISES, so speed must be
+measured in world space (the first cut stretched a hovering ember as hard as a
+jet — the test caught it), and only motion ACROSS the screen counts, so a
+particle flying at the camera stays a disc, which is genuinely its silhouette.
+Spin and stretch are exclusive.
+
+**The other half was arithmetic.** At 7 m/s and 110/s, neighbours are born
+6.4 cm apart and the sprites were 0.11 m across — barely touching, which with a
+falloff that reaches zero at the rim is a visible gap. Birth size is 0.19–0.2
+now. The checkable rule: **a continuous plume needs `size[0] > jetSpeed /
+rate`.**
+
+`stretch` defaults to 0, so every existing emitter is byte-identical and pinned
+to be. 917 site + 337 client green, no re-stamp. **Unwatched** — and this is
+the third round running where the fix for a visual complaint was a number I had
+guessed.
+
+---
+
+**2026-08-31 (earlier, branch `dhin`).** **THE PLUME IS BORN WHERE YOU CAN SEE
 IT** ([ADR 0079](docs/decisions/0079-a-plume-is-born-where-you-can-see-it.md)).
 
 **The flame hung off the back of the pack, and ADR 0077's "accepted cost" was

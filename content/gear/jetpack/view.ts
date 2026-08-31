@@ -114,7 +114,10 @@ const thruster = (side: 'nozzleL' | 'nozzleR', light: boolean) =>
     jet: [0, -7, 0],
     ramp: FLAME_JET,
     life: 0.26,
-    size: [0.11, 0.3],
+    // Overlapping at birth — see the builder's own note. The first pass ran
+    // 0.11 against a 6.4 cm birth spacing, which is where "circles too spaced
+    // apart" came from even after the beading fix.
+    size: [0.19, 0.4],
     drive: (s) => (s.worn?.animState === AnimState.FLY ? 1 : 0),
   })
 

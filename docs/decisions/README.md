@@ -117,6 +117,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0077](0077-fire-is-a-ramp-a-particle-walks.md) | Fire is a ramp a particle walks, and a worn thing asks its wearer |
 | [0078](0078-a-fall-is-not-a-leap-and-thrust-is-a-force.md) | A fall is not a leap, and thrust is a force |
 | [0079](0079-a-plume-is-born-where-you-can-see-it.md) | A plume is born where you can see it, and moves with what made it |
+| [0080](0080-a-flame-is-a-tongue-not-a-disc.md) | A flame is a tongue, not a disc |
 
 ## Ancestors (cited from this codebase)
 

@@ -3,7 +3,7 @@ import { SpriteNodeMaterial } from 'three/webgpu'
 import { materialOpacity, texture } from 'three/tsl'
 import { qRotate, type EntityInst, type Q4, type SimWorld, type V3 } from '@schizo/engine'
 import type { EmitterDriveState, ParticleEmitter, Views } from '../def'
-import { flameTexture, puffTexture, softParticleFade } from './puff'
+import { flameAlpha, puffTexture, softParticleFade } from './puff'
 import type { VehicleFx, VehicleFxState } from './vehicleFx'
 
 /**
@@ -56,6 +56,17 @@ const BURST_COOLDOWN = 0.35 // s between bursts from one source (backfire deboun
 const LOD_NEAR = 35 // m — full emission within this
 const LOD_FAR = 130 // m — zero emission beyond this
 const IDENTITY: Q4 = [0, 0, 0, 1] // jet frame fallback when the hull body is missing
+/** Flame tongue shape (ADR 0080). A softer falloff than the puff's 1.6 — fire
+ *  has no rim, it has a glow that runs out — and a strong taper, so the tail
+ *  comes to a point and neighbouring particles read as one flowing plume
+ *  rather than as a row of heads. */
+const FLAME_FALLOFF = 1.15
+const FLAME_TAPER = 0.85
+/** Speed (m/s) at which `stretch` reaches its declared multiple. A jetpack's
+ *  plume leaves at ~7 and the exhaust drifts at ~2, so the elongation reads on
+ *  the fire and barely touches the smoke — which is what you want, since smoke
+ *  genuinely is round. */
+const STRETCH_REF_SPEED = 8
 
 /**
  * Guttering: a smooth 0..1 wobble from three incommensurate sines.
@@ -134,6 +145,8 @@ interface Pool {
   peakOpacity: number
   spin: number
   turbulence: number
+  /** Multiples of size to stretch along screen-space motion (0 = round). */
+  stretch: number
   light: THREE.PointLight | null
   /** Peak intensity the light dims UP to — `light.intensity` is the live
    *  value, so the target has to live somewhere (ADR 0011). */
@@ -417,7 +430,10 @@ export class EmitterSync {
     s.visible = true
     const mat = pool.mats[k]
     mat.opacity = pool.peakOpacity
-    if (pool.spin) mat.rotation = Math.random() * Math.PI * 2
+    // A stretched sprite's rotation is its VELOCITY's, so a random start would
+    // be overwritten on the next integrate anyway — and for one frame would
+    // point the tongue somewhere arbitrary.
+    if (pool.spin && pool.stretch === 0) mat.rotation = Math.random() * Math.PI * 2
     if (tint !== undefined) mat.color.set(tint) // per-surface dust colour
     pool.tinted[k] = tint !== undefined ? 1 : 0
     // Seed the ramp's head, or the first drawn frame wears the previous
@@ -448,9 +464,55 @@ export class EmitterSync {
       pool.vel[k * 3 + 1] += pool.buoyancy * dt
       pool.vel[k * 3 + 2] *= drag
       const size = (pool.size0 + (pool.size1 - pool.size0) * f) * pool.sizeMul[k]
-      s.scale.set(size, size, 1)
       const mat = pool.mats[k]
-      if (pool.spin) mat.rotation += pool.spin * dt
+      if (pool.stretch > 0) {
+        /**
+         * VELOCITY STRETCH (ADR 0080) — the classic answer to "the particles
+         * look like circles", and it is about motion rather than shape: a fast
+         * particle genuinely IS elongated over the frame you are looking at
+         * it, and drawing it round is the tell.
+         *
+         * A sprite always faces the camera, so the alignment has to happen in
+         * SCREEN space. `mat.rotation` turns the quad there, and a non-uniform
+         * `scale` stretches it along its own local axis — so the two together
+         * point the tongue down the particle's apparent motion.
+         *
+         * Velocity goes to VIEW space by the camera's inverse world matrix,
+         * which for the direction is a pure rotation: no projection, no divide,
+         * no per-particle matrix build. `atan2(-vx, vy)` because the sprite's
+         * long axis is its local +Y and `rotation` is clockwise in screen
+         * space.
+         *
+         * A particle that is barely moving keeps its round head — the stretch
+         * scales with speed against `STRETCH_REF_SPEED`, so the tail of a plume
+         * relaxes back to a disc as drag takes it, which is what fire does.
+         */
+        const vX = pool.vel[k * 3]
+        const vY = pool.vel[k * 3 + 1]
+        const vZ = pool.vel[k * 3 + 2]
+        // `transformDirection` NORMALISES, so the magnitude has to be measured
+        // in world space and re-applied. Taking the length of the transformed
+        // vector instead gives 1 for every particle at every speed, which
+        // stretches a hovering ember exactly as hard as a jet — the first cut
+        // did that, and the test below is what caught it.
+        const speed3 = Math.hypot(vX, vY, vZ)
+        this.vScratch.set(vX, vY, vZ).transformDirection(this.camera.matrixWorldInverse)
+        // How much of that motion is ACROSS the screen. A particle flying
+        // straight at the camera has none, and it is right that it stays a
+        // disc — that is genuinely its silhouette.
+        const planar = Math.hypot(this.vScratch.x, this.vScratch.y)
+        const along = Math.min((speed3 * planar) / STRETCH_REF_SPEED, 1) * pool.stretch
+        s.scale.set(size, size * (1 + along), 1)
+        // Below a whisker of screen motion the direction is noise, and a sprite
+        // that spins to chase it flickers. Hold the last angle instead.
+        if (planar > 0.02) mat.rotation = Math.atan2(-this.vScratch.x, this.vScratch.y)
+      } else {
+        s.scale.set(size, size, 1)
+        // Spin and stretch are EXCLUSIVE: a stretched sprite's rotation is its
+        // velocity's, and adding a spin would twist the tongue off the line it
+        // is meant to be lying along. Round sprites keep their tumble.
+        if (pool.spin) mat.rotation += pool.spin * dt
+      }
       mat.opacity = pool.peakOpacity * (1 - f)
       // The fire ramp. Skipped whole when there is none, and skipped per
       // particle when a surface tint already claimed the colour.
@@ -493,7 +555,11 @@ export class EmitterSync {
   }
 
   private makePool(em: ParticleEmitter, n: number): Pool {
-    const tex = em.texture === 'flame' ? flameTexture() : puffTexture()
+    const tex = puffTexture()
+    // A FLAME draws its shape per fragment and takes no texture at all — the
+    // teardrop has to survive a 4:1 stretch, and a texture sampled that
+    // anisotropically smears its texels into streaks (ADR 0080).
+    const flame = em.texture === 'flame'
     const sprites: THREE.Sprite[] = []
     const mats: Array<THREE.SpriteMaterial | SpriteNodeMaterial> = []
     const base = new THREE.Color(em.color)
@@ -501,7 +567,14 @@ export class EmitterSync {
     const blending = em.emissive ? THREE.AdditiveBlending : THREE.NormalBlending
     for (let k = 0; k < n; k++) {
       let mat: THREE.SpriteMaterial | SpriteNodeMaterial
-      if (em.soft) {
+      if (flame) {
+        mat = new SpriteNodeMaterial({ color: base, transparent: true, opacity: 0, depthWrite: false, blending })
+        mat.alphaTest = ALPHA_CUTOFF // ADR 0041
+        // `materialOpacity` is the per-sprite age fade, still written through
+        // `mat.opacity` by the integrate loop — the same wiring the soft path
+        // uses, so the two agree about what "opacity" means.
+        mat.opacityNode = flameAlpha(FLAME_FALLOFF, FLAME_TAPER).mul(materialOpacity)
+      } else if (em.soft) {
         // Depth-soft sprite (WebGPU): alpha = tread-soft radial texture × the
         // per-sprite age fade (materialOpacity, still written via mat.opacity)
         // × a soft depth fade, so the billboard melts into whatever's behind it
@@ -533,6 +606,7 @@ export class EmitterSync {
       peakOpacity: em.opacity ?? 0.5,
       spin: em.spin ?? 0,
       turbulence: em.turbulence ?? 0,
+      stretch: em.stretch ?? 0,
       ramp: flattenRamp(em.ramp, em.emissive ? HDR : 1),
       tinted: new Uint8Array(n),
       // Built once and dimmed (ADR 0011) — at intensity 0 it costs a light

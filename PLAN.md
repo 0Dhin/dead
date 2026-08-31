@@ -474,6 +474,12 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       magnitude: a worn body sits 38 cm behind the capsule centre.
       `ParticleEmitter.bone` anchors at a drawn bone, which any static-skinned
       def can now use (a muzzle flash on the barrel, sparks at a wheel).
+- [ ] **Spend `stretch` on the other directional effects.** Sparks, a muzzle
+      bloom, blood in flight and rain are all things that are elongated by
+      their own motion and are currently drawn round
+      ([ADR 0080](docs/decisions/0080-a-flame-is-a-tongue-not-a-disc.md) built
+      the mechanism for the jetpack; it costs one view-space transform per live
+      particle and is opt-in).
 - [ ] **Spend `bone` on the muzzle flash.** `ShotFX` positions its flash from
       the gun's body pose; every weapon is a proxy collider with a bone
       silhouette, so the flash has the same offset problem the jetpack had,

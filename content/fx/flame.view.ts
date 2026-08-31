@@ -134,16 +134,29 @@ export const flame = (s: FlameSpec): ParticleEmitter => ({
   // strips the ramp still gets fire rather than a white puff.
   color: (s.ramp ?? FLAME)[0],
   ramp: [...(s.ramp ?? FLAME)],
-  size: s.size ?? [0.13, 0.34],
+  // Wider at birth than the spacing between two particles, which is the other
+  // half of "spaced apart": at 7 m/s and 110/s they are born 6.4 cm apart, so
+  // a 0.11 sprite barely touched its neighbour. 0.2 overlaps properly, and
+  // additive blending turns overlap into a continuous plume.
+  size: s.size ?? [0.2, 0.42],
   life: s.life ?? 0.34,
   opacity: s.opacity ?? 0.5,
   emissive: true,
+  // The teardrop, evaluated per fragment — no texture (ADR 0080). A DISC is
+  // the wrong silhouette for fire at any density, and it is what makes a plume
+  // read as a row of circles however tightly the particles are packed.
   texture: 'flame',
+  // …and turned to lie along its own motion. This is the half that stops them
+  // reading as separate objects: a stretched particle reaches its neighbour's
+  // birthplace, so the plume closes up instead of beading. 2.6 is a 3.6:1
+  // tongue at full pace, relaxing back to a disc as drag takes the tail.
+  stretch: 2.6,
   flicker: 0.35,
   light: s.light === false ? undefined : (s.light ?? FLAME_LIGHT),
   buoyancy: 1.4,
   spread: 0.55,
   turbulence: 0.7,
-  spin: 2.2,
+  // No `spin`: a stretched sprite's rotation belongs to its velocity, and the
+  // two are exclusive. The variety comes from `sizeJitter` and the ramp.
   sizeJitter: 0.35,
 })
