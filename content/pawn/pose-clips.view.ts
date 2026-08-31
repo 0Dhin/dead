@@ -81,14 +81,35 @@ import { CLIPS } from '../clips/sample'
 // ── THE ASCENT ─────────────────────────────────────────────────────────────
 // `jumpStart`, measured: p0 is the anticipation crouch (knee −108°, arms swung
 // back +32°), p≈0.1 the FULL EXTENSION (knee −66°), p≈0.35 the gathered tuck
-// (−131°). The sim applies jump velocity instantly so the anticipation can
-// never play — the arc is entered AT the extension, which is where a body that
-// just left the ground actually is, and gathered into the tuck as it rises.
+// (−131°). The anticipation plays ON THE GROUND now — the sim winds a jump up
+// for JUMP_WIND_TICKS before liftoff (ADR 0083) and `applyWind` below draws
+// the gather there — so the airborne arc enters at the KICK: extended legs at
+// the instant of liftoff, which is what a body that was just launched by its
+// own legs looks like. Entering at p0 here would crouch a second time, in the
+// air, which was the whole reported defect ("pumping our legs wrong").
 //
 // Driven by vy mapped against the pawn's OWN jump velocity (imported — one
 // definition), so "how far into the leap" is exact at launch and 1 by apex.
-const ASCENT_CLIP_P0 = 0.0 // the anticipation crouch — a launch-instant flash
+const ASCENT_CLIP_P0 = 0.09 // the kick — full extension, fresh off the ground
 const ASCENT_CLIP_P1 = 0.4 // the gathered tuck the SPINE eases into while rising
+
+// ── THE WIND-UP (ADR 0083) ─────────────────────────────────────────────────
+/**
+ * The push-off gather, drawn where it happens: on the ground, during the
+ * sim's JUMP_WIND_TICKS. The clip's p0 IS the authored anticipation — knee
+ * folded, arms swung back — and the rig's own crouch fold (the sim borrows
+ * the CROUCH flag for the wind) sinks the hips with the feet still planted.
+ *
+ * `legW: 0` because of that: the fold + foot IK make the legs' half of the
+ * gather with the feet ON the floor, where the clip's absolute leg angles
+ * would drag them through it. The clip contributes what the fold cannot —
+ * the spine curl, the head, and the arm swing-back that loads the throw.
+ *
+ * The rig only reaches ~half of this in the 4-tick window, by design: the
+ * wind is a beat, not a pose to arrive at, and the launch interrupts it mid
+ * -gather exactly the way a real push-off never quite finishes its crouch.
+ */
+const WIND_AUTHORITY = 0.85
 /** Half-width (m/s) of the vy band the torso crossfades from the takeoff
  *  gather into the falling hold over — centred on the apex, ~8 frames of the
  *  hang. The width barely matters and that is the point: the two poses it
@@ -200,8 +221,8 @@ const BRACE_DONE_S = 0.18 // …and where the landing reach has it back outright
 // fixed fraction toward a mild raise. Scaling a monotone curve toward a
 // constant keeps it monotone, so this cannot re-introduce the flap the clip
 // arms caused — the arms still make exactly one throw-and-settle.
-const ARM_SOFTEN = 0.4 // how much of the procedural swing is given up
-const ARM_AIR_X = -0.45 // …toward this: just forward of a hang, arms ready
+const ARM_SOFTEN = 0.65 // how much of the procedural swing is given up
+const ARM_AIR_X = -0.35 // …toward this: just forward of a hang, arms ready
 
 // ── what the air clips may and may not own ─────────────────────────────────
 // ARMS: never. Measured, clip arms produced FOUR direction reversals across
@@ -401,6 +422,17 @@ export const pawnPoseClip: PoseClipSource = {
     // dive constants above swap. One code path, two sets of numbers, rather
     // than a second painter that would drift from this one.
     if (c.mode === 'air' || c.mode === 'fall') return applyAir(t, c)
+
+    // THE WIND-UP (ADR 0083): the gather over the stance, in the landing's
+    // place — a winding body cannot also be landing (a buffered bunny-hop
+    // press starts the wind while `landT` is still hot, and drawing both
+    // gathers at once doubled the crouch).
+    const winding = c.mode === 'wind'
+    if (winding) {
+      applyGroundClips(t, c, 0)
+      applyClipToRig(t, CLIPS.jumpStart!, 0, WIND_AUTHORITY, { legW: 0 })
+      return
+    }
 
     // THE RELOAD, and it goes on regardless of what the legs are doing — a
     // magazine change is an upper-body act (the clip's chest moves 0.2° and its

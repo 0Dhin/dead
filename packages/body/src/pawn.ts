@@ -311,6 +311,7 @@ export function pawnEntity(
         FLY_BURN,
         FLY_BURN_BOOST,
         FLY_REFUEL,
+        JUMP_WIND_TICKS,
         THRUST_DRAG,
         THRUST_KICK,
         THRUST_MAX_H,
@@ -784,13 +785,37 @@ export function pawnEntity(
         // than at the apex, because the whole DOWN half of a jump is still a
         // jump — it is the arc you chose, and it keeps the stride split.
         if (grounded) st.leapt = false
-        if (st.jumpBuffer > 0 && st.coyote > 0) {
-          vy = JUMP_VELOCITY + st.rideVel[1] // leap off a rising platform carries its lift
+        /**
+         * THE WIND-UP (ADR 0083): a jump is press → gather → liftoff, not
+         * press → liftoff. The press COMMITS the jump and starts the count;
+         * the body stays grounded for JUMP_WIND_TICKS while the renderer
+         * draws the push-off gather (AnimState.WIND + the crouch fold); the
+         * velocity lands when the count runs out.
+         *
+         * Committed means committed: the count runs down even if the ground
+         * disappears mid-wind (a ledge walked off) — the buffer and coyote
+         * were both spent at the press, and a jump that silently vanished
+         * because the gather outlived the floor would read as an eaten input.
+         * `rideVel` is read at LIFTOFF, not at the press, so a rising
+         * platform's lift is the platform's lift at the moment that matters.
+         */
+        const liftoff = (): void => {
+          vy = JUMP_VELOCITY + st.rideVel[1]
           jumped = true
           st.leapt = true
           st.coyote = 0
+        }
+        if (st.jumpWind > 0) {
+          st.jumpWind--
+          if (st.jumpWind === 0) liftoff()
+        } else if (st.jumpBuffer > 0 && st.coyote > 0) {
           st.jumpBuffer = 0
           st.crouching = false // jumping stands you up (toggle convention)
+          // Zero wind is the INSTANT jump, on this very tick — not a wind of
+          // zero pending, which would be a jump that never fires. The parity
+          // suite runs the shipped pawn this way against the frozen fixture.
+          if (JUMP_WIND_TICKS > 0) st.jumpWind = JUMP_WIND_TICKS
+          else liftoff()
         }
         // Ride the platform's VERTICAL motion (ramps, suspension bob) when it's
         // moving enough to matter — contacts alone lag a fast-rising bed and let
@@ -908,9 +933,14 @@ export function pawnEntity(
         // returned by here, so what is left is walking, jumping and falling,
         // and coyote is the ground truth all three already run on.
         st.flying ? AnimState.FLY
+        : st.jumpWind > 0 ? AnimState.WIND
         : !st.leapt && st.coyote === 0 ? AnimState.FALL
         : AnimState.NORMAL,
-        (crouched ? AnimFlags.CROUCH : 0) |
+        // A winding jump borrows the CROUCH flag for its gather: the rig's
+        // crouch fold is the machinery that sinks the hips with the feet
+        // planted, which is exactly what a push-off looks like — and it is
+        // already replicated, so a remote pawn gathers too (ADR 0083).
+        (crouched || st.jumpWind > 0 ? AnimFlags.CROUCH : 0) |
           (st.weapon && st.stowing === null ? AnimFlags.WIELD : 0) |
           // HOLSTER now marks only the stow-in-flight beat: the rig keeps its
           // hands off the gun while it travels to the slot; once geared, the

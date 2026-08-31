@@ -408,6 +408,20 @@ export const AnimState = {
    * decodes it as unknown and poses NORMAL — a plainer pose, never a desync.
    */
   FALL: 7,
+  /**
+   * WINDING UP a jump — the few grounded ticks between the press and the
+   * liftoff (ADR 0083), where the body gathers for the push-off.
+   *
+   * Exists because the alternative was drawing the gather AIRBORNE: with
+   * velocity applied on the press, the anticipation crouch played after the
+   * body had left the ground — a jump that visibly crouches in mid-air, which
+   * reads as pumping the legs the wrong way round. The pose needs to know the
+   * body is still on the ground ON PURPOSE, and the physics cannot say so.
+   *
+   * Same free-slot argument as FALL: `state` is a u8, an older client decodes
+   * it as unknown and poses NORMAL — a plainer takeoff, never a desync.
+   */
+  WIND: 8,
 } as const
 
 /**

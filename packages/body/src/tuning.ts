@@ -83,6 +83,11 @@ export interface PawnTuning {
   THRUST_DRAG: number
   /** One-off m/s added on the frame thrust engages — the kick off the ground. */
   THRUST_KICK: number
+  /** Grounded ticks a jump WINDS UP before liftoff (ADR 0083) — the push-off
+   *  gather. Costs exactly this much input latency on every jump, which is the
+   *  price of the legs visibly pumping you OFF the ground rather than folding
+   *  in mid-air. 0 restores the instant jump. */
+  JUMP_WIND_TICKS: number
   EYE_HEIGHT: number
   EYE_HEIGHT_CROUCHED: number
   SEAT_EXIT_LIFT: number
@@ -289,6 +294,10 @@ export const DEFAULT_PAWN_TUNING: PawnTuning = {
   // The kick. A jetpack that ramps from zero reads as a lift; 2.2 m/s of
   // instant lift is the punch that says an engine just lit.
   THRUST_KICK: 2.2,
+  // 4 ticks = 67 ms: enough for the gather to read as a beat (the rig's ease
+  // reaches roughly half the anticipation pose in it), short enough that a
+  // jump still answers the finger. Platformers spend 3–5 frames here.
+  JUMP_WIND_TICKS: 4,
 
   // Eye heights, exported: the camera focus and aim correction (client) must
   // agree with the grab/interact rays (here) about where the eye is.

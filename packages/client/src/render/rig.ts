@@ -265,14 +265,14 @@ const GROUND_RECHECK = 8
 /** One posed frame's worth of facts for a content `poseClip`. */
 const poseClipCtx = (
   inst: RigInst, id: number, speed: number, runFrac: number,
-  airborne: boolean, hovering: boolean, falling: boolean, vy: number,
+  airborne: boolean, hovering: boolean, falling: boolean, winding: boolean, vy: number,
 ): PoseClipCtx => ({
   phase: inst.phase, idleT: inst.idle, runFrac, speed, crouch: inst.crouch, wield: inst.wieldBlend,
   stagger: inst.stagger,
   reload: inst.reloadBlend, reloadT: inst.reloadT,
   swing: inst.swingBlend, swingT: inst.swingT, melee: inst.meleeBlend, stance: inst.meleeStance,
   groundDist: inst.groundDist,
-  mode: hovering ? 'hover' : falling ? 'fall' : airborne ? 'air' : 'ground', vy,
+  mode: hovering ? 'hover' : falling ? 'fall' : airborne ? 'air' : winding ? 'wind' : 'ground', vy,
   accel: inst.accel, accelY: inst.accelY,
   landT: inst.land.clock, landSev: inst.land.sev, id,
 })
@@ -1371,6 +1371,11 @@ export class RigRenderer {
      * grounded here and would otherwise flash a dive on a kerb).
      */
     const falling = airborne && ent.animState === AnimState.FALL
+    // The jump's grounded gather (ADR 0083) — the sim says so, because the
+    // physics cannot: a winding body and a standing one are identical to a
+    // probe. Gated on !airborne like `falling`'s inverse, so a stale state on
+    // a body already launched cannot hold the ground pose in the air.
+    const winding = !airborne && ent.animState === AnimState.WIND
     // Landing absorb: a severity-graded, two-phase envelope played from the
     // touchdown clock. Severity (from impact |vy|) sets the DEPTH — a flat jump
     // lands light, a big drop lands hard (deep knee + hip fold + a hand plant
@@ -1866,7 +1871,7 @@ export class RigRenderer {
     // and a seat both sit it out — they have already claimed the pose, and a
     // clip layered over a mantle would fight the thing carrying the body.
     if (rig.poseClip !== undefined && !mv.ownsBody && !seated) {
-      rig.poseClip.apply(t, poseClipCtx(inst, ent.id, speed, runFrac, airborne, hovering, falling, vy))
+      rig.poseClip.apply(t, poseClipCtx(inst, ent.id, speed, runFrac, airborne, hovering, falling, winding, vy))
     }
 
     // The airborne reach/gaze telegraph (states/air.ts) — no whole-body
@@ -2014,7 +2019,7 @@ export class RigRenderer {
       // Lead-arm trim AFTER the IK, so a hold dress is not overwritten by
       // the two-bone solve (ADR 0075). Absent = this call is a no-op.
       if (rig.poseClip?.afterIk !== undefined && !mv.ownsBody && !seated) {
-        rig.poseClip.afterIk(inst.angles, poseClipCtx(inst, ent.id, speed, runFrac, airborne, hovering, falling, vy))
+        rig.poseClip.afterIk(inst.angles, poseClipCtx(inst, ent.id, speed, runFrac, airborne, hovering, falling, winding, vy))
       }
       const { heldRec, carried } = this.carryArms(world, inst, alpha, dt, busy, gunRec, swayX, bobY)
 

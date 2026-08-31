@@ -181,6 +181,9 @@ export interface PlayerState {
    * Published as `AnimState.FALL` when this is false and the body is airborne.
    */
   leapt: boolean
+  /** Grounded ticks left in the jump wind-up (ADR 0083) — the press commits,
+   *  this counts the gather, liftoff fires when it reaches zero. */
+  jumpWind: number
   canFly: boolean
   /**
    * MAY this pawn use the grab beam? (ADR 0076.) `canFly`'s twin, same shape
@@ -285,6 +288,7 @@ export const state = (
   wasRiding: false,
   flying: false,
   leapt: false,
+  jumpWind: 0,
   canFly: false,
   canGrab: false,
   flyFuel: 1,

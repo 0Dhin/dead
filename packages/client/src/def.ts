@@ -464,7 +464,7 @@ export interface PoseClipCtx {
    */
   accel: number
   accelY: number
-  mode: 'ground' | 'air' | 'hover' | 'fall'
+  mode: 'ground' | 'air' | 'hover' | 'fall' | 'wind'
   /**
    * Vertical velocity, m/s — the AIRBORNE driver from the recipe. A fall can
    * last any length of time, so neither a stride nor a wall clock describes

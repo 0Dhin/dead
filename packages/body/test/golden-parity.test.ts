@@ -57,7 +57,13 @@ import { rifle } from './fixtures/weapons/rifle'
  * keeping, and it matches bit for bit once both pawns pick the gun up on the
  * same tick.
  */
-const LIVE_TUNING = { ...DEFAULT_PAWN_TUNING, AUTO_PICKUP_RANGE: 0 }
+/** …and the jump WIND-UP off, the same clause a second time (ADR 0083): the
+ *  wind shifts every liftoff 4 ticks later than the fixture's, so 'jump arc'
+ *  and 'wallrun R' (which jumps onto the wall) diverge for the honest reason
+ *  that the two pawns are airborne on different ticks — which says nothing
+ *  about whether they POSE the same. Neutralised, the pose pipeline is
+ *  compared tick-for-tick as before. */
+const LIVE_TUNING = { ...DEFAULT_PAWN_TUNING, AUTO_PICKUP_RANGE: 0, JUMP_WIND_TICKS: 0 }
 
 const liveRegistry = (): Registry => {
   const r = new Registry()

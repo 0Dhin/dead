@@ -116,24 +116,44 @@ describe('the ascent and the fall', () => {
     return t.shinL?.x ?? 0
   }
 
-  it('the legs ride the clips for the WHOLE flight — launch flash to fall hold', () => {
-    // ADR 0082 inverted the leg policy: the old design released the legs to
-    // the procedural curve before the tuck and left a running jump to the
-    // stride-leap scissor, which was rejected on sight. One authored arc now —
-    // and the anticipation beat survives: the crouch frame still flashes as
-    // the body leaves the ground, the kick extends out of it.
-    const atLaunch = Math.abs(shinAt(5.5)) // the crouch flash
-    const kick = Math.abs(shinAt(4.6)) // extending out of it
-    expect(atLaunch, 'launch gathers — the anticipation').toBeGreaterThan(kick)
-    // …and instead of releasing pre-tuck, the legs stay authored through the
-    // rise, the apex and the fall. `groundDist` defaults to 1 in ctx(), so the
-    // brace would strip a fast fall — Infinity says "air below".
+  it('the flight is kick → tuck → hold: legs authored the whole way', () => {
+    // ADR 0082 gave the legs to the clips at every speed; ADR 0083 moved the
+    // anticipation crouch to the GROUND (the sim's wind-up), so the airborne
+    // arc enters at the KICK — extended legs, fresh off the push — and
+    // GATHERS as it rises. A launch that out-crouched the rise here would be
+    // the old defect back: a body crouching in mid-air.
+    const kick = Math.abs(shinAt(5.5))
+    const tuck = Math.abs(shinAt(0.5))
+    expect(tuck, 'the rise gathers from the kick into the tuck').toBeGreaterThan(kick)
+    // …and the legs stay authored through the rise, the apex and the fall.
+    // `groundDist` defaults to 1 in ctx(), so the brace would strip a fast
+    // fall — Infinity says "air below".
     for (const vy of [2.0, 0.3, 0, -0.3, -1.5, -4]) {
       const t = angles()
       pawnPoseClip.apply(t, ctx({ mode: 'air', vy, groundDist: Infinity }))
       expect(t.shinL, `legs authored at vy=${vy}`).toBeDefined()
       expect(Math.abs(t.shinL!.x!), `a real tuck at vy=${vy}`).toBeGreaterThan(0.3)
     }
+  })
+
+  it('the WIND draws the gather on the ground — spine and arms, legs to the fold', () => {
+    // The push-off intention (ADR 0083): during the sim's wind-up the clip
+    // contributes what the crouch fold cannot — the spine curl and the arm
+    // swing-back that loads the throw. The legs are deliberately NOT the
+    // clip's here: the rig's fold + foot IK make the dip with the feet still
+    // planted, where absolute clip legs would drag them through the floor.
+    const wound = angles()
+    pawnPoseClip.apply(wound, ctx({ mode: 'wind' }))
+    const standing = angles()
+    pawnPoseClip.apply(standing, ctx())
+    expect(wound.chest, 'the gather curls the spine').toBeDefined()
+    expect(wound.armL, 'the gather loads the arms').toBeDefined()
+    expect(wound.chest!.x!, 'a different chest than standing').not.toBeCloseTo(standing.chest?.x ?? 0, 3)
+    // …and the landing lane stands down for it: a buffered bunny-hop press
+    // winds while landT is hot, and two gathers at once doubled the crouch.
+    const bunny = angles()
+    pawnPoseClip.apply(bunny, ctx({ mode: 'wind', landT: 0.1, landSev: 1 }))
+    for (const [bone, e] of Object.entries(bunny)) expect(e, `${bone} matches the pure wind`).toEqual(wound[bone])
   })
 
   it('the scissor cannot read through — leg authority holds at speed', () => {

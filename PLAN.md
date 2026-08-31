@@ -484,6 +484,18 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       ([ADR 0080](docs/decisions/0080-a-flame-is-a-tongue-not-a-disc.md)'s
       addendum has the loop). An FX bench — one emitter, one background, a
       mood switch and a colour readout — is the fix for the whole class.
+- [ ] **Feel the jump wind-up in a real hand.** ADR 0083 spends 67 ms of
+      input latency on every jump for the grounded push-off gather. Watched as
+      studio stills (dip → kick → tuck all read); the LATENCY is feel and only
+      a hand can judge it. The knob is `JUMP_WIND_TICKS` (0 = instant).
+- [ ] **The charge jump, if wanted.** "Charge up the pump to jump full
+      height" — hold-to-charge with a deeper crouch, release to launch.
+      Deliberately not built in ADR 0083: max jump height is load-bearing
+      (ledge-catch, vault and hang engagements, the parkour suites), so gating
+      FULL height behind a charge changes the movement meta, not just the
+      look. If wanted, the shape is: wind extends while held (to ~12 ticks),
+      liftoff on release, vy scaled between a QUICK floor and the CURRENT max
+      — never above it, so every pinned reach stays true.
 - [ ] **Feel the new jump in a real hand.** ADR 0082 gave the legs to the
       clips at every speed (the stride-leap scissor is overridden, ~a tenth
       reads through). Watched as studio stills — launch gather, apex tuck,

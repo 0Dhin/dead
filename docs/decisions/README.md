@@ -120,6 +120,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0080](0080-a-flame-is-a-tongue-not-a-disc.md) | A flame is a tongue, not a disc |
 | [0081](0081-velocity-says-how-fast-acceleration-says-what-is-being-done-to-you.md) | Velocity says how fast; acceleration says what is being done to you |
 | [0082](0082-the-air-belongs-to-the-clips.md) | The air belongs to the clips: a jump's legs are authored at every speed |
+| [0083](0083-a-jump-winds-up-on-the-ground.md) | A jump winds up on the ground |
 
 ## Ancestors (cited from this codebase)
 

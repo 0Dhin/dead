@@ -5,7 +5,38 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-31 (latest, branch `dhin`).** **THE JUMP'S LEGS ARE AUTHORED AT
+**2026-08-31 (latest, branch `dhin`).** **A JUMP WINDS UP ON THE GROUND**
+([ADR 0083](docs/decisions/0083-a-jump-winds-up-on-the-ground.md)).
+
+The "pumping our legs wrong" diagnosis was exact: velocity landed on the
+press, so the anticipation crouch could only ever play AIRBORNE — a body that
+leaves the ground and then crouches. A jump is press → gather → liftoff now:
+`JUMP_WIND_TICKS` (4, 67 ms, 0 = the old instant jump) of grounded wind-up.
+The press COMMITS (buffer/coyote spent; the count survives a ledge walked off
+mid-wind), `rideVel` reads at liftoff. The gather is existing machinery:
+`AnimState.WIND` (u8 slot 8, FALL's argument) + the CROUCH flag borrowed for
+the window, so the rig's fold sinks the hips with feet planted and remotes
+gather for free; content adds `jumpStart` p0's spine curl + arm load with
+`legW: 0`. The airborne arc enters at the KICK (P0 0 → 0.09) — extended legs
+at liftoff, no second crouch in the air. The landing lane stands down during a
+wind (a bunny-hop press winds while `landT` is hot; two gathers doubled the
+crouch). Arms calmed: ARM_SOFTEN 0.65, ARM_AIR_X −0.35, still monotone.
+
+Golden parity broke on 'jump arc' and 'wallrun R' (it jumps onto the wall) and
+its own contract named the cure: `JUMP_WIND_TICKS: 0` in LIVE_TUNING — the
+`AUTO_PICKUP_RANGE: 0` clause a second time, so the pose pipeline stays
+compared tick-for-tick. The zero case first meant "never fires"; zero is now
+liftoff on the press tick.
+
+WATCHED in the studio: t154 grounded and dipped, t157 legs extended down-back
+(the kick), t167 a gathered apex with calm arms. The charge-to-full-height
+variant is deliberately NOT built — max height is load-bearing (ledge/vault/
+parkour suites) — and sits in PLAN as the owner's call. **Not watched: the
+67 ms in a real hand.**
+
+---
+
+**2026-08-31 (earlier, branch `dhin`).** **THE JUMP'S LEGS ARE AUTHORED AT
 EVERY SPEED** ([ADR 0082](docs/decisions/0082-the-air-belongs-to-the-clips.md)).
 
 The rejected thing was the stride-leap scissor: `airTargets` splits the legs
