@@ -425,10 +425,19 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       key ([ADR 0076](docs/decisions/0076-the-studio-is-the-level-editor.md));
       the spawn-param mechanism (`colors` over `colorSlots`) is untouched, so
       this is a picker in `site/studio/world/` writing `params`, not plumbing.
-- [ ] **A model skin for the jetpack.** It is one grey box on your back today,
-      which is what a single-part wearable costs (a multi-part item scatters
-      when dropped — the pack's own header has the argument). Detail belongs
-      in a `ModelSkin` over the one collider, the deagle's route.
+- [ ] **Look at the jetpack on a real screen.** It shipped invisible once
+      already — a grey box on a grey deck at night — and the fix (hazard-orange
+      shell, twin bottles, a twelve-prim static skin) is UNWATCHED. Two
+      questions eyes answer and tests cannot: does it read at range on the car
+      park's top deck, and does it sit right on a running back (the sling's
+      `whenWorn` rule puts a slung rifle on its left side, and that pairing has
+      never been drawn).
+- [ ] **A thruster tell while flying.** Nothing on the pack says it is firing —
+      no flame, no glow, no sound. The nozzles are modelled and scorched for
+      it. `ViewDef.lamps` swaps a part's colour on a replicated condition, but
+      it reads the ENTITY's own flags and the pack has no script; the wearer's
+      `AnimState.FLY` is the fact, so this wants either a lamp condition that
+      can read the wearer or an emitter on the pawn's view.
 - [x] **Game modes** — DONE (ADR 0042): a mode owns the population layer and declares its HUD, in `content/modes/`. `survival` (waves) and `sandbox` (a fixed field, no Director — the live fps sweep, working again). Settings → Gameplay picks one; a match runs the default. Pinned by `site/test/modes.test.ts`. **Eyes owed: the live sweep itself** (§0).
 - [ ] **LAST LIGHT** — the generator siege now has a seam to land in (ADR 0042); the design and its three non-code gates are unchanged. → [docs/game-mode.md](docs/game-mode.md)
 - [x] **Avatars take the rig's distance LOD** — DONE (animation-scale.md

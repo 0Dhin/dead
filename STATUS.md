@@ -59,10 +59,16 @@ Nothing grants the beam. `packages/body/src/abilities/grab.ts` is intact and
 dormant, and PLAN names what a gravity gun would change: it requires EMPTY
 HANDS today, and reach needs its pad buttons back through ADR 0021's pair.
 
-Goldens unmoved; CONTENT re-stamped (`ebcf7f0a`). 904 tests green.
+Goldens unmoved; CONTENT re-stamped (`d91d74e1`). 904 tests green.
+**The pack is on the car park's TOP DECK** (`[-64, 6.7, 28]`, deck L2 at
+y 6.4) — up the east ramp G→L1, then the west ramp L1→L2, both walkable and
+driveable. It was invisible on the first cut: a grey box (`0x6b6f73`) on a grey
+deck (`TONE.deck 0x8d8a82`) at night. It is a twelve-prim static skin now —
+hazard-orange shell, twin gunmetal bottles, brass collars, scorched nozzles —
+the same one-collider + `pose: 'static'` build every weapon in this game uses.
+
 **Unwatched: all of it in a real hand** — the tank's feel, the gauge's
-placement, and the pack's silhouette on a back (it is one grey box; a model
-skin is owed).
+placement, and whether the pack now reads at range and on a back.
 
 ---
 

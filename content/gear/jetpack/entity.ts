@@ -18,15 +18,17 @@ import { box, defineEntity } from '@schizo/engine'
  * does not know what a jetpack is, and the one line that knows both is a
  * world rule you can read in one place.
  *
- * ── WHY ONE PART ──
+ * ── WHY ONE PART, AND WHERE THE SHAPE ACTUALLY LIVES ──
  *
- * A pack with sculpted nozzles would be three prims, and an unjointed
- * multi-part item SCATTERS when you drop it — which is why the kit's own gear
- * fixture is a single box and says so. Holding it together would mean two
- * fixed joints and three bodies for a silhouette, paid on every replica, for
- * an item you mostly see from behind your own shoulder. Detail belongs in a
- * model skin over the one collider (the deagle's route), and that is owed
- * rather than done — see STATUS.
+ * An unjointed multi-part item SCATTERS when you drop it, which is why the
+ * kit's own gear fixture is a single box and says so. Holding a sculpted pack
+ * together would mean fixed joints and three bodies on every replica.
+ *
+ * It does not have to. Every weapon in this game is ONE collider too, and gets
+ * its silhouette from a `pose: 'static'` rig — render-only bones riding the
+ * body, physics prim hidden. `view.ts` does the same here: twelve prims, no
+ * bodies, nothing to scatter. This box is a collision proxy for a dropped
+ * pack, and its COLOUR never draws (`hideParts`), so do not tune a look here.
  *
  * ── THE MASS IS NOT DECORATION ──
  *
@@ -46,10 +48,10 @@ const D = 0.16
 /** 12 kg over 0.32 × 0.42 × 0.16 m³ = 0.0215 m³. */
 const DENSITY = 12 / (W * H * D)
 
-/** Scorched steel and heat-stained brass — reads as equipment rather than
- *  cargo at the distance you find one, which is the only job the colour has
- *  until a model skin exists. */
-const PACK_STEEL = 0x6b6f73
+/** The proxy's colour, drawn NOWHERE — `view.ts` hides this prim. It is a
+ *  mid grey so that a world which drops the view still gets a visible box
+ *  rather than an invisible one. */
+const PROXY_GREY = 0x6b6f73
 
 export default defineEntity({
   attach: { fits: ['pack'] },
@@ -58,7 +60,7 @@ export default defineEntity({
       geometry: box(W, H, D),
       density: DENSITY,
       friction: 0.7,
-      color: PACK_STEEL,
+      color: PROXY_GREY,
     },
   },
 })
