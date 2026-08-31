@@ -20,7 +20,11 @@ gather for free; content adds `jumpStart` p0's spine curl + arm load with
 `legW: 0`. The airborne arc enters at the KICK (P0 0 → 0.09) — extended legs
 at liftoff, no second crouch in the air. The landing lane stands down during a
 wind (a bunny-hop press winds while `landT` is hot; two gathers doubled the
-crouch). Arms calmed: ARM_SOFTEN 0.65, ARM_AIR_X −0.35, still monotone.
+crouch). Arms: tempered toward the CLIPS' measured hold (`jumpLoop@0.3`: x ≈ 0,
+spread z ±1.25, elbows bent ~0.5) across all three channels at 0.65 — the
+procedural curve owns the motion, the clip owns the destination, monotone so
+the no-flap guarantee survives. Watched at the apex: arms out and bent, the
+balancing spread.
 
 Golden parity broke on 'jump arc' and 'wallrun R' (it jumps onto the wall) and
 its own contract named the cure: `JUMP_WIND_TICKS: 0` in LIVE_TUNING — the

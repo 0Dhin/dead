@@ -253,7 +253,7 @@ describe('the ascent and the fall', () => {
    * `foreArmL`, and seeding it measures the dive's authority alone, exactly
    * proportional to weight × brace whatever the clip's forearm samples to.
    */
-  const diveAt = (vy: number, groundDist = Infinity): number => {
+  const authorityAtFore = (vy: number, groundDist: number): number => {
     const run = (seed: number): number => {
       const t = angles()
       t.foreArmL = { x: seed }
@@ -262,6 +262,13 @@ describe('the ascent and the fall', () => {
     }
     return 1 - (run(1) - run(0))
   }
+  // The forearm temper (a constant lerp, every air frame) now shares the bone,
+  // so the dive is read as the authority DELTA from the −6 baseline. The two
+  // compose multiplicatively — 1 − (1−k)(1−d) — so the delta is (1−k)·d:
+  // still exactly proportional to the dive's weight × brace, still zero when
+  // the dive is out, and the ratio tests below cancel the (1−k) verbatim.
+  const diveAt = (vy: number, groundDist = Infinity): number =>
+    authorityAtFore(vy, groundDist) - authorityAtFore(-6, Infinity)
 
   it('settles into a DIVE once a fall has been going on, and not before', () => {
     // `airTargets` saturates its fall weight at vy −6, half a second into any
@@ -313,16 +320,28 @@ describe('the ascent and the fall', () => {
     }
     const across = [5.4, 3, 1, 0.2, -0.5, -2, -4].map((vy) => temper(-0.9, vy))
     expect(new Set(across.map((v) => v.toFixed(6))).size, 'independent of vy').toBe(1)
-    // Toward the mild raise, from both sides — the "arms too far back" fix.
+    // Toward the hold's near-neutral, from both sides.
     expect(temper(-1.3, 3), 'a deep backswing is pulled forward').toBeGreaterThan(-1.3)
-    expect(temper(-0.1, 3), 'an idle-ish arm is pulled back toward ready').toBeLessThan(-0.1)
+    expect(temper(0.4, 3), 'an arm ahead of the hold is pulled back').toBeLessThan(0.4)
     // Order preserved ⇒ monotone curves stay monotone.
     expect(temper(-1.3, 3)).toBeLessThan(temper(-0.5, 3))
-    // Forearms and untouched bones stay untouched.
+    // The forearms are tempered too now (the hold's bent elbow) — same fixed
+    // lerp, same monotone argument, and the same vy-independence.
+    const fore = (seed: number, vy: number): number => {
+      const t = angles()
+      t.foreArmR = { x: seed }
+      pawnPoseClip.apply(t, ctx({ mode: 'air', vy, speed: 0.5 }))
+      return t.foreArmR.x!
+    }
+    expect(fore(0.5, 3), 'pulled toward the bend, deterministically').toBeCloseTo(fore(0.5, -2), 6)
+    expect(fore(0.0, 3), 'a straight elbow gains bend').toBeGreaterThan(0)
+    // …and the SPREAD: z is pulled outward, sign per side.
     const t = angles()
-    t.foreArmR = { x: 0.5 }
+    t.armL = { x: 0, z: 0 }
+    t.armR = { x: 0, z: 0 }
     pawnPoseClip.apply(t, ctx({ mode: 'air', vy: 3, speed: 0.5 }))
-    expect(t.foreArmR.x).toBe(0.5)
+    expect(t.armL.z!, 'left arm spreads out').toBeLessThan(-0.3)
+    expect(t.armR.z!, 'right arm spreads out').toBeGreaterThan(0.3)
   })
 
   it('a hover plays its own stance and nothing from the other lanes', () => {

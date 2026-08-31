@@ -10,16 +10,18 @@ import { CLIPS } from '../clips/sample'
 /**
  * THE PAWN'S JUMP — takeoff, air and landing, each on the honest driver.
  *
- * Three phases, three treatments, all blended OVER the procedural pose:
+ * Four phases, each on its own driver, all blended OVER the procedural pose:
  *
- *  · ASCENT — `jumpStart`'s extension→tuck arc, driven by `vy`.
+ *  · WIND — `jumpStart`'s p0 gather, on the ground, during the sim's
+ *    JUMP_WIND_TICKS (ADR 0083).
+ *  · ASCENT — the kick→tuck arc, driven by `vy`.
  *  · FALL — `jumpLoop`'s tucked hold, crossfaded in across the apex.
  *  · LANDING — `jumpLand`'s absorb-and-recover, driven by the land envelope.
  *
  * The LEGS ride the same two clips at their own authority for the whole
  * flight (ADR 0082 — the stride-leap scissor is overridden, not blended
- * with); the ARMS are never clip-driven and keep the procedural monotone
- * throw, softened below.
+ * with); the ARMS keep the procedural monotone motion, tempered toward the
+ * clips' measured destination below.
  *
  * ── WHY THE TORSO IS NOT HANDED OVER WITH THEM ────────────────────────────
  *
@@ -48,8 +50,9 @@ import { CLIPS } from '../clips/sample'
  *
  * Both were REJECTED at first measurement, and the rejection was right for
  * what was measured: replacing `airTargets` wholesale. `jumpLoop` as a loop is
- * a flat spine and a ±7° knee; `jumpStart` from p0 needs an anticipation
- * window the instant-velocity jump does not have. What the feel pass showed is
+ * a flat spine and a ±7° knee; `jumpStart` from p0 needed an anticipation
+ * window the then-instant jump did not have (ADR 0083 later built exactly
+ * that window, on the ground). What the feel pass showed is
  * that each has ONE good stretch used surgically: `jumpStart`'s
  * extension→tuck arc IS the leap effort the procedural launch lacked, and
  * `jumpLoop`'s hold is not a loop but a perfectly good falling pose. The apex
@@ -214,22 +217,34 @@ const FALL_DIVE_LEG_AUTHORITY = 0.95
 const BRACE_S = 0.45 // seconds to impact where the dive starts giving way…
 const BRACE_DONE_S = 0.18 // …and where the landing reach has it back outright
 
-// ── the arms, softened rather than driven ──────────────────────────────────
-// The procedural throw sweeps the arms to −74° behind at launch (airTargets:
-// −0.55 − 0.8a), which read as too far back. That curve is golden-pinned
-// framework, so it is TEMPERED here instead: each air frame lerps the arms a
-// fixed fraction toward a mild raise. Scaling a monotone curve toward a
-// constant keeps it monotone, so this cannot re-introduce the flap the clip
-// arms caused — the arms still make exactly one throw-and-settle.
+// ── the arms, tempered toward the CLIPS' OWN answer ────────────────────────
+// The procedural throw sweeps the arms far behind (x −1.35 at launch) with
+// almost no spread (z ∓0.12) — a diver's arms on a body that is tucking. The
+// AUTHORED hold disagrees, measured off the baked table: jumpLoop@0.3 puts
+// the arms at x ≈ 0 — neither behind nor forward — spread wide (z −1.24/+1.31)
+// with bent elbows (forearms 0.34/0.61), and jumpStart's tuck agrees. That is
+// the balancing spread a body in the air actually makes.
+//
+// Playing the clip arms directly is still banned (measured: four direction
+// reversals across one flight — the flap). So the MEASURED HOLD is encoded as
+// temper CONSTANTS instead: each air frame lerps every arm channel a fixed
+// fraction toward it. Scaling a monotone procedural curve toward a constant
+// keeps it monotone, so the no-flap guarantee survives while the destination
+// is the clip's.
 const ARM_SOFTEN = 0.65 // how much of the procedural swing is given up
-const ARM_AIR_X = -0.35 // …toward this: just forward of a hang, arms ready
+const ARM_AIR_X = -0.05 // the hold's ~0: arms at the sides, not swept behind
+/** Spread, sign per side. A shade under the clip's 1.25 so the procedural
+ *  fall-widening still reads through as motion. */
+const ARM_AIR_Z = 1.05
+const FOREARM_AIR_X = 0.5 // the hold's bent elbow, between its 0.34 and 0.61
 
 // ── what the air clips may and may not own ─────────────────────────────────
-// ARMS: never. Measured, clip arms produced FOUR direction reversals across
-// one jump — every phase handoff (launch → apex → fall → reach) swung them
-// 0.3–0.4 rad against the procedural air arms, which reads as flapping. The
-// procedural arm curve is monotone in vy and cannot reverse, so it owns the
-// arms outright.
+// ARMS: never DIRECTLY. Measured, clip arms produced FOUR direction reversals
+// across one jump — every phase handoff swung them 0.3–0.4 rad against the
+// procedural air arms, which reads as flapping. The procedural curve is
+// monotone in vy and cannot reverse, so it owns the MOTION — and the temper
+// below points that motion at the clips' own DESTINATION, measured off the
+// hold (arms neutral, spread wide, elbows bent) and encoded as constants.
 //
 // LEGS: the clips', at EVERY speed (ADR 0082). This inverts the original
 // policy, which faded clip legs out with ground speed so a running jump kept
@@ -241,7 +256,9 @@ const ARM_AIR_X = -0.35 // …toward this: just forward of a hang, arms ready
 // spine's own phase) → the fall hold (jumpLoop) — and are RELEASED into the
 // procedural landing reach by the same brace the dive uses, so they come down
 // before the ground does. Short of full authority so ~a tenth of the split
-// still reads through: the directional flavour without the scissor.
+// still reads through: the directional flavour without the scissor. (The
+// crouch-flash later moved to the GROUND — ADR 0083's wind-up — so the
+// airborne arc enters at the kick; see ASCENT_CLIP_P0.)
 //
 // This also retires the old leg pump concern at its root: the pump was the
 // apex HANDOFF (clip legs → procedural curve → fall refold, three reversals).
@@ -318,9 +335,15 @@ function applyAir(t: Angles, c: PoseClipCtx): void {
     }
   }
   // The arm temper, every air frame regardless of clip weight — see ARM_SOFTEN.
-  for (const bone of ['armL', 'armR'] as const) {
-    const e = t[bone]
-    if (e?.x !== undefined) e.x = e.x * (1 - ARM_SOFTEN) + ARM_AIR_X * ARM_SOFTEN
+  for (const side of ['L', 'R'] as const) {
+    const arm = t[`arm${side}`]
+    if (arm?.x !== undefined) {
+      arm.x = arm.x * (1 - ARM_SOFTEN) + ARM_AIR_X * ARM_SOFTEN
+      const zOut = side === 'L' ? -ARM_AIR_Z : ARM_AIR_Z
+      arm.z = (arm.z ?? 0) * (1 - ARM_SOFTEN) + zOut * ARM_SOFTEN
+    }
+    const fore = t[`foreArm${side}`]
+    if (fore?.x !== undefined) fore.x = fore.x * (1 - ARM_SOFTEN) + FOREARM_AIR_X * ARM_SOFTEN
   }
 }
 

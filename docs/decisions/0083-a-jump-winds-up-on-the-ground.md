@@ -88,3 +88,28 @@ run → dip → kick → tuck → reach → land.
 
 **Not watched: the 67 ms in a real hand.** The wind is input latency on every
 jump, chosen deliberately; if it reads laggy the knob is one number.
+
+
+---
+
+## Addendum (2026-08-31) — the arms went to the clips' own numbers
+
+The −0.35 temper target above was superseded the same day, and by measurement
+rather than taste. Asked for arms "more bent, in front, more spread", the
+baked table was probed for what the AUTHORED hold actually does:
+`jumpLoop@0.3` puts the arms at x ≈ 0 (neither behind nor forward), spread to
+z −1.24/+1.31, with elbows bent 0.34/0.61 — the balancing spread, and the
+opposite of the procedural throw's x −1.35 / z ∓0.12 diver's sweep.
+
+Playing clip arms directly stays banned (the four-reversal flap). The measured
+hold is encoded as temper CONSTANTS instead — `ARM_AIR_X` −0.05, `ARM_AIR_Z`
+±1.05, `FOREARM_AIR_X` 0.5, at the same 0.65 fraction across all three
+channels — so the procedural curve still owns the motion and the clip owns the
+destination. Monotone-toward-a-constant, so the no-flap guarantee survives.
+
+The forearm temper took the dive probe's private bone
+(`site/test/pawn-landing.test.ts` read the dive as forearm influence). The
+probe now reads the authority DELTA from the vy −6 baseline: the temper and
+the dive compose multiplicatively, so the delta is (1−k)·d — still exactly
+proportional to the dive's weight × brace, and the ratio tests cancel the
+(1−k) verbatim.
