@@ -241,6 +241,44 @@ const FLY_ARM_BACK = 0.22
 const FLY_CLIMB = 0.3
 const FLY_CLIMB_REF = 6
 
+// ── AND WHAT THE MACHINE IS DOING TO YOU (ADR 0081) ────────────────────────
+/**
+ * Everything above is driven by VELOCITY, and velocity is the wrong question
+ * for a jetpack.
+ *
+ * At cruise every driver above is constant — same speed, same vy — so the pose
+ * is frozen exactly while the pack is working hardest. What a viewer reads as
+ * weight is not how fast a body is going, it is what is being DONE to it: the
+ * yank when thrust lights, the float when it cuts, the shove of a hard turn.
+ * That is acceleration, and `PoseClipCtx` now carries the rig's own eased,
+ * clamped felt version of both axes.
+ *
+ * THE RULE IS INERTIA: a limb LAGS the body it hangs off. Lifted hard, the
+ * arms and legs trail further below and behind; on a cut they float up ahead
+ * of it. That is the whole trick, and it is why these signs are opposite to
+ * the lean above — a lean is where you are going, a lag is where your limbs
+ * have not got to yet.
+ *
+ * Small numbers on purpose. This is the layer that reads as physical, and it
+ * reads best when you cannot see it doing anything — a pose that visibly
+ * pumps on every throttle blip is worse than a stiff one.
+ */
+/** m/s² at which the lift response is full. GRAVITY is 13 and a thruster nets
+ *  ~9 over it, so a takeoff saturates this and a mid-flight correction does
+ *  not — which is the split we want. */
+const ACC_REF = 10
+/** Limb lag under lift (rad at `ACC_REF`). Legs carry more than arms: they are
+ *  heavier and hang from a joint with less to hold them. */
+const ACC_LEG = 0.3
+const ACC_ARM = 0.18
+/** The torso's own share — a body being lifted from a pack on its BACK pitches
+ *  a little face-down, because that is where the push is. */
+const ACC_CHEST = 0.12
+/** Horizontal surge tips the body further than its steady lean does. Half the
+ *  vertical figures: a jetpack's horizontal authority is a third of its lift
+ *  (`THRUST_STEER` against `THRUST_UP`), so the felt shove is smaller too. */
+const ACC_SURGE = 0.14
+
 /** A clock-driven stance, looped. Stances have no stride to lock to, so they
  *  ride wall time — and unlike the zombie's idle this needs no per-body offset:
  *  a pawn is one body, not a crowd that would breathe in lockstep. */
@@ -275,6 +313,21 @@ export function applyHoverClip(t: Angles, c: PoseClipCtx): void {
   for (const side of ['L', 'R'] as const) {
     tip(`thigh${side}`, -FLY_LEG_TRAIL * fly)
     tip(`arm${side}`, -FLY_ARM_BACK * fly)
+  }
+  // …and the inertia layer on top. `free`-scaled like everything else here, so
+  // a flier with a gun keeps the framework's mount rather than having its
+  // muzzle pumped by a throttle blip.
+  const lift = free * Math.max(-1, Math.min(1, c.accelY / ACC_REF))
+  const surge = free * Math.max(-1, Math.min(1, c.accel / ACC_REF))
+  if (lift > -0.01 && lift < 0.01 && surge > -0.01 && surge < 0.01) return
+  tip('chest', -ACC_CHEST * lift - ACC_SURGE * surge)
+  for (const side of ['L', 'R'] as const) {
+    // POSITIVE under lift: hanging bones take backward negative (see
+    // FLY_LEG_TRAIL), so the limbs lagging BEHIND a body being pulled up is
+    // the other direction — they swing back under it, and float forward when
+    // the thrust cuts and `lift` goes negative.
+    tip(`thigh${side}`, -ACC_LEG * lift)
+    tip(`arm${side}`, -ACC_ARM * lift)
   }
 }
 

@@ -12,7 +12,7 @@ const ctx = (swing = 0, stance = 0): PoseClipCtx =>
   ({
     phase: 0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, wield: 1,
     stagger: 0, reload: 0, reloadT: 0, swing, swingT: 0, melee: 1, stance,
-    groundDist: 0, mode: 'ground', vy: 0, landT: 0, landSev: 0, id: 1,
+    groundDist: 0, mode: 'ground', vy: 0, accel: 0, accelY: 0, landT: 0, landSev: 0, id: 1,
   }) as PoseClipCtx
 
 describe('lead-arm trim after IK', () => {

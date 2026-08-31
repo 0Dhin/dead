@@ -25,7 +25,7 @@ const angles = (): Angles => ({})
 const ctx = (o: Partial<PoseClipCtx> = {}): PoseClipCtx => ({
   phase: 1.0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, stagger: 0, wield: 0, groundDist: 1,
   reload: 0, reloadT: 99, swing: 0, swingT: 99, melee: 0, stance: 0,
-  mode: 'ground', vy: 0, landT: 99, landSev: 0, id: 3, ...o,
+  mode: 'ground', vy: 0, accel: 0, accelY: 0, landT: 99, landSev: 0, id: 3, ...o,
 })
 
 /**
@@ -236,5 +236,61 @@ describe('the hover, and what a hover in motion does about the motion', () => {
     pawnPoseClip.apply(free, ctx({ mode: 'hover', speed: 8 }))
     expect(Math.abs(half.chest!.x!)).toBeLessThan(Math.abs(free.chest!.x!))
     expect(Math.abs(half.chest!.x!)).toBeGreaterThan(0)
+  })
+})
+
+describe('the hover reacts to what the machine is doing (ADR 0081)', () => {
+  /**
+   * Velocity says how fast you are going; acceleration says what is being DONE
+   * to you. At cruise every velocity driver is constant, so a velocity-only
+   * hover is frozen exactly while the pack is working hardest.
+   */
+  const hover = (o: Partial<PoseClipCtx> = {}): Angles => {
+    const t = angles()
+    pawnPoseClip.apply(t, ctx({ mode: 'hover', speed: 6, ...o }))
+    return t
+  }
+
+  it('is UNCHANGED when nothing is accelerating', () => {
+    // The guarantee that lets this layer exist at all: a steady hover poses
+    // exactly as it did before ADR 0081, so nothing that was tuned by eye
+    // moved underneath it.
+    const still = hover({ accelY: 0, accel: 0 })
+    const named = hover()
+    for (const bone of Object.keys(still)) {
+      expect(named[bone]?.x ?? 0, `${bone} moved with no acceleration`).toBeCloseTo(still[bone]?.x ?? 0, 6)
+    }
+  })
+
+  it('lags the limbs behind a body being LIFTED', () => {
+    // Inertia: a limb hangs behind the body it is attached to. Thrust lights,
+    // the torso goes up first, the legs and arms follow.
+    const idle = hover({ accelY: 0 })
+    const lifting = hover({ accelY: 10 })
+    expect(lifting.thighL!.x!, 'the legs did not lag the lift').toBeLessThan(idle.thighL!.x!)
+    expect(lifting.armL!.x!, 'the arms did not lag the lift').toBeLessThan(idle.armL!.x!)
+  })
+
+  it('…and floats them the other way when the thrust CUTS', () => {
+    // The sign has to invert, or the pose reads the same going up and coming
+    // down — which is the defect this whole layer is here to fix.
+    const idle = hover({ accelY: 0 })
+    const cutting = hover({ accelY: -10 })
+    expect(cutting.thighL!.x!, 'the legs did not float on a cut').toBeGreaterThan(idle.thighL!.x!)
+    expect(cutting.armL!.x!, 'the arms did not float on a cut').toBeGreaterThan(idle.armL!.x!)
+  })
+
+  it('tips the chest into a horizontal surge', () => {
+    const steady = hover({ accel: 0 })
+    const surging = hover({ accel: 10 })
+    expect(surging.chest!.x!, 'a surge did not tip the body').toBeLessThan(steady.chest!.x!)
+  })
+
+  it('stays out of a wielder’s chest, like every other hover layer', () => {
+    // A held weapon is seated in the chest (ADR 0024), so an acceleration that
+    // swung it would pump the muzzle on every throttle blip. `free` gates the
+    // whole hover layer and must gate this too.
+    const armed = hover({ wield: 1, accelY: 10, accel: 10 })
+    expect(Object.keys(armed).length, 'the hover posed a wielder').toBe(0)
   })
 })

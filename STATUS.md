@@ -5,7 +5,39 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-31 (latest, branch `dhin`).** **I LOOKED AT THE FIRE, AND FOUND TWO
+**2026-08-31 (latest, branch `dhin`).** **THE HOVER FEELS THE MACHINE**
+([ADR 0081](docs/decisions/0081-velocity-says-how-fast-acceleration-says-what-is-being-done-to-you.md)).
+
+The hover's flight response was driven entirely by VELOCITY — `speed` and `vy`
+— which is frozen at cruise, and carries no pose change at all through the two
+moments a jetpack is most physical: thrust lighting and thrust cutting. Both
+are pure acceleration at constant velocity through the instant.
+
+`RigInst.accel` (eased, clamped felt acceleration) has existed for years and
+was horizontal-only and invisible to content. `accelY` is its twin — same
+clamp, same ease, sharing the landing detector's `prevVy` rather than copying
+it — and `PoseClipCtx` now carries both. The hover spends them as INERTIA: a
+limb lags the body it hangs off, so under lift the arms and legs trail further
+behind and on a cut they float up ahead. Signs opposite to the velocity lean
+above it, which is the easy mistake, so the test asserts both directions.
+
+At zero acceleration it contributes nothing and the test pins that — a steady
+hover poses exactly as before, so none of the by-eye tuning underneath moved.
+Goldens unmoved (the stage's fixture pawn has no `poseClip`).
+
+**Measured live rather than reasoned:** dropping the pawn nine metres in the
+running game swings `accelY` 0 → −14 m/s² and back, against `ACC_REF` 10 and a
+clamp of 40 — the signal reaches the pose layer and saturates where designed.
+**Not verified: how it looks in flight.** The amount is a first pass.
+
+Two richer options deferred with reasons in the ADR: spring-damped secondary
+motion (wants per-bone state on the golden-pinned path), and the active ragdoll
+(rejected on NETCODE, not looks — ADR 0032 trims the doll off the wire when
+unread, so a slack arm in flight would put it back on for the whole flight).
+
+---
+
+**2026-08-31 (earlier, branch `dhin`).** **I LOOKED AT THE FIRE, AND FOUND TWO
 BUGS NO TEST COULD** (ADR 0080's addendum).
 
 Four rounds of visual fixes had been shipped on reasoning. Running the game —

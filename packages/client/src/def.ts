@@ -447,6 +447,23 @@ export interface PoseClipCtx {
    * recovery into the next jump), and an air clip must not play while `hover`
    * (the hover owns its own pose and is also off the ground).
    */
+  /**
+   * FELT ACCELERATION, m/s² — horizontal (signed, along travel) and vertical.
+   * Both eased and clamped by the rig, so they are a momentum SENSE rather
+   * than a raw derivative that would jerk on a snapshot cadence.
+   *
+   * Velocity says how fast you are going; acceleration says what is being
+   * DONE to you, and that is the difference between a pose that is correct
+   * and one that reads as physical. A jetpack is the sharp case: at cruise
+   * every velocity driver is constant, so a velocity-only pose is frozen
+   * exactly while the machine is working hardest (ADR 0081).
+   *
+   * Limbs LAG a body that is being accelerated — under lift they hang further
+   * behind it, on a cut they float up — which is the whole of what a viewer
+   * reads as weight.
+   */
+  accel: number
+  accelY: number
   mode: 'ground' | 'air' | 'hover' | 'fall'
   /**
    * Vertical velocity, m/s — the AIRBORNE driver from the recipe. A fall can

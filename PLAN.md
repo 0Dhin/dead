@@ -484,6 +484,20 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       ([ADR 0080](docs/decisions/0080-a-flame-is-a-tongue-not-a-disc.md)'s
       addendum has the loop). An FX bench — one emitter, one background, a
       mood switch and a colour readout — is the fix for the whole class.
+- [ ] **Fly the inertia layer.** ADR 0081 gives the hover a felt-acceleration
+      response (limbs lag a lift, float a cut). The SIGNAL is measured live and
+      the response is unit-tested both directions; the AMOUNT is a first pass.
+      `ACC_LEG`/`ACC_ARM`/`ACC_CHEST`/`ACC_SURGE` in `gait-clips.view.ts`.
+- [ ] **Secondary motion: spring-damped limbs.** The natural next step past
+      ADR 0081 — limbs that overshoot and settle rather than tracking
+      acceleration instantly. Wants per-bone spring state in the rig, which is
+      the golden-pinned path, so it has to prove identity at rest first.
+- [ ] **Physical limbs in flight, IF the netcode ever allows it.** The active
+      ragdoll already blends drawn bones toward physical parts by `1 − tone`,
+      so dropping arm tone in flight would make them genuinely drag. Rejected
+      in ADR 0081 on BANDWIDTH, not looks: ADR 0032 trims the doll off the wire
+      when unread, and a permanently slack arm would put it back for the whole
+      flight. Revisit with the trim decision, not on its own.
 - [ ] **Look at the re-tuned flame.** ADR 0080's addendum fixed two bugs found
       by looking (square particles, a ramp entirely above the bloom threshold)
       and re-tuned spread/turbulence/opacity/stretch on top. The BUGS are

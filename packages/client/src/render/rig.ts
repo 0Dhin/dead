@@ -273,6 +273,7 @@ const poseClipCtx = (
   swing: inst.swingBlend, swingT: inst.swingT, melee: inst.meleeBlend, stance: inst.meleeStance,
   groundDist: inst.groundDist,
   mode: hovering ? 'hover' : falling ? 'fall' : airborne ? 'air' : 'ground', vy,
+  accel: inst.accel, accelY: inst.accelY,
   landT: inst.land.clock, landSev: inst.land.sev, id,
 })
 
@@ -1506,6 +1507,20 @@ export class RigRenderer {
     const felt = Math.max(-VEL_ACCEL_CLAMP, Math.min(VEL_ACCEL_CLAMP, rawAccel))
     inst.prevSpeed = speed
     inst.accel = ease(inst.accel, felt, dt, ACCEL_EASE)
+    // The vertical twin (ADR 0081). `accel` above is the change in HORIZONTAL
+    // speed and says nothing about a thruster — the whole event is on the
+    // other axis. Same clamp and the same ease, so a pose reading both gets
+    // one coherent momentum sense rather than two differently-tuned ones.
+    // `prevVy` is the landing detector's and is written at the END of the
+    // frame, so it still holds LAST frame's value here — shared rather than
+    // copied, and read-only from this line.
+    const rawAccelY = dt > 0 ? (vy - inst.prevVy) / dt : 0
+    inst.accelY = ease(
+      inst.accelY,
+      Math.max(-VEL_ACCEL_CLAMP, Math.min(VEL_ACCEL_CLAMP, rawAccelY)),
+      dt,
+      ACCEL_EASE,
+    )
     if (-inst.accel > SETTLE_DECEL) inst.settle = 1
     inst.settle = Math.max(0, inst.settle - dt / SETTLE_TIME)
     // Crouch weight from the replicated intent — grounded stances only; a

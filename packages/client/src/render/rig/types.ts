@@ -490,6 +490,13 @@ export interface RigInst {
   prevSpeed: number
   accel: number
   settle: number
+  /** …and the VERTICAL twin, for a body being held up by something (ADR 0081).
+   *  `accel` is the change in HORIZONTAL speed, which says nothing about a
+   *  thruster: the whole event is on the other axis. Same ease and the same
+   *  clamp, so the two read as one momentum sense. Its "last frame" is
+   *  `prevVy` above — the landing detector's, deliberately shared rather than
+   *  a second copy of the same number. */
+  accelY: number
   idleBreak: IdleBreakState
   /** Which hip the idle's weight is on: +1 the body's right, −1 its left, 0
    *  while it is not standing. A transfer is what frees the other foot to
@@ -555,7 +562,7 @@ export function mkRigInst(
     wallrun: { blend: 0, left: false, point: new THREE.Vector3(), normal: new THREE.Vector3(1, 0, 0) },
     vaultT: 0,
     reach: { blend: 0, hit: false, x: 0, y: 0, z: 0 },
-    crouch: 0, stagger: 0, prevSpeed: 0, accel: 0, settle: 0,
+    crouch: 0, stagger: 0, prevSpeed: 0, accel: 0, settle: 0, accelY: 0,
     idleBreak: { next: 5, t: -1, kind: 0 }, stance: 0,
     action: { seen: ent.animActionSeq, id: AnimAction.NONE, t: -1 },
     hiddenPartIds,
