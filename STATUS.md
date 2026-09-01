@@ -5,7 +5,32 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-31 (latest, branch `dhin`).** **THE AIR IS ONE VOLUME, AND THE
+**2026-09-01 (latest, branch `dhin`).** **THE MOODS SURVIVE THE NEW AIR.**
+
+The froxel volume's owed live judging happened, mood by mood, and every
+bright or low-sun look — dawn, dusk, golden hour, blood moon, neon — had
+washed back into exactly the soups `mood.view.ts` records fixing once
+already: `keyI · godRays` was authored against the screen march's
+peak-extracting `GODRAY_SHAPE`, and the froxel answers the same dial
+linearly over the whole sunward frame. The fix is a MAPPING, not a retune:
+the froxel compresses the dial above the shipped night's product
+(`KEY_DIAL_ANCHOR`/`KEY_DIAL_GAMMA`, froxel.view.ts) — the night is
+untouched, dusk's 2.0 lands at ~0.7 — and the dials keep meaning what they
+say on the MEDIUM tier's shaped march.
+
+Two art-direction bugs found the same sitting, both post, both live-diffed
+(`ao`/`localContrast` toggled one at a time, PNG scanlines compared): the
+"black outline on everything" was the local-contrast unsharp's ±100% ratio
+clamps printing a doubled line along every silhouette (now ±~25%,
+`LC_RATIO_*`), and GTAO — multiplied over LIT colour by design — coating
+whole boxy bodies in a grey film with a silhouette fringe (now through
+`AO_LIFT` γ 0.5: deep creases keep their grit, the coat goes). NOON retuned
+grey-not-white — the horizon is the fog's colour, and glare is not bleak.
+Ashfall and blackout needed nothing. All twelve looks judged live at HIGH;
+still owed: a full cycle watched TURNING (stops were judged pinned), and
+the entry below's phase-2 veil + DoF-in-play items.
+
+**2026-08-31 (branch `dhin`).** **THE AIR IS ONE VOLUME, AND THE
 LENS GATHERS** ([ADR 0084](docs/decisions/0084-the-air-is-one-volume.md),
 [docs/froxel-fog.md](docs/froxel-fog.md), [docs/gather-dof.md](docs/gather-dof.md)).
 
@@ -55,9 +80,10 @@ gather gates on genuinely-near taps.
 
 **Owed to eyes (yours):** the phase-2 read — in-range fog now veils along the
 REAL path, so walls above the mist carry the low fog their sight-lines cross
-(deliberate, and different from the tuned night); dusk is brighter and
-hazier than the legacy dusk (the honest shadow gate plus real ambient — judge
-it); whether the DoF blur reads as a lens IN PLAY (verified via a forced-
+(deliberate, and different from the tuned night); ~~dusk is brighter and
+hazier — judge it~~ (judged 2026-09-01, entry above: too bright everywhere,
+fixed by the dial mapping); whether the DoF blur reads as a lens IN PLAY
+(verified via a forced-
 bokeh probe and stills, not by aiming); and zombies no longer cutting shafts
 out of headlight beams (spot shadows are the known froxel gap — ADR 0084
 names the follow-up). GPU costs need re-taking: the adapter came back

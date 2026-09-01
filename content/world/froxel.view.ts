@@ -133,6 +133,28 @@ const REST_ANISOTROPY = 0.45
 const KEY_GAIN = 0.35
 const SPOT_GAIN = 1.4
 /**
+ * The key dial (`keyI · godRays`), COMPRESSED into this volume's own response.
+ *
+ * The moods' `godRays` numbers were raised for `GODRAY_SHAPE`'s power curve
+ * (mood.view.ts: "THE NUMBERS WENT UP when GODRAY_SHAPE arrived") — a curve
+ * that throws away the ambient middle, so a big dial bought back the peaks.
+ * This volume answers LINEARLY, over the whole sunward frame; fed the same
+ * numbers it painted dusk, golden hour and the blood moon into one capped
+ * sheet with the buildings dissolved inside it (seen live, 2026-09-01 —
+ * the exact washouts the mood file's own comments record fixing once
+ * already, resurrected by the machinery changing under the numbers).
+ *
+ * So the dial is mapped, not obeyed: identity up to the shipped night's
+ * product (`keyI 0.5 · godRays 0.5` — the value KEY_GAIN was tuned against,
+ * which is why the anchor is these numbers and not taste), square-root
+ * above it. Dusk's 2.0 lands at ~0.7: still four notches over night, no
+ * longer eight. The MEDIUM tier's screen march keeps its shape curve and
+ * reads the dial raw — one authored number, each machine mapping it into
+ * the response it actually has.
+ */
+const KEY_DIAL_ANCHOR = 0.25
+const KEY_DIAL_GAMMA = 0.5
+/**
  * The ceiling on what the whole volume may ADD to a pixel, in linear light —
  * `GODRAY_MAX`'s job carried forward (docs/froxel-fog.md §4): dusk drives the
  * key hard through thick air, and without a cap the sunward half of the frame
@@ -592,7 +614,9 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
     mistAerial,
     windPhase,
     setKey(lightHex: number, amount: number): void {
-      keyColor.value.setHex(lightHex).multiplyScalar(Math.max(0, amount))
+      const a = Math.max(0, amount)
+      const eff = a <= KEY_DIAL_ANCHOR ? a : KEY_DIAL_ANCHOR * Math.pow(a / KEY_DIAL_ANCHOR, KEY_DIAL_GAMMA)
+      keyColor.value.setHex(lightHex).multiplyScalar(eff)
     },
     setSun(dir: THREE.Vector3): void {
       sunDir.value.copy(dir)

@@ -249,6 +249,12 @@ export interface Look {
    * wanted the same amount of VISIBLE light has to ask for more of it. What
    * comes back is not the old haze at a higher number — it is the peaks, which
    * is the whole point of having curved it.
+   *
+   * THE FROXEL VOLUME DOES NOT READ THIS RAW. It answers linearly where the
+   * screen march answers through that curve, so it compresses `keyI · godRays`
+   * above the shipped night's product before scattering it (`KEY_DIAL_ANCHOR`
+   * in froxel.view.ts — the note there has the washout this closed). Author
+   * the dial against the MEDIUM tier's shaped response; the froxel maps it.
    */
   godRays: number
   /**
@@ -845,11 +851,17 @@ const MORNING = look({
  * survives being lit.
  */
 const NOON = look({
-  zenith: 0x51749f, sky: 0x7f9cbc, horizon: 0xc6d2da, ground: 0x2b3138,
-  cloudCover: 0.62, cloudTint: 0xdfe6ec, windSpeed: 1.1,
-  elevation: 66, azimuth: 0, light: 0xf2f4f6, keyI: 2.2, fillI: 1.05,
+  // The horizon is GREY, not white — it is the fog's colour, and at 0xc6d2da
+  // the far field was a sheet of glare the horde dissolved into instead of a
+  // fog it advanced out of (seen live, 2026-09-01). Bleak means the distance
+  // is a wall of weather, not a wall of light. The mist is a notch thicker
+  // for the same reason: at 0.004 the day had no fog at all, and the horde
+  // walking out of nothing is this game's one non-negotiable image.
+  zenith: 0x4d6d94, sky: 0x7593b1, horizon: 0xa7b2ba, ground: 0x2b3138,
+  cloudCover: 0.72, cloudTint: 0xd6dde2, windSpeed: 1.1,
+  elevation: 66, azimuth: 0, light: 0xf2f4f6, keyI: 2.2, fillI: 0.98,
   sunDisc: 0.55, moonDisc: 0, moonHuge: 0, stars: 0,
-  mistDensity: 0.004, mistHeight: 2.4, mistAerial: 0.002, shafts: 0.35,
+  mistDensity: 0.0055, mistHeight: 2.6, mistAerial: 0.0024, shafts: 0.35,
   dustDim: 0x666c74, dustLit: 0xe4e9ee,
   saturation: 0.82, vignette: 0.24, localContrast: 0.28, grainScale: 0.7, exposure: 0.95,
   // Flat and directionless on purpose: even banks, almost no inscattering, and

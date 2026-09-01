@@ -123,7 +123,11 @@ The checklist to hold the build against, in rough order of visible payoff:
   without a visible boundary at 64 m.
 - **The mood owns everything a mood can see.** Density, height, banks,
   anisotropy, ambient scatter, key gain (`godRays` keeps its meaning as the
-  key-scatter strength). Nine stops must each land — `deadlight` proves fog,
+  key-scatter strength — through a mapping: the dial was authored against
+  `GODRAY_SHAPE`'s peak-extraction, so the froxel compresses it above the
+  shipped night's product before scattering it, `KEY_DIAL_ANCHOR` in
+  `froxel.view.ts`; obeyed raw it painted every low sun into a capped sheet,
+  judged live 2026-09-01). Nine stops must each land — `deadlight` proves fog,
   `goldenhour` proves shafts, `blackout` proves the floor, `neon` proves that
   local lights carry a whole look.
 

@@ -274,10 +274,18 @@ const GRAIN_DARK_NONE = 0.55
 //     for everything lens-like before anything computes on it.
 const LC_RADIUS_PX = 2.5 // the neighbourhood, in pixels — small = detail, large = haloing
 const LC_STRENGTH = 0.35
-/** Clamp on the ratio, so a hard edge (a headlight against black) cannot
- *  produce the white halo that gives cheap sharpening away. */
-const LC_RATIO_MIN = 0.5
-const LC_RATIO_MAX = 2
+/**
+ * Clamp on the ratio — and the clamp IS the difference between grit and an
+ * outline. At 0.5…2 a silhouette against bright fog swung a full stop each
+ * way, which printed a dark/bright doubled line along every building edge
+ * and every body — read live as "everything has a black outline", worst on
+ * the bright looks, and exactly the thing BotW's clean silhouettes never do.
+ * ±~25% keeps the unsharp working INSIDE surfaces (film grit is a texture
+ * claim) while an object boundary — the one place centre and neighbourhood
+ * genuinely disagree — saturates before it becomes a drawn line.
+ */
+const LC_RATIO_MIN = 0.78
+const LC_RATIO_MAX = 1.28
 /** Guard for the divide where both terms are ~0 (most of this frame). */
 const LC_EPS = 0.004
 
@@ -345,6 +353,18 @@ const FSR_SHARPNESS = 0.35
 //     not an option: measured, full res drops the frame to 71-240 ms (ADR 0044),
 //     so this is the setting, not a compromise to revisit.
 const AO_RESOLUTION_SCALE = 0.5
+/**
+ * Occlusion through a sub-1 power before it multiplies the frame. This pass
+ * lands on the LIT colour, not the ambient term (the MRT note below), so
+ * GTAO's estimate on thin boxy limbs — which reads whole bodies as half
+ * enclosed — was coating every character in a grey film with a dark fringe
+ * at the silhouette (seen live at noon, 2026-09-01; the diff against
+ * `ao` off shows the coat covering the entire body, not the creases).
+ * A gamma keeps the deep creases — the grit AO is here for — while the
+ * broad shallow estimate that makes the coat fades toward clean: 0.9 → 0.95,
+ * 0.5 → 0.71. BotW-side of the trade, deliberately.
+ */
+const AO_LIFT = 0.5
 /**
  * …and AO IS RETIRED WHERE ITS OWN ESTIMATE STOPS BEING VALID.
  *
@@ -833,7 +853,11 @@ export function applyPost(
     const distance = asFloat(scenePass.getViewZNode()).negate()
     const texels = asFloat(u.aoResolve.div(distance.max(0.01)))
     const occlusion = asFloat(
-      mix(float(1), asFloat(aoPass.getTextureNode().r), texels.smoothstep(AO_TEXELS_MIN, AO_TEXELS_OK)),
+      mix(
+        float(1),
+        asFloat(aoPass.getTextureNode().r).pow(AO_LIFT),
+        texels.smoothstep(AO_TEXELS_MIN, AO_TEXELS_OK),
+      ),
     )
     color = asVec4(color.mul(vec4(vec3(occlusion), 1)))
   }
