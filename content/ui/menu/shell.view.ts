@@ -47,6 +47,7 @@ import { menuButtonBox } from '../layout/hud.view'
 import { label, name, railFill, row as rowChrome, rule, sectionHead, title, value } from '../paint/chrome.view'
 import { drawClipped, outline } from '@schizo/ui'
 import { font } from '../tokens.view'
+import { playUi } from '../sfx.view'
 
 /**
  * Rows a wheel notch moves.
@@ -219,6 +220,9 @@ export class MenuShell {
       document.exitPointerLock?.()
       this.focusId = null
       this.bump()
+      playUi('open')
+    } else {
+      playUi('no')
     }
   }
 
@@ -325,13 +329,16 @@ export class MenuShell {
    * neither of those put the player on the bar in the first place.
    */
   private selectTab(index: number, keepFocus = false): void {
-    this.tab = Math.max(0, Math.min(this.tabs.length - 1, index))
+    const next = Math.max(0, Math.min(this.tabs.length - 1, index))
+    const moved = next !== this.tab
+    this.tab = next
     this.setRail(0)
     this.railOffset = 0
     this.focusId = keepFocus ? focusIdOf('tab', this.tab) : null
     this.focusRect = null
     this.nav.reset()
     this.bump()
+    if (moved) playUi('nav')
   }
 
   private navigate(dir: Dir): void {
@@ -345,6 +352,7 @@ export class MenuShell {
       const r = this.rows[this.rowOffset + here.index]
       if (r?.kind === 'control' && this.adjust(r.control, dir === 'right' ? 1 : -1)) {
         this.bump()
+        playUi('nav')
         return
       }
     }
@@ -363,7 +371,10 @@ export class MenuShell {
           : here?.kind === 'rail'
             ? this.scrollList(dir, here.index, this.railCount, this.activeTab.rail.length, 'rail')
             : false
-      if (scrolled) return
+      if (scrolled) {
+        playUi('nav')
+        return
+      }
     }
     // `entryFocus`, not `g.first()`: the latter is the top-left node and that
     // is always a tab, so the first press on a fresh screen used to jump up
@@ -388,6 +399,7 @@ export class MenuShell {
         this.selectSub(to.index)
       }
       this.bump()
+      playUi('nav')
     }
   }
 
@@ -556,6 +568,7 @@ export class MenuShell {
       // and the first row of a category is often exactly that.
       this.enterRows = true
       this.bump()
+      playUi('ok')
       return
     }
     const r = this.rows[this.rowOffset + at.index]
@@ -563,17 +576,21 @@ export class MenuShell {
     if (r.kind === 'action') {
       r.run()
       this.bump()
+      playUi('ok')
       return
     }
     if (r.kind !== 'control') return
     if (r.control.kind === 'toggle') {
       r.control.set(!r.control.get())
       this.bump()
+      playUi('ok')
     } else if (r.control.kind === 'choice') {
       this.adjust(r.control, 1)
       this.bump()
+      playUi('ok')
     } else if (r.control.kind === 'rebind') {
       this.startCapture(r.control.action, r.control.device)
+      playUi('ok')
     }
   }
 
@@ -646,7 +663,10 @@ export class MenuShell {
     // every frame while it counts down is the one place this UI does that, and
     // it is worth it: a screen that says "press any key" with no way out and no
     // sign of time passing is indistinguishable from a freeze.
-    if (this.padCapture.expired) this.stopCapture()
+    if (this.padCapture.expired) {
+      playUi('no')
+      this.stopCapture()
+    }
     else this.bump()
   }
 
@@ -663,6 +683,9 @@ export class MenuShell {
       // them staring at a row that ignored them.
       const clash = this.map.bindings.conflicts(action, b, this.map.all)
       this.conflict = clash.length > 0 ? { action, with: clash.map((c) => c.label) } : null
+      if (this.conflict) playUi('no')
+    } else {
+      playUi('no')
     }
     this.stopCapture()
   }
@@ -984,9 +1007,11 @@ export class MenuShell {
         this.focusRect = g.node(id)?.rect ?? null
         const at = parseFocus(id)
         if (at?.kind === 'tab') this.selectTab(at.index)
-        else if (at?.kind === 'sub') this.selectSub(at.index)
-        else if (at?.kind === 'row' && (this.setSliderAt(at.index, hit.x) || this.setChoiceAt(at.index, hit.x))) {
-          // handled: a slider takes the click POSITION, not a step
+        else if (at?.kind === 'sub') {
+          this.selectSub(at.index)
+          playUi('nav')
+        } else if (at?.kind === 'row' && (this.setSliderAt(at.index, hit.x) || this.setChoiceAt(at.index, hit.x))) {
+          playUi('ok')
         } else this.activate()
         this.bump()
       }
