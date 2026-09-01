@@ -65,6 +65,7 @@ rule as the avatar row. Fill this in before the repo is public.
 | `content/world/wavestart.mp3` | Wave-2+ start stinger |
 | `content/creatures/zombie/*.mp3` | Zombie attack / hurt / death / groan pool |
 | `content/weapons/combat-pistol/SFXshoot.mp3` / `SFXreload.mp3` | Combat pistol fire + reload (`content/weapons/combat-pistol/view.ts`) |
+| `content/ui/menu-open.mp3` / `menu-navigate.mp3` / `arcade-ui-6.mp3` / `action-negative-19.mp3` / `achievement-badge-pop-.mp3` | The UI one-shots — open, navigate, confirm, cancel, buff pop. Wired 2026-08-30 through `content/ui/sfx.view.ts`, which plays them on plain `HTMLAudioElement`s rather than the world's positional pool: a menu is not in the scene |
 
 ## Committed but unreferenced
 

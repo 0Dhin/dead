@@ -291,8 +291,7 @@ claim, server-side script and BODY STREAM in one test, on an entity that
 existed for nothing else — until the 2026-09-01 level cleanup deleted the
 wisp along with it. Nothing now walks the lane end to end on its own
 account; PLAN carries putting a purpose-built one back.
-Also `site/test/net-latency.test.ts`
-`site/test/net-latency.test.ts` (the real stack over a lag pipe at 0–200 ms
+Also `site/test/net-latency.test.ts` (the real stack over a lag pipe at 0–200 ms
 RTT ± jitter, plus the playout-outrans-run-ahead pin),
 `site/test/close-quarters.test.ts` (two LIVE-def pawns metres apart, both
 moving, over the pipe with TCP-shaped loss — the production-default
@@ -310,6 +309,15 @@ a led replica tracks closer without yanks),
 `site/test/corpse-remote.test.ts` (ADR 0040: DEAD reaches the watcher, the
 derived dissolve runs on frozen script state), and the engine's
 `determinism.test.ts` + `replay.test.ts` canary.
+
+**The measured ceilings, so nobody re-derives them** (taken 2026-08-19, the
+last live session before the park): the input lane is clean to **280 ms RTT**
+and gone by 340 (`NET_SWEEP=1`) — under 280, the predictor is not what is
+wrong. The state lane is **entirely player dolls**; the world at rest costs
+nothing. The hub is **not** the constraint: 1.23 ms/tick at six players with
+the contact lane on, ~7 % of budget. And **a deploy ends every live match** —
+the DO has no persistence, so pushing to `main` during a session drops
+everyone into a fresh world.
 
 Diagnostics that ship: the dev panel (backtick — ping, run-ahead, playout,
 corrections, and since v10 the hub's live op margin), `?smoothdebug` (clock jumps, error banks), the `[jitter]`

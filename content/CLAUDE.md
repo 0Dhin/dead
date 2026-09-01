@@ -30,3 +30,11 @@ Multiplayer needs nothing from you — the entity picks a lane by its def
 shape (docs/netcode.md). If a thing seems to need an engine change, stop:
 that's a framework-altitude decision (see ../CLAUDE.md, "The altitude
 rule").
+
+**Look at what you made — `npm run dev`, then `/studio/`** (docs/studio.md).
+Two of the four tools are for exactly this work and neither needs you to play
+the game to reach the thing you are judging: `/studio/model/?def=<yours>` puts
+ONE def on a bench with its colliders, sockets and bones, and answers
+`studio.facts()` / `studio.checks()` about it; `/studio/world/` places it on
+the real map and writes `content/world/layout.ts` back. A new thing that has
+never been on the bench is a thing whose proportions nobody has checked.

@@ -15,6 +15,17 @@ rigs — [`docs/animation.md`](../../../../docs/animation.md) (the derived-state
 animation decision is *schizo* ADR 0001, in the ancestor repo — the numbers in
 this file's citations are ancestors' unless said otherwise).
 
+**Nothing in this folder should be judged by reading it.** `npm run dev`, then
+`/studio/anim/?scenario=<name>&t=<tick>` — the SAME `buildStage` the goldens
+digest, so the frame you are looking at is the frame they pin, and seeking is
+reset-and-replay rather than a guess. `/studio/clip/` is the reference beside
+it: the baked table with nothing interpreted, raw next to retargeted, which is
+how you tell "the clip is wrong" from "we are reading it wrong".
+[`docs/studio.md`](../../../../docs/studio.md) — "Driving it from a script" is
+written for an agent, and `globalThis.studio.transport.stage` is the whole
+`Stage` (`world`, `rig`, `pools`, `stepTo`, `draw`) if you need numbers rather
+than a picture.
+
 ## Rules specific to rendering
 
 - **A metre in this folder belongs to a BODY, not to the world.** Characters

@@ -38,7 +38,7 @@ you're standing there.
 npm test            # engine + client + body + server + site suites
 npm run typecheck   # tsc across packages + the site
 npm run check       # determinism / portability / CONTENT stamp — the linter
-npm run dev         # solo site on vite (WebGPU browser needed)
+npm run dev         # solo site on vite (WebGPU browser needed) — and /studio/
 npm run dev:server  # the match hub; then open ?net=match tabs
 npm run build       # site/dist — static, deployable
 npm run preview     # serve the build through workerd, as production will
@@ -147,6 +147,7 @@ account, where the feature is unavailable. A red commit can therefore *land* on
 | How do I add a readout, tab, setting or keybind? | [docs/ui.md](docs/ui.md) |
 | A controller isn't working. Where do I start? | [docs/controllers.md](docs/controllers.md) |
 | Does this pose actually look good? | [docs/weapon-hold.md](docs/weapon-hold.md) — the loop, and why tests can't answer it |
+| **I need to SEE it — a pose, a motion, a placement, a shape** | **[docs/studio.md](docs/studio.md) — the four tools. Start at "Driving it from a script"; it is written for you** |
 | Somebody pasted me a POSE EDIT block. Now what? | [docs/studio.md](docs/studio.md) — "Reading a block back"; constants paste as values ([ADR 0075](docs/decisions/0075-studio-poses-with-constants-and-a-cheap-scrub.md)) |
 | Why is this weird thing this way? | [docs/decisions/](docs/decisions/) — cited from code |
 | Cloudflare, now and next? | [docs/platform.md](docs/platform.md) |
@@ -164,6 +165,31 @@ equivalents live in `engine/src/math.ts`.
 CONTENT re-stamp. If you're editing the engine to add content, you're at
 the wrong altitude.
 
+**Before guessing at something you could look at: use the studio.**
+`npm run dev`, then `/studio/` — four dev-only tools over the real sim
+([docs/studio.md](docs/studio.md), whose "Driving it from a script" section is
+addressed to agents). It is often the *faster* path, not the thorough one:
+reaching a pose in the game means playing to it, and reaching it here is a URL.
+
+| Ask | Tool |
+|---|---|
+| Does this motion read right? Which tick does it go wrong on? | `/studio/anim/` — a real scenario, scrubbed by reset-and-replay |
+| Is this pose what the animator made? | `/studio/clip/` — the baked table, raw beside retargeted |
+| How big is this, where is that socket, do the colliders match the model? | `/studio/model/` — one def on a bench, plus `studio.facts()` / `studio.checks()` |
+| Where does this go, and what does moving it break? | `/studio/world/` — the map as data, and it writes `layout.ts` back |
+
+Three things that make it usable from here: every tool is a **URL** that is its
+whole state (`?scenario=jump%20arc&t=157` names a frame precisely enough to put
+in an ADR); every tool exposes **`globalThis.studio`** for reading numbers back
+out of a live frame; and the model blueprint runs **with no browser at all**
+(`MODEL_BLUEPRINT=rifle … test/model-blueprint.test.ts` emits an SVG + JSON).
+
+And the limit, which matters as much: **a number from the studio is
+trustworthy, a screenshot is evidence, and neither is a verdict on feel.**
+Headless GPU is SwiftShader and lies. The studio gets a human to the right
+frame in one click — it does not replace them (RULES C2/C3), and it draws no
+particle emitters at all today.
+
 **When you finish a change:**
 
 - [ ] `npm test` · `npm run typecheck` · `npm run check` all green
@@ -172,8 +198,10 @@ the wrong altitude.
 - [ ] New source folder? [docs/architecture.md](docs/architecture.md)'s map lists it.
 - [ ] [STATUS.md](STATUS.md) reflects *now* — replace, don't append.
 - [ ] Visual change? **Look at it on real hardware** — headless GPU is
-      SwiftShader and lies. Feel-relevant change? Feel-test it live;
-      tests don't feel. Say so plainly when you haven't.
+      SwiftShader and lies, and the studio is usually the quickest way to the
+      frame that settles it ([docs/studio.md](docs/studio.md)). Feel-relevant
+      change? Feel-test it live; tests don't feel, and neither does a still.
+      Say so plainly when you haven't.
 
 ## Conventions
 

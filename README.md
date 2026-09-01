@@ -44,14 +44,23 @@ look at the diff. This is machine-enforced three ways:
 ```bash
 npm ci
 npm run dev          # solo, http://localhost:5173 (WebGPU browser)
-npm run dev:server   # + a match hub; open two tabs at ?net=match
-npm test             # 553 tests across five suites
+                     # …and the dev tools at /studio/ — docs/studio.md
+npm run dev:server   # the match hub (see the multiplayer note below)
+npm test             # 1,632 tests across six suites
 npm run check        # determinism / portability / CONTENT stamp
 ```
 
-Add a thing: `mkdir content/<thing>` → `entity.ts` + `view.ts` → two lines
-in `site/manifest.sim.ts` (+1 in `manifest.client.ts`) → `npm run check`
-and paste the new CONTENT stamp it prints. Full recipes in
+**Multiplayer is PARKED in this site** — `MULTIPLAYER = false` in
+`site/config.ts` forces solo and refuses `?net=match`
+([ADR 0053](docs/decisions/0053-multiplayer-is-parked-not-deleted.md)). None of
+it is deleted: the hub, the netcode and the whole `*-online` suite are still
+here and still green on every `npm test`, which is what keeps un-parking a flag
+flip rather than a project.
+
+Add a thing: `mkdir content/<category>/<thing>` → `entity.ts` + `view.ts` →
+two lines in `site/manifest.sim.ts` (+1 in `manifest.client.ts`) →
+`npm run check` and paste the new CONTENT stamp it prints. Then look at it on
+the bench: `/studio/model/?def=<key>`. Full recipes in
 [docs/RECIPES.md](docs/RECIPES.md).
 
 ## What's inside
@@ -64,18 +73,22 @@ and paste the new CONTENT stamp it prints. Full recipes in
 - **Body** — character machinery incl. the active ragdoll: a motorized
   13-part doll rides the pawn; hits turn physical through muscle tone;
   crashes tumble and get up on their own.
-- **Server** — the authoritative hub (~800 lines, runtime-agnostic: Node
-  today, Durable-Object-ready — numbers and recipe in
+- **Server** — the authoritative hub (~1,250 lines, runtime-agnostic: Node
+  in dev, a Durable Object in production — numbers and recipe in
   [docs/platform.md](docs/platform.md)). Clients predict; determinism
   makes prediction exact when nothing surprises it.
 - **UI** — COLD LIGHT: an in-scene interface on angled glass, composited
   after the world's grade so nothing in the look can reach it. Bone-white and
   achromatic by rule. Working guide: [docs/ui.md](docs/ui.md).
-- **Hosting** — solo sites deploy as free static assets on Cloudflare
-  (`npm run deploy` after `npx wrangler login`).
+- **Hosting** — Cloudflare, and **a push is the deploy**: `main` →
+  deadaxe.com, `akuma` → akuma.deadaxe.com, each gated on `npm run green`
+  running in CI first. Nobody needs a Cloudflare account or a token to ship
+  ([docs/platform.md](docs/platform.md)); `npm run deploy` by hand still works
+  and is for emergencies.
 
 ## Where to read next
 
 Start at [docs/README.md](docs/README.md) — the map. Agents start at
-[CLAUDE.md](CLAUDE.md) — the contract. What the bundled avatar and audio
-files are, and where they came from: [ASSETS.md](ASSETS.md).
+[CLAUDE.md](CLAUDE.md) — the contract. Before judging anything visual, open
+the dev tools: [docs/studio.md](docs/studio.md). What the bundled avatar and
+audio files are, and where they came from: [ASSETS.md](ASSETS.md).

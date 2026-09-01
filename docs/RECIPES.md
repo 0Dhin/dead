@@ -19,6 +19,12 @@
    folder with no manifest line, which nothing used to catch.
 5. Multiplayer needs nothing: the entity picks a lane by its def shape
    (docs/netcode.md, "what just works").
+6. **Look at it**: `npm run dev` → `/studio/model/?def=<your key>` puts it
+   alone on the bench — drawn prims against the colliders the sim can hit,
+   with `studio.facts()` for its bounds, mass and sockets and
+   `studio.checks()` for gaps, symmetry and parts drawn over. Then
+   `/studio/world/` to place it. Skipping this is how a thing ships with a
+   collider that does not match what a player sees ([docs/studio.md](studio.md)).
 
 Content may import ONLY `@schizo/*` packages and its own folder's files —
 that's what makes the folder copyable into another site built on this kit.

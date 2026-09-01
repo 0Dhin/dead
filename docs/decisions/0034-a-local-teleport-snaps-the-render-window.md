@@ -100,7 +100,7 @@ cost is one tick of lost smoothing on a limb already moving 60–87 m/s, which
 is not a visible artifact — against 167 sweeps up to 18.8 m that were. Taken
 knowingly, not by accident.
 
-**This is the same misfire NEXT.md already has open against `PART_SNAP_M`'s
+**This is the same misfire that was open against `PART_SNAP_M`'s
 other call site**, where it is worse: on the 20 Hz puppet lane, 1 m per 50 ms
 sample is only 20 m/s, which a truck-launched body clears easily and
 routinely — hence "strobes ballistic ragdolls". That item's prescribed fix is
@@ -109,6 +109,12 @@ re-laid moves while its root does not; a flying body moves *with* its root),
 and that fix is correct for THIS lane too. It should be done once, for both
 call sites, rather than growing a second heuristic here — which is why this
 ADR deliberately does not invent one.
+
+> **Done, 2026-08-18.** Exactly that: `PART_SNAP_M` is judged relative to the
+> root on both call sites, and the gate scales with the body
+> ([ADR 0007](0007-bodies-come-in-sizes.md)'s `heightFactor`), so a giant's
+> limbs stop reading as teleports for being big. Four cases in
+> `teleport-snap.test.ts`, each verified against the old classifier.
 
 ## Consequences
 

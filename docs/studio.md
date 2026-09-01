@@ -983,6 +983,12 @@ world sixty times a second.
 
 ## What is still owed
 
+- **The studio runs no particle emitters at all**, which makes the tool built
+  for judging looks blind to every FX in the game — the jetpack's plumes, the
+  muzzle flash, the burnout smoke, the blood. It is the reason ADR 0080's two
+  worst bugs (square particles, a ramp entirely above the bloom threshold) had
+  to be found by playing the game and reading sprite colours back through
+  `scene.traverse`. PLAN's top FX item, and the largest gap in this document.
 - **The model bench's write-back.** `content/world/layout.ts` proved the idiom
   (a placement is one line; the tool replaces lines by index), but the model
   bench's subject is geometry inside a `view.ts`, which has no such contract.
