@@ -29,6 +29,8 @@ stopped being read.)
 | [horde-procgen.md](horde-procgen.md) | What does being fully procedural (bodies, skeletons, animation) buy the horde? Why does nothing run on the GPU, and what could? What to build next, ranked by what a player feels. A research pass over horde.md, nothing built | Until acted on, then findings graduate |
 | [studio-model.md](studio-model.md) | Why does the model bench exist? The thesis, the evidence it was the right hole, and what is still owed. How to USE it is studio.md | Rarely |
 | [studio.md](studio.md) | The studio (`npm run dev`, then `/studio/`) — the four tools (anim, clip, model, world): what each answers, the shared chrome and shell, and how to add a fifth. Dev only; never shipped. Pose tab: constant board, overlay keys, cheap scrub ([ADR 0075](decisions/0075-studio-poses-with-constants-and-a-cheap-scrub.md)) | With the tools |
+| [froxel-fog.md](froxel-fog.md) | How does the fog get to froxel quality — one volume for the air? Built through phase 2 at HIGH; ADR 0084 is the record | Rationale; phase 3 still owed |
+| [gather-dof.md](gather-dof.md) | What does a modern gather DoF buy over the addon node, and how does it land? Built; the addon is deleted | Rationale; D3 polish still owed |
 | [conventions.md](conventions.md) | House style: tunables, comments, file size | Rarely |
 | [platform.md](platform.md) | Cloudflare: what ships now, the DO recipe + spike numbers | With the platform |
 | [performance.md](performance.md) | Budgets and the frame | With the budgets |

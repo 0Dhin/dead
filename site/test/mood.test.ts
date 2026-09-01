@@ -43,6 +43,7 @@ import {
 } from '../../content/world/mood.view'
 import { POST_REST, REACT_TUNING } from '../../content/world/post.view'
 import { VOL_REST } from '../../content/world/volumetric.view'
+import { FROX_REST } from '../../content/world/froxel.view'
 import { DUST_MOOD_MAX, MOTE_DIM, MOTE_LIT, dustAlloc, dustCount } from '../../content/world/dust.view'
 import { QUALITY, QUALITY_NAMES } from '../../content/world/quality.view'
 
@@ -399,6 +400,7 @@ describe('the base, and what inherits from it', () => {
     expect([...b.gradePower]).toEqual([...POST_REST.gradePower])
     expect(b.shaftDensity).toBe(VOL_REST.density)
     expect(b.shafts).toBe(VOL_REST.intensity)
+    expect(b.fogAnisotropy).toBe(FROX_REST.anisotropy)
   })
 
   it('resolves a partial to a complete look at author time', () => {

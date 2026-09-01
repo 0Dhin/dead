@@ -206,6 +206,18 @@ export interface Quality {
    * marches, its cost is set by step count rather than by scene complexity.
    */
   godRays: boolean
+  /**
+   * FROXEL VOLUMETRIC FOG (docs/froxel-fog.md) — the grid scale, 0 = the
+   * passes do not exist. Where this is > 0 it SUPERSEDES the passes that
+   * `volumetric` and `godRays` gate: one frustum-aligned volume does both
+   * jobs (local lights AND the key, which the box march never could), so the
+   * post chain builds the froxel tap instead of the two old passes. The two
+   * booleans deliberately stay true on such a tier — they still answer "does
+   * this tier light the air", and flipping them false on the way UP would
+   * break the ladder's monotonicity for a cheaper-AND-better replacement.
+   * Cost is froxel count (~scale³), not canvas size.
+   */
+  froxel: number
 }
 
 /**
@@ -233,6 +245,7 @@ const OFF: Quality = {
   aoScale: 0.5,
   dof: false,
   godRays: false,
+  froxel: 0,
 }
 
 /**
@@ -309,6 +322,14 @@ const MEDIUM: Quality = {
  * mechanism is untouched: `'always'` is still a legal value, `CA_REST` is
  * still what a tier that wants it rests at, and every tier still fringes when
  * something hits you — which is the read the effect was bought for.
+ *
+ * ── AND IT WAS STILL SOFTER, AND THAT WAS THE DEPTH OF FIELD ──
+ *
+ * With the fringe gone MEDIUM still read crisper, because r185's DoF
+ * composite blends by CoC alone — resting bokeh 0 still replaced everything
+ * outside the focal band with a half-resolution copy of itself, every frame.
+ * `post.view.ts` now mixes the DoF result in on the aim ramp, so the tier
+ * rests on the sharp chain; the full note lives there, beside the fix.
  *
  * It is priced honestly at ~1.2 ms and twelve draw calls, more than the whole
  * rest of the post chain together, and paid every frame whether or not you
@@ -393,6 +414,15 @@ const HIGH: Quality = {
    * on. Moving them down is one line, once somebody has a second machine.
    */
   godRays: true,
+  /**
+   * THE FROXEL VOLUME, full grid — and at this tier it REPLACES the box
+   * march and the god-ray screen march above (see `Quality.froxel`): the
+   * same air, one model, with the key light finally scattering in colour
+   * through its own shadow map. MEDIUM keeps the two old passes until the
+   * froxels are measured against them on a second machine — the same bar
+   * god rays are still waiting at.
+   */
+  froxel: 1,
 }
 
 export const QUALITY: Record<QualityName, Quality> = {
@@ -431,6 +461,7 @@ export function hasPostChain(q: Quality): boolean {
     q.aberration !== 'off' ||
     q.ao ||
     q.dof ||
+    q.froxel > 0 ||
     q.upscale
   )
 }

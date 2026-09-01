@@ -171,8 +171,9 @@ effect between tiers:
 |---|---|---|
 | mist · bloom · grade · local contrast · vignette · grain | ~0.8 | the whole filmic layer, together |
 | ambient occlusion (GTAO, half res) | **~0.3** | assumed to be the expensive one; it is not. Fades out by ~30 m — where its own search radius stops resolving, ADR 0044 — so a distant scene pays less than this |
-| volumetric lighting (quarter res, 16 steps) | **~0.9**, +4 draws | measured on HIGH: 4.19–4.72 with, ~3.4 without |
-| depth of field (autofocused) | **~1.2**, +12 draws | one effect, more than everything else combined |
+| volumetric lighting (quarter res, 16 steps) | **~0.9**, +4 draws | measured on HIGH before froxels; now MEDIUM-and-below only |
+| froxel fog (160×90×64, two compute passes) | **~0.2 compute** | replaces the volumetric AND god rays at HIGH (ADR 0084); one healthy-adapter sitting, night scene. Compute time is NOT in `gpuMs` — the panel reads render timestamps only |
+| depth of field (autofocused) | ~1.2, +12 draws → **replaced** | the gather rebuild (`dof.view.ts`) is 6 draws, tile-classified so the resting work collapses; engaged/rest costs not yet measured on a healthy adapter |
 
 Volumetric cost is set by (pixels × steps) and **not** by scene complexity —
 the pass draws one box, not two hundred zombies. The volume is deliberately
@@ -180,10 +181,10 @@ small (70 m), which the dense mist pays for: nobody can see past it anyway,
 so a fixed step count buys dense steps. Quality and cost move the same way,
 which is not how this usually goes.
 
-Depth of field is the one line that costs real money, and it is paid every
-frame whether or not you are aiming, because the graph cannot be rebuilt on a
-keypress (ADR 0016) — a gather blur at `bokehScale` 0 costs what it costs at
-1. It lives in HIGH alone for that reason.
+Depth of field WAS the one line that cost real money whether or not you were
+aiming. The gather rebuild keeps the graph static (ADR 0016) but classifies
+work by tile, so an all-sharp frame runs five nearly-empty passes — the
+resting cost story inverted. Re-measure both states before quoting numbers.
 
 It was briefly removed and brought back. The version that existed then focused
 at a FIXED distance, so aiming softened any enemy standing further away than

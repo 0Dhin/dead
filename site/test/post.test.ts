@@ -29,6 +29,7 @@ import {
 import { QUALITY, QUALITY_NAMES } from '../../content/world/quality.view'
 import { makeVolumetrics } from '../../content/world/volumetric.view'
 import { makeGodRays } from '../../content/world/godrays.view'
+import { makeFroxels } from '../../content/world/froxel.view'
 
 /** The sky facts the mist reads: a baked horizon colour plus the sky's live
  *  sun uniforms, which the inscattering term follows. */
@@ -72,11 +73,17 @@ describe('applyPost', () => {
       // other marching pass, it is the newest node in the stack, and passing
       // null would leave the tier that turns it on building a graph without it.
       const rays = makeGodRays(new THREE.DirectionalLight())
-      expect(() => applyPost(view, QUALITY[name], u, mistEnv, vol, rays), name).not.toThrow()
+      // …and WITH the froxel handle, for the same reason again: on the tier
+      // that carries `froxel > 0` it is the graph's whole inscattering slot,
+      // and passing null would leave that tier building the legacy passes the
+      // shipped build never runs.
+      const frox = makeFroxels(view, new THREE.DirectionalLight())
+      expect(() => applyPost(view, QUALITY[name], u, mistEnv, vol, rays, frox), name).not.toThrow()
       expect(view.post.outputNode, name).toBeTruthy()
       expect(view.post.needsUpdate, name).toBe(true)
       vol.dispose()
       rays.dispose()
+      frox.dispose()
     }
   })
 

@@ -380,6 +380,17 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       has no tonal opposition anywhere, neon was rebuilt around magenta-vs-cyan
       with a much darker dome. Retuned on screen, but not by the person who
       reported them.
+- [x] **Froxel volumetric fog — one volume for the air** — BUILT through
+      phase 2 at HIGH (ADR 0084). What remains: the live look pass by the
+      person who tuned the night, GPU numbers on a healthy adapter, spot
+      shadows in the volume, and phase 3 (local fog volumes, the temporal
+      A/B). MEDIUM promotion waits on a second machine, godrays' bar.
+      → [docs/froxel-fog.md](docs/froxel-fog.md)
+- [x] **Gather depth of field — replace the addon node** — BUILT (D1+D2);
+      the addon and its rest-mix patch are deleted. What remains: eyes on the
+      blur in real play, rest/engaged GPU numbers on a healthy adapter, and
+      D3 polish (median pass if noise shows, bokeh highlight boost).
+      → [docs/gather-dof.md](docs/gather-dof.md)
 - [ ] **Measure god rays on a second machine.** They are HIGH-only on one
       sitting's evidence (~0.3 ms, inside a 0.7 ms spread — a bound, not a
       number). If a second GPU agrees they belong in MEDIUM, where the look was

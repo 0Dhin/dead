@@ -251,6 +251,15 @@ export interface Look {
    * is the whole point of having curved it.
    */
   godRays: number
+  /**
+   * HOW DIRECTIONAL THE AIR'S GLOW IS — the Henyey-Greenstein anisotropy the
+   * froxel volume scatters with (docs/froxel-fog.md §4), 0 = the fog glows the
+   * same whichever way you face, high = the glow gathers tightly around the
+   * luminary and the beams. Tracks the light's DRAMA the way `godRays` tracks
+   * its elevation: `goldenhour` leans hard into it, an overcast `NOON` and the
+   * dead-air moods barely at all. Only tiers carrying `froxel > 0` read it.
+   */
+  fogAnisotropy: number
   /** The ambient mote field's two tints, unlit and lit. */
   dustDim: number
   dustLit: number
@@ -441,7 +450,7 @@ const BASE: Look = {
   sunDisc: 0, moonDisc: 1, moonHuge: 0, stars: 1,
   mistDensity: 0.011, mistHeight: 3.5, mistAerial: 0.0075,
   mistBanks: 0.55, mistGlow: 0.5,
-  shafts: 1, shaftDensity: 0.9, godRays: 0.5,
+  shafts: 1, shaftDensity: 0.9, godRays: 0.5, fogAnisotropy: 0.45,
   dustDim: 0x3a4356, dustLit: 0xa8b4c8, dustDensity: 1,
   saturation: 0.7, vignette: 0.34, localContrast: 0.35, grainScale: 1, exposure: 1,
   // The night's cold-shadows / warm-highlights split tone, moved here from
@@ -682,6 +691,7 @@ export function blend(out: Look, a: Look, b: Look, t: number): Look {
   out.shafts = lerp(a.shafts, b.shafts, t)
   out.shaftDensity = lerp(a.shaftDensity, b.shaftDensity, t)
   out.godRays = lerp(a.godRays, b.godRays, t)
+  out.fogAnisotropy = lerp(a.fogAnisotropy, b.fogAnisotropy, t)
   out.dustDim = mixHex(a.dustDim, b.dustDim, t)
   out.dustLit = mixHex(a.dustLit, b.dustLit, t)
   out.dustDensity = lerp(a.dustDensity, b.dustDensity, t)
@@ -774,7 +784,7 @@ const LATE_NIGHT = look({
   mistDensity: 0.014, mistHeight: 3.9, mistAerial: 0.0085, shafts: 1.2,
   dustDim: 0x2e3648, dustLit: 0x93a0b6,
   saturation: 0.6, vignette: 0.4, exposure: 0.95, grainScale: 1.15,
-  mistBanks: 0.65, dustDensity: 0.95, godRays: 0.95,
+  mistBanks: 0.65, dustDensity: 0.95, godRays: 0.95, fogAnisotropy: 0.5,
 })
 
 /**
@@ -807,7 +817,7 @@ const DAWN = look({
   // The glow is HALF the night's, and it is the field that fixed dawn: a hot
   // horizon plus the night's inscattering turned the whole plaza into one flat
   // sheet of orange with the horde invisible inside it.
-  mistGlow: 0.28, mistBanks: 0.5, shaftDensity: 1, dustDensity: 1.3, godRays: 1.5,
+  mistGlow: 0.28, mistBanks: 0.5, shaftDensity: 1, dustDensity: 1.3, godRays: 1.5, fogAnisotropy: 0.5,
 })
 
 /** The warmth burning off. Colour drains toward the overcast the day is
@@ -820,7 +830,7 @@ const MORNING = look({
   mistDensity: 0.006, mistHeight: 3, mistAerial: 0.003, shafts: 0.7,
   dustDim: 0x5a5f66, dustLit: 0xd8dee6,
   saturation: 0.9, vignette: 0.26, localContrast: 0.3,
-  mistGlow: 0.35, mistBanks: 0.45, shaftDensity: 0.7, dustDensity: 0.5, godRays: 0.75,
+  mistGlow: 0.35, mistBanks: 0.45, shaftDensity: 0.7, dustDensity: 0.5, godRays: 0.75, fogAnisotropy: 0.4,
 })
 
 /**
@@ -846,7 +856,7 @@ const NOON = look({
   // a split tone pulled most of the way OUT. The night's cold-shadow grade is
   // what makes a dark frame chromatic; under an overcast noon the same grade
   // reads as a blue cast on a grey day.
-  mistBanks: 0.3, mistGlow: 0.15, shaftDensity: 0.5, dustDensity: 0.3, godRays: 0.2,
+  mistBanks: 0.3, mistGlow: 0.15, shaftDensity: 0.5, dustDensity: 0.3, godRays: 0.2, fogAnisotropy: 0.25,
   gradeSlope: [1.02, 1, 0.99], gradeOffset: [-0.02, -0.02, -0.018], gradePower: [1.05, 1.05, 1.04],
 })
 
@@ -860,7 +870,7 @@ const AFTERNOON = look({
   mistDensity: 0.005, mistHeight: 2.8, mistAerial: 0.0028, shafts: 0.6,
   dustDim: 0x63604f, dustLit: 0xdfd3b6,
   saturation: 0.88, vignette: 0.27, localContrast: 0.3, grainScale: 0.85, exposure: 0.97,
-  mistBanks: 0.4, mistGlow: 0.3, shaftDensity: 0.6, dustDensity: 0.45, godRays: 0.65,
+  mistBanks: 0.4, mistGlow: 0.3, shaftDensity: 0.6, dustDensity: 0.45, godRays: 0.65, fogAnisotropy: 0.4,
   gradeSlope: [1.05, 1, 0.96], gradeOffset: [-0.032, -0.028, -0.015], gradePower: [1.07, 1.06, 1.03],
 })
 
@@ -889,7 +899,7 @@ const DUSK = look({
   mistDensity: 0.008, mistHeight: 3.8, mistAerial: 0.0045, shafts: 1.2,
   dustDim: 0x4e3f42, dustLit: 0xe0a888,
   saturation: 1, vignette: 0.3,
-  mistBanks: 0.6, mistGlow: 0.55, shaftDensity: 1, dustDensity: 1.2, godRays: 1.6,
+  mistBanks: 0.6, mistGlow: 0.55, shaftDensity: 1, dustDensity: 1.2, godRays: 1.6, fogAnisotropy: 0.55,
   // Warm highlights pushed hard and GREEN crushed below blue in the shadows, so
   // the darks fall magenta-violet under a red sky instead of the night's blue.
   gradeSlope: [1.12, 1, 0.95], gradeOffset: [-0.04, -0.045, -0.015], gradePower: [1.1, 1.09, 1.02],
@@ -945,7 +955,7 @@ const BLOOD_MOON = look({
   saturation: 0.95, vignette: 0.38, localContrast: 0.34, grainScale: 1.05, exposure: 1,
   // The glow was the blown-out part: 0.7 turned the ground into a single sheet
   // of clipped red with the horde invisible inside it. Nearly halved.
-  mistBanks: 0.7, mistGlow: 0.32, shaftDensity: 1.1, dustDensity: 1.1, godRays: 0.55,
+  mistBanks: 0.7, mistGlow: 0.32, shaftDensity: 1.1, dustDensity: 1.1, godRays: 0.55, fogAnisotropy: 0.5,
   // Still the one grade in the file that INVERTS the night's — red held up in
   // the shadows while green and blue fall — but no longer a chasm. At
   // -0.02/-0.06/-0.06 the darks lost their green and blue almost entirely and
@@ -1011,6 +1021,7 @@ const ashen = (l: Look): Partial<Look> => ({
   // this is the same statement as cutting the key: ash takes the sun's
   // geometry away, not just its colour.
   godRays: l.godRays * 0.12,
+  fogAnisotropy: 0.2,
   dustDim: mixHex(l.dustDim, ASH, 0.6),
   dustLit: mixHex(l.dustLit, 0xc8bda4, 0.75),
   dustDensity: l.dustDensity * 1.7,
@@ -1056,7 +1067,7 @@ const NEON = look({
   // 1.35 clipped, and everything that clips lands on the same flat colour —
   // which is why a mood built ENTIRELY on colour looked like it had only one.
   saturation: 1.08, vignette: 0.3, localContrast: 0.4, grainScale: 0.8, exposure: 1,
-  mistBanks: 0.45, mistGlow: 0.3, shaftDensity: 1.15, dustDensity: 0.8, godRays: 1,
+  mistBanks: 0.45, mistGlow: 0.3, shaftDensity: 1.15, dustDensity: 0.8, godRays: 1, fogAnisotropy: 0.35,
   // Blue and green BOTH kept up in the shadows now, so the darks fall toward
   // cyan-teal instead of violet — the shade side of the grade agreeing with the
   // shade side of the light, rather than the two disagreeing about which
@@ -1100,7 +1111,7 @@ const BLACKOUT = look({
   // headlights, a muzzle flash — so the only things you can see in a blackout
   // are the things that make their own light. No amount of `fillI` does that.
   exposure: 1.15,
-  mistBanks: 0.7, mistGlow: 0.35, shaftDensity: 1.25, dustDensity: 0.7, godRays: 0.15,
+  mistBanks: 0.7, mistGlow: 0.35, shaftDensity: 1.25, dustDensity: 0.7, godRays: 0.15, fogAnisotropy: 0.25,
   gradeOffset: [-0.055, -0.045, -0.015],
 })
 
@@ -1124,7 +1135,7 @@ const GOLDEN_HOUR = look({
   // The dust is the mood: low warm light through a heavy mote field is what
   // "golden hour" actually IS, and it is the one look where the field in front
   // of the lens matters more than anything in the sky.
-  mistGlow: 0.5, shaftDensity: 1, dustDensity: 1.6, godRays: 1.75,
+  mistGlow: 0.5, shaftDensity: 1, dustDensity: 1.6, godRays: 1.75, fogAnisotropy: 0.62,
   gradeSlope: [1.14, 1.02, 0.9], gradeOffset: [-0.03, -0.028, -0.012], gradePower: [1.06, 1.05, 1.02],
 })
 

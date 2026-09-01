@@ -163,6 +163,9 @@ export interface GodRays {
    * that nothing can reach any more.
    */
   buildNode(view: View, depthTexture: unknown, shadowed: boolean): Node<'vec4'> | null
+  /** Free the pass without building a successor — a graph that skips the
+   *  march (froxel tiers) must still release the LAST graph's target. */
+  release(): void
   dispose(): void
 }
 
@@ -244,6 +247,10 @@ export function makeGodRays(light: THREE.DirectionalLight): GodRays {
       // alpha. Nothing downstream reads it today, which is precisely why it
       // would never have been noticed.
       return vec4(asVec3(tint).mul(shaped).mul(bias), 0) as unknown as Node<'vec4'>
+    },
+    release(): void {
+      node?.dispose()
+      node = null
     },
     dispose(): void {
       node?.dispose()

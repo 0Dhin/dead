@@ -39,6 +39,7 @@ import {
 } from './quality.view'
 import { makeVolumetrics } from './volumetric.view'
 import { makeGodRays } from './godrays.view'
+import { makeFroxels } from './froxel.view'
 import { composeSky, makeSkyDials } from './sky.view'
 import { makeDust } from './dust.view'
 import { makeSoundscape } from './soundscape.view'
@@ -388,6 +389,10 @@ export function environment(view: View): Environment {
   // the handle is what carries the mood's strength across that rebuild
   // (`godrays.view.ts`).
   const godRays = makeGodRays(env.sun)
+  // The froxel volume (docs/froxel-fog.md) — dials and registry built once,
+  // like everything above; the 3D textures and compute passes are the tier's
+  // (`applyPost` builds and frees them with the graph).
+  const froxels = makeFroxels(view, env.sun)
   const soundscape = makeSoundscape(view)
   // Built once and kept, same as the volume above: the mote buffers are sized
   // for the richest tier at construction, and a preset change only moves the
@@ -557,6 +562,7 @@ export function environment(view: View): Environment {
       },
       volumetrics,
       godRays,
+      froxels,
     )
   }
 
@@ -722,12 +728,26 @@ export function environment(view: View): Environment {
     volumetrics.intensity.value = l.shafts
     volumetrics.density.value = l.shaftDensity
     godRays.setLook(l.light, l.godRays)
+    // The froxel volume reads the SAME dials the two passes it supersedes
+    // read — one mood, whichever machinery the tier runs — plus the one field
+    // that is froxel-only (`fogAnisotropy`). The key rides `godRays` exactly
+    // as the screen march did, premultiplied by the key's own strength.
+    froxels.density.value = l.shaftDensity
+    froxels.intensity.value = l.shafts
+    froxels.banks.value = l.mistBanks
+    froxels.anisotropy.value = l.fogAnisotropy
+    froxels.mistDensity.value = l.mistDensity
+    froxels.mistHeight.value = l.mistHeight
+    froxels.mistAerial.value = l.mistAerial
+    froxels.setKey(l.light, l.keyI * l.godRays)
+    froxels.setHorizon(l.horizon)
     dust.setTint(l.dustDim, l.dustLit)
     dust.setDensity(l.dustDensity)
     dust.setWind(l.windSpeed)
     // …and the one wind all three of them drift on.
     post.windPhase.value = windPhase
     volumetrics.windPhase.value = windPhase
+    froxels.windPhase.value = windPhase
 
     // --- the grade. The split tone is the mood's own, live (it used to be
     //     baked, which made it the one thing a mood could not say).
@@ -1047,10 +1067,17 @@ export function environment(view: View): Environment {
     // AFTER `applyLook`, which is what writes `sunPos` — so the probe reads the
     // direction this frame's mood just chose rather than last frame's.
     aimGodRays()
+    // …and the froxels take the same fact — `sunPos` still holds this frame's
+    // unit direction toward the luminary.
+    froxels.setSun(sunPos)
 
     // Keep the volume around the camera, and let newly-built lamp beams into
     // the scattering layer (they are created lazily — ADR 0011).
     volumetrics.update(view, f.dt)
+    // The froxel fill: registry + per-frame facts, then the two compute
+    // dispatches — before `view.render()`, so the volume the frame samples is
+    // this frame's. A no-op on tiers whose graph carries no froxel node.
+    froxels.update(view, f.dt)
     dust.update(view, f.dt)
     soundscape.update(f)
 

@@ -5,6 +5,7 @@ import {
   cdl,
   exponentialHeightFogFactor,
   densityFogFactor,
+  exp,
   float,
   fog,
   cameraPosition,
@@ -15,6 +16,7 @@ import {
   normalView,
   output,
   pass,
+  positionView,
   positionWorld,
   rand,
   renderOutput,
@@ -30,11 +32,12 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js'
 import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
-import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js'
 import { surfaceIfBuilt } from '../ui/surface.view'
 import { hasPostChain, type Quality } from './quality.view'
 import { type Volumetrics } from './volumetric.view'
 import { type GodRays } from './godrays.view'
+import { FROXEL_GRID, type Froxels } from './froxel.view'
+import { GatherDofNode, gatherDof } from './dof.view'
 
 /**
  * The post stack — the FRAME around the night, and the half of horror a
@@ -52,7 +55,7 @@ import { type GodRays } from './godrays.view'
  * ORDER IS LOAD-BEARING, and getting it wrong looks like a washed-out picture
  * rather than an error:
  *
- *   scene ─▸ CA ─▸ ×AO ─▸ +volumetric ─▸ +godrays ─▸ +bloom │ renderOutput │ ─▸ FSR1 ─▸ grade ─▸ selective sat ─▸ local contrast ─▸ DoF ─▸ vignette ─▸ grain
+ *   scene ─▸ CA ─▸ ×AO ─▸ +volumetric ─▸ +godrays (or +froxel, superseding both) ─▸ DoF ─▸ +bloom │ renderOutput │ ─▸ FSR1 ─▸ grade ─▸ selective sat ─▸ local contrast (CoC-gated) ─▸ vignette ─▸ grain
  *   ───────────────── linear HDR ─────────────────┤ tone + sRGB  ├─────────────────────── display space ───────────────────────
  *
  * AO multiplies light, so it belongs in linear. Bloom's threshold (1.15) was
@@ -311,7 +314,15 @@ const DOF_FOCUS_EASE = 0.18
 /** Metres either side of the focal plane before something is fully soft.
  *  Tight, because autofocus earns the right to be. */
 const DOF_FOCAL_LENGTH = 9
-const DOF_BOKEH = 2.6 // artistic scale at full aim
+/**
+ * Where local contrast lets go of a defocused pixel, in the DoF's own CoC
+ * units (half-res px). An unsharp mask over bokeh re-sharpens the blur into
+ * halos — the classic interaction the linear-HDR DoF move exposes
+ * (docs/gather-dof.md §2) — so the detail term fades in exactly the window
+ * where focus does.
+ */
+const LC_COC_LO = 1
+const LC_COC_HI = 4
 
 /**
  * The probe's range, exported because the two halves of the autofocus live in
@@ -648,7 +659,7 @@ export function mistFactor(
  * back to `null` restores the stock linear band, which is what the OFF tier
  * wants.
  */
-function mistNode(u: PostUniforms, env: MistEnv): Vec4Tsl {
+function mistNode(u: PostUniforms, env: MistEnv, froxTap: ((uv: Node<'vec2'>, dist: Node<'float'>) => Vec4Tsl | null) | null = null): Vec4Tsl {
   // Banks: two octaves in world XZ, sliding and churning. `.max()` keeps a
   // thin floor so a trough can never open a clear corridor through the fog,
   // which would show the horde at a distance the design says you cannot see.
@@ -662,14 +673,40 @@ function mistNode(u: PostUniforms, env: MistEnv): Vec4Tsl {
   )
   const banks = n.mul(u.mistBanks).add(1).max(0.15)
 
-  const ground = asFloat(exponentialHeightFogFactor(u.mistDensity.mul(banks), u.mistHeight))
-  const aerial = asFloat(densityFogFactor(u.mistAerial))
-  const combined = ground.oneMinus().mul(aerial.oneMinus()).oneMinus()
-
   // …and the colour leans toward the moon as you look toward it.
   const toFrag = positionWorld.sub(cameraPosition).normalize()
   const sunward = asFloat(toFrag.dot(asVec3(env.sunDir)).max(0).pow(MIST_SUN_POWER))
   const lit = mix(asVec3(env.fogColor), asVec3(env.sunColor), sunward.mul(u.mistGlow))
+
+  // ── PHASE 2, on froxel tiers (docs/froxel-fog.md §5): in range the froxel
+  //    volume owns the air. The fragment attenuates by the froxel's OWN
+  //    transmittance — per-froxel banks and height, the thing the fragment-
+  //    sampled noise below only approximates — and the in-range in-scatter
+  //    arrives through the post chain's add slot, so this mix carries only
+  //    the BEYOND-range segment of the analytic curve. The algebra:
+  //    out = mat·T_f·T_b + lit·(1−T_b)·T_f + S_in, expressed through fog()'s
+  //    mix(mat, C, F) as F = 1 − T_f·T_b and C = lit·(1−T_b)·T_f/F. At
+  //    d ≤ FROXEL_GRID.far, T_b = 1, so F = 1−T_f and C = 0: pure
+  //    attenuation, with the add slot supplying exactly the light this used
+  //    to paint (the ambient-at-albedo-1 identity in `froxel.view.ts`).
+  if (froxTap !== null) {
+    const distAx = asFloat(positionView.z.negate())
+    const tap = froxTap(screenUV, distAx)
+    if (tap !== null) {
+      const Tf = asFloat(tap.a)
+      const below = asFloat(u.mistHeight.sub(positionWorld.y).max(0))
+      const rhoB = asFloat(u.mistDensity.mul(banks).mul(below))
+      const beyond2 = asFloat(distAx.mul(distAx).sub(FROXEL_GRID.far * FROXEL_GRID.far).max(0))
+      const Tb = asFloat(exp(rhoB.mul(rhoB).add(u.mistAerial.mul(u.mistAerial)).mul(beyond2).negate()))
+      const F = asFloat(float(1).sub(Tf.mul(Tb)))
+      const C = asVec3(lit.mul(Tb.oneMinus().mul(Tf)).div(F.max(1e-4)))
+      return asVec4(fog(C, F))
+    }
+  }
+
+  const ground = asFloat(exponentialHeightFogFactor(u.mistDensity.mul(banks), u.mistHeight))
+  const aerial = asFloat(densityFogFactor(u.mistAerial))
+  const combined = ground.oneMinus().mul(aerial.oneMinus()).oneMinus()
   return asVec4(fog(lit, combined))
 }
 
@@ -691,6 +728,11 @@ function mistNode(u: PostUniforms, env: MistEnv): Vec4Tsl {
  * module free of `window`, and therefore buildable in a headless test for
  * every tier.
  */
+/** The last graph's DoF node, held so its six render targets are freed on a
+ *  tier rebuild — a TempNode inside a discarded graph is garbage-collected,
+ *  its GPU targets are not. */
+let previousDof: GatherDofNode | null = null
+
 export function applyPost(
   view: View,
   q: Quality,
@@ -698,6 +740,7 @@ export function applyPost(
   env: MistEnv,
   vol: Volumetrics | null = null,
   rays: GodRays | null = null,
+  frox: Froxels | null = null,
 ): void {
   const previous = view.scenePass
 
@@ -705,12 +748,20 @@ export function applyPost(
   scenePass.setResolutionScale(q.renderScale)
   view.scenePass = scenePass
 
-  // Ground mist, or back to the stock linear band. Changing this invalidates
-  // the scene's material cache key — another reason it belongs to a tier
-  // switch and not to a frame.
-  view.scene.fogNode = q.mist ? mistNode(u, env) : null
-
   if (!hasPostChain(q)) {
+    // The stock linear band territory — no froxels below this line either.
+    view.scene.fogNode = q.mist ? mistNode(u, env) : null
+    // THE ESCAPE HATCH MUST ALSO LET GO. This early return used to strand
+    // everything the full chain owns: the froxel volumes kept their compute
+    // passes DISPATCHING every frame (the update's only guard is "was I
+    // built"), the DoF held ~tens of MB of targets, and the volumetric/god-
+    // ray passes kept their render targets — all on the one tier that exists
+    // for machines that can least afford any of it.
+    frox?.buildNode(view, asFloat(scenePass.getViewZNode()), 0, false)
+    vol?.release()
+    rays?.release()
+    previousDof?.dispose()
+    previousDof = null
     // The OFF escape hatch: the scene pass composited straight out, with the
     // pipeline's own tone map and colour transform. Nothing to get wrong.
     //
@@ -802,8 +853,30 @@ export function applyPost(
   // box face can truncate it. The march stops at scene depth anyway
   // (`depthNode`), so a sky pixel marches through air the edge fade has
   // already emptied and adds zero on its own.
-  if (q.volumetric && vol !== null) {
+  // THE FROXEL VOLUME SUPERSEDES THE NEXT TWO PASSES where the tier carries
+  // it (`Quality.froxel` — docs/froxel-fog.md): one frustum-aligned grid does
+  // the local lights AND the key, applied per pixel at the fragment's own
+  // depth, so there is no denoise blur left to bleed a shaft across a
+  // silhouette. Always CALLED (scale 0 tears the volumes down), so stepping
+  // down a tier frees the 3D textures rather than stranding them.
+  const froxNode = frox !== null ? frox.buildNode(view, asFloat(scenePass.getViewZNode()), q.froxel, q.shadowMap > 0) : null
+  if (froxNode !== null) color = asVec4(color.add(froxNode))
+
+  // Ground mist, or back to the stock linear band — assigned HERE, after the
+  // froxel build, because on froxel tiers the mist attenuates by the volume's
+  // own transmittance (phase 2, the note inside `mistNode`). Changing this
+  // invalidates the scene's material cache key — another reason it belongs to
+  // a tier switch and not to a frame.
+  view.scene.fogNode = q.mist
+    ? mistNode(u, env, froxNode !== null && frox !== null ? (uv, dist) => frox.tap(uv, dist) : null)
+    : null
+
+  if (froxNode === null && q.volumetric && vol !== null) {
     color = asVec4(color.add(vol.buildNode(view, asFloat(scenePass.getTextureNode('depth')))))
+  } else {
+    // Not building the pass this graph must still free the LAST graph's pass,
+    // or every trip down the preset ladder strands a quarter-res target.
+    vol?.release()
   }
 
   // …and the KEY light's own shafts, which the raymarch above structurally
@@ -816,9 +889,27 @@ export function applyPost(
   // The pass takes the depth texture in its own type rather than flattened to
   // a float: it samples the texture itself, where the volumetric only needs a
   // value.
-  if (q.godRays && rays !== null) {
+  if (froxNode === null && q.godRays && rays !== null) {
     const built = rays.buildNode(view, scenePass.getTextureNode('depth'), q.shadowMap > 0)
     if (built !== null) color = asVec4(color.add(built))
+  } else {
+    rays?.release()
+  }
+
+  // DEPTH OF FIELD, in LINEAR and before bloom — the gather rebuild
+  // (docs/gather-dof.md, `dof.view.ts`). Here rather than in display space
+  // because bokeh is a lens phenomenon: fed HDR, a defocused muzzle flash
+  // makes a bright DISC, and the disc then blooms like any bright thing.
+  // At rest the composite hands the source through exactly — the tile
+  // classification is the resting-sharpness invariant the old aim-ramp mix
+  // only approximated, and the resting cost collapses with it.
+  previousDof?.dispose()
+  previousDof = null
+  let dofNode: GatherDofNode | null = null
+  if (q.dof) {
+    dofNode = gatherDof(color, scenePass.getViewZNode(), u.dofFocus, DOF_FOCAL_LENGTH, u.dofBokeh)
+    color = asVec4(dofNode)
+    previousDof = dofNode
   }
 
   // Linear HDR, and the last thing that may be: the bloom threshold was
@@ -849,14 +940,18 @@ export function applyPost(
   // Local contrast lands AFTER the grade, because the grade is what flattens
   // the material this is putting back. `pow` of a ratio is the whole effect:
   // >1 where the pixel is brighter than its neighbourhood, <1 where darker.
-  if (detail !== null) node = vec4(node.rgb.mul(detail.pow(u.localContrast)), node.a)
-
-  // Depth of field last of the display-space effects that need a texture:
-  // the focal plane is driven by the autofocus probe, so what you are looking
-  // at is what stays sharp.
-  if (q.dof) {
-    const bokeh = u.dofBokeh.mul(DOF_BOKEH)
-    node = asVec4(dof(node, scenePass.getViewZNode(), u.dofFocus, DOF_FOCAL_LENGTH, bokeh))
+  // Gated by the DoF's CoC where one exists (LC_COC_LO/HI): grit belongs to
+  // what is in focus, and an unsharp mask over bokeh is halos.
+  if (detail !== null) {
+    const strength =
+      dofNode !== null
+        ? asFloat(
+            u.localContrast.mul(
+              asFloat(dofNode.getCocTextureNode().sample(screenUV).r).abs().smoothstep(LC_COC_LO, LC_COC_HI).oneMinus(),
+            ),
+          )
+        : (u.localContrast as unknown as FloatTsl)
+    node = vec4(node.rgb.mul(detail.pow(strength)), node.a)
   }
 
   if (q.vignette) node = vignetteNode(node, u)

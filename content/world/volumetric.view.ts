@@ -180,6 +180,10 @@ export interface Volumetrics {
    * (before bloom, so a bright shaft blooms).
    */
   buildNode(view: View, sceneDepth: Node<'float'>): Node<'vec4'>
+  /** Free the pass without building a successor — for a graph that does not
+   *  march (a lower tier, or a froxel tier superseding this pass). The mesh,
+   *  material and dials stay; `buildNode` brings the pass back on demand. */
+  release(): void
   /** Per frame: keep the volume on the camera, and let new lights in. */
   update(view: View, dt: number): void
   dispose(): void
@@ -276,6 +280,10 @@ export function makeVolumetrics(view: View): Volumetrics {
       previous?.dispose()
 
       return gaussianBlur(volPass, VOL_DENOISE).mul(intensity) as unknown as Node<'vec4'>
+    },
+    release(): void {
+      volPass?.dispose()
+      volPass = null
     },
     update(v: View, dt: number): void {
       // Follow the camera in XZ only — the box's job is to surround you, and

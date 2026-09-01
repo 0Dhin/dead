@@ -5,7 +5,68 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-08-31 (latest, branch `dhin`).** **A JUMP WINDS UP ON THE GROUND**
+**2026-08-31 (latest, branch `dhin`).** **THE AIR IS ONE VOLUME, AND THE
+LENS GATHERS** ([ADR 0084](docs/decisions/0084-the-air-is-one-volume.md),
+[docs/froxel-fog.md](docs/froxel-fog.md), [docs/gather-dof.md](docs/gather-dof.md)).
+
+Froxel volumetric fog is BUILT, through phase 2, at HIGH: a 160×90×64
+frustum grid filled by two compute passes (`froxel.view.ts`), superseding the
+box raymarch and the god-ray screen march where the tier carries `froxel > 0`.
+The moon finally scatters — the key samples its own shadow map per froxel
+with a Henyey-Greenstein phase (`Look.fogAnisotropy`, mood-lerped like
+everything else); the spot registry lights headlights and torches
+(unshadowed, 8 slots, no recompiles); banks are true 3D; the mist attenuates
+in-range surfaces by the volume's own transmittance, licensed by the
+`froxel.test.ts` pin that holds the derived extinction to `mistFactor`'s
+curve. Measured before the adapter degraded: **~0.2 ms of compute** for the
+whole fill, against ~1.2 ms for the two passes it replaces. Findings the hard
+way: `storageTexture3D()` without `.toStack()` is dead code eliminated with
+no error (reads as "the volume is empty"); white-noise sample jitter BLOTCHES
+(far cells decorrelate by metres) — slice centres + a volume-space cross blur
++ an IGN-dithered read is the shape that works.
+
+The gather DoF replaced three's `DepthOfFieldNode` (`dof.view.ts`, the
+Jimenez tile-dilated architecture): CoC scaled by the aim ramp at the source,
+tile-classified gather (empty tiles pass the SOURCE pixel through — the
+resting-sharpness invariant is structural now, and the aim-ramp mix that
+patched the addon is deleted), Karis prefilter, scatter-as-gather near field
+that spreads past silhouettes, six draws where the addon spent twelve. It
+runs in LINEAR before bloom, so a defocused muzzle flash makes a disc that
+blooms; local contrast is CoC-gated so grit fades where focus does. Verified
+engaged and at rest on hardware (near-field blur over a sharp focal plane;
+crisp pixels at rest). The addon's sub-material lesson, for the next one:
+every quad-pass Fn needs `.context(builder.getSharedContext())` or reference
+nodes (camera near/far, scene depth) silently resolve garbage.
+
+**The adversarial review round paid for itself twice**: both new effects had
+the SAME latent inversion — TSL's `a.step(b)` puts the callee in the x slot,
+the reverse of GLSL — so the froxel shafts were carved backwards (key scatter
+lit only SHADOWED air) and the DoF far field never blurred (it degraded to a
+half-res copy that read as "subtle DoF"). Both fixed and re-verified live
+(stars become discs under forced bokeh; dusk retuned — `KEY_GAIN` 3 → 0.35,
+because 3 was dialled against the inverted gate). Also from review: the OFF
+escape hatch now tears everything down (it used to leave the froxel computes
+dispatching every frame and pin the DoF's targets), the dilate pass's tile
+size is a uniform (it baked 1×1 into the shader on frame 1 — dilation was
+dead), tile-max uses integer loads (signed bilinear cancellation ate
+one-texel silhouettes), the prefilter got its promised CoC weight, the spot
+registry keeps the brightest 8 rather than the first 8, and the near-field
+gather gates on genuinely-near taps.
+
+**Owed to eyes (yours):** the phase-2 read — in-range fog now veils along the
+REAL path, so walls above the mist carry the low fog their sight-lines cross
+(deliberate, and different from the tuned night); dusk is brighter and
+hazier than the legacy dusk (the honest shadow gate plus real ambient — judge
+it); whether the DoF blur reads as a lens IN PLAY (verified via a forced-
+bokeh probe and stills, not by aiming); and zombies no longer cutting shafts
+out of headlight beams (spot shadows are the known froxel gap — ADR 0084
+names the follow-up). GPU costs need re-taking: the adapter came back
+degraded (`no timestamp-query`) mid-sitting, so every number after the 0.2 ms
+compute median is void.
+
+---
+
+**2026-08-31 (branch `dhin`).** **A JUMP WINDS UP ON THE GROUND**
 ([ADR 0083](docs/decisions/0083-a-jump-winds-up-on-the-ground.md)).
 
 The "pumping our legs wrong" diagnosis was exact: velocity landed on the
@@ -5711,9 +5772,14 @@ flash that added a node would stall on exactly the frame you got hit.
 **Costs** (docs/performance.md has the full table and the method): the whole
 filmic layer is ~0.8 ms together, AO is **~0.3 ms** (budgeted as the expensive
 one; it is not, so it moved DOWN to MEDIUM), volumetrics ~0.9 ms, and depth of
-field is **~1.2 ms and twelve draw calls** — more than everything else
+field was **~1.2 ms and twelve draw calls** — more than everything else
 combined, paid every frame whether or not you are aiming because the graph
-cannot be rebuilt on a keypress. DoF is the only thing HIGH adds. All of it
+cannot be rebuilt on a keypress. That node also rested SOFT: its composite
+blends by CoC alone, so resting bokeh 0 replaced everything outside the focal
+band with a half-res copy of itself and HIGH read softer than MEDIUM. First
+patched with an aim-ramp mix, then REPLACED outright — the gather DoF
+(`dof.view.ts`, docs/gather-dof.md) is six draws, tile-classified so the
+resting work collapses, and passes the source through exactly at rest. All of it
 sits inside a frame whose CPU half is 7–12 ms: **the sim is still the wall.**
 
 ### The fog has two halves
