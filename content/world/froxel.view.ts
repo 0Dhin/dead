@@ -218,8 +218,28 @@ export const FROXEL_GRID = {
   far: FROX_FAR,
 } as const
 
-/** The resting air, for the `BASE` cross-pin (`mood.test.ts`). */
-export const FROX_REST = { anisotropy: REST_ANISOTROPY, ambient: REST_AMBIENT } as const
+/**
+ * THE RESTING AIR — every dial's boot value, and the numbers the mood writes
+ * over them on frame one.
+ *
+ * They are stated here and cross-pinned against `mood.view.ts`'s `BASE` by
+ * `mood.test.ts`, which is the same contract `VOL_REST` and `POST_REST` sign:
+ * seven of these are the shipped night's own numbers, so a literal here is a
+ * SECOND definition of a value that already has a home, and the two would
+ * drift the first time either was retuned. The pin makes that a failing test
+ * instead of a fog that boots as a different night.
+ */
+export const FROX_REST = {
+  anisotropy: REST_ANISOTROPY,
+  ambient: REST_AMBIENT,
+  density: 0.9,
+  intensity: 1,
+  banks: 0.55,
+  mistDensity: 0.011,
+  mistHeight: 3.5,
+  mistAerial: 0.0075,
+  horizon: 0x28456e,
+} as const
 
 // ---------------------------------------------------------------------------
 
@@ -282,21 +302,21 @@ export interface Froxels {
 
 export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
   // --- dials (once, forever)
-  const density = uniform(0.9)
-  const intensity = uniform(1)
-  const banks = uniform(0.55)
-  const anisotropy = uniform(REST_ANISOTROPY)
-  const ambient = uniform(REST_AMBIENT)
-  const mistDensity = uniform(0.011)
-  const mistHeight = uniform(3.5)
-  const mistAerial = uniform(0.0075)
+  const density = uniform(FROX_REST.density)
+  const intensity = uniform(FROX_REST.intensity)
+  const banks = uniform(FROX_REST.banks)
+  const anisotropy = uniform(FROX_REST.anisotropy)
+  const ambient = uniform(FROX_REST.ambient)
+  const mistDensity = uniform(FROX_REST.mistDensity)
+  const mistHeight = uniform(FROX_REST.mistHeight)
+  const mistAerial = uniform(FROX_REST.mistAerial)
   const windPhase = uniform(0)
 
   // --- per-frame facts (once, forever)
   const camPos = uniform(new THREE.Vector3())
   const sunDir = uniform(new THREE.Vector3(0, 1, 0))
   const keyColor = uniform(new THREE.Color(0, 0, 0))
-  const horizonColor = uniform(new THREE.Color(0x28456e))
+  const horizonColor = uniform(new THREE.Color(FROX_REST.horizon))
   const churn = uniform(0)
   const shadowMat = uniform(new THREE.Matrix4())
   const shadowOn = uniform(0)
@@ -326,6 +346,9 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
   let integTex: Storage3DTexture | null = null
   let injectCompute: ComputeNode | null = null
   let integCompute: ComputeNode | null = null
+  /** What the TIER asked for. `shadowOn` is that AND a map actually existing,
+   *  resolved per frame — see `update`. */
+  let tierShadowed = false
   let dims = { w: 0, h: 0, d: 0 }
 
   const spots: THREE.SpotLight[] = []
@@ -349,6 +372,29 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
     const denom = asFloat(g2.add(1).sub(float(g).mul(2).mul(cosT)).max(1e-3))
     return asFloat(float(1).sub(g2).div(denom.mul(denom.sqrt())))
   }
+
+  /**
+   * Depth in metres (along the view axis) → the volume's W coordinate.
+   *
+   * ONE definition, because BOTH readers have to land on the same texel or
+   * the in-scatter and the transmittance would describe different air: the
+   * post chain's add slot and the mist's phase-2 `tap`. The −½ texel is the
+   * alignment — the integrate pass stores, at texel i, the integral to slice
+   * i's FAR edge, so the aligned read for depth d sits half a texel shy of
+   * d's raw slice coordinate. Derived from the LIVE grid depth rather than
+   * the nominal `GRID_D`: a preset at half scale has half the slices, and a
+   * baked constant there is the same class of bug as a baked texel size.
+   */
+  const sliceCoord = (distance: Node<'float'>): FloatTsl =>
+    asFloat(
+      asFloat(distance)
+        .max(FROX_NEAR)
+        .div(FROX_NEAR)
+        .log2()
+        .div(LOG2_RANGE)
+        .sub(0.5 / dims.d)
+        .clamp(0, 1),
+    )
 
   const buildComputes = (): void => {
     const { w, h, d } = dims
@@ -569,17 +615,16 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
         t.format = THREE.RGBAFormat
         t.generateMipmaps = false
       }
-      shadowOn.value = shadowed ? 1 : 0
+      tierShadowed = shadowed
+      // Not 1 yet: the first shadow pass has not run, so there is no map to
+      // sample. `update` raises it the frame one exists.
+      shadowOn.value = 0
       buildComputes()
 
       // The apply tap: the fragment's own depth picks the slice, so occlusion
       // is exact per pixel — no denoise blur, no bleed. Returned with a zero
       // alpha for the additive slot, like the god rays before it.
-      const dist = asFloat(viewZ).negate().max(FROX_NEAR)
-      // −½ texel: the integrate pass stores, at texel i, the integral to
-      // slice i's FAR edge, so the aligned read for depth d is half a texel
-      // shy of d's raw slice coordinate.
-      const s = asFloat(dist.div(FROX_NEAR).log2().div(LOG2_RANGE).sub(0.5 / GRID_D).clamp(0, 1))
+      const s = sliceCoord(asFloat(viewZ).negate())
       // Half-texel IGN jitter on the read: the far cells are metres across
       // (exponential slicing), and a strong glow gradient prints their edges
       // as rectangular steps against the sky. Jitter turns the steps into
@@ -603,9 +648,7 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
     },
     tap(uvNode: Node<'vec2'>, distAxial: Node<'float'>): Vec4Tsl | null {
       if (integTex === null) return null
-      const d = asFloat(distAxial).max(FROX_NEAR)
-      // Same −½-texel alignment as the add-slot read — see `buildNode`.
-      const w = asFloat(d.div(FROX_NEAR).log2().div(LOG2_RANGE).sub(0.5 / GRID_D).clamp(0, 1))
+      const w = sliceCoord(distAxial)
       const u2 = uvNode as unknown as { x: unknown; y: unknown }
       return asVec4(texture3D(integTex, vec3(asFloat(u2.x), asFloat(u2.y), w)))
     },
@@ -622,15 +665,16 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
 
       // The key's shadow map exists only after the first shadow pass; follow
       // it by value-swap, never rebuild (the map object is recreated when a
-      // tier resizes it).
+      // tier resizes it). Until one exists the gate is simply OFF — which is
+      // honest, where the previous identity-matrix fallback only *happened*
+      // to read as unshadowed because world coordinates fail the frustum test.
       const map = sun.shadow.map as { depthTexture?: THREE.DepthTexture } | null
-      if (sun.castShadow && map?.depthTexture != null) {
+      const haveMap = sun.castShadow && map?.depthTexture != null
+      if (haveMap && map?.depthTexture != null) {
         shadowTex.value = map.depthTexture
         shadowMat.value.copy(sun.shadow.matrix)
-      } else if (shadowOn.value > 0) {
-        // A tier that promised shadows but has no map yet: air counts as lit.
-        shadowMat.value.identity()
       }
+      shadowOn.value = tierShadowed && haveMap ? 1 : 0
 
       sweepTimer -= dt
       if (sweepTimer <= 0) {

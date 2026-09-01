@@ -401,6 +401,16 @@ describe('the base, and what inherits from it', () => {
     expect(b.shaftDensity).toBe(VOL_REST.density)
     expect(b.shafts).toBe(VOL_REST.intensity)
     expect(b.fogAnisotropy).toBe(FROX_REST.anisotropy)
+    // …and the froxel volume's remaining boot values, for the same reason the
+    // volumetric's are pinned: they are the shipped night's own numbers, and a
+    // second copy that drifts boots the fog as a night nobody authored.
+    expect(b.shaftDensity).toBe(FROX_REST.density)
+    expect(b.shafts).toBe(FROX_REST.intensity)
+    expect(b.mistBanks).toBe(FROX_REST.banks)
+    expect(b.mistDensity).toBe(FROX_REST.mistDensity)
+    expect(b.mistHeight).toBe(FROX_REST.mistHeight)
+    expect(b.mistAerial).toBe(FROX_REST.mistAerial)
+    expect(b.horizon).toBe(FROX_REST.horizon)
   })
 
   it('resolves a partial to a complete look at author time', () => {

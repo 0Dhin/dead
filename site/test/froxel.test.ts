@@ -22,6 +22,19 @@ function stubView() {
   } as never
 }
 
+describe('the grid', () => {
+  it('is the shape the docs and the ADR quote', () => {
+    // `docs/froxel-fog.md`, ADR 0084 and STATUS all state 160×90×64 over
+    // ~64 m. Pinned rather than restated, so the prose cannot drift away from
+    // the constants the way a comment silently does.
+    expect([FROXEL_GRID.w, FROXEL_GRID.h, FROXEL_GRID.d]).toEqual([160, 90, 64])
+    expect(FROXEL_GRID.far).toBe(64)
+    // X/Y follow the screen's aspect loosely — a grid that did not would
+    // spend its resolution on the wrong axis.
+    expect(FROXEL_GRID.w / FROXEL_GRID.h).toBeCloseTo(16 / 9, 1)
+  })
+})
+
 describe('the slice mapping', () => {
   it('spans exactly the volume, exponentially', () => {
     expect(froxelDist(0)).toBeCloseTo(FROXEL_GRID.near, 10)
