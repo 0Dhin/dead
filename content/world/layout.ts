@@ -26,11 +26,13 @@ import { qAxisAngle, qIdent, type Q4, type SpawnParams, type V3 } from '@schizo/
  *
  * Two properties are load-bearing and both are easy to break:
  *
- *  1. **ORDER.** `site/test/platform.test.ts` and `site/test/buildings.test.ts`
- *     both find entities by `defName` and take the FIRST match, so the
- *     platform's opening guns must precede the loot guns of the same def.
- *     `site/test/layout.test.ts` pins it, because the comment that used to
- *     say so is the kind of thing a generator quietly sorts away.
+ *  1. **ORDER.** The platform is spawned BEFORE anything staged on it, or the
+ *     opening kit spends its first ticks falling through where the deck will
+ *     be. `site/test/platform.test.ts` and `site/test/buildings.test.ts` also
+ *     find entities by `defName` and take the FIRST match, which is only
+ *     unambiguous while each item def appears once — see the staging block.
+ *     `site/test/layout.test.ts` pins both, because a comment that says so is
+ *     the kind of thing a generator quietly sorts away.
  *  2. **ONE PLACEMENT PER LINE**, each line starting `  { def:` and ending
  *     `},`. That is a FILE FORMAT CONTRACT, pinned by `site/test/layout.test.ts`,
  *     and it is what lets the studio's world tool write back without a
@@ -48,8 +50,8 @@ import { qAxisAngle, qIdent, type Q4, type SpawnParams, type V3 } from '@schizo/
  *
  * WHAT IS NOT HERE: the population. A mode owns who is standing on the map
  * (ADR 0042), and `world.ts` makes exactly one call for it after this table
- * is drained. A placement here is scenery, staging or loot — something that
- * is in the same spot in every mode.
+ * is drained. A placement here is scenery or staging — something that is in
+ * the same spot in every mode.
  */
 export interface Placement {
   /** A def name in `site/manifest.sim.ts`. */
@@ -77,9 +79,8 @@ export interface Placement {
    * belong to, they move with it, which is what makes the studio's world tool
    * safe to drag a warehouse with.
    *
-   * Absent means the shell is OPEN and a body inside it is wanted: the car
-   * park's bays and the workshop's shop floor are both deliberately spawnable
-   * (ADR 0020).
+   * Absent means the shell is OPEN and a body inside it is wanted: the
+   * workshop's shop floor is deliberately spawnable (ADR 0020).
    *
    * ⚠ These are the exact boxes the two hand-copies carried, transcribed
    * rather than re-derived, so this change moves no body. They are NOT a tight
@@ -115,21 +116,26 @@ export const LAYOUT: readonly Placement[] = [
   { def: 'ground', pos: [0, 0, 0] },
   { def: 'platform', pos: [0, 0, 6], note: 'the starting perch, under the spawn circle' },
 
-  // --- THE OPENING GUNS, staged on the deck.
-  // FIRST of their def, deliberately: platform.test's find() takes the first
-  // match, so a loot copy that overtook one of these would be tested as if it
-  // were on the deck. See the header.
+  // --- THE OPENING KIT, staged on the deck --------------------------------
+  // ONE OF EACH ITEM, AND NOTHING LOOSE ANYWHERE ELSE — the buildings used to
+  // hold a spare of every gun and the plaza a scatter of crates and drums.
+  // Which also settles the header's rule 1 by construction: with one placement
+  // per def there is no second copy for a sort to promote past the staged one.
+  // `buildings.test.ts` asserts the rule, so putting loot back is a red test
+  // and a decision rather than a drag in the studio.
+  //
+  // The weapons box the deck's centre at ±1.6 and the pack sits north of them.
+  // NOT in the middle: that is where `site/test/platform.test.ts` fires its ray
+  // down to measure the deck top, so anything staged there is what the ray
+  // finds and the deck reads as having moved.
   { def: 'deagle', pos: [-1.6, DECK_TOP + STAGE_LIFT, 5.2], note: 'opening gun — platform deck' },
   { def: 'combat-pistol', pos: [-1.6, DECK_TOP + STAGE_LIFT, 6.8], note: 'opening gun — platform deck' },
   { def: 'rifle', pos: [1.6, DECK_TOP + STAGE_LIFT, 6.8], note: 'opening gun — platform deck' },
-  // …and the axe, on the same deck, because a weapon nobody can find is a
-  // weapon that does not exist: it shipped registered but unplaced, and the
-  // only way to hold one was to spawn it by hand.
   { def: 'axe', pos: [1.6, DECK_TOP + STAGE_LIFT, 5.2], note: 'opening weapon — platform deck' },
+  { def: 'jetpack', pos: [0, DECK_TOP + STAGE_LIFT, 4], note: 'opening gear — platform deck, north of the guns' },
 
   // --- THE SHELLS ----------------------------------------------------------
   { def: 'warehouse', pos: [0, 0, -40], exclude: [-22, 22, -22, 18], note: 'closed shell — no body spawns inside' },
-  { def: 'carpark', pos: [-56, 0, 22], note: 'open — the ground floor must stay walkable (ADR 0020)' },
   { def: 'workshop', pos: [50, 0, -22], note: 'open — a body on the shop floor is wanted' },
   { def: 'office', pos: [40, 0, 36], exclude: [-8, 8, -7, 7], note: 'closed shell — no body spawns inside' },
 
@@ -137,19 +143,6 @@ export const LAYOUT: readonly Placement[] = [
   { def: 'exitsign', pos: [0, 5.7, -24.72], note: 'warehouse, south shutter' },
   { def: 'exitsign', pos: [32.75, 2.75, 36], yaw: -QUARTER, note: 'office, west door, face plaza' },
   { def: 'exitsign', pos: [38.75, 4.55, -22], yaw: -QUARTER, note: 'workshop, west lintel, face plaza' },
-  { def: 'exitsign', pos: [-29.8, 3.75, 36], yaw: QUARTER, note: 'car park L1 east, face plaza' },
-
-  // --- LOOT — later spawns of the same defs. See the note on the opening guns.
-  { def: 'rifle', pos: [-62, 6.7, 18], note: 'car park L2, west bays' },
-  { def: 'combat-pistol', pos: [46, 1.25, -26], note: 'workshop bench' },
-  { def: 'deagle', pos: [40, 3.5, 36], note: 'office L2' },
-  { def: 'axe', pos: [52, 0.6, -24], note: 'workshop — a tool where tools live' },
-  { def: 'axe', pos: [-58, 3.8, 20], note: 'car park L1' },
-  { def: 'jetpack', pos: [-64, 6.7, 28], note: 'car park L2, the top deck — the pack is the reward for the climb' },
-  { def: 'crate', pos: [48, 0.55, -18] },
-  { def: 'crate', pos: [-50, 3.75, 14], note: 'car park L1' },
-  { def: 'drum', pos: [54, 0.55, -20] },
-  { def: 'drum', pos: [38, 0.55, 32] },
 
   // --- THE RIDE ------------------------------------------------------------
   // The pickup and its car-hauler, east of the plaza, nose pointed at the

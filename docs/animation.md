@@ -176,8 +176,9 @@ custom drivers ride the state stream every replica already has.
 
 > **Status, 2026-08-09.** This example describes the dog that shipped in an
 > ancestor repo. **It does not exist here**: there is no
-> `content/creatures/dog/` and no `test/dog.test.ts`, and the only creature
-> in this kit is `wisp`, which has no rig at all. More to the point,
+> `content/creatures/dog/` and no `test/dog.test.ts`; the rigged creatures
+> here are the zombie family, and the only other one (`powerup`) has no rig
+> at all. More to the point,
 > `pose: 'custom'` — the extension point this whole section documents — has
 > **zero consumers**: it appears only in comments (`def.ts`, `anim.ts`,
 > `rig.ts`). The hook is implemented and unexercised.
@@ -241,8 +242,8 @@ contact for generality, like every retargeter.
   golden coverage).
 - A new **creature** → a folder: sim def, skeleton view, `anim/` driver
   composing the toolkit. Add a scenario-style test beside it that asserts
-  the *moves*, not just snapshots (`site/test/wisp.test.ts` is the shipped
-  example).
+  the *moves*, not just snapshots (`site/test/zombie.test.ts` is the shipped
+  example — it drives the brain and asserts where the body ends up).
 - A new **shared creature kit** → `creatures/kit.view.ts` in your world, or
   an npm package exporting drivers/skeletons — profiles are just modules.
 - **Sounds** of a creature → `view.audio` in the same folder

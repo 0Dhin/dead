@@ -146,9 +146,10 @@ grouped, not alphabetized, so related ideas sit together.
   backend — visible particles are sprites or instanced quads.
 - **TSL** — three's Three Shading Language: composable node materials
   compiled to WGSL. The blessed world material path (schizo ADR 0016):
-  `ViewDef.material` gives a def's prims their own instanced pools; the
-  wisp's glow is the proof entity. `npm run check` bans `three/*` from
-  sim files.
+  `ViewDef.material` gives a def's prims their own instanced pools; the exit
+  sign's unlit green plate is the shipped example (the wisp's glow was the
+  original proof entity, deleted 2026-09-01). `npm run check` bans `three/*`
+  from sim files.
 - **Cel material** — the stock BotW-flavored look (`render/cel.ts`): 3
   soft light bands via a ramp texture (shade lifted, cool side from the
   hemisphere light), warm fresnel rim. HDR color past the bloom threshold

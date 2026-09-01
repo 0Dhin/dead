@@ -1,7 +1,8 @@
 /**
  * A drop — a hovering orb you walk into. Hub-driven: it reads pawn
- * positions, so a neutral tick would fork on jitter. The prim colour IS
- * the look (wisp's pattern); the three kinds share this one def.
+ * positions, so a neutral tick would fork on jitter. There is no view.ts:
+ * the prim colour IS the look, which is the whole entity in one file. The
+ * three kinds share this one def.
  */
 import { defineEntity, dSin, sphere } from '@schizo/engine'
 import { BUFF_DAMAGE, BUFF_KILL, BUFF_SLOW, grantBuff } from '../powerups'

@@ -36,9 +36,17 @@ False parks it in three places, and only three:
 
 **The `*-online.test.ts` suite is the asset, and it is the thing a deletion
 would actually destroy.** Ten-odd files in `site/test/` — `zombie-online`,
-`horde-online`, `wisp-online`, `director-online`, `predict-online`,
+`horde-online`, `wisp-online`,[^wisp] `director-online`, `predict-online`,
 `corpse-remote`, `reload-remote`, `net-latency`, `horde-net-bench`,
-`match-world` — assert that the sim replicates: that a zombie, a corpse, a
+`match-world` — assert that the sim replicates:
+
+[^wisp]: Gone since 2026-09-01: the level cleanup deleted the wisp, and its
+    e2e went with it. It was the hub-driven lane's only DEDICATED proof, so
+    that lane is now covered incidentally by `director-online` (the claim)
+    and `horde-online` (the stream). Recorded rather than quietly dropped,
+    because this list is the argument for keeping the netcode and it should
+    stay honest about what is actually in the tree. `docs/netcode.md` carries
+    the same note. that a zombie, a corpse, a
 reload and a vehicle look the same on a client as in the hub. They run
 headlessly, they do not read this flag, and they stay green while multiplayer
 is off. That is what makes un-parking a flag flip instead of a re-derivation

@@ -195,24 +195,6 @@ describe('hit wiring (combat HIT-1)', () => {
     expect((world.entities.get(pawn)!.state as St).health).toBe(100)
   })
 
-  it('a wisp at 0 hp sinks dark for the KO window, then re-lights', async () => {
-    const { world, seq } = await setup()
-    const wisp = seq.spawn('wisp', [0, 1.4, 0], qIdent(), 0)
-    world.step(seq.drain())
-    for (let t = 0; t < 5; t++) world.step()
-
-    world.step([
-      { seq: 900, op: { t: 'hit', target: wisp, part: 'body', point: [0, 1.4, -0.16], dir: [0, 0, 1], amount: 20, impulse: 10, kind: 'bullet', source: 999 } },
-    ])
-    const ent = world.entities.get(wisp)!
-    expect((ent.state as { hp: number }).hp).toBe(0)
-    for (let t = 0; t < 120; t++) world.step()
-    const y = ent.ctx.part('body').position()[1]
-    expect(y).toBeLessThan(0.6) // grounded, not hovering at 1.4
-    for (let t = 0; t < 250; t++) world.step() // past KO_TICKS = 360
-    expect((ent.state as { hp: number }).hp).toBe(20) // re-lit
-  })
-
   it('the rifle fires FULL-AUTO on a held trigger and drains its mag', async () => {
     const { world, requests, seq } = await setup()
     const target = seq.spawn('pawn', [0, 1, 0], qIdent(), 2)
@@ -324,17 +306,4 @@ describe('hit wiring (combat HIT-1)', () => {
     expect((ent.state as { staggerTicks: number }).staggerTicks).toBe(0)
   })
 
-  it('the wisp records the knock in state (its script owns all motion)', async () => {
-    const { world, seq } = await setup()
-    const wisp = seq.spawn('wisp', [0, 1.4, 0], qIdent(), 0)
-    world.step(seq.drain())
-    for (let t = 0; t < 5; t++) world.step()
-
-    world.step([
-      { seq: 900, op: { t: 'hit', target: wisp, part: 'body', point: [0, 1.4, -0.16], dir: [0, 0, 1], amount: 12, impulse: 10, kind: 'bullet', source: 999 } },
-    ])
-    const st = world.entities.get(wisp)!.state as { hp: number; kz: number }
-    expect(st.hp).toBe(8)
-    expect(st.kz).toBeGreaterThan(3) // 10 N·s / 2 kg, one decay tick at most
-  })
 })

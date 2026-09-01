@@ -29,8 +29,8 @@ import { GOLDEN_FRAC } from '../zombie-brain'
  * WHY HUB-DRIVEN, which is not a detail: it reads pawn positions, and a
  * neutral script doing that would fork the instant two replicas held
  * jitter-buffered copies of a player. Hub-driven means one machine decides
- * and the decision arrives as ops everybody applies — the wisp's lane, the
- * zombie's lane, and the only lane a spawner may use. In solo nothing claims
+ * and the decision arrives as ops everybody applies — the zombie's lane, the
+ * powerup's lane, and the only lane a spawner may use. In solo nothing claims
  * it, so it runs neutral and its spawns are ordinary deterministic script
  * ops. Both paths work; neither forks.
  *

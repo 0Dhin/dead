@@ -16,7 +16,8 @@ import { makeCelMaterial } from './cel'
  * circle; the axle-aligning geomRot rides the instance matrix, so these coords
  * are the clean, un-spun cylinder frame. No texture asset: the pattern is pure
  * TSL. `colorNode` REPLACES the per-instance colour, so the wheel part's own
- * colour is irrelevant once a tire/rim material binds (the wisp-material rule).
+ * colour is irrelevant once a tire/rim material binds (schizo ADR 0016's
+ * world-material rule).
  */
 
 /** Linear rgb of a hex as a TSL constant (matches skids.ts's colour convention

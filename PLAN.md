@@ -101,6 +101,16 @@ Ordered by what gates what, not by size.
       it, and the 100/115 m interest radii remain unmeasured against real
       geography. **Requires deploying `multiplayer` → `main` first** — the
       deployed site has none of the 2026-08-17 playback fixes.
+- [ ] **Give the hub-driven lane a dedicated e2e again.** `wisp-online.test.ts`
+      walked the whole lane in one place — hub claims holder 0, the script runs
+      server-side, the body streams to a replica — and was deleted with the
+      wisp on 2026-09-01. `director-online` (the claim) and `horde-online`
+      (the stream) cover it incidentally, so a regression in the middle of the
+      lane is a diagnosis rather than a failure with a name. The replacement
+      does not need a shipped entity: a minimal `hubDriven` def defined inside
+      the test would prove the lane and cost the game nothing.
+      → [ADR 0053](docs/decisions/0053-multiplayer-is-parked-not-deleted.md),
+      [docs/netcode.md](docs/netcode.md)
 
 ## 2 — Ship it
 
@@ -294,11 +304,11 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       folder layout, shared with the world tool. `site/test/registered.test.ts`
       is the enforcer the add-a-thing recipe's step 2 never had.
 - [ ] **`TONE.steel` and `TONE.steelDark` are two names for one role.**
-      `0x64707c` on the warehouse, car park and platform; `0x5c6670` on the
-      office and workshop; both were called `STEEL` in their own files, which
-      reads as drift rather than a decision. Collapsing them is a VISIBLE
-      change to three buildings, so it wants eyes rather than a refactor's side
-      effect (C2/C3). → `content/scenery/kit.ts`
+      `0x64707c` on the warehouse and platform; `0x5c6670` on the office and
+      workshop; both were called `STEEL` in their own files, which reads as
+      drift rather than a decision. Collapsing them is a VISIBLE change to two
+      buildings, so it wants eyes rather than a refactor's side effect
+      (C2/C3). → `content/scenery/kit.ts`
 - [ ] **The warehouse's no-spawn box misses 1.70 m of its plaza-facing end.**
       Found by the world tool's shell overlay, then measured: the office's box
       covers its shell with ~0.8 m of margin; the warehouse's stops at z −22
@@ -604,7 +614,7 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [ ] **The tab strip has no plan for a fifth tab.** *(Relieved, not solved, while multiplayer is parked — the strip is back to four. It returns with the tab: ADR 0053.)* Multiplayer landed past a guard that was mirroring a stale count; at 640×480 with a 200 px header inset the tabs are 45 px against a 48 px legibility floor. The remedy the strip's author named is abbreviated labels or a scrolling row. Extent pinned by `site/test/ui-layout.test.ts`.
 - [x] **Variant TTK** — tanks/supers never dump on a headshot; normals lose the one-tap after wave 6; HP +4%/wave to 1.5×. Pinned by `site/test/variant-combat.test.ts`.
 - [x] **Three drops** — insta-kill, double damage, bullet-time. Walk-over orbs after wave 3. Same test file.
-- [x] **Plaza buildings** — car park + workshop + office, staged extra guns. Pinned by `site/test/buildings.test.ts`. Eyes still owed (drive the ramp, rest silhouette).
+- [x] **Plaza buildings** — workshop + office. Pinned by `site/test/buildings.test.ts`. Eyes still owed (rest silhouette). *(The car park and the staged extra guns went in the 2026-09-01 level cleanup — one of each item, on the deck.)*
 - [x] **Bodies are a switch** — DONE: Settings → Graphics → Bodies, or
       `?avatars=off`, swaps every skin for the prim rig live, in both
       directions. Render-only, so it works in a match too. Pinned by

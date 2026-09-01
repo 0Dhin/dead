@@ -21,7 +21,6 @@ import powerup_view from '../content/creatures/powerup/view'
 import rifle_view from '../content/weapons/rifle/view'
 import trailer_view from '../content/vehicles/trailer/view'
 import truck_view from '../content/vehicles/truck/view'
-import wisp_view from '../content/creatures/wisp/view'
 import zombie_view from '../content/creatures/zombie/view'
 import tinyzombie_view from '../content/creatures/tinyzombie/view'
 import tankzombie_view from '../content/creatures/tankzombie/view'
@@ -39,7 +38,6 @@ export const views: Views = {
   rifle: rifle_view,
   trailer: trailer_view,
   truck: truck_view,
-  wisp: wisp_view,
   zombie: zombie_view,
   'zombie-tiny': tinyzombie_view,
   'zombie-tank': tankzombie_view,

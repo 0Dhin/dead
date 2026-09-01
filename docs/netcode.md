@@ -237,7 +237,7 @@ Every entity picks a lane and never touches netcode:
 | Physically interacted | contact take → prediction + rest release | a shoved drum |
 | Possessed | input frames drive it hub-side, snapshots + prediction | the pawn, a driven truck |
 | Worn / wielded | derived placement from the wearer's replicated state — plus the item's OWN replicated animFlags via `WielderCtx.itemFlags` (ADR 0031: the remote reload pose) | the deagle in a hand |
-| Hub-driven | `hubDriven: true` → hub claims holder 0, script runs hub-side only | the wisp |
+| Hub-driven | `hubDriven: true` → hub claims holder 0, script runs hub-side only | the director, the zombies, a powerup |
 
 And the central rule stands: **never stream what a replica can derive.**
 Animation, audio, lamps, seated riders, worn gear are pure functions of
@@ -282,7 +282,16 @@ guards local dev, where the hub and the browser are two processes.
 `server/test/parity.test.ts` (lockstep bit-parity), `door.test.ts`,
 `hub.test.ts` (input→motion, snapshot cadence), `join.test.ts`,
 `claim-denial.test.ts` (a refused claim answers, never strands a latch),
-`site/test/wisp-online.test.ts` (hub-driven lane e2e),
+the hub-driven lane through the entities that ship on it —
+`site/test/zombie-online.test.ts` (claim → server-side hunt → the swipe's
+hit op replicating), `director-online.test.ts` (the claim on a bodyless,
+hub-driven entity) and `horde-online.test.ts` (hub-driven bodies streaming
+to a replica). ⚠ `wisp-online.test.ts` was the lane's DEDICATED proof —
+claim, server-side script and BODY STREAM in one test, on an entity that
+existed for nothing else — until the 2026-09-01 level cleanup deleted the
+wisp along with it. Nothing now walks the lane end to end on its own
+account; PLAN carries putting a purpose-built one back.
+Also `site/test/net-latency.test.ts`
 `site/test/net-latency.test.ts` (the real stack over a lag pipe at 0–200 ms
 RTT ± jitter, plus the playout-outrans-run-ahead pin),
 `site/test/close-quarters.test.ts` (two LIVE-def pawns metres apart, both

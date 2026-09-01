@@ -21,9 +21,12 @@ export function bootstrap(
   s: SpawnSubmitter,
   opts?: { mode?: ModeId; horde?: number },
 ): void {
-  // In order, always: `site/test/platform.test.ts` and `buildings.test.ts`
-  // find entities by def name and take the FIRST match, so the platform's
-  // opening guns have to precede the loot copies of the same def.
+  // In order, always: the platform has to exist before the opening kit staged
+  // on it, or those five items spend their first ticks falling through where
+  // the deck will be. (`platform.test.ts` and `buildings.test.ts` also find
+  // entities by def name and take the FIRST match — harmless while each item
+  // def is placed once, which is the map's rule now. `layout.ts` says what
+  // brings the ordering constraint back.)
   for (const p of LAYOUT) s.spawn(p.def, p.pos, rotOf(p), 0, p.params)
 
   // THE POPULATION, and the one line that varies between modes. Survival

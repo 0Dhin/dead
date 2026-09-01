@@ -2,8 +2,9 @@ import { box, defineEntity, type PartDef, type PrimGeom, type V3 } from '@schizo
 
 /**
  * EXIT SIGN — a dark housing and a green plate. The glow is view-side
- * (unlit HDR, the wisp rule); this file is just two fixed sensors so a
- * sign never snags a pawn or a truck. Spawn against a wall, yaw to face.
+ * (unlit HDR — the TSL world-material seam, schizo ADR 0016); this file is
+ * just two fixed sensors so a sign never snags a pawn or a truck. Spawn
+ * against a wall, yaw to face.
  *
  * All parts fixed. No joints, no onTick.
  */

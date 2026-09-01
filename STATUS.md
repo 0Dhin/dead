@@ -5,7 +5,46 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-09-01 (latest, branch `dhin`).** **THE MOODS SURVIVE THE NEW AIR.**
+**2026-09-01, later (latest, branch `dhin`).** **THE LEVEL IS ONE OF EACH,
+ON THE DECK.**
+
+The map's item rule is now a sentence: **one of every item, all of them on
+the starting platform, nothing loose anywhere else.** The deck carries the
+deagle, the combat pistol, the rifle and the axe boxing its centre at ±1.6,
+and the jetpack north of them at `[0, 3.3, 4]` — off centre deliberately,
+because the middle of the deck is both what a fresh pawn faces (spawn circle
+r 3.4 about `[0, 6]`) and where `platform.test.ts` fires the ray that
+measures the deck top. Staging the pack there made the test read the pack as
+the deck, which is exactly the failure the probe exists to catch.
+
+Deleted with it: the building spares (a second deagle/pistol/rifle and two
+more axes), the four crates and drums around the plaza, **the car park**
+(`content/scenery/carpark/` — three levels, the 15 % driveable switchback,
+its east exit sign) and **the wisp** (`content/creatures/wisp/`, both files).
+The wisp was never on the map — it had been registered-but-unplaced since the
+2026-08-11 sweep — so removing it is code, not level.
+
+⚠ **The hub-driven lane lost its dedicated proof.** `wisp-online.test.ts`
+was the one test that walked the whole lane in one place (hub claims holder
+0 → script runs server-side → body streams to a replica), on an entity that
+existed for nothing else, and it went with the entity. `zombie-online`
+(claim → server-side hunt → hit op), `director-online` (the claim) and
+`horde-online` (the stream) still cover the lane — incidentally, through the
+entities that ship on it, rather than on purpose.
+Recorded in [ADR 0053](docs/decisions/0053-multiplayer-is-parked-not-deleted.md)
+and `docs/netcode.md`; PLAN carries putting a purpose-built one back.
+
+`buildings.test.ts` lost its five car-park cases and gained the item rule as
+an assertion (one of each, all on the deck, zero crates and drums) so a
+placement dragged back into a building in the studio fails a test rather than
+landing silently. Exit signs are three, not four. CONTENT re-stamped
+(`163affaeac84b378`). **932 tests green, typecheck and check green.**
+
+**Unwatched: all of it.** Nothing here has been looked at on hardware — how
+the five items read spread across the deck, and what the plaza looks like
+with 52 × 44 m of car park gone from the west.
+
+**2026-09-01 (branch `dhin`).** **THE MOODS SURVIVE THE NEW AIR.**
 
 The froxel volume's owed live judging happened, mood by mood, and every
 bright or low-sun look — dawn, dusk, golden hour, blood moon, neon — had

@@ -5,7 +5,8 @@ import { CORPSE_LINGER, retireTotal } from '../../content/creatures/corpse'
 
 /**
  * The zombie's behavior contract, tested SOLO (the hub-driven wiring itself
- * is pinned by wisp-online.test.ts — same lane, same machinery): it wanders
+ * is pinned by zombie-online.test.ts, and the claim by director-online —
+ * same lane, same machinery): it wanders
  * when nobody is near, lurches at a pawn inside smell range and looms at
  * reach, and a lethal headshot drops a corpse that RISES AGAIN with full
  * health once the dirt-nap timer runs out.

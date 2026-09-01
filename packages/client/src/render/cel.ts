@@ -185,8 +185,9 @@ function applyDissolve(mat: MeshToonNodeMaterial): void {
  * The stock cel material, optionally with a procedural base colour and a dialed
  * rim strength — the seam a custom prim material (tires, rims) uses to stay in
  * the same toon art style instead of reinventing the fixed lighting model.
- * `colorNode` (a TSL node) REPLACES the per-instance colour (like the wisp's
- * material); omit it and instance colours drive as usual. `rimStrength` tunes
+ * `colorNode` (a TSL node) REPLACES the per-instance colour (the exit sign's
+ * plate is the shipped example — schizo ADR 0016's world-material seam); omit
+ * it and instance colours drive as usual. `rimStrength` tunes
  * the fresnel lift — drop it low for matte rubber, keep it up for metal.
  */
 export function makeCelMaterial(opts?: { colorNode?: unknown; rimStrength?: number }): MeshToonNodeMaterial {
