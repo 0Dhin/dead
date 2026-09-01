@@ -634,3 +634,25 @@ describe('the two hazards this reuse takes on', () => {
     expect(Math.abs(expected.x)).toBeLessThan(Math.PI)
   })
 })
+
+describe('the far band', () => {
+  // Past the rig's far gate (`PoseClipCtx.far`) the policy samples ONE layer
+  // at the weight the three would have summed to — two retargets saved per
+  // posed far body. Where a single layer already owns the pose it must be the
+  // identical arithmetic, and mid-crossover it must still be a whole pose.
+  it('is bit-identical where one layer owns the walk, and a whole pose mid-crossover', () => {
+    const sp = ZOMBIE_SPEEDS.zombie
+    const near = angles()
+    const far = angles()
+    zombieGaitClip.apply(near, ctx({ speed: sp.SHAMBLE_SPEED, runFrac: 0 }))
+    zombieGaitClip.apply(far, ctx({ speed: sp.SHAMBLE_SPEED, runFrac: 0, far: true }))
+    expect(far).toEqual(near)
+
+    const nearX = angles()
+    const farX = angles()
+    zombieGaitClip.apply(nearX, ctx({ speed: 2, runFrac: 0.5 }))
+    zombieGaitClip.apply(farX, ctx({ speed: 2, runFrac: 0.5, far: true }))
+    expect(Object.keys(farX).sort()).toEqual(Object.keys(nearX).sort())
+    for (const k of Object.keys(nearX)) expect(Number.isFinite(farX[k]!.x ?? 0), k).toBe(true)
+  })
+})

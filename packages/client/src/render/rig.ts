@@ -262,6 +262,19 @@ const RIG_LOD_STRIDE_FAR = 4 // beyond 50 m: every 4th (a few pixels tall)
  *  on a body a few pixels tall. Near bodies never reuse. */
 const GROUND_RECHECK = 8
 
+/** Bones a FAR body (band 2, past `RIG_LOD_FAR` and well into the fog) does
+ *  not write: at 50 m a 4.5 cm eye or a 6 cm finger is under a pixel, and the
+ *  shoulder caps sit inside the chest∘arm overlap. They are still COMPOSED —
+ *  the crowd tier reads `boneWorld` for a body that can be far and skinned at
+ *  once — but their instance write is a latched zero, so the far field pays
+ *  17 prim writes per posed body instead of 27. UNWATCHED on hardware as of
+ *  2026-09-01: the arms end at the wrist out there, and whether that reads
+ *  through the fog is a look, not a test. The neck is deliberately kept — a
+ *  gap between head and chest reads as a floating head at any distance. */
+const FAR_DROP_BONES: ReadonlySet<string> = new Set([
+  'eyeL', 'eyeR', 'indexL', 'indexR', 'fingersL', 'fingersR', 'thumbL', 'thumbR', 'shoulderL', 'shoulderR',
+])
+
 /** One posed frame's worth of facts for a content `poseClip`. */
 const poseClipCtx = (
   inst: RigInst, id: number, speed: number, runFrac: number,
@@ -275,6 +288,7 @@ const poseClipCtx = (
   mode: hovering ? 'hover' : falling ? 'fall' : airborne ? 'air' : winding ? 'wind' : 'ground', vy,
   accel: inst.accel, accelY: inst.accelY,
   landT: inst.land.clock, landSev: inst.land.sev, id,
+  far: inst.far,
 })
 
 export class RigRenderer {
@@ -696,11 +710,16 @@ export class RigRenderer {
       if (drive === undefined) continue
       const out = drive(inst.ent)
       if (out === null) {
-        // Solid, and cheap to say so: only bones that actually moved get
-        // written back, so a living zombie costs one map read per bone.
-        for (const vid of inst.vids.values()) if (this.pools.fadeOf(vid) !== 1) this.pools.setFade(vid, 1)
+        // Solid. Written back once, then latched (`fadeSolid`): nothing but
+        // this loop writes a prim's fade, so a body that was solid last frame
+        // still is — 27 map reads per body per frame said so at horde 800.
+        if (!inst.fadeSolid) {
+          for (const vid of inst.vids.values()) if (this.pools.fadeOf(vid) !== 1) this.pools.setFade(vid, 1)
+          inst.fadeSolid = true
+        }
         continue
       }
+      inst.fadeSolid = false
       // A driver that returns numbers is not the same as one that is FADING —
       // a corpse lying out its linger returns a solid 1 for its whole life.
       // `isFading` is what the crowd tier reads, so the difference is taken
@@ -724,6 +743,12 @@ export class RigRenderer {
    *  retarget and the golden tests sample bones through this one seam. */
   boneWorldOf(entityId: number): ReadonlyMap<string, THREE.Matrix4> | null {
     return this.instances.get(entityId)?.boneWorld ?? null
+  }
+
+  /** The pool instance id a drawn bone writes to — pair with
+   *  `PrimPools.matrixOf` to read back what was actually drawn. Tests. */
+  vidOf(entityId: number, bone: string): number | undefined {
+    return this.instances.get(entityId)?.vids.get(bone)
   }
 
   /**
@@ -2214,6 +2239,13 @@ export class RigRenderer {
             ? (1 + 0.07 * launchF - 0.09 * landF) * breathSquash
             : 1
       inst.squash[name] = squash
+      // Far-band bone LOD (FAR_DROP_BONES): composed above, not drawn. The
+      // hidden write is latched by the pools, so this is free after the
+      // first far frame and the bone comes back on the first near one.
+      if (inst.far && FAR_DROP_BONES.has(name)) {
+        this.pools.setVirtualFrom(inst.vids.get(name)!, this.ctx.vB, this.ctx.qA, true, squash)
+        continue
+      }
       // The first-person viewmodel exceptions: the firing forearm and hand,
       // and the off hand while it is genuinely on the weapon.
       const fpKeep =

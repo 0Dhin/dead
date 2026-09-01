@@ -491,6 +491,14 @@ export interface PoseClipCtx {
    *  choice made here lands identically on every replica with nothing on the
    *  wire and nothing in state. */
   id: number
+  /**
+   * The body is in the rig's FAR band (past 50 m, well into the fog, posed
+   * every 4th frame with foot IK and probes already dropped). A policy may
+   * spend less here — one clip layer instead of a crossfade — because nothing
+   * a crossfade adds is a pixel wide out there. Never set without a LOD
+   * centre, so the goldens never see it. Optional: older policies ignore it.
+   */
+  far?: boolean
 }
 
 export interface PoseClipSource {

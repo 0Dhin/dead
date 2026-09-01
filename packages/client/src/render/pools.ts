@@ -86,6 +86,14 @@ const scaleFor = (g: PrimGeom, out: THREE.Vector3): void => {
   }
 }
 
+/** Where an instance lives, plus the one latch a virtual (rig-bone) slot
+ *  carries: whether its zero-scale hidden write has already landed. */
+interface SlotLoc {
+  pool: Pool
+  slot: number
+  vHidden?: boolean
+}
+
 interface Pool {
   mesh: THREE.InstancedMesh
   used: number
@@ -148,7 +156,7 @@ const nativeRandom = Math.random
 
 export class PrimPools {
   private pools = new Map<string, Pool>()
-  private slotOf = new Map<number, { pool: Pool; slot: number }>()
+  private slotOf = new Map<number, SlotLoc>()
   private material = makeCelMaterial()
   /** Materials this class built after construction, so dispose can free them. */
   private extraMats: THREE.Material[] = []
@@ -221,7 +229,7 @@ export class PrimPools {
     id: number,
     color: number,
     custom?: CustomPoolMaterial,
-  ): { pool: Pool; slot: number } {
+  ): SlotLoc {
     const key = custom ? `${custom.key}|${geomKey(geom)}` : geomKey(geom)
     let pool = this.pools.get(key)
     if (!pool) {
@@ -325,12 +333,21 @@ export class PrimPools {
     const loc = this.slotOf.get(vid)
     const geom = this.virtualGeom.get(vid)
     if (!loc || !geom) return
-    loc.pool.dirty = true
     if (hidden) {
+      // A hidden bone's matrix is a constant zero: written once, then latched
+      // (`SlotLoc.vHidden`) until the first visible write. Every dressed body
+      // — hero and crowd skins alike — hides all of its prim bones on every
+      // posed frame, so this was ~27 matrix writes per skinned body per frame
+      // that changed no bits. Same shape as `hiddenWritten` for sim bodies.
+      if (loc.vHidden === true) return
+      loc.vHidden = true
+      loc.pool.dirty = true
       this.tMat.makeScale(0, 0, 0)
       loc.pool.mesh.setMatrixAt(loc.slot, this.tMat)
       return
     }
+    loc.vHidden = false
+    loc.pool.dirty = true
     scaleFor(geom, this.tScale)
     this.tScale.y *= squashY // blinks and squash-and-stretch accents
     this.tMat.compose(this.tPos, this.tQuatA, this.tScale)
@@ -364,6 +381,16 @@ export class PrimPools {
     if (loc.pool.fade.array[loc.slot] === f) return
     loc.pool.fade.array[loc.slot] = f
     loc.pool.dirtyFade = true
+  }
+
+  /** The instance matrix an id (body or rig bone) currently holds, into
+   *  `out`; false if it has no slot. A read-back for tests and the studio —
+   *  nothing in the frame path uses it. */
+  matrixOf(id: number, out: THREE.Matrix4): boolean {
+    const loc = this.slotOf.get(id)
+    if (!loc) return false
+    loc.pool.mesh.getMatrixAt(loc.slot, out)
+    return true
   }
 
   /** What `setFade` last wrote for an instance (1 if it has no slot) — so a

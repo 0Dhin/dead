@@ -1322,10 +1322,14 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // yaw + eased aim pitch (the same frame the engine pins the gun with),
     // endpoint from a render-only probe ray. The local gun skips — its exact
     // shot (script state) flashed above.
-    for (const id of shotSeqSeen.keys()) {
+    //
+    // Only on a frame that TICKED: the sequence it watches changes inside
+    // `world.step` and nowhere else, and at 144 Hz more than half of frames
+    // run no tick — two full entity walks finding nothing by construction.
+    if (ticks > 0) for (const id of shotSeqSeen.keys()) {
       if (!world.entities.has(id)) shotSeqSeen.delete(id) // despawned guns
     }
-    for (const ent of world.entities.values()) {
+    if (ticks > 0) for (const ent of world.entities.values()) {
       if (!ent.def.wieldable) continue
       const seen = shotSeqSeen.get(ent.id)
       shotSeqSeen.set(ent.id, ent.animActionSeq)
@@ -1381,10 +1385,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // client sees every corpse — pools work on replicas with zero wire data.
     // First sighting records without pooling (a join must not carpet the map
     // under every corpse that predates it).
-    for (const id of deadSeen.keys()) {
+    // Same gate as the remote-shot scan: the DEAD flag only moves in a tick.
+    if (ticks > 0) for (const id of deadSeen.keys()) {
       if (!world.entities.has(id)) deadSeen.delete(id)
     }
-    for (const ent of world.entities.values()) {
+    if (ticks > 0) for (const ent of world.entities.values()) {
       if (!ent.partIds.has('pelvis')) continue // only doll-bodied things bleed out
       const dead = (ent.animFlags & AnimFlags.DEAD) !== 0
       const prev = deadSeen.get(ent.id)

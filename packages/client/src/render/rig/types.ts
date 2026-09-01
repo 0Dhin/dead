@@ -263,6 +263,10 @@ export interface RigInst {
    * Always false without a LOD center, so the goldens never see this path.
    */
   far: boolean
+  /** Every prim of this body has been written solid (fade 1) since the last
+   *  frame something faded it — `dissolve` skips the per-bone fade re-check
+   *  while this holds. Render-only. */
+  fadeSolid: boolean
   /**
    * This frame's distance band, 0 near / 1 mid / 2 far — the same number
    * `far` is derived from, kept whole so ANOTHER render system can stride on
@@ -527,7 +531,7 @@ export function mkRigInst(
 ): RigInst {
   return {
     ent, rig, body, order, vids, boneWorld, posed: false, lodDt: 0,
-    far: false, lod: 0, lodD2: 0, groundedCache: true, groundAge: 0, groundDist: Infinity, drop: 0, squash: {},
+    far: false, fadeSolid: false, lod: 0, lodD2: 0, groundedCache: true, groundAge: 0, groundDist: Infinity, drop: 0, squash: {},
     angles: {}, phase: 0, sig: GAIT_PLAIN, idle: 0, prevYaw: 0, yawRate: 0, svx: 0, svz: 0, phx: 0, phz: 0,
     nextBlink: 1 + Math.random() * 3, hoverTime: 0,
     land: { clock: 99, sev: 0, plantBlend: 0 },

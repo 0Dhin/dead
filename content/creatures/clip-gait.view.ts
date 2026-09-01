@@ -401,6 +401,18 @@ export function makeZombieGait(speeds: Pick<ZombieSpeedRow, 'SHAMBLE_SPEED' | 'L
       WANT[0] = (1 - moving) * IDLE_AUTHORITY
       WANT[1] = moving * (1 - rb) * walkAuth[wi]!
       WANT[2] = moving * rb * runAuth[ri]!
+      if (c.far === true) {
+        // Past the far gate the idle's 1.5 cm sway and the walk↔run crossover
+        // are under a pixel: sample the heaviest layer alone, at the weight the
+        // three would have summed to, so the generated pose keeps the same
+        // share and two of the three retargets are never run.
+        const w = WANT[0]! + WANT[1]! + WANT[2]!
+        if (w <= 0.001) return
+        if (WANT[0]! >= WANT[1]! && WANT[0]! >= WANT[2]!) applyIdleAt(t, c.idleT, c.id, w)
+        else if (WANT[1]! >= WANT[2]!) applyGaitClip(t, walk.clip, walk.strikeP, c.phase, w)
+        else applyGaitClip(t, run.clip, run.strikeP, c.phase, w)
+        return
+      }
       blendWeights(WANT, LERP)
       if (LERP[0]! > 0.001) applyIdleAt(t, c.idleT, c.id, LERP[0]!)
       if (LERP[1]! > 0.001) applyGaitClip(t, walk.clip, walk.strikeP, c.phase, LERP[1]!)
