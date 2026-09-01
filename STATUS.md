@@ -15,20 +15,23 @@ peak-extracting `GODRAY_SHAPE`, and the froxel answers the same dial
 linearly over the whole sunward frame. The fix is a MAPPING, not a retune:
 the froxel compresses the dial above the shipped night's product
 (`KEY_DIAL_ANCHOR`/`KEY_DIAL_GAMMA`, froxel.view.ts) — the night is
-untouched, dusk's 2.0 lands at ~0.7 — and the dials keep meaning what they
-say on the MEDIUM tier's shaped march.
+untouched, dusk's 2.0 lands at ~0.7 — and the dials keep their shaped-march
+meaning wherever a tier still runs that march.
 
 Two art-direction bugs found the same sitting, both post, both live-diffed
 (`ao`/`localContrast` toggled one at a time, PNG scanlines compared): the
-"black outline on everything" was the local-contrast unsharp's ±100% ratio
-clamps printing a doubled line along every silhouette (now ±~25%,
-`LC_RATIO_*`), and GTAO — multiplied over LIT colour by design — coating
-whole boxy bodies in a grey film with a silhouette fringe (now through
-`AO_LIFT` γ 0.5: deep creases keep their grit, the coat goes). NOON retuned
-grey-not-white — the horizon is the fog's colour, and glare is not bleak.
-Ashfall and blackout needed nothing. All twelve looks judged live at HIGH;
-still owed: a full cycle watched TURNING (stops were judged pinned), and
-the entry below's phase-2 veil + DoF-in-play items.
+"black outline on everything" was the local-contrast unsharp's ×½…×2 ratio
+clamps (a stop each way) printing a doubled line along every silhouette
+(now ±~25%, `LC_RATIO_*`), and GTAO — multiplied over LIT colour by design
+— coating whole boxy bodies in a grey film with a silhouette fringe (now
+through `AO_LIFT` γ 0.5: deep creases keep their grit, the coat goes). NOON
+retuned grey-not-white — the horizon is the fog's colour, and glare is not
+bleak. Ashfall and blackout needed nothing. Judged live at HIGH: all four
+stills, eight of the nine cycle stops (midnight sits below the dial anchor,
+bracketed by two judged dark stops), and ashfall at noon and dawn. Still
+owed: a full cycle watched TURNING (stops were judged pinned), and the
+entry below's phase-2 veil, DoF-in-play, headlight-shaft and
+GPU-re-measure items.
 
 **2026-08-31 (branch `dhin`).** **THE AIR IS ONE VOLUME, AND THE
 LENS GATHERS** ([ADR 0084](docs/decisions/0084-the-air-is-one-volume.md),
@@ -80,10 +83,8 @@ gather gates on genuinely-near taps.
 
 **Owed to eyes (yours):** the phase-2 read — in-range fog now veils along the
 REAL path, so walls above the mist carry the low fog their sight-lines cross
-(deliberate, and different from the tuned night); ~~dusk is brighter and
-hazier — judge it~~ (judged 2026-09-01, entry above: too bright everywhere,
-fixed by the dial mapping); whether the DoF blur reads as a lens IN PLAY
-(verified via a forced-
+(deliberate, and different from the tuned night); whether the DoF blur reads
+as a lens IN PLAY (verified via a forced-
 bokeh probe and stills, not by aiming); and zombies no longer cutting shafts
 out of headlight beams (spot shadows are the known froxel gap — ADR 0084
 names the follow-up). GPU costs need re-taking: the adapter came back

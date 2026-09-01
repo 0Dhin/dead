@@ -62,5 +62,10 @@ passes it replaces — and the cost is froxel count, not canvas size.
   ADR 0011 holds — population changes never recompile). The zombie cutting a
   shaft out of a headlight beam is the one read the box march had that this
   does not, yet; shadowed-spot slots are the known follow-up if eyes miss it.
-- MEDIUM keeps the old passes until a second machine confirms the froxel
+- MEDIUM keeps the box march until a second machine confirms the froxel
   numbers — the same bar god rays are already waiting at.
+- One dial, two responses: the mood's `godRays` was authored against the
+  screen march's `GODRAY_SHAPE` peak-extraction, and the froxel answers
+  linearly — so it compresses `keyI · godRays` above the shipped night's
+  product rather than reading it raw (`KEY_DIAL_ANCHOR`, froxel.view.ts).
+  Identity at the night: the reference frame does not move.

@@ -24,9 +24,10 @@ function stubView() {
 
 describe('the grid', () => {
   it('is the shape the docs and the ADR quote', () => {
-    // `docs/froxel-fog.md`, ADR 0084 and STATUS all state 160×90×64 over
-    // ~64 m. Pinned rather than restated, so the prose cannot drift away from
-    // the constants the way a comment silently does.
+    // `docs/froxel-fog.md`, ADR 0084 and STATUS all state 160×90×64
+    // (froxel-fog.md adds the ~64 m range). Pinned rather than restated, so
+    // the prose cannot drift away from the constants the way a comment
+    // silently does.
     expect([FROXEL_GRID.w, FROXEL_GRID.h, FROXEL_GRID.d]).toEqual([160, 90, 64])
     expect(FROXEL_GRID.far).toBe(64)
     // X/Y follow the screen's aspect loosely — a grid that did not would

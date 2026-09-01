@@ -418,8 +418,8 @@ const HIGH: Quality = {
    * THE FROXEL VOLUME, full grid — and at this tier it REPLACES the box
    * march and the god-ray screen march above (see `Quality.froxel`): the
    * same air, one model, with the key light finally scattering in colour
-   * through its own shadow map. MEDIUM keeps the two old passes until the
-   * froxels are measured against them on a second machine — the same bar
+   * through its own shadow map. MEDIUM keeps the box march until the
+   * froxels are measured against it on a second machine — the same bar
    * god rays are still waiting at.
    */
   froxel: 1,

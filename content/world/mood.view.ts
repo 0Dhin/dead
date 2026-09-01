@@ -254,7 +254,7 @@ export interface Look {
    * screen march answers through that curve, so it compresses `keyI · godRays`
    * above the shipped night's product before scattering it (`KEY_DIAL_ANCHOR`
    * in froxel.view.ts — the note there has the washout this closed). Author
-   * the dial against the MEDIUM tier's shaped response; the froxel maps it.
+   * the dial in the shaped march's terms; the froxel maps it.
    */
   godRays: number
   /**
@@ -857,6 +857,11 @@ const NOON = look({
   // is a wall of weather, not a wall of light. The mist is a notch thicker
   // for the same reason: at 0.004 the day had no fog at all, and the horde
   // walking out of nothing is this game's one non-negotiable image.
+  //
+  // Both mist numbers sit close above pinned floors (mood.test.ts): dawn
+  // stays mistier than noon, and noon's fog range stays ≥3× the night's.
+  // Thickening past either is the test asking whether noon is still the
+  // open end of the day — answer it there, don't nudge past it.
   zenith: 0x4d6d94, sky: 0x7593b1, horizon: 0xa7b2ba, ground: 0x2b3138,
   cloudCover: 0.72, cloudTint: 0xd6dde2, windSpeed: 1.1,
   elevation: 66, azimuth: 0, light: 0xf2f4f6, keyI: 2.2, fillI: 0.98,

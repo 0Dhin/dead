@@ -140,15 +140,12 @@ const SPOT_GAIN = 1.4
  * that throws away the ambient middle, so a big dial bought back the peaks.
  * This volume answers LINEARLY, over the whole sunward frame; fed the same
  * numbers it painted dusk, golden hour and the blood moon into one capped
- * sheet with the buildings dissolved inside it (seen live, 2026-09-01 —
- * the exact washouts the mood file's own comments record fixing once
- * already, resurrected by the machinery changing under the numbers).
+ * sheet with the buildings dissolved inside it (seen live, 2026-09-01).
  *
  * So the dial is mapped, not obeyed: identity up to the shipped night's
- * product (`keyI 0.5 · godRays 0.5` — the value KEY_GAIN was tuned against,
- * which is why the anchor is these numbers and not taste), square-root
- * above it. Dusk's 2.0 lands at ~0.7: still four notches over night, no
- * longer eight. The MEDIUM tier's screen march keeps its shape curve and
+ * product (`keyI 0.5 · godRays 0.5` — the volume's reference look, which
+ * must not move), square-root above it. Dusk's 2.0 lands at ~0.7 — still
+ * ~3× the night, no longer 8×. The screen march keeps its shape curve and
  * reads the dial raw — one authored number, each machine mapping it into
  * the response it actually has.
  */
@@ -246,8 +243,8 @@ export const FROXEL_GRID = {
  *
  * They are stated here and cross-pinned against `mood.view.ts`'s `BASE` by
  * `mood.test.ts`, which is the same contract `VOL_REST` and `POST_REST` sign:
- * seven of these are the shipped night's own numbers, so a literal here is a
- * SECOND definition of a value that already has a home, and the two would
+ * all but `ambient` are the shipped night's own numbers, so a literal here is
+ * a SECOND definition of a value that already has a home, and the two would
  * drift the first time either was retuned. The pin makes that a failing test
  * instead of a fog that boots as a different night.
  */
@@ -693,12 +690,12 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
       // honest, where the previous identity-matrix fallback only *happened*
       // to read as unshadowed because world coordinates fail the frustum test.
       const map = sun.shadow.map as { depthTexture?: THREE.DepthTexture } | null
-      const haveMap = sun.castShadow && map?.depthTexture != null
-      if (haveMap && map?.depthTexture != null) {
-        shadowTex.value = map.depthTexture
+      const depthTex = sun.castShadow ? (map?.depthTexture ?? null) : null
+      if (depthTex !== null) {
+        shadowTex.value = depthTex
         shadowMat.value.copy(sun.shadow.matrix)
       }
-      shadowOn.value = tierShadowed && haveMap ? 1 : 0
+      shadowOn.value = tierShadowed && depthTex !== null ? 1 : 0
 
       sweepTimer -= dt
       if (sweepTimer <= 0) {

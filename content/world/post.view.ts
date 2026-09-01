@@ -279,10 +279,10 @@ const LC_STRENGTH = 0.35
  * outline. At 0.5…2 a silhouette against bright fog swung a full stop each
  * way, which printed a dark/bright doubled line along every building edge
  * and every body — read live as "everything has a black outline", worst on
- * the bright looks, and exactly the thing BotW's clean silhouettes never do.
- * ±~25% keeps the unsharp working INSIDE surfaces (film grit is a texture
- * claim) while an object boundary — the one place centre and neighbourhood
- * genuinely disagree — saturates before it becomes a drawn line.
+ * the bright looks. ±~25% keeps the unsharp working INSIDE surfaces (film
+ * grit is a texture claim) while an object boundary — the one place centre
+ * and neighbourhood genuinely disagree — saturates before it becomes a
+ * drawn line.
  */
 const LC_RATIO_MIN = 0.78
 const LC_RATIO_MAX = 1.28
@@ -358,11 +358,10 @@ const AO_RESOLUTION_SCALE = 0.5
  * lands on the LIT colour, not the ambient term (the MRT note below), so
  * GTAO's estimate on thin boxy limbs — which reads whole bodies as half
  * enclosed — was coating every character in a grey film with a dark fringe
- * at the silhouette (seen live at noon, 2026-09-01; the diff against
- * `ao` off shows the coat covering the entire body, not the creases).
- * A gamma keeps the deep creases — the grit AO is here for — while the
- * broad shallow estimate that makes the coat fades toward clean: 0.9 → 0.95,
- * 0.5 → 0.71. BotW-side of the trade, deliberately.
+ * at the silhouette (seen live at noon, 2026-09-01). A gamma keeps the deep
+ * creases — the grit AO is here for — while the broad shallow estimate that
+ * makes the coat fades toward clean: 0.9 → 0.95, 0.5 → 0.71. BotW-side of
+ * the trade, deliberately.
  */
 const AO_LIFT = 0.5
 /**
