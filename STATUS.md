@@ -13,15 +13,17 @@ top deck", which was true when written and false by the time it was read,
 because the car park had been deleted. A status file you have to date-check is
 not a status file. Cut it again the moment it starts reading like a changelog.)*
 
-**2026-09-01, branch `dhin`** — 20 commits ahead of `main`, with `origin/main`
+**2026-09-01, branch `dhin`** — 27 commits ahead of `main`, with `origin/main`
 merged in. Nothing has been pushed toward `main`; that is a deliberate hold.
+The last five commits are the performance pass (ADRs 0086, 0087, the 0013
+addendum): read them before re-measuring anything.
 
 ## The gates, as of this line
 
-`npm test` — **1,632 passing, 16 skipped** across six suites (engine 140,
-client 337, body 177, server 22, ui 19, site 937). `npm run typecheck` clean.
-`npm run check` clean, CONTENT `163affaeac84b378`. Goldens unmoved and not
-re-baselined.
+`npm test` — **1,634 passing, 16 skipped** across six suites (engine 140,
+client 337, body 177, server 22, ui 19, site 939). `npm run typecheck` clean.
+`npm run check` clean, CONTENT `34fec8de56643a06`. Goldens unmoved and not
+re-baselined — every change in the pass is byte-identical on the pawn.
 
 Three greens is the bar, and none of them is assumed here — re-run them; they
 take about a minute together.
@@ -103,6 +105,14 @@ the frame that would settle it ([docs/studio.md](docs/studio.md)).
 - How the five items read spread across the deck, and what the plaza looks like
   with 52 × 44 m of car park gone from the west.
 
+**The far field, since the 2026-09-01 performance pass**
+- A body past 50 m no longer draws its eyes, fingers, thumbs or shoulder caps
+  (`FAR_DROP_BONES`, `render/rig.ts`), and its gait samples ONE clip layer
+  instead of the idle/walk/run crossfade. Both are pinned by tests and neither
+  has been seen on a screen: whether an arm ending at the wrist reads through
+  the fog at 50 m is the question, and the neck was kept because a gap under
+  the head would.
+
 ## What is owed to MEASUREMENT
 
 GPU costs are **void from the froxel sitting onward**: the adapter degraded
@@ -110,6 +120,13 @@ mid-session (`no timestamp-query`), so every number taken after the 0.2 ms
 compute median came through a degraded device. Re-take them on a clean adapter
 before quoting a budget — [docs/performance.md](docs/performance.md) carries
 the reading procedure, and it exists because this has now happened twice.
+
+The 2026-09-01 performance pass measured only headless: Rapier's step is
+64–70 % of a moving-horde tick (41 % at rest-800), the JS-side diet of the
+awake doll was neutral inside drift, and the render-side work (far bone LOD,
+the hidden-write and dissolve latches, the in-place clip retarget) has no
+headless instrument at all — its case is allocation count, and only a Chrome
+allocation profile at horde 300 in a focused window can price it.
 
 Never measured at all: bloom at full res; solo fps beyond ~300 zombies live;
 and no soak/bot harness has been ported to this kit — the ancestor's soak bots
@@ -147,6 +164,16 @@ PLAN because nobody knows what the fix is yet.
   met without them, and the `driving` bench prices the lever honestly: 200
   zombies driven through cost 14.1 ms/tick with 10 simultaneous ragdolls, ~10 %
   of that tick. Real, but not the wall.
+- **Eight solver iterations** — probed and killed
+  ([ADR 0087](docs/decisions/0087-eight-solver-iterations.md)): −32 % on a
+  wave walking in, and nine behaviour tests broke, the truck's camber guard
+  and a crate a pawn can no longer push among them. The tick is the solver,
+  and the solver stays at 16 until Rapier exposes per-island iterations.
+- **Reading Rapier's active set once per step** in place of the per-body
+  `isSleeping()` verifies — exact, and +4–7 % at rest-800: a wasm→JS callback
+  per awake body costs more than a boolean query per sleeper
+  ([ADR 0086](docs/decisions/0086-the-awake-doll-crosses-into-wasm-less.md)).
+  The rest of that ADR's diet landed and measured neutral on the bench.
 - **Capability opt-outs on creature LOD**
   ([ADR 0010](docs/decisions/0010-creature-lod-is-distance-not-capability.md))
   — measured and declined. The passes serving seats / wielding / gear already

@@ -521,10 +521,26 @@ ranked by what a player would notice, with the dependencies made explicit.
             Remaining lever: press-aware DETERMINISTIC brain striding
             (content altitude, zombie-brain.ts), plus ADR 0051's named
             retry conditions if Rapier's iteration semantics ever allow
-            an equivalence proof.
-      - [ ] **Phase 3, render half to ~4 ms:** far-tier bone LOD (#5 above),
-            GPU per-instance culling / indirect draw (#6), the small
-            leftovers.
+            an equivalence proof. The plain global 16 → 8 was **PROBED
+            AND KILLED** too (ADR 0087, 2026-09-01): −32 % on a wave
+            walking in, and nine behaviour tests broke — the camber
+            guard, a crate a pawn can no longer push, hanging legs that
+            do not swing. The awake doll's JS-side wasm diet landed
+            instead (ADR 0086) and measured neutral: the tick is the
+            solver.
+      - [ ] **Phase 3, render half to ~4 ms:** ~~far-tier bone LOD (#5
+            above)~~ landed 2026-09-01 unwatched, GPU per-instance
+            culling / indirect draw (#6), the small leftovers. Also
+            landed that day, all render-only and goldens-identical: the
+            dressed-body hidden-write latch, the dissolve latch, one clip
+            layer past the far gate, the tick-edge scans gated on frames
+            that ticked, and the clip retarget's ~150 arrays per call
+            made in-place (parity-probed bit-exact over every clip).
+            Still open from the same audit: the rig's ~150–250 target
+            allocations per posed body (`t`, `gaitTargets`, `handTargets`
+            — a scratch-with-mask refactor across the pose writers), the
+            ~22 full entity walks per frame keyed on nothing, and the two
+            per-frame rankings of the zombie population.
       - [ ] **Phase 4, the thousand:** far-tier pose in a TSL compute shader
             (A3/4e-2 — K_j is the reference implementation + parity harness
             the port needs) and the render-only horizon horde (4e-1).
@@ -538,7 +554,10 @@ ranked by what a player would notice, with the dependencies made explicit.
 - [ ] **GPU per-instance culling / indirect draw** — funds the two below
 - [ ] **A render-only far horde on the GPU** — "endless" you can see
 - [ ] **Far-tier pose in a compute shader**
-- [ ] **Far-tier bone LOD** past 50 m — needs eyes before it needs code
+- [ ] **Far-tier bone LOD** past 50 m — BUILT 2026-09-01 (`FAR_DROP_BONES`
+      in `render/rig.ts`: eyes, fingers, thumbs, shoulder caps; the neck
+      kept), pinned by `site/test/rig-far-lod.test.ts`. What is owed is the
+      look: an arm ending at the wrist at 50 m in fog, on a real screen.
 - [ ] **Update-range instance uploads** — ATTEMPTED AND REVERTED 2026-08-24:
       live, ranged uploads moved 792 MB/s where whole-buffer moved 39 —
       three r185's WebGPU binding path inflates float-indexed attribute
