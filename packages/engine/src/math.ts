@@ -125,6 +125,30 @@ export const qFromYawPitch = (yaw: number, pitch: number): Q4 =>
 export const qConj = (q: Q4): Q4 => [-q[0], -q[1], -q[2], q[3]]
 
 /**
+ * `qMul` / `qConj` into a caller-owned quaternion — the SAME expressions in
+ * the same operand order, so the bits are identical; only the allocation is
+ * gone. For the per-bone chains that run per body per tick (the clip retarget
+ * was ~150 fresh arrays per call). Safe when `out` aliases an input: every
+ * component is computed before any is written.
+ */
+export const qMulInto = (out: Q4, a: Readonly<Q4>, b: Readonly<Q4>): void => {
+  const x = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1]
+  const y = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0]
+  const z = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3]
+  const w = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
+  out[0] = x
+  out[1] = y
+  out[2] = z
+  out[3] = w
+}
+export const qConjInto = (out: Q4, q: Readonly<Q4>): void => {
+  out[0] = -q[0]
+  out[1] = -q[1]
+  out[2] = -q[2]
+  out[3] = q[3]
+}
+
+/**
  * asin(x)/x as a polynomial in x², twelve terms — coefficients (2n−1)!! over
  * 2ⁿ·n!·(2n+1), written as exact integer ratios so they fold identically on
  * every engine.
@@ -172,6 +196,13 @@ const asinOverX = (x2: number): number =>
  * drifts from the commanded one regardless of how exact this function is.
  */
 export const qToRotVec = (q: Q4): V3 => {
+  const k = rotVecScale(q)
+  return [q[0] * k, q[1] * k, q[2] * k]
+}
+/** The scalar `qToRotVec` multiplies the vector part by — exported so a caller
+ *  that wants ONE component (a hinge's angle about its axis) can take
+ *  `q[0] * rotVecScale(q)` without the array. Same floats. */
+export const rotVecScale = (q: Q4): number => {
   const sgn = q[3] < 0 ? -1 : 1
   const h2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] // sin²(θ/2)
   let s: number // θ / |v| — the scale that turns the vector part into the rotvec
@@ -181,8 +212,7 @@ export const qToRotVec = (q: Q4): V3 => {
     const w2 = q[3] * q[3] // cos²(θ/2) — small on this branch
     s = (Math.PI - 2 * Math.sqrt(w2) * asinOverX(w2)) / Math.sqrt(h2)
   }
-  const k = sgn * s
-  return [q[0] * k, q[1] * k, q[2] * k]
+  return sgn * s
 }
 
 /** Normalized quaternion lerp (shortest path) — good enough for pin/pose blends. */

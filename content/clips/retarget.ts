@@ -1,4 +1,4 @@
-import { clamp, qConj, qMul, qRotate, qToRotVec, type Q4, type V3 } from '@schizo/engine'
+import { clamp, qConj, qConjInto, qMul, qMulInto, qRotate, rotVecScale, type Q4, type V3 } from '@schizo/engine'
 import type { Pose } from '@schizo/body'
 import { REST, clipBone, type Clip } from './sample'
 
@@ -283,8 +283,20 @@ const REF_WORLD: Record<string, Q4> = (() => {
  *  Safe because the sim is single-threaded and these are used and finished
  *  within one call. */
 const animWorld: Record<string, Q4> = {}
+for (const bone of RETARGET_CHAIN) animWorld[bone] = [0, 0, 0, 1]
 const dollWorld: Record<string, Q4> = {}
+for (const d of DOLL) dollWorld[d.part] = [0, 0, 0, 1]
 const sample: Q4 = [0, 0, 0, 1]
+/** Per-call temporaries for the in-place quaternion chain below. The passes
+ *  used to allocate ~150 arrays per call — per posed body per frame on the
+ *  drawn side, per awake swiping doll per tick on the sim side — and the
+ *  in-place forms are the same expressions in the same order (ADR 0086). */
+const localQ: Q4 = [0, 0, 0, 1]
+const conjQ: Q4 = [0, 0, 0, 1]
+const deltaQ: Q4 = [0, 0, 0, 1]
+const halfQ: Q4 = [0, 0, 0, 1]
+const bodyQ: Q4 = [0, 0, 0, 1]
+const SOURCE_TO_BODY_CONJ: Q4 = qConj(SOURCE_TO_BODY)
 
 /**
  * Every needed source bone's world orientation under `clip` at time `p`.
@@ -297,11 +309,15 @@ const sample: Q4 = [0, 0, 0, 1]
 function worldPass(clip: Clip, p: number): void {
   for (const bone of RETARGET_CHAIN) {
     const r = REST[bone]!
-    const local: Q4 = clipBone(clip, bone, p, sample)
-      ? [sample[0], sample[1], sample[2], sample[3]]
-      : [r.rot[0], r.rot[1], r.rot[2], r.rot[3]]
+    const src: Readonly<Q4> = clipBone(clip, bone, p, sample) ? sample : r.rot
     const parent = r.parent
-    animWorld[bone] = parent === null || animWorld[parent] === undefined ? local : qMul(animWorld[parent]!, local)
+    const world = animWorld[bone]!
+    const parentWorld = parent === null ? undefined : animWorld[parent]
+    if (parentWorld === undefined) {
+      world[0] = src[0]; world[1] = src[1]; world[2] = src[2]; world[3] = src[3]
+    } else {
+      qMulInto(world, parentWorld, src)
+    }
   }
 }
 
@@ -334,24 +350,31 @@ export function retargetToDoll(clip: Clip, p: number, out: Pose, clampHinges = t
   // the REFERENCE pose rather than the doll's own rest — the two skeletons
   // rest in different shapes, and a delta needs a shared reference (header).
   for (const d of DOLL) {
-    const dw = qMul(animWorld[d.bone]!, qConj(REST_WORLD[d.bone]!))
-    const body = qMul(qMul(SOURCE_TO_BODY, dw), qConj(SOURCE_TO_BODY))
-    dollWorld[d.part] = qMul(body, REF_WORLD[d.part]!)
+    qConjInto(conjQ, REST_WORLD[d.bone]!)
+    qMulInto(deltaQ, animWorld[d.bone]!, conjQ)
+    qMulInto(halfQ, SOURCE_TO_BODY, deltaQ)
+    qMulInto(bodyQ, halfQ, SOURCE_TO_BODY_CONJ)
+    qMulInto(dollWorld[d.part]!, bodyQ, REF_WORLD[d.part]!)
   }
 
   const w = out as unknown as Record<string, number | Q4>
   for (const d of DOLL) {
     if (d.joint === null || d.parent === null) continue
-    const local = qMul(qConj(dollWorld[d.parent]!), dollWorld[d.part]!)
+    qConjInto(conjQ, dollWorld[d.parent]!)
+    qMulInto(localQ, conjQ, dollWorld[d.part]!)
     // A revolute joint keeps one axis and physically cannot express the other
     // two: a source forearm that twists as it bends keeps the bend, and the
     // twist has no home. Clamping to the joint's own limits means the target
     // is always one the motor can actually reach.
     if (d.hinge) {
-      const a = qToRotVec(local)[0]
+      const a = localQ[0] * rotVecScale(localQ)
       w[d.joint] = clampHinges ? clamp(a, d.hinge.lo, d.hinge.hi) : a
     } else {
-      w[d.joint] = local
+      // Into the caller's own array: `out` is fully overwritten by contract
+      // (header), and every caller reads it before the next call.
+      const o = w[d.joint] as Q4 | undefined
+      if (o === undefined) w[d.joint] = [localQ[0], localQ[1], localQ[2], localQ[3]]
+      else { o[0] = localQ[0]; o[1] = localQ[1]; o[2] = localQ[2]; o[3] = localQ[3] }
     }
   }
   return out
