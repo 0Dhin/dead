@@ -779,6 +779,10 @@ interface AvatarInst {
    *  body moving at full speed — the same bug `RigInst.lodDt` exists to avoid,
    *  one layer up. */
   lodDt: number
+  /** The rig's `glideCum` for this body as of this avatar's last retarget —
+   *  a skipped frame carries the clone by whatever the rig has glided the
+   *  pose since (ADR 0088). */
+  glideAnchor: THREE.Matrix4
   /** Consecutive frames this instance has ranked past eviction — the grace
    *  countdown (AVATAR_EVICT_GRACE_FRAMES). */
   evictT: number
@@ -1751,6 +1755,7 @@ export class AvatarSync {
       const band = isFp ? 0 : this.rig.lodBandOf(id)
       inst.lodDt += dt
       if (band > 0 && (this.frameNo + id) % (band === 1 ? AVATAR_STRIDE_MID : AVATAR_STRIDE_FAR) !== 0) {
+        this.glide(inst, id)
         continue
       }
       const useDt = inst.lodDt
@@ -1792,6 +1797,11 @@ export class AvatarSync {
       inst.vrm.scene.position.set(0, 0, 0)
       inst.vrm.scene.rotation.set(0, 0, 0)
       this.retarget(world, ent, inst)
+      // The pose just copied includes every glide the rig has applied so far;
+      // a skipped frame carries the clone by whatever comes after this.
+      const cum = this.rig.glideCumOf(id)
+      if (cum) inst.glideAnchor.copy(cum)
+      else inst.glideAnchor.identity()
       inst.vrm.update(useDt)
       setHeadScale(inst.vrm, isFp ? 0 : 1)
       const hideArms = isFp && (ent.animFlags & AnimFlags.WIELD) !== 0
@@ -1907,6 +1917,7 @@ export class AvatarSync {
       playing: '',
       seenActionSeq: -1,
       lodDt: 0,
+      glideAnchor: new THREE.Matrix4(),
       evictT: 0,
       skins: [],
       cullR: 1,
@@ -1981,6 +1992,25 @@ export class AvatarSync {
       inst.skins.push(m)
     })
 
+  }
+
+  private readonly mGlide = new THREE.Matrix4()
+
+  /**
+   * A skipped frame GLIDES (ADR 0088): the whole clone is carried by the rigid
+   * motion the rig has applied to this body's pose since this avatar last
+   * copied it — one matrix on the scene root, then the recompose the posed
+   * path runs anyway. The root sits at identity after a retarget (`refreshNode`
+   * recomposes it from the zeroed position), so the delta accumulates on it
+   * cleanly until the next one. Springs stay put; the silhouette moves.
+   */
+  private glide(inst: AvatarInst, id: number): void {
+    const cum = this.rig.glideCumOf(id)
+    if (!cum || cum.equals(inst.glideAnchor)) return
+    const d = this.mGlide.copy(inst.glideAnchor).invert().premultiply(cum)
+    inst.glideAnchor.copy(cum)
+    inst.vrm.scene.matrix.premultiply(d)
+    inst.vrm.scene.updateMatrixWorld(true)
   }
 
   private retarget(world: SimWorld, ent: EntityInst, inst: AvatarInst): void {

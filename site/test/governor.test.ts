@@ -115,17 +115,27 @@ describe('the rig under shed', () => {
     world.step(seq.drain())
     return { world, rig, shed, mine }
   }
-  /** How many of `frames` re-posed the head bone (world matrix changed). */
+  /** How many of `frames` re-POSED the body. A posed frame changes the head's
+   *  transform RELATIVE to the pelvis (the settle eases every joint, the idle
+   *  breathes); a frame that only GLIDED the last pose (ADR 0088) carries both
+   *  bones rigidly, so the relative transform holds to float precision. The
+   *  head's world matrix alone stopped being the tell once skipped frames
+   *  started moving the body. */
   const posedCount = (rig: RigRenderer, world: SimWorld, id: number, frames: number): number => {
     let n = 0
     let prev: number[] | null = null
+    const rel = new THREE.Matrix4()
+    const inv = new THREE.Matrix4()
     for (let t = 0; t < frames; t++) {
       world.step()
       rig.frame(world, 1, DT, [0, 1, 0])
-      const m = rig.boneWorldOf(id)?.get('head')
-      if (!m) continue
-      const now = [...m.elements]
-      if (prev !== null && now.some((v, i) => v !== prev![i])) n++
+      const bones = rig.boneWorldOf(id)
+      const head = bones?.get('head')
+      const pelvis = bones?.get('pelvis')
+      if (!head || !pelvis) continue
+      rel.multiplyMatrices(inv.copy(pelvis).invert(), head)
+      const now = [...rel.elements]
+      if (prev !== null && now.some((v, i) => Math.abs(v - prev![i]!) > 1e-9)) n++
       prev = now
     }
     return n

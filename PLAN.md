@@ -541,6 +541,12 @@ ranked by what a player would notice, with the dependencies made explicit.
             — a scratch-with-mask refactor across the pose writers), the
             ~22 full entity walks per frame keyed on nothing, and the two
             per-frame rankings of the zombie population.
+            **A skipped frame GLIDES** (ADR 0088, same day): the stride and
+            the governor no longer hold a body still between poses. Owed:
+            eyes on a big horde, and the call on whether 15 Hz LIMBS under
+            shed level 2 read — the next lever there is interpolating the
+            angle set across skipped frames, at about half the stride's
+            savings, or shedding the hero budget before the stride.
       - [ ] **Phase 4, the thousand:** far-tier pose in a TSL compute shader
             (A3/4e-2 — K_j is the reference implementation + parity harness
             the port needs) and the render-only horizon horde (4e-1).

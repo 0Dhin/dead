@@ -671,6 +671,7 @@ export class RigRenderer {
         // integrates still advances in real time.
         if (stride > 1 && inst.posed && (this.frameNo + inst.ent.id) % stride !== 0) {
           inst.lodDt += dt
+          this.glide(world, inst, alpha)
           continue
         }
         this.pose(world, inst, alpha, dt + inst.lodDt)
@@ -1143,6 +1144,11 @@ export class RigRenderer {
     const { ent, rig } = inst
     const rec = world.bodies.get(ent.partIds.values().next().value ?? -1)
     if (!rec) return
+    // The glide anchor (ADR 0088): where the root body is sampled for THIS
+    // pose. A skipped frame carries the pose to wherever it has moved since.
+    sampleBodyPose(rec, alpha, this.ctx.vA, this.ctx.qB)
+    inst.anchor.compose(this.ctx.vA, this.ctx.qB, this.ctx.vS.set(1, 1, 1))
+    inst.glideCum.identity()
 
     // Static skins (weapons, decorated props): bones ride the body rigidly —
     // none of the locomotion machinery below runs.
@@ -2250,21 +2256,68 @@ export class RigRenderer {
       // and the off hand while it is genuinely on the weapon.
       const fpKeep =
         (fpArm && FP_ARM_BONES.has(name)) || (fpSupport && FP_SUPPORT_BONES.has(name))
-      this.pools.setVirtualFrom(
-        inst.vids.get(name)!,
-        this.ctx.vB,
-        this.ctx.qA,
-        // `replaced` is absolute — another backend owns this body — EXCEPT for
-        // bones that backend has said it is NOT drawing (`avatarYieldedArms`).
-        // Without that hole a first-person gun floated with no hands at all:
-        // the avatar collapses its own arms while wielding and the prims stayed
-        // suppressed, so neither backend drew one.
+      // `replaced` is absolute — another backend owns this body — EXCEPT for
+      // bones that backend has said it is NOT drawing (`avatarYieldedArms`).
+      // Without that hole a first-person gun floated with no hands at all:
+      // the avatar collapses its own arms while wielding and the prims stayed
+      // suppressed, so neither backend drew one.
+      const hide =
         (replaced && !(yieldedArms && fpKeep)) ||
-          (hidden && !showRagdoll && !fpKeep) ||
-          skinned?.has(name) === true,
-        squash,
+        (hidden && !showRagdoll && !fpKeep) ||
+        skinned?.has(name) === true
+      inst.hiddenAtPose[name] = hide // a glide re-issues exactly this write
+      this.pools.setVirtualFrom(inst.vids.get(name)!, this.ctx.vB, this.ctx.qA, hide, squash)
+    }
+  }
+
+  private readonly mGlideNow = new THREE.Matrix4()
+  private readonly mGlideDelta = new THREE.Matrix4()
+
+  /**
+   * A skipped frame GLIDES (ADR 0088): the last pose is carried rigidly to
+   * wherever the root body has moved since it was struck, instead of standing
+   * still until the stride comes round. The stride was the LOD's visible cost
+   * — a body posed every 2nd or 4th frame, and EVERY non-possessed body under
+   * the governor's shed, held its frame and then jumped; at 5 m under shed
+   * level 2 that is tens of pixels at 15 Hz, which is what "the horde looks
+   * jittery at 60 fps" was. Limb angles still update on the stride; the
+   * silhouette moves every frame. Cost: 27 matrix multiplies and the ordinary
+   * write-out, a fraction of a pose — and one compare for a body at rest.
+   */
+  private glide(world: SimWorld, inst: RigInst, alpha: number): void {
+    // The far band holds its frame unless the governor is stretching it:
+    // past 50 m a walker's jump between poses is about a pixel, and the far
+    // field is where the bodies are — at 800, gliding it cost 1.2 ms/frame
+    // headless for motion nobody can see. Under shed its stride is 8 or 16
+    // and the jump grows with it, so then it glides like everyone else.
+    if (inst.far && this.loadShed === 0) return
+    const rec = world.bodies.get(inst.ent.partIds.values().next().value ?? -1)
+    if (!rec) return
+    sampleBodyPose(rec, alpha, this.ctx.vA, this.ctx.qB)
+    const now = this.mGlideNow.compose(this.ctx.vA, this.ctx.qB, this.ctx.vS.set(1, 1, 1))
+    if (now.equals(inst.anchor)) return // a resting body samples bit-identically
+    const d = this.mGlideDelta.copy(inst.anchor).invert().premultiply(now)
+    inst.anchor.copy(now)
+    inst.glideCum.premultiply(d)
+    const { rig } = inst
+    for (const name of inst.order) {
+      const worldM = inst.boneWorld.get(name)!
+      worldM.premultiply(d)
+      if (inst.far && FAR_DROP_BONES.has(name)) continue // holds its latched zero
+      const bone = rig.bones[name]
+      this.ctx.vB.set(bone.offset[0], bone.offset[1], bone.offset[2]).applyMatrix4(worldM)
+      this.ctx.qA.setFromRotationMatrix(worldM)
+      this.pools.setVirtualFrom(
+        inst.vids.get(name)!, this.ctx.vB, this.ctx.qA, inst.hiddenAtPose[name] === true, inst.squash[name] ?? 1,
       )
     }
+  }
+
+  /** The rigid motion a body's pose has GLIDED by since its last full pose
+   *  (identity on a posed frame) — the skinned tiers carry their copies of the
+   *  pose by it on the frames they skip. */
+  glideCumOf(entityId: number): THREE.Matrix4 | null {
+    return this.instances.get(entityId)?.glideCum ?? null
   }
 
   /**

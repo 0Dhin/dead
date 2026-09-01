@@ -77,6 +77,14 @@ interface CrowdGroup {
   meshes: THREE.InstancedMesh[]
   palette: Float32Array
   tex: THREE.DataTexture
+  /** Per row, the body's rigid motion since its palette was last written
+   *  (ADR 0088) — one mat4 per row, identity on a fold frame, applied in the
+   *  vertex stage so a row the stride skipped still moves every frame. */
+  delta: Float32Array
+  deltaTex: THREE.DataTexture
+  /** Inverse of the rig's cumulative glide at each row's last fold: a later
+   *  skip carries only what the rig glided AFTER the palette was written. */
+  rowFoldInv: THREE.Matrix4[]
   /** id → stable palette row; freed rows recycle through the free-list. */
   rowOf: Map<number, number>
   freeRows: number[]
@@ -101,8 +109,18 @@ interface CrowdGroup {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Tsl = any
 
-function crowdSkinNodes(tex: THREE.DataTexture): { positionNode: Tsl; normalNode: Tsl } {
+function crowdSkinNodes(tex: THREE.DataTexture, deltaTex: THREE.DataTexture): { positionNode: Tsl; normalNode: Tsl } {
   const row = int(attribute('crowdRow') as Tsl)
+  // The row's GLIDE (ADR 0088): the body's rigid motion since this row's
+  // palette was last written — identity on a fold frame — as one mat4 per
+  // row in a second texture, so a row the stride skipped still moves every
+  // frame and the palette's layout and writers are untouched.
+  const glide: Tsl = mat4(
+    textureLoad(deltaTex as Tsl, ivec2(int(0), row)),
+    textureLoad(deltaTex as Tsl, ivec2(int(1), row)),
+    textureLoad(deltaTex as Tsl, ivec2(int(2), row)),
+    textureLoad(deltaTex as Tsl, ivec2(int(3), row)),
+  )
   const boneMatrix = (bone: Tsl): Tsl => {
     const x = int(bone).mul(4)
     return mat4(
@@ -119,8 +137,8 @@ function crowdSkinNodes(tex: THREE.DataTexture): { positionNode: Tsl; normalNode
       .add(boneMatrix(si.y).mul(v).mul(sw.y))
       .add(boneMatrix(si.z).mul(v).mul(sw.z))
       .add(boneMatrix(si.w).mul(v).mul(sw.w))
-  const positionNode = blend(vec4(positionGeometry, 1)).xyz
-  const normalNode = blend(vec4(normalGeometry, 0)).xyz.normalize()
+  const positionNode = glide.mul(blend(vec4(positionGeometry, 1))).xyz
+  const normalNode = glide.mul(blend(vec4(normalGeometry, 0))).xyz.normalize()
   return { positionNode, normalNode }
 }
 
@@ -331,11 +349,15 @@ export class AvatarCrowd {
     const palette = new Float32Array(CROWD_CAP * J * 16)
     const tex = new THREE.DataTexture(palette, J * 4, CROWD_CAP, THREE.RGBAFormat, THREE.FloatType)
     tex.needsUpdate = true
+    const delta = new Float32Array(CROWD_CAP * 16)
+    for (let r = 0; r < CROWD_CAP; r++) _identity.toArray(delta, r * 16)
+    const deltaTex = new THREE.DataTexture(delta, 4, CROWD_CAP, THREE.RGBAFormat, THREE.FloatType)
+    deltaTex.needsUpdate = true
 
     const rowIndex = new THREE.InstancedBufferAttribute(new Float32Array(CROWD_CAP), 1)
     rowIndex.setUsage(THREE.DynamicDrawUsage)
 
-    const nodes = crowdSkinNodes(tex)
+    const nodes = crowdSkinNodes(tex, deltaTex)
     const meshes: THREE.InstancedMesh[] = []
     for (const sm of skinnedMeshes) {
       // Clone the material and override its vertex stage with the palette
@@ -381,6 +403,9 @@ export class AvatarCrowd {
       meshes,
       palette,
       tex,
+      delta,
+      deltaTex,
+      rowFoldInv: Array.from({ length: CROWD_CAP }, () => new THREE.Matrix4()),
       rowOf: new Map(),
       freeRows: Array.from({ length: CROWD_CAP }, (_, i) => CROWD_CAP - 1 - i),
       rowIndex,
@@ -466,6 +491,7 @@ export class AvatarCrowd {
 
       let draw = 0
       let dirty = false
+      let deltaDirty = false
       const seat = (id: number): void => {
         group.rowIndex.array[draw++] = group.rowOf.get(id)!
       }
@@ -474,11 +500,22 @@ export class AvatarCrowd {
         seat(id)
         this.dressed.add(id)
         this.rig.replacedEntities.add(id)
+        const row = group.rowOf.get(id)!
 
-        // The rig's stride, staggered by id — a skipped body keeps its row.
+        // The rig's stride, staggered by id — a skipped body keeps its row,
+        // and GLIDES it (ADR 0088): the row's delta is the body's motion since
+        // its palette was written, read from the rig's cumulative glide.
         const band = this.rig.lodBandOf(id)
         const stride = band === 0 ? 1 : band === 1 ? CROWD_STRIDE_MID : CROWD_STRIDE_FAR
-        if ((this.frameNo + id) % stride !== 0 && !this.freshRows.has(id)) continue
+        if ((this.frameNo + id) % stride !== 0 && !this.freshRows.has(id)) {
+          const cum = this.rig.glideCumOf(id)
+          if (cum) {
+            _pm.multiplyMatrices(cum, group.rowFoldInv[row]!)
+            _pm.toArray(group.delta, row * 16)
+            deltaDirty = true
+          }
+          continue
+        }
         this.freshRows.delete(id)
 
         const ent = world.entities.get(id)
@@ -486,10 +523,18 @@ export class AvatarCrowd {
         if (!ent || !bones) continue
 
         this.fitOf(group, ent)
-        const base = group.rowOf.get(id)! * group.bones.length * 16
+        const base = row * group.bones.length * 16
         if (group.kj) this.poseRowKj(group, group.kj, bones, this.fit.s, this.fit.hipLift, base, group.palette)
         else this.poseRowReference(group, bones, this.fit.s, this.fit.hipLift, base, group.palette)
         dirty = true
+        // The palette is current: the row's glide resets, and the fold remembers
+        // where the rig's cumulative glide stood so later skips carry only what
+        // the rig applies after this.
+        const cum = this.rig.glideCumOf(id)
+        if (cum) group.rowFoldInv[row]!.copy(cum).invert()
+        else group.rowFoldInv[row]!.identity()
+        _identity.toArray(group.delta, row * 16)
+        deltaDirty = true
       }
       // The exit-overlap draws: departing bodies (unless the hero took them —
       // it is already drawing those), on their still-valid rows.
@@ -506,6 +551,7 @@ export class AvatarCrowd {
       }
 
       if (dirty) group.tex.needsUpdate = true
+      if (deltaDirty) group.deltaTex.needsUpdate = true
       group.rowIndex.needsUpdate = true
       for (const m of group.meshes) m.count = draw
     }
@@ -662,4 +708,6 @@ export class AvatarCrowd {
 
 /** Module scratch for the palette write. */
 const _pm = new THREE.Matrix4()
+/** Never written — the identity a folded row's glide resets to. */
+const _identity = new THREE.Matrix4()
 const _psc = new THREE.Vector3()

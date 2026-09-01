@@ -13,15 +13,15 @@ top deck", which was true when written and false by the time it was read,
 because the car park had been deleted. A status file you have to date-check is
 not a status file. Cut it again the moment it starts reading like a changelog.)*
 
-**2026-09-01, branch `dhin`** — 27 commits ahead of `main`, with `origin/main`
+**2026-09-01, branch `dhin`** — 28 commits ahead of `main`, with `origin/main`
 merged in. Nothing has been pushed toward `main`; that is a deliberate hold.
-The last five commits are the performance pass (ADRs 0086, 0087, the 0013
-addendum): read them before re-measuring anything.
+The last six commits are the performance pass (ADRs 0086, 0087, 0088, the
+0013 addendum): read them before re-measuring anything.
 
 ## The gates, as of this line
 
-`npm test` — **1,634 passing, 16 skipped** across six suites (engine 140,
-client 337, body 177, server 22, ui 19, site 939). `npm run typecheck` clean.
+`npm test` — **1,639 passing, 16 skipped** across six suites (engine 140,
+client 337, body 177, server 22, ui 19, site 944). `npm run typecheck` clean.
 `npm run check` clean, CONTENT `34fec8de56643a06`. Goldens unmoved and not
 re-baselined — every change in the pass is byte-identical on the pawn.
 
@@ -104,6 +104,15 @@ the frame that would settle it ([docs/studio.md](docs/studio.md)).
 **The level**
 - How the five items read spread across the deck, and what the plaza looks like
   with 52 × 44 m of car park gone from the west.
+
+**The glide (ADR 0088)** — the reported "groups move in a jittery manner at
+60 fps" was the LOD stride and the governor's shed holding a body still for
+one to three frames between poses, tens of pixels a jump on a near body under
+load. A skipped frame now carries the last pose to where the body has moved,
+on all three tiers (prims, hero skins, crowd skins). Pinned headlessly; the
+strobe was reported from a screen and its absence has to be confirmed on one.
+Limbs still animate at the stride rate — 15 Hz at shed level 2 — and whether
+that reads is the second thing to look at.
 
 **The far field, since the 2026-09-01 performance pass**
 - A body past 50 m no longer draws its eyes, fingers, thumbs or shoulder caps

@@ -406,3 +406,36 @@ describe('the crowd tier', () => {
     expect(rig.replacedEntities.has(ids[2]!)).toBe(false)
   })
 })
+
+describe('the crowd glides (ADR 0088)', () => {
+  it('a row the stride skipped carries the body by its glide; a folded row resets to identity', async () => {
+    // 35 m: the rig's band 1, so the crowd folds this row every other frame.
+    const { world, rig, crowd, ids, run } = await setup([35])
+    await run(24)
+    const id = ids[0]!
+    const group = (crowd as unknown as { groups: Map<string, { delta: Float32Array; rowOf: Map<number, number> }> })
+      .groups.values().next().value!
+    const row = group.rowOf.get(id)!
+    const rec = world.bodies.get(world.entities.get(id)!.partIds.get('body')!)!
+    let identity = 0
+    let carried = 0
+    for (let t = 0; t < 8; t++) {
+      // Walk it 2 cm a tick along +x by placement.
+      const c = rec.rb.translation()
+      rec.rb.setTranslation({ x: c.x + 0.02, y: c.y, z: c.z }, true)
+      world.step()
+      rig.frame(world, 1, DT, [0, 1, 0])
+      crowd.frame(world, () => false)
+      const tx = group.delta[row * 16 + 12]!
+      if (tx === 0) identity++
+      else {
+        carried++
+        // Exactly one skipped frame between folds at stride 2: one step's carry.
+        expect(tx, `frame ${t}`).toBeGreaterThan(0.01)
+        expect(tx, `frame ${t}`).toBeLessThan(0.03)
+      }
+    }
+    expect(identity, 'folded frames').toBe(4)
+    expect(carried, 'glided frames').toBe(4)
+  })
+})
