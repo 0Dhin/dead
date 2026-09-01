@@ -1853,11 +1853,30 @@ export class SimWorld {
    *  the same revision the def index keys on. */
   private flowField: FlowField | undefined
   private flowRasterRev = -1
+  /**
+   * Bumped when a FIXED, non-sensor collider came or went — the only thing the
+   * raster reads. It used to key on `entitiesRev`, which every spawn and
+   * despawn bumps, and `raster()` ends by throwing away the in-progress BFS:
+   * so under the Director every arriving zombie and every retiring corpse
+   * re-rastered the whole world and restarted a build that needs ~10 ticks
+   * to finish. A wave with retire-behind churn could keep the field from
+   * ever completing, which is a navigation problem before it is a cost.
+   */
+  private obstacleRev = 0
+  private noteObstacles(ent: EntityInst): void {
+    for (const bodyId of ent.partIds.values()) {
+      const rec = this.bodies.get(bodyId)
+      if (rec && rec.fixed && !rec.sensor) {
+        this.obstacleRev++
+        return
+      }
+    }
+  }
 
   private flow(): FlowField {
     if (!this.flowField) this.flowField = new FlowField()
-    if (this.flowRasterRev !== this.entitiesRev) {
-      this.flowRasterRev = this.entitiesRev
+    if (this.flowRasterRev !== this.obstacleRev) {
+      this.flowRasterRev = this.obstacleRev
       const obstacles: FlowObstacle[] = []
       for (const rec of this.bodies.values()) {
         if (!rec.fixed || rec.sensor) continue
@@ -2747,6 +2766,7 @@ export class SimWorld {
           rec.fixed = op.on
           rec.dynamic = !op.on
         }
+        this.obstacleRev++ // a frozen thing is a wall; a thawed one is not
         break
       }
       case 'ghost': {
@@ -2871,6 +2891,7 @@ export class SimWorld {
     ent.ctx = this.buildCtx(ent)
     this.entities.set(op.id, ent)
     this.entitiesRev++
+    this.noteObstacles(ent)
   }
 
   /** Toggle an entity's colliders to sensors (ghost op, gear wear/clear). */
@@ -2882,12 +2903,14 @@ export class SimWorld {
         rec.rb.collider(i).setSensor(on)
       }
       rec.sensor = on
+      if (rec.fixed) this.obstacleRev++ // a ghosted wall stops blocking the raster
     }
   }
 
   private despawnEntity(id: number): void {
     const ent = this.entities.get(id)
     if (!ent) return
+    this.noteObstacles(ent) // before its bodies go
     // Per-entity net bookkeeping dies with the entity — ids are never
     // reused, so a surviving entry is a leak that grows for the life of a
     // long-running hub (poseTrimHold) or session (puppetTrack).
@@ -3948,6 +3971,7 @@ export class SimWorld {
     for (const rec of this.bodies.values()) this.onBodyRemoved?.(rec)
     this.entities.clear()
     this.entitiesRev++
+    this.obstacleRev++
     this.bodies.clear()
     this.recByHandle.clear()
     this.colliderToBody.clear()

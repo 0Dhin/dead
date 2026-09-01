@@ -94,22 +94,31 @@ describe('plaza buildings', () => {
     const pawn = seq.spawn('pawn', [0, BODY.capsuleHalf + 0.05, 6], qIdent(), 1)
     seq.submit({ t: 'possess', id: pawn, client: 1, seat: PILOT_SEAT })
     world.step(seq.drain())
-    for (let t = 0; t < 600; t++) world.step()
 
+    // Judge each body where the Director PUT it — its first-seen position —
+    // not where 600 ticks of walking took it. The warehouse is an open
+    // parkour gym on the straight line from the spawn band to the pawn, so
+    // a walker can legitimately clip its box; the rule under test is
+    // findSpot's, and it is a placement rule.
     const kinds = ['zombie', 'zombie-tiny', 'zombie-tank', 'zombie-super']
-    let seen = 0
-    for (const e of world.entities.values()) {
-      if (!kinds.includes(e.defName)) continue
-      const bodyId = e.partIds.get('body')
-      if (bodyId === undefined) continue
-      const t = world.bodies.get(bodyId)!.rb.translation()
-      seen++
-      const inWarehouse = t.x > -22 && t.x < 22 && t.z > -62 && t.z < -22
-      const inOffice = t.x > 32 && t.x < 48 && t.z > 29 && t.z < 43
-      expect(inWarehouse, `zombie ${e.defName} in warehouse`).toBe(false)
-      expect(inOffice, `zombie ${e.defName} in office`).toBe(false)
+    const placed = new Map<number, { def: string; x: number; z: number }>()
+    for (let t = 0; t < 600; t++) {
+      world.step()
+      for (const e of world.entities.values()) {
+        if (!kinds.includes(e.defName) || placed.has(e.id)) continue
+        const bodyId = e.partIds.get('body')
+        if (bodyId === undefined) continue
+        const p = world.bodies.get(bodyId)!.rb.translation()
+        placed.set(e.id, { def: e.defName, x: p.x, z: p.z })
+      }
     }
-    expect(seen, 'director placed someone').toBeGreaterThan(0)
+    for (const { def, x, z } of placed.values()) {
+      const inWarehouse = x > -22 && x < 22 && z > -62 && z < -22
+      const inOffice = x > 32 && x < 48 && z > 29 && z < 43
+      expect(inWarehouse, `zombie ${def} placed in warehouse at (${x.toFixed(1)}, ${z.toFixed(1)})`).toBe(false)
+      expect(inOffice, `zombie ${def} placed in office at (${x.toFixed(1)}, ${z.toFixed(1)})`).toBe(false)
+    }
+    expect(placed.size, 'director placed someone').toBeGreaterThan(0)
   }, 60_000)
 
   it('one of each item, all of them on the platform deck', async () => {

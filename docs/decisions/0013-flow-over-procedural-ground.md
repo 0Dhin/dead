@@ -65,3 +65,20 @@ the acceptance bar every generated world must pass.
   rebuilds it from the same ops. Only holder-run (hub-driven) scripts set
   goals from replica-local pawn reads, the same soundness argument the
   director already carries.
+
+## Addendum, 2026-09-01 — the raster keys on OBSTACLES, not on entities
+
+The raster was keyed on `entitiesRev`, which every spawn and despawn bumps,
+and `raster()` ends by discarding the in-progress BFS. That was written when
+"structural ops are rare"; under the Director they are the steady state of a
+wave, so every arriving zombie and every retiring corpse re-rastered the whole
+world (0.4 ms mean, 0.9 max in the shipped world) and restarted a build that
+needs ~10 ticks to finish. Measured at wave 1 it is a spike, not a cost; at a
+late wave with retire-behind churn every few ticks the budgeted build can be
+restarted before it ever completes, which is a navigation problem before it is
+a frame one. `SimWorld.obstacleRev` now bumps only when a fixed, non-sensor
+collider appears or disappears — spawn or despawn of an entity with one, the
+`freeze` op, a `ghost` on a fixed body, a snapshot import — and `flow()` keys
+on that. Deterministic as before (a pure function of ops); horde motion is not
+bit-identical to before because the BFS no longer restarts on a zombie spawn,
+and the pawn goldens never set flow goals.
