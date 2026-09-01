@@ -5,7 +5,35 @@ docs/decisions/. This file had grown to 1400 lines and four internal
 contradictions before the 2026-08-14 review cut it back — if it is drifting
 that way again, cut it again.)*
 
-**2026-09-01, later (latest, branch `dhin`).** **THE LEVEL IS ONE OF EACH,
+**2026-09-01, later still (latest, branch `dhin`).** **THE JETPACK'S LEGS
+STOPPED PUMPING.**
+
+Reported as a double kick after letting go of the thrust on a long hold, with
+a quick hop looking fine. It was the ascent clip's phase: it is `vy` measured
+against the pawn's own `JUMP_VELOCITY` (5.6), so a thrust cut at up to 11
+drove it NEGATIVE, the sampler clamped to `jumpStart` p0 — the anticipation
+crouch [ADR 0083](docs/decisions/0083-a-jump-winds-up-on-the-ground.md) had
+moved to the ground — and the legs re-gathered in mid-air, kicked out and
+folded again. Measured at the knee: −97° → −42° → −125° → −89° → −42°, four
+direction changes in one arc; the same arc now makes one.
+
+Two lines, both content, both in `applyAir`
+([ADR 0085](docs/decisions/0085-the-gather-belongs-to-the-ground.md)): a
+declared FALL takes the falling hold outright, rising or not — the ascent
+half of the argument
+[0078](docs/decisions/0078-a-fall-is-not-a-leap-and-thrust-is-a-force.md)
+made about a fall's descent — and the ascent phase is FLOORED, so no launch
+at any speed can reach the ground gather again. `site/test/pawn-air.test.ts`
+pins both (5 cases; all five fail against the old code). The goldens did not
+move and needed no re-baseline: below `JUMP_VELOCITY` the floor is a no-op.
+**937 site tests green, typecheck and check green** (no re-stamp — the change
+is render domain).
+
+**Unwatched.** Measured frame by frame, not looked at. The pose the arc now
+holds — the falling tuck from the cut through the apex — is a feel call that
+wants eyes on real hardware.
+
+**2026-09-01, later (branch `dhin`).** **THE LEVEL IS ONE OF EACH,
 ON THE DECK.**
 
 The map's item rule is now a sentence: **one of every item, all of them on

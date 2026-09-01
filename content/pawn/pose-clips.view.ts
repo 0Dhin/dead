@@ -92,7 +92,11 @@ import { CLIPS } from '../clips/sample'
 // air, which was the whole reported defect ("pumping our legs wrong").
 //
 // Driven by vy mapped against the pawn's OWN jump velocity (imported — one
-// definition), so "how far into the leap" is exact at launch and 1 by apex.
+// definition), so "how far into the leap" is exact at launch and 1 by apex —
+// and exact only for a LEAP, which is the whole of what `applyAir` has to be
+// careful about (ADR 0085). A launch that beats a jump ran off the front of this
+// map into the gather; a fall never made a launch at all. Both are gated at the
+// top of `applyAir`, and `site/test/pawn-air.test.ts` pins the pair.
 const ASCENT_CLIP_P0 = 0.09 // the kick — full extension, fresh off the ground
 const ASCENT_CLIP_P1 = 0.4 // the gathered tuck the SPINE eases into while rising
 
@@ -279,11 +283,25 @@ const JUMP_VY = DEFAULT_PAWN_TUNING.JUMP_VELOCITY
 function applyAir(t: Angles, c: PoseClipCtx): void {
   // Where the torso is between the two clips: 0 on the way up, 1 once the fall
   // is under way, crossing over the apex.
-  const toFall = band(-c.vy, -APEX_CROSS_VY, APEX_CROSS_VY)
+  // A DECLARED FALL is 1 outright, rising or not (ADR 0085): the ascent below
+  // is a LEAP's, and a fall has no leap behind it. A jetpack cut is the case
+  // that made it matter — the one fall still going UP when it begins, coasting
+  // on thrust already spent, where a takeoff draws a push-off that never
+  // happened. The argument this file already makes about a fall's DESCENT (the
+  // FALL_DIVE legs), made about its ascent.
+  const toFall = c.mode === 'fall' ? 1 : band(-c.vy, -APEX_CROSS_VY, APEX_CROSS_VY)
   // The ascent's own time: 0 at launch (the crouch flash), P1 by the apex.
   // Past the apex `vy` is negative and this clamps to 1, so the gather simply
   // HOLDS at P1 while it hands over — it never plays backwards.
-  const rise = Math.min(1, 1 - c.vy / JUMP_VY)
+  //
+  // FLOORED AT 0, the structural half of the gate above (ADR 0085). Everything
+  // below ASCENT_CLIP_P0 is GROUND gather (ADR 0083 put it there), and JUMP_VY
+  // is the only launch speed this map is honest at: anything leaving the ground
+  // FASTER lands on a negative p, which the sampler clamps INTO that gather —
+  // the legs re-crouch in mid-air and kick out of it, which is the double pump
+  // (the jetpack cuts at up to 11 m/s against a jump's 5.6). The floor closes
+  // it for every launcher, not just the one that found it.
+  const rise = Math.min(1, Math.max(0, 1 - c.vy / JUMP_VY))
   const p = ASCENT_CLIP_P0 + rise * (ASCENT_CLIP_P1 - ASCENT_CLIP_P0)
   const wRise = AIR_AUTHORITY * (1 - toFall)
   applyClipToRig(t, CLIPS.jumpStart!, p, wRise, { armW: 0, legW: 0 })

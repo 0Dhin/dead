@@ -121,6 +121,8 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0081](0081-velocity-says-how-fast-acceleration-says-what-is-being-done-to-you.md) | Velocity says how fast; acceleration says what is being done to you |
 | [0082](0082-the-air-belongs-to-the-clips.md) | The air belongs to the clips: a jump's legs are authored at every speed |
 | [0083](0083-a-jump-winds-up-on-the-ground.md) | A jump winds up on the ground |
+| [0084](0084-the-air-is-one-volume.md) | The air is one volume |
+| [0085](0085-the-gather-belongs-to-the-ground.md) | The gather belongs to the ground, and a fall never took off |
 
 ## Ancestors (cited from this codebase)
 
