@@ -165,8 +165,8 @@ export class ModelSync {
     }
     let fpGunId: number | undefined
     let fpVm: WieldViewmodel | undefined
-    if (fp && typeof world.wieldPairs === 'function') {
-      for (const pair of world.wieldPairs().values()) {
+    if (fp && typeof world.wieldPairsForTick === 'function') {
+      for (const pair of world.wieldPairsForTick().values()) {
         if (pair.pawn.id === fp.entity) {
           fpGunId = pair.weapon.id
           fpVm = pair.weapon.def.wieldable?.viewmodel

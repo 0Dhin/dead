@@ -214,7 +214,7 @@ export class AimSystem {
     if (!pawn) return this.mine
     const weapon = this.pairedWeapon
       ? this.pairedWeapon(pawn.owner)
-      : world.wieldPairs().get(pawn.owner)?.weapon
+      : world.wieldPairsForTick().get(pawn.owner)?.weapon
     if (weapon) this.mine.add(weapon.id)
     for (const id of Object.values(pawn.gear)) this.mine.add(id)
     return this.mine

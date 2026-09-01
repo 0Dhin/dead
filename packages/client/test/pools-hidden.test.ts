@@ -34,6 +34,7 @@ const mkRec = (id: number, x: number): BodyRec =>
     mass: 1,
     massFresh: true,
     bornEpoch: 0,
+    wokeTick: -1,
     sensor: false,
     ghosted: false,
     localPos: [0, 0, 0],

@@ -577,6 +577,14 @@ export interface BodyRec {
    */
   phantomVel: V3
   /**
+   * The sim tick on which this body was last woken through `cap.wake` or a
+   * motor write. A second `wakeUp()` in the same tick is a crossing that
+   * changes nothing — the wake resets a sleep timer that is already zero —
+   * so the motor path skips it; `cap.sleep()` clears the stamp so a
+   * wake→sleep→wake sequence still lands (ADR 0086).
+   */
+  wokeTick: number
+  /**
    * Cached script capabilities for this body, keyed by the entity acting
    * through them (`via` decides authority-taking, everything else reads live
    * state through `ref()`). A crowd's proximity queries were building a
@@ -930,6 +938,11 @@ export class SimWorld {
     // replicated flag (ADR 0006). Entities we own were driven above.
     this.deriveRemoteState(me)
     this.world.step(this.eventQueue, this.physicsHooks)
+    // NOT read here: Rapier's active set (`forEachActiveRigidBody`). It looked
+    // like the way to make every "is it asleep?" below a field compare, and
+    // it measured +4–7 % at rest-800: one wasm→JS callback per awake body
+    // costs more than the boolean `isSleeping()` queries it replaces, which
+    // return no wrapper object and are cheap (ADR 0086).
     // The kill floor (constant above): park escapees where they are. Sleep
     // stops the stream (anyAwake) and the local churn; zeroed velocity means
     // an improbable later wake resumes at rest, not at terminal velocity.
@@ -1133,7 +1146,7 @@ export class SimWorld {
     // holder pins it itself via onUse. WHICH weapon rides WHICH hand is the
     // shared `wieldPairs` rule — the same answer the render rig
     // reads, so the pin and the reaching arms can never disagree.
-    for (const { weapon: ent, pawn } of this.wieldPairs().values()) {
+    for (const { weapon: ent, pawn } of this.wieldPairsForTick().values()) {
       if (!ent.def.onDerivePlacement) continue
       const holder = this.effectiveHolder(ent)
       if (holder === null || holder === me) continue // holder's onUse pins it
@@ -1266,6 +1279,28 @@ export class SimWorld {
       pairs.set(holder, { weapon: e, pawn })
     }
     return pairs
+  }
+
+  private wieldPairsMemo: Map<number, { weapon: EntityInst; pawn: EntityInst }> | null = null
+  private wieldPairsMemoTick = -1
+  private wieldPairsMemoRev = -1
+
+  /**
+   * `wieldPairs()` for callers that run AFTER this tick's ops and scripts —
+   * the derive-pin pass and the render systems (rig, models, aim), which
+   * between them rebuilt it up to four times a frame from two full entity
+   * walks each. Nothing can change a pairing between the step that produced
+   * it and the next one, so one build per (tick, entity revision) is the same
+   * map. The replica's applyEntityState path keeps the live builder: a state
+   * packet lands between ticks.
+   */
+  wieldPairsForTick(): Map<number, { weapon: EntityInst; pawn: EntityInst }> {
+    if (!this.wieldPairsMemo || this.wieldPairsMemoTick !== this.tick || this.wieldPairsMemoRev !== this.entitiesRev) {
+      this.wieldPairsMemo = this.wieldPairs()
+      this.wieldPairsMemoTick = this.tick
+      this.wieldPairsMemoRev = this.entitiesRev
+    }
+    return this.wieldPairsMemo
   }
 
   /**
@@ -2887,6 +2922,7 @@ export class SimWorld {
       for (let i = 0, n = rec.rb.numColliders(); i < n; i++) {
         this.colliderToBody.delete(rec.rb.collider(i).handle)
       }
+      this.recByHandle.delete(rec.rb.handle)
       this.world.removeRigidBody(rec.rb)
       this.bodies.delete(bodyId)
       this.phantomParts.delete(bodyId)
@@ -2930,8 +2966,14 @@ export class SimWorld {
     const collider = this.world.createCollider(this.partColliderDesc(part), rb)
     this.colliderToBody.set(collider.handle, bodyId)
     // selfCollide:false — the hook bit routes this collider's candidate pairs
-    // through physicsHooks, which drops the same-entity ones.
-    if (ent.def.selfCollide === false) collider.setActiveHooks(this.R.ActiveHooks.FILTER_CONTACT_PAIRS)
+    // through physicsHooks, which drops the same-entity ones. Non-fixed parts
+    // only: two fixed bodies never pair, so a fixed part's own pairs always
+    // involve a non-fixed one that carries the bit — and a flagged WALL made
+    // every zombie, pawn and prop touching it cross into JS to hear "default"
+    // (the warehouse is selfCollide:false for its door stack; ADR 0086).
+    if (ent.def.selfCollide === false && !(part.fixed ?? false)) {
+      collider.setActiveHooks(this.R.ActiveHooks.FILTER_CONTACT_PAIRS)
+    }
 
     const rec: BodyRec = {
       id: bodyId,
@@ -2957,6 +2999,7 @@ export class SimWorld {
       // the first tick after this one instead; see `massFresh`.
       massFresh: false,
       bornEpoch: this.stepEpoch,
+      wokeTick: -1,
       sensor: part.sensor ?? false,
       ghosted: ((part.collidesWith ?? 0xffff) & 0xffff) === 0,
       surface: part.surface,
@@ -2973,6 +3016,7 @@ export class SimWorld {
       stillWritten: false,
     }
     this.bodies.set(bodyId, rec)
+    this.recByHandle.set(rb.handle, rec)
     this.onBodyAdded?.(rec)
   }
 
@@ -3013,6 +3057,29 @@ export class SimWorld {
    *  sensor tangibility is re-checked per ray off the rec, so membership is
    *  simply "phantom and non-fixed". */
   private readonly phantomParts = new Set<number>()
+  /** Rapier handle → record, for the two places Rapier hands back a body we
+   *  must map to ours: the post-step active-set read and a joint's ends.
+   *  Maintained beside `bodies` (create / import / despawn / clear). */
+  private readonly recByHandle = new Map<number, BodyRec>()
+
+  /** Per-joint constants the motor path was re-deriving with wasm calls on
+   *  every write: whether the joint is spherical, and its two body records.
+   *  Keyed by the joint OBJECT like the latch below — importState builds
+   *  fresh joints, so nothing here can outlive what it describes. */
+  private readonly jointInfos = new WeakMap<object, { sph: boolean; r1: BodyRec | undefined; r2: BodyRec | undefined }>()
+
+  jointInfo(j: RAPIER.ImpulseJoint): { sph: boolean; r1: BodyRec | undefined; r2: BodyRec | undefined } {
+    let i = this.jointInfos.get(j)
+    if (!i) {
+      i = {
+        sph: isSpherical(rawJoints(this.world.impulseJoints), j.handle),
+        r1: this.recByHandle.get(j.body1().handle),
+        r2: this.recByHandle.get(j.body2().handle),
+      }
+      this.jointInfos.set(j, i)
+    }
+    return i
+  }
 
   /** Last values written through each joint's MotorCap — the identical-write
    *  latch (see the cap for the doctrine and the measured parked-truck cost).
@@ -3395,6 +3462,7 @@ export class SimWorld {
         if (!r) return
         r.rb.wakeUp()
         r.asleep = false
+        r.wokeTick = world.tick
       },
       // No maybeTake: sleeping a body is a cost decision, not an interaction —
       // it must never steal authority over the target.
@@ -3403,6 +3471,7 @@ export class SimWorld {
         if (!r) return
         r.rb.sleep()
         r.asleep = true
+        r.wokeTick = -1
       },
     }
     // Cache only a fully-resolved cap: in the onBodyAdded window (body exists,
@@ -3419,6 +3488,7 @@ export class SimWorld {
   private buildCtx(ent: EntityInst): Ctx {
     const world = this
     const partCaps = new Map<string, BodyCap>()
+    const motorCaps = new Map<string, MotorCap>()
     return {
       id: ent.id,
       get tick() {
@@ -3443,6 +3513,10 @@ export class SimWorld {
         return bodyId !== undefined ? world.capFor(bodyId, ent) : null
       },
       motor(jointName: string): MotorCap {
+        // Memoized per joint name like `part()`: the joint itself is looked up
+        // live on every call below, so a joint rebuilt by importState is seen.
+        const memo = motorCaps.get(jointName)
+        if (memo) return memo
         // Motor commands wake the joint's bodies — Rapier configures motors
         // on sleeping islands without waking them, which reads as "the car
         // won't start".
@@ -3466,12 +3540,19 @@ export class SimWorld {
         // UNDER an unchanged nonzero motor target stays asleep until the
         // target moves. For a driven vehicle that requires holding an input
         // perfectly constant through the jam — any change wakes it.
-        const wake = (j: unknown): void => {
-          const joint = j as { body1?: () => { wakeUp(): void }; body2?: () => { wakeUp(): void } }
-          joint.body1?.()?.wakeUp()
-          joint.body2?.()?.wakeUp()
+        // Once per body per tick (BodyRec.wokeTick): a doll's 12 joints share
+        // 13 bodies, so the second wake on a body is a no-op crossing.
+        const wakeRec = (r: BodyRec | undefined): void => {
+          if (!r || r.wokeTick === world.tick) return
+          r.rb.wakeUp()
+          r.wokeTick = world.tick
         }
-        return {
+        const wake = (j: RAPIER.ImpulseJoint): void => {
+          const info = world.jointInfo(j)
+          wakeRec(info.r1)
+          wakeRec(info.r2)
+        }
+        const cap: MotorCap = {
           velocity(target: number, factor = 1): void {
             const j = ent.joints.get(jointName)
             if (!j) return
@@ -3512,8 +3593,8 @@ export class SimWorld {
             // typed wrapper exposes no spherical motors, so this reaches the
             // raw layer. Spherical joints only; anything else no-ops (its
             // single-axis motor is `targetAngle`).
+            if (!world.jointInfo(j).sph) return
             const raw = rawJoints(world.world.impulseJoints)
-            if (!isSpherical(raw, j.handle)) return
             const rv = qToRotVec(qNorm(target))
             // Stiffness 0 must RELAX, not brake: a zeroed position motor is
             // still a motor, and this build cannot un-configure one — the
@@ -3535,6 +3616,8 @@ export class SimWorld {
             if (!relax) wake(j)
           },
         }
+        motorCaps.set(jointName, cap)
+        return cap
       },
       input(): InputFrame {
         if (ent.possessedBy === null) return world.neutral
@@ -3866,6 +3949,7 @@ export class SimWorld {
     this.entities.clear()
     this.entitiesRev++
     this.bodies.clear()
+    this.recByHandle.clear()
     this.colliderToBody.clear()
     this.phantomParts.clear()
     this.worldJoints.clear()
@@ -3997,6 +4081,7 @@ export class SimWorld {
           mass: rb.mass(),
           massFresh: true,
           bornEpoch: this.stepEpoch,
+          wokeTick: -1,
           // The LIVE collider, not the def: runtime sensor toggles (ghost op —
           // seated pawns, worn gear) survive inside the Rapier snapshot, and
           // re-reading the def here would desync our flag from the physics.
@@ -4024,9 +4109,12 @@ export class SimWorld {
           // Restore mirrors init: the hook bit is pure def state (never toggled
           // at runtime, unlike the sensor flag above), so re-applying it here
           // also upgrades snapshots taken before the def gained the flag.
-          if (def.selfCollide === false) rb.collider(i).setActiveHooks(this.R.ActiveHooks.FILTER_CONTACT_PAIRS)
+          if (def.selfCollide === false && !(part.fixed ?? false)) {
+            rb.collider(i).setActiveHooks(this.R.ActiveHooks.FILTER_CONTACT_PAIRS)
+          }
         }
         this.bodies.set(bodyId, bodyRec)
+        this.recByHandle.set(rb.handle, bodyRec)
         if (bodyRec.phantom) this.phantomParts.add(bodyId)
         ent.partIds.set(name, bodyId)
         this.onBodyAdded?.(bodyRec)

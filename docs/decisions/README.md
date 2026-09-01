@@ -123,6 +123,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0083](0083-a-jump-winds-up-on-the-ground.md) | A jump winds up on the ground |
 | [0084](0084-the-air-is-one-volume.md) | The air is one volume |
 | [0085](0085-the-gather-belongs-to-the-ground.md) | The gather belongs to the ground, and a fall never took off |
+| [0086](0086-the-awake-doll-crosses-into-wasm-less.md) | The awake doll crosses into wasm less, and the engine stops asking sleepers if they are asleep |
 
 ## Ancestors (cited from this codebase)
 

@@ -167,6 +167,8 @@ export interface MuscleOpts {
    *  tuning; they live at low tone by design, and underdamping them would
    *  bounce every settle). */
   wobble?: number
+  /** Park the four arm writes here instead of issuing them — see `ArmSlot`. */
+  arms?: ArmSlot
   /** Multiplier on every muscle gain — the grounded↔floppy register dial. */
   gainScale?: number
 }
@@ -179,10 +181,17 @@ export const applyPose = (ctx: Ctx, p: Pose, t: Tones, opts?: MuscleOpts): void 
   const w = opts?.wobble ?? 0
   const g = opts?.gainScale ?? 1
   const ds = (tone: number): number => 1 - w + w * tone
-  track(ctx, 'shoulderL', p.shoulderL, SHOULDER_K * g, t.armL, ds(t.armL))
-  track(ctx, 'shoulderR', p.shoulderR, SHOULDER_K * g, t.armR, ds(t.armR))
-  bend(ctx, 'elbowL', p.elbowL, ELBOW_K * g, t.armL, ds(t.armL))
-  bend(ctx, 'elbowR', p.elbowR, ELBOW_K * g, t.armR, ds(t.armR))
+  const a = opts?.arms
+  if (a) {
+    a.pending = true
+    a.shoulderL = p.shoulderL; a.shoulderR = p.shoulderR; a.elbowL = p.elbowL; a.elbowR = p.elbowR
+    a.g = g; a.toneL = t.armL; a.toneR = t.armR; a.dsL = ds(t.armL); a.dsR = ds(t.armR)
+  } else {
+    track(ctx, 'shoulderL', p.shoulderL, SHOULDER_K * g, t.armL, ds(t.armL))
+    track(ctx, 'shoulderR', p.shoulderR, SHOULDER_K * g, t.armR, ds(t.armR))
+    bend(ctx, 'elbowL', p.elbowL, ELBOW_K * g, t.armL, ds(t.armL))
+    bend(ctx, 'elbowR', p.elbowR, ELBOW_K * g, t.armR, ds(t.armR))
+  }
   track(ctx, 'hipL', p.hipL, HIP_K * g, t.legL, ds(t.legL))
   track(ctx, 'hipR', p.hipR, HIP_K * g, t.legR, ds(t.legR))
   track(ctx, 'spine', p.spine, SPINE_K * g, t.spine, ds(t.spine))
@@ -191,6 +200,41 @@ export const applyPose = (ctx: Ctx, p: Pose, t: Tones, opts?: MuscleOpts): void 
   bend(ctx, 'kneeR', p.kneeR, KNEE_K * g, t.legR, ds(t.legR))
   bend(ctx, 'ankleL', p.ankleL, ANKLE_K * g, t.legL, ds(t.legL))
   bend(ctx, 'ankleR', p.ankleR, ANKLE_K * g, t.legR, ds(t.legR))
+}
+
+/**
+ * `applyPose`'s four arm writes, PARKED instead of issued (`MuscleOpts.arms`)
+ * so a later writer in the same tick can either take the arms — the zombie's
+ * reach overlay rewrote all four every tick, which made the pose's own writes
+ * dead wasm crossings — or `flushArms` them exactly as they would have gone.
+ * The final motor state is identical either way (ADR 0086). Tones and damper
+ * scales are copied at park time, so a tone edited afterwards cannot leak into
+ * the flush; the quaternions are the pose's own, which no overlay mutates.
+ */
+export interface ArmSlot {
+  pending: boolean
+  shoulderL: Q4
+  shoulderR: Q4
+  elbowL: number
+  elbowR: number
+  g: number
+  toneL: number
+  toneR: number
+  dsL: number
+  dsR: number
+}
+export const armSlot = (): ArmSlot => ({
+  pending: false, shoulderL: [0, 0, 0, 1], shoulderR: [0, 0, 0, 1], elbowL: 0, elbowR: 0,
+  g: 1, toneL: 1, toneR: 1, dsL: 1, dsR: 1,
+})
+/** Issue the parked arm writes, if nobody took the arms. */
+export const flushArms = (ctx: Ctx, a: ArmSlot): void => {
+  if (!a.pending) return
+  a.pending = false
+  track(ctx, 'shoulderL', a.shoulderL, SHOULDER_K * a.g, a.toneL, a.dsL)
+  track(ctx, 'shoulderR', a.shoulderR, SHOULDER_K * a.g, a.toneR, a.dsR)
+  bend(ctx, 'elbowL', a.elbowL, ELBOW_K * a.g, a.toneL, a.dsL)
+  bend(ctx, 'elbowR', a.elbowR, ELBOW_K * a.g, a.toneR, a.dsR)
 }
 
 // Rotation vocabulary (joint local frames = body local frames; the body faces

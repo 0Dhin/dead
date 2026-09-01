@@ -597,7 +597,7 @@ export class RigRenderer {
     // Players/ragdolls get neither. All inputs replicate, so every replica
     // agrees.
     this.attachHost.clear()
-    for (const [owner, pair] of world.wieldPairs()) {
+    for (const [owner, pair] of world.wieldPairsForTick()) {
       this.wieldedByOwner.set(owner, pair.weapon)
       this.attachHost.set(pair.weapon.id, pair.pawn.id)
     }

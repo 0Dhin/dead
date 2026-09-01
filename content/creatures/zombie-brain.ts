@@ -37,8 +37,10 @@ import {
   PAWN_GROUP,
   SHOULDER_K,
   armFwd,
+  armSlot,
   bend,
   crowdSep,
+  flushArms,
   dollCrash,
   dollImpact,
   dollJoints,
@@ -274,6 +276,10 @@ const SWIPE_BLEND = 5
 /** The retargeted pose for this tick. Module scratch: written and consumed
  *  inside one entity's tick, and the sim is single-threaded. */
 const swipePose = emptyPose()
+/** The drive pose's parked arm writes (ADR 0086): the reach overlay below
+ *  takes them or the brain flushes them, on every path out of the tick. One
+ *  scratch for all zombies — a tick's brains run one after another. */
+const arms = armSlot()
 const REACH_BLEND = 0.05 // per-tick weight ease — no pop at the stagger/clutch/brace seams
 const WAKE_EASE = 26
 /**
@@ -745,7 +751,8 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         if (armR > 0) tn.armR = Math.min(tn.armR, 1 - (1 - DEAD_ARM_TONE) * armR * w)
         if (neck > 0) tn.head = Math.min(tn.head, 1 - (1 - DEAD_HEAD_TONE) * neck * w)
       }
-      driveDoll(ctx, st, 0)
+      arms.pending = false
+      driveDoll(ctx, st, 0, arms)
 
       // Whatever has come OFF this body runs its own clock, whether the body is
       // still walking or lying next to it. AFTER `driveDoll`, and that ordering
@@ -883,8 +890,6 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
           body.setPosition([pp[0] + pv[0] * DT, ny, pp[2] + pv[2] * DT])
         }
       }
-      const p = body.position()
-      const v = body.velocity()
       // `st.seen` is written from three places; the YELL wants the EDGE, so it
       // is detected once here rather than instrumented at each of them — the
       // shape that cannot go stale when a fourth site is added.
@@ -919,11 +924,18 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
       }
 
       if (lodSkipsThink(ctx, st, HORDE_LOD)) {
+        flushArms(ctx, arms)
         if (st.farGrounded === 0) {
+          const v = body.velocity()
           body.setVelocity([v[0], v[1] - t.GRAVITY * t.FALL_GRAVITY_MULT * DT, v[2]])
         }
         return
       }
+      // Read BELOW the stride gate: a skipping body used neither (the airborne
+      // branch above reads its own), and at rest-800 the two crossings per
+      // living zombie per tick were ~1,000 wasm calls for bodies about to return.
+      const p = body.position()
+      const v = body.velocity()
 
       if (st.ragdollCooldown > 0) st.ragdollCooldown--
       if (st.staggerTicks > 0) st.staggerTicks--
@@ -933,6 +945,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         const dy = v[1] - st.prevVel[1]
         const dz = v[2] - st.prevVel[2]
         if (dx * dx + dy * dy + dz * dz > t.RAGDOLL_DV * t.RAGDOLL_DV && st.ragdollCooldown === 0) {
+          flushArms(ctx, arms) // before the crash, where the pose's writes used to land
           dollCrash(ctx, st, { jolt: [dx, dy, dz] })
           return
         }
@@ -1023,7 +1036,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
         const tdx = st.lsx - p[0], tdz = st.lsz - p[2]
         const far2 = st.band * st.band
         const trailFar = st.seen === 0 || tdx * tdx + tdz * tdz > far2
-        if (trailFar) { ctx.despawn(); return }
+        if (trailFar) { flushArms(ctx, arms); ctx.despawn(); return }
       }
 
       askHibernate(st, HORDE_LOD, {
@@ -1275,12 +1288,16 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
             elL = elL * (1 - cw) + swipePose.elbowL * cw
             elR = elR * (1 - cw) + swipePose.elbowR * cw
           }
+          // The reach owns all four this tick — the pose's parked writes were
+          // the dead ones, and this is where they stop being issued.
+          arms.pending = false
           track(ctx, 'shoulderL', shL, SHOULDER_K * k, d.tone.armL)
           track(ctx, 'shoulderR', shR, SHOULDER_K * k, d.tone.armR)
           bend(ctx, 'elbowL', elL, ELBOW_K * k, d.tone.armL)
           bend(ctx, 'elbowR', elR, ELBOW_K * k, d.tone.armR)
         }
       }
+      flushArms(ctx, arms)
       st.pitch += ((sighted || st.seen === 1 ? HUNT_PITCH : DROOP_PITCH) - st.pitch) * PITCH_BLEND
       // FIRST SIGHT — the beat that had no body language. The speed changes and
       // a sound plays, but nothing about the body said "that one has noticed

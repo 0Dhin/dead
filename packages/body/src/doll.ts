@@ -1,6 +1,6 @@
 import { DT, dSin, qConj, qNlerp, qRotate, vAdd, vScale, type BodyMorph, type Ctx, type HitEvent, type Q4, type V3 } from '@schizo/engine'
 import { ARM_PARTS } from './struck'
-import { ANKLE_Y, DOLL_GROUP, DOLL_STAGGER_FILTER, ELBOW_Y, KNEE_Y, PAWN_FILTER, PAWN_GROUP, ANKLE_K, ELBOW_K, HIP_K, KNEE_K, NECK_K, REST, SEVER_LANE, SEVER_PARTS, SHOULDER_K, SPINE_K, TONES_LIMP, TORSO_HALF_W, applyPose, armFwd, bend, dollParts, packTones, spineRot, track, type Tones } from './muscle'
+import { ANKLE_Y, DOLL_GROUP, DOLL_STAGGER_FILTER, ELBOW_Y, KNEE_Y, PAWN_FILTER, PAWN_GROUP, ANKLE_K, ELBOW_K, HIP_K, KNEE_K, NECK_K, REST, SEVER_LANE, SEVER_PARTS, SHOULDER_K, SPINE_K, TONES_LIMP, TORSO_HALF_W, applyPose, armFwd, bend, dollParts, packTones, spineRot, track, type ArmSlot, type Tones } from './muscle'
 import { DRIVE_STRIDE, drivePose } from './drive'
 import { behaviorState, ragdollBehavior, type BehaviorState } from './behaviors'
 import type { PawnTuning } from './tuning'
@@ -587,8 +587,12 @@ const TWO_PI = 6.283185307179586
  * the capsule one tick behind; muscles smooth it, and at tone 1 nobody can
  * see the doll anyway. In RAGDOLL mode (schizo ADR 0027) the roles flip: the doll
  * owns the body and the capsule follows IT.
+ *
+ * `arms`: a caller that will write the arms itself after this returns (the
+ * zombie's reach) hands in an `ArmSlot`; the upright pose parks its four arm
+ * writes there instead of issuing them, and the caller takes or flushes them.
  */
-export function driveDoll(ctx: Ctx, st: PlayerState, crouch: number): void {
+export function driveDoll(ctx: Ctx, st: PlayerState, crouch: number, arms?: ArmSlot): void {
   const d = st.doll
   const t = st.t
   const { layout: whole, pelvis: PELVIS_OFFSET, leash } = bodyLayout(st.morph)
@@ -918,15 +922,22 @@ export function driveDoll(ctx: Ctx, st: PlayerState, crouch: number): void {
     grounded, crouch, speed, phase: d.phase, fwdFrac, latFrac, vy: vel[1],
     stagger: staggerFrac, staggerX: stagX, staggerZ: stagZ,
   })
+  // The three arm overlays below are the predicates the caller's reach gate
+  // excludes (no clutch, no brace, no stagger), so the pose's arm writes may
+  // be parked for it only when none of them fires — decided once, here.
+  const clutchFires = d.clutch > 0 && d.clutchPart !== '' && grounded
+  const braceFires = d.braceT > 0.03 && d.braceDir !== null && grounded
+  const grabFires = support !== 0
   applyPose(ctx, pose, tone, {
     wobble: t.DOLL_WOBBLE * (1 - STAGGER_DAMP * staggerFrac),
     gainScale: t.DOLL_MUSCLE_SCALE,
+    arms: arms !== undefined && !clutchFires && !braceFires && !grabFires ? arms : undefined,
   })
   // --- Wound clutch overlay: one hand to the hurt, blended over the drive
   // pose's own target so it lifts out of the gait/stagger arm rather than
   // snapping. BEFORE grabForSupport's writes — a hand that could catch a
   // wall beats a hand pressing a wound (last write wins on a motor).
-  if (d.clutch > 0 && d.clutchPart !== '' && grounded) {
+  if (clutchFires) {
     const w =
       Math.min(1, (d.clutchMax - d.clutch) / CLUTCH_RAMP) * Math.min(1, d.clutch / CLUTCH_FADE)
     if (w > 0.02) {
@@ -988,8 +999,8 @@ export function driveDoll(ctx: Ctx, st: PlayerState, crouch: number): void {
   // the spine shies back off it and the head looks AT it — awareness is half
   // the read. Blended out of the drive pose by braceT, written before
   // grabForSupport (a hand that can catch a wall still wins its shoulder).
-  if (d.braceT > 0.03 && d.braceDir !== null && grounded) {
-    const lj = qRotate(qConj(rot), d.braceDir) // threat dir, body frame (nose −z)
+  if (braceFires) {
+    const lj = qRotate(qConj(rot), d.braceDir!) // threat dir, body frame (nose −z)
     const w = d.braceT
     const k = t.DOLL_MUSCLE_SCALE
     const ahead = lj[2] < -0.35
@@ -1014,7 +1025,7 @@ export function driveDoll(ctx: Ctx, st: PlayerState, crouch: number): void {
   }
   // grabForSupport's reach OVERRIDES the drive pose on the grabbing
   // shoulder(s) — last write wins on a motor, so this is a clean layer.
-  if (support !== 0) {
+  if (grabFires) {
     const k = SHOULDER_K * t.DOLL_MUSCLE_SCALE
     if (support === 1) {
       track(ctx, 'shoulderL', GRAB_FRONT_L, k, GRAB_TONE)
