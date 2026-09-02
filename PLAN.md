@@ -415,17 +415,25 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       mid-stroke overlay that does not meet the stills is visible as a flail.
       One-click "loop this strike" on `[`/`]`. Do not add a second overlay.
       → [docs/studio.md](docs/studio.md) "What would actually make swings cleaner"
-- [ ] **First person does not swing.** `viewmodelWeapon` short-circuits the pin
-      and reads nothing from `swingBlend`/`swingT`, so the axe is static in the
-      main play view while damage lands. Framework, `render/rig.ts`.
+- [ ] **Watch the axe** ([ADR 0089](docs/decisions/0089-the-edge-is-what-hits.md))
+      — three strikes, the aim, the hit-stop and the block are all measured
+      and none is watched. `/studio/anim/?scenario=axe%20swing`, then play.
+      The knobs a feel pass will reach for: `AXE_TUNE.cocked` / `overhead` /
+      `bash` keys (`tune.ts`), `STRIKE_*.stop`, `CHARGE_COMMIT`, the aim's
+      20° / 0.25 m bounds, `GUARD_BLOCK`.
+- [ ] **The axe's follow-ups, in the order they will be missed:** a
+      directional camera kick on a landed cut (FOV-only today); a trail on the
+      live window; real sounds for the four ids (two are the same file); the
+      pose tab dragging `ArcKey` palms for the overhead and the bash (it drags
+      the quick cut's overlay only). When multiplayer un-parks: the overhead's
+      aim warp and the hit-stop are not on the flags byte — a replica walks the
+      unaimed arc and never stops.
 - [ ] **Cross-body arcs wring the wrist past `GRIP_WRIST_MAX`.** The weapon
       rides the CLIP's forearm; the drawn one is placed by IK and its twist is
-      the solver's. They diverge exactly where a good axe cut goes. The lever is
-      the elbow `swivel`, driven from the clip's own twist.
-- [ ] **The axe's BLOCK** — `Defend` is measured and baked and has no reader.
-      It needs a second seam (a held item reducing incoming damage, in
-      `packages/body/src/damage.ts`), which is a bigger ADR than the pose
-      window. → [docs/melee.md](docs/melee.md) §8
+      the solver's. The bash (123° mean) and the overhead (103°) both sit at
+      the cone on their worst frames. The lever is the elbow `swivel`, driven
+      from the clip's own twist — see `docs/melee.md` on why a constant
+      cannot do it.
 - [ ] **First person still has no viewmodel FOV or depth scale**, which are the
       two that stop a weapon poking through a wall: it is placed in front of the
       CAMERA and nothing keeps it in front of the WORLD. Current practice

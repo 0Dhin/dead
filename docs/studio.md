@@ -67,7 +67,7 @@ Three targets, and they are three genuinely different problems:
 | elbow | `WieldSpec.leadSwivel` — the pole vector the two-bone solve swings around | the def |
 | lead arm | pull = the pin (IK follows); Turn = `POSE_TRIM` after IK | overlay / `melee-clips.view.ts` |
 | bone | `POSE_TRIM` — an additive offset over the borrowed clip | `content/pawn/melee-clips.view.ts` |
-| arc opening / wind / hit / mid / end | overlay at t=0, `windPull`, overlay keys, `SWING_ACROSS` | `AXE_TUNE` + `STRIKE_*` |
+| arc opening / wind / hit / mid / end | overlay at t=0, `windPull`, overlay keys, `SWING_YAW` — on the quick cut; the overhead and the bash are keys in `tune.ts` | `AXE_TUNE` + `STRIKE_*` |
 | constant board | the named knobs that own the motion | `content/weapons/axe/tune.ts`, pasted as values |
 
 ### The arc, and dragging where a stroke ends
@@ -78,7 +78,7 @@ because those are different facts — the first is where the axe travels and the
 second is where it cuts. The handle at the end of that line is the finish.
 
 Dragging it sideways TURNS the finish about the arm root — that writes
-`AXE_TUNE.swingAcross`, the constant, not a parallel delta. Wind-up, hitFrom
+`AXE_TUNE.swingYaw`, the constant, not a parallel delta. Wind-up, hitFrom
 and mid-stroke handles write `windPull` or an overlay key at that tick
 ([ADR 0075](decisions/0075-studio-poses-with-constants-and-a-cheap-scrub.md)).
 The arc is still a baked clip and a clip cannot be edited by pulling on it.
@@ -93,14 +93,16 @@ the half that lets you author the MOTION rather than a still. The copy block
 emits the folded value:
 
 ```
-  SWING_ACROSS       0.705 -> 0.820   content/weapons/axe/tune.ts
-  AXE_TUNE.overlayUp = [
+  SWING_YAW          0.320 -> 0.410   content/weapons/axe/tune.ts
+  AXE_TUNE.overlayQuick = [
     { t: 13, dp: [0.020, 0, 0], dr: [0, 0, 0] },
   ]
 ```
 
-It rides `SWING_ACROSS`'s own ramp, so the opening stays on the carry and only
-the finish moves — the same fan the charge makes, from the other end.
+It rides `SWING_YAW`'s own ramp, so the opening stays where the raise put it
+and only the finish moves. The overhead and the bash have no such handles:
+they are authored `ArcKey`s (palm, haft, edge) in `tune.ts`, and the board
+shows their blend and hit-stop only ([ADR 0089](decisions/0089-the-edge-is-what-hits.md)).
 
 Two things to know before you trust what you see.
 
@@ -186,15 +188,15 @@ cannot move the head. If a block has only a turn, the fix is almost always a
 roll constant and almost never a translation.
 
 **Constants in the `── CONSTANTS` section paste as values.** The board already
-divided the envelope; `SWING_ACROSS  0.705 -> 0.820` is the number that lives
+divided the envelope; `SWING_YAW  0.320 -> 0.410` is the number that lives
 in `AXE_TUNE`. Overlay tables paste as tables. `grip moved` / `axe turned` on
 a hold are still snapshot deltas — do not paste those into a constant, they
 have nowhere to go but the next pose session's eye.
 
 **Do not paste a leftover snapshot delta into an envelope.** If a block still
 has a `grip moved` under `── STRIKE`, that is an overlay the session did not
-commit; prefer the `overlayUp` table if one is present. The attack from the
-block has no overlay — it is the down clip.
+commit; prefer the `overlayQuick` table if one is present. The overhead and
+the bash have no overlay — they are keys.
 
 **Then do the normal thing.** A weapon edit is sim-domain, so `npm run check`
 will ask for a new CONTENT stamp — that is what the `[SIM — re-stamp CONTENT]`

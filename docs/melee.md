@@ -6,6 +6,23 @@ describes the three-attack chain it replaced.*
 
 ---
 
+## AMENDMENT, 2026-09-01 — three strikes, and the edge is what hits
+
+Everything below this section describes the axe as it was BEFORE
+[ADR 0089](decisions/0089-the-edge-is-what-hits.md); the ADR is the present.
+What changed, in one breath: every cut descends (one roll, `MELEE_ROLL` a
+half-turn from where it was); four swept tracers and an edge gate decide cut
+or blunt per contact; the tap is the descending clip, a hold is a cocked
+still (`AXE_TUNE.cocked`) and the release an authored overhead
+(`AXE_TUNE.overhead`, a Hermite spline through `ArcKey`s) that aims onto the
+nearest head; RMB is a block the pawn honours (`WielderCtx.guard` →
+`PlayerState.guard` → `damage.ts`) and LMB from it is the poll bash
+(`AXE_TUNE.bash`, seeded from the guard); a landed cut stops the pin in the
+body; first person swings. `SWING_ACROSS`, `STRIKE_UP`, `STRIKE_DOWN`, the
+charge's lift/cock envelope and `overlayUp` are gone — `SWING_YAW`,
+`STRIKE_QUICK`, `STRIKE_HEAVY`, `STRIKE_BASH` and `overlayQuick` stand where
+they stood. The "Still open" list below is annotated in place.
+
 ## AMENDMENT, 2026-08-29 — one strike, and what measuring the HEAD changed
 
 Everything below §1 was designed off measurements of the weapon **HAND**:
@@ -382,8 +399,11 @@ moved that far. Sweep the roll at the lift AND cock you mean to ship.
   lead arm's own solve, not anything the weapon can ask for.
   `axe-swing-pose.test.ts` pins it separately so it cannot quietly get worse.
 
-- **`SWING_ACROSS` and the charge's lift are the same turn about the same axis
-  and are still applied at two different points.** Folding them into one angle
+- ~~**`SWING_ACROSS` and the charge's lift are the same turn about the same axis
+  and are still applied at two different points.**~~ GONE (ADR 0089): the
+  charge no longer lifts the quick cut's arc — it raises into a cocked still
+  and the release is a different, authored strike. `SWING_ACROSS` was
+  deleted with the fan. Folding them into one angle
   is the obvious simplification and was measured: the arc lands in exactly the
   same place but runs up to 0.16 m further across at mid-swing, because the two
   compose differently either side of the lead and the draw-back. That is a feel
@@ -401,9 +421,9 @@ moved that far. Sweep the roll at the lift AND cock you mean to ship.
   for an arc, because a pole vector the weapon chose fights the refinement pass
   that keeps the hand on a moving weapon. Nothing sets it today. Whoever picks
   this up should look at that refinement pass rather than at the swivel value.
-- **First person does not swing.** `viewmodelWeapon` returns before the pin and
-  reads nothing from `swingBlend`/`swingT`. For a gun that is right; for a melee
-  weapon the swing is the weapon.
+- ~~**First person does not swing.**~~ DONE (ADR 0089): the camera seat
+  yields to the pin by `swingBlend`, on position and rotation, and eases back
+  as the window closes. A gun's seat is `wieldW` byte for byte.
 - **Cross-body arcs wring the wrist**, and half of this one is now answered.
   The weapon rides the CLIP's forearm while the drawn forearm is placed by IK to
   a position, its twist chosen by the solver. Those agree for an arc that stays
@@ -896,11 +916,9 @@ Three, and each one was found by measuring rather than by reading the code:
 
 ## 8 — Deliberately not in v1
 
-- **Block as damage reduction.** The picture is in (RMB still + attack from
-  it). A held guard still has to reduce incoming damage, and the pawn's
-  damage path has no way for a held item to say so. That is a second
-  framework seam in `packages/body/src/damage.ts` and a bigger ADR than the
-  pose window.
+- ~~**Block as damage reduction.**~~ DONE (ADR 0089): `WielderCtx.guard` is
+  the seam, `PlayerState.guard` remembers it, `pawnTakeHit` scales a frontal
+  hit by it, skips the stagger and plays `ACTION_BLOCKED` (`SwordBlock`).
 - **`SwordDash`.** A lunge that closes distance is a movement state
   (`AnimState`), not a weapon behaviour, and it belongs with the moves registry.
 - **The GLB.** The prim build is the thing being judged; a model swap later is
@@ -955,7 +973,8 @@ what they cost.
 | | |
 |---|---|
 | The swing, and the segment both ends read | `content/weapons/melee.ts` (a category kit, beside the folders) |
-| The axe's own numbers | `content/weapons/axe/entity.ts` |
+| The axe's own numbers | `content/weapons/axe/entity.ts`; the authored arcs and the cocked still are `ArcKey`s in `content/weapons/axe/tune.ts` |
+| The block's other half | `WielderCtx.push`/`guard` (engine `ctx.ts`) → `body/abilities/wield.ts` → `body/damage.ts` |
 | Its prim build | `content/weapons/axe/view.ts` |
 | The body's swing pose | `content/pawn/melee-clips.view.ts`, on `PoseClipCtx.swing`/`swingT` |
 | The window seam | `WieldSpec.swingFlag`, ADR 0074 |

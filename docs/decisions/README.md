@@ -126,6 +126,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0086](0086-the-awake-doll-crosses-into-wasm-less.md) | The awake doll crosses into wasm less, and the engine stops asking sleepers if they are asleep |
 | [0087](0087-eight-solver-iterations.md) | Eight solver iterations, probed and killed |
 | [0088](0088-a-skipped-frame-glides.md) | A skipped frame glides |
+| [0089](0089-the-edge-is-what-hits.md) | The edge is what hits |
 
 ## Ancestors (cited from this codebase)
 

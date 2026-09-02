@@ -13,17 +13,19 @@ top deck", which was true when written and false by the time it was read,
 because the car park had been deleted. A status file you have to date-check is
 not a status file. Cut it again the moment it starts reading like a changelog.)*
 
-**2026-09-01, branch `dhin`** — 28 commits ahead of `main`, with `origin/main`
+**2026-09-01, branch `dhin`** — 30 commits ahead of `main`, with `origin/main`
 merged in. Nothing has been pushed toward `main`; that is a deliberate hold.
-The last six commits are the performance pass (ADRs 0086, 0087, 0088, the
-0013 addendum): read them before re-measuring anything.
+The last eight commits are the performance pass (ADRs 0086, 0087, 0088, the
+0013 addendum) and the axe rebuild (ADR 0089): read them before re-measuring
+anything or re-tuning a strike.
 
 ## The gates, as of this line
 
-`npm test` — **1,639 passing, 16 skipped** across six suites (engine 140,
-client 337, body 177, server 22, ui 19, site 944). `npm run typecheck` clean.
-`npm run check` clean, CONTENT `34fec8de56643a06`. Goldens unmoved and not
-re-baselined — every change in the pass is byte-identical on the pawn.
+`npm test` — **1,643 passing, 16 skipped** across six suites (engine 140,
+client 337, body 177, server 22, ui 19, site 948). `npm run typecheck` clean.
+`npm run check` clean, CONTENT `76711c2bd14fc0ec`. Goldens unmoved and not
+re-baselined — the performance pass is byte-identical on the pawn, and no
+golden scenario swings the axe.
 
 Three greens is the bar, and none of them is assumed here — re-run them; they
 take about a minute together.
@@ -40,7 +42,14 @@ the deck**, nothing loose anywhere else.
 
 The pawn walks, jumps (with a grounded wind-up), vaults, mantles, hangs,
 wall-runs, drives, wields three guns and an axe, wears a jetpack, ragdolls and
-gets back up. The zombie family is four kinds on one brain. Vehicles are the
+gets back up. The axe is three strikes on one button and a modifier
+([ADR 0089](docs/decisions/0089-the-edge-is-what-hits.md)): a tap is the
+quick descending cut, a hold cocks it and the release is an overhead that
+aims itself onto the nearest head within 20°, and RMB is a block that stops
+65 % of a frontal hit and bashes with the poll on LMB. The bit is what
+lands — four swept tracers and an edge gate decide cut or blunt per contact
+— and the active ragdoll answers on the struck part from a point on the
+skin. The zombie family is four kinds on one brain. Vehicles are the
 truck and its trailer. The look is a day/night mood table, cel shading, a
 froxel air volume and a gather depth of field. The interface is COLD LIGHT,
 drawn in-scene rather than in the DOM.
@@ -104,6 +113,15 @@ the frame that would settle it ([docs/studio.md](docs/studio.md)).
 **The level**
 - How the five items read spread across the deck, and what the plaza looks like
   with 52 × 44 m of car park gone from the west.
+
+**The axe (ADR 0089)** — rebuilt end to end on measurement and never
+watched: the quick cut's raise-and-fall, the cocked hold and the overhead
+out of it, the poll bash's half-turn of the head, the hit-stop pinning the
+axe in a body, the block's `SwordBlock` beat, and first person swinging at
+all. `/studio/anim/?scenario=axe%20swing` is the loop. The two questions a
+number cannot answer: does the overhead's aim read as YOUR aim or as
+homing, and does the bash's 0.1 s wrist flip read as a hammer or a twitch.
+The sounds are placeholders on all four ids.
 
 **The glide (ADR 0088)** — the reported "groups move in a jittery manner at
 60 fps" was the LOD stride and the governor's shed holding a body still for
