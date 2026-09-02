@@ -31,6 +31,27 @@ that's what makes the folder copyable into another site built on this kit.
 Code two things share goes BESIDE their folders (a category `kit.ts`),
 never inside one.
 
+## Change the ground (the terrain, ADR 0094)
+
+The ground is a RECIPE, not a mesh: `content/world/terrain.ts` — a seed,
+the field and rim dials, and a list of stamps (`flatten` / `raise`, disc or
+box, each with a skirt). Every replica generates the same floats from it.
+
+1. `npm run dev`, then `/studio/world/` → the **Terrain** section. Dials and
+   stamps apply live (the ground re-spawns in ~200 ms); a selected stamp is
+   dragged on the gizmo; `+ flatten` / `+ raise` add one at the view centre.
+   The Facts section reports the worst grade in the horde's band against the
+   flow gate — keep it under half.
+2. `ctrl+S` writes the changed lines into `terrain.ts` (and `layout.ts` if
+   the map moved too). The notice shows the CONTENT stamp to paste.
+3. Or edit the file by hand: one line per dial, one per stamp — the format
+   `site/test/terrain.test.ts` pins. Then `npm run check` for the stamp.
+4. A NEW LEVEL is a new `seed` with the same plaza stamp. Everything built on
+   the plaza was written against y = 0, and the stamp guarantees it.
+5. The scatter (`content/world/scatter.ts`) follows the ground: trees and
+   rocks re-place themselves off the plaza and off the steep. Its recipe is
+   edited by hand today.
+
 ## Add a weapon (a gun)
 
 The general recipe above, plus the weapon seams. Copy the closest existing

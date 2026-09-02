@@ -31,6 +31,7 @@ stopped being read.)
 | [studio.md](studio.md) | **How do I SEE this rather than reason about it?** The studio (`npm run dev`, then `/studio/`) — the four tools (anim, clip, model, world): what each answers, the shared chrome and shell, and how to add a fifth. Read it before judging anything visual; **"Driving it from a script" is addressed to agents**, and every tool is a URL that is its whole state. Dev only; never shipped. Pose tab: constant board, overlay keys, cheap scrub ([ADR 0075](decisions/0075-studio-poses-with-constants-and-a-cheap-scrub.md)) | With the tools |
 | [froxel-fog.md](froxel-fog.md) | How does the fog get to froxel quality — one volume for the air? Built through phase 2 at HIGH; ADR 0084 is the record | Rationale; phase 3 still owed |
 | [gather-dof.md](gather-dof.md) | What does a modern gather DoF buy over the addon node, and how does it land? Built; the addon is deleted | Rationale; D3 polish still owed |
+| [landscape.md](landscape.md) | How does a generated BotW landscape fit a world whose fog is a rule and whose sim is the wall? The bowl, the recipe, the grass, the scatter, the studio editor — built 2026-09-02; ADR 0094 is the record | Rationale + findings; what is owed is listed |
 | [conventions.md](conventions.md) | House style: tunables, comments, file size | Rarely |
 | [platform.md](platform.md) | Cloudflare: what ships now, the DO recipe + spike numbers | With the platform |
 | [performance.md](performance.md) | Budgets and the frame | With the budgets |

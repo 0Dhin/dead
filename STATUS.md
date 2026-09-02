@@ -13,45 +13,43 @@ top deck", which was true when written and false by the time it was read,
 because the car park had been deleted. A status file you have to date-check is
 not a status file. Cut it again the moment it starts reading like a changelog.)*
 
-**2026-09-02, branch `dhin`** — **merged to `main` and shipped.** The hold
-that stood through 32 commits is lifted: `main` fast-forwarded to `dhin`
-(`origin/main` was a strict ancestor, so no merge commit and no CONTENT
-conflict), and deadaxe.com is now this tree. Those commits are the jetpack
-and the fire, the froxel air volume and the gather DoF, the level cut back
-to one of each on the deck, the performance pass (ADRs 0086, 0087, 0088,
-the 0013 addendum), the wall run's legs (0091) and the axe rebuilt THREE
-times — 0089, 0090 after the first look, 0092 for the timing after the
-second, 0093 for the grip and the stroke after the third. Read 0093 before
-re-measuring anything or re-tuning a strike; it says which two numbers every
-pose was swept against.
-
-**What shipped is green, not felt.** The gate is `npm run green && npm run
-build` and it passed — but "What is owed to EYES" below is a list of things
-now live on the public site that nobody has played, the axe among them.
-That was the trade in shipping, and it is stated here rather than
-discovered later.
+**2026-09-02, branch `dhin`, five commits past `main`** — **the landscape
+is built and unshipped.** The ground is a heightfield generated from a
+recipe ([ADR 0094](docs/decisions/0094-the-land-rises-out-of-the-mist.md),
+[docs/landscape.md](docs/landscape.md)): a paved plaza at y = 0 in a bowl
+of rolling grass that sits inside the mist, a rim rising out of it, a wood
+of round trees, pines and rocks from a seed, a blade field lit with the
+ground's normal, and a Terrain panel in the studio's world tool that edits
+the recipe and writes it back. Every stage was **looked at** in the studio on
+real hardware and **none of it has been played**. `main` is still the axe
+tree shipped earlier today; nothing here is on deadaxe.com.
 
 ## The gates, as of this line
 
-`npm test` — **1,650 passing, 16 skipped** across six suites (engine 140,
-client 337, body 177, server 22, ui 19, site 955). `npm run typecheck` clean.
-`npm run check` clean, CONTENT `f8c60c8bab513722`. Goldens unmoved and not
-re-baselined — the performance pass is byte-identical on the pawn, no golden
-scenario swings the axe, and the frozen golden pack has no pose clips so the
-wall-run fix never reaches it.
+`npm test` — **1,670 passing, 16 skipped** across six suites (engine 145,
+client 337, body 177, server 22, ui 19, site 970). `npm run typecheck` clean.
+`npm run check` clean, CONTENT `6a431972ea29f3c7`. Goldens unmoved: the
+stage harness still spawns the flat `ground`, so the terrain never reaches a
+golden scenario.
 
 Three greens is the bar, and none of them is assumed here — re-run them; they
 take about a minute together.
 
 ## What the game is today
 
-A solo survival run on one curated plaza. Waves and a Director seed the
-population (`survival` is the default mode; `sandbox` is the fixed-field free
-roam, and the only LIVE performance instrument). The map is a table
-([ADR 0056](docs/decisions/0056-the-map-is-a-table-the-studio-edits.md)) that
-the studio's world tool edits: the platform deck, the warehouse parkour gym,
-the workshop, the office, three exit signs — and **one of every item, all on
-the deck**, nothing loose anywhere else.
+A solo survival run on a paved plaza in a green bowl. Waves and a Director
+seed the population (`survival` is the default mode; `sandbox` is the
+fixed-field free roam, and the only LIVE performance instrument). The map is
+a table ([ADR 0056](docs/decisions/0056-the-map-is-a-table-the-studio-edits.md))
+that the studio's world tool edits: the platform deck, the warehouse parkour
+gym, the workshop, the office, three exit signs — and **one of every item,
+all on the deck**, nothing loose anywhere else. The ground under it is a
+RECIPE ([ADR 0094](docs/decisions/0094-the-land-rises-out-of-the-mist.md)):
+a 512 m heightfield at 2 m, the plaza flattened to 0 by a stamp, the field
+at −3 m inside the mist, hills of six metres, a rim from 128 m rising to
+~26 m, and a wood of ~390 trees and rocks placed by a seed. The grass is two
+instanced draws that cost the CPU three uniforms. The studio's Terrain panel
+edits the recipe live and writes `content/world/terrain.ts` back.
 
 The pawn walks, jumps (with a grounded wind-up), vaults, mantles, hangs,
 wall-runs, drives, wields three guns and an axe, wears a jetpack, ragdolls and
@@ -100,6 +98,17 @@ Everything in this section is BUILT, tested and reasoned — and never looked at
 or looked at in one situation and not the one that matters. Saying so plainly
 is the house rule (RULES C2/C3), and the studio is usually the fastest way to
 the frame that would settle it ([docs/studio.md](docs/studio.md)).
+
+**The landscape (ADR 0094)** — looked at in the studio, wide and at ground
+level, under `goldenhour` only, and never played. What a hand would find
+first: the grass's wind in motion and its trampling under a run and under a
+horde; the truck on the skirt; a ragdoll and a get-up on a grade; the wall
+run against a trunk; the mist over the field at night and in every other
+mood; the shadow box's texel snap while turning; the day cycle turning over
+hills; whether ~390 trees in the shadow pass cost a frame on a healthy
+adapter (no GPU number was taken — the adapter reported `no timestamp-query`
+all session). The far field: blades stop at 54 m and the ground colour
+carries on alone, which is the design and has only been seen from a still.
 
 **The look**
 - A full day/night cycle watched **turning**. Every mood was judged pinned at
@@ -220,7 +229,9 @@ PLAN because nobody knows what the fix is yet.
   guard has 1.02× of margin at 1.8× against 2.0× at 1×. The fix is smoothing
   the rise, which is feel work, on hardware.
 - **Spawn visibility is still a distance, not an occlusion test** (horde
-  phase 2).
+  phase 2) — and the terrain makes it urgent: a body spawned on a hillside
+  walks DOWN into view above the mist at 92 m. The recipe keeps the spawn
+  band low for now; the test belongs in the Director.
 
 ## Deliberately not done, with reasons
 
@@ -279,12 +290,18 @@ PLAN because nobody knows what the fix is yet.
   dormant; nothing grants the beam.
 - **No build mode.** The studio's world tool is the only way the map is edited
   ([ADR 0076](docs/decisions/0076-the-studio-is-the-level-editor.md)).
+- **No terrain LOD, no far grass tier, no trample memory, no scatter
+  editor, no water.** [docs/landscape.md §5](docs/landscape.md) lists what the
+  first cut named and did not build.
+- **The pinned Rapier's heightfield shape panics**, so the ground is a
+  trimesh built from the grid (`heightfieldMesh`). Not a limit anyone hits
+  from content; recorded so nobody rediscovers it.
 
 ## Branches
 
 `main` → deadaxe.com, `akuma` → akuma.deadaxe.com, both gated on `npm run green`
 in CI ([docs/platform.md](docs/platform.md)). `dhin` is where this work happens
-and builds nothing. `origin/dev` still carries **9 unmerged commits from
+and builds nothing; it is five landscape commits ahead of `main`, unreviewed. `origin/dev` still carries **9 unmerged commits from
 2026-08-19** — crash damage, the kill floor's stale hint, the dev hub's stall
 names, one-weapon-one-player, a GPU profiler leak, the warehouse ceiling fans —
 on neither `main` nor `dhin`, and only the stream-puppet idea has re-landed

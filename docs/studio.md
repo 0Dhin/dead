@@ -986,7 +986,34 @@ with the 1 m cells?* answers itself, with no button. A drag therefore shows a
 GHOST and commits on release; respawning per pointer event would re-raster the
 world sixty times a second.
 
+### The ground (ADR 0094)
+
+The world tool edits TWO files since 2026-09-02. The map is `layout.ts`, as
+before; the ground is `content/world/terrain.ts`, a recipe, and the
+**Terrain** section is its editor. Three things about it:
+
+- **The terrain's own map line is not draggable.** `{ def: 'terrain' }` hands
+  the recipe over and stays put; clicking the ground clears the selection
+  rather than selecting it. The recipe is what moves.
+- **Every edit re-spawns the ground.** `stage.reparam` despawns and respawns
+  the terrain with the working recipe and leaves the map entry untouched, so
+  a ground edit never shows as a map change. The terrain view rebinds to the
+  new body, the grass swaps its height texture, and the flow raster
+  re-derives — ~190 ms, on `change` rather than per keystroke.
+- **Stamps ride the gizmo.** Select one in the list (it outlines on the
+  ground it makes, its skirt a tier fainter) and drag; the numbers in the
+  panel are the same edit typed. `X` removes it, `ctrl+Z` puts it back.
+
+Under `?look=studio` the room draws its own terrain view (no grass) so the
+map is not floating over the catch net. `studio.terrain.change(recipe)` is
+the console gesture.
+
 ## What is still owed
+
+- **The scatter has no editor.** `content/world/scatter.ts` is a recipe like
+  the terrain's and is edited by hand; the trees and rocks it places show in
+  the tool as population, not as things.
+- **No grass in the neutral room**, and no far tier anywhere.
 
 - **The studio runs no particle emitters at all**, which makes the tool built
   for judging looks blind to every FX in the game — the jetpack's plumes, the

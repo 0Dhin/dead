@@ -222,6 +222,32 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       (`studio.orbit.fp`) and is the one view that caught the rifle crossing
       the near plane.
 
+## 2.7 — The landscape ([docs/landscape.md](docs/landscape.md), ADR 0094)
+
+Built 2026-09-02 and never played. Everything below is named in
+landscape.md §5 with its reasoning; this is the list.
+
+- [ ] **Play it.** The grass under a run, the horde through the trunks, the
+      truck on the skirt, every mood over the field. STATUS carries the
+      detail; nothing here is more urgent than a hand on it.
+- [ ] **A spawn occlusion test in the Director.** A body on a hillside walks
+      down into view above the mist at 92 m; the recipe keeps the band low
+      today, which is a workaround.
+- [ ] **Terrain LOD rings and a far grass tier** — one draw is fine at 512 m
+      and wrong at a kilometre; a clipmap and a quad tier past 54 m.
+- [ ] **Trample memory** — a small top-down displacement target the bodies
+      stamp into, decayed per frame, so grass stays down behind a horde.
+- [ ] **Edit the scatter in the studio** — `scatter.ts` is a recipe like the
+      terrain's and has no panel; trees and rocks show as population.
+- [ ] **Cloud shadows on the land** — one multiply in `cel.ts`'s lighting
+      model on the mood's own cloud noise. The cheapest scale cue not taken.
+- [ ] **A `surface` per stamp**, so the paved plaza reports `tarmac` to
+      tyres and bullets instead of the terrain's `grass`.
+- [ ] **Tree impostors for the far scatter**, when the shadow pass says so.
+- [ ] **Water, biomes, a portal graph** — after the world is a kilometre.
+- [ ] **GPU numbers on a healthy adapter** for the terrain, the grass and the
+      scatter; none were taken.
+
 ## 3 — The game
 
 - [ ] **The arc: waves drive the CLOCK.** Stage two, deliberately deferred.
