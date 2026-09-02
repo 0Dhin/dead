@@ -25,6 +25,7 @@ import { EmitterSync } from './render/emitters'
 import { VehicleFxState } from './render/vehicleFx'
 import { SkidSync } from './render/skids'
 import { hullSlip } from './render/vehicleSlip'
+import { chaseRecenter } from './render/chase'
 import { AvatarSync, defaultLoader } from './render/avatar'
 import { AvatarCrowd } from './render/avatar-crowd'
 import { ModelSync } from './render/models'
@@ -1425,6 +1426,19 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
           chassis.prevPos[2] + (chassis.currPos[2] - chassis.prevPos[2]) * alpha,
         ]
         minDist = 3.5
+        // The chase recenter: the orbit stays fully free, and a second after
+        // the player stops steering it, the look eases back behind the hull
+        // (render/chase.ts). It nudges `input.yaw`/`pitch` rather than
+        // overriding the rig, exactly as recoil does — so the look angle keeps
+        // one owner and you dismount facing where the camera was.
+        //
+        // NOT on a body double: `drivingId` is also set for the crash/death
+        // ragdoll you are possessing, and a tumbling corpse's "heading" is a
+        // direction the camera has no business chasing.
+        if (input.engaged && !bodyDoubleRide()) {
+          const { dYaw, dPitch } = chaseRecenter(input.yaw, input.pitch, chassis.currRot, input.lookIdle, dt)
+          if (dYaw !== 0 || dPitch !== 0) input.addLook(dYaw, dPitch)
+        }
       }
     }
     const pawnClimbing =

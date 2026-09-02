@@ -220,7 +220,11 @@ It is one frame stale by construction — the rig draws before the retarget —
 so it publishes a whole TRANSFORM, never a pair of positions to subtract, or
 a fresh prim bone would get paired with a stale avatar bone and the answer
 would depend on entity iteration order. ADR 0007 has the measurements),
-`camera.ts` (shoulder cam + framing + the drive-vehicle FOV/roll juice), `aim.ts` (aim-true cursor / crosshair),
+`camera.ts` (shoulder cam + framing + the drive-vehicle FOV/roll juice),
+`chase.ts` (the driven vehicle's recenter: pure deltas that ease the LOOK back
+behind the hull once `InputController.lookIdle` passes the delay — a nudge
+through `addLook`, never a rig-private yaw, so the look angle keeps one owner
+and a custom `CameraRig` inherits it; ADR 0094), `aim.ts` (aim-true cursor / crosshair),
 `fx.ts` (muzzle flash + muzzle light — the light is constructor-built and
 dimmed by intensity, never toggled: a light-count change recompiles every
 pipeline, ADR 0011 — tracers, surface-keyed sprite impact puffs — HDR colors

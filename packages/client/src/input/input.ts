@@ -71,6 +71,18 @@ export class InputController {
    *  player who inverts their look means it for whatever is in their hands, and
    *  two flags is how you end up inverted on one device and not the other. */
   invertY = false
+  /**
+   * Seconds since the PLAYER last moved the look, advanced by {@link pump}.
+   *
+   * Deliberately NOT "since `yaw` last changed", and that is the whole point
+   * of the field. Recoil, the aim assist's pull and the vehicle chase camera
+   * all move the look through {@link addLook} — a timer that watched the
+   * ANGLE would see those as input, and the chase swing in particular would
+   * cancel itself on its own first frame. So the three PLAYER devices reset
+   * it where they read their own deltas (mouse, thumb, stick) and nothing
+   * else touches it.
+   */
+  lookIdle = 0
   private keys = new Set<string>()
   /**
    * Codes that went DOWN since the last `pump()`, whether or not they are
@@ -278,6 +290,7 @@ export class InputController {
       if (!this.locked) return
       this.device.noteKbm()
       const s = SENSITIVITY * this.sensScale * this.lookSens
+      if (e.movementX !== 0 || e.movementY !== 0) this.lookIdle = 0
       this.yaw = wrapYaw(this.yaw - e.movementX * s)
       this.pitch = clamp(this.pitch + (this.invertY ? 1 : -1) * e.movementY * s, -MAX_PITCH, MAX_PITCH)
     })
@@ -501,6 +514,11 @@ export class InputController {
    * returning neutral, and it still needs its edges.
    */
   pump(dt: number): void {
+    // Advanced FIRST, so the thumb and stick branches below zero it after and
+    // a look on this frame reads as 0. A mousemove is an event and lands
+    // between pumps, so it reads one frame of idle instead — immaterial
+    // against a delay measured in seconds, and not worth a second timer.
+    this.lookIdle += dt
     // THE RIGHT THUMB, on the same accumulator as the mouse and the right
     // stick, with the mouse's exact signs — one convention per file, so a drag
     // moves the view the way a mouse push of the same direction would and
@@ -547,6 +565,7 @@ export class InputController {
       }
       const [dYaw, dPitch] = this.touch.consumeLook()
       if (dYaw !== 0 || dPitch !== 0) {
+        this.lookIdle = 0
         this.addLook(-dYaw * this.sensScale, (this.invertY ? 1 : -1) * dPitch * this.sensScale)
       }
     }
@@ -574,8 +593,13 @@ export class InputController {
       // what crosses the wire is an ordinary look angle (aim-assist.ts).
       const slow = this.assist.slowdown()
       if (dYaw !== 0 || dPitch !== 0) {
+        this.lookIdle = 0
         this.addLook(dYaw * s * slow, dPitch * s * slow * (this.invertY ? -1 : 1))
       }
+      // The assist's pull is NOT a look input — it is gated on the stick
+      // already moving, which has zeroed the timer above on the frames where
+      // it fires. Resetting here too would be the game holding its own timer
+      // open (see `lookIdle`).
       const [ax, ay] = this.assist.pull(this.pad.lookStick(), dt, this.yaw, this.pitch)
       if (ax !== 0 || ay !== 0) this.addLook(ax, ay)
     }

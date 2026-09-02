@@ -13,6 +13,16 @@ top deck", which was true when written and false by the time it was read,
 because the car park had been deleted. A status file you have to date-check is
 not a status file. Cut it again the moment it starts reading like a changelog.)*
 
+**2026-09-02, branch `akuma`** — two things since the ship below, both on
+`akuma` and both on `main`: the touch look half now banks camera angle from a
+thumb HELD on FIRE, THROTTLE or JUMP (only AIM did, so a handheld player chose
+between acting and turning for the length of a firefight, a drive or a flight),
+and the driven vehicle's camera comes home behind the hull a second after the
+player stops steering the view
+([ADR 0094](docs/decisions/0094-the-camera-comes-home-behind-the-vehicle.md)) —
+a nudge to the player's own look through `addLook`, so the orbit stays fully
+free and you dismount facing where the camera was. Neither has been felt.
+
 **2026-09-02, branch `dhin`** — **merged to `main` and shipped.** The hold
 that stood through 32 commits is lifted: `main` fast-forwarded to `dhin`
 (`origin/main` was a strict ancestor, so no merge commit and no CONTENT
@@ -33,11 +43,12 @@ discovered later.
 
 ## The gates, as of this line
 
-`npm test` — **1,650 passing, 16 skipped** across six suites (engine 140,
-client 337, body 177, server 22, ui 19, site 955). `npm run typecheck` clean.
-`npm run check` clean, CONTENT `f8c60c8bab513722`. Goldens unmoved and not
-re-baselined — the performance pass is byte-identical on the pawn, no golden
-scenario swings the axe, and the frozen golden pack has no pose clips so the
+`npm test` — **1,660 passing, 16 skipped** across six suites (engine 140,
+client 347, body 177, server 22, ui 19, site 955). `npm run typecheck` clean.
+`npm run check` clean, CONTENT `f8c60c8bab513722` — unmoved, because nothing
+since the ship touched sim code. Goldens unmoved and not re-baselined — the
+performance pass is byte-identical on the pawn, no golden scenario swings the
+axe or drives a vehicle, and the frozen golden pack has no pose clips so the
 wall-run fix never reaches it.
 
 Three greens is the bar, and none of them is assumed here — re-run them; they
@@ -71,7 +82,8 @@ forehand's roll leads with the hammer face. The bit is what lands: four
 swept tracers and an edge gate decide cut or blunt per contact, and the
 active ragdoll answers on the struck part from a point on the skin. The wall run's legs stride
 again ([ADR 0091](docs/decisions/0091-a-move-that-keeps-the-bob-keeps-the-ground-gait.md)). The zombie family is four kinds on one brain. Vehicles are the
-truck and its trailer. The look is a day/night mood table, cel shading, a
+truck and its trailer, and their camera drifts back behind the hull when the
+look thumb lets go. The look is a day/night mood table, cel shading, a
 froxel air volume and a gather depth of field. The interface is COLD LIGHT,
 drawn in-scene rather than in the DOM.
 
@@ -125,6 +137,14 @@ the frame that would settle it ([docs/studio.md](docs/studio.md)).
   the arc after a thrust cut
   ([0085](docs/decisions/0085-the-gather-belongs-to-the-ground.md)), the tank's
   feel, the gauge's placement, and whether the pack reads at range and on a back.
+
+- The vehicle chase recenter's four numbers (ADR 0094): the 1 s delay, the
+  2.6/s rate, the 0.6 s ramp and the −0.09 rad chase pitch. The tests pin
+  shape — short way round, no whip on the first frame, no chase while the
+  truck is on its nose — and none of them is a verdict on the delay feeling
+  like a second. Recentring PITCH at all is the arguable half: drive it
+  deliberately looking down over the bonnet and see whether being corrected
+  out of it reads as help or as a fight.
 
 **FX**
 - Every number in `content/fx/flame.view.ts`. Two rounds of fixes there were
