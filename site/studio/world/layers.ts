@@ -3,6 +3,7 @@ import { PREVIEW } from '../shared/palette'
 import { closedShells, type Placement } from '../../../content/world/layout'
 import { CURATED_COUNT, PACK_SPREAD, R_IN, fieldRadius } from '../../../content/modes/sandbox'
 import { HORDE_POP } from '../../../content/creatures/kit'
+import type { TerrainRecipe, TerrainStamp } from '../../../content/terrain/kit'
 
 /**
  * THE OVERLAYS — everything that is true about this map and invisible.
@@ -72,6 +73,13 @@ export interface Layers {
   seedMode: 'survival' | 'sandbox'
   /** Body count, for sandbox's √n outer radius. */
   seedCount: number
+  /**
+   * The terrain's stamps (ADR 0094): each one's edge on the ground, and its
+   * skirt a tier fainter; the selected one at full ink. `heightAt` is the
+   * WORKING recipe's own sampler, so an outline hugs the ground it makes.
+   */
+  stamps(recipe: TerrainRecipe, selected: number, heightAt: (x: number, z: number) => number): void
+  showStamps: boolean
   dispose(): void
 }
 
@@ -122,11 +130,59 @@ function shellBox(x0: number, x1: number, z0: number, z1: number, h: number): TH
  *  rule has no height — just tall enough to read as a volume. */
 const SHELL_H = 6
 
+/** m above the ground a stamp outline is drawn — clear of the terrain's
+ *  triangles on a slope, low enough to read as ON it. */
+const STAMP_LIFT = 0.12
+
+/** A stamp's edge (`grow` = 0) or its skirt (`grow` = skirt), as points on
+ *  the ground. A box's skirt is the rounded box the SDF fades over. */
+function stampRing(s: TerrainStamp, grow: number, heightAt: (x: number, z: number) => number): THREE.Vector3[] {
+  const pts: THREE.Vector3[] = []
+  const N = CIRCLE_SEGMENTS
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2
+    const c = Math.cos(a)
+    const sn = Math.sin(a)
+    let x: number
+    let z: number
+    if (s.shape === 'disc') {
+      const r = (s.r ?? 0) + grow
+      x = s.x + c * r
+      z = s.z + sn * r
+    } else {
+      // The rounded box: the box's own edge pushed out by `grow` along the
+      // nearest-point normal — a square with quarter-circle corners.
+      const hx = s.hx ?? 0
+      const hz = s.hz ?? 0
+      const px = c * (hx + grow)
+      const pz = sn * (hz + grow)
+      const qx = Math.min(Math.max(px, -hx), hx)
+      const qz = Math.min(Math.max(pz, -hz), hz)
+      let dx = px - qx
+      let dz = pz - qz
+      const len = Math.sqrt(dx * dx + dz * dz)
+      if (len > 1e-6 && grow > 0) {
+        dx = (dx / len) * grow
+        dz = (dz / len) * grow
+      } else {
+        dx = 0
+        dz = 0
+      }
+      x = s.x + qx + dx
+      z = s.z + qz + dz
+    }
+    pts.push(new THREE.Vector3(x, heightAt(x, z) + STAMP_LIFT, z))
+  }
+  return pts
+}
+
 export function layers(): Layers {
   const group = new THREE.Group()
   const shellGroup = new THREE.Group()
   const seedGroup = new THREE.Group()
-  group.add(shellGroup, seedGroup)
+  const stampGroup = new THREE.Group()
+  group.add(shellGroup, seedGroup, stampGroup)
+  let showStamps = true
 
   let showShells = true
   let showSeed = false
@@ -219,9 +275,30 @@ export function layers(): Layers {
       count = v
       rebuildSeed()
     },
+    stamps(recipe, selected, heightAt) {
+      clear(stampGroup)
+      if (!showStamps) return
+      for (const [i, s] of recipe.stamps.entries()) {
+        const ink = i === selected ? PREVIEW.primary : PREVIEW.secondary
+        stampGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(stampRing(s, 0, heightAt)), lineMat(ink)))
+        if (s.skirt > 0) {
+          stampGroup.add(
+            new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(stampRing(s, s.skirt, heightAt)), lineMat(PREVIEW.tertiary)),
+          )
+        }
+      }
+    },
+    get showStamps() {
+      return showStamps
+    },
+    set showStamps(v: boolean) {
+      showStamps = v
+      if (!v) clear(stampGroup)
+    },
     dispose() {
       clear(shellGroup)
       clear(seedGroup)
+      clear(stampGroup)
       group.removeFromParent()
     },
   }

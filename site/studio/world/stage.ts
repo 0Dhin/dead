@@ -108,6 +108,13 @@ export interface WorldStage {
   step(ticks?: number): void
   /** Commit a placement's new position/rotation/params. Returns the new id. */
   commit(index: number, next: Placement): number
+  /**
+   * Re-spawn a placement with DIFFERENT params while leaving its table entry
+   * untouched — the terrain's recipe lives in `terrain.ts`, not in the map
+   * line that hands it over, so an edit to the ground must not read as an
+   * edit to the map (ADR 0094). Returns the new id.
+   */
+  reparam(index: number, params: Placement['params']): number
   /** Append a placement and spawn it. Returns its index. */
   add(next: Placement): number
   /** Put a placement BACK at an index — the exact inverse of `remove`, and the
@@ -234,6 +241,15 @@ export async function buildWorldStage(scene: THREE.Scene, opts: StageOpts = {}):
       if (old !== undefined) seq.submit({ t: 'despawn', id: old })
       layout[index] = next
       const id = spawnOne(next)
+      ids[index] = id
+      return id
+    },
+    reparam(index, params) {
+      const p = layout[index]
+      if (!p) return -1
+      const old = ids[index]
+      if (old !== undefined) seq.submit({ t: 'despawn', id: old })
+      const id = spawnOne({ ...p, params })
       ids[index] = id
       return id
     },

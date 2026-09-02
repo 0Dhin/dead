@@ -55,16 +55,29 @@ import type { Plugin } from 'vite'
  */
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const TARGET = 'content/world/layout.ts'
 
-/** An entry line, by the contract in `layout.ts`. */
-const isEntry = (line: string): boolean => line.startsWith('  { def:')
+/**
+ * THE TWO FILES THE STUDIO WRITES, and the line each one's entries start
+ * with. The terrain joined the map on 2026-09-02 (ADR 0094): its recipe is
+ * `content/world/terrain.ts`, whose stamps are one-per-line like placements
+ * and whose dials are one keyed line each — `applyTerrain` below.
+ */
+const TARGETS = {
+  layout: { path: 'content/world/layout.ts', entry: '  { def:' },
+  terrain: { path: 'content/world/terrain.ts', entry: '  { kind:' },
+} as const
 
-interface WritePlan {
+export interface WritePlan {
   replace: Record<string, string>
   append: string[]
   remove: number[]
   count: number
+}
+
+/** The terrain's plan: keyed dial lines plus a stamp plan of the map's shape. */
+export interface TerrainWritePlan {
+  dials: Record<string, string>
+  stamps: WritePlan
 }
 
 /** Read a JSON body with a hard cap — a dev server should not be a place a
@@ -104,15 +117,17 @@ function runCheck(): Promise<string> {
 const stampFrom = (out: string): string | null =>
   out.match(/sources hash to\s+: '([0-9a-f]{16})'/)?.[1] ?? null
 
-function apply(src: string, plan: WritePlan): string {
+/** Replace, append and remove ENTRY lines — the lines starting `entry` — by
+ *  index, leaving every other byte of `src` as authored. */
+export function applyEntries(src: string, plan: WritePlan, entry: string, name: string): string {
   const lines = src.split('\n')
   const at: number[] = []
   lines.forEach((l, i) => {
-    if (isEntry(l)) at.push(i)
+    if (l.startsWith(entry)) at.push(i)
   })
   if (at.length !== plan.count) {
     throw new Error(
-      `layout.ts has ${at.length} entries, the tool has ${plan.count} — ` +
+      `${name} has ${at.length} entries, the tool has ${plan.count} — ` +
         `the file changed underneath. Reload the tool and redo the edit.`,
     )
   }
@@ -125,7 +140,7 @@ function apply(src: string, plan: WritePlan): string {
   // table — which is also where the tool put it, and order is load-bearing.
   if (plan.append.length > 0) {
     const last = at[at.length - 1]
-    if (last === undefined) throw new Error('layout.ts has no entries to append after')
+    if (last === undefined) throw new Error(`${name} has no entries to append after`)
     lines.splice(last + 1, 0, ...plan.append)
   }
   // Descending, so each splice leaves the earlier indices valid.
@@ -136,32 +151,57 @@ function apply(src: string, plan: WritePlan): string {
   return lines.join('\n')
 }
 
+export const applyLayout = (src: string, plan: WritePlan): string =>
+  applyEntries(src, plan, TARGETS.layout.entry, 'layout.ts')
+
+/**
+ * The terrain file: each dial is the ONE line starting `  <key>:`, replaced
+ * whole; the stamps are entry lines like the map's. A dial that is not
+ * exactly once in the file is refused rather than guessed at.
+ */
+export function applyTerrain(src: string, plan: TerrainWritePlan): string {
+  const lines = src.split('\n')
+  for (const [key, line] of Object.entries(plan.dials)) {
+    const hits: number[] = []
+    lines.forEach((l, i) => {
+      if (l.startsWith(`  ${key}:`)) hits.push(i)
+    })
+    if (hits.length !== 1) throw new Error(`terrain.ts has ${hits.length} lines for '${key}', expected one`)
+    lines[hits[0]!] = line
+  }
+  return applyEntries(lines.join('\n'), plan.stamps, TARGETS.terrain.entry, 'terrain.ts')
+}
+
 export function studioWrite(): Plugin {
   return {
     name: 'studio-write',
     // The half of this that makes it structurally dev-only.
     apply: 'serve',
     configureServer(server) {
-      server.middlewares.use('/__studio/layout', (req, res) => {
-        const send = (code: number, payload: unknown): void => {
-          res.statusCode = code
-          res.setHeader('content-type', 'application/json')
-          res.end(JSON.stringify(payload))
-        }
-        if (req.method !== 'POST') return send(405, { error: 'POST only' })
-        void (async () => {
-          try {
-            const plan = (await body(req)) as WritePlan
-            const path = `${ROOT}${TARGET}`
-            const next = apply(readFileSync(path, 'utf8'), plan)
-            writeFileSync(path, next)
-            const out = await runCheck()
-            send(200, { ok: true, stamp: stampFrom(out), check: out })
-          } catch (e) {
-            send(400, { error: e instanceof Error ? e.message : String(e) })
+      const route = (target: keyof typeof TARGETS, apply: (src: string, plan: never) => string): void => {
+        server.middlewares.use(`/__studio/${target}`, (req, res) => {
+          const send = (code: number, payload: unknown): void => {
+            res.statusCode = code
+            res.setHeader('content-type', 'application/json')
+            res.end(JSON.stringify(payload))
           }
-        })()
-      })
+          if (req.method !== 'POST') return send(405, { error: 'POST only' })
+          void (async () => {
+            try {
+              const plan = (await body(req)) as never
+              const path = `${ROOT}${TARGETS[target].path}`
+              const next = apply(readFileSync(path, 'utf8'), plan)
+              writeFileSync(path, next)
+              const out = await runCheck()
+              send(200, { ok: true, stamp: stampFrom(out), check: out })
+            } catch (e) {
+              send(400, { error: e instanceof Error ? e.message : String(e) })
+            }
+          })()
+        })
+      }
+      route('layout', applyLayout as (src: string, plan: never) => string)
+      route('terrain', applyTerrain as (src: string, plan: never) => string)
     },
   }
 }
