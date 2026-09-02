@@ -25,8 +25,9 @@ import { recipeOf, type TerrainStamp } from '../terrain/kit'
  *
  * Breath of the Wild's ground is low-frequency: big soft colour fields, a
  * slope-driven rock break, a value shift with altitude, and the cel bands
- * doing the rest. So the albedo here is three noises and a slope, evaluated
- * per fragment, and the plaza is the one flatten stamp painted as tarmac —
+ * doing the rest. So the albedo here is a few noises, a slope, a height and
+ * a drifting cloud mask, evaluated per fragment, and the plaza is the one
+ * flatten stamp painted as tarmac —
  * the colour the old slab was, so the shipped plaza reads as it did. The
  * grass field in `grass.view.ts` reads THIS function for its root colour,
  * which is what makes blades thinning out with distance land on the same
@@ -243,8 +244,6 @@ export interface HeightMap {
 export interface TerrainView {
   /** Once per frame, before the draw: bind or rebind to the world's ground. */
   update(world: SimWorld): void
-  /** The bound heightfield and where it sits, for the grass — null until bound. */
-  readonly bound: { rec: BodyRec; geom: Heightfield } | null
   readonly paved: PavedUniforms
   readonly look: LookUniforms
   /** The height texture and its frame; the TEXTURE object is replaced on a
@@ -322,9 +321,6 @@ export function makeTerrainView(view: View): TerrainView {
   let onRebind: (() => void) | null = null
 
   return {
-    get bound() {
-      return bound
-    },
     get paved() {
       return paved
     },

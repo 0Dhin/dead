@@ -151,12 +151,6 @@ export class FlowField {
     }
   }
 
-  /** The ground under a world (x, z) as the raster knows it: the cell's centre
-   *  height, or 0 off every created sector. A debug read, not a placement. */
-  heightAt(x: number, z: number): number {
-    const { s, i } = this.cellIndex(Math.floor(x / FLOW_CELL), Math.floor(z / FLOW_CELL))
-    return s ? s.height[i]! : this.groundY(x, z)
-  }
 
   private cellIndex(cx: number, cz: number): { s: Sector | undefined; i: number; sx: number; sz: number } {
     const sx = Math.floor(cx / FLOW_SECTOR)

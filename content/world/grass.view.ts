@@ -23,7 +23,7 @@ import type { Node } from 'three/webgpu'
 import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
 import { cloudShade, dryField, grassOnSlope, groundAlbedo, pavedWeight, type TerrainView } from './terrain.view'
-import type { PressField } from './press.view'
+import { pressAt, type PressField } from './press.view'
 import type { Quality } from './quality.view'
 import { asFloat, asVec3 } from './tsl.view'
 
@@ -338,11 +338,10 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
     const windDir = vec3(WIND_DIR.x, 0, WIND_DIR.y)
 
     // --- press: one tap, flatten and lie away from whatever pressed
-    const pUv = rootXZ.sub(press.origin).div(press.size)
-    const pr = press.node.sample(pUv)
-    const flat = asFloat(pr.r).mul(FLAT_MAX)
+    const pr = pressAt(press, rootXZ)
+    const flat = pr.r.mul(FLAT_MAX)
     const biasA = r1.mul(6.2831853)
-    const grad = vec3(asFloat(pr.g), 0, asFloat(pr.b)).negate().add(vec3(biasA.cos(), 0, biasA.sin()).mul(PRESS_BIAS))
+    const grad = vec3(pr.g, 0, pr.b).negate().add(vec3(biasA.cos(), 0, biasA.sin()).mul(PRESS_BIAS))
     const pushDir = grad.div(grad.length().max(0.0001))
 
     // --- splay off the tuft's crown

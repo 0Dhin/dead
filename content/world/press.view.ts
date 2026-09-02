@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { StorageTexture } from 'three/webgpu'
-import type { ComputeNode, UniformNode } from 'three/webgpu'
+import type { ComputeNode, Node, UniformNode } from 'three/webgpu'
 import {
   Fn,
   If,
@@ -56,14 +56,27 @@ const MAX_STAMPS = 32
 const RANGE = 40
 
 export interface PressField {
-  /** The field this frame, for a material: `sample(uv)` with `uv` from `uvOf`. */
+  /** The field this frame, for a material — read it through `pressAt`. */
   readonly node: ReturnType<typeof texture>
-  /** World xz of the window's corner, and its size, as uniforms. */
+  /** World xz of the window's corner, and its size. */
   readonly origin: UniformNode<'vec2', THREE.Vector2>
   readonly size: number
   /** Once per frame, before the draw: move the window, stamp, decay. */
   update(view: View, world: SimWorld, dt: number): void
   enabled: boolean
+}
+
+/**
+ * The field at a world xz: press in `.r`, the gradient in `.gb`. Past the
+ * window's rim the texture clamps to its edge texel, so without the fade a
+ * body standing at the rim would flatten grass fifty metres away; the last
+ * eighth of the window fades the read to nothing instead.
+ */
+export const pressAt = (field: PressField, xz: Node<'vec2'>) => {
+  const uv = xz.sub(field.origin).div(field.size)
+  const off = uv.sub(0.5).abs()
+  const rim = float(1).sub(smoothstep(0.375, 0.5, off.x.max(off.y)))
+  return asVec4(field.node.sample(uv)).mul(rim)
 }
 
 export function makePressField(view: View): PressField {
