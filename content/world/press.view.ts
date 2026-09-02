@@ -80,18 +80,25 @@ export const pressAt = (field: PressField, xz: Node<'vec2'>) => {
 }
 
 export function makePressField(view: View): PressField {
-  let read = makeTex()
-  let write = makeTex()
-  const node = texture(read)
+  const texA = makeTex()
+  const texB = makeTex()
+  const node = texture(texA)
   const origin = uniform(new THREE.Vector2())
   const prevOrigin = uniform(new THREE.Vector2())
   const decay = uniform(1)
   const attack = uniform(1)
   const stamps = uniformArray(Array.from({ length: MAX_STAMPS }, () => new THREE.Vector4()))
   const count = uniform(0, 'int')
-  const prevNode = texture(read)
 
-  const step = Fn(() => {
+  /**
+   * One direction of the ping-pong: read `prev`, write `out`. Built TWICE,
+   * once each way, because a compute captures the storage texture it writes
+   * at build time — swapping texture objects underneath one compute left it
+   * reading and writing the same texture, which WebGPU refuses every frame
+   * ("writable usage and another usage in the same synchronization scope")
+   * and the field went dead.
+   */
+  const step = (prevNode: ReturnType<typeof texture>, write: StorageTexture) => Fn(() => {
     const idx = int(instanceIndex)
     const x = idx.mod(N)
     const y = idx.div(N)
@@ -126,7 +133,10 @@ export function makePressField(view: View): PressField {
       textureStore(write, ivec2(x, y), vec4(press, gx, gz, 1)).toStack()
     })
   })
-  const compute = step().compute(N * N) as unknown as ComputeNode
+  const toB = step(texture(texA), texB)().compute(N * N) as unknown as ComputeNode
+  const toA = step(texture(texB), texA)().compute(N * N) as unknown as ComputeNode
+  /** Which texture holds this frame's field. */
+  let latest: 'A' | 'B' = 'A'
 
   const arr = stamps.array as THREE.Vector4[]
   const near: Array<{ d: number; x: number; z: number; r: number }> = []
@@ -147,7 +157,9 @@ export function makePressField(view: View): PressField {
       decay.value = Math.exp(-dt / RECOVER)
       attack.value = 1 - Math.exp(-dt / ATTACK)
       // This frame's pressers: every entity's root body that is real and
-      // near — a capsule's radius plus a little, a hull's half-extent.
+      // near — a capsule's radius and a stride's worth around it (a 0.3 m
+      // margin pressed a disc too small to read past the feet), a hull's
+      // half-extent.
       near.length = 0
       for (const ent of world.entities.values()) {
         const rec = world.bodies.get(bodyIdOf(ent.id, 0))
@@ -157,7 +169,7 @@ export function makePressField(view: View): PressField {
         const d = dx * dx + dz * dz
         if (d > RANGE * RANGE) continue
         const he = geomHalfExtents(rec.geom)
-        const r = Math.max(he[0], he[2]) + 0.3
+        const r = Math.max(he[0], he[2]) + 0.45
         if (near.length < MAX_STAMPS) near.push({ d, x: rec.currPos[0], z: rec.currPos[2], r })
         else {
           let far = 0
@@ -167,14 +179,17 @@ export function makePressField(view: View): PressField {
       }
       for (let k = 0; k < near.length; k++) arr[k]!.set(near[k]!.x, near[k]!.z, near[k]!.r, 1)
       count.value = near.length
-      // Read the last frame's field, write this frame's, then swap so the
-      // grass samples what was just written.
-      prevNode.value = read
-      v.renderer.compute(compute)
-      const t = read
-      read = write
-      write = t
-      node.value = read
+      // Read the last frame's field, write this frame's, and point the grass
+      // at what was just written.
+      if (latest === 'A') {
+        v.renderer.compute(toB)
+        latest = 'B'
+        node.value = texB
+      } else {
+        v.renderer.compute(toA)
+        latest = 'A'
+        node.value = texA
+      }
     },
   }
   return api
