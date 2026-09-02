@@ -1,9 +1,11 @@
-import { REST_REACH, setRestReach, type MeleeSlot, type Strike } from '../../../content/weapons/melee'
+import { MELEE_COCKED, REST_REACH, setRestReach, type MeleeSlot, type Strike } from '../../../content/weapons/melee'
 import {
   STRIKE_HEAVY,
   STRIKE_HEAVY_ORIGIN,
   STRIKE_QUICK,
   STRIKE_QUICK_ORIGIN,
+  STRIKE_RIPOSTE,
+  STRIKE_RIPOSTE_ORIGIN,
   restoreStrikeTune,
 } from '../../../content/weapons/axe/entity'
 import { AXE_TUNE, restoreAxeTune, type OverlayKey } from '../../../content/weapons/axe/tune'
@@ -65,28 +67,27 @@ const FIELDS: Record<MeleeSlot, Field[]> = {
     { id: 'gRoll', label: 'GUARD_ROLL', lo: -Math.PI, hi: Math.PI, get: () => AXE_TUNE.guardRoll, set: (v) => { AXE_TUNE.guardRoll = v }, file: 'content/weapons/axe/tune.ts' },
   ],
   charge: [
-    // THE COCKED STILL (ADR 0089): where the palm waits, and which way the
-    // haft and the edge point from it. The overhead's opening key is this
-    // same still, so the palm rows write both — a moved stance is a moved
-    // opening, never a jump between the two.
-    { id: 'cockX', label: 'cocked · palm x', lo: 0, hi: 0.6, get: () => AXE_TUNE.cocked.palm[0], set: (v) => { AXE_TUNE.cocked.palm[0] = v; AXE_TUNE.overhead[0]!.palm[0] = v }, file: 'content/weapons/axe/tune.ts' },
-    { id: 'cockY', label: 'cocked · palm y', lo: 0.3, hi: 1, get: () => AXE_TUNE.cocked.palm[1], set: (v) => { AXE_TUNE.cocked.palm[1] = v; AXE_TUNE.overhead[0]!.palm[1] = v }, file: 'content/weapons/axe/tune.ts' },
-    { id: 'cockZ', label: 'cocked · palm z', lo: -0.3, hi: 0.4, get: () => AXE_TUNE.cocked.palm[2], set: (v) => { AXE_TUNE.cocked.palm[2] = v; AXE_TUNE.overhead[0]!.palm[2] = v }, file: 'content/weapons/axe/tune.ts' },
-    { id: 'haftX', label: 'cocked · haft x', lo: -1, hi: 1, get: () => AXE_TUNE.cocked.haft[0], set: (v) => { AXE_TUNE.cocked.haft[0] = v; AXE_TUNE.overhead[0]!.haft[0] = v }, file: 'content/weapons/axe/tune.ts' },
-    { id: 'haftY', label: 'cocked · haft y', lo: -1, hi: 1, get: () => AXE_TUNE.cocked.haft[1], set: (v) => { AXE_TUNE.cocked.haft[1] = v; AXE_TUNE.overhead[0]!.haft[1] = v }, file: 'content/weapons/axe/tune.ts' },
-    { id: 'haftZ', label: 'cocked · haft z', lo: -1, hi: 1, get: () => AXE_TUNE.cocked.haft[2], set: (v) => { AXE_TUNE.cocked.haft[2] = v; AXE_TUNE.overhead[0]!.haft[2] = v }, file: 'content/weapons/axe/tune.ts' },
+    // THE COCKED STILL (ADR 0090): which frame of the wind-up clip the hold
+    // rises to. One number, because the pose is the actor's.
+    { id: 'cockedP', label: 'COCKED p', lo: 0.3, hi: 0.45, get: () => MELEE_COCKED.from, set: (v) => { MELEE_COCKED.from = v }, file: 'content/weapons/melee.ts' },
   ],
   strike: strikeFields(() => STRIKE_QUICK, 'quick'),
 }
 
-/** An authored strike's only knobs: its blend and its hit-stop. The arc
- *  itself is keys in `tune.ts`, edited there — a slider per coordinate of
- *  six keys is a spreadsheet, not a board. */
-const HEAVY_FIELDS: Field[] = [
-  { id: 'heavy.in', label: 'blendIn', lo: 0, hi: 16, get: () => STRIKE_HEAVY.blendIn, set: (v) => { STRIKE_HEAVY.blendIn = Math.round(v) }, file: 'content/weapons/axe/entity.ts' },
-  { id: 'heavy.out', label: 'blendOut', lo: 0, hi: 16, get: () => STRIKE_HEAVY.blendOut, set: (v) => { STRIKE_HEAVY.blendOut = Math.round(v) }, file: 'content/weapons/axe/entity.ts' },
-  { id: 'heavy.stop', label: 'stop', lo: 0, hi: 20, get: () => STRIKE_HEAVY.stop ?? 0, set: (v) => { STRIKE_HEAVY.stop = Math.round(v) }, file: 'content/weapons/axe/entity.ts' },
+/** The other two strikes' knobs: the blend either side, the hit-stop, and
+ *  for the riposte the wrist turn that brings the bit round. Their arcs are
+ *  the clips'. */
+const segFields = (s: () => Strike, name: string): Field[] => [
+  { id: `${name}.in`, label: 'blendIn', lo: 0, hi: 16, get: () => s().blendIn, set: (v) => { s().blendIn = Math.round(v) }, file: 'content/weapons/axe/entity.ts' },
+  { id: `${name}.out`, label: 'blendOut', lo: 0, hi: 16, get: () => s().blendOut, set: (v) => { s().blendOut = Math.round(v) }, file: 'content/weapons/axe/entity.ts' },
+  { id: `${name}.stop`, label: 'stop', lo: 0, hi: 20, get: () => s().stop ?? 0, set: (v) => { s().stop = Math.round(v) }, file: 'content/weapons/axe/entity.ts' },
 ]
+const HEAVY_FIELDS: Field[] = segFields(() => STRIKE_HEAVY, 'heavy')
+const RIPOSTE_FIELDS: Field[] = [
+  ...segFields(() => STRIKE_RIPOSTE, 'riposte'),
+  { id: 'riposte.roll', label: 'leadRoll', lo: -1.5, hi: 1.5, get: () => STRIKE_RIPOSTE.leadRoll ?? 0, set: (v) => { STRIKE_RIPOSTE.leadRoll = v }, file: 'content/weapons/axe/entity.ts' },
+]
+type StrikeKind = 'quick' | 'heavy' | 'riposte'
 
 const originOf = (f: Field): number => {
   // Capture at module load, which is the shipped bag.
@@ -94,15 +95,14 @@ const originOf = (f: Field): number => {
 }
 
 const ORIGIN = new Map<string, number>()
-for (const list of [...Object.values(FIELDS), HEAVY_FIELDS]) {
+for (const list of [...Object.values(FIELDS), HEAVY_FIELDS, RIPOSTE_FIELDS]) {
   for (const f of list) ORIGIN.set(f.id, originOf(f))
 }
 
 export interface Board {
   node: HTMLElement
-  /** `authored`: the strike on screen walks its own keys (the overhead,
-   *  the bash), so the clip's knobs are not its knobs. */
-  refresh: (slot: MeleeSlot, authored?: boolean) => void
+  /** Which strike is on screen, when the slot is `strike`. */
+  refresh: (slot: MeleeSlot, strike?: StrikeKind) => void
   /** Pasteable lines for every knob that moved off origin. */
   emit: () => string[]
   reset: () => void
@@ -111,9 +111,13 @@ export interface Board {
 export function mountBoard(onEdit: () => void): Board {
   const rows = el('div', { class: 'keys' })
   let slot: MeleeSlot = 'carry'
-  let authored = false
+  let strike: StrikeKind = 'quick'
   const inputs = new Map<string, HTMLInputElement>()
-  const fieldsOf = (): Field[] => (slot === 'strike' && authored ? HEAVY_FIELDS : FIELDS[slot])
+  const fieldsOf = (): Field[] =>
+    slot !== 'strike' ? FIELDS[slot]
+    : strike === 'heavy' ? HEAVY_FIELDS
+    : strike === 'riposte' ? RIPOSTE_FIELDS
+    : FIELDS.strike
 
   const paint = (): void => {
     inputs.clear()
@@ -123,8 +127,8 @@ export function mountBoard(onEdit: () => void): Board {
       el('div', {
         class: 'hint',
         text:
-          slot === 'strike' && authored
-            ? 'authored arc — blend and stop only. The keys live in tune.ts; wind/lead/yaw belong to the quick cut.'
+          slot === 'strike' && strike !== 'quick'
+            ? `${strike} — a clip segment (melee.ts): blend, stop and the wrist turn. Wind/lead/yaw belong to the quick cut.`
             : 'drag a name to sweep · type a number · copy the new value',
       }),
       el(
@@ -154,10 +158,10 @@ export function mountBoard(onEdit: () => void): Board {
     )
   }
 
-  const refresh = (next: MeleeSlot, nextAuthored = false): void => {
-    if (next !== slot || nextAuthored !== authored) {
+  const refresh = (next: MeleeSlot, nextStrike: StrikeKind = 'quick'): void => {
+    if (next !== slot || nextStrike !== strike) {
       slot = next
-      authored = nextAuthored
+      strike = nextStrike
       paint()
       return
     }
@@ -178,7 +182,7 @@ export function mountBoard(onEdit: () => void): Board {
   const emit = (): string[] => {
     const L: string[] = []
     const seen = new Set<string>()
-    for (const list of [...Object.values(FIELDS), HEAVY_FIELDS]) {
+    for (const list of [...Object.values(FIELDS), HEAVY_FIELDS, RIPOSTE_FIELDS]) {
       for (const f of list) {
         if (seen.has(f.id)) continue
         seen.add(f.id)
@@ -196,6 +200,7 @@ export function mountBoard(onEdit: () => void): Board {
     restoreAxeTune()
     restoreStrikeTune(STRIKE_QUICK, STRIKE_QUICK_ORIGIN)
     restoreStrikeTune(STRIKE_HEAVY, STRIKE_HEAVY_ORIGIN)
+    restoreStrikeTune(STRIKE_RIPOSTE, STRIKE_RIPOSTE_ORIGIN)
     paint()
   }
 

@@ -21,25 +21,24 @@ import {
 import { BLACK_DEEP, TOSS_SPEED, recordShot, shotState, type ShotState } from '../kit'
 import {
   HAFT_GRIP_ROT,
+  MELEE_COCKED,
   MELEE_DOWN,
+  MELEE_HEAVY,
+  MELEE_RIPOSTE,
   MELEE_STANCE_MASK,
   MELEE_SWING,
   MeleeFlags,
   REACH_MAX,
   REST_REACH,
   SHOULDER,
-  arcPose,
   chargeOf,
   clipArc,
-  keyPose,
-  keyRot,
   meleeFlags,
   swingAt,
   swingState,
   sweepEdge,
   trackEdge,
   turnAbout,
-  type ArcKey,
   type EdgeGeom,
   type Strike,
   type SwingState,
@@ -58,22 +57,25 @@ import { applyAxeOverlay, AXE_TUNE, guardRot } from './tune'
  * ── WHAT MAKES THIS DIFFERENT FROM A GUN, IN ONE LINE ─────────────────────
  *
  * `fireShot` is aim-true, so a gun's drawn pose is decoration. **This weapon's
- * arc IS its hitbox.** Everything below follows: the pin walks either a clip or
- * an authored hatchet arc, the EDGE sweeps the segment it actually travelled
- * and only cuts when it leads, and the body is told a swing is happening so it
- * can commit to it (ADR 0074).
+ * arc IS its hitbox.** Everything below follows: the pin walks a segment of a
+ * mocap clip — every strike, since ADR 0090, because an authored arc put the
+ * arm where no arm goes and a clip frame cannot — the EDGE sweeps the segment
+ * it actually travelled and only cuts when it leads, and the body is told a
+ * swing is happening so it can commit to it (ADR 0074).
  *
- * ── THE THREE VERBS (ADR 0089) ─────────────────────────────────────────────
+ * ── THE THREE VERBS (ADR 0089, re-sourced by ADR 0090) ────────────────────
  *
  *   tap LMB        → the QUICK CUT: a forehand chop down and across, from the
  *                    carry. The descending clip, edge first.
- *   hold LMB       → the arm rises into a COCKED stance over the shoulder;
- *                    release → the OVERHEAD, an authored arc that turns to the
- *                    best target in front and warps its line onto that
- *                    target's head. A full charge is the killing blow.
+ *   hold LMB       → the arm rises into a COCKED stance, the wind-up clip's
+ *                    own frame — fist across the chest, head over the left
+ *                    shoulder; release → the OVERHEAD, the same fall as the
+ *                    quick cut opened higher and played faster, turned to the
+ *                    best target in front and lifted onto that target's head.
+ *                    A full charge is the killing blow.
  *   hold RMB       → the GUARD. The pawn stops most of a frontal hit while it
  *                    is up (`WielderCtx.guard`).
- *   LMB in guard   → the POLL BASH: a short blunt shove with the hammer side.
+ *   LMB in guard   → the RIPOSTE: the hook clip's forehand out of the block.
  *                    Low damage, an impulse over the stagger shelf.
  *
  * Every cut descends or goes across, so one roll serves them all and the edge
@@ -174,24 +176,21 @@ export const STRIKE_QUICK: Strike = {
 }
 
 /**
- * THE OVERHEAD — authored (ADR 0089). From the cocked stance the head comes
- * over the top and down a line at the target's head, the haft HORIZONTAL and
- * pointing at the target at the impact key with the edge facing straight
- * down, then through and low. Keys are in the yaw frame; `arcPose` eases
- * between them, and the strike segment (0.28 → 0.50 → 0.62) is the short one,
- * which is what makes the head fast there and slow either side.
- *
- * The clip under it is `TreeChoppingLoop`'s raise-and-fall, chosen for the
- * BODY (`MELEE_CHOP_BODY`); the arc never reads it.
+ * THE OVERHEAD (ADR 0090) — the quick cut's own fall, opened a frame earlier
+ * and played half again as fast, out of the cocked still. `MELEE_HEAVY` is
+ * `SwordRegularARec` p 0.25…0.80: 18 ticks against the quick's 26 over a
+ * longer span, so the head moves up to 0.13 m a tick and the sweep's
+ * sub-stepping earns its keep. The aim (below) turns and lifts it onto a
+ * head. Its blend-in is the THROW: four ticks from the fist across the chest
+ * to the raised opening, around the shoulder.
  */
 export const STRIKE_HEAVY: Strike = {
-  ...MELEE_DOWN, // the segment field is unused when `arc` is set; typed by the same shape
-  arc: AXE_TUNE.overhead,
-  ticks: 30,
-  hitFrom: 12,
-  hitTo: 20,
+  ...MELEE_HEAVY,
+  ticks: 18,
+  hitFrom: 6,
+  hitTo: 14,
   windPull: [0, 0, 0],
-  blendIn: 3, // it opens ON the cocked still
+  blendIn: 4,
   blendOut: 9,
   damage: 120,
   impulse: 60,
@@ -202,32 +201,39 @@ export const STRIKE_HEAVY: Strike = {
 }
 
 /**
- * THE POLL BASH — from the guard, a short blunt shove with the hammer side
- * (ADR 0089). Deliberately not a cut: the guard holds the haft across the
- * face, the poll faces the threat, and the hit model says a poll contact is
- * blunt. Low damage, an impulse over the pawn's `STAGGER_IMPULSE` — the shove
- * this game's reaction ladder had a shelf for and nothing reached.
+ * THE RIPOSTE — the attack from the block (ADR 0090): `MeleeHook`'s punch
+ * out of a chest-high guard, a forehand across the front. A cut, but a
+ * short one, and its point is the SHOVE: the impulse sits over the pawn's
+ * `STAGGER_IMPULSE`, so what it buys is the space to swing something bigger.
+ * `leadRoll` is the wrist turning the bit into the hook's travel — a punch
+ * rolls the forearm ~63° off it (edge · travel 0.45, under the gate), and
+ * without the wrist the gate would call the hit blunt.
  */
-export const STRIKE_BASH: Strike = {
-  ...MELEE_DOWN,
-  arc: AXE_TUNE.bash,
-  ticks: 14,
-  hitFrom: 4,
-  hitTo: 8,
+export const STRIKE_RIPOSTE: Strike = {
+  ...MELEE_RIPOSTE,
+  ticks: 12,
+  hitFrom: 3, // the fist is still gathering at 2 — the head barely moves, and a still edge has no lead
+  hitTo: 10,
+  offset: [0, -0.3, 0], // see MELEE_RIPOSTE: the punch, brought down to the face
   windPull: [0, 0, 0],
-  blendIn: 2,
-  blendOut: 6,
-  damage: 12,
-  impulse: 60,
-  blunt: { damage: 12, impulse: 60, hitKind: 'blunt' },
-  stop: 3,
-  action: ACTION_HEAVY,
-  hitKind: 'blunt',
+  // Swept over the live window: −1.0 reads 0.94 on its worst tick, −0.8
+  // reads 0.89, 0 reads 0.38 (a blunt hit under the gate), +0.4 turns the
+  // poll in. 46° of wrist is what a hand does turning a hatchet's bit into
+  // a hook.
+  leadRoll: -0.8,
+  blendIn: 3, // dropped, the hook opens within 0.03 m of the guard's own palm
+  blendOut: 8, // …and settles back onto the guard from far right and low
+  damage: 35,
+  impulse: 55,
+  blunt: { damage: 15, impulse: 45, hitKind: 'blunt' },
+  stop: 4,
+  action: ACTION_SWING,
+  hitKind: 'axe',
 }
 
-type Kind = 'quick' | 'heavy' | 'bash'
+type Kind = 'quick' | 'heavy' | 'riposte'
 const strikeOf = (st: { kind: Kind }): Strike =>
-  st.kind === 'heavy' ? STRIKE_HEAVY : st.kind === 'bash' ? STRIKE_BASH : STRIKE_QUICK
+  st.kind === 'heavy' ? STRIKE_HEAVY : st.kind === 'riposte' ? STRIKE_RIPOSTE : STRIKE_QUICK
 
 const READY_EASE = 0.22 // ~90% in 10 ticks: a lift, not a snap
 /** Past halfway the player has committed to the block, so LMB means the bash. */
@@ -297,10 +303,11 @@ const AIM_YAW_COS = 0.9397 // cos 20°: the most the line turns to meet it
 const AIM_YAW_SIN = 0.342
 const AIM_LIFT_MAX = 0.25 // m the strike key lifts or drops onto the head
 const AIM_REACH_MAX = 0.12 // m the strike key reaches further forward
-/** Where the overhead's strike key would put the HEAD, unaimed, yaw frame. */
-const strikeHeadOf = (arc: readonly ArcKey[]): V3 => {
-  const k = arc[2] ?? arc[0]!
-  return vAdd(k.palm, vScale(keyRot(k) ? qRotate(keyRot(k), [0, 1, 0]) : [0, 1, 0], HEAD_POINT[1] - GRIP[1]))
+/** Where the overhead puts the HEAD in the middle of its live window,
+ *  unaimed, yaw frame — what the aim measures its turn and lift from. */
+const strikeHeadOf = (a: Strike): V3 => {
+  const p = strikePose(a, Math.round((a.hitFrom + a.hitTo) / 2))
+  return vAdd(p.pos, qRotate(p.rot, HEAD_POINT))
 }
 
 /** THE STEP-IN: a one-shot forward velocity on the overhead's release, scaled
@@ -309,18 +316,17 @@ const strikeHeadOf = (arc: readonly ArcKey[]): V3 => {
 const LUNGE_SPEED = 3.2
 
 /**
- * The cocked stance, blended up from the carry by charge. A REAL held pose —
- * elbow high and back, head above and behind the shoulder, edge facing the
- * threat — authored as an arc key (`AXE_TUNE.cocked`) so the pose tab can
- * drag it and so the overhead opens on exactly it.
+ * The cocked stance, blended up from the carry by charge: `MELEE_COCKED`, a
+ * mocap frame — the fist across the chest before the left shoulder, the head
+ * high over that shoulder and in front of the body. The raise goes AROUND
+ * the shoulder (`palmBlend`), which for these two poses is a lift across the
+ * chest from the right hip to the left shoulder: the palm stays in front of
+ * the shoulder plane the whole way, pinned by `axe.test.ts`.
  */
 export const chargeRestPose = (charge: number): { pos: V3; rot: Q4 } => {
   const rest = restLocal()
   if (charge <= 0) return rest
-  // The fist goes from the hip to the ear AROUND the shoulder, not through
-  // it (`palmBlend`): the reach runs 0.48 → 0.24 without the straight-line
-  // dip to 0.14 that had the IK folding the arm into the chest at half-hold.
-  return palmBlend(rest, keyPose(AXE_TUNE.cocked, GRIP, REST_REACH), smoothstep(charge))
+  return palmBlend(rest, clipArc(MELEE_COCKED.clip, MELEE_COCKED.from, GRIP), smoothstep(charge))
 }
 
 /**
@@ -367,6 +373,8 @@ type StrikeTune = {
   windPull: V3
   windTicks: number | undefined
   leadPitch: number | undefined
+  leadRoll: number | undefined
+  stop: number | undefined
   blendIn: number
   blendOut: number
 }
@@ -374,15 +382,20 @@ const snapshotStrike = (s: Strike): StrikeTune => ({
   windPull: [s.windPull[0], s.windPull[1], s.windPull[2]],
   windTicks: s.windTicks,
   leadPitch: s.leadPitch,
+  leadRoll: s.leadRoll,
+  stop: s.stop,
   blendIn: s.blendIn,
   blendOut: s.blendOut,
 })
 export const STRIKE_QUICK_ORIGIN = snapshotStrike(STRIKE_QUICK)
 export const STRIKE_HEAVY_ORIGIN = snapshotStrike(STRIKE_HEAVY)
+export const STRIKE_RIPOSTE_ORIGIN = snapshotStrike(STRIKE_RIPOSTE)
 export function restoreStrikeTune(s: Strike, o: StrikeTune): void {
   s.windPull = [o.windPull[0], o.windPull[1], o.windPull[2]]
   s.windTicks = o.windTicks
   s.leadPitch = o.leadPitch
+  s.leadRoll = o.leadRoll
+  s.stop = o.stop
   s.blendIn = o.blendIn
   s.blendOut = o.blendOut
 }
@@ -403,28 +416,6 @@ export function strikePose(
   warpDy = 0,
   warpDz = 0,
 ): { pos: V3; rot: Q4 } {
-  if (a.arc) {
-    const u = Math.min(1, Math.max(0, t / a.ticks))
-    // The aim moves the strike and follow-through keys, ramped in from the top
-    // key so the opening stays on the cocked still: the fan of an aimed
-    // overhead opens at the target, not at the shoulder.
-    let keys: readonly ArcKey[] = a.arc
-    if (warpDy !== 0 || warpDz !== 0) {
-      keys = a.arc.map((k, i) => {
-        const wgt = i <= 1 ? (i === 1 ? 0.5 : 0) : i >= 4 ? 0.5 : 1
-        return wgt === 0 ? k : { ...k, palm: [k.palm[0], k.palm[1] + warpDy * wgt, k.palm[2] - warpDz * wgt] }
-      })
-    }
-    let p = arcPose(keys, u, GRIP, a === STRIKE_BASH ? REACH_MAX + 0.08 : REACH_MAX)
-    if (warpQ[3] !== 1) {
-      // The turn onto the target's bearing: about the SHOULDER, so the reach
-      // ask is unchanged, ramped over the wind-up so the still is untouched.
-      const w = a.hitFrom > 0 ? smoothstep(Math.min(1, t / a.hitFrom)) : 1
-      const q = qNlerp([0, 0, 0, 1], warpQ, w)
-      p = { pos: vAdd(SHOULDER, qRotate(q, vSub(p.pos, SHOULDER))), rot: qMul(q, p.rot) }
-    }
-    return p
-  }
   const seg = swingAt(a, t)
   const arc = clipArc(seg.clip, seg.p, GRIP)
   const yawW =
@@ -435,11 +426,20 @@ export function strikePose(
   let pos = yawed.pos
   let rot = yawed.rot
   const lead = a.leadPitch ?? 0
-  if (lead !== 0 && t < a.hitTo) {
-    const w = t <= a.hitFrom ? smoothstep(t / a.hitFrom) : 1 - smoothstep((t - a.hitFrom) / (a.hitTo - a.hitFrom))
-    const tip = qAxisAngle([1, 0, 0], lead * w)
+  const roll = a.leadRoll ?? 0
+  if (lead !== 0 || roll !== 0) {
+    // Two envelopes. The PITCH is a catch-up — full at the first live tick,
+    // gone by the last, because by then the clip's own forearm has rotated
+    // into the stroke. The ROLL is a wrist HELD through the cut: in over the
+    // wind-up, full across the live window, released over the recovery.
+    const wIn = a.hitFrom > 0 ? smoothstep(Math.min(1, t / a.hitFrom)) : 1
+    const wLead = t <= a.hitFrom ? wIn : t < a.hitTo ? 1 - smoothstep((t - a.hitFrom) / (a.hitTo - a.hitFrom)) : 0
+    const wRoll = t <= a.hitTo ? wIn : 1 - smoothstep(Math.min(1, (t - a.hitTo) / Math.max(1, a.ticks - a.hitTo)))
     const palm = vAdd(pos, qRotate(rot, GRIP))
-    rot = qMul(tip, rot)
+    if (lead !== 0) rot = qMul(qAxisAngle([1, 0, 0], lead * wLead), rot)
+    // About the weapon's OWN haft — a post-multiply — so the grip, which sits
+    // on that axis, is where it was and only the bit turns.
+    if (roll !== 0) rot = qMul(rot, qAxisAngle([0, 1, 0], roll * wRoll))
     pos = vSub(palm, qRotate(rot, GRIP))
   }
   const wind = a.windTicks ?? a.hitFrom
@@ -450,7 +450,32 @@ export function strikePose(
     pos = vAdd(pos, vScale(a.windPull, w))
   }
   void charge
-  return applyAxeOverlay({ pos, rot }, AXE_TUNE.overlayQuick, t, a.ticks, GRIP)
+  if (a.offset) {
+    // …re-clamped to the arm afterwards: a shift is an ask like any other.
+    let palm = vAdd(vAdd(pos, a.offset), qRotate(rot, GRIP))
+    const out = vSub(palm, SHOULDER)
+    const d = vLen(out)
+    if (d > REACH_MAX) palm = vAdd(SHOULDER, vScale(out, REACH_MAX / d))
+    pos = vSub(palm, qRotate(rot, GRIP))
+  }
+  let p = applyAxeOverlay({ pos, rot }, AXE_TUNE.overlayQuick, t, a.ticks, GRIP)
+  // THE AIM (ADR 0089), on any strike that carries one: the lift and reach
+  // ride the live window's own envelope so the opening and the recovery are
+  // the clip's, and the turn onto the target's bearing is about the SHOULDER
+  // — the reach ask is unchanged — ramped over the wind-up.
+  if (warpDy !== 0 || warpDz !== 0) {
+    const w =
+      t < a.hitFrom ? smoothstep(t / a.hitFrom)
+      : t <= a.hitTo ? 1
+      : 1 - smoothstep(Math.min(1, (t - a.hitTo) / Math.max(1, a.ticks - a.hitTo)))
+    p = { pos: [p.pos[0], p.pos[1] + warpDy * w, p.pos[2] - warpDz * w], rot: p.rot }
+  }
+  if (warpQ[3] !== 1) {
+    const w = a.hitFrom > 0 ? smoothstep(Math.min(1, t / a.hitFrom)) : 1
+    const q = qNlerp([0, 0, 0, 1], warpQ, w)
+    p = { pos: vAdd(SHOULDER, qRotate(q, vSub(p.pos, SHOULDER))), rot: qMul(q, p.rot) }
+  }
+  return p
 }
 
 /** Yaw-frame pose → world, against the wielder's body. */
@@ -497,7 +522,15 @@ const palmBlend = (a: { pos: V3; rot: Q4 }, b: { pos: V3; rot: Q4 }, w: number):
   const ml = vLen(mix)
   const dir = ml > 1e-6 ? vScale(mix, 1 / ml) : ub
   const palm = vAdd(SHOULDER, vScale(dir, la + (lb - la) * w))
-  const rot = qNlerp(a.rot, b.rot, w)
+  // The ORIENTATION rides the arm: each end pose is carried rigidly about
+  // the shoulder to where the palm now is, and the blend is between those
+  // two carried poses. A plain nlerp between the ends turned the weapon in
+  // place while the arm swung under it, and the drawn wrist — conforming to
+  // a weapon that was not turning with its forearm — measured 132° through
+  // the charge's raise with the hand 0.19 m off the haft for six ticks.
+  const ra = qMul(arcBetween(ua, dir), a.rot)
+  const rb = qMul(arcBetween(ub, dir), b.rot)
+  const rot = qNlerp(ra, rb, w)
   return { pos: vSub(palm, qRotate(rot, GRIP)), rot }
 }
 
@@ -536,8 +569,7 @@ function aimOverhead(ctx: Ctx, w: WielderCtx, st: AxeState): void {
   if (!best) return
   // The bearing, in the yaw frame: from the shoulder to the head, flattened.
   const local = qRotate(qConj(w.yaw), vSub(best.head, w.bodyPos))
-  const arc = STRIKE_HEAVY.arc!
-  const sh = strikeHeadOf(arc)
+  const sh = strikeHeadOf(STRIKE_HEAVY)
   const from = unitH(vSub(sh, SHOULDER))
   let to = unitH(vSub(local, SHOULDER))
   const cos = from[0] * to[0] + from[2] * to[2]
@@ -665,9 +697,9 @@ export default defineEntity({
       // hold through a recovery must not lose its first twenty ticks), and a
       // release that lands during the beat keeps its charge until free.
       if (guarding) {
-        // A block is a still; LMB from it is the bash.
+        // A block is a still; LMB from it is the riposte.
         st.charge = 0
-        if (released && armed) startSwing(ctx, w, st, axe, 'bash', 0)
+        if (released && armed) startSwing(ctx, w, st, axe, 'riposte', 0)
       } else if (w.use) {
         st.charge = Math.min(1, st.charge + 1 / CHARGE_TICKS)
       } else if (st.charge > 0 && armed) {
@@ -710,7 +742,7 @@ export default defineEntity({
         st.readyW > GUARD_ARMED,
         st.t >= 0 && st.kind === 'quick',
         st.t >= 0 ? (st.kind === 'heavy' ? st.charged : 0) : st.charge,
-        st.t >= 0 && st.kind === 'bash',
+        st.t >= 0 && st.kind === 'riposte',
       ),
     )
 
@@ -776,7 +808,7 @@ export default defineEntity({
     const flags = w.itemFlags ?? 0
     const swinging = (flags & MeleeFlags.SWING) !== 0
     const prev = typeof ctx.state.remoteT === 'number' ? (ctx.state.remoteT as number) : -1
-    const kind: Kind = (flags & MeleeFlags.BASH) !== 0 ? 'bash' : chargeOf(flags) > 0 ? 'heavy' : 'quick'
+    const kind: Kind = (flags & MeleeFlags.RIPOSTE) !== 0 ? 'riposte' : chargeOf(flags) > 0 ? 'heavy' : 'quick'
     const a = strikeOf({ kind })
     const t = swinging ? (prev < 0 ? 0 : Math.min(prev + 1, a.ticks)) : -1
     ctx.state.remoteT = t

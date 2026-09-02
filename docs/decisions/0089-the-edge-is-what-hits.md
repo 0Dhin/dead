@@ -1,7 +1,9 @@
 # 0089 — The edge is what hits
 
-**Status:** accepted, 2026-09-01 (branch `dhin`). Sim + render + one
-framework seam. CONTENT re-stamped (`76711c2bd14fc0ec`). Goldens unmoved:
+**Status:** accepted, 2026-09-01 (branch `dhin`); sections 2 and 5 (the
+authored arcs, the cocked key, the poll bash) superseded the same day by
+[ADR 0090](0090-the-arm-goes-where-the-actor-s-went.md) — the arm they
+authored bent where no arm bends. Sim + render + one framework seam. CONTENT re-stamped (`76711c2bd14fc0ec`). Goldens unmoved:
 no golden scenario swings the axe. Pinned by `site/test/axe.test.ts` (the
 three strikes, the edge gate, the block), `axe-swing-pose.test.ts` (the drawn
 body over the new grammar) and `axe-overlay.test.ts`.

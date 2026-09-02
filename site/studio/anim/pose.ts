@@ -11,7 +11,7 @@ import {
 } from '../../../content/weapons/melee'
 import {
   HEAD_POINT,
-  STRIKE_BASH,
+  STRIKE_RIPOSTE,
   STRIKE_HEAVY,
   STRIKE_QUICK,
   axeLocal,
@@ -152,7 +152,7 @@ const SLOTS: readonly MeleeSlot[] = ['carry', 'charge', 'guard', 'strike']
  *  of the three it is (ADR 0089). */
 const strikeOfSlot = (k: MeleeSlot, flags = 0): Strike | null =>
   k !== 'strike' ? null
-  : (flags & MeleeFlags.BASH) !== 0 ? STRIKE_BASH
+  : (flags & MeleeFlags.RIPOSTE) !== 0 ? STRIKE_RIPOSTE
   : chargeOf(flags) > 0 ? STRIKE_HEAVY
   : STRIKE_QUICK
 
@@ -445,9 +445,9 @@ export function mountPose(
       const a = strikeOfSlot(slot, flags)
       const w = wielder(stage)
       if (!a || !w) return false
-      // An authored arc has no wind-up and no overlay — those handles would
-      // dress the quick cut while you are looking at the overhead.
-      if ((id === 'arcWind' || id === 'arcStart') && a.arc) return false
+      // Only the quick cut carries a wind-up and an overlay — those handles
+      // would dress it while you are looking at the overhead or the riposte.
+      if ((id === 'arcWind' || id === 'arcStart') && a !== STRIKE_QUICK) return false
       const t =
         id === 'arcStart' ? 0
         : id === 'arcEnd' ? a.hitTo
@@ -750,8 +750,8 @@ const HAND_REST = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1
       AXE_TUNE.swingYaw = Math.max(0, Math.min(1, AXE_TUNE.swingYaw + dx * ROT_PER_PX))
     } else if (target === 'arcWind') {
       const a = strikeOfSlot(slot, meleeHeld(getStage())?.animFlags ?? 0)
-      // An authored arc has no wind-up — its keys are edited in tune.ts.
-      if (a && !a.arc) {
+      // Only the quick cut has a wind-up to drag.
+      if (a && a === STRIKE_QUICK) {
         const d = yawDelta()
         a.windPull[0] += d.x
         a.windPull[1] += d.y
@@ -759,7 +759,7 @@ const HAND_REST = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1
       }
     } else if (target === 'arcHit' || target === 'arcMid' || target === 'arcStart') {
       const a = strikeOfSlot(slot, meleeHeld(getStage())?.animFlags ?? 0)
-      if (a && !a.arc) {
+      if (a && a === STRIKE_QUICK) {
         const tKey =
           target === 'arcStart' ? 0
           : target === 'arcHit' ? a.hitFrom
@@ -893,8 +893,8 @@ const HAND_REST = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1
       lagRoll: typeof st?.lagRoll === 'number' ? st.lagRoll : 0,
       readyW: typeof st?.readyW === 'number' ? st.readyW : 0,
       kind:
-        st?.kind === 'heavy' || st?.kind === 'bash' || st?.kind === 'quick' ? st.kind
-        : (flags & MeleeFlags.BASH) !== 0 ? 'bash'
+        st?.kind === 'heavy' || st?.kind === 'riposte' || st?.kind === 'quick' ? st.kind
+        : (flags & MeleeFlags.RIPOSTE) !== 0 ? 'riposte'
         : chargeOf(flags) > 0 ? 'heavy'
         : 'quick',
       // The overhead's aim, as the sim resolved it: the plotted arc is the
@@ -1060,7 +1060,7 @@ const HAND_REST = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1
     ]
     out.draw(fields)
     const flagsNow = meleeHeld(stage)?.animFlags ?? 0
-    board.refresh(slot, (flagsNow & MeleeFlags.BASH) !== 0 || chargeOf(flagsNow) > 0)
+    board.refresh(slot, (flagsNow & MeleeFlags.RIPOSTE) !== 0 ? 'riposte' : chargeOf(flagsNow) > 0 ? 'heavy' : 'quick')
     // Every marker, every frame: bones move, so a handle that did not follow
     // would point at where the elbow WAS. Re-parented if something took them —
     // a scenario change rebuilds the stage into this same scene, and a marker

@@ -1874,7 +1874,6 @@ export class RigRenderer {
       // inside the whole-skeleton root tilt applied at mRoot below; the move
       // shapes the body onto the face over it.
       gaitTargets(t, tune, inst.phase, swing, swingN, fwdFrac, latFrac, runFrac, sprintFrac, landF, bank, inst.sig)
-      mv.active.targets?.(t, inst, ent)
     } else if (hovering) {
       applyPose(t, HOVER_POSE)
       t.chest!.z = bank
@@ -1901,9 +1900,21 @@ export class RigRenderer {
     // another clip. A move that OWNS the body (vault, hang, mantle, wallrun)
     // and a seat both sit it out — they have already claimed the pose, and a
     // clip layered over a mantle would fight the thing carrying the body.
+    //
+    // A move that KEEPS THE BOB is a body running while airborne — the
+    // wallrun — and content is told it is on the ground, because that is the
+    // gait it keeps (ADR 0091). Told `'air'`, the pawn's clips laid the jump's
+    // legs over the run at 0.9 authority and the body glided along the face
+    // with its legs frozen on the fall hold.
     if (rig.poseClip !== undefined && !mv.ownsBody && !seated) {
-      rig.poseClip.apply(t, poseClipCtx(inst, ent.id, speed, runFrac, airborne, hovering, falling, winding, vy))
+      rig.poseClip.apply(t, poseClipCtx(inst, ent.id, speed, runFrac, airborne && !mv.keepsBob, hovering, falling, winding, vy))
     }
+    // …and a move that composes OVER the gait shapes the body after the
+    // authored gait too: its press-in and eversion are offsets on the stride,
+    // and a clip lerping the legs toward its own frame would scale them away
+    // if they were written first. With no `poseClip` this is the order it
+    // always was.
+    if (mv.active?.overGait && !ragdolling && !seated && !mv.ownsBody) mv.active.targets?.(t, inst, ent)
 
     // The airborne reach/gaze telegraph (states/air.ts) — no whole-body
     // state may own the pose (hanging owns the hands, the tilt owns a run).
@@ -2050,7 +2061,7 @@ export class RigRenderer {
       // Lead-arm trim AFTER the IK, so a hold dress is not overwritten by
       // the two-bone solve (ADR 0075). Absent = this call is a no-op.
       if (rig.poseClip?.afterIk !== undefined && !mv.ownsBody && !seated) {
-        rig.poseClip.afterIk(inst.angles, poseClipCtx(inst, ent.id, speed, runFrac, airborne, hovering, falling, winding, vy))
+        rig.poseClip.afterIk(inst.angles, poseClipCtx(inst, ent.id, speed, runFrac, airborne && !mv.keepsBob, hovering, falling, winding, vy))
       }
       const { heldRec, carried } = this.carryArms(world, inst, alpha, dt, busy, gunRec, swayX, bobY)
 
@@ -2515,8 +2526,15 @@ export class RigRenderer {
        *
        * Exactly 0 for a weapon that never swings, so every gun in the kit — and
        * every golden — is byte-identical (G1).
+       *
+       * …and for a weapon that CAN swing, the whole time it is held, not only
+       * through the window (ADR 0090): its pin goes wherever the clip's hand
+       * went — before the LEFT shoulder for the cocked wind-up, to the
+       * sternum for the riposte's opening — and a midline clamp on a held
+       * axe measured 0.29 m of hand off the haft on the still, 0.31 on the
+       * punch out of the guard. A gun's clamps are a gun's.
        */
-      const swingW = spec?.swingFlag !== undefined ? inst.swingBlend : 0
+      const swingW = spec?.swingFlag !== undefined ? Math.max(inst.swingBlend, inst.meleeBlend) : 0
       const freeW = Math.max(seatW, swingW)
       const leadRollMin = -0.3 * (1 - freeW) + GRIP_ROLL_MIN_MOUNTED * freeW
       this.ctx.vT.x = Math.max(

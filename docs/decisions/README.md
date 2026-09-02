@@ -127,6 +127,8 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0087](0087-eight-solver-iterations.md) | Eight solver iterations, probed and killed |
 | [0088](0088-a-skipped-frame-glides.md) | A skipped frame glides |
 | [0089](0089-the-edge-is-what-hits.md) | The edge is what hits |
+| [0090](0090-the-arm-goes-where-the-actor-s-went.md) | The arm goes where the actor's went |
+| [0091](0091-a-move-that-keeps-the-bob-keeps-the-ground-gait.md) | A move that keeps the bob keeps the ground gait |
 
 ## Ancestors (cited from this codebase)
 

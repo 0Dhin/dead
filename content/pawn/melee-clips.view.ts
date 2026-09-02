@@ -1,10 +1,11 @@
 import type { PoseClipCtx } from '@schizo/client/def'
 import { addClipToRig, applyClipToRig, band, type Angles } from '../clips/rig.view'
 import {
-  MELEE_CHOP_BODY,
   MELEE_CLIPS,
-  MELEE_COCKED_P,
+  MELEE_COCKED,
   MELEE_DOWN,
+  MELEE_HEAVY,
+  MELEE_RIPOSTE,
   MeleeFlags,
   chargeOf,
   meleeSlot,
@@ -110,10 +111,12 @@ const IN_HI = 0.35
 /** Matched to `STRIKE_QUICK.ticks` (26 → 0.43 s). The SHAPE is the kit's
  *  `MELEE_DOWN` — the same descending cut the pin walks. */
 const QUICK_SECONDS = 0.43
-/** Matched to `STRIKE_HEAVY.ticks` (30 → 0.5 s). The SHAPE is the chop's
- *  (`MELEE_CHOP_BODY`): the one clip in the set that comes down from overhead,
- *  under a pin that walks its own authored arc (ADR 0089). */
-const HEAVY_SECONDS = 0.5
+/** Matched to `STRIKE_HEAVY.ticks` (18 → 0.30 s): the same fall, opened a
+ *  frame earlier and played half again as fast (ADR 0090). */
+const HEAVY_SECONDS = 0.3
+/** Matched to `STRIKE_RIPOSTE.ticks` (12 → 0.20 s): the hook's punch, whose
+ *  torso twist is the whole reason a clip dresses this and not the guard. */
+const RIPOSTE_SECONDS = 0.2
 
 /**
  * The swing, over whatever the body is otherwise doing.
@@ -199,21 +202,20 @@ export function applyLeadTrim(t: Angles, c: PoseClipCtx): void {
 export function applySwingClip(t: Angles, c: PoseClipCtx): void {
   const w = c.swing
   if (w <= 0.01) return
-  // THE BASH keeps the guard's body (ADR 0089): a short shove off a braced
-  // stance that the pin carries whole. A swing clip under it would fold the
-  // torso into a stroke that is not happening.
-  if ((c.stance & MeleeFlags.BASH) !== 0) return
   // Clamped rather than wrapped: past its end the swing holds its last frame
   // while the window eases out, which is a body finishing a movement. Wrapping
   // would restart the arc under a weight on its way down — the swing playing
   // twice, faintly, on every attack.
   //
-  // Which body: the HEAVY carries its charge in the flags and gets the chop's;
-  // the QUICK gets the descending cut's — the SAME segment the pin walks, so
-  // the torso is never dressing a frame the blade is not on.
-  const heavy = chargeOf(c.stance) > 0
-  const seg = heavy ? MELEE_CHOP_BODY : MELEE_DOWN
-  const p = seg.from + seg.span * Math.min(1, c.swingT / (heavy ? HEAVY_SECONDS : QUICK_SECONDS))
+  // Which body: every strike's is the SAME segment its pin walks (ADR 0090),
+  // so the torso is never dressing a frame the blade is not on — the riposte
+  // gets the hook's punch, the heavy (its charge in the flags) the early
+  // opening of the fall, the quick the fall from its high-centre.
+  const riposte = (c.stance & MeleeFlags.RIPOSTE) !== 0
+  const heavy = !riposte && chargeOf(c.stance) > 0
+  const seg = riposte ? MELEE_RIPOSTE : heavy ? MELEE_HEAVY : MELEE_DOWN
+  const secs = riposte ? RIPOSTE_SECONDS : heavy ? HEAVY_SECONDS : QUICK_SECONDS
+  const p = seg.from + seg.span * Math.min(1, c.swingT / secs)
   // Ramp the authority in over the first sliver of the window so the handover
   // from whatever the body was doing is a blend rather than a cut, then let the
   // weight itself carry the ramp out.
@@ -299,13 +301,18 @@ export function applyCarryStance(t: Angles, c: PoseClipCtx): void {
     spineW: STANCE_SPINE,
     headW: 0,
   })
-  // THE COCKED STANCE (ADR 0089): as the hold charges, the body goes to the
-  // chop's own wind-up frame — weight back, chest turned, off arm out — laid
-  // over the carry. The pin holds the axe up; this is the body under it, and
-  // it fades in across the middle of the charge so a tap never shows it.
+  // THE COCKED STANCE (ADR 0090): as the hold charges, the body goes to the
+  // actor's own wind-up frame — the same one the pin holds the axe on, so
+  // the drawn hand is where the clip's hand was — laid over the carry. It
+  // fades in over the LAST half of the charge: the frame coils the chest,
+  // which carries the drawn shoulder up to 0.16 m from the nominal one the
+  // pin is stated against, and a fist still crossing the chest on its way
+  // up then asks the arm for a fold it does not have (measured 0.24 m of
+  // hand off the haft at mid-raise with the coil half in). Coiling once the
+  // fist has arrived costs nothing: a tap never shows it either way.
   const charge = chargeOf(c.stance)
   if (charge > 0) {
-    applyClipToRig(t, MELEE_CHOP_BODY.clip, MELEE_COCKED_P, w * band(charge, 0.1, 0.9), {
+    applyClipToRig(t, MELEE_COCKED.clip, MELEE_COCKED.from, w * band(charge, 0.45, 0.95), {
       armW: ARM_AUTHORITY,
       legW: 0,
       spineW: SPINE_AUTHORITY,

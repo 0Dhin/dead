@@ -6,6 +6,20 @@ describes the three-attack chain it replaced.*
 
 ---
 
+## AMENDMENT, 2026-09-01 (later) — the arm goes where the actor's went
+
+The authored arcs below lasted one look: the cocked key put the fist behind
+the shoulder and the arm bent backwards to reach it.
+[ADR 0090](decisions/0090-the-arm-goes-where-the-actor-s-went.md) replaced
+every authored key with a clip segment — the still is `SwordRegularB`'s
+wind-up frame, the overhead is `SwordRegularARec` from 0.25 at 18 ticks, the
+riposte (the block's attack, was the poll bash) is `MeleeHook`'s punch dropped
+0.3 m — and measured the drawn hand back onto the haft through all of them.
+`ArcKey`, `arcPose`, `AXE_TUNE.cocked/overhead/bash` are gone; `REACH_MIN`,
+`Strike.leadRoll`, `Strike.offset` and `MELEE_COCKED/HEAVY/RIPOSTE` are what
+stands there. The wrist finding under "Still open" is now the one thing the
+axe is waiting on.
+
 ## AMENDMENT, 2026-09-01 — three strikes, and the edge is what hits
 
 Everything below this section describes the axe as it was BEFORE

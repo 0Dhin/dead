@@ -415,25 +415,31 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       mid-stroke overlay that does not meet the stills is visible as a flail.
       One-click "loop this strike" on `[`/`]`. Do not add a second overlay.
       → [docs/studio.md](docs/studio.md) "What would actually make swings cleaner"
-- [ ] **Watch the axe** ([ADR 0089](docs/decisions/0089-the-edge-is-what-hits.md))
-      — three strikes, the aim, the hit-stop and the block are all measured
-      and none is watched. `/studio/anim/?scenario=axe%20swing`, then play.
-      The knobs a feel pass will reach for: `AXE_TUNE.cocked` / `overhead` /
-      `bash` keys (`tune.ts`), `STRIKE_*.stop`, `CHARGE_COMMIT`, the aim's
-      20° / 0.25 m bounds, `GUARD_BLOCK`.
+- [ ] **Watch the axe again** ([ADR 0090](docs/decisions/0090-the-arm-goes-where-the-actor-s-went.md))
+      — the first look retired the authored arcs; the mocap-sourced cocked
+      still, throw, overhead and riposte are measured and unwatched.
+      `/studio/anim/?scenario=axe%20swing`, then play. The knobs a feel pass
+      will reach for: `MELEE_COCKED.from` (which wind-up frame the hold rises
+      to), `MELEE_HEAVY`/`MELEE_RIPOSTE` spans and `STRIKE_*.ticks` (speed),
+      `STRIKE_RIPOSTE.offset` / `leadRoll`, `STRIKE_*.stop`, `CHARGE_COMMIT`,
+      the aim's 20° / 0.25 m bounds, `GUARD_BLOCK`.
+- [ ] **Watch the wall run** ([ADR 0091](docs/decisions/0091-a-move-that-keeps-the-bob-keeps-the-ground-gait.md))
+      — the legs stride again on the live pawn; whether the feet still read as
+      pressing the face under the run clip is a look.
 - [ ] **The axe's follow-ups, in the order they will be missed:** a
       directional camera kick on a landed cut (FOV-only today); a trail on the
-      live window; real sounds for the four ids (two are the same file); the
-      pose tab dragging `ArcKey` palms for the overhead and the bash (it drags
-      the quick cut's overlay only). When multiplayer un-parks: the overhead's
-      aim warp and the hit-stop are not on the flags byte — a replica walks the
-      unaimed arc and never stops.
-- [ ] **Cross-body arcs wring the wrist past `GRIP_WRIST_MAX`.** The weapon
-      rides the CLIP's forearm; the drawn one is placed by IK and its twist is
-      the solver's. The bash (123° mean) and the overhead (103°) both sit at
-      the cone on their worst frames. The lever is the elbow `swivel`, driven
-      from the clip's own twist — see `docs/melee.md` on why a constant
-      cannot do it.
+      live window; real sounds for the four ids (two are the same file). When
+      multiplayer un-parks: the overhead's aim warp and the hit-stop are not
+      on the flags byte — a replica walks the unaimed arc and never stops.
+- [ ] **The elbow should follow the hand's roll.** The weapon rides the
+      CLIP's forearm; the drawn one is placed by IK and its twist is the
+      solver's, so the wrist conform pays the difference and hits its cone
+      (138°) on the cocked still and the heavy's worst frames, and mid-raise
+      the hand leaves the haft by 0.14 m for five ticks. ADR 0090 worked
+      around it three times (a reach floor, the clamps yielding, a rigid
+      carry of the orientation through blends); the fix is a swivel derived
+      per frame from the requested hand rotation in the lead-arm pass, gated
+      on `meleeBlend` so guns keep their bytes.
 - [ ] **First person still has no viewmodel FOV or depth scale**, which are the
       two that stop a weapon poking through a wall: it is placed in front of the
       CAMERA and nothing keeps it in front of the WORLD. Current practice

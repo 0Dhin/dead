@@ -46,8 +46,8 @@ const scenario: Scenario = {
     // is a charge now — holding it here would raise the arm once and never
     // swing at all, which is exactly how this test caught the change.
     if (t < 500) return f((fr) => { if ((t - 220) % 40 < 4) fr.buttons = Buttons.GRAB })
-    // A short block, then an attack from it, so the drawn-body trace covers
-    // the still and the down clip — not a catch-in-guard combo loop.
+    // A short block, then the riposte from it, so the drawn-body trace covers
+    // the still and the hook's punch — not a catch-in-guard combo loop.
     if (t < 540) return f((fr) => (fr.buttons = Buttons.AIM))
     if (t < 546) return f((fr) => (fr.buttons = Buttons.AIM | Buttons.GRAB))
     if (t < 620) return f((fr) => (fr.buttons = Buttons.AIM))
@@ -165,23 +165,24 @@ describe('the axe, drawn', () => {
     // IK's the hand to it. If this drifts, the axe is being carried through the
     // air beside a hand that is not holding it.
     //
-    // Split by CHARGE and by the attack-from-block, because both are
-    // measurably worse than the tap and saying so in one loose number would
-    // hide a regression in the opener. Uncharged — the tap — holds the
-    // strict bound. The charged beat (t 700+) and the down clip off the
-    // guard still (t 500–620) are pinned at what they actually measure.
+    // Split by CHARGE and by the riposte, because both cross the body — the
+    // cocked still puts the fist before the LEFT shoulder and the hook opens
+    // with it at the chest — and saying so in one loose number would hide a
+    // regression in the opener. Uncharged — the tap — holds the strict
+    // bound. The charged beat (t 700+) and the riposte off the guard still
+    // (t 500–620) are pinned at what they actually measure.
     const fromBlock = swings.filter((r) => r.t >= 500 && r.t < 690)
     const plain = swings.filter((r) => r.t < 500)
     const raised = swings.filter((r) => r.t >= 690)
     expect(plain.length, 'the uncharged beats should dominate the trace').toBeGreaterThan(50)
-    expect(fromBlock.length, 'the scenario should attack from the block').toBeGreaterThan(10)
+    expect(fromBlock.length, 'the scenario should attack from the block').toBeGreaterThanOrEqual(8)
     expect(
       Math.max(...plain.map((r) => r.handOffGrip)),
       'the drawn hand should stay on the grip socket through the swing',
     ).toBeLessThan(0.16)
     expect(
       Math.max(...fromBlock.map((r) => r.handOffGrip)),
-      'the down clip off the guard is worse and known to be — it must not get worse still',
+      'the riposte off the guard is worse and known to be — it must not get worse still',
     ).toBeLessThan(0.25)
     expect(
       Math.max(...raised.map((r) => r.handOffGrip)),

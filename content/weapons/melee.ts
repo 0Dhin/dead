@@ -3,7 +3,6 @@ import {
   qAxisAngle,
   qConj,
   qMul,
-  qNlerp,
   qRotate,
   vAdd,
   vLen,
@@ -97,6 +96,17 @@ const UPPER_ARM = 0.33
  * just past the thing biting you rather than level with it.
  */
 export const REACH_MAX = 0.48
+/**
+ * …and never CLOSER than the arm can fold, for the same reason from the
+ * other side (ADR 0090). `MeleeHook` opens with the fist 0.31 m from the
+ * shoulder — a punch does — and the drawn arm, asked for that, put its hand
+ * 0.30 m off the haft: not folded, WIDE, the solve's pitch/roll split going
+ * wrong inside ~0.33 m. Measured against the drawn shoulder, which the
+ * chest carries up to 0.16 m from the nominal one the pin is stated
+ * against, so the floor is set with room. 0.40 costs the hook's opening
+ * nine centimetres of fist-to-chest that nobody can see.
+ */
+export const REACH_MIN = 0.4
 /**
  * Shoulder→wrist of the identity doll (`dollParts`: upper 0.33 + forearm 0.25).
  * The studio clamps a grip drag to this so a pose session cannot ask the arm
@@ -274,9 +284,9 @@ export const MeleeFlags = {
    *  historical name — it used to mean "launched from the block" — because
    *  the pose lanes and the wire read the bit, not the word. */
   DOWN: 1 << 2,
-  /** The running swing is the poll BASH from the guard (ADR 0089): blunt, a
-   *  shove, dressed by the guard's own body rather than a swing clip. */
-  BASH: 1 << 6,
+  /** The running swing is the RIPOSTE from the guard (ADR 0090): the hook
+   *  clip's forehand out of the block, a cut that shoves. */
+  RIPOSTE: 1 << 6,
 } as const
 
 /** The bits a melee weapon publishes to its holder's pose policy
@@ -347,162 +357,7 @@ export const meleeSlot = (stance: number, swinging: boolean): MeleeSlot =>
  * plain mask over `animFlags` and the rig hands the masked word straight to
  * `PoseClipCtx.stance`.
  */
-export const MELEE_STANCE_MASK = MeleeFlags.GUARD | MeleeFlags.DOWN | MeleeFlags.BASH | CHARGE_MASK
-
-/**
- * A quaternion from three orthonormal axes stated in the parent frame — the
- * weapon's +X, +Y (up the haft) and +Z (out of the poll). What an AUTHORED arc
- * key gives is the haft's direction and the edge's, and this is how those two
- * directions become an orientation without an authored roll to argue about.
- * Standard rotation-matrix → quaternion; `Math.sqrt` only, so it is exact.
- */
-export const qFromAxes = (x: V3, y: V3, z: V3): Q4 => {
-  const m00 = x[0], m10 = x[1], m20 = x[2]
-  const m01 = y[0], m11 = y[1], m21 = y[2]
-  const m02 = z[0], m12 = z[1], m22 = z[2]
-  const tr = m00 + m11 + m22
-  let q: Q4
-  if (tr > 0) {
-    const s = Math.sqrt(tr + 1) * 2
-    q = [(m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s]
-  } else if (m00 > m11 && m00 > m22) {
-    const s = Math.sqrt(1 + m00 - m11 - m22) * 2
-    q = [0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s]
-  } else if (m11 > m22) {
-    const s = Math.sqrt(1 + m11 - m00 - m22) * 2
-    q = [(m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s]
-  } else {
-    const s = Math.sqrt(1 + m22 - m00 - m11) * 2
-    q = [(m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s]
-  }
-  return q
-}
-
-const unit = (v: V3): V3 => {
-  const l = vLen(v)
-  return l > 1e-9 ? vScale(v, 1 / l) : [0, 1, 0]
-}
-
-/**
- * ONE KEY OF AN AUTHORED ARC — where the palm is and which way the haft and the
- * edge point, in the wielder's yaw frame (ADR 0089).
- *
- * The bank has no hatchet clip: every stroke in it is a sword's, and the
- * corrections that made a sword clip's head point where it travelled stacked
- * five deep. A hatchet's arcs are stated here as hatchet arcs — six or seven
- * keys per strike — and the body underneath is still dressed by the clip
- * chosen for the BODY. The pin walks these exactly as it walks a clip, so the
- * arc is still sim truth, still deterministic, still interruptible.
- *
- * `edge` is what makes "the blade leads" a property you author rather than one
- * you tune for: `arcPose` builds the weapon's orientation FROM the haft and the
- * edge, so a key whose edge points along the head's travel is a key the edge
- * gate below will pass. The survey scores it; the test pins it.
- */
-export interface ArcKey {
-  /** Fraction of the strike's ticks, 0…1, ascending. */
-  at: number
-  palm: V3
-  haft: V3
-  edge: V3
-}
-
-/** The orientation an arc key describes: +Y up the haft, −Z out of the bit. */
-export const keyRot = (k: { haft: V3; edge: V3 }): Q4 => {
-  const y = unit(k.haft)
-  // The edge is authored freely; only its component across the haft can be
-  // an edge direction, so it is made perpendicular here.
-  const d = k.edge[0] * y[0] + k.edge[1] * y[1] + k.edge[2] * y[2]
-  const e = unit([k.edge[0] - y[0] * d, k.edge[1] - y[1] * d, k.edge[2] - y[2] * d])
-  const z: V3 = [-e[0], -e[1], -e[2]]
-  const x: V3 = [y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0]]
-  return qFromAxes(x, y, z)
-}
-
-/** A still from one key: the weapon's origin placed so `grip` lands on the palm. */
-export const keyPose = (k: ArcKey, grip: V3, reach = REACH_MAX): { pos: V3; rot: Q4 } => {
-  const rot = keyRot(k)
-  let palm = k.palm
-  const out = vSub(palm, SHOULDER)
-  const d = vLen(out)
-  if (d > reach) palm = vAdd(SHOULDER, vScale(out, reach / d))
-  return { pos: vSub(palm, qRotate(rot, grip)), rot }
-}
-
-/** The palm an arc key asks for, clamped to the arm (`keyPose`'s rule). */
-const keyPalm = (k: ArcKey, grip: V3, reach: number): V3 => {
-  const p = keyPose(k, grip, reach)
-  return vAdd(p.pos, qRotate(p.rot, grip))
-}
-
-/**
- * Where an authored arc puts the weapon at fraction `u` of its strike.
- *
- * The palm rides a Hermite spline THROUGH the keys — a Catmull-Rom whose
- * tangents come from the neighbours on either side, scaled by the keys' own
- * spacing in `at`, and pinned to ZERO at the first and last key so the stroke
- * leaves its still and arrives at its finish at rest. Easing each segment on
- * its own was measured and thrown out: it brought the head to a dead stop AT
- * every interior key, which for a strike key is a chop that pauses on the
- * skin before it bites. The authored timing is still which keys are close
- * together in `at` — a short segment is a fast one — but the speed now peaks
- * where the keys are dense rather than between each pair.
- *
- * The orientation nlerps segment by segment on the same parameter. The reach
- * is clamped to what the arm has (`REACH_MAX`), for `clipArc`'s reason: a
- * pin may ask for anything, an IK solver asked for the impossible folds.
- */
-export function arcPose(keys: readonly ArcKey[], u: number, grip: V3, reach = REACH_MAX): { pos: V3; rot: Q4 } {
-  const n = keys.length
-  if (n === 0) return { pos: [0, 0, 0], rot: [0, 0, 0, 1] }
-  if (u <= keys[0]!.at) return keyPose(keys[0]!, grip, reach)
-  const last = keys[n - 1]!
-  if (u >= last.at) return keyPose(last, grip, reach)
-  for (let i = 1; i < n; i++) {
-    const b = keys[i]!
-    if (u <= b.at) {
-      const a = keys[i - 1]!
-      const span = b.at - a.at
-      const s = span > 1e-9 ? (u - a.at) / span : 1
-      const A = keyPose(a, grip, reach)
-      const B = keyPose(b, grip, reach)
-      const pa = vAdd(A.pos, qRotate(A.rot, grip))
-      const pb = vAdd(B.pos, qRotate(B.rot, grip))
-      // Tangents: the central difference of the neighbours' palms over their
-      // spacing, zero at either end of the arc. Scaled by this segment's own
-      // span so the Hermite basis sees them in its own unit parameter.
-      const tangent = (j: number): V3 => {
-        if (j <= 0 || j >= n - 1) return [0, 0, 0]
-        const prev = keyPalm(keys[j - 1]!, grip, reach)
-        const next = keyPalm(keys[j + 1]!, grip, reach)
-        const dt = keys[j + 1]!.at - keys[j - 1]!.at
-        return dt > 1e-9 ? vScale(vSub(next, prev), span / dt) : [0, 0, 0]
-      }
-      const ma = tangent(i - 1)
-      const mb = tangent(i)
-      const s2 = s * s
-      const s3 = s2 * s
-      const h00 = 2 * s3 - 3 * s2 + 1
-      const h10 = s3 - 2 * s2 + s
-      const h01 = -2 * s3 + 3 * s2
-      const h11 = s3 - s2
-      let palm: V3 = [
-        h00 * pa[0] + h10 * ma[0] + h01 * pb[0] + h11 * mb[0],
-        h00 * pa[1] + h10 * ma[1] + h01 * pb[1] + h11 * mb[1],
-        h00 * pa[2] + h10 * ma[2] + h01 * pb[2] + h11 * mb[2],
-      ]
-      // A spline may overshoot the arm between two keys that did not.
-      const out = vSub(palm, SHOULDER)
-      const d = vLen(out)
-      if (d > reach) palm = vAdd(SHOULDER, vScale(out, reach / d))
-      // Re-derive the origin from the blended orientation, so the hand stays
-      // on the haft through the blend rather than the origin drifting off it.
-      const rot = qNlerp(A.rot, B.rot, s)
-      return { pos: vSub(palm, qRotate(rot, grip)), rot }
-    }
-  }
-  return keyPose(last, grip, reach)
-}
+export const MELEE_STANCE_MASK = MeleeFlags.GUARD | MeleeFlags.DOWN | MeleeFlags.RIPOSTE | CHARGE_MASK
 
 /**
  * A SEGMENT — which slice of which clip, and the one shape a swing is made of.
@@ -541,12 +396,6 @@ export interface MeleeSeg {
  */
 export interface Strike extends MeleeSeg {
   /**
-   * An AUTHORED arc (ADR 0089). When present the pin walks these keys instead
-   * of the clip segment, and the clip is what dresses the BODY. Absent, the
-   * arc is the clip's, as it always was.
-   */
-  arc?: readonly ArcKey[]
-  /**
    * What a hit that is NOT edge-first is worth: the poll, the flat, a stroke
    * whose edge trails its travel. A hammer blow — impulse over damage. Absent,
    * a blunt contact registers nothing (a haft is not a weapon).
@@ -555,6 +404,14 @@ export interface Strike extends MeleeSeg {
   /** Ticks the pin STOPS on a cut that lands — pinned in the body while the
    *  torso keeps turning (ADR 0089's pin-and-drag hit-stop). 0 = none. */
   stop?: number
+  /**
+   * A constant shift of the whole stroke in the yaw frame, metres. The
+   * riposte is cut from a PUNCH thrown at a face, and an axe on that fist
+   * cuts the air over a standing zombie's head; dropping the stroke a hand's
+   * breadth puts the bit at the face. Applied before the overlay, so an
+   * overlay key still measures from the clip.
+   */
+  offset?: V3
   /** Ticks the attack plays over — the game's timing, not the clip's. */
   ticks: number
   /** Ticks INTO the attack over which the edge is live. */
@@ -585,6 +442,14 @@ export interface Strike extends MeleeSeg {
    * has rotated into the stroke.
    */
   leadPitch?: number
+  /**
+   * …and the same catch-up about the HAFT: a wrist turn, radians, that brings
+   * the bit round to face the stroke's travel. The riposte needs it — the
+   * hook it is cut from is a punch, and a punching forearm rolls the bit ~55°
+   * off its travel through the live window. Same envelope as `leadPitch`;
+   * the grip sits on the haft axis, so the hand does not move.
+   */
+  leadRoll?: number
   /** Ticks the pin takes to reach this arc from wherever the weapon was, and to
    *  settle back on the rest pose when it ends. The opener starts on the carry
    *  (almost no gap); the attack from the block starts on the guard still. */
@@ -831,6 +696,7 @@ export function clipArc(
   const out = vSub(hand, SHOULDER)
   const d = vLen(out)
   if (d > reach) hand = vAdd(SHOULDER, vScale(out, reach / d))
+  else if (d < REACH_MIN && d > 1e-6) hand = vAdd(SHOULDER, vScale(out, REACH_MIN / d))
   const rot = qMul(foreQ, foreToWeapon(opts?.roll ?? MELEE_ROLL))
   // The PIN sets the weapon's origin, and `grip` is where the palm meets it —
   // so the origin is the hand minus wherever the grip sits on the body.
@@ -856,12 +722,12 @@ export const meleeFlags = (
   guard: boolean,
   down: boolean,
   charge = 0,
-  bash = false,
+  riposte = false,
 ): number =>
   (st.t >= 0 ? MeleeFlags.SWING : 0) |
   (guard ? MeleeFlags.GUARD : 0) |
   (st.t >= 0 && down ? MeleeFlags.DOWN : 0) |
-  (st.t >= 0 && bash ? MeleeFlags.BASH : 0) |
+  (st.t >= 0 && riposte ? MeleeFlags.RIPOSTE : 0) |
   chargeBits(charge)
 
 /** The clips this kit's weapons swing. Named here rather than reached for by
@@ -938,13 +804,42 @@ export const MELEE_SWING: MeleeSeg = { clip: CLIPS.swordRegularA!, from: 0, span
 export const MELEE_DOWN: MeleeSeg = { clip: CLIPS.swordRegularARec!, from: 0.3, span: 0.5 }
 
 /**
- * THE BODY UNDER THE OVERHEAD — `TreeChoppingLoop`, whose head path was
- * rejected (it is an axe buried in a stump) and whose BODY is exactly a
- * chopper's: spine 57°, legs 29°, closing its own loop. The strike lands at
- * p 0.15, so the raise before it wraps from 0.80 through 1.0; the segment is
- * stated past 1 and the sampler wraps. The pin does not walk this — the
- * overhead's arc is authored — so its buried head costs nothing.
+ * THE OVERHEAD (ADR 0090) — the same fall as the quick cut, opened EARLIER
+ * and played faster. `SwordRegularARec` p 0.25 is the axe raised beside the
+ * head, high-left in front (palm 0.18 above the shoulder, head 0.92 above
+ * the body centre and 0.97 out); from there the head crosses high-centre at
+ * p 0.30 and falls to low-right by 0.80, edge first on every tick (measured
+ * 0.87–1.00). Authored keys were tried for this and thrown out: they put the
+ * wind-up BEHIND the shoulder, and an arm that goes there bends where no arm
+ * bends. A mocap frame cannot.
  */
-export const MELEE_CHOP_BODY: MeleeSeg = { clip: CLIPS.treeChoppingLoop!, from: 0.8, span: 0.4 }
-/** …and the same loop's raised frame, held: the cocked stance's body. */
-export const MELEE_COCKED_P = 0.92
+export const MELEE_HEAVY: MeleeSeg = { clip: CLIPS.swordRegularARec!, from: 0.25, span: 0.55 }
+
+/**
+ * THE COCKED STILL — where a held attack waits (ADR 0090): `SwordRegularB` at
+ * 0.38, the actor's own wind-up before the set's big over-the-top cut. Fist
+ * across the chest in front of the left shoulder, elbow bent (56°), the head
+ * high over the left shoulder and 0.44 m IN FRONT of the body — an axe
+ * cocked like a bat. One frame (`span` 0), held; the release blends from it
+ * onto `MELEE_HEAVY`'s opening around the shoulder. The BODY holds the same
+ * frame, so the hand is where the clip's hand was.
+ */
+export const MELEE_COCKED: MeleeSeg = { clip: CLIPS.swordRegularB!, from: 0.38, span: 0 }
+
+/**
+ * THE RIPOSTE — the attack from the block (ADR 0090): `MeleeHook`'s punch,
+ * which opens with the fist at the chest (0.31 m from the shoulder, elbow
+ * 121° — a guard) and drives forward-right and down. With an axe along that
+ * forearm the head crosses the front from high-left to low-right 0.6–0.9 m
+ * out — a forehand out of the guard. It replaced an authored poll thrust
+ * whose half-turn of the head read as a twitch.
+ *
+ * The first 0.25: the punch out and the fist arriving far right and low.
+ * The stroke is DROPPED 0.3 m by the strike (`Strike.offset`) — a punch is
+ * thrown at a face, and an axe on that fist cut the air over a standing
+ * zombie's head; dropped, the head runs from that head's height to its
+ * knees. The drop also keeps the drawn hand on the haft: at the clip's own
+ * height the wrist hit its cone past 0.18 and the hand went 0.31 m wide,
+ * and a hand's breadth lower it measures 0.054 all the way (ADR 0090).
+ */
+export const MELEE_RIPOSTE: MeleeSeg = { clip: CLIPS.meleeHook!, from: 0, span: 0.25 }

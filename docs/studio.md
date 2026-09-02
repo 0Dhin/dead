@@ -67,7 +67,7 @@ Three targets, and they are three genuinely different problems:
 | elbow | `WieldSpec.leadSwivel` — the pole vector the two-bone solve swings around | the def |
 | lead arm | pull = the pin (IK follows); Turn = `POSE_TRIM` after IK | overlay / `melee-clips.view.ts` |
 | bone | `POSE_TRIM` — an additive offset over the borrowed clip | `content/pawn/melee-clips.view.ts` |
-| arc opening / wind / hit / mid / end | overlay at t=0, `windPull`, overlay keys, `SWING_YAW` — on the quick cut; the overhead and the bash are keys in `tune.ts` | `AXE_TUNE` + `STRIKE_*` |
+| arc opening / wind / hit / mid / end | overlay at t=0, `windPull`, overlay keys, `SWING_YAW` — on the quick cut; the overhead and the riposte are clip segments (`melee.ts`) with blend, stop and wrist knobs on the board | `AXE_TUNE` + `STRIKE_*` |
 | constant board | the named knobs that own the motion | `content/weapons/axe/tune.ts`, pasted as values |
 
 ### The arc, and dragging where a stroke ends
@@ -100,9 +100,12 @@ emits the folded value:
 ```
 
 It rides `SWING_YAW`'s own ramp, so the opening stays where the raise put it
-and only the finish moves. The overhead and the bash have no such handles:
-they are authored `ArcKey`s (palm, haft, edge) in `tune.ts`, and the board
-shows their blend and hit-stop only ([ADR 0089](decisions/0089-the-edge-is-what-hits.md)).
+and only the finish moves. The overhead and the riposte have no such
+handles: they are segments of clips (`MELEE_HEAVY`, `MELEE_RIPOSTE` in
+`melee.ts`), and the board shows their blend, hit-stop and — for the riposte
+— the wrist turn ([ADR 0090](decisions/0090-the-arm-goes-where-the-actor-s-went.md)).
+The charge board's one row is which frame of the wind-up clip the hold
+rises to.
 
 Two things to know before you trust what you see.
 
@@ -196,7 +199,7 @@ have nowhere to go but the next pose session's eye.
 **Do not paste a leftover snapshot delta into an envelope.** If a block still
 has a `grip moved` under `── STRIKE`, that is an overlay the session did not
 commit; prefer the `overlayQuick` table if one is present. The overhead and
-the bash have no overlay — they are keys.
+the riposte have no overlay — they are clip segments.
 
 **Then do the normal thing.** A weapon edit is sim-domain, so `npm run check`
 will ask for a new CONTENT stamp — that is what the `[SIM — re-stamp CONTENT]`
