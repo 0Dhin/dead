@@ -132,6 +132,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0092](0092-a-wind-up-that-outruns-its-own-blow.md) | A wind-up that outruns its own blow |
 | [0093](0093-the-axe-swings-like-an-axe.md) | The axe swings like an axe |
 | [0094](0094-the-camera-comes-home-behind-the-vehicle.md) | The camera comes home behind the vehicle |
+| [0095](0095-a-vehicle-is-framed-by-its-own-size.md) | A vehicle is framed by its own size, and centred |
 
 ## Ancestors (cited from this codebase)
 

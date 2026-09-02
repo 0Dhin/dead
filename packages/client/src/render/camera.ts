@@ -63,6 +63,20 @@ export class OrbitCamera {
    *  LEFT (use for a RIGHT-side wall-run). Eased internally. */
   roll = 0
   private rollW = 0
+  /**
+   * Scale on the over-the-shoulder LATERAL offset, set per frame. 1 is the
+   * on-foot framing; 0 centres the focus horizontally.
+   *
+   * The two halves of the framing are not the same kind of number, and this
+   * file already says so: the lateral offset is the AIM one — it is what skews
+   * yaw and parallax, which is why it must reach zero at range — and the
+   * height offset is pure composition. So a mode with no crosshair to keep
+   * clear wants the lateral gone and the composition kept, and this scales
+   * only the lateral (ADR 0095). Driving is that mode: the `vehicle` context
+   * binds no trigger, and a 0.89 m shoulder shift on a 2 m-wide truck reads as
+   * the vehicle sitting off to one side at an angle, because it is.
+   */
+  shoulder = 1
 
   /**
    * Body scale of whatever this camera is following (ADR 0007) — 1 for the
@@ -161,10 +175,12 @@ export class OrbitCamera {
     const near = FRAME_NEAR * this.bodyScale
     const far = FRAME_FAR * this.bodyScale
     const u = clamp((dist - near) / (far - near), 0, 1)
-    const shoulder = 1 - u * u * (3 - 2 * u) // 1 over-shoulder → 0 centered
+    const over = 1 - u * u * (3 - 2 * u) // 1 over-shoulder → 0 centered
     const halfH = Math.tan((camera.fov * Math.PI) / 360) * dist
-    const ox = FRAME_X * shoulder * halfH * camera.aspect
-    const oy = FRAME_Y * (FRAME_Y_FAR + (1 - FRAME_Y_FAR) * shoulder) * halfH
+    // `shoulder` scales the lateral only — see the field. The vertical keeps
+    // its own far-zoom floor, because composition is wanted in every mode.
+    const ox = FRAME_X * over * this.shoulder * halfH * camera.aspect
+    const oy = FRAME_Y * (FRAME_Y_FAR + (1 - FRAME_Y_FAR) * over) * halfH
     const right = qRotate(q, [1, 0, 0])
     const up = qRotate(q, [0, 1, 0])
     const back = qRotate(q, [0, 0, 1])

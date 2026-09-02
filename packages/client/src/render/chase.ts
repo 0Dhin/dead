@@ -1,4 +1,4 @@
-import { clamp, qRotate, type Q4 } from '@schizo/engine'
+import { clamp, geomBoundRadius, qRotate, type PrimGeom, type Q4, type V3 } from '@schizo/engine'
 
 /**
  * THE CHASE RECENTER — a driven vehicle's camera drifts back behind the hull
@@ -59,6 +59,32 @@ export const CHASE_PITCH = -0.09
  */
 const HEADING_MIN = 0.15
 
+/**
+ * How far back the orbit sits, in bounding radii of the vehicle it is framing.
+ *
+ * A LENGTH here would be the bug it replaces. The orbit's vehicle floor was a
+ * flat 3.5 m, which was chosen when the only thing it had to clear was the
+ * idea of a car: the shipping truck's chassis is 5 m long and its body panels
+ * reach ±2.7 m, so 3.5 m from the hull centre put the camera 0.7 m past the
+ * tailgate — over the bed, with the back of the truck out of frame entirely.
+ * A radius-relative distance cannot go stale that way when content adds a
+ * bigger vehicle, and it needs no per-def camera tuning.
+ *
+ * Tuned against the CONSERVATIVE prim bound (`geomBoundRadius` is the largest
+ * half-extent, so a wide flat bumper reports its width) — the truck measures
+ * 3.77 against a true half-length nearer 2.8, which is why the multiplier
+ * lands smaller than it looks. On the truck it gives ≈ 7.5 m: about 4.7 m of
+ * clear air behind the tailgate, the whole vehicle in frame with road ahead.
+ */
+export const CHASE_RADII = 2
+/**
+ * …and never closer than this whatever the measurement says. The floor's
+ * original job was to force third person while driving (there is nothing to
+ * see from inside the hull), and a small enough vehicle must not talk the
+ * camera back inside it.
+ */
+export const CHASE_MIN = 3.5
+
 /** No swing this frame. */
 const HOLD = { dYaw: 0, dPitch: 0 }
 
@@ -69,6 +95,25 @@ const HOLD = { dYaw: 0, dPitch: 0 }
  * the sim's math surface to serve a single client file is the wrong altitude.
  */
 const shortest = (a: number): number => a - Math.round(a / (Math.PI * 2)) * Math.PI * 2
+
+/**
+ * The orbit distance that frames this vehicle — {@link CHASE_RADII} times its
+ * own bounding radius, floored at {@link CHASE_MIN}.
+ *
+ * Takes the parts rather than the entity so it stays a pure measurement over
+ * anything shaped like a body list: the sim's `BodyRec`s at runtime, a def's
+ * `PartDef`s in a test. Measured ONCE when a vehicle is entered — a hundred
+ * parts is not a per-frame loop, and the answer cannot change while you sit
+ * in it.
+ */
+export function chaseDistance(parts: Iterable<{ localPos: V3; geom: PrimGeom }>): number {
+  let radius = 0
+  for (const p of parts) {
+    const d = Math.hypot(p.localPos[0], p.localPos[1], p.localPos[2]) + geomBoundRadius(p.geom)
+    if (d > radius) radius = d
+  }
+  return Math.max(CHASE_MIN, radius * CHASE_RADII)
+}
 
 /**
  * How far to nudge the look this frame so it eases back behind `hullRot`.

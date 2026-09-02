@@ -13,15 +13,21 @@ top deck", which was true when written and false by the time it was read,
 because the car park had been deleted. A status file you have to date-check is
 not a status file. Cut it again the moment it starts reading like a changelog.)*
 
-**2026-09-02, branch `akuma`** — two things since the ship below, both on
-`akuma` and both on `main`: the touch look half now banks camera angle from a
-thumb HELD on FIRE, THROTTLE or JUMP (only AIM did, so a handheld player chose
-between acting and turning for the length of a firefight, a drive or a flight),
-and the driven vehicle's camera comes home behind the hull a second after the
-player stops steering the view
+**2026-09-02, branch `akuma`** — **the vehicle camera, three fixes**, plus the
+touch look half now banking camera angle from a thumb HELD on FIRE, THROTTLE or
+JUMP (only AIM did, so a handheld player chose between acting and turning for
+the length of a firefight, a drive or a flight).
+
+The camera work came from driving it: it comes home behind the hull a second
+after the player stops steering the view
 ([ADR 0094](docs/decisions/0094-the-camera-comes-home-behind-the-vehicle.md)) —
 a nudge to the player's own look through `addLook`, so the orbit stays fully
-free and you dismount facing where the camera was. Neither has been felt.
+free and you dismount facing where the camera was. And it now sits at a
+distance measured from the VEHICLE (7.54 m on the truck, was a flat 3.5 m that
+put the camera 0.7 m past a 5 m tailgate) and dead centre rather than 0.89 m
+off to one side, which was the on-foot shoulder shift charging a mode with no
+crosshair ([ADR 0095](docs/decisions/0095-a-vehicle-is-framed-by-its-own-size.md)).
+None of it has been felt.
 
 **2026-09-02, branch `dhin`** — **merged to `main` and shipped.** The hold
 that stood through 32 commits is lifted: `main` fast-forwarded to `dhin`
@@ -43,8 +49,8 @@ discovered later.
 
 ## The gates, as of this line
 
-`npm test` — **1,660 passing, 16 skipped** across six suites (engine 140,
-client 347, body 177, server 22, ui 19, site 955). `npm run typecheck` clean.
+`npm test` — **1,669 passing, 16 skipped** across six suites (engine 140,
+client 354, body 177, server 22, ui 19, site 957). `npm run typecheck` clean.
 `npm run check` clean, CONTENT `f8c60c8bab513722` — unmoved, because nothing
 since the ship touched sim code. Goldens unmoved and not re-baselined — the
 performance pass is byte-identical on the pawn, no golden scenario swings the
@@ -138,6 +144,11 @@ the frame that would settle it ([docs/studio.md](docs/studio.md)).
   ([0085](docs/decisions/0085-the-gather-belongs-to-the-ground.md)), the tank's
   feel, the gauge's placement, and whether the pack reads at range and on a back.
 
+- The vehicle camera's framing (ADR 0095): whether `CHASE_RADII = 2` — 7.54 m
+  on the truck — is a chase camera or a drone, and whether centred reads right
+  now that the shoulder shift is off it. Both were derived from measurements
+  against the geometry, which is what makes them defensible and not what makes
+  them correct.
 - The vehicle chase recenter's four numbers (ADR 0094): the 1 s delay, the
   2.6/s rate, the 0.6 s ramp and the −0.09 rad chase pitch. The tests pin
   shape — short way round, no whip on the first frame, no chase while the

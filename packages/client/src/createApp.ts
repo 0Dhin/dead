@@ -1,5 +1,5 @@
 import { DT, TICK_RATE, Registry, SimWorld, bodyIdOf, geomBoundRadius, qAxisAngle, qConj, qFromYawPitch, qMul, qNorm, qRotate, vAdd, vScale, type V3 } from '@schizo/engine'
-import { AnimFlags, AnimState, Buttons, deriveBodyDims, verifyReplay, type BodyMorph, type Replay } from '@schizo/engine'
+import { AnimFlags, AnimState, Buttons, deriveBodyDims, verifyReplay, type BodyMorph, type PrimGeom, type Replay } from '@schizo/engine'
 import {
   DEFAULT_INTERACTION,
   defaultHelpText,
@@ -25,7 +25,7 @@ import { EmitterSync } from './render/emitters'
 import { VehicleFxState } from './render/vehicleFx'
 import { SkidSync } from './render/skids'
 import { hullSlip } from './render/vehicleSlip'
-import { chaseRecenter } from './render/chase'
+import { chaseDistance, chaseRecenter } from './render/chase'
 import { AvatarSync, defaultLoader } from './render/avatar'
 import { AvatarCrowd } from './render/avatar-crowd'
 import { ModelSync } from './render/models'
@@ -689,6 +689,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
 
   // Driving = possessing any entity other than my pawn.
   let drivingId: number | null = null
+  // The orbit distance that frames the vehicle currently being driven, and
+  // which vehicle it was measured for — a hundred-part sweep is not a
+  // per-frame loop, and the answer cannot change while you sit in it.
+  let driveDist = 0
+  let driveMeasured: number | null = null
   const detectDriving = (): void => {
     const was = drivingId
     drivingId = null
@@ -1425,7 +1430,20 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
           chassis.prevPos[1] + (chassis.currPos[1] - chassis.prevPos[1]) * alpha + 1.6,
           chassis.prevPos[2] + (chassis.currPos[2] - chassis.prevPos[2]) * alpha,
         ]
-        minDist = 3.5
+        // How far back to sit is a property of the VEHICLE, measured once on
+        // entry from its own parts (render/chase.ts) — a flat number here read
+        // as "too zoomed in to see the back of the truck", because a 5.5 m
+        // pickup does not fit inside the distance a hatchback wants.
+        if (driveMeasured !== drivingId) {
+          const parts: { localPos: V3; geom: PrimGeom }[] = []
+          for (const bodyId of ent!.partIds.values()) {
+            const rec = world.bodies.get(bodyId)
+            if (rec) parts.push(rec)
+          }
+          driveDist = chaseDistance(parts)
+          driveMeasured = drivingId
+        }
+        minDist = driveDist
         // The chase recenter: the orbit stays fully free, and a second after
         // the player stops steering it, the look eases back behind the hull
         // (render/chase.ts). It nudges `input.yaw`/`pitch` rather than
@@ -1488,6 +1506,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       minDist,
       aiming: pawnAiming,
       roll,
+      // Centred while driving: the shoulder shift keeps a pawn off the
+      // crosshair, and a vehicle has neither (ADR 0095).
+      shoulder: drivingId === null ? 1 : 0,
       fovAdd: juiceOut.fovAdd,
       collide,
     }

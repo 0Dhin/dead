@@ -27,6 +27,7 @@ export class DefaultCameraRig implements CameraRig {
   update(camera: THREE.PerspectiveCamera, f: CameraFrame): { firstPerson: boolean } {
     this.orbit.aiming = f.aiming
     this.orbit.roll = f.roll
+    this.orbit.shoulder = f.shoulder
     // FOV first: the orbit's shoulder framing reads live camera.fov, so the
     // ease must land before the position solve (fy's frame order).
     const wantFov = f.aiming ? FOV_ADS : FOV_BASE + f.fovAdd

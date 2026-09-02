@@ -10,6 +10,7 @@ export { createSchizoApp } from './createApp'
 // Swappable-surface defaults + building blocks for custom ones.
 export { DefaultCameraRig } from './render/default-camera'
 export { OrbitCamera, CameraJuice, WALLRUN_CAM_ROLL } from './render/camera'
+export { CHASE_MIN, CHASE_RADII, chaseDistance, chaseRecenter } from './render/chase'
 export { DefaultHud } from './ui/default-hud'
 export { DomHud, readSetting, readSettingIndex, writeSetting } from './ui/hud'
 // The frame-rate cap (ADR 0043). The key and the ladder are exported because

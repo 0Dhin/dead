@@ -39,6 +39,15 @@ export interface CameraFrame {
   aiming: boolean
   /** Camera roll target (rad) — wall-run tilt; 0 otherwise. */
   roll: number
+  /**
+   * Scale on the over-the-shoulder LATERAL framing: 1 on foot, 0 driving.
+   *
+   * The shoulder shift exists to keep the pawn off the crosshair, so it is
+   * only ever right in a mode that HAS one. Driving has no trigger bound at
+   * all, and the shift reads there as the vehicle sitting off to one side
+   * (ADR 0095). A rig that ignores this is not wrong, just uncomposed.
+   */
+  shoulder: number
   /** FOV addition from movement juice (launch punch, sprint widen). */
   fovAdd: number
   /** Raycast to the first obstruction: distance along dir within maxDist, or

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { qAxisAngle, qFromYawPitch, qRotate, type Q4 } from '@schizo/engine'
-import { CHASE_DELAY, CHASE_PITCH, chaseRecenter } from '../src/render/chase'
+import * as THREE from 'three'
+import { qAxisAngle, qFromYawPitch, qRotate, type Q4, type V3 } from '@schizo/engine'
+import { CHASE_DELAY, CHASE_MIN, CHASE_PITCH, chaseDistance, chaseRecenter } from '../src/render/chase'
+import { OrbitCamera } from '../src/render/camera'
 import { InputController } from '../src/input/input'
 
 /**
@@ -99,6 +101,77 @@ describe('the chase recenter', () => {
     const { dYaw, dPitch } = chaseRecenter(1.2, 0, qAxisAngle([1, 0, 0], Math.PI / 2), 3, DT)
     expect(dYaw).toBe(0)
     expect(dPitch).toBe(0)
+  })
+})
+
+describe('the chase distance', () => {
+  /** A part list of the shape chaseDistance measures. */
+  const parts = (...boxes: [V3, number][]) =>
+    boxes.map(([localPos, half]) => ({
+      localPos,
+      geom: { kind: 'box' as const, he: [half, half, half] as V3 },
+    }))
+
+  it('scales with the vehicle — a longer thing is framed from further back', () => {
+    const small = chaseDistance(parts([[0, 0, 0], 1]))
+    const big = chaseDistance(parts([[0, 0, 0], 1], [[0, 0, 4], 0.5]))
+    expect(big).toBeGreaterThan(small)
+  })
+
+  it('clears the vehicle it measures', () => {
+    // The whole point: the camera must end up OUTSIDE the thing, with room.
+    // A flat distance is what put it 0.7 m past a 5 m truck's tailgate.
+    const p = parts([[0, 0, 0], 0.85], [[0, 0, -2.7], 0.9], [[0, 0, 2.6], 0.9])
+    const reach = Math.max(...p.map((q) => Math.abs(q.localPos[2]) + q.geom.he[2]))
+    expect(chaseDistance(p)).toBeGreaterThan(reach + 2)
+  })
+
+  it('never talks the camera back inside a small vehicle', () => {
+    expect(chaseDistance(parts([[0, 0, 0], 0.2]))).toBe(CHASE_MIN)
+  })
+})
+
+// --- The framing, on the shipped OrbitCamera ---------------------------------
+
+describe('the vehicle is centred on screen', () => {
+  /** Settle the orbit at `minDist` and report the camera relative to focus. */
+  const settle = (shoulder: number, minDist: number) => {
+    const cam = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 1000)
+    const orbit = new OrbitCamera()
+    orbit.shoulder = shoulder
+    const focus: V3 = [0, 0, 0]
+    // yaw 0 / pitch 0, so the camera's right axis is world +X and its back
+    // axis is world +Z — the lateral offset reads straight off x.
+    for (let t = 0; t < 3; t += DT) orbit.update(cam, focus, 0, 0, DT, () => null, minDist)
+    return { lateral: cam.position.x, height: cam.position.y, back: cam.position.z }
+  }
+
+  it('on foot the framing is over the shoulder — the pawn sits off-crosshair', () => {
+    // Not a regression guard on a number, a statement that the on-foot
+    // behaviour is UNCHANGED: this is the framing the shoulder cam is for.
+    expect(settle(1, 3.5).lateral).toBeGreaterThan(0.5)
+  })
+
+  it('driving it is dead centre', () => {
+    // The report: "the vehicle isn't central to screen, it's almost to the
+    // left and offset, giving the vehicle an odd angle while driving."
+    expect(settle(0, 3.5).lateral).toBe(0)
+  })
+
+  it('centring costs the vertical composition nothing', () => {
+    // The half that must NOT change: the focus still rides a touch low so the
+    // road ahead is visible. Only the lateral is the aim-framing number.
+    const foot = settle(1, 3.5)
+    const drive = settle(0, 3.5)
+    expect(drive.height).toBeCloseTo(foot.height, 6)
+    expect(drive.back).toBeCloseTo(foot.back, 6)
+  })
+
+  it('and at a real chase distance the truck is centred AND clear', () => {
+    // Both fixes together, at the distance the truck actually measures.
+    const { lateral, back } = settle(0, 7.5)
+    expect(lateral).toBe(0)
+    expect(back).toBeGreaterThan(7) // outside a 5.5 m truck, not over its bed
   })
 })
 
