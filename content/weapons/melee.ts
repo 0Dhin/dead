@@ -3,6 +3,7 @@ import {
   qAxisAngle,
   qConj,
   qMul,
+  qNlerp,
   qRotate,
   vAdd,
   vLen,
@@ -172,52 +173,38 @@ const GRIP_ALONG = 0.29
  *  reach the arc is measured on. */
 const HAFT_RAKE = 0.22
 /**
- * THE ROLL about the haft — which face leads, and WHICH STRIKE gets it.
+ * THE ROLL about the haft — which face leads.
  *
  * A single-bitted axe cannot cut edge-first on both an up-stroke and a
- * down-stroke, and that is geometry rather than a tuning failure. Measured,
- * the two strokes travel at a dot of −0.98 — antiparallel to within a degree
- * or two — so the face that leads one necessarily trails the other. Swept
- * SIGNED over every descending stretch in the bank, not one scores positive at
- * the roll the up-cut wants; they run −0.50 to −0.96, and the rolls that would
- * fix them sit 120–170° away, which is a hand being re-cranked onto the haft
- * rather than a wrist turning over.
+ * down-stroke: the two travel antiparallel (measured dot −0.98), so the face
+ * that leads one trails the other, and the rolls that would serve both sit
+ * 120–170° apart — a hand re-cranked onto the haft, not a wrist turning over.
+ * The shipped answer was to give the roll to the RISING cut and accept that
+ * every fall led with the poll (every descending stretch in the bank scored
+ * −0.50 to −0.96 at that roll).
  *
- * So it is a choice, and the choice is the UP-CUT's, for a reason that is
- * visible before any blow is struck: this roll is also the one that decides
- * which way the edge faces AT REST. At the half-turn from here the carry stood
- * with its edge pointing BACKWARD and outboard (fwd −0.51, lat 0.86) — the
- * player walked around behind their own axe. Here the edge leads the carry
- * forward, and the up-cut that opens ON the carry inherits it: +0.93 for the
- * rise. A fall from the block is necessarily poll-first (the two travel at
- * a dot of −0.98); that is accepted — the down clip is the clip, not a
- * second authored roll. Giving the fall an edge as well would take a poll
- * spike, which is a different weapon.
+ * That was the wrong half to keep (ADR 0089). A hatchet's strikes DESCEND or
+ * go across; the rise is a wind-up, never a hit. So the roll is turned a
+ * half-turn from the up-cut's: the descending strokes lead with the edge, the
+ * rising motion between strikes leads with the poll and hits nothing, and one
+ * roll serves every cut. At the carry the edge now faces BACK along the leg
+ * rather than forward, which is how a hatchet is carried — edge away from the
+ * hand's travel, clear of the thigh.
  *
- * That the rest and the rise turn out to be ONE question is the whole reason
- * this constant is a single number: they cannot be rolled independently
- * without re-cranking the hand between them.
+ * A half-turn is FREE for the wrist, and that is measured rather than hoped:
+ * the socket (`HAFT_GRIP_ROT`) is derived from this constant, so the carry's
+ * wrist depends only on `carryRollTrim` while the blade direction depends on
+ * the sum. Anything that authors a hold ABSOLUTELY rather than off `clipArc` —
+ * the guard, the cocked stance — carries its own compensating roll, or a
+ * half-turn here is a half-turn of wrist there. See `GUARD_ROLL`.
  *
- * A double-bitted head made the sign stop mattering and both read 0.99. It also
- * made the axe a double-bitted axe, which is not the weapon this is.
- *
- * `WieldSpec.gripRot` is derived from exactly this (`HAFT_GRIP_ROT`), so the
- * weapon sits in the hand the same way whatever it is doing, and standing still
- * costs the wrist nothing. That derivation is also why this constant is not
- * free to move alone: anything that authors a hold ABSOLUTELY rather than off
- * `clipArc` — the guard is the only one — carries its own compensating roll, or
- * a half-turn here becomes a half-turn of wrist there. See `GUARD_ROLL`.
- *
- * Swept, not reasoned (weapon-hold.md's rule, and the third time this file has
- * obeyed it): the score is the alignment between the cutting face and the
- * head's own direction of travel over every live tick, signed, because the head
- * has one bit. `site/test/axe-arc-survey.test.ts` runs the sweep.
- *
- * It briefly carried a per-attack TURN on top, bounded to a wrist's worth,
- * because three attacks wanted rolls a radian apart. One strike wants one roll,
- * and the turn went out with the chain.
+ * Swept, not reasoned: `site/test/axe-arc-survey.test.ts` scores the
+ * alignment between the cutting face and the head's own direction of travel
+ * over every live tick, signed, because the head has one bit — and the edge
+ * gate in `sweepEdge` below is that same test applied per hit rather than per
+ * clip, so a stroke that leads with the poll registers as the blunt hit it is.
  */
-export const MELEE_ROLL = -2.5 // the roll that faces the edge forward at rest, and so leads the rise
+export const MELEE_ROLL = -2.5 + Math.PI
 
 const foreToWeapon = (roll: number): Q4 =>
   qMul(qAxisAngle([1, 0, 0], Math.PI - HAFT_RAKE), qAxisAngle([0, 1, 0], roll))
@@ -283,8 +270,13 @@ export const MeleeFlags = {
   /** The weapon is up in a block. Not exclusive with `SWING`: a held RMB
    *  during a blow is how the arm is already waiting when the blow ends. */
   GUARD: 1 << 1,
-  /** The running swing is the one launched from the block, not the opener. */
+  /** The running swing is the QUICK cut (the descending clip). Kept under its
+   *  historical name — it used to mean "launched from the block" — because
+   *  the pose lanes and the wire read the bit, not the word. */
   DOWN: 1 << 2,
+  /** The running swing is the poll BASH from the guard (ADR 0089): blunt, a
+   *  shove, dressed by the guard's own body rather than a swing clip. */
+  BASH: 1 << 6,
 } as const
 
 /** The bits a melee weapon publishes to its holder's pose policy
@@ -355,7 +347,162 @@ export const meleeSlot = (stance: number, swinging: boolean): MeleeSlot =>
  * plain mask over `animFlags` and the rig hands the masked word straight to
  * `PoseClipCtx.stance`.
  */
-export const MELEE_STANCE_MASK = MeleeFlags.GUARD | MeleeFlags.DOWN | CHARGE_MASK
+export const MELEE_STANCE_MASK = MeleeFlags.GUARD | MeleeFlags.DOWN | MeleeFlags.BASH | CHARGE_MASK
+
+/**
+ * A quaternion from three orthonormal axes stated in the parent frame — the
+ * weapon's +X, +Y (up the haft) and +Z (out of the poll). What an AUTHORED arc
+ * key gives is the haft's direction and the edge's, and this is how those two
+ * directions become an orientation without an authored roll to argue about.
+ * Standard rotation-matrix → quaternion; `Math.sqrt` only, so it is exact.
+ */
+export const qFromAxes = (x: V3, y: V3, z: V3): Q4 => {
+  const m00 = x[0], m10 = x[1], m20 = x[2]
+  const m01 = y[0], m11 = y[1], m21 = y[2]
+  const m02 = z[0], m12 = z[1], m22 = z[2]
+  const tr = m00 + m11 + m22
+  let q: Q4
+  if (tr > 0) {
+    const s = Math.sqrt(tr + 1) * 2
+    q = [(m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s]
+  } else if (m00 > m11 && m00 > m22) {
+    const s = Math.sqrt(1 + m00 - m11 - m22) * 2
+    q = [0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s]
+  } else if (m11 > m22) {
+    const s = Math.sqrt(1 + m11 - m00 - m22) * 2
+    q = [(m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s]
+  } else {
+    const s = Math.sqrt(1 + m22 - m00 - m11) * 2
+    q = [(m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s]
+  }
+  return q
+}
+
+const unit = (v: V3): V3 => {
+  const l = vLen(v)
+  return l > 1e-9 ? vScale(v, 1 / l) : [0, 1, 0]
+}
+
+/**
+ * ONE KEY OF AN AUTHORED ARC — where the palm is and which way the haft and the
+ * edge point, in the wielder's yaw frame (ADR 0089).
+ *
+ * The bank has no hatchet clip: every stroke in it is a sword's, and the
+ * corrections that made a sword clip's head point where it travelled stacked
+ * five deep. A hatchet's arcs are stated here as hatchet arcs — six or seven
+ * keys per strike — and the body underneath is still dressed by the clip
+ * chosen for the BODY. The pin walks these exactly as it walks a clip, so the
+ * arc is still sim truth, still deterministic, still interruptible.
+ *
+ * `edge` is what makes "the blade leads" a property you author rather than one
+ * you tune for: `arcPose` builds the weapon's orientation FROM the haft and the
+ * edge, so a key whose edge points along the head's travel is a key the edge
+ * gate below will pass. The survey scores it; the test pins it.
+ */
+export interface ArcKey {
+  /** Fraction of the strike's ticks, 0…1, ascending. */
+  at: number
+  palm: V3
+  haft: V3
+  edge: V3
+}
+
+/** The orientation an arc key describes: +Y up the haft, −Z out of the bit. */
+export const keyRot = (k: { haft: V3; edge: V3 }): Q4 => {
+  const y = unit(k.haft)
+  // The edge is authored freely; only its component across the haft can be
+  // an edge direction, so it is made perpendicular here.
+  const d = k.edge[0] * y[0] + k.edge[1] * y[1] + k.edge[2] * y[2]
+  const e = unit([k.edge[0] - y[0] * d, k.edge[1] - y[1] * d, k.edge[2] - y[2] * d])
+  const z: V3 = [-e[0], -e[1], -e[2]]
+  const x: V3 = [y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0]]
+  return qFromAxes(x, y, z)
+}
+
+/** A still from one key: the weapon's origin placed so `grip` lands on the palm. */
+export const keyPose = (k: ArcKey, grip: V3, reach = REACH_MAX): { pos: V3; rot: Q4 } => {
+  const rot = keyRot(k)
+  let palm = k.palm
+  const out = vSub(palm, SHOULDER)
+  const d = vLen(out)
+  if (d > reach) palm = vAdd(SHOULDER, vScale(out, reach / d))
+  return { pos: vSub(palm, qRotate(rot, grip)), rot }
+}
+
+/** The palm an arc key asks for, clamped to the arm (`keyPose`'s rule). */
+const keyPalm = (k: ArcKey, grip: V3, reach: number): V3 => {
+  const p = keyPose(k, grip, reach)
+  return vAdd(p.pos, qRotate(p.rot, grip))
+}
+
+/**
+ * Where an authored arc puts the weapon at fraction `u` of its strike.
+ *
+ * The palm rides a Hermite spline THROUGH the keys — a Catmull-Rom whose
+ * tangents come from the neighbours on either side, scaled by the keys' own
+ * spacing in `at`, and pinned to ZERO at the first and last key so the stroke
+ * leaves its still and arrives at its finish at rest. Easing each segment on
+ * its own was measured and thrown out: it brought the head to a dead stop AT
+ * every interior key, which for a strike key is a chop that pauses on the
+ * skin before it bites. The authored timing is still which keys are close
+ * together in `at` — a short segment is a fast one — but the speed now peaks
+ * where the keys are dense rather than between each pair.
+ *
+ * The orientation nlerps segment by segment on the same parameter. The reach
+ * is clamped to what the arm has (`REACH_MAX`), for `clipArc`'s reason: a
+ * pin may ask for anything, an IK solver asked for the impossible folds.
+ */
+export function arcPose(keys: readonly ArcKey[], u: number, grip: V3, reach = REACH_MAX): { pos: V3; rot: Q4 } {
+  const n = keys.length
+  if (n === 0) return { pos: [0, 0, 0], rot: [0, 0, 0, 1] }
+  if (u <= keys[0]!.at) return keyPose(keys[0]!, grip, reach)
+  const last = keys[n - 1]!
+  if (u >= last.at) return keyPose(last, grip, reach)
+  for (let i = 1; i < n; i++) {
+    const b = keys[i]!
+    if (u <= b.at) {
+      const a = keys[i - 1]!
+      const span = b.at - a.at
+      const s = span > 1e-9 ? (u - a.at) / span : 1
+      const A = keyPose(a, grip, reach)
+      const B = keyPose(b, grip, reach)
+      const pa = vAdd(A.pos, qRotate(A.rot, grip))
+      const pb = vAdd(B.pos, qRotate(B.rot, grip))
+      // Tangents: the central difference of the neighbours' palms over their
+      // spacing, zero at either end of the arc. Scaled by this segment's own
+      // span so the Hermite basis sees them in its own unit parameter.
+      const tangent = (j: number): V3 => {
+        if (j <= 0 || j >= n - 1) return [0, 0, 0]
+        const prev = keyPalm(keys[j - 1]!, grip, reach)
+        const next = keyPalm(keys[j + 1]!, grip, reach)
+        const dt = keys[j + 1]!.at - keys[j - 1]!.at
+        return dt > 1e-9 ? vScale(vSub(next, prev), span / dt) : [0, 0, 0]
+      }
+      const ma = tangent(i - 1)
+      const mb = tangent(i)
+      const s2 = s * s
+      const s3 = s2 * s
+      const h00 = 2 * s3 - 3 * s2 + 1
+      const h10 = s3 - 2 * s2 + s
+      const h01 = -2 * s3 + 3 * s2
+      const h11 = s3 - s2
+      let palm: V3 = [
+        h00 * pa[0] + h10 * ma[0] + h01 * pb[0] + h11 * mb[0],
+        h00 * pa[1] + h10 * ma[1] + h01 * pb[1] + h11 * mb[1],
+        h00 * pa[2] + h10 * ma[2] + h01 * pb[2] + h11 * mb[2],
+      ]
+      // A spline may overshoot the arm between two keys that did not.
+      const out = vSub(palm, SHOULDER)
+      const d = vLen(out)
+      if (d > reach) palm = vAdd(SHOULDER, vScale(out, reach / d))
+      // Re-derive the origin from the blended orientation, so the hand stays
+      // on the haft through the blend rather than the origin drifting off it.
+      const rot = qNlerp(A.rot, B.rot, s)
+      return { pos: vSub(palm, qRotate(rot, grip)), rot }
+    }
+  }
+  return keyPose(last, grip, reach)
+}
 
 /**
  * A SEGMENT — which slice of which clip, and the one shape a swing is made of.
@@ -393,6 +540,21 @@ export interface MeleeSeg {
  * instead reads the same, measures 0.07, and is a segment less to keep.
  */
 export interface Strike extends MeleeSeg {
+  /**
+   * An AUTHORED arc (ADR 0089). When present the pin walks these keys instead
+   * of the clip segment, and the clip is what dresses the BODY. Absent, the
+   * arc is the clip's, as it always was.
+   */
+  arc?: readonly ArcKey[]
+  /**
+   * What a hit that is NOT edge-first is worth: the poll, the flat, a stroke
+   * whose edge trails its travel. A hammer blow — impulse over damage. Absent,
+   * a blunt contact registers nothing (a haft is not a weapon).
+   */
+  blunt?: { damage: number; impulse: number; hitKind: string }
+  /** Ticks the pin STOPS on a cut that lands — pinned in the body while the
+   *  torso keeps turning (ADR 0089's pin-and-drag hit-stop). 0 = none. */
+  stop?: number
   /** Ticks the attack plays over — the game's timing, not the clip's. */
   ticks: number
   /** Ticks INTO the attack over which the edge is live. */
@@ -442,18 +604,155 @@ export interface SwingState {
   /** Entity ids already struck by THIS swing — one target, one hit, however
    *  many ticks the window stays open. */
   hits: number[]
-  /** Last tick's head position, so the strike sweeps a segment rather than
-   *  testing a point. Meaningless until `headSeen`. */
-  prevHead: V3
-  headSeen: boolean
+  /** Last tick's tracer points (edge points, then the poll), so each sweeps
+   *  the segment it actually travelled. Meaningless until `tracersSeen`. */
+  prevTracers: V3[]
+  tracersSeen: boolean
+  /** Ticks left of a hit-stop — the pin holds where the edge landed. */
+  stop: number
 }
 
 export const swingState = (): SwingState => ({
   t: -1,
   hits: [],
-  prevHead: [0, 0, 0],
-  headSeen: false,
+  prevTracers: [],
+  tracersSeen: false,
+  stop: 0,
 })
+
+/**
+ * THE CUTTING GEOMETRY of a hafted weapon, in its own frame (ADR 0089).
+ *
+ * Points along the edge, heel to toe, each swept as its own tracer the way
+ * Chivalry traces a blade at ten points; the poll, swept too and always blunt;
+ * the direction the bit faces; and the ball each tracer asks the broadphase
+ * with — the steel's own thickness plus a little, no longer the whole head's.
+ */
+export interface EdgeGeom {
+  edge: readonly V3[]
+  poll: V3
+  edgeNormal: V3
+  radius: number
+}
+
+/**
+ * THE EDGE GATE: a contact CUTS only when the bit faces within this of the
+ * direction it is travelling — cos 55°. Wider and a flat slap counts as a cut;
+ * narrower and an honest diagonal chop, whose edge trails its travel by the
+ * rake of the haft, starts registering as a hammer blow. No mainstream game
+ * checks this at all (Chivalry 2 has no weapon-part factor); the physics
+ * fencing games do, and it is the rule that makes "the blade is what hit"
+ * true by construction rather than by tuning.
+ */
+export const EDGE_GATE = 0.57
+
+/** What one tracer found this tick, per target — kept per call so an edge
+ *  point reaching a body after the poll did upgrades the hit to a cut. */
+interface Contact {
+  cut: boolean
+  at: V3
+  dir: V3
+  ref: { entityId: number; part: string }
+  hittable: boolean
+  dynamic: boolean
+  body: { applyImpulseAt(imp: V3, p: V3): void; position(): V3; boundRadius(): number }
+}
+const contacts = new Map<number, Contact>()
+
+/**
+ * THE SWEPT EDGE (docs/melee.md §5, rewritten for ADR 0089).
+ *
+ * Every tracer point is swept from where it was last tick to where it is now,
+ * sub-stepped so no step exceeds the ball, and each step asks the collider
+ * question directly (`nearby`, SORTED BY BODY ID — every replica iterates the
+ * same threats in the same order). A contact's kind is decided by which point
+ * made it and which way the edge was facing: an edge point whose outward
+ * normal is within `EDGE_GATE` of its own velocity is a CUT; anything else —
+ * the poll, an edge that trailed its travel — is BLUNT, with the strike's
+ * blunt profile, or nothing at all if the strike has none.
+ *
+ * The contact POINT is projected onto the target's bounding sphere along the
+ * line to its centre, so what the reaction and the bleed hang off is on the
+ * skin rather than a tracer sample floating a ball-width out. The struck PART
+ * is then found by the target's own narrow phase (ADR 0069) from that point
+ * and the edge's direction — which, for a chop, is a ray down through the
+ * part the edge went into.
+ *
+ * Routing is `fireShot`'s, deliberately: `hittable()` targets take the
+ * sequenced hit op so their own authority reacts, plain dynamics take the
+ * impulse directly. One rule for what a landed blow does, whoever landed it.
+ */
+export function sweepEdge(
+  ctx: Ctx,
+  w: WielderCtx,
+  st: SwingState,
+  pose: { pos: V3; rot: Q4 },
+  geom: EdgeGeom,
+  a: Strike,
+  scale: { damage: number; impulse: number } = { damage: 1, impulse: 1 },
+): { hit: 0 | 1 | 2; cut: boolean; point: V3; dir: V3; ref: number; surface?: string } {
+  const n = geom.edge.length
+  const worldNormal = qRotate(pose.rot, geom.edgeNormal)
+  contacts.clear()
+  for (let i = 0; i <= n; i++) {
+    const local = i < n ? geom.edge[i]! : geom.poll
+    const now = vAdd(pose.pos, qRotate(pose.rot, local))
+    const from = st.tracersSeen && st.prevTracers[i] ? st.prevTracers[i]! : now
+    const seg = vSub(now, from)
+    const span = vLen(seg)
+    const dir = span > 1e-4 ? vScale(seg, 1 / span) : w.fwd
+    const isEdge = i < n
+    const cut = isEdge && worldNormal[0] * dir[0] + worldNormal[1] * dir[1] + worldNormal[2] * dir[2] > EDGE_GATE
+    const steps = Math.max(1, Math.ceil(span / Math.max(0.04, geom.radius * 0.8)))
+    for (let s = 1; s <= steps; s++) {
+      const at = vAdd(from, vScale(seg, s / steps))
+      for (const nb of ctx.nearby(at, geom.radius)) {
+        const id = nb.ref.entityId
+        // The wielder's own capsule and doll parts are inside every arc it
+        // swings; `nearby` excludes only the WEAPON's bodies.
+        if (id === w.wielder) continue
+        if (st.hits.includes(id)) continue
+        const prev = contacts.get(id)
+        if (prev && (prev.cut || !cut)) continue
+        contacts.set(id, {
+          cut, at, dir, ref: nb.ref, hittable: nb.body.hittable(), dynamic: nb.body.isDynamic(), body: nb.body,
+        })
+      }
+    }
+    if (!st.prevTracers[i]) st.prevTracers[i] = [now[0], now[1], now[2]]
+    else { st.prevTracers[i]![0] = now[0]; st.prevTracers[i]![1] = now[1]; st.prevTracers[i]![2] = now[2] }
+  }
+  st.tracersSeen = true
+
+  let best: { hit: 0 | 1 | 2; cut: boolean; point: V3; dir: V3; ref: number; surface?: string } = {
+    hit: 0, cut: false, point: vAdd(pose.pos, qRotate(pose.rot, geom.edge[0] ?? geom.poll)), dir: w.fwd, ref: -1,
+  }
+  for (const [id, c] of contacts) {
+    const profile = c.cut ? { damage: a.damage, impulse: a.impulse, hitKind: a.hitKind } : a.blunt
+    if (!profile) continue // a haft, a flat slap with nothing behind it
+    st.hits.push(id)
+    // Onto the skin: from the tracer sample toward the target's centre by
+    // however far outside its bounding sphere the sample sits.
+    let point = c.at
+    const centre = c.body.position()
+    const r = c.body.boundRadius()
+    const toC = vSub(centre, c.at)
+    const L = vLen(toC)
+    if (r > 0 && L > r) point = vAdd(c.at, vScale(toC, (L - r) / L))
+    const damage = Math.round(profile.damage * scale.damage)
+    const impulse = profile.impulse * scale.impulse
+    if (c.hittable) {
+      ctx.requestHit(c.ref, { point, dir: c.dir, amount: damage, impulse, kind: profile.hitKind, source: w.wielder })
+      // Flesh outranks a surface hit in the record, and a cut outranks a blunt
+      // one: a swing that catches a wall and a body should report the body.
+      if (best.hit < 2 || (c.cut && !best.cut)) best = { hit: 2, cut: c.cut, point, dir: c.dir, ref: id }
+    } else {
+      if (c.dynamic) c.body.applyImpulseAt(vScale(c.dir, impulse), point)
+      if (best.hit < 1) best = { hit: 1, cut: c.cut, point, dir: c.dir, ref: id }
+    }
+  }
+  return best
+}
 
 /**
  * Where the swing is at tick `t`: which clip, and how far through it.
@@ -538,90 +837,16 @@ export function clipArc(
   return { pos: vSub(hand, qRotate(rot, grip)), rot }
 }
 
-/**
- * THE SWEPT HIT (docs/melee.md §5).
- *
- * A point test at the head would MISS. Measured off the source clips, the
- * weapon hand reaches 11.1 m/s on the opener and 18.4 on the follow-up, and the
- * head — further out on the same arc — moves faster again: at 60 Hz that is
- * over half a metre of head travel in one tick, against a body radius of about
- * 0.3. So the edge sweeps the segment it actually travelled.
- *
- * `nearby` is answered from the broadphase and SORTED BY BODY ID, which is
- * exactly the guarantee a melee sweep needs — every replica has to iterate the
- * same threats in the same order or two machines pick different first targets.
- *
- * Routing is `fireShot`'s, deliberately: `hittable()` targets take the
- * sequenced hit op so their own authority reacts, plain dynamics take the
- * impulse directly. One rule for what a landed blow does, whoever landed it.
- */
-export function sweepHit(
-  ctx: Ctx,
-  w: WielderCtx,
-  st: SwingState,
-  head: V3,
-  radius: number,
-  a: Strike,
-): { hit: 0 | 1 | 2; point: V3; ref: number; surface?: string } {
-  const from = st.headSeen ? st.prevHead : head
-  const seg = vSub(head, from)
-  const span = vLen(seg)
-  const dir = span > 1e-4 ? vScale(seg, 1 / span) : w.fwd
-  let best: { hit: 0 | 1 | 2; point: V3; ref: number; surface?: string } = {
-    hit: 0,
-    point: head,
-    ref: -1,
+/** Advance the tracers without testing — outside the live window the edge is
+ *  still moving, and the next window has to sweep from where it really is. */
+export function trackEdge(st: SwingState, pose: { pos: V3; rot: Q4 }, geom: EdgeGeom): void {
+  const n = geom.edge.length
+  for (let i = 0; i <= n; i++) {
+    const now = vAdd(pose.pos, qRotate(pose.rot, i < n ? geom.edge[i]! : geom.poll))
+    if (!st.prevTracers[i]) st.prevTracers[i] = [now[0], now[1], now[2]]
+    else { st.prevTracers[i]![0] = now[0]; st.prevTracers[i]![1] = now[1]; st.prevTracers[i]![2] = now[2] }
   }
-  /**
-   * SUB-STEPPED, and that is what makes this a swept CAPSULE rather than a big
-   * sphere with a hand-rolled rejection bolted on.
-   *
-   * One query over the whole segment cannot work: `nearby` answers from
-   * COLLIDERS (generously, and correctly — a body's size is its own business),
-   * so a single sphere covering a half-metre of travel also covers everything
-   * beside it, and the obvious fix — reject by distance from the body's CENTRE
-   * to the segment — silently changes the question. Centres are not where
-   * bodies are: measured, it threw away a zombie whose torso the blade passed
-   * straight through, because the torso's centre was 0.67 m from the line while
-   * its surface was 0.2 m inside the blade.
-   *
-   * So the segment is walked in steps no longer than the blade, and each step
-   * asks the collider question directly. Two or three queries on the fastest
-   * tick of the fastest attack; the broadphase is built for this.
-   */
-  const steps = Math.max(1, Math.ceil(span / Math.max(0.05, radius * 0.8)))
-  for (let i = 1; i <= steps; i++) {
-    const at = vAdd(from, vScale(seg, i / steps))
-    for (const n of ctx.nearby(at, radius)) {
-      const id = n.ref.entityId
-      // The wielder's own capsule and doll parts are inside every arc it
-      // swings; `nearby` excludes only the WEAPON's bodies, so this is the
-      // exclusion that stops an axe from cutting the hand holding it.
-      if (id === w.wielder) continue
-      if (st.hits.includes(id)) continue
-      st.hits.push(id)
-      if (n.body.hittable()) {
-        ctx.requestHit(n.ref, {
-          point: at,
-          dir,
-          amount: a.damage,
-          impulse: a.impulse,
-          kind: a.hitKind,
-          source: w.wielder,
-        })
-        // Flesh outranks a surface hit in the record: a swing that catches a
-        // wall and a body should report the body, which is what the feedback
-        // keys on.
-        best = { hit: 2, point: at, ref: id }
-      } else if (best.hit < 2) {
-        if (n.body.isDynamic()) n.body.applyImpulseAt(vScale(dir, a.impulse), at)
-        best = { hit: 1, point: at, ref: id }
-      }
-    }
-  }
-  st.prevHead = head
-  st.headSeen = true
-  return best
+  st.tracersSeen = true
 }
 
 /** The flags word a melee weapon streams each tick — one definition, so two
@@ -631,10 +856,12 @@ export const meleeFlags = (
   guard: boolean,
   down: boolean,
   charge = 0,
+  bash = false,
 ): number =>
   (st.t >= 0 ? MeleeFlags.SWING : 0) |
   (guard ? MeleeFlags.GUARD : 0) |
   (st.t >= 0 && down ? MeleeFlags.DOWN : 0) |
+  (st.t >= 0 && bash ? MeleeFlags.BASH : 0) |
   chargeBits(charge)
 
 /** The clips this kit's weapons swing. Named here rather than reached for by
@@ -698,14 +925,26 @@ export const MELEE_CLIPS = {
 export const MELEE_SWING: MeleeSeg = { clip: CLIPS.swordRegularA!, from: 0, span: 1 }
 
 /**
- * THE ATTACK FROM A BLOCK — the down clip, played as-is.
+ * THE QUICK CUT — the down clip, edge first (ADR 0089).
  *
- * It used to carry a second fully authored strike (opposite `windPull` /
- * `leadPitch`, a DOWN overlay, a chop pose slot) so the pin could fake a
- * wind-up the clip does not have. That is what read as circular and outward.
- * The clip itself is a fall: `SwordRegularARec` p 0.30…0.80 drops 0.97 m
- * from high-centre to low-right and lands near the carry. `blendIn` on the
- * weapon is the honest gap from the guard still to that opening; the clip
- * does the rest.
+ * `SwordRegularARec` p 0.30…0.80 is a fall: 0.97 m from high-centre to
+ * low-right, coming IN 0.27 m as it drops, landing within 0.03 m of the carry
+ * and turning its haft from pointing up to pointing down. It used to be the
+ * attack FROM the block, played poll-first because the roll belonged to the
+ * up-cut. With the roll turned it is the hatchet's quick chop from the carry:
+ * the walk from the hanging carry up to its high opening (`blendIn`) IS the
+ * wind-up, and the fall is the attack.
  */
 export const MELEE_DOWN: MeleeSeg = { clip: CLIPS.swordRegularARec!, from: 0.3, span: 0.5 }
+
+/**
+ * THE BODY UNDER THE OVERHEAD — `TreeChoppingLoop`, whose head path was
+ * rejected (it is an axe buried in a stump) and whose BODY is exactly a
+ * chopper's: spine 57°, legs 29°, closing its own loop. The strike lands at
+ * p 0.15, so the raise before it wraps from 0.80 through 1.0; the segment is
+ * stated past 1 and the sampler wraps. The pin does not walk this — the
+ * overhead's arc is authored — so its buried head costs nothing.
+ */
+export const MELEE_CHOP_BODY: MeleeSeg = { clip: CLIPS.treeChoppingLoop!, from: 0.8, span: 0.4 }
+/** …and the same loop's raised frame, held: the cocked stance's body. */
+export const MELEE_COCKED_P = 0.92

@@ -1,4 +1,4 @@
-import { ANIM_LIGHT, pawnView } from '@schizo/body'
+import { ACTION_BLOCKED, ANIM_LIGHT, pawnView } from '@schizo/body'
 import type { ViewDef } from '@schizo/client/def'
 import { STOCK_MOVES } from '@schizo/client/moves'
 import { AnimAction, FLINCH_OCTANTS, FLINCH_ZONES } from '@schizo/engine'
@@ -6,6 +6,8 @@ import hurtUrl from './hurt.wav?url'
 import equipUrl from './equip.mp3?url'
 import avatarUrl from './body.vrm?url'
 import { ACTION_EQUIP } from './entity'
+import { bakedAction } from '../clips/rig.view'
+import { CLIPS } from '../clips/sample'
 import { pawnPoseClip } from './pose-clips.view'
 
 /**
@@ -63,7 +65,15 @@ export default {
   // The landing rides a baked clip over the procedural absorb — content
   // altitude, so the goldens (which pin `pawnView()`'s own pipeline) never see
   // it, exactly like the zombie's walk. `pose-clips.view.ts` has the argument.
-  rig: { ...base.rig!, moves: STOCK_MOVES, poseClip: pawnPoseClip },
+  rig: {
+    ...base.rig!,
+    moves: STOCK_MOVES,
+    poseClip: pawnPoseClip,
+    // THE BLOCK'S BEAT (ADR 0089): a guarded hit plays the sword set's own
+    // block take — the arm catching it — instead of the body-folding flinch.
+    // Upper body only, under authority, so the stance reads through it.
+    actions: { [ACTION_BLOCKED]: bakedAction(CLIPS.swordBlock!, { duration: 0.35, authority: 0.6, legW: 0 }) },
+  },
   // The VRM, draped over the prim bones — which still pose either way; an
   // avatar only changes what DRAWS. Turning bodies to prims is a render
   // setting (Settings → Graphics → Bodies), not an edit here: this line says

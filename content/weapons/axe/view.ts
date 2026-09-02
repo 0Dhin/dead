@@ -1,7 +1,7 @@
 import { box, cylinder } from '@schizo/engine'
 import type { ViewDef } from '@schizo/client/def'
 import { BLACK_DEEP, STEEL, STEEL_DARK } from '../kit'
-import { ACTION_IMPACT, ACTION_SWING } from './entity'
+import { ACTION_BLUNT, ACTION_HEAVY, ACTION_IMPACT, ACTION_SWING } from './entity'
 import heavyUrl from './heavy.wav?url'
 import hitUrl from './hit.wav?url'
 
@@ -90,10 +90,17 @@ export default {
    * lie a melee weapon tells, and the two ids let the ear tell them apart
    * before the eye has. Synthesized placeholders — an air whoosh, a heavier
    * one, and a wet crack over a low body (see ASSETS.md).
+   *
+   * Four ids since ADR 0089: the heavy's swing is the same whoosh, louder and
+   * steadier, and a BLUNT landing (the poll, the flat, a cut that led with its
+   * back) is the crack with its wet half turned down. Both are placeholders
+   * standing where a real thud and a real chop belong.
    */
   audio: {
     swing: { src: heavyUrl, rateJitter: 0.06, refDistance: 11, volume: 0.65, onAction: ACTION_SWING },
+    heavy: { src: heavyUrl, rateJitter: 0.03, refDistance: 13, volume: 0.85, onAction: ACTION_HEAVY },
     hit: { src: hitUrl, rateJitter: 0.09, refDistance: 14, volume: 0.9, onAction: ACTION_IMPACT },
+    blunt: { src: hitUrl, rateJitter: 0.14, refDistance: 12, volume: 0.6, onAction: ACTION_BLUNT },
   },
   /**
    * What a landed axe blow looks and feels like.

@@ -274,6 +274,23 @@ export interface WielderCtx {
    */
   itemFlags?: number
   /**
+   * WRITTEN BY THE ITEM, read by the wielder after `onUse` returns — the two
+   * things a held weapon may ask of the body holding it (ADR 0089). Both are
+   * requests the wielder's own script applies under its own authority, so
+   * nothing here reaches the sim except through the pawn that owns the body.
+   *
+   * `push`: a one-shot velocity add, m/s, world frame — a melee strike's
+   * step-in. The pawn adds it to this tick's velocity once and its movement
+   * blend settles it, which is a lunge rather than a shove.
+   *
+   * `guard`: 0…1, how much of an incoming FRONTAL hit the held item stops
+   * this tick — a raised block. The pawn's damage path scales what gets
+   * through by `1 − guard` and answers a blocked hit with a flinch on the
+   * guard instead of a stagger.
+   */
+  push?: V3
+  guard?: number
+  /**
    * You are being PUT AWAY this tick — holstered, slung, or stowed by a
    * traversal move that needs the hands.
    *

@@ -28,13 +28,33 @@ export const octantOf = (fwd: number, right: number): number => {
   return right >= 0 ? 3 : 5
 }
 
-export const pawnTakeHit = (ctx: Ctx, hit: HitEvent): void => {
+/**
+ * A held block answers a frontal hit with a flinch on the guard, not a
+ * stagger: the one-shot the pawn's rig plays for it (`content/pawn/view.ts`
+ * dresses it with `SwordBlock`). 33: the pawn's own ids start at 32, past the
+ * reserved flinch block.
+ */
+export const ACTION_BLOCKED = 33
+/** How far off dead-ahead a hit may come from and still meet the guard —
+ *  cos 70°: the front hemisphere less its edges. */
+const GUARD_COS = 0.34
+
+export const pawnTakeHit = (ctx: Ctx, hitIn: HitEvent): void => {
   const st = ctx.state as unknown as PlayerState
   const body = ctx.part('body')
   // Zone first (it scales the damage —): head hits bite, leg hits
   // wing. From-octant + zone also drive the flinch id below.
-  const from = qRotate(qConj(body.rotation()), [-hit.dir[0], -hit.dir[1], -hit.dir[2]])
+  const from = qRotate(qConj(body.rotation()), [-hitIn.dir[0], -hitIn.dir[1], -hitIn.dir[2]])
   const oct = octantOf(-from[2], from[0])
+  // THE BLOCK (ADR 0089): the held item asked the pawn to stop `st.guard` of
+  // a frontal hit this tick (`WielderCtx.guard`). What gets through is scaled,
+  // the physical reaction with it, and the flinch is the guard's own.
+  const fl = Math.sqrt(from[0] * from[0] + from[2] * from[2])
+  const frontal = fl > 1e-6 && -from[2] / fl > GUARD_COS
+  const blocked = st.guard > 0 && frontal
+  const hit: HitEvent = blocked
+    ? { ...hitIn, amount: hitIn.amount * (1 - st.guard), impulse: hitIn.impulse * (1 - st.guard) }
+    : hitIn
   // The struck PART, by geometry (ADR 0069): the bullet segment tested
   // against the posed doll parts. Zone comes from the part when one was
   // crossed; a capsule graze that crossed none falls back to the height
@@ -83,19 +103,22 @@ export const pawnTakeHit = (ctx: Ctx, hit: HitEvent): void => {
   // The flinch: direction + zone ride the one-shot lane inside the
   // action id — every replica poses it identically. (The capsule's rotation
   // IS the look yaw — lockRotations; onTick sets it — so its inverse gave
-  // the body frame above: nose -Z, right hand +X.)
-  ctx.triggerAnim(flinchAction(zone, oct))
+  // the body frame above: nose -Z, right hand +X.) A BLOCKED hit plays the
+  // guard's own beat instead: the arm taking it, not the body folding.
+  ctx.triggerAnim(blocked ? ACTION_BLOCKED : flinchAction(zone, oct))
   // …and the PHYSICAL flinch (schizo ADR 0026 R2): the same impulse lands on the
   // struck doll part and knocks that region's tone down — the rig reads the
-  // action id above for the blend weight, the doll acts the hit out.
+  // action id above for the blend weight, the doll acts the hit out. Scaled
+  // by the block above, so a guarded arm still moves, less.
   dollImpact(ctx, st.doll, zone, oct, hit, st.t, struck?.part)
-  hitStagger(st, hit)
+  if (!blocked) hitStagger(st, hit)
 
   // Stagger: damp ground speed + break the sprint + gate traversal STARTS
   // for a beat (pawn.ts reads the window) — never cancels a move in flight.
+  // A blocked hit does not stagger: that is what the block bought.
   const t = st.t
   const scale = Math.min(2, Math.max(0.6, amount / t.STAGGER_REF_DAMAGE))
-  st.staggerTicks = Math.max(st.staggerTicks, Math.round(t.STAGGER_TICKS * scale))
+  if (!blocked) st.staggerTicks = Math.max(st.staggerTicks, Math.round(t.STAGGER_TICKS * scale))
   // The victim's own view feedback (camera kick) keys off this tick edge.
   st.lastHit = { tick: ctx.tick, octant: oct, zone, amount }
 }

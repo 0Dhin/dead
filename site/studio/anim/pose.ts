@@ -4,14 +4,16 @@ import {
   ARM_TO_WRIST,
   MeleeFlags,
   SHOULDER,
+  chargeOf,
   meleeSlot,
   type MeleeSlot,
   type Strike,
 } from '../../../content/weapons/melee'
 import {
   HEAD_POINT,
-  STRIKE_DOWN,
-  STRIKE_UP,
+  STRIKE_BASH,
+  STRIKE_HEAVY,
+  STRIKE_QUICK,
   axeLocal,
   strikePose,
 } from '../../../content/weapons/axe/entity'
@@ -146,12 +148,13 @@ const MARK_HOVER = 0.055
  *  pose you stand in, then the ones you enter from it. */
 const SLOTS: readonly MeleeSlot[] = ['carry', 'charge', 'guard', 'strike']
 
-/** Which `Strike` a slot swings, for plotting its arc. The down clip is
- *  still a strike slot — there is no chop board. */
-const strikeOfSlot = (k: MeleeSlot, flags = 0): typeof STRIKE_UP | typeof STRIKE_DOWN | null =>
+/** Which `Strike` a slot swings, for plotting its arc — the flags say which
+ *  of the three it is (ADR 0089). */
+const strikeOfSlot = (k: MeleeSlot, flags = 0): Strike | null =>
   k !== 'strike' ? null
-  : (flags & MeleeFlags.DOWN) !== 0 ? STRIKE_DOWN
-  : STRIKE_UP
+  : (flags & MeleeFlags.BASH) !== 0 ? STRIKE_BASH
+  : chargeOf(flags) > 0 ? STRIKE_HEAVY
+  : STRIKE_QUICK
 
 /** How many points the drawn arc is sampled at. One per tick is the honest
  *  number — the sim moves the head once per tick and a smoother line would be
@@ -442,9 +445,9 @@ export function mountPose(
       const a = strikeOfSlot(slot, flags)
       const w = wielder(stage)
       if (!a || !w) return false
-      // The down clip has no wind-up and no overlay — those handles would
-      // dress the opener while you are looking at the fall.
-      if ((id === 'arcWind' || id === 'arcStart') && a === STRIKE_DOWN) return false
+      // An authored arc has no wind-up and no overlay — those handles would
+      // dress the quick cut while you are looking at the overhead.
+      if ((id === 'arcWind' || id === 'arcStart') && a.arc) return false
       const t =
         id === 'arcStart' ? 0
         : id === 'arcEnd' ? a.hitTo
@@ -481,7 +484,7 @@ export function mountPose(
 
   const HANDLES: readonly Target[] = ['weapon', 'elbow', 'arcStart', 'arcWind', 'arcHit', 'arcMid', 'arcEnd', ...BONES]
 
-const overlayOf = (_k: MeleeSlot): OverlayKey[] => AXE_TUNE.overlayUp
+const overlayOf = (_k: MeleeSlot): OverlayKey[] => AXE_TUNE.overlayQuick
 
 const GRIP_WRIST_MAX_DEG = (2.4 * 180) / Math.PI
 const HAND_REST = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2)
@@ -743,12 +746,12 @@ const HAND_REST = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1
       edit().leadSwivel += dx * ROT_PER_PX * 2
     } else if (target === 'arcEnd') {
       // Horizontal drag TURNS the finish about the arm root — that IS
-      // SWING_ACROSS, so write the constant, not a parallel delta.
-      AXE_TUNE.swingAcross = Math.max(0, Math.min(1.4, AXE_TUNE.swingAcross + dx * ROT_PER_PX))
+      // SWING_YAW, so write the constant, not a parallel delta.
+      AXE_TUNE.swingYaw = Math.max(0, Math.min(1, AXE_TUNE.swingYaw + dx * ROT_PER_PX))
     } else if (target === 'arcWind') {
       const a = strikeOfSlot(slot, meleeHeld(getStage())?.animFlags ?? 0)
-      // The down clip has no wind-up — dragging it would re-author the chop.
-      if (a && a !== STRIKE_DOWN) {
+      // An authored arc has no wind-up — its keys are edited in tune.ts.
+      if (a && !a.arc) {
         const d = yawDelta()
         a.windPull[0] += d.x
         a.windPull[1] += d.y
@@ -756,7 +759,7 @@ const HAND_REST = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1
       }
     } else if (target === 'arcHit' || target === 'arcMid' || target === 'arcStart') {
       const a = strikeOfSlot(slot, meleeHeld(getStage())?.animFlags ?? 0)
-      if (a && a !== STRIKE_DOWN) {
+      if (a && !a.arc) {
         const tKey =
           target === 'arcStart' ? 0
           : target === 'arcHit' ? a.hitFrom
@@ -889,7 +892,16 @@ const HAND_REST = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1
       lagPitch: typeof st?.lagPitch === 'number' ? st.lagPitch : 0,
       lagRoll: typeof st?.lagRoll === 'number' ? st.lagRoll : 0,
       readyW: typeof st?.readyW === 'number' ? st.readyW : 0,
-      down: st?.down === true || (flags & MeleeFlags.DOWN) !== 0,
+      kind:
+        st?.kind === 'heavy' || st?.kind === 'bash' || st?.kind === 'quick' ? st.kind
+        : (flags & MeleeFlags.BASH) !== 0 ? 'bash'
+        : chargeOf(flags) > 0 ? 'heavy'
+        : 'quick',
+      // The overhead's aim, as the sim resolved it: the plotted arc is the
+      // one the blade took, not the unaimed one from the bag.
+      warpQ: Array.isArray(st?.warpQ) && st.warpQ.length === 4 ? (st.warpQ as [number, number, number, number]) : undefined,
+      warpDy: typeof st?.warpDy === 'number' ? st.warpDy : 0,
+      warpDz: typeof st?.warpDz === 'number' ? st.warpDz : 0,
     })
     // A hold-drag is still a still: apply the session's dp/dr on top of the
     // live bag. A stroke writes overlay keys instead, which axeLocal already
@@ -1041,13 +1053,14 @@ const HAND_REST = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1
       { label: 'arm', value: armFrac.toFixed(2), warn: armFrac > 0.97 },
       { label: 'off-haft', value: `${handOff.toFixed(3)} m`, warn: handOff > 0.16 },
       { label: 'wrist °', value: wristDeg.toFixed(0), warn: wristDeg > GRIP_WRIST_MAX_DEG - 1 },
-      { label: 'across', value: AXE_TUNE.swingAcross.toFixed(3) },
+      { label: 'yaw', value: AXE_TUNE.swingYaw.toFixed(3) },
       // …and which OTHER poses are carrying edits, so a session that spans
       // several never loses track of what is already in the block.
       { label: 'edited', value: touched.length ? touched.join(' ') : '—' },
     ]
     out.draw(fields)
-    board.refresh(slot, (meleeHeld(stage)?.animFlags ?? 0) & MeleeFlags.DOWN ? true : false)
+    const flagsNow = meleeHeld(stage)?.animFlags ?? 0
+    board.refresh(slot, (flagsNow & MeleeFlags.BASH) !== 0 || chargeOf(flagsNow) > 0)
     // Every marker, every frame: bones move, so a handle that did not follow
     // would point at where the elbow WAS. Re-parented if something took them —
     // a scenario change rebuilds the stage into this same scene, and a marker

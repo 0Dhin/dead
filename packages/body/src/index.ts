@@ -24,6 +24,8 @@ export * from './abilities'
 export * from './muscle'
 export * from './doll'
 export * from './struck'
+// The block's one-shot id (ADR 0089): content dresses it on the pawn's rig.
+export { ACTION_BLOCKED, octantOf } from './damage'
 export * from './drive'
 
 /** The client-side aim/cursor rules for a pawn with this tuning — the cursor

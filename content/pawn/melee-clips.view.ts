@@ -1,10 +1,12 @@
 import type { PoseClipCtx } from '@schizo/client/def'
 import { addClipToRig, applyClipToRig, band, type Angles } from '../clips/rig.view'
 import {
+  MELEE_CHOP_BODY,
   MELEE_CLIPS,
+  MELEE_COCKED_P,
   MELEE_DOWN,
-  MELEE_SWING,
   MeleeFlags,
+  chargeOf,
   meleeSlot,
   type MeleeSlot,
 } from '../weapons/melee'
@@ -89,10 +91,10 @@ const IN_LO = 0.02
 const IN_HI = 0.35
 
 /**
- * How long the swing's body pose plays over, in seconds — the game's timing,
- * matched to the weapon's own tick count (`axe/entity.ts`'s `STRIKE`). The PACE
- * stays here while the SHAPE comes from the kit's `MELEE_SWING`: a second melee
- * weapon would swing the same segment at its own speed, and this is the half
+ * How long a swing's body pose plays over, in seconds — the game's timing,
+ * matched to the weapon's own tick counts (`axe/entity.ts`'s `STRIKE_*`). The
+ * PACE stays here while the SHAPE comes from the kit's segments: a second melee
+ * weapon would swing the same segments at its own speed, and this is the half
  * that is its own.
  *
  * The SHAPE is not copied, and that matters more since an attack became a SLICE
@@ -105,10 +107,13 @@ const IN_HI = 0.35
  * already, from wherever the body actually got to rather than from wherever a
  * second clip assumed it was.
  */
-const SWING_SECONDS = 0.42
-/** Matched to `STRIKE_DOWN.ticks` (26 → 0.43 s). The SHAPE is the kit's
- *  `MELEE_DOWN`; this is the half that is the game's timing. */
-const DOWN_SECONDS = 0.43
+/** Matched to `STRIKE_QUICK.ticks` (26 → 0.43 s). The SHAPE is the kit's
+ *  `MELEE_DOWN` — the same descending cut the pin walks. */
+const QUICK_SECONDS = 0.43
+/** Matched to `STRIKE_HEAVY.ticks` (30 → 0.5 s). The SHAPE is the chop's
+ *  (`MELEE_CHOP_BODY`): the one clip in the set that comes down from overhead,
+ *  under a pin that walks its own authored arc (ADR 0089). */
+const HEAVY_SECONDS = 0.5
 
 /**
  * The swing, over whatever the body is otherwise doing.
@@ -194,17 +199,21 @@ export function applyLeadTrim(t: Angles, c: PoseClipCtx): void {
 export function applySwingClip(t: Angles, c: PoseClipCtx): void {
   const w = c.swing
   if (w <= 0.01) return
+  // THE BASH keeps the guard's body (ADR 0089): a short shove off a braced
+  // stance that the pin carries whole. A swing clip under it would fold the
+  // torso into a stroke that is not happening.
+  if ((c.stance & MeleeFlags.BASH) !== 0) return
   // Clamped rather than wrapped: past its end the swing holds its last frame
   // while the window eases out, which is a body finishing a movement. Wrapping
   // would restart the arc under a weight on its way down — the swing playing
   // twice, faintly, on every attack.
   //
-  // The SPAN is the weapon's, not this file's: the pin walks `from`→`from+span`
-  // over the attack's ticks and the body has to walk the same stretch or the
-  // torso is dressing a frame the blade is not on.
-  const down = (c.stance & MeleeFlags.DOWN) !== 0
-  const seg = down ? MELEE_DOWN : MELEE_SWING
-  const p = seg.from + seg.span * Math.min(1, c.swingT / (down ? DOWN_SECONDS : SWING_SECONDS))
+  // Which body: the HEAVY carries its charge in the flags and gets the chop's;
+  // the QUICK gets the descending cut's — the SAME segment the pin walks, so
+  // the torso is never dressing a frame the blade is not on.
+  const heavy = chargeOf(c.stance) > 0
+  const seg = heavy ? MELEE_CHOP_BODY : MELEE_DOWN
+  const p = seg.from + seg.span * Math.min(1, c.swingT / (heavy ? HEAVY_SECONDS : QUICK_SECONDS))
   // Ramp the authority in over the first sliver of the window so the handover
   // from whatever the body was doing is a blend rather than a cut, then let the
   // weight itself carry the ramp out.
@@ -290,6 +299,19 @@ export function applyCarryStance(t: Angles, c: PoseClipCtx): void {
     spineW: STANCE_SPINE,
     headW: 0,
   })
+  // THE COCKED STANCE (ADR 0089): as the hold charges, the body goes to the
+  // chop's own wind-up frame — weight back, chest turned, off arm out — laid
+  // over the carry. The pin holds the axe up; this is the body under it, and
+  // it fades in across the middle of the charge so a tap never shows it.
+  const charge = chargeOf(c.stance)
+  if (charge > 0) {
+    applyClipToRig(t, MELEE_CHOP_BODY.clip, MELEE_COCKED_P, w * band(charge, 0.1, 0.9), {
+      armW: ARM_AUTHORITY,
+      legW: 0,
+      spineW: SPINE_AUTHORITY,
+      headW: 0,
+    })
+  }
   const lean = STANCE_LEAN * w
   roll(t, 'chest', lean)
   roll(t, 'belly', lean * STANCE_LEAN_BELLY)

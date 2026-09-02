@@ -227,6 +227,10 @@ export interface PlayerState {
   /** Stagger window: ticks left of the hit's speed damp +
    *  traversal-START gate (a move already in flight is never cancelled). */
   staggerTicks: number
+  /** 0..1 — how much of a FRONTAL hit the held item asked to stop this tick
+   *  (`WielderCtx.guard`, ADR 0089). Re-asked every tick by the item; a
+   *  lowered block clears it by not asking. */
+  guard: number
   /** 0..1 — how much a HANGING body is tensing to travel the lip. Eased from
    *  the strafe input; scales the leg tone cap between hanging and shimmying
    *  (`moves/hang.ts`). */
@@ -302,6 +306,7 @@ export const state = (
   jumpBuffer: 0,
   health: base.MAX_HEALTH,
   staggerTicks: 0,
+  guard: 0,
   hangTense: 0,
   hangBrace: 0,
   hangTired: 0,

@@ -11,47 +11,55 @@ import {
   vAdd,
   vLen,
   vSub,
+  type HitEvent,
   type HitInfo,
   type Q4,
   type V3,
   type WielderCtx,
 } from '@schizo/engine'
+import { ACTION_BLOCKED, type PlayerState } from '@schizo/body'
 import { registerAll } from './fixtures'
 import { defs } from '../manifest.sim'
 import { emptyPose, retargetToDoll } from '../../content/clips/retarget'
-import { CLIPS } from '../../content/clips/sample'
 import {
+  EDGE_GATE,
   HAFT_GRIP_ROT,
   MELEE_ROLL,
   MeleeFlags,
+  REACH_MAX,
+  SHOULDER,
   chargeOf,
   clipArc,
   meleeFlags,
+  type Strike,
 } from '../../content/weapons/melee'
 import {
+  ACTION_HEAVY,
   ACTION_IMPACT,
   ACTION_SWING,
-  STRIKE_DOWN,
-  STRIKE_UP,
+  EDGE,
+  HEAD_POINT,
+  STRIKE_BASH,
+  STRIKE_HEAVY,
+  STRIKE_QUICK,
   chargeRestPose,
   strikePose,
 } from '../../content/weapons/axe/entity'
 
 /**
- * THE AXE (docs/melee.md) — the measured floor under the first melee weapon.
+ * THE AXE (docs/melee.md, ADR 0089) — the measured floor under the first
+ * melee weapon.
  *
- * The looking half is the studio, as it is for the guns, and it is not optional.
- * What is pinned here is the half a picture cannot answer: that the thing the
- * damage is computed from and the thing the player sees are the same arc, that
- * a swing cannot hit the same body twice or the hand holding it once, and that
- * a fast edge cannot pass through a body between two ticks.
+ * The looking half is the studio, as it is for the guns, and it is not
+ * optional. What is pinned here is the half a picture cannot answer: that the
+ * thing the damage is computed from and the thing the player sees are the same
+ * arc, that the EDGE leads every cut and the POLL leads the bash, that a swing
+ * cannot hit the same body twice or the hand holding it once, and that the
+ * three verbs — quick cut, aimed overhead, poll bash — are the three the input
+ * grammar promises.
  */
 
 const GRIP: V3 = [0, -0.26, 0]
-const HEAD_POINT: V3 = [0, 0.315, 0]
-/** The doll's right shoulder in the yaw frame (muscle.ts `dollParts`), for the
- *  reach measurements — armR centres at 0.392 with a 0.33 box. */
-const SHOULDER: V3 = [0.26, 0.557, 0]
 
 /** The clip's OWN weapon hand, FK'd down the doll's arm — the thing the pin is
  *  supposed to be following. `retargetToDoll` is the same call `clipArc` makes,
@@ -64,10 +72,23 @@ const handFromClip = (clip: Parameters<typeof clipArc>[0], p: number, upper: num
   return vAdd(vAdd(SHOULDER, qRotate(armQ, [0, -upper, 0])), qRotate(foreQ, [0, -along, 0]))
 }
 
-/** Where the axe HEAD is at p, off the pin — the thing that does the cutting. */
-const headAt = (clip: Parameters<typeof clipArc>[0], p: number): V3 => {
-  const a = clipArc(clip, p, GRIP)
-  return vAdd(a.pos, qRotate(a.rot, HEAD_POINT))
+/** Where the axe HEAD is at tick `t` of a strike, in the yaw frame. */
+const headAt = (a: Strike, t: number, charge = 0): V3 => {
+  const p = strikePose(a, t, charge)
+  return vAdd(p.pos, qRotate(p.rot, HEAD_POINT))
+}
+const palmAt = (a: Strike, t: number, charge = 0): V3 => {
+  const p = strikePose(a, t, charge)
+  return vAdd(p.pos, qRotate(p.rot, GRIP))
+}
+/** How squarely the bit faces the direction the head travelled INTO tick `t`
+ *  — the same dot `sweepEdge` gates a cut on. */
+const edgeLead = (a: Strike, t: number, charge = 0): number => {
+  const p = strikePose(a, t, charge)
+  const n = qRotate(p.rot, EDGE.edgeNormal)
+  const v = vSub(headAt(a, t, charge), headAt(a, t - 1, charge))
+  const l = vLen(v)
+  return l > 1e-5 ? (n[0]! * v[0]! + n[1]! * v[1]! + n[2]! * v[2]!) / l : 1
 }
 
 const setup = async () => {
@@ -81,19 +102,19 @@ const setup = async () => {
   return { world, requests, seq }
 }
 
-/** One driven wield tick — the `shot-feedback.test.ts` harness shape. */
-const drive = (
+/** One driven wield tick — the `shot-feedback.test.ts` harness shape. Returns
+ *  the wielder frame, because the item WRITES to it (`push`, `guard`). */
+const driveCtx = (
   world: SimWorld,
   axeId: number,
   w: Partial<WielderCtx> & { eye: V3; fwd: V3; wielder: number },
   ops?: Parameters<SimWorld['step']>[0],
-): void => {
+): WielderCtx => {
   const axe = world.entities.get(axeId)!
-  axe.def.onUse!(axe.ctx, {
+  const wc: WielderCtx = {
     look: qIdent(),
     // The wielder's REAL body centre. The arc is authored against it, so a
-    // stand-in a third of a metre out swings the axe over everything — and
-    // `PawnTuning.EYE_HEIGHT` (0.76) is the offset, not a guess.
+    // stand-in a third of a metre out swings the axe over everything.
     bodyPos: bodyOf(world, w.wielder).currPos as unknown as V3,
     yaw: qIdent(),
     vel: [0, 0, 0],
@@ -102,28 +123,41 @@ const drive = (
     aim: false,
     drop: false,
     ...w,
-  })
+  }
+  axe.def.onUse!(axe.ctx, wc)
   // Ops ride a DRIVEN tick, never a bare `world.step()`. A wield tick the item
   // does not see reads as a fresh equip (`ctx.tick - lastUseTick > 1`), which
-  // re-arms the draw sweep and swallows the next press — the axe behaving
-  // exactly as the guns do, and a trap for any test that spawns mid-scenario.
+  // re-arms the draw sweep and swallows the next press.
   world.step(ops)
+  return wc
+}
+const drive = (
+  world: SimWorld,
+  axeId: number,
+  w: Partial<WielderCtx> & { eye: V3; fwd: V3; wielder: number },
+  ops?: Parameters<SimWorld['step']>[0],
+): void => {
+  driveCtx(world, axeId, w, ops)
 }
 
-/** Hits the AXE dealt. A live scene has other combatants in it — a zombie that
- *  reaches the pawn swipes back, and its hit lands in the same ledger. */
-const axeHits = (rs: HitInfo[]) => rs.filter((r) => r.kind === 'axe')
+/** Hits the AXE dealt, by kind. A live scene has other combatants in it — a
+ *  zombie that reaches the pawn swipes back, and its hit lands in the same
+ *  ledger. */
+const axeHits = (rs: HitInfo[]) => rs.filter((r) => r.kind === 'axe' || r.kind === 'blunt')
 
 interface AxeStateView {
   t: number
   hits: number[]
+  stop: number
+  kind: 'quick' | 'heavy' | 'bash'
   shotTick: number
   shotHit: number
   shotRef: number
-  /** How far the held attack has raised the arm, and what the running swing
-   *  was released at — see `the charge`. */
   charge: number
   charged: number
+  warpQ: Q4
+  warpDy: number
+  warpDz: number
 }
 const axeState = (world: SimWorld, id: number): AxeStateView =>
   world.entities.get(id)!.state as unknown as AxeStateView
@@ -157,13 +191,10 @@ describe('the axe is a weapon, declared', () => {
      * the axe rather than being cranked onto it, those have to compose back to
      * the forearm — i.e. `foreToWeapon(roll) ⊗ gripRot` must be identity.
      *
-     * It was not. The weapon's orientation was changed to ride the forearm and
-     * `gripRot` was left describing the older convention, and nothing in the
-     * type system or the suite noticed: measured, the conform was asked for a
-     * **133° wrist offset** at the carry, which the cone then clamped into a
-     * visibly wrung hold on every frame including standing still. The socket is
-     * DERIVED from the roll now, and this is the assertion that keeps them one
-     * fact rather than two that agree by luck.
+     * It was not, once: the weapon's orientation was changed to ride the
+     * forearm and `gripRot` was left describing the older convention, and the
+     * conform was asked for a **133° wrist offset**. The socket is DERIVED from
+     * the roll now, and this is the assertion that keeps them one fact.
      */
     const haftRake = 0.22
     const foreToWeapon = qMul(
@@ -178,6 +209,28 @@ describe('the axe is a weapon, declared', () => {
   it('declares the swing window (ADR 0074)', () => {
     expect(defs.axe.wieldable!.swingFlag).toBe(MeleeFlags.SWING)
   })
+
+  it('is three strikes, and they are not the same strike', () => {
+    // The quick and the overhead CUT; the bash is blunt by declaration and —
+    // below — by geometry. Every strike carries a blunt profile, because an
+    // edge that trails its travel is a hammer whatever the table says.
+    expect(STRIKE_QUICK.hitKind).toBe('axe')
+    expect(STRIKE_HEAVY.hitKind).toBe('axe')
+    expect(STRIKE_BASH.hitKind).toBe('blunt')
+    for (const a of [STRIKE_QUICK, STRIKE_HEAVY, STRIKE_BASH]) {
+      expect(a.blunt, 'every strike says what a poll contact is worth').toBeDefined()
+      expect(a.blunt!.damage).toBeLessThanOrEqual(a.damage)
+    }
+    expect(STRIKE_HEAVY.damage, 'the overhead is the heavy').toBeGreaterThan(STRIKE_QUICK.damage * 1.5)
+    // The bash's whole point is the shove: over the pawn's own stagger shelf,
+    // for a strike that barely scratches.
+    expect(STRIKE_BASH.impulse).toBeGreaterThanOrEqual(STRIKE_QUICK.impulse)
+    expect(STRIKE_BASH.damage).toBeLessThan(STRIKE_QUICK.damage / 3)
+    // Authored arcs for the two that leave the clip bank; the quick IS a clip.
+    expect(STRIKE_HEAVY.arc, 'the overhead walks its own keys').toBeDefined()
+    expect(STRIKE_BASH.arc, 'the bash walks its own keys').toBeDefined()
+    expect(STRIKE_QUICK.arc, 'the quick cut is the descending clip').toBeUndefined()
+  })
 })
 
 describe('the arc the damage is computed from IS the arc that is drawn', () => {
@@ -191,134 +244,184 @@ describe('the arc the damage is computed from IS the arc that is drawn', () => {
    * authored to resemble it.
    *
    * So this asserts the property that makes the drift impossible: the grip the
-   * pin computes is the clip's own weapon hand, to within the width of a hand.
+   * pin computes lies in the clip's own DIRECTION from the shoulder, and never
+   * further than the arm goes (`REACH_MAX`) — an IK solver asked for the
+   * impossible does not reach as far as it can, it folds.
    */
   it('pins the grip along the clip\'s own arm, never past what the arm can reach', () => {
     const UPPER = 0.33
     const GRIP_ALONG = 0.29
-    // The pin CLAMPS how far out it will ask (`melee.REACH_MAX`), because an
-    // IK solver asked for the impossible does not reach as far as it can — it
-    // folds. So the invariant is not "the grip is the clip's hand" any more; it
-    // is that the grip lies in the clip's own DIRECTION from the shoulder, and
-    // never further than the arm goes. Direction is the part that carries the
-    // arc's shape; distance is the part the body has to be able to honour.
-    //
-    // The ceiling tracks `REACH_MAX`, which went 0.42 → 0.48 when the weapon
-    // came down to one strike: swept against the drawn hand, 0.48 measured
-    // BETTER than 0.42 (0.063 off the haft against 0.066) while buying 0.06 m
-    // of forward reach, because a single arc no longer has to share a clamp
-    // with two others that peak in different places.
-    for (const clip of [STRIKE_UP.clip]) {
-      for (let i = 0; i <= 20; i++) {
-        const p = i / 20
-        const arc = clipArc(clip, p, GRIP)
-        const palm = vAdd(arc.pos, qRotate(arc.rot, GRIP))
-        const out = vSub(palm, SHOULDER)
-        const reach = vLen(out)
-        expect(reach, `${p}: past the arm`).toBeLessThanOrEqual(0.481)
+    const clip = STRIKE_QUICK.clip
+    for (let i = 0; i <= 20; i++) {
+      const p = STRIKE_QUICK.from + STRIKE_QUICK.span * (i / 20)
+      const arc = clipArc(clip, p, GRIP)
+      const palm = vAdd(arc.pos, qRotate(arc.rot, GRIP))
+      const out = vSub(palm, SHOULDER)
+      const reach = vLen(out)
+      expect(reach, `${p}: past the arm`).toBeLessThanOrEqual(REACH_MAX + 0.001)
 
-        const want = vSub(handFromClip(clip, p, UPPER, GRIP_ALONG), SHOULDER)
-        const wl = vLen(want)
-        const cos =
-          (out[0]! * want[0]! + out[1]! * want[1]! + out[2]! * want[2]!) / (reach * wl)
-        expect(cos, `${p}: the pin left the clip's own arm direction`).toBeGreaterThan(0.995)
+      const want = vSub(handFromClip(clip, p, UPPER, GRIP_ALONG), SHOULDER)
+      const wl = vLen(want)
+      const cos =
+        (out[0]! * want[0]! + out[1]! * want[1]! + out[2]! * want[2]!) / (reach * wl)
+      expect(cos, `${p}: the pin left the clip's own arm direction`).toBeGreaterThan(0.995)
+    }
+  })
+
+  /**
+   * ── THE EDGE LEADS EVERY CUT ─────────────────────────────────────────────
+   *
+   * The requirement this whole pass was for: the BIT is what hits, facing
+   * the way it travels. `sweepEdge` gates a cut on exactly this dot
+   * (`EDGE_GATE`, cos 55°), so a stroke that failed it would not miss — it
+   * would land as a hammer blow. Every live tick of both cuts is asserted, not
+   * the best one: one trailing tick is one hit that reads wrong.
+   */
+  it('leads with the edge through every live tick of the quick cut', () => {
+    for (let t = STRIKE_QUICK.hitFrom; t <= STRIKE_QUICK.hitTo; t++) {
+      expect(edgeLead(STRIKE_QUICK, t), `tick ${t}: the bit is not facing its travel`).toBeGreaterThan(EDGE_GATE)
+    }
+  })
+
+  it('leads with the edge through every live tick of the overhead, charged or not', () => {
+    for (const c of [0.3, 1]) {
+      for (let t = STRIKE_HEAVY.hitFrom; t <= STRIKE_HEAVY.hitTo; t++) {
+        expect(edgeLead(STRIKE_HEAVY, t, c), `tick ${t} at charge ${c}`).toBeGreaterThan(EDGE_GATE)
       }
     }
   })
 
-  it('swings the head out to about a zombie\'s own reach', () => {
-    // A zombie's SWIPE_RANGE is 1.6 m centre-to-centre and its capsule is
-    // r 0.32, so the axe covers a body at roughly 1.4–1.6 m — level with it,
-    // not outside it. The floor here is what stops a refactor quietly
-    // shortening the arc into a weapon you have to be bitten to use.
-    let far = 0
-    for (let i = 0; i <= 40; i++) {
-      const arc = clipArc(STRIKE_UP.clip, i / 40, GRIP)
-      const head = vAdd(arc.pos, qRotate(arc.rot, HEAD_POINT))
-      far = Math.max(far, vLen([head[0]!, 0, head[2]!]))
+  it('leads with the POLL on the bash, so the gate calls it blunt', () => {
+    // The outward half of the live window is the shove; the return travels
+    // into nothing. `DEAD_TAIL` in the axe ends the live window before the
+    // return anyway — this pins the geometry the gate sees.
+    const out = STRIKE_BASH.hitFrom + Math.floor((STRIKE_BASH.hitTo - STRIKE_BASH.hitFrom) * 0.85)
+    for (let t = STRIKE_BASH.hitFrom; t <= out; t++) {
+      expect(edgeLead(STRIKE_BASH, t), `tick ${t}: the bit is leading a bash`).toBeLessThan(EDGE_GATE)
     }
-    expect(far, 'the arc has been shortened').toBeGreaterThan(1.0)
+    // …and it is a thrust: the fist goes forward of the guard and comes back.
+    const thrust = palmAt(STRIKE_BASH, Math.round(STRIKE_BASH.ticks * 0.4))[2]! - palmAt(STRIKE_BASH, 0)[2]!
+    expect(-thrust, 'the bash does not go forward').toBeGreaterThan(0.1)
+    expect(vLen(vSub(palmAt(STRIKE_BASH, STRIKE_BASH.ticks), palmAt(STRIKE_BASH, 0))), 'the bash ends on the guard').toBeLessThan(0.01)
   })
 
   /**
-   * ── THE EDGE REACHES IN FRONT OF THE PLAYER WHILE IT IS LIVE ──────────
+   * ── EVERY CUT DESCENDS ───────────────────────────────────────────────────
    *
-   * The assertion this suite was missing, and the one whose absence shipped a
-   * follow-up that could not reach anything. Every other measurement here is
-   * about the arc's SHAPE — that the pin follows the clip, that the head moves
-   * fast enough to need a sweep, that the reach is not silently shortened —
-   * and all of them passed while the live window sat 0.32 m in front of a body
-   * whose target stands at 1.4 m, sweeping sideways.
-   *
-   * The FURTHEST tick is what is asserted, not every tick, and the difference
-   * matters: this is a cleave that arrives from the wielder's right, so its
-   * opening ticks are legitimately outboard and only its later ones are out in
-   * front. What must never happen again is a window whose furthest reach is
-   * still beside the body — the shipped follow-up peaked at 0.47 m.
-   *
-   * The bar comes from the geometry rather than from taste: `EDGE_RADIUS` is
-   * 0.3 and a normal zombie's capsule is r 0.32, so a head `d` metres in front
-   * reaches a target centre at `d + 0.62`. At 0.65 that is 1.27 m — inside a
-   * zombie's own 1.6 m swipe, but close enough that one step covers it.
+   * One head, one bit, one roll: a stroke that came UP would lead with the
+   * poll. So both cuts fall, and they fall from a height that matters — the
+   * quick cut's window opens at the neck and closes below the hip, which is
+   * what makes a head hit a matter of timing rather than luck.
    */
+  it('the quick cut opens at the neck and falls past the hip', () => {
+    const open = headAt(STRIKE_QUICK, STRIKE_QUICK.hitFrom)
+    const close = headAt(STRIKE_QUICK, STRIKE_QUICK.hitTo)
+    expect(open[1]!, 'the window should open near shoulder height').toBeGreaterThan(SHOULDER[1]! - 0.15)
+    expect(close[1]!, 'and close below the hip').toBeLessThan(0)
+    expect(open[1]! - close[1]!, 'a cut, not a poke').toBeGreaterThan(0.5)
+  })
+
+  it('the overhead goes over the top and lands at head height, out in front', () => {
+    let peak = -Infinity
+    for (let t = 0; t <= STRIKE_HEAVY.ticks; t++) peak = Math.max(peak, headAt(STRIKE_HEAVY, t, 1)[1]!)
+    expect(peak, 'the head should clear the wielder\'s own head').toBeGreaterThan(SHOULDER[1]! + 0.6)
+    // The strike key: haft out, edge down, the head at a standing target's
+    // neck and nearly a metre out. The aim moves it from here by ±0.25.
+    const strike = headAt(STRIKE_HEAVY, Math.round(STRIKE_HEAVY.ticks * 0.5), 1)
+    expect(-strike[2]!, 'the strike key is not out in front').toBeGreaterThan(0.85)
+    expect(Math.abs(strike[1]! - 0.5), 'the strike key is not at head height').toBeLessThan(0.15)
+    expect(headAt(STRIKE_HEAVY, STRIKE_HEAVY.hitTo, 1)[1]!, 'and it follows through low').toBeLessThan(0)
+  })
+
   it('reaches in FRONT of the wielder while the edge is live', () => {
-    let far = -Infinity
-    let farAt = -1
-    for (let t = STRIKE_UP.hitFrom; t <= STRIKE_UP.hitTo; t++) {
-      // `strikePose`, not `clipArc` — the pin turns the arc into the blow and
-      // draws it back before, and a test that measured the raw clip would be
-      // measuring something the player never sees.
-      const arc = strikePose(STRIKE_UP, t)
-      const head = vAdd(arc.pos, qRotate(arc.rot, HEAD_POINT))
-      // −Z is the wielder's facing; the pin is stated in that frame.
-      if (-head[2]! > far) { far = -head[2]!; farAt = t }
+    // The bar comes from the geometry: the tracer ball is 0.13 and a normal
+    // zombie's capsule is r 0.32, so a head `d` metres in front reaches a
+    // target centre at `d + 0.45`. At 0.65 that is 1.1 m — inside a zombie's
+    // own 1.6 m swipe, but close enough that one step covers it.
+    for (const [name, a, c] of [['quick', STRIKE_QUICK, 0], ['overhead', STRIKE_HEAVY, 1]] as const) {
+      let far = -Infinity
+      for (let t = a.hitFrom; t <= a.hitTo; t++) far = Math.max(far, -headAt(a, t, c)[2]!)
+      expect(far, `the ${name}'s edge never gets far enough forward`).toBeGreaterThan(0.65)
     }
-    expect(far, `the edge never gets past ${far.toFixed(2)} m forward (best at tick ${farAt})`)
-      .toBeGreaterThan(0.65)
   })
 
-  it('opens the swing from the pose it rests in', () => {
-    /**
-     * The property the whole simplification rests on, and the one that would rot
-     * silently: the carry is not authored, it is `clipArc` of the strike's own
-     * first frame. Move the strike to a clip whose p 0 is not a rest pose and
-     * the axe teleports every time the player attacks — while every position
-     * assertion above still passes, because each frame is individually correct.
-     *
-     * `SwordIdle` is the set's own standing pose, so agreeing with it to within
-     * a hand's width is what "this frame is a carry" means.
-     */
-    const at = (clip: typeof STRIKE_UP.clip, p: number): V3 => {
-      const a = clipArc(clip, p, GRIP)
-      return vAdd(a.pos, qRotate(a.rot, HEAD_POINT))
-    }
-    expect(
-      vLen(vSub(at(STRIKE_UP.clip, STRIKE_UP.from), at(CLIPS.swordIdle!, 0))),
-      'the strike no longer opens from the set\'s own carry',
-    ).toBeLessThan(0.1)
-  })
-
-  it('moves the edge fast enough that a point test would tunnel', () => {
-    // The measured justification for sweeping a segment (docs/melee.md §5). If
-    // this ever stops being true the sweep is free to become a point test —
-    // and if it silently stops being true, the sweep stops mattering and
-    // nobody notices until hits start passing through bodies.
+  it('moves the edge further than the tracer ball in one tick, so a point test would tunnel', () => {
+    // The measured justification for sweeping the tracers (docs/melee.md §5).
+    // The overhead is the fast one: if it ever stops being true the sweep is
+    // free to become a point test — and if it silently stops being true, the
+    // sweep stops mattering and nobody notices until hits pass through bodies.
     let step = 0
-    const N = STRIKE_UP.ticks
-    let prev = headAt(STRIKE_UP.clip, STRIKE_UP.from)
-    for (let i = 1; i <= N; i++) {
-      const cur = headAt(STRIKE_UP.clip, STRIKE_UP.from + STRIKE_UP.span * (i / N))
-      step = Math.max(step, vLen(vSub(cur, prev)))
-      prev = cur
+    for (let t = STRIKE_HEAVY.hitFrom; t <= STRIKE_HEAVY.hitTo; t++) {
+      step = Math.max(step, vLen(vSub(headAt(STRIKE_HEAVY, t, 1), headAt(STRIKE_HEAVY, t - 1, 1))))
     }
-    expect(step, 'head travel in one tick, against a ~0.3 m body radius').toBeGreaterThan(0.25)
+    expect(step, 'head travel in one tick, against the tracer ball').toBeGreaterThan(EDGE.radius)
+  })
+
+  it('never asks the arm for more than it has, on any strike', () => {
+    for (const [name, a, c, slack] of [['quick', STRIKE_QUICK, 0, 0], ['overhead', STRIKE_HEAVY, 1, 0], ['bash', STRIKE_BASH, 0, 0.08]] as const) {
+      for (let t = 0; t <= a.ticks; t++) {
+        expect(vLen(vSub(palmAt(a, t, c), SHOULDER)), `${name} tick ${t}`).toBeLessThanOrEqual(REACH_MAX + slack + 0.001)
+      }
+    }
   })
 })
 
 /**
- * A TAP is press-then-RELEASE, because the release is what swings now: the
- * button is a charge, and holding it raises the arm instead of repeating.
- * One tick of hold is 1/34 of a lift, so a tap is still the opener it was.
+ * ── THE COCKED STANCE ────────────────────────────────────────────────────
+ *
+ * Hold to raise: the fist goes from the hip to above and behind the shoulder,
+ * AROUND the arm root rather than through it, and the overhead opens on
+ * exactly the still it arrives at.
+ */
+describe('the charge', () => {
+  it('raises the head above and behind the shoulder, reach falling all the way', () => {
+    const reachOf = (c: number): number =>
+      vLen(vSub(vAdd(chargeRestPose(c).pos, qRotate(chargeRestPose(c).rot, GRIP)), SHOULDER))
+    let last = Infinity
+    for (let i = 0; i <= 8; i++) {
+      const r = reachOf(i / 8)
+      // Non-increasing: a raise that dipped through the shoulder is an IK
+      // solve folding the arm into the chest — measured, and fixed, once.
+      expect(r, `step ${i} reaches further than step ${i - 1}`).toBeLessThanOrEqual(last + 1e-6)
+      expect(r, `step ${i} is inside the shoulder`).toBeGreaterThan(0.2)
+      last = r
+    }
+    const top = chargeRestPose(1)
+    const head = vAdd(top.pos, qRotate(top.rot, HEAD_POINT))
+    expect(head[1]!, 'the head should be well above the shoulder').toBeGreaterThan(SHOULDER[1]! + 0.4)
+    expect(head[2]!, 'and behind it').toBeGreaterThan(0)
+    // A bent, loaded arm — not a signpost.
+    expect(reachOf(1), 'a raised arm is a loaded one').toBeLessThan(reachOf(0) - 0.15)
+  })
+
+  it('the overhead opens on the cocked still', () => {
+    const still = chargeRestPose(1)
+    const open = strikePose(STRIKE_HEAVY, 0, 1)
+    expect(vLen(vSub(open.pos, still.pos)), 'the release would jump').toBeLessThan(0.02)
+  })
+
+  it('survives the wire, which is a byte', () => {
+    // Three bits of the weapon's own `animFlags`, alongside the window bits —
+    // so a replica raises its arm to the height the holder actually held.
+    for (const c of [0, 0.25, 0.5, 1]) {
+      const packed = meleeFlags({ t: -1 } as never, false, false, c)
+      expect(packed & 0xff, 'must fit the u8 the state packet writes').toBe(packed)
+      expect(Math.abs(chargeOf(packed) - c), `charge ${c} round-trips`).toBeLessThanOrEqual(0.5 / 7)
+    }
+    // …and it must not collide with the window bits it shares the byte with.
+    const both = meleeFlags({ t: 0 } as never, true, true, 1, true)
+    expect(both & 0xff).toBe(both)
+    expect(both & MeleeFlags.SWING).toBeTruthy()
+    expect(both & MeleeFlags.GUARD).toBeTruthy()
+    expect(both & MeleeFlags.DOWN).toBeTruthy()
+    expect(both & MeleeFlags.BASH).toBeTruthy()
+    expect(chargeOf(both)).toBe(1)
+  })
+})
+
+/**
+ * A TAP is press-then-RELEASE, because the release is what swings: the button
+ * is a charge, and holding it raises the arm instead of repeating.
  */
 const tap = (
   world: Parameters<typeof drive>[0],
@@ -329,7 +432,7 @@ const tap = (
   drive(world, axe, { ...inp, use: false } as never)
 }
 
-describe('the swing', () => {
+describe('the input grammar', () => {
   const eye: V3 = [0, 1.76, 0]
   const fwd: V3 = [0, 0, -1]
 
@@ -344,51 +447,65 @@ describe('the swing', () => {
     return { ...s, wielder, axe }
   }
 
-  it('a TAP is one swing and it ends', async () => {
+  it('a TAP is the quick cut, and it ends', async () => {
     const { world, axe, wielder } = await armed()
+    const ent = world.entities.get(axe)!
     tap(world, axe, { eye, fwd, wielder })
-    expect(axeState(world, axe).t, 'the release opens the swing').toBe(0)
-    // Released immediately: the chain window never sees the button, so the
-    // recovery commits and nothing follows.
+    const s = axeState(world, axe)
+    expect(s.t, 'the release opens the swing').toBe(0)
+    expect(s.kind).toBe('quick')
+    expect(s.charged, 'a tap spends nothing').toBe(0)
+    expect(ent.animFlags & MeleeFlags.SWING, 'swinging').toBeTruthy()
+    expect(ent.animFlags & MeleeFlags.DOWN, 'the quick cut streams the DOWN bit').toBeTruthy()
+    expect(ent.animFlags & MeleeFlags.BASH).toBe(0)
+    expect(chargeOf(ent.animFlags)).toBe(0)
     for (let t = 0; t < 60; t++) drive(world, axe, { eye, fwd, wielder })
     expect(axeState(world, axe).t, 'the swing should be over').toBe(-1)
+    expect(ent.animFlags & MeleeFlags.SWING, 'at rest, no window').toBe(0)
   })
 
   /**
-   * ── HOLDING RAISES THE ARM; RELEASING SWINGS FROM WHERE IT GOT TO ──────
+   * ── HOLDING RAISES THE ARM; RELEASING SWINGS THE OVERHEAD ───────────────
    *
-   * This replaced an auto-repeat, and the two genuinely cannot coexist: a hold
-   * that re-fires can never also be a hold that loads, because the first repeat
-   * spends the charge the player is still building.
-   *
-   * What the repeat existed for is still handled. The bug it fixed was that
-   * opening used to be edge-triggered ONLY, so a panicking player holding the
-   * button got one swing and then a walk with a still axe. A held button now
-   * visibly does something for every tick it is held, and the release always
-   * spends it.
+   * A hold that re-fires can never also be a hold that loads, because the
+   * first repeat spends the charge the player is still building. A held
+   * button visibly does something for every tick it is held, and the release
+   * always spends it.
    */
-  it('a HELD button raises the arm, and the release swings from there', async () => {
+  it('a HELD button cocks the axe, and the release is the aimed overhead', async () => {
     const { world, axe, wielder } = await armed()
+    const ent = world.entities.get(axe)!
     for (let t = 0; t < 40; t++) drive(world, axe, { eye, fwd, wielder, use: true })
     const held = axeState(world, axe)
     expect(held.charge, 'holding should charge to full').toBe(1)
     expect(held.t, 'and must NOT have swung on its own').toBe(-1)
+    expect(chargeOf(ent.animFlags), 'the stance streams the charge').toBe(1)
 
-    drive(world, axe, { eye, fwd, wielder })
+    const wc = driveCtx(world, axe, { eye, fwd, wielder })
     const swinging = axeState(world, axe)
     expect(swinging.t, 'the release opens the swing').toBe(0)
+    expect(swinging.kind).toBe('heavy')
     expect(swinging.charged, 'and it carries the charge it was released at').toBe(1)
     expect(swinging.charge, 'while the builder resets, so the next hold starts clean').toBe(0)
+    expect(chargeOf(ent.animFlags), 'the running overhead streams its charge').toBe(1)
+    expect(ent.animFlags & MeleeFlags.DOWN, 'the overhead is not the quick cut').toBe(0)
+    // THE STEP-IN: the item asks the pawn for a lunge, forward, once.
+    expect(wc.push, 'the overhead asks for a step-in').toBeDefined()
+    expect(-wc.push![2]!, 'forward').toBeGreaterThan(1)
+    expect(driveCtx(world, axe, { eye, fwd, wielder }).push, 'and only on the release tick').toBeUndefined()
   })
 
-  /** A quick tap spends almost nothing, which is what keeps the opener quick. */
-  it('a tap is very nearly an uncharged swing', async () => {
+  it('a hold that changes its mind below the commit point is the quick cut', async () => {
     const { world, axe, wielder } = await armed()
-    tap(world, axe, { eye, fwd, wielder })
-    expect(axeState(world, axe).charged).toBeLessThan(0.05)
+    for (let t = 0; t < 5; t++) drive(world, axe, { eye, fwd, wielder, use: true })
+    expect(axeState(world, axe).charge).toBeGreaterThan(0)
+    expect(axeState(world, axe).charge).toBeLessThan(0.3)
+    drive(world, axe, { eye, fwd, wielder })
+    expect(axeState(world, axe).kind).toBe('quick')
+    expect(axeState(world, axe).t).toBe(0)
   })
 
-  it('announces the swing and the hit on different ids', async () => {
+  it('announces the cuts and the hit on different ids', async () => {
     const { world, axe, wielder } = await armed()
     const ent = world.entities.get(axe)!
     const seen = new Set<number>()
@@ -402,36 +519,38 @@ describe('the swing', () => {
         seen.add(ent.animAction)
       }
     }
-    // The swing sound and the HIT sound are different ids on purpose: a whiff
-    // that sounds like a kill is the worst lie a melee weapon tells.
-    expect(seen.has(ACTION_SWING), 'the swing announces').toBe(true)
-    expect(ACTION_SWING).not.toBe(ACTION_IMPACT)
-  })
-
-  it('streams the swing window on its own flags', async () => {
-    const { world, axe, wielder } = await armed()
-    const ent = world.entities.get(axe)!
-    expect(ent.animFlags & MeleeFlags.SWING, 'at rest, no window').toBe(0)
-    tap(world, axe, { eye, fwd, wielder })
-    expect(ent.animFlags & MeleeFlags.SWING, 'swinging').toBeTruthy()
+    expect(seen.has(ACTION_SWING), 'the quick cut announces').toBe(true)
+    // A whiff that sounds like a kill is the worst lie a melee weapon tells.
+    expect(new Set([ACTION_SWING, ACTION_HEAVY, ACTION_IMPACT]).size).toBe(3)
+    expect(STRIKE_QUICK.action).toBe(ACTION_SWING)
+    expect(STRIKE_HEAVY.action).toBe(ACTION_HEAVY)
   })
 
   /**
-   * RMB raises the block; LMB from it plays the down clip. Not the old
-   * catch-in-guard combo — the down attack is a tap off a still.
+   * RMB raises the block; LMB from it is the poll bash. The block is a
+   * REQUEST to the pawn (`WielderCtx.guard`) — the damage path honours it.
    */
-  it('raises a guard on RMB and attacks down from it', async () => {
+  it('raises a guard on RMB, asks the pawn to block, and bashes from it', async () => {
     const { world, axe, wielder } = await armed()
     const ent = world.entities.get(axe)!
-    tap(world, axe, { eye, fwd, wielder })
-    expect(ent.animFlags & MeleeFlags.DOWN, 'a swing from the carry is the opener').toBe(0)
-    for (let t = 0; t < 80; t++) drive(world, axe, { eye, fwd, wielder })
-
-    for (let t = 0; t < 30; t++) drive(world, axe, { eye, fwd, wielder, aim: true })
+    let wc = driveCtx(world, axe, { eye, fwd, wielder })
+    expect(wc.guard, 'no block at the carry').toBeUndefined()
+    for (let t = 0; t < 30; t++) wc = driveCtx(world, axe, { eye, fwd, wielder, aim: true })
     expect(ent.animFlags & MeleeFlags.GUARD, 'RMB should raise the guard').toBeTruthy()
+    expect(wc.guard, 'a raised guard asks the pawn to stop most of a frontal hit').toBeGreaterThan(0.5)
+    expect(wc.guard!).toBeLessThan(1)
+
     tap(world, axe, { eye, fwd, wielder, aim: true })
-    expect(ent.animFlags & MeleeFlags.DOWN, 'a swing from the guard is the down clip').toBeTruthy()
+    const s = axeState(world, axe)
+    expect(s.kind, 'LMB from the block is the bash').toBe('bash')
+    expect(ent.animFlags & MeleeFlags.BASH, 'and it streams as one').toBeTruthy()
     expect(ent.animFlags & MeleeFlags.SWING, 'and it is a swing').toBeTruthy()
+    expect(ent.animFlags & MeleeFlags.DOWN).toBe(0)
+    // The block drops for the length of the swing: the arm is busy.
+    expect(driveCtx(world, axe, { eye, fwd, wielder, aim: true }).guard).toBeUndefined()
+    for (let t = 0; t < 40; t++) wc = driveCtx(world, axe, { eye, fwd, wielder, aim: true })
+    expect(axeState(world, axe).t, 'the bash is short').toBe(-1)
+    expect(wc.guard, 'and the block is back when it ends').toBeGreaterThan(0.5)
   })
 
   it('lets the guard rise WHILE a swing is still running', async () => {
@@ -449,228 +568,212 @@ describe('the swing', () => {
       'a held RMB during a blow should arm the rest pose so the block is waiting when it ends',
     ).toBe(true)
   })
-
-  it('the attack from the block is the down clip, not a second authored strike', () => {
-    expect(STRIKE_DOWN.windPull).toEqual([0, 0, 0])
-    expect(STRIKE_DOWN.leadPitch).toBeUndefined()
-    expect(STRIKE_DOWN.damage).toBe(STRIKE_UP.damage)
-    expect(STRIKE_DOWN.impulse).toBe(STRIKE_UP.impulse)
-    expect(STRIKE_DOWN.action).toBe(ACTION_SWING)
-    expect(STRIKE_DOWN.hitKind).toBe('axe')
-  })
-
-})
-
-/**
- * ── THE CHARGE FANS THE ARC FROM A COMMON FINISH ───────────────────────────
- *
- * The mechanic in one picture: hold to raise the arm, release to swing from
- * whatever height it reached. What makes it AIM rather than just look different
- * is that the finish is pinned — the arcs fan open from one end point, so the
- * charge chooses the LINE the edge travels and therefore what it passes
- * through, instead of sliding the whole stroke upward until it sails over
- * everything.
- */
-describe('the charge', () => {
-  const headAt = (t: number, charge: number): V3 => {
-    const p = strikePose(STRIKE_UP, t, charge)
-    return vAdd(p.pos, qRotate(p.rot, HEAD_POINT))
-  }
-
-  it('fans the OPENING and pins the FINISH', () => {
-    const finish = headAt(STRIKE_UP.hitTo, 0)
-    for (const c of [0.25, 0.5, 1]) {
-      const open = headAt(STRIKE_UP.hitFrom, c)
-      const end = headAt(STRIKE_UP.hitTo, c)
-      // Every charge lands in the same place, within a millimetre.
-      expect(vLen(vSub(end, finish)), `charge ${c} must finish where the opener does`).toBeLessThan(0.001)
-      // …and opens somewhere else, monotonically higher the longer it was held.
-      expect(open[1]!, `charge ${c} must open higher than the tap`).toBeGreaterThan(
-        headAt(STRIKE_UP.hitFrom, 0)[1]!,
-      )
-    }
-  })
-
-  it('rises monotonically with the hold, so the height is aimable', () => {
-    // The property that makes it a CONTROL rather than a flourish: more hold is
-    // always more height, at every step of the three-bit grid.
-    let last = -Infinity
-    for (let i = 0; i <= 7; i++) {
-      const y = headAt(STRIKE_UP.hitFrom, i / 7)[1]!
-      expect(y, `step ${i} must open above step ${i - 1}`).toBeGreaterThan(last)
-      last = y
-    }
-  })
-
-  it('goes ACROSS rather than up, at every charge', () => {
-    const rise = (c: number): number => headAt(STRIKE_UP.hitTo, c)[1]! - headAt(STRIKE_UP.hitFrom, c)[1]!
-    const across = (c: number): number =>
-      Math.abs(headAt(STRIKE_UP.hitTo, c)[0]! - headAt(STRIKE_UP.hitFrom, c)[0]!)
-    // WIDTH BEATS HEIGHT — `SWING_ACROSS` tilts the whole stroke so it crosses
-    // the body instead of climbing it. Even the TAP now travels further sideways
-    // than up (1.11 m across against 0.35 up); before the tilt it climbed 0.77
-    // and finished half a metre over the shoulder, which is a blow passing
-    // through where a head was rather than across it.
-    expect(across(0), 'even a tap crosses further than it climbs').toBeGreaterThan(rise(0) * 2)
-    expect(rise(1), 'and a full charge is flatter still').toBeLessThan(rise(0))
-    // …and the finish is a little over the shoulder, not over the head.
-    // SHOULDER sits at y 0.557; the stroke lands 0.14 m above it.
-    expect(headAt(STRIKE_UP.hitTo, 0)[1]!, 'the finish is shoulder height, not overhead')
-      .toBeLessThan(SHOULDER[1]! + 0.25)
-    expect(headAt(STRIKE_UP.hitFrom, 1)[1]!, 'a full charge still opens far higher').toBeGreaterThan(
-      headAt(STRIKE_UP.hitFrom, 0)[1]! + 0.2,
-    )
-  })
-
-  /**
-   * The reason the lift is a turn about `SHOULDER` and not about anything else.
-   * About the arm root the shoulder→grip distance cannot change, so raising the
-   * arm asks the IK for exactly the reach it already had — which is what keeps
-   * the drawn hand on the haft. About the centreline it would not, and this
-   * file has already paid for that mistake once (see `SWING_YAW`).
-   */
-  it('barely changes what the arm is asked to reach', () => {
-    const reachAt = (t: number, c: number): number => {
-      const p = strikePose(STRIKE_UP, t, c)
-      return vLen(vSub(vAdd(p.pos, qRotate(p.rot, GRIP)), SHOULDER))
-    }
-    for (let t = 0; t <= STRIKE_UP.hitTo; t++)
-      for (const c of [0.25, 0.5, 1])
-        // 0.02 and not zero, because the COCK is a translation and translations
-        // do not preserve a radius the way the raise's rotation does. It is
-        // deliberately tiny (`CHARGE_COCK` is 0.12 m long, and only past the
-        // knee): measured worst case 0.023 m, against an arm of 0.58.
-        expect(Math.abs(reachAt(t, c) - reachAt(t, 0)), `tick ${t}, charge ${c}`).toBeLessThan(0.03)
-  })
-
-  it('bends the elbow as the arm comes up', () => {
-    // A straight arm at shoulder height reads as a signpost. Asking for less
-    // reach is the whole mechanism — the rig IKs to the pin, so a shorter ask
-    // folds the elbow.
-    const held = (c: number): number =>
-      vLen(vSub(vAdd(chargeRestPose(c).pos, qRotate(chargeRestPose(c).rot, GRIP)), SHOULDER))
-    expect(held(1), 'a raised arm is a loaded one').toBeLessThan(held(0) - 0.05)
-  })
-
-  it('survives the wire, which is a byte', () => {
-    // Three bits of the weapon's own `animFlags`, alongside the window bits —
-    // so a replica raises its arm to the height the holder actually held.
-    for (const c of [0, 0.25, 0.5, 1]) {
-      const packed = meleeFlags({ t: -1 } as never, false, false, c)
-      expect(packed & 0xff, 'must fit the u8 the state packet writes').toBe(packed)
-      // Within half a step of the three-bit grid, which is what quantising is.
-      expect(Math.abs(chargeOf(packed) - c), `charge ${c} round-trips`).toBeLessThanOrEqual(0.5 / 7)
-    }
-    // …and it must not collide with the window bits it shares the byte with.
-    const both = meleeFlags({ t: 0 } as never, true, true, 1)
-    expect(both & MeleeFlags.SWING).toBeTruthy()
-    expect(both & MeleeFlags.GUARD).toBeTruthy()
-    expect(both & MeleeFlags.DOWN).toBeTruthy()
-    expect(chargeOf(both)).toBe(1)
-  })
 })
 
 describe('the strike', () => {
   const eye: V3 = [0, 1.76, 0]
   const fwd: V3 = [0, 0, -1]
 
+  const armedWith = async (spawnTarget?: (seq: LocalSequencer, at: V3) => void) => {
+    const s = await setup()
+    const wielder = s.seq.spawn('pawn', [0, 1, 0], qIdent(), 0)
+    const axe = s.seq.spawn('axe', [0, 1, 0], qIdent(), 0)
+    s.world.step(s.seq.drain())
+    for (let t = 0; t < 30; t++) s.world.step()
+    for (let t = 0; t < 25; t++) drive(s.world, axe, { eye, fwd, wielder })
+    if (spawnTarget) {
+      spawnTarget(s.seq, bodyOf(s.world, wielder).currPos as unknown as V3)
+      drive(s.world, axe, { eye, fwd, wielder }, s.seq.drain())
+    }
+    s.requests.length = 0
+    return { ...s, wielder, axe }
+  }
+
   it('cuts what stands where the edge passes — once per swing, never the wielder', async () => {
-    const { world, requests, seq } = await setup()
     // A REAL pawn wields it: a pawn brings a capsule and thirteen doll parts,
     // every one of them inside the arc, so "never the hand holding it" is a
-    // claim with something to fail against.
-    const wielder = seq.spawn('pawn', [0, 1, 0], qIdent(), 0)
-    const axe = seq.spawn('axe', [0, 1, 0], qIdent(), 0)
-    world.step(seq.drain())
-    for (let t = 0; t < 30; t++) world.step()
-    for (let t = 0; t < 25; t++) drive(world, axe, { eye, fwd, wielder })
-
-    // The target goes exactly where the OPENER's edge passes, computed from the
-    // arc itself rather than guessed. A crate rather than a zombie on purpose:
-    // this test is about the SWEEP, and a zombie walks, hibernates its doll and
-    // demotes itself out of the broadphase when no pawn is near — three moving
-    // parts that turn a geometry test into a scenario test. The zombie's own
-    // damage is asserted below, where the scenario IS the point.
-    const arc = clipArc(STRIKE_UP.clip, STRIKE_UP.from + STRIKE_UP.span * (STRIKE_UP.hitFrom + 2) / STRIKE_UP.ticks, GRIP)
-    const edge = vAdd(arc.pos, qRotate(arc.rot, HEAD_POINT))
-    const at = bodyOf(world, wielder).currPos
-    seq.spawn('crate', [at[0]! + edge[0]!, at[1]! + edge[1]!, at[2]! + edge[2]!], qIdent(), 0)
-    drive(world, axe, { eye, fwd, wielder }, seq.drain())
-    requests.length = 0
-
+    // claim with something to fail against. A crate rather than a zombie on
+    // purpose: this test is about the SWEEP, and a zombie walks, hibernates
+    // its doll and demotes itself out of the broadphase when no pawn is near.
+    const { world, axe, wielder } = await armedWith((seq, at) => {
+      const edge = headAt(STRIKE_QUICK, STRIKE_QUICK.hitFrom + 3)
+      seq.spawn('crate', [at[0]! + edge[0]!, at[1]! + edge[1]!, at[2]! + edge[2]!], qIdent(), 0)
+    })
     tap(world, axe, { eye, fwd, wielder })
     let hits = 0
     for (let t = 0; t < 50; t++) {
-      const before = axeState(world, axe).hits.length
       drive(world, axe, { eye, fwd, wielder })
       hits = Math.max(hits, axeState(world, axe).hits.length)
-      void before
     }
-
     const st = axeState(world, axe)
     expect(hits, 'the swing should connect').toBeGreaterThan(0)
     // A crate is not `hittable()`, so it takes the impulse directly and the
     // record reads SURFACE rather than flesh — the same routing split
-    // `kit.fireShot` makes, and the reason the axe does not have to know what
-    // it hit in order to hit it.
+    // `kit.fireShot` makes.
     expect(st.shotHit, 'a prop is a surface hit').toBe(1)
     expect(st.shotTick).toBeGreaterThan(0)
-    // The wielder's own capsule and doll parts sit inside every arc it swings;
-    // `nearby` excludes only the WEAPON's bodies.
     expect(st.hits, 'never the hand holding it').not.toContain(wielder)
-    // ONE hit per body per swing, however many ticks the window stays open — a
-    // seven-tick window that hit every tick would do seven times the damage the
-    // table says.
+    // ONE hit per body per swing, however many ticks the window stays open.
     expect(new Set(st.hits).size).toBe(st.hits.length)
-    // …and the CONNECT announced itself on its own id. A landed blow and a
-    // whiff are different sounds, and this is the edge that tells them apart —
-    // on the replicated lane, so a teammate's hit is audible too.
+    // …and the CONNECT announced itself as a CUT: the crate met the bit.
     expect(world.entities.get(axe)!.animAction).toBe(ACTION_IMPACT)
   })
 
   it('misses when nothing is in the arc', async () => {
-    const { world, requests, seq } = await setup()
-    const wielder = seq.spawn('pawn', [0, 1, 0], qIdent(), 0)
-    const axe = seq.spawn('axe', [0, 1, 0], qIdent(), 0)
-    seq.spawn('zombie', [0, 0.9, -6], qIdent(), 0) // well out of reach
-    world.step(seq.drain())
-    for (let t = 0; t < 30; t++) world.step()
-    for (let t = 0; t < 20; t++) drive(world, axe, { eye, fwd, wielder })
-    requests.length = 0
-
+    const { world, requests, axe, wielder } = await armedWith((seq) => {
+      seq.spawn('zombie', [0, 0.9, -6], qIdent(), 0) // well out of reach
+    })
     tap(world, axe, { eye, fwd, wielder })
     for (let t = 0; t < 50; t++) drive(world, axe, { eye, fwd, wielder })
     expect(axeHits(requests).length, 'a whiff is a whiff').toBe(0)
+    expect(axeState(world, axe).stop, 'and nothing to stop on').toBe(0)
   })
 
-  it('lands on a zombie standing where the player is looking, and knocks it down', async () => {
+  it('lands on a zombie in front, on its skin, bowls it, and the pin stops in it', async () => {
     /**
-     * The one that would have caught `SwordAttack`.
+     * The one that would have caught `SwordAttack`: whether the edge goes
+     * anywhere near the thing the player is FACING. The impulse is over the
+     * pawn's `STAGGER_IMPULSE` of 40 deliberately.
      *
-     * Every geometric assertion above passes for a clip whose head stays 0.65 m
-     * outboard for its whole length — each frame is individually correct, the
-     * arc is the clip's, the reach is not shortened. What none of them ask is
-     * whether the edge goes anywhere near the thing the player is FACING, and
-     * that is the only question a melee weapon has.
-     *
-     * The impulse is over the pawn's `STAGGER_IMPULSE` of 40 deliberately: a
-     * single-strike weapon can afford to be the heavy, because there is no
-     * lighter option for it to undercut.
+     * And the reaction contract (ADR 0089): the hit's POINT is on the target's
+     * skin — projected from the tracer sample — with the edge's own travel as
+     * its direction, so the victim's narrow phase (ADR 0069) finds the part
+     * the edge went into and the doll answers there. Then the pin STOPS: for
+     * `stop` ticks the axe does not move, which is the bite.
      */
-    const { world, requests, seq } = await setup()
-    const wielder = seq.spawn('pawn', [0, 1, 0], qIdent(), 0)
-    const axe = seq.spawn('axe', [0, 1, 0], qIdent(), 0)
-    world.step(seq.drain())
-    for (let t = 0; t < 30; t++) world.step()
-    for (let t = 0; t < 20; t++) drive(world, axe, { eye, fwd, wielder })
-    seq.spawn('zombie', [0, 0.9, -1.2], qIdent(), 0)
-    drive(world, axe, { eye, fwd, wielder }, seq.drain())
-    requests.length = 0
-
+    let zombie = -1
+    const { world, requests, axe, wielder } = await armedWith((seq) => {
+      zombie = seq.spawn('zombie', [0, 0.9, -1.2], qIdent(), 0)
+    })
     tap(world, axe, { eye, fwd, wielder })
-    for (let t = 0; t < 60; t++) drive(world, axe, { eye, fwd, wielder })
-    const hits = requests.filter((r) => r.kind === 'axe')
+    let stopped: { pos: V3; t: number } | null = null
+    let frozen = 0
+    for (let t = 0; t < 60; t++) {
+      drive(world, axe, { eye, fwd, wielder })
+      const s = axeState(world, axe)
+      // In the WIELDER's frame: the pin rides the body, and a stopped pin is
+      // one that holds still against it, not against the world. The tolerance
+      // is the pawn's own drift within a tick (the pin is placed before the
+      // step, the body read after it) — a stroke moves the head 0.06–0.19.
+      const p = vSub(bodyOf(world, axe).currPos as unknown as V3, bodyOf(world, wielder).currPos as unknown as V3)
+      if (s.stop > 0 && !stopped) stopped = { pos: [p[0]!, p[1]!, p[2]!], t: s.t }
+      else if (stopped && s.stop > 0) {
+        expect(s.t, 'the clock holds while the pin is stopped').toBe(stopped.t)
+        expect(vLen(vSub(p, stopped.pos)), 'the pin moved during the stop').toBeLessThan(0.02)
+        frozen++
+      }
+    }
+    const hits = axeHits(requests)
     expect(hits.length, 'the strike never reached a body 1.2 m dead ahead').toBeGreaterThan(0)
-    expect(hits[0]!.impulse!, 'the strike bowls a body').toBeGreaterThan(40)
+    const h = hits[0]!
+    expect(h.kind, 'the edge led, so it is a cut').toBe('axe')
+    expect(h.impulse!, 'the strike bowls a body').toBeGreaterThan(40)
+    const zc = bodyOf(world, zombie).currPos as unknown as V3
+    const r = world.entities.get(zombie)!.ctx.part('body').boundRadius()
+    expect(vLen(vSub(h.point!, zc)), 'the contact point should sit on the target\'s skin').toBeLessThan(r + 0.05)
+    expect(h.dir![1]!, 'a descending cut travels DOWN into the part').toBeLessThan(0)
+    expect(stopped, 'the pin should stop in the body').not.toBeNull()
+    expect(frozen, 'for more than a frame').toBeGreaterThanOrEqual(2)
+  })
+
+  it('the overhead aims onto a target off the line, and hits harder', async () => {
+    let zombie = -1
+    const { world, requests, axe, wielder } = await armedWith((seq) => {
+      // A quarter-metre off the wielder's line: inside the 20° the aim may
+      // turn, outside where an unaimed overhead would land.
+      zombie = seq.spawn('zombie', [-0.25, 0.9, -1.2], qIdent(), 0)
+    })
+    void zombie
+    for (let t = 0; t < 40; t++) drive(world, axe, { eye, fwd, wielder, use: true })
+    drive(world, axe, { eye, fwd, wielder })
+    const s = axeState(world, axe)
+    expect(s.kind).toBe('heavy')
+    expect(s.warpQ[3], 'the line should have turned toward the target').toBeLessThan(1 - 1e-6)
+    // A turn of at most 20° about the shoulder.
+    expect((vLen(qToRotVec(s.warpQ)) * 180) / Math.PI).toBeLessThanOrEqual(20.01)
+    expect(Math.abs(s.warpDy)).toBeLessThanOrEqual(0.25)
+    for (let t = 0; t < 60; t++) drive(world, axe, { eye, fwd, wielder })
+    const hits = axeHits(requests)
+    expect(hits.length, 'the aimed overhead never reached the body').toBeGreaterThan(0)
+    expect(hits[0]!.kind).toBe('axe')
+    expect(hits[0]!.amount, 'a full-charge overhead').toBeGreaterThanOrEqual(STRIKE_HEAVY.damage)
+  })
+
+  it('the bash from the guard is blunt and it shoves', async () => {
+    const { world, requests, axe, wielder } = await armedWith((seq) => {
+      seq.spawn('zombie', [0, 0.9, -0.9], qIdent(), 0)
+    })
+    for (let t = 0; t < 20; t++) drive(world, axe, { eye, fwd, wielder, aim: true })
+    tap(world, axe, { eye, fwd, wielder, aim: true })
+    expect(axeState(world, axe).kind).toBe('bash')
+    for (let t = 0; t < 30; t++) drive(world, axe, { eye, fwd, wielder, aim: true })
+    const hits = axeHits(requests)
+    expect(hits.length, 'the bash never reached a body at arm\'s length').toBeGreaterThan(0)
+    expect(hits[0]!.kind, 'the poll led, so it is blunt').toBe('blunt')
+    expect(hits[0]!.impulse!, 'over the stagger shelf').toBeGreaterThanOrEqual(40)
+    expect(hits[0]!.amount).toBeLessThan(STRIKE_QUICK.damage / 2)
+  })
+})
+
+/**
+ * ── THE BLOCK, on the pawn's side ────────────────────────────────────────
+ *
+ * The item asks (`WielderCtx.guard`), the pawn remembers (`PlayerState.guard`)
+ * and the damage path answers: a frontal hit is scaled by the guard, plays the
+ * block's own beat and does not stagger. A hit from behind is a hit.
+ */
+describe('the block', () => {
+  const hitFrom = (dir: V3, amount = 40): HitEvent => ({
+    part: 'body',
+    point: [0, 1, 0],
+    dir,
+    amount,
+    impulse: 20,
+    kind: 'axe',
+    source: 99,
+  })
+
+  const pawnUp = async () => {
+    const s = await setup()
+    const pawn = s.seq.spawn('pawn', [0, 1, 0], qIdent(), 0)
+    s.world.step(s.seq.drain())
+    for (let t = 0; t < 30; t++) s.world.step()
+    const ent = s.world.entities.get(pawn)!
+    const st = ent.state as unknown as PlayerState
+    return { ...s, pawn, ent, st }
+  }
+
+  it('scales a frontal hit by the guard and plays the block instead of the flinch', async () => {
+    const { ent, st, world } = await pawnUp()
+    const full = st.health
+    // Unguarded first: the reference cost of this hit.
+    ent.def.onHit!(ent.ctx, hitFrom([0, 0, 1]))
+    const unguarded = full - st.health
+    expect(unguarded).toBeGreaterThan(0)
+    expect(st.staggerTicks, 'an unguarded hit staggers').toBeGreaterThan(0)
+    world.step()
+    st.health = full
+    st.staggerTicks = 0
+    // The item asked for a 0.65 block this tick.
+    st.guard = 0.65
+    ent.def.onHit!(ent.ctx, hitFrom([0, 0, 1]))
+    const guarded = full - st.health
+    expect(guarded, 'the guard should stop most of it').toBeLessThan(unguarded * 0.5)
+    expect(guarded, 'but not all of it').toBeGreaterThan(0)
+    expect(st.staggerTicks, 'a blocked hit does not stagger').toBe(0)
+    expect(ent.animAction, 'and plays the block\'s beat').toBe(ACTION_BLOCKED)
+  })
+
+  it('a hit from behind ignores the guard', async () => {
+    const { ent, st } = await pawnUp()
+    const full = st.health
+    st.guard = 0.65
+    ent.def.onHit!(ent.ctx, hitFrom([0, 0, -1]))
+    const fromBehind = full - st.health
+    st.health = full
+    st.guard = 0
+    ent.def.onHit!(ent.ctx, hitFrom([0, 0, -1]))
+    expect(fromBehind, 'a guard faces forward').toBe(full - st.health)
+    expect(ent.animAction).not.toBe(ACTION_BLOCKED)
   })
 })

@@ -1,9 +1,9 @@
 import { REST_REACH, setRestReach, type MeleeSlot, type Strike } from '../../../content/weapons/melee'
 import {
-  STRIKE_DOWN,
-  STRIKE_DOWN_ORIGIN,
-  STRIKE_UP,
-  STRIKE_UP_ORIGIN,
+  STRIKE_HEAVY,
+  STRIKE_HEAVY_ORIGIN,
+  STRIKE_QUICK,
+  STRIKE_QUICK_ORIGIN,
   restoreStrikeTune,
 } from '../../../content/weapons/axe/entity'
 import { AXE_TUNE, restoreAxeTune, type OverlayKey } from '../../../content/weapons/axe/tune'
@@ -32,10 +32,9 @@ interface Field {
   file: string
 }
 
-/** The opener's envelopes. The attack from the block is the clip — these
- *  do not dress it, so they must not appear on a down-stroke board. */
+/** The quick cut's envelope: the clip, turned with the chest. The authored
+ *  strikes carry their own keys and never read it (ADR 0089). */
 const SWING_SHARED: Field[] = [
-  { id: 'across', label: 'SWING_ACROSS', lo: 0, hi: 1.4, get: () => AXE_TUNE.swingAcross, set: (v) => { AXE_TUNE.swingAcross = v }, file: 'content/weapons/axe/tune.ts' },
   { id: 'yaw', label: 'SWING_YAW', lo: 0, hi: 1, get: () => AXE_TUNE.swingYaw, set: (v) => { AXE_TUNE.swingYaw = v }, file: 'content/weapons/axe/tune.ts' },
 ]
 
@@ -66,25 +65,27 @@ const FIELDS: Record<MeleeSlot, Field[]> = {
     { id: 'gRoll', label: 'GUARD_ROLL', lo: -Math.PI, hi: Math.PI, get: () => AXE_TUNE.guardRoll, set: (v) => { AXE_TUNE.guardRoll = v }, file: 'content/weapons/axe/tune.ts' },
   ],
   charge: [
-    // Two authored ends: the RAISE (tap→shoulder) and the COCK (full hold).
-    // Everything between is interpolated. CHARGE_REACH is derived from those
-    // two in spirit; the bag still holds the measured value so goldens stay.
-    { id: 'lift', label: 'raise · LIFT', lo: 0, hi: 1.6, get: () => AXE_TUNE.chargeLift, set: (v) => { AXE_TUNE.chargeLift = v }, file: 'content/weapons/axe/tune.ts' },
-    { id: 'cRoll', label: 'raise · ROLL', lo: -0.5, hi: 2, get: () => AXE_TUNE.chargeRoll, set: (v) => { AXE_TUNE.chargeRoll = v }, file: 'content/weapons/axe/tune.ts' },
-    { id: 'knee', label: 'cock starts', lo: 0, hi: 1, get: () => AXE_TUNE.chargeKnee, set: (v) => { AXE_TUNE.chargeKnee = v }, file: 'content/weapons/axe/tune.ts' },
-    { id: 'upright', label: 'cock · UPRIGHT', lo: 0, hi: 2.5, get: () => AXE_TUNE.chargeUpright, set: (v) => { AXE_TUNE.chargeUpright = v }, file: 'content/weapons/axe/tune.ts' },
-    { id: 'cTop', label: 'cock · FOLD', lo: 0.2, hi: 0.5, get: () => AXE_TUNE.chargeReachTop, set: (v) => { AXE_TUNE.chargeReachTop = v }, file: 'content/weapons/axe/tune.ts' },
-    { id: 'cockX', label: 'cock · x', lo: -0.2, hi: 0.2, get: () => AXE_TUNE.chargeCock[0], set: (v) => { AXE_TUNE.chargeCock[0] = v }, file: 'content/weapons/axe/tune.ts' },
-    { id: 'cockY', label: 'cock · y', lo: -0.2, hi: 0.2, get: () => AXE_TUNE.chargeCock[1], set: (v) => { AXE_TUNE.chargeCock[1] = v }, file: 'content/weapons/axe/tune.ts' },
-    { id: 'cockZ', label: 'cock · z', lo: -0.2, hi: 0.3, get: () => AXE_TUNE.chargeCock[2], set: (v) => { AXE_TUNE.chargeCock[2] = v }, file: 'content/weapons/axe/tune.ts' },
+    // THE COCKED STILL (ADR 0089): where the palm waits, and which way the
+    // haft and the edge point from it. The overhead's opening key is this
+    // same still, so the palm rows write both — a moved stance is a moved
+    // opening, never a jump between the two.
+    { id: 'cockX', label: 'cocked · palm x', lo: 0, hi: 0.6, get: () => AXE_TUNE.cocked.palm[0], set: (v) => { AXE_TUNE.cocked.palm[0] = v; AXE_TUNE.overhead[0]!.palm[0] = v }, file: 'content/weapons/axe/tune.ts' },
+    { id: 'cockY', label: 'cocked · palm y', lo: 0.3, hi: 1, get: () => AXE_TUNE.cocked.palm[1], set: (v) => { AXE_TUNE.cocked.palm[1] = v; AXE_TUNE.overhead[0]!.palm[1] = v }, file: 'content/weapons/axe/tune.ts' },
+    { id: 'cockZ', label: 'cocked · palm z', lo: -0.3, hi: 0.4, get: () => AXE_TUNE.cocked.palm[2], set: (v) => { AXE_TUNE.cocked.palm[2] = v; AXE_TUNE.overhead[0]!.palm[2] = v }, file: 'content/weapons/axe/tune.ts' },
+    { id: 'haftX', label: 'cocked · haft x', lo: -1, hi: 1, get: () => AXE_TUNE.cocked.haft[0], set: (v) => { AXE_TUNE.cocked.haft[0] = v; AXE_TUNE.overhead[0]!.haft[0] = v }, file: 'content/weapons/axe/tune.ts' },
+    { id: 'haftY', label: 'cocked · haft y', lo: -1, hi: 1, get: () => AXE_TUNE.cocked.haft[1], set: (v) => { AXE_TUNE.cocked.haft[1] = v; AXE_TUNE.overhead[0]!.haft[1] = v }, file: 'content/weapons/axe/tune.ts' },
+    { id: 'haftZ', label: 'cocked · haft z', lo: -1, hi: 1, get: () => AXE_TUNE.cocked.haft[2], set: (v) => { AXE_TUNE.cocked.haft[2] = v; AXE_TUNE.overhead[0]!.haft[2] = v }, file: 'content/weapons/axe/tune.ts' },
   ],
-  strike: strikeFields(() => STRIKE_UP, 'up'),
+  strike: strikeFields(() => STRIKE_QUICK, 'quick'),
 }
 
-/** The down clip's only knobs: the honest blend off the guard still. */
-const DOWN_FIELDS: Field[] = [
-  { id: 'down.in', label: 'blendIn', lo: 0, hi: 16, get: () => STRIKE_DOWN.blendIn, set: (v) => { STRIKE_DOWN.blendIn = Math.round(v) }, file: 'content/weapons/axe/entity.ts' },
-  { id: 'down.out', label: 'blendOut', lo: 0, hi: 16, get: () => STRIKE_DOWN.blendOut, set: (v) => { STRIKE_DOWN.blendOut = Math.round(v) }, file: 'content/weapons/axe/entity.ts' },
+/** An authored strike's only knobs: its blend and its hit-stop. The arc
+ *  itself is keys in `tune.ts`, edited there — a slider per coordinate of
+ *  six keys is a spreadsheet, not a board. */
+const HEAVY_FIELDS: Field[] = [
+  { id: 'heavy.in', label: 'blendIn', lo: 0, hi: 16, get: () => STRIKE_HEAVY.blendIn, set: (v) => { STRIKE_HEAVY.blendIn = Math.round(v) }, file: 'content/weapons/axe/entity.ts' },
+  { id: 'heavy.out', label: 'blendOut', lo: 0, hi: 16, get: () => STRIKE_HEAVY.blendOut, set: (v) => { STRIKE_HEAVY.blendOut = Math.round(v) }, file: 'content/weapons/axe/entity.ts' },
+  { id: 'heavy.stop', label: 'stop', lo: 0, hi: 20, get: () => STRIKE_HEAVY.stop ?? 0, set: (v) => { STRIKE_HEAVY.stop = Math.round(v) }, file: 'content/weapons/axe/entity.ts' },
 ]
 
 const originOf = (f: Field): number => {
@@ -93,13 +94,15 @@ const originOf = (f: Field): number => {
 }
 
 const ORIGIN = new Map<string, number>()
-for (const list of [...Object.values(FIELDS), DOWN_FIELDS]) {
+for (const list of [...Object.values(FIELDS), HEAVY_FIELDS]) {
   for (const f of list) ORIGIN.set(f.id, originOf(f))
 }
 
 export interface Board {
   node: HTMLElement
-  refresh: (slot: MeleeSlot, down?: boolean) => void
+  /** `authored`: the strike on screen walks its own keys (the overhead,
+   *  the bash), so the clip's knobs are not its knobs. */
+  refresh: (slot: MeleeSlot, authored?: boolean) => void
   /** Pasteable lines for every knob that moved off origin. */
   emit: () => string[]
   reset: () => void
@@ -108,9 +111,9 @@ export interface Board {
 export function mountBoard(onEdit: () => void): Board {
   const rows = el('div', { class: 'keys' })
   let slot: MeleeSlot = 'carry'
-  let down = false
+  let authored = false
   const inputs = new Map<string, HTMLInputElement>()
-  const fieldsOf = (): Field[] => (slot === 'strike' && down ? DOWN_FIELDS : FIELDS[slot])
+  const fieldsOf = (): Field[] => (slot === 'strike' && authored ? HEAVY_FIELDS : FIELDS[slot])
 
   const paint = (): void => {
     inputs.clear()
@@ -120,8 +123,8 @@ export function mountBoard(onEdit: () => void): Board {
       el('div', {
         class: 'hint',
         text:
-          slot === 'strike' && down
-            ? 'down clip — blend only. The clip is the attack; wind/lead/across belong to the opener.'
+          slot === 'strike' && authored
+            ? 'authored arc — blend and stop only. The keys live in tune.ts; wind/lead/yaw belong to the quick cut.'
             : 'drag a name to sweep · type a number · copy the new value',
       }),
       el(
@@ -151,10 +154,10 @@ export function mountBoard(onEdit: () => void): Board {
     )
   }
 
-  const refresh = (next: MeleeSlot, nextDown = false): void => {
-    if (next !== slot || nextDown !== down) {
+  const refresh = (next: MeleeSlot, nextAuthored = false): void => {
+    if (next !== slot || nextAuthored !== authored) {
       slot = next
-      down = nextDown
+      authored = nextAuthored
       paint()
       return
     }
@@ -175,7 +178,7 @@ export function mountBoard(onEdit: () => void): Board {
   const emit = (): string[] => {
     const L: string[] = []
     const seen = new Set<string>()
-    for (const list of [...Object.values(FIELDS), DOWN_FIELDS]) {
+    for (const list of [...Object.values(FIELDS), HEAVY_FIELDS]) {
       for (const f of list) {
         if (seen.has(f.id)) continue
         seen.add(f.id)
@@ -185,14 +188,14 @@ export function mountBoard(onEdit: () => void): Board {
         L.push(`  ${f.label.padEnd(18)} ${was.toFixed(3)} -> ${now.toFixed(3)}   ${f.file}`)
       }
     }
-    L.push(...overlayLines(AXE_TUNE.overlayUp, 'overlayUp'))
+    L.push(...overlayLines(AXE_TUNE.overlayQuick, 'overlayQuick'))
     return L
   }
 
   const reset = (): void => {
     restoreAxeTune()
-    restoreStrikeTune(STRIKE_UP, STRIKE_UP_ORIGIN)
-    restoreStrikeTune(STRIKE_DOWN, STRIKE_DOWN_ORIGIN)
+    restoreStrikeTune(STRIKE_QUICK, STRIKE_QUICK_ORIGIN)
+    restoreStrikeTune(STRIKE_HEAVY, STRIKE_HEAVY_ORIGIN)
     paint()
   }
 

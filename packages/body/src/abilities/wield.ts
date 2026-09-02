@@ -6,6 +6,7 @@ import {
   type InputFrame,
   type Q4,
   type V3,
+  type WielderCtx,
 } from '@schizo/engine'
 import { PLAYER_SLOTS, type PlayerState } from '../state'
 import { beginStow, openSlotFor, pinHip } from '../shared'
@@ -88,7 +89,7 @@ export const runWield = (
       if (st.stowing === null) {
         aiming = wantAim
         const drop = pressed(Buttons.THROW)
-        ctx.useWielded(st.weapon, {
+        const wc: WielderCtx = {
           eye,
           fwd,
           look,
@@ -106,7 +107,19 @@ export const runWield = (
           // on the key. Same shape as LIGHT, and the same bug the slot digit
           // had before it was edge-detected (ADR 0021's review pass).
           reload: pressed(Buttons.RELOAD),
-        })
+        }
+        ctx.useWielded(st.weapon, wc)
+        // What the item asked of the body (ADR 0089), applied under the
+        // pawn's own authority. The step-in lands AFTER the movement wrote
+        // this tick's velocity, so it is the last word on it and the blend
+        // settles it over the next few ticks — a lunge, not a shove. The
+        // guard is remembered for the damage path (`damage.ts`); it is a
+        // per-tick request, so a lowered block clears it by not asking.
+        if (wc.push) {
+          const v = body.velocity()
+          body.setVelocity([v[0] + wc.push[0], v[1] + wc.push[1], v[2] + wc.push[2]])
+        }
+        st.guard = wc.guard ?? 0
         if (drop) {
           // Remember it, or the automatic pickup below hands it straight back
           // — a drop at your feet would undo itself and there would be no way

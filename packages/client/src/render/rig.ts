@@ -2428,15 +2428,22 @@ export class RigRenderer {
     this.ctx.vMount.x += fp.pos[0]
     this.ctx.vMount.y += fp.pos[1]
     this.ctx.vMount.z += fp.pos[2]
-    this.ctx.vT.lerp(this.ctx.vMount, wieldW)
+    // FIRST PERSON SWINGS (ADR 0089): a melee weapon's swing IS the weapon,
+    // so for the length of the window the camera seat yields to the pin's
+    // own arc — `vT`/`qD` hold the pin's world pose on entry — and eases
+    // back to the seat as the window closes. A gun never swings, so `seat`
+    // is `wieldW` there, byte for byte.
+    const seat = wieldW * (1 - inst.swingBlend)
     const r = vm.rot
     const ra = vm.aimRot ?? r
     if (r || ra) {
       this.ctx.qC.set(r?.[0] ?? 0, r?.[1] ?? 0, r?.[2] ?? 0, r?.[3] ?? 1)
-      if (ra && ra !== r) this.ctx.qC.slerp(this.ctx.qD.set(ra[0], ra[1], ra[2], ra[3]), a)
+      if (ra && ra !== r) this.ctx.qC.slerp(this.ctx.qA.set(ra[0], ra[1], ra[2], ra[3]), a)
       this.ctx.qMount.multiply(this.ctx.qC)
     }
-    this.ctx.qD.copy(this.ctx.qMount)
+    this.ctx.vT.lerp(this.ctx.vMount, seat)
+    if (seat >= 1) this.ctx.qD.copy(this.ctx.qMount)
+    else this.ctx.qD.slerp(this.ctx.qMount, seat)
     return true
   }
 
