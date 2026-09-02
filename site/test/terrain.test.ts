@@ -7,7 +7,7 @@ import { HORDE_POP } from '../../content/creatures/kit'
 import { codeLines } from '../../packages/engine/src/det-guard'
 import { LAYOUT } from '../../content/world/layout'
 import { STAMPS, TERRAIN } from '../../content/world/terrain'
-import { buildTerrain, recipeOf, terrainHeightAt, terrainHeights } from '../../content/terrain/kit'
+import { buildTerrain, recipeOf, terrainHeightAt, terrainHeights, worstGradeIn } from '../../content/terrain/kit'
 import { defs } from '../manifest.sim'
 
 /**
@@ -67,20 +67,9 @@ describe('the shipped terrain', () => {
     // From the deck out past the furthest spawn, and on past the retire
     // radius: the field a body walks in on. Sampled at the raster's own cell.
     const rOut = Math.max(HORDE_POP.spawnMax, HORDE_POP.despawnDist) + 10
-    let worst = 0
-    for (let x = -rOut; x <= rOut; x += 1) {
-      for (let z = -rOut; z <= rOut; z += 1) {
-        if (x * x + z * z > rOut * rOut) continue
-        const h = terrainHeightAt(TERRAIN, x, z)
-        const gx = Math.abs(terrainHeightAt(TERRAIN, x + 1, z) - h)
-        const gz = Math.abs(terrainHeightAt(TERRAIN, x, z + 1) - h)
-        if (gx > worst) worst = gx
-        if (gz > worst) worst = gz
-      }
-    }
     // Half the gate, not the gate: the band is meant to READ as walkable, and
     // a zombie at the limit stalls before it fails.
-    expect(worst).toBeLessThan(FLOW_MAX_GRADE / 2)
+    expect(worstGradeIn(TERRAIN, rOut)).toBeLessThan(FLOW_MAX_GRADE / 2)
   })
 
   it('sits the field inside the mist and the rim above it', () => {

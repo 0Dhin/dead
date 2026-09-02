@@ -29,7 +29,7 @@ import {
 } from '../../../content/world/mood.view'
 import type { Placement } from '../../../content/world/layout'
 import { STAMPS, TERRAIN } from '../../../content/world/terrain'
-import { terrainHeightAt, type TerrainRecipe, type TerrainStamp } from '../../../content/terrain/kit'
+import { terrainHeightAt, worstGradeIn, type TerrainRecipe, type TerrainStamp } from '../../../content/terrain/kit'
 import { FLOW_MAX_GRADE } from '../../../packages/engine/src/sim/flow'
 import { HORDE_POP } from '../../../content/creatures/kit'
 import { makeTerrainView, type TerrainView } from '../../../content/world/terrain.view'
@@ -594,23 +594,10 @@ function attachHandle(): void {
 
 const terrainIndex = (): number => stage?.layout.findIndex((p) => p.def === 'terrain') ?? -1
 
-/** The band a body walks in on, swept at the raster's cell: the worst rise
- *  per metre, against the flow gate. The same check `terrain.test.ts` pins. */
-function worstGrade(r: TerrainRecipe): number {
-  const rOut = Math.max(HORDE_POP.spawnMax, HORDE_POP.despawnDist) + 10
-  let worst = 0
-  for (let x = -rOut; x <= rOut; x += 2) {
-    for (let z = -rOut; z <= rOut; z += 2) {
-      if (x * x + z * z > rOut * rOut) continue
-      const h = terrainHeightAt(r, x, z)
-      const gx = Math.abs(terrainHeightAt(r, x + 1, z) - h)
-      const gz = Math.abs(terrainHeightAt(r, x, z + 1) - h)
-      if (gx > worst) worst = gx
-      if (gz > worst) worst = gz
-    }
-  }
-  return worst
-}
+/** The horde's band, swept at 2 m (the test sweeps at 1; this runs on every
+ *  edit). */
+const worstGrade = (r: TerrainRecipe): number =>
+  worstGradeIn(r, Math.max(HORDE_POP.spawnMax, HORDE_POP.despawnDist) + 10, 2)
 
 const paintStamps = (): void => {
   overlays.stamps(recipe, stampSel, (x, z) => terrainHeightAt(recipe, x, z))

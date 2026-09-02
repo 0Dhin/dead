@@ -235,12 +235,11 @@ landscape.md §5 with its reasoning; this is the list.
       today, which is a workaround.
 - [ ] **Terrain LOD rings and a far grass tier** — one draw is fine at 512 m
       and wrong at a kilometre; a clipmap and a quad tier past 54 m.
-- [ ] **Trample memory** — a small top-down displacement target the bodies
-      stamp into, decayed per frame, so grass stays down behind a horde.
 - [ ] **Edit the scatter in the studio** — `scatter.ts` is a recipe like the
       terrain's and has no panel; trees and rocks show as population.
-- [ ] **Cloud shadows on the land** — one multiply in `cel.ts`'s lighting
-      model on the mood's own cloud noise. The cheapest scale cue not taken.
+- [ ] **Cloud shadows on the scatter** — the ground and the grass carry the
+      drifting mask; the pools' stock cel material has no hook for it, so a
+      tree stands lit inside a shadow crossing its meadow.
 - [ ] **A `surface` per stamp**, so the paved plaza reports `tarmac` to
       tyres and bullets instead of the terrain's `grass`.
 - [ ] **Tree impostors for the far scatter**, when the shadow pass says so.

@@ -43,6 +43,7 @@ import { makeFroxels } from './froxel.view'
 import { composeSky, makeSkyDials } from './sky.view'
 import { makeDust } from './dust.view'
 import { makeTerrainView } from './terrain.view'
+import { makePressField } from './press.view'
 import { makeGrass } from './grass.view'
 import { makeSoundscape } from './soundscape.view'
 import { directorNum, directorReader, type DirectorLook } from './director.view'
@@ -412,8 +413,10 @@ export function environment(view: View): Environment {
   // The ground (ADR 0094): built once, bound to the world's heightfield on
   // the first frame it exists.
   const terrain = makeTerrainView(view)
-  // …and the grass on it, planted on the terrain's height texture.
-  const grass = makeGrass(view, terrain)
+  // …the field the bodies press into, and the grass on it, planted on the
+  // terrain's height texture and reading that field.
+  const press = makePressField(view)
+  const grass = makeGrass(view, terrain, press)
 
   // NO GRID. The stock environment lays a 512 m GridHelper over the ground —
   // a dev convenience, and it reads as exactly that: hairlines stretching to
@@ -761,7 +764,15 @@ export function environment(view: View): Environment {
     dust.setDensity(l.dustDensity)
     dust.setWind(l.windSpeed)
     grass.setWind(l.windSpeed)
-    grass.setWindPhase(windPhase)
+    // The ground and the grass share the look's handles: the sun's direction
+    // (`sunPos` holds this frame's), how clouded the sky is, whether it is
+    // day (the key above the horizon), and the one wind phase.
+    terrain.look.sunDir.value.copy(sunPos)
+    terrain.look.cloudCover.value = l.cloudCover
+    // Day: the luminary above the horizon, and a moon counts for a third —
+    // cloud shadows by moonlight exist, faintly.
+    terrain.look.day.value = Math.min(1, Math.max(0, sunPos.y * 4)) * (l.sunDisc > 0.5 ? 1 : 0.35)
+    terrain.look.windPhase.value = windPhase
     // …and the one wind all three of them drift on.
     post.windPhase.value = windPhase
     volumetrics.windPhase.value = windPhase
@@ -1139,7 +1150,8 @@ export function environment(view: View): Environment {
     froxels.update(view, f.dt)
     dust.update(view, f.dt)
     terrain.update(f.world)
-    grass.update(view, f.world, f.dt)
+    press.update(view, f.world, f.dt)
+    grass.update(f.dt)
     followShadow()
     soundscape.update(f)
 

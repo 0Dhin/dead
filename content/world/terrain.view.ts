@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { color, float, mix, mx_fractal_noise_float, normalWorld, positionWorld, smoothstep, uniform, vec2 } from 'three/tsl'
 import type { Node, UniformNode } from 'three/webgpu'
+import { asFloat } from './tsl.view'
 import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
 import { heightfieldMesh, type BodyRec, type PrimGeom, type SimWorld } from '@schizo/engine'
@@ -47,8 +48,29 @@ const PAVED = 0x4a5548
  *  (0.45) is what makes the cool one read as shadowed grass, not mud. */
 const GRASS_WARM = 0x7fa142
 const GRASS_COOL = 0x4f7d3a
-/** Dry patches, mixed in on a finer noise — straw over green. */
-const GRASS_DRY = 0xa7a65c
+/** Mottle: a paler green mixed in on a finer noise. */
+const GRASS_PALE = 0x9fae58
+/** The wet lowland green, cooler and darker, below `WET_LO` m. */
+const GRASS_WET = 0x4a6d3c
+const WET_LO = -1.5
+const WET_HI = -3.5
+/** Sun-bleached straw for the dry swathes: sparse patches on a 55 m field,
+ *  thresholded so most of the meadow stays green, and an olive tan rather
+ *  than gold — at 0xc9b35c the swathes read as painted yellow lakes from
+ *  the air. `DRY_EDGE` is the width of the fade at a swathe's rim. */
+const STRAW = 0xb3a566
+const DRY_M = 55
+const DRY_COVER = 0.64
+const DRY_EDGE = 0.24
+/** How far the ground bleaches inside a swathe; the blades go further. */
+const DRY_GROUND = 0.45
+/** Cloud shadows over the land: dapples of this scale sliding on the wind,
+ *  darkening this much under cover. The cheapest cue that the land is big.
+ *  The threshold slides with the mood's cover so a clear day shows a few
+ *  drifting shadows and an overcast one keeps half the land in them. */
+const CLOUD_M = 140
+const CLOUD_DRIFT = 0.35
+const CLOUD_SHADE = 0.26
 /** Rock where the slope breaks, in two values so the macro noise shows. */
 const ROCK_DARK = 0x605c56
 const ROCK_LIGHT = 0x8b857a
@@ -78,6 +100,46 @@ export const pavedWeight = (paved: PavedUniforms, xz: Node<'vec2'>) => {
   return float(1).sub(smoothstep(float(0), float(PAVED_FADE), d)).mul(paved.on)
 }
 
+/**
+ * THE LOOK'S HANDLES the ground and the grass share, driven per frame by
+ * the environment: the sun (for the grass's back-scatter), how much of the
+ * sky is cloud, how high the sun is, and the one wind phase everything in
+ * the air drifts on.
+ */
+export interface LookUniforms {
+  sunDir: UniformNode<'vec3', THREE.Vector3>
+  cloudCover: UniformNode<'float', number>
+  /** 1 by day, 0 by night — gates what only sunlight does. */
+  day: UniformNode<'float', number>
+  windPhase: UniformNode<'float', number>
+}
+
+const makeLookUniforms = (): LookUniforms => ({
+  sunDir: uniform(new THREE.Vector3(0, 1, 0)),
+  cloudCover: uniform(0.3),
+  day: uniform(0),
+  windPhase: uniform(0),
+})
+
+/** How much of a spot is under cloud right now, as a multiplier on albedo
+ *  (1 clear … 1 − CLOUD_SHADE under cover), shared by the ground and every
+ *  blade root so a cloud crosses a meadow and its grass together. Night-gated:
+ *  no sun, no shadow. */
+export const cloudShade = (look: LookUniforms, xz: Node<'vec2'>) => {
+  const drift = look.windPhase.mul(CLOUD_DRIFT)
+  const n = mx_fractal_noise_float(xz.mul(1 / CLOUD_M).add(vec2(drift, drift.mul(0.4))), 2, 2, 0.5)
+  const lo = float(0.36).sub(look.cloudCover.mul(0.5))
+  const cover = asFloat(smoothstep(lo, lo.add(0.2), n))
+  return float(1).sub(cover.mul(CLOUD_SHADE).mul(look.day))
+}
+
+/** The dry-straw field, 0 green … 1 straw — sparse swathes the ground and
+ *  the blades bleach together. */
+export const dryField = (xz: Node<'vec2'>) => {
+  const n = mx_fractal_noise_float(xz.mul(1 / DRY_M).add(vec2(31.7, 7.3)), 2, 2, 0.5).mul(0.5).add(0.5)
+  return smoothstep(DRY_COVER, DRY_COVER + DRY_EDGE, n)
+}
+
 /** Slope-only grass mask: 1 on ground that grows, 0 on rock — the same
  *  break the albedo uses, so blades stop exactly where the colour does. */
 export const grassOnSlope = (normalY: Node<'float'>) => float(1).sub(smoothstep(ROCK_FROM, ROCK_FULL, normalY))
@@ -88,18 +150,25 @@ export const grassOnSlope = (normalY: Node<'float'>) => float(1).sub(smoothstep(
  * position and the terrain normal under it, so a blade and the ground it
  * stands on are one green). `paved` is the plaza box, driven from the recipe.
  */
-export const groundAlbedo = (paved: PavedUniforms, pos: Node<'vec3'> = positionWorld, normal: Node<'vec3'> = normalWorld) => {
+export const groundAlbedo = (
+  paved: PavedUniforms,
+  look: LookUniforms,
+  pos: Node<'vec3'> = positionWorld,
+  normal: Node<'vec3'> = normalWorld,
+) => {
   const p = pos
   const macro = mx_fractal_noise_float(p.xz.mul(1 / MACRO_M), 2, 2, 0.5).mul(0.5).add(0.5)
   const fine = mx_fractal_noise_float(p.xz.mul(1 / FINE_M).add(vec2(31.7, 11.3)), 2, 2, 0.5)
   const grass = mix(color(GRASS_WARM), color(GRASS_COOL), macro)
-  const dry = smoothstep(0.12, 0.45, fine).mul(0.4)
-  const field = mix(grass, color(GRASS_DRY), dry)
+  const mottle = smoothstep(0.12, 0.45, fine).mul(0.25)
+  const wet = smoothstep(WET_LO, WET_HI, p.y)
+  const field = mix(mix(grass, color(GRASS_PALE), mottle), color(GRASS_WET), wet.mul(0.6))
+  const straw = mix(field, color(STRAW), dryField(p.xz).mul(DRY_GROUND))
   const rock = mix(color(ROCK_DARK), color(ROCK_LIGHT), macro)
   const rockMix = smoothstep(ROCK_FROM, ROCK_FULL, normal.y)
   const alt = smoothstep(ALT_LO, ALT_HI, p.y)
-  const land = mix(mix(field, rock, rockMix), color(ALPINE), alt.mul(0.5))
-  return mix(land, color(PAVED), pavedWeight(paved, p.xz))
+  const land = mix(mix(straw, rock, rockMix), color(ALPINE), alt.mul(0.5))
+  return mix(land, color(PAVED), pavedWeight(paved, p.xz)).mul(cloudShade(look, p.xz))
 }
 
 export interface PavedUniforms {
@@ -108,14 +177,14 @@ export interface PavedUniforms {
   on: UniformNode<'float', number>
 }
 
-export const makePavedUniforms = (): PavedUniforms => ({
+const makePavedUniforms = (): PavedUniforms => ({
   centre: uniform(new THREE.Vector2()),
   half: uniform(new THREE.Vector2()),
   on: uniform(0),
 })
 
 /** The first paved flatten in a recipe's stamps, if any, onto the uniforms. */
-export const drivePaved = (u: PavedUniforms, stamps: readonly TerrainStamp[]): void => {
+const drivePaved = (u: PavedUniforms, stamps: readonly TerrainStamp[]): void => {
   const s = stamps.find((st) => st.kind === 'flatten' && st.paved)
   if (!s) {
     u.on.value = 0
@@ -132,7 +201,7 @@ type Heightfield = Extract<PrimGeom, { kind: 'heightfield' }>
 /** Per-vertex normals from the height grid by central differences — the
  *  smooth normal the cel ramp bands over, where face normals would facet
  *  every 2 m cell into its own light band. */
-export function gridNormals(g: Heightfield): Float32Array {
+function gridNormals(g: Heightfield): Float32Array {
   const { nx, nz, heights, sx, sz } = g
   const dx = sx / (nx - 1)
   const dz = sz / (nz - 1)
@@ -177,17 +246,17 @@ export interface TerrainView {
   /** The bound heightfield and where it sits, for the grass — null until bound. */
   readonly bound: { rec: BodyRec; geom: Heightfield } | null
   readonly paved: PavedUniforms
-  /** The drawn mesh, for a tool that wants to raycast the ground. */
-  readonly mesh: THREE.Mesh | null
+  readonly look: LookUniforms
   /** The height texture and its frame; the TEXTURE object is replaced on a
    *  rebind (dimensions are fixed at upload), and `onRebind` says so. */
   readonly heightMap: HeightMap
   onRebind: (() => void) | null
 }
 
-/** A 1×1 placeholder so the grass material compiles before any ground exists. */
-const emptyHeightTexture = (): THREE.DataTexture => {
-  const t = new THREE.DataTexture(new Float32Array(1), 1, 1, THREE.RedFormat, THREE.FloatType)
+/** An R32F height texture, nearest-filtered (see `HeightMap`). A 1×1 one
+ *  stands in before any ground exists so the grass material compiles. */
+const heightTexture = (data: Float32Array, w: number, h: number): THREE.DataTexture => {
+  const t = new THREE.DataTexture(data, w, h, THREE.RedFormat, THREE.FloatType)
   t.minFilter = THREE.NearestFilter
   t.magFilter = THREE.NearestFilter
   t.needsUpdate = true
@@ -196,11 +265,12 @@ const emptyHeightTexture = (): THREE.DataTexture => {
 
 export function makeTerrainView(view: View): TerrainView {
   const paved = makePavedUniforms()
-  const material = makeCelMaterial({ colorNode: groundAlbedo(paved), rimStrength: 0.04 })
+  const look = makeLookUniforms()
+  const material = makeCelMaterial({ colorNode: groundAlbedo(paved, look), rimStrength: 0.04 })
   let mesh: THREE.Mesh | null = null
   let bound: { rec: BodyRec; geom: Heightfield } | null = null
   const heightMap: HeightMap = {
-    texture: emptyHeightTexture(),
+    texture: heightTexture(new Float32Array(1), 1, 1),
     origin: uniform(new THREE.Vector2()),
     size: uniform(new THREE.Vector2(1, 1)),
     samples: uniform(new THREE.Vector2(1, 1)),
@@ -242,11 +312,7 @@ export function makeTerrainView(view: View): TerrainView {
     // texture's dimensions are fixed at upload, and the grass reads the
     // texture through a node that follows `.value` swaps.
     heightMap.texture.dispose()
-    const tex = new THREE.DataTexture(geom.heights, geom.nz, geom.nx, THREE.RedFormat, THREE.FloatType)
-    tex.minFilter = THREE.NearestFilter
-    tex.magFilter = THREE.NearestFilter
-    tex.needsUpdate = true
-    heightMap.texture = tex
+    heightMap.texture = heightTexture(geom.heights, geom.nz, geom.nx)
     heightMap.origin.value.set(rec.currPos[0] - geom.sx / 2, rec.currPos[2] - geom.sz / 2)
     heightMap.size.value.set(geom.sx, geom.sz)
     heightMap.samples.value.set(geom.nx, geom.nz)
@@ -262,8 +328,8 @@ export function makeTerrainView(view: View): TerrainView {
     get paved() {
       return paved
     },
-    get mesh() {
-      return mesh
+    get look() {
+      return look
     },
     get heightMap() {
       return heightMap

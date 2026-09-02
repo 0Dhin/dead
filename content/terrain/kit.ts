@@ -67,7 +67,7 @@ export interface TerrainRecipe {
 
 /** A bare `spawn('terrain')` — no recipe — is the old slab: flat at 0 over
  *  512 m. Tests that stand a thing on "the ground" get exactly what they had. */
-export const FLAT_TERRAIN: TerrainRecipe = {
+const FLAT_TERRAIN: TerrainRecipe = {
   seed: 0,
   size: 512,
   cell: 8,
@@ -166,7 +166,7 @@ export const stampWeight = (s: TerrainStamp, x: number, z: number): number => {
  * function the grid samples. `terrainHeightAt` is the one to place things
  * with: it walks the sampled triangles, which is what the collider is.
  */
-export const terrainProfile = (r: TerrainRecipe, x: number, z: number): number => {
+const terrainProfile = (r: TerrainRecipe, x: number, z: number): number => {
   const dist = Math.sqrt(x * x + z * z)
   let h = r.field.y + r.field.amp * dFbm2(x * r.field.scale, z * r.field.scale, r.seed, r.field.octaves)
   if (r.field.hills !== 0) h += r.field.hills * dFbm2(x * r.field.hillScale, z * r.field.hillScale, r.seed + 31, 2)
@@ -225,3 +225,24 @@ export const terrainHeights = (r: TerrainRecipe): Float32Array => terrainGeom(r)
  *  sampled triangle, exactly what the collider answers. */
 export const terrainHeightAt = (r: TerrainRecipe, x: number, z: number): number =>
   heightfieldAt(terrainGeom(r), x, z)
+
+/**
+ * The steepest rise per metre inside `radius` of the origin, sampled every
+ * `step` m — the number the horde's band is judged by, against the flow
+ * raster's gate. One definition for the test that pins the shipped recipe
+ * and the studio readout that warns while you edit one.
+ */
+export const worstGradeIn = (r: TerrainRecipe, radius: number, step = 1): number => {
+  let worst = 0
+  for (let x = -radius; x <= radius; x += step) {
+    for (let z = -radius; z <= radius; z += step) {
+      if (x * x + z * z > radius * radius) continue
+      const h = terrainHeightAt(r, x, z)
+      const gx = Math.abs(terrainHeightAt(r, x + 1, z) - h)
+      const gz = Math.abs(terrainHeightAt(r, x, z + 1) - h)
+      if (gx > worst) worst = gx
+      if (gz > worst) worst = gz
+    }
+  }
+  return worst
+}

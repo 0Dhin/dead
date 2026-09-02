@@ -55,7 +55,7 @@ export function stampLine(s: TerrainStamp): string {
 
 /** Same in every field the file records — by the line it would write, which
  *  is the one definition of "same" a write-back can have. */
-export const sameStamp = (a: TerrainStamp, b: TerrainStamp): boolean => stampLine(a) === stampLine(b)
+const sameStamp = (a: TerrainStamp, b: TerrainStamp): boolean => stampLine(a) === stampLine(b)
 
 export interface TerrainPlan {
   /** `dial → the line to put there`. */

@@ -50,9 +50,10 @@ heightfield the raster is byte-identical to before. The recipe keeps the
 horde's band under half the gate, and `site/test/terrain.test.ts` sweeps it.
 
 **The grass is a window over a lattice.** Blades are a pure function of the
-absolute cell they stand in, the height texture, the wind phase and the
-nearest bodies; the CPU writes three uniforms. Lit with the terrain's normal,
-rooted in the ground's own colour.
+absolute cell they stand in, the height texture, the wind phase and a press
+field the bodies stamp; the CPU writes a few uniforms. Lit with the
+terrain's normal, rooted in the ground's own colour, broken out of
+uniformity by tufts, zones, straw, hue and flowers.
 
 **The studio edits the recipe, never the grid.** The terrain's map line
 hands the recipe over and is not draggable; the Terrain panel edits a
@@ -69,5 +70,8 @@ working copy, re-spawns the ground on every change, and writes
 - The CONTENT stamp moved (`6a431972ea29f3c7`); the goldens did not.
 - Boot is +120 ms per world for the trimesh; the tick is unchanged
   (measured: 1.27 → 1.29 ms at 200 walkers).
-- Named and not built: LOD rings, trample memory, a spawn occlusion test,
-  cloud shadows, water, biomes, scatter editing — [landscape.md §5](../landscape.md).
+- A geometry handed the cel material reads a texture through its NODE
+  (`node.load`), never `textureLoad(node.value, …)`: the latter bakes the
+  object in and a `.value` swap never reaches it — the floating-grass bug.
+- Named and not built: LOD rings, a spawn occlusion test, cloud shadows on
+  the scatter, water, biomes, scatter editing — [landscape.md §5](../landscape.md).

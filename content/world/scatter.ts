@@ -1,4 +1,4 @@
-import { dHash2 } from '@schizo/engine'
+import { dFbm2, dHash2 } from '@schizo/engine'
 import { inShell, type Placement, type Shell } from './layout'
 import { stampWeight, terrainHeightAt, type TerrainRecipe } from '../terrain/kit'
 
@@ -16,6 +16,10 @@ import { stampWeight, terrainHeightAt, type TerrainRecipe } from '../terrain/kit
  * margin), the closed shells, ground steeper than `slopeMax`, and the rim
  * above `bareAbove`. Everything else is fair, INCLUDING the horde's spawn
  * band — a tree there is cover and a cell the raster blocks, both wanted.
+ *
+ * A wood is not a plantation: a grove field (`groveScale`) makes dense stands
+ * and open meadow out of one `keep`, trees in a stand grow bigger, some are
+ * bushes, and rocks favour the slopes.
  *
  * Sim domain: `dHash2` and arithmetic only, and the height comes from the
  * same sampled triangle the collider is.
@@ -37,6 +41,8 @@ export interface ScatterRecipe {
   margin: number
   /** No planting above this height — the rim's bare ground. */
   bareAbove: number
+  /** 1/m of the grove field: stands of trees and open meadow between them. */
+  groveScale: number
 }
 
 export const SCATTER: ScatterRecipe = {
@@ -48,6 +54,7 @@ export const SCATTER: ScatterRecipe = {
   slopeMax: 0.42,
   margin: 6,
   bareAbove: 28,
+  groveScale: 0.011,
 }
 
 /**
@@ -55,6 +62,12 @@ export const SCATTER: ScatterRecipe = {
  * grows on and `shells` what it keeps out of — both handed in, the way the
  * modes are handed theirs, so this stays a function of its arguments.
  */
+/** A cubic ease of a value clamped to [0, 1]. */
+const smooth01 = (t: number): number => {
+  const c = t < 0 ? 0 : t > 1 ? 1 : t
+  return c * c * (3 - 2 * c)
+}
+
 export function scatterPlacements(r: ScatterRecipe, terrain: TerrainRecipe, shells: readonly Shell[]): Placement[] {
   const out: Placement[] = []
   const half = terrain.size / 2 - r.margin
@@ -62,13 +75,16 @@ export function scatterPlacements(r: ScatterRecipe, terrain: TerrainRecipe, shel
   for (let gz = 0; gz < cells; gz++) {
     for (let gx = 0; gx < cells; gx++) {
       const h1 = dHash2(gx, gz, r.seed)
-      if (h1 > r.keep) continue
       const h2 = dHash2(gx, gz, r.seed + 101)
       const h3 = dHash2(gx, gz, r.seed + 202)
       const h4 = dHash2(gx, gz, r.seed + 303)
       const h5 = dHash2(gx, gz, r.seed + 404)
       const x = -half + (gx + 0.15 + h2 * 0.7) * r.spacing
       const z = -half + (gz + 0.15 + h3 * 0.7) * r.spacing
+      // The grove field, 0 open … 1 dense: a stand keeps most of its cells,
+      // the meadow between stands keeps few.
+      const grove = smooth01(dFbm2(x * r.groveScale, z * r.groveScale, r.seed + 909, 2) * 1.2 + 0.1)
+      if (h1 > r.keep * (0.25 + 1.75 * grove)) continue
       // Off the plaza: any flatten stamp's weight is nonzero out to its
       // skirt, and the margin pushes the line out a little further.
       let paved = false
@@ -87,14 +103,18 @@ export function scatterPlacements(r: ScatterRecipe, terrain: TerrainRecipe, shel
       const gzr = Math.abs(terrainHeightAt(terrain, x, z + 1) - y)
       if (gxr > r.slopeMax || gzr > r.slopeMax) continue
       const yaw = h5 * 6.283185307179586
-      if (h4 < r.trees) {
+      // Rocks favour the slopes; trees the flatter ground.
+      const slope = Math.max(gxr, gzr) / r.slopeMax
+      if (h4 < r.trees * (1 - 0.6 * slope)) {
         const pine = dHash2(gx, gz, r.seed + 505) < r.pines
-        const size = 0.75 + h5 * 0.7
+        // Bigger in a stand's heart, and one in six is a bush.
+        const bush = h1 < r.keep * 0.16
+        const size = bush ? 0.32 + h5 * 0.18 : 0.6 + h5 * 0.6 + grove * 0.45
         out.push({
           def: 'tree',
           pos: [x, y - 0.05, z],
           yaw,
-          params: { size, kind: pine ? 'pine' : 'round', tint: Math.floor(h1 * 3 * (1 / r.keep)) % 3 },
+          params: { size, kind: pine && !bush ? 'pine' : 'round', tint: dHash2(gx, gz, r.seed + 606) },
         })
       } else {
         out.push({

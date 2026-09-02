@@ -18,17 +18,19 @@ is built and unshipped.** The ground is a heightfield generated from a
 recipe ([ADR 0094](docs/decisions/0094-the-land-rises-out-of-the-mist.md),
 [docs/landscape.md](docs/landscape.md)): a paved plaza at y = 0 in a bowl
 of rolling grass that sits inside the mist, a rim rising out of it, a wood
-of round trees, pines and rocks from a seed, a blade field lit with the
-ground's normal, and a Terrain panel in the studio's world tool that edits
-the recipe and writes it back. Every stage was **looked at** in the studio on
-real hardware and **none of it has been played**. `main` is still the axe
-tree shipped earlier today; nothing here is on deadaxe.com.
+of round trees, pines, bushes and rocks in groves from a seed, a blade field
+lit with the ground's normal — tufted, zoned, strawed, flowered, trampled
+through a press field, shaded by drifting cloud — and a Terrain panel in the
+studio's world tool that edits the recipe and writes it back. Every stage was
+**looked at** in the studio on real hardware and **none of it has been
+played**. `main` is still the axe tree shipped earlier today; nothing here is
+on deadaxe.com.
 
 ## The gates, as of this line
 
 `npm test` — **1,670 passing, 16 skipped** across six suites (engine 145,
 client 337, body 177, server 22, ui 19, site 970). `npm run typecheck` clean.
-`npm run check` clean, CONTENT `6a431972ea29f3c7`. Goldens unmoved: the
+`npm run check` clean, CONTENT `b6e3b3f5702168ae`. Goldens unmoved: the
 stage harness still spawns the flat `ground`, so the terrain never reaches a
 golden scenario.
 
@@ -47,9 +49,10 @@ all on the deck**, nothing loose anywhere else. The ground under it is a
 RECIPE ([ADR 0094](docs/decisions/0094-the-land-rises-out-of-the-mist.md)):
 a 512 m heightfield at 2 m, the plaza flattened to 0 by a stamp, the field
 at −3 m inside the mist, hills of six metres, a rim from 128 m rising to
-~26 m, and a wood of ~390 trees and rocks placed by a seed. The grass is two
-instanced draws that cost the CPU three uniforms. The studio's Terrain panel
-edits the recipe live and writes `content/world/terrain.ts` back.
+~26 m, and a wood placed by a seed in groves. The grass is three instanced
+draws and one small compute (the press field bodies stamp into), costing the
+CPU a few uniforms. The studio's Terrain panel edits the recipe live and
+writes `content/world/terrain.ts` back.
 
 The pawn walks, jumps (with a grounded wind-up), vaults, mantles, hangs,
 wall-runs, drives, wields three guns and an axe, wears a jetpack, ragdolls and
@@ -101,8 +104,9 @@ the frame that would settle it ([docs/studio.md](docs/studio.md)).
 
 **The landscape (ADR 0094)** — looked at in the studio, wide and at ground
 level, under `goldenhour` only, and never played. What a hand would find
-first: the grass's wind in motion and its trampling under a run and under a
-horde; the truck on the skirt; a ragdoll and a get-up on a grade; the wall
+first: the grass's wind and gust fronts in motion and the trail a run and a
+horde leave in it (pressed discs were seen under standing bodies, a decaying
+trail was not); the truck on the skirt; a ragdoll and a get-up on a grade; the wall
 run against a trunk; the mist over the field at night and in every other
 mood; the shadow box's texel snap while turning; the day cycle turning over
 hills; whether ~390 trees in the shadow pass cost a frame on a healthy

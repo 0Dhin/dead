@@ -86,14 +86,21 @@ export interface Layers {
 const lineMat = (color: number): THREE.LineBasicMaterial =>
   new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.85 })
 
+/** A closed polyline. `THREE.Line` with the first point repeated: the WebGPU
+ *  renderer refuses `LineLoop` outright ("not supported"), which the seed
+ *  rings never showed because they default off. */
+function loop(pts: THREE.Vector3[], color: number): THREE.Line {
+  return new THREE.Line(new THREE.BufferGeometry().setFromPoints([...pts, pts[0]!]), lineMat(color))
+}
+
 /** A horizontal ring at y = LIFT. */
-function circle(radius: number, color: number): THREE.LineLoop {
+function circle(radius: number, color: number): THREE.Line {
   const pts: THREE.Vector3[] = []
   for (let i = 0; i < CIRCLE_SEGMENTS; i++) {
     const a = (i / CIRCLE_SEGMENTS) * Math.PI * 2
     pts.push(new THREE.Vector3(Math.cos(a) * radius, LIFT, Math.sin(a) * radius))
   }
-  return new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), lineMat(color))
+  return loop(pts, color)
 }
 
 /**
@@ -280,12 +287,8 @@ export function layers(): Layers {
       if (!showStamps) return
       for (const [i, s] of recipe.stamps.entries()) {
         const ink = i === selected ? PREVIEW.primary : PREVIEW.secondary
-        stampGroup.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(stampRing(s, 0, heightAt)), lineMat(ink)))
-        if (s.skirt > 0) {
-          stampGroup.add(
-            new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(stampRing(s, s.skirt, heightAt)), lineMat(PREVIEW.tertiary)),
-          )
-        }
+        stampGroup.add(loop(stampRing(s, 0, heightAt), ink))
+        if (s.skirt > 0) stampGroup.add(loop(stampRing(s, s.skirt, heightAt), PREVIEW.tertiary))
       }
     },
     get showStamps() {
