@@ -133,14 +133,17 @@ export const ARM_TO_WRIST = UPPER_ARM + 0.25
  * mannequin. 0.47 leaves it the bend a hanging arm has, at a wrist matching
  * the deagle's own low carry (31.5°). It came down from 0.50 when the carry
  * STANCE landed: `SwordIdle`'s shoulder seeds the IK a little further out, so
- * the same clamp bought 0.05 more extension than it used to.
+ * the same clamp bought 0.05 more extension than it used to — and from 0.48
+ * to 0.46 when the grip became the chop's (ADR 0093): the socket turned, the
+ * palm pivot turned with it, and the same ask measured 0.96 of the arm at
+ * the drawn body against the 0.95 the test allows. 0.46 measures 0.92.
  *
  * Clamping a rest pose to the SWING's number, meanwhile, cost 29% of the arm:
  * the clip puts its hand 0.62 out and 0.42 pulled it to a raised elbow with the
  * hand pushed forward — an axe presented in front of the body instead of
  * hanging beside it, on the pose a player looks at most.
  */
-export const REST_REACH_ORIGIN = 0.48
+export const REST_REACH_ORIGIN = 0.46
 export let REST_REACH = REST_REACH_ORIGIN
 /** Imported bindings are read-only; the studio writes through this. */
 export function setRestReach(n: number): void {
@@ -178,43 +181,83 @@ const GRIP_ALONG = 0.29
  * The ROLL about the haft — which face leads — is `MELEE_ROLL` plus each
  * attack's own bounded turn; see both.
  */
-/** …and the rake, because a haft crosses a fist at an angle rather than lying
- *  along the bones. Small — enough to read as gripped, not enough to cost the
- *  reach the arc is measured on. */
-const HAFT_RAKE = 0.22
+/**
+ * …and THE RAKE: how far the haft crosses the fist rather than lying along
+ * the forearm (ADR 0093).
+ *
+ * It was 0.22 — "enough to read as gripped, not enough to cost the reach the
+ * arc is measured on" — which is a sword's grip: the blade continues the
+ * forearm, and the point goes where the arm points. The source clips are
+ * sword clips, so that is also what they animate. An axe is not held that
+ * way. A hafted weapon hangs across the fist like a hammer, and at the end
+ * of a swing the head is out AHEAD of the hand along its own arc with the
+ * bit facing the thing it is about to hit; along the forearm, the haft
+ * points AT the target and the bit faces the floor beside it. Watched at
+ * the quick cut's impact frame: an arm straight out, the axe continuing it
+ * like a pointer, the blade hanging under the head — reported as "hitting
+ * with the wrong side of the axe head", and it was.
+ *
+ * Swept on the chop (`MELEE_DOWN`), against how squarely the bit faces a
+ * zombie's chest at 1.2 m across the live window and the sim's own edge
+ * gate, each at its best roll:
+ *
+ *     rake         0.22   0.35   0.50   0.65   0.80   1.00
+ *     bit·target   0.50   0.64   0.79   0.87   0.90   0.87
+ *     edge gate    0.97   0.96   0.93   0.91   0.88   0.83
+ *     head lead   +0.13  +0.07   0.00  −0.07  −0.14  −0.22
+ *
+ * 0.50 is where the blade squarely faces what it is chopping while the
+ * head still leads the hand rather than trailing it; past it the bit turns
+ * further in but the head falls behind the fist, which is a hammer being
+ * dragged rather than swung. One number for every pose, deliberately — the
+ * socket (`HAFT_GRIP_ROT`) is derived from it, so the wrist at the carry is
+ * whatever the carry's own trim says and not a flex the hand has to hold.
+ */
+const HAFT_RAKE = 0.5
 /**
  * THE ROLL about the haft — which face leads.
  *
- * A single-bitted axe cannot cut edge-first on both an up-stroke and a
- * down-stroke: the two travel antiparallel (measured dot −0.98), so the face
- * that leads one trails the other, and the rolls that would serve both sit
- * 120–170° apart — a hand re-cranked onto the haft, not a wrist turning over.
- * The shipped answer was to give the roll to the RISING cut and accept that
- * every fall led with the poll (every descending stretch in the bank scored
- * −0.50 to −0.96 at that roll).
+ * A single-bitted axe cannot cut edge-first in both directions along a line:
+ * a forehand and a backhand travel antiparallel, so the face that leads one
+ * trails the other, and the rolls that would serve both sit ~180° apart — a
+ * hand re-cranked onto the haft, not a wrist turning over. So a roll is a
+ * CHOICE of which strokes cut, and this file records it.
  *
- * That was the wrong half to keep (ADR 0089). A hatchet's strikes DESCEND or
- * go across; the rise is a wind-up, never a hit. So the roll is turned a
- * half-turn from the up-cut's: the descending strokes lead with the edge, the
- * rising motion between strikes leads with the poll and hits nothing, and one
- * roll serves every cut. At the carry the edge now faces BACK along the leg
- * rather than forward, which is how a hatchet is carried — edge away from the
- * hand's travel, clear of the thigh.
+ * It was chosen twice before this. First for the rising cut (ADR 0089's
+ * predecessor), then a half-turn from that for the descending one, on the
+ * reasoning that a hatchet's strikes descend (ADR 0089). Both were measured
+ * on the edge gate alone, and the gate says nothing about which way the bit
+ * faces a TARGET: the descending cut scored 0.95 on the gate and −0.58
+ * against a zombie's chest, because its travel had a component back toward
+ * the wielder and the edge honestly led it — into the floor beside the
+ * target. That is the measurement behind "it attacks with the back of the
+ * axe head", and no roll fixes it, because it is the stroke.
  *
- * A half-turn is FREE for the wrist, and that is measured rather than hoped:
- * the socket (`HAFT_GRIP_ROT`) is derived from this constant, so the carry's
- * wrist depends only on `carryRollTrim` while the blade direction depends on
- * the sum. Anything that authors a hold ABSOLUTELY rather than off `clipArc` —
- * the guard, the cocked stance — carries its own compensating roll, or a
- * half-turn here is a half-turn of wrist there. See `GUARD_ROLL`.
+ * Third time, on the stroke that is actually an axe's (ADR 0093): the
+ * forehand CHOP from the right, `treeChoppingLoop`, the one clip in the
+ * bank in which an actor swings an axe at something. Swept at `HAFT_RAKE`
+ * 0.5 over its live window, this roll leads with the edge on every tick
+ * (0.93 at the worst) and faces the target at 0.79. What it gives up is
+ * the other direction: a rise, the carry's inertial trail and the riposte's
+ * backhand all lead with the POLL, and the riposte is a poll bash by
+ * construction because of it — see `MELEE_RIPOSTE`.
+ *
+ * A half-turn is FREE for the wrist, and that is measured rather than
+ * hoped: the socket (`HAFT_GRIP_ROT`) is derived from this constant, so the
+ * carry's wrist depends only on `carryRollTrim` while the blade direction
+ * depends on the sum. Anything that authors a hold ABSOLUTELY rather than
+ * off `clipArc` — the guard — carries its own compensating roll
+ * (`guardRoll`), swept at the drawn body, because a turn here is a turn of
+ * wrist there.
  *
  * Swept, not reasoned: `site/test/axe-arc-survey.test.ts` scores the
  * alignment between the cutting face and the head's own direction of travel
  * over every live tick, signed, because the head has one bit — and the edge
- * gate in `sweepEdge` below is that same test applied per hit rather than per
- * clip, so a stroke that leads with the poll registers as the blunt hit it is.
+ * gate in `sweepEdge` below is that same test applied per hit rather than
+ * per clip, so a stroke that leads with the poll registers as the blunt hit
+ * it is.
  */
-export const MELEE_ROLL = -2.5 + Math.PI
+export const MELEE_ROLL = 3.1
 
 const foreToWeapon = (roll: number): Q4 =>
   qMul(qAxisAngle([1, 0, 0], Math.PI - HAFT_RAKE), qAxisAngle([0, 1, 0], roll))
@@ -412,6 +455,18 @@ export interface Strike extends MeleeSeg {
    * overlay key still measures from the clip.
    */
   offset?: V3
+  /**
+   * How far from the arm root this stroke's grip may be pinned, overriding
+   * `REACH_MAX` (ADR 0093). The chop's clip is two-handed and its hand is
+   * out past the clamp on every frame, and the drawn chest leans into the
+   * stroke by 21° carrying the shoulder TOWARD a pin stated against the
+   * nominal one — so at the clamp the drawn arm folded to 0.55 of itself at
+   * the moment the head met the target, the fist beside the ear. A longer
+   * ask puts the pin where the actor's hand was and the drawn arm follows
+   * it out. Per stroke, because the carry and the guard have their own
+   * ceilings for their own reasons (`REST_REACH`).
+   */
+  reach?: number
   /** Ticks the attack plays over — the game's timing, not the clip's. */
   ticks: number
   /** Ticks INTO the attack over which the edge is live. */
@@ -842,52 +897,76 @@ export const MELEE_CLIPS = {
 export const MELEE_SWING: MeleeSeg = { clip: CLIPS.swordRegularA!, from: 0, span: 1 }
 
 /**
- * THE QUICK CUT — the down clip, edge first (ADR 0089).
+ * THE CHOP — the one clip in the bank in which an actor swings an axe at
+ * something (ADR 0093), and every strike but the riposte is a slice of it.
  *
- * `SwordRegularARec` p 0.30…0.80 is a fall: 0.97 m from high-centre to
- * low-right, coming IN 0.27 m as it drops, landing within 0.03 m of the carry
- * and turning its haft from pointing up to pointing down. It used to be the
- * attack FROM the block, played poll-first because the roll belonged to the
- * up-cut. With the roll turned it is the hatchet's quick chop from the carry:
- * the walk from the hanging carry up to its high opening (`blendIn`) IS the
- * wind-up, and the fall is the attack.
+ * `treeChoppingLoop`, whole: a ready pose with the axe up and out to the
+ * right (p 0.00–0.09, the head at shoulder height 0.9 m outboard, drifting
+ * at 2 m/s), then the CHOP (0.09–0.18): a forehand from the right into the
+ * front at neck height — the head from 0.86 m outboard to dead centre,
+ * 1.03 m out, at 10–15 m/s, bit facing the target at 0.92–0.96 and leading
+ * its own travel at 0.97 — then the axe stuck in the tree (0.18–0.35, still)
+ * and a slow withdrawal back to the ready. The stroke is 5.7 ticks long at
+ * the actor's own pace and needs no speeding up.
+ *
+ * What it replaces was measured, not judged: `SwordRegularARec`'s fall is
+ * a sword being LOWERED after a cut, 5 m/s at the actor's pace, its bit
+ * facing −0.58 against a target in front at every rake (`HAFT_RAKE`) — a
+ * recovery pressed into service as a strike because it descended and the
+ * roll of the day made descents cut.
+ *
+ * Two things this clip is not, stated. It is two-handed: the actor's arms
+ * are both on the haft, so the reach clamp saturates through the whole
+ * stroke (the fist sits at `REACH_MAX` on every frame) and the body lane
+ * gets an off arm that reaches for a haft it is not holding. And it does not
+ * descend: a zombie's head at 0.9 m is what the neck-height line is for, and
+ * a chop that starts at shoulder height cannot be lifted onto a head above
+ * that — the overhead's aim (`AIM_LIFT_MAX`) does what it can.
+ *
+ * It lives here rather than in the weapon's folder because the holder's pose
+ * policy needs the same numbers and content may not import another entity's
+ * folder (P1). A category kit is the answer to that; a second copy is not.
  */
-export const MELEE_DOWN: MeleeSeg = { clip: CLIPS.swordRegularARec!, from: 0.3, span: 0.5 }
+export const MELEE_DOWN: MeleeSeg = { clip: CLIPS.treeChoppingLoop!, from: 0.09, span: 0.1 }
 
 /**
- * THE OVERHEAD (ADR 0090) — the same fall as the quick cut, opened EARLIER
- * and played faster. `SwordRegularARec` p 0.25 is the axe raised beside the
- * head, high-left in front (palm 0.18 above the shoulder, head 0.92 above
- * the body centre and 0.97 out); from there the head crosses high-centre at
- * p 0.30 and falls to low-right by 0.80, edge first on every tick (measured
- * 0.87–1.00). Authored keys were tried for this and thrown out: they put the
- * wind-up BEHIND the shoulder, and an arm that goes there bends where no arm
- * bends. A mocap frame cannot.
+ * THE HEAVY — the same chop opened from the READY frame rather than the
+ * chop's own first one, so its first four ticks are the actor's own gather
+ * (the head drifting up and out, 2 m/s) before the stroke. The cocked still
+ * below is exactly this segment's frame 0, so the release has nothing to
+ * throw: the axe is already where the stroke begins.
  */
-export const MELEE_HEAVY: MeleeSeg = { clip: CLIPS.swordRegularARec!, from: 0.25, span: 0.55 }
+export const MELEE_HEAVY: MeleeSeg = { clip: CLIPS.treeChoppingLoop!, from: 0, span: 0.19 }
 
 /**
- * THE COCKED STILL — where a held attack waits (ADR 0090): `SwordRegularB` at
- * 0.38, the actor's own wind-up before the set's big over-the-top cut. Fist
- * across the chest in front of the left shoulder, elbow bent (56°), the head
- * high over the left shoulder and 0.44 m IN FRONT of the body — an axe
- * cocked like a bat. One frame (`span` 0), held; the release blends from it
- * onto `MELEE_HEAVY`'s opening around the shoulder. The BODY holds the same
- * frame, so the hand is where the clip's hand was.
+ * THE COCKED STILL — where a held attack waits (ADR 0093): the chop's ready
+ * pose, axe up and out to the RIGHT, head at shoulder height, blade facing
+ * the front. It used to be `SwordRegularB`'s wind-up with the fist across
+ * the chest before the LEFT shoulder (ADR 0090), which watched as a stick
+ * held out sideways over the shoulder — the cock of a backhand, on a weapon
+ * whose only stroke is a forehand. This is the actor's own ready for the
+ * stroke that follows, one frame, held.
  */
-export const MELEE_COCKED: MeleeSeg = { clip: CLIPS.swordRegularB!, from: 0.38, span: 0 }
+export const MELEE_COCKED: MeleeSeg = { clip: CLIPS.treeChoppingLoop!, from: 0, span: 0 }
 
 /**
  * THE RIPOSTE — the attack from the block (ADR 0090): `MeleeHook`'s punch,
  * which opens with the fist at the chest (0.31 m from the shoulder, elbow
  * 121° — a guard) and drives forward-right and down. With an axe along that
  * forearm the head crosses the front from high-left to low-right 0.6–0.9 m
- * out — a forehand out of the guard. It replaced an authored poll thrust
- * whose half-turn of the head read as a twitch.
+ * out — a backhand out of the guard.
+ *
+ * A BACKHAND, and that decides what it lands with (ADR 0093). The roll is
+ * the chop's, a forehand's, and the two travel antiparallel: swept at
+ * `MELEE_ROLL` the hook leads with the poll on every tick of its window
+ * (−0.95 at the best wrist a `leadRoll` could add), and the gate calls what
+ * it lands BLUNT. So it is one — a poll bash, which is what ADR 0089 first
+ * made it and what a shove out of a block is. The wrist turn that used to
+ * bring the bit round is gone with the cut it served.
  *
  * The first 0.25: the punch out and the fist arriving far right and low.
  * The stroke is DROPPED 0.3 m by the strike (`Strike.offset`) — a punch is
- * thrown at a face, and an axe on that fist cut the air over a standing
+ * thrown at a face, and an axe on that fist swept the air over a standing
  * zombie's head; dropped, the head runs from that head's height to its
  * knees. The drop also keeps the drawn hand on the haft: at the clip's own
  * height the wrist hit its cone past 0.18 and the hand went 0.31 m wide,

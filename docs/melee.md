@@ -6,6 +6,26 @@ describes the three-attack chain it replaced.*
 
 ---
 
+## AMENDMENT, 2026-09-02 (later) — the axe swings like an axe
+
+ADR 0092 fixed the timing of "it attacks with the back of the axe head" and
+did not fix the complaint. Watched, then measured against a TARGET rather
+than against the head's own travel: the descending cut's bit faced −0.58
+against a chest in front (the gate scored it 0.95 — it led its travel, into
+the floor beside the target), the grip was a sword's (`HAFT_RAKE` 0.22, the
+haft continuing the forearm), and the cock was a backhand's wind-up on a
+forehand weapon.
+[ADR 0093](decisions/0093-the-axe-swings-like-an-axe.md) has the survey.
+
+What stands: `HAFT_RAKE` 0.5 (a hammer's grip), `MELEE_ROLL` 3.10 (the
+chop's), every strike but the riposte a slice of `treeChoppingLoop` — the one
+clip in which an actor swings an axe at something — with the cocked still as
+its ready frame, out over the right shoulder; the riposte a poll bash by
+construction; the block and the carry re-swept at the drawn body for the new
+socket; `Strike.reach` 0.56 on the strokes. Still owed: the elbow (every
+constant `leadSwivel` throws the hand off the haft — measured — so it is the
+rig's per-frame derivation or nothing), and playing it.
+
 ## AMENDMENT, 2026-09-02 — a wind-up that outruns its own blow
 
 Watched, and the report came back in two halves: the quick cut *attacks with

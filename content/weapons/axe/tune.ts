@@ -47,8 +47,26 @@ export const AXE_TUNE = {
    */
   carrySwing: 0.347,
   carrySwingAxis: [-0.92, -0.238, -0.311] as V3,
-  /** Roll about the haft — free, because it cannot move the head. */
-  carryRollTrim: -1.9,
+  /**
+   * Roll about the haft — free, because it cannot move the head — and the
+   * one number here that is a TRADE (ADR 0093). The socket is derived from
+   * `MELEE_ROLL`, so the carry's wrist depends on this trim alone and its
+   * blade on the sum; with the chop's grip a relaxed hand hangs the bit
+   * INWARD, edge to the thigh, and turning it anywhere else is wrist. Swept
+   * at the drawn body, settled carry:
+   *
+   *     trim    −3.47  −2.69  −1.90  −1.11  −0.33
+   *     wrist    108°    74°    55°    68°    98°
+   *     bit      back   back-in  in   fwd-in  fwd
+   *
+   * −1.11: the edge a hand's breadth forward of the thigh and pointing along
+   * it, at 13° more wrist than the relaxed hang. It was −1.9 with the sword
+   * grip and read 31° there; the rake alone (0.22 → 0.5) is most of the
+   * rest. Shifting it by the roll's change to keep the blade where it WAS
+   * (back along the leg) was tried first and measured 138° — on the cone,
+   * every frame, on the pose a player looks at most.
+   */
+  carryRollTrim: -1.11,
   /**
    * Where the palm sits on the haft, weapon frame. +Y is toward the head.
    * The fist centres on the haft; sliding this is how you choke up or down
@@ -58,7 +76,7 @@ export const AXE_TUNE = {
   grip: [0, -0.26, 0] as V3,
 
   /** Turns the quick cut's arc with the drawn chest, about the arm root. */
-  swingYaw: 0.32,
+  swingYaw: 0.15,
 
   /**
    * Additive overlay on the quick cut. Identity keys are implied at t=0 and
@@ -74,18 +92,35 @@ export const AXE_TUNE = {
    * the head, so `guardRoll` is the wrist's degree of freedom.
    */
   guardPalm: [0.258, 0.285, -0.383] as V3,
-  /** Rad about X: the head tips a little forward of vertical. */
-  guardPitch: -0.14,
-  /** Rad about Z: how far across the body the haft lies. */
-  guardCross: 0.85,
   /**
-   * Zero since the roll turned (ADR 0089): the guard is authored ABSOLUTELY
-   * rather than off `clipArc`, so it inherits `MELEE_ROLL` through
-   * `HAFT_GRIP_ROT` but not through the pin. With the roll a half-turn from
-   * where it was, the compensating half-turn this used to carry cancels to
-   * nothing.
+   * THE GUARD, RE-SWEPT FOR THE CHOP'S GRIP (ADR 0093). The pin is authored
+   * ABSOLUTELY, so it inherits `MELEE_ROLL` through `HAFT_GRIP_ROT` (the
+   * wrist) but not through the pin (the blade): when the roll became the
+   * chop's, the block that was liked — fist in, haft across the face, bit
+   * to the front — kept its blade and lost its wrist, 73° → 131° mean at
+   * the drawn body, on the cone. No roll alone brought it back: the pose was
+   * authored around a sword's grip, haft along the forearm.
+   *
+   * Swept roll × pitch × cross at the drawn body (`axe-swing-pose`, the held
+   * block), the corner of the table that keeps the bit to the front:
+   *
+   *     roll  pitch  cross | wrist | bit (fwd, up, lat)
+   *     0.0  −0.14   0.85  |  131° | 0.99 −0.09  0.10   ← what it was
+   *     0.5  −0.14   0.50  |   96° | 0.87 −0.34 −0.36
+   *     0.5  −0.50   0.50  |   86° | 0.77 −0.60 −0.22   ← this
+   *     1.0  −0.50   0.50  |   73° | 0.47 −0.63 −0.61
+   *
+   * The haft stands more upright and tips forward, the bit faces the enemy
+   * tipped down toward them — an axe held up ready to chop — at the wrist
+   * the old block had within 13°. The last row is the old wrist exactly and
+   * the blade turned off the enemy for it, which is the wrong half to keep.
    */
-  guardRoll: 0,
+  /** Rad about X: the head tips forward of vertical, toward the enemy. */
+  guardPitch: -0.5,
+  /** Rad about Z: how far across the body the haft lies. */
+  guardCross: 0.5,
+  /** Rad about the haft — the wrist's degree of freedom; see the table. */
+  guardRoll: 0.5,
 }
 
 /** The guard's orientation: across the body, tipped, rolled about the haft. */

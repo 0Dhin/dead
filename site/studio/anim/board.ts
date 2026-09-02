@@ -71,9 +71,10 @@ const FIELDS: Record<MeleeSlot, Field[]> = {
     { id: 'gRoll', label: 'GUARD_ROLL', lo: -Math.PI, hi: Math.PI, get: () => AXE_TUNE.guardRoll, set: (v) => { AXE_TUNE.guardRoll = v }, file: 'content/weapons/axe/tune.ts' },
   ],
   charge: [
-    // THE COCKED STILL (ADR 0090): which frame of the wind-up clip the hold
-    // rises to. One number, because the pose is the actor's.
-    { id: 'cockedP', label: 'COCKED p', lo: 0.3, hi: 0.45, get: () => MELEE_COCKED.from, set: (v) => { MELEE_COCKED.from = v }, file: 'content/weapons/melee.ts' },
+    // THE COCKED STILL (ADR 0093): which frame of the chop's ready the hold
+    // rises to — 0 is the actor's own, 0.09 is where the stroke begins. One
+    // number, because the pose is the actor's.
+    { id: 'cockedP', label: 'COCKED p', lo: 0, hi: 0.09, get: () => MELEE_COCKED.from, set: (v) => { MELEE_COCKED.from = v }, file: 'content/weapons/melee.ts' },
   ],
   strike: strikeFields(() => STRIKE_QUICK, 'quick'),
 }

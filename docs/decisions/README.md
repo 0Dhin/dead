@@ -130,6 +130,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0090](0090-the-arm-goes-where-the-actor-s-went.md) | The arm goes where the actor's went |
 | [0091](0091-a-move-that-keeps-the-bob-keeps-the-ground-gait.md) | A move that keeps the bob keeps the ground gait |
 | [0092](0092-a-wind-up-that-outruns-its-own-blow.md) | A wind-up that outruns its own blow |
+| [0093](0093-the-axe-swings-like-an-axe.md) | The axe swings like an axe |
 
 ## Ancestors (cited from this codebase)
 

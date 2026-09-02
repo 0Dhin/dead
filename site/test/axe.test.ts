@@ -22,6 +22,7 @@ import { registerAll } from './fixtures'
 import { defs } from '../manifest.sim'
 import { emptyPose, retargetToDoll } from '../../content/clips/retarget'
 import {
+  ARM_TO_WRIST,
   EDGE_GATE,
   HAFT_GRIP_ROT,
   MELEE_ROLL,
@@ -198,7 +199,7 @@ describe('the axe is a weapon, declared', () => {
      * conform was asked for a **133° wrist offset**. The socket is DERIVED from
      * the roll now, and this is the assertion that keeps them one fact.
      */
-    const haftRake = 0.22
+    const haftRake = 0.5 // `HAFT_RAKE` — the hammer grip (ADR 0093), not exported on purpose
     const foreToWeapon = qMul(
       qAxisAngle([1, 0, 0], Math.PI - haftRake),
       qAxisAngle([0, 1, 0], MELEE_ROLL),
@@ -229,7 +230,10 @@ describe('the axe is a weapon, declared', () => {
     // shelf, for a cut that scratches.
     expect(STRIKE_RIPOSTE.impulse).toBeGreaterThanOrEqual(STRIKE_QUICK.impulse)
     expect(STRIKE_RIPOSTE.damage).toBeLessThan(STRIKE_QUICK.damage)
-    expect(STRIKE_RIPOSTE.ticks, 'and it is the short one').toBeLessThan(STRIKE_QUICK.ticks / 2)
+    // The short one — it opens on the guard, so it has no wind-up to spend
+    // ticks on, where the quick cut spends twelve of its eighteen being
+    // raised (ADR 0092). Against the quick's STROKE it is the same length.
+    expect(STRIKE_RIPOSTE.ticks, 'and it is the short one').toBeLessThan(STRIKE_QUICK.ticks)
   })
 })
 
@@ -327,28 +331,21 @@ describe('the arc the damage is computed from IS the arc that is drawn', () => {
     }
   })
 
-  it('leads with the edge on the riposte, once the wrist has turned the bit in', () => {
-    // The hook is a punch, and a punching forearm rolls the bit ~55° off its
-    // travel — `leadRoll` is the wrist bringing it round. Pinned WITH the
-    // roll (the shipped strike) and, as the reason it exists, without.
+  it('the riposte is a POLL BASH — a backhand at a forehand\'s roll trails its edge', () => {
+    // The roll is the chop's (`MELEE_ROLL`), a forehand's, and the hook is
+    // a backhand: the two travel antiparallel, so what leads the hook is the
+    // hammer face, on every tick, and the gate lands it on the blunt profile
+    // (ADR 0093). No wrist can turn it — swept, the best `leadRoll` for the
+    // edge was 2.6 rad, a hand re-cranked onto the haft — so there is none.
+    expect(STRIKE_RIPOSTE.leadRoll, 'a wrist that could only wring').toBeUndefined()
     for (let t = STRIKE_RIPOSTE.hitFrom; t <= STRIKE_RIPOSTE.hitTo; t++) {
-      expect(edgeLead(STRIKE_RIPOSTE, t), `tick ${t}: the bit is not facing its travel`).toBeGreaterThan(EDGE_GATE)
+      expect(edgeLead(STRIKE_RIPOSTE, t), `tick ${t}: the bit is leading — this is not a bash`).toBeLessThan(0)
     }
-    const roll = STRIKE_RIPOSTE.leadRoll
-    STRIKE_RIPOSTE.leadRoll = 0
-    try {
-      let worst = 1
-      for (let t = STRIKE_RIPOSTE.hitFrom; t <= STRIKE_RIPOSTE.hitTo; t++) worst = Math.min(worst, edgeLead(STRIKE_RIPOSTE, t))
-      expect(worst, 'without the wrist the hook would land flat somewhere').toBeLessThan(0.75)
-    } finally {
-      STRIKE_RIPOSTE.leadRoll = roll
-    }
-    // …and it goes OUT: across the front, further than the guard holds it.
-    let far = -Infinity
-    for (let t = STRIKE_RIPOSTE.hitFrom; t <= STRIKE_RIPOSTE.hitTo; t++) far = Math.max(far, -headAt(STRIKE_RIPOSTE, t)[2]!)
-    expect(far, 'the riposte stays inside the guard').toBeGreaterThan(0.6)
+    // …and the two profiles are one, so nothing depends on which a contact
+    // happens to gate onto.
+    expect(STRIKE_RIPOSTE.blunt!.damage).toBe(STRIKE_RIPOSTE.damage)
+    expect(STRIKE_RIPOSTE.blunt!.impulse).toBe(STRIKE_RIPOSTE.impulse)
   })
-
   /**
    * ── EVERY CUT DESCENDS ───────────────────────────────────────────────────
    *
@@ -357,31 +354,51 @@ describe('the arc the damage is computed from IS the arc that is drawn', () => {
    * quick cut's window opens at the neck and closes below the hip, which is
    * what makes a head hit a matter of timing rather than luck.
    */
-  it('the quick cut opens at the neck and falls past the hip', () => {
+  it('the chop opens out to the right at neck height and crosses the front, blade to the target', () => {
+    // The one axe stroke in the bank (ADR 0093): a forehand from the
+    // carrying side into the front. It does not fall — a zombie's head is
+    // at neck height and this is the line through it — so what is pinned is
+    // the CROSSING and the FACING: the head starts well outboard, finishes
+    // at the centreline a metre out, and the bit looks at a chest in front
+    // through the first half of the window rather than at the floor.
     const open = headAt(STRIKE_QUICK, STRIKE_QUICK.hitFrom)
     const close = headAt(STRIKE_QUICK, STRIKE_QUICK.hitTo)
-    expect(open[1]!, 'the window should open near shoulder height').toBeGreaterThan(SHOULDER[1]! - 0.15)
-    expect(close[1]!, 'and close below the hip').toBeLessThan(0)
-    expect(open[1]! - close[1]!, 'a cut, not a poke').toBeGreaterThan(0.5)
+    expect(open[0]!, 'the window should open outboard, on the carrying side').toBeGreaterThan(0.5)
+    expect(close[0]!, 'and close across the centreline').toBeLessThan(0)
+    expect(-open[2]!, 'out in front the whole way').toBeGreaterThan(0.8)
+    expect(-close[2]!).toBeGreaterThan(0.8)
+    for (let t = STRIKE_QUICK.hitFrom; t <= STRIKE_QUICK.hitTo; t++) {
+      expect(headAt(STRIKE_QUICK, t)[1]!, `tick ${t}: not at neck height`).toBeGreaterThan(SHOULDER[1]!)
+      expect(headAt(STRIKE_QUICK, t)[1]!, `tick ${t}: over the head`).toBeLessThan(SHOULDER[1]! + 0.45)
+    }
+    // Facing: the bit against the line to a chest 1.2 m out, first two live
+    // ticks — 0.93 / 0.95 measured. The stroke this replaced scored −0.58.
+    const chest: V3 = [0, 0.6, -1.2]
+    for (let t = STRIKE_QUICK.hitFrom; t <= STRIKE_QUICK.hitFrom + 1; t++) {
+      const p = strikePose(STRIKE_QUICK, t)
+      const bit = qRotate(p.rot, EDGE.edgeNormal)
+      const to = vSub(chest, headAt(STRIKE_QUICK, t))
+      const l = vLen(to)
+      expect((bit[0]! * to[0]! + bit[1]! * to[1]! + bit[2]! * to[2]!) / l, `tick ${t}: the bit is not looking at the target`)
+        .toBeGreaterThan(0.8)
+    }
   })
-
-  it('the overhead opens high, out in front, and is the fast one', () => {
-    // Opens above the wielder's own head, nearly a metre out; the window
-    // runs from head height to the belly; and it moves faster than the quick
-    // cut — the same fall over fewer ticks is the whole difference the eye
-    // gets, along with the still it came from.
+  it('the heavy opens on the cocked still and is the fast one', () => {
+    // Same chop, from its ready frame — which IS the still — so the release
+    // has nothing to throw; and it moves faster than the quick cut, because
+    // the same stroke plays over fewer ticks (ADR 0093). That, the hold it
+    // came from, the aim, the step-in and the hit-stop are its whole weight.
+    const still = chargeRestPose(1)
+    const open = strikePose(STRIKE_HEAVY, 0, 1)
+    expect(vLen(vSub(open.pos, still.pos)), 'the heavy does not open where the hold left it').toBeLessThan(0.02)
     expect(headAt(STRIKE_HEAVY, 0, 1)[1]!, 'the opening is not high').toBeGreaterThan(SHOULDER[1]! + 0.25)
-    expect(-headAt(STRIKE_HEAVY, 0, 1)[2]!, 'the opening is not out in front').toBeGreaterThan(0.8)
-    expect(headAt(STRIKE_HEAVY, STRIKE_HEAVY.hitFrom, 1)[1]!, 'the window should open at head height').toBeGreaterThan(0.45)
-    expect(headAt(STRIKE_HEAVY, STRIKE_HEAVY.hitTo, 1)[1]!, 'and close at the belly').toBeLessThan(0.1)
     const stepOf = (a: Strike, c: number): number => {
       let step = 0
       for (let t = a.hitFrom; t <= a.hitTo; t++) step = Math.max(step, vLen(vSub(headAt(a, t, c), headAt(a, t - 1, c))))
       return step
     }
-    expect(stepOf(STRIKE_HEAVY, 1), 'the overhead should be faster than the quick cut').toBeGreaterThan(stepOf(STRIKE_QUICK, 0) * 1.3)
+    expect(stepOf(STRIKE_HEAVY, 1), 'the heavy should be faster than the quick cut').toBeGreaterThan(stepOf(STRIKE_QUICK, 0) * 1.3)
   })
-
   it('reaches in FRONT of the wielder while the edge is live', () => {
     // The bar comes from the geometry: the tracer ball is 0.13 and a normal
     // zombie's capsule is r 0.32, so a head `d` metres in front reaches a
@@ -423,9 +440,14 @@ describe('the arc the damage is computed from IS the arc that is drawn', () => {
   })
 
   it('never asks the arm for more than it has, on any strike', () => {
+    // A stroke may raise its own ceiling (`Strike.reach`, ADR 0093 — the
+    // chop's clip is two-handed and its hand is out past `REACH_MAX` on
+    // every frame), but never past the arm's own wrist.
     for (const [name, a, c] of [['quick', STRIKE_QUICK, 0], ['overhead', STRIKE_HEAVY, 1], ['riposte', STRIKE_RIPOSTE, 0]] as const) {
+      const ceiling = a.reach ?? REACH_MAX
+      expect(ceiling, `${name}: a reach past the arm`).toBeLessThan(ARM_TO_WRIST)
       for (let t = 0; t <= a.ticks; t++) {
-        expect(vLen(vSub(palmAt(a, t, c), SHOULDER)), `${name} tick ${t}`).toBeLessThanOrEqual(REACH_MAX + 0.001)
+        expect(vLen(vSub(palmAt(a, t, c), SHOULDER)), `${name} tick ${t}`).toBeLessThanOrEqual(ceiling + 0.001)
       }
     }
   })
@@ -439,78 +461,74 @@ describe('the arc the damage is computed from IS the arc that is drawn', () => {
  * exactly the still it arrives at.
  */
 describe('the charge', () => {
-  it('raises the axe over the left shoulder, in front, without folding the arm', () => {
+  it('raises the axe over the RIGHT shoulder, in front, without folding the arm', () => {
     const palmOf = (c: number): V3 => vAdd(chargeRestPose(c).pos, qRotate(chargeRestPose(c).rot, GRIP))
     const reachOf = (c: number): number => vLen(vSub(palmOf(c), SHOULDER))
+    // The still is pinned at the heavy's own reach (it is the heavy's frame 0).
+    const ceiling = STRIKE_HEAVY.reach ?? REACH_MAX
     for (let i = 0; i <= 8; i++) {
       const c = i / 8
       // Never inside the shoulder (the IK folds), never past the arm.
       expect(reachOf(c), `step ${i} is inside the shoulder`).toBeGreaterThan(0.3)
-      expect(reachOf(c), `step ${i} is past the arm`).toBeLessThanOrEqual(REACH_MAX + 0.001)
+      expect(reachOf(c), `step ${i} is past the arm`).toBeLessThanOrEqual(ceiling + 0.001)
       // …and never BEHIND the shoulder plane — the raise crosses the chest.
       expect(palmOf(c)[2]! - SHOULDER[2]!, `step ${i} takes the fist behind the shoulder`).toBeLessThan(0.05)
     }
     const top = chargeRestPose(1)
     const head = vAdd(top.pos, qRotate(top.rot, HEAD_POINT))
     expect(head[1]!, 'the head should be well above the shoulder').toBeGreaterThan(SHOULDER[1]! + 0.2)
-    expect(head[0]!, 'and over the LEFT shoulder — cocked like a bat').toBeLessThan(-0.3)
-    expect(head[2]!, 'and in front of the body').toBeLessThan(-0.2)
-    // A mocap frame: the still IS the clip's own hand.
-    const frame = clipArc(MELEE_COCKED.clip, MELEE_COCKED.from, GRIP)
+    // The carrying side, since ADR 0093: the chop's own ready frame. It was
+    // over the LEFT shoulder (a backhand's cock, on a forehand weapon), and
+    // watched as a stick held out sideways over the shoulder.
+    expect(head[0]!, 'and out over the RIGHT shoulder — an axe raised to chop').toBeGreaterThan(0.5)
+    expect(head[2]!, 'and in front of the body').toBeLessThan(-0.5)
+    // A mocap frame: the still IS the clip's own hand — at the heavy's reach,
+    // since the still is the heavy's frame 0 (ADR 0093).
+    const frame = clipArc(MELEE_COCKED.clip, MELEE_COCKED.from, GRIP, { reach: STRIKE_HEAVY.reach ?? REACH_MAX })
     expect(vLen(vSub(top.pos, frame.pos))).toBeLessThan(1e-6)
   })
 
   /**
-   * ── IT RISES BEFORE IT CROSSES (ADR 0092) ──────────────────────────────
+   * ── IT RISES UP THE CARRYING SIDE (ADR 0093) ───────────────────────────
    *
-   * The cock is over the LEFT shoulder and the carry hangs on the right, so
-   * the raise has to cross the body — the question is at what height. Blended
-   * in one go it crossed at the wrong one: `palmBlend` walks the direction
-   * from the arm root, and the short way from "straight down" to "up and
-   * left" goes through "left", so the head held knee height (y −0.42) all the
-   * way across the front of the legs and only then went up. Reported as the
-   * arm raising in the wrong direction, and it also cost the drawn hand
-   * 0.14 m off the haft mid-raise (`axe-swing-pose`, now 0.063).
-   *
-   * The property that fixes it is one line: by the time the head reaches the
-   * centreline it is already above the shoulder. Stated on the HEAD rather
-   * than the fist because the head is the part that would be sweeping through
-   * someone's knees, and it is 0.57 m from the hand.
+   * The cock is the chop's ready frame, out over the right shoulder, so the
+   * raise from a right-hip carry never has to cross the body — and the
+   * pathology ADR 0092 routed around (the head sweeping the knees on its way
+   * to a cock over the LEFT shoulder) has no way to happen. Pinned so it
+   * stays that way: the head keeps to the carrying side the whole hold, and
+   * the fist is at shoulder height by the halfway point.
    */
-  it('raises the axe before it crosses the body', () => {
+  it('rises up the carrying side, and never crosses it', () => {
     const headOf = (c: number): V3 => {
       const p = chargeRestPose(c)
       return vAdd(p.pos, qRotate(p.rot, HEAD_POINT))
     }
-    let crossed = false
     for (let i = 0; i <= 40; i++) {
-      const h = headOf(i / 40)
-      if (h[0]! > 0.1) continue // still outboard on the carrying side
-      crossed = true
-      expect(h[1]!, `charge ${(i / 40).toFixed(3)}: the head is crossing the body low`)
-        .toBeGreaterThan(SHOULDER[1]!)
+      expect(headOf(i / 40)[0]!, `charge ${(i / 40).toFixed(3)}: the head has crossed to the off side`).toBeGreaterThan(0.2)
     }
-    expect(crossed, 'the raise never crosses at all').toBe(true)
-    // …and it goes UP before it goes across: at the halfway point the fist is
-    // at shoulder height and still on its own side of the body.
-    const half = chargeRestPose(0.5)
-    const palm = vAdd(half.pos, qRotate(half.rot, GRIP))
-    expect(palm[1]!, 'halfway up, the fist has not left the hip').toBeGreaterThan(SHOULDER[1]!)
-    expect(palm[0]!, 'halfway up, the fist has already crossed').toBeGreaterThan(0)
+    // …and it RISES, monotonically: the fist never dips on its way up, which
+    // is the one-line statement of "raising in the right direction".
+    let last = -Infinity
+    for (let i = 0; i <= 40; i++) {
+      const p = chargeRestPose(i / 40)
+      const y = vAdd(p.pos, qRotate(p.rot, GRIP))[1]!
+      expect(y, `charge ${(i / 40).toFixed(3)}: the fist dipped`).toBeGreaterThan(last - 0.01)
+      last = y
+    }
+    const top = vAdd(chargeRestPose(1).pos, qRotate(chargeRestPose(1).rot, GRIP))
+    expect(top[1]!, 'the fist ends above the shoulder').toBeGreaterThan(SHOULDER[1]!)
   })
-
-  it('the overhead opens a throw away from the cocked still', () => {
-    // Not ON it: the still is the wind-up clip's frame and the fall is another
-    // clip's, and the four-tick blend between them around the shoulder IS the
-    // throw. Bounded, so it stays a throw and not a teleport.
+  it('the heavy opens ON the cocked still', () => {
+    // The still is the stroke's own frame 0 (ADR 0093), so the release has
+    // nothing to throw and `blendIn` is a beat, not a travel. It used to be a
+    // four-tick throw from a wind-up clip's frame onto another clip's fall.
     const still = chargeRestPose(1)
     const open = strikePose(STRIKE_HEAVY, 0, 1)
     const stillPalm = vAdd(still.pos, qRotate(still.rot, GRIP))
     const openPalm = vAdd(open.pos, qRotate(open.rot, GRIP))
-    expect(vLen(vSub(openPalm, stillPalm))).toBeLessThan(0.5)
-    expect(STRIKE_HEAVY.blendIn, 'the throw needs its ticks').toBeGreaterThanOrEqual(3)
+    expect(vLen(vSub(openPalm, stillPalm))).toBeLessThan(0.02)
+    expect(STRIKE_HEAVY.blendIn, 'a beat, so the handover is a blend and not a cut').toBeGreaterThanOrEqual(1)
   })
-
   it('survives the wire, which is a byte', () => {
     // Three bits of the weapon's own `animFlags`, alongside the window bits —
     // so a replica raises its arm to the height the holder actually held.
@@ -907,7 +925,7 @@ describe('the strike', () => {
     expect(hits[0]!.amount, 'a full-charge overhead').toBeGreaterThanOrEqual(STRIKE_HEAVY.damage)
   })
 
-  it('the riposte from the guard cuts and it shoves', async () => {
+  it('the riposte from the guard bashes and it shoves', async () => {
     const { world, requests, axe, wielder } = await armedWith((seq) => {
       seq.spawn('zombie', [0, 0.9, -1.0], qIdent(), 0)
     })
@@ -917,7 +935,9 @@ describe('the strike', () => {
     for (let t = 0; t < 30; t++) drive(world, axe, { eye, fwd, wielder, aim: true })
     const hits = axeHits(requests)
     expect(hits.length, 'the riposte never reached a body a metre ahead').toBeGreaterThan(0)
-    expect(hits[0]!.kind, 'the edge led').toBe('axe')
+    // The poll led — a backhand at a forehand's roll (ADR 0093), scored by
+    // the gate as the hammer blow it is.
+    expect(hits[0]!.kind, 'the poll led').toBe('blunt')
     expect(hits[0]!.impulse!, 'over the stagger shelf').toBeGreaterThanOrEqual(40)
     expect(hits[0]!.amount).toBeLessThan(STRIKE_QUICK.damage)
   })

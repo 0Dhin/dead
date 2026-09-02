@@ -109,18 +109,18 @@ const IN_HI = 0.35
  * already, from wherever the body actually got to rather than from wherever a
  * second clip assumed it was.
  */
-/** Matched to `STRIKE_QUICK.ticks` (26 → 0.43 s). The SHAPE is the kit's
- *  `MELEE_DOWN` — the same descending cut the pin walks. */
-const QUICK_SECONDS = 0.43
-/** Matched to `STRIKE_HEAVY.ticks` (14 → 0.23 s): the same fall, opened a
- *  frame earlier and played twice as fast (ADRs 0090, 0092). */
-const HEAVY_SECONDS = 0.233
+/** Matched to `STRIKE_QUICK.ticks` (18 → 0.30 s). The SHAPE is the kit's
+ *  `MELEE_DOWN` — the chop the pin walks (ADR 0093). */
+const QUICK_SECONDS = 0.3
+/** Matched to `STRIKE_HEAVY.ticks` (12 → 0.20 s): the same chop from its
+ *  ready frame, the actor's gather and then the stroke (ADR 0093). */
+const HEAVY_SECONDS = 0.2
 /** Matched to `STRIKE_RIPOSTE.ticks` (12 → 0.20 s): the hook's punch, whose
  *  torso twist is the whole reason a clip dresses this and not the guard. */
 const RIPOSTE_SECONDS = 0.2
 /**
  * …and the WIND-UP inside those, matched to `STRIKE_*.hold` (ADR 0092):
- * `STRIKE_QUICK.hold` 16 → 0.267 s, `STRIKE_HEAVY.hold` 6 → 0.1 s, the
+ * `STRIKE_QUICK.hold` 12 → 0.2 s, `STRIKE_HEAVY.hold` 3 → 0.05 s, the
  * riposte none.
  *
  * The pin stands on the stroke's opening frame while it is being raised, and
@@ -129,8 +129,8 @@ const RIPOSTE_SECONDS = 0.2
  * Walking the segment across the whole window instead would put the chest
  * two thirds of the way through the cut while the axe was still coming up.
  */
-const QUICK_HOLD = 0.267
-const HEAVY_HOLD = 0.1
+const QUICK_HOLD = 0.2
+const HEAVY_HOLD = 0.05
 
 /**
  * The swing, over whatever the body is otherwise doing.
@@ -238,8 +238,11 @@ export function applySwingClip(t: Angles, c: PoseClipCtx): void {
   //
   // Which body: every strike's is the SAME segment its pin walks (ADR 0090),
   // so the torso is never dressing a frame the blade is not on — the riposte
-  // gets the hook's punch, the heavy (its charge in the flags) the early
-  // opening of the fall, the quick the fall from its high-centre.
+  // gets the hook's punch, the heavy (its charge in the flags) the chop from
+  // its ready frame, the quick the chop from where the stroke begins (ADR
+  // 0093). The chop is two-handed, so the off arm reaches for a haft it is
+  // not holding — seen and left, for now: a hand swinging with the stroke
+  // reads as balance, and the one-handed clips have no swing to lend it.
   const riposte = (c.stance & MeleeFlags.RIPOSTE) !== 0
   const heavy = !riposte && chargeOf(c.stance) > 0
   const seg = riposte ? MELEE_RIPOSTE : heavy ? MELEE_HEAVY : MELEE_DOWN

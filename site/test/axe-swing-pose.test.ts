@@ -90,6 +90,9 @@ interface Row {
   /** The head's roll in the same terms — it is a child of the chest, so this is
    *  what the carry stance has to actively level. */
   headRoll: number
+  /** The ELBOW against the shoulder, in the pawn's own frame (x right, y up,
+   *  z forward) — the pole the two-bone solve chose (ADR 0093). */
+  elbow: [number, number, number]
 }
 
 /** Roll of a bone's own up-axis about the world forward, degrees. */
@@ -129,6 +132,10 @@ describe('the axe, drawn', () => {
       const shoulderR = at('armR')
       const chest = new THREE.Matrix4().copy(bones.get('chest')!)
       const chestFwd = new THREE.Vector3(0, 0, -1).transformDirection(chest)
+      const elbowW = at('foreArmR').sub(shoulderR)
+      const pawnRec = stage.world.bodies.get(stage.world.entities.get(stage.pawnId)!.partIds.values().next().value!)!
+      const yawInv = new THREE.Quaternion(pawnRec.currRot[0], pawnRec.currRot[1], pawnRec.currRot[2], pawnRec.currRot[3]).invert()
+      elbowW.applyQuaternion(yawInv)
 
       rows.push({
         t,
@@ -147,13 +154,14 @@ describe('the axe, drawn', () => {
         chestYaw: (Math.atan2(chestFwd.x, -chestFwd.z) * 180) / Math.PI,
         chestRoll: rollOf(bones.get('chest')!),
         headRoll: rollOf(bones.get('head')!),
+        elbow: [elbowW.x, elbowW.y, -elbowW.z],
       })
     }
     stage.dispose()
     if (process.env.AXE_TRACE) {
       const { writeFileSync } = await import('node:fs')
       writeFileSync(process.env.AXE_TRACE,
-        rows.map((r) => `t=${r.t} sw=${r.swinging?1:0} handOff=${r.handOffGrip.toFixed(3)} wrist=${r.wristOff.toFixed(0)} gripFromSh=${r.gripFromShoulder.toFixed(3)} reach=${r.reachLead.toFixed(2)} chestYaw=${r.chestYaw.toFixed(1)} cRoll=${r.chestRoll.toFixed(1)} hRoll=${r.headRoll.toFixed(1)}`).join('\n'))
+        rows.map((r) => `t=${r.t} sw=${r.swinging?1:0} handOff=${r.handOffGrip.toFixed(3)} wrist=${r.wristOff.toFixed(0)} gripFromSh=${r.gripFromShoulder.toFixed(3)} reach=${r.reachLead.toFixed(2)} chestYaw=${r.chestYaw.toFixed(1)} cRoll=${r.chestRoll.toFixed(1)} hRoll=${r.headRoll.toFixed(1)} elbX=${r.elbow[0].toFixed(2)} elbY=${r.elbow[1].toFixed(2)} elbZ=${r.elbow[2].toFixed(2)}`).join('\n'))
     }
 
     const swings = rows.filter((r) => r.swinging)
@@ -260,8 +268,14 @@ describe('the axe, drawn', () => {
       (r) => !r.swinging && ((r.t > 665 && r.t < 700) || r.t > 795),
     )
     expect(settled.length, 'the scenario should settle').toBeGreaterThan(20)
+    // 75, from 45 (ADR 0093): the grip is the chop's now — haft across the
+    // fist, blade to the swing — and a hand hanging that grip at its side is
+    // 55° from the rig's rest hand before any trim, 68° with the blade turned
+    // a hand's breadth off the thigh (`carryRollTrim`, and the table there).
+    // The number that matters at the carry is still the cone, and this is
+    // half of it.
     expect(Math.max(...settled.map((r) => r.wristOff)), 'the settled CARRY wrist is wrung')
-      .toBeLessThan(45)
+      .toBeLessThan(75)
     expect(Math.max(...settled.map((r) => r.reachLead)), 'the carry locks the elbow straight')
       .toBeLessThan(0.95)
     expect(Math.max(...settled.map((r) => r.handOffGrip)), 'the carry drops the haft')

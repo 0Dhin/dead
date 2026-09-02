@@ -63,24 +63,27 @@ import { applyAxeOverlay, AXE_TUNE, guardRot } from './tune'
  * it actually travelled and only cuts when it leads, and the body is told a
  * swing is happening so it can commit to it (ADR 0074).
  *
- * ── THE THREE VERBS (ADR 0089, re-sourced by ADR 0090) ────────────────────
+ * ── THE THREE VERBS (ADR 0089; re-sourced by 0090, then 0093) ────────────
  *
- *   tap LMB        → the QUICK CUT: a forehand chop down and across, from the
- *                    carry. The descending clip, edge first.
- *   hold LMB       → the arm rises into a COCKED stance, the wind-up clip's
- *                    own frame — fist across the chest, head over the left
- *                    shoulder; release → the OVERHEAD, the same fall as the
- *                    quick cut opened higher and played faster, turned to the
- *                    best target in front and lifted onto that target's head.
- *                    A full charge is the killing blow.
+ *   tap LMB        → the CHOP: a forehand from the right into the front at
+ *                    neck height, the one axe stroke in the clip bank
+ *                    (`treeChoppingLoop`). Raised out of the carry over its
+ *                    own ticks, then 5.7 ticks of the actor's own swing.
+ *   hold LMB       → the arm rises to the chop's READY pose — axe up and out
+ *                    to the right, blade to the front — and waits; release →
+ *                    the same chop from that frame, aimed onto the nearest
+ *                    head within 20°, with a step in. A full charge is the
+ *                    killing blow.
  *   hold RMB       → the GUARD. The pawn stops most of a frontal hit while it
  *                    is up (`WielderCtx.guard`).
- *   LMB in guard   → the RIPOSTE: the hook clip's forehand out of the block.
- *                    Low damage, an impulse over the stagger shelf.
+ *   LMB in guard   → the RIPOSTE: the hook clip's backhand out of the block.
+ *                    A POLL BASH — a backhand at a forehand's roll leads with
+ *                    the hammer face — low damage, an impulse over the
+ *                    stagger shelf.
  *
- * Every cut descends or goes across, so one roll serves them all and the edge
- * leads every one; the rising motion between strikes is a wind-up and hits
- * nothing (`MELEE_ROLL`).
+ * One roll serves the forehand, and the forehand is every cut; what goes the
+ * other way — the rise, the backhand — leads with the poll and is scored as
+ * the blunt hit it is (`MELEE_ROLL`).
  */
 
 // --- The weapon, physically. A one-handed felling axe: 0.78 m from butt to
@@ -152,65 +155,57 @@ export const ACTION_BLUNT = 4
 const DEAD_TAIL = 0.15
 
 /**
- * THE QUICK CUT — the descending clip, from the carry, edge first.
+ * THE QUICK CUT — the chop, from the carry (ADR 0093).
  *
- * `SwordRegularARec` p 0.30…0.80 falls 0.97 m from high-centre to low-right.
- * The walk up to its opening (`blendIn`) is the raise, and the fall is the
- * attack. Damage-wise it is two body hits or one to the head; its impulse
- * sits just over the stagger shelf.
+ * `treeChoppingLoop` p 0.09…0.19: the head from 0.86 m outboard on the right
+ * to dead centre a metre out, at neck height, 10–15 m/s, the bit facing the
+ * target the whole way. Damage-wise it is two body hits or one to the head;
+ * its impulse sits just over the stagger shelf.
  *
- * ── WHY THE WIND-UP HAS ITS OWN TICKS (ADR 0092) ──────────────────────────
+ * ── THE WIND-UP HAS ITS OWN TICKS (ADR 0092) ──────────────────────────────
  *
- * It shipped without them, and the shape that produced is worth stating
- * because every number here is set against it. The raise and the fall shared
- * one 26-tick clock, so the seven-tick blend had to cover the whole 1.72 m
- * from the hanging carry up to the clip's high opening — 32.3 m/s at its
- * peak — and the cut that followed fell 0.88 m at 5.0. **The wind-up was
- * 6.4× the speed of the strike**, and on a one-bitted axe the rise is the
- * stroke that leads with the POLL (`MELEE_ROLL`): mean bit·travel −0.50
- * over those ticks. What a player sees is the fastest thing on screen, so
- * the attack read as a backhand slap with the hammer face — reported as
- * exactly that, before any of this was measured.
+ * `hold` splits the clock: the raise out of the carry to the chop's ready
+ * frame gets `blendIn` ticks to cover its 1.2 m, and the stroke gets the
+ * rest — six ticks for 5.7 of the actor's, i.e. the chop at its own pace.
+ * Without the split the two shared one clock and the raise was six times
+ * the speed of the blow (32 m/s against 5 on the stroke this replaces).
  *
- * `hold` splits the clock. The raise gets 14 ticks to cover its 1.72 m and
- * the fall gets 10 to cover the clip's own 1.57, which inverts the ratio:
- * the strike is now the fast half, which is the whole of what makes a swing
- * read as a swing. Total 24 ticks against 26 — a hair SHORTER than what it
- * replaces, so the tap is no less responsive for being legible.
- *
- * `hitFrom` sits four ticks past the hold rather than on it: the clip's own
- * first frames are the head tipping over the top, and an edge that is live
- * before it is falling is an edge that cuts on the anticipation.
+ * `hitFrom` sits one tick past the hold: the chop's first frame is already
+ * moving at 10 m/s, edge first.
  */
 export const STRIKE_QUICK: Strike = {
   ...MELEE_DOWN,
-  ticks: 26,
-  hold: 16, // the wind-up's own ticks — see above
-  hitFrom: 19,
-  hitTo: 24,
+  /**
+   * Swept at the drawn body (`axe-swing-pose`), the five ticks either side of
+   * the head meeting the target:
+   *
+   *     reach            0.48   0.52   0.56
+   *     arm at impact    0.55   0.61   0.67   (fraction extended, mean)
+   *     hand off haft   0.062  0.059  0.056
+   *     wrist, taps       80°    74°    69°
+   *
+   * Longer is better on every column, because the clip's hand is out past
+   * every one of these and the clamp is only pulling it in. 0.56 stops short
+   * of the arm's 0.58 so the charged stroke, which leans furthest, peaks at
+   * 0.94 of the arm rather than locking it.
+   */
+  reach: 0.56,
+  ticks: 18,
+  hold: 12, // the raise's own ticks — see above
+  hitFrom: 13,
+  hitTo: 17,
   windPull: [0, 0, 0],
   /**
-   * Swept speed-weighted over the raise's own ticks — one where the head has
-   * barely moved cannot read as anything, which is what an eye does — and
-   * then priced at the DRAWN body, because a roll about the haft is free for
-   * the head and is not free for the wrist:
-   *
-   *     windRoll        0    −1.00   −1.10   −1.25   −1.50
-   *     bit·travel   −0.71   −0.23   −0.20   −0.10   +0.02
-   *     wrist mean     75°     75°     76°     79°     83°
-   *     frames at the
-   *     cone          0.03    0.01    0.05    0.18    0.26
-   *
-   * −1.50 is where the blade goes up perfectly edge-on and it is not worth
-   * having: a quarter of the tap's frames pin at `GRIP_WRIST_MAX`, which is
-   * a hand cranked onto the haft for the length of every swing. −1.00 is the
-   * whole of what is free — it is BETTER than no roll at the cone, because
-   * the same turn that squares the blade also unwinds some of the carry's —
-   * and it still takes the poll read from −0.71 to −0.23. The rest of the
-   * distance is bought with the wind-up's own ticks instead, above.
+   * The wrist that carries the bit edge-on up through the raise (ADR 0092)
+   * — and zero here, measured: the raise to the chop's ready frame goes up
+   * the carrying side with the blade turning to the front, and it leads
+   * with the EDGE as it is (speed-weighted bit·travel +0.72 over the raise;
+   * every negative roll makes it worse, +0.5 buys 0.82 for 7° more turn a
+   * tick). The stroke this replaced needed −1.0 because its rise crossed the
+   * body poll-first; this one does not rise that way.
    */
-  windRoll: -1,
-  blendIn: 16, // …and the walk up to the opening, over exactly those ticks
+  windRoll: 0,
+  blendIn: 12, // …and the walk up to the ready frame, over exactly those ticks
   blendOut: 8,
   damage: 55,
   impulse: 45,
@@ -221,22 +216,31 @@ export const STRIKE_QUICK: Strike = {
 }
 
 /**
- * THE OVERHEAD (ADR 0090) — the quick cut's own fall, opened a frame earlier
- * and played half again as fast, out of the cocked still. `MELEE_HEAVY` is
- * `SwordRegularARec` p 0.25…0.80: 18 ticks against the quick's 26 over a
- * longer span, so the head moves up to 0.13 m a tick and the sweep's
- * sub-stepping earns its keep. The aim (below) turns and lifts it onto a
- * head. Its blend-in is the THROW: four ticks from the fist across the chest
- * to the raised opening, around the shoulder.
+ * THE HEAVY (ADR 0093) — the same chop from the READY frame, which is the
+ * cocked still itself: the release has nothing to throw, so `blendIn` is a
+ * beat and there is no hold. `MELEE_HEAVY` is p 0.00…0.19 over seven ticks
+ * — the actor's gather at 2 m/s for the first three, then the stroke at 1.5×
+ * his pace, ~25 m/s against the quick's 19, which is the difference the eye
+ * gets besides the still it came from. The aim (below) turns and lifts it
+ * onto a head.
  */
 export const STRIKE_HEAVY: Strike = {
   ...MELEE_HEAVY,
-  ticks: 14,
-  hold: 6, // the throw's own ticks, on the quick cut's argument (ADR 0092)
-  hitFrom: 8,
-  hitTo: 13,
+  /**
+   * Short of the quick cut's 0.56: this reach is also the cocked still's
+   * (`chargeRestPose` pins the still at the heavy's reach so the release has
+   * nothing to hop), and the still is HELD, with the chest coiled into it —
+   * at 0.56 the drawn arm measured 0.99 of itself there, straight, for as
+   * long as the button was down. 0.52 keeps a bend in it (0.95) and costs the
+   * stroke 0.06 of extension at impact.
+   */
+  reach: 0.52,
+  ticks: 7,
+  hold: 0, // the cock IS frame 0 — there is nothing to wait for
+  hitFrom: 4, // the gather's last frame (3) barely moves — 0.56 on the gate, under it
+  hitTo: 7,
   windPull: [0, 0, 0],
-  blendIn: 6,
+  blendIn: 2,
   blendOut: 9,
   damage: 120,
   impulse: 60,
@@ -248,12 +252,14 @@ export const STRIKE_HEAVY: Strike = {
 
 /**
  * THE RIPOSTE — the attack from the block (ADR 0090): `MeleeHook`'s punch
- * out of a chest-high guard, a forehand across the front. A cut, but a
- * short one, and its point is the SHOVE: the impulse sits over the pawn's
- * `STAGGER_IMPULSE`, so what it buys is the space to swing something bigger.
- * `leadRoll` is the wrist turning the bit into the hook's travel — a punch
- * rolls the forearm ~63° off it (edge · travel 0.45, under the gate), and
- * without the wrist the gate would call the hit blunt.
+ * out of a chest-high guard, a backhand across the front. Its point is the
+ * SHOVE: the impulse sits over the pawn's `STAGGER_IMPULSE`, so what it
+ * buys is the space to swing something bigger.
+ *
+ * A POLL BASH by construction (ADR 0093): the roll is the forehand's, a
+ * backhand leads with the hammer face on every tick, and the gate lands it
+ * on the `blunt` profile. The two profiles are the same numbers so that
+ * nothing depends on which one a contact happens to gate onto.
  */
 export const STRIKE_RIPOSTE: Strike = {
   ...MELEE_RIPOSTE,
@@ -262,16 +268,11 @@ export const STRIKE_RIPOSTE: Strike = {
   hitTo: 10,
   offset: [0, -0.3, 0], // see MELEE_RIPOSTE: the punch, brought down to the face
   windPull: [0, 0, 0],
-  // Swept over the live window: −1.0 reads 0.94 on its worst tick, −0.8
-  // reads 0.89, 0 reads 0.38 (a blunt hit under the gate), +0.4 turns the
-  // poll in. 46° of wrist is what a hand does turning a hatchet's bit into
-  // a hook.
-  leadRoll: -0.8,
   blendIn: 3, // dropped, the hook opens within 0.03 m of the guard's own palm
   blendOut: 8, // …and settles back onto the guard from far right and low
-  damage: 35,
+  damage: 25,
   impulse: 55,
-  blunt: { damage: 15, impulse: 45, hitKind: 'blunt' },
+  blunt: { damage: 25, impulse: 55, hitKind: 'blunt' },
   stop: 4,
   action: ACTION_SWING,
   hitKind: 'axe',
@@ -362,45 +363,27 @@ const strikeHeadOf = (a: Strike): V3 => {
 const LUNGE_SPEED = 3.2
 
 /**
- * WHERE THE RAISE PASSES ON ITS WAY TO THE COCK, and why it has to pass
- * anywhere at all (ADR 0092).
+ * The cocked stance, raised from the carry by charge: `MELEE_COCKED`, the
+ * chop's own ready frame — axe up and out to the right at shoulder height,
+ * blade to the front. AROUND the shoulder (`palmBlend`), which from a hanging
+ * carry to a raised right arm is a lift up the carrying side: the palm stays
+ * in front of the shoulder plane and inside the arm's reach the whole way,
+ * pinned by `axe.test.ts`.
  *
- * The hold used to go straight from the carry to `MELEE_COCKED`, around the
- * shoulder, in one blend. Both ends are honest poses and the path between
- * them is not: `palmBlend` walks the DIRECTION from the arm root, the carry
- * hangs straight down and the cock sits up and to the LEFT, so the short way
- * round is down → left → up. Measured on the shipped raise, the axe head
- * held knee height (y −0.42) while it crossed from 0.62 m outboard to dead
- * centre — it swept across the front of the legs before it rose at all, and
- * the palm did not leave hip height until the hold was 40% in. Reported as
- * the arm raising in the wrong direction, which is exactly what it was.
- *
- * The via is the QUICK CUT'S OWN OPENING FRAME: the axe up in front, head at
- * shoulder height on the carrying side. So a hold's first half IS a tap's
- * raise — which is the right thing for a button that cannot yet know which
- * it is going to be — and only the second half carries the fist across to
- * the left shoulder, at head height, where a bat is cocked. The body agrees
- * without being told: `melee-clips.view.ts` fades the cocked clip in over
- * `band(charge, 0.45, 0.95)`, the same second half.
- */
-const CHARGE_VIA = 0.5
-
-/**
- * The cocked stance, raised from the carry by charge through that via:
- * `MELEE_COCKED`, a mocap frame — the fist across the chest before the left
- * shoulder, the head high over that shoulder and in front of the body. Both
- * legs go AROUND the shoulder (`palmBlend`), so the palm stays in front of
- * the shoulder plane and inside the arm's reach the whole way, pinned by
- * `axe.test.ts`.
+ * It went through a via-point once (ADR 0092), because the cock it rose to
+ * then was across the chest before the LEFT shoulder and the short way round
+ * from "straight down" to "up and left" swept the head across the knees.
+ * A cock on the carrying side has no such way round, and the via is gone
+ * with the pose that needed it.
  */
 export const chargeRestPose = (charge: number): { pos: V3; rot: Q4 } => {
   const rest = restLocal()
   if (charge <= 0) return rest
-  const w = smoothstep(charge)
-  const via = clipArc(MELEE_DOWN.clip, MELEE_DOWN.from, GRIP)
-  return w <= CHARGE_VIA
-    ? palmBlend(rest, via, w / CHARGE_VIA)
-    : palmBlend(via, clipArc(MELEE_COCKED.clip, MELEE_COCKED.from, GRIP), (w - CHARGE_VIA) / (1 - CHARGE_VIA))
+  // At the HEAVY's own reach, because the still is the heavy's frame 0 and a
+  // still pinned nearer the shoulder than the stroke that leaves it is a
+  // 0.08 m hop on the release tick.
+  const cock = clipArc(MELEE_COCKED.clip, MELEE_COCKED.from, GRIP, { reach: STRIKE_HEAVY.reach ?? REACH_MAX })
+  return palmBlend(rest, cock, smoothstep(charge))
 }
 
 /**
@@ -494,7 +477,7 @@ export function strikePose(
   warpDz = 0,
 ): { pos: V3; rot: Q4 } {
   const seg = swingAt(a, t)
-  const arc = clipArc(seg.clip, seg.p, GRIP)
+  const arc = clipArc(seg.clip, seg.p, GRIP, a.reach !== undefined ? { reach: a.reach } : undefined)
   /**
    * THE CHEST'S TURN INTO THE BLOW — and its ramp, which changed twice for
    * two different reasons (ADR 0092).
@@ -516,7 +499,13 @@ export function strikePose(
    * shape however the window is tuned.
    */
   const wind = a.hold ?? 0
-  const yawW = smoothstep(Math.max(0, t - wind) / Math.max(1, a.hitFrom - wind))
+  // …and over the STROKE for a strike that has a wind-up (ADR 0093): the
+  // chop's ready frame is the stroke's first, so a turn that had to be in by
+  // the first live tick was in by one tick — 0.35 m of head in a sixtieth,
+  // a 29 m/s spike on a 15 m/s swing. A chest turns through a chop, not
+  // before it; on a strike with no hold the ramp is what it was.
+  const yawEnd = a.hold !== undefined ? a.hitTo : a.hitFrom
+  const yawW = smoothstep(Math.max(0, t - wind) / Math.max(1, yawEnd - wind))
   const yawed = turnAbout(arc, SHOULDER, [0, 1, 0], AXE_TUNE.swingYaw * yawW)
   let pos = yawed.pos
   let rot = yawed.rot

@@ -13,19 +13,20 @@ top deck", which was true when written and false by the time it was read,
 because the car park had been deleted. A status file you have to date-check is
 not a status file. Cut it again the moment it starts reading like a changelog.)*
 
-**2026-09-02, branch `dhin`** — 33 commits ahead of `main`, with `origin/main`
+**2026-09-02, branch `dhin`** — 34 commits ahead of `main`, with `origin/main`
 merged in. Nothing has been pushed toward `main`; that is a deliberate hold.
 The last ten commits are the performance pass (ADRs 0086, 0087, 0088, the
-0013 addendum), the axe rebuilt twice (ADR 0089, then 0090 after the first
-was seen), the wall run's legs (ADR 0091) and the axe's timing after the
-second look (ADR 0092): read them before re-measuring anything or re-tuning
-a strike.
+0013 addendum), the wall run's legs (ADR 0091) and the axe rebuilt THREE
+times — 0089, 0090 after the first look, 0092 for the timing after the
+second, 0093 for the grip and the stroke after the third: read 0093 before
+re-measuring anything or re-tuning a strike, because it says which two
+numbers every pose was swept against.
 
 ## The gates, as of this line
 
 `npm test` — **1,650 passing, 16 skipped** across six suites (engine 140,
 client 337, body 177, server 22, ui 19, site 955). `npm run typecheck` clean.
-`npm run check` clean, CONTENT `90642d347e985ddf`. Goldens unmoved and not
+`npm run check` clean, CONTENT `f8c60c8bab513722`. Goldens unmoved and not
 re-baselined — the performance pass is byte-identical on the pawn, no golden
 scenario swings the axe, and the frozen golden pack has no pose clips so the
 wall-run fix never reaches it.
@@ -48,17 +49,18 @@ wall-runs, drives, wields three guns and an axe, wears a jetpack, ragdolls and
 gets back up. The axe is three strikes on one button and a modifier
 ([ADR 0089](docs/decisions/0089-the-edge-is-what-hits.md),
 [0090](docs/decisions/0090-the-arm-goes-where-the-actor-s-went.md),
-[0092](docs/decisions/0092-a-wind-up-that-outruns-its-own-blow.md)): a tap
-is the quick descending cut, a hold raises the axe in front and then cocks
-it over the left shoulder — a mocap wind-up frame — and the release is the
-same fall faster, aimed onto the nearest head within 20°; RMB is a block
-that stops 65 % of a frontal hit, and LMB from it is the riposte, the hook
-clip's punch dropped to the face. Every strike and still is a segment of a
-clip, so the arm goes only where an actor's went, and every strike's
-WIND-UP has its own ticks, so the blow is the fast half rather than the
-raise. The bit is what lands — four swept tracers and an
-edge gate decide cut or blunt per contact — and the active ragdoll answers
-on the struck part from a point on the skin. The wall run's legs stride
+[0092](docs/decisions/0092-a-wind-up-that-outruns-its-own-blow.md),
+[0093](docs/decisions/0093-the-axe-swings-like-an-axe.md)): gripped like
+a hammer, haft across the fist. A tap is the CHOP — the one axe stroke in
+the clip bank, a forehand from the right into the front at neck height,
+raised out of the carry over its own ticks; a hold raises the axe to the
+chop's ready frame over the right shoulder and the release is the same chop
+from there, faster, aimed onto the nearest head within 20°, with a step in;
+RMB is a block that stops 65 % of a frontal hit, and LMB from it is the
+riposte, the hook clip's backhand — a poll bash, because a backhand at a
+forehand's roll leads with the hammer face. The bit is what lands: four
+swept tracers and an edge gate decide cut or blunt per contact, and the
+active ragdoll answers on the struck part from a point on the skin. The wall run's legs stride
 again ([ADR 0091](docs/decisions/0091-a-move-that-keeps-the-bob-keeps-the-ground-gait.md)). The zombie family is four kinds on one brain. Vehicles are the
 truck and its trailer. The look is a day/night mood table, cel shading, a
 froxel air volume and a gather depth of field. The interface is COLD LIGHT,
@@ -124,26 +126,25 @@ the frame that would settle it ([docs/studio.md](docs/studio.md)).
 - How the five items read spread across the deck, and what the plaza looks like
   with 52 × 44 m of car park gone from the west.
 
-**The axe (ADRs 0089, 0090, 0092)** — rebuilt on measurement, watched
-TWICE, and retimed from what was seen the second time. The first look
-retired the authored arcs (0090); the second reported the quick cut
-attacking with the back of the head and the charge raising the arm the
-wrong way, and both were real: the wind-up ran 6.4× the speed of the blow
-and a rising stroke leads with the poll, and the charge's raise crossed the
-body at knee height before it went up. A wind-up now has its own ticks and
-its own wrist, the raise rises before it crosses, and the ratio is 1.2×
-(0092).
+**The axe (ADRs 0089, 0090, 0092, 0093)** — rebuilt three times, and the
+third time every pose was LOOKED at in the studio, paused, from the side,
+the front and three-quarter: the carry, the block, the raise, the chop at
+impact, the cock, the heavy at impact. What was found is in 0093 — the edge
+gate scores the bit against its own travel and the old cut's bit faced
+−0.58 against a target; the grip was a sword's; the cock was a backhand's.
+What stands faces the target at 0.9 through the live window, at the drawn
+body's hand within 0.056 m of the haft on every stroke.
 
-**None of 0092 has been looked at** — it is a timing and shape change,
-argued entirely from headless numbers and the drawn-body trace, on the one
-part of the game a report already said reads wrong. `/studio/anim/?scenario=axe%20swing`
-is the loop. Also still unwatched from before it: the cocked hold, the
-throw into the overhead, the riposte's forehand out of the guard, the
-hit-stop pinning the axe in a body, the block's `SwordBlock` beat, first
-person swinging. Known and measured, not fixed: the wrist touches its cone
-on the heavy's worst frames — the elbow that follows the hand's roll is
-still owed, and it is the last of the mid-raise problem (the hand's own gap
-is 0.141 → 0.063 m). The sounds are placeholders on all four ids.
+**None of it has been PLAYED.** Looked at is not felt: the raise's 0.2 s in
+a hand, the follow-through past centre, the off arm reaching for a haft it
+is not holding (the chop clip is two-handed), the carry's blade forward-in
+at 68° of wrist, first person swinging. `/studio/anim/?scenario=axe%20swing`
+is the loop. Known and measured, not fixed: the ELBOW — the two-bone solve
+puts it forward at shoulder height through the chop, and every constant
+`leadSwivel` throws the hand off the haft (0.48 m at −0.5), so the fix is
+the rig's per-frame derivation (PLAN). The riposte's wrist rose from 73° to
+99° with the socket, a quarter of its frames past 105°. The sounds are
+placeholders on all four ids.
 
 **The wall run (ADR 0091)** — the legs stride again on the live pawn,
 measured at a run's cadence through `wallrun R`, never watched: whether the
