@@ -1,6 +1,7 @@
 import type { SpawnSubmitter } from '@schizo/engine'
 import { LAYOUT, closedShells, rotOf } from './layout'
 import { TERRAIN } from './terrain'
+import { SCATTER, scatterPlacements } from './scatter'
 import { terrainHeightAt } from '../terrain/kit'
 import { seedMode, type ModeId } from '../modes/kit'
 
@@ -31,6 +32,14 @@ export function bootstrap(
   // brings the ordering constraint back.)
   for (const p of LAYOUT) s.spawn(p.def, p.pos, rotOf(p), 0, p.params)
 
+  // THE SCATTER — trees and rocks over the field, generated from a seed after
+  // the table and before the population (ADR 0094). After the table so the
+  // studio's entry↔entity mapping holds (`stage.ts` records the first
+  // `LAYOUT.length` spawns as the map); before the population so the flow
+  // raster has every trunk in it by the time a body asks the way.
+  const shells = closedShells()
+  for (const p of scatterPlacements(SCATTER, TERRAIN, shells)) s.spawn(p.def, p.pos, rotOf(p), 0, p.params)
+
   // THE POPULATION, and the one line that varies between modes. Survival
   // spawns the Director and lets waves own the count; sandbox places a fixed
   // field and spawns no Director at all. Exactly one of them runs — two
@@ -48,5 +57,5 @@ export function bootstrap(
   // by (x, z) and must stand them ON the terrain, and `terrainHeightAt` is the
   // sampled triangle the collider is — the world knows the recipe, the mode
   // is handed the answer.
-  seedMode(s, opts?.mode, opts?.horde, closedShells(), (x, z) => terrainHeightAt(TERRAIN, x, z))
+  seedMode(s, opts?.mode, opts?.horde, shells, (x, z) => terrainHeightAt(TERRAIN, x, z))
 }

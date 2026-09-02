@@ -18,9 +18,11 @@ import pawn from '../content/pawn/entity'
 import platform from '../content/scenery/platform/entity'
 import powerup from '../content/creatures/powerup/entity'
 import rifle from '../content/weapons/rifle/entity'
+import rock from '../content/scenery/rock/entity'
 import superzombie from '../content/creatures/superzombie/entity'
 import tankzombie from '../content/creatures/tankzombie/entity'
 import terrain from '../content/terrain/heightfield/entity'
+import tree from '../content/scenery/tree/entity'
 import tinyzombie from '../content/creatures/tinyzombie/entity'
 import trailer from '../content/vehicles/trailer/entity'
 import truck from '../content/vehicles/truck/entity'
@@ -41,11 +43,13 @@ export const defs: Record<string, EntityDef> = {
   platform,
   powerup,
   rifle,
+  rock,
   'zombie-super': superzombie,
   'zombie-tank': tankzombie,
   'zombie-tiny': tinyzombie,
   terrain,
   trailer,
+  tree,
   truck,
   warehouse,
   workshop,
