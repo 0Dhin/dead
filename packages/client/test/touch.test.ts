@@ -368,6 +368,67 @@ describe('the combat pad holds verbs without stealing the sticks', () => {
     expect(sticks.holding.size).toBe(0)
   })
 
+  // ── The camera turns while a plate is held ────────────────────────────────
+  // Only AIM used to look, so for the whole of a firefight, a drive or a
+  // flight the thumb on the plate banked no angle and the camera was stuck.
+  // These are the three verbs a player actually holds.
+
+  it('looks while FIRE is held — a firefight is not a choice between shooting and turning', () => {
+    const { sticks, fire } = build()
+    sticks.usePad = true
+    sticks.ui = padUi(() => 'fire')
+    fire('touchstart', [{ id: 1, x: 950, y: 300 }])
+    fire('touchmove', [{ id: 1, x: 900, y: 300 }])
+    expect(sticks.holding.has('fire')).toBe(true)   // still firing
+    expect(sticks.consumeLook()[0]).not.toBe(0)     // …and still turning
+  })
+
+  it('looks while THROTTLE is held — the gas plate in a vehicle', () => {
+    const { sticks, fire } = build()
+    sticks.usePad = true
+    sticks.ui = padUi(() => 'throttle')
+    fire('touchstart', [{ id: 1, x: 950, y: 300 }])
+    fire('touchmove', [{ id: 1, x: 950, y: 260 }])
+    expect(sticks.holding.has('throttle')).toBe(true)
+    expect(sticks.consumeLook()[1]).not.toBe(0)     // pitch, from a vertical drag
+  })
+
+  it('looks while JUMP is held — which is the jetpack thrusting', () => {
+    const { sticks, fire } = build()
+    sticks.usePad = true
+    sticks.ui = padUi(() => 'jump')
+    fire('touchstart', [{ id: 1, x: 950, y: 300 }])
+    fire('touchmove', [{ id: 1, x: 890, y: 300 }])
+    expect(sticks.holding.has('jump')).toBe(true)
+    expect(sticks.consumeLook()[0]).not.toBe(0)
+  })
+
+  it('the look a mark banks is the delta since the LAST move, not from where it landed', () => {
+    // The origin advances with the finger. Were it an anchor, a slow drag
+    // would accelerate — every frame measuring from the landing point again.
+    const { sticks, fire } = build()
+    sticks.usePad = true
+    sticks.ui = padUi(() => 'fire')
+    fire('touchstart', [{ id: 1, x: 900, y: 300 }])
+    fire('touchmove', [{ id: 1, x: 880, y: 300 }])
+    const first = sticks.consumeLook()[0]
+    fire('touchmove', [{ id: 1, x: 860, y: 300 }])
+    expect(sticks.consumeLook()[0]).toBeCloseTo(first, 6)  // equal steps, equal angle
+  })
+
+  it('a held-and-dragged AIM is still not a tap', () => {
+    // The drag now moves `ox`/`oy` for every verb; the tap test reads `sx`/`sy`,
+    // which do not move. A finger that travelled must not latch ADS.
+    const { sticks, fire } = build()
+    sticks.usePad = true
+    sticks.aimTapToggle = true
+    sticks.ui = padUi(() => 'aim')
+    fire('touchstart', [{ id: 1, x: 800, y: 300 }])
+    fire('touchmove', [{ id: 1, x: 700, y: 300 }])
+    fire('touchend', [{ id: 1, x: 700, y: 300 }])
+    expect(sticks.aimLatched).toBe(false)
+  })
+
   it('looks while AIM is held', () => {
     const { sticks, fire } = build()
     sticks.usePad = true

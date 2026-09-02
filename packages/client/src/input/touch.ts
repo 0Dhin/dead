@@ -283,7 +283,8 @@ export class TouchSticks {
    */
   ui: TouchUi | null = null
 
-  /** Combat-pad marks: touch id → verb + origin (AIM also looks). */
+  /** Combat-pad marks: touch id → verb + origin. Every mark also LOOKS —
+   *  the origin advances as the finger drags (see `onMove`). */
   private readonly padFingers = new Map<number, { verb: string; ox: number; oy: number; sx: number; sy: number }>()
   private readonly padHeld = new Set<string>()
   /**
@@ -491,7 +492,32 @@ export class TouchSticks {
         this.lookFinger.oy = t.clientY
       } else {
         const pad = this.padFingers.get(t.identifier)
-        if (pad?.verb === 'aim') {
+        if (pad) {
+          // EVERY MARK LOOKS, not only AIM.
+          //
+          // A thumb parked on a plate is the only thumb the look half was
+          // going to get, and the held verbs are held for a long time: FIRE
+          // for as long as the shooting lasts, THROTTLE for as long as the
+          // driving does, and JUMP is the jetpack's thrust (ADR 0077
+          // addendum, `bindings.view.ts`) for as long as the flight. So
+          // restricting the drag to AIM meant the camera could not be turned
+          // AT ALL during a firefight, a drive or a flight — the player had
+          // to choose between acting and looking, every time.
+          //
+          // The reference shell does this on all four of its held buttons —
+          // jump, run, attack and fly each orbit the camera while down — and
+          // this is the same behaviour with one branch instead of four,
+          // because here the marks already share a finger table.
+          //
+          // The origin advances with the finger, exactly as it does for the
+          // look thumb: a drag is the delta since the last move, not a
+          // deflection from a fixed anchor. `sx`/`sy` do NOT advance, so the
+          // AIM tap-toggle still measures travel from where the finger
+          // landed and a held-and-dragged AIM still fails its tap test.
+          //
+          // The tap plates (INTERACT, SLOT, CROUCH) fall in here too and cost
+          // nothing: a tap does not travel, so it banks no angle. A finger
+          // that does travel from one has unambiguously chosen to look.
           this.dYaw += (t.clientX - pad.ox) * LOOK_SENSITIVITY
           this.dPitch += (t.clientY - pad.oy) * LOOK_SENSITIVITY
           pad.ox = t.clientX
