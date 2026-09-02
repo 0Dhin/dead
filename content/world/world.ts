@@ -1,5 +1,7 @@
 import type { SpawnSubmitter } from '@schizo/engine'
 import { LAYOUT, closedShells, rotOf } from './layout'
+import { TERRAIN } from './terrain'
+import { terrainHeightAt } from '../terrain/kit'
 import { seedMode, type ModeId } from '../modes/kit'
 
 /**
@@ -41,5 +43,10 @@ export function bootstrap(
   // appear, both used to carry their own hand-typed copy of the answer, and
   // neither may import the other's folder (P1) — so the world, which is the
   // only thing that can see all of them, is what tells them.
-  seedMode(s, opts?.mode, opts?.horde, closedShells())
+  //
+  // The ground's height travels the same way (ADR 0094): a mode places bodies
+  // by (x, z) and must stand them ON the terrain, and `terrainHeightAt` is the
+  // sampled triangle the collider is — the world knows the recipe, the mode
+  // is handed the answer.
+  seedMode(s, opts?.mode, opts?.horde, closedShells(), (x, z) => terrainHeightAt(TERRAIN, x, z))
 }

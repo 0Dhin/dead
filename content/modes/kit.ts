@@ -78,8 +78,12 @@ export const HORDE_DEFAULT = 100
  * worse than an opinion: both authorities carried a hand-typed copy of the
  * warehouse's box, and nothing anywhere could notice the warehouse moving.
  */
+/** The ground under a world (x, z) — what a mode adds a capsule's half-height
+ *  to when it stands a body somewhere (ADR 0094). */
+export type GroundAt = (x: number, z: number) => number
+
 export interface GameMode {
-  seed(s: SpawnSubmitter, total: number, shells: readonly Shell[]): void
+  seed(s: SpawnSubmitter, total: number, shells: readonly Shell[], groundAt: GroundAt): void
 }
 
 export const MODES: Record<ModeId, GameMode> = {
@@ -111,6 +115,7 @@ export const seedMode = (
   mode?: ModeId,
   horde?: number,
   shells: readonly Shell[] = [],
+  groundAt: GroundAt = () => 0,
 ): void => {
   // Through `modeOf`, not a bare `??`. The type says this is a `ModeId`, but
   // the value reaches here from a URL and a save file by way of the site, and
@@ -122,5 +127,6 @@ export const seedMode = (
   // exactly what `site/test/modes.test.ts` looks for through the real
   // bootstrap — the default is a convenience for synthetic callers, not a
   // licence for the real one.
-  MODES[modeOf(mode)].seed(s, Math.max(0, Math.round(horde ?? HORDE_DEFAULT)), shells)
+  // `groundAt` defaults to the flat slab for the same reason `shells` does.
+  MODES[modeOf(mode)].seed(s, Math.max(0, Math.round(horde ?? HORDE_DEFAULT)), shells, groundAt)
 }

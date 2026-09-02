@@ -1,6 +1,6 @@
 import type { Q4, V3 } from '../math'
 import { qRotate } from '../math'
-import { geomHalfExtents, type PrimGeom } from '../entity/def'
+import { geomHalfExtents, heightfieldAt, type PrimGeom } from '../entity/def'
 
 /**
  * THE FLOW FIELD (docs/horde.md phase 4, ADR 0013) — one shared "which way to
@@ -29,9 +29,16 @@ import { geomHalfExtents, type PrimGeom } from '../entity/def'
  * a world is a few hundred metres across (the whole field is ~60k cells and
  * a full rebuild spreads over ~10 ticks at the default budget). A world of
  * kilometres wants the portal layer on top — sectors already exist here as
- * the storage unit precisely so that layer has something to grow from. Ditto
- * per-cell ground HEIGHT: this raster is planar because today's world is;
- * the extension is a budgeted ground probe per dirty cell, not a redesign.
+ * the storage unit precisely so that layer has something to grow from.
+ *
+ * GROUND HEIGHT (ADR 0094): the raster stopped being planar when the world
+ * did. A heightfield among the obstacles is the GROUND rather than a wall:
+ * every cell samples it once at creation (its centre height, kept per
+ * sector), a cell steeper than `FLOW_MAX_GRADE` across any edge is blocked
+ * — a shambler writes horizontal velocity and cannot climb a scarp — and a
+ * prim's walker band is measured from the cell's own ground rather than
+ * from y = 0, so a boulder on a hill still blocks. With no heightfield every
+ * height is 0 and the raster is byte-identical to the planar one.
  */
 
 export const FLOW_CELL = 1 // m — a walker is ~0.64 m wide; 1 m resolves doorways
@@ -51,14 +58,23 @@ export const FLOW_BUDGET = 6000
 /** Ticks between rebuild kicks. Goals are players; 30 ticks of staleness is
  *  half a second of player movement, invisible under a 150 m field. */
 export const FLOW_PERIOD = 30
+/** Rise per metre across a cell edge above which the cell is not walkable.
+ *  0.7 is ~35°: a capsule driven by a horizontal velocity write climbs that
+ *  (the slope's normal still has more up than sideways in it) and stalls
+ *  visibly past 40°. The terrain recipe keeps the horde's approach band
+ *  well under this; the gate is for the rim and for whatever a stamp makes. */
+export const FLOW_MAX_GRADE = 0.7
 
 const UNREACHED = 0xffff
 
 interface Sector {
-  blocked: Uint8Array // 1 = a static collider fills the walker band here
+  blocked: Uint8Array // 1 = a static collider fills the walker band here, or the ground is too steep
+  height: Float32Array // the ground under each cell's centre (0 on a planar world)
   dist: Uint16Array // current field (read side)
   next: Uint16Array // field under construction (write side)
 }
+
+type Heightfield = Extract<PrimGeom, { kind: 'heightfield' }>
 
 const skey = (sx: number, sz: number): number => (sx << 16) ^ (sz & 0xffff)
 
@@ -79,16 +95,67 @@ export class FlowField {
   private rasterRev = -1
   private goals: Array<[number, number]> = []
   private sinceKick = 0
+  /** The world's ground, if it has one — the first heightfield among the
+   *  obstacles, in world space. */
+  private ground: { pos: V3; geom: Heightfield } | null = null
 
   private sector(sx: number, sz: number, make: boolean): Sector | undefined {
     const k = skey(sx, sz)
     let s = this.sectors.get(k)
     if (!s && make) {
       const n = FLOW_SECTOR * FLOW_SECTOR
-      s = { blocked: new Uint8Array(n), dist: new Uint16Array(n).fill(UNREACHED), next: new Uint16Array(n).fill(UNREACHED) }
+      s = {
+        blocked: new Uint8Array(n),
+        height: new Float32Array(n),
+        dist: new Uint16Array(n).fill(UNREACHED),
+        next: new Uint16Array(n).fill(UNREACHED),
+      }
+      this.fillGround(s, sx, sz)
       this.sectors.set(k, s)
     }
     return s
+  }
+
+  /** The ground's height at a world (x, z); 0 with no heightfield. */
+  private groundY(x: number, z: number): number {
+    const g = this.ground
+    if (!g) return 0
+    return g.pos[1] + heightfieldAt(g.geom, x - g.pos[0], z - g.pos[2])
+  }
+
+  /** Sample the ground into a sector: centre heights, and the slope gate.
+   *  Runs at creation and on every re-raster, so a sector that existed before
+   *  the ground arrived catches up. */
+  private fillGround(s: Sector, sx: number, sz: number): void {
+    for (let lz = 0; lz < FLOW_SECTOR; lz++) {
+      for (let lx = 0; lx < FLOW_SECTOR; lx++) {
+        const i = lz * FLOW_SECTOR + lx
+        const x0 = (sx * FLOW_SECTOR + lx) * FLOW_CELL
+        const z0 = (sz * FLOW_SECTOR + lz) * FLOW_CELL
+        s.height[i] = this.groundY(x0 + FLOW_CELL / 2, z0 + FLOW_CELL / 2)
+        if (!this.ground) continue
+        const h00 = this.groundY(x0, z0)
+        const h10 = this.groundY(x0 + FLOW_CELL, z0)
+        const h01 = this.groundY(x0, z0 + FLOW_CELL)
+        const h11 = this.groundY(x0 + FLOW_CELL, z0 + FLOW_CELL)
+        const limit = FLOW_MAX_GRADE * FLOW_CELL
+        if (
+          Math.abs(h10 - h00) > limit ||
+          Math.abs(h01 - h00) > limit ||
+          Math.abs(h11 - h10) > limit ||
+          Math.abs(h11 - h01) > limit
+        ) {
+          s.blocked[i] = 1
+        }
+      }
+    }
+  }
+
+  /** The ground under a world (x, z) as the raster knows it: the cell's centre
+   *  height, or 0 off every created sector. A debug read, not a placement. */
+  heightAt(x: number, z: number): number {
+    const { s, i } = this.cellIndex(Math.floor(x / FLOW_CELL), Math.floor(z / FLOW_CELL))
+    return s ? s.height[i]! : this.groundY(x, z)
   }
 
   private cellIndex(cx: number, cz: number): { s: Sector | undefined; i: number; sx: number; sz: number } {
@@ -109,8 +176,20 @@ export class FlowField {
   raster(obstacles: Iterable<FlowObstacle>, rev: number): void {
     if (rev === this.rasterRev) return
     this.rasterRev = rev
-    for (const s of this.sectors.values()) s.blocked.fill(0)
+    // The ground first, so every stamp below measures its band from it.
+    this.ground = null
     for (const ob of obstacles) {
+      if (ob.geom.kind === 'heightfield') {
+        this.ground = { pos: ob.pos, geom: ob.geom }
+        break
+      }
+    }
+    for (const [k, s] of this.sectors) {
+      s.blocked.fill(0)
+      this.fillGround(s, k >> 16, (k & 0xffff) >= 0x8000 ? (k & 0xffff) - 0x10000 : k & 0xffff)
+    }
+    for (const ob of obstacles) {
+      if (ob.geom.kind === 'heightfield') continue // the ground is what is walked ON
       // Project the prim's 8 corners to XZ (exact for any yaw, conservative
       // for arbitrary tilt) and take the world-Y span from the same corners,
       // so a tilted wall still blocks and the ground slab — whose TOP is at
@@ -139,7 +218,6 @@ export class FlowField {
         if (z < minZ) minZ = z
         if (z > maxZ) maxZ = z
       }
-      if (maxY < FLOW_Y_MIN || minY > FLOW_Y_MAX) continue // outside the walker band
       const cx0 = Math.floor(minX / FLOW_CELL)
       const cx1 = Math.floor(maxX / FLOW_CELL)
       const cz0 = Math.floor(minZ / FLOW_CELL)
@@ -149,7 +227,11 @@ export class FlowField {
           const sx = Math.floor(cx / FLOW_SECTOR)
           const sz = Math.floor(cz / FLOW_SECTOR)
           const s = this.sector(sx, sz, true)!
-          s.blocked[(cz - sz * FLOW_SECTOR) * FLOW_SECTOR + (cx - sx * FLOW_SECTOR)] = 1
+          const i = (cz - sz * FLOW_SECTOR) * FLOW_SECTOR + (cx - sx * FLOW_SECTOR)
+          // The walker band, measured from THIS cell's ground.
+          const gy = s.height[i]!
+          if (maxY < gy + FLOW_Y_MIN || minY > gy + FLOW_Y_MAX) continue
+          s.blocked[i] = 1
         }
       }
     }

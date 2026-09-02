@@ -36,6 +36,7 @@ const wireEdges = (cache: Map<string, THREE.BufferGeometry>, g: PrimGeom): THREE
       case 'cylinder': base = new THREE.CylinderGeometry(0.5, 0.5, 1, 12); break
       case 'cone': base = new THREE.ConeGeometry(0.5, 1, 12); break
       case 'capsule': base = new THREE.CapsuleGeometry(g.r, g.hh * 2, 4, 8); break
+      case 'heightfield': base = new THREE.BufferGeometry(); break // skipped in frame(); never drawn
     }
     edges = new THREE.EdgesGeometry(base!)
     cache.set(key, edges)
@@ -51,6 +52,7 @@ const scaleForWire = (g: PrimGeom, out: THREE.Vector3): void => {
     case 'cylinder': out.set(g.r * 2, g.hh * 2, g.r * 2); break
     case 'cone': out.set(g.r * 2, g.hh * 2, g.r * 2); break
     case 'capsule': out.set(1, 1, 1); break
+    case 'heightfield': out.set(1, 1, 1); break
   }
 }
 
@@ -96,6 +98,7 @@ export class PhysDebug {
     this.group.visible = true
     for (const [id, rec] of world.bodies) {
       if (rec.ghosted && !this.showGhosted) continue // tangibles are the question, unless asked
+      if (rec.geom.kind === 'heightfield') continue // the terrain IS its collider; the drawn mesh is the wire
       let wire = this.wires.get(id)
       if (!wire) {
         wire = new THREE.LineSegments(wireEdges(this.cache, rec.geom), WIRE_MATERIAL)

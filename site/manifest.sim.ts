@@ -20,6 +20,7 @@ import powerup from '../content/creatures/powerup/entity'
 import rifle from '../content/weapons/rifle/entity'
 import superzombie from '../content/creatures/superzombie/entity'
 import tankzombie from '../content/creatures/tankzombie/entity'
+import terrain from '../content/terrain/heightfield/entity'
 import tinyzombie from '../content/creatures/tinyzombie/entity'
 import trailer from '../content/vehicles/trailer/entity'
 import truck from '../content/vehicles/truck/entity'
@@ -43,6 +44,7 @@ export const defs: Record<string, EntityDef> = {
   'zombie-super': superzombie,
   'zombie-tank': tankzombie,
   'zombie-tiny': tinyzombie,
+  terrain,
   trailer,
   truck,
   warehouse,

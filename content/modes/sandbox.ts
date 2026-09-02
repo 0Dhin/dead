@@ -1,5 +1,6 @@
 import { BODY, dCos, dSin, qIdent, type SpawnSubmitter } from '@schizo/engine'
 import { inShell, type Shell } from '../world/layout'
+import type { GroundAt } from './kit'
 import type { HordeSpawnParams } from '../creatures/kit'
 
 /**
@@ -163,7 +164,12 @@ export const fieldRadius = (rest: number): number => 58 * Math.sqrt(Math.max(1, 
  * against. That is the whole difference from `survival`, where the same
  * argument is a ceiling the wave quota never reaches.
  */
-export function seedSandbox(s: SpawnSubmitter, total: number, shells: readonly Shell[] = []): void {
+export function seedSandbox(
+  s: SpawnSubmitter,
+  total: number,
+  shells: readonly Shell[] = [],
+  groundAt: GroundAt = () => 0,
+): void {
   // EVERY BODY CARRIES `band`, and a field without it is not a field.
   // A zombie derives its own retirement radius from the population it was
   // placed for (`hordeBand`, content/creatures/kit.ts); with no `band` it
@@ -178,7 +184,7 @@ export function seedSandbox(s: SpawnSubmitter, total: number, shells: readonly S
   let placed = 0
   for (const [x, z, height, extra] of PACK) {
     if (placed >= total) break
-    s.spawn('zombie', [x, BODY.capsuleHalf * height + 0.05, z], qIdent(), 0, {
+    s.spawn('zombie', [x, groundAt(x, z) + BODY.capsuleHalf * height + 0.05, z], qIdent(), 0, {
       morph: { height, ...(extra ?? {}) },
       band,
     } satisfies HordeSpawnParams)
@@ -231,7 +237,7 @@ export function seedSandbox(s: SpawnSubmitter, total: number, shells: readonly S
       const height = 0.9 + 0.22 * fr(n * 0.618033988749895)
       const girth = 0.9 + 0.32 * fr(n * 0.754877666246693)
       const arm = 1 + 0.14 * fr(n * 0.569840290998053)
-      s.spawn('zombie', [x, BODY.capsuleHalf * height + 0.05, z], qIdent(), 0, {
+      s.spawn('zombie', [x, groundAt(x, z) + BODY.capsuleHalf * height + 0.05, z], qIdent(), 0, {
         morph: { height, girth, arm: { len: arm } },
         band,
       } satisfies HordeSpawnParams)

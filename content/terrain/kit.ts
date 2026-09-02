@@ -1,0 +1,219 @@
+import { dFbm2, dRidged2, heightfield, heightfieldAt, smoothstep, type PrimGeom, type SpawnParams } from '@schizo/engine'
+
+/**
+ * TERRAIN — the ground as a RECIPE (ADR 0094), and the one generator that
+ * turns it into heights.
+ *
+ * The recipe is a handful of numbers and a list of stamps. It is the whole
+ * description: the hub and every client build the same grid from it, so the
+ * ground never crosses the wire and never lives in a binary nobody can diff.
+ * Sim domain throughout — every op here is IEEE-exact (D1), which is what
+ * lets a spawn height computed on one machine rest on the collider built on
+ * another.
+ *
+ * Three layers, summed in this order:
+ *
+ *  1. THE FIELD — rolling ground everywhere, fbm around `field.y`. This is
+ *     the horde's approach band, so its amplitude is kept low enough that no
+ *     slope in it approaches the flow field's grade gate; `terrain.test.ts`
+ *     sweeps the band and says so.
+ *  2. THE RIM — the land rising toward the edge of the world, ridged noise on
+ *     a smooth ramp from `r0` to `r1`, then climbing to the edge. It starts
+ *     beyond the horde's spawn band on purpose: it is vista and a wall, never
+ *     a route (docs/landscape.md).
+ *  3. THE STAMPS — the authored part. A `flatten` pulls the ground to a level
+ *     inside its shape (the plaza is one, and everything built on it was
+ *     written against y = 0); a `raise` lifts it. Each blends out over its
+ *     `skirt`. The studio's world tool edits these lines
+ *     (`content/world/terrain.ts`).
+ */
+
+export type StampShape = 'disc' | 'box'
+
+export interface TerrainStamp {
+  kind: 'flatten' | 'raise'
+  shape: StampShape
+  x: number
+  z: number
+  /** Disc radius (m). */
+  r?: number
+  /** Box half-extents (m). */
+  hx?: number
+  hz?: number
+  /** The level a flatten pulls to, or the lift at a raise's centre (m). */
+  h: number
+  /** Metres past the edge over which the stamp fades to nothing. */
+  skirt: number
+  /** Why, in the author's words. Round-tripped by the studio, never read. */
+  note?: string
+}
+
+export interface TerrainRecipe {
+  seed: number
+  /** Side of the square the ground covers (m). Beyond it there is nothing. */
+  size: number
+  /** Metres per height sample. 2 is one triangle pair per 4 m²: coarse enough
+   *  that a 512 m world is 66k samples, fine enough under grass. */
+  cell: number
+  field: { y: number; amp: number; scale: number; octaves: number }
+  rim: { r0: number; r1: number; height: number; amp: number; scale: number; climb: number }
+  stamps: readonly TerrainStamp[]
+}
+
+/** A bare `spawn('terrain')` — no recipe — is the old slab: flat at 0 over
+ *  512 m. Tests that stand a thing on "the ground" get exactly what they had. */
+export const FLAT_TERRAIN: TerrainRecipe = {
+  seed: 0,
+  size: 512,
+  cell: 8,
+  field: { y: 0, amp: 0, scale: 0.01, octaves: 1 },
+  rim: { r0: 1e9, r1: 2e9, height: 0, amp: 0, scale: 0.01, climb: 0 },
+  stamps: [],
+}
+
+/** The most samples a side may carry: 1025² floats is 4 MB and ~2 M
+ *  triangles, past which a trimesh stops being the cheap collider it is at
+ *  257². A recipe asking for more is clamped, not refused. */
+const MAX_SAMPLES = 1025
+
+const numOr = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d)
+
+/**
+ * The recipe a spawn carries, read defensively: params are untyped JSON on
+ * the wire, and a missing field means the flat default's value for it, so a
+ * partial recipe is still a world rather than a crash.
+ */
+export const recipeOf = (params: SpawnParams): TerrainRecipe => {
+  const p = params as Partial<TerrainRecipe>
+  const F = FLAT_TERRAIN
+  const field = (p.field ?? {}) as Partial<TerrainRecipe['field']>
+  const rim = (p.rim ?? {}) as Partial<TerrainRecipe['rim']>
+  const size = Math.max(4, numOr(p.size, F.size))
+  const cell = Math.max(size / (MAX_SAMPLES - 1), numOr(p.cell, F.cell))
+  return {
+    seed: numOr(p.seed, F.seed) | 0,
+    size,
+    cell,
+    field: {
+      y: numOr(field.y, F.field.y),
+      amp: numOr(field.amp, F.field.amp),
+      scale: numOr(field.scale, F.field.scale),
+      octaves: Math.max(1, Math.min(8, numOr(field.octaves, F.field.octaves) | 0)),
+    },
+    rim: {
+      r0: numOr(rim.r0, F.rim.r0),
+      r1: numOr(rim.r1, F.rim.r1),
+      height: numOr(rim.height, F.rim.height),
+      amp: numOr(rim.amp, F.rim.amp),
+      scale: numOr(rim.scale, F.rim.scale),
+      climb: numOr(rim.climb, F.rim.climb),
+    },
+    stamps: Array.isArray(p.stamps) ? p.stamps.filter(isStamp) : [],
+  }
+}
+
+const isStamp = (s: unknown): s is TerrainStamp => {
+  if (!s || typeof s !== 'object') return false
+  const o = s as Record<string, unknown>
+  return (
+    (o.kind === 'flatten' || o.kind === 'raise') &&
+    (o.shape === 'disc' || o.shape === 'box') &&
+    typeof o.x === 'number' &&
+    typeof o.z === 'number' &&
+    typeof o.h === 'number' &&
+    typeof o.skirt === 'number'
+  )
+}
+
+/** Samples per side for a recipe — the grid is `n × n`, and `n − 1` cells. */
+export const terrainSamples = (r: TerrainRecipe): number => Math.round(r.size / r.cell) + 1
+
+/**
+ * Signed distance from a stamp's edge: negative inside. A disc is exact; a
+ * box is the rounded-corner SDF, so its skirt is the same width at a corner
+ * as along a side (a Chebyshev box would fade twice as far diagonally).
+ */
+const stampDistance = (s: TerrainStamp, x: number, z: number): number => {
+  const dx = x - s.x
+  const dz = z - s.z
+  if (s.shape === 'disc') return Math.sqrt(dx * dx + dz * dz) - (s.r ?? 0)
+  const qx = Math.abs(dx) - (s.hx ?? 0)
+  const qz = Math.abs(dz) - (s.hz ?? 0)
+  const ox = qx > 0 ? qx : 0
+  const oz = qz > 0 ? qz : 0
+  const outside = Math.sqrt(ox * ox + oz * oz)
+  const inside = Math.min(Math.max(qx, qz), 0)
+  return outside + inside
+}
+
+/** A stamp's weight at a point: 1 inside, 0 past the skirt, smooth between. */
+export const stampWeight = (s: TerrainStamp, x: number, z: number): number => {
+  const d = stampDistance(s, x, z)
+  if (d <= 0) return 1
+  if (d >= s.skirt) return 0
+  return 1 - smoothstep(d / s.skirt)
+}
+
+/**
+ * The recipe's height at a world (x, z), from the LAYERS — the continuous
+ * function the grid samples. `terrainHeightAt` is the one to place things
+ * with: it walks the sampled triangles, which is what the collider is.
+ */
+export const terrainProfile = (r: TerrainRecipe, x: number, z: number): number => {
+  const dist = Math.sqrt(x * x + z * z)
+  let h = r.field.y + r.field.amp * dFbm2(x * r.field.scale, z * r.field.scale, r.seed, r.field.octaves)
+  if (dist > r.rim.r0) {
+    const t = smoothstep(Math.min(1, (dist - r.rim.r0) / Math.max(1e-6, r.rim.r1 - r.rim.r0)))
+    const ridge = dRidged2(x * r.rim.scale, z * r.rim.scale, r.seed + 77, 4)
+    h += t * (r.rim.height + r.rim.amp * (ridge * 2 - 1))
+    if (dist > r.rim.r1) h += (dist - r.rim.r1) * r.rim.climb
+  }
+  for (const s of r.stamps) {
+    const w = stampWeight(s, x, z)
+    if (w === 0) continue
+    h = s.kind === 'flatten' ? h + (s.h - h) * w : h + s.h * w
+  }
+  return h
+}
+
+/** Every sample of a recipe, in the heightfield's column-major order. Pure
+ *  and unmemoised — `terrainHeights` is the one to call. */
+export const buildTerrain = (r: TerrainRecipe): Float32Array => {
+  const n = terrainSamples(r)
+  const out = new Float32Array(n * n)
+  for (let j = 0; j < n; j++) {
+    const x = (j / (n - 1) - 0.5) * r.size
+    for (let i = 0; i < n; i++) {
+      const z = (i / (n - 1) - 0.5) * r.size
+      out[j * n + i] = terrainProfile(r, x, z)
+    }
+  }
+  return out
+}
+
+/**
+ * Memoised by the recipe's JSON — the def's `parts` factory runs on every
+ * spawn, snapshot import and studio commit, and 66k samples of five-octave
+ * noise is real work to repeat for the same answer. A handful of recipes is
+ * kept so a studio session flipping between edits does not thrash.
+ */
+const geoms = new Map<string, Extract<PrimGeom, { kind: 'heightfield' }>>()
+const KEEP = 8
+
+export const terrainGeom = (r: TerrainRecipe): Extract<PrimGeom, { kind: 'heightfield' }> => {
+  const key = JSON.stringify(r)
+  const hit = geoms.get(key)
+  if (hit) return hit
+  const n = terrainSamples(r)
+  const g = heightfield(n, n, buildTerrain(r), r.size, r.size) as Extract<PrimGeom, { kind: 'heightfield' }>
+  if (geoms.size >= KEEP) geoms.delete(geoms.keys().next().value!)
+  geoms.set(key, g)
+  return g
+}
+
+export const terrainHeights = (r: TerrainRecipe): Float32Array => terrainGeom(r).heights
+
+/** The ground under a world (x, z) for a recipe spawned at the origin — the
+ *  sampled triangle, exactly what the collider answers. */
+export const terrainHeightAt = (r: TerrainRecipe, x: number, z: number): number =>
+  heightfieldAt(terrainGeom(r), x, z)

@@ -1,4 +1,5 @@
 import { qAxisAngle, qIdent, type Q4, type SpawnParams, type V3 } from '@schizo/engine'
+import { TERRAIN } from './terrain'
 
 /**
  * THE MAP, AS DATA — every fixed thing the world starts with, in the order it
@@ -113,7 +114,9 @@ const QUARTER = 1.5708
 
 export const LAYOUT: readonly Placement[] = [
   // --- THE GROUND EVERY MODE PLAYS ON --------------------------------------
-  { def: 'ground', pos: [0, 0, 0] },
+  // The recipe is `./terrain.ts` (ADR 0094); the studio edits THAT file for
+  // the ground and this line stays put — a moved terrain is a different world.
+  { def: 'terrain', pos: [0, 0, 0], params: TERRAIN as unknown as SpawnParams, note: 'the ground — content/world/terrain.ts is the recipe' },
   { def: 'platform', pos: [0, 0, 6], note: 'the starting perch, under the spawn circle' },
 
   // --- THE OPENING KIT, staged on the deck --------------------------------

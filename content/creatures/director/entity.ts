@@ -428,7 +428,9 @@ export default defineEntity({
         band: st.target,
         wave: st.wave,
       }
-      ctx.spawn(variant.defName, { pos: [spot[0], BODY.capsuleHalf * height + 0.05, spot[2]], params })
+      // Stood on the ground the terrain says is there (ADR 0094), not on y = 0.
+      const y = ctx.groundAt(spot[0], spot[2]) + BODY.capsuleHalf * height + 0.05
+      ctx.spawn(variant.defName, { pos: [spot[0], y, spot[2]], params })
     }
   },
 })

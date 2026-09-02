@@ -234,13 +234,13 @@ describe('the world under every mode', () => {
     // warehouse would be a second world wearing a setting's clothes — and the
     // opening guns must stay the first spawns, which `platform.test.ts`
     // depends on when it reaches for the deck.
-    const terrain = ['ground', 'platform', 'warehouse', 'workshop', 'office', 'truck', 'trailer']
+    const terrain = ['terrain', 'platform', 'warehouse', 'workshop', 'office', 'truck', 'trailer']
     for (const id of MODE_IDS) {
       const w = seeded({ mode: id, horde: 20 })
       for (const def of terrain) {
         expect(w.count(def), `mode '${id}' should place exactly one '${def}'`).toBe(1)
       }
-      expect(w.spawns[0]?.def, `mode '${id}' must still spawn ground first`).toBe('ground')
+      expect(w.spawns[0]?.def, `mode '${id}' must still spawn the ground first`).toBe('terrain')
     }
   })
 })

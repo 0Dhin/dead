@@ -31,6 +31,7 @@ const MATERIAL = new THREE.LineBasicMaterial({ color: 0xff4444 })
 /** The private shape we peek at (packages/engine/src/sim/flow.ts). */
 interface Sector {
   blocked: Uint8Array
+  height?: Float32Array
 }
 interface FlowFieldPeek {
   sectors: Map<number, Sector>
@@ -82,7 +83,9 @@ export class FlowDebug {
         const x1 = x0 + CELL
         const z0 = cz * CELL
         const z1 = z0 + CELL
-        const y = 0.06 // hugs the planar ground; the walker band starts at 0.35
+        // Hugs the ground under the cell; the walker band starts 0.35 above it.
+        // A sector without heights (a planar peek, a test fake) is at 0.
+        const y = (s.height?.[i] ?? 0) + 0.06
         a[v++] = x0; a[v++] = y; a[v++] = z0
         a[v++] = x1; a[v++] = y; a[v++] = z0
         a[v++] = x1; a[v++] = y; a[v++] = z0

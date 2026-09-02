@@ -432,6 +432,14 @@ export interface Ctx {
   flowReaches(pos: V3): boolean
 
   /**
+   * The static ground's height under (x, z) — the terrain's own surface
+   * (ADR 0094), or 0 where the world is the flat slab. What a spawner adds
+   * its capsule half-height to; NOT what is built on the ground, which is a
+   * raycast's question.
+   */
+  groundAt(x: number, z: number): number
+
+  /**
    * True on the ONE tick after a prediction correction shifted this
    * entity's bodies (replica-local; always false where the entity's
    * authority runs). A reconcile snap is not a physical event — Δv-based

@@ -338,8 +338,10 @@ export function boundsOfEntity(world: SimWorld, entity: number | undefined): THR
       case 'cylinder':
       case 'cone': half.set(g.r, g.hh, g.r); break
       case 'capsule': half.set(g.r, g.hh + g.r, g.r); break
+      case 'heightfield': half.set(g.sx / 2, (g.maxY - g.minY) / 2, g.sz / 2); break
     }
     centre.set(rec.currPos[0], rec.currPos[1], rec.currPos[2])
+    if (g.kind === 'heightfield') centre.y += (g.minY + g.maxY) / 2
     box.expandByPoint(centre.clone().sub(half))
     box.expandByPoint(centre.clone().add(half))
   }

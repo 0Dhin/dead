@@ -15,6 +15,9 @@ const geomKey = (g: PrimGeom): string => {
     case 'cylinder': return 'cyl'
     case 'cone': return 'cone'
     case 'capsule': return `cap:${g.r}:${g.hh}`
+    // Never pooled: `add` returns before asking. The terrain is drawn by the
+    // world's own view (ADR 0094), the way a GLB skin replaces a prim.
+    case 'heightfield': return 'heightfield'
   }
 }
 
@@ -34,6 +37,7 @@ const makeGeometry = (g: PrimGeom): THREE.BufferGeometry => {
     case 'cylinder': return new THREE.CylinderGeometry(0.5, 0.5, 1, 24)
     case 'cone': return new THREE.ConeGeometry(0.5, 1, 24)
     case 'capsule': return new THREE.CapsuleGeometry(g.r, g.hh * 2, 6, 16)
+    case 'heightfield': throw new Error('a heightfield is not a pooled prim')
   }
 }
 
@@ -83,6 +87,7 @@ const scaleFor = (g: PrimGeom, out: THREE.Vector3): void => {
     case 'cylinder': out.set(g.r * 2, g.hh * 2, g.r * 2); break
     case 'cone': out.set(g.r * 2, g.hh * 2, g.r * 2); break
     case 'capsule': out.set(1, 1, 1); break
+    case 'heightfield': out.set(1, 1, 1); break
   }
 }
 
@@ -253,6 +258,7 @@ export class PrimPools {
   }
 
   add(rec: BodyRec, custom?: CustomPoolMaterial): void {
+    if (rec.geom.kind === 'heightfield') return // drawn by the world's terrain view, not a pool
     const { pool, slot } = this.acquireSlot(rec.geom, rec.id, rec.color, custom)
     if (this.hiddenBodies.has(rec.id)) pool.hidden++
     this.writeMatrix(pool, slot, rec, 1)
