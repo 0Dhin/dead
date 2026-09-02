@@ -13,14 +13,23 @@ top deck", which was true when written and false by the time it was read,
 because the car park had been deleted. A status file you have to date-check is
 not a status file. Cut it again the moment it starts reading like a changelog.)*
 
-**2026-09-02, branch `dhin`** — 34 commits ahead of `main`, with `origin/main`
-merged in. Nothing has been pushed toward `main`; that is a deliberate hold.
-The last ten commits are the performance pass (ADRs 0086, 0087, 0088, the
-0013 addendum), the wall run's legs (ADR 0091) and the axe rebuilt THREE
+**2026-09-02, branch `dhin`** — **merged to `main` and shipped.** The hold
+that stood through 32 commits is lifted: `main` fast-forwarded to `dhin`
+(`origin/main` was a strict ancestor, so no merge commit and no CONTENT
+conflict), and deadaxe.com is now this tree. Those commits are the jetpack
+and the fire, the froxel air volume and the gather DoF, the level cut back
+to one of each on the deck, the performance pass (ADRs 0086, 0087, 0088,
+the 0013 addendum), the wall run's legs (0091) and the axe rebuilt THREE
 times — 0089, 0090 after the first look, 0092 for the timing after the
-second, 0093 for the grip and the stroke after the third: read 0093 before
-re-measuring anything or re-tuning a strike, because it says which two
-numbers every pose was swept against.
+second, 0093 for the grip and the stroke after the third. Read 0093 before
+re-measuring anything or re-tuning a strike; it says which two numbers every
+pose was swept against.
+
+**What shipped is green, not felt.** The gate is `npm run green && npm run
+build` and it passed — but "What is owed to EYES" below is a list of things
+now live on the public site that nobody has played, the axe among them.
+That was the trade in shipping, and it is stated here rather than
+discovered later.
 
 ## The gates, as of this line
 
