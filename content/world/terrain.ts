@@ -24,14 +24,14 @@ import type { TerrainRecipe, TerrainStamp } from '../terrain/kit'
  */
 
 export const STAMPS: readonly TerrainStamp[] = [
-  { kind: 'flatten', shape: 'box', x: 15, z: -10, hx: 56, hz: 64, h: 0, skirt: 26, note: 'the plaza — every building and the deck were written against y = 0' },
+  { kind: 'flatten', shape: 'box', x: 15, z: -10, hx: 56, hz: 64, h: 0, skirt: 26, paved: true, note: 'the plaza — every building and the deck were written against y = 0' },
 ]
 
 export const TERRAIN: TerrainRecipe = {
   seed: 7,
   size: 512,
   cell: 2,
-  field: { y: -3, amp: 2.4, scale: 0.012, octaves: 4 },
-  rim: { r0: 128, r1: 208, height: 38, amp: 14, scale: 0.02, climb: 0.45 },
+  field: { y: -3, amp: 2.2, scale: 0.012, octaves: 4, hills: 6, hillScale: 0.0045 },
+  rim: { r0: 128, r1: 236, height: 26, amp: 9, scale: 0.0075, climb: 0.16 },
   stamps: STAMPS,
 }

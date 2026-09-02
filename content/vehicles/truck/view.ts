@@ -123,7 +123,7 @@ const truckView = {
       buoyancy: 0.35,
       size: [0.16, 0.85],
       color: 0xdad9d6,
-      surfaceColors: { tarmac: 0xdad9d6, concrete: 0xd7d6d2, dirt: 0xb39a74, sand: 0xcbb790 },
+      surfaceColors: { tarmac: 0xdad9d6, concrete: 0xd7d6d2, dirt: 0xb39a74, sand: 0xcbb790, grass: 0xb9b28a },
       soft: true,
       opacity: 0.34,
       spread: 0.5,
@@ -159,7 +159,7 @@ const truckView = {
     width: 0.34,
     life: 16,
     color: 0x2e2723, // fallback tint if a surface isn't in `surfaces`
-    surfaces: { tarmac: 0x2e2723, concrete: 0x2b2622, dirt: 0x3a2e22, sand: 0x8a7a5c },
+    surfaces: { tarmac: 0x2e2723, concrete: 0x2b2622, dirt: 0x3a2e22, sand: 0x8a7a5c, grass: 0x3b3a24 },
   },
   // The truck renders as its full hand-authored prim model (fy's).
 } satisfies ViewDef

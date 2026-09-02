@@ -42,6 +42,7 @@ import { makeGodRays } from './godrays.view'
 import { makeFroxels } from './froxel.view'
 import { composeSky, makeSkyDials } from './sky.view'
 import { makeDust } from './dust.view'
+import { makeTerrainView } from './terrain.view'
 import { makeSoundscape } from './soundscape.view'
 import { directorNum, directorReader, type DirectorLook } from './director.view'
 import {
@@ -124,6 +125,14 @@ import {
  *  key the sidebar writes. One definition, read through the framework's
  *  helper so the storage prefix lives in exactly one place. */
 const GFX_KEY = 'gfx'
+
+/** How far the key light sits from the shadow box's centre along the sun
+ *  direction — `defaultLights`'s own 112 m, restated because the framework
+ *  keeps it private and the follow below has to put the light back at the
+ *  same distance it was built at (inside the 250 m shadow far plane). */
+const SUN_DISTANCE = 112
+const ORIGIN = new THREE.Vector3()
+const UP = new THREE.Vector3(0, 1, 0)
 
 /**
  * The Director publishes a 0…1 `intensity` on its replicated script state —
@@ -399,6 +408,9 @@ export function environment(view: View): Environment {
   // instance COUNT. So switching graphics never reallocates and never
   // recompiles a shader (ADR 0016).
   const dust = makeDust(view)
+  // The ground (ADR 0094): built once, bound to the world's heightfield on
+  // the first frame it exists.
+  const terrain = makeTerrainView(view)
 
   // NO GRID. The stock environment lays a 512 m GridHelper over the ground —
   // a dev convenience, and it reads as exactly that: hairlines stretching to
@@ -1037,6 +1049,47 @@ export function environment(view: View): Environment {
     )
   }
 
+  /**
+   * THE SHADOW BOX FOLLOWS THE CAMERA (ADR 0094).
+   *
+   * `defaultLights` centres the ±45 m box on the origin, which was the whole
+   * map; on a 512 m terrain it is a lit square in a world of unshadowed hills.
+   * So the box's centre rides `SHADOW_LEAD` metres ahead of the camera — more
+   * of it in front, where the picture is — and the light moves with it along
+   * the mood's own direction, so `setSunDir` stays the one-direction coupling.
+   *
+   * SNAPPED TO THE SHADOW TEXEL in light space: a box that slides freely
+   * re-samples every edge each frame and the shadows crawl as you walk. The
+   * focus is taken into the light's view, rounded to whole texels there, and
+   * brought back — the standard fix, and the reason the two matrices below are
+   * scratch rather than a `lookAt` on the light itself.
+   */
+  const SHADOW_LEAD = 18
+  const focus = new THREE.Vector3()
+  const lightView = new THREE.Matrix4()
+  const lightWorld = new THREE.Matrix4()
+  const followShadow = (): void => {
+    const sun = env.sun
+    if (!sun.castShadow) return
+    const cam = view.camera
+    focus.set(0, 0, -1).applyQuaternion(cam.quaternion)
+    focus.y = 0
+    if (focus.lengthSq() > 1e-6) focus.normalize()
+    focus.multiplyScalar(SHADOW_LEAD).add(cam.position)
+    // `sunPos` still holds this frame's unit direction toward the luminary.
+    lightView.lookAt(sunPos, ORIGIN, UP).invert()
+    focus.applyMatrix4(lightView)
+    const box = sun.shadow.camera.right - sun.shadow.camera.left
+    const texel = box / sun.shadow.mapSize.x
+    focus.x = Math.round(focus.x / texel) * texel
+    focus.y = Math.round(focus.y / texel) * texel
+    lightWorld.copy(lightView).invert()
+    focus.applyMatrix4(lightWorld)
+    sun.target.position.copy(focus)
+    sun.target.updateMatrixWorld()
+    sun.position.copy(focus).addScaledVector(sunPos, SUN_DISTANCE)
+  }
+
   const update = (f: EnvFrame): void => {
     // ONE lookup for the frame, shared by both readers. Finding the Director
     // is a Map hit once its id is cached, but a world without one (a sandbox)
@@ -1079,6 +1132,8 @@ export function environment(view: View): Environment {
     // this frame's. A no-op on tiers whose graph carries no froxel node.
     froxels.update(view, f.dt)
     dust.update(view, f.dt)
+    terrain.update(f.world)
+    followShadow()
     soundscape.update(f)
 
     drive = reactTo(

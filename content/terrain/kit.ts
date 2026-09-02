@@ -44,6 +44,9 @@ export interface TerrainStamp {
   h: number
   /** Metres past the edge over which the stamp fades to nothing. */
   skirt: number
+  /** Render-only: the flattened ground is PAVED (the plaza's tarmac) rather
+   *  than grass. The sim never reads it — a colour is the view's business. */
+  paved?: boolean
   /** Why, in the author's words. Round-tripped by the studio, never read. */
   note?: string
 }
@@ -55,7 +58,9 @@ export interface TerrainRecipe {
   /** Metres per height sample. 2 is one triangle pair per 4 m²: coarse enough
    *  that a 512 m world is 66k samples, fine enough under grass. */
   cell: number
-  field: { y: number; amp: number; scale: number; octaves: number }
+  /** `amp`/`scale`/`octaves` is the fine roll underfoot; `hills`/`hillScale`
+   *  a second, broader swell — the shapes that stand out of the mist. */
+  field: { y: number; amp: number; scale: number; octaves: number; hills: number; hillScale: number }
   rim: { r0: number; r1: number; height: number; amp: number; scale: number; climb: number }
   stamps: readonly TerrainStamp[]
 }
@@ -66,7 +71,7 @@ export const FLAT_TERRAIN: TerrainRecipe = {
   seed: 0,
   size: 512,
   cell: 8,
-  field: { y: 0, amp: 0, scale: 0.01, octaves: 1 },
+  field: { y: 0, amp: 0, scale: 0.01, octaves: 1, hills: 0, hillScale: 0.005 },
   rim: { r0: 1e9, r1: 2e9, height: 0, amp: 0, scale: 0.01, climb: 0 },
   stamps: [],
 }
@@ -99,6 +104,8 @@ export const recipeOf = (params: SpawnParams): TerrainRecipe => {
       amp: numOr(field.amp, F.field.amp),
       scale: numOr(field.scale, F.field.scale),
       octaves: Math.max(1, Math.min(8, numOr(field.octaves, F.field.octaves) | 0)),
+      hills: numOr(field.hills, F.field.hills),
+      hillScale: numOr(field.hillScale, F.field.hillScale),
     },
     rim: {
       r0: numOr(rim.r0, F.rim.r0),
@@ -162,6 +169,7 @@ export const stampWeight = (s: TerrainStamp, x: number, z: number): number => {
 export const terrainProfile = (r: TerrainRecipe, x: number, z: number): number => {
   const dist = Math.sqrt(x * x + z * z)
   let h = r.field.y + r.field.amp * dFbm2(x * r.field.scale, z * r.field.scale, r.seed, r.field.octaves)
+  if (r.field.hills !== 0) h += r.field.hills * dFbm2(x * r.field.hillScale, z * r.field.hillScale, r.seed + 31, 2)
   if (dist > r.rim.r0) {
     const t = smoothstep(Math.min(1, (dist - r.rim.r0) / Math.max(1e-6, r.rim.r1 - r.rim.r0)))
     const ridge = dRidged2(x * r.rim.scale, z * r.rim.scale, r.seed + 77, 4)
