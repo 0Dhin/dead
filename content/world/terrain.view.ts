@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { color, float, mix, mx_fractal_noise_float, normalWorld, positionWorld, smoothstep, uniform, vec2 } from 'three/tsl'
-import type { UniformNode } from 'three/webgpu'
+import type { Node, UniformNode } from 'three/webgpu'
 import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
 import { heightfieldMesh, type BodyRec, type PrimGeom, type SimWorld } from '@schizo/engine'
@@ -67,26 +67,39 @@ const FINE_M = 18
  *  kerb rather than the stamp's 26 m skirt: the lot ends where it ends. */
 const PAVED_FADE = 3
 
-/** Ground albedo at a world position — exported so the grass reads the same
- *  green at its roots. `paved` is the plaza box, driven from the recipe. */
-export const groundAlbedo = (paved: PavedUniforms) => {
-  const p = positionWorld
+/** How paved a world (x, z) is: 1 on the lot, 0 past `PAVED_FADE` beyond its
+ *  edge — a rounded-box SDF against the stamp. The grass reads it too, so no
+ *  blade grows through tarmac. */
+export const pavedWeight = (paved: PavedUniforms, xz: Node<'vec2'>) => {
+  const q = vec2(xz.x.sub(paved.centre.x).abs().sub(paved.half.x), xz.y.sub(paved.centre.y).abs().sub(paved.half.y))
+  const outside = float(q.max(0).length())
+  const inside = float(q.x.max(q.y).min(0))
+  const d = outside.add(inside)
+  return float(1).sub(smoothstep(float(0), float(PAVED_FADE), d)).mul(paved.on)
+}
+
+/** Slope-only grass mask: 1 on ground that grows, 0 on rock — the same
+ *  break the albedo uses, so blades stop exactly where the colour does. */
+export const grassOnSlope = (normalY: Node<'float'>) => float(1).sub(smoothstep(ROCK_FROM, ROCK_FULL, normalY))
+
+/**
+ * Ground albedo at a world position and normal — the terrain's per-fragment
+ * colour, and what the grass reads for its roots (with the blade's ROOT
+ * position and the terrain normal under it, so a blade and the ground it
+ * stands on are one green). `paved` is the plaza box, driven from the recipe.
+ */
+export const groundAlbedo = (paved: PavedUniforms, pos: Node<'vec3'> = positionWorld, normal: Node<'vec3'> = normalWorld) => {
+  const p = pos
   const macro = mx_fractal_noise_float(p.xz.mul(1 / MACRO_M), 2, 2, 0.5).mul(0.5).add(0.5)
   const fine = mx_fractal_noise_float(p.xz.mul(1 / FINE_M).add(vec2(31.7, 11.3)), 2, 2, 0.5)
   const grass = mix(color(GRASS_WARM), color(GRASS_COOL), macro)
   const dry = smoothstep(0.12, 0.45, fine).mul(0.4)
   const field = mix(grass, color(GRASS_DRY), dry)
   const rock = mix(color(ROCK_DARK), color(ROCK_LIGHT), macro)
-  const rockMix = smoothstep(ROCK_FROM, ROCK_FULL, normalWorld.y)
+  const rockMix = smoothstep(ROCK_FROM, ROCK_FULL, normal.y)
   const alt = smoothstep(ALT_LO, ALT_HI, p.y)
   const land = mix(mix(field, rock, rockMix), color(ALPINE), alt.mul(0.5))
-  // The plaza: a rounded-box SDF against the stamp, painted as the lot.
-  const q = vec2(p.x.sub(paved.centre.x).abs().sub(paved.half.x), p.z.sub(paved.centre.y).abs().sub(paved.half.y))
-  const outside = float(q.max(0).length())
-  const inside = float(q.x.max(q.y).min(0))
-  const d = outside.add(inside)
-  const pavedW = float(1).sub(smoothstep(float(0), float(PAVED_FADE), d)).mul(paved.on)
-  return mix(land, color(PAVED), pavedW)
+  return mix(land, color(PAVED), pavedWeight(paved, p.xz))
 }
 
 export interface PavedUniforms {
@@ -140,6 +153,24 @@ export function gridNormals(g: Heightfield): Float32Array {
   return out
 }
 
+/**
+ * The heights as a texture the grass plants itself on: one R32F texel per
+ * sample, in the grid's own column-major order (width = nz, height = nx, so
+ * texel (i, j) is `heights[j * nz + i]`). NEAREST-filtered and read with
+ * `textureLoad` — a filterable 32-bit float is an optional WebGPU feature,
+ * and the grass does its own bilinear from four exact texels.
+ */
+export interface HeightMap {
+  texture: THREE.DataTexture
+  /** World x/z of the grid's minimum corner, and its extent. */
+  origin: UniformNode<'vec2', THREE.Vector2>
+  size: UniformNode<'vec2', THREE.Vector2>
+  /** nx, nz as floats for the shader's index arithmetic. */
+  samples: UniformNode<'vec2', THREE.Vector2>
+  /** The terrain's own y offset (the part's world y). */
+  baseY: UniformNode<'float', number>
+}
+
 export interface TerrainView {
   /** Once per frame, before the draw: bind or rebind to the world's ground. */
   update(world: SimWorld): void
@@ -148,6 +179,19 @@ export interface TerrainView {
   readonly paved: PavedUniforms
   /** The drawn mesh, for a tool that wants to raycast the ground. */
   readonly mesh: THREE.Mesh | null
+  /** The height texture and its frame; the TEXTURE object is replaced on a
+   *  rebind (dimensions are fixed at upload), and `onRebind` says so. */
+  readonly heightMap: HeightMap
+  onRebind: (() => void) | null
+}
+
+/** A 1×1 placeholder so the grass material compiles before any ground exists. */
+const emptyHeightTexture = (): THREE.DataTexture => {
+  const t = new THREE.DataTexture(new Float32Array(1), 1, 1, THREE.RedFormat, THREE.FloatType)
+  t.minFilter = THREE.NearestFilter
+  t.magFilter = THREE.NearestFilter
+  t.needsUpdate = true
+  return t
 }
 
 export function makeTerrainView(view: View): TerrainView {
@@ -155,6 +199,13 @@ export function makeTerrainView(view: View): TerrainView {
   const material = makeCelMaterial({ colorNode: groundAlbedo(paved), rimStrength: 0.04 })
   let mesh: THREE.Mesh | null = null
   let bound: { rec: BodyRec; geom: Heightfield } | null = null
+  const heightMap: HeightMap = {
+    texture: emptyHeightTexture(),
+    origin: uniform(new THREE.Vector2()),
+    size: uniform(new THREE.Vector2(1, 1)),
+    samples: uniform(new THREE.Vector2(1, 1)),
+    baseY: uniform(0),
+  }
 
   const unbind = (): void => {
     if (mesh) {
@@ -187,7 +238,22 @@ export function makeTerrainView(view: View): TerrainView {
     bound = { rec, geom }
     const ent = world.entities.get(rec.entityId)
     drivePaved(paved, ent ? recipeOf(ent.params).stamps : [])
+    // The height texture: a fresh DataTexture rather than a resize — a
+    // texture's dimensions are fixed at upload, and the grass reads the
+    // texture through a node that follows `.value` swaps.
+    heightMap.texture.dispose()
+    const tex = new THREE.DataTexture(geom.heights, geom.nz, geom.nx, THREE.RedFormat, THREE.FloatType)
+    tex.minFilter = THREE.NearestFilter
+    tex.magFilter = THREE.NearestFilter
+    tex.needsUpdate = true
+    heightMap.texture = tex
+    heightMap.origin.value.set(rec.currPos[0] - geom.sx / 2, rec.currPos[2] - geom.sz / 2)
+    heightMap.size.value.set(geom.sx, geom.sz)
+    heightMap.samples.value.set(geom.nx, geom.nz)
+    heightMap.baseY.value = rec.currPos[1]
+    onRebind?.()
   }
+  let onRebind: (() => void) | null = null
 
   return {
     get bound() {
@@ -198,6 +264,12 @@ export function makeTerrainView(view: View): TerrainView {
     },
     get mesh() {
       return mesh
+    },
+    get heightMap() {
+      return heightMap
+    },
+    set onRebind(f: (() => void) | null) {
+      onRebind = f
     },
     update(world: SimWorld): void {
       if (bound && world.bodies.get(bound.rec.id) === bound.rec) return

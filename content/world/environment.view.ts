@@ -43,6 +43,7 @@ import { makeFroxels } from './froxel.view'
 import { composeSky, makeSkyDials } from './sky.view'
 import { makeDust } from './dust.view'
 import { makeTerrainView } from './terrain.view'
+import { makeGrass } from './grass.view'
 import { makeSoundscape } from './soundscape.view'
 import { directorNum, directorReader, type DirectorLook } from './director.view'
 import {
@@ -411,6 +412,8 @@ export function environment(view: View): Environment {
   // The ground (ADR 0094): built once, bound to the world's heightfield on
   // the first frame it exists.
   const terrain = makeTerrainView(view)
+  // …and the grass on it, planted on the terrain's height texture.
+  const grass = makeGrass(view, terrain)
 
   // NO GRID. The stock environment lays a 512 m GridHelper over the ground —
   // a dev convenience, and it reads as exactly that: hairlines stretching to
@@ -554,6 +557,7 @@ export function environment(view: View): Environment {
     rest.grain = tierGrain
     focusing = q.dof
     dust.setTier(q)
+    grass.setTier(q)
     post.aberration.value = rest.aberration
     post.grain.value = rest.grain
     // ALL THREE ARE LIVE UNIFORMS, and the first one used not to be.
@@ -756,6 +760,8 @@ export function environment(view: View): Environment {
     dust.setTint(l.dustDim, l.dustLit)
     dust.setDensity(l.dustDensity)
     dust.setWind(l.windSpeed)
+    grass.setWind(l.windSpeed)
+    grass.setWindPhase(windPhase)
     // …and the one wind all three of them drift on.
     post.windPhase.value = windPhase
     volumetrics.windPhase.value = windPhase
@@ -1133,6 +1139,7 @@ export function environment(view: View): Environment {
     froxels.update(view, f.dt)
     dust.update(view, f.dt)
     terrain.update(f.world)
+    grass.update(view, f.world, f.dt)
     followShadow()
     soundscape.update(f)
 

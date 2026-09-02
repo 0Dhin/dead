@@ -218,6 +218,13 @@ export interface Quality {
    * Cost is froxel count (~scale³), not canvas size.
    */
   froxel: number
+  /**
+   * THE GRASS (`grass.view.ts`, ADR 0094): the share of the field's blades
+   * that grow, 0 = no field drawn at all. Two instanced draws whose vertex
+   * work is the count; the CPU writes three uniforms. Render-only by
+   * construction — the sim has no blades.
+   */
+  grass: number
 }
 
 /**
@@ -246,6 +253,7 @@ const OFF: Quality = {
   dof: false,
   godRays: false,
   froxel: 0,
+  grass: 0,
 }
 
 /**
@@ -301,6 +309,7 @@ const MEDIUM: Quality = {
   ao: true,
   volumetric: true,
   dust: 1,
+  grass: 0.6,
 }
 
 /**
@@ -349,6 +358,7 @@ const HIGH: Quality = {
   // Damage-only, like MEDIUM — see the note above.
   aberration: 'damage',
   dust: 1.5,
+  grass: 1,
   dof: true,
   /**
    * FULL-RESOLUTION AMBIENT OCCLUSION, and it buys more than sharper contact
