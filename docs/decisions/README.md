@@ -129,6 +129,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0089](0089-the-edge-is-what-hits.md) | The edge is what hits |
 | [0090](0090-the-arm-goes-where-the-actor-s-went.md) | The arm goes where the actor's went |
 | [0091](0091-a-move-that-keeps-the-bob-keeps-the-ground-gait.md) | A move that keeps the bob keeps the ground gait |
+| [0092](0092-a-wind-up-that-outruns-its-own-blow.md) | A wind-up that outruns its own blow |
 
 ## Ancestors (cited from this codebase)
 

@@ -46,6 +46,10 @@ const strikeFields = (s: () => Strike, name: string): Field[] => [
   { id: `${name}.windY`, label: 'windPull.y', lo: -0.4, hi: 0.4, get: () => s().windPull[1], set: (v) => { s().windPull[1] = v }, file: 'content/weapons/axe/entity.ts' },
   { id: `${name}.windZ`, label: 'windPull.z', lo: -0.4, hi: 0.4, get: () => s().windPull[2], set: (v) => { s().windPull[2] = v }, file: 'content/weapons/axe/entity.ts' },
   { id: `${name}.windT`, label: 'windTicks', lo: 1, hi: 20, get: () => s().windTicks ?? s().hitFrom, set: (v) => { s().windTicks = Math.round(v) }, file: 'content/weapons/axe/entity.ts' },
+  // The wrist that carries the bit edge-on up through the raise (ADR 0092).
+  // Swept rather than reasoned, like every roll in this weapon — so it wants
+  // a slider, and the frame it is judged on is a wind-up tick, not a still.
+  { id: `${name}.windRoll`, label: 'windRoll', lo: -2, hi: 2, get: () => s().windRoll ?? 0, set: (v) => { s().windRoll = v }, file: 'content/weapons/axe/entity.ts' },
   { id: `${name}.lead`, label: 'leadPitch', lo: -1.5, hi: 1.5, get: () => s().leadPitch ?? 0, set: (v) => { s().leadPitch = v }, file: 'content/weapons/axe/entity.ts' },
   { id: `${name}.in`, label: 'blendIn', lo: 0, hi: 16, get: () => s().blendIn, set: (v) => { s().blendIn = Math.round(v) }, file: 'content/weapons/axe/entity.ts' },
   { id: `${name}.out`, label: 'blendOut', lo: 0, hi: 16, get: () => s().blendOut, set: (v) => { s().blendOut = Math.round(v) }, file: 'content/weapons/axe/entity.ts' },

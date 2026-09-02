@@ -1,3 +1,4 @@
+import { smoothstep } from '@schizo/engine'
 import type { PoseClipCtx } from '@schizo/client/def'
 import { addClipToRig, applyClipToRig, band, type Angles } from '../clips/rig.view'
 import {
@@ -111,12 +112,25 @@ const IN_HI = 0.35
 /** Matched to `STRIKE_QUICK.ticks` (26 → 0.43 s). The SHAPE is the kit's
  *  `MELEE_DOWN` — the same descending cut the pin walks. */
 const QUICK_SECONDS = 0.43
-/** Matched to `STRIKE_HEAVY.ticks` (18 → 0.30 s): the same fall, opened a
- *  frame earlier and played half again as fast (ADR 0090). */
-const HEAVY_SECONDS = 0.3
+/** Matched to `STRIKE_HEAVY.ticks` (14 → 0.23 s): the same fall, opened a
+ *  frame earlier and played twice as fast (ADRs 0090, 0092). */
+const HEAVY_SECONDS = 0.233
 /** Matched to `STRIKE_RIPOSTE.ticks` (12 → 0.20 s): the hook's punch, whose
  *  torso twist is the whole reason a clip dresses this and not the guard. */
 const RIPOSTE_SECONDS = 0.2
+/**
+ * …and the WIND-UP inside those, matched to `STRIKE_*.hold` (ADR 0092):
+ * `STRIKE_QUICK.hold` 16 → 0.267 s, `STRIKE_HEAVY.hold` 6 → 0.1 s, the
+ * riposte none.
+ *
+ * The pin stands on the stroke's opening frame while it is being raised, and
+ * the body has to stand on the same frame or the invariant this file exists
+ * for — the torso is never dressing a frame the blade is not on — is gone.
+ * Walking the segment across the whole window instead would put the chest
+ * two thirds of the way through the cut while the axe was still coming up.
+ */
+const QUICK_HOLD = 0.267
+const HEAVY_HOLD = 0.1
 
 /**
  * The swing, over whatever the body is otherwise doing.
@@ -199,6 +213,21 @@ export function applyLeadTrim(t: Angles, c: PoseClipCtx): void {
   }
 }
 
+/**
+ * How far into a wind-up the body has gathered, 0…1 — see `applySwingClip`.
+ * One definition, because the swing lane and the carry lane are two halves of
+ * one handover and a gather they computed separately is a gather that drifts.
+ */
+const swingGather = (swingT: number, hold: number): number =>
+  hold > 0 ? smoothstep(Math.min(1, swingT / hold)) : 1
+
+/** …and which wind-up the running swing has, off the same flags the segment
+ *  is chosen from, so the two cannot disagree about which strike is on. */
+const holdOf = (c: PoseClipCtx): number =>
+  (c.stance & MeleeFlags.RIPOSTE) !== 0 ? 0
+  : chargeOf(c.stance) > 0 ? HEAVY_HOLD
+  : QUICK_HOLD
+
 export function applySwingClip(t: Angles, c: PoseClipCtx): void {
   const w = c.swing
   if (w <= 0.01) return
@@ -215,11 +244,20 @@ export function applySwingClip(t: Angles, c: PoseClipCtx): void {
   const heavy = !riposte && chargeOf(c.stance) > 0
   const seg = riposte ? MELEE_RIPOSTE : heavy ? MELEE_HEAVY : MELEE_DOWN
   const secs = riposte ? RIPOSTE_SECONDS : heavy ? HEAVY_SECONDS : QUICK_SECONDS
-  const p = seg.from + seg.span * Math.min(1, c.swingT / secs)
+  const hold = riposte ? 0 : heavy ? HEAVY_HOLD : QUICK_HOLD
+  const p = seg.from + seg.span * Math.min(1, Math.max(0, (c.swingT - hold) / (secs - hold)))
   // Ramp the authority in over the first sliver of the window so the handover
   // from whatever the body was doing is a blend rather than a cut, then let the
   // weight itself carry the ramp out.
-  const a = w * band(w, IN_LO, IN_HI)
+  //
+  // …and, through a WIND-UP, over the wind-up itself instead (ADR 0092). The
+  // framework's own swing weight eases at 26/s, so it is full inside three
+  // ticks — which is right for a strike that starts on tick 0 and wrong for
+  // one that spends sixteen ticks being raised: the torso would slam into the
+  // pose at the top of the arc while the axe was still down at the hip. The
+  // gather is the body coming up WITH the arm, and it costs the strike
+  // nothing, because it is 1 by the first live tick either way.
+  const a = w * band(w, IN_LO, IN_HI) * swingGather(c.swingT, hold)
   // The legs yield to a real stride; standing, they are the clip's.
   const legW = (c.speed > 1.2 ? LEG_MOVING : LEG_STANDING)
   applyClipToRig(t, seg.clip, p, a, {
@@ -292,7 +330,12 @@ const roll = (t: Angles, bone: string, dz: number): void => {
 export function applyCarryStance(t: Angles, c: PoseClipCtx): void {
   // The swing takes the body outright, so the stance yields to it completely
   // rather than blending underneath — two owners on one shoulder reads as neither.
-  const w = c.melee * (1 - c.swing)
+  //
+  // By the SAME gather it takes it with (ADR 0092), and this half is not
+  // optional: yielding on the raw weight while the swing clip is still
+  // gathering leaves the torso posed by neither of them for a dozen ticks —
+  // a body that drops its stance a fifth of a second before it swings.
+  const w = c.melee * (1 - c.swing * swingGather(c.swingT, holdOf(c)))
   if (w <= 0.01) return
   const clip = MELEE_CLIPS.idle
   applyClipToRig(t, clip, (c.idleT / clip.duration) % 1, w, {

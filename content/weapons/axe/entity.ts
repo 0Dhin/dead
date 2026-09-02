@@ -155,17 +155,62 @@ const DEAD_TAIL = 0.15
  * THE QUICK CUT — the descending clip, from the carry, edge first.
  *
  * `SwordRegularARec` p 0.30…0.80 falls 0.97 m from high-centre to low-right.
- * The walk up to its opening (`blendIn`) is the raise — a short lift over the
- * shoulder line — and the fall is the attack. Damage-wise it is two body hits
- * or one to the head; its impulse sits just over the stagger shelf.
+ * The walk up to its opening (`blendIn`) is the raise, and the fall is the
+ * attack. Damage-wise it is two body hits or one to the head; its impulse
+ * sits just over the stagger shelf.
+ *
+ * ── WHY THE WIND-UP HAS ITS OWN TICKS (ADR 0092) ──────────────────────────
+ *
+ * It shipped without them, and the shape that produced is worth stating
+ * because every number here is set against it. The raise and the fall shared
+ * one 26-tick clock, so the seven-tick blend had to cover the whole 1.72 m
+ * from the hanging carry up to the clip's high opening — 32.3 m/s at its
+ * peak — and the cut that followed fell 0.88 m at 5.0. **The wind-up was
+ * 6.4× the speed of the strike**, and on a one-bitted axe the rise is the
+ * stroke that leads with the POLL (`MELEE_ROLL`): mean bit·travel −0.50
+ * over those ticks. What a player sees is the fastest thing on screen, so
+ * the attack read as a backhand slap with the hammer face — reported as
+ * exactly that, before any of this was measured.
+ *
+ * `hold` splits the clock. The raise gets 14 ticks to cover its 1.72 m and
+ * the fall gets 10 to cover the clip's own 1.57, which inverts the ratio:
+ * the strike is now the fast half, which is the whole of what makes a swing
+ * read as a swing. Total 24 ticks against 26 — a hair SHORTER than what it
+ * replaces, so the tap is no less responsive for being legible.
+ *
+ * `hitFrom` sits four ticks past the hold rather than on it: the clip's own
+ * first frames are the head tipping over the top, and an edge that is live
+ * before it is falling is an edge that cuts on the anticipation.
  */
 export const STRIKE_QUICK: Strike = {
   ...MELEE_DOWN,
   ticks: 26,
-  hitFrom: 10,
-  hitTo: 21,
+  hold: 16, // the wind-up's own ticks — see above
+  hitFrom: 19,
+  hitTo: 24,
   windPull: [0, 0, 0],
-  blendIn: 7, // the raise out of the carry — the anticipation the clip lacks
+  /**
+   * Swept speed-weighted over the raise's own ticks — one where the head has
+   * barely moved cannot read as anything, which is what an eye does — and
+   * then priced at the DRAWN body, because a roll about the haft is free for
+   * the head and is not free for the wrist:
+   *
+   *     windRoll        0    −1.00   −1.10   −1.25   −1.50
+   *     bit·travel   −0.71   −0.23   −0.20   −0.10   +0.02
+   *     wrist mean     75°     75°     76°     79°     83°
+   *     frames at the
+   *     cone          0.03    0.01    0.05    0.18    0.26
+   *
+   * −1.50 is where the blade goes up perfectly edge-on and it is not worth
+   * having: a quarter of the tap's frames pin at `GRIP_WRIST_MAX`, which is
+   * a hand cranked onto the haft for the length of every swing. −1.00 is the
+   * whole of what is free — it is BETTER than no roll at the cone, because
+   * the same turn that squares the blade also unwinds some of the carry's —
+   * and it still takes the poll read from −0.71 to −0.23. The rest of the
+   * distance is bought with the wind-up's own ticks instead, above.
+   */
+  windRoll: -1,
+  blendIn: 16, // …and the walk up to the opening, over exactly those ticks
   blendOut: 8,
   damage: 55,
   impulse: 45,
@@ -186,11 +231,12 @@ export const STRIKE_QUICK: Strike = {
  */
 export const STRIKE_HEAVY: Strike = {
   ...MELEE_HEAVY,
-  ticks: 18,
-  hitFrom: 6,
-  hitTo: 14,
+  ticks: 14,
+  hold: 6, // the throw's own ticks, on the quick cut's argument (ADR 0092)
+  hitFrom: 8,
+  hitTo: 13,
   windPull: [0, 0, 0],
-  blendIn: 4,
+  blendIn: 6,
   blendOut: 9,
   damage: 120,
   impulse: 60,
@@ -316,17 +362,45 @@ const strikeHeadOf = (a: Strike): V3 => {
 const LUNGE_SPEED = 3.2
 
 /**
- * The cocked stance, blended up from the carry by charge: `MELEE_COCKED`, a
- * mocap frame — the fist across the chest before the left shoulder, the head
- * high over that shoulder and in front of the body. The raise goes AROUND
- * the shoulder (`palmBlend`), which for these two poses is a lift across the
- * chest from the right hip to the left shoulder: the palm stays in front of
- * the shoulder plane the whole way, pinned by `axe.test.ts`.
+ * WHERE THE RAISE PASSES ON ITS WAY TO THE COCK, and why it has to pass
+ * anywhere at all (ADR 0092).
+ *
+ * The hold used to go straight from the carry to `MELEE_COCKED`, around the
+ * shoulder, in one blend. Both ends are honest poses and the path between
+ * them is not: `palmBlend` walks the DIRECTION from the arm root, the carry
+ * hangs straight down and the cock sits up and to the LEFT, so the short way
+ * round is down → left → up. Measured on the shipped raise, the axe head
+ * held knee height (y −0.42) while it crossed from 0.62 m outboard to dead
+ * centre — it swept across the front of the legs before it rose at all, and
+ * the palm did not leave hip height until the hold was 40% in. Reported as
+ * the arm raising in the wrong direction, which is exactly what it was.
+ *
+ * The via is the QUICK CUT'S OWN OPENING FRAME: the axe up in front, head at
+ * shoulder height on the carrying side. So a hold's first half IS a tap's
+ * raise — which is the right thing for a button that cannot yet know which
+ * it is going to be — and only the second half carries the fist across to
+ * the left shoulder, at head height, where a bat is cocked. The body agrees
+ * without being told: `melee-clips.view.ts` fades the cocked clip in over
+ * `band(charge, 0.45, 0.95)`, the same second half.
+ */
+const CHARGE_VIA = 0.5
+
+/**
+ * The cocked stance, raised from the carry by charge through that via:
+ * `MELEE_COCKED`, a mocap frame — the fist across the chest before the left
+ * shoulder, the head high over that shoulder and in front of the body. Both
+ * legs go AROUND the shoulder (`palmBlend`), so the palm stays in front of
+ * the shoulder plane and inside the arm's reach the whole way, pinned by
+ * `axe.test.ts`.
  */
 export const chargeRestPose = (charge: number): { pos: V3; rot: Q4 } => {
   const rest = restLocal()
   if (charge <= 0) return rest
-  return palmBlend(rest, clipArc(MELEE_COCKED.clip, MELEE_COCKED.from, GRIP), smoothstep(charge))
+  const w = smoothstep(charge)
+  const via = clipArc(MELEE_DOWN.clip, MELEE_DOWN.from, GRIP)
+  return w <= CHARGE_VIA
+    ? palmBlend(rest, via, w / CHARGE_VIA)
+    : palmBlend(via, clipArc(MELEE_COCKED.clip, MELEE_COCKED.from, GRIP), (w - CHARGE_VIA) / (1 - CHARGE_VIA))
 }
 
 /**
@@ -372,6 +446,7 @@ export function axeLocal(st: {
 type StrikeTune = {
   windPull: V3
   windTicks: number | undefined
+  windRoll: number | undefined
   leadPitch: number | undefined
   leadRoll: number | undefined
   stop: number | undefined
@@ -381,6 +456,7 @@ type StrikeTune = {
 const snapshotStrike = (s: Strike): StrikeTune => ({
   windPull: [s.windPull[0], s.windPull[1], s.windPull[2]],
   windTicks: s.windTicks,
+  windRoll: s.windRoll,
   leadPitch: s.leadPitch,
   leadRoll: s.leadRoll,
   stop: s.stop,
@@ -393,6 +469,7 @@ export const STRIKE_RIPOSTE_ORIGIN = snapshotStrike(STRIKE_RIPOSTE)
 export function restoreStrikeTune(s: Strike, o: StrikeTune): void {
   s.windPull = [o.windPull[0], o.windPull[1], o.windPull[2]]
   s.windTicks = o.windTicks
+  s.windRoll = o.windRoll
   s.leadPitch = o.leadPitch
   s.leadRoll = o.leadRoll
   s.stop = o.stop
@@ -418,10 +495,28 @@ export function strikePose(
 ): { pos: V3; rot: Q4 } {
   const seg = swingAt(a, t)
   const arc = clipArc(seg.clip, seg.p, GRIP)
-  const yawW =
-    t < a.hitFrom ? smoothstep(t / a.hitFrom)
-    : t <= a.hitTo ? 1
-    : 1 - smoothstep(Math.min(1, (t - a.hitTo) / Math.max(1, a.ticks - a.hitTo)))
+  /**
+   * THE CHEST'S TURN INTO THE BLOW — and its ramp, which changed twice for
+   * two different reasons (ADR 0092).
+   *
+   * It now starts at the end of the WIND-UP rather than at tick 0. A strike
+   * with no hold is the old expression exactly; with one, the difference is
+   * the point: a body turns into a cut, it does not turn while it is lifting
+   * the axe. Measured, carrying the yaw through the raise put the head 0.27 m
+   * further across the body at the top — 0.27 m the wind-up then had to fling
+   * it, on the stroke whose wind-up was already the fastest thing on screen.
+   *
+   * And it no longer UNWINDS inside the strike. It used to fall back to zero
+   * over `ticks - hitTo`, which is an envelope whose length is an accident of
+   * where the live window happens to close: at four ticks it was a follow-
+   * through and at one it was a 0.19 m sideways snap on the final frame. The
+   * return home already has an owner — `blendOut`, which walks the whole pose
+   * back to the carry around the shoulder — so the turn is simply held to the
+   * end and handed over. One fewer envelope, and the recovery is the same
+   * shape however the window is tuned.
+   */
+  const wind = a.hold ?? 0
+  const yawW = smoothstep(Math.max(0, t - wind) / Math.max(1, a.hitFrom - wind))
   const yawed = turnAbout(arc, SHOULDER, [0, 1, 0], AXE_TUNE.swingYaw * yawW)
   let pos = yawed.pos
   let rot = yawed.rot
@@ -442,11 +537,24 @@ export function strikePose(
     if (roll !== 0) rot = qMul(rot, qAxisAngle([0, 1, 0], roll * wRoll))
     pos = vSub(palm, qRotate(rot, GRIP))
   }
-  const wind = a.windTicks ?? a.hitFrom
-  if (t < wind && (a.windPull[0] !== 0 || a.windPull[1] !== 0 || a.windPull[2] !== 0)) {
+  // THE WIND-UP'S ROLL (ADR 0092): the bit carried edge-on up through the
+  // raise, unwound over the ticks between the hold and the first live one.
+  // About the weapon's OWN haft, post-multiplied, so the palm the raise put
+  // there does not move and only the head turns.
+  const wr = a.windRoll ?? 0
+  if (wr !== 0 && t < a.hitFrom) {
+    const w = t <= wind ? 1 : 1 - smoothstep((t - wind) / Math.max(1, a.hitFrom - wind))
+    if (w > 0) {
+      const palm = vAdd(pos, qRotate(rot, GRIP))
+      rot = qMul(rot, qAxisAngle([0, 1, 0], wr * w))
+      pos = vSub(palm, qRotate(rot, GRIP))
+    }
+  }
+  const pullTicks = a.windTicks ?? a.hitFrom
+  if (t < pullTicks && (a.windPull[0] !== 0 || a.windPull[1] !== 0 || a.windPull[2] !== 0)) {
     // A half-sine hump that opens and closes at zero — but without dSin here:
     // the quick cut ships with no pull, so this stays a plain triangle.
-    const w = t < wind / 2 ? t / (wind / 2) : 1 - (t - wind / 2) / (wind / 2)
+    const w = t < pullTicks / 2 ? t / (pullTicks / 2) : 1 - (t - pullTicks / 2) / (pullTicks / 2)
     pos = vAdd(pos, vScale(a.windPull, w))
   }
   void charge
@@ -460,14 +568,19 @@ export function strikePose(
   }
   let p = applyAxeOverlay({ pos, rot }, AXE_TUNE.overlayQuick, t, a.ticks, GRIP)
   // THE AIM (ADR 0089), on any strike that carries one: the lift and reach
-  // ride the live window's own envelope so the opening and the recovery are
-  // the clip's, and the turn onto the target's bearing is about the SHOULDER
-  // — the reach ask is unchanged — ramped over the wind-up.
+  // ride the same ramp as the chest's turn, so the opening is the clip's and
+  // the aim is fully in by the first live tick; the turn onto the target's
+  // bearing is about the SHOULDER, so the reach ask is unchanged.
   if (warpDy !== 0 || warpDz !== 0) {
-    const w =
-      t < a.hitFrom ? smoothstep(t / a.hitFrom)
-      : t <= a.hitTo ? 1
-      : 1 - smoothstep(Math.min(1, (t - a.hitTo) / Math.max(1, a.ticks - a.hitTo)))
+    // On the SAME ramp as `warpQ` below — over the whole run-up to the first
+    // live tick — and deliberately not on the chest's `yawW`, which since the
+    // hold landed is only the two or three ticks of the tip-over. Tried that
+    // way and measured: the lift arriving over two ticks turns the head fast
+    // enough that the tracers' own travel is the TURN rather than the fall,
+    // and the edge gate called the first contact of an aimed overhead blunt.
+    // An aim is a quiet correction to where the blow is going; it is not a
+    // movement, and it must not be the biggest one on the tick it lands.
+    const w = a.hitFrom > 0 ? smoothstep(Math.min(1, t / a.hitFrom)) : 1
     p = { pos: [p.pos[0], p.pos[1] + warpDy * w, p.pos[2] - warpDz * w], rot: p.rot }
   }
   if (warpQ[3] !== 1) {

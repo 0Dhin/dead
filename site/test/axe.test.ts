@@ -32,6 +32,7 @@ import {
   chargeOf,
   clipArc,
   meleeFlags,
+  swingAt,
   type Strike,
 } from '../../content/weapons/melee'
 import {
@@ -268,6 +269,42 @@ describe('the arc the damage is computed from IS the arc that is drawn', () => {
   })
 
   /**
+   * ── THE WIND-UP'S OWN TICKS ARE NOT THE STROKE'S (ADR 0092) ────────────
+   *
+   * `swingAt` is the one place a strike's clock becomes a clip position, and
+   * `hold` is the whole of what makes a wind-up possible: the pin stands on
+   * the opening frame while it is being raised, and the stroke then plays
+   * over what is left rather than being stretched across both.
+   *
+   * The second half is the compatibility contract, and it is the reason the
+   * riposte's numbers did not have to move: a strike that declares no hold
+   * walks exactly `t / ticks`, so the expression is the old one.
+   */
+  it('holds the stroke\'s opening frame for the length of the wind-up', () => {
+    const a = STRIKE_QUICK
+    const hold = a.hold!
+    expect(hold, 'the quick cut is the strike this exists for').toBeGreaterThan(0)
+    for (let t = 0; t <= hold; t++) {
+      expect(swingAt(a, t).p, `tick ${t} has walked off the opening frame`).toBeCloseTo(a.from, 6)
+    }
+    // …and then the WHOLE span plays over what is left, which is what makes
+    // the fall faster rather than the same fall spread thinner.
+    expect(swingAt(a, hold + 1).p, 'the stroke never starts').toBeGreaterThan(a.from)
+    expect(swingAt(a, a.ticks).p, 'the stroke never finishes').toBeCloseTo(a.from + a.span, 6)
+    const mid = swingAt(a, Math.round((hold + a.ticks) / 2)).p
+    expect(mid, 'the halfway frame is not halfway through the span')
+      .toBeCloseTo(a.from + a.span / 2, 2)
+  })
+
+  it('walks t/ticks exactly for a strike that declares no wind-up', () => {
+    const a = STRIKE_RIPOSTE
+    expect(a.hold, 'the riposte opens on the guard — there is nothing to raise').toBeUndefined()
+    for (let t = 0; t <= a.ticks; t++) {
+      expect(swingAt(a, t).p).toBeCloseTo(a.from + a.span * (t / a.ticks), 6)
+    }
+  })
+
+  /**
    * ── THE EDGE LEADS EVERY CUT ─────────────────────────────────────────────
    *
    * The requirement this whole pass was for: the BIT is what hits, facing
@@ -423,6 +460,45 @@ describe('the charge', () => {
     expect(vLen(vSub(top.pos, frame.pos))).toBeLessThan(1e-6)
   })
 
+  /**
+   * ── IT RISES BEFORE IT CROSSES (ADR 0092) ──────────────────────────────
+   *
+   * The cock is over the LEFT shoulder and the carry hangs on the right, so
+   * the raise has to cross the body — the question is at what height. Blended
+   * in one go it crossed at the wrong one: `palmBlend` walks the direction
+   * from the arm root, and the short way from "straight down" to "up and
+   * left" goes through "left", so the head held knee height (y −0.42) all the
+   * way across the front of the legs and only then went up. Reported as the
+   * arm raising in the wrong direction, and it also cost the drawn hand
+   * 0.14 m off the haft mid-raise (`axe-swing-pose`, now 0.063).
+   *
+   * The property that fixes it is one line: by the time the head reaches the
+   * centreline it is already above the shoulder. Stated on the HEAD rather
+   * than the fist because the head is the part that would be sweeping through
+   * someone's knees, and it is 0.57 m from the hand.
+   */
+  it('raises the axe before it crosses the body', () => {
+    const headOf = (c: number): V3 => {
+      const p = chargeRestPose(c)
+      return vAdd(p.pos, qRotate(p.rot, HEAD_POINT))
+    }
+    let crossed = false
+    for (let i = 0; i <= 40; i++) {
+      const h = headOf(i / 40)
+      if (h[0]! > 0.1) continue // still outboard on the carrying side
+      crossed = true
+      expect(h[1]!, `charge ${(i / 40).toFixed(3)}: the head is crossing the body low`)
+        .toBeGreaterThan(SHOULDER[1]!)
+    }
+    expect(crossed, 'the raise never crosses at all').toBe(true)
+    // …and it goes UP before it goes across: at the halfway point the fist is
+    // at shoulder height and still on its own side of the body.
+    const half = chargeRestPose(0.5)
+    const palm = vAdd(half.pos, qRotate(half.rot, GRIP))
+    expect(palm[1]!, 'halfway up, the fist has not left the hip').toBeGreaterThan(SHOULDER[1]!)
+    expect(palm[0]!, 'halfway up, the fist has already crossed').toBeGreaterThan(0)
+  })
+
   it('the overhead opens a throw away from the cocked still', () => {
     // Not ON it: the still is the wind-up clip's frame and the fall is another
     // clip's, and the four-tick blend between them around the shoulder IS the
@@ -528,6 +604,103 @@ describe('the input grammar', () => {
     expect(wc.push, 'the overhead asks for a step-in').toBeDefined()
     expect(-wc.push![2]!, 'forward').toBeGreaterThan(1)
     expect(driveCtx(world, axe, { eye, fwd, wielder }).push, 'and only on the release tick').toBeUndefined()
+  })
+
+  /**
+   * ── THE STRIKE IS THE FASTEST PART OF THE STRIKE (ADR 0092) ────────────
+   *
+   * Driven through the sim rather than read off `strikePose`, because the
+   * thing this is about lives in the BLEND: the wind-up is the pin walking
+   * from the carry up to the stroke's opening frame, and `strikePose` alone
+   * cannot see it.
+   *
+   * The failure it pins is not a crash and not a miss — it is a read. The
+   * shipped quick cut flung the head 1.72 m in seven ticks (32.3 m/s) to
+   * open a cut that then fell at 5.0, so the fastest thing on screen was
+   * the RISE. On a single-bitted axe the rise is the stroke that leads with
+   * the poll (`MELEE_ROLL`), and a player reported exactly what that adds
+   * up to: the axe attacks with the back of its head.
+   *
+   * Two properties, both of which the report is about:
+   *   · the live window's peak is not slower than the wind-up's, by much
+   *   · and the wind-up does not lead with the poll while it is fast
+   */
+  const headTrace = async (
+    hold: number,
+  ): Promise<{ t: number; head: V3; bit: V3; swinging: boolean }[]> => {
+    const { world, axe, wielder } = await armed()
+    const ent = world.entities.get(axe)!
+    const rec = bodyOf(world, axe)
+    const out: { t: number; head: V3; bit: V3; swinging: boolean }[] = []
+    for (let t = 0; t < hold + 70; t++) {
+      drive(world, axe, { eye, fwd, wielder, use: t < hold })
+      const rot = rec.currRot as unknown as Q4
+      const pos = rec.currPos as unknown as V3
+      out.push({
+        t,
+        head: vAdd(pos, qRotate(rot, HEAD_POINT)),
+        bit: qRotate(rot, EDGE.edgeNormal),
+        swinging: (ent.animFlags & MeleeFlags.SWING) !== 0,
+      })
+    }
+    return out
+  }
+
+  /** Peak head speed, and how squarely the bit faced its own travel, over the
+   *  ticks of a driven swing between `from` and `to` of its own clock. */
+  const phase = (
+    rows: { head: V3; bit: V3; swinging: boolean }[],
+    from: number,
+    to: number,
+  ): { peak: number; lead: number } => {
+    const swing = rows.map((r, i) => ({ ...r, prev: rows[i - 1] })).filter((r) => r.swinging && r.prev)
+    let peak = 0
+    let num = 0
+    let den = 0
+    swing.slice(from, to + 1).forEach((r) => {
+      const d = vSub(r.head, r.prev!.head)
+      const l = vLen(d)
+      if (l < 1e-5) return
+      peak = Math.max(peak, l * 60)
+      // Weighted BY SPEED, which is what an eye does: a tick where the head
+      // has barely moved cannot read as anything, poll-first or otherwise.
+      num += ((r.bit[0]! * d[0]! + r.bit[1]! * d[1]! + r.bit[2]! * d[2]!) / l) * l
+      den += l
+    })
+    return { peak, lead: den > 0 ? num / den : 0 }
+  }
+
+  it('swings faster than it winds up, and winds up edge-on, on the quick cut', async () => {
+    const rows = await headTrace(1)
+    const wind = phase(rows, 0, STRIKE_QUICK.hold!)
+    const live = phase(rows, STRIKE_QUICK.hitFrom, STRIKE_QUICK.hitTo)
+    expect(wind.peak, 'the wind-up should be a raise, not a throw').toBeLessThan(18)
+    expect(live.peak, 'the cut should be a cut').toBeGreaterThan(11)
+    // Not "strictly faster": the raise covers 1.94 m against the cut's 0.97,
+    // so an axe that never out-paced its own wind-up would need a wind-up
+    // twice as long as the blow — half a second for a TAP. What has to be
+    // true is that they are the same order, which was the whole complaint.
+    expect(wind.peak / live.peak, 'the wind-up is outrunning the strike again').toBeLessThan(1.5)
+    expect(live.lead, 'the cut leads with the edge').toBeGreaterThan(EDGE_GATE)
+    // Speed-weighted, and the bar is where the wrist stops being free rather
+    // than at zero: `windRoll` −1.00 measures −0.22 here against −0.71 with
+    // no wrist at all, and the rolls that reach zero pin a quarter of the
+    // swing's frames at the rig's grip cone (`STRIKE_QUICK.windRoll`).
+    expect(
+      wind.lead,
+      'the raise is ploughing the poll through the air — see STRIKE_QUICK.windRoll',
+    ).toBeGreaterThan(-0.35)
+  })
+
+  it('the overhead is thrown slower than it falls', async () => {
+    // The one that has always been right, kept honest: it opens from the
+    // cocked still, so its `blendIn` covers 0.9 m rather than 1.9, and the
+    // fall out of it is the fastest thing the weapon does.
+    const rows = await headTrace(40)
+    const wind = phase(rows, 0, STRIKE_HEAVY.hold!)
+    const live = phase(rows, STRIKE_HEAVY.hitFrom, STRIKE_HEAVY.hitTo)
+    expect(live.peak, 'the killing blow is not the fast one').toBeGreaterThan(wind.peak)
+    expect(live.lead).toBeGreaterThan(EDGE_GATE)
   })
 
   it('a hold that changes its mind below the commit point is the quick cut', async () => {

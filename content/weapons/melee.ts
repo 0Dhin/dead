@@ -418,6 +418,32 @@ export interface Strike extends MeleeSeg {
   hitFrom: number
   hitTo: number
   /**
+   * THE WIND-UP'S OWN TICKS — how long the strike waits on its opening frame
+   * before the clip starts to walk (ADR 0092).
+   *
+   * Without it a strike has exactly one clock, and `blendIn` — the walk from
+   * wherever the weapon was up to the opening frame — has to run INSIDE it.
+   * That is fine when the two poses are close (the overhead's throw out of a
+   * cock is 0.3 m) and it is a trap when they are not: the quick cut's carry
+   * is 1.72 m of head travel from its opening, so a seven-tick blend flung
+   * the head at 32 m/s to open a cut that then fell at 5 — a wind-up six
+   * times faster than the strike it was winding up for. The eye reads the
+   * fastest thing on screen as the blow, and on a one-bitted axe the rising
+   * motion is the one that leads with the POLL (`MELEE_ROLL`), so the attack
+   * read as a backhand slap with the hammer.
+   *
+   * A hold splits the clock: the wind-up gets `blendIn` ticks to cover its
+   * own distance and the clip gets the rest to cover the stroke, so the
+   * strike can be made the faster of the two — which is the whole of what
+   * makes a swing read as a swing. Held ticks are still the attack (the
+   * SWING flag is up, the body is committed, the yaw is drawing), they are
+   * just not the CUT: `hitFrom` must sit past the hold.
+   *
+   * Omitted = the old single clock, exactly, so a strike that does not
+   * declare one is byte-identical.
+   */
+  hold?: number
+  /**
    * Where the pin is pulled before the clip's own acceleration, in the yaw
    * frame — the anticipation, on a hump that opens and closes at zero.
    *
@@ -450,6 +476,28 @@ export interface Strike extends MeleeSeg {
    * the grip sits on the haft axis, so the hand does not move.
    */
   leadRoll?: number
+  /**
+   * THE WIND-UP'S OWN ROLL — the wrist that carries the axe EDGE-ON while it
+   * is being raised, released into the cut (ADR 0092).
+   *
+   * One bit means one roll, and one roll means the rise leads with the poll
+   * (`MELEE_ROLL` — that trade is deliberate and it is the right half to
+   * keep). What it does not have to mean is that the poll leads it FLAT: a
+   * hand raising a hatchet turns the head so the blade slices up through the
+   * air, plane-first, neither face ploughing. That is a roll about the haft,
+   * which is the one axis that cannot move the head — free, and the reason
+   * the geometry is stated in this frame at all.
+   *
+   * Measured over the quick cut's raise, at the roll the cut needs: bit·
+   * travel −0.80, i.e. the hammer face into the wind for fourteen ticks,
+   * which is what "it attacks with the back of the axe" was reporting.
+   *
+   * Held through the `hold` and unwound over the ticks between it and
+   * `hitFrom`, so the release IS the wrist snapping the bit into the fall —
+   * the thing a chop actually does — and nothing of it survives into the
+   * live window, where `MELEE_ROLL` is the only authority on which face cuts.
+   */
+  windRoll?: number
   /** Ticks the pin takes to reach this arc from wherever the weapon was, and to
    *  settle back on the rest pose when it ends. The opener starts on the carry
    *  (almost no gap); the attack from the block starts on the guard still. */
@@ -622,11 +670,14 @@ export function sweepEdge(
 /**
  * Where the swing is at tick `t`: which clip, and how far through it.
  *
- * Past the attack's own length this is the recovery, which is the splice the
- * two-part shape exists for.
+ * The `hold` is the wind-up's own ticks (see `Strike.hold`): the clip stands
+ * on its opening frame while the pin walks up to it, and the whole span then
+ * plays over what is left. Without one this is `t / ticks` exactly.
  */
 export function swingAt(a: Strike, t: number): { clip: Clip; p: number } {
-  const p = a.from + a.span * Math.min(1, Math.max(0, t / a.ticks))
+  const hold = a.hold ?? 0
+  const run = Math.max(1, a.ticks - hold)
+  const p = a.from + a.span * Math.min(1, Math.max(0, (t - hold) / run))
   // Wrapped only where it has to be — a span that ENDS on the clip's last frame
   // is p 1, and `p - floor(p)` sends that to 0, i.e. the pin would snap back to
   // the clip's first frame on the final tick.

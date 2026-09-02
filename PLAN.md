@@ -415,12 +415,17 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       mid-stroke overlay that does not meet the stills is visible as a flail.
       One-click "loop this strike" on `[`/`]`. Do not add a second overlay.
       → [docs/studio.md](docs/studio.md) "What would actually make swings cleaner"
-- [ ] **Watch the axe again** ([ADR 0090](docs/decisions/0090-the-arm-goes-where-the-actor-s-went.md))
-      — the first look retired the authored arcs; the mocap-sourced cocked
-      still, throw, overhead and riposte are measured and unwatched.
+- [ ] **Watch the axe again** ([ADR 0092](docs/decisions/0092-a-wind-up-that-outruns-its-own-blow.md))
+      — the second look found the wind-up outrunning the blow (6.4×,
+      poll-first) and the charge raising across the knees; both are retimed
+      and re-routed, and NEITHER has been seen. So has the overhead, which
+      was retimed on the same argument and is now 14 ticks rather than 18.
       `/studio/anim/?scenario=axe%20swing`, then play. The knobs a feel pass
-      will reach for: `MELEE_COCKED.from` (which wind-up frame the hold rises
-      to), `MELEE_HEAVY`/`MELEE_RIPOSTE` spans and `STRIKE_*.ticks` (speed),
+      will reach for: `STRIKE_*.hold` and `.ticks` (how much of an attack is
+      wind-up and how fast the blow is), `STRIKE_QUICK.windRoll` (a slider on
+      the Pose board — how edge-on the raise is, and the wrist is what it
+      costs), `CHARGE_VIA` (where the raise turns into a cock),
+      `MELEE_COCKED.from`, `MELEE_HEAVY`/`MELEE_RIPOSTE` spans,
       `STRIKE_RIPOSTE.offset` / `leadRoll`, `STRIKE_*.stop`, `CHARGE_COMMIT`,
       the aim's 20° / 0.25 m bounds, `GUARD_BLOCK`.
 - [ ] **Watch the wall run** ([ADR 0091](docs/decisions/0091-a-move-that-keeps-the-bob-keeps-the-ground-gait.md))
@@ -434,8 +439,10 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [ ] **The elbow should follow the hand's roll.** The weapon rides the
       CLIP's forearm; the drawn one is placed by IK and its twist is the
       solver's, so the wrist conform pays the difference and hits its cone
-      (138°) on the cocked still and the heavy's worst frames, and mid-raise
-      the hand leaves the haft by 0.14 m for five ticks. ADR 0090 worked
+      (138°) on the cocked still and the heavy's worst frames. The mid-raise
+      gap ADR 0090 named here is down from 0.14 m to 0.063 (ADR 0092 routed
+      the raise up before it crosses), so what is left is the twist alone.
+      ADR 0090 worked
       around it three times (a reach floor, the clamps yielding, a rigid
       carry of the orientation through blends); the fix is a swivel derived
       per frame from the requested hand rotation in the lead-arm pass, gated

@@ -6,6 +6,41 @@ describes the three-attack chain it replaced.*
 
 ---
 
+## AMENDMENT, 2026-09-02 — a wind-up that outruns its own blow
+
+Watched, and the report came back in two halves: the quick cut *attacks with
+the back of the axe head*, and the charge *raises the arm in the wrong
+direction*.
+
+Neither is what it sounds like, and
+[ADR 0092](decisions/0092-a-wind-up-that-outruns-its-own-blow.md) has the
+measurements. The first is not the edge gate failing — every live tick of
+the cut scored 0.93–0.97 and every hit was recorded as a cut. It was the
+WIND-UP: `blendIn` ran inside the strike's own ticks, so seven of them had
+to carry the head 1.72 m from a head-down carry to a high opening, at
+32.3 m/s, against a cut that then fell at 5.0. The fastest, biggest motion
+in the attack was the raise, and a rising stroke on a single-bitted axe
+leads with the poll by construction (`MELEE_ROLL`). The second is
+`palmBlend` walking the palm's direction from the arm root: the short way
+from "straight down" to "up and left" goes through *left*, so the head held
+knee height (y −0.42) while it swept across the front of the wielder's own
+legs, and the fist did not leave the hip until the hold was 40% in.
+
+What stands now: `Strike.hold` gives a wind-up its own ticks (the stroke
+plays over what is left, so the raise and the blow can be tuned against each
+other rather than against one budget); `Strike.windRoll` carries the bit
+edge-on up through the raise and unwinds it into the fall; `swingYaw` ramps
+from the end of the hold and no longer unwinds inside the strike (`blendOut`
+owns the return); the charge rises through the quick cut's own opening frame
+before it crosses to the cock; and the body gathers into a wind-up on the
+same curve instead of snapping to the top of the arc in three ticks. The
+quick cut's wind-up:strike speed ratio is 6.4× → 1.2×, and the drawn hand's
+worst mid-raise gap — 0.14 m, named under "Still open" and by ADR 0090 — is
+0.063.
+
+Still open, and named again there: the ELBOW. `WieldSpec.leadSwivel` exists
+and nothing sets it.
+
 ## AMENDMENT, 2026-09-01 (later) — the arm goes where the actor's went
 
 The authored arcs below lasted one look: the cocked key put the fist behind
@@ -412,6 +447,15 @@ moved that far. Sweep the roll at the lift AND cock you mean to ship.
   the target measures 0.976, so it is reaching and only just. The lever is the
   lead arm's own solve, not anything the weapon can ask for.
   `axe-swing-pose.test.ts` pins it separately so it cannot quietly get worse.
+
+  **HALF GONE (ADR 0092).** The numbers above are the authored cock's; the
+  mocap one (ADR 0090) brought them down and routing the RAISE up before it
+  crosses brought them down again. Measured on the same scenario: the hold's
+  worst hand-off-haft is 0.141 → **0.063 m** and its wrist mean 93° → 80°,
+  and the charged stroke out of it is 0.057 m at 95° with 7% of its frames at
+  the cone against 11%. What is left of this entry is the LEVER, unchanged:
+  the last of it belongs to the lead arm's own solve — an elbow that follows
+  the hand's roll — and no roll or reach the weapon can ask for buys it.
 
 - ~~**`SWING_ACROSS` and the charge's lift are the same turn about the same axis
   and are still applied at two different points.**~~ GONE (ADR 0089): the
