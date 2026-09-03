@@ -263,6 +263,19 @@ export interface HelpContext {
   driving: boolean
   /** A hitched trailer is attached (only meaningful while `driving`). */
   hitched: boolean
+  /**
+   * WHICH thing is being driven — its registry def name, or `null` when not
+   * driving.
+   *
+   * Here because "driving" stopped being one verb the day a second kind of
+   * vehicle shipped. A wheelchair has no throttle, no steering, no lights and
+   * no horn (ADR 0095), so the world's driving hint was four-sevenths wrong
+   * for it — and a world cannot tell which vehicle it is in from `driving`
+   * alone. A def name rather than a category flag: the framework holds no
+   * vocabulary of vehicle KINDS, and content already keys everything else off
+   * its own def names.
+   */
+  drivingDef: string | null
   /** Hanging or mantling a ledge. */
   hanging: boolean
   /** A weapon is wielded (aim/fire prompts apply). */

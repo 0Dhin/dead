@@ -16,6 +16,23 @@ import { defaultHelpText, type HelpContext } from '@schizo/client'
  */
 export const worldHelp = (ctx: HelpContext): string => {
   const g = ctx.glyph
+  // A WHEELCHAIR is driven with hands, not pedals, so almost none of the car
+  // line below is true of it: there is no throttle, no steering rack, no
+  // lights and no horn (ADR 0095). Keyed off the def name the app now hands
+  // over, because "driving" stopped being one verb the day a second kind of
+  // vehicle shipped.
+  if (ctx.driving && ctx.drivingDef === 'wheelchair') {
+    return [
+      `${g('throttle')}/${g('brake')} push`,
+      `${g('steerLeft')}/${g('steerRight')} turn`,
+      `${g('pushLeft')}/${g('pushRight')} one rim`,
+      `${g('handbrake')} hop / hold to grab`,
+      `${g('boost')} heave`,
+      `${g('lean')} wheelie`,
+      `${g('flipUpright')} right it`,
+      `${g('exitVehicle')} out`,
+    ].join(' · ')
+  }
   if (ctx.driving) {
     return [
       `${g('throttle')}/${g('brake')} drive`,

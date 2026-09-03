@@ -1602,6 +1602,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         fresh +
         helpText({
           driving: drivingId !== null && !bodyDoubleRide(), // a ragdoll ride is not driving
+          drivingDef: drivingId !== null ? (world.entities.get(drivingId)?.defName ?? null) : null,
           hitched: hitchJointId !== null,
           hanging: pawnHanging,
           wielding: pawnWielding,

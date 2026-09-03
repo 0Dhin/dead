@@ -23,6 +23,7 @@ import rock_view from '../content/scenery/rock/view'
 import trailer_view from '../content/vehicles/trailer/view'
 import tree_view from '../content/scenery/tree/view'
 import truck_view from '../content/vehicles/truck/view'
+import wheelchair_view from '../content/vehicles/wheelchair/view'
 import zombie_view from '../content/creatures/zombie/view'
 import tinyzombie_view from '../content/creatures/tinyzombie/view'
 import tankzombie_view from '../content/creatures/tankzombie/view'
@@ -42,6 +43,7 @@ export const views: Views = {
   trailer: trailer_view,
   tree: tree_view,
   truck: truck_view,
+  wheelchair: wheelchair_view,
   zombie: zombie_view,
   'zombie-tiny': tinyzombie_view,
   'zombie-tank': tankzombie_view,

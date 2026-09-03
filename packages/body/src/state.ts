@@ -156,6 +156,14 @@ export interface PlayerState {
   prevSlot: number
   justSeated: boolean
   wasRiding: boolean
+  /**
+   * Ticks this pawn has spent in a NO-SEATBELT seat that has gone over (see
+   * `SeatDef.ejectImpulse`). A beat rather than an instant, so a bounce, a
+   * kerb drop or the far side of a wheelie cannot dump a rider who was about
+   * to be fine — and cleared the moment the seat comes back up, so only a
+   * seat that STAYS over spends it.
+   */
+  seatOverTicks: number
   flying: boolean
   /**
    * MAY this pawn fly right now? (ADR 0076.)
@@ -290,6 +298,7 @@ export const state = (
   prevSlot: 0,
   justSeated: false,
   wasRiding: false,
+  seatOverTicks: 0,
   flying: false,
   leapt: false,
   jumpWind: 0,

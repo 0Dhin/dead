@@ -414,6 +414,22 @@ export interface SeatDef {
   /** Render hint: don't draw the rider's rig while seated here (ragdolls). */
   hideRider?: boolean
   /**
+   * Impulse (N·s) that THROWS THE RIDER OUT of this seat — a seat with no
+   * seatbelt, which is most of them once anything can reach the occupant.
+   *
+   * Omit and nothing ejects: a hit lands, the rider takes it, and the seat
+   * keeps them. That is right for a closed cab and wrong for an open chair,
+   * and the engine cannot tell the two apart — a truck's driver is behind a
+   * door and a wheelchair's rider is out in the weather, and the only thing
+   * that knows which is the def that drew them.
+   *
+   * Sized like the pawn's own `STAGGER_IMPULSE` shelf, in the same units: a
+   * shove-class hit, not a bullet-class one. What happens on the crossing is
+   * the body's business (@schizo/body tumbles the doll out); this is the seat
+   * declaring how much it takes.
+   */
+  ejectImpulse?: number
+  /**
    * The hub despawns this entity right after this seat is vacated —
    * transient mounts like ragdolls. (Server-side, ordered; a held entity's
    * script must NOT self-despawn: script ops don't replicate off-holder.)

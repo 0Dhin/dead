@@ -45,7 +45,7 @@ const runFracFor = (speed: number, sp: Anchors = ZOMBIE_SPEEDS.zombie): number =
  *  added to the contract then fails HERE, once, instead of at every call. */
 const ctx = (o: Partial<PoseClipCtx> = {}): PoseClipCtx => ({
   phase: 1.0, idleT: 0, runFrac: 0, speed: 1.0, crouch: 0, stagger: 0, wield: 0,
-  reload: 0, reloadT: 99, swing: 0, swingT: 99, melee: 0, stance: 0, groundDist: 1, mode: 'ground', vy: 0, accel: 0, accelY: 0, landT: 99, landSev: 0, id: 3,
+  reload: 0, reloadT: 99, swing: 0, swingT: 99, melee: 0, stance: 0, groundDist: 1, mode: 'ground', vy: 0, accel: 0, accelY: 0, landT: 99, landSev: 0, id: 3, posture: null, turn: 0,
   ...o,
 })
 

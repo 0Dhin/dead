@@ -83,6 +83,34 @@ export const withRiseIntent = <S extends { input(t: number): { move: [number, nu
   },
 })
 
+/**
+ * THE BENCH — a fixed block with one seat, and nothing else.
+ *
+ * The seat contract belongs to the body package, not to any vehicle: a body
+ * that ragdolls must let go of whatever it was riding, and the truck and the
+ * wheelchair are only the two things in one game that happen to have seats.
+ * `ejectImpulse` is set so the same fixture covers the hit shelf.
+ */
+export const bench = defineEntity({
+  parts: {
+    slab: { geometry: box(1.2, 0.5, 1.2), pos: [0, 0.25, 0], fixed: true, color: 0x6a6f75 },
+  },
+  seats: {
+    rider: { part: 'slab', mount: [0, 0.6, 0], exit: [1.4, 0.7, 0], riderHalf: 0.875, drives: true, ejectImpulse: 65 },
+  },
+})
+
+/** …and its twin with no eject shelf at all — a closed cab, which must keep
+ *  its rider through any hit short of death. */
+export const cab = defineEntity({
+  parts: {
+    slab: { geometry: box(1.2, 0.5, 1.2), pos: [0, 0.25, 0], fixed: true, color: 0x6a6f75 },
+  },
+  seats: {
+    rider: { part: 'slab', mount: [0, 0.6, 0], exit: [1.4, 0.7, 0], riderHalf: 0.875, drives: true },
+  },
+})
+
 export const entities: Record<string, EntityDef> = {
   // The fixtures pin the FULL pawn (wield + gear), so gear.test etc. keep the
   // weapon machinery covered even though it's now opt-in.
@@ -90,6 +118,8 @@ export const entities: Record<string, EntityDef> = {
   ground,
   crate,
   platform,
+  bench,
+  cab,
   ...gear,
   deagle,
   rifle,

@@ -31,7 +31,7 @@ const ctx = (o: Partial<PoseClipCtx> = {}): PoseClipCtx => ({
   // about movement pass their own speed.
   phase: 1.0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, stagger: 0, wield: 0, groundDist: 1, mode: 'ground', vy: 0, accel: 0, accelY: 0,
   reload: 0, reloadT: 99, swing: 0, swingT: 99, melee: 0, stance: 0,
-  landT: 99, landSev: 0, id: 3, ...o,
+  landT: 99, landSev: 0, id: 3, posture: null, turn: 0, ...o,
 })
 
 const kneeAt = (landT: number, landSev = 1): number => {

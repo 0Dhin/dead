@@ -535,7 +535,7 @@ export interface Ctx {
    * world transform of that seat mount — how a pawn script rides along with
    * whatever its player is driving.
    */
-  ownerSeat(): { pos: V3; rot: Q4; vel: V3; hideRider: boolean; posture: SeatPosture } | null
+  ownerSeat(): { pos: V3; rot: Q4; vel: V3; hideRider: boolean; posture: SeatPosture; eject: number | null } | null
 
   /**
    * Spawn/despawn from a script. A NEUTRAL script spawns deterministically

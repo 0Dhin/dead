@@ -1805,7 +1805,7 @@ export class SimWorld {
    *  ignores it; the rig picks a sitting pose from it. Public face of
    *  ownerSeatRecOf, WITHOUT the mount's BodyRec — `ctx.ownerSeat` rides
    *  this, and the sandbox never hands scripts raw body records. */
-  ownerSeatOf(ent: EntityInst): { pos: V3; rot: Q4; vel: V3; hideRider: boolean; posture: SeatPosture } | null {
+  ownerSeatOf(ent: EntityInst): { pos: V3; rot: Q4; vel: V3; hideRider: boolean; posture: SeatPosture; eject: number | null } | null {
     const s = this.ownerSeatRecOf(ent)
     if (!s) return null
     const { rec: _rec, ...pub } = s
@@ -1979,7 +1979,7 @@ export class SimWorld {
 
   private ownerSeatRecOf(
     ent: EntityInst,
-  ): { pos: V3; rot: Q4; vel: V3; hideRider: boolean; posture: SeatPosture; rec: BodyRec } | null {
+  ): { pos: V3; rot: Q4; vel: V3; hideRider: boolean; posture: SeatPosture; eject: number | null; rec: BodyRec } | null {
     const at = this.seatIndex.get(ent.owner)
     if (at === undefined || at.ent.id === ent.id) return null
     const other = at.ent
@@ -2008,6 +2008,7 @@ export class SimWorld {
       vel: [lv.x, lv.y, lv.z],
       hideRider: seat.hideRider === true,
       posture: seat.posture ?? 'chair',
+      eject: seat.ejectImpulse ?? null,
       rec,
     }
   }

@@ -150,8 +150,15 @@ export const LAYOUT: readonly Placement[] = [
   // --- THE RIDE ------------------------------------------------------------
   // The pickup and its car-hauler, east of the plaza, nose pointed at the
   // warehouse — ready to drive (E takes the wheel, H hitches the trailer).
+  // The wheelchair is parked at the foot of the platform instead of out here,
+  // because it is the one vehicle you meet on foot: it does 2.6 m/s and the
+  // walk out to the truck would be most of a minute of it.
   { def: 'truck', pos: [10, 0.7, -8] },
   { def: 'trailer', pos: [10, 0.5, -2] },
+  // …and the chair, beside the platform under the spawn circle: close enough
+  // to be the first thing a player tries, west of the deck so it is not under
+  // the staged guns. Unrotated, so its nose (−Z) faces the open plaza.
+  { def: 'wheelchair', pos: [-223.25, 28, 5.4], note: 'the chair — E to sit; nose at the plaza like the truck' },
 ]
 
 /**

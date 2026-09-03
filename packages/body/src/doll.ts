@@ -388,7 +388,7 @@ function layoutDoll(ctx: Ctx, pos: V3, rot: Q4, vel: V3, layout: [string, V3][])
  * a parked silent doll returns before this and keeps sleeping.
  */
 function deriveUpright(
-  ctx: Ctx, staggering: boolean, legsSolid: boolean, layout: [string, V3][],
+  ctx: Ctx, staggering: boolean, legsSolid: boolean, layout: [string, V3][], seated = false,
 ): void {
   ctx.part('pelvis').setLockedMotion(true, true)
   for (const [name] of layout) {
@@ -400,7 +400,29 @@ function deriveUpright(
             : 0
     ctx.part(name).setCollisionGroups(DOLL_GROUP, f)
   }
-  ctx.part('body').setCollisionGroups(PAWN_GROUP, PAWN_FILTER)
+  // A SEATED capsule is a pinned ANCHOR, not a body in the world, and it must
+  // be ghosted outright — membership kept so it is still found, filter zeroed
+  // so nothing touches it. The boarding flow already ghosts the whole entity to
+  // a sensor for exactly this reason ("so a solid pawn can't fight the cabin");
+  // this line used to put the capsule straight back on PAWN_FILTER every tick,
+  // one call later, and that undid it.
+  //
+  // What that cost, measured on the wheelchair: a rider's capsule is 1.75 m
+  // tall pinned at a hip 0.56 m off the ground, so a THIRD of it is inside the
+  // floor. The solver ejected it a fraction of that penetration every tick —
+  // the rider floated 10 cm above the seat, and whenever the ejection varied
+  // the whole body POPPED (measured: a 7 cm drop and recovery inside a single
+  // tick, while the chair itself moved 0.2 mm). Ghosted, the rider sits exactly
+  // on the pin, every tick, to four decimal places.
+  //
+  // It never showed on the truck because a cab seat is 0.98 m up: the capsule
+  // clears the floor there and the ejection is zero, which is also why the
+  // wheelchair's seat mount had to be measured 10 cm off its geometry to
+  // compensate (ADR 0095) — that whole correction was this bug.
+  //
+  // Zombies still reach a seated rider: they pick their target by proximity,
+  // not by a group-filtered ray. Checked end to end (`seat-crash.test.ts`).
+  ctx.part('body').setCollisionGroups(PAWN_GROUP, seated ? 0 : PAWN_FILTER)
   setSoleGrip(ctx, SOLE_GRIP)
 }
 
@@ -811,7 +833,7 @@ export function driveDoll(ctx: Ctx, st: PlayerState, crouch: number, arms?: ArmS
   if (seat !== null) {
     d.stagger = 0
     d.staggerMax = 0
-    deriveUpright(ctx, false, false, layout)
+    deriveUpright(ctx, false, false, layout, true)
     applyPose(ctx, REST, tone, { wobble: t.DOLL_WOBBLE, gainScale: t.DOLL_MUSCLE_SCALE })
     ctx.setTone(packTones(tone))
     return
@@ -1251,6 +1273,28 @@ export function dollCrash(ctx: Ctx, st: PlayerState, opts?: { deadTicks?: number
   st.drawLockUntil = ctx.tick + st.t.RAGDOLL_COOLDOWN_TICKS
   st.ragdollCooldown = st.t.RAGDOLL_COOLDOWN_TICKS
   st.prevVel = null
+  // --- AND IT LETS GO OF THE SEAT.
+  //
+  // A tumbling body cannot also be riding a mount, and until this line it
+  // tried to be both: `driveDoll`'s mode-1 branch and `pawn.ts`'s both return
+  // long before the seat pin runs, so a rider that ragdolled simply stopped
+  // being pinned — while the vehicle drove on and the seat stayed marked
+  // occupied. Measured on both vehicles: a player killed at speed left their
+  // corpse 11.7 m behind the truck and 6.5 m behind the wheelchair, still
+  // holding the seat nobody else could take, and then RESPAWNED back into it.
+  //
+  // The wheelchair is what surfaced it — a truck driver sits behind a door and
+  // is hard for a zombie to reach at all — but the bug was never the
+  // wheelchair's, which is why the fix is here, on the one edge where a body
+  // becomes a ragdoll, rather than in a vehicle script.
+  //
+  // Fired ONCE, on this edge, because that is what an edge is for: the
+  // per-tick spelling would re-request across the whole round trip a hub
+  // takes to answer. A `hideRider` seat is exempt and must be — that seat is
+  // a mount the body IS (the pre-0027 ragdoll swap), not a chair it sits in,
+  // and unseating from it is the mount's own business.
+  const riding = ctx.ownerSeat()
+  if (riding !== null && !riding.hideRider) ctx.unseat()
 }
 
 /** One RAGDOLL tick: derive the regime, follow the pelvis, run the behavior
