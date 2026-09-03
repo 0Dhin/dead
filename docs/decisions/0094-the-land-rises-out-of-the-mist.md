@@ -51,6 +51,13 @@ from an icosahedron, both seeded, both replacing the def's prims. The pools
 now let a hidden FIXED prim's zero write land — they skipped fixed bodies
 before the write, and every tree stood inside its own collider.
 
+**A grown skin is authored in its ROOT PART's frame**, not the entity's, and
+the def owns the numbers both halves need. A skin binds to the root part's
+body, so a tree grown from its own base floated by half a trunk; the view
+lowers each mesh by the offset the def exports. A view importing its own
+folder's `entity.ts` is the direction S1 allows, and it is what keeps a
+drawn crown and its collider from drifting.
+
 **What grows where is one map.** `landAt` gives four fields over the
 height grid — forest, moist, bare, bloom — and the scatter (sim), the
 ground's colour and the grass (view) all read the same bytes, the view

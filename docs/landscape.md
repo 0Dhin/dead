@@ -107,6 +107,15 @@ Nothing about the mist moved.
   fixed bodies before the hidden write, so the trunk and crown spheres stood
   inside every grown tree. The skip now lets a pending hide and a restore
   through — the only two writes a fixed body ever needs after its first.
+- **The trees floated.** A model skin is bound to the def's ROOT PART, and a
+  trunk collider's body sits at the trunk's CENTRE — half a trunk up. A tree
+  grown from its own base at y = 0 therefore hung 2.6 m in the air (2.9 for
+  a pine), which shipped and was spotted from a frame. A `make` authors in
+  the root part's frame, so both meshes are lowered by `treeRootY`, and the
+  unit shapes moved into `entity.ts` for the view to import — a view may
+  read its own folder's sim file; only the reverse is forbidden. Pinned by
+  `site/test/scenery-models.test.ts`, which measures where the drawn base
+  lands relative to the entity's origin.
 
 ## 4. What makes it read as BotW, held to
 

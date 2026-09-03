@@ -90,6 +90,20 @@ export class MeshBake {
   }
 }
 
+/**
+ * Sit a geometry ON the ground: translate it so its lowest vertex is `sink`
+ * metres below y = 0. A generated shape does not know where its own base
+ * ended up — a cragged stone's flat bottom lands wherever the noise put it —
+ * and a skin is only planted if its base is.
+ */
+export function bed(geo: THREE.BufferGeometry, sink = 0): THREE.BufferGeometry {
+  geo.computeBoundingBox()
+  const min = geo.boundingBox?.min.y ?? 0
+  geo.translate(0, -min - sink, 0)
+  geo.computeBoundingSphere()
+  return geo
+}
+
 /** The stock cel material driven by the baked vertex colours. Built once per
  *  look and shared — the WebGPU backend keys pipelines by shader anyway. */
 const materials = new Map<string, THREE.Material>()

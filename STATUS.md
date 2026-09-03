@@ -35,7 +35,7 @@ on deadaxe.com.
 
 `npm test` — **1,670 passing, 16 skipped** across six suites (engine 145,
 client 337, body 177, server 22, ui 19, site 970). `npm run typecheck` clean.
-`npm run check` clean, CONTENT `f33fd18a34ed2274`. Goldens unmoved: the
+`npm run check` clean, CONTENT `01cc8413f64d9bb1`. Goldens unmoved: the
 stage harness still spawns the flat `ground`, so the terrain never reaches a
 golden scenario.
 

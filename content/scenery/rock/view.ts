@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { ViewDef } from '@schizo/client/def'
-import { MeshBake, linear, noise3, prng, vertexCel } from '../kit.view'
+import { MeshBake, bed, linear, noise3, prng, vertexCel } from '../kit.view'
+import { rockRootY, rockSize } from './entity'
 
 /**
  * A ROCK, CRAGGED (ADR 0094) — the snake's rock, ported: a low icosahedron
@@ -88,7 +89,9 @@ function rockGeometry(seed: number, tint: number): THREE.BufferGeometry {
     const d = 0.8 + rng() * 0.4
     stone(bake, rng, Math.cos(a) * d, 0.05, Math.sin(a) * d, 0.35 + rng() * 0.3, tint)
   }
-  g = bake.geometry()
+  // Bedded flat: the crag decides where a stone's underside ends up, so the
+  // bake is shifted until its lowest vertex is the stone's foot.
+  g = bed(bake.geometry())
   cache.set(key, g)
   return g
 }
@@ -97,14 +100,16 @@ export default {
   model: {
     hideParts: 'all',
     make: (params) => {
-      const size = typeof params.size === 'number' ? params.size : 1
+      const size = rockSize(params)
       const seed = typeof params.seed === 'number' ? params.seed : 1
       const tint = typeof params.tint === 'number' ? params.tint : 0.5
       const mesh = new THREE.Mesh(rockGeometry(seed, tint), vertexCel('rock', { rim: 0.06 }))
       mesh.castShadow = true
       mesh.receiveShadow = true
-      const scene = new THREE.Group()
       mesh.scale.setScalar(size)
+      // Down into the stone collider's frame — the same rule the tree keeps.
+      mesh.position.y = -rockRootY(size)
+      const scene = new THREE.Group()
       scene.add(mesh)
       return { scene }
     },

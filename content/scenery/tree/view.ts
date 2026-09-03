@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { attribute, float, positionLocal, sin, time, vec3 } from 'three/tsl'
 import type { ViewDef } from '@schizo/client/def'
 import { MeshBake, linear, prng, vertexCel } from '../kit.view'
+import { TREE_UNIT, treeKind, treeRootY, treeSize, type TreeKind } from './entity'
 
 /**
  * A TREE, GROWN (ADR 0094) — branches by space colonisation, leaves as
@@ -30,30 +31,47 @@ import { MeshBake, linear, prng, vertexCel } from '../kit.view'
  * Twelve archetypes per kind are grown once and cached; a skin is fresh
  * meshes over shared geometry, scaled by `size`. Leaves take the entity's
  * `tint` through a small set of materials rather than a bake per tree.
+ *
+ * ── Where it stands ──
+ *
+ * The tree is grown from its base at y = 0, and a model skin binds to the
+ * ROOT PART's body — the trunk collider, whose centre is half a trunk up.
+ * So each mesh is lowered by `treeRootY`, or the tree floats (2.6 m for a
+ * round one; that shipped, and was seen). The unit shapes come from
+ * `entity.ts` so the drawn crown and its collider cannot drift.
  */
 
-type Kind = 'round' | 'pine' | 'bush' | 'dead'
+type Kind = TreeKind
 
+/** The GROWTH parameters, render-only — the shape of a tree is
+ *  `TREE_UNIT`'s, and these say how it fills it. */
 interface Shape {
-  /** Height of a unit tree (m at size 1), the trunk's clear run before the crown. */
-  height: number
+  /** The trunk's clear run before branching, as a fraction of unit height. */
   trunk: number
-  /** Crown: ellipsoid centre and radii, or a cone for a pine. */
-  crown: { cy: number; rx: number; ry: number; cone?: boolean }
   attractors: number
   tropism: number
   /** Cards per twig and card radius (unit tree). */
   cards: number
   card: number
   stems: number
+  /** A pine's crown is a cone rather than an ellipsoid. */
+  cone?: boolean
 }
 
 const SHAPES: Record<Kind, Shape> = {
-  round: { height: 7.5, trunk: 0.3, crown: { cy: 0.7, rx: 0.42, ry: 0.33 }, attractors: 230, tropism: 0.12, cards: 5, card: 0.078, stems: 1 },
-  pine: { height: 9.5, trunk: 0.2, crown: { cy: 0.62, rx: 0.3, ry: 0.42, cone: true }, attractors: 260, tropism: 0.3, cards: 5, card: 0.06, stems: 1 },
-  bush: { height: 2.4, trunk: 0.04, crown: { cy: 0.35, rx: 0.5, ry: 0.32 }, attractors: 150, tropism: 0.05, cards: 5, card: 0.1, stems: 3 },
-  dead: { height: 6.5, trunk: 0.34, crown: { cy: 0.66, rx: 0.36, ry: 0.32 }, attractors: 110, tropism: 0.02, cards: 0, card: 0, stems: 1 },
+  round: { trunk: 0.3, attractors: 230, tropism: 0.12, cards: 5, card: 0.078, stems: 1 },
+  pine: { trunk: 0.2, attractors: 260, tropism: 0.3, cards: 5, card: 0.06, stems: 1, cone: true },
+  bush: { trunk: 0.04, attractors: 150, tropism: 0.05, cards: 5, card: 0.1, stems: 3 },
+  dead: { trunk: 0.34, attractors: 110, tropism: 0.02, cards: 0, card: 0, stems: 1 },
 }
+
+/** The crown a kind's attractors fill, from the sim's own unit tree. */
+const crownOf = (kind: Kind): { cy: number; rx: number; ry: number; cone?: boolean } => ({
+  cy: TREE_UNIT[kind].crownY,
+  rx: TREE_UNIT[kind].crownRx,
+  ry: TREE_UNIT[kind].crownRy,
+  cone: SHAPES[kind].cone,
+})
 
 /** Segment length, kill and influence radii (unit tree). */
 const STEP = 0.045
@@ -93,7 +111,7 @@ const cache = new Map<string, Archetype>()
 function grow(kind: Kind, seed: number): Node[] {
   const S = SHAPES[kind]
   const rng = prng(seed * 6271 + 101)
-  const c = S.crown
+  const c = crownOf(kind)
   const inCrown = (x: number, y: number, z: number): boolean => {
     if (c.cone) {
       const t = (y - (c.cy - c.ry)) / (2 * c.ry)
@@ -236,7 +254,7 @@ function build(kind: Kind, seed: number): Archetype {
   let leaves: MeshBake | null = null
   if (S.cards > 0) {
     leaves = new MeshBake()
-    const c = S.crown
+    const c = crownOf(kind)
     const cy = c.cy
     for (const n of nodes) {
       if (n.tip > 1 || n.y < S.trunk) continue
@@ -280,7 +298,20 @@ function build(kind: Kind, seed: number): Archetype {
       }
     }
   }
-  return { bark: bark.geometry(), leaves: leaves ? leaves.geometry() : null }
+  // Bedded TOGETHER on the bark's own base: the trunk's lowest vertex is the
+  // tree's foot, and shifting the leaves by anything else would slide the
+  // crown off its branches.
+  const barkGeo = bark.geometry()
+  barkGeo.computeBoundingBox()
+  const foot = barkGeo.boundingBox?.min.y ?? 0
+  barkGeo.translate(0, -foot, 0)
+  barkGeo.computeBoundingSphere()
+  const leafGeo = leaves ? leaves.geometry() : null
+  if (leafGeo) {
+    leafGeo.translate(0, -foot, 0)
+    leafGeo.computeBoundingSphere()
+  }
+  return { bark: barkGeo, leaves: leafGeo }
 }
 
 function archetype(kind: Kind, seed: number): Archetype {
@@ -326,29 +357,30 @@ export default {
   model: {
     hideParts: 'all',
     make: (params) => {
-      const kind: Kind = params.kind === 'pine' || params.kind === 'bush' || params.kind === 'dead' ? params.kind : 'round'
-      const size = typeof params.size === 'number' ? params.size : 1
+      const kind = treeKind(params)
+      const size = treeSize(params)
       const seed = typeof params.seed === 'number' ? params.seed : 1
       const tint = typeof params.tint === 'number' ? params.tint : 0.5
       const a = archetype(kind, seed)
       const scene = new THREE.Group()
-      const s = SHAPES[kind].height * size
-      const bark = new THREE.Mesh(a.bark, vertexCel('bark', { rim: 0.04 }))
-      bark.castShadow = true
-      bark.receiveShadow = true
-      bark.scale.setScalar(s)
-      scene.add(bark)
-      if (a.leaves) {
-        const leaves = new THREE.Mesh(a.leaves, leafMaterial(kind, tint))
-        leaves.castShadow = true
-        leaves.receiveShadow = true
-        leaves.scale.setScalar(s)
-        scene.add(leaves)
+      const s = TREE_UNIT[kind].height * size
+      // Down into the trunk collider's frame — see the header.
+      const foot = -treeRootY(kind, size)
+      const add = (geo: THREE.BufferGeometry, mat: THREE.Material): void => {
+        const mesh = new THREE.Mesh(geo, mat)
+        mesh.castShadow = true
+        mesh.receiveShadow = true
+        mesh.scale.setScalar(s)
+        mesh.position.y = foot
+        scene.add(mesh)
       }
+      add(a.bark, vertexCel('bark', { rim: 0.04 }))
+      if (a.leaves) add(a.leaves, leafMaterial(kind, tint))
       return { scene }
     },
   },
 } satisfies ViewDef
 
-/** The unit shapes, for the def's colliders and a test. */
-export const TREE_SHAPES = SHAPES
+/** The growth parameters, for a test. The SHAPE of a tree is
+ *  `TREE_UNIT`'s, in `entity.ts`. */
+export const TREE_GROWTH = SHAPES
