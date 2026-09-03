@@ -693,8 +693,18 @@ export interface WheelPose {
  * per entity (no instancing); lamps/wheelPose don't retarget GLB nodes.
  */
 export interface ModelSkin {
-  /** Asset URL — in a world, `import truckUrl from './truck.glb'`. */
-  src: string
+  /** Asset URL — in a world, `import truckUrl from './truck.glb'`. Either
+   *  this or `make`. */
+  src?: string
+  /**
+   * A PROCEDURAL skin (ADR 0094): build the scene from the spawn params
+   * instead of loading it — a tree grown from a seed, a rock cragged from
+   * one. Returns the same shape a GLB load does (`{ scene, animations? }`);
+   * typed loose so this module stays three-free. Called once per entity at
+   * bind; share geometry across calls yourself (a cache by archetype) and
+   * hand back fresh meshes, because the binder clones what it is given.
+   */
+  make?: (params: SpawnParams) => unknown
   /** GLB node name → part name. Named nodes are detached to ride their
    *  parts; the remaining scene rides `root` (default: the def's first
    *  part). */

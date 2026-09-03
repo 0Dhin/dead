@@ -184,6 +184,7 @@ export class PrimPools {
   unhide(bodyId: number): void {
     if (!this.hiddenBodies.delete(bodyId)) return
     this.hiddenWritten.delete(bodyId)
+    this.restore.add(bodyId)
     const loc = this.slotOf.get(bodyId)
     if (loc) {
       loc.pool.hidden--
@@ -273,6 +274,7 @@ export class PrimPools {
     this.rotOverrides.delete(id) // recycled ids must not inherit a spin
     this.scaleOverrides.delete(id) // …nor a squash
     this.hiddenWritten.delete(id)
+    this.restore.delete(id)
     const loc = this.slotOf.get(id)
     if (!loc) return
     if (this.hiddenBodies.has(id)) loc.pool.hidden--
@@ -413,10 +415,22 @@ export class PrimPools {
     if (loc.pool.mesh.instanceColor) loc.pool.mesh.instanceColor.needsUpdate = true
   }
 
+  /** Fixed bodies whose hide was lifted and whose real pose must be written
+   *  once more — the one write a fixed body ever needs after its first. */
+  private readonly restore = new Set<number>()
+
   /** Write interpolated transforms (+decaying error offsets) for dynamic bodies. */
   frame(alpha: number, bodies: Iterable<BodyRec>, dt = 0): void {
     for (const rec of bodies) {
-      if (rec.fixed) continue
+      // A fixed body never moves, so its matrix is written at `add` and
+      // skipped here — EXCEPT for the two writes hiding needs: the zero-scale
+      // write when a skin replaces it (a grown tree over a `tree` def's
+      // prims), and the real pose again when the skin goes. Skipping those
+      // left every fixed prim standing inside the model that replaced it.
+      if (rec.fixed) {
+        const pendingHide = this.hiddenBodies.has(rec.id) && !this.hiddenWritten.has(rec.id)
+        if (!pendingHide && !this.restore.delete(rec.id)) continue
+      }
       const loc = this.slotOf.get(rec.id)
       if (!loc) continue
       if (dt > 0) this.decayError(rec, dt)

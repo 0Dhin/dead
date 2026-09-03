@@ -158,7 +158,7 @@ export class ModelSync {
       if (!this.instances.has(ent.id) && !this.pending.has(ent.id)) {
         this.pending.add(ent.id)
         void this.bind(world, ent, model).catch((err) => {
-          console.error(`model skin bind failed (${model.src}):`, err)
+          console.error(`model skin bind failed (${model.src ?? 'procedural'}):`, err)
           this.pending.delete(ent.id)
         })
       }
@@ -307,9 +307,13 @@ export class ModelSync {
   private async bind(world: SimWorld, ent: EntityInst, model: ModelSkin): Promise<void> {
     let gltf: GLTFLike
     try {
-      gltf = await this.load(model.src)
+      // A procedural skin is built from the params; a file is loaded once
+      // and cloned per entity.
+      if (model.make) gltf = model.make(ent.params) as GLTFLike
+      else if (model.src !== undefined) gltf = await this.load(model.src)
+      else throw new Error('a model skin needs `src` or `make`')
     } catch (err) {
-      console.error(`model skin failed to load (${model.src}) — keeping prims:`, err)
+      console.error(`model skin failed (${model.src ?? 'procedural'}) — keeping prims:`, err)
       this.pending.delete(ent.id)
       return
     }

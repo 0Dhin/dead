@@ -112,7 +112,8 @@ export function scatterPlacements(r: ScatterRecipe, terrain: TerrainRecipe, shel
         const pine = h6 < r.pines
         const kind = bush ? 'bush' : dead ? 'dead' : pine ? 'pine' : 'round'
         const size = bush ? 0.5 + h5 * 0.5 : 0.6 + h5 * 0.6 + land.forest * 0.5
-        out.push({ def: 'tree', pos: [x, y - 0.05, z], yaw, params: { size, kind, tint: h7 } })
+        const seed = Math.floor(dHash2(gx, gz, r.seed + 1001) * 1e6)
+        out.push({ def: 'tree', pos: [x, y - 0.05, z], yaw, params: { size, kind, tint: h7, seed } })
         if (land.forest > 0.45 && h7 < 0.6) {
           const mx = x + (h2 - 0.5) * 5
           const mz = z + (h3 - 0.5) * 5
@@ -128,7 +129,7 @@ export function scatterPlacements(r: ScatterRecipe, terrain: TerrainRecipe, shel
           def: 'rock',
           pos: [x, y - 0.1, z],
           yaw,
-          params: { size: 0.5 + h5 * 1.4, yaw: 0, tilt: (h2 - 0.5) * 0.6 },
+          params: { size: 0.5 + h5 * 1.4, tint: h7, seed: Math.floor(dHash2(gx, gz, r.seed + 1002) * 1e6) },
         })
       }
     }

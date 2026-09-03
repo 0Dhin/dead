@@ -49,7 +49,10 @@ Nothing about the mist moved.
 | The shadow box | `content/world/environment.view.ts` — `followShadow` | The ±45 m box rides 18 m ahead of the camera, snapped to its own texel in light space so nothing crawls |
 | The grass | `content/world/grass.view.ts` | Three instanced draws (near 120², mid 132², flowers 88² cells); every blade hashed from the ABSOLUTE lattice cell it stands in, planted on the height texture, lit with the terrain's normal, rooted in `groundAlbedo`'s green. Tufts from a three-wave field (height, density, outward splay), height zones on a 120 m noise, the ground's straw swathes and a 6 m hue drift, a forward curve, wind as a slow field + flutter + gust swell + a travelling one-way lean, sun back-scatter and a gust-coupled tip sheen, flowers with petal heads in patches. `Quality.grass` dials it |
 | The press field | `content/world/press.view.ts` | Where the grass has been walked on: a 256² storage texture under the camera, snapped to its texels, that bodies stamp into and a compute decays each frame. A blade reads press and push direction in one tap; trails stay down behind a walker. Ported from the snake's `GrassPressField`, flattened onto the ground and moved onto compute |
-| The scatter | `content/world/scatter.ts`, `content/scenery/{tree,rock,mushroom}/` | One hash per grid cell, kept by what the land map wants there: a stand keeps most cells as trees (round: a two-course trunk, limb stubs, five canopy spheres lit lighter on top; pine: four offset cones) and grows them bigger, with mushrooms (a clump of two, red/brown/pale, sensors) in its litter and bushes at its edge; bare dry ground keeps rocks (three slabs, two boulders, lichen on top) and the odd dead tree; open meadow keeps few of anything; a rock in a green meadow needs a slope or a one-in-three reason |
+| The scatter | `content/world/scatter.ts`, `content/scenery/{tree,rock,mushroom}/` | One hash per grid cell, kept by what the land map wants there: a stand keeps most cells as trees and grows them bigger, with mushrooms (a clump of two, red/brown/pale, sensors) in its litter and bushes at its edge; bare dry ground keeps rocks and the odd dead tree; open meadow keeps few of anything; a rock in a green meadow needs a slope or a one-in-three reason. A tree or rock carries a `seed` |
+| The grown tree | `content/scenery/tree/view.ts` over the `ModelSkin.make` seam | Branches by space colonisation (attractors fill the crown, nodes grow toward their mean, a tropism leans growth up), radii by Murray's pipe model from the twigs down, tubes with a joint overrun; leaves as a few hundred rounded cards per tree shaded with the CROWN's surface normal — the foliage trick that turns cards into a lit volume under the cel ramp — lighter at the top, darker inside, each with its own hue lot and sway phase. Four kinds (round, pine, bush, dead), twelve archetypes each, grown once and shared; the sim keeps a trunk and a crown sensor |
+| The cragged rock | `content/scenery/rock/view.ts` | The snake's rock, ported: an icosahedron displaced radially by a coherent noise, squashed, flattened underneath, FLAT-shaded facet by facet; a stone palette (tan, grey, slate by tint) lit at the tops and dark in the crevices, moss on the flattest tops; one to three stones per skin. The sim keeps one sphere |
+| The procedural skin | `ModelSkin.make` (`packages/client/src/def.ts`, `render/models.ts`) | A model skin built from the spawn params instead of loaded from a file — the same binder, the same hide-the-prims contract. `render/pools.ts` now lets a hidden FIXED prim's zero write land (and its restore): fixed bodies were skipped outright and every tree stood inside its own collider spheres |
 | The studio | `site/studio/world/terrain-panel.ts`, `terrain-emit.ts`, `layers.ts`, `studio-write.ts` | A Terrain section: dials and stamps, stamps dragged on the gizmo and outlined on the ground, the ground re-spawned on every edit (~190 ms), and a second write target that replaces `terrain.ts` by keyed line |
 
 ## 3. Findings — what the screen said that the code could not
@@ -100,6 +103,10 @@ Nothing about the mist moved.
 - **The forest field was a twelfth of the ground.** At the first lift the
   stands covered 8 % and the scatter came out 82 trees to 87 rocks; lifting
   the field's noise a third made a wood.
+- **A skin over a fixed prim did not hide it.** `PrimPools.frame` skipped
+  fixed bodies before the hidden write, so the trunk and crown spheres stood
+  inside every grown tree. The skip now lets a pending hide and a restore
+  through — the only two writes a fixed body ever needs after its first.
 
 ## 4. What makes it read as BotW, held to
 
@@ -136,11 +143,14 @@ compute or the scatter was taken on a healthy adapter — the session's
 adapter reported `no timestamp-query` throughout. The grass is ~79k
 instances (22k near blades of 16 vertices, 32k mid of 8, 16k far of 4, 8k
 flowers of 30) — ~720k vertices a frame at HIGH; the press field is a
-65k-texel compute with a stamp loop; the scatter is ~380 entities and ~2,000
-fixed prims, of which ~1,000 are spheres at the pool's 768 triangles each,
-in the shadow pass too. That last number is the one to measure first.
+65k-texel compute with a stamp loop; the scatter is ~380 grown or cragged
+skins, ~3–6k triangles a tree and ~150 a rock, each its own draw (two for a
+tree) and in the shadow pass too — roughly 1.5 M triangles and 700 draws
+before shadows. That is the one to measure first.
 
-**Named, not built.** Terrain LOD rings (one draw is fine at 512 m; a
+**Named, not built.** Tree LOD (a grown tree is ~3–6k triangles and ~380
+of them draw individually, twice with shadows; impostors or a far card past
+the mist are the levers); terrain LOD rings (one draw is fine at 512 m; a
 kilometre wants clipmap rings); a spawn occlusion test
 (STATUS has carried "spawn visibility is a distance, not an occlusion test"
 since the horde; hills make it urgent — a body walking down a slope is

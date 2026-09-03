@@ -44,6 +44,13 @@ deterministic Rapier panics on its own heightfield shape. The sampler, the
 collider and the drawn mesh share one triangulation — what you see is what
 you stand on, to the float.
 
+**A thing may be grown instead of loaded.** `ModelSkin.make` builds a
+skin from the spawn params through the same binder a GLB uses; trees are
+grown by space colonisation with painterly leaf cards and rocks cragged
+from an icosahedron, both seeded, both replacing the def's prims. The pools
+now let a hidden FIXED prim's zero write land — they skipped fixed bodies
+before the write, and every tree stood inside its own collider.
+
 **What grows where is one map.** `landAt` gives four fields over the
 height grid — forest, moist, bare, bloom — and the scatter (sim), the
 ground's colour and the grass (view) all read the same bytes, the view
