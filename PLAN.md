@@ -238,10 +238,9 @@ landscape.md §5 with its reasoning; this is the list.
 - [ ] **A second biome.** The land map is the seam: a scrub or a marsh is
       another set of fields and another scatter table, and the recipe should
       say which. Water first — the wet lowland wants a pool.
-- [ ] **Measure the scatter's spheres.** ~1,000 canopy and boulder spheres at
-      the pool's 768 triangles, twice a frame with shadows: the first thing
-      to price on a healthy adapter, and a lower-poly sphere for fixed
-      scenery is the lever if it bites.
+- [ ] **Measure the grown scatter.** ~380 skins, ~1.5 M triangles and ~700
+      draws before shadows: the first thing to price on a healthy adapter.
+      Tree impostors past the mist, or a merged far mesh, is the lever.
 - [ ] **The other moods over the meadow** — only deadlight's day and
       goldenhour have been looked at since the landscape.
 - [ ] **Edit the scatter and the land map in the studio** — both are

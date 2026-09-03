@@ -19,8 +19,9 @@ recipe ([ADR 0094](docs/decisions/0094-the-land-rises-out-of-the-mist.md),
 [docs/landscape.md](docs/landscape.md)): a paved plaza at y = 0 in a bowl
 of rolling grass that sits inside the mist, a rim rising out of it, a LAND
 MAP (forest, wet, bare, bloom) that ground, grass and scatter all read, dirt
-tracks and patches, a wood of round trees, pines, bushes, dead trees, rocks
-and mushrooms in stands from a seed, a blade field lit with the ground's
+tracks and patches, a wood of GROWN trees — branches by space colonisation,
+painterly leaf cards — pines, bushes, dead trees, cragged rocks and
+mushrooms in stands from a seed, a blade field lit with the ground's
 normal — tufted, zoned, strawed, reedy where wet, flowered with petals where
 the map blooms, trampled through a press field, shaded by drifting cloud,
 cross-faded by count over three rings to the mist — a broken blue sky at
