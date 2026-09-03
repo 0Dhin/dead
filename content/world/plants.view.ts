@@ -1,13 +1,13 @@
 import * as THREE from 'three'
 import { color, float, mix, smoothstep, vec3 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
-import { asFloat, asVec3 } from './tsl.view'
+import { asVec3 } from './tsl.view'
 
 /**
  * THE PLANTS (ADR 0099) — what grows in the bowl, as geometry and as node
  * graphs, hung off the grass field's stem.
  *
- * ── One stem, four ways of attaching to it ──
+ * ── One stem, and four rules for building on it ──
  *
  * Every plant here is a STEM plus parts. The stem is the thing
  * `grass.view.ts` already builds and already knows how to bend, press flat
@@ -177,21 +177,24 @@ export interface PlantCtx {
   /** The stem at t, and the unit direction it heads in there. */
   stemAt: (t: Node<'float'>) => Node<'vec3'>
   stemDir: (t: Node<'float'>) => Node<'vec3'>
-  /** The plant's height in metres, its half-width, and how flat it lies. */
+  /** The plant's height and half-width, in metres. */
   h: Node<'float'>
   width: Node<'float'>
-  flat: Node<'float'>
-  /** The plant's own horizontal axes, from its yaw. */
-  right: Node<'vec3'>
+  /** The plant's horizontal facing, which `frameAt` builds its axes against. */
   fwd: Node<'vec3'>
-  /** Four per-plant lots, and the DRIFT's — one number every plant in a
-   *  patch of ground shares (`grass.view.ts`, `DRIFT_M`). */
-  r1: Node<'float'>
-  r2: Node<'float'>
-  r3: Node<'float'>
+  /**
+   * Two per-plant lots and the DRIFT's.
+   *
+   * Only two, and not the five the field rolls: `r1` and `r2` are spent on
+   * the press bias and the yaw, and `r3` is the ALIVENESS roll — every plant
+   * that exists drew an r3 below its own `want`, so it is a heavily biased
+   * number that read as "four flowers in five have gone over" the one time it
+   * was used for anything else. They are not offered here so they cannot be.
+   */
   r4: Node<'float'>
-  /** A lot no other part of the field has spent — see `grass.view.ts`. */
   r5: Node<'float'>
+  /** One number every plant in a patch of ground shares — the species drift
+   *  (`grass.view.ts`, `DRIFT_LOT_M`). */
   drift: Node<'float'>
   /** The ground's colour under the root, which foliage is made of. */
   ground: Node<'vec3'>
@@ -230,6 +233,19 @@ export interface Plant {
    * enough that the field does not turn to noise.
    */
   tilt: number
+  /**
+   * Does light come THROUGH it?
+   *
+   * The field's back-scatter is the key transmitted through a thin leaf, so
+   * it belongs to foliage — a blade, a frond, a strap — and not to a head
+   * made of petals, which is already the brightest thing in the frame and
+   * blows into bloom if it is lit from behind as well.
+   *
+   * This was a threshold on `tilt` and that was an accident waiting to be
+   * read as a rule: it happened to deny the FERN a glow, which is the one
+   * species on the list most obviously made of thin translucent leaves.
+   */
+  glow: boolean
 }
 
 // ── the shaping rules ────────────────────────────────────────────────
@@ -266,6 +282,25 @@ const frameAt = (c: PlantCtx, t: Node<'float'>) => {
   return { pos, up, right, out: asVec3(right.cross(up)) }
 }
 
+/**
+ * The frame at `attach`, built ONCE per species.
+ *
+ * `sweep` and `disc` both hang off the same point, and `byTag` evaluates every
+ * rule a plant uses (a select is not a branch), so a daisy was building the
+ * same frame twice and a thistle four times — each one a `stemAt`, a
+ * `stemDir`, a cross and a normalize. One entry per ring, keyed on the
+ * context object the ring built.
+ */
+const attachFrames = new WeakMap<PlantCtx, ReturnType<typeof frameAt>>()
+const partFrame = (c: PlantCtx): ReturnType<typeof frameAt> => {
+  let f = attachFrames.get(c)
+  if (f === undefined) {
+    f = frameAt(c, c.attach)
+    attachFrames.set(c, f)
+  }
+  return f
+}
+
 /** The radial direction a part points, in its stem frame. */
 const radial = (f: { right: Node<'vec3'>; out: Node<'vec3'> }, angle: Node<'float'>) =>
   asVec3(f.right.mul(angle.cos()).add(f.out.mul(angle.sin())))
@@ -282,7 +317,7 @@ const sweep = (
   c: PlantCtx,
   o: Rel & { len: number; wide: number; rise: number; droop: number; curl: number },
 ) => {
-  const f = frameAt(c, c.attach)
+  const f = partFrame(c)
   const dir = radial(f, c.angle)
   const t = c.along
   const tt = t.mul(t)
@@ -306,11 +341,13 @@ const sweep = (
  * first cut of the spike did.
  */
 const disc = (c: PlantCtx, o: Rel & { size: number; spread: number; lift: number; tilt: number }) => {
-  const f = frameAt(c, c.attach)
+  const f = partFrame(c)
   const dir = radial(f, c.angle)
   const s = scaleOf(c, o)
   const size = s.mul(o.size)
-  const ax = asVec3(mix(dir, f.up, o.tilt))
+  // Normalised: `dir` and `up` are orthogonal, so mixing them shortens the
+  // axis by up to 30% in the middle and `size` would stop meaning metres.
+  const ax = asVec3(mix(dir, f.up, o.tilt).normalize())
   const ay = asVec3(dir.cross(f.up))
   return asVec3(
     f.pos
@@ -331,10 +368,15 @@ const tube = (c: PlantCtx, o: { len: number; radius: number; ends: number }) => 
   return asVec3(f.pos.add(f.right.mul(c.angle.cos().mul(r))).add(f.out.mul(c.angle.sin().mul(r))))
 }
 
+/** How much of its base width a stem keeps at the tip. A blade that tapers to
+ *  a POINT reads as a thorn rather than as grass once the density of ADR 0098
+ *  puts enough of them in front of a camera to see one. */
+const TIP_WIDTH = 0.14
+
 /** The stem itself: the blade's tapered strip. */
 const stem = (c: PlantCtx, taperPow = 2) => {
   const f = frameAt(c, c.along)
-  const taper = float(1).sub(c.along.pow(taperPow).mul(0.86))
+  const taper = float(1).sub(c.along.pow(taperPow).mul(1 - TIP_WIDTH))
   return asVec3(f.pos.add(f.right.mul(c.across.mul(c.width).mul(taper))))
 }
 
@@ -383,11 +425,12 @@ const pick4 = (lot: Node<'float'>, a: number, b: number, c2: number, d: number) 
 const foliage = (c: PlantCtx, deep = 0.86, cool = 0.16) =>
   asVec3(mix(c.ground.mul(deep), vec3(0.31, 0.44, 0.2), cool))
 
-/** How far over this flower has gone, 0 fresh … 1 straw. A drift where
- *  nothing has finished flowering reads as a garden centre, so `share` of
- *  them are bleached — off `r5`, because `r3` is the aliveness roll and every
- *  plant that exists has drawn a low one. */
-const spent = (c: PlantCtx, share: number) => asFloat(smoothstep(1 - share, 1 - share + 0.03, c.r5))
+/** A flower `share` of the time gone over: bleached to straw, STEM AND ALL,
+ *  because a plant that has finished flowering dries out entire — which is
+ *  also the cheapest dead-stalk in the meadow. A drift where nothing has
+ *  gone over reads as a garden centre. */
+const spent = (c: PlantCtx, share: number, colour: Node<'vec3'>) =>
+  asVec3(mix(colour, asVec3(color(BLEACH)), smoothstep(1 - share, 1 - share + 0.03, c.r5)))
 
 // ── the species ──────────────────────────────────────────────────────
 
@@ -398,27 +441,25 @@ const spent = (c: PlantCtx, share: number) => asFloat(smoothstep(1 - share, 1 - 
  * silhouette at range and by colour only up close. The shipped field had one
  * shape and four colours, which is the wrong way round.
  */
+const blade = (segments: number): Plant => ({
+  geometry: () => new PlantMesh().stem(segments).build(),
+  height: [0.36, 0.8],
+  width: 0.042,
+  vigour: 1,
+  tilt: 0,
+  glow: true,
+  shape: (c) => stem(c),
+  colour: (c) => c.ground,
+})
+
 export const PLANTS: Record<string, Plant> = {
-  /** Grass. A tapered strip and nothing else — every other plant here is
-   *  this plus parts. */
-  blade: {
-    geometry: () => new PlantMesh().stem(7).build(),
-    height: [0.36, 0.8], width: 0.042, vigour: 1, tilt: 0,
-    shape: (c) => stem(c),
-    colour: (c) => c.ground,
-  },
-  bladeMid: {
-    geometry: () => new PlantMesh().stem(3).build(),
-    height: [0.36, 0.8], width: 0.042, vigour: 1, tilt: 0,
-    shape: (c) => stem(c),
-    colour: (c) => c.ground,
-  },
-  bladeFar: {
-    geometry: () => new PlantMesh().stem(1).build(),
-    height: [0.36, 0.8], width: 0.042, vigour: 1, tilt: 0,
-    shape: (c) => stem(c),
-    colour: (c) => c.ground,
-  },
+  /** Grass, at the three ring LODs — the SAME plant at seven, three and one
+   *  segment. Every other species here is this plus parts, and the sward's
+   *  own colour ramp lives in `grass.view.ts` because it is the field's
+   *  statement about the ground rather than the species'. */
+  blade: blade(7),
+  bladeMid: blade(3),
+  bladeFar: blade(1),
 
   /** DISC — ox-eye daisy, buttercup, chamomile. Six petals round a boss: a
    *  15 cm head, which is a big daisy and a readable one at five metres.
@@ -430,7 +471,7 @@ export const PLANTS: Record<string, Plant> = {
       m.disc(0, 1)
       return m.build()
     },
-    height: [0.26, 0.46], width: 0.011, vigour: 0.3, tilt: 0.45,
+    height: [0.26, 0.46], width: 0.011, vigour: 0.3, tilt: 0.45, glow: false,
     shape: (c) =>
       byTag(c, [
         [TAG.stem, () => stem(c, 1)],
@@ -439,14 +480,7 @@ export const PLANTS: Record<string, Plant> = {
         [TAG.sweep, () => sweep(c, { len: 0.095, wide: 0.03, rise: 0.16, droop: 0.38, curl: 0.55 })],
         [TAG.disc, () => disc(c, { size: 0.03, spread: 0, lift: 0.008, tilt: 0 })],
       ]),
-    colour: (c) =>
-      asVec3(
-        mix(
-          isTag(c, TAG.disc).select(asVec3(color(AMBER)), pick4(c.drift, CREAM, BUTTER, CHALK, ROSE)),
-          asVec3(color(BLEACH)),
-          spent(c, 0.18),
-        ),
-      ),
+    colour: (c) => spent(c, 0.18, asVec3(isTag(c, TAG.disc).select(asVec3(color(AMBER)), pick4(c.drift, CREAM, BUTTER, CHALK, ROSE)))),
   },
 
   /** UMBEL — yarrow, cow parsley, hogweed. A flat lace plate held above the
@@ -460,7 +494,7 @@ export const PLANTS: Record<string, Plant> = {
       m.sweep(2, 3.7, 0.5, 0.55)
       return m.build()
     },
-    height: [0.7, 1.4], width: 0.012, vigour: 0.35, tilt: 0.3,
+    height: [0.7, 1.4], width: 0.012, vigour: 0.35, tilt: 0.3, glow: true,
     shape: (c) =>
       byTag(c, [
         [TAG.stem, () => stem(c, 1)],
@@ -470,14 +504,7 @@ export const PLANTS: Record<string, Plant> = {
         // as a coin balanced on a wire.
         [TAG.disc, () => disc(c, { size: 0.032, spread: 0.09, lift: 0.006, tilt: 0.12 })],
       ]),
-    colour: (c) =>
-      asVec3(
-        mix(
-          isTag(c, TAG.disc).select(pick4(c.drift, CREAM, CHALK, ROSE, CREAM), foliage(c)),
-          asVec3(color(BLEACH)),
-          spent(c, 0.22),
-        ),
-      ),
+    colour: (c) => spent(c, 0.22, asVec3(isTag(c, TAG.disc).select(pick4(c.drift, CREAM, CHALK, ROSE, CREAM), foliage(c)))),
   },
 
   /** SPIKE — rosebay willowherb, foxglove, mullein. The only vertical accent
@@ -494,7 +521,7 @@ export const PLANTS: Record<string, Plant> = {
       m.sweep(2, 4.2, 0.34, 0.65)
       return m.build()
     },
-    height: [0.7, 1.35], width: 0.013, vigour: 0.35, tilt: 0.4,
+    height: [0.7, 1.35], width: 0.013, vigour: 0.35, tilt: 0.4, glow: true,
     shape: (c) =>
       byTag(c, [
         [TAG.stem, () => stem(c, 1)],
@@ -503,14 +530,7 @@ export const PLANTS: Record<string, Plant> = {
         // toward the tip, so the spike tapers into bud.
         [TAG.disc, () => disc(c, { size: 0.034, spread: 0.028, lift: 0, tilt: 0.8 })],
       ]),
-    colour: (c) =>
-      asVec3(
-        mix(
-          isTag(c, TAG.disc).select(pick4(c.drift, CRIMSON, LILAC, BUTTER, ROSE), foliage(c)),
-          asVec3(color(BLEACH)),
-          spent(c, 0.16),
-        ),
-      ),
+    colour: (c) => spent(c, 0.16, asVec3(isTag(c, TAG.disc).select(pick4(c.drift, CRIMSON, LILAC, BUTTER, ROSE), foliage(c)))),
   },
 
   /** GLOBE — red clover, knapweed, scabious. A dense head that reads as one
@@ -526,7 +546,7 @@ export const PLANTS: Record<string, Plant> = {
       m.sweep(1, 5.6, 0.3, 0.45)
       return m.build()
     },
-    height: [0.2, 0.4], width: 0.012, vigour: 0.3, tilt: 0.5,
+    height: [0.2, 0.4], width: 0.012, vigour: 0.3, tilt: 0.5, glow: false,
     shape: (c) =>
       byTag(c, [
         [TAG.stem, () => stem(c, 1)],
@@ -548,7 +568,8 @@ export const PLANTS: Record<string, Plant> = {
    * instance is ONE FROND, not a plant: the clump field already bunches what
    * the lattice grows, so a fern plant is what a clump of fronds makes —
    * which is both how bracken actually grows and how the field gets a plant
-   * for the price of a blade. 56 vertices.
+   * for the price of a blade. 80 vertices — the dearest species here, and
+   * gated to a wood, where it is the only one.
    */
   fern: {
     geometry: () => {
@@ -565,7 +586,7 @@ export const PLANTS: Record<string, Plant> = {
       }
       return m.build()
     },
-    height: [0.45, 0.95], width: 0.016, vigour: 0.45, tilt: 0.55,
+    height: [0.45, 0.95], width: 0.016, vigour: 0.45, tilt: 0.55, glow: true,
     shape: (c) =>
       byTag(c, [
         [TAG.stem, () => stem(c, 1.5)],
@@ -584,7 +605,7 @@ export const PLANTS: Record<string, Plant> = {
    * CATTAIL — bulrush. The most recognisable silhouette in wetland: a brown
    * sausage on a bare stalk above strap leaves, and it reads at fifty metres
    * through mist, which is the distance the lowland is usually seen from.
-   * 44 vertices.
+   * 48 vertices.
    */
   cattail: {
     geometry: () => {
@@ -594,7 +615,7 @@ export const PLANTS: Record<string, Plant> = {
       m.sweep(3, 3.5, 0.09, 0.86)
       return m.build()
     },
-    height: [1.2, 2.0], width: 0.014, vigour: 0.4, tilt: 0.4,
+    height: [1.2, 2.0], width: 0.014, vigour: 0.4, tilt: 0.4, glow: true,
     shape: (c) =>
       byTag(c, [
         [TAG.stem, () => stem(c, 1)],
@@ -611,7 +632,7 @@ export const PLANTS: Record<string, Plant> = {
    * THISTLE — the signature of neglected ground, and a shape nothing else
    * here has: a spiny cup with a purple brush on top. Along the tracks and
    * round the plaza's edge it makes the map say where people used to walk.
-   * 58 vertices.
+   * 78 vertices.
    */
   thistle: {
     geometry: () => {
@@ -623,7 +644,7 @@ export const PLANTS: Record<string, Plant> = {
       m.sweep(2, 3.9, 0.46, 0.75)
       return m.build()
     },
-    height: [0.55, 1.15], width: 0.015, vigour: 0.35, tilt: 0.4,
+    height: [0.55, 1.15], width: 0.015, vigour: 0.35, tilt: 0.4, glow: true,
     shape: (c) =>
       byTag(c, [
         [TAG.stem, () => stem(c, 1)],
@@ -652,13 +673,4 @@ export const PLANTS: Record<string, Plant> = {
           .select(pick4(c.drift, THISTLE, CRIMSON, THISTLE, 0x9a6ea0), foliage(c, 0.82, 0.05).mul(1.06)),
       ),
   },
-}
-
-/** Vertex counts, for the budget table in `docs/performance.md` and for the
- *  test that holds a species to a sane one. */
-export const plantVertices = (id: string): number => {
-  const g = PLANTS[id]!.geometry()
-  const n = g.getAttribute('position').count
-  g.dispose()
-  return n
 }

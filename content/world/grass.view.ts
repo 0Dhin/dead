@@ -39,90 +39,95 @@ import { PLANTS, TAG, type PlantCtx } from './plants.view'
 import { asFloat, asVec2, asVec3 } from './tsl.view'
 
 /**
- * THE GRASS (ADR 0094, rebuilt in ADR 0098) — a field of blades that is
- * nowhere in the sim and costs the CPU a few uniform writes a frame.
+ * THE PLANT FIELD (ADRs 0094, 0098, 0099) — everything that grows in the
+ * bowl and is not a tree, drawn nowhere in the sim for a few uniform writes
+ * a frame.
+ *
+ * This file is the FIELD: where a plant stands, whether it exists, and what
+ * the ground and the weather do to it. `plants.view.ts` is the SPECIES — the
+ * geometry and the colour of the eight things that grow in it.
  *
  * ── The dust's trick, planted ──
  *
- * `dust.view.ts` draws motes as a lattice folded around the camera; a blade
+ * `dust.view.ts` draws motes as a lattice folded around the camera; a plant
  * is the same idea with the fold done in LATTICE INDICES. Cell `(ix, iz)` of
- * a W×W window whose corner is the camera's own cell owns a blade, and
- * everything about it — its jitter, height, lean, whether it exists — is a
- * hash of the ABSOLUTE cell it stands in. Walk one cell east and the field
- * does not move, the window over it does.
+ * a W×W window whose corner is the camera's own cell owns one, and everything
+ * about it — its jitter, height, lean, whether it exists — is a hash of the
+ * ABSOLUTE cell it stands in. Walk one cell east and the field does not move,
+ * the window over it does.
  *
- * A blade plants itself on the terrain's height texture (four exact texels,
- * bilinear in the shader) and takes the TERRAIN's normal as its own —
- * Breath of the Wild's grass and Ghost of Tsushima's both light blades with
- * the ground's normal, which is what makes a field read as one surface under
- * the cel bands rather than as ten thousand cards.
+ * A plant plants itself on the terrain's height texture (four exact texels,
+ * bilinear in the shader) and takes the TERRAIN's normal as its own — Breath
+ * of the Wild's grass and Ghost of Tsushima's both light blades with the
+ * ground's normal, which is what makes a field read as one surface under the
+ * cel bands rather than as ten thousand cards. Only things that are OBJECTS
+ * rather than surface — a fern frond, a cattail head — tilt off it, and only
+ * by their species' `tilt`.
  *
  * ── THE GPU DECIDES HOW MANY (ADR 0098) ──
  *
  * The first cut drew one instance per lattice cell and collapsed the dead
- * ones to a point. Measured: 79,028 instances and 917k vertices a frame to
- * put ~19,000 blades on the ground, of which ~8,100 were ever in front of
- * the camera. Three leaks, stacked — a square window over a circular ring, a
- * density mask that kills half of what is left, and no view culling at all
- * on a field that does not cast shadows and is therefore drawn for exactly
- * one camera.
+ * ones to a point: 79,028 instances and 917k vertices a frame to put ~19,000
+ * blades down, of which ~8,100 were ever in front of the camera. Three leaks,
+ * stacked — a square window over a circular ring, a density mask that kills
+ * half of what is left, and no view culling at all on a field that casts no
+ * shadow and is therefore drawn for exactly one camera.
  *
- * So the lattice is walked by a COMPUTE now. Per cell it decides the blade
- * exists, tests it against the camera's cone, and — if it survives —
- * `atomicAdd`s itself a slot, writes its cell into a record texture, and
- * bumps the `instanceCount` of an indirect draw. The vertex shader reads its
- * cell out of that texture and shapes a blade that is certainly alive and
- * certainly in view. Three dispatches a tier (arm, scatter, cap); the draw is
- * `drawIndexedIndirect` and the CPU never learns the count.
+ * So a COMPUTE walks the lattice. Per cell it decides the plant exists, tests
+ * it against the camera's cone, and — if it survives — `atomicAdd`s itself a
+ * slot, writes its cell into a record texture, and bumps the `instanceCount`
+ * of an indirect draw. The vertex shader reads that cell back and shapes
+ * something certainly alive and certainly in view. Three dispatches a ring
+ * (arm, scatter, cap), `drawIndexedIndirect`, and the CPU never learns the
+ * count.
  *
- * The budget freed is spent on DENSITY: the near ring went from 0.36 m cells
- * to 0.15 m, which is 5.75× the lattice, and still draws fewer vertices than
- * the old one did.
+ * The budget that frees pays for DENSITY — the near ring went from 0.36 m
+ * cells to 0.15 m — and for the seven species beyond grass, each gated to a
+ * habitat so a ring outside its own ground costs its compute and no draw.
  *
- * ── CLUMPS (ADR 0098) ──
+ * ── CLUMPS (ADR 0098) AND DRIFTS (ADR 0099) ──
  *
  * Sucker Punch's first grass "looked like a golf course", and more randomness
  * made it messy rather than natural: real fields are not random, they are
- * CLUMPY. Ours had nothing at clump scale at all — the tuft waves below are
- * 8–10 m, the macro patch is 40 m, the land map is 29–91 m, and under all of
- * that the only variation was an uncorrelated per-cell hash at 0.36 m. The
- * band between 0.4 m and 8 m, which is exactly where a clump lives, was
- * empty.
+ * CLUMPY. This one had nothing at clump scale — the tuft waves are 8–10 m,
+ * the macro patch 40 m, the land map 29–91 m, and under all of that only an
+ * uncorrelated per-cell hash. The band a clump lives in was empty.
  *
- * `clumpAt` fills it: a jittered Voronoi at `CLUMP_M`, whose nearest centre
- * PULLS the blade's root toward it (this is the part that physically bunches
- * blades), sets a shared height and lean, hands out the colour lot, and
- * thins to nothing at the clump's rim so the ground between clumps is
- * genuinely bare. One clump in seven grows nothing at all.
+ * `clumpAt` fills it: a jittered Voronoi whose nearest centre PULLS a root
+ * toward it, shares a height and a facing, and thins toward its rim — to a
+ * FLOOR, not to nothing (see `CLUMP_FLOOR`, which is a correction). The
+ * drifts are the same argument one level up, for KINDS: `driftKind` says
+ * which species owns a patch and `driftLot` says its colour, so a drift is
+ * one species in one shade instead of confetti.
  *
  * ── What else breaks the uniformity ──
  *
- * The land map says where: dirt has no grass, a stand's floor has little,
- * the wet lowland grows tall and reedy, flowers keep to their patches.
- * Tufts: a sum of three sine waves raises height and density into meadow
- * swells, and blades on a swell's flank splay outward down its analytic
- * gradient. Height zones: a 120 m noise makes tall meadows and cropped
- * ground. Straw: the ground's dry field bleaches whole swathes. Patches: a
- * 40 m field that now reaches ZERO, so a meadow has bald ground in it.
+ * The land map is the HABITAT (see `Ring.habitat`): dirt, a stand's floor,
+ * the wet lowland, the bloom field, the plaza's own fade band. Over the top
+ * of it: tufts, a sum of three sines that raises height and density into
+ * meadow swells and splays blades down the analytic gradient of a flank;
+ * height zones on a 120 m noise; the ground's dry field bleaching whole
+ * swathes; and a 40 m patch field that reaches ZERO, so a meadow has bald
+ * ground in it.
  *
  * Wind is a slow fractal field on the world's `windPhase` plus a fast
  * flutter, swelled by a gust; a travelling one-way LEAN bows the field over
  * and lets it spring back. Bodies press it flat through the press field
  * (`press.view.ts`) — one tap — so a trail stays down behind a walker.
  *
- * ── Colour, and why none of it is a constant any more ──
+ * ── Colour ──
  *
- * A blade's root IS `groundAlbedo`, which is what makes blades thinning with
+ * A plant's root IS `groundAlbedo`, which is what makes a field thinning with
  * distance land on the same green the bare ground carries on with. That
- * contract used to be spent by the tip: at v = 1 a blade was 22% ground and
- * 78% two hard-coded yellow-greens, and the two LIGHT terms — back-scatter
- * and the tip sheen — were constants too, so a red moon put cream glints on
- * green transmission. Now the tip is the root's own colour lifted and
- * warmed, the sheen is the KEY's colour (a highlight is the light's colour,
- * always), and the back-scatter is the key transmitted through the leaf. The
- * field follows a mood instead of fighting it.
+ * contract used to be spent by the tip: a blade at v = 1 was 22% ground and
+ * 78% two hard-coded yellow-greens, and the two LIGHT terms were constants
+ * too, so a red moon put cream glints on green transmission. Now the tip is
+ * the root's own colour lifted and warmed, and the sheen and the back-scatter
+ * are the KEY's colour — a highlight is the light's colour, always.
+ * `plants.view.ts` carries the same rule for the species: foliage from the
+ * ground, petals from the drift, light from the key.
  *
- * Occlusion at the root is a DEPTH IN THE CANOPY, not a fraction of a blade:
+ * Occlusion at the root is a DEPTH IN THE CANOPY, not a fraction of a plant:
  * see `CANOPY_M`.
  */
 
@@ -174,13 +179,22 @@ export interface GateCtx {
 const band = (g: GateCtx, lo: number, hi: number) =>
   asFloat(smoothstep(lo - 0.06, lo + 0.03, g.drift)).mul(float(1).sub(smoothstep(hi - 0.03, hi + 0.06, g.drift)))
 
-/** THE SWARD — where ordinary grass grows: off the rock, off the dirt, thin
- *  under a stand, and through the tarmac only where it has cracked. */
+/** What the LAND says about ordinary grass: off the dirt, thin under a
+ *  stand. The plaza is a separate question and the two below ask it
+ *  differently. */
+const swardLand = (g: GateCtx) =>
+  float(1).sub(smoothstep(0.2, 0.7, g.bare)).mul(float(1).sub(g.forest.mul(FOREST_THIN)))
+
+/** THE SWARD — where ordinary grass grows, including up through the tarmac
+ *  where it has cracked. */
 const sward = (g: GateCtx) =>
-  float(1)
-    .sub(smoothstep(0.2, 0.7, g.bare))
-    .mul(float(1).sub(g.forest.mul(FOREST_THIN)))
-    .mul(float(1).sub(g.paved.mul(float(1).sub(g.crack.mul(CRACK_GRASS)))))
+  swardLand(g).mul(float(1).sub(g.paved.mul(float(1).sub(g.crack.mul(CRACK_GRASS)))))
+
+/** How much grass is standing here, for the CANOPY term — the same thing
+ *  minus the tarmac's exception, because a blade in a joint casts no canopy
+ *  worth shading. Which also keeps `crackAt` out of every ring's shader: the
+ *  canopy is read by all eleven, the crack by the three that are grass. */
+const swardCover = (g: GateCtx) => swardLand(g).mul(float(1).sub(g.paved))
 
 /**
  * FOUR RINGS THAT CROSS-FADE BY COUNT, never by size.
@@ -658,23 +672,20 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
    * which matters, because the compute writes a cell and the draw rebuilds a
    * blade from it a pass later.
    */
-  const bladeAt = (tier: Ring, camCell: Node<'vec2'>, lx: Node<'float'>, lz: Node<'float'>) => {
-    const ix = camCell.x.add(lx).sub(tier.w / 2)
-    const iz = camCell.y.add(lz).sub(tier.w / 2)
+  const bladeAt = (ring: Ring, camCell: Node<'vec2'>, lx: Node<'float'>, lz: Node<'float'>) => {
+    const ix = camCell.x.add(lx).sub(ring.w / 2)
+    const iz = camCell.y.add(lz).sub(ring.w / 2)
     const cell = vec2(ix, iz)
     const r1 = hash2(cell)
     const r2 = hash2(cell.add(vec2(7.3, 1.1)))
     const r3 = hash2(cell.add(vec2(3.9, 9.7)))
     const r4 = hash2(cell.add(vec2(17.2, 5.5)))
-    // A FIFTH lot, and it has to be: `r3` is the aliveness roll, so every
-    // plant that exists has an r3 below its own `want` — a heavily biased
-    // number that read as "four flowers in five have gone over" the first
-    // time it was used for anything else.
+    // A FIFTH lot, because the first four are spoken for — see `PlantCtx`.
     const r5 = hash2(cell.add(vec2(2.6, 28.1)))
     // Where the lattice puts it, and where its clump pulls it to. Density is
     // judged at the LATTICE position — that is the one that is uniform over
     // area, and the pull must not be allowed to change how many blades exist.
-    const latticeXZ = vec2(ix.add(r1).mul(tier.spacing), iz.add(r2).mul(tier.spacing))
+    const latticeXZ = vec2(ix.add(r1).mul(ring.spacing), iz.add(r2).mul(ring.spacing))
     const clump = clumpAt(latticeXZ)
     const rootXZ = asVec2(mix(latticeXZ, clump.centre, CLUMP_PULL))
     const ground = groundAt(rootXZ)
@@ -688,8 +699,8 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
     // --- the ring's share at this distance, measured on the lattice position
     //     so the compute's cull and this agree
     const d = latticeXZ.sub(uCam.xz).length()
-    const ring = smoothstep(tier.in0, tier.in1 + 1e-3, d).mul(
-      float(1).sub(smoothstep(float(tier.out0).mul(uReach), float(tier.out1).mul(uReach), d)),
+    const fade = smoothstep(ring.in0, ring.in1 + 1e-3, d).mul(
+      float(1).sub(smoothstep(float(ring.out0).mul(uReach), float(ring.out1).mul(uReach), d)),
     )
     // --- THE BASE: what the ground and the clump say, before any species has
     //     an opinion. Every ring pays this and only this in common.
@@ -719,20 +730,20 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
     // the distribution puts real mass at both ends, which is what a band
     // partition needs.
     const spread = (n: Node<'float'>) => asFloat(smoothstep(-0.42, 0.42, n))
-    const drift = tier.drift
+    const drift = ring.drift
       ? spread(asFloat(mx_fractal_noise_float(rootXZ.mul(1 / DRIFT_KIND_M).add(vec2(5.1, 23.7)), 2, 2, 0.5)))
       : float(0)
-    const driftLot = tier.drift
+    const driftLot = ring.drift
       ? spread(asFloat(mx_fractal_noise_float(rootXZ.mul(1 / DRIFT_LOT_M).add(vec2(41.3, 9.4)), 2, 2, 0.5)))
       : float(0)
-    const habitat = asFloat(tier.habitat({ forest, moist, bare, bloom, dry, paved, crack, drift }))
+    const gate: GateCtx = { forest, moist, bare, bloom, dry, paved, crack, drift }
+    const habitat = asFloat(ring.habitat(gate))
 
-    /** How much grass is standing HERE — the SWARD's own cover, whatever
-     *  this ring grows. It is what the canopy term is scaled by, and the
-     *  honest answer to "is this plant in a sward or on its own", so it has
-     *  to be the grass's habitat rather than the ring's. */
-    const cover = asFloat(base.mul(sward({ forest, moist, bare, bloom, dry, paved, crack, drift })))
-    const want = uDensity.mul(tier.density).mul(ring).mul(base).mul(habitat)
+    /** How much grass is standing HERE, whatever this ring grows — what the
+     *  canopy term is scaled by, and the honest answer to "is this plant in a
+     *  sward or on its own". So it is the GRASS's cover, not the ring's. */
+    const cover = asFloat(base.mul(swardCover(gate)))
+    const want = uDensity.mul(ring.density).mul(fade).mul(base).mul(habitat)
 
     return {
       cell, r1, r2, r3, r4, r5, rootXZ, ground, tuft, clump, cover, moist, bloom, want,
@@ -744,16 +755,16 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
   const arms: ComputeNode[] = []
   const scatters: ComputeNode[] = []
   const caps: ComputeNode[] = []
-  /** One per tier: `floor(camera / spacing)`, driven on the CPU so the compute
+  /** One per ring: `floor(camera / spacing)`, driven on the CPU so the compute
    *  and the draw index the same lattice. */
   const camCells = RINGS.map(() => uniform(new THREE.Vector2()))
 
   for (let t = 0; t < RINGS.length; t++) {
-    const tier = RINGS[t]!
+    const ring = RINGS[t]!
     const camCell = camCells[t]!
-    const species = PLANTS[tier.plant]!
+    const species = PLANTS[ring.plant]!
     const geo = species.geometry()
-    const [cw, ch] = tier.cap
+    const [cw, ch] = ring.cap
     const capacity = cw * ch
     const indexCount = geo.getIndex()!.count
     const rec = recordTexture(cw, ch)
@@ -791,23 +802,23 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
     scatters.push(
       Fn(() => {
         const idx = int(instanceIndex)
-        If(idx.lessThan(tier.w * tier.w), () => {
-          const lx = float(idx.mod(tier.w))
-          const lz = float(idx.div(tier.w))
-          const ix = camCell.x.add(lx).sub(tier.w / 2)
-          const iz = camCell.y.add(lz).sub(tier.w / 2)
+        If(idx.lessThan(ring.w * ring.w), () => {
+          const lx = float(idx.mod(ring.w))
+          const lz = float(idx.div(ring.w))
+          const ix = camCell.x.add(lx).sub(ring.w / 2)
+          const iz = camCell.y.add(lz).sub(ring.w / 2)
           const r1 = hash2(vec2(ix, iz))
           const r2 = hash2(vec2(ix, iz).add(vec2(7.3, 1.1)))
-          const latticeXZ = vec2(ix.add(r1).mul(tier.spacing), iz.add(r2).mul(tier.spacing))
+          const latticeXZ = vec2(ix.add(r1).mul(ring.spacing), iz.add(r2).mul(ring.spacing))
           const to = latticeXZ.sub(uCam.xz)
           const d = to.length()
           const inRing = d
-            .greaterThan(tier.in0 - 1e-3)
-            .and(d.lessThan(float(tier.out1).mul(uReach)))
+            .greaterThan(ring.in0 - 1e-3)
+            .and(d.lessThan(float(ring.out1).mul(uReach)))
           const facing = to.div(d.max(1e-4)).dot(uFwd)
           const seen = facing.greaterThan(uCos).or(d.lessThan(CULL_KEEP))
           If(inRing.and(seen), () => {
-            If(bladeAt(tier, camCell, lx, lz).alive, () => {
+            If(bladeAt(ring, camCell, lx, lz).alive, () => {
               const slot = atomicAdd(ind.element(ARG_INSTANCE_COUNT), uint(1))
               If(slot.lessThan(uint(capacity)), () => {
                 const s = int(slot)
@@ -816,7 +827,7 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
             })
           })
         })
-      })().compute(tier.w * tier.w) as unknown as ComputeNode,
+      })().compute(ring.w * ring.w) as unknown as ComputeNode,
     )
 
     // --- CAP: the atomic counted every survivor, including any past the
@@ -831,7 +842,7 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
     // --- the blade, rebuilt from the cell the compute left in the record
     const slot = int(instanceIndex)
     const recTexel = recNode.load(ivec2(slot.mod(cw), slot.div(cw)))
-    const b = bladeAt(tier, camCell, asFloat(recTexel.r), asFloat(recTexel.g))
+    const b = bladeAt(ring, camCell, asFloat(recTexel.r), asFloat(recTexel.g))
     const { rootXZ, ground, tuft, clump, cover, r1, r2, r4, moist } = b
     const root = vec3(rootXZ.x, ground.h, rootXZ.y)
     const N = ground.normal
@@ -949,12 +960,7 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
       stemDir,
       h,
       width,
-      flat: asFloat(flat),
-      right: asVec3(widthAxis),
       fwd: asVec3(bladeFwd),
-      r1: asFloat(r1),
-      r2: asFloat(r2),
-      r3: asFloat(b.r3),
       r4: asFloat(r4),
       r5: asFloat(b.r5),
       drift: asFloat(b.driftLot),
@@ -974,7 +980,7 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
     const vAbove = asFloat(varying(p.y.sub(root.y)))
     const vCover = asFloat(varying(cover.mul(float(1).sub(smoothstep(0, CANOPY_FADE, root.sub(uCam).length())))))
     let col = asVec3(varying(species.colour(plant)))
-    if (tier.plant.startsWith('blade')) {
+    if (ring.plant.startsWith('blade')) {
       // The sward's own ramp: the ground's colour at the root, lifted, warmed
       // and paled toward the tip — derived, never a constant (ADR 0098).
       const groundCol = plant.ground
@@ -1014,16 +1020,10 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
       .mul(cloudShade(look, positionWorld.xz))
       .clamp(0, GLOW_MAX)
 
-    /**
-     * THE NORMAL, and why it is mostly the ground's.
-     *
-     * A field lit by ONE normal is what makes it read as a surface under the
-     * cel bands rather than as ten thousand cards (ADR 0094), so grass keeps
-     * the terrain's outright. But a fern frond and a cattail head are objects
-     * rather than surfaces, and a little of their own normal is what gives
-     * them roundness — Sucker Punch's outward-tilted normals, at `tilt`,
-     * which is small enough that a meadow does not turn to noise.
-     */
+    // THE NORMAL: the terrain's, leaned out by the species' own `tilt` (whose
+    // declaration in `plants.view.ts` says why it is mostly zero). Which way
+    // OUT is depends on the part: a tube leans along its azimuth, everything
+    // else across its own width.
     const around = asVec3(widthAxis.mul(partA.x.cos()).add(bladeFwd.mul(partA.x.sin())))
     const tiltDir = asVec3(tag.sub(TAG.tube).abs().lessThan(0.5).select(around, widthAxis.mul(side)))
     const normal = species.tilt > 0 ? asVec3(mix(N, N.add(tiltDir.mul(TILT_SPREAD)).normalize(), species.tilt)) : N
@@ -1032,9 +1032,7 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
     const m = mat as unknown as { positionNode: unknown; normalNode: unknown; emissiveNode: unknown }
     m.positionNode = p
     m.normalNode = transformNormalToView(normal)
-    // Back-scatter is a LEAF thing: light through a thin blade. A petal is
-    // already the brightest thing in the frame and a glowing one blows out.
-    m.emissiveNode = species.tilt > 0.4 ? vec3(0, 0, 0) : glow
+    m.emissiveNode = species.glow ? glow : vec3(0, 0, 0)
     mat.side = THREE.DoubleSide
 
     // The count is the indirect buffer's, not this — but three still wants a
@@ -1105,8 +1103,8 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
         const s = RINGS[t]!.spacing
         camCells[t]!.value.set(Math.floor(uCam.value.x / s), Math.floor(uCam.value.z / s))
       }
-      // Arm every tier's arguments, scatter into them, then clamp. Each stage
-      // is ONE call with all four tiers in it — the renderer's array form puts
+      // Arm every ring's arguments, scatter into them, then clamp. Each stage
+      // is ONE call with every ring in it — the renderer's array form puts
       // them in a single pass — and the three stages are three passes, because
       // a pass boundary is the ordering guarantee the cap depends on.
       view.renderer.compute(arms)

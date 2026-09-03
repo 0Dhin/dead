@@ -72,12 +72,15 @@ const LOOKS: Record<MushroomKind, Look> = {
   },
 }
 
-/** Sides round a cap and rings up it — 14 × 4 is 112 triangles for the dome
- *  and 14 for the gills, which is a rock's worth of geometry for a thing a
- *  player kneels down to look at. Fourteen rather than twelve because a wart
- *  cannot be smaller than a facet, and at twelve one wart took a quarter of
- *  the cap. */
+/** Sides round a cap and rings up it: 112 triangles for the dome and 28 for
+ *  the gills. Fourteen rather than twelve because a wart cannot be smaller
+ *  than a facet, and at twelve one wart took a quarter of the cap.
+ *
+ *  The STEM gets eight, because nothing about a stem needs a cap's
+ *  resolution — that is 48 triangles instead of 84, and a cap is ~190 rather
+ *  than ~224, which on a clump of four is a rock's worth of saving. */
 const SIDES = 14
+const STEM_SIDES = 8
 const RINGS = 4
 /** How far the rim rolls back under itself, as a fraction of cap radius, and
  *  where along the profile the roll starts. THE defining feature: at zero
@@ -153,9 +156,9 @@ function cap(
       r * (STEM_NECK + (STEM_FOOT - STEM_NECK) * Math.pow(1 - t, 2.2)) * (1 + 0.28 * Math.max(0, 1 - t * 5))
     const r0 = rad(t0)
     const r1 = rad(t1)
-    for (let s = 0; s < SIDES; s++) {
-      const a0 = spin + (s / SIDES) * Math.PI * 2
-      const a1 = spin + ((s + 1) / SIDES) * Math.PI * 2
+    for (let s = 0; s < STEM_SIDES; s++) {
+      const a0 = spin + (s / STEM_SIDES) * Math.PI * 2
+      const a1 = spin + ((s + 1) / STEM_SIDES) * Math.PI * 2
       const c0 = Math.cos(a0)
       const s0 = Math.sin(a0)
       const c1 = Math.cos(a1)

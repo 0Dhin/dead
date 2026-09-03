@@ -63,7 +63,7 @@ is what a real drift edge looks like. And adjacency in the field IS adjacency
 on the ground, so the band order is an artistic choice rather than an
 arbitrary one.
 
-### One stem, four ways of attaching to it
+### One stem, and four rules for building on it
 
 `plants.view.ts` is the vocabulary. Every species is the grass field's own
 stem — which already bends, presses flat and blows about — plus parts hung on
@@ -166,6 +166,26 @@ And two things fixed because a frame showed them: ferns standing in the mud of
 the plaza's worn skirt (the forest field is high beside it — the gate takes
 `bare` off now), and a thistle brush at `LILAC` reading as a white asterisk
 from above, which is the angle a player mostly sees one from.
+
+### Found in the review pass, by reading rather than by looking
+
+- **A threshold was standing in for a rule.** Back-scatter was gated on
+  `tilt > 0.4` — a proxy for "is this foliage or a petal" that happened to
+  deny the FERN its glow, which is the one species on the list most obviously
+  made of thin translucent leaves. It is an explicit `Plant.glow` now, and a
+  test pins which species have it.
+- **A floret's size wobbled with its tilt.** `mix(dir, up, tilt)` between two
+  orthogonal unit vectors is up to 30% short in the middle, so `size` stopped
+  meaning metres. Normalised.
+- **Five of the twenty context fields were dead** — `flat`, `right`, `r1`,
+  `r2` and `r3`, computed and handed to every species for nothing. Removing
+  `r3` is also a guard: it is the aliveness roll, and offering it invites the
+  bug it already caused once.
+- The three blade LODs, the spent-flower mix and the habitat context were each
+  written out more than once; the attach frame was rebuilt by every rule that
+  hangs off it (twice on a daisy, four times on a thistle) and is now built
+  once per species. The mushroom's stem dropped from a cap's fourteen sides to
+  eight, which is a rock's worth of triangles back on a clump of four.
 
 ### Not done, with reasons
 

@@ -74,6 +74,17 @@ describe('the species table', () => {
     }
   })
 
+  it('lets light through foliage and not through petals', () => {
+    // Back-scatter is the key transmitted through a thin leaf. A head made of
+    // petals is already the brightest thing in the frame and blows into bloom
+    // if it is lit from behind as well. This was a threshold on `tilt`, which
+    // silently denied the FERN a glow — the one species most obviously made
+    // of thin translucent leaves.
+    for (const [id, p] of Object.entries(PLANTS)) {
+      expect(p.glow, id).toBe(id !== 'disc' && id !== 'globe')
+    }
+  })
+
   it('lights grass with the ground and nothing else', () => {
     // A field lit by ONE normal is what makes it read as a surface under the
     // cel bands rather than as ten thousand cards (ADR 0094). Only things
