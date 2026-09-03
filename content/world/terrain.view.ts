@@ -92,6 +92,35 @@ const FINE_M = 18
 /** Metres over which tarmac fades into grass at the plaza's edge. A crisp
  *  kerb rather than the stamp's 26 m skirt: the lot ends where it ends. */
 const PAVED_FADE = 3
+/**
+ * THE TARMAC IS LOSING (ADR 0099).
+ *
+ * The lot ended at a crisp three-metre kerb and meadow began, as though
+ * somebody had mowed it last week — on a plaza the whole game is premised on
+ * people having abandoned. So the tarmac gets cracks: `1 − |noise|` peaks
+ * along the noise's own zero crossings, which is the standard way to draw a
+ * WINDING LINE rather than a blob, and the threshold picks the thin band
+ * round it. The grass reads the same mask (`grass.view.ts`, `CRACK_GRASS`)
+ * so a blade comes up exactly where the ground has split, and moss follows
+ * the joints because that is where the water sits.
+ *
+ * ONE fractal noise, and that is deliberate: this is evaluated per fragment
+ * across the whole screen, and most of those fragments are nowhere near the
+ * lot. A second octave would double the cost of a term that is multiplied by
+ * zero over four fifths of the map.
+ */
+const CRACK_M = 5
+const CRACK_FROM = 0.8
+/** Moss in the joints, and the broad damp bloom on worn tarmac. */
+const MOSS = 0x5b6a41
+const MOSS_JOINT = 0.8
+const MOSS_WEAR = 0.24
+const MOSS_MIX = 0.72
+
+/** How cracked the tarmac is at a world (x, z), 0 sound … 1 split open. The
+ *  grass reads it too, so a blade comes up where the ground has parted. */
+export const crackAt = (xz: Node<'vec2'>) =>
+  smoothstep(CRACK_FROM, 1, float(1).sub(mx_fractal_noise_float(xz.mul(1 / CRACK_M), 2, 2, 0.5).abs()))
 
 /** How paved a world (x, z) is: 1 on the lot, 0 past `PAVED_FADE` beyond its
  *  edge — a rounded-box SDF against the stamp. The grass reads it too, so no
@@ -116,6 +145,30 @@ export interface LookUniforms {
   /** 1 by day, 0 by night — gates what only sunlight does. */
   day: UniformNode<'float', number>
   windPhase: UniformNode<'float', number>
+  /**
+   * THE KEY'S OWN COLOUR (ADR 0098) — whatever is in the sky tonight.
+   *
+   * The grass needs it for the two terms that are the LIGHT rather than the
+   * surface: a specular sheen is the light's colour by definition, and
+   * back-scatter is that light transmitted through a leaf. Both used to be
+   * hard-coded (a cream glint, a fixed green glow), which meant `bloodmoon`
+   * put summer highlights on the meadow under a red moon and `neon` fought a
+   * magenta key. A mood owns the light; nothing downstream should be
+   * asserting what colour it is.
+   */
+  keyColor: UniformNode<'color', THREE.Color>
+  /**
+   * THE SHADE'S HUE, at unit value — the hemisphere fill normalised.
+   *
+   * What occlusion should drift TOWARD. The cel material's header makes the
+   * point that BotW shadows read as colour rather than as darkness, and the
+   * hemisphere fill IS the shade side in this world (the ramp bands only the
+   * key's term). Normalised because the darkening is the occlusion term's job
+   * and the brightness is the light's; multiplying albedo by a dim fill would
+   * make the same clump twice as dark at night as at noon, which is the sun
+   * being applied twice.
+   */
+  shadeTint: UniformNode<'color', THREE.Color>
 }
 
 /**
@@ -141,6 +194,8 @@ const makeLookUniforms = (): LookUniforms => ({
   cloudCover: uniform(0.3),
   day: uniform(0),
   windPhase: uniform(0),
+  keyColor: uniform(new THREE.Color(1, 1, 1)),
+  shadeTint: uniform(new THREE.Color(1, 1, 1)),
 })
 
 /** How much of a spot is under cloud right now, as a multiplier on albedo
@@ -196,7 +251,13 @@ export const groundAlbedo = (
   const rockMix = smoothstep(ROCK_FROM, ROCK_FULL, normal.y)
   const alt = smoothstep(ALT_LO, ALT_HI, p.y)
   const ground = mix(mix(dirt, rock, rockMix), color(ALPINE), alt.mul(0.5))
-  return mix(ground, color(PAVED), pavedWeight(paved, p.xz)).mul(cloudShade(look, p.xz))
+  // The lot, losing: moss along the cracks and a broad damp bloom on the
+  // worn parts, on the `fine` noise the mottle already pays for.
+  const moss = asFloat(
+    crackAt(p.xz).mul(MOSS_JOINT).add(smoothstep(-0.1, 0.5, fine).mul(MOSS_WEAR)).clamp(0, 1),
+  )
+  const tarmac = mix(color(PAVED), color(MOSS), moss.mul(MOSS_MIX))
+  return mix(ground, tarmac, pavedWeight(paved, p.xz)).mul(cloudShade(look, p.xz))
 }
 
 export interface PavedUniforms {

@@ -119,7 +119,10 @@ export function scatterPlacements(r: ScatterRecipe, terrain: TerrainRecipe, shel
           const mz = z + (h3 - 0.5) * 5
           const my = terrainHeightAt(terrain, mx, mz)
           const mk = h6 < 0.4 ? 'red' : h6 < 0.75 ? 'brown' : 'pale'
-          out.push({ def: 'mushroom', pos: [mx, my - 0.02, mz], yaw: h7 * 6.283185307179586, params: { size: 0.7 + h3 * 0.8, kind: mk } })
+          // A seed, like the tree's and the rock's: `view.ts` grows a
+          // clump of three to seven from it (ADR 0099).
+          const ms = Math.floor(dHash2(gx, gz, r.seed + 1003) * 1e6)
+          out.push({ def: 'mushroom', pos: [mx, my - 0.02, mz], yaw: h7 * 6.283185307179586, params: { size: 0.7 + h3 * 0.8, kind: mk, seed: ms } })
         }
       } else {
         // A rock wants a reason: bare ground, a slope, or the one in three

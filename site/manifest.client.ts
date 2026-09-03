@@ -19,6 +19,7 @@ import jetpack_view from '../content/gear/jetpack/view'
 import pawn_view from '../content/pawn/view'
 import powerup_view from '../content/creatures/powerup/view'
 import rifle_view from '../content/weapons/rifle/view'
+import mushroom_view from '../content/scenery/mushroom/view'
 import rock_view from '../content/scenery/rock/view'
 import trailer_view from '../content/vehicles/trailer/view'
 import tree_view from '../content/scenery/tree/view'
@@ -39,6 +40,7 @@ export const views: Views = {
   pawn: pawn_view,
   powerup: powerup_view,
   rifle: rifle_view,
+  mushroom: mushroom_view,
   rock: rock_view,
   trailer: trailer_view,
   tree: tree_view,

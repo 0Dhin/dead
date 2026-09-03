@@ -6,7 +6,13 @@ a review pass took the meadow from a uniform lawn to tufts, zones, straw,
 flowers, a trample field and cloud shade, porting what the snake's grass had
 learned; a third pass gave the world a LAND MAP (forest, wet, bare, bloom)
 that ground, grass and scatter all read, dirt tracks, reeds, petal flowers,
-mushrooms, better trees and rocks, a far grass ring, and a day sky. The
+mushrooms, better trees and rocks, a far grass ring, and a day sky. A FOURTH pass
+(2026-09-03) rebuilt the grass onto the GPU and gave it clumps
+([ADR 0098](decisions/0098-a-clump-is-a-denser-part-of-a-sward.md)), and a
+FIFTH turned the field into a plant VOCABULARY — eight species in drifts,
+bracken in the wood, cattails in the wet, thistles on the tracks, a grown
+mushroom and a plaza that is losing to its own cracks
+([ADR 0099](decisions/0099-a-drift-is-one-species-not-four.md)). The
 record is
 [ADR 0094](decisions/0094-the-land-rises-out-of-the-mist.md) and STATUS;
 this doc is the design and the findings. Looked at in the studio on real
@@ -47,8 +53,9 @@ Nothing about the mist moved.
 | The def | `content/terrain/heightfield/entity.ts` | `terrain`: the ground plus the catch net. The recipe arrives as spawn PARAMS — the folder is copy-portable and does not know which world it stands in |
 | The view | `content/world/terrain.view.ts` | One mesh over the collider's own triangles, smooth grid normals, the cel material; colour is three noises, a slope break to rock, a wet cooler green in the lowest field, sparse straw swathes, an altitude bleach, cloud shadows drifting on the wind, and the plaza painted as the tarmac the slab was. Exposes a height texture and the look's handles (sun, cloud cover, day, wind phase) for the grass |
 | The shadow box | `content/world/environment.view.ts` — `followShadow` | The ±45 m box rides 18 m ahead of the camera, snapped to its own texel in light space so nothing crawls |
-| The grass | `content/world/grass.view.ts` | Three instanced draws (near 120², mid 132², flowers 88² cells); every blade hashed from the ABSOLUTE lattice cell it stands in, planted on the height texture, lit with the terrain's normal, rooted in `groundAlbedo`'s green. Tufts from a three-wave field (height, density, outward splay), height zones on a 120 m noise, the ground's straw swathes and a 6 m hue drift, a forward curve, wind as a slow field + flutter + gust swell + a travelling one-way lean, sun back-scatter and a gust-coupled tip sheen, flowers with petal heads in patches. `Quality.grass` dials it |
+| The grass | `content/world/grass.view.ts` | GPU-DRIVEN since [ADR 0098](decisions/0098-a-clump-is-a-denser-part-of-a-sward.md): a compute walks each ring's lattice (360² near at 0.15 m, 360² mid at 0.30, 346² far at 0.55, 88² flowers), decides the blade lives, culls it to the camera's cone, and `atomicAdd`s it a slot in a record texture that drives a `drawIndexedIndirect`. Every blade is still hashed from the ABSOLUTE cell it stands in, planted on the height texture, lit with the terrain's normal and rooted in `groundAlbedo`'s green. CLUMPS at 0.9 m (a jittered Voronoi that pulls roots together and shares height, facing and hue) under the 8–10 m tuft swell, height zones on a 120 m noise, straw swathes, a forward curve, wind as a slow field + flutter + gust swell + a travelling one-way lean, canopy occlusion by depth-in-metres × local cover, back-scatter and sheen in the KEY's colour, flowers with petal heads in patches. `Quality.grass` × the Grass settings row dials it |
 | The press field | `content/world/press.view.ts` | Where the grass has been walked on: a 256² storage texture under the camera, snapped to its texels, that bodies stamp into and a compute decays each frame. A blade reads press and push direction in one tap; trails stay down behind a walker. Ported from the snake's `GrassPressField`, flattened onto the ground and moved onto compute |
+| The plants | `content/world/plants.view.ts` | WHAT GROWS ([ADR 0099](decisions/0099-a-drift-is-one-species-not-four.md)): eight species as geometry builders and node graphs, each a STEM plus parts hung on it in the stem's own frame. Four placement rules — stem, sweep (a cantilevered leaf or petal), disc (a floret, a four-vertex diamond) and tube (a surface of revolution) — cover a daisy, an umbel, a spike, a clover head, a bracken frond, a cattail and a thistle in 40–80 vertices each. Foliage is the ground's colour; petals are a constant the DRIFT picks; light is the key's |
 | The scatter | `content/world/scatter.ts`, `content/scenery/{tree,rock,mushroom}/` | One hash per grid cell, kept by what the land map wants there: a stand keeps most cells as trees and grows them bigger, with mushrooms (a clump of two, red/brown/pale, sensors) in its litter and bushes at its edge; bare dry ground keeps rocks and the odd dead tree; open meadow keeps few of anything; a rock in a green meadow needs a slope or a one-in-three reason. A tree or rock carries a `seed` |
 | The grown tree | `content/scenery/tree/view.ts` over the `ModelSkin.make` seam | Branches by space colonisation (attractors fill the crown, nodes grow toward their mean, a tropism leans growth up), radii by Murray's pipe model from the twigs down, tubes with a joint overrun; leaves as a few hundred rounded cards per tree shaded with the CROWN's surface normal — the foliage trick that turns cards into a lit volume under the cel ramp — lighter at the top, darker inside, each with its own hue lot and sway phase. Four kinds (round, pine, bush, dead), twelve archetypes each, grown once and shared; the sim keeps a trunk and a crown sensor |
 | The cragged rock | `content/scenery/rock/view.ts` | The snake's rock, ported: an icosahedron displaced radially by a coherent noise, squashed, flattened underneath, FLAT-shaded facet by facet; a stone palette (tan, grey, slate by tint) lit at the tops and dark in the crevices, moss on the flattest tops; one to three stones per skin. The sim keeps one sphere |
@@ -95,6 +102,44 @@ Nothing about the mist moved.
   land texture was laid out the same but sampled by (x, z), so every field
   the view read was the sim's mirrored across the diagonal — flowers grew
   where the sim had put a stand. `landSample` samples (z, x).
+- **Three quarters of the field's vertex work was on blades that did not
+  exist.** 79,028 instances and 917k vertices a frame put ~19,000 blades on
+  the ground, ~8,100 of them ever in front of the camera — a square window
+  over a circular ring, a density mask that halves what is left, and no view
+  cull on a field that casts no shadow and is therefore drawn for one camera.
+  The compute + indirect rebuild draws 29,787 blades for 311k vertices, at
+  five times the near-field density. ADR 0098 has the table.
+- **Nothing varied the meadow between 0.4 m and 8 m** — the band a clump
+  lives in. Tufts are 8–10 m, patches 40 m, the land map 29–91 m, and below
+  that only an uncorrelated per-cell hash. That gap IS the "uniform, too
+  separated" read.
+- **Clumps that fall to zero read as islands on bald earth.** A clump is a
+  denser part of a sward, not a plant on its own; the falloff runs to a floor
+  and the bare ground comes from bald clumps and the macro patch instead.
+- **The mid ring at 7.7 cells/m² read as mown ground behind a meadow.** Screen
+  blade density goes as ρ·d², so a ring twice as far out may be four times
+  thinner — and the step across a handover is the thing to hold, which
+  `grass.test.ts` now does.
+- **Blades that taper to a point read as thorns** once the density is high
+  enough to see them up close. `TIP_WIDTH` keeps 14% of the base width.
+- **`atomicStore` does not compile in r185.** Every atomic is emitted as an
+  expression and `atomicStore` is the one WGSL atomic that returns nothing;
+  `atomicAnd(…, 0)` does the same job and compiles.
+- **A part scaled by its plant's height is a bug waiting for a tall plant.**
+  The field multiplies height by four noises; an umbel that drew the long
+  straw came out 2.5 m tall carrying a floret the size of a dinner plate.
+  Parts are metres, and `vigour` caps how much of the field's opinion a
+  non-grass species takes.
+- **`r3` is the aliveness roll**, so every plant that exists has drawn a low
+  one. Used for anything else it is a heavily biased number — it read as
+  "four flowers in five have gone over" and bleached the whole meadow.
+- **A quad cannot be tapered into a lozenge**: all four vertices are at its
+  ends, so pinching them pinches the whole thing into a bar. A spike of those
+  reads as a row of signposts. A floret is a four-vertex DIAMOND.
+- **A cap profile that reaches full width two fifths of the way out is a
+  drum.** Sine out and cosine up is a dome by construction.
+- **Bracken with five long pinnae reads as reeds** — the read is the fringed
+  outline, not the count.
 - **A ring that shrinks its blades draws a line.** The first cross-fade
   scaled every blade to nothing at a ring's edge, and the eye read the band
   of short grass round the camera as a circle. Rings now hand over by
@@ -157,7 +202,8 @@ skins, ~3–6k triangles a tree and ~150 a rock, each its own draw (two for a
 tree) and in the shadow pass too — roughly 1.5 M triangles and 700 draws
 before shadows. That is the one to measure first.
 
-**Named, not built.** Tree LOD (a grown tree is ~3–6k triangles and ~380
+**Named, not built.** (The far grass tier and a grass quality row landed in
+ADR 0098; what is left of that list is here.) Tree LOD (a grown tree is ~3–6k triangles and ~380
 of them draw individually, twice with shadows; impostors or a far card past
 the mist are the levers); terrain LOD rings (one draw is fine at 512 m; a
 kilometre wants clipmap rings); a spawn occlusion test
@@ -165,7 +211,9 @@ kilometre wants clipmap rings); a spawn occlusion test
 since the horde; hills make it urgent — a body walking down a slope is
 visible above the mist at 92 m); cloud shadows on the SCATTER (the pools'
 stock cel material has no hook for the mask; the ground and the grass have
-it); water; more than one biome — the land map is the seam for a second
+it); the canopy term on the GROUND (ADR 0098 names why it was
+left); a fat blade record, which would take the per-vertex setup down to
+per-blade; water; more than one biome — the land map is the seam for a second
 (a scrub or a marsh is another set of fields and another scatter table);
 tree impostors for the far scatter; editing the scatter and land recipes in
 the studio; grass in the studio's neutral room; a `surface` per stamp so the

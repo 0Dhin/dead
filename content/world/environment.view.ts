@@ -28,6 +28,10 @@ import {
   QUALITY_NAMES,
   QUALITY_DEFAULT,
   RESOLUTION_DEFAULT_INDEX,
+  GRASS_DEFAULT_INDEX,
+  GRASS_KEY,
+  GRASS_LABELS,
+  GRASS_PARAM,
   RESOLUTION_KEY,
   RESOLUTION_LABELS,
   RESOLUTION_PARAM,
@@ -217,6 +221,28 @@ function bootResolution(): number {
   return readSettingIndex(RESOLUTION_KEY, RESOLUTION_LABELS.length, RESOLUTION_DEFAULT_INDEX)
 }
 
+/**
+ * Which Grass row to boot on — `?grass=sparse` wins and is written through,
+ * the same way `?gfx` and `?res` do.
+ *
+ * The URL form is the label, lower-cased, so what you type is what the menu
+ * shows. An unrecognised value is ignored rather than rounded: a field that
+ * quietly came up at a density nobody asked for is exactly the thing that
+ * makes a look impossible to compare against itself.
+ */
+function bootGrass(): number {
+  const url = new URLSearchParams(location.search).get(GRASS_PARAM)
+  if (url !== null) {
+    const i = GRASS_LABELS.findIndex((l) => l.toLowerCase() === url.toLowerCase())
+    if (i >= 0) {
+      writeSetting(GRASS_KEY, String(i))
+      console.log(`[schizo] grass: ${GRASS_LABELS[i]} (?${GRASS_PARAM})`)
+      return i
+    }
+  }
+  return readSettingIndex(GRASS_KEY, GRASS_LABELS.length, GRASS_DEFAULT_INDEX)
+}
+
 /** Which mood to boot in — `?mood=bloodmoon` wins and is written through,
  *  exactly as `?gfx` is and for the reason given there. */
 function bootMood(): MoodId {
@@ -337,6 +363,10 @@ export function environment(view: View): Environment {
   // by the hemisphere derivation below.
   const sunPos = new THREE.Vector3()
   const hemiMix = new THREE.Color()
+  /** Scratch for the shade tint's normalisation, and the colour it falls back
+   *  to when the fill is black (`blackout` at its darkest stop). */
+  const shadeTint = new THREE.Color()
+  const WHITE = new THREE.Color(1, 1, 1)
   /** Scratch for the god rays' screen-space sun probe — see `aimGodRays`. */
   const sunNdc = new THREE.Vector3()
   const camFwd = new THREE.Vector3()
@@ -459,6 +489,14 @@ export function environment(view: View): Environment {
     const q = resolveQuality(current ?? QUALITY_DEFAULT)
     view.renderer.setPixelRatio(bufferScale(q.pixelRatio, window.devicePixelRatio, RESOLUTION_SCALES[resolution] ?? 1))
   }
+  /** The Grass row's pick, held for the same reason `resolution` is: the field
+   *  has two owners (the preset and the row) and both have to ask the same
+   *  question. Like resolution, this rebuilds nothing — the compute reads two
+   *  uniforms and the next frame is denser or thinner. */
+  let grassRow = bootGrass()
+  const applyGrass = (): void => {
+    grass.setTier(resolveQuality(current ?? QUALITY_DEFAULT), grassRow)
+  }
   /**
    * WHERE THE PICTURE RESTS, and the one struct with two owners (`PostRest`).
    *
@@ -560,7 +598,7 @@ export function environment(view: View): Environment {
     rest.grain = tierGrain
     focusing = q.dof
     dust.setTier(q)
-    grass.setTier(q)
+    applyGrass()
     post.aberration.value = rest.aberration
     post.grain.value = rest.grain
     // ALL THREE ARE LIVE UNIFORMS, and the first one used not to be.
@@ -773,6 +811,16 @@ export function environment(view: View): Environment {
     // cloud shadows by moonlight exist, faintly.
     terrain.look.day.value = Math.min(1, Math.max(0, sunPos.y * 4)) * (l.sunDisc > 0.5 ? 1 : 0.35)
     terrain.look.windPhase.value = windPhase
+    // The key's own colour, for the grass's sheen and back-scatter (ADR 0098):
+    // both are the LIGHT rather than the surface, and both used to be
+    // constants that argued with every mood but the default one.
+    terrain.look.keyColor.value.setHex(l.light)
+    // …and the shade's HUE at unit value — `env.hemi.color` is the fill after
+    // the mood's own tint (set a dozen lines above), normalised here because
+    // the canopy term wants the colour of the shade and not its brightness.
+    shadeTint.copy(env.hemi.color)
+    const peak = Math.max(shadeTint.r, shadeTint.g, shadeTint.b)
+    terrain.look.shadeTint.value.copy(peak > 1e-3 ? shadeTint.multiplyScalar(1 / peak) : WHITE)
     // …and the one wind all three of them drift on.
     post.windPhase.value = windPhase
     volumetrics.windPhase.value = windPhase
@@ -854,6 +902,33 @@ export function environment(view: View): Environment {
       onSelect: (i) => {
         resolution = i
         applyResolution()
+      },
+    },
+    {
+      /**
+       * GRASS — how much meadow, and how far out (ADR 0098).
+       *
+       * The second row that is orthogonal to the preset ladder, and here for
+       * the same reason Resolution is: it is a knob you want to move ALONE,
+       * against a fixed tier. It multiplies whatever the preset already said,
+       * so `off` stays no field at all and the row says how much of what is
+       * left you want.
+       *
+       * FREE TO CHANGE, like Resolution and unlike Graphics: the field is
+       * decided by a compute reading two uniforms, so a pick lands on the next
+       * frame with nothing rebuilt and no shader recompiled. It is therefore
+       * the row to sweep while looking at the meadow — and the one to reach
+       * for first on a machine that cannot hold its preset outdoors, because
+       * `Sparse` pulls the rings in rather than thinning the near field, which
+       * is where a thin field looks worst.
+       */
+      key: GRASS_KEY,
+      label: 'Grass',
+      options: [...GRASS_LABELS],
+      initial: GRASS_DEFAULT_INDEX,
+      onSelect: (i) => {
+        grassRow = i
+        applyGrass()
       },
     },
     {

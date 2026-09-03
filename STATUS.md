@@ -13,8 +13,28 @@ top deck", which was true when written and false by the time it was read,
 because the car park had been deleted. A status file you have to date-check is
 not a status file. Cut it again the moment it starts reading like a changelog.)*
 
-**2026-09-02, branch `dhin`, five commits past `main`** — **the landscape
-is built and unshipped.** The ground is a heightfield generated from a
+**2026-09-03, branch `dhin`, six commits past `main`** — **the landscape and
+a wheelchair are built and unshipped.** The chair is the newest thing and the
+one nothing has looked at: `content/vehicles/wheelchair/` is a 73-part chrome
+folding chair on free-swivelling trailing casters, hand-propelled by a
+stroke-and-recovery cycle rather than a throttle, differentially steered (one
+rim per hand — it pivots on the spot), with a rim-clamp brake, a LATCHED
+wheelie you tap into and out of, a bunny hop on a tap of the same key that
+clamps the rims when held, air control for spins and flips, and hills that are
+climbable to about 1:4 and progressively harder ([ADR 0095](docs/decisions/0095-a-wheelchair-is-not-a-small-car.md)).
+Its rider's arms push it: a new `wheelchair` posture plus the rig's first
+`PoseClipSource.seated` lane, driven from distance and felt acceleration with
+nothing on the wire. It is parked beside the platform. It is also the first
+seat in the kit with **no seatbelt** — a super or a tank swipe throws you out,
+and so does putting the chair on its side
+([ADR 0096](docs/decisions/0096-a-ragdoll-lets-go-of-its-seat.md)), which is
+also where the SEAT BUG it surfaced is written up: a ragdolling rider stayed
+nominally seated and got left behind, measured at 11.7 m on the truck and 6.5 m
+on the wheelchair, and is fixed for both. The MODEL has been looked at on real
+hardware; the handling numbers all came off headless probes and **have not been
+played.**
+
+Behind it, **the landscape is built and unshipped.** The ground is a heightfield generated from a
 recipe ([ADR 0094](docs/decisions/0094-the-land-rises-out-of-the-mist.md),
 [docs/landscape.md](docs/landscape.md)): a paved plaza at y = 0 in a bowl
 of rolling grass that sits inside the mist, a rim rising out of it, a LAND
@@ -22,22 +42,47 @@ MAP (forest, wet, bare, bloom) that ground, grass and scatter all read, dirt
 tracks and patches, a wood of GROWN trees — branches by space colonisation,
 painterly leaf cards — pines, bushes, dead trees, cragged rocks and
 mushrooms in stands from a seed, a blade field lit with the ground's
-normal — tufted, zoned, strawed, reedy where wet, flowered with petals where
+normal — zoned, strawed, reedy where wet, flowered with petals where
 the map blooms, trampled through a press field, shaded by drifting cloud,
 cross-faded by count over three rings to the mist — a broken blue sky at
 noon, and a Terrain panel in the studio's world tool that edits the recipe
-and writes it back. Every stage was
+and writes it back. **The grass was rebuilt on 2026-09-03**
+([ADR 0098](docs/decisions/0098-a-clump-is-a-denser-part-of-a-sward.md)): it
+is GPU-driven now — a compute culls and compacts each ring into an indirect
+draw — which paid for CLUMPS at 0.9 m and five times the near-field density,
+**29,787 blades for 311k vertices where the old field drew ~8,100 visible
+blades for 917k**. It also fixed the dark stripe at each blade's root
+(occlusion is a depth in the canopy scaled by local cover, not a fraction of
+the blade), let the meadow have genuinely bare ground, and put the sheen and
+back-scatter in the KEY's colour so the field follows a mood instead of
+fighting it. There is a **Grass** settings row beside Resolution.
+
+**And on 2026-09-03 the field became a plant VOCABULARY**
+([ADR 0099](docs/decisions/0099-a-drift-is-one-species-not-four.md)):
+`content/world/plants.view.ts` holds **eight species** — three blade LODs, a
+daisy, an umbel, a spike, a clover head, bracken, a cattail and a thistle —
+each a stem with parts hung on it in the STEM'S OWN FRAME, in 40–80 vertices.
+Species come in DRIFTS now (one patch, one kind, one colour) rather than
+rolling a colour per flower; the wood has a fern layer, the wet lowland has
+bulrushes where it used to have recoloured grass, worn ground and the tracks
+grow thistles, and the plaza is LOSING — moss in the joints, grass through the
+cracks, and a line of willowherb along the kerb. The mushroom got the
+procedural skin it never had (a rolled cap, gills, a leaning swollen stem,
+three to seven from one seed) and its def dropped from five prims to two
+sensors. **Seven new species for 8% more vertices**: 30,647 plants in 336k
+vertices, against 29,787 in 311k. Every stage was
 **looked at** in the studio on real hardware and **none of it has been
 played**. `main` is still the axe tree shipped earlier today; nothing here is
 on deadaxe.com.
 
 ## The gates, as of this line
 
-`npm test` — **1,670 passing, 16 skipped** across six suites (engine 145,
-client 337, body 177, server 22, ui 19, site 970). `npm run typecheck` clean.
-`npm run check` clean, CONTENT `01cc8413f64d9bb1`. Goldens unmoved: the
+`npm test` — **1,762 passing, 16 skipped** across six suites (engine 145,
+client 337, body 189, server 22, ui 19, site 1050). `npm run typecheck` clean.
+`npm run check` clean, CONTENT `409132a65c8b545d`. Goldens unmoved: the
 stage harness still spawns the flat `ground`, so the terrain never reaches a
-golden scenario.
+golden scenario — and the wheelchair's `seated` pose lane is an optional hook
+that no fixture rig declares, so it cannot reach one either.
 
 Three greens is the bar, and none of them is assumed here — re-run them; they
 take about a minute together.
@@ -55,13 +100,18 @@ RECIPE ([ADR 0094](docs/decisions/0094-the-land-rises-out-of-the-mist.md)):
 a 512 m heightfield at 2 m, the plaza flattened to 0 by a stamp, the field
 at −3 m inside the mist, hills of six metres, a rim from 128 m rising to
 ~26 m, a land map of four fields, and a wood placed by a seed in stands
-(~380 entities). The grass is four instanced draws and one small compute
-(the press field bodies stamp into), costing the CPU a few uniforms. The studio's Terrain panel edits the recipe live and
+(~380 entities). The plant field is ELEVEN indirect draws and four small computes — three
+passes (arm, scatter, cap) over all the rings, plus the press field bodies
+stamp into — costing the CPU a few uniforms and never learning its own count.
+Each ring is one species in one habitat. The studio's Terrain panel edits the recipe live and
 writes `content/world/terrain.ts` back.
 
 The pawn walks, jumps (with a grounded wind-up), vaults, mantles, hangs,
 wall-runs, drives, wields three guns and an axe, wears a jetpack, ragdolls and
-gets back up. The axe is three strikes on one button and a modifier
+gets back up. It also SITS IN A WHEELCHAIR and pushes itself along: the one
+vehicle here that is driven with hands rather than pedals, so it took three
+new verbs in the driving input context (a rim each on the mouse buttons, a
+lean on Ctrl) and the help line now branches on what is being driven. The axe is three strikes on one button and a modifier
 ([ADR 0089](docs/decisions/0089-the-edge-is-what-hits.md),
 [0090](docs/decisions/0090-the-arm-goes-where-the-actor-s-went.md),
 [0092](docs/decisions/0092-a-wind-up-that-outruns-its-own-blow.md),
@@ -77,7 +127,7 @@ forehand's roll leads with the hammer face. The bit is what lands: four
 swept tracers and an edge gate decide cut or blunt per contact, and the
 active ragdoll answers on the struck part from a point on the skin. The wall run's legs stride
 again ([ADR 0091](docs/decisions/0091-a-move-that-keeps-the-bob-keeps-the-ground-gait.md)). The zombie family is four kinds on one brain. Vehicles are the
-truck and its trailer. The look is a day/night mood table, cel shading, a
+truck, its trailer and the wheelchair. The look is a day/night mood table, cel shading, a
 froxel air volume and a gather depth of field. The interface is COLD LIGHT,
 drawn in-scene rather than in the DOM.
 
@@ -109,15 +159,36 @@ the frame that would settle it ([docs/studio.md](docs/studio.md)).
 
 **The landscape (ADR 0094)** — looked at in the studio, wide and at ground
 level, under `goldenhour` only, and never played. What a hand would find
-first: the grass's wind and gust fronts in motion and the trail a run and a
-horde leave in it (pressed discs were seen under standing bodies, a decaying
-trail was not); the truck on the skirt; a ragdoll and a get-up on a grade; the wall
+first: the grass's wind and gust fronts in motion **through the clumped field
+of ADR 0098** and the trail a run and a horde leave in it (pressed discs were
+seen under standing bodies, a decaying trail was not — and neither has been
+seen since the rebuild); the truck on the skirt; a ragdoll and a get-up on a grade; the wall
 run against a trunk; the mist over the field at night and in every other
 mood; the shadow box's texel snap while turning; the day cycle turning over
 hills; whether ~390 trees in the shadow pass cost a frame on a healthy
 adapter (no GPU number was taken — the adapter reported `no timestamp-query`
-all session). The far field: blades stop at 54 m and the ground colour
+all session). The far field: blades stop at 89 m and the ground colour
 carries on alone, which is the design and has only been seen from a still.
+
+**The grass rebuild (ADR 0098)** was looked at hard — `/studio/world/` on
+real hardware, at eye height over open meadow, under `deadlight`,
+`goldenhour`, `bloodmoon` and `neon`, and three decisions in it are
+corrections to a version that passed every test (clumps falling to zero read
+as islands; the mid ring read as mown ground; blades tapering to a point read
+as thorns). What is still owed: `ashfall` and `blackout`; the field in
+MOTION, which is the whole of the wind and the trail; the four Grass rows
+against a frame; and a GPU millisecond, which needs a healthy adapter and has
+never been taken for the grass at all.
+
+**The plants (ADR 0099)** were looked at hard and species by species — the
+meadow drifts, a wood floor, a reedbed, the plaza's kerb, and the mushroom on
+the studio bench — and FIVE of the decisions in that ADR are corrections to a
+version that type-checked and tested clean (parts scaled by plant height, the
+biased `r3` lot, a quad that cannot be tapered into a lozenge, a cap profile
+that draws a drum, and bracken that reads as reeds). What is owed: every mood
+but `deadlight`; eight species blowing in ONE wind, which no still can show;
+the trail a runner leaves through a drift; and whether a meadow with flowers
+in it still reads as somewhere dangerous.
 
 **The look**
 - A full day/night cycle watched **turning**. Every mood was judged pinned at
@@ -152,6 +223,42 @@ carries on alone, which is the design and has only been seen from a still.
 **The level**
 - How the five items read spread across the deck, and what the plaza looks like
   with 52 × 44 m of car park gone from the west.
+
+**The wheelchair (ADRs 0095, 0096)** — the largest single debt on this list.
+The MODEL has been on a screen (the studio bench, real WebGPU, three views —
+four defects were found and fixed there that headless could not show), and so
+has a pawn SITTING in it on the plaza. Everything else is headless: the
+handling (top speed 2.6 m/s, coast-down 0.21 m/s², the pivot, the wheelie's
+269-of-270 balance, the 8 cm kerb it refuses flat and takes on a wheelie) and
+every one of the new hit reactions. What eyes and a hand
+would find first: whether the ARMS look like they are driving the wheels —
+that is the entire feature, and the push cycle is derived from acceleration
+rather than told, so a mismatch between hands and rims is the likeliest fault;
+whether the handrims read as rings at all (eight chord segments per wheel);
+whether the stroke rhythm reads as a skill or as input lag (a timed tap is only
+~13 % faster than holding); whether a full-lock turn at pace is a delight or a
+loss of control; whether the wheelie is findable; and whether the drawn rider's
+feet actually land on the footplates, which was solved on paper from a leg
+triangle and never looked at. Newest and least watched of all: **being thrown
+out of it** — the tumble is `dollCrash`'s leg sweep along the swipe's own
+direction and it has never been seen, and neither has the chair rolling on
+without you. The three-verb pad mapping is known-awkward (the right rim is
+on Y).
+
+**Where the chair can GO** is measured and only measured. On the plaza and on
+rolling grass it drives straight and never sticks (the grass has no colliders).
+It climbs a 1:14 ramp comfortably, a 1:6 with the heave, and grinds up a 1:4;
+it clears a 4 cm lip flat, needs the wheelie for 8–12 cm, and refuses 18.
+Down the rim's steeper faces it can roll over at pace — recoverable with the
+flip key, and arguably right — but nobody has driven it there.
+
+**And nothing about the TRICKS has been seen at all.** The hop, the wheelie
+hop's extra height, the air spin, the pitch control and the auto-level are all
+pinned by tests and none of them has been on a screen — and unlike the handling
+numbers, a trick system is almost entirely feel: whether the air time is enough
+to enjoy, whether the spin rate reads, whether landing one is satisfying or
+fiddly, and whether "let off the throttle to steer in the air" is discoverable
+or just confusing.
 
 **The axe (ADRs 0089, 0090, 0092, 0093)** — rebuilt three times, and the
 third time every pose was LOOKED at in the studio, paused, from the side,
@@ -297,6 +404,9 @@ PLAN because nobody knows what the fix is yet.
   [ADR 0084](docs/decisions/0084-the-air-is-one-volume.md).
 - **No gravity gun.** `packages/body/src/abilities/grab.ts` is intact and
   dormant; nothing grants the beam.
+- **No pad-friendly wheelchair mapping.** The two rims are the mouse buttons,
+  which is the good half; on a pad LB is free but RB is the handbrake and both
+  triggers are the pedals, so the right rim landed on Y. Rebinding works.
 - **No build mode.** The studio's world tool is the only way the map is edited
   ([ADR 0076](docs/decisions/0076-the-studio-is-the-level-editor.md)).
 - **No terrain LOD, no far grass tier, no trample memory, no scatter
