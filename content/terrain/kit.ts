@@ -221,6 +221,102 @@ export const terrainGeom = (r: TerrainRecipe): Extract<PrimGeom, { kind: 'height
 
 export const terrainHeights = (r: TerrainRecipe): Float32Array => terrainGeom(r).heights
 
+/**
+ * THE LAND MAP — what grows where, as four fields over the same grid the
+ * heights use, one byte each per sample: `forest` (stands of trees and the
+ * litter under them), `moist` (the wet lowland), `bare` (dirt: worn ground
+ * round the lot, patches, and the tracks a ridged noise draws), `bloom`
+ * (where flowers come up). ONE definition, three consumers: the scatter
+ * places by it in the sim, the ground colours by it and the grass grows by
+ * it in the view — so a stand of trees, its darker floor and its thinner
+ * grass are one fact rather than three noises that happen to agree.
+ *
+ * Sim domain (the scatter spawns bodies from it), so `dFbm2`/`dRidged2` and
+ * arithmetic only. Memoised beside the geometry.
+ */
+export interface LandMap {
+  /** Samples per side — the height grid's. */
+  n: number
+  /** RGBA8, `[(j * n + i) * 4]` for column j (x) and row i (z): forest, moist, bare, bloom. */
+  data: Uint8Array
+}
+
+/** Scales (1/m) and thresholds of the four fields. */
+const LAND = {
+  forestScale: 0.011,
+  /** Added to the forest noise before the ease: at 0.1 the field averaged
+   *  0.14 and only a twelfth of the ground was a stand; 0.32 gives a wood. */
+  forestLift: 0.32,
+  moistScale: 0.02,
+  patchScale: 0.02,
+  patchFrom: 0.52,
+  trackScale: 0.012,
+  trackFrom: 0.88,
+  bloomScale: 0.035,
+  bloomFrom: 0.25,
+  /** Moisture from height: full below `wetHi`, none above `wetLo`. */
+  wetLo: -1.5,
+  wetHi: -3.5,
+}
+
+const clamp01 = (t: number): number => (t < 0 ? 0 : t > 1 ? 1 : t)
+const smooth01 = (t: number): number => {
+  const c = clamp01(t)
+  return c * c * (3 - 2 * c)
+}
+
+/** The forest field at a world (x, z), 0 open … 1 dense stand. */
+export const forestAt = (r: TerrainRecipe, x: number, z: number): number =>
+  smooth01(dFbm2(x * LAND.forestScale, z * LAND.forestScale, r.seed + 909, 2) * 1.2 + LAND.forestLift)
+
+/** The four fields at a world (x, z), each 0…1. */
+export const landAt = (r: TerrainRecipe, x: number, z: number): { forest: number; moist: number; bare: number; bloom: number } => {
+  const y = terrainHeightAt(r, x, z)
+  const forest = forestAt(r, x, z)
+  const moistN = dFbm2(x * LAND.moistScale, z * LAND.moistScale, r.seed + 303, 2) * 0.5 + 0.5
+  const moist = smooth01((LAND.wetLo - y) / (LAND.wetLo - LAND.wetHi)) * (0.55 + 0.45 * moistN)
+  // Dirt: the worn ground round each flatten stamp's skirt (inside the lot
+  // is paved, not bare), patches where the meadow thins, and tracks.
+  let worn = 0
+  for (const s of r.stamps) {
+    if (s.kind !== 'flatten') continue
+    const w = stampWeight(s, x, z)
+    const ring = 4 * w * (1 - w) // peaks half way down the skirt
+    if (ring > worn) worn = ring
+  }
+  const patch = smooth01((dFbm2(x * LAND.patchScale, z * LAND.patchScale, r.seed + 707, 3) - LAND.patchFrom) * 3) * (1 - forest)
+  const track = smooth01((dRidged2(x * LAND.trackScale, z * LAND.trackScale, r.seed + 808, 1) - LAND.trackFrom) * 10) * 0.8
+  const bare = clamp01(Math.max(patch, track, worn * 0.7) * (1 - 0.5 * moist))
+  const bloom = smooth01((dFbm2(x * LAND.bloomScale, z * LAND.bloomScale, r.seed + 505, 2) - LAND.bloomFrom) * 3) * (1 - forest) * (1 - bare)
+  return { forest, moist, bare, bloom }
+}
+
+const landMaps = new Map<string, LandMap>()
+
+export const landMap = (r: TerrainRecipe): LandMap => {
+  const key = JSON.stringify(r)
+  const hit = landMaps.get(key)
+  if (hit) return hit
+  const n = terrainSamples(r)
+  const data = new Uint8Array(n * n * 4)
+  for (let j = 0; j < n; j++) {
+    const x = (j / (n - 1) - 0.5) * r.size
+    for (let i = 0; i < n; i++) {
+      const z = (i / (n - 1) - 0.5) * r.size
+      const l = landAt(r, x, z)
+      const k = (j * n + i) * 4
+      data[k] = Math.round(l.forest * 255)
+      data[k + 1] = Math.round(l.moist * 255)
+      data[k + 2] = Math.round(l.bare * 255)
+      data[k + 3] = Math.round(l.bloom * 255)
+    }
+  }
+  const out = { n, data }
+  if (landMaps.size >= KEEP) landMaps.delete(landMaps.keys().next().value!)
+  landMaps.set(key, out)
+  return out
+}
+
 /** The ground under a world (x, z) for a recipe spawned at the origin — the
  *  sampled triangle, exactly what the collider answers. */
 export const terrainHeightAt = (r: TerrainRecipe, x: number, z: number): number =>

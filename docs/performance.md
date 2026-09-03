@@ -174,7 +174,8 @@ effect between tiers:
 | volumetric lighting (quarter res, 16 steps) | **~0.9**, +4 draws | measured on HIGH before froxels; now MEDIUM-and-below only |
 | froxel fog (160×90×64, two compute passes) | **~0.2 compute** | replaces the volumetric AND god rays at HIGH (ADR 0084); one healthy-adapter sitting, night scene. Compute time is NOT in `gpuMs` — the panel reads render timestamps only |
 | the terrain (ADR 0094) | **unmeasured on a healthy adapter** — one draw, 131k triangles, in the shadow pass too | headless, the SIM side is settled: 1.27 → 1.29 ms/tick at 200 walkers slab → trimesh, +120 ms boot |
-| the grass | **unmeasured** — three draws, ~39k blades, ~380k vertices at HIGH, plus the press field's 65k-texel compute; `Quality.grass` scales the share that grows | CPU: a few uniform writes and a scan of entities near the camera for the stamps |
+| the grass | **unmeasured** — four draws, ~79k instances, ~720k vertices at HIGH, plus the press field's 65k-texel compute; `Quality.grass` scales the share that grows | CPU: a few uniform writes and a scan of entities near the camera for the stamps |
+| the scatter | **unmeasured** — ~2,000 fixed prims, ~1,000 of them spheres at 768 triangles, in the shadow pass too | the first landscape number to take on a healthy adapter |
 | depth of field (autofocused) | ~1.2, +12 draws → **replaced** | the gather rebuild (`dof.view.ts`) is 6 draws, tile-classified so the resting work collapses; engaged/rest costs not yet measured on a healthy adapter |
 
 Volumetric cost is set by (pixels × steps) and **not** by scene complexity —

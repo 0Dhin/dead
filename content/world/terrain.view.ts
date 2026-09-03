@@ -1,11 +1,11 @@
 import * as THREE from 'three'
-import { color, float, mix, mx_fractal_noise_float, normalWorld, positionWorld, smoothstep, uniform, vec2 } from 'three/tsl'
+import { color, float, mix, mx_fractal_noise_float, normalWorld, positionWorld, smoothstep, texture, uniform, vec2 } from 'three/tsl'
 import type { Node, UniformNode } from 'three/webgpu'
 import { asFloat } from './tsl.view'
 import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
 import { heightfieldMesh, type BodyRec, type PrimGeom, type SimWorld } from '@schizo/engine'
-import { recipeOf, type TerrainStamp } from '../terrain/kit'
+import { landMap, recipeOf, type TerrainStamp } from '../terrain/kit'
 
 /**
  * THE GROUND, DRAWN (ADR 0094) — one mesh over the sim's own heightfield, in
@@ -51,10 +51,13 @@ const GRASS_WARM = 0x7fa142
 const GRASS_COOL = 0x4f7d3a
 /** Mottle: a paler green mixed in on a finer noise. */
 const GRASS_PALE = 0x9fae58
-/** The wet lowland green, cooler and darker, below `WET_LO` m. */
+/** The wet lowland green, cooler and darker, where the land map is moist. */
 const GRASS_WET = 0x4a6d3c
-const WET_LO = -1.5
-const WET_HI = -3.5
+/** Bare earth, the forest floor's litter, and the wet mud of the lowland. */
+const DIRT = 0x7a6448
+const DIRT_PALE = 0x968060
+const LITTER = 0x4f5a34
+const MUD = 0x5a4f3a
 /** Sun-bleached straw for the dry swathes: sparse patches on a 55 m field,
  *  thresholded so most of the meadow stays green, and an olive tan rather
  *  than gold — at 0xc9b35c the swathes read as painted yellow lakes from
@@ -115,6 +118,24 @@ export interface LookUniforms {
   windPhase: UniformNode<'float', number>
 }
 
+/**
+ * The land map as a texture (RGBA8, linear-filtered — bytes filter freely
+ * where a 32-bit float would not): forest, moist, bare, bloom, over the
+ * height grid's frame. `sample` reads it at a world xz.
+ */
+export interface LandTexture {
+  node: ReturnType<typeof texture>
+  origin: UniformNode<'vec2', THREE.Vector2>
+  size: UniformNode<'vec2', THREE.Vector2>
+}
+
+export const landSample = (land: LandTexture, xz: Node<'vec2'>) =>
+  // The grid is column-major like the heights — texel x runs along world z
+  // and texel y along world x — so the sample's uv is (z, x). Read as (x, z)
+  // the whole map came back transposed and the flowers grew where the sim
+  // had put a stand.
+  land.node.sample(vec2(xz.y.sub(land.origin.y).div(land.size.y), xz.x.sub(land.origin.x).div(land.size.x)))
+
 const makeLookUniforms = (): LookUniforms => ({
   sunDir: uniform(new THREE.Vector3(0, 1, 0)),
   cloudCover: uniform(0.3),
@@ -154,22 +175,28 @@ export const grassOnSlope = (normalY: Node<'float'>) => float(1).sub(smoothstep(
 export const groundAlbedo = (
   paved: PavedUniforms,
   look: LookUniforms,
+  land: LandTexture,
   pos: Node<'vec3'> = positionWorld,
   normal: Node<'vec3'> = normalWorld,
 ) => {
   const p = pos
+  const l = landSample(land, p.xz)
   const macro = mx_fractal_noise_float(p.xz.mul(1 / MACRO_M), 2, 2, 0.5).mul(0.5).add(0.5)
   const fine = mx_fractal_noise_float(p.xz.mul(1 / FINE_M).add(vec2(31.7, 11.3)), 2, 2, 0.5)
   const grass = mix(color(GRASS_WARM), color(GRASS_COOL), macro)
   const mottle = smoothstep(0.12, 0.45, fine).mul(0.25)
-  const wet = smoothstep(WET_LO, WET_HI, p.y)
-  const field = mix(mix(grass, color(GRASS_PALE), mottle), color(GRASS_WET), wet.mul(0.6))
+  const field = mix(mix(grass, color(GRASS_PALE), mottle), color(GRASS_WET), l.g.mul(0.6))
   const straw = mix(field, color(STRAW), dryField(p.xz).mul(DRY_GROUND))
+  // The forest floor: litter under a stand, darkening with its density.
+  const floor = mix(straw, color(LITTER), smoothstep(0.35, 0.8, l.r).mul(0.75))
+  // Bare earth, mud where it is wet, a crumbly mottle so a patch is not one flat brown.
+  const earth = mix(mix(color(DIRT), color(DIRT_PALE), smoothstep(-0.2, 0.4, fine)), color(MUD), l.g)
+  const dirt = mix(floor, earth, smoothstep(0.25, 0.7, l.b))
   const rock = mix(color(ROCK_DARK), color(ROCK_LIGHT), macro)
   const rockMix = smoothstep(ROCK_FROM, ROCK_FULL, normal.y)
   const alt = smoothstep(ALT_LO, ALT_HI, p.y)
-  const land = mix(mix(straw, rock, rockMix), color(ALPINE), alt.mul(0.5))
-  return mix(land, color(PAVED), pavedWeight(paved, p.xz)).mul(cloudShade(look, p.xz))
+  const ground = mix(mix(dirt, rock, rockMix), color(ALPINE), alt.mul(0.5))
+  return mix(ground, color(PAVED), pavedWeight(paved, p.xz)).mul(cloudShade(look, p.xz))
 }
 
 export interface PavedUniforms {
@@ -246,6 +273,7 @@ export interface TerrainView {
   update(world: SimWorld): void
   readonly paved: PavedUniforms
   readonly look: LookUniforms
+  readonly land: LandTexture
   /** The height texture and its frame; the TEXTURE object is replaced on a
    *  rebind (dimensions are fixed at upload), and `onRebind` says so. */
   readonly heightMap: HeightMap
@@ -262,10 +290,24 @@ const heightTexture = (data: Float32Array, w: number, h: number): THREE.DataText
   return t
 }
 
+/** The land map's texture: bytes, so the sampler may filter. */
+const landTexture = (data: Uint8Array, n: number): THREE.DataTexture => {
+  const t = new THREE.DataTexture(data, n, n, THREE.RGBAFormat, THREE.UnsignedByteType)
+  t.minFilter = THREE.LinearFilter
+  t.magFilter = THREE.LinearFilter
+  t.needsUpdate = true
+  return t
+}
+
 export function makeTerrainView(view: View): TerrainView {
   const paved = makePavedUniforms()
   const look = makeLookUniforms()
-  const material = makeCelMaterial({ colorNode: groundAlbedo(paved, look), rimStrength: 0.04 })
+  const land: LandTexture = {
+    node: texture(landTexture(new Uint8Array(4), 1)),
+    origin: uniform(new THREE.Vector2()),
+    size: uniform(new THREE.Vector2(1, 1)),
+  }
+  const material = makeCelMaterial({ colorNode: groundAlbedo(paved, look, land), rimStrength: 0.04 })
   let mesh: THREE.Mesh | null = null
   let bound: { rec: BodyRec; geom: Heightfield } | null = null
   const heightMap: HeightMap = {
@@ -306,7 +348,13 @@ export function makeTerrainView(view: View): TerrainView {
     view.scene.add(mesh)
     bound = { rec, geom }
     const ent = world.entities.get(rec.entityId)
-    drivePaved(paved, ent ? recipeOf(ent.params).stamps : [])
+    const recipe = recipeOf(ent?.params ?? {})
+    drivePaved(paved, recipe.stamps)
+    const lm = landMap(recipe)
+    land.node.value.dispose()
+    land.node.value = landTexture(lm.data, lm.n)
+    land.origin.value.set(rec.currPos[0] - geom.sx / 2, rec.currPos[2] - geom.sz / 2)
+    land.size.value.set(geom.sx, geom.sz)
     // The height texture: a fresh DataTexture rather than a resize — a
     // texture's dimensions are fixed at upload, and the grass reads the
     // texture through a node that follows `.value` swaps.
@@ -326,6 +374,9 @@ export function makeTerrainView(view: View): TerrainView {
     },
     get look() {
       return look
+    },
+    get land() {
+      return land
     },
     get heightMap() {
       return heightMap

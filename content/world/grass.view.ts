@@ -22,14 +22,14 @@ import {
 import type { Node } from 'three/webgpu'
 import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
-import { cloudShade, dryField, grassOnSlope, groundAlbedo, pavedWeight, type TerrainView } from './terrain.view'
+import { cloudShade, dryField, grassOnSlope, groundAlbedo, landSample, pavedWeight, type TerrainView } from './terrain.view'
 import { pressAt, type PressField } from './press.view'
 import type { Quality } from './quality.view'
 import { asFloat, asVec3 } from './tsl.view'
 
 /**
  * THE GRASS (ADR 0094) — a field of blades that is nowhere in the sim and
- * costs the CPU three uniform writes a frame.
+ * costs the CPU a few uniform writes a frame.
  *
  * ── The dust's trick, planted ──
  *
@@ -39,8 +39,7 @@ import { asFloat, asVec3 } from './tsl.view'
  * camera's own cell, and everything about the blade — its jitter, height,
  * lean, whether it exists — is a hash of the ABSOLUTE cell it stands in.
  * Walk one cell east and every instance takes over its eastern neighbour's
- * hash: the field does not move, the window over it does. No state, no
- * churn, a constant count whatever the world's size.
+ * hash: the field does not move, the window over it does.
  *
  * A blade plants itself on the terrain's height texture (four exact texels,
  * bilinear in the shader) and takes the TERRAIN's normal as its own —
@@ -48,15 +47,25 @@ import { asFloat, asVec3 } from './tsl.view'
  * the ground's normal, which is what makes a field read as one surface under
  * the cel bands rather than as ten thousand cards.
  *
+ * ── Three rings that cross-fade by COUNT, never by size ──
+ *
+ * The first cut shrank every blade to nothing at a ring's edge and drew a
+ * line of short grass round the camera. Now each ring hands over by dropping
+ * blades at random over ten metres while the next ring's come up, with one
+ * height distribution everywhere; the far ring is single quads out to the
+ * mist. A ring's window is wider than its reach so the window's own edge is
+ * never the thing that fades.
+ *
  * ── What breaks the uniformity (ported from the snake's meadow) ──
  *
- * Tufts: a sum of three sine waves over the ground raises height and density
- * into clumps, and blades on a clump's flank splay outward down the field's
- * analytic gradient, so a tuft reads as a 3-D clump rather than a spike.
- * Height zones: a 120 m noise makes tall meadows and cropped ground. Straw:
- * the ground's own dry field bleaches whole swathes gold; a 6 m hue field
- * swings clumps warm and cool. Flowers: a third tier of short, wide blades
- * with a petal-coloured head, in patches.
+ * The land map says where: dirt has no grass, a stand's floor has little,
+ * the wet lowland grows tall and reedy, flowers keep to their patches.
+ * Tufts: a sum of three sine waves raises height and density into clumps,
+ * and blades on a clump's flank splay outward down the field's analytic
+ * gradient. Height zones: a 120 m noise makes tall meadows and cropped
+ * ground. Straw: the ground's dry field bleaches whole swathes; a 6 m hue
+ * field swings clumps warm and cool. Flowers: a stem and five petals round a
+ * centre, in the bloom field only.
  *
  * Wind is a slow fractal field on the world's `windPhase` plus a fast
  * flutter, swelled by a gust; a travelling one-way LEAN bows the field over
@@ -75,21 +84,20 @@ interface Tier {
   segments: number
   /** Blade share at quality 1, before the ground's own mask. */
   density: number
-  /** Alive between these radii (m), fading over `fade` at each end. */
-  rIn: number
-  rOut: number
-  fade: number
-  /** Flowers: short and wide, petal-headed, in patches. */
+  /** Coming up over `[in0, in1]` m from the camera, gone over `[out0, out1]`. */
+  in0: number
+  in1: number
+  out0: number
+  out1: number
+  /** Flowers: a stem, five petals and a centre, in the bloom field only. */
   flower?: boolean
 }
 
-/** Near: dense, many-segment blades. Mid: sparser, three-segment blades out
- *  to where the froxel air ends and the ground colour carries on alone.
- *  Flowers: near only. Fades overlap so no ring shows a seam. */
 const TIERS: Tier[] = [
-  { w: 120, spacing: 0.36, segments: 7, density: 1, rIn: 0, rOut: 20, fade: 4 },
-  { w: 132, spacing: 0.86, segments: 3, density: 0.85, rIn: 16, rOut: 54, fade: 8 },
-  { w: 88, spacing: 0.5, segments: 2, density: 0.16, rIn: 0, rOut: 21, fade: 5, flower: true },
+  { w: 150, spacing: 0.36, segments: 7, density: 1, in0: 0, in1: 0, out0: 15, out1: 26 },
+  { w: 180, spacing: 0.6, segments: 3, density: 0.95, in0: 12, in1: 24, out0: 42, out1: 53 },
+  { w: 128, spacing: 1.4, segments: 1, density: 0.9, in0: 36, in1: 50, out0: 78, out1: 89 },
+  { w: 88, spacing: 0.5, segments: 2, density: 0.7, in0: 0, in1: 0, out0: 15, out1: 21, flower: true },
 ]
 
 /** Blade size (m): height range per blade, half-width at the root. */
@@ -100,6 +108,13 @@ const WIDTH = 0.05
 const ZONE_M = 120
 const ZONE_LO = 0.55
 const ZONE_HI = 1.55
+/** The land map's say: how thin a stand's floor is, how much a bare patch
+ *  thins, how the wet lowland lengthens a blade, and where it turns to reed. */
+const FOREST_THIN = 0.65
+const MOIST_TALL = 0.35
+const REED_FROM = 0.68
+const REED_TALL = 1.1
+const REED = 0x6f7d3b
 /** Tufts: T = Σ amp·sin(p·k), k in 1/m — wavelengths of ~12, 9 and 7 m.
  *  ONE definition, used for the height, the density and the splay. */
 const TUFT_WAVES: Array<{ amp: number; kx: number; kz: number }> = [
@@ -157,12 +172,13 @@ const TRANSLUCENCY = 0.22
 const TIP_SHEEN = 0.12
 const SHEEN_GUST = 0.6
 const GLOW_MAX = 0.28
-/** Flowers: head height range (m), width, petal colours and patch scale. */
+/** Flowers: stem height range (m), petal length, the petals and the centre. */
 const FLOWER_MIN = 0.22
-const FLOWER_MAX = 0.36
-const FLOWER_WIDTH = 0.11
+const FLOWER_MAX = 0.38
+const PETAL = 0.075
 const PETALS = [0xf4f0e2, 0xf3d24a, 0xa78ad9, 0xef8fa6]
-const FLOWER_M = 28
+const FLOWER_CENTRE = 0xf2c24a
+const STEM = 0x5d8a3a
 /** No blades above this altitude — the rim's alpine bleach starts there. */
 const ALT_BARE_LO = 30
 const ALT_BARE_HI = 44
@@ -178,17 +194,16 @@ export interface Grass {
 }
 
 /** A blade strip: `segments` quads from root (v = 0) to tip (v = 1), x in
- *  [−1, 1] before the taper, plus the `aFade` the cel material reads. */
+ *  [−1, 1] before the taper, plus the `aFade` the cel material reads.
+ *  `position.z` is −1 on a blade; a flower's petals and centre use it for
+ *  their angle (see `flowerGeometry`). */
 function bladeGeometry(segments: number): THREE.InstancedBufferGeometry {
   const rows = segments + 1
   const pos = new Float32Array(rows * 2 * 3)
   const fade = new Float32Array(rows * 2).fill(1)
   for (let r = 0; r < rows; r++) {
     const v = r / segments
-    pos[r * 2 * 3] = -1
-    pos[r * 2 * 3 + 1] = v
-    pos[(r * 2 + 1) * 3] = 1
-    pos[(r * 2 + 1) * 3 + 1] = v
+    pos.set([-1, v, -1, 1, v, -1], r * 6)
   }
   const idx: number[] = []
   for (let r = 0; r < segments; r++) {
@@ -198,6 +213,35 @@ function bladeGeometry(segments: number): THREE.InstancedBufferGeometry {
   const geo = new THREE.InstancedBufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   geo.setAttribute('aFade', new THREE.BufferAttribute(fade, 1))
+  geo.setIndex(idx)
+  return geo
+}
+
+/** A flower: the blade strip as its stem, then five petal quads and a centre
+ *  quad. A petal vertex carries (across −1…1, along 0…1, angle ≥ 0); the
+ *  centre's carry angle −2. */
+function flowerGeometry(segments: number): THREE.InstancedBufferGeometry {
+  const pos: number[] = []
+  const idx: number[] = []
+  const rows = segments + 1
+  for (let r = 0; r < rows; r++) {
+    const v = r / segments
+    pos.push(-1, v, -1, 1, v, -1)
+  }
+  for (let r = 0; r < segments; r++) {
+    const a = r * 2
+    idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
+  }
+  const petals = 5
+  for (let k = 0; k <= petals; k++) {
+    const angle = k < petals ? (k / petals) * Math.PI * 2 : -2
+    const base = pos.length / 3
+    pos.push(-1, 0, angle, 1, 0, angle, -1, 1, angle, 1, 1, angle)
+    idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2)
+  }
+  const geo = new THREE.InstancedBufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3))
+  geo.setAttribute('aFade', new THREE.BufferAttribute(new Float32Array(pos.length / 3).fill(1), 1))
   geo.setIndex(idx)
   return geo
 }
@@ -214,7 +258,9 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
 
   /** Four exact texels, bilinear — the grid's column-major layout is width nz
    *  (along z) by height nx (along x), see `HeightMap`. Returns the height and
-   *  the two slopes so the normal costs nothing extra. */
+   *  the two slopes so the normal costs nothing extra. Reads go through the
+   *  node (`.load`), never `textureLoad(node.value, …)`: that bakes the
+   *  placeholder texture in and a rebind never reaches it — the field floated. */
   const groundAt = (xz: Node<'vec2'>) => {
     const fx = xz.x.sub(hm.origin.x).div(hm.size.x).mul(hm.samples.x.sub(1))
     const fz = xz.y.sub(hm.origin.y).div(hm.size.y).mul(hm.samples.y.sub(1))
@@ -224,10 +270,6 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
     const tz = fz.sub(iz).clamp(0, 1)
     const j0 = int(jx)
     const i0 = int(iz)
-    // `.load` on the NODE, never `textureLoad(heightTex.value, …)`: the latter
-    // bakes the texture object it was handed — the 1×1 placeholder — into the
-    // shader, and a rebind's `.value` swap never reaches it. Every blade then
-    // reads height 0 and the field floats over the low ground.
     const h00 = heightTex.load(ivec2(i0, j0)).r
     const h01 = heightTex.load(ivec2(i0.add(1), j0)).r
     const h10 = heightTex.load(ivec2(i0, j0.add(1))).r
@@ -261,7 +303,7 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
 
   const meshes: THREE.Mesh[] = []
   for (const tier of TIERS) {
-    const geo = bladeGeometry(tier.segments)
+    const geo = tier.flower ? flowerGeometry(tier.segments) : bladeGeometry(tier.segments)
     geo.instanceCount = tier.w * tier.w
 
     // --- the cell this instance owns, in ABSOLUTE lattice indices. Float
@@ -283,44 +325,55 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
     const N = ground.normal
     const tuft = tuftAt(rootXZ)
     const clump = tuft.t.max(0)
+    const land = landSample(terrain.land, rootXZ)
+    const forest = asFloat(land.r)
+    const moist = asFloat(land.g)
+    const bare = asFloat(land.b)
+    const bloom = asFloat(land.a)
 
-    // --- alive? the ring, the ground's say, the tuft's, and the blade's lot
+    // --- alive? the ring's share at this distance, the ground's say, the
+    //     tuft's, the land's, and the blade's own lot
     const d = rootXZ.sub(cameraPosition.xz).length()
-    const ring = smoothstep(tier.rIn - tier.fade, tier.rIn, d).mul(float(1).sub(smoothstep(tier.rOut - tier.fade, tier.rOut, d)))
+    const ring = smoothstep(tier.in0, tier.in1 + 1e-3, d).mul(float(1).sub(smoothstep(tier.out0, tier.out1, d)))
     const patches = asFloat(mix(float(PATCH_FLOOR), float(1), smoothstep(-0.3, 0.4, mx_fractal_noise_float(rootXZ.mul(1 / PATCH_M), 2, 2, 0.5))))
     const gaps = asFloat(mix(float(TUFT_GAP_DENSITY), float(1), smoothstep(-0.5, 0.3, tuft.t)))
-    const bare = float(1).sub(smoothstep(ALT_BARE_LO, ALT_BARE_HI, root.y))
+    const high = float(1).sub(smoothstep(ALT_BARE_LO, ALT_BARE_HI, root.y))
     const inside = smoothstep(0, 1, rootXZ.x.sub(hm.origin.x))
       .mul(smoothstep(0, 1, hm.origin.x.add(hm.size.x).sub(rootXZ.x)))
       .mul(smoothstep(0, 1, rootXZ.y.sub(hm.origin.y)))
       .mul(smoothstep(0, 1, hm.origin.y.add(hm.size.y).sub(rootXZ.y)))
     let want = uDensity
       .mul(tier.density)
+      .mul(ring)
       .mul(grassOnSlope(N.y))
       .mul(float(1).sub(pavedWeight(terrain.paved, rootXZ)))
+      .mul(float(1).sub(smoothstep(0.2, 0.7, bare)))
+      .mul(float(1).sub(forest.mul(FOREST_THIN)))
       .mul(patches)
       .mul(gaps)
-      .mul(bare)
+      .mul(high)
       .mul(inside)
-    if (tier.flower) {
-      // Flowers keep to their own patches, and not in the straw.
-      const bloom = smoothstep(0.2, 0.55, mx_fractal_noise_float(rootXZ.mul(1 / FLOWER_M).add(vec2(5.1, 42.7)), 2, 2, 0.5))
-      want = want.mul(bloom).mul(float(1).sub(dryField(rootXZ)))
-    }
-    const alive = r3.lessThan(want).select(ring, float(0))
+    if (tier.flower) want = want.mul(smoothstep(0.35, 0.65, bloom)).mul(float(1).sub(dryField(rootXZ)))
+    const alive = r3.lessThan(want).select(float(1), float(0))
 
-    // --- the blade's size: its own lot, the zone, the tuft
+    // --- the blade's size: its own lot, the zone, the tuft, the land
     const v = attribute<'vec3'>('position', 'vec3').y
     const side = attribute<'vec3'>('position', 'vec3').x
+    const part = attribute<'vec3'>('position', 'vec3').z
     const zone = asFloat(mix(float(ZONE_LO), float(ZONE_HI), smoothstep(-0.4, 0.5, mx_fractal_noise_float(rootXZ.mul(1 / ZONE_M).add(vec2(13.7, 3.1)), 2, 2, 0.5))))
+    const reed = smoothstep(REED_FROM, REED_FROM + 0.12, moist)
     const base = tier.flower
       ? asFloat(mix(float(FLOWER_MIN), float(FLOWER_MAX), r4))
-      : asFloat(mix(float(HEIGHT_MIN), float(HEIGHT_MAX), r4)).mul(zone).mul(clump.mul(TUFT_HEIGHT).add(1))
+      : asFloat(mix(float(HEIGHT_MIN), float(HEIGHT_MAX), r4))
+          .mul(zone)
+          .mul(clump.mul(TUFT_HEIGHT).add(1))
+          .mul(moist.mul(MOIST_TALL).add(1))
+          .mul(reed.mul(REED_TALL).add(1))
     const yaw = r2.mul(6.2831853)
     const widthAxis = vec3(yaw.cos(), 0, yaw.sin())
     const bladeFwd = vec3(yaw.sin().negate(), 0, yaw.cos())
-    const width = tier.flower ? FLOWER_WIDTH : WIDTH
-    const taper = tier.flower ? float(1).sub(v.mul(v).mul(0.35)) : float(1).sub(v.mul(v))
+    const width = tier.flower ? float(WIDTH * 0.5) : float(WIDTH).mul(float(1).sub(reed.mul(0.35)))
+    const taper = float(1).sub(v.mul(v))
 
     // --- wind: slow field + flutter, swelled by the gust; a one-way lean front
     const along = rootXZ.x.mul(WIND_DIR.x).add(rootXZ.y.mul(WIND_DIR.y))
@@ -351,29 +404,55 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
 
     // --- compose: width, height (less when pressed), the fold, wind, curve, splay
     const h = base.mul(alive)
-    const vv = v.mul(v)
     const upright = float(1).sub(flat)
     const bend = windBend.mul(h).min(h.mul(MAX_BEND))
-    const p = root
-      .add(widthAxis.mul(side.mul(width).mul(taper)))
-      .add(vec3(0, h.mul(v).mul(upright), 0))
-      .add(pushDir.mul(h.mul(v).mul(0.92).mul(flat)))
-      .add(windDir.mul(bend.mul(vv)).mul(upright))
-      .add(bladeFwd.mul(v.pow(CURVE_POW).mul(CURVE).mul(h)).mul(upright))
-      .add(splay.mul(vv).mul(h).mul(upright))
+    const stemAt = (t: Node<'float'>) => {
+      const tt = t.mul(t)
+      return root
+        .add(vec3(0, h.mul(t).mul(upright), 0))
+        .add(pushDir.mul(h.mul(t).mul(0.92).mul(flat)))
+        .add(windDir.mul(bend.mul(tt)).mul(upright))
+        .add(bladeFwd.mul(t.pow(CURVE_POW).mul(CURVE).mul(h)).mul(upright))
+        .add(splay.mul(tt).mul(h).mul(upright))
+    }
+    let p: Node<'vec3'> = stemAt(v).add(widthAxis.mul(side.mul(width).mul(taper)))
+    if (tier.flower) {
+      // Petals fan round the stem's tip; the centre is a small quad on it.
+      const head = stemAt(float(1))
+      const isPetal = part.greaterThanEqual(0)
+      const isCentre = part.lessThan(-1.5)
+      const dirA = vec3(part.cos(), 0, part.sin())
+      const perpA = vec3(part.sin().negate(), 0, part.cos())
+      const petalP = head
+        .add(dirA.mul(v.mul(PETAL).mul(alive)))
+        .add(perpA.mul(side.mul(PETAL * 0.45).mul(float(1).sub(v.mul(v).mul(0.6))).mul(alive)))
+        .add(vec3(0, v.mul(PETAL * 0.25).mul(alive), 0))
+      const centreP = head
+        .add(vec3(side.mul(PETAL * 0.3).mul(alive), float(0.01), v.sub(0.5).mul(PETAL * 0.6).mul(alive)))
+      p = asVec3(isPetal.select(petalP, isCentre.select(centreP, p)))
+    }
 
     // --- colour: the ground's green at the root, up the ramp to the tip
-    const groundCol = asVec3(varying(groundAlbedo(terrain.paved, look, root, N)))
+    const groundCol = asVec3(varying(groundAlbedo(terrain.paved, look, terrain.land, root, N)))
     const dry = asFloat(varying(dryField(rootXZ)))
     const hue = asFloat(varying(mx_fractal_noise_float(rootXZ.mul(1 / HUE_M), 2, 2, 0.5).mul(0.5).add(0.5)))
     const vTip = asFloat(varying(v))
     const vFlat = asFloat(varying(flat))
     const vLean = asFloat(varying(leanPulse))
-    const petal = asVec3(varying(mix(mix(hex(PETALS[0]!), hex(PETALS[1]!), smoothstep(0.25, 0.3, r4)), mix(hex(PETALS[2]!), hex(PETALS[3]!), smoothstep(0.75, 0.8, r4)), smoothstep(0.5, 0.55, r4))))
+    const vReed = asFloat(varying(reed))
     let col: Node<'vec3'>
     if (tier.flower) {
-      // A stem to the head, then the petal.
-      col = asVec3(mix(groundCol, petal, smoothstep(0.45, 0.62, vTip)))
+      const vPart = asFloat(varying(part))
+      const petal = asVec3(
+        varying(
+          mix(
+            mix(hex(PETALS[0]!), hex(PETALS[1]!), smoothstep(0.25, 0.3, r4)),
+            mix(hex(PETALS[2]!), hex(PETALS[3]!), smoothstep(0.75, 0.8, r4)),
+            smoothstep(0.5, 0.55, r4),
+          ),
+        ),
+      )
+      col = asVec3(vPart.greaterThanEqual(0).select(petal, vPart.lessThan(-1.5).select(hex(FLOWER_CENTRE), hex(STEM))))
     } else {
       const ramp = asVec3(mix(groundCol.mul(ROOT_SHADE), groundCol, smoothstep(0.02, 0.3, vTip)))
       const lit = asVec3(mix(ramp, hex(TIP), smoothstep(0.35, 0.9, vTip).mul(0.55)))
@@ -381,7 +460,8 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
       const tint = asVec3(mix(vec3(0.88, 1.0, 1.16), vec3(1.09, 1.0, 0.8), hue))
       const hued = sheened.mul(asVec3(mix(vec3(1, 1, 1), tint, HUE_SWING)))
       const straw = asVec3(mix(hex(STRAW_LOW), hex(STRAW_TIP), smoothstep(0.1, 0.9, vTip)))
-      col = asVec3(mix(hued, straw, dry.mul(STRAW_MIX)))
+      const reedy = asVec3(mix(hued, hex(REED), vReed.mul(0.7)))
+      col = asVec3(mix(reedy, straw, dry.mul(STRAW_MIX)))
     }
     // Pressed blades read darker: shadowed, bruised.
     col = col.mul(float(1).sub(vFlat.mul(0.3)))
@@ -400,7 +480,7 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
     const m = mat as unknown as { positionNode: unknown; normalNode: unknown; emissiveNode: unknown }
     m.positionNode = p
     m.normalNode = transformNormalToView(N)
-    m.emissiveNode = glow
+    m.emissiveNode = tier.flower ? vec3(0, 0, 0) : glow
     mat.side = THREE.DoubleSide
 
     const mesh = new THREE.Mesh(geo, mat)

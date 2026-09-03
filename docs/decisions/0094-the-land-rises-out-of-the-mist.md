@@ -44,6 +44,12 @@ deterministic Rapier panics on its own heightfield shape. The sampler, the
 collider and the drawn mesh share one triangulation — what you see is what
 you stand on, to the float.
 
+**What grows where is one map.** `landAt` gives four fields over the
+height grid — forest, moist, bare, bloom — and the scatter (sim), the
+ground's colour and the grass (view) all read the same bytes, the view
+through an RGBA8 texture sampled in the grid's own (z, x) order. A stand of
+trees, its darker floor, its thinner grass and its mushrooms are one fact.
+
 **The raster treats a heightfield as ground.** Per-cell height, a slope gate
 at 0.7 m/m, and a prim's walker band measured from the local ground. With no
 heightfield the raster is byte-identical to before. The recipe keeps the

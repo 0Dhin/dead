@@ -233,10 +233,20 @@ landscape.md §5 with its reasoning; this is the list.
 - [ ] **A spawn occlusion test in the Director.** A body on a hillside walks
       down into view above the mist at 92 m; the recipe keeps the band low
       today, which is a workaround.
-- [ ] **Terrain LOD rings and a far grass tier** — one draw is fine at 512 m
-      and wrong at a kilometre; a clipmap and a quad tier past 54 m.
-- [ ] **Edit the scatter in the studio** — `scatter.ts` is a recipe like the
-      terrain's and has no panel; trees and rocks show as population.
+- [ ] **Terrain LOD rings** — one draw is fine at 512 m and wrong at a
+      kilometre; a clipmap.
+- [ ] **A second biome.** The land map is the seam: a scrub or a marsh is
+      another set of fields and another scatter table, and the recipe should
+      say which. Water first — the wet lowland wants a pool.
+- [ ] **Measure the scatter's spheres.** ~1,000 canopy and boulder spheres at
+      the pool's 768 triangles, twice a frame with shadows: the first thing
+      to price on a healthy adapter, and a lower-poly sphere for fixed
+      scenery is the lever if it bites.
+- [ ] **The other moods over the meadow** — only deadlight's day and
+      goldenhour have been looked at since the landscape.
+- [ ] **Edit the scatter and the land map in the studio** — both are
+      recipes like the terrain's with no panel; trees and rocks show as
+      population, and the fields have no overlay.
 - [ ] **Cloud shadows on the scatter** — the ground and the grass carry the
       drifting mask; the pools' stock cel material has no hook for it, so a
       tree stands lit inside a shadow crossing its meadow.

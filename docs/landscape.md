@@ -1,10 +1,13 @@
 # The landscape — a world that rises out of the mist
 
-**Status: BUILT, second pass, 2026-09-02** — the terrain, its view, the
+**Status: BUILT, third pass, 2026-09-02** — the terrain, its view, the
 grass, the scatter and the studio editor landed on `dhin` in five commits;
-a review pass then took the meadow from a uniform lawn to tufts, zones,
-straw, flowers, a trample field and cloud shade, porting what the snake's
-grass had learned. The record is
+a review pass took the meadow from a uniform lawn to tufts, zones, straw,
+flowers, a trample field and cloud shade, porting what the snake's grass had
+learned; a third pass gave the world a LAND MAP (forest, wet, bare, bloom)
+that ground, grass and scatter all read, dirt tracks, reeds, petal flowers,
+mushrooms, better trees and rocks, a far grass ring, and a day sky. The
+record is
 [ADR 0094](decisions/0094-the-land-rises-out-of-the-mist.md) and STATUS;
 this doc is the design and the findings. Looked at in the studio on real
 hardware at every stage; **never played** (see "What is owed").
@@ -40,12 +43,13 @@ Nothing about the mist moved.
 | The ground query | `ctx.groundAt(x, z)` | The sampled triangle, or 0 on a slab world. Spawners add a capsule half to it |
 | The flow raster | `engine/src/sim/flow.ts` | A heightfield among the obstacles is GROUND: each cell keeps its centre height, a cell steeper than `FLOW_MAX_GRADE` (0.7, ~35°) across any edge is blocked, and a prim's walker band is measured from the cell's ground so a boulder on a hill still blocks. Byte-identical to the planar raster when no heightfield exists |
 | The recipe | `content/terrain/kit.ts` (types + generator), `content/world/terrain.ts` (the shipped numbers) | Field (fbm roll + a broader hill swell) + rim (ridged ramp, then a climb to the edge) + stamps (`flatten` / `raise`, disc or box, with a skirt). Memoised by JSON; 257² samples build in ~30 ms |
+| The land map | `content/terrain/kit.ts` — `landAt`, `landMap` | Four fields over the height grid, a byte each: `forest` (stands and their litter), `moist` (the wet lowland), `bare` (worn ground round the lot, patches, and the tracks a ridged noise draws), `bloom` (flowers). ONE definition: the scatter places by it in the sim; the ground colours by it and the grass grows by it in the view, through an RGBA8 texture |
 | The def | `content/terrain/heightfield/entity.ts` | `terrain`: the ground plus the catch net. The recipe arrives as spawn PARAMS — the folder is copy-portable and does not know which world it stands in |
 | The view | `content/world/terrain.view.ts` | One mesh over the collider's own triangles, smooth grid normals, the cel material; colour is three noises, a slope break to rock, a wet cooler green in the lowest field, sparse straw swathes, an altitude bleach, cloud shadows drifting on the wind, and the plaza painted as the tarmac the slab was. Exposes a height texture and the look's handles (sun, cloud cover, day, wind phase) for the grass |
 | The shadow box | `content/world/environment.view.ts` — `followShadow` | The ±45 m box rides 18 m ahead of the camera, snapped to its own texel in light space so nothing crawls |
 | The grass | `content/world/grass.view.ts` | Three instanced draws (near 120², mid 132², flowers 88² cells); every blade hashed from the ABSOLUTE lattice cell it stands in, planted on the height texture, lit with the terrain's normal, rooted in `groundAlbedo`'s green. Tufts from a three-wave field (height, density, outward splay), height zones on a 120 m noise, the ground's straw swathes and a 6 m hue drift, a forward curve, wind as a slow field + flutter + gust swell + a travelling one-way lean, sun back-scatter and a gust-coupled tip sheen, flowers with petal heads in patches. `Quality.grass` dials it |
 | The press field | `content/world/press.view.ts` | Where the grass has been walked on: a 256² storage texture under the camera, snapped to its texels, that bodies stamp into and a compute decays each frame. A blade reads press and push direction in one tap; trails stay down behind a walker. Ported from the snake's `GrassPressField`, flattened onto the ground and moved onto compute |
-| The scatter | `content/world/scatter.ts`, `content/scenery/{tree,rock}/` | One hash per grid cell → a round tree, a pine, a bush or a rock, off the plaza, the shells and the steep. A grove field makes dense stands and open meadow out of one `keep`; trees grow bigger in a stand; rocks favour slopes; canopy tints slide between three greens. Fixed entities drawn by the existing pools |
+| The scatter | `content/world/scatter.ts`, `content/scenery/{tree,rock,mushroom}/` | One hash per grid cell, kept by what the land map wants there: a stand keeps most cells as trees (round: a two-course trunk, limb stubs, five canopy spheres lit lighter on top; pine: four offset cones) and grows them bigger, with mushrooms (a clump of two, red/brown/pale, sensors) in its litter and bushes at its edge; bare dry ground keeps rocks (three slabs, two boulders, lichen on top) and the odd dead tree; open meadow keeps few of anything; a rock in a green meadow needs a slope or a one-in-three reason |
 | The studio | `site/studio/world/terrain-panel.ts`, `terrain-emit.ts`, `layers.ts`, `studio-write.ts` | A Terrain section: dials and stamps, stamps dragged on the gizmo and outlined on the ground, the ground re-spawned on every edit (~190 ms), and a second write target that replaces `terrain.ts` by keyed line |
 
 ## 3. Findings — what the screen said that the code could not
@@ -83,6 +87,19 @@ Nothing about the mist moved.
 - **Straw swathes read as painted lakes from the air** at gold, 80 % blend
   and a hard rim. Olive tan, 45 % on the ground, a wider rim and a rarer
   threshold made them dry patches.
+- **The land map came back transposed.** The height grid is column-major
+  (texel x runs along world z), and the height reads index it that way; the
+  land texture was laid out the same but sampled by (x, z), so every field
+  the view read was the sim's mirrored across the diagonal — flowers grew
+  where the sim had put a stand. `landSample` samples (z, x).
+- **A ring that shrinks its blades draws a line.** The first cross-fade
+  scaled every blade to nothing at a ring's edge, and the eye read the band
+  of short grass round the camera as a circle. Rings now hand over by
+  dropping blades at random over ten metres with one height distribution
+  throughout, and a far ring of single quads carries to the mist.
+- **The forest field was a twelfth of the ground.** At the first lift the
+  stands covered 8 % and the scatter came out 82 trees to 87 rocks; lifting
+  the field's noise a third made a wood.
 
 ## 4. What makes it read as BotW, held to
 
@@ -92,8 +109,14 @@ Nothing about the mist moved.
   thinning with distance land on the same green.
 - One wind: the grass slides on the same accumulated `windPhase` the mist
   banks, the dust and the cloud shadows drift on.
-- Nothing uniform: heights vary by blade, by tuft and by zone; colour by
-  root height, by clump hue, by straw and by cloud; the wood by grove.
+- Nothing uniform: heights vary by blade, by tuft, by zone and by moisture;
+  colour by root height, by clump hue, by straw, by the forest floor and by
+  cloud; the wood by stand; the ground by dirt track, patch and litter.
+- A broken sky at noon. The day had been authored as a flat overcast on the
+  argument that a picnic sky makes zombies funny; a meadow under a grey lid
+  reads as dead ground, and the dread now lives in the mist and the wood.
+  Noon, morning and afternoon got blue overhead, half cover, a warm key and
+  the saturation greens need. The mist numbers are untouched.
 - Big soft forms, few materials, value shifts with altitude. No texture detail.
 - The plaza stays the tarmac lot it was; the buildings did not move.
 
@@ -110,18 +133,24 @@ watched turning.
 
 **To measurement.** No GPU number for the terrain, the grass, the press
 compute or the scatter was taken on a healthy adapter — the session's
-adapter reported `no timestamp-query` throughout. The grass is ~39k blades
-and ~380k vertices a frame at HIGH; the press field is a 65k-texel compute
-with a stamp loop; the scatter is a few hundred fixed prims in the shadow
-pass. Take the standing readings before quoting any of it.
+adapter reported `no timestamp-query` throughout. The grass is ~79k
+instances (22k near blades of 16 vertices, 32k mid of 8, 16k far of 4, 8k
+flowers of 30) — ~720k vertices a frame at HIGH; the press field is a
+65k-texel compute with a stamp loop; the scatter is ~380 entities and ~2,000
+fixed prims, of which ~1,000 are spheres at the pool's 768 triangles each,
+in the shadow pass too. That last number is the one to measure first.
 
-**Named, not built.** A far grass tier and terrain LOD rings (one draw is
-fine at 512 m; a kilometre wants clipmap rings); a spawn occlusion test
+**Named, not built.** Terrain LOD rings (one draw is fine at 512 m; a
+kilometre wants clipmap rings); a spawn occlusion test
 (STATUS has carried "spawn visibility is a distance, not an occlusion test"
 since the horde; hills make it urgent — a body walking down a slope is
 visible above the mist at 92 m); cloud shadows on the SCATTER (the pools'
 stock cel material has no hook for the mask; the ground and the grass have
-it); water; biomes; tree impostors for the far scatter; editing the scatter
-recipe in the studio; grass in the studio's neutral room; a `surface` per
-stamp so the paved lot reports `tarmac` to tyres and bullets rather than the
-terrain's `grass`.
+it); water; more than one biome — the land map is the seam for a second
+(a scrub or a marsh is another set of fields and another scatter table);
+tree impostors for the far scatter; editing the scatter and land recipes in
+the studio; grass in the studio's neutral room; a `surface` per stamp so the
+paved lot reports `tarmac` to tyres and bullets rather than the terrain's
+`grass`; the other moods (goldenhour, bloodmoon, ashfall, neon, blackout)
+looked at over the meadow, which only deadlight's day and goldenhour have
+been.

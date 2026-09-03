@@ -1,6 +1,6 @@
-import { dFbm2, dHash2 } from '@schizo/engine'
+import { dHash2 } from '@schizo/engine'
 import { inShell, type Placement, type Shell } from './layout'
-import { stampWeight, terrainHeightAt, type TerrainRecipe } from '../terrain/kit'
+import { landAt, stampWeight, terrainHeightAt, type TerrainRecipe } from '../terrain/kit'
 
 /**
  * THE SCATTER (ADR 0094) — trees and rocks over the field, from a seed.
@@ -17,9 +17,12 @@ import { stampWeight, terrainHeightAt, type TerrainRecipe } from '../terrain/kit
  * above `bareAbove`. Everything else is fair, INCLUDING the horde's spawn
  * band — a tree there is cover and a cell the raster blocks, both wanted.
  *
- * A wood is not a plantation: a grove field (`groveScale`) makes dense stands
- * and open meadow out of one `keep`, trees in a stand grow bigger, some are
- * bushes, and rocks favour the slopes.
+ * A wood is not a plantation. The LAND MAP (`landAt`) says what a cell
+ * wants: a stand's forest field keeps most of its cells as trees and grows
+ * them bigger, with mushrooms in the litter and bushes at its edge; open
+ * meadow keeps few; bare ground keeps rocks and the odd dead tree; the wet
+ * lowland keeps little. The grass reads the same map, so a stand's floor is
+ * thin where its trees are thick.
  *
  * Sim domain: `dHash2` and arithmetic only, and the height comes from the
  * same sampled triangle the collider is.
@@ -41,20 +44,17 @@ export interface ScatterRecipe {
   margin: number
   /** No planting above this height — the rim's bare ground. */
   bareAbove: number
-  /** 1/m of the grove field: stands of trees and open meadow between them. */
-  groveScale: number
 }
 
 export const SCATTER: ScatterRecipe = {
   seed: 3,
   spacing: 13,
-  keep: 0.4,
+  keep: 0.5,
   trees: 0.72,
   pines: 0.35,
   slopeMax: 0.42,
   margin: 6,
   bareAbove: 28,
-  groveScale: 0.011,
 }
 
 /**
@@ -62,12 +62,6 @@ export const SCATTER: ScatterRecipe = {
  * grows on and `shells` what it keeps out of — both handed in, the way the
  * modes are handed theirs, so this stays a function of its arguments.
  */
-/** A cubic ease of a value clamped to [0, 1]. */
-const smooth01 = (t: number): number => {
-  const c = t < 0 ? 0 : t > 1 ? 1 : t
-  return c * c * (3 - 2 * c)
-}
-
 export function scatterPlacements(r: ScatterRecipe, terrain: TerrainRecipe, shells: readonly Shell[]): Placement[] {
   const out: Placement[] = []
   const half = terrain.size / 2 - r.margin
@@ -81,10 +75,11 @@ export function scatterPlacements(r: ScatterRecipe, terrain: TerrainRecipe, shel
       const h5 = dHash2(gx, gz, r.seed + 404)
       const x = -half + (gx + 0.15 + h2 * 0.7) * r.spacing
       const z = -half + (gz + 0.15 + h3 * 0.7) * r.spacing
-      // The grove field, 0 open … 1 dense: a stand keeps most of its cells,
-      // the meadow between stands keeps few.
-      const grove = smooth01(dFbm2(x * r.groveScale, z * r.groveScale, r.seed + 909, 2) * 1.2 + 0.1)
-      if (h1 > r.keep * (0.25 + 1.75 * grove)) continue
+      const land = landAt(terrain, x, z)
+      // A stand keeps most of its cells, open meadow keeps few, bare ground
+      // keeps a few for rocks, and the wet lowland keeps less of everything.
+      const keepHere = r.keep * (0.25 + 1.75 * land.forest + 0.6 * land.bare) * (1 - 0.6 * land.moist)
+      if (h1 > keepHere) continue
       // Off the plaza: any flatten stamp's weight is nonzero out to its
       // skirt, and the margin pushes the line out a little further.
       let paved = false
@@ -103,20 +98,32 @@ export function scatterPlacements(r: ScatterRecipe, terrain: TerrainRecipe, shel
       const gzr = Math.abs(terrainHeightAt(terrain, x, z + 1) - y)
       if (gxr > r.slopeMax || gzr > r.slopeMax) continue
       const yaw = h5 * 6.283185307179586
-      // Rocks favour the slopes; trees the flatter ground.
+      const h6 = dHash2(gx, gz, r.seed + 505)
+      const h7 = dHash2(gx, gz, r.seed + 606)
+      // Rocks favour the slopes and bare ground; trees the flatter, greener.
       const slope = Math.max(gxr, gzr) / r.slopeMax
-      if (h4 < r.trees * (1 - 0.6 * slope)) {
-        const pine = dHash2(gx, gz, r.seed + 505) < r.pines
-        // Bigger in a stand's heart, and one in six is a bush.
-        const bush = h1 < r.keep * 0.16
-        const size = bush ? 0.32 + h5 * 0.18 : 0.6 + h5 * 0.6 + grove * 0.45
-        out.push({
-          def: 'tree',
-          pos: [x, y - 0.05, z],
-          yaw,
-          params: { size, kind: pine && !bush ? 'pine' : 'round', tint: dHash2(gx, gz, r.seed + 606) },
-        })
+      const treeShare = r.trees * (1 - 0.6 * slope) * (1 - 0.7 * land.bare)
+      if (h4 < treeShare) {
+        // A stand's heart grows tall trees; its edge, bushes; bare ground,
+        // the odd dead one. Mushrooms sit in the litter under a stand.
+        const edge = land.forest > 0.2 && land.forest < 0.55
+        const bush = edge && h6 < 0.45
+        const dead = land.bare > 0.4 && land.moist < 0.3 && h6 < 0.5
+        const pine = h6 < r.pines
+        const kind = bush ? 'bush' : dead ? 'dead' : pine ? 'pine' : 'round'
+        const size = bush ? 0.5 + h5 * 0.5 : 0.6 + h5 * 0.6 + land.forest * 0.5
+        out.push({ def: 'tree', pos: [x, y - 0.05, z], yaw, params: { size, kind, tint: h7 } })
+        if (land.forest > 0.45 && h7 < 0.6) {
+          const mx = x + (h2 - 0.5) * 5
+          const mz = z + (h3 - 0.5) * 5
+          const my = terrainHeightAt(terrain, mx, mz)
+          const mk = h6 < 0.4 ? 'red' : h6 < 0.75 ? 'brown' : 'pale'
+          out.push({ def: 'mushroom', pos: [mx, my - 0.02, mz], yaw: h7 * 6.283185307179586, params: { size: 0.7 + h3 * 0.8, kind: mk } })
+        }
       } else {
+        // A rock wants a reason: bare ground, a slope, or the one in three
+        // that sits in the open — a meadow salted with stones reads as rubble.
+        if (land.bare < 0.15 && slope < 0.45 && h6 > 0.35) continue
         out.push({
           def: 'rock',
           pos: [x, y - 0.1, z],

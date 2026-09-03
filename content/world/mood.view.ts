@@ -826,29 +826,27 @@ const DAWN = look({
   mistGlow: 0.28, mistBanks: 0.5, shaftDensity: 1, dustDensity: 1.3, godRays: 1.5, fogAnisotropy: 0.5,
 })
 
-/** The warmth burning off. Colour drains toward the overcast the day is
- *  actually going to be. */
+/** The warmth burning off into a clear morning. */
 const MORNING = look({
-  zenith: 0x2c4f86, sky: 0x5c86bd, horizon: 0xb9c9d6, ground: 0x22282e,
-  cloudCover: 0.45, cloudTint: 0xe8eef4, windSpeed: 1,
+  zenith: 0x2c5596, sky: 0x5f8fcc, horizon: 0xbccbd8, ground: 0x22282e,
+  cloudCover: 0.4, cloudTint: 0xeef3f8, windSpeed: 1,
   elevation: 34, azimuth: -45, light: 0xffe3c0, keyI: 1.9, fillI: 0.85,
   sunDisc: 1, moonDisc: 0, moonHuge: 0, stars: 0,
   mistDensity: 0.006, mistHeight: 3, mistAerial: 0.003, shafts: 0.7,
   dustDim: 0x5a5f66, dustLit: 0xd8dee6,
-  saturation: 0.9, vignette: 0.26, localContrast: 0.3,
+  saturation: 0.98, vignette: 0.26, localContrast: 0.3,
   mistGlow: 0.35, mistBanks: 0.45, shaftDensity: 0.7, dustDensity: 0.5, godRays: 0.75, fogAnisotropy: 0.4,
 })
 
 /**
- * NOON, AND DELIBERATELY NOT A NICE DAY.
- *
- * The obvious noon — blue sky, small hard sun — is the one stop that could
- * undo the game: a plaza full of zombies under a picnic sky is funny, and the
- * horror does not come back at dusk once it has been laughed at. So the top of
- * this day is a flat OVERCAST: high cover, a disc dimmed under it (0.55, which
- * also drops it under the bloom threshold, so it stops glowing), low saturation
- * and almost no mist. It is bright and it is bleak, and bleak is the thing that
- * survives being lit.
+ * NOON. It was authored as a flat overcast — "deliberately not a nice day",
+ * on the argument that a plaza of zombies under a picnic sky is funny — and
+ * the landscape (ADR 0094) changed the argument: a meadow under a grey lid
+ * reads as dead ground, and the dread now lives in the mist the field sits
+ * in and the wood the horde walks out of, not in the sky. So the top of the
+ * day is a BROKEN sky: real blue overhead, half cover, a warm key, and the
+ * saturation the greens need to be greens. The mist numbers are untouched
+ * — they are the horde's cloak, pinned by `mood.test.ts`.
  */
 const NOON = look({
   // The horizon is GREY, not white — it is the fog's colour, and at 0xc6d2da
@@ -862,13 +860,13 @@ const NOON = look({
   // stays mistier than noon, and noon's fog range stays ≥3× the night's.
   // Thickening past either is the test asking whether noon is still the
   // open end of the day — answer it there, don't nudge past it.
-  zenith: 0x4d6d94, sky: 0x7593b1, horizon: 0xa7b2ba, ground: 0x2b3138,
-  cloudCover: 0.72, cloudTint: 0xd6dde2, windSpeed: 1.1,
-  elevation: 66, azimuth: 0, light: 0xf2f4f6, keyI: 2.2, fillI: 0.98,
+  zenith: 0x3b6bb0, sky: 0x6f9bd2, horizon: 0xb4c3cf, ground: 0x2b3138,
+  cloudCover: 0.5, cloudTint: 0xeef2f5, windSpeed: 1.1,
+  elevation: 66, azimuth: 0, light: 0xfff2dc, keyI: 2.2, fillI: 0.98,
   sunDisc: 0.55, moonDisc: 0, moonHuge: 0, stars: 0,
   mistDensity: 0.0055, mistHeight: 2.6, mistAerial: 0.0024, shafts: 0.35,
   dustDim: 0x666c74, dustLit: 0xe4e9ee,
-  saturation: 0.82, vignette: 0.24, localContrast: 0.28, grainScale: 0.7, exposure: 0.95,
+  saturation: 0.98, vignette: 0.24, localContrast: 0.28, grainScale: 0.7, exposure: 0.95,
   // Flat and directionless on purpose: even banks, almost no inscattering, and
   // a split tone pulled most of the way OUT. The night's cold-shadow grade is
   // what makes a dark frame chromatic; under an overcast noon the same grade
@@ -877,16 +875,16 @@ const NOON = look({
   gradeSlope: [1.02, 1, 0.99], gradeOffset: [-0.02, -0.02, -0.018], gradePower: [1.05, 1.05, 1.04],
 })
 
-/** The overcast thinning and the light going gold at the edges — the first
- *  sign the day is going to end. */
+/** The light going gold at the edges — the first sign the day is going to
+ *  end. */
 const AFTERNOON = look({
-  zenith: 0x3f6396, sky: 0x7a97c4, horizon: 0xd9c6ac, ground: 0x2b2b2c,
+  zenith: 0x3a64a8, sky: 0x7a9dd0, horizon: 0xd9c6ac, ground: 0x2b2b2c,
   cloudCover: 0.5, cloudTint: 0xf2dcc0, windSpeed: 0.95,
   elevation: 38, azimuth: 45, light: 0xffd8a4, keyI: 2, fillI: 0.9,
   sunDisc: 0.85, moonDisc: 0, moonHuge: 0, stars: 0,
   mistDensity: 0.005, mistHeight: 2.8, mistAerial: 0.0028, shafts: 0.6,
   dustDim: 0x63604f, dustLit: 0xdfd3b6,
-  saturation: 0.88, vignette: 0.27, localContrast: 0.3, grainScale: 0.85, exposure: 0.97,
+  saturation: 0.96, vignette: 0.27, localContrast: 0.3, grainScale: 0.85, exposure: 0.97,
   mistBanks: 0.4, mistGlow: 0.3, shaftDensity: 0.6, dustDensity: 0.45, godRays: 0.65, fogAnisotropy: 0.4,
   gradeSlope: [1.05, 1, 0.96], gradeOffset: [-0.032, -0.028, -0.015], gradePower: [1.07, 1.06, 1.03],
 })

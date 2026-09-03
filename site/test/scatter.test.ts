@@ -17,8 +17,12 @@ describe('the scatter', () => {
   it('is a wood, not a plantation, and not a forest', () => {
     expect(placed.length).toBeGreaterThan(150)
     expect(placed.length).toBeLessThan(900)
-    const trees = placed.filter((p) => p.def === 'tree').length
-    expect(trees / placed.length).toBeGreaterThan(0.5)
+    const by = (def: string) => placed.filter((p) => p.def === def).length
+    expect(by('tree')).toBeGreaterThan(100)
+    expect(by('rock'), 'stones do not outnumber the trees by much').toBeLessThan(by('tree') * 1.3)
+    expect(by('mushroom'), 'the litter has mushrooms').toBeGreaterThan(20)
+    const kinds = new Set(placed.filter((p) => p.def === 'tree').map((p) => (p.params as { kind?: string }).kind))
+    expect([...kinds].sort()).toEqual(['bush', 'dead', 'pine', 'round'])
   })
 
   it('keeps off the plaza, out of the shells, and off the steep', () => {
