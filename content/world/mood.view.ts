@@ -173,6 +173,25 @@ export interface Look {
    */
   fillTint: number
   fillMix: number
+  /**
+   * THE AIR'S OWN COLOUR, when the horizon's is the wrong answer for it.
+   *
+   * The fog takes the horizon band by default — one colour for the sky's
+   * lower edge and for everything the distance dissolves into — and that
+   * coupling is right most of the time and is why it exists. It has one
+   * failure and it is the most characteristic image in landscape painting:
+   * A HOT HORIZON OVER COOL HAZE. Asking for the gold set the haze gold too,
+   * so a sunset came out as one temperature from the deck to the sky and
+   * `goldenhour` could not have blue in its valleys.
+   *
+   * Same shape as `fillTint` / `fillMix` above and for the same reason: a
+   * tint plus how far to pull toward it, 0 keeping the coupling exactly as it
+   * was, so a look with no opinion states nothing. `mistGlow` still lights the
+   * air TOWARD the luminary on top of this, which is the other half — the base
+   * can be cool and the sunward side still burn.
+   */
+  fogTint: number
+  fogMix: number
 
   // --- what is drawn AT that direction, crossfaded so a mood picks its body
   /** The day disc, ~a stylized sun. */
@@ -299,6 +318,23 @@ export interface Look {
    * how grim the mood is meant to feel.
    */
   dustDensity: number
+  /**
+   * HOW FAST THE AIR COMES DOWN, in m/s — 0 for every look that is not
+   * weather (ADR 0100).
+   *
+   * The one field here that adds a SENSE rather than tuning one. Nothing in
+   * this world fell before it: `ashfall` was a grey grade over the same still
+   * dust every other mood used, and its own comment claimed the doubled dust
+   * was "what is falling" while the mote field drifted sideways at 0.1 m/s
+   * with a slight upward bias.
+   *
+   * Deliberately ONE number and not two. Flake size is derived from it in
+   * `dust.view.ts` (`FALL_GROW`), because a mote you can watch fall is one you
+   * can resolve, and that is a real claim about the world rather than a knob
+   * saved. A look that needs the two to come apart — driving rain is fast and
+   * THIN — is the moment to split it, and not before.
+   */
+  fall: number
 
   // --- the grade, at REST. The reaction (damage, the Director) still piles on
   //     top of these; a mood moves the floor, never the response.
@@ -453,11 +489,12 @@ const BASE: Look = {
   cloudCover: 0.34, cloudTint: 0x3a5484, windSpeed: 0.7,
   elevation: 48.9, azimuth: -125, light: 0xb6d2f2, keyI: 0.5, fillI: 0.22,
   fillTint: 0x000000, fillMix: 0,
+  fogTint: 0x000000, fogMix: 0,
   sunDisc: 0, moonDisc: 1, moonHuge: 0, stars: 1,
   mistDensity: 0.011, mistHeight: 3.5, mistAerial: 0.0075,
   mistBanks: 0.55, mistGlow: 0.5,
   shafts: 1, shaftDensity: 0.9, godRays: 0.5, fogAnisotropy: 0.45,
-  dustDim: 0x3a4356, dustLit: 0xa8b4c8, dustDensity: 1,
+  dustDim: 0x3a4356, dustLit: 0xa8b4c8, dustDensity: 1, fall: 0,
   saturation: 0.7, vignette: 0.34, localContrast: 0.35, grainScale: 1, exposure: 1,
   // The night's cold-shadows / warm-highlights split tone, moved here from
   // `post.view.ts` where it was baked into the graph. Offset pulls red and
@@ -689,6 +726,9 @@ export function blend(out: Look, a: Look, b: Look, t: number): Look {
   out.moonDisc = lerp(a.moonDisc, b.moonDisc, t)
   out.moonHuge = lerp(a.moonHuge, b.moonHuge, t)
   out.stars = lerp(a.stars, b.stars, t)
+  out.fogTint = mixHex(a.fogTint, b.fogTint, t)
+  out.fogMix = lerp(a.fogMix, b.fogMix, t)
+  out.fall = lerp(a.fall, b.fall, t)
   out.mistDensity = lerp(a.mistDensity, b.mistDensity, t)
   out.mistHeight = lerp(a.mistHeight, b.mistHeight, t)
   out.mistAerial = lerp(a.mistAerial, b.mistAerial, t)
@@ -818,12 +858,13 @@ const DAWN = look({
   elevation: 15, azimuth: -75, light: 0xffd0a8, keyI: 1, fillI: 0.5,
   sunDisc: 0.6, moonDisc: 0.2, moonHuge: 0, stars: 0.25,
   mistDensity: 0.006, mistHeight: 3.4, mistAerial: 0.003, shafts: 1.1,
+  fillTint: 0x4a6a9e, fillMix: 0.38, fogTint: 0x8b9db6, fogMix: 0.42,
   dustDim: 0x4a4436, dustLit: 0xd9c3a4,
   saturation: 0.72, vignette: 0.3, localContrast: 0.3,
   // The glow is HALF the night's, and it is the field that fixed dawn: a hot
   // horizon plus the night's inscattering turned the whole plaza into one flat
   // sheet of orange with the horde invisible inside it.
-  mistGlow: 0.28, mistBanks: 0.5, shaftDensity: 1, dustDensity: 1.3, godRays: 1.5, fogAnisotropy: 0.5,
+  mistGlow: 0.3, mistBanks: 0.5, shaftDensity: 1, dustDensity: 1.3, godRays: 0.24, fogAnisotropy: 0.38,
 })
 
 /** The warmth burning off into a clear morning. */
@@ -833,9 +874,10 @@ const MORNING = look({
   elevation: 34, azimuth: -45, light: 0xffe3c0, keyI: 1.9, fillI: 0.85,
   sunDisc: 1, moonDisc: 0, moonHuge: 0, stars: 0,
   mistDensity: 0.006, mistHeight: 3, mistAerial: 0.003, shafts: 0.7,
+  fillTint: 0x6a8cc0, fillMix: 0.22, fogTint: 0xa8b8ca, fogMix: 0.2,
   dustDim: 0x5a5f66, dustLit: 0xd8dee6,
   saturation: 0.98, vignette: 0.26, localContrast: 0.3,
-  mistGlow: 0.35, mistBanks: 0.45, shaftDensity: 0.7, dustDensity: 0.5, godRays: 0.75, fogAnisotropy: 0.4,
+  mistGlow: 0.35, mistBanks: 0.45, shaftDensity: 0.7, dustDensity: 0.5, godRays: 0.22, fogAnisotropy: 0.4,
 })
 
 /**
@@ -865,6 +907,7 @@ const NOON = look({
   elevation: 66, azimuth: 0, light: 0xfff2dc, keyI: 2.2, fillI: 0.98,
   sunDisc: 0.55, moonDisc: 0, moonHuge: 0, stars: 0,
   mistDensity: 0.0055, mistHeight: 2.6, mistAerial: 0.0024, shafts: 0.35,
+  fillTint: 0x7fa6d8, fillMix: 0.18,
   dustDim: 0x666c74, dustLit: 0xe4e9ee,
   saturation: 0.98, vignette: 0.24, localContrast: 0.28, grainScale: 0.7, exposure: 0.95,
   // Flat and directionless on purpose: even banks, almost no inscattering, and
@@ -883,9 +926,10 @@ const AFTERNOON = look({
   elevation: 38, azimuth: 45, light: 0xffd8a4, keyI: 2, fillI: 0.9,
   sunDisc: 0.85, moonDisc: 0, moonHuge: 0, stars: 0,
   mistDensity: 0.005, mistHeight: 2.8, mistAerial: 0.0028, shafts: 0.6,
+  fillTint: 0x5f80b4, fillMix: 0.3, fogTint: 0xa6b4c2, fogMix: 0.26,
   dustDim: 0x63604f, dustLit: 0xdfd3b6,
   saturation: 0.96, vignette: 0.27, localContrast: 0.3, grainScale: 0.85, exposure: 0.97,
-  mistBanks: 0.4, mistGlow: 0.3, shaftDensity: 0.6, dustDensity: 0.45, godRays: 0.65, fogAnisotropy: 0.4,
+  mistBanks: 0.4, mistGlow: 0.3, shaftDensity: 0.6, dustDensity: 0.45, godRays: 0.22, fogAnisotropy: 0.4,
   gradeSlope: [1.05, 1, 0.96], gradeOffset: [-0.032, -0.028, -0.015], gradePower: [1.07, 1.06, 1.03],
 })
 
@@ -912,9 +956,10 @@ const DUSK = look({
   elevation: 15, azimuth: 75, light: 0xff9558, keyI: 1.25, fillI: 0.55,
   sunDisc: 1, moonDisc: 0.15, moonHuge: 0, stars: 0.15,
   mistDensity: 0.008, mistHeight: 3.8, mistAerial: 0.0045, shafts: 1.2,
+  fillTint: 0x3f3a6e, fillMix: 0.5, fogTint: 0x6a5f88, fogMix: 0.5,
   dustDim: 0x4e3f42, dustLit: 0xe0a888,
   saturation: 1, vignette: 0.3,
-  mistBanks: 0.6, mistGlow: 0.55, shaftDensity: 1, dustDensity: 1.2, godRays: 1.6, fogAnisotropy: 0.55,
+  mistBanks: 0.6, mistGlow: 0.34, shaftDensity: 1, dustDensity: 1.2, godRays: 0.22, fogAnisotropy: 0.4,
   // Warm highlights pushed hard and GREEN crushed below blue in the shadows, so
   // the darks fall magenta-violet under a red sky instead of the night's blue.
   gradeSlope: [1.12, 1, 0.95], gradeOffset: [-0.04, -0.045, -0.015], gradePower: [1.1, 1.09, 1.02],
@@ -929,9 +974,10 @@ const NIGHTFALL = look({
   elevation: 26, azimuth: 110, light: 0xc0bce0, keyI: 0.7, fillI: 0.3,
   sunDisc: 0.2, moonDisc: 0.8, moonHuge: 0, stars: 0.7,
   mistDensity: 0.011, mistHeight: 3.8, mistAerial: 0.0065, shafts: 1.3,
+  fillTint: 0x39406e, fillMix: 0.28, fogTint: 0x4b5378, fogMix: 0.3,
   dustDim: 0x3d3a4c, dustLit: 0xa9a4c0,
   saturation: 0.78, vignette: 0.34, exposure: 0.98,
-  mistGlow: 0.4, dustDensity: 1, godRays: 1.05,
+  mistGlow: 0.4, dustDensity: 1, godRays: 0.3,
   gradeSlope: [1.06, 1, 0.97], gradeOffset: [-0.045, -0.042, -0.012], gradePower: [1.1, 1.08, 1.02],
 })
 
@@ -966,11 +1012,12 @@ const BLOOD_MOON = look({
   fillTint: 0x3a4a72, fillMix: 0.45,
   sunDisc: 0, moonDisc: 0, moonHuge: 1, stars: 0.35,
   mistDensity: 0.0105, mistHeight: 4.5, mistAerial: 0.0075, shafts: 1.7,
+  fogTint: 0x2e1a1c, fogMix: 0.42,
   dustDim: 0x46262b, dustLit: 0xc98878,
   saturation: 0.95, vignette: 0.38, localContrast: 0.34, grainScale: 1.05, exposure: 1,
   // The glow was the blown-out part: 0.7 turned the ground into a single sheet
   // of clipped red with the horde invisible inside it. Nearly halved.
-  mistBanks: 0.7, mistGlow: 0.32, shaftDensity: 1.1, dustDensity: 1.1, godRays: 0.55, fogAnisotropy: 0.5,
+  mistBanks: 0.7, mistGlow: 0.32, shaftDensity: 1.1, dustDensity: 1.1, godRays: 0.24, fogAnisotropy: 0.38,
   // Still the one grade in the file that INVERTS the night's — red held up in
   // the shadows while green and blue fall — but no longer a chasm. At
   // -0.02/-0.06/-0.06 the darks lost their green and blue almost entirely and
@@ -1012,23 +1059,63 @@ const BLOOD_MOON = look({
  *  · and the dust nearly doubled, because that is what is falling.
  */
 const ASH = 0x6b6254
+/**
+ * …and the two ash values a DOME needs, because an overcast sky is not flat.
+ *
+ * The first cut dragged zenith, sky and horizon all toward the one `ASH`, and
+ * the result measured 0.99× from top to bottom at midnight: three bands of
+ * one value. `sky.view.ts`'s own header says what that looks like — "a
+ * featureless gradient overhead reads as a ceiling, not a sky" — and this had
+ * reproduced exactly the failure that file was written to fix.
+ *
+ * A real overcast INVERTS the clear sky's gradient: the deck is lit from
+ * above and glows brightest where you see the most of it, at the horizon, and
+ * darkest straight overhead where you are looking through the least. So the
+ * zenith goes to a dark ash and the horizon to a pale one, and the spread
+ * comes back to about 2.1×.
+ */
+const ASH_HIGH = 0x3e3a34
+const ASH_LOW = 0x8e877a
 const ashen = (l: Look): Partial<Look> => ({
-  zenith: mixHex(l.zenith, ASH, 0.72),
-  sky: mixHex(l.sky, ASH, 0.66),
-  horizon: mixHex(l.horizon, ASH, 0.5),
+  // The dome, brightest at the deck — see `ASH_HIGH` / `ASH_LOW`.
+  zenith: mixHex(l.zenith, ASH_HIGH, 0.8),
+  sky: mixHex(l.sky, ASH, 0.72),
+  horizon: mixHex(l.horizon, ASH_LOW, 0.62),
   ground: mixHex(l.ground, ASH, 0.45),
   cloudTint: mixHex(l.cloudTint, ASH, 0.7),
   cloudCover: Math.max(l.cloudCover, 0.9),
   windSpeed: l.windSpeed * 0.6,
   light: mixHex(l.light, 0xd8c9a8, 0.7),
-  keyI: l.keyI * 0.55,
+  // Cut, but not to nothing. At 0.55 the key landed within 9% of the fill and
+  // the world had no direction left AT ALL — which reads as a broken renderer
+  // rather than as dread. The fill still comes UP, because that is the true
+  // part: a deck that thick scatters light into every shadow.
+  keyI: l.keyI * 0.68,
   fillI: l.fillI * 1.15,
   // The disc barely registers through a deck that thick, whichever body it is.
   sunDisc: l.sunDisc * 0.3,
   moonDisc: l.moonDisc * 0.3,
   stars: l.stars * 0.15,
-  mistHeight: l.mistHeight * 1.4,
-  mistAerial: l.mistAerial * 1.3,
+  /**
+   * WEATHER DOES NOT CARE WHAT TIME IT IS, and this is the correction.
+   *
+   * Every other field here is a TRANSFORM on the hour, which is what makes a
+   * variant worth having — retune dawn and ashfall's dawn follows. The air is
+   * the one thing that must not work that way: an ashstorm is as thick at
+   * noon as at midnight, and scaling the hour's own mist meant it was not.
+   *
+   * Measured before this: `ashen` never touched `mistDensity` at all and
+   * multiplied `mistAerial` by 1.3, so at noon it inherited the day's 0.0055
+   * and 0.0024 and you could see 361 m through an ashstorm — against 150 m on
+   * a clear night. The clearest weather in the game was the one named after
+   * falling ash.
+   *
+   * These are absolutes, near the shipped night's, so an ashfall reads the
+   * same whenever you meet it. `mood.test.ts` pins the sight line.
+   */
+  mistDensity: 0.014,
+  mistHeight: 4.6,
+  mistAerial: 0.0085,
   // Dead air does not roll, and it does not glow toward anything.
   mistBanks: 0.2,
   mistGlow: 0.12,
@@ -1040,6 +1127,9 @@ const ashen = (l: Look): Partial<Look> => ({
   dustDim: mixHex(l.dustDim, ASH, 0.6),
   dustLit: mixHex(l.dustLit, 0xc8bda4, 0.75),
   dustDensity: l.dustDensity * 1.7,
+  // …and it FALLS, which is the whole name of the mood and the one thing it
+  // never did. Slow: ash is light and drifts down rather than dropping.
+  fall: 0.85,
   saturation: Math.min(l.saturation, 0.45),
   gradeSlope: [1.02, 1, 0.99],
   gradeOffset: [-0.03, -0.03, -0.026],
@@ -1072,12 +1162,22 @@ const NEON = look({
   // light lands and cyan where it does not, which is the thing that was
   // missing.
   fillTint: 0x2fd8ff, fillMix: 0.75,
+  // Deep violet air, so the magenta reads as LIGHT rather than as a filter
+  // over the lens — which is the failure this mood's own header names. Neon
+  // had the thinnest fog in the file at 375 m; saturated light with nothing
+  // to hang in is a palette rather than a place.
+  fogTint: 0x2a1050, fogMix: 0.55,
   sunDisc: 0.9, moonDisc: 0.2, moonHuge: 0, stars: 0.6,
   // Thinner air, and much less glow. The plaza should be dark with pools of
   // colour in it; at 0.0055/0.6 it was a magenta fog that filled the frame and
   // swallowed the horde, so the two things neon needs — silhouettes and
   // contrast — were both gone.
-  mistDensity: 0.0032, mistHeight: 4.5, mistAerial: 0.003, shafts: 1.8,
+  // AIR TO GLOW THROUGH. At 0.0032 / 0.003 this was the thinnest look in the
+  // file — you could see 375 m — and a mood whose whole idea is saturated
+  // light against darkness had nothing for that light to hang in. Doubling
+  // the density and closing the aerial term to ~210 m is what turns the
+  // magenta from a colour into a source.
+  mistDensity: 0.0075, mistHeight: 4.5, mistAerial: 0.0054, shafts: 1.8,
   dustDim: 0x2a1050, dustLit: 0x66e6ff,
   // 1.35 clipped, and everything that clips lands on the same flat colour —
   // which is why a mood built ENTIRELY on colour looked like it had only one.
@@ -1145,12 +1245,23 @@ const GOLDEN_HOUR = look({
   elevation: 15, azimuth: 70, light: 0xffc077, keyI: 1.7, fillI: 0.8,
   sunDisc: 1, moonDisc: 0, moonHuge: 0, stars: 0,
   mistDensity: 0.0055, mistHeight: 3.6, mistAerial: 0.0032, shafts: 1.2,
+  // Warm key, COLD shade. This is the image golden hour is famous for and
+  // the mood was not getting it: the derived fill comes off a gold horizon,
+  // so the light was warm and the shadows were warm and the picture was one
+  // temperature. The haze goes cool with it and `mistGlow` still burns it
+  // gold on the sunward side, which is the half that should be warm.
+  fillTint: 0x4d74a8, fillMix: 0.45, fogTint: 0x9fb0c4, fogMix: 0.46,
   dustDim: 0x6a5a42, dustLit: 0xffe0b0,
   saturation: 1.05, vignette: 0.26, localContrast: 0.3, grainScale: 0.8,
   // The dust is the mood: low warm light through a heavy mote field is what
   // "golden hour" actually IS, and it is the one look where the field in front
   // of the lens matters more than anything in the sky.
-  mistGlow: 0.5, shaftDensity: 1, dustDensity: 1.6, godRays: 1.75, fogAnisotropy: 0.62,
+  // …and the sunward glow comes DOWN with it. At 0.5 the fog was half
+  // replaced by the key's own gold everywhere you looked toward the sun, so
+  // the cool haze above never survived to be seen: the whole mid-ground was
+  // one wall of it, which is the failure `mistGlow`'s own comment names —
+  // "the one to pull down when a hot horizon starts eating silhouettes."
+  mistGlow: 0.34, shaftDensity: 1, dustDensity: 1.6, godRays: 0.22, fogAnisotropy: 0.4,
   gradeSlope: [1.14, 1.02, 0.9], gradeOffset: [-0.03, -0.028, -0.012], gradePower: [1.06, 1.05, 1.02],
 })
 

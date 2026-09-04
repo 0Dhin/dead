@@ -137,6 +137,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0097](0097-a-seated-capsule-is-an-anchor-not-a-body.md) | A seated capsule is an anchor, not a body |
 | [0098](0098-a-clump-is-a-denser-part-of-a-sward.md) | A clump is a denser part of a sward |
 | [0099](0099-a-drift-is-one-species-not-four.md) | A drift is one species, not four |
+| [0100](0100-the-air-is-not-the-horizon.md) | The air is not the horizon, and weather does not care what time it is |
 
 ## Ancestors (cited from this codebase)
 

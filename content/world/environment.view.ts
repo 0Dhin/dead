@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { uniform } from 'three/tsl'
 import {
   AVATARS_SETTING_KEY,
   FPS_CAP_DEFAULT_INDEX,
@@ -367,6 +368,21 @@ export function environment(view: View): Environment {
    *  to when the fill is black (`blackout` at its darkest stop). */
   const shadeTint = new THREE.Color()
   const WHITE = new THREE.Color(1, 1, 1)
+  /**
+   * THE AIR'S OWN COLOUR (ADR 0100), and the reason it is a uniform of ours
+   * rather than the sky's.
+   *
+   * The framework couples them — `resolveSky` sets `fogColor = horizon` — and
+   * that coupling is right most of the time, which is why the mist has always
+   * been handed `env.sky.uniforms.horizon` straight. But it makes a hot
+   * horizon over cool haze unauthorable, and that is the most characteristic
+   * image in landscape painting. So the fog reads THIS instead, driven from
+   * `Look.fogTint`/`fogMix` each frame: at mix 0 it is the horizon exactly and
+   * nothing has changed, and a look that wants blue in its valleys under a
+   * gold sky can say so.
+   */
+  const fogColor = uniform(new THREE.Color())
+  const fogMixC = new THREE.Color()
   /** Scratch for the god rays' screen-space sun probe — see `aimGodRays`. */
   const sunNdc = new THREE.Vector3()
   const camFwd = new THREE.Vector3()
@@ -613,7 +629,7 @@ export function environment(view: View): Environment {
       q,
       post,
       {
-        fogColor: env.sky.uniforms.horizon,
+        fogColor,
         sunDir: env.sky.uniforms.sunDir,
         sunColor: env.sky.uniforms.sunColor,
       },
@@ -746,6 +762,12 @@ export function environment(view: View): Environment {
     // derived fill gives them a shade side that is just a darker lit side. See
     // `Look.fillTint`.
     if (l.fillMix > 0) env.hemi.color.lerp(hemiMix.setHex(l.fillTint), l.fillMix)
+    // The air, on the same pattern one line up: the horizon unless the look
+    // says otherwise (`Look.fogTint`). `mistGlow` still burns it toward the
+    // luminary on top of this, so a cool base and a gold sunward side are the
+    // same statement rather than competing ones.
+    fogColor.value.setHex(l.horizon)
+    if (l.fogMix > 0) fogColor.value.lerp(fogMixC.setHex(l.fogTint), l.fogMix)
     env.hemi.groundColor.setHex(l.ground)
 
     // --- the linear fog band. Only the OFF tier draws it; every other tier
@@ -797,10 +819,13 @@ export function environment(view: View): Environment {
     froxels.mistHeight.value = l.mistHeight
     froxels.mistAerial.value = l.mistAerial
     froxels.setKey(l.light, l.keyI * l.godRays)
-    froxels.setHorizon(l.horizon)
+    // …and the froxel volume fogs with the same air, or the two halves of the
+    // fog disagree about what colour it is.
+    froxels.setHorizon(fogColor.value.getHex())
     dust.setTint(l.dustDim, l.dustLit)
     dust.setDensity(l.dustDensity)
     dust.setWind(l.windSpeed)
+    dust.setFall(l.fall)
     grass.setWind(l.windSpeed)
     // The ground and the grass share the look's handles: the sun's direction
     // (`sunPos` holds this frame's), how clouded the sky is, whether it is

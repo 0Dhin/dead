@@ -272,6 +272,19 @@ list.
 - [ ] **Measure the grown scatter.** ~380 skins, ~1.5 M triangles and ~700
       draws before shadows: the first thing to price on a healthy adapter.
       Tree impostors past the mist, or a merged far mesh, is the lever.
+- [ ] **A far particle layer.** BotW's air is three layers and ours is now
+      two and a half: the mist is their height fog, the mote field is their
+      near layer and now falls (ADR 0100), and the far distance is still
+      `mistAerial` alone. `dust.view.ts` records why a bigger box was not the
+      answer — it bought confetti, not thicker air — so this wants its own
+      sparse, slow field rather than a wider one.
+- [ ] **Split `Look.fall` when rain arrives.** One number today, and size is
+      derived from it. Driving rain is fast AND thin, which is the case that
+      needs the two apart.
+- [ ] **Feel-tune the low-sun looks.** ADR 0100 took `godRays` from 1.75 to
+      0.22 and `fogAnisotropy` from 0.62 to 0.4 on golden hour and dusk, off
+      stills. Where the warmth toward a low sun should actually sit is a hand
+      question, not a screenshot one.
 - [ ] **The other moods over the meadow** — `deadlight`, `goldenhour`,
       `bloodmoon` and `neon` were swept for ADR 0098; `ashfall` and
       `blackout` still have not been looked at over the field.

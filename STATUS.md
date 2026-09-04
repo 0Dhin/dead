@@ -77,8 +77,8 @@ on deadaxe.com.
 
 ## The gates, as of this line
 
-`npm test` — **1,762 passing, 16 skipped** across six suites (engine 145,
-client 337, body 189, server 22, ui 19, site 1050). `npm run typecheck` clean.
+`npm test` — **1,768 passing, 16 skipped** across six suites (engine 145,
+client 337, body 189, server 22, ui 19, site 1056). `npm run typecheck` clean.
 `npm run check` clean, CONTENT `409132a65c8b545d`. Goldens unmoved: the
 stage harness still spawns the flat `ground`, so the terrain never reaches a
 golden scenario — and the wheelchair's `seated` pose lane is an optional hook
@@ -133,6 +133,26 @@ drawn in-scene rather than in the DOM.
 
 [docs/architecture.md](docs/architecture.md) is the map of where all of that
 lives, and every non-obvious call in it has an ADR.
+
+**And on 2026-09-03 the MOODS were retuned**
+([ADR 0100](docs/decisions/0100-the-air-is-not-the-horizon.md)), off the
+table's own numbers rather than off impressions. Four things were wrong and
+each was measurable: `ashfall` never touched `mistDensity`, so at noon you
+could see **361 m through an ashstorm against 150 on a clear night**; its dome
+measured **0.99× from zenith to horizon** — the flat lid `sky.view.ts` exists
+to avoid; **nothing fell in any mood**, the mote field drifting sideways with
+an upward bias while ash's own comment claimed it was falling; and the sun was
+three additive lobes in ONE colour with no limb, no hue ramp and no elevation
+term. Ash owns its air now at every hour, the dome inverts (bright at the
+deck), `Look.fall` makes it fall, and the sun is recomposed in content with
+limb darkening and a corona that ramps through the horizon's own hue. Two new
+fields, `fogTint`/`fogMix`, let the air disagree with the horizon it inherits
+— so golden hour finally has cool haze and a cool shade under a warm key.
+
+**The washout was not the sun.** With the corona built and the frame still
+hot, `godRays` at zero produced a clean golden hour at once: at `froxel > 0`
+that dial scales the volume's KEY scattering, and the low-sun looks carried up
+to 1.75 against a shipped-night anchor of 0.25. They are 0.22–0.3 now.
 
 ## What is parked
 
