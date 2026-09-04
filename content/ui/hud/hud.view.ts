@@ -71,8 +71,8 @@ const INTERACT_VERB: Record<string, string> = {
 import { paintVitals, vitalsRev } from './vitals.view'
 import { paintFlight, flightRev } from './flight.view'
 import { ammoRev, paintAmmo, paintSpeed } from './ammo.view'
-import { BOOT_HOLD, bootNotice, paintNotice } from './notice.view'
-import { buffLabel, openingWhisper, paintWave, waveRev, type WaveData } from './wave.view'
+import { bootNotice, paintNotice } from './notice.view'
+import { buffLabel, paintWave, waveRev, type WaveData } from './wave.view'
 import { paintStats, statsRev, type DevInfo } from './stats.view'
 import { DamageWash, paintHitTick } from './damage.view'
 import { menuIconRev, paintMenuIcon } from './menu-button.view'
@@ -192,7 +192,7 @@ export class ColdLightHud implements Hud {
    *  without one). Undefined until the mouse has moved at least once. */
   private pointerX: number | undefined
   private pointerY: number | undefined
-  /** Seconds since HUD mount — drives the opening-round whispers. */
+  /** Seconds since HUD mount — the boot notice's wall clock. */
   private sessionAge = 0
   private lastBuff = 0
   /**
@@ -891,31 +891,26 @@ export class ColdLightHud implements Hud {
     }
     if (this.notice) {
       this.sessionAge += state.dt
-      // The whispers start their clock AFTER any boot notice has finished with
-      // the strip they share — otherwise the first one resumes already
-      // mid-fade and flickers in at half strength as the notice leaves.
-      // `openingWhisper` returns nothing for a negative age, so this is the
-      // whole of the handoff.
-      const whisper = openingWhisper(this.sessionAge - (this.bootNotice ? BOOT_HOLD : 0))
       const hinted = Boolean(state.wheelHint)
       const drop = buffLabel(this.round)
       const buffId = this.round?.buff ?? 0
       if (buffId && buffId !== this.lastBuff) playUi('pop')
       this.lastBuff = buffId
-      // A boot notice outranks a whisper and yields to both of the things
-      // above it: a wheel hint is about what the player is doing RIGHT NOW,
-      // and a buff is a clock they are playing against. It is only ever the
-      // opening seconds, so the contention is nearly theoretical.
+      // A boot notice yields to both of the things above it: a wheel hint is
+      // about what the player is doing RIGHT NOW, and a buff is a clock they
+      // are playing against. It is only ever the opening seconds, so the
+      // contention is nearly theoretical.
       const boot = bootNotice(this.bootNotice, this.sessionAge)
-      const text = state.wheelHint || drop || boot.text || whisper.text
-      const alpha = hinted || drop ? 1 : boot.text ? boot.alpha : whisper.alpha
-      // Loud = the full strip with its rule. A whisper is faint and ruleless;
-      // a system sentence wearing that styling reads as lore.
+      const text = state.wheelHint || drop || boot.text
+      const alpha = hinted || drop ? 1 : boot.alpha
+      // Loud = the full strip with its rule, which a system sentence earns and
+      // a buff clock does not: the buff is already named on the wave card, so
+      // a second ruled strip for it reads as an alarm.
       const loud = hinted || boot.text !== ''
       this.notice.visible = showHud && text !== '' && alpha > 0.02
       if (this.notice.visible) {
         this.notice.paint(hash(text, Math.round(alpha * 40)), (ctx, w, h) =>
-          paintNotice(ctx, w, h, text, loud ? { alpha } : { alpha, whisper: true }),
+          paintNotice(ctx, w, h, text, loud ? { alpha } : { alpha, quiet: true }),
         )
       }
     }

@@ -124,36 +124,3 @@ export function buffLabel(d: WaveData | null): string {
   if (!name) return ''
   return `${name}  ${Math.ceil(d.buffLeft / 60)}s`
 }
-
-/**
- * Opening-round whispers. Wall-clock, not wave index: director script
- * state does not ride the snapshot lane, so `wave === 1` is a lie in
- * match mode. First forty seconds of a session, then silence.
- *
- * Diegetic, one fact each, no key names. Soft fade in and out — a
- * thought, not a tooltip.
- */
-const OPENING: readonly string[] = [
-  'they prefer the back of the head',
-  'the deck will not climb for them',
-  'aim for the part that thinks',
-  'a body that falls is finished',
-  'twelve. the next ask is larger',
-]
-
-const WHISPER_HOLD = 10
-const WHISPER_FADE = 2.2
-
-export function openingWhisper(ageSec: number): { text: string; alpha: number } {
-  if (ageSec < 0) return { text: '', alpha: 0 }
-  const i = Math.floor(ageSec / WHISPER_HOLD)
-  if (i >= OPENING.length) return { text: '', alpha: 0 }
-  const t = ageSec - i * WHISPER_HOLD
-  let a = 1
-  if (t < WHISPER_FADE) a = t / WHISPER_FADE
-  else if (t > WHISPER_HOLD - WHISPER_FADE) a = (WHISPER_HOLD - t) / WHISPER_FADE
-  if (a < 0) a = 0
-  if (a > 1) a = 1
-  a = a * a * (3 - 2 * a)
-  return { text: OPENING[i]!, alpha: a }
-}

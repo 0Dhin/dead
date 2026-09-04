@@ -95,9 +95,11 @@ let directorId: number | null = null
  * a real hub: the horde replicates perfectly while the Director's state freezes
  * at the claim tick, so a player who joins at world start reads WAVE 1 / 0 for
  * the rest of the session and a late joiner reads whatever was true the instant
- * they arrived. `content/ui/hud/wave.view.ts` has documented this since the
- * feature landed and worked around it for the opening whispers; the readout
- * itself kept painting the number.
+ * they arrived. `content/ui/hud/wave.view.ts` documented this since the feature
+ * landed, and the opening whispers worked around it by running off a wall
+ * clock rather than the wave index — those whispers are gone and this
+ * paragraph is now the only record, which is why it states the whole fact
+ * rather than pointing at one. The readout itself kept painting the number.
  *
  * A frozen number that looks live is worse than no number: it is the one a
  * player makes decisions on. So set this only in solo, and the card hides.
