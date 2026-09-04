@@ -272,6 +272,21 @@ list.
 - [ ] **Measure the grown scatter.** ~380 skins, ~1.5 M triangles and ~700
       draws before shadows: the first thing to price on a healthy adapter.
       Tree impostors past the mist, or a merged far mesh, is the lever.
+- [ ] **Insect SOUND.** There are none, and the soundscape is two crossfading
+      beds — PLAN already carries "the soundscape is mood-blind". Crickets at
+      night, cicadas in the heat, a bee's hum as you pass a drift, a
+      mosquito's whine. Needs source audio the repo does not have; on value it
+      may be the largest single item left for making the world feel inhabited.
+- [ ] **Birds.** The same job at a bigger scale: crows over the lot, and a
+      FLUSH out of the grass ahead of a runner off the same press tap the
+      insects now read. And carrion birds circling a kill, which is the same
+      information channel the flies are.
+- [ ] **Spider webs.** Static, catch the light, cost nothing, and say neglect
+      more efficiently than any amount of rust.
+- [ ] **Watch the insects MOVE.** Everything in ADR 0101 was judged from
+      stills, and a still is blind to the one thing the system is. Nobody has
+      yet seen a butterfly lift out of the grass ahead of them, or the carrion
+      flies on an actual body — the mesh is verified live, the effect is not.
 - [ ] **A far particle layer.** BotW's air is three layers and ours is now
       two and a half: the mist is their height fog, the mote field is their
       near layer and now falls (ADR 0100), and the far distance is still

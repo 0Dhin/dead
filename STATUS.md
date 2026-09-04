@@ -77,8 +77,8 @@ on deadaxe.com.
 
 ## The gates, as of this line
 
-`npm test` — **1,768 passing, 16 skipped** across six suites (engine 145,
-client 337, body 189, server 22, ui 19, site 1056). `npm run typecheck` clean.
+`npm test` — **1,781 passing, 16 skipped** across six suites (engine 145,
+client 337, body 189, server 22, ui 19, site 1069). `npm run typecheck` clean.
 `npm run check` clean, CONTENT `409132a65c8b545d`. Goldens unmoved: the
 stage harness still spawns the flat `ground`, so the terrain never reaches a
 golden scenario — and the wheelchair's `seated` pose lane is an optional hook
@@ -153,6 +153,29 @@ fields, `fogTint`/`fogMix`, let the air disagree with the horizon it inherits
 hot, `godRays` at zero produced a clean golden hour at once: at `froxel > 0`
 that dial scales the volume's KEY scattering, and the low-sun looks carried up
 to 1.75 against a shipped-night anchor of 0.25. They are 0.22–0.3 now.
+
+**And on 2026-09-04 something in it started moving**
+([ADR 0101](docs/decisions/0101-an-insect-is-a-flight-path.md)). A butterfly
+at six metres is ten pixels, so an insect is a FLIGHT PATH rather than a
+model: six traces — flutter, hover-dart, column, patrol, orbit, rise — over a
+four-vertex diamond, and one sine on the body's width that reads as wings.
+Eight species gated on the land map and on a new `look.night` uniform: midges
+and mayflies at dusk, gnats in the wood, blowflies on worn ground, fireflies
+at night, butterflies over the flower drifts, dragonflies over the wet,
+hoverflies anywhere open. **They flee off the press field** — the same tap the
+grass uses to lie flat tells an insect how alarmed it is and which way is away
+— and a separate single draw deals 168 flies out among the twelve nearest
+bodies, because a walking corpse should have flies and a cloud over ground you
+cannot see into means there is one in it.
+
+The machinery underneath is now `lattice.view.ts`, extracted from the grass
+because the insects needed every line of it. Behaviour-preserving to the
+instance: 30,647 plants and 336,546 vertices before and after. It also fixed
+two things about to break — one cone for both fields instead of two that could
+disagree by a frame, and `TerrainView.onRebind` as a LIST rather than a slot,
+where a second sampler registering would have silently unhooked the first.
+**Measured: 3.01 ms GPU, 89 fps, 240 draws** in the sandbox at night with the
+whole stack on.
 
 ## What is parked
 
