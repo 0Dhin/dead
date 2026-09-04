@@ -104,6 +104,33 @@ const FADE_M = 2.2
  *  the slight upward bias is what keeps motes hanging instead of raining. */
 const WIND = new THREE.Vector3(0.1, 0.02, -0.06)
 
+/**
+ * FALL (ADR 0100) — the one thing this field could not do, and the reason no
+ * mood in the game had weather in it.
+ *
+ * Nintendo described Breath of the Wild's air as three deliberate layers: far
+ * distance by particles, mid distance by fog on the Y axis, near field by
+ * particles you can be obstructed by. This world had two of them — the mist
+ * IS their height fog and this field IS their near layer — and the third was
+ * missing, which is why every mood was a colour grade over the same still
+ * air. `ashfall` had no ash in it. Its own comment said "the dust nearly
+ * doubled, because that is what is falling", and nothing fell.
+ *
+ * So a mood may now say how fast its air comes down (`Look.fall`, m/s), and
+ * it costs one uniform and one term: the fold that already wraps the drift
+ * wraps a downward one exactly as well. Nothing else in the field changes.
+ *
+ * SIZE IS DERIVED rather than authored, and that is a claim rather than a
+ * shortcut: a mote you can watch fall is one you can resolve, and one you can
+ * resolve is bigger than dust. Ash flakes and snow are millimetres where dust
+ * is microns, so the sprite grows with the speed and stops the field reading
+ * as fast dust.
+ */
+const FALL_GROW = 1.9
+/** …and how much of the sideways drift a falling mote keeps. A flake that
+ *  falls dead straight reads as rain; ash wanders. */
+const FALL_DRIFT = 0.55
+
 /** Turbulence: a coherent flow field the motes swim in, sampled at WORLD
  *  position so neighbours drift TOGETHER (an air current) rather than each
  *  jittering alone. Scale is 1/m — 0.18 gives eddies about 5.5 m across, big
@@ -351,6 +378,9 @@ export interface Dust {
    *  same `windSpeed` the clouds and the mist banks read — one wind, and the
    *  air in front of your face agrees with the sky. */
   setWind(scale: number): void
+  /** How fast this look's air comes DOWN, in m/s — see `FALL_GROW`. 0 is the
+   *  hanging dust every mood had until now; ash is around 0.9. */
+  setFall(speed: number): void
   /** On a graphics-preset change. Sets the instance COUNT, which is a draw
    *  parameter — no buffer is reallocated and no shader is recompiled, so this
    *  stays on the right side of ADR 0016 even though it runs from a menu. */
@@ -375,6 +405,8 @@ export function makeDust(view: View): Dust {
   // the projection matrix in TSL because this is two lines of arithmetic on a
   // camera we already hold.
   const uPx = uniform(600)
+  /** How fast this look's air comes down (m/s). 0 is hanging dust. */
+  const uFall = uniform(0)
 
   const boxN = vec3(BOX.x, BOX.y, BOX.z)
   const halfN = vec3(BOX.x / 2, BOX.y / 2, BOX.z / 2)
@@ -414,7 +446,7 @@ export function makeDust(view: View): Dust {
   // --- Size. Below MIN_PX a sprite stops shrinking and starts flickering, so
   //     the size is clamped there and the alpha pays the difference.
   const viewZ = cameraViewMatrix.mul(vec4(world, 1)).z.negate().max(0.001)
-  const baseSize = float(SIZE_MIN).add(aRand.x.mul(SIZE_MAX - SIZE_MIN))
+  const baseSize = float(SIZE_MIN).add(aRand.x.mul(SIZE_MAX - SIZE_MIN)).mul(float(1).add(uFall.mul(FALL_GROW)))
   const wantPx = baseSize.mul(uPx).div(viewZ)
   const drawPx = wantPx.max(MIN_PX)
   // Squared, because area goes as size²: a mote held at twice its honest width
@@ -503,6 +535,7 @@ export function makeDust(view: View): Dust {
     mesh.visible = n > 0
   }
 
+  let fall = 0
   return {
     update(v: View, dt: number): void {
       if (!mesh.visible) return
@@ -511,6 +544,15 @@ export function makeDust(view: View): Dust {
       // how fast the motes travel from here on and never where they are now.
       // The same argument, and the same integral, as `PostUniforms.windPhase`.
       wind.addScaledVector(WIND, dt * windScale)
+      // …and down. A falling look keeps only part of the sideways drift, so a
+      // flake wanders where dust hangs; the fold below wraps y exactly as it
+      // wraps x and z, so a mote that leaves the floor of the box arrives at
+      // its ceiling and nothing has to be respawned.
+      if (fall > 0) {
+        wind.y -= fall * dt
+        wind.x -= WIND.x * dt * windScale * (1 - FALL_DRIFT)
+        wind.z -= WIND.z * dt * windScale * (1 - FALL_DRIFT)
+      }
       // Fold each axis back into [0, BOX): invisible to the shader, which takes
       // the whole thing modulo BOX anyway, and it is what keeps `wind` from
       // growing until float32 stops resolving the drift it is made of.
@@ -521,6 +563,10 @@ export function makeDust(view: View): Dust {
       )
       v.renderer.getDrawingBufferSize(buf)
       uPx.value = buf.y / (2 * Math.tan((v.camera.fov * Math.PI) / 360))
+    },
+    setFall(speed: number): void {
+      fall = speed
+      uFall.value = speed
     },
     setTint(dim: number, lit: number): void {
       uDim.value.setHex(dim)

@@ -30,6 +30,17 @@ import { driveHang, driveLedgeCatch, driveMantle, driveVaultEngage, driveWallrun
 import { runGrab, runInteract, runSlots, runWield } from './abilities'
 
 /**
+ * How far a NO-SEATBELT seat has to go over before its rider comes out of it,
+ * as the seat's own up-axis dotted with world up, and for how long.
+ *
+ * 0.35 is about 70° — well past anything a chair does on purpose (a 20°
+ * nose-up wheelie still reads 0.94) and unmistakably "on its side or its
+ * back". A fifth of a second of it, so a bounce is not a rollover.
+ */
+const SEAT_OVER_COS = 0.35
+const SEAT_OVER_TICKS = 12
+
+/**
  * À-la-carte options for {@link pawnEntity} (ADR 0002). The generic pawn is
  * LEAN by default — walk/jump/fly, hang/vault/wallrun, grab + E-interact.
  * Locomotion moves and grab/interact are always on (the core sandbox).
@@ -368,6 +379,28 @@ export function pawnEntity(
         // the wield block. Without it the request is made every tick and never
         // lands, so the weapon stays half-stowed forever.
         resetForSeat(st)
+        // …AND THE SEAT ITSELF WENT OVER. A seat that declares an eject
+        // impulse is a seat with no seatbelt (`SeatDef.ejectImpulse`), and
+        // that fact has a second consequence nothing was reading: a rider does
+        // not stay in an upended chair. Without this the wheelchair could be
+        // slammed onto its side and its occupant went with it — pinned, seated,
+        // upside down, at doll mode 0, with no way out but the vehicle's own
+        // recover key (measured).
+        //
+        // Held for a beat rather than judged on one tick, because the quantity
+        // is physical and noisy: a kerb drop, a bounce or the far side of a
+        // wheelie all dip it briefly. `SEAT_OVER_COS` sits far past any
+        // wheelie (a 20° nose-up seat still reads 0.94) so only a real
+        // rollover spends the counter, and coming back up clears it.
+        if (seat.eject !== null) {
+          const su = qRotate(seat.rot, [0, 1, 0])
+          st.seatOverTicks = su[1] < SEAT_OVER_COS ? st.seatOverTicks + 1 : 0
+          if (st.seatOverTicks >= SEAT_OVER_TICKS) {
+            st.seatOverTicks = 0
+            dollCrash(ctx, st)
+            return
+          }
+        } else st.seatOverTicks = 0
         autoStow(ctx, st, { pos: seat.pos, yaw: seat.rot, vel: seat.vel })
         stowedOrPinned(ctx, st, seat.pos, seat.rot, seat.vel)
         if (ctx.possessor() !== null) {

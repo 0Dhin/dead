@@ -131,8 +131,17 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0091](0091-a-move-that-keeps-the-bob-keeps-the-ground-gait.md) | A move that keeps the bob keeps the ground gait |
 | [0092](0092-a-wind-up-that-outruns-its-own-blow.md) | A wind-up that outruns its own blow |
 | [0093](0093-the-axe-swings-like-an-axe.md) | The axe swings like an axe |
-| [0094](0094-the-camera-comes-home-behind-the-vehicle.md) | The camera comes home behind the vehicle |
-| [0095](0095-a-vehicle-is-framed-by-its-own-size.md) | A vehicle is framed by its own size, and centred |
+| [0094](0094-the-land-rises-out-of-the-mist.md) | The land rises out of the mist |
+| [0095](0095-a-wheelchair-is-not-a-small-car.md) | A wheelchair is not a small car |
+| [0096](0096-a-ragdoll-lets-go-of-its-seat.md) | A ragdoll lets go of its seat |
+| [0097](0097-a-seated-capsule-is-an-anchor-not-a-body.md) | A seated capsule is an anchor, not a body |
+| [0098](0098-a-clump-is-a-denser-part-of-a-sward.md) | A clump is a denser part of a sward |
+| [0099](0099-a-drift-is-one-species-not-four.md) | A drift is one species, not four |
+| [0100](0100-the-air-is-not-the-horizon.md) | The air is not the horizon, and weather does not care what time it is |
+| [0101](0101-an-insect-is-a-flight-path.md) | An insect is a flight path, not a model |
+| [0102](0102-a-sandbox-is-a-map-not-a-ring.md) | A sandbox is a map, not a ring |
+| [0103](0103-the-camera-comes-home-behind-the-vehicle.md) | The camera comes home behind the vehicle |
+| [0104](0104-a-vehicle-is-framed-by-its-own-size.md) | A vehicle is framed by its own size, and centred |
 
 ## Ancestors (cited from this codebase)
 

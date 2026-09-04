@@ -1,4 +1,17 @@
-import { DEFAULT_MODE, MODE_IDS, MODE_KEY, MODE_PARAM, type ModeId } from './kit'
+import {
+  DEFAULT_MODE,
+  HORDE_DEFAULT,
+  HORDE_KEY,
+  HORDE_PARAM,
+  HORDE_SIZES,
+  MODE_IDS,
+  MODE_KEY,
+  MODE_PARAM,
+  hordeIndexOf,
+  hordeOf,
+  modeOf,
+  type ModeId,
+} from './kit'
 
 /**
  * THE MODES' RENDER HALF — what a mode is CALLED, and which HUD it wants —
@@ -10,11 +23,25 @@ import { DEFAULT_MODE, MODE_IDS, MODE_KEY, MODE_PARAM, type ModeId } from './kit
  * until somebody adds a mode to one of them. A view file may import a sim
  * file; the reverse is S1.
  *
- * A barrel is an import surface, not an inventory. These four are what the
- * settings row needs; `ModeId` is used inside this file and deliberately not
- * offered, because nothing outside needs the type to read a label.
+ * A barrel is an import surface, not an inventory. What is re-exported is what
+ * the settings row needs to draw the Gameplay page and reload into a choice —
+ * the two keys, the two URL parameters, the two id lists and the two coercions.
+ * `ModeId` is used inside this file and deliberately not offered, because
+ * nothing outside needs the type to read a label.
  */
-export { DEFAULT_MODE, MODE_IDS, MODE_KEY, MODE_PARAM }
+export {
+  DEFAULT_MODE,
+  HORDE_DEFAULT,
+  HORDE_KEY,
+  HORDE_PARAM,
+  HORDE_SIZES,
+  MODE_IDS,
+  MODE_KEY,
+  MODE_PARAM,
+  hordeIndexOf,
+  hordeOf,
+  modeOf,
+}
 
 /**
  * What the HUD does under a mode. A mode DECLARES what it wants and the HUD
@@ -47,3 +74,23 @@ export const MODE_UI: Record<ModeId, ModeUi> = {
 /** The settings row's options, in declared order. Built from `MODE_IDS` so a
  *  new mode appears in the menu the moment it is registered. */
 export const MODE_OPTIONS: readonly string[] = MODE_IDS.map((id) => MODE_LABEL[id])
+
+/**
+ * Which modes offer a horde-size row, and it is a DECLARATION for the reason
+ * `MODE_UI` is one: the settings schema composes from what a mode says about
+ * itself and never learns a mode's name (ADR 0042).
+ *
+ * Survival is false because the number means something else there — a
+ * population CEILING the wave quota never reaches, so a player who moved it
+ * from 100 to 800 would see nothing happen and correctly conclude the setting
+ * was broken. `?horde=` still reaches it, because that is the debug kitchen
+ * and a sweeper knows what they are asking for.
+ */
+export const MODE_HORDE: Record<ModeId, boolean> = {
+  survival: false,
+  sandbox: true,
+}
+
+/** The row's labels, built from the rungs so the two cannot drift. Zero is
+ *  the empty map rather than "0 bodies", which is a count nobody says. */
+export const HORDE_OPTIONS: readonly string[] = HORDE_SIZES.map((n) => (n === 0 ? 'None' : String(n)))

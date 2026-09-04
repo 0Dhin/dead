@@ -108,6 +108,13 @@ export interface WorldStage {
   step(ticks?: number): void
   /** Commit a placement's new position/rotation/params. Returns the new id. */
   commit(index: number, next: Placement): number
+  /**
+   * Re-spawn a placement with DIFFERENT params while leaving its table entry
+   * untouched — the terrain's recipe lives in `terrain.ts`, not in the map
+   * line that hands it over, so an edit to the ground must not read as an
+   * edit to the map (ADR 0094). Returns the new id.
+   */
+  reparam(index: number, params: Placement['params']): number
   /** Append a placement and spawn it. Returns its index. */
   add(next: Placement): number
   /** Put a placement BACK at an index — the exact inverse of `remove`, and the
@@ -237,6 +244,15 @@ export async function buildWorldStage(scene: THREE.Scene, opts: StageOpts = {}):
       ids[index] = id
       return id
     },
+    reparam(index, params) {
+      const p = layout[index]
+      if (!p) return -1
+      const old = ids[index]
+      if (old !== undefined) seq.submit({ t: 'despawn', id: old })
+      const id = spawnOne({ ...p, params })
+      ids[index] = id
+      return id
+    },
     add(next) {
       layout.push(next)
       ids.push(spawnOne(next))
@@ -338,8 +354,10 @@ export function boundsOfEntity(world: SimWorld, entity: number | undefined): THR
       case 'cylinder':
       case 'cone': half.set(g.r, g.hh, g.r); break
       case 'capsule': half.set(g.r, g.hh + g.r, g.r); break
+      case 'heightfield': half.set(g.sx / 2, (g.maxY - g.minY) / 2, g.sz / 2); break
     }
     centre.set(rec.currPos[0], rec.currPos[1], rec.currPos[2])
+    if (g.kind === 'heightfield') centre.y += (g.minY + g.maxY) / 2
     box.expandByPoint(centre.clone().sub(half))
     box.expandByPoint(centre.clone().add(half))
   }

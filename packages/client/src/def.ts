@@ -487,6 +487,31 @@ export interface PoseClipCtx {
    */
   landT: number
   landSev: number
+  /**
+   * The occupied seat's `SeatDef.posture` tag, or `null` when this body is not
+   * in a seat.
+   *
+   * Content cannot derive it — the tag is the MOUNT's def data and a rider has
+   * no lane that carries it — and a seat is the one state where content used
+   * to be told nothing at all, because the rig claimed the pose outright. It
+   * is an open string on purpose, exactly as the engine holds it: the rig
+   * looks it up in its own posture table for the base pose, and hands the raw
+   * tag through so a `seated` clip can decide whether this is a seat it has
+   * anything to say about.
+   */
+  posture: string | null
+  /**
+   * Eased YAW RATE, rad/s — how fast this body is turning, positive to the
+   * left, the same signal the rig banks its own gait on.
+   *
+   * Here for the reason `crouch` and `stagger` are: the ease is the
+   * renderer's, and content sees speed but never direction, so a turn is
+   * invisible to it. What it is FOR is asymmetry — a body going round a
+   * corner is not doing the same thing with both sides, and the sharp case is
+   * a wheelchair, where the two hands are doing measurably different jobs and
+   * one of them is dragging a rim.
+   */
+  turn: number
   /** This entity's id: the same seed `signature` derives from, so a per-body
    *  choice made here lands identically on every replica with nothing on the
    *  wire and nothing in state. */
@@ -532,6 +557,31 @@ export interface PoseClipSource {
    * IK result, empty by default, so the goldens do not move (ADR 0075).
    */
   afterIk?(t: Record<string, Partial<Euler3>>, c: PoseClipCtx): void
+  /**
+   * The SEAT's lane: called over the posture pose while this body occupies a
+   * seat, in place of `apply` (which a seat still sits out — see below).
+   *
+   * A seat claims the pose. `apply`, the action lane, the overlays, the foot
+   * IK and the gait are all switched off while seated, and rightly: the body
+   * is pinned to a mount and its velocity is the mount's, so every driver
+   * those passes read is describing the vehicle rather than the person. What
+   * was left was a STATIC table per posture, and for a truck driver that is
+   * the whole answer — a hand on a wheel does not move.
+   *
+   * It is not the answer for a machine the rider DRIVES WITH THEIR BODY. A
+   * hand-propelled wheelchair is the case that forced this: the push cycle is
+   * the vehicle, the arms are the engine, and a still pose over spinning
+   * wheels reads as a ghost pushing it. So the seat gets one hook, content
+   * owns what happens inside it, and the framework keeps knowing nothing about
+   * postures beyond the table it looks the base pose up in.
+   *
+   * Additive and optional, so nothing existing moves: absent — which is every
+   * shipped clip source until one wants it — a seated body is its posture and
+   * nothing else, byte for byte as before. `PoseClipCtx.posture` says WHICH
+   * seat, so one implementation can serve every mount a character sits in and
+   * return early for the ones it has no opinion about.
+   */
+  seated?(t: Record<string, Partial<Euler3>>, c: PoseClipCtx): void
 }
 
 /**
@@ -693,8 +743,18 @@ export interface WheelPose {
  * per entity (no instancing); lamps/wheelPose don't retarget GLB nodes.
  */
 export interface ModelSkin {
-  /** Asset URL — in a world, `import truckUrl from './truck.glb'`. */
-  src: string
+  /** Asset URL — in a world, `import truckUrl from './truck.glb'`. Either
+   *  this or `make`. */
+  src?: string
+  /**
+   * A PROCEDURAL skin (ADR 0094): build the scene from the spawn params
+   * instead of loading it — a tree grown from a seed, a rock cragged from
+   * one. Returns the same shape a GLB load does (`{ scene, animations? }`);
+   * typed loose so this module stays three-free. Called once per entity at
+   * bind; share geometry across calls yourself (a cache by archetype) and
+   * hand back fresh meshes, because the binder clones what it is given.
+   */
+  make?: (params: SpawnParams) => unknown
   /** GLB node name → part name. Named nodes are detached to ride their
    *  parts; the remaining scene rides `root` (default: the def's first
    *  part). */

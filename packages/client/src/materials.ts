@@ -6,3 +6,7 @@
  * import time (the factories build their materials lazily, at bind time).
  */
 export { tireMaterial, rimMaterial, type TireLook, type RimLook } from './render/tire'
+// The stock cel material itself, for a world that draws a surface of its own
+// (the terrain, ADR 0094) and wants it in the same three light bands as every
+// prim — the seam `tire.ts` uses from inside the package, opened to content.
+export { makeCelMaterial } from './render/cel'

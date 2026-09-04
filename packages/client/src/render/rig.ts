@@ -279,7 +279,9 @@ const FAR_DROP_BONES: ReadonlySet<string> = new Set([
 const poseClipCtx = (
   inst: RigInst, id: number, speed: number, runFrac: number,
   airborne: boolean, hovering: boolean, falling: boolean, winding: boolean, vy: number,
+  posture: string | null = null,
 ): PoseClipCtx => ({
+  posture, turn: inst.yawRate,
   phase: inst.phase, idleT: inst.idle, runFrac, speed, crouch: inst.crouch, wield: inst.wieldBlend,
   stagger: inst.stagger,
   reload: inst.reloadBlend, reloadT: inst.reloadT,
@@ -1908,6 +1910,15 @@ export class RigRenderer {
     // with its legs frozen on the fall hold.
     if (rig.poseClip !== undefined && !mv.ownsBody && !seated) {
       rig.poseClip.apply(t, poseClipCtx(inst, ent.id, speed, runFrac, airborne && !mv.keepsBob, hovering, falling, winding, vy))
+    }
+    // …and the SEAT's own lane, over the posture pose the dispatch just wrote
+    // (`PoseClipSource.seated`). A seat switches every other pass off because
+    // a pinned body's drivers all describe the vehicle rather than the person
+    // — which is right for a truck driver's hand on a wheel and wrong for a
+    // machine somebody drives with their arms. Optional and additive: with no
+    // `seated` on the source this is exactly the static posture it always was.
+    if (seated && rig.poseClip?.seated !== undefined) {
+      rig.poseClip.seated(t, poseClipCtx(inst, ent.id, speed, runFrac, false, false, false, false, vy, seat!.posture ?? 'chair'))
     }
     // …and a move that composes OVER the gait shapes the body after the
     // authored gait too: its press-in and eversion are offsets on the stride,

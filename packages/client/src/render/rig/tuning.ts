@@ -232,17 +232,50 @@ export const LEDGE_SIT: PoseTable = {
   belly: { x: 0.05 }, chest: { x: 0.08 }, head: { x: -0.04 },
 }
 
+/**
+ * WHEELCHAIR (content/vehicles/wheelchair) — hips forward on the sling, knees
+ * up and out onto the footplates, hands down and OUT on the handrims.
+ *
+ * Neither stock posture fits and the difference is the whole read of the
+ * chair. The truck's `chair` puts the shins down into a footwell and the hands
+ * up in front on a wheel; `ledge` puts the legs straight out. A wheelchair
+ * user sits with the knees HIGHER than a car seat (the footplates are 0.12 m
+ * off the ground and 0.44 m forward, so the shin is short and steep), the
+ * ankles near 90° on the plates, the torso a touch forward of the backrest —
+ * you cannot reach a rim leaning back — and, the tell, the arms hanging DOWN
+ * AND OUTBOARD, because the handrims are beside the hips, not in front of the
+ * chest.
+ *
+ * This is the RESTING pose. The push cycle is layered over it by content
+ * (`content/pawn/chair-clips.view.ts`) through `PoseClipSource.seated`.
+ */
+export const WHEELCHAIR_SIT: PoseTable = {
+  pelvis: {},
+  // Solved rather than eyeballed, from the chair's own numbers: hip on the
+  // sling at 0.56 m, ankle on the footplate at (0.14, −0.45) in the chair's
+  // frame, thigh 0.42 and shin 0.40. That triangle puts the thigh 1.50 rad off
+  // vertical and folds the knee 1.30 — knees ABOVE the seat, which is the
+  // wheelchair silhouette and the thing a car-seat pose gets wrong.
+  thighL: { x: 1.5, z: -0.06 }, thighR: { x: 1.5, z: 0.06 },
+  shinL: { x: -1.3 }, shinR: { x: -1.3 },
+  footL: { x: -0.3 }, footR: { x: -0.3 },
+  armL: { x: 0.3, z: -0.3 }, armR: { x: 0.3, z: 0.3 },
+  foreArmL: { x: 0.45 }, foreArmR: { x: 0.45 },
+  belly: { x: 0.06 }, chest: { x: 0.08 }, head: { x: -0.02 },
+}
+
 /** The stock posture names. The engine's `SeatDef.posture` is an OPEN string
  *  (it holds no posture knowledge); the client owns the known set here, and an
  *  unrecognized tag falls back to the default sit at the read site. Add a
  *  posture: extend this union, add a table above, add one entry below. */
-export type PostureName = 'chair' | 'ledge'
+export type PostureName = 'chair' | 'ledge' | 'wheelchair'
 
 /** Seat posture → the sitting pose table it applies. The rig picks by the
  *  occupied SeatDef's `posture` (default 'chair'). */
 export const POSTURE_POSES: Record<PostureName, PoseTable> = {
   chair: SEATED_POSE,
   ledge: LEDGE_SIT,
+  wheelchair: WHEELCHAIR_SIT,
 }
 
 // --- Ledge climb (mantle) and speed vault. Both moves are DROPPABLE

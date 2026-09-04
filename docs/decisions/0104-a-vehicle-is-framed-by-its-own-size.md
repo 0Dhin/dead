@@ -1,4 +1,4 @@
-# 0095 — A vehicle is framed by its own size, and centred
+# 0104 — A vehicle is framed by its own size, and centred
 
 **Status:** accepted, 2026-09-02 (branch `akuma`). Client render only —
 determinism domain untouched, CONTENT stamp unmoved, no golden scenario drives

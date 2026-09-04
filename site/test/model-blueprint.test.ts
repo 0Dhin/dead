@@ -147,6 +147,7 @@ describe('model blueprint (dev tool)', () => {
         g.kind === 'box' ? [g.he[0], g.he[1], g.he[2]]
         : g.kind === 'sphere' ? [g.r, g.r, g.r]
         : g.kind === 'capsule' ? [g.r, g.hh + g.r, g.r]
+        : g.kind === 'heightfield' ? [g.sx / 2, (g.maxY - g.minY) / 2, g.sz / 2]
         : [g.r, g.hh, g.r]
       slabs.push({
         name,

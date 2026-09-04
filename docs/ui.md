@@ -165,8 +165,10 @@ and default. Three rules the file enforces:
 - **Graphics settings are NOT declared here.** They come from the
   `SettingSpec[]` the world's environment declares (ADR 0016), which is the same
   list the dev panel reads its tier from. Two sources would disagree.
-  Three are declared today: the quality **Graphics** preset, **Bodies**
-  (avatars vs the prim rig), and **Frame Rate** (ADR 0043). Bodies is the
+  Five are declared today: the quality **Graphics** preset, **Resolution**
+  and **Grass** (both deliberately orthogonal to the preset ladder — see
+  `quality.view.ts`), **Bodies** (avatars vs the prim rig), and **Frame
+  Rate** (ADR 0043). Bodies is the
   pattern worth copying for anything a RENDER SYSTEM owns rather than the
   environment: its `onSelect` is empty, because `AvatarSync` polls
   `AVATARS_SETTING_KEY` every frame the way `render/audio.ts` polls its

@@ -224,14 +224,14 @@ would depend on entity iteration order. ADR 0007 has the measurements),
 `chase.ts` (THE DRIVEN VEHICLE'S CAMERA. `chaseRecenter` eases the LOOK back
 behind the hull once `InputController.lookIdle` passes the delay — a nudge
 through `addLook`, never a rig-private yaw, so the look angle keeps one owner
-and a custom `CameraRig` inherits it (ADR 0094). `chaseDistance` measures how
+and a custom `CameraRig` inherits it (ADR 0103). `chaseDistance` measures how
 far back to sit from the vehicle's OWN parts rather than a flat metre value —
 a length here put the camera 0.7 m past a 5 m truck's tailgate, and a
 proportion cannot go stale when content adds a bigger vehicle; measured once
 on entry, never per frame. The other half of that fix is `OrbitCamera.shoulder`,
 which zeroes the LATERAL framing while driving and leaves the vertical
 composition alone — the shoulder shift keeps a pawn off the crosshair and a
-vehicle has neither; ADR 0095), `aim.ts` (aim-true cursor / crosshair),
+vehicle has neither; ADR 0104), `aim.ts` (aim-true cursor / crosshair),
 `fx.ts` (muzzle flash + muzzle light — the light is constructor-built and
 dimmed by intensity, never toggled: a light-count change recompiles every
 pipeline, ADR 0011 — tracers, surface-keyed sprite impact puffs — HDR colors

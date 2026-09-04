@@ -6,6 +6,7 @@ import { applyReloadClip } from './gun-clips.view'
 import { MeleeFlags as MF } from '../weapons/melee'
 import { applyCarryStance, applyGuardStance, applyLeadTrim, applyPoseTrim, applySwingClip } from './melee-clips.view'
 import { CLIPS } from '../clips/sample'
+import { applyChairClips } from './chair-clips.view'
 
 /**
  * THE PAWN'S JUMP — takeoff, air and landing, each on the honest driver.
@@ -542,5 +543,15 @@ export const pawnPoseClip: PoseClipSource = {
   },
   afterIk(t, c) {
     applyLeadTrim(t, c)
+  },
+  /**
+   * The SEAT lane. A seat claims the pose and switches every pass above out,
+   * which is correct for a truck cab and wrong for a machine you drive with
+   * your arms — see `chair-clips.view.ts`. This dispatches on the posture tag,
+   * so every seat this pawn ever sits in that is not a wheelchair falls
+   * straight through and is its static posture, exactly as before.
+   */
+  seated(t, c) {
+    applyChairClips(t, c)
   },
 }

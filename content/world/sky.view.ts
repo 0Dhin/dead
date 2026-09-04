@@ -1,6 +1,7 @@
 import type { Node, UniformNode } from 'three/webgpu'
-import { mix, mx_noise_float, normalWorldGeometry, time, uniform, vec3 } from 'three/tsl'
-import { cloudsNode, skyGradientNode, sunNode, type Sky } from '@schizo/client'
+import { asFloat, asVec3 } from './tsl.view'
+import { float, mix, mx_noise_float, normalWorldGeometry, smoothstep, time, uniform, vec3 } from 'three/tsl'
+import { cloudsNode, skyGradientNode, type Sky, type SkyUniforms } from '@schizo/client'
 
 /**
  * THE SKY — schizo ADR 0017's Tier 2, recomposed from the exported parts, and
@@ -89,6 +90,102 @@ export const MOON_SIZE_DEG = 2.6
 export const MOON_HUGE_DEG = 6
 
 /**
+ * THE CORONA (ADR 0100) — the sun, in three lobes and THREE COLOURS.
+ *
+ * The framework's `sunNode` is one colour at three intensities: a flat disc at
+ * ×3, a tight `cos³⁵⁰` glow at ×0.55 and a broad `cos⁶` wash at ×0.1, the sum
+ * multiplied by `sunColor`. Every part of that is defensible on its own and
+ * together they wash out, for four reasons that were measured before this was
+ * written:
+ *
+ *  1. THE DISC HAD NO STRUCTURE. A single `smoothstep` gives every pixel of
+ *     the sun the same value, so once `NeutralToneMapping` takes the top off
+ *     — it compresses from 0.8 and desaturates as it goes — there is nothing
+ *     left for the eye to read as a shape. A real sun is darker at its limb;
+ *     that gradient is what survives the tone map.
+ *  2. THERE WAS NO HUE ACROSS THE CORONA. A painted or photographed sun runs
+ *     hot core → saturated ring → the sky's own colour. Ours ran one colour at
+ *     three brightnesses, so the only gradient in it was the one the tone map
+ *     was busy removing.
+ *  3. THE WASH WAS ENORMOUS. `cos⁶` is still half-bright 27° off the sun — a
+ *     quarter of the sky tinted one flat colour by what is supposed to be a
+ *     lamp. `mistGlow` is the term actually built for wide atmospheric glow.
+ *  4. NOTHING CHANGED WITH ELEVATION. A sun 15° up is seen through several
+ *     times the air of one at 66° and should be dimmer and redder for it,
+ *     while its scattered halo should be BIGGER. Both were constant.
+ *
+ * The fix for (2) needs no new mood field, which is the good part: the colour
+ * the corona should ramp toward is already authored, and it is the HORIZON —
+ * the hue the sky already is at the sun's own altitude. So the disc keeps
+ * `sunColor`, the ring is half way to the horizon, and the wash IS the
+ * horizon. At dusk that makes the corona orange; at noon, pale grey-blue; in
+ * `neon`, magenta. Per mood, for free.
+ */
+
+/** Peak linear value at the disc's centre, and how far it falls to the limb.
+ *  Well past the tone map's knee on purpose — the sun is the one thing in
+ *  frame meant to be brighter than the curve can hold, and it needs HEADROOM
+ *  over its own sky: at 3.4 over a hot horizon the disc tone-mapped to within
+ *  a few percent of the glow around it and disappeared into it. The limb term
+ *  is what keeps that from being a white blob — the centre clips and the edge
+ *  does not, so a disc still reads as a disc. */
+const DISC_PEAK = 6.5
+const LIMB = 0.55
+/** Degrees of soft edge on the disc. */
+const LIMB_SOFT = 0.35
+/** The tight ring that carries the hue, and how far toward the horizon it
+ *  sits. */
+const GLOW_POW = 320
+const GLOW_AMP = 0.5
+const GLOW_TOWARD_SKY = 0.45
+/** The wide wash, in the horizon's own colour. `cos¹⁸` is a ~10° half-angle
+ *  against the old `cos⁶`'s 27°. */
+const WASH_POW = 18
+const WASH_AMP = 0.16
+/**
+ * AIR MASS, from the luminary's height. Below `LOW` the disc is extinguished
+ * to `LOW_DIM` and the scattered halves are multiplied UP — which is the real
+ * behaviour and the painterly one at the same time: a low sun is a dim red
+ * coin in an enormous glow, and a high one is a hard white point in a clean
+ * sky.
+ */
+const AIR_LOW = 0.2
+const AIR_HIGH = 0.78
+const LOW_DIM = 0.72
+const LOW_GLOW = 1.5
+const LOW_WASH = 1.5
+
+/** 0 low in the sky … 1 high overhead. */
+const airMass = (u: SkyUniforms) => asFloat(smoothstep(AIR_LOW, AIR_HIGH, u.sunDir.y))
+
+/** The BODY only: a limb-darkened disc of `sizeDeg` angular radius, dimmed by
+ *  the air it is seen through. One of these per disc size. */
+function discNode(u: SkyUniforms, sizeDeg: number): Node<'vec3'> {
+  const cosToSun = normalWorldGeometry.dot(u.sunDir)
+  const inner = Math.cos((sizeDeg * Math.PI) / 180)
+  const outer = Math.cos(((sizeDeg + LIMB_SOFT) * Math.PI) / 180)
+  // r², 0 at the centre and 1 at the limb. The small-angle identity rather
+  // than an `acos`: near the disc `1 − cos θ` is proportional to θ², which is
+  // exactly the quantity wanted and costs a subtract.
+  const rr = asFloat(float(1).sub(cosToSun).div(1 - inner).clamp(0, 1))
+  const limb = float(1).sub(rr.mul(LIMB))
+  const dim = mix(float(LOW_DIM), float(1), airMass(u))
+  return asVec3(asVec3(u.sunColor).mul(cosToSun.smoothstep(outer, inner).mul(limb).mul(DISC_PEAK).mul(dim)))
+}
+
+/** The SCATTERED halves — the ring and the wash — which belong to the air
+ *  rather than to any one disc, so they are built once and weighted by
+ *  whatever body is up rather than three times over. */
+function coronaNode(u: SkyUniforms): Node<'vec3'> {
+  const cosToSun = normalWorldGeometry.dot(u.sunDir)
+  const air = airMass(u)
+  const ring = asVec3(mix(asVec3(u.sunColor), asVec3(u.horizon), GLOW_TOWARD_SKY))
+  const glow = cosToSun.max(0).pow(GLOW_POW).mul(GLOW_AMP).mul(mix(float(LOW_GLOW), float(1), air))
+  const wash = cosToSun.max(0).pow(WASH_POW).mul(WASH_AMP).mul(mix(float(LOW_WASH), float(1), air))
+  return asVec3(ring.mul(glow).add(asVec3(u.horizon).mul(wash)))
+}
+
+/**
  * The live knobs the mood drives, alongside the framework's own `SkyUniforms`.
  *
  * Built ONCE and outliving every graph built over them, for the same reason
@@ -144,13 +241,17 @@ export function starsNode(brightness: Node<'float'>): Node<'vec3'> {
 export function composeSky(sky: Sky, dials: SkyDials): Node<'vec3'> {
   const u = sky.uniforms
   const clouds = cloudsNode(u)
-  const day = sunNode(u, SUN_SIZE_DEG).mul(dials.sunDisc)
-  const night = sunNode(u, MOON_SIZE_DEG).mul(dials.moonDisc)
-  const looming = sunNode(u, MOON_HUGE_DEG).mul(dials.moonHuge)
+  // The three BODIES crossfade; the corona is built once and weighted by
+  // whatever is up. Three discs each carrying their own wash would have laid
+  // three washes over each other through every handover.
+  const body = discNode(u, SUN_SIZE_DEG)
+    .mul(dials.sunDisc)
+    .add(discNode(u, MOON_SIZE_DEG).mul(dials.moonDisc))
+    .add(discNode(u, MOON_HUGE_DEG).mul(dials.moonHuge))
+  const up = asFloat(dials.sunDisc.add(dials.moonDisc).add(dials.moonHuge).clamp(0, 1))
   const base = skyGradientNode(u)
-    .add(day)
-    .add(night)
-    .add(looming)
+    .add(body)
+    .add(coronaNode(u).mul(up))
     .add(starsNode(dials.stars))
   // Same whisper of grain the stock sky uses, for the same reason — a smooth
   // gradient over a whole dome bands visibly without it.

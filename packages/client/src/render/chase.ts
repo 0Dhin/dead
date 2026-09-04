@@ -21,7 +21,7 @@ import { clamp, geomBoundRadius, qRotate, type PrimGeom, type Q4, type V3 } from
  * world that swaps in its own `CameraRig` inherits the behaviour for free.
  *
  * View code: no determinism domain, no goldens.
- * [ADR 0094](../../../../docs/decisions/0094-the-camera-comes-home-behind-the-vehicle.md)
+ * [ADR 0103](../../../../docs/decisions/0103-the-camera-comes-home-behind-the-vehicle.md)
  */
 
 /**

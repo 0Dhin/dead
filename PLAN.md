@@ -222,6 +222,132 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       (`studio.orbit.fp`) and is the one view that caught the rifle crossing
       the near plane.
 
+## 2.7 — The landscape ([docs/landscape.md](docs/landscape.md), ADR 0094)
+
+Built 2026-09-02, grass rebuilt and given a plant vocabulary 2026-09-03
+(ADRs 0098, 0099), never played.
+Everything below is named in landscape.md §5 with its reasoning; this is the
+list.
+
+- [ ] **Play it.** The grass under a run, the horde through the trunks, the
+      truck on the skirt, every mood over the field. STATUS carries the
+      detail; nothing here is more urgent than a hand on it.
+- [ ] **The grass in MOTION.** ADR 0098's clumped field has been judged from
+      stills only, and the wind, the gust fronts and the trail a runner
+      leaves are the half a still cannot show. The clump pull moves roots
+      together, so a trail through a clumped field is not the trail that was
+      tuned through a uniform one.
+- [ ] **A fat blade record.** The compute writes only the blade's cell, so
+      the vertex shader still rebuilds the ground albedo, the normal and four
+      fractal noises sixteen times per near blade. Carrying them in the
+      record would take that to once. Measure before building — compaction
+      and culling already took the frame from 917k vertices to 311k, and this
+      is the next lever only if a GPU number says the vertex stage is hot.
+- [ ] **More species.** The vocabulary in `plants.view.ts` makes each of
+      these about twenty lines and one geometry call: bluebell drifts for a
+      wood floor, rush tussocks for the wet, yellow flag iris, plantain
+      rosettes ON the tracks, and last year's dead stalks. Named in the flora
+      options and left out of ADR 0099 to keep it landable.
+- [ ] **Shelf fungus on trunks and dead wood.** Free variety — it rides an
+      object that is already drawn, and it is the only thing that would make
+      the `dead` tree kind worth having. Wants the grown tree's trunk
+      geometry, which ADR 0099 did not need to understand.
+- [ ] **The rim's own flora.** Heather and gorse as a fifth land field and two
+      colours in `groundAlbedo`: at 128–236 m through mist, colour is all that
+      survives, and the ridgeline is a third of every frame from the plaza and
+      the only part of the world with no plant life at all.
+- [ ] **The canopy term on the ground.** The other half of ADR 0098's
+      occlusion fix: darkening the ground under its own canopy is what makes
+      a dense clump read as deep. Left out because the ground is shaded per
+      fragment over the whole screen and a 0.9 m Voronoi aliases at distance;
+      wants a cheaper cover proxy.
+- [ ] **A spawn occlusion test in the Director.** A body on a hillside walks
+      down into view above the mist at 92 m; the recipe keeps the band low
+      today, which is a workaround.
+- [ ] **Terrain LOD rings** — one draw is fine at 512 m and wrong at a
+      kilometre; a clipmap.
+- [ ] **A second biome.** The land map is the seam: a scrub or a marsh is
+      another set of fields and another scatter table, and the recipe should
+      say which. Water first — the wet lowland wants a pool.
+- [ ] **Measure the grown scatter.** ~380 skins, ~1.5 M triangles and ~700
+      draws before shadows: the first thing to price on a healthy adapter.
+      Tree impostors past the mist, or a merged far mesh, is the lever.
+- [ ] **Insect SOUND.** There are none, and the soundscape is two crossfading
+      beds — PLAN already carries "the soundscape is mood-blind". Crickets at
+      night, cicadas in the heat, a bee's hum as you pass a drift, a
+      mosquito's whine. Needs source audio the repo does not have; on value it
+      may be the largest single item left for making the world feel inhabited.
+- [ ] **Birds.** The same job at a bigger scale: crows over the lot, and a
+      FLUSH out of the grass ahead of a runner off the same press tap the
+      insects now read. And carrion birds circling a kill, which is the same
+      information channel the flies are.
+- [ ] **Spider webs.** Static, catch the light, cost nothing, and say neglect
+      more efficiently than any amount of rust.
+- [ ] **Watch the insects MOVE.** Everything in ADR 0101 was judged from
+      stills, and a still is blind to the one thing the system is. Nobody has
+      yet seen a butterfly lift out of the grass ahead of them, or the carrion
+      flies on an actual body — the mesh is verified live, the effect is not.
+- [ ] **A far particle layer.** BotW's air is three layers and ours is now
+      two and a half: the mist is their height fog, the mote field is their
+      near layer and now falls (ADR 0100), and the far distance is still
+      `mistAerial` alone. `dust.view.ts` records why a bigger box was not the
+      answer — it bought confetti, not thicker air — so this wants its own
+      sparse, slow field rather than a wider one.
+- [ ] **Split `Look.fall` when rain arrives.** One number today, and size is
+      derived from it. Driving rain is fast AND thin, which is the case that
+      needs the two apart.
+- [ ] **Feel-tune the low-sun looks.** ADR 0100 took `godRays` from 1.75 to
+      0.22 and `fogAnisotropy` from 0.62 to 0.4 on golden hour and dusk, off
+      stills. Where the warmth toward a low sun should actually sit is a hand
+      question, not a screenshot one.
+- [ ] **The other moods over the meadow** — `deadlight`, `goldenhour`,
+      `bloodmoon` and `neon` were swept for ADR 0098; `ashfall` and
+      `blackout` still have not been looked at over the field.
+- [ ] **Edit the scatter and the land map in the studio** — both are
+      recipes like the terrain's with no panel; trees and rocks show as
+      population, and the fields have no overlay.
+- [ ] **Cloud shadows on the scatter** — the ground and the grass carry the
+      drifting mask; the pools' stock cel material has no hook for it, so a
+      tree stands lit inside a shadow crossing its meadow.
+- [ ] **A `surface` per stamp**, so the paved plaza reports `tarmac` to
+      tyres and bullets instead of the terrain's `grass`.
+- [ ] **Tree impostors for the far scatter**, when the shadow pass says so.
+- [ ] **Water, biomes, a portal graph** — after the world is a kilometre.
+- [ ] **GPU numbers on a healthy adapter** for the terrain, the grass and the
+      scatter; none were taken. The grass's blade and vertex counts ARE exact
+      (ADR 0098 reads them off the indirect buffers), and the millisecond
+      those buy is the number still missing.
+
+## 2.8 — The sandbox ([ADR 0102](docs/decisions/0102-a-sandbox-is-a-map-not-a-ring.md))
+
+Rebuilt 2026-09-03 as a density-scored field over the whole bowl with all four
+zombies in it, a `bandRadius` that lets it reach, and a Settings → Gameplay
+horde row. Verified in the studio and on hardware; **not fought in.**
+
+- [ ] **Fight the elites.** Tanks and supers are in the world at the right
+      sizes, in the right places, and nobody has shot one in this mode — which
+      is half of why they were put in it. `ELITE_KEEP` at 60 m and the tank
+      pack's cap of three are both guesses until then.
+- [ ] **The rim, with a horde on it.** 82–89% of it passes the slope test and
+      the bodies stand on it, but the flow field, the get-up and whether a pack
+      on a 20 m slope reads as a horde or as a hillside of confused people are
+      all unmeasured. It is the first thing placing bodies out there will find.
+- [ ] **Re-take the graphics-preset sweep.** `content/world/quality.view.ts`
+      orders its whole table on costs measured at 200 bodies in the RING, and
+      the field is not a ring any more. Its own ⚠ has said "re-take this"
+      since the field was deleted; it now has a second reason.
+- [ ] **Does the count still read as the count?** A map-wide 400 is a thinner
+      crowd near you than a ringed 400 was. Whether `?horde=400` still *feels*
+      like four hundred, and where the rungs should sit, is a hand question.
+- [ ] **Restock, or not.** Clear the map and it stays clear until a reload.
+      Correct for an instrument, arguable for "complete" — and a top-up loop
+      would be a second population authority, which is the thing ADR 0042
+      exists to prevent. If it is wanted, it is an action on the Gameplay page
+      that re-seeds, not a director.
+- [ ] **A census readout.** Sandbox has no HUD line saying what is out there;
+      `MODE_UI` is the seam and "how many of each, how many awake" is the
+      number a sweep actually wants beside the fps counter.
+
 ## 3 — The game
 
 - [ ] **The arc: waves drive the CLOCK.** Stage two, deliberately deferred.
@@ -621,6 +747,26 @@ ranked by what a player would notice, with the dependencies made explicit.
 - [ ] **Studio feel tuning** — the seated rise carries more of the body than
       it should late in the fold.
 
+- [ ] **A seated pawn should not drive its standing doll at all.** It is
+      drawing nothing (the rig's doll blend is off while seated) and it poses
+      the legs to a STANDING rest whose feet go through the floor. Since
+      [ADR 0097](docs/decisions/0097-a-seated-capsule-is-an-anchor-not-a-body.md)
+      that is wasted work rather than a source of error — the capsule it used
+      to be blamed for dragging is ghosted now — so this is a cost and
+      tidiness item, not a bug.
+- [ ] **The wheelchair's TRICK system has never been watched, and it is
+      almost entirely feel.** The hop, the wheelie hop's extra height, the air
+      spin, the pitch control and the auto-level are pinned by tests; whether
+      0.7 s of air is enough to enjoy, whether the spin rate reads, and whether
+      "let off the throttle to steer in the air" is discoverable are all
+      questions only hands answer.
+      → [ADR 0095](docs/decisions/0095-a-wheelchair-is-not-a-small-car.md)
+- [ ] **A rider thrown out of a seat has never been WATCHED.** The tumble is
+      `dollCrash`'s leg sweep along the swipe's own direction and the physics
+      is pinned; whether it reads as being knocked out of a chair rather than
+      as a body dropping through it is a look, and so is the chair rolling on
+      without you. → [ADR 0096](docs/decisions/0096-a-ragdoll-lets-go-of-its-seat.md)
+
 Four measured-but-unsolved body problems are NOT tasks here because none has
 an agreed fix — they are written up in STATUS's **Open, measured**: limbs
 tunnelling thin obstacles (CCD measured and rejected), settled muscles being
@@ -637,6 +783,12 @@ being more violent than proportional.
       owner rather than an agent. → [ASSETS.md](ASSETS.md)
 - [ ] **No soak/bot harness.** Headless clients driving load and hash-checking
       is how the ancestor found an O(N²) fanout melt at ~40 clients.
+- [ ] **A pad mapping for the wheelchair's two rims.** The mouse half is the
+      good half (a hand per button); on a pad LB was free but RB is the
+      handbrake and both triggers are the pedals, so the right rim landed on
+      Y. Wants either a per-vehicle binding set or a rethink of the DRIVE
+      context's pad layout.
+      → [ADR 0095](docs/decisions/0095-a-wheelchair-is-not-a-small-car.md)
 - [ ] **Delete the pre-0027 swap plumbing** — dormant since the ragdoll became
       the doll. An ADR rather than a cleanup, because `reqRagdoll` is a wire
       message.

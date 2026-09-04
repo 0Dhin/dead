@@ -1,4 +1,4 @@
-# 0094 — The camera comes home behind the vehicle
+# 0103 — The camera comes home behind the vehicle
 
 **Status:** accepted, 2026-09-02 (branch `akuma`). Client render/input only —
 outside the determinism domain, CONTENT stamp unmoved, no golden scenario

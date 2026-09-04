@@ -23,12 +23,18 @@
  * (sim 6.4 / rig 2.1 / GPU 4.0 ms): the GPU has room and the CPU does not,
  * which is why every lever here is a GPU lever.
  *
- * ⚠ **Re-take that sweep before trusting the ordering.** It was measured with
- * a static field that `ffcd6ea` deleted, and for a while afterwards there was
- * no way to reproduce it at all — `?horde=200` had quietly become a Director
- * ceiling that early waves never reach. The instrument is back as a game mode
- * (ADR 0042); the command is now `?mode=sandbox&horde=200`, with ` for the
- * fps / draws / gpu readout. The numbers above have not been re-taken since.
+ * ⚠ **Re-take that sweep before trusting the ordering**, and there are now TWO
+ * reasons. It was measured with a static field that `ffcd6ea` deleted, and for
+ * a while afterwards there was no way to reproduce it at all — `?horde=200`
+ * had quietly become a Director ceiling that early waves never reach. The
+ * instrument is back as a game mode (ADR 0042); the command is now
+ * `?mode=sandbox&horde=200`, with ` for the fps / draws / gpu readout.
+ *
+ * The second reason is that the field is no longer the one those numbers were
+ * taken in. ADR 0102 spread it over the whole bowl, and a body far from you
+ * hibernates — so 200 over 15 ha is a different frame from 200 in a 58 m ring,
+ * and it is the cheaper one. The numbers above have not been re-taken since
+ * either change.
  */
 
 /**
@@ -105,6 +111,63 @@ export const RESOLUTION_PARAM = 'res'
 export function bufferScale(tierPixelRatio: number, devicePixelRatio: number, resolution: number): number {
   return Math.max(0.25, Math.min(devicePixelRatio, tierPixelRatio) * resolution)
 }
+
+/**
+ * THE GRASS ROW — how much meadow, and how far out (ADR 0098).
+ *
+ * A second row that is deliberately NOT a rung on the preset ladder, for the
+ * same reason resolution is not: the presets are monotone and this is a knob
+ * you want to move ALONE. A machine may want the whole filmic stack over a
+ * thin field, or a bare post chain over a thick one, and no single preset can
+ * say either.
+ *
+ * It MULTIPLIES the tier's `Quality.grass` rather than replacing it, so the
+ * preset keeps its statement of intent (`off` still means no field at all,
+ * whatever this row says) and the row says how much of it you want.
+ *
+ * ── WHY REACH AND NOT JUST COUNT ──
+ *
+ * The old lever was count alone: `Quality.grass` scaled the survival
+ * probability, so turning grass DOWN made a field that was already too
+ * separated more separated, which is the wrong failure. Reach is the better
+ * lever and it was not available before — thinning saved almost nothing when
+ * a dead blade still cost its whole vertex shader, and it saves properly now
+ * that the compute culls before the draw exists. So a low row pulls the rings
+ * IN, where the mist is already doing most of the hiding, and keeps the near
+ * field looking like grass.
+ *
+ * Reach only ever SHRINKS. Each ring's window is sized to just contain its
+ * own reach (`TIERS` in `grass.view.ts`), so a row that pushed past 1 would
+ * fade the field against the window's square edge instead of against its own
+ * ring — a visible box around the camera. `Lush` therefore buys density, not
+ * distance.
+ */
+export interface GrassRow {
+  /** Multiplier on every ring's out-distance. Never above 1 — see above. */
+  reach: number
+  /** Multiplier on the tier's blade share. */
+  density: number
+}
+
+export const GRASS_LABELS = ['Off', 'Sparse', 'Full', 'Lush'] as const
+
+/** Parallel to `GRASS_LABELS`. */
+export const GRASS_TIERS: readonly GrassRow[] = [
+  { reach: 0, density: 0 },
+  { reach: 0.62, density: 0.6 },
+  { reach: 1, density: 1 },
+  { reach: 1, density: 1.45 },
+]
+
+/** `Full` — the tier's own say, unmodified. The row exists to be reached for,
+ *  the way the resolution row does; arriving at it should change nothing. */
+export const GRASS_DEFAULT_INDEX = 2
+
+/** The settings key. Bare — `writeSetting` adds the `schizo.setting.` prefix. */
+export const GRASS_KEY = 'gfx.grass'
+
+/** The URL override, in the spirit of `?gfx` and `?res`: `?grass=sparse`. */
+export const GRASS_PARAM = 'grass'
 
 /** Cheapest first — this order IS the ordering the monotonicity rule is
  *  checked against, and the order the sidebar shows. */
@@ -218,6 +281,14 @@ export interface Quality {
    * Cost is froxel count (~scale³), not canvas size.
    */
   froxel: number
+  /**
+   * THE GRASS (`grass.view.ts`, ADR 0094): the share of the field's blades
+   * that grow, 0 = no field drawn and no press field computed. Three
+   * instanced draws (two blade rings and the flowers) whose vertex work is
+   * the count, plus one small compute; the CPU writes a few uniforms.
+   * Render-only by construction — the sim has no blades.
+   */
+  grass: number
 }
 
 /**
@@ -246,6 +317,7 @@ const OFF: Quality = {
   dof: false,
   godRays: false,
   froxel: 0,
+  grass: 0,
 }
 
 /**
@@ -301,6 +373,7 @@ const MEDIUM: Quality = {
   ao: true,
   volumetric: true,
   dust: 1,
+  grass: 0.6,
 }
 
 /**
@@ -349,6 +422,7 @@ const HIGH: Quality = {
   // Damage-only, like MEDIUM — see the note above.
   aberration: 'damage',
   dust: 1.5,
+  grass: 1,
   dof: true,
   /**
    * FULL-RESOLUTION AMBIENT OCCLUSION, and it buys more than sharper contact

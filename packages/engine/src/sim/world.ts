@@ -10,6 +10,8 @@ import {
   axisV3,
   geomBoundRadius,
   geomHalfExtents,
+  heightfieldAt,
+  heightfieldMesh,
   resolveFactory,
   type EntityDef,
   type JointDef,
@@ -1803,7 +1805,7 @@ export class SimWorld {
    *  ignores it; the rig picks a sitting pose from it. Public face of
    *  ownerSeatRecOf, WITHOUT the mount's BodyRec — `ctx.ownerSeat` rides
    *  this, and the sandbox never hands scripts raw body records. */
-  ownerSeatOf(ent: EntityInst): { pos: V3; rot: Q4; vel: V3; hideRider: boolean; posture: SeatPosture } | null {
+  ownerSeatOf(ent: EntityInst): { pos: V3; rot: Q4; vel: V3; hideRider: boolean; posture: SeatPosture; eject: number | null } | null {
     const s = this.ownerSeatRecOf(ent)
     if (!s) return null
     const { rec: _rec, ...pub } = s
@@ -1871,6 +1873,33 @@ export class SimWorld {
         return
       }
     }
+  }
+
+  /** The heightfield body, found once per obstacle revision — see `groundAt`. */
+  private groundRec: BodyRec | null = null
+  private groundRev = -1
+
+  /**
+   * The static ground's height under a world (x, z): the heightfield's own
+   * triangle (ADR 0094), or 0 on a world with none — the flat slab's top,
+   * which every spawn height in the game was written against. Exact and
+   * allocation-free, so a spawner may ask per candidate spot; a script that
+   * needs what is BUILT on the ground (a deck, a floor) still raycasts.
+   */
+  groundAt(x: number, z: number): number {
+    if (this.groundRev !== this.obstacleRev) {
+      this.groundRev = this.obstacleRev
+      this.groundRec = null
+      for (const rec of this.bodies.values()) {
+        if (rec.geom.kind === 'heightfield' && rec.fixed) {
+          this.groundRec = rec
+          break
+        }
+      }
+    }
+    const rec = this.groundRec
+    if (!rec || rec.geom.kind !== 'heightfield') return 0
+    return rec.currPos[1] + heightfieldAt(rec.geom, x - rec.currPos[0], z - rec.currPos[2])
   }
 
   private flow(): FlowField {
@@ -1950,7 +1979,7 @@ export class SimWorld {
 
   private ownerSeatRecOf(
     ent: EntityInst,
-  ): { pos: V3; rot: Q4; vel: V3; hideRider: boolean; posture: SeatPosture; rec: BodyRec } | null {
+  ): { pos: V3; rot: Q4; vel: V3; hideRider: boolean; posture: SeatPosture; eject: number | null; rec: BodyRec } | null {
     const at = this.seatIndex.get(ent.owner)
     if (at === undefined || at.ent.id === ent.id) return null
     const other = at.ent
@@ -1979,6 +2008,7 @@ export class SimWorld {
       vel: [lv.x, lv.y, lv.z],
       hideRider: seat.hideRider === true,
       posture: seat.posture ?? 'chair',
+      eject: seat.ejectImpulse ?? null,
       rec,
     }
   }
@@ -3203,6 +3233,15 @@ export class SimWorld {
           : R.ColliderDesc.cylinder(g.hh, g.r)
       case 'capsule': return R.ColliderDesc.capsule(g.hh, g.r)
       case 'cone': return R.ColliderDesc.cone(g.hh, g.r)
+      case 'heightfield': {
+        // A trimesh, because the pinned build's heightfield shape panics —
+        // `heightfieldMesh` carries the finding. FIX_INTERNAL_EDGES: without
+        // it a body sliding across the mesh catches on the shared edges of
+        // adjacent triangles (parry's known ghost-contact case), which on a
+        // ground would read as the truck stuttering over an invisible kerb.
+        const { vertices, indices } = heightfieldMesh(g)
+        return R.ColliderDesc.trimesh(vertices, indices, R.TriMeshFlags.FIX_INTERNAL_EDGES)
+      }
     }
   }
 
@@ -3676,6 +3715,9 @@ export class SimWorld {
       },
       flowReaches(pos: V3): boolean {
         return world.flowField ? world.flow().reachable(pos[0], pos[2]) : false
+      },
+      groundAt(x: number, z: number): number {
+        return world.groundAt(x, z)
       },
       wasCorrected(): boolean {
         return ent.correctedAtTick === world.tick

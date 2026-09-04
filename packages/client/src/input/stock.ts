@@ -182,6 +182,27 @@ export const STOCK_ACTIONS: readonly ActionSpec[] = [
   { id: 'headlights', label: 'Headlights', bit: Buttons.LIGHT, contexts: DRIVE, mode: 'hold' },
   { id: 'exitVehicle', label: 'Exit vehicle', bit: Buttons.INTERACT, contexts: DRIVE, mode: 'hold' },
   { id: 'flipUpright', label: 'Flip upright', bit: Buttons.FLY_TOGGLE, contexts: DRIVE, mode: 'hold' },
+  // --- …and the verbs a HAND-PROPELLED vehicle has, which no car does
+  //     (ADR 0095). A wheelchair is a differential machine: each hand drives
+  //     one wheel, so the two rims want a button each, and the lean back is
+  //     what pops the casters up over a kerb.
+  //
+  //     The `vehicle` context is EXCLUSIVE, so none of the pawn's own inputs
+  //     survive into it — `fire` and `crouch` are simply not read while
+  //     driving, which is exactly why the mouse buttons and Ctrl are free to
+  //     mean something else here. Each takes a bit no other DRIVE verb uses
+  //     (GRAB / AIM / CROUCH, all dead in a vehicle), so a truck sees them
+  //     set and ignores them — which is the point of the engine carrying
+  //     `Buttons` opaquely.
+  //
+  //     LMB/RMB is the good half of this and it is the right half: a hand per
+  //     mouse button is as close as an input device gets to a hand per rim.
+  //     The PAD half is honestly worse — LB is free but RB is the handbrake
+  //     and both triggers are the pedals, so the right rim lands on Y. A pad
+  //     player still has the stick, and the rebinding screen is right there.
+  { id: 'pushLeft', label: 'Push left rim', bit: Buttons.GRAB, contexts: DRIVE, mode: 'hold' },
+  { id: 'pushRight', label: 'Push right rim', bit: Buttons.AIM, contexts: DRIVE, mode: 'hold' },
+  { id: 'lean', label: 'Lean back (wheelie)', bit: Buttons.CROUCH, contexts: DRIVE, mode: 'hold' },
   // No bit: unhitching requests an OP from the client rather than setting a
   // sim verb, exactly as `cameraFraming` changes pure client state. It lived
   // as a raw `keydown` gated on pointer lock, which meant a pad player could
@@ -267,6 +288,9 @@ export const STOCK_BINDINGS: BindingTable = {
   headlights: [{ device: 'key', code: 'KeyF' }, { device: 'pad', code: PAD.DRIGHT }],
   exitVehicle: [{ device: 'key', code: 'KeyE' }, { device: 'pad', code: PAD.X }],
   flipUpright: [{ device: 'key', code: 'KeyX' }, { device: 'pad', code: PAD.DUP }],
+  pushLeft: [{ device: 'mouse', code: 0 }, { device: 'pad', code: PAD.LB }],
+  pushRight: [{ device: 'mouse', code: 2 }, { device: 'pad', code: PAD.Y }],
+  lean: [{ device: 'key', code: 'ControlLeft' }, { device: 'pad', code: PAD.B }],
   // T for trailer. H used to be the unhitch key and is now the horn, which is
   // where every driving game puts one.
   unhitch: [{ device: 'key', code: 'KeyT' }, { device: 'pad', code: PAD.DDOWN }],

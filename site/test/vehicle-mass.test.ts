@@ -13,6 +13,12 @@ import { LocalSequencer, Registry, SimWorld, neutralInput, qIdent } from '@schiz
 const BUDGET: Record<string, number> = {
   truck: 2160, // F-150 SuperCrew curb weight ~2.1–2.4 t
   trailer: 440, // single-axle car-hauler (gate ~40 of it)
+  // ~17 kg of chrome folding chair plus a rider's 78 kg carried as hull
+  // ballast — the seat pin GHOSTS the occupant, so a chair at its honest bare
+  // weight is a shell being shoved around by an invisible person. The trade
+  // (an empty chair is heavier than a real one) is argued at RIDER_MASS in
+  // `content/vehicles/wheelchair/entity.ts`. ADR 0095.
+  wheelchair: 95,
 }
 
 const totalMass = (world: SimWorld, id: number): number => {

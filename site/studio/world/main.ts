@@ -28,12 +28,19 @@ import {
   isMoodId,
 } from '../../../content/world/mood.view'
 import type { Placement } from '../../../content/world/layout'
+import { STAMPS, TERRAIN } from '../../../content/world/terrain'
+import { terrainHeightAt, worstGradeIn, type TerrainRecipe, type TerrainStamp } from '../../../content/terrain/kit'
+import { FLOW_MAX_GRADE } from '../../../packages/engine/src/sim/flow'
+import { HORDE_POP } from '../../../content/creatures/kit'
+import { makeTerrainView, type TerrainView } from '../../../content/world/terrain.view'
 import { buildWorldStage, STEP_TICKS, type WorldStage } from './stage'
 import { gizmo } from './gizmo'
 import { layers } from './layers'
 import { pick as pickEntity, selection } from './select'
 import { asSource, changesIn, planFor, samePlacement } from './emit'
 import { inspector, labelled } from './inspect'
+import { planIsEmpty, terrainAsSource, terrainChanges, terrainPlanFor } from './terrain-emit'
+import { cloneRecipe, terrainPanel } from './terrain-panel'
 
 /**
  * THE WORLD TOOL — *where does everything go, and does the map still work?*
@@ -194,6 +201,13 @@ if (lookMode === 'world') {
   // map.
   if (studioLights) studioLights.floor.visible = false
 }
+/**
+ * THE GROUND IN THE NEUTRAL ROOM. The terrain is drawn by the game's
+ * environment, so under `?look=studio` there would be no ground at all — a
+ * map floating in a grey void, with its buildings 44 m above the catch net.
+ * The room gets its own terrain view (no grass: the room is for geometry).
+ */
+const roomTerrain: TerrainView | null = lookMode === 'world' ? null : makeTerrainView(view)
 
 // One FlowDebug for the page, not one per stage: it caches nothing per world
 // (it re-reads the raster on its own cadence) and has no `dispose`, so the
@@ -213,6 +227,18 @@ let stage: WorldStage | null = null
 let sel = -1
 let needle = str(boot, 'filter', '')
 let stamp: string | null = null
+/**
+ * THE GROUND'S WORKING RECIPE (ADR 0094) — a copy of `TERRAIN`, edited in
+ * place through the terrain panel and re-spawned on every change. The file
+ * is not written until a save; `stampOrigins` is the stamps' `origins`, for
+ * the same reason the placements keep one.
+ */
+let recipe: TerrainRecipe = cloneRecipe(TERRAIN)
+let stampOrigins: Array<number | null> = STAMPS.map((_, i) => i)
+/** The selected stamp, or −1. Exclusive with `sel`: the gizmo serves one. */
+let stampSel = -1
+/** The recipe's worst grade in the horde's band, recomputed on change. */
+let gradeWorst = 0
 /**
  * How many entries differ from the file — DERIVED, never a flag.
  *
@@ -261,7 +287,9 @@ let paintedChanges = ''
  * `ground` is excluded because there is exactly one and it is the world.
  */
 const HINTED = new Set(buildPalette(defs, views).map((p) => p.def))
-const PLACEABLE = catalog().filter((it) => it.value !== 'ground')
+// …and `terrain` for the same reason: one per world, edited through its own
+// panel rather than placed.
+const PLACEABLE = catalog().filter((it) => it.value !== 'ground' && it.value !== 'terrain')
 
 // --------------------------------------------------------------------------
 // Chrome
@@ -370,10 +398,15 @@ const shellBtn = button('shells', (on) => { overlays.showShells = on }, {
   toggle: true,
   on: bool(boot, 'shells', true),
 })
-const seedBtn = button('seed rings', (on) => { overlays.showSeed = on }, {
+const seedBtn = button('seed field', (on) => { overlays.showSeed = on }, {
   title: 'Where a mode puts bodies',
   toggle: true,
   on: bool(boot, 'seed', false),
+})
+const stampBtn = button('stamps', (on) => { overlays.showStamps = on; paintStamps() }, {
+  title: "The terrain's stamps — edge and skirt",
+  toggle: true,
+  on: bool(boot, 'stamps', true),
 })
 const planBtn = button('plan view', (on) => { orbit.plan = on }, {
   title: 'Top-down through a long lens (G)',
@@ -412,12 +445,12 @@ const homeBtn = button('home', () => {
   orbit.target.copy(HOME.target)
 }, { title: 'Back to the opening view' })
 
-const saveBtn = button('save to layout.ts', () => void save(), {
-  title: 'Write the changed lines into content/world/layout.ts',
+const saveBtn = button('save', () => void save(), {
+  title: 'Write the changed lines into content/world/layout.ts and terrain.ts',
 })
 const copyBtn = button('copy TS', () => {
   if (!stage) return
-  const src = asSource(stage.layout, stage.origins)
+  const src = [asSource(stage.layout, stage.origins), terrainAsSource(recipe, stampOrigins)].filter(Boolean).join('\n')
   void navigator.clipboard?.writeText(src)
   say(src === '' ? 'nothing changed' : 'the changed lines are on the clipboard')
 }, { title: 'The changed entries, to paste by hand' })
@@ -431,13 +464,25 @@ const notice = el('div', { class: 'wt-notice' })
  */
 const place = inspector({ current: () => selected(), commit, say })
 
+/** The terrain editor, wired the same way: it never touches the world. */
+const terrainUi = terrainPanel({
+  recipe: () => recipe,
+  stampSel: () => stampSel,
+  change: (next, what) => commitRecipe(next, what),
+  selectStamp,
+  addStamp,
+  removeStamp,
+  say,
+})
+
 const ui = shell({
   tool: 'world',
   head: [row(subject, dirtyTag.node), filter.node],
   sections: [
     { id: 'things', title: 'Things', body: [list, row(addPick.node, delBtn.node)] },
     { id: 'place', title: 'Placement', body: [place.node] },
-    { id: 'layers', title: 'Layers', body: [row(flowBtn.node, colBtn.node), row(shellBtn.node, seedBtn.node)] },
+    { id: 'terrain', title: 'Terrain', open: false, body: [terrainUi.node] },
+    { id: 'layers', title: 'Layers', body: [row(flowBtn.node, colBtn.node), row(shellBtn.node, seedBtn.node), row(stampBtn.node)] },
     {
       id: 'population',
       title: 'Population',
@@ -517,19 +562,136 @@ function paintList(): void {
 
 function select(i: number): void {
   sel = i
+  if (i >= 0) stampSel = -1
   if (stage) marks.show(stage, i)
   paintList()
   paintPlacement()
+  paintStamps()
   attachHandle()
 }
 
+/** The terrain's own placement is not a thing you drag: moving the ground is
+ *  a different world, and the studio edits its RECIPE instead. */
+const isTerrain = (p: Placement | undefined): boolean => p?.def === 'terrain'
+
 function attachHandle(): void {
-  if (!stage || sel < 0) {
+  if (stampSel >= 0 && sel < 0 && stampSel < recipe.stamps.length) {
+    const st = recipe.stamps[stampSel]!
+    handle.attach(new THREE.Vector3(st.x, terrainHeightAt(recipe, st.x, st.z) + 0.2, st.z), 0)
+    return
+  }
+  if (!stage || sel < 0 || isTerrain(stage.layout[sel])) {
     handle.attach(null, 0)
     return
   }
   const p = stage.layout[sel]!
   handle.attach(new THREE.Vector3(p.pos[0], p.pos[1], p.pos[2]), p.yaw ?? 0)
+}
+
+// --------------------------------------------------------------------------
+// The ground (ADR 0094)
+// --------------------------------------------------------------------------
+
+const terrainIndex = (): number => stage?.layout.findIndex((p) => p.def === 'terrain') ?? -1
+
+/** The horde's band, swept at 2 m (the test sweeps at 1; this runs on every
+ *  edit). */
+const worstGrade = (r: TerrainRecipe): number =>
+  worstGradeIn(r, Math.max(HORDE_POP.spawnMax, HORDE_POP.despawnDist) + 10, 2)
+
+const paintStamps = (): void => {
+  overlays.stamps(recipe, stampSel, (x, z) => terrainHeightAt(recipe, x, z))
+}
+
+/** The recipe onto the world: re-spawn the ground, redraw what depends on it. */
+function applyRecipe(): void {
+  const i = terrainIndex()
+  if (stage && i >= 0) stage.reparam(i, recipe as unknown as Placement['params'])
+  gradeWorst = worstGrade(recipe)
+  paintStamps()
+  attachHandle()
+}
+
+function commitRecipe(next: TerrainRecipe, what: string, record = true): void {
+  const prev = recipe
+  if (record) {
+    remember(() => {
+      commitRecipe(prev, what, false)
+      say(`undid: ${what}`)
+    })
+  }
+  recipe = next
+  applyRecipe()
+}
+
+function selectStamp(i: number): void {
+  stampSel = i
+  if (i >= 0) {
+    sel = -1
+    if (stage) marks.show(stage, -1)
+    paintList()
+    paintPlacement()
+  }
+  paintStamps()
+  attachHandle()
+}
+
+function addStamp(kind: TerrainStamp['kind']): void {
+  const t = orbit.target
+  const next = cloneRecipe(recipe)
+  next.stamps = [
+    ...next.stamps,
+    {
+      kind,
+      shape: 'disc',
+      x: Math.round(t.x),
+      z: Math.round(t.z),
+      r: 12,
+      h: kind === 'flatten' ? Math.round(terrainHeightAt(recipe, t.x, t.z) * 2) / 2 : 4,
+      skirt: 10,
+    },
+  ]
+  const origins = [...stampOrigins, null]
+  const prevOrigins = stampOrigins
+  const prev = recipe
+  remember(() => {
+    recipe = prev
+    stampOrigins = prevOrigins
+    stampSel = -1
+    applyRecipe()
+    say(`undid: added a ${kind}`)
+  })
+  recipe = next
+  stampOrigins = origins
+  applyRecipe()
+  selectStamp(next.stamps.length - 1)
+  say(`added a ${kind} at the view centre — drag it, or type its numbers`)
+}
+
+function removeStamp(): void {
+  if (stampSel < 0 || stampSel >= recipe.stamps.length) {
+    say('no stamp selected')
+    return
+  }
+  const i = stampSel
+  const prev = recipe
+  const prevOrigins = stampOrigins
+  const next = cloneRecipe(recipe)
+  next.stamps = next.stamps.filter((_, k) => k !== i)
+  const origins = [...stampOrigins]
+  origins.splice(i, 1)
+  remember(() => {
+    recipe = prev
+    stampOrigins = prevOrigins
+    applyRecipe()
+    selectStamp(i)
+    say('undid: removed a stamp')
+  })
+  recipe = next
+  stampOrigins = origins
+  applyRecipe()
+  selectStamp(-1)
+  say('removed the stamp — ctrl+Z puts it back')
 }
 
 /**
@@ -613,9 +775,17 @@ function placeAt(def: string): void {
 }
 
 function removeSelected(): void {
+  if (stampSel >= 0 && sel < 0) {
+    removeStamp()
+    return
+  }
   const p = selected()
   if (!stage || !p) {
     say('nothing selected')
+    return
+  }
+  if (isTerrain(p)) {
+    say('the ground stays — edit its recipe in the Terrain section')
     return
   }
   const i = sel
@@ -639,26 +809,35 @@ function frameSelected(): void {
   orbit.frame(stage.boundsOf(sel))
 }
 
+/** One POST to the dev server's write endpoint. Returns the CONTENT stamp it
+ *  reported (null when the check stayed clean), or throws the refusal. */
+async function post(target: 'layout' | 'terrain', plan: unknown): Promise<string | null> {
+  const res = await fetch(`/__studio/${target}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(plan),
+  })
+  const out = (await res.json()) as { ok?: boolean; stamp?: string | null; error?: string }
+  if (!res.ok || out.error !== undefined) throw new Error(out.error ?? 'the write was refused')
+  return out.stamp ?? null
+}
+
 async function save(): Promise<void> {
   if (!stage) return
   const plan = planFor(stage.layout, stage.origins)
-  if (Object.keys(plan.replace).length === 0 && plan.append.length === 0 && plan.remove.length === 0) {
+  const mapChanged = Object.keys(plan.replace).length > 0 || plan.append.length > 0 || plan.remove.length > 0
+  const tPlan = terrainPlanFor(recipe, stampOrigins)
+  const groundChanged = !planIsEmpty(tPlan)
+  if (!mapChanged && !groundChanged) {
     say('nothing changed')
     return
   }
   say('saving…')
   try {
-    const res = await fetch('/__studio/layout', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(plan),
-    })
-    const out = (await res.json()) as { ok?: boolean; stamp?: string | null; error?: string }
-    if (!res.ok || out.error !== undefined) {
-      say(out.error ?? 'the write was refused')
-      return
-    }
-    stamp = out.stamp ?? null
+    // The map first, then the ground: both move the stamp, and the LAST
+    // check's answer is the one that describes the tree.
+    if (mapChanged) stamp = await post('layout', plan)
+    if (groundChanged) stamp = await post('terrain', tPlan)
     say(
       stamp === null
         ? 'written — check is clean, the stamp did not move'
@@ -744,7 +923,11 @@ canvas.addEventListener('pointermove', (e) => {
   caster.setFromCamera(ndc, view.camera)
   if (downOnHandle) {
     const change = handle.drag(caster, e.clientX, e.clientY)
-    if (change && stage && sel >= 0) {
+    if (change && stampSel >= 0 && sel < 0) {
+      // A stamp drag moves only the handle until release: the ground is
+      // regenerated on commit, not per pointer event.
+      handle.attach(new THREE.Vector3(...change.pos), 0)
+    } else if (change && stage && sel >= 0) {
       // A GHOST while dragging, never the real thing: committing per pointer
       // event would despawn and respawn — and re-raster the whole flow field —
       // sixty times a second. `stage.ts` has the reasoning.
@@ -763,7 +946,16 @@ const finish = (e: PointerEvent): void => {
   handle.end()
   downOnHandle = false
   marks.ghost(null, 0)
-  if (wasDragging && change && stage && sel >= 0) {
+  if (wasDragging && change && stampSel >= 0 && sel < 0) {
+    swallowClick = true
+    const next = cloneRecipe(recipe)
+    const st = next.stamps[stampSel]
+    if (st) {
+      st.x = change.pos[0]
+      st.z = change.pos[2]
+      commitRecipe(next, 'moved a stamp')
+    }
+  } else if (wasDragging && change && stage && sel >= 0) {
     swallowClick = true
     commit({ ...stage.layout[sel]!, pos: change.pos, yaw: change.yaw === 0 ? undefined : change.yaw })
   } else {
@@ -781,7 +973,10 @@ canvas.addEventListener('click', (e) => {
   if (handle.dragging || e.shiftKey) return
   toNdc(e)
   if (!stage) return
-  select(pickEntity(stage, view.camera, ndc, caster))
+  const hit = pickEntity(stage, view.camera, ndc, caster)
+  // The ground under the cursor is not a selection: clicking the terrain
+  // clears rather than selects, so the map's own things stay the subject.
+  select(hit >= 0 && isTerrain(stage.layout[hit]) ? -1 : hit)
 })
 
 addEventListener('keydown', (e) => {
@@ -805,7 +1000,10 @@ addEventListener('keydown', (e) => {
   if (e.key === 'f' || e.key === 'F') frameSelected()
   else if (e.key === 'g' || e.key === 'G') { planBtn.on = !planBtn.on; orbit.plan = planBtn.on }
   else if (e.key === 'x' || e.key === 'X') removeSelected()
-  else if (e.key === 'Escape') select(-1)
+  else if (e.key === 'Escape') {
+    select(-1)
+    selectStamp(-1)
+  }
   else return
   e.preventDefault()
 })
@@ -877,6 +1075,13 @@ async function rebuild(): Promise<void> {
     avatars: false,
   })
   if (carried && carriedOrigins) reapply(carried, carriedOrigins)
+  // The ground too: a fresh stage spawns the FILE's recipe.
+  if (terrainChanges(recipe, stampOrigins).length > 0) {
+    const i = terrainIndex()
+    if (i >= 0) stage.reparam(i, recipe as unknown as Placement['params'])
+  }
+  gradeWorst = worstGrade(recipe)
+  paintStamps()
   stage.phys.enabled = colBtn.on
   overlays.shells(stage.layout)
   overlays.seedCount = Number(hordeField.value)
@@ -967,6 +1172,8 @@ function frame(): void {
   dirtyTag.label = changeCount > 0 ? 'unsaved' : 'saved'
   dirtyTag.on = changeCount > 0
   read.draw(facts())
+  terrainUi.paint()
+  if (stage && roomTerrain) roomTerrain.update(stage.world)
   write({
     sel: sel >= 0 ? sel : undefined,
     filter: needle,
@@ -974,6 +1181,7 @@ function frame(): void {
     col: colBtn.on,
     shells: shellBtn.on ? undefined : '0',
     seed: seedBtn.on,
+    stamps: stampBtn.on ? undefined : '0',
     plan: planBtn.on,
     snap: snapBtn.on ? undefined : '0',
     pop: modePick.value === 'none' ? undefined : modePick.value,
@@ -1054,8 +1262,9 @@ const flattenFog = (): void => {
 function paintChanges(): void {
   if (!stage) return
   const changes = changesIn(stage.layout, stage.origins)
-  changeCount = changes.length
-  const key = changes.map((c) => `${c.kind}${c.index}${c.detail}`).join('|')
+  const ground = terrainChanges(recipe, stampOrigins)
+  changeCount = changes.length + ground.length
+  const key = changes.map((c) => `${c.kind}${c.index}${c.detail}`).join('|') + '#' + ground.join('|')
   if (key === paintedChanges) return
   paintedChanges = key
   // The row marks and the change list are two views of ONE answer, so they are
@@ -1065,20 +1274,25 @@ function paintChanges(): void {
   // one never appeared at all.
   changed = new Set(changes.filter((c) => c.kind !== 'removed').map((c) => c.index))
   paintList()
-  ui.section('changes')?.setBadge(changes.length > 0 ? String(changes.length) : null)
+  ui.section('changes')?.setBadge(changeCount > 0 ? String(changeCount) : null)
   fill(
     changeList,
-    ...(changes.length === 0
+    ...(changeCount === 0
       ? [el('div', { class: 'wt-none', text: 'nothing changed' })]
-      : changes.map((c) =>
-          el(
-            'div',
-            { class: 'wt-change' },
-            el('span', { class: 'label', text: c.kind }),
-            el('span', { class: 'wt-def', text: c.def }),
-            el('span', { class: 'value', text: c.detail }),
+      : [
+          ...changes.map((c) =>
+            el(
+              'div',
+              { class: 'wt-change' },
+              el('span', { class: 'label', text: c.kind }),
+              el('span', { class: 'wt-def', text: c.def }),
+              el('span', { class: 'value', text: c.detail }),
+            ),
           ),
-        )),
+          ...ground.map((g) =>
+            el('div', { class: 'wt-change' }, el('span', { class: 'label', text: 'ground' }), el('span', { class: 'wt-def', text: g })),
+          ),
+        ]),
   )
 }
 
@@ -1098,6 +1312,15 @@ function facts(): Field[] {
     if (p.note !== undefined) out.push({ label: 'note', value: p.note })
   }
   out.push({ label: 'shells', value: String(stage.layout.filter((p) => p.exclude).length) })
+  // The ground: its grid, and whether the horde's band still walks. Half the
+  // gate is the recipe's own bar (`terrain.test.ts`); past it a spawn on the
+  // field may have no route up.
+  out.push({ label: 'ground', value: `${recipe.stamps.length} stamps · seed ${recipe.seed}` })
+  out.push({
+    label: 'worst grade in the horde band',
+    value: `${gradeWorst.toFixed(2)} / ${(FLOW_MAX_GRADE / 2).toFixed(2)}`,
+    warn: gradeWorst >= FLOW_MAX_GRADE / 2,
+  })
   // Says so when the plan view has taken the weather off, because it is a
   // departure from what the game draws and a reader comparing the two should
   // know which they are looking at.
@@ -1155,6 +1378,16 @@ Object.assign(globalThis, {
     changes: () => (stage ? changesIn(stage.layout, stage.origins) : []),
     source: () => (stage ? asSource(stage.layout, stage.origins) : ''),
     save,
+    /** The ground's working recipe, and the edit gesture the panel uses —
+     *  `studio.terrain.change({...studio.terrain.recipe, seed: 8})`. */
+    terrain: {
+      get recipe() {
+        return recipe
+      },
+      change: (next: TerrainRecipe) => commitRecipe(cloneRecipe(next), 'console edit'),
+      selectStamp,
+      changes: () => terrainChanges(recipe, stampOrigins),
+    },
     orbit,
     view,
   },

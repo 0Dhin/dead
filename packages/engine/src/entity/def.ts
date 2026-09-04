@@ -16,6 +16,16 @@ export type PrimGeom =
   | { kind: 'cylinder'; hh: number; r: number; br?: number }
   | { kind: 'capsule'; hh: number; r: number }
   | { kind: 'cone'; hh: number; r: number }
+  /**
+   * THE GROUND (ADR 0094): a grid of heights spanning `sx` × `sz` metres,
+   * centred on the part, `nx` samples along x and `nz` along z. Storage is
+   * Rapier's — COLUMN-major, `heights[j * nz + i]` for column j (x) and row
+   * i (z) — so the array is handed to the collider untouched. Always fixed;
+   * never on the wire (both replicas build it from the same seeded recipe);
+   * the render side draws it from this same array, so what you see is what
+   * you stand on. `minY`/`maxY` are cached bounds for the broad-phase helpers.
+   */
+  | { kind: 'heightfield'; nx: number; nz: number; heights: Float32Array; sx: number; sz: number; minY: number; maxY: number }
 
 export const box = (w: number, h: number, d: number): PrimGeom => ({
   kind: 'box',
@@ -39,6 +49,101 @@ export const cone = (height: number, r: number): PrimGeom => ({
   r,
 })
 
+/** A heightfield prim over an existing sample grid — see the `PrimGeom`
+ *  variant for the layout contract. Bounds are scanned once here. */
+export const heightfield = (nx: number, nz: number, heights: Float32Array, sx: number, sz: number): PrimGeom => {
+  let minY = Infinity
+  let maxY = -Infinity
+  for (let k = 0; k < heights.length; k++) {
+    const h = heights[k]!
+    if (h < minY) minY = h
+    if (h > maxY) maxY = h
+  }
+  return { kind: 'heightfield', nx, nz, heights, sx, sz, minY, maxY }
+}
+
+/**
+ * The ground height of a heightfield at a LOCAL (x, z) — the same triangle
+ * Rapier collides against, so a body placed on this value rests on the
+ * collider rather than a bilinear approximation of it. Rapier splits each
+ * cell on the (x0, z1)–(x1, z0) diagonal (parry's default, no zigzag);
+ * `engine/test/heightfield.test.ts` pins that against a real raycast.
+ * Outside the grid the edge is held, so a query can never read past the array.
+ */
+export const heightfieldAt = (g: Extract<PrimGeom, { kind: 'heightfield' }>, lx: number, lz: number): number => {
+  const cx = g.nx - 1
+  const cz = g.nz - 1
+  let u = (lx / g.sx + 0.5) * cx
+  let v = (lz / g.sz + 0.5) * cz
+  if (u < 0) u = 0
+  else if (u > cx) u = cx
+  if (v < 0) v = 0
+  else if (v > cz) v = cz
+  let j = Math.floor(u)
+  let i = Math.floor(v)
+  if (j >= cx) j = cx - 1
+  if (i >= cz) i = cz - 1
+  const fx = u - j
+  const fz = v - i
+  const h = g.heights
+  const nz = g.nz
+  const y00 = h[j * nz + i]!
+  const y10 = h[j * nz + i + 1]! // (x0, z1)
+  const y01 = h[(j + 1) * nz + i]! // (x1, z0)
+  const y11 = h[(j + 1) * nz + i + 1]!
+  if (fx + fz <= 1) return y00 + (y01 - y00) * fx + (y10 - y00) * fz
+  return y11 + (y10 - y11) * (1 - fx) + (y01 - y11) * (1 - fz)
+}
+
+/**
+ * The heightfield as triangles — the ONE triangulation the collider, the
+ * sampler above and the drawn mesh all share (ADR 0094). Built lazily and
+ * cached per geometry object, so a re-spawn (snapshot import, a studio edit)
+ * pays for it once.
+ *
+ * A TRIMESH rather than Rapier's own heightfield shape, and not by choice:
+ * the pinned deterministic build (0.19.3) panics inside
+ * `rawshape_heightfield` on any input (`RuntimeError: unreachable`, probed
+ * with 2×2 through 17×17 grids, with and without flags), where the trimesh
+ * path is sound. The grid stays the sim's description because it is what a
+ * height query samples in O(1); the triangles are derived from it here.
+ */
+export const heightfieldMesh = (
+  g: Extract<PrimGeom, { kind: 'heightfield' }>,
+): { vertices: Float32Array; indices: Uint32Array } => {
+  const cached = meshCache.get(g)
+  if (cached) return cached
+  const { nx, nz, heights, sx, sz } = g
+  const vertices = new Float32Array(nx * nz * 3)
+  for (let j = 0; j < nx; j++) {
+    const x = (j / (nx - 1) - 0.5) * sx
+    for (let i = 0; i < nz; i++) {
+      const k = (j * nz + i) * 3
+      vertices[k] = x
+      vertices[k + 1] = heights[j * nz + i]!
+      vertices[k + 2] = (i / (nz - 1) - 0.5) * sz
+    }
+  }
+  const indices = new Uint32Array((nx - 1) * (nz - 1) * 6)
+  let t = 0
+  for (let j = 0; j < nx - 1; j++) {
+    for (let i = 0; i < nz - 1; i++) {
+      const v00 = j * nz + i
+      const v10 = v00 + 1 // (x0, z1)
+      const v01 = v00 + nz // (x1, z0)
+      const v11 = v01 + 1
+      // Split on the (x0,z1)–(x1,z0) diagonal, matching `heightfieldAt`.
+      // Wound so the face normal points +y (counter-clockwise seen from above).
+      indices[t++] = v00; indices[t++] = v10; indices[t++] = v01
+      indices[t++] = v10; indices[t++] = v11; indices[t++] = v01
+    }
+  }
+  const out = { vertices, indices }
+  meshCache.set(g, out)
+  return out
+}
+const meshCache = new WeakMap<object, { vertices: Float32Array; indices: Uint32Array }>()
+
 /** Conservative bounding radius of a prim (largest half-extent). */
 export const geomBoundRadius = (g: PrimGeom): number => {
   switch (g.kind) {
@@ -47,6 +152,11 @@ export const geomBoundRadius = (g: PrimGeom): number => {
     case 'cylinder': return Math.max(g.r, g.hh)
     case 'capsule': return g.hh + g.r
     case 'cone': return Math.max(g.r, g.hh)
+    case 'heightfield': {
+      // The far corner of the slab, at whichever height reaches further from the origin.
+      const y = Math.max(Math.abs(g.minY), Math.abs(g.maxY))
+      return Math.sqrt((g.sx * g.sx + g.sz * g.sz) / 4 + y * y)
+    }
   }
 }
 
@@ -67,6 +177,11 @@ export const geomHalfExtents = (g: PrimGeom): V3 => {
     case 'cylinder': return [g.r, g.hh, g.r]
     case 'capsule': return [g.r, g.hh + g.r, g.r]
     case 'cone': return [g.r, g.hh, g.r]
+    // Not centred on the origin in y (the surface is wherever the heights
+    // say), so this is the broad-phase over-estimate the helper promises,
+    // never a placement — the flow raster special-cases the kind before
+    // it reads this.
+    case 'heightfield': return [g.sx / 2, Math.max(Math.abs(g.minY), Math.abs(g.maxY)), g.sz / 2]
   }
 }
 
@@ -298,6 +413,22 @@ export interface SeatDef {
   posture?: SeatPosture
   /** Render hint: don't draw the rider's rig while seated here (ragdolls). */
   hideRider?: boolean
+  /**
+   * Impulse (N·s) that THROWS THE RIDER OUT of this seat — a seat with no
+   * seatbelt, which is most of them once anything can reach the occupant.
+   *
+   * Omit and nothing ejects: a hit lands, the rider takes it, and the seat
+   * keeps them. That is right for a closed cab and wrong for an open chair,
+   * and the engine cannot tell the two apart — a truck's driver is behind a
+   * door and a wheelchair's rider is out in the weather, and the only thing
+   * that knows which is the def that drew them.
+   *
+   * Sized like the pawn's own `STAGGER_IMPULSE` shelf, in the same units: a
+   * shove-class hit, not a bullet-class one. What happens on the crossing is
+   * the body's business (@schizo/body tumbles the doll out); this is the seat
+   * declaring how much it takes.
+   */
+  ejectImpulse?: number
   /**
    * The hub despawns this entity right after this seat is vacated —
    * transient mounts like ragdolls. (Server-side, ordered; a held entity's

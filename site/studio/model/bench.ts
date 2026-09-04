@@ -504,6 +504,7 @@ export function benchBounds(bench: Bench): THREE.Box3 {
       case 'cylinder':
       case 'cone': half.set(g.r, g.hh, g.r); break
       case 'capsule': half.set(g.r, g.hh + g.r, g.r); break
+      case 'heightfield': half.set(g.sx / 2, (g.maxY - g.minY) / 2, g.sz / 2); break
     }
     centre.set(rec.currPos[0], rec.currPos[1], rec.currPos[2])
     box.expandByPoint(centre.clone().sub(half))

@@ -13,66 +13,131 @@ top deck", which was true when written and false by the time it was read,
 because the car park had been deleted. A status file you have to date-check is
 not a status file. Cut it again the moment it starts reading like a changelog.)*
 
-**2026-09-02, branch `akuma`** — **the vehicle camera, three fixes**, plus the
-touch look half now banking camera angle from a thumb HELD on FIRE, THROTTLE or
-JUMP (only AIM did, so a handheld player chose between acting and turning for
-the length of a firefight, a drive or a flight).
+**2026-09-04, branch `main`** — **the landscape, a wheelchair and a sandbox
+you can walk across are SHIPPED and unplayed.** `dhin`'s twenty commits merged
+into `main` today and went to deadaxe.com. It was a real merge, not the
+fast-forward the last ship was: `main` had moved three commits ahead on the
+vehicle camera, so both sides had claimed **0094 and 0095**, and the camera's
+two ADRs were renumbered to **0103** and **0104** to break the tie — the
+landscape and the wheelchair keep the numbers their sixty-odd citations use.
+Nothing else about the merge was contested; the CONTENT stamp did not move,
+because the camera work is client-side only and never enters it.
 
-The camera work came from driving it: it comes home behind the hull a second
-after the player stops steering the view
-([ADR 0094](docs/decisions/0094-the-camera-comes-home-behind-the-vehicle.md)) —
+The chair is the newest thing and the one nothing has looked at:
+`content/vehicles/wheelchair/` is a 73-part chrome folding chair on
+free-swivelling trailing casters, hand-propelled by a stroke-and-recovery
+cycle rather than a throttle, differentially steered (one rim per hand — it
+pivots on the spot), with a rim-clamp brake, a LATCHED wheelie you tap into
+and out of, a bunny hop on a tap of the same key that clamps the rims when
+held, air control for spins and flips, and hills that are climbable to about
+1:4 and progressively harder
+([ADR 0095](docs/decisions/0095-a-wheelchair-is-not-a-small-car.md)).
+Its rider's arms push it: a new `wheelchair` posture plus the rig's first
+`PoseClipSource.seated` lane, driven from distance and felt acceleration with
+nothing on the wire. It is parked beside the platform. It is also the first
+seat in the kit with **no seatbelt** — a super or a tank swipe throws you out,
+and so does putting the chair on its side
+([ADR 0096](docs/decisions/0096-a-ragdoll-lets-go-of-its-seat.md)), which is
+also where the SEAT BUG it surfaced is written up: a ragdolling rider stayed
+nominally seated and got left behind, measured at 11.7 m on the truck and 6.5 m
+on the wheelchair, and is fixed for both. The MODEL has been looked at on real
+hardware; the handling numbers all came off headless probes and **have not been
+played.**
+
+Arriving with it from `akuma`: **the vehicle camera**. It comes home behind the
+hull a second after the player stops steering the view
+([ADR 0103](docs/decisions/0103-the-camera-comes-home-behind-the-vehicle.md)) —
 a nudge to the player's own look through `addLook`, so the orbit stays fully
-free and you dismount facing where the camera was. And it now sits at a
-distance measured from the VEHICLE (7.54 m on the truck, was a flat 3.5 m that
-put the camera 0.7 m past a 5 m tailgate) and dead centre rather than 0.89 m
-off to one side, which was the on-foot shoulder shift charging a mode with no
-crosshair ([ADR 0095](docs/decisions/0095-a-vehicle-is-framed-by-its-own-size.md)).
-None of it has been felt.
+free and you dismount facing where the camera was. And it sits at a distance
+measured from the VEHICLE (7.54 m on the truck, was a flat 3.5 m that put the
+camera 0.7 m past a 5 m tailgate) and dead centre rather than 0.89 m off to one
+side, which was the on-foot shoulder shift charging a mode with no crosshair
+([ADR 0104](docs/decisions/0104-a-vehicle-is-framed-by-its-own-size.md)). The
+touch look half now banks camera angle from a thumb HELD on FIRE, THROTTLE or
+JUMP as well as AIM. None of it has been felt either.
 
-**2026-09-02, branch `dhin`** — **merged to `main` and shipped.** The hold
-that stood through 32 commits is lifted: `main` fast-forwarded to `dhin`
-(`origin/main` was a strict ancestor, so no merge commit and no CONTENT
-conflict), and deadaxe.com is now this tree. Those commits are the jetpack
-and the fire, the froxel air volume and the gather DoF, the level cut back
-to one of each on the deck, the performance pass (ADRs 0086, 0087, 0088,
-the 0013 addendum), the wall run's legs (0091) and the axe rebuilt THREE
-times — 0089, 0090 after the first look, 0092 for the timing after the
-second, 0093 for the grip and the stroke after the third. Read 0093 before
-re-measuring anything or re-tuning a strike; it says which two numbers every
-pose was swept against.
+Behind it, **the landscape is built and unshipped.** The ground is a heightfield generated from a
+recipe ([ADR 0094](docs/decisions/0094-the-land-rises-out-of-the-mist.md),
+[docs/landscape.md](docs/landscape.md)): a paved plaza at y = 0 in a bowl
+of rolling grass that sits inside the mist, a rim rising out of it, a LAND
+MAP (forest, wet, bare, bloom) that ground, grass and scatter all read, dirt
+tracks and patches, a wood of GROWN trees — branches by space colonisation,
+painterly leaf cards — pines, bushes, dead trees, cragged rocks and
+mushrooms in stands from a seed, a blade field lit with the ground's
+normal — zoned, strawed, reedy where wet, flowered with petals where
+the map blooms, trampled through a press field, shaded by drifting cloud,
+cross-faded by count over three rings to the mist — a broken blue sky at
+noon, and a Terrain panel in the studio's world tool that edits the recipe
+and writes it back. **The grass was rebuilt on 2026-09-03**
+([ADR 0098](docs/decisions/0098-a-clump-is-a-denser-part-of-a-sward.md)): it
+is GPU-driven now — a compute culls and compacts each ring into an indirect
+draw — which paid for CLUMPS at 0.9 m and five times the near-field density,
+**29,787 blades for 311k vertices where the old field drew ~8,100 visible
+blades for 917k**. It also fixed the dark stripe at each blade's root
+(occlusion is a depth in the canopy scaled by local cover, not a fraction of
+the blade), let the meadow have genuinely bare ground, and put the sheen and
+back-scatter in the KEY's colour so the field follows a mood instead of
+fighting it. There is a **Grass** settings row beside Resolution.
 
-**What shipped is green, not felt.** The gate is `npm run green && npm run
-build` and it passed — but "What is owed to EYES" below is a list of things
-now live on the public site that nobody has played, the axe among them.
-That was the trade in shipping, and it is stated here rather than
-discovered later.
+**And on 2026-09-03 the field became a plant VOCABULARY**
+([ADR 0099](docs/decisions/0099-a-drift-is-one-species-not-four.md)):
+`content/world/plants.view.ts` holds **eight species** — three blade LODs, a
+daisy, an umbel, a spike, a clover head, bracken, a cattail and a thistle —
+each a stem with parts hung on it in the STEM'S OWN FRAME, in 40–80 vertices.
+Species come in DRIFTS now (one patch, one kind, one colour) rather than
+rolling a colour per flower; the wood has a fern layer, the wet lowland has
+bulrushes where it used to have recoloured grass, worn ground and the tracks
+grow thistles, and the plaza is LOSING — moss in the joints, grass through the
+cracks, and a line of willowherb along the kerb. The mushroom got the
+procedural skin it never had (a rolled cap, gills, a leaning swollen stem,
+three to seven from one seed) and its def dropped from five prims to two
+sensors. **Seven new species for 8% more vertices**: 30,647 plants in 336k
+vertices, against 29,787 in 311k. Every stage was
+**looked at** in the studio on real hardware and **none of it has been
+played**. It is on deadaxe.com as of today, which makes the unplayed half a
+live question rather than a held one.
 
 ## The gates, as of this line
 
-`npm test` — **1,669 passing, 16 skipped** across six suites (engine 140,
-client 354, body 177, server 22, ui 19, site 957). `npm run typecheck` clean.
-`npm run check` clean, CONTENT `f8c60c8bab513722` — unmoved, because nothing
-since the ship touched sim code. Goldens unmoved and not re-baselined — the
-performance pass is byte-identical on the pawn, no golden scenario swings the
-axe or drives a vehicle, and the frozen golden pack has no pose clips so the
-wall-run fix never reaches it.
+`npm test` — **1,813 passing, 16 skipped** across six suites (engine 145,
+client 359, body 189, server 22, ui 19, site 1079). `npm run typecheck` clean.
+`npm run check` clean, CONTENT `32618a7cc9bc5115` — unmoved across the merge,
+because the camera work that came the other way is client-side only. Goldens
+unmoved: the stage harness still spawns the flat `ground`, so the terrain never
+reaches a golden scenario — and the wheelchair's `seated` pose lane is an
+optional hook that no fixture rig declares, so it cannot reach one either.
 
 Three greens is the bar, and none of them is assumed here — re-run them; they
 take about a minute together.
 
 ## What the game is today
 
-A solo survival run on one curated plaza. Waves and a Director seed the
-population (`survival` is the default mode; `sandbox` is the fixed-field free
-roam, and the only LIVE performance instrument). The map is a table
-([ADR 0056](docs/decisions/0056-the-map-is-a-table-the-studio-edits.md)) that
-the studio's world tool edits: the platform deck, the warehouse parkour gym,
-the workshop, the office, three exit signs — and **one of every item, all on
-the deck**, nothing loose anywhere else.
+A solo survival run on a paved plaza in a green bowl. Waves and a Director
+seed the population (`survival` is the default mode; `sandbox` is the
+fixed-field free roam, and the only LIVE performance instrument — since
+[ADR 0102](docs/decisions/0102-a-sandbox-is-a-map-not-a-ring.md) its field
+covers the whole bowl rather than a ring at the plaza, and Settings → Gameplay
+has a **Horde size** row when it is picked). The map is
+a table ([ADR 0056](docs/decisions/0056-the-map-is-a-table-the-studio-edits.md))
+that the studio's world tool edits: the platform deck, the warehouse parkour
+gym, the workshop, the office, three exit signs — and **one of every item,
+all on the deck**, nothing loose anywhere else. The ground under it is a
+RECIPE ([ADR 0094](docs/decisions/0094-the-land-rises-out-of-the-mist.md)):
+a 512 m heightfield at 2 m, the plaza flattened to 0 by a stamp, the field
+at −3 m inside the mist, hills of six metres, a rim from 128 m rising to
+~26 m, a land map of four fields, and a wood placed by a seed in stands
+(~380 entities). The plant field is ELEVEN indirect draws and four small computes — three
+passes (arm, scatter, cap) over all the rings, plus the press field bodies
+stamp into — costing the CPU a few uniforms and never learning its own count.
+Each ring is one species in one habitat. The studio's Terrain panel edits the recipe live and
+writes `content/world/terrain.ts` back.
 
 The pawn walks, jumps (with a grounded wind-up), vaults, mantles, hangs,
 wall-runs, drives, wields three guns and an axe, wears a jetpack, ragdolls and
-gets back up. The axe is three strikes on one button and a modifier
+gets back up. It also SITS IN A WHEELCHAIR and pushes itself along: the one
+vehicle here that is driven with hands rather than pedals, so it took three
+new verbs in the driving input context (a rim each on the mouse buttons, a
+lean on Ctrl) and the help line now branches on what is being driven. The axe is three strikes on one button and a modifier
 ([ADR 0089](docs/decisions/0089-the-edge-is-what-hits.md),
 [0090](docs/decisions/0090-the-arm-goes-where-the-actor-s-went.md),
 [0092](docs/decisions/0092-a-wind-up-that-outruns-its-own-blow.md),
@@ -88,13 +153,88 @@ forehand's roll leads with the hammer face. The bit is what lands: four
 swept tracers and an edge gate decide cut or blunt per contact, and the
 active ragdoll answers on the struck part from a point on the skin. The wall run's legs stride
 again ([ADR 0091](docs/decisions/0091-a-move-that-keeps-the-bob-keeps-the-ground-gait.md)). The zombie family is four kinds on one brain. Vehicles are the
-truck and its trailer, and their camera drifts back behind the hull when the
-look thumb lets go. The look is a day/night mood table, cel shading, a
+truck, its trailer and the wheelchair, and the truck's camera drifts back
+behind the hull when the look thumb lets go. The look is a day/night mood
+table, cel shading, a
 froxel air volume and a gather depth of field. The interface is COLD LIGHT,
 drawn in-scene rather than in the DOM.
 
 [docs/architecture.md](docs/architecture.md) is the map of where all of that
 lives, and every non-obvious call in it has an ADR.
+
+**And on 2026-09-03 the MOODS were retuned**
+([ADR 0100](docs/decisions/0100-the-air-is-not-the-horizon.md)), off the
+table's own numbers rather than off impressions. Four things were wrong and
+each was measurable: `ashfall` never touched `mistDensity`, so at noon you
+could see **361 m through an ashstorm against 150 on a clear night**; its dome
+measured **0.99× from zenith to horizon** — the flat lid `sky.view.ts` exists
+to avoid; **nothing fell in any mood**, the mote field drifting sideways with
+an upward bias while ash's own comment claimed it was falling; and the sun was
+three additive lobes in ONE colour with no limb, no hue ramp and no elevation
+term. Ash owns its air now at every hour, the dome inverts (bright at the
+deck), `Look.fall` makes it fall, and the sun is recomposed in content with
+limb darkening and a corona that ramps through the horizon's own hue. Two new
+fields, `fogTint`/`fogMix`, let the air disagree with the horizon it inherits
+— so golden hour finally has cool haze and a cool shade under a warm key.
+
+**The washout was not the sun.** With the corona built and the frame still
+hot, `godRays` at zero produced a clean golden hour at once: at `froxel > 0`
+that dial scales the volume's KEY scattering, and the low-sun looks carried up
+to 1.75 against a shipped-night anchor of 0.25. They are 0.22–0.3 now.
+
+**And on 2026-09-04 something in it started moving**
+([ADR 0101](docs/decisions/0101-an-insect-is-a-flight-path.md)). A butterfly
+at six metres is ten pixels, so an insect is a FLIGHT PATH rather than a
+model: six traces — flutter, hover-dart, column, patrol, orbit, rise — over a
+four-vertex diamond, and one sine on the body's width that reads as wings.
+Eight species gated on the land map and on a new `look.night` uniform: midges
+and mayflies at dusk, gnats in the wood, blowflies on worn ground, fireflies
+at night, butterflies over the flower drifts, dragonflies over the wet,
+hoverflies anywhere open. **They flee off the press field** — the same tap the
+grass uses to lie flat tells an insect how alarmed it is and which way is away
+— and a separate single draw deals 168 flies out among the twelve nearest
+bodies, because a walking corpse should have flies and a cloud over ground you
+cannot see into means there is one in it.
+
+The machinery underneath is now `lattice.view.ts`, extracted from the grass
+because the insects needed every line of it. Behaviour-preserving to the
+instance: 30,647 plants and 336,546 vertices before and after. It also fixed
+two things about to break — one cone for both fields instead of two that could
+disagree by a frame, and `TerrainView.onRebind` as a LIST rather than a slot,
+where a second sampler registering would have silently unhooked the first.
+**Measured: 3.01 ms GPU, 89 fps, 240 draws** in the sandbox at night with the
+whole stack on.
+
+**And on 2026-09-03 the sandbox got the whole map**
+([ADR 0102](docs/decisions/0102-a-sandbox-is-a-map-not-a-ring.md)). Its field
+was a ring FOUR METRES WIDE — pack centres between 29.5 m and 33.7 m at the
+shipped `horde=100`, collapsing onto a single circle below about 130 bodies —
+covering 2.8% of a 512 m bowl that is 82–100% standable. It is a density-driven
+scatter now: pack sites on a jittered grid over the whole map, scored by
+`sectorPop`, the field the Director already believes in and this mode had never
+asked. Pack size is rolled and biased small, so most sites are ones and twos
+wandering and a few are a crowd you come upon.
+
+**The thing that blocked it was the retirement band**, which is why
+`bandRadius` exists: every body derived its own despawn radius from a
+POPULATION, so a field spread over the bowl deleted four fifths of itself on
+the first tick with no Director to replace any of it. A mode that places a
+fixed field knows a radius, not a population — measured, `horde=200` is still
+exactly 200 twenty seconds later where the old default would have left forty.
+
+**All four zombies are in it now**, which three of them never were: tinies in
+twos and threes inside an ordinary pack, tanks and supers leading nearly alone
+and never inside 60 m of the spawn. Measured at `horde=400`: 72/23/5/1 against
+a late wave's 66/20/10/5, and the elites sit below that on purpose — a mix over
+AREA is not a mix over TIME. Bodies are wave 3 now rather than wave 1 by
+accident, so powerups can finally drop in the mode where you farm kills.
+
+**Measured on hardware**, standing at the plaza: sim 1.5 ms at `horde=0`,
+7.7 at 100, 12.7 ×2 at 400 — so the marginal body gets *cheaper* as the field
+grows (0.062 ms/body at 100, 0.028 at 400), because the extra ones land far
+out and hibernate. Live at 400: median body at r=131 m, p95 at r=212 m, on the
+rim at y=22.7 and in the lowland at y=−0.2. ⚠ The old sweep numbers in
+`quality.view.ts` were taken in the ring and do not carry over.
 
 ## What is parked
 
@@ -118,6 +258,39 @@ Everything in this section is BUILT, tested and reasoned — and never looked at
 or looked at in one situation and not the one that matters. Saying so plainly
 is the house rule (RULES C2/C3), and the studio is usually the fastest way to
 the frame that would settle it ([docs/studio.md](docs/studio.md)).
+
+**The landscape (ADR 0094)** — looked at in the studio, wide and at ground
+level, under `goldenhour` only, and never played. What a hand would find
+first: the grass's wind and gust fronts in motion **through the clumped field
+of ADR 0098** and the trail a run and a horde leave in it (pressed discs were
+seen under standing bodies, a decaying trail was not — and neither has been
+seen since the rebuild); the truck on the skirt; a ragdoll and a get-up on a grade; the wall
+run against a trunk; the mist over the field at night and in every other
+mood; the shadow box's texel snap while turning; the day cycle turning over
+hills; whether ~390 trees in the shadow pass cost a frame on a healthy
+adapter (no GPU number was taken — the adapter reported `no timestamp-query`
+all session). The far field: blades stop at 89 m and the ground colour
+carries on alone, which is the design and has only been seen from a still.
+
+**The grass rebuild (ADR 0098)** was looked at hard — `/studio/world/` on
+real hardware, at eye height over open meadow, under `deadlight`,
+`goldenhour`, `bloodmoon` and `neon`, and three decisions in it are
+corrections to a version that passed every test (clumps falling to zero read
+as islands; the mid ring read as mown ground; blades tapering to a point read
+as thorns). What is still owed: `ashfall` and `blackout`; the field in
+MOTION, which is the whole of the wind and the trail; the four Grass rows
+against a frame; and a GPU millisecond, which needs a healthy adapter and has
+never been taken for the grass at all.
+
+**The plants (ADR 0099)** were looked at hard and species by species — the
+meadow drifts, a wood floor, a reedbed, the plaza's kerb, and the mushroom on
+the studio bench — and FIVE of the decisions in that ADR are corrections to a
+version that type-checked and tested clean (parts scaled by plant height, the
+biased `r3` lot, a quad that cannot be tapered into a lozenge, a cap profile
+that draws a drum, and bracken that reads as reeds). What is owed: every mood
+but `deadlight`; eight species blowing in ONE wind, which no still can show;
+the trail a runner leaves through a drift; and whether a meadow with flowers
+in it still reads as somewhere dangerous.
 
 **The look**
 - A full day/night cycle watched **turning**. Every mood was judged pinned at
@@ -144,12 +317,12 @@ the frame that would settle it ([docs/studio.md](docs/studio.md)).
   ([0085](docs/decisions/0085-the-gather-belongs-to-the-ground.md)), the tank's
   feel, the gauge's placement, and whether the pack reads at range and on a back.
 
-- The vehicle camera's framing (ADR 0095): whether `CHASE_RADII = 2` — 7.54 m
+- The vehicle camera's framing (ADR 0104): whether `CHASE_RADII = 2` — 7.54 m
   on the truck — is a chase camera or a drone, and whether centred reads right
   now that the shoulder shift is off it. Both were derived from measurements
   against the geometry, which is what makes them defensible and not what makes
   them correct.
-- The vehicle chase recenter's four numbers (ADR 0094): the 1 s delay, the
+- The vehicle chase recenter's four numbers (ADR 0103): the 1 s delay, the
   2.6/s rate, the 0.6 s ramp and the −0.09 rad chase pitch. The tests pin
   shape — short way round, no whip on the first frame, no chase while the
   truck is on its nose — and none of them is a verdict on the delay feeling
@@ -165,6 +338,42 @@ the frame that would settle it ([docs/studio.md](docs/studio.md)).
 **The level**
 - How the five items read spread across the deck, and what the plaza looks like
   with 52 × 44 m of car park gone from the west.
+
+**The wheelchair (ADRs 0095, 0096)** — the largest single debt on this list.
+The MODEL has been on a screen (the studio bench, real WebGPU, three views —
+four defects were found and fixed there that headless could not show), and so
+has a pawn SITTING in it on the plaza. Everything else is headless: the
+handling (top speed 2.6 m/s, coast-down 0.21 m/s², the pivot, the wheelie's
+269-of-270 balance, the 8 cm kerb it refuses flat and takes on a wheelie) and
+every one of the new hit reactions. What eyes and a hand
+would find first: whether the ARMS look like they are driving the wheels —
+that is the entire feature, and the push cycle is derived from acceleration
+rather than told, so a mismatch between hands and rims is the likeliest fault;
+whether the handrims read as rings at all (eight chord segments per wheel);
+whether the stroke rhythm reads as a skill or as input lag (a timed tap is only
+~13 % faster than holding); whether a full-lock turn at pace is a delight or a
+loss of control; whether the wheelie is findable; and whether the drawn rider's
+feet actually land on the footplates, which was solved on paper from a leg
+triangle and never looked at. Newest and least watched of all: **being thrown
+out of it** — the tumble is `dollCrash`'s leg sweep along the swipe's own
+direction and it has never been seen, and neither has the chair rolling on
+without you. The three-verb pad mapping is known-awkward (the right rim is
+on Y).
+
+**Where the chair can GO** is measured and only measured. On the plaza and on
+rolling grass it drives straight and never sticks (the grass has no colliders).
+It climbs a 1:14 ramp comfortably, a 1:6 with the heave, and grinds up a 1:4;
+it clears a 4 cm lip flat, needs the wheelie for 8–12 cm, and refuses 18.
+Down the rim's steeper faces it can roll over at pace — recoverable with the
+flip key, and arguably right — but nobody has driven it there.
+
+**And nothing about the TRICKS has been seen at all.** The hop, the wheelie
+hop's extra height, the air spin, the pitch control and the auto-level are all
+pinned by tests and none of them has been on a screen — and unlike the handling
+numbers, a trick system is almost entirely feel: whether the air time is enough
+to enjoy, whether the spin rate reads, whether landing one is satisfying or
+fiddly, and whether "let off the throttle to steer in the air" is discoverable
+or just confusing.
 
 **The axe (ADRs 0089, 0090, 0092, 0093)** — rebuilt three times, and the
 third time every pose was LOOKED at in the studio, paused, from the side,
@@ -251,7 +460,9 @@ PLAN because nobody knows what the fix is yet.
   guard has 1.02× of margin at 1.8× against 2.0× at 1×. The fix is smoothing
   the rise, which is feel work, on hardware.
 - **Spawn visibility is still a distance, not an occlusion test** (horde
-  phase 2).
+  phase 2) — and the terrain makes it urgent: a body spawned on a hillside
+  walks DOWN into view above the mist at 92 m. The recipe keeps the spawn
+  band low for now; the test belongs in the Director.
 
 ## Deliberately not done, with reasons
 
@@ -308,14 +519,26 @@ PLAN because nobody knows what the fix is yet.
   [ADR 0084](docs/decisions/0084-the-air-is-one-volume.md).
 - **No gravity gun.** `packages/body/src/abilities/grab.ts` is intact and
   dormant; nothing grants the beam.
+- **No pad-friendly wheelchair mapping.** The two rims are the mouse buttons,
+  which is the good half; on a pad LB is free but RB is the handbrake and both
+  triggers are the pedals, so the right rim landed on Y. Rebinding works.
 - **No build mode.** The studio's world tool is the only way the map is edited
   ([ADR 0076](docs/decisions/0076-the-studio-is-the-level-editor.md)).
+- **No terrain LOD, no far grass tier, no trample memory, no scatter
+  editor, no water.** [docs/landscape.md §5](docs/landscape.md) lists what the
+  first cut named and did not build.
+- **The pinned Rapier's heightfield shape panics**, so the ground is a
+  trimesh built from the grid (`heightfieldMesh`). Not a limit anyone hits
+  from content; recorded so nobody rediscovers it.
 
 ## Branches
 
 `main` → deadaxe.com, `akuma` → akuma.deadaxe.com, both gated on `npm run green`
 in CI ([docs/platform.md](docs/platform.md)). `dhin` is where this work happens
-and builds nothing. `origin/dev` still carries **9 unmerged commits from
+and builds nothing; it is fully merged into `main` as of today and holds nothing
+`main` lacks. `akuma` is behind again — the camera work it carried came across
+in the merge, so pulling `main` into it is the next thing that branch wants.
+`origin/dev` still carries **9 unmerged commits from
 2026-08-19** — crash damage, the kill floor's stale hint, the dev hub's stall
 names, one-weapon-one-player, a GPU profiler leak, the warehouse ceiling fans —
 on neither `main` nor `dhin`, and only the stream-puppet idea has re-landed

@@ -1,4 +1,5 @@
 import { qAxisAngle, qIdent, type Q4, type SpawnParams, type V3 } from '@schizo/engine'
+import { TERRAIN } from './terrain'
 
 /**
  * THE MAP, AS DATA — every fixed thing the world starts with, in the order it
@@ -113,7 +114,9 @@ const QUARTER = 1.5708
 
 export const LAYOUT: readonly Placement[] = [
   // --- THE GROUND EVERY MODE PLAYS ON --------------------------------------
-  { def: 'ground', pos: [0, 0, 0] },
+  // The recipe is `./terrain.ts` (ADR 0094); the studio edits THAT file for
+  // the ground and this line stays put — a moved terrain is a different world.
+  { def: 'terrain', pos: [0, 0, 0], params: TERRAIN as unknown as SpawnParams, note: 'the ground — content/world/terrain.ts is the recipe' },
   { def: 'platform', pos: [0, 0, 6], note: 'the starting perch, under the spawn circle' },
 
   // --- THE OPENING KIT, staged on the deck --------------------------------
@@ -147,8 +150,15 @@ export const LAYOUT: readonly Placement[] = [
   // --- THE RIDE ------------------------------------------------------------
   // The pickup and its car-hauler, east of the plaza, nose pointed at the
   // warehouse — ready to drive (E takes the wheel, H hitches the trailer).
+  // The wheelchair is parked at the foot of the platform instead of out here,
+  // because it is the one vehicle you meet on foot: it does 2.6 m/s and the
+  // walk out to the truck would be most of a minute of it.
   { def: 'truck', pos: [10, 0.7, -8] },
   { def: 'trailer', pos: [10, 0.5, -2] },
+  // …and the chair, beside the platform under the spawn circle: close enough
+  // to be the first thing a player tries, west of the deck so it is not under
+  // the staged guns. Unrotated, so its nose (−Z) faces the open plaza.
+  { def: 'wheelchair', pos: [-223.25, 28, 5.4], note: 'the chair — E to sit; nose at the plaza like the truck' },
 ]
 
 /**

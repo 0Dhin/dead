@@ -29,7 +29,7 @@ const ctx = (o: Partial<PoseClipCtx> = {}): PoseClipCtx => ({
   // tests about the flight, and the brace is the landing's.
   groundDist: 60, mode: 'air', vy: 0, accel: 0, accelY: 0,
   reload: 0, reloadT: 99, swing: 0, swingT: 99, melee: 0, stance: 0,
-  landT: 99, landSev: 0, id: 3, ...o,
+  landT: 99, landSev: 0, id: 3, posture: null, turn: 0, ...o,
 })
 
 const pose = (o: Partial<PoseClipCtx>): Angles => {

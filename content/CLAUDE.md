@@ -6,7 +6,8 @@ category**: `weapons/`, `creatures/`, `vehicles/`, `scenery/` — sim in
 `anim/*.view.ts`, audio beside them. Code two things in a category share
 goes in its `kit.ts`, beside the folders. Trivial data joins a single-file
 category (`props.ts`). The world itself is `content/world/` — `layout.ts`
-is the map, and the studio's world tool edits it.
+is the map, `terrain.ts` is the ground's recipe (ADR 0094), and the
+studio's world tool edits both.
 
 `pawn/` is the one folder at the root, because it is the player rather
 than one of a kind. `site/test/registered.test.ts` holds both halves of

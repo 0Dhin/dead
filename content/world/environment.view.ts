@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { uniform } from 'three/tsl'
 import {
   AVATARS_SETTING_KEY,
   FPS_CAP_DEFAULT_INDEX,
@@ -28,6 +29,10 @@ import {
   QUALITY_NAMES,
   QUALITY_DEFAULT,
   RESOLUTION_DEFAULT_INDEX,
+  GRASS_DEFAULT_INDEX,
+  GRASS_KEY,
+  GRASS_LABELS,
+  GRASS_PARAM,
   RESOLUTION_KEY,
   RESOLUTION_LABELS,
   RESOLUTION_PARAM,
@@ -42,6 +47,11 @@ import { makeGodRays } from './godrays.view'
 import { makeFroxels } from './froxel.view'
 import { composeSky, makeSkyDials } from './sky.view'
 import { makeDust } from './dust.view'
+import { makeTerrainView } from './terrain.view'
+import { makePressField } from './press.view'
+import { makeGrass } from './grass.view'
+import { makeBugs, makeCarrion } from './bugs.view'
+import { makeCull } from './lattice.view'
 import { makeSoundscape } from './soundscape.view'
 import { directorNum, directorReader, type DirectorLook } from './director.view'
 import {
@@ -125,6 +135,14 @@ import {
  *  helper so the storage prefix lives in exactly one place. */
 const GFX_KEY = 'gfx'
 
+/** How far the key light sits from the shadow box's centre along the sun
+ *  direction — `defaultLights`'s own 112 m, restated because the framework
+ *  keeps it private and the follow below has to put the light back at the
+ *  same distance it was built at (inside the 250 m shadow far plane). */
+const SUN_DISTANCE = 112
+const ORIGIN = new THREE.Vector3()
+const UP = new THREE.Vector3(0, 1, 0)
+
 /**
  * The Director publishes a 0…1 `intensity` on its replicated script state —
  * Booth's emotional-intensity estimator, rising with how many bodies are
@@ -204,6 +222,28 @@ function bootResolution(): number {
     }
   }
   return readSettingIndex(RESOLUTION_KEY, RESOLUTION_LABELS.length, RESOLUTION_DEFAULT_INDEX)
+}
+
+/**
+ * Which Grass row to boot on — `?grass=sparse` wins and is written through,
+ * the same way `?gfx` and `?res` do.
+ *
+ * The URL form is the label, lower-cased, so what you type is what the menu
+ * shows. An unrecognised value is ignored rather than rounded: a field that
+ * quietly came up at a density nobody asked for is exactly the thing that
+ * makes a look impossible to compare against itself.
+ */
+function bootGrass(): number {
+  const url = new URLSearchParams(location.search).get(GRASS_PARAM)
+  if (url !== null) {
+    const i = GRASS_LABELS.findIndex((l) => l.toLowerCase() === url.toLowerCase())
+    if (i >= 0) {
+      writeSetting(GRASS_KEY, String(i))
+      console.log(`[schizo] grass: ${GRASS_LABELS[i]} (?${GRASS_PARAM})`)
+      return i
+    }
+  }
+  return readSettingIndex(GRASS_KEY, GRASS_LABELS.length, GRASS_DEFAULT_INDEX)
 }
 
 /** Which mood to boot in — `?mood=bloodmoon` wins and is written through,
@@ -326,6 +366,25 @@ export function environment(view: View): Environment {
   // by the hemisphere derivation below.
   const sunPos = new THREE.Vector3()
   const hemiMix = new THREE.Color()
+  /** Scratch for the shade tint's normalisation, and the colour it falls back
+   *  to when the fill is black (`blackout` at its darkest stop). */
+  const shadeTint = new THREE.Color()
+  const WHITE = new THREE.Color(1, 1, 1)
+  /**
+   * THE AIR'S OWN COLOUR (ADR 0100), and the reason it is a uniform of ours
+   * rather than the sky's.
+   *
+   * The framework couples them — `resolveSky` sets `fogColor = horizon` — and
+   * that coupling is right most of the time, which is why the mist has always
+   * been handed `env.sky.uniforms.horizon` straight. But it makes a hot
+   * horizon over cool haze unauthorable, and that is the most characteristic
+   * image in landscape painting. So the fog reads THIS instead, driven from
+   * `Look.fogTint`/`fogMix` each frame: at mix 0 it is the horizon exactly and
+   * nothing has changed, and a look that wants blue in its valleys under a
+   * gold sky can say so.
+   */
+  const fogColor = uniform(new THREE.Color())
+  const fogMixC = new THREE.Color()
   /** Scratch for the god rays' screen-space sun probe — see `aimGodRays`. */
   const sunNdc = new THREE.Vector3()
   const camFwd = new THREE.Vector3()
@@ -399,6 +458,22 @@ export function environment(view: View): Environment {
   // instance COUNT. So switching graphics never reallocates and never
   // recompiles a shader (ADR 0016).
   const dust = makeDust(view)
+  // The ground (ADR 0094): built once, bound to the world's heightfield on
+  // the first frame it exists.
+  const terrain = makeTerrainView(view)
+  // …the field the bodies press into, and the grass on it, planted on the
+  // terrain's height texture and reading that field.
+  const press = makePressField(view)
+  // ONE cone for both fields (`lattice.view.ts`): four corner rays and an
+  // `acos` a frame, and two fields computing it separately could disagree by
+  // a frame and cull each other's edges differently.
+  const cull = makeCull()
+  const grass = makeGrass(view, terrain, press, cull)
+  // …and what moves in it (ADR 0101).
+  const bugs = makeBugs(view, terrain, press, cull)
+  // …and the flies that follow the dead about (ADR 0101). Not on the lattice:
+  // everything there is anchored to the ground and a body walks.
+  const carrion = makeCarrion(view)
 
   // NO GRID. The stock environment lays a 512 m GridHelper over the ground —
   // a dev convenience, and it reads as exactly that: hairlines stretching to
@@ -440,6 +515,17 @@ export function environment(view: View): Environment {
   const applyResolution = (): void => {
     const q = resolveQuality(current ?? QUALITY_DEFAULT)
     view.renderer.setPixelRatio(bufferScale(q.pixelRatio, window.devicePixelRatio, RESOLUTION_SCALES[resolution] ?? 1))
+  }
+  /** The Grass row's pick, held for the same reason `resolution` is: the field
+   *  has two owners (the preset and the row) and both have to ask the same
+   *  question. Like resolution, this rebuilds nothing — the compute reads two
+   *  uniforms and the next frame is denser or thinner. */
+  let grassRow = bootGrass()
+  const applyGrass = (): void => {
+    const q = resolveQuality(current ?? QUALITY_DEFAULT)
+    grass.setTier(q, grassRow)
+    bugs.setTier(q, grassRow)
+    carrion.setTier(q, grassRow)
   }
   /**
    * WHERE THE PICTURE RESTS, and the one struct with two owners (`PostRest`).
@@ -542,6 +628,7 @@ export function environment(view: View): Environment {
     rest.grain = tierGrain
     focusing = q.dof
     dust.setTier(q)
+    applyGrass()
     post.aberration.value = rest.aberration
     post.grain.value = rest.grain
     // ALL THREE ARE LIVE UNIFORMS, and the first one used not to be.
@@ -556,7 +643,7 @@ export function environment(view: View): Environment {
       q,
       post,
       {
-        fogColor: env.sky.uniforms.horizon,
+        fogColor,
         sunDir: env.sky.uniforms.sunDir,
         sunColor: env.sky.uniforms.sunColor,
       },
@@ -689,6 +776,12 @@ export function environment(view: View): Environment {
     // derived fill gives them a shade side that is just a darker lit side. See
     // `Look.fillTint`.
     if (l.fillMix > 0) env.hemi.color.lerp(hemiMix.setHex(l.fillTint), l.fillMix)
+    // The air, on the same pattern one line up: the horizon unless the look
+    // says otherwise (`Look.fogTint`). `mistGlow` still burns it toward the
+    // luminary on top of this, so a cool base and a gold sunward side are the
+    // same statement rather than competing ones.
+    fogColor.value.setHex(l.horizon)
+    if (l.fogMix > 0) fogColor.value.lerp(fogMixC.setHex(l.fogTint), l.fogMix)
     env.hemi.groundColor.setHex(l.ground)
 
     // --- the linear fog band. Only the OFF tier draws it; every other tier
@@ -740,10 +833,35 @@ export function environment(view: View): Environment {
     froxels.mistHeight.value = l.mistHeight
     froxels.mistAerial.value = l.mistAerial
     froxels.setKey(l.light, l.keyI * l.godRays)
-    froxels.setHorizon(l.horizon)
+    // …and the froxel volume fogs with the same air, or the two halves of the
+    // fog disagree about what colour it is.
+    froxels.setHorizon(fogColor.value.getHex())
     dust.setTint(l.dustDim, l.dustLit)
     dust.setDensity(l.dustDensity)
     dust.setWind(l.windSpeed)
+    dust.setFall(l.fall)
+    grass.setWind(l.windSpeed)
+    // The ground and the grass share the look's handles: the sun's direction
+    // (`sunPos` holds this frame's), how clouded the sky is, whether it is
+    // day (the key above the horizon), and the one wind phase.
+    terrain.look.sunDir.value.copy(sunPos)
+    terrain.look.cloudCover.value = l.cloudCover
+    // Day: the luminary above the horizon, and a moon counts for a third —
+    // cloud shadows by moonlight exist, faintly.
+    terrain.look.day.value = Math.min(1, Math.max(0, sunPos.y * 4)) * (l.sunDisc > 0.5 ? 1 : 0.35)
+    terrain.look.windPhase.value = windPhase
+    // How dark it is, for the insects — see `LookUniforms.night`.
+    terrain.look.night.value = l.stars
+    // The key's own colour, for the grass's sheen and back-scatter (ADR 0098):
+    // both are the LIGHT rather than the surface, and both used to be
+    // constants that argued with every mood but the default one.
+    terrain.look.keyColor.value.setHex(l.light)
+    // …and the shade's HUE at unit value — `env.hemi.color` is the fill after
+    // the mood's own tint (set a dozen lines above), normalised here because
+    // the canopy term wants the colour of the shade and not its brightness.
+    shadeTint.copy(env.hemi.color)
+    const peak = Math.max(shadeTint.r, shadeTint.g, shadeTint.b)
+    terrain.look.shadeTint.value.copy(peak > 1e-3 ? shadeTint.multiplyScalar(1 / peak) : WHITE)
     // …and the one wind all three of them drift on.
     post.windPhase.value = windPhase
     volumetrics.windPhase.value = windPhase
@@ -825,6 +943,33 @@ export function environment(view: View): Environment {
       onSelect: (i) => {
         resolution = i
         applyResolution()
+      },
+    },
+    {
+      /**
+       * GRASS — how much meadow, and how far out (ADR 0098).
+       *
+       * The second row that is orthogonal to the preset ladder, and here for
+       * the same reason Resolution is: it is a knob you want to move ALONE,
+       * against a fixed tier. It multiplies whatever the preset already said,
+       * so `off` stays no field at all and the row says how much of what is
+       * left you want.
+       *
+       * FREE TO CHANGE, like Resolution and unlike Graphics: the field is
+       * decided by a compute reading two uniforms, so a pick lands on the next
+       * frame with nothing rebuilt and no shader recompiled. It is therefore
+       * the row to sweep while looking at the meadow — and the one to reach
+       * for first on a machine that cannot hold its preset outdoors, because
+       * `Sparse` pulls the rings in rather than thinning the near field, which
+       * is where a thin field looks worst.
+       */
+      key: GRASS_KEY,
+      label: 'Grass',
+      options: [...GRASS_LABELS],
+      initial: GRASS_DEFAULT_INDEX,
+      onSelect: (i) => {
+        grassRow = i
+        applyGrass()
       },
     },
     {
@@ -1037,6 +1182,47 @@ export function environment(view: View): Environment {
     )
   }
 
+  /**
+   * THE SHADOW BOX FOLLOWS THE CAMERA (ADR 0094).
+   *
+   * `defaultLights` centres the ±45 m box on the origin, which was the whole
+   * map; on a 512 m terrain it is a lit square in a world of unshadowed hills.
+   * So the box's centre rides `SHADOW_LEAD` metres ahead of the camera — more
+   * of it in front, where the picture is — and the light moves with it along
+   * the mood's own direction, so `setSunDir` stays the one-direction coupling.
+   *
+   * SNAPPED TO THE SHADOW TEXEL in light space: a box that slides freely
+   * re-samples every edge each frame and the shadows crawl as you walk. The
+   * focus is taken into the light's view, rounded to whole texels there, and
+   * brought back — the standard fix, and the reason the two matrices below are
+   * scratch rather than a `lookAt` on the light itself.
+   */
+  const SHADOW_LEAD = 18
+  const focus = new THREE.Vector3()
+  const lightView = new THREE.Matrix4()
+  const lightWorld = new THREE.Matrix4()
+  const followShadow = (): void => {
+    const sun = env.sun
+    if (!sun.castShadow) return
+    const cam = view.camera
+    focus.set(0, 0, -1).applyQuaternion(cam.quaternion)
+    focus.y = 0
+    if (focus.lengthSq() > 1e-6) focus.normalize()
+    focus.multiplyScalar(SHADOW_LEAD).add(cam.position)
+    // `sunPos` still holds this frame's unit direction toward the luminary.
+    lightView.lookAt(sunPos, ORIGIN, UP).invert()
+    focus.applyMatrix4(lightView)
+    const box = sun.shadow.camera.right - sun.shadow.camera.left
+    const texel = box / sun.shadow.mapSize.x
+    focus.x = Math.round(focus.x / texel) * texel
+    focus.y = Math.round(focus.y / texel) * texel
+    lightWorld.copy(lightView).invert()
+    focus.applyMatrix4(lightWorld)
+    sun.target.position.copy(focus)
+    sun.target.updateMatrixWorld()
+    sun.position.copy(focus).addScaledVector(sunPos, SUN_DISTANCE)
+  }
+
   const update = (f: EnvFrame): void => {
     // ONE lookup for the frame, shared by both readers. Finding the Director
     // is a Map hit once its id is cached, but a world without one (a sandbox)
@@ -1079,6 +1265,14 @@ export function environment(view: View): Environment {
     // this frame's. A no-op on tiers whose graph carries no froxel node.
     froxels.update(view, f.dt)
     dust.update(view, f.dt)
+    terrain.update(f.world)
+    press.update(view, f.world, f.dt)
+    // The cone once, then the two fields that cull to it.
+    cull.drive(view.camera)
+    grass.update(f.dt)
+    bugs.update(f.dt)
+    carrion.update(view, f.world, f.dt)
+    followShadow()
     soundscape.update(f)
 
     drive = reactTo(

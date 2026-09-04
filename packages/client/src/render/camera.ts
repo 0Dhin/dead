@@ -72,7 +72,7 @@ export class OrbitCamera {
    * yaw and parallax, which is why it must reach zero at range — and the
    * height offset is pure composition. So a mode with no crosshair to keep
    * clear wants the lateral gone and the composition kept, and this scales
-   * only the lateral (ADR 0095). Driving is that mode: the `vehicle` context
+   * only the lateral (ADR 0104). Driving is that mode: the `vehicle` context
    * binds no trigger, and a 0.89 m shoulder shift on a 2 m-wide truck reads as
    * the vehicle sitting off to one side at an angle, because it is.
    */

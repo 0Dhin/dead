@@ -1,5 +1,8 @@
 import type { SpawnSubmitter } from '@schizo/engine'
 import { LAYOUT, closedShells, rotOf } from './layout'
+import { TERRAIN } from './terrain'
+import { SCATTER, scatterPlacements } from './scatter'
+import { terrainHeightAt, type TerrainRecipe } from '../terrain/kit'
 import { seedMode, type ModeId } from '../modes/kit'
 
 /**
@@ -17,6 +20,21 @@ import { seedMode, type ModeId } from '../modes/kit'
  * its own hand-typed copy. That file's header carries the reasoning and the
  * two rules a reader must not break.
  */
+/** m inside the ridgeline's outer edge that the population may reach. One
+ *  pack's width and change: a body on the very crest stands half on the
+ *  plateau behind it, which reads as a body standing on nothing. */
+const RIM_MARGIN = 12
+
+/**
+ * How far from the origin a mode may place bodies on a given ground.
+ *
+ * A function, and exported, for the reason `sandbox.ts`'s own exports carry:
+ * the studio's world tool draws this field, and a tool that re-derived "the
+ * ridgeline, less a margin" by hand would go on drawing the old rule the first
+ * time this one moved. One definition, or the picture lies.
+ */
+export const populatedReach = (t: TerrainRecipe): number => t.rim.r1 - RIM_MARGIN
+
 export function bootstrap(
   s: SpawnSubmitter,
   opts?: { mode?: ModeId; horde?: number },
@@ -28,6 +46,14 @@ export function bootstrap(
   // def is placed once, which is the map's rule now. `layout.ts` says what
   // brings the ordering constraint back.)
   for (const p of LAYOUT) s.spawn(p.def, p.pos, rotOf(p), 0, p.params)
+
+  // THE SCATTER — trees and rocks over the field, generated from a seed after
+  // the table and before the population (ADR 0094). After the table so the
+  // studio's entry↔entity mapping holds (`stage.ts` records the first
+  // `LAYOUT.length` spawns as the map); before the population so the flow
+  // raster has every trunk in it by the time a body asks the way.
+  const shells = closedShells()
+  for (const p of scatterPlacements(SCATTER, TERRAIN, shells)) s.spawn(p.def, p.pos, rotOf(p), 0, p.params)
 
   // THE POPULATION, and the one line that varies between modes. Survival
   // spawns the Director and lets waves own the count; sandbox places a fixed
@@ -41,5 +67,15 @@ export function bootstrap(
   // appear, both used to carry their own hand-typed copy of the answer, and
   // neither may import the other's folder (P1) — so the world, which is the
   // only thing that can see all of them, is what tells them.
-  seedMode(s, opts?.mode, opts?.horde, closedShells())
+  //
+  // The ground's height travels the same way (ADR 0094): a mode places bodies
+  // by (x, z) and must stand them ON the terrain, and `terrainHeightAt` is the
+  // sampled triangle the collider is — the world knows the recipe, the mode
+  // is handed the answer.
+  // …and so does how far the world GOES (ADR 0102). Sandbox spreads a fixed
+  // field over the whole bowl and has to know where it ends; survival ignores
+  // it. `RIM_MARGIN` inside the ridgeline rather than the heightfield's own
+  // half-extent, because the ground past `rim.r1` is the flat outer plateau —
+  // it exists to be seen from below, not stood on.
+  seedMode(s, opts?.mode, opts?.horde, shells, (x, z) => terrainHeightAt(TERRAIN, x, z), populatedReach(TERRAIN))
 }

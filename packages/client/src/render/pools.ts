@@ -15,6 +15,9 @@ const geomKey = (g: PrimGeom): string => {
     case 'cylinder': return 'cyl'
     case 'cone': return 'cone'
     case 'capsule': return `cap:${g.r}:${g.hh}`
+    // Never pooled: `add` returns before asking. The terrain is drawn by the
+    // world's own view (ADR 0094), the way a GLB skin replaces a prim.
+    case 'heightfield': return 'heightfield'
   }
 }
 
@@ -34,6 +37,7 @@ const makeGeometry = (g: PrimGeom): THREE.BufferGeometry => {
     case 'cylinder': return new THREE.CylinderGeometry(0.5, 0.5, 1, 24)
     case 'cone': return new THREE.ConeGeometry(0.5, 1, 24)
     case 'capsule': return new THREE.CapsuleGeometry(g.r, g.hh * 2, 6, 16)
+    case 'heightfield': throw new Error('a heightfield is not a pooled prim')
   }
 }
 
@@ -83,6 +87,7 @@ const scaleFor = (g: PrimGeom, out: THREE.Vector3): void => {
     case 'cylinder': out.set(g.r * 2, g.hh * 2, g.r * 2); break
     case 'cone': out.set(g.r * 2, g.hh * 2, g.r * 2); break
     case 'capsule': out.set(1, 1, 1); break
+    case 'heightfield': out.set(1, 1, 1); break
   }
 }
 
@@ -179,6 +184,7 @@ export class PrimPools {
   unhide(bodyId: number): void {
     if (!this.hiddenBodies.delete(bodyId)) return
     this.hiddenWritten.delete(bodyId)
+    this.restore.add(bodyId)
     const loc = this.slotOf.get(bodyId)
     if (loc) {
       loc.pool.hidden--
@@ -253,6 +259,7 @@ export class PrimPools {
   }
 
   add(rec: BodyRec, custom?: CustomPoolMaterial): void {
+    if (rec.geom.kind === 'heightfield') return // drawn by the world's terrain view, not a pool
     const { pool, slot } = this.acquireSlot(rec.geom, rec.id, rec.color, custom)
     if (this.hiddenBodies.has(rec.id)) pool.hidden++
     this.writeMatrix(pool, slot, rec, 1)
@@ -267,6 +274,7 @@ export class PrimPools {
     this.rotOverrides.delete(id) // recycled ids must not inherit a spin
     this.scaleOverrides.delete(id) // …nor a squash
     this.hiddenWritten.delete(id)
+    this.restore.delete(id)
     const loc = this.slotOf.get(id)
     if (!loc) return
     if (this.hiddenBodies.has(id)) loc.pool.hidden--
@@ -407,10 +415,22 @@ export class PrimPools {
     if (loc.pool.mesh.instanceColor) loc.pool.mesh.instanceColor.needsUpdate = true
   }
 
+  /** Fixed bodies whose hide was lifted and whose real pose must be written
+   *  once more — the one write a fixed body ever needs after its first. */
+  private readonly restore = new Set<number>()
+
   /** Write interpolated transforms (+decaying error offsets) for dynamic bodies. */
   frame(alpha: number, bodies: Iterable<BodyRec>, dt = 0): void {
     for (const rec of bodies) {
-      if (rec.fixed) continue
+      // A fixed body never moves, so its matrix is written at `add` and
+      // skipped here — EXCEPT for the two writes hiding needs: the zero-scale
+      // write when a skin replaces it (a grown tree over a `tree` def's
+      // prims), and the real pose again when the skin goes. Skipping those
+      // left every fixed prim standing inside the model that replaced it.
+      if (rec.fixed) {
+        const pendingHide = this.hiddenBodies.has(rec.id) && !this.hiddenWritten.has(rec.id)
+        if (!pendingHide && !this.restore.delete(rec.id)) continue
+      }
       const loc = this.slotOf.get(rec.id)
       if (!loc) continue
       if (dt > 0) this.decayError(rec, dt)

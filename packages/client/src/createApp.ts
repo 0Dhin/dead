@@ -1507,7 +1507,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       aiming: pawnAiming,
       roll,
       // Centred while driving: the shoulder shift keeps a pawn off the
-      // crosshair, and a vehicle has neither (ADR 0095).
+      // crosshair, and a vehicle has neither (ADR 0104).
       shoulder: drivingId === null ? 1 : 0,
       fovAdd: juiceOut.fovAdd,
       collide,
@@ -1637,6 +1637,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         fresh +
         helpText({
           driving: drivingId !== null && !bodyDoubleRide(), // a ragdoll ride is not driving
+          drivingDef: drivingId !== null ? (world.entities.get(drivingId)?.defName ?? null) : null,
           hitched: hitchJointId !== null,
           hanging: pawnHanging,
           wielding: pawnWielding,

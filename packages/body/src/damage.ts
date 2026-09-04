@@ -89,6 +89,28 @@ export const pawnTakeHit = (ctx: Ctx, hitIn: HitEvent): void => {
     body.applyImpulseAt(vScale(hit.dir, hit.impulse), hit.point)
   }
 
+  // THROWN OUT OF THE CHAIR. A seat that declares `ejectImpulse` has no
+  // seatbelt (`SeatDef.ejectImpulse`), and a shove-class hit that clears it
+  // dumps the rider on the ground: the doll crashes, which un-seats it on the
+  // same edge (dollCrash), and the vehicle rolls on without them.
+  //
+  // The seat says how much it takes, not this file and not the attacker — a
+  // truck driver is behind a door and a wheelchair's rider is out in the
+  // open, and only the def that drew them knows which. Omit the field and
+  // nothing changes: every seat in the game before this one keeps its rider
+  // through anything short of death.
+  //
+  // `jolt` is the hit's own Δv on the body (impulse ÷ mass), the same units
+  // the vehicle-crash caller passes, so the tumble gets its LEG SWEEP: the
+  // legs leave first and the body pivots, which is what being knocked out of
+  // a chair looks like from outside. A BLOCKED hit does not eject — that is
+  // part of what the block bought.
+  const riding = ctx.ownerSeat()
+  if (!blocked && riding !== null && riding.eject !== null && hit.impulse >= riding.eject) {
+    const m = body.mass()
+    dollCrash(ctx, st, { jolt: m > 0 ? vScale(hit.dir, hit.impulse / m) : [0, 0, 0] })
+  }
+
   // Death, on the 0-crossing edge only: the pawn's OWN doll becomes
   // the corpse (schizo ADR 0027 — no swap, no ops): tone drains, the near hand
   // clutches the wound (`zone` doubles as it — same vocabulary, zero new

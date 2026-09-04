@@ -90,6 +90,111 @@ export const dCos = (x: number): number => {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Deterministic noise — the terrain's substrate (ADR 0094). Integer hashing
+// (imul / xor / shift) and polynomial smoothing only, so a heightfield built
+// from a seed is bit-identical on the hub and on every client without ever
+// crossing the wire. No `Math.sin`, no permutation table to disagree about.
+// ---------------------------------------------------------------------------
+
+/** Lattice hash in [0, 1): (ix, iy, seed) → the same value on every engine.
+ *  Three multiply-xorshift rounds (murmur3's finalizer) over three keys. */
+export const dHash2 = (ix: number, iy: number, seed: number): number => {
+  let h = Math.imul(ix | 0, 0x27d4eb2d) ^ Math.imul(iy | 0, 0x165667b1) ^ Math.imul(seed | 0, 0x9e3779b1)
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b)
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+
+/** Perlin's quintic fade — C2 at the lattice, so a slope field derived from
+ *  the noise (terrain normals) has no creases along cell edges. */
+const fade5 = (t: number): number => t * t * t * (t * (t * 6 - 15) + 10)
+
+/** 1/√2, written out: the diagonal gradients are unit length so the eight
+ *  directions weigh the same and the field is isotropic. */
+const R2 = 0.7071067811865476
+const GRAD_X = [1, -1, 0, 0, R2, -R2, R2, -R2]
+const GRAD_Y = [0, 0, 1, -1, R2, R2, -R2, -R2]
+
+const gradDot = (ix: number, iy: number, seed: number, dx: number, dy: number): number => {
+  const k = (dHash2(ix, iy, seed) * 8) | 0
+  return GRAD_X[k]! * dx + GRAD_Y[k]! * dy
+}
+
+/**
+ * 2D gradient noise on the unit lattice, in about [−1, 1] (scaled by √2 so a
+ * single octave fills the range; classic Perlin peaks at ±0.707). Zero at every
+ * lattice point, which is the property that makes fbm sums well-behaved.
+ */
+export const dNoise2 = (x: number, y: number, seed: number): number => {
+  const x0 = Math.floor(x)
+  const y0 = Math.floor(y)
+  const fx = x - x0
+  const fy = y - y0
+  const u = fade5(fx)
+  const v = fade5(fy)
+  const n00 = gradDot(x0, y0, seed, fx, fy)
+  const n10 = gradDot(x0 + 1, y0, seed, fx - 1, fy)
+  const n01 = gradDot(x0, y0 + 1, seed, fx, fy - 1)
+  const n11 = gradDot(x0 + 1, y0 + 1, seed, fx - 1, fy - 1)
+  const nx0 = n00 + (n10 - n00) * u
+  const nx1 = n01 + (n11 - n01) * u
+  return (nx0 + (nx1 - nx0) * v) * 1.4142135623730951
+}
+
+/**
+ * Fractal Brownian motion over `dNoise2`: `octaves` layers, each `lacunarity`×
+ * finer and `gain`× fainter, normalised so the sum stays in about [−1, 1]
+ * whatever the octave count. Each octave takes its own seed so the layers do
+ * not share lattice zeros (which would print the base grid through the sum).
+ */
+export const dFbm2 = (
+  x: number,
+  y: number,
+  seed: number,
+  octaves: number,
+  lacunarity = 2,
+  gain = 0.5,
+): number => {
+  let sum = 0
+  let amp = 1
+  let freq = 1
+  let norm = 0
+  for (let o = 0; o < octaves; o++) {
+    sum += amp * dNoise2(x * freq, y * freq, seed + o * 1013)
+    norm += amp
+    amp *= gain
+    freq *= lacunarity
+  }
+  return sum / norm
+}
+
+/**
+ * Ridged fbm — `1 − |noise|` per octave, squared to sharpen the crests — in
+ * [0, 1]. Mountains: the ridges read as ridgelines rather than as soft hills.
+ */
+export const dRidged2 = (
+  x: number,
+  y: number,
+  seed: number,
+  octaves: number,
+  lacunarity = 2,
+  gain = 0.5,
+): number => {
+  let sum = 0
+  let amp = 1
+  let freq = 1
+  let norm = 0
+  for (let o = 0; o < octaves; o++) {
+    const r = 1 - Math.abs(dNoise2(x * freq, y * freq, seed + o * 1013))
+    sum += amp * r * r
+    norm += amp
+    amp *= gain
+    freq *= lacunarity
+  }
+  return sum / norm
+}
+
 export const qMul = (a: Q4, b: Q4): Q4 => [
   a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
   a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],

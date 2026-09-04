@@ -386,6 +386,72 @@ describe('every field reaches the world', () => {
   })
 })
 
+describe('weather does not care what time it is', () => {
+  /** Every stop `ashfall` reaches, since it is a variant over the whole day. */
+  const ashStops = () => MOODS.ashfall.stops.map((st) => st.look)
+
+  it('keeps an ashstorm as thick at noon as at midnight', () => {
+    // The failure this replaced: `ashen` never touched `mistDensity` and
+    // multiplied `mistAerial` by 1.3, so it inherited the hour's own air. At
+    // noon that meant 0.0055 / 0.0024 × 1.3 — you could see 361 m through an
+    // ashstorm, against 150 m on a clear night. The clearest weather in the
+    // game was the one named after falling ash.
+    const far = ashStops().map(fogFarFor)
+    for (const d of far) expect(d).toBeLessThan(200)
+    // …and it is the same air at every hour, which is the actual claim.
+    expect(Math.max(...far) - Math.min(...far)).toBeLessThan(1)
+  })
+
+  it('never lets an ashstorm see further than an ordinary night', () => {
+    const night = fogFarFor(SHIPPED_NIGHT)
+    for (const l of ashStops()) expect(fogFarFor(l)).toBeLessThanOrEqual(night)
+  })
+
+  it('gives the overcast dome a gradient, because a flat one reads as a lid', () => {
+    // `sky.view.ts`'s own header: "a featureless gradient overhead reads as a
+    // ceiling, not a sky". The first ash dragged zenith, sky and horizon all
+    // toward one ASH and measured 0.99× from top to bottom — it had rebuilt
+    // exactly the failure that file exists to fix. An overcast INVERTS the
+    // clear sky's ramp: brightest at the horizon, darkest overhead.
+    const lum = (c: number): number =>
+      (0.299 * ((c >> 16) & 0xff) + 0.587 * ((c >> 8) & 0xff) + 0.114 * (c & 0xff)) / 255
+    for (const l of ashStops()) {
+      expect(lum(l.horizon) / Math.max(lum(l.zenith), 1e-4), 'horizon over zenith').toBeGreaterThan(1.5)
+    }
+  })
+
+  it('actually makes the ash fall', () => {
+    // The mood is named for it and nothing in the world moved downward until
+    // ADR 0100 — `ashen`'s own comment claimed the doubled dust was "what is
+    // falling" while the mote field drifted sideways with an upward bias.
+    for (const l of ashStops()) expect(l.fall).toBeGreaterThan(0)
+    // …and nothing else falls, because nothing else is weather yet.
+    expect(MOODS.deadlight.stops.every((st) => st.look.fall === 0)).toBe(true)
+  })
+})
+
+describe('the air may disagree with the sky', () => {
+  it('leaves the coupling alone wherever a look has no opinion', () => {
+    // `fogMix: 0` has to mean "the horizon, exactly" or every look that never
+    // mentions the air quietly changes colour.
+    expect(blankLook().fogMix).toBe(0)
+  })
+
+  it('gives the warm hours a cool shade and a cool haze', () => {
+    // The image golden hour is famous for, and the one the mood was not
+    // getting: the derived fill comes off a gold horizon, so the light was
+    // warm and the shadows were warm and the picture was one temperature.
+    const blue = (c: number): number => (c & 0xff) - ((c >> 16) & 0xff)
+    for (const id of ['goldenhour'] as const) {
+      const l = MOODS[id].stops[0]!.look
+      expect(l.fillMix, `${id} states a shade colour`).toBeGreaterThan(0.2)
+      expect(blue(l.fillTint), `${id}'s shade is cooler than its key`).toBeGreaterThan(blue(l.light))
+      expect(l.fogMix, `${id} states an air colour`).toBeGreaterThan(0.2)
+      expect(blue(l.fogTint), `${id}'s air is cooler than its horizon`).toBeGreaterThan(blue(l.horizon))
+    }
+  })
+})
+
 describe('the base, and what inherits from it', () => {
   it('is the shipped night, in every module that also holds a copy', () => {
     // The same load-bearing argument as `SHIPPED_NIGHT` above, extended to the
