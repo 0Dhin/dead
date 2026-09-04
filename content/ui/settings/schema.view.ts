@@ -20,10 +20,19 @@ import { isHandheld, readSettingIndex, writeSetting, type SettingSpec } from '@s
 // what a sibling may reach.
 import {
   DEFAULT_MODE,
+  HORDE_DEFAULT,
+  HORDE_KEY,
+  HORDE_OPTIONS,
+  HORDE_PARAM,
+  HORDE_SIZES,
+  MODE_HORDE,
   MODE_IDS,
   MODE_KEY,
   MODE_OPTIONS,
   MODE_PARAM,
+  hordeIndexOf,
+  hordeOf,
+  modeOf,
 } from '../../modes/kit.view'
 // The two key namespaces the graphics page is grouped by. Imported from the
 // pure content modules that own them (neither pulls in three) so the roots have
@@ -286,7 +295,37 @@ const restoreGroup = (action: SettingAction): Group => ({
  *  HUD uses for `document` (`hud.view.ts`'s focus read). No DOM, no match. */
 const inMatch = (): boolean => typeof location !== 'undefined' && currentCode() !== null
 
-const gameplayGroups: readonly Group[] = [
+/**
+ * Reload into a changed query string, keeping every other parameter.
+ *
+ * EVERY OTHER PARAMETER SURVIVES, and that is not politeness — it is the
+ * difference between a reload and a different session. Rebuilding this from
+ * `location.origin` dropped the whole query string, so picking a mode from
+ * inside a match threw the `?match=CODE` away and dropped the player into a
+ * solo world with no warning; a sweeper lost the `?horde` they were sweeping
+ * and the `?gfx` they were sweeping it at. Replace one key, keep the rest.
+ *
+ * Shared by the two rows below the moment there were two — the second copy is
+ * always the one that forgets a clause.
+ */
+const reloadWith = (key: string, value: string): void => {
+  const q = new URLSearchParams(location.search)
+  q.set(key, value)
+  location.assign(`${location.pathname}?${q.toString()}`)
+}
+
+/** The mode this tab remembers — what the horde row is shown or hidden by, and
+ *  read back out of storage each call for the reason the header gives. */
+const storedMode = (): (typeof MODE_IDS)[number] =>
+  modeOf(MODE_IDS[readSettingIndex(MODE_KEY, MODE_IDS.length, MODE_IDS.indexOf(DEFAULT_MODE))])
+
+/**
+ * A FUNCTION, not a constant, because one of its rows is conditional: the
+ * horde size is only offered by a mode that declares it (`MODE_HORDE`), and
+ * `buildSettings` is re-invoked several times a second from a thunk, so the
+ * row appears and disappears with the pick above it rather than with a reload.
+ */
+const gameplayGroups = (): readonly Group[] => [
   {
     label: 'Mode',
     controls: [
@@ -299,18 +338,41 @@ const gameplayGroups: readonly Group[] = [
         set: (i) => {
           const id = MODE_IDS[i] ?? DEFAULT_MODE
           writeSetting(MODE_KEY, String(i))
-          // EVERY OTHER PARAMETER SURVIVES, and that is not politeness — it is
-          // the difference between a reload and a different session. Rebuilding
-          // this from `location.origin` dropped the whole query string, so
-          // picking a mode from inside a match threw the `?match=CODE` away and
-          // dropped the player into a solo world with no warning; a sweeper lost
-          // the `?horde` they were sweeping and the `?gfx` they were sweeping it
-          // at. Replace one key, keep the rest.
-          const q = new URLSearchParams(location.search)
-          q.set(MODE_PARAM, id)
-          location.assign(`${location.pathname}?${q.toString()}`)
+          reloadWith(MODE_PARAM, id)
         },
       },
+      // THE HORDE SIZE, and only where it means what it says. Sandbox places
+      // exactly this many bodies over the whole map; survival reads the same
+      // number as a ceiling its early waves never reach, which is why the row
+      // is gated on a mode's own declaration rather than on its name.
+      //
+      // It reloads for the same reason the row above it does, and it is the
+      // same reason: a population is decided once, before `createApp` has
+      // built anything, and a world cannot be re-seeded under a player who is
+      // standing in it.
+      //
+      // NOT IN GRAPHICS, deliberately, and this is the note that says so.
+      // `content/world/quality.view.ts` opens by naming `?horde=N` as the
+      // thing a preset may not carry: a preset is render-only, and two clients
+      // on different presets running different SIM numbers is a desync that
+      // announces itself as a divergent world minutes later rather than as an
+      // error. A body count belongs beside the mode that spends it.
+      ...(MODE_HORDE[storedMode()]
+        ? [
+            {
+              kind: 'choice' as const,
+              id: HORDE_KEY,
+              label: 'Horde size',
+              options: HORDE_OPTIONS,
+              get: () =>
+                readSettingIndex(HORDE_KEY, HORDE_SIZES.length, hordeIndexOf(HORDE_DEFAULT)),
+              set: (i: number) => {
+                writeSetting(HORDE_KEY, String(i))
+                reloadWith(HORDE_PARAM, String(hordeOf(i)))
+              },
+            },
+          ]
+        : []),
     ],
   },
 ]
@@ -439,7 +501,7 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
       : {
           id: 'gameplay',
           label: 'Gameplay',
-          groups: gameplayGroups,
+          groups: gameplayGroups(),
         },
     {
       id: 'graphics',

@@ -49,6 +49,17 @@ crosses the 16.7 ms tick budget between 240 and 400 packed zombies
 > in this document has been re-taken since the break**; treat them as dated
 > until somebody sweeps again.
 >
+> **And the field changed again on 2026-09-03**
+> ([ADR 0102](decisions/0102-a-sandbox-is-a-map-not-a-ring.md)): it is no
+> longer a 58 m ring at the plaza but a density-scored scatter over the whole
+> 512 m bowl, so `?horde=N` now places N bodies across a MAP. The count
+> contract is unchanged and every live number below moved with it, because a
+> body far from you hibernates. Measured on the new field at HIGH, standing at
+> the plaza: sim 1.5 ms at 0, 7.7 at 100, 12.7 ×2 at 400 — the marginal body
+> costs 0.062 ms at 100 and 0.028 at 400. The phase gate below ("800 holds
+> 60 fps standing") is therefore asking an EASIER question than it was written
+> to ask; whoever re-takes it should say which field they took it in.
+>
 > **The other live dial is `?avatars=off`** (Settings → Graphics → Bodies),
 > which swaps every skinned mesh for the prim rig on the next frame — no
 > reload, so it is a true same-session A/B. A skinned mesh cannot be instanced,

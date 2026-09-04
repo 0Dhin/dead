@@ -9,8 +9,10 @@ import type { Shell } from '../world/layout'
  * the Director's wave queue, which is what keeps the round counter, the clear
  * condition and the census agreeing with each other.
  */
-// `groundAt` is the mode contract's fourth argument and unused here: survival
-// places no body itself — the Director asks `ctx.groundAt` per spawn.
+// `groundAt` and `reach` are the mode contract's last two arguments and are
+// both unused here: survival places no body itself — the Director asks
+// `ctx.groundAt` per spawn, and its bodies arrive in a band around a PLAYER,
+// so where the map ends is not a number this mode ever needs.
 export function seedSurvival(s: SpawnSubmitter, total: number, shells: readonly Shell[] = []): void {
   // `total` is the population CEILING here, not a quota — L4D's
   // `z_common_limit`. The wave's own quota decides how many spawn, so a big

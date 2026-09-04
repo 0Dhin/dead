@@ -398,7 +398,7 @@ const shellBtn = button('shells', (on) => { overlays.showShells = on }, {
   toggle: true,
   on: bool(boot, 'shells', true),
 })
-const seedBtn = button('seed rings', (on) => { overlays.showSeed = on }, {
+const seedBtn = button('seed field', (on) => { overlays.showSeed = on }, {
   title: 'Where a mode puts bodies',
   toggle: true,
   on: bool(boot, 'seed', false),

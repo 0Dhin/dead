@@ -318,6 +318,36 @@ list.
       (ADR 0098 reads them off the indirect buffers), and the millisecond
       those buy is the number still missing.
 
+## 2.8 — The sandbox ([ADR 0102](docs/decisions/0102-a-sandbox-is-a-map-not-a-ring.md))
+
+Rebuilt 2026-09-03 as a density-scored field over the whole bowl with all four
+zombies in it, a `bandRadius` that lets it reach, and a Settings → Gameplay
+horde row. Verified in the studio and on hardware; **not fought in.**
+
+- [ ] **Fight the elites.** Tanks and supers are in the world at the right
+      sizes, in the right places, and nobody has shot one in this mode — which
+      is half of why they were put in it. `ELITE_KEEP` at 60 m and the tank
+      pack's cap of three are both guesses until then.
+- [ ] **The rim, with a horde on it.** 82–89% of it passes the slope test and
+      the bodies stand on it, but the flow field, the get-up and whether a pack
+      on a 20 m slope reads as a horde or as a hillside of confused people are
+      all unmeasured. It is the first thing placing bodies out there will find.
+- [ ] **Re-take the graphics-preset sweep.** `content/world/quality.view.ts`
+      orders its whole table on costs measured at 200 bodies in the RING, and
+      the field is not a ring any more. Its own ⚠ has said "re-take this"
+      since the field was deleted; it now has a second reason.
+- [ ] **Does the count still read as the count?** A map-wide 400 is a thinner
+      crowd near you than a ringed 400 was. Whether `?horde=400` still *feels*
+      like four hundred, and where the rungs should sit, is a hand question.
+- [ ] **Restock, or not.** Clear the map and it stays clear until a reload.
+      Correct for an instrument, arguable for "complete" — and a top-up loop
+      would be a second population authority, which is the thing ADR 0042
+      exists to prevent. If it is wanted, it is an action on the Gameplay page
+      that re-seeds, not a director.
+- [ ] **A census readout.** Sandbox has no HUD line saying what is out there;
+      `MODE_UI` is the seam and "how many of each, how many awake" is the
+      number a sweep actually wants beside the fps counter.
+
 ## 3 — The game
 
 - [ ] **The arc: waves drive the CLOCK.** Stage two, deliberately deferred.

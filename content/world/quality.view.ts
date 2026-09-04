@@ -23,12 +23,18 @@
  * (sim 6.4 / rig 2.1 / GPU 4.0 ms): the GPU has room and the CPU does not,
  * which is why every lever here is a GPU lever.
  *
- * ⚠ **Re-take that sweep before trusting the ordering.** It was measured with
- * a static field that `ffcd6ea` deleted, and for a while afterwards there was
- * no way to reproduce it at all — `?horde=200` had quietly become a Director
- * ceiling that early waves never reach. The instrument is back as a game mode
- * (ADR 0042); the command is now `?mode=sandbox&horde=200`, with ` for the
- * fps / draws / gpu readout. The numbers above have not been re-taken since.
+ * ⚠ **Re-take that sweep before trusting the ordering**, and there are now TWO
+ * reasons. It was measured with a static field that `ffcd6ea` deleted, and for
+ * a while afterwards there was no way to reproduce it at all — `?horde=200`
+ * had quietly become a Director ceiling that early waves never reach. The
+ * instrument is back as a game mode (ADR 0042); the command is now
+ * `?mode=sandbox&horde=200`, with ` for the fps / draws / gpu readout.
+ *
+ * The second reason is that the field is no longer the one those numbers were
+ * taken in. ADR 0102 spread it over the whole bowl, and a body far from you
+ * hibernates — so 200 over 15 ha is a different frame from 200 in a 58 m ring,
+ * and it is the cheaper one. The numbers above have not been re-taken since
+ * either change.
  */
 
 /**

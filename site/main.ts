@@ -10,7 +10,20 @@ import { normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/eng
 import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
 import { bootstrap, camera, defs, hud, hudExtra, setHudPolicy, views } from './manifest.client'
 import { createAccountClient } from './account/client'
-import { DEFAULT_MODE, MODE_IDS, MODE_KEY, MODE_PARAM, isModeId, modeOf } from '../content/modes/kit'
+import {
+  DEFAULT_MODE,
+  HORDE_DEFAULT,
+  HORDE_KEY,
+  HORDE_PARAM,
+  HORDE_SIZES,
+  MODE_IDS,
+  MODE_KEY,
+  MODE_PARAM,
+  hordeIndexOf,
+  hordeOf,
+  isModeId,
+  modeOf,
+} from '../content/modes/kit'
 import { MODE_UI } from '../content/modes/kit.view'
 import { CONTENT, MULTIPLAYER, NET } from './config'
 import { installMobileDisplay } from './display'
@@ -252,14 +265,15 @@ if (heightParam !== null && isHeightBand(heightParam) && !spawnParams) {
   console.log(`[schizo] pawn height: ${heightParam}`, JSON.stringify(normalizeMorph(morph)))
 }
 
-// --- Dev toggle: the population size. WHAT IT MEANS DEPENDS ON THE MODE, and
-// that is not a wart — it is the honest reading of each (ADR 0042):
+// --- THE POPULATION SIZE. WHAT IT MEANS DEPENDS ON THE MODE, and that is not
+// a wart — it is the honest reading of each (ADR 0042):
 //
-//   ?mode=sandbox&horde=800 → 800 bodies PLACED. The field's radius grows as
-//                             √n (content/modes/sandbox.ts), so this changes
-//                             how MANY there are without also changing how
-//                             PACKED they are — which is what makes a sweep a
-//                             measurement. This is the fps sweep.
+//   ?mode=sandbox&horde=800 → 800 bodies PLACED, over the whole map, scored by
+//                             the world's own density field
+//                             (content/modes/sandbox.ts). This is the fps
+//                             sweep. ⚠ The map is fixed, so a bigger horde is
+//                             a DENSER one — read a sweep as "this many bodies
+//                             over this map" and not as per-body cost.
 //   ?horde=400              → in survival, the Director's population CEILING,
 //                             L4D's `z_common_limit`. The wave quota decides
 //                             how many actually spawn, so a big number here
@@ -268,19 +282,31 @@ if (heightParam !== null && isHeightBand(heightParam) && !spawnParams) {
 //
 // Open the debug sidebar with ` to read fps / draws / gpu ms while you sweep.
 //
+// TWO SOURCES, URL FIRST, exactly as `?mode` above has two — Settings →
+// Gameplay → Horde size writes a rung and reloads with it, so a fresh tab with
+// a bare URL plays what was remembered. A `?horde` that is NOT one of the
+// rungs is a deliberate sweep and leaves the setting alone: the menu goes on
+// showing what was picked while the tab runs what was typed, which is the same
+// bargain `?morph` strikes with the height band.
+//
 // SOLO ONLY, and refused rather than half-applied in a match: the hub seeds
 // the world there and the client never runs `bootstrap` at all, so honouring
 // this would silently mean one number in the tab and another in the world.
 let worldBootstrap: typeof bootstrap = (s) => bootstrap(s, { mode })
-const hordeParam = q.has('horde') ? Number(q.get('horde')) : NaN
-if (Number.isFinite(hordeParam) && hordeParam >= 0) {
-  if (net === 'match') {
-    console.warn('[schizo] ?horde is solo-only — the hub seeds a match. Ignored.')
-  } else {
-    const horde = Math.min(2000, Math.round(hordeParam)) // a typo shouldn't hang the tab
-    worldBootstrap = (s) => bootstrap(s, { mode, horde })
-    console.log(`[schizo] horde: ${horde}`)
-  }
+const hordeParam = q.has(HORDE_PARAM) ? Number(q.get(HORDE_PARAM)) : NaN
+if (net === 'match') {
+  if (q.has(HORDE_PARAM)) console.warn('[schizo] ?horde is solo-only — the hub seeds a match. Ignored.')
+} else if (Number.isFinite(hordeParam) && hordeParam >= 0) {
+  const horde = Math.min(2000, Math.round(hordeParam)) // a typo shouldn't hang the tab
+  const rung = HORDE_SIZES.indexOf(horde as (typeof HORDE_SIZES)[number])
+  if (rung >= 0) writeSetting(HORDE_KEY, String(rung))
+  worldBootstrap = (s) => bootstrap(s, { mode, horde })
+  console.log(`[schizo] horde: ${horde}`)
+} else {
+  if (q.has(HORDE_PARAM)) console.warn(`[schizo] unknown ?horde=${q.get(HORDE_PARAM)} — playing what was remembered.`)
+  const horde = hordeOf(readSettingIndex(HORDE_KEY, HORDE_SIZES.length, hordeIndexOf(HORDE_DEFAULT)))
+  if (horde !== HORDE_DEFAULT) console.log(`[schizo] horde: ${horde} (remembered)`)
+  worldBootstrap = (s) => bootstrap(s, { mode, horde })
 }
 
 // --- Phones and tablets play in fullscreen landscape (site/display.ts).

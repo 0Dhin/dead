@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import { PREVIEW } from '../shared/palette'
 import { closedShells, type Placement } from '../../../content/world/layout'
-import { CURATED_COUNT, PACK_SPREAD, R_IN, fieldRadius } from '../../../content/modes/sandbox'
+import { R_IN, sandboxField } from '../../../content/modes/sandbox'
+import { populatedReach } from '../../../content/world/world'
 import { HORDE_POP } from '../../../content/creatures/kit'
 import type { TerrainRecipe, TerrainStamp } from '../../../content/terrain/kit'
 
@@ -25,11 +26,12 @@ import type { TerrainRecipe, TerrainStamp } from '../../../content/terrain/kit'
  *    is what makes the derivation checkable by eye: a box that is not around a
  *    building is a bug you can SEE, where three hand-typed copies of it were a
  *    bug nothing could see at all.
- *  · **the seed geometry** — where a mode puts bodies. `sandbox.ts`'s field is
- *    an annulus whose inner edge is a tuned constant and whose outer edge
- *    grows as √n; `survival.ts` hands the Director a ring it picks inside.
- *    Both are numbers in files that have never been laid over the map they
- *    describe.
+ *  · **the seed geometry** — where a mode puts bodies. Sandbox's is now every
+ *    BODY, not a ring: `sandboxField` is the same pure function the mode
+ *    spawns from, so what is drawn is the field rather than a picture of the
+ *    arithmetic somebody believed the field used (ADR 0102). Survival still
+ *    draws the ring the Director picks inside, because that is genuinely all
+ *    its geometry is.
  *
  * Ink tiers throughout, and `--threat` is not used: none of these mean
  * something is WRONG, they mean something is TRUE. The one place chroma would
@@ -49,12 +51,16 @@ const CIRCLE_SEGMENTS = 96
 /**
  * NOTHING IN THIS FILE RE-TYPES A NUMBER THE SIM OWNS.
  *
- * `R_IN`, `PACK_SPREAD` and `fieldRadius` are imported from `sandbox.ts` and
- * the Director's band from `creatures/kit.ts` — three of the four had to be
+ * `R_IN` and `sandboxField` are imported from `sandbox.ts`, the reach from
+ * `world.ts` and the Director's band from `creatures/kit.ts` — each had to be
  * exported to make that possible, which is a deliberate call and the same one
  * `CURATED_COUNT` already carries in that file: a dev tool that re-typed the
  * radius would be drawing a picture of a NUMBER rather than of the field, and
  * it would go on drawing it after the tuning moved.
+ *
+ * Drawing the CALL rather than the constants is the stronger form of the same
+ * rule, and it is what caught this file out: the annulus it drew was correct
+ * arithmetic for a field that no longer existed.
  *
  * That is the whole thesis of the change this tool arrived with. Copying the
  * warehouse's box into three files is what made moving a building unsafe; a
@@ -71,7 +77,7 @@ export interface Layers {
   showSeed: boolean
   /** Which mode's seed geometry to draw. */
   seedMode: 'survival' | 'sandbox'
-  /** Body count, for sandbox's √n outer radius. */
+  /** Body count — sandbox places exactly this many, so it changes the picture. */
   seedCount: number
   /**
    * The terrain's stamps (ADR 0094): each one's edge on the ground, and its
@@ -132,6 +138,35 @@ function shellBox(x0: number, x1: number, z0: number, z1: number, h: number): TH
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3))
   return new THREE.LineSegments(geo, lineMat(PREVIEW.secondary))
 }
+
+/**
+ * A cross on the ground per body, sized by how much trouble it is: plain
+ * shamblers smallest, runners a size up, the two that soak a magazine biggest.
+ *
+ * NOT `THREE.Points`, which was the obvious spelling and drew nothing you
+ * could see: WebGPU's `point-list` topology has no point size, so a
+ * `PointsMaterial` renders as one pixel per body whatever `size` says. The
+ * same class of surprise as the `LineLoop` refusal this file already carries.
+ * `LineSegments` is what the shell boxes are drawn with and is proven here.
+ *
+ * Arms in METRES, so a cross is a body's own footprint up close and still
+ * ~6 px across at a 450 m plan view — which is the read this overlay is for.
+ */
+function bodyCrosses(xs: number[], color: number, arm: number): THREE.LineSegments {
+  const pts: number[] = []
+  for (let i = 0; i < xs.length; i += 3) {
+    const x = xs[i]!
+    const y = xs[i + 1]!
+    const z = xs[i + 2]!
+    pts.push(x - arm, y, z, x + arm, y, z, x, y, z - arm, x, y, z + arm)
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3))
+  return new THREE.LineSegments(geo, lineMat(color))
+}
+
+/** Half-widths in metres, by how hard the thing is to kill. */
+const BODY_ARM = { common: 0.9, runner: 1.3, elite: 2.4 }
 
 /** How tall a drawn shell box stands. Not measured from the building — the
  *  rule has no height — just tall enough to read as a volume. */
@@ -201,6 +236,11 @@ export function layers(): Layers {
    *  obliged to call `shells()` too — an API where setting a property is only
    *  half of setting it. */
   let lastLayout: readonly Placement[] = []
+  /** The working terrain, captured on every `stamps()` commit — the sandbox
+   *  field is a function of the ground, so the overlay cannot draw it without
+   *  one. Null until the first commit, which is also the first frame. */
+  let lastRecipe: TerrainRecipe | null = null
+  let lastHeightAt: (x: number, z: number) => number = () => 0
 
   const clear = (g: THREE.Group): void => {
     for (const child of [...g.children]) {
@@ -215,19 +255,31 @@ export function layers(): Layers {
     clear(seedGroup)
     if (!showSeed) return
     if (mode === 'sandbox') {
-      // The annulus `seedSandbox` places pack CENTRES in, and the ring the
-      // members can reach. The outer radius grows as √n — area with count —
-      // which is the property that keeps a `?horde` sweep from silently
-      // changing how packed the field is while changing how many there are.
-      // The curated characters are placed first and are exempt from the
-      // field's arithmetic entirely, so the procedural remainder is what sets
-      // the outer edge — `CURATED_COUNT` rather than a literal 30, for the
-      // reason that file gives about itself.
-      const rest = Math.max(0, count - CURATED_COUNT)
-      const cIn = R_IN + PACK_SPREAD
+      // EVERY BODY THE MODE WOULD PLACE, from the mode's own function. It
+      // needs what the mode is handed — the shells, the ground and the reach —
+      // and gets them from the WORKING recipe and the WORKING layout, so
+      // dragging a building or moving a stamp re-scatters the field under the
+      // cursor. That is the whole reason to draw it here rather than compute a
+      // radius: this field has opinions about the terrain, and until now the
+      // only way to see one was to boot the game.
       seedGroup.add(circle(R_IN, PREVIEW.tertiary))
-      seedGroup.add(circle(cIn, PREVIEW.secondary))
-      seedGroup.add(circle(Math.max(cIn, fieldRadius(rest)), PREVIEW.secondary))
+      if (lastRecipe === null) return
+      const reach = populatedReach(lastRecipe)
+      seedGroup.add(circle(reach, PREVIEW.tertiary))
+      const heightAt = lastHeightAt
+      const common: number[] = []
+      const runner: number[] = []
+      const elite: number[] = []
+      for (const b of sandboxField(count, closedShells(lastLayout), heightAt, reach)) {
+        const into = b.def === 'zombie' ? common : b.def === 'zombie-tiny' ? runner : elite
+        into.push(b.x, heightAt(b.x, b.z) + LIFT, b.z)
+      }
+      // Ink tiers, not chroma — a tank is not WRONG, it is just harder, and
+      // the header's rule about `--threat` holds. Size carries the emphasis
+      // and the tier keeps three kinds legible at once.
+      if (common.length > 0) seedGroup.add(bodyCrosses(common, PREVIEW.tertiary, BODY_ARM.common))
+      if (runner.length > 0) seedGroup.add(bodyCrosses(runner, PREVIEW.secondary, BODY_ARM.runner))
+      if (elite.length > 0) seedGroup.add(bodyCrosses(elite, PREVIEW.primary, BODY_ARM.elite))
     } else {
       // Survival places nothing at boot: every body arrives from the
       // Director's wave queue, inside a band around a PLAYER. With no pawn on
@@ -283,6 +335,13 @@ export function layers(): Layers {
       rebuildSeed()
     },
     stamps(recipe, selected, heightAt) {
+      // The seed field reads both of these, and a terrain edit moves it — so
+      // capture first and redraw it, whether or not the stamps themselves are
+      // being shown.
+      const moved = recipe !== lastRecipe
+      lastRecipe = recipe
+      lastHeightAt = heightAt
+      if (moved || showSeed) rebuildSeed()
       clear(stampGroup)
       if (!showStamps) return
       for (const [i, s] of recipe.stamps.entries()) {

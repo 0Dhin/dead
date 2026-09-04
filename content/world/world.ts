@@ -2,7 +2,7 @@ import type { SpawnSubmitter } from '@schizo/engine'
 import { LAYOUT, closedShells, rotOf } from './layout'
 import { TERRAIN } from './terrain'
 import { SCATTER, scatterPlacements } from './scatter'
-import { terrainHeightAt } from '../terrain/kit'
+import { terrainHeightAt, type TerrainRecipe } from '../terrain/kit'
 import { seedMode, type ModeId } from '../modes/kit'
 
 /**
@@ -20,6 +20,21 @@ import { seedMode, type ModeId } from '../modes/kit'
  * its own hand-typed copy. That file's header carries the reasoning and the
  * two rules a reader must not break.
  */
+/** m inside the ridgeline's outer edge that the population may reach. One
+ *  pack's width and change: a body on the very crest stands half on the
+ *  plateau behind it, which reads as a body standing on nothing. */
+const RIM_MARGIN = 12
+
+/**
+ * How far from the origin a mode may place bodies on a given ground.
+ *
+ * A function, and exported, for the reason `sandbox.ts`'s own exports carry:
+ * the studio's world tool draws this field, and a tool that re-derived "the
+ * ridgeline, less a margin" by hand would go on drawing the old rule the first
+ * time this one moved. One definition, or the picture lies.
+ */
+export const populatedReach = (t: TerrainRecipe): number => t.rim.r1 - RIM_MARGIN
+
 export function bootstrap(
   s: SpawnSubmitter,
   opts?: { mode?: ModeId; horde?: number },
@@ -57,5 +72,10 @@ export function bootstrap(
   // by (x, z) and must stand them ON the terrain, and `terrainHeightAt` is the
   // sampled triangle the collider is — the world knows the recipe, the mode
   // is handed the answer.
-  seedMode(s, opts?.mode, opts?.horde, shells, (x, z) => terrainHeightAt(TERRAIN, x, z))
+  // …and so does how far the world GOES (ADR 0102). Sandbox spreads a fixed
+  // field over the whole bowl and has to know where it ends; survival ignores
+  // it. `RIM_MARGIN` inside the ridgeline rather than the heightfield's own
+  // half-extent, because the ground past `rim.r1` is the flat outer plateau —
+  // it exists to be seen from below, not stood on.
+  seedMode(s, opts?.mode, opts?.horde, shells, (x, z) => terrainHeightAt(TERRAIN, x, z), populatedReach(TERRAIN))
 }

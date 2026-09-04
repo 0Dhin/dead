@@ -77,12 +77,10 @@ import {
 } from './corpse'
 import {
   HORDE_LOD,
-  HORDE_POP,
   STILL_SQ,
-  hordeBand,
   askHibernate,
   askQuietTumble,
-  bandOf,
+  bandRadiusOf,
   claimAttack,
   claimPhantomFlip,
   estimateRanks,
@@ -524,7 +522,6 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
     remoteHoldJoints: Object.keys(dollJoints()),
     state: (params) => {
       const mark = markOf(params)
-      const band = bandOf(params)
       const wave = spawnWave(params)
       const tuning: PawnTuning = {
         ...DEFAULT_PAWN_TUNING,
@@ -541,7 +538,7 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
          *  spawn op and the limb ledger outlives it. */
         detach: (params.detach === undefined ? cfg.LIMB_DETACH === true : params.detach === true) ? 1 : 0,
         hx: 0, hz: 1, wx: 0, wz: 1, think: 0,
-        band: band !== null ? hordeBand(band) : HORDE_POP.despawnDist,
+        band: bandRadiusOf(params),
         rest: 0,
         lsx: mark !== null ? mark[0] : 0,
         lsz: mark !== null ? mark[1] : 0,

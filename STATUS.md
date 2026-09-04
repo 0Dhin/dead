@@ -13,8 +13,8 @@ top deck", which was true when written and false by the time it was read,
 because the car park had been deleted. A status file you have to date-check is
 not a status file. Cut it again the moment it starts reading like a changelog.)*
 
-**2026-09-03, branch `dhin`, six commits past `main`** — **the landscape and
-a wheelchair are built and unshipped.** The chair is the newest thing and the
+**2026-09-03, branch `dhin`, nineteen commits past `main`** — **the landscape,
+a wheelchair and a sandbox you can walk across are built and unshipped.** The chair is the newest thing and the
 one nothing has looked at: `content/vehicles/wheelchair/` is a 73-part chrome
 folding chair on free-swivelling trailing casters, hand-propelled by a
 stroke-and-recovery cycle rather than a throttle, differentially steered (one
@@ -77,9 +77,9 @@ on deadaxe.com.
 
 ## The gates, as of this line
 
-`npm test` — **1,781 passing, 16 skipped** across six suites (engine 145,
-client 337, body 189, server 22, ui 19, site 1069). `npm run typecheck` clean.
-`npm run check` clean, CONTENT `409132a65c8b545d`. Goldens unmoved: the
+`npm test` — **1,789 passing, 16 skipped** across six suites (engine 145,
+client 337, body 189, server 22, ui 19, site 1077). `npm run typecheck` clean.
+`npm run check` clean, CONTENT `32618a7cc9bc5115`. Goldens unmoved: the
 stage harness still spawns the flat `ground`, so the terrain never reaches a
 golden scenario — and the wheelchair's `seated` pose lane is an optional hook
 that no fixture rig declares, so it cannot reach one either.
@@ -91,7 +91,10 @@ take about a minute together.
 
 A solo survival run on a paved plaza in a green bowl. Waves and a Director
 seed the population (`survival` is the default mode; `sandbox` is the
-fixed-field free roam, and the only LIVE performance instrument). The map is
+fixed-field free roam, and the only LIVE performance instrument — since
+[ADR 0102](docs/decisions/0102-a-sandbox-is-a-map-not-a-ring.md) its field
+covers the whole bowl rather than a ring at the plaza, and Settings → Gameplay
+has a **Horde size** row when it is picked). The map is
 a table ([ADR 0056](docs/decisions/0056-the-map-is-a-table-the-studio-edits.md))
 that the studio's world tool edits: the platform deck, the warehouse parkour
 gym, the workshop, the office, three exit signs — and **one of every item,
@@ -176,6 +179,37 @@ disagree by a frame, and `TerrainView.onRebind` as a LIST rather than a slot,
 where a second sampler registering would have silently unhooked the first.
 **Measured: 3.01 ms GPU, 89 fps, 240 draws** in the sandbox at night with the
 whole stack on.
+
+**And on 2026-09-03 the sandbox got the whole map**
+([ADR 0102](docs/decisions/0102-a-sandbox-is-a-map-not-a-ring.md)). Its field
+was a ring FOUR METRES WIDE — pack centres between 29.5 m and 33.7 m at the
+shipped `horde=100`, collapsing onto a single circle below about 130 bodies —
+covering 2.8% of a 512 m bowl that is 82–100% standable. It is a density-driven
+scatter now: pack sites on a jittered grid over the whole map, scored by
+`sectorPop`, the field the Director already believes in and this mode had never
+asked. Pack size is rolled and biased small, so most sites are ones and twos
+wandering and a few are a crowd you come upon.
+
+**The thing that blocked it was the retirement band**, which is why
+`bandRadius` exists: every body derived its own despawn radius from a
+POPULATION, so a field spread over the bowl deleted four fifths of itself on
+the first tick with no Director to replace any of it. A mode that places a
+fixed field knows a radius, not a population — measured, `horde=200` is still
+exactly 200 twenty seconds later where the old default would have left forty.
+
+**All four zombies are in it now**, which three of them never were: tinies in
+twos and threes inside an ordinary pack, tanks and supers leading nearly alone
+and never inside 60 m of the spawn. Measured at `horde=400`: 72/23/5/1 against
+a late wave's 66/20/10/5, and the elites sit below that on purpose — a mix over
+AREA is not a mix over TIME. Bodies are wave 3 now rather than wave 1 by
+accident, so powerups can finally drop in the mode where you farm kills.
+
+**Measured on hardware**, standing at the plaza: sim 1.5 ms at `horde=0`,
+7.7 at 100, 12.7 ×2 at 400 — so the marginal body gets *cheaper* as the field
+grows (0.062 ms/body at 100, 0.028 at 400), because the extra ones land far
+out and hibernate. Live at 400: median body at r=131 m, p95 at r=212 m, on the
+rim at y=22.7 and in the lowland at y=−0.2. ⚠ The old sweep numbers in
+`quality.view.ts` were taken in the ring and do not carry over.
 
 ## What is parked
 

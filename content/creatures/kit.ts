@@ -245,6 +245,20 @@ export interface HordeSpawnParams extends SpawnParams {
   /** The population size this body was placed for — it derives its own
    *  retirement radius from it (`hordeBand`). */
   band?: number
+  /**
+   * m — the retirement radius directly, for a placer that knows the RADIUS
+   * rather than the population. Wins over `band` when both are set.
+   *
+   * The director knows a population and nothing else: it maintains `target`
+   * bodies in a band around the players, and `hordeBand` is precisely the
+   * function that turns the one into the other. A mode that places a fixed
+   * field over a whole map is in the opposite position — it knows how far its
+   * field reaches and the population is whatever fits — and forcing it through
+   * `band` would have `sandbox` claim a population of 1112 in order to buy
+   * 224 m of band, which is a number no reader could check and no test could
+   * defend. Two callers, two honest inputs, one meaning.
+   */
+  bandRadius?: number
   /** Round this body belongs to — sizes HP and whether a headshot still dumps it. */
   wave?: number
 }
@@ -260,6 +274,22 @@ export const markOf = (params: SpawnParams): [number, number] | null => {
 /** The placed-for population size, or null to mean "use the policy default". */
 export const bandOf = (params: SpawnParams): number | null =>
   typeof params.band === 'number' ? params.band : null
+
+/**
+ * The retirement radius a body was placed with, in metres — `bandRadius` if
+ * the placer stated one, else `band` through `hordeBand`, else the policy
+ * default.
+ *
+ * One function rather than the brain resolving three cases inline, because
+ * every reader of a band has to agree about the precedence and there is
+ * exactly one reader today: the moment there are two, the second one is where
+ * the disagreement lives.
+ */
+export const bandRadiusOf = (params: SpawnParams, pop: HordePop = HORDE_POP): number => {
+  if (typeof params.bandRadius === 'number') return params.bandRadius
+  const n = bandOf(params)
+  return n !== null ? hordeBand(n, pop) : pop.despawnDist
+}
 
 
 // ---------------------------------------------------------------------------
