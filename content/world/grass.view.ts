@@ -1,38 +1,25 @@
 import * as THREE from 'three'
-import { IndirectStorageBufferAttribute, StorageTexture } from 'three/webgpu'
 import {
-  Fn,
-  If,
-  atomicAdd,
-  atomicAnd,
-  atomicMin,
   attribute,
-  cameraPosition,
-  color,
   float,
   fract,
-  instanceIndex,
-  int,
-  ivec2,
+  cameraPosition,
+  color,
   mix,
   mx_fractal_noise_float,
   positionWorld,
   smoothstep,
-  storage,
-  texture,
-  textureStore,
   transformNormalToView,
-  uint,
   uniform,
   varying,
   vec2,
   vec3,
-  vec4,
 } from 'three/tsl'
-import type { ComputeNode, Node } from 'three/webgpu'
+import type { Node } from 'three/webgpu'
+import { driveCells, hash2, makeRing, type Cull, type Ring as LatticeRing, type RingShape } from './lattice.view'
 import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
-import { cloudShade, crackAt, dryField, grassOnSlope, groundAlbedo, landSample, pavedWeight, type TerrainView } from './terrain.view'
+import { cloudShade, crackAt, dryField, grassOnSlope, groundAlbedo, landSample, makeHeightSampler, pavedWeight, type TerrainView } from './terrain.view'
 import { pressAt, type PressField } from './press.view'
 import { GRASS_TIERS, type Quality } from './quality.view'
 import { PLANTS, TAG, type PlantCtx } from './plants.view'
@@ -131,7 +118,7 @@ import { asFloat, asVec2, asVec3 } from './tsl.view'
  * see `CANOPY_M`.
  */
 
-export interface Ring {
+export interface Ring extends RingShape {
   /** Which species (`plants.view.ts`). One ring draws one species: the
    *  geometry, the shaping rules and the palette all come with it. */
   plant: keyof typeof PLANTS
@@ -142,20 +129,8 @@ export interface Ring {
    *  rings that partition a habitat between species ever read them — so the
    *  three big sward rings pay nothing for a field they do not use. */
   drift?: boolean
-  /** Cells per side of the window, metres per cell. */
-  w: number
-  spacing: number
   /** Share at quality 1, before the ground's own mask. */
   density: number
-  /** Coming up over `[in0, in1]` m from the camera, gone over `[out0, out1]`. */
-  in0: number
-  in1: number
-  out0: number
-  out1: number
-  /** The record texture's size, in blades. Must exceed what the ring can
-   *  produce with the cone cull OFF (a camera pointing straight down) at the
-   *  richest Grass row, or `atomicMin` clips the field. */
-  cap: [number, number]
 }
 
 /** What a habitat gate is handed: the land map at the root, the plaza, the
@@ -510,32 +485,6 @@ const ALT_BARE_HI = 44
 const PATCH_M = 40
 const PATCH_LO = -0.55
 const PATCH_HI = 0.05
-/**
- * THE CONE CULL — grass is drawn for ONE camera, so it may be culled to one.
- *
- * The field casts no shadows (`castShadow = false`), which is what makes this
- * legal: there is no second pass that needs the blades this one throws away.
- * The test is a cone in the horizontal plane rather than a real frustum,
- * because the numbers that matter are cheap ones — the azimuth spread of the
- * camera's four corner rays, measured on the CPU each frame, plus a margin.
- *
- * `CULL_MARGIN` covers what the cone approximation and the blade's own bend
- * do not: a blade rooted just outside the cone can lean up to 0.85 of its
- * height into view. `CULL_KEEP` keeps everything very near the camera, where
- * the azimuth of a root is unstable and the saving is nil. A camera looking
- * straight down (the studio's plan view) has no meaningful azimuth at all and
- * turns the test off — `driveCull` sets the cosine to −1.
- */
-const CULL_MARGIN = 0.35
-const CULL_KEEP = 4
-/** Below this the camera's forward has no azimuth worth testing. */
-const CULL_FLAT = 0.15
-/** The indirect draw's five u32s: WebGPU's `drawIndexedIndirect` arguments,
- *  `[indexCount, instanceCount, firstIndex, baseVertex, firstInstance]`. */
-const DRAW_ARGS = 5
-const ARG_INDEX_COUNT = 0
-const ARG_INSTANCE_COUNT = 1
-
 export interface Grass {
   update(dt: number): void
   /** The preset's share and the Grass row's own reach and density. */
@@ -544,71 +493,21 @@ export interface Grass {
   setWind(scale: number): void
 }
 
-/** The record a surviving blade leaves for the vertex shader: its LOCAL cell
- *  in the window, which is all the shader needs to rebuild it (and the only
- *  thing that fits a half float — an absolute cell at the map's edge is over
- *  2048 and stops being exact). RG of an RGBA16F, loaded never sampled. */
-function recordTexture(w: number, h: number): StorageTexture {
-  const t = new StorageTexture(w, h)
-  t.type = THREE.HalfFloatType
-  t.format = THREE.RGBAFormat
-  t.generateMipmaps = false
-  // A Texture's default is to flip on upload; a storage texture is written by
-  // coordinate and read by coordinate, and those must agree.
-  t.flipY = false
-  t.minFilter = THREE.NearestFilter
-  t.magFilter = THREE.NearestFilter
-  t.wrapS = THREE.ClampToEdgeWrapping
-  t.wrapT = THREE.ClampToEdgeWrapping
-  return t
-}
-
 const hex = (h: number): Node<'vec3'> => asVec3(color(h))
 const LUMA = new THREE.Vector3(0.299, 0.587, 0.114)
 
-export function makeGrass(view: View, terrain: TerrainView, press: PressField): Grass {
+export function makeGrass(view: View, terrain: TerrainView, press: PressField, cull: Cull): Grass {
   const hm = terrain.heightMap
   const look = terrain.look
   const uDensity = uniform(0)
-  const uReach = uniform(1)
   const uWindScale = uniform(1)
   const uTime = uniform(0)
   /** The camera, for the compute — which has no `cameraPosition` of its own,
    *  and must agree with the draw to the metre or blades pop at the rim. */
-  const uCam = uniform(new THREE.Vector3())
-  const uFwd = uniform(new THREE.Vector2(0, 1))
-  const uCos = uniform(-1)
-  const heightTex = texture(hm.texture)
+  const uCam = cull.cam
 
-  /** Four exact texels, bilinear — the grid's column-major layout is width nz
-   *  (along z) by height nx (along x), see `HeightMap`. Returns the height and
-   *  the two slopes so the normal costs nothing extra. Reads go through the
-   *  node (`.load`), never `textureLoad(node.value, …)`: that bakes the
-   *  placeholder texture in and a rebind never reaches it — the field floated. */
-  const groundAt = (xz: Node<'vec2'>) => {
-    const fx = xz.x.sub(hm.origin.x).div(hm.size.x).mul(hm.samples.x.sub(1))
-    const fz = xz.y.sub(hm.origin.y).div(hm.size.y).mul(hm.samples.y.sub(1))
-    const jx = fx.floor().clamp(0, hm.samples.x.sub(2))
-    const iz = fz.floor().clamp(0, hm.samples.y.sub(2))
-    const tx = fx.sub(jx).clamp(0, 1)
-    const tz = fz.sub(iz).clamp(0, 1)
-    const j0 = int(jx)
-    const i0 = int(iz)
-    const h00 = heightTex.load(ivec2(i0, j0)).r
-    const h01 = heightTex.load(ivec2(i0.add(1), j0)).r
-    const h10 = heightTex.load(ivec2(i0, j0.add(1))).r
-    const h11 = heightTex.load(ivec2(i0.add(1), j0.add(1))).r
-    const hx0 = asFloat(mix(h00, h10, tx))
-    const hx1 = asFloat(mix(h01, h11, tx))
-    const h = asFloat(mix(hx0, hx1, tz))
-    const cellX = hm.size.x.div(hm.samples.x.sub(1))
-    const cellZ = hm.size.y.div(hm.samples.y.sub(1))
-    const dhdx = asFloat(mix(h10.sub(h00), h11.sub(h01), tz)).div(cellX)
-    const dhdz = hx1.sub(hx0).div(cellZ)
-    return { h: h.add(hm.baseY), normal: vec3(dhdx.negate(), 1, dhdz.negate()).normalize() }
-  }
+  const groundAt = makeHeightSampler(terrain)
 
-  const hash2 = (p: Node<'vec2'>) => fract(p.dot(vec2(127.1, 311.7)).sin().mul(43758.5453))
   const hash22 = (p: Node<'vec2'>) =>
     fract(vec2(p.dot(vec2(127.1, 311.7)), p.dot(vec2(269.5, 183.3))).sin().mul(43758.5453))
 
@@ -700,7 +599,7 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
     //     so the compute's cull and this agree
     const d = latticeXZ.sub(uCam.xz).length()
     const fade = smoothstep(ring.in0, ring.in1 + 1e-3, d).mul(
-      float(1).sub(smoothstep(float(ring.out0).mul(uReach), float(ring.out1).mul(uReach), d)),
+      float(1).sub(smoothstep(float(ring.out0).mul(cull.reach), float(ring.out1).mul(cull.reach), d)),
     )
     // --- THE BASE: what the ground and the clump say, before any species has
     //     an opinion. Every ring pays this and only this in common.
@@ -752,97 +651,19 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
   }
 
   const meshes: THREE.Mesh[] = []
-  const arms: ComputeNode[] = []
-  const scatters: ComputeNode[] = []
-  const caps: ComputeNode[] = []
-  /** One per ring: `floor(camera / spacing)`, driven on the CPU so the compute
-   *  and the draw index the same lattice. */
-  const camCells = RINGS.map(() => uniform(new THREE.Vector2()))
+  const rings: LatticeRing[] = []
 
   for (let t = 0; t < RINGS.length; t++) {
     const ring = RINGS[t]!
-    const camCell = camCells[t]!
     const species = PLANTS[ring.plant]!
     const geo = species.geometry()
-    const [cw, ch] = ring.cap
-    const capacity = cw * ch
-    const indexCount = geo.getIndex()!.count
-    const rec = recordTexture(cw, ch)
-    const recNode = texture(rec)
-
-    // --- the indirect draw's arguments, on the GPU. `instanceCount` starts at
-    //     zero so a frame that has not run the compute yet draws nothing
-    //     rather than garbage.
-    const args = new Uint32Array(DRAW_ARGS)
-    args[ARG_INDEX_COUNT] = indexCount
-    const indirect = new IndirectStorageBufferAttribute(args, 1)
-    const ind = storage(indirect, 'uint', DRAW_ARGS).toAtomic()
-
-    // --- ARM: zero the count, one thread. The other four arguments are
-    //     written once into `args` above and never touched again, so this is
-    //     the only field that needs clearing between frames.
-    //
-    //     AND-WITH-ZERO RATHER THAN `atomicStore`, and that is a workaround
-    //     rather than a flourish: r185 emits every `AtomicFunctionNode` as an
-    //     expression (`let x = atomicStore(&p, 0u)`), and WGSL's `atomicStore`
-    //     is the one atomic builtin that returns nothing — so the shader will
-    //     not compile. `atomicAnd` returns the old value, compiles, and
-    //     `x & 0` is `0`. Revisit when three emits void atomics as statements;
-    //     `grass-indirect.test.ts` pins the shape so the day it changes is a
-    //     failing test rather than a silent one.
-    arms.push(
-      Fn(() => {
-        atomicAnd(ind.element(ARG_INSTANCE_COUNT), uint(0)).toStack()
-      })().compute(1) as unknown as ComputeNode,
-    )
-
-    // --- SCATTER: one thread per lattice cell. The two cheap tests (is it in
-    //     the ring, is it in the cone) gate everything expensive, so most
-    //     threads cost a length and a dot.
-    scatters.push(
-      Fn(() => {
-        const idx = int(instanceIndex)
-        If(idx.lessThan(ring.w * ring.w), () => {
-          const lx = float(idx.mod(ring.w))
-          const lz = float(idx.div(ring.w))
-          const ix = camCell.x.add(lx).sub(ring.w / 2)
-          const iz = camCell.y.add(lz).sub(ring.w / 2)
-          const r1 = hash2(vec2(ix, iz))
-          const r2 = hash2(vec2(ix, iz).add(vec2(7.3, 1.1)))
-          const latticeXZ = vec2(ix.add(r1).mul(ring.spacing), iz.add(r2).mul(ring.spacing))
-          const to = latticeXZ.sub(uCam.xz)
-          const d = to.length()
-          const inRing = d
-            .greaterThan(ring.in0 - 1e-3)
-            .and(d.lessThan(float(ring.out1).mul(uReach)))
-          const facing = to.div(d.max(1e-4)).dot(uFwd)
-          const seen = facing.greaterThan(uCos).or(d.lessThan(CULL_KEEP))
-          If(inRing.and(seen), () => {
-            If(bladeAt(ring, camCell, lx, lz).alive, () => {
-              const slot = atomicAdd(ind.element(ARG_INSTANCE_COUNT), uint(1))
-              If(slot.lessThan(uint(capacity)), () => {
-                const s = int(slot)
-                textureStore(rec, ivec2(s.mod(cw), s.div(cw)), vec4(lx, lz, 0, 1)).toStack()
-              })
-            })
-          })
-        })
-      })().compute(ring.w * ring.w) as unknown as ComputeNode,
-    )
-
-    // --- CAP: the atomic counted every survivor, including any past the
-    //     record texture's last texel. Clamp, or the draw would read slots
-    //     nothing wrote.
-    caps.push(
-      Fn(() => {
-        atomicMin(ind.element(ARG_INSTANCE_COUNT), uint(capacity)).toStack()
-      })().compute(1) as unknown as ComputeNode,
-    )
-
-    // --- the blade, rebuilt from the cell the compute left in the record
-    const slot = int(instanceIndex)
-    const recTexel = recNode.load(ivec2(slot.mod(cw), slot.div(cw)))
-    const b = bladeAt(ring, camCell, asFloat(recTexel.r), asFloat(recTexel.g))
+    // Everything about placing it — the fold, the cone, the atomics, the
+    // record, the indirect draw — is `lattice.view.ts`. What this ring
+    // supplies is the gate.
+    const lat = makeRing(ring, geo, cull, (camCell, lx, lz) => bladeAt(ring, camCell, lx, lz).alive)
+    rings.push(lat)
+    const camCell = lat.camCell
+    const b = bladeAt(ring, camCell, lat.lx, lat.lz)
     const { rootXZ, ground, tuft, clump, cover, r1, r2, r4, moist } = b
     const root = vec3(rootXZ.x, ground.h, rootXZ.y)
     const N = ground.normal
@@ -1035,11 +856,6 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
     m.emissiveNode = species.glow ? glow : vec3(0, 0, 0)
     mat.side = THREE.DoubleSide
 
-    // The count is the indirect buffer's, not this — but three still wants a
-    // number here, and a zero would take the object out of the render list
-    // before the buffer was ever read.
-    geo.instanceCount = capacity
-    geo.setIndirect(indirect)
     const mesh = new THREE.Mesh(geo, mat)
     mesh.frustumCulled = false // the window is camera-relative inside the shader
     mesh.matrixAutoUpdate = false
@@ -1050,72 +866,25 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField): 
     meshes.push(mesh)
   }
 
-  terrain.onRebind = () => {
-    heightTex.value = terrain.heightMap.texture
-  }
-
-  const fwd = new THREE.Vector3()
-  const corner = new THREE.Vector3()
-
-  /**
-   * The cone the compute culls to: the widest azimuth any of the camera's four
-   * corner rays reaches, plus `CULL_MARGIN`.
-   *
-   * Corners rather than the horizontal field of view, because a camera that is
-   * PITCHED spreads wider on the ground than its own fov suggests — the cone's
-   * intersection with the ground plane is not the cone. Any ray too close to
-   * vertical means the azimuth is meaningless (a plan view), and the test
-   * turns itself off rather than guessing.
-   */
-  const driveCull = (): void => {
-    const cam = view.camera
-    uCam.value.copy(cam.position)
-    cam.getWorldDirection(fwd)
-    if (Math.hypot(fwd.x, fwd.z) < CULL_FLAT) {
-      uCos.value = -1
-      return
-    }
-    uFwd.value.set(fwd.x, fwd.z).normalize()
-    const ty = Math.tan((cam.fov * Math.PI) / 360)
-    const tx = ty * cam.aspect
-    let spread = 0
-    for (const sx of [-1, 1]) {
-      for (const sy of [-1, 1]) {
-        corner.set(sx * tx, sy * ty, -1).applyQuaternion(cam.quaternion)
-        if (Math.hypot(corner.x, corner.z) < CULL_FLAT) {
-          uCos.value = -1
-          return
-        }
-        const dot = (corner.x * uFwd.value.x + corner.z * uFwd.value.y) / Math.hypot(corner.x, corner.z)
-        spread = Math.max(spread, Math.acos(Math.min(1, Math.max(-1, dot))))
-      }
-    }
-    uCos.value = Math.cos(Math.min(Math.PI, spread + CULL_MARGIN))
-  }
-
   let tierDensity = 0
   return {
     update(dt): void {
       if (tierDensity <= 0) return
       uTime.value += dt
-      driveCull()
-      for (let t = 0; t < RINGS.length; t++) {
-        const s = RINGS[t]!.spacing
-        camCells[t]!.value.set(Math.floor(uCam.value.x / s), Math.floor(uCam.value.z / s))
-      }
+      driveCells(rings, RINGS, uCam.value)
       // Arm every ring's arguments, scatter into them, then clamp. Each stage
       // is ONE call with every ring in it — the renderer's array form puts
       // them in a single pass — and the three stages are three passes, because
       // a pass boundary is the ordering guarantee the cap depends on.
-      view.renderer.compute(arms)
-      view.renderer.compute(scatters)
-      view.renderer.compute(caps)
+      view.renderer.compute(rings.map((r) => r.arm))
+      view.renderer.compute(rings.map((r) => r.scatter))
+      view.renderer.compute(rings.map((r) => r.cap))
     },
     setTier(q: Quality, row: number): void {
       const g = GRASS_TIERS[Math.min(GRASS_TIERS.length - 1, Math.max(0, row))]!
       tierDensity = q.grass * g.density
       uDensity.value = tierDensity
-      uReach.value = g.reach
+      cull.reach.value = g.reach
       press.enabled = tierDensity > 0
       for (const m of meshes) m.visible = tierDensity > 0
     },

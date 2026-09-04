@@ -50,6 +50,8 @@ import { makeDust } from './dust.view'
 import { makeTerrainView } from './terrain.view'
 import { makePressField } from './press.view'
 import { makeGrass } from './grass.view'
+import { makeBugs, makeCarrion } from './bugs.view'
+import { makeCull } from './lattice.view'
 import { makeSoundscape } from './soundscape.view'
 import { directorNum, directorReader, type DirectorLook } from './director.view'
 import {
@@ -462,7 +464,16 @@ export function environment(view: View): Environment {
   // …the field the bodies press into, and the grass on it, planted on the
   // terrain's height texture and reading that field.
   const press = makePressField(view)
-  const grass = makeGrass(view, terrain, press)
+  // ONE cone for both fields (`lattice.view.ts`): four corner rays and an
+  // `acos` a frame, and two fields computing it separately could disagree by
+  // a frame and cull each other's edges differently.
+  const cull = makeCull()
+  const grass = makeGrass(view, terrain, press, cull)
+  // …and what moves in it (ADR 0101).
+  const bugs = makeBugs(view, terrain, press, cull)
+  // …and the flies that follow the dead about (ADR 0101). Not on the lattice:
+  // everything there is anchored to the ground and a body walks.
+  const carrion = makeCarrion(view)
 
   // NO GRID. The stock environment lays a 512 m GridHelper over the ground —
   // a dev convenience, and it reads as exactly that: hairlines stretching to
@@ -511,7 +522,10 @@ export function environment(view: View): Environment {
    *  uniforms and the next frame is denser or thinner. */
   let grassRow = bootGrass()
   const applyGrass = (): void => {
-    grass.setTier(resolveQuality(current ?? QUALITY_DEFAULT), grassRow)
+    const q = resolveQuality(current ?? QUALITY_DEFAULT)
+    grass.setTier(q, grassRow)
+    bugs.setTier(q, grassRow)
+    carrion.setTier(q, grassRow)
   }
   /**
    * WHERE THE PICTURE RESTS, and the one struct with two owners (`PostRest`).
@@ -836,6 +850,8 @@ export function environment(view: View): Environment {
     // cloud shadows by moonlight exist, faintly.
     terrain.look.day.value = Math.min(1, Math.max(0, sunPos.y * 4)) * (l.sunDisc > 0.5 ? 1 : 0.35)
     terrain.look.windPhase.value = windPhase
+    // How dark it is, for the insects — see `LookUniforms.night`.
+    terrain.look.night.value = l.stars
     // The key's own colour, for the grass's sheen and back-scatter (ADR 0098):
     // both are the LIGHT rather than the surface, and both used to be
     // constants that argued with every mood but the default one.
@@ -1251,7 +1267,11 @@ export function environment(view: View): Environment {
     dust.update(view, f.dt)
     terrain.update(f.world)
     press.update(view, f.world, f.dt)
+    // The cone once, then the two fields that cull to it.
+    cull.drive(view.camera)
     grass.update(f.dt)
+    bugs.update(f.dt)
+    carrion.update(view, f.world, f.dt)
     followShadow()
     soundscape.update(f)
 

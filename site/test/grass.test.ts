@@ -28,6 +28,7 @@ import * as THREE from 'three'
 import { pass } from 'three/tsl'
 import type { View } from '@schizo/client'
 import { RINGS, makeGrass } from '../../content/world/grass.view'
+import { makeCull } from '../../content/world/lattice.view'
 import { makeTerrainView } from '../../content/world/terrain.view'
 import { makePressField } from '../../content/world/press.view'
 import {
@@ -190,7 +191,7 @@ describe('the GPU-driven draw', () => {
   const view = stubView()
   const terrain = makeTerrainView(view)
   const press = makePressField(view)
-  makeGrass(view, terrain, press)
+  makeGrass(view, terrain, press, makeCull())
   const meshes = view.scene.children.filter((c) => (c as THREE.Mesh).isMesh) as THREE.Mesh[]
 
   it('builds one indirect mesh per ring', () => {
@@ -237,7 +238,9 @@ describe('the atomic workaround', () => {
     // This test exists to fail LOUDLY the day three fixes that, so the
     // workaround is removed on purpose rather than left forever. If it breaks,
     // try `atomicStore` again first.
-    const src = readFileSync(join(import.meta.dirname, '../../content/world/grass.view.ts'), 'utf8')
+    // The machinery moved into `lattice.view.ts` when the insects needed it
+    // too (ADR 0101); the workaround moved with it.
+    const src = readFileSync(join(import.meta.dirname, '../../content/world/lattice.view.ts'), 'utf8')
     expect(src, 'the arm pass still uses the AND-with-zero workaround').toContain('atomicAnd(ind.element(ARG_INSTANCE_COUNT), uint(0))')
     // Code only — the comment beside the workaround names `atomicStore` on
     // purpose, and a test that could not tell the two apart would be a test

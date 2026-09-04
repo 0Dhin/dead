@@ -1,7 +1,7 @@
 import * as THREE from 'three'
-import { color, float, mix, mx_fractal_noise_float, normalWorld, positionWorld, smoothstep, texture, uniform, vec2 } from 'three/tsl'
+import { color, float, int, ivec2, mix, mx_fractal_noise_float, normalWorld, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
 import type { Node, UniformNode } from 'three/webgpu'
-import { asFloat } from './tsl.view'
+import { asFloat, asVec3 } from './tsl.view'
 import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
 import { heightfieldMesh, type BodyRec, type PrimGeom, type SimWorld } from '@schizo/engine'
@@ -169,6 +169,16 @@ export interface LookUniforms {
    * being applied twice.
    */
   shadeTint: UniformNode<'color', THREE.Color>
+  /**
+   * 0 broad daylight … 1 full dark — the mood's own starfield weight.
+   *
+   * The only signal in the table that actually tracks the HOUR. `day`
+   * saturates by mid-morning and stays there (it is `sunPos.y × 4` clamped),
+   * so it cannot tell noon from dusk, and the insects need to: midges and
+   * mayflies are a crossover phenomenon, and `4n(1−n)` peaks exactly where
+   * this is half up.
+   */
+  night: UniformNode<'float', number>
 }
 
 /**
@@ -196,6 +206,7 @@ const makeLookUniforms = (): LookUniforms => ({
   windPhase: uniform(0),
   keyColor: uniform(new THREE.Color(1, 1, 1)),
   shadeTint: uniform(new THREE.Color(1, 1, 1)),
+  night: uniform(1),
 })
 
 /** How much of a spot is under cloud right now, as a multiplier on albedo
@@ -338,7 +349,11 @@ export interface TerrainView {
   /** The height texture and its frame; the TEXTURE object is replaced on a
    *  rebind (dimensions are fixed at upload), and `onRebind` says so. */
   readonly heightMap: HeightMap
-  onRebind: (() => void) | null
+  /** Called when the height texture object is replaced. A LIST, not a slot:
+   *  two fields sample the ground now (the plants and the insects) and a
+   *  single setter meant the second one to register silently unhooked the
+   *  first, which shows up as one of them floating a storey in the air. */
+  onRebind(fn: () => void): void
 }
 
 /** An R32F height texture, nearest-filtered (see `HeightMap`). A 1×1 one
@@ -360,7 +375,54 @@ const landTexture = (data: Uint8Array, n: number): THREE.DataTexture => {
   return t
 }
 
+/**
+ * THE GROUND, SAMPLED IN A SHADER — four exact texels, bilinear, returning the
+ * height and the normal together because the slopes come out of the same
+ * reads.
+ *
+ * Shared, because two fields plant things on it: the plants and the insects.
+ * It also has to be shared — the height texture OBJECT is replaced on a
+ * rebind (a studio commit is a despawn and a respawn), and every sampler has
+ * to be told. `terrain.onRebind` is a list for exactly this reason.
+ *
+ * Reads go through the node (`.load`), never `textureLoad(node.value, …)`:
+ * that bakes the texture it is handed — the 1×1 placeholder — into the shader,
+ * and a rebind's `.value` swap never reaches it. Every blade read height 0 and
+ * the whole field hung a storey over the low ground.
+ */
+export function makeHeightSampler(terrain: TerrainView) {
+  const hm = terrain.heightMap
+  const tex = texture(hm.texture)
+  terrain.onRebind(() => {
+    tex.value = terrain.heightMap.texture
+  })
+  return (xz: Node<'vec2'>) => {
+    // The grid is column-major: width nz (along z) by height nx (along x).
+    const fx = xz.x.sub(hm.origin.x).div(hm.size.x).mul(hm.samples.x.sub(1))
+    const fz = xz.y.sub(hm.origin.y).div(hm.size.y).mul(hm.samples.y.sub(1))
+    const jx = fx.floor().clamp(0, hm.samples.x.sub(2))
+    const iz = fz.floor().clamp(0, hm.samples.y.sub(2))
+    const tx = fx.sub(jx).clamp(0, 1)
+    const tz = fz.sub(iz).clamp(0, 1)
+    const j0 = int(jx)
+    const i0 = int(iz)
+    const h00 = tex.load(ivec2(i0, j0)).r
+    const h01 = tex.load(ivec2(i0.add(1), j0)).r
+    const h10 = tex.load(ivec2(i0, j0.add(1))).r
+    const h11 = tex.load(ivec2(i0.add(1), j0.add(1))).r
+    const hx0 = asFloat(mix(h00, h10, tx))
+    const hx1 = asFloat(mix(h01, h11, tx))
+    const h = asFloat(mix(hx0, hx1, tz))
+    const cellX = hm.size.x.div(hm.samples.x.sub(1))
+    const cellZ = hm.size.y.div(hm.samples.y.sub(1))
+    const dhdx = asFloat(mix(h10.sub(h00), h11.sub(h01), tz)).div(cellX)
+    const dhdz = hx1.sub(hx0).div(cellZ)
+    return { h: asFloat(h.add(hm.baseY)), normal: asVec3(vec3(dhdx.negate(), 1, dhdz.negate()).normalize()) }
+  }
+}
+
 export function makeTerrainView(view: View): TerrainView {
+  const rebinds: Array<() => void> = []
   const paved = makePavedUniforms()
   const look = makeLookUniforms()
   const land: LandTexture = {
@@ -425,9 +487,8 @@ export function makeTerrainView(view: View): TerrainView {
     heightMap.size.value.set(geom.sx, geom.sz)
     heightMap.samples.value.set(geom.nx, geom.nz)
     heightMap.baseY.value = rec.currPos[1]
-    onRebind?.()
+    for (const f of rebinds) f()
   }
-  let onRebind: (() => void) | null = null
 
   return {
     get paved() {
@@ -442,8 +503,8 @@ export function makeTerrainView(view: View): TerrainView {
     get heightMap() {
       return heightMap
     },
-    set onRebind(f: (() => void) | null) {
-      onRebind = f
+    onRebind(f: () => void): void {
+      rebinds.push(f)
     },
     update(world: SimWorld): void {
       if (bound && world.bodies.get(bound.rec.id) === bound.rec) return
