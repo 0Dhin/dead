@@ -879,6 +879,12 @@ export interface AudioDriveState {
   /** Max slip (m/s) over the emitter's declared `wheels` (0 if none) — derived
    *  from vehicleSlip, for a tire-screech loop gain. */
   maxWheelSlip: number
+  /**
+   * Wearer's replicated anim lanes, or null when unworn. Same fact the
+   * jetpack's flame already reads (`EmitterDriveState.worn`, ADR 0077) — a
+   * pack has no script, so thrust sound is a fact about the pawn.
+   */
+  worn: { animState: number; animFlags: number } | null
 }
 
 /**

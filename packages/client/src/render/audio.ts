@@ -254,12 +254,16 @@ export class AudioSync {
     }
     // Bodyless entities (Director) still run drive/fire — ambience is a loop
     // that needs its gain set even when there's no body to position.
+    // A worn thing borrows its wearer's anim lanes — see AudioDriveState.worn.
+    const on = world.wornOn(ent.id)
+    const wearer = on ? world.entities.get(on.wearer) : undefined
     const s: AudioDriveState = {
       speed: rec ? Math.hypot((rec.currPos[0] - rec.prevPos[0]) * 60, (rec.currPos[2] - rec.prevPos[2]) * 60) : 0,
       possessed: ent.possessedBy !== null,
       animFlags: ent.animFlags,
       animState: ent.animState,
       maxWheelSlip,
+      worn: wearer ? { animState: wearer.animState, animFlags: wearer.animFlags } : null,
     }
     // `emitterFrame` runs even while culled — its `prev` edge bookkeeping
     // must stay current, or a stale action seq would mis-fire a one-shot the

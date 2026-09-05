@@ -24,7 +24,7 @@ describe('audio emitters (derived state)', () => {
       }),
     }
     const prev = { flags: 0, actionSeq: 0 }
-    const base = { animFlags: 0, animState: 0, maxWheelSlip: 0 }
+    const base = { animFlags: 0, animState: 0, maxWheelSlip: 0, worn: null }
 
     const parked = emitterFrame(em, { ...base, speed: 0, possessed: false }, 0, 0, prev)
     expect(parked.drive!.gain).toBe(0)
@@ -40,7 +40,7 @@ describe('audio emitters (derived state)', () => {
   it('one-shots fire on flag RISE and action seq bumps only', () => {
     const em = { src: 'x.wav', onFlag: 1 << 2, onAction: 3 }
     const prev = { flags: 0, actionSeq: 0 }
-    const s = (flags: number) => ({ speed: 0, possessed: false, animFlags: flags, animState: 0, maxWheelSlip: 0 })
+    const s = (flags: number) => ({ speed: 0, possessed: false, animFlags: flags, animState: 0, maxWheelSlip: 0, worn: null })
 
     expect(emitterFrame(em, s(0), 0, 0, prev).fire).toBe(false)
     expect(emitterFrame(em, s(1 << 2), 0, 0, prev).fire).toBe(true) // rise
@@ -54,7 +54,7 @@ describe('audio emitters (derived state)', () => {
   it('an onAction ARRAY matches any of its ids (the flinch block — HIT-4)', () => {
     const em = { src: 'hurt.wav', onAction: [8, 9, 10, 11] }
     const prev = { flags: 0, actionSeq: 0 }
-    const s = { speed: 0, possessed: false, animFlags: 0, animState: 0, maxWheelSlip: 0 }
+    const s = { speed: 0, possessed: false, animFlags: 0, animState: 0, maxWheelSlip: 0, worn: null }
 
     expect(emitterFrame(em, s, 1, 9, prev).fire).toBe(true) // in the block
     expect(emitterFrame(em, s, 2, 11, prev).fire).toBe(true) // another member

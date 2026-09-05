@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { AnimState, Buttons, LocalSequencer, Registry, SimWorld, neutralInput, qIdent } from '@schizo/engine'
-import type { EmitterDriveState, ParticleEmitter } from '@schizo/client/def'
+import type { AudioDriveState, AudioEmitter, EmitterDriveState, ParticleEmitter } from '@schizo/client/def'
 import { defs } from '../manifest.sim'
 import { views } from '../manifest.client'
 import { DEAD_SCHEME } from '../../content/ui/bindings.view'
@@ -379,6 +379,22 @@ describe('the thrusters (ADR 0077)', () => {
       // Dropped on the floor with nobody wearing it, a jetpack does not burn.
       expect(em.drive!({ ...DRIVE, worn: null }), 'a loose pack was on fire').toBe(0)
     }
+  })
+
+  it('hums only while the wearer flies', () => {
+    const thrust = (views.jetpack as { audio?: Record<string, AudioEmitter> }).audio?.thrust
+    expect(thrust, 'the pack has no loop').toBeDefined()
+    const idle: AudioDriveState = {
+      speed: 0,
+      possessed: false,
+      animFlags: 0,
+      animState: 0,
+      maxWheelSlip: 0,
+      worn: { animState: AnimState.NORMAL, animFlags: 0 },
+    }
+    expect(thrust!.drive!(idle).gain).toBe(0)
+    expect(thrust!.drive!({ ...idle, worn: { animState: AnimState.FLY, animFlags: 0 } }).gain).toBe(1)
+    expect(thrust!.drive!({ ...idle, worn: null }).gain, 'a loose pack was humming').toBe(0)
   })
 
   it('throws DOWN in its own frame, blooms, and guts', () => {

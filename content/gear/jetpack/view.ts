@@ -1,6 +1,7 @@
 import { AnimState, box, cylinder, sphere } from '@schizo/engine'
 import type { ParticleEmitter, ViewDef } from '@schizo/client/def'
 import { FLAME_JET, flame } from '../../fx/flame.view'
+import loopUrl from './jetpack-loop.mp3?url'
 
 /**
  * The pack's looks: a twelve-prim static skin riding the hidden sim box —
@@ -159,6 +160,15 @@ export default {
       spin: 0.8,
       sizeJitter: 0.4,
       drive: THRUSTING,
+    },
+  },
+  // Same predicate as the plumes: the pack is silent data, FLY is the pawn's.
+  audio: {
+    thrust: {
+      src: loopUrl,
+      refDistance: 8,
+      volume: 0.5,
+      drive: (s) => ({ gain: s.worn?.animState === AnimState.FLY ? 1 : 0 }),
     },
   },
   /** The studio's ghost-footprint opt-in — `paletteHints` stopped being the
