@@ -203,7 +203,8 @@ tree) and in the shadow pass too — roughly 1.5 M triangles and 700 draws
 before shadows. That is the one to measure first.
 
 **Named, not built.** (The far grass tier and a grass quality row landed in
-ADR 0098; what is left of that list is here.) Tree LOD (a grown tree is ~3–6k triangles and ~380
+ADR 0098, and WATER in ADR 0105 — [docs/water.md](water.md); what is left of
+that list is here.) Tree LOD (a grown tree is ~3–6k triangles and ~380
 of them draw individually, twice with shadows; impostors or a far card past
 the mist are the levers); terrain LOD rings (one draw is fine at 512 m; a
 kilometre wants clipmap rings); a spawn occlusion test
@@ -213,7 +214,7 @@ visible above the mist at 92 m); cloud shadows on the SCATTER (the pools'
 stock cel material has no hook for the mask; the ground and the grass have
 it); the canopy term on the GROUND (ADR 0098 names why it was
 left); a fat blade record, which would take the per-vertex setup down to
-per-blade; water; more than one biome — the land map is the seam for a second
+per-blade; more than one biome — the land map is the seam for a second
 (a scrub or a marsh is another set of fields and another scatter table);
 tree impostors for the far scatter; editing the scatter and land recipes in
 the studio; grass in the studio's neutral room; a `surface` per stamp so the

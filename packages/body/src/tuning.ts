@@ -56,6 +56,27 @@ export interface PawnTuning {
   COYOTE_TICKS: number
   GROUND_RAY: number
   GROUNDED_DIST: number
+  // --- the water (ADR 0105)
+  /** m of water over the feet at which the bottom is given up for a swim. */
+  SWIM_DEPTH: number
+  /** m the body's CENTRE rides below the surface while afloat. */
+  SWIM_SINK: number
+  SWIM_SPEED: number
+  SWIM_SPRINT_SPEED: number
+  /** Per-tick blend toward the swim wish — water is thick. */
+  SWIM_BLEND: number
+  /** The surface spring: m/s of rise per metre below the resting depth… */
+  SWIM_LIFT: number
+  /** …capped here, so a plunge surfaces over a beat rather than popping… */
+  SWIM_RISE_MAX: number
+  /** …and blended in per tick, so the bob dies out instead of ringing. */
+  SWIM_SETTLE: number
+  /** m/s straight up on JUMP while afloat — a hop onto a low bank. */
+  SWIM_HOP: number
+  /** Share of ground speed lost by the time the water is swim-deep. */
+  WADE_SLOW: number
+  /** Share of the jump lost by the time the water is swim-deep. */
+  WADE_JUMP_CUT: number
   FLY_SPEED: number
   FLY_BOOST_SPEED: number
   FLY_BLEND: number
@@ -153,6 +174,21 @@ export interface PawnTuning {
   WALLRUN_RELEASE: number
   WALLRUN_COOLDOWN: number
   WALLRUN_SAME_COS: number
+  WALLCLIMB_MIN_SPEED: number
+  WALLCLIMB_ALIGN: number
+  WALLCLIMB_CONVERT: number
+  WALLCLIMB_MAX_VY: number
+  WALLCLIMB_GRAVITY: number
+  WALLCLIMB_TALL: number
+  WALLCLIMB_STALL: number
+  WALLCLIMB_MAX_TICKS: number
+  WALLCLIMB_MIN_TICKS: number
+  WALLCLIMB_TO_RUN: number
+  WALLCLIMB_RUN_KEEP: number
+  WALLCLIMB_DRIFT: number
+  WALLCLIMB_PEEL_OUT: number
+  WALLCLIMB_KICK_OUT: number
+  WALLCLIMB_KICK_UP: number
   RAGDOLL_DV: number
   RAGDOLL_COOLDOWN_TICKS: number
   /** Crowd separation (pawn-vs-pawn, replaces capsule solver contact — see
@@ -252,6 +288,24 @@ export const DEFAULT_PAWN_TUNING: PawnTuning = {
   GRAVITY: 13, // a bit over 9.81 reads game-right, not floaty
   JUMP_VELOCITY: 5.6, // apex ≈ 1.2m with Space held
   FALL_GRAVITY_MULT: 1.35, // heavier on the way down — snappy, not floaty
+  // The water. Swim depth is chest-high on the canonical body and a hair
+  // under the raster's own wade gate (1.2), so a pawn still touching bottom
+  // is on ground the horde may follow it onto; past it the horde routes
+  // around and the pawn swims. The sink puts the head clear of the surface
+  // treading and just clear of it prone (the rig lifts the drawn root the
+  // rest of the way). Swim pace is under a walk and the sprint under a run
+  // — water is the slow way round, which is what makes a moat a moat.
+  SWIM_DEPTH: 1.15,
+  SWIM_SINK: 0.35,
+  SWIM_SPEED: 2.6,
+  SWIM_SPRINT_SPEED: 4,
+  SWIM_BLEND: 0.07,
+  SWIM_LIFT: 6,
+  SWIM_RISE_MAX: 2.5,
+  SWIM_SETTLE: 0.3,
+  SWIM_HOP: 3.6,
+  WADE_SLOW: 0.55,
+  WADE_JUMP_CUT: 0.5,
   RELEASE_GRAVITY_MULT: 2.1, // release Space early → shorter hop
   APEX_WINDOW: 1.6, // |vy| below this counts as the apex…
   APEX_HANG: 0.65, // …where gravity relaxes: a beat of hang-time to aim
@@ -398,8 +452,8 @@ export const DEFAULT_PAWN_TUNING: PawnTuning = {
   HANG_HOLD_TICKS: 16, // settle on the wall this long before the climb can trigger (~0.27s)
   SHIMMY_SPEED: 1.3,
   REGRAB_TICKS: 24, // after a drop, fall clear before re-catching
-  MANTLE_TICKS: 44, // ~0.73s climb-up — deliberate, not a snap
-  MANTLE_IN: 0.45, // how far onto the surface the mantle lands
+  MANTLE_TICKS: 60, // ~1.0s climb-up: a pull, a crest and a step-up read as three things at this length and as one lurch at 44 (ADR 0112)
+  MANTLE_IN: 0.4, // how far onto the surface the mantle lands — a little past the feet the climb hooks near the edge (ADR 0112), so the body stands over them rather than out in front
   // Hang-jumps: Space leaps — straight up when there's nothing to mantle
   // (re-catch higher), sideways with A/D (the staggered-lip traverse), and
   // backward off the wall with S. Tuned so an up-leap tops out with the next
@@ -453,6 +507,25 @@ export const DEFAULT_PAWN_TUNING: PawnTuning = {
   WALLRUN_RELEASE: 0.7, // input·normal to steer OFF the wall (diagonals along it stay on)
   WALLRUN_COOLDOWN: 40, // ticks a just-left face refuses re-attach (no same-wall ladders)
   WALLRUN_SAME_COS: 0.9, // normals this parallel count as "the same wall" for the cooldown
+  // --- Wall-climb (ADR 0109): the same jump into a tall face HEAD-ON runs
+  // straight up it — the approach speed becomes climb speed, gravity brings it
+  // down over a few strides, and it ends in a ledge catch, a kick backwards,
+  // a peel, or (steered along the face) the sideways run.
+  WALLCLIMB_MIN_SPEED: 5.5, // approach speed to engage — the run's bar, a sprint jump
+  WALLCLIMB_ALIGN: 0.8, // v̂·(−n) to engage: within ~37° of head-on; flatter than that is the sideways run's (its own bar is 0.55 ALONG, so the two never both claim a tick)
+  WALLCLIMB_CONVERT: 0.8, // fraction of the approach speed that becomes climb: a sprint's 11 → 8.8 up
+  WALLCLIMB_MAX_VY: 8.5, // …capped, so a boosted run does not launch you onto a roof
+  WALLCLIMB_GRAVITY: 0.9, // gravity multiplier on the climb: 8.5 m/s under 11.7 m/s² lasts 0.73 s ≈ 3.1 m of wall — three strides
+  WALLCLIMB_TALL: 1.9, // the face must still be there this far above centre; a shorter wall is a mantle or a vault, and those own it
+  WALLCLIMB_STALL: 0.6, // climb speed under which the run has nothing left and PEELS
+  WALLCLIMB_MAX_TICKS: 70, // a hard ceiling on the climb, whatever the speed
+  WALLCLIMB_MIN_TICKS: 5, // strides before a steer can turn it into a sideways run — the catch has to read first
+  WALLCLIMB_TO_RUN: 0.55, // |input·tangent| that peels the climb into the sideways run
+  WALLCLIMB_RUN_KEEP: 0.85, // fraction of the approach speed the sideways run inherits
+  WALLCLIMB_DRIFT: 1.2, // m/s of sideways shuffle by input while climbing — enough to line up a ledge, not enough to be a run
+  WALLCLIMB_PEEL_OUT: 1.0, // m/s away from the face at the peel, so the fall does not scrape it
+  WALLCLIMB_KICK_OUT: 5.0, // jump-off: backwards off the face…
+  WALLCLIMB_KICK_UP: 4.5, // …and up — under JUMP_VELOCITY, no wall-hop super-jump
 
   /** Per-tick velocity change that reads as a crash (car hit, hard fall). */
   RAGDOLL_DV: 12,
@@ -589,6 +662,8 @@ export function resolvePawnTuning(
     SEAT_EXIT_LIFT: base.SEAT_EXIT_LIFT * H,
     GROUND_RAY: base.GROUND_RAY * H,
     GROUNDED_DIST: base.GROUNDED_DIST * H,
+    SWIM_DEPTH: base.SWIM_DEPTH * H, // chest-deep is a height
+    SWIM_SINK: base.SWIM_SINK * H,
     GRAB_RANGE: base.GRAB_RANGE * arm,
     INTERACT_RANGE: base.INTERACT_RANGE * arm,
     // Both pickup radii are REACHES — a bigger body stoops over a wider patch
@@ -620,6 +695,9 @@ export function resolvePawnTuning(
     CROUCH_SPEED: base.CROUCH_SPEED * spd,
     FLY_SPEED: base.FLY_SPEED * spd,
     FLY_BOOST_SPEED: base.FLY_BOOST_SPEED * spd,
+    SWIM_SPEED: base.SWIM_SPEED * spd,
+    SWIM_SPRINT_SPEED: base.SWIM_SPRINT_SPEED * spd,
+    SWIM_HOP: base.SWIM_HOP * spd,
     SHIMMY_SPEED: base.SHIMMY_SPEED * spd,
     STEP_LIFT_SPEED: base.STEP_LIFT_SPEED * spd,
     JUMP_VELOCITY: base.JUMP_VELOCITY * spd, // jump HEIGHT (v²/2g) then scales ∝ height

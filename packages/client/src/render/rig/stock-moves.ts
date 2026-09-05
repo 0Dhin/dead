@@ -2,6 +2,9 @@ import { AnimState } from '@schizo/engine'
 import { hangArms, hangTargets, updateHang } from './states/hang'
 import { updateVault, vaultArms, vaultTargets } from './states/vault'
 import { updateWallrun, wallrunArm, wallrunRootTilt, wallrunTargets } from './states/wallrun'
+import { swimArms, swimRootTilt, updateSwim } from './states/swim'
+import { flyRootTilt, updateFly } from './states/fly'
+import { updateWallclimb, wallclimbArm, wallclimbGaitSpeed, wallclimbRootTilt, wallclimbTargets } from './states/wallclimb'
 import type { MoveModule } from './moves'
 import { Keep, Suppress } from './moves'
 
@@ -27,7 +30,7 @@ export const HANG_MOVE: MoveModule = {
   // back the tick a mantle starts, so this one flag covers both states.
   keeps: Keep.AIM | Keep.DOLL,
   update: (inst, ent, dt, ctx) =>
-    updateHang(inst, dt, ent.animState === AnimState.HANG, ent.animState === AnimState.MANTLE, ctx),
+    updateHang(inst, dt, ent.animState === AnimState.HANG, ent.animState === AnimState.MANTLE, ctx, ent.animFlags),
   targets: (t, inst, ent) => hangTargets(t, inst, ent.animState === AnimState.MANTLE),
   arms: hangArms,
 }
@@ -59,5 +62,52 @@ export const WALLRUN_MOVE: MoveModule = {
   },
 }
 
+export const SWIM_MOVE: MoveModule = {
+  name: 'swim',
+  states: [AnimState.SWIM],
+  // NOT `Suppress.BODY`, and that is the whole design: the driver hands the
+  // body to content's `poseClip` only when no move owns it, and the swim's
+  // pose IS content — the pawn's baked tread and crawl (`swim-clips.view.ts`).
+  // This module keeps the driver's hover off (a swimmer is slow and airborne
+  // to the probe), owns the arms so no wield or carry reaches for them, and
+  // pitches the whole skeleton toward prone as the body picks up speed. The
+  // head still follows the look — you swim where you are looking.
+  suppresses: Suppress.ARMS | Suppress.HOVER,
+  keeps: Keep.AIM,
+  update: (inst, ent, dt) => updateSwim(inst, ent.animState === AnimState.SWIM, dt),
+  arms: swimArms,
+  rootTilt: swimRootTilt,
+}
+
+export const WALLCLIMB_MOVE: MoveModule = {
+  name: 'wallclimb',
+  states: [AnimState.WALLCLIMB],
+  // The wallrun's shape turned upright (ADR 0109): NOT Suppress.BODY, the
+  // gait keeps pumping under the pitch — driven by VERTICAL speed, which is
+  // what `gaitSpeed` is for.
+  suppresses: Suppress.HOVER,
+  keeps: Keep.BOB,
+  overGait: true,
+  update: (inst, ent, dt) => updateWallclimb(inst, ent, dt),
+  gaitSpeed: wallclimbGaitSpeed,
+  targets: (t, inst) => wallclimbTargets(t, inst),
+  rootTilt: wallclimbRootTilt,
+  freeArm: (ctx, world, inst, rec, freeL, freeR, _vx, _vz, swayX, bobY, dt) =>
+    wallclimbArm(ctx, world, inst, rec, freeL, freeR, swayX, bobY, dt),
+}
+
+export const FLY_MOVE: MoveModule = {
+  name: 'fly',
+  states: [AnimState.FLY],
+  // Suppresses nothing and owns nothing (ADR 0106): the driver's hover stance
+  // and content's flight clips pose the body, the wield keeps its arms. All
+  // this module adds is the whole-skeleton pitch into the travel and the bank
+  // into a turn — the root, which a clip cannot reach.
+  suppresses: 0,
+  keeps: 0,
+  update: (inst, ent, dt) => updateFly(inst, ent, dt),
+  rootTilt: flyRootTilt,
+}
+
 /** The stock traversal set. A game that wants none of it declares `[]`. */
-export const STOCK_MOVES: readonly MoveModule[] = [HANG_MOVE, VAULT_MOVE, WALLRUN_MOVE]
+export const STOCK_MOVES: readonly MoveModule[] = [HANG_MOVE, VAULT_MOVE, WALLRUN_MOVE, WALLCLIMB_MOVE, SWIM_MOVE, FLY_MOVE]

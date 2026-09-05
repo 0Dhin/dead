@@ -24,12 +24,12 @@ type Angles = Record<string, Partial<{ x: number; y: number; z: number }>>
 /** Typed as the real `PoseClipCtx` so a field added to the contract fails here
  *  once rather than at every call (the `pawn-landing` fixture's reasoning). */
 const ctx = (o: Partial<PoseClipCtx> = {}): PoseClipCtx => ({
-  phase: 1.0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, stagger: 0, wield: 0,
+  phase: 1.0, idleT: 0, runFrac: 0, speed: 0, fwdFrac: 1, latFrac: 0, crouch: 0, stagger: 0, wield: 0, aim: 0, mount: 0, point: 0,
   // Far enough off the deck that the landing brace never opens — these are
   // tests about the flight, and the brace is the landing's.
   groundDist: 60, mode: 'air', vy: 0, accel: 0, accelY: 0,
   reload: 0, reloadT: 99, swing: 0, swingT: 99, melee: 0, stance: 0,
-  landT: 99, landSev: 0, id: 3, posture: null, turn: 0, ...o,
+  landT: 99, landSev: 0, id: 3, posture: null, turn: 0, lead: 0, state: 0, prevState: 0, stateT: 99, flags: 0, prevFlags: 0, skidT: 99, skidSev: 0, skidDir: 0, pivotT: 99, pivotSev: 0, pivotDir: 0, ...o,
 })
 
 const pose = (o: Partial<PoseClipCtx>): Angles => {

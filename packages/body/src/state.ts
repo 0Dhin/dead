@@ -139,13 +139,21 @@ export interface PlayerState {
    *  height over the straight-line path). exit = velocity handed back. */
   mantle: { from: V3; to: V3; t: number; dur: number; kind: 'mantle' | 'vault'; exit: V3; hump: number } | null
   /** Wall-run: face normal (toward us, horizontal unit), which side of travel
-   *  the wall is on (+1 right / -1 left), ticks elapsed, tangent speed held. */
-  wallrun: { n: V3; side: 1 | -1; t: number; speed: number } | null
+   *  the wall is on (+1 right / -1 left), ticks elapsed, tangent speed held.
+   *  `up` is the same record running straight UP the face (ADR 0109): the
+   *  side is meaningless, the speed is the approach speed the climb converted,
+   *  and every gate that asks "is this body on a wall" keeps its answer. */
+  wallrun: { n: V3; side: 1 | -1; t: number; speed: number; up: boolean } | null
   /** Re-attach lockout after leaving a face: ticks left + that face's normal.
    *  A DIFFERENTLY-facing wall engages immediately (wall-to-wall chains are
    *  the fun path); the same face refuses until this expires. */
   wallrunCd: number
   wallrunCdN: V3 | null
+  /** Left a wall without pushing off — a droop off a run, a peel off a climb
+   *  (ADR 0109). Airborne on this, the body is FALLING from the first tick,
+   *  coyote window or not; cleared on the ground. A kick sets `leapt`
+   *  instead, and `leapt` wins. */
+  fell: boolean
   regrab: number
   prevButtons: number
   /** Last tick's `InputFrame.slot`, so a slot request can be edge-detected —
@@ -217,6 +225,11 @@ export interface PlayerState {
   /** Eased physical crouch 0..1 (drives the capsule fold + sink); gated by headroom on the way up. */
   crouchAmt: number
   coyote: number
+  /** m of water over the FEET this tick, 0 dry (ADR 0105) — the walk slows
+   *  by it, the jump shortens by it, and past `t.SWIM_DEPTH` the pawn swims. */
+  wade: number
+  /** Afloat: the swim branch owns the body — see `pawn.ts`. */
+  swimming: boolean
   /**
    * Inherited moving-platform velocity: tracks the support body's velocity
    * while grounded on a DYNAMIC body (0 on static ground), then HELD through
@@ -293,6 +306,7 @@ export const state = (
   wallrun: null,
   wallrunCd: 0,
   wallrunCdN: null,
+  fell: false,
   regrab: 0,
   prevButtons: 0,
   prevSlot: 0,
@@ -309,6 +323,8 @@ export const state = (
   light: false,
   crouchAmt: 0,
   coyote: 0,
+  wade: 0,
+  swimming: false,
   rideVel: [0, 0, 0],
   prevVel: null,
   ragdollCooldown: 60, // spawn grace

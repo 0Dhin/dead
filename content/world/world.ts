@@ -2,7 +2,7 @@ import type { SpawnSubmitter } from '@schizo/engine'
 import { LAYOUT, closedShells, rotOf } from './layout'
 import { TERRAIN } from './terrain'
 import { SCATTER, scatterPlacements } from './scatter'
-import { terrainHeightAt, type TerrainRecipe } from '../terrain/kit'
+import { terrainHeightAt, waterLevelAt, type TerrainRecipe } from '../terrain/kit'
 import { seedMode, type ModeId } from '../modes/kit'
 
 /**
@@ -77,5 +77,15 @@ export function bootstrap(
   // it. `RIM_MARGIN` inside the ridgeline rather than the heightfield's own
   // half-extent, because the ground past `rim.r1` is the flat outer plateau —
   // it exists to be seen from below, not stood on.
-  seedMode(s, opts?.mode, opts?.horde, shells, (x, z) => terrainHeightAt(TERRAIN, x, z), populatedReach(TERRAIN))
+  // …and where the WATER stands (ADR 0105), from the same recipe: nobody is
+  // placed in a pool, and a mode may not go and look for one.
+  seedMode(
+    s,
+    opts?.mode,
+    opts?.horde,
+    shells,
+    (x, z) => terrainHeightAt(TERRAIN, x, z),
+    populatedReach(TERRAIN),
+    (x, z) => waterLevelAt(TERRAIN, x, z),
+  )
 }

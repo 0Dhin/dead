@@ -135,7 +135,7 @@ describe('the move registry', () => {
     // The two that CANNOT follow: each is one half of a sim↔render pair, and
     // `pawn-coupling.test.ts` pins it to the pawn's number. A shared number
     // gets one definition, and framework tuning is where it lives.
-    const SHARED_WITH_THE_SIM = ['CLIMB_HANG', 'VAULT_DUR']
+    const SHARED_WITH_THE_SIM = ['CLIMB_HANG', 'CLIMB_IN', 'VAULT_DUR']
     for (const name of exported) {
       if (SHARED_WITH_THE_SIM.includes(name)) continue
       expect(

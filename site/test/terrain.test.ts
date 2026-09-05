@@ -150,4 +150,6 @@ describe('the shipped terrain', () => {
   })
 })
 
-const PIN = { a: 1.114403486251831, b: 17.108718872070312, c: -2.5891315937042236 }
+// `c` moved on 2026-09-04 when the shallows were dug (ADR 0105): (0, −110) is
+// inside that pool's skirt, so the ground there now slopes toward the water.
+const PIN = { a: 1.114403486251831, b: 17.108718872070312, c: -2.9320929050445557 }

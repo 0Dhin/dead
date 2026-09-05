@@ -1,6 +1,6 @@
 import { dHash2 } from '@schizo/engine'
 import { inShell, type Placement, type Shell } from './layout'
-import { landAt, stampWeight, terrainHeightAt, type TerrainRecipe } from '../terrain/kit'
+import { landAt, stampWeight, terrainHeightAt, waterLevelAt, type TerrainRecipe } from '../terrain/kit'
 
 /**
  * THE SCATTER (ADR 0094) — trees and rocks over the field, from a seed.
@@ -94,6 +94,9 @@ export function scatterPlacements(r: ScatterRecipe, terrain: TerrainRecipe, shel
       if (inShell(shells, x, z)) continue
       const y = terrainHeightAt(terrain, x, z)
       if (y > r.bareAbove) continue
+      // Nothing stands in a pool or on its mud (ADR 0105): the bed is water
+      // and the strip above the waterline is where the reeds are.
+      if (y < waterLevelAt(terrain, x, z) + 0.5) continue
       const gxr = Math.abs(terrainHeightAt(terrain, x + 1, z) - y)
       const gzr = Math.abs(terrainHeightAt(terrain, x, z + 1) - y)
       if (gxr > r.slopeMax || gzr > r.slopeMax) continue

@@ -1,4 +1,4 @@
-import { dFbm2, dRidged2, heightfield, heightfieldAt, smoothstep, type PrimGeom, type SpawnParams } from '@schizo/engine'
+import { dCos, dFbm2, dRidged2, dSin, heightfield, heightfieldAt, smoothstep, type PrimGeom, type SpawnParams } from '@schizo/engine'
 
 /**
  * TERRAIN — the ground as a RECIPE (ADR 0094), and the one generator that
@@ -23,15 +23,16 @@ import { dFbm2, dRidged2, heightfield, heightfieldAt, smoothstep, type PrimGeom,
  *     a route (docs/landscape.md).
  *  3. THE STAMPS — the authored part. A `flatten` pulls the ground to a level
  *     inside its shape (the plaza is one, and everything built on it was
- *     written against y = 0); a `raise` lifts it. Each blends out over its
- *     `skirt`. The studio's world tool edits these lines
- *     (`content/world/terrain.ts`).
+ *     written against y = 0); a `raise` lifts it; a `pool` DIGS a basin and
+ *     fills it to a level (ADR 0105 — the water is a level, not a mesh).
+ *     Each blends out over its `skirt`. The studio's world tool edits these
+ *     lines (`content/world/terrain.ts`).
  */
 
 export type StampShape = 'disc' | 'box'
 
 export interface TerrainStamp {
-  kind: 'flatten' | 'raise'
+  kind: 'flatten' | 'raise' | 'pool'
   shape: StampShape
   x: number
   z: number
@@ -40,8 +41,24 @@ export interface TerrainStamp {
   /** Box half-extents (m). */
   hx?: number
   hz?: number
-  /** The level a flatten pulls to, or the lift at a raise's centre (m). */
+  /** The level a flatten pulls to, the lift at a raise's centre, or a pool's
+   *  WATER SURFACE (m). */
   h: number
+  /** A pool's depth below its surface at the centre (m). The basin is dug
+   *  from a bank `POOL_BANK` above the water at the stamp's edge, down a
+   *  `POOL_SHORE`-metre slope to the waterline, then a smooth bowl. */
+  depth?: number
+  /**
+   * How far a pool's EDGE wanders from its shape, as a fraction of its
+   * radius (0 = the exact disc). The stamp's distance field is warped by a
+   * two-octave noise of the position, so the shoreline grows bays and
+   * points and no two pools are the same circle; the bed takes a rougher
+   * copy of the same noise (`POOL_ROUGH`). A pool's FOOTPRINT — its liquid
+   * volume, its surface sheet, the level `waterLevelAt` reports — stays the
+   * bounding disc (`r · (1 + wobble)`): water is where the ground is under
+   * the level, and the bank the warp leaves above it is dry by construction.
+   */
+  wobble?: number
   /** Metres past the edge over which the stamp fades to nothing. */
   skirt: number
   /** Render-only: the flattened ground is PAVED (the plaza's tarmac) rather
@@ -123,7 +140,7 @@ const isStamp = (s: unknown): s is TerrainStamp => {
   if (!s || typeof s !== 'object') return false
   const o = s as Record<string, unknown>
   return (
-    (o.kind === 'flatten' || o.kind === 'raise') &&
+    (o.kind === 'flatten' || o.kind === 'raise' || o.kind === 'pool') &&
     (o.shape === 'disc' || o.shape === 'box') &&
     typeof o.x === 'number' &&
     typeof o.z === 'number' &&
@@ -138,20 +155,46 @@ export const terrainSamples = (r: TerrainRecipe): number => Math.round(r.size / 
 /**
  * Signed distance from a stamp's edge: negative inside. A disc is exact; a
  * box is the rounded-corner SDF, so its skirt is the same width at a corner
- * as along a side (a Chebyshev box would fade twice as far diagonally).
+ * as along a side (a Chebyshev box would fade twice as far diagonally). A
+ * pool with `wobble` warps the field by a noise of the position — the
+ * standard way to make an organic outline out of a primitive — scaled by
+ * the pool's reach so a big lake gets big bays. Exported for the studio's
+ * outline, which traces the zero of this rather than drawing the circle.
  */
-const stampDistance = (s: TerrainStamp, x: number, z: number): number => {
+export const stampDistance = (s: TerrainStamp, x: number, z: number): number => {
   const dx = x - s.x
   const dz = z - s.z
-  if (s.shape === 'disc') return Math.sqrt(dx * dx + dz * dz) - (s.r ?? 0)
-  const qx = Math.abs(dx) - (s.hx ?? 0)
-  const qz = Math.abs(dz) - (s.hz ?? 0)
-  const ox = qx > 0 ? qx : 0
-  const oz = qz > 0 ? qz : 0
-  const outside = Math.sqrt(ox * ox + oz * oz)
-  const inside = Math.min(Math.max(qx, qz), 0)
-  return outside + inside
+  let d: number
+  if (s.shape === 'disc') d = Math.sqrt(dx * dx + dz * dz) - (s.r ?? 0)
+  else {
+    const qx = Math.abs(dx) - (s.hx ?? 0)
+    const qz = Math.abs(dz) - (s.hz ?? 0)
+    const ox = qx > 0 ? qx : 0
+    const oz = qz > 0 ? qz : 0
+    const outside = Math.sqrt(ox * ox + oz * oz)
+    const inside = Math.min(Math.max(qx, qz), 0)
+    d = outside + inside
+  }
+  const wobble = s.kind === 'pool' ? (s.wobble ?? 0) : 0
+  if (wobble === 0) return d
+  const reach = stampReach(s)
+  // Two octaves at ~1.4 features per radius: bays a third of the pool wide,
+  // with a smaller scallop on them. Seeded off the stamp's own place so two
+  // pools never share an outline and moving one changes its shape smoothly.
+  return d + wobble * reach * dFbm2(x * (1.4 / reach), z * (1.4 / reach), stampSeed(s), 2)
 }
+
+/** The half-size a stamp's warp and bowl are measured against. */
+const stampReach = (s: TerrainStamp): number =>
+  s.shape === 'disc' ? (s.r ?? 0) : Math.min(s.hx ?? 0, s.hz ?? 0)
+
+/** A per-stamp noise seed from its position — an integer, as `dFbm2` wants. */
+const stampSeed = (s: TerrainStamp): number => ((s.x * 7 + s.z * 13 + 4040) | 0) & 0xffff
+
+/** How far a pool's footprint reaches from its centre at most — the bounding
+ *  disc of the warped edge, which is what the liquid volume, the surface
+ *  sheet and `waterLevelAt` all use. */
+export const poolBound = (s: TerrainStamp): number => stampReach(s) * (1 + (s.wobble ?? 0))
 
 /** A stamp's weight at a point: 1 inside, 0 past the skirt, smooth between. */
 export const stampWeight = (s: TerrainStamp, x: number, z: number): number => {
@@ -159,6 +202,123 @@ export const stampWeight = (s: TerrainStamp, x: number, z: number): number => {
   if (d <= 0) return 1
   if (d >= s.skirt) return 0
   return 1 - smoothstep(d / s.skirt)
+}
+
+/**
+ * A POOL'S BASIN (ADR 0105). The dug ground at a point, in the stamp's own
+ * terms: at the stamp's edge the rim stands `POOL_BANK` above the water;
+ * from there the bank runs down to the waterline over `POOL_SHORE` metres,
+ * and past it a smooth bowl falls to `h − depth` at the centre. Smoothstep
+ * on purpose — its flat start is a broad shallow shelf, which is where a
+ * body wades, the foam sits and the horde can still cross; a bowl that
+ * dropped straight off the shore would be a wall with water in it.
+ */
+export const POOL_BANK = 0.3
+export const POOL_SHORE = 2
+export const POOL_DEPTH_DEFAULT = 2.2
+/** The bed's unevenness as a share of the depth — a sandbar, a deeper
+ *  channel — from the same noise family as the edge, at a finer scale. */
+export const POOL_ROUGH = 0.1
+
+/** The basin's floor at a point INSIDE (or on the edge of) a pool stamp;
+ *  outside it, the rim height, which is what the skirt blends from. */
+export const poolFloorAt = (s: TerrainStamp, x: number, z: number): number => {
+  const depth = s.depth ?? POOL_DEPTH_DEFAULT
+  const inward = -stampDistance(s, x, z)
+  if (inward <= 0) return s.h + POOL_BANK
+  if (inward <= POOL_SHORE) return s.h + POOL_BANK * (1 - inward / POOL_SHORE)
+  const reach = stampReach(s) - POOL_SHORE
+  const p = reach <= 1 ? 1 : Math.min(1, (inward - POOL_SHORE) / reach)
+  const bowl = smoothstep(p)
+  // The bed: a rougher noise, weighted by the bowl so the waterline itself
+  // stays where the warp put it and only the floor under the water varies.
+  const rough = (s.wobble ?? 0) > 0 ? POOL_ROUGH * depth * bowl * dFbm2(x * 0.11, z * 0.11, stampSeed(s) + 77, 2) : 0
+  return s.h - depth * bowl + rough
+}
+
+/**
+ * THE WATER'S LEVEL over a world (x, z), from the recipe alone: the highest
+ * pool surface whose stamp holds the point, or `-Infinity` on dry ground.
+ * The same answer the engine's `ctx.waterAt` gives once the ground has
+ * spawned (the heightfield def turns every pool into a liquid volume of the
+ * same footprint) — `site/test/water.test.ts` pins the two together. For
+ * the world, the modes and the scatter, which place things before or beside
+ * the sim and may not go and look.
+ */
+export const waterLevelAt = (r: TerrainRecipe, x: number, z: number): number => {
+  let top = -Infinity
+  for (const s of r.stamps) {
+    if (s.kind !== 'pool') continue
+    // The BOUNDING footprint, not the warped edge — the same shape the
+    // liquid volume has. Where the bank stands above the level inside it,
+    // the depth is negative and every reader treats that as dry.
+    if (!inPoolBound(s, x, z)) continue
+    if (s.h > top) top = s.h
+  }
+  return top
+}
+
+/** Inside a pool's bounding footprint: the disc of `poolBound` or the
+ *  wobble-grown box. */
+export const inPoolBound = (s: TerrainStamp, x: number, z: number): boolean => {
+  const dx = x - s.x
+  const dz = z - s.z
+  if (s.shape === 'disc') {
+    const b = poolBound(s)
+    return dx * dx + dz * dz <= b * b
+  }
+  const grow = 1 + (s.wobble ?? 0)
+  return Math.abs(dx) <= (s.hx ?? 0) * grow && Math.abs(dz) <= (s.hz ?? 0) * grow
+}
+
+/** The recipe's pools, in order — the shape every consumer of the water
+ *  shares (the def's volumes, the view's surfaces, the studio's outlines). */
+export const poolsOf = (r: TerrainRecipe): TerrainStamp[] => r.stamps.filter((s) => s.kind === 'pool')
+
+/**
+ * How far a pool SPILLS, in metres: the most its surface stands above the
+ * natural ground on the ring just past its skirt, where the basin's blend has
+ * let go. Zero or less is a pool held by its banks; anything above is water
+ * the sim believes in and the view does not draw — the studio warns on it
+ * and the shipped recipe's test refuses it.
+ */
+export const poolSpill = (r: TerrainRecipe, s: TerrainStamp): number => {
+  let worst = -Infinity
+  const N = 48
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * 6.283185307179586
+    const c = dCos(a)
+    const sn = dSin(a)
+    let x: number
+    let z: number
+    const spread = 1 + (s.wobble ?? 0)
+    if (s.shape === 'disc') {
+      const rr = poolBound(s) + s.skirt + 1
+      x = s.x + c * rr
+      z = s.z + sn * rr
+    } else {
+      const hx = (s.hx ?? 0) * spread + s.skirt + 1
+      const hz = (s.hz ?? 0) * spread + s.skirt + 1
+      // The rounded box's outline, by the same corner rule the SDF uses.
+      const px = c * hx
+      const pz = sn * hz
+      const qx = Math.min(Math.max(px, -(s.hx ?? 0)), s.hx ?? 0)
+      const qz = Math.min(Math.max(pz, -(s.hz ?? 0)), s.hz ?? 0)
+      let dx = px - qx
+      let dz = pz - qz
+      const len = Math.sqrt(dx * dx + dz * dz)
+      const grow = s.skirt + 1
+      if (len > 1e-6) {
+        dx = (dx / len) * grow
+        dz = (dz / len) * grow
+      }
+      x = s.x + qx + dx
+      z = s.z + qz + dz
+    }
+    const over = s.h - terrainHeightAt(r, x, z)
+    if (over > worst) worst = over
+  }
+  return worst
 }
 
 /**
@@ -179,7 +339,9 @@ const terrainProfile = (r: TerrainRecipe, x: number, z: number): number => {
   for (const s of r.stamps) {
     const w = stampWeight(s, x, z)
     if (w === 0) continue
-    h = s.kind === 'flatten' ? h + (s.h - h) * w : h + s.h * w
+    if (s.kind === 'raise') h += s.h * w
+    else if (s.kind === 'flatten') h += (s.h - h) * w
+    else h += (poolFloorAt(s, x, z) - h) * w
   }
   return h
 }
@@ -257,6 +419,11 @@ const LAND = {
   /** Moisture from height: full below `wetHi`, none above `wetLo`. */
   wetLo: -1.5,
   wetHi: -3.5,
+  /** A pool's SHORE (ADR 0105): the band above its waterline that is wet
+   *  ground (reeds, dark mud) and the narrower one that is bare mud. Under the
+   *  water the bed is mud and nothing grows. */
+  shoreWet: 1.6,
+  shoreMud: 0.25,
 }
 
 const clamp01 = (t: number): number => (t < 0 ? 0 : t > 1 ? 1 : t)
@@ -274,7 +441,19 @@ export const landAt = (r: TerrainRecipe, x: number, z: number): { forest: number
   const y = terrainHeightAt(r, x, z)
   const forest = forestAt(r, x, z)
   const moistN = dFbm2(x * LAND.moistScale, z * LAND.moistScale, r.seed + 303, 2) * 0.5 + 0.5
-  const moist = smooth01((LAND.wetLo - y) / (LAND.wetLo - LAND.wetHi)) * (0.55 + 0.45 * moistN)
+  let moist = smooth01((LAND.wetLo - y) / (LAND.wetLo - LAND.wetHi)) * (0.55 + 0.45 * moistN)
+  // The shore of a pool is wet whatever height the world is at: measured
+  // from the pool's OWN level, out to its skirt, so a tarn on the high field
+  // still has reeds. Under the water the bed is mud.
+  let shore = 0
+  for (const s of r.stamps) {
+    if (s.kind !== 'pool') continue
+    if (stampWeight(s, x, z) === 0) continue
+    const above = y - s.h
+    const wet = above <= 0 ? 1 : smooth01(1 - above / LAND.shoreWet)
+    if (wet > shore) shore = wet
+  }
+  if (shore > moist) moist = shore
   // Dirt: the worn ground round each flatten stamp's skirt (inside the lot
   // is paved, not bare), patches where the meadow thins, and tracks.
   let worn = 0
@@ -286,7 +465,16 @@ export const landAt = (r: TerrainRecipe, x: number, z: number): { forest: number
   }
   const patch = smooth01((dFbm2(x * LAND.patchScale, z * LAND.patchScale, r.seed + 707, 3) - LAND.patchFrom) * 3) * (1 - forest)
   const track = smooth01((dRidged2(x * LAND.trackScale, z * LAND.trackScale, r.seed + 808, 1) - LAND.trackFrom) * 10) * 0.8
-  const bare = clamp01(Math.max(patch, track, worn * 0.7) * (1 - 0.5 * moist))
+  // Mud at the waterline: a pool's bed and the strip just above it.
+  let mud = 0
+  for (const s of r.stamps) {
+    if (s.kind !== 'pool') continue
+    if (stampWeight(s, x, z) === 0) continue
+    const above = y - s.h
+    const m = above <= 0 ? 0.6 : 0.6 * smooth01(1 - above / LAND.shoreMud)
+    if (m > mud) mud = m
+  }
+  const bare = clamp01(Math.max(Math.max(patch, track, worn * 0.7) * (1 - 0.5 * moist), mud))
   const bloom = smooth01((dFbm2(x * LAND.bloomScale, z * LAND.bloomScale, r.seed + 505, 2) - LAND.bloomFrom) * 3) * (1 - forest) * (1 - bare)
   return { forest, moist, bare, bloom }
 }
@@ -322,6 +510,11 @@ export const landMap = (r: TerrainRecipe): LandMap => {
 export const terrainHeightAt = (r: TerrainRecipe, x: number, z: number): number =>
   heightfieldAt(terrainGeom(r), x, z)
 
+/** m of water over the ground past which `worstGradeIn` stops caring about
+ *  the slope — the flow raster's own wade gate, restated because the engine's
+ *  index does not export it and this kit imports nothing but the index. */
+const WADE_GRADE_SKIP = 1.2
+
 /**
  * The steepest rise per metre inside `radius` of the origin, sampled every
  * `step` m — the number the horde's band is judged by, against the flow
@@ -334,6 +527,10 @@ export const worstGradeIn = (r: TerrainRecipe, radius: number, step = 1): number
     for (let z = -radius; z <= radius; z += step) {
       if (x * x + z * z > radius * radius) continue
       const h = terrainHeightAt(r, x, z)
+      // A bed under more water than a walker wades is not ground the band
+      // walks (ADR 0105): the raster blocks it whatever its slope, and a
+      // steep channel in a lake's middle is a lake, not a wall.
+      if (waterLevelAt(r, x, z) - h > WADE_GRADE_SKIP) continue
       const gx = Math.abs(terrainHeightAt(r, x + 1, z) - h)
       const gz = Math.abs(terrainHeightAt(r, x, z + 1) - h)
       if (gx > worst) worst = gx

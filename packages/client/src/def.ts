@@ -318,6 +318,26 @@ export interface PoseClipCtx {
    *  prefer `runFrac` for anything that bands by pace. */
   speed: number
   /**
+   * WHICH WAY the body is travelling, in its OWN frame: the fraction of the
+   * travel that is forward (−1 backward … +1 forward) and the fraction that
+   * is to its right. Together a unit vector while moving; `fwdFrac` is 1 and
+   * `latFrac` 0 when standing still.
+   *
+   * Speed is a magnitude, and for anything that can move in a direction it
+   * does not name it cannot be enough. A body whose FACING and TRAVEL are
+   * independent is the sharp case, and flight is the sharp case of that: the
+   * pawn flies where it looks, so a jetpack going sideways or backwards is a
+   * body facing one way and being dragged another (ADR 0111). A pose that
+   * leans "into the travel" off `speed` alone leans forward for all four, and
+   * three of them are wrong.
+   *
+   * The rig's own gait has read these since it was written (they are what
+   * makes a backpedal careful and a strafe swing its legs sideways); this
+   * publishes the same two numbers rather than deriving a second pair.
+   */
+  fwdFrac: number
+  latFrac: number
+  /**
    * Eased crouch weight, 0..1 — the same one the rig folds its own crouch on.
    *
    * A STANCE, not a state: it is 1 while prowling and mid-way through the fold,
@@ -351,6 +371,20 @@ export interface PoseClipCtx {
    * weapon takes the body.
    */
   wield: number
+  /**
+   * …and how far that weapon is UP (ADR 0113): the aim weight, the mount's
+   * seat weight, and the point-shoot weight, each 0..1 and the rig's own
+   * eases. `wield` alone is the wrong gate for an authored torso: a weapon
+   * pinned at the hip in the yaw frame does not move when the chest does —
+   * the arm reaches wherever the chest went — so the walk and the idle can
+   * keep their authored torso and legs at the CARRY, and only stand down as
+   * the weapon comes up to a chest the seat and the sight line depend on.
+   * Read by the pawn's gait clips, which used to stand down for `wield` alone
+   * and drew an armed walk as the bare generator.
+   */
+  aim: number
+  mount: number
+  point: number
   /**
    * Eased RELOAD weight, 0..1 — off the held weapon's own replicated flag
    * (`WieldSpec.reloadFlag`), so it is right on a teammate and not only on the
@@ -464,7 +498,7 @@ export interface PoseClipCtx {
    */
   accel: number
   accelY: number
-  mode: 'ground' | 'air' | 'hover' | 'fall' | 'wind'
+  mode: 'ground' | 'air' | 'hover' | 'fall' | 'wind' | 'swim'
   /**
    * Vertical velocity, m/s — the AIRBORNE driver from the recipe. A fall can
    * last any length of time, so neither a stride nor a wall clock describes
@@ -524,6 +558,60 @@ export interface PoseClipCtx {
    * centre, so the goldens never see it. Optional: older policies ignore it.
    */
   far?: boolean
+  /**
+   * The replicated `AnimState` this body is in, the one it was in before, and
+   * SECONDS since the change — the rig's own state clock (ADR 0106).
+   *
+   * Every mode above is derived from these plus the physics, and content could
+   * get by on `mode` alone for a POSE. It cannot for a BEAT. An ignition, a
+   * thrust cut, a wall catch, a kick off a wall and a peel off one are all
+   * things that happen AT an edge and are over in a quarter of a second, and
+   * the only honest driver for one is "how long ago did the state change, and
+   * from what". Same shape as `landT`: a clock the rig keeps, an envelope
+   * content states. `stateT` starts large on a fresh body, so "never changed"
+   * is simply far past any window.
+   */
+  state: number
+  prevState: number
+  stateT: number
+  /** The raw replicated `AnimFlags` byte, now and as it was in the previous
+   *  state — for the modifier a beat needs that no eased weight above carries
+   *  (which side the wall was on, on the frame after the kick left it). */
+  flags: number
+  prevFlags: number
+  /**
+   * How far the LIVE travel heading has swung off the body's smoothed root
+   * path, in radians — the rig's own turn LEAD, positive to the left, the
+   * anticipatory half of what it banks its gait on.
+   *
+   * `turn` is the facing's rate and is structurally blind to a turn taken by
+   * travel rather than by facing — strafing round a corner measures 0.00 on
+   * it for the whole run. This sees it, and it sees it the instant the curve
+   * begins. What it is FOR is the head: a body going somewhere new looks
+   * there before it gets there.
+   */
+  lead: number
+  /**
+   * THE SKID (ADR 0108): seconds since this body last pulled up hard from
+   * speed, and how hard — 0..1 across a jog's stop to a full sprint's. A
+   * stop is a REACTION and rides its own envelope like a landing does; the
+   * rig fires the clock off the felt deceleration and content states the
+   * pose. `skidT` starts large, so "never stopped" is past any window.
+   */
+  skidT: number
+  skidSev: number
+  /** Which foot the gait had out front at the plant: +1 the left, −1 the right. */
+  skidDir: number
+  /**
+   * THE PIVOT (ADR 0108): seconds since the travel heading last swung hard
+   * off the root path at speed, how hard (0..1 across a cut to a full
+   * reversal), and which way (+1 left, −1 right, the sign of `lead` at the
+   * moment it fired). A turn taken at a sprint is a plant and a push, not a
+   * lean, and it happens once — so it is a clock and not a weight.
+   */
+  pivotT: number
+  pivotSev: number
+  pivotDir: number
 }
 
 export interface PoseClipSource {

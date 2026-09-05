@@ -1,7 +1,7 @@
 import { el, fill } from '../shared/dom'
 import { button } from '../shared/chrome'
 import { labelled } from './inspect'
-import type { TerrainRecipe, TerrainStamp } from '../../../content/terrain/kit'
+import { POOL_DEPTH_DEFAULT, type TerrainRecipe, type TerrainStamp } from '../../../content/terrain/kit'
 
 /**
  * THE TERRAIN PANEL — the recipe's dials and its stamps, editable (ADR 0094).
@@ -84,7 +84,13 @@ export function terrainPanel(hooks: TerrainHooks): TerrainPanel {
   })
 
   const stampList = el('div', { class: 'wt-list' })
-  const kindPick = el('select', { class: 'wt-num' }, el('option', { text: 'flatten', attrs: { value: 'flatten' } }), el('option', { text: 'raise', attrs: { value: 'raise' } }))
+  const kindPick = el(
+    'select',
+    { class: 'wt-num' },
+    el('option', { text: 'flatten', attrs: { value: 'flatten' } }),
+    el('option', { text: 'raise', attrs: { value: 'raise' } }),
+    el('option', { text: 'pool', attrs: { value: 'pool' } }),
+  )
   const shapePick = el('select', { class: 'wt-num' }, el('option', { text: 'box', attrs: { value: 'box' } }), el('option', { text: 'disc', attrs: { value: 'disc' } }))
   const xField = numField('1')
   const zField = numField('1')
@@ -92,6 +98,8 @@ export function terrainPanel(hooks: TerrainHooks): TerrainPanel {
   const hxField = numField('1')
   const hzField = numField('1')
   const hField = numField('0.5')
+  const depthField = numField('0.2')
+  const wobbleField = numField('0.05')
   const skirtField = numField('1')
   const pavedBox = el('input', { attrs: { type: 'checkbox' } })
   const noteField = el('input', { class: 'wt-text', attrs: { type: 'text', placeholder: 'why is it here' } })
@@ -137,15 +145,22 @@ export function terrainPanel(hooks: TerrainHooks): TerrainPanel {
   numEdit(hxField, 'half x', (s, v) => { s.hx = Math.max(0, v) })
   numEdit(hzField, 'half z', (s, v) => { s.hz = Math.max(0, v) })
   numEdit(hField, 'height', (s, v) => { s.h = v })
+  numEdit(depthField, 'depth', (s, v) => { s.depth = Math.max(0.2, v) })
+  numEdit(wobbleField, 'wobble', (s, v) => { const c = Math.max(0, Math.min(0.6, v)); if (c > 0) s.wobble = c; else delete s.wobble })
   numEdit(skirtField, 'skirt', (s, v) => { s.skirt = Math.max(0, v) })
   pavedBox.addEventListener('change', () => editStamp((s) => { if (pavedBox.checked) s.paved = true; else delete s.paved }, 'stamp paved'))
   noteField.addEventListener('change', () => editStamp((s) => { const t = noteField.value.trim(); if (t) s.note = t; else delete s.note }, 'stamp note'))
 
   const addFlat = button('+ flatten', () => hooks.addStamp('flatten'), { title: 'A flat level at the view centre' })
   const addRaise = button('+ raise', () => hooks.addStamp('raise'), { title: 'A lift at the view centre' })
+  const addPool = button('+ pool', () => hooks.addStamp('pool'), { title: 'A basin dug at the view centre and filled to a level (ADR 0105)' })
   const del = button('remove', () => hooks.removeStamp(), { title: 'Delete the selected stamp (X)' })
 
   const discRow = labelled('radius', rField)
+  const depthRow = el('div', { class: 'wt-xyz' },
+    el('label', { class: 'wt-axis' }, el('span', { class: 'label', text: 'depth' }), depthField),
+    el('label', { class: 'wt-axis' }, el('span', { class: 'label', text: 'wobble' }), wobbleField),
+  )
   const boxRow = el('div', { class: 'wt-xyz' },
     el('label', { class: 'wt-axis' }, el('span', { class: 'label', text: 'hx' }), hxField),
     el('label', { class: 'wt-axis' }, el('span', { class: 'label', text: 'hz' }), hzField),
@@ -168,6 +183,7 @@ export function terrainPanel(hooks: TerrainHooks): TerrainPanel {
       el('label', { class: 'wt-axis' }, el('span', { class: 'label', text: 'h' }), hField),
       el('label', { class: 'wt-axis' }, el('span', { class: 'label', text: 'skirt' }), skirtField),
     ),
+    depthRow,
     labelled('paved', pavedBox),
     labelled('note', noteField),
   )
@@ -178,11 +194,11 @@ export function terrainPanel(hooks: TerrainHooks): TerrainPanel {
     el('div', { class: 'wt-dials' }, ...DIAL_SPECS.map((spec, i) => labelled(spec.label, dialInputs[i]!))),
     el('div', { class: 'label', text: 'stamps' }),
     stampList,
-    el('div', { class: 'wt-row' }, addFlat.node, addRaise.node, del.node),
+    el('div', { class: 'wt-row' }, addFlat.node, addRaise.node, addPool.node, del.node),
     stampFields,
   )
 
-  const stampInputs = [kindPick, shapePick, xField, zField, rField, hxField, hzField, hField, skirtField, pavedBox, noteField]
+  const stampInputs = [kindPick, shapePick, xField, zField, rField, hxField, hzField, hField, depthField, wobbleField, skirtField, pavedBox, noteField]
   let paintedList = ''
 
   return {
@@ -218,6 +234,7 @@ export function terrainPanel(hooks: TerrainHooks): TerrainPanel {
       for (const f of stampInputs) (f as HTMLInputElement).disabled = s === undefined
       discRow.hidden = s?.shape !== 'disc'
       boxRow.hidden = s?.shape !== 'box'
+      depthRow.hidden = s?.kind !== 'pool'
       if (!s) return
       if (kindPick !== active) kindPick.value = s.kind
       if (shapePick !== active) shapePick.value = s.shape
@@ -227,6 +244,8 @@ export function terrainPanel(hooks: TerrainHooks): TerrainPanel {
       if (hxField !== active) hxField.value = String(s.hx ?? 0)
       if (hzField !== active) hzField.value = String(s.hz ?? 0)
       if (hField !== active) hField.value = String(s.h)
+      if (depthField !== active) depthField.value = String(s.depth ?? POOL_DEPTH_DEFAULT)
+      if (wobbleField !== active) wobbleField.value = String(s.wobble ?? 0)
       if (skirtField !== active) skirtField.value = String(s.skirt)
       if (pavedBox !== active) pavedBox.checked = s.paved === true
       if (noteField !== active) noteField.value = s.note ?? ''

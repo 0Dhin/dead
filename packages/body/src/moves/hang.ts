@@ -1,4 +1,4 @@
-import { AnimState, Buttons, DT, type BodyCap, type Ctx, type InputFrame, type V3 } from '@schizo/engine'
+import { AnimFlags, AnimState, Buttons, DT, type BodyCap, type Ctx, type InputFrame, type V3 } from '@schizo/engine'
 import { type PlayerState } from '../state'
 import { packTones } from '../muscle'
 import { stowedOrPinned, yawFacingWall } from '../shared'
@@ -198,6 +198,10 @@ export const driveHang = (
   // Shimmy: strafe along the ledge tangent, only while both the lip top
   // and the wall face still exist at the new spot.
   const d = inp.move[0]
+  // A push the lip REFUSED — the ledge ran out, or a wall is in the way. The
+  // physics shows nothing (nothing moved), so the rig is told (ADR 0112): it
+  // has the outer hand feel past the end for the hold that is not there.
+  let refused = 0
   if (d !== 0) {
     const step = SHIMMY_SPEED * DT * d
     const cand: V3 = [h.point[0] + n[2] * step, h.point[1], h.point[2] - n[0] * step]
@@ -230,7 +234,7 @@ export const driveHang = (
       !(sideBlock && !sideBlock.body.isDynamic())
     ) {
       h.point = [cand[0], top.point[1], cand[2]]
-    }
+    } else refused = d > 0 ? 1 : -1
   }
   const pos: V3 = [
     h.point[0] + n[0] * HANG_WALL_GAP,
@@ -355,6 +359,6 @@ export const driveHang = (
   // change at 0.43 of the gap per frame and the arm it eases toward is
   // dangling, which is 124 mm of the 246.
   ctx.setTone(packTones(st.doll.tone))
-  ctx.setAnim(AnimState.HANG, 0, inp.pitch)
+  ctx.setAnim(AnimState.HANG, refused > 0 ? AnimFlags.HANG_REACH_R : refused < 0 ? AnimFlags.HANG_REACH_L : 0, inp.pitch)
   return true
 }

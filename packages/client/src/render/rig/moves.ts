@@ -99,6 +99,15 @@ export interface MoveModule {
   update?(inst: RigInst, ent: EntityInst, dt: number, ctx: PoseCtx, active: boolean): void
   /** FK writer — owns the pose while active. */
   targets?(t: Targets, inst: RigInst, ent: EntityInst): void
+  /**
+   * The speed the GAIT should run at while this move is active, when it is
+   * not the horizontal one. The driver advances phase, sizes the swing and
+   * grades run/sprint off horizontal speed, which is right for every body on
+   * the ground and for a run along a wall — and wrong for a run UP one, where
+   * the horizontal speed is nil and the legs would freeze mid-stride. Absent
+   * means horizontal, so no existing move changes by a bit.
+   */
+  gaitSpeed?(inst: RigInst, vx: number, vy: number, vz: number): number
   /** Arm pass — the ONE hook dispatched only for the ACTIVE move, because it
    *  competes with wield/carry for the same bones and two modules reaching for
    *  an arm at once is not a decay, it is a fight. */

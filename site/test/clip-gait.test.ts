@@ -44,8 +44,8 @@ const runFracFor = (speed: number, sp: Anchors = ZOMBIE_SPEEDS.zombie): number =
  *  Typed as the real `PoseClipCtx` rather than re-listing its fields: a field
  *  added to the contract then fails HERE, once, instead of at every call. */
 const ctx = (o: Partial<PoseClipCtx> = {}): PoseClipCtx => ({
-  phase: 1.0, idleT: 0, runFrac: 0, speed: 1.0, crouch: 0, stagger: 0, wield: 0,
-  reload: 0, reloadT: 99, swing: 0, swingT: 99, melee: 0, stance: 0, groundDist: 1, mode: 'ground', vy: 0, accel: 0, accelY: 0, landT: 99, landSev: 0, id: 3, posture: null, turn: 0,
+  phase: 1.0, idleT: 0, runFrac: 0, speed: 1.0, fwdFrac: 1, latFrac: 0, crouch: 0, stagger: 0, wield: 0, aim: 0, mount: 0, point: 0,
+  reload: 0, reloadT: 99, swing: 0, swingT: 99, melee: 0, stance: 0, groundDist: 1, mode: 'ground', vy: 0, accel: 0, accelY: 0, landT: 99, landSev: 0, id: 3, posture: null, turn: 0, lead: 0, state: 0, prevState: 0, stateT: 99, flags: 0, prevFlags: 0, skidT: 99, skidSev: 0, skidDir: 0, pivotT: 99, pivotSev: 0, pivotDir: 0,
   ...o,
 })
 

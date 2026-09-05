@@ -1,7 +1,7 @@
 import { smoothstep } from '@schizo/engine'
 import {
   ACCEL_LEAN, ACCEL_LEAN_MAX, AIM_BLADE, AIM_BLADE_BELLY, AIM_BLADE_CHEST,
-  AIM_HEAD_YAW, AIM_TORSO_PITCH,
+  AIM_HEAD_YAW, AIM_TORSO_PITCH, AIM_TORSO_PITCH_DOWN,
   BRACE_CROUCH_RELAX, BRACE_HIT_FOLD, BRACE_LOOK,
   BRACE_TORSO_BACK, CROUCH_AIM_UNBLADE, CROUCH_AIM_UNFOLD, CROUCH_ARMED_UNBLADE,
   CROUCH_BLADE, CROUCH_CHEST_BLADE, CROUCH_FOLD, CROUCH_FOLD_CHEST,
@@ -249,7 +249,9 @@ export function aimStanceOverlay(
   ab.y = (ab.y ?? 0) + AIM_BLADE_BELLY * s * aw
   const ac = t.chest ?? (t.chest = {})
   ac.y = (ac.y ?? 0) + AIM_BLADE_CHEST * s * aw
-  ac.x = (ac.x ?? 0) + aimPitch * AIM_TORSO_PITCH * aw
+  // Asymmetric on purpose: leaning into a downward aim is what the bank's
+  // aim-down clip does and its aim-up clip does not (AIM_TORSO_PITCH_DOWN).
+  ac.x = (ac.x ?? 0) + aimPitch * (aimPitch < 0 ? AIM_TORSO_PITCH_DOWN : AIM_TORSO_PITCH) * aw
   const ah = t.head ?? (t.head = {})
   ah.y = (ah.y ?? 0) - AIM_HEAD_YAW * s * aw
   // Cheek weld. Signs: +x tips an upright bone BACK and +z tips it LEFT, so a

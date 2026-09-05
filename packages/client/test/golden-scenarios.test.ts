@@ -81,10 +81,19 @@ describe('golden scenario poses', () => {
     stage.dispose()
   })
 
-  it('hover — fly up, hold, the HOVER_POSE branch', async () => {
-    const { golden, stage } = await run('hover', [200])
+  it('hover — thrust up on a worn pack, the declared FLY stance', async () => {
+    // Re-baselined 2026-09-04: the scenario had not flown since ADR 0076 made
+    // this pawn's flight a grant from a worn pack — the toggle key did
+    // nothing bare, and the golden pinned a body standing on the floor. It
+    // wears the pack now (`Scenario.wearing`) and the sample is taken in
+    // flight, mid-climb, where the FLY stance and the fly move's root pitch
+    // (ADR 0106, nil at no horizontal speed) are what is drawn.
+    // (The frozen pawn predates the declared FLY state and flies on the
+    // toggle, so the rig INFERS its hover; the shipped pawn's declared flight
+    // and its pitch are pinned by `site/test/pawn-fly.test.ts`.)
+    const { golden, stage } = await run('hover', [120])
     const y = stage.world.bodies.get(bodyIdOf(stage.pawnId, 0))!.rb.translation().y
-    expect(y).toBeGreaterThan(2) // actually airborne and holding, not grounded
+    expect(y).toBeGreaterThan(2) // actually airborne, not grounded
     expect(golden).toMatchSnapshot()
     stage.dispose()
   })

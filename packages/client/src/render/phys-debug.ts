@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { PrimGeom, SimWorld } from '@schizo/engine'
+import { geomHalfExtents, type PrimGeom, type SimWorld } from '@schizo/engine'
 import { sampleBodyPose } from './pools'
 
 /**
@@ -23,7 +23,7 @@ const WIRE_MATERIAL = new THREE.LineBasicMaterial({ color: 0x66ffcc })
 
 /** Wire geometry cache key — capsules are sized per r:hh like the pools. */
 const geomKeyOf = (g: PrimGeom): string =>
-  g.kind === 'capsule' ? `cap:${g.r}:${g.hh}` : g.kind
+  g.kind === 'capsule' ? `cap:${g.r}:${g.hh}` : g.kind === 'profile' ? `prof:${geomHalfExtents(g).join(',')}` : g.kind
 
 const wireEdges = (cache: Map<string, THREE.BufferGeometry>, g: PrimGeom): THREE.BufferGeometry => {
   const key = geomKeyOf(g)
@@ -36,6 +36,13 @@ const wireEdges = (cache: Map<string, THREE.BufferGeometry>, g: PrimGeom): THREE
       case 'cylinder': base = new THREE.CylinderGeometry(0.5, 0.5, 1, 12); break
       case 'cone': base = new THREE.ConeGeometry(0.5, 1, 12); break
       case 'capsule': base = new THREE.CapsuleGeometry(g.r, g.hh * 2, 4, 8); break
+      case 'profile': {
+        // Its collision proxy is a box (world.ts), and that is what a debug
+        // wire should show.
+        const he = geomHalfExtents(g)
+        base = new THREE.BoxGeometry(he[0] * 2, he[1] * 2, he[2] * 2)
+        break
+      }
       case 'heightfield': base = new THREE.BufferGeometry(); break // skipped in frame(); never drawn
     }
     edges = new THREE.EdgesGeometry(base!)
@@ -52,6 +59,7 @@ const scaleForWire = (g: PrimGeom, out: THREE.Vector3): void => {
     case 'cylinder': out.set(g.r * 2, g.hh * 2, g.r * 2); break
     case 'cone': out.set(g.r * 2, g.hh * 2, g.r * 2); break
     case 'capsule': out.set(1, 1, 1); break
+    case 'profile': out.set(1, 1, 1); break
     case 'heightfield': out.set(1, 1, 1); break
   }
 }

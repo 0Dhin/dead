@@ -350,7 +350,15 @@ export interface Ctx {
     origin: V3,
     dir: V3,
     maxDist: number,
-    opts?: { includeSelf?: boolean; excludeSensors?: boolean; exclude?: number; phantoms?: boolean },
+    opts?: {
+      includeSelf?: boolean
+      excludeSensors?: boolean
+      exclude?: number
+      phantoms?: boolean
+      /** With `excludeSensors`, still hit LIQUID volumes (ADR 0105) — a shot
+       *  wants the water's surface; a ground probe never does. */
+      liquids?: boolean
+    },
   ): RaycastHit | null
 
   /**
@@ -438,6 +446,17 @@ export interface Ctx {
    * raycast's question.
    */
   groundAt(x: number, z: number): number
+
+  /**
+   * THE WATER'S SURFACE over (x, z) (ADR 0105): the top of the highest
+   * liquid volume standing there, or `-Infinity` on dry ground — so
+   * `waterAt(x, z) - feetY` is how deep a body is wading, and negative or
+   * `-Infinity` both mean dry. What a script that integrates its own gravity
+   * (a pawn, a walker) reads to wade and swim; bodies the solver owns need
+   * nothing, the step floats them. Exact and allocation-free, like
+   * `groundAt`.
+   */
+  waterAt(x: number, z: number): number
 
   /**
    * True on the ONE tick after a prediction correction shifted this

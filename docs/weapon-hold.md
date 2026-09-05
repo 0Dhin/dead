@@ -322,6 +322,20 @@ Ordered by what a player would notice first.
   rather than wrapped around it, which is a compromise with the modelling
   rather than a solution to it. `WieldViewmodel.hideSupport` remains the
   first-person answer.
-- **Both guns' fingers are the same four numbers.** `HAND_PISTOL` poses the
-  lead hand and the support hand alike on both weapons; a magwell grip, a
-  forend grip and a pistol's support wrap are three different hands.
+- ~~**Both guns' fingers are the same four numbers.**~~ DONE
+  ([ADR 0113](decisions/0113-a-gun-is-drawn-from-its-blueprint-and-held-from-the-bank.md)):
+  `WieldSpec.hand`/`supportHand` name each grip's curl — the rifle's support
+  hand wraps the magwell, a pistol's cups the firing hand.
+- **The models are drawn from blueprints now** (same ADR): the rifle is an
+  AKM and the deagle a Mark XIX, built from `profile` prims — outlines
+  extruded to a thickness — where a box lied about the silhouette. The bench
+  (`/studio/model/?def=rifle`) hides the magazine under its ground plane; judge
+  the guns in the hold scenarios.
+- **The pistol's isoceles is the bank's** (same ADR): `pistolAimNeutral`
+  holds the gun at arm's length with the support arm the more bent, and ours
+  extended to match (`AIM_EXTEND` 0.56, the off hand back along the grip).
+  The clip's gun-at-chest-height with the head turned onto it was NOT taken —
+  the barrel stays under the eye by budget.
+- **The armed walk keeps its stride** (same ADR): the gait and idle clips
+  stand down for a weapon UP, not one carried, and the draw turns the body to
+  the holster for a beat.

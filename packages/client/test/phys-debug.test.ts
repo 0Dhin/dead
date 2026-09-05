@@ -27,6 +27,8 @@ const mkRec = (id: number, x: number, ghosted = false): BodyRec =>
     wokeTick: -1,
     sensor: false,
     ghosted,
+    liquid: false,
+    selfGravity: false,
     localPos: [0, 0, 0],
     localRot: qIdent(),
     rb: null as never,

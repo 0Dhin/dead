@@ -1171,10 +1171,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         // Footsteps: speed-based timer, plays from a small pool at the pawn's feet.
         // Fires on ground (NORMAL + low vertical velocity) and while wall-running.
         if (footsteps) {
-          const moving = pawnState === AnimState.NORMAL || pawnState === AnimState.WALLRUN
+          const wallrun = pawnState === AnimState.WALLRUN || pawnState === AnimState.WALLCLIMB
+          const moving = pawnState === AnimState.NORMAL || wallrun
           const grounded = pawnState === AnimState.NORMAL && Math.abs(jvy) < 1.5
-          const wallrun = pawnState === AnimState.WALLRUN
-          footsteps.update(dt, pb.currPos, Math.hypot(jvx, jvz), moving && (grounded || wallrun))
+          // A climb's speed is vertical; its feet strike the wall all the same.
+          footsteps.update(dt, pb.currPos, wallrun ? Math.hypot(jvx, jvy, jvz) : Math.hypot(jvx, jvz), moving && (grounded || wallrun))
         }
       }
     } else if (drivingId !== null) {

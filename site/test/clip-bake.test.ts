@@ -128,6 +128,12 @@ const WANTED = [
   // first third (ADR 0062), and a folded torso is what a body that has just
   // been hit does for the rest of it.
   'VRM|Tired@32',
+  // THE SWIM (`pawn/swim-clips.view.ts`, ADR 0105): a tread and a crawl, both
+  // loops, crossfaded on speed over the sim's surface spring. The whole-body
+  // pitch stays the rig's (the sim owns the lean), so these carry the limbs
+  // and the spine's curl.
+  'VRM|SwimIdleLoop@80',
+  'VRM|SwimFwdLoop@80',
   // The pawn's WALK, over its procedural gait (`pawn/gait-clips.view.ts`).
   // Measured: strides 1.31 m per cycle, feet exactly half a cycle apart, and a
   // left strike at p=0.25 — which is the rig's own `RIG_STRIKE_P`, so it needs
@@ -221,6 +227,26 @@ const WANTED = [
   'VRM|SwordDash@37',
   'VRM|MeleeHook@11',
   'VRM|MeleeHookRec@14',
+  // ---------------------------------------------------------------------
+  // THE SPRINT'S UPPER BODY (`pawn/gait-clips.view.ts`, ADR 0107). Rejected
+  // above for its FEET — lowest at p 0.33 and 0.67, so the IK has no honest
+  // footfall — and taken here for everything above the hips, where that
+  // objection has no purchase: the near pawn's legs are the IK's regardless.
+  // Measured against `SprintLoop`: 60° of arm swing against 14°, 95° of sweep
+  // against 19°, elbows working 50–128° against a lock at 78–93°, a level head
+  // against one 18° up. Its thighs alternate at exactly half a cycle (forward
+  // peaks at p 0.83 / 0.33), which is the phase it is locked on.
+  'VRM|RunAnime@13',
+  // THE JETPACK'S FLIGHT (`pawn/gait-clips.view.ts`, ADR 0106). Prone — the
+  // root pitches 91° — and the table keeps that in the root channel, so the
+  // rig's fly move pitches the skeleton by speed and this carries the limbs:
+  // a flat spine, head up 19°, knees at ~28°, feet pointed at 55°.
+  //
+  // Its ARMS are not read, and its sibling `FlyingForwardSuper` is not baked
+  // at all: the two differ in the arms alone, and an overhead arm retargets
+  // onto the YXZ euler pole (shoulder z = ±175°), where a blend sweeps rather
+  // than interpolates. The sweep the flight wants is authored instead.
+  'VRM|FlyingForward@12',
 ] as const
 
 /**

@@ -288,3 +288,84 @@ being pinned.
 
 Held below `PATH_MIN_SPEED` rather than decayed, so stopping does not spin the
 remembered path while the last of the velocity noise bleeds off.
+
+
+## Beats, and the clock they ride (2026-09-04)
+
+The recipe above has five drivers — distance, a wall clock, `vy`, a physical
+envelope, a replicated flag — and none of them can describe a quarter-second
+thing that happens AT a change of state: a pack lighting, a pack dying, a
+wall caught, a wall kicked off, a wall let go of. So the rig keeps a **state
+clock** ([ADR 0106](decisions/0106-flight-is-a-pitched-body-and-a-beat-has-a-clock.md)):
+`PoseClipCtx.stateT` is seconds since the replicated `AnimState` changed,
+with `state`, `prevState` and the previous state's `flags` beside it. Content
+states the envelope — a sine over 0.2–0.35 s — and ADDS the beat to whatever
+pose is there, the way `addClipToRig` adds a delta: a beat is a thing that
+happens TO a body, not a pose of its own, so it composes over the walk, the
+air, the wield and the landing without any of them standing down.
+`content/pawn/beats.view.ts` is the worked example: the ignition, the cut,
+the catch, the kick and the peel.
+
+Two more clocks fire off the physics rather than a state
+([ADR 0108](decisions/0108-a-stop-and-a-cut-at-speed-are-fired-reactions.md)):
+the **skid** (a hard felt deceleration from a remembered peak) and the
+**pivot** (the live heading swinging past 60° off the smoothed path at speed).
+Both are graded and handed over as `skidT`/`skidSev` and `pivotT`/`pivotSev`
+— the landing's shape a third and fourth time — because a stop and a cut at
+speed happen once, and a weight cannot say "once".
+
+And the write-out itself carries momentum now
+([ADR 0110](decisions/0110-the-write-out-is-a-spring.md)): every bone tracks
+its target through an exactly-stepped damped spring rather than a first-order
+ease, so a change of target mid-swing continues the swing into the new pose
+instead of reversing it on the frame. Trunk and head critically damped; arms
+and legs a touch under, for follow-through.
+
+A move that is a whole-skeleton TURN — a run up a wall, a flight — pitches or
+rolls the root in its move module (`rootTilt`), the swim's precedent; a clip
+cannot reach the root. And a move whose speed is not horizontal declares
+`MoveModule.gaitSpeed`, or its legs freeze
+([ADR 0109](decisions/0109-a-run-up-a-wall-and-the-edges-of-one.md)).
+
+**And a body that does not face the way it is going** reads the travel
+decomposition, not the speed: `PoseClipCtx.fwdFrac`/`latFrac` are the signed
+shares of the travel in the body's own frame, and a lean or a limb trail taken
+off `speed` alone points forward for every direction
+([ADR 0111](decisions/0111-a-flier-leans-into-its-travel-not-its-facing.md)).
+Flight is the sharp case — the pawn flies where it looks — but the rule is
+general, and the gait has followed it since it was written.
+
+
+## A transition is a target, not a blend (2026-09-05)
+
+The spring above smooths every target; it cannot smooth a target that moves
+by a body length on one frame, and that is what every "teleport" in this rig
+has turned out to be. The stop was three of them at once
+([ADR 0112](decisions/0112-a-stop-is-a-transition-and-a-ledge-has-an-end.md)):
+the foot IK planting a mid-swing foot under the hip the frame the gait let
+go, the standing idle entering at its full weight shift, the settle landing
+at full depth. The rule that came out of it: **anything read straight off
+the sim's speed moves in one frame**, because the sim sheds 40 % of its speed
+a tick — so the sink, the rocker and the strafe rock are eased or banded,
+the settle is an envelope, the idle settles onto its stance, and a foot the
+stride left in the air takes the idle's own step down from where it is.
+
+The same ADR is the hang's: a body-owning move may place its own FEET
+(`mantleLegs` in `states/hang.ts` runs the foot IK's solve against the same
+pelvis frame) and, when it ends, hand them to the foot IK as its plants, so
+the walk starts from the pose the move left. And a hand that runs off the
+end of a ledge is DERIVED like the shimmy — probe under the grip, bisect for
+the corner — while the one thing about a corner a replica cannot see, that
+the stick is pushing past it, rides the flags (`AnimFlags.HANG_REACH_*`).
+
+**Two rules from the gun pass (2026-09-05,
+[ADR 0113](decisions/0113-a-gun-is-drawn-from-its-blueprint-and-held-from-the-bank.md)).**
+A clip-only bone must have an owner every frame: the write-out eases only the
+bones in the target bag, and the neck — written by clips and by nothing
+procedural — froze at a walk's last frame for the length of every hold and
+every stop until the driver gave it a rest target before the pose-clip seam.
+And a held weapon stands the clips down only as far as it is UP:
+`PoseClipCtx.aim`/`mount`/`point` are the rig's eases, a carried weapon is
+pinned in the yaw frame and does not move when the chest does, and the armed
+walk keeps its authored stride. The arms never come from a clip while a weapon
+is held.

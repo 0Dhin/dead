@@ -61,7 +61,7 @@ import type { ScheduledOp } from './driver'
 // one resolver — the double-damage fix). Wire format unchanged except the
 // pong, which grows `margin` (the hub's live op stamp margin, a diagnostic
 // the dev panel shows so a laggy-lobby report can name its cause).
-export const PROTOCOL_VERSION = 10
+export const PROTOCOL_VERSION = 11
 /** Bump on ANY engine release: sim-affecting changes (rapier pin, math,
  *  op semantics) desync mixed fleets even when the wire format is stable.
  *  Kept in lockstep with packages/engine/package.json "version". */

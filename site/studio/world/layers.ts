@@ -4,7 +4,7 @@ import { closedShells, type Placement } from '../../../content/world/layout'
 import { R_IN, sandboxField } from '../../../content/modes/sandbox'
 import { populatedReach } from '../../../content/world/world'
 import { HORDE_POP } from '../../../content/creatures/kit'
-import type { TerrainRecipe, TerrainStamp } from '../../../content/terrain/kit'
+import { stampDistance, waterLevelAt, type TerrainRecipe, type TerrainStamp } from '../../../content/terrain/kit'
 
 /**
  * THE OVERLAYS — everything that is true about this map and invisible.
@@ -187,7 +187,21 @@ function stampRing(s: TerrainStamp, grow: number, heightAt: (x: number, z: numbe
     const sn = Math.sin(a)
     let x: number
     let z: number
-    if (s.shape === 'disc') {
+    if (s.kind === 'pool' && (s.wobble ?? 0) > 0) {
+      // A wobbled pool's edge is where its warped distance field crosses
+      // `grow`: found by bisection along the ray, between the centre and the
+      // bounding radius, so the outline is the shore the ground was dug to.
+      const bound = (s.shape === 'disc' ? (s.r ?? 0) : Math.max(s.hx ?? 0, s.hz ?? 0)) * (1 + (s.wobble ?? 0)) + grow + 2
+      let lo = 0
+      let hi = bound
+      for (let k = 0; k < 18; k++) {
+        const mid = (lo + hi) / 2
+        if (stampDistance(s, s.x + c * mid, s.z + sn * mid) < grow) lo = mid
+        else hi = mid
+      }
+      x = s.x + c * lo
+      z = s.z + sn * lo
+    } else if (s.shape === 'disc') {
       const r = (s.r ?? 0) + grow
       x = s.x + c * r
       z = s.z + sn * r
@@ -270,7 +284,8 @@ export function layers(): Layers {
       const common: number[] = []
       const runner: number[] = []
       const elite: number[] = []
-      for (const b of sandboxField(count, closedShells(lastLayout), heightAt, reach)) {
+      const recipe = lastRecipe
+      for (const b of sandboxField(count, closedShells(lastLayout), heightAt, reach, (x, z) => waterLevelAt(recipe, x, z))) {
         const into = b.def === 'zombie' ? common : b.def === 'zombie-tiny' ? runner : elite
         into.push(b.x, heightAt(b.x, b.z) + LIFT, b.z)
       }

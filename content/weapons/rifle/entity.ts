@@ -238,6 +238,11 @@ export default defineEntity({
     recoilAbsorb: 0.5,
     grip: [0.03, -0.05, 0.14],
     gripRot: PISTOL_GRIP_ROT,
+    // The firing hand on the pistol grip; the support hand WRAPPED round the
+    // magwell — all four fingers and the thumb closed on it, a different hand
+    // from a pistol's cup (WieldSpec.hand, ADR 0113).
+    hand: { index: 0.15, fingers: 1.3, thumb: 0.7 },
+    supportHand: { index: 1.35, fingers: 1.4, thumb: 0.9 },
     // The off hand grips the MAGWELL, not the forend's nose — the modern
     // compact hold, and here it is arithmetic before it is style. From the far
     // shoulder, across the body, a nose grip sits 1.30× the arm's length away

@@ -29,7 +29,7 @@ import {
 } from '../../../content/world/mood.view'
 import type { Placement } from '../../../content/world/layout'
 import { STAMPS, TERRAIN } from '../../../content/world/terrain'
-import { terrainHeightAt, worstGradeIn, type TerrainRecipe, type TerrainStamp } from '../../../content/terrain/kit'
+import { POOL_DEPTH_DEFAULT, poolSpill, poolsOf, terrainHeightAt, worstGradeIn, type TerrainRecipe, type TerrainStamp } from '../../../content/terrain/kit'
 import { FLOW_MAX_GRADE } from '../../../packages/engine/src/sim/flow'
 import { HORDE_POP } from '../../../content/creatures/kit'
 import { makeTerrainView, type TerrainView } from '../../../content/world/terrain.view'
@@ -646,9 +646,15 @@ function addStamp(kind: TerrainStamp['kind']): void {
       shape: 'disc',
       x: Math.round(t.x),
       z: Math.round(t.z),
-      r: 12,
-      h: kind === 'flatten' ? Math.round(terrainHeightAt(recipe, t.x, t.z) * 2) / 2 : 4,
-      skirt: 10,
+      r: kind === 'pool' ? 14 : 12,
+      // A pool starts a body-height under the ground it is dug in, so its
+      // banks hold from the first frame; a flatten starts AT the ground.
+      h:
+        kind === 'flatten' ? Math.round(terrainHeightAt(recipe, t.x, t.z) * 2) / 2
+        : kind === 'pool' ? Math.round((terrainHeightAt(recipe, t.x, t.z) - 1.8) * 2) / 2
+        : 4,
+      ...(kind === 'pool' ? { depth: POOL_DEPTH_DEFAULT, wobble: 0.2 } : {}),
+      skirt: kind === 'pool' ? 14 : 10,
     },
   ]
   const origins = [...stampOrigins, null]
@@ -1321,6 +1327,13 @@ function facts(): Field[] {
     value: `${gradeWorst.toFixed(2)} / ${(FLOW_MAX_GRADE / 2).toFixed(2)}`,
     warn: gradeWorst >= FLOW_MAX_GRADE / 2,
   })
+  // The water (ADR 0105): each pool's SPILL — how far its surface stands
+  // over the ground past its skirt. Positive is water the sim believes in and
+  // nothing draws; `water.test.ts` refuses it, so warn before the save does.
+  for (const [i, s] of poolsOf(recipe).entries()) {
+    const spill = poolSpill(recipe, s)
+    out.push({ label: `pool ${i} spill`, value: `${spill.toFixed(2)} m`, warn: spill > 0 })
+  }
   // Says so when the plan view has taken the weather off, because it is a
   // departure from what the game draws and a reader comparing the two should
   // know which they are looking at.

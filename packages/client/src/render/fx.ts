@@ -63,17 +63,17 @@ const IMPACT_PARTICLES = 12
 // it is the wound's core, and the volume rides BloodFX; metal is a handful of
 // tiny fast HDR sparks that die young (the one kind that must BLOOM); wood
 // throws heavier chips that drop.
-const IMPACT_LIFE: Record<ImpactKind, number> = { flesh: 0.32, dust: 0.7, concrete: 0.5, metal: 0.22, wood: 0.45, glass: 0.3 }
-const IMPACT_COLOR: Record<ImpactKind, number> = { flesh: 0x9c1f14, dust: 0xcfc0a0, concrete: 0xa8a49b, metal: 0xffc86e, wood: 0x6f5433, glass: 0xd8ecf4 }
-const IMPACT_SIZE: Record<ImpactKind, number> = { flesh: 0.09, dust: 0.22, concrete: 0.15, metal: 0.05, wood: 0.09, glass: 0.05 }
-const IMPACT_GRAV: Record<ImpactKind, number> = { flesh: 7, dust: -0.4, concrete: 2, metal: 6, wood: 7, glass: 8 }
-const IMPACT_DRAG: Record<ImpactKind, number> = { flesh: 0, dust: 2.5, concrete: 1.8, metal: 0.4, wood: 0.6, glass: 0.3 }
-const IMPACT_SPREAD: Record<ImpactKind, number> = { flesh: 1.6, dust: 1.1, concrete: 1.3, metal: 2.6, wood: 1.7, glass: 2.2 }
+const IMPACT_LIFE: Record<ImpactKind, number> = { flesh: 0.32, dust: 0.7, concrete: 0.5, metal: 0.22, wood: 0.45, glass: 0.3, splash: 0.6 }
+const IMPACT_COLOR: Record<ImpactKind, number> = { flesh: 0x9c1f14, dust: 0xcfc0a0, concrete: 0xa8a49b, metal: 0xffc86e, wood: 0x6f5433, glass: 0xd8ecf4, splash: 0xd9eefc }
+const IMPACT_SIZE: Record<ImpactKind, number> = { flesh: 0.09, dust: 0.22, concrete: 0.15, metal: 0.05, wood: 0.09, glass: 0.05, splash: 0.17 }
+const IMPACT_GRAV: Record<ImpactKind, number> = { flesh: 7, dust: -0.4, concrete: 2, metal: 6, wood: 7, glass: 8, splash: 9 }
+const IMPACT_DRAG: Record<ImpactKind, number> = { flesh: 0, dust: 2.5, concrete: 1.8, metal: 0.4, wood: 0.6, glass: 0.3, splash: 0.9 }
+const IMPACT_SPREAD: Record<ImpactKind, number> = { flesh: 1.6, dust: 1.1, concrete: 1.3, metal: 2.6, wood: 1.7, glass: 2.2, splash: 2.4 }
 // Sparks must clear the bloom threshold or they are grit; everything else
 // stays matte (1).
-const IMPACT_HDR: Record<ImpactKind, number> = { flesh: 1, dust: 1, concrete: 1, metal: 2.6, wood: 1, glass: 1.7 }
+const IMPACT_HDR: Record<ImpactKind, number> = { flesh: 1, dust: 1, concrete: 1, metal: 2.6, wood: 1, glass: 1.7, splash: 1.25 }
 
-export type ImpactKind = 'flesh' | 'dust' | 'concrete' | 'metal' | 'wood' | 'glass'
+export type ImpactKind = 'flesh' | 'dust' | 'concrete' | 'metal' | 'wood' | 'glass' | 'splash'
 
 /** Surface tag → impact kind: the framework's default read of schizo ADR
  *  0021's vocabulary. Untagged (and anything unknown) falls back to the tan
@@ -85,6 +85,8 @@ export function surfaceImpactKind(surface: string | undefined): ImpactKind {
     case 'glass': return 'glass'
     case 'concrete':
     case 'tarmac': return 'concrete'
+    // A liquid volume's top (ADR 0105): the shot stopped at the surface.
+    case 'water': return 'splash'
     default: return 'dust'
   }
 }
@@ -280,7 +282,7 @@ export class ShotFX {
     let buf = this.thuds.get(kind) ?? null
     if (buf) return buf
     const ctx = this.listener.context
-    const dur = kind === 'flesh' ? 0.09 : kind === 'metal' ? 0.16 : kind === 'glass' ? 0.12 : kind === 'wood' ? 0.1 : 0.14
+    const dur = kind === 'flesh' ? 0.09 : kind === 'metal' ? 0.16 : kind === 'glass' ? 0.12 : kind === 'wood' ? 0.1 : kind === 'splash' ? 0.2 : 0.14
     const n = Math.floor(ctx.sampleRate * dur)
     buf = ctx.createBuffer(1, n, ctx.sampleRate)
     const d = buf.getChannelData(0)
@@ -303,6 +305,11 @@ export class ShotFX {
         // A thock: a knock's low partial under a fast noise attack.
         lp += (w - lp) * 0.22
         d[i] = (lp * 1.8 + Math.sin(2 * Math.PI * 420 * t) * 0.4) * Math.exp(-t * 48)
+      } else if (kind === 'splash') {
+        // A plop: a partial that FALLS in pitch (the bubble closing) under a
+        // wet, lowpassed hiss that outlasts it.
+        lp += (w - lp) * 0.18
+        d[i] = (Math.sin(2 * Math.PI * (380 - 1100 * t) * t) * 0.55 * Math.exp(-t * 40) + lp * 1.4 * Math.exp(-t * 16))
       } else {
         lp += (w - lp) * 0.3 // brighter: dirt/grit scatter
         d[i] = lp * 1.6 * Math.exp(-t * 26)
@@ -328,7 +335,7 @@ export class ShotFX {
     }
     slot.holder.position.set(at[0], at[1], at[2])
     slot.sound.setBuffer(buf)
-    slot.sound.setVolume(kind === 'flesh' ? 0.8 : kind === 'metal' || kind === 'glass' ? 0.5 : 0.55)
+    slot.sound.setVolume(kind === 'flesh' ? 0.8 : kind === 'metal' || kind === 'glass' ? 0.5 : kind === 'splash' ? 0.7 : 0.55)
     slot.sound.play()
   }
 
@@ -355,9 +362,11 @@ export class ShotFX {
       s.scale.set(size, size, 1)
       s.visible = true
       // Hemisphere around `back` + jitter — render-side Math.random is fine.
-      b.vel[i * 3] = (back[0] * 0.8 + (Math.random() - 0.5)) * spread
-      b.vel[i * 3 + 1] = (back[1] * 0.8 + (Math.random() - 0.2)) * spread
-      b.vel[i * 3 + 2] = (back[2] * 0.8 + (Math.random() - 0.5)) * spread
+      // A splash ignores `back`: water throws UP whatever the angle in.
+      const upward = kind === 'splash'
+      b.vel[i * 3] = ((upward ? 0 : back[0] * 0.8) + (Math.random() - 0.5) * (upward ? 0.7 : 1)) * spread
+      b.vel[i * 3 + 1] = ((upward ? 0.7 : back[1] * 0.8) + (Math.random() - (upward ? 0 : 0.2))) * spread
+      b.vel[i * 3 + 2] = ((upward ? 0 : back[2] * 0.8) + (Math.random() - 0.5) * (upward ? 0.7 : 1)) * spread
     }
     b.t = 0
     this.playThud(kind, point)

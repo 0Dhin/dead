@@ -455,6 +455,11 @@ export default defineEntity({
  * feature. A band whose every sector is full simply gets no more bodies, which
  * is the correct answer and is how quiet ground stays quiet.
  */
+/** m of water over the ground above which the Director will not place a
+ *  body — knee-deep, well under the raster's own wade gate, so a spawn never
+ *  starts in a cell the field would refuse to route through. */
+const SPAWN_WADE_MAX = 0.35
+
 function findSpot(
   ctx: Ctx,
   pawns: readonly number[],
@@ -490,6 +495,10 @@ function findSpot(
     const x = ax + dx * r
     const z = az + dz * r
     if (inClosedShell(shells, x, z)) continue
+    // Not in a pool (ADR 0105): a body that arrives chest-deep arrives
+    // swimming nowhere, and one that arrives under the surface is a body
+    // nobody sees walking in. The shallows stay fair — a wader is a threat.
+    if (ctx.waterAt(x, z) - ctx.groundAt(x, z) > SPAWN_WADE_MAX) continue
     // Does this ground have room? Floor (not truncation) so the grid stays
     // continuous across the origin, and inline rather than through
     // `sectorAt` so the search allocates nothing.

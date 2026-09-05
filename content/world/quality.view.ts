@@ -289,6 +289,17 @@ export interface Quality {
    * Render-only by construction — the sim has no blades.
    */
   grass: number
+  /**
+   * THE WATER (`water.view.ts`, ADR 0105): how much of the surface's shading
+   * a tier pays for. 0 — a flat tinted sheet with a fresnel, one noise layer
+   * and no sparkle; 1 — the full surface: two ripple layers, the sky
+   * reflection with the sun's glint and its sparkle, shore foam and the wakes
+   * off the press field, caustics in the shallows. The surfaces themselves
+   * are drawn at every tier — a pool that vanished with a preset would be a
+   * pool a player could not see they were about to walk into. Fragment cost
+   * only, over the pixels the water covers.
+   */
+  water: number
 }
 
 /**
@@ -318,6 +329,7 @@ const OFF: Quality = {
   godRays: false,
   froxel: 0,
   grass: 0,
+  water: 0,
 }
 
 /**
@@ -374,6 +386,7 @@ const MEDIUM: Quality = {
   volumetric: true,
   dust: 1,
   grass: 0.6,
+  water: 1,
 }
 
 /**

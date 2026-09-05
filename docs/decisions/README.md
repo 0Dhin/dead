@@ -142,6 +142,15 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0102](0102-a-sandbox-is-a-map-not-a-ring.md) | A sandbox is a map, not a ring |
 | [0103](0103-the-camera-comes-home-behind-the-vehicle.md) | The camera comes home behind the vehicle |
 | [0104](0104-a-vehicle-is-framed-by-its-own-size.md) | A vehicle is framed by its own size, and centred |
+| [0105](0105-the-water-is-a-level-not-a-mesh.md) | The water is a level, not a mesh |
+| [0106](0106-flight-is-a-pitched-body-and-a-beat-has-a-clock.md) | Flight is a pitched body, and a beat has a clock |
+| [0107](0107-the-sprint-s-upper-body-is-the-anime-run.md) | The sprint's upper body is the anime run |
+| [0108](0108-a-stop-and-a-cut-at-speed-are-fired-reactions.md) | A stop and a cut at speed are fired reactions |
+| [0109](0109-a-run-up-a-wall-and-the-edges-of-one.md) | A run up a wall, and the edges of one |
+| [0110](0110-the-write-out-is-a-spring.md) | The write-out is a spring |
+| [0111](0111-a-flier-leans-into-its-travel-not-its-facing.md) | A flier leans into its travel, not its facing |
+| [0112](0112-a-stop-is-a-transition-and-a-ledge-has-an-end.md) | A stop is a transition, and a ledge has an end |
+| [0113](0113-a-gun-is-drawn-from-its-blueprint-and-held-from-the-bank.md) | A gun is drawn from its blueprint, and held from the bank |
 
 ## Ancestors (cited from this codebase)
 

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { DT, LocalSequencer, SimWorld, qIdent } from '@schizo/engine'
+import { DT, LocalSequencer, SimWorld, geomHalfExtents, qIdent } from '@schizo/engine'
 import { AvatarSync, ModelSync, PrimPools, RigRenderer, entityBounds } from '@schizo/client'
 import { resolveFactory } from '../../../packages/engine/src/entity/def'
 import { defs } from '../../manifest.sim'
@@ -459,6 +459,8 @@ export function drawnBounds(bench: Bench): THREE.Box3 {
         case 'cylinder':
         case 'cone': half.set(g.r, g.hh, g.r); break
         case 'capsule': half.set(g.r, g.hh + g.r, g.r); break
+      case 'profile': { const he = geomHalfExtents(g); half.set(he[0], he[1], he[2]); break }
+        case 'profile': { const he = geomHalfExtents(g); half.set(he[0], he[1], he[2]); break }
       }
       centre.set(rec.currPos[0], rec.currPos[1], rec.currPos[2])
       grow()
@@ -504,6 +506,7 @@ export function benchBounds(bench: Bench): THREE.Box3 {
       case 'cylinder':
       case 'cone': half.set(g.r, g.hh, g.r); break
       case 'capsule': half.set(g.r, g.hh + g.r, g.r); break
+      case 'profile': { const he = geomHalfExtents(g); half.set(he[0], he[1], he[2]); break }
       case 'heightfield': half.set(g.sx / 2, (g.maxY - g.minY) / 2, g.sz / 2); break
     }
     centre.set(rec.currPos[0], rec.currPos[1], rec.currPos[2])

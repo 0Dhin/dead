@@ -108,6 +108,38 @@ export interface HangState {
   lastX: number
   lastZ: number
   has: boolean
+  /**
+   * THE END OF THE LEDGE (ADR 0112). How far along the lip, from the remembered
+   * edge point, each side's ledge runs out — `Infinity` where it does not. Found
+   * by probing under each hand's grip and bisecting toward the body, so a hand
+   * that would hang in the air past a corner grips the corner instead.
+   */
+  endL: number
+  endR: number
+  /** The corner reaction's eased weight, and which side it is on (+1 = the
+   *  body's right). The side latches so the ease-out keeps its direction. */
+  cornerW: number
+  cornerDir: number
+  /** The reach past the end — the sim says the stick is pushing into the void
+   *  (`AnimFlags.HANG_REACH_*`) — eased, with its own clock for the feeling
+   *  motion. */
+  reach: number
+  reachT: number
+  /**
+   * THE MANTLE'S FEET: where the lead foot hooks the ledge top and where the
+   * trailing one lands beside it, in the world. Found once per climb from the
+   * remembered lip, pinned by a leg solve while the move owns the body, and
+   * handed to the foot IK as its plants when the state ends — so the walk
+   * starts from feet that are already where they are drawn.
+   */
+  footLead: THREE.Vector3
+  footTrail: THREE.Vector3
+  feetFound: boolean
+  /** How far IN over the top the body has walked, 0..1 of `CLIMB_IN` — the
+   *  stand-up unfolds over this, because the height is spent before the sim
+   *  walks the hips in and a stand cut on height alone stood the body upright
+   *  at the edge and slid it forward. */
+  mantleIn: number
 }
 
 /** Wall-run (`states/wallrun.ts`): eased weight, the latched side (true =
@@ -129,6 +161,37 @@ export interface ReachState {
   x: number
   y: number
   z: number
+}
+
+/** Swimming (ADR 0105, `states/swim.ts`): the eased weight, and how far the
+ *  body has laid out from a tread to a crawl. */
+export interface SwimState {
+  blend: number
+  prone: number
+}
+
+/** Flight (ADR 0106): the move's weight, the eased whole-skeleton pitch into
+ *  the travel, and the eased roll into a turn. */
+export interface FlyState {
+  blend: number
+  pitch: number
+  roll: number
+}
+
+/** The wall climb (ADR 0109): the move's weight, and the eased contact the
+ *  reaching hand rides up the face. */
+export interface ClimbState {
+  blend: number
+  point: THREE.Vector3
+  normal: THREE.Vector3
+}
+
+/** A fired REACTION clock (ADR 0108): seconds since it fired, its severity
+ *  0..1, and a signed direction where one applies. The skid and the pivot. */
+export interface BeatState {
+  clock: number
+  sev: number
+  dir: number
 }
 
 /** Landing absorb: seconds since touchdown (drives the envelope), the impact
@@ -306,6 +369,11 @@ export interface RigInst {
   groundDist: number
   /** The eased reach-backstop drop (m) — see `foot-ik.ts`. */
   drop: number
+  /** The eased walking sink — the pelvis riding low while moving so the leg
+   *  solve has headroom (`WALK_SINK`, `RUN_SINK`). Eased because the sim sheds
+   *  40 % of its speed a tick: read raw, a sprint stop stood the body up 27 mm
+   *  in one frame as the run's sink let go (ADR 0112). */
+  sink: number
   groundAge: number
   /** Seconds banked by distance-LOD frames this rig SKIPPED, handed to the
    *  next real pose as part of its `dt`. Every time-integrated quantity in
@@ -335,6 +403,8 @@ export interface RigInst {
   squash: Record<string, number>
   /** Eased local rotation per animated bone (YXZ euler). */
   angles: Record<string, Euler3>
+  /** …and each bone's angular velocity through the write-out spring (ADR 0110). */
+  angVel: Record<string, Euler3>
   /** pose:'custom' driver scratch — allocated on first frame, reused. */
   customCtx?: CustomRigCtx
   phase: number
@@ -491,6 +561,36 @@ export interface RigInst {
   /** Speed-vault clock (the motion is too brief for geometric phasing). */
   vaultT: number
   reach: ReachState
+  swim: SwimState
+  fly: FlyState
+  climb: ClimbState
+  /**
+   * The STATE CLOCK (ADR 0106): the replicated state this body is in, the one
+   * before it, and seconds since the change. What every edge beat — an
+   * ignition, a cut, a catch, a kick, a peel — is driven by, in the rig and in
+   * content alike (`PoseClipCtx.stateT`).
+   */
+  curState: number
+  prevState: number
+  stateT: number
+  /** The flags byte as it stood on the last frame of the previous state. */
+  prevFlags: number
+  curFlags: number
+  /** The turn LEAD this frame (live heading off the smoothed path), kept so
+   *  the pose-clip seam can hand it on. */
+  pathLead: number
+  /** This body's flat FACING, as the driver derives it each frame. Kept on the
+   *  instance because a move's `update` runs before the root frame is composed
+   *  and still has to know which way "forward" is (ADR 0111). */
+  faceX: number
+  faceZ: number
+  /** The speed this body was recently doing — a peak that decays — so a stop
+   *  can be graded by what it stopped FROM rather than by the frame it
+   *  registered on, by which time the speed is already gone. */
+  speedPeak: number
+  /** The skid and the pivot (ADR 0108): fired reactions on their own clocks. */
+  skid: BeatState
+  pivot: BeatState
   /** Eased crouch weight (from replicated AnimFlags). */
   crouch: number
   /** Eased STAGGER weight (from replicated AnimFlags), 0..1 — the doll's
@@ -503,6 +603,17 @@ export interface RigInst {
   prevSpeed: number
   accel: number
   settle: number
+  /** Seconds since the settle fired (99 = never). The weight above is its
+   *  envelope: in over `SETTLE_IN`, held while the deceleration lasts, then
+   *  the linear tail — where it used to land at 1 on the frame. */
+  settleT: number
+  /**
+   * How far the standing idle has SETTLED onto its stance, 0..1. A body that
+   * has just stopped is square on both feet; the held weight shift eases in
+   * from there. Without this the idle entered at full shift — measured, 55 mm
+   * of pelvis in one frame on a sprint stop (ADR 0112).
+   */
+  stanceIn: number
   /** …and the VERTICAL twin, for a body being held up by something (ADR 0081).
    *  `accel` is the change in HORIZONTAL speed, which says nothing about a
    *  thruster: the whole event is on the other axis. Same ease and the same
@@ -540,8 +651,8 @@ export function mkRigInst(
 ): RigInst {
   return {
     ent, rig, body, order, vids, boneWorld, posed: false, lodDt: 0,
-    far: false, fadeSolid: false, anchor: new THREE.Matrix4(), glideCum: new THREE.Matrix4(), hiddenAtPose: {}, lod: 0, lodD2: 0, groundedCache: true, groundAge: 0, groundDist: Infinity, drop: 0, squash: {},
-    angles: {}, phase: 0, sig: GAIT_PLAIN, idle: 0, prevYaw: 0, yawRate: 0, svx: 0, svz: 0, phx: 0, phz: 0,
+    far: false, fadeSolid: false, anchor: new THREE.Matrix4(), glideCum: new THREE.Matrix4(), hiddenAtPose: {}, lod: 0, lodD2: 0, groundedCache: true, groundAge: 0, groundDist: Infinity, drop: 0, sink: 0, squash: {},
+    angles: {}, angVel: {}, phase: 0, sig: GAIT_PLAIN, idle: 0, prevYaw: 0, yawRate: 0, svx: 0, svz: 0, phx: 0, phz: 0,
     nextBlink: 1 + Math.random() * 3, hoverTime: 0,
     land: { clock: 99, sev: 0, plantBlend: 0 },
     launchTimer: 0, prevAirborne: false, prevVy: 0,
@@ -571,11 +682,18 @@ export function mkRigInst(
     hang: {
       braced: 0, bracedWant: false, mantlePhase: 0, lipX: 0, lipY: 0, lipZ: 0, lipHit: false,
       shimmy: 0, shimmyPhase: 0, lastX: 0, lastZ: 0, has: false,
+      endL: Infinity, endR: Infinity, cornerW: 0, cornerDir: 1, reach: 0, reachT: 0,
+      footLead: new THREE.Vector3(), footTrail: new THREE.Vector3(), feetFound: false, mantleIn: 0,
     },
     wallrun: { blend: 0, left: false, point: new THREE.Vector3(), normal: new THREE.Vector3(1, 0, 0) },
     vaultT: 0,
     reach: { blend: 0, hit: false, x: 0, y: 0, z: 0 },
-    crouch: 0, stagger: 0, prevSpeed: 0, accel: 0, settle: 0, accelY: 0,
+    swim: { blend: 0, prone: 0 },
+    fly: { blend: 0, pitch: 0, roll: 0 },
+    climb: { blend: 0, point: new THREE.Vector3(), normal: new THREE.Vector3(0, 0, 1) },
+    curState: ent.animState, prevState: ent.animState, stateT: 99, prevFlags: ent.animFlags, curFlags: ent.animFlags, pathLead: 0, faceX: 0, faceZ: -1, speedPeak: 0,
+    skid: { clock: 99, sev: 0, dir: 0 }, pivot: { clock: 99, sev: 0, dir: 0 },
+    crouch: 0, stagger: 0, prevSpeed: 0, accel: 0, settle: 0, settleT: 99, stanceIn: 0, accelY: 0,
     idleBreak: { next: 5, t: -1, kind: 0 }, stance: 0,
     action: { seen: ent.animActionSeq, id: AnimAction.NONE, t: -1 },
     hiddenPartIds,

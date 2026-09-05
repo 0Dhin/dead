@@ -1,5 +1,5 @@
 import { STAMPS, TERRAIN } from '../../../content/world/terrain'
-import type { TerrainRecipe, TerrainStamp } from '../../../content/terrain/kit'
+import { POOL_DEPTH_DEFAULT, type TerrainRecipe, type TerrainStamp } from '../../../content/terrain/kit'
 
 /**
  * THE TERRAIN'S WRITE-BACK — `content/world/terrain.ts` as lines, and what
@@ -47,7 +47,12 @@ export function stampLine(s: TerrainStamp): string {
   const bits = [`kind: ${q(s.kind)}`, `shape: ${q(s.shape)}`, `x: ${n(s.x)}`, `z: ${n(s.z)}`]
   if (s.shape === 'disc') bits.push(`r: ${n(s.r ?? 0)}`)
   else bits.push(`hx: ${n(s.hx ?? 0)}`, `hz: ${n(s.hz ?? 0)}`)
-  bits.push(`h: ${n(s.h)}`, `skirt: ${n(s.skirt)}`)
+  bits.push(`h: ${n(s.h)}`)
+  if (s.kind === 'pool') {
+    bits.push(`depth: ${n(s.depth ?? POOL_DEPTH_DEFAULT)}`)
+    if ((s.wobble ?? 0) > 0) bits.push(`wobble: ${n(s.wobble ?? 0)}`)
+  }
+  bits.push(`skirt: ${n(s.skirt)}`)
   if (s.paved) bits.push('paved: true')
   if (s.note !== undefined && s.note !== '') bits.push(`note: ${q(s.note)}`)
   return `  { ${bits.join(', ')} },`

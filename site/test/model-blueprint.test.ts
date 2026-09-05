@@ -1,6 +1,6 @@
 import { describe, it } from 'vitest'
 import { writeFileSync } from 'node:fs'
-import { LocalSequencer, Registry, SimWorld, qIdent, resolveFactory } from '@schizo/engine'
+import { LocalSequencer, Registry, SimWorld, geomHalfExtents, qIdent, resolveFactory } from '@schizo/engine'
 import { entityBounds } from '@schizo/client'
 import { defs } from '../manifest.sim'
 
@@ -148,6 +148,7 @@ describe('model blueprint (dev tool)', () => {
         : g.kind === 'sphere' ? [g.r, g.r, g.r]
         : g.kind === 'capsule' ? [g.r, g.hh + g.r, g.r]
         : g.kind === 'heightfield' ? [g.sx / 2, (g.maxY - g.minY) / 2, g.sz / 2]
+        : g.kind === 'profile' ? geomHalfExtents(g)
         : [g.r, g.hh, g.r]
       slabs.push({
         name,

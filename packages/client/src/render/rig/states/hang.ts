@@ -1,6 +1,7 @@
-import { AnimState, ease, smoothstep, type SimWorld, type V3 } from '@schizo/engine'
-import { CLIMB_HANG, applyPose, type Euler3, type PoseTable } from '../tuning'
-import { blendAngle } from '../ik'
+import { AnimFlags, AnimState, ease, smoothstep, type SimWorld, type V3 } from '@schizo/engine'
+import * as THREE from 'three'
+import { ANKLE_H, CLIMB_HANG, CLIMB_IN, MIDLINE_FOOT, applyPose, type Euler3, type PoseTable } from '../tuning'
+import { blendAngle, solveTwoBone } from '../ik'
 import type { RigInst } from '../types'
 import type { PoseCtx } from '../ctx'
 
@@ -17,45 +18,108 @@ import type { PoseCtx } from '../ctx'
  * mirrored by the pawn's `HANG_DROP` and pinned equal by `pawn-coupling.test.ts`
  * — the pin drops the body, this pose has to reach the lip it was dropped at,
  * and one definition of a shared number is the rule.
+ *
+ * Three things happen here that a hang did not use to do (ADR 0112): the body
+ * LEANS INTO THE WALL so the hands can reach the lip at all; a hand that runs
+ * off the END of a ledge grips the corner and feels past it; and the mantle is
+ * a pull, a crest with a foot hooked on the top, and a stand — with the feet
+ * placed by this module and handed to the foot IK, so the walk starts from
+ * where they are drawn.
  */
 
+/** The shape every band here is: 0..1 across two edges, smoothstepped. */
+const band = (v: number, lo: number, hi: number): number => smoothstep((v - lo) / (hi - lo))
+
 /**
- * Ledge hang: arms stretched overhead (the lip IK refines them), torso long,
- * legs dangling with a soft asymmetric bend, eyes up the wall.
+ * Ledge hang: the torso leans INTO the wall, arms overhead (the lip IK refines
+ * them), legs dangling with a soft asymmetric bend, eyes up over the lip.
  *
- * THE ARM PITCH IS THE FALLBACK, and it has to be a pose and not a placeholder.
- * The lip IK overrides these bones on every frame it finds an edge, so for a
- * long time nobody saw them — and what was underneath was `-2.75`, which puts
- * the hand 433 mm above the shoulder and **425 mm BEHIND the chest**. Overhead,
- * and thrown back over the head. The moment a probe missed — a pole, a rail,
- * anything thin — that is what drew, and it is the "arms going behind our head
- * and body" report. The mantle's own release pose carries a comment about
- * exactly this shape ("the old -2.75 start was the arms thrown up behind him
- * bug"); it was fixed there and left standing here.
+ * THE LEAN IS WHAT MAKES THE LIP REACHABLE, and it is measured. The sim pins
+ * the body centre `HANG_DROP` (1.0 m) under the lip and `HANG_WALL_GAP`
+ * (0.37 m) off the face; the shoulders sit 0.557 m up the spine, so a straight
+ * arm of 0.573 m has to cover 0.44 m of height and — with the chest held
+ * upright, where its 8° of lean-back put the shoulder 0.43 m from the face —
+ * nearly half a metre of reach. 0.65 m asked of a 0.57 m arm: the solver
+ * clamped along the line, and the hands drew 25 mm under the lip and 50 mm
+ * short of it, at full stretch, arms angled forward like a body reaching for
+ * a shelf. That was "something seems off with how we are hanging".
  *
- * -4.2 is measured, not taste: it puts the hand 429 mm above the shoulder and
- * 338 mm in front of the chest, against the IK grip's own 424 and 339. So the
- * pose the arms fall back to is now the pose they were reaching for, and a
- * probe that misses costs a few millimetres instead of three quarters of a
- * metre.
+ * Pitched forward 0.10 + 0.12 + 0.15 rad down the spine the shoulders come
+ * 0.12 m toward the wall and the reach drops to 0.55 m — inside the arm with
+ * a bend in the elbow. (A shade less than the first cut's 0.16: the reaching
+ * elbow of a shimmy grazed 21 mm into the face at that lean.) It is also what a hanging body does: the chest is the
+ * heavy end and it hangs close to the thing the hands are on, the hips swing
+ * out under it. The chest front still clears the face by ~0.13 m.
+ *
+ * THE ARM PITCH IS THE FALLBACK, and it has to be a pose and not a placeholder:
+ * the lip IK overrides it on every frame it finds an edge, and what draws on
+ * the frame a probe misses is this. It is set to what the IK settles on (read
+ * off the studio's `hang + mantle` at t 300), so a miss costs millimetres.
  */
 export const HANG_POSE: PoseTable = {
-  pelvis: {},
+  pelvis: { x: -0.1 },
   thighL: { x: 0.34 }, thighR: { x: 0.22 },
   shinL: { x: -0.8 }, shinR: { x: -0.55 },
   footL: { x: 0.38 }, footR: { x: 0.3 },
-  armL: { x: -4.2, z: -0.16 }, armR: { x: -4.2, z: 0.16 },
-  foreArmL: { x: 0.2 }, foreArmR: { x: 0.2 },
-  belly: { x: 0.1 }, chest: { x: 0.14 }, head: { x: 0.3 },
+  armL: { x: 2.8, z: -0.16 }, armR: { x: 2.8, z: 0.16 },
+  foreArmL: { x: 0.45 }, foreArmR: { x: 0.45 },
+  belly: { x: -0.12 }, chest: { x: -0.15 }, head: { x: 0.55 },
 }
 
 // --- Ledge climb (mantle). The rig derives the climb BEAT from the body's
 // height between the hang and standing on top — monotonic, so it never stalls
-// or reverses. The hands stay PRESSED on the lip through the climb (grip →
-// press-up) and release to neutral only near the top, so they never fling
-// overhead. The span they are measured against is CLIMB_HANG, above.
+// or reverses. The span it is measured against is CLIMB_HANG, above.
 export const CLIMB_RISE = 1.9 // hang bottom → standing on top, meters (normalizes the beat)
-export const CLIMB_HAND_RELEASE = 0.65 // fraction climbed before the hands leave the ledge
+/** Where the hands leave the ledge, on the WALK-IN (`HangState.mantleIn`):
+ *  they stay pressed on the top through the crest and come off as the hips
+ *  come in under the chest. */
+export const CLIMB_HAND_RELEASE = 0.1
+export const CLIMB_HAND_OFF = 0.45
+/**
+ * THE THREE BEATS, on the climb progress. PULL is a hang becoming a haul —
+ * chest to the wall, the lead knee driving up, the other toe pushing off the
+ * face. CREST is the body folding over the lip onto its hands with the lead
+ * foot hooked on the top. STAND is a step-up off that foot, the trailing one
+ * landing beside it and the hands coming away. The edges are where the sim's
+ * own curve turns (`driveMantle`): the pull ends as the chest reaches the lip,
+ * the crest as the hips clear it.
+ */
+const CREST_IN = 0.2
+const CREST_FULL = 0.45
+/**
+ * The stand rides the WALK-IN, not the height: the sim spends the height
+ * before it walks the hips in, and a stand cut on height stood the body up
+ * straight at the edge and slid it 0.35 m forward upright — a conveyor. Now
+ * the chest stays forward over the top, the hips come in under it, and the
+ * body unfolds as it arrives. Fractions of `CLIMB_IN`.
+ */
+const STAND_IN = 0.05
+const STAND_FULL = 0.75
+/** When the lead foot HOOKS the ledge top (a leg solve pins it there from
+ *  then on), and when the trailing foot lands beside it. Fractions of the
+ *  climb; the hook comes with the crest, the landing with the stand. */
+const LEAD_HOOK_IN = 0.16
+const LEAD_HOOK_FULL = 0.44
+const TRAIL_LAND_IN = 0.58
+const TRAIL_LAND_FULL = 0.84
+/** Where the feet go on the top, from the lip: metres in along the facing
+ *  (leg lengths — a stride is a leg) and to the side (a radius). CLOSE to the
+ *  edge: the knee comes up onto the lip under the chest, and the body stands
+ *  up over it as the hips come in — the sim lands them `MANTLE_IN` in, so the
+ *  feet end a little behind the hips, a stance the foot IK keeps. At 0.3/0.46
+ *  the feet were out in front of the hips through the whole crest and the
+ *  step-up read as a squat rise. */
+const LEAD_FOOT_IN = 0.16
+const TRAIL_FOOT_IN = 0.28
+const FOOT_SIDE = 0.11
+/** How far in from the edge the palms slide as the body comes over it: a hand
+ *  hooked on a lip becomes a hand flat on the top, and it moves inboard to
+ *  press under the shoulders of a chest folded well over the top. Arm lengths. */
+const PRESS_IN = 0.22
+/** How far past the edge a HANGING hand's grip sits — the fingers hook over,
+ *  the heel of the palm rides the edge. It was 0.05, which with the palm pivot
+ *  and the reach above put the wrist 8 cm out of the arm's range. */
+const GRIP_IN = 0.025
 
 // --- THE SHIMMY (ADR 0063). Travelling the lip had no pose at all: the sim
 // slid the pinned capsule sideways and every drawn bone came from the same
@@ -64,10 +128,9 @@ export const CLIMB_HAND_RELEASE = 0.65 // fraction climbed before the hands leav
 // the body — all 88 of it the idle pendulum, identical to standing still.
 //
 // Nothing about it is streamed and nothing needs to be: `driveHang` sets no
-// anim flags and `AnimFlags` has no bit left (ADR 0040 spent the last one).
-// The body's POSITION is streamed to every replica, and a shimmy is exactly a
-// body moving along a wall — so the speed is DERIVED, the same argument ADR
-// 0040 makes for the corpse dissolve.
+// anim flags for it. The body's POSITION is streamed to every replica, and a
+// shimmy is exactly a body moving along a wall — so the speed is DERIVED, the
+// same argument ADR 0040 makes for the corpse dissolve.
 
 /** m/s of lip travel that counts as a full-strength shimmy. `SHIMMY_SPEED` is
  *  1.3, so the pose is at full weight through an ordinary traverse and eases
@@ -140,6 +203,100 @@ const SHIMMY_LEAN = 0.17
  * torso doing the shimmy rather than the arms.
  */
 const SHIMMY_TWIST = 0.085
+/** Where each hand's base grip sits along the lip from the body's centre —
+ *  shoulder width, as a fraction of the body's radius. */
+const GRIP_HALF_SPREAD = 0.19
+
+// --- THE END OF THE LEDGE (ADR 0112).
+//
+// The sim stops a shimmy where the lip runs out: the body's own grip point
+// has to have top under it, so the capsule parks with its centre at the
+// corner. The hands were placed a shoulder's width either side of that point
+// regardless, which put the outer one 0.19 m past the end — "hanging up in
+// the air not attached to anything". Every replica can see the ledge, so the
+// answer is derived like the shimmy: probe under each hand, and where the top
+// is missing bisect toward the body for the corner.
+
+/** The probe under a hand's grip: how far above the lip it starts and how far
+ *  it looks, both arm lengths, and how far a hit may sit from the remembered
+ *  lip height before it is some other surface. */
+const LIP_UNDER_UP = 0.3
+const LIP_UNDER_DOWN = 0.6
+const LIP_UNDER_TOL = 0.12
+/** Bisection steps for the corner: five halvings of a 0.19 m reach put the
+ *  end within 6 mm, which is under the finger. */
+const END_BISECT = 5
+/** How far inboard of a corner a hand's palm centre grips the TOP (arm
+ *  lengths) — the fingers wrap the edge, the heel of the hand sits on it. The
+ *  clamp every hand takes near an end; the corner-side hand goes further. */
+const CORNER_IN = 0.04
+/**
+ * THE ARÊTE GRIP. The corner-side hand does not grip the top inboard of the
+ * corner — that is a hand crossing to the body's midline, which the arm's
+ * own inward-roll clamp refuses (measured: it stopped 17 cm short of it). It
+ * wraps ROUND the corner: palm flat on the side face just below the top,
+ * fingers curled over the edge, wrist outside the block. Which is what a
+ * climber does with a corner. Arm lengths: how far out past the corner the
+ * palm's centre sits, how far in from the front edge along the side face,
+ * and how far below the top.
+ */
+const SIDE_OUT = 0.005
+const SIDE_IN = 0.04
+const SIDE_DOWN = 0.06
+/** 1/s the body settles onto the corner and off it. */
+const CORNER_EASE = 8
+/**
+ * The torso TURNS toward the corner — you look round it — the outer shoulder
+ * DROPS, the hips swing out the other way, and the body hangs BACK a little to
+ * look. Radians at full weight. The turn is small on purpose: a yaw of the
+ * chest carries the INNER shoulder toward the wall, and at 0.32 the inner
+ * elbow drew 54 mm inside the face it was hanging on. The look is the head's.
+ */
+const CORNER_TWIST = 0.1
+const CORNER_PEEK = 0.55
+const CORNER_DROP = 0.08
+const CORNER_HIP = 0.06
+const CORNER_LEAN_BACK = 0.1
+/**
+ * How much further INWARD the corner-side arm may roll (rad). The driver's
+ * cone (0.3) stops a reaching hand folding its elbow through the body; an
+ * arête grip is a hand crossing to a corner beside the body with the chest
+ * rolled toward it, and measured against the cone it stopped 86 mm short of
+ * the corner. Overhead there is nothing for the elbow to fold through.
+ */
+const CORNER_ROLL_IN = 0.6
+/** …and how far past the driver's midline clamp it may cross (body radii),
+ *  for the same reason: rolled toward the corner, the chest's midline runs
+ *  through the corner it is gripping. */
+const CORNER_ACROSS = 0.12
+// --- …and the REACH past it. The sim says the stick is pushing into the void
+// (`AnimFlags.HANG_REACH_*`) — a refused step moves nothing, so this is the
+// one thing a replica could not derive. The outer hand lets go of the corner
+// and feels along the wall for a hold that is not there, palm patting out and
+// down, fingers open, and comes back to the corner. Looped while the stick is
+// held: a climber keeps feeling.
+const REACH_EASE_IN = 6
+const REACH_EASE_OUT = 10
+/** Seconds per pat. */
+const REACH_PERIOD = 1.1
+/** How far past the corner the hand feels, how high it skims over the edge on
+ *  the way, and how far DOWN the far side it feels at full stretch — arm
+ *  lengths. */
+const REACH_OUT = 0.32
+const REACH_LIFT = 0.06
+const REACH_DROP = 0.14
+/** The fingers open to this fraction while feeling. */
+const REACH_OPEN = 0.75
+/** The palm turns to point its fingers along the wall it is feeling. */
+const REACH_HAND_YAW = 1.1
+/** …and the torso follows the hand out: a further turn, a glance down along
+ *  the wall, a roll onto the inner arm. */
+const REACH_TWIST = 0.05
+const REACH_PEEK = 0.3
+const REACH_GLANCE_DOWN = 0.15
+const REACH_ROLL = 0.05
+
+const UP = new THREE.Vector3(0, 1, 0)
 
 /**
  * Where one hand sits along the lip this frame, as a fraction of
@@ -243,10 +400,32 @@ export function resolveLip(
   return false
 }
 
+/**
+ * How far along the lip, from the remembered edge point, the ledge runs out on
+ * one side — `Infinity` if it reaches at least as far as `reach`.
+ *
+ * `hasLip(s)` says whether there is top under the lip `s` metres along; the
+ * body's own point (s = 0) always has, because the sim pinned it there. One
+ * probe at the hand's reach answers the common case for free; only a miss pays
+ * for the bisection. Exported for the test that stages no corner.
+ */
+export function findLedgeEnd(hasLip: (s: number) => boolean, reach: number): number {
+  if (hasLip(reach)) return Infinity
+  let lo = 0
+  let hi = reach
+  for (let i = 0; i < END_BISECT; i++) {
+    const mid = (lo + hi) / 2
+    if (hasLip(mid)) lo = mid
+    else hi = mid
+  }
+  return lo
+}
+
 /** Blend/clock lifecycle (every frame — blends must ease OUT after exit):
- *  climber-feet brace weight + the height-based mantle progress. */
+ *  climber-feet brace weight, the corner and the reach, the height-based
+ *  mantle progress, and the feet handoff when a climb tops out. */
 export function updateHang(
-  inst: RigInst, dt: number, hanging: boolean, mantling: boolean, ctx: PoseCtx,
+  inst: RigInst, dt: number, hanging: boolean, mantling: boolean, ctx: PoseCtx, flags = 0,
 ): void {
   const bodyY = ctx.vA.y
   inst.hang.braced = ease(inst.hang.braced, inst.hang.bracedWant && hanging ? 1 : 0, dt, 8)
@@ -273,6 +452,30 @@ export function updateHang(
   // phase rather than winding it, so the next traverse starts where the last
   // one stopped instead of on whatever the wall clock happened to be.
   h.shimmyPhase = (h.shimmyPhase + Math.abs(along) / SHIMMY_STRIDE) % 1
+  // --- THE CORNER, off last frame's probes (`hangArms` writes the ends). A
+  // corner counts when a hand's own grip would be past it — not when one is
+  // merely within the hand's reach, or a body traversing away from an end
+  // kept a hand wrapped round it for the next quarter metre of lip. The side
+  // LATCHES while the weight eases out, so letting go of a corner keeps
+  // turning back from the side it was on.
+  const grip = GRIP_HALF_SPREAD * inst.body.radius + CORNER_IN * inst.body.arm
+  const overR = h.endR < grip
+  const overL = h.endL < grip
+  const atEnd = hanging && (overR || overL)
+  if (atEnd) h.cornerDir = overR && (!overL || h.endR <= h.endL) ? 1 : -1
+  h.cornerW = ease(h.cornerW, atEnd ? 1 : 0, dt, CORNER_EASE)
+  // …and the REACH: the sim's word that the stick is pushing past that end.
+  // Only into an OUTER corner — a step refused by a side wall or a missing
+  // face has no void to feel into, and the probes above will not have found
+  // an end there.
+  const pushing = (flags & (h.cornerDir > 0 ? AnimFlags.HANG_REACH_R : AnimFlags.HANG_REACH_L)) !== 0
+  const wantReach = hanging && pushing && h.cornerW > 0.5
+  h.reach = ease(h.reach, wantReach ? 1 : 0, dt, wantReach ? REACH_EASE_IN : REACH_EASE_OUT)
+  if (wantReach) h.reachT += dt
+  else if (h.reach < 0.02) h.reachT = 0
+  if (!hanging) {
+    h.endL = h.endR = Infinity
+  }
   if (mantling) {
     // Height-based climb progress (0 hang → 1 standing on top). Monotonic —
     // the body only rises through a mantle — so the beats never stall or
@@ -281,17 +484,48 @@ export function updateHang(
     // the size-scaled pawn hang drop — a giant crests over a taller span. The
     // DROP rides the arm, because it mirrors the pawn's HANG_DROP which
     // resolvePawnTuning scales by arm reach (the hands grip the real lip); the
-    // RISE is hang-bottom to standing, which is a height. This comment
-    // described the scaling before the scaling existed.
+    // RISE is hang-bottom to standing, which is a height.
     const span = CLIMB_RISE * inst.body.height
     const drop = CLIMB_HANG * inst.body.arm
     const rise = Math.max(0, Math.min(1, (bodyY - (inst.hang.lipY - drop)) / span))
     inst.hang.mantlePhase = ease(inst.hang.mantlePhase, rise, dt, 14)
-  } else inst.hang.mantlePhase = 0
+    // …and how far IN the body has walked past the lip, along its facing.
+    ctx.vB.set(0, 0, -1).applyQuaternion(ctx.qB)
+    const over = (ctx.vA.x - h.lipX) * ctx.vB.x + (ctx.vA.z - h.lipZ) * ctx.vB.z
+    h.mantleIn = ease(h.mantleIn, Math.max(0, Math.min(1, over / (CLIMB_IN * inst.body.height))), dt, 14)
+  } else {
+    // THE FEET HAND OVER (ADR 0112). A climb that topped out placed both feet
+    // on the ledge with its own leg solve; the standing foot IK that takes
+    // over on this frame is told they are its plants, so its first solve is
+    // the pose the climb left — no plant under the hip, no pop. A climb that
+    // was cut short (a drop, a hit) placed nothing worth keeping.
+    if (h.feetFound && h.mantlePhase > 0.85) {
+      for (const [foot, at] of [[inst.footL, h.footLead], [inst.footR, h.footTrail]] as const) {
+        foot.plant.copy(at)
+        foot.normal.set(0, 1, 0)
+        foot.target.copy(at)
+        foot.planted = true
+        foot.hasTarget = true
+        foot.stepT = -1
+      }
+    }
+    h.feetFound = false
+    h.mantleIn = 0
+    inst.hang.mantlePhase = 0
+  }
 }
 
-/** FK body targets: HANG_POSE + pendulum sway, climber-feet brace mix, and
- *  the mantle's height-keyed beats (pull → over → stand). */
+/** Mix a bone axis from three beat poses at weights that sum to 1. */
+const mix3 = (
+  t: Record<string, Partial<Euler3>>, bone: string, axis: 'x' | 'y' | 'z',
+  a: number, b: number, c: number, wa: number, wb: number, wc: number,
+): void => {
+  const e = t[bone] ?? (t[bone] = {})
+  e[axis] = a * wa + b * wb + c * wc
+}
+
+/** FK body targets: HANG_POSE + pendulum sway, climber-feet brace mix, the
+ *  corner and the reach, and the mantle's three beats (pull → crest → stand). */
 export function hangTargets(t: Record<string, Partial<Euler3>>, inst: RigInst, mantling: boolean): void {
   applyPose(t, HANG_POSE)
   // A slow pendulum sway keeps the dangle alive. The LEGS are the doll's now
@@ -327,48 +561,173 @@ export function hangTargets(t: Record<string, Partial<Euler3>>, inst: RigInst, m
     // looking along the ledge, not at your own shoulder.
     t.head!.y = (t.head!.y ?? 0) - twist * 0.5
   }
+  // THE CORNER: turn toward it and look round it, drop the outer shoulder,
+  // swing the hips away. +y turns LEFT and +z rolls LEFT on the upright bones,
+  // so a corner on the right (dir +1) takes the negative of each.
+  const cw = inst.hang.cornerW
+  if (cw > 0.01 && !mantling) {
+    const d = -inst.hang.cornerDir
+    const rw = inst.hang.reach
+    t.belly!.y = (t.belly!.y ?? 0) + d * CORNER_TWIST * 0.35 * cw
+    t.chest!.y = (t.chest!.y ?? 0) + d * (CORNER_TWIST * 0.65 * cw + REACH_TWIST * rw)
+    t.belly!.x = (t.belly!.x ?? 0) + CORNER_LEAN_BACK * 0.6 * cw
+    t.chest!.x = (t.chest!.x ?? 0) + CORNER_LEAN_BACK * 0.4 * cw
+    t.head!.y = (t.head!.y ?? 0) + d * (CORNER_PEEK * cw + REACH_PEEK * rw)
+    t.head!.z = (t.head!.z ?? 0) + d * 0.1 * cw
+    t.chest!.z = (t.chest!.z ?? 0) + d * (CORNER_DROP * cw + REACH_ROLL * rw)
+    t.pelvis!.z = (t.pelvis!.z ?? 0) - d * CORNER_HIP * cw
+    // Feeling for a hold, the eyes go to where the hand is going: down the
+    // wall past the corner.
+    t.head!.x = (t.head!.x ?? 0) - REACH_GLANCE_DOWN * rw
+  }
   // Climber feet: with wall under the knees (probed in hangArms), the
   // legs come up and the toes brace against it. Pads keep the dangle.
   const b = inst.hang.braced
   if (b > 0.01) {
-    const mix = (k: string, target: number): void => {
+    const mixB = (k: string, target: number): void => {
       const e = t[k]!
       e.x = (e.x ?? 0) * (1 - b) + target * b
     }
-    mix('thighL', 0.92)
-    mix('thighR', 0.74)
-    mix('shinL', -1.22)
-    mix('shinR', -1.02)
-    mix('footL', 0.62)
-    mix('footR', 0.55)
+    mixB('thighL', 0.92)
+    mixB('thighR', 0.74)
+    mixB('shinL', -1.22)
+    mixB('shinR', -1.02)
+    mixB('footL', 0.62)
+    mixB('footR', 0.55)
   }
   if (mantling) {
-    // Beats from the height-based climb progress (mp): PULL (hip-drive,
-    // the lead knee comes up, hands hook the lip), OVER (hips crest and
-    // the WHOLE body pitches forward over the edge — the lean is what
-    // reads as climbing, not an elevator), STAND (legs unfold). hangArms
-    // keeps the HANDS pressed on the ledge through the climb and fades
-    // them off near the top; these arm targets are the neutral pose that
-    // release eases toward — down by the sides, NEVER overhead (the old
-    // -2.75 start was the "arms thrown up behind him" bug).
+    // THE THREE BEATS, each a pose, mixed by where the body is on its climb.
+    // The hands are `hangArms`'s (pressed on the lip through the crest, off
+    // over the stand) and the feet are its leg solve's from the hook on; the
+    // arm and leg targets here are what those solves blend over — and what
+    // draws if a probe misses — so they are the same shapes, not placeholders.
     const mp = inst.hang.mantlePhase
-    const oW = Math.min(1, mp * 1.8)
-    const pW = smoothstep(Math.max(0, (mp - 0.5) / 0.5))
-    t.thighL = { x: 1.5 - 1.15 * pW }
-    t.shinL = { x: -1.35 + 1.2 * pW }
-    t.footL = { x: 0.45 - 0.45 * pW }
-    t.thighR = { x: 0.75 * oW * (1 - pW) }
-    t.shinR = { x: -0.35 - 0.75 * oW * (1 - pW) }
-    t.footR = { x: 0.3 * oW * (1 - pW) }
-    t.pelvis!.x = -0.55 * oW * (1 - 0.85 * pW)
-    t.belly!.x = -0.12 - 0.06 * oW + 0.14 * pW
-    t.chest!.x = -0.18 - 0.06 * oW + 0.2 * pW
-    t.head!.x = 0.05 + 0.3 * oW * (1 - pW)
-    t.armL = { x: 0.05, z: -0.14 }
-    t.armR = { x: 0.05, z: 0.14 }
-    t.foreArmL = { x: 0.45 }
-    t.foreArmR = { x: 0.45 }
+    const crest = band(mp, CREST_IN, CREST_FULL)
+    const stand = band(inst.hang.mantleIn, STAND_IN, STAND_FULL)
+    const wa = 1 - crest
+    const wb = crest * (1 - stand)
+    const wc = stand
+    // How far INTO the pull: the trailing toe pushes off the face and the
+    // lead knee finishes driving up.
+    const pull = band(mp, 0, CREST_IN)
+    // The stand's last beat: the torso arrives with a touch of arch and
+    // settles, the way a body that has just hauled itself up straightens.
+    const arch = Math.sin(Math.PI * stand) * 0.05
+    // PULL: chest to the wall, hips under it, head over the lip.
+    // CREST: the whole body folded forward over the hands and the hooked foot.
+    // STAND: upright.
+    // The crest folds the whole body over the top — the chest well past the
+    // edge, the head up to look where it is going — so the upper body is ON
+    // the platform before the hips are.
+    mix3(t, 'pelvis', 'x', -0.18, -1.0, 0, wa, wb, wc)
+    mix3(t, 'belly', 'x', -0.2, -0.3, -0.02 + arch * 0.4, wa, wb, wc)
+    mix3(t, 'chest', 'x', -0.26, -0.25, -0.03 + arch, wa, wb, wc)
+    mix3(t, 'head', 'x', 0.5, 0.7, 0.02, wa, wb, wc)
+    // The LEAD leg: knee driven up beside the lip, then hooked on top (the
+    // solve owns it from LEAD_HOOK_IN), then the step-up.
+    mix3(t, 'thighL', 'x', 1.9, 1.9, 0.1, wa, wb, wc)
+    mix3(t, 'shinL', 'x', -1.5, -1.3, -0.15, wa, wb, wc)
+    mix3(t, 'footL', 'x', 0.5, 0.4, 0.05, wa, wb, wc)
+    // The TRAILING leg: the toe pushes off the face — the thigh sweeps back
+    // through the pull — then swings up and over, tucked, and lands.
+    mix3(t, 'thighR', 'x', 0.25 - 0.45 * pull, 0.95, 0.1, wa, wb, wc)
+    mix3(t, 'shinR', 'x', -0.7, -1.5, -0.15, wa, wb, wc)
+    mix3(t, 'footR', 'x', 0.35, 0.3, 0.05, wa, wb, wc)
+    // The arms follow the solve's own path — up to the lip, then pressing
+    // down in front as the shoulders rise past the hands, then swinging on
+    // down to the sides as they come away. Stated in the SAME representation
+    // the solve returns (2.8 rad is the hang's arm, up and forward; it is
+    // also −3.5), because the spring underneath eases the raw number: a
+    // target on the far side of the wrap would carry the release round the
+    // BACK, which was the "arms thrown up behind him" bug in its first life.
+    for (const side of ['L', 'R'] as const) {
+      const out = side === 'L' ? -1 : 1
+      mix3(t, `arm${side}`, 'x', 2.6, 0.7, 0.15, wa, wb, wc)
+      mix3(t, `arm${side}`, 'z', out * 0.2, out * 0.2, out * 0.14, wa, wb, wc)
+      mix3(t, `foreArm${side}`, 'x', 1.6, 0.5, 0.4, wa, wb, wc)
+    }
+    t.pelvis!.z = 0
+    t.thighL!.z = 0
+    t.thighR!.z = 0
   }
+}
+
+/**
+ * Where the climb's feet go: the lead foot's hook and the trailing foot's
+ * landing, on the top surface in from the remembered lip. Probed once per
+ * climb — a foot lands on the real top, not on the lip's height extended
+ * inward — and remembered until the climb ends.
+ */
+function findMantleFeet(world: SimWorld, inst: RigInst, fx: number, fz: number): void {
+  const h = inst.hang
+  const leg = inst.body.leg
+  const side = FOOT_SIDE * inst.body.radius
+  // The body's right along the lip.
+  const rx = -fz
+  const rz = fx
+  const place = (out: THREE.Vector3, inward: number, lateral: number): void => {
+    const x = h.lipX + fx * inward + rx * lateral
+    const z = h.lipZ + fz * inward + rz * lateral
+    const top = world.raycast([x, h.lipY + LIP_UNDER_UP * leg, z], [0, -1, 0], LIP_UNDER_DOWN * leg, inst.ent.id, undefined, {
+      excludeSensors: true,
+    })
+    const y = top && top.normal[1] >= 0.6 && Math.abs(top.point[1] - h.lipY) < LIP_UNDER_TOL * leg ? top.point[1] : h.lipY
+    out.set(x, y, z)
+  }
+  place(h.footLead, LEAD_FOOT_IN * leg, -side)
+  place(h.footTrail, TRAIL_FOOT_IN * leg, side)
+  h.feetFound = true
+}
+
+/**
+ * Pin one foot to a world point with the leg solve — the foot IK's own solve,
+ * against the pelvis frame `mantleLegs` built. Sole flat on a level top.
+ */
+function pinFoot(ctx: PoseCtx, inst: RigInst, side: 'L' | 'R', at: THREE.Vector3, w: number): void {
+  const rig = inst.rig
+  const thighDef = rig.bones[`thigh${side}`]
+  const shinDef = rig.bones[`shin${side}`]
+  const footDef = rig.bones[`foot${side}`]
+  if (!thighDef || !shinDef || !footDef) return
+  ctx.vT.set(at.x, at.y + ANKLE_H * inst.body.leg, at.z).applyMatrix4(ctx.mPelvisInv)
+  const midline = MIDLINE_FOOT * inst.body.radius
+  if (side === 'L') ctx.vT.x = Math.min(ctx.vT.x, -midline)
+  else ctx.vT.x = Math.max(ctx.vT.x, midline)
+  const ik = solveTwoBone(
+    ctx.vT.x - thighDef.pivot[0],
+    ctx.vT.y - thighDef.pivot[1],
+    ctx.vT.z - thighDef.pivot[2],
+    -shinDef.pivot[1], -footDef.pivot[1], -1,
+    side === 'L' ? -0.85 : -0.1,
+    side === 'L' ? 0.1 : 0.85,
+    0.2 * inst.body.leg,
+    inst.body.leg,
+  )
+  const pa = inst.angles[rig.bones.thighL.parent!]
+  blendAngle(inst.angles, `thigh${side}`, w, ik.pitch, ik.roll, ik.twist)
+  blendAngle(inst.angles, `shin${side}`, w, ik.bend)
+  blendAngle(inst.angles, `foot${side}`, w, -((pa?.x ?? 0) + ik.pitch + ik.bend))
+}
+
+/**
+ * THE MANTLE'S FEET: the lead foot hooks the top as the body crests and stays
+ * pinned through the step-up; the trailing foot lands beside it as the body
+ * stands. Runs after the write-out like the foot IK it stands in for, so a
+ * pinned foot is still in the world while the pelvis it hangs off rises.
+ */
+function mantleLegs(ctx: PoseCtx, world: SimWorld, inst: RigInst, fx: number, fz: number, swayX: number, bobY: number): void {
+  const h = inst.hang
+  const pinLead = band(h.mantlePhase, LEAD_HOOK_IN, LEAD_HOOK_FULL)
+  if (pinLead < 0.01) return
+  if (!h.feetFound) findMantleFeet(world, inst, fx, fz)
+  const rig = inst.rig
+  const rootName = rig.bones.thighL.parent!
+  ctx.boneLocal(rig.bones[rootName], inst.angles[rootName], swayX, bobY, ctx.mLocal)
+  ctx.mPelvis.multiplyMatrices(ctx.mRoot, ctx.mLocal)
+  ctx.mPelvisInv.copy(ctx.mPelvis).invert()
+  pinFoot(ctx, inst, 'L', h.footLead, pinLead)
+  const pinTrail = band(h.mantlePhase, TRAIL_LAND_IN, TRAIL_LAND_FULL)
+  if (pinTrail > 0.01) pinFoot(ctx, inst, 'R', h.footTrail, pinTrail)
 }
 
 /**
@@ -381,17 +740,15 @@ export function hangTargets(t: Record<string, Partial<Euler3>>, inst: RigInst, m
  * then fade the hands off over the top so they release to the stand pose —
  * they never fling overhead. `ctx.mRoot`/`ctx.vA` must hold this instance's
  * root frame and body position (the driver's pose pass sets them).
+ *
+ * At the END of a ledge (ADR 0112) the outer hand grips the corner instead of
+ * the air past it, and while the stick pushes past the end it feels along the
+ * wall for the next hold. And through a MANTLE this pass also owns the FEET —
+ * `mantleLegs`, above.
  */
 export function hangArms(ctx: PoseCtx, world: SimWorld, inst: RigInst, swayX: number, bobY: number): void {
   const rig = inst.rig
   const mantling = inst.ent.animState === AnimState.MANTLE
-  // Hands stay pressed on the ledge through the climb, then FADE off over the
-  // top so they release to the neutral stand pose instead of clinging.
-  let w = inst.climbBlend
-  if (mantling) {
-    w *= 1 - smoothstep(Math.max(0, (inst.hang.mantlePhase - CLIMB_HAND_RELEASE) / (1 - CLIMB_HAND_RELEASE)))
-  }
-  if (w < 0.01) return
   // Facing + right axis from the streamed rotation, captured as scalars
   // (boneLocal reuses the vector scratch during the chest build below).
   ctx.vN.setFromMatrixColumn(ctx.mRoot, 2).negate()
@@ -403,64 +760,146 @@ export function hangArms(ctx: PoseCtx, world: SimWorld, inst: RigInst, swayX: nu
   const px = ctx.vA.x
   const py = ctx.vA.y
   const pz = ctx.vA.z
-  // Climber option: wall at knee height → the stance braces the feet on
-  // it (floating pads have nothing down there — the dangle stays).
   // Every probe and grip offset below is a body dimension (ADR 0007): the
   // knee brace rides the LEG, the lip search and the grip ride the ARM, since
   // reaching a ledge is what an arm does. Left at canonical size a big body
   // grips a lip it is nowhere near and a small one misses the one it is on.
   const leg = inst.body.leg
   const arm = inst.body.arm
+  // Climber option: wall at knee height → the stance braces the feet on
+  // it (floating pads have nothing down there — the dangle stays).
   inst.hang.bracedWant =
+    !mantling &&
     world.raycast([px, py - 0.3 * leg, pz], [fx, 0, fz], 0.7 * leg, inst.ent.id, undefined, { excludeSensors: true }) !== null
   // Find the ledge we are hanging from (`resolveLip`), and grip it.
   if (!resolveLip(inst, px, py, pz, fx, fz, arm, mantling, (o, d, r) =>
     world.raycast(o, d, r, inst.ent.id, undefined, { excludeSensors: true }))) return
-  const edgeX = inst.hang.lipX
-  const edgeZ = inst.hang.lipZ
-  const lipY = inst.hang.lipY
+  const h = inst.hang
+  const edgeX = h.lipX
+  const edgeZ = h.lipZ
+  const lipY = h.lipY
+  // The feet first: they outlive the hands, which come away over the stand.
+  if (mantling) mantleLegs(ctx, world, inst, fx, fz, swayX, bobY)
+  // Hands stay pressed on the ledge through the climb, then FADE off over the
+  // top so they release to the neutral stand pose instead of clinging.
+  let w = inst.climbBlend
+  if (mantling) w *= 1 - band(h.mantleIn, CLIMB_HAND_RELEASE, CLIMB_HAND_OFF)
+  if (w < 0.01) return
+  // The body's right along the lip.
+  const rx = -fz
+  const rz = fx
+  // WHERE THE LEDGE ENDS, under each hand's grip. One probe a side while it
+  // finds top; a miss pays for the bisection. Not while mantling: the hands
+  // are pressing the top the body is climbing onto, not walking along it.
+  if (!mantling) {
+    const hasLip = (s: number): boolean => {
+      const x = edgeX + rx * s + fx * 0.06 * arm
+      const z = edgeZ + rz * s + fz * 0.06 * arm
+      const top = world.raycast([x, lipY + LIP_UNDER_UP * arm, z], [0, -1, 0], LIP_UNDER_DOWN * arm, inst.ent.id, undefined, {
+        excludeSensors: true,
+      })
+      return top !== null && top.normal[1] >= 0.6 && Math.abs(top.point[1] - lipY) < LIP_UNDER_TOL * arm
+    }
+    const spread = GRIP_HALF_SPREAD * inst.body.radius + SHIMMY_REACH * arm
+    h.endR = findLedgeEnd(hasLip, spread)
+    h.endL = findLedgeEnd((s) => hasLip(-s), spread)
+  }
 
   ctx.buildChestFrame(inst, rig, swayX, bobY)
   // Hand frame, shared by both hands: palm DOWN on the lip (z_h = up),
-  // fingertips pointing in over the edge (-y_h = forward).
+  // fingertips pointing in over the edge (-y_h = forward). Kept in qD; each
+  // hand builds its own yawed copy in qC.
   ctx.vB.set(fz, 0, -fx) // x_h
   ctx.vG.set(-fx, 0, -fz) // y_h
   ctx.vN.set(0, 1, 0) // z_h
   ctx.mLocal.makeBasis(ctx.vB, ctx.vG, ctx.vN)
-  ctx.qC.setFromRotationMatrix(ctx.mLocal)
+  ctx.qD.setFromRotationMatrix(ctx.mLocal)
 
-  // Fingers relax from a hook (hanging) toward a flatter press as we crest.
-  const press = mantling ? smoothstep(Math.min(1, inst.hang.mantlePhase * 1.6)) : 0
+  // Fingers relax from a hook (hanging) toward a flatter press as we crest —
+  // and the palms slide in from the edge onto the top as the body comes over.
+  const crest = mantling ? band(h.mantlePhase, CREST_IN, CREST_FULL) : 0
+  const press = mantling ? smoothstep(Math.min(1, h.mantlePhase * 1.6)) : 0
+  const inward = GRIP_IN * arm + PRESS_IN * arm * crest
   // HAND OVER HAND while travelling. Zero-weight when still, so a body just
   // hanging there grips exactly where it always did — the reach and the lift
   // are both multiplied by it, and at 0 the expressions below are the old ones
   // unchanged. Never during a mantle: those hands are pressing the lip to
   // climb, not walking along it.
-  const shim = mantling ? 0 : Math.max(-1, Math.min(1, inst.hang.shimmy / SHIMMY_REF))
+  const shim = mantling ? 0 : Math.max(-1, Math.min(1, h.shimmy / SHIMMY_REF))
   const shimW = Math.abs(shim)
   const dir = shim < 0 ? -1 : 1
+  // The corner and the reach, this frame.
+  const cw = mantling ? 0 : h.cornerW
+  const cornerSide = h.cornerDir > 0 ? 'R' : 'L'
+  const pat = 0.5 - 0.5 * Math.cos((h.reachT / REACH_PERIOD) * Math.PI * 2)
+  const reachK = mantling ? 0 : h.reach * pat
   for (const side of ['L' as const, 'R' as const]) {
     const sgn = side === 'L' ? -1 : 1
     // Where this hand is in its own cycle: along the lip, and clear of it.
-    const hs = shimmyHand(inst.hang.shimmyPhase, side)
-    const along = hs.along * SHIMMY_REACH * arm * shimW * dir
+    const hs = shimmyHand(h.shimmyPhase, side)
+    let along = sgn * GRIP_HALF_SPREAD * inst.body.radius + hs.along * SHIMMY_REACH * arm * shimW * dir
     const lift = hs.lift * SHIMMY_LIFT * arm * shimW
+    let open = 1 - 0.75 * hs.lift * shimW
+    // THE CORNER: a hand past the end of the ledge grips the end of it. The
+    // clamp is what keeps the hand on the crate; it applies at full strength
+    // however far the body has settled, so a hand arriving at a corner
+    // mid-traverse lands on it rather than on the air first.
+    const end = side === 'R' ? h.endR : h.endL
+    if (end < Infinity) {
+      const corner = end - CORNER_IN * arm
+      along = side === 'R' ? Math.min(along, corner) : Math.max(along, -corner)
+    }
     // Grip: shoulder-width along the lip, a hair in past the edge — plus this
     // hand's own place in the traverse. A hand in flight also comes OFF the
     // wall a little (`lift` on the outward axis as well as up), or it would
     // scrape the face on its way to the next hold.
+    let px = edgeX + rx * along + fx * (inward - lift * 0.6)
+    let py = lipY + 0.015 * arm + lift
+    let pz = edgeZ + rz * along + fz * (inward - lift * 0.6)
+    ctx.qC.copy(ctx.qD)
+    if (end < Infinity && side === cornerSide && cw > 0.001) {
+      // THE ARÊTE GRIP, eased in: the palm on the side face, its back facing
+      // out, the wrist below the fingers.
+      const out = sgn * (end + SIDE_OUT * arm)
+      const sx = edgeX + rx * out + fx * SIDE_IN * arm
+      const sy = lipY - SIDE_DOWN * arm
+      const sz = edgeZ + rz * out + fz * SIDE_IN * arm
+      px += (sx - px) * cw
+      py += (sy - py) * cw
+      pz += (sz - pz) * cw
+      ctx.vN.set(rx * sgn, 0, rz * sgn) // z_h: the back of the hand, outward
+      ctx.vG.set(0, -1, 0) // y_h: toward the wrist, down the face
+      ctx.vB.crossVectors(ctx.vG, ctx.vN) // x_h
+      ctx.mLocal.makeBasis(ctx.vB, ctx.vG, ctx.vN)
+      ctx.qC.setFromRotationMatrix(ctx.mLocal).slerp(ctx.qD, 1 - cw)
+      // …and the REACH past it: off the corner, out along the line of the
+      // lip, over the edge and down the far side, fingers open, palm turned
+      // to feel along the face — then back to the corner.
+      if (reachK > 0.001) {
+        const far = sgn * (end + REACH_OUT * arm)
+        const rxp = edgeX + rx * far
+        const ryp = lipY + 0.015 * arm + REACH_LIFT * arm * Math.sin(Math.PI * reachK) - REACH_DROP * arm * reachK
+        const rzp = edgeZ + rz * far
+        px += (rxp - px) * reachK
+        py += (ryp - py) * reachK
+        pz += (rzp - pz) * reachK
+        ctx.qB.setFromAxisAngle(UP, sgn * REACH_HAND_YAW)
+        ctx.qA.copy(ctx.qD).premultiply(ctx.qB)
+        ctx.qC.slerp(ctx.qA, reachK)
+        open *= 1 - REACH_OPEN * reachK
+      }
+    }
+    // The corner-side arm is allowed further across (see CORNER_ROLL_IN).
+    const across = side === cornerSide ? cw : 0
     ctx.reachArm(
-      inst, rig, side,
-      edgeX - fz * (sgn * 0.19 * inst.body.radius + along) + fx * (0.05 * arm - lift * 0.6),
-      lipY + 0.015 * arm + lift,
-      edgeZ + fx * (sgn * 0.19 * inst.body.radius + along) + fz * (0.05 * arm - lift * 0.6),
-      w, side === 'L' ? -1.5 : -0.3, side === 'L' ? 0.3 : 1.5,
+      inst, rig, side, px, py, pz, w,
+      side === 'L' ? -1.5 : -0.3 - CORNER_ROLL_IN * across, side === 'L' ? 0.3 + CORNER_ROLL_IN * across : 1.5,
+      CORNER_ACROSS * inst.body.radius * across,
     )
     ctx.conformHand(inst, rig, side, w, 1.9) // hang grips flex past the cone
     // …and the fingers OPEN as the hand leaves the lip. A hook that stayed
     // clenched through the reach is the tell that the hand is being dragged
     // rather than moved.
-    const open = 1 - 0.75 * hs.lift * shimW
     blendAngle(inst.angles, `index${side}`, w, (0.6 - 0.5 * press) * open)
     blendAngle(inst.angles, `fingers${side}`, w, (0.7 - 0.5 * press) * open)
     blendAngle(inst.angles, `thumb${side}`, w, (0.3 - 0.1 * press) * open)

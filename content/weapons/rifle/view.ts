@@ -1,4 +1,4 @@
-import { box, cylinder, qAxisAngle, sphere } from '@schizo/engine'
+import { box, cylinder, profile, qAxisAngle } from '@schizo/engine'
 import type { ViewDef } from '@schizo/client/def'
 import { BLACK, BLACK_DEEP, STEEL, STEEL_DARK, TORCH_TINT, WeaponFlags } from '../kit'
 import { weaponParts } from '../kit.view'
@@ -6,82 +6,126 @@ import { ACTION_FIRE, ACTION_RELOAD } from './entity'
 import fireUrl from './fire.wav?url'
 import reloadUrl from './reload.wav?url'
 
-// Wooden furniture — the rifle's own; the shared kit is gunmetal only.
-const WOOD = 0x5a4632
+// The furniture — laminate, the reddish wood an AKM wears, and the bakelite
+// of its magazine and grip. The rifle's own; the shared kit is gunmetal only.
+const WOOD = 0x7a4a2c
+const BAKELITE = 0x8f4f2a
 
 /**
- * The rifle's looks: a ~17-prim wood-and-steel build as a static skin riding
- * the hidden sim box. Round barrel with a tapered muzzle, bolt handle with a
- * sphere knob off the right of the receiver, one raked magazine, three-piece
- * shaped wooden stock with a dark butt plate.
+ * THE RIFLE'S LOOKS — an AKM, to its own proportions (ADR 0113).
+ *
+ * The first build was a generic "wood and steel" of seventeen boxes: a raked
+ * box for a magazine, a straight box for a stock, a bolt handle on a rifle
+ * that fires ten rounds a second. Every part was the right SIZE and the whole
+ * read as no gun anybody had seen, because a silhouette is made of outlines
+ * and a box has one outline. So the gun is drawn to a real blueprint now — the
+ * AKM, which is what a wooden full-auto 30-round rifle IS — and the parts a
+ * box lies about are `profile` prims: a side outline extruded to its width.
+ * The stock drops to its toe, the grip rakes, the magazine curves, the trigger
+ * guard is a loop, the muzzle brake is slanted.
+ *
+ * Laid out in the weapon frame (muzzle −z, up +y, right +x) against the
+ * numbers `entity.ts` holds and the tests pin: the muzzle at z −0.47, the grip
+ * socket at +0.14, the support hand on the magwell at −0.02, the butt at
+ * +0.42, the barrel axis at y 0.03 and a sight line at ~0.095 — an AK's sights
+ * sit high, which is also why the head only has to come down a little to
+ * find them. Real AKM proportions scaled onto that length: 880 mm overall,
+ * the barrel 415 of it, the receiver 190, the gas tube over the front half of
+ * the barrel, the front sight right at the muzzle, the tangent rear sight
+ * forward on the receiver.
+ *
+ * Every piece is seated into its neighbour by a few millimetres: a float gap
+ * reads at any distance, an overlap never does.
  */
 export default {
   rig: {
     pose: 'static',
     hideParts: ['body'],
-    // The bolt reciprocates on every round and the magazine leaves the well on
-    // a reload (`kit.view.ts`). Both ride REPLICATED lanes, so they cycle on a
-    // teammate's rifle too. Travel is the modelled length, not a real one: the
-    // bolt prim is 0.055 long and 0.05 of travel is the whole of it clearing
-    // the port, which is what reads at this fidelity. 0.06 s home leaves it
-    // seated for 40 ms between rounds at the 6-tick cadence — a reciprocation
-    // you can see rather than a blur.
-    //
-    // `magPlate` is a CHILD of `mag` and is deliberately not listed: it rides
-    // its parent, and moving both would drop it twice.
+    // The charging handle reciprocates on every round — it rides the bolt
+    // carrier, on the RIGHT of an AK — and the magazine leaves the well on a
+    // reload (`kit.view.ts`). Both ride REPLICATED lanes, so they cycle on a
+    // teammate's rifle too. 0.05 m of travel is a third of the real 0.14 and
+    // is the whole of the handle's own length, which is what reads at this
+    // fidelity; 0.06 s home leaves it seated for 40 ms between rounds at the
+    // 6-tick cadence — a reciprocation you can see rather than a blur.
     partMotion: weaponParts({
       fire: ACTION_FIRE,
       reload: ACTION_RELOAD,
-      cycle: { bones: ['bolt', 'knob'], travel: 0.05, time: 0.06 },
-      mag: { bones: ['mag'], drop: 0.14 }, // 0.12 of magazine — it clears the well
+      cycle: { bones: ['handle', 'handleKnob'], travel: 0.05, time: 0.06 },
+      mag: { bones: ['mag'], drop: 0.14 }, // the magazine's own length — it clears the well
     }),
     bones: {
-      // Barrel runs to a FLAT muzzle with a dark bore disc — the bullet's
-      // exit, not an ornament (a cone tip read as a spike).
-      barrel: { geom: cylinder(0.44, 0.016), pivot: [0, 0.03, -0.25], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: STEEL_DARK },
-      bore: { geom: cylinder(0.01, 0.009), pivot: [0, 0.03, -0.472], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: BLACK_DEEP },
-      // Sights ride HIGH, and that is geometry rather than styling: the mount
-      // seats the plate in the shoulder pocket, which leaves the eye roughly
-      // 16 cm above the bore. Every centimetre the sight line gains is a
-      // centimetre the neck does not have to give (see the stock's drop below,
-      // and WieldMount.weldPitch).
-      sightF: { geom: box(0.012, 0.04, 0.012), pivot: [0, 0.075, -0.43], offset: [0, 0, 0], color: BLACK_DEEP },
-      receiver: { geom: box(0.06, 0.095, 0.34), pivot: [0, 0.01, 0], offset: [0, 0, 0], color: BLACK },
-      // Ejection port inset + the bolt handle out the right side, knob down-back.
-      port: { geom: box(0.006, 0.03, 0.07), pivot: [0.031, 0.025, -0.03], offset: [0, 0, 0], color: BLACK_DEEP },
-      bolt: { geom: cylinder(0.055, 0.011), pivot: [0.055, 0.03, 0.03], offset: [0, 0, 0], rot: qAxisAngle([0, 0, 1], Math.PI / 2), color: STEEL },
-      knob: { geom: sphere(0.017), pivot: [0.088, 0.018, 0.04], offset: [0, 0, 0], color: STEEL },
-      sightR: { geom: box(0.026, 0.026, 0.03), pivot: [0, 0.085, 0.08], offset: [0, 0, 0], color: BLACK_DEEP },
-      // Magazine: ONE raked box rooted up into the receiver (a two-segment
-      // "curve" left seams and float gaps), capped by a slightly proud
-      // baseplate that rides its rake.
-      mag: { geom: box(0.036, 0.12, 0.055), pivot: [0, -0.03, -0.055], offset: [0, -0.055, 0], rot: qAxisAngle([1, 0, 0], 0.25), color: BLACK_DEEP },
-      magPlate: { geom: box(0.042, 0.018, 0.062), parent: 'mag', pivot: [0, -0.112, 0], offset: [0, 0, 0], color: BLACK },
-      // Guard + trigger rooted INTO the receiver's underside — no float gap.
-      guard: { geom: box(0.03, 0.01, 0.07), pivot: [0, -0.052, 0.05], offset: [0, 0, 0], color: BLACK_DEEP },
-      trigger: { geom: box(0.01, 0.032, 0.01), pivot: [0, -0.036, 0.055], offset: [0, -0.012, 0], rot: qAxisAngle([1, 0, 0], -0.2), color: STEEL_DARK },
-      // Wooden furniture, every piece seated into its neighbor: forend under
-      // the barrel overlapping the receiver's nose; wrist dropping out of the
-      // receiver's tail; comb running the top line from receiver to butt; the
-      // butt catching both, capped by a dark plate.
-      //
-      // The stock has DROP now — a high comb over a heel that falls away — and
-      // a shorter pull than it had. Both are load-bearing, not decoration: the
-      // comb is what the cheek lands on when the head comes down to the sights
-      // (`WieldMount.weldPitch`), the drop is the 5 cm of that trip the rifle
-      // pays instead of the neck, and the shorter pull is what brings the grip
-      // back inside a bent firing elbow once the plate is in the pocket. The
-      // sim box is left alone: it is a collision proxy for a thrown gun, and
-      // its mass and throw are tuned against the length it has.
-      forend: { geom: box(0.052, 0.052, 0.3), pivot: [0, -0.005, -0.24], offset: [0, 0, 0], color: WOOD },
-      wrist: { geom: box(0.046, 0.06, 0.155), pivot: [0, -0.02, 0.225], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], -0.22), color: WOOD },
-      comb: { geom: box(0.044, 0.055, 0.23), pivot: [0, 0.05, 0.275], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], -0.05), color: WOOD },
-      butt: { geom: box(0.052, 0.14, 0.075), pivot: [0, -0.05, 0.375], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], -0.06), color: WOOD },
-      buttPlate: { geom: box(0.054, 0.145, 0.014), parent: 'butt', pivot: [0, 0, 0.042], offset: [0, 0, 0], color: BLACK_DEEP },
-      // Torch slung under the forend's nose (seated up into the wood), warm
+      // --- THE BARREL GROUP, muzzle back. The bore disc is the bullet's exit,
+      // not an ornament; the brake is the AK's slant compensator, a short
+      // block cut at an angle, so its front face is a diagonal in side view.
+      barrel: { geom: cylinder(0.4, 0.011), pivot: [0, 0.03, -0.26], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: STEEL_DARK },
+      brake: { geom: profile([[-0.476, 0.052], [-0.438, 0.052], [-0.438, 0.008], [-0.458, 0.008]], 0.024), pivot: [0, 0, 0], offset: [0, 0, 0], color: STEEL_DARK },
+      bore: { geom: cylinder(0.006, 0.006), pivot: [0, 0.03, -0.477], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: BLACK_DEEP },
+      // The front sight: a post between two protective ears on its own block,
+      // at the muzzle end where an AK carries it.
+      sightBlock: { geom: box(0.024, 0.032, 0.03), pivot: [0, 0.032, -0.41], offset: [0, 0, 0], color: BLACK },
+      sightF: { geom: box(0.005, 0.05, 0.005), pivot: [0, 0.07, -0.41], offset: [0, 0, 0], color: BLACK_DEEP },
+      earL: { geom: box(0.005, 0.046, 0.018), pivot: [-0.012, 0.07, -0.41], offset: [0, 0, 0], color: BLACK },
+      earR: { geom: box(0.005, 0.046, 0.018), pivot: [0.012, 0.07, -0.41], offset: [0, 0, 0], color: BLACK },
+      // Gas block, and the gas tube it feeds back over the barrel to the
+      // receiver — the line that makes an AK's profile at a glance.
+      gasBlock: { geom: box(0.026, 0.044, 0.03), pivot: [0, 0.05, -0.3], offset: [0, 0, 0], color: BLACK },
+      gasTube: { geom: cylinder(0.17, 0.011), pivot: [0, 0.068, -0.2], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: STEEL_DARK },
+      // Two-piece wooden handguard: the upper wraps the gas tube, the lower
+      // hangs under the barrel and overlaps the receiver's nose.
+      handguardUp: { geom: box(0.036, 0.026, 0.13), pivot: [0, 0.068, -0.19], offset: [0, 0, 0], color: WOOD },
+      handguard: { geom: box(0.046, 0.05, 0.17), pivot: [0, 0.008, -0.2], offset: [0, 0, 0], color: WOOD },
+      // The cleaning rod, under the barrel, muzzle to handguard.
+      rod: { geom: cylinder(0.3, 0.004), pivot: [0, -0.008, -0.31], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: STEEL },
+      // --- THE RECEIVER: a stamped box with a rounded dust cover over it,
+      // the tangent rear sight forward on it, the ejection port and the
+      // charging handle on the right, the long selector lever below that.
+      receiver: { geom: box(0.05, 0.062, 0.23), pivot: [0, 0.012, 0], offset: [0, 0, 0], color: BLACK },
+      cover: { geom: cylinder(0.2, 0.025), pivot: [0, 0.04, -0.005], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: BLACK },
+      sightBase: { geom: box(0.034, 0.028, 0.04), pivot: [0, 0.068, -0.1], offset: [0, 0, 0], color: BLACK },
+      sightR: { geom: box(0.012, 0.03, 0.028), pivot: [0, 0.088, -0.1], offset: [0, 0, 0], color: BLACK_DEEP },
+      port: { geom: box(0.004, 0.02, 0.05), pivot: [0.026, 0.034, -0.02], offset: [0, 0, 0], color: BLACK_DEEP },
+      handle: { geom: cylinder(0.04, 0.007), pivot: [0.045, 0.045, 0.005], offset: [0, 0, 0], rot: qAxisAngle([0, 0, 1], Math.PI / 2), color: STEEL },
+      handleKnob: { geom: box(0.018, 0.016, 0.02), pivot: [0.062, 0.045, 0.005], offset: [0, 0, 0], color: STEEL_DARK },
+      selector: { geom: box(0.004, 0.011, 0.09), pivot: [0.027, 0.004, 0.035], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], -0.12), color: STEEL_DARK },
+      // --- THE MAGAZINE: the banana, a bakelite curve hanging from the well
+      // and sweeping forward. One outline, rooted a few millimetres up into
+      // the receiver. Its release catch sits behind it.
+      mag: {
+        geom: profile([
+          [0.018, -0.012], [-0.058, -0.012], [-0.074, -0.085], [-0.104, -0.16], [-0.124, -0.195],
+          [-0.088, -0.21], [-0.052, -0.14], [-0.024, -0.06],
+        ], 0.03),
+        pivot: [0, 0, 0], offset: [0, 0, 0], color: BAKELITE,
+      },
+      magRelease: { geom: box(0.014, 0.024, 0.014), pivot: [0, -0.03, 0.032], offset: [0, 0, 0], color: STEEL_DARK },
+      // --- THE TRIGGER GROUP: a guard that is a LOOP, the trigger inside it,
+      // the bakelite grip raking back under the receiver's tail — the grip
+      // socket (`entity.ts`) sits on it.
+      guard: {
+        geom: profile([
+          [0.022, -0.017], [0.022, -0.056], [0.118, -0.056], [0.118, -0.017],
+          [0.11, -0.017], [0.11, -0.048], [0.03, -0.048], [0.03, -0.017],
+        ], 0.012),
+        pivot: [0, 0, 0], offset: [0, 0, 0], color: BLACK,
+      },
+      trigger: { geom: box(0.008, 0.03, 0.008), pivot: [0, -0.033, 0.068], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], -0.3), color: STEEL_DARK },
+      grip: {
+        geom: profile([[0.1, -0.014], [0.152, -0.014], [0.18, -0.108], [0.136, -0.112], [0.108, -0.045]], 0.034),
+        pivot: [0, 0, 0], offset: [0, 0, 0], color: BAKELITE,
+      },
+      // --- THE STOCK: the AK's wooden butt, seated into the receiver's tail,
+      // its lower line dropping away to the toe, a steel plate on the end at
+      // the butt point the mount seats in the shoulder pocket.
+      stock: {
+        geom: profile([[0.104, 0.032], [0.42, 0.03], [0.424, -0.072], [0.17, -0.05], [0.104, -0.034]], 0.04),
+        pivot: [0, 0, 0], offset: [0, 0, 0], color: WOOD,
+      },
+      buttPlate: { geom: box(0.044, 0.104, 0.008), pivot: [0, -0.021, 0.425], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], 0.04), color: BLACK_DEEP },
+      // Torch slung under the handguard's nose (seated up into the wood), warm
       // lens at its mouth — the flashlight the F latch throws.
-      torch: { geom: cylinder(0.08, 0.015), pivot: [0, -0.045, -0.34], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: BLACK_DEEP },
-      torchLens: { geom: cylinder(0.008, 0.012), pivot: [0, -0.045, -0.385], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: BLACK_DEEP },
+      torch: { geom: cylinder(0.08, 0.014), pivot: [0, -0.036, -0.31], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: BLACK_DEEP },
+      torchLens: { geom: cylinder(0.008, 0.011), pivot: [0, -0.036, -0.355], offset: [0, 0, 0], rot: qAxisAngle([1, 0, 0], Math.PI / 2), color: BLACK_DEEP },
     },
   },
   // Crack + clack (combat HIT-4/5): one-shots on the rifle's own action lane

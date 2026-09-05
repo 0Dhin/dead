@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { AnimState, Registry, unitLane, type SimWorld } from '@schizo/engine'
+import { AnimFlags, AnimState, Registry, unitLane, type SimWorld } from '@schizo/engine'
 import { buildStage, SCENARIOS, type Stage } from '@schizo/stage'
 import type { RigRenderer } from '@schizo/client'
 import { STOCK_MOVES } from '../../packages/client/src/render/rig/stock-moves'
@@ -8,7 +8,7 @@ import { entities } from '../../packages/engine/test/fixtures'
 import { views as fixtureViews } from '../../packages/engine/test/fixtures/views'
 import { DEFAULT_PAWN_TUNING, pawnEntity, pawnView } from '@schizo/body'
 import { braceStep } from '../../packages/body/src/moves/hang'
-import { resolveLip, type LipCast } from '../../packages/client/src/render/rig/states/hang'
+import { findLedgeEnd, resolveLip, type LipCast } from '../../packages/client/src/render/rig/states/hang'
 import type { RigInst } from '../../packages/client/src/render/rig/types'
 
 /**
@@ -95,8 +95,14 @@ interface Row {
  * with `size` 2.6, so its half-depth puts the face the body grips at −6.2.
  */
 const WALL_FACE_Z = -6.2
+/** …and it runs x ±1.3. A bone BESIDE the crate is not inside it, however far
+ *  past the face plane it sits — a hand wrapped round the corner (ADR 0112)
+ *  is on the side face, outside that range. */
+const WALL_HALF_X = 1.3
 const ARM_BONES = ['handL', 'handR', 'foreArmL', 'foreArmR', 'armL', 'armR'] as const
 const LEG_BONES = ['thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR'] as const
+/** Metres a bone sits past the face, within the crate's footprint; +∞ beside it. */
+const pastFace = (p: THREE.Vector3): number => (Math.abs(p.x) < WALL_HALF_X - 0.01 ? p.z - WALL_FACE_Z : Infinity)
 
 /** Every frame of a scenario, with the hanging ones picked out. `hit` fires a
  *  zombie swipe (15 damage, 48 N·s) on that tick. */
@@ -125,8 +131,8 @@ const runHang = async (
       hanging: stateOf(stage.world, id) === AnimState.HANG,
       tone: { ...(ent.state as { doll: { tone: Row['tone'] } }).doll.tone },
       lane: { leg: unitLane(word, 4), arm: unitLane(word, 2) },
-      armPastFace: Math.min(...ARM_BONES.map((b) => bone(stage.rig, id, b).z - WALL_FACE_Z)),
-      legPastFace: Math.min(...LEG_BONES.map((b) => bone(stage.rig, id, b).z - WALL_FACE_Z)),
+      armPastFace: Math.min(...ARM_BONES.map((b) => pastFace(bone(stage.rig, id, b)))),
+      legPastFace: Math.min(...LEG_BONES.map((b) => pastFace(bone(stage.rig, id, b)))),
       handFwd: (() => {
         const ch = bone(stage.rig, id, 'chest')
         const hd = bone(stage.rig, id, 'handL')
@@ -574,4 +580,195 @@ describe('finding a thin ledge', () => {
     const i = inst()
     expect(resolveLip(i, 0, 0, 0, 0, -1, 1, false, () => null), 'gripped thin air').toBe(false)
   })
+})
+
+
+/**
+ * THE HANG LEANS IN, THE LEDGE HAS AN END, AND THE MANTLE HAS FEET (ADR 0112).
+ *
+ * Three reports on one move. "Something seems off with how we are hanging"
+ * measured as hands drawn 25 mm under the lip and 50 mm short of it at full
+ * stretch — the geometry asked 0.65 m of a 0.57 m arm. "The hand at the edge
+ * is just hanging up in the air" measured as the outer grip 0.19 m past the
+ * end of the crate. And the climb-up planted a foot under the hip on the
+ * frame the ground probe found the top, two thirds of the way up.
+ */
+
+/** The crate every hang scenario stages runs x ±1.3 and tops out at y 2.6. */
+const CRATE_END_X = 1.3
+const CRATE_TOP_Y = 2.6
+
+interface Frame {
+  t: number
+  state: number
+  flags: number
+  cap: THREE.Vector3
+  handL: THREE.Vector3
+  handR: THREE.Vector3
+  footL: THREE.Vector3
+  footR: THREE.Vector3
+  pelvis: THREE.Vector3
+  head: THREE.Vector3
+  /** Drawn chest yaw in the body frame, rad; + turns left. */
+  chestYaw: number
+  headYaw: number
+  cornerW: number
+  reach: number
+  planted: [boolean, boolean]
+}
+
+const runFrames = async (name: string): Promise<{ stage: Stage; frames: Frame[] }> => {
+  const stage = await stageOf(name)
+  const id = stage.pawnId
+  const frames: Frame[] = []
+  const q = new THREE.Quaternion()
+  const yawOf = (n: string): number => {
+    const m = stage.rig.boneWorldOf(id)!.get(n)!
+    return new THREE.Euler().setFromQuaternion(q.setFromRotationMatrix(m), 'YXZ').y
+  }
+  for (let t = 0; t <= stage.scenario.ticks; t++) {
+    stage.stepOne(t)
+    const ent = stage.world.entities.get(id)!
+    const inst = (stage.rig as unknown as { instances: Map<number, {
+      hang: { cornerW: number; reach: number }
+      footL: { planted: boolean }
+      footR: { planted: boolean }
+    }> }).instances.get(id)!
+    frames.push({
+      t, state: ent.animState, flags: ent.animFlags, cap: capsuleOf(stage.world, id),
+      handL: bone(stage.rig, id, 'handL'), handR: bone(stage.rig, id, 'handR'),
+      footL: bone(stage.rig, id, 'footL'), footR: bone(stage.rig, id, 'footR'),
+      pelvis: bone(stage.rig, id, 'pelvis'), head: bone(stage.rig, id, 'head'),
+      chestYaw: yawOf('chest'), headYaw: yawOf('head'),
+      cornerW: inst.hang.cornerW, reach: inst.hang.reach,
+      planted: [inst.footL.planted, inst.footR.planted],
+    })
+  }
+  return { stage, frames }
+}
+
+describe('the hanging hands are on the lip', () => {
+  it('puts the wrists at the lip, not under it and short of it', async () => {
+    const { stage, frames } = await runFrames('hang + mantle')
+    const hang = frames.filter((f) => f.state === AnimState.HANG)
+    const r = hang[Math.floor(hang.length * 0.6)]!
+    // The wrist sits the palm's own thickness above the top and the palm's
+    // own length back from the fingers hooked over the edge — a few
+    // centimetres either way. It used to be 25 mm BELOW and 50 mm short.
+    for (const h of [r.handL, r.handR]) {
+      expect(h.y - CRATE_TOP_Y, 'the wrist is not at the lip').toBeGreaterThan(0)
+      expect(h.y - CRATE_TOP_Y, 'the wrist is high over the lip').toBeLessThan(0.08)
+      // The face is at z −6.2 (the scenario faces −z): a wrist further than a
+      // palm's length out from it is a hand that did not reach.
+      expect(h.z - WALL_FACE_Z, 'the hand stopped short of the face').toBeLessThan(0.05)
+      expect(h.z - WALL_FACE_Z, 'the hand is inside the wall').toBeGreaterThan(-0.06)
+    }
+    stage.dispose()
+  }, 120_000)
+})
+
+describe('the end of the ledge', () => {
+  it('bisects to the corner, and reports none where the lip goes on', () => {
+    // The model: lip for the first 0.123 m along, nothing past it.
+    const end = findLedgeEnd((s) => s <= 0.123, 0.4)
+    expect(end).toBeGreaterThan(0.11)
+    expect(end).toBeLessThanOrEqual(0.123)
+    expect(findLedgeEnd(() => true, 0.4)).toBe(Infinity)
+    // …and a lip that is gone already at the body's own point still answers
+    // with the corner AT the body, never with something past it.
+    expect(findLedgeEnd(() => false, 0.4)).toBe(0)
+  })
+
+  it('the outer hand grips the corner instead of the air past it', async () => {
+    const { stage, frames } = await runFrames('hang ledge end')
+    // The body parks with its centre at the crate's end; from there on the
+    // right hand is on the crate, never past it.
+    const parked = frames.filter((f) => f.state === AnimState.HANG && Math.abs(f.cap.x - CRATE_END_X) < 0.02)
+    expect(parked.length, 'never reached the end of the ledge').toBeGreaterThan(100)
+    const settled = parked.filter((f) => f.t >= 440) // after the stick lets go
+    expect(settled.length).toBeGreaterThan(20)
+    for (const f of settled) {
+      // The wrist sits a palm's thickness outside the side face by design
+      // (SIDE_OUT + the palm pivot ≈ 45 mm); past that is a hand in the air.
+      expect(f.handR.x, `at t${f.t} the right hand hangs ${((f.handR.x - CRATE_END_X) * 1000).toFixed(0)} mm past the corner`)
+        .toBeLessThan(CRATE_END_X + 0.08)
+      expect(f.handR.x, `at t${f.t} the right hand is well inboard of the corner`).toBeGreaterThan(CRATE_END_X - 0.12)
+      expect(f.cornerW).toBeGreaterThan(0.9)
+    }
+    // …and the body turns toward it: the chest and the head yaw RIGHT (−y)
+    // against a hang mid-ledge, which faces the wall square.
+    const mid = frames.find((f) => f.state === AnimState.HANG && f.t === 200)!
+    const last = settled[settled.length - 1]!
+    // The chest's turn is deliberately small — a yaw carries the inner
+    // shoulder into the wall — and the head does the looking.
+    expect(last.chestYaw - mid.chestYaw, 'the chest does not turn toward the corner').toBeLessThan(-0.07)
+    expect(last.headYaw - mid.headYaw, 'the head does not look round the corner').toBeLessThan(-0.3)
+    stage.dispose()
+  }, 120_000)
+
+  it('feels along the wall past the corner while the stick pushes into the void', async () => {
+    const { stage, frames } = await runFrames('hang ledge end')
+    const pushing = frames.filter((f) => f.state === AnimState.HANG && f.t >= 290 && f.t < 420)
+    expect(pushing.length).toBeGreaterThan(100)
+    // The sim says so — the one thing about this a replica could not derive.
+    expect(pushing.every((f) => (f.flags & AnimFlags.HANG_REACH_R) !== 0), 'the refused push is not on the flags').toBe(true)
+    expect(Math.min(...pushing.map((f) => f.reach)), 'the reach never took').toBeGreaterThan(0.8)
+    // The hand goes OUT past the corner and DOWN the far side, and comes back:
+    // a pat, repeated.
+    const xs = pushing.map((f) => f.handR.x)
+    expect(Math.max(...xs) - CRATE_END_X, 'the hand never reached past the corner').toBeGreaterThan(0.2)
+    expect(Math.min(...xs) - CRATE_END_X, 'the hand never came back to it').toBeLessThan(0.1)
+    const lowest = Math.min(...pushing.map((f) => f.handR.y))
+    expect(CRATE_TOP_Y - lowest, 'the hand never felt down the far side').toBeGreaterThan(0.05)
+    // Released, it returns to the corner and stays.
+    const after = frames.filter((f) => f.state === AnimState.HANG && f.t >= 450)
+    expect(Math.max(...after.map((f) => f.reach))).toBeLessThan(0.05)
+    expect(Math.max(...after.map((f) => f.handR.x)) - CRATE_END_X).toBeLessThan(0.08)
+    stage.dispose()
+  }, 120_000)
+})
+
+describe('the mantle has feet', () => {
+  it('hooks the lead foot on the top, lands the other beside it, and hands both to the walk', async () => {
+    const { stage, frames } = await runFrames('hang + mantle')
+    const mantle = frames.filter((f) => f.state === AnimState.MANTLE)
+    expect(mantle.length, 'never mantled').toBeGreaterThan(40)
+    const first = mantle[0]!.t
+    const last = mantle[mantle.length - 1]!.t
+    // By the time the body's centre passes the lip, the LEAD foot is on the
+    // top (the ankle sits `ANKLE_H` over the sole) and in from the edge.
+    const over = mantle.find((f) => f.cap.y > CRATE_TOP_Y + 0.1)!
+    expect(over, 'the body never came over the lip').toBeDefined()
+    expect(over.footL.y - CRATE_TOP_Y, 'the lead foot is not on the top').toBeGreaterThan(0.02)
+    expect(over.footL.y - CRATE_TOP_Y).toBeLessThan(0.15)
+    expect(WALL_FACE_Z - over.footL.z, 'the lead foot is not in from the edge').toBeGreaterThan(0.08)
+    // …and by the end both are, within a centimetre or two of the top.
+    const end = mantle[mantle.length - 1]!
+    for (const foot of [end.footL, end.footR]) {
+      expect(foot.y - CRATE_TOP_Y).toBeGreaterThan(0.02)
+      expect(foot.y - CRATE_TOP_Y).toBeLessThan(0.15)
+    }
+    // The hands come off the ledge before the end and never go overhead: from
+    // the release on, no wrist is higher than the head.
+    for (const f of mantle.slice(Math.floor(mantle.length * 0.85))) {
+      expect(f.handL.y, `at t${f.t} the hand is over the head`).toBeLessThan(f.head.y)
+    }
+    // THE HANDOFF: the first standing frames are the climb's own feet. The IK
+    // used to plant a foot under the hip the frame the probe found the top —
+    // 138 mm of foot and 73 mm of pelvis in one frame.
+    // (The scenario holds W, so the exit is a run and the trailing foot may
+    // already be lifting into its first stride; the lead foot carries it.)
+    const standing = frames[last + 1]!
+    expect(standing.planted[0], 'the walk did not inherit the climb\'s lead foot').toBe(true)
+    for (let t = first; t <= last + 3; t++) {
+      const a = frames[t]!
+      const b = frames[t - 1]!
+      const rel = (f: Frame, v: THREE.Vector3): THREE.Vector3 => v.clone().sub(f.cap)
+      const dp = rel(a, a.pelvis).distanceTo(rel(b, b.pelvis)) * 1000
+      expect(dp, `the pelvis jumped ${dp.toFixed(0)} mm at t${t}`).toBeLessThan(40)
+      const df = rel(a, a.footL).distanceTo(rel(b, b.footL)) * 1000
+      expect(df, `the lead foot jumped ${df.toFixed(0)} mm at t${t}`).toBeLessThan(200)
+    }
+    stage.dispose()
+  }, 120_000)
 })

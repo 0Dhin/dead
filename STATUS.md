@@ -13,7 +13,178 @@ top deck", which was true when written and false by the time it was read,
 because the car park had been deleted. A status file you have to date-check is
 not a status file. Cut it again the moment it starts reading like a changelog.)*
 
-**2026-09-04, branch `main`** — **the landscape, a wheelchair and a sandbox
+**2026-09-05, later, branch `dhin`, uncommitted** — **the guns are drawn
+from blueprints and held from the bank**
+([ADR 0113](docs/decisions/0113-a-gun-is-drawn-from-its-blueprint-and-held-from-the-bank.md)).
+A new prim kind, `profile` — a 2-D outline extruded to a thickness, render
+only, boxed for collision — and the rifle is an AKM (the dropped stock, the
+raked bakelite grip, the curved bakelite magazine, the gas tube, the slant
+brake, the front sight between its ears, a cleaning rod) and the deagle a
+Mark XIX (the full-length rib, the chin under the slide's nose, the squared
+guard with its hook, the tall straight grip, the hammer spur, the safety
+levers), each laid out against the hold numbers the tests already pin. The
+bank's six pistol clips were measured in rig space and two things taken: the
+pistol's isoceles EXTENDS (firing elbow 24° in `pistolAimNeutral` against
+the 87° ours folded to — `AIM_EXTEND` 0.56, the off hand back along the grip
+for the clip's asymmetry, the gun kept under the eye by budget) and the
+torso leans INTO a downward aim (`AIM_TORSO_PITCH_DOWN` 0.42 against 0.2
+up, off `pistolAimDown`/`Up`). Each gun names its hands
+(`WieldSpec.hand`/`supportHand`: a magwell wrap, a pistol's cup). The armed
+WALK keeps its authored stride: the pawn's clips stand down for a weapon UP
+(`PoseClipCtx.aim`/`mount`/`point`, banded off by 0.7 of the raise), not one
+carried, and the draw turns the body to the holster for a beat on the wield
+ease. Turning the carry's clips on found a latent defect: the NECK is a
+clip-only bone, and it froze at the walk's last frame for the length of every
+hold and every stop (6.7°, the eye 2 cm off the rifle's sights) — the rig
+gives it a rest target every frame now, and every golden moved by that
+fraction. The climb-up from the earlier pass was reworked on a look: the
+chest goes forward over the platform first, the feet hook near the edge, and
+the stand-up rides the hips' walk in (`CLIMB_IN`, pinned to `MANTLE_IN`).
+**Looked at as stills** (bench, both hold scenarios, the mid-draw glance and
+the armed walk) and **not played**; PLAN lists the looks. The CONTENT stamp moved to `9d9e7a61576b8acb`.
+
+**Earlier the same day, branch `dhin`, uncommitted** — **a stop is a transition, a
+hang leans in, a ledge has an end, and the climb-up has feet**
+([ADR 0112](docs/decisions/0112-a-stop-is-a-transition-and-a-ledge-has-an-end.md)).
+Four reports on the character's movement, each measured before it was
+touched. THE STOP was three pops on one frame — the swing foot planted under
+the hip the frame the gait let go (559 mm back, 170 mm down in a sixtieth of
+a second), the idle entering at full weight shift (55 mm of pelvis), the
+settle landing at full depth (30–43 mm) — and none of it was the spring: a
+target that moves by a body length on a frame is what every "teleport" here
+has been. A foot the stride left in the air now lands where it IS or takes
+the idle's own step down; the settle is an envelope; the idle settles onto
+its stance over half a second; the sink is eased and the rocker and strafe
+rock banded out under a walk, because the sim sheds 40 % of its speed a tick
+and anything read straight off it moves in one frame. THE HANG's hands drew
+25 mm under the lip and 50 mm short of it: the geometry asked 0.65 m of a
+0.57 m arm, so the body leans INTO the wall (pelvis/belly/chest 0.10/0.12/
+0.15) and the wrist lands 4 cm over the top, 2 cm off the face. THE END OF A
+LEDGE is derived like the shimmy — probe under each hand, bisect for the
+corner — and the outer hand wraps the arête (palm on the side face, fingers
+over the edge) instead of hanging 0.19 m past the end; the body turns to
+look round it; and a push the lip refuses rides the flags
+(`HANG_REACH_L/R` — the word is two bytes on the wire now, protocol 11, which
+also stops the flashlight bit being truncated) so the hand lets go and feels
+along the wall past the corner, a pat every 1.1 s. THE MANTLE is three beats
+on the sim's own curve (`moves/mantle.ts`, 60 ticks): a pull, a crest that
+rises to standing height with the body folded over its hands and the lead
+foot HOOKED on the top by the move's own leg solve, and a step-up that lands
+the trailing foot beside it and comes off the hands — and the feet are handed
+to the standing foot IK as its plants, so the walk starts from the pose the
+climb left instead of planting under the hip 73 mm away. Pinned by
+`site/test/pawn-stop.test.ts` and `hang.test.ts`, staged by `hang ledge end`,
+every golden re-baselined. **Looked at as stills on real hardware** in the
+studio (`hang + mantle` t 300/398/414/426, `hang ledge end` t 300/440,
+`sprint stop` t 163) — the hang reads as a hang, the crest folds over a
+hooked foot, the corner hand is on the corner and the head looks round it —
+**and not played**; PLAN lists what a play has to judge. The CONTENT stamp
+moved to `57b57d0dfc2c2cdb`.
+
+**2026-09-04, branch `dhin`, uncommitted** — **the animations were rebuilt
+at speed and at the edges**, five ADRs in one pass, none of it watched yet.
+The jetpack FLIES AS A PITCHED BODY
+([ADR 0106](docs/decisions/0106-flight-is-a-pitched-body-and-a-beat-has-a-clock.md)):
+a `FLY_MOVE` in the rig tips the whole skeleton into its travel by speed
+(31° at cruise), flares on a release, banks into a turn, and the pawn's new
+baked `FlyingForward` crossfades in over the hover on the same band. What
+was actually drawn before was the framework's hover stance leaning BACK 29°,
+because the whole content layer stood down whenever a weapon was up and the
+pawn holds one most of the time; a gun now takes the arms and nothing else.
+The ARMS are authored rather than taken from a second clip: `FlyingForwardSuper`
+put them overhead, which retargets onto the euler pole (shoulder z ±175°) and
+SWEEPS rather than blends — measured, the shoulder crossed −32° → +121° → +175°
+as the climb built, and the arms rotated through the body to point forward.
+They trail BACK now, monotonically, from 37° behind vertical at a hover to
+horizontal at cruise. And the flight LEANS INTO ITS TRAVEL rather than its
+facing ([ADR 0111](docs/decisions/0111-a-flier-leans-into-its-travel-not-its-facing.md)):
+the pawn flies where it looks, so travel and facing come apart here and
+nowhere else, and a lean taken off scalar speed pointed forward for all four
+directions. It is two axes now — pitch by the signed forward share, roll by
+the lateral one — with the limbs trailing the other way and the authored
+`FlyingForward` banded on the forward share alone, so a drift banks and hangs
+upright instead of wearing a pose that describes a direction it is not going.
+The HEAD had three owners and two were wrong: the clip's 19° of crane
+(authored for a PRONE body) is no longer read and the climb glance no longer
+saturates, taking the neck extension at cruise from 24° to 4°.
+Every EDGE has a beat on a new STATE CLOCK the rig keeps (`stateT`,
+`prevState`, the previous flags, all on the pose-clip seam): the ignition's
+yank, the cut's sag, a wall's catch, a kick off one, a peel off one. The
+SPRINT'S UPPER BODY is `RunAnime` ([ADR 0107](docs/decisions/0107-the-sprint-s-upper-body-is-the-anime-run.md))
+from 7.5 m/s — 60° of arm swing where `sprintLoop` had 14°, legs left to the
+generator on the same measurement that rejected the clip twice. A STOP and a
+CUT at speed are FIRED REACTIONS ([ADR 0108](docs/decisions/0108-a-stop-and-a-cut-at-speed-are-fired-reactions.md)):
+the rig clocks a skid off the felt deceleration and a pivot off the path
+lead, content states the plant and the push; the head leads a turn taken by
+travel; and the smoothed root path can finally pass through a reversal (it
+never could — an EMA of unit vectors renormalised every step holds a lead of
+π forever). There is a RUN STRAIGHT UP A WALL
+([ADR 0109](docs/decisions/0109-a-run-up-a-wall-and-the-edges-of-one.md)):
+`AnimState.WALLCLIMB`, the same jump head-on into a tall face, the approach
+speed converted to three strides of climb, ending in a ledge catch, a
+backwards kick, a peel, or, steered along the face, the sideways wall run it
+rolls into and rises with. Its POSE was rebuilt after the first look: pitching
+the body 49° at the wall and letting the ground gait pump inside it left the
+thighs hanging within 25° of straight down and the arms crossing 180° in half
+a second. The body is upright and leaning into the face now, and the legs and
+arms are authored in the module — legs driving forward into the wall in
+alternation on a phase run off vertical speed, arms reaching up it hand over
+hand, past horizontal but well clear of the pole, with a wide enough swing
+that the high arm is straight against the face while the low one is folded
+and has just pulled past it. Two defects fixed by reading: a kick
+off a wall was never a leap, and a droop off one was never a fall. And the
+WRITE-OUT IS A SPRING ([ADR 0110](docs/decisions/0110-the-write-out-is-a-spring.md)):
+an exactly-stepped damped spring per bone in place of the first-order ease,
+so a change of state carries a limb's velocity through it — a deliberate
+feel change, every golden re-baselined for it, every live-rig budget in the
+site suite held. Seven studio scenarios stage all of it (`fly forward`,
+`hover` — which had not flown since ADR 0076 and pinned a standing body —
+`sprint stop`, `sprint pivot`, `fly drift`, `wallclimb`,
+`wallclimb → wallrun`, `wallclimb kick`, `wallclimb → ledge`); three new site
+suites pin it
+(`pawn-fly`, `pawn-beats`, `wallclimb`). **The flight arms and the climb have
+been looked at and fixed; nothing else here has**, and PLAN lists what is
+still owed a look.
+The CONTENT stamp moved to `8865591dfd1e8375`.
+
+**Earlier the same day, branch `dhin`** — **the bowl has WATER**
+([ADR 0105](docs/decisions/0105-the-water-is-a-level-not-a-mesh.md),
+[docs/water.md](docs/water.md)): four `pool` stamps in the field's hollows —
+the mere west (34 m, deep enough to swim), the pond just off the lot's west
+skirt, the tarn east, the shallows south behind the warehouse. A pool is one
+line of the terrain recipe that digs its own basin and names its surface; the
+heightfield def turns each into a LIQUID VOLUME the engine reads generically
+(`ctx.waterAt`, buoyancy and drag on every solver-owned body, a wade gate in
+the flow raster so the horde routes round the deep middle and through the
+shelf, shots stopping at the surface with a splash). The pawn wades slower
+and jumps shorter, and past chest depth SWIMS — a surface spring, a hop for a
+bank, `AnimState.SWIM` and a rig move module from a tread to a crawl; walkers
+trudge and never swim. The surface is `content/world/water.view.ts`: one
+sheet per pool, depth taken VERTICALLY off the height texture (MSAA forbids a
+depth copy mid-pass), colour and alpha by absorption, the dome reflected
+through a fresnel and tinted by the body, the luminary's glint and sparkle,
+shore foam, wakes off the press field, caustics, rain rings; spray and a
+synthesized plop off any body at the surface; the ground paints the bed and a
+wet bank, the grass stops at the waterline. The studio has `+ pool`, a depth
+field, a wobble field and a spill readout. A SECOND PASS the same day gave
+the pools wobbled shorelines and rough beds (the footprint stays the bounding
+disc, so the sim and the recipe still agree), replaced the painted wake with
+a WAVE FIELD the bodies push (`ripple.view.ts`, the two-buffer wave equation
+on a texture under the camera), put the bank's own `swimIdleLoop` and
+`swimFwdLoop` on the swimmer through a `mode: 'swim'` on the pose-clip seam
+(the rig's move pitches the skeleton prone by speed and lifts it clear; the
+avatar's leg correction stands down afloat), let the bed be SEEN through the
+surface (a half-float framebuffer copy, bent by the normal), and stood the
+cattails in half a metre of water. **Looked at** in the studio and the game
+on real hardware — the pond and the mere by day, golden hour and night, a
+pawn treading and crawling in the mere with its ring and rings — and **never
+played**; the swim was driven by stepping the sim from the page, which
+defeats the rig's velocity estimate, so the crawl's lay-out was checked with
+its blend pinned. GPU at HIGH with the water and swimmer in frame: 3.3–4.0
+ms against 3.2 turned away. Streams and waterfalls are the named next
+stamp. The CONTENT stamp moved to `c1be87ad5857d363`.
+
+**Earlier the same day, branch `main`** — **the landscape, a wheelchair and a sandbox
 you can walk across are SHIPPED and unplayed.** `dhin`'s twenty commits merged
 into `main` today and went to deadaxe.com. It was a real merge, not the
 fast-forward the last ship was: `main` had moved three commits ahead on the
@@ -99,13 +270,17 @@ live question rather than a held one.
 
 ## The gates, as of this line
 
-`npm test` — **1,813 passing, 16 skipped** across six suites (engine 145,
-client 359, body 189, server 22, ui 19, site 1079). `npm run typecheck` clean.
-`npm run check` clean, CONTENT `32618a7cc9bc5115` — unmoved across the merge,
-because the camera work that came the other way is client-side only. Goldens
-unmoved: the stage harness still spawns the flat `ground`, so the terrain never
-reaches a golden scenario — and the wheelchair's `seated` pose lane is an
-optional hook that no fixture rig declares, so it cannot reach one either.
+`npm test` — **1,852 passing, 16 skipped** across six suites (engine 150,
+client 359, body 191, server 22, ui 19, site 1111). `npm run typecheck` clean.
+`npm run check` clean, CONTENT `0eb4d4cd05ffcc60` — moved by the animation
+pass (two baked clips, `AnimState.WALLCLIMB`, the wall climb and the
+`fell`/`leapt` fixes in the pawn).
+**Goldens RE-BASELINED, deliberately**, for the write-out spring (ADR 0110 —
+every pose moves by construction) and for the `hover` scenario, which now
+flies. The stage harness still spawns the flat `ground`, so the terrain and
+its water never reach a golden scenario — and the wheelchair's `seated` pose
+lane is an optional hook that no fixture rig declares, so it cannot reach one
+either.
 
 Three greens is the bar, and none of them is assumed here — re-run them; they
 take about a minute together.
@@ -133,8 +308,10 @@ Each ring is one species in one habitat. The studio's Terrain panel edits the re
 writes `content/world/terrain.ts` back.
 
 The pawn walks, jumps (with a grounded wind-up), vaults, mantles, hangs,
-wall-runs, drives, wields three guns and an axe, wears a jetpack, ragdolls and
-gets back up. It also SITS IN A WHEELCHAIR and pushes itself along: the one
+wall-runs sideways and straight UP (ADR 0109), skids to a stop and plants a
+pivot at a sprint (ADR 0108), drives, wields three guns and an axe, wears a
+jetpack and flies it pitched into the wind (ADR 0106), ragdolls and gets back
+up. It also SITS IN A WHEELCHAIR and pushes itself along: the one
 vehicle here that is driven with hands rather than pedals, so it took three
 new verbs in the driving input context (a rim each on the mouse buttons, a
 lean on Ctrl) and the help line now branches on what is being driven. The axe is three strikes on one button and a modifier
@@ -525,8 +702,10 @@ PLAN because nobody knows what the fix is yet.
 - **No build mode.** The studio's world tool is the only way the map is edited
   ([ADR 0076](docs/decisions/0076-the-studio-is-the-level-editor.md)).
 - **No terrain LOD, no far grass tier, no trample memory, no scatter
-  editor, no water.** [docs/landscape.md §5](docs/landscape.md) lists what the
-  first cut named and did not build.
+  editor.** [docs/landscape.md §5](docs/landscape.md) lists what the
+  first cut named and did not build; water is built (ADR 0105) and
+  [docs/water.md §5](docs/water.md) lists what IT still owes — streams,
+  waterfalls, a swim nobody has felt.
 - **The pinned Rapier's heightfield shape panics**, so the ground is a
   trimesh built from the grid (`heightfieldMesh`). Not a limit anyone hits
   from content; recorded so nobody rediscovers it.

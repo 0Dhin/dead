@@ -353,6 +353,18 @@ const ISLAND_SLOP = 0.5
  *  tick everywhere — deterministic by construction. */
 export const KILL_FLOOR_Y = -256
 
+/**
+ * THE WATER'S HAND ON A BODY (ADR 0105, `floatBodies`). Buoyancy is a
+ * multiple of the body's WEIGHT at full submersion rather than of a volume:
+ * 1.15 puts a fully-under body on a slow rise and settles a floater with
+ * ~87% of its bound sphere under — the read of a corpse or a crate. Drag
+ * is per second of velocity, so a plunge stops in about half a second and
+ * a bob dies out rather than ringing; spin drag is the same for tumbling.
+ */
+export const LIQUID_BUOYANCY = 1.15
+export const LIQUID_DRAG = 2.2
+export const LIQUID_SPIN_DRAG = 3
+
 /** Rapier solver iterations when SimConfig doesn't override (see the
  *  solverIterations doc above; restore paths must mirror init paths). */
 export const DEFAULT_SOLVER_ITERATIONS = 16
@@ -505,6 +517,17 @@ export interface BodyRec {
    *  `color` so a raycast can report it (RaycastHit.surface) without a def
    *  lookup. Render-only consumer (vehicle tire marks / dust); never hashed. */
   surface?: string
+  /**
+   * THE WATER (ADR 0105): this fixed sensor is a LIQUID VOLUME. `waterAt`
+   * reads its top, the step floats and drags every dynamic body inside it,
+   * the flow raster blocks it where it is deep, and the prim pools never draw
+   * it. Def-static (`PartDef.liquid`), like `surface`.
+   */
+  liquid: boolean
+  /** `PartDef.gravityScale` is 0: the body integrates its own gravity (a
+   *  pawn, a horde walker — `setVelocity` every tick), so it integrates its
+   *  own water too and the buoyancy pass leaves it alone. Def-static. */
+  selfGravity: boolean
   /**
    * Last collision-group word and friction WRITTEN through the part
    * capability, so a re-assertion of the value already on the collider costs
@@ -939,6 +962,9 @@ export class SimWorld {
     // pitch (smooth 60Hz, not 20Hz steps) and fold the crouch collider from the
     // replicated flag (ADR 0006). Entities we own were driven above.
     this.deriveRemoteState(me)
+    // The water's forces (ADR 0105) — after every script has had its say and
+    // before the solver reads the impulses.
+    this.floatBodies()
     this.world.step(this.eventQueue, this.physicsHooks)
     // NOT read here: Rapier's active set (`forEachActiveRigidBody`). It looked
     // like the way to make every "is it asleep?" below a field compare, and
@@ -1857,7 +1883,8 @@ export class SimWorld {
   private flowRasterRev = -1
   /**
    * Bumped when a FIXED, non-sensor collider came or went — the only thing the
-   * raster reads. It used to key on `entitiesRev`, which every spawn and
+   * raster reads (a liquid volume counts: the raster reads its depth, and
+   * `waterAt`'s index keys on the same revision). It used to key on `entitiesRev`, which every spawn and
    * despawn bumps, and `raster()` ends by throwing away the in-progress BFS:
    * so under the Director every arriving zombie and every retiring corpse
    * re-rastered the whole world and restarted a build that needs ~10 ticks
@@ -1868,7 +1895,7 @@ export class SimWorld {
   private noteObstacles(ent: EntityInst): void {
     for (const bodyId of ent.partIds.values()) {
       const rec = this.bodies.get(bodyId)
-      if (rec && rec.fixed && !rec.sensor) {
+      if (rec && rec.fixed && (!rec.sensor || rec.liquid)) {
         this.obstacleRev++
         return
       }
@@ -1902,14 +1929,90 @@ export class SimWorld {
     return rec.currPos[1] + heightfieldAt(rec.geom, x - rec.currPos[0], z - rec.currPos[2])
   }
 
+  /** The liquid volumes, found once per obstacle revision — see `waterAt`. */
+  private liquidRecs: BodyRec[] = []
+  private liquidRev = -1
+
+  /**
+   * THE WATER'S SURFACE over a world (x, z) (ADR 0105): the top of the
+   * highest fixed liquid volume whose footprint holds the point, or
+   * `-Infinity` on dry ground. A box's footprint is its rectangle, a
+   * cylinder's its disc — both axis-aligned, both a compare or two per
+   * volume, and a world has a handful of volumes, so a spawner may ask per
+   * candidate and the buoyancy pass per body.
+   */
+  waterAt(x: number, z: number): number {
+    if (this.liquidRev !== this.obstacleRev) {
+      this.liquidRev = this.obstacleRev
+      this.liquidRecs.length = 0
+      for (const rec of this.bodies.values()) if (rec.liquid && rec.fixed) this.liquidRecs.push(rec)
+    }
+    let top = -Infinity
+    for (const rec of this.liquidRecs) {
+      const g = rec.geom
+      const dx = x - rec.currPos[0]
+      const dz = z - rec.currPos[2]
+      let t: number
+      if (g.kind === 'box') {
+        if (Math.abs(dx) > g.he[0] || Math.abs(dz) > g.he[2]) continue
+        t = rec.currPos[1] + g.he[1]
+      } else if (g.kind === 'cylinder') {
+        if (dx * dx + dz * dz > g.r * g.r) continue
+        t = rec.currPos[1] + g.hh
+      } else continue
+      if (t > top) top = t
+    }
+    return top
+  }
+
+  /**
+   * BUOYANCY AND DRAG (ADR 0105), before the step so the solver integrates
+   * them with everything else. Every awake dynamic body whose bound sphere
+   * dips below a liquid's top gets an upward impulse of `BUOYANCY` times its
+   * weight at full submersion — capped there ON PURPOSE: a volume estimate
+   * would float a truck like a cork and sink a doll part like a stone, and
+   * the look wanted is that everything floats, gently. Drag is proportional
+   * to velocity and to how much is under, so a splash lands soft and a
+   * corpse drifts to a stop and bobs. Bodies that integrate their own gravity
+   * (`selfGravity`) are skipped — the pawn and the walkers wade and swim by
+   * their own rules, in metres they choose.
+   *
+   * Deterministic by construction: reads only Rapier state and the volumes,
+   * writes only impulses, runs on every replica.
+   */
+  private floatBodies(): void {
+    if (this.liquidRev !== this.obstacleRev) this.waterAt(0, 0)
+    if (this.liquidRecs.length === 0) return
+    const g = -this.world.gravity.y
+    for (const rec of this.bodies.values()) {
+      if (!rec.dynamic || rec.asleep || rec.phantom || rec.sensor || rec.ghosted || rec.selfGravity) continue
+      const rb = rec.rb
+      if (rb.isSleeping()) continue
+      const t = rb.translation()
+      const top = this.waterAt(t.x, t.z)
+      if (top === -Infinity) continue
+      const r = geomBoundRadius(rec.geom)
+      const sub = (top - (t.y - r)) / (2 * r)
+      if (sub <= 0) continue
+      const f = sub > 1 ? 1 : sub
+      const m = rb.mass()
+      const v = rb.linvel()
+      const k = LIQUID_DRAG * f * DT
+      rb.applyImpulse({ x: -v.x * m * k, y: m * g * LIQUID_BUOYANCY * f * DT - v.y * m * k, z: -v.z * m * k }, true)
+      const w = rb.angvel()
+      const ka = 1 - LIQUID_SPIN_DRAG * f * DT
+      rb.setAngvel({ x: w.x * ka, y: w.y * ka, z: w.z * ka }, false)
+    }
+  }
+
   private flow(): FlowField {
     if (!this.flowField) this.flowField = new FlowField()
     if (this.flowRasterRev !== this.obstacleRev) {
       this.flowRasterRev = this.obstacleRev
       const obstacles: FlowObstacle[] = []
       for (const rec of this.bodies.values()) {
-        if (!rec.fixed || rec.sensor) continue
-        obstacles.push({ pos: [...rec.currPos], rot: [...rec.currRot], geom: rec.geom })
+        if (!rec.fixed || (rec.sensor && !rec.liquid)) continue
+        obstacles.push({ pos: [...rec.currPos], rot: [...rec.currRot], geom: rec.geom, liquid: rec.liquid })
       }
       this.flowField.raster(obstacles, this.entitiesRev)
     }
@@ -3053,9 +3156,12 @@ export class SimWorld {
       massFresh: false,
       bornEpoch: this.stepEpoch,
       wokeTick: -1,
-      sensor: part.sensor ?? false,
+      // A liquid IS a sensor (bodies enter it) — the part need not say both.
+      sensor: (part.sensor ?? false) || (part.liquid ?? false),
       ghosted: ((part.collidesWith ?? 0xffff) & 0xffff) === 0,
       surface: part.surface,
+      liquid: part.liquid ?? false,
+      selfGravity: part.gravityScale === 0,
       localPos: [...(part.pos ?? [0, 0, 0])],
       localRot: [...(part.rot ?? qIdent())],
       rb,
@@ -3096,7 +3202,7 @@ export class SimWorld {
       const gr = part.geomRot
       col = col.setRotation({ x: gr[0], y: gr[1], z: gr[2], w: gr[3] })
     }
-    if (part.sensor) col = col.setSensor(true)
+    if (part.sensor || part.liquid) col = col.setSensor(true)
     // Collision groups (schizo ADR 0026): def gives the spawn-time baseline; a
     // one-sided spec defaults the other side to "everything".
     if (part.group !== undefined || part.collidesWith !== undefined) {
@@ -3233,6 +3339,12 @@ export class SimWorld {
           : R.ColliderDesc.cylinder(g.hh, g.r)
       case 'capsule': return R.ColliderDesc.capsule(g.hh, g.r)
       case 'cone': return R.ColliderDesc.cone(g.hh, g.r)
+      case 'profile': {
+        // A drawn outline collides as its bounding box: the shape is for the
+        // eye, and every weapon in the kit already rides one plain box.
+        const he = geomHalfExtents(g)
+        return R.ColliderDesc.cuboid(he[0], he[1], he[2])
+      }
       case 'heightfield': {
         // A trimesh, because the pinned build's heightfield shape panics —
         // `heightfieldMesh` carries the finding. FIX_INTERNAL_EDGES: without
@@ -3690,12 +3802,13 @@ export class SimWorld {
         origin: V3,
         dir: V3,
         maxDist: number,
-        opts?: { includeSelf?: boolean; excludeSensors?: boolean; exclude?: number; phantoms?: boolean },
+        opts?: { includeSelf?: boolean; excludeSensors?: boolean; exclude?: number; phantoms?: boolean; liquids?: boolean },
       ): RaycastHit | null {
         return world.raycast(origin, dir, maxDist, opts?.includeSelf ? undefined : ent.id, ent, {
           excludeSensors: opts?.excludeSensors,
           exclude: opts?.exclude,
           phantoms: opts?.phantoms,
+          liquids: opts?.liquids,
         })
       },
       nearby(center: V3, radius: number, opts?: { minMass?: number }): NearbyBody[] {
@@ -3718,6 +3831,9 @@ export class SimWorld {
       },
       groundAt(x: number, z: number): number {
         return world.groundAt(x, z)
+      },
+      waterAt(x: number, z: number): number {
+        return world.waterAt(x, z)
       },
       wasCorrected(): boolean {
         return ent.correctedAtTick === world.tick
@@ -4158,6 +4274,8 @@ export class SimWorld {
             ? (rb.collider(0).collisionGroups() & 0xffff) === 0
             : ((part.collidesWith ?? 0xffff) & 0xffff) === 0,
           surface: part.surface,
+          liquid: part.liquid ?? false,
+          selfGravity: part.gravityScale === 0,
           localPos: [...(part.pos ?? [0, 0, 0])],
           localRot: [...(part.rot ?? qIdent())],
           rb,
@@ -4239,7 +4357,7 @@ export class SimWorld {
     maxDist: number,
     excludeEntityId?: number,
     via?: EntityInst,
-    opts?: { excludeSensors?: boolean; exclude?: number; phantoms?: boolean },
+    opts?: { excludeSensors?: boolean; exclude?: number; phantoms?: boolean; liquids?: boolean },
   ): RaycastHit | null {
     const R = this.R
     const d = vScale(dir, 1) // defensive copy
@@ -4261,7 +4379,9 @@ export class SimWorld {
         // Group-ghosted bodies (empty collision filter) are not part of the
         // tangible world — rays skip them unconditionally (see BodyRec.ghosted).
         if (rec?.ghosted) return false
-        if (opts?.excludeSensors && rec?.sensor) return false
+        // A liquid is a sensor a shot WANTS (the splash is at the surface)
+        // and a probe never does (nobody stands on water) — `liquids` says.
+        if (opts?.excludeSensors && rec?.sensor && !(opts.liquids && rec.liquid)) return false
         return true
       },
     )

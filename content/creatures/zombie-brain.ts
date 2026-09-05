@@ -101,6 +101,13 @@ import {
 export const HEAD_LY = 0.55 // hit height / capsuleHalf above which it is the head
 export const LEG_LY = -0.2 // …and below which it is a leg
 export const ARM_LATERAL = 0.6
+/** Share of walking speed gone when the water reaches `WADE_FULL` — the
+ *  flow raster's own wade gate (`FLOW_MAX_WADE`), restated here because the
+ *  engine's index does not export it and a brain imports nothing but the
+ *  index. */
+const WADE_SLOW = 0.7
+const WADE_FULL = 1.2
+
 const LIMP_SLOW = 0.55
 const SLACK_LEG = 0.25
 /** Muscle tone a ruined ARM is capped at while it stays attached
@@ -1174,6 +1181,13 @@ export function makeZombie(cfg: ZombieVariantConfig): EntityDef {
 
       const legHurtF = (side: 'L' | 'R'): number => limbHurt(st, side === 'L' ? 'hipL' : 'hipR')
       speed *= 1 - LIMP_SLOW * Math.max(legHurtF('L'), legHurtF('R'))
+      // WADING (ADR 0105): water over the feet slows a walker toward a
+      // trudge — a crawl by the depth the raster stops routing through, and
+      // past that the field has already sent the body around. A walker never
+      // swims: it keeps the bottom, head under if it must, which is a thing
+      // worth seeing once.
+      const wade = ctx.waterAt(p[0], p[2]) - (p[1] - st.dims.capsuleHalf)
+      if (wade > 0) speed *= 1 - WADE_SLOW * Math.min(1, wade / WADE_FULL)
       const resting = restingStill && speed === 0 && grounded
       if (!resting) {
         const [sx, sz] = crowdSep(ctx, p, t.CROWD_RADIUS, t.CROWD_PUSH)

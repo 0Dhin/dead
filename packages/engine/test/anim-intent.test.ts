@@ -45,8 +45,9 @@ describe('anim intent channel', () => {
     const pkt = decodeStatePacket(bytes)!
     // (The tone lane codec itself is pinned in `tone-lanes` below.)
     // Wire size is pinned to the field table: 9-byte header + per entity
-    // (u32 id + 5 one-byte scalars + the 3-byte tone word + u16 partCount
-    // = 14), then the parts. The count is a FULL u16 carrying nothing but
+    // (u32 id + 4 one-byte scalars + the u16 flags word (two bytes since
+    // protocol 11 — the byte ran out at bit 7, ADR 0112) + the 3-byte tone
+    // word + u16 partCount = 15), then the parts. The count is a FULL u16 carrying nothing but
     // the count — the first v8 cut packed an encoding flag into its high
     // bit and the world's 153-part scenery entity set that bit itself,
     // which desynced every decoder and killed the whole snapshot lane
@@ -62,7 +63,7 @@ describe('anim intent channel', () => {
     const expectedBytes =
       9 +
       pkt.entities.reduce(
-        (s, x) => s + 14 + (x.parts.length === 1 ? 1 + 14 : x.parts.length * 52),
+        (s, x) => s + 15 + (x.parts.length === 1 ? 1 + 14 : x.parts.length * 52),
         0,
       )
     expect(bytes.length).toBe(expectedBytes)

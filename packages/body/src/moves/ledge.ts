@@ -33,7 +33,6 @@ export const driveLedgeCatch = (
     CATCH_MAX_RISE,
     GRAB_WINDOW_MAX,
     GRAB_WINDOW_MIN,
-    HANG_HOLD_TICKS,
   } = st.t
   if (!grounded && st.regrab === 0 && vy < CATCH_MAX_RISE && vy > -CATCH_MAX_FALL) {
     const pos = body.position()
@@ -52,18 +51,27 @@ export const driveLedgeCatch = (
       // fall in one tick is a catch, not a crash — disarm the detector.
       const nl = Math.sqrt(wall.normal[0] * wall.normal[0] + wall.normal[2] * wall.normal[2])
       if (nl < 0.5) continue
-      st.hang = {
-        point: [wall.point[0], top.point[1], wall.point[2]],
-        normal: [wall.normal[0] / nl, 0, wall.normal[2] / nl],
-      }
-      st.hangHold = HANG_HOLD_TICKS // a beat of hanging before the climb can fire
-      st.held = null
-      autoStow(ctx, st, { pos, yaw: yawQ, vel: [0, 0, 0] }) // hands on the lip — the gun goes to its holster/sling
-      stowedOrPinned(ctx, st, pos, yawQ, [0, 0, 0]) // pin THIS tick too — nothing else drives the gun on the catch tick
-      body.setVelocity([0, 0, 0])
-      ctx.setAnim(AnimState.HANG, 0, inp.pitch)
+      engageHang(ctx, st, body, inp, yawQ, [wall.point[0], top.point[1], wall.point[2]], [wall.normal[0] / nl, 0, wall.normal[2] / nl])
       return true
     }
   }
   return false
+}
+
+/**
+ * The catch itself — hands on the lip. Shared with the wall climb (ADR 0109),
+ * which finds the lip from underneath at a speed this probe's gate refuses,
+ * and hands over here so a run up a wall ends the way a jump at one does.
+ */
+export const engageHang = (ctx: Ctx, st: PlayerState, body: BodyCap, inp: InputFrame, yawQ: Q4, point: V3, normal: V3): void => {
+  const { HANG_HOLD_TICKS } = st.t
+  const pos = body.position()
+  st.hang = { point, normal }
+  st.hangHold = HANG_HOLD_TICKS // a beat of hanging before the climb can fire
+  st.held = null
+  st.wallrun = null
+  autoStow(ctx, st, { pos, yaw: yawQ, vel: [0, 0, 0] }) // hands on the lip — the gun goes to its holster/sling
+  stowedOrPinned(ctx, st, pos, yawQ, [0, 0, 0]) // pin THIS tick too — nothing else drives the gun on the catch tick
+  body.setVelocity([0, 0, 0])
+  ctx.setAnim(AnimState.HANG, 0, inp.pitch)
 }

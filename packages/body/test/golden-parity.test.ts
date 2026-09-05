@@ -151,7 +151,7 @@ describe('shipped pawn ≡ frozen fixture (golden parity)', () => {
   // is exactly 0, so those bones would still match; it is the four leg bones
   // that diverge. `site/test/hang.test.ts` pins the new behaviour directly,
   // and `pawn-coupling.test.ts` still pins the sim↔render span they share.
-  const DIVERGED = new Set(['hover', 'hang + mantle', 'hang shimmy'])
+  const DIVERGED = new Set(['hover', 'hang + mantle', 'hang shimmy', 'hang ledge end'])
   for (const scenario of SCENARIOS.filter(
     (s) => s.group !== 'Knockdown' && !s.studioOnly && !DIVERGED.has(s.name),
   )) {

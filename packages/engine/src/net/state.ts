@@ -74,7 +74,9 @@ const u8Field = (name: ScalarField): FieldCodec => ({
 })
 const ENTITY_FIELDS: readonly FieldCodec[] = [
   u8Field('state'),
-  u8Field('flags'),
+  // Two bytes (protocol 11): the byte ran out at bit 7, and bits 8–10 — the
+  // flashlight latch and the hang's reach — were being truncated off the wire.
+  { name: 'flags', w: (w, v) => w.u16(v & 0xffff), r: (r) => r.u16() },
   u8Field('action'),
   u8Field('actionSeq'),
   { name: 'aimPitch', w: (w, v) => w.u8(encPitch(v)), r: (r) => decPitch(r.u8()) }, // biased byte, not raw

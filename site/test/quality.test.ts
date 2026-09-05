@@ -33,7 +33,7 @@ import { AO_VALID } from '../../content/world/post.view'
  *  Adding a field to `Quality` without adding it here fails the key-set test
  *  — deliberately, because that is the moment to ask whether the new knob is
  *  render-only. */
-const NUMERIC: (keyof Quality)[] = ['pixelRatio', 'renderScale', 'msaa', 'shadowMap', 'dust', 'aoScale', 'froxel', 'grass']
+const NUMERIC: (keyof Quality)[] = ['pixelRatio', 'renderScale', 'msaa', 'shadowMap', 'dust', 'aoScale', 'froxel', 'grass', 'water']
 const BOOLEAN: (keyof Quality)[] = [
   'mist',
   'bloom',

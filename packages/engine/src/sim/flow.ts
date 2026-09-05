@@ -64,6 +64,14 @@ export const FLOW_PERIOD = 30
  *  visibly past 40°. The terrain recipe keeps the horde's approach band
  *  well under this; the gate is for the rim and for whatever a stamp makes. */
 export const FLOW_MAX_GRADE = 0.7
+/**
+ * m of water over a cell's ground above which a walker will not go (ADR
+ * 0105). Chest-deep on the canonical body: a horde wades the shallows and
+ * routes AROUND a pool's middle, which is what makes a pool a moat rather than
+ * a puddle. The pawn's own swim threshold sits near it on purpose — a body
+ * that can still touch bottom is a body the field may send there.
+ */
+export const FLOW_MAX_WADE = 1.2
 
 const UNREACHED = 0xffff
 
@@ -83,6 +91,9 @@ export interface FlowObstacle {
   pos: V3
   rot: Q4
   geom: PrimGeom
+  /** A liquid volume (ADR 0105): not a wall but a depth — it blocks a cell
+   *  only where its top stands more than `FLOW_MAX_WADE` over the ground. */
+  liquid?: boolean
 }
 
 export class FlowField {
@@ -184,6 +195,10 @@ export class FlowField {
     }
     for (const ob of obstacles) {
       if (ob.geom.kind === 'heightfield') continue // the ground is what is walked ON
+      if (ob.liquid) {
+        this.rasterLiquid(ob)
+        continue
+      }
       // Project the prim's 8 corners to XZ (exact for any yaw, conservative
       // for arbitrary tilt) and take the world-Y span from the same corners,
       // so a tilted wall still blocks and the ground slab — whose TOP is at
@@ -231,6 +246,36 @@ export class FlowField {
     }
     // Geometry changed under the field — start over from the goals.
     this.kick()
+  }
+
+  /**
+   * A liquid volume's cells: those inside its footprint (a box's rectangle or
+   * a cylinder's disc, axis-aligned — `PartDef.liquid`) whose ground lies
+   * more than `FLOW_MAX_WADE` under its top. Shallows stay open, so a walker
+   * still splashes through the edge of a pool on the way to you.
+   */
+  private rasterLiquid(ob: FlowObstacle): void {
+    const he = geomHalfExtents(ob.geom)
+    const round = ob.geom.kind === 'cylinder' || ob.geom.kind === 'sphere'
+    const top = ob.pos[1] + he[1]
+    const cx0 = Math.floor((ob.pos[0] - he[0]) / FLOW_CELL)
+    const cx1 = Math.floor((ob.pos[0] + he[0]) / FLOW_CELL)
+    const cz0 = Math.floor((ob.pos[2] - he[2]) / FLOW_CELL)
+    const cz1 = Math.floor((ob.pos[2] + he[2]) / FLOW_CELL)
+    for (let cx = cx0; cx <= cx1; cx++) {
+      for (let cz = cz0; cz <= cz1; cz++) {
+        if (round) {
+          const dx = (cx + 0.5) * FLOW_CELL - ob.pos[0]
+          const dz = (cz + 0.5) * FLOW_CELL - ob.pos[2]
+          if (dx * dx + dz * dz > he[0] * he[0]) continue
+        }
+        const sx = Math.floor(cx / FLOW_SECTOR)
+        const sz = Math.floor(cz / FLOW_SECTOR)
+        const s = this.sector(sx, sz, true)!
+        const i = (cz - sz * FLOW_SECTOR) * FLOW_SECTOR + (cx - sx * FLOW_SECTOR)
+        if (top - s.height[i]! > FLOW_MAX_WADE) s.blocked[i] = 1
+      }
+    }
   }
 
   setGoals(goals: ReadonlyArray<V3>): void {

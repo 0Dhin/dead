@@ -15,10 +15,37 @@ const geomKey = (g: PrimGeom): string => {
     case 'cylinder': return 'cyl'
     case 'cone': return 'cone'
     case 'capsule': return `cap:${g.r}:${g.hh}`
+    // An outline is its own shape: one pool per distinct profile, keyed by
+    // its points. A weapon's twenty parts are twenty small pools, which is
+    // twenty draw calls per distinct weapon in the world — the same bill a
+    // capsule already pays per size, and cheap against a horde of boxes.
+    case 'profile': return `prof:${g.axis}:${g.depth}:${g.pts.map((p) => `${p[0]},${p[1]}`).join(';')}`
     // Never pooled: `add` returns before asking. The terrain is drawn by the
     // world's own view (ADR 0094), the way a GLB skin replaces a prim.
     case 'heightfield': return 'heightfield'
   }
+}
+
+/**
+ * An outline extruded to its depth, at true size (the instance scale is 1 —
+ * see `scaleFor`), oriented so the profile plane is the one its axis names.
+ * `ExtrudeGeometry` builds in x/y and extrudes along +z; the outline's `[u, v]`
+ * lands as `(x=u, y=v)` and the mesh is then turned onto the part's axes and
+ * centred on its depth.
+ */
+const makeProfileGeometry = (g: Extract<PrimGeom, { kind: 'profile' }>): THREE.BufferGeometry => {
+  const shape = new THREE.Shape()
+  g.pts.forEach(([u, v], i) => (i === 0 ? shape.moveTo(u, v) : shape.lineTo(u, v)))
+  shape.closePath()
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: g.depth, bevelEnabled: false, curveSegments: 4 })
+  geo.translate(0, 0, -g.depth / 2)
+  // Side profile: the outline is (z, y) and the thickness runs along x — turn
+  // the built (x, y, z) so that x → z, z → x. Top profile: (x, z) with the
+  // thickness along y. Front profile: already (x, y) across z.
+  if (g.axis === 'x') geo.rotateY(-Math.PI / 2)
+  else if (g.axis === 'y') geo.rotateX(Math.PI / 2)
+  geo.computeVertexNormals()
+  return geo
 }
 
 /** A pool's `aFade` buffer, every slot SOLID. 1 is the identity: `cel.ts`'s
@@ -37,6 +64,7 @@ const makeGeometry = (g: PrimGeom): THREE.BufferGeometry => {
     case 'cylinder': return new THREE.CylinderGeometry(0.5, 0.5, 1, 24)
     case 'cone': return new THREE.ConeGeometry(0.5, 1, 24)
     case 'capsule': return new THREE.CapsuleGeometry(g.r, g.hh * 2, 6, 16)
+    case 'profile': return makeProfileGeometry(g)
     case 'heightfield': throw new Error('a heightfield is not a pooled prim')
   }
 }
@@ -87,6 +115,7 @@ const scaleFor = (g: PrimGeom, out: THREE.Vector3): void => {
     case 'cylinder': out.set(g.r * 2, g.hh * 2, g.r * 2); break
     case 'cone': out.set(g.r * 2, g.hh * 2, g.r * 2); break
     case 'capsule': out.set(1, 1, 1); break
+    case 'profile': out.set(1, 1, 1); break // built at true size, like the capsule
     case 'heightfield': out.set(1, 1, 1); break
   }
 }
@@ -260,6 +289,7 @@ export class PrimPools {
 
   add(rec: BodyRec, custom?: CustomPoolMaterial): void {
     if (rec.geom.kind === 'heightfield') return // drawn by the world's terrain view, not a pool
+    if (rec.liquid) return // a liquid volume (ADR 0105): the world's water view draws the surface
     const { pool, slot } = this.acquireSlot(rec.geom, rec.id, rec.color, custom)
     if (this.hiddenBodies.has(rec.id)) pool.hidden++
     this.writeMatrix(pool, slot, rec, 1)

@@ -26,12 +26,35 @@ export type PrimGeom =
    * you stand on. `minY`/`maxY` are cached bounds for the broad-phase helpers.
    */
   | { kind: 'heightfield'; nx: number; nz: number; heights: Float32Array; sx: number; sz: number; minY: number; maxY: number }
+  /**
+   * A 2-D OUTLINE EXTRUDED to a thickness — the prim a drawn part is built
+   * from when a box lies about its silhouette (ADR 0113): a gun's slide with
+   * its chamfered nose, a raked grip, a curved magazine, a trigger guard.
+   * `pts` is the closed outline in the part's local plane, `depth` the
+   * extrusion along the axis normal to it, both centred on the part. The
+   * plane is named by the axis it is extruded ALONG: `'x'` is a side profile
+   * (outline in y/z — the natural plane for a weapon, whose muzzle is −z),
+   * `'y'` a top profile (x/z) and `'z'` a front one (x/y). Render only: the
+   * sim boxes it by its bounds (`geomHalfExtents`), which is the collision
+   * proxy every drawn part rides anyway.
+   */
+  | { kind: 'profile'; pts: ReadonlyArray<readonly [number, number]>; axis: 'x' | 'y' | 'z'; depth: number }
 
 export const box = (w: number, h: number, d: number): PrimGeom => ({
   kind: 'box',
   he: [w / 2, h / 2, d / 2],
 })
 export const sphere = (r: number): PrimGeom => ({ kind: 'sphere', r })
+/**
+ * An extruded outline (see `PrimGeom`). Points are `[u, v]` in the profile
+ * plane: for `axis 'x'` (a side view) they are `[z, y]` — muzzle-ward
+ * NEGATIVE z first, height second — so an outline reads left-to-right the way
+ * a blueprint's side elevation does. Wound either way; the mesh is two-sided
+ * on its caps by construction.
+ */
+export const profile = (pts: ReadonlyArray<readonly [number, number]>, depth: number, axis: 'x' | 'y' | 'z' = 'x'): PrimGeom => ({
+  kind: 'profile', pts, axis, depth,
+})
 export const cylinder = (height: number, r: number, edgeRadius?: number): PrimGeom => ({
   kind: 'cylinder',
   hh: height / 2,
@@ -152,6 +175,10 @@ export const geomBoundRadius = (g: PrimGeom): number => {
     case 'cylinder': return Math.max(g.r, g.hh)
     case 'capsule': return g.hh + g.r
     case 'cone': return Math.max(g.r, g.hh)
+    case 'profile': {
+      const he = geomHalfExtents(g)
+      return Math.max(he[0], he[1], he[2])
+    }
     case 'heightfield': {
       // The far corner of the slab, at whichever height reaches further from the origin.
       const y = Math.max(Math.abs(g.minY), Math.abs(g.maxY))
@@ -177,6 +204,20 @@ export const geomHalfExtents = (g: PrimGeom): V3 => {
     case 'cylinder': return [g.r, g.hh, g.r]
     case 'capsule': return [g.r, g.hh + g.r, g.r]
     case 'cone': return [g.r, g.hh, g.r]
+    case 'profile': {
+      // The outline's own bounds in its plane, the depth across it. Not
+      // necessarily centred — an outline is authored where its part is —
+      // so this is the larger half-reach either side of the origin, which
+      // keeps the promise of a bound.
+      let u = 0
+      let v = 0
+      for (const [pu, pv] of g.pts) {
+        if (Math.abs(pu) > u) u = Math.abs(pu)
+        if (Math.abs(pv) > v) v = Math.abs(pv)
+      }
+      const d = g.depth / 2
+      return g.axis === 'x' ? [d, v, u] : g.axis === 'y' ? [u, d, v] : [u, v, d]
+    }
     // Not centred on the origin in y (the surface is wherever the heights
     // say), so this is the broad-phase over-estimate the helper promises,
     // never a placement — the flow raster special-cases the kind before
@@ -247,6 +288,18 @@ export interface PartDef {
   fixed?: boolean
   /** No solid collision (still raycastable). Used by ghost pawns. */
   sensor?: boolean
+  /**
+   * THE WATER (ADR 0105): this part is a LIQUID VOLUME rather than a thing —
+   * a box or a vertical cylinder whose TOP is the surface. Implies `sensor`
+   * (bodies pass into it; author it `fixed`), and the engine reads it three
+   * ways: `ctx.waterAt` answers its top, every dynamic body inside it is
+   * buoyant and dragged by the step, and the flow raster blocks it where it
+   * is deeper than a walker wades. Rays skip it with sensors unless asked
+   * for it (`liquids: true` — a shot wants the surface, a foot probe never
+   * does). Axis-aligned: `rot` is not read. The prim pools never draw one;
+   * the world's own view draws the surface.
+   */
+  liquid?: boolean
   gravityScale?: number
   linearDamping?: number
   angularDamping?: number
@@ -553,6 +606,24 @@ export const AnimState = {
    * it as unknown and poses NORMAL — a plainer takeoff, never a desync.
    */
   WIND: 8,
+  /**
+   * SWIMMING (ADR 0105): the body held at a pool's surface by the pawn's own
+   * spring, arms and legs working. A whole-body pose the physics cannot show
+   * — a swimmer and a hovering flier are the same slow velocity — so a STATE,
+   * on the same free-slot argument as FALL: the u8 has room, an older client
+   * poses NORMAL, nothing desyncs.
+   */
+  SWIM: 9,
+  /**
+   * RUNNING STRAIGHT UP a wall (ADR 0109): a sprint jump that meets a tall
+   * face head-on converts its speed into a climb of a few strides, feet on
+   * the face and hands reaching up it. It ends in a ledge catch, a kick
+   * backwards, a peel as the speed runs out, or — steered along the face —
+   * the sideways WALLRUN, which the rig rolls into from this state's pitch.
+   * The same free-slot argument as SWIM: the u8 has room, an older client
+   * poses NORMAL, nothing desyncs.
+   */
+  WALLCLIMB: 10,
 } as const
 
 /**
@@ -603,6 +674,18 @@ export const AnimFlags = {
    *  action, so a late joiner or a re-entering interest filter still reads
    *  it. Set by the dying script every corpse tick, like STAGGER. */
   DEAD: 1 << 7,
+  // Bit 8 is the pawn's flashlight latch (`ANIM_LIGHT` in `@schizo/body`),
+  // declared there because it is that character's own vocabulary.
+  /**
+   * HANGING, and the stick is pushing past the END of the ledge on that side
+   * (ADR 0112): the sim refused the shimmy because the lip ran out, and the
+   * rig has the outer hand feel along the wall for a hold that is not there.
+   * Only read while `AnimState.HANG`. Intent the physics cannot show — a
+   * refused step moves nothing — and the one thing on this byte a replica
+   * could not otherwise derive from the streamed body.
+   */
+  HANG_REACH_L: 1 << 9,
+  HANG_REACH_R: 1 << 10,
 } as const
 
 /**
@@ -670,6 +753,13 @@ export const morphOf = (params: SpawnParams): BodyMorph =>
  * the wielder's script pins the weapon body, the rig reaches the arm to it,
  * and the muzzle anchors shot rays/effects (all in the part's body frame).
  */
+/** A hand's finger curl on a grip — see `WieldSpec.hand`. */
+export interface GripPose {
+  index?: number
+  fingers?: number
+  thumb?: number
+}
+
 export interface WieldSpec {
   /** Muzzle point — shot rays and flash effects start here. */
   muzzle: V3
@@ -690,6 +780,14 @@ export interface WieldSpec {
    */
   support?: V3
   supportRot?: Q4
+  /**
+   * How each hand's FINGERS close on this weapon (ADR 0113), radians of curl
+   * for the index, the three-finger block and the thumb. A pistol grip, a
+   * rifle's grip and a forend are three different hands; before this every
+   * gun's two hands were the rig's one stock pose. Absent = that stock pose.
+   */
+  hand?: GripPose
+  supportHand?: GripPose
   /**
    * How much the support hand stays on the weapon AT REST (0..1 blend; the
    * aim raise always brings it to full). Unset/0 = the classic one-hand

@@ -61,7 +61,11 @@ const AIM_ROOT: V3 = [-0.005, 0.555, -0.05] // yaw frame, from body center — s
 // gun has to go forward with them or the arms fold up to meet it (measured
 // 0.53 of the firing arm's length at the standing offset, against a 0.55 floor).
 const AIM_ROOT_CROUCHED: V3 = [-0.005, 0.52, -0.13] // from the body center — which itself sinks ~0.28m crouched (crouch collider), so this sits ~0.28m ABOVE the old fixed-center value
-const AIM_EXTEND: V3 = [0, 0.1, -0.53]
+// Out to 0.56 rather than 0.53: the bank's aim clips hold the pistol at arm's
+// length — the firing elbow at 24°, against the 87° ours folded to — and a
+// two-handed pistol is EXTENDED, not tucked. Short of a lock: the hold test's
+// 0.95 ceiling on the reach is the floor of what still bends.
+const AIM_EXTEND: V3 = [0, 0.1, -0.56]
 /**
  * …and how much of that height a STEEP look gives back.
  *
@@ -271,10 +275,22 @@ export default defineEntity({
     // the palm sits on the handle instead of clipping through the gun.
     grip: [0.055, -0.07, 0.108],
     gripRot: PISTOL_GRIP_ROT,
+    // A pistol grip: fingers wrapped hard, the thumb high along the frame
+    // (WieldSpec.hand, ADR 0113); the support hand cups the firing hand — a
+    // shallower wrap with the thumb laid forward.
+    hand: { index: 0.12, fingers: 1.32, thumb: 0.65 },
+    supportHand: { index: 1.05, fingers: 1.1, thumb: 0.35 },
     // Support hand: the off hand wraps UNDER the primary on the grip, cupping
     // it from the mirror orientation — the rig brings the free arm here as the
     // aim raises, so the pistol reads two-handed. Pulled IN close to the grip.
-    support: [-0.02, -0.115, 0.105],
+    // The support hand cups the firing hand from below and BEHIND it (ADR
+    // 0113): measured off the bank's `pistolAimNeutral`, the authored isoceles
+    // has the firing arm near straight (a 24° elbow) and the support arm bent
+    // (54°) — the hands sit nearer the support shoulder. Moving the gun itself
+    // left buys that and costs the sight line (the eye's budget over the
+    // barrel is spent looking up); moving the OFF hand back along the grip
+    // buys the same asymmetry for free.
+    support: [-0.035, -0.12, 0.125],
     supportRot: PISTOL_SUPPORT_ROT,
     // How a PISTOL is held — a stance and no seat (WieldMount): it is pushed
     // out into empty air and touches nothing, so there is no `butt`/`pocket`

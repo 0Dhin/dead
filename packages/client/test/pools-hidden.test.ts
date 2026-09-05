@@ -37,6 +37,8 @@ const mkRec = (id: number, x: number): BodyRec =>
     wokeTick: -1,
     sensor: false,
     ghosted: false,
+    liquid: false,
+    selfGravity: false,
     localPos: [0, 0, 0],
     localRot: qIdent(),
     rb: null as never, // pools never touch the rigid body

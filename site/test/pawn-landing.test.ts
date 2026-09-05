@@ -29,9 +29,9 @@ const ctx = (o: Partial<PoseClipCtx> = {}): PoseClipCtx => ({
   // (`gait-clips.view.ts`) write over a moving body, so a test that means to
   // isolate the landing lane has to say it is standing — the ones that are
   // about movement pass their own speed.
-  phase: 1.0, idleT: 0, runFrac: 0, speed: 0, crouch: 0, stagger: 0, wield: 0, groundDist: 1, mode: 'ground', vy: 0, accel: 0, accelY: 0,
+  phase: 1.0, idleT: 0, runFrac: 0, speed: 0, fwdFrac: 1, latFrac: 0, crouch: 0, stagger: 0, wield: 0, aim: 0, mount: 0, point: 0, groundDist: 1, mode: 'ground', vy: 0, accel: 0, accelY: 0,
   reload: 0, reloadT: 99, swing: 0, swingT: 99, melee: 0, stance: 0,
-  landT: 99, landSev: 0, id: 3, posture: null, turn: 0, ...o,
+  landT: 99, landSev: 0, id: 3, posture: null, turn: 0, lead: 0, state: 0, prevState: 0, stateT: 99, flags: 0, prevFlags: 0, skidT: 99, skidSev: 0, skidDir: 0, pivotT: 99, pivotSev: 0, pivotDir: 0, ...o,
 })
 
 const kneeAt = (landT: number, landSev = 1): number => {

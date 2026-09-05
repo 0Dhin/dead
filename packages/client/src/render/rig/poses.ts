@@ -232,6 +232,9 @@ export function idleTargets(
   t: Record<string, Partial<Euler3>>,
   inst: RigInst,
   landF: number,
+  /** How far the body has settled onto its stance since it stopped, 0..1
+   *  (`RigInst.stanceIn`). Scales the weight shift and nothing else. */
+  stanceW = 1,
 ): { swayX: number; breathSquash: number; stance: number } {
   // WEIGHT SHIFTS over one foot and back — the pelvis translates laterally
   // at the root and the planted-leg IK follows: real contrapposto.
@@ -266,7 +269,7 @@ export function idleTargets(
   // far side — a 5.5 cm jump every 7.6 s, which measured as a 317°/s spike in
   // the thigh the leg IK solved around it. Reported as "the transition is harsh
   // and all of a sudden", and blamed on the idle clips, which were innocent.
-  const sway = stance * (2 * settling - 1) * (1 - inst.aimBlend)
+  const sway = stance * (2 * settling - 1) * (1 - inst.aimBlend) * stanceW
   const fidget = Math.sin(inst.idle * 0.171 + 2.1)
   // Idle break: a 0→1→0 envelope over the break clock; the kind picks the move.
   const bp = inst.idleBreak.t >= 0 ? Math.sin(inst.idleBreak.t * Math.PI) : 0
@@ -303,6 +306,6 @@ export function idleTargets(
     // offer has to arrive once the pelvis has actually ARRIVED: fired at the
     // start of the ease instead, the step target is still under the old hip and
     // the foot re-places itself 0.9 cm, which is a re-plant nobody can see.
-    stance: settling > 0.99 ? stance : 0,
+    stance: settling > 0.99 && stanceW > 0.95 ? stance : 0,
   }
 }

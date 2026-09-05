@@ -268,7 +268,8 @@ list.
       kilometre; a clipmap.
 - [ ] **A second biome.** The land map is the seam: a scrub or a marsh is
       another set of fields and another scatter table, and the recipe should
-      say which. Water first — the wet lowland wants a pool.
+      say which. The water came first (ADR 0105); a marsh is the pools' shore
+      fields widened into a biome of their own.
 - [ ] **Measure the grown scatter.** ~380 skins, ~1.5 M triangles and ~700
       draws before shadows: the first thing to price on a healthy adapter.
       Tree impostors past the mist, or a merged far mesh, is the lever.
@@ -312,7 +313,24 @@ list.
 - [ ] **A `surface` per stamp**, so the paved plaza reports `tarmac` to
       tyres and bullets instead of the terrain's `grass`.
 - [ ] **Tree impostors for the far scatter**, when the shadow pass says so.
-- [ ] **Water, biomes, a portal graph** — after the world is a kilometre.
+- [ ] **Biomes, a portal graph** — after the world is a kilometre.
+- [ ] **PLAY THE WATER** ([docs/water.md §5](docs/water.md)). Walk into the
+      pond, feel the wade, swim the mere, hop out onto a bank, drive the
+      truck in, watch a walker trudge the shallows and route round the
+      middle. Every number in `SWIM_*` and the surface was judged from a
+      stepped sim and stills.
+- [ ] **Streams and waterfalls.** The next stamp: a polyline with a level
+      per point, a channel dug along it, a ribbon sheet with flow along the
+      tangent, one liquid box per segment, foam and mist where a segment
+      drops. Every seam the pools use takes it unchanged.
+- [ ] **Lily pads and what floats.** A lattice ring planted at the water's
+      level rather than the ground's; the press field already bends what it
+      passes over.
+- [ ] **Under the surface.** The mist override (`drown`) has been read and
+      not seen; the camera wants a grade of its own down there, and the sheet
+      a Snell's-window edge rather than a mirror.
+- [ ] **A weapon in the water.** The swim drops the wield flag, so a gun
+      sits wherever the pin left it. BotW sheathes; ours should stow.
 - [ ] **GPU numbers on a healthy adapter** for the terrain, the grass and the
       scatter; none were taken. The grass's blade and vertex counts ARE exact
       (ADR 0098 reads them off the indirect buffers), and the millisecond
@@ -415,7 +433,26 @@ horde row. Verified in the studio and on hardware; **not fought in.**
       questions eyes answer and tests cannot: does it read at range on the car
       park's top deck, and does it sit right on a running back (the sling's
       `whenWorn` rule puts a slung rifle on its left side, and that pairing has
-      never been drawn).
+      never been drawn). **And now the FLIGHT** ([ADR 0106](docs/decisions/0106-flight-is-a-pitched-body-and-a-beat-has-a-clock.md)):
+      the body pitches into its travel, the flame tips back with it, an armed
+      flier keeps the flight and gives up only its arms, the ignition yanks
+      and the cut sags. The ARMS were watched and rebuilt (the addendum: the
+      overhead clip sat on the euler pole and swept the arms across the
+      front); they trail back now. So were the HEAD and the three directions
+      that were not forward ([ADR 0111](docs/decisions/0111-a-flier-leans-into-its-travel-not-its-facing.md)):
+      the lean is two axes off the travel decomposition, and `fly drift` is
+      the scenario that flies all four at one look. The rest is still
+      measured-not-watched. `/studio/anim/?scenario=fly%20drift`, then fly it.
+      Knobs: `FLY_PITCH_*`/`FLY_ROLL_MAX`/`FLY_ARMED`/`FLY_BANK` in
+      `rig/states/fly.ts`; `FLY_TIP*`, `FLY_ARM_BACK`, `FLY_*_TRAIL_LAT`,
+      `FLY_HEAD_COUNTER`, `FLY_CLIMB`, `IGNITE_*`, `CUT_*` in
+      `gait-clips.view.ts`.
+- [ ] **Yaw the flying body toward its travel, if a drift still reads wrong.**
+      ADR 0111 leaned it in two axes and deliberately did not turn it: a
+      partial yaw into the drift is what a wingsuit flier does, and it is also
+      what swings a chest-seated weapon ([ADR 0024](docs/decisions/0024-a-weapon-is-seated-before-it-is-held.md))
+      and fights aiming. Deferred rather than rejected, and it would sit on
+      top of the lean rather than replace it. Look at a sideways burn first.
 - [ ] **Two of four cursor states were dead — audit the rest of that mirror.**
       Fixed in ADR 0077's addendum (`attach` and `seats` were missing from
       `AimSystem`'s interactable predicate, so a worn item and EVERY VEHICLE
@@ -429,10 +466,10 @@ horde row. Verified in the studio and on hardware; **not fought in.**
       steering a third of the lift, drag, a plane cap, a kick). Every number is
       reasoned and none is watched, and feel is the category tests are worst
       at. The knobs are all `THRUST_*` in `packages/body/src/tuning.ts`.
-- [ ] **The three-beat descent's missing first beat.** A cut thruster goes
-      straight from FLY to FALL. Artistically it wants a brief recoil in
-      between — the body sagging as the engine dies, ~0.2 s — before the dive
-      posture takes over. `AnimState.FALL` is the seam it would hang off.
+- [x] ~~**The three-beat descent's missing first beat.**~~ Built as the CUT
+      beat on the state clock (ADR 0106, `applyCutBeat`): 0.3 s of sag —
+      shoulders and head drop, knees fold, arms float — before the dive takes
+      the body. Unwatched.
 - [ ] **A thruster SOUND.** The pack is silent. `ViewDef.audio` already keys a
       positional emitter off an entity's own action lane; a worn item's host
       fact now reaches the particle emitters but not the audio ones, so this is
@@ -478,10 +515,13 @@ horde row. Verified in the studio and on hardware; **not fought in.**
       response (limbs lag a lift, float a cut). The SIGNAL is measured live and
       the response is unit-tested both directions; the AMOUNT is a first pass.
       `ACC_LEG`/`ACC_ARM`/`ACC_CHEST`/`ACC_SURGE` in `gait-clips.view.ts`.
-- [ ] **Secondary motion: spring-damped limbs.** The natural next step past
-      ADR 0081 — limbs that overshoot and settle rather than tracking
-      acceleration instantly. Wants per-bone spring state in the rig, which is
-      the golden-pinned path, so it has to prove identity at rest first.
+- [x] ~~**Secondary motion: spring-damped limbs.**~~ The write-out IS a spring
+      now ([ADR 0110](docs/decisions/0110-the-write-out-is-a-spring.md)) —
+      exactly stepped, critically damped on the trunk, a touch under on the
+      limbs. Every golden re-baselined for it. Owed the look: trunk wobble
+      after a hard stop or landing is the failure to watch for
+      (`EASE_ZETA_CORE`), and whether the limbs' follow-through reads as
+      follow-through or as lag (`EASE_ZETA_LIMB`).
 - [ ] **Physical limbs in flight, IF the netcode ever allows it.** The active
       ragdoll already blends drawn bones toward physical parts by `1 − tone`,
       so dropping arm tone in flight would make them genuinely drag. Rejected
@@ -559,7 +599,65 @@ horde row. Verified in the studio and on hardware; **not fought in.**
       against them; move one and re-sweep the lot.
 - [ ] **Watch the wall run** ([ADR 0091](docs/decisions/0091-a-move-that-keeps-the-bob-keeps-the-ground-gait.md))
       — the legs stride again on the live pawn; whether the feet still read as
-      pressing the face under the run clip is a look.
+      pressing the face under the run clip is a look. **And the wall CLIMB,
+      its roll into the run, its kick and its peel**
+      ([ADR 0109](docs/decisions/0109-a-run-up-a-wall-and-the-edges-of-one.md)):
+      the climb's POSE was watched and rebuilt (the addendum: an upright body
+      with authored legs and arms, where the first cut pitched it 49° and let
+      the ground gait dangle). Four studio scenarios (`wallclimb`,
+      `wallclimb → wallrun`, `wallclimb kick`, `wallclimb → ledge`); the lean
+      and the push-off (`WALLCLIMB_TILT`/`WALLCLIMB_OUT`) and the cadence
+      (`WALLCLIMB_LEG_*`/`WALLCLIMB_KNEE_*`) are the numbers most likely to
+      want a hand, and the reaching hand measures 0.1 m INTO the face for the
+      two ticks of the catch — worth a look before it is worth a fix. The arm
+      swing was widened after a second look (both arms had been reaching
+      together); `WALLCLIMB_ARM_SWING`/`WALLCLIMB_ELBOW_SWING` are the pair
+      that sets how differently the two arms read. The catch, kick and peel beats
+      (`content/pawn/beats.view.ts`) are additive and small on purpose; if
+      they do not read, scale the `CATCH_*`/`KICK_*`/`PEEL_*` amounts before
+      lengthening them.
+- [ ] **Play the sprint, the stop and the pivot**
+      ([ADR 0107](docs/decisions/0107-the-sprint-s-upper-body-is-the-anime-run.md),
+      [ADR 0108](docs/decisions/0108-a-stop-and-a-cut-at-speed-are-fired-reactions.md)).
+      The anime run owns the sprint's arms and torso from 7.5 m/s; a sprint stop
+      fires a skid and a hard cut fires a pivot, both measured to fire exactly
+      once. Whether the skid's back-lean and forward arms read as a plant, and
+      whether the pivot's roll reads as a push, are looks: `sprint stop` t 158,
+      `sprint pivot` t 158. Neither has a sound or a dust puff yet, and a skid
+      wants both — the press field and the footstep pool are the seams.
+- [ ] **Watch the hang, the corner, the climb-up and the stop**
+      ([ADR 0112](docs/decisions/0112-a-stop-is-a-transition-and-a-ledge-has-an-end.md)).
+      All four were measured, none has been watched on real hardware. The hang
+      leans into the wall now (`HANG_POSE` in `rig/states/hang.ts`; the lean
+      is what makes the lip reachable, so lessen it only with the reach in
+      view — the elbow of a shimmy grazes the face past 0.15). The corner is
+      an arête grip (`SIDE_*`) with a small chest turn and a head peek
+      (`CORNER_*`), and the reach past it pats every 1.1 s (`REACH_*`); the
+      look is `hang ledge end` t 275 / 300 / 440. The mantle is three beats on
+      the sim's own curve (`MANTLE_PULL`/`MANTLE_STAND` in `moves/mantle.ts`,
+      the rig's `CREST_*`/`STAND_*`/`LEAD_HOOK_*`/`TRAIL_LAND_*`): whether the
+      trailing foot's swing-through reads as a kick or a flicker is the frame
+      to judge (`hang + mantle` t 412–418), and the catch's arm swing passes
+      15 cm through the face for two frames, as it always did. The stop's
+      settle now ramps in over 0.06 s under the skid (`sprint stop` t 152–160);
+      what is left of the pop is the run's sink letting go over three frames,
+      which is the sim's own deceleration showing through.
+- [ ] **Play the guns** ([ADR 0113](docs/decisions/0113-a-gun-is-drawn-from-its-blueprint-and-held-from-the-bank.md)).
+      The AKM and the Mark XIX were looked at on the bench and in both hold
+      scenarios as stills — the isoceles and support cup from both front
+      quarters, the mid-draw glance, the armed walk's stride — and none of it
+      has been played; the outlines are `profile` prims in each gun's
+      `view.ts` and a wrong-looking part is a point list to edit. Owed in
+      motion: the draw beat at speed (`rifle hold` t 94–110 — `DRAW_*` in
+      `content/pawn/gun-clips.view.ts`), the armed walk's torso against the
+      raise (`rifle hold` t 200–260), the lean into a downward aim
+      (`AIM_TORSO_PITCH_DOWN`), and whether the bakelite reads as bakelite
+      under the day cycle. Still owed from the hold doc: breathing
+      that starts in the chest, contrapposto, first-person depth scale.
+- [ ] **A wall run's second arm.** The palm brush is one hand; the outer arm
+      only flies wide on the catch beat. A run along a wall in the films pumps
+      the outer arm and drags the inner fingertips the whole way — the
+      `wallrunArm` shape, extended to the other side with a lower weight.
 - [ ] **The axe's follow-ups, in the order they will be missed:** a
       directional camera kick on a landed cut (FOV-only today); a trail on the
       live window; real sounds for the four ids (two are the same file). When

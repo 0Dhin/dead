@@ -168,8 +168,11 @@ returns the shared rig OBJECT unchanged at the identity morph, which is both
 the byte-identity guarantee and why a default pawn allocates nothing),
 `poses.ts` (FK locomotion generators — gait/air/idle),
 `moves.ts` (the movement REGISTRY — declared suppressions, the stock set, and
-`moveFrame`), `states/` (one module per movement state: `hang.ts` = hang+mantle, `vault.ts`,
-`wallrun.ts`, `air.ts` = airborne reach telegraph), `overlays.ts` (always-on
+`moveFrame`), `states/` (one module per movement state: `hang.ts` = hang+mantle — the lean into the wall, the corner grip and the reach past a ledge's end, and a mantle that places its own feet and hands them to the foot IK (ADR 0112), `vault.ts`,
+`wallrun.ts`, `wallclimb.ts` = the run UP a wall (ADR 0109 — pitches the root
+about the feet, runs the gait on `gaitSpeed` = |vy|), `swim.ts` and `fly.ts` =
+the two moves that only TURN the root (a prone swimmer, a flier pitched into
+its travel — ADR 0106) and own no pose, `air.ts` = airborne reach telegraph), `overlays.ts` (always-on
 body language: crouch/momentum/land/recoil/flinch/aim/wall-avoid/wall-brace —
 flinch decodes the action lane's FLINCH block, combat HIT-2 — rigs WITH
 `RigDef.doll` tracks skip this FK flinch for the driver's physical blend),
@@ -182,7 +185,10 @@ take their own material without repainting the hull; `overrideRot`/
 `overrideScale`, read in `writeMatrix`, are the render-only spin + world-axis
 squash seams; virtual instances are the rig's bones — write them through
 `setVirtualFrom` (by reference) rather than `setVirtual`'s array form, which
-allocated two throwaway arrays per bone per posed body), `cel.ts` (the stock BotW cel material + the
+allocated two throwaway arrays per bone per posed body; a `profile` prim — an
+outline extruded to a thickness, ADR 0113 — is built at true size by
+`makeProfileGeometry` and pooled per distinct outline, which is what the guns
+are drawn from), `cel.ts` (the stock BotW cel material + the
 normalView fix for three r185's object-space toon bug — drop the model
 when upstream fixes it; `makeCelMaterial({colorNode,rimStrength})` is the
 seam `tire.ts` reuses to stay in the toon style), `sky.ts` (the procedural sky as world-composable

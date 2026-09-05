@@ -155,6 +155,11 @@ export class PoseCtx {
     inst: RigInst, rig: RigDef, side: 'L' | 'R',
     px: number, py: number, pz: number,
     w: number, rollMin: number, rollMax: number,
+    /** Metres the hand may cross PAST the midline clamp. 0 for every reach
+     *  but one: a hand wrapped round a corner beside the body, with the chest
+     *  rolled toward it, sits near the chest's midline by construction and the
+     *  clamp pushed it 9 cm off the corner (ADR 0112). */
+    midlineIn = 0,
   ): void {
     // Every metre here belongs to a BODY and takes its factor (ADR 0007): the
     // palm pivot is a hand, the midline clamp is measured off the shell (the
@@ -170,7 +175,7 @@ export class PoseCtx {
         .applyQuaternion(this.qC),
     )
     this.vT.applyMatrix4(this.mChestInv)
-    const midline = MIDLINE_HAND * inst.body.radius
+    const midline = MIDLINE_HAND * inst.body.radius - midlineIn
     if (side === 'L') this.vT.x = Math.min(this.vT.x, -midline)
     else this.vT.x = Math.max(this.vT.x, midline)
     const armDef = rig.bones[`arm${side}`]

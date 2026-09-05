@@ -2,7 +2,7 @@ import { BODY, dCos, dHash2, dSin, qIdent, type SpawnSubmitter } from '@schizo/e
 import { inShell, type Shell } from '../world/layout'
 import { HORDE_SECTORS, sectorAt, sectorPop, type HordeSpawnParams } from '../creatures/kit'
 import { WAVE_VARIANTS } from '../creatures/waves'
-import type { GroundAt } from './kit'
+import type { GroundAt, WaterAt } from './kit'
 
 /**
  * SANDBOX — a fixed crowd over the whole map, placed once, with no Director
@@ -347,11 +347,17 @@ const BAND_SLACK = 10
  * extent — a mode may not go and LOOK where the map ends (ADR 0042), so it is
  * told, exactly as it is told the shells and the ground height.
  */
+/** m of water over a site above which nobody is placed there (ADR 0105):
+ *  knee-deep, the Director's own limit — a wader is a body, a swimmer is a
+ *  body the field cannot route. */
+const SITE_WADE_MAX = 0.35
+
 export function sandboxField(
   total: number,
   shells: readonly Shell[],
   groundAt: GroundAt,
   reach: number,
+  waterAt: WaterAt = () => -Infinity,
 ): SandboxBody[] {
   const out: SandboxBody[] = []
 
@@ -403,6 +409,7 @@ export function sandboxField(
       const dx = groundAt(x + 1, z) - h0
       const dz = groundAt(x, z + 1) - h0
       if (dx * dx + dz * dz > SLOPE_MAX * SLOPE_MAX) continue
+      if (waterAt(x, z) - h0 > SITE_WADE_MAX) continue
       const [sx, sz] = sectorAt(x, z, HORDE_SECTORS)
       const dens = sectorPop(sx, sz, HORDE_SECTORS) / DENSE_REF
       const near = 1 - Math.sqrt(r2) / reach
@@ -483,6 +490,9 @@ export function sandboxField(
         // looks like the check being present. The slot is skipped rather than
         // moved: the pack keeps its shape and the next pass makes the count up.
         if (inShell(shells, x, z)) continue
+        // …and the water, per body for the same reason (ADR 0105): a site on
+        // the shelf spreads its pack a stride further in.
+        if (waterAt(x, z) - groundAt(x, z) > SITE_WADE_MAX) continue
         const def = k < site.leads ? site.lead : 'zombie'
         const vary = 0.9 + 0.22 * fr(n * 0.618033988749895)
         out.push({
@@ -514,6 +524,7 @@ export function seedSandbox(
   shells: readonly Shell[] = [],
   groundAt: GroundAt = () => 0,
   reach = R_IN,
+  waterAt: WaterAt = () => -Infinity,
 ): void {
   // EVERY BODY CARRIES ITS RETIREMENT RADIUS, and a field without one is not a
   // field. A zombie retires itself past its band from the nearest pawn; with
@@ -527,7 +538,7 @@ export function seedSandbox(
   // would have it state 1112 bodies to buy 224 m of band. See
   // `content/creatures/kit.ts`.
   const bandRadius = reach + BAND_SLACK
-  for (const b of sandboxField(total, shells, groundAt, reach)) {
+  for (const b of sandboxField(total, shells, groundAt, reach, waterAt)) {
     s.spawn(b.def, [b.x, groundAt(b.x, b.z) + BODY.capsuleHalf * b.height + 0.05, b.z], qIdent(), 0, {
       morph: { height: b.height, girth: b.girth, arm: { len: b.arm } },
       bandRadius,

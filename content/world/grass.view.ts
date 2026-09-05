@@ -19,7 +19,7 @@ import type { Node } from 'three/webgpu'
 import { driveCells, hash2, makeRing, type Cull, type Ring as LatticeRing, type RingShape } from './lattice.view'
 import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
-import { cloudShade, crackAt, dryField, grassOnSlope, groundAlbedo, landSample, makeHeightSampler, pavedWeight, type TerrainView } from './terrain.view'
+import { cloudShade, crackAt, dryField, grassOnSlope, groundAlbedo, landSample, makeHeightSampler, pavedWeight, underwaterAt, type TerrainView } from './terrain.view'
 import { pressAt, type PressField } from './press.view'
 import { GRASS_TIERS, type Quality } from './quality.view'
 import { PLANTS, TAG, type PlantCtx } from './plants.view'
@@ -131,6 +131,10 @@ export interface Ring extends RingShape {
   drift?: boolean
   /** Share at quality 1, before the ground's own mask. */
   density: number
+  /** m of standing water this species tolerates (ADR 0105). A blade drowns
+   *  at the waterline; a cattail is a plant OF the shallows and stands in
+   *  half a metre of it, which is where every real reed bed is. */
+  wades?: number
 }
 
 /** What a habitat gate is handed: the land map at the root, the plaza, the
@@ -214,6 +218,7 @@ export const RINGS: readonly Ring[] = [
   {
     plant: 'cattail',
     habitat: (g) => smoothstep(0.44, 0.72, g.moist).mul(float(1).sub(g.paved)),
+    wades: 0.5,
     w: 100, spacing: 0.6, density: 0.5, in0: 0, in1: 0, out0: 22, out1: 29, cap: [128, 96],
   },
 
@@ -642,7 +647,11 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
      *  canopy term is scaled by, and the honest answer to "is this plant in a
      *  sward or on its own". So it is the GRASS's cover, not the ring's. */
     const cover = asFloat(base.mul(swardCover(gate)))
-    const want = uDensity.mul(ring.density).mul(fade).mul(base).mul(habitat)
+    // Nothing grows under a pool's surface (ADR 0105). The land map already
+    // paints the bed as mud and the shore as wet — this is the one fact it
+    // cannot carry, a byte being a fraction and not a waterline.
+    const aboveWater = float(1).sub(underwaterAt(terrain.water, rootXZ, ground.h.add(ring.wades ?? 0)))
+    const want = uDensity.mul(ring.density).mul(fade).mul(base).mul(habitat).mul(aboveWater)
 
     return {
       cell, r1, r2, r3, r4, r5, rootXZ, ground, tuft, clump, cover, moist, bloom, want,

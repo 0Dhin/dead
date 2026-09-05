@@ -25,12 +25,12 @@ import type { BoneDef, CustomRigCtx, PartMotionCtx, RigDef, Views, PoseClipCtx }
 import { weaponStateOf } from '../pawn-state'
 import { sampleBodyPose, type PrimPools } from './pools'
 import {
-  ACCEL_EASE, BANK, BANK_LEAD, BOB, PATH_MIN_SPEED, PATH_SMOOTH,
+  ACCEL_EASE, BANK, BANK_LEAD, BOB, PATH_MIN_SPEED, PATH_REVERSE_COS, PATH_REVERSE_SPEED, PATH_SMOOTH,
   BRACE_VEHICLE_MASS, BRACE_CROUCH_DROP, BRACE_EASE, BRACE_ENGAGE, BRACE_FOLLOW, BRACE_HAND_SPREAD, BRACE_HIT_DECAY,
   BRACE_HIT_DROP, BRACE_HIT_SPEED, BRACE_NEAR,
   BRACE_PROBE_H, BRACE_RAY, BRACE_RELEASE,
   CROUCH_DROP,
-  DEFAULT_BONE_COLOR, EASE_TAU,
+  DEFAULT_BONE_COLOR, EASE_AIR_SCALE, EASE_OMEGA, EASE_ZETA_CORE, EASE_ZETA_LIMB,
   DOLL_ARM_BONES, FP_ARM_BONES, FP_SUPPORT_BONES, GAIT_CROUCH, GAIT_RUN, GAIT_WALK, GROUNDED_DIST, GROUND_RAY,
   HAND_OPEN, HAND_PISTOL, HAND_POINT, HAND_RELAX,
   HOVER_AFTER, HOVER_POSE, HOVER_VY, IDLE_BREAK_DUR, IDLE_BREAK_MAX,
@@ -47,8 +47,10 @@ import {
   GRIP_ROLL_MIN_MOUNTED, GRIP_WRIST_MAX, RECOIL_TIME,
   RECOIL_ENV, RECOIL_HEAD_ENV, recoilEnv,
   RECOIL_LEAD_ARM, RECOIL_LEAD_ELBOW, RECOIL_SUPPORT_ARM, RECOIL_SUPPORT_ELBOW,
-  POSTURE_POSES, RUN_REF, SEATED_POSE, SETTLE_DECEL, SETTLE_DIP, SETTLE_TIME,
+  POSTURE_POSES, RUN_REF, SEATED_POSE, SETTLE_DECEL, SETTLE_DIP, SETTLE_IN, SETTLE_TIME, STANCE_IN_EASE,
   SPRINT_REF, SPRINT_STRIDE,
+  SKID_DECEL, SKID_FULL_SPEED, SKID_MIN_SPEED, SKID_PEAK_DECAY, SKID_REFRACTORY, SKID_STOP_FRAC,
+  PIVOT_ANGLE, PIVOT_FULL_ANGLE, PIVOT_MIN_SPEED, PIVOT_REFRACTORY,
   STRIDE_RUN,
   STRIDE_WALK, SWING_MAX, TOUCH_AVOID_EASE, TOUCH_EASE, TOUCH_ENGAGE, TOUCH_FOLLOW, TOUCH_LEAD, TOUCH_MAX_SPEED,
   TOUCH_RAY, TOUCH_RELEASE, TOUCH_WALL_NY, VEL_ACCEL_CLAMP, VEL_SMOOTH, WALK_REF,
@@ -275,19 +277,55 @@ const FAR_DROP_BONES: ReadonlySet<string> = new Set([
   'eyeL', 'eyeR', 'indexL', 'indexR', 'fingersL', 'fingersR', 'thumbL', 'thumbR', 'shoulderL', 'shoulderR',
 ])
 
+/** Arms and legs take the limb damping; everything else is trunk. */
+const LIMB_BONE = /^(arm|foreArm|hand|thigh|shin|foot)/
+
+/**
+ * One axis of a damped spring, stepped EXACTLY over `dt` (ADR 0110): the
+ * closed-form solution of the second-order system, so it is stable at any
+ * frame time and lands on the same answer at 30 fps and 240. Critically
+ * damped at ζ = 1 (no overshoot), under-damped below it (a little).
+ */
+function springTo(cur: Euler3, vel: Euler3, axis: 'x' | 'y' | 'z', target: number, dt: number, omega: number, zeta: number): void {
+  const j0 = cur[axis] - target
+  const v0 = vel[axis]
+  if (zeta >= 1) {
+    const e = Math.exp(-omega * dt)
+    const j1 = v0 + omega * j0
+    cur[axis] = e * (j0 + j1 * dt) + target
+    vel[axis] = e * (v0 - j1 * omega * dt)
+    return
+  }
+  const wd = omega * Math.sqrt(1 - zeta * zeta)
+  const e = Math.exp(-zeta * omega * dt)
+  const b = (v0 + zeta * omega * j0) / wd
+  const c = Math.cos(wd * dt)
+  const sn = Math.sin(wd * dt)
+  cur[axis] = e * (j0 * c + b * sn) + target
+  vel[axis] = e * ((-zeta * omega * j0 + wd * b) * c + (-zeta * omega * b - wd * j0) * sn)
+}
+
 /** One posed frame's worth of facts for a content `poseClip`. */
 const poseClipCtx = (
-  inst: RigInst, id: number, speed: number, runFrac: number,
-  airborne: boolean, hovering: boolean, falling: boolean, winding: boolean, vy: number,
+  inst: RigInst, id: number, flags: number, speed: number, fwdFrac: number, latFrac: number, runFrac: number,
+  airborne: boolean, hovering: boolean, falling: boolean, winding: boolean, swimming: boolean, vy: number,
   posture: string | null = null,
 ): PoseClipCtx => ({
-  posture, turn: inst.yawRate,
-  phase: inst.phase, idleT: inst.idle, runFrac, speed, crouch: inst.crouch, wield: inst.wieldBlend,
+  posture, turn: inst.yawRate, lead: inst.pathLead,
+  // The state clock and the fired reactions (ADR 0106, 0108): clocks the rig
+  // keeps, envelopes content states — the landing's shape, three times over.
+  state: inst.curState, prevState: inst.prevState, stateT: inst.stateT, flags, prevFlags: inst.prevFlags,
+  skidT: inst.skid.clock, skidSev: inst.skid.sev, skidDir: inst.skid.dir,
+  pivotT: inst.pivot.clock, pivotSev: inst.pivot.sev, pivotDir: inst.pivot.dir,
+  phase: inst.phase, idleT: inst.idle, runFrac, speed, fwdFrac, latFrac, crouch: inst.crouch, wield: inst.wieldBlend,
+  aim: inst.aimBlend, mount: inst.mountBlend, point: inst.pointBlend,
   stagger: inst.stagger,
   reload: inst.reloadBlend, reloadT: inst.reloadT,
   swing: inst.swingBlend, swingT: inst.swingT, melee: inst.meleeBlend, stance: inst.meleeStance,
   groundDist: inst.groundDist,
-  mode: hovering ? 'hover' : falling ? 'fall' : airborne ? 'air' : winding ? 'wind' : 'ground', vy,
+  // SWIM first (ADR 0105): a swimmer is airborne to the probe (the bed is
+  // metres down) and slow enough to hover, and is neither.
+  mode: swimming ? 'swim' : hovering ? 'hover' : falling ? 'fall' : airborne ? 'air' : winding ? 'wind' : 'ground', vy,
   accel: inst.accel, accelY: inst.accelY,
   landT: inst.land.clock, landSev: inst.land.sev, id,
   far: inst.far,
@@ -463,6 +501,18 @@ export class RigRenderer {
   aimBlendOf(entityId: number): number {
     return this.instances.get(entityId)?.aimBlend ?? 0
   }
+  /** The state clock and the fired reactions (ADR 0106, 0108), for a test or
+   *  the studio to read back — the numbers content's beats ride on. */
+  beatsOf(entityId: number): { state: number; prevState: number; stateT: number; skidT: number; skidSev: number; pivotT: number; pivotSev: number; pivotDir: number; flyPitch: number; climbBlend: number; lead: number; pathX: number; pathZ: number } | null {
+    const i = this.instances.get(entityId)
+    if (!i) return null
+    return {
+      state: i.curState, prevState: i.prevState, stateT: i.stateT,
+      skidT: i.skid.clock, skidSev: i.skid.sev, pivotT: i.pivot.clock, pivotSev: i.pivot.sev, pivotDir: i.pivot.dir,
+      flyPitch: i.fly.pitch * i.fly.blend, climbBlend: i.climb.blend, lead: i.pathLead, pathX: i.phx, pathZ: i.phz,
+    }
+  }
+
   /** …and the SEAT weight, which is not a second reading of it: it comes down
    *  for a reload, and it OVERSHOOTS 1 on the way up (the raise is a spring —
    *  see `pose()`). Exposed so the settle can be measured rather than inferred
@@ -824,6 +874,19 @@ export class RigRenderer {
    */
   climbBlendOf(entityId: number): number {
     return this.instances.get(entityId)?.climbBlend ?? 0
+  }
+
+  /**
+   * The AFLOAT weight (0..1) — the swim move's eased blend (ADR 0105).
+   *
+   * Published for the same reason `climbBlendOf` is: a swimmer's pelvis is
+   * placed by the WATER — the sim's surface spring and the move's own lift —
+   * not by its legs, so the avatar's leg-length correction is wrong in
+   * exactly those frames. Measured on the stock VRM: with it left on, the hips
+   * sat 0.19 m under the prim pelvis and a prone swimmer showed as a head.
+   */
+  swimBlendOf(entityId: number): number {
+    return this.instances.get(entityId)?.swim.blend ?? 0
   }
 
   /** This entity's rig — the bone table actually drawn and IK-solved
@@ -1320,10 +1383,25 @@ export class RigRenderer {
     // path around while the last of the velocity noise bleeds off.
     if (speed > PATH_MIN_SPEED) {
       const psk = dt > 0 ? Math.min(1, dt * PATH_SMOOTH) : 1
-      inst.phx += (vx / speed - inst.phx) * psk
-      inst.phz += (vz / speed - inst.phz) * psk
+      const hx = vx / speed
+      const hz = vz / speed
+      // Is this step turning the path BACK on itself? An EMA of unit vectors
+      // renormalised every step can never pass through a reversal: the step
+      // shrinks the vector along its own axis and the normalise restores it,
+      // forever — measured, a sprint turned straight round held a lead of π
+      // for as long as it ran (ADR 0108). So past `PATH_REVERSE_COS` the
+      // normalise stands down and the path shrinks through zero, flips at the
+      // crossing and regrows, which is the commit a reversal is. A corner of
+      // 90° sits exactly at cos 0, above the gate, so every existing curve —
+      // the strafe box among them — is byte-identical.
+      // …measured against the path's DIRECTION, not its shrinking length: a
+      // half-shrunk path pointing the old way is still reversing.
+      const plen = Math.sqrt(inst.phx * inst.phx + inst.phz * inst.phz)
+      const reversing = speed > PATH_REVERSE_SPEED && plen > 1e-4 && (inst.phx * hx + inst.phz * hz) / plen < PATH_REVERSE_COS
+      inst.phx += (hx - inst.phx) * psk
+      inst.phz += (hz - inst.phz) * psk
       const pl = Math.sqrt(inst.phx * inst.phx + inst.phz * inst.phz)
-      if (pl > 1e-4) {
+      if (pl > 1e-4 && !reversing) {
         inst.phx /= pl
         inst.phz /= pl
       }
@@ -1380,6 +1458,24 @@ export class RigRenderer {
     // Which movement module owns this tick, and what it declares it switches
     // off (rig/moves.ts). Everything below reads THIS instead of naming states.
     const mv = moveFrame(rig.moves ?? NO_MOVES, ent.animState)
+    // THE STATE CLOCK (ADR 0106): which state, which before, how long since.
+    // Every edge beat — an ignition, a thrust cut, a wall catch, a kick, a
+    // peel — is a quarter-second thing that happens AT a change of state, and
+    // this is the one honest driver for it. Kept here rather than derived in
+    // content because the edge is the rig's to see: content gets a mode.
+    if (ent.animState !== inst.curState) {
+      inst.prevState = inst.curState
+      inst.prevFlags = inst.curFlags
+      inst.curState = ent.animState
+      inst.stateT = 0
+    } else {
+      inst.stateT += dt
+    }
+    inst.curFlags = ent.animFlags
+    // The speed the GAIT runs at. Horizontal for every body on the ground and
+    // for a run along a wall; a move that runs UP one says so
+    // (`MoveModule.gaitSpeed`), and with no such move this IS `speed`.
+    const gaitSpeed = mv.active?.gaitSpeed?.(inst, vx, vy, vz) ?? speed
     // A low-|vy| WALL-RUN is not a hover — its pose owns the body below.
     inst.hoverTime = airborne && Math.abs(vy) < HOVER_VY && !mv.blocksHover ? inst.hoverTime + dt : 0
     // DECLARED first, inferred second. A body that says it is flying hovers from
@@ -1404,6 +1500,10 @@ export class RigRenderer {
      * grounded here and would otherwise flash a dive on a kerb).
      */
     const falling = airborne && ent.animState === AnimState.FALL
+    // Declared by the sim's swim branch (ADR 0105). The swim move keeps the
+    // driver's hover off and leaves the body to the pawn's clips, so this is
+    // what tells the pose-clip seam which lane it is in.
+    const swimming = ent.animState === AnimState.SWIM
     // The jump's grounded gather (ADR 0083) — the sim says so, because the
     // physics cannot: a winding body and a standing one are identical to a
     // probe. Gated on !airborne like `falling`'s inverse, so a stale state on
@@ -1432,6 +1532,8 @@ export class RigRenderer {
     this.ctx.vB.set(0, 0, -1).applyQuaternion(this.ctx.qB) // facing (yaw only — pawn is rotation-locked)
     const faceX = this.ctx.vB.x // captured now — vB is scratch and gets reused below
     const faceZ = this.ctx.vB.z
+    inst.faceX = faceX
+    inst.faceZ = faceZ
     const yaw = Math.atan2(-this.ctx.vB.x, -this.ctx.vB.z)
     const fwdSpeed = vx * this.ctx.vB.x + vz * this.ctx.vB.z
     const latSpeed = vx * -this.ctx.vB.z + vz * this.ctx.vB.x // + = rightward travel
@@ -1450,6 +1552,7 @@ export class RigRenderer {
       if (pathLead > Math.PI) pathLead -= Math.PI * 2
       if (pathLead < -Math.PI) pathLead += Math.PI * 2
     }
+    inst.pathLead = pathLead
 
     // Recoil: a new shot on the wielded weapon kicks a brief upper-body
     // reaction that recovers. A gun that names its fire action
@@ -1532,9 +1635,9 @@ export class RigRenderer {
     // them — because the fallbacks ARE the old constants.
     const gWalk = rig.gait?.walk ?? WALK_REF
     const gRun = rig.gait?.run ?? RUN_REF
-    const runFrac = Math.min(Math.max((speed - gWalk) / (gRun - gWalk), 0), 1)
+    const runFrac = Math.min(Math.max((gaitSpeed - gWalk) / (gRun - gWalk), 0), 1)
     // Sprint punch above the run reference (7→11): extra lean/arm/stride.
-    const sprintFrac = Math.min(Math.max((speed - gRun) / (SPRINT_REF - gRun), 0), 1)
+    const sprintFrac = Math.min(Math.max((gaitSpeed - gRun) / (SPRINT_REF - gRun), 0), 1)
     // Momentum: the FELT acceleration (eased) leans the torso into a start and
     // rocks it back on a stop; a hard deceleration plants a decaying settle
     // (knee absorb) so pulling up from a sprint reads with weight.
@@ -1559,8 +1662,48 @@ export class RigRenderer {
       dt,
       ACCEL_EASE,
     )
-    if (-inst.accel > SETTLE_DECEL) inst.settle = 1
-    inst.settle = Math.max(0, inst.settle - dt / SETTLE_TIME)
+    // THE SETTLE IS AN ENVELOPE (ADR 0112): in over SETTLE_IN, held at full
+    // depth for as long as the deceleration lasts, then the linear tail. It
+    // used to land at 1 on the frame it fired — a whole body dropping 30–43 mm
+    // in a sixtieth of a second, the first of the three pops a hard stop made.
+    inst.settleT += dt
+    if (-inst.accel > SETTLE_DECEL) {
+      inst.settleT = inst.settleT > SETTLE_IN + SETTLE_TIME ? 0 : Math.min(inst.settleT, SETTLE_IN)
+    }
+    inst.settle =
+      inst.settleT < SETTLE_IN ? smoothstep(inst.settleT / SETTLE_IN)
+      : Math.max(0, 1 - (inst.settleT - SETTLE_IN) / SETTLE_TIME)
+    // THE SKID AND THE PIVOT (ADR 0108) — two fired reactions, on their own
+    // clocks like the landing, for the two things a body does at speed that a
+    // weight cannot describe: pulling up hard, and cutting hard. Both are
+    // graded by what the body was DOING, not by the frame they register on —
+    // this sim sheds 40% of its speed per tick, so by the frame a stop is
+    // felt the speed is already gone, and the peak is what remembers it.
+    inst.speedPeak = Math.max(speed, inst.speedPeak - SKID_PEAK_DECAY * dt)
+    const canBeat = !seated && !airborne && !hovering && !mv.active
+    // A pivot is an EDGE on the lead: the live heading swinging past the
+    // threshold, once, with a refractory so a long curve is one pivot and not
+    // a train of them. It outranks a skid fired in the same beat — a reversal
+    // dips through zero speed on its way round, and that dip is the plant the
+    // pivot already draws.
+    const leadAbs = Math.abs(pathLead)
+    if (canBeat && speed > PIVOT_MIN_SPEED && leadAbs > PIVOT_ANGLE && inst.pivot.clock > PIVOT_REFRACTORY) {
+      inst.pivot.clock = 0
+      inst.pivot.sev = Math.min(1, (leadAbs - PIVOT_ANGLE) / (PIVOT_FULL_ANGLE - PIVOT_ANGLE))
+      inst.pivot.dir = pathLead > 0 ? 1 : -1
+      inst.skid.clock = 99
+    }
+    if (
+      canBeat && felt < -SKID_DECEL && inst.speedPeak > SKID_MIN_SPEED &&
+      speed < inst.speedPeak * SKID_STOP_FRAC && inst.skid.clock > SKID_REFRACTORY && inst.pivot.clock > PIVOT_REFRACTORY
+    ) {
+      inst.skid.clock = 0
+      inst.skid.sev = Math.min(1, (inst.speedPeak - SKID_MIN_SPEED) / (SKID_FULL_SPEED - SKID_MIN_SPEED))
+      // Which foot is out front at the plant: the gait's own phase says.
+      inst.skid.dir = Math.sin(inst.phase) >= 0 ? 1 : -1
+    }
+    inst.skid.clock += dt
+    inst.pivot.clock += dt
     // Crouch weight from the replicated intent — grounded stances only; a
     // jump or takeoff unfolds it.
     const wantCrouch = (ent.animFlags & AnimFlags.CROUCH) !== 0 && !seated && !airborne && !hovering
@@ -1794,7 +1937,7 @@ export class RigRenderer {
         (STRIDE_WALK + runFrac * (STRIDE_RUN - STRIDE_WALK)) *
         (1 + sprintFrac * SPRINT_STRIDE) * tune.strideScale * inst.body.leg * inst.sig.stride
     }
-    inst.phase += (speed * dt * Math.PI * 2) / stride
+    inst.phase += (gaitSpeed * dt * Math.PI * 2) / stride
     inst.idle += dt
     // Idle breaks: while genuinely idle, count down to an occasional larger
     // shift, play it over its duration, then reschedule. Moving cancels it.
@@ -1816,7 +1959,7 @@ export class RigRenderer {
         inst.idleBreak.kind = Math.floor(Math.random() * 3) // render-side rng is fine
       }
     }
-    const swing = Math.min(speed / gRun, 1.25) * SWING_MAX * tune.swingScale
+    const swing = Math.min(gaitSpeed / gRun, 1.25) * SWING_MAX * tune.swingScale
     const swingN = Math.min(swing / SWING_MAX, 1)
     const fwdFrac = speed > 0.01 ? fwdSpeed / speed : 1
     const latFrac = speed > 0.01 ? latSpeed / speed : 0
@@ -1853,6 +1996,13 @@ export class RigRenderer {
     // body settling out of a vault or a seat gets a fresh transfer rather than
     // resuming a stale one.
     inst.stance = 0
+    // …and how far it has SETTLED onto one (ADR 0112): the held weight shift
+    // eases in from square over the first half-second of standing, and is
+    // dropped the moment the body does anything else — a walk starts from
+    // wherever the pelvis is, and the gait's own sway takes over.
+    const standing =
+      !ragdolling && !seated && !mv.ownsBody && !mv.active?.overGait && !hovering && !airborne && speed <= 0.25
+    inst.stanceIn = ease(inst.stanceIn, standing ? 1 : 0, dt, standing ? STANCE_IN_EASE : 20)
     if (ragdolling) {
       // The write-out blend owns every TRACKED bone. The rest (neck, hands,
       // plus whatever the doll has no part for) get an explicit LIMP target
@@ -1884,7 +2034,7 @@ export class RigRenderer {
     } else if (speed > 0.25) {
       gaitTargets(t, tune, inst.phase, swing, swingN, fwdFrac, latFrac, runFrac, sprintFrac, landF, bank, inst.sig)
     } else {
-      const idle = idleTargets(t, inst, landF)
+      const idle = idleTargets(t, inst, landF, inst.stanceIn)
       swayX = idle.swayX
       breathSquash = idle.breathSquash
       inst.stance = idle.stance
@@ -1908,8 +2058,16 @@ export class RigRenderer {
     // gait it keeps (ADR 0091). Told `'air'`, the pawn's clips laid the jump's
     // legs over the run at 0.9 authority and the body glided along the face
     // with its legs frozen on the fall hold.
+    // A CLIP-ONLY BONE HAS AN OWNER EVERY FRAME (ADR 0113). The write-out
+    // eases only the bones present in `t`, and the neck is written by nothing
+    // above — only by a clip. When the clip stood down (a weapon coming up,
+    // a stop into the authored idle, which leaves the neck alone) the neck
+    // FROZE at the clip's last angle: measured 6.7° of neck held through a
+    // whole rifle hold, which put the eye 2 cm off the sight line. Given a
+    // rest target here, a clip blends it away and its absence brings it home.
+    if (!ragdolling && !seated && rig.bones.neck !== undefined && t.neck === undefined) t.neck = {}
     if (rig.poseClip !== undefined && !mv.ownsBody && !seated) {
-      rig.poseClip.apply(t, poseClipCtx(inst, ent.id, speed, runFrac, airborne && !mv.keepsBob, hovering, falling, winding, vy))
+      rig.poseClip.apply(t, poseClipCtx(inst, ent.id, ent.animFlags, gaitSpeed, fwdFrac, latFrac, runFrac, airborne && !mv.keepsBob, hovering, falling, winding, swimming, vy))
     }
     // …and the SEAT's own lane, over the posture pose the dispatch just wrote
     // (`PoseClipSource.seated`). A seat switches every other pass off because
@@ -1918,7 +2076,7 @@ export class RigRenderer {
     // machine somebody drives with their arms. Optional and additive: with no
     // `seated` on the source this is exactly the static posture it always was.
     if (seated && rig.poseClip?.seated !== undefined) {
-      rig.poseClip.seated(t, poseClipCtx(inst, ent.id, speed, runFrac, false, false, false, false, vy, seat!.posture ?? 'chair'))
+      rig.poseClip.seated(t, poseClipCtx(inst, ent.id, ent.animFlags, gaitSpeed, fwdFrac, latFrac, runFrac, false, false, false, false, false, vy, seat!.posture ?? 'chair'))
     }
     // …and a move that composes OVER the gait shapes the body after the
     // authored gait too: its press-in and eversion are offsets on the stride,
@@ -2000,16 +2158,20 @@ export class RigRenderer {
       }
     }
 
-    // Ease every animated bone toward its target — no pops between states.
-    // Air poses snap ~2× faster so launch → tuck → reach read as distinct
-    // beats instead of mushing together on short hops.
-    const k = 1 - Math.exp(-(airborne && !hovering ? EASE_TAU * 2.2 : EASE_TAU) * dt)
+    // Spring every animated bone toward its target (ADR 0110) — no pops
+    // between states, and no REVERSALS either: a limb mid-swing when the
+    // state changes carries its velocity into the new target instead of
+    // turning on the frame. Air poses run a faster spring so launch → tuck →
+    // reach read as distinct beats instead of mushing together on short hops.
+    const omega = airborne && !hovering ? EASE_OMEGA * EASE_AIR_SCALE : EASE_OMEGA
     for (const name of Object.keys(t)) {
       const cur = inst.angles[name] ?? (inst.angles[name] = { x: 0, y: 0, z: 0 })
+      const vel = inst.angVel[name] ?? (inst.angVel[name] = { x: 0, y: 0, z: 0 })
       const tgt = t[name]
-      cur.x += ((tgt.x ?? 0) - cur.x) * k
-      cur.y += ((tgt.y ?? 0) - cur.y) * k
-      cur.z += ((tgt.z ?? 0) - cur.z) * k
+      const zeta = LIMB_BONE.test(name) ? EASE_ZETA_LIMB : EASE_ZETA_CORE
+      springTo(cur, vel, 'x', tgt.x ?? 0, dt, omega, zeta)
+      springTo(cur, vel, 'y', tgt.y ?? 0, dt, omega, zeta)
+      springTo(cur, vel, 'z', tgt.z ?? 0, dt, omega, zeta)
     }
 
     // Pelvis bob rides the gait at double frequency; landing dips it hard;
@@ -2039,12 +2201,22 @@ export class RigRenderer {
     // invisible past the near band, so the far field lets the gait carry the
     // feet (the same path an airborne body takes). ikBlend eases it back in
     // when a body walks close again, so there is no pop at the boundary.
-    const wantIK = !seated && !airborne && !hovering && !ragdolling && !inst.far && rig.bones.thighL !== undefined
+    // A move that OWNS the body owns its feet too (ADR 0112): a mantle places
+    // its own on the ledge and hands them to this IK as plants when it ends.
+    // Left running underneath, the IK planted a foot under the hip the frame
+    // the probe found the top — 138 mm of foot and 73 mm of pelvis in one
+    // frame, two thirds of the way up the climb.
+    const wantIK = !seated && !airborne && !hovering && !ragdolling && !mv.ownsBody && !inst.far && rig.bones.thighL !== undefined
     inst.ikBlend = ease(inst.ikBlend, wantIK ? 1 : 0, dt, 24)
     if (!wantIK) {
       inst.footL.planted = inst.footR.planted = false
       inst.footL.hasTarget = inst.footR.hasTarget = false
       inst.footL.stepT = inst.footR.stepT = -1
+      // The reach drop is a fact about planted feet; with none it is nothing,
+      // and a stale one was applied whole on the first frame the IK came back
+      // (31 mm of pelvis at the top of a mantle — ADR 0112).
+      inst.drop = 0
+      inst.sink = 0
     }
     if (wantIK && inst.ikBlend > 0.01) {
       ;({ swayX, bobY } = footPlant(this.ctx, world, inst, dt, runFrac, sprintFrac, speed, latFrac, swingN, cr, stride, vx, vz, faceX, faceZ, swayX, bobY))
@@ -2072,7 +2244,7 @@ export class RigRenderer {
       // Lead-arm trim AFTER the IK, so a hold dress is not overwritten by
       // the two-bone solve (ADR 0075). Absent = this call is a no-op.
       if (rig.poseClip?.afterIk !== undefined && !mv.ownsBody && !seated) {
-        rig.poseClip.afterIk(inst.angles, poseClipCtx(inst, ent.id, speed, runFrac, airborne && !mv.keepsBob, hovering, falling, winding, vy))
+        rig.poseClip.afterIk(inst.angles, poseClipCtx(inst, ent.id, ent.animFlags, gaitSpeed, fwdFrac, latFrac, runFrac, airborne && !mv.keepsBob, hovering, falling, winding, swimming, vy))
       }
       const { heldRec, carried } = this.carryArms(world, inst, alpha, dt, busy, gunRec, swayX, bobY)
 
@@ -2645,11 +2817,15 @@ export class RigRenderer {
       } else {
         blendAngle(inst.angles, 'handR', w, 0.3) // no socket: soft wrap
       }
-      // Pistol fingers; the index leaves the guard for the trigger as the
-      // aim raises (discipline at the carry, on the trigger when aiming).
-      blendAngle(inst.angles, 'indexR', w, HAND_PISTOL.index + inst.aimBlend * 0.2)
-      blendAngle(inst.angles, 'fingersR', w, HAND_PISTOL.fingers)
-      blendAngle(inst.angles, 'thumbR', w, HAND_PISTOL.thumb)
+      // The fingers — the weapon's own where it names them (`WieldSpec.hand`,
+      // ADR 0113: a pistol grip, a rifle's grip and a forend are three
+      // different hands), the stock pistol hand otherwise. The index leaves
+      // the guard for the trigger as the aim raises (discipline at the carry,
+      // on the trigger when aiming).
+      const hand = spec?.hand
+      blendAngle(inst.angles, 'indexR', w, (hand?.index ?? HAND_PISTOL.index) + inst.aimBlend * 0.2)
+      blendAngle(inst.angles, 'fingersR', w, hand?.fingers ?? HAND_PISTOL.fingers)
+      blendAngle(inst.angles, 'thumbR', w, hand?.thumb ?? HAND_PISTOL.thumb)
 
       // Support hand (two-handed aim): the OFF (left) arm reaches the weapon's
       // support socket as the aim raises — a braced two-handed grip — and
@@ -2776,9 +2952,10 @@ export class RigRenderer {
         }
         if (sSocket) this.ctx.conformHand(inst, rig, 'L', supportW, GRIP_WRIST_MAX)
         else blendAngle(inst.angles, 'handL', supportW, 0.3)
-        blendAngle(inst.angles, 'indexL', supportW, HAND_PISTOL.fingers)
-        blendAngle(inst.angles, 'fingersL', supportW, HAND_PISTOL.fingers)
-        blendAngle(inst.angles, 'thumbL', supportW, HAND_PISTOL.thumb)
+        const sh = spec?.supportHand
+        blendAngle(inst.angles, 'indexL', supportW, sh?.index ?? HAND_PISTOL.fingers)
+        blendAngle(inst.angles, 'fingersL', supportW, sh?.fingers ?? HAND_PISTOL.fingers)
+        blendAngle(inst.angles, 'thumbL', supportW, sh?.thumb ?? HAND_PISTOL.thumb)
       }
     }
     return gunRec

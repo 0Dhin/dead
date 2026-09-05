@@ -1,11 +1,11 @@
 import * as THREE from 'three'
-import { color, float, int, ivec2, mix, mx_fractal_noise_float, normalWorld, positionWorld, smoothstep, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { If, Loop, color, float, int, ivec2, mix, mx_fractal_noise_float, normalWorld, positionWorld, smoothstep, texture, uniform, uniformArray, vec2, vec3 } from 'three/tsl'
 import type { Node, UniformNode } from 'three/webgpu'
-import { asFloat, asVec3 } from './tsl.view'
+import { asFloat, asVec3, asVec4 } from './tsl.view'
 import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
 import { heightfieldMesh, type BodyRec, type PrimGeom, type SimWorld } from '@schizo/engine'
-import { landMap, recipeOf, type TerrainStamp } from '../terrain/kit'
+import { landMap, poolsOf, recipeOf, type TerrainRecipe, type TerrainStamp } from '../terrain/kit'
 
 /**
  * THE GROUND, DRAWN (ADR 0094) — one mesh over the sim's own heightfield, in
@@ -116,6 +116,24 @@ const MOSS = 0x5b6a41
 const MOSS_JOINT = 0.8
 const MOSS_WEAR = 0.24
 const MOSS_MIX = 0.72
+/**
+ * THE WATERLINE (ADR 0105). Ground under a pool's surface is its BED — a
+ * dark silt, cooler than the mud the land map already paints, and it darkens
+ * with depth so the shallows read pale through the water and the middle
+ * falls away. Above the line a wet band: darker, more saturated, a hair
+ * glossier than dry ground, fading out over `WET_BAND` metres. The same
+ * pools drive the sim's volumes, the surface and the grass; this is the one
+ * texel of it the ground itself paints.
+ */
+const BED = 0x4d5a4a
+const BED_DEEP = 0x2f3d3c
+const BED_DEEP_M = 2.2
+const WET_BAND = 0.9
+const WET_DARKEN = 0.72
+/** The most pools a world may carry into the shader — a uniform array's
+ *  length is compile-time. The recipe may hold more; the ground paints the
+ *  first eight. */
+export const MAX_POOLS = 8
 
 /** How cracked the tarmac is at a world (x, z), 0 sound … 1 split open. The
  *  grass reads it too, so a blade comes up where the ground has parted. */
@@ -244,6 +262,7 @@ export const groundAlbedo = (
   land: LandTexture,
   pos: Node<'vec3'> = positionWorld,
   normal: Node<'vec3'> = normalWorld,
+  water: WaterUniforms | null = null,
 ) => {
   const p = pos
   const l = landSample(land, p.xz)
@@ -268,7 +287,17 @@ export const groundAlbedo = (
     crackAt(p.xz).mul(MOSS_JOINT).add(smoothstep(-0.1, 0.5, fine).mul(MOSS_WEAR)).clamp(0, 1),
   )
   const tarmac = mix(color(PAVED), color(MOSS), moss.mul(MOSS_MIX))
-  return mix(ground, tarmac, pavedWeight(paved, p.xz)).mul(cloudShade(look, p.xz))
+  const dry = asVec3(mix(ground, tarmac, pavedWeight(paved, p.xz)))
+  if (water === null) return dry.mul(cloudShade(look, p.xz))
+  // The waterline: the bed under the surface, darkening with depth, and the
+  // wet strip above it.
+  const level = waterLevel(water, p.xz)
+  const under = p.y.sub(level)
+  const bed = asVec3(mix(color(BED), color(BED_DEEP), smoothstep(float(0), float(BED_DEEP_M), under.negate())))
+  const wetBand = asFloat(float(1).sub(smoothstep(float(0), float(WET_BAND), under)))
+  const wet = asVec3(mix(dry, dry.mul(WET_DARKEN), wetBand))
+  const shaded = asVec3(mix(wet, bed, float(1).sub(smoothstep(float(-0.08), float(0.05), under))))
+  return shaded.mul(cloudShade(look, p.xz))
 }
 
 export interface PavedUniforms {
@@ -276,6 +305,75 @@ export interface PavedUniforms {
   half: UniformNode<'vec2', THREE.Vector2>
   on: UniformNode<'float', number>
 }
+
+/**
+ * THE POOLS AS UNIFORMS (ADR 0105): per pool `(x, z, rx, rz)` — a disc's
+ * radius twice, a box's half-extents — its surface height, and whether it is
+ * round. Driven from the recipe on every bind, read by the ground (the wet
+ * band), the grass (nothing under water, reeds on the shore) and the
+ * surface itself.
+ */
+export interface WaterUniforms {
+  pools: ReturnType<typeof uniformArray>
+  levels: ReturnType<typeof uniformArray>
+  round: ReturnType<typeof uniformArray>
+  count: UniformNode<'int', number>
+}
+
+const makeWaterUniforms = (): WaterUniforms => ({
+  pools: uniformArray(Array.from({ length: MAX_POOLS }, () => new THREE.Vector4())),
+  levels: uniformArray(Array.from({ length: MAX_POOLS }, () => 0), 'float'),
+  round: uniformArray(Array.from({ length: MAX_POOLS }, () => 0), 'float'),
+  count: uniform(0, 'int'),
+})
+
+/** The recipe's pools onto the uniforms — the first `MAX_POOLS` of them. */
+const driveWater = (u: WaterUniforms, recipe: TerrainRecipe): void => {
+  const pools = poolsOf(recipe)
+  const n = Math.min(MAX_POOLS, pools.length)
+  for (let i = 0; i < n; i++) {
+    const s = pools[i]!
+    ;(u.pools.array as THREE.Vector4[])[i]!.set(s.x, s.z, s.shape === 'disc' ? (s.r ?? 0) : (s.hx ?? 0), s.shape === 'disc' ? (s.r ?? 0) : (s.hz ?? 0))
+    ;(u.levels.array as number[])[i] = s.h
+    ;(u.round.array as number[])[i] = s.shape === 'disc' ? 1 : 0
+  }
+  u.count.value = n
+}
+
+/**
+ * The water's surface height over a world (x, z) in a shader, or a value far
+ * below any ground where there is none — the same rule `waterLevelAt` keeps
+ * on the CPU, over the uniforms. `NONE` is a finite stand-in for −∞: a
+ * shader comparing against it gets "dry" everywhere without an infinity
+ * reaching a `mix`.
+ */
+export const WATER_NONE = -1e6
+export const waterLevel = (water: WaterUniforms, xz: Node<'vec2'>): Node<'float'> => {
+  const level = float(WATER_NONE).toVar()
+  Loop(water.count as unknown as number, ({ i }) => {
+    const p = asVec4(water.pools.element(i))
+    const d = xz.sub(p.xy)
+    const isRound = asFloat(water.round.element(i))
+    const inDisc = d.length().lessThanEqual(p.z)
+    const inBox = d.x.abs().lessThanEqual(p.z).and(d.y.abs().lessThanEqual(p.w))
+    const inside = isRound.greaterThan(0.5).select(inDisc, inBox)
+    If(inside, () => {
+      level.assign(level.max(asFloat(water.levels.element(i))))
+    })
+  })
+  return level
+}
+
+/** 1 under a pool's surface, fading to 0 `WET_BAND` metres above it — the
+ *  ground's wet strip, shared with the grass so blades stop where the mud
+ *  starts. `y` is the ground's own height at `xz`. */
+export const wetAt = (water: WaterUniforms, xz: Node<'vec2'>, y: Node<'float'>) =>
+  asFloat(float(1).sub(smoothstep(float(0), float(WET_BAND), y.sub(waterLevel(water, xz)))))
+
+/** 1 where the ground is under the water, else 0 (a soft step over a few cm,
+ *  so a blade at the waterline dies gently rather than popping). */
+export const underwaterAt = (water: WaterUniforms, xz: Node<'vec2'>, y: Node<'float'>) =>
+  asFloat(float(1).sub(smoothstep(float(-0.05), float(0.05), y.sub(waterLevel(water, xz)))))
 
 const makePavedUniforms = (): PavedUniforms => ({
   centre: uniform(new THREE.Vector2()),
@@ -346,6 +444,12 @@ export interface TerrainView {
   readonly paved: PavedUniforms
   readonly look: LookUniforms
   readonly land: LandTexture
+  /** The pools (ADR 0105), for every field that plants on the ground. */
+  readonly water: WaterUniforms
+  /** The recipe the ground is bound to, or null before the first bind — the
+   *  water view builds its surfaces from it and the environment asks it
+   *  whether the camera is under one. */
+  readonly recipe: TerrainRecipe | null
   /** The height texture and its frame; the TEXTURE object is replaced on a
    *  rebind (dimensions are fixed at upload), and `onRebind` says so. */
   readonly heightMap: HeightMap
@@ -430,9 +534,11 @@ export function makeTerrainView(view: View): TerrainView {
     origin: uniform(new THREE.Vector2()),
     size: uniform(new THREE.Vector2(1, 1)),
   }
-  const material = makeCelMaterial({ colorNode: groundAlbedo(paved, look, land), rimStrength: 0.04 })
+  const water = makeWaterUniforms()
+  const material = makeCelMaterial({ colorNode: groundAlbedo(paved, look, land, positionWorld, normalWorld, water), rimStrength: 0.04 })
   let mesh: THREE.Mesh | null = null
   let bound: { rec: BodyRec; geom: Heightfield } | null = null
+  let recipe: TerrainRecipe | null = null
   const heightMap: HeightMap = {
     texture: heightTexture(new Float32Array(1), 1, 1),
     origin: uniform(new THREE.Vector2()),
@@ -471,8 +577,9 @@ export function makeTerrainView(view: View): TerrainView {
     view.scene.add(mesh)
     bound = { rec, geom }
     const ent = world.entities.get(rec.entityId)
-    const recipe = recipeOf(ent?.params ?? {})
+    recipe = recipeOf(ent?.params ?? {})
     drivePaved(paved, recipe.stamps)
+    driveWater(water, recipe)
     const lm = landMap(recipe)
     land.node.value.dispose()
     land.node.value = landTexture(lm.data, lm.n)
@@ -499,6 +606,12 @@ export function makeTerrainView(view: View): TerrainView {
     },
     get land() {
       return land
+    },
+    get water() {
+      return water
+    },
+    get recipe() {
+      return recipe
     },
     get heightMap() {
       return heightMap

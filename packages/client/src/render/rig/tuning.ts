@@ -76,6 +76,16 @@ export const BANK = 0.09 // body roll into turns (rad per rad/s of yaw rate)
 export const PATH_SMOOTH = 4
 /** Below this the travel direction is noise, not a path (m/s). */
 export const PATH_MIN_SPEED = 0.6
+/** cos of the heading-vs-path angle past which a step is a REVERSAL and the
+ *  path is let shrink through zero instead of being renormalised (see the
+ *  driver). −0.2 is ~100°: a right-angle corner (cos 0) still rotates, and a
+ *  hard cut or a turn straight round commits at the crossing. */
+export const PATH_REVERSE_COS = -0.2
+/** …and only at a real pace. A body bumping off a wall at walking speed
+ *  reverses for a tick too, and that is a stumble the path should hold
+ *  through, not a commit — it is also what keeps the hang scenario's run-up
+ *  into its crate byte-identical. */
+export const PATH_REVERSE_SPEED = 2.5
 /** Roll per radian of lead. Deliberately under the reactive term: this is
  *  anticipation, not a second bank. */
 export const BANK_LEAD = 0.22
@@ -111,7 +121,18 @@ export const LAND_PELVIS_PITCH = 0.22 // hip hinge (pelvis tips forward) hard la
 export const LAND_HAND_SEV = 0.6 // severity above which a hand plants on the ground
 export const LAND_HAND_FWD = 0.42 // hand-plant probe: meters forward of the pelvis
 export const LAND_HAND_SIDE = 0.18 // …and to the plant (right) side
-export const EASE_TAU = 14 // 1/s — pose blending speed between states
+export const EASE_TAU = 14 // 1/s — pose blending speed between states (the first-order ease this rig used until ADR 0110; kept as the reference the spring below is matched to)
+// --- The write-out SPRING (ADR 0110): every bone tracks its target through a
+// damped spring rather than a first-order ease, so a change of state carries
+// the limb's velocity through it instead of reversing it on the frame. The
+// natural frequency is matched to the old ease's settle (τ 14 → 95 % in
+// ~0.21 s; a critically damped spring settles the same in 4.7/ω), so
+// everything tuned by eye lands where it did — what changes is the SHAPE of
+// every transition: an S-curve start, and follow-through on the limbs.
+export const EASE_OMEGA = 22 // 1/s — natural frequency of the write-out spring
+export const EASE_ZETA_CORE = 1.0 // damping on the trunk and head: critical — a spine that overshoots reads as wobble
+export const EASE_ZETA_LIMB = 0.82 // …and on the arms and legs: a touch under critical, ~1.5 % of overshoot, the follow-through a swung limb has
+export const EASE_AIR_SCALE = 1.6 // ω scales up airborne, as the ease did (×2.2) — launch → tuck → reach read as beats, not mush; less than before because the spring already carries momentum through them
 
 /** Landing absorb envelope: seconds since touchdown → absorb weight. A fast
  *  compress to 1, then an eased recover to 0 with a small spring rebound (dips
@@ -141,6 +162,11 @@ export const STANCE_RUN = 0.34 // …at a run (shorter contact, airborne gaps)
 export const ANKLE_H = 0.068
 export const CLEARANCE = 0.05 // base swing-arc foot clearance (m)
 export const PLANT_RAY = 1.6 // ground probe below the hip for plants
+/** 1/s the standing idle settles onto its held weight shift after a stop. A body
+ *  that has just stopped is square; it takes about half a second to lounge
+ *  onto a hip. Entered at full shift the pelvis jumped 55 mm on the frame the
+ *  gait let go (ADR 0112). */
+export const STANCE_IN_EASE = 4
 export const IDLE_STEP_DIST = 0.26 // planted foot this far from home → take a step
 export const IDLE_STEP_TIME = 0.24 // idle repositioning step duration (s)
 /** How fast the pelvis TAKES a reach drop a newly planted foot needs, and how
@@ -165,6 +191,7 @@ export const BRACE_LEG_GATE = 0.25 // brace weight above which the swing foot is
 // walking crouch; plants also RELEASE early when they run out of reach.
 export const SPREAD_MAX = 0.36 // farthest a plant may lead the hip horizontally
 export const WALK_SINK = 0.045 // pelvis lowers while moving (reach headroom)
+export const SINK_EASE = 10 // 1/s the sink follows the speed — ~100 ms, so a stop stands the body up over a few frames rather than one (ADR 0112)
 // A fast run rides LOWER (deeper stance-knee bend) and drives the swing knee
 // HIGHER (foot tucks up in recovery) — scaled by run/sprint so the walk, which
 // already reads fine, is untouched. These fight the "legs too straight" look.
@@ -289,6 +316,7 @@ export const POSTURE_POSES: Record<PostureName, PoseTable> = {
 // have to agree on how long a vault takes. Keep them in sync — or rather, keep
 // them pinned, because the test does.
 export const CLIMB_HANG = 1.0 // body center below the lip at the hang (≈ HANG_DROP)
+export const CLIMB_IN = 0.4 // metres past the lip the climb lands the body (≈ MANTLE_IN) — the stand-up unfolds over this walk (ADR 0112)
 export const VAULT_DUR = 0.5 // seconds the vault pose takes to cross (≈ VAULT_TICKS/60)
 
 // --- M2 "the reach": while airborne the gaze (and, near a grabbable ledge, the
@@ -444,7 +472,8 @@ export const AIM_BLADE = 0.3 // total torso yaw (rad), + = firing shoulder towar
 export const AIM_BLADE_BELLY = 0.1 // …the belly's share of it
 export const AIM_BLADE_CHEST = 0.2 // …and the chest's (one hinge reads stiff, two read alive)
 export const AIM_HEAD_YAW = 0.26 // head counter-yaw at AIM_BLADE — it stays on the target
-export const AIM_TORSO_PITCH = 0.2 // chest pitch per rad of aim pitch — the socket rides toward the line
+export const AIM_TORSO_PITCH = 0.2 // chest pitch per rad of aim pitch UP — the socket rides toward the line
+export const AIM_TORSO_PITCH_DOWN = 0.42 // …and per rad of aim pitch DOWN: measured off the bank's pistolAimDown, the chest folds 23° for a 25° aim down where pistolAimUp leans back 8° for 45° up — a body leans INTO a downward shot (ADR 0113)
 // --- Weapon inertia. A mounted weapon that tracks the look exactly reads as
 // painted on the camera; a real one trails a turn and settles into it. The lag
 // is an EASE on the replicated aim direction, and the weapon rotates about its
@@ -635,8 +664,23 @@ export const ACCEL_EASE = 6 // 1/s — how fast the felt acceleration tracks the
 export const ACCEL_LEAN = 0.014 // torso lean per m/s² of felt accel (rad)
 export const ACCEL_LEAN_MAX = 0.24 // clamp on the momentum lean (rad)
 export const SETTLE_DECEL = 9 // deceleration (m/s²) past which a stop plants a settle
+export const SETTLE_IN = 0.06 // s for the settle to reach full depth — the landing's own compress; it used to land in one frame, 30–43 mm of whole body (ADR 0112)
 export const SETTLE_TIME = 0.34 // settle absorb duration (s)
 export const SETTLE_DIP = 0.06 // pelvis drop at full settle (m) — the leg IK bends the knees to absorb
+
+// --- The skid and the pivot (ADR 0108): the two fired reactions at speed. The
+// rig fires the CLOCK and grades the SEVERITY; the pose is content's
+// (`PoseClipCtx.skidT` / `pivotT`), the way a landing's is.
+export const SKID_DECEL = 20 // felt decel (m/s²) that reads as pulling up — this sim sheds 40 %/tick, so a real stop saturates VEL_ACCEL_CLAMP and a stride's wobble does not reach this
+export const SKID_MIN_SPEED = 5 // the peak speed a stop has to come down FROM to be a skid at all (a walk stops, it does not skid)
+export const SKID_FULL_SPEED = 9.5 // …and the peak at which the skid is a full sprint's — under SPRINT_REF because the peak has decayed a few frames by the time the stop registers
+export const SKID_STOP_FRAC = 0.5 // the speed must have fallen to this fraction of the peak — sprint→run (11→7) is a release, not a stop
+export const SKID_PEAK_DECAY = 16 // m/s² the remembered peak decays at — ~0.7 s of memory across a sprint's worth of speed
+export const SKID_REFRACTORY = 0.5 // s between skids; a stop is one event
+export const PIVOT_ANGLE = 1.05 // rad (60°) of lead that fires a pivot — a corner taken at a run, not a lane change
+export const PIVOT_FULL_ANGLE = 2.6 // rad (150°) — a reversal is a full pivot
+export const PIVOT_MIN_SPEED = 4.5 // m/s below which a turn is a step, not a plant
+export const PIVOT_REFRACTORY = 0.5 // s — a curve is one pivot, not a train of them
 
 // --- Sprint punch: above RUN_REF, extra lean + arm drive + stride (7→11).
 export const SPRINT_LEAN = 0.12 // extra forward lean at full sprint (rad)
@@ -659,6 +703,12 @@ export const STRAFE_LEAN = 0.13 // torso roll into the strafe direction (rad)
 // visible. Both scale with the lateral fraction, so forward/diagonal is untouched.
 export const STRAFE_LIFT = 0.09 // extra swing-foot clearance while strafing (m) — each step lifts, so you SEE it alternate (crouch's own swing lift is ~nil)
 export const STRAFE_SWAY = 0.05 // lateral pelvis rock over the stance foot while strafing (m). Flip the sign if the body rocks toward the LIFTING foot instead of the planted one
+export const STRAFE_SWAY_MIN = 0.25 // m/s — below the gait's own idle line there is no rock…
+export const STRAFE_SWAY_FULL = 1.0 // …and it is whole by a slow walk, so the last of a strafe eases it out instead of dropping it on the frame the gait lets go (ADR 0112)
+/** Metres a foot may still be above its ground at the moment the gait lets go
+ *  before it takes a STEP down rather than planting in place. A sole this
+ *  close reads as already down; higher, and a plant would be a teleport. */
+export const STOP_STEP_HEIGHT = 0.035
 
 // --- Idle breaks: occasional larger shifts break the loop so idle reads alive.
 export const IDLE_BREAK_MIN = 7 // seconds between idle breaks (min)

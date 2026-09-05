@@ -1,11 +1,12 @@
-import { ease, type SimWorld } from '@schizo/engine'
+import { ease, smoothstep, type SimWorld } from '@schizo/engine'
 import { blendAngle, solveTwoBone } from './ik'
 import type { PoseCtx } from './ctx'
 import type { RigInst } from './types'
 import {
   ANKLE_H, BRACE_LEG_GATE, CLEARANCE, DROP_RELEASE, DROP_TAKE, HEEL_UP, IDLE_STEP_DIST, IDLE_STEP_TIME,
   MIDLINE_FOOT, PLANT_RAY, ROCKER_HEEL, ROCKER_TOE, RUN_LIFT, RUN_SINK, RUN_TUCK, SPREAD_MAX,
-  STANCE_ADJUST_CHANCE, STANCE_RUN, STANCE_WALK, STRAFE_LIFT, STRAFE_SWAY, TOE_OFF, WALK_REF, WALK_SINK,
+  SINK_EASE, STANCE_ADJUST_CHANCE, STANCE_RUN, STANCE_WALK, STOP_STEP_HEIGHT, STRAFE_LIFT, STRAFE_SWAY, STRAFE_SWAY_FULL,
+  STRAFE_SWAY_MIN, TOE_OFF, WALK_REF, WALK_SINK,
   fract,
 } from './tuning'
 
@@ -42,13 +43,26 @@ export function footPlant(
   // Strafe weight-shift: rock the pelvis laterally over the stance foot each
   // step (same phase as the pelvis roll) so a side-step reads as weighted
   // alternating steps, not a flat glide. Strafe-only; forward walk untouched.
-  if (moving) swayX += STRAFE_SWAY * Math.abs(latFrac) * Math.sin(inst.phase)
+  // …banded out under a walking pace: the rock is a stride's, and a body
+  // decelerating to a stop has no stride left to rock over. Left unbanded it
+  // was 33 mm of pelvis on the frame the gait let go (ADR 0112).
+  if (moving) swayX += STRAFE_SWAY * Math.abs(latFrac) * Math.sin(inst.phase) * smoothstep((speed - STRAFE_SWAY_MIN) / (STRAFE_SWAY_FULL - STRAFE_SWAY_MIN))
   // Walking crouch: a straight-standing leg has zero reach headroom, so
   // the pelvis rides slightly low while moving (real gaits do the same).
   // Pelvis sink is a height (ADR 0007).
-  if (moving) {
-    bobY -= (WALK_SINK + 0.05 * swingN + RUN_SINK * runFrac) * inst.body.height * Math.min(1, speed / WALK_REF)
-  }
+  // Scaled by the IK's own weight: the sink exists to give the leg solve reach
+  // headroom, and at weight 0 there is no solve to give it to. Unscaled, it
+  // landed in full on the first frame the IK came back — 46 mm of pelvis at
+  // the top of a mantle, before the legs had any say (ADR 0112).
+  // …and EASED (`SINK_EASE`): the speed it reads collapses 40 % a tick when
+  // the sim stops, and the pelvis followed it up 27 mm in a frame. A stride
+  // that outruns the ease for a few frames is caught by the reach backstop
+  // below, which is what the backstop is for.
+  const wantSink = moving
+    ? (WALK_SINK + 0.05 * swingN + RUN_SINK * runFrac) * inst.body.height * Math.min(1, speed / WALK_REF) * inst.ikBlend
+    : 0
+  inst.sink = ease(inst.sink, wantSink, dt, SINK_EASE)
+  bobY -= inst.sink
 
   // Pelvis world with the CURRENT eased angles — legs hang off this.
   const rootName = rig.bones.thighL.parent!
@@ -210,9 +224,28 @@ export function footPlant(
       ctx.groundAt(world, ent.id, hipX, hipY, hipZ, groundFallbackY, ctx.vG, ctx.vN, inst.carryId, inst.body.leg)
       const other = side === 'L' ? inst.footR : inst.footL
       if (!foot.planted && foot.stepT < 0) {
-        foot.plant.copy(ctx.vG)
-        foot.normal.copy(ctx.vN)
+        // THE FOOT THE STRIDE LEFT IN THE AIR (ADR 0112). This planted it
+        // under the hip on the frame the gait let go — and a body stopping
+        // from a run lets go with one foot mid-swing, so that foot crossed
+        // half a metre in a sixtieth of a second: measured 559 mm back and
+        // 170 mm down on a sprint stop, the "teleports into the idle" report.
+        //
+        // So the foot lands where it IS. A low foot plants on the ground under
+        // itself and the drift rule below walks it home on the next frame, one
+        // foot at a time; a foot still in the air takes the idle's own step
+        // down from where it hangs. `lift` is the last drawn ankle when the
+        // IK has just come back (the `hasTarget` restart above), and the last
+        // swing target otherwise — either is a real position.
+        const from = foot.hasTarget ? foot.target : foot.lift
+        ctx.groundAt(world, ent.id, from.x, hipY, from.z, groundFallbackY, foot.plant, foot.normal, inst.carryId, inst.body.leg)
         foot.planted = true
+        // …and a foot left behind steps home NOW rather than waiting a frame
+        // for the drift rule: for that one frame it would be a planted foot
+        // out of reach, and the backstop below would drop the pelvis to it.
+        if (from.y - foot.plant.y > STOP_STEP_HEIGHT * inst.body.leg || foot.plant.distanceTo(ctx.vG) > IDLE_STEP_DIST * inst.body.leg) {
+          foot.lift.copy(from)
+          foot.stepT = 0
+        }
       } else if (foot.planted && foot.stepT < 0 && other.stepT < 0) {
         // Re-step when drifted — or when the plant ended up on the WRONG
         // side of the body (turning in place rotates the hips over
@@ -267,7 +300,10 @@ export function footPlant(
     // whose limbs grew while these did not gets a backstop that engages later
     // and gives back less — and the foot stops touching the floor.
     const maxD = -shinDef.pivot[1] - footDef.pivot[1] - 0.015 * inst.body.leg
-    if (foot.planted && reach > maxD) {
+    // A foot mid-STEP is not a stance leg — its target is in the air on its
+    // way home, and dropping the pelvis to reach it is exactly the pop a step
+    // exists to avoid.
+    if (foot.planted && foot.stepT < 0 && reach > maxD) {
       drop = Math.max(drop, Math.min(0.12 * inst.body.leg, (reach - maxD) * 0.9))
     }
   }
@@ -311,10 +347,14 @@ export function footPlant(
     // Foot ROCKER: heel-strike and toe-off raise the ankle along the
     // plant, extending effective reach exactly where the leg needs it.
     const w0 = u0 / Math.max(0.05, stanceFrac)
+    // …banded out with the strafe rock above: a stop freezes the phase with
+    // one foot on its toes, and the frame the gait let go took the whole
+    // rocker off it at once — 92 mm of shin on a walk stop (ADR 0112).
     if (moving && foot.planted) {
       const heel = Math.max(0, 1 - w0 / 0.15)
       const toe = Math.max(0, (w0 - 0.6) / 0.4)
-      ctx.vT.y += (ROCKER_HEEL * heel * heel + ROCKER_TOE * toe * toe) * inst.body.leg
+      ctx.vT.y += (ROCKER_HEEL * heel * heel + ROCKER_TOE * toe * toe) * inst.body.leg *
+        smoothstep((speed - STRAFE_SWAY_MIN) / (STRAFE_SWAY_FULL - STRAFE_SWAY_MIN))
     }
     ctx.vT.applyMatrix4(ctx.mPelvisInv)
     // Feet never cross the body midline — legs cannot pass through

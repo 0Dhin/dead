@@ -2,11 +2,13 @@ import { DEFAULT_PAWN_TUNING } from '@schizo/body'
 import type { PoseClipCtx, PoseClipSource } from '@schizo/client/def'
 import { applyClipToRig, band, type Angles } from '../clips/rig.view'
 import { applyGroundClips, applyHoverClip } from './gait-clips.view'
-import { applyReloadClip } from './gun-clips.view'
+import { applyDrawBeat, applyReloadClip } from './gun-clips.view'
 import { MeleeFlags as MF } from '../weapons/melee'
 import { applyCarryStance, applyGuardStance, applyLeadTrim, applyPoseTrim, applySwingClip } from './melee-clips.view'
 import { CLIPS } from '../clips/sample'
 import { applyChairClips } from './chair-clips.view'
+import { applySwimClips } from './swim-clips.view'
+import { applyAirBeats, applyLead, applyPivot, applySkid, applyWallBeats } from './beats.view'
 
 /**
  * THE PAWN'S JUMP — takeoff, air and landing, each on the honest driver.
@@ -457,13 +459,23 @@ export const pawnPoseClip: PoseClipSource = {
   // whole reason `stride` is optional.
 
   apply(t, c: PoseClipCtx) {
+    // The swim owns its whole body (ADR 0105): a swimmer is airborne to the
+    // probe and slow enough to hover, and is neither.
+    if (c.mode === 'swim') return applySwimClips(t, c)
     // The air clips own their two phases; the hover owns its own stance.
     if (c.mode === 'hover') return applyHoverClip(t, c)
     // A fall runs the same painter as a leap's descent — the ascent half is
     // simply never reached (`toRise` is a function of a positive vy) and the
     // dive constants above swap. One code path, two sets of numbers, rather
     // than a second painter that would drift from this one.
-    if (c.mode === 'air' || c.mode === 'fall') return applyAir(t, c)
+    if (c.mode === 'air' || c.mode === 'fall') {
+      applyAir(t, c)
+      // …and the BEATS at the edges of the air: a kick off a wall, a peel off
+      // one, a pack that has just cut (`beats.view.ts`). Added over the
+      // flight, so the ascent and the dive keep reading through them.
+      applyAirBeats(t, c)
+      return
+    }
 
     // THE WIND-UP (ADR 0083): the gather over the stance, in the landing's
     // place — a winding body cannot also be landing (a buffered bunny-hop
@@ -494,6 +506,17 @@ export const pawnPoseClip: PoseClipSource = {
     // — and the procedural absorb is exactly what a landing wants underneath it.
     const landing = landWeight(c)
     applyGroundClips(t, c, landing)
+    // THE BEATS AND THE FIRED REACTIONS (`beats.view.ts`, ADR 0108/0109):
+    // a wall's catch — the rig tells content a body on a wall is on the
+    // ground (ADR 0091), so it lands on this lane — then the skid and the
+    // pivot on their own clocks, then the head leading a turn. All added over
+    // the stance, before the hurt posture and the landing, which are the
+    // sharper reactions and have to read through.
+    applyWallBeats(t, c)
+    applySkid(t, c)
+    applyPivot(t, c)
+    applyLead(t, c)
+    applyDrawBeat(t, c)
     // THE HURT POSTURE, over the stance and under the landing. Sampled on the
     // WALL CLOCK, not the stagger's own elapsed time: the clip closes its loop
     // to 0.1° (measured — tighter than `idleLoop`'s 0.2–0.4°), so it can be

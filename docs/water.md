@@ -1,0 +1,193 @@
+# The water — a level the land is dug to
+
+**Status: BUILT, two passes, 2026-09-04** — four pools in the field's
+hollows with wobbled shorelines and rough beds, a sim that floats you and
+routes the horde around the deep middle, a pawn that wades and swims the
+bank's own tread and crawl, a wave field the bodies push, and a surface
+shaded the way Breath of the Wild shades a lake, with the bed seen through
+it. The record is [ADR 0105](decisions/0105-the-water-is-a-level-not-a-mesh.md);
+this doc is the research, the design and the findings. Looked at in the
+studio and in the game on real hardware; the swim was driven from the sim
+and watched in stills; **nothing has been played** (see §5).
+
+## 1. What BotW's water is, and what of it we wanted
+
+Breath of the Wild's water is a handful of painterly claims, each of which
+happens to be physically shaped. Read off the game and the analyses of it
+(the foam material keys to the distance between the surface and the floor;
+reflections are screen captures, delayed and spread over frames; nothing is
+simulated):
+
+| Claim | What it is on screen | What it is here |
+|---|---|---|
+| Depth is colour | The shelf is clear and teal, the middle a saturated blue you cannot see into | `absorb = 1 − e^(−depth·0.95)` on colour AND alpha, depth taken vertically off the height texture |
+| The sky is in it | A soft mirror of the dome, stronger at a glance than a stare | Fresnel-weighted dome at the reflected direction, capped at 0.62, tinted 45% by the deep colour, leaning into the fog colour near the horizon |
+| The sun sits on it | A broad glint and a scatter of twinkling points | `pow(R·sun, 260)` in the luminary's colour, and a thresholded fine noise inside `pow(R·sun, 6)` — both over the bloom threshold on purpose |
+| The surface moves a little | Slow painterly ripples, no swell | Two 3D noises with time as the third axis, differenced into a normal, slope 0.075 — plus the WAVE FIELD's gradient (`ripple.view.ts`: the two-buffer wave equation on a 256² texture under the camera, pushed down where bodies move) |
+| Foam says where the edge is | A broken white rim, lines moving inward, foam round anything in the water | A depth band under 0.16 m broken by noise, inward lines on `fract(depth·3 − t)`; a RING off the press field's gradient at a body's edge; a streaky trail from the press a body LEFT; a whitening on the wave field's crests |
+| The bed shows through | Legs and stones bend under the surface, the deep swallows them | `viewportTexture` of the scene through a half-float framebuffer of our own, sampled through the rippled normal, bent by depth, absorbed toward the deep; opaque on that path, alpha-blended on the tier that skips the copy |
+| Light on the bed | Bright cells in the shallows | Two ridged noises multiplied, cubed, fading with depth, by day, in the key's colour |
+| Rain rings | Expanding circles when it rains | One per hashed cell, on `Look.fall` |
+| Splash, wake, sound | A body throws spray, leaves a trail, plops | World-owned spray sprites and synthesized plop/swish off every root body at the surface |
+
+Not wanted, and why: a planar reflection of the scene (the mist ends the
+world at 40 m — it would reflect fog), vertex waves (a lake has none),
+refraction distortion of the framebuffer (a copy per frame for an effect the
+ripple normal already suggests), diving (BotW's camera never goes under and
+neither does its player; ours can dip the camera, which the air answers).
+
+## 2. The design — one line, six readers
+
+A pool is one stamp line in `content/world/terrain.ts`:
+
+```
+{ kind: 'pool', shape: 'disc', x: -100, z: -62, r: 34, h: -4.2, depth: 3.4, skirt: 14, note: '…' }
+```
+
+`h` is the surface. `depth` is how far the basin is dug under it at the
+centre. `wobble` (a fraction of the radius) warps the edge by a noise of the
+position so the shore grows bays and points, and gives the bed a rougher
+copy (`POOL_ROUGH`); the pool's FOOTPRINT — its liquid volume, its sheet,
+what `waterLevelAt` reports — is the bounding disc, and the bank the warp
+leaves above the level is dry by construction. The basin's profile (`poolFloorAt`): a rim `POOL_BANK` (0.3 m) above
+the water at the stamp's edge, a `POOL_SHORE` (2 m) slope down to the
+waterline, then a smoothstep bowl — whose flat start is the broad shallow
+shelf that a body wades, the foam sits on and the horde can still cross.
+Outside the edge the skirt blends the rim into the natural ground. A pool
+must be held by its banks: `poolSpill` measures the worst height of the
+surface over the ground past the skirt, and the recipe's test refuses any
+positive number.
+
+Six things read that line and nothing else:
+
+1. **The sim** — `content/terrain/heightfield/entity.ts` makes one liquid
+   volume per pool (`PartDef.liquid`, a fixed sensor cylinder or box whose
+   top is `h`). The engine indexes them: `waterAt(x, z)`, buoyancy and drag
+   on every solver-owned body, the flow raster's wade gate, the `liquids`
+   ray option.
+2. **The pawn** (`packages/body/src/pawn.ts`) — reads `ctx.waterAt` each
+   tick: wading slows the walk and shortens the jump; past `SWIM_DEPTH` the
+   swim branch holds the body at the surface and sets `AnimState.SWIM`. The
+   POSE is the bank's `swimIdleLoop` and `swimFwdLoop`, crossfaded on speed
+   through the pose-clip seam's `mode: 'swim'` (`pawn/swim-clips.view.ts`);
+   the rig's swim move pitches the whole skeleton from a tread toward prone
+   and lifts the root clear of the surface (`rig/states/swim.ts`), and the
+   avatar's leg-length correction stands down while afloat.
+3. **The walkers** (`zombie-brain.ts`) — wade at a trudge, never swim.
+4. **The ground** (`terrain.view.ts`) — the pools ride to the shader as
+   uniforms: the bed darkens with depth under the line, a wet band darkens
+   the ground above it; the land map's `landAt` carries the reeds (moist)
+   and the mud (bare) in its bytes.
+5. **The grass** (`grass.view.ts`) — no blade under the surface, except a
+   species that WADES: cattails stand in half a metre of water
+   (`Ring.wades`), which is where a reed bed is.
+6. **The surface** (`water.view.ts`) — a sheet per pool, the shading above.
+
+And the placement rules: the scatter plants nothing under `h + 0.5`, the
+Director and the sandbox place no body where the water is over 0.35 m deep.
+
+## 3. Findings — what the screen said
+
+- **The first foam ring was the whole shelf.** `FOAM_DEPTH` 0.42 over a
+  smoothstep bowl whose first metres are all under 0.4 m deep painted a solid
+  white band round every pool — a bathtub. At 0.16 m and a higher noise
+  threshold the rim breaks into the lace BotW draws.
+- **A pale sky mirrored straight is milk.** At a grazing angle the fresnel
+  went to 0.85 of a noon horizon and the mere read as a white disc from the
+  studio. Two changes: the cap dropped to 0.62, and the mirror is TINTED by
+  the deep colour at 45% — BotW's lakes stay blue from every angle because
+  their mirror is coloured glass.
+- **The mud bank was a crater.** A 0.5 m mud strip plus a 3 m dry shore plus
+  a 0.9 m wet band painted a grey ring four metres wide round the pond. The
+  mud strip is 0.25 m and 0.6 rather than 0.7 bare, the shore 2 m; the grass
+  now comes within a stride of the water.
+- **Caustics at full strength on the shelf are white.** 0.5 of the key added
+  to a shelf that is already pale through 0.3 alpha washed the near shore
+  out; 0.28 keeps the cells readable and the bed a colour.
+- **The band's grade bar bit.** The pond as first placed put a 0.39 m/m edge
+  on its north skirt where the field already climbed; `terrain.test.ts`
+  holds the horde band under 0.35. A search over the west field for a
+  placement with no spill and no grade over 0.3 found (−76, 6) — nearer the
+  lot than the basin the eye picked, and better for it: it is the first
+  water you see from the plaza's edge.
+- **Three pools spilled on the first numbers.** The natural ground past a
+  skirt is lower than the mean under a pool more often than not; every level
+  went down 0.5–1.1 m, and `poolSpill` is now a readout in the studio and a
+  refusal in the test.
+- **The sim only ticks while the tab is visible** (the standing trap): the
+  swim was verified by stepping the world from the page — 240 steps put the
+  pawn at `h − SWIM_SINK` exactly, `animState` 9, vertical velocity 1e-6 —
+  and the frame was captured after.
+- **The first wake was a white disc with rings moving the wrong way.** It was
+  painted off the press field — a body's footprint turned to foam, rings as
+  a sine of the press — and a press value has no physics in it. The wave
+  field replaces the rings; the press keeps the ring at the body's edge (its
+  gradient) and the trail behind (the press it left; the plateau under a
+  resting body stays clear). The wave sources are movement-only: a push under
+  a resting body integrated into a 0.4 m standing dent that the refraction
+  read as a white disc.
+- **The crawl showed as a head.** Measured on the rig at a 0.28 m lift: pelvis
+  6 cm under the surface, chest at the line, head 4 cm over. 0.42 m puts the
+  hips a hand over. And the avatar sat 0.19 m lower still: its leg-length
+  correction (feet where the prim's are) assumes a body standing on its legs,
+  and had been carved out for ragdoll, seated and hanging but not for afloat.
+- **The bank's clips were measured before they were wired.** The tread's root
+  pitches 1° (an upright body, legs bicycling, arms sculling 58–76° wide);
+  the crawl's 85–89°, with a slight back-arch and the head up ~50°. So the
+  lean is the rig's, by speed, and the clips carry everything above it.
+- **A pool near the lot sinks the lot.** A later stamp wins inside a flatten's
+  skirt, and the pond as first placed lowered the tarmac's west edge 0.44 m.
+  A pool now stays clear of the plaza's skirt, and `poolSpill` plus the
+  band's grade bar are searched together before a placement is written.
+- **A stepped sim defeats the rig's velocity.** Driving the swim by stepping
+  the world from the page leaves the rig's smoothed velocity near zero, so
+  the prone blend never rises in a captured frame; the crawl's lay-out was
+  verified by pinning the blend for a frame and reading the bone heights.
+- **Streams are the next stamp, not this one.** A channel is a polyline with
+  a level per point, a ribbon sheet, a flow direction along its tangent and
+  one liquid box per segment; every seam here (the recipe line, the liquid
+  volume, `waterLevelAt`, the sheet) takes it without changing shape.
+
+## 4. Numbers
+
+| What | Value | Why |
+|---|---|---|
+| `LIQUID_BUOYANCY` | 1.15 × weight | a floater settles with 87% of its bound sphere under; nothing rockets out |
+| `LIQUID_DRAG` / spin | 2.2 / 3 per s | a plunge stops in half a second, a bob dies out |
+| `FLOW_MAX_WADE` | 1.2 m | chest-deep on the canonical body: shallows open, middle closed |
+| `SWIM_DEPTH` / `SWIM_SINK` | 1.15 / 0.35 m | a hair under the gate; the head clear treading and just clear prone |
+| `SWIM_SPEED` / sprint | 2.6 / 4 m/s | under a walk, under a run — water is the slow way round |
+| `WADE_SLOW` / `WADE_JUMP_CUT` | 0.55 / 0.5 | at swim depth, half the walk and half the jump are gone |
+| `ABSORB` | 0.95 /m | 0.35 m keeps 70% of the bed, 2.5 m a tenth |
+| `ALPHA_SHALLOW` / deep | 0.3 / 0.94 | glass-clear water reads as no water |
+| `REFLECT_MAX` / `REFLECT_TINT` | 0.62 / 0.45 | see §3 |
+| `RIPPLE_GAIN` / wave `SPEED` / `DAMP` | 2.2 / 1.4 m/s / 0.988 per step | rings die over ~2 s; the normal's clamp is ±0.35 |
+| `PUSH_PER_MS` / `PLUNGE_PER_MS` | 0.0014 / 0.004 m per step | movement-only sources; see §3 |
+| `SWIM_PITCH_TREAD` / `PRONE` / `SWIM_LIFT` | 0.1 / 1.42 rad / 0.42 m | the measured clips' lean, a hair short of flat |
+| `Ring.wades` (cattail) | 0.5 m | a reed bed stands in water |
+| GPU at HIGH, mere and swimmer in frame | 3.3–4.0 ms vs 3.2 turned away | the water costs about half a millisecond |
+| pools | mere r32 w0.24 h−4.2 d3.4 · pond r11 w0.15 h−2 d1.7 · tarn r20 w0.26 h−3.65 d2.3 · shallows r22 w0.3 h−3.5 d1.3 | the mere swims, the shallows ford, the pond is seen from the lot |
+
+## 5. What is owed
+
+**To hands.** Nobody has walked into a pool, felt the slowdown, hopped out
+onto a bank, or driven the truck into the mere. The swim's spring and blend
+were judged from a stepped sim and stills. The wake behind a real wader, the
+spray's rate and the plop's level are unheard.
+
+**To eyes.** The underwater air (`drown` in `environment.view.ts`) has been
+read, never seen — the camera has not dipped under. Rain rings have been
+built and not watched (no rain mood was up). The night sparkle by moonlight,
+`bloodmoon`, `neon`, `ashfall` and `blackout` over water: unlooked-at. The
+crawl was seen with its blend pinned, from behind and low; the tread-to-crawl
+transition, the wave field's rings behind a real runner and the foam trail
+have not been watched in motion.
+
+**Named, not built.** Streams and waterfalls (§3); lily pads on the surface
+(a lattice ring planted at the level rather than the ground); a planar
+reflection on HIGH (`reflector()` at a third of the resolution, if the mist
+ever thins); a weapon held out of the water while swimming (BotW sheathes;
+we drop the wield flag); the camera's grade underwater beyond the mist
+override; a `water` surface tag for tyres (the truck rolls on the bed
+today); wading sounds for the horde at scale (one voice per body would be
+too many; a shared near-field loop is the shape).

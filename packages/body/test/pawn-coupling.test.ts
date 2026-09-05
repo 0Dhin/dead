@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { DT } from '@schizo/engine'
 import { DEFAULT_PAWN_TUNING, pawnAppOptions } from '../src/index'
-import { CLIMB_HANG, CROUCH_DROP, VAULT_DUR } from '../../client/src/render/rig/tuning'
+import { CLIMB_HANG, CLIMB_IN, CROUCH_DROP, VAULT_DUR } from '../../client/src/render/rig/tuning'
 
-const { CAPSULE_HEIGHT, CROUCH_HEIGHT, HANG_DROP, VAULT_TICKS } = DEFAULT_PAWN_TUNING
+const { CAPSULE_HEIGHT, CROUCH_HEIGHT, HANG_DROP, MANTLE_IN, VAULT_TICKS } = DEFAULT_PAWN_TUNING
 // The eye heights (and capsule halves) became PawnOptions params in the M2
 // port — the pawn machinery supplies them via pawnAppOptions, so the coupling
 // is asserted through that surface (what the client actually consumes).
@@ -25,6 +25,12 @@ describe('pawn ↔ rig constant coupling', () => {
   it('the hang pose sits the body where the pin drops it (HANG_DROP = CLIMB_HANG)', () => {
     // rig/tuning.ts: "CLIMB_HANG mirrors the pawn tuning's HANG_DROP".
     expect(HANG_DROP).toBe(CLIMB_HANG)
+  })
+
+  it('the mantle stands up over the walk the sim lands it with (MANTLE_IN = CLIMB_IN)', () => {
+    // ADR 0112: the climb's stand-up unfolds over the hips' walk in, and the
+    // rig measures that walk against the distance the sim lands the body at.
+    expect(MANTLE_IN).toBe(CLIMB_IN)
   })
 
   it('the vault pose spans the scripted vault curve (VAULT_TICKS·DT ≈ VAULT_DUR)', () => {

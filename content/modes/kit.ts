@@ -140,6 +140,11 @@ export type GroundAt = (x: number, z: number) => number
  */
 export const HORDE_REACH_DEFAULT = 95
 
+/** The water's surface over a world (x, z), or `-Infinity` where there is
+ *  none (ADR 0105) — handed over beside `groundAt`, for the same reason: a
+ *  mode stands nobody in a pool, and may not go and look where the pools are. */
+export type WaterAt = (x: number, z: number) => number
+
 export interface GameMode {
   seed(
     s: SpawnSubmitter,
@@ -147,6 +152,7 @@ export interface GameMode {
     shells: readonly Shell[],
     groundAt: GroundAt,
     reach: number,
+    waterAt: WaterAt,
   ): void
 }
 
@@ -181,6 +187,7 @@ export const seedMode = (
   shells: readonly Shell[] = [],
   groundAt: GroundAt = () => 0,
   reach: number = HORDE_REACH_DEFAULT,
+  waterAt: WaterAt = () => -Infinity,
 ): void => {
   // Through `modeOf`, not a bare `??`. The type says this is a `ModeId`, but
   // the value reaches here from a URL and a save file by way of the site, and
@@ -202,5 +209,6 @@ export const seedMode = (
     shells,
     groundAt,
     reach,
+    waterAt,
   )
 }

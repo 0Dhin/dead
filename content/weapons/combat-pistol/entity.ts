@@ -263,6 +263,9 @@ export default defineEntity({
     // the palm sits on the handle instead of clipping through the gun.
     grip: [0.055, -0.07, 0.108],
     gripRot: PISTOL_GRIP_ROT,
+    // A pistol grip and a cupping support hand (WieldSpec.hand, ADR 0113).
+    hand: { index: 0.12, fingers: 1.32, thumb: 0.65 },
+    supportHand: { index: 1.05, fingers: 1.1, thumb: 0.35 },
     // Support hand: the off hand wraps UNDER the primary on the grip, cupping
     // it from the mirror orientation — the rig brings the free arm here as the
     // aim raises, so the pistol reads two-handed. Pulled IN close to the grip.

@@ -2044,7 +2044,10 @@ export class AvatarSync {
     // just buries the avatar". Seated and ragdoll were carved out for exactly
     // that. A body hanging by its hands is placed by its ARMS, and was not.
     const onHands = seated ? 0 : this.rig.climbBlendOf(ent.id) * (1 - this.rig.ragdollBlendOf(ent.id))
-    const onLegs = seated ? 0 : (1 - this.rig.ragdollBlendOf(ent.id)) * (1 - this.rig.climbBlendOf(ent.id))
+    // …and AFLOAT is the fourth (ADR 0105): a swimmer's pelvis is placed by
+    // the water, and the leg correction dragged the stock VRM 0.19 m under
+    // the prim's pelvis — a prone body reduced to a head at the surface.
+    const onLegs = seated ? 0 : (1 - this.rig.ragdollBlendOf(ent.id)) * (1 - this.rig.climbBlendOf(ent.id)) * (1 - this.rig.swimBlendOf(ent.id))
     // …and what the arms need instead. The two weights PARTITION: whatever
     // fraction of the body's weight is on the hands is the fraction that wants
     // the hands corrected and the feet left alone, so a mantle crosses from one

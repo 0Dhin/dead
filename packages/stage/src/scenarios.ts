@@ -69,6 +69,10 @@ export interface Scenario {
   /** Boot the pawn straight into a NAMED seat of props[prop] — for postures
    *  the E-flow can't reach (interact always fills the driver seat first). */
   seatIn?: { prop: number; seat: string }
+  /** Boot the pawn WEARING props[prop] in a named gear slot — the jetpack on
+   *  its back, for the flight scenarios. The same gear op the E-flow emits;
+   *  a script cannot aim E at a prop, so the scenario declares it. */
+  wearing?: { prop: number; slot: string }
   input(t: number): InputFrame
   /**
    * A deterministic per-tick side effect, run just before the world steps.
@@ -115,6 +119,34 @@ export const SCENARIOS: Scenario[] = [
       if (t < 260) return fwd(0.35) // analog walk
       if (t < 430) return fwd(1) // full run
       return fwd(1, Buttons.BOOST) // sprint punch
+    },
+  },
+  {
+    name: 'sprint stop',
+    beats: [{ t: 150, label: 'stop' }],
+    tuning: ['momentum', 'sprint'],
+    group: 'Ground',
+    ticks: 260, // a full sprint, then the stick lets go: the skid (ADR 0108)
+    input: (t) => {
+      if (t < 40) return f()
+      if (t < 150) return fwd(1, Buttons.BOOST)
+      return f()
+    },
+  },
+  {
+    name: 'sprint pivot',
+    beats: [{ t: 150, label: 'pivot' }],
+    tuning: ['momentum', 'turning', 'sprint'],
+    group: 'Ground',
+    ticks: 300, // a full sprint, then the look and the stick both swing round: the plant and push (ADR 0108)
+    input: (t) => {
+      if (t < 40) return f()
+      if (t < 150) return fwd(1, Buttons.BOOST)
+      return f((fr) => {
+        fr.yaw = Math.PI
+        fr.move = [0, 0, -1]
+        fr.buttons = Buttons.BOOST
+      })
     },
   },
   {
@@ -176,16 +208,71 @@ export const SCENARIOS: Scenario[] = [
       return fwd(1)
     },
   },
+  // The flight scenarios WEAR the jetpack (ADR 0076: the shipped pawn's flight
+  // is granted by what is on its back, and the toggle key does nothing bare),
+  // and thrust is a HELD jump once airborne (ADR 0078). The frozen golden
+  // pawn has no pack and flies on the TOGGLE, so the input presses both: the
+  // toggle plus an up-stick for the golden body, the held jump for the shipped
+  // one — each ignores the other's key, and both fly.
   {
     name: 'hover',
-    beats: [{ t: 60, label: 'fly' }, { t: 130, label: 'hold' }],
+    beats: [{ t: 60, label: 'thrust' }, { t: 130, label: 'let go' }],
     tuning: ['gait'],
     group: 'Air',
-    ticks: 360, // fly up, then hold still — the rig's hover detect kicks in
+    ticks: 360, // thrust up, then let go — the declared FLY stance, then the fall
+    props: [{ def: 'jetpack', pos: [0, 0.5, 3] }],
+    wearing: { prop: 0, slot: 'back' },
     input: (t) => {
-      if (t === 60) return f((fr) => (fr.buttons = Buttons.FLY_TOGGLE))
-      if (t > 60 && t < 130) return f((fr) => (fr.move = [0, 1, 0]))
+      if (t === 60) return f((fr) => { fr.buttons = Buttons.FLY_TOGGLE | Buttons.JUMP; fr.move = [0, 1, 0] })
+      if (t > 60 && t < 130) return f((fr) => { fr.buttons = Buttons.JUMP; fr.move = [0, 1, 0] })
       return f()
+    },
+  },
+  {
+    name: 'fly forward',
+    // The frozen golden pawn cannot climb a wall / wear a pack; parity is
+    // carried by `site/test/wallclimb.test.ts` and `pawn-fly.test.ts`.
+    studioOnly: true,
+    beats: [{ t: 60, label: 'thrust' }, { t: 100, label: 'forward' }, { t: 280, label: 'cut' }],
+    tuning: ['gait'],
+    group: 'Air',
+    ticks: 360, // thrust up, then drive forward to cruise — the rig's fly move
+    // pitches the skeleton into the travel (ADR 0106) — then let go: the cut
+    props: [{ def: 'jetpack', pos: [0, 0.5, 3] }],
+    wearing: { prop: 0, slot: 'back' },
+    input: (t) => {
+      if (t < 60) return f()
+      if (t === 60) return f((fr) => { fr.buttons = Buttons.FLY_TOGGLE | Buttons.JUMP; fr.move = [0, 1, 0] })
+      if (t < 100) return f((fr) => { fr.buttons = Buttons.JUMP; fr.move = [0, 1, 0] })
+      if (t < 280) return fwd(1, Buttons.JUMP)
+      return fwd(1)
+    },
+  },
+  {
+    name: 'fly drift',
+    // The frozen golden pawn cannot wear a pack; parity is carried by
+    // `site/test/pawn-fly.test.ts`.
+    studioOnly: true,
+    beats: [{ t: 60, label: 'thrust' }, { t: 110, label: 'fwd' }, { t: 190, label: 'right' }, { t: 270, label: 'back' }, { t: 350, label: 'left' }],
+    tuning: ['gait'],
+    group: 'Air',
+    ticks: 430,
+    // The four directions, at one look (ADR 0111). The pawn flies where it
+    // LOOKS and steers relative to it, so travel and facing come apart here
+    // and nowhere else: forward, then a drift right, then a burn straight
+    // back, then left — the yaw never moves. What the rig has to do is lean
+    // into each of them rather than into the facing.
+    props: [{ def: 'jetpack', pos: [0, 0.5, 3] }],
+    wearing: { prop: 0, slot: 'back' },
+    input: (t) => {
+      const hold = (x: number, z: number) => f((fr) => { fr.move = [x, 0, z]; fr.buttons = Buttons.JUMP })
+      if (t < 60) return f()
+      if (t === 60) return f((fr) => { fr.buttons = Buttons.FLY_TOGGLE | Buttons.JUMP; fr.move = [0, 1, 0] })
+      if (t < 110) return f((fr) => { fr.buttons = Buttons.JUMP; fr.move = [0, 1, 0] })
+      if (t < 190) return hold(0, -1)
+      if (t < 270) return hold(1, 0)
+      if (t < 350) return hold(0, 1)
+      return hold(-1, 0)
     },
   },
   {
@@ -245,6 +332,27 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
+    name: 'hang ledge end',
+    // Shimmy right until the crate runs out, and keep pushing: the outer hand
+    // grips the corner, the body turns to look round it, and the hand feels
+    // along the wall past it for a hold that is not there (ADR 0112). Then
+    // the stick lets go and the body settles back onto the corner.
+    beats: [{ t: 150, label: 'leap' }, { t: 270, label: 'corner' }, { t: 300, label: 'reach' }, { t: 420, label: 'release' }],
+    tuning: ['ledge', 'reach'],
+    group: 'Climb',
+    ticks: 480,
+    props: [{ def: 'crate', pos: [0, 1.3, -7.5], size: 2.6, freeze: true }],
+    input: (t) => {
+      if (t < 60) return f()
+      if (t < 150) return fwd(1)
+      if (t === 150) return fwd(1, Buttons.JUMP)
+      if (t < 165) return fwd(1)
+      if (t < 210) return f()
+      if (t < 420) return f((fr) => (fr.move = [1, 0, 0]))
+      return f()
+    },
+  },
+  {
     name: 'wallrun R',
     beats: [{ t: 130, label: 'leap' }, { t: 144, label: 'engage' }],
     tuning: ['wall-run', 'sprint'],
@@ -273,6 +381,108 @@ export const SCENARIOS: Scenario[] = [
         fr.move = [0.15, 0, -1]
         fr.buttons = Buttons.BOOST
       })
+    },
+  },
+
+  {
+    name: 'wallclimb',
+    // The frozen golden pawn cannot climb a wall / wear a pack; parity is
+    // carried by `site/test/wallclimb.test.ts` and `pawn-fly.test.ts`.
+    studioOnly: true,
+    beats: [{ t: 120, label: 'leap' }, { t: 127, label: 'catch' }, { t: 175, label: 'peel' }],
+    tuning: ['wall-climb', 'sprint'],
+    group: 'Climb',
+    ticks: 330,
+    // A 6 m face dead ahead, 12.5 m from the spawn: the sprint arrives at it
+    // around t 132, the leap at 120 lifts off at 124 (the wind) a metre short
+    // of it, and the engage probe finds the face two ticks later at full
+    // speed, still rising — leap any later and the capsule touches first,
+    // and the slide has already spent the speed the climb converts. The lip
+    // is at 6 m — out of a ~3 m climb's reach — so this one runs out and PEELS.
+    spawnPos: [0, 2.2, 9],
+    props: [
+      { def: 'crate', pos: [0, 3, -6.5], size: 6.0, freeze: true },
+      { def: 'crate', pos: [6, 3, -6.5], size: 6.0, freeze: true },
+    ],
+    input: (t) => {
+      if (t < 60) return f()
+      if (t < 120) return fwd(1, Buttons.BOOST)
+      if (t < 136) return fwd(1, Buttons.BOOST | Buttons.JUMP)
+      return fwd(1, Buttons.BOOST)
+    },
+  },
+  {
+    name: 'wallclimb → wallrun',
+    // The frozen golden pawn cannot climb a wall / wear a pack; parity is
+    // carried by `site/test/wallclimb.test.ts` and `pawn-fly.test.ts`.
+    studioOnly: true,
+    beats: [{ t: 120, label: 'leap' }, { t: 127, label: 'catch' }, { t: 145, label: 'steer' }],
+    tuning: ['wall-climb', 'wall-run'],
+    group: 'Climb',
+    ticks: 330,
+    // The same wall, and at 145 the stick goes RIGHT while the climb still
+    // has speed: the climb rolls into the sideways run along the face, which
+    // rises into it on the climb's remaining lift. Two crates so the face is
+    // 12 m wide — room to run along.
+    spawnPos: [0, 2.2, 9],
+    props: [
+      { def: 'crate', pos: [0, 3, -6.5], size: 6.0, freeze: true },
+      { def: 'crate', pos: [6, 3, -6.5], size: 6.0, freeze: true },
+    ],
+    input: (t) => {
+      if (t < 60) return f()
+      if (t < 120) return fwd(1, Buttons.BOOST)
+      if (t < 136) return fwd(1, Buttons.BOOST | Buttons.JUMP)
+      if (t < 145) return fwd(1, Buttons.BOOST)
+      return f((fr) => {
+        fr.move = [1, 0, -0.3]
+        fr.buttons = Buttons.BOOST
+      })
+    },
+  },
+  {
+    name: 'wallclimb kick',
+    // The frozen golden pawn cannot climb a wall / wear a pack; parity is
+    // carried by `site/test/wallclimb.test.ts` and `pawn-fly.test.ts`.
+    studioOnly: true,
+    beats: [{ t: 120, label: 'leap' }, { t: 127, label: 'catch' }, { t: 150, label: 'kick' }],
+    tuning: ['wall-climb'],
+    group: 'Climb',
+    ticks: 300,
+    // …and at 150 a fresh JUMP press kicks BACKWARDS off the face — a leap,
+    // with the climb's tuck-and-arch on it.
+    spawnPos: [0, 2.2, 9],
+    props: [
+      { def: 'crate', pos: [0, 3, -6.5], size: 6.0, freeze: true },
+      { def: 'crate', pos: [6, 3, -6.5], size: 6.0, freeze: true },
+    ],
+    input: (t) => {
+      if (t < 60) return f()
+      if (t < 120) return fwd(1, Buttons.BOOST)
+      if (t < 136) return fwd(1, Buttons.BOOST | Buttons.JUMP)
+      if (t < 150) return fwd(1, Buttons.BOOST)
+      if (t < 160) return fwd(1, Buttons.BOOST | Buttons.JUMP)
+      return fwd(1, Buttons.BOOST)
+    },
+  },
+  {
+    name: 'wallclimb → ledge',
+    // The frozen golden pawn cannot climb a wall / wear a pack; parity is
+    // carried by `site/test/wallclimb.test.ts` and `pawn-fly.test.ts`.
+    studioOnly: true,
+    beats: [{ t: 120, label: 'leap' }, { t: 127, label: 'catch' }, { t: 150, label: 'lip' }],
+    tuning: ['wall-climb', 'hang'],
+    group: 'Climb',
+    ticks: 330,
+    // A 3.6 m wall: the lip is inside the climb's reach, so the run up it
+    // ends with the hands on the lip — the hang, and from there the mantle.
+    spawnPos: [0, 2.2, 9],
+    props: [{ def: 'crate', pos: [0, 1.8, -5.3], size: 3.6, freeze: true }],
+    input: (t) => {
+      if (t < 60) return f()
+      if (t < 120) return fwd(1, Buttons.BOOST)
+      if (t < 136) return fwd(1, Buttons.BOOST | Buttons.JUMP)
+      return fwd(1, Buttons.BOOST)
     },
   },
 

@@ -51,6 +51,8 @@ import { makeTerrainView } from './terrain.view'
 import { makePressField } from './press.view'
 import { makeGrass } from './grass.view'
 import { makeBugs, makeCarrion } from './bugs.view'
+import { makeWater } from './water.view'
+import { makeRippleField } from './ripple.view'
 import { makeCull } from './lattice.view'
 import { makeSoundscape } from './soundscape.view'
 import { directorNum, directorReader, type DirectorLook } from './director.view'
@@ -471,6 +473,11 @@ export function environment(view: View): Environment {
   const grass = makeGrass(view, terrain, press, cull)
   // …and what moves in it (ADR 0101).
   const bugs = makeBugs(view, terrain, press, cull)
+  // THE WATER (ADR 0105): the pools' surfaces, over the same height texture
+  // and press field, plus a wave field the bodies push (`ripple.view.ts`),
+  // reflecting the sky's own uniforms and the fog's colour.
+  const ripple = makeRippleField(view)
+  const water = makeWater(view, terrain, press, ripple, env.sky.uniforms, fogColor)
   // …and the flies that follow the dead about (ADR 0101). Not on the lattice:
   // everything there is anchored to the ground and a body walks.
   const carrion = makeCarrion(view)
@@ -628,6 +635,7 @@ export function environment(view: View): Environment {
     rest.grain = tierGrain
     focusing = q.dof
     dust.setTier(q)
+    water.setTier(q)
     applyGrass()
     post.aberration.value = rest.aberration
     post.grain.value = rest.grain
@@ -841,6 +849,8 @@ export function environment(view: View): Environment {
     dust.setWind(l.windSpeed)
     dust.setFall(l.fall)
     grass.setWind(l.windSpeed)
+    water.setWind(l.windSpeed)
+    water.fall.value = l.fall
     // The ground and the grass share the look's handles: the sun's direction
     // (`sunPos` holds this frame's), how clouded the sky is, whether it is
     // day (the key above the horizon), and the one wind phase.
@@ -1223,6 +1233,36 @@ export function environment(view: View): Environment {
     sun.position.copy(focus).addScaledVector(sunPos, SUN_DISTANCE)
   }
 
+  /**
+   * UNDER THE SURFACE (ADR 0105). The mood's air is written every frame by
+   * `applyLook`; when the camera is inside a pool the AIR is water, and the
+   * same handles say so: the mist thickens to `UNDER_DENSITY` from a ceiling
+   * a few metres over the camera (so every fragment is "below" it), the haze
+   * closes in, the fog turns the pool's own colour and the exposure drops.
+   * Uniform writes only, over what the look just wrote — nothing rebuilds.
+   * `u` is the water view's soft 0…1, so the change lands over a few frames
+   * at the waterline rather than flicking.
+   */
+  const UNDER_TINT = new THREE.Color(0x1b4a5e)
+  const UNDER_DENSITY = 0.07
+  const UNDER_AERIAL = 0.09
+  const UNDER_CEILING = 3
+  const UNDER_EXPOSURE = 0.65
+  const drown = (u: number): void => {
+    if (u <= 0) return
+    const camY = view.camera.position.y
+    post.mistDensity.value += (UNDER_DENSITY - post.mistDensity.value) * u
+    post.mistHeight.value += (camY + UNDER_CEILING - post.mistHeight.value) * u
+    post.mistAerial.value += (UNDER_AERIAL - post.mistAerial.value) * u
+    post.mistGlow.value *= 1 - u
+    froxels.mistDensity.value = post.mistDensity.value
+    froxels.mistHeight.value = post.mistHeight.value
+    froxels.mistAerial.value = post.mistAerial.value
+    fogColor.value.lerp(UNDER_TINT, u)
+    froxels.setHorizon(fogColor.value.getHex())
+    view.renderer.toneMappingExposure *= 1 - (1 - UNDER_EXPOSURE) * u
+  }
+
   const update = (f: EnvFrame): void => {
     // ONE lookup for the frame, shared by both readers. Finding the Director
     // is a Map hit once its id is cached, but a world without one (a sandbox)
@@ -1272,6 +1312,12 @@ export function environment(view: View): Environment {
     grass.update(f.dt)
     bugs.update(f.dt)
     carrion.update(view, f.world, f.dt)
+    // After the press field: the wakes read what the bodies just stamped,
+    // and the wave field steps once a frame on the same bodies.
+    ripple.enabled = press.enabled
+    ripple.update(view, f.world, terrain.recipe, f.dt)
+    water.update(view, f.world, f.dt)
+    drown(water.submerged)
     followShadow()
     soundscape.update(f)
 

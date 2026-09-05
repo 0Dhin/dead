@@ -77,6 +77,7 @@ export const driveWallrunActive = (
     st.wallrunCd = WALLRUN_COOLDOWN
     st.wallrunCdN = wr.n
     st.coyote = COYOTE_TICKS // running off a wall's end still deserves a jump
+    st.fell = true // …but it is a fall from its first tick unless the kick below says otherwise
   }
   if (n && pressed(Buttons.JUMP)) {
     // Kick off: away + up + carried tangent speed, steered toward the
@@ -99,6 +100,10 @@ export const driveWallrunActive = (
       }
     }
     leave()
+    // A kick off a wall IS a leap (ADR 0109): without this the rig drew the
+    // jump's ascent for the coyote window and then the FALL's dive — legs
+    // snapping into a plunge a few ticks after a push-off.
+    st.leapt = true
     body.setVelocity([kx, WALLRUN_KICK_UP, kz])
     ctx.setAnim(AnimState.NORMAL, 0, inp.pitch)
     return true
@@ -193,8 +198,12 @@ export const driveWallrunEngage = (ctx: Ctx, st: PlayerState, body: BodyCap, inp
           st.wallrunCd > 0 && st.wallrunCdN &&
           n[0] * st.wallrunCdN[0] + n[2] * st.wallrunCdN[2] > WALLRUN_SAME_COS
         ) continue
-        st.wallrun = { n, side, t: 0, speed: Math.min(along, SPRINT_SPEED + 1) }
+        st.wallrun = { n, side, t: 0, speed: Math.min(along, SPRINT_SPEED + 1), up: false }
         st.held = null // the hands are running the wall now, not carrying
+        // The leap that got here is spent (ADR 0109): what leaves this wall
+        // is a kick (a leap again, set there) or a droop (a FALL, with the
+        // dive's legs and the peel's arms) — never the jump's own descent.
+        st.leapt = false
         // …and the gun goes to its holster/sling. The wall-facing yaw is the
         // pose the pawn is about to take, so the stow pin lands where the body
         // will be rather than where it was.

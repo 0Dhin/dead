@@ -1003,6 +1003,15 @@ before; the ground is `content/world/terrain.ts`, a recipe, and the
 - **Stamps ride the gizmo.** Select one in the list (it outlines on the
   ground it makes, its skirt a tier fainter) and drag; the numbers in the
   panel are the same edit typed. `X` removes it, `ctrl+Z` puts it back.
+- **A pool is a stamp too** ([ADR 0105](decisions/0105-the-water-is-a-level-not-a-mesh.md)).
+  `+ pool` digs a basin at the view centre a body-height under the ground
+  and fills it; `h` is the surface, `depth` the bowl, `wobble` how far the
+  shore wanders from the circle (the outline traces the warped edge, not the
+  disc — bisection on the same distance field the ground is dug from). The
+  inspector lists
+  each pool's SPILL — its surface over the ground past its skirt — and warns
+  above zero, which is the one number the water test refuses. The surface
+  draws in the world look; the neutral room draws the ground only.
 
 Under `?look=studio` the room draws its own terrain view (no grass) so the
 map is not floating over the catch net. `studio.terrain.change(recipe)` is

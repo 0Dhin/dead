@@ -25,7 +25,10 @@
  */
 export type { MoveModule, MoveFrame } from './render/rig/moves'
 export { Suppress, Keep, moveFrame, NO_MOVES } from './render/rig/moves'
-export { HANG_MOVE, STOCK_MOVES, VAULT_MOVE, WALLRUN_MOVE } from './render/rig/stock-moves'
+export { FLY_MOVE, HANG_MOVE, STOCK_MOVES, SWIM_MOVE, VAULT_MOVE, WALLCLIMB_MOVE, WALLRUN_MOVE } from './render/rig/stock-moves'
+// The flight pitch's own bands (ADR 0106): content's flight clips band on the
+// same speeds the rig pitches the skeleton on, so the pose and the lean agree.
+export { FLY_ARMED, FLY_PITCH_MAX, FLY_PITCH_SPEED, FLY_PITCH_STILL, FLY_ROLL_MAX } from './render/rig/states/fly'
 export type { PoseCtx } from './render/rig/ctx'
 export type { RigInst } from './render/rig/types'
 export type { Euler3, PoseTable } from './render/rig/tuning'
@@ -46,11 +49,13 @@ export { applyPose } from './render/rig/tuning'
  * have to agree about how long a vault takes, and a shared number gets exactly
  * one definition. The rest are the DRIVER's, borrowed: a move that plants a
  * hand on a wall wants the driver's own idea of what counts as a wall
- * (`TOUCH_WALL_NY`) and of an open palm (`HAND_OPEN`), and one that hands the
+ * (`TOUCH_WALL_NY`) and of an open palm (`HAND_OPEN`), one that hands the
  * run a landing wants the absorb clock the run is already reading
- * (`LAND_COMPRESS`/`LAND_RECOVER`).
+ * (`LAND_COMPRESS`/`LAND_RECOVER`), and one that places a FOOT (the mantle,
+ * ADR 0112) wants the foot IK's own ankle height and midline
+ * (`ANKLE_H`/`MIDLINE_FOOT`), so its solve lands where the IK's will.
  */
 export {
-  CLIMB_HANG, HAND_OPEN, LAND_COMPRESS, LAND_RECOVER, TOUCH_WALL_NY, VAULT_DUR,
+  ANKLE_H, CLIMB_HANG, CLIMB_IN, HAND_OPEN, LAND_COMPRESS, LAND_RECOVER, MIDLINE_FOOT, TOUCH_WALL_NY, VAULT_DUR,
 } from './render/rig/tuning'
 export { blendAngle, solveTwoBone } from './render/rig/ik'

@@ -315,7 +315,9 @@ export const fireShot = (ctx: Ctx, w: WielderCtx, muzzle: V3, spec: FireSpec): S
   // wielder — the eye ray starts inside its capsule.
   // `phantoms: true` — a far walker leaves the broadphase (ADR 0047), and a
   // shot is exactly the ray that must still connect at any range.
-  const rayOpts = { excludeSensors: true, exclude: w.wielder, phantoms: true }
+  // `liquids`: a shot stops at the water's surface (the splash is there, and
+  // so is the crosshair), where every other sensor is passed through.
+  const rayOpts = { excludeSensors: true, exclude: w.wielder, phantoms: true, liquids: true }
   const aimHit = ctx.raycast(w.eye, w.fwd, spec.range, rayOpts)
   const target = aimHit ? aimHit.point : vAdd(w.eye, vScale(w.fwd, spec.range))
   const toTarget = vSub(target, muzzle)

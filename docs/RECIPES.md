@@ -48,6 +48,15 @@ box, each with a skirt). Every replica generates the same floats from it.
    `site/test/terrain.test.ts` pins. Then `npm run check` for the stamp.
 4. A NEW LEVEL is a new `seed` with the same plaza stamp. Everything built on
    the plaza was written against y = 0, and the stamp guarantees it.
+5. WATER is a `pool` stamp ([ADR 0105](decisions/0105-the-water-is-a-level-not-a-mesh.md)):
+   `+ pool` in the Terrain section digs a basin at the view centre and fills
+   it to `h`; `depth` is how far the bowl goes under the surface. Everything
+   else — the volume the sim floats you in, the surface, the reeds, the wet
+   bank, the deep middle the horde routes round — follows from the line. The
+   inspector's `pool N spill` must stay at or under zero: water standing
+   above the ground past the skirt is water the sim believes in and nothing
+   draws, and `site/test/water.test.ts` refuses it. Re-stamp as for any
+   ground change.
 5. The scatter (`content/world/scatter.ts`) follows the ground: trees and
    rocks re-place themselves off the plaza and off the steep. Its recipe is
    edited by hand today.

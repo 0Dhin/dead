@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { DT, LocalSequencer, SimWorld, type SpawnSubmitter } from '@schizo/engine'
+import { DT, LocalSequencer, SimWorld, geomHalfExtents, type SpawnSubmitter } from '@schizo/engine'
 import { AvatarSync, ModelSync, PrimPools, RigRenderer } from '@schizo/client'
 import { PhysDebug } from '../../../packages/client/src/render/phys-debug'
 import { studioPack } from '../shared/scene'
@@ -354,6 +354,7 @@ export function boundsOfEntity(world: SimWorld, entity: number | undefined): THR
       case 'cylinder':
       case 'cone': half.set(g.r, g.hh, g.r); break
       case 'capsule': half.set(g.r, g.hh + g.r, g.r); break
+      case 'profile': { const he = geomHalfExtents(g); half.set(he[0], he[1], he[2]); break }
       case 'heightfield': half.set(g.sx / 2, (g.maxY - g.minY) / 2, g.sz / 2); break
     }
     centre.set(rec.currPos[0], rec.currPos[1], rec.currPos[2])

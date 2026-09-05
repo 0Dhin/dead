@@ -26,7 +26,7 @@ import { PAWN_FILTER, PAWN_GROUP, dollJoints, dollParts } from './muscle'
 import { dollCrash, dollStagger, driveDoll } from './doll'
 import { DOLL_GROUP, DOLL_STAGGER_FILTER } from './muscle'
 import { ANIM_LIGHT, PLAYER_SLOTS, resetForSeat, state, type PlayerState } from './state'
-import { driveHang, driveLedgeCatch, driveMantle, driveVaultEngage, driveWallrunActive, driveWallrunEngage } from './moves'
+import { driveHang, driveLedgeCatch, driveMantle, driveVaultEngage, driveWallclimbActive, driveWallclimbEngage, driveWallrunActive, driveWallrunEngage } from './moves'
 import { runGrab, runInteract, runSlots, runWield } from './abilities'
 
 /**
@@ -336,6 +336,17 @@ export function pawnEntity(
         GROUND_BLEND,
         GROUND_RAY,
         GROUNDED_DIST,
+        SWIM_BLEND,
+        SWIM_DEPTH,
+        SWIM_HOP,
+        SWIM_LIFT,
+        SWIM_RISE_MAX,
+        SWIM_SETTLE,
+        SWIM_SINK,
+        SWIM_SPEED,
+        SWIM_SPRINT_SPEED,
+        WADE_JUMP_CUT,
+        WADE_SLOW,
         JUMP_BUFFER_TICKS,
         JUMP_VELOCITY,
         RAGDOLL_DV,
@@ -637,6 +648,9 @@ export function pawnEntity(
       const v = body.velocity()
       let crouched = false
       let stepping = false // auto step-up this tick → the rig stays grounded (no jump pose)
+      // Dry until the walk branch reads the water; a flier is over it, not in it.
+      st.wade = 0
+      st.swimming = false
 
       if (st.flying) {
         // Flying stands you up: clear the crouch intent and unfold the capsule.
@@ -706,6 +720,66 @@ export function pawnEntity(
         const hit = ctx.raycast(body.position(), [0, -1, 0], GROUND_RAY, { excludeSensors: true })
         const grounded = hit !== null && hit.distance <= GROUNDED_DIST
         st.coyote = grounded ? COYOTE_TICKS : Math.max(0, st.coyote - 1)
+
+        // --- THE WATER (ADR 0105): how deep the feet stand, and whether the
+        // bottom is gone. Read off the engine's liquid volumes every tick —
+        // the capsule integrates its own gravity (`gravityScale: 0`), so it
+        // integrates its own water too; the step floats only what the solver
+        // owns. Feet are measured off the FOLDED capsule, so a crouch that
+        // walked into a pool does not read as a dive.
+        const p0 = body.position()
+        const waterTop = ctx.waterAt(p0[0], p0[2])
+        const wade = waterTop - (p0[1] - (CAPSULE_HALF - (CAPSULE_HEIGHT - CROUCH_HEIGHT) * 0.5 * st.crouchAmt))
+        st.wade = wade > 0 ? wade : 0
+        st.swimming = st.wade >= SWIM_DEPTH && st.mantle === null && st.wallrun === null
+        if (st.swimming) {
+          /**
+           * SWIMMING. The body is held at the surface by a spring on its
+           * CENTRE — a velocity toward `waterTop − SWIM_SINK`, capped at
+           * `SWIM_RISE_MAX` so a plunge surfaces over a beat rather than
+           * popping, blended in at `SWIM_SETTLE` so the bob dies out. Sideways
+           * it is driven at swim pace with a slow blend, because water is
+           * thick. Crouch means nothing here and the fold is undone; JUMP is a
+           * hop — enough to get a hand on a low bank — and while a hop is
+           * still rising the spring stands back and lets it fly.
+           *
+           * Its own branch, like the traversal moves: no wield, no interact,
+           * no vault out of the middle of a lake. The facing and the anim are
+           * set here for the same reason those moves set theirs.
+           */
+          st.crouching = false
+          if (st.crouchAmt > 0) {
+            st.crouchAmt = 0
+            body.setCapsuleHeight(CAPSULE_HEIGHT)
+          }
+          st.coyote = COYOTE_TICKS
+          st.rideVel = [0, 0, 0]
+          st.jumpBuffer = 0
+          st.jumpWind = 0
+          let vy: number
+          if (pressed(Buttons.JUMP)) {
+            vy = SWIM_HOP
+            st.leapt = true
+          } else if (st.leapt && v[1] > 0.3) {
+            vy = v[1] - GRAVITY * DT
+          } else {
+            st.leapt = false
+            const want = Math.max(-SWIM_RISE_MAX, Math.min(SWIM_RISE_MAX, (waterTop - SWIM_SINK - p0[1]) * SWIM_LIFT))
+            vy = v[1] + (want - v[1]) * SWIM_SETTLE
+          }
+          const pace = (inp.buttons & Buttons.BOOST ? SWIM_SPRINT_SPEED : SWIM_SPEED) * (inp.move[2] > 0 ? BACKPEDAL_SCALE : 1)
+          const swimDir = vClampLen(qRotate(yawQ, [inp.move[0], 0, inp.move[2]]), 1)
+          const sep = crowdSep(ctx, p0, CROWD_RADIUS, CROWD_PUSH)
+          body.setVelocity([
+            v[0] + (swimDir[0] * pace - v[0]) * SWIM_BLEND + sep[0],
+            vy,
+            v[2] + (swimDir[2] * pace - v[2]) * SWIM_BLEND + sep[1],
+          ])
+          body.setRotation(yawQ)
+          ctx.setAnim(AnimState.SWIM, st.light ? ANIM_LIGHT : 0, inp.pitch)
+          epilogue()
+          return
+        }
         // The tank refills with your feet on something, and only there —
         // touching down IS the recharge, so a flight has a rhythm (climb,
         // cross, land, wait) instead of being a resource you watch a bar for.
@@ -732,7 +806,11 @@ export function pawnEntity(
         // landing, timeout, or steering away all release. Space kicks off, Ctrl
         // drops. When it LEAVES it falls through to normal movement mid-air.
         if (st.wallrunCd > 0 && --st.wallrunCd === 0) st.wallrunCdN = null
-        if (driveWallrunActive(ctx, st, body, inp, pressed, yawQ, v, grounded)) {
+        if (
+          st.wallrun?.up === true
+            ? driveWallclimbActive(ctx, st, body, inp, pressed, yawQ, v, grounded)
+            : driveWallrunActive(ctx, st, body, inp, pressed, yawQ, v, grounded)
+        ) {
           epilogue()
           return
         }
@@ -769,6 +847,9 @@ export function pawnEntity(
         // later in this one (see PlayerState.aimingPrev).
         if (st.aimingPrev) speed *= AIM_SPEED_MULT
         if (staggered) speed *= STAGGER_SPEED_MULT
+        // Wading (ADR 0105): the deeper the feet, the slower — to `WADE_SLOW`
+        // gone by the depth a swim takes over at.
+        if (st.wade > 0) speed *= 1 - WADE_SLOW * Math.min(1, st.wade / SWIM_DEPTH)
         const wishDir = vClampLen(qRotate(yawQ, [inp.move[0], 0, inp.move[2]]), 1)
         const wish = vScale(wishDir, speed)
 
@@ -817,7 +898,10 @@ export function pawnEntity(
         // something pushes off again (ADR 0078). Cleared on the ground rather
         // than at the apex, because the whole DOWN half of a jump is still a
         // jump — it is the arc you chose, and it keeps the stride split.
-        if (grounded) st.leapt = false
+        if (grounded) {
+          st.leapt = false
+          st.fell = false
+        }
         /**
          * THE WIND-UP (ADR 0083): a jump is press → gather → liftoff, not
          * press → liftoff. The press COMMITS the jump and starts the count;
@@ -833,7 +917,9 @@ export function pawnEntity(
          * platform's lift is the platform's lift at the moment that matters.
          */
         const liftoff = (): void => {
-          vy = JUMP_VELOCITY + st.rideVel[1]
+          // Shorter from the shallows (ADR 0105): the same curve the walk
+          // slows on. Nobody springs out of thigh-deep water.
+          vy = JUMP_VELOCITY * (1 - WADE_JUMP_CUT * Math.min(1, st.wade / SWIM_DEPTH)) + st.rideVel[1]
           jumped = true
           st.leapt = true
           st.coyote = 0
@@ -915,6 +1001,13 @@ export function pawnEntity(
           epilogue()
           return
         }
+        // --- Wall-climb engage (ADR 0109): the same jump, HEAD-ON into a tall
+        // face, runs straight up it. After the run's own engage, whose gate
+        // (0.55 along) and this one's (0.8 into) never both hold.
+        if (!grounded && !st.wallrun && st.regrab === 0 && !staggered && driveWallclimbEngage(ctx, st, body, inp)) {
+          epilogue()
+          return
+        }
 
         // --- Ledge catch: airborne, falling (or just past apex), a static wall
         // face ahead whose TOP sits in the overhead window — auto-grab.
@@ -967,7 +1060,9 @@ export function pawnEntity(
         // and coyote is the ground truth all three already run on.
         st.flying ? AnimState.FLY
         : st.jumpWind > 0 ? AnimState.WIND
-        : !st.leapt && st.coyote === 0 ? AnimState.FALL
+        // …or off a wall without a push-off (`fell`, ADR 0109): a droop or a
+        // peel is a fall from its first tick, coyote window or not.
+        : !st.leapt && (st.coyote === 0 || st.fell) ? AnimState.FALL
         : AnimState.NORMAL,
         // A winding jump borrows the CROUCH flag for its gather: the rig's
         // crouch fold is the machinery that sinks the hips with the feet

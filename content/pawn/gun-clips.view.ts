@@ -133,6 +133,35 @@ const HEAD_AUTHORITY = 0.7
  * thing that can tell us the swap has ENDED, since the clock keeps running
  * either way.
  */
+/**
+ * THE DRAW, and the stow (ADR 0113). The weapon sweeps from where it lay to
+ * the carry over a few ticks (`DRAW_TICKS`) and the arm follows it; the body
+ * did nothing. A person drawing turns a little toward the holster and looks
+ * at what they are picking up, then squares away. The rig's own `wield` ease
+ * is the clock: it climbs 0 → 1 over ~0.3 s on the draw and falls back on the
+ * stow, and `sin(π·wield)` is a beat at exactly those two moments and zero
+ * everywhere else — no state, nothing to reset. Radians at the peak. The
+ * holster is on the right hip, so the turn and the glance are to the right
+ * and down (−y turns right, −x on the head tips it down).
+ */
+const DRAW_TURN = 0.14
+const DRAW_GLANCE_DOWN = 0.28
+const DRAW_GLANCE_SIDE = 0.24
+const DRAW_LEAN = 0.05
+
+export function applyDrawBeat(t: Angles, c: PoseClipCtx): void {
+  if (c.wield <= 0.001 || c.wield >= 0.999) return
+  const b = Math.sin(Math.PI * c.wield)
+  const add = (bone: string, x: number, y = 0): void => {
+    const e = t[bone] ?? (t[bone] = {})
+    if (x !== 0) e.x = (e.x ?? 0) + x
+    if (y !== 0) e.y = (e.y ?? 0) + y
+  }
+  add('belly', -DRAW_LEAN * b, -DRAW_TURN * 0.4 * b)
+  add('chest', -DRAW_LEAN * 0.5 * b, -DRAW_TURN * 0.6 * b)
+  add('head', -DRAW_GLANCE_DOWN * b, -DRAW_GLANCE_SIDE * b)
+}
+
 export function applyReloadClip(t: Angles, c: PoseClipCtx): void {
   const w = c.reload
   if (w <= 0.01) return

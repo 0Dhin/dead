@@ -172,6 +172,10 @@ export async function buildStage(
     seq = new LocalSequencer()
     seq.spawn('ground', [0, 0, 0], qIdent(), 0)
     const propIds = (scenario.props ?? []).map((p) => {
+      // A prop the pack does not know is skipped, not fatal: the golden
+      // harness runs the frozen pack, which carries no jetpack, through the
+      // same flight scenarios the studio stages with one.
+      if (!pack.registry.has(p.def)) return -1
       // Left UNDEFINED when a prop asks for neither, rather than passed as an
       // empty object: `{}` and absent are not the same argument to a def's
       // params, and every existing scenario spawns through this line.
@@ -191,7 +195,7 @@ export async function buildStage(
     world.step(seq.drain())
     // Freeze AFTER the spawns exist — walls and obstacles must not be shoved.
     ;(scenario.props ?? []).forEach((p, i) => {
-      if (p.freeze) seq.submit({ t: 'freeze', id: propIds[i], on: true })
+      if (p.freeze && propIds[i]! >= 0) seq.submit({ t: 'freeze', id: propIds[i]!, on: true })
     })
     // seatIn: boot the pawn straight into a named seat (same op triple the
     // mirror's E-flow would emit — deterministic, so backward scrub replays it).
@@ -200,6 +204,15 @@ export async function buildStage(
       const sd = world.entities.get(target)?.def.seats?.[scenario.seatIn.seat]
       if (sd) {
         for (const op of seatEnterOps({ pawnId, targetId: target, seat: scenario.seatIn.seat, client: CLIENT, drives: sd.drives === true })) seq.submit(op)
+      }
+    }
+    // wearing: boot the pawn with props[prop] in a gear slot — the same op
+    // the mirror's E-flow would emit, deterministic, so a backward scrub
+    // replays it. The flight scenarios wear their jetpack this way.
+    if (scenario.wearing) {
+      const item = propIds[scenario.wearing.prop]!
+      if (item >= 0 && world.validGear(pawnId, scenario.wearing.slot, item)) {
+        for (const op of gearOps({ wearerId: pawnId, slot: scenario.wearing.slot, item })) seq.submit(op)
       }
     }
     world.step(seq.drain())

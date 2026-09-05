@@ -21,6 +21,10 @@ export class Registry {
     this.runtime.set(name, data)
   }
 
+  has(name: string): boolean {
+    return this.defs.has(name)
+  }
+
   get(name: string): EntityDef {
     const def = this.defs.get(name)
     if (!def) throw new Error(`unknown entity def: ${name}`)
