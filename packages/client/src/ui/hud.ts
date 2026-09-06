@@ -28,6 +28,18 @@ export function writeSetting(key: string, value: string): void {
   }
 }
 
+/** Forget a pick, so the next read falls through to the caller's fallback —
+ *  which since ADR 0116 is the detected default. The way back from a choice
+ *  (`?gfx=auto`, *Restore default settings*), and deliberately not a write of
+ *  the detected value: that would freeze a guess as if it were a decision. */
+export function clearSetting(key: string): void {
+  try {
+    localStorage.removeItem(`schizo.setting.${key}`)
+  } catch {
+    /* nothing was persisted anyway */
+  }
+}
+
 /**
  * A remembered pick, read back as an index into `count` options, or
  * `fallback` when there is nothing valid remembered.
@@ -83,10 +95,26 @@ export interface HudStats {
    *  from `rigMs` because they are two different backends drawing the same
    *  bodies, and "avatars off gains 90 fps" has to be attributable to one. */
   avatarMs: number
+  /** The render submit — three's per-object CPU, measured around `view.render()`.
+   *  The row that was missing when an 18 ms frame showed 6 ms of CPU. */
+  renderMs: number
   /** The load governor's shed level (render/governor.ts) — 0 full quality.
    *  On the panel because a degraded reading taken without knowing it was
    *  degraded is the exact honesty failure this panel exists to prevent. */
   shed: number
+  /** The resolution governor's factor, 0.5…1 (ADR 0117). On the panel for the
+   *  reason `shed` is: a `gpuMs` taken at 0.7× measures what the frame was
+   *  ALLOWED to cost, and a sweep that did not notice would conclude the
+   *  machine got faster. */
+  dynamicScale: number
+  /** What machine this is (ADR 0116): class, GPU tier, adapter name. A
+   *  mis-classified device has no other symptom than an unexpected preset,
+   *  and a bug report has to be able to carry this line. */
+  device: string
+  /** The drawing buffer in device pixels — the other half of a `gpuMs` now
+   *  that a tier is a pixel budget and two machines on one preset may draw
+   *  different amounts. */
+  buffer: string
   /**
    * Sim ticks stepped during the last frame — the number that turns a slow
    * frame into a spiral.
@@ -436,6 +464,10 @@ export class DomHud {
   private toggle(): void {
     this.open = !this.open
     this.sidebar.classList.toggle('open', this.open)
+    // Re-read the rows on the way in: the menu writes the same keys and
+    // *Restore default settings* clears them, and a highlight that disagrees
+    // with the running world is what one shared key exists to prevent.
+    if (this.open) this.syncSettings()
   }
 
   /**
@@ -448,8 +480,11 @@ export class DomHud {
    * profile throws on access, and losing a graphics preference is not worth
    * taking the HUD down for.
    */
+  private readonly setPolls: (() => void)[] = []
+
   setSettings(specs: SettingSpec[]): void {
     this.setSlot.replaceChildren()
+    this.setPolls.length = 0
     for (const spec of specs) {
       let index = readSettingIndex(spec.key, spec.options.length, spec.initial)
 
@@ -477,7 +512,23 @@ export class DomHud {
       wrap.append(lbl, row)
       this.setSlot.appendChild(wrap)
       spec.onSelect(index, spec.options[index] ?? '')
+      // The highlight follows the KEY, not only this widget's clicks —
+      // `index` is captured, so a change made elsewhere left the sidebar
+      // showing `high` over a world running `medium`. Polled on open, like
+      // every other setting reader: a localStorage key has no change event.
+      this.setPolls.push(() => {
+        const now = readSettingIndex(spec.key, spec.options.length, spec.initial)
+        if (now === index) return
+        index = now
+        for (const [j, other] of buttons.entries()) other.classList.toggle('on', j === index)
+      })
     }
+  }
+
+  /** Re-read every row from storage. On open, and public for a world that
+   *  writes keys behind this panel's back. */
+  syncSettings(): void {
+    for (const poll of this.setPolls) poll()
   }
 
   private buildCross(): void {

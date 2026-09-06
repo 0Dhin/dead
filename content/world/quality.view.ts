@@ -37,6 +37,11 @@
  * either change.
  */
 
+// Type-only, and load-bearing: this module is swept headlessly and must pull
+// in no `three`. A type import erases, so the auto-default table can speak
+// the framework's `DeviceProfile` without its runtime.
+import type { DeviceClass, DeviceProfile } from '@schizo/client'
+
 /**
  * THE RESOLUTION LADDER — a multiplier on whatever the preset already caps the
  * device pixel ratio at, and deliberately NOT a rung on the preset ladder.
@@ -73,18 +78,13 @@ export const RESOLUTION_LABELS = ['100%', '85%', '75%', '65%', '50%'] as const
 export const RESOLUTION_SCALES = [1, 0.85, 0.75, 0.65, 0.5] as const
 
 /**
- * 100%, and it has to be.
- *
- * Every tier states its own resolution intent — MEDIUM is documented as "native
- * resolution", HIGH caps the ratio at 2 — and a default below 100% would make
- * all of those statements false and mean the shipped look is not the one
- * anybody tuned. The row exists to be REACHED for, not to be arrived at.
- *
- * What to reach for: on a 2× panel MEDIUM already caps at 1.5 rather than 2, so
- * it is ~44% fewer pixels than HIGH before this row is touched at all. From
- * there, **MEDIUM + 75%** lands just above native (1.125×) and is the sweet
- * spot for a MacBook Air; **HIGH + 50%** keeps the whole effect stack at
- * exactly native pixels.
+ * 100%, as the SHIPPED default: every tier states its own resolution intent
+ * and a default below it would make those false. The row exists to be reached
+ * for — and since the pixel budget (`maxPixels`) there is less to reach for,
+ * because the case it rescued (a HiDPI laptop drawing five megapixels of post
+ * at the default tier) is handled by the tier itself. `autoDefaults` may still
+ * boot a strong HiDPI laptop at 85%; that is a detected fallback, never
+ * written, and this constant remains what a machine with no profile gets.
  */
 export const RESOLUTION_DEFAULT_INDEX = 0
 
@@ -96,20 +96,35 @@ export const RESOLUTION_KEY = 'gfx.resolution'
 export const RESOLUTION_PARAM = 'res'
 
 /**
- * The drawing-buffer scale a preset and a resolution pick imply together.
+ * The drawing-buffer scale a preset, a resolution pick, a panel and the
+ * governor imply together (ADR 0116).
  *
- * The device's own ratio is the ceiling on the TIER's cap — asking a 1× panel
- * for 2 buys nothing but memory — and the row's scale is applied AFTER that, so
- * it means the same thing on every display: a fraction of what this preset
- * would otherwise have used. On a 1× desktop 75% renders below native and looks
- * it; on a 2× laptop it lands at 1.5 and looks fine. Both are what was asked
- * for.
- *
- * Floored at 0.25 against a future option (or a bad `?res=`) asking for a
- * buffer with no pixels in it.
+ * WHY A PIXEL BUDGET AS WELL AS A RATIO CAP: a ratio is a statement about a
+ * CSS pixel and cost is a statement about fragments, and the two come apart
+ * violently — `pixelRatio: 2` bought HIGH nothing on a 1× desktop while a 5K
+ * iMac drew 14.7 megapixels of it, and `pixelRatio: 1` starved an iPhone at
+ * LOW to a third of a megapixel. So a tier states both: `maxPixels` is what
+ * it COSTS, the same everywhere, and `pixelRatio` is what a CSS pixel may
+ * become — a legibility bound, since the UI shares this buffer. The row and
+ * the governor scale AFTER both, so each still means "a fraction of what this
+ * preset would have used". Floored at 0.25: a buffer with no pixels is not a
+ * cheap frame, it is a crash.
  */
-export function bufferScale(tierPixelRatio: number, devicePixelRatio: number, resolution: number): number {
-  return Math.max(0.25, Math.min(devicePixelRatio, tierPixelRatio) * resolution)
+export function bufferScale(
+  q: Pick<Quality, 'pixelRatio' | 'maxPixels'>,
+  devicePixelRatio: number,
+  cssWidth: number,
+  cssHeight: number,
+  resolution: number,
+  dynamic = 1,
+): number {
+  // NaN is the case the floor does not catch (`Math.max(0.25, NaN)` is NaN),
+  // and every argument here comes from a browser API or a stored string.
+  const finite = (v: number, fallback: number): number => (Number.isFinite(v) && v > 0 ? v : fallback)
+  const cssPixels = Math.max(1, finite(cssWidth, 1) * finite(cssHeight, 1))
+  const budgetRatio = Math.sqrt((finite(q.maxPixels, 1) * 1e6) / cssPixels)
+  const capped = Math.min(finite(devicePixelRatio, 1), finite(q.pixelRatio, 1), budgetRatio)
+  return Math.max(0.25, capped * finite(resolution, 1) * finite(dynamic, 1))
 }
 
 /**
@@ -181,9 +196,16 @@ export type QualityName = (typeof QUALITY_NAMES)[number]
 export type Aberration = 'off' | 'damage' | 'always'
 
 export interface Quality {
-  /** Cap on `devicePixelRatio`. The single biggest lever on a laptop panel
-   *  pretending to be a 4K display. */
+  /** Cap on `devicePixelRatio` — a LEGIBILITY bound (the UI shares this
+   *  buffer), not the cost one. `bufferScale` takes the smaller of this and
+   *  {@link maxPixels}. */
   pixelRatio: number
+  /** What this tier COSTS, in megapixels of drawing buffer, on every panel —
+   *  the scene pass, every post stage and the UI composite run at this size
+   *  or a fixed fraction of it. Sized so the commonest desktop cases are
+   *  unchanged from the ratio-cap era and only the cases it handled badly
+   *  move (ADR 0116 has the table). */
+  maxPixels: number
   /** Scene-pass resolution scale. Below 1 the pass renders small and the
    *  composite stretches it back — bilinear on its own, FSR1 when
    *  `upscale`. */
@@ -309,7 +331,12 @@ export interface Quality {
  * problem is not the post stack.
  */
 const OFF: Quality = {
-  pixelRatio: 1,
+  // 1.5 rather than 1, and cheaper than the old cap everywhere it matters
+  // because the budget binds: 1.0 MP on a 1080p desktop (half the old), 0.75
+  // on a phone (twice the old). A ratio cap starved the HiDPI machines most
+  // likely to need the escape hatch and let a big desktop panel spend freely.
+  pixelRatio: 1.5,
+  maxPixels: 1.0,
   renderScale: 0.7,
   upscale: false,
   msaa: 0,
@@ -333,20 +360,46 @@ const OFF: Quality = {
 }
 
 /**
- * LOW keeps the two things that are load-bearing for READING the world at
- * night — the mist and the edge falloff that carries damage — and drops
- * everything that is only tone. Shadows come back at a quarter of the fill:
- * the moon is a 0.5-intensity key, so 1024 over the ±45 m box is ~8.8 cm per
- * texel, coarse enough to see if you look for it and invisible under a light
- * this dim.
+ * LOW IS THE TIER A PHONE BOOTS INTO (ADR 0116), and until 2026-09-06 it was
+ * a desktop escape hatch with the shadows switched back on: it inherited
+ * `pixelRatio: 1`, `grass: 0` and `water: 0` from OFF, so an iPhone drew a
+ * third of a megapixel with no meadow and no water shading. It ran fast and
+ * did not look like the game, which is the one thing a low preset must not do.
+ *
+ * It keeps OFF's statement about the expensive stack — no bloom, AO,
+ * volumetrics, DoF or froxels — at a phone's real pixel count, with the cheap
+ * half of the look back: grade, local contrast and grain (inline nodes in the
+ * one full-screen pass `vignette` already pays for), the near meadow
+ * (`grass: 0.35` — rings below it are not built at all), the cheap water
+ * (one ripple layer, no viewport copy), and the damage fringe. Still off:
+ * dust and MSAA. Shadows stay 1024: under a 0.5-intensity moon, ~8.8 cm per
+ * texel over the ±45 m box is invisible.
+ *
+ * OPEN: whether `renderScale: 0.85` + FSR1 still pays on a phone, where the
+ * reconstruction is a bigger share of a smaller frame. Kept because it is the
+ * cheaper guess; the A/B is one line.
  */
 const LOW: Quality = {
   ...OFF,
+  pixelRatio: 2,
+  // 1.7 MP, argued down from 2.4. The ratio must be 2 or a DPR-3 phone is
+  // starved again, but 2 on a HiDPI laptop is a large rise over the old 1 —
+  // and LOW is what you reach for when already losing. 1.7 keeps the phone
+  // win exactly (the RATIO binds there, at 1.34 MP), halves the laptop rise
+  // to +31%, and makes a 1080p desktop cheaper at LOW than it was (2.07 →
+  // 1.70). OFF is the escape hatch for a machine that still cannot cope.
+  maxPixels: 1.7,
   renderScale: 0.85,
   upscale: true,
   shadowMap: 1024,
   mist: true,
   vignette: true,
+  grade: true,
+  localContrast: true,
+  grain: true,
+  aberration: 'damage',
+  grass: 0.35,
+  water: 0.5,
 }
 
 /**
@@ -372,7 +425,16 @@ const LOW: Quality = {
  */
 const MEDIUM: Quality = {
   ...LOW,
-  pixelRatio: 1.5,
+  pixelRatio: 2,
+  // 4.2 MP, chosen so 1080p and 1440p still render native, exactly as before,
+  // while a 4K or 5K panel stops drawing 8.3 MP of the full stack at the
+  // DEFAULT tier. THE ONE CASE THAT COSTS MORE: a HiDPI laptop at 100% draws
+  // 26–44% more than it did (a MacBook Air 2.92 → 4.20 MP). Unavoidable — a
+  // ratio cap and a cost cap cannot both be reproduced — and the alternative
+  // was softening every 1440p desktop by 21% forever. Two things cover it:
+  // `autoDefaults` boots such a laptop at 85% (3.03 MP, within 4% of before),
+  // and the resolution governor repairs a chosen 100% the machine cannot hold.
+  maxPixels: 4.2,
   renderScale: 1,
   upscale: false,
   msaa: 4,
@@ -432,6 +494,10 @@ const MEDIUM: Quality = {
 const HIGH: Quality = {
   ...MEDIUM,
   pixelRatio: 2,
+  // 9.0 MP — above 4K, so the panel this tier was written for renders native
+  // and the budget only binds on a 5K or 6K display at 2×, which used to ask
+  // for 14.7 megapixels of depth of field and full-resolution AO.
+  maxPixels: 9.0,
   // Damage-only, like MEDIUM — see the note above.
   aberration: 'damage',
   dust: 1.5,
@@ -563,4 +629,111 @@ export function isQualityName(name: string): name is QualityName {
  *  localStorage value, and neither is trustworthy. */
 export function resolveQuality(name: string | null | undefined): Quality {
   return QUALITY[name != null && isQualityName(name) ? name : QUALITY_DEFAULT]
+}
+
+// ── WHAT A MACHINE THAT HAS NEVER CHOSEN GETS ────────────────────────────
+
+/**
+ * The picks a device gets when it has never chosen (ADR 0116). Every boot
+ * reader hands one to `readSettingIndex` as its FALLBACK, so URL beats stored
+ * beats this beats shipped, and detection persists nothing: a player's choice
+ * outranks any future classifier, and a better classifier reaches every
+ * unset machine with no migration. Writing the key would make a guess
+ * indistinguishable from a decision. The body budgets are here because the
+ * kit owns the mechanism and the NUMBER is a statement about this world's
+ * look — the split `RigDef.poseClip` makes.
+ */
+export interface AutoDefaults {
+  gfx: QualityName
+  /** Index into {@link RESOLUTION_LABELS}. */
+  resolution: number
+  /** Index into {@link GRASS_LABELS}. */
+  grass: number
+  /** Skinned hero avatars drawn at once — `AVATAR_MAX`'s ceiling. */
+  avatarBudget: number
+  /** Rows in the instanced crowd skin — `CROWD_CAP`'s ceiling. Also the
+   *  height of the per-frame bone-palette texture upload, so it is a
+   *  BANDWIDTH number as much as a body count. */
+  crowdCap: number
+  /** Bodies the solo world seeds when the Gameplay row has never been set.
+   *  The ONE number here the sim reads — which is why it is chosen before the
+   *  world exists and refused in a match, exactly as `?horde` is (ADR 0042).
+   *  It never reaches a `Quality`. */
+  horde: number
+}
+
+/**
+ * The table, as data: down the class, across the GPU tier. Three rules,
+ * pinned by `quality.test.ts`: a phone never boots above MEDIUM (a wrong guess
+ * up is a stuttering first minute, a wrong guess down is one click, and the
+ * governor closes the gap from below); tier 0 always boots OFF (software, or
+ * an unrecognised compat part); and a better GPU never gets a cheaper pick.
+ * Resolution is 100% except on the strong HiDPI laptop and tablet, where 85%
+ * lands MEDIUM within a hair of what the old ratio cap gave a MacBook Air.
+ */
+const AUTO: Record<DeviceClass, readonly AutoDefaults[]> = {
+  // gpu:            0                            1                            2                            3
+  phone: [
+    { gfx: 'off', resolution: 0, grass: 0, avatarBudget: 4, crowdCap: 32, horde: 50 },
+    { gfx: 'low', resolution: 0, grass: 1, avatarBudget: 8, crowdCap: 64, horde: 50 },
+    { gfx: 'low', resolution: 0, grass: 2, avatarBudget: 8, crowdCap: 64, horde: 50 },
+    { gfx: 'low', resolution: 0, grass: 2, avatarBudget: 8, crowdCap: 64, horde: 50 },
+  ],
+  tablet: [
+    { gfx: 'off', resolution: 0, grass: 0, avatarBudget: 8, crowdCap: 64, horde: 50 },
+    { gfx: 'low', resolution: 0, grass: 1, avatarBudget: 12, crowdCap: 128, horde: 100 },
+    { gfx: 'medium', resolution: 1, grass: 2, avatarBudget: 16, crowdCap: 128, horde: 100 },
+    { gfx: 'medium', resolution: 1, grass: 2, avatarBudget: 16, crowdCap: 128, horde: 100 },
+  ],
+  laptop: [
+    { gfx: 'off', resolution: 0, grass: 0, avatarBudget: 8, crowdCap: 128, horde: 100 },
+    { gfx: 'medium', resolution: 1, grass: 1, avatarBudget: 16, crowdCap: 256, horde: 100 },
+    { gfx: 'medium', resolution: 1, grass: 2, avatarBudget: 32, crowdCap: 256, horde: 100 },
+    { gfx: 'high', resolution: 1, grass: 2, avatarBudget: 32, crowdCap: 256, horde: 100 },
+  ],
+  desktop: [
+    { gfx: 'off', resolution: 0, grass: 0, avatarBudget: 8, crowdCap: 128, horde: 100 },
+    { gfx: 'low', resolution: 0, grass: 2, avatarBudget: 16, crowdCap: 256, horde: 100 },
+    { gfx: 'medium', resolution: 0, grass: 2, avatarBudget: 32, crowdCap: 256, horde: 100 },
+    { gfx: 'high', resolution: 0, grass: 2, avatarBudget: 32, crowdCap: 256, horde: 100 },
+  ],
+}
+
+/** What this machine gets, having never chosen. Total over its inputs — an
+ *  unknown class or an out-of-range tier resolves to the desktop/medium row
+ *  rather than throwing, because the callers are a boot path. */
+export function autoDefaults(p: DeviceProfile | null | undefined): AutoDefaults {
+  const rows = AUTO[p?.class ?? 'desktop'] ?? AUTO.desktop
+  return rows[p?.gpu ?? 2] ?? AUTO.desktop[2]!
+}
+
+/**
+ * The ceiling a device puts on a player's own pick — for the case auto
+ * defaults cannot cover: someone on a compat-mode phone picks HIGH, and should
+ * get HIGH's LOOK rather than a lost device. Compat is not a slow mode but a
+ * SMALL one (tighter colour-attachment budgets, fewer storage textures), so
+ * an MSAA-4 half-float MRT does not run slowly there, it fails to allocate.
+ * Only ever caps down, so the ladder stays monotone under it.
+ */
+export function capForDevice(q: Quality, p: DeviceProfile | null | undefined): Quality {
+  if (p == null) return q
+  let out = q
+  const clamp = (patch: Partial<Quality>): void => {
+    out = { ...out, ...patch }
+  }
+  if (p.signals.compat) {
+    // MRT + MSAA + AO is the combination that does not fit; the froxel and
+    // DoF ask for storage and render targets compat need not grant.
+    if (out.ao || out.msaa > 0 || out.froxel > 0 || out.dof) {
+      clamp({ ao: false, msaa: 0, froxel: 0, dof: false })
+    }
+  }
+  const tight = p.class === 'phone' || (p.signals.memoryGB !== null && p.signals.memoryGB <= 4)
+  if (tight) {
+    // A 4096 shadow map is 64 MB of depth and the froxel pair ~30 more —
+    // neither fits beside a drawing buffer and five VRM skins on a phone.
+    if (out.shadowMap > 2048) clamp({ shadowMap: 2048 })
+    if (out.froxel > 0) clamp({ froxel: 0 })
+  }
+  return out
 }

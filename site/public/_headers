@@ -1,0 +1,35 @@
+# Cache-Control for the deployed game. Cloudflare Workers static assets reads
+# this file out of the assets directory (site/dist, per wrangler.jsonc) and
+# never serves it; vite copies it there from site/public because everything in
+# that folder is copied to the build root verbatim.
+#
+# WHY THE SPLIT IS EXACTLY THIS. Vite content-hashes every filename under
+# /assets/ — index-6JnhDXaL.js, ambience-tlDw3qDh.mp3 — so a byte that changes
+# gets a NEW url. A hashed url can therefore be cached forever, and `immutable`
+# says the stronger thing on top of that: do not even revalidate it on a
+# reload, which is the difference between a returning phone paying ~9 MB of
+# ambience again and paying nothing.
+#
+# index.html is the one file with a STABLE name, and it is the file that names
+# every hashed asset. So it is the one thing that must never be served stale:
+# a cached index.html points at last week's chunks, and the deploy that was
+# supposed to ship is invisible until the browser decides otherwise. `no-cache`
+# does not mean "do not store" — it means "store it, but revalidate before
+# using it", which is a 304 and a few bytes, not a re-download.
+#
+# `/` is listed beside `/index.html` because the SPA fallback in wrangler.jsonc
+# answers both, and a rule is matched against the REQUEST path, not the file
+# that ended up serving it.
+#
+# Not here on purpose: no service worker and no offline story (that is a
+# separate decision with its own cache-invalidation problem), and no rule for
+# /match/* or /account/* — those never reach the asset layer.
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/
+  Cache-Control: no-cache
+
+/index.html
+  Cache-Control: no-cache

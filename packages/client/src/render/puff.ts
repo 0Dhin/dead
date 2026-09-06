@@ -218,3 +218,12 @@ export function skidTexture(): THREE.CanvasTexture {
   skidCached = new THREE.CanvasTexture(c)
   return skidCached
 }
+
+/** What an unused or expired decal slot's matrix is: zero scale, far below the
+ *  world. Every instanced ring parks the same way (bullet holes, casings,
+ *  tyre marks), so it is composed once, here, beside the textures they share. */
+export const PARKED = new THREE.Matrix4().compose(
+  new THREE.Vector3(0, -1000, 0),
+  new THREE.Quaternion(),
+  new THREE.Vector3(0, 0, 0),
+)

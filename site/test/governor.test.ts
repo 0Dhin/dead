@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  GOV_COOL_PENALTY,
   GOV_DOWN_FRAMES,
   GOV_MAX_LEVEL,
   GOV_UP_FRAMES,
@@ -69,17 +70,21 @@ describe('the load governor decision', () => {
     expect(g.level, 'clamped at the max').toBe(GOV_MAX_LEVEL)
   })
 
-  it('recovery takes sustained calm, and one hot frame resets it', () => {
+  it('recovery takes sustained calm, and a hot frame costs it a penalty rather than a restart', () => {
     const g = mkGovernor()
     for (let i = 0; i < GOV_UP_FRAMES; i++) governorStep(g, true, false)
     expect(g.level).toBe(1)
     for (let i = 0; i < GOV_DOWN_FRAMES - 1; i++) governorStep(g, false, true)
     expect(g.level, 'one calm frame short holds the shed').toBe(1)
     governorStep(g, true, false) // the press flares again
-    for (let i = 0; i < GOV_DOWN_FRAMES - 1; i++) governorStep(g, false, true)
-    expect(g.level, 'the flare reset the recovery clock').toBe(1)
+    // A restart here would cost another GOV_DOWN_FRAMES of calm, and a machine
+    // that hitches every few seconds would never release — measured as a
+    // desktop stuck at L2 with the frame at a third of its budget. A flare
+    // costs GOV_COOL_PENALTY frames, a half-second, and not one more.
+    for (let i = 0; i < GOV_COOL_PENALTY; i++) governorStep(g, false, true)
+    expect(g.level, 'the flare cost the recovery GOV_COOL_PENALTY frames').toBe(1)
     governorStep(g, false, true)
-    expect(g.level, 'a full calm window releases the level').toBe(0)
+    expect(g.level, 'and not one frame more').toBe(0)
   })
 
   it('a load flickering across the threshold still accumulates', () => {

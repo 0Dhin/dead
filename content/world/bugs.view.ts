@@ -14,14 +14,14 @@ import {
   vec2,
   vec3,
 } from 'three/tsl'
-import type { Node } from 'three/webgpu'
+import type { ComputeNode, Node } from 'three/webgpu'
 import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
-import { driveCells, hash2, makeRing, type Cull, type Ring as LatticeRing, type RingShape } from './lattice.view'
+import { driveCells, hash2, makeRing, windowFor, type Cull, type Ring as LatticeRing, type RingArgs, type RingShape } from './lattice.view'
 import { dryField, landSample, makeHeightSampler, pavedWeight, type TerrainView } from './terrain.view'
 import { pressAt, type PressField } from './press.view'
 import { bodyIdOf, type SimWorld } from '@schizo/engine'
-import type { Quality } from './quality.view'
+import { GRASS_TIERS, type Quality } from './quality.view'
 import { asFloat, asVec3, asVec4 } from './tsl.view'
 
 /**
@@ -312,6 +312,12 @@ export interface BugRing extends RingShape {
   /** Share at quality 1. Insects are SPARSE — this is the number that stops a
    *  meadow reading as an infestation. */
   density: number
+  /** The plants' rule (`Ring.minGrass`) applied to the bestiary. The insects
+   *  rode the Grass row as a boolean — all eight or nothing — which is the
+   *  wrong shape for a phone that wants some life and cannot pay for all of
+   *  it. What survives lowest is chosen by the CLOCK: one species for day and
+   *  one for night, or half of every cycle is dead. */
+  minGrass: number
 }
 
 /** Broad daylight, full dark, and the crossover. `4n(1−n)` peaks exactly
@@ -323,26 +329,37 @@ const DUSK = (g: BugGate) => g.night.mul(float(1).sub(g.night)).mul(4)
 const OPEN = (g: BugGate) => float(1).sub(g.paved).mul(float(1).sub(smoothstep(0.3, 0.7, g.bare)))
 
 export const BUG_RINGS: readonly BugRing[] = [
-  // Dusk over the meadow and the wet — the columns.
-  { bug: 'midge', where: (g) => DUSK(g).mul(OPEN(g)).mul(float(1).sub(g.forest)), density: 0.5,
+  // Dusk over the meadow and the wet — the columns. A crossover phenomenon,
+  // so it is empty for most of the day: the first ring back above a phone
+  // rather than one a phone carries.
+  { bug: 'midge', where: (g) => DUSK(g).mul(OPEN(g)).mul(float(1).sub(g.forest)), density: 0.5, minGrass: 0.4,
     w: 72, spacing: 0.85, in0: 0, in1: 0, out0: 15, out1: 24, cap: [64, 48] },
-  // …and in the wood, by day, where being backlit is the point.
-  { bug: 'gnat', where: (g) => DAY(g).mul(smoothstep(0.35, 0.7, g.forest)), density: 0.55,
+  // …and in the wood, by day, where being backlit is the point. The wood is a
+  // place a phone may never stand in; the meadow is one it certainly will.
+  { bug: 'gnat', where: (g) => DAY(g).mul(smoothstep(0.35, 0.7, g.forest)), density: 0.55, minGrass: 0.45,
     w: 72, spacing: 0.85, in0: 0, in1: 0, out0: 15, out1: 24, cap: [64, 48] },
-  // Worn ground and the tracks.
-  { bug: 'blowfly', where: (g) => DAY(g).mul(smoothstep(0.28, 0.62, g.bare)).mul(float(1).sub(g.paved.mul(0.7))), density: 0.32,
+  // Worn ground and the tracks — the narrowest habitat on the list, and the
+  // one whose absence is hardest to notice.
+  { bug: 'blowfly', where: (g) => DAY(g).mul(smoothstep(0.28, 0.62, g.bare)).mul(float(1).sub(g.paved.mul(0.7))), density: 0.32, minGrass: 0.55,
     w: 64, spacing: 0.9, in0: 0, in1: 0, out0: 13, out1: 20, cap: [48, 48] },
-  // The night.
-  { bug: 'firefly', where: (g) => NIGHT(g).mul(OPEN(g)).mul(g.moist.mul(0.6).add(0.4)), density: 0.30,
+  // THE NIGHT'S, and the only insect here that is a light source — at the
+  // bottom of the ladder because it owns half the clock on its own. Without
+  // it a phone's world after dark has nothing moving in it at all.
+  { bug: 'firefly', where: (g) => NIGHT(g).mul(OPEN(g)).mul(g.moist.mul(0.6).add(0.4)), density: 0.30, minGrass: 0,
     w: 76, spacing: 1.0, in0: 0, in1: 0, out0: 18, out1: 27, cap: [64, 48] },
-  // The day, over the flowers.
-  { bug: 'butterfly', where: (g) => DAY(g).mul(OPEN(g)).mul(smoothstep(0.1, 0.5, g.bloom).mul(0.75).add(0.25)).mul(float(1).sub(g.dry.mul(0.6))), density: 0.24,
+  // THE DAY'S, over the flowers — the hero insect, and the one that owns the
+  // other half of the clock. It is also the species that reads at the greatest
+  // distance, which is what makes it the one to keep.
+  { bug: 'butterfly', where: (g) => DAY(g).mul(OPEN(g)).mul(smoothstep(0.1, 0.5, g.bloom).mul(0.75).add(0.25)).mul(float(1).sub(g.dry.mul(0.6))), density: 0.24, minGrass: 0,
     w: 72, spacing: 1.1, in0: 0, in1: 0, out0: 17, out1: 26, cap: [48, 48] },
-  { bug: 'dragonfly', where: (g) => DAY(g).mul(smoothstep(0.4, 0.7, g.moist)), density: 0.12,
+  { bug: 'dragonfly', where: (g) => DAY(g).mul(smoothstep(0.4, 0.7, g.moist)), density: 0.12, minGrass: 0.5,
     w: 64, spacing: 1.5, in0: 0, in1: 0, out0: 20, out1: 30, cap: [48, 48] },
-  { bug: 'hoverfly', where: (g) => DAY(g).mul(OPEN(g)).mul(float(1).sub(g.forest.mul(0.6))), density: 0.2,
+  // The cheapest life per pixel on the list — dead still, then gone — so it
+  // is the third one in, and the one that fills the daylight the butterfly's
+  // bloom gate leaves empty.
+  { bug: 'hoverfly', where: (g) => DAY(g).mul(OPEN(g)).mul(float(1).sub(g.forest.mul(0.6))), density: 0.2, minGrass: 0.2,
     w: 64, spacing: 1.2, in0: 0, in1: 0, out0: 15, out1: 24, cap: [48, 48] },
-  { bug: 'mayfly', where: (g) => DUSK(g).mul(smoothstep(0.45, 0.75, g.moist)), density: 0.3,
+  { bug: 'mayfly', where: (g) => DUSK(g).mul(smoothstep(0.45, 0.75, g.moist)), density: 0.3, minGrass: 0.55,
     w: 64, spacing: 1.1, in0: 0, in1: 0, out0: 16, out1: 24, cap: [48, 48] },
 ]
 
@@ -391,15 +408,23 @@ export function makeBugs(view: View, terrain: TerrainView, press: PressField, cu
   const uRight = uniform(new THREE.Vector3(1, 0, 0))
   const uUp = uniform(new THREE.Vector3(0, 1, 0))
 
-  const meshes: THREE.Mesh[] = []
-  const rings: LatticeRing[] = []
+  /** A species that exists: its lattice machinery and its one mesh. */
+  interface Built {
+    lat: LatticeRing
+    mesh: THREE.Mesh
+  }
+  /** Built lazily and never torn down, exactly as the plants' rings are — see
+   *  `built` in `grass.view.ts` for why the set only ever grows. */
+  const built: Array<Built | undefined> = new Array<Built | undefined>(BUG_RINGS.length)
 
   /** Everything a bug is, from the local cell it owns. Called twice — once by
    *  the compute to decide it exists, once by the shader to fly it — so the
    *  two can never disagree about where it started. */
-  const bugAt = (ring: BugRing, camCell: ReturnType<typeof uniform<'vec2', THREE.Vector2>>, lx: Node<'float'>, lz: Node<'float'>) => {
-    const ix = camCell.x.add(lx).sub(ring.w / 2)
-    const iz = camCell.y.add(lz).sub(ring.w / 2)
+  const bugAt = (ring: BugRing, a: RingArgs) => {
+    // `halfW` rather than `ring.w / 2` — the window follows the Grass row's
+    // reach now, and the compute and the draw read the same uniform.
+    const ix = a.camCell.x.add(a.lx).sub(a.halfW)
+    const iz = a.camCell.y.add(a.lz).sub(a.halfW)
     const cell = vec2(ix, iz)
     const r1 = asFloat(hash2(cell))
     const r2 = asFloat(hash2(cell.add(vec2(7.3, 1.1))))
@@ -425,12 +450,12 @@ export function makeBugs(view: View, terrain: TerrainView, press: PressField, cu
     return { r1, r2, r3, r4, xz, ground, alive: r3.lessThan(want) }
   }
 
-  for (const ring of BUG_RINGS) {
+  const buildRing = (which: number): Built => {
+    const ring = BUG_RINGS[which]!
     const spec = BUGS[ring.bug]!
     const geo = bodyQuad()
-    const lat = makeRing(ring, geo, cull, (camCell, lx, lz) => bugAt(ring, camCell, lx, lz).alive)
-    rings.push(lat)
-    const b = bugAt(ring, lat.camCell, lat.lx, lat.lz)
+    const lat = makeRing(ring, geo, cull, (a) => bugAt(ring, a).alive)
+    const b = bugAt(ring, lat)
 
     const ax = attribute<'vec3'>('position', 'vec3').x
     const ay = attribute<'vec3'>('position', 'vec3').y
@@ -499,29 +524,60 @@ export function makeBugs(view: View, terrain: TerrainView, press: PressField, cu
     mesh.receiveShadow = false
     mesh.visible = false
     view.scene.add(mesh)
-    meshes.push(mesh)
+    return { lat, mesh }
   }
+
+  /** The species out at this tier, and the three dispatch lists over them —
+   *  built on a tier change, never per frame (three arrays a frame was three
+   *  allocations for a list that changes on a menu click). */
+  let active: LatticeRing[] = []
+  let arms: ComputeNode[] = []
+  let scatters: ComputeNode[] = []
+  let caps: ComputeNode[] = []
 
   let density = 0
   return {
     update(dt): void {
-      if (density <= 0) return
+      if (active.length === 0) return
       uTime.value += dt
       const m = view.camera.matrixWorld.elements
       uRight.value.set(m[0]!, m[1]!, m[2]!)
       uUp.value.set(m[4]!, m[5]!, m[6]!)
-      driveCells(rings, BUG_RINGS, cull.cam.value)
-      view.renderer.compute(rings.map((r) => r.arm))
-      view.renderer.compute(rings.map((r) => r.scatter))
-      view.renderer.compute(rings.map((r) => r.cap))
+      driveCells(active, cull.cam.value)
+      view.renderer.compute(arms)
+      view.renderer.compute(scatters)
+      view.renderer.compute(caps)
     },
     setTier(q, row): void {
       // Insects ride the Grass row, because they are the same statement about
       // how much small detail this machine is drawing — and a meadow with no
       // grass in it should not still have butterflies over it.
-      density = q.grass > 0 && row > 0 ? 1 : 0
+      //
+      // The SHARE stays a boolean — an insect is either out or it is not, and
+      // half a butterfly is nothing. What the effective density buys is the
+      // number of SPECIES (`BugRing.minGrass`), which is the ladder this row
+      // never had.
+      const g = GRASS_TIERS[Math.min(GRASS_TIERS.length - 1, Math.max(0, row))]!
+      const field = q.grass * g.density
+      density = field > 0 ? 1 : 0
       uDensity.value = density
-      for (const mesh of meshes) mesh.visible = density > 0
+      active = []
+      for (let t = 0; t < BUG_RINGS.length; t++) {
+        const wanted = density > 0 && BUG_RINGS[t]!.minGrass <= field
+        let b = built[t]
+        if (wanted && b === undefined) {
+          b = buildRing(t)
+          built[t] = b
+        }
+        if (b === undefined) continue
+        b.mesh.visible = wanted
+        if (!wanted) continue
+        b.lat.setWindow(windowFor(BUG_RINGS[t]!.w, g.reach))
+        active.push(b.lat)
+      }
+      arms = active.map((r) => r.arm)
+      scatters = active.map((r) => r.scatter)
+      caps = active.map((r) => r.cap)
     },
   }
 }
@@ -562,6 +618,12 @@ const CARRION_R = 0.42
 const CARRION_RISE = 0.3
 const CARRION_HZ = 2.4
 const CARRION_AT = 0.62
+/** Frames between membership scans — a full entity walk with a name test,
+ *  which used to run every frame. A cloud arriving 100 ms late at 34 m has
+ *  never been seen; positions still follow every frame (twelve lookups). Six
+ *  FRAMES, not a wall-clock interval: at 30 fps that is still 5 Hz. */
+const CARRION_RESCAN = 6
+const CARRION_HEIGHT = 1.1
 
 export interface Carrion {
   update(view: View, world: SimWorld, dt: number): void
@@ -613,8 +675,63 @@ export function makeCarrion(view: View): Carrion {
   view.scene.add(mesh)
 
   const arr = bodies.array as THREE.Vector4[]
-  const near: Array<{ d: number; x: number; y: number; z: number; h: number }> = []
+  /** The slots as entity ids and squared distances — two fixed arrays, where
+   *  the old scan allocated an object per candidate per frame. */
+  const slotId = new Int32Array(CARRION_BODIES).fill(-1)
+  const slotD = new Float64Array(CARRION_BODIES)
+  let slots = 0
+  /**
+   * `defName.startsWith('zombie')` per entity per frame, remembered.
+   *
+   * A WeakMap keyed on the entity itself rather than on its id: a def name
+   * cannot change under an entity, and when the entity is collected so is its
+   * answer — so there is no map to prune and no id to go stale, which is the
+   * failure mode a `Map<number, boolean>` would have grown into over a long
+   * session of a horde dying and respawning.
+   */
+  const carrionKind = new WeakMap<object, boolean>()
+  let sinceScan = CARRION_RESCAN
   let on = false
+
+  /** Who carries flies right now: one walk of the entities, on the slow
+   *  cadence. Fill the slots, then replace the furthest — the way the press
+   *  field keeps its stampers. */
+  const rescan = (world: SimWorld, camX: number, camZ: number): void => {
+    slots = 0
+    let far = 0
+    for (const ent of world.entities.values()) {
+      let isCarrion = carrionKind.get(ent)
+      if (isCarrion === undefined) {
+        isCarrion = ent.defName.startsWith('zombie')
+        carrionKind.set(ent, isCarrion)
+      }
+      if (!isCarrion) continue
+      const rec = world.bodies.get(bodyIdOf(ent.id, 0))
+      if (!rec || rec.ghosted) continue
+      const dx = rec.currPos[0] - camX
+      const dz = rec.currPos[2] - camZ
+      const d = dx * dx + dz * dz
+      if (d > CARRION_RANGE * CARRION_RANGE) continue
+      if (slots < CARRION_BODIES) {
+        slotId[slots] = ent.id
+        slotD[slots] = d
+        slots++
+        if (slots === CARRION_BODIES) {
+          for (let k = 1; k < CARRION_BODIES; k++) if (slotD[k]! > slotD[far]!) far = k
+        }
+        continue
+      }
+      if (slotD[far]! <= d) continue
+      slotId[far] = ent.id
+      slotD[far] = d
+      // Only the slot that changed can have moved the maximum, so the O(n)
+      // walk happens on a replacement rather than on every candidate.
+      far = 0
+      for (let k = 1; k < CARRION_BODIES; k++) if (slotD[k]! > slotD[far]!) far = k
+    }
+    for (let k = slots; k < CARRION_BODIES; k++) slotId[k] = -1
+  }
+
   return {
     update(v, world, dt): void {
       if (!on) return
@@ -623,28 +740,16 @@ export function makeCarrion(view: View): Carrion {
       const mw = v.camera.matrixWorld.elements
       uRight.value.set(mw[0]!, mw[1]!, mw[2]!)
       uUp.value.set(mw[4]!, mw[5]!, mw[6]!)
-      // The nearest bodies, kept the way the press field keeps its stampers:
-      // fill, then replace the furthest.
-      near.length = 0
-      for (const ent of world.entities.values()) {
-        if (!ent.defName.startsWith('zombie')) continue
-        const rec = world.bodies.get(bodyIdOf(ent.id, 0))
-        if (!rec || rec.ghosted) continue
-        const dx = rec.currPos[0] - cam.x
-        const dz = rec.currPos[2] - cam.z
-        const d = dx * dx + dz * dz
-        if (d > CARRION_RANGE * CARRION_RANGE) continue
-        const one = { d, x: rec.currPos[0], y: rec.currPos[1], z: rec.currPos[2], h: 1.1 }
-        if (near.length < CARRION_BODIES) near.push(one)
-        else {
-          let far = 0
-          for (let k = 1; k < near.length; k++) if (near[k]!.d > near[far]!.d) far = k
-          if (near[far]!.d > d) Object.assign(near[far]!, one)
-        }
+      if (++sinceScan >= CARRION_RESCAN) {
+        sinceScan = 0
+        rescan(world, cam.x, cam.z)
       }
+      // …and the positions every frame regardless: twelve map lookups, so a
+      // cloud rides a walking corpse rather than stepping after it.
       for (let k = 0; k < CARRION_BODIES; k++) {
-        const n = near[k]
-        if (n) arr[k]!.set(n.x, n.y, n.z, n.h)
+        const id = slotId[k]!
+        const rec = id < 0 ? undefined : world.bodies.get(bodyIdOf(id, 0))
+        if (rec && !rec.ghosted) arr[k]!.set(rec.currPos[0], rec.currPos[1], rec.currPos[2], CARRION_HEIGHT)
         else arr[k]!.set(0, 0, 0, 0)
       }
     },
@@ -652,6 +757,9 @@ export function makeCarrion(view: View): Carrion {
       on = q.grass > 0 && row > 0
       mesh.visible = on
       uTime.value = 0
+      // A tier that turns the flies back on rescans on its first frame rather
+      // than flying a cloud over wherever the bodies were when it went off.
+      sinceScan = CARRION_RESCAN
     },
   }
 }

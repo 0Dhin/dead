@@ -14,7 +14,14 @@ const geomKey = (g: PrimGeom): string => {
     case 'sphere': return 'sphere'
     case 'cylinder': return 'cyl'
     case 'cone': return 'cone'
-    case 'capsule': return `cap:${g.r}:${g.hh}`
+    // QUANTIZED to the centimetre, and that is a leak fix rather than tidiness.
+    // The Director morphs every zombie by an irrational stride of its spawn
+    // counter, so raw floats here gave every body ever spawned its own key —
+    // its own InstancedMesh, 512-instance buffers and geometry, never freed
+    // (`pools` has no delete), ~100 KB CPU+VRAM per kill for the session. A
+    // centimetre bucket shares one pool across the whole morph range; the
+    // silhouette error against the first body's geometry is under 5 mm.
+    case 'capsule': return `cap:${g.r.toFixed(2)}:${g.hh.toFixed(2)}`
     // An outline is its own shape: one pool per distinct profile, keyed by
     // its points. A weapon's twenty parts are twenty small pools, which is
     // twenty draw calls per distinct weapon in the world — the same bill a
@@ -213,12 +220,14 @@ export class PrimPools {
   unhide(bodyId: number): void {
     if (!this.hiddenBodies.delete(bodyId)) return
     this.hiddenWritten.delete(bodyId)
-    this.restore.add(bodyId)
     const loc = this.slotOf.get(bodyId)
-    if (loc) {
-      loc.pool.hidden--
-      loc.pool.dirty = true // the real pose must land again
-    }
+    // Only a body that still HAS a slot has a pose to restore. The rig
+    // unhides on drop, after `removeId` has already taken the slot, and that
+    // ordering was re-adding every despawned id to `restore` for the session.
+    if (!loc) return
+    this.restore.add(bodyId)
+    loc.pool.hidden--
+    loc.pool.dirty = true // the real pose must land again
   }
 
   isHidden(bodyId: number): boolean {
@@ -613,6 +622,7 @@ export class PrimPools {
 
   private makePool(geom: PrimGeom, capacity: number, material: THREE.Material = this.material): Pool {
     const mesh = new THREE.InstancedMesh(makeGeometry(geom), material, capacity)
+    mesh.matrixAutoUpdate = false
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     mesh.castShadow = true
     mesh.receiveShadow = true
@@ -630,6 +640,7 @@ export class PrimPools {
     pool.capacity *= 2
     // The pool's OWN material (may be a per-def custom), never the stock one.
     const bigger = new THREE.InstancedMesh(pool.mesh.geometry, pool.mesh.material, pool.capacity)
+    bigger.matrixAutoUpdate = false
     bigger.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     bigger.castShadow = true
     bigger.receiveShadow = true
@@ -675,6 +686,7 @@ export class PrimPools {
     this.slotOf.clear()
     this.hiddenBodies.clear()
     this.hiddenWritten.clear()
+    this.restore.clear()
     this.virtualGeom.clear()
     this.rotOverrides.clear()
     this.scaleOverrides.clear()
@@ -690,6 +702,7 @@ export class PrimPools {
   forgetWorld(): void {
     this.hiddenBodies.clear()
     this.hiddenWritten.clear()
+    this.restore.clear()
   }
 
   /**

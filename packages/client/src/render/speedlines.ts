@@ -60,6 +60,12 @@ import { readSettingIndex } from '../ui/hud'
  * is touched again until the slot is reused. The vertex shader does the
  * billboarding, so a moving camera costs zero CPU. Per body per frame the CPU
  * cost is one ring push per tracked bone.
+ *
+ * And on the GPU, a dead slot costs a vertex and no fragments: the whole
+ * buffer is always submitted (there is no compaction — that is what makes a
+ * stamp free), so the life gate is applied to the POSITION and a stroke past
+ * its life collapses to a degenerate point. `STROKE_CAP` is therefore a
+ * ceiling on what is drawn, not a floor under what is paid for.
  */
 
 // ---------------------------------------------------------------------------
@@ -133,6 +139,10 @@ const MIN_ARC = 0.05
  * stroke that has shrunk past legibility fades out instead of turning into
  * aliasing. Linear rather than dust's squared compensation, because a stroke
  * held wider covers proportionally more screen along ONE axis, not two.
+ *
+ * It floors LIVE strokes only. A floor held under a dead one is a bill with
+ * nothing on the other side of it, which is why the life gate had to move to
+ * the vertex stage — see `positionNode`.
  */
 const MIN_PX = 2.2
 
@@ -594,6 +604,13 @@ export class SpeedLines {
     const drawPx = wantPx.max(MIN_PX)
     const halfW = drawPx.mul(viewZ).div(this.uPx)
     const thinFade = wantPx.div(drawPx).min(1)
+    // --- THE LIFE, read by BOTH stages. `steps` is never 0 (the CPU writes
+    //     CONTINUOUS_STEPS for a smooth fade), so the quantisation costs a
+    //     floor and no branch. `alive` is up here rather than down with the
+    //     rest of the fade because the VERTEX stage needs it: see the collapse
+    //     under `positionNode`.
+    const t = this.uTime.sub(clock.x).max(0)
+    const alive = oneMinus(step(clock.y, t)) // a zeroed slot has life 0 → born dead
     const mat = new MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: false,
@@ -614,12 +631,22 @@ export class SpeedLines {
       blending: THREE.NormalBlending,
     })
     mat.alphaTest = ALPHA_CUTOFF // ADR 0041
-    mat.positionNode = positionGeometry.add(axis.mul(edge.x.mul(halfW)))
+    // --- WHERE THE VERTEX GOES, and — `.mul(alive)` — WHETHER IT GOES AT ALL.
+    //
+    // A dead slot keeps its baked centreline and the buffer is always drawn
+    // whole (no compaction — that is what makes a stamp free), so gated in the
+    // alpha alone, a stroke from a fight that ended twenty seconds ago still
+    // rasterizes seven quads and runs the whole fragment graph — brush, rim,
+    // erase sweep, `softParticleFade`'s depth sample — to be discarded at the
+    // end. MIN_PX makes it worse: the floor holds a dead stroke's drawn width
+    // open, so distance never shrinks the bill.
+    //
+    // Multiplied by `alive`, all 16 of a dead stroke's vertices land on the
+    // origin, its triangles are degenerate and no fragment is emitted. `alive`
+    // is exactly 1 while a stroke lives, so a live one — MIN_PX floor, taper,
+    // billboard and all — is bit-for-bit what it was.
+    mat.positionNode = positionGeometry.add(axis.mul(edge.x.mul(halfW))).mul(alive)
 
-    // --- THE LIFE. `steps` is never 0 (the CPU writes CONTINUOUS_STEPS for a
-    //     smooth fade), so the quantisation costs a floor and no branch.
-    const t = this.uTime.sub(clock.x).max(0)
-    const alive = oneMinus(step(clock.y, t)) // a zeroed slot has life 0 → born dead
     const k = t.div(clock.y.max(1e-3)).min(1)
     const kq = k.mul(clock.z).floor().div(clock.z)
     const fade = oneMinus(kq)

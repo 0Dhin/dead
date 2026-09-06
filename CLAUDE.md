@@ -36,6 +36,7 @@ you're standing there.
 
 ```bash
 npm test            # engine + client + body + server + site suites
+npm run probe       # what a frame SUBMITS, at five stations, at every tier
 npm run typecheck   # tsc across packages + the site
 npm run check       # determinism / portability / CONTENT stamp — the linter
 npm run dev         # solo site on vite (WebGPU browser needed) — and /studio/
@@ -152,6 +153,7 @@ account, where the feature is unavailable. A red commit can therefore *land* on
 | Somebody pasted me a POSE EDIT block. Now what? | [docs/studio.md](docs/studio.md) — "Reading a block back"; constants paste as values ([ADR 0075](docs/decisions/0075-studio-poses-with-constants-and-a-cheap-scrub.md)) |
 | Why is this weird thing this way? | [docs/decisions/](docs/decisions/) — cited from code |
 | Cloudflare, now and next? | [docs/platform.md](docs/platform.md) |
+| **Will this run on a phone? What is it allowed to cost?** | **[docs/performance.md](docs/performance.md) — the per-device budgets, the two governors, the five stations, and the four ways a reading lies. `npm run probe` is the counts golden** |
 | Where are we right now? | [STATUS.md](STATUS.md) — the present only |
 | What is left to do? | [PLAN.md](PLAN.md) — the backlog, pointers only |
 

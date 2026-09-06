@@ -30,9 +30,93 @@
          the browser claims a thumb drag as a scroll/zoom gesture before the
          two-thumb controls (input/touch.ts) ever see it. */
       canvas { display: block; touch-action: none; }
+
+      /* ── The boot screen ───────────────────────────────────────────────
+         Inline on purpose: it covers the seconds before any script has run.
+         `pointer-events: none` throughout is the load-bearing decision — the
+         dismissing tap has two other jobs (display.ts's fullscreen request off
+         the document, createApp's audio unlock off the canvas), so it swallows
+         nothing and main.ts only watches. z-index 500: over the HUD and the
+         notice strips, under the no-WebGPU door (10000). Ink and ground are
+         tokens.view.ts's values, hand-copied — an inline sheet cannot import. */
+      #boot {
+        position: fixed; inset: 0; z-index: 500;
+        display: grid; place-items: center;
+        background: #0c0f12; color: #f2f6f8;
+        font: 400 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text",
+              "Segoe UI", system-ui, "Helvetica Neue", Arial, sans-serif;
+        pointer-events: none; user-select: none;
+        transition: opacity .45s ease;
+        /* Under a notch, the title should still be centred in what is visible. */
+        padding: env(safe-area-inset-top) env(safe-area-inset-right)
+                 env(safe-area-inset-bottom) env(safe-area-inset-left);
+      }
+      #boot .stack { display: grid; justify-items: center; gap: 22px; }
+      /* Tracked caps is the same voice the HUD's labels use (TYPE.label).
+         text-indent cancels the trailing letter-space so the word is optically
+         centred rather than sitting one track to the left. */
+      #boot .name {
+        font-size: clamp(30px, 9vw, 46px); font-weight: 300;
+        letter-spacing: .38em; text-indent: .38em; text-transform: uppercase;
+      }
+      /* The progress line. Indeterminate, because nothing downstream reports
+         real phases yet — a bar that lies about a percentage is worse than a
+         bar that only says "still working". */
+      #boot .line {
+        width: clamp(140px, 42vw, 240px); height: 1px; overflow: hidden;
+        background: rgba(242, 246, 248, .09);
+      }
+      #boot .line::after {
+        content: ''; display: block; height: 100%; width: 38%;
+        background: #a8b6bd; animation: boot-sweep 1.6s ease-in-out infinite;
+      }
+      @keyframes boot-sweep {
+        0%   { transform: translateX(-100%); }
+        100% { transform: translateX(263%); }
+      }
+      #boot .hint {
+        font-size: 11px; letter-spacing: .22em; text-indent: .22em;
+        text-transform: uppercase; color: #6f7d84;
+        opacity: 0; transition: opacity .6s ease;
+      }
+      /* Ready: the line stops travelling and fills, and the invitation arrives. */
+      #boot.ready .line::after {
+        animation: none; width: 100%; background: rgba(242, 246, 248, .22);
+      }
+      #boot.ready .hint { opacity: 1; color: #a8b6bd; animation: boot-breathe 2.8s ease-in-out infinite; }
+      @keyframes boot-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+      /* A pointing device gets "click"; a thumb gets "tap". Two spans and a
+         media query, so the copy is right without asking JavaScript. */
+      #boot .tap { display: none; }
+      @media (pointer: coarse) {
+        #boot .tap { display: inline; }
+        #boot .click { display: none; }
+      }
+      /* The app rejected. Say so where the player is looking instead of
+         leaving a line sweeping forever over a screen that will never load. */
+      #boot .fail { display: none; font-size: 12px; color: #6f7d84; max-width: 34ch; text-align: center; }
+      #boot.failed .line::after { animation: none; width: 100%; background: #6f7d84; }
+      #boot.failed .hint { display: none; }
+      #boot.failed .fail { display: block; }
+      /* Dismissed. Faded, then removed from the tree by main.ts — a fixed
+         full-screen layer at opacity 0 still composites every frame. */
+      #boot.gone { opacity: 0; }
+      @media (prefers-reduced-motion: reduce) {
+        #boot, #boot .hint { transition: none; }
+        #boot .line::after, #boot.ready .hint { animation: none; }
+        #boot .line::after { width: 100%; }
+      }
     </style>
   </head>
   <body>
+    <div id="boot" role="status" aria-live="polite">
+      <div class="stack">
+        <div class="name">dead</div>
+        <div class="line"></div>
+        <div class="hint"><span class="tap">tap to start</span><span class="click">click to start</span></div>
+        <div class="fail">this browser could not start the game — the console has the reason.</div>
+      </div>
+    </div>
     <script type="module" src="/main.ts"></script>
   </body>
 </html>

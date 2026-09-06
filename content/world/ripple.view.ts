@@ -16,9 +16,10 @@ import {
   vec2,
   vec4,
 } from 'three/tsl'
-import { bodyIdOf, geomHalfExtents, type SimWorld } from '@schizo/engine'
+import { bodyIdOf, type SimWorld } from '@schizo/engine'
 import type { View } from '@schizo/client'
 import { waterLevelAt, type TerrainRecipe } from '../terrain/kit'
+import { halfExtentsOf } from './press.view'
 import { asFloat, asVec4 } from './tsl.view'
 
 /**
@@ -39,9 +40,10 @@ import { asFloat, asVec4 } from './tsl.view'
  * Bodies at the surface push the height down where they are (a bow wave in
  * front, a trough behind, rings out of everything), an arrival at speed
  * pushes harder, and the surface reads the height's gradient as a normal and
- * its steepness as churn. One 256² compute a frame, ~65k texels — the press
- * field's cost again, for rings that expand at the right speed, cross each
- * other and fade.
+ * its steepness as churn. One 256² compute per fixed 1/60 step, ~65k texels —
+ * the press field's cost again, for rings that expand at the right speed,
+ * cross each other and fade. A pool nobody is in sleeps (`SLEEP_AFTER`) and
+ * pays nothing but the scan.
  *
  * Texel: R = height now, G = height last step, B/A = the gradient of R in
  * world x/z (so the surface reads a normal in one tap). The window snaps to
@@ -58,14 +60,36 @@ const TEXEL = M / N
 /**
  * Wave speed (m/s) and the per-step damping. 1.4 m/s is a small pool's
  * ripple; the stability bound is c·dt/dx < 1/√2, and at 60 Hz this sits at
- * 0.54 of it. Damping per step, so a ring dies over about two seconds. `DT`
- * is assumed 1/60 rather than measured: a wave that changed speed with the
- * frame rate would be a wave that changed shape with it.
+ * 0.54 of it. Damping per step, so a ring dies over about two seconds.
+ *
+ * `DT` is a CONSTANT because the scheme's stability bound is a constant: a
+ * step taken with the frame's own dt would go unstable the first time a frame
+ * ran long. It used to be STEPPED once per frame, which made it a lie — the
+ * waves ran at half speed on a 30 fps phone and fast on a 144 Hz panel. It is
+ * now driven by the accumulator below, which is what makes the constant true.
  */
 const SPEED = 1.4
 const DT = 1 / 60
 const DAMP = 0.988
 const C2 = (SPEED * DT) / TEXEL
+/**
+ * The fixed-timestep clock. Real time accumulates, whole `DT`s come out, and
+ * the remainder is carried — so the wave speed is the same at 30, 60 and
+ * 144 Hz. Capped at two steps a frame: below 30 fps the field slows down
+ * rather than spiralling (each extra step costs another 65,536-thread
+ * compute, which is the wrong thing to spend on a device that is already
+ * late), and banking the debt would make it sprint the moment the hitch
+ * ended.
+ */
+const MAX_STEPS = 2
+/**
+ * Seconds with nothing stamping the field before it stops stepping. The
+ * damping has taken a wake to ~11% of its height by then (0.988^180) at an
+ * amplitude that starts at 8 mm, so what freezes is invisible — and a still
+ * pool with nobody in it stops paying a compute a frame. The first stamp
+ * wakes it on the same frame.
+ */
+const SLEEP_AFTER = 3
 /**
  * How hard a body pushes the surface down per m/s of its speed, in metres
  * per STEP. Small on purpose, and MOVEMENT-only: a push applied every step
@@ -168,10 +192,16 @@ export function makeRippleField(view: View): RippleField {
   let latest: 'A' | 'B' = 'A'
 
   const arr = stamps.array as THREE.Vector4[]
-  const near: Array<{ d: number; x: number; z: number; r: number; push: number }> = []
+  /** This frame's stampers — allocated ONCE at its cap and filled by index,
+   *  for the reason `press.view.ts`'s copy gives. */
+  const near = Array.from({ length: MAX_STAMPS }, () => ({ d: 0, x: 0, z: 0, r: 0, push: 0 }))
+  let nearLen = 0
   const next = new THREE.Vector2()
   /** Per body: was it in the water last frame — the plunge is an edge. */
   const wet = new Set<number>()
+  /** The fixed-step clock's carry, and how long the field has gone unstamped. */
+  let acc = 0
+  let idle = SLEEP_AFTER
 
   const api: RippleField = {
     node,
@@ -180,12 +210,13 @@ export function makeRippleField(view: View): RippleField {
     enabled: false,
     update(v, world, recipe, dt) {
       if (!api.enabled || recipe === null) return
-      void dt
+      // The clock first, so a frame that owes no step still does no work but
+      // the gather — which is what says whether to wake up.
+      acc = Math.min(acc + dt, DT * MAX_STEPS)
+      const steps = Math.min(MAX_STEPS, Math.floor(acc / DT))
       const cam = v.camera.position
       next.set(Math.floor((cam.x - M / 2) / TEXEL) * TEXEL, Math.floor((cam.z - M / 2) / TEXEL) * TEXEL)
-      prevOrigin.value.copy(origin.value)
-      origin.value.copy(next)
-      near.length = 0
+      nearLen = 0
       for (const ent of world.entities.values()) {
         const rec = world.bodies.get(bodyIdOf(ent.id, 0))
         if (!rec || rec.fixed || rec.sensor || rec.ghosted) continue
@@ -198,7 +229,7 @@ export function makeRippleField(view: View): RippleField {
           wet.delete(rec.id)
           continue
         }
-        const he = geomHalfExtents(rec.geom)
+        const he = halfExtentsOf(rec.geom)
         const bottom = rec.currPos[1] - he[1]
         const inWater = bottom < top + SURFACE_SLACK && rec.currPos[1] + he[1] > top - 0.6
         if (!inWater) {
@@ -212,27 +243,58 @@ export function makeRippleField(view: View): RippleField {
         let push = Math.min(PUSH_MAX, speed * PUSH_PER_MS)
         if (!wet.has(rec.id)) {
           wet.add(rec.id)
-          if (vy < -PLUNGE_VY) push = Math.min(PLUNGE_MAX, push + -vy * PLUNGE_PER_MS)
+          // The movement push is per STEP and so is already frame-rate proof
+          // — 60 steps go by every second at any frame rate. The plunge is an
+          // IMPULSE, applied once on the arrival edge, so it is divided by the
+          // steps this frame will take or a 30 fps arrival would splash twice
+          // as hard as a 60 fps one.
+          if (vy < -PLUNGE_VY) push = Math.min(PLUNGE_MAX, push + (-vy * PLUNGE_PER_MS) / Math.max(1, steps))
         }
         if (push < 1e-5) continue
         const r = Math.max(he[0], he[2]) + 0.25
-        if (near.length < MAX_STAMPS) near.push({ d: d2, x: rec.currPos[0], z: rec.currPos[2], r, push })
+        let slot = -1
+        if (nearLen < MAX_STAMPS) slot = nearLen++
         else {
           let far = 0
-          for (let k = 1; k < near.length; k++) if (near[k]!.d > near[far]!.d) far = k
-          if (near[far]!.d > d2) Object.assign(near[far]!, { d: d2, x: rec.currPos[0], z: rec.currPos[2], r, push })
+          for (let k = 1; k < nearLen; k++) if (near[k]!.d > near[far]!.d) far = k
+          if (near[far]!.d > d2) slot = far
         }
+        if (slot < 0) continue
+        const s = near[slot]!
+        s.d = d2
+        s.x = rec.currPos[0]
+        s.z = rec.currPos[2]
+        s.r = r
+        s.push = push
       }
-      for (let k = 0; k < near.length; k++) arr[k]!.set(near[k]!.x, near[k]!.z, near[k]!.r, near[k]!.push)
-      count.value = near.length
-      if (latest === 'A') {
-        v.renderer.compute(toB)
-        latest = 'B'
-        node.value = texB
-      } else {
-        v.renderer.compute(toA)
-        latest = 'A'
-        node.value = texA
+      // Asleep until something stamps: a pool nobody is in decays to nothing
+      // and then costs a scan, not a compute.
+      idle = nearLen > 0 ? 0 : idle + dt
+      if (idle >= SLEEP_AFTER) {
+        // Asleep: the clock does not bank time it is not spending, or the
+        // first frame back would take the whole cap in one go.
+        acc = 0
+        return
+      }
+      if (steps === 0) return
+      acc -= steps * DT
+      prevOrigin.value.copy(origin.value)
+      origin.value.copy(next)
+      for (let k = 0; k < nearLen; k++) arr[k]!.set(near[k]!.x, near[k]!.z, near[k]!.r, near[k]!.push)
+      count.value = nearLen
+      for (let n = 0; n < steps; n++) {
+        // The window moves once a frame, not once a step: the second step of a
+        // slow frame reads the field it just wrote, in place.
+        if (n === 1) prevOrigin.value.copy(origin.value)
+        if (latest === 'A') {
+          v.renderer.compute(toB)
+          latest = 'B'
+          node.value = texB
+        } else {
+          v.renderer.compute(toA)
+          latest = 'A'
+          node.value = texA
+        }
       }
     },
   }

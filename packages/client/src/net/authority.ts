@@ -137,6 +137,9 @@ export interface LocalAuthorityOptions {
   /** The world content hash, stamped into a recording so a replay from other
    *  world code is refused rather than mistaken for a divergence. */
   worldHash?: string
+  /** Rapier solver iterations for THIS world (engine `DEFAULT_SOLVER_ITERATIONS`
+   *  when omitted). Solo only by construction — a match's world is the hub's. */
+  solverIterations?: number
 }
 
 /**
@@ -166,7 +169,7 @@ export class LocalAuthority implements Authority {
   }
 
   static async create(opts: LocalAuthorityOptions): Promise<LocalAuthority> {
-    const world = await SimWorld.create({ registry: opts.registry, seed: opts.seed ?? 7, localClient: 1 })
+    const world = await SimWorld.create({ registry: opts.registry, seed: opts.seed ?? 7, localClient: 1, solverIterations: opts.solverIterations })
     const auth = new LocalAuthority(world)
     opts.wireWorld?.(world)
     opts.bootstrap?.(auth.seq)

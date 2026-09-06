@@ -86,11 +86,25 @@ export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, 
   rule(ctx, rect(body.x, y, body.w, 0), 'section')
   y += GAP + TYPE.hero - 8
 
+  // --- what machine this is (ADR 0116): context for every number below, and
+  //     the line a bug report has to be able to carry.
+  if (s.device) {
+    value(ctx, s.device, body.x, y, INK_FAINT)
+    y += GAP
+    rule(ctx, rect(body.x, y, body.w, 0), 'section')
+    y += GAP + TYPE.hero - 8
+  }
+
   // --- the one number that means anything.
   if (s.gpuMs !== null) {
     const n = s.gpuMs.toFixed(2)
     const wide = hero(ctx, n, body.x, y, INK, 'left')
-    label(ctx, 'ms gpu', body.x + wide + SPACE.s2, y - 4, INK_DIM)
+    const unit = label(ctx, 'ms gpu', body.x + wide + SPACE.s2, y - 4, INK_DIM)
+    // A `gpuMs` taken while the governor is repairing measures what the frame
+    // was ALLOWED to cost — named beside the number, as the cap is beside fps.
+    if (s.dynamicScale < 1) {
+      label(ctx, `dyn ${s.dynamicScale.toFixed(2)}×`, body.x + wide + SPACE.s2 + unit + SPACE.s2, y - 4, INK)
+    }
   } else {
     // Said, not left blank — a missing readout and a zero-cost frame must not
     // look the same.
@@ -124,6 +138,8 @@ export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, 
   y = line(ctx, body, y, 'entities', String(s.entities))
   y = line(ctx, body, y, 'bodies', String(s.bodies))
   y = line(ctx, body, y, 'tick', String(s.tick))
+  // The other half of a GPU reading now that a tier is a pixel budget.
+  y = line(ctx, body, y, 'buffer', s.buffer)
 
   // --- WHERE THE CPU WENT. `gpuMs` above answers "is the GPU busy"; it cannot
   //     answer "then what IS this frame doing", and without that a slow frame
@@ -147,12 +163,12 @@ export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, 
   )
   y = line(ctx, body, y, 'rig', `${s.rigMs.toFixed(1)} ms`)
   y = line(ctx, body, y, 'avatars', `${s.avatarMs.toFixed(1)} ms`)
-  // The residue. If sim+rig+avatars is small and the frame is still long, the
-  // time is on the GPU or in the rest of the frame — and since the post stack
-  // has its own preset to A/B against, that points at the SCENE pass: ~9,000
-  // triangles per skinned body against the prim rig's 324, plus a draw call
-  // each, plus every shadow pass.
-  y = line(ctx, body, y, 'cpu', `${(s.simMs + s.rigMs + s.avatarMs).toFixed(1)} ms of ${(1000 / Math.max(1, s.fps)).toFixed(1)}`)
+  // The submit: three's per-object CPU across every pass. At horde 100 it is
+  // the largest row, and it scales with render OBJECTS, not triangles.
+  y = line(ctx, body, y, 'render', `${s.renderMs.toFixed(1)} ms`)
+  // If the four rows are short and the frame is still long, the time is on
+  // the GPU (see `gpu` above) or in the rest of the frame — input, HUD, GC.
+  y = line(ctx, body, y, 'cpu', `${(s.simMs + s.rigMs + s.avatarMs + s.renderMs).toFixed(1)} ms of ${(1000 / Math.max(1, s.fps)).toFixed(1)}`)
   // Only under load: every number above was taken DEGRADED, and a perf
   // reading that hides that is worse than no reading.
   if (s.shed > 0) y = line(ctx, body, y, 'governor', `shedding L${s.shed}`, INK)
@@ -230,6 +246,9 @@ export function statsRev(d: DevInfo): number {
     // forever, which is exactly what a `rev` exists to prevent.
     Math.round(s.fps),
     s.gpuMs === null ? null : Math.round(s.gpuMs * 100),
+    s.dynamicScale,
+    s.device,
+    s.buffer,
     s.drawCalls,
     s.entities,
     s.bodies,

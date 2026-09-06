@@ -28,7 +28,7 @@ import * as THREE from 'three'
 import { pass } from 'three/tsl'
 import type { View } from '@schizo/client'
 import { RINGS, makeGrass } from '../../content/world/grass.view'
-import { makeCull } from '../../content/world/lattice.view'
+import { makeCull, windowFor } from '../../content/world/lattice.view'
 import { makeTerrainView } from '../../content/world/terrain.view'
 import { makePressField } from '../../content/world/press.view'
 import {
@@ -37,12 +37,14 @@ import {
   GRASS_TIERS,
   QUALITY,
   QUALITY_NAMES,
+  type QualityName,
 } from '../../content/world/quality.view'
 
 /** Everything the field touches at construction: a scene to add four meshes
  *  to, a camera for the cone, and a renderer that is never asked to compute
  *  (nothing dispatches until `update`, and `update` returns early at density
  *  zero). */
+const dispatched: unknown[][] = []
 function stubView(): View {
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.05, 2000)
@@ -53,11 +55,24 @@ function stubView(): View {
     post: { outputColorTransform: true, outputNode: null, needsUpdate: false },
     renderer: {
       getDrawingBufferSize: (t: THREE.Vector2) => t.set(1920, 1080),
-      compute: () => {},
+      // Every `renderer.compute` argument, kept — which is how the gate and
+      // the frame path's allocations are both read below.
+      compute: (nodes: unknown[]) => {
+        dispatched.push(nodes)
+      },
     },
     render: () => {},
   } as unknown as View
 }
+
+/** The effective density a preset and a Grass row make between them — the one
+ *  number `Ring.minGrass` is compared against. */
+const effective = (name: QualityName, row: number): number => QUALITY[name].grass * GRASS_TIERS[row]!.density
+
+/** How many rings that density builds, straight off the table — `setTier`'s
+ *  own rule, which is a floor at zero (a `minGrass` of 0 means "first back",
+ *  not "back even with no field at all") and then the table. */
+const ringsAt = (density: number): number => (density > 0 ? RINGS.filter((r) => r.minGrass <= density).length : 0)
 
 /** The area a ring's cross-fade actually covers, in m² — the same integral the
  *  shader's `ring` term describes, so a cap can be sized against the number of
@@ -120,6 +135,52 @@ describe('the ring table', () => {
       expect(here.spacing, `ring ${i} is sparser than ring ${i - 1}`).toBeGreaterThan(prev.spacing)
       const step = screen(prev.spacing, prev.out0) / screen(here.spacing, prev.out1)
       expect(step, `ring ${i - 1}→${i} drops ${step.toFixed(1)}× of screen density`).toBeLessThan(MAX_STEP)
+    }
+  })
+
+  it('keeps MEDIUM and HIGH drawing every ring, and LOW drawing a meadow', () => {
+    // `Ring.minGrass` is the whole of WP3's grass lever, and the two ends of it
+    // are the two claims worth pinning: nothing the tiers above LOW draw today
+    // may disappear, and LOW must still get a field that reads as a meadow
+    // rather than a lawn — the near sward AND something flowering in it.
+    expect(ringsAt(effective('high', GRASS_DEFAULT_INDEX)), 'HIGH keeps all of them').toBe(RINGS.length)
+    expect(ringsAt(effective('medium', GRASS_DEFAULT_INDEX)), 'MEDIUM keeps all of them').toBe(RINGS.length)
+    // …and the Sparse row at HIGH is still every ring: the row buys distance
+    // and count, and gating it down to a phone's set would be a second lever
+    // wearing the first one's label.
+    expect(ringsAt(effective('high', 1)), 'HIGH at Sparse keeps all of them').toBe(RINGS.length)
+    const lowDensity = effective('low', GRASS_DEFAULT_INDEX)
+    const low = RINGS.filter((r) => r.minGrass <= lowDensity)
+    expect(low.length, 'LOW builds a near sward and one flower ring').toBe(2)
+    expect(low.some((r) => r.plant === 'blade'), 'the near sward is in it').toBe(true)
+    expect(low.some((r) => !r.plant.startsWith('blade')), 'and something that is not a blade').toBe(true)
+    expect(ringsAt(0), 'nothing at all with no grass').toBe(0)
+  })
+
+  it('gives the Grass row a real ladder under LOW, not a cliff', () => {
+    // Off → Sparse → Full → Lush at LOW has to be a sequence a player can feel
+    // going up, not two rings and then everything: the row is the first thing
+    // reached for on a machine that cannot hold its preset outdoors.
+    const counts = GRASS_TIERS.map((_, i) => ringsAt(effective('low', i)))
+    expect(counts[0], 'Off draws nothing').toBe(0)
+    for (let i = 1; i < counts.length; i++) {
+      expect(counts[i]!, `row ${i} never draws less than row ${i - 1}`).toBeGreaterThanOrEqual(counts[i - 1]!)
+    }
+    expect(counts[counts.length - 1]!, 'Lush at LOW is more than Full').toBeGreaterThan(counts[GRASS_DEFAULT_INDEX]!)
+  })
+
+  it('keeps a narrowed window wider than the reach it was narrowed for', () => {
+    // The window now follows the row (`windowFor`), which is what makes
+    // `Sparse` launch fewer threads instead of rejecting more. The rule the
+    // full-size window obeys has to survive the shrink: a reach past half the
+    // window fades the field against a square corner.
+    for (const t of GRASS_TIERS) {
+      if (t.reach <= 0) continue
+      for (const r of RINGS) {
+        const w = windowFor(r.w, t.reach)
+        expect(w % 2, `${r.plant} window stays even`).toBe(0)
+        expect(w * r.spacing, `${r.plant} at reach ${t.reach}`).toBeGreaterThan(2 * r.out1 * t.reach)
+      }
     }
   })
 
@@ -187,23 +248,100 @@ describe('the Grass row', () => {
   })
 })
 
-describe('the GPU-driven draw', () => {
-  const view = stubView()
-  const terrain = makeTerrainView(view)
-  const press = makePressField(view)
-  makeGrass(view, terrain, press, makeCull())
-  const meshes = view.scene.children.filter((c) => (c as THREE.Mesh).isMesh) as THREE.Mesh[]
+/**
+ * ONE FIELD FOR THE REST OF THE FILE, and the blocks below run IN ORDER.
+ *
+ * A ring is built the first time a tier asks for it and never torn down (see
+ * `built` in `grass.view.ts`), so "how many rings exist" is a statement about
+ * everything that has been asked for so far — which is exactly what the first
+ * block checks, and why it must go first. Everything after it asserts on what
+ * is VISIBLE and dispatched, which is order-independent.
+ *
+ * One field and not one per block because `makeTerrainView` may be called only
+ * once per module (a second builds its `If` blocks against a spent TSL stack).
+ */
+const view = stubView()
+const terrain = makeTerrainView(view)
+const press = makePressField(view)
+const grass = makeGrass(view, terrain, press, makeCull())
+const meshes = (): THREE.Mesh[] => view.scene.children.filter((c) => (c as THREE.Mesh).isMesh) as THREE.Mesh[]
+const drawn = (): THREE.Mesh[] => meshes().filter((m) => m.visible)
 
+describe('the ring gate', () => {
+  it('builds only the rings a tier asks for, and never tears one down', () => {
+    // THE POINT OF THE WHOLE MECHANISM. A gated ring costs nothing at all —
+    // no window, no record texture, no geometry, no material, so no pipeline
+    // and no dispatch. The old lever only made the same 33 dispatches reject
+    // more of what they walked.
+    grass.setTier(QUALITY.low, GRASS_DEFAULT_INDEX)
+    expect(meshes().length, 'LOW builds two rings and nine do not exist').toBe(2)
+    expect(drawn().length).toBe(2)
+
+    grass.setTier(QUALITY.high, GRASS_DEFAULT_INDEX)
+    expect(meshes().length, 'HIGH builds the rest on the way up').toBe(RINGS.length)
+    expect(drawn().length).toBe(RINGS.length)
+
+    // …and back down. The set only ever GROWS — which is the reason there is
+    // nothing here to leak: a ring's four GPU resources are never disposed
+    // because they are never orphaned, and a player sweeping the row pays for
+    // each ring once rather than on every pass.
+    grass.setTier(QUALITY.low, GRASS_DEFAULT_INDEX)
+    expect(meshes().length, 'the built rings are kept').toBe(RINGS.length)
+    expect(drawn().length, 'but only LOW’s are drawn').toBe(2)
+
+    grass.setTier(QUALITY.off, GRASS_DEFAULT_INDEX)
+    expect(drawn().length, 'and none at all with no grass').toBe(0)
+  })
+
+  it('issues no dispatch for a ring it is not drawing', () => {
+    grass.setTier(QUALITY.low, GRASS_DEFAULT_INDEX)
+    dispatched.length = 0
+    grass.update(1 / 60)
+    // Three passes — arm, scatter, cap — each ONE call carrying every ring
+    // that is drawn and no ring that is not.
+    expect(dispatched.length, 'three passes').toBe(3)
+    for (const stage of dispatched) expect(stage.length, 'two rings in each').toBe(2)
+
+    grass.setTier(QUALITY.high, GRASS_DEFAULT_INDEX)
+    dispatched.length = 0
+    grass.update(1 / 60)
+    expect(dispatched.length).toBe(3)
+    for (const stage of dispatched) expect(stage.length).toBe(RINGS.length)
+
+    grass.setTier(QUALITY.off, GRASS_DEFAULT_INDEX)
+    dispatched.length = 0
+    grass.update(1 / 60)
+    expect(dispatched.length, 'a tier with no grass dispatches nothing').toBe(0)
+  })
+
+  it('allocates nothing in the frame path', () => {
+    // `rings.map(r => r.arm)` and its two siblings built three arrays EVERY
+    // FRAME for a list that changes on a menu click — 180 arrays a second of
+    // pure garbage, in a loop that shares its thread with the sim. Identity is
+    // the only honest way to assert that from here.
+    grass.setTier(QUALITY.high, GRASS_DEFAULT_INDEX)
+    dispatched.length = 0
+    grass.update(1 / 60)
+    grass.update(1 / 60)
+    expect(dispatched.length).toBe(6)
+    expect(dispatched[0], 'the same arm list').toBe(dispatched[3])
+    expect(dispatched[1], 'the same scatter list').toBe(dispatched[4])
+    expect(dispatched[2], 'the same cap list').toBe(dispatched[5])
+  })
+})
+
+describe('the GPU-driven draw', () => {
   it('builds one indirect mesh per ring', () => {
-    expect(meshes.length).toBe(RINGS.length)
-    for (const m of meshes) expect(m.geometry.getIndirect()).not.toBeNull()
+    grass.setTier(QUALITY.high, GRASS_DEFAULT_INDEX)
+    expect(meshes().length).toBe(RINGS.length)
+    for (const m of meshes()) expect(m.geometry.getIndirect()).not.toBeNull()
   })
 
   it('starts every ring at zero instances, so a frame before the compute draws nothing', () => {
     // The record texture holds whatever the last dispatch left in it, and on
     // the first frame that is nothing at all. `instanceCount` is the only
     // thing standing between that and a mesh full of blades at cell (0, 0).
-    for (const m of meshes) {
+    for (const m of meshes()) {
       const args = m.geometry.getIndirect()!.array as Uint32Array
       expect(args.length, 'drawIndexedIndirect takes five u32s').toBe(5)
       expect(args[0], 'indexCount is the geometry’s own').toBe(m.geometry.getIndex()!.count)
@@ -215,7 +353,7 @@ describe('the GPU-driven draw', () => {
     // The COUNT comes from the buffer, but three still reads
     // `geometry.instanceCount` when it builds the render list — a zero there
     // takes the mesh out of the frame before the indirect buffer is ever read.
-    for (const m of meshes) {
+    for (const m of meshes()) {
       expect((m.geometry as THREE.InstancedBufferGeometry).instanceCount).toBeGreaterThan(0)
     }
   })
@@ -224,7 +362,7 @@ describe('the GPU-driven draw', () => {
     // The field is culled to ONE camera's cone. That is only sound because no
     // second pass needs the blades this one throws away — so a shadow-casting
     // grass mesh is not a cost regression, it is a correctness bug.
-    for (const m of meshes) expect(m.castShadow).toBe(false)
+    for (const m of meshes()) expect(m.castShadow).toBe(false)
   })
 })
 

@@ -33,6 +33,17 @@ const floorProbe = (origin: V3, dir: V3): { point: V3; normal: V3 } | null => {
   return { point: [origin[0], 0, origin[2]], normal: [0, 1, 0] }
 }
 
+/** Every geometry attribute a node graph reads. `traverse` walks the whole
+ *  subtree, which is the only honest way to ask what a STAGE depends on —
+ *  `site/test/water-tiers.test.ts` asks the same question the same way. */
+const attributesIn = (root: unknown): Set<string> => {
+  const names = new Set<string>()
+  ;(root as { traverse: (f: (n: { _attributeName?: string }) => void) => void }).traverse((n) => {
+    if (typeof n._attributeName === 'string') names.add(n._attributeName)
+  })
+  return names
+}
+
 describe('BloodFX materials', () => {
   it('every billboard and decal discards its empty fragments (ADR 0041)', () => {
     const scene = new THREE.Scene()
@@ -42,6 +53,38 @@ describe('BloodFX materials', () => {
       expect(m.transparent, `${name} is transparent`).toBe(true)
       expect(m.alphaTest, `${name}: ADR 0041 — discard, not just blend`).toBeGreaterThan(0)
       expect(m.depthWrite, `${name} must not write depth`).toBe(false)
+    }
+  })
+
+  /**
+   * Expiry has to reach the VERTEX stage, not just the alpha.
+   *
+   * All three draws submit their whole ring every frame — `instanceCount` is
+   * the cap and a slot is never compacted out — so a decal gated only in the
+   * fragment graph still rasterizes its quad, samples the atlas and mixes the
+   * drying colour for a stain that ran out four minutes ago, all of it thrown
+   * away at the blend. 768 splats and 40 pools is a fixed per-frame bill for
+   * nothing. The drops already did this right (`scaleNode … .mul(alive)`);
+   * this pins all three.
+   *
+   * `aCell` is (cellU, cellV, birth, life) and `aA` is (birth, life, size,
+   * grow): a vertex stage that reads them is one that can collapse a dead
+   * slot to a point, and one that does not, cannot.
+   */
+  it('spends the life in the vertex stage, so a dead slot rasterizes nothing', () => {
+    const scene = new THREE.Scene()
+    new BloodFX(scene)
+    for (const [name, node, life] of [
+      ['blood-drops', 'scaleNode', 'aA'],
+      ['blood-splats', 'positionNode', 'aCell'],
+      ['blood-pools', 'positionNode', 'aCell'],
+    ] as const) {
+      const m = meshByName(scene, name).material as unknown as Record<string, unknown>
+      expect(m[node], `${name} builds its own ${node}`).toBeTruthy()
+      expect(
+        attributesIn(m[node]),
+        `${name}: an expired slot must collapse, not merely fade to alpha 0`,
+      ).toContain(life)
     }
   })
 })

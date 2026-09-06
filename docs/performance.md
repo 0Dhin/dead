@@ -1,232 +1,490 @@
 # Performance
 
-This is a real-time multiplayer game: two hot paths dominate, and the scaling
-ceiling is architectural, not micro. Optimize with that order in mind.
+This is a real-time game that has to hold a frame on a phone and look like
+itself on a desktop. Two hot paths dominate, the scaling ceiling is
+architectural rather than micro, and **the most expensive mistake available is
+measuring badly** — three of the numbers in this document's history were taken
+in an unfocused window, on a degraded adapter, or across a reload, and every
+one of them pointed the wrong way.
 
-## The budgets
+So this document is in four parts: what a machine is allowed to spend, how the
+game decides what to spend it on, how to measure honestly, and what is known.
+
+---
+
+## 1. The budgets
+
+A frame at 60 Hz is 16.6 ms and the sim and the render share one thread. These
+name who may spend what, so a regression has an owner and "is this too
+expensive?" has an answer before a pull request rather than after a report.
+
+| class | sim (60 Hz) | rig + avatars + view CPU | GPU | boot to first frame | resident |
+|---|---|---|---|---|---|
+| phone | ≤ 5 ms | ≤ 3 ms | ≤ 7 ms at LOW | ≤ 6 s on 4G | ≤ 600 MB |
+| tablet | ≤ 6 | ≤ 3 | ≤ 8 at MEDIUM | ≤ 6 s | ≤ 900 MB |
+| laptop (integrated) | ≤ 7 | ≤ 3 | ≤ 8 at MEDIUM | ≤ 4 s | — |
+| desktop (discrete) | ≤ 7 | ≤ 3 | ≤ 6 at HIGH, 1440p | ≤ 3 s | — |
+
+**These are targets to argue with, not measurements.** They were set when the
+device tiers landed ([ADR 0116](decisions/0116-a-device-picks-its-own-tier-and-a-tier-is-a-pixel-budget.md))
+and no handheld has been measured against them. Move one when a real device
+disagrees; do not quietly exceed it.
+
+Three standing rules underneath them:
 
 - **Render rate is a player setting, and it defaults to 60.** Settings →
-  Graphics → Frame Rate gates how often the loop draws at all (ADR 0043); the
+  Graphics → Frame Rate gates how often the loop draws at all
+  ([ADR 0043](decisions/0043-the-frame-rate-is-a-players-choice.md)); the
   ladder is 30 / 60 / 90 / 120 / 144 / Display. It changes nothing below —
-  `dt` accumulates across the callbacks the gate refuses, so the sim steps the
-  same ticks either way — but it does mean **the frame rate a player sees is
-  not evidence about the frame's cost** unless the cap is off. Two consequences
-  worth carrying: a cap that is not an integer divisor of the panel's refresh
-  cannot be evenly paced (60 on 144 Hz alternates 13.9 and 20.8 ms gaps, at an
-  exact 60 average), and `input.pump` runs once per DRAWN frame, so the pad is
-  polled at the cap rather than at the panel's. Taps and mouse deltas survive
-  either way — `keyPulse` exists for exactly this, and look is accumulated from
-  events.
-- **Sim: 60Hz fixed tick.** Every entity's `onTick` + one Rapier step must fit in
-  ~16.6ms, and the *server* runs the sim too (its own replica, plus every held
-  client's world). Per-tick work is multiplied by entity count and, on the hub,
-  by client count.
+  `dt` accumulates across refused callbacks, so the sim steps the same ticks
+  either way — but **the frame rate a player sees is not evidence about the
+  frame's cost** unless the cap is off. Two consequences worth carrying: a cap
+  that is not an integer divisor of the panel's refresh cannot be evenly paced
+  (60 on 144 Hz alternates 13.9 and 20.8 ms gaps at an exact 60 average), and
+  `input.pump` runs once per DRAWN frame.
+- **Sim: 60 Hz fixed tick.** Every entity's `onTick` plus one Rapier step must
+  fit in ~16.6 ms, and the *server* runs the sim too. Per-tick work is
+  multiplied by entity count and, on the hub, by client count.
 - **Render: per frame, per rig.** `rig.ts`'s `pose()` runs for every visible
-  character every frame (60–144Hz). Arm-IK, chest-frame builds, and probe
-  raycasts here are the render hot path.
+  character every frame. Arm IK, chest-frame builds and probe raycasts here
+  are the render hot path.
 
-## The two hot loops
+---
 
-1. **`SimWorld.step()`** ([`sim/world.ts`](../packages/engine/src/sim/world.ts)) —
-   op application, the per-entity script loop, the authority/island pass, Rapier
-   step, hashing. Work added inside the per-entity loop scales with world size.
-2. **`RigRenderer.pose()`** ([`render/rig.ts`](../packages/client/src/render/rig.ts)) —
-   procedural animation. Overlay systems (wield, carry, wall-touch, hang, vault)
-   each add IK solves and raycasts; they compound.
+## 2. What the game decides for itself
 
-## Allocation discipline
+Four systems, and they answer four different questions. Confusing them is how
+you end up with two things owning one number.
 
-The hot loops run thousands of times per second — per-iteration allocations feed
-the GC and stutter frames.
+### The device profile — *what machine is this?*
 
-- **Reuse scratch objects.** The rig's per-frame temporaries (vectors, quats,
-  matrices, the chest-frame cache) live on ONE shared `PoseCtx`
-  ([`render/rig/ctx.ts`](../packages/client/src/render/rig/ctx.ts)); state
-  modules receive it by reference — never a per-module copy. Three.js
-  convention is the same: reuse temp vectors. Don't `new Vector3()` / build
-  fresh arrays inside `pose()` or per contact.
-- **Don't rebuild what didn't change.** Cache per-frame intermediates
-  (e.g. a chest frame used by several overlays) instead of recomputing them for
-  each overlay in the same frame.
-- **Gate raycasts on their precondition.** A probe that only matters while
-  hanging shouldn't fire during the mantle/fade-out; a wall-touch that's engaged
-  needn't probe the far side every frame. Cheapest check first.
-- **Pool GPU resources.** Effects that recur (tracers, flashes) should reuse one
-  geometry/material, not allocate-and-dispose per event.
+`packages/client/src/device.ts`, [ADR 0116](decisions/0116-a-device-picks-its-own-tier-and-a-tier-is-a-pixel-budget.md).
+A pure classifier over adapter info, screen size, cores, memory and WebGPU
+compatibility mode, producing a class (phone / tablet / laptop / desktop) and
+a GPU tier (0 software … 3 discrete). Asked **once**, at the door.
 
-## Known perf cleanup (from the code review)
+It picks defaults for a machine that has never chosen, as the **fallback** of
+every boot reader — so a player's own pick outranks it forever and a better
+classifier reaches every unset machine with no migration. `?device=phone&gpu=1`
+forces it for one tab; `?gfx=auto` forgets a stored pick so detection applies
+again.
 
-Applied: `buildChestFrame` is cached per pose pass (`chestBuilt`); `ShotFX`
-pools its tracers; the static-skin path composes each bone's constant LOCAL
-matrix once (`RigInst.staticLocals` — the chain multiply keeps its order, so
-the numbers are bit-identical and the goldens cannot move); the weapons snap
-`aimW`/`recoil` to their limits once the geometric ease is within 1e-4 —
-honest framing: the pin math still runs every tick while wielded (the holder
-moves), so the snap only ends the sub-normal-float tail and makes the rest
-state exactly 0/1, not a measurable frame win.
+### The pixel budget — *what does this tier cost?*
 
-## The real ceiling: everyone simulates everything
+`Quality.maxPixels`, the same ADR. A tier states its cost in megapixels of
+drawing buffer, so a preset means the same thing on a phone, a 1080p desktop
+and a 5K display. `pixelRatio` survives beside it as the *legibility* bound —
+the UI shares the buffer — and `bufferScale` takes the smaller.
 
-The 100-client fleet test found the bottleneck is **not** the hub — it's that
-every client simulates the entire world. That's the wall between 100 and 2000
-clients. The designed answer is **regions** — spatial partitioning into
-independent deterministic worlds — still NOT built: flat worlds are fine at
-this scale.
+The drawing buffer has exactly **one owner** (content's `applyResolution`) and
+three inputs: the tier's budget, the player's Resolution row, and the
+governor's factor.
 
-**Half of it now exists.** Interest-managed subscriptions landed for the
-horde ([ADR 0028](decisions/0028-interest-is-a-filter-on-the-state-lane.md)):
-the hub collects the awake world once, then filters and encodes PER CLIENT,
-so what a client RECEIVES is already bounded by distance. What a client
-SIMULATES is not — every replica still steps the whole world, and that is
-the half regions would change. So the seam is open and half-used: the same
-`collectOwnedStates`/`encodeStatePacketFor` pair a region scheme would hang
-off is already carrying a per-client filter. Micro-optimizing the tick buys
-headroom; regions change the asymptote. Keep per-entity tick cost low, but
-don't mistake it for the fix.
+### The load governor — *is the CPU behind?*
 
-Two lessons from building the near half, both cheap to inherit: interest
-radii must ENCLOSE the local population band (inside it, every body lives on
-the boundary and the churn costs more than no filter at all), and a
-per-client filter breaks any "the receiver has already seen this" assumption
-in the encoder — the settled-tail trim needed an explicit corrective.
+`render/governor.ts`. Two levels, engaging after ~0.3 s of sustained overload
+and releasing after ~4 s of headroom — a hitch during the release costs it a
+half-second, not the whole four, or a shed level was never released on a
+machine that hitched every few seconds. Halves the pose sample rate and the
+hero-avatar budget; the player's own body is exempt. It reads sim + rig +
+avatars, the work it can shed; the render submit is not in its budget.
 
-## Measuring
+### The resolution governor — *is the GPU behind?*
 
-- **Press ` for the dev panel.** It leads with real GPU frame time
-  (`X.XX ms gpu`, via WebGPU timestamp-query where the adapter has it) and
-  names the graphics tier beside it, because a perf number without its preset
-  means nothing. fps is shown small and labelled with WHAT is limiting it —
-  `vsync-capped`, or `60 cap` when the player has picked a frame rate — and it
-  says the frame fit, never by how much. Below that: draw calls (the one to watch
-  when adding visuals — instancing should keep them flat; each active impact
-  burst is 12 sprite draws), entity/body counts, tick, the camera, and the net
-  block. `pointer: UNLOCKED` is a bug detector rather than a statistic — it is
-  why the camera "died".
-- **The panel warns you when the window is unfocused**, in red, because that is
-  the state in which every number on it is noise. See the next bullet for why
-  that warning exists at all.
-- The presets live in the MENU now, not the panel, and the panel hides while
-  the menu is open — they both want the top-left corner. So the sweep is
-  open · change · close · read. Still ONE page load, which is the part that
-  matters.
-- **Read it in a FOCUSED window, or not at all.** A backgrounded tab has
-  `document.hidden` true: rAF is paused, the sim stops, and
-  `renderer.info.render.timestamp` keeps reporting whatever partial frame was
-  last forced. Measured that way the HIGH graphics preset read *cheaper* than
-  MEDIUM, which is the tell. Screenshot capture forces a real frame, so
-  automation can verify what the GPU DRAWS without being able to say what it
-  COSTS.
-- Graphics presets (`content/world/quality.view.ts`) change what the frame
-  costs by design, so a perf claim has to name the tier it was taken at.
-  Sweep with `?gfx=off|low|medium|high` alongside `?mode=sandbox&horde=N`
-  (a bare `?horde` is only the Director's ceiling in survival — ADR 0042).
+The same file, [ADR 0117](decisions/0117-resolution-is-a-governor-and-it-only-ever-repairs.md).
+Steps the drawing buffer down a discrete ladder under sustained overload and
+gives it back slowly. **It only ever repairs** — it can never sharpen past
+what the tier and the player asked for.
+
+It works without `timestamp-query`, which most phones lack: a frame that
+misses its budget while the CPU half is comfortably clear can only be late for
+one reason. It refuses to read a capped loop or an unfocused window, and
+re-arms whenever something else changes the buffer.
+
+---
+
+## 3. Measuring, and the four ways it lies
+
+### The instrument for a human: the dev panel
+
+Press ` for it. It leads with **real GPU frame time** (`X.XX ms gpu`, via
+WebGPU timestamp-query where the adapter has it) and names the graphics tier
+beside it, because a perf number without its preset means nothing. Since the
+device work it also names:
+
+- **the machine** — class, GPU tier, and the adapter's own description. A
+  mis-classified device has no other symptom than a preset somebody did not
+  expect, and a bug report has to be able to contain that line.
+- **the drawing buffer** in device pixels. A tier states a pixel budget now,
+  so two machines on the same preset legitimately draw different amounts and a
+  millisecond without its buffer is not comparable to anybody else's.
+- **`dyn 0.80×`** whenever the resolution governor is repairing. A `gpuMs`
+  taken then is a reading of what the frame was *allowed* to cost.
+- **`render`** — the submit, measured around `view.render()`. It is three's
+  per-object CPU across every pass, and at horde 100 it is the largest row
+  (§4, "The frame's CPU"). Until it had a row, an 18 ms frame showed 6 ms of
+  CPU and the difference was read as GPU.
+
+Below that: draw calls, entity and body counts, tick, `sim×N`, the camera and
+the net block. `pointer: UNLOCKED` is a bug detector rather than a statistic.
+
+One solo-only knob rides the URL for feel-testing the sim's biggest CPU cost:
+`?solver=8` sets the Rapier solver iterations for that tab's world (engine
+default 16, Rapier's own 4). It is not remembered and a match ignores it.
+
+### The four ways a reading lies
+
+1. **An unfocused window.** `document.hidden` pauses rAF, the sim stops, and
+   the timestamp keeps reporting whatever partial frame was last forced.
+   Measured that way, HIGH once read *cheaper* than MEDIUM. The panel says so
+   in red.
+2. **A reload.** The pawn stands still and gets eaten; a dead-and-ragdolling
+   pawn cost 18 fps on the *same* preset (108.7 → 90.1 at `off`), which is
+   larger than the entire preset range. **Switch tiers in the menu, within one
+   page load.** `gpuMs` then reproduces within ±0.1 ms.
+3. **fps.** It is vsync-capped, so `off` and `low` are pinned to the panel and
+   say nothing about headroom. Sweep with Frame Rate on `Display`
+   (`?fps=off`): a capped loop is deliberately idling.
+4. **A degraded adapter.** It has happened twice: the adapter drops
+   `timestamp-query` mid-session and every number after that came through a
+   different device. If `gpuMs` goes null, reload and re-take. The machine also
+   drifts with heat — the same commit has read 13.1 and 17.0 ms an hour apart —
+   so before/after pairs are taken in one sitting, alternating.
+
+### The stations
+
+`content/world/probe.view.ts` — five named places, because two readings at
+`meadow` are comparable and two readings "in the game" are not. Each is
+dominated by a different cost: `spawn` (the opening frame), `meadow` (the
+grass compute and the ground shader), `pool` (the water's fragment graph),
+`wood` (the scatter's draws and the shadow pass), `plaza` (all of it at once).
+
+Heights are resolved against the real terrain at probe time, so a station
+survives somebody editing the heightfield in the studio. Every station was
+looked at on a real GPU when it was placed — the first `pool` was facing the
+plaza, and a station that is not looking at what its name says measures
+nothing.
+
+### The counts golden: `npm run probe`
+
+The one thing that CAN be automated. Headless GPU is SwiftShader and it lies
+about time (RULES C3) — it does not lie about **draw calls, triangles, render
+passes or buffer sizes**, which are what the renderer submitted and are
+identical on every adapter. Most render regressions live exactly there: the
+scatter stopped being culled, a tier stopped building its post chain, a grass
+ring that should be gated off is still dispatching.
+
+```bash
+npm run probe                 # drive Chromium over CDP, re-baseline every tier
+npm run probe -- --gfx=low    # one tier, printed, not written
+PROBE=1 npx vitest run site/test/probe-golden.test.ts
+```
+
+The baseline is committed with **the milliseconds stripped**, and a change to
+it is a deliberate re-baseline with a line in the commit — the goldens'
+discipline (G1/G2) applied to the shape of the frame.
+
+It also collects every page **exception and `console.error`** and commits them
+beside the counts, empty. That is the other half of running a real browser: a
+frame can submit exactly the right number of draws while a system throws every
+tick, and the counts would look perfect.
+
+Two things it taught us on the first run, both worth keeping:
+
+- **A render driven from outside the app loop measures nothing.** On the
+  WebGPU backend, a frame the app drew reported 356 draw calls over 21 passes;
+  the same `view.render()` called from a console reported **one of each**. The
+  post chain's passes do not all run when it is re-entered inside a single
+  task. So the probe pins the camera and waits for the loop's own frames.
+- **The software rasterizer takes the page down on the heavy tiers, once.**
+  MSAA-4 with an MRT, six depth-of-field targets and a pair of 3D storage
+  textures is a lot to ask of a CPU, and the first attempt at MEDIUM crashed
+  the tab. One retry on a fresh tab gets it, so the runner retries and records
+  a tier it still cannot reach as `unavailable` rather than losing the whole
+  run. All four tiers are in the current baseline.
+- **The classifier is right about SwiftShader.** The baseline's own device line
+  reads `laptop/0 — google/swiftshader`, which is the software row of
+  `KNOWN_GPUS` doing its job — and it means every `npm run probe` is also an
+  end-to-end check that detection still classifies something.
 
 ### The two headless benches (opt-in, `HORDE_BENCH=1`)
 
-Both are dev tools rather than tests — minutes, not milliseconds — and both
-report a table you read as RATIOS, not frames (node runs ~1.6× the browser).
+Dev tools rather than tests — minutes, not milliseconds — and both report a
+table you read as RATIOS, not frames (node runs ~1.6× the browser).
 
-- **`site/test/horde-bench.test.ts`** — the SIM. Six scenes, because they
-  fail differently: `rest` (the far field), `crush` (density), `approach`
-  (a wave walking in as a RING — every body its own front rank, so the
-  crowd LOD cannot help and is right not to), `arc` (the same walk-in in
-  the Director's REAL geometry: packs on one bearing, stacked in depth —
-  this is where depth LOD shows), `dynamic` (regime churn) and `driving`
-  (the only one that makes ragdolls). Knobs: `HORDE_SCENE`, `HORDE_N`,
-  `HORDE_PROF=<path>` for a V8 cpuprofile of the measured window.
-  **Read the regime columns** (`hib`/`rag`/`peak`), not just the mean — a
-  5× regression once hid entirely in `hib`.
+- **`site/test/horde-bench.test.ts`** — the SIM. Six scenes, because they fail
+  differently: `rest`, `crush`, `approach` (a ring, so crowd LOD cannot help),
+  `arc` (the Director's real geometry, where depth LOD shows), `dynamic` and
+  `driving`. Knobs: `HORDE_SCENE`, `HORDE_N`, `HORDE_PROF=<path>`. **Read the
+  regime columns** (`hib`/`rag`/`peak`) — a 5× regression once hid entirely in
+  `hib`.
 - **`site/test/horde-net-bench.test.ts`** — the MATCH, which the sim bench
-  cannot see at all (it runs solo/authoritative and never derives remote
-  state). A real hub, a Director-maintained horde, two clients far apart;
-  reports bytes/s per client, hub ms/tick and each mirror's ms/tick. Every
-  run is its own interest off/on A/B, in one process, because cross-sitting
-  numbers are not comparable.
+  cannot see. A real hub, two clients far apart; bytes/s per client, hub
+  ms/tick, each mirror's ms/tick, with its own interest off/on A/B in one
+  process.
 
-**Measure at more than one population, and same-sitting only.** The machine
-drifts: the same commit has read 13.1 and 17.0 ms an hour apart.
+---
+
+## 4. What is known
+
+### Allocation discipline
+
+The hot loops run thousands of times per second; per-iteration allocations
+feed the GC and stutter frames.
+
+- **Reuse scratch objects.** The rig's per-frame temporaries live on ONE
+  shared `PoseCtx` (`render/rig/ctx.ts`); state modules receive it by
+  reference. The app loop's camera scratch (`juiceOut`, `subjVel`,
+  `juiceOffScratch`) is hoisted for the same reason.
+- **Cache what is a pure function of its input.** `geomHalfExtents` allocated
+  a fresh 3-array per call and was called per near body per frame by three
+  separate systems; it is memoised on the geom now (`press.view.ts`'s
+  `halfExtentsOf`).
+- **Gate a scan on what can actually change it.** `detectDriving` and
+  `autoHitch` walk every entity and neither can change without the sim
+  advancing, so both run only on a frame that stepped a tick — at 144 Hz on a
+  60 Hz sim that is two frames in three saved.
+- **Gate raycasts on their precondition**, cheapest check first.
+- **Pool GPU resources.** Effects that recur reuse one geometry and material.
+
+### The sim, and why a handheld seeds fifty
+
+`HORDE_BENCH=1 HORDE_SCENE=arc`, 2026-09-06, this machine, node. The `arc`
+scene is the Director's real geometry — packs on one bearing, stacked in depth
+— which is the one that exercises depth LOD honestly.
+
+| bodies | hibernating | mean ms/tick | p95 | browser ≈ ×0.6 |
+|---|---|---|---|---|
+| 50 | 38 | **3.33** | 5.85 | ~2.0 mean, ~3.5 p95 |
+| 100 | 83 | **5.91** | 10.43 | ~3.5 mean, ~6.3 p95 |
+| 200 | 181 | **9.47** | 16.05 | ~5.7 mean, ~9.6 p95 |
+
+Read against §1's budgets. A desktop at the default 100 spends ~3.5 ms of a
+7 ms allowance — comfortable. A phone core is roughly two to two-and-a-half
+times slower than this desktop's, which puts 100 at **7–9 ms against a 5 ms
+budget** and 50 at 4–5 ms mean. So a handheld that has never touched the
+Gameplay row seeds 50 (ADR 0116), and that is not a guess: 100 does not fit,
+and the p95 at 50 is already outside budget, which is what a phone will feel
+as an occasional hitch rather than a low frame rate.
+
+**This is also the number no graphics preset can move.** Rapier's step is
+64–70% of a moving-horde tick and it runs on the same thread as the render.
+Every lever in §2 buys GPU time; none of them buys this.
+
+### The real ceiling: everyone simulates everything
+
+The 100-client fleet test found the bottleneck is **not** the hub — every
+client simulates the entire world. The designed answer is **regions**, still
+not built.
+
+Half of it exists: interest-managed subscriptions landed for the horde
+([ADR 0028](decisions/0028-interest-is-a-filter-on-the-state-lane.md)), so
+what a client RECEIVES is bounded by distance. What it SIMULATES is not.
+Micro-optimizing the tick buys headroom; regions change the asymptote.
+
+Two lessons from building the near half: interest radii must ENCLOSE the local
+population band, and a per-client filter breaks any "the receiver has already
+seen this" assumption in the encoder.
+
+### The frame's shape, counted
+
+From the first `npm run probe`, headless, 1280×577 buffer, `?mode=sandbox&horde=0`.
+**Counts are exact; there are deliberately no milliseconds here.**
+
+| tier | passes | meadow draws / tris | wood draws / tris | pool draws / tris |
+|---|---|---|---|---|
+| off | 3 | 238 / 714 k | 377 / 853 k | 109 / 553 k |
+| low | 8 | 272 / 1,058 k | 447 / 1,224 k | 154 / 909 k |
+| medium | 20 | 287 / 1,192 k | 462 / 1,359 k | 169 / 1,043 k |
+| high | 25 | 291 / 1,191 k | 466 / 1,357 k | 173 / 1,042 k |
+
+`wood` is the draw-call station, as its name says: the map's densest stand,
+the tarn behind it and the buildings across the water in one frame. `pool`
+is the cheapest, and the one whose triangle count moves most between OFF and
+LOW because the reed bed is a ring the low tier builds.
+
+**The pass count is the number to watch, and it is the ladder made visible:**
+3 at OFF is the escape hatch's near-empty chain, 8 at LOW is mist plus the one
+composed filmic node plus FSR1 plus the UI, 20 at MEDIUM adds ambient
+occlusion, the volumetric march and eleven bloom mips, and 25 at HIGH adds the
+gather depth of field and the froxel. `probe-golden.test.ts` asserts that
+ordering directly — a tier that stopped building its chain would show up as a
+pass count that stopped rising, which is the failure `hasPostChain` exists to
+prevent and the one that reads as "the effect doesn't work" rather than as a
+bug.
+
+The draw counts rise only ~15% from OFF to HIGH, which says what it should: at
+these stations the frame is dominated by geometry that every tier draws, and
+the presets buy passes over the same scene rather than more scene.
+
+### The frame's CPU, measured
+
+Desktop (nvidia/ampere), 60 Hz display, HIGH, `?mode=sandbox&horde=100`, a
+mob at ~10 m with 14 hero avatars bound. The frame is **CPU-bound at
+16–18 ms** with the GPU at 4.2 ms, and it splits like this (in-page, each
+piece timed around its own call, so the pieces are exact and the sum is the
+frame):
+
+| where | ms | what it is |
+|---|---|---|
+| render submit | 8–9 | three's WebGPU renderer, per render object per pass — see below |
+| sim | 3–5 | Rapier over 2,457 bodies at 16 solver iterations |
+| rig | 2 | the pose driver, already strided by distance |
+| avatars | 1.5 | retarget + springs, already strided by distance |
+| the rest | ~1 | input, HUD, GC |
+
+The submit, split by wrapping the renderer's own methods: 2.1 ms updating
+bindings, 2.0 ms in `updateMatrixWorld` (14 posed VRM hierarchies — legitimate
+skinning work; `avatar.ts` already keeps `matrixAutoUpdate` off and composes
+only written bones), 1.2 ms updating node graphs, 0.9 ms culling, 1.1 ms of
+buffer and texture uploads, 0.6 ms issuing draws. Hiding the scenery's ~395
+loose model groups saves 1.3 ms of it; hiding the skinned bodies, the prim
+pools or the sprites saves nothing measurable. **The post chain is not the
+cost**: the OFF tier's scene-only submit is still 8.3 ms.
+
+What that rules out: every per-object micro-saving on our side of the seam —
+skipping static subtrees in the matrix walk, composing fewer pool matrices —
+measured at ~0.04 ms, because the walk over a clean subtree is already cheap
+and the pools already skip still bodies. What it points at, in order of size:
+
+1. **The sim off the main thread.** Its 3–5 ms is the one block that could run
+   in parallel with the submit; today they are serial in one `rAF`.
+2. **Fewer render objects.** The scenery as a `BatchedMesh` per material with
+   `perObjectFrustumCulled` keeps the culling that instancing lost (§4 above)
+   and removes ~1.3 ms of bindings and node updates at spawn.
+3. **Solver iterations.** Measured in place on the same mob: 16 → 5.4 ms per
+   tick, 8 → 4.0–4.5, 4 → 3.6. A feel decision, so it is `?solver=` today and
+   not a default.
+
+On a 60 Hz display the game cannot show more than 60, and a frame at the
+16.7 ms edge judders between 60 and 30 under vsync — the reading that feels
+like "low fps". The fixes above are worth more than their milliseconds for
+that reason: 3 ms off a 17 ms frame is the difference between judder and
+steady.
+
+### The scatter is already culled, and instancing it is a regression
+
+Measured 2026-09-06, and it overturned the assumption that motivated the work.
+The 357 placements (143 trees, 166 rocks, 48 mushrooms, ~552 k triangles) are
+496 individual meshes — but that is the TOTAL, not the submission. Each is its
+own node with its own bounding sphere, so three culls them one by one.
+
+Medians over 40 camera stances:
+
+| | opaque draws | opaque tris | shadow draws | shadow tris |
+|---|---|---|---|---|
+| today, 496 loose meshes | **172** | **187 k** | **12** | **13 k** |
+| one InstancedMesh per archetype (139 pools) | 106 | 495 k | 88 | **464 k** |
+
+The shadow pass is the killer. The box is ±45 m riding 18 m ahead of the
+camera, so it culls ~97% of the scatter today; a pool's bounding sphere is the
+union of its placements and the scatter averages 3.57 placements per archetype
+spread over a 512 m map, so nearly every pool intersects the box and drags all
+its instances in. Spatial bucketing does not rescue it — pools go 139 → 291 at
+256 m cells → 471 at 64 m, because there is barely one placement per cell.
+
+**The shape that would win is `BatchedMesh`** — many geometries in one
+multi-draw with `perObjectFrustumCulled`, which three r185 supports on WebGPU.
+It needs a data-texture path for the fade and tint, and a real GPU to verify.
+That is an ADR's worth of work. `site/test/scenery-draws.test.ts` pins the
+current ratios so the finding survives.
 
 ### What the presets cost
 
-Measured 2026-08-13 on real hardware (Chrome/WebGPU, 144 Hz panel, DPR 1.07),
-`?horde=200` standing at spawn. **Switched IN PLACE via the ` sidebar**, not
-by reloading — see the method note below for why that matters. Median GPU ms
-over 5 s, forward sweep then reverse:
+**Measured 2026-09-06** on this machine — `desktop/3 — nvidia/ampere` by the
+classifier's own line — in a focused window, `?fps=off`, `?mode=sandbox&horde=100`,
+standing at `spawn`, a 1891×887 CSS window at DPR 1. Twelve samples of
+`gpuMs` per tier at 300 ms, read as the median. Across reloads rather than in
+place (the in-scene menu is not scriptable), which at spawn inside the first
+fifteen seconds is close to the same frame — the pawn has not moved.
 
-| preset | gpu ms | draws | Δ over off |
-|---|---|---|---|
-| off | 1.11 | 9 | — |
-| low | 1.51 | 18 | +0.40 |
-| medium | ~3.3 † | 31 | +2.2 |
-| high | ~4.5 † | 43 | +3.4 |
+| preset | gpu ms (median) | range | passes | draws | triangles | buffer |
+|---|---|---|---|---|---|---|
+| off | 0.13 * | 0.07–0.52 | 3 | 196 | 0.99 M | 1460×684 (0.77×) |
+| low | **2.95** | 1.84–4.19 | 8 | 262 | 4.28 M | 1891×887 |
+| medium | **4.46** | 3.67–5.05 | 20 | 245 | 5.66 M | 1891×887 |
+| high | **4.33** | 3.54–4.46 | 25 | 249 | 5.66 M | 1891×887 |
 
-† Both figures are INFERRED, not measured — 2.4 measured before volumetrics
-plus the 0.9 measured for them, plus DoF's 1.2 on HIGH — and the window kept
-losing focus before either could be taken directly. Re-measure both.
+Two things this says that the old table could not:
 
-Broken down, because the breakdown **contradicted the plan** and moved an
-effect between tiers:
+- **HIGH is not dearer than MEDIUM here.** The froxel replaces the volumetric
+  march (cheaper and better, as [ADR 0084](decisions/0084-the-air-is-one-volume.md)
+  claimed) and that pays for the gather DoF and full-resolution AO at this
+  pixel count. It is the first reading that backs `quality.view.ts`'s own note
+  that the froxel belongs at MEDIUM — still one machine, and still the same
+  bar (a second one) before the ladder moves.
+- \* **OFF's `gpuMs` is not comparable.** A million triangles are not 0.13 ms;
+  with `hasPostChain` false the timestamp brackets only the final blit. Read
+  OFF's cost from its counts, or add the scene pass to the query before
+  quoting it.
+
+The previous table (2026-08-13, 200 bodies in a ring the world no longer has,
+before the landscape) read off / low / medium / high as 1.11 / 1.51 / ~3.3 /
+~4.5 ms at 9 / 18 / 31 / 43 draws. Not comparable; kept only so the shape of
+the ladder then can be seen against the shape now.
+
+The breakdown, which contradicted the plan and moved an effect between tiers:
 
 | line | gpu ms | note |
 |---|---|---|
-| mist · bloom · grade · local contrast · vignette · grain | ~0.8 | the whole filmic layer, together |
-| ambient occlusion (GTAO, half res) | **~0.3** | assumed to be the expensive one; it is not. Fades out by ~30 m — where its own search radius stops resolving, ADR 0044 — so a distant scene pays less than this |
-| volumetric lighting (quarter res, 16 steps) | **~0.9**, +4 draws | measured on HIGH before froxels; now MEDIUM-and-below only |
-| froxel fog (160×90×64, two compute passes) | **~0.2 compute** | replaces the volumetric AND god rays at HIGH (ADR 0084); one healthy-adapter sitting, night scene. Compute time is NOT in `gpuMs` — the panel reads render timestamps only |
-| the terrain (ADR 0094) | **unmeasured on a healthy adapter** — one draw, 131k triangles, in the shadow pass too | headless, the SIM side is settled: 1.27 → 1.29 ms/tick at 200 walkers slab → trimesh, +120 ms boot |
-| the plants | **GPU-driven since [ADR 0098](decisions/0098-a-clump-is-a-denser-part-of-a-sward.md), a vocabulary of eight species since [0099](decisions/0099-a-drift-is-one-species-not-four.md), and the millisecond is still unmeasured.** Counts ARE exact, read off the indirect buffers at eye height over open meadow: eleven indirect draws, **30,647 plants and 337k vertices** out of ~463k compute threads (arm/scatter/cap over eleven rings), plus the press field's 65k-texel compute. The old field drew 79,028 instances and 917k vertices for ~8,100 visible blades of ONE species. Seven of the eight species are gated to a habitat, so a ring outside its own ground costs its compute and no draw at all. `Quality.grass` × the **Grass** settings row scales it | CPU: a few uniform writes, four corner rays for the cone, and a scan of entities near the camera for the press stamps. The blade count never reaches the CPU |
-| the scatter | **unmeasured** — ~380 grown skins, ~1.5 M triangles and ~700 draws, in the shadow pass too | the first landscape number to take on a healthy adapter |
-| depth of field (autofocused) | ~1.2, +12 draws → **replaced** | the gather rebuild (`dof.view.ts`) is 6 draws, tile-classified so the resting work collapses; engaged/rest costs not yet measured on a healthy adapter |
+| mist · bloom · grade · local contrast · vignette · grain | ~0.8 | the whole filmic layer, together, as ONE composed node |
+| ambient occlusion (GTAO, half res) | **~0.3** | assumed to be the expensive one; it is not |
+| volumetric lighting (quarter res, 16 steps) | **~0.9**, +4 draws | MEDIUM-and-below only |
+| froxel fog (160×90×64, two compute passes) | **~0.2 compute** | replaces the volumetric AND god rays at HIGH ([ADR 0084](decisions/0084-the-air-is-one-volume.md)); compute time is NOT in `gpuMs` |
+| god rays | **< 0.5** | a BOUND, not a number: 3.91 vs 4.20 ms means with a 0.7 ms run-to-run spread |
+| the terrain | one draw, 131,072 triangles, in the shadow pass at MEDIUM and above | headless, the SIM side is settled: 1.27 → 1.29 ms/tick at 200 walkers, +120 ms boot |
+| the plants | GPU-driven, eleven indirect draws, **30,647 plants and 337k vertices** out of ~463k compute threads at MEDIUM·Full | the millisecond is still unmeasured |
+| the scatter | ~172 draws and 187 k triangles submitted (above) | still unmeasured in ms |
+| depth of field (autofocused) | ~1.2, +12 draws → **replaced** | the gather rebuild is 6 draws, tile-classified; both states unmeasured on a healthy adapter |
 
-Volumetric cost is set by (pixels × steps) and **not** by scene complexity —
-the pass draws one box, not two hundred zombies. The volume is deliberately
-small (70 m), which the dense mist pays for: nobody can see past it anyway,
-so a fixed step count buys dense steps. Quality and cost move the same way,
-which is not how this usually goes.
-
-Depth of field WAS the one line that cost real money whether or not you were
-aiming. The gather rebuild keeps the graph static (ADR 0016) but classifies
-work by tile, so an all-sharp frame runs five nearly-empty passes — the
-resting cost story inverted. Re-measure both states before quoting numbers.
-
-It was briefly removed and brought back. The version that existed then focused
-at a FIXED distance, so aiming softened any enemy standing further away than
-the guess; widening the window to fix that left it blurring only what fog
-already hid, which made it look like a millisecond spent on nothing. Both
-problems were the fixed plane. The focus now tracks a per-frame camera
-raycast, which lets the sharp window be tight enough to read.
-
-All of it sits inside a frame whose CPU half is 7–12 ms at this count — the
-sim is still the wall, and the post stack is not close to being it.
+Volumetric cost is set by (pixels × steps), **not** by scene complexity — the
+pass draws one box, not two hundred zombies.
 
 Two GTAO knobs were tried and rejected on measurement: `samples` 16→8 made no
-difference at all (3.15/3.34/3.47/3.67 against 3.60/3.21), and
-`useTemporalFiltering` is a quality option, not a cost one.
+difference at all, and `useTemporalFiltering` is a quality option rather than
+a cost one.
 
-**Method, because two obvious approaches both lie:**
+### What the tier work changed, in counts
 
-- **Do not compare across reloads.** The pawn stands still and gets eaten,
-  and a dead-and-ragdolling pawn cost 18 fps on the SAME preset (108.7 → 90.1
-  at `off`) — as large as the entire preset range. Switch tiers in the
-  sidebar within one page load instead; `gpuMs` then reproduces within
-  ±0.1 ms.
-- **Do not use fps.** It is vsync-capped (144 here), so `off` and `low` are
-  pinned to the panel and the reading says nothing about headroom. `gpuMs` is
-  the only preset-sensitive number.
-- **Sweep with Frame Rate on `Display`** (Settings → Graphics, or `?fps=off`).
-  A capped loop is deliberately idling: it refuses callbacks it could have
-  drawn, so `gpuMs` measures a frame the machine was in no hurry to finish and
-  says nothing about what it could do. The dev panel names the cap beside fps
-  for exactly this reason — `60 cap` there invalidates the sweep the same way
-  an unfocused window does (ADR 0043).
-- **`?horde=500` is not measurable this way at all.** Three medium runs
-  minutes apart read 30.4 / 53.5 / 49.8 fps and 5.51 / 4.00 / 4.13 gpu ms —
-  the crush's own variance swamps any preset delta, and `high` even read
-  *cheaper* than `medium` once. What is solid at 500: the frame is 19–33 ms
-  with only 4–5.5 ms of it GPU. Whatever limits 500, it is not the post stack.
-- No soak/bot harness was ported to this kit yet. The ancestor's soak bots
-  (headless clients driving load + hash-checking) are how fy found its O(N²)
-  fanout melt at ~40 clients — rebuild that shape against `site/server.ts`
-  when multiplayer load matters.
-- Chrome DevTools performance profiles the render loop; the sim loop is plain JS
-  and profiles cleanly there too.
+| | before | after |
+|---|---|---|
+| iPhone at LOW, drawing buffer | 0.33 MP | ~1.34 MP |
+| 1080p desktop at LOW | 2.07 MP | 1.70 MP |
+| MEDIUM on a 4K panel | 8.3 MP | 4.2 MP |
+| HIGH on a 5K panel at 2× | 14.7 MP | 9.0 MP |
+| resident audio PCM | ~282 MB | ~4 MB (streamed) |
+| `site/dist` | 31.4 MB | 20.7 MB |
+| `mx_noise` per water fragment, LOW | 19 | 6 |
+| full-buffer copy for the water | every tier, every frame | FULL tier only — the node is not built below it |
+| ripple sim rate | once per *frame* (144/s at 144 Hz) | 60/s at any frame rate, 0 when unstamped for 3 s |
+| grass dispatches / threads at LOW·Full | 57 / 526,616 | 15 / 161,040 |
+| spray draws | up to 96 sprites | 1 instanced, or 0 |
+
+MEDIUM·Full and HIGH·Full are unchanged at 57 dispatches and 526,616 threads,
+which is the point: the tiers where the look was tuned did not move.
+
+---
+
+## 5. Adding something that draws
+
+The checklist, so a new render system arrives already tiered. The long form
+lives in [RECIPES.md](RECIPES.md).
+
+1. **Name the `Quality` field that gates it**, or add one — and `quality.test.ts`'s
+   key-set assertion will make you answer out loud whether it is render-only.
+   A number the sim reads is a desync, not a setting.
+2. **Declare `castShadow` / `receiveShadow` / `frustumCulled` on purpose**,
+   with a comment. `frustumCulled = false` means the shadow pass draws it from
+   anywhere on the map.
+3. **Allocate nothing in `update`.** Hoist to construction; memoise pure
+   functions of a stable input.
+4. **Route a full-entity scan through the shared near-body gather** rather
+   than adding a fifth walk of `world.entities`.
+5. **Re-baseline the probe** (`npm run probe`) and put the delta in the commit.
+6. **Take a `gpuMs` before and after at a station**, in one page load, in a
+   focused window, with `?fps=off`.
+
+And the limit that no checklist removes: **a number from the probe is
+trustworthy, a screenshot is evidence, and neither is a verdict on feel.**
+Headless GPU is SwiftShader and lies; the studio gets a human to the right
+frame in one click, and does not replace them (RULES C2/C3).

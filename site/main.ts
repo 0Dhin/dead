@@ -3,6 +3,7 @@ import {
   FPS_CAPS,
   FPS_CAP_SETTING_KEY,
   createSchizoApp,
+  isHandheld,
   readSettingIndex,
   writeSetting,
 } from '@schizo/client'
@@ -29,6 +30,8 @@ import { CONTENT, MULTIPLAYER, NET } from './config'
 import { installMobileDisplay } from './display'
 import { PAWN_TUNING } from '../content/pawn/tuning'
 import { environment } from '../content/world/environment.view'
+import { autoDefaults } from '../content/world/quality.view'
+import { PROBE_STATIONS } from '../content/world/probe.view'
 import { BRACKETS } from '../content/ui/tokens.view'
 import { worldHelp } from '../content/world/help.view'
 import { PAWN_AVATAR } from '../content/pawn/view'
@@ -54,6 +57,11 @@ import { currentCode } from '../content/ui/menu/multiplayer.view'
 // import the site — P2). Lives here rather than in manifest.client.ts so
 // site tests that import views do not boot a wallet session.
 hud.account = createAccountClient()
+
+/** What a handheld seeds when nobody has picked (ADR 0116). A rung on
+ *  `HORDE_SIZES` — the row stores an index — and 50 rather than 0 because a
+ *  zombie game with no zombies is a different game, not a lighter one. */
+const HANDHELD_HORDE = 50
 
 const q = new URLSearchParams(location.search)
 
@@ -289,6 +297,15 @@ if (heightParam !== null && isHeightBand(heightParam) && !spawnParams) {
 // showing what was picked while the tab runs what was typed, which is the same
 // bargain `?morph` strikes with the height band.
 //
+// ?solver=N — Rapier solver iterations for a solo world, for feel-testing the
+// sim's biggest CPU knob live (docs/performance.md §2). Solo only, like
+// ?horde: a match's world is the hub's. Not remembered — a feel experiment
+// should not outlive the tab.
+const solverParam = q.has('solver') ? Number(q.get('solver')) : NaN
+const solverIterations = net !== 'match' && Number.isInteger(solverParam) && solverParam >= 1 && solverParam <= 64 ? solverParam : undefined
+if (q.has('solver') && solverIterations === undefined) console.warn(`[schizo] ?solver=${q.get('solver')} ignored — solo only, an integer 1…64`)
+if (solverIterations !== undefined) console.log(`[schizo] solver iterations: ${solverIterations}`)
+
 // SOLO ONLY, and refused rather than half-applied in a match: the hub seeds
 // the world there and the client never runs `bootstrap` at all, so honouring
 // this would silently mean one number in the tab and another in the world.
@@ -304,7 +321,14 @@ if (net === 'match') {
   console.log(`[schizo] horde: ${horde}`)
 } else {
   if (q.has(HORDE_PARAM)) console.warn(`[schizo] unknown ?horde=${q.get(HORDE_PARAM)} — playing what was remembered.`)
-  const horde = hordeOf(readSettingIndex(HORDE_KEY, HORDE_SIZES.length, hordeIndexOf(HORDE_DEFAULT)))
+  // The fallback is the device's (ADR 0116): a phone that never touched the
+  // Gameplay row seeds fewer bodies, because the sim is the wall there and no
+  // preset moves it (docs/performance.md §4). THE ONE SIM-READ NUMBER in the
+  // device work, legal as `?mode` and `?horde` are: chosen here before the
+  // world exists, refused in a match above. `isHandheld()` rather than the
+  // classifier because this runs before `makeView` has an adapter to ask.
+  const hordeDefault = isHandheld() ? HANDHELD_HORDE : HORDE_DEFAULT
+  const horde = hordeOf(readSettingIndex(HORDE_KEY, HORDE_SIZES.length, hordeIndexOf(hordeDefault)))
   if (horde !== HORDE_DEFAULT) console.log(`[schizo] horde: ${horde} (remembered)`)
   worldBootstrap = (s) => bootstrap(s, { mode, horde })
 }
@@ -313,6 +337,44 @@ if (net === 'match') {
 // Armed before the app boots so the very first touch counts; a no-op on
 // anything with a precise pointer.
 installMobileDisplay()
+
+// --- THE BOOT SCREEN. The markup is inline in `index.html` (it covers the
+// stretch before this module is fetched); this is the part only the app
+// knows — when it is ready, and when the player said go. One tap carries
+// three riders: `display.ts`'s fullscreen request needs a gesture, the
+// AudioContext needs one to leave `suspended` (the soundscape fetches nothing
+// before that), and a black screen cannot say "loading" from "broken". The
+// overlay is `pointer-events: none` so the click reaches the canvas and the
+// document listeners underneath; this only watches.
+const boot = document.getElementById('boot')
+
+const dismissBoot = (): void => {
+  if (!boot) return
+  boot.classList.add('gone')
+  // Removed after the fade: a full-screen layer at opacity 0 still composites.
+  // A timeout, because `prefers-reduced-motion` removes the transition and
+  // `transitionend` never comes.
+  setTimeout(() => boot.remove(), 500)
+}
+
+const bootReady = (): void => {
+  if (!boot) return
+  boot.classList.add('ready')
+  const go = (): void => {
+    document.removeEventListener('touchend', go, true)
+    document.removeEventListener('click', go, true)
+    dismissBoot()
+  }
+  // Both events, capture — as display.ts does: Android honours only a
+  // release gesture, and a drag that never becomes a click still counts.
+  document.addEventListener('touchend', go, true)
+  document.addEventListener('click', go, true)
+}
+
+const bootFailed = (err: unknown): void => {
+  console.error('[schizo] the app failed to start:', err)
+  boot?.classList.add('failed')
+}
 
 void createSchizoApp({
   defs,
@@ -353,6 +415,18 @@ void createSchizoApp({
   bindings: DEAD_SCHEME,
   help: worldHelp,
   environment,
+  // Five places to stand (docs/performance.md): the kit owns the instrument,
+  // the world owns the list.
+  probeStations: PROBE_STATIONS,
+  solverIterations,
+  // How many bodies this device dresses (ADR 0116): the kit owns the ceilings,
+  // the world's policy over its own look picks the numbers.
+  budgets: (device) => {
+    const a = autoDefaults(device)
+    return { avatars: a.avatarBudget, crowd: a.crowdCap }
+  },
   footstepUrls: [footstep1Url, footstep2Url, footstep3Url, footstep4Url],
   groanUrls: [groanUrl, groan2Url, groan3Url, groan4Url, groan5Url, groan6Url],
 })
+  .then(bootReady)
+  .catch(bootFailed)

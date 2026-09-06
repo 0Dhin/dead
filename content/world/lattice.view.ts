@@ -43,6 +43,16 @@ import { asFloat } from './tsl.view'
  * The vertex shader reads its own cell back out of the record and rebuilds
  * whatever it is from there.
  *
+ * ── The window follows the reach ──
+ *
+ * `w` used to be baked into the shader, which meant the Grass row's `reach`
+ * shrank the field and not the work: every thread the widest row needs was
+ * still launched, and more of them were rejected. `w` is a uniform now and the
+ * dispatch is sized from it (`windowFor`, `Ring.setWindow`), so `Sparse` walks
+ * 38% of the cells rather than all of them. Nothing about the FIELD changes —
+ * a thing is a hash of its absolute cell index, so a narrower window is a
+ * smaller view of the same meadow.
+ *
  * ── Why this is a module and not a copy ──
  *
  * It was written inside `grass.view.ts` for the grass and it is not about
@@ -88,6 +98,8 @@ const CULL_MARGIN = 0.35
 const CULL_KEEP = 4
 /** Below this the camera's forward has no azimuth worth testing. */
 const CULL_FLAT = 0.15
+/** Hoisted: `for (const s of [-1, 1])` built two arrays a frame. */
+const SIGNS = [-1, 1] as const
 
 export interface Cull {
   /** The camera, for the compute — which has no `cameraPosition` of its own,
@@ -124,9 +136,9 @@ export function makeCull(): Cull {
       const ty = Math.tan((camera.fov * Math.PI) / 360)
       const tx = ty * camera.aspect
       let spread = 0
-      for (const sx of [-1, 1]) {
-        for (const sy of [-1, 1]) {
-          corner.set(sx * tx, sy * ty, -1).applyQuaternion(camera.quaternion)
+      for (let a = 0; a < 2; a++) {
+        for (let b = 0; b < 2; b++) {
+          corner.set(SIGNS[a]! * tx, SIGNS[b]! * ty, -1).applyQuaternion(camera.quaternion)
           if (Math.hypot(corner.x, corner.z) < CULL_FLAT) {
             cos.value = -1
             return
@@ -161,18 +173,50 @@ export interface RingShape {
   cap: [number, number]
 }
 
-export interface Ring {
+/**
+ * What a cell knows about itself — handed to the caller's gate in the compute
+ * and carried on the `Ring` for the draw, so both rebuild the same thing.
+ */
+export interface RingArgs {
   /** `floor(camera / spacing)`, driven by `driveCells` so the compute and the
    *  draw index the same lattice. */
   readonly camCell: ReturnType<typeof uniform<'vec2', THREE.Vector2>>
   /** The LOCAL cell this instance owns, read back out of the record. */
   readonly lx: Node<'float'>
   readonly lz: Node<'float'>
+  /** Half the window in cells, a uniform because the Grass row's reach now
+   *  sizes it (`setWindow`). `camCell + local − halfW` is the ABSOLUTE cell
+   *  everything is hashed from, so a narrower window is a smaller view of the
+   *  same field — and the compute and the draw must agree on it to the cell. */
+  readonly halfW: Node<'float'>
+}
+
+export interface Ring extends RingArgs {
+  /** Metres per cell — carried so `driveCells` needs no parallel table of
+   *  shapes to index in step with the rings. */
+  readonly spacing: number
   /** How many instances the record can hold. */
   readonly capacity: number
   readonly arm: ComputeNode
   readonly scatter: ComputeNode
   readonly cap: ComputeNode
+  /**
+   * Narrow the window to `w` cells a side: `w²` threads dispatched, `w²`
+   * cells walked. Tier-time, never per frame — see `windowFor`.
+   */
+  setWindow(w: number): void
+}
+
+/**
+ * The window a reach needs, in cells. `Sparse` (0.62) used to launch every
+ * thread the widest row needs and reject more of them; sizing the window to
+ * the reach finally reduces threads LAUNCHED. Always EVEN and clamped to the
+ * declared `w`: an odd window shifts every absolute index by half a cell and
+ * re-rolls the whole meadow on a menu click.
+ */
+export function windowFor(w: number, reach: number): number {
+  const r = Math.max(0, Math.min(1, reach))
+  return Math.max(2, Math.min(w, 2 * Math.round((w * r) / 2)))
 }
 
 /**
@@ -187,9 +231,13 @@ export function makeRing(
   shape: RingShape,
   geo: THREE.InstancedBufferGeometry,
   cull: Cull,
-  alive: (camCell: ReturnType<typeof uniform<'vec2', THREE.Vector2>>, lx: Node<'float'>, lz: Node<'float'>) => Node<'bool'>,
+  alive: (a: RingArgs) => Node<'bool'>,
 ): Ring {
   const camCell = uniform(new THREE.Vector2())
+  /** The live window, in cells. `shape.w` is its widest — the value the ring
+   *  was authored for at reach 1 — and `setWindow` only ever narrows it. */
+  const uW = uniform(shape.w, 'int')
+  const halfW = asFloat(float(uW).mul(0.5))
   const [cw, ch] = shape.cap
   const capacity = cw * ch
   const indexCount = geo.getIndex()!.count
@@ -230,11 +278,14 @@ export function makeRing(
   // expensive, so most threads cost a length and a dot.
   const scatter = Fn(() => {
     const idx = int(instanceIndex)
-    If(idx.lessThan(shape.w * shape.w), () => {
-      const lx = float(idx.mod(shape.w))
-      const lz = float(idx.div(shape.w))
-      const ix = camCell.x.add(lx).sub(shape.w / 2)
-      const iz = camCell.y.add(lz).sub(shape.w / 2)
+    // The window is a uniform now, so the bound is one too. The dispatch is
+    // already sized to it (`setWindow`); this is the guard for the tail of the
+    // last workgroup, which `w²` need not fill exactly.
+    If(idx.lessThan(uW.mul(uW)), () => {
+      const lx = float(idx.mod(uW))
+      const lz = float(idx.div(uW))
+      const ix = camCell.x.add(lx).sub(halfW)
+      const iz = camCell.y.add(lz).sub(halfW)
       const r1 = hash2(vec2(ix, iz))
       const r2 = hash2(vec2(ix, iz).add(vec2(7.3, 1.1)))
       const latticeXZ = vec2(ix.add(r1).mul(shape.spacing), iz.add(r2).mul(shape.spacing))
@@ -244,7 +295,7 @@ export function makeRing(
       const facing = to.div(d.max(1e-4)).dot(cull.fwd)
       const seen = facing.greaterThan(cull.cos).or(d.lessThan(CULL_KEEP))
       If(inRing.and(seen), () => {
-        If(alive(camCell, lx, lz), () => {
+        If(alive({ camCell, lx: asFloat(lx), lz: asFloat(lz), halfW }), () => {
           const slot = atomicAdd(ind.element(ARG_INSTANCE_COUNT), uint(1))
           If(slot.lessThan(uint(capacity)), () => {
             const s = int(slot)
@@ -263,14 +314,34 @@ export function makeRing(
 
   const slot = int(instanceIndex)
   const texel = recNode.load(ivec2(slot.mod(cw), slot.div(cw)))
-  return { camCell, lx: asFloat(texel.r), lz: asFloat(texel.g), capacity, arm, scatter, cap }
+  return {
+    camCell,
+    lx: asFloat(texel.r),
+    lz: asFloat(texel.g),
+    halfW,
+    spacing: shape.spacing,
+    capacity,
+    arm,
+    scatter,
+    cap,
+    setWindow(w: number): void {
+      const n = Math.max(2, Math.min(shape.w, Math.round(w)))
+      if (n === uW.value) return
+      uW.value = n
+      // The dispatch itself. `ComputeNode.count` is read by the backend on
+      // every dispatch and re-derives the workgroup count when it changes
+      // (`WebGPUBackend.compute`), and three's own bounds uniform follows it —
+      // so this is a live number, not a rebuild.
+      scatter.count = n * n
+    },
+  }
 }
 
 /** `floor(camera / spacing)` for every ring, once a frame. */
-export function driveCells(rings: readonly Ring[], shapes: readonly RingShape[], cam: THREE.Vector3): void {
+export function driveCells(rings: readonly Ring[], cam: THREE.Vector3): void {
   for (let i = 0; i < rings.length; i++) {
-    const s = shapes[i]!.spacing
-    rings[i]!.camCell.value.set(Math.floor(cam.x / s), Math.floor(cam.z / s))
+    const r = rings[i]!
+    r.camCell.value.set(Math.floor(cam.x / r.spacing), Math.floor(cam.z / r.spacing))
   }
 }
 

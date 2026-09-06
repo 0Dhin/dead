@@ -3,7 +3,7 @@ import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { attribute, texture } from 'three/tsl'
 import type { EntityInst, SimWorld, V3 } from '@schizo/engine'
 import type { SkidMark, Views } from '../def'
-import { colorToLinear, skidTexture } from './puff'
+import { PARKED, colorToLinear, skidTexture } from './puff'
 import type { VehicleFxState } from './vehicleFx'
 
 /**
@@ -41,6 +41,14 @@ const SEGMENT_SPACING = 0.15 // m between laid segments
 const LIFT = 0.012 // m above the contact point to beat z-fighting
 const LOD_FAR = 130 // m — don't lay marks past this
 const MAX_OPACITY = 0.72 // peak alpha of a fresh hot mark (kept < 1 so it stays a scuff, not paint)
+/**
+ * Alpha below which a fragment is DISCARDED rather than blended (ADR 0041).
+ * A mark is a quad with no normal attribute, so on the AO tiers its soft
+ * transparent edges would otherwise overwrite the normal buffer and GTAO
+ * would multiply a dark rectangle over every tyre track.
+ */
+const ALPHA_CUTOFF = 0.02
+
 
 interface Resolved {
   wheels: string[]
@@ -116,12 +124,23 @@ export class SkidSync {
   private update(ent: EntityInst, inst: SkidInst, fx: VehicleFxState, dt: number): void {
     const a = inst.aAlpha.array as Float32Array
     let dirty = false
-    // Fade every live mark (opacity = heat-strength × remaining life).
+    // Fade every live mark (opacity = heat-strength × remaining life), and
+    // PARK the one that just ran out. One test decides both: `remain === 0` is
+    // this file's only definition of expired.
+    //
+    // Parking is not tidiness. The mesh draws its whole ring every frame —
+    // `count` is the cap and a faded slot is never compacted out — so a mark
+    // left at full size after its alpha hit zero still runs its quad through
+    // the rasterizer and samples the tread texture for every fragment, all of
+    // it thrown away by the blend. On a car that has been drifting, that is
+    // 255 stale quads under the live one. A zero-scale matrix collapses the
+    // quad to a point instead, and a LIVE mark is untouched.
     for (let i = 0; i < inst.age.length; i++) {
       if (inst.age[i] >= inst.def.life) continue
       inst.age[i] += dt
       const remain = inst.age[i] >= inst.def.life ? 0 : 1 - inst.age[i] / inst.def.life
       a[i] = inst.strength[i] * remain * MAX_OPACITY
+      if (remain === 0) inst.mesh.setMatrixAt(i, PARKED)
       dirty = true
     }
     // Lay new segments per wheel — GROUNDED (probe hit) + slipping + on a
@@ -249,6 +268,7 @@ export class SkidSync {
     // Dark desaturated rubber scuff, alpha-blended through the soft tread
     // texture; per-instance colour (surface tint) + opacity from attributes.
     const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false })
+    mat.alphaTest = ALPHA_CUTOFF // ADR 0041
     mat.colorNode = attribute('aTint', 'vec3')
     mat.opacityNode = texture(skidTexture()).a.mul(attribute('aAlpha', 'float'))
     // Per-surface tint allow-list (rubber-dark on tarmac, browner on dirt, …);
@@ -262,9 +282,8 @@ export class SkidSync {
     const mesh = new THREE.InstancedMesh(geo, mat, def.cap)
     mesh.frustumCulled = false
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    // Park every instance invisible (alpha 0, off-screen).
-    this.m.compose(new THREE.Vector3(0, -1000, 0), new THREE.Quaternion(), new THREE.Vector3(0, 0, 0))
-    for (let i = 0; i < def.cap; i++) mesh.setMatrixAt(i, this.m)
+    // Park every instance invisible (alpha 0, zero scale, off-screen).
+    for (let i = 0; i < def.cap; i++) mesh.setMatrixAt(i, PARKED)
     mesh.instanceMatrix.needsUpdate = true
     this.scene.add(mesh)
     const last = new Map<string, V3 | null>()

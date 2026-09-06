@@ -6,6 +6,14 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 // — the cycle erases at compile time.
 import type { EnvFrame, SettingSpec } from '../api'
 import { makeSky, type ResolvedSky, type Sky, type SkyPalette } from './sky'
+import {
+  classify,
+  describeDevice,
+  parseDeviceOverride,
+  probeSignals,
+  type AdapterInfo,
+  type DeviceProfile,
+} from '../device'
 
 /** @types/three declares `PassNode` only as its module's default export, not
  *  on the `three/webgpu` barrel — this is the same class, named off the
@@ -16,6 +24,17 @@ export interface View {
   renderer: WebGPURenderer
   scene: THREE.Scene
   camera: THREE.PerspectiveCamera
+  /** What machine this is (ADR 0116), classified once at the door. On the
+   *  `View` because the world's `environment` hook already receives one, so
+   *  the presets can pick a default with no new seam. Never re-probed. */
+  device: DeviceProfile
+  /** The resolution governor's factor, 0.5…1 (ADR 0117). The framework writes
+   *  it; content's `applyResolution` reads it — the buffer keeps one owner. */
+  dynamicScale: number
+  /** After the canvas resized (a drag, a rotate, a URL bar collapsing). A
+   *  pixel budget is a function of the CSS size, so the buffer's owner has to
+   *  be told. Returns an unsubscribe. */
+  onResize(cb: () => void): () => void
   /** The frame goes through this, not renderer.render — it carries the post
    * stack (scene pass + soft bloom on HDR emitters). */
   render: () => void
@@ -86,10 +105,19 @@ function webgpuDoor(mount: HTMLElement, detail: string): Error {
 export async function makeView(mount: HTMLElement = document.body): Promise<View> {
   if (!('gpu' in navigator)) throw webgpuDoor(mount, 'navigator.gpu is not available')
 
+  // The adapter, asked for twice on purpose: three requests its own inside
+  // `init()` and keeps only the device, so `adapter.info` — the strings the
+  // classifier reads — is unreachable afterwards. `high-performance` goes to
+  // both requests; on a two-GPU laptop the default may hand us the integrated
+  // part. The browser may ignore it, so the classifier reads what it got.
+  const adapterInfo = await readAdapterInfo()
+
   // trackTimestamp: the backend only engages it when the adapter has
   // 'timestamp-query', so this is free where unsupported and gives the HUD
   // real GPU frame time where it isn't.
-  const renderer = new WebGPURenderer({ antialias: true, trackTimestamp: true })
+  const renderer = new WebGPURenderer({ antialias: true, trackTimestamp: true, powerPreference: 'high-performance' })
+  // The boot default only — a world's preset owns this from its `environment`
+  // hook onward (`bufferScale`).
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, PIXEL_RATIO_CAP))
   renderer.setSize(window.innerWidth, window.innerHeight)
   // Neutral (Khronos PBR) keeps the pastel palette honest — filmic curves
@@ -113,11 +141,31 @@ export async function makeView(mount: HTMLElement = document.body): Promise<View
     2000,
   )
 
-  window.addEventListener('resize', () => {
+  // A pixel budget is a function of the CSS size, so the buffer's owner has
+  // to hear about every resize — a rotate, a URL bar collapsing — or it
+  // renders at the scale the old shape implied.
+  const resizeSubs = new Set<() => void>()
+  const onResize = (cb: () => void): (() => void) => {
+    resizeSubs.add(cb)
+    return () => resizeSubs.delete(cb)
+  }
+  const handleResize = (): void => {
     camera.aspect = window.innerWidth / window.innerHeight
     camera.updateProjectionMatrix()
     renderer.setSize(window.innerWidth, window.innerHeight)
-  })
+    for (const cb of resizeSubs) cb()
+  }
+  window.addEventListener('resize', handleResize)
+  // A rotate fires `resize` before the new dimensions are always in place;
+  // the orientation event is late enough. The handler is idempotent.
+  try {
+    screen.orientation?.addEventListener('change', handleResize)
+  } catch {
+    /* no ScreenOrientation (older Safari) — the `resize` above is the cover */
+  }
+  // A phone's URL bar sliding away moves the visual viewport before
+  // `innerHeight` follows.
+  window.visualViewport?.addEventListener('resize', handleResize)
 
   const post = new RenderPipeline(renderer)
   const scenePass = pass(scene, camera) // inherits the renderer's MSAA samples
@@ -126,7 +174,35 @@ export async function makeView(mount: HTMLElement = document.body): Promise<View
     post.render()
   }
 
-  return { renderer, scene, camera, render, post, scenePass }
+  // After `init()`: half the signals are the device's (granted features,
+  // compat mode, limits). `?device=`/`?gpu=` force it for this tab only.
+  const device = classify(probeSignals(renderer as unknown as Parameters<typeof probeSignals>[0], adapterInfo), parseDeviceOverride(location.search))
+  console.info(`[schizo] device: ${describeDevice(device)}`)
+
+  return { renderer, scene, camera, render, post, scenePass, device, dynamicScale: 1, onResize }
+}
+
+/** The adapter's own account of itself, or null — a normal answer: some
+ *  browsers strip `GPUAdapter.info` and Safari reports nothing. The classifier
+ *  has fallbacks for it, so this never throws and never blocks the door. */
+async function readAdapterInfo(): Promise<AdapterInfo | null> {
+  try {
+    // Not in every package's DOM lib (the stage has no WebGPU types) — the
+    // door above tests `'gpu' in navigator` for the same reason.
+    const gpu = (navigator as Navigator & { gpu?: { requestAdapter(o?: { powerPreference?: string }): Promise<unknown> } }).gpu
+    if (gpu === undefined) return null
+    const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' })
+    const info = (adapter as unknown as { info?: AdapterInfo } | null)?.info
+    if (info == null) return null
+    return {
+      vendor: info.vendor ?? '',
+      architecture: info.architecture ?? '',
+      device: info.device ?? '',
+      description: info.description ?? '',
+    }
+  } catch {
+    return null
+  }
 }
 
 /** Handle over everything `defaultEnvironment` built — all of it live-

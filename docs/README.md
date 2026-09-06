@@ -36,7 +36,7 @@ stopped being read.)
 | [water.md](water.md) | How does water get into a recipe-built world without a mesh or a second sim? A pool is a stamp, the engine has liquid volumes, the pawn swims, the surface is BotW's — built 2026-09-04; ADR 0105 is the record | Rationale + findings; what is owed is listed |
 | [conventions.md](conventions.md) | House style: tunables, comments, file size | Rarely |
 | [platform.md](platform.md) | Cloudflare: what ships now, the DO recipe + spike numbers | With the platform |
-| [performance.md](performance.md) | Budgets and the frame | With the budgets |
+| [performance.md](performance.md) | Will it run on a phone? What is a frame allowed to cost, how do I measure it honestly, and what is known? | With the budgets and the measurements |
 | [glossary.md](glossary.md) | What words mean here | With the vocabulary |
 | [decisions/](decisions/) | Why is this the way it is? | Always — ADRs, cited from code |
 | [../PLAN.md](../PLAN.md) | What is left to do, in what order? | With the backlog — intentions only, never facts |

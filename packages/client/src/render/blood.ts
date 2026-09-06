@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { MeshBasicNodeMaterial, SpriteNodeMaterial } from 'three/webgpu'
-import { attribute, mix, oneMinus, smoothstep, step, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { attribute, mix, oneMinus, positionLocal, smoothstep, step, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { makeRng, type V3 } from '@schizo/engine'
 import { colorToLinear, radialAlpha, softParticleFade } from './puff'
 
@@ -379,14 +379,29 @@ export class BloodFX {
     mat.alphaTest = ALPHA_CUTOFF
     const cell = attribute<'vec4'>('aCell', 'vec4')
     const age = this.uTime.sub(cell.z).max(0)
+    // ONE definition of expired, read by both stages: 1 while the decal lives,
+    // exactly 0 past its life (and 0 for a zeroed slot, which has life 0 and
+    // so is born expired).
+    const alive = oneMinus(step(cell.w, age))
     // Drying AND expiry live here, which is what makes a laid decal free: the
     // CPU never touches a splat again. (A pool is the one exception, and only
     // while it spreads — `frame` re-composes its matrix for POOL_GROW seconds.)
+    //
+    // Expiry has to reach the VERTEX stage too, because the draw is always the
+    // whole ring: `instanceCount` is the cap, a slot is never compacted out,
+    // and an alpha of zero is a value a fragment ARRIVES AT — the quad is
+    // rasterized and the atlas sampled first. Collapsing the instance to a
+    // point instead makes a stale splat cost four vertices and no fragments;
+    // a live one multiplies by 1 and is untouched.
+    mat.positionNode = positionLocal.mul(alive)
     mat.colorNode = mix(vec3(...colorToLinear(SPLAT_FRESH)), vec3(...colorToLinear(SPLAT_DRY)), smoothstep(dryStart, dryEnd, age))
     mat.opacityNode = texture(splatTexture(), uv().mul(vec2(1 / ATLAS_COLS, 1 / ATLAS_ROWS)).add(cell.xy)).a
       .mul(attribute<'float'>('aAlpha', 'float'))
       .mul(cell.w.sub(age).div(fade).saturate())
-      .mul(oneMinus(step(cell.w, age))) // hard off past life — a zeroed slot is born expired
+      // The same gate in the fragment stage. With the quad collapsed these
+      // fragments never run; it stays so the alpha and the position cannot
+      // come to disagree about what expired means.
+      .mul(alive)
     const mesh = new THREE.InstancedMesh(geo, mat, cap)
     mesh.name = name
     mesh.frustumCulled = false

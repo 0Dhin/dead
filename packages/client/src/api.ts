@@ -6,6 +6,8 @@ import type { CursorState } from './render/aim'
 // Type-only, and type-only in the other direction too (view.ts imports
 // EnvFrame/SettingSpec from here) — the cycle erases at compile time.
 import type { Environment, View } from './render/view'
+import type { DeviceProfile } from './device'
+import type { ProbeStation } from './probe'
 import type { InputController } from './input/input'
 import type { ControlScheme } from './input/stock'
 
@@ -489,6 +491,24 @@ export interface SchizoAppOptions {
    *  HUD sidebar (ADR 0016). Returning nothing is still fine — a static look
    *  needs neither. */
   environment?: (view: View) => Environment | void
+  /**
+   * How many bodies this device should dress (ADR 0116) — the hero-avatar and
+   * crowd-skin ceilings. A function of the classified device rather than two
+   * numbers, because the kit must not learn what a phone is and the framework
+   * must not import content. Clamped to the shipped maxima; read once, at
+   * construction, because they size GPU buffers.
+   */
+  budgets?: (device: DeviceProfile) => { avatars?: number; crowd?: number }
+  /** Places to stand, so two performance readings can be compared. The kit
+   *  owns the instrument (`__schizo.probe()`), the world owns the list —
+   *  the split `help` and `bindings` make. Omitted, the probe reports the
+   *  current camera as one station called `here`. */
+  probeStations?: readonly ProbeStation[]
+  /** Rapier solver iterations for a SOLO world; omitted, the engine's default.
+   *  A feel knob exposed so it can be A/B'd live (`?solver=` in the site)
+   *  without touching the goldens, which build their own worlds. Ignored in a
+   *  match — the hub owns that world. */
+  solverIterations?: number
   /** Control-hint formatter for the HUD help line; omit for `defaultHelpText`
    *  (fy vocabulary). The app prepends transient notices to what it returns. */
   help?: (ctx: HelpContext) => string

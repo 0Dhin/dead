@@ -28,6 +28,16 @@ than a picture.
 
 ## Rules specific to rendering
 
+- **A new drawing system arrives tiered, or it arrives broken on a phone.**
+  The six-point checklist is [docs/RECIPES.md](../../../../docs/RECIPES.md)
+  "Add a render system", and the budgets it spends against are
+  [docs/performance.md](../../../../docs/performance.md) §1. The two failures
+  it exists to stop are both real and both shipped here: a graph that
+  multiplies an expensive term by zero at low tiers still pays for it (the
+  water's framebuffer copy, every tier, every frame), and a compute whose
+  thread count is a build-time constant does not get cheaper when the density
+  does (the grass, until the rings learned a `minGrass`).
+
 - **A metre in this folder belongs to a BODY, not to the world.** Characters
   come in sizes (ADR 0007), so every length here — a probe, a reach, a plant
   height, an IK guard — multiplies by the right factor off `inst.body`

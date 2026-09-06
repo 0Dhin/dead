@@ -8,7 +8,19 @@
 // a screenshot are both blind to (RULES C2/C3). ADR 0101 records what looking
 // found; these are the things looking would not.
 import { describe, expect, it } from 'vitest'
-import { BUGS, BUG_RINGS, CARRION_BODIES, CARRION_EACH, NEAR_FULL, NEAR_GONE } from '../../content/world/bugs.view'
+import * as THREE from 'three'
+import { pass } from 'three/tsl'
+import { bodyIdOf, type SimWorld } from '@schizo/engine'
+import type { View } from '@schizo/client'
+import { BUGS, BUG_RINGS, CARRION_BODIES, CARRION_EACH, NEAR_FULL, NEAR_GONE, makeCarrion } from '../../content/world/bugs.view'
+import { windowFor } from '../../content/world/lattice.view'
+import { GRASS_DEFAULT_INDEX, GRASS_TIERS, QUALITY } from '../../content/world/quality.view'
+
+/** What a preset and a Grass row make between them — the number every
+ *  `minGrass` on this list is compared against. */
+const effective = (name: 'off' | 'low' | 'medium' | 'high', row: number): number =>
+  QUALITY[name].grass * GRASS_TIERS[row]!.density
+const outAt = (d: number) => (d > 0 ? BUG_RINGS.filter((r) => r.minGrass <= d) : [])
 
 describe('the bestiary', () => {
   it('gives every ring a species that exists', () => {
@@ -34,6 +46,43 @@ describe('the bestiary', () => {
       const cells = 1 / r.spacing ** 2
       const area = Math.PI * r.out1 ** 2
       expect(r.cap[0] * r.cap[1], `${r.bug}`).toBeGreaterThan(area * cells * Math.min(1, r.density))
+    }
+  })
+
+  it('keeps a species out for the day and one for the night at every tier that has any', () => {
+    // The bestiary is a ladder now (`BugRing.minGrass`), and the bottom rung
+    // is chosen by the CLOCK: a tier whose only insect is a butterfly has a
+    // dead world for half of every cycle. `night`/`day` are not readable from
+    // a table, so the proxy is the species — the firefly is the night's and
+    // the butterfly is the day's, by their own `where` gates.
+    const low = outAt(effective('low', GRASS_DEFAULT_INDEX)).map((r) => r.bug)
+    expect(low, 'the night has something in it').toContain('firefly')
+    expect(low, 'and so does the day').toContain('butterfly')
+    expect(low.length, 'and LOW is a handful, not a bestiary').toBeLessThan(BUG_RINGS.length / 2)
+    // Nothing the tiers above LOW show today may disappear.
+    expect(outAt(effective('medium', GRASS_DEFAULT_INDEX)).length).toBe(BUG_RINGS.length)
+    expect(outAt(effective('high', GRASS_DEFAULT_INDEX)).length).toBe(BUG_RINGS.length)
+    expect(outAt(effective('high', 1)).length, 'HIGH at Sparse too').toBe(BUG_RINGS.length)
+    expect(outAt(0).length, 'and none with no field at all').toBe(0)
+  })
+
+  it('never draws fewer species as the Grass row goes up', () => {
+    const counts = GRASS_TIERS.map((_, i) => outAt(effective('low', i)).length)
+    expect(counts[0]).toBe(0)
+    for (let i = 1; i < counts.length; i++) expect(counts[i]!).toBeGreaterThanOrEqual(counts[i - 1]!)
+  })
+
+  it('keeps a narrowed window wider than the reach it was narrowed for', () => {
+    // The window follows the Grass row's reach now, so a row that pulls the
+    // field in launches fewer threads instead of rejecting more. The lattice's
+    // square-window rule has to survive the shrink.
+    for (const t of GRASS_TIERS) {
+      if (t.reach <= 0) continue
+      for (const r of BUG_RINGS) {
+        const w = windowFor(r.w, t.reach)
+        expect(w % 2, `${r.bug} window stays even`).toBe(0)
+        expect(w * r.spacing, `${r.bug} at reach ${t.reach}`).toBeGreaterThan(2 * r.out1 * t.reach)
+      }
     }
   })
 
@@ -98,7 +147,73 @@ describe('the bodies', () => {
   })
 })
 
+/** A world of nothing but zombies standing where they are put, which counts
+ *  how often anybody walks its entity list. */
+const flyWorld = (n: number) => {
+  let scans = 0
+  const entities = new Map<number, { id: number; defName: string }>()
+  const bodies = new Map<number, unknown>()
+  for (let i = 1; i <= n; i++) {
+    entities.set(i, { id: i, defName: 'zombie' })
+    bodies.set(bodyIdOf(i, 0), { ghosted: false, currPos: [i * 0.5, 0, 0] })
+  }
+  const world = {
+    entities: {
+      values: () => {
+        scans++
+        return entities.values()
+      },
+      size: entities.size,
+    },
+    bodies,
+  } as unknown as SimWorld
+  return { world, scans: () => scans }
+}
+
+const flyView = (): View => {
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.05, 2000)
+  return {
+    scene,
+    camera,
+    scenePass: pass(scene, camera),
+    post: { outputColorTransform: true, outputNode: null, needsUpdate: false },
+    renderer: { getDrawingBufferSize: (t: THREE.Vector2) => t.set(1920, 1080), compute: () => {} },
+    render: () => {},
+  } as unknown as View
+}
+
 describe('flies on the dead', () => {
+  it('walks the entities on a cadence, and the bodies every frame', () => {
+    // The membership scan — a walk of every entity in the world with a name
+    // test on each — used to run EVERY FRAME, one of four such scans in the
+    // world systems. A corpse that arrives 100 ms late at 34 m is a cloud
+    // nobody has ever noticed; a cloud that steps after a walking body at 10 Hz
+    // is one everybody would. So membership is slow and position is not.
+    const view = flyView()
+    const carrion = makeCarrion(view)
+    const { world, scans } = flyWorld(40)
+    carrion.setTier(QUALITY.high, GRASS_DEFAULT_INDEX)
+    for (let f = 0; f < 12; f++) carrion.update(view, world, 1 / 60)
+    expect(scans(), 'twelve frames, not twelve scans').toBeLessThanOrEqual(3)
+    expect(scans(), 'but it does scan').toBeGreaterThan(0)
+  })
+
+  it('scans on the first frame after a tier turns it back on', () => {
+    // Otherwise the cloud hangs over wherever the bodies were when the row
+    // was switched off, for as long as the cadence lasts.
+    const view = flyView()
+    const carrion = makeCarrion(view)
+    const { world, scans } = flyWorld(8)
+    carrion.setTier(QUALITY.high, GRASS_DEFAULT_INDEX)
+    carrion.update(view, world, 1 / 60)
+    const first = scans()
+    carrion.setTier(QUALITY.off, GRASS_DEFAULT_INDEX)
+    carrion.setTier(QUALITY.high, GRASS_DEFAULT_INDEX)
+    carrion.update(view, world, 1 / 60)
+    expect(scans()).toBe(first + 1)
+  })
+
   it('fits one draw', () => {
     // The whole point of dealing flies out among the nearest bodies rather
     // than giving each body its own emitter: at three hundred zombies that

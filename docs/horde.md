@@ -121,6 +121,12 @@ settle.
 | 200 | 5.2 | was 9.9 before `6200744` |
 | 800 | 15.0 | was 33.6; ~0.019 ms per hibernating zombie |
 
+**A handheld seeds 50** (ADR 0116, `HANDHELD_HORDE` in `site/main.ts`),
+and the bench is why: `arc` at 50/100/200 runs 3.33 / 5.91 / 9.47 ms mean per
+tick in node (2026-09-06). Browser is ~0.6× of that and a phone core is
+roughly 2–2.5× slower again, which puts 100 at 7–9 ms against a 5 ms budget
+and 50 at 4–5. See [performance.md](performance.md) §4.
+
 **The crush** (N zombies converged on one standing pawn — the ADR 0012
 scenario):
 

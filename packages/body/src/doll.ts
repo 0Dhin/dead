@@ -290,6 +290,16 @@ export interface DollState {
    */
   sever: string[]
   severed: string[]
+  /**
+   * Ticks the RAGDOLL keeps its root solver-immovable after a crash that had
+   * to TELEPORT the doll onto its carrier ([ADR 0118](../../../docs/decisions/0118-a-corpse-may-not-be-teleported-into-a-free-root.md)).
+   *
+   * Set only by `dollCrash`, and only when `relayIfStale` actually re-laid the
+   * body — so an ordinary crash (the doll already on its capsule) is
+   * bit-identical to before. See `ragdollTick` for what it costs and
+   * `ROOT_HOLD_TICKS` for why it is one tick.
+   */
+  rootHold: number
 }
 
 export const dollState = (): DollState => ({
@@ -319,6 +329,7 @@ export const dollState = (): DollState => ({
   legsSolid: false,
   sever: [],
   severed: [],
+  rootHold: 0,
 })
 
 /** Tone caps at the START of a stagger window (they ease back to 1 across
@@ -1148,6 +1159,25 @@ const RISE_MOVE_MIN = 0.3
 const RISE_EXIT_SPEED = 2.1
 /** A body wedged somewhere unresolvable still comes back (ticks). */
 const RAG_FAILSAFE = 600
+/**
+ * Ticks a crash that RE-LAID its doll keeps the root solver-immovable
+ * ([ADR 0118](../../../docs/decisions/0118-a-corpse-may-not-be-teleported-into-a-free-root.md)).
+ *
+ * ONE, because one is what the measurement says: a doll teleported onto its
+ * carrier in the same tick its root goes dynamic came out of the first solver
+ * step with ~80 rad/s on EVERY part — the limbs at 12-25 m/s and the whole
+ * corpse launching to 82 m/s (worst seen: 351 m/s and 2.87 m off the ground).
+ * The same teleport with the root still locked lands at 6.8-9.2 m/s, and
+ * holding for 2 or 5 ticks measured identically to holding for 1 — the whole
+ * event is the single step that follows the write.
+ *
+ * Neither half alone does it, which is why this is a hold and not a clamp:
+ * the same teleport in the UPRIGHT regime (root locked, as it always is
+ * there) settles at 2.2 m/s, and the same crash with no teleport at 7.0 m/s.
+ * It takes a rigid displacement of thirteen jointed bodies AND a root that
+ * became free on the same tick to pump the solver.
+ */
+const ROOT_HOLD_TICKS = 1
 /** Fraction of a crash jolt's horizontal speed ADDED to the legs (and mass-
  *  balanced OUT of the torso+head) at entry — the bumper-strikes-low read.
  *  0 restores the uniform pre-sweep entry exactly. */
@@ -1203,6 +1233,11 @@ export function dollCrash(ctx: Ctx, st: PlayerState, opts?: { deadTicks?: number
   const body = ctx.part('body')
   const bvel = body.velocity()
   const relaid = relayIfStale(ctx, st)
+  // A re-lay is a TELEPORT of thirteen jointed bodies, and this tick is also
+  // the tick the root goes dynamic. Hold the root for one step so the solver
+  // resolves the write against an immovable pelvis — the crash that never
+  // needed a re-lay keeps a free root from its first tick, as before.
+  d.rootHold = relaid ? ROOT_HOLD_TICKS : 0
   // --- Then momentum: carry the capsule's velocity lead into the doll.
   //
   // Whether there IS a lead depends on which caller got here, and the two
@@ -1306,7 +1341,11 @@ function ragdollTick(ctx: Ctx, st: PlayerState, layout: [string, V3][]): void {
   // deriveUpright for its mirror and for why remembering is not an option):
   // pelvis FREE, every part colliding with the world, the capsule ghosted.
   const pelvis = ctx.part('pelvis')
-  pelvis.setLockedMotion(false, false)
+  // Normally FREE — the tumbling root is what a ragdoll is. The one exception
+  // is the step right after a crash re-laid the doll (ROOT_HOLD_TICKS).
+  const rootHeld = d.rootHold > 0
+  if (rootHeld) d.rootHold--
+  pelvis.setLockedMotion(rootHeld, rootHeld)
   for (const [name] of layout) ctx.part(name).setCollisionGroups(DOLL_GROUP, DOLL_STAGGER_FILTER)
   const body = ctx.part('body')
   body.setCollisionGroups(PAWN_GROUP, 0)
@@ -1470,6 +1509,7 @@ function exitRag(ctx: Ctx, st: PlayerState, toneAfter: number): void {
   d.ragTicks = 0
   d.deadTicks = 0
   d.wound = -1
+  d.rootHold = 0
   const tone = d.tone
   tone.head = tone.spine = tone.armL = tone.armR = tone.legL = tone.legR = Math.min(toneAfter, 1)
   // Lay the doll back onto its carrier BEFORE the upright regime relocks the

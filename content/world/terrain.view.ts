@@ -6,6 +6,7 @@ import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
 import { heightfieldMesh, type BodyRec, type PrimGeom, type SimWorld } from '@schizo/engine'
 import { landMap, poolsOf, recipeOf, type TerrainRecipe, type TerrainStamp } from '../terrain/kit'
+import type { Quality } from './quality.view'
 
 /**
  * THE GROUND, DRAWN (ADR 0094) — one mesh over the sim's own heightfield, in
@@ -283,6 +284,12 @@ export const groundAlbedo = (
   const ground = mix(mix(dirt, rock, rockMix), color(ALPINE), alt.mul(0.5))
   // The lot, losing: moss along the cracks and a broad damp bloom on the
   // worn parts, on the `fine` noise the mottle already pays for.
+  //
+  // `crackAt` is the fifth fractal noise here and `pavedWeight` is zero over
+  // four fifths of the map, so an `If` round it would be exact and cheaper —
+  // but `groundAlbedo` is built outside any `Fn`, where TSL has no stack for
+  // a branch (`If` throws). Wrapping it changes how every caller emits,
+  // including the grass rings; make that change with a frame in front of you.
   const moss = asFloat(
     crackAt(p.xz).mul(MOSS_JOINT).add(smoothstep(-0.1, 0.5, fine).mul(MOSS_WEAR)).clamp(0, 1),
   )
@@ -438,9 +445,23 @@ export interface HeightMap {
   baseY: UniformNode<'float', number>
 }
 
+/**
+ * The shadow map at or below which the ground stops casting. The terrain is
+ * 131,072 triangles in one mesh, so `castShadow` is a second full submission
+ * every frame; what it buys is a hill's long soft shadow, which a 1024 map at
+ * ~8.8 cm per texel cannot describe the edge of. The ground still RECEIVES,
+ * which is nearly all of the read. A threshold, because `Quality.shadowMap`
+ * already says how finely a tier draws a shadow — one owner.
+ */
+export const TERRAIN_SHADOW_MAP_MIN = 1024
+
 export interface TerrainView {
   /** Once per frame, before the draw: bind or rebind to the world's ground. */
   update(world: SimWorld): void
+  /** Whether the ground casts, from the tier's shadow map. Tier-time only —
+   *  flipping `castShadow` recompiles every pipeline (ADR 0011). Safe to
+   *  never call: the ground casts until told otherwise. */
+  setTier(q: Quality): void
   readonly paved: PavedUniforms
   readonly look: LookUniforms
   readonly land: LandTexture
@@ -537,6 +558,8 @@ export function makeTerrainView(view: View): TerrainView {
   const water = makeWaterUniforms()
   const material = makeCelMaterial({ colorNode: groundAlbedo(paved, look, land, positionWorld, normalWorld, water), rimStrength: 0.04 })
   let mesh: THREE.Mesh | null = null
+  /** Until a tier says otherwise — see `TERRAIN_SHADOW_MAP_MIN`. */
+  let casts = true
   let bound: { rec: BodyRec; geom: Heightfield } | null = null
   let recipe: TerrainRecipe | null = null
   const heightMap: HeightMap = {
@@ -570,7 +593,10 @@ export function makeTerrainView(view: View): TerrainView {
     geometry.computeBoundingSphere()
     mesh = new THREE.Mesh(geometry, material)
     mesh.position.set(rec.currPos[0], rec.currPos[1], rec.currPos[2])
-    mesh.castShadow = true
+    // The tier's answer, carried across a rebind — a studio commit is a
+    // despawn and a respawn, and the ground must not quietly start casting
+    // again on a tier that said not to.
+    mesh.castShadow = casts
     mesh.receiveShadow = true
     mesh.matrixAutoUpdate = false
     mesh.updateMatrix()
@@ -618,6 +644,10 @@ export function makeTerrainView(view: View): TerrainView {
     },
     onRebind(f: () => void): void {
       rebinds.push(f)
+    },
+    setTier(q: Quality): void {
+      casts = q.shadowMap > TERRAIN_SHADOW_MAP_MIN
+      if (mesh) mesh.castShadow = casts
     },
     update(world: SimWorld): void {
       if (bound && world.bodies.get(bound.rec.id) === bound.rec) return

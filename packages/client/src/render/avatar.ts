@@ -1542,10 +1542,19 @@ export class AvatarSync {
   setLoadShed(level: number): void {
     this.loadShed = level
   }
-  /** The budget under the current shed (32 → 16 → 8). The hysteresis margin
-   *  rides on top unscaled — flap protection matters MORE under load. */
+  /** The device's ceiling on the hero budget, ≤ `AVATAR_MAX` (ADR 0116). A
+   *  skinned mesh cannot be instanced, so this is the biggest render-CPU
+   *  lever there is (83 avatars in 50 m: 15.4 ms against 3.0 for prims), and
+   *  32 was chosen on a desktop. The number is content's; only ever caps down. */
+  private deviceMax = AVATAR_MAX
+  setDeviceBudget(max: number): void {
+    this.deviceMax = Math.max(1, Math.min(AVATAR_MAX, Math.floor(max)))
+  }
+  /** The budget under the current shed (32 → 16 → 8, or the device's own
+   *  ceiling halving the same way). The hysteresis margin rides on top
+   *  unscaled — flap protection matters MORE under load. */
   private budgetMax(): number {
-    return AVATAR_MAX >> this.loadShed
+    return Math.max(1, this.deviceMax >> this.loadShed)
   }
   private qF = new THREE.Quaternion()
   private qC = new THREE.Quaternion()

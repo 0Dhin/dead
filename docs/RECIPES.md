@@ -232,6 +232,37 @@ Sim-domain engine edits change the CONTENT stamp — check will tell you.
 via TSL node factories (`ViewDef.material`); everything draws through the
 instanced pools.
 
+**Six things that make it arrive already tiered.** The frame has budgets now
+([performance.md](performance.md) §1) and a machine picks its own preset
+([ADR 0116](decisions/0116-a-device-picks-its-own-tier-and-a-tier-is-a-pixel-budget.md)),
+so a system that only knows how to run at full price is a system that has to
+be retrofitted later, from a bug report, on somebody else's phone.
+
+1. **Name the `Quality` field that gates it**, and take a `setTier(q)`. If it
+   needs a new field, `site/test/quality.test.ts`'s key-set assertion will fail
+   until you have said out loud which side of the render/sim line it falls on —
+   that is the test working, not the test being annoying. **A number the sim
+   reads is a desync, not a setting.**
+2. **Build the cheap version, do not multiply the expensive one by zero.** The
+   water shipped one fragment graph whose tier scaled its *outputs*, so every
+   machine paid for caustics, sparkle and a full drawing-buffer copy and the
+   low tiers threw the results away. Two prebuilt materials and a swap costs
+   one pipeline at boot and nothing after. **A node that is built runs**, even
+   when nothing reads it.
+3. **Declare `castShadow` / `receiveShadow` / `frustumCulled` on purpose, with
+   a comment.** `frustumCulled = false` means the shadow pass draws it from
+   anywhere on the map; it is right for virtual bone instances, which have no
+   bounds, and wrong for almost everything else.
+4. **Allocate nothing in the frame path.** Hoist to construction, memoise pure
+   functions of a stable input, and route a full-entity walk through the
+   shared near-body gather rather than adding a fifth one.
+5. **Gate a scan on what can change it.** If the answer cannot move without a
+   sim tick, run it only on a frame that stepped one.
+6. **Re-baseline the probe** (`npm run probe`) and put the delta in the commit,
+   then take a `gpuMs` before and after at a station — one page load, focused
+   window, `?fps=off`. The counts are the automated half; the millisecond and
+   the look are yours.
+
 ## Add a HUD readout, a menu tab, a setting, or a keybind
 
 All four are content, and all four have a worked recipe in

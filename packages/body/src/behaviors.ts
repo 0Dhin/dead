@@ -92,6 +92,50 @@ const CLUTCH_HOLD = 100
  *  (318 m/s). The read survives because the press is what a body death's
  *  gesture actually IS, and `wound === 0` still skips it. */
 const HEADSHOT_DRAIN = 0.5
+/**
+ * THE FLOOR THE DEATH DRAIN NEVER GOES BELOW — one per half of the body
+ * ([ADR 0118](../../../docs/decisions/0118-a-corpse-may-not-be-teleported-into-a-free-root.md)).
+ *
+ * ADR 0033 fixed the headshot's tone at the drain's START and left its END
+ * alone: `1 − phaseTicks/DEATH_DRAIN` reaches a LITERAL zero at tick 55, and
+ * on that tick EVERY death — headshot or body — hands all twelve joints to
+ * `world.ts`'s `relax` path (stiffness 1e-9, damping 0) at once. That is
+ * ADR 0033's free chain arriving a second late instead of on the death tick.
+ * Reproduced headless on the shipped pawn, eight seeds of eight: a headshot
+ * corpse idling at 1.3 m/s threw an arm at **54.2 m/s on tick 67**, and left
+ * running reached 202.6 m/s with a part **5.83 m off the ground**. A chest
+ * death escapes only by accident — its wound press runs to CLUTCH_HOLD 100,
+ * so three joints are still actuated when the drain zeroes, and the body has
+ * settled by the time they let go.
+ *
+ * **The arms take a tenth and the core a third, and the split is measured.**
+ * A single floor cannot do both jobs: the ARMS are chasing SPRAWL, which is
+ * a pose to be REACHED on the way down (`armFwd(0.55, …)`), so a muscle
+ * still holding it on the ground points a supine arm at the sky — the exact
+ * complaint the sprawl work fixed, and a flat 0.2 floor put it back
+ * (`corpse-pose.test.ts` measures 0.54 sky against its 0.4 bound). The
+ * core's own targets are small angles that cost nothing to keep holding.
+ *
+ * Worst part speed over five seconds and `corpse-pose`'s sky number:
+ *
+ * | core · arms | worst | sky |
+ * |---|---|---|
+ * | 0 · 0 (the bug) | 202.6 m/s | 0.21 |
+ * | 0.1 · 0.1 | 13.2 | 0.21 |
+ * | 0.2 · 0.2 | 4.6 | **0.54** |
+ * | 0.2 · 0.1 | 9.5 | 0.19 |
+ * | **0.3 · 0.1** | **4.6** | **0.21** |
+ * | 0.3 · 0.12 | 4.6 | **0.56** |
+ * | 0.4 · 0.1 | **50.7** | **0.51** |
+ *
+ * The last two rows are the warning label: this is NOT a monotone dial, for
+ * the same reason ADR 0033's table was not. An intermediate hold is the
+ * worst of both — too weak to reach the pose, too strong to let gravity
+ * flatten it. Move either number and re-measure BOTH columns;
+ * `site/test/corpse-launch.test.ts` and `corpse-pose.test.ts` are the pair.
+ */
+const DEAD_FLOOR_CORE = 0.3
+const DEAD_FLOOR_ARMS = 0.1
 /** The UPRIGHT skip's chest requirement: folded deeper than this forward, the
  *  body is not "already up" whatever its head axis says, and the full route
  *  runs (see the route decision). */
@@ -503,10 +547,15 @@ export function ragdollBehavior(
   // presses, and the existing deadTicks timer (in ragdoll.ts) does the rest.
   if (deadTicks > 0) {
     enter(Phase.DEAD)
-    const drain =
+    // The ramp is ADR 0033's, unchanged — what is new is that it lands on a
+    // floor instead of on zero, and that the arms' floor is lower than the
+    // rest of the body's. Both constants carry the measurement.
+    const ramp =
       clamp(1 - st.phaseTicks / DEATH_DRAIN, 0, 1) * (wound === 0 ? HEADSHOT_DRAIN : 1)
+    const drain = Math.max(ramp, DEAD_FLOOR_CORE)
+    const drainArms = Math.max(ramp, DEAD_FLOOR_ARMS)
     const sprawl = dSin(st.writhePhase) < 0 ? mirrorPose(SPRAWL) : SPRAWL
-    applyPose(ctx, sprawl, drain * 0.4, drain * 0.35, drain * 0.3, size)
+    applyMuscles(ctx, sprawl, tones3(drain * 0.4, drainArms * 0.35, drain * 0.3), { gainScale: size })
     // A HEADSHOT is let go, not acted: no press, and half the drain (the
     // GTA read, and the anatomical one — HEADSHOT_DRAIN says why it is half
     // rather than none). Body wounds keep the whole mortal beat: the full

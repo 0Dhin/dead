@@ -67,6 +67,15 @@ rule as the avatar row. Fill this in before the repo is public.
 | `content/weapons/combat-pistol/SFXshoot.mp3` / `SFXreload.mp3` | Combat pistol fire + reload (`content/weapons/combat-pistol/view.ts`) |
 | `content/ui/menu-open.mp3` / `menu-navigate.mp3` / `arcade-ui-6.mp3` / `action-negative-19.mp3` / `achievement-badge-pop-.mp3` | The UI one-shots — open, navigate, confirm, cancel, buff pop. Wired 2026-08-30 through `content/ui/sfx.view.ts`, which plays them on plain `HTMLAudioElement`s rather than the world's positional pool: a menu is not in the scene |
 
+**The three beds were re-encoded to 96 kbps mp3 on 2026-09-06** (19.5 MB →
+8.7 MB; durations unchanged to the millisecond) and are now STREAMED rather
+than decoded — see `content/world/soundscape.view.ts` and the ceiling pinned by
+`site/test/soundscape-assets.test.ts`. The 256/160 kbps originals are in git
+history. The same date deleted `content/creatures/director/ambience.mp3`, a
+byte-identical unreferenced 13 MB copy of `content/world/ambience.mp3` left
+over from when ambience hung off the Director's view; the byte-identical-twin
+check in that same test is what keeps a second copy from coming back.
+
 ## Committed but unreferenced
 
 Nothing imports these. They are **kept deliberately** (owner's call,
@@ -78,7 +87,6 @@ able to tell a decision from an oversight.
 | File | Size | Why it is still here |
 |---|---|---|
 | `content/animlib.glb` | 6.9 MB | **SOURCE ART for the clip bake — keep it, and do not expect it to ship.** 116 clips over a 56-node skeleton: a zombie set, a pistol set, a sword set, emotes, sitting and driving loops. `site/test/clip-bake.test.ts` turns any of them into a key table (`CLIP_BAKE_LIST=1` prints the inventory; all 116 bake cleanly at 24 bones today). Seventeen are baked so far (`content/clips/table.ts`), the newest being `PistolReload` — the only one of the bank's six GUN clips with a reader ([ADR 0058](docs/decisions/0058-a-reload-is-the-window-a-clip-fits-through.md)); the other five were measured and their numbers kept, not their tables — the rest are **unbaked, not rejected**, and taking one later is a line in that tool's `WANTED` plus a re-bake. It no longer reaches the browser: nothing declares `attackClips`, which took 7 MB out of the build. Its earlier life as a runtime overlay was built, judged broken (twisted VRMs) and removed; that plan is at `.hermes/plans/2026-08-17_094530-hybrid-zombie-animlib.md`, and `docs/animation-scale.md` is why the second attempt is a bake instead. |
-| `content/creatures/director/ambience.mp3` | 13.3 MB | Byte-identical to `content/world/ambience.mp3` — the **same git blob** `21547f47`, so the repo pays for one copy, not two, but a build that imported both would ship both. The live import is the `content/world/` path (`soundscape.view.ts:5`); this one is the original, from when ambience hung off the Director's view. |
 | `content/weapons/combat-pistol/SFXHit.mp3` | 11 KB | ~~Not wired~~ — **wired 2026-08-27** as the pistol's shooter-side hit/kill confirm (`ViewDef.shot.confirm`, the ADR 0066 dealing lane). Listed here only until the other guns have their own confirm sounds and the row stops being an exception. |
 | `content/weapons/combat-pistol/PawnPistolShoot.glb` / `PawnPistolReload.glb` | 254 KB | Pawn-side shoot/reload clips for the combat pistol. Parked with the animlib overlay — the same VRM retarget problem blocks both. |
 

@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { attribute, texture } from 'three/tsl'
 import type { V3 } from '@schizo/engine'
-import { colorToLinear, puffTexture } from './puff'
+import { PARKED, colorToLinear, puffTexture } from './puff'
 import type { ImpactKind } from './fx'
 
 /**
@@ -32,6 +32,14 @@ const HOLE_LIFE = 45 // s a hole stays…
 const HOLE_FADE = 10 // …and the tail of that it spends fading
 const HOLE_LIFT = 0.008 // m along the normal past skid LIFT's z-fighting lesson
 const HOLE_OPACITY = 0.85
+/**
+ * Alpha below which a fragment is DISCARDED rather than blended (ADR 0041).
+ * A hole is a quad with no normal attribute, so on the AO tiers the empty
+ * corners of the radial would otherwise overwrite the normal buffer and GTAO
+ * would paint a dark square around every bullet hole.
+ */
+const ALPHA_CUTOFF = 0.02
+
 /** Per-kind scorch tint — dark takes of the surface's own family, so a hole
  *  reads as damage IN the material rather than a sticker on it. */
 const HOLE_TINT: Record<ImpactKind, number> = {
@@ -84,13 +92,13 @@ export class BulletHoles {
     // The skid material shape: dark tint alpha-blended through the shared
     // soft radial, per-instance colour + opacity off attributes.
     const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false })
+    mat.alphaTest = ALPHA_CUTOFF // ADR 0041
     mat.colorNode = attribute('aTint', 'vec3')
     mat.opacityNode = texture(puffTexture()).a.mul(attribute('aAlpha', 'float'))
     this.mesh = new THREE.InstancedMesh(geo, mat, HOLE_CAP)
     this.mesh.frustumCulled = false
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    this.m.compose(new THREE.Vector3(0, -1000, 0), new THREE.Quaternion(), new THREE.Vector3(0, 0, 0))
-    for (let i = 0; i < HOLE_CAP; i++) this.mesh.setMatrixAt(i, this.m)
+    for (let i = 0; i < HOLE_CAP; i++) this.mesh.setMatrixAt(i, PARKED)
     this.mesh.instanceMatrix.needsUpdate = true
     scene.add(this.mesh)
     for (const k of Object.keys(HOLE_TINT) as ImpactKind[]) this.tints.set(k, colorToLinear(HOLE_TINT[k]))
@@ -125,19 +133,38 @@ export class BulletHoles {
     this.aTint.needsUpdate = true
   }
 
+  /**
+   * Age the ring: fade the last HOLE_FADE seconds of a hole's life, and PARK
+   * the one that just ran out. `left <= 0` is the only definition of expired
+   * here — the alpha and the collapsed quad are the same decision.
+   *
+   * Parking is what makes an old hole free rather than merely invisible. The
+   * mesh draws all HOLE_CAP instances every frame (a ring is never compacted),
+   * so a hole left at full size after its alpha reached zero still rasterizes
+   * its quad and samples the radial for every fragment of it — work the blend
+   * then throws away. Zero scale collapses it to a point; a live hole, fading
+   * or not, keeps exactly the matrix it was laid with.
+   */
   frame(dt: number): void {
     const a = this.aAlpha.array as Float32Array
     let dirty = false
+    let parked = false
     for (let i = 0; i < HOLE_CAP; i++) {
       if (this.age[i] >= HOLE_LIFE) continue
       this.age[i] += dt
       const left = HOLE_LIFE - this.age[i]
-      if (left < HOLE_FADE) {
-        a[i] = HOLE_OPACITY * Math.max(0, left / HOLE_FADE)
+      if (left <= 0) {
+        a[i] = 0
+        this.mesh.setMatrixAt(i, PARKED)
+        parked = true
+        dirty = true
+      } else if (left < HOLE_FADE) {
+        a[i] = HOLE_OPACITY * (left / HOLE_FADE)
         dirty = true
       }
     }
     if (dirty) this.aAlpha.needsUpdate = true
+    if (parked) this.mesh.instanceMatrix.needsUpdate = true
   }
 }
 
@@ -170,8 +197,7 @@ export class CasingFX {
     this.mesh = new THREE.InstancedMesh(geo, mat, CASING_CAP)
     this.mesh.frustumCulled = false
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    this.m.compose(new THREE.Vector3(0, -1000, 0), new THREE.Quaternion(), new THREE.Vector3(0, 0, 0))
-    for (let i = 0; i < CASING_CAP; i++) this.mesh.setMatrixAt(i, this.m)
+    for (let i = 0; i < CASING_CAP; i++) this.mesh.setMatrixAt(i, PARKED)
     this.mesh.instanceMatrix.needsUpdate = true
     scene.add(this.mesh)
     for (let i = 0; i < CASING_CAP; i++) {

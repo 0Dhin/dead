@@ -126,6 +126,25 @@ interface Tracer {
   t: number // seconds since fired; >= TRACER_LIFE means idle (free to reuse)
 }
 
+/**
+ * Pool ceilings. Each pool grows on demand and never shrinks, so without a
+ * cap a long firefight left hundreds of sprites in the scene for the session
+ * (566 counted after one, most of them idle). At the cap the OLDEST live entry
+ * is reused — a tracer or a puff cut short by a frame is invisible, an
+ * unbounded pool is not. Sized to the sustained-fire high-water marks
+ * (~12 rps: ~2 tracers, ~24 wisps, ~9 bursts) with room over them.
+ */
+const TRACER_POOL_MAX = 12
+const WISP_POOL_MAX = 48
+const BURST_POOL_MAX = 24
+
+/** The entry furthest through its life — what a full pool gives up. */
+const oldest = <T extends { t: number }>(xs: readonly T[]): T => {
+  let o = xs[0]!
+  for (const x of xs) if (x.t > o.t) o = x
+  return o
+}
+
 export class ShotFX {
   private tracers: Tracer[] = []
   private bursts: Burst[] = []
@@ -198,7 +217,7 @@ export class ShotFX {
     for (const t of this.tracers) {
       if (t.t >= TRACER_LIFE) { tr = t; break }
     }
-    if (!tr) tr = this.makeTracer()
+    if (!tr) tr = this.tracers.length < TRACER_POOL_MAX ? this.makeTracer() : oldest(this.tracers)
     const a = tr.pos.array as Float32Array
     a[0] = from[0]; a[1] = from[1]; a[2] = from[2]
     a[3] = to[0]; a[4] = to[1]; a[5] = to[2]
@@ -214,6 +233,7 @@ export class ShotFX {
     this.flash.position.set(from[0], from[1], from[2])
     this.flash.scale.setScalar(this.flashSize)
     this.flash.visible = true
+    this.flash.matrixWorldAutoUpdate = true
     this.flashT = 0
     // Muzzle smoke, scaled by the same flash size (a bigger bang smokes more).
     for (let i = 0; i < WISP_PER_SHOT; i++) {
@@ -221,13 +241,16 @@ export class ShotFX {
       for (const c of this.wisps) {
         if (c.t >= WISP_LIFE) { wp = c; break }
       }
+      if (!wp && this.wisps.length >= WISP_POOL_MAX) wp = oldest(this.wisps)
       if (!wp) {
         const mat = new THREE.SpriteMaterial({
           map: puffTexture(), color: WISP_TINT, transparent: true,
           opacity: WISP_OPACITY, depthWrite: false, alphaTest: BURST_ALPHA_CUTOFF, // ADR 0041
         })
         const sprite = new THREE.Sprite(mat)
+        // A hidden pooled sprite is not walked — see `makeBurst`.
         sprite.visible = false
+        sprite.matrixWorldAutoUpdate = false
         this.scene.add(sprite)
         wp = { sprite, mat, vel: new Float32Array(3), size: WISP_SIZE, t: WISP_LIFE }
         this.wisps.push(wp)
@@ -237,6 +260,7 @@ export class ShotFX {
       wp.sprite.scale.set(wp.size, wp.size, 1)
       wp.mat.opacity = WISP_OPACITY
       wp.sprite.visible = true
+      wp.sprite.matrixWorldAutoUpdate = true
       wp.vel[0] = (Math.random() - 0.5) * 0.25
       wp.vel[1] = WISP_RISE * (0.7 + Math.random() * 0.6)
       wp.vel[2] = (Math.random() - 0.5) * 0.25
@@ -267,6 +291,11 @@ export class ShotFX {
     for (let i = 0; i < IMPACT_PARTICLES; i++) {
       const s = new THREE.Sprite(mat)
       s.visible = false
+      // `matrixWorldAutoUpdate` follows `visible` on every pooled sprite:
+      // three's world-matrix walk skips a subtree with it off, and an
+      // invisible sprite was otherwise composing a matrix every frame. At
+      // 566 pooled sprites that was a measurable slice of the CPU frame.
+      s.matrixWorldAutoUpdate = false
       this.scene.add(s)
       sprites.push(s)
     }
@@ -350,7 +379,7 @@ export class ShotFX {
     for (const c of this.bursts) {
       if (c.t >= IMPACT_LIFE[c.kind]) { b = c; break }
     }
-    if (!b) b = this.makeBurst()
+    if (!b) b = this.bursts.length < BURST_POOL_MAX ? this.makeBurst() : oldest(this.bursts)
     b.kind = kind
     b.mat.color.setHex(IMPACT_COLOR[kind]).multiplyScalar(IMPACT_HDR[kind])
     b.mat.opacity = 1
@@ -361,6 +390,7 @@ export class ShotFX {
       s.position.set(point[0], point[1], point[2])
       s.scale.set(size, size, 1)
       s.visible = true
+      s.matrixWorldAutoUpdate = true
       // Hemisphere around `back` + jitter — render-side Math.random is fine.
       // A splash ignores `back`: water throws UP whatever the angle in.
       const upward = kind === 'splash'
@@ -384,7 +414,10 @@ export class ShotFX {
       if (b.t >= life) continue
       b.t += dt
       if (b.t >= life) {
-        for (const s of b.sprites) s.visible = false
+        for (const s of b.sprites) {
+          s.visible = false
+          s.matrixWorldAutoUpdate = false
+        }
         continue
       }
       const g = IMPACT_GRAV[b.kind]
@@ -408,6 +441,7 @@ export class ShotFX {
       wp.t += dt
       if (wp.t >= WISP_LIFE) {
         wp.sprite.visible = false
+        wp.sprite.matrixWorldAutoUpdate = false
         continue
       }
       const k = wp.t / WISP_LIFE
@@ -422,6 +456,7 @@ export class ShotFX {
       this.flashT += dt
       if (this.flashT >= FLASH_LIFE) {
         this.flash.visible = false
+        this.flash.matrixWorldAutoUpdate = false
         this.muzzleLight.intensity = 0 // dimmed, never hidden — ADR 0011
       } else {
         const k = this.flashT / FLASH_LIFE

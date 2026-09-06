@@ -427,6 +427,7 @@ export class EmitterSync {
     const sz = pool.size0 * pool.sizeMul[k]
     s.scale.set(sz, sz, 1)
     s.visible = true
+    s.matrixWorldAutoUpdate = true
     const mat = pool.mats[k]
     mat.opacity = pool.peakOpacity
     // A stretched sprite's rotation is its VELOCITY's, so a random start would
@@ -448,6 +449,7 @@ export class EmitterSync {
       const s = pool.sprites[k]
       if (pool.age[k] >= pool.life[k]) {
         s.visible = false
+        s.matrixWorldAutoUpdate = false
         continue
       }
       const f = pool.age[k] / pool.life[k]
@@ -568,6 +570,8 @@ export class EmitterSync {
       }
       const s = new THREE.Sprite(mat)
       s.visible = false
+      // Off the world-matrix walk while hidden (`fx.ts`'s pools do the same).
+      s.matrixWorldAutoUpdate = false
       this.scene.add(s)
       sprites.push(s)
       mats.push(mat)

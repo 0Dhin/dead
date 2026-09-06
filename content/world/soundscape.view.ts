@@ -29,13 +29,37 @@ import waveUrl from './wavestart.mp3?url'
  * the same listener AudioSync mounted on the camera.
  *
  * Layers:
- *  · base — always on once the AudioContext is running. Native `setLoop(true)`
- *    so a single bed cannot die at the buffer end (the dt-clocked chain
+ *  · base — always on once the AudioContext is running. `loop` on the
+ *    element so a single bed cannot die at its end (the dt-clocked chain
  *    used to miss the restart). Autoplay still needs a click.
  *  · beds — ambience.mp3 then ambience2.mp3 then back, overlapped with an
- *    equal-power crossfade timed off AudioContext.currentTime.
+ *    equal-power crossfade timed off each element's own playback clock.
  *  · wave — wavestart.mp3, a short stinger, faded in on the START of
  *    wave 2 and every wave after (pauseCd falling edge, wave >= 2).
+ *
+ * ── THE BEDS ARE STREAMED, AND THAT IS THE POINT ──────────────────────────
+ *
+ * The three long layers used to arrive through `THREE.AudioLoader`, which is
+ * `decodeAudioData` — the WHOLE file becomes an AudioBuffer of 32-bit floats
+ * that lives as long as the tab. At their real lengths that is 415 s + 180 s
+ * + 128 s, or roughly 160 + 69 + 49 MB of PCM: ~280 MB of a phone's budget
+ * spent on a background wash nobody is looking at, before the world has drawn
+ * a triangle.
+ *
+ * So a bed is an `<audio>` element handed to
+ * `THREE.Audio.setMediaElementSource`, which decodes a few seconds ahead and
+ * feeds the SAME gain node the decoded voices use. Nothing downstream of the
+ * gain changed, which is why the mix below is the mix that was here before.
+ *
+ * The trade, stated plainly: `setMediaElementSource` sets
+ * `hasPlaybackControl = false` on the three object, so `play`/`stop`/`setLoop`
+ * /`isPlaying` there are inert and merely warn. The ELEMENT owns transport,
+ * the three object owns gain. That split is the whole reason `Stream` exists
+ * next to `Voice` rather than being another flag on it.
+ *
+ * The stinger stays a decoded buffer: it is ~11 s (~180 KB), it has to start
+ * on the frame the wave does, and a media element's `play()` is a promise
+ * that lands whenever it lands.
  */
 
 /** Seconds of overlap between the cycling beds. Shortest bed is ~2 min;
@@ -82,6 +106,7 @@ const listenerOf = (camera: THREE.Object3D): THREE.AudioListener | null => {
  */
 const ambienceMul = (): number => settings.ambienceVolume()
 
+/** A decoded one-shot. The stinger, and nothing else — see the header. */
 class Voice {
   readonly node: THREE.Audio
   age = -1
@@ -116,109 +141,210 @@ class Voice {
   }
 }
 
-/** Two voices on a playlist, equal-power overlap at each join. */
-class CrossfadeChain {
-  private readonly ctx: AudioContext
-  private readonly a: Voice
-  private readonly b: Voice
-  private cur = 0
-  private nextOn = false
-  private idx = 0
-  /** AudioContext time when the current clip started — NOT frame dt.
-   *  Frame dt lags (tab throttle, the 0.25s clamp) and the source then
-   *  ends while this chain still thinks it has minutes left. */
-  private t0 = 0
+/** A streamed layer: one `<audio>` element into one THREE.Audio gain node.
+ *  Nothing is fetched until `arm()` — an element with no `src` makes no
+ *  request — which runs on the first frame the AudioContext is running, so
+ *  ~9 MB of beds stay off the boot's critical path. */
+class Stream {
+  readonly node: THREE.Audio
+  private readonly el: HTMLAudioElement
+  private readonly src: string
+  private wired = false
+  /** The element reported an error (404, unsupported codec, decode fail).
+   *  The mixer skips a broken layer rather than restarting it every frame. */
+  broken = false
 
-  constructor(listener: THREE.AudioListener) {
-    this.ctx = listener.context
-    this.a = new Voice(listener)
-    this.b = new Voice(listener)
+  constructor(listener: THREE.AudioListener, src: string, loop: boolean) {
+    this.node = new THREE.Audio(listener)
+    this.src = src
+    this.el = document.createElement('audio')
+    this.el.preload = 'auto'
+    // Same origin today. Set anyway, because the day these assets move to a
+    // CDN a media node without CORS is TAINTED — it plays to the speakers
+    // and feeds silence to the graph, which is a bug with no error message.
+    this.el.crossOrigin = 'anonymous'
+    this.el.loop = loop
+    this.node.setVolume(0)
   }
 
-  /** Begin the first clip. No-op if the buffer is missing. */
-  begin(bufs: (AudioBuffer | null)[]): void {
-    const first = bufs[0]
-    if (!first) return
-    this.idx = 0
-    this.nextOn = false
-    this.cur = 0
-    this.b.stop()
-    this.a.start(first)
-    this.t0 = this.ctx.currentTime
+  /** Point the element at its file and splice it into the graph. Once. */
+  arm(): void {
+    if (this.wired) return
+    this.wired = true
+    this.el.addEventListener('error', () => {
+      this.broken = true
+      console.error(`soundscape stream failed (${this.src}):`, this.el.error?.message ?? 'unknown')
+    })
+    this.el.src = this.src
+    // One MediaElementAudioSourceNode per element, ever — a second call on
+    // the same element throws. Here, so the fetch and the wiring share a
+    // single "the context is live now" moment.
+    this.node.setMediaElementSource(this.el)
+  }
+
+  /** `paused` flips false synchronously inside `play()` and back to true if
+   *  the promise rejects, so this is also "did the last play() take". */
+  get playing(): boolean {
+    return this.wired && !this.el.paused && !this.el.ended
+  }
+
+  /** How far into the clip — the ELEMENT's clock, not the context's. A
+   *  stream stalls on a slow network while a wall clock runs on, and the
+   *  crossfade would start into a bed the outgoing one has not reached. */
+  get elapsed(): number {
+    return this.el.currentTime
+  }
+
+  /** NaN until `loadedmetadata`; 0 tells the caller to wait rather than
+   *  divide by it. */
+  get duration(): number {
+    const d = this.el.duration
+    return Number.isFinite(d) && d > 0 ? d : 0
+  }
+
+  set loop(on: boolean) {
+    this.el.loop = on
+  }
+
+  /** From the top. A rejected `play()` is normal (the context can be running
+   *  before the element's own gate is satisfied) and leaves `playing` false,
+   *  so the mixer simply asks again next frame. */
+  play(): void {
+    if (this.broken || !this.wired) return
+    this.el.currentTime = 0
+    void this.el.play().catch(() => {})
+  }
+
+  stop(): void {
+    if (!this.wired) return
+    this.el.pause()
+    this.el.currentTime = 0
+  }
+
+  setVolume(v: number): void {
+    this.node.setVolume(v < 0 ? 0 : v)
+  }
+}
+
+/**
+ * The cycling beds: a playlist of streams with an equal-power overlap at
+ * each join.
+ *
+ * One stream per bed rather than two voices sharing a playlist, because a
+ * media element cannot be in two places at once — the element IS the clip.
+ * The overlap is therefore two elements playing at once, which is what the
+ * old two-voice arrangement was simulating.
+ */
+class BedChain {
+  private readonly beds: Stream[]
+  private cur: Stream | null = null
+  private nextOn = false
+
+  constructor(beds: Stream[]) {
+    this.beds = beds
   }
 
   get playing(): boolean {
-    return this.a.live || this.b.live
+    return this.beds.some((b) => b.playing)
   }
 
-  private outgoing(): Voice {
-    return this.cur === 0 ? this.a : this.b
+  /** Hand every bed its `src`. Nothing is fetched before this. */
+  arm(): void {
+    for (const b of this.beds) b.arm()
   }
 
-  private incoming(): Voice {
-    return this.cur === 0 ? this.b : this.a
+  /** The next live bed after `s`, cycling. Returns `s` itself when it is the
+   *  only one left standing — the caller reads that as "loop, don't fade". */
+  private after(s: Stream | null): Stream | null {
+    const live = this.beds.filter((b) => !b.broken)
+    if (live.length === 0) return null
+    if (!s) return live[0] ?? null
+    const i = live.indexOf(s)
+    if (i < 0) return live[0] ?? null
+    return live[(i + 1) % live.length] ?? null
   }
 
-  private promote(n: number): void {
-    this.outgoing().stop()
-    this.cur = 1 - this.cur
-    this.idx = (this.idx + 1) % n
+  /** Begin the first bed. No-op if every bed is broken. */
+  begin(): void {
+    const first = this.after(null)
+    if (!first) return
+    for (const b of this.beds) b.stop()
+    this.cur = first
     this.nextOn = false
-    this.t0 = this.ctx.currentTime
+    first.loop = this.after(first) === first
+    first.play()
   }
 
   /**
    * Advance the chain. `fade` is the overlap; `master` is the layer gain
    * already multiplied by the ambience setting and the intro fade.
    */
-  tick(bufs: (AudioBuffer | null)[], fade: number, master: number): void {
-    if (!this.playing) return
-    const n = bufs.length
-    if (n === 0) return
-    const curBuf = bufs[this.idx % n]
-    if (!curBuf) return
-    const elapsed = this.ctx.currentTime - this.t0
-    const nxt = bufs[(this.idx + 1) % n]
-    const mix = crossfadeGains(elapsed, curBuf.duration, fade)
+  tick(fade: number, master: number): void {
+    const cur = this.cur
+    if (!cur || !this.playing) return
+    const nxt = this.after(cur)
 
-    if (mix.nextShouldPlay && !this.nextOn && nxt) {
-      this.incoming().start(nxt)
-      this.nextOn = true
-    }
-
-    const outgoing = this.outgoing()
-    const incoming = this.incoming()
-    outgoing.setVolume(mix.current * master)
-    if (this.nextOn) incoming.setVolume(mix.next * master)
-
-    // Source ended (decoder shorter than duration, tab freeze, etc.):
-    // don't sit on a dead voice waiting for a clock that already passed.
-    if (!outgoing.live) {
-      if (!this.nextOn && nxt) incoming.start(nxt)
-      this.promote(n)
-      incoming.setVolume(master)
+    // Only one bed survived. It cannot cross-fade with itself, so it loops
+    // and holds — a join you can hear beats an ambience that stops.
+    if (nxt === cur) {
+      cur.loop = true
+      cur.setVolume(master)
       return
     }
 
-    if (elapsed >= curBuf.duration && this.nextOn) this.promote(n)
+    const dur = cur.duration
+    // `loadedmetadata` has not landed: hold and wait. Dividing by a NaN
+    // duration would fade to the next bed on the first frame.
+    if (dur <= 0) {
+      cur.setVolume(master)
+      return
+    }
+
+    const mix = crossfadeGains(cur.elapsed, dur, fade)
+    if (mix.nextShouldPlay && !this.nextOn && nxt) {
+      nxt.loop = false
+      nxt.play()
+      this.nextOn = true
+    }
+    cur.setVolume(mix.current * master)
+    if (this.nextOn && nxt) nxt.setVolume(mix.next * master)
+
+    // The element ended or died (stall, short decode, tab freeze): don't sit
+    // on a dead stream waiting for a clock that already passed.
+    if (!cur.playing) {
+      if (nxt) {
+        if (!this.nextOn) {
+          nxt.loop = false
+          nxt.play()
+        }
+        nxt.setVolume(master)
+      }
+      this.promote(nxt)
+      return
+    }
+
+    if (cur.elapsed >= dur && this.nextOn) this.promote(nxt)
+  }
+
+  private promote(nxt: Stream | null): void {
+    this.cur?.stop()
+    this.cur = nxt
+    this.nextOn = false
   }
 }
 
 export function makeSoundscape(view: View): { update: (f: EnvFrame) => void } {
   let listener: THREE.AudioListener | null = null
-  let base: Voice | null = null
-  let beds: CrossfadeChain | null = null
+  let base: Stream | null = null
+  let beds: BedChain | null = null
   let wave: Voice | null = null
 
-  let bufs: {
-    base: AudioBuffer | null
-    a: AudioBuffer | null
-    b: AudioBuffer | null
-    wave: AudioBuffer | null
-  } | null = null
-  void Promise.all([load(baseUrl), load(bedAUrl), load(bedBUrl), load(waveUrl)]).then(([baseB, a, b, w]) => {
-    bufs = { base: baseB, a, b, wave: w }
-  })
+  /** The stinger, and only the stinger, is decoded — see the header. */
+  let waveBuf: AudioBuffer | null = null
+  /** Set on the first frame the context is running: the src assignments and
+   *  the one decode both hang off it, so nothing is fetched before the
+   *  player's first gesture. */
+  let armed = false
 
   let intro = 0
   let prevPause = 0
@@ -232,8 +358,8 @@ export function makeSoundscape(view: View): { update: (f: EnvFrame) => void } {
 
   const boot = (got: THREE.AudioListener): void => {
     listener = got
-    base = new Voice(got)
-    beds = new CrossfadeChain(got)
+    base = new Stream(got, baseUrl, true)
+    beds = new BedChain([new Stream(got, bedAUrl, false), new Stream(got, bedBUrl, false)])
     wave = new Voice(got)
   }
 
@@ -246,39 +372,46 @@ export function makeSoundscape(view: View): { update: (f: EnvFrame) => void } {
         boot(found)
         ear = found
       }
-      if (!bufs) return
       if (ear.context.state !== 'running') return
 
-      // Native loop on the base bed: isPlaying is the truth, not our age
-      // clock. If the source ever dies we start it again immediately.
-      if (base && bufs.base && !base.live) base.start(bufs.base, true)
-      if (beds && !beds.playing && (bufs.a || bufs.b)) {
-        const list = [bufs.a, bufs.b].filter((x): x is AudioBuffer => x !== null)
-        if (list.length > 0) beds.begin(list)
+      // FIRST GESTURE. The context only reaches `running` after one, so this
+      // is the earliest honest moment to spend the network — and the last
+      // moment the boot can be blamed for it.
+      if (!armed) {
+        armed = true
+        base?.arm()
+        beds?.arm()
+        void load(waveUrl).then((buf) => {
+          waveBuf = buf
+        })
       }
 
       intro = Math.min(1, intro + f.dt / INTRO_FADE)
       const mul = ambienceMul() * intro
 
-      if (base?.live) base.setVolume(BASE_GAIN * mul)
-      const bedList = [bufs.a, bufs.b].filter((x): x is AudioBuffer => x !== null)
-      beds?.tick(bedList, BED_FADE, BED_GAIN * mul)
+      // The element's own `loop` is the truth for the base bed, not our age
+      // clock. If the stream ever dies we ask it to start again.
+      if (base && !base.broken && !base.playing) base.play()
+      if (base?.playing) base.setVolume(BASE_GAIN * mul)
+
+      if (beds && !beds.playing) beds.begin()
+      beds?.tick(BED_FADE, BED_GAIN * mul)
 
       const clock = directorOf(f)
       // The Director bumps `wave` at the CLEAR and spends pauseCd as the
       // breather; the incoming wave actually STARTS when that clock hits 0.
       const started = prevPause > 0 && clock.pauseCd === 0 && clock.wave >= WAVE_STINGER_FROM
       prevPause = clock.pauseCd
-      if (started && wave && bufs.wave) {
-        wave.start(bufs.wave)
+      if (started && wave && waveBuf) {
+        wave.start(waveBuf)
         waveAge = 0
       }
-      if (wave && wave.live && bufs.wave) {
+      if (wave && wave.live && waveBuf) {
         wave.tick(f.dt)
         waveAge = wave.age
         const rise = Math.min(1, waveAge / WAVE_FADE)
         wave.setVolume(WAVE_GAIN * mul * rise)
-        if (waveAge >= bufs.wave.duration) wave.stop()
+        if (waveAge >= waveBuf.duration) wave.stop()
       }
     },
   }

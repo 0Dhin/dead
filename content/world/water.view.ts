@@ -1,7 +1,8 @@
 import * as THREE from 'three'
-import { MeshBasicNodeMaterial } from 'three/webgpu'
+import { MeshBasicNodeMaterial, SpriteNodeMaterial } from 'three/webgpu'
 import type { Node, UniformNode } from 'three/webgpu'
 import {
+  attribute,
   cameraPosition,
   color,
   exp,
@@ -14,17 +15,19 @@ import {
   reflect,
   screenUV,
   smoothstep,
+  texture,
   uniform,
+  varying,
   vec2,
   vec3,
   viewportSafeUV,
   viewportTexture,
 } from 'three/tsl'
 import type { SkyUniforms, View } from '@schizo/client'
-import { bodyIdOf, geomHalfExtents, type SimWorld } from '@schizo/engine'
+import { bodyIdOf, type SimWorld } from '@schizo/engine'
 import { poolsOf, waterLevelAt, type TerrainStamp } from '../terrain/kit'
 import { cloudShade, makeHeightSampler, type TerrainView } from './terrain.view'
-import { pressAt, type PressField } from './press.view'
+import { halfExtentsOf, pressAt, type PressField } from './press.view'
 import { rippleAt, type RippleField } from './ripple.view'
 import type { Quality } from './quality.view'
 import { asFloat, asVec3 } from './tsl.view'
@@ -66,7 +69,7 @@ import { asFloat, asVec3 } from './tsl.view'
  *     round the copy, which is why MSAA is no obstacle here where it is for
  *     depth) and sampled through the rippled normal, so legs and stones bend
  *     under the surface and the deep absorbs them. On the tier that skips it
- *     the sheet blends by alpha instead.
+ *     the sheet blends by alpha instead — see TWO MATERIALS below.
  *   · LIGHT ON THE BED. Caustics in the shallows: two ridged noises multiplied,
  *     fading with depth, in the key's colour, only by day.
  *   · RAIN. Rings from hashed cells, expanding and fading, when the mood
@@ -78,6 +81,40 @@ import { asFloat, asVec3 } from './tsl.view'
  * with the view inverted, which lands on total reflection — Snell's window
  * for free.
  *
+ * ── TWO MATERIALS, not one graph with the terms multiplied out ──
+ *
+ * `Quality.water` used to SCALE the outputs of one graph, which meant every
+ * tier paid for everything and threw most of it away. Two costs in particular
+ * are not scalable at all:
+ *
+ *   · The `viewportTexture` node copies the WHOLE drawing buffer (16.6 MB at
+ *     1080p, ~66 MB at HIGH's pixel ratio) every frame a sheet is on screen.
+ *     A node that is BUILT copies whether or not its result is read, so a
+ *     zero multiplier bought nothing.
+ *   · The ripple normal differences `rippleH` four times, and each of those
+ *     is three 3-D noises — twelve per water fragment, of which the tier
+ *     scaled exactly one layer.
+ *
+ * So there are two complete fragment graphs, built at construction, and
+ * `setTier` assigns `mesh.material`:
+ *
+ *   FULL  (water ≥ 1) — everything above, refraction included. 19 noises per
+ *                       water fragment plus the copy.
+ *   CHEAP (water < 1) — one ripple layer forward-differenced (3 noises), the
+ *                       wave-field tap, fresnel to the sky, shore foam and the
+ *                       wakes, alpha-blended. 6 noises, NO viewport node at
+ *                       all. At water = 0 the field-driven terms (the wave
+ *                       normal and the wakes) go to zero, because neither
+ *                       compute runs there — what is left is the flat tinted
+ *                       sheet with its fresnel, which is what OFF has always
+ *                       drawn. A pool is drawn at EVERY tier: one a player
+ *                       cannot see is one they walk into.
+ *
+ * Both pipelines compile at boot, so switching tiers is a material swap and
+ * never a graph rebuild — ADR 0016 forbids rebuilding a graph on a gameplay
+ * event, and a menu click assigning a material that already exists is not one.
+ * Both depth-write, for the reason above.
+ *
  * ── What moves in it ──
  *
  * Spray and sound are WORLD-owned, like the press field: every frame the
@@ -86,6 +123,13 @@ import { asFloat, asVec3 } from './tsl.view'
  * arriving from above at speed throws a burst and a plop. No per-def
  * wiring: the pawn, a walker, a truck and a tumbling doll all splash by the
  * same rule.
+ *
+ * The spray is ONE instanced camera-facing quad (`emitters.ts`'s shape, and
+ * `THREE.Points` is 1 px under WebGPU so it is not that): 96 pooled droplets
+ * carrying their own size and opacity in an instance attribute. It used to be
+ * 96 `THREE.Sprite`s — 96 draw calls, and every live droplet wrote the ONE
+ * shared `SpriteMaterial.opacity`, so the oldest particle's fade set the
+ * alpha of the whole burst.
  */
 
 // ---------------------------------------------------------------------------
@@ -198,6 +242,17 @@ const SPRAY_LIFE = 0.55
 const SPRAY_SIZE = 0.16
 const SPRAY_GRAVITY = 9
 const SPRAY_TINT = 0xe6f4fb
+const SPRAY_OPACITY = 0.85
+/** Alpha below which a droplet's fragment is DISCARDED rather than blended —
+ *  ADR 0041, the same reason the dust and the emitters do it: a quad has no
+ *  normal attribute, so on the AO tiers its empty corners write garbage into
+ *  the MRT normal buffer and GTAO paints a dark rectangle the size of the
+ *  card. Cheap twice over — the discarded fragments skip blending too. */
+const SPRAY_ALPHA_CUTOFF = 0.02
+/** Seconds between sweeps of the per-body `wet` memory. Bodies over water go
+ *  in it and dry ones are dropped on sight; this is for the ones that walk
+ *  out of `SPRAY_RANGE` while still wet, which no other path can see. */
+const WET_PRUNE = 2
 /** m/s DOWN a body must arrive at to be a plunge rather than a wade-in. */
 const PLUNGE_VY = 2.2
 /** Bodies further than this from the camera never splash (m). */
@@ -222,6 +277,10 @@ export interface Water {
   /** 0 above every surface … 1 with the camera under one. The environment
    *  reads it to drown the air. */
   readonly submerged: number
+  /** How many bodies the per-body wet memory is holding. A diagnostic, and
+   *  the only way a headless test can pin that the map is pruned rather than
+   *  growing for the whole session — which is what it used to do. */
+  readonly wetCount: number
 }
 
 /** A 64² radial alpha for the spray sprites — soft, no mipmaps (a distant
@@ -269,33 +328,44 @@ export function makeWater(
 ): Water {
   const look = terrain.look
   const heightAt = makeHeightSampler(terrain)
-  const uTier = uniform(1)
-  const uRefract = uniform(1)
+    /** How much of the two FIELD-driven terms (the wave normal, the wakes) the
+   *  cheap surface takes: 1 at LOW, 0 at OFF where neither compute runs. The
+   *  full graph has no tier uniform — it IS the tier. */
+  const uFields = uniform(1)
   const uTime = uniform(0)
   const uWind = uniform(1)
   const fall = uniform(0)
-  // The scene, copied for the refraction: the pass's own type, or the copy
-  // is refused for a format mismatch (the WebGPU backend copies texel for
-  // texel and says so on the console).
-  const seenTex = new THREE.FramebufferTexture(1, 1)
-  seenTex.type = THREE.HalfFloatType
-  seenTex.format = THREE.RGBAFormat
-  seenTex.minFilter = THREE.LinearFilter
-  seenTex.magFilter = THREE.LinearFilter
-  seenTex.generateMipmaps = false
 
   // --- the ripple height and its normal
   const rippleH = (xz: Node<'vec2'>) => {
     const broad = mx_noise_float(vec3(xz.mul(1 / RIPPLE_M), uTime.mul(RIPPLE_RATE).mul(uWind.mul(0.5).add(0.5))))
     const fine = mx_noise_float(vec3(xz.mul(1 / RIPPLE_FINE_M).add(vec2(7.3, 2.1)), uTime.mul(RIPPLE_FINE_RATE)))
     const rain = mx_noise_float(vec3(xz.mul(1 / 0.3), uTime.mul(3.5))).mul(fall).mul(0.5)
-    return asFloat(broad.add(fine.mul(0.45).mul(uTier)).add(rain))
+    return asFloat(broad.add(fine.mul(0.45)).add(rain))
   }
   const rippleNormal = (xz: Node<'vec2'>) => {
     const e = RIPPLE_EPS
     const dx = rippleH(xz.add(vec2(e, 0))).sub(rippleH(xz.sub(vec2(e, 0))))
     const dz = rippleH(xz.add(vec2(0, e))).sub(rippleH(xz.sub(vec2(0, e))))
     const k = RIPPLE_SLOPE / (2 * e)
+    return asVec3(vec3(dx.mul(-k), 1, dz.mul(-k)).normalize())
+  }
+  /**
+   * The same normal for a quarter of the noise: the broad layer alone (no
+   * fine jitter, no rain roughness — the cheap tier draws neither), and a
+   * FORWARD difference sharing its centre sample, so three evaluations do
+   * what the central difference needs four of. Twelve noises become three.
+   * The half-texel bias a forward difference carries is nothing at a slope
+   * of 0.075 over a 0.12 m step.
+   */
+  const rippleNormalCheap = (xz: Node<'vec2'>) => {
+    const e = RIPPLE_EPS
+    const h = (at: Node<'vec2'>) =>
+      asFloat(mx_noise_float(vec3(at.mul(1 / RIPPLE_M), uTime.mul(RIPPLE_RATE).mul(uWind.mul(0.5).add(0.5)))))
+    const c = h(xz)
+    const dx = h(xz.add(vec2(e, 0))).sub(c)
+    const dz = h(xz.add(vec2(0, e))).sub(c)
+    const k = RIPPLE_SLOPE / e
     return asVec3(vec3(dx.mul(-k), 1, dz.mul(-k)).normalize())
   }
 
@@ -312,11 +382,18 @@ export function makeWater(
 
   // --- the wake: a ring at the body, a streaked trail behind it, and a
   //     whitening on the ripple field's steepest crests
-  const wakeFoam = (xz: Node<'vec2'>, ripH: Node<'float'>) => {
+  const wakeFoam = (xz: Node<'vec2'>, ripH: Node<'float'>, full = true) => {
     const pr = pressAt(press, xz)
     const grad = asFloat(pr.gb.length())
     const ring = smoothstep(float(RING_GRAD * 0.6), float(RING_GRAD), grad).mul(smoothstep(float(RING_PRESS), float(RING_PRESS + 0.3), asFloat(pr.r)))
-    const streak = asFloat(mx_fractal_noise_float(vec3(xz.mul(1 / TRAIL_M), uTime.mul(0.8)), 2, 2, 0.5)).mul(0.5).add(0.5)
+    // Two octaves make the trail read as churn rather than a painted disc;
+    // the cheap surface takes one, which is the difference between a streak
+    // that breaks up and one that breaks up twice.
+    const streak = asFloat(
+      full
+        ? mx_fractal_noise_float(vec3(xz.mul(1 / TRAIL_M), uTime.mul(0.8)), 2, 2, 0.5)
+        : mx_noise_float(vec3(xz.mul(1 / TRAIL_M), uTime.mul(0.8))),
+    ).mul(0.5).add(0.5)
     // The trail is the press a body LEFT — its plateau, where it still
     // stands, is the body's own and stays clear. Under a resting swimmer
     // nothing foams but the ring.
@@ -347,12 +424,13 @@ export function makeWater(
     return asFloat(ring.mul(fall).mul(RAIN_AMP))
   }
 
-  // ── the material ──
-  const material = new MeshBasicNodeMaterial()
-  material.transparent = true
-  material.depthWrite = true
-  material.side = THREE.DoubleSide
-  {
+  // ── the two materials (see TWO MATERIALS in the header) ──
+  const buildSurface = (full: boolean): MeshBasicNodeMaterial => {
+    const material = new MeshBasicNodeMaterial()
+    material.name = full ? 'water-full' : 'water-cheap'
+    material.transparent = true
+    material.depthWrite = true
+    material.side = THREE.DoubleSide
     const p = positionWorld
     const xz = p.xz
     const g = heightAt(xz)
@@ -360,9 +438,15 @@ export function makeWater(
     // The surface normal: the painterly ripple layers, bent by the wave
     // field's gradient where something has moved the water.
     const rip = rippleAt(ripple, xz)
-    const N0 = rippleNormal(xz)
+    const N0 = full ? rippleNormal(xz) : rippleNormalCheap(xz)
     // Clamped: a wave the sim has let run away must not fold the normal over.
-    const N = asVec3(N0.add(vec3(asFloat(rip.b).mul(-RIPPLE_GAIN).clamp(-0.35, 0.35), 0, asFloat(rip.a).mul(-RIPPLE_GAIN).clamp(-0.35, 0.35))).normalize())
+    // On the cheap graph the tilt is scaled by `uFields`, which is 0 at OFF
+    // where the wave compute does not run.
+    const waveTilt = (h: unknown): Node<'float'> => {
+      const t = asFloat(h).mul(-RIPPLE_GAIN).clamp(-0.35, 0.35)
+      return full ? asFloat(t) : asFloat(t.mul(uFields))
+    }
+    const N = asVec3(N0.add(vec3(waveTilt(rip.b), 0, waveTilt(rip.a))).normalize())
     const toCam = cameraPosition.sub(p)
     const dist = asFloat(toCam.length())
     const V = asVec3(toCam.div(dist.max(1e-3)))
@@ -374,48 +458,71 @@ export function makeWater(
     const dome = skyAt(sky, R)
     const misty = asFloat(float(1).sub(smoothstep(float(0), float(REFLECT_MIST_Y), R.y.abs())))
     const mirror = asVec3(mix(dome, asVec3(fogColor), misty))
-    // The luminary's glint and the sparkles inside its lobe.
+    // The luminary's glint — no noise in it, so both graphs keep it — and,
+    // on the full one, the sparkles inside its lobe.
     const lobe = asFloat(R.dot(sun).max(0))
     const glint = asVec3(sky.sunColor).mul(lobe.pow(GLINT_POW).mul(GLINT_AMP))
+    // The body: depth to colour, both ends leaning into the sky's own hue.
+    const absorb = asFloat(float(1).sub(exp(depth.mul(-ABSORB))))
+    const deep = asVec3(mix(color(DEEP), asVec3(sky.sky), 0.3))
+    // The mirror, through the body's colour: the deep's hue at unit value.
+    const glass = asVec3(deep.div(deep.r.max(deep.g).max(deep.b).max(1e-3)))
+    const reflection = asVec3(mix(mirror, mirror.mul(glass), REFLECT_TINT))
+    const foamCol = asVec3(mix(color(FOAM), asVec3(look.keyColor), 0.25))
+    if (!full) {
+      // No viewport node is BUILT here, which is the whole point: one that
+      // existed would copy the drawing buffer every frame a sheet drew,
+      // whether or not anything sampled it. The body is the depth blend
+      // instead — the shelf's teal to the middle's cerulean.
+      const shallow = asVec3(mix(color(SHALLOW), asVec3(sky.horizon), 0.22))
+      const bodyBlend = asVec3(mix(shallow, deep, absorb))
+      const foam = asFloat(shoreFoam(xz, depth).max(wakeFoam(xz, asFloat(rip.r), false).mul(uFields)).clamp(0, 1))
+      const lit = asVec3(mix(bodyBlend, reflection, fresnel.mul(REFLECT_MAX)))
+      const surface = asVec3(mix(lit.add(glint), foamCol, foam))
+      ;(material as unknown as { colorNode: unknown }).colorNode = surface.mul(cloudShade(look, xz))
+      ;(material as unknown as { opacityNode: unknown }).opacityNode = mix(float(ALPHA_SHALLOW), float(ALPHA_DEEP), absorb).max(foam.mul(0.95))
+      return material
+    }
     const sparkleN = asFloat(mx_noise_float(vec3(xz.mul(1 / SPARKLE_M), uTime.mul(SPARKLE_RATE))))
     const sparkle = asVec3(sky.sunColor).mul(
       smoothstep(float(SPARKLE_FROM), float(SPARKLE_FROM + 0.14), sparkleN)
         .mul(lobe.pow(SPARKLE_LOBE))
-        .mul(SPARKLE_AMP)
-        .mul(uTier),
+        .mul(SPARKLE_AMP),
     )
-    // The body: depth to colour, both ends leaning into the sky's own hue.
-    const absorb = asFloat(float(1).sub(exp(depth.mul(-ABSORB))))
-    const shallow = asVec3(mix(color(SHALLOW), asVec3(sky.horizon), 0.22))
-    const deep = asVec3(mix(color(DEEP), asVec3(sky.sky), 0.3))
-    const bodyBlend = asVec3(mix(shallow, deep, absorb))
-    // …or the SCENE seen through the surface, bent by the normal and absorbed
+    // The SCENE seen through the surface, bent by the normal and absorbed
     // toward the deep — the refraction path. The offset fades in over the
-    // first hand of depth so a shoreline never drags the bank with it.
+    // first hand of depth so a shoreline never drags the bank with it. The
+    // copy is the pass's own type, or it is refused for a format mismatch
+    // (the WebGPU backend copies texel for texel and says so on the console).
+    const seenTex = new THREE.FramebufferTexture(1, 1)
+    seenTex.type = THREE.HalfFloatType
+    seenTex.format = THREE.RGBAFormat
+    seenTex.minFilter = THREE.LinearFilter
+    seenTex.magFilter = THREE.LinearFilter
+    seenTex.generateMipmaps = false
     const bend = asFloat(smoothstep(float(0), float(REFRACT_DEPTH_IN), depth)).mul(REFRACT_K).div(dist.max(1))
     const seenUV = viewportSafeUV(screenUV.add(N.xz.mul(bend)))
     const scene = asVec3(viewportTexture(seenUV, null, seenTex).rgb)
-    const through = asVec3(mix(scene.mul(color(SEEN_TINT)), deep, absorb))
-    const body = asVec3(mix(bodyBlend, through, uRefract))
-    // The mirror, through the body's colour: the deep's hue at unit value.
-    const glass = asVec3(deep.div(deep.r.max(deep.g).max(deep.b).max(1e-3)))
-    const reflection = asVec3(mix(mirror, mirror.mul(glass), REFLECT_TINT))
+    const body = asVec3(mix(scene.mul(color(SEEN_TINT)), deep, absorb))
     // Light on the bed, through the shelf, by day.
     const seen = asFloat(float(1).sub(absorb))
-    const caustic = asVec3(look.keyColor).mul(caustics(xz).mul(seen.mul(seen)).mul(look.day).mul(CAUSTIC_AMP).mul(uTier))
+    const caustic = asVec3(look.keyColor).mul(caustics(xz).mul(seen.mul(seen)).mul(look.day).mul(CAUSTIC_AMP))
     // Foam: the shore, the wakes, the rain.
-    const foam = asFloat(shoreFoam(xz, depth).max(wakeFoam(xz, asFloat(rip.r)).mul(uTier)).max(rainRings(xz)).clamp(0, 1))
-    const foamCol = asVec3(mix(color(FOAM), asVec3(look.keyColor), 0.25))
+    const foam = asFloat(shoreFoam(xz, depth).max(wakeFoam(xz, asFloat(rip.r))).max(rainRings(xz)).clamp(0, 1))
     // Compose: body under a fresnel-weighted sky, the glint over it, foam
     // over everything, the clouds' shade over all of it.
     const lit = asVec3(mix(body.add(caustic), reflection, fresnel.mul(REFLECT_MAX)))
     const surface = asVec3(mix(lit.add(glint).add(sparkle), foamCol, foam))
     ;(material as unknown as { colorNode: unknown }).colorNode = surface.mul(cloudShade(look, xz))
-    // Opaque when the scene is composited through the surface; a blend when
-    // it is not.
-    const alphaBlend = asFloat(mix(float(ALPHA_SHALLOW), float(ALPHA_DEEP), absorb).max(foam.mul(0.95)))
-    ;(material as unknown as { opacityNode: unknown }).opacityNode = mix(alphaBlend, float(1), uRefract)
+    // Opaque: the scene is composited through the surface, so there is
+    // nothing left to blend with.
+    ;(material as unknown as { opacityNode: unknown }).opacityNode = float(1)
+    return material
   }
+  const fullMat = buildSurface(true)
+  const cheapMat = buildSurface(false)
+  /** Which of the two the sheets are wearing. */
+  let surfaceMat: MeshBasicNodeMaterial = fullMat
 
   // ── the sheets ──
   const sheets = new Map<string, THREE.Mesh>()
@@ -433,7 +540,7 @@ export function makeWater(
       const rz = (s.shape === 'disc' ? (s.r ?? 0) : (s.hz ?? 0)) + SHEET_MARGIN
       const geometry = new THREE.PlaneGeometry(rx * 2, rz * 2, 4, 4)
       geometry.rotateX(-Math.PI / 2)
-      const mesh = new THREE.Mesh(geometry, material)
+      const mesh = new THREE.Mesh(geometry, surfaceMat)
       mesh.position.set(s.x, s.h, s.z)
       mesh.matrixAutoUpdate = false
       mesh.updateMatrix()
@@ -447,23 +554,82 @@ export function makeWater(
     }
   }
 
-  // ── spray ──
+  // ── spray: one instanced quad, `SPRAY_POOL` droplets ──
   const sprayTex = sprayTexture()
-  const sprayMat = new THREE.SpriteMaterial({ map: sprayTex, color: SPRAY_TINT, transparent: true, opacity: 0.85, depthWrite: false })
-  const spray: Array<{ s: THREE.Sprite; vel: THREE.Vector3; t: number }> = []
-  for (let i = 0; i < SPRAY_POOL; i++) {
-    const s = new THREE.Sprite(sprayMat)
-    s.visible = false
-    view.scene.add(s)
-    spray.push({ s, vel: new THREE.Vector3(), t: SPRAY_LIFE })
+  /** Where each droplet is, and (size, opacity) — the two things that used to
+   *  live on 96 separate sprites and one shared material. Written through the
+   *  Float32Arrays and uploaded WHOLE when anything moved: three r185's ranged
+   *  instance uploads are 16–20× slower (docs/horde-procgen.md §5a), and this
+   *  is 480 floats. */
+  const sprayPosBuf = new Float32Array(SPRAY_POOL * 3)
+  const sprayDropBuf = new Float32Array(SPRAY_POOL * 2)
+  const sprayPos = new THREE.InstancedBufferAttribute(sprayPosBuf, 3)
+  const sprayDrop = new THREE.InstancedBufferAttribute(sprayDropBuf, 2)
+  sprayPos.setUsage(THREE.DynamicDrawUsage)
+  sprayDrop.setUsage(THREE.DynamicDrawUsage)
+  const sprayGeo = new THREE.InstancedBufferGeometry()
+  // One quad, hand-built — `dust.view.ts`'s, for the same reason: a
+  // PlaneGeometry would leave a second geometry owning buffers this shares.
+  // prettier-ignore
+  sprayGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+    -0.5, -0.5, 0,   0.5, -0.5, 0,   0.5, 0.5, 0,   -0.5, 0.5, 0,
+  ]), 3))
+  // prettier-ignore
+  sprayGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([
+    0, 0,   1, 0,   1, 1,   0, 1,
+  ]), 2))
+  sprayGeo.setIndex([0, 1, 2, 0, 2, 3])
+  sprayGeo.setAttribute('aPos', sprayPos)
+  sprayGeo.setAttribute('aDrop', sprayDrop)
+  sprayGeo.instanceCount = SPRAY_POOL
+  const sprayMat = new SpriteNodeMaterial({ transparent: true, depthWrite: false })
+  {
+    // The type ARGUMENT, not just the string — inferring it from the second
+    // argument widens to `string` and every `.x` below stops type-checking
+    // (`dust.view.ts` learned this the same way).
+    const aPos = attribute<'vec3'>('aPos', 'vec3')
+    const aDrop = attribute<'vec2'>('aDrop', 'vec2')
+    // `positionNode` is the droplet's CENTRE in the mesh's local space, and
+    // the mesh sits at the origin with an identity matrix, so local is world;
+    // SpriteNodeMaterial billboards the quad round it in view space.
+    sprayMat.positionNode = aPos
+    sprayMat.scaleNode = asFloat(aDrop.x)
+    sprayMat.colorNode = color(SPRAY_TINT)
+    sprayMat.opacityNode = asFloat(texture(sprayTex).a).mul(asFloat(varying(aDrop.y)))
+    sprayMat.alphaTest = SPRAY_ALPHA_CUTOFF
   }
+  const sprayMesh = new THREE.Mesh(sprayGeo, sprayMat)
+  // The droplets are placed by the attribute, so the object's own bounds say
+  // nothing true about where its pixels land.
+  sprayMesh.frustumCulled = false
+  // AFTER the sheets. Ninety-six sprites each sorted themselves against the
+  // water by their own position; one mesh sorts by its origin, which is
+  // nowhere near the pool. Ordered explicitly instead, and the depth the
+  // sheet writes does the rest — a droplet under the surface fails the test
+  // rather than painting over it.
+  sprayMesh.renderOrder = 1
+  sprayMesh.matrixAutoUpdate = false
+  sprayMesh.castShadow = false
+  sprayMesh.receiveShadow = false
+  sprayMesh.visible = false
+  view.scene.add(sprayMesh)
+  /** Per droplet: its velocity and its age. Position, size and opacity are in
+   *  the instance attributes above — one home for each number. */
+  const spray = Array.from({ length: SPRAY_POOL }, () => ({ vel: new THREE.Vector3(), t: SPRAY_LIFE }))
   let sprayNext = 0
+  let sprayAlive = 0
   const emit = (x: number, y: number, z: number, vx: number, vz: number, up: number, spread: number): void => {
-    const p = spray[sprayNext]!
+    const i = sprayNext
     sprayNext = (sprayNext + 1) % SPRAY_POOL
-    p.s.position.set(x + (Math.random() - 0.5) * spread, y, z + (Math.random() - 0.5) * spread)
-    p.s.scale.setScalar(SPRAY_SIZE * (0.7 + Math.random() * 0.6))
-    p.s.visible = true
+    const p = spray[i]!
+    if (p.t >= SPRAY_LIFE) sprayAlive++
+    sprayPosBuf[i * 3] = x + (Math.random() - 0.5) * spread
+    sprayPosBuf[i * 3 + 1] = y
+    sprayPosBuf[i * 3 + 2] = z + (Math.random() - 0.5) * spread
+    // Size and opacity are the life curve's, and the integration below writes
+    // them again this same frame — these are the values at age zero.
+    sprayDropBuf[i * 2] = SPRAY_SIZE * 0.7
+    sprayDropBuf[i * 2 + 1] = SPRAY_OPACITY
     p.vel.set(vx * 0.4 + (Math.random() - 0.5) * 1.6, up * (0.6 + Math.random() * 0.8), vz * 0.4 + (Math.random() - 0.5) * 1.6)
     p.t = 0
   }
@@ -518,8 +684,16 @@ export function makeWater(
     v.sound.play()
   }
 
-  /** Per-body memory: was it in the water last frame, and the swish clock. */
-  const wet = new Map<number, { in: boolean; swish: number }>()
+  /** Per-body memory: in the water last frame, the swish clock, last seen.
+   *  PRUNED (it grew for the session before): a body over dry ground is
+   *  dropped on sight, and one that leaves `SPRAY_RANGE` still wet is caught
+   *  by the `WET_PRUNE` sweep, the only path that can see it. */
+  const wet = new Map<number, { in: boolean; swish: number; seen: number }>()
+  let frame = 0
+  let pruneAt = 0
+  const prune = (mem: { seen: number }, id: number): void => {
+    if (mem.seen !== frame) wet.delete(id)
+  }
   let submerged = 0
 
   const api: Water = {
@@ -527,11 +701,17 @@ export function makeWater(
     get submerged() {
       return submerged
     },
+    get wetCount() {
+      return wet.size
+    },
     setTier(q) {
-      uTier.value = q.water
-      // The copy is the one cost that is not per water pixel; the cheap tier
-      // blends instead.
-      uRefract.value = q.water > 0 ? 1 : 0
+      // A SWAP, not a rebuild: both pipelines were compiled at boot. The
+      // cheap graph carries no viewport node, so the drawing-buffer copy is
+      // not merely unread below MEDIUM — it does not happen.
+      surfaceMat = q.water >= 1 ? fullMat : cheapMat
+      for (const m of sheets.values()) m.material = surfaceMat
+      // 0 at OFF, where neither the wave nor the press compute runs.
+      uFields.value = q.water > 0 ? 1 : 0
     },
     setWind(speed) {
       uWind.value = speed
@@ -542,6 +722,7 @@ export function makeWater(
         rebuild()
       }
       uTime.value += dt
+      frame++
       const recipe = terrain.recipe
       const cam = v.camera.position
       // The camera under a surface: a soft edge over a hand's width, so the
@@ -558,16 +739,19 @@ export function makeWater(
           const dz = rec.currPos[2] - cam.z
           if (dx * dx + dz * dz > SPRAY_RANGE * SPRAY_RANGE) continue
           const top = waterLevelAt(recipe, rec.currPos[0], rec.currPos[2])
-          let mem = wet.get(rec.id)
-          if (!mem) {
-            mem = { in: false, swish: 0 }
-            wet.set(rec.id, mem)
-          }
           if (top === -Infinity) {
-            mem.in = false
+            // Over dry ground: forget it. A body with no entry reads as one
+            // that was not in the water, which is what this used to store.
+            wet.delete(rec.id)
             continue
           }
-          const he = geomHalfExtents(rec.geom)
+          let mem = wet.get(rec.id)
+          if (!mem) {
+            mem = { in: false, swish: 0, seen: frame }
+            wet.set(rec.id, mem)
+          }
+          mem.seen = frame
+          const he = halfExtentsOf(rec.geom)
           const bottom = rec.currPos[1] - he[1]
           const inWater = bottom < top + SURFACE_SLACK && rec.currPos[1] + he[1] > top - 0.5
           const vx = (rec.currPos[0] - rec.prevPos[0]) * 60
@@ -599,20 +783,44 @@ export function makeWater(
           mem.in = inWater
         }
       }
-      // The spray itself.
-      for (const p of spray) {
+      // The bodies that have gone out of range while still over water — the
+      // one leak the on-sight delete above cannot see.
+      pruneAt += dt
+      if (pruneAt >= WET_PRUNE) {
+        pruneAt = 0
+        wet.forEach(prune)
+      }
+
+      // The spray itself. Each droplet carries its own opacity now: the old
+      // shape wrote one shared `SpriteMaterial.opacity`, so the last particle
+      // in the loop set the alpha of every particle on screen.
+      if (sprayAlive === 0) {
+        sprayMesh.visible = false
+        return
+      }
+      for (let i = 0; i < SPRAY_POOL; i++) {
+        const p = spray[i]!
         if (p.t >= SPRAY_LIFE) continue
         p.t += dt
         if (p.t >= SPRAY_LIFE) {
-          p.s.visible = false
+          // A dead droplet is a zero-area quad, so it costs no fragment at
+          // all — cheaper than an invisible one the alpha test has to reject.
+          sprayDropBuf[i * 2] = 0
+          sprayDropBuf[i * 2 + 1] = 0
+          sprayAlive--
           continue
         }
         p.vel.y -= SPRAY_GRAVITY * dt
-        p.s.position.addScaledVector(p.vel, dt)
+        sprayPosBuf[i * 3] += p.vel.x * dt
+        sprayPosBuf[i * 3 + 1] += p.vel.y * dt
+        sprayPosBuf[i * 3 + 2] += p.vel.z * dt
         const life = p.t / SPRAY_LIFE
-        p.s.scale.setScalar(SPRAY_SIZE * (0.7 + life * 1.1))
-        p.s.material.opacity = 0.85 * (1 - life)
+        sprayDropBuf[i * 2] = SPRAY_SIZE * (0.7 + life * 1.1)
+        sprayDropBuf[i * 2 + 1] = SPRAY_OPACITY * (1 - life)
       }
+      sprayPos.needsUpdate = true
+      sprayDrop.needsUpdate = true
+      sprayMesh.visible = true
     },
   }
   return api

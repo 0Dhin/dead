@@ -37,6 +37,26 @@ export default defineConfig({
     // the bundle. Required wherever @schizo/client is bundled.
     dedupe: ['three'],
   },
+  build: {
+    // The floor the output is compiled down to. Every browser that can run
+    // this game has WebGPU, and WebGPU shipped years after top-level await,
+    // `Object.hasOwn` and class static blocks — so anything older than es2022
+    // is a browser that cannot draw a frame here regardless. Transpiling for
+    // it only costs bytes on the browsers that can.
+    target: 'es2022',
+    rolldownOptions: {
+      output: {
+        // rolldown's spelling of `manualChunks`. `three` is ~1.9 MB that
+        // changes a few times a year while the game changes daily; split, a
+        // content edit re-downloads the app chunk and the renderer stays
+        // cached — the bargain `_headers`' `immutable` rule collects on. The
+        // trailing separator keeps `three` from claiming `three-mesh-bvh`.
+        codeSplitting: {
+          groups: [{ name: 'three', test: /[\\/]node_modules[\\/]three[\\/]/ }],
+        },
+      },
+    },
+  },
   server: {
     fs: { allow: [r('..')] },
     // Dev-only: unlocks the JS self-profiling API (`new Profiler(...)`) so a

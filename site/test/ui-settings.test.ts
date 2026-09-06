@@ -506,7 +506,14 @@ describe('the store', () => {
     const env = readFileSync(new URL('../../content/world/environment.view.ts', import.meta.url), 'utf8')
     expect(env, 'the Resolution row is not keyed off the module').toContain('key: RESOLUTION_KEY')
     expect(env, 'the Resolution row spells its own options').toContain('RESOLUTION_LABELS')
-    expect(env, 'the Resolution row invents its own default').toContain('initial: RESOLUTION_DEFAULT_INDEX')
+    // `auto.resolution` rather than `RESOLUTION_DEFAULT_INDEX` since ADR 0116,
+    // and the rule this guards is unchanged: the row must not invent a
+    // default. It now takes the DETECTED one — which falls back to
+    // `RESOLUTION_DEFAULT_INDEX` for a machine with no profile, so the module
+    // is still the single source. It has to be the detected value: a strong
+    // HiDPI laptop boots at 85%, and a row that read 100% while the game
+    // rendered at 85% would be showing a pick nobody made.
+    expect(env, 'the Resolution row invents its own default').toContain('initial: auto.resolution')
     expect(
       env.includes("'gfx.resolution'"),
       'gfx.resolution is spelled out as a literal — that is a second definition',

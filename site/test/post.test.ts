@@ -252,7 +252,16 @@ describe('restFor', () => {
 
   it('stops grain on the tiers that do not carry it', () => {
     expect(restFor(QUALITY.medium).grain).toBe(POST_REST.grain)
-    expect(restFor(QUALITY.low).grain).toBe(0)
+    // OFF, not LOW — and the tier that moved is the interesting half.
+    //
+    // LOW carries grain since ADR 0116 retuned it as the tier a phone boots
+    // into. It is the cheapest thing in the whole look: grade, local contrast,
+    // grain and the vignette compose into ONE full-screen node with no
+    // intermediate target (`applyPost`), and LOW was already paying for that
+    // node to draw the vignette. So the tier gets most of dead's colour
+    // identity for close to no new fill — which is exactly the trade a low
+    // preset should be making, and the opposite of what it was doing before.
+    expect(restFor(QUALITY.off).grain).toBe(0)
   })
 })
 

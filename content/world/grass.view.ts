@@ -15,8 +15,8 @@ import {
   vec2,
   vec3,
 } from 'three/tsl'
-import type { Node } from 'three/webgpu'
-import { driveCells, hash2, makeRing, type Cull, type Ring as LatticeRing, type RingShape } from './lattice.view'
+import type { ComputeNode, Node } from 'three/webgpu'
+import { driveCells, hash2, makeRing, windowFor, type Cull, type Ring as LatticeRing, type RingArgs, type RingShape } from './lattice.view'
 import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
 import { cloudShade, crackAt, dryField, grassOnSlope, groundAlbedo, landSample, makeHeightSampler, pavedWeight, underwaterAt, type TerrainView } from './terrain.view'
@@ -131,6 +131,15 @@ export interface Ring extends RingShape {
   drift?: boolean
   /** Share at quality 1, before the ground's own mask. */
   density: number
+  /**
+   * The least effective density (`q.grass × GRASS_TIERS[row].density`) this
+   * ring is worth building for. Below it: no window, no record texture, no
+   * dispatch, no draw — not a thinner ring, no ring. The lever LOW lacked:
+   * turning density down used to make the same ~489,000 threads reject more.
+   * The ladder is what the meadow loses last — near sward, its flowers, the
+   * sward's horizon, each habitat's plant, then the rings inside the mist.
+   */
+  minGrass: number
   /** m of standing water this species tolerates (ADR 0105). A blade drowns
    *  at the waterline; a cattail is a plant OF the shallows and stands in
    *  half a metre of it, which is where every real reed bed is. */
@@ -200,9 +209,20 @@ const swardCover = (g: GateCtx) => swardLand(g).mul(float(1).sub(g.paved))
  */
 export const RINGS: readonly Ring[] = [
   // --- the sward: three rings of blades, the ladder ADR 0098 measured
-  { plant: 'blade', habitat: sward, w: 360, spacing: 0.15, density: 1, in0: 0, in1: 0, out0: 15, out1: 26, cap: [256, 176] },
-  { plant: 'bladeMid', habitat: sward, w: 360, spacing: 0.3, density: 0.95, in0: 12, in1: 24, out0: 42, out1: 53, cap: [256, 176] },
-  { plant: 'bladeFar', habitat: sward, w: 346, spacing: 0.55, density: 0.9, in0: 36, in1: 50, out0: 78, out1: 89, cap: [256, 144] },
+  //     The near ring IS the meadow: 0.15 m cells out to 26 m, the only ring
+  //     a player is ever close enough to read as individual blades. If there
+  //     is any grass at all in this world it is this, so it never gates.
+  { plant: 'blade', habitat: sward, minGrass: 0, w: 360, spacing: 0.15, density: 1, in0: 0, in1: 0, out0: 15, out1: 26, cap: [256, 176] },
+  //     The sward's HORIZON — the first thing that comes back above a phone.
+  //     0.4 keeps it off LOW at Full (0.35) and brings it in at LOW/Lush and
+  //     at MEDIUM, where a 53 m field is affordable and the ground behind the
+  //     near ring stops being a mown edge.
+  { plant: 'bladeMid', habitat: sward, minGrass: 0.4, w: 360, spacing: 0.3, density: 0.95, in0: 12, in1: 24, out0: 42, out1: 53, cap: [256, 176] },
+  //     The outermost ring in the table, 89 m out, and the deepest inside the
+  //     mist — the last thing worth 39,000 threads and the first to go. 0.58
+  //     is under MEDIUM's 0.6 and over LOW's richest (0.51), which is exactly
+  //     the line "MEDIUM keeps what it has, LOW does not" draws.
+  { plant: 'bladeFar', habitat: sward, minGrass: 0.58, w: 346, spacing: 0.55, density: 0.9, in0: 36, in1: 50, out0: 78, out1: 89, cap: [256, 144] },
 
   // --- the wood floor. Bracken is the biggest absence the field had: a wood
   //     without a fern layer reads as trees standing on a lawn.
@@ -211,6 +231,10 @@ export const RINGS: readonly Ring[] = [
     // …and NOT on bare earth: the plaza's worn skirt carries a high forest
     // field beside it, and bracken standing in mud reads as a mistake.
     habitat: (g) => smoothstep(0.34, 0.68, g.forest).mul(float(1).sub(g.paved)).mul(float(1).sub(smoothstep(0.28, 0.62, g.bare))),
+    // The first HABITAT ring back after the sward's horizon: a wood without a
+    // fern layer reads as trees standing on a lawn, which is the loudest
+    // absence on this list once there is any field at all beyond the near one.
+    minGrass: 0.45,
     w: 116, spacing: 0.45, density: 0.85, in0: 0, in1: 0, out0: 19, out1: 25, cap: [128, 96],
   },
 
@@ -219,6 +243,10 @@ export const RINGS: readonly Ring[] = [
     plant: 'cattail',
     habitat: (g) => smoothstep(0.44, 0.72, g.moist).mul(float(1).sub(g.paved)),
     wades: 0.5,
+    // The water's edge. Beside the fern because they are the same statement —
+    // a habitat with a plant of its own — and the reed bed is the one that
+    // says a pool is a pool rather than a puddle on a lawn.
+    minGrass: 0.5,
     w: 100, spacing: 0.6, density: 0.5, in0: 0, in1: 0, out0: 22, out1: 29, cap: [128, 96],
   },
 
@@ -228,6 +256,10 @@ export const RINGS: readonly Ring[] = [
   {
     plant: 'thistle',
     habitat: (g) => smoothstep(0.22, 0.58, g.bare).mul(float(1).sub(g.paved.mul(0.85))),
+    // Dirt already reads as dirt without it — this is the ring that makes a
+    // track read as WORN, which is a refinement rather than a habitat, so it
+    // waits for the tier that can afford refinements.
+    minGrass: 0.55,
     w: 100, spacing: 0.55, density: 0.4, in0: 0, in1: 0, out0: 19, out1: 26, cap: [96, 96],
   },
 
@@ -239,21 +271,37 @@ export const RINGS: readonly Ring[] = [
   {
     plant: 'disc', drift: true,
     habitat: (g) => bloomAt(g).mul(band(g, 0, 0.28)),
+    // THE ONE FLOWER RING A PHONE GETS, and the second thing built after the
+    // near sward. A field of nothing but blades is a lawn; one silhouette
+    // standing above it is a meadow, and that is the whole difference LOW is
+    // buying for 16,384 threads. This band because it is the widest of the
+    // four (0…0.28 of the drift) at the highest density, so a phone's meadow
+    // is flowered over as much ground as one ring can manage.
+    minGrass: 0.2,
     w: 128, spacing: 0.42, density: 0.9, in0: 0, in1: 0, out0: 15, out1: 21, cap: [128, 64],
   },
   {
     plant: 'umbel', drift: true,
     habitat: (g) => bloomAt(g).mul(band(g, 0.28, 0.5)),
+    // The partition's inner bands, back together — three of the four produce
+    // almost nothing in any given drift, so they are only worth having as a
+    // set. 0.55 puts the whole set on at MEDIUM and off below it.
+    minGrass: 0.55,
     w: 128, spacing: 0.42, density: 0.62, in0: 0, in1: 0, out0: 17, out1: 23, cap: [128, 64],
   },
   {
     plant: 'spike', drift: true,
     habitat: (g) => bloomAt(g).mul(band(g, 0.5, 0.72)),
+    minGrass: 0.55,
     w: 116, spacing: 0.46, density: 0.4, in0: 0, in1: 0, out0: 18, out1: 24, cap: [128, 64],
   },
   {
     plant: 'globe', drift: true,
     habitat: (g) => bloomAt(g).mul(band(g, 0.72, 1)),
+    // …except this one, which is the other 28% band at nearly the disc's
+    // density: the pair covers over half the drift, so LOW/Lush gets a meadow
+    // whose flowers are not all one shape.
+    minGrass: 0.5,
     w: 128, spacing: 0.42, density: 0.85, in0: 0, in1: 0, out0: 15, out1: 21, cap: [128, 64],
   },
 
@@ -265,6 +313,10 @@ export const RINGS: readonly Ring[] = [
   {
     plant: 'spike', drift: true,
     habitat: (g) => asFloat(smoothstep(0.02, 0.2, g.paved)).mul(float(1).sub(smoothstep(0.62, 0.88, g.paved))).mul(float(1).sub(g.forest)),
+    // One draw round the edge of one lot. It says people left rather than that
+    // grass grows, and a tier that is not drawing the sward's horizon is not
+    // in a position to make that point.
+    minGrass: 0.58,
     w: 118, spacing: 0.4, density: 0.8, in0: 0, in1: 0, out0: 16, out1: 22, cap: [96, 96],
   },
 ]
@@ -576,9 +628,12 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
    * which matters, because the compute writes a cell and the draw rebuilds a
    * blade from it a pass later.
    */
-  const bladeAt = (ring: Ring, camCell: Node<'vec2'>, lx: Node<'float'>, lz: Node<'float'>) => {
-    const ix = camCell.x.add(lx).sub(ring.w / 2)
-    const iz = camCell.y.add(lz).sub(ring.w / 2)
+  const bladeAt = (ring: Ring, a: RingArgs) => {
+    // `halfW` rather than `ring.w / 2`: the window follows the Grass row's
+    // reach now (`windowFor`), and the compute and the draw read the same
+    // uniform so they cannot disagree about which absolute cell this is.
+    const ix = a.camCell.x.add(a.lx).sub(a.halfW)
+    const iz = a.camCell.y.add(a.lz).sub(a.halfW)
     const cell = vec2(ix, iz)
     const r1 = hash2(cell)
     const r2 = hash2(cell.add(vec2(7.3, 1.1)))
@@ -659,20 +714,29 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     }
   }
 
-  const meshes: THREE.Mesh[] = []
-  const rings: LatticeRing[] = []
+  /** A ring that exists: its lattice machinery and its one mesh. */
+  interface Built {
+    lat: LatticeRing
+    mesh: THREE.Mesh
+  }
+  /**
+   * The rings ever asked for, by table index. Built LAZILY from `setTier` — a
+   * phone that boots LOW constructs two, not eleven, and so compiles no
+   * pipeline for the nine it will not draw — and never torn down: the set
+   * only grows, so there is nothing to leak, and a hidden ring costs its JS
+   * objects and nothing on the GPU (three uploads and compiles on first USE).
+   */
+  const built: Array<Built | undefined> = new Array<Built | undefined>(RINGS.length)
 
-  for (let t = 0; t < RINGS.length; t++) {
+  const buildRing = (t: number): Built => {
     const ring = RINGS[t]!
     const species = PLANTS[ring.plant]!
     const geo = species.geometry()
     // Everything about placing it — the fold, the cone, the atomics, the
     // record, the indirect draw — is `lattice.view.ts`. What this ring
     // supplies is the gate.
-    const lat = makeRing(ring, geo, cull, (camCell, lx, lz) => bladeAt(ring, camCell, lx, lz).alive)
-    rings.push(lat)
-    const camCell = lat.camCell
-    const b = bladeAt(ring, camCell, lat.lx, lat.lz)
+    const lat = makeRing(ring, geo, cull, (a) => bladeAt(ring, a).alive)
+    const b = bladeAt(ring, lat)
     const { rootXZ, ground, tuft, clump, cover, r1, r2, r4, moist } = b
     const root = vec3(rootXZ.x, ground.h, rootXZ.y)
     const N = ground.normal
@@ -872,30 +936,60 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     mesh.receiveShadow = true
     mesh.visible = false
     view.scene.add(mesh)
-    meshes.push(mesh)
+    return { lat, mesh }
   }
+
+  /** The rings this tier draws and the dispatch lists over them — built in
+   *  `setTier`, not per frame (that was three arrays a frame for a list that
+   *  changes on a menu click). */
+  let active: LatticeRing[] = []
+  let arms: ComputeNode[] = []
+  let scatters: ComputeNode[] = []
+  let caps: ComputeNode[] = []
 
   let tierDensity = 0
   return {
     update(dt): void {
-      if (tierDensity <= 0) return
+      if (active.length === 0) return
       uTime.value += dt
-      driveCells(rings, RINGS, uCam.value)
+      driveCells(active, uCam.value)
       // Arm every ring's arguments, scatter into them, then clamp. Each stage
       // is ONE call with every ring in it — the renderer's array form puts
       // them in a single pass — and the three stages are three passes, because
       // a pass boundary is the ordering guarantee the cap depends on.
-      view.renderer.compute(rings.map((r) => r.arm))
-      view.renderer.compute(rings.map((r) => r.scatter))
-      view.renderer.compute(rings.map((r) => r.cap))
+      view.renderer.compute(arms)
+      view.renderer.compute(scatters)
+      view.renderer.compute(caps)
     },
     setTier(q: Quality, row: number): void {
       const g = GRASS_TIERS[Math.min(GRASS_TIERS.length - 1, Math.max(0, row))]!
+      // The effective density decides three things: how many blades a ring
+      // grows, which rings exist (`Ring.minGrass`), and whether there is a
+      // field at all.
       tierDensity = q.grass * g.density
       uDensity.value = tierDensity
       cull.reach.value = g.reach
-      press.enabled = tierDensity > 0
-      for (const m of meshes) m.visible = tierDensity > 0
+      // `press.enabled` is NOT set here — the water reads the field too, and
+      // `environment.view.ts` owns the answer where both readers are visible.
+      active = []
+      for (let t = 0; t < RINGS.length; t++) {
+        const wanted = tierDensity > 0 && RINGS[t]!.minGrass <= tierDensity
+        let b = built[t]
+        if (wanted && b === undefined) {
+          b = buildRing(t)
+          built[t] = b
+        }
+        if (b === undefined) continue
+        b.mesh.visible = wanted
+        if (!wanted) continue
+        // The window follows the row's reach, so `Sparse` walks fewer cells
+        // rather than rejecting more of them.
+        b.lat.setWindow(windowFor(RINGS[t]!.w, g.reach))
+        active.push(b.lat)
+      }
+      arms = active.map((r) => r.arm)
+      scatters = active.map((r) => r.scatter)
+      caps = active.map((r) => r.cap)
     },
     setWind(scale: number): void {
       uWindScale.value = scale

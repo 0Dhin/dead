@@ -625,6 +625,22 @@ regime change whichever way it runs, so the check is now one function
 straight through, and the worst drawn jump at hand-back falls from 4.92 m to
 0.85 m — the doll settling onto a capsule that has just stood up.
 
+### …and the same shape again, on the way IN (2026-09-06)
+
+`relayIfStale` was the fix above, and eighteen ADRs later it turned out to be
+half of a launch. `dollCrash` calls it, so a body whose doll had gone stale —
+which since [ADR 0009](decisions/0009-the-doll-hibernates.md) means any body
+whose doll was hibernating, and a horde hibernates two ranks deep at any
+distance — is TELEPORTED onto its carrier on the same tick its root goes
+dynamic. Neither half is dangerous alone; together they came out of the first
+solver step with ~80 rad/s on every part and the corpse launching to 82 m/s
+(worst measured 351 m/s, 2.87 m up). The fix is `ROOT_HOLD_TICKS`: a crash
+that had to re-lay holds its root for one step.
+[ADR 0118](decisions/0118-a-corpse-may-not-be-teleported-into-a-free-root.md)
+carries the A/B — and the other half of that report, which is
+[ADR 0033](decisions/0033-a-headshot-death-may-not-go-to-zero-tone.md)'s free
+chain arriving at the drain's END instead of its start.
+
 ### The stuck limb is real, and CCD is not the answer
 
 Reproduced against a 0.18 m panel (a railing) over 20 crashes:

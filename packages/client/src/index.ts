@@ -34,7 +34,33 @@ export {
 } from './render/shots'
 export { CHASE_MIN, CHASE_RADII, chaseDistance, chaseRecenter } from './render/chase'
 export { DefaultHud } from './ui/default-hud'
-export { DomHud, readSetting, readSettingIndex, writeSetting } from './ui/hud'
+export { DomHud, clearSetting, readSetting, readSettingIndex, writeSetting } from './ui/hud'
+// WHAT MACHINE THIS IS (ADR 0116). The classifier is pure and the probe is
+// the browser half; content imports the TYPES to write its auto-default table
+// (`content/world/quality.view.ts`) without pulling three in with them.
+export {
+  DEVICE_CLASSIFIER_VERSION,
+  KNOWN_GPUS,
+  LOW_MEMORY_GB,
+  TABLET_MIN_SHORT_SIDE,
+  classify,
+  describeDevice,
+  gpuHaystack,
+  matchGpu,
+  parseDeviceOverride,
+  probeSignals,
+  unknownDevice,
+  type AdapterInfo,
+  type DeviceClass,
+  type DeviceProfile,
+  type DeviceSignals,
+  type GpuRow,
+  type GpuTier,
+} from './device'
+// THE FRAME PROBE — what a frame submitted, at a named place. Counts are
+// exact on any adapter (SwiftShader included); milliseconds are not, which is
+// why the headless golden keeps the first and drops the second.
+export { runProbe, type ProbeReading, type ProbeReport, type ProbeStation } from './probe'
 // The frame-rate cap (ADR 0043). The key and the ladder are exported because
 // content declares the menu row against them and `site/main.ts` writes the
 // same key from `?fps=` — one definition, three readers, which is what stops a
@@ -63,6 +89,7 @@ export { ModelSync } from './render/models'
 export { AudioSync, cullDecision, emitterFrame, nextAlt, type EmitterSignals } from './render/audio'
 export { surfaceImpactKind, type ImpactKind } from './render/fx'
 export {
+  GOV_COOL_PENALTY,
   GOV_DOWN_FRAMES,
   GOV_HI_MS,
   GOV_LO_MS,
@@ -71,6 +98,18 @@ export {
   governorStep,
   mkGovernor,
   type GovernorState,
+  // The GPU sibling (ADR 0117) — dynamic resolution. Exported for its test
+  // and for a world that wants to show the factor on its own readout.
+  RES_LADDER,
+  RES_UP_FRAMES,
+  RES_DOWN_FRAMES,
+  RES_HOLD_MS,
+  RES_SETTLE_FRAMES,
+  mkResolutionGovernor,
+  resolutionGovernorSettle,
+  resolutionGovernorStep,
+  type ResolutionGovernorState,
+  type ResolutionSignals,
 } from './render/governor'
 export type { ActionDef } from './render/rig/actions'
 export { AvatarSync, AVATARS_SETTING_KEY, AVATAR_BUDGET, GRIP_TRIM, DEFAULT_VRM_BONE_MAP, avatarsEnabled, makeSharedVrmLoader, parseVrm, type AvatarSkin, type VrmLike, type VrmLoader } from './render/avatar'

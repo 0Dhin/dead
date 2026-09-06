@@ -407,6 +407,101 @@ horde row. Verified in the studio and on hardware; **not fought in.**
       `MODE_UI` is the seam and "how many of each, how many awake" is the
       number a sweep actually wants beside the fps counter.
 
+## 2.9 — Every device, one budget ([the plan](.hermes/plans/2026-09-06_device-tiers-and-optimization.md))
+
+**Landed 2026-09-06** — [ADR 0116](docs/decisions/0116-a-device-picks-its-own-tier-and-a-tier-is-a-pixel-budget.md),
+[ADR 0117](docs/decisions/0117-resolution-is-a-governor-and-it-only-ever-repairs.md),
+[STATUS](STATUS.md). Detection, the pixel budget, LOW as the handheld tier,
+dynamic resolution, streamed audio, the water's two materials, the grass ring
+gate, and `npm run probe`. All three gates green, stamp unmoved. What is left
+is what could not be done from a desk:
+
+- [ ] **Run it on a phone.** Six specific questions, listed in STATUS under
+      "What is owed to a phone" — does LOW read as the game, does the cheap
+      water read as water, does one tap dismiss the splash *and* go fullscreen
+      *and* start the audio, does iOS play a streamed element, is the
+      governor's step visible, and does the classifier name real hardware.
+      Everything else in this section is blocked behind this.
+- [ ] **Re-take every millisecond.** Nothing in the tree is current: the
+      preset table was measured in a ring the world no longer has, before the
+      landscape and before LOW was retuned. The stations exist now
+      (`content/world/probe.view.ts`), so the sweep is reproducible for the
+      first time — one sitting, focused window, `?fps=off`, switching tiers in
+      the menu. → [docs/performance.md](docs/performance.md) §3
+- [ ] **The unmeasured lines**, in the order they are likely to matter: the
+      terrain's fragment shader, the grass, the scatter, both depth-of-field
+      states, bloom at full resolution.
+- [ ] **MEDIUM·Sparse now falls to two grass rings** (effective density 0.36,
+      a hair over LOW·Full's 0.35). It follows from the gate and is
+      defensible; it is a visible change at a tier that otherwise did not
+      move, and it wants an eye.
+- [ ] **`BatchedMesh` for the scatter.** Instancing was built, measured and
+      REVERTED — it is a 35× regression in the shadow pass, because the ±45 m
+      box culls ~97% of 496 loose meshes today and a pool's bounds are the
+      union of placements spread over 512 m (STATUS has the table;
+      `site/test/scenery-draws.test.ts` pins it). `BatchedMesh` with
+      `perObjectFrustumCulled` keeps the culling and collapses the draws; it
+      needs a data-texture path for the fade and tint, a real GPU, and an ADR.
+      **Measured worth 1.3 ms of an 8–9 ms render submit** at horde 100
+      (docs/performance.md §4, "The frame's CPU") — hiding the ~395 loose
+      groups in place is how; the submit is per render object, not per
+      triangle.
+- [ ] **The sim off the main thread.** The largest lever the desktop has and
+      the only one that changes the frame's SHAPE: sim (3–5 ms, Rapier) and
+      the render submit (8–9 ms) are serial in one `rAF` today, and a worker
+      would overlap them. It needs the replicated state to cross a thread
+      boundary once per frame (a snapshot into a `SharedArrayBuffer`, which
+      the netcode's wire format already is in spirit), the render-only
+      derived systems to read from that copy, and the input to go the other
+      way one tick late. An ADR before a line of code; docs/netcode.md is the
+      map of what already crosses a boundary.
+- [ ] **Decide the solver default.** 16 iterations is 5.4 ms per tick on the
+      spawn mob, 8 is 4.0–4.5, 4 is 3.6 (in place, same bodies). Rapier's own
+      default is 4. It is a feel decision — joint drift on the active doll,
+      the stack at the platform — so it ships as `?solver=N` for a solo tab
+      and not as a number until somebody has played both.
+- [ ] **Bake the ground's static albedo.** Five fractal noises plus a pool
+      loop per ground pixel, everywhere on screen, and ground is most of a
+      phone's screen. Investigated and not shipped: 25 cm/texel holds for the
+      macro, fine and dry layers but **not** for `crackAt`'s ~1 m ridge, and
+      RGBA8 bands the 70 m warm→cool gradient. Bakeable at 2048² in a 16-bit
+      target with `crackAt` left live — a WP of its own, gated on a frame.
+- [ ] **The far plane is 2000 m on a 512 m map.** Trees 400 m out are fully
+      drawn into mist. Whether the horizon can be pulled in is a look call
+      that varies with the mood's own fog, so it needs a frame, not a number.
+- [ ] **God rays and the froxel to MEDIUM** — still at the same bar they have
+      been at: a second machine. The froxel's own numbers say it would be
+      cheaper *and* better there.
+- [ ] **Cascaded shadows are contraindicated, and here is why.** `CSMShadowNode`
+      exists in three r185 and the obvious high-end spend is shadows past the
+      ±45 m box. The scatter measurement above is the argument against: that
+      box is what keeps the depth pass at 12 draws and 13 k triangles, and
+      enlarging the shadowed volume is the same regression by another route,
+      in a world whose whole aesthetic is mist that hides things past ~90 m.
+      Revisit only with a `gpuMs` for the depth pass in hand.
+- [ ] **The Rapier packaging.** The browser chunk is 2.2 MB of base64-inlined
+      wasm the main thread decodes and compiles synchronously; the non-compat
+      package would stream and compile off-thread. It touches D6 and the
+      workerd alias, so it is its own change with the determinism canary as
+      its gate.
+- [ ] **One near-body gather, if it ever measures.** The plan called for a
+      single per-frame pass over nearby bodies shared by the press field, the
+      ripple sim, the water's spray and the carrion flies; what landed instead
+      was the half that was actually costing something — `geomHalfExtents` is
+      memoised per geom and every one of those four scans is allocation-free
+      now. Four Map walks of a few hundred entities remain, which is tens of
+      microseconds and below the noise floor of any instrument here. Build the
+      gather when a profile says to, not before.
+- [ ] **Re-check the tick-gated scans when multiplayer un-parks.**
+      `detectDriving` and `autoHitch` now run only on a frame that stepped a
+      tick, which is right in solo and rests on "a snapshot application also
+      advances the world" in a match. It does today; a lane that delivered
+      possession without a tick would lag the `'vehicle'` input context, and
+      that reads as the pawn's wish vector being taken for throttle.
+- [ ] **Confirm `_headers` under workerd.** `npm run preview` + `curl -I`.
+      Production currently serves `max-age=0, must-revalidate` on hashed
+      assets, so every returning player revalidates all 20 MB.
+
 ## 3 — The game
 
 - [ ] **The arc: waves drive the CLOCK.** Stage two, deliberately deferred.

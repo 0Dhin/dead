@@ -17,7 +17,7 @@ import {
   vec2,
   vec4,
 } from 'three/tsl'
-import { bodyIdOf, geomHalfExtents, type SimWorld } from '@schizo/engine'
+import { bodyIdOf, geomHalfExtents, type PrimGeom, type SimWorld, type V3 } from '@schizo/engine'
 import type { View } from '@schizo/client'
 import { asFloat, asVec4 } from './tsl.view'
 
@@ -54,6 +54,23 @@ const PLATEAU = 0.55
 const MAX_STAMPS = 32
 /** Bodies further than this from the camera never stamp (m). */
 const RANGE = 40
+
+/**
+ * `geomHalfExtents`, memoised on the geom object. The engine's helper builds
+ * a fresh 3-array per call, and three world fields called it per body per
+ * frame for a def-static answer. One definition (`ripple.view.ts` and
+ * `water.view.ts` import it); a WeakMap keeps a despawned def collectable.
+ * The returned array is the cache: read it, never write it.
+ */
+const HALF_EXTENTS = new WeakMap<PrimGeom, V3>()
+export const halfExtentsOf = (g: PrimGeom): V3 => {
+  let he = HALF_EXTENTS.get(g)
+  if (!he) {
+    he = geomHalfExtents(g)
+    HALF_EXTENTS.set(g, he)
+  }
+  return he
+}
 
 export interface PressField {
   /** The field this frame, for a material — read it through `pressAt`. */
@@ -139,7 +156,12 @@ export function makePressField(view: View): PressField {
   let latest: 'A' | 'B' = 'A'
 
   const arr = stamps.array as THREE.Vector4[]
-  const near: Array<{ d: number; x: number; z: number; r: number }> = []
+  /** This frame's nearest pressers. Allocated ONCE at its cap and filled by
+   *  index: the old shape pushed a fresh object literal per body per frame
+   *  and `Object.assign`d another to replace one, which is a garbage rate
+   *  proportional to the horde for a list that never outgrows `MAX_STAMPS`. */
+  const near = Array.from({ length: MAX_STAMPS }, () => ({ d: 0, x: 0, z: 0, r: 0 }))
+  let nearLen = 0
   const next = new THREE.Vector2()
 
   const api: PressField = {
@@ -160,7 +182,7 @@ export function makePressField(view: View): PressField {
       // near — a capsule's radius and a stride's worth around it (a 0.3 m
       // margin pressed a disc too small to read past the feet), a hull's
       // half-extent.
-      near.length = 0
+      nearLen = 0
       for (const ent of world.entities.values()) {
         const rec = world.bodies.get(bodyIdOf(ent.id, 0))
         if (!rec || rec.fixed || rec.sensor || rec.ghosted) continue
@@ -168,17 +190,24 @@ export function makePressField(view: View): PressField {
         const dz = rec.currPos[2] - cam.z
         const d = dx * dx + dz * dz
         if (d > RANGE * RANGE) continue
-        const he = geomHalfExtents(rec.geom)
+        const he = halfExtentsOf(rec.geom)
         const r = Math.max(he[0], he[2]) + 0.45
-        if (near.length < MAX_STAMPS) near.push({ d, x: rec.currPos[0], z: rec.currPos[2], r })
+        let slot = -1
+        if (nearLen < MAX_STAMPS) slot = nearLen++
         else {
           let far = 0
-          for (let k = 1; k < near.length; k++) if (near[k]!.d > near[far]!.d) far = k
-          if (near[far]!.d > d) Object.assign(near[far]!, { d, x: rec.currPos[0], z: rec.currPos[2], r })
+          for (let k = 1; k < nearLen; k++) if (near[k]!.d > near[far]!.d) far = k
+          if (near[far]!.d > d) slot = far
         }
+        if (slot < 0) continue
+        const s = near[slot]!
+        s.d = d
+        s.x = rec.currPos[0]
+        s.z = rec.currPos[2]
+        s.r = r
       }
-      for (let k = 0; k < near.length; k++) arr[k]!.set(near[k]!.x, near[k]!.z, near[k]!.r, 1)
-      count.value = near.length
+      for (let k = 0; k < nearLen; k++) arr[k]!.set(near[k]!.x, near[k]!.z, near[k]!.r, 1)
+      count.value = nearLen
       // Read the last frame's field, write this frame's, and point the grass
       // at what was just written.
       if (latest === 'A') {

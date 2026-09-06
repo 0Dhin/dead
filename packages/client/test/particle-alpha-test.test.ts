@@ -23,6 +23,7 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { ShotFX } from '../src/render/fx'
 import { EmitterSync } from '../src/render/emitters'
+import { BulletHoles } from '../src/render/impacts'
 import type { ParticleEmitter, Views } from '../src/def'
 import type { VehicleFxState } from '../src/render/vehicleFx'
 
@@ -99,4 +100,49 @@ describe('EmitterSync sprites', () => {
       vi.unstubAllGlobals()
     })
   }
+})
+
+/**
+ * Bullet holes are the third billboard family, and they are drawn a different
+ * way — one InstancedMesh of quads rather than sprites — which is exactly how
+ * they were missed. Same geometry (`position` + `uv`, no normal), same MRT,
+ * same black square.
+ *
+ * The second assertion is the other half of the same economy. The ring is
+ * always drawn WHOLE (192 instances, `frustumCulled = false`, no compaction),
+ * so a hole whose alpha reached zero forty-five seconds ago still rasterizes
+ * its quad and samples the radial for every fragment unless its matrix is
+ * collapsed. `discard` makes the fragment free; a zero scale means there was
+ * never a fragment to discard.
+ */
+describe('BulletHoles', () => {
+  const mesh = (scene: THREE.Scene): THREE.InstancedMesh =>
+    scene.children.find((c) => (c as THREE.InstancedMesh).isInstancedMesh) as THREE.InstancedMesh
+
+  const scaleOf = (m: THREE.InstancedMesh, i: number): number => {
+    const e = m.instanceMatrix.array as Float32Array
+    return Math.hypot(e[i * 16], e[i * 16 + 1], e[i * 16 + 2])
+  }
+
+  it('discard their empty fragments, so AO cannot read the quad corners', () => {
+    const scene = new THREE.Scene()
+    const holes = new BulletHoles(scene)
+    holes.add([0, 1, 0], [0, 0, 1], 'concrete')
+    const m = mesh(scene).material as THREE.Material
+    expect(m.transparent, 'a hole is transparent').toBe(true)
+    expect(m.alphaTest, 'ADR 0041: a decal quad must discard, not just blend').toBeGreaterThan(0)
+  })
+
+  it('collapse an expired hole rather than drawing it at alpha zero', () => {
+    const scene = new THREE.Scene()
+    const holes = new BulletHoles(scene)
+    holes.add([0, 1, 0], [0, 0, 1], 'concrete')
+    holes.frame(1)
+    const m = mesh(scene)
+    expect(scaleOf(m, 0), 'a fresh hole is drawn at its laid size').toBeGreaterThan(0)
+    // Far past any life this file could reasonably choose (it is 45 s today).
+    holes.frame(1e4)
+    expect((m.geometry.getAttribute('aAlpha').array as Float32Array)[0], 'faded out').toBe(0)
+    expect(scaleOf(m, 0), 'and GONE from the vertex stage, not merely invisible').toBe(0)
+  })
 })

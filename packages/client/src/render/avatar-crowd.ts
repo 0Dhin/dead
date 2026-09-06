@@ -49,7 +49,7 @@ const _crowdLift = new THREE.Vector3()
 /** Palette capacity — crowd rows, and the instanced meshes' instance cap.
  *  256 × 54 joints × 4 texels × 16 B ≈ 0.9 MB resident, ~53 MB/s uploaded at
  *  60 fps — inside the measured whole-buffer budget the old pools paid. */
-const CROWD_CAP = 256
+export const CROWD_CAP = 256
 /** Beyond this the prim rig carries the body — same rationale as the hero
  *  drop radius (fog, far stride), one ring further out. */
 const CROWD_MAX_M = 60
@@ -296,9 +296,15 @@ export class AvatarCrowd {
     private readonly views: Views,
     private readonly rig: RigRenderer,
     private readonly loader: VrmLoader,
-    /** Test seam only — the shipped cap is CROWD_CAP. */
-    private readonly cap: number = CROWD_CAP,
-  ) {}
+    /** How many bodies this device dresses, ≤ {@link CROWD_CAP} (ADR 0116).
+     *  Every buffer below is sized from it, so it is a BANDWIDTH number as
+     *  much as a count: the palette is uploaded whole every frame, ~0.9 MB at
+     *  256 rows. Clamped here, so a world asking for more gets the ceiling. */
+    cap: number = CROWD_CAP,
+  ) {
+    this.cap = Math.max(1, Math.min(CROWD_CAP, Math.floor(cap)))
+  }
+  private readonly cap: number
 
   /** Ids the crowd is currently dressing — the prim pools hide these through
    *  the same `replacedEntities` seam the hero tier uses. */
@@ -346,15 +352,15 @@ export class AvatarCrowd {
       return m.multiply(skinnedMeshes[0]!.bindMatrix)
     })
 
-    const palette = new Float32Array(CROWD_CAP * J * 16)
-    const tex = new THREE.DataTexture(palette, J * 4, CROWD_CAP, THREE.RGBAFormat, THREE.FloatType)
+    const palette = new Float32Array(this.cap * J * 16)
+    const tex = new THREE.DataTexture(palette, J * 4, this.cap, THREE.RGBAFormat, THREE.FloatType)
     tex.needsUpdate = true
-    const delta = new Float32Array(CROWD_CAP * 16)
-    for (let r = 0; r < CROWD_CAP; r++) _identity.toArray(delta, r * 16)
-    const deltaTex = new THREE.DataTexture(delta, 4, CROWD_CAP, THREE.RGBAFormat, THREE.FloatType)
+    const delta = new Float32Array(this.cap * 16)
+    for (let r = 0; r < this.cap; r++) _identity.toArray(delta, r * 16)
+    const deltaTex = new THREE.DataTexture(delta, 4, this.cap, THREE.RGBAFormat, THREE.FloatType)
     deltaTex.needsUpdate = true
 
-    const rowIndex = new THREE.InstancedBufferAttribute(new Float32Array(CROWD_CAP), 1)
+    const rowIndex = new THREE.InstancedBufferAttribute(new Float32Array(this.cap), 1)
     rowIndex.setUsage(THREE.DynamicDrawUsage)
 
     const nodes = crowdSkinNodes(tex, deltaTex)
@@ -373,9 +379,10 @@ export class AvatarCrowd {
       })
       const geom = sm.geometry.clone()
       geom.setAttribute('crowdRow', rowIndex)
-      const inst = new THREE.InstancedMesh(geom, cloned.length === 1 ? cloned[0]! : cloned, CROWD_CAP)
+      const inst = new THREE.InstancedMesh(geom, cloned.length === 1 ? cloned[0]! : cloned, this.cap)
       // Identity instance matrices, once — the palette carries the transform.
       inst.frustumCulled = false
+    inst.matrixAutoUpdate = false
       // NO shadows in Phase 1, deliberately: the shadow pass may render with a
       // depth material that ignores `positionNode`, which would cast one giant
       // unskinned blob at the origin. Whether WebGPU's depth path honours the
@@ -405,9 +412,9 @@ export class AvatarCrowd {
       tex,
       delta,
       deltaTex,
-      rowFoldInv: Array.from({ length: CROWD_CAP }, () => new THREE.Matrix4()),
+      rowFoldInv: Array.from({ length: this.cap }, () => new THREE.Matrix4()),
       rowOf: new Map(),
-      freeRows: Array.from({ length: CROWD_CAP }, (_, i) => CROWD_CAP - 1 - i),
+      freeRows: Array.from({ length: this.cap }, (_, i) => this.cap - 1 - i),
       rowIndex,
       kj,
     })
@@ -482,9 +489,18 @@ export class AvatarCrowd {
       }
 
       // Seat the arrived. Fresh bodies pose immediately whatever their stride.
+      //
+      // THE FREE LIST CAN RUN OUT: a departing body keeps its row until after
+      // the draw list is built (the overlap that stops it blinking out), so on
+      // a churning frame arrivals get `cap` minus the departing. Unreachable at
+      // 256; routine at a phone's 32 — and `pop()` on an empty array is
+      // `undefined`, a NaN row, and a TypeError that killed the frame. An
+      // arrival with no row wears prims until next frame, which is invisible.
       for (const id of members) {
         if (!group.rowOf.has(id)) {
-          group.rowOf.set(id, group.freeRows.pop()!)
+          const row = group.freeRows.pop()
+          if (row === undefined) break
+          group.rowOf.set(id, row)
           this.freshRows.add(id)
         }
       }
@@ -492,12 +508,19 @@ export class AvatarCrowd {
       let draw = 0
       let dirty = false
       let deltaDirty = false
-      const seat = (id: number): void => {
-        group.rowIndex.array[draw++] = group.rowOf.get(id)!
+      // Only a body that holds a row is drawn, and never past `this.cap`
+      // instances. The boolean is load-bearing: `dressed` and
+      // `replacedEntities` HIDE a body's prims, so marking an undrawn body
+      // dressed would make it vanish rather than leave it in prims.
+      const seat = (id: number): boolean => {
+        const row = group.rowOf.get(id)
+        if (row === undefined || draw >= this.cap) return false
+        group.rowIndex.array[draw++] = row
+        return true
       }
       for (let i = 0; i < members.length; i++) {
         const id = members[i]!
-        seat(id)
+        if (!seat(id)) continue
         this.dressed.add(id)
         this.rig.replacedEntities.add(id)
         const row = group.rowOf.get(id)!
@@ -540,7 +563,7 @@ export class AvatarCrowd {
       // it is already drawing those), on their still-valid rows.
       for (const id of departing) {
         if (isHero(id)) continue
-        seat(id)
+        if (!seat(id)) continue
         this.dressed.add(id)
       }
       // Now the rows free — after the draw list was built against them.

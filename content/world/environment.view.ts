@@ -7,6 +7,7 @@ import {
   FPS_CAP_DEFAULT_INDEX,
   FPS_CAP_LABELS,
   FPS_CAP_SETTING_KEY,
+  clearSetting,
   defaultEnvironment,
   readSettingIndex,
   writeSetting,
@@ -31,18 +32,21 @@ import { shotBook } from './camera.view'
 import {
   QUALITY_NAMES,
   QUALITY_DEFAULT,
-  RESOLUTION_DEFAULT_INDEX,
-  GRASS_DEFAULT_INDEX,
   GRASS_KEY,
   GRASS_LABELS,
   GRASS_PARAM,
+  GRASS_TIERS,
   RESOLUTION_KEY,
   RESOLUTION_LABELS,
   RESOLUTION_PARAM,
   RESOLUTION_SCALES,
+  autoDefaults,
   bufferScale,
+  capForDevice,
   isQualityName,
   resolveQuality,
+  type AutoDefaults,
+  type Quality,
   type QualityName,
 } from './quality.view'
 import { makeVolumetrics } from './volumetric.view'
@@ -186,14 +190,21 @@ const UP = new THREE.Vector3(0, 1, 0)
  */
 
 /**
- * Which preset to boot in. A `?gfx=high` in the URL WINS and is written
- * through to storage — a dev override that the sidebar then immediately
- * contradicted would be no override at all, and this is the knob a live
- * sweep drives (the same spirit as `?horde`, site/main.ts). Otherwise the
- * player's last pick, and failing that MEDIUM.
+ * Which preset to boot in — four rungs, and the order is the design (ADR 0116):
+ * `?gfx=high` (written through, so a sweep's override sticks) → `?gfx=auto`
+ * (FORGETS the stored pick) → the player's last pick → what the device is
+ * detected to want, passed as the FALLBACK and never written. So a choice
+ * outranks any future classifier, and a better classifier reaches every
+ * machine that never chose with no migration. `QUALITY_DEFAULT` sits under
+ * all of them for a view with no profile (a headless stub, the studio).
  */
-function bootQuality(): QualityName {
+function bootQuality(auto: AutoDefaults): QualityName {
   const url = new URLSearchParams(location.search).get('gfx')
+  if (url === 'auto') {
+    clearSetting(GFX_KEY)
+    console.log(`[schizo] graphics: auto → ${auto.gfx} (?gfx=auto forgot the stored pick)`)
+    return auto.gfx
+  }
   if (url !== null && isQualityName(url)) {
     writeSetting(GFX_KEY, String(QUALITY_NAMES.indexOf(url)))
     console.log(`[schizo] graphics: ${url} (?gfx)`)
@@ -203,8 +214,8 @@ function bootQuality(): QualityName {
   // tidy: `Number(readSetting(k))` reads an ABSENT setting as 0, which is a
   // valid index — so the hand-rolled version booted every fresh profile at
   // `off` while the sidebar agreed with it (see `readSettingIndex`).
-  const stored = readSettingIndex(GFX_KEY, QUALITY_NAMES.length, QUALITY_NAMES.indexOf(QUALITY_DEFAULT))
-  return QUALITY_NAMES[stored] ?? QUALITY_DEFAULT
+  const stored = readSettingIndex(GFX_KEY, QUALITY_NAMES.length, QUALITY_NAMES.indexOf(auto.gfx))
+  return QUALITY_NAMES[stored] ?? auto.gfx
 }
 
 /**
@@ -216,8 +227,12 @@ function bootQuality(): QualityName {
  * rounded to the nearest option: silently rendering at a resolution nobody
  * asked for is worse than ignoring a typo.
  */
-function bootResolution(): number {
+function bootResolution(auto: AutoDefaults): number {
   const url = new URLSearchParams(location.search).get(RESOLUTION_PARAM)
+  if (url === 'auto') {
+    clearSetting(RESOLUTION_KEY)
+    return auto.resolution
+  }
   if (url !== null) {
     const i = RESOLUTION_LABELS.indexOf(`${url.replace('%', '')}%` as (typeof RESOLUTION_LABELS)[number])
     if (i >= 0) {
@@ -226,7 +241,7 @@ function bootResolution(): number {
       return i
     }
   }
-  return readSettingIndex(RESOLUTION_KEY, RESOLUTION_LABELS.length, RESOLUTION_DEFAULT_INDEX)
+  return readSettingIndex(RESOLUTION_KEY, RESOLUTION_LABELS.length, auto.resolution)
 }
 
 /**
@@ -238,8 +253,12 @@ function bootResolution(): number {
  * quietly came up at a density nobody asked for is exactly the thing that
  * makes a look impossible to compare against itself.
  */
-function bootGrass(): number {
+function bootGrass(auto: AutoDefaults): number {
   const url = new URLSearchParams(location.search).get(GRASS_PARAM)
+  if (url === 'auto') {
+    clearSetting(GRASS_KEY)
+    return auto.grass
+  }
   if (url !== null) {
     const i = GRASS_LABELS.findIndex((l) => l.toLowerCase() === url.toLowerCase())
     if (i >= 0) {
@@ -248,7 +267,7 @@ function bootGrass(): number {
       return i
     }
   }
-  return readSettingIndex(GRASS_KEY, GRASS_LABELS.length, GRASS_DEFAULT_INDEX)
+  return readSettingIndex(GRASS_KEY, GRASS_LABELS.length, auto.grass)
 }
 
 /** Which mood to boot in — `?mood=bloodmoon` wins and is written through,
@@ -505,10 +524,22 @@ export function environment(view: View): Environment {
   env.grid.material.dispose()
 
   let current: QualityName | null = null
+
+  /** What this machine gets having never chosen (ADR 0116) — resolved once
+   *  and handed to all three boot readers as their fallback. `view.device` is
+   *  absent on the headless stub views in `site/test`, and `autoDefaults(null)`
+   *  is the shipped default, so a test sees what it always saw. */
+  const auto = autoDefaults(view.device ?? null)
+
+  /** A preset as this machine may actually run it: `capForDevice` drops what
+   *  compatibility mode cannot allocate, so a player who picks HIGH on such a
+   *  phone gets HIGH's look rather than a lost device. Only ever caps down. */
+  const tierFor = (name: QualityName): Quality => capForDevice(resolveQuality(name), view.device ?? null)
+
   /** The Resolution row's pick, as an index into `RESOLUTION_SCALES`. Held
    *  rather than read from storage per use so the two owners of the drawing
    *  buffer — the preset and this row — are resolved in one place. */
-  let resolution = bootResolution()
+  let resolution = bootResolution(auto)
 
   /**
    * THE DRAWING BUFFER, from the preset and the Resolution row together.
@@ -523,19 +554,45 @@ export function environment(view: View): Environment {
    * free to sweep while watching the frame.
    */
   const applyResolution = (): void => {
-    const q = resolveQuality(current ?? QUALITY_DEFAULT)
-    view.renderer.setPixelRatio(bufferScale(q.pixelRatio, window.devicePixelRatio, RESOLUTION_SCALES[resolution] ?? 1))
+    const q = tierFor(current ?? QUALITY_DEFAULT)
+    // Three inputs, one owner: the tier's pixel budget, the player's row and
+    // the governor's factor (ADR 0117), resolved here and nowhere else. The
+    // CSS size is read fresh because a budget in megapixels is a function of
+    // the window's shape — `view.onResize` below is what re-asks.
+    view.renderer.setPixelRatio(
+      bufferScale(
+        q,
+        window.devicePixelRatio,
+        window.innerWidth,
+        window.innerHeight,
+        RESOLUTION_SCALES[resolution] ?? 1,
+        view.dynamicScale ?? 1,
+      ),
+    )
   }
-  /** The Grass row's pick, held for the same reason `resolution` is: the field
-   *  has two owners (the preset and the row) and both have to ask the same
-   *  question. Like resolution, this rebuilds nothing — the compute reads two
-   *  uniforms and the next frame is denser or thinner. */
-  let grassRow = bootGrass()
+  view.onResize?.(() => applyResolution())
+  /** The governor's factor as last applied — polled per frame below, the way
+   *  the frame cap and the Bodies row are read. */
+  let appliedDynamic = view.dynamicScale ?? 1
+  /** The Grass row's pick, held for the same reason `resolution` is. Raising
+   *  it may BUILD rings (those gated off by `minGrass` are not built at all),
+   *  so unlike resolution it can compile pipelines on that click; lowering it
+   *  is instant, and a built ring is kept for the session. */
+  let grassRow = bootGrass(auto)
   const applyGrass = (): void => {
-    const q = resolveQuality(current ?? QUALITY_DEFAULT)
+    const q = tierFor(current ?? QUALITY_DEFAULT)
     grass.setTier(q, grassRow)
     bugs.setTier(q, grassRow)
     carrion.setTier(q, grassRow)
+    // WHO WANTS THE TWO SIMULATED FIELDS — answered here, the one function
+    // both the tier switch and the Grass row reach. It used to live in the
+    // readers and was wrong both ways: `grass.setTier` owned `press.enabled`,
+    // so Grass=Off silently took every wake off the water (which reads the
+    // same stamps), and the ripple sim was chained to the press field, so a
+    // tier with water and no grass ran two 65,536-thread computes for nothing.
+    const grassOn = q.grass * (GRASS_TIERS[Math.min(GRASS_TIERS.length - 1, Math.max(0, grassRow))]?.density ?? 1) > 0
+    press.enabled = grassOn || q.water > 0
+    ripple.enabled = q.water > 0
   }
   /**
    * WHERE THE PICTURE RESTS, and the one struct with two owners (`PostRest`).
@@ -547,7 +604,7 @@ export function environment(view: View): Environment {
    * resolved on a switch. One object written by both, and `reactTo` never
    * learns which half a number came from.
    */
-  const rest = restFor(resolveQuality(QUALITY_DEFAULT))
+  const rest = restFor(tierFor(QUALITY_DEFAULT))
   // Whether the autofocus probe is worth casting. Only `dof` reads the focus
   // uniform, and it lives in ONE tier — casting a world ray every frame on
   // the other three buys a number nothing looks at. Held rather than skipped
@@ -570,7 +627,7 @@ export function environment(view: View): Environment {
   const apply = (name: QualityName): void => {
     if (name === current) return
     current = name
-    const q = resolveQuality(name)
+    const q = tierFor(name)
 
     // The key light's shadow map is the biggest single lever in the table, and
     // `defaultLights` sizes it for a NOON sun: 4096² so a 2.4-intensity key
@@ -639,6 +696,7 @@ export function environment(view: View): Environment {
     focusing = q.dof
     dust.setTier(q)
     water.setTier(q)
+    terrain.setTier(q)
     applyGrass()
     post.aberration.value = rest.aberration
     post.grain.value = rest.grain
@@ -667,7 +725,7 @@ export function environment(view: View): Environment {
   // Applied HERE, not left to the sidebar's mount callback: a world with
   // `hud: null` or a custom HUD that ignores settings would otherwise render
   // the framework's stock stack and quietly look like a different game.
-  const boot = bootQuality()
+  const boot = bootQuality(auto)
   apply(boot)
 
   // ---- THE MOOD ----------------------------------------------------------
@@ -911,14 +969,11 @@ export function environment(view: View): Environment {
       key: GFX_KEY,
       label: 'Graphics',
       options: [...QUALITY_NAMES],
-      // The SHIPPED DEFAULT, not the value this session happened to boot at,
-      // and the distinction is the api's own: `initial` is documented as "the
-      // index chosen when nothing is remembered yet". It used to be
-      // `indexOf(boot)`, which is the same number in every ordinary case —
-      // `bootQuality` reads the same key — so it never looked wrong, and it
-      // left the menu with no idea what "default" meant. `Restore default
-      // settings` needs a target, and this is it.
-      initial: QUALITY_NAMES.indexOf(QUALITY_DEFAULT),
+      // The default FOR THIS MACHINE (ADR 0116): `initial` is "the index chosen
+      // when nothing is remembered", and a phone with nothing remembered boots
+      // LOW — a row reading `medium` over it would show a pick nobody made,
+      // and `Restore default settings` would reset a phone to a desktop tier.
+      initial: QUALITY_NAMES.indexOf(auto.gfx),
       // No-ops when the pick matches what is already built — the HUD calls
       // this once at mount with the restored value, which is the same one
       // `bootQuality` just applied.
@@ -952,7 +1007,9 @@ export function environment(view: View): Environment {
       key: RESOLUTION_KEY,
       label: 'Resolution',
       options: [...RESOLUTION_LABELS],
-      initial: RESOLUTION_DEFAULT_INDEX,
+      // Detected, as Graphics is: a strong HiDPI laptop boots at 85% and the
+      // row has to say so.
+      initial: auto.resolution,
       onSelect: (i) => {
         resolution = i
         applyResolution()
@@ -979,7 +1036,8 @@ export function environment(view: View): Environment {
       key: GRASS_KEY,
       label: 'Grass',
       options: [...GRASS_LABELS],
-      initial: GRASS_DEFAULT_INDEX,
+      // Detected: a phone boots Sparse and the row has to say Sparse.
+      initial: auto.grass,
       onSelect: (i) => {
         grassRow = i
         applyGrass()
@@ -1341,6 +1399,13 @@ export function environment(view: View): Environment {
     froxels.update(view, f.dt)
     dust.update(view, f.dt)
     terrain.update(f.world)
+    // The GPU governor's factor (ADR 0117): one compare a frame, a change at
+    // most every 1.5 s.
+    const dyn = view.dynamicScale ?? 1
+    if (dyn !== appliedDynamic) {
+      appliedDynamic = dyn
+      applyResolution()
+    }
     press.update(view, f.world, f.dt)
     // The cone once, then the two fields that cull to it.
     cull.drive(view.camera)
@@ -1349,7 +1414,6 @@ export function environment(view: View): Environment {
     carrion.update(view, f.world, f.dt)
     // After the press field: the wakes read what the bodies just stamped,
     // and the wave field steps once a frame on the same bodies.
-    ripple.enabled = press.enabled
     ripple.update(view, f.world, terrain.recipe, f.dt)
     water.update(view, f.world, f.dt)
     drown(water.submerged)

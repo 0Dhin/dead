@@ -229,6 +229,17 @@ const meshByName = (scene: THREE.Scene, name: string): THREE.Mesh => {
   return found!
 }
 
+/** Every geometry attribute a node graph reads. `traverse` walks the whole
+ *  subtree, which is the only honest way to ask what a STAGE depends on —
+ *  `site/test/water-tiers.test.ts` asks the same question the same way. */
+const attributesIn = (root: unknown): Set<string> => {
+  const names = new Set<string>()
+  ;(root as { traverse: (f: (n: { _attributeName?: string }) => void) => void }).traverse((n) => {
+    if (typeof n._attributeName === 'string') names.add(n._attributeName)
+  })
+  return names
+}
+
 describe('the draw', () => {
   it('is one mesh, alpha-blended, discarding, and never depth-written', () => {
     const scene = new THREE.Scene()
@@ -258,6 +269,33 @@ describe('the draw', () => {
     expect(verts % (SAMPLES * 2), 'every stroke is the same strip').toBe(0)
     // Six indices per quad, SAMPLES-1 quads per stroke.
     expect(g.getIndex()!.count).toBe((verts / (SAMPLES * 2)) * (SAMPLES - 1) * 6)
+  })
+
+  /**
+   * …and because it is ALWAYS drawn whole, the life has to be spent in the
+   * VERTEX stage, not only in the alpha.
+   *
+   * The buffer is never compacted — that is what makes a stamp free — so the
+   * 256 slots are submitted every frame whether or not anything is in them.
+   * With the gate in the fragment graph alone, every dead stroke still ran
+   * seven quads through the rasterizer and the whole fragment graph (brush,
+   * rim, erase sweep, and `softParticleFade`'s depth sample) to arrive at an
+   * alpha `alphaTest` then discarded — and MIN_PX holds a dead stroke's drawn
+   * width OPEN, so distance never shrinks that bill.
+   *
+   * The assertion is that the position depends on the LIFE CLOCK (`aClock` is
+   * birth/life/steps/erase), which is what a collapse to a degenerate point
+   * requires and what a fragment-only gate cannot have.
+   */
+  it('spends the life in the vertex stage, so a dead stroke rasterizes nothing', () => {
+    const scene = new THREE.Scene()
+    new SpeedLines(scene, {})
+    const mat = meshByName(scene, 'speed-lines').material as THREE.Material & { positionNode?: unknown }
+    expect(mat.positionNode, 'the ribbon builds its own vertex position').toBeTruthy()
+    expect(
+      attributesIn(mat.positionNode),
+      'a stroke past its life must collapse, not merely fade — see MIN_PX',
+    ).toContain('aClock')
   })
 })
 

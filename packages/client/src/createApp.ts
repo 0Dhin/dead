@@ -35,10 +35,21 @@ import { InputController } from './input/input'
 import { HIP_SHARE, type AssistCandidate } from './input/aim-assist'
 import { DefaultHud } from './ui/default-hud'
 import { FrameGate, frameCapHz } from './frame-cap'
+import { describeDevice } from './device'
+import { runProbe, type ProbeStation } from './probe'
 import { DefaultCameraRig } from './render/default-camera'
 import { CameraJuice, WALLRUN_CAM_ROLL, DRIFT_ROLL_GAIN, DRIFT_ROLL_MAX } from './render/camera'
 import { AimSystem, type HeldInfo } from './render/aim'
-import { GOV_HI_MS, GOV_LO_MS, governorStep, mkGovernor } from './render/governor'
+import {
+  GOV_HI_MS,
+  GOV_LO_MS,
+  governorStep,
+  mkGovernor,
+  RES_UNCAPPED_TARGET_MS,
+  mkResolutionGovernor,
+  resolutionGovernorSettle,
+  resolutionGovernorStep,
+} from './render/governor'
 import { RigRenderer, type FirstPersonView } from './render/rig'
 import { ShotFX, ConfirmFX, FootstepFX, GroanFX, surfaceImpactKind } from './render/fx'
 import { BulletHoles, CasingFX } from './render/impacts'
@@ -121,14 +132,18 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // (ViewDef.lamps → LampBeam); tint-only groups don't touch it.
   const lamps = new LampSync(pools, views, view.scene)
   const models = new ModelSync(view.scene, views, pools)
+  // The world's body budgets for this device (ADR 0116). Read once: they
+  // size GPU buffers. The per-frame knob is the governor's shed, below.
+  const budgets = opts.budgets?.(view.device) ?? {}
   const avatars = new AvatarSync(view.scene, views, rig)
+  if (budgets.avatars !== undefined) avatars.setDeviceBudget(budgets.avatars)
   // THE CROWD TIER (ADR 0046) — every zombie past the hero budget wears the
   // shared instanced skin instead of prims. Render-only, legal in a match.
   // Default ON since 2026-08-25: the perf case closed (K_j) and the look
   // passed its live judging. `?crowdskin=off` keeps the prim A/B; the
   // gfx.avatars setting is honoured inside `AvatarCrowd.frame` itself.
   const crowd = new URLSearchParams(location.search).get('crowdskin') !== 'off'
-    ? new AvatarCrowd(view.scene, views, rig, defaultLoader)
+    ? new AvatarCrowd(view.scene, views, rig, defaultLoader, budgets.crowd)
     : null
   /** Hoisted: `crowd.frame` runs per rAF and a fresh closure there is the
    *  allocation habit the hot loops ban. BOUND-only by contract — see the
@@ -336,6 +351,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         registry,
         seed: 7,
         bootstrap: opts.bootstrap,
+        solverIterations: opts.solverIterations,
         wireWorld: wirePools,
         pawn: pawnOpts
           ? { def: pawnOpts.def, spawnPos: pawnOpts.spawnPos, spawnParams: pawnOpts.spawnParams, identity: pawnOpts.identity }
@@ -890,6 +906,42 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     verify: (rec: Replay) => verifyReplay(rec, registry, { worldHash: opts.worldHash }),
     renderer: view.renderer,
     camera: view.camera,
+    view,
+    /** `__schizo.probe()` — what the frame submits at each of the world's
+     *  named stations (docs/performance.md). Counts are exact on any adapter;
+     *  the milliseconds ride along and the headless golden drops them. */
+    probe: (stations?: readonly ProbeStation[]) =>
+      runProbe(
+        {
+          setPose: (p) => {
+            probePose = p
+          },
+          nextFrame: () => new Promise<void>((r) => probeWaiters.push(r)),
+          read: () => {
+            const info = view.renderer.info
+            const canvas = view.renderer.domElement
+            return {
+              drawCalls: info.render.drawCalls,
+              triangles: info.render.triangles,
+              passes: info.render.frameCalls,
+              geometries: info.memory.geometries,
+              textures: info.memory.textures,
+              buffer: [canvas.width, canvas.height],
+              pixelRatio: view.renderer.getPixelRatio(),
+              gpuMs,
+            }
+          },
+          // A downward ray rather than the terrain view: the framework must
+          // not learn what a heightfield is, and "what would I stand on here"
+          // keeps a station on a roof or a deck.
+          groundAt: (x, z) => {
+            const hit = world.raycast([x, 400, z], [0, -1, 0], 800)
+            return hit ? hit.point[1] : 0
+          },
+          device: () => describeDevice(view.device),
+        },
+        stations ?? opts.probeStations ?? [{ name: 'here', pos: [view.camera.position.x, view.camera.position.y, view.camera.position.z], yaw: 0, pitch: 0, absolute: true }],
+      ),
     aim,
     cameraRig,
     online,
@@ -926,12 +978,38 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   let simMs = 0
   let rigMs = 0
   let avatarMs = 0
+  let renderMs = 0
   let ticks = 1
   // THE LOAD GOVERNOR (render/governor.ts): sustained overload sheds render
   // quality (pose strides, hero-avatar budget) instead of frame rate, and
   // gives it back when the load passes. Render-only by rule — it must never
   // reach the sim.
+  /** Per-frame camera scratch, hoisted for the reason the rig hoists its own
+   *  (`rig/ctx.ts`): a fresh object 60-144 times a second is GC for nothing. */
+  const juiceOut = { fovAdd: 0, offX: 0, offY: 0, offZ: 0 }
+  const subjVel: V3 = [0, 0, 0]
+  const juiceOffScratch: V3 = [0, 0, 0]
   const gov = mkGovernor()
+  /** The GPU sibling (ADR 0117): dynamic resolution. Publishes a scale on
+   *  `view.dynamicScale`; content's `applyResolution` reads it, so the buffer
+   *  keeps one owner with three inputs (tier budget, Resolution row, this). */
+  const resGov = mkResolutionGovernor()
+  /** Smoothed frame interval — the overload signal where `timestamp-query`
+   *  is absent, which is most phones. */
+  let frameMs = 16.7
+  /** Last resolved GPU time, or null where the adapter has none. Held across
+   *  frames because the query lands on some frames and not others. */
+  let gpuMs: number | null = null
+  /** What the governor last saw of the buffer — ratio, pass count, and its
+   *  own rung — so it can tell its own step from somebody else's change. */
+  let lastRatio = view.renderer.getPixelRatio()
+  let lastPasses = 0
+  let lastGovStep = resGov.step
+  /** The probe's hold on the camera: non-null while `__schizo.probe()` is
+   *  sweeping, written over the rig's pose so the loop's own frame is the
+   *  frame at the station (see `ProbeHost`). */
+  let probePose: { pos: [number, number, number]; yaw: number; pitch: number } | null = null
+  const probeWaiters: (() => void)[] = []
   let hudTimer = 0
   let lastHelp = ''
   let lastStats: import('./ui/hud').HudStats | null = null
@@ -976,6 +1054,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     const dt = Math.min((now - last) / 1000, 0.25)
     last = now
     fps = fps * 0.95 + (dt > 0 ? 1 / dt : 60) * 0.05
+    // Clamped like the sim's `dt`, so a tab coming back from the background
+    // does not read as an overloaded GPU on its first frame.
+    frameMs = frameMs * 0.9 + Math.min(dt * 1000, 250) * 0.1
 
     // Poll the pad and latch this frame's action edges (ADR 0018). Once, here,
     // and before anything reads an action: a `tap` edge consumed by whichever
@@ -1033,6 +1114,46 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     const level = governorStep(gov, ticks >= 2 || govCpu > GOV_HI_MS, ticks <= 1 && govCpu < GOV_LO_MS)
     rig.loadShed = level
     avatars.setLoadShed(level)
+
+    // …and the GPU half of the same idea.
+    //
+    // A BUFFER CHANGE SOMEBODY ELSE MADE IS NOT EVIDENCE: pipelines compile
+    // on the frames after a preset change, and a resize or the Resolution
+    // row invalidates the cost history just as completely. Without a settle
+    // the governor reads a menu click as a machine that cannot cope. Detected
+    // from the buffer itself rather than from content's setting key — no
+    // seam, and it catches the tier, the row, a rotate and a resize alike.
+    // Two signals, because on a 1× panel MEDIUM and HIGH share a ratio while
+    // the pass count moves (3 / 8 / 20 / 25, measured); the governor's own
+    // rung is what tells its step from everybody else's change.
+    const ratioNow = view.renderer.getPixelRatio()
+    const passesNow = view.renderer.info.render.frameCalls
+    if ((ratioNow !== lastRatio || passesNow !== lastPasses) && resGov.step === lastGovStep) {
+      resolutionGovernorSettle(resGov)
+    }
+    lastRatio = ratioNow
+    lastPasses = passesNow
+    lastGovStep = resGov.step
+    // Resolved every frame, not at the 4 Hz stats tick: the governor wants a
+    // signal. Stays 0 (→ null) on adapters without `timestamp-query`.
+    void view.renderer.resolveTimestampsAsync()
+    const ts = view.renderer.info.render.timestamp
+    gpuMs = ts > 0 ? ts : null
+    // What a frame is allowed to cost: the player's cap where they picked one,
+    // else 60 — never the panel's own refresh, or a 144 Hz display at a healthy
+    // 90 fps reads as permanent overload (`RES_UNCAPPED_TARGET_MS`).
+    const budgetMs = Math.max(4, (frameCap.cap > 0 ? 1000 / frameCap.cap : Math.max(frameCap.refreshMs, RES_UNCAPPED_TARGET_MS)) - 1)
+    view.dynamicScale = resolutionGovernorStep(resGov, {
+      gpuMs,
+      frameMs,
+      cpuMs: govCpu,
+      budgetMs,
+      capped: frameCap.cap > 0,
+      // `hasFocus()` rather than `!hidden`: an unfocused but visible window
+      // still gets rAF and still lies about its timings.
+      focused: typeof document === 'undefined' || document.hasFocus(),
+      now,
+    })
 
     if (gliding) {
       // The LOCAL pawn snaps with its camera — you expect to have kept
@@ -1152,7 +1273,13 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     vehicleFx.frame(world, dt) // FIRST: shared per-vehicle slip + tire-heat, read below
     emitters.frame(world, dt, vehicleFx) // burnout smoke + exhaust + backfire, heat-driven
     skids.frame(world, dt, vehicleFx) // ground skid marks, world-space, heat-darkened
-    detectDriving()
+    // Gated on a tick like the remote-shot scan below: a seat is sim state and
+    // cannot change without one, so at 144 Hz on a 60 Hz sim this skips two
+    // walks in three. THE ASSUMPTION: a snapshot application also advances
+    // the world (it does today). A future lane that delivered possession
+    // without a tick would lag the `'vehicle'` context — re-check when
+    // multiplayer un-parks (ADR 0053).
+    if (ticks > 0) detectDriving()
 
     const pawnEnt = playerId !== null ? world.entities.get(playerId) : undefined
     const pawnFlags = pawnEnt?.animFlags ?? 0
@@ -1176,11 +1303,17 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // --- Camera juice: an FOV punch on launch/sprint plus a landing dip +
     // shake, all derived from the pawn's own velocity (skipped while driving a
     // vehicle). Applied to the FOV target and the orbit focus below.
-    let juiceOut = { fovAdd: 0, offX: 0, offY: 0, offZ: 0 }
+    // Written in place, not replaced — the frame path allocates nothing.
+    juiceOut.fovAdd = 0
+    juiceOut.offX = 0
+    juiceOut.offY = 0
+    juiceOut.offZ = 0
     let vehLatSlip = 0 // hull sideways-slide speed while driving (feeds the drift-lean)
     // The camera's subject (ADR 0114): the focused body's velocity and facing,
     // for a shot's lead room and a camera-owned shot's entry angle.
-    const subjVel: V3 = [0, 0, 0]
+    subjVel[0] = 0
+    subjVel[1] = 0
+    subjVel[2] = 0
     let subjFacing = input.yaw
     if (drivingId === null && pawnEnt) {
       const pb = world.bodies.get(pawnEnt.partIds.get('body') ?? -1)
@@ -1194,7 +1327,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         const pf = qRotate(pb.currRot, [0, 0, -1])
         if (Math.hypot(pf[0], pf[2]) > 0.05) subjFacing = Math.atan2(-pf[0], -pf[2])
         const jq = qFromYawPitch(input.yaw, input.pitch)
-        juiceOut = juice.update(jvy, Math.hypot(jvx, jvz), dt, qRotate(jq, [1, 0, 0]), qRotate(jq, [0, 1, 0]))
+        const j = juice.update(jvy, Math.hypot(jvx, jvz), dt, qRotate(jq, [1, 0, 0]), qRotate(jq, [0, 1, 0]))
+        juiceOut.fovAdd = j.fovAdd
+        juiceOut.offX = j.offX
+        juiceOut.offY = j.offY
+        juiceOut.offZ = j.offZ
         // Footsteps: speed-based timer, plays from a small pool at the pawn's feet.
         // Fires on ground (NORMAL + low vertical velocity) and while wall-running.
         if (footsteps) {
@@ -1215,7 +1352,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       if (hb) {
         const lv = hb.rb.linvel()
         const hs = hullSlip([lv.x, lv.y, lv.z], hb.currRot)
-        juiceOut = { fovAdd: juice.driveVehicle(hs.speed), offX: 0, offY: 0, offZ: 0 }
+        juiceOut.fovAdd = juice.driveVehicle(hs.speed)
+        juiceOut.offX = 0
+        juiceOut.offY = 0
+        juiceOut.offZ = 0
         vehLatSlip = hs.lateralSlip
         subjVel[0] = lv.x
         subjVel[1] = lv.y
@@ -1528,6 +1668,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       camClipEnt = null
       return null
     }
+    juiceOffScratch[0] = juiceOut.offX
+    juiceOffScratch[1] = juiceOut.offY
+    juiceOffScratch[2] = juiceOut.offZ
     const camFrame: CameraFrame = {
       focus,
       subject: {
@@ -1540,7 +1683,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         vel: subjVel,
         facingYaw: subjFacing,
       },
-      juiceOff: [juiceOut.offX, juiceOut.offY, juiceOut.offZ],
+      juiceOff: juiceOffScratch,
       yaw: input.yaw,
       pitch: input.pitch,
       dt,
@@ -1551,6 +1694,15 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       collide,
     }
     const camOut = cameraRig.update(view.camera, camFrame)
+    // The probe's hold, applied over the rig rather than instead of it, so
+    // nothing in the camera has to know it exists.
+    if (probePose) {
+      view.camera.position.set(probePose.pos[0], probePose.pos[1], probePose.pos[2])
+      // YXZ — the camera brain's own order, so a station's angles mean what
+      // they would in a shot.
+      view.camera.rotation.set(probePose.pitch, probePose.yaw, 0, 'YXZ')
+      view.camera.updateMatrixWorld(true)
+    }
     const firstPerson = camOut.firstPerson
     fpActive = firstPerson
     // A camera-owned shot ending hands its angles back through the ONE look
@@ -1641,7 +1793,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       drivingId === null &&
       pawnEnt !== undefined &&
       world.tick - (pawnStateOf(pawnEnt).gearDenied ?? -999) < 90
-    autoHitch()
+    if (ticks > 0) autoHitch()
     const wheelHint =
       drivingId !== null ? null
       : gearDeniedRecently ? 'no free slot fits that — stow or drop something first'
@@ -1683,12 +1835,23 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       aiming: pawnAiming,
     })
 
+    // The render SUBMIT is CPU too — three's WebGPU renderer spends ~5 µs of
+    // bindings and node updates per render object per pass, and at horde
+    // 100 that was 8–9 ms a frame that no panel row showed (docs/performance.md §2).
+    const renderT0 = performance.now()
     view.render()
+    renderMs = renderMs * 0.9 + (performance.now() - renderT0) * 0.1
+
+    // The probe's waiters, drained AFTER the draw so they read a submitted
+    // frame's counters (see `ProbeHost` for why it drives this loop).
+    if (probeWaiters.length > 0) {
+      const waiting = probeWaiters.splice(0, probeWaiters.length)
+      for (const r of waiting) r()
+    }
 
     hudTimer += dt
     if (hudTimer > 0.25) {
       hudTimer = 0
-      void view.renderer.resolveTimestampsAsync()
       const fresh = performance.now() < noticeUntil ? `${notice}   ·   ` : ''
       const pawnHanging = pawnState === AnimState.HANG || pawnState === AnimState.MANTLE
       // Steady-state hint from the world (or the fy default); the app owns the
@@ -1714,13 +1877,19 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         // WebGPURenderer: `.calls` is cumulative since app start; the
         // per-frame number lives in `.drawCalls`.
         drawCalls: view.renderer.info.render.drawCalls,
-        // Kick the async timestamp resolve each stats refresh (4 Hz) and show
-        // whatever the last one produced — a quarter-second-stale GPU time is
-        // fine for a HUD; per-frame awaiting would stall the loop for nothing.
-        gpuMs: view.renderer.info.render.timestamp > 0 ? view.renderer.info.render.timestamp : null,
+        // The same reading the resolution governor acts on, so the two can
+        // never disagree about what the frame cost.
+        gpuMs,
+        dynamicScale: view.dynamicScale,
+        device: describeDevice(view.device),
+        buffer: (() => {
+          const r = view.renderer.getPixelRatio()
+          return `${Math.round(window.innerWidth * r)}×${Math.round(window.innerHeight * r)} @${r.toFixed(2)}×`
+        })(),
         simMs,
         rigMs,
         avatarMs,
+        renderMs,
         shed: gov.level,
         ticks,
         cam: {

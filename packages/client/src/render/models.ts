@@ -25,6 +25,17 @@ interface ModelInst {
   bindings: Binding[]
   hiddenBodies: number[]
   root: THREE.Group
+  /**
+   * Placed once and then off the world-matrix walk entirely.
+   *
+   * Every binding is on a FIXED body (a tree, a rock, a building's skin), so
+   * the pose it was placed at is the pose it will always have — and the
+   * scatter alone is 357 of these, each wrapped in the five or six groups
+   * `bind` builds, all composing the same matrix every frame. With
+   * `matrixWorldAutoUpdate` off on the root three skips the whole subtree:
+   * ~1,900 nodes out of a 4,700-node walk, for scenery that never moves.
+   */
+  static: boolean
   /** Visual muzzle in the part frame (after align). FX leave this, not the sim pin. */
   muzzleLocal: V3 | null
   mixer: THREE.AnimationMixer | null
@@ -104,6 +115,9 @@ export function alignBones(
 }
 
 export class ModelSync {
+  /** gear id → who wears it and where. Rebuilt in `frame`, so `placeHolster`
+   *  is one lookup rather than a walk of every entity per worn model. */
+  private readonly holderOf = new Map<number, { wearer: EntityInst; slot: string }>()
   private instances = new Map<number, ModelInst>()
   private pending = new Set<number>()
   private cache = new Map<string, Promise<GLTFLike>>()
@@ -163,6 +177,19 @@ export class ModelSync {
         })
       }
     }
+    // Who wears what, once per frame — `placeHolster` used to walk every
+    // entity's gear for every worn model, which is O(models × entities) for
+    // an answer that is one map lookup.
+    this.holderOf.clear()
+    if (this.instances.size > 0) {
+      for (const ent of world.entities.values()) {
+        if (!ent.gear) continue
+        for (const slot in ent.gear) {
+          const gearId = ent.gear[slot]
+          if (typeof gearId === 'number') this.holderOf.set(gearId, { wearer: ent, slot })
+        }
+      }
+    }
     let fpGunId: number | undefined
     let fpVm: WieldViewmodel | undefined
     if (fp && typeof world.wieldPairsForTick === 'function') {
@@ -179,6 +206,7 @@ export class ModelSync {
         this.drop(id, inst)
         continue
       }
+      if (inst.static) continue
       const ent = world.entities.get(id)
       for (const b of inst.bindings) {
         if (fp && fpVm && id === fpGunId) {
@@ -197,6 +225,13 @@ export class ModelSync {
         }
         b.group.position.copy(this.tPos)
         b.group.quaternion.copy(this.tQuat)
+      }
+      // Every binding on a fixed body, none of them a viewmodel or worn:
+      // place the subtree once and take it off the walk.
+      if (!inst.mixer && inst.bindings.length > 0 && inst.bindings.every((b) => world.bodies.get(b.bodyId)?.fixed === true) && !this.holderOf.has(id)) {
+        inst.root.updateMatrixWorld(true)
+        inst.root.matrixWorldAutoUpdate = false
+        inst.static = true
       }
       if (inst.mixer && ent) {
         const seq = ent.animActionSeq ?? 0
@@ -239,20 +274,9 @@ export class ModelSync {
   ): boolean {
     const gun = world.entities.get(id)
     if (!gun) return false
-    let wearer: EntityInst | undefined
-    let slot: string | undefined
-    for (const ent of world.entities.values()) {
-      if (!ent.gear) continue
-      for (const s in ent.gear) {
-        if (ent.gear[s] === id) {
-          wearer = ent
-          slot = s
-          break
-        }
-      }
-      if (wearer) break
-    }
-    if (!wearer || !slot) return false
+    const holder = this.holderOf.get(id)
+    if (!holder) return false
+    const { wearer, slot } = holder
     const sd = wearer.def?.slots?.[slot]
     const off = sd?.boneOffset
     if (!off) return false
@@ -344,6 +368,7 @@ export class ModelSync {
       bindings: [],
       hiddenBodies: [],
       root: new THREE.Group(),
+      static: false,
       muzzleLocal: aligned?.muzzleLocal ?? null,
       mixer: null,
       byAction: new Map(),

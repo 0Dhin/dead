@@ -14,7 +14,7 @@
  * the two surfaces cannot disagree about what is selected.
  */
 
-import { isHandheld, readSettingIndex, writeSetting, type SettingSpec } from '@schizo/client'
+import { clearSetting, isHandheld, readSettingIndex, writeSetting, type SettingSpec } from '@schizo/client'
 // Through the modes category's DOOR (`kit.view`), never `modes/kit` directly —
 // the folder is the unit portability is defined over (P1/P3), and that file is
 // what a sibling may reach.
@@ -385,12 +385,13 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
     run: () => {
       if (!confirmed('resetSettings')) return
       resetAll()
-      // The world's own settings are stored by the FRAMEWORK, under its keys,
-      // so `resetAll` cannot reach them — every spec is put back to its
-      // declared default and applied at once. Written as well as applied, or
-      // the picture would change and a reload would undo it.
+      // The world's own settings live under the FRAMEWORK's keys, out of
+      // `resetAll`'s reach. CLEARED rather than written (ADR 0116): a spec's
+      // `initial` is the DETECTED default now, and writing it would freeze
+      // today's guess as if it were a decision. Applied at once as well, or a
+      // reset that only lands on reload gets pressed twice.
       for (const spec of specs) {
-        writeSetting(spec.key, String(spec.initial))
+        clearSetting(spec.key)
         spec.onSelect(spec.initial, spec.options[spec.initial] ?? '')
       }
     },
