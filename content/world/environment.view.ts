@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { uniform } from 'three/tsl'
 import {
   AVATARS_SETTING_KEY,
+  SPEEDLINES_SETTING_KEY,
+  SPEEDLINE_DEFAULT_INDEX,
   FPS_CAP_DEFAULT_INDEX,
   FPS_CAP_LABELS,
   FPS_CAP_SETTING_KEY,
@@ -1005,6 +1007,33 @@ export function environment(view: View): Environment {
       label: 'Bodies',
       options: ['Avatars', 'Prims'],
       initial: 0,
+      onSelect: () => {},
+    },
+    {
+      /**
+       * SPEED LINES — the drawn marks a fast body leaves (ADR 0115).
+       *
+       * A row rather than a preset field, and for a DIFFERENT reason than
+       * Bodies and Frame Rate give: those are orthogonal to the ladder because
+       * the ladder is monotone. This one is orthogonal because it is not a
+       * performance question at all. The whole system is one draw call of a
+       * few hundred triangles — there is nothing here for a slow machine to
+       * escape from. What the row exists for is TASTE: a player who does not
+       * want anime marks on their screen has to be able to say so, and a
+       * player who wants the read without the statement has to be able to say
+       * that too, which is why the rungs are a scale and not a switch.
+       *
+       * Polled, like Bodies: `SpeedLines.frame` reads the key every frame, so
+       * writing it (which the menu's control already does) IS the action and a
+       * pick lands on the next frame with nothing rebuilt.
+       *
+       * `Full` is the default. A stylisation shipped at half strength is a
+       * stylisation nobody has seen.
+       */
+      key: SPEEDLINES_SETTING_KEY,
+      label: 'Speed lines',
+      options: ['Off', 'Subtle', 'Full', 'Loud'],
+      initial: SPEEDLINE_DEFAULT_INDEX,
       onSelect: () => {},
     },
     {

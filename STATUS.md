@@ -13,6 +13,79 @@ top deck", which was true when written and false by the time it was read,
 because the car park had been deleted. A status file you have to date-check is
 not a status file. Cut it again the moment it starts reading like a changelog.)*
 
+**2026-09-05, night, branch `dhin`, uncommitted** — **the character leaves
+marks when it moves fast**
+([ADR 0115](docs/decisions/0115-a-speed-line-is-a-stamp-not-a-trail.md)).
+Speed lines, and the load-bearing word in the ADR's title is *stamp*: a stroke
+is laid into the world once and never moved again, which is the whole
+difference between an anime smear and a CG trail that wobbles like jelly. One
+primitive — a stamped, camera-facing, tapered ribbon with a life — spent three
+ways off `ViewDef.speedLines`, the seam `lamps` and `emitters` already use.
+LIMB strokes trace a drawn hand's arc, gated on its speed IN THE BODY'S FRAME
+so they answer "the animation is fast" rather than "the body is"; the WAKE is
+straight marks scattered clear of the silhouette, gated on the body and spiked
+on its acceleration; BURSTS are radial punctuation on five edges the rig
+already knows (push-off, touchdown, skid, pivot, leaving a wall). Every mark on
+a body is born on ONE cel step (12 Hz) and fades in three whole levels, because
+a smoothly interpolated alpha is the loudest tell that a computer drew it. The
+ink is COLD LIGHT's own two values — bright core, night rim — because
+`post.view.ts` spares red and a hued mark would compete with the one signal the
+grade protects. `Settings → Graphics → Speed lines` is Off/Subtle/Full/Loud,
+polled, and the marks go silent down the sights. One draw call, one mesh, no
+render target. Framework: `render/speedlines.ts`, `RigRenderer.drawnBonePos`
+and `air` on `beatsOf`, `StageOpts.speedLines`. Content:
+`content/fx/speedlines.view.ts` and one line on the pawn — the only def in the
+kit that wears them.
+
+**Nothing here was guessed and four things were wrong before they were
+measured.** The gates now come from `speedline-gates.test.ts` driving the real
+scenarios through the real rig (a sprint's hands run 3.5 m/s median, a run's
+2.1 — a run's arm carriage is TIGHTER than a walk's peak, which is the gap the
+limb gate sits in). The first cut's strokes were a quarter of a pixel wide six
+metres from the lens, because the gain was multiplying width, length, count and
+opacity together; there is a `MIN_PX` floor and a weight floor now. `jump arc`
+produced two strokes in five seconds — a moment landing between cel steps was
+dropped, and the rig's `land` beat never fires for an ordinary jump anyway
+(its clock only resets above 4 m/s, correctly, because the absorb POSE must not
+fold on a kerb) — it is 20 now. And `resampleRing`'s ring index was a lap out
+in exactly the case no full-ring test could see. 61 tests across five
+files; the CONTENT stamp did not move, because none of this is sim.
+
+**Looked at as stills in `/studio/anim/`** (the tool draws them now — `hard
+land` t78, `walk → run → sprint` t524, `axe swing` t372): the landing's
+vertical fall lines and radial spray read, the sprint's wake reads, a hand's
+arc reads as a calligraphic comma.
+
+**Then reviewed as a whole**, which found eight more things and not one of them
+in a still. Three real bugs: the moment queue only ever GREW (a body out of
+range stored every landing and fired them all on the frame it returned),
+`reset()` did not reach the GPU (three uploads only the listed `updateRanges`,
+so the wipe missed every unlisted slot and `uTime` going back to 0 brought
+every dead mark back at full opacity), and a scrub was not repeatable because
+the jitter seed was not reset with it. Two leaks: no `dispose`, and update
+ranges piling up across a scrub's hundreds of un-drawn ticks. One look bug
+hiding behind the ADR's own claim — **the rim was sub-pixel**, so "two values,
+not one" was not actually happening; it is a constant pen width in PIXELS now
+and `ink.core` became the floor that stops a thin mark going all rim. And two
+pieces of dead weight: `toneMapped: false` (inert — the flag exists nowhere in
+three's node path, and had it worked it would have been the only material in
+the world outside the scene's own exposure) and an export nothing imported.
+The frame path allocates nothing now: the ink resolves once per def into a flat
+pre-linearised record, and the capture loop stopped iterating a `Map`.
+
+**MEASURED at 0.09 ms a frame at 200 bodies** against a 6 ms frame — and the
+same 0.09 ms at 40, because `range` decides who draws and the rest are past it.
+That equality is the cost argument, so `speedline-cost.test.ts` asserts it and
+leaves the wall clock loose. **Swept across the moods** with the probe holding
+marks still: night, bright day, `ashfall`'s pale grey (the worst case for white
+ink, and the one that justifies the rim outright) and `bloodmoon`/`neon`'s
+saturated frames all read.
+
+**STILL NOT FELT IN MOTION, by anybody** — the agent's Chrome tab reports
+`document.hidden` so the game cannot be watched at rate, and the cel step is
+the most feel-dependent number in the file. The mood sweep used HELD marks,
+which answers "does the ink read" and not "does the effect read".
+
 **2026-09-05, evening, branch `dhin`, uncommitted** — **the camera is a stack
 of shots, and the look has one owner**
 ([ADR 0114](docs/decisions/0114-the-camera-is-a-stack-of-shots-and-the-look-has-one-owner.md),

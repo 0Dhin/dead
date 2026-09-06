@@ -147,6 +147,7 @@ account, where the feature is unavailable. A red commit can therefore *land* on
 | How do I add a readout, tab, setting or keybind? | [docs/ui.md](docs/ui.md) |
 | A controller isn't working. Where do I start? | [docs/controllers.md](docs/controllers.md) |
 | Does this pose actually look good? | [docs/weapon-hold.md](docs/weapon-hold.md) — the loop, and why tests can't answer it |
+| How do I make it read as FAST? What are the marks? | [ADR 0115](docs/decisions/0115-a-speed-line-is-a-stamp-not-a-trail.md) — speed lines: the three devices, why a stroke is a stamp, and when NOT to draw them. The knobs are `content/fx/speedlines.view.ts` |
 | **I need to SEE it — a pose, a motion, a placement, a shape** | **[docs/studio.md](docs/studio.md) — the four tools. Start at "Driving it from a script"; it is written for you** |
 | Somebody pasted me a POSE EDIT block. Now what? | [docs/studio.md](docs/studio.md) — "Reading a block back"; constants paste as values ([ADR 0075](docs/decisions/0075-studio-poses-with-constants-and-a-cheap-scrub.md)) |
 | Why is this weird thing this way? | [docs/decisions/](docs/decisions/) — cited from code |

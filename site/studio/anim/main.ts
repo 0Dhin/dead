@@ -469,6 +469,13 @@ transport.loopOut = num(boot, 'out', 0)
 transport.onStep = () => {
   const stage = transport.stage
   if (!stage) return
+  // Where the viewer is, on every TICK for the same reason the fp camera is
+  // below: a scrub replays hundreds of ticks in one go, and the speed lines'
+  // bursts spray in the SCREEN plane. Fed once per rendered frame instead,
+  // every mark laid during a replay would radiate about whatever axis the
+  // camera happened to have when the scrub started.
+  stage.camPos.copy(view.camera.position)
+  stage.camPx = view.renderer.domElement.height / (2 * Math.tan((view.camera.fov * Math.PI) / 360))
   if (!orbit.fp) {
     stage.rig.hiddenEntities.delete(stage.pawnId)
     stage.fp = null

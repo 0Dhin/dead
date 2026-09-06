@@ -9,6 +9,7 @@ import { ACTION_EQUIP } from './entity'
 import { bakedAction } from '../clips/rig.view'
 import { CLIPS } from '../clips/sample'
 import { pawnPoseClip } from './pose-clips.view'
+import { humanoidStrokes } from '../fx/speedlines.view'
 
 /**
  * This world's pawn: the stock prim-bone biped, wearing the bundled VRM.
@@ -80,6 +81,17 @@ export default {
   // the pawn HAS a skin, and the switch says whether skins are drawn.
   // `?avatar=/other.vrm&scale=&faceYaw=` still overrides the file per tab.
   avatar: PAWN_AVATAR,
+  // THE DRAWN MARKS (ADR 0115) — the hands' arcs, the air a sprint pushes,
+  // and the punctuation on a push-off, a landing, a skid, a cut and a wall.
+  // The numbers live in `content/fx/speedlines.view.ts` beside the ink,
+  // because they are one statement about a look rather than a property of
+  // this file's character; any other humanoid takes the same call.
+  //
+  // The pawn is the ONLY def in the kit that carries this, and that is the
+  // design: these marks say "this is you, and you are moving". Hanging them
+  // on the horde would make the same sentence about forty bodies at once and
+  // it would stop meaning anything.
+  speedLines: humanoidStrokes(),
   audio: {
     hurt: { src: hurtUrl, refDistance: 5, volume: 0.75, onAction: FLINCH_IDS },
     equip: { src: equipUrl, refDistance: 4, volume: 0.7, onAction: ACTION_EQUIP },

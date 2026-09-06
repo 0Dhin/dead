@@ -501,14 +501,33 @@ export class RigRenderer {
   aimBlendOf(entityId: number): number {
     return this.instances.get(entityId)?.aimBlend ?? 0
   }
-  /** The state clock and the fired reactions (ADR 0106, 0108), for a test or
-   *  the studio to read back — the numbers content's beats ride on. */
-  beatsOf(entityId: number): { state: number; prevState: number; stateT: number; skidT: number; skidSev: number; pivotT: number; pivotSev: number; pivotDir: number; flyPitch: number; climbBlend: number; lead: number; pathX: number; pathZ: number } | null {
+  /**
+   * The state clock and the fired reactions (ADR 0106, 0108), for a test or
+   * the studio to read back — the numbers content's beats ride on.
+   *
+   * `air` is here for the same reason the skid and the pivot are: whether the
+   * feet are down is a fact nothing outside this class can see. A jump leaves
+   * and returns to `AnimState.NORMAL`, so the state word says nothing about it
+   * at all, and the physics cannot be asked from the render side without a
+   * second ground probe.
+   *
+   * It is deliberately NOT `land.sev`, which the speed lines (ADR 0115) wanted
+   * first and must not have: that clock only resets above `SOFT_VY` (4 m/s),
+   * because the absorb POSE should not fold a body that stepped off a kerb —
+   * correct there, and it means an ordinary jump's landing never fires it.
+   * A consumer that wants every touchdown watches this edge and weighs it by
+   * a descent of its own; one that wants the ABSORB is reading the pose.
+   *
+   * One frame old, like everything else on this struct: it is the flag the
+   * frame just finished with.
+   */
+  beatsOf(entityId: number): { state: number; prevState: number; stateT: number; skidT: number; skidSev: number; pivotT: number; pivotSev: number; pivotDir: number; air: boolean; flyPitch: number; climbBlend: number; lead: number; pathX: number; pathZ: number } | null {
     const i = this.instances.get(entityId)
     if (!i) return null
     return {
       state: i.curState, prevState: i.prevState, stateT: i.stateT,
       skidT: i.skid.clock, skidSev: i.skid.sev, pivotT: i.pivot.clock, pivotSev: i.pivot.sev, pivotDir: i.pivot.dir,
+      air: i.prevAirborne,
       flyPitch: i.fly.pitch * i.fly.blend, climbBlend: i.climb.blend, lead: i.pathLead, pathX: i.phx, pathZ: i.phz,
     }
   }
@@ -796,6 +815,34 @@ export class RigRenderer {
    *  retarget and the golden tests sample bones through this one seam. */
   boneWorldOf(entityId: number): ReadonlyMap<string, THREE.Matrix4> | null {
     return this.instances.get(entityId)?.boneWorld ?? null
+  }
+
+  /**
+   * Where a bone is actually DRAWN, in world space — the prim bone, moved onto
+   * the avatar's when one is bound.
+   *
+   * `boneWorldOf` above answers where the PRIM skeleton put it, which is the
+   * right answer for the retarget and the goldens and the wrong one for
+   * anything that has to leave a mark on screen: with a stylised VRM on, the
+   * two are 0.30 m apart at the chest, and a smear that leaves the wrong hand
+   * is worse than no smear. The rigid move is `applyAttach`'s — the same one
+   * the wielded weapon, the muzzle and the worn socket take, so there is no
+   * fourth definition of it to drift.
+   *
+   * As fresh as the caller's slot: `boneWorld` is filled by `frame()` and the
+   * avatar delta by `avatars.frame`, so a caller running after BOTH (the speed
+   * lines do) gets two halves of the same instant, and one running between
+   * them gets the delta a frame late — harmless, for the reason `AttachFrame`
+   * documents. Returns false (leaving `out` untouched) when the body is not
+   * posed this frame at all.
+   */
+  drawnBonePos(entityId: number, bone: string, out: THREE.Vector3): boolean {
+    const m = this.instances.get(entityId)?.boneWorld?.get(bone)
+    if (!m) return false
+    out.setFromMatrixPosition(m)
+    const af = this.avatarBones.get(entityId)?.get(bone)
+    if (af) applyAttach(af, out, null)
+    return true
   }
 
   /** The pool instance id a drawn bone writes to — pair with

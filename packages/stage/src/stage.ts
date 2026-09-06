@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { DT, LocalSequencer, PILOT_SEAT, Registry, SimWorld, gearOps, qIdent, seatEnterOps, unseatOps } from '@schizo/engine'
 import { humanoidIdentity } from '@schizo/body/identity'
-import { AvatarSync, ModelSync, PrimPools, RigRenderer, type FirstPersonView } from '@schizo/client'
+import { AvatarSync, ModelSync, PrimPools, RigRenderer, SpeedLines, type FirstPersonView } from '@schizo/client'
 import type { Views } from '@schizo/client/def'
 import type { Scenario } from './scenarios'
 
@@ -68,6 +68,20 @@ export interface StageOpts {
    * thing the tool exists for is showing things.
    */
   models?: boolean
+  /**
+   * Draw `ViewDef.speedLines` — the marks a fast body leaves (ADR 0115).
+   *
+   * OFF by default, the third of these and for the same reason as the first
+   * two: the goldens read bone transforms through a stage built with no opts,
+   * and nothing that is not in that path may appear in it.
+   *
+   * On, it composes with the scrub for free. A stroke is a STAMP with a life
+   * on the system's own clock, and a seek is reset-and-replay, so replaying to
+   * tick t lays every mark in order and expires the ones that should be gone
+   * — the frame shows exactly the marks alive at t, with no seek-aware code
+   * anywhere. Set {@link Stage.camPos} or every ribbon faces the origin.
+   */
+  speedLines?: boolean
 }
 
 export interface Stage {
@@ -84,6 +98,18 @@ export interface Stage {
   /** The camera, when an editor has put it inside the pawn's head. Read on
    *  every step, so it survives the reset-and-replay a scrub does. */
   fp: FirstPersonView | null
+  /**
+   * Where the viewer is, for the systems that need it — today only the speed
+   * lines, whose bursts spray in the SCREEN plane and whose range gate is a
+   * distance. Read on every draw, like `fp`, so a scrub keeps it.
+   *
+   * Set by the editor that owns a camera; left at the origin the marks still
+   * draw, they just radiate about the wrong axis.
+   */
+  camPos: THREE.Vector3
+  /** Pixels per metre at one metre of depth — `bufferHeight / (2·tan(vfov/2))`.
+   *  The stroke width's pixel floor reads it; 0 leaves the system's default. */
+  camPx: number
   scenario: Scenario
   /** Advance one timeline tick (deterministic: fixed DT, alpha 1). */
   stepOne(t: number): void
@@ -161,6 +187,14 @@ export async function buildStage(
   const avatars = opts?.avatars === true ? new AvatarSync(scene, pack.views, rig) : null
   if (avatars) avatars.forceAvatars = true
   const models = opts?.models === true ? new ModelSync(scene, pack.views, pools) : null
+  const strokes = opts?.speedLines === true ? new SpeedLines(scene, pack.views) : null
+  if (strokes) {
+    // The same two shares `createApp` gives it, and `drawnBonePos` for the
+    // same reason: a mark leaves the hand you can SEE, which under a VRM is
+    // not the prim bone.
+    strokes.bones = (id, bone, out) => rig.drawnBonePos(id, bone, out)
+    strokes.beats = (id) => rig.beatsOf(id)
+  }
 
   let pawnId = 0
   let seq = new LocalSequencer()
@@ -258,6 +292,8 @@ export async function buildStage(
   const stage: Stage = {
     world: await boot(),
     fp: null,
+    camPos: new THREE.Vector3(),
+    camPx: 0,
     rig,
     pools,
     pawnId,
@@ -288,6 +324,10 @@ export async function buildStage(
       // hide that `rig.frame` had just requested for the pawn's capsule,
       // which is consulted HERE and nowhere else.
       pools.frame(alpha, stage.world.bodies.values(), dt)
+      // LAST, after the rig and the retarget, exactly as `createApp` orders
+      // it: a stroke leaves the drawn bone, so both halves of `drawnBonePos`
+      // want to be this tick's.
+      strokes?.frame(stage.world, dt, alpha, stage.camPos, stage.camPx)
     },
     async reset() {
       // The old world is abandoned, not stepped — unhook its render side by
@@ -300,6 +340,9 @@ export async function buildStage(
       // avatar owns but only writes at bind time, so a skin left bound across
       // a reset draws its prim body AND an un-driven VRM parked at the origin.
       avatars?.reset()
+      // …and the marks, which are stamped in WORLD space and would otherwise
+      // survive into a world that no longer has anything where they were laid.
+      strokes?.reset()
       // Body ids restart with the world. A hide left standing would zero-scale
       // a new body that reused the id — forget the previous world's hides.
       pools.forgetWorld()
@@ -312,6 +355,9 @@ export async function buildStage(
       for (const rec of stage.world.bodies.values()) pools.remove(rec)
       rig.reset()
       avatars?.reset()
+      // DISPOSED, not reset: this one owns a mesh in the scene, and the scar
+      // two lines down is exactly what a left-behind render object costs.
+      strokes?.dispose()
       stage.world.dispose()
       // …and take the pool meshes out of the SCENE. A stage owns render
       // objects as well as a physics world, and only the world was being

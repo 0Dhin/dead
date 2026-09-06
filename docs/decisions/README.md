@@ -152,6 +152,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0112](0112-a-stop-is-a-transition-and-a-ledge-has-an-end.md) | A stop is a transition, and a ledge has an end |
 | [0113](0113-a-gun-is-drawn-from-its-blueprint-and-held-from-the-bank.md) | A gun is drawn from its blueprint, and held from the bank |
 | [0114](0114-the-camera-is-a-stack-of-shots-and-the-look-has-one-owner.md) | The camera is a stack of shots, and the look has one owner |
+| [0115](0115-a-speed-line-is-a-stamp-not-a-trail.md) | A speed line is a stamp, not a trail |
 
 ## Ancestors (cited from this codebase)
 

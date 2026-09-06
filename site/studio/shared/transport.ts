@@ -121,9 +121,16 @@ export class Transport {
       // lands, so with no sync it never lands and never hides. That is why
       // `combat-pistol` had never been looked at: not an oversight about the
       // weapon, the tool could not show it.
+      // `speedLines: true` for the same reason as `models`: the tool exists to
+      // show what the GAME draws, and the marks a fast body leaves are drawn
+      // by the game. It composes with the scrub at no cost — a stroke is a
+      // stamp on the system's own clock and a seek is reset-and-replay, so
+      // tick t shows exactly the marks alive at t (ADR 0115). The editor is
+      // responsible for keeping `stage.camPos` fed.
       this.stage = await buildStage(next, this.scene, studioPack(), {
         avatars: this.avatars,
         models: true,
+        speedLines: true,
       })
     } finally {
       this.loading = false

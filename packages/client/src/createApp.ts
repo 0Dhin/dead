@@ -24,6 +24,7 @@ import { AudioSync } from './render/audio'
 import { EmitterSync } from './render/emitters'
 import { VehicleFxState } from './render/vehicleFx'
 import { SkidSync } from './render/skids'
+import { SpeedLines } from './render/speedlines'
 import { hullSlip } from './render/vehicleSlip'
 import { chaseDistance, chaseRecenter } from './render/chase'
 import { AvatarSync, defaultLoader } from './render/avatar'
@@ -140,6 +141,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const vehicleFx = new VehicleFxState(views)
   const emitters = new EmitterSync(view.scene, views, view.camera)
   const skids = new SkidSync(view.scene, views, view.camera)
+  // THE DRAWN MARKS a fast body leaves (ADR 0115) — limb arcs, the wake, and
+  // the punctuation on a landing or a push-off. Derived like the lamps: it
+  // reads the posed rig and the replicated anim state and writes nothing.
+  const speedLines = new SpeedLines(view.scene, views)
+
   // Read once, after mount: the world declares what it wants offered, the HUD
   // decides how to draw it, and the framework stays ignorant of what any of
   // it means (ADR 0016). A HUD with no settings support just drops them.
@@ -356,6 +362,13 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // proxy under it, which on a worn item is tens of centimetres away (ADR 0079).
   // The rig has already posed by the time emitters run.
   emitters.bones = (id) => rig.boneWorldOf(id)
+  // The speed lines want the same share and one thing more. `drawnBonePos`
+  // rather than `boneWorldOf`: a mark has to leave the hand you can SEE, and
+  // under a VRM that is not the prim bone. `beatsOf` hands over the landing,
+  // the skid and the pivot the pose is already reacting to, so the punctuation
+  // lands on the same instant as the flinch rather than on a second opinion.
+  speedLines.bones = (id, bone, out) => rig.drawnBonePos(id, bone, out)
+  speedLines.beats = (id) => rig.beatsOf(id)
   // A look-tap asks the crosshair whether it is a shot or an interact (ADR
   // 0035 addendum): on a door or a loose gun the tap interacts, anywhere else
   // it fires. This one line IS the touch interact path — it was lost once in
@@ -892,6 +905,12 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // ADR 0070's numbers are all first-pass and gore can only be judged live,
     // so `__schizo.blood.wound([x,y,z], [dx,dy,dz])` is the tuning loop.
     blood,
+    // Beside `blood` for its reason exactly (see there): ADR 0115's numbers
+    // are all first-pass, a stroke lives for a sixth of a second, and the
+    // question "does the rim read against this sky" cannot be answered by
+    // sprinting past a wall thirty times. `__schizo.speedLines.probe(ink, at,
+    // right, up)` holds one of each taper still.
+    speedLines,
   }
 
   // --- Frame loop. Local mode steps here; online mode steps in the session.
@@ -1573,6 +1592,19 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // rig.reglueWielded's comment has the probe numbers). Everything models
     // places is consumed by the draw, not by the passes above.
     models.frame(world, alpha, dt, rig, fpView)
+    // AFTER the retarget too, and for a sharper version of the same reason:
+    // a stroke leaves the DRAWN hand, so both halves of `drawnBonePos` — the
+    // prim pose and the avatar delta — want to be this frame's. It also wants
+    // the camera already posed, because a burst sprays in the screen plane.
+    // The last arg is pixels per metre at one metre of depth — the drawing
+    // buffer's height and the vertical FOV, which the pixel floor on a
+    // stroke's width needs (`dust.view.ts` computes the same number the same
+    // way). Both move under the player: the FOV on a shot change, the buffer
+    // on a resolution pick.
+    speedLines.frame(
+      world, dt, alpha, view.camera.position,
+      view.renderer.domElement.height / (2 * Math.tan((view.camera.fov * Math.PI) / 360)),
+    )
     audio.frame(world, dt, vehicleFx)
     // Pooled zombie groans — scan nearby zombies, play from their positions
     if (groans) groans.update(dt, audio.listener.position, world.entities.values(), world.bodies)

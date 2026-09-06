@@ -1276,6 +1276,263 @@ export interface ShotSpec {
   confirm?: { src?: string; volume?: number; killSrc?: string; killVolume?: number }
 }
 
+// ---------------------------------------------------------------------------
+// Speed lines (ADR 0115) — the drawn stroke a fast body leaves behind
+// ---------------------------------------------------------------------------
+
+/**
+ * How a stroke's HALF-WIDTH runs from its tail (u = 0) to its head (u = 1).
+ *
+ * A constant-width line reads as wire, every time. What separates ink from
+ * wire is that the width is a curve, and which curve says what kind of mark it
+ * is — so this is a named vocabulary rather than a number, and the names are
+ * the four an inker would recognise.
+ */
+export type StrokeTaper =
+  /** Hairline tail swelling to a blunt head — a thing that went THAT way. */
+  | 'comet'
+  /** Hairline at both ends, fat in the middle: a brush laid down and lifted.
+   *  The calligraphic mark, and the right one for a limb's arc. */
+  | 'brush'
+  /** Fat tail narrowing to a point — the head is where the ink ran out. Reads
+   *  as ACCELERATION, because the mark is thickest where the motion began. */
+  | 'wedge'
+  /** Nearly even, barely tapered at the tips. For the thin background ryūsen
+   *  that must not compete with the body. */
+  | 'hair'
+
+/**
+ * A stroke's ink: what colour, how opaque, and how it dies.
+ *
+ * TWO STOPS, not one, and this is the field that makes the effect read as
+ * DRAWN rather than as a particle. A single-colour line is at the mercy of
+ * whatever is behind it — white ink vanishes against a noon sky and black ink
+ * vanishes in a night alley. A cel inker's answer is a line with two values: a
+ * bright core inside a darker rim. That pair survives any background, because
+ * whichever half loses contrast, the other half has it.
+ */
+export interface StrokeInk {
+  /** The core, as sRGB hex. Kept UNDER the bloom threshold on purpose — a
+   *  stroke that blooms stops being ink and becomes a laser (the lesson
+   *  `content/fx/flame.view.ts` pays for at length). */
+  color: number
+  /** The rim around it. Darker than `color` in a bright scene, and it is the
+   *  half doing the work when the background is pale. */
+  rim: number
+  /**
+   * The FLOOR on how much of the half-width the core keeps, 0..1.
+   *
+   * Not the core's size — the rim is a constant pen width in PIXELS (one
+   * inker's outline, whatever the mark), so the core is normally whatever is
+   * left over. This is what stops a mark that has shrunk to the width of that
+   * outline from becoming all rim: at 0.7 the core never drops below seven
+   * tenths of the stroke, which is what a thin BACKGROUND line wants, and at
+   * 0.5 a bold mark gets the full pen width of rim on each side.
+   */
+  core?: number
+  /** Peak opacity. */
+  alpha: number
+  /**
+   * How many discrete levels the fade steps down through — THE most important
+   * number in this file, and the reason the effect reads as animation instead
+   * of as a shader.
+   *
+   * Hand-drawn speed lines are redrawn on every cel, so they do not fade: they
+   * are there, then they are fainter, then they are gone, and they jitter in
+   * between. A smoothly-interpolated alpha ramp is the single loudest tell
+   * that a computer drew the mark. 3 is a cel; 1 is a hard cut; 0 is a
+   * continuous fade, which is available and is the wrong answer.
+   */
+  steps?: number
+  /**
+   * How much of the fade is spent ERASING from the tail forward, 0..1.
+   *
+   * At 0 the whole stroke dims together. At 1 the ink is consumed from the
+   * tail toward the head as it dies, so the mark retracts to where the limb
+   * went rather than dissolving in place. Retraction reads as the eye catching
+   * up with the motion, which is what a smear is FOR.
+   */
+  erase?: number
+}
+
+/**
+ * THE LIMB STROKES (動線 dōsen) — a drawn bone leaves a trace of the arc it
+ * just swept.
+ *
+ * This is the family that shows the ANIMATION. It is gated on the bone's speed
+ * IN THE BODY'S OWN FRAME, so it fires when the limb is working and stays
+ * silent when the whole body is merely travelling fast in a fixed pose — which
+ * is the wake's job, one interface down.
+ */
+export interface LimbStrokes {
+  /** Which DRAWN bones trail. Four is a lot; two hands is usually enough, and
+   *  every extra bone is another mark competing for the same silhouette. */
+  bones: string[]
+  /** m/s (body-relative) the bone must exceed before it draws at all. */
+  gate: number
+  /** …and where it draws at full width and opacity. */
+  full: number
+  /** Seconds of the bone's own past one stroke traces. Longer than about a
+   *  fifth of a second and the arc stops being a gesture and becomes a hoop. */
+  span: number
+  /**
+   * How much of the BODY's own travel the stroke keeps, 0..1.
+   *
+   * The knob nobody expects and everybody needs. At 1 the stroke is the bone's
+   * raw world path, so a sprint turns every limb into the same horizontal
+   * streak and the animation disappears into the travel. At 0 the arc is
+   * lifted off the travel entirely and drawn where the body is now — pure
+   * gesture, but pinned to the character and reading as decoration. The truth
+   * is in between: enough travel to say "moving", enough arc to say "moving
+   * LIKE THIS".
+   */
+  travel: number
+  /**
+   * Metres the head is held OFF the bone. Positive holds it back, negative
+   * lets it lead past.
+   *
+   * An inker's rule: a motion line does not touch the thing it belongs to. The
+   * gap is the air the limb displaced, and without it the mark welds to the
+   * hand and reads as a growth.
+   */
+  gap: number
+  /** Half-width (m) at the taper's fat point, at `full`. */
+  width: number
+  /** Seconds a stroke lives. */
+  life: number
+  taper?: StrokeTaper
+  /** Overrides on the spec's shared ink. */
+  ink?: Partial<StrokeInk>
+}
+
+/**
+ * THE WAKE (流線 ryūsen) — the air a whole body displaces.
+ *
+ * Straight, thin, behind, and OFF the body: the background device, drawn in
+ * the plate rather than on the character. Gated on the body's own speed, so it
+ * is the family that answers "running" and "falling" while the limbs answer
+ * "running LIKE THIS".
+ */
+export interface WakeStrokes {
+  /** m/s the body must exceed. */
+  gate: number
+  /** …and where the wake is at full strength. */
+  full: number
+  /** Strokes per emission step at `full`, rounded up by the gain. Small. A
+   *  wake of twenty lines is weather, not speed. */
+  count: number
+  /** Metres off the body's travel axis the strokes are scattered. Should
+   *  clear the silhouette — a stroke drawn THROUGH the body reads as a scar. */
+  spread: number
+  /** Metres long at `full`. */
+  length: number
+  width: number
+  life: number
+  /**
+   * How much the wake SPIKES on acceleration, as a multiplier on the gain at
+   * full surge. 0 turns it off.
+   *
+   * The correction that separates a wake from wallpaper. The eye reads CHANGE
+   * of speed, not speed — a constant sprint at a constant line density stops
+   * being information within about a second, and the player's brain filters it
+   * out exactly the way it filters out a hum. Hanging extra marks on the
+   * acceleration puts them where the read is: the moment of hitting the
+   * sprint, the moment the ground drops away. Around 1 doubles the wake on a
+   * hard launch and leaves the cruise alone.
+   */
+  surge?: number
+  taper?: StrokeTaper
+  ink?: Partial<StrokeInk>
+}
+
+/**
+ * A BURST (集中線 shūchūsen) — the punctuation at one moment.
+ *
+ * Radial, very short-lived, and fired on an EDGE rather than held. The one
+ * family that must never be continuous: a burst that lingers is a starburst
+ * decal stuck to the character.
+ */
+export interface BurstStrokes {
+  count: number
+  /** Metres from the body's centre the strokes START — the hole in the middle
+   *  of a focus-line spray, which is what the character sits in. */
+  inner: number
+  length: number
+  width: number
+  life: number
+  /**
+   * 0 sprays radially in the SCREEN plane (the manga focus line, which reads
+   * the same from any camera); 1 sprays along the body's travel axis (a
+   * take-off, which has a direction and should show it). In between mixes.
+   */
+  along?: number
+  taper?: StrokeTaper
+  ink?: Partial<StrokeInk>
+}
+
+/**
+ * The moments a burst may be hung on — every one an EDGE the rig already
+ * knows, so nothing new is derived and nothing rides the wire.
+ *
+ * There is deliberately no `swing`. A melee stroke needs no special case: the
+ * hand holding the axe is moving fast in the body's frame, so `limbs` already
+ * draws it, and a second device on the same instant would double the mark.
+ */
+export type StrokeMoment =
+  /** The frame the feet leave — the wind-up state ending (ADR 0083). */
+  | 'takeoff'
+  /** The frame they arrive, scaled by how hard. */
+  | 'land'
+  /** Pulling up from a sprint (ADR 0108). */
+  | 'skid'
+  /** Cutting hard at speed (ADR 0108). */
+  | 'pivot'
+  /** Leaving a wall — a run along one or up one (ADR 0109). */
+  | 'wall'
+
+/**
+ * SPEED LINES (ADR 0115) — the drawn marks a fast body leaves, as data.
+ *
+ * Declared per def, beside `lamps` and `emitters` and for the same reason: the
+ * mechanism is the framework's and every number that decides what it LOOKS
+ * like is content's. A def with no block draws nothing, which is the default
+ * for everything in the world that is not the player.
+ */
+export interface SpeedLinesSpec {
+  /** The ink all three families inherit and may override in part. */
+  ink: StrokeInk
+  /**
+   * Hz a stroke may be BORN at — the cel step, and the second-most important
+   * number here after `ink.steps`.
+   *
+   * Every family on a body steps TOGETHER, which is not an economy: a hand-
+   * drawn frame carries all of its marks at once, and independent emitters
+   * per limb read as four unrelated effects sharing a character. 10–14 is the
+   * band that reads as drawn; at 30 the marks stop being marks and become a
+   * ribbon.
+   */
+  rate?: number
+  limbs?: LimbStrokes
+  wake?: WakeStrokes
+  /** Punctuation, keyed by the moment it fires on. */
+  bursts?: Partial<Record<StrokeMoment, BurstStrokes>>
+  /**
+   * An `AnimFlags` mask that silences every family while any of its bits are
+   * set on the body.
+   *
+   * Because the times NOT to draw are as much of the design as the times to.
+   * A stylisation is an interruption, and the moment a player is reading the
+   * screen rather than moving through it — down the sights, lining up a shot —
+   * is the moment marks flying off their own hands stop being expression and
+   * start being clutter. The mask is content's to name; the mechanism never
+   * learns which bit means what.
+   */
+  quiet?: number
+  /** Metres from the camera past which this body draws none. A stroke two
+   *  hundred metres away is one bright pixel of noise. */
+  range?: number
+}
+
 export type FadeDriver = (ent: unknown) => number | Record<string, number> | null
 
 export interface ViewDef {
@@ -1308,6 +1565,9 @@ export interface ViewDef {
   emitters?: Record<string, ParticleEmitter>
   /** Ground skid marks laid by slipping wheels (see SkidMark). */
   skid?: SkidMark
+  /** The drawn marks this body leaves when it moves fast (see SpeedLinesSpec,
+   *  ADR 0115). Absent = none, which is every def but the player's. */
+  speedLines?: SpeedLinesSpec
   /** Custom material for this def's prim instances (schizo ADR 0016 — the blessed
    *  TSL seam): a factory returning a three Material, typically a TSL node
    *  material. Type kept loose so this module stays three-free; the render

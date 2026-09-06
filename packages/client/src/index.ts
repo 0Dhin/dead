@@ -74,6 +74,18 @@ export {
 } from './render/governor'
 export type { ActionDef } from './render/rig/actions'
 export { AvatarSync, AVATARS_SETTING_KEY, AVATAR_BUDGET, GRIP_TRIM, DEFAULT_VRM_BONE_MAP, avatarsEnabled, makeSharedVrmLoader, parseVrm, type AvatarSkin, type VrmLike, type VrmLoader } from './render/avatar'
+export {
+  SpeedLines,
+  SPEEDLINES_SETTING_KEY,
+  SPEEDLINE_SCALES,
+  SPEEDLINE_DEFAULT_INDEX,
+  SAMPLES as SPEEDLINE_SAMPLES,
+  strokeGain,
+  taperAt,
+  resampleRing,
+  arcTrim,
+  type StrokeBeats,
+} from './render/speedlines'
 export { SpinSync } from './render/spin'
 export { WheelSync } from './render/wheels'
 export { AimSystem, type CursorState, type HeldInfo } from './render/aim'

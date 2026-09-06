@@ -228,6 +228,26 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       are questions only hands answer — `blend` on each row is the knob.
       Owed after that: post beats for the wave start and clear, whisker rays
       for the death shot, authored dollies when there are cutscenes.
+- [ ] **WATCH THE SPEED LINES MOVE** ([ADR 0115](docs/decisions/0115-a-speed-line-is-a-stamp-not-a-trail.md)).
+      Nobody has. Every judgement in that ADR came from stills in
+      `/studio/anim/` and from numbers read off the live stroke buffer, and
+      the numbers that decide whether the effect works are the ones a still
+      cannot show: the CEL STEP (`rate: 12` — whether the marks read as
+      separate drawings or as a swept ribbon), `ink.steps: 3` (whether the
+      fade reads as a cel or as a dissolve), `ink.erase: 0.75` (whether the
+      retraction reads as the eye catching up or as the mark sliding), and
+      the DUTY CYCLE of the limb family across a stride, which is the whole
+      difference between "the gait draws itself" and "there is always ink on
+      the screen". `content/fx/speedlines.view.ts` is one file of knobs and
+      the row is `Settings → Graphics → Speed lines`; sweep it against a
+      sprint, a jump, a hard drop and an axe swing.
+      Three specific things to look FOR: (1) daylight — the two-value ink
+      exists so the marks read against a noon sky and no still has been taken
+      in one; (2) a crowd — the pawn is the only def wearing them, so if
+      zombies should too, that is one line each and a judgement about whether
+      forty bodies of ink is a picture or a mess; (3) the wake during a long
+      FALL, where the marks are vertical and the camera is usually pitched
+      down at them.
 - [ ] **Aiming REPLACES the shot it aims from** ([ADR 0114](docs/decisions/0114-the-camera-is-a-stack-of-shots-and-the-look-has-one-owner.md)).
       `GameShotBook.pick` tests `aiming` before the state, so raising a weapon
       while flying, hanging or swimming drops that shot's whole framing — the
