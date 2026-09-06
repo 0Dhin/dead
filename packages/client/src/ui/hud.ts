@@ -519,7 +519,7 @@ export class DomHud {
       `bodies   ${s.bodies}\n` +
       `draws    ${s.drawCalls}${s.gpuMs !== null ? ` · gpu ${s.gpuMs.toFixed(2)}ms` : ''}\n` +
       (typeof s.cam.dist === 'number' && typeof s.cam.target === 'number'
-        ? `cam      ${s.cam.dist.toFixed(1)}→${s.cam.target.toFixed(1)}`
+        ? `cam      ${typeof s.cam.shot === 'string' ? `${s.cam.shot} ` : ''}${s.cam.dist.toFixed(1)}→${s.cam.target.toFixed(1)}`
         : 'cam      custom rig') +
       (typeof s.cam.collided === 'number'
         ? ` · clipped ${s.cam.collided.toFixed(2)}${s.cam.clipEnt !== null ? ` by ent ${s.cam.clipEnt}` : ''}`

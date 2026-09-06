@@ -6,6 +6,9 @@ import { mountPose, type PoseStage } from './pose'
 import { GROUPS, Transport } from '../shared/transport'
 import { el } from '../shared/dom'
 import { bool, num, read as readUrl, str, write } from '../shared/url'
+import { AnimFlags, AnimState, DT, qRotate, type V3 } from '@schizo/engine'
+import { CameraBrain, type CameraFrame } from '@schizo/client'
+import { shotBook } from '../../../content/world/camera.view'
 import {
   KEY_HINT,
   bindKeys,
@@ -73,6 +76,29 @@ let needle = str(boot, 'filter', '')
 const view = await bootView()
 const orbit = new Orbit(view.renderer.domElement, view.camera)
 orbit.follow = bool(boot, 'follow', true)
+// WHERE YOU WERE LOOKING FROM is state too: a weapon pose is judged from four
+// specific angles (docs/weapon-hold.md), and `?scenario=…&t=…&yaw=…&pitch=…
+// &dist=…` is a frame precise enough for an ADR. Three decimals is a tenth
+// of a degree and a millimetre.
+orbit.yaw = num(boot, 'yaw', orbit.yaw)
+orbit.pitch = num(boot, 'pitch', orbit.pitch)
+orbit.dist = num(boot, 'dist', orbit.dist)
+orbit.fp = bool(boot, 'fp', false)
+if (!orbit.follow) orbit.target.set(num(boot, 'tx', orbit.target.x), num(boot, 'ty', orbit.target.y), num(boot, 'tz', orbit.target.z))
+const r3 = (x: number): number => Math.round(x * 1000) / 1000
+
+/**
+ * THE GAME'S CAMERA, ON THE BENCH (ADR 0114). The studio's orbit is a tripod;
+ * this swaps in the brain the play camera runs — the same shot book, picking
+ * the same shot off the pawn's real state — so "does the hang shot show the
+ * wall above the hands?" is a scenario and a tick, not a play session. The
+ * drag still steers the look and the wheel still zooms; they feed the brain
+ * as the mouse would. `?cam=handheld` shows the phone's composition on a
+ * desk, which is the only place it gets looked at.
+ */
+let gameCam = bool(boot, 'gamecam', false)
+const gameBrain = new CameraBrain(shotBook)
+const studioFov = view.camera.fov
 
 const bar = timeline((t) => {
   transport.playing = false
@@ -251,6 +277,22 @@ const followBtn = button(
   },
 )
 
+const gameCamBtn = button(
+  'game cam',
+  (on) => {
+    gameCam = on
+    if (!on) {
+      view.camera.fov = studioFov
+      view.camera.updateProjectionMatrix()
+    }
+  },
+  {
+    title: "Frame the pawn with the GAME's camera — the shot book behind the play camera (ADR 0114). Drag steers the look, the wheel zooms",
+    toggle: true,
+    on: gameCam,
+  },
+)
+
 // Avatars are a REBUILD (see `Transport.avatars`), so this reloads rather than
 // toggling a flag — and reloads into the same scenario AND the same tick,
 // because losing your place every time you want to check a pose on the real
@@ -331,7 +373,7 @@ shell({
       label: 'Scene',
       sections: [
         { id: 'playback', title: 'Playback', body: [cluster.node] },
-        { id: 'display', title: 'Display', body: [followBtn.node, avatarsBtn.node] },
+        { id: 'display', title: 'Display', body: [followBtn.node, gameCamBtn.node, avatarsBtn.node] },
         { id: 'facts', title: 'Facts', body: [read.node] },
       ],
     },
@@ -470,14 +512,71 @@ if (at > 0) {
 
 // The live stage on the console, for poking at a pose that looks wrong
 // without adding a print to the sim. `docs/studio.md` documents the shape.
-;(globalThis as unknown as { studio: unknown }).studio = { tool: 'anim', transport, orbit, view, pose: poser }
+;(globalThis as unknown as { studio: unknown }).studio = { tool: 'anim', transport, orbit, view, pose: poser, gameCam: gameBrain, render: (dt: number) => render(dt) }
+
+/**
+ * One frame of the play camera off the stage: the same `CameraFrame` the app
+ * builds, from the same replicated facts (state, flags, velocity, facing,
+ * health), with the studio's orbit standing in for the mouse. The studio's
+ * pitch is the camera's elevation (positive above), the input's is the look
+ * (negative down), hence the sign.
+ */
+const placeGameCamera = (dt: number): boolean => {
+  const stage = transport.stage
+  if (!stage) return false
+  const ent = stage.world.entities.get(stage.pawnId)
+  const rec = ent ? stage.world.bodies.get(ent.partIds.get('body') ?? -1) : undefined
+  if (!ent || !rec) return false
+  const fwd = qRotate(rec.currRot, [0, 0, -1])
+  const facing = Math.hypot(fwd[0], fwd[2]) > 0.05 ? Math.atan2(-fwd[0], -fwd[2]) : orbit.yaw
+  const vel: V3 = [
+    (rec.currPos[0] - rec.prevPos[0]) / DT,
+    (rec.currPos[1] - rec.prevPos[1]) / DT,
+    (rec.currPos[2] - rec.prevPos[2]) / DT,
+  ]
+  const st = ent.state as { health?: number }
+  const f: CameraFrame = {
+    focus: [rec.currPos[0], rec.currPos[1] + FP_EYE_H, rec.currPos[2]],
+    subject: {
+      state: ent.animState,
+      flags: ent.animFlags,
+      driving: false,
+      bodyDouble: false,
+      dead: (st.health ?? 1) <= 0,
+      climbing: ent.animState === AnimState.MANTLE || ent.animState === AnimState.VAULT,
+      vel,
+      facingYaw: facing,
+    },
+    juiceOff: [0, 0, 0],
+    yaw: orbit.yaw,
+    pitch: -orbit.pitch,
+    dt,
+    minDist: 0,
+    aiming: (ent.animFlags & AnimFlags.AIM) !== 0,
+    roll: 0,
+    fovAdd: 0,
+    collide: (o, d, m) => {
+      const hit = stage.world.raycast(o, d, m, stage.pawnId, undefined, { excludeSensors: true })
+      return hit ? hit.distance : null
+    },
+  }
+  gameBrain.zoomTo(orbit.dist)
+  gameBrain.update(view.camera, f)
+  return true
+}
 
 // --- The frame. Sim ticks are fixed 60 Hz; the studio just decides how many
 // of them a wall-clock frame is worth, which is what the speed control is.
 let last = performance.now()
-const frame = (now: number): void => {
-  const dt = Math.min(MAX_DT, (now - last) / 1000)
-  last = now
+/**
+ * One frame, for a stated dt — the rAF loop below is this plus a clock.
+ * Exposed as `studio.render(dt)` because a HIDDEN tab gets no animation
+ * frames at all (Chrome throttles them to zero), and a script reading the
+ * game camera off the bench needs the brain's eases to have settled: a
+ * hundred calls of this is a hundred frames whether the window is on screen
+ * or not.
+ */
+const render = (dt: number): void => {
   transport.advance(dt)
   // Draw ONCE per rendered frame, at the fraction of a tick the wall clock has
   // actually reached. `stepOne` draws at alpha 1 because a golden needs the
@@ -522,7 +621,7 @@ const frame = (now: number): void => {
       orbit.dir.set(0, 0, -1).applyQuaternion(q)
     }
   }
-  orbit.place()
+  if (!(gameCam && !orbit.fp && placeGameCamera(dt))) orbit.place()
   read.draw(fields())
   poser.refresh()
   // The address bar IS the state (../shared/url.ts). Written every frame
@@ -535,11 +634,24 @@ const frame = (now: number): void => {
     speed: transport.speed === 1 ? undefined : transport.speed,
     loop: transport.looping ? undefined : '0',
     follow: orbit.follow ? undefined : '0',
+    yaw: r3(orbit.yaw),
+    pitch: r3(orbit.pitch),
+    dist: r3(orbit.dist),
+    fp: orbit.fp || undefined,
+    tx: orbit.follow ? undefined : r3(orbit.target.x),
+    ty: orbit.follow ? undefined : r3(orbit.target.y),
+    tz: orbit.follow ? undefined : r3(orbit.target.z),
+    gamecam: gameCam || undefined,
     avatars: transport.avatars,
     in: transport.loopIn || undefined,
     out: transport.loopOut || undefined,
   })
   view.render()
+}
+const frame = (now: number): void => {
+  const dt = Math.min(MAX_DT, (now - last) / 1000)
+  last = now
+  render(dt)
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)

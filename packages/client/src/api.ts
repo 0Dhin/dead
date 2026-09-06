@@ -23,13 +23,58 @@ import type { ControlScheme } from './input/stock'
 // Camera
 // ---------------------------------------------------------------------------
 
+/**
+ * What the camera is looking at, as the app knows it this frame — enough for
+ * a shot book (render/shots.ts, ADR 0114) to pick a framing without reaching
+ * into the world itself. Every field is DERIVED from replicated state; the
+ * rig never touches the sim.
+ */
+export interface CameraSubject {
+  /** The local pawn's `AnimState`, or NORMAL with no pawn. */
+  state: number
+  /** …and its `AnimFlags`. */
+  flags: number
+  /** A vehicle hull is possessed (the focus is the hull). */
+  driving: boolean
+  /** The possessed thing is a body double — the crash/death ragdoll — rather
+   *  than a vehicle. */
+  bodyDouble: boolean
+  /** The pawn's health is gone. */
+  dead: boolean
+  /** Mantling or vaulting: the vertical follow lags the climb. */
+  climbing: boolean
+  /** The focused body's velocity (m/s), for lead room and travel shots. */
+  vel: V3
+  /** Yaw the focused body faces (rad, the input's convention). */
+  facingYaw: number
+}
+
+/** What a rig's update returns. `ownsLook` and `handback` exist for the
+ *  shots that take the camera away from the player (ADR 0114). */
+export interface CameraUpdate {
+  /** The view is first-person (the app hides the local pawn's visuals). */
+  firstPerson: boolean
+  /** The camera is computing its own angles this frame; the look
+   *  accumulator is not what is on screen. */
+  ownsLook?: boolean
+  /** Set on the ONE frame a camera-owned shot hands the view back: the
+   *  angles the camera ended on, for the app to write into the look so the
+   *  player comes back facing where the camera was. */
+  handback?: { yaw: number; pitch: number }
+}
+
 /** Everything the app derives for the camera each frame. A custom rig can
  *  consume as much or as little as it wants; the default shoulder camera
  *  uses all of it. */
 export interface CameraFrame {
-  /** Eased focus point: pawn eye (crouch-eased, climb-lagged, juice-offset)
-   *  or the driven vehicle's hull + lift. */
+  /** RAW focus point: the pawn eye (crouch-eased) or the driven vehicle's
+   *  hull + lift. The rig applies the vertical lag, the lead room and the
+   *  juice offset itself, per shot. */
   focus: V3
+  subject: CameraSubject
+  /** The landing dip + shake, in world units, for the rig to add to the
+   *  focus at whatever share the shot admits. */
+  juiceOff: V3
   yaw: number
   pitch: number
   dt: number
@@ -39,15 +84,6 @@ export interface CameraFrame {
   aiming: boolean
   /** Camera roll target (rad) — wall-run tilt; 0 otherwise. */
   roll: number
-  /**
-   * Scale on the over-the-shoulder LATERAL framing: 1 on foot, 0 driving.
-   *
-   * The shoulder shift exists to keep the pawn off the crosshair, so it is
-   * only ever right in a mode that HAS one. Driving has no trigger bound at
-   * all, and the shift reads there as the vehicle sitting off to one side
-   * (ADR 0104). A rig that ignores this is not wrong, just uncomposed.
-   */
-  shoulder: number
   /** FOV addition from movement juice (launch punch, sprint widen). */
   fovAdd: number
   /** Raycast to the first obstruction: distance along dir within maxDist, or
@@ -56,9 +92,10 @@ export interface CameraFrame {
 }
 
 export interface CameraRig {
-  /** Position/orient the camera for this frame. Owns FOV. Returns whether
-   *  the view is first-person (the app hides the local pawn's visuals). */
-  update(camera: THREE.PerspectiveCamera, frame: CameraFrame): { firstPerson: boolean }
+  /** Position/orient the camera for this frame. Owns FOV. Says whether the
+   *  view is first-person (the app hides the local pawn's visuals), and — for
+   *  a rig with camera-owned shots — when it takes and returns the look. */
+  update(camera: THREE.PerspectiveCamera, frame: CameraFrame): CameraUpdate
   /** Wheel zoom (dir +1 out, -1 in); omit if the rig doesn't zoom. */
   zoom?(dir: number): void
   /**

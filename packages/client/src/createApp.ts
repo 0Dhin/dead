@@ -831,7 +831,6 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   const camAttached = new Set<number>() // pawn attachments the camera ray skips (reused per frame)
   // Mantle weight: the camera's vertical follow lags the climb, then
   // catches up — mass instead of elevator. Near-instant outside climbs.
-  let camLagY = Number.NaN
   // Skull-base → eyes. Yaw-only so looking down shows the chest like an
   // FPS, not the neck cavity. 12 cm put a tall VRM behind the lens.
   const AVATAR_FP_FORWARD = 0.08
@@ -1160,12 +1159,21 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // vehicle). Applied to the FOV target and the orbit focus below.
     let juiceOut = { fovAdd: 0, offX: 0, offY: 0, offZ: 0 }
     let vehLatSlip = 0 // hull sideways-slide speed while driving (feeds the drift-lean)
+    // The camera's subject (ADR 0114): the focused body's velocity and facing,
+    // for a shot's lead room and a camera-owned shot's entry angle.
+    const subjVel: V3 = [0, 0, 0]
+    let subjFacing = input.yaw
     if (drivingId === null && pawnEnt) {
       const pb = world.bodies.get(pawnEnt.partIds.get('body') ?? -1)
       if (pb) {
         const jvy = (pb.currPos[1] - pb.prevPos[1]) / DT
         const jvx = (pb.currPos[0] - pb.prevPos[0]) / DT
         const jvz = (pb.currPos[2] - pb.prevPos[2]) / DT
+        subjVel[0] = jvx
+        subjVel[1] = jvy
+        subjVel[2] = jvz
+        const pf = qRotate(pb.currRot, [0, 0, -1])
+        if (Math.hypot(pf[0], pf[2]) > 0.05) subjFacing = Math.atan2(-pf[0], -pf[2])
         const jq = qFromYawPitch(input.yaw, input.pitch)
         juiceOut = juice.update(jvy, Math.hypot(jvx, jvz), dt, qRotate(jq, [1, 0, 0]), qRotate(jq, [0, 1, 0]))
         // Footsteps: speed-based timer, plays from a small pool at the pawn's feet.
@@ -1190,6 +1198,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         const hs = hullSlip([lv.x, lv.y, lv.z], hb.currRot)
         juiceOut = { fovAdd: juice.driveVehicle(hs.speed), offX: 0, offY: 0, offZ: 0 }
         vehLatSlip = hs.lateralSlip
+        subjVel[0] = lv.x
+        subjVel[1] = lv.y
+        subjVel[2] = lv.z
+        const hf = qRotate(hb.currRot, [0, 0, -1])
+        if (Math.hypot(hf[0], hf[2]) > 0.05) subjFacing = Math.atan2(-hf[0], -hf[2])
       }
     }
 
@@ -1462,14 +1475,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     }
     const pawnClimbing =
       drivingId === null && (pawnState === AnimState.MANTLE || pawnState === AnimState.VAULT)
-    camLagY = Number.isNaN(camLagY)
-      ? focus[1]
-      : camLagY + (focus[1] - camLagY) * Math.min(1, dt * (pawnClimbing ? 6.5 : 40))
-    focus[1] = camLagY
-    // Landing dip + shake ride the focus (consistent for camera, aim ray, render).
-    focus[0] += juiceOut.offX
-    focus[1] += juiceOut.offY
-    focus[2] += juiceOut.offZ
+    // The climb's vertical lag and the landing dip + shake used to be applied
+    // HERE, to the focus every rig received. They are the shot's now (ADR
+    // 0114): the rig lags at the shot's rate and admits the shot's share of
+    // the juice, so a hang can be steadier than a sprint and a phone can be
+    // steadier than a desk.
 
     // The camera must IGNORE the pawn's own attachments: the wielded/holstered
     // gun and a beam/carried prop are pinned to the pawn, so a collide hit on
@@ -1501,20 +1511,37 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     }
     const camFrame: CameraFrame = {
       focus,
+      subject: {
+        state: pawnState,
+        flags: pawnFlags,
+        driving: drivingId !== null && !bodyDoubleRide(),
+        bodyDouble: bodyDoubleRide(),
+        dead: pawnEnt !== undefined && (pawnStateOf(pawnEnt).health ?? 1) <= 0,
+        climbing: pawnClimbing,
+        vel: subjVel,
+        facingYaw: subjFacing,
+      },
+      juiceOff: [juiceOut.offX, juiceOut.offY, juiceOut.offZ],
       yaw: input.yaw,
       pitch: input.pitch,
       dt,
       minDist,
       aiming: pawnAiming,
       roll,
-      // Centred while driving: the shoulder shift keeps a pawn off the
-      // crosshair, and a vehicle has neither (ADR 0104).
-      shoulder: drivingId === null ? 1 : 0,
       fovAdd: juiceOut.fovAdd,
       collide,
     }
-    const { firstPerson } = cameraRig.update(view.camera, camFrame)
+    const camOut = cameraRig.update(view.camera, camFrame)
+    const firstPerson = camOut.firstPerson
     fpActive = firstPerson
+    // A camera-owned shot ending hands its angles back through the ONE look
+    // path (ADR 0103, ADR 0114): the player comes back facing where the
+    // camera was, and nothing else learns it happened.
+    if (camOut.handback) {
+      const h = camOut.handback
+      const dy = h.yaw - input.yaw
+      input.addLook(dy - Math.round(dy / (Math.PI * 2)) * Math.PI * 2, h.pitch - input.pitch)
+    }
 
     // Your own pawn only renders when the camera is outside it. Rigged
     // pawns: the rig owns the part visuals (permanently hidden), so first

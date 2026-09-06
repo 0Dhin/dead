@@ -49,6 +49,10 @@ import { row, shell } from '../shared/shell'
  * wrong or the clip is, and only a side-by-side answers it.
  */
 
+/** Three decimals is a tenth of a degree and a millimetre — enough to put
+ *  a camera in an ADR, and short enough to leave the URL readable. */
+const r3 = (x: number): number => Math.round(x * 1000) / 1000
+
 const view = await bootView()
 const orbit = new Orbit(view.renderer.domElement, view.camera)
 // Frame BOTH lanes, which is the only framing this tool has a use for.
@@ -100,6 +104,11 @@ const dollPose = emptyPose()
 
 /** Where the last page load left off — see `../shared/url.ts` for why. */
 const boot = readUrl()
+// …unless the address bar remembers where you were looking FROM (the same
+// three numbers the anim tool keeps — a clip is judged from an angle too).
+orbit.yaw = num(boot, 'yaw', orbit.yaw)
+orbit.pitch = num(boot, 'pitch', orbit.pitch)
+orbit.dist = num(boot, 'dist', orbit.dist)
 
 let current: BankEntry = bank.find((b) => b.shipped) ?? bank[0]!
 let frame = 0
@@ -400,6 +409,9 @@ const tick = (now: number): void => {
     loop: looping ? undefined : '0',
     root: applyRoot,
     rest: showRest,
+    yaw: r3(orbit.yaw),
+    pitch: r3(orbit.pitch),
+    dist: r3(orbit.dist),
   })
   view.render()
   requestAnimationFrame(tick)

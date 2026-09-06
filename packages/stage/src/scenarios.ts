@@ -911,6 +911,46 @@ export const SCENARIOS: Scenario[] = [
     },
   })),
 
+  // --- The one camera-owned shot ------------------------------------------
+  // DEATH (ADR 0114). The pawn stands, and at the thirtieth tick takes a hit
+  // the size of its whole health bar through the same door a bullet uses
+  // (`def.onHit` → `pawnTakeHit`), so the death is the real one: the doll
+  // becomes the corpse, the wound hand clutches, the corpse timer runs. What
+  // the studio's `game cam` shows over it is the book's `death` shot — the
+  // slow circling pull-back from a little above, the bars, the focus on the
+  // body — blending in from wherever the tripod was.
+  //
+  // Knockdown group: the parity sweep excludes it by filter, the way it
+  // excludes the other knockdowns — a corpse makes no claim about the pose
+  // pipeline.
+  {
+    name: 'shot dead',
+    group: 'Knockdown',
+    ticks: 420,
+    tuning: ['doll'],
+    beats: [
+      { t: 30, label: 'the hit' },
+      { t: 80, label: 'the pull-back' },
+    ],
+    input: () => neutralInput(),
+    at: (world, pawnId, t) => {
+      if (t !== 30) return
+      const ent = world.entities.get(pawnId)
+      if (!ent) return
+      const body = world.bodies.get(ent.partIds.get('body') ?? -1)
+      const p = body ? body.currPos : [0, 1, 0]
+      ent.def.onHit?.(ent.ctx, {
+        part: 'body',
+        point: [p[0], p[1] + 0.3, p[2] - 0.3],
+        dir: [0, 0, 1],
+        amount: 1000,
+        impulse: 40,
+        kind: 'bullet',
+        source: -1,
+      })
+    },
+  },
+
   // --- Creatures -----------------------------------------------------------
   // A zombie is just a def, so it stages as a PROP — no stage change was
   // needed for any of this. `props` already spawns anything in the registry,

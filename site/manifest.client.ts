@@ -8,7 +8,9 @@ import type { Views } from '@schizo/client/def'
 import type { HudExtra } from '@schizo/client'
 import type { SimWorld } from '@schizo/engine'
 import type { ModeUi } from '../content/modes/kit.view'
+import { CameraBrain } from '@schizo/client'
 import { ColdLightHud, MenuCameraRig } from '../content/ui/kit.view'
+import { shotBook } from '../content/world/camera.view'
 import { MAX_PLAYERS, MULTIPLAYER } from './config'
 import { views as props_views } from '../content/props'
 import axe_view from '../content/weapons/axe/view'
@@ -56,7 +58,9 @@ export const views: Views = {
 // partner rather than a separate choice — the menu's HOME tab frames the REAL
 // pawn by moving the REAL camera, so the two are wired together below in
 // `main.ts` and neither is useful alone.
-export const camera = new MenuCameraRig()
+// The play camera is the game's shot book behind the kit's brain (ADR 0114);
+// the menu's portrait rig wraps it so the HOME tab keeps framing the pawn.
+export const camera = new MenuCameraRig(new CameraBrain(shotBook))
 export const hud = new ColdLightHud()
 hud.cameraRig = camera
 // The hub's cap, for the Multiplayer tab's readout. It travels this way round

@@ -165,7 +165,10 @@ and default. Three rules the file enforces:
 - **Graphics settings are NOT declared here.** They come from the
   `SettingSpec[]` the world's environment declares (ADR 0016), which is the same
   list the dev panel reads its tier from. Two sources would disagree.
-  Five are declared today: the quality **Graphics** preset, **Resolution**
+  Seven are declared today — the last two, **Camera motion** and **Field of
+  view**, are the camera's own rows from `content/world/camera.view.ts` (ADR
+  0114, [camera.md](camera.md)); the graphics preset stays FIRST because the
+  stats panel names the tier by the first row: the quality **Graphics** preset, **Resolution**
   and **Grass** (both deliberately orthogonal to the preset ladder — see
   `quality.view.ts`), **Bodies** (avatars vs the prim rig), and **Frame
   Rate** (ADR 0043). Bodies is the

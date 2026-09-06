@@ -18,6 +18,7 @@ stopped being read.)
 | [ragdoll.md](ragdoll.md) | The active ragdoll: design + findings | With the doll |
 | [decisions/0007](decisions/0007-bodies-come-in-sizes.md) | Characters come in sizes: the body model, and what scales by which factor | With the body model |
 | [animation.md](animation.md) | The anim lanes and the rig contract | With the rig |
+| [camera.md](camera.md) | **How does the camera decide what you see?** Shots, the shot book, the brain; the one-owner rule for the look; the FOV policy; the handheld profile; authoring a framing on the anim bench | Before touching a framing |
 | [combat-feel.md](combat-feel.md) | AAA gun feel + Euphoria-class hit reactions: what we have, what to build, in what order | Until built, then findings graduate |
 | [weapon-hold.md](weapon-hold.md) | The other 99% of the time: how a gun POSE gets judged, and the studio loop that judges it | Living — findings, and what is still owed |
 | [melee.md](melee.md) | The first up-close weapon: what the bank's one-handed melee set actually measures, why a swing's arc must be sim truth, and the axe in phases. Nothing built | Until built, then findings graduate |

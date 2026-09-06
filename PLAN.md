@@ -205,22 +205,43 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       the horde arrives and that wants eyes (C2). `site/test/layout.test.ts`
       pins the overhang as non-growing meanwhile.
       → `content/world/layout.ts`, the `exclude` on the warehouse
-- [ ] **Anim and clip still forget the camera.** The world tool remembers an
-      arbitrary yaw/pitch/dist/target in its URL because a 150 m map is
-      unusable otherwise, and the model bench remembers a preset. The pattern
-      exists twice now; anim is the copy that would pay for itself, since a
-      weapon pose is judged from four specific angles (weapon-hold.md).
+- [x] **Anim and clip remember the camera** — `yaw` `pitch` `dist` (and a
+      parked target, first person) in both URLs since ADR 0114; the model
+      bench keeps its presets.
 - [ ] **Hold the studio's two guesses in a real hand.** `sweep`'s 260 px
       (how far a drag crosses a field's whole range) and the 500 ms URL
       coalescing window are both measured-correct and unfelt. The Pose tab's
       constant board uses the same sweep; Shift-drag on the timeline is 8 px
       per tick — also unfelt. → [docs/studio.md](docs/studio.md), "what is still owed"
-- [ ] **The studio does not remember the camera.** The URL keeps what you were
-      looking at, not where you were looking from — and a weapon pose is judged
-      from four specific angles (docs/weapon-hold.md). Orbit yaw/pitch/dist in
-      the query string, plus a button for first person, which is console-only
-      (`studio.orbit.fp`) and is the one view that caught the rifle crossing
-      the near plane.
+- [ ] **Play the camera** ([ADR 0114](docs/decisions/0114-the-camera-is-a-stack-of-shots-and-the-look-has-one-owner.md),
+      [docs/camera.md](docs/camera.md)). Every shot was looked at as a still
+      on the anim bench with `game cam` on and none has been felt: the lead
+      room and the pitch curve on foot (`foot` in
+      `content/world/camera.view.ts` — `lead`, `pitchDist`), the hang's low
+      composition and the climb's high one (`hang + mantle` t 140 / 330), the
+      death blend from inside a death (`shot dead` t 30–120, and in the game),
+      and the whole HANDHELD profile on a phone with a notch (the safe-area
+      probe and the composition were exercised in a resized window;
+      `?cam=handheld` on a desk). The TAKEOVERS are measured, not felt: every
+      pair is under 16 cm a frame and starts at rest, but whether flight's
+      1.15 s is the right length, and un-aiming's 0.5 s the right snappiness,
+      are questions only hands answer — `blend` on each row is the knob.
+      Owed after that: post beats for the wave start and clear, whisker rays
+      for the death shot, authored dollies when there are cutscenes.
+- [ ] **Aiming REPLACES the shot it aims from** ([ADR 0114](docs/decisions/0114-the-camera-is-a-stack-of-shots-and-the-look-has-one-owner.md)).
+      `GameShotBook.pick` tests `aiming` before the state, so raising a weapon
+      while flying, hanging or swimming drops that shot's whole framing — the
+      lens, the lead room and the composition — for the on-foot aim. It is
+      right for the case that matters (standing and aiming) and unnoticed
+      today because those states mostly cannot fire. If a jetpack gunfight
+      ever exists, `aim` wants to COMPOSE over the state's shot rather than
+      replace it: an `aimOf(shot)` that narrows the lens and keeps the rest.
+- [ ] **Mounting a vehicle is the last hard cut in the camera.** The focus
+      teleports from the eye to the hull, so the takeover — which is
+      focus-relative — cannot smooth it, and blending across it would drag the
+      camera through the world instead of arriving at the truck. Defensible as
+      a scene change; if it ever wants softening, the honest shape is a shot
+      that owns the look for the length of the mount, not a longer blend.
 
 ## 2.7 — The landscape ([docs/landscape.md](docs/landscape.md), ADR 0094)
 

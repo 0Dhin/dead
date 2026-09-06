@@ -35,6 +35,7 @@ import {
   AMMO_HANDHELD_SCALE,
   HUD_BOW,
   HUD_MARGIN,
+  safeInsets,
   HUD_SIZE,
   menuButtonBox,
   padLayout,
@@ -627,6 +628,9 @@ export class ColdLightHud implements Hud {
       // the difference between crisp micro-caps and mush. Ask the adapter for
       // what it actually supports rather than guessing.
       (r as unknown as { getMaxAnisotropy?: () => number }).getMaxAnisotropy?.() ?? 8,
+      // The notch and the home indicator: every edge-anchored readout lands
+      // inside them (ADR 0114's handheld half).
+      safeInsets(),
     )
   }
 

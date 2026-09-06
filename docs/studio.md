@@ -298,8 +298,8 @@ they decide whether an answer is worth anything:
 
 | Tool | Parameters |
 |---|---|
-| `/studio/anim/` | `scenario` `t` `filter` `speed` `loop` `follow` `avatars` |
-| `/studio/clip/` | `clip` `f` `filter` `speed` `loop` `root` `rest` |
+| `/studio/anim/` | `scenario` `t` `filter` `speed` `loop` `follow` `avatars` `yaw` `pitch` `dist` `fp` `tx` `ty` `tz` (a parked target) `gamecam` (the play camera's brain over the game's shot book — ADR 0114, [camera.md](camera.md)) |
+| `/studio/clip/` | `clip` `f` `filter` `speed` `loop` `root` `rest` `yaw` `pitch` `dist` |
 | `/studio/model/` | `def` `view` `filter` `prims` `collider` `sockets` `cones` `sizes` `skin` |
 | `/studio/world/` | `sel` `filter` `flow` `col` `shells` `seed` `plan` `snap` `pop` `horde` `look` `mood` `tod` `yaw` `pitch` `dist` `tx` `ty` `tz` |
 
@@ -1078,3 +1078,10 @@ the console gesture.
 - **First person is console-only.** `studio.orbit.fp = true` is how you get
   there; it has no button, so the one view that showed the rifle crossing the
   near plane is the one view you have to know a magic word to reach.
+
+`studio.render(dt)` draws ONE frame of the anim tool for a stated dt. It exists
+because a hidden tab gets no animation frames at all — Chrome throttles them to
+zero — and a script reading the game camera (`gamecam=1`) needs the brain's
+eases to settle: `for (let i = 0; i < 180; i++) studio.render(1 / 60)` is three
+seconds of camera whether the window is on screen or not. With
+`studio.transport.playing = true` it also advances the scenario.

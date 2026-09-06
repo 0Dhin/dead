@@ -9,7 +9,7 @@
  * the notice pill and the crosshair through a full canvas rasterise with it.
  */
 
-import { rect, splitTop, type Rect } from '@schizo/ui'
+import { rect, splitTop, type Rect, type SafeInsets } from '@schizo/ui'
 import { SPACE, TYPE } from '../tokens.view'
 import { hudScaleAt, uiScale } from './scale.view'
 
@@ -414,4 +414,47 @@ export const CROSS: Record<string, CrossSpec> = {
   interact: { spread: 11, stroke: 1, arm: 6, prompt: true },
   // Tight and heavy: you already have it. Closing in reads as "held".
   holding: { spread: 5, stroke: 2, arm: 5, prompt: false },
+}
+
+// ── The safe area ──────────────────────────────────────────────────────────
+
+const NO_INSETS: SafeInsets = { left: 0, top: 0, right: 0, bottom: 0 }
+
+/** A CSS length as read back from `getComputedStyle` — "44px", or nothing
+ *  on a browser that has never heard of the property — to a non-negative
+ *  number of pixels. Pure, so the site test can hold it. */
+export function parseInsets(left: string, top: string, right: string, bottom: string): SafeInsets {
+  const px = (v: string): number => {
+    const n = Number.parseFloat(v)
+    return Number.isFinite(n) && n > 0 ? n : 0
+  }
+  return { left: px(left), top: px(top), right: px(right), bottom: px(bottom) }
+}
+
+let probe: HTMLElement | null = null
+
+/**
+ * How far each screen edge is under a notch, a rounded corner or a home
+ * indicator, in CSS px — for the surface to anchor the readouts inside
+ * (`UiSurface.resize`).
+ *
+ * `viewport-fit=cover` (site/index.html) lets the canvas reach under the
+ * notch, which is what a fullscreen game wants and exactly what puts the
+ * health readout behind it. The browser's only answer is the CSS
+ * `env(safe-area-inset-*)` functions, which cannot be read from script
+ * directly — so a hidden element is padded by them once and its computed
+ * padding read back on every resize. Zero everywhere on a desk, and on any
+ * browser without the environment variables.
+ */
+export function safeInsets(): SafeInsets {
+  if (typeof document === 'undefined' || typeof getComputedStyle === 'undefined') return NO_INSETS
+  if (probe === null) {
+    probe = document.createElement('div')
+    probe.style.cssText =
+      'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
+      'padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'
+    document.body.appendChild(probe)
+  }
+  const cs = getComputedStyle(probe)
+  return parseInsets(cs.paddingLeft, cs.paddingTop, cs.paddingRight, cs.paddingBottom)
 }

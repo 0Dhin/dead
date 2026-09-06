@@ -10,6 +10,28 @@ export { createSchizoApp } from './createApp'
 // Swappable-surface defaults + building blocks for custom ones.
 export { DefaultCameraRig } from './render/default-camera'
 export { OrbitCamera, CameraJuice, WALLRUN_CAM_ROLL } from './render/camera'
+// The camera as a stack of shots (ADR 0114): a world writes a `ShotBook` and
+// hands it to the brain; the FOV policy and the angle helpers are exported so
+// a book can state its numbers in the brain's own units.
+export {
+  CameraBrain,
+  stockBook,
+  shot,
+  vfovFor,
+  hfovFor,
+  anglesOf,
+  travelYaw,
+  HFOV_FOOT,
+  HFOV_AIM,
+  VFOV_MIN,
+  VFOV_MAX,
+  REF_ASPECT,
+  type Shot,
+  type ShotBook,
+  type OwnedSpec,
+  type BrainReport,
+  type LookOwner,
+} from './render/shots'
 export { CHASE_MIN, CHASE_RADII, chaseDistance, chaseRecenter } from './render/chase'
 export { DefaultHud } from './ui/default-hud'
 export { DomHud, readSetting, readSettingIndex, writeSetting } from './ui/hud'

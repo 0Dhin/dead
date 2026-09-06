@@ -23,7 +23,7 @@
  */
 
 import * as THREE from 'three'
-import { DefaultCameraRig, type CameraFrame, type CameraRig } from '@schizo/client'
+import { DefaultCameraRig, type CameraFrame, type CameraRig, type CameraUpdate } from '@schizo/client'
 
 /** Metres back from the pawn, and up, for the portrait. Framed for a
  *  head-to-knee read at the canonical body size; `setBodyScale` moves it, or a
@@ -71,7 +71,9 @@ const EASE = 0.28
 export const FRAMINGS = [0, 3.2, 8.5] as const
 
 export class MenuCameraRig implements CameraRig {
-  private readonly inner = new DefaultCameraRig()
+  /** The play camera this wraps — the game's shot book behind the brain
+   *  (ADR 0114), or the kit's stock rig when nothing is handed in. */
+  private readonly inner: CameraRig
   private blend = 0
   private scale = 1
   /** Set by the menu shell: 1 while HOME is showing, 0 otherwise. */
@@ -104,12 +106,13 @@ export class MenuCameraRig implements CameraRig {
    * definition of what the framings ARE: the next press steps to WIDE from
    * here, on every device, exactly as a pad already did.
    */
-  constructor() {
+  constructor(inner: CameraRig = new DefaultCameraRig()) {
+    this.inner = inner
     this.framing = 1
     this.zoomTo(FRAMINGS[1]!)
   }
 
-  update(camera: THREE.PerspectiveCamera, frame: CameraFrame): { firstPerson: boolean } {
+  update(camera: THREE.PerspectiveCamera, frame: CameraFrame): CameraUpdate {
     // The stock rig runs FIRST and unconditionally, even at full blend. It
     // owns FOV, collision easing and its own internal state, and a rig that is
     // only ticked half the time comes back from the menu with stale easing —
@@ -118,6 +121,10 @@ export class MenuCameraRig implements CameraRig {
     const k = 1 - Math.exp(-(1 / EASE) * Math.max(0, frame.dt))
     this.blend += (this.target - this.blend) * k
     if (this.blend < 0.002) return r
+    // Never over a camera-owned shot: the portrait is a menu framing of a
+    // body that can stand for it, and a corpse being pulled back from is
+    // already the shot the moment asked for.
+    if (r.ownsLook) return r
 
     const yaw = frame.yaw + THREE.MathUtils.degToRad(PORTRAIT_YAW)
     const dist = PORTRAIT_DIST * this.scale
@@ -142,7 +149,7 @@ export class MenuCameraRig implements CameraRig {
     camera.quaternion.slerp(new THREE.Quaternion().setFromRotationMatrix(m), this.blend)
     // Never first person while the portrait is up, or the body being inspected
     // is the one thing hidden.
-    return { firstPerson: this.blend < 0.5 ? r.firstPerson : false }
+    return { ...r, firstPerson: this.blend < 0.5 ? r.firstPerson : false }
   }
 
   zoom(dir: number): void {

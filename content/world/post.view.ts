@@ -504,8 +504,12 @@ export interface PostUniforms {
   localContrast: FloatU
   /** Additive grain amplitude, before the darkness gate. */
   grain: FloatU
-  /** Metres to the focal plane — driven by the autofocus probe. */
+  /** Metres to the focal plane — driven by the autofocus probe, or by a
+   *  shot that wants the lens on its subject (content/world/camera.view.ts). */
   dofFocus: FloatU
+  /** Cinema bars: the fraction of the height blacked out top AND bottom.
+   *  0 at rest; a camera-owned shot slides them in (ADR 0114). */
+  letterbox: FloatU
   /** 0 = pinned sharp, 1 = full bokeh. The aim ramp lives here. */
   dofBokeh: FloatU
   /** Post-grade saturation — drops as you are hurt, so the world literally
@@ -557,6 +561,7 @@ export function makePostUniforms(): PostUniforms {
     grain: uniform(GRAIN_REST),
     dofFocus: uniform(DOF_FOCUS_MAX),
     dofBokeh: uniform(0),
+    letterbox: uniform(0),
     saturation: uniform(GRADE_SATURATION),
     mistDensity: uniform(MIST_DENSITY),
     mistHeight: uniform(MIST_HEIGHT),
@@ -582,6 +587,19 @@ export function makePostUniforms(): PostUniforms {
  * Edge falloff, and the periphery losing its colour with it (see VIG_DESAT).
  * Written here rather than imported because three has no vignette node.
  */
+/**
+ * THE BARS. Hard-edged (a soft letterbox reads as a vignette that forgot its
+ * shape), in screen space so they survive FSR1 and the resolution ladder
+ * exactly as the vignette does. `a.step(b)` is 1 where a ≥ b — three's
+ * receiver-first chaining, the reverse of GLSL, checked against
+ * MathNode.js rather than assumed.
+ */
+function letterboxNode(color: Vec4Tsl, u: PostUniforms): Vec4Tsl {
+  const y = screenUV.y
+  const inside = y.step(u.letterbox).mul(u.letterbox.oneMinus().step(y))
+  return vec4(color.rgb.mul(inside), color.a)
+}
+
 function vignetteNode(color: Vec4Tsl, u: PostUniforms): Vec4Tsl {
   const d = screenUV.sub(0.5)
   // ×2 puts 1.0 at the short edge; aspect-correcting x keeps the ring round
@@ -978,6 +996,9 @@ export function applyPost(
   }
 
   if (q.vignette) node = vignetteNode(node, u)
+  // Every tier: a uniform at 0 is two multiplies by one, and the death shot
+  // wants its bars on a phone's LOW as much as on a desk's ULTRA.
+  node = letterboxNode(node, u)
 
   // Grain last, so nothing downstream smooths it back out.
   if (q.grain) node = grainNode(node, u)

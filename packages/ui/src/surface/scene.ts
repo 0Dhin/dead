@@ -90,6 +90,14 @@ const asVec3 = (n: unknown): Vec3Tsl => n as Vec3Tsl
 const ANCHOR_X: Record<string, number> = { left: 0, center: 0.5, right: 1 }
 const ANCHOR_Y: Record<string, number> = { top: 0, center: 0.5, bottom: 1 }
 
+/** CSS px each frame edge is unsafe by — see {@link UiSurface.resize}. */
+export interface SafeInsets {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+}
+
 function anchorFractions(a: Anchor): { fx: number; fy: number } {
   if (a === 'center') return { fx: 0.5, fy: 0.5 }
   const parts = a.split('-')
@@ -164,11 +172,20 @@ export class UiSurface {
     return (2 * DIST * Math.tan((FOV * Math.PI) / 360)) / Math.max(1, this.frameH)
   }
 
-  resize(cssWidth: number, cssHeight: number, dpr: number, maxAnisotropy = 4): void {
+  /**
+   * The SAFE AREA (CSS px): how far each edge of the frame is under a notch,
+   * a rounded corner or a home indicator. Anchored panels land inside it;
+   * the camera frame itself is untouched, so a centred panel stays centred
+   * on the screen and only the edges move in. Zero everywhere on a desk.
+   */
+  private insets: SafeInsets = { left: 0, top: 0, right: 0, bottom: 0 }
+
+  resize(cssWidth: number, cssHeight: number, dpr: number, maxAnisotropy = 4, insets?: SafeInsets): void {
     this.frameW = Math.max(1, cssWidth)
     this.frameH = Math.max(1, cssHeight)
     this.dpr = dpr
     this.anisotropy = maxAnisotropy
+    if (insets) this.insets = insets
     this.camera.aspect = this.frameW / this.frameH
     this.camera.updateProjectionMatrix()
     for (const p of this.panels) this.layoutPanel(p)
@@ -198,8 +215,13 @@ export class UiSurface {
     const [ox, oy] = p.offset
     // The panel's own anchor corner lands on the frame's, plus the offset.
     const magPx = p.scale
-    const leftPx = fx * this.frameW + ox - fx * p.cssW * magPx
-    const topPx = fy * this.frameH + oy - fy * p.cssH * magPx
+    // The anchor's edge is the SAFE edge: an anchored panel's corner lands on
+    // the inset frame's corner, plus the offset the caller wrote.
+    const ins = this.insets
+    const safeW = Math.max(1, this.frameW - ins.left - ins.right)
+    const safeH = Math.max(1, this.frameH - ins.top - ins.bottom)
+    const leftPx = ins.left + fx * safeW + ox - fx * p.cssW * magPx
+    const topPx = ins.top + fy * safeH + oy - fy * p.cssH * magPx
     const centreX = leftPx + (p.cssW * magPx) / 2
     const centreY = topPx + (p.cssH * magPx) / 2
 

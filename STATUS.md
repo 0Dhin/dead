@@ -13,7 +13,40 @@ top deck", which was true when written and false by the time it was read,
 because the car park had been deleted. A status file you have to date-check is
 not a status file. Cut it again the moment it starts reading like a changelog.)*
 
-**2026-09-05, later, branch `dhin`, uncommitted** — **the guns are drawn
+**2026-09-05, evening, branch `dhin`, uncommitted** — **the camera is a stack
+of shots, and the look has one owner**
+([ADR 0114](docs/decisions/0114-the-camera-is-a-stack-of-shots-and-the-look-has-one-owner.md),
+[docs/camera.md](docs/camera.md)). The one orbit with knobs is a `CameraBrain`
+in the composition API's camera slot, running whichever `Shot` the game's
+`ShotBook` (`content/world/camera.view.ts`) picks off the pawn's state and
+blending across the change. A shot states a horizontal field of view (the
+vertical one is a per-aspect POLICY now, clamped 50–95° — a phone in landscape
+no longer gets a 120° fish-eye and 16:9 keeps the old 75°/58° to the degree),
+a distance, a composition, lead room, a pitch curve, a follow rate, its share
+of the juice, a letterbox, a focus rule — and its LOOK OWNER: ten shots are
+the player's (foot, aim, hang, climb, wallrun, fly, swim, drive, tumble) and
+never turn the camera, and one — `death` — is the camera's: a slow circling
+pull-back from a little above, bars, the lens on the body, which hands its
+angles back through the one look path when it ends. A handheld profile
+recomposes every shot out from under the move thumb with the motion at 45 %,
+two settings rows (`Camera motion`, `Field of view`) sit under Graphics, and
+the HUD's readouts land inside the safe area off an `env()` probe. Every change of shot is a
+TAKEOVER: the camera snapshots its pose and slides into the new solve on a
+smoothstep, lens included, over the longest of the incoming shot's `blend`,
+0.6 of the outgoing one's, and the dolly at 6 m/s. That came out of the
+jetpack reading as too intense, and the measurement found a **cut** rather
+than a fast move — the shoulder offset was the one composition number applied
+raw, so entering flight moved the camera **55 cm in a single frame**; it is
+3.2 cm now, out of flight 44 → 5.5, and a sweep of all 90 ordered shot pairs
+found and fixed a second one: leaving the death shot jumped **4.4 m** on the
+frame after the handback, because the snapshot was held against a yaw the
+handback had just renumbered. The whole book is now pinned to 16 cm a frame.
+The anim bench got a `game cam` toggle that runs the real brain over the real
+book, a `shot dead` scenario for the one owned shot, and the orbit in every
+anim and clip URL. **Looked at as stills on the bench; not felt, not on a phone** —
+PLAN lists the looks. Render-only: the CONTENT stamp is unmoved.
+
+**Earlier the same evening, branch `dhin`, committed as `faff095`** — **the guns are drawn
 from blueprints and held from the bank**
 ([ADR 0113](docs/decisions/0113-a-gun-is-drawn-from-its-blueprint-and-held-from-the-bank.md)).
 A new prim kind, `profile` — a 2-D outline extruded to a thickness, render
@@ -43,7 +76,7 @@ the stand-up rides the hips' walk in (`CLIMB_IN`, pinned to `MANTLE_IN`).
 **Looked at as stills** (bench, both hold scenarios, the mid-draw glance and
 the armed walk) and **not played**; PLAN lists the looks. The CONTENT stamp moved to `9d9e7a61576b8acb`.
 
-**Earlier the same day, branch `dhin`, uncommitted** — **a stop is a transition, a
+**Earlier the same day, branch `dhin`, committed as `faff095`** — **a stop is a transition, a
 hang leans in, a ledge has an end, and the climb-up has feet**
 ([ADR 0112](docs/decisions/0112-a-stop-is-a-transition-and-a-ledge-has-an-end.md)).
 Four reports on the character's movement, each measured before it was

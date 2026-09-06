@@ -227,6 +227,7 @@ so it publishes a whole TRANSFORM, never a pair of positions to subtract, or
 a fresh prim bone would get paired with a stale avatar bone and the answer
 would depend on entity iteration order. ADR 0007 has the measurements),
 `camera.ts` (shoulder cam + framing + the drive-vehicle FOV/roll juice),
+- `shots.ts` — the camera as a stack of shots (ADR 0114): `Shot`, `ShotBook`, `CameraBrain`, the FOV policy (`vfovFor`), `anglesOf` for the handback. A player shot never turns the camera; only a camera-owned shot may, and it hands the angles back. The game's book is `content/world/camera.view.ts`.
 `chase.ts` (THE DRIVEN VEHICLE'S CAMERA. `chaseRecenter` eases the LOOK back
 behind the hull once `InputController.lookIdle` passes the delay — a nudge
 through `addLook`, never a rig-private yaw, so the look angle keeps one owner

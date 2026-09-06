@@ -45,12 +45,19 @@ const FRAME_FAR = 8.5
 const FRAME_Y_FAR = 0.6
 /** Aiming converges the orbit to this tight shoulder distance (never past
  *  first person — the pull clamps to the current zoom). */
-const AIM_DIST = 2.1
+export const AIM_DIST = 2.1
 const AIM_EASE = 8 // 1/s
 /** Wall-run camera tilt AWAY from the face (rad ~7°). Roll spins around the
  *  view axis, so the center ray — the aim ray — never moves: still aim-true. */
 export const WALLRUN_CAM_ROLL = 0.12
 const ROLL_EASE = 7 // 1/s — the tilt leans in with the run, eases back out
+/** The pitch (rad) at which a shot's pitch curve is fully applied — a little
+ *  under the input's clamp, so the last few degrees hold rather than keep
+ *  pulling. */
+const PITCH_CURVE_FULL = 1.2
+/** How fast a shot's composition slides in (1/s): under the zoom's own ease,
+ *  so a framing change reads as the camera re-composing, not flinching. */
+const FRAME_EASE = 6
 
 export class OrbitCamera {
   private targetDist = 0
@@ -77,6 +84,44 @@ export class OrbitCamera {
    * the vehicle sitting off to one side at an angle, because it is.
    */
   shoulder = 1
+  /** The eased copy. −1 until the first frame: a camera being placed for
+   *  the first time has nothing to ease FROM, and a vehicle rig whose first
+   *  frame drifted in from the on-foot shoulder would swing the hull across
+   *  the screen on mount. */
+  private sh = -1
+  /**
+   * Where the focus sits at close zoom — the shot's composition (ADR 0114),
+   * set per frame in the same units as `FRAME_X`/`FRAME_Y` and EASED here, so
+   * a shot change slides the subject across the frame rather than cutting it.
+   * The defaults are the on-foot numbers the constants describe.
+   */
+  frameX = FRAME_X
+  frameY = FRAME_Y
+  private fx = FRAME_X
+  private fy = FRAME_Y
+  /**
+   * A shot's distance (m at body scale 1), or null for the player's own zoom.
+   * Never applied to a player in first person: a hang that forced a
+   * first-person player out to third and back would be the camera fighting a
+   * choice they made, and first person loses nothing by staying.
+   */
+  distOverride: number | null = null
+  /**
+   * Multiplies the PLAYER'S OWN zoom (the wheel's distance, the framing
+   * presets) — the handheld profile's "a quarter further back" for the shots
+   * that keep the player's distance. A shot's own `distOverride` is stated
+   * absolutely and does not ride it.
+   */
+  zoomScale = 1
+  /**
+   * The pitch curve: the distance grows by `pitchDown` at full look-down and
+   * shrinks by `pitchUp` at full look-up (fractions), so looking down climbs
+   * the camera over the pawn instead of filling the frame with its back, and
+   * looking up brings it in under the thing being looked at. Aim-true: only
+   * the distance moves, never the angles.
+   */
+  pitchDown = 0
+  pitchUp = 0
 
   /**
    * Body scale of whatever this camera is following (ADR 0007) — 1 for the
@@ -139,8 +184,20 @@ export class OrbitCamera {
     collide: (origin: V3, dir: V3, maxDist: number) => number | null,
     minDist = 0,
   ): boolean {
-    const target = Math.max(this.targetDist, minDist)
+    const own = this.targetDist
+    const shotDist = this.distOverride !== null && own > 0 ? this.distOverride * this.bodyScale : own * this.zoomScale
+    const curve = 1 + this.pitchDown * clamp(-pitch / PITCH_CURVE_FULL, 0, 1) - this.pitchUp * clamp(pitch / PITCH_CURVE_FULL, 0, 1)
+    const target = Math.max(shotDist * curve, minDist)
     this.dist = ease(this.dist, target, dt, ZOOM_SMOOTHING)
+    this.fx = ease(this.fx, this.frameX, dt, FRAME_EASE)
+    this.fy = ease(this.fy, this.frameY, dt, FRAME_EASE)
+    // …and so does the shoulder, which is the same kind of number and was the
+    // only one of the three applied RAW. Measured on the jetpack: entering
+    // flight drops it 1 → 0.4 and the camera jumped 55 cm in ONE frame (33 m/s
+    // — a cut, not a move), because 0.6 of a 0.88 m offset arrived at once.
+    // Before shots, `shoulder` only ever changed on mounting a vehicle, where
+    // the focus jumps to the hull on the same frame and hid it (ADR 0114).
+    this.sh = this.sh < 0 ? this.shoulder : ease(this.sh, this.shoulder, dt, FRAME_EASE)
     if (target === 0 && this.dist < 0.05) this.dist = 0
     this.aimW = ease(this.aimW, this.aiming ? 1 : 0, dt, AIM_EASE)
 
@@ -179,8 +236,8 @@ export class OrbitCamera {
     const halfH = Math.tan((camera.fov * Math.PI) / 360) * dist
     // `shoulder` scales the lateral only — see the field. The vertical keeps
     // its own far-zoom floor, because composition is wanted in every mode.
-    const ox = FRAME_X * over * this.shoulder * halfH * camera.aspect
-    const oy = FRAME_Y * (FRAME_Y_FAR + (1 - FRAME_Y_FAR) * over) * halfH
+    const ox = this.fx * over * this.sh * halfH * camera.aspect
+    const oy = this.fy * (FRAME_Y_FAR + (1 - FRAME_Y_FAR) * over) * halfH
     const right = qRotate(q, [1, 0, 0])
     const up = qRotate(q, [0, 1, 0])
     const back = qRotate(q, [0, 0, 1])

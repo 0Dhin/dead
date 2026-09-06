@@ -25,6 +25,7 @@ import {
   restFor,
   type PostDrive,
 } from './post.view'
+import { shotBook } from './camera.view'
 import {
   QUALITY_NAMES,
   QUALITY_DEFAULT,
@@ -1085,6 +1086,11 @@ export function environment(view: View): Environment {
       },
     },
 
+    // The camera's two rows LAST, and not first where a player queasy from
+    // the motion would look for them: the stats panel names the tier by the
+    // FIRST row (content/ui/hud), and it must keep naming the graphics preset
+    // (content/world/camera.view.ts, ADR 0114).
+    ...shotBook.settings,
   ]
 
   // --- The reaction. Everything below drives UNIFORMS; nothing here ever
@@ -1328,12 +1334,16 @@ export function environment(view: View): Environment {
         hit: f.hitPulse !== null,
         tension: tensionOf(director),
         aiming: f.aiming,
-        focusTarget: focusing ? focusTarget(f) : drive.focus,
+        // A shot that wants the lens on its subject outranks the probe: the
+        // death camera focuses on the body, not on whatever the crosshair
+        // happened to be over (content/world/camera.view.ts, ADR 0114).
+        focusTarget: shotBook.post.focus ?? (focusing ? focusTarget(f) : drive.focus),
       },
       drive,
       rest,
     )
     driveUniforms(post, drive)
+    post.letterbox.value = shotBook.post.letterbox
 
     // HOW FAR AO IS STILL WORTH BELIEVING (ADR 0044), in the only place that
     // can see both terms: the drawing buffer and the camera's own projection.
