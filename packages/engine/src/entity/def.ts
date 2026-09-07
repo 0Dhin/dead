@@ -39,12 +39,39 @@ export type PrimGeom =
    * proxy every drawn part rides anyway.
    */
   | { kind: 'profile'; pts: ReadonlyArray<readonly [number, number]>; axis: 'x' | 'y' | 'z'; depth: number }
+  /**
+   * A CONVEX HULL over `points` (flat xyz, in the part's frame) — ADR 0120.
+   * For a shape a primitive lies about and a body has to STAND on: a cragged
+   * rock, whose one sphere put its top half a metre above the stone. Rapier
+   * computes the hull from the points, deterministically, so the points must
+   * come from the sim domain — the rock's are generated from its seed with
+   * IEEE-exact ops (`content/scenery/rock/shape.ts`), and the view draws the
+   * same points, which is what makes the collider the thing you see. `he` is
+   * the points' bound, cached for the broad-phase helpers.
+   */
+  | { kind: 'convex'; points: Float32Array; he: V3 }
 
 export const box = (w: number, h: number, d: number): PrimGeom => ({
   kind: 'box',
   he: [w / 2, h / 2, d / 2],
 })
 export const sphere = (r: number): PrimGeom => ({ kind: 'sphere', r })
+/** A convex hull over a point cloud (see `PrimGeom`). Three or more points;
+ *  fewer, or a degenerate cloud, collide as their bounding box. */
+export const convex = (points: Float32Array): PrimGeom => {
+  let x = 0
+  let y = 0
+  let z = 0
+  for (let i = 0; i + 2 < points.length; i += 3) {
+    const ax = Math.abs(points[i]!)
+    const ay = Math.abs(points[i + 1]!)
+    const az = Math.abs(points[i + 2]!)
+    if (ax > x) x = ax
+    if (ay > y) y = ay
+    if (az > z) z = az
+  }
+  return { kind: 'convex', points, he: [Math.max(1e-3, x), Math.max(1e-3, y), Math.max(1e-3, z)] }
+}
 /**
  * An extruded outline (see `PrimGeom`). Points are `[u, v]` in the profile
  * plane: for `axis 'x'` (a side view) they are `[z, y]` — muzzle-ward
@@ -179,6 +206,7 @@ export const geomBoundRadius = (g: PrimGeom): number => {
       const he = geomHalfExtents(g)
       return Math.max(he[0], he[1], he[2])
     }
+    case 'convex': return Math.max(g.he[0], g.he[1], g.he[2])
     case 'heightfield': {
       // The far corner of the slab, at whichever height reaches further from the origin.
       const y = Math.max(Math.abs(g.minY), Math.abs(g.maxY))
@@ -218,6 +246,7 @@ export const geomHalfExtents = (g: PrimGeom): V3 => {
       const d = g.depth / 2
       return g.axis === 'x' ? [d, v, u] : g.axis === 'y' ? [u, d, v] : [u, v, d]
     }
+    case 'convex': return [g.he[0], g.he[1], g.he[2]]
     // Not centred on the origin in y (the surface is wherever the heights
     // say), so this is the broad-phase over-estimate the helper promises,
     // never a placement — the flow raster special-cases the kind before

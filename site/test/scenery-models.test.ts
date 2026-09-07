@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import tree from '../../content/scenery/tree/view'
 import { TREE_UNIT, treeRootY, type TreeKind } from '../../content/scenery/tree/entity'
 import rock from '../../content/scenery/rock/view'
-import { rockRootY } from '../../content/scenery/rock/entity'
+import rockDef, { rockRoot, rockSize } from '../../content/scenery/rock/entity'
 
 /**
  * THE GROWN SCENERY (ADR 0094) — what a skin built from a seed promises:
@@ -80,16 +80,51 @@ describe('the grown tree', () => {
 })
 
 describe('the cragged rock', () => {
+  const P = { size: 1, tint: 0.5, seed: 5 }
   it('builds, is seeded, and sits about its size', () => {
-    const r = rock.model.make({ size: 1, tint: 0.5, seed: 5 }) as Scene
+    const r = rock.model.make(P) as Scene
     expect(tris(r.scene)).toBeGreaterThan(60)
-    expect(tris(r.scene)).toBeLessThan(1200)
+    expect(tris(r.scene)).toBeLessThan(1400)
     const box = new THREE.Box3().setFromObject(r.scene)
-    expect(box.min.y + rockRootY(1), 'the stone sits on the ground').toBeCloseTo(0, 2)
-    expect(box.max.y + rockRootY(1)).toBeGreaterThan(0.6)
-    expect(box.max.y + rockRootY(1)).toBeLessThan(2.6)
-    const again = rock.model.make({ size: 1, tint: 0.5, seed: 5 }) as Scene
+    const root = rockRoot(P)
+    expect(box.min.y + root[1], 'the stone sits on the ground').toBeCloseTo(0, 2)
+    expect(box.max.y + root[1]).toBeGreaterThan(0.5)
+    expect(box.max.y + root[1]).toBeLessThan(2.6)
+    const again = rock.model.make(P) as Scene
     const pos = (g: Scene) => (g.scene.children[0] as THREE.Mesh).geometry.getAttribute('position').array
+    expect(pos(again)).toEqual(pos(rock.model.make(P) as Scene))
     expect(pos(again)).toEqual(pos(r))
+  })
+
+  it('is stood on where it is seen: every drawn vertex is a point of a hull the sim builds (ADR 0120)', () => {
+    for (const params of [P, { size: 2.1, tint: 0.1, seed: 9 }, { size: 0.6, tint: 0.9, seed: 3 }]) {
+      const size = rockSize(params)
+      const parts = Object.values(typeof rockDef.parts === 'function' ? rockDef.parts(params) : rockDef.parts)
+      expect(parts.length).toBeGreaterThan(0)
+      // The hull's points, in the entity frame.
+      const hull: number[][] = []
+      for (const part of parts) {
+        expect(part.geometry.kind).toBe('convex')
+        if (part.geometry.kind !== 'convex') continue
+        const pos = part.pos ?? [0, 0, 0]
+        const pts = part.geometry.points
+        for (let i = 0; i < pts.length; i += 3) hull.push([pts[i]! + pos[0], pts[i + 1]! + pos[1], pts[i + 2]! + pos[2]])
+      }
+      // The drawn vertices, in the entity frame: the mesh rides the root part
+      // and is authored to cancel it, so a vertex is its position × size.
+      const mesh = (rock.model.make(params) as Scene).scene.children[0] as THREE.Mesh
+      const arr = mesh.geometry.getAttribute('position').array
+      let worst = 0
+      for (let i = 0; i < arr.length; i += 3) {
+        const x = arr[i]! * size, y = arr[i + 1]! * size, z = arr[i + 2]! * size
+        let best = Infinity
+        for (const h of hull) {
+          const d = Math.hypot(h[0]! - x, h[1]! - y, h[2]! - z)
+          if (d < best) best = d
+        }
+        if (best > worst) worst = best
+      }
+      expect(worst, `size ${size}: a drawn vertex ${worst.toExponential(2)} m from the nearest hull point`).toBeLessThan(1e-4)
+    }
   })
 })

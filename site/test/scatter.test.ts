@@ -3,7 +3,7 @@ import { LocalSequencer, Registry, SimWorld, qIdent, type SpawnSubmitter, type S
 import { FLOW_MAX_GRADE } from '../../packages/engine/src/sim/flow'
 import { SCATTER, scatterPlacements } from '../../content/world/scatter'
 import { TERRAIN } from '../../content/world/terrain'
-import { closedShells, inShell } from '../../content/world/layout'
+import { closedShells, inShell, type Placement } from '../../content/world/layout'
 import { stampWeight, terrainHeightAt } from '../../content/terrain/kit'
 import { bootstrap, defs } from '../manifest.sim'
 
@@ -16,10 +16,17 @@ describe('the scatter', () => {
 
   it('is a wood, not a plantation, and not a forest', () => {
     expect(placed.length).toBeGreaterThan(150)
-    expect(placed.length).toBeLessThan(900)
+    expect(placed.length).toBeLessThan(1200)
     const by = (def: string) => placed.filter((p) => p.def === def).length
     expect(by('tree')).toBeGreaterThan(100)
-    expect(by('rock'), 'stones do not outnumber the trees by much').toBeLessThan(by('tree') * 1.3)
+    // Rocks are two populations since ADR 0120: BOULDERS, which are scenery on
+    // the trees' scale and must not outnumber them by much, and small STONES
+    // from the finer pass, which a field has underfoot by the hundred.
+    const sizeOf = (p: Placement) => (p.params as { size?: number }).size ?? 1
+    const rocks = placed.filter((p) => p.def === 'rock')
+    const boulders = rocks.filter((p) => sizeOf(p) >= 1).length
+    expect(boulders, 'boulders do not outnumber the trees by much').toBeLessThan(by('tree') * 1.8)
+    expect(rocks.length - boulders, 'a field has stones underfoot').toBeGreaterThan(300)
     expect(by('mushroom'), 'the litter has mushrooms').toBeGreaterThan(20)
     const kinds = new Set(placed.filter((p) => p.def === 'tree').map((p) => (p.params as { kind?: string }).kind))
     expect([...kinds].sort()).toEqual(['bush', 'dead', 'pine', 'round'])

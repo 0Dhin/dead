@@ -1,99 +1,80 @@
 import * as THREE from 'three'
 import type { ViewDef } from '@schizo/client/def'
-import { MeshBake, REFLECT_LAYER, bed, linear, noise3, prng, vertexCel } from '../kit.view'
-import { rockRootY, rockSize } from './entity'
+import { MeshBake, REFLECT_LAYER, linear, noise3, prng, vertexCel } from '../kit.view'
+import { rockRoot, rockShapeOf, rockSize } from './entity'
+import { archetypeOf, rockDetail, tintBandOf, type Stone } from './shape'
 
 /**
- * A ROCK, CRAGGED (ADR 0094) — the snake's rock, ported: a low icosahedron
- * displaced radially by a coherent noise so no two are alike, squashed per
- * axis, flattened underneath so it sits, and FLAT-SHADED so every facet
- * takes its own cel band. Colour is a stone palette — tan, grey, slate by
- * the rock's own tint — lit at the tops and dark in the crevices by how far
- * a facet faces up, with a touch of moss on the flattest tops. One to three
- * stones per skin, the small ones grown into the big one's side.
+ * A ROCK, DRAWN (ADR 0094, redrawn under ADR 0120) — the triangles `shape.ts`
+ * grew for the collider, FLAT-shaded facet by facet so each takes its own cel
+ * band, coloured here:
  *
- * Replaces every prim of the `rock` def; the sim keeps one sphere to hit.
+ *   · STONE, not earth. The first palette's tan matched the dirt track and a
+ *     boulder read as a clay loaf. Four bands by tint: sandstone for the rim,
+ *     a pale granite, a grey-blue, a slate.
+ *   · Light by how a facet faces UP, and by whether the crag pushed it IN (a
+ *     hollow is darker than a knob, and a knob catches an edge of light) —
+ *     which is where the banding on a rock comes from.
+ *   · A MOSS CAP on the flattest tops, gated by a noise so it is a cap and not
+ *     a coat; lichen speckles on the sides; a WET FOOT where the scatter says
+ *     the water's level is within a band of the stone (`params.wet`).
+ *
+ * Geometry is cached by archetype — the same key the sim's shape uses — so a
+ * hundred boulders share a few dozen bakes; the wet foot adds a bucket only
+ * for the stones that stand near water.
  */
 
-const TAN = linear(0x9d8c6e)
-const GREY = linear(0x8c8c90)
-const SLATE = linear(0x66707e)
-const MOSS = linear(0x4c6b34)
-/** Crag: how far the noise pushes a vertex (fraction of radius) and how fine
- *  it is; how low the base is cut. */
-const CRAG = 0.34
-const CRAG_FREQ = 1.6
-const BASE = 0.62
+const SANDSTONE = linear(0xa8927a)
+const GRANITE = linear(0x9b9a92)
+const GREYBLUE = linear(0x7d858c)
+const SLATE = linear(0x5c6672)
+const MOSS = linear(0x4f7a36)
+const LICHEN = linear(0xb7b59a)
+const WET_COOL = linear(0x3a4a52)
+const PALETTE = [SANDSTONE, GRANITE, GREYBLUE, SLATE] as const
+/** How much moss the flattest top may take, and how far above the water's
+ *  level a stone still reads as wet (the ground's own `WET_BAND`). */
+const MOSS_MAX = 0.85
+const WET_BAND = 0.9
 
-function stone(bake: MeshBake, rng: () => number, cx: number, cy: number, cz: number, r: number, tint: number): void {
-  const ico = new THREE.IcosahedronGeometry(1, 1)
-  const src = ico.getAttribute('position').array as Float32Array
-  const n = ico.getAttribute('position').count
-  const sx = r * (0.85 + rng() * 0.4)
-  const sy = r * (0.55 + rng() * 0.4)
-  const sz = r * (0.85 + rng() * 0.4)
-  const yaw = rng() * Math.PI * 2
-  const cosY = Math.cos(yaw)
-  const sinY = Math.sin(yaw)
-  const ox = rng() * 64
-  const oy = rng() * 64
-  const oz = rng() * 64
-  const crag = CRAG * (0.6 + rng() * 0.8)
-  const light = 0.9 + rng() * 0.32
-  const base = tint < 0.45 ? TAN : tint < 0.7 ? GREY : SLATE
-  const verts: number[][] = []
-  const cragOf: number[] = []
-  for (let v = 0; v < n; v++) {
-    let x = src[v * 3]!
-    let y = src[v * 3 + 1]!
-    let z = src[v * 3 + 2]!
-    const c = 1 + (noise3(x * CRAG_FREQ + ox, y * CRAG_FREQ + oy, z * CRAG_FREQ + oz) - 0.5) * 2 * crag
-    x *= c; y *= c; z *= c
-    if (y < -BASE) y = -BASE
-    x *= sx; y *= sy; z *= sz
-    verts.push([cx + x * cosY - z * sinY, cy + y, cz + x * sinY + z * cosY])
-    cragOf.push(c)
-  }
-  for (let f = 0; f < n; f += 3) {
-    const a = verts[f]!, b = verts[f + 1]!, c = verts[f + 2]!
+const cache = new Map<string, THREE.BufferGeometry>()
+
+/** Face colours for one stone, at unit size, with the wet foot baked against
+ *  `wet` (the level above the entity's origin, or −∞) at `size`. */
+const shade = (bake: MeshBake, st: Stone, base: readonly number[], mossO: number, lichO: number, wet: number, size: number): void => {
+  const t = st.tris
+  const c = st.crag
+  for (let f = 0; f < t.length; f += 9) {
+    const a = [t[f]!, t[f + 1]!, t[f + 2]!]
+    const b = [t[f + 3]!, t[f + 4]!, t[f + 5]!]
+    const d = [t[f + 6]!, t[f + 7]!, t[f + 8]!]
     const ux = b[0]! - a[0]!, uy = b[1]! - a[1]!, uz = b[2]! - a[2]!
-    const vx = c[0]! - a[0]!, vy = c[1]! - a[1]!, vz = c[2]! - a[2]!
+    const vx = d[0]! - a[0]!, vy = d[1]! - a[1]!, vz = d[2]! - a[2]!
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
     const l = Math.hypot(nx, ny, nz) || 1
     nx /= l; ny /= l; nz /= l
     const up = Math.max(0, ny)
-    // Sunlit tops, dark crevices: the facet's tilt, and how far the crag
-    // pushed it IN (a hollow reads darker than a knob).
-    const hollow = (cragOf[f]! + cragOf[f + 1]! + cragOf[f + 2]!) / 3
-    const lit = (0.5 + 0.7 * Math.pow(up, 0.7)) * light * (0.85 + 0.3 * (hollow - 1 + crag) / (2 * crag))
-    const mossy = up > 0.8 ? 0.3 * (up - 0.8) / 0.2 : 0
-    const col = [0, 1, 2].map((k) => base[k]! * lit * (1 - mossy) + MOSS[k]! * mossy)
-    bake.tri(a, b, c, col, [nx, ny, nz])
+    const cx = (a[0]! + b[0]! + d[0]!) / 3
+    const cy = (a[1]! + b[1]! + d[1]!) / 3
+    const cz = (a[2]! + b[2]! + d[2]!) / 3
+    // Hollow or knob: how far the crag pushed this facet, 0 deep … 1 proud.
+    const k = f / 3
+    const hollow = (c[k]! + c[k + 1]! + c[k + 2]!) / 3
+    const hn = Math.min(1, Math.max(0, (hollow - (1 - st.cragAmp)) / (2 * st.cragAmp)))
+    const lit = (0.55 + 0.6 * Math.pow(up, 0.7)) * st.light * (0.72 + 0.5 * hn) * (hn > 0.8 ? 1 + (hn - 0.8) * 0.6 : 1)
+    let col = [base[0]! * lit, base[1]! * lit, base[2]! * lit]
+    const mossGate = noise3(cx * 1.3 + mossO, cy * 1.3, cz * 1.3 + mossO)
+    const mossy = Math.min(1, Math.max(0, (up - 0.45) / 0.4)) * Math.min(1, Math.max(0, (mossGate - 0.38) / 0.24)) * MOSS_MAX
+    const lichen = (1 - up) * Math.min(1, Math.max(0, (noise3(cx * 5.5 + lichO, cy * 5.5, cz * 5.5 + lichO) - 0.7) / 0.1)) * 0.5
+    const mossLit = 0.8 + 0.4 * up
+    col = col.map((v, i) => v * (1 - mossy) + MOSS[i]! * mossLit * mossy)
+    col = col.map((v, i) => v * (1 - lichen) + LICHEN[i]! * lit * lichen)
+    if (Number.isFinite(wet)) {
+      const wetness = Math.min(1, Math.max(0, (WET_BAND + wet - cy * size) / WET_BAND))
+      col = col.map((v, i) => v * (1 - wetness) + (v * 0.6 * 0.7 + WET_COOL[i]! * 0.3) * wetness)
+    }
+    bake.tri(a, b, d, col, [nx, ny, nz])
   }
-  ico.dispose()
-}
-
-const cache = new Map<string, THREE.BufferGeometry>()
-const ARCHETYPES = 12
-
-function rockGeometry(seed: number, tint: number): THREE.BufferGeometry {
-  const key = `${seed % ARCHETYPES}:${Math.round(tint * 3)}`
-  let g = cache.get(key)
-  if (g) return g
-  const rng = prng(seed * 7919 + 13)
-  const bake = new MeshBake()
-  stone(bake, rng, 0, 0.2, 0, 1, tint)
-  const extra = rng() < 0.65 ? 1 + (rng() < 0.4 ? 1 : 0) : 0
-  for (let k = 0; k < extra; k++) {
-    const a = rng() * Math.PI * 2
-    const d = 0.8 + rng() * 0.4
-    stone(bake, rng, Math.cos(a) * d, 0.05, Math.sin(a) * d, 0.35 + rng() * 0.3, tint)
-  }
-  // Bedded flat: the crag decides where a stone's underside ends up, so the
-  // bake is shifted until its lowest vertex is the stone's foot.
-  g = bed(bake.geometry())
-  cache.set(key, g)
-  return g
 }
 
 export default {
@@ -103,13 +84,30 @@ export default {
       const size = rockSize(params)
       const seed = typeof params.seed === 'number' ? params.seed : 1
       const tint = typeof params.tint === 'number' ? params.tint : 0.5
-      const mesh = new THREE.Mesh(rockGeometry(seed, tint), vertexCel('rock', { rim: 0.06 }))
+      const wet = typeof params.wet === 'number' ? params.wet : -Infinity
+      const shape = rockShapeOf(params)
+      // Dry stones share a bake per archetype; a stone whose foot is inside
+      // the wet band bakes it against its own height and size, in half-metre
+      // buckets — the sharing the scatter's draw test holds on to.
+      const near = wet > -WET_BAND
+      const key = `${archetypeOf(seed)}:${tintBandOf(tint)}:${rockDetail(size)}${near ? `:w${Math.round(wet * 2)}:s${Math.round(size * 2)}` : ''}`
+      let geo = cache.get(key)
+      if (!geo) {
+        const rng = prng(seed * 977 + 5)
+        const bake = new MeshBake()
+        const base = PALETTE[tintBandOf(tint)]!
+        for (const st of shape.stones) shade(bake, st, base, rng() * 64, rng() * 64, near ? wet : -Infinity, size)
+        geo = bake.geometry()
+        cache.set(key, geo)
+      }
+      const mesh = new THREE.Mesh(geo, vertexCel('rock', { rim: 0.06 }))
       mesh.layers.enable(REFLECT_LAYER)
       mesh.castShadow = true
       mesh.receiveShadow = true
       mesh.scale.setScalar(size)
-      // Down into the stone collider's frame — the same rule the tree keeps.
-      mesh.position.y = -rockRootY(size)
+      // Into the root stone's frame — the skin binds to that body.
+      const root = rockRoot(params)
+      mesh.position.set(-root[0], -root[1], -root[2])
       const scene = new THREE.Group()
       scene.add(mesh)
       return { scene }

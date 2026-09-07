@@ -125,7 +125,7 @@ export function inspect(bench: Bench): ModelFacts {
       g.kind === 'box' ? [r(g.he[0]), r(g.he[1]), r(g.he[2])]
       : g.kind === 'sphere' ? [r(g.r)]
       : g.kind === 'heightfield' ? [r(g.sx), r(g.maxY - g.minY), r(g.sz)]
-      : g.kind === 'profile' ? geomHalfExtents(g).map(r)
+      : g.kind === 'profile' || g.kind === 'convex' ? geomHalfExtents(g).map(r)
       : [r(g.r), r(g.hh)]
     const pos = new THREE.Vector3(rec.currPos[0], rec.currPos[1], rec.currPos[2])
     parts.push({ name, kind: g.kind, size, pos: v3(pos), ghosted: rec.ghosted === true })

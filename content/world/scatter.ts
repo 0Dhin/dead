@@ -1,4 +1,4 @@
-import { dHash2 } from '@schizo/engine'
+import { dCos, dHash2, dSin } from '@schizo/engine'
 import { inShell, type Placement, type Shell } from './layout'
 import { landAt, stampWeight, terrainHeightAt, waterLevelAt, type TerrainRecipe } from '../terrain/kit'
 
@@ -44,6 +44,10 @@ export interface ScatterRecipe {
   margin: number
   /** No planting above this height — the rim's bare ground. */
   bareAbove: number
+  /** The STONES pass (ADR 0120): a finer grid at `spacing / 2.2`, and the
+   *  share of its cells that grow a small stone where the ground wants one
+   *  most — bare dirt, a slope, a shore. */
+  stones: number
 }
 
 export const SCATTER: ScatterRecipe = {
@@ -55,6 +59,7 @@ export const SCATTER: ScatterRecipe = {
   slopeMax: 0.42,
   margin: 6,
   bareAbove: 28,
+  stones: 0.12,
 }
 
 /**
@@ -80,17 +85,7 @@ export function scatterPlacements(r: ScatterRecipe, terrain: TerrainRecipe, shel
       // keeps a few for rocks, and the wet lowland keeps less of everything.
       const keepHere = r.keep * (0.25 + 1.75 * land.forest + 0.6 * land.bare) * (1 - 0.6 * land.moist)
       if (h1 > keepHere) continue
-      // Off the plaza: any flatten stamp's weight is nonzero out to its
-      // skirt, and the margin pushes the line out a little further.
-      let paved = false
-      for (const s of terrain.stamps) {
-        if (s.kind !== 'flatten') continue
-        if (stampWeight({ ...s, skirt: s.skirt + r.margin }, x, z) > 0) {
-          paved = true
-          break
-        }
-      }
-      if (paved) continue
+      if (onPaved(terrain, r.margin, x, z)) continue
       if (inShell(shells, x, z)) continue
       const y = terrainHeightAt(terrain, x, z)
       if (y > r.bareAbove) continue
@@ -128,17 +123,81 @@ export function scatterPlacements(r: ScatterRecipe, terrain: TerrainRecipe, shel
           out.push({ def: 'mushroom', pos: [mx, my - 0.02, mz], yaw: h7 * 6.283185307179586, params: { size: 0.7 + h3 * 0.8, kind: mk, seed: ms } })
         }
       } else {
-        // A rock wants a reason: bare ground, a slope, or the one in three
-        // that sits in the open — a meadow salted with stones reads as rubble.
-        if (land.bare < 0.15 && slope < 0.45 && h6 > 0.35) continue
-        out.push({
-          def: 'rock',
-          pos: [x, y - 0.1, z],
-          yaw,
-          params: { size: 0.5 + h5 * 1.4, tint: h7, seed: Math.floor(dHash2(gx, gz, r.seed + 1002) * 1e6) },
-        })
+        // A rock wants a reason: bare ground, a slope, or the four in nine
+        // that sit in the open — a meadow salted with stones reads as rubble.
+        if (land.bare < 0.15 && slope < 0.45 && h6 > 0.55) continue
+        // Boulders where the ground is steep or bare; a family round anything
+        // big enough to have one — satellites carry the parent's tint and
+        // are placed on their own, so each has its own collider.
+        const size = Math.min(3.2, (0.5 + h5 * 1.4) * (1 + 0.8 * slope) * (1 + 0.5 * land.bare))
+        const seed = Math.floor(dHash2(gx, gz, r.seed + 1002) * 1e6)
+        out.push(rock(terrain, x, y, z, yaw, size, h7, seed))
+        if (size >= 1.3) {
+          const n = 1 + Math.floor(h6 * 2.99)
+          for (let k = 0; k < n; k++) {
+            const a = dHash2(gx, gz, r.seed + 2000 + k) * 6.283185307179586
+            const d = size * (1.1 + 0.7 * dHash2(gx, gz, r.seed + 2100 + k))
+            const sx = x + dCos(a) * d
+            const sz = z + dSin(a) * d
+            if (onPaved(terrain, r.margin, sx, sz) || inShell(shells, sx, sz)) continue
+            const sy = terrainHeightAt(terrain, sx, sz)
+            if (sy < waterLevelAt(terrain, sx, sz) + 0.5 || sy > r.bareAbove) continue
+            const ssize = size * (0.22 + 0.3 * dHash2(gx, gz, r.seed + 2200 + k))
+            out.push(rock(terrain, sx, sy, sz, a, ssize, h7, seed + 7 + k))
+          }
+        }
       }
     }
   }
+  // THE STONES: a finer grid, kept where the ground wants a stone — dirt, a
+  // slope, the strip above a shore — and thinned under the stands.
+  const fine = r.spacing / 2.2
+  const cellsF = Math.floor((half * 2) / fine)
+  for (let gz = 0; gz < cellsF; gz++) {
+    for (let gx = 0; gx < cellsF; gx++) {
+      const h1 = dHash2(gx, gz, r.seed + 5000)
+      const h2 = dHash2(gx, gz, r.seed + 5101)
+      const h3 = dHash2(gx, gz, r.seed + 5202)
+      const x = -half + (gx + 0.15 + h2 * 0.7) * fine
+      const z = -half + (gz + 0.15 + h3 * 0.7) * fine
+      const land = landAt(terrain, x, z)
+      const y = terrainHeightAt(terrain, x, z)
+      if (y > r.bareAbove) continue
+      const level = waterLevelAt(terrain, x, z)
+      if (y < level + 0.5) continue
+      const gxr = Math.abs(terrainHeightAt(terrain, x + 1, z) - y)
+      const gzr = Math.abs(terrainHeightAt(terrain, x, z + 1) - y)
+      if (gxr > r.slopeMax || gzr > r.slopeMax) continue
+      const slope = Math.min(1, Math.max(gxr, gzr) / r.slopeMax)
+      const shore = level !== -Infinity && y < level + 2.2 ? 1 : 0
+      const want = r.stones * (0.15 + 1.2 * land.bare + 0.9 * slope + 0.9 * shore) * (1 - 0.5 * land.forest)
+      if (h1 > want) continue
+      if (onPaved(terrain, r.margin, x, z) || inShell(shells, x, z)) continue
+      const h5 = dHash2(gx, gz, r.seed + 5404)
+      const h7 = dHash2(gx, gz, r.seed + 5606)
+      out.push(rock(terrain, x, y, z, h5 * 6.283185307179586, 0.3 + h5 * 0.35, h7, Math.floor(dHash2(gx, gz, r.seed + 5808) * 1e6)))
+    }
+  }
   return out
+}
+
+/** Off the plaza: any flatten stamp's weight is nonzero out to its skirt, and
+ *  the margin pushes the line out a little further. */
+const onPaved = (terrain: TerrainRecipe, margin: number, x: number, z: number): boolean => {
+  for (const s of terrain.stamps) {
+    if (s.kind !== 'flatten') continue
+    if (stampWeight({ ...s, skirt: s.skirt + margin }, x, z) > 0) return true
+  }
+  return false
+}
+
+/** A rock placement, sunk a hand into the ground. `wet` is how far the
+ *  nearest water's level stands above the stone's origin — the view bakes a
+ *  wet foot from it — and is left off where there is no water, because a
+ *  spawn's params may be written to a replay and JSON has no infinity. */
+const rock = (terrain: TerrainRecipe, x: number, y: number, z: number, yaw: number, size: number, tint: number, seed: number): Placement => {
+  const level = waterLevelAt(terrain, x, z)
+  const params: Record<string, unknown> = { size, tint, seed }
+  if (level !== -Infinity) params.wet = level - (y - 0.1)
+  return { def: 'rock', pos: [x, y - 0.1, z], yaw, params }
 }

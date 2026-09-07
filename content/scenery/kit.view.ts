@@ -18,40 +18,10 @@ import { makeCelMaterial } from '@schizo/client/materials'
  */
 export const REFLECT_LAYER = 2
 
-/** mulberry32 — the same generator the dust seeds with. */
-export function prng(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-const hash3 = (ix: number, iy: number, iz: number): number => {
-  let h = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(iz, 1274126177)) >>> 0
-  h = (h ^ (h >>> 13)) >>> 0
-  h = Math.imul(h, 1274126177) >>> 0
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
-}
-const smooth = (t: number): number => t * t * (3 - 2 * t)
-const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
-
-/** Coherent 3D value noise in [0, 1) — the snake's rock crag, verbatim. */
-export function noise3(x: number, y: number, z: number): number {
-  const ix = Math.floor(x)
-  const iy = Math.floor(y)
-  const iz = Math.floor(z)
-  const ux = smooth(x - ix)
-  const uy = smooth(y - iy)
-  const uz = smooth(z - iz)
-  const c00 = lerp(hash3(ix, iy, iz), hash3(ix + 1, iy, iz), ux)
-  const c10 = lerp(hash3(ix, iy + 1, iz), hash3(ix + 1, iy + 1, iz), ux)
-  const c01 = lerp(hash3(ix, iy, iz + 1), hash3(ix + 1, iy, iz + 1), ux)
-  const c11 = lerp(hash3(ix, iy + 1, iz + 1), hash3(ix + 1, iy + 1, iz + 1), ux)
-  return lerp(lerp(c00, c10, uy), lerp(c01, c11, uy), uz)
-}
+/** The seeded PRNG and the coherent noise live in `kit.ts` since ADR 0120 —
+ *  a rock's collider and its skin are grown from the same shape, so the
+ *  generators are sim-domain and the skins read them from here. */
+export { noise3, prng } from './kit'
 
 /** sRGB hex → linear rgb, the space vertex colours are read in. */
 export const linear = (hex: number): [number, number, number] => {

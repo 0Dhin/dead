@@ -3345,6 +3345,11 @@ export class SimWorld {
         const he = geomHalfExtents(g)
         return R.ColliderDesc.cuboid(he[0], he[1], he[2])
       }
+      case 'convex': {
+        // Rapier refuses a degenerate cloud (coplanar, or under four points)
+        // with null; the bound box is then the honest stand-in (ADR 0120).
+        return R.ColliderDesc.convexHull(g.points) ?? R.ColliderDesc.cuboid(g.he[0], g.he[1], g.he[2])
+      }
       case 'heightfield': {
         // A trimesh, because the pinned build's heightfield shape panics —
         // `heightfieldMesh` carries the finding. FIX_INTERNAL_EDGES: without

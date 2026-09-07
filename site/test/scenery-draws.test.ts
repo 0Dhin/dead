@@ -143,14 +143,14 @@ function stances(): { play: THREE.Frustum; shadow: THREE.Frustum }[] {
 }
 
 describe('what the scatter costs a frame', () => {
-  it('is 495 meshes over 537 k triangles, and 9 materials between them', async () => {
+  it('is 1082 meshes over 659 k triangles, and 9 materials between them', async () => {
     const { meshes } = await scatterScene()
-    // 143 trees (bark, plus leaves on all but the four dead ones), 165 rocks,
-    // 48 mushroom clumps. A change here is a change to the drawn scenery: say
-    // so, and re-baseline on purpose. (2026-09-07: one rock fewer — widening
-    // the pools' shores moved a cell's ground under a placement gate.)
-    expect(meshes.length).toBe(495)
-    expect(meshes.reduce((n, m) => n + tris(m), 0)).toBe(537_092)
+    // 143 trees (bark, plus leaves on all but the four dead ones), 752 rocks
+    // (ADR 0120: boulders with their families, and a finer pass of small
+    // stones on dirt, slopes and shores), 48 mushroom clumps. A change here is
+    // a change to the drawn scenery: say so, and re-baseline on purpose.
+    expect(meshes.length).toBe(1082)
+    expect(meshes.reduce((n, m) => n + tris(m), 0)).toBe(658_972)
     // Sharing is not the lever anyone is looking for: bark, five leaf tint
     // buckets, the needle green, stone and mushroom — nine materials over four
     // hundred and ninety-six meshes, and the WebGPU backend keys pipelines by
@@ -158,9 +158,10 @@ describe('what the scatter costs a frame', () => {
     const mats = new Set(meshes.map((m) => (m.material as THREE.Material).uuid))
     expect(mats.size).toBeLessThanOrEqual(12)
     // And the geometry behind them is already the archetypes', not a bake per
-    // placement: twelve per kind.
+    // placement: twelve per kind — per tint band and detail for a rock (ADR
+    // 0120), which is 96 for seven hundred stones.
     const geos = new Set(meshes.map((m) => m.geometry.uuid))
-    expect(geos.size, 'grown once, shared by every placement of that archetype').toBeLessThan(150)
+    expect(geos.size, 'grown once, shared by every placement of that archetype').toBeLessThan(220)
   })
 
   it('culls every placement on its own — which is what the passes actually pay', async () => {

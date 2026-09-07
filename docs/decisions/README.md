@@ -157,6 +157,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0117](0117-resolution-is-a-governor-and-it-only-ever-repairs.md) | Resolution is a governor, and it only ever repairs |
 | [0118](0118-a-corpse-may-not-be-teleported-into-a-free-root.md) | A corpse may not be teleported into a free root |
 | [0119](0119-the-game-opens-on-the-world-and-play-seeds-it.md) | The game opens on the world, and Play seeds it: the title screen, the empty boot, two loaders and one idle-time warm |
+| [0120](0120-a-rock-is-stood-on-where-it-is-seen.md) | A rock is stood on where it is seen: the `convex` hull collider, the shape grown once in the sim domain for both the hull and the skin, stone palettes, families and a stones pass |
 
 ## Ancestors (cited from this codebase)
 

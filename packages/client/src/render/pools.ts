@@ -27,6 +27,12 @@ const geomKey = (g: PrimGeom): string => {
     // twenty draw calls per distinct weapon in the world — the same bill a
     // capsule already pays per size, and cheap against a horde of boxes.
     case 'profile': return `prof:${g.axis}:${g.depth}:${g.pts.map((p) => `${p[0]},${p[1]}`).join(';')}`
+    // A hull is drawn as its BOUND — a box scaled to it. Every hull in the
+    // world wears a skin built from the same points (ADR 0120), so the prim
+    // shows for the frame before the skin binds and never again; a pool per
+    // distinct cloud would be a 512-slot InstancedMesh per rock archetype
+    // for one frame's fallback.
+    case 'convex': return 'box'
     // Never pooled: `add` returns before asking. The terrain is drawn by the
     // world's own view (ADR 0094), the way a GLB skin replaces a prim.
     case 'heightfield': return 'heightfield'
@@ -72,6 +78,7 @@ const makeGeometry = (g: PrimGeom): THREE.BufferGeometry => {
     case 'cone': return new THREE.ConeGeometry(0.5, 1, 24)
     case 'capsule': return new THREE.CapsuleGeometry(g.r, g.hh * 2, 6, 16)
     case 'profile': return makeProfileGeometry(g)
+    case 'convex': return new THREE.BoxGeometry(1, 1, 1)
     case 'heightfield': throw new Error('a heightfield is not a pooled prim')
   }
 }
@@ -123,6 +130,7 @@ const scaleFor = (g: PrimGeom, out: THREE.Vector3): void => {
     case 'cone': out.set(g.r * 2, g.hh * 2, g.r * 2); break
     case 'capsule': out.set(1, 1, 1); break
     case 'profile': out.set(1, 1, 1); break // built at true size, like the capsule
+    case 'convex': out.set(g.he[0] * 2, g.he[1] * 2, g.he[2] * 2); break
     case 'heightfield': out.set(1, 1, 1); break
   }
 }
