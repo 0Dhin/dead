@@ -296,14 +296,25 @@ export const DEFAULT_PAWN_TUNING: PawnTuning = {
   // rest of the way). Swim pace is under a walk and the sprint under a run
   // — water is the slow way round, which is what makes a moat a moat.
   SWIM_DEPTH: 1.15,
-  SWIM_SINK: 0.35,
+  // 0.62 rather than 0.35, from watching it (ADR 0121): the capsule's centre
+  // is 0.875 from its top, so a 0.35 sink stood HALF A METRE of body out of
+  // the water — a swimmer skating on it rather than in it — and the rig's
+  // prone lift put the drawn body 16 cm clear of the surface on top of that.
+  // At 0.62 the head is out treading (the top rides 0.26 over) and a prone
+  // body's midline sits ~0.1 under, so the back breaks the surface and the
+  // crawl's shoulders roll through it, which is what the clips were authored
+  // against. `SWIM_DEPTH` is unchanged: what depth you give the bottom up at
+  // is a separate question from how deep you then float.
+  SWIM_SINK: 0.62,
   SWIM_SPEED: 2.6,
   SWIM_SPRINT_SPEED: 4,
   SWIM_BLEND: 0.07,
   SWIM_LIFT: 6,
   SWIM_RISE_MAX: 2.5,
   SWIM_SETTLE: 0.3,
-  SWIM_HOP: 3.6,
+  // Deeper afloat means more to climb out of, so the hop that gets a hand on
+  // a low bank grew with the sink.
+  SWIM_HOP: 4,
   WADE_SLOW: 0.55,
   WADE_JUMP_CUT: 0.5,
   RELEASE_GRAVITY_MULT: 2.1, // release Space early → shorter hop

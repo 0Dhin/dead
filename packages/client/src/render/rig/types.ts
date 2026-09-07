@@ -163,11 +163,13 @@ export interface ReachState {
   z: number
 }
 
-/** Swimming (ADR 0105, `states/swim.ts`): the eased weight, and how far the
- *  body has laid out from a tread to a crawl. */
+/** Swimming (ADR 0105, `states/swim.ts`): the eased weight, how far the body
+ *  has laid out from a tread to a crawl, and the surface clock the bob and
+ *  the crawl's roll ride (ADR 0121). */
 export interface SwimState {
   blend: number
   prone: number
+  bob: number
 }
 
 /** Flight (ADR 0106): the move's weight, the eased whole-skeleton pitch into
@@ -688,7 +690,7 @@ export function mkRigInst(
     wallrun: { blend: 0, left: false, point: new THREE.Vector3(), normal: new THREE.Vector3(1, 0, 0) },
     vaultT: 0,
     reach: { blend: 0, hit: false, x: 0, y: 0, z: 0 },
-    swim: { blend: 0, prone: 0 },
+    swim: { blend: 0, prone: 0, bob: 0 },
     fly: { blend: 0, pitch: 0, roll: 0 },
     climb: { blend: 0, point: new THREE.Vector3(), normal: new THREE.Vector3(0, 0, 1) },
     curState: ent.animState, prevState: ent.animState, stateT: 99, prevFlags: ent.animFlags, curFlags: ent.animFlags, pathLead: 0, faceX: 0, faceZ: -1, speedPeak: 0,

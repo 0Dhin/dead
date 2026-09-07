@@ -23,7 +23,7 @@ import { cloudShade, crackAt, dryField, grassOnSlope, groundAlbedo, landSample, 
 import { pressAt, type PressField } from './press.view'
 import { GRASS_TIERS, type Quality } from './quality.view'
 import { PLANTS, TAG, type PlantCtx } from './plants.view'
-import { asFloat, asVec2, asVec3 } from './tsl.view'
+import { asFloat, asVec2, asVec3, asVec4 } from './tsl.view'
 import { rippleAt, type RippleField } from './ripple.view'
 
 /**
@@ -267,14 +267,16 @@ export const RINGS: readonly Ring[] = [
     plant: 'lily',
     floats: true,
     drift: true,
-    // The first frame showed four pads: the drift band and a narrow depth
-    // window had left almost no cell for them. Most of a pond's shelf, in
-    // broad drift patches, at a mat's density.
+    // Most of a pool's body, in broad drift patches. The window was twice
+    // narrowed and twice reopened against the frame: a lily grows in up to
+    // about two metres, so what keeps a pond from being paved is the DRIFT,
+    // not the depth — and the first cut's `0.35…0.65` band left four pads in
+    // the whole pond.
     habitat: (g) =>
       g.lilies
-        .mul(smoothstep(0.25, 0.4, g.depth))
-        .mul(float(1).sub(smoothstep(1.3, 1.9, g.depth)))
-        .mul(smoothstep(0.2, 0.5, g.drift)),
+        .mul(smoothstep(0.2, 0.35, g.depth))
+        .mul(float(1).sub(smoothstep(1.5, 2.1, g.depth)))
+        .mul(smoothstep(0.15, 0.45, g.drift)),
     minGrass: 0.5,
     w: 120, spacing: 0.55, density: 0.9, in0: 0, in1: 0, out0: 22, out1: 30, cap: [128, 128],
   },
@@ -485,6 +487,10 @@ const TUFT_WAVES: Array<{ amp: number; kx: number; kz: number }> = [
  *  flank (m). */
 const TUFT_HEIGHT = 0.45
 const TUFT_GAP_DENSITY = 0.55
+/** How hard the wave field's gradient tilts a FLOATING species (ADR 0121).
+ *  The water's own normal uses `RIPPLE_GAIN` 2.2; a pad is a rigid plate on
+ *  the surface rather than the surface, so it takes about half of it. */
+const FLOAT_TILT = 1.1
 const TUFT_SPLAY = 0.16
 /** A blade's own forward arc at the tip (m) and how tip-heavy it is. */
 const CURVE = 0.16
@@ -792,8 +798,10 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     const lat = makeRing(ring, geo, cull, (a) => bladeAt(ring, a).alive)
     const b = bladeAt(ring, lat)
     const { rootXZ, ground, tuft, clump, cover, r1, r2, r4, moist } = b
-    // A floating species rides the wave field: the root bobs by its height.
-    const bob = ring.floats === true && ripple !== null ? asFloat(rippleAt(ripple, rootXZ).r) : float(0)
+    // A floating species rides the wave field: the root bobs by its height and
+    // (below) tilts by its gradient.
+    const rip = ring.floats === true && ripple !== null ? asVec4(rippleAt(ripple, rootXZ)) : null
+    const bob = rip !== null ? asFloat(rip.r) : float(0)
     const root = vec3(rootXZ.x, ground.h.add(bob), rootXZ.y)
     const N = ground.normal
     // No wind, no curve, no splay on a stone or a pad; no press on a stone.
@@ -981,7 +989,15 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     // else across its own width.
     const around = asVec3(widthAxis.mul(partA.x.cos()).add(bladeFwd.mul(partA.x.sin())))
     const tiltDir = asVec3(tag.sub(TAG.tube).abs().lessThan(0.5).select(around, widthAxis.mul(side)))
-    const normal = species.tilt > 0 ? asVec3(mix(N, N.add(tiltDir.mul(TILT_SPREAD)).normalize(), species.tilt)) : N
+    // A FLOATING species takes the WATER's normal, not the bed's: a pad on a
+    // sloping bed lit by that slope reads as a tile stuck to the bottom. Flat,
+    // tilted by the wave field's own gradient where something has passed.
+    const normal =
+      ring.floats === true
+        ? asVec3(vec3(rip !== null ? asFloat(rip.b).mul(-FLOAT_TILT) : float(0), 1, rip !== null ? asFloat(rip.a).mul(-FLOAT_TILT) : float(0)).normalize())
+        : species.tilt > 0
+          ? asVec3(mix(N, N.add(tiltDir.mul(TILT_SPREAD)).normalize(), species.tilt))
+          : N
 
     const mat = makeCelMaterial({ colorNode: col, rimStrength: 0 })
     const m = mat as unknown as { positionNode: unknown; normalNode: unknown; emissiveNode: unknown }

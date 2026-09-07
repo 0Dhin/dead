@@ -45,6 +45,15 @@ buffer seeing `REFLECT_LAYER`: the ground and the trees). Fish shadows cruise
 each pool's shelf under the sheet; leaves drift down the wind on it; dragonflies
 and mayflies gate on the water's own level.
 
+**Two reports against the first cut, both right and both fixed** (docs/water.md
+§7): the lily pads read as a mat on the BED — their stalks did, 1 cm × 1.7 m and
+five hundred to a pond, so the species carries no stem geometry now and the pad
+is a notched, veined dish taking the water's normal; and the swimmer floated ON
+the water — `boneWorldOf` put the prone body 0.16 m clear of it, so `SWIM_SINK`
+went 0.35 → 0.62 and the rig's prone `SWIM_LIFT` 0.42 → 0.53, both measured off
+bones. Treading is shoulders-at-the-line; the crawl's back breaks the surface.
+The rig gained a bob and the crawl's roll.
+
 **Seen after (HIGH, noon, nvidia/ampere):** the pond is a saturated turquoise
 with a visible shelf, its edge a soft gradient with no ribbon; the mere from
 8 m is a blue lake rather than a grey one, though its far half still pales

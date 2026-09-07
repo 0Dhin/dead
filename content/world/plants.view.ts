@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { color, float, mix, smoothstep, vec3 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
-import { asVec3 } from './tsl.view'
+import { asFloat, asVec3 } from './tsl.view'
 
 /**
  * THE PLANTS (ADR 0099) — what grows in the bowl, as geometry and as node
@@ -374,6 +374,31 @@ const tube = (c: PlantCtx, o: { len: number; radius: number; ends: number }) => 
   return asVec3(f.pos.add(f.right.mul(c.angle.cos().mul(r))).add(f.out.mul(c.angle.sin().mul(r))))
 }
 
+/**
+ * PAD (ADR 0121) — a lily pad: a shallow horizontal dish about the stem's top,
+ * with a NOTCH cut to the centre, which is the one feature that tells a lily
+ * pad from a coin. Built on `tube`'s (azimuth, along) grid — `along` is the
+ * radius fraction — with the azimuth SQUEEZED so a wedge of `notch` turns is
+ * missing and the tube's own seam becomes the notch's two edges.
+ *
+ * `size` varies per plant off `r4`: a bed of identical discs reads as tiling.
+ */
+const pad = (c: PlantCtx, o: { r: number; notch: number; cup: number; lift: number }) => {
+  const f = partFrame(c)
+  const t = c.along
+  const ang = c.angle.mul(1 - o.notch)
+  const rad = float(o.r).mul(c.r4.mul(0.55).add(0.72)).mul(t)
+  // Dished: the rim proud, the middle a touch low, which is what catches two
+  // bands of the cel ramp across one pad instead of one flat value.
+  const dish = rad.mul(float(o.cup).mul(t.mul(t).sub(0.3)))
+  return asVec3(
+    f.pos
+      .add(f.up.mul(dish.add(o.lift)))
+      .add(f.right.mul(ang.cos().mul(rad)))
+      .add(f.out.mul(ang.sin().mul(rad))),
+  )
+}
+
 /** How much of its base width a stem keeps at the tip. A blade that tapers to
  *  a POINT reads as a thorn rather than as grass once the density of ADR 0098
  *  puts enough of them in front of a camera to see one. */
@@ -409,6 +434,9 @@ const LILAC = 0xac9fd0
 /** A thistle's brush is deeper than a meadow lilac — at `LILAC` it read as a
  *  white asterisk from above, which is the angle a player mostly sees it. */
 const THISTLE = 0x8b6fae
+/** Radial veins across a lily pad — few and wide, so they read as structure
+ *  rather than as a texture at the two metres a player ever sees a pad from. */
+const LILY_VEINS = 5
 const CRIMSON = 0xbe5a6c
 const AMBER = 0xd8a23c
 const RUST = 0x8f5730
@@ -469,35 +497,64 @@ const blade = (segments: number): Plant => ({
 
 export const PLANTS: Record<string, Plant> = {
   /**
-   * LILY (ADR 0121) — a pad on the still water and, one pad in four, a flower.
-   * The stem is the stalk under the surface, which nobody sees; the big flat
-   * DISC is the pad — 0.4 m, Breath of the Wild's scale, a finger over the
-   * level so the sheet never wins the depth test at a grazing angle; three
-   * small discs standing up are the flower, collapsed to nothing on the pads
-   * that carry none. 20 vertices.
+   * LILY (ADR 0121) — pads on the still water, and a bloom on a few of them.
+   *
+   * A species OF the surface: the field makes its height the water's DEPTH, so
+   * the pad sits at the level whatever the bed does under it, and the wave
+   * field bobs and tilts it (`grass.view.ts`, `Ring.floats`).
+   *
+   * NO STEM GEOMETRY, and that is the point rather than a saving: the stalk of
+   * a real pad is a thread under the water and nobody sees it, while a drawn
+   * one is a 1 cm ribbon standing on the bed — five hundred of them in a pond
+   * read as a green mat ON THE BOTTOM, which is exactly how the first cut was
+   * reported. The pad is a `pad` dish; the bloom is five petals and a boss,
+   * collapsed into the pad's centre on the four pads in five that carry none.
+   * 54 vertices.
    */
   lily: {
     geometry: () => {
-      const m = new PlantMesh().stem(1)
-      m.disc(0, 1, 0)
-      m.disc(0.7, 1, 0.3)
-      m.disc(2.8, 1, 0.3)
-      m.disc(4.9, 1, 0.3)
+      const m = new PlantMesh()
+      m.tube(9, 2, 1)
+      m.ring(5, (a) => m.disc(a, 1, 0.35))
+      m.disc(0, 1, 0.8)
       return m.build()
     },
-    height: [0.5, 1.5], width: 0.01, vigour: 0, tilt: 0.15, glow: false, floats: true,
+    height: [0.5, 1.5], width: 0.01, vigour: 0, tilt: 0, glow: false, floats: true,
     shape: (c) => {
-      const flower = smoothstep(0.72, 0.75, c.r5)
-      const petal = disc(c, { size: 0.045, spread: 0.02, lift: 0.05, tilt: 0.75 })
+      const bloom = smoothstep(0.78, 0.82, c.r5)
       return byTag(c, [
-        [TAG.stem, () => stem(c, 1)],
-        [TAG.disc, () => asVec3(c.param.lessThan(0.15).select(disc(c, { size: 0.2, spread: 0, lift: 0.03, tilt: 0 }), mix(partFrame(c).pos, petal, flower)))],
+        [TAG.tube, () => pad(c, { r: 0.23, notch: 0.17, cup: 0.28, lift: 0.02 })],
+        [
+          TAG.disc,
+          () => {
+            // A petal stands up and out; the boss sits flat in the middle.
+            // `select`, not a ternary — `lessThan` is a NODE and every node is
+            // truthy in JS, so a ternary would silently pick one branch for
+            // every vertex.
+            const petalV = disc(c, { size: 0.05, spread: 0.035, lift: 0.07, tilt: 0.62 })
+            const bossV = disc(c, { size: 0.035, spread: 0, lift: 0.1, tilt: 0 })
+            const open = asVec3(c.param.lessThan(0.5).select(petalV, bossV))
+            // Collapsed into the pad's centre on the pads that carry no bloom.
+            return asVec3(mix(partFrame(c).pos.add(vec3(0, 0.02, 0)), open, bloom))
+          },
+        ],
       ])
     },
     colour: (c) => {
-      // Deep and waxy: at (0.2, 0.4) the pads read as pale flakes under a noon key.
-      const pad = asVec3(mix(vec3(0.11, 0.33, 0.12), vec3(0.22, 0.48, 0.19), c.r4))
-      return asVec3(isTag(c, TAG.disc).and(c.param.greaterThan(0.15)).select(pick4(c.drift, CHALK, ROSE, CREAM, CHALK), pad))
+      // The pad: a deep waxy green varied per plant, one in eight bronzed (a
+      // young pad, or an old one), radial VEINS off the azimuth, and a rim
+      // that catches the light.
+      // DEEP, and deeper than it looks on paper: a pad faces straight up, so
+      // it takes the key's full band off the cel ramp and a mid green comes
+      // out mint. Read against the turquoise at three metres.
+      const green = asVec3(mix(vec3(0.055, 0.17, 0.06), vec3(0.13, 0.31, 0.11), c.r4))
+      const base = asVec3(mix(green, vec3(0.24, 0.15, 0.08), smoothstep(0.86, 0.9, c.r5)))
+      const vein = asFloat(c.angle.mul(LILY_VEINS).fract().sub(0.5).abs().mul(2))
+      const veined = asVec3(base.mul(mix(float(0.66), float(1.1), smoothstep(0.05, 0.34, vein))))
+      const padCol = asVec3(veined.mul(mix(float(1), float(1.16), smoothstep(0.78, 1, c.along))))
+      const petal = asVec3(mix(asVec3(color(CREAM)), asVec3(color(ROSE)), smoothstep(0.4, 0.6, c.r4)))
+      const flowerCol = asVec3(c.param.lessThan(0.5).select(petal, asVec3(color(BUTTER))))
+      return asVec3(isTag(c, TAG.disc).select(flowerCol, padCol))
     },
   },
 

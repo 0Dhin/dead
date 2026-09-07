@@ -157,7 +157,7 @@ Director and the sandbox place no body where the water is over 0.35 m deep.
 | `LIQUID_BUOYANCY` | 1.15 × weight | a floater settles with 87% of its bound sphere under; nothing rockets out |
 | `LIQUID_DRAG` / spin | 2.2 / 3 per s | a plunge stops in half a second, a bob dies out |
 | `FLOW_MAX_WADE` | 1.2 m | chest-deep on the canonical body: shallows open, middle closed |
-| `SWIM_DEPTH` / `SWIM_SINK` | 1.15 / 0.35 m | a hair under the gate; the head clear treading and just clear prone |
+| `SWIM_DEPTH` / `SWIM_SINK` | 1.15 / 0.62 m | a hair under the gate; 0.62 measured off drawn BONES against the waterline (ADR 0121) — at 0.35 half a metre of body stood out of the water |
 | `SWIM_SPEED` / sprint | 2.6 / 4 m/s | under a walk, under a run — water is the slow way round |
 | `WADE_SLOW` / `WADE_JUMP_CUT` | 0.55 / 0.5 | at swim depth, half the walk and half the jump are gone |
 | `ABSORB` | 0.95 /m | 0.35 m keeps 70% of the bed, 2.5 m a tenth |
@@ -165,7 +165,7 @@ Director and the sandbox place no body where the water is over 0.35 m deep.
 | `REFLECT_MAX` / `REFLECT_TINT` | 0.62 / 0.45 | see §3 |
 | `RIPPLE_GAIN` / wave `SPEED` / `DAMP` | 2.2 / 1.4 m/s / 0.988 per step | rings die over ~2 s; the normal's clamp is ±0.35 |
 | `PUSH_PER_MS` / `PLUNGE_PER_MS` | 0.0014 / 0.004 m per step | movement-only sources; see §3 |
-| `SWIM_PITCH_TREAD` / `PRONE` / `SWIM_LIFT` | 0.1 / 1.42 rad / 0.42 m | the measured clips' lean, a hair short of flat |
+| `SWIM_PITCH_TREAD` / `PRONE` / `SWIM_LIFT` | 0.1 / 1.42 rad / 0.53 m | the measured clips' lean, a hair short of flat; the lift is `SWIM_SINK`'s PAIR and was measured with it |
 | `Ring.wades` (cattail) | 0.5 m | a reed bed stands in water |
 | GPU at HIGH, mere and swimmer in frame | 3.3–4.0 ms vs 3.2 turned away | the water costs about half a millisecond |
 | pools | mere r32 w0.24 h−4.2 d3.4 · pond r11 w0.15 h−2 d1.7 · tarn r20 w0.26 h−3.65 d2.3 · shallows r22 w0.3 h−3.5 d1.3 | the mere swims, the shallows ford, the pond is seen from the lot |
@@ -298,3 +298,47 @@ pass's cost on a healthy adapter; whether `PLANAR_MIX` 0.7 reads as a
 reflection or as a second picture; the lily pads' bob and the fish in motion
 (both built, neither watched moving); the pebbles' density against a real
 meadow; `blackout`, `neon` and `ashfall` over the new surface.
+
+### The same day, from the frames: the pads and the swim
+
+**The pads were on the bottom — because their STEMS were.** The lily was built
+on the plant vocabulary's stem-plus-parts shape, and `PlantMesh.stem()` draws
+the stalk: a 1 cm ribbon from the bed to the surface, five hundred of them in a
+pond, which from any angle reads as a green mat ON THE BED. The pads themselves
+were at the surface the whole time. The lily has NO stem geometry now — a real
+pad's stalk is a thread nobody sees — and the pad is a `pad` dish built on
+`tube`'s (azimuth, radius) grid: a notch cut to the centre (the one feature that
+tells a pad from a coin), five radial veins, a rim that lifts, a size that
+varies per plant, one pad in eight bronzed, and a five-petal bloom on one in
+five that collapses into the pad's centre on the rest. It takes the WATER's
+normal rather than the bed's, tilted by the wave field's gradient.
+
+Two other things the frames said about it: a floating species must pay none of
+the sward's base (the slope break, the tuft patches, the clump weight) or a pool
+gets four pads; and what keeps a pond from being paved is the DRIFT, not the
+depth — a lily grows in up to about two metres.
+
+**The swimmer was ON the water rather than in it.** Measured with `boneWorldOf`
+against the waterline in the mere, at the shipped `SWIM_SINK` 0.35: the capsule
+top stood half a metre proud and the rig's prone lift put the drawn body 16 cm
+clear of the surface. `SWIM_SINK` is 0.62 now and `SWIM_LIFT` 0.53, and the pair
+was set from bones rather than arithmetic:
+
+| | treading | prone (crawl) |
+|---|---|---|
+| pelvis | −0.55 | −0.11 |
+| chest | −0.21 | −0.07 |
+| neck | +0.02 | −0.07 |
+| head | +0.09 | −0.06 |
+| foot | −1.37 | +0.01 |
+
+Treading: shoulders at the line, neck and head clear. Prone: the back breaks
+the surface, the hips ride just under, a foot breaks behind. The rig also adds
+what a spring at a fixed depth cannot — a slow BOB, strongest treading, and the
+crawl's ROLL about the swimming axis, because a body that does not roll reads
+as a plank being towed. Neither is in the sim: the sim's height is what the
+camera and the collider ride.
+
+**Not verified:** none of this has been played. The bob and the roll were built
+and never watched in motion; the crawl was read with its prone blend pinned, as
+ADR 0105's own findings had to be.

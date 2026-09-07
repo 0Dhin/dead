@@ -101,3 +101,28 @@ its subject measures nothing (docs/performance.md).
 - Still owed: every number here was judged from stills at one hour each and
   nothing was played (RULES C2/C3); the planar pass's cost is unmeasured on a
   healthy adapter; `blackout`, `neon` and `ashfall` over water are still unlooked-at.
+
+## Postscript, same day — the pads and the swimmer, from the frames
+
+Two reports against the first cut, both right, both fixed here rather than in a
+new ADR because they are this pass's own loose ends.
+
+**"The lily pads are on the bottom."** They were not — their STEMS were. The
+species was built stem-plus-parts like every other plant, so `PlantMesh.stem()`
+drew the stalk: 1 cm by 1.7 m, five hundred to a pond, a green mat on the bed.
+The lily carries no stem geometry now, and the pad is a proper `pad` dish (a
+notch to the centre, radial veins, a lifted rim, per-plant size, a bloom on one
+in five) taking the WATER's normal tilted by the wave field rather than the
+bed's. Two placement lessons came with it: a floating species must pay none of
+the sward's `base` — the slope break and tuft patches are statements about
+GROUND — and the drift, not the depth, is what keeps a pond from being paved.
+
+**"The swimmer should be more in the water."** Also right, and measurable:
+`boneWorldOf` against the waterline put the treading head 0.09 over and the
+PRONE body 0.16 over — a swimmer skating on the surface. `SWIM_SINK` 0.35 → 0.62
+and the rig's `SWIM_LIFT` 0.42 → 0.53, both read off bones (the table is
+[docs/water.md §7](../water.md)); treading now sits shoulders-at-the-line and
+the crawl's back breaks the surface. The two are a PAIR — the sim's float depth
+and the rig's prone lift — and `SWIM_HOP` grew with them, because deeper afloat
+is further to climb out of. The rig also gained the two beats a fixed-depth
+spring cannot have: a bob, strongest treading, and the crawl's roll.

@@ -99,6 +99,14 @@ describe('the species table', () => {
     // cel bands rather than as ten thousand cards (ADR 0094). Only things
     // that are OBJECTS rather than surfaces may tilt off it.
     for (const [id, p] of Object.entries(PLANTS)) {
+      // A FLOATING species is the other exemption, and the opposite one: a pad
+      // takes the WATER's normal rather than the terrain's (ADR 0121, the
+      // `floats` branch in `grass.view.ts`), so `tilt` — which is a fraction
+      // of the ground's — is not consulted for it at all.
+      if (p.floats) {
+        expect(p.tilt, `${id} does not tilt off a normal it never reads`).toBe(0)
+        continue
+      }
       if (id.startsWith('blade')) expect(p.tilt, id).toBe(0)
       else expect(p.tilt, id).toBeGreaterThan(0)
       expect(p.tilt, id).toBeLessThan(1)
