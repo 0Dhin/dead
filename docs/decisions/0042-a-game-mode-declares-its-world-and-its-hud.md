@@ -107,8 +107,14 @@ is then a copy-portable unit nothing may import into.
 
 ### Who chooses, and when
 
-**Once, at boot, and picking reloads.** Settings → Gameplay writes the choice
-and calls `location.assign`. This is [0029](0029-a-match-is-a-durable-object.md)'s
+**Once, at boot.** *(Superseded in part by
+[ADR 0119](0119-the-game-opens-on-the-world-and-play-seeds-it.md): the title
+screen picks the mode and seeds it into a world that has none yet, so the
+first pick costs no reload and the Settings → Gameplay page it describes below
+no longer exists. The reasoning is unchanged and is why the title is where the
+pick moved TO — a live world's population authority still may not be swapped
+under a player standing in it.)* Settings → Gameplay wrote the choice
+and called `location.assign`. This is [0029](0029-a-match-is-a-durable-object.md)'s
 reasoning applied unchanged: which Authority owns the world is decided before
 `createApp` builds anything, and hot-swapping would be *"a second way to enter a
 match — the one that runs rarely and breaks quietly. A reload takes a second and

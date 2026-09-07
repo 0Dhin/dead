@@ -174,6 +174,15 @@ export const TYPE = {
   /** The one numeral big enough to read without looking for it: the magazine
    *  count. */
   hero: 40,
+  /**
+   * The wordmark, and nothing else. It stands alone on an empty frame with
+   * the world behind it (ADR 0119), which is the one place the tracked-caps
+   * ceiling does not apply: `label`'s "never above ~14px" is about a label
+   * reading as technical, and a mark is not asked to read as anything but
+   * itself. Light rather than strong, because at this size a heavy face is a
+   * poster and the boot screen already set the voice at weight 300.
+   */
+  display: 84,
 } as const
 
 /**
@@ -183,12 +192,17 @@ export const TYPE = {
  * The jump to 700 (rather than the 600 an earlier draft had) is deliberate:
  * at 11px, through a render target, 500 and 600 are the same glyph.
  */
-export const WEIGHT = { normal: 400, medium: 500, strong: 700 } as const
+export const WEIGHT = { light: 300, normal: 400, medium: 500, strong: 700 } as const
 
 /** Tracking, in ems. Wide is for SMALL uppercase only. Canvas has no
  *  letter-spacing property worth relying on, so `@schizo/ui`'s text painter
  *  spaces tracked runs per glyph and this is the scale it uses. */
 export const TRACKING = 0.16
+/** The wordmark's tracking — the boot screen's `.38em`, which is the same
+ *  mark drawn in the document before any script has run. One number, or the
+ *  in-scene mark that replaces it on the first frame reads as a different
+ *  word. */
+export const TRACKING_DISPLAY = 0.38
 
 // --- Space. The PRIMARY hierarchy lever ----------------------------------
 //

@@ -112,7 +112,11 @@ export {
   type ResolutionSignals,
 } from './render/governor'
 export type { ActionDef } from './render/rig/actions'
-export { AvatarSync, AVATARS_SETTING_KEY, AVATAR_BUDGET, GRIP_TRIM, DEFAULT_VRM_BONE_MAP, avatarsEnabled, makeSharedVrmLoader, parseVrm, type AvatarSkin, type VrmLike, type VrmLoader } from './render/avatar'
+// `defaultLoader` is the app's OWN template cache — the hero tier, the crowd
+// tier and `createApp` all share it — exported so a site can WARM it (a title
+// screen preloading the skins the game is about to wear, ADR 0119) and be
+// certain it warmed the cache the game reads rather than a second one.
+export { AvatarSync, AVATARS_SETTING_KEY, AVATAR_BUDGET, GRIP_TRIM, DEFAULT_VRM_BONE_MAP, avatarsEnabled, defaultLoader, makeSharedVrmLoader, parseVrm, type AvatarSkin, type SharedVrmLoader, type VrmLike, type VrmLoader } from './render/avatar'
 export {
   SpeedLines,
   SPEEDLINES_SETTING_KEY,

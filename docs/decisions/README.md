@@ -153,6 +153,10 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0113](0113-a-gun-is-drawn-from-its-blueprint-and-held-from-the-bank.md) | A gun is drawn from its blueprint, and held from the bank |
 | [0114](0114-the-camera-is-a-stack-of-shots-and-the-look-has-one-owner.md) | The camera is a stack of shots, and the look has one owner |
 | [0115](0115-a-speed-line-is-a-stamp-not-a-trail.md) | A speed line is a stamp, not a trail |
+| [0116](0116-a-device-picks-its-own-tier-and-a-tier-is-a-pixel-budget.md) | A device picks its own tier, and a tier is a pixel budget |
+| [0117](0117-resolution-is-a-governor-and-it-only-ever-repairs.md) | Resolution is a governor, and it only ever repairs |
+| [0118](0118-a-corpse-may-not-be-teleported-into-a-free-root.md) | A corpse may not be teleported into a free root |
+| [0119](0119-the-game-opens-on-the-world-and-play-seeds-it.md) | The game opens on the world, and Play seeds it: the title screen, the empty boot, two loaders and one idle-time warm |
 
 ## Ancestors (cited from this codebase)
 

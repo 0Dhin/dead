@@ -11,7 +11,7 @@ grouped, not alphabetized, so related ideas sit together.
   `survival` (waves, the shipped game) and `sandbox` (a fixed crowd, no waves)
   today. A mode owns the population layer only — the map is
   `content/world/`'s, and is the same under every mode. Chosen once at boot
-  (`?mode=`, or Settings → Gameplay, which reloads); a match always runs the
+  (`?mode=`, or the title screen's Play list — ADR 0119); a match always runs the
   default.
   ⚠ **Not the same "mode" as** [ADR 0021](decisions/0021-a-mode-owns-its-inputs.md)'s,
   which is an exclusive INPUT context (`gameplay` / `vehicle` / `build` /

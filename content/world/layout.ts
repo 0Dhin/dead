@@ -99,10 +99,18 @@ export interface Placement {
   note?: string
 }
 
-/** m — the platform's deck, from `content/scenery/platform/entity.ts`. Not imported:
- *  P1 forbids reaching into an entity folder, which is exactly why
- *  `site/test/platform.test.ts` exists to pin the two together by raycast. */
-const DECK_TOP = 3.0
+/**
+ * m — the platform's deck, from `content/scenery/platform/entity.ts`. Not
+ * imported: P1 forbids reaching into an entity folder, which is exactly why
+ * `site/test/platform.test.ts` exists to pin the two together by raycast.
+ *
+ * EXPORTED because the site stands the pawn on it (ADR 0119). It used to
+ * spawn a metre above the deck and drop, which is invisible behind a loading
+ * cover and is the first thing you see on a title screen; `site/main.ts`
+ * adds the body's own capsule half to this instead. One definition of where
+ * the deck is, still checked by raycast rather than by agreement.
+ */
+export const DECK_TOP = 3.0
 
 /** m — how far above a surface a stageable weapon is dropped, so it settles
  *  onto the surface rather than starting inside it. */

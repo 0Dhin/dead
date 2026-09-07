@@ -67,13 +67,26 @@ describe('the ownership table', () => {
     expect(book.pick(frame())).toBe(book.pick(frame()))
   })
 
-  it('death is the only shot that owns the look', () => {
+  it('death and the title are the only shots that own the look', () => {
+    // Both are states in which nothing can be aimed — a corpse, and a body
+    // the HUD is feeding neutral frames (ADR 0119). A third owner needs the
+    // same argument, in an ADR.
     const t = buildShots(DESKTOP, 1, 0)
     const owners = Object.values(t).filter((s) => s.look === 'camera').map((s) => s.name)
-    expect(owners).toEqual(['death'])
+    expect(owners.sort()).toEqual(['death', 'title'])
     expect(t.death!.camera).toBeDefined()
     expect(t.death!.letterbox).toBeGreaterThan(0)
     expect(t.death!.focus).toBe('subject')
+  })
+
+  it('the title outranks every state while the site says it is up, and lets go when it is not', () => {
+    const b = new GameShotBook(DESKTOP, 0, 1)
+    b.title = true
+    expect(b.pick(frame()).name).toBe('title')
+    expect(b.pick(frame()).look).toBe('camera')
+    expect(b.pick(frame({ state: AnimState.RAGDOLL, dead: true })).name).toBe('title')
+    b.title = false
+    expect(b.pick(frame()).name).toBe('foot')
   })
 })
 
@@ -145,7 +158,7 @@ describe('no change of shot lurches', () => {
    * So the claim is measured over EVERY ordered pair of shots, on both
    * profiles, rather than over the one transition that was complained about.
    */
-  const STATES: [string, Partial<CameraSubject>, boolean][] = [
+  const STATES: [string, Partial<CameraSubject>, boolean, boolean?][] = [
     ['foot', {}, false],
     ['aim', {}, true],
     ['hang', { state: AnimState.HANG }, false],
@@ -156,6 +169,10 @@ describe('no change of shot lurches', () => {
     ['drive', { driving: true }, false],
     ['tumble', { state: AnimState.RAGDOLL }, false],
     ['death', { state: AnimState.RAGDOLL, dead: true }, false],
+    // The fourth field is the book's own flag (ADR 0119): the title is not a
+    // subject state, it is the site saying so. Leaving it is the swoop into
+    // play, and that swoop is held to the same limit as every other change.
+    ['title', {}, false, true],
   ]
   /** cm the camera may move in one 60 Hz frame. `MAX_DOLLY` (6 m/s) through a
    *  smoothstep's 1.5× peak is 15 cm; the margin is for the aim pull and the
@@ -168,11 +185,21 @@ describe('no change of shot lurches', () => {
   for (const profile of [DESKTOP, HANDHELD]) {
     it(`slides, on ${profile.name}, out of every shot and into every other`, () => {
       const worst: { pair: string; step: number; accel: number } = { pair: '', step: 0, accel: 0 }
-      for (const [an, a, aAim] of STATES) {
-        for (const [bn, b, bAim] of STATES) {
+      for (const [an, a, aAim, aTitle] of STATES) {
+        for (const [bn, b, bAim, bTitle] of STATES) {
           if (an === bn) continue
-          const brain = new CameraBrain(new GameShotBook(profile, 0, 1))
+          // The title is only ever LEFT, and left for a shot the standing
+          // body names: it precedes everything (nothing enters it), and it
+          // outranks death in `pick`, so the frame it lets go the subject is
+          // the body that stood through it — not a corpse. Those two pairs
+          // are not transitions the book can make, and the one it cannot is
+          // the one that would fail this: two camera-owned solvers handing
+          // over at four metres' distance.
+          if (bTitle || (aTitle && bn === 'death')) continue
+          const book = new GameShotBook(profile, 0, 1)
+          const brain = new CameraBrain(book)
           brain.zoomTo(3.2)
+          book.title = aTitle === true
           const cam = new THREE.PerspectiveCamera(75, 16 / 9, 0.05, 2000)
           // The look, owned the way the app owns it: a handback is written
           // into the accumulator AFTER the rig returns, never before.
@@ -189,6 +216,8 @@ describe('no change of shot lurches', () => {
           }
           let prev = cam.position.clone()
           let last = 0
+          // Never `bTitle` — every pair INTO the title was skipped above.
+          book.title = false
           for (let i = 0; i < 300; i++) {
             const u = brain.update(cam, at(b, bAim))
             if (u.handback) yaw = u.handback.yaw

@@ -858,10 +858,20 @@ export const parseVrm = async (src: string): Promise<VrmTemplate> => {
  *  `SkeletonUtils.clone` shares geometry and materials, so pipelines compile
  *  once, while each clone gets its own `VRMHumanoid` proxy rig and its own
  *  rebuilt spring-bone joints, so every pawn poses and sways independently. */
-export const makeSharedVrmLoader = (parse: (src: string) => Promise<VrmTemplate> = parseVrm): VrmLoader => {
+/** A shared loader, plus the one thing a caller may do to it besides load:
+ *  fill its template cache ahead of time (ADR 0119 — the title screen warms
+ *  the skins the game is about to wear, while the player reads). */
+export interface SharedVrmLoader extends VrmLoader {
+  /** Fetch and parse `src` into the cache and stop there — no clone, no
+   *  scene. Resolves when a later `load` would be a clone rather than a
+   *  fetch; rejects as the fetch would, and leaves the cache clean. */
+  warm(src: string): Promise<void>
+}
+
+export const makeSharedVrmLoader = (parse: (src: string) => Promise<VrmTemplate> = parseVrm): SharedVrmLoader => {
   const templates = new Map<string, Promise<VrmTemplate>>()
 
-  return async (src) => {
+  const templateOf = (src: string): Promise<VrmTemplate> => {
     let tpl = templates.get(src)
     if (!tpl) {
       tpl = parse(src)
@@ -872,7 +882,11 @@ export const makeSharedVrmLoader = (parse: (src: string) => Promise<VrmTemplate>
       tpl.catch(() => templates.delete(src))
       templates.set(src, tpl)
     }
-    const { vrm: template, mod, SkeletonUtils } = await tpl
+    return tpl
+  }
+
+  const load: VrmLoader = async (src) => {
+    const { vrm: template, mod, SkeletonUtils } = await templateOf(src)
     stripEraseMeshes(template.scene)
     const scene = SkeletonUtils.clone(template.scene)
     // Node correspondence by zip traversal: clone preserves structure and
@@ -946,11 +960,17 @@ export const makeSharedVrmLoader = (parse: (src: string) => Promise<VrmTemplate>
       },
     }
   }
+  return Object.assign(load, {
+    warm: async (src: string): Promise<void> => {
+      await templateOf(src)
+    },
+  })
 }
 
 /** The module's shared template cache — exported so the crowd tier (ADR
- *  0046) parses each src once for BOTH tiers instead of twice. */
-export const defaultLoader: VrmLoader = makeSharedVrmLoader()
+ *  0046) parses each src once for BOTH tiers instead of twice, and so a site
+ *  can warm it (ADR 0119). */
+export const defaultLoader: SharedVrmLoader = makeSharedVrmLoader()
 
 /** Module scratch for `poseTargets` — one set, reused per bone per body per
  *  frame (the hot-loop allocation rule). Safe as module state: a frame is

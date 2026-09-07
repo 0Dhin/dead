@@ -100,6 +100,24 @@ const lockLandscape = (): void => {
   }
 }
 
+/**
+ * Fullscreen + landscape RIGHT NOW, from inside a gesture the caller is
+ * already handling — the title screen's Play (ADR 0119).
+ *
+ * The armed listeners below are a net for "the player touched something,
+ * anything"; this is the one moment worth asking at directly. It matters
+ * because the title is READ: a player can sit on it for longer than
+ * `RELOCK_ARM_MS`, and the arm would have retired by the time they start.
+ * A no-op off a handheld, so the caller never asks whether to call it.
+ *
+ * Must be called SYNCHRONOUSLY inside the gesture — an `await` before it and
+ * the browser has already discarded the activation.
+ */
+export const enterDisplayNow = (): void => {
+  if (!isHandheld()) return
+  void requestFullscreenNow()
+}
+
 let armed = false
 
 /** Take the first touch that arrives, and keep taking them until a real

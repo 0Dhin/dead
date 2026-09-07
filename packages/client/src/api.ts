@@ -531,6 +531,37 @@ export interface SchizoApp {
   clientId: number
   /** Live input frame source (yaw/pitch/buttons) — read-only use. */
   input: { yaw: number; pitch: number; locked: boolean; sample(): InputFrame }
+  /**
+   * Seed MORE of the curated scene into a running SOLO world — the same
+   * submitter `bootstrap` was handed, at the next tick boundary (ADR 0119).
+   *
+   * Exists for exactly one caller: a title screen that boots the ground and
+   * lets the player pick who stands on it. Every spawn goes through the
+   * sequencer the way the bootstrap's did, with the same neutral owner, so a
+   * population seeded here is indistinguishable from one seeded at tick 0 —
+   * the replay records it as ops at a later tick and nothing downstream can
+   * tell. In a MATCH the hub owns the world and this returns false without
+   * doing anything: a site that wants a hub to seed late needs a wire lane,
+   * not a local shortcut that silently forks the two worlds.
+   */
+  seed(fn: (s: SpawnSubmitter) => void): boolean
+  /**
+   * Is this entity wearing its skinned avatar RIGHT NOW, rather than the prim
+   * rig underneath it?
+   *
+   * A read of derived render state, for a site that must not uncover the
+   * screen too early (ADR 0119): an avatar binds asynchronously — fetch,
+   * parse, clone — so the first frames of any session draw the prim body and
+   * the skin arrives a beat later. Behind a loading cover that is invisible;
+   * in front of one it is the character changing shape while the player
+   * watches, which is what a title screen is least able to afford.
+   *
+   * False for an entity with no avatar declared, one the budget has not
+   * admitted, and one the player has switched skins off for — so a caller
+   * that waits on it must have its own way out (a timeout, or asking
+   * `avatarsEnabled()` first). It answers what IS, never what is coming.
+   */
+  wearing(id: number): boolean
   /** The render scene — add/remove environment or bespoke visuals post-hoc.
    *  (The `environment` hook is the pre-first-frame path; this is the same
    *  scene for later mutation.) The renderer/camera aren't on the composition

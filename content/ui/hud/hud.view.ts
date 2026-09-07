@@ -84,6 +84,8 @@ import { emptyTab, homeTab, settingsTab, type HomeFacts, type TabModel } from '.
 import { multiplayerTab } from '../menu/multiplayer.view'
 import { accountTab, type AccountHandle } from '../menu/account.view'
 import type { MenuCameraRig } from '../menu/character.view'
+import { TitleScreen, type TitleOpts } from '../title/title.view'
+import { smooth } from '../title/layout.view'
 
 /** Everything the menu's tabs read, so {@link menuTabs} can be built and
  *  asserted without a GPU, a surface or an input map. */
@@ -135,6 +137,14 @@ export function menuTabs(src: MenuTabSources): TabModel[] {
 const PAD_IDLE_S = 10
 
 /**
+ * Seconds the readouts take to arrive after the title has gone (ADR 0119).
+ * Longer than the title's own fade and shorter than the camera's swoop, so
+ * the screen is briefly nothing but the world moving — the instruments come
+ * up as the shoulder camera settles.
+ */
+const ENTER_FADE_S = 0.8
+
+/**
  * The combat readouts take {@link hudScaleAt} — the damped share of the screen
  * scale — rather than the full `uiScale` the menu takes. The reasoning, and
  * why the damp only applies to magnification, lives beside the policy in
@@ -170,6 +180,14 @@ export class ColdLightHud implements Hud {
   private dealt = new DealtMarker()
   private menu: MenuShell | null = null
   private specs: readonly SettingSpec[] = []
+  /**
+   * The title screen (ADR 0119), while it is up. Built in `controls()` from
+   * `titleOpts` if the site set them; dropped the frame after it leaves.
+   */
+  private title: TitleScreen | null = null
+  /** Seconds since the title left — the readouts' fade-in clock. Negative
+   *  is "not entering". */
+  private enterT = -1
 
   private crosshair: Panel | null = null
   private vitals: Panel | null = null
@@ -270,6 +288,14 @@ export class ColdLightHud implements Hud {
    */
   account: AccountHandle | null = null
 
+  /**
+   * Open on the title screen (ADR 0119) rather than straight into play. Set
+   * by the site BEFORE boot, like `bootNotice`: the screen needs the surface,
+   * which does not exist until `controls()`. Null is the old boot — a
+   * `?mode=` link, a match, the probe.
+   */
+  titleOpts: TitleOpts | null = null
+
   mount(): void {
     // Nothing. There is no DOM in this HUD, and that is the point — the panels
     // live in the UI surface, which the post chain composites.
@@ -295,10 +321,27 @@ export class ColdLightHud implements Hud {
 
     this.devOpen = settings.showStats()
     this.build()
+    const canvas = c.view.renderer.domElement
+    if (this.titleOpts) {
+      this.title = new TitleScreen(
+        {
+          surface: s,
+          account: () => this.account,
+          tier: () => this.graphicsTier(),
+          openMenu: (tab) => this.menu?.openOn(tab),
+          // From inside the click that pressed Play. The same call the input
+          // layer makes on a click that reaches the canvas; here the click
+          // did not, because the title consumed it.
+          lockPointer: () => {
+            void (canvas.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => {})
+          },
+        },
+        this.titleOpts,
+      )
+    }
     this.resize()
     window.addEventListener('resize', () => this.resize())
 
-    const canvas = c.view.renderer.domElement
     // Hover, so the one clickable thing on screen responds to being pointed at.
     // Only while UNLOCKED: under pointer lock there is no cursor to hover with,
     // and raycasting every mousemove during play would be pure waste.
@@ -323,6 +366,7 @@ export class ColdLightHud implements Hud {
       // thing on screen that reacted to being pointed at, and every row, tab
       // and category was a blind click.
       this.menu?.hover(e.clientX, e.clientY, domRect)
+      if (this.titleUp() && !this.menu?.open) this.title?.hover(e.clientX, e.clientY, domRect)
     })
 
     // Dragging a scrollbar thumb needs the press and the release, which a
@@ -344,6 +388,15 @@ export class ColdLightHud implements Hud {
     // shuts the screen the player just opened.
     c.input.onPointer = (x, y) => {
       if (c.input.locked) return false
+      // The title is MODAL (ADR 0119): every click is its, or the shell's
+      // over it, and none may fall through to the canvas — that click would
+      // take the pointer lock and start looking around a screen being read.
+      if (this.titleUp()) {
+        const r = canvas.getBoundingClientRect()
+        if (this.menu?.open) this.menu.pointer(x, y, r)
+        else this.title?.pointer(x, y, r)
+        return true
+      }
       if (this.buttonAt(x, y)) {
         this.menu?.toggle()
         return true
@@ -369,6 +422,10 @@ export class ColdLightHud implements Hud {
       // underneath it.
       if (this.buttonAt(x, y)) return true
       const m = this.menu
+      // Modal on the title too: a thumb beside the list must not turn the
+      // camera under a screen the player is reading. The tap itself arrives
+      // through `onPointer` above.
+      if (this.titleUp() && !m?.open) return true
       if (!m?.open) return false
       m.touchPress(x, y, canvas.getBoundingClientRect())
       // MODAL. Every finger belongs to the menu while it is up, including one
@@ -402,6 +459,12 @@ export class ColdLightHud implements Hud {
       return spec.options[i] ?? ''
     }
     return ''
+  }
+
+  /** The title screen is up — the frame belongs to it, or to the shell it
+   *  opened. */
+  private titleUp(): boolean {
+    return this.title !== null && this.title.active
   }
 
   /** Is this client point over the menu button? */
@@ -645,6 +708,9 @@ export class ColdLightHud implements Hud {
    *  Only an open menu wants it; in play the wheel belongs to the tools, the
    *  beam reach and the camera, in that order. */
   wheel(dir: number): boolean {
+    // A wheel over the title has nothing to scroll and must not zoom the
+    // camera behind it.
+    if (this.titleUp() && !this.menu?.open) return true
     const canvas = this.controlsRef?.view.renderer.domElement
     // The last pointer position, remembered from `mousemove`, so the wheel can
     // scroll whichever list is under the cursor. A wheel event has one of its
@@ -703,12 +769,47 @@ export class ColdLightHud implements Hud {
 
     // --- the menu owns input while it is open, and the sim gets a NEUTRAL
     //     frame rather than silence (see shell.view.ts).
-    const menuOpen = this.menu?.update(state.dt, map) ?? false
-    if (menuOpen !== map.contexts.has('menu')) {
-      if (menuOpen) map.contexts.push('menu')
+    //
+    // The TITLE owns it the same way (ADR 0119), with one ordering rule: the
+    // shell it opened is on top, so while the shell is open the shell reads
+    // the input and the title waits underneath; with the shell closed the
+    // title reads it and the shell's own toggle is not consulted — Escape on
+    // the title does nothing, rather than opening a menu the title already
+    // offers as a row.
+    const title = this.titleUp() ? this.title : null
+    let menuOpen: boolean
+    if (title) {
+      if (this.menu?.open) menuOpen = this.menu.update(state.dt, map)
+      else {
+        menuOpen = false
+        title.update(state.dt, map)
+      }
+      title.shown = !menuOpen
+    } else {
+      menuOpen = this.menu?.update(state.dt, map) ?? false
+    }
+    // The frame the title leaves, the readouts start arriving — through the
+    // surface's one alpha, which the title took to zero on its way out.
+    if (this.title !== null && !this.title.active) {
+      // Its two panels are the largest canvases in the app and it will never
+      // draw again — hand them back rather than leaving them hidden.
+      this.title.dispose()
+      this.title = null
+      this.enterT = 0
+    }
+    if (this.enterT >= 0) {
+      this.enterT += state.dt
+      // The SAME curve the title left on — the two halves of one cross-fade,
+      // and a join between two easings reads as a hitch.
+      s.alpha.value = smooth(this.enterT / ENTER_FADE_S)
+      if (this.enterT >= ENTER_FADE_S) this.enterT = -1
+    }
+    const modal = menuOpen || title !== null
+    if (modal !== map.contexts.has('menu')) {
+      if (modal) map.contexts.push('menu')
       else map.contexts.pop('menu')
     }
-    input.suspended = menuOpen
+    input.suspended = modal
     // ` toggles the dev panel, in play and in the menu alike — it is an
     // instrument, and being unable to read it while changing a preset is
     // exactly when it is wanted.
@@ -743,7 +844,7 @@ export class ColdLightHud implements Hud {
       // Suppressed while the menu is up. The menu already dims the world and
       // states your condition in words; a red rim on top of that is two
       // warnings about the same thing, and the noisier one wins.
-      dmg.update(state.dt, settings.damageWash() && !menuOpen)
+      dmg.update(state.dt, settings.damageWash() && !modal)
     }
     if (state.dealt !== null) this.dealt.pulse(state.dealt)
     this.dealt.update(state.dt)
@@ -771,13 +872,23 @@ export class ColdLightHud implements Hud {
     // --- the menu button. The one control that is up in BOTH states, because
     //     it is the way in and the way back out.
     if (this.button) {
+      // Not on the title itself: the way into the menu is a row there, and a
+      // mark in the corner beside the wordmark would be two logos.
+      //
+      // But it comes STRAIGHT back the moment the shell opens over the
+      // title, because there it is the way back OUT — and on a phone it is
+      // the only one. Escape and Backspace close the shell for a keyboard;
+      // a thumb has neither, so hiding the button under a title would have
+      // trapped a touch player inside Settings with no way to the game.
+      const show = title === null || menuOpen
+      this.button.visible = show
       const st = { hover: this.buttonHover && !input.locked, active: menuOpen }
-      this.button.paint(menuIconRev(st), (ctx, w, h) => paintMenuIcon(ctx, w, h, st))
+      if (show) this.button.paint(menuIconRev(st), (ctx, w, h) => paintMenuIcon(ctx, w, h, st))
     }
 
     // Combat pad: only a handheld, only while playing. The looking thumb
     // stops being the trigger the moment these are up (`touch.usePad`).
-    const showPad = isHandheld() && !menuOpen
+    const showPad = isHandheld() && !modal
     this.driving = map.contexts.has('vehicle')
     if (menuOpen || input.touch.touched) this.padIdle = 0
     else this.padIdle += state.dt
@@ -823,7 +934,7 @@ export class ColdLightHud implements Hud {
     // --- the readouts. Everything below hides while the menu is up: two
     //     surfaces competing for the same corners is the fastest way to make a
     //     clean design look cluttered.
-    const showHud = !menuOpen
+    const showHud = !modal
     const tick = dmg?.tick ?? null
     if (this.crosshair) {
       this.crosshair.visible = showHud && settings.crosshair()
@@ -957,5 +1068,6 @@ export class ColdLightHud implements Hud {
     }
 
     this.menu?.frame(device)
+    title?.frame(device, map)
   }
 }

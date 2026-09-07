@@ -150,10 +150,11 @@ The map is not a mode's to place.
    already-defaulted count; the `MODES` entry is what names it `seed`.
 2. Register it: add the id to `MODE_IDS` and a `MODES` entry in
    `content/modes/kit.ts`.
-3. `content/modes/kit.view.ts` — a `MODE_LABEL` (the settings row builds
-   its options from these, in `MODE_IDS` order) and a `MODE_UI` row saying
-   which readouts this mode has. Both records are keyed by `ModeId`, so a
-   mode you forget to name is a type error rather than a blank menu row.
+3. `content/modes/kit.view.ts` — a `MODE_LABEL` (the title's Play list builds
+   its rows from these, in `MODE_IDS` order), a `MODE_BLURB` (the line under
+   it) and a `MODE_UI` row saying which readouts this mode has. All three
+   records are keyed by `ModeId`, so a mode you forget to name is a type
+   error rather than a blank row.
 4. `npm run check` → paste the CONTENT value into `site/config.ts`.
 
 `site/test/modes.test.ts` sweeps every registered mode, so a new one is
@@ -166,9 +167,13 @@ hand-placed bodies, it places all of them itself and spawns no Director.
 A mode that needs to TICK becomes `content/modes/<name>/entity.ts` and is
 then a copy-portable folder nothing may import into (P1).
 
-Picking a mode RELOADS (`?mode=`, or Settings → Gameplay): which
-population owns the world is decided once, at boot, for the reason
-hosting a match reloads ([ADR 0029](decisions/0029-a-match-is-a-durable-object.md)).
+The mode is picked ON THE TITLE SCREEN, which seeds the running world in
+place ([ADR 0119](decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md)
+— `bootstrapGround` at boot, `seedPopulation` through `SchizoApp.seed` on
+Play). There is no settings row for it any more: which population owns a LIVE
+world is decided once, so changing it later means a reload (`?mode=`), for
+the reason hosting a match reloads
+([ADR 0029](decisions/0029-a-match-is-a-durable-object.md)).
 A mode is never a live `settings` key — a setting the sim reads is a
 desync (`content/world/quality.view.ts`). A match always runs the
 default; `?mode` is refused there and says so.

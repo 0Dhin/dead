@@ -131,7 +131,7 @@ describe('the type scale can carry rank', () => {
     // The first version of this scale ran 11/14/14/16/28 — three steps within
     // two pixels of each other, so size could not carry a level and everything
     // landed on the same one. 1.15× is the floor for "you can see it".
-    const sizes = [tokens.TYPE.label, tokens.TYPE.value, tokens.TYPE.name, tokens.TYPE.title, tokens.TYPE.hero]
+    const sizes = [tokens.TYPE.label, tokens.TYPE.value, tokens.TYPE.name, tokens.TYPE.title, tokens.TYPE.hero, tokens.TYPE.display]
     for (let i = 1; i < sizes.length; i++) {
       expect(sizes[i] / sizes[i - 1], `${sizes[i - 1]} → ${sizes[i]}`).toBeGreaterThanOrEqual(1.15)
     }

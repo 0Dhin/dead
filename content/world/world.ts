@@ -35,10 +35,18 @@ const RIM_MARGIN = 12
  */
 export const populatedReach = (t: TerrainRecipe): number => t.rim.r1 - RIM_MARGIN
 
-export function bootstrap(
-  s: SpawnSubmitter,
-  opts?: { mode?: ModeId; horde?: number },
-): void {
+/**
+ * THE GROUND ALONE — everything on the map that is the same in every mode,
+ * and nobody standing on it (ADR 0119).
+ *
+ * Split out of `bootstrap` so the title screen can boot a world worth looking
+ * at before the player has said which game they want: the deck, the guns, the
+ * buildings, the scatter, the water — and no Director counting down to a wave
+ * the player has not asked for. `seedPopulation` below is the other half, and
+ * `bootstrap` is still the two in order, so a hub, a test and a `?mode=` link
+ * see exactly the world they always did.
+ */
+export function bootstrapGround(s: SpawnSubmitter): void {
   // In order, always: the platform has to exist before the opening kit staged
   // on it, or those five items spend their first ticks falling through where
   // the deck will be. (`platform.test.ts` and `buildings.test.ts` also find
@@ -54,7 +62,20 @@ export function bootstrap(
   // raster has every trunk in it by the time a body asks the way.
   const shells = closedShells()
   for (const p of scatterPlacements(SCATTER, TERRAIN, shells)) s.spawn(p.def, p.pos, rotOf(p), 0, p.params)
+}
 
+/**
+ * THE POPULATION — the one call that varies between modes, on ground that
+ * already exists. Callable after boot through `SchizoApp.seed` (ADR 0119):
+ * the ops land at the next tick boundary through the same sequencer, so a
+ * survival world seeded from the title is the survival world a `?mode=`
+ * link boots, a few hundred ticks later.
+ */
+export function seedPopulation(s: SpawnSubmitter, mode?: ModeId, horde?: number): void {
+  // The closed shells are read off the same table that placed the buildings
+  // — the world is the only thing that can see all of them, so it is what
+  // tells the mode (see `bootstrapGround` for why neither authority may look).
+  const shells = closedShells()
   // THE POPULATION, and the one line that varies between modes. Survival
   // spawns the Director and lets waves own the count; sandbox places a fixed
   // field and spawns no Director at all. Exactly one of them runs — two
@@ -81,11 +102,21 @@ export function bootstrap(
   // placed in a pool, and a mode may not go and look for one.
   seedMode(
     s,
-    opts?.mode,
-    opts?.horde,
+    mode,
+    horde,
     shells,
     (x, z) => terrainHeightAt(TERRAIN, x, z),
     populatedReach(TERRAIN),
     (x, z) => waterLevelAt(TERRAIN, x, z),
   )
+}
+
+/** The whole starting world: the ground, then whichever mode owns the
+ *  population. What a hub, a `?mode=` link and every test boot. */
+export function bootstrap(
+  s: SpawnSubmitter,
+  opts?: { mode?: ModeId; horde?: number },
+): void {
+  bootstrapGround(s)
+  seedPopulation(s, opts?.mode, opts?.horde)
 }

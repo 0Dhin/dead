@@ -2,10 +2,13 @@ import {
   AVATARS_SETTING_KEY,
   FPS_CAPS,
   FPS_CAP_SETTING_KEY,
+  avatarsEnabled,
   createSchizoApp,
+  defaultLoader,
   isHandheld,
   readSettingIndex,
   writeSetting,
+  type SchizoApp,
 } from '@schizo/client'
 import { normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/engine'
 import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
@@ -24,10 +27,14 @@ import {
   hordeOf,
   isModeId,
   modeOf,
+  type ModeId,
 } from '../content/modes/kit'
-import { MODE_UI } from '../content/modes/kit.view'
+import { MODE_BLURB, MODE_LABEL, MODE_UI } from '../content/modes/kit.view'
+import { bootstrapGround, seedPopulation } from '../content/world/world'
+import { shotBook } from '../content/world/camera.view'
 import { CONTENT, MULTIPLAYER, NET } from './config'
-import { installMobileDisplay } from './display'
+import { deckStandY, titleWanted } from './boot'
+import { enterDisplayNow, installMobileDisplay } from './display'
 import { PAWN_TUNING } from '../content/pawn/tuning'
 import { environment } from '../content/world/environment.view'
 import { autoDefaults } from '../content/world/quality.view'
@@ -124,6 +131,13 @@ if (!MULTIPLAYER && (currentCode() !== null || netParam === 'match')) {
  * `site/worker.ts` into the Durable Object and a wider `HubConfig.bootstrap`;
  * ADR 0042 records that as follow-up rather than smuggling it in here.
  */
+/** What this profile last played — the boot's fallback AND the row the
+ *  title's Play list opens on. One definition: the two are the same question
+ *  asked at two moments, and a second copy is the one that goes stale when
+ *  the key or the default moves. */
+const rememberedMode = (): ModeId =>
+  modeOf(MODE_IDS[readSettingIndex(MODE_KEY, MODE_IDS.length, MODE_IDS.indexOf(DEFAULT_MODE))])
+
 const modeParam = q.get(MODE_PARAM)
 let mode = DEFAULT_MODE
 if (net === 'match') {
@@ -140,9 +154,22 @@ if (net === 'match') {
   writeSetting(MODE_KEY, String(MODE_IDS.indexOf(mode)))
 } else {
   if (modeParam !== null) console.warn(`[schizo] unknown ?mode=${modeParam} — playing ${DEFAULT_MODE}.`)
-  mode = modeOf(MODE_IDS[readSettingIndex(MODE_KEY, MODE_IDS.length, MODE_IDS.indexOf(DEFAULT_MODE))])
+  mode = rememberedMode()
 }
 if (mode !== DEFAULT_MODE) console.log(`[schizo] mode: ${mode}`)
+
+/**
+ * THE TITLE SCREEN (ADR 0119), or straight in.
+ *
+ * A plain solo URL opens on the world with nobody in it and the player
+ * picks; a URL that names a world (`site/boot.ts` says which parameters do)
+ * gets that world at boot exactly as before. With the title up, `mode` above
+ * is only what the Play list opens on, and the population is seeded when the
+ * player says so — through `SchizoApp.seed`, the same submitter the boot
+ * used, so the two paths place the same world.
+ */
+const title = titleWanted(location.search, net)
+if (title) console.log('[schizo] title screen — add ?play (or ?mode=) to skip')
 
 // The round card needs BOTH: a mode that has rounds, and solo. The match half
 // is SOLO-ONLY until hub-driven script state has a replication lane (ADR 0036)
@@ -150,7 +177,9 @@ if (mode !== DEFAULT_MODE) console.log(`[schizo] mode: ${mode}`)
 // state ships once at welcome, so in a match the number is frozen at whatever
 // was true when you joined. Hiding it beats painting a stale number a player
 // would act on.
-setHudPolicy({ wave: MODE_UI[mode].wave && net !== 'match' })
+// On the title nobody has picked yet, and there is no Director to read: the
+// policy is set on Play, per mode, below.
+setHudPolicy({ wave: !title && MODE_UI[mode].wave && net !== 'match' })
 const hubUrl = matchCode
   ? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/match/${matchCode}`
   : undefined
@@ -245,6 +274,9 @@ const MORPH_PRESETS: Record<string, PartialMorph> = {
   stocky: { girth: 1.35, leg: { len: 0.85 }, arm: { len: 0.9 } },
 }
 let spawnParams: SpawnParams | undefined
+/** The SAME morph `spawnParams` carries, kept typed: `SpawnParams` is a loose
+ *  record (params are replicated as data), and `deckStandY` needs the shape. */
+let pawnMorph: PartialMorph | undefined
 const morphParam = q.get('morph')
 if (morphParam !== null) {
   let morph: PartialMorph | undefined
@@ -260,6 +292,7 @@ if (morphParam !== null) {
   }
   if (morph) {
     spawnParams = { morph }
+    pawnMorph = morph
     console.log('[schizo] pawn morph:', JSON.stringify(normalizeMorph(morph)))
   }
 }
@@ -270,6 +303,7 @@ const heightParam = q.get('height')
 if (heightParam !== null && isHeightBand(heightParam) && !spawnParams) {
   const morph = HEIGHT_MORPH[heightParam]
   spawnParams = { morph }
+  pawnMorph = morph
   console.log(`[schizo] pawn height: ${heightParam}`, JSON.stringify(normalizeMorph(morph)))
 }
 
@@ -309,15 +343,14 @@ if (solverIterations !== undefined) console.log(`[schizo] solver iterations: ${s
 // SOLO ONLY, and refused rather than half-applied in a match: the hub seeds
 // the world there and the client never runs `bootstrap` at all, so honouring
 // this would silently mean one number in the tab and another in the world.
-let worldBootstrap: typeof bootstrap = (s) => bootstrap(s, { mode })
+let horde: number | undefined
 const hordeParam = q.has(HORDE_PARAM) ? Number(q.get(HORDE_PARAM)) : NaN
 if (net === 'match') {
   if (q.has(HORDE_PARAM)) console.warn('[schizo] ?horde is solo-only — the hub seeds a match. Ignored.')
 } else if (Number.isFinite(hordeParam) && hordeParam >= 0) {
-  const horde = Math.min(2000, Math.round(hordeParam)) // a typo shouldn't hang the tab
+  horde = Math.min(2000, Math.round(hordeParam)) // a typo shouldn't hang the tab
   const rung = HORDE_SIZES.indexOf(horde as (typeof HORDE_SIZES)[number])
   if (rung >= 0) writeSetting(HORDE_KEY, String(rung))
-  worldBootstrap = (s) => bootstrap(s, { mode, horde })
   console.log(`[schizo] horde: ${horde}`)
 } else {
   if (q.has(HORDE_PARAM)) console.warn(`[schizo] unknown ?horde=${q.get(HORDE_PARAM)} — playing what was remembered.`)
@@ -328,10 +361,79 @@ if (net === 'match') {
   // world exists, refused in a match above. `isHandheld()` rather than the
   // classifier because this runs before `makeView` has an adapter to ask.
   const hordeDefault = isHandheld() ? HANDHELD_HORDE : HORDE_DEFAULT
-  const horde = hordeOf(readSettingIndex(HORDE_KEY, HORDE_SIZES.length, hordeIndexOf(hordeDefault)))
+  horde = hordeOf(readSettingIndex(HORDE_KEY, HORDE_SIZES.length, hordeIndexOf(hordeDefault)))
   if (horde !== HORDE_DEFAULT) console.log(`[schizo] horde: ${horde} (remembered)`)
-  worldBootstrap = (s) => bootstrap(s, { mode, horde })
 }
+// The ground alone under a title; the whole world otherwise (ADR 0119).
+const worldBootstrap: typeof bootstrap = title ? (s) => bootstrapGround(s) : (s) => bootstrap(s, { mode, horde })
+
+// --- THE TITLE'S CONTRACT (content/ui/title/title.view.ts): the modes as the
+// list shows them, the memory the list opens on, and the work Play does —
+// remember the pick, set the HUD's policy for it, seed the population into
+// the running world, and make sure the skins it will wear are warm. The
+// skins are ALSO warmed during the title's idle time (`warm`), which is what
+// makes the Play beat short: by the time anyone has read three words, the
+// hero is worn and the four zombie skins are cached, and `onPlay` awaits a
+// cache. The camera's cue rides `onEnter`.
+let app: SchizoApp | null = null
+if (title) {
+  shotBook.title = true
+  const skins = [...new Set(Object.values(worldViews).map((v) => v.avatar?.src).filter((u): u is string => typeof u === 'string'))]
+  const warmSkins = (): Promise<unknown> => Promise.allSettled(skins.map((src) => defaultLoader.warm(src)))
+  hud.titleOpts = {
+    modes: MODE_IDS.map((id) => ({ id, label: MODE_LABEL[id], blurb: MODE_BLURB[id] })),
+    remembered: rememberedMode,
+    build: CONTENT.slice(0, 8),
+    warm: () => {
+      void warmSkins()
+    },
+    onPlay: async (picked) => {
+      // FIRST, and before any await: this runs inside the click or tap that
+      // pressed Play, and a handheld's fullscreen may only be asked for from
+      // inside a gesture. `installMobileDisplay` also watches for one, but
+      // its arm expires after 30 s and a title is a screen people READ.
+      enterDisplayNow()
+      writeSetting(MODE_KEY, String(MODE_IDS.indexOf(picked)))
+      // No `net !== 'match'` term: a title only exists in solo (`titleWanted`
+      // refuses a match), so the mode's own policy is the whole answer here.
+      setHudPolicy({ wave: MODE_UI[picked].wave })
+      // THE SKINS FIRST, THE POPULATION LAST, and the order is the whole
+      // point of doing both here.
+      //
+      // Seeding first was the obvious spelling and it is wrong in a way you
+      // only see live: the beat is as long as the warm-up (a first visit
+      // downloads five VRMs), and a world seeded at the START of it is a
+      // world whose Director began its wave, and whose zombies walked in,
+      // while the player was still reading "Preparing" and holding an input
+      // the HUD is feeding NEUTRAL. Watched on a slow dev frame: four
+      // zombies were already on the map before the title had gone.
+      //
+      // Seeded last, the ops drain on the tick the title starts to leave, so
+      // the first body arrives as the player takes control — which is what
+      // the beat was always claiming to cover.
+      await warmSkins()
+      app?.seed((s) => seedPopulation(s, picked, horde))
+      console.log(`[schizo] play: ${picked}${horde !== undefined ? ` · horde ${horde}` : ''}`)
+    },
+    onEnter: () => {
+      shotBook.title = false
+    },
+  }
+}
+
+// --- THE HERO'S SKIN, warmed before the app is even built.
+//
+// `AvatarSync` binds asynchronously — fetch, parse, clone — and until it does,
+// the pawn draws as the prim rig underneath (ADR 0119, the reported "we see
+// our prim character first"). The cover now waits for `wearing`, so this is
+// not what makes it correct; it is what makes it FAST, by turning that wait
+// from a download into a clone of an already-parsed template. Same shared
+// cache the app itself loads through (`defaultLoader`), so warming it here
+// and binding there cannot be two copies of the file.
+//
+// Fire-and-forget: a failure leaves the prim rig, which is exactly what a
+// missing avatar has always meant, and `AvatarSync` logs it.
+void defaultLoader.warm(PAWN_AVATAR.src).catch(() => {})
 
 // --- Phones and tablets play in fullscreen landscape (site/display.ts).
 // Armed before the app boots so the very first touch counts; a no-op on
@@ -340,12 +442,23 @@ installMobileDisplay()
 
 // --- THE BOOT SCREEN. The markup is inline in `index.html` (it covers the
 // stretch before this module is fetched); this is the part only the app
-// knows — when it is ready, and when the player said go. One tap carries
-// three riders: `display.ts`'s fullscreen request needs a gesture, the
-// AudioContext needs one to leave `suspended` (the soundscape fetches nothing
-// before that), and a black screen cannot say "loading" from "broken". The
-// overlay is `pointer-events: none` so the click reaches the canvas and the
-// document listeners underneath; this only watches.
+// knows — when it is ready.
+//
+// IT USED TO WAIT FOR A TAP, and does not any more (ADR 0119). "Click to
+// start" carried three riders and the title screen took all three over: the
+// fullscreen request rides the tap on Play (`enterDisplayNow`, plus the
+// listeners `installMobileDisplay` arms), the AudioContext leaves
+// `suspended` on the first click or key the title receives (`createApp`
+// listens for both), and "loading" is told from "broken" by a title
+// appearing rather than by a word inviting one more press. Two press-starts
+// in a row is one too many, and the second was the one with nothing behind
+// it.
+//
+// It waits for the WORLD instead — see `SETTLE_TICKS`. That was the tap's
+// unnamed fourth job, and the only one worth keeping.
+//
+// The overlay is `pointer-events: none` throughout, so nothing here ever
+// swallowed input and nothing downstream changes.
 const boot = document.getElementById('boot')
 
 const dismissBoot = (): void => {
@@ -357,18 +470,51 @@ const dismissBoot = (): void => {
   setTimeout(() => boot.remove(), 500)
 }
 
-const bootReady = (): void => {
-  if (!boot) return
-  boot.classList.add('ready')
-  const go = (): void => {
-    document.removeEventListener('touchend', go, true)
-    document.removeEventListener('click', go, true)
-    dismissBoot()
+/**
+ * WHEN THE COVER COMES OFF: the frame rate is real, and the body on screen is
+ * wearing its own face.
+ *
+ * Both halves are things a player reported seeing, and both are the same
+ * mistake — uncovering the screen during the part of a session that is not
+ * yet the game:
+ *
+ *  · **The first frames are the pipeline compiles.** A frame costs hundreds
+ *    of milliseconds while the shaders build, and the sim steps at most twice
+ *    per frame, so everything in the world moves in slow motion. Counting
+ *    SIM TICKS was the first attempt and it measured the wrong thing: a
+ *    machine that cannot draw cannot tick either, so the tick budget was
+ *    never met and the wall-clock cap did all the work. Frames are the honest
+ *    signal — six in a row inside 34 ms is "this is running now".
+ *  · **The avatar binds a beat after the prim rig draws.** Fetch, parse,
+ *    clone; behind a cover it is invisible, in front of one the character
+ *    changes shape while you watch. `SchizoApp.wearing` is the ask, and
+ *    `warmSkins()` below has usually already cached the template by now.
+ *
+ * The cap is generous BECAUSE this is a genuine loading cover rather than a
+ * gate on a gesture: twelve seconds of "still working" on a cold first visit
+ * beats revealing a slideshow. It is also the reason the two conditions can
+ * be strict — neither can hang the boot.
+ */
+const SETTLE_FRAMES = 6
+const SETTLE_FRAME_MS = 34
+const SETTLE_MAX_MS = 12_000
+
+/** Hold the cover until what is under it is worth looking at. */
+const settleThenReveal = (a: SchizoApp): void => {
+  const until = performance.now() + SETTLE_MAX_MS
+  // Nobody to dress: no local pawn (a spectator), or the player has skins
+  // switched off. Waiting on `wearing` then would wait for the cap.
+  const needsSkin = a.playerId !== null && avatarsEnabled()
+  let fast = 0
+  let prev = performance.now()
+  const look = (now: number): void => {
+    fast = now - prev <= SETTLE_FRAME_MS ? fast + 1 : 0
+    prev = now
+    const dressed = !needsSkin || a.wearing(a.playerId!)
+    if ((fast >= SETTLE_FRAMES && dressed) || now >= until) dismissBoot()
+    else requestAnimationFrame(look)
   }
-  // Both events, capture — as display.ts does: Android honours only a
-  // release gesture, and a drag that never becomes a click still counts.
-  document.addEventListener('touchend', go, true)
-  document.addEventListener('click', go, true)
+  requestAnimationFrame(look)
 }
 
 const bootFailed = (err: unknown): void => {
@@ -390,16 +536,26 @@ void createSchizoApp({
   // `def` at any registered def and supplies its own options here.
   // `identity` assigns the outfit colors locally in solo; in a match the hub
   // owns it and this mirrors what the hub would have picked.
-  // `spawnPos` puts the solo pawn over THE PLATFORM's deck
+  // `spawnPos` puts the solo pawn ON THE PLATFORM's deck
   // (content/scenery/platform/entity.ts, placed by content/world/world.ts) — the game
-  // starts a storey up, out of the horde's reach, with the two guns beside
-  // you. site/server.ts's `spawnPoint` is the match half of the same call and
-  // the two must agree; y 5 is the number that makes them safe for every
-  // body: the drop has to clear the 3.0 m deck by the pawn's own
-  // `CAPSULE_HALF`, and that scales with `morph` — at `MORPH_RANGE`'s ceiling
-  // (2.0, ADR 0007) it is 1.75, so anything lower than 4.75 spawns a giant
-  // INSIDE the slab. A default pawn falls the last 1.1 m.
-  pawn: { ...pawnAppOptions(PAWN_TUNING), def: 'pawn', identity: humanoidIdentity, spawnParams, spawnPos: [0, 5, 6] },
+  // starts a storey up, out of the horde's reach, with the two guns beside you.
+  //
+  // IT USED TO BE A FLAT y 5 AND A 1.1 m DROP, and the drop is what changed
+  // (ADR 0119). The number had to clear the 3.0 m deck by the pawn's own
+  // capsule half for EVERY body, and that scales with `morph` — at
+  // `MORPH_RANGE`'s ceiling (2.0, ADR 0007) it is 1.75 — so one constant
+  // meant the canonical body fell the difference. Behind a loading cover
+  // nobody saw it; on a title screen it is the first thing you see, a
+  // character hanging in the air, and on a slow first frame it hangs there in
+  // slow motion. Asking the body for its own half height puts every size on
+  // the deck at rest instead.
+  //
+  // `site/hub-config.ts`'s `spawnPoint` is the match half of the same call
+  // and DELIBERATELY still drops from 5: the hub assigns identity and cannot
+  // know a client's morph, so a fixed height that clears the tallest body is
+  // the only safe answer there. Both are on the deck a moment later, which is
+  // what "the two must agree" was always about.
+  pawn: { ...pawnAppOptions(PAWN_TUNING), def: 'pawn', identity: humanoidIdentity, spawnParams, spawnPos: [0, deckStandY(pawnMorph), 6] },
   // The platform joins ground and pawn as undeletable for the same reason
   // they are: the place tool would otherwise let you drop the floor every
   // future spawn arrives on, and a world where joining means falling to the
@@ -428,5 +584,8 @@ void createSchizoApp({
   footstepUrls: [footstep1Url, footstep2Url, footstep3Url, footstep4Url],
   groanUrls: [groanUrl, groan2Url, groan3Url, groan4Url, groan5Url, groan6Url],
 })
-  .then(bootReady)
+  .then((a) => {
+    app = a
+    settleThenReveal(a)
+  })
   .catch(bootFailed)

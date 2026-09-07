@@ -95,6 +95,31 @@ Ordered by what gates what, not by size.
 
 COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 
+- [ ] **The title on a phone, and on a pad.** Built and held at every size
+      (`site/test/title.test.ts`), looked at on a desktop only. Owed: a real
+      landscape phone (the boot tap → fullscreen → the title, the thumb
+      margins, the 48 px rows), a portrait one, and a stick through the list.
+      → [ADR 0119](docs/decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md)
+- [ ] **Change the character from the Account tab.** The seam exists — the
+      skin is `views.pawn.avatar.src`, the title's Play beat is where a new
+      one loads — and what is missing is the row, the choice's key, and a live
+      rebind of the hero's avatar (today `?avatar=` picks it at boot only).
+      → `content/ui/menu/account.view.ts`, `packages/client/src/render/avatar.ts`
+- [ ] **The horde size has no player-facing control.** The Gameplay settings
+      page went when the title took over the mode pick (ADR 0119) and the
+      horde row went with it, so the count is `?horde=` and the device
+      default only. If it should be a player's choice again it belongs on the
+      title's Play list beside the mode that spends it — where, like the mode,
+      it costs no reload. Which modes the number means anything to is
+      documented where it is spent (`HORDE_DEFAULT` and each `seed` in
+      `content/modes/kit.ts`); the `MODE_HORDE` table that used to say it was
+      removed with its only reader.
+- [ ] **A second title shot.** One orbit reads well; a book of two or three
+      stations cut between on a clock (the pond at dawn, the wood, the plaza
+      from the warehouse roof) would show the world the way the probe
+      stations already name it. `OwnedSpec` is the seam; a cut needs a fade
+      the surface's `dim` can already do.
+
 - [ ] **Watch the frame cap on a high-refresh panel.** Built, defaulted to 60,
       pinned against synthetic vsyncs at six refresh rates
       (`packages/client/test/frame-cap.test.ts`) — but a pacing test cannot

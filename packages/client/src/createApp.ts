@@ -891,6 +891,19 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     clientId,
     input,
     scene: view.scene,
+    // Late seeding (ADR 0119): the title screen's Play. Local only — see the
+    // interface for why a match refuses rather than pretends.
+    seed: (fn) => {
+      if (!(auth instanceof LocalAuthority)) {
+        console.warn('[schizo] seed() is solo-only — the hub owns a match world. Ignored.')
+        return false
+      }
+      auth.seed(fn)
+      return true
+    },
+    // Derived render state, read-only (ADR 0119) — the site's gate on
+    // uncovering a screen before the body on it has its skin.
+    wearing: (id) => avatars.isBound(id),
   }
   // Dev console handle — introspect the live sim (window.__schizo.world etc.);
   // `online` exposes net diagnostics + a manual resync() trigger. `renderer`/

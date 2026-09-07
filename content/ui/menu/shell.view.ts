@@ -202,6 +202,17 @@ export class MenuShell {
     this.setOpen(!this.open)
   }
 
+  /**
+   * Open ON a tab, by id — the title screen's way in (ADR 0119): its Settings
+   * and Account rows are this shell's own tabs, opened where the row said,
+   * rather than a second copy of either screen. Unknown id: the tab it was on.
+   */
+  openOn(id: string): void {
+    const i = this.tabs.findIndex((t) => t.id === id)
+    if (i >= 0) this.selectTab(i)
+    this.setOpen(true)
+  }
+
   setOpen(v: boolean): void {
     if (v === this.open) return
     this.open = v

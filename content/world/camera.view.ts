@@ -1,4 +1,5 @@
 import { AnimState } from '@schizo/engine'
+import { TITLE_LETTERBOX } from '../ui/title/layout.view'
 import {
   HFOV_AIM,
   HFOV_FOOT,
@@ -42,7 +43,12 @@ import {
  *   driving                     drive     player   centred (ADR 0104), lead room
  *   ragdoll, alive              tumble    player   centred, far, no juice, no roll
  *   dead                        death     CAMERA   the pull-back, bars, focus on the body
+ *   the title screen            title     CAMERA   the slow orbit, bars, focus on the body
  *   the menu's HOME tab         (portrait rig wraps this — content/ui/menu)
+ *
+ * Two shots own the look, and they are allowed to for the same reason: on
+ * the title the HUD feeds the sim neutral frames (ADR 0119), so as on the
+ * death shot there is nothing a turned camera could take off the player.
  *
  * ── Two devices, one book ──────────────────────────────────────────────────
  *
@@ -254,6 +260,36 @@ export function buildShots(p: CameraProfile, motion: number, hfovAdd: number): R
         damp: 4,
       },
     }),
+    // THE TITLE (ADR 0119) — the second camera-owned shot. The body stands
+    // on the deck and the camera circles it slowly, a little in front and to
+    // one side, pushing in over a minute: long enough to read the plaza and
+    // the mist behind, short enough that the picture is never still. A
+    // longer lens than play — the aim's, near enough — flattens the world
+    // into a backdrop; the shift puts the body left of centre so the list has
+    // the right. Nothing of the movement juice, because nothing moves. The
+    // takeover OUT of it is the longest in the book on purpose: the swoop
+    // from this orbit into the shoulder camera is the first thing play does.
+    title: row('title', {
+      look: 'camera',
+      blend: 1.4,
+      hfov: hfov(HFOV_AIM - 2),
+      letterbox: TITLE_LETTERBOX,
+      focus: 'subject',
+      juice: juice(0, 0),
+      roll: 0,
+      camera: {
+        from: 'facing',
+        yawOffset: Math.PI * 0.78,
+        orbitRate: 0.035,
+        pitch: -0.06,
+        distFrom: 6.6 * p.dist,
+        distTo: 5.0 * p.dist,
+        distTime: 75,
+        height: 0.05,
+        shift: 0.9,
+        damp: 1.2,
+      },
+    }),
   }
 }
 
@@ -273,6 +309,13 @@ export class GameShotBook implements ShotBook {
   /** What the post stack reads each frame: the bars, and a focus distance
    *  when the shot wants the lens on the subject (null: autofocus). */
   readonly post = { letterbox: 0, focus: null as number | null }
+  /**
+   * The title screen is up (ADR 0119). Set by the site at boot and cleared
+   * the frame the title leaves; while it is set the book answers `title`
+   * whatever the subject is doing, and the brain blends out of it into
+   * whichever shot the state names — the swoop into play.
+   */
+  title = false
   readonly profile: CameraProfile
   private motion: number
   private fov: number
@@ -327,6 +370,7 @@ export class GameShotBook implements ShotBook {
   pick(f: CameraFrame): Shot {
     const s = f.subject
     const t = this.shots
+    if (this.title) return t.title!
     if (s.dead) return t.death!
     if (s.state === AnimState.RAGDOLL || s.bodyDouble) return t.tumble!
     if (s.driving) return t.drive!

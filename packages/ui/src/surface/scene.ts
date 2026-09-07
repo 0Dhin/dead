@@ -291,6 +291,29 @@ export class UiSurface {
     return asVec4(vec4(mix(world, asVec3(ui.rgb), ui.a.mul(this.alpha)), src.a))
   }
 
+  /**
+   * Take a panel off the surface and free it.
+   *
+   * The counterpart to {@link panel}, and it exists because not every panel
+   * is for the whole session: a screen shown once at the start (a title) owns
+   * the two largest canvases in the app and will never draw again, and on a
+   * device whose whole budget is counted in megapixels that is not a thing to
+   * leave resident. Hiding it is not enough — an invisible panel keeps its
+   * canvas, its texture and its geometry, and `resize` goes on re-placing it.
+   *
+   * Removing rather than only disposing, and both here rather than at the
+   * caller: a disposed panel still in the list would be RESURRECTED by the
+   * next resize (`place` rebuilds the geometry and re-uploads the texture),
+   * which is a bug with no symptom until somebody turns their phone.
+   */
+  remove(p: Panel): void {
+    const i = this.panels.indexOf(p)
+    if (i < 0) return
+    this.panels.splice(i, 1)
+    this.root.remove(p.mesh)
+    p.dispose()
+  }
+
   /** Panel meshes, for the pointer router to raycast. */
   get meshes(): readonly THREE.Mesh[] {
     return this.panels.filter((p) => p.visible).map((p) => p.mesh)

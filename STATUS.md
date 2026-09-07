@@ -13,16 +13,70 @@ it again the moment it starts reading like a changelog.)*
 
 ---
 
-**2026-09-06, branch `dhin`** — **the game knows what machine it is on, a
-tier costs the same on every panel, and a corpse stays on the ground**
-([ADR 0116](docs/decisions/0116-a-device-picks-its-own-tier-and-a-tier-is-a-pixel-budget.md),
-[ADR 0117](docs/decisions/0117-resolution-is-a-governor-and-it-only-ever-repairs.md),
-[ADR 0118](docs/decisions/0118-a-corpse-may-not-be-teleported-into-a-free-root.md)).
-Nine work packages against
-[the plan](.hermes/plans/2026-09-06_device-tiers-and-optimization.md), then a
-day measuring what the frame actually costs and fixing what that found. All
-three gates green. The device and frame work moved no sim code at all; the
-stamp moved once, for ADR 0118's two constants, and the goldens did not.
+**2026-09-06, branch `dhin`** — **the game has a front door, and behind it
+the game knows what machine it is on** ([ADR 0119](docs/decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md)
+on top of [0116](docs/decisions/0116-a-device-picks-its-own-tier-and-a-tier-is-a-pixel-budget.md),
+[0117](docs/decisions/0117-resolution-is-a-governor-and-it-only-ever-repairs.md),
+[0118](docs/decisions/0118-a-corpse-may-not-be-teleported-into-a-free-root.md)).
+All three gates green. The stamp moved once more, for the split in
+`content/world/world.ts`; the goldens did not.
+
+## The front door
+
+**A plain URL opens on the world with nobody in it.** The boot screen in
+`index.html` no longer asks for a tap — it dismisses itself the moment the app
+is ready, because the title behind it is the press-start and asks for its own
+gesture (Play takes the pointer lock on a desktop and fullscreen on a phone,
+both from inside that click). What it reveals: the map, the hero
+standing on the deck, a camera-owned `title` shot circling it slowly and
+pushing in, the bars, the wordmark top-left, and bottom-right a list of three
+— Play, Settings, Account — each with a live value (the last mode played, the
+graphics tier, Guest or the name you are wearing). Play unfolds into the
+modes from `MODE_IDS` with a blurb each; Settings and Account open the menu
+shell on that tab (`MenuShell.openOn`) — no second copy of either screen.
+
+**Play seeds the world in place.** `bootstrap` is `bootstrapGround` +
+`seedPopulation`; under a title the site boots the ground, and on the pick
+`SchizoApp.seed` hands `seedPopulation` the same sequencer the boot used.
+`site/test/title.test.ts` holds the late-seeded spawn list equal to the booted
+one per mode. A `?mode=`/`?horde=`/`?match=`/`?play` URL skips the title and
+boots exactly as before — the probe golden depends on it and was not moved.
+
+**Two loaders, one idle-time warm, and no gate between them.** The document's
+boot covers the fetch, the build, the pipeline compiles and the hero's first
+skin, then fades on its own — it waits for six frames in a row inside 34 ms
+and for `SchizoApp.wearing(playerId)`, capped at twelve seconds. (Counting sim
+TICKS was the first attempt and measured the wrong thing: a machine that
+cannot draw cannot tick, so the cap did all the work.) The in-scene beat after
+Play covers the skins; the population is seeded once they are warm, so the
+Director's first wave starts about a second before control rather than for the
+whole of a first visit's download. On the desktop that was looked at, the beat is the 0.9 s hold.
+
+**The pawn stands on the deck instead of dropping onto it.** `spawnPos` was a
+flat `y 5` — it had to clear the deck by the tallest body's capsule half, so
+the canonical body fell the 1.1 m difference every boot. `deckStandY`
+(`site/boot.ts`) asks the body for its own half height. The hub still drops
+from 5 and deliberately: it cannot know a client's morph.
+
+**There is no Gameplay settings page.** The mode picker and the horde row both
+reloaded to do what the title now does for free, so they went, along with
+everything only they read. The horde size is `?horde=` and the device default
+until it earns a row on the Play list (PLAN §2.5).
+
+**Seen on a real GPU, on the PRODUCTION build (desktop, nvidia/ampere):** the
+cover held until the frames were real and the pawn dressed (`wearing: true`,
+`pawnY: 3.874` — deck + capsule half + clearance, standing not falling), the
+title, hover focus following the pointer across all three rows, the Play list
+opening on the remembered mode, the beat holding an empty world, the swoop
+into the shoulder camera with the pointer lock taken from the Play click, the
+WAVE readout arriving, and Settings showing four categories with no Gameplay. Not seen: a phone (the layout is held at a landscape and a portrait
+phone's size, the picture is not), a pad, and the Account row past Guest.
+
+⚠ **Judge this on `npm run build`, not `npm run dev`.** A cold dev reload
+recompiles every TSL pipeline — ~20–30 s at 2–4 fps, with Vite force-reloading
+for dependency re-optimisation on top — so clicks land before the title's
+first paint and appear dead, and the settle cap fires where production's never
+would. The production build reaches the title in a few seconds.
 
 ## What is true now
 
@@ -198,7 +252,9 @@ Nobody has run any of this on a handheld. Specifically:
    sparkle, no refraction.
 3. **Does the splash work?** One tap must dismiss it, go fullscreen landscape
    and start the audio. All three ride the same gesture by design and none has
-   been exercised.
+   been exercised — and what the tap now reveals is the title (ADR 0119):
+   a thumb's margins, a 48 px row, the list under the bar, and the wordmark
+   at its 84 px floor are all arithmetic that has been held, not looked at.
 4. **Does iOS play a streamed media element?** WebAudio needed the context
    resumed; an element additionally needs its own play permission. This is the
    likeliest way the ambience is silent on an iPhone and nowhere else.

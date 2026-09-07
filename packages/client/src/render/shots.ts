@@ -64,6 +64,14 @@ export interface OwnedSpec {
   distTime: number
   /** The look target sits this far above the focus (m at body scale 1). */
   height: number
+  /**
+   * …and this far to the camera's RIGHT (m at body scale 1), so the subject
+   * reads left of centre. A truck and a pan together — the orbit keeps its
+   * radius and the subject keeps its screen offset at every angle — which is
+   * the composition a title or a portrait wants and an orbit about the focus
+   * cannot state. 0 (the default) centres, as every shot before it did.
+   */
+  shift?: number
   /** Position damping (1/s) — low is heavy and cinematic, high is tight. */
   damp: number
 }
@@ -259,6 +267,14 @@ class OwnedSolver {
     const dist = (spec.distFrom + (spec.distTo - spec.distFrom) * k) * scale
     const target: V3 = [focus[0], focus[1] + spec.height * scale, focus[2]]
     const back = qRotate(qFromYawPitch(this.yaw, spec.pitch), [0, 0, 1])
+    // The lateral shift rides the camera's own right axis — the yaw's, not
+    // the world's — so it holds through the orbit. `back` is the camera's +Z;
+    // its right is +X in the same frame.
+    if (spec.shift) {
+      const right = qRotate(qFromYawPitch(this.yaw, 0), [1, 0, 0])
+      target[0] += right[0] * spec.shift * scale
+      target[2] += right[2] * spec.shift * scale
+    }
     const hit = f.collide(target, back, dist + OWNED_MARGIN)
     const d = hit !== null ? Math.max(OWNED_MIN, hit - OWNED_MARGIN) : dist
     const damp = Math.min(1, dt * spec.damp)

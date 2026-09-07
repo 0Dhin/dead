@@ -22,6 +22,10 @@ import {
   SPACE,
   STATE,
   TRACKING,
+  TRACKING_DISPLAY,
+  FONT_UI,
+  TYPE,
+  WEIGHT,
   type StateName,
 } from '../tokens.view'
 
@@ -118,6 +122,47 @@ export function name(
 
 export function title(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, tone = INK): number {
   return drawText(ctx, text, x, y, { font: font('title', 'strong'), fill: tone })
+}
+
+/**
+ * THE WORDMARK — light, wide-tracked caps at display size, and the only mark
+ * drawn at that size (ADR 0119). `size` is the live size (the title shrinks
+ * it on a short screen) and defaults to the token; the tracking is the boot
+ * screen's, so the mark the document draws before any script runs and the
+ * one the scene draws after are the same word.
+ */
+export function wordmark(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  size: number = TYPE.display,
+  tone: string = INK,
+): number {
+  return drawText(ctx, text.toUpperCase(), x, y, {
+    font: `${WEIGHT.light} ${size}px ${FONT_UI}`,
+    fill: tone,
+    tracking: TRACKING_DISPLAY,
+    baseline: 'alphabetic',
+  })
+}
+
+/**
+ * A row label at TITLE size — for a list read standing still with nothing
+ * else on screen (the title's Play / Settings / Account), where `name`'s
+ * reading size is a footnote. The same four states as `name`, so the row
+ * vocabulary is one vocabulary at two sizes rather than two.
+ */
+export function menuItem(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  state: StateName = 'available',
+): number {
+  const s = STATE[state]
+  return drawClipped(ctx, text, x, y, maxWidth, { font: font('title', s.weight), fill: s.ink })
 }
 
 /**

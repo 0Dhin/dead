@@ -74,37 +74,21 @@
         0%   { transform: translateX(-100%); }
         100% { transform: translateX(263%); }
       }
-      #boot .hint {
-        font-size: 11px; letter-spacing: .22em; text-indent: .22em;
-        text-transform: uppercase; color: #6f7d84;
-        opacity: 0; transition: opacity .6s ease;
-      }
-      /* Ready: the line stops travelling and fills, and the invitation arrives. */
-      #boot.ready .line::after {
-        animation: none; width: 100%; background: rgba(242, 246, 248, .22);
-      }
-      #boot.ready .hint { opacity: 1; color: #a8b6bd; animation: boot-breathe 2.8s ease-in-out infinite; }
-      @keyframes boot-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
-      /* A pointing device gets "click"; a thumb gets "tap". Two spans and a
-         media query, so the copy is right without asking JavaScript. */
-      #boot .tap { display: none; }
-      @media (pointer: coarse) {
-        #boot .tap { display: inline; }
-        #boot .click { display: none; }
-      }
       /* The app rejected. Say so where the player is looking instead of
-         leaving a line sweeping forever over a screen that will never load. */
+         leaving a line sweeping forever over a screen that will never load.
+         The only state this screen has besides loading: it is DISMISSED
+         automatically the moment the app is ready (ADR 0119), so there is no
+         "press start" here — the title screen behind it is the press-start,
+         and it asks for its own gesture. */
       #boot .fail { display: none; font-size: 12px; color: #6f7d84; max-width: 34ch; text-align: center; }
       #boot.failed .line::after { animation: none; width: 100%; background: #6f7d84; }
-      #boot.failed .hint { display: none; }
       #boot.failed .fail { display: block; }
       /* Dismissed. Faded, then removed from the tree by main.ts — a fixed
          full-screen layer at opacity 0 still composites every frame. */
       #boot.gone { opacity: 0; }
       @media (prefers-reduced-motion: reduce) {
-        #boot, #boot .hint { transition: none; }
-        #boot .line::after, #boot.ready .hint { animation: none; }
-        #boot .line::after { width: 100%; }
+        #boot { transition: none; }
+        #boot .line::after { animation: none; width: 100%; }
       }
     </style>
   </head>
@@ -113,7 +97,6 @@
       <div class="stack">
         <div class="name">dead</div>
         <div class="line"></div>
-        <div class="hint"><span class="tap">tap to start</span><span class="click">click to start</span></div>
         <div class="fail">this browser could not start the game — the console has the reason.</div>
       </div>
     </div>

@@ -31,9 +31,13 @@ On foot the centre ray IS the aim ray. A shot therefore names its look owner:
   the frames a change is easing through. The shot may change distance,
   composition, lens, damping, roll and the post. Never the angles.
 - **`camera`** — the shot computes its own angles. Allowed only where nothing
-  can be aimed; in this game that is `death`. On exit the brain hands the
-  angles back through `CameraUpdate.handback`, and the app writes them into
-  the look, so you come back facing where the camera was.
+  can be aimed; in this game that is `death`, and since
+  [ADR 0119](decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md)
+  the `title` — the HUD feeds the sim neutral frames under it, so the body
+  stands and there is no gun to take. On exit the brain hands the angles back
+  through `CameraUpdate.handback`, and the app writes them into the look, so
+  you come back facing where the camera was. Leaving the title IS the start
+  of play: the takeover slides the orbit into the shoulder camera.
 
 If you find yourself wanting a camera-owned shot in a state where the player
 can shoot, the answer is a post beat (bars, focus, a lens change), not a
@@ -57,7 +61,7 @@ camera move. The vehicle's recentre is the model for the third case: a
 | `letterbox` | fraction of height | bars, top and bottom, eased |
 | `focus` | `auto` / `subject` | depth of field on the crosshair's world, or on the subject |
 | `blend` | s | how long this shot takes to TAKE OVER — the camera slides into it on a smoothstep. See below |
-| `camera` | `OwnedSpec` | for a `camera` shot: entry yaw (look / facing / travel), orbit rate, pitch, a dolly from/to over time, target height, damping |
+| `camera` | `OwnedSpec` | for a `camera` shot: entry yaw (look / facing / travel), orbit rate, pitch, a dolly from/to over time, target height, a lateral `shift` in the camera's own frame (the subject off-centre at every angle — the title's composition), damping |
 
 ## Transitions
 

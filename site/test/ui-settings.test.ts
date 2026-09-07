@@ -5,7 +5,6 @@ import type { GamepadReader } from '@schizo/client'
 import { buildSettings, type Control, type Group, type Page } from '../../content/ui/settings/schema.view'
 import { DEFAULTS, KEY, settings } from '../../content/ui/settings/store.view'
 import { settingsTab, isFocusable } from '../../content/ui/menu/tabs.view'
-import { HORDE_KEY, HORDE_SIZES, MODE_HORDE, MODE_IDS, MODE_KEY } from '../../content/modes/kit.view'
 import { revealNext } from '../../content/ui/layout/menu.view'
 
 /**
@@ -62,51 +61,25 @@ describe('the settings frame', () => {
     // that appears the day its first control lands moves every category below
     // it, and a player who learned where Controls sits finds HUD there.
     // Keybinds is GONE, folded into Controls as a page per device (ADR 0022).
-    expect(cats.map((c) => c.id)).toEqual(['gameplay', 'graphics', 'audio', 'controls', 'hud'])
+    // GAMEPLAY IS GONE (ADR 0119) — the title screen picks the mode, so the
+    // page that reloaded to do the same thing went with it. Asserted rather
+    // than assumed: a category quietly coming back is the failure this list
+    // has always existed to catch, in both directions.
+    expect(cats.map((c) => c.id)).toEqual(['graphics', 'audio', 'controls', 'hud'])
     for (const c of cats) {
       if (groupsOf(c).length === 0) expect(c.empty, `${c.id} is empty and unmarked`).toBeTruthy()
     }
   })
 
-  it('offers the horde size only under a mode that declares one', () => {
-    // The row the graphics page must NOT have. `content/world/quality.view.ts`
-    // names `?horde=N` in its own opening rule — a preset is render-only, and a
-    // sim number on a render ladder is a desync that surfaces as a divergent
-    // world minutes later rather than as an error — so the body count lives in
-    // Gameplay, beside the mode that spends it.
-    //
-    // Conditional on a DECLARATION (`MODE_HORDE`) rather than on a mode's
-    // name, which is ADR 0042's rule: survival reads the same number as a
-    // ceiling its early waves never reach, so a player moving it there would
-    // see nothing happen and correctly call the setting broken.
-    const store = new Map<string, string>()
-    const g = globalThis as { localStorage?: unknown }
-    const had = g.localStorage
-    g.localStorage = {
-      getItem: (k: string) => store.get(k) ?? null,
-      setItem: (k: string, v: string) => void store.set(k, v),
-    }
-    try {
-      const idsFor = (mode: (typeof MODE_IDS)[number]): string[] => {
-        store.set('schizo.setting.gameplay.mode', String(MODE_IDS.indexOf(mode)))
-        return controlsOf(buildSettings(fakeSpecs(), fakeMap()), 'gameplay').map((c) => c.id)
-      }
-      for (const mode of MODE_IDS) {
-        const ids = idsFor(mode)
-        expect(ids, `${mode} must always offer the mode picker`).toContain(MODE_KEY)
-        expect(ids.includes(HORDE_KEY), `${mode} horde row`).toBe(MODE_HORDE[mode])
-      }
-      // …and it offers the rungs the mode kit declares, not its own list.
-      store.set('schizo.setting.gameplay.mode', String(MODE_IDS.indexOf('sandbox')))
-      const row = controlsOf(buildSettings(fakeSpecs(), fakeMap()), 'gameplay').find(
-        (c) => c.id === HORDE_KEY,
-      )
-      expect(row?.kind).toBe('choice')
-      if (row?.kind === 'choice') expect(row.options.length).toBe(HORDE_SIZES.length)
-    } finally {
-      if (had === undefined) delete g.localStorage
-      else g.localStorage = had
-    }
+  it('offers no mode or horde row at all — the title owns that choice now', () => {
+    // The rows RELOADED to change which population a world seeds, because
+    // that is decided once before `createApp` builds anything (ADR 0042). The
+    // title makes the same decision at the one moment it is free (ADR 0119),
+    // so a second, slower way to make it is what was removed. `?horde=` is
+    // still read at boot — this asserts the MENU has nothing, not that the
+    // knob is gone.
+    const ids = allControls(cats).map((c) => c.id)
+    expect(ids.some((id) => id.startsWith('gameplay.'))).toBe(false)
   })
 
   it('builds Graphics from the specs the world declared, not from its own list', () => {

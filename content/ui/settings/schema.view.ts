@@ -15,34 +15,11 @@
  */
 
 import { clearSetting, isHandheld, readSettingIndex, writeSetting, type SettingSpec } from '@schizo/client'
-// Through the modes category's DOOR (`kit.view`), never `modes/kit` directly —
-// the folder is the unit portability is defined over (P1/P3), and that file is
-// what a sibling may reach.
-import {
-  DEFAULT_MODE,
-  HORDE_DEFAULT,
-  HORDE_KEY,
-  HORDE_OPTIONS,
-  HORDE_PARAM,
-  HORDE_SIZES,
-  MODE_HORDE,
-  MODE_IDS,
-  MODE_KEY,
-  MODE_OPTIONS,
-  MODE_PARAM,
-  hordeIndexOf,
-  hordeOf,
-  modeOf,
-} from '../../modes/kit.view'
 // The two key namespaces the graphics page is grouped by. Imported from the
 // pure content modules that own them (neither pulls in three) so the roots have
 // exactly one definition — see `specGroups`.
 import { RESOLUTION_KEY } from '../../world/quality.view'
 import { MOOD_KEY } from '../../world/mood.view'
-// Same category, and the single definition of "am I in a match" that
-// `site/main.ts` reads. The reverse edges (menu → settings) are type-only, so
-// this adds no runtime cycle.
-import { currentCode } from '../menu/multiplayer.view'
 import type { ActionMap, DeviceKind } from '@schizo/client'
 import { KEY, resetAll, settings, setBool, setNum } from './store.view'
 
@@ -266,116 +243,22 @@ const restoreGroup = (action: SettingAction): Group => ({
 })
 
 /**
- * GAMEPLAY — the run itself. One row today: which game mode a fresh world
- * seeds (ADR 0042). The category was built and marked empty long before it had
- * anything in it, which is the reason this is a group and not a new tab.
+ * THERE IS NO GAMEPLAY CATEGORY, and this note is where it was.
  *
- * PICKING RELOADS, and that is the design rather than a shortcut. Which
- * population owns the world is decided once, at boot, before `createApp` has
- * built anything — the same reason hosting a match reloads instead of
- * hot-swapping a live world onto a hub: "a reload takes a second and uses the
- * path every player already takes" (ADR 0029,
- * `content/ui/menu/multiplayer.view.ts`). Switching a live world's population
- * authority mid-run would be a second way to start a mode — the one that runs
- * rarely and breaks quietly.
+ * It held two rows — the game mode and, under a mode that declared one, the
+ * horde size — and both RELOADED, because which population owns a world is
+ * decided once before `createApp` builds anything (ADR 0042). The title
+ * screen picks the mode now and seeds it into a world that has none yet
+ * ([ADR 0119](../../../docs/decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md)),
+ * which is the same decision made at the only moment it is free — so the row
+ * was a second way to do it, the slower one, and the one that threw the
+ * session away to do it.
  *
- * STATELESS, like every control here. The pick is read back out of storage
- * each time, because `buildSettings` runs from a thunk the shell re-invokes
- * several times a second and anything held in a closure is gone by the next
- * frame — the trap `choiceFromSpec` above documents at length.
- *
- * The mode is written to storage AND put in the URL. Either alone would do on
- * a good day; both means the reload lands in the right mode even where the
- * write is swallowed (a sandboxed iframe, a locked profile — `writeSetting`
- * is best-effort by design), and a pasted link still beats what was remembered.
+ * THE HORDE SIZE WENT WITH IT and is `?horde=` only. That is a real loss of a
+ * player-facing control and it is recorded in PLAN §2.5: if it comes back it
+ * belongs on the title's Play list beside the mode that spends it, where it
+ * costs no reload either.
  */
-/** Whether this tab is in a match — guarded because `buildSettings` is built
- *  and swept headlessly by `site/test/ui-settings.test.ts` and
- *  `ui-controller.test.ts`, where there is no `location` at all. Same shape the
- *  HUD uses for `document` (`hud.view.ts`'s focus read). No DOM, no match. */
-const inMatch = (): boolean => typeof location !== 'undefined' && currentCode() !== null
-
-/**
- * Reload into a changed query string, keeping every other parameter.
- *
- * EVERY OTHER PARAMETER SURVIVES, and that is not politeness — it is the
- * difference between a reload and a different session. Rebuilding this from
- * `location.origin` dropped the whole query string, so picking a mode from
- * inside a match threw the `?match=CODE` away and dropped the player into a
- * solo world with no warning; a sweeper lost the `?horde` they were sweeping
- * and the `?gfx` they were sweeping it at. Replace one key, keep the rest.
- *
- * Shared by the two rows below the moment there were two — the second copy is
- * always the one that forgets a clause.
- */
-const reloadWith = (key: string, value: string): void => {
-  const q = new URLSearchParams(location.search)
-  q.set(key, value)
-  location.assign(`${location.pathname}?${q.toString()}`)
-}
-
-/** The mode this tab remembers — what the horde row is shown or hidden by, and
- *  read back out of storage each call for the reason the header gives. */
-const storedMode = (): (typeof MODE_IDS)[number] =>
-  modeOf(MODE_IDS[readSettingIndex(MODE_KEY, MODE_IDS.length, MODE_IDS.indexOf(DEFAULT_MODE))])
-
-/**
- * A FUNCTION, not a constant, because one of its rows is conditional: the
- * horde size is only offered by a mode that declares it (`MODE_HORDE`), and
- * `buildSettings` is re-invoked several times a second from a thunk, so the
- * row appears and disappears with the pick above it rather than with a reload.
- */
-const gameplayGroups = (): readonly Group[] => [
-  {
-    label: 'Mode',
-    controls: [
-      {
-        kind: 'choice',
-        id: MODE_KEY,
-        label: 'Game mode',
-        options: MODE_OPTIONS,
-        get: () => readSettingIndex(MODE_KEY, MODE_IDS.length, MODE_IDS.indexOf(DEFAULT_MODE)),
-        set: (i) => {
-          const id = MODE_IDS[i] ?? DEFAULT_MODE
-          writeSetting(MODE_KEY, String(i))
-          reloadWith(MODE_PARAM, id)
-        },
-      },
-      // THE HORDE SIZE, and only where it means what it says. Sandbox places
-      // exactly this many bodies over the whole map; survival reads the same
-      // number as a ceiling its early waves never reach, which is why the row
-      // is gated on a mode's own declaration rather than on its name.
-      //
-      // It reloads for the same reason the row above it does, and it is the
-      // same reason: a population is decided once, before `createApp` has
-      // built anything, and a world cannot be re-seeded under a player who is
-      // standing in it.
-      //
-      // NOT IN GRAPHICS, deliberately, and this is the note that says so.
-      // `content/world/quality.view.ts` opens by naming `?horde=N` as the
-      // thing a preset may not carry: a preset is render-only, and two clients
-      // on different presets running different SIM numbers is a desync that
-      // announces itself as a divergent world minutes later rather than as an
-      // error. A body count belongs beside the mode that spends it.
-      ...(MODE_HORDE[storedMode()]
-        ? [
-            {
-              kind: 'choice' as const,
-              id: HORDE_KEY,
-              label: 'Horde size',
-              options: HORDE_OPTIONS,
-              get: () =>
-                readSettingIndex(HORDE_KEY, HORDE_SIZES.length, hordeIndexOf(HORDE_DEFAULT)),
-              set: (i: number) => {
-                writeSetting(HORDE_KEY, String(i))
-                reloadWith(HORDE_PARAM, String(hordeOf(i)))
-              },
-            },
-          ]
-        : []),
-    ],
-  },
-]
 
 export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Category[] {
   const restoreSettings = restoreGroup({
@@ -486,24 +369,6 @@ export function buildSettings(specs: readonly SettingSpec[], map: ActionMap): Ca
   }
 
   const cats: Category[] = [
-    // IN A MATCH THE HUB OWNS THE MODE, so the row is not offered — it is not
-    // disabled or ignored, it is absent, and the category says why. The hub
-    // seeds the world and the client never runs `bootstrap` at all (ADR 0042),
-    // so a picker here could only ever have written a preference the running
-    // world did not share: the menu would read "Sandbox" while survival played.
-    // `currentCode` rather than a second copy of "what counts as a match code"
-    // — one definition, the one `site/main.ts` reads too.
-    inMatch()
-      ? {
-          id: 'gameplay',
-          label: 'Gameplay',
-          empty: 'The host chooses the mode in a match.',
-        }
-      : {
-          id: 'gameplay',
-          label: 'Gameplay',
-          groups: gameplayGroups(),
-        },
     {
       id: 'graphics',
       label: 'Graphics',

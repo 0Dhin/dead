@@ -303,6 +303,17 @@ export class LocalAuthority implements Authority {
     this.seq.spawn(def, pos, rot, this.clientId, params)
   }
 
+  /**
+   * Run a bootstrap-shaped seeder against the sequencer after creation
+   * (`SchizoApp.seed`, ADR 0119). The SAME submitter `opts.bootstrap` got —
+   * neutral owner, ordered envelopes, drained at the next `step` — so a
+   * population seeded here is the population a boot would have placed, only
+   * later. Local only by construction; a match's world is the hub's.
+   */
+  seed(fn: (s: SpawnSubmitter) => void): void {
+    fn(this.seq)
+  }
+
   despawn(id: number): void {
     // Mirror the hub: unseat occupants before despawning, or the pawn is
     // stranded ghosted with its seat state dangling.

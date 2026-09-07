@@ -359,6 +359,36 @@ they exist because there used to be four and three: the pick-up path assigned
 tick rather than worn, the gun you were already holding just fell on the
 floor.
 
+### The title screen (ADR 0119)
+
+`content/ui/title/` — two panels on the same surface, built by the HUD in
+`controls()` when the site set `hud.titleOpts` before boot, and dropped the
+frame after Play. `layout.view.ts` is the arithmetic (`titleFrame` places the
+mark top-left and the list bottom-right, as a STACK, clearing the shot's
+bars — `TITLE_LETTERBOX` lives here because the bars are what the layout has
+to clear); `title.view.ts` is the screen: root → the Play list → the loading
+beat → the leave.
+
+What it reuses, which is most of it: `MenuShell.openOn(tab)` for Settings
+and Account (the shell's own tabs, not copies), `MODE_IDS`/`MODE_LABEL`/
+`MODE_BLURB` for the Play list (a third mode is a row), the `row` chrome for
+focus and selection, and `NavRepeat`/`FocusGraph` for the stick. The HUD
+treats it exactly as it treats an open shell — the `menu` context, neutral
+input, readouts hidden — with one ordering rule: while the shell it opened is
+up, the shell reads the input and the title waits.
+
+Two things to know before touching it:
+
+- **The two panels may not overlap.** `site/test/title.test.ts` sweeps every
+  window size on both margins. The mark gives up height, then both give up
+  width; neither may cross the other or the bars.
+- **`shown` hides it under the shell.** Same reason — the shell's corners
+  reach the title's, and two panels on one pixel is a hard edge. The corner
+  menu button goes the other way: hidden ON the title, back the moment the
+  shell opens over it, because there it is the only way out on a phone.
+- **`dispose()` when it leaves.** `UiSurface.remove` frees the panel; hiding
+  it would keep two of the largest canvases in the app resident forever.
+
 ### How a rebind actually lands
 
 Worth knowing before touching `MenuShell`'s capture, because two of the three
