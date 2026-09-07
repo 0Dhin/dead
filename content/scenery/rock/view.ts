@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { ViewDef } from '@schizo/client/def'
-import { MeshBake, REFLECT_LAYER, linear, noise3, prng, vertexCel } from '../kit.view'
+import { MeshBake, linear, noise3, prng, vertexCel } from '../kit.view'
 import { rockRoot, rockShapeOf, rockSize } from './entity'
 import { archetypeOf, rockDetail, tintBandOf, type Stone } from './shape'
 
@@ -101,7 +101,8 @@ export default {
         cache.set(key, geo)
       }
       const mesh = new THREE.Mesh(geo, vertexCel('rock', { rim: 0.06 }))
-      mesh.layers.enable(REFLECT_LAYER)
+      // NOT on `REFLECT_LAYER`: seven hundred stones are seven hundred draws
+      // in the mirrored pass, for a reflection of pebbles. The trees are.
       mesh.castShadow = true
       mesh.receiveShadow = true
       mesh.scale.setScalar(size)

@@ -12,9 +12,10 @@ import { makeCelMaterial } from '@schizo/client/materials'
 
 /**
  * The layer the water's planar reflection renders (`content/world/water.view.ts`):
- * the ground and the grown scenery join it; bodies, grass and the sheets do
- * not. Declared here rather than beside the water because an entity folder may
- * import this kit and not `content/world` (P1).
+ * the ground and the TREES join it; the rocks (hundreds of draws for a mirror
+ * of pebbles), the bodies, the grass and the sheets do not. Declared here
+ * rather than beside the water because an entity folder may import this kit
+ * and not `content/world` (P1).
  */
 export const REFLECT_LAYER = 2
 

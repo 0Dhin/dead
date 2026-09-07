@@ -263,3 +263,38 @@ with distance, reflection distortion, the refraction depth check. Leave: its
 depth-buffer shoreline (impossible under MSAA here and worse than the height
 texture), `depthWrite: false` (ours writes depth for the mist and the DoF),
 Gerstner waves, texture assets.
+
+## 7. Third pass, 2026-09-07 — what §6 became
+
+Built the same day as the look, as [ADR 0121](decisions/0121-the-water-mirrors-the-sky-and-the-shore-is-a-gradient.md)
+(the surface, the shore, the tier field) and [ADR 0120](decisions/0120-a-rock-is-stood-on-where-it-is-seen.md)
+(the rocks, which the same frames indicted). What changed, against §6's list:
+
+| §6 said | What is in the tree |
+|---|---|
+| The lake mirrors the fog | The reflected ray is lifted to `REFLECT_MIN_Y` before it samples the dome; the mist lean is gone from the mirror; `REFLECT_MAX` 0.45, `REFLECT_TINT` 0.6 |
+| No shelf→deep gradient | Three stops: the bed through the first hand, `SHALLOW` over the shelf (now actually used on the refracting graphs), `DEEP` past `DEEP_FROM` |
+| A foam ribbon | Lace: the noise's pass mark rises with depth, lines under it, flecks beyond, tinted toward the dome, dimmed with the mood |
+| Glint only in the sun's lobe | `SPARKLE_FLOOR` puts a share of the sparkle over the whole surface by day; a broad hardened lobe joins the tight glint; both scale with the key |
+| Isotropic ripples | Stretched ×2.4 along `WIND_DIR`, drifting with `windPhase`; slope fades to a third past 60 m |
+| The body ignores the mood | `setLight(keyI, fillI)` from `applyLook`; the body is an albedo under `LIT_*`; the key's shadow darkens it on MEDIUM+ |
+| Nothing on the bank is in the water | `Quality.waterReflect` on HIGH: a `reflector()` at a quarter of the buffer seeing `REFLECT_LAYER` (ground, trees, rocks), mixed into the mirror at 0.7 and bent by the ripple normal |
+| No shadows on the surface | `shadow(sun)` on the FULL and PLANAR graphs |
+| Harsh polygons at the line | The sheet fades in from exactly the scene over `EDGE_FADE`; the ground's bed↔wet step is a wobbled ±0.2 m with a silt mottle; `POOL_BANK` 0.12 over `POOL_SHORE` 3 |
+| Cheap and full look alike from 8 m | The cheap graph took every ALU change (the ramp, the lift, the lace, the lit body, the wind); what it still lacks is the copy, the caustics, the sparkle and the shadow |
+| The `pool` station stood in reeds | It stands on the mere's east bank at 8 m, absolute |
+
+And what §6 did not ask for but the same frames did: **lily pads** on the pools
+whose stamp says `lilies` (the pond, the tarn, the mere; never the ford), a
+species OF the surface on the grass pipeline — its stem the depth, its pad at
+the level, bobbing on the wave field, a flower on one pad in four; **fish
+shadows** cruising each pool's shelf, drawn before the sheets so the copy bends
+them; **leaves** drifting down the wind and returning upwind when they beach;
+and the **dragonflies and mayflies** now gated on the water's own level rather
+than the land map's guess at it.
+
+**Owed, still.** Everything in §5 (nothing has been played), plus: the planar
+pass's cost on a healthy adapter; whether `PLANAR_MIX` 0.7 reads as a
+reflection or as a second picture; the lily pads' bob and the fish in motion
+(both built, neither watched moving); the pebbles' density against a real
+meadow; `blackout`, `neon` and `ashfall` over the new surface.

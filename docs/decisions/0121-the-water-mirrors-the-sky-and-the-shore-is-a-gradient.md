@@ -70,9 +70,10 @@ quarter of the buffer) and `water` is documented as fragment cost only; a dial t
 quietly bought a second scene render would have been the tier work's own lesson
 forgotten. Capped off on a tight machine. One reflector, its plane at the level of
 the pool nearest the camera each frame; its virtual camera sees `REFLECT_LAYER` only
-— the ground and the grown scenery. Not the bodies (every instanced pool is
-`frustumCulled = false` and would resubmit the whole horde), not the grass, not the
-sheets. The layer constant lives in `content/scenery/kit.view.ts` because an entity
+— the ground and the trees. Not the rocks (the first probe put seven hundred stones
+into the mirrored pass at the `wood` station — 1619 draws against 974 — for a
+reflection of pebbles), not the bodies (every instanced pool is `frustumCulled =
+false` and would resubmit the whole horde), not the grass, not the sheets. The layer constant lives in `content/scenery/kit.view.ts` because an entity
 folder may import that kit and not `content/world` (P1).
 
 **Three materials, one worn.** A node that is built costs whether or not it is read

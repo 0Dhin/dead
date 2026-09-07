@@ -492,9 +492,10 @@ export function makeWater(
   // One reflector, one plane: its target rides at the level of the pool
   // nearest the camera each frame (`update`), so a far pool at another level
   // mirrors a hair off. Its virtual camera sees `REFLECT_LAYER` only — the
-  // ground and the grown scenery; not the bodies (every instanced pool is
-  // `frustumCulled = false` and would resubmit the whole horde), not the grass
-  // (thirty thousand plants), not the sheets themselves.
+  // ground and the trees; not the rocks (measured: seven hundred stones were
+  // seven hundred more draws at the `wood` station for a mirror of pebbles),
+  // not the bodies (every instanced pool is `frustumCulled = false` and would
+  // resubmit the whole horde), not the grass, not the sheets themselves.
   const refl = reflector({ resolutionScale: PLANAR_RES, generateMipmaps: false, bounces: false })
   refl.target.rotateX(-Math.PI / 2)
   view.scene.add(refl.target)

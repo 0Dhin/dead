@@ -45,8 +45,9 @@ export interface ScatterRecipe {
   /** No planting above this height — the rim's bare ground. */
   bareAbove: number
   /** The STONES pass (ADR 0120): a finer grid at `spacing / 2.2`, and the
-   *  share of its cells that grow a small stone where the ground wants one
-   *  most — bare dirt, a slope, a shore. */
+   *  share of its cells that grow a stone worth a collider where the ground
+   *  wants one most — bare dirt, a slope, a shore. Small: every stone is a
+   *  draw call, and the pebbles between them are the grass pipeline's. */
   stones: number
 }
 
@@ -59,7 +60,7 @@ export const SCATTER: ScatterRecipe = {
   slopeMax: 0.42,
   margin: 6,
   bareAbove: 28,
-  stones: 0.12,
+  stones: 0.05,
 }
 
 /**
@@ -133,7 +134,7 @@ export function scatterPlacements(r: ScatterRecipe, terrain: TerrainRecipe, shel
         const seed = Math.floor(dHash2(gx, gz, r.seed + 1002) * 1e6)
         out.push(rock(terrain, x, y, z, yaw, size, h7, seed))
         if (size >= 1.3) {
-          const n = 1 + Math.floor(h6 * 2.99)
+          const n = 1 + Math.floor(h6 * 1.99)
           for (let k = 0; k < n; k++) {
             const a = dHash2(gx, gz, r.seed + 2000 + k) * 6.283185307179586
             const d = size * (1.1 + 0.7 * dHash2(gx, gz, r.seed + 2100 + k))
@@ -170,12 +171,12 @@ export function scatterPlacements(r: ScatterRecipe, terrain: TerrainRecipe, shel
       if (gxr > r.slopeMax || gzr > r.slopeMax) continue
       const slope = Math.min(1, Math.max(gxr, gzr) / r.slopeMax)
       const shore = level !== -Infinity && y < level + 2.2 ? 1 : 0
-      const want = r.stones * (0.15 + 1.2 * land.bare + 0.9 * slope + 0.9 * shore) * (1 - 0.5 * land.forest)
+      const want = r.stones * (0.15 + 1.2 * land.bare + 0.9 * slope + 0.4 * shore) * (1 - 0.5 * land.forest)
       if (h1 > want) continue
       if (onPaved(terrain, r.margin, x, z) || inShell(shells, x, z)) continue
       const h5 = dHash2(gx, gz, r.seed + 5404)
       const h7 = dHash2(gx, gz, r.seed + 5606)
-      out.push(rock(terrain, x, y, z, h5 * 6.283185307179586, 0.3 + h5 * 0.35, h7, Math.floor(dHash2(gx, gz, r.seed + 5808) * 1e6)))
+      out.push(rock(terrain, x, y, z, h5 * 6.283185307179586, 0.42 + h5 * 0.3, h7, Math.floor(dHash2(gx, gz, r.seed + 5808) * 1e6)))
     }
   }
   return out

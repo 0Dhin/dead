@@ -1,5 +1,5 @@
 {
-  "takenAt": "2026-09-06T19:05:53.366Z",
+  "takenAt": "2026-09-07T16:05:25.847Z",
   "note": "COUNTS ONLY — headless timings are SwiftShader and mean nothing",
   "tiers": {
     "off": {
@@ -8,9 +8,9 @@
       "stations": [
         {
           "station": "spawn",
-          "drawCalls": 165,
-          "triangles": 625471,
-          "geometries": 115,
+          "drawCalls": 255,
+          "triangles": 538371,
+          "geometries": 159,
           "textures": 41,
           "passes": 3,
           "buffer": [
@@ -21,9 +21,9 @@
         },
         {
           "station": "meadow",
-          "drawCalls": 238,
-          "triangles": 714247,
-          "geometries": 163,
+          "drawCalls": 353,
+          "triangles": 636507,
+          "geometries": 219,
           "textures": 41,
           "passes": 3,
           "buffer": [
@@ -34,9 +34,9 @@
         },
         {
           "station": "pool",
-          "drawCalls": 109,
-          "triangles": 552579,
-          "geometries": 166,
+          "drawCalls": 136,
+          "triangles": 431057,
+          "geometries": 222,
           "textures": 41,
           "passes": 3,
           "buffer": [
@@ -47,9 +47,9 @@
         },
         {
           "station": "wood",
-          "drawCalls": 377,
-          "triangles": 852947,
-          "geometries": 170,
+          "drawCalls": 580,
+          "triangles": 796847,
+          "geometries": 225,
           "textures": 41,
           "passes": 3,
           "buffer": [
@@ -60,9 +60,9 @@
         },
         {
           "station": "plaza",
-          "drawCalls": 157,
-          "triangles": 619133,
-          "geometries": 170,
+          "drawCalls": 241,
+          "triangles": 530133,
+          "geometries": 225,
           "textures": 41,
           "passes": 3,
           "buffer": [
@@ -79,9 +79,9 @@
       "stations": [
         {
           "station": "spawn",
-          "drawCalls": 188,
-          "triangles": 959765,
-          "geometries": 115,
+          "drawCalls": 278,
+          "triangles": 764185,
+          "geometries": 159,
           "textures": 48,
           "passes": 8,
           "buffer": [
@@ -92,9 +92,9 @@
         },
         {
           "station": "meadow",
-          "drawCalls": 272,
-          "triangles": 1057843,
-          "geometries": 163,
+          "drawCalls": 391,
+          "triangles": 872603,
+          "geometries": 220,
           "textures": 48,
           "passes": 8,
           "buffer": [
@@ -105,9 +105,9 @@
         },
         {
           "station": "pool",
-          "drawCalls": 154,
-          "triangles": 908647,
-          "geometries": 166,
+          "drawCalls": 166,
+          "triangles": 654493,
+          "geometries": 222,
           "textures": 48,
           "passes": 8,
           "buffer": [
@@ -118,9 +118,9 @@
         },
         {
           "station": "wood",
-          "drawCalls": 447,
-          "triangles": 1224181,
-          "geometries": 173,
+          "drawCalls": 673,
+          "triangles": 1066361,
+          "geometries": 228,
           "textures": 48,
           "passes": 8,
           "buffer": [
@@ -131,9 +131,9 @@
         },
         {
           "station": "plaza",
-          "drawCalls": 180,
-          "triangles": 953427,
-          "geometries": 173,
+          "drawCalls": 264,
+          "triangles": 755947,
+          "geometries": 228,
           "textures": 48,
           "passes": 8,
           "buffer": [
@@ -150,11 +150,11 @@
       "stations": [
         {
           "station": "spawn",
-          "drawCalls": 203,
-          "triangles": 1094084,
-          "geometries": 117,
-          "textures": 65,
-          "passes": 20,
+          "drawCalls": 313,
+          "triangles": 1255386,
+          "geometries": 161,
+          "textures": 67,
+          "passes": 21,
           "buffer": [
             1280,
             577
@@ -163,11 +163,11 @@
         },
         {
           "station": "meadow",
-          "drawCalls": 287,
-          "triangles": 1192162,
-          "geometries": 165,
-          "textures": 65,
-          "passes": 20,
+          "drawCalls": 441,
+          "triangles": 1374086,
+          "geometries": 222,
+          "textures": 67,
+          "passes": 21,
           "buffer": [
             1280,
             577
@@ -176,11 +176,11 @@
         },
         {
           "station": "pool",
-          "drawCalls": 169,
-          "triangles": 1042966,
-          "geometries": 168,
-          "textures": 65,
-          "passes": 20,
+          "drawCalls": 210,
+          "triangles": 1143352,
+          "geometries": 226,
+          "textures": 67,
+          "passes": 21,
           "buffer": [
             1280,
             577
@@ -189,11 +189,11 @@
         },
         {
           "station": "wood",
-          "drawCalls": 462,
-          "triangles": 1358500,
-          "geometries": 175,
-          "textures": 65,
-          "passes": 20,
+          "drawCalls": 780,
+          "triangles": 1601280,
+          "geometries": 232,
+          "textures": 67,
+          "passes": 21,
           "buffer": [
             1280,
             577
@@ -202,11 +202,11 @@
         },
         {
           "station": "plaza",
-          "drawCalls": 195,
-          "triangles": 1087746,
-          "geometries": 175,
-          "textures": 65,
-          "passes": 20,
+          "drawCalls": 299,
+          "triangles": 1247148,
+          "geometries": 232,
+          "textures": 67,
+          "passes": 21,
           "buffer": [
             1280,
             577
@@ -221,11 +221,11 @@
       "stations": [
         {
           "station": "spawn",
-          "drawCalls": 207,
-          "triangles": 1092714,
-          "geometries": 116,
-          "textures": 73,
-          "passes": 25,
+          "drawCalls": 395,
+          "triangles": 1513252,
+          "geometries": 160,
+          "textures": 79,
+          "passes": 27,
           "buffer": [
             1280,
             577
@@ -234,11 +234,11 @@
         },
         {
           "station": "meadow",
-          "drawCalls": 291,
-          "triangles": 1190792,
-          "geometries": 164,
-          "textures": 73,
-          "passes": 25,
+          "drawCalls": 568,
+          "triangles": 1711032,
+          "geometries": 221,
+          "textures": 79,
+          "passes": 27,
           "buffer": [
             1280,
             577
@@ -247,11 +247,11 @@
         },
         {
           "station": "pool",
-          "drawCalls": 173,
-          "triangles": 1041596,
-          "geometries": 167,
-          "textures": 73,
-          "passes": 25,
+          "drawCalls": 266,
+          "triangles": 1358518,
+          "geometries": 225,
+          "textures": 79,
+          "passes": 27,
           "buffer": [
             1280,
             577
@@ -260,11 +260,11 @@
         },
         {
           "station": "wood",
-          "drawCalls": 466,
-          "triangles": 1357130,
-          "geometries": 174,
-          "textures": 73,
-          "passes": 25,
+          "drawCalls": 974,
+          "triangles": 2045866,
+          "geometries": 231,
+          "textures": 80,
+          "passes": 27,
           "buffer": [
             1280,
             577
@@ -273,11 +273,11 @@
         },
         {
           "station": "plaza",
-          "drawCalls": 199,
-          "triangles": 1086376,
-          "geometries": 174,
-          "textures": 73,
-          "passes": 25,
+          "drawCalls": 383,
+          "triangles": 1508544,
+          "geometries": 231,
+          "textures": 80,
+          "passes": 27,
           "buffer": [
             1280,
             577

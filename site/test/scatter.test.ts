@@ -26,7 +26,7 @@ describe('the scatter', () => {
     const rocks = placed.filter((p) => p.def === 'rock')
     const boulders = rocks.filter((p) => sizeOf(p) >= 1).length
     expect(boulders, 'boulders do not outnumber the trees by much').toBeLessThan(by('tree') * 1.8)
-    expect(rocks.length - boulders, 'a field has stones underfoot').toBeGreaterThan(300)
+    expect(rocks.length - boulders, 'a field has stones underfoot').toBeGreaterThan(200)
     expect(by('mushroom'), 'the litter has mushrooms').toBeGreaterThan(20)
     const kinds = new Set(placed.filter((p) => p.def === 'tree').map((p) => (p.params as { kind?: string }).kind))
     expect([...kinds].sort()).toEqual(['bush', 'dead', 'pine', 'round'])

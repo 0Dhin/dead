@@ -143,14 +143,17 @@ function stances(): { play: THREE.Frustum; shadow: THREE.Frustum }[] {
 }
 
 describe('what the scatter costs a frame', () => {
-  it('is 1082 meshes over 659 k triangles, and 9 materials between them', async () => {
+  it('is 821 meshes over 621 k triangles, and 9 materials between them', async () => {
     const { meshes } = await scatterScene()
-    // 143 trees (bark, plus leaves on all but the four dead ones), 752 rocks
-    // (ADR 0120: boulders with their families, and a finer pass of small
-    // stones on dirt, slopes and shores), 48 mushroom clumps. A change here is
-    // a change to the drawn scenery: say so, and re-baseline on purpose.
-    expect(meshes.length).toBe(1082)
-    expect(meshes.reduce((n, m) => n + tris(m), 0)).toBe(658_972)
+    // 143 trees (bark, plus leaves on all but the four dead ones), 491 rocks
+    // (ADR 0120: boulders with their families, and a finer pass of stones
+    // worth a collider on dirt, slopes and shores — the pebbles between them
+    // are the grass pipeline's, and cost no draw), 48 mushroom clumps. A
+    // change here is a change to the drawn scenery: say so, and re-baseline
+    // on purpose. Every mesh is a draw call when it is in frame, which is why
+    // the stones pass was cut from 752 rocks to 491 after the first probe.
+    expect(meshes.length).toBe(821)
+    expect(meshes.reduce((n, m) => n + tris(m), 0)).toBe(620_652)
     // Sharing is not the lever anyone is looking for: bark, five leaf tint
     // buckets, the needle green, stone and mushroom — nine materials over four
     // hundred and ninety-six meshes, and the WebGPU backend keys pipelines by
