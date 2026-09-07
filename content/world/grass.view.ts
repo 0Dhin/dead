@@ -804,9 +804,16 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     const bob = rip !== null ? asFloat(rip.r) : float(0)
     const root = vec3(rootXZ.x, ground.h.add(bob), rootXZ.y)
     const N = ground.normal
-    // No wind, no curve, no splay on a stone or a pad; no press on a stone.
+    // No wind, no curve, no splay on a stone or a pad — and NO PRESS on
+    // either. The press term is `upright = 1 − flat`, a SHORTENING: it lies a
+    // blade down by taking height out of its stem. A floating species' "stem"
+    // is the water's depth, so any press at all sank the pad off the surface
+    // toward the bed — half a metre in a pond, which is exactly how the pads
+    // came to be reported as sitting on the bottom (the water sheet then
+    // composited over them, and lifting them only pushed them back up toward
+    // the line). A pad is pressed by being shoved sideways, not by drowning.
     const limber = species.rigid === true || species.floats === true ? float(0) : float(1)
-    const pressable = species.rigid === true ? float(0) : float(1)
+    const pressable = species.rigid === true || species.floats === true ? float(0) : float(1)
 
     // --- the plant's size: its own lot, the clump's, the zone, the swell, the land
     const v = attribute<'vec3'>('position', 'vec3').y

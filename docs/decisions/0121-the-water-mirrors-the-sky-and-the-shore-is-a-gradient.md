@@ -107,15 +107,40 @@ its subject measures nothing (docs/performance.md).
 Two reports against the first cut, both right, both fixed here rather than in a
 new ADR because they are this pass's own loose ends.
 
-**"The lily pads are on the bottom."** They were not — their STEMS were. The
-species was built stem-plus-parts like every other plant, so `PlantMesh.stem()`
-drew the stalk: 1 cm by 1.7 m, five hundred to a pond, a green mat on the bed.
-The lily carries no stem geometry now, and the pad is a proper `pad` dish (a
+**"The lily pads are on the bottom."** Reported twice, and it was TWO faults —
+the second only found because the first fix did not satisfy the report.
+
+*The stalks.* The species was built stem-plus-parts like every other plant, so
+`PlantMesh.stem()` drew a 1 cm × 1.7 m ribbon from bed to surface, five hundred
+to a pond: a green mat on the bed. The lily carries no stem geometry now (a real
+pad's stalk is a thread nobody sees), and the pad is a proper `pad` dish — a
 notch to the centre, radial veins, a lifted rim, per-plant size, a bloom on one
-in five) taking the WATER's normal tilted by the wave field rather than the
-bed's. Two placement lessons came with it: a floating species must pay none of
-the sward's `base` — the slope break and tuft patches are statements about
-GROUND — and the drift, not the depth, is what keeps a pond from being paved.
+in five — taking the WATER's normal tilted by the wave field rather than the
+bed's.
+
+*And the pads themselves, which really were on the bottom.* `waterLevel` walked
+the pool uniforms in a `Loop` whose count is a uniform, with an `If` inside. That
+evaluated correctly in a COMPUTE shader (which is why the placement gate agreed
+there was water there) and in a FRAGMENT one (which is why the ground's own
+waterline was right) — and came back as "no water" in a VERTEX shader, which is
+the stage a pad asks how deep the water is. Every pad clamped to its 0.05 m floor
+and sat five centimetres off the bed. It is unrolled over `MAX_POOLS` now, with a
+mask instead of a branch, so it means the same thing in every stage; `liliesAt`
+went the same way for the same reason.
+
+**How it was found, because the route matters more than the answer here.** Four
+things were wrong-but-plausible and all four were tested and rejected: the press
+field shortening the stem, the wave-field bob sinking the root, alpha-to-coverage
+under MSAA, and draw ordering against the sheets (making the pads transparent so
+they drew after the water made them vanish outright — which was itself the clue
+that they were UNDER it). What settled it was colouring the pad by its own `h`:
+a uniform green across a pond whose depth runs 0.2 to 1.7 m says `h` is a
+constant, and the only constant it could be was the floor.
+
+Two placement lessons came with it: a floating species must pay none of the
+sward's `base` — the slope break and tuft patches are statements about GROUND —
+and it must be immune to the press, which is a SHORTENING and would sink a pad
+rather than lie it down.
 
 **"The swimmer should be more in the water."** Also right, and measurable:
 `boneWorldOf` against the waterline put the treading head 0.09 over and the

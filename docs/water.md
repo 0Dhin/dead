@@ -342,3 +342,23 @@ camera and the collider ride.
 **Not verified:** none of this has been played. The bob and the roll were built
 and never watched in motion; the crawl was read with its prone blend pinned, as
 ADR 0105's own findings had to be.
+
+### The pads, again — and the real reason
+
+The stem fix above was right and did not finish the job: the pads themselves
+were on the bed. `waterLevel` walked the pool uniforms in a `Loop` whose count
+is a uniform with an `If` inside, and that construct answered correctly in the
+COMPUTE stage (the placement gate) and in the FRAGMENT stage (the ground's
+waterline) but returned "no water" in the VERTEX stage — where a floating plant
+asks how deep the water is. Every pad clamped to its 0.05 m floor and sat five
+centimetres off the bottom, under a surface the same function was drawing
+correctly ten metres away. `waterLevel` and `liliesAt` are unrolled over
+`MAX_POOLS` now, masked rather than branched, so one function means one thing in
+every stage.
+
+Worth keeping for the next time something is placed from a vertex shader: four
+plausible causes were tested and rejected first (the press field, the wave-field
+bob, alpha-to-coverage under MSAA, draw order against the sheets). The test that
+actually settled it was colouring the pad by its own height — a pond whose depth
+runs 0.2 to 1.7 m came out one flat colour, which can only mean the height is a
+constant.

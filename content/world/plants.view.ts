@@ -523,7 +523,7 @@ export const PLANTS: Record<string, Plant> = {
     shape: (c) => {
       const bloom = smoothstep(0.78, 0.82, c.r5)
       return byTag(c, [
-        [TAG.tube, () => pad(c, { r: 0.23, notch: 0.17, cup: 0.28, lift: 0.02 })],
+        [TAG.tube, () => pad(c, { r: 0.23, notch: 0.17, cup: 0.28, lift: 0.03 })],
         [
           TAG.disc,
           () => {

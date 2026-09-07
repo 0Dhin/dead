@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { If, Loop, color, float, int, ivec2, mix, mx_fractal_noise_float, normalWorld, positionWorld, smoothstep, texture, uniform, uniformArray, vec2, vec3 } from 'three/tsl'
+import { color, float, int, ivec2, mix, mx_fractal_noise_float, normalWorld, positionWorld, smoothstep, texture, uniform, uniformArray, vec2, vec3 } from 'three/tsl'
 import type { Node, UniformNode } from 'three/webgpu'
 import { asFloat, asVec3, asVec4 } from './tsl.view'
 import { REFLECT_LAYER } from '../scenery/kit.view'
@@ -372,19 +372,28 @@ const driveWater = (u: WaterUniforms, recipe: TerrainRecipe): void => {
  * reaching a `mix`.
  */
 export const WATER_NONE = -1e6
+/**
+ * UNROLLED over `MAX_POOLS`, not a dynamic `Loop`, and that is a bug fix rather
+ * than a micro-optimisation: a `Loop` whose count is a uniform, with an `If`
+ * inside it, evaluated fine in a COMPUTE and in a FRAGMENT shader but came back
+ * as "no water" in a VERTEX one — which is where the lily pads ask how deep the
+ * water is (ADR 0121). Every pad sat 5 cm off the BED, under a surface the same
+ * function placed correctly for the ground beside it, and the placement gate —
+ * computed in the compute stage — agreed there was water there. Eight
+ * iterations with a mask is a handful of ALU either way; one that means the
+ * same thing in every stage is worth more.
+ */
 export const waterLevel = (water: WaterUniforms, xz: Node<'vec2'>): Node<'float'> => {
-  const level = float(WATER_NONE).toVar()
-  Loop(water.count as unknown as number, ({ i }) => {
-    const p = asVec4(water.pools.element(i))
+  let level: Node<'float'> = float(WATER_NONE)
+  for (let k = 0; k < MAX_POOLS; k++) {
+    const p = asVec4(water.pools.element(k))
     const d = xz.sub(p.xy)
-    const isRound = asFloat(water.round.element(i))
+    const isRound = asFloat(water.round.element(k))
     const inDisc = d.length().lessThanEqual(p.z)
     const inBox = d.x.abs().lessThanEqual(p.z).and(d.y.abs().lessThanEqual(p.w))
-    const inside = isRound.greaterThan(0.5).select(inDisc, inBox)
-    If(inside, () => {
-      level.assign(level.max(asFloat(water.levels.element(i))))
-    })
-  })
+    const inside = isRound.greaterThan(0.5).select(inDisc, inBox).and(int(k).lessThan(water.count))
+    level = asFloat(inside.select(level.max(asFloat(water.levels.element(k))), level))
+  }
   return level
 }
 
@@ -402,17 +411,16 @@ export const underwaterAt = (water: WaterUniforms, xz: Node<'vec2'>, y: Node<'fl
 /** How thickly the pool holding `xz` grows lily pads, 0 where none does — the
  *  same footprint walk `waterLevel` makes (ADR 0121). */
 export const liliesAt = (water: WaterUniforms, xz: Node<'vec2'>): Node<'float'> => {
-  const out = float(0).toVar()
-  Loop(water.count as unknown as number, ({ i }) => {
-    const p = asVec4(water.pools.element(i))
+  let out: Node<'float'> = float(0)
+  for (let k = 0; k < MAX_POOLS; k++) {
+    const p = asVec4(water.pools.element(k))
     const d = xz.sub(p.xy)
-    const round = asFloat(water.round.element(i))
+    const round = asFloat(water.round.element(k))
     const inDisc = d.length().lessThanEqual(p.z)
     const inBox = d.x.abs().lessThanEqual(p.z).and(d.y.abs().lessThanEqual(p.w))
-    If(round.greaterThan(0.5).select(inDisc, inBox), () => {
-      out.assign(out.max(asFloat(water.lilies.element(i))))
-    })
-  })
+    const inside = round.greaterThan(0.5).select(inDisc, inBox).and(int(k).lessThan(water.count))
+    out = asFloat(inside.select(out.max(asFloat(water.lilies.element(k))), out))
+  }
   return out
 }
 
