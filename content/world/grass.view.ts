@@ -267,13 +267,16 @@ export const RINGS: readonly Ring[] = [
     plant: 'lily',
     floats: true,
     drift: true,
+    // The first frame showed four pads: the drift band and a narrow depth
+    // window had left almost no cell for them. Most of a pond's shelf, in
+    // broad drift patches, at a mat's density.
     habitat: (g) =>
       g.lilies
-        .mul(smoothstep(0.3, 0.5, g.depth))
-        .mul(float(1).sub(smoothstep(1.1, 1.6, g.depth)))
-        .mul(smoothstep(0.35, 0.65, g.drift)),
+        .mul(smoothstep(0.25, 0.4, g.depth))
+        .mul(float(1).sub(smoothstep(1.3, 1.9, g.depth)))
+        .mul(smoothstep(0.2, 0.5, g.drift)),
     minGrass: 0.5,
-    w: 100, spacing: 0.7, density: 0.55, in0: 0, in1: 0, out0: 22, out1: 30, cap: [128, 96],
+    w: 120, spacing: 0.55, density: 0.9, in0: 0, in1: 0, out0: 22, out1: 30, cap: [128, 128],
   },
 
   // --- stones underfoot (ADR 0120). The boulders and the stones you can

@@ -12,14 +12,98 @@ would act on. A status file you have to date-check is not a status file. Cut
 it again the moment it starts reading like a changelog.)*
 
 ---
+**2026-09-07, branch `dhin`** — **the water mirrors the sky and a rock is stood
+on where it is seen** ([ADR 0121](docs/decisions/0121-the-water-mirrors-the-sky-and-the-shore-is-a-gradient.md),
+[ADR 0120](docs/decisions/0120-a-rock-is-stood-on-where-it-is-seen.md)), on top of
+the front door ([ADR 0119](docs/decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md))
+and the device tiers ([0116](docs/decisions/0116-a-device-picks-its-own-tier-and-a-tier-is-a-pixel-budget.md),
+[0117](docs/decisions/0117-resolution-is-a-governor-and-it-only-ever-repairs.md)).
+All three gates green; the CONTENT stamp moved four times (the basin profile,
+the rock's shape, the `lilies` field, the scatter); the goldens did not; the
+probe was re-baselined twice and the second run is the one kept.
 
-**2026-09-06, branch `dhin`** — **the game has a front door, and behind it
-the game knows what machine it is on** ([ADR 0119](docs/decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md)
-on top of [0116](docs/decisions/0116-a-device-picks-its-own-tier-and-a-tier-is-a-pixel-budget.md),
-[0117](docs/decisions/0117-resolution-is-a-governor-and-it-only-ever-repairs.md),
-[0118](docs/decisions/0118-a-corpse-may-not-be-teleported-into-a-free-root.md)).
-All three gates green. The stamp moved once more, for the split in
-`content/world/world.ts`; the goldens did not.
+## The water, second pass
+
+**Looked at first, on a real GPU, at noon, dusk and under `bloodmoon`**
+([docs/water.md §6](docs/water.md)). The surface mirrored the fog from every
+bank — grey milk at noon, a pink plane at dusk — because the mirror leaned into
+`fogColor` under ~19° and from a bank every reflected ray is that low; the body
+was a constant on an unlit material; the foam was a solid ribbon; the FULL sheet
+was opaque at the line and drew the 2 m grid's triangles round every pool.
+
+**What is in the tree now** ([docs/water.md §7](docs/water.md)): the reflected
+ray is lifted to the sky's band before it samples the dome; the body is a lit
+three-stop albedo (`setLight(keyI, fillI)` from `applyLook`, the key's shadow
+darkening it on MEDIUM+); foam is a lace that dissolves outward; sparkles live
+over the whole surface by day; ripples are wind-stretched and drift with
+`windPhase`; the sheet fades in from EXACTLY the scene over the first 0.18 m of
+depth, the ground's bed↔wet step is a wobbled ±0.2 m with a silt mottle, and the
+basin's rim is 0.12 m over 3 m — nothing crisp is left to trace the polygon
+with. **Three graphs, one worn per tier**: CHEAP (OFF/LOW), FULL (MEDIUM),
+PLANAR (HIGH — `Quality.waterReflect`, a `reflector()` at a quarter of the
+buffer seeing `REFLECT_LAYER`: the ground and the trees). Fish shadows cruise
+each pool's shelf under the sheet; leaves drift down the wind on it; dragonflies
+and mayflies gate on the water's own level.
+
+**Seen after (HIGH, noon, nvidia/ampere):** the pond is a saturated turquoise
+with a visible shelf, its edge a soft gradient with no ribbon; the mere from
+8 m is a blue lake rather than a grey one, though its far half still pales
+where the planar term leans into the fog (`PLANAR_FOG` was cut from 0.6 to 0.25
+on that frame and not re-looked). Not seen moving: anything. Not seen at all:
+`blackout`, `neon`, `ashfall`.
+
+## The rocks
+
+**The collider is the drawn stone.** `PrimGeom` gained `convex` (a hull over a
+point cloud, ADR 0120); the rock's shape is grown ONCE in the sim domain
+(`content/scenery/rock/shape.ts`: its own icosphere, two octaves of the kit's
+noise, `dSin`/`dCos`, bedded) and `entity.ts` hulls each stone while `view.ts`
+draws the same triangles — `scenery-models.test.ts` holds every drawn vertex
+within 1e-4 m of a hull point. The old sphere put its top half a metre over a
+squashed boulder.
+
+**The look**: four stone palettes by tint band, facets lit by how they face up
+and by hollow-versus-knob, a noise-gated moss CAP (the first cut was a coat —
+seen, fixed, not re-looked), lichen on the sides, a wet foot near a level. 80,
+180 or 320 faces a stone by size.
+
+**The count**: 491 rocks where there were 165 — boulders to 3.2 m on slopes and
+bare ground with one or two satellites each as their own placements, and a
+finer pass of stones worth a collider on dirt, slopes and shores. The pebbles
+between them are a grass species (`pebble`, rigid, one indirect draw, no
+collider), as the lily pads are a grass species (`lily`, floating).
+
+## The numbers, counted
+
+`npm run probe`, headless, 1280×577, re-taken 2026-09-07 (`docs/performance.md`
+has both tables; the `pool` station moved to the mere's east bank and is not
+comparable with its old row):
+
+| tier | passes | meadow draws / tris | wood draws / tris | pool draws / tris |
+|---|---|---|---|---|
+| off | 3 | 353 / 637 k | 580 / 797 k | 136 / 431 k |
+| low | 8 | 391 / 873 k | 673 / 1,066 k | 166 / 654 k |
+| medium | 21 | 441 / 1,374 k | 780 / 1,601 k | 210 / 1,143 k |
+| high | 27 | 568 / 1,711 k | 974 / 2,046 k | 266 / 1,359 k |
+
+**The stones are draw calls** — +150 at `meadow`, +318 at `wood` on MEDIUM
+against the last baseline, every one a CPU submit on a frame whose render
+submit was already the CPU's biggest line. The first cut (752 rocks) read 974
+at `wood` on MEDIUM and was cut before it was kept. **The mirror is a second
+submission**: two passes and +127…+194 draws on HIGH. No millisecond has been
+taken for either; the lever if a station says so is `BatchedMesh` per palette
+with per-object culling.
+
+## What is owed
+
+- **Play it.** Nothing here has been played — the shore underfoot, the boulders
+  as cover, the pads under a swimmer, the fish and leaves in motion.
+- **Milliseconds.** The planar pass and the stones, at `pool` and `wood`, in
+  one sitting on a healthy adapter.
+- **A second look** at the moss cap, the mere's far half, and the pads (drawn
+  after the base fix; not yet framed).
+- **The moods** `blackout`, `neon`, `ashfall` over the new surface.
+- Everything the previous status owed a phone (below) still stands.
 
 ## The front door
 

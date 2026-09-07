@@ -471,8 +471,10 @@ export const PLANTS: Record<string, Plant> = {
   /**
    * LILY (ADR 0121) — a pad on the still water and, one pad in four, a flower.
    * The stem is the stalk under the surface, which nobody sees; the big flat
-   * DISC is the pad, a finger over the level; three small discs standing up are
-   * the flower, collapsed to nothing on the pads that carry none. 22 vertices.
+   * DISC is the pad — 0.4 m, Breath of the Wild's scale, a finger over the
+   * level so the sheet never wins the depth test at a grazing angle; three
+   * small discs standing up are the flower, collapsed to nothing on the pads
+   * that carry none. 20 vertices.
    */
   lily: {
     geometry: () => {
@@ -489,11 +491,12 @@ export const PLANTS: Record<string, Plant> = {
       const petal = disc(c, { size: 0.045, spread: 0.02, lift: 0.05, tilt: 0.75 })
       return byTag(c, [
         [TAG.stem, () => stem(c, 1)],
-        [TAG.disc, () => asVec3(c.param.lessThan(0.15).select(disc(c, { size: 0.16, spread: 0, lift: 0.015, tilt: 0 }), mix(partFrame(c).pos, petal, flower)))],
+        [TAG.disc, () => asVec3(c.param.lessThan(0.15).select(disc(c, { size: 0.2, spread: 0, lift: 0.03, tilt: 0 }), mix(partFrame(c).pos, petal, flower)))],
       ])
     },
     colour: (c) => {
-      const pad = asVec3(mix(vec3(0.2, 0.4, 0.19), vec3(0.4, 0.58, 0.27), c.r4))
+      // Deep and waxy: at (0.2, 0.4) the pads read as pale flakes under a noon key.
+      const pad = asVec3(mix(vec3(0.11, 0.33, 0.12), vec3(0.22, 0.48, 0.19), c.r4))
       return asVec3(isTag(c, TAG.disc).and(c.param.greaterThan(0.15)).select(pick4(c.drift, CHALK, ROSE, CREAM, CHALK), pad))
     },
   },
