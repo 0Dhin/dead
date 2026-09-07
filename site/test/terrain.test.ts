@@ -151,5 +151,7 @@ describe('the shipped terrain', () => {
 })
 
 // `c` moved on 2026-09-04 when the shallows were dug (ADR 0105): (0, −110) is
-// inside that pool's skirt, so the ground there now slopes toward the water.
-const PIN = { a: 1.114403486251831, b: 17.108718872070312, c: -2.9320929050445557 }
+// inside that pool's skirt, so the ground there now slopes toward the water —
+// and again on 2026-09-07 when the shore was widened and the rim lowered
+// (`POOL_SHORE`/`POOL_BANK`, docs/water.md §6), which moves every skirt.
+const PIN = { a: 1.114403486251831, b: 17.108718872070312, c: -3.0331506729125977 }

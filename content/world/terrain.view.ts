@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { If, Loop, color, float, int, ivec2, mix, mx_fractal_noise_float, normalWorld, positionWorld, smoothstep, texture, uniform, uniformArray, vec2, vec3 } from 'three/tsl'
 import type { Node, UniformNode } from 'three/webgpu'
 import { asFloat, asVec3, asVec4 } from './tsl.view'
+import { REFLECT_LAYER } from '../scenery/kit.view'
 import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
 import { heightfieldMesh, type BodyRec, type PrimGeom, type SimWorld } from '@schizo/engine'
@@ -131,6 +132,16 @@ const BED_DEEP = 0x2f3d3c
 const BED_DEEP_M = 2.2
 const WET_BAND = 0.9
 const WET_DARKEN = 0.72
+/** THE LINE ITSELF is soft and wobbled: bed to wet over ±`SHORE_SOFT` metres of
+ *  height, the crossing pushed about by `SHORE_WOBBLE` of a noise at
+ *  `SHORE_NOISE_M`, and a pale silt mottle over `SILT_BAND` either side. The
+ *  first cut stepped in 13 cm, which on a 2 m grid drew the terrain's
+ *  triangles round every pool as a hard line (docs/water.md §6). */
+const SHORE_SOFT = 0.2
+const SHORE_WOBBLE = 0.1
+const SHORE_NOISE_M = 0.7
+const SILT = 0x9a8f78
+const SILT_BAND = 0.5
 /** The most pools a world may carry into the shader — a uniform array's
  *  length is compile-time. The recipe may hold more; the ground paints the
  *  first eight. */
@@ -302,9 +313,11 @@ export const groundAlbedo = (
   const under = p.y.sub(level)
   const bed = asVec3(mix(color(BED), color(BED_DEEP), smoothstep(float(0), float(BED_DEEP_M), under.negate())))
   const wetBand = asFloat(float(1).sub(smoothstep(float(0), float(WET_BAND), under)))
-  const wet = asVec3(mix(dry, dry.mul(WET_DARKEN), wetBand))
-  const shaded = asVec3(mix(wet, bed, float(1).sub(smoothstep(float(-0.08), float(0.05), under))))
-  return shaded.mul(cloudShade(look, p.xz))
+  const shoreN = asFloat(mx_fractal_noise_float(p.xz.mul(1 / SHORE_NOISE_M), 2, 2, 0.5))
+  const silt = asFloat(smoothstep(0.15, 0.6, shoreN).mul(float(1).sub(smoothstep(float(0.05), float(SILT_BAND), under.abs()))))
+  const wet = asVec3(mix(mix(dry, dry.mul(WET_DARKEN), wetBand), color(SILT), silt.mul(0.55)))
+  const line = asFloat(smoothstep(float(-SHORE_SOFT), float(SHORE_SOFT), under.add(shoreN.mul(SHORE_WOBBLE))))
+  return asVec3(mix(bed, wet, line)).mul(cloudShade(look, p.xz))
 }
 
 export interface PavedUniforms {
@@ -598,6 +611,8 @@ export function makeTerrainView(view: View): TerrainView {
     // again on a tier that said not to.
     mesh.castShadow = casts
     mesh.receiveShadow = true
+    // In the water's planar reflection (`water.view.ts`).
+    mesh.layers.enable(REFLECT_LAYER)
     mesh.matrixAutoUpdate = false
     mesh.updateMatrix()
     view.scene.add(mesh)

@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { attribute, float, positionLocal, sin, time, vec3 } from 'three/tsl'
 import type { ViewDef } from '@schizo/client/def'
-import { MeshBake, linear, prng, vertexCel } from '../kit.view'
+import { MeshBake, REFLECT_LAYER, linear, prng, vertexCel } from '../kit.view'
 import { TREE_UNIT, treeKind, treeRootY, treeSize, type TreeKind } from './entity'
 
 /**
@@ -368,6 +368,7 @@ export default {
       const foot = -treeRootY(kind, size)
       const add = (geo: THREE.BufferGeometry, mat: THREE.Material): void => {
         const mesh = new THREE.Mesh(geo, mat)
+        mesh.layers.enable(REFLECT_LAYER)
         mesh.castShadow = true
         mesh.receiveShadow = true
         mesh.scale.setScalar(s)

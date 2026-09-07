@@ -13,7 +13,9 @@ import {
   mx_noise_float,
   positionWorld,
   reflect,
+  reflector,
   screenUV,
+  shadow,
   smoothstep,
   texture,
   uniform,
@@ -29,164 +31,170 @@ import { poolsOf, waterLevelAt, type TerrainStamp } from '../terrain/kit'
 import { cloudShade, makeHeightSampler, type TerrainView } from './terrain.view'
 import { halfExtentsOf, pressAt, type PressField } from './press.view'
 import { rippleAt, type RippleField } from './ripple.view'
+import { WIND_DIR } from './grass.view'
 import type { Quality } from './quality.view'
 import { asFloat, asVec3 } from './tsl.view'
+import { REFLECT_LAYER } from '../scenery/kit.view'
 
 /**
- * THE WATER, DRAWN (ADR 0105) — one flat sheet per pool at the recipe's own
- * level, shaded the way Breath of the Wild shades a lake.
+ * THE WATER, DRAWN (ADR 0105, second pass 2026-09-07) — one flat sheet per
+ * pool at the recipe's own level, shaded the way Breath of the Wild shades a
+ * lake. `docs/water.md` §1 lists the painterly claims and §6 what the first
+ * frames of it got wrong; each claim is one term here:
  *
- * ── What the look is made of ──
+ *   · DEPTH IS COLOUR — a three-stop body: the bed seen through the first hand
+ *     of water, a SATURATED shelf, a deep the eye cannot enter. Depth is
+ *     VERTICAL, off the ground's own height texture (`makeHeightSampler`),
+ *     not the depth buffer — which cannot be read under MSAA mid-pass and
+ *     would make the shoreline crawl with the camera anyway.
+ *   · THE SKY IS IN IT — a fresnel-weighted dome at the reflected direction,
+ *     LIFTED to the sky's band before it is sampled (`REFLECT_MIN_Y`): from a
+ *     bank every reflected ray grazes the horizon, and the horizon is haze,
+ *     so the lake used to mirror the fog. On HIGH the scene itself is in it
+ *     too (`Quality.waterReflect`): a planar render from under the plane at a
+ *     quarter of the buffer, of the ground and the grown scenery only.
+ *   · THE BODY IS LIT — an unlit material used to paint the same blue under
+ *     `blackout` as at noon. The body is an albedo under the mood's fill and
+ *     key (`LIT_*`), darkened under the key's shadow on the tiers that cast.
+ *   · THE SUN SITS ON IT — a tight glint, a broad hardened lobe (the stylised
+ *     specular), and sparkles that live over the whole surface by day rather
+ *     than only inside the sun's lobe.
+ *   · THE SURFACE MOVES A LITTLE — two 3-D noises stretched along the wind
+ *     and drifting with it, differenced into a normal that fades with
+ *     distance; a fine jitter joins when it rains; the WAVE FIELD's gradient
+ *     (`ripple.view.ts`) bends it where something has moved the water.
+ *   · FOAM SAYS WHERE THE EDGE IS — a lace that is dense at the line and
+ *     dissolves outward, inward lines across it, sparse flecks beyond; a
+ *     RING off the press field at a body's edge; a trail behind it; a
+ *     whitening on the wave field's crests.
+ *   · THE EDGE IS A GRADIENT — over the first hand of depth the sheet fades
+ *     to exactly the scene. The terrain is a 2 m grid and a flat plane cuts
+ *     it along triangle edges; an opaque sheet at the line drew that polygon.
+ *   · THE BED IS SEEN THROUGH IT (the tiers with the copy) — the scene,
+ *     sampled through the rippled normal, bent by depth; the bend is
+ *     cancelled where it would drag the bank (the height sampler at the
+ *     offset says the ground there is above the level). Caustics light the
+ *     bed and the shelf by day. Rain rings arrive with `Look.fall`.
  *
- * BotW's water is not a simulation; it is a handful of painterly claims that
- * happen to be physically shaped, and each of them is one term here:
+ * Alpha-blended over the opaque scene with depth WRITTEN, so the mist and the
+ * depth of field read the surface's own distance. Double-sided.
  *
- *   · DEPTH IS COLOUR. A shallow shelf is nearly clear and teal, the middle
- *     is a saturated blue you cannot see into. The depth is VERTICAL and
- *     comes from the ground's own height texture (`makeHeightSampler`, the
- *     grass's four texels), not from the depth buffer — which cannot be
- *     read under MSAA mid-pass and would make the shoreline crawl with the
- *     camera anyway. `absorb = 1 − e^(−depth·k)` drives colour and alpha.
- *   · THE SKY IS IN IT. A fresnel-weighted reflection of the dome — the
- *     mood's zenith/sky/horizon at the reflected direction, leaning into the
- *     fog's own colour near the horizon because the far shore is in the mist
- *     — plus the luminary's GLINT along the reflection lobe and SPARKLES: a
- *     thresholded fine noise that only lives inside that lobe and twinkles.
- *     No planar render of the scene: the mist ends the world at 40 m, and
- *     the cost would buy fog reflected in fog.
- *   · THE SURFACE MOVES A LITTLE. Two 3D noises (time is the third axis, so
- *     they churn rather than slide) differentiated into a normal; a fine
- *     jitter joins them when it rains. Flat mesh — a lake has no swell.
- *   · FOAM SAYS WHERE THE EDGE IS. A band where the water is shallower than
- *     `FOAM_DEPTH`, broken by noise and crossed by slow inward lines; a RING
- *     hugging any body in the water, read off the press field's own gradient
- *     (its stamp falls off at the body's edge, which is where the churn is);
- *     and a streaky trail behind it from the press the body left, decaying
- *     with it. The rings that run out from a body are not painted at all —
- *     they are WAVES, from `ripple.view.ts`, read as a normal.
- *   · THE BED IS SEEN THROUGH IT. The scene is copied once when the first
- *     sheet draws (`viewportTexture` — the pass is resolved and restarted
- *     round the copy, which is why MSAA is no obstacle here where it is for
- *     depth) and sampled through the rippled normal, so legs and stones bend
- *     under the surface and the deep absorbs them. On the tier that skips it
- *     the sheet blends by alpha instead — see TWO MATERIALS below.
- *   · LIGHT ON THE BED. Caustics in the shallows: two ridged noises multiplied,
- *     fading with depth, in the key's colour, only by day.
- *   · RAIN. Rings from hashed cells, expanding and fading, when the mood
- *     falls.
+ * ── THREE MATERIALS, not one graph with the terms multiplied out ──
  *
- * Alpha-blended over the opaque scene with depth WRITTEN, so the mist and
- * the depth of field read the surface's own distance and a wader's legs show
- * through the shallows. Double-sided: from underneath the same graph runs
- * with the view inverted, which lands on total reflection — Snell's window
- * for free.
+ * A node that is BUILT costs whether or not its result is read: the viewport
+ * copy copies the whole drawing buffer, a reflector renders the scene. So
+ * there are three complete graphs, compiled at boot, and `setTier` assigns
+ * one — a swap, never a rebuild (ADR 0016):
  *
- * ── TWO MATERIALS, not one graph with the terms multiplied out ──
+ *   CHEAP  (water < 1)      one ripple layer forward-differenced, the wave
+ *                           field, the lifted dome, lace foam, alpha-blended.
+ *                           Six noises, no copy, no shadow.
+ *   FULL   (water ≥ 1)      everything above the line: two ripple layers, the
+ *                           scene copy and refraction, caustics, sparkles, the
+ *                           key's shadow. Opaque — the scene is composited
+ *                           through it.
+ *   PLANAR (waterReflect)   FULL plus the planar reflection.
  *
- * `Quality.water` used to SCALE the outputs of one graph, which meant every
- * tier paid for everything and threw most of it away. Two costs in particular
- * are not scalable at all:
- *
- *   · The `viewportTexture` node copies the WHOLE drawing buffer (16.6 MB at
- *     1080p, ~66 MB at HIGH's pixel ratio) every frame a sheet is on screen.
- *     A node that is BUILT copies whether or not its result is read, so a
- *     zero multiplier bought nothing.
- *   · The ripple normal differences `rippleH` four times, and each of those
- *     is three 3-D noises — twelve per water fragment, of which the tier
- *     scaled exactly one layer.
- *
- * So there are two complete fragment graphs, built at construction, and
- * `setTier` assigns `mesh.material`:
- *
- *   FULL  (water ≥ 1) — everything above, refraction included. 19 noises per
- *                       water fragment plus the copy.
- *   CHEAP (water < 1) — one ripple layer forward-differenced (3 noises), the
- *                       wave-field tap, fresnel to the sky, shore foam and the
- *                       wakes, alpha-blended. 6 noises, NO viewport node at
- *                       all. At water = 0 the field-driven terms (the wave
- *                       normal and the wakes) go to zero, because neither
- *                       compute runs there — what is left is the flat tinted
- *                       sheet with its fresnel, which is what OFF has always
- *                       drawn. A pool is drawn at EVERY tier: one a player
- *                       cannot see is one they walk into.
- *
- * Both pipelines compile at boot, so switching tiers is a material swap and
- * never a graph rebuild — ADR 0016 forbids rebuilding a graph on a gameplay
- * event, and a menu click assigning a material that already exists is not one.
- * Both depth-write, for the reason above.
+ * A pool is drawn at EVERY tier: one a player cannot see is one they walk
+ * into.
  *
  * ── What moves in it ──
  *
- * Spray and sound are WORLD-owned, like the press field: every frame the
- * root bodies near the camera are tested against the water level, a body
- * moving at the surface throws spray at a rate set by its speed, a body
- * arriving from above at speed throws a burst and a plop. No per-def
- * wiring: the pawn, a walker, a truck and a tumbling doll all splash by the
- * same rule.
- *
- * The spray is ONE instanced camera-facing quad (`emitters.ts`'s shape, and
- * `THREE.Points` is 1 px under WebGPU so it is not that): 96 pooled droplets
- * carrying their own size and opacity in an instance attribute. It used to be
- * 96 `THREE.Sprite`s — 96 draw calls, and every live droplet wrote the ONE
- * shared `SpriteMaterial.opacity`, so the oldest particle's fade set the
- * alpha of the whole burst.
+ * Spray and sound are WORLD-owned, like the press field: every frame the root
+ * bodies near the camera are tested against the level; a body moving at the
+ * surface throws spray by its speed, one arriving from above throws a burst
+ * and a plop. The spray is ONE instanced camera-facing quad.
  */
 
 // ---------------------------------------------------------------------------
 // Tunables — the look
 // ---------------------------------------------------------------------------
 
-/** The two colours depth mixes between: a warm teal seen over the shelf, a
- *  saturated cerulean over the middle. Both lean toward the sky's own colour
- *  in the graph, so a red moon reddens the lake. */
-const SHALLOW = 0x5fb8b0
-const DEEP = 0x1f5d9c
-/** Absorption per metre of depth: 0.35 m of shelf keeps 70% of what is
- *  under it, 2.5 m keeps a tenth. */
+/** The body's two colours: a saturated turquoise over the shelf, a deep
+ *  cerulean past it. Both lean into the sky's own hue in the graph, so a red
+ *  moon reddens the lake, and both are LIT by the mood (`LIT_*`). */
+const SHALLOW = 0x3ec4b4
+const DEEP = 0x1a4f95
+/** Over `SHELF_M` of depth the bed seen through the surface gives way to the
+ *  shelf colour — `SHELF_SHOW` of it, so legs and stones still read through
+ *  the turquoise. Past `DEEP_FROM` the deep absorbs at `ABSORB` per metre:
+ *  1.5 m keeps a third of the shelf, 3 m a tenth. */
+const SHELF_M = 0.45
+const SHELF_SHOW = 0.72
+const DEEP_FROM = 0.3
 const ABSORB = 0.95
-/** Alpha at the waterline and in the deep. The shelf never goes fully clear
- *  — glass-clear water reads as no water. */
-const ALPHA_SHALLOW = 0.3
+/** Alpha for the graph with no scene copy, at the shelf and in the deep. */
+const ALPHA_SHALLOW = 0.5
 const ALPHA_DEEP = 0.94
-/** How much of the reflected sky the surface takes at grazing angles, and
- *  the base reflectance head-on. 0.04 is water; the cap keeps a lake from
- *  becoming a mirror the moment you look across it. */
+/** Metres of depth over which the sheet fades in from exactly the scene —
+ *  see THE EDGE IS A GRADIENT above. */
+const EDGE_FADE = 0.18
+/** Fresnel: water's F0, the cap on how much sky a grazing look takes, how far
+ *  the mirror is tinted by the body (coloured glass — a pale sky mirrored
+ *  straight is milk), and the least elevation the reflected ray is lifted to
+ *  before it samples the dome. */
 const F0 = 0.04
-const REFLECT_MAX = 0.62
-/** The far reflection leans into the fog's colour below this reflected
- *  elevation — the far bank is in the mist. */
-const REFLECT_MIST_Y = 0.32
-/** How far the reflected sky is TINTED by the water's own body colour. A
- *  pale noon sky mirrored straight reads as milk at a grazing angle; BotW's
- *  lakes stay blue from every angle because the mirror is coloured glass. */
-const REFLECT_TINT = 0.45
-/** The luminary's glint: a tight lobe, and how bright — past the bloom
- *  threshold on purpose, the one thing on the surface meant to bloom. */
+const REFLECT_MAX = 0.45
+const REFLECT_TINT = 0.6
+const REFLECT_MIN_Y = 0.22
+/** How lit the body is: `LIT_FLOOR + LIT_FILL·fill + LIT_KEY·key·day`, capped.
+ *  Noon (key 2.2, fill 0.98) lands at 1.14, the shipped night at 0.36,
+ *  `blackout` at 0.31 — a lake that is dark when the world is. */
+const LIT_FLOOR = 0.25
+const LIT_FILL = 0.5
+const LIT_KEY = 0.18
+const LIT_MAX = 1.15
+/** The body under the key's shadow, where the glint and sparkle also die. */
+const SHADOW_DARK = 0.55
+/** The glint: a tight lobe past the bloom threshold on purpose. The broad
+ *  lobe beside it is `pow` then a smoothstep, which is what gives a stylised
+ *  highlight an EDGE. Both scale with the key's strength. */
 const GLINT_POW = 260
 const GLINT_AMP = 2.4
-/** Sparkles: the noise's scale in 1/m, its threshold, how bright, and how
- *  wide a lobe about the glint they live in. */
+const SPEC_POW = 14
+const SPEC_FROM = 0.3
+const SPEC_TO = 0.62
+const SPEC_AMP = 0.16
+/** Sparkles: the noise's scale in 1/m, its threshold, how bright, the lobe
+ *  about the glint they favour, and the FLOOR — the share that lives over the
+ *  whole surface by day whatever the sun's angle. */
 const SPARKLE_M = 0.06
 const SPARKLE_FROM = 0.64
-const SPARKLE_AMP = 2.6
-const SPARKLE_LOBE = 6
+const SPARKLE_AMP = 2.2
+const SPARKLE_LOBE = 2
+const SPARKLE_FLOOR = 0.22
 const SPARKLE_RATE = 0.9
-/** Ripples: two layers, metres per feature and how fast they churn, and the
- *  slope they put on the normal. Small: BotW's lakes barely move. */
+/** Ripples: two layers, metres per feature and how fast they churn, the
+ *  slope they put on the normal. The broad layer's domain is stretched
+ *  `RIPPLE_STRETCH` along the wind and both drift with `windPhase`, so they
+ *  are wind-drawn rather than boiling in place. The slope falls to
+ *  `RIPPLE_FAR_SLOPE` over `RIPPLE_FAR_FROM`…`TO` metres: a full-strength
+ *  normal at sixty metres only shimmers. */
 const RIPPLE_M = 2.6
 const RIPPLE_RATE = 0.16
 const RIPPLE_FINE_M = 0.75
 const RIPPLE_FINE_RATE = 0.4
 const RIPPLE_SLOPE = 0.075
+const RIPPLE_STRETCH = 2.4
+const RIPPLE_DRIFT = 0.35
+const RIPPLE_FAR_FROM = 15
+const RIPPLE_FAR_TO = 60
+const RIPPLE_FAR_SLOPE = 0.35
 /** The gradient step (m) the normal is differenced over. */
 const RIPPLE_EPS = 0.12
-/** Foam: the depth the shore band reaches to, the noise that breaks it, and
- *  the inward lines crossing it. */
-const FOAM_DEPTH = 0.16
+/** Foam. The band reaches `FOAM_DEPTH` in; the noise that breaks it passes
+ *  `FOAM_FROM` at the line and a rising mark further in, so the lace is dense
+ *  at the edge and dissolves rather than stopping. Inward lines cross it;
+ *  sparse flecks reach `FOAM_FLECK_DEPTH`. The white leans toward the dome,
+ *  which is what lights foam, and dims with the mood. */
+const FOAM_DEPTH = 0.22
 const FOAM_M = 1.1
-const FOAM_FROM = 0.42
+const FOAM_FROM = 0.58
 const FOAM_LINES = 3
 const FOAM_LINE_RATE = 0.35
+const FOAM_FLECK_DEPTH = 0.7
+const FOAM_ALPHA = 0.8
+const FOAM_MIX = 0.85
 const FOAM = 0xf2f8fa
 /**
  * The wake. The press field's stamp is a plateau that falls to nothing at
@@ -211,9 +219,11 @@ const CREST_AMP = 0.35
  *  sim's heights are small on purpose. */
 const RIPPLE_GAIN = 2.2
 /** Refraction: screen-space offset per unit of normal tilt at one metre,
- *  fading in over the first hand of depth so the shore is never pulled. */
+ *  fading in over the first hand of depth, and the screen-to-world factor
+ *  the guard uses to ask the height sampler what the offset would land on. */
 const REFRACT_K = 0.22
 const REFRACT_DEPTH_IN = 0.35
+const REFRACT_GUARD = 1.5
 /** What the bed loses on the way up through the shelf — a warm teal cast. */
 const SEEN_TINT = 0x8fd6cc
 /** Caustics: the cells' scale, their rate, how bright on the bed. */
@@ -224,10 +234,19 @@ const CAUSTIC_AMP = 0.28
 const RAIN_CELLS = 1.6
 const RAIN_RATE = 1.8
 const RAIN_AMP = 0.9
+/** The planar reflection (HIGH): the buffer fraction it renders at, its share
+ *  of the mirror term, how far the ripple normal bends it (screen fraction),
+ *  and its lean into the fog with the fragment's distance — the mirrored
+ *  render carries the scene's fog node but not the post mist. */
+const PLANAR_RES = 0.25
+const PLANAR_MIX = 0.7
+const PLANAR_DISTORT = 0.03
+const PLANAR_FOG_FROM = 25
+const PLANAR_FOG_TO = 70
+const PLANAR_FOG = 0.6
 /** m the surface sheet reaches past a pool's stamp — the basin is dug a
  *  bank higher than the water at the edge, so nothing past it shows. */
 const SHEET_MARGIN = 2
-
 // ---------------------------------------------------------------------------
 // Tunables — what moves
 // ---------------------------------------------------------------------------
@@ -272,6 +291,8 @@ export interface Water {
   update(view: View, world: SimWorld, dt: number): void
   setTier(q: Quality): void
   setWind(speed: number): void
+  /** The mood's key and fill intensities — what lights the body (`LIT_*`). */
+  setLight(key: number, fill: number): void
   /** The mood's precipitation, 0…1 — rain rings and a rougher surface. */
   readonly fall: UniformNode<'float', number>
   /** 0 above every surface … 1 with the camera under one. The environment
@@ -308,15 +329,15 @@ function sprayTexture(): THREE.DataTexture {
   return t
 }
 
-/** The dome at a direction — `skyGradientNode`'s shape, on a direction of
- *  our choosing rather than the fragment's own. */
+/** The dome at a direction — `skyGradientNode`'s shape on a direction of our
+ *  choosing, lifted to `REFLECT_MIN_Y` first (see the header). */
 const skyAt = (u: SkyUniforms, d: Node<'vec3'>) => {
-  const up = d.y.max(0)
-  const down = d.y.negate().max(0)
-  const above = mix(mix(asVec3(u.horizon), asVec3(u.sky), smoothstep(0.02, 0.24, up)), asVec3(u.zenith), smoothstep(0.22, 0.72, up))
-  const below = mix(asVec3(u.horizon), asVec3(u.ground), smoothstep(0.02, 0.38, down))
-  return asVec3(mix(below, above, smoothstep(-0.02, 0.02, d.y)))
+  const dc = vec3(d.x, d.y.max(REFLECT_MIN_Y), d.z).normalize()
+  const up = dc.y
+  return asVec3(mix(mix(asVec3(u.horizon), asVec3(u.sky), smoothstep(0.02, 0.24, up)), asVec3(u.zenith), smoothstep(0.22, 0.72, up)))
 }
+
+type SurfaceKind = 'cheap' | 'full' | 'planar'
 
 export function makeWater(
   view: View,
@@ -325,59 +346,79 @@ export function makeWater(
   ripple: RippleField,
   sky: SkyUniforms,
   fogColor: UniformNode<'color', THREE.Color>,
+  /** The key light, for the shadow tap on the graphs that cast. Optional so
+   *  a headless rig builds without a light. */
+  sun: THREE.DirectionalLight | null = null,
 ): Water {
   const look = terrain.look
   const heightAt = makeHeightSampler(terrain)
-    /** How much of the two FIELD-driven terms (the wave normal, the wakes) the
+  /** How much of the two FIELD-driven terms (the wave normal, the wakes) the
    *  cheap surface takes: 1 at LOW, 0 at OFF where neither compute runs. The
    *  full graph has no tier uniform — it IS the tier. */
   const uFields = uniform(1)
   const uTime = uniform(0)
   const uWind = uniform(1)
+  /** The mood's key and fill. Defaults are a lit day, so a water built and
+   *  never driven looks like water rather than like ink. */
+  const uKey = uniform(1.5)
+  const uFill = uniform(0.7)
   const fall = uniform(0)
+  const wind = vec2(WIND_DIR.x, WIND_DIR.y)
+  const across = vec2(-WIND_DIR.y, WIND_DIR.x)
 
-  // --- the ripple height and its normal
-  const rippleH = (xz: Node<'vec2'>) => {
-    const broad = mx_noise_float(vec3(xz.mul(1 / RIPPLE_M), uTime.mul(RIPPLE_RATE).mul(uWind.mul(0.5).add(0.5))))
-    const fine = mx_noise_float(vec3(xz.mul(1 / RIPPLE_FINE_M).add(vec2(7.3, 2.1)), uTime.mul(RIPPLE_FINE_RATE)))
-    const rain = mx_noise_float(vec3(xz.mul(1 / 0.3), uTime.mul(3.5))).mul(fall).mul(0.5)
-    return asFloat(broad.add(fine.mul(0.45)).add(rain))
+  /** How lit the body is — see `LIT_*`. */
+  const lit = () => asFloat(float(LIT_FLOOR).add(uFill.mul(LIT_FILL)).add(uKey.mul(LIT_KEY).mul(look.day)).clamp(0, LIT_MAX))
+  /** The key's strength as a 0…1 weight on the specular terms. */
+  const keyWeight = () => asFloat(uKey.mul(0.5).min(1))
+
+  // --- the ripple height and its normal, in a wind-stretched, wind-drifted domain
+  const drifted = (xz: Node<'vec2'>, k: number) => xz.add(wind.mul(look.windPhase.mul(RIPPLE_DRIFT * k)))
+  const broadDomain = (xz: Node<'vec2'>) => {
+    const p = drifted(xz, 1)
+    return vec2(p.dot(wind).div(RIPPLE_STRETCH), p.dot(across))
   }
-  const rippleNormal = (xz: Node<'vec2'>) => {
+  const broadH = (xz: Node<'vec2'>) =>
+    asFloat(mx_noise_float(vec3(broadDomain(xz).mul(1 / RIPPLE_M), uTime.mul(RIPPLE_RATE).mul(uWind.mul(0.5).add(0.5)))))
+  const rippleH = (xz: Node<'vec2'>) => {
+    const fine = mx_noise_float(vec3(drifted(xz, 0.6).mul(1 / RIPPLE_FINE_M).add(vec2(7.3, 2.1)), uTime.mul(RIPPLE_FINE_RATE)))
+    const rain = mx_noise_float(vec3(xz.mul(1 / 0.3), uTime.mul(3.5))).mul(fall).mul(0.5)
+    return asFloat(broadH(xz).add(fine.mul(0.45)).add(rain))
+  }
+  const rippleNormal = (xz: Node<'vec2'>, slope: Node<'float'>) => {
     const e = RIPPLE_EPS
     const dx = rippleH(xz.add(vec2(e, 0))).sub(rippleH(xz.sub(vec2(e, 0))))
     const dz = rippleH(xz.add(vec2(0, e))).sub(rippleH(xz.sub(vec2(0, e))))
-    const k = RIPPLE_SLOPE / (2 * e)
-    return asVec3(vec3(dx.mul(-k), 1, dz.mul(-k)).normalize())
+    const k = slope.mul(RIPPLE_SLOPE / (2 * e))
+    return asVec3(vec3(dx.mul(k.negate()), 1, dz.mul(k.negate())).normalize())
   }
-  /**
-   * The same normal for a quarter of the noise: the broad layer alone (no
-   * fine jitter, no rain roughness — the cheap tier draws neither), and a
-   * FORWARD difference sharing its centre sample, so three evaluations do
-   * what the central difference needs four of. Twelve noises become three.
-   * The half-texel bias a forward difference carries is nothing at a slope
-   * of 0.075 over a 0.12 m step.
-   */
-  const rippleNormalCheap = (xz: Node<'vec2'>) => {
+  /** The broad layer alone, forward-differenced sharing its centre sample:
+   *  three noises where the central difference of two layers costs twelve. */
+  const rippleNormalCheap = (xz: Node<'vec2'>, slope: Node<'float'>) => {
     const e = RIPPLE_EPS
-    const h = (at: Node<'vec2'>) =>
-      asFloat(mx_noise_float(vec3(at.mul(1 / RIPPLE_M), uTime.mul(RIPPLE_RATE).mul(uWind.mul(0.5).add(0.5)))))
-    const c = h(xz)
-    const dx = h(xz.add(vec2(e, 0))).sub(c)
-    const dz = h(xz.add(vec2(0, e))).sub(c)
-    const k = RIPPLE_SLOPE / e
-    return asVec3(vec3(dx.mul(-k), 1, dz.mul(-k)).normalize())
+    const c = broadH(xz)
+    const dx = broadH(xz.add(vec2(e, 0))).sub(c)
+    const dz = broadH(xz.add(vec2(0, e))).sub(c)
+    const k = slope.mul(RIPPLE_SLOPE / e)
+    return asVec3(vec3(dx.mul(k.negate()), 1, dz.mul(k.negate())).normalize())
   }
 
-  // --- foam at the shore: a band by depth, broken by noise, crossed by lines
-  //     that run inward slower than the eye expects
-  const shoreFoam = (xz: Node<'vec2'>, depth: Node<'float'>) => {
+  // --- foam at the shore: lace, lines, flecks (see FOAM_*)
+  const shoreFoam = (xz: Node<'vec2'>, depth: Node<'float'>, full: boolean) => {
     const band = asFloat(float(1).sub(smoothstep(float(0), float(FOAM_DEPTH), depth)))
     const n = asFloat(mx_fractal_noise_float(vec3(xz.mul(1 / FOAM_M), uTime.mul(0.25)), 2, 2, 0.5)).mul(0.5).add(0.5)
+    // Dense at the line, dissolving outward: the mark the noise must pass
+    // rises as the band falls.
+    const mark = n.mul(band.mul(0.4).add(0.6)).sub(float(1).sub(band).mul(0.2))
+    const lace = smoothstep(float(FOAM_FROM), float(FOAM_FROM + 0.18), mark)
     const lines = asFloat(depth.mul(1 / FOAM_DEPTH).mul(FOAM_LINES).sub(uTime.mul(FOAM_LINE_RATE)).fract())
-    const line = smoothstep(0.55, 0.75, lines).mul(float(1).sub(smoothstep(0.75, 0.95, lines)))
-    const broken = smoothstep(float(FOAM_FROM), float(FOAM_FROM + 0.28), n.mul(band))
-    return asFloat(broken.max(line.mul(band).mul(smoothstep(0.35, 0.6, n))))
+    const line = smoothstep(0.55, 0.75, lines).mul(float(1).sub(smoothstep(0.75, 0.95, lines))).mul(band.mul(band)).mul(smoothstep(0.35, 0.6, n))
+    let foam = asFloat(lace.max(line))
+    if (full) {
+      const n2 = asFloat(mx_noise_float(vec3(xz.mul(1 / 0.4).add(vec2(3.1, 9.7)), uTime.mul(0.3)))).mul(0.5).add(0.5)
+      const flecks = smoothstep(0.8, 0.88, n2).mul(float(1).sub(smoothstep(float(0.1), float(FOAM_FLECK_DEPTH), depth))).mul(0.7)
+      foam = asFloat(foam.max(flecks))
+    }
+    return foam
   }
 
   // --- the wake: a ring at the body, a streaked trail behind it, and a
@@ -386,17 +427,13 @@ export function makeWater(
     const pr = pressAt(press, xz)
     const grad = asFloat(pr.gb.length())
     const ring = smoothstep(float(RING_GRAD * 0.6), float(RING_GRAD), grad).mul(smoothstep(float(RING_PRESS), float(RING_PRESS + 0.3), asFloat(pr.r)))
-    // Two octaves make the trail read as churn rather than a painted disc;
-    // the cheap surface takes one, which is the difference between a streak
-    // that breaks up and one that breaks up twice.
     const streak = asFloat(
       full
         ? mx_fractal_noise_float(vec3(xz.mul(1 / TRAIL_M), uTime.mul(0.8)), 2, 2, 0.5)
         : mx_noise_float(vec3(xz.mul(1 / TRAIL_M), uTime.mul(0.8))),
     ).mul(0.5).add(0.5)
     // The trail is the press a body LEFT — its plateau, where it still
-    // stands, is the body's own and stays clear. Under a resting swimmer
-    // nothing foams but the ring.
+    // stands, is the body's own and stays clear.
     const left = float(1).sub(smoothstep(float(RING_PRESS), float(RING_PRESS + 0.3), asFloat(pr.r)))
     const trail = smoothstep(float(TRAIL_FROM), float(TRAIL_FULL), asFloat(pr.r)).mul(left).mul(smoothstep(0.42, 0.7, streak))
     const crest = smoothstep(float(CREST_FROM), float(CREST_FULL), ripH.abs())
@@ -424,10 +461,25 @@ export function makeWater(
     return asFloat(ring.mul(fall).mul(RAIN_AMP))
   }
 
-  // ── the two materials (see TWO MATERIALS in the header) ──
-  const buildSurface = (full: boolean): MeshBasicNodeMaterial => {
+  // ── the planar reflector (the PLANAR graph only — see the header) ──
+  //
+  // One reflector, one plane: its target rides at the level of the pool
+  // nearest the camera each frame (`update`), so a far pool at another level
+  // mirrors a hair off. Its virtual camera sees `REFLECT_LAYER` only — the
+  // ground and the grown scenery; not the bodies (every instanced pool is
+  // `frustumCulled = false` and would resubmit the whole horde), not the grass
+  // (thirty thousand plants), not the sheets themselves.
+  const refl = reflector({ resolutionScale: PLANAR_RES, generateMipmaps: false, bounces: false })
+  refl.target.rotateX(-Math.PI / 2)
+  view.scene.add(refl.target)
+  refl.reflector.getVirtualCamera(view.camera).layers.set(REFLECT_LAYER)
+  const shadowTap = sun !== null ? asFloat(shadow(sun)) : null
+
+  // ── the three materials (see THREE MATERIALS in the header) ──
+  const buildSurface = (kind: SurfaceKind): MeshBasicNodeMaterial => {
+    const full = kind !== 'cheap'
     const material = new MeshBasicNodeMaterial()
-    material.name = full ? 'water-full' : 'water-cheap'
+    material.name = `water-${kind}`
     material.transparent = true
     material.depthWrite = true
     material.side = THREE.DoubleSide
@@ -435,93 +487,106 @@ export function makeWater(
     const xz = p.xz
     const g = heightAt(xz)
     const depth = asFloat(p.y.sub(g.h).max(0))
+    const edge = asFloat(smoothstep(float(0), float(EDGE_FADE), depth))
+    const toCam = cameraPosition.sub(p)
+    const dist = asFloat(toCam.length())
+    const V = asVec3(toCam.div(dist.max(1e-3)))
+    const slope = asFloat(mix(float(1), float(RIPPLE_FAR_SLOPE), smoothstep(float(RIPPLE_FAR_FROM), float(RIPPLE_FAR_TO), dist)))
     // The surface normal: the painterly ripple layers, bent by the wave
     // field's gradient where something has moved the water.
     const rip = rippleAt(ripple, xz)
-    const N0 = full ? rippleNormal(xz) : rippleNormalCheap(xz)
+    const N0 = full ? rippleNormal(xz, slope) : rippleNormalCheap(xz, slope)
     // Clamped: a wave the sim has let run away must not fold the normal over.
-    // On the cheap graph the tilt is scaled by `uFields`, which is 0 at OFF
-    // where the wave compute does not run.
+    // On the cheap graph the tilt is scaled by `uFields`, 0 at OFF where the
+    // wave compute does not run.
     const waveTilt = (h: unknown): Node<'float'> => {
       const t = asFloat(h).mul(-RIPPLE_GAIN).clamp(-0.35, 0.35)
       return full ? asFloat(t) : asFloat(t.mul(uFields))
     }
     const N = asVec3(N0.add(vec3(waveTilt(rip.b), 0, waveTilt(rip.a))).normalize())
-    const toCam = cameraPosition.sub(p)
-    const dist = asFloat(toCam.length())
-    const V = asVec3(toCam.div(dist.max(1e-3)))
     const NdotV = asFloat(N.dot(V).max(0))
     const fresnel = asFloat(float(F0).add(float(1 - F0).mul(float(1).sub(NdotV).pow(5))))
     const R = asVec3(reflect(V.negate(), N))
-    const sun = look.sunDir
-    // The sky in the water, leaning into the mist near the horizon.
-    const dome = skyAt(sky, R)
-    const misty = asFloat(float(1).sub(smoothstep(float(0), float(REFLECT_MIST_Y), R.y.abs())))
-    const mirror = asVec3(mix(dome, asVec3(fogColor), misty))
-    // The luminary's glint — no noise in it, so both graphs keep it — and,
-    // on the full one, the sparkles inside its lobe.
-    const lobe = asFloat(R.dot(sun).max(0))
-    const glint = asVec3(sky.sunColor).mul(lobe.pow(GLINT_POW).mul(GLINT_AMP))
-    // The body: depth to colour, both ends leaning into the sky's own hue.
-    const absorb = asFloat(float(1).sub(exp(depth.mul(-ABSORB))))
+    const sunDir = look.sunDir
+    // The body's two colours, leaning into the sky's own hues.
     const deep = asVec3(mix(color(DEEP), asVec3(sky.sky), 0.3))
+    const shallow = asVec3(mix(color(SHALLOW), asVec3(sky.horizon), 0.18))
     // The mirror, through the body's colour: the deep's hue at unit value.
     const glass = asVec3(deep.div(deep.r.max(deep.g).max(deep.b).max(1e-3)))
-    const reflection = asVec3(mix(mirror, mirror.mul(glass), REFLECT_TINT))
-    const foamCol = asVec3(mix(color(FOAM), asVec3(look.keyColor), 0.25))
+    const dome = skyAt(sky, R)
+    let mirror = asVec3(mix(dome, dome.mul(glass), REFLECT_TINT))
+    if (kind === 'planar') {
+      refl.uvNode = screenUV.flipX().add(N.xz.mul(PLANAR_DISTORT))
+      const seenFar = asFloat(smoothstep(float(PLANAR_FOG_FROM), float(PLANAR_FOG_TO), dist)).mul(PLANAR_FOG)
+      const planar = asVec3(mix(asVec3(refl.rgb), asVec3(fogColor), seenFar))
+      mirror = asVec3(mix(mirror, mix(planar, planar.mul(glass), REFLECT_TINT * 0.5), PLANAR_MIX))
+    }
+    // Light: the mood's, and the key's shadow on the graphs that cast.
+    const shade = full && shadowTap !== null ? asFloat(mix(float(SHADOW_DARK), float(1), shadowTap)) : float(1)
+    const light = asFloat(lit().mul(shade))
+    const keyW = asFloat(keyWeight().mul(shade))
+    const absorb = asFloat(float(1).sub(exp(depth.sub(DEEP_FROM).max(0).mul(-ABSORB))))
+    const bodyCol = asVec3(mix(shallow, deep, absorb).mul(light))
+    // The luminary on it: the tight glint, the broad hardened lobe.
+    const lobe = asFloat(R.dot(sunDir).max(0))
+    const glint = asVec3(sky.sunColor).mul(lobe.pow(GLINT_POW).mul(GLINT_AMP).mul(keyW))
+    const spec = asVec3(sky.sunColor).mul(smoothstep(float(SPEC_FROM), float(SPEC_TO), lobe.pow(SPEC_POW)).mul(SPEC_AMP).mul(keyW))
+    const foamCol = asVec3(mix(color(FOAM), asVec3(sky.horizon), 0.3).mul(light.mul(0.5).add(0.5)))
     if (!full) {
       // No viewport node is BUILT here, which is the whole point: one that
-      // existed would copy the drawing buffer every frame a sheet drew,
-      // whether or not anything sampled it. The body is the depth blend
-      // instead — the shelf's teal to the middle's cerulean.
-      const shallow = asVec3(mix(color(SHALLOW), asVec3(sky.horizon), 0.22))
-      const bodyBlend = asVec3(mix(shallow, deep, absorb))
-      const foam = asFloat(shoreFoam(xz, depth).max(wakeFoam(xz, asFloat(rip.r), false).mul(uFields)).clamp(0, 1))
-      const lit = asVec3(mix(bodyBlend, reflection, fresnel.mul(REFLECT_MAX)))
-      const surface = asVec3(mix(lit.add(glint), foamCol, foam))
+      // existed would copy the drawing buffer every frame a sheet drew.
+      const foam = asFloat(shoreFoam(xz, depth, false).max(wakeFoam(xz, asFloat(rip.r), false).mul(uFields)).clamp(0, 1))
+      const litCol = asVec3(mix(bodyCol, mirror, fresnel.mul(REFLECT_MAX).mul(edge)))
+      const surface = asVec3(mix(litCol.add(glint).add(spec), foamCol, foam.mul(FOAM_MIX)))
       ;(material as unknown as { colorNode: unknown }).colorNode = surface.mul(cloudShade(look, xz))
-      ;(material as unknown as { opacityNode: unknown }).opacityNode = mix(float(ALPHA_SHALLOW), float(ALPHA_DEEP), absorb).max(foam.mul(0.95))
+      // Nothing at the line, the body's alpha past the fade — and the lace,
+      // which may stand at the line where the body may not.
+      const alpha = asFloat(mix(float(ALPHA_SHALLOW), float(ALPHA_DEEP), absorb).mul(edge))
+      ;(material as unknown as { opacityNode: unknown }).opacityNode = alpha.max(foam.mul(FOAM_ALPHA).mul(smoothstep(float(0), float(0.02), depth)))
       return material
     }
     const sparkleN = asFloat(mx_noise_float(vec3(xz.mul(1 / SPARKLE_M), uTime.mul(SPARKLE_RATE))))
+    const sparkleWhere = asFloat(lobe.pow(SPARKLE_LOBE).mul(1 - SPARKLE_FLOOR).add(look.day.mul(SPARKLE_FLOOR)))
     const sparkle = asVec3(sky.sunColor).mul(
-      smoothstep(float(SPARKLE_FROM), float(SPARKLE_FROM + 0.14), sparkleN)
-        .mul(lobe.pow(SPARKLE_LOBE))
-        .mul(SPARKLE_AMP),
+      smoothstep(float(SPARKLE_FROM), float(SPARKLE_FROM + 0.14), sparkleN).mul(sparkleWhere).mul(SPARKLE_AMP).mul(keyW),
     )
     // The SCENE seen through the surface, bent by the normal and absorbed
-    // toward the deep — the refraction path. The offset fades in over the
-    // first hand of depth so a shoreline never drags the bank with it. The
-    // copy is the pass's own type, or it is refused for a format mismatch
-    // (the WebGPU backend copies texel for texel and says so on the console).
+    // toward the deep. The offset fades in over the first hand of depth, and
+    // is cancelled where the height sampler says it would land on ground
+    // above the level — a reed or a leg at the bank stays where it stands.
+    // The copy is the pass's own type, or it is refused for a format mismatch.
     const seenTex = new THREE.FramebufferTexture(1, 1)
     seenTex.type = THREE.HalfFloatType
     seenTex.format = THREE.RGBAFormat
     seenTex.minFilter = THREE.LinearFilter
     seenTex.magFilter = THREE.LinearFilter
     seenTex.generateMipmaps = false
-    const bend = asFloat(smoothstep(float(0), float(REFRACT_DEPTH_IN), depth)).mul(REFRACT_K).div(dist.max(1))
+    const bend0 = asFloat(smoothstep(float(0), float(REFRACT_DEPTH_IN), depth)).mul(REFRACT_K).div(dist.max(1))
+    const landing = heightAt(xz.add(N.xz.mul(bend0).mul(dist).mul(REFRACT_GUARD)))
+    const bend = asFloat(landing.h.lessThan(p.y).select(bend0, float(0)))
     const seenUV = viewportSafeUV(screenUV.add(N.xz.mul(bend)))
     const scene = asVec3(viewportTexture(seenUV, null, seenTex).rgb)
-    const body = asVec3(mix(scene.mul(color(SEEN_TINT)), deep, absorb))
-    // Light on the bed, through the shelf, by day.
+    // Light on the bed and the shelf, through the water, by day.
     const seen = asFloat(float(1).sub(absorb))
     const caustic = asVec3(look.keyColor).mul(caustics(xz).mul(seen.mul(seen)).mul(look.day).mul(CAUSTIC_AMP))
-    // Foam: the shore, the wakes, the rain.
-    const foam = asFloat(shoreFoam(xz, depth).max(wakeFoam(xz, asFloat(rip.r))).max(rainRings(xz)).clamp(0, 1))
-    // Compose: body under a fresnel-weighted sky, the glint over it, foam
-    // over everything, the clouds' shade over all of it.
-    const lit = asVec3(mix(body.add(caustic), reflection, fresnel.mul(REFLECT_MAX)))
-    const surface = asVec3(mix(lit.add(glint).add(sparkle), foamCol, foam))
-    ;(material as unknown as { colorNode: unknown }).colorNode = surface.mul(cloudShade(look, xz))
+    const bed = asVec3(scene.mul(color(SEEN_TINT)).add(caustic))
+    const shelf = asFloat(smoothstep(float(0), float(SHELF_M), depth).mul(SHELF_SHOW))
+    const body = asVec3(mix(mix(bed, bodyCol.add(caustic.mul(0.5)), shelf), bodyCol, absorb))
+    const foam = asFloat(shoreFoam(xz, depth, true).max(wakeFoam(xz, asFloat(rip.r))).max(rainRings(xz)).clamp(0, 1))
+    const litCol = asVec3(mix(body, mirror, fresnel.mul(REFLECT_MAX).mul(edge)))
+    const surface = asVec3(mix(litCol.add(glint).add(spec).add(sparkle), foamCol, foam.mul(FOAM_MIX)))
+    // From exactly the scene at the line to the surface a hand in; the
+    // clouds' shade over the surface only — the scene already carries it.
+    ;(material as unknown as { colorNode: unknown }).colorNode = mix(scene, surface.mul(cloudShade(look, xz)), edge)
     // Opaque: the scene is composited through the surface, so there is
     // nothing left to blend with.
     ;(material as unknown as { opacityNode: unknown }).opacityNode = float(1)
     return material
   }
-  const fullMat = buildSurface(true)
-  const cheapMat = buildSurface(false)
-  /** Which of the two the sheets are wearing. */
+  const fullMat = buildSurface('full')
+  const cheapMat = buildSurface('cheap')
+  const planarMat = buildSurface('planar')
+  /** Which of the three the sheets are wearing. */
   let surfaceMat: MeshBasicNodeMaterial = fullMat
 
   // ── the sheets ──
@@ -705,16 +770,21 @@ export function makeWater(
       return wet.size
     },
     setTier(q) {
-      // A SWAP, not a rebuild: both pipelines were compiled at boot. The
-      // cheap graph carries no viewport node, so the drawing-buffer copy is
-      // not merely unread below MEDIUM — it does not happen.
-      surfaceMat = q.water >= 1 ? fullMat : cheapMat
+      // A SWAP, not a rebuild: all three pipelines were compiled at boot. A
+      // graph not worn does no work — the cheap one has no viewport node, the
+      // full one no reflector, so neither the copy nor the mirrored render
+      // happens on a tier that did not ask for it.
+      surfaceMat = q.waterReflect ? planarMat : q.water >= 1 ? fullMat : cheapMat
       for (const m of sheets.values()) m.material = surfaceMat
       // 0 at OFF, where neither the wave nor the press compute runs.
       uFields.value = q.water > 0 ? 1 : 0
     },
     setWind(speed) {
       uWind.value = speed
+    },
+    setLight(key, fill) {
+      uKey.value = key
+      uFill.value = fill
     },
     update(v, world, dt) {
       if (terrain.recipe !== boundRecipe) {
@@ -729,6 +799,22 @@ export function makeWater(
       // air changes over a few frames rather than flicking at the waterline.
       const camLevel = recipe ? waterLevelAt(recipe, cam.x, cam.z) : -Infinity
       submerged = camLevel === -Infinity ? 0 : Math.min(1, Math.max(0, (camLevel - cam.y) / 0.15 + 0.5))
+      // The reflector's plane: the level of the pool nearest the camera.
+      if (recipe && surfaceMat === planarMat) {
+        let best = Infinity
+        let level = 0
+        for (const s of poolsOf(recipe)) {
+          const dx = s.x - cam.x
+          const dz = s.z - cam.z
+          const d = dx * dx + dz * dz
+          if (d < best) {
+            best = d
+            level = s.h
+          }
+        }
+        refl.target.position.set(cam.x, level, cam.z)
+        refl.target.updateMatrixWorld()
+      }
 
       // Spray and sound off the bodies at the surface.
       if (recipe && sheets.size > 0) {

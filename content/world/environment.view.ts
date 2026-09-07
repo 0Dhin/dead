@@ -499,7 +499,7 @@ export function environment(view: View): Environment {
   // and press field, plus a wave field the bodies push (`ripple.view.ts`),
   // reflecting the sky's own uniforms and the fog's colour.
   const ripple = makeRippleField(view)
-  const water = makeWater(view, terrain, press, ripple, env.sky.uniforms, fogColor)
+  const water = makeWater(view, terrain, press, ripple, env.sky.uniforms, fogColor, env.sun)
   // …and the flies that follow the dead about (ADR 0101). Not on the lattice:
   // everything there is anchored to the ground and a body walks.
   const carrion = makeCarrion(view)
@@ -911,6 +911,7 @@ export function environment(view: View): Environment {
     dust.setFall(l.fall)
     grass.setWind(l.windSpeed)
     water.setWind(l.windSpeed)
+    water.setLight(l.keyI, l.fillI)
     water.fall.value = l.fall
     // The ground and the grass share the look's handles: the sun's direction
     // (`sunPos` holds this frame's), how clouded the sky is, whether it is

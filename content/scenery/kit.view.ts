@@ -10,6 +10,14 @@ import { makeCelMaterial } from '@schizo/client/materials'
  * so a tree is the same tree every session and on every replica's screen.
  */
 
+/**
+ * The layer the water's planar reflection renders (`content/world/water.view.ts`):
+ * the ground and the grown scenery join it; bodies, grass and the sheets do
+ * not. Declared here rather than beside the water because an entity folder may
+ * import this kit and not `content/world` (P1).
+ */
+export const REFLECT_LAYER = 2
+
 /** mulberry32 — the same generator the dust seeds with. */
 export function prng(seed: number): () => number {
   let a = seed >>> 0

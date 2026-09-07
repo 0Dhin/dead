@@ -53,6 +53,7 @@ const BOOLEAN: (keyof Quality)[] = [
   'ao',
   'dof',
   'godRays',
+  'waterReflect',
 ]
 const ENUM: (keyof Quality)[] = ['aberration']
 /** Exempt from the monotonicity rule, and the exemption is the point:

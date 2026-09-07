@@ -322,6 +322,14 @@ export interface Quality {
    * only, over the pixels the water covers.
    */
   water: number
+  /**
+   * THE PLANAR REFLECTION (`water.view.ts`): the scene rendered once more from
+   * under the water plane, at a quarter of the buffer, so the far bank and its
+   * trees are in the lake. A PASS, which `water` (fragment cost only) must not
+   * be made to pay for — hence its own field. Only the ground and the grown
+   * scenery are in it (`REFLECT_LAYER`), never the bodies or the grass.
+   */
+  waterReflect: boolean
 }
 
 /**
@@ -357,6 +365,7 @@ const OFF: Quality = {
   froxel: 0,
   grass: 0,
   water: 0,
+  waterReflect: false,
 }
 
 /**
@@ -576,6 +585,7 @@ const HIGH: Quality = {
    * god rays are still waiting at.
    */
   froxel: 1,
+  waterReflect: true,
 }
 
 export const QUALITY: Record<QualityName, Quality> = {
@@ -734,6 +744,8 @@ export function capForDevice(q: Quality, p: DeviceProfile | null | undefined): Q
     // neither fits beside a drawing buffer and five VRM skins on a phone.
     if (out.shadowMap > 2048) clamp({ shadowMap: 2048 })
     if (out.froxel > 0) clamp({ froxel: 0 })
+    // …and a second scene render is the last thing a tight machine wants.
+    if (out.waterReflect) clamp({ waterReflect: false })
   }
   return out
 }

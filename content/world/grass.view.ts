@@ -463,7 +463,8 @@ const LEAN_POW = 2.5
 /** The most a blade's tip may travel sideways, as a fraction of its height. */
 const MAX_BEND = 0.85
 /** The wind's direction on the ground, the dust's own drift normalised. */
-const WIND_DIR = new THREE.Vector2(0.857, -0.514)
+/** Exported: the water's ripples are drawn along the same wind. */
+export const WIND_DIR = new THREE.Vector2(0.857, -0.514)
 /** Press: how flat a fully pressed blade lies, and the per-blade sprawl mixed
  *  under the field's gradient so a blade dead-centre in a trail — where the
  *  gradient is zero — lies in a stable direction instead of flailing. */

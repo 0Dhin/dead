@@ -213,8 +213,10 @@ export const stampWeight = (s: TerrainStamp, x: number, z: number): number => {
  * body wades, the foam sits and the horde can still cross; a bowl that
  * dropped straight off the shore would be a wall with water in it.
  */
-export const POOL_BANK = 0.3
-export const POOL_SHORE = 2
+/** A low rim over a long shore: 0.3 m over 2 m was ONE cell of the 2 m grid,
+ *  and came out as a jagged ring of triangles round every pool. */
+export const POOL_BANK = 0.12
+export const POOL_SHORE = 3
 export const POOL_DEPTH_DEFAULT = 2.2
 /** The bed's unevenness as a share of the depth — a sandbar, a deeper
  *  channel — from the same noise family as the edge, at a finer scale. */

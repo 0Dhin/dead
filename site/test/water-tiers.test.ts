@@ -19,11 +19,13 @@ import { defs } from '../manifest.sim'
  *
  * Three invariants that a screenshot cannot check and a regression would hide:
  *
- *  1. There are TWO fragment graphs, built once, and the tier picks one. The
+ *  1. There are THREE fragment graphs, built once, and the tier picks one. The
  *     cheap one must contain NO viewport-texture node — a node that is built
  *     copies the whole drawing buffer every frame a sheet is on screen whether
  *     or not anything samples it, so "the tier multiplies it by zero" was never
- *     a saving. The full one must still contain it: that is HIGH's refraction.
+ *     a saving. The full one must still contain it: that is the refraction.
+ *     Only the planar one may contain a reflector — a reflector that is built
+ *     renders the scene again every frame, for the same reason.
  *  2. A pool is DRAWN at every tier, OFF included, and every sheet depth-writes.
  *     Water a player cannot see is water they walk into.
  *  3. The wave field steps on a fixed 1/60 clock, at most twice a frame, and
@@ -140,45 +142,51 @@ describe('the water picks a graph per tier', () => {
     expect(sheets.length, 'one sheet per pool').toBe(pools.length)
 
     const worn = () => new Set(sheetsOf(view).map((m) => (m.material as THREE.Material).name))
-    // The whole ladder, in place: OFF and LOW take the cheap graph, MEDIUM and
-    // HIGH the full one, and the sheets never leave the scene.
+    // The whole ladder, in place: OFF and LOW take the cheap graph, MEDIUM the
+    // full one, HIGH the one with the planar reflection, and the sheets never
+    // leave the scene.
     for (const [name, want] of [
       ['off', 'water-cheap'],
       ['low', 'water-cheap'],
       ['medium', 'water-full'],
-      ['high', 'water-full'],
+      ['high', 'water-planar'],
     ] as const) {
       water.setTier(QUALITY[name])
       water.update(view, world, 1 / 60)
       expect(sheetsOf(view).length, `${name}: a pool a player cannot see is one they walk into`).toBe(pools.length)
       expect([...worn()], `${name} wears`).toEqual([want])
     }
-    // …and back to HIGH, to prove the swap is a swap: the same two material
+    // …and back to HIGH, to prove the swap is a swap: the same three material
     // objects serve every tier, so nothing was rebuilt on the way round.
     const objects = new Set<THREE.Material>()
     for (const name of ['off', 'low', 'medium', 'high', 'off'] as const) {
       water.setTier(QUALITY[name])
       for (const m of sheetsOf(view)) objects.add(m.material as THREE.Material)
     }
-    expect(objects.size, 'exactly two materials exist').toBe(2)
+    expect(objects.size, 'exactly three materials exist').toBe(3)
   }, 60_000)
 
-  it('builds the drawing-buffer copy in the full graph and NOT in the cheap one', async () => {
+  it('builds the drawing-buffer copy in the full graphs and NOT in the cheap one, and the reflector in the planar one only', async () => {
     const { view, water } = await theRig()
     const mats = new Map<string, THREE.Material>()
-    for (const name of ['off', 'high'] as const) {
+    for (const name of ['off', 'medium', 'high'] as const) {
       water.setTier(QUALITY[name])
       for (const m of sheetsOf(view)) mats.set((m.material as THREE.Material).name, m.material as THREE.Material)
     }
     const cheap = mats.get('water-cheap')!
     const full = mats.get('water-full')!
+    const planar = mats.get('water-planar')!
     expect(cheap, 'the cheap material exists').toBeTruthy()
-    expect(graphHas(full, 'ViewportTextureNode'), 'HIGH keeps its refraction').toBe(true)
+    expect(graphHas(full, 'ViewportTextureNode'), 'MEDIUM keeps its refraction').toBe(true)
+    expect(graphHas(planar, 'ViewportTextureNode'), 'HIGH keeps its refraction').toBe(true)
     expect(graphHas(cheap, 'ViewportTextureNode'), 'the cheap graph must not copy the drawing buffer').toBe(false)
-    // Both still occlude: the mist and the depth of field read the surface's
-    // own distance off the depth buffer, and a wader's legs need the sheet to
-    // be there in it.
-    for (const m of [cheap, full]) {
+    expect(graphHas(planar, 'ReflectorNode'), 'HIGH renders the planar reflection').toBe(true)
+    expect(graphHas(full, 'ReflectorNode'), 'MEDIUM must not render the scene twice').toBe(false)
+    expect(graphHas(cheap, 'ReflectorNode'), 'nor may the cheap graph').toBe(false)
+    // All three still occlude: the mist and the depth of field read the
+    // surface's own distance off the depth buffer, and a wader's legs need
+    // the sheet to be there in it.
+    for (const m of [cheap, full, planar]) {
       expect(m.depthWrite, `${m.name} depth-writes`).toBe(true)
       expect(m.transparent).toBe(true)
       expect(m.side).toBe(THREE.DoubleSide)

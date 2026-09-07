@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { ViewDef } from '@schizo/client/def'
-import { MeshBake, bed, linear, noise3, prng, vertexCel } from '../kit.view'
+import { MeshBake, REFLECT_LAYER, bed, linear, noise3, prng, vertexCel } from '../kit.view'
 import { rockRootY, rockSize } from './entity'
 
 /**
@@ -104,6 +104,7 @@ export default {
       const seed = typeof params.seed === 'number' ? params.seed : 1
       const tint = typeof params.tint === 'number' ? params.tint : 0.5
       const mesh = new THREE.Mesh(rockGeometry(seed, tint), vertexCel('rock', { rim: 0.06 }))
+      mesh.layers.enable(REFLECT_LAYER)
       mesh.castShadow = true
       mesh.receiveShadow = true
       mesh.scale.setScalar(size)

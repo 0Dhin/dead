@@ -64,9 +64,12 @@ export const PROBE_STATIONS: readonly ProbeStation[] = [
   // the floor it exists to measure.
   { name: 'spawn', pos: [0, 4.7, 6], yaw: 0, pitch: -0.1, absolute: true },
   { name: 'meadow', pos: [64, 1.7, 58], yaw: 2.2, pitch: -0.05 },
-  // The pond's east shore, looking west across it (`content/world/terrain.ts`
-  // puts the pond at x −96, z 30, r 11). Yaw π/2 faces −X.
-  { name: 'pool', pos: [-78, 1.6, 30], yaw: 1.5708, pitch: -0.18 },
+  // The mere's east bank from 8 m up, looking west across it
+  // (`content/world/terrain.ts` puts the mere at x −100, z −62, r 32): the
+  // whole sheet in frame, which is what the water's graph costs. Absolute —
+  // the bank is a reed bed, and the first station stood in it and saw the
+  // pond through cattails. Yaw π/2 faces −X.
+  { name: 'pool', pos: [-54, 4, -62], yaw: 1.5708, pitch: -0.42, absolute: true },
   // The map's densest stand — eight trees within 30 m of (145, −62), found by
   // running `scatterPlacements` over the shipped recipe — from 28 m east,
   // looking west into it. The scatter is sparse everywhere; this is the wood.
