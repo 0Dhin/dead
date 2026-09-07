@@ -191,3 +191,73 @@ we drop the wield flag); the camera's grade underwater beyond the mist
 override; a `water` surface tag for tyres (the truck rolls on the bed
 today); wading sounds for the horde at scale (one voice per body would be
 too many; a shared near-field loop is the shape).
+
+## 6. Second look, 2026-09-07 — what the frames said
+
+Looked at on a real GPU (nvidia/ampere, HIGH and LOW) at noon, dusk and
+`bloodmoon`, from the mere's east bank at 8 m, the pond's shore at 1.4 m,
+and the mere's west bank looking into the dusk sun. Stills only; nothing
+played, no milliseconds. The dusk frame looking INTO the sun already reads
+as Breath of the Wild's water — a scattered glint path, purple-shadowed
+ripples, sparkles, reeds in silhouette. Every other angle and hour did not,
+and the causes are in the shader, not the idea:
+
+| Seen | Cause |
+|---|---|
+| The lake is the MIST's colour, not the sky's — grey milk at noon, a pink plane at dusk from above, indistinguishable from the ground under `bloodmoon` | `REFLECT_MIST_Y` (0.32) leans the mirror into `fogColor` for any reflected ray under ~19°, and from a bank every reflected ray is that low; `REFLECT_MAX` 0.62 then makes that 60 % of the pixel at grazing angles; the post mist fogs it again because every pool sits in the lowest ground, under `mistHeight`. Tuned at night, where fog and sky agree. |
+| No shelf→deep gradient: the 2 m shelf and the middle are one blue | On the FULL graph the shallow body is `scene × SEEN_TINT` — the olive bed through a teal cast — which after a 50 % pale mirror equals `DEEP`. `SHALLOW` is unused on that path. BotW's shelf is a SATURATED emerald band. |
+| The shore foam is a solid white ribbon with hard edges | `band` is 1 at the line, `FOAM_FROM` 0.42 passes most of the noise, and `opacity = max(alpha, foam·0.95)` makes it opaque white; the inward lines are buried under it. |
+| Glint and sparkle exist only inside the sun's lobe; at noon from a bank, nothing | `GLINT_POW` 260 and `SPARKLE_LOBE` 6 are physically honest. BotW's day water carries a broad glitter field regardless of where the sun is. |
+| Ripples read as isotropic noise blobs | Time is the noise's third axis; no wind direction in the shape. |
+| The body ignores the light level (inferred, not framed: `blackout` will glow) | `MeshBasicNodeMaterial`, unlit; the body is a constant hex leaning 30 % into `sky`. `keyI`/`fillI` never reach it. |
+| Nothing on the bank is in the water | No scene reflection — "fog reflected in fog" was true at night; at noon the far bank is 30–60 m off and crisp in every frame. |
+| No shadows on the surface | `receiveShadow` false, unlit. |
+| LOW and HIGH look the same from 8 m | The FULL spend (the drawing-buffer copy, 13 more noises) buys refraction and fine ripple detail that do not read at distance; everything that WOULD read there is ALU. |
+| A hard horizontal mist band cuts every lake's far shore | Not the water's: `mistHeight` against a basin. Named because it dominates the lake frames. |
+| Harsh polygons and hard lines where water meets land | The grid is `cell: 2`; the basin's rim is `POOL_BANK` 0.3 m over `POOL_SHORE` 2 m — ONE cell, at the grid's Nyquist, so the rim is a jagged ring of triangles. The FULL sheet is opaque with `SEEN_TINT` at depth 0, so the sheet–terrain intersection is an aliased line along triangle edges; the ground's bed↔wet step is 13 cm (`smoothstep(−0.08, 0.05)`), a second hard line. |
+
+What to do, in order (all in `content/`, no framework edits):
+
+1. **Tuning pass, free.** Mirror the SKY, not the fog: clamp the reflected
+   ray to ≥ ~12° elevation before `skyAt`, `REFLECT_MIST_Y` → ~0.08,
+   `REFLECT_MAX` → ~0.45, `REFLECT_TINT` → ~0.6. A three-stop body
+   (bed-through → `SHALLOW` → `DEEP`, scene dominant only in the first
+   ~0.3 m). Foam dissolved by depth (`noise − depth/FOAM_DEPTH`),
+   `FOAM_FROM` → ~0.6, alpha → ~0.8, a sparse wider second band, tinted
+   toward the fill not the key. `SPARKLE_LOBE` → ~2 with a `day × keyI`
+   floor, plus a broad smoothstep-hardened spec lobe. Ripple noise
+   stretched ~2.5× along the wind and advected by `windPhase`; ripple
+   strength falling with distance.
+2. **A lit body.** `body × (fill + key·day)` off the same `LookUniforms`
+   the grass reads — what makes the lake dark at `blackout`, red-lit under
+   `bloodmoon`, gold at `goldenhour`.
+3. **The edge.** Fade the sheet to exactly the scene over the first
+   ~0.15 m of depth (tint → white, mirror → 0), so the intersection is a
+   gradient rather than a line; widen and noise the ground's bed↔wet step to
+   ~0.4 m; widen `POOL_SHORE` to 4–6 m and lower `POOL_BANK` so the rim
+   spans two or three cells (a recipe change: CONTENT re-stamp and the
+   `terrain.test.ts` pins move with it).
+4. **Shadows on the surface**, MEDIUM+: one `shadow(keyLight)` tap,
+   darkening the body and killing the sparkle.
+5. **A planar reflection on HIGH**: `reflector()` at ¼ resolution with the
+   virtual camera's `layers` set to terrain + scatter + sky (no bodies, no
+   grass), normal-distorted, behind a NEW `Quality` field — `water` is
+   documented as fragment cost only and this is a pass. Measure it at a
+   station in one sitting before it stays.
+6. Smaller: cancel the refracted offset where the height sampler at the
+   offset UV is above the level (the depth-free version of the reference's
+   check); caustics multiplied into the shelf band, not only the refracted
+   scene; a one-time press-field stamp for static rocks at the waterline.
+7. **Move the `pool` station.** It stands inside a cattail bed and sees the
+   pond through reeds. The mere from its east bank at 8 m
+   (`[-54, 4, -62]`, yaw π/2, pitch −0.42, absolute) fills the frame.
+
+The reference studied for this pass is norio/three-stylized-water (r185,
+TSL; a port of Uber Stylized Water). Take: the composition discipline (base
+→ caustics → intersection → shoreline → foam, THEN refraction by the layered
+alpha, THEN reflection by fresnel, THEN specular, THEN shadow), the
+intersection foam's dissolve, the hardened stylised specular, normals fading
+with distance, reflection distortion, the refraction depth check. Leave: its
+depth-buffer shoreline (impossible under MSAA here and worse than the height
+texture), `depthWrite: false` (ours writes depth for the mist and the DoF),
+Gerstner waves, texture assets.

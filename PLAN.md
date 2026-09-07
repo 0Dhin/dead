@@ -389,6 +389,21 @@ list.
       per point, a channel dug along it, a ribbon sheet with flow along the
       tangent, one liquid box per segment, foam and mist where a segment
       drops. Every seam the pools use takes it unchanged.
+- [ ] **The water reflects the fog, not the sky** — and the eight other
+      things the 2026-09-07 frames said ([docs/water.md §6](docs/water.md)):
+      a mirror clamped to the sky's band, a saturated shelf colour, lace
+      foam instead of a ribbon, day glitter, wind in the ripples, a body
+      that obeys the light level, shadows on the surface at MEDIUM, a
+      planar reflection on HIGH behind a new `Quality` field. The tuning
+      pass is one file; the dusk frame into the sun is what right already
+      looks like here.
+- [ ] **The shore is a jagged ring.** `POOL_BANK` over `POOL_SHORE` is one
+      2 m cell; the opaque sheet meets the terrain along triangle edges and
+      the ground's bed↔wet step is 13 cm. Fade the sheet to the scene at
+      the line, widen and noise the wet step, widen the shore to two or
+      three cells ([docs/water.md §6](docs/water.md) item 3).
+- [ ] **Move the `pool` probe station** out of the reed bed to the mere's
+      east bank ([docs/water.md §6](docs/water.md) item 7).
 - [ ] **Lily pads and what floats.** A lattice ring planted at the water's
       level rather than the ground's; the press field already bends what it
       passes over.
