@@ -751,9 +751,13 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     // Nothing grows under a pool's surface (ADR 0105). The land map already
     // paints the bed as mud and the shore as wet — this is the one fact it
     // cannot carry, a byte being a fraction and not a waterline.
-    // A floating species is gated by its habitat's `depth` instead.
+    // A floating species is gated by its habitat's `depth` instead — and pays
+    // none of the sward's base (the slope break, the tuft patches and gaps,
+    // the clump's share): a pad is not a tuft of anything, and the first cut
+    // drew none because the bed's patches and the drift left no cell for it.
     const aboveWater = ring.floats === true ? float(1) : asFloat(float(1).sub(underwaterAt(terrain.water, rootXZ, ground.h.add(ring.wades ?? 0))))
-    const want = uDensity.mul(ring.density).mul(fade).mul(base).mul(habitat).mul(aboveWater)
+    const stand = ring.floats === true ? asFloat(high.mul(inside)) : base
+    const want = uDensity.mul(ring.density).mul(fade).mul(stand).mul(habitat).mul(aboveWater)
 
     return {
       cell, r1, r2, r3, r4, r5, rootXZ, ground, tuft, clump, cover, moist, bloom, want, depth,

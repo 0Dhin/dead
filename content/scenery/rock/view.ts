@@ -24,7 +24,7 @@ import { archetypeOf, rockDetail, tintBandOf, type Stone } from './shape'
  * for the stones that stand near water.
  */
 
-const SANDSTONE = linear(0xa8927a)
+const SANDSTONE = linear(0x9c8f7e)
 const GRANITE = linear(0x9b9a92)
 const GREYBLUE = linear(0x7d858c)
 const SLATE = linear(0x5c6672)
@@ -32,9 +32,12 @@ const MOSS = linear(0x4f7a36)
 const LICHEN = linear(0xb7b59a)
 const WET_COOL = linear(0x3a4a52)
 const PALETTE = [SANDSTONE, GRANITE, GREYBLUE, SLATE] as const
-/** How much moss the flattest top may take, and how far above the water's
- *  level a stone still reads as wet (the ground's own `WET_BAND`). */
-const MOSS_MAX = 0.85
+/** How much moss the flattest top may take — a CAP: the first cut let every
+ *  facet over 0.45 up take it and a boulder wore a green coat — and how far
+ *  above the water's level a stone still reads as wet (the ground's own
+ *  `WET_BAND`). */
+const MOSS_MAX = 0.7
+const MOSS_UP = 0.62
 const WET_BAND = 0.9
 
 const cache = new Map<string, THREE.BufferGeometry>()
@@ -61,10 +64,11 @@ const shade = (bake: MeshBake, st: Stone, base: readonly number[], mossO: number
     const k = f / 3
     const hollow = (c[k]! + c[k + 1]! + c[k + 2]!) / 3
     const hn = Math.min(1, Math.max(0, (hollow - (1 - st.cragAmp)) / (2 * st.cragAmp)))
-    const lit = (0.55 + 0.6 * Math.pow(up, 0.7)) * st.light * (0.72 + 0.5 * hn) * (hn > 0.8 ? 1 + (hn - 0.8) * 0.6 : 1)
+    // Sides a good deal darker than tops, or the facets read as one plane.
+    const lit = (0.42 + 0.75 * Math.pow(up, 0.8)) * st.light * (0.7 + 0.55 * hn) * (hn > 0.8 ? 1 + (hn - 0.8) * 0.7 : 1)
     let col = [base[0]! * lit, base[1]! * lit, base[2]! * lit]
     const mossGate = noise3(cx * 1.3 + mossO, cy * 1.3, cz * 1.3 + mossO)
-    const mossy = Math.min(1, Math.max(0, (up - 0.45) / 0.4)) * Math.min(1, Math.max(0, (mossGate - 0.38) / 0.24)) * MOSS_MAX
+    const mossy = Math.min(1, Math.max(0, (up - MOSS_UP) / 0.3)) * Math.min(1, Math.max(0, (mossGate - 0.5) / 0.22)) * MOSS_MAX
     const lichen = (1 - up) * Math.min(1, Math.max(0, (noise3(cx * 5.5 + lichO, cy * 5.5, cz * 5.5 + lichO) - 0.7) / 0.1)) * 0.5
     const mossLit = 0.8 + 0.4 * up
     col = col.map((v, i) => v * (1 - mossy) + MOSS[i]! * mossLit * mossy)

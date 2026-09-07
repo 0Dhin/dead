@@ -143,7 +143,7 @@ function stances(): { play: THREE.Frustum; shadow: THREE.Frustum }[] {
 }
 
 describe('what the scatter costs a frame', () => {
-  it('is 821 meshes over 621 k triangles, and 9 materials between them', async () => {
+  it('is 821 meshes over 638 k triangles, and 9 materials between them', async () => {
     const { meshes } = await scatterScene()
     // 143 trees (bark, plus leaves on all but the four dead ones), 491 rocks
     // (ADR 0120: boulders with their families, and a finer pass of stones
@@ -153,7 +153,7 @@ describe('what the scatter costs a frame', () => {
     // on purpose. Every mesh is a draw call when it is in frame, which is why
     // the stones pass was cut from 752 rocks to 491 after the first probe.
     expect(meshes.length).toBe(821)
-    expect(meshes.reduce((n, m) => n + tris(m), 0)).toBe(620_652)
+    expect(meshes.reduce((n, m) => n + tris(m), 0)).toBe(637_912)
     // Sharing is not the lever anyone is looking for: bark, five leaf tint
     // buckets, the needle green, stone and mushroom — nine materials over four
     // hundred and ninety-six meshes, and the WebGPU backend keys pipelines by
@@ -162,9 +162,9 @@ describe('what the scatter costs a frame', () => {
     expect(mats.size).toBeLessThanOrEqual(12)
     // And the geometry behind them is already the archetypes', not a bake per
     // placement: twelve per kind — per tint band and detail for a rock (ADR
-    // 0120), which is 96 for seven hundred stones.
+    // 0120), which is at most 144 for five hundred stones.
     const geos = new Set(meshes.map((m) => m.geometry.uuid))
-    expect(geos.size, 'grown once, shared by every placement of that archetype').toBeLessThan(220)
+    expect(geos.size, 'grown once, shared by every placement of that archetype').toBeLessThan(260)
   })
 
   it('culls every placement on its own — which is what the passes actually pay', async () => {

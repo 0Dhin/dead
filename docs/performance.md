@@ -156,8 +156,11 @@ default 16, Rapier's own 4). It is not remembered and a match ignores it.
 `content/world/probe.view.ts` — five named places, because two readings at
 `meadow` are comparable and two readings "in the game" are not. Each is
 dominated by a different cost: `spawn` (the opening frame), `meadow` (the
-grass compute and the ground shader), `pool` (the water's fragment graph),
-`wood` (the scatter's draws and the shadow pass), `plaza` (all of it at once).
+grass compute and the ground shader), `pool` (the water's fragment graph and,
+on HIGH, its planar reflection — from the mere's east bank at 8 m, the whole
+sheet in frame; the first `pool` stood in a cattail bed and saw the pond
+through reeds), `wood` (the scatter's draws and the shadow pass), `plaza` (all
+of it at once).
 
 Heights are resolved against the real terrain at probe time, so a station
 survives somebody editing the heightfield in the studio. Every station was
@@ -297,6 +300,30 @@ From the first `npm run probe`, headless, 1280×577 buffer, `?mode=sandbox&horde
 | low | 8 | 272 / 1,058 k | 447 / 1,224 k | 154 / 909 k |
 | medium | 20 | 287 / 1,192 k | 462 / 1,359 k | 169 / 1,043 k |
 | high | 25 | 291 / 1,191 k | 466 / 1,357 k | 173 / 1,042 k |
+
+**Re-taken 2026-09-07** after the rocks ([ADR 0120](decisions/0120-a-rock-is-stood-on-where-it-is-seen.md):
+491 placements where there were 165, each its own culled mesh) and the water's
+second pass ([ADR 0121](decisions/0121-the-water-mirrors-the-sky-and-the-shore-is-a-gradient.md):
+a planar reflection on HIGH, the `pool` station moved to the mere's east bank
+so its numbers are not comparable with the row above):
+
+| tier | passes | meadow draws / tris | wood draws / tris | pool draws / tris |
+|---|---|---|---|---|
+| off | 3 | 353 / 637 k | 580 / 797 k | 136 / 431 k |
+| low | 8 | 391 / 873 k | 673 / 1,066 k | 166 / 654 k |
+| medium | 21 | 441 / 1,374 k | 780 / 1,601 k | 210 / 1,143 k |
+| high | 27 | 568 / 1,711 k | 974 / 2,046 k | 266 / 1,359 k |
+
+Two things this says. **The stones are draw calls**: +150 at `meadow` and
++318 at `wood` on MEDIUM, every one a CPU submit — the first cut of the
+stones pass (752 rocks) read 974 at `wood` on MEDIUM and was cut to this
+before it was kept; the pebbles between the stones went to the grass pipeline,
+which draws them in one indirect call. If a station's `gpuMs` or the render
+submit says so, the lever is `BatchedMesh` per palette with per-object culling,
+which keeps the culling that `scenery-draws.test.ts` pins. **The mirror is a
+second submission**: HIGH now adds two passes (the reflector's render and its
+resolve) and +127…+194 draws — the ground and the trees seen from under the
+plane. The rocks were in it for one probe (1619 at `wood`) and were taken out.
 
 `wood` is the draw-call station, as its name says: the map's densest stand,
 the tarn behind it and the buildings across the water in one frame. `pool`

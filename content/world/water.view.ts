@@ -242,9 +242,12 @@ const RAIN_AMP = 0.9
 const PLANAR_RES = 0.25
 const PLANAR_MIX = 0.7
 const PLANAR_DISTORT = 0.03
-const PLANAR_FOG_FROM = 25
-const PLANAR_FOG_TO = 70
-const PLANAR_FOG = 0.6
+/** Small and far: the first cut leaned 0.6 toward the fog from 25 m, and the
+ *  far half of the mere went grey — the mirrored-fog problem this pass exists
+ *  to remove, reintroduced by its own compromise. Seen in the first frame. */
+const PLANAR_FOG_FROM = 40
+const PLANAR_FOG_TO = 110
+const PLANAR_FOG = 0.25
 /** m the surface sheet reaches past a pool's stamp — the basin is dug a
  *  bank higher than the water at the edge, so nothing past it shows. */
 const SHEET_MARGIN = 2

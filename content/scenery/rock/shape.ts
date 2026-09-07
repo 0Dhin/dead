@@ -28,15 +28,18 @@ export const tintBandOf = (tint: number): number => Math.max(0, Math.min(3, Math
  *  into detail² triangles: a boulder over `DETAIL_FROM` metres takes 180 faces
  *  a stone, anything smaller 80. */
 export const DETAIL_FROM = 1.2
-export type RockDetail = 2 | 3
-export const rockDetail = (size: number): RockDetail => (size >= DETAIL_FROM ? 3 : 2)
+/** …and a boulder over `DETAIL_BIG` takes 320: at five metres across a
+ *  180-face stone is papercraft, each facet the size of a door. */
+export const DETAIL_BIG = 2.2
+export type RockDetail = 2 | 3 | 4
+export const rockDetail = (size: number): RockDetail => (size >= DETAIL_BIG ? 4 : size >= DETAIL_FROM ? 3 : 2)
 
 /** Crag: the blocky octave's reach (fraction of radius) and frequency, the
  *  fine octave's share of it and frequency; how low the base is cut. */
-const CRAG = 0.3
-const CRAG_FREQ = 1.1
-const FINE_SHARE = 0.4
-const FINE_FREQ = 2.7
+const CRAG = 0.38
+const CRAG_FREQ = 1.4
+const FINE_SHARE = 0.55
+const FINE_FREQ = 2.9
 const BASE = 0.58
 
 export interface Stone {
