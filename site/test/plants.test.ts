@@ -67,6 +67,13 @@ describe('the species table', () => {
     // shipped, which was an umbel at two and a half metres because five
     // noises multiplied.
     for (const [id, p] of Object.entries(PLANTS)) {
+      // A stone and a lily pad are not plants OF the field: the pebble's
+      // height is its own and the pad's is the water's depth (ADRs 0120/0121),
+      // so neither takes any of the field's opinion.
+      if (p.rigid || p.floats) {
+        expect(p.vigour, `${id} takes none of the field's height`).toBe(0)
+        continue
+      }
       expect(p.vigour, `${id} vigour`).toBeGreaterThan(0)
       expect(p.vigour, `${id} vigour`).toBeLessThanOrEqual(1)
       if (p.vigour >= 1) continue
@@ -80,8 +87,10 @@ describe('the species table', () => {
     // if it is lit from behind as well. This was a threshold on `tilt`, which
     // silently denied the FERN a glow — the one species most obviously made
     // of thin translucent leaves.
+    // …nor through a stone, nor a pad lying on water with a flower on it.
+    const opaque = new Set(['disc', 'globe', 'pebble', 'lily'])
     for (const [id, p] of Object.entries(PLANTS)) {
-      expect(p.glow, id).toBe(id !== 'disc' && id !== 'globe')
+      expect(p.glow, id).toBe(!opaque.has(id))
     }
   })
 

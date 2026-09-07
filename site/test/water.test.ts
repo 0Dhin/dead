@@ -20,6 +20,8 @@ import { makePressField } from '../../content/world/press.view'
 import { makeRippleField } from '../../content/world/ripple.view'
 import { makeWater } from '../../content/world/water.view'
 import { QUALITY, QUALITY_NAMES } from '../../content/world/quality.view'
+import { RINGS } from '../../content/world/grass.view'
+import { PLANTS } from '../../content/world/plants.view'
 import { defs } from '../manifest.sim'
 
 /**
@@ -169,6 +171,28 @@ describe('the shipped pools', () => {
     for (const b of field) {
       expect(waterLevelAt(TERRAIN, b.x, b.z) - terrainHeightAt(TERRAIN, b.x, b.z), `${b.def} at (${b.x}, ${b.z})`).toBeLessThanOrEqual(0.35)
     }
+  })
+
+  it('grows lily pads on the still pools and none on the ford (ADR 0121)', () => {
+    const lilies = (note: string) => pools.find((p) => p.note?.includes(note))?.lilies ?? 0
+    expect(lilies('pond'), 'the pond is the still one').toBeGreaterThan(0.5)
+    expect(lilies('tarn')).toBeGreaterThan(0)
+    expect(lilies('mere')).toBeGreaterThan(0)
+    expect(lilies('shallows'), 'the ford stays clear for the horde').toBe(0)
+    // The species and the ring that grows it: a floating species, on a ring
+    // that says so, gated on depth — and a pebble that is rigid.
+    const ring = RINGS.find((r) => r.plant === 'lily')
+    expect(ring?.floats, 'the lily ring floats').toBe(true)
+    expect(ring?.drift, 'pads come in patches, which is the drift').toBe(true)
+    expect(PLANTS.lily?.floats).toBe(true)
+    expect(PLANTS.pebble?.rigid).toBe(true)
+    expect(PLANTS.lily!.geometry().getAttribute('position').count).toBeGreaterThan(8)
+    // …and the uniforms carry it to the shader: driven off the recipe, per pool.
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.05, 2000)
+    const view = { scene, camera, scenePass: pass(scene, camera), post: {}, renderer: { getDrawingBufferSize: (t: THREE.Vector2) => t.set(1920, 1080), compute: () => {} }, render: () => {} } as unknown as View
+    const terrain = makeTerrainView(view)
+    expect(terrain.water.lilies.array).toBeDefined()
   })
 
   it('keeps the line contract with a depth on every pool', () => {

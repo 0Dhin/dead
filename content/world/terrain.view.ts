@@ -337,6 +337,8 @@ export interface WaterUniforms {
   pools: ReturnType<typeof uniformArray>
   levels: ReturnType<typeof uniformArray>
   round: ReturnType<typeof uniformArray>
+  /** How thickly each pool grows lily pads (`TerrainStamp.lilies`, ADR 0121). */
+  lilies: ReturnType<typeof uniformArray>
   count: UniformNode<'int', number>
 }
 
@@ -344,6 +346,7 @@ const makeWaterUniforms = (): WaterUniforms => ({
   pools: uniformArray(Array.from({ length: MAX_POOLS }, () => new THREE.Vector4())),
   levels: uniformArray(Array.from({ length: MAX_POOLS }, () => 0), 'float'),
   round: uniformArray(Array.from({ length: MAX_POOLS }, () => 0), 'float'),
+  lilies: uniformArray(Array.from({ length: MAX_POOLS }, () => 0), 'float'),
   count: uniform(0, 'int'),
 })
 
@@ -356,6 +359,7 @@ const driveWater = (u: WaterUniforms, recipe: TerrainRecipe): void => {
     ;(u.pools.array as THREE.Vector4[])[i]!.set(s.x, s.z, s.shape === 'disc' ? (s.r ?? 0) : (s.hx ?? 0), s.shape === 'disc' ? (s.r ?? 0) : (s.hz ?? 0))
     ;(u.levels.array as number[])[i] = s.h
     ;(u.round.array as number[])[i] = s.shape === 'disc' ? 1 : 0
+    ;(u.lilies.array as number[])[i] = s.lilies ?? 0
   }
   u.count.value = n
 }
@@ -394,6 +398,23 @@ export const wetAt = (water: WaterUniforms, xz: Node<'vec2'>, y: Node<'float'>) 
  *  so a blade at the waterline dies gently rather than popping). */
 export const underwaterAt = (water: WaterUniforms, xz: Node<'vec2'>, y: Node<'float'>) =>
   asFloat(float(1).sub(smoothstep(float(-0.05), float(0.05), y.sub(waterLevel(water, xz)))))
+
+/** How thickly the pool holding `xz` grows lily pads, 0 where none does — the
+ *  same footprint walk `waterLevel` makes (ADR 0121). */
+export const liliesAt = (water: WaterUniforms, xz: Node<'vec2'>): Node<'float'> => {
+  const out = float(0).toVar()
+  Loop(water.count as unknown as number, ({ i }) => {
+    const p = asVec4(water.pools.element(i))
+    const d = xz.sub(p.xy)
+    const round = asFloat(water.round.element(i))
+    const inDisc = d.length().lessThanEqual(p.z)
+    const inBox = d.x.abs().lessThanEqual(p.z).and(d.y.abs().lessThanEqual(p.w))
+    If(round.greaterThan(0.5).select(inDisc, inBox), () => {
+      out.assign(out.max(asFloat(water.lilies.element(i))))
+    })
+  })
+  return out
+}
 
 const makePavedUniforms = (): PavedUniforms => ({
   centre: uniform(new THREE.Vector2()),

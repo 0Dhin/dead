@@ -51,6 +51,7 @@ export function stampLine(s: TerrainStamp): string {
   if (s.kind === 'pool') {
     bits.push(`depth: ${n(s.depth ?? POOL_DEPTH_DEFAULT)}`)
     if ((s.wobble ?? 0) > 0) bits.push(`wobble: ${n(s.wobble ?? 0)}`)
+    if ((s.lilies ?? 0) > 0) bits.push(`lilies: ${n(s.lilies ?? 0)}`)
   }
   bits.push(`skirt: ${n(s.skirt)}`)
   if (s.paved) bits.push('paved: true')

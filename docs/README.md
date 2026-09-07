@@ -33,7 +33,7 @@ stopped being read.)
 | [froxel-fog.md](froxel-fog.md) | How does the fog get to froxel quality — one volume for the air? Built through phase 2 at HIGH; ADR 0084 is the record | Rationale; phase 3 still owed |
 | [gather-dof.md](gather-dof.md) | What does a modern gather DoF buy over the addon node, and how does it land? Built; the addon is deleted | Rationale; D3 polish still owed |
 | [landscape.md](landscape.md) | How does a generated BotW landscape fit a world whose fog is a rule and whose sim is the wall? The bowl, the recipe, the grass, the scatter, the studio editor — built 2026-09-02; ADR 0094 is the record | Rationale + findings; what is owed is listed |
-| [water.md](water.md) | How does water get into a recipe-built world without a mesh or a second sim? A pool is a stamp, the engine has liquid volumes, the pawn swims, the surface is BotW's — built 2026-09-04; ADR 0105 is the record | Rationale + findings; what is owed is listed |
+| [water.md](water.md) | How does water get into a recipe-built world without a mesh or a second sim? A pool is a stamp, the engine has liquid volumes, the pawn swims, the surface is BotW's — built 2026-09-04, its surface redrawn 2026-09-07 from real frames; ADRs 0105 and 0121 are the record | Rationale + findings; what is owed is listed |
 | [conventions.md](conventions.md) | House style: tunables, comments, file size | Rarely |
 | [platform.md](platform.md) | Cloudflare: what ships now, the DO recipe + spike numbers | With the platform |
 | [performance.md](performance.md) | Will it run on a phone? What is a frame allowed to cost, how do I measure it honestly, and what is known? | With the budgets and the measurements |

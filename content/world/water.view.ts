@@ -27,7 +27,8 @@ import {
 } from 'three/tsl'
 import type { SkyUniforms, View } from '@schizo/client'
 import { bodyIdOf, type SimWorld } from '@schizo/engine'
-import { poolsOf, waterLevelAt, type TerrainStamp } from '../terrain/kit'
+import { poolBound, poolsOf, terrainHeightAt, waterLevelAt, type TerrainRecipe, type TerrainStamp } from '../terrain/kit'
+import { prng } from '../scenery/kit'
 import { cloudShade, makeHeightSampler, type TerrainView } from './terrain.view'
 import { halfExtentsOf, pressAt, type PressField } from './press.view'
 import { rippleAt, type RippleField } from './ripple.view'
@@ -281,6 +282,31 @@ const SURFACE_SLACK = 0.12
 /** The swish: a wading body's periodic wet noise, seconds apart at pace. */
 const SWISH_PERIOD = 0.42
 const SWISH_MIN_SPEED = 1.3
+
+// ---------------------------------------------------------------------------
+// Tunables — what lives on it (ADR 0121)
+// ---------------------------------------------------------------------------
+
+/** FISH SHADOWS under the surface — dark ellipses cruising the shelf, seen
+ *  through the water on the tiers that draw it: how many a pool holds, how
+ *  fast, how long, how far under the level (never nearer the bed than a
+ *  hand), the least water they swim in, how fast they wander. */
+const FISH_PER_POOL = 3
+const FISH_SPEED = 0.55
+const FISH_LEN = 0.42
+const FISH_UNDER = 0.28
+const FISH_MIN_DEPTH = 0.45
+const FISH_TURN = 0.9
+/** LEAVES on the surface, drifting down the wind and respawning upwind when
+ *  they beach. Colours are the trees' autumn, not the water's. */
+const LEAF_PER_POOL = 6
+const LEAF_SIZE = 0.13
+const LEAF_DRIFT = 0.07
+const LEAF_TINTS = [0xb98a3a, 0x8a7a2e, 0x6e7c3a, 0xa8623a] as const
+/** Pools further than this from the camera hold no life this frame. */
+const LIFE_RANGE = 70
+/** The most pools the life buffers are sized for — `MAX_POOLS`'s twin. */
+const LIFE_POOLS = 8
 
 // ---------------------------------------------------------------------------
 // The surface's graph
@@ -678,9 +704,144 @@ export function makeWater(
   sprayMesh.receiveShadow = false
   sprayMesh.visible = false
   view.scene.add(sprayMesh)
+
+  // ── what lives on it: fish shadows under, leaves on (ADR 0121) ──
+  //
+  // Two instanced flat quads, placed by attribute like the spray. The fish
+  // draw BEFORE the sheets (`renderOrder` −1) so the refracting graphs' copy
+  // has them in it and bends them, and the alpha graph blends over them; the
+  // leaves draw after, a finger over the level, and ride the wave field in
+  // the vertex stage.
+  const lifeQuad = (count: number): { geo: THREE.InstancedBufferGeometry; pos: THREE.InstancedBufferAttribute; head: THREE.InstancedBufferAttribute; data: THREE.InstancedBufferAttribute } => {
+    const geo = new THREE.InstancedBufferGeometry()
+    // prettier-ignore
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+      -0.5, 0, -0.5,   0.5, 0, -0.5,   0.5, 0, 0.5,   -0.5, 0, 0.5,
+    ]), 3))
+    // prettier-ignore
+    geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([
+      0, 0,   1, 0,   1, 1,   0, 1,
+    ]), 2))
+    geo.setIndex([0, 2, 1, 0, 3, 2])
+    const pos = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3)
+    const head = new THREE.InstancedBufferAttribute(new Float32Array(count * 2), 2)
+    const data = new THREE.InstancedBufferAttribute(new Float32Array(count * 2), 2)
+    for (const a of [pos, head, data]) a.setUsage(THREE.DynamicDrawUsage)
+    geo.setAttribute('aPos', pos)
+    geo.setAttribute('aHead', head)
+    geo.setAttribute('aData', data)
+    geo.instanceCount = 0
+    return { geo, pos, head, data }
+  }
+  /** A flat quad turned to its heading and scaled `len` along it, `wide`
+   *  across, at its instance's position (+ `lift`). */
+  const lifePosition = (len: number, wide: number, lift: Node<'float'>) => {
+    const aPos = attribute<'vec3'>('aPos', 'vec3')
+    const aHead = attribute<'vec2'>('aHead', 'vec2')
+    const aData = attribute<'vec2'>('aData', 'vec2')
+    const local = attribute<'vec3'>('position', 'vec3')
+    const lx = local.x.mul(len).mul(aData.x)
+    const lz = local.z.mul(wide).mul(aData.x)
+    const x = lx.mul(aHead.x).sub(lz.mul(aHead.y))
+    const z = lx.mul(aHead.y).add(lz.mul(aHead.x))
+    return vec3(aPos.x.add(x), aPos.y.add(lift), aPos.z.add(z))
+  }
+  const lifeUV = attribute<'vec2'>('uv', 'vec2')
+  const fish = lifeQuad(LIFE_POOLS * FISH_PER_POOL)
+  const fishMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false })
+  {
+    const fm = fishMat as unknown as { positionNode: unknown; colorNode: unknown; opacityNode: unknown }
+    fm.positionNode = lifePosition(FISH_LEN, FISH_LEN * 0.36, float(0))
+    // A shadow: the deep's own hue, dark.
+    fm.colorNode = asVec3(mix(color(DEEP), asVec3(sky.sky), 0.3)).mul(0.22)
+    // An ellipse fatter at the head than the tail.
+    const u = asFloat(varying(lifeUV.x))
+    const v = asFloat(varying(lifeUV.y))
+    const taper = float(1).sub(u.mul(0.45))
+    const d = vec2(u.sub(0.5).mul(2), v.sub(0.5).mul(2).div(taper)).length()
+    fm.opacityNode = float(1).sub(smoothstep(0.55, 1, d)).mul(0.62)
+    fishMat.alphaTest = SPRAY_ALPHA_CUTOFF
+  }
+  const fishMesh = new THREE.Mesh(fish.geo, fishMat)
+  fishMesh.frustumCulled = false
+  fishMesh.renderOrder = -1
+  fishMesh.matrixAutoUpdate = false
+  fishMesh.castShadow = false
+  fishMesh.receiveShadow = false
+  fishMesh.visible = false
+  view.scene.add(fishMesh)
+  const leaves = lifeQuad(LIFE_POOLS * LEAF_PER_POOL)
+  const leafMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false })
+  {
+    const lm = leafMat as unknown as { positionNode: unknown; colorNode: unknown; opacityNode: unknown }
+    const aPos = attribute<'vec3'>('aPos', 'vec3')
+    const aData = attribute<'vec2'>('aData', 'vec2')
+    lm.positionNode = lifePosition(LEAF_SIZE, LEAF_SIZE * 0.72, asFloat(rippleAt(ripple, aPos.xz).r).add(0.015))
+    const lot = asFloat(varying(aData.y))
+    const tint = (i: number) => asVec3(color(LEAF_TINTS[i]!))
+    const col = asVec3(
+      mix(mix(tint(0), tint(1), smoothstep(0.24, 0.26, lot)), mix(tint(2), tint(3), smoothstep(0.74, 0.76, lot)), smoothstep(0.49, 0.51, lot)),
+    )
+    lm.colorNode = col.mul(lit().mul(0.6).add(0.4)).mul(cloudShade(look, aPos.xz))
+    const u = asFloat(varying(lifeUV.x))
+    const v = asFloat(varying(lifeUV.y))
+    // A leaf: an ellipse with a stem notch at one end.
+    const d = vec2(u.sub(0.5).mul(2), v.sub(0.5).mul(2)).length()
+    const notch = smoothstep(0.08, 0.16, v.sub(0.5).abs().add(u.mul(0.5)))
+    lm.opacityNode = float(1).sub(smoothstep(0.82, 1, d)).mul(notch.max(smoothstep(0.35, 0.45, u)))
+    leafMat.alphaTest = SPRAY_ALPHA_CUTOFF
+  }
+  const leafMesh = new THREE.Mesh(leaves.geo, leafMat)
+  leafMesh.frustumCulled = false
+  leafMesh.renderOrder = 1
+  leafMesh.matrixAutoUpdate = false
+  leafMesh.castShadow = false
+  leafMesh.receiveShadow = false
+  leafMesh.visible = false
+  view.scene.add(leafMesh)
+  interface PoolLife {
+    fish: Array<{ x: number; z: number; heading: number; phase: number; lot: number }>
+    leaves: Array<{ x: number; z: number; lot: number }>
+  }
+  const life = new Map<string, PoolLife>()
+  let lifeOn = false
+  let lifeTime = 0
+  /** A pool's life, seeded off its place the first time the camera is near. */
+  const lifeOf = (recipe: TerrainRecipe, s: TerrainStamp): PoolLife => {
+    const key = sheetKeyOf(s)
+    let l = life.get(key)
+    if (l) return l
+    const rng = prng(((s.x * 31 + s.z * 17 + 911) | 0) >>> 0)
+    const b = poolBound(s)
+    const depthAt = (x: number, z: number): number => s.h - terrainHeightAt(recipe, x, z)
+    /** A point inside the footprint with at least `min` of water over it. */
+    const spot = (min: number): [number, number] => {
+      for (let k = 0; k < 24; k++) {
+        const a = rng() * 6.283185307179586
+        const d = Math.sqrt(rng()) * b * 0.85
+        const x = s.x + Math.cos(a) * d
+        const z = s.z + Math.sin(a) * d
+        if (depthAt(x, z) >= min) return [x, z]
+      }
+      return [s.x, s.z]
+    }
+    l = {
+      fish: Array.from({ length: FISH_PER_POOL }, () => {
+        const [x, z] = spot(FISH_MIN_DEPTH)
+        return { x, z, heading: rng() * 6.283185307179586, phase: rng() * 6.283185307179586, lot: rng() }
+      }),
+      leaves: Array.from({ length: LEAF_PER_POOL }, () => {
+        const [x, z] = spot(0.15)
+        return { x, z, lot: rng() }
+      }),
+    }
+    life.set(key, l)
+    return l
+  }
   /** Per droplet: its velocity and its age. Position, size and opacity are in
    *  the instance attributes above — one home for each number. */
   const spray = Array.from({ length: SPRAY_POOL }, () => ({ vel: new THREE.Vector3(), t: SPRAY_LIFE }))
+  const sprayScratch = new THREE.Vector3()
   let sprayNext = 0
   let sprayAlive = 0
   const emit = (x: number, y: number, z: number, vx: number, vz: number, up: number, spread: number): void => {
@@ -778,6 +939,9 @@ export function makeWater(
       for (const m of sheets.values()) m.material = surfaceMat
       // 0 at OFF, where neither the wave nor the press compute runs.
       uFields.value = q.water > 0 ? 1 : 0
+      // The fish and the leaves are seen through and on the surface the
+      // refracting graphs draw; the cheap sheet is a tint over them.
+      lifeOn = q.water >= 1
     },
     setWind(speed) {
       uWind.value = speed
@@ -875,6 +1039,83 @@ export function makeWater(
       if (pruneAt >= WET_PRUNE) {
         pruneAt = 0
         wet.forEach(prune)
+      }
+
+      // What lives on the pools in range: the fish cruise the shelf and turn
+      // for the middle when they run out of water; the leaves drift down the
+      // wind and come back upwind when they beach.
+      if (recipe && lifeOn) {
+        lifeTime += dt
+        let fi = 0
+        let li = 0
+        for (const s of poolsOf(recipe)) {
+          const b = poolBound(s)
+          const dx = s.x - cam.x
+          const dz = s.z - cam.z
+          if (dx * dx + dz * dz > (LIFE_RANGE + b) * (LIFE_RANGE + b)) continue
+          if (fi >= LIFE_POOLS * FISH_PER_POOL) break
+          const l = lifeOf(recipe, s)
+          const depthAt = (x: number, z: number): number => s.h - terrainHeightAt(recipe, x, z)
+          for (const f of l.fish) {
+            f.heading += Math.sin(lifeTime * 0.7 + f.phase) * FISH_TURN * dt
+            f.x += Math.cos(f.heading) * FISH_SPEED * dt
+            f.z += Math.sin(f.heading) * FISH_SPEED * dt
+            const rx = f.x - s.x
+            const rz = f.z - s.z
+            if (depthAt(f.x, f.z) < FISH_MIN_DEPTH || rx * rx + rz * rz > b * b * 0.72) {
+              // Back toward the middle, a little off it, so a school does not
+              // converge on one point.
+              f.heading = Math.atan2(-rz, -rx) + Math.sin(f.phase) * 0.6
+            }
+            const ground = s.h - depthAt(f.x, f.z)
+            sprayScratch.set(f.x, Math.max(ground + 0.12, s.h - FISH_UNDER), f.z)
+            fish.pos.array[fi * 3] = sprayScratch.x
+            fish.pos.array[fi * 3 + 1] = sprayScratch.y
+            fish.pos.array[fi * 3 + 2] = sprayScratch.z
+            fish.head.array[fi * 2] = Math.cos(f.heading)
+            fish.head.array[fi * 2 + 1] = Math.sin(f.heading)
+            fish.data.array[fi * 2] = 0.8 + f.lot * 0.5
+            fish.data.array[fi * 2 + 1] = f.lot
+            fi++
+          }
+          const wind = uWind.value * LEAF_DRIFT * dt
+          for (const leaf of l.leaves) {
+            leaf.x += WIND_DIR.x * wind
+            leaf.z += WIND_DIR.y * wind
+            const rx = leaf.x - s.x
+            const rz = leaf.z - s.z
+            if (depthAt(leaf.x, leaf.z) < 0.08 || rx * rx + rz * rz > b * b) {
+              // Beached: come back on the upwind rim, spread across it.
+              const across = (leaf.lot - 0.5) * b * 1.4
+              leaf.lot = (leaf.lot * 7.31 + 0.137) % 1
+              let x = s.x - WIND_DIR.x * b * 0.8 - WIND_DIR.y * across
+              let z = s.z - WIND_DIR.y * b * 0.8 + WIND_DIR.x * across
+              for (let k = 0; k < 8 && depthAt(x, z) < 0.15; k++) {
+                x += WIND_DIR.x * b * 0.1
+                z += WIND_DIR.y * b * 0.1
+              }
+              leaf.x = x
+              leaf.z = z
+            }
+            leaves.pos.array[li * 3] = leaf.x
+            leaves.pos.array[li * 3 + 1] = s.h
+            leaves.pos.array[li * 3 + 2] = leaf.z
+            leaves.head.array[li * 2] = Math.cos(leaf.lot * 6.283185307179586)
+            leaves.head.array[li * 2 + 1] = Math.sin(leaf.lot * 6.283185307179586)
+            leaves.data.array[li * 2] = 0.8 + leaf.lot * 0.5
+            leaves.data.array[li * 2 + 1] = leaf.lot
+            li++
+          }
+        }
+        fish.geo.instanceCount = fi
+        leaves.geo.instanceCount = li
+        fish.pos.needsUpdate = fish.head.needsUpdate = fish.data.needsUpdate = true
+        leaves.pos.needsUpdate = leaves.head.needsUpdate = leaves.data.needsUpdate = true
+        fishMesh.visible = fi > 0
+        leafMesh.visible = li > 0
+      } else {
+        fishMesh.visible = false
+        leafMesh.visible = false
       }
 
       // The spray itself. Each droplet carries its own opacity now: the old

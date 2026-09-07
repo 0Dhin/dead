@@ -492,13 +492,15 @@ export function environment(view: View): Environment {
   // `acos` a frame, and two fields computing it separately could disagree by
   // a frame and cull each other's edges differently.
   const cull = makeCull()
-  const grass = makeGrass(view, terrain, press, cull)
+  // THE WAVE FIELD first (`ripple.view.ts`): the water reads it as a normal
+  // and the lily pads ride it, so the grass is handed it too.
+  const ripple = makeRippleField(view)
+  const grass = makeGrass(view, terrain, press, cull, ripple)
   // …and what moves in it (ADR 0101).
   const bugs = makeBugs(view, terrain, press, cull)
   // THE WATER (ADR 0105): the pools' surfaces, over the same height texture
-  // and press field, plus a wave field the bodies push (`ripple.view.ts`),
-  // reflecting the sky's own uniforms and the fog's colour.
-  const ripple = makeRippleField(view)
+  // and press field, plus the wave field the bodies push, reflecting the
+  // sky's own uniforms and the fog's colour, shadowed by the key.
   const water = makeWater(view, terrain, press, ripple, env.sky.uniforms, fogColor, env.sun)
   // …and the flies that follow the dead about (ADR 0101). Not on the lattice:
   // everything there is anchored to the ground and a body walks.

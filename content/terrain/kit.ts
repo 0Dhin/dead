@@ -59,6 +59,10 @@ export interface TerrainStamp {
    * the level, and the bank the warp leaves above it is dry by construction.
    */
   wobble?: number
+  /** Render-only (ADR 0121): how thickly a pool grows LILY PADS on its shelf,
+   *  0…1. The sim never reads it — the still pond and the tarn grow them, the
+   *  shallows are the horde's ford and stay clear. */
+  lilies?: number
   /** Metres past the edge over which the stamp fades to nothing. */
   skirt: number
   /** Render-only: the flattened ground is PAVED (the plaza's tarmac) rather

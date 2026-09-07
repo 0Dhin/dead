@@ -246,6 +246,12 @@ export interface Plant {
    * species on the list most obviously made of thin translucent leaves.
    */
   glow: boolean
+  /** RIGID: no wind, no press, no forward curve or splay — a stone. */
+  rigid?: boolean
+  /** FLOATS (ADR 0121): a species OF the water's surface. Its height is the
+   *  depth under it, so its head sits at the level; the wind does not bend
+   *  it; the wave field bobs it. The ring that grows it must say so too. */
+  floats?: boolean
 }
 
 // ── the shaping rules ────────────────────────────────────────────────
@@ -432,6 +438,15 @@ const foliage = (c: PlantCtx, deep = 0.86, cool = 0.16) =>
 const spent = (c: PlantCtx, share: number, colour: Node<'vec3'>) =>
   asVec3(mix(colour, asVec3(color(BLEACH)), smoothstep(1 - share, 1 - share + 0.03, c.r5)))
 
+/** A flat lump: `sides` azimuths by `seg` rows from the root, radius by
+ *  `c.h` and a sine along its height, wider than tall. The pebble. */
+const lump = (c: PlantCtx, o: { squash: number; ends: number }) => {
+  const t = c.along
+  const f = frameAt(c, float(0))
+  const r = c.h.mul(o.squash).mul(mix(float(1), t.mul(Math.PI).sin().add(0.05), o.ends))
+  return asVec3(f.pos.add(f.up.mul(t.mul(c.h))).add(f.right.mul(c.angle.cos().mul(r))).add(f.out.mul(c.angle.sin().mul(r))))
+}
+
 // ── the species ──────────────────────────────────────────────────────
 
 /**
@@ -453,6 +468,48 @@ const blade = (segments: number): Plant => ({
 })
 
 export const PLANTS: Record<string, Plant> = {
+  /**
+   * LILY (ADR 0121) — a pad on the still water and, one pad in four, a flower.
+   * The stem is the stalk under the surface, which nobody sees; the big flat
+   * DISC is the pad, a finger over the level; three small discs standing up are
+   * the flower, collapsed to nothing on the pads that carry none. 22 vertices.
+   */
+  lily: {
+    geometry: () => {
+      const m = new PlantMesh().stem(1)
+      m.disc(0, 1, 0)
+      m.disc(0.7, 1, 0.3)
+      m.disc(2.8, 1, 0.3)
+      m.disc(4.9, 1, 0.3)
+      return m.build()
+    },
+    height: [0.5, 1.5], width: 0.01, vigour: 0, tilt: 0.15, glow: false, floats: true,
+    shape: (c) => {
+      const flower = smoothstep(0.72, 0.75, c.r5)
+      const petal = disc(c, { size: 0.045, spread: 0.02, lift: 0.05, tilt: 0.75 })
+      return byTag(c, [
+        [TAG.stem, () => stem(c, 1)],
+        [TAG.disc, () => asVec3(c.param.lessThan(0.15).select(disc(c, { size: 0.16, spread: 0, lift: 0.015, tilt: 0 }), mix(partFrame(c).pos, petal, flower)))],
+      ])
+    },
+    colour: (c) => {
+      const pad = asVec3(mix(vec3(0.2, 0.4, 0.19), vec3(0.4, 0.58, 0.27), c.r4))
+      return asVec3(isTag(c, TAG.disc).and(c.param.greaterThan(0.15)).select(pick4(c.drift, CHALK, ROSE, CREAM, CHALK), pad))
+    },
+  },
+
+  /**
+   * PEBBLE (ADR 0120) — a stone underfoot, on the grass pipeline: thousands,
+   * tier-gated, no collider (a stone this size stops nobody). A squashed lump,
+   * RIGID, with its own normal so it rounds under the ramp. 28 vertices.
+   */
+  pebble: {
+    geometry: () => new PlantMesh().tube(6, 3, 0, 1).build(),
+    height: [0.05, 0.13], width: 0.05, vigour: 0, tilt: 0.9, glow: false, rigid: true,
+    shape: (c) => lump(c, { squash: 1.25, ends: 0.9 }),
+    colour: (c) => asVec3(mix(vec3(0.47, 0.49, 0.52), c.ground.mul(0.55), 0.3).mul(c.r4.mul(0.4).add(0.8))),
+  },
+
   /** Grass, at the three ring LODs — the SAME plant at seven, three and one
    *  segment. Every other species here is this plus parts, and the sward's
    *  own colour ramp lives in `grass.view.ts` because it is the field's

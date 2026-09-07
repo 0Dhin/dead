@@ -158,6 +158,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0118](0118-a-corpse-may-not-be-teleported-into-a-free-root.md) | A corpse may not be teleported into a free root |
 | [0119](0119-the-game-opens-on-the-world-and-play-seeds-it.md) | The game opens on the world, and Play seeds it: the title screen, the empty boot, two loaders and one idle-time warm |
 | [0120](0120-a-rock-is-stood-on-where-it-is-seen.md) | A rock is stood on where it is seen: the `convex` hull collider, the shape grown once in the sim domain for both the hull and the skin, stone palettes, families and a stones pass |
+| [0121](0121-the-water-mirrors-the-sky-and-the-shore-is-a-gradient.md) | The water mirrors the sky, and the shore is a gradient: the lifted reflected ray, a lit three-stop body, lace foam, the edge faded to the scene, a wider shore, and a planar reflection on HIGH behind its own `Quality` field |
 
 ## Ancestors (cited from this codebase)
 

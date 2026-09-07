@@ -19,11 +19,12 @@ import type { ComputeNode, Node } from 'three/webgpu'
 import { driveCells, hash2, makeRing, windowFor, type Cull, type Ring as LatticeRing, type RingArgs, type RingShape } from './lattice.view'
 import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
-import { cloudShade, crackAt, dryField, grassOnSlope, groundAlbedo, landSample, makeHeightSampler, pavedWeight, underwaterAt, type TerrainView } from './terrain.view'
+import { cloudShade, crackAt, dryField, grassOnSlope, groundAlbedo, landSample, liliesAt, makeHeightSampler, pavedWeight, underwaterAt, waterLevel, type TerrainView } from './terrain.view'
 import { pressAt, type PressField } from './press.view'
 import { GRASS_TIERS, type Quality } from './quality.view'
 import { PLANTS, TAG, type PlantCtx } from './plants.view'
 import { asFloat, asVec2, asVec3 } from './tsl.view'
+import { rippleAt, type RippleField } from './ripple.view'
 
 /**
  * THE PLANT FIELD (ADRs 0094, 0098, 0099) — everything that grows in the
@@ -144,6 +145,10 @@ export interface Ring extends RingShape {
    *  at the waterline; a cattail is a plant OF the shallows and stands in
    *  half a metre of it, which is where every real reed bed is. */
   wades?: number
+  /** A species OF the surface (ADR 0121's lilies): the above-water gate does
+   *  not apply, the habitat gate reads `depth` instead, the stem is the depth
+   *  so the head sits at the level, and the wave field bobs it. */
+  floats?: boolean
 }
 
 /** What a habitat gate is handed: the land map at the root, the plaza, the
@@ -160,6 +165,11 @@ export interface GateCtx {
   crack: Node<'float'>
   /** The species drift, 0…1. Zero on a ring that did not ask for it. */
   drift: Node<'float'>
+  /** The water's level over the ground here, in metres — negative on dry
+   *  land (hugely so where there is no pool), positive under a surface. */
+  depth: Node<'float'>
+  /** How thickly the pool here grows lily pads, 0 where none does. */
+  lilies: Node<'float'>
 }
 
 /** A band of the drift field, with soft edges — at a boundary neither
@@ -248,6 +258,38 @@ export const RINGS: readonly Ring[] = [
     // says a pool is a pool rather than a puddle on a lawn.
     minGrass: 0.5,
     w: 100, spacing: 0.6, density: 0.5, in0: 0, in1: 0, out0: 22, out1: 29, cap: [128, 96],
+  },
+
+  // --- the still water (ADR 0121): pads where a pool says it grows them and
+  //     the water is shelf-deep, in patches the drift draws — a species OF the
+  //     surface, its stem the depth. Not the ford: the shallows say `lilies` 0.
+  {
+    plant: 'lily',
+    floats: true,
+    drift: true,
+    habitat: (g) =>
+      g.lilies
+        .mul(smoothstep(0.3, 0.5, g.depth))
+        .mul(float(1).sub(smoothstep(1.1, 1.6, g.depth)))
+        .mul(smoothstep(0.35, 0.65, g.drift)),
+    minGrass: 0.5,
+    w: 100, spacing: 0.7, density: 0.55, in0: 0, in1: 0, out0: 22, out1: 30, cap: [128, 96],
+  },
+
+  // --- stones underfoot (ADR 0120). The boulders and the stones you can
+  //     stand on are the scatter's; these are the pebbles between them, on
+  //     bare ground and the strip above a shore, rigid and colliding with
+  //     nothing, by the thousand where a tier can afford them.
+  {
+    plant: 'pebble',
+    habitat: (g) =>
+      smoothstep(0.3, 0.7, g.bare)
+        .mul(0.8)
+        .max(smoothstep(-2.2, -0.3, g.depth).mul(float(1).sub(smoothstep(-0.05, 0.05, g.depth))))
+        .mul(float(1).sub(g.paved))
+        .mul(float(1).sub(g.forest.mul(0.5))),
+    minGrass: 0.5,
+    w: 100, spacing: 0.8, density: 0.35, in0: 0, in1: 0, out0: 18, out1: 26, cap: [96, 96],
   },
 
   // --- worn ground and the tracks. Thistles want a reason to be somewhere,
@@ -554,7 +596,7 @@ export interface Grass {
 const hex = (h: number): Node<'vec3'> => asVec3(color(h))
 const LUMA = new THREE.Vector3(0.299, 0.587, 0.114)
 
-export function makeGrass(view: View, terrain: TerrainView, press: PressField, cull: Cull): Grass {
+export function makeGrass(view: View, terrain: TerrainView, press: PressField, cull: Cull, ripple: RippleField | null = null): Grass {
   const hm = terrain.heightMap
   const look = terrain.look
   const uDensity = uniform(0)
@@ -696,7 +738,10 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     const driftLot = ring.drift
       ? spread(asFloat(mx_fractal_noise_float(rootXZ.mul(1 / DRIFT_LOT_M).add(vec2(41.3, 9.4)), 2, 2, 0.5)))
       : float(0)
-    const gate: GateCtx = { forest, moist, bare, bloom, dry, paved, crack, drift }
+    const level = waterLevel(terrain.water, rootXZ)
+    const depth = asFloat(level.sub(ground.h))
+    const lilies = asFloat(liliesAt(terrain.water, rootXZ))
+    const gate: GateCtx = { forest, moist, bare, bloom, dry, paved, crack, drift, depth, lilies }
     const habitat = asFloat(ring.habitat(gate))
 
     /** How much grass is standing HERE, whatever this ring grows — what the
@@ -706,11 +751,12 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     // Nothing grows under a pool's surface (ADR 0105). The land map already
     // paints the bed as mud and the shore as wet — this is the one fact it
     // cannot carry, a byte being a fraction and not a waterline.
-    const aboveWater = float(1).sub(underwaterAt(terrain.water, rootXZ, ground.h.add(ring.wades ?? 0)))
+    // A floating species is gated by its habitat's `depth` instead.
+    const aboveWater = ring.floats === true ? float(1) : asFloat(float(1).sub(underwaterAt(terrain.water, rootXZ, ground.h.add(ring.wades ?? 0))))
     const want = uDensity.mul(ring.density).mul(fade).mul(base).mul(habitat).mul(aboveWater)
 
     return {
-      cell, r1, r2, r3, r4, r5, rootXZ, ground, tuft, clump, cover, moist, bloom, want,
+      cell, r1, r2, r3, r4, r5, rootXZ, ground, tuft, clump, cover, moist, bloom, want, depth,
       paved, dry, driftLot, alive: r3.lessThan(want),
     }
   }
@@ -739,8 +785,13 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     const lat = makeRing(ring, geo, cull, (a) => bladeAt(ring, a).alive)
     const b = bladeAt(ring, lat)
     const { rootXZ, ground, tuft, clump, cover, r1, r2, r4, moist } = b
-    const root = vec3(rootXZ.x, ground.h, rootXZ.y)
+    // A floating species rides the wave field: the root bobs by its height.
+    const bob = ring.floats === true && ripple !== null ? asFloat(rippleAt(ripple, rootXZ).r) : float(0)
+    const root = vec3(rootXZ.x, ground.h.add(bob), rootXZ.y)
     const N = ground.normal
+    // No wind, no curve, no splay on a stone or a pad; no press on a stone.
+    const limber = species.rigid === true || species.floats === true ? float(0) : float(1)
+    const pressable = species.rigid === true ? float(0) : float(1)
 
     // --- the plant's size: its own lot, the clump's, the zone, the swell, the land
     const v = attribute<'vec3'>('position', 'vec3').y
@@ -800,12 +851,12 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     const flutter = along.mul(FLUTTER_K).add(uTime.mul(FLUTTER_SPEED)).sin().mul(FLUTTER_AMP)
     const leanPulse = uTime.mul(LEAN_SPEED).add(along.mul(LEAN_K)).sin().mul(0.5).add(0.5).pow(LEAN_POW)
     const lean = leanPulse.mul(LEAN_AMP)
-    const windBend = field.mul(0.5).add(0.5).mul(WIND_AMP).add(flutter).mul(gust).add(lean).mul(uWindScale)
+    const windBend = field.mul(0.5).add(0.5).mul(WIND_AMP).add(flutter).mul(gust).add(lean).mul(uWindScale).mul(limber)
     const windDir = vec3(WIND_DIR.x, 0, WIND_DIR.y)
 
     // --- press: one tap, flatten and lie away from whatever pressed
     const pr = pressAt(press, rootXZ)
-    const flat = pr.r.mul(FLAT_MAX)
+    const flat = pr.r.mul(FLAT_MAX).mul(pressable)
     const biasA = r1.mul(6.2831853)
     const grad = vec3(pr.g, 0, pr.b).negate().add(vec3(biasA.cos(), 0, biasA.sin()).mul(PRESS_BIAS))
     const pushDir = grad.div(grad.length().max(0.0001))
@@ -813,7 +864,7 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     // --- splay off the swell's crown
     const splayLen = vec2(tuft.gx, tuft.gz).length()
     const splayDir = vec3(tuft.gx, 0, tuft.gz).div(splayLen.max(0.0001)).negate()
-    const splay = splayDir.mul(splayLen.mul(2).clamp(0, 1).mul(TUFT_SPLAY))
+    const splay = splayDir.mul(splayLen.mul(2).clamp(0, 1).mul(TUFT_SPLAY)).mul(limber)
 
     // --- THE STEM, and its DERIVATIVE.
     //
@@ -823,7 +874,9 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     // flowers did. `stemDir` is the analytic derivative of `stemAt`, which is
     // both exact and cheaper than the two extra `stemAt` calls a finite
     // difference would cost.
-    const h = base
+    // A floating species is as tall as the water is deep: its head sits at the
+    // level whatever the bed does under it.
+    const h = ring.floats === true ? asFloat(b.depth.max(0.05)) : base
     const upright = float(1).sub(flat)
     const bend = windBend.mul(h).min(h.mul(MAX_BEND))
     const stemAt = (t: Node<'float'>) =>
@@ -832,14 +885,14 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
           .add(vec3(0, h.mul(t).mul(upright), 0))
           .add(pushDir.mul(h.mul(t).mul(0.92).mul(flat)))
           .add(windDir.mul(bend.mul(t.mul(t))).mul(upright))
-          .add(bladeFwd.mul(t.pow(CURVE_POW).mul(CURVE).mul(h)).mul(upright))
+          .add(bladeFwd.mul(t.pow(CURVE_POW).mul(CURVE).mul(h)).mul(upright).mul(limber))
           .add(splay.mul(t.mul(t)).mul(h).mul(upright)),
       )
     const stemDir = (t: Node<'float'>) => {
       const d0 = vec3(0, h.mul(upright), 0)
         .add(pushDir.mul(h.mul(0.92).mul(flat)))
         .add(windDir.mul(bend.mul(t).mul(2)).mul(upright))
-        .add(bladeFwd.mul(t.pow(CURVE_POW - 1).mul(CURVE_POW * CURVE).mul(h)).mul(upright))
+        .add(bladeFwd.mul(t.pow(CURVE_POW - 1).mul(CURVE_POW * CURVE).mul(h)).mul(upright).mul(limber))
         .add(splay.mul(t).mul(2).mul(h).mul(upright))
       return asVec3(d0.div(d0.length().max(1e-4)))
     }

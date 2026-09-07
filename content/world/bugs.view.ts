@@ -18,7 +18,7 @@ import type { ComputeNode, Node } from 'three/webgpu'
 import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
 import { driveCells, hash2, makeRing, windowFor, type Cull, type Ring as LatticeRing, type RingArgs, type RingShape } from './lattice.view'
-import { dryField, landSample, makeHeightSampler, pavedWeight, type TerrainView } from './terrain.view'
+import { dryField, landSample, makeHeightSampler, pavedWeight, wetAt, type TerrainView } from './terrain.view'
 import { pressAt, type PressField } from './press.view'
 import { bodyIdOf, type SimWorld } from '@schizo/engine'
 import { GRASS_TIERS, type Quality } from './quality.view'
@@ -303,6 +303,9 @@ export interface BugGate {
    *  is the only signal in the table that actually tracks the hour (`day`
    *  saturates by mid-morning and stays there). */
   night: Node<'float'>
+  /** 1 at the water's edge, fading over the ground's wet band above it — the
+   *  pools themselves, where the land map's `moist` only says lowland. */
+  wet: Node<'float'>
 }
 
 /** A ring: one species, one place, one time of day. */
@@ -352,14 +355,16 @@ export const BUG_RINGS: readonly BugRing[] = [
   // distance, which is what makes it the one to keep.
   { bug: 'butterfly', where: (g) => DAY(g).mul(OPEN(g)).mul(smoothstep(0.1, 0.5, g.bloom).mul(0.75).add(0.25)).mul(float(1).sub(g.dry.mul(0.6))), density: 0.24, minGrass: 0,
     w: 72, spacing: 1.1, in0: 0, in1: 0, out0: 17, out1: 26, cap: [48, 48] },
-  { bug: 'dragonfly', where: (g) => DAY(g).mul(smoothstep(0.4, 0.7, g.moist)), density: 0.12, minGrass: 0.5,
+  // Over the wet lowland AND over the water itself — the pools are where a
+  // dragonfly patrols, and the land map alone did not know where they were.
+  { bug: 'dragonfly', where: (g) => DAY(g).mul(smoothstep(0.4, 0.7, g.moist).max(g.wet)), density: 0.12, minGrass: 0.5,
     w: 64, spacing: 1.5, in0: 0, in1: 0, out0: 20, out1: 30, cap: [48, 48] },
   // The cheapest life per pixel on the list — dead still, then gone — so it
   // is the third one in, and the one that fills the daylight the butterfly's
   // bloom gate leaves empty.
   { bug: 'hoverfly', where: (g) => DAY(g).mul(OPEN(g)).mul(float(1).sub(g.forest.mul(0.6))), density: 0.2, minGrass: 0.2,
     w: 64, spacing: 1.2, in0: 0, in1: 0, out0: 15, out1: 24, cap: [48, 48] },
-  { bug: 'mayfly', where: (g) => DUSK(g).mul(smoothstep(0.45, 0.75, g.moist)), density: 0.3, minGrass: 0.55,
+  { bug: 'mayfly', where: (g) => DUSK(g).mul(smoothstep(0.45, 0.75, g.moist).max(g.wet)), density: 0.3, minGrass: 0.55,
     w: 64, spacing: 1.1, in0: 0, in1: 0, out0: 16, out1: 24, cap: [48, 48] },
 ]
 
@@ -441,6 +446,7 @@ export function makeBugs(view: View, terrain: TerrainView, press: PressField, cu
       dry: asFloat(dryField(xz)),
       paved: asFloat(pavedWeight(terrain.paved, xz)),
       night: asFloat(look.night),
+      wet: wetAt(terrain.water, xz, asFloat(ground.h)),
     }
     const d = xz.sub(cull.cam.xz).length()
     const fade = smoothstep(ring.in0, ring.in1 + 1e-3, d).mul(

@@ -1,14 +1,16 @@
 # The water — a level the land is dug to
 
-**Status: BUILT, two passes, 2026-09-04** — four pools in the field's
+**Status: BUILT, three passes, 2026-09-07** — four pools in the field's
 hollows with wobbled shorelines and rough beds, a sim that floats you and
 routes the horde around the deep middle, a pawn that wades and swims the
 bank's own tread and crawl, a wave field the bodies push, and a surface
 shaded the way Breath of the Wild shades a lake, with the bed seen through
-it. The record is [ADR 0105](decisions/0105-the-water-is-a-level-not-a-mesh.md);
-this doc is the research, the design and the findings. Looked at in the
-studio and in the game on real hardware; the swim was driven from the sim
-and watched in stills; **nothing has been played** (see §5).
+it. The record is [ADR 0105](decisions/0105-the-water-is-a-level-not-a-mesh.md)
+and, for the surface's second pass, [ADR 0121](decisions/0121-the-water-mirrors-the-sky-and-the-shore-is-a-gradient.md);
+this doc is the research, the design and the findings — §6 is what the first
+real frames said and §7 what was built from it. Looked at in the studio and
+in the game on real hardware; the swim was driven from the sim and watched
+in stills; **nothing has been played** (see §5).
 
 ## 1. What BotW's water is, and what of it we wanted
 
