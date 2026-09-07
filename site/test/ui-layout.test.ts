@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { contains, overlaps, rect, type Dir } from '@schizo/ui'
 import {
   MAX_ROW_W,
+  STACK_BELOW_W,
+  CHOICE_MIN_CELL,
+  labelCellW,
   clampOffset,
   menuChrome,
   menuFocus,
+  menuMarkSlot,
   revealNext,
   withSubtabs,
   readableColumn,
@@ -16,14 +20,17 @@ import {
   entryFocus,
   choiceCell,
   choiceCellAt,
+  choiceDots,
+  choiceFits,
   sliderTrack,
   scrollThumb,
   withScrollGutter,
   pageTo,
   dragTo,
   SCROLL_THUMB_MIN,
+  type MenuChrome,
 } from '../../content/ui/layout/menu.view'
-import { MENU_FILL, hudScaleAt, menuResponsive, uiScale } from '../../content/ui/layout/scale.view'
+import { NO_INSETS, hudScaleAt, menuFrame, uiScale } from '../../content/ui/layout/scale.view'
 import { ammoLayout, vitalsLayout, waveLayout, menuButtonBox, padLayout, padVerbAt, padCells, AMMO_HANDHELD_SCALE, PAD_CLUSTER, PAD_VERBS, HUD_SIZE, HUD_MARGIN } from '../../content/ui/layout/hud.view'
 import { TYPE } from '../../content/ui/tokens.view'
 
@@ -63,30 +70,77 @@ const DIRS: Dir[] = ['up', 'down', 'left', 'right']
  *  guarantee, and it is why the drift was harmless. */
 const TABS = 5
 
+/** Portrait phones — the frames the STACKED shape exists for (ADR 0122). */
+const PORTRAIT: Array<[number, number]> = [
+  [390, 844],
+  [360, 780],
+  [412, 915],
+  [430, 932],
+]
+
+/** The menu's design space for a frame, on a desk (no notch) unless asked. */
+const menuResponsive = (fw: number, fh: number, touch = false) => menuFrame(fw, fh, NO_INSETS, touch)
+/** The labels the stacked strips size their cells to — the real tab row with
+ *  Multiplayer un-parked (the longest word it can hold), and Settings' rail. */
+const TAB_LABELS = ['Home', 'Account', 'Multiplayer', 'Loadout', 'Settings']
+const CAT_LABELS = ['Graphics', 'Audio', 'Controls', 'HUD']
+/** The tab row as SHIPPED (Multiplayer parked, ADR 0053) — what a portrait
+ *  phone's strip is held to print in full. A fifth tab there would clip its
+ *  label; ADR 0122 records that as the known gap. */
+const SHIPPED_TABS = ['Home', 'Account', 'Loadout', 'Settings']
+const shippedChromeOf = (w: number, h: number): MenuChrome =>
+  menuChrome(w, h, SHIPPED_TABS.length, {
+    touch: true,
+    footer: false,
+    catCount: CAT_LABELS.length,
+    tabChars: SHIPPED_TABS.map((l) => l.length),
+    catChars: CAT_LABELS.map((l) => l.length),
+  })
+/** The chrome for a design space — a mouse's, with a footer, unless asked. */
+const chromeOf = (w: number, h: number, touch = false, catCount = 4): MenuChrome =>
+  menuChrome(w, h, TABS, {
+    touch,
+    footer: !touch,
+    catCount,
+    tabChars: TAB_LABELS.map((l) => l.length),
+    catChars: CAT_LABELS.slice(0, catCount).map((l) => l.length),
+  })
+/** The category rects a shell would hand the focus graph: the windowed rail
+ *  when wide, the strip's segments when stacked. */
+const railRectsOf = (c: MenuChrome, n = 6) => (c.mode === 'wide' ? rowsIn(c.rail, n) : [...c.cats])
+
 describe('the menu sizes itself to the screen', () => {
-  it('fills the viewport it is given, at every size', () => {
-    // The first cut declared sizes in CSS px and clamped them, which is a fixed
-    // PHYSICAL size: on a 2560-wide display the menu occupied barely half the
-    // width and looked lost. It now fills a fixed fraction, so it reads the
-    // same on a laptop and on a 4K panel.
-    for (const [fw, fh] of SIZES) {
-      const { w, h, scale } = menuResponsive(fw, fh)
-      expect(h * scale, `height fill at ${fw}×${fh}`).toBeCloseTo(fh * MENU_FILL, 0)
-      const onScreenW = w * scale
-      // Width fills too, unless the design-width cap bit — which it should only
-      // do on genuinely wide screens, never on 16:9.
-      if (onScreenW < fw * MENU_FILL - 1) {
-        expect(fw / fh, `width capped on a non-wide screen at ${fw}×${fh}`).toBeGreaterThan(2)
+  it('takes the frame, less the corner mark\'s margin on every side (ADR 0122)', () => {
+    // It used to fill a fraction (0.88) and sit centred, and the band of world
+    // past every edge was doing the work a material now does. The margin is
+    // the mark's own, so the panel's top-left corner lands exactly on the
+    // corner button's — which is what makes the mark the header's first cell.
+    for (const touch of [false, true]) {
+      const m = menuButtonBox(touch).margin
+      for (const [fw, fh] of [...SIZES, ...PORTRAIT]) {
+        const { w, h, scale } = menuResponsive(fw, fh, touch)
+        expect(h * scale, `height at ${fw}×${fh}`).toBeCloseTo(fh - 2 * m * scale, 6)
+        expect(w * scale, `width at ${fw}×${fh}`).toBeCloseTo(fw - 2 * m * scale, 6)
+        // …so the panel's edge is the button's margin, at the button's scale.
+        expect((fw - w * scale) / 2, `left edge at ${fw}×${fh}`).toBeCloseTo(m * uiScale(fh), 6)
       }
-      expect(onScreenW, `overflows width at ${fw}×${fh}`).toBeLessThanOrEqual(fw)
     }
+  })
+
+  it('measures inside the safe area, so a notch never eats the header', () => {
+    const ins = { left: 44, top: 0, right: 44, bottom: 21 }
+    const desk = menuResponsive(844, 390, true)
+    const notched = menuFrame(844, 390, ins, true)
+    expect(notched.scale).toBe(desk.scale)
+    expect(notched.w).toBeCloseTo(desk.w - (ins.left + ins.right) / desk.scale, 6)
+    expect(notched.h).toBeCloseTo(desk.h - ins.bottom / desk.scale, 6)
   })
 
   it('never asks for a design space taller than the screen', () => {
     // The old minimum height was 520 CSS px. A mobile-landscape viewport is
     // 390 tall, so the menu was taller than the screen and hung off both edges
     // — the failure that made "support mobile landscape" impossible.
-    for (const [fw, fh] of SIZES) {
+    for (const [fw, fh] of [...SIZES, ...PORTRAIT]) {
       const { w, h, scale } = menuResponsive(fw, fh)
       expect(h * scale, `taller than the viewport at ${fw}×${fh}`).toBeLessThanOrEqual(fh)
       expect(w * scale).toBeLessThanOrEqual(fw)
@@ -178,32 +232,42 @@ describe('the menu sizes itself to the screen', () => {
   })
 
   it('still fits its chrome on a mobile-landscape viewport', () => {
-    // 844×390 is an iPhone in landscape — the smallest thing we support.
-    const { w, h } = menuResponsive(844, 390)
-    const c = menuChrome(w, h, TABS)
+    // 844×390 is an iPhone in landscape — the smallest landscape we support.
+    const { w, h } = menuResponsive(844, 390, true)
+    const c = chromeOf(w, h, true)
+    expect(c.mode, 'a landscape phone keeps the wide shape').toBe('wide')
     expect(contains({ x: 0, y: 0, w, h }, c.content)).toBe(true)
     // And it must have room for something. A menu that fits perfectly and
     // holds no rows is not a menu.
-    expect(rowCapacity(c.content), 'no room for any row in landscape').toBeGreaterThanOrEqual(3)
+    expect(rowCapacity(c.content), 'no room for any row in landscape').toBeGreaterThanOrEqual(4)
     for (let i = 1; i < c.tabs.length; i++) expect(overlaps(c.tabs[i - 1], c.tabs[i])).toBe(false)
     expect(c.tabs[TABS - 1].x + c.tabs[TABS - 1].w).toBeLessThanOrEqual(c.header.x + c.header.w + 1)
   })
 })
 
+/** Every named region of a chrome, for the fit and overlap sweeps. */
+const regionsOf = (c: MenuChrome): Array<readonly [string, { x: number; y: number; w: number; h: number }]> => [
+  ['mark', c.mark],
+  ['header', c.header],
+  ...(c.tabStrip ? ([['tabStrip', c.tabStrip]] as const) : []),
+  ...(c.catStrip ? ([['catStrip', c.catStrip]] as const) : []),
+  ['rail', c.rail],
+  ['content', c.content],
+  ['footer', c.footer],
+  ...c.tabs.map((t, i) => [`tab${i}`, t] as const),
+  ...c.cats.map((t, i) => [`cat${i}`, t] as const),
+]
+
 describe('the menu fits, at every size', () => {
-  it('keeps every region inside the panel', () => {
-    for (const [fw, fh] of SIZES) {
-      const { w, h } = menuResponsive(fw, fh)
-      const c = menuChrome(w, h, TABS)
-      const panel = { x: 0, y: 0, w, h }
-      for (const [label, r] of [
-        ['header', c.header],
-        ['rail', c.rail],
-        ['content', c.content],
-        ['footer', c.footer],
-        ...c.tabs.map((t, i) => [`tab${i}`, t] as const),
-      ] as const) {
-        expect(contains(panel, r), `${label} escapes the panel at ${fw}×${fh}`).toBe(true)
+  it('keeps every region inside the panel, in both shapes, for both pointers', () => {
+    for (const touch of [false, true]) {
+      for (const [fw, fh] of [...SIZES, ...PORTRAIT]) {
+        const { w, h } = menuResponsive(fw, fh, touch)
+        const c = chromeOf(w, h, touch)
+        const panel = { x: 0, y: 0, w, h }
+        for (const [label, r] of regionsOf(c)) {
+          expect(contains(panel, r), `${label} escapes the panel at ${fw}×${fh} (${touch ? 'thumb' : 'mouse'})`).toBe(true)
+        }
       }
     }
   })
@@ -212,18 +276,36 @@ describe('the menu fits, at every size', () => {
     // `panelMaterial` uses `THREE.NoBlending` so the pass writes straight
     // (un-premultiplied) alpha for the world's composite to mix. That is only
     // safe while nothing overlaps: two overlapping quads would have the later
-    // one overwrite rather than blend.
-    for (const [fw, fh] of SIZES) {
-      const { w, h } = menuResponsive(fw, fh)
-      const c = menuChrome(w, h, TABS)
-      const regions = [c.rail, c.content, c.footer]
-      for (let i = 0; i < regions.length; i++) {
-        for (let j = i + 1; j < regions.length; j++) {
-          expect(overlaps(regions[i], regions[j]), `regions ${i}/${j} overlap at ${fw}×${fh}`).toBe(false)
+    // one overwrite rather than blend. Within one panel the same rule keeps a
+    // strip from printing through the rows under it.
+    for (const touch of [false, true]) {
+      for (const [fw, fh] of [...SIZES, ...PORTRAIT]) {
+        const { w, h } = menuResponsive(fw, fh, touch)
+        const c = chromeOf(w, h, touch)
+        // The bands, then the cells inside them. Cells live INSIDE their band,
+        // so bands are checked against bands and cells against siblings.
+        const bands = [
+          ['mark', c.mark],
+          ['header', c.header],
+          ['tabStrip', c.tabStrip],
+          ['catStrip', c.catStrip],
+          ['rail', c.rail],
+          ['content', c.content],
+          ['footer', c.footer],
+        ].filter((b): b is [string, { x: number; y: number; w: number; h: number }] => b[1] !== null)
+        for (let i = 0; i < bands.length; i++) {
+          for (let j = i + 1; j < bands.length; j++) {
+            expect(overlaps(bands[i][1], bands[j][1]), `${bands[i][0]}/${bands[j][0]} overlap at ${fw}×${fh}`).toBe(false)
+          }
         }
-      }
-      for (let i = 1; i < c.tabs.length; i++) {
-        expect(overlaps(c.tabs[i - 1], c.tabs[i]), `tabs overlap at ${fw}×${fh}`).toBe(false)
+        for (let i = 1; i < c.tabs.length; i++) {
+          expect(overlaps(c.tabs[i - 1], c.tabs[i]), `tabs overlap at ${fw}×${fh}`).toBe(false)
+        }
+        for (let i = 1; i < c.cats.length; i++) {
+          expect(overlaps(c.cats[i - 1], c.cats[i]), `categories overlap at ${fw}×${fh}`).toBe(false)
+        }
+        // The mark is never under a tab — the tabs start past the wordmark.
+        for (const t of c.tabs) expect(overlaps(t, c.mark), `a tab sits on the mark at ${fw}×${fh}`).toBe(false)
       }
     }
   })
@@ -234,7 +316,7 @@ describe('the menu fits, at every size', () => {
     // fit and the surplus must simply not be returned.
     for (const [fw, fh] of SIZES) {
       const { w, h } = menuResponsive(fw, fh)
-      const c = menuChrome(w, h, TABS)
+      const c = chromeOf(w, h)
       const rows = rowsIn(c.content, 200)
       expect(rows.length).toBe(rowCapacity(c.content))
       for (const r of rows) expect(contains(c.content, r), `row escapes content at ${fw}×${fh}`).toBe(true)
@@ -248,7 +330,7 @@ describe('the menu fits, at every size', () => {
     // the screen; the row is bounded.
     for (const [fw, fh] of SIZES) {
       const { w, h } = menuResponsive(fw, fh)
-      const c = menuChrome(w, h, TABS)
+      const c = chromeOf(w, h)
       const column = readableColumn(c.content)
       expect(column.w, `row too wide at ${fw}×${fh}`).toBeLessThanOrEqual(MAX_ROW_W)
       expect(contains(c.content, column)).toBe(true)
@@ -259,16 +341,123 @@ describe('the menu fits, at every size', () => {
   })
 
   it('splits a control row into a label and a value that do not collide', () => {
-    for (const [fw, fh] of SIZES) {
+    for (const [fw, fh] of [...SIZES, ...PORTRAIT]) {
       const { w, h } = menuResponsive(fw, fh)
-      const c = menuChrome(w, h, TABS)
+      const c = chromeOf(w, h)
       const rows = rowsIn(readableColumn(c.content), 3)
       for (const r of rows) {
         const { label, value } = controlRow(r)
         expect(overlaps(label, value), `label/value collide at ${fw}×${fh}`).toBe(false)
         expect(contains(r, value)).toBe(true)
         expect(value.w).toBeGreaterThan(100)
+        // …and no wider than a strip of words needs (ADR 0122: 420, from 300).
+        expect(value.w).toBeLessThanOrEqual(420)
       }
+    }
+  })
+
+  it('gives a six-option strip room for its words on a desktop, and a value with a track on a phone', () => {
+    // Frame Rate is six options. At 780 px of row the strip printed "Disp…";
+    // at 860 it prints "Display". On a portrait phone neither fits — the row
+    // takes the narrow shape: one value, a segmented position track under it.
+    const desk = rowsIn(readableColumn(chromeOf(...Object.values(menuResponsive(1920, 1080)).slice(0, 2) as [number, number]).content), 1)[0]!
+    expect(choiceFits(desk, 6)).toBe(true)
+    expect(choiceCell(desk, 0, 6).w).toBeGreaterThanOrEqual(CHOICE_MIN_CELL)
+    const { w, h } = menuResponsive(390, 844, true)
+    const phone = rowsIn(readableColumn(chromeOf(w, h, true).content), 1)[0]!
+    expect(choiceFits(phone, 6)).toBe(false)
+    expect(choiceFits(phone, 2), 'two options always fit as a strip').toBe(true)
+    const dots = choiceDots(phone)
+    expect(contains(phone, dots)).toBe(true)
+    expect(contains(controlRow(phone).value, dots), 'the track sits under the value, not the label').toBe(true)
+  })
+})
+
+describe('a portrait phone gets the STACKED shape (ADR 0122)', () => {
+  it('stacks under the threshold and stays wide above it', () => {
+    for (const [fw, fh] of PORTRAIT) {
+      const { w, h } = menuResponsive(fw, fh, true)
+      expect(w).toBeLessThan(STACK_BELOW_W)
+      expect(chromeOf(w, h, true).mode, `${fw}×${fh}`).toBe('stacked')
+    }
+    for (const [fw, fh] of SIZES) {
+      const { w, h } = menuResponsive(fw, fh)
+      // 640×480 is the one desktop frame narrow enough to stack — its design
+      // width is 584 — and that is the right answer for it: the wide shape at
+      // that width was the KNOWN_GAP this suite used to pin (a 45 px tab).
+      const want = w < STACK_BELOW_W ? 'stacked' : 'wide'
+      expect(chromeOf(w, h).mode, `${fw}×${fh}`).toBe(want)
+    }
+  })
+
+  it('lays the tabs and the categories in their own bands, full width, with rows under them', () => {
+    for (const [fw, fh] of PORTRAIT) {
+      const { w, h } = menuResponsive(fw, fh, true)
+      const c = shippedChromeOf(w, h)
+      expect(c.tabStrip).not.toBeNull()
+      expect(c.catStrip).not.toBeNull()
+      expect(c.tabs).toHaveLength(SHIPPED_TABS.length)
+      expect(c.cats).toHaveLength(4)
+      // Order down the panel: mark/header, tabs, categories, rows.
+      expect(c.tabStrip!.y).toBeGreaterThanOrEqual(c.headerFull.y + c.headerFull.h)
+      expect(c.catStrip!.y).toBeGreaterThanOrEqual(c.tabStrip!.y + c.tabStrip!.h)
+      expect(c.content.y).toBeGreaterThanOrEqual(c.catStrip!.y + c.catStrip!.h)
+      // The rows take the width a portrait phone has — no rail beside them.
+      expect(c.rail.w).toBe(0)
+      expect(c.content.w).toBeGreaterThan(w * 0.85)
+      // And there is a page under all that chrome.
+      expect(rowCapacity(c.content), `no rows left at ${fw}×${fh}`).toBeGreaterThanOrEqual(6)
+      // A tab cell is its word wide, not an initial: the strip is the reason
+      // the five labels stopped printing through each other.
+      c.tabs.forEach((t, i) => expect(t.w, `"${SHIPPED_TABS[i]}" at ${fw}×${fh}`).toBeGreaterThanOrEqual(labelCellW(SHIPPED_TABS[i]!.length)))
+      c.cats.forEach((t, i) => expect(t.w, `"${CAT_LABELS[i]}" at ${fw}×${fh}`).toBeGreaterThanOrEqual(labelCellW(CAT_LABELS[i]!.length)))
+    }
+  })
+
+  it('gives a thumb 44 px on every strip it can land on', () => {
+    for (const [fw, fh] of [...PORTRAIT, [844, 390] as [number, number]]) {
+      const { w, h } = menuResponsive(fw, fh, true)
+      const c = chromeOf(w, h, true, 4)
+      expect(c.mark.h).toBeGreaterThanOrEqual(44)
+      for (const t of c.tabs) expect(t.h, `tab at ${fw}×${fh}`).toBeGreaterThanOrEqual(44)
+      for (const t of c.cats) expect(t.h, `category at ${fw}×${fh}`).toBeGreaterThanOrEqual(44)
+      const sub = withSubtabs(c.content, 2, true)
+      for (const t of sub.segs) expect(t.h, `sub-tab at ${fw}×${fh}`).toBeGreaterThanOrEqual(44)
+      // A row plus its gap is a finger's step.
+      const rows = rowsIn(c.content, 2)
+      expect(rows[1]!.y - rows[0]!.y).toBeGreaterThanOrEqual(44)
+    }
+  })
+
+  it('drops the prompt strip on a thumb and gives the rows its height', () => {
+    const { w, h } = menuResponsive(390, 844, true)
+    const withStrip = menuChrome(w, h, TABS, { touch: true, footer: true, catCount: 4 })
+    const without = menuChrome(w, h, TABS, { touch: true, footer: false, catCount: 4 })
+    expect(without.footer.h).toBe(0)
+    expect(withStrip.footer.h).toBeGreaterThan(0)
+    expect(without.content.h).toBeGreaterThan(withStrip.content.h)
+  })
+
+  it('is fully navigable with a stick, mark included', () => {
+    for (const [fw, fh] of PORTRAIT) {
+      const { w, h } = menuResponsive(fw, fh, true)
+      const c = chromeOf(w, h, true, 4)
+      const rows = rowsIn(c.content, Math.min(6, rowCapacity(c.content)))
+      const { graph, railIds, tabIds } = menuFocus(c, railRectsOf(c), rows)
+      expect(graph.has(focusIdOf('mark', 0))).toBe(true)
+      for (const n of graph.nodes) {
+        for (const d of DIRS) {
+          const next = graph.next(n.id, d)
+          expect(next, `${n.id} → ${d} dead-ends at ${fw}×${fh}`).not.toBeNull()
+        }
+      }
+      // Left from the first tab is the mark — the way out is one press away.
+      expect(graph.next(tabIds[0]!, 'left')).toBe(focusIdOf('mark', 0))
+      // Down from a tab reaches a category, and down from a category a row.
+      expect(parseFocus(graph.next(tabIds[0]!, 'down'))?.kind).toBe('rail')
+      expect(parseFocus(graph.next(railIds[0]!, 'down'))?.kind).toBe('row')
+      // The page, not the tab bar, is where a fresh screen starts.
+      expect(parseFocus(entryFocus(graph))?.kind).not.toBe('tab')
     }
   })
 })
@@ -339,7 +528,7 @@ describe('the menu is fully navigable, at every size', () => {
     // player deliberately changes category.
     for (const [fw, fh] of SIZES) {
       const { w, h } = menuResponsive(fw, fh)
-      const c = menuChrome(w, h, TABS)
+      const c = chromeOf(w, h)
       const none = withSubtabs(c.content, 0)
       expect(none.list, `a strip appeared with no pages at ${fw}×${fh}`).toEqual(c.content)
       expect(none.segs.length).toBe(0)
@@ -369,15 +558,15 @@ describe('the menu is fully navigable, at every size', () => {
     // category change — but a page WITHOUT one must be pixel-identical to
     // before the strip existed.
     const { w, h } = menuResponsive(1920, 1080)
-    const c = menuChrome(w, h, TABS)
+    const c = chromeOf(w, h)
     expect(withSubtabs(c.content, 0).list).toEqual(c.content)
   })
 
   it('never dead-ends and never strands a control', () => {
     for (const [fw, fh] of SIZES) {
       const { w, h } = menuResponsive(fw, fh)
-      const c = menuChrome(w, h, TABS)
-      const rail = rowsIn(c.rail, 6)
+      const c = chromeOf(w, h)
+      const rail = railRectsOf(c)
       // WITH the sub-tab strip present, because that is the hardest shape the
       // graph has to answer for: four regions rather than three. The strip
       // needs no navigation rules of its own — `FocusGraph` derives neighbours
@@ -423,7 +612,7 @@ describe('the menu is fully navigable, at every size', () => {
     // Empty settings categories are drawn and MARKED rather than hidden, so
     // this shape is normal rather than exotic.
     const { w, h } = menuResponsive(1920, 1080)
-    const c = menuChrome(w, h, TABS)
+    const c = chromeOf(w, h)
     const rail = rowsIn(c.rail, 6)
     const rows = rowsIn(c.content, 5)
     const { graph } = menuFocus(c, rail, rows, { rowDisabled: [true, true, true, true, true] })
@@ -509,7 +698,7 @@ describe('a windowed list says where you are in it', () => {
     // outgrows its window would re-flow every row the moment it did, and a row
     // must never move under a player who is reading it.
     for (const [w, h] of SIZES) {
-      const chrome = menuChrome(w, h, 4)
+      const chrome = menuChrome(w, h, 4, { touch: false, footer: true })
       const col = withScrollGutter(readableColumn(chrome.content))
       expect(col.list.w, 'rows would run under the bar').toBeLessThan(readableColumn(chrome.content).w)
       expect(col.list.x + col.list.w, 'rows overlap the bar strip').toBeLessThanOrEqual(col.bar.x)
@@ -531,7 +720,7 @@ describe('a windowed list says where you are in it', () => {
 describe('where focus starts, when it has to start somewhere', () => {
   /** A laid-out menu graph at a real size: tabs, a rail, some rows. */
   const graphAt = (w: number, h: number, rows = 6, rowDisabled?: boolean[]) => {
-    const chrome = menuChrome(w, h, 4)
+    const chrome = menuChrome(w, h, 4, { touch: false, footer: true })
     const railRects = rowsIn(withScrollGutter(chrome.rail).list, 3)
     const rowRects = rowsIn(withScrollGutter(readableColumn(chrome.content)).list, rows)
     return menuFocus(chrome, railRects, rowRects, { rowDisabled }).graph
@@ -547,15 +736,16 @@ describe('where focus starts, when it has to start somewhere', () => {
     // mouse has a hover to correct it.
     for (const [w, h] of SIZES) {
       const g = graphAt(w, h)
-      expect(g.first(), 'precondition: first() is a tab').toMatch(/^tab:/)
-      expect(entryFocus(g), 'focus started on the tab bar').not.toMatch(/^tab:/)
+      // `first()` is the top-left node: the MARK since ADR 0122, a tab before.
+      expect(g.first(), 'precondition: first() is in the header').toMatch(/^(tab|mark):/)
+      expect(entryFocus(g), 'focus started on the tab bar').not.toMatch(/^(tab|mark):/)
     }
   })
 
   it('falls back to a tab only when there is genuinely nothing else', () => {
     // Progression is a single unfocusable note and no rail. A tab is then the
     // honest answer rather than a bad default.
-    const chrome = menuChrome(1920, 1080, 4)
+    const chrome = menuChrome(1920, 1080, 4, { touch: false, footer: true })
     const rowRects = rowsIn(withScrollGutter(readableColumn(chrome.content)).list, 1)
     const g = menuFocus(chrome, [], rowRects, { rowDisabled: [true] }).graph
     expect(entryFocus(g)).toMatch(/^tab:/)
@@ -607,7 +797,7 @@ describe('a slider can be clicked, not just nudged', () => {
     // now measures against this exact rectangle, so it has to sit inside the
     // row's own value half or the grab lands off the ink.
     for (const [w, h] of SIZES) {
-      const chrome = menuChrome(w, h, 4)
+      const chrome = menuChrome(w, h, 4, { touch: false, footer: true })
       const col = readableColumn(chrome.content)
       for (const r of rowsIn(col, 6)) {
         const track = sliderTrack(r)
@@ -628,7 +818,7 @@ describe('a choice can be clicked, not just stepped', () => {
     // option meant clicking it four times and watching the value go somewhere
     // else three of them. Paint and hit-test now share this rectangle.
     for (const [w, h] of SIZES) {
-      const chrome = menuChrome(w, h, 4)
+      const chrome = menuChrome(w, h, 4, { touch: false, footer: true })
       const col = readableColumn(chrome.content)
       for (const r of rowsIn(col, 6)) {
         const { value } = controlRow(r)
@@ -651,7 +841,7 @@ describe('a choice can be clicked, not just stepped', () => {
     // The round trip is the whole contract: click the middle of cell i and the
     // control must land on i, for every i. An off-by-one here is a menu that
     // picks the option beside the one you pointed at.
-    const chrome = menuChrome(1280, 800, 4)
+    const chrome = menuChrome(1280, 800, 4, { touch: false, footer: true })
     const r = rowsIn(readableColumn(chrome.content), 6)[2]!
     for (const n of [2, 5, 6, 8]) {
       for (let i = 0; i < n; i++) {
@@ -667,7 +857,7 @@ describe('a choice can be clicked, not just stepped', () => {
   it('leaves the label half dead rather than guessing', () => {
     // A click beside the options should do nothing, not "advance by one" —
     // that was the old behaviour and it is what made the strip feel arbitrary.
-    const chrome = menuChrome(1280, 800, 4)
+    const chrome = menuChrome(1280, 800, 4, { touch: false, footer: true })
     const r = rowsIn(readableColumn(chrome.content), 6)[2]!
     const { value } = controlRow(r)
     expect(choiceCellAt(r, 5, value.x - 10)).toBe(-1)
@@ -846,91 +1036,68 @@ describe('a list longer than its window stays reachable', () => {
 
 
 
-describe('the header steps aside for the corner button', () => {
-  it('keeps the tabs inside the header at every inset it could be given', () => {
-    // The button lives in the FRAME's corner and the menu is centred inside it,
-    // so on a narrow screen the panel's left edge creeps under the button and
-    // the header indents to clear it. The indent is measured at runtime from
-    // the real overlap, so what matters here is that NO plausible value breaks
-    // the row — an inset that pushed a tab off the end would be invisible until
-    // somebody opened the menu on that exact window.
-    for (const [fw, fh] of SIZES) {
-      const { w, h } = menuResponsive(fw, fh)
-      for (const inset of [0, 20, 60, 120, 200]) {
-        const c = menuChrome(w, h, TABS, inset)
-        expect(contains(c.headerFull, c.header), `header escapes at ${fw}×${fh} inset ${inset}`).toBe(true)
-        const last = c.tabs[c.tabs.length - 1]
-        expect(last.x + last.w, `tabs overflow at ${fw}×${fh} inset ${inset}`).toBeLessThanOrEqual(
-          c.header.x + c.header.w + 1,
-        )
-        for (let i = 1; i < c.tabs.length; i++) {
-          expect(overlaps(c.tabs[i - 1], c.tabs[i]), `tabs overlap at ${fw}×${fh} inset ${inset}`).toBe(false)
-        }
+describe('the mark is the header\'s leading square (ADR 0122)', () => {
+  it('is the corner button\'s own box, at the panel\'s own corner, for both pointers', () => {
+    // ONE definition. The HUD places the button at `menuButtonBox`; the menu
+    // measures its frame off the same margin (`menuFrame`), so the panel's
+    // (0, 0) is the button's corner and this slot is the button's size from
+    // there. Two panels never share the pixel — the HUD hides its button while
+    // the menu is up — but the mark the player sees is the same mark.
+    for (const touch of [false, true]) {
+      const box = menuButtonBox(touch)
+      expect(menuMarkSlot(touch)).toEqual(rect(0, 0, box.size, box.size))
+      for (const [fw, fh] of [...SIZES, ...PORTRAIT]) {
+        const { w, h } = menuResponsive(fw, fh, touch)
+        const c = chromeOf(w, h, touch)
+        expect(c.mark).toEqual(menuMarkSlot(touch))
+        // The header band is the mark's height, and starts past it.
+        expect(c.headerFull.h).toBe(box.size)
+        expect(c.header.x).toBeGreaterThanOrEqual(c.mark.x + c.mark.w)
+        expect(contains(c.headerFull, c.header)).toBe(true)
       }
     }
   })
 
-  it('keeps every tab wide enough to read its own label', () => {
+  it('keeps every tab inside its band and wide enough to read its own label', () => {
     // Tabs SHRINK to fit rather than overflowing, so "do they fit" is true by
-    // construction and proves nothing. The real limit is legibility: the label
-    // is drawn unclipped from `r.x + SPACE.s2`, so a tab narrower than its word
-    // bleeds into its neighbour — a failure the geometry cannot see.
-    //
-    // Measured at the smallest supported window (640×480) with the largest
-    // plausible header inset: 3 tabs → 75px, 4 → 56px, 5 → 45px. So four is
-    // what this strip holds, and the floor was deliberately set to trip at
-    // five: "a fifth tab is not forbidden — it just has to come WITH a plan for
-    // the strip (abbreviated labels, or a scrolling row), not as a one-line
-    // push."
-    //
-    // ⚠ THE FIFTH TAB CAME WITHOUT THE PLAN, AND THIS TEST DID NOT SEE IT.
-    // Multiplayer landed and `TABS` above stayed at 4, so the guard measured a
-    // menu that had not shipped for weeks. That is the exact failure the
-    // constant's own comment warned about — a mirror of a list in another file
-    // — and it is why the count is now the real one and the exception below is
-    // written down instead of averaged away.
-    //
-    // The gap is narrow and it is REAL: one combination in the whole sweep,
-    // 3px under the floor, at the smallest supported window with the largest
-    // inset. It is UI debt, not a modes bug (ADR 0042 added no tab), and the
-    // remedy is the one the original author named. Until then this pins the
-    // exception's exact extent, so anything that makes it wider — a sixth tab,
-    // a bigger inset, another size — still trips.
-    const FLOOR = 48
-    // The floor is the MEASURED value (45.04), not a round number below it: a
-    // slack band is how a "pinned" exception quietly widens.
-    const KNOWN_GAP = { fw: 640, fh: 480, inset: 200, floor: 45 }
-    for (const [fw, fh] of SIZES) {
-      if (fh > fw) continue // portrait is explicitly not supported (docs/ui.md)
-      const { w, h } = menuResponsive(fw, fh)
-      for (const inset of [0, 20, 60, 120, 200]) {
-        const c = menuChrome(w, h, TABS, inset)
+    // construction. The real limit is legibility: a label is clipped to its
+    // cell now, so a narrow cell prints "SETT…" rather than bleeding into its
+    // neighbour — but a cell narrower than its word is still a strip nobody
+    // can read. Wide, every cell is at least a short word. Stacked with the
+    // five-tab row (Multiplayer un-parked), a portrait phone's strip cannot
+    // hold every word and the cells get a hard floor — the SHIPPED four are
+    // held to their words in the stacked-shape suite below.
+    const WIDE_FLOOR = 60
+    const HARD_FLOOR = 36
+    for (const touch of [false, true]) {
+      for (const [fw, fh] of [...SIZES, ...PORTRAIT]) {
+        const { w, h } = menuResponsive(fw, fh, touch)
+        const c = chromeOf(w, h, touch)
+        const band = c.tabStrip ?? c.header
         expect(c.tabs, `wrong tab count at ${fw}×${fh}`).toHaveLength(TABS)
-        const known = fw === KNOWN_GAP.fw && fh === KNOWN_GAP.fh && inset === KNOWN_GAP.inset
         for (const t of c.tabs) {
-          expect(
-            t.w,
-            `unreadable ${t.w.toFixed(1)}px tab at ${fw}×${fh} inset ${inset}`,
-          ).toBeGreaterThanOrEqual(known ? KNOWN_GAP.floor : FLOOR)
+          expect(contains(band, t), `tab escapes its band at ${fw}×${fh}`).toBe(true)
+          expect(t.w, `unreadable ${t.w.toFixed(1)}px tab at ${fw}×${fh}`).toBeGreaterThanOrEqual(
+            c.mode === 'wide' ? WIDE_FLOOR : HARD_FLOOR,
+          )
         }
+        c.cats.forEach((t, i) => {
+          const need = touch ? labelCellW(CAT_LABELS[i]!.length) : HARD_FLOOR
+          expect(t.w, `unreadable "${CAT_LABELS[i]}" cell at ${fw}×${fh}`).toBeGreaterThanOrEqual(need)
+        })
       }
     }
-    // …and the exception stays an exception. If the strip ever gets a plan,
-    // this is the line that says so by failing.
-    const { w, h } = menuResponsive(KNOWN_GAP.fw, KNOWN_GAP.fh)
-    const worst = Math.min(...menuChrome(w, h, TABS, KNOWN_GAP.inset).tabs.map((t) => t.w))
-    expect(worst, 'the known-narrow case got wider — retire KNOWN_GAP').toBeLessThan(FLOOR)
   })
 
-  it('leaves the panel inset enough for its curve to have somewhere to go', () => {
-    // The menu is an inset panel, not full-bleed. Taking the fill to 0.96 was
-    // tried and reverted: the curve is the whole reason this is geometry rather
-    // than DOM, and it needs margin to curve into.
-    expect(MENU_FILL).toBeLessThanOrEqual(0.9)
+  it('keeps the margin the mark has, and no more', () => {
+    // The inset used to be a fraction of the frame — the band of world past
+    // every edge was what made an invisible surface read as a surface. The
+    // glass has a body now, and the margin is the mark's alone (ADR 0122).
     for (const [fw, fh] of SIZES) {
       const { w, h, scale } = menuResponsive(fw, fh)
-      expect(fh - h * scale, `no vertical margin at ${fw}×${fh}`).toBeGreaterThan(16)
-      expect(fw - w * scale, `no horizontal margin at ${fw}×${fh}`).toBeGreaterThan(16)
+      const m = menuButtonBox(false).margin * scale
+      expect(fh - h * scale, `vertical margin at ${fw}×${fh}`).toBeCloseTo(2 * m, 6)
+      expect(fw - w * scale, `horizontal margin at ${fw}×${fh}`).toBeCloseTo(2 * m, 6)
     }
   })
 })

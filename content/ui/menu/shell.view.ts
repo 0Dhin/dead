@@ -15,7 +15,7 @@
  * is invisible in single player, where nothing is holding anything.
  */
 
-import { NavRepeat, hash, panelAt, rect, stickDir, type Dir, type FocusGraph, type Panel, type Rect, type UiSurface } from '@schizo/ui'
+import { NavRepeat, hash, panelAt, rect, segments, stickDir, type Dir, type FocusGraph, type Panel, type Rect, type UiSurface } from '@schizo/ui'
 import { PadCapture, isHandheld, type ActionMap, type Binding, type DeviceKind } from '@schizo/client'
 import {
   clampOffset,
@@ -26,6 +26,9 @@ import {
   entryFocus,
   choiceCell,
   choiceCellAt,
+  choiceDots,
+  choiceFits,
+  STRIP_INSET,
   sliderTrack,
   dragTo,
   scrollThumb,
@@ -38,16 +41,16 @@ import {
   rowsIn,
   ROW_STEP,
   controlRow,
-  type MenuChrome,
 } from '../layout/menu.view'
-import { menuResponsive, uiScale } from '../layout/scale.view'
+import { menuFrame } from '../layout/scale.view'
 import { isFocusable, type MenuRow, type TabModel } from './tabs.view'
-import { INK, INK_FAINT, SPACE, TRACK, TYPE } from '../tokens.view'
-import { menuButtonBox } from '../layout/hud.view'
-import { label, name, railFill, row as rowChrome, rule, sectionHead, title, value } from '../paint/chrome.view'
-import { drawClipped, outline } from '@schizo/ui'
+import { GLASS, INK, INK_DIM, INK_FAINT, SPACE, TRACK, TRACKING, TYPE } from '../tokens.view'
+import { label, name, promptStrip, railFill, row as rowChrome, rule, sectionHead, title, value } from '../paint/chrome.view'
+import { paintMenuIcon } from '../hud/menu-button.view'
+import { drawClipped } from '@schizo/ui'
 import { font } from '../tokens.view'
 import { playUi } from '../sfx.view'
+import { smooth } from '../title/layout.view'
 
 /**
  * Rows a wheel notch moves.
@@ -71,6 +74,27 @@ const WHEEL_ROWS = 3
  * the band between them.
  */
 const TOUCH_INTENT_PX = 10
+
+/**
+ * Seconds the panel takes to MATERIALISE on open (ADR 0122): coverage up,
+ * a 3 % settle in scale, and the glass's sweep across. Under 0.3 the sweep
+ * is a flicker; over 0.4 the player is waiting for a menu. Closing is
+ * instant — a way out should not make you watch it leave.
+ */
+const REVEAL_S = 0.32
+
+/** What the footer offers, in order. Resolved per device by the strip. */
+const PROMPTS: ReadonlyArray<readonly [string, string]> = [
+  ['confirm', 'Select'],
+  ['back', 'Close'],
+  ['tabPrev', 'Prev'],
+  ['tabNext', 'Next'],
+]
+
+/** The stacked shape's character well: a band across the top of the rows
+ *  rather than a column beside them — a portrait phone has height to give
+ *  and no width. Fraction of the content's height. */
+const WELL_STACKED_H = 0.36
 
 /**
  * Which sub-tab a device opens on, matched against the page's own LABEL.
@@ -165,6 +189,8 @@ export class MenuShell {
    *  until the player rebinds something else. */
   private conflict: { action: string; with: string[] } | null = null
   private rev = 1
+  /** The materialise, 0..1 — 1 once the panel is fully there. */
+  private reveal = 1
 
   constructor(
     private readonly surface: UiSurface,
@@ -181,13 +207,23 @@ export class MenuShell {
         cssW: 1200,
         cssH: 700,
         anchor: 'center',
-        // The one bowed surface in the game. The HUD readouts are flat because
-        // a bend costs legibility on a number you read mid-fight; the menu is
-        // read standing still, and the bend is what makes it feel like a thing
-        // in the world rather than a page.
+        // The deepest bow on the surface. The readouts bow less because a bend
+        // costs legibility on a number you read mid-fight; the menu is read
+        // standing still, and the bend is what makes it feel like a thing in
+        // the world rather than a page.
         bow: 0.3,
-        pitch: -2,
-        responsive: menuResponsive,
+        // FLAT, no pitch (it had −2°). The mark in this panel's corner and the
+        // HUD's corner button must project to the SAME pixels or the icon jumps
+        // on open — and a tilt moves a corner off its layout by DIST/(DIST+dz),
+        // ~15 px at the top-left of a frame-sized panel. Both are flat now, and
+        // a bowed panel's corners sit exactly at DIST (`layoutPanel`), so the
+        // two boxes coincide. The bow carries the depth; the pitch was not
+        // doing anything the bow does not.
+        // On the full glass (ADR 0122): a body, a rim, the sweep on open.
+        glass: GLASS,
+        // The frame less the corner mark's margin, inside the safe area — so
+        // the panel's top-left corner IS the mark's square (`menuMarkSlot`).
+        responsive: (fw, fh, insets) => menuFrame(fw, fh, insets, isHandheld()),
       })
       this.panel.visible = false
     }
@@ -230,6 +266,10 @@ export class MenuShell {
       // re-capture cooldown.
       document.exitPointerLock?.()
       this.focusId = null
+      // Materialise from nothing — unless the viewer asked for less motion,
+      // in which case the panel is simply there.
+      this.reveal = this.surface.prefersReducedMotion ? 1 : 0
+      p.setReveal(smooth(this.reveal))
       this.bump()
       playUi('open')
     } else {
@@ -250,6 +290,10 @@ export class MenuShell {
   update(dt: number, map: ActionMap): boolean {
     if (map.pressed('menu')) this.toggle()
     if (!this.open) return false
+    if (this.reveal < 1 && this.panel) {
+      this.reveal = Math.min(1, this.reveal + dt / REVEAL_S)
+      this.panel.setReveal(smooth(this.reveal))
+    }
     // A capture owns input entirely — every key, click and button is a
     // candidate binding rather than a menu verb. It used to `return true` and
     // do nothing else, which made it a TRAP on a controller: the keyboard and
@@ -543,6 +587,10 @@ export class MenuShell {
     const rr = this.rowRects[rowIndex]
     if (!model || !rr || model.kind !== 'control' || model.control.kind !== 'choice') return false
     const c = model.control
+    // A NARROW row draws one value, not a strip of cells — there is no cell
+    // under the finger to pick, so the tap falls through to `activate`, which
+    // steps the choice by one exactly as a pad's confirm does.
+    if (!choiceFits(rr, c.options.length)) return false
     const i = choiceCellAt(rr, c.options.length, panelX)
     if (i < 0) return false
     c.set(i)
@@ -552,6 +600,11 @@ export class MenuShell {
   private activate(): void {
     const at = parseFocus(this.focusId)
     if (!at) return
+    // The mark is the way out (ADR 0122) — the same square that opened it.
+    if (at.kind === 'mark') {
+      this.setOpen(false)
+      return
+    }
     // A FOCUSED TAB IS SELECTABLE. LB/RB cycle the bar, but the tabs are in the
     // focus graph and draw a focus outline, so navigating up into one and
     // pressing confirm has to do the obvious thing — and it used to fire a
@@ -1084,95 +1137,104 @@ export class MenuShell {
   }
 
 
-  /**
-   * How far the header must step aside for the menu button, in design px.
-   *
-   * The button sits in the FRAME's top-left corner and the menu is centred in
-   * the frame, so on a narrow screen the panel's left edge creeps under the
-   * button and the wordmark ends up beneath it. Rather than a breakpoint, this
-   * measures the actual overlap: zero on any screen wide enough that the panel
-   * starts to the right of the button, and exactly enough on one that is not.
-   */
-  private headerInset(designW: number): number {
-    const p = this.panel
-    if (!p) return 0
-    const panelLeftFrame = (window.innerWidth - designW * p.scale) / 2
-    // The button is bigger on a phone (`menuButtonBox`), so the inset has to
-    // ask rather than assume — a header measured against the desktop mark ends
-    // up under the touch one on exactly the screen that cannot afford it.
-    const box = menuButtonBox(isHandheld())
-    const buttonRightFrame = (box.margin + box.size) * uiScale(window.innerHeight)
-    return Math.max(0, (buttonRightFrame - panelLeftFrame) / p.scale + SPACE.s3)
-  }
-
   private paint(ctx: CanvasRenderingContext2D, w: number, h: number, device: DeviceKind): void {
     const tab = this.activeTab
-    const chrome = menuChrome(w, h, this.tabs.length, this.headerInset(w))
+    const touch = isHandheld()
+    // Prompts name keys and buttons. A thumb has neither — unless a pad is in
+    // the player's hands, in which case its glyphs are exactly what to show.
+    const chrome = menuChrome(w, h, this.tabs.length, {
+      touch,
+      footer: !touch || device === 'pad',
+      catCount: tab.rail.length,
+      tabChars: this.tabs.map((t) => t.label.length),
+      catChars: tab.rail.map((l) => l.length),
+    })
 
-    // --- header: one row — wordmark, then tabs, sharing a baseline.
+    // --- the mark: the header's leading square, and the way out. The HUD's
+    //     corner button is hidden while the menu is up; this is the same icon
+    //     in the same box (ADR 0122), lit while focus is on it.
+    const markLit = this.focusId === focusIdOf('mark', 0)
+    ctx.save()
+    ctx.translate(chrome.mark.x, chrome.mark.y)
+    paintMenuIcon(ctx, chrome.mark.w, chrome.mark.h, { hover: markLit, active: true })
+    ctx.restore()
+
+    // --- header: the wordmark, then (wide) the tabs, sharing a baseline.
     const headBase = chrome.header.y + chrome.header.h / 2 + TYPE.title / 2 - 3
     title(ctx, 'DEAD', chrome.header.x, headBase, INK)
-    chrome.tabs.forEach((r, i) => {
-      const on = i === this.tab
-      if (this.focusId === focusIdOf('tab', i)) outline(ctx, r, INK, 1, 2)
-      label(ctx, this.tabs[i].label, r.x + SPACE.s2, chrome.header.y + chrome.header.h / 2 + 4, on ? INK : INK_FAINT)
-      // The live tab is marked by a full-ink rule under it and weight above.
-      // That is the entire selection vocabulary — there is no hue to spend.
-      if (on) rule(ctx, rect(r.x, r.y + r.h, r.w, 0), 'section')
-    })
-    // The separator spans the WHOLE panel, not the stepped-aside header — a rule
-    // that started where the wordmark does would read as a mistake.
+    this.paintTabs(ctx, chrome.tabs, chrome.mode === 'stacked' ? STRIP_INSET : SPACE.s2)
+    // The separator spans the WHOLE panel, mark included — a rule that started
+    // where the wordmark does would read as a mistake.
     rule(ctx, rect(chrome.headerFull.x, chrome.headerFull.y + chrome.headerFull.h, chrome.headerFull.w, 0), 'group')
+    if (chrome.tabStrip) rule(ctx, rect(chrome.tabStrip.x, chrome.tabStrip.y + chrome.tabStrip.h, chrome.tabStrip.w, 0), 'row')
 
-    // --- rail, windowed
-    const railCol = withScrollGutter(chrome.rail)
-    const railCap = tab.rail.length > 0 ? rowCapacity(railCol.list) : 0
-    this.railOffset = clampOffset(this.railOffset, this.railIndex, railCap, tab.rail.length)
-    const railShown = tab.rail.slice(this.railOffset, this.railOffset + railCap)
-    const railRects = rowsIn(railCol.list, railShown.length)
-    this.railCount = railRects.length
-    railRects.forEach((r, i) => {
-      const abs = this.railOffset + i
-      const state = rowChrome(ctx, r, { selected: abs === this.railIndex, focused: this.focusId === focusIdOf('rail', i) })
-      name(ctx, railShown[i], r.x + SPACE.s3, r.y + r.h / 2 + 5, r.w - SPACE.s4, state)
-    })
-    this.railBar = scrollbar(ctx, railCol.bar, this.railOffset, railCap, tab.rail.length)
+    // --- the categories: a windowed rail when wide, a strip when stacked.
+    let railRects: readonly Rect[]
+    if (chrome.mode === 'wide') {
+      const railCol = withScrollGutter(chrome.rail)
+      const railCap = tab.rail.length > 0 ? rowCapacity(railCol.list) : 0
+      this.railOffset = clampOffset(this.railOffset, this.railIndex, railCap, tab.rail.length)
+      const railShown = tab.rail.slice(this.railOffset, this.railOffset + railCap)
+      const rects = rowsIn(railCol.list, railShown.length)
+      rects.forEach((r, i) => {
+        const abs = this.railOffset + i
+        const state = rowChrome(ctx, r, { selected: abs === this.railIndex, focused: this.focusId === focusIdOf('rail', i) })
+        name(ctx, railShown[i], r.x + SPACE.s3, r.y + r.h / 2 + 5, r.w - SPACE.s4, state)
+      })
+      this.railBar = scrollbar(ctx, railCol.bar, this.railOffset, railCap, tab.rail.length)
+      this.railCount = rects.length
+      railRects = rects
+    } else {
+      // Every category is on screen as a segment — the strip shrinks its cells
+      // and clips its labels rather than windowing, because a phone's thumb
+      // has no wheel and a strip you have to scroll to see is a strip you do
+      // not know is there. Selection follows focus here as it does on the rail.
+      this.railOffset = 0
+      this.railBar = null
+      this.railCount = chrome.cats.length
+      chrome.cats.forEach((r, i) => {
+        const on = i === this.railIndex
+        rowChrome(ctx, r, { focused: this.focusId === focusIdOf('rail', i) })
+        this.paintSegment(ctx, r, tab.rail[i] ?? '', on, STRIP_INSET)
+      })
+      if (chrome.catStrip) rule(ctx, rect(chrome.catStrip.x, chrome.catStrip.y + chrome.catStrip.h, chrome.catStrip.w, 0), 'group')
+      railRects = chrome.cats
+    }
 
     // --- content column, minus the character well
     let content = chrome.content
-    if (tab.rail.length === 0) content = rect(chrome.rail.x, chrome.rail.y, chrome.content.x + chrome.content.w - chrome.rail.x, chrome.rail.h)
+    if (chrome.mode === 'wide' && tab.rail.length === 0) {
+      content = rect(chrome.rail.x, chrome.rail.y, chrome.content.x + chrome.content.w - chrome.rail.x, chrome.rail.h)
+    }
     if (tab.well) {
-      const wellRect = rect(
-        content.x + tab.well.x * content.w,
-        content.y + tab.well.y * content.h,
-        tab.well.w * content.w,
-        tab.well.h * content.h,
-      )
-      // Nothing is painted inside the well — the dimmed world shows through it
-      // and the camera has turned to put the pawn there. A rule frames it so
-      // the hole reads as deliberate.
+      // Wide: the well is the column the tab asked for. Stacked: a band across
+      // the top, because a portrait phone has height to give and no width.
+      const wellRect =
+        chrome.mode === 'wide'
+          ? rect(content.x + tab.well.x * content.w, content.y + tab.well.y * content.h, tab.well.w * content.w, tab.well.h * content.h)
+          : rect(content.x, content.y, content.w, content.h * WELL_STACKED_H)
+      // Nothing is painted inside the well, and the GLASS lifts there too
+      // (`setClear`) — the world shows through undimmed by the body, and the
+      // camera has turned to put the pawn in it. A rule frames it so the hole
+      // reads as deliberate.
+      this.panel?.setClear(wellRect)
       rule(ctx, wellRect, 'group')
       label(ctx, 'Operative', wellRect.x, wellRect.y + TYPE.label + SPACE.s3, INK_FAINT)
-      content = rect(
-        content.x + (tab.well.x + tab.well.w) * content.w + SPACE.s4,
-        content.y,
-        content.w * (1 - tab.well.w) - SPACE.s4,
-        content.h,
-      )
+      content =
+        chrome.mode === 'wide'
+          ? rect(content.x + (tab.well.x + tab.well.w) * content.w + SPACE.s4, content.y, content.w * (1 - tab.well.w) - SPACE.s4, content.h)
+          : rect(content.x, wellRect.y + wellRect.h + SPACE.s3, content.w, content.h - wellRect.h - SPACE.s3)
+    } else {
+      this.panel?.setClear(null)
     }
 
     // --- sub-tab strip, off the top of the content column
     const subs = this.subLabels()
-    const sub = withSubtabs(content, subs.length)
+    const sub = withSubtabs(content, subs.length, touch)
     this.subRects = [...sub.segs]
     sub.segs.forEach((r, i) => {
-      const on = i === this.subIndex
-      if (this.focusId === focusIdOf('sub', i)) outline(ctx, r, INK, 1, 2)
-      label(ctx, subs[i], r.x + SPACE.s2, r.y + r.h / 2 + 4, on ? INK : INK_FAINT)
-      // The same selection vocabulary as the tab bar above — a rule under the
-      // live one and weight on its label — at a smaller rank, because this is
-      // a refinement WITHIN a page rather than a second top-level navigation.
-      if (on) rule(ctx, rect(r.x, r.y + r.h, r.w, 0), 'section')
+      if (this.focusId === focusIdOf('sub', i)) rowChrome(ctx, r, { focused: true })
+      this.paintSegment(ctx, r, subs[i] ?? '', i === this.subIndex)
     })
     if (subs.length > 0) rule(ctx, rect(sub.strip.x, sub.strip.y + sub.strip.h, content.w, 0), 'group')
     content = sub.list
@@ -1192,7 +1254,7 @@ export class MenuShell {
     this.rowBar = scrollbar(ctx, col.bar, this.rowOffset, capacity, this.rows.length)
 
     // --- footer: the prompts, resolved for the ACTIVE device
-    this.paintFooter(ctx, chrome, device)
+    if (chrome.footer.h > 0) promptStrip(ctx, chrome.footer, PROMPTS, (a) => this.map?.glyph(a, device) ?? '')
 
     // --- focus graph, rebuilt from what was actually drawn, so navigation can
     //     never disagree with the picture.
@@ -1221,6 +1283,33 @@ export class MenuShell {
     this.focusRect = this.focusId ? (f.graph.node(this.focusId)?.rect ?? null) : null
   }
 
+  /**
+   * The tab row. Labels are CLIPPED to their cell — a strip squeezed by a
+   * narrow frame used to print five names through each other, which is the
+   * one thing a row of tabs must never do. The live tab is marked by a
+   * full-ink rule under it and weight above; the others sit a tier down, not
+   * two — INK_FAINT at 11 px over a lit world was a whisper.
+   */
+  private paintTabs(ctx: CanvasRenderingContext2D, tabs: readonly Rect[], inset: number): void {
+    tabs.forEach((r, i) => {
+      if (this.focusId === focusIdOf('tab', i)) rowChrome(ctx, r, { focused: true })
+      this.paintSegment(ctx, r, this.tabs[i]?.label ?? '', i === this.tab, inset)
+    })
+  }
+
+  /** One cell of a tab, category or sub-tab strip: a tracked micro-cap,
+   *  clipped to the cell, ruled under when live. The same selection vocabulary
+   *  at every level — a rule under the live one and weight on its label. The
+   *  inset is the caller's: a stacked strip has no width to spend on air. */
+  private paintSegment(ctx: CanvasRenderingContext2D, r: Rect, text: string, on: boolean, inset: number = SPACE.s2): void {
+    drawClipped(ctx, text.toUpperCase(), r.x + inset, r.y + r.h / 2 + 4, Math.max(1, r.w - inset * 2), {
+      font: font('label', 'strong'),
+      fill: on ? INK : INK_DIM,
+      tracking: TRACKING,
+    })
+    if (on) rule(ctx, rect(r.x, r.y + r.h, r.w, 0), 'section')
+  }
+
   private paintRow(ctx: CanvasRenderingContext2D, r: Rect, model: MenuRow, index: number): void {
     const focused = this.focusId === focusIdOf('row', index)
     if (model.kind === 'note') {
@@ -1247,9 +1336,17 @@ export class MenuShell {
     const c = model.control
     name(ctx, c.label, labelRect.x + SPACE.s3, baseline, labelRect.w, state)
     if (c.kind === 'choice') {
+      const opts = c.options
+      if (!choiceFits(r, opts.length)) {
+        // NARROW (a portrait phone): the value alone, and a position track
+        // under it — the meter idiom saying "third of six" without an arrow.
+        // A tap on the row steps it (`setChoiceAt` declines, `activate` steps).
+        value(ctx, opts[c.get()] ?? '', valueRect.x + valueRect.w - SPACE.s3, baseline, INK, 'right')
+        segments(ctx, choiceDots(r), opts.length, c.get() + 1, INK, TRACK, 2)
+        return
+      }
       // A segmented strip rather than a dropdown, so the whole range is
       // readable at a glance while it is swept against the frame time.
-      const opts = c.options
       opts.forEach((opt, i) => {
         const on = i === c.get()
         // THE SAME rectangle `setChoiceAt` hit-tests against — the strip is a
@@ -1314,24 +1411,6 @@ export class MenuShell {
       label(ctx, `also ${this.conflict.with.join(', ')}`, r.x + SPACE.s3, baseline + TYPE.label + 2, INK_FAINT)
     }
   }
-
-  private paintFooter(ctx: CanvasRenderingContext2D, chrome: MenuChrome, device: DeviceKind): void {
-    rule(ctx, chrome.footer, 'group')
-    const y = chrome.footer.y + chrome.footer.h - 6
-    let x = chrome.footer.x
-    const prompt = (action: string, text: string): void => {
-      const glyph = this.map?.glyph(action, device) ?? ''
-      if (!glyph) return
-      const gw = label(ctx, glyph, x, y, INK)
-      x += gw + SPACE.s2
-      const tw = drawClipped(ctx, text, x, y, 200, { font: font('label'), fill: INK_FAINT })
-      x += tw + SPACE.s4
-    }
-    prompt('confirm', 'Select')
-    prompt('back', 'Close')
-    prompt('tabPrev', 'Prev')
-    prompt('tabNext', 'Next')
-  }
 }
 
 /**
@@ -1388,7 +1467,10 @@ function scrollbar(
   if (!thumb) return null
   ctx.fillStyle = TRACK
   ctx.fillRect(bar.x, bar.y, bar.w, bar.h)
-  ctx.fillStyle = INK
+  // INK_DIM, not INK: a list one row longer than its window has a thumb the
+  // height of the column, and at full ink that is the brightest mark on the
+  // panel — a bar, not a scrollbar. The dim tier says "available".
+  ctx.fillStyle = INK_DIM
   ctx.fillRect(thumb.x, thumb.y, thumb.w, thumb.h)
   return bar
 }

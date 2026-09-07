@@ -204,6 +204,34 @@ export function row(
   return opts.disabled ? 'inactive' : opts.selected ? 'selected' : opts.focused ? 'focused' : 'available'
 }
 
+/**
+ * THE PROMPT STRIP — a footer of `KEY verb` pairs, resolved for the device in
+ * the player's hands: `ENTER Select   BACKSPACE Close   Q Prev   E Next`.
+ *
+ * One painter for the shell's footer and the title's (ADR 0122). They were two
+ * near-copies that had already drifted — one set the verb in tracked caps, the
+ * other in plain text — and a footer is the one strip a player reads on EVERY
+ * screen, so it has to be one voice. `glyph` resolves an action to its device
+ * glyph and returns '' for one the device cannot perform, which drops the pair
+ * rather than printing a verb with no key.
+ */
+export function promptStrip(
+  ctx: CanvasRenderingContext2D,
+  r: Rect,
+  prompts: ReadonlyArray<readonly [action: string, verb: string]>,
+  glyph: (action: string) => string,
+): void {
+  rule(ctx, r, 'group')
+  const y = r.y + r.h - 6
+  let x = r.x
+  for (const [action, verb] of prompts) {
+    const g = glyph(action)
+    if (!g) continue
+    x += label(ctx, g, x, y, INK) + SPACE.s2
+    x += drawClipped(ctx, verb, x, y, 200, { font: font('label'), fill: INK_FAINT }) + SPACE.s4
+  }
+}
+
 /** A recessed rail behind grouped data. The ONLY elevation step in the design
  *  — a second would be a panel, and panels are what this is not. */
 export function railFill(ctx: CanvasRenderingContext2D, r: Rect): void {

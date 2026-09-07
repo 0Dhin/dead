@@ -259,6 +259,12 @@ picture that has been cropped. Drama applied to the frame rather than to the
 type. The ancestor reached the same place from the other direction — its console
 reserved a margin precisely because a mark inside the falloff is unreadable.
 
+> **Superseded in part by [ADR 0122](0122-the-glass-gets-a-material-and-the-menu-takes-the-frame.md)
+> (2026-09-07):** the surface has a material now, and with it both of this
+> addendum's reverts are undone — the menu takes the frame less the corner
+> mark's margin, and the mark is the header's leading square. The `RIM_FADE_PX`
+> named above never survived into the code; the rim is lit, not faded.
+
 ## Addendum — the lens is the artistic knob
 
 *(2026-08-14, sixth pass.)*

@@ -126,6 +126,29 @@ describe('the UI carries no hue', () => {
   })
 })
 
+describe('the glass adds no hue (ADR 0122)', () => {
+  const hex = (n: number): string => `#${n.toString(16).padStart(6, '0')}`
+  it('tints with GROUND and lights with INK — the two colours the file already has', () => {
+    for (const g of [tokens.GLASS, tokens.GLASS_HUD]) {
+      expect(hex(g.tint)).toBe(tokens.GROUND)
+      expect(hex(g.rim)).toBe(tokens.INK)
+    }
+  })
+  it('keeps the body a body, not a wall — the world shows through', () => {
+    for (const g of [tokens.GLASS, tokens.GLASS_HUD]) {
+      expect(g.body).toBeGreaterThan(0)
+      expect(g.body + g.edge, 'opaque at the rim').toBeLessThan(0.6)
+      expect(g.rimStrength).toBeGreaterThan(0)
+      expect(g.rimStrength).toBeLessThanOrEqual(1)
+    }
+    // The readouts are the quieter glass: always up, caught at the edge of
+    // vision — a body that competed with the world there would be furniture.
+    expect(tokens.GLASS_HUD.body).toBeLessThan(tokens.GLASS.body)
+    expect(tokens.GLASS_HUD.sweep, 'a readout does not materialise').toBe(0)
+    expect(tokens.GLASS.sweep).toBeGreaterThan(0)
+  })
+})
+
 describe('the type scale can carry rank', () => {
   it('keeps a visible step between every neighbour', () => {
     // The first version of this scale ran 11/14/14/16/28 — three steps within

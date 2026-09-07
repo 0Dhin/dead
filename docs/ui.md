@@ -79,6 +79,9 @@ this.shield = s.panel({
   yaw: YAW_LEFT,          // left panels take a POSITIVE yaw; right, negative
   pitch: PITCH_BOTTOM,
   bow: HUD_BOW,
+  // The readouts' glass (ADR 0122). Leave it off only for a mark that must be
+  // geometrically true, like the reticle.
+  glass: GLASS_HUD,
   // `edgeReadout(sx, sy)` — local to hud.view.ts. It puts the panel a scaled
   // HUD_MARGIN in from the named corner, and scaling the margin WITH the panel
   // is the part that is easy to forget: a HUD that scales its panels but not
@@ -644,8 +647,8 @@ else. `npm run check` refusing to demand a new CONTENT stamp is the proof.
 `layout/scale.view.ts` owns one policy that both surfaces read.
 
 Layout is computed in **design pixels**; a panel's *footprint* is then
-magnified to fill a fraction of the viewport. So a row is the same shape on
-every screen and the type scale never needs re-tuning per device.
+magnified to fill the viewport. So a row is the same shape on every screen and
+the type scale never needs re-tuning per device.
 
 - **Scale is driven by HEIGHT.** Readability is bounded by how many rows fit and
   how tall the type is. Width only decides how much air sits between a label and
@@ -656,11 +659,50 @@ every screen and the type scale never needs re-tuning per device.
 - **`PanelOpts.scale` magnifies the footprint and leaves the coordinate space
   alone.** Scaling `cssW`/`cssH` instead gives the layout more *room* at the
   same type size, so a readout gets emptier rather than bigger.
+- **The menu is the frame less the corner mark's margin** (`menuFrame`, inside
+  the safe area — [ADR 0122](decisions/0122-the-glass-gets-a-material-and-the-menu-takes-the-frame.md)).
+  That is what makes the mark the header's leading square: the panel's `(0, 0)`
+  is the button's corner, `menuMarkSlot()` is the button's size from there, and
+  the HUD hides its button while the shell paints the same icon in the same box.
+  The corner mark's box (`menuButtonBox`) lives in `scale.view.ts` for that
+  reason; `layout/hud.view.ts` re-exports it.
 
-Supported: large desktop down to **mobile landscape**. Portrait is explicitly
-not supported.
+### Two shapes, one layout
 
----
+`menuChrome(w, h, tabCount, opts)` returns `mode: 'wide' | 'stacked'`.
+
+- **Wide** — a rail down the left, content beside it — from a large desktop down
+  to **mobile landscape** and a tablet's portrait.
+- **Stacked**, under `STACK_BELOW_W` (600 design px — a portrait phone): the mark
+  and wordmark, the tabs in their own band, the categories as a horizontal strip
+  (the sub-tab idiom), then full-width rows, the Home well as a band across the
+  top. Same lists, same focus graph (it is geometric), same painter. Pass
+  `tabChars`/`catChars` so the strips size their cells to their words — a
+  portrait strip cannot hold five equal cells wide enough for `SETTINGS`, and the
+  four shipped tabs fit only because a short label gives its slack to a long one.
+- **A choice row too narrow for its strip** (`choiceFits`, under `CHOICE_MIN_CELL`)
+  draws the selected value with a segmented position track under it
+  (`choiceDots`) and steps on tap — `setChoiceAt` declines, `activate` steps.
+- **Touch:** every strip 44 px (`withSubtabs(…, touch)`), and no prompt strip
+  unless a pad is connected (`footer: !touch || device === 'pad'`). The prompt
+  strip itself is one painter, `promptStrip` in `paint/chrome.view.ts`, for the
+  shell and the title both.
+
+`site/test/ui-layout.test.ts` sweeps both shapes at every size on both pointers.
+
+### The glass
+
+A panel may declare `glass: GlassSpec` (ADR 0122). The package draws a **body**
+that thickens toward the rim, a **rim** — a highlight keyed to the real surface
+normal, and a hairline at the boundary — and a **sweep** on reveal
+(`Panel.setReveal`). `Panel.setClear(rect)` lifts the body from a region and
+leaves the marks (the Home tab's well). The colours are `GLASS` and `GLASS_HUD`
+in `tokens.view.ts` — GROUND and INK, and `ui-tokens.test.ts` holds them there.
+Which panels take it: the menu and the title's list at full strength, every
+readout and the corner mark at half; **not the reticle** (it must be
+geometrically true) and **not the combat pad** (marks in space, not instruments
+on a surface). The curve reads through this shading now — do not reach for a
+stronger bow; ADR 0017's addenda record three times that did not work.
 
 ## The look, and the one rule that is a gate
 

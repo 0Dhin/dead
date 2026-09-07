@@ -49,6 +49,7 @@ import {
   YAW_RIGHT,
 } from '../layout/hud.view'
 import { hudScaleAt, uiScale } from '../layout/scale.view'
+import { GLASS_HUD, SPACE } from '../tokens.view'
 import { settings } from '../settings/store.view'
 import { buildSettings, type Category } from '../settings/schema.view'
 import { crossRev, gunSpreadPx, paintCrosshair, DealtMarker } from './crosshair.view'
@@ -467,12 +468,11 @@ export class ColdLightHud implements Hud {
     return this.title !== null && this.title.active
   }
 
-  /** Is this client point over the menu button? */
+  /** Is this client point over the menu button? False while the menu is
+   *  open — the panel is hidden then, and the shell owns the same square. */
   private buttonAt(clientX: number, clientY: number): boolean {
-    // Cast at the BUTTON alone. On a narrow screen the menu's own top-left
-    // corner is under this mark (which is why `MenuShell.headerInset` exists),
-    // and both surfaces reach the same front plane there — so the nearest-hit
-    // rule was a coin toss for the one control that has to work in both states.
+    // Cast at the BUTTON alone: the menu's own top-left corner is this square
+    // exactly (ADR 0122), and asking the whole surface would be a coin toss.
     return this.panelHit(this.button, clientX, clientY)
   }
 
@@ -524,10 +524,12 @@ export class ColdLightHud implements Hud {
       anchor: 'center',
       responsive: centred,
     })
-    // The way in, in the frame's own corner — OUTSIDE the menu, not part of
-    // its header. The menu steps its header aside for it when the two would
-    // collide (`MenuShell.headerInset`), which keeps the pages an inset panel
-    // with room for their curve.
+    // The way in, in the frame's own corner — and, when the menu is open, the
+    // HEADER'S LEADING SQUARE (ADR 0122). The menu's frame is measured off
+    // this box (`menuFrame`), so its top-left corner is exactly this square;
+    // the shell paints the same icon there itself and this panel steps out
+    // while it is up, because two panels on one pixel is a hard edge
+    // (`NoBlending`). One box, two owners, never both at once.
     // Bigger and tighter into the corner on a handheld: it is the only way
     // into the menu there, and it is pressed with a fingertip rather than
     // pointed at (`menuButtonBox`).
@@ -536,13 +538,21 @@ export class ColdLightHud implements Hud {
       cssW: box.size,
       cssH: box.size,
       anchor: 'top-left',
-      yaw: YAW_LEFT,
+      // FLAT — the one readout with no yaw. It has to land on the same pixels
+      // as the menu's mark cell (ADR 0122), and the menu is flat.
       bow: HUD_BOW,
+      // On glass, or three hairlines vanish against a noon sky.
+      glass: GLASS_HUD,
       responsive: (_fw, fh) => {
         const k = uiScale(fh)
         return { w: box.size, h: box.size, scale: k, offset: [box.margin * k, box.margin * k] }
       },
     })
+    // Every instrument below is on the readouts' glass (`GLASS_HUD`, ADR
+    // 0122) — the same material as the menu at half strength, so the set
+    // reads as one system, and a label survives whatever the world puts
+    // behind it. Not the reticle (geometrically true, so no body) and not the
+    // combat pad (marks in space, not instruments on a surface).
     this.vitals = s.panel({
       cssW: HUD_SIZE.vitals.w,
       cssH: HUD_SIZE.vitals.h,
@@ -550,6 +560,7 @@ export class ColdLightHud implements Hud {
       yaw: YAW_LEFT,
       pitch: PITCH_BOTTOM,
       bow: HUD_BOW,
+      glass: GLASS_HUD,
       responsive: edgeReadout(1, -1),
     })
     /**
@@ -572,9 +583,13 @@ export class ColdLightHud implements Hud {
       yaw: YAW_LEFT,
       pitch: PITCH_BOTTOM,
       bow: HUD_BOW,
+      glass: GLASS_HUD,
       responsive: (_fw, fh) => {
         const k = hudScaleAt(fh) * settings.hudScale()
-        return { scale: k, offset: [HUD_MARGIN * k, -(HUD_MARGIN + HUD_SIZE.vitals.h) * k] }
+        // A gap between the two bodies: pitched −10°, the tank's near edge and
+        // health's far edge project a few px into each other, and two glass
+        // bodies on one pixel is a seam (`NoBlending`).
+        return { scale: k, offset: [HUD_MARGIN * k, -(HUD_MARGIN + HUD_SIZE.vitals.h + SPACE.s2) * k] }
       },
     })
     this.corner = s.panel({
@@ -584,6 +599,7 @@ export class ColdLightHud implements Hud {
       yaw: YAW_RIGHT,
       pitch: PITCH_BOTTOM,
       bow: HUD_BOW,
+      glass: GLASS_HUD,
       // On a handheld the magazine lives in the pad's right-edge column —
       // directly ABOVE the button cluster (fire → cluster → ammo), so the
       // count reads just past the thumb's verbs, and scaled down: a hero
@@ -603,6 +619,7 @@ export class ColdLightHud implements Hud {
       cssW: HUD_SIZE.notice.w,
       cssH: HUD_SIZE.notice.h,
       anchor: 'bottom',
+      glass: GLASS_HUD,
       responsive: (_fw, fh) => {
         const k = hudScaleAt(fh) * settings.hudScale()
         return { scale: k, offset: [0, -(HUD_MARGIN + HUD_SIZE.ammo.h) * k] }
@@ -622,6 +639,7 @@ export class ColdLightHud implements Hud {
       // the cheap path and gets no fringe at all). It read as a flat overlay
       // pasted on a curved-glass interface, which is exactly what it was.
       bow: HUD_BOW,
+      glass: GLASS_HUD,
       // The same corner helper the other edge readouts use, rather than a
       // hand-rolled offset: it was top-CENTRE, which needed only a vertical
       // nudge, and the margin on a corner has to be both.
@@ -633,6 +651,7 @@ export class ColdLightHud implements Hud {
       anchor: 'top-left',
       yaw: YAW_LEFT,
       bow: HUD_BOW,
+      glass: GLASS_HUD,
       // Below the button, which owns the corner.
       responsive: (_fw, fh) => {
         const k = hudScaleAt(fh) * settings.hudScale()
@@ -869,20 +888,16 @@ export class ColdLightHud implements Hud {
       })(),
     }
 
-    // --- the menu button. The one control that is up in BOTH states, because
-    //     it is the way in and the way back out.
+    // --- the menu button: the way IN, up only while the menu is closed.
+    //     Open, the same square is the menu's own header cell (ADR 0122) — the
+    //     shell paints the icon there and answers the click, so the way OUT is
+    //     the same mark in the same place, without two panels on one pixel.
     if (this.button) {
       // Not on the title itself: the way into the menu is a row there, and a
       // mark in the corner beside the wordmark would be two logos.
-      //
-      // But it comes STRAIGHT back the moment the shell opens over the
-      // title, because there it is the way back OUT — and on a phone it is
-      // the only one. Escape and Backspace close the shell for a keyboard;
-      // a thumb has neither, so hiding the button under a title would have
-      // trapped a touch player inside Settings with no way to the game.
-      const show = title === null || menuOpen
+      const show = title === null && !menuOpen
       this.button.visible = show
-      const st = { hover: this.buttonHover && !input.locked, active: menuOpen }
+      const st = { hover: this.buttonHover && !input.locked, active: false }
       if (show) this.button.paint(menuIconRev(st), (ctx, w, h) => paintMenuIcon(ctx, w, h, st))
     }
 
@@ -1024,6 +1039,10 @@ export class ColdLightHud implements Hud {
       const loud = hinted || boot.text !== ''
       this.notice.visible = showHud && text !== '' && alpha > 0.02
       if (this.notice.visible) {
+        // The glass fades WITH the prose. The paint fades its ink by alpha;
+        // the body is the material's and would otherwise snap in and out at
+        // the visibility edge while the words were still arriving.
+        this.notice.setReveal(alpha)
         this.notice.paint(hash(text, Math.round(alpha * 40)), (ctx, w, h) =>
           paintNotice(ctx, w, h, text, loud ? { alpha } : { alpha, quiet: true }),
         )

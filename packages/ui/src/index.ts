@@ -29,9 +29,9 @@ export { type TextStyle, drawText, drawClipped } from './paint/text'
 export { hash } from './paint/rev'
 export { line, ruleTop, fill, outline, segments, segmentsFractional } from './paint/canvas'
 
-export { UiSurface, type SafeInsets } from './surface/scene'
-export { Panel, type PanelOpts, type PanelLayout, type Anchor } from './surface/panel'
-export { panelMaterial, configurePanelTexture, type PanelMaterialOpts } from './surface/material'
+export { UiSurface } from './surface/scene'
+export { Panel, type PanelOpts, type PanelLayout, type Anchor, type SafeInsets } from './surface/panel'
+export { panelMaterial, configurePanelTexture, type PanelMaterialOpts, type GlassSpec } from './surface/material'
 
 export { panelAt, type PanelHit } from './route/pointer'
 export { NavRepeat, stickDir } from './route/nav'

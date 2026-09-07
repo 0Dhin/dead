@@ -12,15 +12,50 @@ would act on. A status file you have to date-check is not a status file. Cut
 it again the moment it starts reading like a changelog.)*
 
 ---
-**2026-09-07, branch `dhin`** — **the water mirrors the sky and a rock is stood
-on where it is seen** ([ADR 0121](docs/decisions/0121-the-water-mirrors-the-sky-and-the-shore-is-a-gradient.md),
-[ADR 0120](docs/decisions/0120-a-rock-is-stood-on-where-it-is-seen.md)), on top of
-the front door ([ADR 0119](docs/decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md))
+**2026-09-07, branch `dhin`** — **the glass has a material, the menu takes the
+frame, and a phone gets its own shape**
+([ADR 0122](docs/decisions/0122-the-glass-gets-a-material-and-the-menu-takes-the-frame.md)),
+on top of the water's second pass and the rocks ([ADR 0121](docs/decisions/0121-the-water-mirrors-the-sky-and-the-shore-is-a-gradient.md),
+[ADR 0120](docs/decisions/0120-a-rock-is-stood-on-where-it-is-seen.md)), the
+front door ([ADR 0119](docs/decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md))
 and the device tiers ([0116](docs/decisions/0116-a-device-picks-its-own-tier-and-a-tier-is-a-pixel-budget.md),
 [0117](docs/decisions/0117-resolution-is-a-governor-and-it-only-ever-repairs.md)).
-All three gates green; the CONTENT stamp moved four times (the basin profile,
-the rock's shape, the `lilies` field, the scatter); the goldens did not; the
-probe was re-baselined twice and the second run is the one kept.
+All three gates green; the UI pass moved no stamp and no golden (it is view
+code and layout arithmetic); the water/rock work before it moved the stamp
+four times and re-baselined the probe twice.
+
+## The interface, reviewed at every size
+
+**Looked at first** at 1891×887, 863×440 and 490×844 (the two phone frames
+with `isHandheld` forced from the console — a real phone is still owed). The
+desktop menu was an invisible sheet with a 6 % margin that read as waste and a
+right third that read as empty; the corner button floated 70 px off the header
+it belonged to; a portrait phone was broken outright — the rail|content split
+left ~150 px for the column, labels truncated to one letter, five tab labels
+printed through each other, and the footer named keyboard keys on a device
+without a keyboard.
+
+**What is in the tree now:** every panel may declare `glass` — a body of the
+night at low coverage that thickens toward the rim, a highlight keyed to the
+real surface normal (this is how the curve reads now: as shading, not as bent
+type), a hairline at the boundary, and a sweep as the menu materialises
+(coverage + 3 % scale, 0.32 s, off under reduced motion). The menu is the
+frame less the corner mark's own margin, so the mark is the header's leading
+square and the way out — the HUD's button hides while the shell is up and the
+shell paints the same icon in the same box. Under 600 design px the same lists
+STACK: mark and wordmark, a tab band, a category strip, full-width rows, the
+Home well as a band; strip cells are sized to their words, choice rows too
+narrow for a strip show one value with a segmented position track and step on
+tap, every touch target is 44 px, and the prompt strip is gone on a thumb
+unless a pad is connected. Every instrument sits on the readouts' glass at half
+strength; the reticle and the combat pad stay bare. One `promptStrip` paints
+both footers; the title's row ids use the menu's parser.
+
+**Known and recorded:** the four shipped tabs fit a portrait phone's strip in
+full; a fifth (Multiplayer, parked) would clip its label there. A frosted blur
+of the world behind the menu is the one glass cue not built — it is a pass
+that must exist at all times (ADR 0011), so it is its own step, gated to HIGH.
+Not seen: a real phone, a pad, the dark moods over the new body, motion.
 
 ## The water, second pass
 

@@ -22,23 +22,24 @@ import {
   type Rect,
 } from '@schizo/ui'
 import { SPACE } from '../tokens.view'
+import { menuButtonBox } from './scale.view'
 
 /**
  * Chrome sizes at the reference design height, and how they shrink below it.
  *
- * The menu's design space is a fraction of the viewport (see `scale.view.ts`),
- * so on a mobile-landscape viewport it is genuinely SHORT — around 340 design
- * pixels tall against 720 on a desktop. Fixed chrome would then eat it: a 56 px
- * header and a 34 px footer are 13 % of a tall menu and 26 % of a short one,
- * and the content column that is left holds two rows.
+ * The menu's design space is the frame less the mark's margin (see
+ * `scale.view.ts`), so on a mobile-landscape viewport it is genuinely SHORT —
+ * around 370 design pixels tall against 830 on a desktop. Fixed chrome would
+ * then eat it: a 56 px header and a 34 px footer are 11 % of a tall menu and
+ * 24 % of a short one, and the content column that is left holds two rows.
  *
  * So the chrome is proportional below the reference and fixed above it. It
  * never grows past its design value — a taller screen should buy more ROWS,
- * not a taller title bar.
+ * not a taller title bar. The one exception is the HEADER BAND: it is the
+ * corner mark's own height at every size, because the mark is its leading
+ * square and the two must meet exactly (ADR 0122).
  */
 const REF_DESIGN_H = 700
-const PAD = SPACE.s4
-const HEADER_H = 56
 const FOOTER_H = 34
 const RAIL_W = 210
 const ROW_H = 40
@@ -46,7 +47,7 @@ const TAB_W = 128
 /**
  * Room reserved for the wordmark, at the head of the tab row.
  *
- * The header is ONE row — wordmark, then tabs — and that is not only a
+ * The header is ONE row — mark, wordmark, then tabs — and that is not only a
  * compaction. Stacked, they collapse onto each other the moment the header
  * shrinks: on a landscape phone the band is 35 design px and "DEAD" was drawn
  * straight through the HOME tab. One row cannot overlap itself.
@@ -57,16 +58,103 @@ const MIN_CHROME_K = 0.62
 
 const chromeScale = (h: number): number => Math.max(MIN_CHROME_K, Math.min(1, h / REF_DESIGN_H))
 
+/**
+ * Below this DESIGN width the menu STACKS (ADR 0122): a portrait phone.
+ *
+ * The wide shape — rail down the left, content beside it — is The Division's
+ * and it is a good shape because it is shallow, but it needs a column wide
+ * enough for a label and a value to sit apart. Squeezed into a 366-px-wide
+ * portrait panel it left ~150 px for the content column: labels truncated to
+ * one letter, choice strips to their initials, the five tab labels printed
+ * through each other. So under this width the same lists lay out top to
+ * bottom instead — mark and wordmark, then the tabs in their own band, then
+ * the categories as a horizontal strip (the sub-tab idiom), then full-width
+ * rows. Same lists, same focus graph, same painter; only the geometry moves.
+ *
+ * 600 rather than a device test: a tablet's portrait (744 design px) keeps the
+ * wide shape and a narrow desktop window gets the stack, which is what each
+ * of those frames actually has room for.
+ */
+export const STACK_BELOW_W = 600
+/** The stacked tab band and the category strip, and their touch heights — a
+ *  fingertip wants the 44 px every platform guideline lands on. */
+const STRIP_H = 40
+const STRIP_H_TOUCH = 44
+
+export type MenuLayoutMode = 'wide' | 'stacked'
+
+export interface MenuChromeOpts {
+  /** A thumb is the pointer: taller strips, the mark at its touch size. */
+  readonly touch: boolean
+  /** Whether the prompt strip is drawn at all. False on a thumb with no pad —
+   *  a footer that names keys a phone does not have is furniture. */
+  readonly footer: boolean
+  /** Categories to lay as a strip in the stacked shape; ignored when wide,
+   *  where the rail is windowed by the shell. */
+  readonly catCount?: number
+  /**
+   * Label lengths, in characters, for the STACKED strips — the tabs' and the
+   * categories'. A portrait phone's strip cannot hold five equal cells wide
+   * enough for "SETTINGS", but it can hold five cells sized to their words:
+   * a short label gives its slack to a long one. Wide mode ignores these (its
+   * cells are fixed so a new tab moves none of the others).
+   */
+  readonly tabChars?: readonly number[]
+  readonly catChars?: readonly number[]
+}
+
+/**
+ * What a tracked micro-cap costs per character, roughly, and the cell a label
+ * of `chars` needs — the label size plus its tracking, plus the STACKED
+ * strip's inset either side (`STRIP_INSET`, tighter than a wide cell's: a
+ * phone's strip has no width to spend on air). An ESTIMATE (the layout has no
+ * canvas to measure with) — 11 px bold caps average ~7.5 px an advance plus
+ * 1.76 px of tracking — on the generous side: a cell this wide prints the
+ * word; a narrower one clips it.
+ *
+ * What it says about the strip is worth knowing: the four shipped tabs fit a
+ * portrait phone; a FIFTH (Multiplayer, parked — ADR 0053) would clip its
+ * label there. Recorded in ADR 0122 rather than solved, because the row does
+ * not exist yet.
+ */
+export const LABEL_CH = 9.3
+export const STRIP_INSET = SPACE.s1
+export const labelCellW = (chars: number): number => chars * LABEL_CH + STRIP_INSET * 2
+
 export interface MenuChrome {
+  readonly mode: MenuLayoutMode
+  /** The mark's square, top-left — the header's leading cell and the way
+   *  out. The same box the HUD's corner button occupies when the menu is
+   *  closed (`menuMarkSlot`), so the tab row unfolds out of it. */
+  readonly mark: Rect
+  /** The whole panel. */
   readonly body: Rect
-  /** The header AFTER stepping aside for the menu button. */
+  /** The header band AFTER the mark: the wordmark, and (wide) the tabs. */
   readonly header: Rect
-  /** The full header band, for rules that should span the panel. */
+  /** The full header band, mark included, for rules that span the panel. */
   readonly headerFull: Rect
   readonly tabs: readonly Rect[]
+  /** Stacked only: the tabs' own band under the header. Null when wide. */
+  readonly tabStrip: Rect | null
+  /** Wide: the category rail. Stacked: empty (the categories are `cats`). */
   readonly rail: Rect
+  /** Stacked: the categories as segments across a strip; empty when wide. */
+  readonly cats: readonly Rect[]
+  readonly catStrip: Rect | null
   readonly content: Rect
+  /** Zero-height when `opts.footer` is false. */
   readonly footer: Rect
+}
+
+/**
+ * The mark's square in the menu's own space — and, the same numbers in frame
+ * space, the HUD's corner button. ONE definition: the panel's edge is the
+ * button's margin (`menuFrame`), so the panel's (0, 0) IS the button's corner,
+ * and the slot is simply the button's size from there.
+ */
+export function menuMarkSlot(touch: boolean): Rect {
+  const size = menuButtonBox(touch).size
+  return rect(0, 0, size, size)
 }
 
 /**
@@ -82,9 +170,9 @@ export interface MenuChrome {
  * `count` 0 means no strip: the column is returned whole and the segments are
  * empty, so a caller never has to branch on whether one exists.
  */
-export function withSubtabs(content: Rect, count: number): { strip: Rect; list: Rect; segs: readonly Rect[] } {
+export function withSubtabs(content: Rect, count: number, touch = false): { strip: Rect; list: Rect; segs: readonly Rect[] } {
   if (count <= 0) return { strip: rect(content.x, content.y, content.w, 0), list: content, segs: [] }
-  const h = Math.round(SUBTAB_H)
+  const h = Math.round(touch ? STRIP_H_TOUCH : SUBTAB_H)
   const [strip, list] = splitTop(content, h, SPACE.s3)
   // Segments are laid from a FIXED width, capped by the column — the same call
   // the top tab strip makes, and for the same reason: sharing the width
@@ -97,40 +185,89 @@ export function withSubtabs(content: Rect, count: number): { strip: Rect; list: 
 /** The strip's own height and the width of one segment. Shorter and narrower
  *  than the top tab bar: it is a refinement WITHIN a page, and a sub-tab that
  *  competed with the tab above it for weight would read as a second top-level
- *  navigation rather than as a filter on this one. */
+ *  navigation rather than as a filter on this one. (A thumb gets the touch
+ *  height instead — 30 px is not a target.) */
 const SUBTAB_H = 30
 const SUBTAB_W = 168
 
-export function menuChrome(w: number, h: number, tabCount: number, headerInset = 0): MenuChrome {
-  const k = chromeScale(h)
-  const pad = Math.round(PAD * k)
-  const headerH = Math.round(HEADER_H * k)
-  const footerH = Math.round(FOOTER_H * k)
-  const gap = Math.round(SPACE.s3 * k)
-  // The rail also gives ground on a narrow design space — six category names
-  // do not need 210 px, and the content column needs every pixel it can get.
-  const railW = Math.round(Math.min(RAIL_W, Math.max(140, w * 0.2)))
+/** Segments across a strip from a fixed width, capped so `n` of them fit. */
+const segments = (strip: Rect, n: number, w: number): Rect[] =>
+  n > 0 ? cols(rect(strip.x, strip.y, Math.min(w, strip.w / n) * n, strip.h), n, 0) : []
 
-  const all = rect(pad, pad, w - pad * 2, h - pad * 2)
-  const [headerFull, belowHeader] = splitTop(all, headerH, gap)
-  // The menu button lives in the FRAME's corner and the menu is centred in it,
-  // so on a narrow screen the two overlap — the panel's left edge creeps inside
-  // the button. The caller measures the actual overlap and the header steps
-  // aside by exactly that much: zero indent on a wide screen, and the wordmark
-  // never sits under the button on a small one.
-  const header = rect(headerFull.x + headerInset, headerFull.y, Math.max(1, headerFull.w - headerInset), headerFull.h)
-  const [footer, aboveFooter] = splitBottom(belowHeader, footerH, gap)
-  const [rail, content] = splitLeft(aboveFooter, railW, SPACE.s4)
-  // Tabs are laid left to right from a FIXED width rather than sharing the
-  // header equally: an equal share would resize every tab when a sixth is
-  // added, moving all five the player already knows. It IS capped by the
-  // header, or a sixth tab on a narrow screen runs off the edge.
-  const tabsLeft = header.x + WORDMARK_W
-  const tabRoom = Math.max(1, header.x + header.w - tabsLeft)
-  const tabW = Math.min(TAB_W, tabRoom / Math.max(1, tabCount))
-  const tabStrip = rect(tabsLeft, header.y, tabW * tabCount, header.h)
-  const tabs = tabCount > 0 ? cols(tabStrip, tabCount, 0) : []
-  return { body: all, header, headerFull, tabs, rail, content, footer }
+/**
+ * Segments across the WHOLE strip, each as wide as its word asks relative to
+ * the others. Weighted by `chars + 3` rather than by `chars`, so a three-
+ * letter label still gets a cell a thumb can land on. Falls back to equal
+ * cells when no lengths are known.
+ */
+const segmentsByLabel = (strip: Rect, n: number, chars: readonly number[] | undefined): Rect[] => {
+  if (n <= 0) return []
+  if (!chars || chars.length !== n) return cols(strip, n, 0)
+  const weights = chars.map((c) => Math.max(1, c) + 3)
+  const total = weights.reduce((a, b) => a + b, 0)
+  const out: Rect[] = []
+  let x = strip.x
+  for (const wgt of weights) {
+    const w = (strip.w * wgt) / total
+    out.push(rect(x, strip.y, w, strip.h))
+    x += w
+  }
+  return out
+}
+
+export function menuChrome(w: number, h: number, tabCount: number, opts: MenuChromeOpts): MenuChrome {
+  const k = chromeScale(h)
+  const mark = menuMarkSlot(opts.touch)
+  const footerH = opts.footer ? Math.round(FOOTER_H * k) : 0
+  const gap = Math.round(SPACE.s3 * k)
+  const body = rect(0, 0, w, h)
+  const mode: MenuLayoutMode = w < STACK_BELOW_W ? 'stacked' : 'wide'
+
+  // The header is the mark's band. The wordmark and the tabs sit to its
+  // right; the whole band is ruled under, mark included.
+  const headerFull = rect(0, 0, w, mark.h)
+  const header = rect(mark.w + SPACE.s3, 0, Math.max(1, w - mark.w - SPACE.s3 * 2), mark.h)
+
+  // The pages hang under the wordmark when wide — the rail's left edge is the
+  // wordmark's, so the eye reads one left margin down the panel. Stacked, a
+  // phone has no width to give and the pages take the panel less a hand's
+  // breathing room.
+  const padX = mode === 'wide' ? mark.w + SPACE.s3 : SPACE.s3
+  const pages = rect(padX, headerFull.h + gap, Math.max(1, w - padX * 2), Math.max(1, h - headerFull.h - gap - SPACE.s3))
+  const [footer, aboveFooter] = footerH > 0 ? splitBottom(pages, footerH, gap) : [rect(pages.x, pages.y + pages.h, pages.w, 0), pages]
+
+  if (mode === 'wide') {
+    // The rail also gives ground on a narrow design space — six category names
+    // do not need 210 px, and the content column needs every pixel it can get.
+    const railW = Math.round(Math.min(RAIL_W, Math.max(140, w * 0.2)))
+    const [rail, content] = splitLeft(aboveFooter, railW, SPACE.s4)
+    // Tabs are laid left to right from a FIXED width rather than sharing the
+    // header equally: an equal share would resize every tab when a sixth is
+    // added, moving all five the player already knows. It IS capped by the
+    // header, or a sixth tab on a narrow screen runs off the edge.
+    const tabsLeft = header.x + WORDMARK_W
+    const tabStrip = rect(tabsLeft, header.y, Math.max(1, header.x + header.w - tabsLeft), header.h)
+    const tabs = segments(tabStrip, tabCount, TAB_W)
+    return { mode, mark, body, header, headerFull, tabs, tabStrip: null, rail, cats: [], catStrip: null, content, footer }
+  }
+
+  // STACKED. The tabs take a band of their own under the header, the
+  // categories a strip under that, and the rows what is left — full width.
+  const stripH = opts.touch ? STRIP_H_TOUCH : STRIP_H
+  const [tabStrip, belowTabs] = splitTop(aboveFooter, stripH, gap)
+  const tabs = segmentsByLabel(tabStrip, tabCount, opts.tabChars)
+  const catCount = opts.catCount ?? 0
+  let catStrip: Rect | null = null
+  let cats: Rect[] = []
+  let content = belowTabs
+  if (catCount > 0) {
+    const [strip, rest] = splitTop(belowTabs, stripH, gap)
+    catStrip = strip
+    cats = segmentsByLabel(strip, catCount, opts.catChars)
+    content = rest
+  }
+  const rail = rect(content.x, content.y, 0, 0)
+  return { mode, mark, body, header, headerFull, tabs, tabStrip, rail, cats, catStrip, content, footer }
 }
 
 /**
@@ -142,8 +279,12 @@ export function menuChrome(w: number, h: number, tabCount: number, headerInset =
  * eye stops connecting them. The panel keeps filling the screen; the row stops
  * growing, and the leftover width becomes the quiet margin that makes the
  * column read as a column.
+ *
+ * 860 (from 780) with the panel taking the frame (ADR 0122): the value cell
+ * grows with it (`controlRow`), and the extra 80 px is what lets a six-option
+ * choice strip — Frame Rate's — print "Display" rather than "Disp…".
  */
-export const MAX_ROW_W = 780
+export const MAX_ROW_W = 860
 
 /** Bound a content column to a readable measure, left-aligned. */
 export function readableColumn(r: Rect): Rect {
@@ -281,7 +422,7 @@ export function pageTo(thumb: Rect, clickY: number, offset: number, shown: numbe
  *
  * A parser makes that unrepresentable rather than merely fixed.
  */
-export type FocusKind = 'tab' | 'sub' | 'rail' | 'row'
+export type FocusKind = 'mark' | 'tab' | 'sub' | 'rail' | 'row'
 export interface FocusRef {
   readonly kind: FocusKind
   readonly index: number
@@ -296,7 +437,7 @@ export function parseFocus(id: string | null | undefined): FocusRef | null {
   const sep = id.indexOf(':')
   if (sep < 0) return null
   const kind = id.slice(0, sep)
-  if (kind !== 'tab' && kind !== 'sub' && kind !== 'rail' && kind !== 'row') return null
+  if (kind !== 'mark' && kind !== 'tab' && kind !== 'sub' && kind !== 'rail' && kind !== 'row') return null
   const index = Number(id.slice(sep + 1))
   return Number.isInteger(index) && index >= 0 ? { kind, index } : null
 }
@@ -317,7 +458,13 @@ export function parseFocus(id: string | null | undefined): FocusRef | null {
  * note and which genuinely has nothing else to offer.
  */
 export function entryFocus(graph: FocusGraph): string | null {
-  return graph.nodes.find((n) => n.group !== 'tabs')?.id ?? graph.first()
+  return (
+    graph.nodes.find((n) => n.group !== 'tabs')?.id ??
+    // A page with nothing in it falls back to a TAB — never to the mark, which
+    // shares the tabs' group and would make "press anything" close the menu.
+    graph.nodes.find((n) => parseFocus(n.id)?.kind === 'tab')?.id ??
+    graph.first()
+  )
 }
 
 export interface MenuFocus {
@@ -351,6 +498,11 @@ export function menuFocus(
   const subIds: string[] = []
   const railIds: string[] = []
   const rowIds: string[] = []
+  // The mark is a node — the way out, reachable with a stick by going LEFT
+  // from the first tab (the graph is geometric; it is where it is). In the
+  // tabs' group so `entryFocus` skips it and wrapping the tab row lands on it
+  // rather than jumping into the page.
+  b.add(focusIdOf('mark', 0), chrome.mark, 'tabs')
   chrome.tabs.forEach((r, i) => {
     const id = focusIdOf('tab', i)
     tabIds.push(id)
@@ -430,11 +582,37 @@ export function choiceCellAt(row: Rect, n: number, x: number): number {
   return Math.max(0, Math.min(n - 1, Math.floor((x - value.x) / w)))
 }
 
+/**
+ * A choice strip needs this much per cell to print a word (ADR 0122).
+ *
+ * Under it the row takes the NARROW shape: the selected option alone, as a
+ * value, with a segmented position track under it (`choiceDots`) — the
+ * meter idiom this language already has, saying "third of six" without an
+ * arrow. A tap on the row then cycles, which is what `activate` already did
+ * for a pad. Measured on a 366-px portrait design width, where six options
+ * in a 153-px value cell were 25 px each: initials. 58 rather than the 46 a
+ * first cut had, because at 47 a three-option strip still printed "Reduc…"
+ * and "Stand…" — a cell that clips its word is a cell that should have been
+ * a value.
+ */
+export const CHOICE_MIN_CELL = 58
+export const choiceFits = (row: Rect, n: number): boolean => n <= 1 || choiceCell(row, 0, n).w >= CHOICE_MIN_CELL
+
+/** The narrow choice row's position track: under the value, right-aligned to
+ *  it, one cell per option. */
+export function choiceDots(row: Rect): Rect {
+  const { value } = controlRow(row)
+  const w = Math.min(72, Math.max(24, value.w - SPACE.s3 * 2))
+  return rect(value.x + value.w - SPACE.s3 - w, row.y + row.h - 9, w, 2)
+}
+
 /** Split a control row into its label half and its value half. The value half
  *  is fixed-width so every row's value starts at the same x — a column you can
- *  read down is worth more than a few pixels of label. */
+ *  read down is worth more than a few pixels of label. Capped at 420 (from
+ *  300): a choice strip is a row of words, and on a wide row the words can
+ *  have the room. */
 export function controlRow(r: Rect): { label: Rect; value: Rect } {
-  const valueW = Math.min(300, Math.max(140, r.w * 0.42))
+  const valueW = Math.min(420, Math.max(140, r.w * 0.45))
   const [value, label] = splitRight(r, valueW, SPACE.s3)
   return { label, value }
 }

@@ -16,6 +16,7 @@
 import { FocusBuilder, rect, type FocusGraph, type Rect } from '@schizo/ui'
 import { SPACE, TYPE } from '../tokens.view'
 import { uiScale } from '../layout/scale.view'
+import { focusIdOf, parseFocus } from '../layout/menu.view'
 
 /**
  * Smoothstep, for the title's own fades — its arrival, its leave, and the
@@ -201,11 +202,12 @@ export function titleMenuLayout(w: number, h: number, count: number, s = 1): Tit
   return { head, rows, footer }
 }
 
-export const rowId = (i: number): string => `row:${i}`
+/** The title's rows are the menu's `row:` ids — ONE spelling, parsed by the
+ *  one parser (`layout/menu.view.ts` records the bug a second copy shipped). */
+export const rowId = (i: number): string => focusIdOf('row', i)
 export const rowIndexOf = (id: string | null): number | null => {
-  if (id === null || !id.startsWith('row:')) return null
-  const n = Number(id.slice(4))
-  return Number.isInteger(n) ? n : null
+  const at = parseFocus(id)
+  return at?.kind === 'row' ? at.index : null
 }
 
 /** One group, so the stick wraps within the list rather than leaving it. */

@@ -114,6 +114,21 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       documented where it is spent (`HORDE_DEFAULT` and each `seed` in
       `content/modes/kit.ts`); the `MODE_HORDE` table that used to say it was
       removed with its only reader.
+- [ ] **The glass on a real phone, a pad, and the dark moods.** ADR 0122's
+      material, the stacked shape and the mark-as-header were looked at on a
+      desktop with `isHandheld` forced; the layout is held at every size, the
+      picture is not. Owed: a phone in both orientations (the 12 px margin
+      under a notch, the 44 px strips under a thumb, the corner button at its
+      touch size), a stick through the stacked graph, and `blackout`/`pitch`
+      behind a body that is the night's own colour.
+      → [ADR 0122](docs/decisions/0122-the-glass-gets-a-material-and-the-menu-takes-the-frame.md)
+- [ ] **Frost the world behind the menu.** The one glass cue ADR 0122 did not
+      build: a downsampled blur of the frame under the panel, mixed by the
+      body. It is a pass that must exist in the graph at all times (ADR 0011),
+      so it costs on every tier whether or not the menu is open — gate it to
+      HIGH, measure it in the sidebar within one page load, and look at it
+      against the character well, which must stay sharp.
+      → `packages/ui/src/surface/scene.ts` (`composite`), `content/world/quality.view.ts`
 - [ ] **A second title shot.** One orbit reads well; a book of two or three
       stations cut between on a clock (the pond at dawn, the wood, the plaza
       from the warehouse roof) would show the world the way the probe
@@ -184,12 +199,6 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       exist first; Progression wants a game. (Map was cut — there is no world
       big enough to need one, and a tab that never fills is a permanent
       apology.)
-- [ ] **Tab labels are drawn unclipped.** `MenuShell.paint` draws each label
-      from `r.x + SPACE.s2` with no clip, so a tab narrower than its word bleeds
-      into its neighbour. Latent, not live: at the four tabs we ship the worst
-      supported window still gives 56 px, and `ui-layout.test.ts` now trips at
-      48. The fix is `drawClipped` (already used for rows) — it wants eyes on
-      real hardware first to choose truncate vs abbreviate.
 - [ ] **A `?ui=style` style guide** drawn on the real angled surface — every ink
       tier, size, rule rank and state in one place, so a change to `tokens.ts`
       can be judged without hunting for a panel that uses it.
@@ -719,7 +728,7 @@ is what could not be done from a desk:
       want into key tables (308 KB against the 6.9 MB GLB) and point muscles,
       the rig and a GPU tier at the same data.
       → [docs/animation-scale.md](docs/animation-scale.md)
-- [ ] **The tab strip has no plan for a fifth tab.** *(Relieved, not solved, while multiplayer is parked — the strip is back to four. It returns with the tab: ADR 0053.)* Multiplayer landed past a guard that was mirroring a stale count; at 640×480 with a 200 px header inset the tabs are 45 px against a 48 px legibility floor. The remedy the strip's author named is abbreviated labels or a scrolling row. Extent pinned by `site/test/ui-layout.test.ts`.
+- [ ] **A fifth tab clips its label on a portrait phone.** *(Relieved while multiplayer is parked — the strip is four. It returns with the tab: ADR 0053.)* The stacked strip sizes its cells to their words and the four shipped tabs fit a 390-wide phone in full; Multiplayer's eleven letters would not. The remedy is a `short` label on `TabModel` for the stacked shape, or a scrolling band. The old 640×480 gap is gone — that frame stacks now. → [ADR 0122](docs/decisions/0122-the-glass-gets-a-material-and-the-menu-takes-the-frame.md), `site/test/ui-layout.test.ts`
 - [ ] **Decide the zombie-model question.** A four-way choice was researched
       and deferred: a VRM breaks dismemberment, a GLB keeps it, and the
       reserved `RigRenderer.skinnedBones` seam is the path that gets both. The

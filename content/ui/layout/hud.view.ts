@@ -56,52 +56,12 @@ export const HUD_SIZE = {
 export const HUD_MARGIN = 60
 
 /**
- * The brand mark in the frame's corner: its size, and its own inset.
- *
- * Here rather than beside its painter because both the HUD (which places it)
- * and the MENU (which steps its header aside for it) need the numbers — and
- * with them next to the painter those two folders imported each other, which
- * is a cycle for two integers.
- *
- * Its margin is smaller than `HUD_MARGIN`: the readouts sit further in because
- * they are tilted and a tilt magnifies a panel outward past its own footprint,
- * while a corner affordance simply wants to read as being IN the corner.
+ * The corner mark's box lives with the SIZING POLICY now (`scale.view.ts`,
+ * ADR 0122) — the menu's frame is measured off it, and the two must agree to
+ * the pixel. Re-exported here because the readouts' own arithmetic (the stats
+ * panel sits under the button) and the layout suite read it from this file.
  */
-export const MENU_BUTTON_SIZE = 46
-export const BUTTON_MARGIN = 28
-
-/**
- * The same mark, sized for a THUMB.
- *
- * 46 px is a comfortable mouse target and a poor finger one — the guideline
- * everybody quotes is 44 and that is the FLOOR, for a control you can afford to
- * miss. This one you cannot: it is the only way into the menu on a phone, and a
- * miss reads as a dead button rather than as a near miss, because nothing else
- * happens when you tap the corner of the sky.
- *
- * The margin comes IN as the button grows, and that is the other half of the
- * report ("the icon seems too low"): a fixed 28 px inset is a twelfth of a
- * laptop's height and a fourteenth of a landscape phone's, so the same number
- * reads as further down the screen on the smaller one. Tighter into the corner
- * is what "in the corner" means at this size.
- *
- * Kept as a pair of constants rather than a scale factor because the two are
- * measured against different things — a fingertip and a frame edge — and tying
- * them together would mean tuning one by moving the other.
- */
-export const MENU_BUTTON_SIZE_TOUCH = 56
-export const BUTTON_MARGIN_TOUCH = 12
-
-/**
- * Which pair applies. Takes the answer rather than asking `isHandheld()`
- * itself: this file is pure arithmetic so the layout suite can run it in node,
- * and a `matchMedia` call in here would be the one thing it could not.
- */
-export function menuButtonBox(touch: boolean): { size: number; margin: number } {
-  return touch
-    ? { size: MENU_BUTTON_SIZE_TOUCH, margin: BUTTON_MARGIN_TOUCH }
-    : { size: MENU_BUTTON_SIZE, margin: BUTTON_MARGIN }
-}
+export { BUTTON_MARGIN, BUTTON_MARGIN_TOUCH, MENU_BUTTON_SIZE, MENU_BUTTON_SIZE_TOUCH, menuButtonBox } from './scale.view'
 
 /**
  * The combat pad — a console face diamond, AIM, a lamp, and FIRE in the

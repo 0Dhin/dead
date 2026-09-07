@@ -25,7 +25,7 @@
 import * as THREE from 'three'
 import type { Node, UniformNode } from 'three/webgpu'
 import { mix, pass, screenUV, uniform, vec4 } from 'three/tsl'
-import { Panel, type Anchor, type PanelOpts } from './panel'
+import { Panel, type Anchor, type PanelOpts, type SafeInsets } from './panel'
 
 /**
  * Distance from the fixed camera, and the lens.
@@ -69,11 +69,14 @@ const FOV = 50
 /** How far the world is dimmed behind an open menu, as a multiplier.
  *
  *  The menu dims the world DELIBERATELY rather than inheriting the vignette,
- *  which is the difference between a designed backdrop and a side effect. 0.35
- *  is dark enough that white type sits clear of a headlight cone behind it and
- *  light enough that the world is still legibly there — you are not paused,
- *  and the picture should keep saying so. */
-const MENU_DIM = 0.35
+ *  which is the difference between a designed backdrop and a side effect.
+ *  0.42 (from 0.35): the menu's glass now carries a body of its own (ADR
+ *  0122), so the world under the panel lands near where it did, and the
+ *  character well — where the glass lifts — shows the body a step brighter
+ *  than it used to. Dark enough that white type sits clear of a headlight
+ *  cone; light enough that the world is still legibly there — you are not
+ *  paused, and the picture should keep saying so. */
+const MENU_DIM = 0.42
 
 /** Scan drift, in lines per second. Slow enough to read as a process rather
  *  than as movement. */
@@ -90,13 +93,7 @@ const asVec3 = (n: unknown): Vec3Tsl => n as Vec3Tsl
 const ANCHOR_X: Record<string, number> = { left: 0, center: 0.5, right: 1 }
 const ANCHOR_Y: Record<string, number> = { top: 0, center: 0.5, bottom: 1 }
 
-/** CSS px each frame edge is unsafe by — see {@link UiSurface.resize}. */
-export interface SafeInsets {
-  readonly left: number
-  readonly top: number
-  readonly right: number
-  readonly bottom: number
-}
+export type { SafeInsets }
 
 function anchorFractions(a: Anchor): { fx: number; fy: number } {
   if (a === 'center') return { fx: 0.5, fy: 0.5 }
@@ -155,6 +152,12 @@ export class UiSurface {
     this.scene.add(this.root)
   }
 
+  /** The viewer asked for less motion. Read by anything that would otherwise
+   *  animate a panel's arrival (the scan drift already honours it here). */
+  get prefersReducedMotion(): boolean {
+    return this.reducedMotion
+  }
+
   /** Add a panel. It is placed immediately, so a panel created after the first
    *  resize is correct on the frame it appears rather than one later. */
   panel(opts: PanelOpts): Panel {
@@ -205,7 +208,7 @@ export class UiSurface {
     // A responsive panel re-derives its geometry from the frame before
     // anything is measured against it.
     if (p.opts.responsive) {
-      const r = p.opts.responsive(this.frameW, this.frameH)
+      const r = p.opts.responsive(this.frameW, this.frameH, this.insets)
       if (r.w !== undefined) p.cssW = Math.max(1, Math.round(r.w))
       if (r.h !== undefined) p.cssH = Math.max(1, Math.round(r.h))
       if (r.scale !== undefined) p.scale = Math.max(0.05, r.scale)
@@ -288,7 +291,10 @@ export class UiSurface {
     // live, it read as the screen being flooded rather than rimmed, which is
     // the difference between a warning and a punishment.
     world = asVec3(mix(world, asVec3(this.tintColor), d.smoothstep(0.68, 1.3).mul(this.tint)))
-    return asVec4(vec4(mix(world, asVec3(ui.rgb), ui.a.mul(this.alpha)), src.a))
+    // `alpha` is already in every panel's coverage (`panelMaterial`); applying
+    // it here too ran every fade at alpha² — the title's leave and the HUD's
+    // arrival were steeper than the curves they claimed (ADR 0122's review).
+    return asVec4(vec4(mix(world, asVec3(ui.rgb), ui.a), src.a))
   }
 
   /**

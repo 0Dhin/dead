@@ -15,7 +15,15 @@
 import * as THREE from 'three'
 import type { UniformNode } from 'three/webgpu'
 import { uniform } from 'three/tsl'
-import { configurePanelTexture, panelMaterial } from './material'
+import { GLASS_LIGHT, configurePanelTexture, panelMaterial, type GlassSpec } from './material'
+
+/** CSS px each frame edge is unsafe by — see `UiSurface.resize`. */
+export interface SafeInsets {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+}
 
 export type Anchor =
   | 'top-left'
@@ -76,7 +84,14 @@ export interface PanelOpts {
    * being a fraction of somebody's screen — which is the difference between a
    * UI that looks designed on a laptop and lost on a 4K display.
    */
-  readonly responsive?: (frameW: number, frameH: number) => PanelLayout
+  readonly responsive?: (frameW: number, frameH: number, insets: SafeInsets) => PanelLayout
+  /**
+   * The glass this panel is drawn on (ADR 0122) — a tinted body that thickens
+   * toward the rim, a highlight keyed to the surface normal, a sweep on
+   * reveal. Omit for marks alone, which is right for anything that must be
+   * geometrically true (a reticle) or is not a surface at all (a stick).
+   */
+  readonly glass?: GlassSpec
 }
 
 /** What {@link PanelOpts.responsive} may re-derive. Omitted fields keep the
@@ -139,6 +154,18 @@ const CHROMA_PX = 0.35
 const SCAN_PITCH = 7
 
 
+/**
+ * Where the materialise starts, as a scale about the panel's centre. Three
+ * percent: enough that the panel visibly ARRIVES from a little further away,
+ * too little to read as a zoom. Depth parallax as a permanent look was tried
+ * and rejected (ADR 0017); a transient on reveal is a different thing — it
+ * sells the surface having depth on the one frame that question is asked.
+ */
+const REVEAL_SCALE_FROM = 0.97
+
+/** Scratch for the centre normal in `place`. */
+const FACING = new THREE.Vector3()
+
 // Denser than a parabola needs. The profile is now cubic, so nearly all of
 // its bend happens in the outer third — a coarse grid would facet exactly
 // where the curve is most visible.
@@ -160,6 +187,10 @@ export class Panel {
   private geom: THREE.BufferGeometry
   private readonly chroma: UniformNode<'float', number> = uniform(0)
   private readonly scanScale: UniformNode<'float', number> = uniform(1)
+  private readonly sizePx: UniformNode<'vec2', THREE.Vector2> = uniform(new THREE.Vector2(1, 1))
+  private readonly revealU: UniformNode<'float', number> = uniform(1)
+  private readonly clearU: UniformNode<'vec4', THREE.Vector4> = uniform(new THREE.Vector4(0, 0, 0, 0))
+  private readonly litBase: UniformNode<'float', number> = uniform(GLASS_LIGHT.z)
   private dpr = 1
   /** `rev` of the state at the last paint. Anything else means a repaint is
    *  due — which is what makes a still frame cost nothing. */
@@ -184,9 +215,14 @@ export class Panel {
         map: this.texture,
         chroma: this.chroma,
         scanScale: this.scanScale,
+        sizePx: this.sizePx,
         alpha,
+        reveal: this.revealU,
+        clear: this.clearU,
+        litBase: this.litBase,
         scanPhase,
         bowed: (opts.bow ?? 0) > 0,
+        glass: opts.glass ?? null,
       }),
     )
     // A UI panel is always in front of the camera by construction, and its
@@ -203,6 +239,41 @@ export class Panel {
    *  costs nothing while closed. */
   set visible(v: boolean) {
     this.mesh.visible = v
+  }
+
+  /**
+   * How far the panel has MATERIALISED, 0..1 (ADR 0122).
+   *
+   * Two things ride it and neither rebuilds anything: the coverage (a
+   * uniform) and a small scale about the panel's own centre (the mesh's
+   * scale — the geometry is untouched, so the layout the raycast sees is the
+   * same one the painter drew). The glass's reveal sweep reads the same
+   * number. A panel that is simply there sits at 1.
+   */
+  setReveal(r: number): void {
+    const k = Math.max(0, Math.min(1, r))
+    this.revealU.value = k
+    const sc = REVEAL_SCALE_FROM + (1 - REVEAL_SCALE_FROM) * k
+    this.mesh.scale.setScalar(sc)
+  }
+
+  /**
+   * Leave a region of the GLASS clear, in the panel's own CSS px, or none.
+   * The marks still draw there; only the body lifts — this is how a menu keeps
+   * a window onto the world (the character well) on a panel that otherwise
+   * has a body.
+   */
+  setClear(r: { x: number; y: number; w: number; h: number } | null): void {
+    if (!r || r.w <= 0 || r.h <= 0) {
+      this.clearU.value.set(0, 0, 0, 0)
+      return
+    }
+    const w = Math.max(1, this.cssW)
+    const h = Math.max(1, this.cssH)
+    // Texture V runs bottom-up while the layout runs top-down, so the rect's
+    // vertical span flips — the material reads `uv()` and the canvas paints
+    // with `y` down, and getting this backwards puts the hole at the wrong end.
+    this.clearU.value.set(r.x / w, 1 - (r.y + r.h) / h, (r.x + r.w) / w, 1 - r.y / h)
   }
 
   /** How far toward the viewer the surface stands at `(u, v)`, both −1..1.
@@ -273,6 +344,9 @@ export class Panel {
       THREE.MathUtils.degToRad(this.opts.yaw ?? 0),
       0,
     )
+    // The glass's lit term is measured from THIS panel's own facing, or a
+    // toed-in readout reads as a constant lean rather than as a bend.
+    this.litBase.value = FACING.set(0, 0, 1).applyEuler(this.mesh.rotation).dot(GLASS_LIGHT)
 
     // The backing canvas carries the magnification too, so a scaled-up panel
     // is drawn at more device pixels rather than being stretched.
@@ -280,6 +354,7 @@ export class Panel {
     // and scanlines stretch with it.
     this.chroma.value = CHROMA_PX / Math.max(1, this.cssW)
     this.scanScale.value = this.cssH / SCAN_PITCH
+    this.sizePx.value.set(Math.max(1, this.cssW), Math.max(1, this.cssH))
 
     this.dpr = Math.max(1, Math.min(3, dpr)) * this.scale
     const pw = Math.round(this.cssW * this.dpr)

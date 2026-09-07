@@ -26,6 +26,7 @@
  */
 
 import { PIXEL_RATIO_CAP } from '@schizo/client'
+import type { SafeInsets } from '@schizo/ui'
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v))
 
@@ -69,44 +70,102 @@ const MIN_SCALE = 1
  *  cartoon one. */
 const MAX_SCALE = 2.4
 
-/**
- * Fraction of the viewport the menu fills.
- *
- * An INSET panel, not a full-bleed one. Taking it to 0.96 was tried and
- * reverted: the menu stops reading as a surface standing in the world and
- * starts reading as a page, and the curve — which is the whole reason the
- * thing is geometry rather than DOM — has no margin left to curve into. The
- * band of world visible past every edge is doing real work.
- *
- * The margin it costs is the margin the design wants.
- */
-export const MENU_FILL = 0.88
-
-/**
- * Design width is capped even when the screen is wider.
- *
- * A settings row stretched across an ultrawide puts the label at one end and
- * its value at the other with a metre of nothing between — the row stops being
- * readable as a pair. The menu centres in the leftover space instead, which is
- * what the extra width is actually good for.
- */
-const MAX_DESIGN_W = 1600
-
 /** The scale every surface shares. One policy, so the HUD and the menu can
  *  never disagree about how big this screen is. */
 export function uiScale(frameH: number): number {
   return clamp(frameH / REF_H, MIN_SCALE, MAX_SCALE)
 }
 
-/** The menu's design space and magnification for a viewport. */
-export function menuResponsive(frameW: number, frameH: number): { w: number; h: number; scale: number } {
+/**
+ * The brand mark in the frame's corner: its size, and its own inset.
+ *
+ * Here, in the sizing policy, because THREE things read it and two of them
+ * must agree to the pixel: the HUD places the corner button with it, the menu
+ * sizes its frame with it — the panel's edge is the button's margin, so the
+ * mark is the header's leading square rather than a thing floating over the
+ * page (ADR 0122) — and the header lays its band at the mark's height.
+ * `layout/hud.view.ts` re-exports it for the readouts' own arithmetic.
+ *
+ * Its margin is smaller than `HUD_MARGIN`: the readouts sit further in because
+ * they are tilted and a tilt magnifies a panel outward past its own footprint,
+ * while a corner affordance simply wants to read as being IN the corner.
+ */
+export const MENU_BUTTON_SIZE = 46
+export const BUTTON_MARGIN = 28
+
+/**
+ * The same mark, sized for a THUMB.
+ *
+ * 46 px is a comfortable mouse target and a poor finger one — the guideline
+ * everybody quotes is 44 and that is the FLOOR, for a control you can afford to
+ * miss. This one you cannot: it is the only way into the menu on a phone, and a
+ * miss reads as a dead button rather than as a near miss, because nothing else
+ * happens when you tap the corner of the sky.
+ *
+ * The margin comes IN as the button grows, and that is the other half of the
+ * report ("the icon seems too low"): a fixed 28 px inset is a twelfth of a
+ * laptop's height and a fourteenth of a landscape phone's, so the same number
+ * reads as further down the screen on the smaller one. Tighter into the corner
+ * is what "in the corner" means at this size.
+ *
+ * Kept as a pair of constants rather than a scale factor because the two are
+ * measured against different things — a fingertip and a frame edge — and tying
+ * them together would mean tuning one by moving the other.
+ */
+export const MENU_BUTTON_SIZE_TOUCH = 56
+export const BUTTON_MARGIN_TOUCH = 12
+
+/**
+ * Which pair applies. Takes the answer rather than asking `isHandheld()`
+ * itself: this file is pure arithmetic so the layout suite can run it in node,
+ * and a `matchMedia` call in here would be the one thing it could not.
+ */
+export function menuButtonBox(touch: boolean): { size: number; margin: number } {
+  return touch
+    ? { size: MENU_BUTTON_SIZE_TOUCH, margin: BUTTON_MARGIN_TOUCH }
+    : { size: MENU_BUTTON_SIZE, margin: BUTTON_MARGIN }
+}
+
+/**
+ * The menu's design space and magnification for a viewport (ADR 0122).
+ *
+ * THE PANEL TAKES THE FRAME, less the corner mark's own margin on every side.
+ * It used to fill a fraction (0.88) and sit centred, and the band of world
+ * past every edge was doing real work: with no material of its own, an inset
+ * was the only thing that made the glass read as a surface rather than a
+ * page, and the curve needed margin to curve into. The glass has a body and a
+ * rim now, which is what carries that reading — so the margin can be the
+ * mark's, the mark can be the header's leading square, and the pages get the
+ * width back.
+ *
+ * Measured inside the SAFE area (a notch, a home indicator), so the header
+ * cannot slip under a cut-out on a phone; a centred panel on the surface is
+ * centred in the safe area, which is what makes "safe minus two margins" land
+ * its top-left corner exactly on the button's.
+ *
+ * No cap on the design width any more. The rows are bounded on their own
+ * (`MAX_ROW_W`), which is the thing a cap was protecting; the glass itself
+ * spanning an ultrawide is a bezel, not a stretched row.
+ */
+export function menuFrame(
+  frameW: number,
+  frameH: number,
+  insets: SafeInsets,
+  touch: boolean,
+): { w: number; h: number; scale: number } {
   const scale = uiScale(frameH)
+  const m = menuButtonBox(touch).margin * scale
+  const safeW = Math.max(1, frameW - insets.left - insets.right)
+  const safeH = Math.max(1, frameH - insets.top - insets.bottom)
   return {
-    w: Math.min(MAX_DESIGN_W, (frameW * MENU_FILL) / scale),
-    h: (frameH * MENU_FILL) / scale,
+    w: Math.max(1, (safeW - 2 * m) / scale),
+    h: Math.max(1, (safeH - 2 * m) / scale),
     scale,
   }
 }
+
+/** No notch, no home indicator — a desk. */
+export const NO_INSETS: SafeInsets = { left: 0, top: 0, right: 0, bottom: 0 }
 
 /**
  * **The HUD barely scales, and the menu fills the screen. That difference is

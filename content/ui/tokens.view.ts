@@ -20,6 +20,8 @@
  * distinguished by colour, so there is nothing to fail.
  */
 
+import type { GlassSpec } from '@schizo/ui'
+
 // --- Ink. Three tiers, and they are SOLID TINTS rather than alpha ---------
 //
 // This is the most transferable lesson from the ancestor's console. Alpha
@@ -59,6 +61,42 @@ export const RAIL = '#101820'
 /** Threat, and threat only — the damage vignette and the hit tick. Never
  *  chrome, never a selection, never an accent. See the header. */
 export const THREAT = '#ff4a3a'
+
+// --- Glass. The surface the marks sit on (ADR 0122) ------------------------
+//
+// For its first months this interface was marks on an INVISIBLE surface — no
+// body, no rim — and every attempt to make its curve read harder failed the
+// same way, because the only cue the glass had for being curved was the
+// distortion of its own type (ADR 0017's addenda). The material is the cue
+// that was missing: a body of the night at low coverage that thickens toward
+// the rim, and a highlight in the ink colour where the surface turns toward
+// the light. Both are the two colours this file already has — the glass adds
+// no hue, and `ui-tokens.test.ts` holds it to GROUND and INK exactly.
+//
+// Coverages are deliberately low. The point of a body is that the panel has
+// an EXTENT — a margin becomes a bezel — not that the world goes away behind
+// it; the world showing through is what a display strapped to a person does.
+
+/** The menu and the title's list: read standing still, so the fullest body. */
+export const GLASS: GlassSpec = {
+  tint: 0x080c11,
+  body: 0.22,
+  edge: 0.26,
+  rim: 0xf2f6f8,
+  rimStrength: 0.4,
+  sweep: 0.55,
+}
+/** The combat readouts and the corner mark: caught at the edge of vision, so
+ *  the same glass at roughly half strength — enough that a label survives a
+ *  bright sky behind it, no sweep (they are always there). */
+export const GLASS_HUD: GlassSpec = {
+  tint: 0x080c11,
+  body: 0.12,
+  edge: 0.16,
+  rim: 0xf2f6f8,
+  rimStrength: 0.26,
+  sweep: 0,
+}
 
 /**
  * The reticle's under-stroke — GROUND at partial coverage, drawn one pixel
