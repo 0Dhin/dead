@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { deriveBodyDims, type EntityInst, type SimWorld } from '@schizo/engine'
+import { DEFAULT_MORPH, deriveBodyDims, type BodyMorph, type EntityInst, type SimWorld } from '@schizo/engine'
 import { attribute, int, ivec2, mat4, normalGeometry, positionGeometry, textureLoad, vec4 } from 'three/tsl'
 import type { Views } from '../def'
 import {
@@ -310,7 +310,14 @@ export class AvatarCrowd {
    *  the same `replacedEntities` seam the hero tier uses. */
   readonly dressed = new Set<number>()
 
-  private async build(defName: string, world: SimWorld, morphEntId: number): Promise<void> {
+  /**
+   * `morph` is what the reference binds AT; other bodies scale off it by
+   * capsule-height ratio (exact for uniform morphs — the variants' size
+   * identity — approximate for per-region ones, which do not move hips). It is
+   * a live body's morph on the lazy path, and `DEFAULT_MORPH` when `prewarm`
+   * builds a def with nobody wearing it yet.
+   */
+  private async build(defName: string, morph: BodyMorph): Promise<void> {
     const view = this.views[defName]
     const skin = view?.avatar
     const rigDef = view?.rig
@@ -322,16 +329,8 @@ export class AvatarCrowd {
       console.error(`crowd avatar failed to load (${skin.src}) — prims for this def:`, err)
       return // `building` stays set: a failed URL fails identically every frame
     }
-    const ent = world.entities.get(morphEntId)
-    if (!ent) {
-      this.building.delete(defName)
-      return
-    }
-    // The reference is bound at THIS body's morph; other bodies scale off it
-    // by capsule-height ratio (exact for uniform morphs — the variants' size
-    // identity — approximate for per-region ones, which do not move hips).
-    const core = bindCore(ref, rigDef, skin, ent.morph, new Set())
-    const refDims = deriveBodyDims(ent.morph)
+    const core = bindCore(ref, rigDef, skin, morph, new Set())
+    const refDims = deriveBodyDims(morph)
 
     // The raw skeleton: the skinned meshes' bones, palette order = skeleton
     // order. `combineSkeletons` ran at parse, so this is usually ONE mesh.
@@ -581,14 +580,48 @@ export class AvatarCrowd {
 
     // Lazily build a group the first time an eligible body appears — not
     // while the setting says prims, so 'Prims' from boot never parses a VRM.
+    // `prewarm` below is what keeps this off the gameplay path: by the time a
+    // wave brings a def nobody has seen, its group is already built.
     if (on)
       for (const ent of world.entities.values()) {
         const view = this.views[ent.defName]
         if (!view?.avatar || !view.rig) continue
         if (this.groups.has(ent.defName) || this.building.has(ent.defName)) continue
         this.building.add(ent.defName)
-        void this.build(ent.defName, world, ent.id)
+        void this.build(ent.defName, ent.morph)
       }
+  }
+
+  /**
+   * Build a group for EVERY def that can wear one, before play (ADR 0124).
+   *
+   * The lazy path above builds on the frame a def's first body is drawn, and
+   * that build is a VRM bind, a skeleton walk, a palette texture and a
+   * skinned pipeline — tens of milliseconds, landing exactly when a wave
+   * brings the first tank or the first tiny zombie into view. Doing them all
+   * during the loading beat costs the same work at a moment nobody is
+   * playing.
+   *
+   * Gated on the same setting as the lazy path: 'Prims' from boot must never
+   * parse a VRM, which is what that setting is FOR on a weak machine.
+   */
+  async prewarm(world: SimWorld): Promise<void> {
+    if (!avatarsEnabled()) return
+    // A live body's morph where the world has one, so a def already on the
+    // map binds exactly the reference the lazy path would have bound.
+    const morphs = new Map<string, BodyMorph>()
+    for (const ent of world.entities.values()) {
+      if (!morphs.has(ent.defName)) morphs.set(ent.defName, ent.morph)
+    }
+    const jobs: Promise<void>[] = []
+    for (const defName of Object.keys(this.views)) {
+      const view = this.views[defName]
+      if (!view?.avatar || !view.rig) continue
+      if (this.groups.has(defName) || this.building.has(defName)) continue
+      this.building.add(defName)
+      jobs.push(this.build(defName, morphs.get(defName) ?? DEFAULT_MORPH))
+    }
+    await Promise.all(jobs)
   }
 
   /** Per-body fit off the reference — uniform-morph exact ratios. ONE

@@ -12,7 +12,9 @@ would act on. A status file you have to date-check is not a status file. Cut
 it again the moment it starts reading like a changelog.)*
 
 ---
-**2026-09-08, branch `dhin`** — **the fog has a top, not a lid**
+**2026-09-08, branch `dhin`** — **a pipeline is compiled before anyone is
+playing** ([ADR 0124](docs/decisions/0124-a-pipeline-is-compiled-before-anyone-is-playing.md))
+and **the fog has a top, not a lid**
 ([ADR 0123](docs/decisions/0123-the-fog-has-a-top-not-a-lid.md)), on top of
 the menu taking the frame ([ADR 0122](docs/decisions/0122-the-glass-gets-a-material-and-the-menu-takes-the-frame.md)
 and its addendum), the water's second pass and the rocks ([ADR 0121](docs/decisions/0121-the-water-mirrors-the-sky-and-the-shore-is-a-gradient.md),
@@ -23,6 +25,29 @@ and the device tiers ([0116](docs/decisions/0116-a-device-picks-its-own-tier-and
 All three gates green; the fog pass and the UI pass moved no stamp and no
 golden (view code); the water/rock work before them moved the stamp four
 times and re-baselined the probe twice.
+
+## The hitches, named and mostly removed
+
+**The report was "random frame drops that come back", plus a reliable one
+crossing the water surface.** Nothing in the tree could see either — every
+timing the panel shows is smoothed, so the frame that stalled was never in
+evidence. There are now two things:
+`packages/client/src/hitch.ts`, which keeps the frame that stalled with the
+counters that name it (`?hitch`, `__schizo.hitches.all()`, and `p99` +
+a hitch count on the panel), and `render/warm.ts`, which compiles every
+pipeline the scene can need during the loading beat instead of one first-draw
+at a time during play. **[ADR 0124](docs/decisions/0124-a-pipeline-is-compiled-before-anyone-is-playing.md)
+is the record**, with the measured table and the traps.
+
+The headline: **the camera crossing the water creates no pipelines at all**,
+and a def nobody has met yet (`zombie-super`) has its avatar group built
+before a wave brings one. What is left is one-time and named — a first
+approach to water still compiles ~11 for the planar reflection.
+
+**Owed: milliseconds.** Every interval the log recorded here came from a
+forced frame (the harness cannot hold a game tab visible), so nothing in this
+work rests on a frame TIME — only on pipeline counts, which are exact under
+those conditions. The five-minute reading is PLAN §2.10's first item.
 
 ## The fog, reshaped
 

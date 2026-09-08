@@ -413,6 +413,10 @@ if (title) {
       // the beat was always claiming to cover.
       await warmSkins()
       app?.seed((s) => seedPopulation(s, picked, horde))
+      // …AND THE PIPELINES, before the title lets go (ADR 0124): the beat is
+      // the one moment a compile is free, and the seeded world is what it has
+      // to compile.
+      await app?.warm()
       console.log(`[schizo] play: ${picked}${horde !== undefined ? ` · horde ${horde}` : ''}`)
     },
     onEnter: () => {
@@ -586,6 +590,17 @@ void createSchizoApp({
 })
   .then((a) => {
     app = a
+    // THE PIPELINES UNDER THE COVER (ADR 0124), on the path that has no
+    // title: a world param (`?play`, `?mode=`…) bootstraps the population at
+    // tick 0, so the world is already there and the cover is the beat. The
+    // title path warms in `onPlay` instead, after ITS population is seeded.
+    //
+    // ALONGSIDE the reveal, never in front of it. `settleThenReveal` owns the
+    // only escape hatch the boot cover has (`SETTLE_MAX_MS`), and putting the
+    // warm ahead of it would put that cap behind everything the warm waits
+    // on — frames a background tab never delivers among them. The two race,
+    // and the cover comes off on whichever finishes first.
     settleThenReveal(a)
+    if (!title) void a.warm()
   })
   .catch(bootFailed)

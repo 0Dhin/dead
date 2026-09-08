@@ -46,6 +46,23 @@ export interface View {
    *  a world that needs different MSAA has to build a fresh `pass()` and
    *  should `dispose()` this one, or its render target leaks. */
   scenePass: ScenePass
+  /**
+   * Compile everything the scene can draw, through the pass above (ADR 0124).
+   *
+   * On the `View` because the one caller that is not the site is content's own
+   * tier switch: a preset change builds a new `pass()`, and the target's format
+   * and sample count are IN the pipeline cache key — so a preset that moves
+   * MSAA or the MRT invalidates the pipelines behind it, and the frames after
+   * a menu click recompile them one first-draw at a time. Set by the app;
+   * optional so a bare `makeView` (a test, the studio) still satisfies the
+   * type.
+   *
+   * `settle` waits a few frames for a freshly seeded world's systems to bind,
+   * which is what the SITE needs after seeding and what a tier switch must
+   * NOT do: its world is already there, and three frames of waiting is three
+   * frames of the new pass compiling itself one first draw at a time.
+   */
+  warm?: (settle?: boolean) => Promise<void>
 }
 
 // Bloom is mist-glow on HDR emitters ONLY (muzzle flash, tracers — anything

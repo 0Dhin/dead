@@ -10,6 +10,8 @@ import {
   type SchizoAppOptions,
 } from './api'
 import { guardFrame } from './frame-guard'
+import { HitchLog, describeHitch, readHeapMB, readPipelineCounts, type HitchCounts, type HitchState } from './hitch'
+import { warmScene } from './render/warm'
 
 /** A site with no `hudExtra` selector. Frozen and shared — it is read every
  *  frame and never written, so one object is the whole allocation. */
@@ -901,10 +903,29 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       auth.seed(fn)
       return true
     },
+    // ADR 0124. Declared below with the frame loop it drives; the handle only
+    // forwards, so the TDZ closes long before a site can call it.
+    warm: () => warmNow(),
     // Derived render state, read-only (ADR 0119) — the site's gate on
     // uncovering a screen before the body on it has its skin.
     wearing: (id) => avatars.isBound(id),
   }
+  /** THE FRAME THAT STALLED (`hitch.ts` for why) — always sampled; `?hitch`
+   *  adds a console line per event, and `__schizo.hitches.all()` is the
+   *  evidence a bug report can carry. */
+  const hitches = new HitchLog()
+  const hitchLog = urlParams.has('hitch')
+  /** Written in place per frame — the frame path allocates nothing. */
+  const hitchCounts: HitchCounts = {
+    pipelines: 0,
+    programs: 0,
+    geometries: 0,
+    textures: 0,
+    entities: 0,
+    bodies: 0,
+  }
+  const hitchState: HitchState = { ticks: 1, shed: 0, dynamicScale: 1, heapMB: -1 }
+
   // Dev console handle — introspect the live sim (window.__schizo.world etc.);
   // `online` exposes net diagnostics + a manual resync() trigger. `renderer`/
   // `camera` are the render objects (not on the typed handle); `cameraRig` is
@@ -976,6 +997,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // sprinting past a wall thirty times. `__schizo.speedLines.probe(ink, at,
     // right, up)` holds one of each taper still.
     speedLines,
+    // The frame log (`hitch.ts`): `__schizo.hitches.all()` is every stall this
+    // session with the counter deltas that name it, and `p99()` is the number
+    // "smooth" is defined on.
+    hitches,
   }
 
   // --- Frame loop. Local mode steps here; online mode steps in the session.
@@ -1023,6 +1048,104 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
    *  frame at the station (see `ProbeHost`). */
   let probePose: { pos: [number, number, number]; yaw: number; pitch: number } | null = null
   const probeWaiters: (() => void)[] = []
+  /**
+   * THE WARM (ADR 0124, `render/warm.ts`) — everything compiled before anyone
+   * is playing, and the two pieces of frame-loop state that takes.
+   *
+   * `WARM_SETTLE_FRAMES` is a settle: seeding queues ops that drain on a TICK, and
+   * every per-entity system (emitters, lamp beams, prim pools, crowd rows)
+   * binds on the first frame its entity is drawn. Compiling before that would
+   * compile a world that has not arrived yet. Three frames is two ticks at
+   * 60 Hz plus one to draw the result.
+   *
+   * `warming` suppresses the frame while the compile holds the scene pass's
+   * render target: a frame drawn then would render the game into the pass's
+   * own target and present nothing.
+   */
+  const WARM_SETTLE_FRAMES = 3
+  /**
+   * The whole warm's ceiling, ms. NOT a performance number — a deadlock guard.
+   *
+   * Everything the warm waits on can fail to arrive rather than fail: rAF
+   * stops in a background tab, a VRM fetch can stall without rejecting, and
+   * `compileAsync` ends in a queue of GPU pipeline promises that an adapter
+   * lost mid-compile never settles. Any of those would leave `warming` true
+   * forever — no sim, no input, no draw, the last frame frozen on screen and
+   * nothing in the console. That is the exact failure `frame-guard.ts` exists
+   * to abolish, and it cannot catch this one because nothing throws.
+   *
+   * So the warm is bounded and gives up loudly. What is lost by giving up is
+   * what the game did before it existed: pipelines compile on first draw.
+   */
+  const WARM_TIMEOUT_MS = 20_000
+  const frameWaiters: (() => void)[] = []
+  let warming = false
+  const nextFrame = (): Promise<void> => new Promise<void>((r) => frameWaiters.push(r))
+  const runWarm = async (settle: boolean): Promise<void> => {
+    // The hitch log's baseline is void from here: the compile's own frames are
+    // long, and on a tier change the median before it described a different
+    // machine. Reset at the START, so the frames the warm holds are not the
+    // ones it is judged by.
+    hitches.reset()
+    try {
+      // The SETTLE, for the caller that has just seeded: ops drain on a TICK,
+      // and every per-entity system (emitters, lamp beams, prim pools, crowd
+      // rows) binds on the first frame its entity is drawn, so compiling
+      // sooner would compile a world that has not arrived. Three frames is two
+      // ticks at 60 Hz plus one to draw the result. The TIER caller skips it —
+      // its world is already there, and three frames of waiting is three
+      // frames of the new pass compiling itself one first draw at a time,
+      // which is the stall it called this to avoid.
+      if (settle) for (let i = 0; i < WARM_SETTLE_FRAMES; i++) await nextFrame()
+      // Every avatar group, not only the defs already on the map — a wave that
+      // brings the first tank must not pay for its VRM bind mid-fight. Inside
+      // the try: a malformed VRM rejects the bind, and an unhandled rejection
+      // here would poison the chain below for the rest of the session.
+      if (crowd) await crowd.prewarm(world)
+      warming = true
+      const r = await warmScene(view)
+      console.log(`[schizo] warm: ${r.pipelines} pipelines over ${r.objects} objects in ${r.ms.toFixed(0)} ms`)
+    } catch (err) {
+      // A failed warm is a slower first minute, not a broken session.
+      console.warn('[schizo] warm failed — pipelines will compile on first draw:', err)
+    } finally {
+      warming = false
+    }
+  }
+  /**
+   * SERIALIZED, and never rejecting. Two callers can queue — the site between
+   * seeding and handing over control, and content's tier switch, which a
+   * player can trigger twice in a second — and a warm that ran while another
+   * was mid-compile would render the game into the pass's own target.
+   *
+   * `.then(runWarm)` alone would be a trap: a rejection anywhere in the chain
+   * propagates and every later `then` is SKIPPED, so one bad avatar would
+   * silently disable every warm for the rest of the session. `runWarm` catches
+   * its own faults and the race below cannot reject, so the chain cannot enter
+   * that state — and the `catch` is kept anyway, because the cost of being
+   * wrong about that is a feature that quietly stops working.
+   */
+  let warmChain: Promise<void> = Promise.resolve()
+  const warmNow = (settle = true): Promise<void> => {
+    warmChain = warmChain
+      .then(() =>
+        Promise.race([
+          runWarm(settle),
+          new Promise<void>((r) =>
+            setTimeout(() => {
+              if (warming) console.warn('[schizo] warm timed out — releasing the frame')
+              warming = false
+              r()
+            }, WARM_TIMEOUT_MS),
+          ),
+        ]),
+      )
+      .catch((err) => {
+        console.warn('[schizo] warm chain fault:', err)
+      })
+    return warmChain
+  }
+  view.warm = warmNow
   let hudTimer = 0
   let lastHelp = ''
   let lastStats: import('./ui/hud').HudStats | null = null
@@ -1064,6 +1187,39 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // half of the frame, and the cap exists to stop paying for them.
     frameCap.setCap(frameCapHz())
     if (!frameCap.admit(now)) return
+    // THE WARM HOLDS THE PICTURE (ADR 0124). `last` moves with it, so the
+    // frame that resumes owes one frame of `dt` rather than the whole compile
+    // — the sim must not catch up on time nobody was playing through.
+    if (warming) {
+      last = now
+      return
+    }
+    // THE FRAME BEFORE THIS ONE, RECORDED (`hitch.ts`) — interval and counters
+    // together, at the top, because they have to describe the SAME frame.
+    //
+    // `now - last` is the span from the previous callback to this one, which
+    // is the previous frame's whole length: its work, plus whatever it waited
+    // for. Raw, before the sim's clamp — a 400 ms stall is 250 ms of `dt` and
+    // 400 ms of hitch, and the 400 is what the player felt. The counters read
+    // here have the previous frame's work in them and this frame's not yet, so
+    // the delta against the last sample is exactly that frame's doing; `ticks`,
+    // the shed level and the scale still hold its values too. Sampling after
+    // the submit instead pairs each interval with the NEXT frame's deltas, so
+    // a compile lands on a short frame and the long one reports "no counter
+    // moved" — which is the one answer this log exists not to give.
+    const rawFrameMs = now - last
+    readPipelineCounts(view.renderer, hitchCounts)
+    hitchCounts.geometries = view.renderer.info.memory.geometries
+    hitchCounts.textures = view.renderer.info.memory.textures
+    hitchCounts.entities = world.entities.size
+    hitchCounts.bodies = world.bodies.size
+    hitchState.ticks = ticks
+    hitchState.shed = gov.level
+    hitchState.dynamicScale = view.dynamicScale ?? 1
+    hitchState.heapMB = readHeapMB()
+    const hitch = hitches.sample(now, rawFrameMs, hitchCounts, hitchState)
+    if (hitch !== null && hitchLog) console.warn(describeHitch(hitch))
+
     const dt = Math.min((now - last) / 1000, 0.25)
     last = now
     fps = fps * 0.95 + (dt > 0 ? 1 / dt : 60) * 0.05
@@ -1861,6 +2017,12 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       const waiting = probeWaiters.splice(0, probeWaiters.length)
       for (const r of waiting) r()
     }
+    // …and the warm's settle, on the same rule and for the same reason: it is
+    // waiting for the systems that bind DURING a frame to have bound.
+    if (frameWaiters.length > 0) {
+      const waiting = frameWaiters.splice(0, frameWaiters.length)
+      for (const r of waiting) r()
+    }
 
     hudTimer += dt
     if (hudTimer > 0.25) {
@@ -1903,6 +2065,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         rigMs,
         avatarMs,
         renderMs,
+        // Resolved at the panel's own 4 Hz — the log keeps them per frame and
+        // these two are a readout, not a signal anything acts on.
+        p99Ms: hitches.p99(),
+        hitches: hitches.perMinute(now),
         shed: gov.level,
         ticks,
         cam: {

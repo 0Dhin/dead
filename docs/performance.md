@@ -124,9 +124,37 @@ device work it also names:
   per-object CPU across every pass, and at horde 100 it is the largest row
   (§4, "The frame's CPU"). Until it had a row, an 18 ms frame showed 6 ms of
   CPU and the difference was read as GPU.
+- **`p99`, and `N/min hitch` beside it** — the pair SMOOTHNESS is defined on
+  ([ADR 0124](decisions/0124-a-pipeline-is-compiled-before-anyone-is-playing.md)).
+  The timings above are EMA-smoothed, which is right for "what is this frame
+  costing" and useless for "does it ever stop": a 120 ms frame is a bump in a
+  mean and then it is gone. `p99` is the 99th-percentile frame of the last
+  ~4 s, so a RUN of long frames shows there; one stall shows in the counter
+  beside it, which is frames that overran both 25 ms and 2.5× the running
+  median. The panel could not say either until these two rows existed.
 
 Below that: draw calls, entity and body counts, tick, `sim×N`, the camera and
 the net block. `pointer: UNLOCKED` is a bug detector rather than a statistic.
+
+### The instrument for a stall: the hitch log
+
+`?hitch` prints one line per hitch as it happens, and `__schizo.hitches.all()`
+holds the last 64 of them whether or not the flag is on. Each carries the
+DELTAS across the frame that stalled — pipelines and shader programs created,
+geometries, textures, entities, bodies — plus the sim's tick count, both
+governors and the JS heap. That is what turns "it drops and comes back" into a
+cause:
+
+| what the event says | what it means |
+|---|---|
+| `pipelines +N` | a material was drawn for the first time — the warm missed it ([ADR 0124](decisions/0124-a-pipeline-is-compiled-before-anyone-is-playing.md)) |
+| `geometries +N` / `textures +N` | an allocation: a pool doubling, a model parsed, a target resized |
+| `entities +N` / `bodies +N` | a spawn burst — a wave arriving |
+| `dyn 0.90×` changed | the resolution governor stepped, and the step reallocates every buffer-sized target |
+| nothing moved | GC, or work off the frame path — go to DevTools' Memory panel next |
+
+Both readouts reset on a tier change, because the frames after one are
+legitimately long and the median before it described a different machine.
 
 One solo-only knob rides the URL for feel-testing the sim's biggest CPU cost:
 `?solver=8` sets the Rapier solver iterations for that tab's world (engine

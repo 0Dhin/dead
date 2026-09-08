@@ -576,6 +576,39 @@ is what could not be done from a desk:
       Production currently serves `max-age=0, must-revalidate` on hashed
       assets, so every returning player revalidates all 20 MB.
 
+## 2.10 — Smooth as butter ([the plan](.hermes/plans/2026-09-08_smooth-frame.md), [ADR 0124](docs/decisions/0124-a-pipeline-is-compiled-before-anyone-is-playing.md))
+
+The hitch log and the warm are built, and measured by pipeline count (the ADR
+has the table). Everything below is what that left.
+
+- [ ] **The five-minute reading**, which nobody has taken: `npm run preview`,
+      `?hitch`, five minutes of play at HIGH and MEDIUM in one sitting, by
+      [docs/performance.md](docs/performance.md) §3. Exit: zero hitch events
+      after seed, `p99` within 1.5× the median, twenty water crossings with
+      none. No frame-TIME claim in ADR 0124 is measured.
+- [ ] **The warm's own cost** in ms on a live loop — it lands in the loading
+      beat by construction, but the beat's length is now partly its.
+- [ ] **The planar reflector's pipelines** — a first approach to water still
+      compiles ~11, a second render context the main pass's compile cannot
+      reach. Once a session. Wants the reflector run once during the warm.
+- [ ] **The shadow pass's depth variants**, not warmed either.
+- [ ] **The `performance.measure` track** — the four CPU buckets as a DevTools
+      Timings lane beside Chrome's own flame chart.
+- [ ] **The lamp beams into the warm**, so `BEAM_WARM_FRAMES` is belt to its
+      braces rather than the only cover.
+- [ ] **GC discipline**, checked under a horde with the allocation sampler.
+      The log carries `heapMB`, so a GC stall says so by moving nothing else.
+- [ ] **The resolution governor's step cost.** A step reallocates the AO, the
+      bloom mips and the DoF targets on its own frame; the log carries
+      `dynamicScale`, so measure before building a fix.
+- [ ] **The steady state** (the load half: batched scenery, the sim off the
+      main thread) — after the criteria above are met, as its own plan.
+
+Dropped on evidence, so nobody re-opens them: **pre-sizing the prim pools**
+(`START_CAPACITY` is 512, so a pool doubles about twice a session and copies
+only what is in use) and **a solo catch-up ceiling of 1** (it would run every
+sub-60 fps machine at 83 % speed — [ADR 0124](docs/decisions/0124-a-pipeline-is-compiled-before-anyone-is-playing.md)).
+
 ## 3 — The game
 
 - [ ] **The arc: waves drive the CLOCK.** Stage two, deliberately deferred.

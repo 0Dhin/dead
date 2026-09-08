@@ -98,6 +98,18 @@ export interface HudStats {
   /** The render submit — three's per-object CPU, measured around `view.render()`.
    *  The row that was missing when an 18 ms frame showed 6 ms of CPU. */
   renderMs: number
+  /**
+   * The 99th-percentile frame interval over the last ~4 s, ms, and how many
+   * HITCHES the log kept in the last minute (`hitch.ts`).
+   *
+   * The timings here are EMA-smoothed, which is the right shape for "what is
+   * this frame costing" and the wrong one for "does it ever stop": a single
+   * 120 ms frame arrives as a bump in a mean and is gone. These two are the
+   * pair a smooth frame is defined on — `p99` near the median means the
+   * frames are all the same length, and `hitches` 0 means none stalled.
+   */
+  p99Ms: number
+  hitches: number
   /** The load governor's shed level (render/governor.ts) — 0 full quality.
    *  On the panel because a degraded reading taken without knowing it was
    *  degraded is the exact honesty failure this panel exists to prevent. */

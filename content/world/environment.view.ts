@@ -738,6 +738,15 @@ export function environment(view: View): Environment {
       godRays,
       froxels,
     )
+    // …and compile the new graph's pipelines HERE, where a menu is open and a
+    // held frame is expected, rather than one first draw at a time over the
+    // next minute of play. The pass's colour format and sample count are in
+    // the pipeline cache key (ADR 0124), so a preset that moves MSAA or the
+    // MRT invalidates every pipeline behind it. Fire-and-forget: the frame
+    // loop suppresses itself for the compile and nothing here waits. No
+    // settle: the world is already here, and waiting would let the frames it
+    // waited for compile the new pass one first draw at a time.
+    void view.warm?.(false)
   }
 
   // Applied HERE, not left to the sidebar's mount callback: a world with

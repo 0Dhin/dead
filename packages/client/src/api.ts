@@ -546,6 +546,19 @@ export interface SchizoApp {
    */
   seed(fn: (s: SpawnSubmitter) => void): boolean
   /**
+   * Compile every pipeline the world can need, now, so no later frame has to
+   * (ADR 0124, `render/warm.ts` for why).
+   *
+   * Lets a few frames pass so the world's own systems bind, builds the avatar
+   * groups nobody has asked for yet, then compiles. DRAWING STOPS for the
+   * compile itself — the scene pass's target is bound — so this belongs to a
+   * loading beat and never to a gameplay path.
+   *
+   * Bounded: everything it waits on can fail to ARRIVE rather than fail, so it
+   * gives up after a timeout rather than holding the frame forever.
+   */
+  warm(): Promise<void>
+  /**
    * Is this entity wearing its skinned avatar RIGHT NOW, rather than the prim
    * rig underneath it?
    *

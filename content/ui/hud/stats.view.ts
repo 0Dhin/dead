@@ -130,6 +130,16 @@ export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, 
     capped ? INK_DIM : INK_FAINT,
   )
   y += GAP
+  // …and the pair that says whether it is SMOOTH, which no average can
+  // (`hitch.ts`). `p99` is the 99th-percentile frame of the last few seconds,
+  // so a run of long ones shows here; ONE stall shows in the hitch count
+  // beside it. Lit whenever there is something to see.
+  label(ctx, 'p99', body.x, y, INK_FAINT)
+  const pw = value(ctx, `${s.p99Ms.toFixed(0)} ms`, body.x + 32, y, s.p99Ms > 33 ? INK : INK_DIM)
+  if (s.hitches > 0) {
+    label(ctx, `${s.hitches}/min hitch`, body.x + 32 + pw + SPACE.s2, y, INK)
+  }
+  y += GAP
   y = divide(ctx, body, y) + TYPE.label
 
   // --- what a frame is made of. `draws` is the one to watch when adding
@@ -246,6 +256,9 @@ export function statsRev(d: DevInfo): number {
     // forever, which is exactly what a `rev` exists to prevent.
     Math.round(s.fps),
     s.gpuMs === null ? null : Math.round(s.gpuMs * 100),
+    // Rounded for the reason fps is: p99 wanders by fractions of a ms.
+    Math.round(s.p99Ms),
+    s.hitches,
     s.dynamicScale,
     s.device,
     s.buffer,
