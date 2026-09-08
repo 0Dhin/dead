@@ -143,6 +143,7 @@ export const LAYOUT: readonly Placement[] = [
   { def: 'combat-pistol', pos: [-1.6, DECK_TOP + STAGE_LIFT, 6.8], note: 'opening gun — platform deck' },
   { def: 'rifle', pos: [1.6, DECK_TOP + STAGE_LIFT, 6.8], note: 'opening gun — platform deck' },
   { def: 'axe', pos: [1.6, DECK_TOP + STAGE_LIFT, 5.2], note: 'opening weapon — platform deck' },
+  { def: 'particle-axe', pos: [0, DECK_TOP + STAGE_LIFT, 7.6], note: 'the throwing axe — deck, SOUTH of the guns and clear of the deck-measuring ray at z=6' },
   { def: 'jetpack', pos: [0, DECK_TOP + STAGE_LIFT, 4], note: 'opening gear — platform deck, north of the guns' },
 
   // --- THE SHELLS ----------------------------------------------------------

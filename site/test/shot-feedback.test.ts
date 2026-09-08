@@ -114,14 +114,29 @@ describe('the shot is declared (ADR 0066)', () => {
     // invariants below claim to hold for every shipped gun — so prove the
     // list is every shipped gun, or a fourth one escapes them in silence.
     //
-    // A wieldable is no longer necessarily a GUN (ADR 0074): a weapon that
-    // names a `swingFlag` is a melee weapon, and has no ballistics, no
-    // magazine and no falloff to check. Partitioned rather than counted loosely
-    // — the point of this pin is that nothing escapes, and widening the count
-    // would let the next gun escape too.
+    // A wieldable is no longer necessarily a GUN (ADR 0074), and since ADR
+    // 0123 it is not necessarily a MELEE weapon either — the particle axe is
+    // thrown, so it names no `swingFlag` and has no ballistics all the same.
+    // The partition is therefore `mount`: a gun is the thing that SEATS
+    // against the body (a plate in a shoulder pocket, a grip under the eye),
+    // and both axes say in as many words that they seat against nothing and
+    // the pin owns their pose. That is the structural fact that actually
+    // means "has ballistics", where the absence of a melee flag only ever
+    // meant "is not the melee axe".
+    //
+    // Both halves are pinned, because the point of this is that nothing
+    // escapes: the shooters must be exactly this list, AND the non-shooters
+    // must be exactly the weapons we know are not guns — so a fourth gun that
+    // forgot its mount is caught by the second assertion rather than silently
+    // joining the melee bucket.
     const wieldables = Object.entries(defs).filter(([, d]) => d.wieldable !== undefined)
-    const shooters = wieldables.filter(([, d]) => d.wieldable!.swingFlag === undefined)
+    const shooters = wieldables.filter(([, d]) => d.wieldable!.mount !== undefined)
+    const notGuns = wieldables.filter(([, d]) => d.wieldable!.mount === undefined).map(([n]) => n)
     expect(guns.length, 'a gun is missing from this list').toBe(shooters.length)
+    expect(notGuns.sort(), 'a weapon that is not a gun appeared, or a gun lost its mount').toEqual([
+      'axe',
+      'particle-axe',
+    ])
     for (const [name, fire, mag] of guns) {
       expect(fire.damage, `${name} damage`).toBeGreaterThan(0)
       expect(fire.range, `${name} range`).toBeGreaterThan(0)

@@ -12,6 +12,28 @@ would act on. A status file you have to date-check is not a status file. Cut
 it again the moment it starts reading like a changelog.)*
 
 ---
+**2026-09-08, branch `akuma`** — **the particle axe: the first weapon in this
+game that fights out of your hands**
+([ADR 0123](docs/decisions/0123-the-axe-that-comes-back.md)), on top of
+everything below.
+
+`content/weapons/particle-axe/` — staged on the deck beside the guns. Thrown
+on `Buttons.THROW` (the bit that already exists for exactly this and is
+deliberately not `DROP`); flies itself over a `setPhantom` body casting one ray
+a tick; cuts what it touches; then CHAINS through the crowd around it via
+`ctx.peers` — six cuts, 8 m of reach between links — and comes home, where the
+pawn's own `runAutoPickup` catches it. Its whole body is 208 baked boxes from
+Axe Arcade's `AXE_POINTS` with the haft stretched (0.75 m of handle under
+0.32 m of head); there is no mesh in it. Two emissive emitters carry the glow,
+because a rig bone cannot hold a material — stated as an accepted cost in the
+ADR, with what fixing it would take.
+
+Measured, one throw into three zombies at 6–8 m: three kills, axe back in the
+hand in 44 ticks. All three gates green; the stamp moved once
+(`41342247440a2850`); no golden moved, and none should have — nothing in this
+touches the rig.
+
+---
 **2026-09-07, branch `dhin`** — **the menu takes the frame and a phone gets its
 own shape; the glass it arrived with is already gone**
 ([ADR 0122](docs/decisions/0122-the-glass-gets-a-material-and-the-menu-takes-the-frame.md)

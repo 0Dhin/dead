@@ -15,6 +15,7 @@ import exitsign from '../content/scenery/exitsign/entity'
 import jetpack from '../content/gear/jetpack/entity'
 import mushroom from '../content/scenery/mushroom/entity'
 import office from '../content/scenery/office/entity'
+import particleAxe from '../content/weapons/particle-axe/entity'
 import pawn from '../content/pawn/entity'
 import platform from '../content/scenery/platform/entity'
 import powerup from '../content/creatures/powerup/entity'
@@ -42,6 +43,7 @@ export const defs: Record<string, EntityDef> = {
   jetpack,
   mushroom,
   office,
+  'particle-axe': particleAxe,
   pawn,
   platform,
   powerup,
