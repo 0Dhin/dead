@@ -910,6 +910,42 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // uncovering a screen before the body on it has its skin.
     wearing: (id) => avatars.isBound(id),
   }
+  /**
+   * WHAT WENT WRONG, COUNTED — the two faults that present a BLACK FRAME and
+   * then say nothing more about it.
+   *
+   * `frame-guard.ts` drops a throwing frame and reports the first of each
+   * distinct fault; a frame that throws part-way through `view.render()`
+   * leaves the swapchain cleared and not drawn, which is a black flash, and
+   * every repeat after the first is silent by design (a console with three
+   * thousand copies of one error is as unreadable as an empty one). A lost or
+   * erroring GPU device is the same story from the other side: three logs it
+   * and the picture goes black, and by the time anyone looks the line has
+   * scrolled away.
+   *
+   * So both are COUNTED and put on the panel, where a number that is not zero
+   * is the whole diagnosis. The console still gets the details.
+   */
+  let gpuFaults = 0
+  /** Assigned at the bottom, with the frame loop it wraps. The handle below
+   *  only reads it from inside a call, long after. */
+  let guard: import('./frame-guard').FrameGuard
+  {
+    const r = view.renderer as unknown as {
+      onDeviceLost?: (info: unknown) => void
+      onError?: (info: unknown) => void
+    }
+    const lost = r.onDeviceLost?.bind(view.renderer)
+    const erred = r.onError?.bind(view.renderer)
+    r.onDeviceLost = (info: unknown): void => {
+      gpuFaults++
+      lost?.(info)
+    }
+    r.onError = (info: unknown): void => {
+      gpuFaults++
+      erred?.(info)
+    }
+  }
   /** THE FRAME THAT STALLED (`hitch.ts` for why) — always sampled; `?hitch`
    *  adds a console line per event, and `__schizo.hitches.all()` is the
    *  evidence a bug report can carry. */
@@ -1001,6 +1037,9 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // session with the counter deltas that name it, and `p99()` is the number
     // "smooth" is defined on.
     hitches,
+    /** Frames dropped to a throw, and GPU device faults — the two causes of a
+     *  black flash. `seen` names the distinct frame faults. */
+    faults: () => ({ frame: guard.faults(), gpu: gpuFaults, seen: guard.seen() }),
   }
 
   // --- Frame loop. Local mode steps here; online mode steps in the session.
@@ -2069,6 +2108,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
         // these two are a readout, not a signal anything acts on.
         p99Ms: hitches.p99(),
         hitches: hitches.perMinute(now),
+        faults: guard.faults() + gpuFaults,
         shed: gov.level,
         ticks,
         cam: {
@@ -2132,7 +2172,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // A throw in ANY of the above used to skip the reschedule below and end the
   // loop for good — a frozen picture, a live tab and no sign of why
   // (`frame-guard.ts`). The guard drops the bad frame instead, and says so.
-  const guard = guardFrame(frameBody, requestAnimationFrame)
+  guard = guardFrame(frameBody, requestAnimationFrame)
   requestAnimationFrame(guard.frame)
 
   return appHandle

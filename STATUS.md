@@ -44,10 +44,20 @@ and a def nobody has met yet (`zombie-super`) has its avatar group built
 before a wave brings one. What is left is one-time and named — a first
 approach to water still compiles ~11 for the planar reflection.
 
+The panel also carries a **`faults` row** now (ADR 0124's addendum): frames
+dropped to a throw plus GPU device errors, both of which present a black frame
+and then go quiet. It draws only when the count is not zero.
+
 **Owed: milliseconds.** Every interval the log recorded here came from a
 forced frame (the harness cannot hold a game tab visible), so nothing in this
 work rests on a frame TIME — only on pipeline counts, which are exact under
 those conditions. The five-minute reading is PLAN §2.10's first item.
+
+**Also measured, 2026-09-08:** the frame's DRAW COUNT swings 3.3× with view
+direction (303 to 997 at HIGH across the five stations, 247 to 802 at MEDIUM),
+and HIGH runs six more passes than MEDIUM. That swing, not compilation, is
+what remains of "it hitches when I turn fast" — a full 360° turn now compiles
+zero pipelines. PLAN §2.10 has the levers.
 
 ## The fog, reshaped
 

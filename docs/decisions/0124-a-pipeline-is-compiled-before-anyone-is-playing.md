@@ -121,6 +121,26 @@ target, a different render context, so the materials it draws need their own
 pipelines and `compileAsync` over the main pass cannot reach them. Once per
 session, and named in PLAN rather than fixed here.
 
+## Addendum: the two faults that present a black frame
+
+A later report — "MEDIUM flashes black from time to time" — found the log
+blind to the one class of fault that looks exactly like that. `frame-guard.ts`
+drops a throwing frame and reports only the FIRST of each distinct fault, by
+design, because a frame path repeats itself sixty times a second; a frame that
+throws part-way through `view.render()` leaves the swapchain cleared and not
+drawn, which is a black flash, and every repeat after the first is silent. A
+lost or erroring GPU device is the same story from the other side: three logs
+it once and the picture goes black.
+
+So both are counted and shown. `guard.faults()` and a wrapper on the
+renderer's own `onDeviceLost`/`onError` feed a `faults` row that the panel
+draws only when it is not zero, in the threat ink; `__schizo.faults()` names
+the distinct frame faults. The console still gets the detail. A number there
+that is not zero is the whole diagnosis, and nothing had been able to say it.
+
+Not diagnosed here: whether that is what the report was. It is now visible if
+it happens, which it was not before.
+
 ## Consequences
 
 - The warm's cost is real and lands in the loading beat by construction. Its

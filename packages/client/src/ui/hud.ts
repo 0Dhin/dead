@@ -110,6 +110,17 @@ export interface HudStats {
    */
   p99Ms: number
   hitches: number
+  /**
+   * Frames dropped to a throw plus GPU device faults, since the session began
+   * (`frame-guard.ts`, and the renderer's own device-lost/error callbacks).
+   *
+   * On the panel because both present a BLACK FRAME and then go quiet: the
+   * guard reports only the FIRST of each distinct fault, and a device error
+   * scrolls out of a console nobody had open. A number here that is not zero
+   * is the diagnosis for "it flashes black sometimes"; the console has the
+   * detail, and `__schizo.faults()` names them.
+   */
+  faults: number
   /** The load governor's shed level (render/governor.ts) — 0 full quality.
    *  On the panel because a degraded reading taken without knowing it was
    *  degraded is the exact honesty failure this panel exists to prevent. */
