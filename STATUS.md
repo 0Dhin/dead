@@ -78,10 +78,12 @@ the pools' wisps, the cloud-cut shafts, noon, and MEDIUM/LOW at the rim (the
 same curve through the analytic path alone). The Chrome extension dropped
 twice during the sweep.
 
-**The guarantee held:** feet gone by 40 m and the ring at 92 m are the two
-numbers `post.test.ts` pins, unchanged; the head at 40 m moved 0.51 → 0.63
-(a scale height rather than a lid) and is pinned there. The froxel's pin
-against the curve now runs above the old lid and out to 159 m.
+**The guarantee held, and the SHAPE was corrected the same day.** A plain
+exponential is fatter through the body band than the clipped curve was, which
+put a tenth more fog on every head at 30-50 m and read as a thinner horde.
+`MIST_SHAPE` makes the profile pass through the clipped curve's own value at
+head height: feet at 40 m and the ring at 92 m unchanged, head back to 0.52
+from 0.64, top still soft. `post.test.ts` pins the head now too.
 
 ## The interface, reviewed at every size — and then stripped
 

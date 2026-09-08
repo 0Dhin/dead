@@ -11,9 +11,10 @@ import { asFloat, asVec3 } from './tsl.view'
  *
  * The air is an exponential height layer: extinction per metre
  *
- *     σ(y) = ρ · H · exp(−(y − floor) / H)
+ *     σ(y) = ρ · H · exp(−(y − floor) / (H · MIST_SHAPE))
  *
- * thickest at the floor, falling by e every `H` metres, NEVER zero. The
+ * thickest at the floor, thinning by e every `H · MIST_SHAPE` metres and
+ * NEVER reaching zero. The
  * first curve clipped it — `max(H − y, 0)`, nothing above 3.5 m — and from
  * any raised vantage that printed the valley as a flat sheet with a razor
  * top at exactly `H` (seen live 2026-09-08 from the north rim at golden
@@ -55,9 +56,30 @@ import { asFloat, asVec3 } from './tsl.view'
 /** ρ: with `MIST_HEIGHT`, the ground extinction ρ·H = 0.0385/m — the same
  *  number the clipped curve had at y = 0, so the guarantee did not move. */
 export const MIST_DENSITY = 0.011
-/** H: the scale height, metres. Head height (1.7 m) sits at 0.62 of the
- *  ground density, so a body still dissolves from the feet up. */
+/**
+ * H: the layer's height, metres — the number the moods author, and the one
+ * the clipped curve used as its lid.
+ */
 export const MIST_HEIGHT = 3.5
+/**
+ * …and the fraction of it that is the SCALE height, which is what a body's
+ * legibility turned out to hang on.
+ *
+ * The clipped curve fell LINEARLY to nothing at H: at head height (1.7 m) it
+ * was 0.514 of the ground density. A plain `exp(-y/H)` is fatter through the
+ * same band — 0.615 — and that difference is not academic. A zombie at 30-50 m
+ * is read by its head and shoulders against the sky, and fattening the air
+ * there took a tenth off every silhouette in the band the horde is spotted
+ * in: reported as "we only see two zombies", and the measurement agreed (head
+ * fog at 40 m: 0.51 shipped, 0.64 after the first cut).
+ *
+ * 0.73 is `1.7 / (H · ln(1/0.514))` — the exponential that passes through the
+ * clipped curve's own value at head height. The ground density is untouched
+ * (the profile is anchored at y = 0), the two pinned distances do not move,
+ * and the top still has no lid: a quarter of the ground density survives at H
+ * where the old curve was exactly zero.
+ */
+export const MIST_SHAPE = 0.73
 /** The distance haze that survives above the layer. */
 export const MIST_AERIAL = 0.0075
 /** Where the layer is measured from — the plaza's y. A field at −3 m sits
@@ -105,7 +127,7 @@ export const MIST_GLOW = 0.5
 
 /** Extinction per metre at height `y`. */
 export function mistSigma(y: number, density = MIST_DENSITY, height = MIST_HEIGHT, floor = MIST_FLOOR): number {
-  return density * height * Math.exp(-(y - floor) / height)
+  return density * height * Math.exp(-(y - floor) / (height * MIST_SHAPE))
 }
 
 /**
@@ -121,9 +143,10 @@ export function mistTau(
   height = MIST_HEIGHT,
   floor = MIST_FLOOR,
 ): number {
-  const ec = Math.exp(-(yCam - floor) / height)
-  const ef = Math.exp(-(yFrag - floor) / height)
-  const delta = (yFrag - yCam) / height
+  const h = height * MIST_SHAPE
+  const ec = Math.exp(-(yCam - floor) / h)
+  const ef = Math.exp(-(yFrag - floor) / h)
+  const delta = (yFrag - yCam) / h
   const k = Math.abs(delta) < 1e-4 ? ec : (ec - ef) / delta
   return density * height * d * k
 }
@@ -160,9 +183,10 @@ type FloatU = UniformNode<'float', number>
  *  divided around: the divisor is forced to 1 there, so the discarded branch
  *  never computes 0/0. */
 export const mistTauNode = (d: F, yCam: F, yFrag: F, density: F, height: F, floor: F): F => {
-  const ec = asFloat(exp(asFloat(yCam).sub(floor).div(height).negate()))
-  const ef = asFloat(exp(asFloat(yFrag).sub(floor).div(height).negate()))
-  const delta = asFloat(asFloat(yFrag).sub(yCam).div(height))
+  const h = asFloat(asFloat(height).mul(MIST_SHAPE))
+  const ec = asFloat(exp(asFloat(yCam).sub(floor).div(h).negate()))
+  const ef = asFloat(exp(asFloat(yFrag).sub(floor).div(h).negate()))
+  const delta = asFloat(asFloat(yFrag).sub(yCam).div(h))
   const level = delta.abs().lessThan(1e-3)
   const k = asFloat(select(level, ec, ec.sub(ef).div(asFloat(select(level, float(1), delta)))))
   return asFloat(asFloat(density).mul(height).mul(d).mul(k))
@@ -170,7 +194,11 @@ export const mistTauNode = (d: F, yCam: F, yFrag: F, density: F, height: F, floo
 
 /** σ(y) on the GPU. */
 export const mistSigmaNode = (y: F, density: F, height: F, floor: F): F =>
-  asFloat(asFloat(density).mul(height).mul(exp(asFloat(y).sub(floor).div(height).negate())))
+  asFloat(
+    asFloat(density)
+      .mul(height)
+      .mul(exp(asFloat(y).sub(floor).div(asFloat(height).mul(MIST_SHAPE)).negate())),
+  )
 
 /**
  * The bank field at a world position: 1 at rest, `banks` deep either way,

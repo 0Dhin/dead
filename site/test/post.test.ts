@@ -25,7 +25,15 @@ import {
   restFor,
   type PostDrive,
 } from '../../content/world/post.view'
-import { MIST_AERIAL, MIST_DENSITY, MIST_HEIGHT, mistFactor, mistSigma, mistTau } from '../../content/world/mist.view'
+import {
+  MIST_AERIAL,
+  MIST_DENSITY,
+  MIST_HEIGHT,
+  MIST_SHAPE,
+  mistFactor,
+  mistSigma,
+  mistTau,
+} from '../../content/world/mist.view'
 import { QUALITY, QUALITY_NAMES } from '../../content/world/quality.view'
 import { makeVolumetrics } from '../../content/world/volumetric.view'
 import { makeGodRays } from '../../content/world/godrays.view'
@@ -453,15 +461,17 @@ describe('the mist curve (mist.view.ts, ADR 0123)', () => {
   })
 
   it('dissolves a body from the ground UP, not all at once', () => {
-    // A standing body is fogged unevenly — and that gradient is the effect.
-    // The head sits at 0.62 of the ground density (exp(−1.7/3.5)); under the
-    // old clip it was 0.51, so the head fogs a little more than it did and
-    // is still visibly behind the feet.
+    // A standing body is fogged unevenly, and that gradient is the effect —
+    // but the number that matters is the HEAD, because a silhouette at
+    // 30-50 m is read by its head and shoulders against the sky. It is
+    // pinned at the value the clipped curve gave, and `MIST_SHAPE` exists to
+    // hold it there: the first exponential cut put it at 0.64 and the horde
+    // visibly thinned out.
     const FEET = 0
     const HEAD = 1.7
     expect(mistFactor(40, FEET)).toBeCloseTo(0.91, 2)
-    expect(mistFactor(40, HEAD)).toBeCloseTo(0.63, 2)
-    expect(mistFactor(40, HEAD)).toBeLessThan(mistFactor(40, FEET) - 0.2)
+    expect(mistFactor(40, HEAD)).toBeCloseTo(0.51, 2)
+    expect(mistFactor(40, HEAD)).toBeLessThan(mistFactor(40, FEET) - 0.3)
     // …and the head only catches up further out.
     expect(mistFactor(72, HEAD)).toBeGreaterThan(0.9)
   })
@@ -475,10 +485,12 @@ describe('the mist curve (mist.view.ts, ADR 0123)', () => {
 
   it('has a top, not a lid', () => {
     // The old curve was exactly zero above 3.5 m; from the rim that printed
-    // the valley as a plate with a razor edge. A scale height keeps thinning:
-    // still real fog a metre over the old lid, gone by the rim's height.
-    expect(mistSigma(3.5) / mistSigma(0)).toBeCloseTo(Math.exp(-1), 6)
-    expect(mistSigma(4.5)).toBeGreaterThan(mistSigma(0) * 0.2)
+    // the valley as a plate with a razor edge. The shaped exponential keeps
+    // thinning instead: a quarter of the ground density survives at the old
+    // lid, an eighth a metre above it, and it is gone by the rim's height.
+    expect(mistSigma(3.5) / mistSigma(0)).toBeCloseTo(Math.exp(-1 / MIST_SHAPE), 6)
+    expect(mistSigma(3.5)).toBeGreaterThan(mistSigma(0) * 0.2)
+    expect(mistSigma(4.5)).toBeGreaterThan(mistSigma(0) * 0.1)
     expect(mistSigma(26)).toBeLessThan(mistSigma(0) * 0.001)
     // …and is monotone in height, so nothing above is ever foggier than below.
     let last = Infinity
@@ -503,9 +515,9 @@ describe('the mist curve (mist.view.ts, ADR 0123)', () => {
     const knoll = mistFactor(145, 1, MIST_DENSITY, MIST_HEIGHT, 0, RIM)
     const skirt = mistFactor(120, 5, MIST_DENSITY, MIST_HEIGHT, 0, RIM)
     expect(hollow).toBeGreaterThan(0.9)
-    expect(knoll).toBeGreaterThan(0.2)
+    expect(knoll).toBeGreaterThan(0.1)
     expect(knoll).toBeLessThan(0.8)
-    expect(skirt).toBeLessThan(0.1)
+    expect(skirt).toBeLessThan(0.05)
     // …and with the haze back on the order survives it.
     const withHaze = (d: number, y: number) => mistFactor(d, y, MIST_DENSITY, MIST_HEIGHT, MIST_AERIAL, RIM)
     expect(withHaze(150, -3)).toBeGreaterThan(withHaze(145, 1))

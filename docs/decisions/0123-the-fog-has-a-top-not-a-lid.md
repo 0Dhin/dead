@@ -38,7 +38,7 @@ curve, none of them a tuning:
 ## Decision
 
 **The layer is a scale height, integrated along the ray, and still squared.**
-`σ(y) = ρ·H·exp(−(y − floor)/H)`, never zero; the optical depth from camera
+`σ(y) = ρ·H·exp(−(y − floor)/(H·MIST_SHAPE))`, never zero; the optical depth from camera
 to fragment is the closed-form integral of that along the ray; the
 transmittance is `exp(−τ²)` with a second squared term for the distance
 haze. The square is deliberate and unphysical: Beer-Lambert would fog the
@@ -46,9 +46,9 @@ plaza to hold the ring, and every mood's numbers were authored against the
 curtain. `mistHeight` keeps its name and its numbers and changes its
 meaning: the scale height, with the ground density the product `ρ·H`, so
 the two pinned distances did not move (`post.test.ts`: 0.60 at 25 m, 0.91 at
-40 m at the plaza). The head fogs a little more than it did (0.63 at 40 m
-against 0.51) and is still visibly behind the feet. The same test now
-looks down from the rim: the hollow deep in fog, the knoll half in it, the
+40 m at the plaza). The head is held at the clipped curve's own value by
+`MIST_SHAPE` — see the addendum, which is why that constant exists. The same
+test now looks down from the rim: the hollow deep in fog, the knoll half in it, the
 skirt nearly clear.
 
 **One definition for both readers.** `mist.view.ts` holds the constants,
@@ -92,6 +92,32 @@ lid to the camera; with a scale height it lerps `ρ·H` and `H` separately
 and derives `ρ`, because lerping each toward its target sends their product
 through a spike of fog at the waterline. The haze fades to the pool's
 colour there too, not to the sky.
+
+## Addendum, same day: the shape, and the horde that thinned out
+
+The first cut used a plain `exp(-y/H)`, and it cost visibility where the game
+can least afford it. The clipped curve fell LINEARLY to nothing at H, so at
+head height it was 0.514 of the ground density; a plain exponential is 0.615
+there. A zombie at 30-50 m is read by its head and shoulders against the sky,
+and a tenth more fog across that band reads as fewer zombies — which is how it
+was reported ("we only see like 2"), and the measurement agreed:
+
+| body part at 40 m | shipped | first cut | now |
+|---|---|---|---|
+| feet | 0.92 | 0.80 | 0.75 |
+| chest | 0.70 | 0.70 | 0.60 |
+| head | **0.51** | **0.64** | **0.52** |
+
+`MIST_SHAPE` (0.73) is the fix: the scale height is that fraction of the
+authored `mistHeight`, which is the exponential passing through the clipped
+curve's own value at head height. The ground density is untouched, both pinned
+distances hold, and the top still has no lid — a quarter of the ground density
+survives at H where the old curve was exactly zero. The feet and chest come out
+a little CLEARER than shipped, which is the honest ray integral: from a
+standing eye the sight-line to a body's feet crosses thinner air than the
+old fragment-height model charged it for.
+
+`post.test.ts` now pins the HEAD at 40 m rather than treating it as free.
 
 ## Consequences
 

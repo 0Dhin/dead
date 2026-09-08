@@ -588,9 +588,21 @@ has the table). Everything below is what that left.
       none. No frame-TIME claim in ADR 0124 is measured.
 - [ ] **The warm's own cost** in ms on a live loop — it lands in the loading
       beat by construction, but the beat's length is now partly its.
-- [ ] **The planar reflector's pipelines** — a first approach to water still
-      compiles ~11, a second render context the main pass's compile cannot
-      reach. Once a session. Wants the reflector run once during the warm.
+- [ ] **The planar water reflection is the frame's biggest swing, and it is
+      MEASURED** (2026-09-08, HIGH, at the mere, hidden-tab so relative):
+      facing the water 727 draws / 26.1 ms gpu, facing away 442 / 19.6, under
+      the surface 585 / 6.3 with one FEWER pass. It re-renders the terrain and
+      all 143 trees (`REFLECT_LAYER`) at quarter resolution, and it switches on
+      and off with view direction and with the waterline — which is exactly
+      where the remaining "hitch when I turn fast / cross the surface" reports
+      land. It is a load spike, not a stall: the pipelines are warm (a 360°
+      turn now compiles zero). Levers, cheapest first: cut what is on
+      `REFLECT_LAYER` (rocks are already off it for this reason —
+      `content/scenery/rock/view.ts`), clamp the reflection camera's far plane
+      to where the mist has closed, or drop `waterReflect` from HIGH.
+- [ ] **The reflector's own pipelines** — a first approach to water compiles
+      ~11, a second render context the main pass's compile cannot reach. Once
+      a session. Wants the reflector run once during the warm.
 - [ ] **The shadow pass's depth variants**, not warmed either.
 - [ ] **The `performance.measure` track** — the four CPU buckets as a DevTools
       Timings lane beside Chrome's own flame chart.
