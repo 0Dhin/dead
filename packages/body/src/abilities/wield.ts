@@ -120,7 +120,12 @@ export const runWield = (
           body.setVelocity([v[0] + wc.push[0], v[1] + wc.push[1], v[2] + wc.push[2]])
         }
         st.guard = wc.guard ?? 0
-        if (drop) {
+        // The item let go of ITSELF (ADR 0124) — a thrown weapon leaving on
+        // its own trigger. Identical consequences to the press below, because
+        // they are the same event: something that was in the hands no longer
+        // is. Folded into one branch rather than duplicated, so the autoSkip
+        // and the draw lock cannot drift apart between the two ways out.
+        if (drop || wc.release === true) {
           // Remember it, or the automatic pickup below hands it straight back
           // — a drop at your feet would undo itself and there would be no way
           // to put a gun down at all (`PlayerState.autoSkip`).

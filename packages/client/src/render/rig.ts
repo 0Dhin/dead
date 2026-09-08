@@ -23,7 +23,7 @@ import {
 } from '@schizo/engine'
 import type { BoneDef, CustomRigCtx, PartMotionCtx, RigDef, Views, PoseClipCtx } from '../def'
 import { weaponStateOf } from '../pawn-state'
-import { sampleBodyPose, type PrimPools } from './pools'
+import { sampleBodyPose, type CustomPoolMaterial, type PrimPools } from './pools'
 import {
   ACCEL_EASE, BANK, BANK_LEAD, BOB, PATH_MIN_SPEED, PATH_REVERSE_COS, PATH_REVERSE_SPEED, PATH_SMOOTH,
   BRACE_VEHICLE_MASS, BRACE_CROUCH_DROP, BRACE_EASE, BRACE_ENGAGE, BRACE_FOLLOW, BRACE_HAND_SPREAD, BRACE_HIT_DECAY,
@@ -1048,8 +1048,10 @@ export class RigRenderer {
     }
     const vids = new Map<string, number>()
     const boneWorld = new Map<string, THREE.Matrix4>()
+    // The def's own material, if it declares one — see `boneMaterial`.
+    const custom = this.boneMaterial(ent.defName)
     for (const n of order) {
-      vids.set(n, this.pools.acquireVirtual(rig.bones[n].geom, this.boneColor(ent, n)))
+      vids.set(n, this.pools.acquireVirtual(rig.bones[n].geom, this.boneColor(ent, n), custom))
       boneWorld.set(n, new THREE.Matrix4())
     }
     const hiddenPartIds: number[] = []
@@ -1079,6 +1081,31 @@ export class RigRenderer {
     this.replacedEntities.delete(inst.ent.id)
     this.wieldDelta.delete(inst.ent.id)
     this.wieldGlueCtx.delete(inst.ent.id)
+  }
+
+  /**
+   * A def's `ViewDef.material` factory, as the pool's material key — built
+   * once per def and cached (ADR 0124).
+   *
+   * The KEY is the bare def name, deliberately identical to the one
+   * `createApp` builds for that def's PARTS. Two keys would be two pools and
+   * two compiles of the same material for one weapon; one key means the axe's
+   * hidden collider and its 208 dots are the same draw call.
+   *
+   * `partMaterial` is NOT consulted, and that is the rule rather than an
+   * omission: it maps PART names, and a bone is not a part. A def wanting one
+   * bone lit differently from another is a per-bone material, which is a
+   * different feature and does not exist yet.
+   */
+  private boneMats = new Map<string, CustomPoolMaterial | undefined>()
+  private boneMaterial(defName: string): CustomPoolMaterial | undefined {
+    let m = this.boneMats.get(defName)
+    if (m === undefined && !this.boneMats.has(defName)) {
+      const make = this.views[defName]?.material
+      m = make ? { key: defName, make: make as CustomPoolMaterial['make'] } : undefined
+      this.boneMats.set(defName, m)
+    }
+    return m
   }
 
   private boneColor(ent: EntityInst, bone: string): number {

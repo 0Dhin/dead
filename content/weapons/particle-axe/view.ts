@@ -1,4 +1,6 @@
 import { box } from '@schizo/engine'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
+import { color, float, normalView, positionViewDirection } from 'three/tsl'
 import type { BoneDef, ParticleEmitter, ViewDef } from '@schizo/client/def'
 import { HAFT_DOTS, HEAD_DOTS } from './cloud.view'
 import { ACTION_CATCH, ACTION_IMPACT, ACTION_THROW, AxeFlags, EDGE_POINT } from './entity'
@@ -30,27 +32,65 @@ import throwUrl from './throw.wav?url'
  *    the colour cannot — both halves are white, because Axe Arcade's cloud is
  *    white in every channel and matching the reference was the ask.
  *
- *  · **THE GLOW IS EMITTED, NOT SHADED — and this is the honest limitation.**
- *    A rig bone cannot carry a custom material: `pools.acquireVirtual(geom,
- *    color)` takes no material argument, so a static skin's bones are always
- *    the stock cel one, and the `partMaterial` seam the exit sign glows
- *    through reaches PARTS only. The dots are therefore bright white cel
- *    prims, not HDR emissive ones, and the light comes from the two emitters
- *    below, which ARE emissive and DO clear the bloom threshold. In motion
- *    that is the whole look; standing still it is a cooler axe than the
- *    reference. Making the dots themselves bloom means threading a material
- *    through `acquireVirtual` — framework altitude, an ADR, and not something
- *    to smuggle in under a content change.
+ *  · **THE DOTS THEMSELVES BLOOM.** They did not, for one build: a rig bone
+ *    could not carry a material at all, so a static skin was always the stock
+ *    cel one and the only light on this weapon came from its emitters. That is
+ *    fixed at the framework, not worked around here — `acquireVirtual` now
+ *    takes the def's material like its parts always could (ADR 0124) — and
+ *    `DOT_GLOW` below is what the fix buys: every dot is unlit HDR white, over
+ *    the post chain's bloom threshold, so the cloud glows standing still and
+ *    is not merely bright.
+ *
+ *    The consequence to know: a `colorNode` REPLACES the colour chain, per-
+ *    instance colours included. Every dot is therefore the same white, and the
+ *    head/haft distinction is carried entirely by dot SIZE — which was already
+ *    doing most of that work, and is why the sizes are not a detail.
  */
 
 /** Axe Arcade's cloud is `COL_DATA` all 255 — white, in every channel, head
  *  and haft alike. Copied rather than reinterpreted: the reference was the
- *  ask, and a tinted haft is a different weapon's look. */
+ *  ask, and a tinted haft is a different weapon's look.
+ *
+ *  Kept as the pool's per-instance colour even though `DOT_GLOW` overrides it,
+ *  because the override is a property of the MATERIAL and this is what the
+ *  dots are: strip the glow and the cloud is still the right colour. */
 const DOT = 0xffffff
-/** …with the haft one step down, which is not a colour decision but a depth
- *  one: the head should read as the mass, and cel shading gives a cube no
- *  other way to sit behind. */
-const DOT_HAFT = 0xd7dee8
+const DOT_HAFT = 0xffffff
+
+/**
+ * THE GLOW — unlit white past the bloom threshold, with a fresnel rim.
+ *
+ * The same seam and the same shape as the exit sign's plate (schizo ADR 0016):
+ * a `MeshBasicNodeMaterial` whose `colorNode` is authored in HDR, so the post
+ * chain's bloom (>1.15) picks it up. 1.9 is chosen against that number rather
+ * than by eye — comfortably over it at every angle, well under the runaway
+ * white the flame ramps taught (ADR 0080), and the fresnel adds up to 0.9 more
+ * at grazing angles.
+ *
+ * The fresnel is doing real work here that it only decorates on a flat plate.
+ * A cloud of 208 identical cubes lit identically is a flat sheet of dots; the
+ * rim term makes each cube's silhouette edge brighter than its face, so the
+ * dots read as ROUND, glowing points and the cloud gets depth from nothing but
+ * the angle each cube happens to sit at.
+ *
+ * Unlit on purpose: this axe is a light SOURCE. A dot that dims because the
+ * sun is behind it is a dot made of matter.
+ */
+/** The floor of the HDR authored below — exported so the arithmetic can be
+ *  pinned. A material's SHAPE is not testable; whether its dimmest possible
+ *  fragment still clears the bloom threshold is, and that is the difference
+ *  between "glows" and "is a slightly bright cube" (ADR 0080's lesson, applied
+ *  the other way round). */
+export const DOT_HDR = 1.9
+/** …and what the rim adds on top at a grazing angle. */
+export const DOT_HDR_RIM = 0.9
+
+const DOT_GLOW = (): unknown => {
+  const mat = new MeshBasicNodeMaterial()
+  const fresnel = normalView.dot(positionViewDirection).saturate().oneMinus().pow(2)
+  mat.colorNode = color(0xffffff).mul(float(DOT_HDR).add(fresnel.mul(DOT_HDR_RIM)))
+  return mat
+}
 
 /** Metres. The head's speck is half again the haft's — see the header. */
 const HEAD_DOT = 0.016
@@ -153,6 +193,9 @@ export default {
       ...dots(HAFT_DOTS, 's', HAFT_DOT, DOT_HAFT),
     },
   },
+  /** Every dot, and the hidden collider with them — one factory, one pool, one
+   *  draw call for the whole weapon (ADR 0124). */
+  material: DOT_GLOW,
   emitters: { motes, trail },
   /**
    * Three ids, and they are three because the ear has to be able to tell the

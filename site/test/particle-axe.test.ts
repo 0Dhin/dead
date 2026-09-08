@@ -3,7 +3,8 @@ import { Buttons, LocalSequencer, Registry, SimWorld, neutralInput, qIdent } fro
 import { defs } from '../manifest.sim'
 import { views } from '../manifest.client'
 import { HAFT_DOTS, HEAD_DOTS } from '../../content/weapons/particle-axe/cloud.view'
-import { AXE_LENGTH, HEAD_FLOOR } from '../../content/weapons/particle-axe/entity'
+import { DOT_HDR, DOT_HDR_RIM } from '../../content/weapons/particle-axe/view'
+import { AXE_LENGTH, HEAD_FLOOR, WIND_TICKS } from '../../content/weapons/particle-axe/entity'
 import { LAYOUT } from '../../content/world/layout'
 
 /**
@@ -84,8 +85,10 @@ describe('the particle axe chains', () => {
     const before = mob.map((id) => stateOf(world, id).health as number)
     expect(before.every((h) => h > 0), 'the mob did not spawn healthy').toBe(true)
 
-    // THROW. One press, edge-detected by the pawn.
-    run(1, { ...neutralInput(), buttons: Buttons.THROW })
+    // THROW — the FIRE button, which is what a player will press. One tick of
+    // it: the throw is committed on the edge and the wind-up runs itself out,
+    // so holding is not required and must not be.
+    run(1, { ...neutralInput(), buttons: Buttons.GRAB })
     run(200)
 
     const after = mob.map((id) => (stateOf(world, id).health as number) ?? 0)
@@ -102,11 +105,12 @@ describe('the particle axe chains', () => {
     run(60)
     const axe = seq.spawn('particle-axe', [0, 1, 0.4], qIdent(), 0)
     run(45)
-    run(1, { ...neutralInput(), buttons: Buttons.THROW })
+    run(1, { ...neutralInput(), buttons: Buttons.GRAB })
+    run(WIND_TICKS + 2) // the arm comes up and over before anything leaves
 
     // Mid-flight it is genuinely gone from the hands — the throw is a real
     // commitment, not an animation.
-    run(20)
+    run(10)
     expect(stateOf(world, pawn).weapon, 'the axe never left the hand').toBe(null)
     expect(stateOf(world, axe).phase, 'the axe is not flying').not.toBe(0)
 
@@ -117,6 +121,42 @@ describe('the particle axe chains', () => {
     run(400)
     expect(stateOf(world, axe).phase, 'the axe never finished its flight').toBe(0)
     expect(stateOf(world, pawn).weapon, 'the axe came home and was not caught').not.toBe(null)
+  })
+
+  it('throws on the FIRE button, and puts down on the throw button', async () => {
+    /**
+     * THE MAPPING, pinned — because it was wrong once and it is the first
+     * thing a player touches. Shoot throws it (ADR 0124's `release` seam is
+     * what makes that possible at all); THROW/DROP puts it down, which for
+     * every other weapon in this game is what that button does.
+     */
+    const { world, seq, pawn, run } = await setup()
+    run(60)
+    const axe = seq.spawn('particle-axe', [0, 1, 0.4], qIdent(), 0)
+    run(45)
+    expect(stateOf(world, pawn).weapon, 'the axe was never picked up').not.toBe(null)
+
+    // The throw button: out of the hands, and NOT flying.
+    run(1, { ...neutralInput(), buttons: Buttons.THROW })
+    run(6)
+    expect(stateOf(world, pawn).weapon, 'the throw button did not put the axe down').toBe(null)
+    expect(stateOf(world, axe).phase, 'the throw button launched a boomerang').toBe(0)
+  })
+
+  it('commits on the press — a released trigger still throws', async () => {
+    // The wind-up is a commitment, like the reference's. A throw you can
+    // cancel is a wind-up that might mean nothing, which is a wind-up nobody
+    // reads. One tick of trigger, then nothing, and it still goes.
+    const { world, seq, pawn, run } = await setup()
+    run(60)
+    const axe = seq.spawn('particle-axe', [0, 1, 0.4], qIdent(), 0)
+    run(45)
+    run(1, { ...neutralInput(), buttons: Buttons.GRAB })
+    // Still in the hand while the arm comes over — the wind-up is real time.
+    run(WIND_TICKS - 4)
+    expect(stateOf(world, pawn).weapon, 'the axe left before the wind-up finished').not.toBe(null)
+    run(8)
+    expect(stateOf(world, axe).phase, 'the trigger was let go and the throw died with it').not.toBe(0)
   })
 
   it('is staged in the world exactly once, like every other item', () => {
@@ -155,6 +195,26 @@ describe('the cloud is still an axe with a long handle', () => {
       return Math.max(...v) - Math.min(...v)
     }
     expect(spread(2), 'the bit is not the wide axis — the cloud was not turned').toBeGreaterThan(spread(0) * 1.5)
+  })
+})
+
+describe('the dots glow', () => {
+  it('authors its dimmest fragment over the bloom threshold', () => {
+    /**
+     * The one testable half of "it glows" (ADR 0124). A `colorNode` that sits
+     * UNDER the post chain's threshold is a cube that is merely bright — which
+     * is exactly what this weapon shipped as for one build, when a rig bone
+     * could not hold a material at all and nobody could tell from reading it.
+     *
+     * The floor is what matters: face-on the fresnel contributes nothing, so
+     * `DOT_HDR` alone has to clear it. The rim is headroom, and it is checked
+     * for the opposite failure — the flame ramps saturated to white by being
+     * authored bright THROUGHOUT, and a dot pinned at 2.8 is comfortably
+     * inside the range where the bloom reads as a glow rather than a blowout.
+     */
+    expect(DOT_HDR, 'a dot face-on does not bloom at all').toBeGreaterThan(BLOOM)
+    expect(DOT_HDR + DOT_HDR_RIM, 'the rim blows the dot out to a white blob').toBeLessThan(3.2)
+    expect(views['particle-axe']!.material, 'the cloud declares no material — the dots are stock cel').toBeDefined()
   })
 })
 

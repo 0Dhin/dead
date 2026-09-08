@@ -1,6 +1,9 @@
 # 0123 — The axe that comes back
 
-**Status:** accepted · 2026-09-08
+**Status:** accepted · 2026-09-08 — two of its accepted costs superseded by
+[ADR 0124](0124-a-thrown-weapon-lets-go-of-itself-and-a-bone-can-glow.md) the
+same day: the axe throws on the FIRE button now, not `THROW`, and its dots
+carry a material and genuinely bloom.
 
 ## Context
 

@@ -352,10 +352,19 @@ export class PrimPools {
    * Virtual instances: pool slots not backed by a physics body — rig bones.
    * The caller owns the transform (setVirtual per frame); frame() leaves
    * them alone but still flushes the shared instanceMatrix.
+   *
+   * `custom` is the def's material factory, the same one its PARTS get
+   * (schizo ADR 0016) and keyed the same, so a def that declares one draws its
+   * bones and its parts out of ONE pool rather than two. Bones could not take
+   * one until ADR 0124: a static skin was always the stock cel material, which
+   * meant a thing whose whole silhouette is bones — the particle axe, whose
+   * body is 208 of them — had no way to glow at all. Absent, nothing changes:
+   * the slot lands in the stock pool exactly as before, so no existing rig
+   * moves a pixel.
    */
-  acquireVirtual(geom: PrimGeom, color: number): number {
+  acquireVirtual(geom: PrimGeom, color: number, custom?: CustomPoolMaterial): number {
     const vid = this.nextVirtualId--
-    const { pool, slot } = this.acquireSlot(geom, vid, color)
+    const { pool, slot } = this.acquireSlot(geom, vid, color, custom)
     this.virtualGeom.set(vid, geom)
     this.tMat.makeScale(0, 0, 0)
     pool.mesh.setMatrixAt(slot, this.tMat)

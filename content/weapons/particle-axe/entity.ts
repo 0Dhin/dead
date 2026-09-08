@@ -19,6 +19,7 @@ import {
   type V3,
   type WielderCtx,
 } from '@schizo/engine'
+import { TOSS_SPEED } from '../kit'
 import { HAFT_GRIP_ROT } from '../melee'
 
 /**
@@ -34,18 +35,30 @@ import { HAFT_GRIP_ROT } from '../melee'
  *
  * ── THE ONE VERB ──────────────────────────────────────────────────────────
  *
- * THROW (the pawn's `Buttons.THROW`, reaching a held item as `w.drop`).
+ * **SHOOT throws it.** The fire button, the same one every other weapon in
+ * this game answers to — press, the arm winds up over WIND_TICKS, and the axe
+ * goes. That is the reference's shape exactly (Axe Arcade winds for 0.38 s off
+ * its attack button and launches out of the wind-up), and it is the only
+ * mapping a player will guess.
  *
- * That is deliberate rather than convenient. `THROW` and `DROP` are separate
- * bits in this engine precisely because "send my only weapon into the dark"
- * and "set this down" must never be the same press held a beat too long — and
- * a weapon whose entire design is sending itself into the dark should answer
- * to the bit that says so. It also means the pawn does the whole hand-off for
- * free: the wield clears, `autoSkip` remembers what left, and the automatic
- * pickup (`packages/body/src/shared.ts`) is what CATCHES the axe on the way
- * back. There is no bespoke catch code here and there should not be — the
- * body already knows how to take a loose weapon off the floor, and a
- * boomerang landing in your hand is that, arriving faster. ADR 0123.
+ * It cost a seam to do properly, and the seam is the point (ADR 0124). `w.drop`
+ * is a PRESS THE PAWN READ; an item that wants to leave on its own trigger has
+ * nothing to write. So `WielderCtx` grew a third thing an item may ask of the
+ * body holding it, beside `push` and `guard`: `release` — *I have taken myself
+ * out of your hands this tick* — handled on exactly the path a THROW press
+ * takes (ADR 0124). The alternative was rebinding this weapon onto the THROW button,
+ * which is what the first build did, and answering "shoot" with a different
+ * button is a control scheme the player did not agree to.
+ *
+ * The pawn then does the whole hand-off for free: the wield clears, `autoSkip`
+ * remembers what left, and the automatic pickup (`packages/body/src/shared.ts`)
+ * is what CATCHES the axe on the way back. There is no bespoke catch code here
+ * and there should not be — the body already knows how to take a loose weapon
+ * off the floor, and a boomerang landing in your hand is that, arriving
+ * faster. ADR 0123.
+ *
+ * THROW and DROP still put it down, gently, like any other weapon. A player
+ * who wants rid of it is not throwing it at anything.
  *
  * ── THE FLIGHT, AND WHY IT IS PHANTOM ─────────────────────────────────────
  *
@@ -155,9 +168,19 @@ const LAUNCH_CLEAR = 0.55
 
 /** Ticks the axe takes to sweep from wherever it lay into the carry. */
 const DRAW_TICKS = 12
-/** Ticks of wind-up drawn BEFORE the axe leaves — the arm coming up and over.
- *  It is a render-side flourish only: the launch itself is on the press tick,
- *  because a throw that leaves late is a throw that misses what you aimed at. */
+/**
+ * Ticks between the press and the axe leaving — the arm coming up and over.
+ *
+ * 23 is Axe Arcade's 0.38 s at this game's 60 Hz, copied rather than retuned:
+ * the reference's throw is a commitment you can see coming, on both ends of
+ * it, and the wind-up is most of what makes the release land. It is NOT free —
+ * a third of a second is a zombie's step — and that is the trade the weapon is
+ * built on.
+ */
+export const WIND_TICKS = 23
+/** How fast the cocked pose is reached. Faster than the wind-up itself, so the
+ *  arm is up and WAITING for the last few ticks rather than still rising when
+ *  the axe goes. */
 const COCK_TICKS = 9
 
 // --- The replicated one-shots the view listens for -------------------------
@@ -194,8 +217,15 @@ interface AxeState {
   hits: number[]
   /** End-over-end angle, radians. */
   spin: number
-  /** The wind-up's own weight, 0..1. */
+  /** The wind-up's own weight, 0..1 — what the pin rides while the arm comes
+   *  up and over. */
   cock: number
+  /** Ticks left of the wind-up, or -1 when the trigger is not down. The throw
+   *  fires when this reaches 0. */
+  wind: number
+  /** Last tick's trigger, so the throw is an EDGE — a held button must not
+   *  start a second wind-up the instant the axe is back in the hand. */
+  prevUse: boolean
   /** The draw sweep out of wherever it lay. */
   drawTicks: number
   drawFrom: V3
@@ -335,6 +365,8 @@ export default defineEntity({
     hits: [],
     spin: 0,
     cock: 0,
+    wind: -1,
+    prevUse: false,
     drawTicks: 0,
     drawFrom: [0, 0, 0],
     drawFromRot: [0, 0, 0, 1],
@@ -352,29 +384,31 @@ export default defineEntity({
     const st = ctx.state as unknown as AxeState
     const body = ctx.part('body')
 
-    if (w.drop) {
-      /**
-       * THE THROW.
-       *
-       * Launched from the EYE, not from the hand, and that is a correction
-       * rather than a shortcut. The carry hangs the axe at the wielder's hip —
-       * measured, 0.53 m off the deck — and a boomerang leaving from there
-       * under any droop at all is in the dirt inside four metres, which is
-       * what the first build did: it turned for home at z −3.6 having touched
-       * nothing. A thrown axe leaves from over the shoulder, so it leaves from
-       * the aim ray's own origin, pushed clear of the wielder's own capsule.
-       *
-       * Along `w.fwd`, which is the AIM-CORRECTED look: the axe goes where the
-       * crosshair promised, exactly like every shot in this game. The
-       * wielder's own motion is added at half weight — a throw from a sprint
-       * is genuinely a faster throw, and full inheritance makes a backpedal
-       * cancel it.
-       */
+    /**
+     * THE LAUNCH, and it is a closure rather than a branch because two
+     * different things end a wind-up: the trigger's own countdown, and a stow
+     * that has to get the axe out of the air before the hands go away.
+     *
+     * Launched from the EYE, not from the hand, and that is a correction
+     * rather than a shortcut. The carry hangs the axe at the wielder's hip —
+     * measured, 0.53 m off the deck — and a boomerang leaving from there under
+     * any droop at all is in the dirt inside four metres, which is what the
+     * first build did: it turned for home at z -3.6 having touched nothing. A
+     * thrown axe leaves from over the shoulder, so it leaves from the aim
+     * ray's own origin, pushed clear of the wielder's own capsule.
+     *
+     * Along `w.fwd`, which is the AIM-CORRECTED look: the axe goes where the
+     * crosshair promised, exactly like every shot in this game. The wielder's
+     * own motion is added at half weight — a throw from a sprint is genuinely
+     * a faster throw, and full inheritance makes a backpedal cancel it.
+     */
+    const launch = (): void => {
       const from = vAdd(w.eye, vScale(w.fwd, LAUNCH_CLEAR))
       st.phase = PHASE_OUT
       st.t = 0
       st.spin = 0
       st.cock = 0
+      st.wind = -1
       st.bounces = 0
       st.target = -1
       st.hits.length = 0
@@ -385,11 +419,30 @@ export default defineEntity({
       body.setPosition(from)
       ctx.setAnim(0, AxeFlags.FLYING)
       ctx.triggerAnim(ACTION_THROW)
+      // …and the half the pawn owns. Written for it to read after this
+      // returns; it clears the wield exactly as a THROW press would (ADR 0124).
+      w.release = true
+    }
+
+    if (w.drop) {
+      // THROW / DROP: put it down. Not a boomerang — a player reaching for
+      // "get rid of this" is not aiming at anything, and the melee axe's own
+      // toss is the right amount of motion for it.
+      body.setVelocity(vAdd(w.vel, vAdd(vScale(w.fwd, TOSS_SPEED * 0.8), [0, 2.2, 0])))
+      body.setAngvel([4, 0, 1])
+      st.wind = -1
+      st.cock = 0
+      st.prevUse = false
       return
     }
 
     if (w.stow) {
+      // A wind-up interrupted by the hands being taken (a ledge catch, a seat)
+      // simply does not happen. Throwing anyway would send the axe out of a
+      // pose nobody aimed from.
+      st.wind = -1
       st.cock = 0
+      st.prevUse = false
       ctx.setAnim(0, 0)
       return
     }
@@ -403,12 +456,27 @@ export default defineEntity({
     }
     st.lastUseTick = ctx.tick
 
-    // The wind-up rides the PRIMARY hold: the arm gathers while the trigger is
-    // down and settles when it is let go. It commits to nothing — this weapon
-    // has one verb and the trigger is not it — but a thrower who has decided
-    // to throw is already cocked when the press lands, and that is the half
-    // second the throw would otherwise read late by.
-    const wantCock = w.use ? 1 : 0
+    /**
+     * THE TRIGGER, on its EDGE.
+     *
+     * A press starts the wind-up; the wind-up runs to zero whether the finger
+     * stays down or not, and the axe goes. Committed rather than held on
+     * purpose, and the reference does the same: once the arm is coming over,
+     * letting go of the button should not put it back. The alternative — a
+     * throw you can cancel — is a wind-up nobody reads, because it might mean
+     * nothing.
+     *
+     * The edge is what stops a held fire button from starting a second
+     * wind-up on the tick the axe lands back in the hand.
+     */
+    if (w.use && !st.prevUse && st.wind < 0) st.wind = WIND_TICKS
+    st.prevUse = w.use
+    if (st.wind >= 0 && --st.wind <= 0) {
+      launch()
+      return
+    }
+
+    const wantCock = st.wind >= 0 ? 1 : 0
     st.cock = st.cock + (wantCock - st.cock) / COCK_TICKS
 
     const base = carryPose(w, smoothstep(st.cock))

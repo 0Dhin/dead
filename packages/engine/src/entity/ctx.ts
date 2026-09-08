@@ -291,6 +291,28 @@ export interface WielderCtx {
   push?: V3
   guard?: number
   /**
+   * …and the third: **I have taken myself out of your hands this tick.**
+   *
+   * Written by the item, read by the wielder after `onUse` returns, and
+   * handled exactly as a THROW press is — the wield clears, `autoSkip`
+   * remembers what left so the automatic pickup does not hand it straight
+   * back, and the draw lock holds. The item is then a loose entity running its
+   * own `onTick`.
+   *
+   * It exists because a weapon whose PRIMARY action is leaving your hand could
+   * not express that (ADR 0124). `w.drop` is a press the pawn read; an item
+   * that wants to fly on the trigger has nothing to write. Faking it by
+   * rebinding the throwing axe onto the THROW bit is the thing this replaces:
+   * `input.ts` keeps THROW and DROP apart on purpose, and answering "shoot"
+   * with a different button is a control scheme the player did not agree to.
+   *
+   * A REQUEST in name only — the pawn applies it under its own authority, and
+   * like `push` and `guard` nothing here reaches the sim except through the
+   * body that owns it. Per-tick: an item asks by writing it, and stops asking
+   * by not.
+   */
+  release?: boolean
+  /**
    * You are being PUT AWAY this tick — holstered, slung, or stowed by a
    * traversal move that needs the hands.
    *

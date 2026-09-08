@@ -28,10 +28,24 @@ Axe Arcade's `AXE_POINTS` with the haft stretched (0.75 m of handle under
 because a rig bone cannot hold a material — stated as an accepted cost in the
 ADR, with what fixing it would take.
 
+**It throws on the FIRE button** and **its dots genuinely bloom** — both needed
+a framework seam, both got one the same day
+([ADR 0124](docs/decisions/0124-a-thrown-weapon-lets-go-of-itself-and-a-bone-can-glow.md),
+which supersedes two of 0123's accepted costs). `WielderCtx` grew `release`
+(one optional boolean, one `||` in `wield.ts`): an item may now take ITSELF out
+of the hands, on the same path a THROW press takes. And
+`pools.acquireVirtual` takes the def's material, keyed the same as its parts,
+so a static skin's bones are no longer forced to the stock cel material —
+which is what a weapon made of 208 bones needed to glow at all. The wind-up is
+23 ticks (the reference's 0.38 s) and is COMMITTED: letting go does not cancel
+it.
+
 Measured, one throw into three zombies at 6–8 m: three kills, axe back in the
-hand in 44 ticks. All three gates green; the stamp moved once
-(`41342247440a2850`); no golden moved, and none should have — nothing in this
-touches the rig.
+hand in 44 ticks. All three gates green; no golden moved, and none should have
+— `boneMaterial` answers undefined for every def that declares no `material`,
+which is every rigged def but this one. **The glow itself has not been looked
+at on hardware** (RULES C3): what is verified is that the material reaches a
+pool and that its dimmest fragment clears the bloom threshold.
 
 ---
 **2026-09-07, branch `dhin`** — **the menu takes the frame and a phone gets its
