@@ -260,9 +260,14 @@ type. The ancestor reached the same place from the other direction — its conso
 reserved a margin precisely because a mark inside the falloff is unreadable.
 
 > **Superseded in part by [ADR 0122](0122-the-glass-gets-a-material-and-the-menu-takes-the-frame.md)
-> (2026-09-07):** the surface has a material now, and with it both of this
-> addendum's reverts are undone — the menu takes the frame less the corner
-> mark's margin, and the mark is the header's leading square. The `RIM_FADE_PX`
+> (2026-09-07):** both of this addendum's reverts are undone — the menu takes
+> the frame less the corner mark's margin, and the mark is the header's
+> leading square. Note that 0122 justified them with a MATERIAL (a body and a
+> rim, so an inset was no longer the only thing making the panel read as a
+> surface) and that material was itself reverted the same day, for reading as
+> a window; see that ADR's addendum. The frame rule outlived its own argument
+> and stands on the plainer one — an inset band of world was never what made
+> this surface read; the bow and the type riding it are. The `RIM_FADE_PX`
 > named above never survived into the code; the rim is lit, not faded.
 
 ## Addendum — the lens is the artistic knob

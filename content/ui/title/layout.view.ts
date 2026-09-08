@@ -1,7 +1,7 @@
 /**
  * The title screen's geometry (ADR 0119). Pure arithmetic — no canvas, no
  * three — so `site/test/title.test.ts` can hold, at every window size, that
- * the two panels fit the frame, clear the cinematic bars, never overlap, and
+ * the two panels fit the frame, sit a margin in from it, never overlap, and
  * that every row is reachable with a stick.
  *
  * Two panels, and the corners they own are the composition: the WORDMARK
@@ -32,13 +32,20 @@ import { focusIdOf, parseFocus } from '../layout/menu.view'
 export const smooth = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t))
 
 /**
- * The cinematic bars the title shot draws, as a fraction of the height
- * masked top AND bottom — the death shot's idiom, a shade lighter. Defined
- * HERE rather than beside the shot because the bars are the one thing the
- * layout has to clear: a mark drawn on the mask is a mark drawn on nothing.
- * `content/world/camera.view.ts` imports it for the shot.
+ * There are NO cinematic bars on the title, and the layout is what changed
+ * when they went (ADR 0119's addendum).
+ *
+ * The shot masked 7 % of the height top and bottom, and the two panels were
+ * inset by `bar + margin / 2` to clear them — a mark drawn on the mask is a
+ * mark drawn on nothing. So the bars were carrying most of the vertical
+ * inset, and simply zeroing them would have left the wordmark half a margin
+ * from the top edge. The inset is a whole `TITLE_MARGIN` on all four sides
+ * now: on a full-bleed frame the marks sit a frame margin in, which is what
+ * that token has always meant everywhere else.
+ *
+ * The bars are still in the shot book — the DEATH shot wears them at 0.11,
+ * which is the moment they were built for. The title just stops asking.
  */
-export const TITLE_LETTERBOX = 0.07
 
 /**
  * Design px from the frame edge, and the FLOOR it may never go under.
@@ -105,9 +112,8 @@ export interface TitleFrame {
   readonly k: number
   /** The chrome scale below the reference height. */
   readonly s: number
-  /** Screen px: the margin and the bar the panels clear. */
+  /** Screen px: the inset both panels take from the frame. */
   readonly margin: number
-  readonly bar: number
   readonly mark: PanelPlace
   readonly menu: PanelPlace
 }
@@ -125,19 +131,19 @@ export function titleFrame(fw: number, fh: number, touch: boolean, rows: number)
   // the floor.
   const want = touch ? TITLE_MARGIN_MIN : TITLE_MARGIN * Math.min(1, designH / TITLE_REF_H)
   const margin = Math.max(TITLE_MARGIN_MIN, want) * k
-  const bar = fh * TITLE_LETTERBOX
   const menuH = menuHeight(rows, s)
   // Both panels give up width before they give up the frame: a portrait
   // phone is narrower in design px than the list's design width.
   const roomW = fw / k - (2 * margin) / k
-  const menu: PanelPlace = { w: Math.round(Math.min(MENU_W, roomW)), h: menuH, offset: [-margin, -(bar + margin / 2)] }
-  // What is left above the list, in design px, less a margin between them —
-  // the mark takes it, floored so the word stays a word on a phone.
-  const above = (fh - 2 * bar - menuH * k - 2 * margin) / k
+  const menu: PanelPlace = { w: Math.round(Math.min(MENU_W, roomW)), h: menuH, offset: [-margin, -margin] }
+  // What is left above the list, less the two insets AND a third margin
+  // between the panels — the mark takes it, floored so the word stays a word
+  // on a phone.
+  const above = (fh - menuH * k - 3 * margin) / k
   const markH = Math.round(Math.max(MARK_H_MIN, Math.min(MARK_H, above)))
   const markW = Math.round(Math.min(MARK_W, roomW))
-  const mark: PanelPlace = { w: markW, h: markH, offset: [margin, bar + margin / 2] }
-  return { k, s, margin, bar, mark, menu }
+  const mark: PanelPlace = { w: markW, h: markH, offset: [margin, margin] }
+  return { k, s, margin, mark, menu }
 }
 
 /** A panel's footprint on screen, for the test that holds the two apart. */

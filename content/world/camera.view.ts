@@ -1,5 +1,4 @@
 import { AnimState } from '@schizo/engine'
-import { TITLE_LETTERBOX } from '../ui/title/layout.view'
 import {
   HFOV_AIM,
   HFOV_FOOT,
@@ -273,7 +272,13 @@ export function buildShots(p: CameraProfile, motion: number, hfovAdd: number): R
       look: 'camera',
       blend: 1.4,
       hfov: hfov(HFOV_AIM - 2),
-      letterbox: TITLE_LETTERBOX,
+      // NO BARS, unlike `death` above (ADR 0119's addendum). They read as
+      // furniture on a screen you sit looking at, rather than as a camera —
+      // a death shot is over in four seconds and a title is not. What carries
+      // the takeover instead is what always did most of it: the lens opening
+      // from this near-aim focal length to play's, the orbit handing over to
+      // the shoulder across the longest blend in the book, and the focus
+      // racking off the subject as it goes.
       focus: 'subject',
       juice: juice(0, 0),
       roll: 0,

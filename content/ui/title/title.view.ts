@@ -42,7 +42,7 @@ import {
 import { isHandheld, type ActionMap, type DeviceKind } from '@schizo/client'
 import type { ModeId } from '../../modes/kit'
 import type { AccountHandle } from '../menu/account.view'
-import { GLASS, INK, INK_DIM, INK_FAINT, SPACE, TRACK, TYPE } from '../tokens.view'
+import { INK, INK_DIM, INK_FAINT, SPACE, TRACK, TYPE } from '../tokens.view'
 import { label, menuItem, promptStrip, rule, row as rowChrome, value, wordmark } from '../paint/chrome.view'
 import { HUD_BOW, PITCH_BOTTOM, YAW_LEFT, YAW_RIGHT } from '../layout/hud.view'
 import { playUi } from '../sfx.view'
@@ -182,11 +182,8 @@ export class TitleScreen {
       },
     })
     // The list: the magazine's corner, the magazine's angle — the one
-    // instrument the player already reads bottom-right. On the menu's glass
-    // (ADR 0122): it is a list read standing still, over whatever the world
-    // happens to be — a bright deck, as often as not — and the body is what
-    // keeps its quiet tiers legible there. The mark above stays bare: it is
-    // a word on the world, not an instrument.
+    // instrument the player already reads bottom-right. Bare, like the mark
+    // above it — both are words on the world (ADR 0122's addendum).
     this.menu = s.panel({
       cssW: MENU_W,
       cssH: menuHeight(need),
@@ -194,7 +191,6 @@ export class TitleScreen {
       yaw: YAW_RIGHT,
       pitch: PITCH_BOTTOM,
       bow: HUD_BOW,
-      glass: GLASS,
       responsive: (fw, fh) => {
         this.place = titleFrame(fw, fh, touch, need)
         const m = this.place.menu

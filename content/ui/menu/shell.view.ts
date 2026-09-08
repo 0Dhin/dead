@@ -44,7 +44,7 @@ import {
 } from '../layout/menu.view'
 import { menuFrame } from '../layout/scale.view'
 import { isFocusable, type MenuRow, type TabModel } from './tabs.view'
-import { GLASS, INK, INK_DIM, INK_FAINT, SPACE, TRACK, TRACKING, TYPE } from '../tokens.view'
+import { INK, INK_DIM, INK_FAINT, SPACE, TRACK, TRACKING, TYPE } from '../tokens.view'
 import { label, name, promptStrip, railFill, row as rowChrome, rule, sectionHead, title, value } from '../paint/chrome.view'
 import { paintMenuIcon } from '../hud/menu-button.view'
 import { drawClipped } from '@schizo/ui'
@@ -76,10 +76,12 @@ const WHEEL_ROWS = 3
 const TOUCH_INTENT_PX = 10
 
 /**
- * Seconds the panel takes to MATERIALISE on open (ADR 0122): coverage up,
- * a 3 % settle in scale, and the glass's sweep across. Under 0.3 the sweep
- * is a flicker; over 0.4 the player is waiting for a menu. Closing is
- * instant — a way out should not make you watch it leave.
+ * Seconds the panel takes to MATERIALISE on open (ADR 0122): coverage up and
+ * a 3 % settle in scale. It also carried a sweep of light across the body,
+ * which went with the body itself (that ADR's addendum) — the timing did not
+ * follow it out, because the settle was always the part doing the work.
+ * Under 0.3 it is a flicker; over 0.4 the player is waiting for a menu.
+ * Closing is instant — a way out should not make you watch it leave.
  */
 const REVEAL_S = 0.32
 
@@ -219,8 +221,6 @@ export class MenuShell {
         // a bowed panel's corners sit exactly at DIST (`layoutPanel`), so the
         // two boxes coincide. The bow carries the depth; the pitch was not
         // doing anything the bow does not.
-        // On the full glass (ADR 0122): a body, a rim, the sweep on open.
-        glass: GLASS,
         // The frame less the corner mark's margin, inside the safe area — so
         // the panel's top-left corner IS the mark's square (`menuMarkSlot`).
         responsive: (fw, fh, insets) => menuFrame(fw, fh, insets, isHandheld()),
@@ -1213,19 +1213,16 @@ export class MenuShell {
         chrome.mode === 'wide'
           ? rect(content.x + tab.well.x * content.w, content.y + tab.well.y * content.h, tab.well.w * content.w, tab.well.h * content.h)
           : rect(content.x, content.y, content.w, content.h * WELL_STACKED_H)
-      // Nothing is painted inside the well, and the GLASS lifts there too
-      // (`setClear`) — the world shows through undimmed by the body, and the
-      // camera has turned to put the pawn in it. A rule frames it so the hole
-      // reads as deliberate.
-      this.panel?.setClear(wellRect)
+      // Nothing is painted inside the well — the camera has turned to put the
+      // pawn in it, and a rule is what frames it. There is no body to lift out
+      // of the way any more (`setClear` went with the glass, ADR 0122's
+      // addendum): a bare panel is already nothing but its marks.
       rule(ctx, wellRect, 'group')
       label(ctx, 'Operative', wellRect.x, wellRect.y + TYPE.label + SPACE.s3, INK_FAINT)
       content =
         chrome.mode === 'wide'
           ? rect(content.x + (tab.well.x + tab.well.w) * content.w + SPACE.s4, content.y, content.w * (1 - tab.well.w) - SPACE.s4, content.h)
           : rect(content.x, wellRect.y + wellRect.h + SPACE.s3, content.w, content.h - wellRect.h - SPACE.s3)
-    } else {
-      this.panel?.setClear(null)
     }
 
     // --- sub-tab strip, off the top of the content column

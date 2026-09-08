@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import * as tokens from '../../content/ui/tokens.view'
 
@@ -126,26 +127,58 @@ describe('the UI carries no hue', () => {
   })
 })
 
-describe('the glass adds no hue (ADR 0122)', () => {
-  const hex = (n: number): string => `#${n.toString(16).padStart(6, '0')}`
-  it('tints with GROUND and lights with INK — the two colours the file already has', () => {
-    for (const g of [tokens.GLASS, tokens.GLASS_HUD]) {
-      expect(hex(g.tint)).toBe(tokens.GROUND)
-      expect(hex(g.rim)).toBe(tokens.INK)
+/**
+ * NOTHING IS PAINTED BEHIND A MARK (ADR 0122's addendum).
+ *
+ * ADR 0122 gave every panel a material — a tinted body thickening toward the
+ * rim, a hairline at the boundary. It made the curve read as shading rather
+ * than as bent type, which is what it was for, and it was reverted anyway:
+ * a body inside a rim is a window, and every readout became a tile pasted on
+ * the picture.
+ *
+ * This is the rule that replaced it, and it is the ink note's rule from the
+ * beginning — so it is worth a gate for the same reason the chroma rule above
+ * is. A body comes back one panel at a time, each one defensible on its own,
+ * and the argument for a bare surface is gone before anyone re-reads it.
+ *
+ * Source text rather than behaviour because the alternative needs a WebGPU
+ * device: `panelMaterial` decides on the presence of the key, so the presence
+ * of the key is the thing to pin. Same idiom as `multiplayer-off.test.ts`.
+ */
+describe('the surface is bare (ADR 0122’s addendum)', () => {
+  const VIEWS = ['menu/shell', 'hud/hud', 'title/title', 'hud/menu-button']
+
+  it('declares no glass on any panel in content', () => {
+    for (const rel of VIEWS) {
+      const src = readFileSync(new URL(`../../content/ui/${rel}.view.ts`, import.meta.url), 'utf8')
+      expect(src, `${rel}.view.ts declares a panel body`).not.toMatch(/^\s*glass:/m)
     }
   })
-  it('keeps the body a body, not a wall — the world shows through', () => {
-    for (const g of [tokens.GLASS, tokens.GLASS_HUD]) {
-      expect(g.body).toBeGreaterThan(0)
-      expect(g.body + g.edge, 'opaque at the rim').toBeLessThan(0.6)
-      expect(g.rimStrength).toBeGreaterThan(0)
-      expect(g.rimStrength).toBeLessThanOrEqual(1)
+
+  it('keeps no body token for one to be declared FROM', () => {
+    // The tokens went with the panels. A file that still exported a spec is a
+    // loaded gun: the next panel that wants to stand out reaches for it.
+    for (const key of ['GLASS', 'GLASS_HUD']) {
+      expect(key in tokens, `tokens.view.ts still exports ${key}`).toBe(false)
     }
-    // The readouts are the quieter glass: always up, caught at the edge of
-    // vision — a body that competed with the world there would be furniture.
-    expect(tokens.GLASS_HUD.body).toBeLessThan(tokens.GLASS.body)
-    expect(tokens.GLASS_HUD.sweep, 'a readout does not materialise').toBe(0)
-    expect(tokens.GLASS.sweep).toBeGreaterThan(0)
+  })
+
+  it('leaves CONTOUR to the reticle, and to nothing else', () => {
+    // The one ground painted under a mark anywhere in the design, and it is
+    // argued: the reticle's worst backdrop is GUARANTEED — the muzzle flash
+    // blooms at screen centre on exactly the frame it is read. Every other
+    // mark may pick its moment. ADR 0071.
+    //
+    // Pinned as "which FILES may say the word", because that is the shape the
+    // exception actually has: it belongs to the CENTRE marks, so it lives
+    // with them — the reticle and its brackets in `crosshair`, the hit tick
+    // in `damage`, which is the list CONTOUR's own doc gives. A readout
+    // reaching for it is the bare surface leaking away one mark at a time,
+    // which is how a body arrived the first time.
+    const users = readdirSync(new URL('../../content/ui/', import.meta.url), { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.view.ts'))
+      .filter((f) => /\bCONTOUR\b/.test(readFileSync(new URL(`../../content/ui/${f}`, import.meta.url), 'utf8')))
+    expect(users.sort()).toEqual(['hud/crosshair.view.ts', 'hud/damage.view.ts', 'tokens.view.ts'])
   })
 })
 

@@ -49,7 +49,7 @@ import {
   YAW_RIGHT,
 } from '../layout/hud.view'
 import { hudScaleAt, uiScale } from '../layout/scale.view'
-import { GLASS_HUD, SPACE } from '../tokens.view'
+import { SPACE } from '../tokens.view'
 import { settings } from '../settings/store.view'
 import { buildSettings, type Category } from '../settings/schema.view'
 import { crossRev, gunSpreadPx, paintCrosshair, DealtMarker } from './crosshair.view'
@@ -541,18 +541,16 @@ export class ColdLightHud implements Hud {
       // FLAT — the one readout with no yaw. It has to land on the same pixels
       // as the menu's mark cell (ADR 0122), and the menu is flat.
       bow: HUD_BOW,
-      // On glass, or three hairlines vanish against a noon sky.
-      glass: GLASS_HUD,
       responsive: (_fw, fh) => {
         const k = uiScale(fh)
         return { w: box.size, h: box.size, scale: k, offset: [box.margin * k, box.margin * k] }
       },
     })
-    // Every instrument below is on the readouts' glass (`GLASS_HUD`, ADR
-    // 0122) — the same material as the menu at half strength, so the set
-    // reads as one system, and a label survives whatever the world puts
-    // behind it. Not the reticle (geometrically true, so no body) and not the
-    // combat pad (marks in space, not instruments on a surface).
+    // Every instrument below is BARE — marks on the world, nothing painted
+    // behind them (ADR 0122's addendum). They carried a body for one commit
+    // and the set read as a row of tiles pasted on the picture; a readout is
+    // a mark the world shows through, and the ink tiers are biased bright for
+    // exactly that job (see `tokens.view.ts`).
     this.vitals = s.panel({
       cssW: HUD_SIZE.vitals.w,
       cssH: HUD_SIZE.vitals.h,
@@ -560,7 +558,6 @@ export class ColdLightHud implements Hud {
       yaw: YAW_LEFT,
       pitch: PITCH_BOTTOM,
       bow: HUD_BOW,
-      glass: GLASS_HUD,
       responsive: edgeReadout(1, -1),
     })
     /**
@@ -583,12 +580,11 @@ export class ColdLightHud implements Hud {
       yaw: YAW_LEFT,
       pitch: PITCH_BOTTOM,
       bow: HUD_BOW,
-      glass: GLASS_HUD,
       responsive: (_fw, fh) => {
         const k = hudScaleAt(fh) * settings.hudScale()
-        // A gap between the two bodies: pitched −10°, the tank's near edge and
-        // health's far edge project a few px into each other, and two glass
-        // bodies on one pixel is a seam (`NoBlending`).
+        // A gap between the two: pitched −10°, the tank's near edge and
+        // health's far edge project a few px into each other, and two panels
+        // on one pixel is a seam (`NoBlending`).
         return { scale: k, offset: [HUD_MARGIN * k, -(HUD_MARGIN + HUD_SIZE.vitals.h + SPACE.s2) * k] }
       },
     })
@@ -599,7 +595,6 @@ export class ColdLightHud implements Hud {
       yaw: YAW_RIGHT,
       pitch: PITCH_BOTTOM,
       bow: HUD_BOW,
-      glass: GLASS_HUD,
       // On a handheld the magazine lives in the pad's right-edge column —
       // directly ABOVE the button cluster (fire → cluster → ammo), so the
       // count reads just past the thumb's verbs, and scaled down: a hero
@@ -619,7 +614,6 @@ export class ColdLightHud implements Hud {
       cssW: HUD_SIZE.notice.w,
       cssH: HUD_SIZE.notice.h,
       anchor: 'bottom',
-      glass: GLASS_HUD,
       responsive: (_fw, fh) => {
         const k = hudScaleAt(fh) * settings.hudScale()
         return { scale: k, offset: [0, -(HUD_MARGIN + HUD_SIZE.ammo.h) * k] }
@@ -639,7 +633,6 @@ export class ColdLightHud implements Hud {
       // the cheap path and gets no fringe at all). It read as a flat overlay
       // pasted on a curved-glass interface, which is exactly what it was.
       bow: HUD_BOW,
-      glass: GLASS_HUD,
       // The same corner helper the other edge readouts use, rather than a
       // hand-rolled offset: it was top-CENTRE, which needed only a vertical
       // nudge, and the margin on a corner has to be both.
@@ -651,7 +644,6 @@ export class ColdLightHud implements Hud {
       anchor: 'top-left',
       yaw: YAW_LEFT,
       bow: HUD_BOW,
-      glass: GLASS_HUD,
       // Below the button, which owns the corner.
       responsive: (_fw, fh) => {
         const k = hudScaleAt(fh) * settings.hudScale()

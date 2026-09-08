@@ -12,9 +12,10 @@ would act on. A status file you have to date-check is not a status file. Cut
 it again the moment it starts reading like a changelog.)*
 
 ---
-**2026-09-07, branch `dhin`** — **the glass has a material, the menu takes the
-frame, and a phone gets its own shape**
-([ADR 0122](docs/decisions/0122-the-glass-gets-a-material-and-the-menu-takes-the-frame.md)),
+**2026-09-07, branch `dhin`** — **the menu takes the frame and a phone gets its
+own shape; the glass it arrived with is already gone**
+([ADR 0122](docs/decisions/0122-the-glass-gets-a-material-and-the-menu-takes-the-frame.md)
+and its addendum),
 on top of the water's second pass and the rocks ([ADR 0121](docs/decisions/0121-the-water-mirrors-the-sky-and-the-shore-is-a-gradient.md),
 [ADR 0120](docs/decisions/0120-a-rock-is-stood-on-where-it-is-seen.md)), the
 front door ([ADR 0119](docs/decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md))
@@ -24,7 +25,7 @@ All three gates green; the UI pass moved no stamp and no golden (it is view
 code and layout arithmetic); the water/rock work before it moved the stamp
 four times and re-baselined the probe twice.
 
-## The interface, reviewed at every size
+## The interface, reviewed at every size — and then stripped
 
 **Looked at first** at 1891×887, 863×440 and 490×844 (the two phone frames
 with `isHandheld` forced from the console — a real phone is still owed). The
@@ -35,27 +36,50 @@ left ~150 px for the column, labels truncated to one letter, five tab labels
 printed through each other, and the footer named keyboard keys on a device
 without a keyboard.
 
-**What is in the tree now:** every panel may declare `glass` — a body of the
-night at low coverage that thickens toward the rim, a highlight keyed to the
-real surface normal (this is how the curve reads now: as shading, not as bent
-type), a hairline at the boundary, and a sweep as the menu materialises
-(coverage + 3 % scale, 0.32 s, off under reduced motion). The menu is the
-frame less the corner mark's own margin, so the mark is the header's leading
-square and the way out — the HUD's button hides while the shell is up and the
-shell paints the same icon in the same box. Under 600 design px the same lists
-STACK: mark and wordmark, a tab band, a category strip, full-width rows, the
-Home well as a band; strip cells are sized to their words, choice rows too
-narrow for a strip show one value with a segmented position track and step on
-tap, every touch target is 44 px, and the prompt strip is gone on a thumb
-unless a pad is connected. Every instrument sits on the readouts' glass at half
-strength; the reticle and the combat pad stay bare. One `promptStrip` paints
-both footers; the title's row ids use the menu's parser.
+**The pass answered all of that with layout AND with a material, and the
+material lasted one commit.** Every panel got a body of the night thickening
+toward the rim, a lit rim and a hairline at the boundary. It did exactly what
+it was built to do — the curve read as shading rather than as bent type — and
+it was reverted on being looked at, because a body inside a rim is a WINDOW.
+The menu read as a sheet pasted on the picture with a band of untouched world
+past every edge, the character well as a second box cut inside the first, and
+the eight readouts as tiles. Dropping the coverages would only have made a
+fainter window; the rim draws the boundary and the boundary was the fault.
+
+**What is in the tree now:** the surface is bare — marks on the world, nothing
+painted behind them, `panelMaterial`'s no-spec path (one shader branch cheaper
+than the glass one). An open menu DIMS the world rather than covering it. The
+LAYOUT is untouched and it is most of the pass: the menu is the frame less the
+corner mark's own margin inside the safe area, so the mark is the header's
+leading square and the way out — the HUD's button hides while the shell is up
+and the shell paints the same icon in the same box. Under 600 design px the
+same lists STACK: mark and wordmark, a tab band, a category strip, full-width
+rows, the Home well as a band; strip cells are sized to their words, choice
+rows too narrow for a strip show one value with a segmented position track and
+step on tap, every touch target is 44 px, and the prompt strip is gone on a
+thumb unless a pad is connected. One `promptStrip` paints both footers; the
+title's row ids use the menu's parser.
+
+**The rule is a gate, because a body returns one panel at a time** — which is
+how this one arrived. `site/test/ui-tokens.test.ts` reads the four panel views
+and fails on a `glass:` key, fails if the tokens come back, and pins `CONTOUR`
+to the two files that draw centre marks. `GlassSpec` and the material's glass
+path stay in `@schizo/ui`, unused and deliberately so.
+
+**Seen after, on the production build at 1568×735 and 490×757, golden hour:**
+Home and Settings full-bleed with no boundary anywhere, the title's list bare
+over a lit meadow, the portrait stack with its four tabs, and the corner mark
+against the sky.
 
 **Known and recorded:** the four shipped tabs fit a portrait phone's strip in
-full; a fifth (Multiplayer, parked) would clip its label there. A frosted blur
-of the world behind the menu is the one glass cue not built — it is a pass
-that must exist at all times (ADR 0011), so it is its own step, gated to HIGH.
-Not seen: a real phone, a pad, the dark moods over the new body, motion.
+full; a fifth (Multiplayer, parked) would clip its label there. The one thing
+the material was buying that nothing now buys is the CORNER MARK against a
+bright sky — bare, its three ranked bars lose two (`INK` survives golden hour,
+`INK_DIM` is faint, `INK_FAINT` is gone). That is the state it was in before
+this pass, so it is a restoration rather than a regression, and the remedy if
+it is wanted is `CONTOUR` and not a body (PLAN). The frosted blur that was the
+last unbuilt glass cue is moot. Not seen: a real phone, a pad, the dark moods
+over a bare surface, motion.
 
 ## The water, second pass
 
@@ -155,9 +179,9 @@ with per-object culling.
 `index.html` no longer asks for a tap — it dismisses itself the moment the app
 is ready, because the title behind it is the press-start and asks for its own
 gesture (Play takes the pointer lock on a desktop and fullscreen on a phone,
-both from inside that click). What it reveals: the map, the hero
+both from inside that click). What it reveals: the map FULL-BLEED, the hero
 standing on the deck, a camera-owned `title` shot circling it slowly and
-pushing in, the bars, the wordmark top-left, and bottom-right a list of three
+pushing in, the wordmark top-left, and bottom-right a list of three
 — Play, Settings, Account — each with a live value (the last mode played, the
 graphics tier, Guest or the name you are wearing). Play unfolds into the
 modes from `MODE_IDS` with a blurb each; Settings and Account open the menu
@@ -179,6 +203,20 @@ cannot draw cannot tick, so the cap did all the work.) The in-scene beat after
 Play covers the skins; the population is seeded once they are warm, so the
 Director's first wave starts about a second before control rather than for the
 whole of a first visit's download. On the desktop that was looked at, the beat is the 0.9 s hold.
+
+**No cinematic bars, and the layout moved with them** (ADR 0119's addendum).
+The title borrowed the death shot's mask at 0.07, and a mask is a DURATION
+device: four seconds of a death is a camera, a screen you sit reading is
+furniture. The panels had been inset by `bar + margin / 2` to clear it, so the
+mask was carrying most of the vertical inset — the inset is a whole
+`TITLE_MARGIN` on all four sides now, and a landscape phone's wordmark clears
+its 84 px floor where it used to sit on it. The takeover keeps the four cues
+that were always doing most of it: the lens opening from `HFOV_AIM − 2` to
+play's, the orbit handing to the shoulder over the book's longest blend, the
+focus racking off the subject, and the cross-fade. `ShotSpec.letterbox` and
+`death`'s 0.11 are untouched — the title declines the device, it is not gone.
+**The swoop's feel has not been judged without the bars**; a still cannot
+answer 1.4 s of motion, and the lever if it reads flat is a deeper focus rack.
 
 **The pawn stands on the deck instead of dropping onto it.** `spawnPos` was a
 flat `y 5` — it had to clear the deck by the tallest body's capsule half, so

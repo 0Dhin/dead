@@ -79,9 +79,6 @@ this.shield = s.panel({
   yaw: YAW_LEFT,          // left panels take a POSITIVE yaw; right, negative
   pitch: PITCH_BOTTOM,
   bow: HUD_BOW,
-  // The readouts' glass (ADR 0122). Leave it off only for a mark that must be
-  // geometrically true, like the reticle.
-  glass: GLASS_HUD,
   // `edgeReadout(sx, sy)` — local to hud.view.ts. It puts the panel a scaled
   // HUD_MARGIN in from the named corner, and scaling the margin WITH the panel
   // is the part that is easy to forget: a HUD that scales its panels but not
@@ -690,19 +687,29 @@ the type scale never needs re-tuning per device.
 
 `site/test/ui-layout.test.ts` sweeps both shapes at every size on both pointers.
 
-### The glass
+### No panel has a body
 
-A panel may declare `glass: GlassSpec` (ADR 0122). The package draws a **body**
-that thickens toward the rim, a **rim** — a highlight keyed to the real surface
-normal, and a hairline at the boundary — and a **sweep** on reveal
-(`Panel.setReveal`). `Panel.setClear(rect)` lifts the body from a region and
-leaves the marks (the Home tab's well). The colours are `GLASS` and `GLASS_HUD`
-in `tokens.view.ts` — GROUND and INK, and `ui-tokens.test.ts` holds them there.
-Which panels take it: the menu and the title's list at full strength, every
-readout and the corner mark at half; **not the reticle** (it must be
-geometrically true) and **not the combat pad** (marks in space, not instruments
-on a surface). The curve reads through this shading now — do not reach for a
-stronger bow; ADR 0017's addenda record three times that did not work.
+**Nothing is painted behind a mark**, and this is a gate rather than a habit
+(`ui-tokens.test.ts` reads the four panel views and fails on a `glass:` key).
+
+`@schizo/ui` still *knows* how: a panel may declare `glass: GlassSpec` and get
+a body, a rim and a sweep. None does. ADR 0122 gave every panel one, it worked
+exactly as designed, and it was reverted the same day — a body inside a rim is
+a window, and the menu read as a sheet pasted on the picture rather than as an
+interface on the world (that ADR's addendum has the whole argument). The seam
+stays because the framework knowing the trick is not the same as this game
+asking for it; the test is what keeps "unused" true.
+
+So the curve is carried by the bow and by the type riding it, as it always
+was — **do not reach for a stronger bow** to compensate; ADR 0017's addenda
+record three times that did not work, and ADR 0122 is the fourth. An open menu
+DIMS the world behind it (`MENU_DIM`) instead of covering it.
+
+The one exception is `CONTOUR`, and it is argued: the centre marks paint their
+own ground because the muzzle flash blooms at screen centre on exactly the
+frame the reticle is read (ADR 0071, below). A mark whose bad backdrop is
+GUARANTEED is what that token is for — which makes it, and not a body, the
+remedy if the corner mark's quiet bars ever need help against a bright sky.
 
 ## The look, and the one rule that is a gate
 

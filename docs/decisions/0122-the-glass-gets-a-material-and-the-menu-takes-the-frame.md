@@ -198,3 +198,67 @@ the curves they claim.
   mid-way, the landscape phone with its footer gone and the narrow rows, the
   portrait stack navigated with the keys. Not seen: a real phone, a pad, the
   dark moods over the new body, and anything in motion at speed.
+
+## Addendum — the material is gone; the layout stays
+
+**The glass was reverted, on looking at it, the same day it landed.** It did
+what §1 said it would: the curve reads as shading rather than as bent type,
+the quiet ink tiers survive a bright sky, and a margin becomes a bezel. Every
+sentence of the argument above still holds. It lost anyway, and the reason is
+one the argument never considered:
+
+**A body inside a rim is a WINDOW, and a screen of windows is a screen of
+cards.** The menu stopped reading as an interface on the world and started
+reading as a sheet pasted on the picture — a hairline tracing a bowed
+rectangle, a band of untouched world past every edge, and the character well
+a second box cut inside the first. The eight readouts each became a tile. The
+report was exactly that: *"it looks like it is in a window and we don't want
+that, we want the window to be the whole screen"*, and *"it looked better
+before"*.
+
+That is not a tuning miss. Dropping the coverages would have made a fainter
+window, not no window; the rim is what draws the boundary and the boundary is
+the thing that was wrong. So the surface is bare again — `panelMaterial`'s
+no-spec path, which is one shader branch cheaper than the glass one.
+
+**What went:** the `GLASS` / `GLASS_HUD` tokens, the eight `glass:`
+declarations (the menu, the title's list, six readouts and the corner mark),
+and the well's `setClear` — with no body to lift, a hole in nothing is
+nothing.
+
+**What stays, and it is most of this ADR:** §2's frame rule (the panel is the
+safe area less the mark's own margin, and the mark is the header's leading
+square), §3's stacked shape under 600 design px, §4's single `promptStrip`,
+the 44 px targets, the flat menu and flat button that make the two marks
+coincide, and the whole layout suite. The pass's *spacing* was never what was
+wrong — it is the reason this is an addendum and not a revert commit.
+
+**The one thing the material was buying that nothing now buys**, named because
+it is a real cost and not a hypothetical: the corner mark's three ranked bars
+against a pale sky. `INK` survives it; `INK_DIM` is faint and `INK_FAINT` is
+gone at golden hour, which is what the deleted comment ("or three hairlines
+vanish against a noon sky") was about. This is the state the button was in
+before this ADR, so it is a restoration rather than a regression — but if it
+wants fixing, the answer is `CONTOUR`, the reticle's under-stroke (ADR 0071),
+and not a body: a mark whose bad backdrop is GUARANTEED is exactly the
+exception that token already exists for. It would want `ui-tokens.test.ts`'s
+scope list widened by one, deliberately.
+
+**Moot now:** the frosted blur under the Consequences above. It was the last
+glass cue and there is no glass to cue.
+
+**The rule is a gate.** `site/test/ui-tokens.test.ts` reads the four panel
+views and fails on a `glass:` key, fails if the tokens come back, and pins
+`CONTOUR` to the two files that draw centre marks. A body returns one
+defensible panel at a time — that is how this one arrived — so the argument
+for a bare surface is held by a test rather than by this paragraph.
+
+**The seam is still there.** `GlassSpec` and `panelMaterial`'s glass path stay
+in `@schizo/ui`, unused: the framework knowing how to draw a body is not the
+same as this game asking for one, and deleting it would foreclose a decision
+that is content's to make. The test is what keeps "unused" true.
+
+**Seen live**, on the production build at 1568×735 and 490×757, golden hour:
+the Home and Settings tabs full-bleed with no boundary anywhere, the title's
+list bare over a lit meadow, the portrait stack, and the corner mark against
+the sky (above). Not seen: a real phone, a pad, the dark moods, motion.

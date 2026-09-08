@@ -114,21 +114,37 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
       documented where it is spent (`HORDE_DEFAULT` and each `seed` in
       `content/modes/kit.ts`); the `MODE_HORDE` table that used to say it was
       removed with its only reader.
-- [ ] **The glass on a real phone, a pad, and the dark moods.** ADR 0122's
-      material, the stacked shape and the mark-as-header were looked at on a
-      desktop with `isHandheld` forced; the layout is held at every size, the
-      picture is not. Owed: a phone in both orientations (the 12 px margin
-      under a notch, the 44 px strips under a thumb, the corner button at its
-      touch size), a stick through the stacked graph, and `blackout`/`pitch`
-      behind a body that is the night's own colour.
+- [ ] **The bare surface on a real phone, a pad, and the dark moods.** ADR
+      0122's stacked shape and mark-as-header were looked at on a desktop with
+      `isHandheld` forced, and its material has since gone (that ADR's
+      addendum); the layout is held at every size, the picture is not. Owed: a
+      phone in both orientations (the 12 px margin under a notch, the 44 px
+      strips under a thumb, the corner button at its touch size), a stick
+      through the stacked graph, and `blackout`/`pitch` — where the question
+      is now the opposite one, whether bone-white marks over a nearly black
+      world read as too STARK with nothing under them.
       → [ADR 0122](docs/decisions/0122-the-glass-gets-a-material-and-the-menu-takes-the-frame.md)
-- [ ] **Frost the world behind the menu.** The one glass cue ADR 0122 did not
-      build: a downsampled blur of the frame under the panel, mixed by the
-      body. It is a pass that must exist in the graph at all times (ADR 0011),
-      so it costs on every tier whether or not the menu is open — gate it to
-      HIGH, measure it in the sidebar within one page load, and look at it
-      against the character well, which must stay sharp.
-      → `packages/ui/src/surface/scene.ts` (`composite`), `content/world/quality.view.ts`
+- [ ] **The corner mark against a bright sky.** Bare, its three ranked bars
+      lose two: `INK` survives golden hour, `INK_DIM` is faint and `INK_FAINT`
+      is gone — measured on the production build, and the state the button was
+      in before ADR 0122 as well. It is the only way into the menu on a phone,
+      so it is the one mark that cannot pick its moment. The remedy, if it is
+      wanted, is `CONTOUR` — the reticle's under-stroke (ADR 0071), which is
+      the exception that exists for exactly this — and NOT a body; it wants
+      `ui-tokens.test.ts`'s scope list widened by one, deliberately, and an
+      eye on whether an under-stroke on a 2 px bar reads as a shadow.
+      → `content/ui/hud/menu-button.view.ts`
+- [ ] **Does the swoop still land without the bars?** ADR 0119's addendum took
+      the mask off the title and left the other four cues (the lens opening to
+      play's, the orbit handing to the shoulder, the focus rack, the
+      cross-fade). It has not been FELT — 1.4 s of motion, which a still
+      cannot answer. If it reads flat, the lever named there is the focus
+      rack: the title already declares `focus: 'subject'`, so carrying a
+      genuinely shallow frame and racking it crisp on Play is the film device
+      the mask was standing in for. Cheap to try, and a HIGH-only effect —
+      check what it reads as on a tier with no depth of field before spending
+      the transition on it.
+      → `content/world/camera.view.ts` (the `title` row), [ADR 0119](docs/decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md)
 - [ ] **A second title shot.** One orbit reads well; a book of two or three
       stations cut between on a clock (the pond at dawn, the wood, the plaza
       from the warehouse roof) would show the world the way the probe

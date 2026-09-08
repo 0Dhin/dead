@@ -4,7 +4,6 @@ import {
   MARK_H,
   MARK_H_MIN,
   MENU_W,
-  TITLE_LETTERBOX,
   footprint,
   markLayout,
   menuHeight,
@@ -52,17 +51,27 @@ const SIZES: Array<[number, number]> = [
 
 describe('the two panels fit the frame and each other', () => {
   for (const touch of [false, true]) {
-    it(`clear the bars, stay inside, and never overlap — ${touch ? 'thumb' : 'mouse'} margins`, () => {
+    it(`sit a margin in, stay inside, and never overlap — ${touch ? 'thumb' : 'mouse'} margins`, () => {
       for (const [fw, fh] of SIZES) {
         const f = titleFrame(fw, fh, touch, 3)
         const mark = footprint('top-left', fw, fh, f.mark, f.k)
         const menu = footprint('bottom-right', fw, fh, f.menu, f.k)
         const where = `${fw}×${fh}`
-        const bar = fh * TITLE_LETTERBOX
         expect(contains(rect(0, 0, fw, fh), mark), `mark off the frame at ${where}`).toBe(true)
         expect(contains(rect(0, 0, fw, fh), menu), `menu off the frame at ${where}`).toBe(true)
-        expect(mark.y, `mark under the top bar at ${where}`).toBeGreaterThanOrEqual(bar)
-        expect(menu.y + menu.h, `menu under the bottom bar at ${where}`).toBeLessThanOrEqual(fh - bar + 0.5)
+        // The inset is the SAME on all four sides now the bars are gone (ADR
+        // 0119's addendum). It used to be `bar + margin / 2` vertically — the
+        // mask carried most of it — so zeroing the bars without this would
+        // have put the wordmark half a margin from the top edge.
+        for (const [name, r] of [
+          ['mark', mark],
+          ['menu', menu],
+        ] as const) {
+          expect(r.x, `${name} left inset at ${where}`).toBeGreaterThanOrEqual(f.margin - 0.5)
+          expect(fw - (r.x + r.w), `${name} right inset at ${where}`).toBeGreaterThanOrEqual(f.margin - 0.5)
+        }
+        expect(mark.y, `mark top inset at ${where}`).toBeCloseTo(f.margin, 6)
+        expect(fh - (menu.y + menu.h), `menu bottom inset at ${where}`).toBeCloseTo(f.margin, 6)
         expect(overlaps(mark, menu), `mark and menu cross at ${where}`).toBe(false)
       }
     })
@@ -76,9 +85,14 @@ describe('the two panels fit the frame and each other', () => {
       expect(f.menu.w).toBeLessThanOrEqual(MENU_W)
     }
     expect(titleFrame(1920, 1080, false, 3).menu.w).toBe(MENU_W)
-    // A tall desktop gets the full mark; a phone gets the floor.
+    // A tall desktop gets the full mark; a landscape phone gets the floor.
     expect(titleFrame(1920, 1080, false, 3).mark.h).toBe(MARK_H)
-    expect(titleFrame(844, 390, true, 3).mark.h).toBe(MARK_H_MIN)
+    expect(titleFrame(844, 390, false, 3).mark.h).toBe(MARK_H_MIN)
+    // And with a THUMB's tighter margin the same frame now clears the floor,
+    // which it did not before the bars went (ADR 0119's addendum): the mask
+    // was eating 2 × 7 % of a 390 px height and the layout only gives one
+    // extra margin back. A landscape phone's wordmark is bigger for it.
+    expect(titleFrame(844, 390, true, 3).mark.h).toBeGreaterThan(MARK_H_MIN)
   })
 
   it('shrinks the chrome below the reference height and never grows it', () => {
@@ -152,11 +166,18 @@ describe('the list', () => {
 })
 
 describe('the title shot', () => {
-  it('owns the look, draws the bars the layout clears, and frames the body off-centre', () => {
+  it('owns the look, wears NO bars, and frames the body off-centre', () => {
     for (const p of [DESKTOP, HANDHELD]) {
       const t = buildShots(p, 1, 0).title!
+      const d = buildShots(p, 1, 0).death!
       expect(t.look).toBe('camera')
-      expect(t.letterbox).toBe(TITLE_LETTERBOX)
+      // ADR 0119's addendum: the title is a screen you sit looking at, and a
+      // mask reads as furniture there. The DEATH shot keeps its bars — four
+      // seconds, and the moment they were built for — so this is the title
+      // declining them, not the device being deleted.
+      expect(t.letterbox).toBe(0)
+      expect(d.letterbox).toBeGreaterThan(0)
+      // The lens, the orbit and the focus are what carry the takeover now.
       expect(t.focus).toBe('subject')
       expect(t.camera?.shift ?? 0).toBeGreaterThan(0)
       expect(t.camera?.orbitRate ?? 0).toBeGreaterThan(0)

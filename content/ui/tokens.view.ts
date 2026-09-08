@@ -20,8 +20,6 @@
  * distinguished by colour, so there is nothing to fail.
  */
 
-import type { GlassSpec } from '@schizo/ui'
-
 // --- Ink. Three tiers, and they are SOLID TINTS rather than alpha ---------
 //
 // This is the most transferable lesson from the ancestor's console. Alpha
@@ -62,41 +60,25 @@ export const RAIL = '#101820'
  *  chrome, never a selection, never an accent. See the header. */
 export const THREAT = '#ff4a3a'
 
-// --- Glass. The surface the marks sit on (ADR 0122) ------------------------
+// --- No glass. The marks sit on the world (ADR 0122's addendum) ----------
 //
-// For its first months this interface was marks on an INVISIBLE surface — no
-// body, no rim — and every attempt to make its curve read harder failed the
-// same way, because the only cue the glass had for being curved was the
-// distortion of its own type (ADR 0017's addenda). The material is the cue
-// that was missing: a body of the night at low coverage that thickens toward
-// the rim, and a highlight in the ink colour where the surface turns toward
-// the light. Both are the two colours this file already has — the glass adds
-// no hue, and `ui-tokens.test.ts` holds it to GROUND and INK exactly.
+// ADR 0122 gave every panel a material — a body of the night thickening
+// toward the rim, a hairline at the boundary — so the curve would read as
+// shading rather than as bent type. It did exactly that and it still lost:
+// a body with a rim around it is a WINDOW, and a screen of windows is a
+// screen of cards. The menu read as a sheet pasted on the picture with a
+// band of untouched world past every edge, and each readout as its own tile.
 //
-// Coverages are deliberately low. The point of a body is that the panel has
-// an EXTENT — a margin becomes a bezel — not that the world goes away behind
-// it; the world showing through is what a display strapped to a person does.
-
-/** The menu and the title's list: read standing still, so the fullest body. */
-export const GLASS: GlassSpec = {
-  tint: 0x080c11,
-  body: 0.22,
-  edge: 0.26,
-  rim: 0xf2f6f8,
-  rimStrength: 0.4,
-  sweep: 0.55,
-}
-/** The combat readouts and the corner mark: caught at the edge of vision, so
- *  the same glass at roughly half strength — enough that a label survives a
- *  bright sky behind it, no sweep (they are always there). */
-export const GLASS_HUD: GlassSpec = {
-  tint: 0x080c11,
-  body: 0.12,
-  edge: 0.16,
-  rim: 0xf2f6f8,
-  rimStrength: 0.26,
-  sweep: 0,
-}
+// So the surface is bare again — which is what `panelMaterial` draws when no
+// spec is handed to it, and it is one shader branch cheaper. What ADR 0122
+// built that SURVIVES is its layout: the panel taking the frame, the mark as
+// the header's leading square, the stacked shape under 600 px. The curve is
+// carried by the bow and by the type riding it, as it was before, and an
+// open menu DIMS the world rather than covering it (`MENU_DIM`).
+//
+// The rule this leaves is the one the ink note above already stated: nothing
+// is painted behind a mark. `ui-tokens.test.ts` holds every panel in content
+// to it, and `CONTOUR` below stays the single, argued exception.
 
 /**
  * The reticle's under-stroke — GROUND at partial coverage, drawn one pixel

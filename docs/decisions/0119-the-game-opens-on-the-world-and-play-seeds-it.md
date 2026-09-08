@@ -245,3 +245,56 @@ any script runs and the word the scene draws after are the same word.
 - **Not seen on a phone.** The layout is asserted at a landscape phone's
   size and a portrait one's; the picture on either is owed eyes (C3). The
   desktop look was taken on a real GPU before this landed — see STATUS.
+
+## Addendum — the title wears no bars
+
+**§1's bars are gone** (`TITLE_LETTERBOX` 0.07, borrowed from the death shot).
+The report: *"the black bars are just not working for us… we want to get rid
+of them but still keep a high quality scene."*
+
+The borrowing is where the mistake was, and it is visible in hindsight.
+**A mask is a duration device.** The death shot wears one for four seconds:
+it arrives, it says *this is being shown to you rather than played by you*,
+and it is over before the eye asks about the two black rectangles. A title is
+a screen you sit in front of — reading a list, changing a setting, coming back
+from the menu — and across that span the same mask stops reading as a camera
+and starts reading as furniture, two strips of nothing on a game that is
+otherwise showing you its best view. The two shots have the same *look* and
+opposite *dwell*, and only one of them can afford a mask.
+
+**What replaces it for the takeover: what was already doing most of the work.**
+§1 says "nothing new was built for that transition", and that is exactly why
+this costs so little. The swoop out of the title still opens the lens from
+`HFOV_AIM − 2` to play's `HFOV_FOOT`, still hands a slow orbit to the shoulder
+camera over the longest `blend` in the book, still racks focus off the subject
+(`focus: 'subject'` → none), and still cross-fades the title's panels against
+the HUD's arrival on one shared curve. The bars were the loudest of those five
+and the only one that was not also a camera doing something.
+
+**The layout moved with them, and had to.** The panels were inset by
+`bar + margin / 2` — a mark drawn on the mask is a mark drawn on nothing — so
+the mask was carrying most of the vertical inset and zeroing it alone would
+have left the wordmark half a margin from the top edge. The inset is a whole
+`TITLE_MARGIN` on all four sides now: on a full-bleed frame the marks sit a
+frame margin in, which is what that token means everywhere else in the design.
+`TitleFrame.bar` is gone with it.
+
+One consequence worth naming because a test had to change: a landscape phone's
+wordmark is **bigger**. At 844×390 the mask ate 2 × 7 % of 390 px and the new
+arithmetic gives only one extra margin back, so `mark.h` clears its 84 px floor
+on a thumb where it used to sit on it.
+
+**The device is not deleted.** `ShotSpec.letterbox`, its ease
+(`LETTERBOX_EASE`, "bars slide, they do not cut") and the post node all stay,
+and `death` still wears 0.11. `title.test.ts` pins both halves — the title at
+0, the death shot above 0 — so this reads as the title declining a device
+rather than as the device being removed.
+
+**Seen after**, on the production build at 1568×735, golden hour: the title
+full-bleed with the lake and the ridge running edge to edge, the wordmark and
+the list a margin in, the Play list unfolding, and the swoop into the shoulder
+camera. **Not judged: the FEEL of that swoop without the bars** — it is 1.4 s
+of motion and a still cannot answer it (RULES C2/C3). If it lands flat, the
+lever is the focus rack: the title already declares `focus: 'subject'`, and
+carrying a genuinely shallow frame there and racking it crisp on Play is the
+film device a mask was standing in for.
