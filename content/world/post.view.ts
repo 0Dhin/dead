@@ -3,8 +3,6 @@ import type { View } from '@schizo/client'
 import type { Node, UniformNode } from 'three/webgpu'
 import {
   cdl,
-  exponentialHeightFogFactor,
-  densityFogFactor,
   exp,
   float,
   fog,
@@ -12,7 +10,6 @@ import {
   luminance,
   mix,
   mrt,
-  mx_fractal_noise_float,
   normalView,
   output,
   pass,
@@ -38,6 +35,18 @@ import { type Volumetrics } from './volumetric.view'
 import { type GodRays } from './godrays.view'
 import { FROXEL_GRID, type Froxels } from './froxel.view'
 import { GatherDofNode, gatherDof } from './dof.view'
+import {
+  MIST_AERIAL,
+  MIST_ANISOTROPY,
+  MIST_BANKS,
+  MIST_DENSITY,
+  MIST_FLOOR,
+  MIST_GLOW,
+  MIST_HEIGHT,
+  mistBankNode,
+  mistColorNode,
+  mistTauNode,
+} from './mist.view'
 
 /**
  * The post stack — the FRAME around the night, and the half of horror a
@@ -78,55 +87,12 @@ const BLOOM_STRENGTH = 0.35
 const BLOOM_RADIUS = 0.3
 const BLOOM_THRESHOLD = 1.15
 
-// --- Mist. TWO fog terms, because one is not enough and the failure is
-//     invisible until you climb something.
-//
-//     `exponentialHeightFogFactor` fogs by how far a fragment sits BELOW a
-//     height, so above that height it contributes exactly nothing — a
-//     warehouse roof would sit at 200 m in perfect clarity with no aerial
-//     perspective at all. The height term makes the ground mist; a gentler
-//     `densityFogFactor` puts the distance haze back over everything. They
-//     combine as transmittances (1 − (1−a)(1−b)), which is what two
-//     independent absorbers actually do.
-//
-//     Measured against the factor curve rather than guessed, and the numbers
-//     are quoted AT THE FRAGMENT'S OWN HEIGHT, which is what the term reads
-//     (`positionWorld.y`) — not at the eye. At y = 0 the ground term reaches
-//     0.60 at 25 m and 0.91 at 40 m, so a body's FEET are gone by 40 m; its
-//     head (y ≈ 1.7) is at 0.51 there and only crosses 0.9 near 72 m. That
-//     gradient is the effect — a shape dissolves from the ground up — and it
-//     is why the horde ring (92 m, ~0.98 even at head height) arrives out of
-//     nothing. The aerial term alone leaves ~150 m visible from the roof —
-//     hazy, not blind, which is the point of climbing.
-const MIST_DENSITY = 0.011
-const MIST_HEIGHT = 3.5 // m — waist-to-shoulder on the plaza, ankle-deep upstairs
-const MIST_AERIAL = 0.0075 // the distance haze that survives above MIST_HEIGHT
-
-// --- Banks. Uniform density is the tell that fog is a filter rather than
-//     weather: real mist pools, thins, and drifts. Two octaves of fractal
-//     noise in world XZ modulate the ground term, sliding with `DRIFT` while
-//     `CHURN` slowly reshapes them, so the pattern is never a photograph
-//     sliding sideways.
-//
-//     HONEST LIMIT: this is sampled at the FRAGMENT's world position, not
-//     along the view ray, so it varies across surfaces rather than through
-//     the air. It reads as patchy fog and is a large improvement on flat, but
-//     genuine banks hanging in space are the volumetric pass's job — that one
-//     samples density per raymarch step (see `volumetricScattering`).
-const MIST_NOISE_SCALE = 0.012 // ≈ 80 m features
-const MIST_NOISE_AMOUNT = 0.55 // ±55% swing on the ground density
-const MIST_DRIFT = 0.9 // how fast the pattern slides
-const MIST_CHURN = 0.02 // …and how fast the shapes themselves change
-
-// --- Inscattering, the cheap half. Absorption alone describes what light
-//     LOSES on the way to your eye; it never describes the fog lighting up.
-//     Without some of that, mist reads as a grey sheet no matter how well
-//     the density is tuned. This is the flat approximation: the fog colour
-//     leans toward the moon's colour as you look toward it, which is most of
-//     what "the air glows near the light" looks like, for a dot product.
-//     Per-light scattering with real shadows is the volumetric pass.
-const MIST_SUN_POWER = 4 // tightness of the glow around the moon
-const MIST_SUN_STRENGTH = 0.5
+// --- Mist. The curve, its constants and its colour model live in
+//     `mist.view.ts` (ADR 0123), shared with the froxel volume so the two
+//     readers of the air cannot disagree; `mistNode` below is the post
+//     chain's use of them. The guarantee they carry — feet gone by 40 m, the
+//     horde ring at 92 m arriving out of nothing — is pinned by
+//     `post.test.ts` against the plain-JS twin, not asserted here.
 
 // --- Grade (ASC CDL, applied AFTER the tone map, in display space), and it
 //     is a SPLIT TONE. Offset (the shadows) pulls red and
@@ -478,9 +444,15 @@ const asVec4 = (n: unknown): Vec4Tsl => n as Vec4Tsl
  * has to remember to re-copy.
  */
 export interface MistEnv {
-  /** The sky's horizon uniform. Unit-typed as `unknown` for the same
-   *  `@types/three` colour-node gap the file's other two carry. */
+  /** The air's colour — the horizon leaned toward the look's `fogTint`.
+   *  Unit-typed as `unknown` for the same `@types/three` colour-node gap the
+   *  file's other colours carry. */
   fogColor: unknown
+  /** …the same in a hollow (`MIST_DEEP`), derived by the environment. */
+  deepColor: unknown
+  /** The sky's horizon band itself, untinted — what the distance haze fades
+   *  to, so the far rim meets the dome without a seam. */
+  horizon: unknown
   /** Unit, pointing TOWARD the light. */
   sunDir: unknown
   sunColor: unknown
@@ -515,16 +487,22 @@ export interface PostUniforms {
   /** Post-grade saturation — drops as you are hurt, so the world literally
    *  loses its colour. */
   saturation: FloatU
-  /** Ground-mist density, and the height it pools below. */
+  /** Ground-mist density, and the scale height it thins over (`mist.view.ts`). */
   mistDensity: FloatU
   mistHeight: FloatU
-  /** The distance haze that survives above `mistHeight`. */
+  /** The distance haze that survives above the layer. */
   mistAerial: FloatU
+  /** The height the layer is measured from — `MIST_FLOOR`, the plaza; the
+   *  drown override lifts it. */
+  mistFloor: FloatU
   /** Bank-noise amplitude on the ground mist: 0 = an even wall of it,
    *  high = weather. */
   mistBanks: FloatU
-  /** How hard the mist lights up looking toward the luminary. */
+  /** How hard the mist lights up looking toward the luminary… */
   mistGlow: FloatU
+  /** …and how tightly that glow hugs it — the look's `fogAnisotropy`, the
+   *  same dial the froxel volume's phase function reads. */
+  mistAniso: FloatU
   /**
    * HOW FAR THE WIND HAS BLOWN, in metres — an integral of `windSpeed`, not a
    * multiple of it.
@@ -566,8 +544,10 @@ export function makePostUniforms(): PostUniforms {
     mistDensity: uniform(MIST_DENSITY),
     mistHeight: uniform(MIST_HEIGHT),
     mistAerial: uniform(MIST_AERIAL),
-    mistBanks: uniform(MIST_NOISE_AMOUNT),
-    mistGlow: uniform(MIST_SUN_STRENGTH),
+    mistFloor: uniform(MIST_FLOOR),
+    mistBanks: uniform(MIST_BANKS),
+    mistGlow: uniform(MIST_GLOW),
+    mistAniso: uniform(MIST_ANISOTROPY),
     windPhase: uniform(0),
     gradeSlope: uniform(new THREE.Vector3(...GRADE_SLOPE)),
     gradeOffset: uniform(new THREE.Vector3(...GRADE_OFFSET)),
@@ -661,90 +641,78 @@ function localContrastRatio(tex: SceneTex): FloatTsl {
 }
 
 /**
- * The mist's factor at a distance, in plain JS — the same arithmetic
- * `mistNode` hands to the GPU, kept here so the numbers in `MIST_DENSITY`'s
- * comment are pinned by a test instead of asserted by a comment. 0 = clear,
- * 1 = the fog colour and nothing else.
- *
- * `y` is the FRAGMENT's world height, not the camera's: the ground term only
- * fogs what sits BELOW `mistHeight`, which is the whole reason the aerial term
- * exists. `distance` stands in for `viewZ` — equal down the camera axis, and
- * a little shorter off it, which no number here turns on.
- *
- * TWO deliberate omissions, so the pin stays a pin rather than a second
- * implementation: the drifting `banks` term (this is the curve at banks = 1,
- * which is its mean — the noise is zero-mean by construction) and the sunward
- * tint, which moves COLOUR and never the factor.
- */
-export function mistFactor(
-  distance: number,
-  y: number,
-  density = MIST_DENSITY,
-  height = MIST_HEIGHT,
-  aerialDensity = MIST_AERIAL,
-): number {
-  const below = Math.max(height - y, 0)
-  const ground = 1 - Math.exp(-Math.pow(density * below * distance, 2))
-  const aerial = 1 - Math.exp(-Math.pow(aerialDensity * distance, 2))
-  return 1 - (1 - ground) * (1 - aerial)
-}
-
-/**
- * The mist. Two absorbers combined as transmittances — see MIST_DENSITY for
- * why one is not enough. Assigned to `scene.fogNode`, which r185's
+ * The mist. The curve from `mist.view.ts` — the ray-integrated ground layer
+ * and the distance haze, each squared, combined as transmittances — and its
+ * two-colour mix. Assigned to `scene.fogNode`, which r185's
  * `NodeManager.getFogNode` prefers over the `THREE.Fog` object; setting it
  * back to `null` restores the stock linear band, which is what the OFF tier
  * wants.
+ *
+ * Distances are AXIAL (`positionView.z`), as they always were and as the
+ * froxel slices are: the ray integral is parameterised by the fraction
+ * along the ray, so an axial length scales τ by the same cosine the old
+ * curve carried, and the two readers land on the same texel.
  */
 function mistNode(u: PostUniforms, env: MistEnv, froxTap: ((uv: Node<'vec2'>, dist: Node<'float'>) => Vec4Tsl | null) | null = null): Vec4Tsl {
-  // Banks: two octaves in world XZ, sliding and churning. `.max()` keeps a
-  // thin floor so a trough can never open a clear corridor through the fog,
-  // which would show the horde at a distance the design says you cannot see.
-  // The banks SLIDE on the accumulated wind (see `windPhase`) and CHURN on
-  // plain time: travel is something the wind does to the fog, where the shapes
-  // changing is the fog doing it to itself.
-  const drift = asFloat(u.windPhase.mul(MIST_DRIFT * MIST_NOISE_SCALE))
-  const p = positionWorld.xz.mul(MIST_NOISE_SCALE)
-  const n = asFloat(
-    mx_fractal_noise_float(vec3(p.x.add(drift), p.y.add(drift.mul(0.6)), time.mul(MIST_CHURN)), 2, 2, 0.5),
+  const yCam = asFloat(cameraPosition.y)
+  const yFrag = asFloat(positionWorld.y)
+  const distAx = asFloat(positionView.z.negate())
+  // Banks at the fragment — the same 3D field the volume samples per cell,
+  // so the air beyond the volume's range is the same weather as inside it.
+  const bank = mistBankNode(positionWorld, u.windPhase, asFloat(time), u.mistBanks)
+  const tau = asFloat(mistTauNode(distAx, yCam, yFrag, u.mistDensity, u.mistHeight, u.mistFloor).mul(bank))
+  const aerial = asFloat(u.mistAerial.mul(distAx))
+  const viewDir = asVec3(positionWorld.sub(cameraPosition).normalize())
+  const colour = mistColorNode(
+    {
+      fogColor: asVec3(env.fogColor),
+      deepColor: asVec3(env.deepColor),
+      aerialColor: asVec3(env.horizon),
+      sunColor: asVec3(env.sunColor),
+      sunDir: asVec3(env.sunDir),
+      glow: u.mistGlow,
+      anisotropy: u.mistAniso,
+    },
+    yFrag,
+    u.mistHeight,
+    u.mistFloor,
+    viewDir,
+    tau,
+    aerial,
   )
-  const banks = n.mul(u.mistBanks).add(1).max(0.15)
-
-  // …and the colour leans toward the moon as you look toward it.
-  const toFrag = positionWorld.sub(cameraPosition).normalize()
-  const sunward = asFloat(toFrag.dot(asVec3(env.sunDir)).max(0).pow(MIST_SUN_POWER))
-  const lit = mix(asVec3(env.fogColor), asVec3(env.sunColor), sunward.mul(u.mistGlow))
 
   // ── PHASE 2, on froxel tiers (docs/froxel-fog.md §5): in range the froxel
   //    volume owns the air. The fragment attenuates by the froxel's OWN
-  //    transmittance — per-froxel banks and height, the thing the fragment-
-  //    sampled noise below only approximates — and the in-range in-scatter
-  //    arrives through the post chain's add slot, so this mix carries only
-  //    the BEYOND-range segment of the analytic curve. The algebra:
-  //    out = mat·T_f·T_b + lit·(1−T_b)·T_f + S_in, expressed through fog()'s
-  //    mix(mat, C, F) as F = 1 − T_f·T_b and C = lit·(1−T_b)·T_f/F. At
-  //    d ≤ FROXEL_GRID.far, T_b = 1, so F = 1−T_f and C = 0: pure
-  //    attenuation, with the add slot supplying exactly the light this used
-  //    to paint (the ambient-at-albedo-1 identity in `froxel.view.ts`).
+  //    transmittance — per-froxel banks, pools and height — and the in-range
+  //    in-scatter arrives through the post chain's add slot, so this mix
+  //    carries only the BEYOND-range segment of the analytic curve. The
+  //    algebra: out = mat·T_f·T_b + C·(1−T_b)·T_f + S_in, expressed through
+  //    fog()'s mix(mat, C, F) as F = 1 − T_f·T_b and C' = C·(1−T_b)·T_f/F.
+  //    The beyond-range depth is the SAME RAY's integral past the far wall:
+  //    τ(d)² − τ(far)², with τ(far) taken to the point where the ray leaves
+  //    the volume. At d ≤ far that point is the fragment, T_b = 1 and C' = 0
+  //    — pure attenuation, the add slot supplying the light.
   if (froxTap !== null) {
-    const distAx = asFloat(positionView.z.negate())
     const tap = froxTap(screenUV, distAx)
     if (tap !== null) {
       const Tf = asFloat(tap.a)
-      const below = asFloat(u.mistHeight.sub(positionWorld.y).max(0))
-      const rhoB = asFloat(u.mistDensity.mul(banks).mul(below))
-      const beyond2 = asFloat(distAx.mul(distAx).sub(FROXEL_GRID.far * FROXEL_GRID.far).max(0))
-      const Tb = asFloat(exp(rhoB.mul(rhoB).add(u.mistAerial.mul(u.mistAerial)).mul(beyond2).negate()))
+      const far = FROXEL_GRID.far
+      const inside = asFloat(float(far).div(distAx.max(far)))
+      const dFar = asFloat(distAx.mul(inside))
+      const yFar = asFloat(mix(yCam, yFrag, inside))
+      const tauFar = asFloat(mistTauNode(dFar, yCam, yFar, u.mistDensity, u.mistHeight, u.mistFloor).mul(bank))
+      const groundBeyond = asFloat(tau.mul(tau).sub(tauFar.mul(tauFar)).max(0))
+      const hazeBeyond = asFloat(aerial.mul(aerial).sub(u.mistAerial.mul(u.mistAerial).mul(far * far)).max(0))
+      const Tb = asFloat(exp(groundBeyond.add(hazeBeyond).negate()))
       const F = asFloat(float(1).sub(Tf.mul(Tb)))
-      const C = asVec3(lit.mul(Tb.oneMinus().mul(Tf)).div(F.max(1e-4)))
+      const C = asVec3(colour.mul(Tb.oneMinus().mul(Tf)).div(F.max(1e-4)))
       return asVec4(fog(C, F))
     }
   }
 
-  const ground = asFloat(exponentialHeightFogFactor(u.mistDensity.mul(banks), u.mistHeight))
-  const aerial = asFloat(densityFogFactor(u.mistAerial))
-  const combined = ground.oneMinus().mul(aerial.oneMinus()).oneMinus()
-  return asVec4(fog(lit, combined))
+  const Tg = asFloat(exp(tau.mul(tau).negate()))
+  const Ta = asFloat(exp(aerial.mul(aerial).negate()))
+  return asVec4(fog(colour, float(1).sub(Tg.mul(Ta))))
 }
 
 // ---------------------------------------------------------------------------
@@ -1099,8 +1067,11 @@ export const POST_REST = {
   grain: GRAIN_REST,
   mistDensity: MIST_DENSITY,
   mistHeight: MIST_HEIGHT,
-  mistBanks: MIST_NOISE_AMOUNT,
-  mistGlow: MIST_SUN_STRENGTH,
+  mistAerial: MIST_AERIAL,
+  mistFloor: MIST_FLOOR,
+  mistBanks: MIST_BANKS,
+  mistGlow: MIST_GLOW,
+  mistAniso: MIST_ANISOTROPY,
   focus: DOF_FOCUS_MAX,
   gradeSlope: GRADE_SLOPE,
   gradeOffset: GRADE_OFFSET,

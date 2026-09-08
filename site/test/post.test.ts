@@ -21,11 +21,11 @@ import {
   driveUniforms,
   initialDrive,
   makePostUniforms,
-  mistFactor,
   reactTo,
   restFor,
   type PostDrive,
 } from '../../content/world/post.view'
+import { MIST_AERIAL, MIST_DENSITY, MIST_HEIGHT, mistFactor, mistSigma, mistTau } from '../../content/world/mist.view'
 import { QUALITY, QUALITY_NAMES } from '../../content/world/quality.view'
 import { makeVolumetrics } from '../../content/world/volumetric.view'
 import { makeGodRays } from '../../content/world/godrays.view'
@@ -36,6 +36,8 @@ import { makeFroxels } from '../../content/world/froxel.view'
 function stubMistEnv() {
   return {
     fogColor: new THREE.Color(0x1b2a42),
+    deepColor: new THREE.Color(0x121c2e),
+    horizon: uniform(new THREE.Color(0x28456e)),
     sunDir: uniform(new THREE.Vector3(0, 1, 0)),
     sunColor: uniform(new THREE.Color(0xaec4e8)),
   }
@@ -439,23 +441,27 @@ describe('driveUniforms', () => {
   })
 })
 
-describe('the mist curve', () => {
-  // The numbers MIST_DENSITY's comment claims. Pinned here so a retune has to
-  // move them deliberately rather than quietly invalidating the prose.
+describe('the mist curve (mist.view.ts, ADR 0123)', () => {
+  // THE GAMEPLAY GUARANTEE, pinned so a retune has to move it deliberately
+  // rather than quietly invalidating the prose. The curve changed shape once
+  // (a clipped layer became a scale height, evaluated along the ray) and
+  // these two numbers were the terms of that change: the ground at the
+  // plaza fogs exactly as it did.
   it('swallows the ground at horde range', () => {
-    expect(mistFactor(25, 0, 0.011, 3.5, 0.0075)).toBeCloseTo(0.6, 1)
-    expect(mistFactor(40, 0, 0.011, 3.5, 0.0075)).toBeCloseTo(0.91, 1)
+    expect(mistFactor(25, 0, MIST_DENSITY, MIST_HEIGHT, MIST_AERIAL)).toBeCloseTo(0.6, 1)
+    expect(mistFactor(40, 0, MIST_DENSITY, MIST_HEIGHT, MIST_AERIAL)).toBeCloseTo(0.91, 1)
   })
 
   it('dissolves a body from the ground UP, not all at once', () => {
-    // The factor reads the FRAGMENT's height (`positionWorld.y`), so a
-    // standing body is fogged unevenly — and that gradient is the effect.
-    // Pinned because the prose used to quote the y = 0 numbers as if they
-    // were what you see at head height, which overstates the fade by half.
+    // A standing body is fogged unevenly — and that gradient is the effect.
+    // The head sits at 0.62 of the ground density (exp(−1.7/3.5)); under the
+    // old clip it was 0.51, so the head fogs a little more than it did and
+    // is still visibly behind the feet.
     const FEET = 0
     const HEAD = 1.7
     expect(mistFactor(40, FEET)).toBeCloseTo(0.91, 2)
-    expect(mistFactor(40, HEAD)).toBeCloseTo(0.51, 2)
+    expect(mistFactor(40, HEAD)).toBeCloseTo(0.63, 2)
+    expect(mistFactor(40, HEAD)).toBeLessThan(mistFactor(40, FEET) - 0.2)
     // …and the head only catches up further out.
     expect(mistFactor(72, HEAD)).toBeGreaterThan(0.9)
   })
@@ -465,6 +471,51 @@ describe('the mist curve', () => {
     // claim that "the pack arrives out of nothing" rests on.
     expect(mistFactor(92, 0)).toBeGreaterThan(0.99)
     expect(mistFactor(92, 1.7)).toBeGreaterThan(0.97)
+  })
+
+  it('has a top, not a lid', () => {
+    // The old curve was exactly zero above 3.5 m; from the rim that printed
+    // the valley as a plate with a razor edge. A scale height keeps thinning:
+    // still real fog a metre over the old lid, gone by the rim's height.
+    expect(mistSigma(3.5) / mistSigma(0)).toBeCloseTo(Math.exp(-1), 6)
+    expect(mistSigma(4.5)).toBeGreaterThan(mistSigma(0) * 0.2)
+    expect(mistSigma(26)).toBeLessThan(mistSigma(0) * 0.001)
+    // …and is monotone in height, so nothing above is ever foggier than below.
+    let last = Infinity
+    for (let y = -4; y <= 30; y += 0.5) {
+      const s = mistSigma(y)
+      expect(s).toBeLessThan(last)
+      last = s
+    }
+  })
+
+  it('integrates along the ray, so the valley reads from the rim', () => {
+    // The vantage the slab was seen from: 10 m over the north rim (y ≈ 25)
+    // looking down into the bowl. Under the old curve every fragment below
+    // 3.5 m was at full fog and every fragment above it at none — a binary
+    // plate. Now the hollow (−3 m) is deep in it, the field's knolls (+1 m)
+    // are half in it, and the skirt (+5 m) is nearly clear: the fog follows
+    // the relief, which is what gives it a surface.
+    // The LAYER alone (haze off): the haze is distance, the same at every
+    // height, and it is the layer that has to carry the relief.
+    const RIM = 25
+    const hollow = mistFactor(150, -3, MIST_DENSITY, MIST_HEIGHT, 0, RIM)
+    const knoll = mistFactor(145, 1, MIST_DENSITY, MIST_HEIGHT, 0, RIM)
+    const skirt = mistFactor(120, 5, MIST_DENSITY, MIST_HEIGHT, 0, RIM)
+    expect(hollow).toBeGreaterThan(0.9)
+    expect(knoll).toBeGreaterThan(0.2)
+    expect(knoll).toBeLessThan(0.8)
+    expect(skirt).toBeLessThan(0.1)
+    // …and with the haze back on the order survives it.
+    const withHaze = (d: number, y: number) => mistFactor(d, y, MIST_DENSITY, MIST_HEIGHT, MIST_AERIAL, RIM)
+    expect(withHaze(150, -3)).toBeGreaterThan(withHaze(145, 1))
+    expect(withHaze(145, 1)).toBeGreaterThan(withHaze(120, 5))
+    // The integral is a fact about the ray, not about which end the camera
+    // is: looking up out of the hollow reads the same air as looking down.
+    expect(mistTau(150, RIM, -3)).toBeCloseTo(mistTau(150, -3, RIM), 9)
+    // …and a level ray is σ(y)·d exactly, the case the shipped numbers quote.
+    expect(mistTau(40, 1.7, 1.7)).toBeCloseTo(mistSigma(1.7) * 40, 9)
+    expect(mistTau(40, 1.7, 1.7 + 1e-6)).toBeCloseTo(mistSigma(1.7) * 40, 5)
   })
 
   it('only shows AO while GTAO\'s own radius still resolves', () => {
@@ -519,12 +570,12 @@ describe('the mist curve', () => {
   })
 
   it('keeps the roof worth climbing', () => {
-    // Above MIST_HEIGHT the ground term contributes nothing at all, so the
-    // aerial term is the only thing standing between a rooftop and a
-    // perfectly clear 200 m view. It has to be doing real work.
+    // A roof (y ≈ 8) looking LEVEL — at other roofs, at the rim — sees
+    // through what is left of the layer up there plus the haze: hazy, not
+    // blind, which is the point of climbing.
     const roof = mistFactor(150, 8)
     expect(roof).toBeGreaterThan(0.5) // hazy…
-    expect(roof).toBeLessThan(0.9) // …but you can still see the plaza
+    expect(roof).toBeLessThan(0.9) // …but you can still see across
     expect(mistFactor(150, 8)).toBeLessThan(mistFactor(150, 0))
   })
 

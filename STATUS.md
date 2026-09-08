@@ -12,18 +12,51 @@ would act on. A status file you have to date-check is not a status file. Cut
 it again the moment it starts reading like a changelog.)*
 
 ---
-**2026-09-07, branch `dhin`** — **the menu takes the frame and a phone gets its
-own shape; the glass it arrived with is already gone**
-([ADR 0122](docs/decisions/0122-the-glass-gets-a-material-and-the-menu-takes-the-frame.md)
-and its addendum),
-on top of the water's second pass and the rocks ([ADR 0121](docs/decisions/0121-the-water-mirrors-the-sky-and-the-shore-is-a-gradient.md),
+**2026-09-08, branch `dhin`** — **the fog has a top, not a lid**
+([ADR 0123](docs/decisions/0123-the-fog-has-a-top-not-a-lid.md)), on top of
+the menu taking the frame ([ADR 0122](docs/decisions/0122-the-glass-gets-a-material-and-the-menu-takes-the-frame.md)
+and its addendum), the water's second pass and the rocks ([ADR 0121](docs/decisions/0121-the-water-mirrors-the-sky-and-the-shore-is-a-gradient.md),
 [ADR 0120](docs/decisions/0120-a-rock-is-stood-on-where-it-is-seen.md)), the
 front door ([ADR 0119](docs/decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md))
 and the device tiers ([0116](docs/decisions/0116-a-device-picks-its-own-tier-and-a-tier-is-a-pixel-budget.md),
 [0117](docs/decisions/0117-resolution-is-a-governor-and-it-only-ever-repairs.md)).
-All three gates green; the UI pass moved no stamp and no golden (it is view
-code and layout arithmetic); the water/rock work before it moved the stamp
-four times and re-baselined the probe twice.
+All three gates green; the fog pass and the UI pass moved no stamp and no
+golden (view code); the water/rock work before them moved the stamp four
+times and re-baselined the probe twice.
+
+## The fog, reshaped
+
+**Seen first from the north rim** (`{pos:[0,10,175], yaw:0, pitch:-0.22}`,
+the vantage the whole pass was judged at): at golden hour, dusk and noon the
+bowl was a flat bright slab with a razor top at 3.5 m — and `?gfx=low`
+showed the same slab, so it was the analytic curve, not the volume. Three
+faults in the curve, none a tuning: a height CLIP (`max(H − y, 0)`), a
+fragment-height evaluation instead of the ray's, and one constant colour.
+
+**What is true now** (`content/world/mist.view.ts`, one definition for the
+post's fog node and the froxel's inject): the layer is a scale height
+integrated along the ray, still squared so the plaza stays clear and the
+curtain still closes; the distance haze fades to the sky's horizon and the
+ground mist to the look's air, shaded darker in the hollows and glowing
+toward the luminary through a normalised HG whose width is `fogAnisotropy`;
+the two mix by their shares of the optical depth. The froxel reaches 160 m
+with 80 slices (finer per slice than 64 over 64 m), colours its ambient per
+cell the same way, breaks its shafts under the meadow's cloud shade, and
+raises wisps off the pools from the terrain's own pool uniforms. Dawn's and
+nightfall's fog tints were brighter than their horizons and are not now;
+ashfall's air is the ash's colour, not the hour's tint (pinned).
+
+**Looked at on real hardware, HIGH:** golden hour and dusk from the rim — the
+slab is gone, the fog follows the field's relief, the far bowl grades into
+the sky; no compile errors. Not yet framed: night from the rim and the field,
+the pools' wisps, the cloud-cut shafts, noon, and MEDIUM/LOW at the rim (the
+same curve through the analytic path alone). The Chrome extension dropped
+twice during the sweep.
+
+**The guarantee held:** feet gone by 40 m and the ring at 92 m are the two
+numbers `post.test.ts` pins, unchanged; the head at 40 m moved 0.51 → 0.63
+(a scale height rather than a lid) and is pinned there. The froxel's pin
+against the curve now runs above the old lid and out to 159 m.
 
 ## The interface, reviewed at every size — and then stripped
 

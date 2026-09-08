@@ -391,7 +391,24 @@ list.
 - [ ] **Feel-tune the low-sun looks.** ADR 0100 took `godRays` from 1.75 to
       0.22 and `fogAnisotropy` from 0.62 to 0.4 on golden hour and dusk, off
       stills. Where the warmth toward a low sun should actually sit is a hand
-      question, not a screenshot one.
+      question, not a screenshot one — and it is now asked against a fog
+      curve with a top ([ADR 0123](docs/decisions/0123-the-fog-has-a-top-not-a-lid.md)),
+      whose `MIST_DEEP`, erosion and pool-wisp numbers are all first-pass.
+- [ ] **The fog, owed after ADR 0123.** The froxel's compute time at
+      160×90×80 (the 0.2 ms was 160×90×64); the pools' wisps and the
+      cloud-cut shafts framed at night; MEDIUM and LOW at the rim, where the
+      same curve runs through the analytic path alone.
+- [ ] **Authored fog volumes.** The pools' wisps are the registry
+      (`froxel.view.ts`, off the terrain's pool uniforms); a doorway spill or
+      a graveyard pool is the same shape with its own line, and wants a
+      `layout.ts`-adjacent list the studio can write.
+- [ ] **A painted fog floor, for bigger maps.** The layer is measured from
+      one datum (`MIST_FLOOR`, the plaza). A map with regions at different
+      heights wants the floor as a channel in the land map the studio already
+      edits, read by both halves of the mist.
+- [ ] **Shadowed spots in the volume.** The headlight-shaft-cut is still ADR
+      0084's named follow-up: the zombie cutting a shaft out of a beam is the
+      one read the box march had that the froxel does not.
 - [ ] **The other moods over the meadow** — `deadlight`, `goldenhour`,
       `bloodmoon` and `neon` were swept for ADR 0098; `ashfall` and
       `blackout` still have not been looked at over the field.

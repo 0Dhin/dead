@@ -52,6 +52,7 @@ import {
 import { makeVolumetrics } from './volumetric.view'
 import { makeGodRays } from './godrays.view'
 import { makeFroxels } from './froxel.view'
+import { MIST_DEEP } from './mist.view'
 import { composeSky, makeSkyDials } from './sky.view'
 import { makeDust } from './dust.view'
 import { makeTerrainView } from './terrain.view'
@@ -409,6 +410,17 @@ export function environment(view: View): Environment {
    */
   const fogColor = uniform(new THREE.Color())
   const fogMixC = new THREE.Color()
+  /** The same air in a hollow — `fogColor` pulled toward the dome's shade
+   *  and dimmed (`MIST_DEEP`, mist.view.ts): a valley's fog is lit by the
+   *  sky overhead, not by the bright band at its rim. Derived here, once,
+   *  for both readers of the mist. */
+  const fogDeep = uniform(new THREE.Color())
+  const deepMix = new THREE.Color()
+  /** What the distance haze fades to: the sky's horizon band, exactly, so
+   *  the far rim meets the dome — except under water, where it is the
+   *  pool's colour. A copy rather than the sky's own uniform for that one
+   *  reason. */
+  const fogHaze = uniform(new THREE.Color())
   /** Scratch for the god rays' screen-space sun probe — see `aimGodRays`. */
   const sunNdc = new THREE.Vector3()
   const camFwd = new THREE.Vector3()
@@ -472,10 +484,6 @@ export function environment(view: View): Environment {
   // the handle is what carries the mood's strength across that rebuild
   // (`godrays.view.ts`).
   const godRays = makeGodRays(env.sun)
-  // The froxel volume (docs/froxel-fog.md) — dials and registry built once,
-  // like everything above; the 3D textures and compute passes are the tier's
-  // (`applyPost` builds and frees them with the graph).
-  const froxels = makeFroxels(view, env.sun)
   const soundscape = makeSoundscape(view)
   // Built once and kept, same as the volume above: the mote buffers are sized
   // for the richest tier at construction, and a preset change only moves the
@@ -485,6 +493,12 @@ export function environment(view: View): Environment {
   // The ground (ADR 0094): built once, bound to the world's heightfield on
   // the first frame it exists.
   const terrain = makeTerrainView(view)
+  // The froxel volume (docs/froxel-fog.md) — dials and registry built once,
+  // like everything above; the 3D textures and compute passes are the tier's
+  // (`applyPost` builds and frees them with the graph). After the ground,
+  // whose cloud shade its shafts break under and whose pools its wisps rise
+  // off (ADR 0123).
+  const froxels = makeFroxels(view, env.sun, terrain.look, terrain.water)
   // …the field the bodies press into, and the grass on it, planted on the
   // terrain's height texture and reading that field.
   const press = makePressField(view)
@@ -715,6 +729,8 @@ export function environment(view: View): Environment {
       post,
       {
         fogColor,
+        deepColor: fogDeep,
+        horizon: fogHaze,
         sunDir: env.sky.uniforms.sunDir,
         sunColor: env.sky.uniforms.sunColor,
       },
@@ -853,6 +869,11 @@ export function environment(view: View): Environment {
     // same statement rather than competing ones.
     fogColor.value.setHex(l.horizon)
     if (l.fogMix > 0) fogColor.value.lerp(fogMixC.setHex(l.fogTint), l.fogMix)
+    fogDeep.value
+      .copy(fogColor.value)
+      .lerp(deepMix.setHex(l.horizon).lerp(hemiMix.setHex(l.zenith), 0.25), MIST_DEEP.mix)
+      .multiplyScalar(MIST_DEEP.dim)
+    fogHaze.value.setHex(l.horizon)
     env.hemi.groundColor.setHex(l.ground)
 
     // --- the linear fog band. Only the OFF tier draws it; every other tier
@@ -889,6 +910,7 @@ export function environment(view: View): Environment {
     post.mistAerial.value = l.mistAerial
     post.mistBanks.value = l.mistBanks
     post.mistGlow.value = l.mistGlow
+    post.mistAniso.value = l.fogAnisotropy
     volumetrics.intensity.value = l.shafts
     volumetrics.density.value = l.shaftDensity
     godRays.setLook(l.light, l.godRays)
@@ -906,7 +928,11 @@ export function environment(view: View): Environment {
     froxels.setKey(l.light, l.keyI * l.godRays)
     // …and the froxel volume fogs with the same air, or the two halves of the
     // fog disagree about what colour it is.
-    froxels.setHorizon(fogColor.value.getHex())
+    froxels.setColors(fogColor.value, fogDeep.value, fogHaze.value)
+    // The pools' wisps are a night thing — cold air over water — so they
+    // ride the starfield weight, the one field that tracks the hour, with a
+    // daytime floor so a grey dawn keeps a little.
+    froxels.poolMist.value = 0.25 + 0.75 * l.stars
     dust.setTint(l.dustDim, l.dustLit)
     dust.setDensity(l.dustDensity)
     dust.setWind(l.windSpeed)
@@ -1332,30 +1358,44 @@ export function environment(view: View): Environment {
   /**
    * UNDER THE SURFACE (ADR 0105). The mood's air is written every frame by
    * `applyLook`; when the camera is inside a pool the AIR is water, and the
-   * same handles say so: the mist thickens to `UNDER_DENSITY` from a ceiling
-   * a few metres over the camera (so every fragment is "below" it), the haze
+   * same handles say so: the mist's ground extinction rises to `UNDER_SIGMA`
+   * over a scale height taller than any pool (one density top to bottom), the haze
    * closes in, the fog turns the pool's own colour and the exposure drops.
    * Uniform writes only, over what the look just wrote — nothing rebuilds.
    * `u` is the water view's soft 0…1, so the change lands over a few frames
    * at the waterline rather than flicking.
    */
   const UNDER_TINT = new THREE.Color(0x1b4a5e)
-  const UNDER_DENSITY = 0.07
+  /** The ground extinction ρ·H under the surface, per metre — ~5 m of sight,
+   *  the number the old ceiling-and-density pair worked out to. */
+  const UNDER_SIGMA = 0.21
+  /** A scale height taller than any pool is deep: the water's fog is one
+   *  density top to bottom. */
+  const UNDER_SCALE = 200
   const UNDER_AERIAL = 0.09
-  const UNDER_CEILING = 3
   const UNDER_EXPOSURE = 0.65
   const drown = (u: number): void => {
     if (u <= 0) return
-    const camY = view.camera.position.y
-    post.mistDensity.value += (UNDER_DENSITY - post.mistDensity.value) * u
-    post.mistHeight.value += (camY + UNDER_CEILING - post.mistHeight.value) * u
+    // The PRODUCT ρ·H and the scale height are what lerp; ρ is derived.
+    // Lerping ρ and H each toward their targets sends their product through
+    // a spike of fog at the waterline (0.006 × 100 m mid-way is three times
+    // the night's ground extinction).
+    const sigma0 = post.mistDensity.value * post.mistHeight.value
+    const sigma = sigma0 + (UNDER_SIGMA - sigma0) * u
+    const scale = post.mistHeight.value + (UNDER_SCALE - post.mistHeight.value) * u
+    post.mistHeight.value = scale
+    post.mistDensity.value = sigma / scale
     post.mistAerial.value += (UNDER_AERIAL - post.mistAerial.value) * u
     post.mistGlow.value *= 1 - u
     froxels.mistDensity.value = post.mistDensity.value
     froxels.mistHeight.value = post.mistHeight.value
     froxels.mistAerial.value = post.mistAerial.value
     fogColor.value.lerp(UNDER_TINT, u)
-    froxels.setHorizon(fogColor.value.getHex())
+    fogDeep.value.lerp(UNDER_TINT, u)
+    // …and the haze too: under water the distance fades to the pool, not
+    // to the sky's band.
+    fogHaze.value.lerp(UNDER_TINT, u)
+    froxels.setColors(fogColor.value, fogDeep.value, fogHaze.value)
     view.renderer.toneMappingExposure *= 1 - (1 - UNDER_EXPOSURE) * u
   }
 

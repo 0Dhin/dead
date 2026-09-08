@@ -219,6 +219,12 @@ export interface Look {
   // to be thick. Deliberately left as authored numbers rather than derived from
   // the horizon's luminance — a formula would take the one lever that makes
   // `blackout` and `ashfall` feel different away from whoever is tuning them.
+  //
+  // `mistHeight` is the layer's SCALE HEIGHT (ADR 0123): density falls by e
+  // every `mistHeight` metres and never reaches zero, and the ground
+  // density is the product `mistDensity × mistHeight`. The first curve
+  // clipped the layer at this height, which printed a lid; the numbers
+  // mean the same at the ground and thin softly above it now.
   mistDensity: number
   mistHeight: number
   mistAerial: number
@@ -858,7 +864,10 @@ const DAWN = look({
   elevation: 15, azimuth: -75, light: 0xffd0a8, keyI: 1, fillI: 0.5,
   sunDisc: 0.6, moonDisc: 0.2, moonHuge: 0, stars: 0.25,
   mistDensity: 0.006, mistHeight: 3.4, mistAerial: 0.003, shafts: 1.1,
-  fillTint: 0x4a6a9e, fillMix: 0.38, fogTint: 0x8b9db6, fogMix: 0.42,
+  // The air's tint sits BELOW the horizon's luminance (mood.test.ts pins
+  // it): at 0x8b9db6 the valley mist was brighter than the band it took its
+  // colour from and read as a lit plate under the sunrise, not as shade.
+  fillTint: 0x4a6a9e, fillMix: 0.38, fogTint: 0x738296, fogMix: 0.42,
   dustDim: 0x4a4436, dustLit: 0xd9c3a4,
   saturation: 0.72, vignette: 0.3, localContrast: 0.3,
   // The glow is HALF the night's, and it is the field that fixed dawn: a hot
@@ -974,7 +983,7 @@ const NIGHTFALL = look({
   elevation: 26, azimuth: 110, light: 0xc0bce0, keyI: 0.7, fillI: 0.3,
   sunDisc: 0.2, moonDisc: 0.8, moonHuge: 0, stars: 0.7,
   mistDensity: 0.011, mistHeight: 3.8, mistAerial: 0.0065, shafts: 1.3,
-  fillTint: 0x39406e, fillMix: 0.28, fogTint: 0x4b5378, fogMix: 0.3,
+  fillTint: 0x39406e, fillMix: 0.28, fogTint: 0x454c6e, fogMix: 0.3,
   dustDim: 0x3d3a4c, dustLit: 0xa9a4c0,
   saturation: 0.78, vignette: 0.34, exposure: 0.98,
   mistGlow: 0.4, dustDensity: 1, godRays: 0.3,
@@ -1116,9 +1125,12 @@ const ashen = (l: Look): Partial<Look> => ({
   mistDensity: 0.014,
   mistHeight: 4.6,
   mistAerial: 0.0085,
-  // Dead air does not roll, and it does not glow toward anything.
+  // Dead air does not roll, and it does not glow toward anything — and it
+  // is the ash's own colour, not the hour's tint under it: an inherited
+  // morning tint was brighter than the ashen band (mood.test.ts).
   mistBanks: 0.2,
   mistGlow: 0.12,
+  fogMix: 0,
   // A deck at 0.9 cover has no direction left to cast a shaft FROM. Killing
   // this is the same statement as cutting the key: ash takes the sun's
   // geometry away, not just its colour.

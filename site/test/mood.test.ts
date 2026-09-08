@@ -450,6 +450,22 @@ describe('the air may disagree with the sky', () => {
       expect(blue(l.fogTint), `${id}'s air is cooler than its horizon`).toBeGreaterThan(blue(l.horizon))
     }
   })
+
+  it('never makes the air brighter than the band it takes its colour from', () => {
+    // ADR 0123: the ground mist is the horizon leaned toward `fogTint`, and
+    // it is lit by the dome, not by the band at its rim — so a tint brighter
+    // than the horizon paints the valley as a self-lit plate under the sky.
+    // Dawn's was 1.2× its horizon and nightfall's 1.09× when this arrived;
+    // both read as a lid from the rim.
+    const lum = (c: number): number => 0.2126 * ((c >> 16) & 0xff) + 0.7152 * ((c >> 8) & 0xff) + 0.0722 * (c & 0xff)
+    for (const id of MOOD_IDS) {
+      for (const st of MOODS[id].stops) {
+        const l = st.look
+        if (l.fogMix <= 0) continue
+        expect(lum(l.fogTint), `${id} @ ${st.at}: fogTint brighter than horizon`).toBeLessThanOrEqual(lum(l.horizon))
+      }
+    }
+  })
 })
 
 describe('the base, and what inherits from it', () => {

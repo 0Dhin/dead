@@ -1,0 +1,258 @@
+import type { Node, UniformNode } from 'three/webgpu'
+import { exp, float, mix, mx_fractal_noise_float, mx_noise_float, select, smoothstep, vec3 } from 'three/tsl'
+import { asFloat, asVec3 } from './tsl.view'
+
+/**
+ * THE MIST — one definition of the fog's curve and its colour, read by the
+ * post chain (`post.view.ts`, every tier's `scene.fogNode`) and by the froxel
+ * volume (`froxel.view.ts`, the in-range air at HIGH). ADR 0123.
+ *
+ * ── The curve ──
+ *
+ * The air is an exponential height layer: extinction per metre
+ *
+ *     σ(y) = ρ · H · exp(−(y − floor) / H)
+ *
+ * thickest at the floor, falling by e every `H` metres, NEVER zero. The
+ * first curve clipped it — `max(H − y, 0)`, nothing above 3.5 m — and from
+ * any raised vantage that printed the valley as a flat sheet with a razor
+ * top at exactly `H` (seen live 2026-09-08 from the north rim at golden
+ * hour, dusk and noon; `?gfx=low` proved it was this term and not the
+ * volume). A scale height has no top to print.
+ *
+ * The optical depth is INTEGRATED ALONG THE RAY, camera to fragment, in
+ * closed form (`mistTau`): a wall above the mist reads the low fog its
+ * sight-line crosses, and the rim looking down reads fog that follows the
+ * field's own relief — hollows thicker than knolls — which is what gives the
+ * layer a surface instead of a lid.
+ *
+ * Then, deliberately unphysical: T = exp(−τ²), the optical depth SQUARED,
+ * and a second squared term for the distance haze. Beer-Lambert would fog
+ * the near field to hold the far one (T(40) = 0.09 needs T(10) = 0.55); the
+ * square keeps the plaza clear and closes like a curtain, which is the
+ * gameplay guarantee — feet gone by 40 m, the horde ring at 92 m arriving
+ * out of nothing — and every mood's numbers were authored against it.
+ * `post.test.ts` pins the guarantee; the shape between the pins is free.
+ *
+ * ── The colour ──
+ *
+ * Two media, two colours. The DISTANCE HAZE fades toward the sky's own
+ * horizon band, exactly, so the far rim meets the sky with no seam. The
+ * GROUND MIST takes the look's air colour (`fogColor`, the horizon leaned
+ * toward `Look.fogTint`) and darkens toward `deepColor` in the hollows — a
+ * valley's fog is lit by the dome, not by the band at its edge — and glows
+ * toward the luminary with a real phase function whose width is the look's
+ * own `fogAnisotropy`. A fragment's fog colour is the two mixed by their
+ * shares of the optical depth: near and low it is the mist, far and high it
+ * is the haze. This is what stops a bright bowl from reading as one
+ * self-luminous plate.
+ */
+
+// ---------------------------------------------------------------------------
+// The shipped night's air — the resting values, pinned by `post.test.ts`
+// ---------------------------------------------------------------------------
+
+/** ρ: with `MIST_HEIGHT`, the ground extinction ρ·H = 0.0385/m — the same
+ *  number the clipped curve had at y = 0, so the guarantee did not move. */
+export const MIST_DENSITY = 0.011
+/** H: the scale height, metres. Head height (1.7 m) sits at 0.62 of the
+ *  ground density, so a body still dissolves from the feet up. */
+export const MIST_HEIGHT = 3.5
+/** The distance haze that survives above the layer. */
+export const MIST_AERIAL = 0.0075
+/** Where the layer is measured from — the plaza's y. A field at −3 m sits
+ *  deeper in it, a rim at +26 above it. A world with a different base sets
+ *  this once; the moods never touch it. */
+export const MIST_FLOOR = 0
+
+/** Banks: ~28 m features, stretched flat (fog lies in layers), slid on the
+ *  accumulated wind and churned on time. */
+export const MIST_BANK_SCALE = 0.035
+export const MIST_BANK_Y = 0.5
+export const MIST_DRIFT = 0.35
+export const MIST_CHURN = 0.05
+/** Erosion: a finer octave (~11 m) that EATS density where it is positive,
+ *  so sheets have ragged edges instead of brightness waves. One-sided, so
+ *  the mean it removes is put back (`MIST_EROSION_MEAN` ≈ E[max(n, 0)]). */
+export const MIST_EROSION_SCALE = 0.09
+export const MIST_EROSION = 1.2
+export const MIST_EROSION_MEAN = 0.1
+/** A trough may thin the air, never open a corridor to the horde. */
+export const MIST_BANK_FLOOR = 0.12
+/** Bank amplitude at rest — the moods' `mistBanks`: ±55 % on the density. */
+export const MIST_BANKS = 0.55
+
+/** The hollow's shading: how far the ground mist leans toward `deepColor`
+ *  a scale height below the floor. */
+export const MIST_DEEP = {
+  /** `deepColor` = the air colour pulled this far toward the dome's shade
+   *  colour (horizon a quarter to zenith)… */
+  mix: 0.35,
+  /** …and dimmed by this. Both derived in `environment.view.ts`. */
+  dim: 0.7,
+} as const
+
+/** Henyey-Greenstein anisotropy at rest — the moods' `fogAnisotropy`. 0.45 is
+ *  a clear forward lobe without the near-delta spike past ~0.8 that strobes
+ *  when the camera swings across the sun. */
+export const MIST_ANISOTROPY = 0.45
+/** How hard the ground mist burns toward the luminary at rest. */
+export const MIST_GLOW = 0.5
+
+// ---------------------------------------------------------------------------
+// The curve in plain JS — what the tests pin
+// ---------------------------------------------------------------------------
+
+/** Extinction per metre at height `y`. */
+export function mistSigma(y: number, density = MIST_DENSITY, height = MIST_HEIGHT, floor = MIST_FLOOR): number {
+  return density * height * Math.exp(-(y - floor) / height)
+}
+
+/**
+ * Optical depth along a straight ray of length `d` from a camera at `yCam`
+ * to a fragment at `yFrag`: ∫σ(y(s))ds in closed form. Symmetric in its two
+ * heights, and the level ray is σ(y)·d exactly.
+ */
+export function mistTau(
+  d: number,
+  yCam: number,
+  yFrag: number,
+  density = MIST_DENSITY,
+  height = MIST_HEIGHT,
+  floor = MIST_FLOOR,
+): number {
+  const ec = Math.exp(-(yCam - floor) / height)
+  const ef = Math.exp(-(yFrag - floor) / height)
+  const delta = (yFrag - yCam) / height
+  const k = Math.abs(delta) < 1e-4 ? ec : (ec - ef) / delta
+  return density * height * d * k
+}
+
+/**
+ * The mist's factor at a distance — 0 clear, 1 the fog colour and nothing
+ * else — the arithmetic `mistNode` hands the GPU. `yCam` defaults to the
+ * fragment's height (a level ray), which is the case the shipped numbers
+ * were quoted at. Banks omitted: this is the curve at their mean.
+ */
+export function mistFactor(
+  distance: number,
+  y: number,
+  density = MIST_DENSITY,
+  height = MIST_HEIGHT,
+  aerialDensity = MIST_AERIAL,
+  yCam = y,
+  floor = MIST_FLOOR,
+): number {
+  const tau = mistTau(distance, yCam, y, density, height, floor)
+  const ground = 1 - Math.exp(-tau * tau)
+  const aerial = 1 - Math.exp(-Math.pow(aerialDensity * distance, 2))
+  return 1 - (1 - ground) * (1 - aerial)
+}
+
+// ---------------------------------------------------------------------------
+// The same pieces in TSL — shared so the two readers cannot disagree
+// ---------------------------------------------------------------------------
+
+type F = Node<'float'>
+type FloatU = UniformNode<'float', number>
+
+/** `mistTau` on the GPU. The level-ray branch is selected rather than
+ *  divided around: the divisor is forced to 1 there, so the discarded branch
+ *  never computes 0/0. */
+export const mistTauNode = (d: F, yCam: F, yFrag: F, density: F, height: F, floor: F): F => {
+  const ec = asFloat(exp(asFloat(yCam).sub(floor).div(height).negate()))
+  const ef = asFloat(exp(asFloat(yFrag).sub(floor).div(height).negate()))
+  const delta = asFloat(asFloat(yFrag).sub(yCam).div(height))
+  const level = delta.abs().lessThan(1e-3)
+  const k = asFloat(select(level, ec, ec.sub(ef).div(asFloat(select(level, float(1), delta)))))
+  return asFloat(asFloat(density).mul(height).mul(d).mul(k))
+}
+
+/** σ(y) on the GPU. */
+export const mistSigmaNode = (y: F, density: F, height: F, floor: F): F =>
+  asFloat(asFloat(density).mul(height).mul(exp(asFloat(y).sub(floor).div(height).negate())))
+
+/**
+ * The bank field at a world position: 1 at rest, `banks` deep either way,
+ * eroded, floored. Sampled in 3D by both readers — the volume per cell, the
+ * post at the fragment — so the in-range and beyond-range air are one
+ * weather. `churn` is plain time: travel is the wind's doing, the shapes
+ * changing is the fog's own.
+ */
+export const mistBankNode = (p: Node<'vec3'>, windPhase: FloatU, churn: F, banks: F): F => {
+  const drift = asFloat(windPhase.mul(MIST_DRIFT * MIST_BANK_SCALE))
+  const S = MIST_BANK_SCALE
+  const q = vec3(
+    asFloat(p.x).mul(S).add(drift).add(asFloat(churn).mul(MIST_CHURN)),
+    asFloat(p.y).mul(S * MIST_BANK_Y),
+    asFloat(p.z).mul(S).add(drift.mul(0.6)),
+  )
+  const base = asFloat(mx_fractal_noise_float(q, 2, 2, 0.5))
+  const E = MIST_EROSION_SCALE
+  const r = vec3(
+    asFloat(p.x).mul(E).add(drift.mul(1.4)).add(asFloat(churn).mul(MIST_CHURN * 1.7)),
+    asFloat(p.y).mul(E * MIST_BANK_Y),
+    asFloat(p.z).mul(E).sub(drift.mul(0.8)),
+  )
+  const erosion = asFloat(asFloat(mx_noise_float(r)).max(0).sub(MIST_EROSION_MEAN))
+  const bank = asFloat(float(1).add(asFloat(banks).mul(base)).sub(asFloat(banks).mul(MIST_EROSION).mul(erosion)))
+  return asFloat(bank.max(MIST_BANK_FLOOR))
+}
+
+/** 1 a scale height below the floor, 0 a scale height above it — where the
+ *  ground mist takes the hollow's colour. */
+export const mistDeepNode = (y: F, height: F, floor: F): F =>
+  asFloat(smoothstep(asFloat(floor).sub(height), asFloat(floor).add(height), y).oneMinus())
+
+/**
+ * Henyey-Greenstein, normalised so it reads 0 looking away from the light
+ * and 1 looking into it — a glow SHAPE the anisotropy dial widens and
+ * narrows, replacing the fixed `dot⁴` the first mist used.
+ */
+export const mistGlowNode = (cosT: F, g: F): F => {
+  const g2 = asFloat(asFloat(g).mul(g))
+  const hg = (c: F): F => asFloat(float(1).sub(g2).div(g2.add(1).sub(asFloat(g).mul(2).mul(c)).max(1e-3).pow(1.5)))
+  const lo = hg(float(-1))
+  const hi = hg(float(1))
+  return asFloat(hg(cosT).sub(lo).div(hi.sub(lo).max(1e-3)).clamp(0, 1))
+}
+
+export interface MistPalette {
+  /** The ground mist's colour — the look's air. */
+  fogColor: Node<'vec3'>
+  /** …and its colour in a hollow (`MIST_DEEP`). */
+  deepColor: Node<'vec3'>
+  /** The distance haze's colour — the sky's horizon band, untinted. */
+  aerialColor: Node<'vec3'>
+  sunColor: Node<'vec3'>
+  /** Unit, toward the luminary. */
+  sunDir: Node<'vec3'>
+  glow: F
+  anisotropy: F
+}
+
+/**
+ * The colour a fragment fogs toward: the ground mist (shaded by height, lit
+ * toward the sun) and the distance haze, mixed by their shares of the
+ * squared optical depth — `tauB` the banked ground depth to the fragment,
+ * `aerial` the haze's. At d → 0 both shares vanish and the haze's colour
+ * stands in, which no pixel can see (F → 0 there too).
+ */
+export const mistColorNode = (
+  pal: MistPalette,
+  y: F,
+  height: F,
+  floor: F,
+  viewDir: Node<'vec3'>,
+  tauB: F,
+  aerial: F,
+): Node<'vec3'> => {
+  const deep = mistDeepNode(y, height, floor)
+  let ground = asVec3(mix(pal.fogColor, pal.deepColor, deep))
+  const glow = asFloat(mistGlowNode(asFloat(viewDir.dot(pal.sunDir)), pal.anisotropy).mul(pal.glow))
+  ground = asVec3(mix(ground, pal.sunColor, glow))
+  const wg = asFloat(asFloat(tauB).mul(tauB))
+  const wa = asFloat(asFloat(aerial).mul(aerial))
+  const share = asFloat(wg.div(wg.add(wa).max(1e-6)))
+  return asVec3(mix(pal.aerialColor, ground, share))
+}

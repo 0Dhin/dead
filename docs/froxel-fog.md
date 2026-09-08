@@ -1,13 +1,23 @@
 # Froxel volumetric fog — one volume for the air
 
-**Status: BUILT through phase 2, at HIGH — 2026-08-31.** The record is
-[ADR 0084](decisions/0084-the-air-is-one-volume.md) and STATUS; this doc
-remains the design rationale. Deviations from the plan as written: spot
-lights are unshadowed in the volume (the headlight-shaft-cut is the named
-follow-up); the phase-0 spike and phase 1 were built as one motion; phase 3
-(local fog volumes, the temporal A/B) is not started. The §6 jitter stance
-was refined by hardware: white-noise jitter blotches — slice centres + a
-volume-space cross blur + an IGN-dithered read is what shipped.
+**Status: BUILT through phase 2, at HIGH — 2026-08-31; the curve, the
+colour, the range and the first of phase 3 reworked 2026-09-08.** The
+record is [ADR 0084](decisions/0084-the-air-is-one-volume.md), then
+[ADR 0123](decisions/0123-the-fog-has-a-top-not-a-lid.md), and STATUS; this
+doc remains the design rationale. Where the build departed from the text
+below: the grid is 160×90×**80** over **160 m** (§3 says 64 over 64); the
+mist is a scale-height layer integrated along the ray rather than the
+height-clipped `MIST_*` curve §5 names, and the extinction is derived from
+THAT (`mist.view.ts`, one definition for both readers); the ambient is
+coloured per cell (ground mist shaded by the hollow, haze the horizon); the
+key scatters under the ground's cloud shade; the pools' wisps inject their
+own density (§8 phase 3's "local fog volumes", in the form the map already
+had); erosion is built (§4). Still as first shipped: spot lights are
+unshadowed in the volume (the headlight-shaft-cut is the named follow-up);
+the phase-0 spike and phase 1 were built as one motion; the temporal A/B is
+not started. The §6 jitter stance was refined by hardware: white-noise
+jitter blotches — slice centres + a volume-space cross blur + an
+IGN-dithered read is what shipped.
 
 ## 1. The thesis
 

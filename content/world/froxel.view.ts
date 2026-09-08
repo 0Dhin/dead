@@ -11,10 +11,12 @@ import {
   instanceIndex,
   int,
   ivec3,
+  mix,
   mx_fractal_noise_float,
   interleavedGradientNoise,
   screenCoordinate,
   screenUV,
+  smoothstep,
   storageTexture3D,
   texture,
   texture3D,
@@ -25,48 +27,62 @@ import {
   vec4,
 } from 'three/tsl'
 import type { View } from '@schizo/client'
+import { cloudShade, MAX_POOLS, type LookUniforms, type WaterUniforms } from './terrain.view'
+import {
+  MIST_AERIAL,
+  MIST_ANISOTROPY,
+  MIST_BANKS,
+  MIST_DENSITY,
+  MIST_FLOOR,
+  MIST_HEIGHT,
+  mistBankNode,
+  mistDeepNode,
+  mistSigma,
+  mistSigmaNode,
+  mistTauNode,
+} from './mist.view'
 
 /**
  * FROXEL VOLUMETRIC FOG — one volume for the air (docs/froxel-fog.md).
  *
  * The camera frustum is divided into a 3D grid of froxels; compute fills it
  * with participating media and light every frame, and everything that wants
- * to know what the air is doing samples the result. Phase 1 (this file)
- * replaces the SCATTERING half — the box raymarch (`volumetric.view.ts`) and
- * the key-light screen march (`godrays.view.ts`) — on tiers whose preset
- * carries `froxel > 0`. Absorption stays analytic (`post.view.ts` mist) until
- * phase 2's integrator pin licenses unifying them.
+ * to know what the air is doing samples the result. On tiers whose preset
+ * carries `froxel > 0` it replaces the box raymarch (`volumetric.view.ts`)
+ * and the key-light screen march (`godrays.view.ts`), and owns in-range
+ * absorption for the mist (`post.view.ts`).
  *
  * Three passes, all compute, dispatched from `update()` each frame — the
  * GRAPH never changes shape (ADR 0016); only uniforms and texel contents do:
  *
- *   inject    per froxel: density (height falloff × wind-blown banks × near
- *             clearance) and in-scattered light (shadowed key with a real
- *             Henyey-Greenstein phase, a small spot registry, ambient) →
- *             rgb = radiance/m, a = extinction/m
+ *   inject    per froxel: extinction (the mist's own curve, `mist.view.ts`,
+ *             plus the pools' wisps), the beam field, and in-scattered light
+ *             (shadowed key under the same cloud shade the ground wears, a
+ *             real Henyey-Greenstein phase, a small spot registry, and the
+ *             mist's own colour as ambient) → rgb = radiance/m, a = σt/m
  *   integrate per screen column: front-to-back march over the slices →
  *             rgb = accumulated in-scatter reaching the eye, a = transmittance
  *   apply     (fragment, in the post chain's add slot) one trilinear tap at
  *             the fragment's own depth — which is the structural fix for the
  *             old quarter-res gaussian bleeding shafts across silhouettes
  *
- * Why the moon finally scatters: `VolumeNodeMaterial` skips lights with no
- * `distance` (directionals), and `GodraysNode` is colourless accumulation
- * rescued by a power curve. Here the key samples its own shadow map per
- * froxel — shafts are cast by real geometry, in the light's real colour,
- * weighted by a real phase function.
+ * Why the moon scatters here and not in the box: `VolumeNodeMaterial` skips
+ * lights with no `distance` (directionals), and `GodraysNode` is colourless
+ * accumulation rescued by a power curve. Here the key samples its own shadow
+ * map per froxel — shafts are cast by real geometry, in the light's real
+ * colour, weighted by a real phase function.
  *
- * PHASE 2 — ONE FOG (docs/froxel-fog.md §5) — also lives here: the volume's
- * EXTINCTION is derived from the mist's own constants (`froxelSigma`), so the
- * integrated transmittance matches the analytic curve exactly on level rays —
- * `froxel.test.ts` pins that match, which is the licence for `post.view.ts`'s
- * mist to attenuate in-range surfaces by the froxel's `T` instead of its own
- * fragment-sampled approximation. Scattering keeps its OWN taller field
- * (`FROX_TOP`, the density dial): air that lights up more than it absorbs is
- * an art-direction statement the old two-module split made implicitly, kept
- * deliberate here. The ambient term is injected against the EXTINCTION at
- * albedo 1, which reproduces `mix(scene, fogColor, factor)` exactly — the
- * maths in the doc — so unifying did not move the shipped look's foundation.
+ * ONE FOG (ADR 0084 phase 2, ADR 0123): the volume's EXTINCTION is the
+ * derivative of the mist's transmittance along the ray — `froxelSigma` —
+ * so the integrated `T` lands on `mistFactor` exactly on level rays, which
+ * `froxel.test.ts` pins and which is the licence for the post's mist to
+ * attenuate in-range surfaces by this volume's `T`. The ambient term is
+ * injected at albedo 1 against that extinction, coloured per cell the way
+ * the mist colours a fragment (ground mist shaded by height, haze the
+ * horizon), so the integral is exactly the light the analytic mix would
+ * have painted. Scattering keeps its OWN taller field (`FROX_TOP`, the
+ * density dial): air that lights up more than it absorbs is an
+ * art-direction statement, made explicit.
  */
 
 // ---------------------------------------------------------------------------
@@ -74,26 +90,29 @@ import type { View } from '@schizo/client'
 // ---------------------------------------------------------------------------
 
 /** The grid at `froxel: 1`. X/Y follow screen aspect loosely (16:9); depth
- *  slices are where quality lives — banding shows up in z first. ~920k cells,
- *  the arithmetic footprint of a ~960×960 image with cheap per-texel work. */
+ *  slices are where quality lives — banding shows up in z first. ~1.15 M
+ *  cells, the arithmetic footprint of a ~1070×1070 image with cheap
+ *  per-texel work. */
 const GRID_W = 160
 const GRID_H = 90
-const GRID_D = 64
+const GRID_D = 80
 
 /**
- * The volume's depth range, metres. Short ON PURPOSE, and the fog pays for it
- * exactly as it paid for the 70 m box: ground visibility is ~40 m and the
- * horde ring (92 m) is design-invisible, so every slice is spent on air
- * someone can see. Slices are distributed exponentially (`froxelDist`) — fine
- * near the camera where a texel of banding would sit still and be seen.
+ * The volume's depth range, metres. 64 m covered ground visibility and no
+ * more, and every vista — the rim from the plaza, the bowl from the rim —
+ * fell to the fragment-sampled analytic tail. 160 m puts the field's whole
+ * relief and the pools inside the volume, so banks hang IN the valley when
+ * it is looked down into (ADR 0123). Slices are distributed exponentially
+ * (`froxelDist`); with 80 of them the per-slice ratio is finer than the old
+ * 64 over 64 m, so the near air lost nothing.
  */
 const FROX_NEAR = 0.5
-const FROX_FAR = 64
+const FROX_FAR = 160
 const LOG2_RANGE = Math.log2(FROX_FAR / FROX_NEAR)
 
-/** Height falloff — thickest at the ground, gone by here. The same claim the
- *  box made (`VOL_TOP`), kept so the two systems agree at the MEDIUM↔HIGH
- *  border about where the air is. */
+/** Height falloff of the BEAM field — thickest at the ground, gone by here.
+ *  The same claim the box made (`VOL_TOP`), kept so the two systems agree
+ *  at the MEDIUM↔HIGH border about where lit air is. */
 const FROX_TOP = 24
 
 /** Near-field clearance, carried over verbatim from `volumetric.view.ts`: a
@@ -102,28 +121,10 @@ const FROX_TOP = 24
 const NEAR_CLEAR = 1.5
 const NEAR_FULL = 9
 
-/** Banks — the same weather the box marched, but sampled per froxel in true
- *  3D, so sheets hang IN space rather than being painted across surfaces. */
-const NOISE_SCALE = 0.035
-const NOISE_Y_SCALE = 0.5 // vertical features stretched — fog lies in layers
-const DRIFT = 0.35
-const CHURN = 0.05
-const BANK_FLOOR = 0.12 // a trough may thin the air, never open a corridor
-
 /** Extinction per metre at density dial 1, before height/banks/near shaping.
  *  Sets how fast a shaft dims behind fog and how bright the in-scatter
  *  integral runs. Tuned live against the shipped night. */
 const BASE_SIGMA = 0.07
-
-/**
- * Henyey-Greenstein anisotropy is the mood's (`Look.fogAnisotropy`); this is
- * the resting value, and the one `mood.test.ts` pins `BASE` against. 0.45:
- * a clear forward lobe — the glow tightens toward the luminary, which is the
- * physical version of the `MIST_SUN_POWER` dot-product this retires at
- * froxel tiers — without the near-delta spike past ~0.8 that strobes when
- * the camera swings across the sun.
- */
-const REST_ANISOTROPY = 0.45
 
 /** Light gains, folding 1/(4π) and "authored 0…2ish intensities into linear
  *  light" into one number each — same job as `GODRAY_GAIN`. Tuned live —
@@ -152,6 +153,14 @@ const SPOT_GAIN = 1.4
 const KEY_DIAL_ANCHOR = 0.25
 const KEY_DIAL_GAMMA = 0.5
 /**
+ * How much harder a cloud cuts a SHAFT than it cuts the ground's albedo.
+ * `cloudShade` dips the meadow by a quarter under cover, which is a shadow
+ * on a surface that is still sky-lit; a beam through the same air is the
+ * direct light alone, so the same cloud takes twice as much of it. Shafts
+ * break as clouds cross, on the same wind the meadow's shade rides.
+ */
+const CLOUD_SHAFT = 2
+/**
  * The ceiling on what the whole volume may ADD to a pixel, in linear light —
  * `GODRAY_MAX`'s job carried forward (docs/froxel-fog.md §4): dusk drives the
  * key hard through thick air, and without a cap the sunward half of the frame
@@ -164,10 +173,27 @@ const KEY_DIAL_GAMMA = 0.5
  */
 const FROX_MAX = 1.2
 /** Ambient scattering albedo. 1, and it must be: at 1 the ambient term
- *  integrates to `fogColor·(1−T)` EXACTLY — the same light the analytic mix
- *  used to paint — so phase 2's unification is a restructuring, not a
- *  retune. The mood does not drive this; it drives the colour. */
+ *  integrates to `colour·(1−T)` EXACTLY — the light the analytic mix paints
+ *  beyond the volume — so the two halves of the fog meet at the far wall
+ *  with no step. The mood does not drive this; it drives the colour. */
 const REST_AMBIENT = 1
+
+/**
+ * THE POOLS' MIST (ADR 0123): cold air over water, wisps in a band above
+ * each pool's surface, ragged by their own finer noise. Extinction per
+ * metre at the band's heart, at `poolMist` 1 — ~half the light gone across
+ * a wisp four metres thick. Absorbs AND scatters: the far bank is veiled
+ * and the moon lights the wisps. In-range only; a pool past the volume's
+ * far wall is already inside the mist.
+ */
+const POOL_MIST_SIGMA = 0.16
+/** The band: full from just under the surface, gone this far above it. */
+const POOL_MIST_TOP = 1.8
+/** Wisp features, metres. */
+const POOL_WISP_M = 6
+/** The soft edge of a pool's footprint, as fractions of its radius. */
+const POOL_EDGE_IN = 0.7
+const POOL_EDGE_OUT = 1.15
 
 /** Shadow compare bias, in depth units — one map texel of slack against acne
  *  in the air, which reads as striped shafts. */
@@ -202,21 +228,23 @@ export function froxelSlice(d: number): number {
 }
 
 /**
- * The extinction at view distance `t`, metres⁻¹ — the derivative of the
- * mist's own transmittance, so the froxel integral and `mistFactor` are one
- * curve. `T(d) = exp(−(ρ·b·d)² − (a·d)²)` gives `σ(t) = 2t(ρ²b² + a²)`:
- * extinction that GROWS with distance travelled is unusual, and is exactly
- * what the mist's squared-exponent look demands. `b` is `max(height − y, 0)`.
+ * The extinction at view distance `t` on a LEVEL ray at height `y`, metres⁻¹
+ * — the derivative of the mist's own transmittance, so the froxel integral
+ * and `mistFactor` are one curve. `T(d) = exp(−(σ(y)·d)² − (a·d)²)` gives
+ * `σt(t) = 2t(σ(y)² + a²)`: extinction that GROWS with distance travelled is
+ * unusual, and is exactly what the mist's squared-exponent look demands.
+ * The shader's general form replaces `σ(y)·t` with the ray's integral
+ * (`mistTauNode`), which is this on a level ray.
  */
-export function froxelSigma(t: number, y: number, density: number, height: number, aerial: number): number {
-  const below = Math.max(height - y, 0)
-  return 2 * t * (density * density * below * below + aerial * aerial)
+export function froxelSigma(t: number, y: number, density: number, height: number, aerial: number, floor = MIST_FLOOR): number {
+  const s = mistSigma(y, density, height, floor)
+  return 2 * t * (s * s + aerial * aerial)
 }
 
 /** The reference integrator the pin runs — the compute pass's slice walk in
  *  plain JS: transmittance to depth `d` along a level ray. One honest step
  *  removed from the shader (arithmetic vs exponential slice midpoints,
- *  ~0.08%/slice), which the pin's tolerance covers with room. */
+ *  ~0.07%/slice), which the pin's tolerance covers with room. */
 export function froxelTransmittance(d: number, y: number, density: number, height: number, aerial: number): number {
   let T = 1
   for (let k = 0; k < GRID_D; k++) {
@@ -249,15 +277,19 @@ export const FROXEL_GRID = {
  * instead of a fog that boots as a different night.
  */
 export const FROX_REST = {
-  anisotropy: REST_ANISOTROPY,
+  anisotropy: MIST_ANISOTROPY,
   ambient: REST_AMBIENT,
   density: 0.9,
   intensity: 1,
-  banks: 0.55,
-  mistDensity: 0.011,
-  mistHeight: 3.5,
-  mistAerial: 0.0075,
+  banks: MIST_BANKS,
+  mistDensity: MIST_DENSITY,
+  mistHeight: MIST_HEIGHT,
+  mistAerial: MIST_AERIAL,
   horizon: 0x28456e,
+  /** Pool wisps at rest — the shipped night, a cold one. `environment`
+   *  drives it from the hour: the mist rises off water at night and burns
+   *  off by day. */
+  poolMist: 1,
 } as const
 
 // ---------------------------------------------------------------------------
@@ -282,12 +314,15 @@ export interface Froxels {
   anisotropy: FloatU
   /** The ambient albedo — see `REST_AMBIENT`. Rests at 1 and stays there. */
   ambient: FloatU
-  /** The MIST's own three numbers, driven by the mood exactly as the post
+  /** The MIST's own numbers, driven by the mood exactly as the post
    *  uniforms are — extinction is derived from them (`froxelSigma`), which is
    *  what keeps the froxel `T` and the analytic curve one fog. */
   mistDensity: FloatU
   mistHeight: FloatU
   mistAerial: FloatU
+  mistFloor: FloatU
+  /** The pools' wisps, 0 none … 1 the shipped night's. */
+  poolMist: FloatU
   windPhase: FloatU
   /** The key light's colour × intensity × the mood's `godRays` dial — the
    *  same premultiply-and-hold shape as `GodRays.setLook`, for the same
@@ -296,9 +331,11 @@ export interface Froxels {
   /** Unit direction TOWARD the luminary, per frame — a fact about this
    *  frame's sky, written after `applyLook` resolves it. */
   setSun(dir: THREE.Vector3): void
-  /** The colour the fog's own body scatters (the phase-2 ambient) — written
-   *  per frame with the sky's horizon, so a dawn's fog glows dawn. */
-  setHorizon(hex: number): void
+  /** The three colours the mist fogs toward (`mist.view.ts`): the air, the
+   *  air in a hollow, and the sky's horizon for the haze — written per frame
+   *  from the same values the post's mist reads, so the two halves of one
+   *  fog agree about what colour it is. */
+  setColors(fog: THREE.Color, deep: THREE.Color, horizon: THREE.Color): void
   /**
    * (Re)build the volumes and compute passes for a tier scale and return the
    * post-chain add node — or null at scale 0, which is the tier saying no.
@@ -319,7 +356,17 @@ export interface Froxels {
   dispose(): void
 }
 
-export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
+/**
+ * `look` and `water` are the ground's own handles (`terrain.view.ts`): the
+ * cloud shade the key scatters under, and the pools the wisps rise off.
+ * Optional so a headless rig builds the volume with no ground at all.
+ */
+export function makeFroxels(
+  view: View,
+  sun: THREE.DirectionalLight,
+  look: LookUniforms | null = null,
+  water: WaterUniforms | null = null,
+): Froxels {
   // --- dials (once, forever)
   const density = uniform(FROX_REST.density)
   const intensity = uniform(FROX_REST.intensity)
@@ -329,12 +376,16 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
   const mistDensity = uniform(FROX_REST.mistDensity)
   const mistHeight = uniform(FROX_REST.mistHeight)
   const mistAerial = uniform(FROX_REST.mistAerial)
+  const mistFloor = uniform(MIST_FLOOR)
+  const poolMist = uniform(FROX_REST.poolMist)
   const windPhase = uniform(0)
 
   // --- per-frame facts (once, forever)
   const camPos = uniform(new THREE.Vector3())
   const sunDir = uniform(new THREE.Vector3(0, 1, 0))
   const keyColor = uniform(new THREE.Color(0, 0, 0))
+  const fogColor = uniform(new THREE.Color(FROX_REST.horizon))
+  const deepColor = uniform(new THREE.Color(FROX_REST.horizon))
   const horizonColor = uniform(new THREE.Color(FROX_REST.horizon))
   const churn = uniform(0)
   const shadowMat = uniform(new THREE.Matrix4())
@@ -415,6 +466,48 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
         .clamp(0, 1),
     )
 
+  /**
+   * The pools' wisps at a world position: extinction per metre, summed over
+   * the registry. UNROLLED over `MAX_POOLS` with a per-slot gate rather than
+   * a uniform-count `Loop` — the ground's `waterLevel` found that shape
+   * answering "no water" in a vertex shader and unrolled for the same reason.
+   */
+  const poolWisps = (wp: Vec3Tsl, drift: FloatTsl): FloatTsl => {
+    if (water === null) return asFloat(float(0))
+    const wisp = asFloat(
+      mx_fractal_noise_float(
+        vec3(
+          wp.x.mul(1 / POOL_WISP_M).add(drift.mul(3)),
+          wp.y.mul(1.6 / POOL_WISP_M).sub(churn.mul(0.08)),
+          wp.z.mul(1 / POOL_WISP_M).add(drift.mul(1.8)),
+        ),
+        2,
+        2,
+        0.5,
+      )
+        .mul(0.5)
+        .add(0.5),
+    )
+    let sum = asFloat(float(0))
+    for (let k = 0; k < MAX_POOLS; k++) {
+      const gate = asFloat(float(water.count.greaterThan(k)))
+      const p = asVec4(water.pools.element(k))
+      const level = asFloat(water.levels.element(k))
+      const round = asFloat(water.round.element(k))
+      const dx = asFloat(wp.x.sub(p.x))
+      const dz = asFloat(wp.z.sub(p.y))
+      // A disc's radial distance or a box's, in units of the footprint.
+      const disc = asFloat(dx.mul(dx).add(dz.mul(dz)).sqrt().div(p.z.max(0.1)))
+      const box = asFloat(dx.abs().div(p.z.max(0.1)).max(dz.abs().div(p.w.max(0.1))))
+      const radial = asFloat(mix(box, disc, round))
+      const inside = asFloat(smoothstep(POOL_EDGE_IN, POOL_EDGE_OUT, radial).oneMinus())
+      const h = asFloat(wp.y.sub(level))
+      const band = asFloat(smoothstep(-0.6, 0, h).mul(smoothstep(0.4, POOL_MIST_TOP, h).oneMinus()))
+      sum = asFloat(sum.add(gate.mul(inside).mul(band)))
+    }
+    return asFloat(sum.min(1).mul(wisp).mul(poolMist).mul(POOL_MIST_SIGMA))
+  }
+
   const buildComputes = (): void => {
     const { w, h, d } = dims
     const inj = injectTex as Storage3DTexture
@@ -445,33 +538,26 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
         const viewPos = asVec3(ray.mul(dist.negate().div(ray.z)))
         const wp = asVec3(camWorld.mul(vec4(viewPos, 1)).xyz)
 
-        // --- density: height falloff × banks × near clearance × the dial
+        // --- the mist's extinction at this cell: the derivative of the
+        //     ray-integrated curve (`froxelSigma`, in its general form) —
+        //     τ so far along THIS ray, times the local σ(y), banked; plus the
+        //     haze; plus the pools' wisps. What the guarantee pin holds.
+        const bank = mistBankNode(wp, windPhase, asFloat(churn), banks)
+        const tauHere = mistTauNode(dist, asFloat(camPos.y), wp.y, mistDensity, mistHeight, mistFloor)
+        const sigmaY = mistSigmaNode(wp.y, mistDensity, mistHeight, mistFloor)
+        const sigmaGround = asFloat(bank.mul(bank).mul(tauHere).mul(sigmaY).mul(2))
+        const sigmaHaze = asFloat(mistAerial.mul(mistAerial).mul(dist).mul(2))
+        const drift = asFloat(windPhase.mul(0.01))
+        const sigmaPool = poolWisps(wp, drift)
+        const sigmaT = asFloat(sigmaGround.add(sigmaHaze).add(sigmaPool))
+
+        // --- the BEAM field: taller air, the mood's density dial, and the
+        //     near clearance (which must NOT touch σt, or absorption would
+        //     stop matching the curve exactly where the player is standing).
+        //     The wisps light up too — the moon on a pool's mist is the point.
         const height = asFloat(wp.y.smoothstep(FROX_TOP, 0))
-        const drift = asFloat(windPhase.mul(DRIFT * NOISE_SCALE))
-        const n = asFloat(
-          mx_fractal_noise_float(
-            vec3(
-              wp.x.mul(NOISE_SCALE).add(drift).add(churn.mul(CHURN)),
-              wp.y.mul(NOISE_SCALE * NOISE_Y_SCALE),
-              wp.z.mul(NOISE_SCALE).add(drift.mul(0.6)),
-            ),
-            2,
-            2,
-            0.5,
-          ),
-        )
-        const bank = asFloat(n.mul(banks).add(1).max(BANK_FLOOR))
         const near = asFloat(dist.smoothstep(NEAR_CLEAR, NEAR_FULL))
-        // TWO densities, one air (the module docblock's phase-2 note):
-        // σt is the MIST's — `froxelSigma` in TSL, banks inside the squared
-        // term — and is what the guarantee pin holds to the analytic curve.
-        // σs is the BEAM field: taller air, the mood's density dial, and the
-        // near clearance (which must NOT touch σt, or absorption would stop
-        // matching the curve exactly where the player is standing).
-        const below = asFloat(mistHeight.sub(wp.y).max(0))
-        const rhoB = asFloat(mistDensity.mul(bank).mul(below))
-        const sigmaT = asFloat(dist.mul(2).mul(rhoB.mul(rhoB).add(mistAerial.mul(mistAerial))))
-        const sigmaS = asFloat(density.mul(height).mul(bank).mul(near).mul(BASE_SIGMA))
+        const sigmaS = asFloat(density.mul(height).mul(bank).mul(near).mul(BASE_SIGMA).add(sigmaPool.mul(near)))
 
         const viewDir = asVec3(wp.sub(camPos).normalize())
         const light = vec3(0).toVar()
@@ -501,8 +587,11 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
             keyLit.assign(stored.step(sc.z.sub(SHADOW_BIAS)))
           })
         })
+        // …under the clouds the ground is under, cut harder (CLOUD_SHAFT).
+        const cloud =
+          look !== null ? asFloat(float(1).sub(float(1).sub(cloudShade(look, wp.xz)).mul(CLOUD_SHAFT)).max(0)) : asFloat(float(1))
         const keyPhase = hg(asFloat(viewDir.dot(sunDir)), anisotropy)
-        light.addAssign(asVec3(keyColor).mul(asFloat(keyLit.mul(keyPhase)).mul(KEY_GAIN)))
+        light.addAssign(asVec3(keyColor).mul(asFloat(keyLit.mul(cloud).mul(keyPhase)).mul(KEY_GAIN)))
 
         // --- the spot registry: headlights, torches, lamps
         Loop(spotCount as unknown as number, ({ i }) => {
@@ -519,13 +608,15 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
           light.addAssign(asVec3(spotColor.element(i)).mul(cone.mul(fall).mul(phase).mul(SPOT_GAIN)))
         })
 
-        // rgb = radiance per metre, a = extinction per metre. The beams ride
-        // σs; the ambient rides σt at albedo `ambient` (1), which is the
-        // identity that makes the integral land on fogColor·(1−T) exactly.
-        const radiance = asVec3(light)
-          .mul(sigmaS)
-          .mul(intensity)
-          .add(asVec3(horizonColor).mul(ambient).mul(sigmaT))
+        // --- the ambient: the mist's own colour, per medium, at albedo
+        //     `ambient` (1) — ground mist and wisps in the air's colour
+        //     shaded by the hollow, the haze in the horizon's — so the
+        //     integral lands on exactly what `mistColorNode` paints beyond
+        //     the far wall. The beams ride σs.
+        const deep = mistDeepNode(wp.y, mistHeight, mistFloor)
+        const mistCol = asVec3(mix(asVec3(fogColor), asVec3(deepColor), deep))
+        const ambientRgb = asVec3(mistCol.mul(sigmaGround.add(sigmaPool)).add(asVec3(horizonColor).mul(sigmaHaze))).mul(ambient)
+        const radiance = asVec3(light).mul(sigmaS).mul(intensity).add(ambientRgb)
         storageTexture3D(inj, ivec3(x, y, z) as unknown as Node<'vec3'>, vec4(radiance, sigmaT))
           .toWriteOnly()
           .toStack()
@@ -609,6 +700,8 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
     mistDensity,
     mistHeight,
     mistAerial,
+    mistFloor,
+    poolMist,
     windPhase,
     setKey(lightHex: number, amount: number): void {
       const a = Math.max(0, amount)
@@ -618,8 +711,10 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
     setSun(dir: THREE.Vector3): void {
       sunDir.value.copy(dir)
     },
-    setHorizon(hex: number): void {
-      horizonColor.value.setHex(hex)
+    setColors(fog: THREE.Color, deep: THREE.Color, horizon: THREE.Color): void {
+      fogColor.value.copy(fog)
+      deepColor.value.copy(deep)
+      horizonColor.value.copy(horizon)
     },
     buildNode(v: View, viewZ: Node<'float'>, scale: number, shadowed: boolean): Vec4Tsl | null {
       disposeVolumes()
@@ -660,7 +755,7 @@ export function makeFroxels(view: View, sun: THREE.DirectionalLight): Froxels {
       const tap = asVec4(texture3D(integTex, uvJ))
       // `intensity` (the mood's shafts dial) is applied to the BEAM term in
       // the inject, never here: this tap also carries the phase-2 ambient —
-      // the fog's own fogColor·(1−T) — and scaling that would break the
+      // the fog's own colour·(1−T) — and scaling that would break the
       // exactness the mist's in-range handoff stands on.
       const lit = asVec3(tap.rgb)
       // The ceiling (FROX_MAX): scale, don't clip, so hue survives the cap.

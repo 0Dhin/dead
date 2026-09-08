@@ -457,7 +457,7 @@ The breakdown, which contradicted the plan and moved an effect between tiers:
 | mist · bloom · grade · local contrast · vignette · grain | ~0.8 | the whole filmic layer, together, as ONE composed node |
 | ambient occlusion (GTAO, half res) | **~0.3** | assumed to be the expensive one; it is not |
 | volumetric lighting (quarter res, 16 steps) | **~0.9**, +4 draws | MEDIUM-and-below only |
-| froxel fog (160×90×64, two compute passes) | **~0.2 compute** | replaces the volumetric AND god rays at HIGH ([ADR 0084](decisions/0084-the-air-is-one-volume.md)); compute time is NOT in `gpuMs` |
+| froxel fog (160×90×80 over 160 m, two compute passes) | **~0.2 compute** at 160×90×64 over 64 m, the grid before [ADR 0123](decisions/0123-the-fog-has-a-top-not-a-lid.md) grew it by 1.25× — the new number is owed | replaces the volumetric AND god rays at HIGH ([ADR 0084](decisions/0084-the-air-is-one-volume.md)); compute time is NOT in `gpuMs` |
 | god rays | **< 0.5** | a BOUND, not a number: 3.91 vs 4.20 ms means with a 0.7 ms run-to-run spread |
 | the terrain | one draw, 131,072 triangles, in the shadow pass at MEDIUM and above | headless, the SIM side is settled: 1.27 → 1.29 ms/tick at 200 walkers, +120 ms boot |
 | the plants | GPU-driven, eleven indirect draws, **30,647 plants and 337k vertices** out of ~463k compute threads at MEDIUM·Full | the millisecond is still unmeasured |
