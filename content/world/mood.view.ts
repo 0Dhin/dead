@@ -192,6 +192,22 @@ export interface Look {
    */
   fogTint: number
   fogMix: number
+  /**
+   * THE WATER'S OWN COLOUR, when the palette's is the wrong answer for it.
+   *
+   * Third of the tint/mix pairs and the last one this file should need. The
+   * water's body is a fact about the BIOME (`content/world/palette.view.ts`) lit
+   * by the mood's own key and shade, and that derivation is right for every
+   * hour of a day — a pond at dawn is a pond. It is wrong exactly where a
+   * mood is not a time of day: `neon` wants a lake near black so the magenta
+   * reads as light lying on it rather than as water that happens to be pink,
+   * and `bloodmoon` wants the red IN the water and not only on it.
+   *
+   * 0 keeps the palette exactly, which is what almost every look wants and
+   * what `BASE` carries. See `fogTint` above for the shape's argument.
+   */
+  waterTint: number
+  waterMix: number
 
   // --- what is drawn AT that direction, crossfaded so a mood picks its body
   /** The day disc, ~a stylized sun. */
@@ -334,13 +350,30 @@ export interface Look {
    * was "what is falling" while the mote field drifted sideways at 0.1 m/s
    * with a slight upward bias.
    *
-   * Deliberately ONE number and not two. Flake size is derived from it in
-   * `dust.view.ts` (`FALL_GROW`), because a mote you can watch fall is one you
-   * can resolve, and that is a real claim about the world rather than a knob
-   * saved. A look that needs the two to come apart — driving rain is fast and
-   * THIN — is the moment to split it, and not before.
+   * It was ONE number, with flake size derived from it in `dust.view.ts`
+   * (`FALL_GROW`) — "a look that needs the two to come apart, driving rain is
+   * fast and THIN, is the moment to split it, and not before". `downpour` is
+   * that moment, and `fallSize` is the split.
    */
   fall: number
+  /**
+   * …and how much a falling look's motes GROW with that speed, as a fraction
+   * of `FALL_GROW`. 1 is the coupling ash was authored under and every look
+   * that does not mention it. Rain is the case that needed it: at `fall` 3.2
+   * on the ash coupling a raindrop would be drawn 7× a dust mote and the
+   * downpour would read as a blizzard.
+   */
+  fallSize: number
+  /**
+   * HOW MUCH OF WHAT FALLS IS WATER, 0…1 — and the only reader is the water,
+   * which rings under rain and does not under ash.
+   *
+   * Split off `fall` because they are not the same claim and the code that
+   * conflated them was visibly wrong: the pools' rain rings fired on `fall`,
+   * so an ASHSTORM stippled every lake with expanding circles (ADR 0127).
+   * `ashfall` falls hard and is bone dry; this is the field that says so.
+   */
+  wet: number
 
   // --- the grade, at REST. The reaction (damage, the Director) still piles on
   //     top of these; a mood moves the floor, never the response.
@@ -496,11 +529,12 @@ const BASE: Look = {
   elevation: 48.9, azimuth: -125, light: 0xb6d2f2, keyI: 0.5, fillI: 0.22,
   fillTint: 0x000000, fillMix: 0,
   fogTint: 0x000000, fogMix: 0,
+  waterTint: 0x000000, waterMix: 0,
   sunDisc: 0, moonDisc: 1, moonHuge: 0, stars: 1,
   mistDensity: 0.011, mistHeight: 3.5, mistAerial: 0.0075,
   mistBanks: 0.55, mistGlow: 0.5,
   shafts: 1, shaftDensity: 0.9, godRays: 0.5, fogAnisotropy: 0.45,
-  dustDim: 0x3a4356, dustLit: 0xa8b4c8, dustDensity: 1, fall: 0,
+  dustDim: 0x3a4356, dustLit: 0xa8b4c8, dustDensity: 1, fall: 0, fallSize: 1, wet: 0,
   saturation: 0.7, vignette: 0.34, localContrast: 0.35, grainScale: 1, exposure: 1,
   // The night's cold-shadows / warm-highlights split tone, moved here from
   // `post.view.ts` where it was baked into the graph. Offset pulls red and
@@ -734,7 +768,11 @@ export function blend(out: Look, a: Look, b: Look, t: number): Look {
   out.stars = lerp(a.stars, b.stars, t)
   out.fogTint = mixHex(a.fogTint, b.fogTint, t)
   out.fogMix = lerp(a.fogMix, b.fogMix, t)
+  out.waterTint = mixHex(a.waterTint, b.waterTint, t)
+  out.waterMix = lerp(a.waterMix, b.waterMix, t)
   out.fall = lerp(a.fall, b.fall, t)
+  out.fallSize = lerp(a.fallSize, b.fallSize, t)
+  out.wet = lerp(a.wet, b.wet, t)
   out.mistDensity = lerp(a.mistDensity, b.mistDensity, t)
   out.mistHeight = lerp(a.mistHeight, b.mistHeight, t)
   out.mistAerial = lerp(a.mistAerial, b.mistAerial, t)
@@ -1019,6 +1057,10 @@ const BLOOD_MOON = look({
   // A blue-violet shade at 45% gives the red something to be red AGAINST, and
   // the mood reads as frightening instead of as loud.
   fillTint: 0x3a4a72, fillMix: 0.45,
+  // …and the water, which the red key alone could not reach far enough: a
+  // pool's body is a dark olive that takes a red LIGHT and stays olive. Under
+  // a moon this size the water should look like it is full of it.
+  waterTint: 0x2f0f0d, waterMix: 0.5,
   sunDisc: 0, moonDisc: 0, moonHuge: 1, stars: 0.35,
   mistDensity: 0.0105, mistHeight: 4.5, mistAerial: 0.0075, shafts: 1.7,
   fogTint: 0x2e1a1c, fogMix: 0.42,
@@ -1140,8 +1182,11 @@ const ashen = (l: Look): Partial<Look> => ({
   dustLit: mixHex(l.dustLit, 0xc8bda4, 0.75),
   dustDensity: l.dustDensity * 1.7,
   // …and it FALLS, which is the whole name of the mood and the one thing it
-  // never did. Slow: ash is light and drifts down rather than dropping.
+  // never did. Slow: ash is light and drifts down rather than dropping. And
+  // it is DRY (`Look.wet`, inherited 0) — ash landing on a pool does not ring
+  // it, it films it, which is what the tint below is.
   fall: 0.85,
+  waterTint: 0x4a453c, waterMix: 0.5,
   saturation: Math.min(l.saturation, 0.45),
   gradeSlope: [1.02, 1, 0.99],
   gradeOffset: [-0.03, -0.03, -0.026],
@@ -1179,6 +1224,11 @@ const NEON = look({
   // had the thinnest fog in the file at 375 m; saturated light with nothing
   // to hang in is a palette rather than a place.
   fogTint: 0x2a1050, fogMix: 0.55,
+  // The lake goes to near black, and that is the same argument as the dome
+  // and the ground above: neon is saturated light AGAINST dark. A pool that
+  // keeps its own colour is a pool that has turned pink; one that gives it up
+  // is a black mirror with magenta lying on it, which is the image.
+  waterTint: 0x0a0518, waterMix: 0.55,
   sunDisc: 0.9, moonDisc: 0.2, moonHuge: 0, stars: 0.6,
   // Thinner air, and much less glow. The plaza should be dark with pools of
   // colour in it; at 0.0055/0.6 it was a magenta fog that filled the frame and
@@ -1277,6 +1327,59 @@ const GOLDEN_HOUR = look({
   gradeSlope: [1.14, 1.02, 0.9], gradeOffset: [-0.03, -0.028, -0.012], gradePower: [1.06, 1.05, 1.02],
 })
 
+/**
+ * DOWNPOUR — the first weather in this file that is made of water, and the
+ * only look that rings a pool (`Look.wet`).
+ *
+ * It exists for two reasons and the second is the better one. The first: the
+ * pools' rain rings were built in ADR 0105, fired on `Look.fall`, and the
+ * only mood that has ever fallen is ASH — so the one thing in the game that
+ * draws rain was drawing it in an ashstorm and nowhere else (ADR 0127). The
+ * second: a horde game whose whole premise is a world you are stuck outside
+ * in had six looks and no rain in any of them.
+ *
+ * What a downpour IS, as a look, and none of it is the sky: a rain sky is
+ * boring — flat, low, one value — and the mood is carried entirely by the
+ * AIR and the GROUND. So the cover is total, the key is cut to a rumour of
+ * where the sun is, the fill comes UP (a thick deck scatters into every
+ * shadow, the same true thing `ashen` says), saturation drops but not to
+ * ash's deadness — wet grass is GREENER than dry grass, and that is the one
+ * cheerful fact about rain — and the mote field falls hard and thin.
+ *
+ * `fallSize` is the field this mood forced into existence: on ash's coupling
+ * a 3.2 m/s fall would draw every drop at seven times a dust mote and the
+ * result reads as a blizzard. Rain is fast and small.
+ */
+const DOWNPOUR = look({
+  // Flat and low, and DARKEST at the horizon rather than overhead: the deck
+  // is the whole sky, and what you see at the edge of it is rain, not cloud.
+  zenith: 0x4c5560, sky: 0x5a636d, horizon: 0x6b7178, ground: 0x1c2024,
+  cloudCover: 0.95, cloudTint: 0x767d85, windSpeed: 1.6,
+  elevation: 38, azimuth: -20, light: 0xc8d2dc, keyI: 0.8, fillI: 1.1,
+  fillTint: 0x6a7c8e, fillMix: 0.3,
+  // The disc stays OVER 0.5 even though a downpour has no disc to see: the
+  // world reads `sunDisc > 0.5` as "it is day" (`terrain.look.day`), and at
+  // 0.15 the meadow was lit as though it were night in the rain. A deck at
+  // 0.95 cover swallows the disc itself.
+  sunDisc: 0.55, moonDisc: 0, moonHuge: 0, stars: 0,
+  // Thick, even and unlit: rain does not roll in banks and has nothing to
+  // glow toward. Sight closes to ~130 m, between the night's 150 and
+  // `blackout`'s 86.
+  mistDensity: 0.0135, mistHeight: 5, mistAerial: 0.0086,
+  mistBanks: 0.25, mistGlow: 0.1, shafts: 1.1, shaftDensity: 1.2,
+  godRays: 0.06, fogAnisotropy: 0.2,
+  // The air is water: hard, thin, and the only look in the file that rings
+  // a pool.
+  dustDim: 0x51606b, dustLit: 0x9fb4c2, dustDensity: 1.8,
+  fall: 3.2, fallSize: 0.12, wet: 1,
+  // Stirred, colder and greyer than a still pool — and the rings do the rest.
+  waterTint: 0x2e3a3a, waterMix: 0.35,
+  saturation: 0.72, vignette: 0.36, localContrast: 0.34, grainScale: 1.1, exposure: 0.99,
+  // Almost no split: an overcast has no warm side to tell a story with, and
+  // the night's cold-shadow grade over a grey day is just a blue cast.
+  gradeSlope: [1.0, 1.0, 1.02], gradeOffset: [-0.03, -0.028, -0.022], gradePower: [1.05, 1.05, 1.03],
+})
+
 // ---------------------------------------------------------------------------
 // The registry
 // ---------------------------------------------------------------------------
@@ -1298,8 +1401,16 @@ const GOLDEN_HOUR = look({
  *
  * The ids stay long and descriptive: they are the `?mood=` API and what the
  * ADR and the tests name.
+ *
+ * ── A NEW MOOD GOES ON THE END, whatever the reading order wants ──
+ *
+ * The settings row stores the player's choice as an INDEX into this array
+ * (`readSettingIndex(MOOD_KEY, …)`), not as an id — so inserting one in the
+ * middle silently re-points every saved setting in the world by one. `downpour`
+ * belongs beside `ashfall` by subject and sits last by that rule; caught when
+ * adding it turned a stored `bloodmoon` into a rainstorm.
  */
-export const MOOD_IDS = ['deadlight', 'goldenhour', 'bloodmoon', 'ashfall', 'neon', 'blackout'] as const
+export const MOOD_IDS = ['deadlight', 'goldenhour', 'bloodmoon', 'ashfall', 'neon', 'blackout', 'downpour'] as const
 
 export type MoodId = (typeof MOOD_IDS)[number]
 
@@ -1355,6 +1466,9 @@ export const MOODS: Record<MoodId, Mood> = {
   ashfall: variant(DEADLIGHT, { id: 'ashfall', label: 'Ashfall', fade: 9 }, ashen),
   neon: still('neon', 'Neon', NEON, 3),
   blackout: still('blackout', 'Pitch', BLACKOUT, 5),
+  // Weather arrives before it lands: a downpour you can see coming. LAST by
+  // the rule above, not by subject — it belongs beside `ashfall`.
+  downpour: still('downpour', 'Rain', DOWNPOUR, 7),
 }
 
 /** The labels the settings row draws, in `MOOD_IDS` order. */

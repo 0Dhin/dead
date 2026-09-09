@@ -1,16 +1,23 @@
 # The water — a level the land is dug to
 
-**Status: BUILT, three passes, 2026-09-07** — four pools in the field's
+**Status: BUILT, four passes, 2026-09-09** — four pools in the field's
 hollows with wobbled shorelines and rough beds, a sim that floats you and
 routes the horde around the deep middle, a pawn that wades and swims the
 bank's own tread and crawl, a wave field the bodies push, and a surface
-shaded the way Breath of the Wild shades a lake, with the bed seen through
-it. The record is [ADR 0105](decisions/0105-the-water-is-a-level-not-a-mesh.md)
-and, for the surface's second pass, [ADR 0121](decisions/0121-the-water-mirrors-the-sky-and-the-shore-is-a-gradient.md);
-this doc is the research, the design and the findings — §6 is what the first
-real frames said and §7 what was built from it. Looked at in the studio and
-in the game on real hardware; the swim was driven from the sim and watched
-in stills; **nothing has been played** (see §5).
+shaded the way Breath of the Wild shades a lake — a LOWLAND one: murky,
+weeded, carried by its mirror, with the bed seen through its first hand only.
+
+The record is [ADR 0105](decisions/0105-the-water-is-a-level-not-a-mesh.md);
+for the surface's second pass [ADR 0121](decisions/0121-the-water-mirrors-the-sky-and-the-shore-is-a-gradient.md);
+and for the third [ADR 0127](decisions/0127-a-biome-owns-its-water-and-the-air-stops-thickening.md),
+which moved the water's colour out of the shader into a BIOME palette and made
+this world's pool a lowland one rather than a lagoon.
+
+This doc is the research, the design and the findings — §6 is what the first
+real frames said, §7 what was built from it, and §8 the pass that took the
+beach out. Looked at in the studio and in the game on real hardware; the swim
+was driven from the sim and watched in stills; **nothing has been played**
+(see §5).
 
 ## 1. What BotW's water is, and what of it we wanted
 
@@ -29,7 +36,7 @@ simulated):
 | Foam says where the edge is | A broken white rim, lines moving inward, foam round anything in the water | A depth band under 0.16 m broken by noise, inward lines on `fract(depth·3 − t)`; a RING off the press field's gradient at a body's edge; a streaky trail from the press a body LEFT; a whitening on the wave field's crests |
 | The bed shows through | Legs and stones bend under the surface, the deep swallows them | `viewportTexture` of the scene through a half-float framebuffer of our own, sampled through the rippled normal, bent by depth, absorbed toward the deep; opaque on that path, alpha-blended on the tier that skips the copy |
 | Light on the bed | Bright cells in the shallows | Two ridged noises multiplied, cubed, fading with depth, by day, in the key's colour |
-| Rain rings | Expanding circles when it rains | One per hashed cell, on `Look.fall` |
+| Rain rings | Expanding circles when it rains | One per hashed cell, on `Look.wet` — `fall` is how fast the air comes down and ash falls too (§8) |
 | Splash, wake, sound | A body throws spray, leaves a trail, plops | World-owned spray sprites and synthesized plop/swish off every root body at the surface |
 
 Not wanted, and why: a planar reflection of the scene (the mist ends the
@@ -362,3 +369,87 @@ bob, alpha-to-coverage under MSAA, draw order against the sheets). The test that
 actually settled it was colouring the pad by its own height — a pond whose depth
 runs 0.2 to 1.7 m came out one flat colour, which can only mean the height is a
 constant.
+
+## 8. Third look, 2026-09-09 — the water belongs to a biome
+
+Reported as reading like "a beach", and it does. Looked at on a real GPU
+(nvidia/ampere, HIGH) at noon, dusk, night, `bloodmoon` and `ashfall`, from
+the air over the mere, from its east bank at eye height, and from the pond's
+reed bed. The record is [ADR 0127](decisions/0127-a-biome-owns-its-water-and-the-air-stops-thickening.md);
+this section is what the frames said and what was built from it the same day.
+
+### What the frames said
+
+| Seen | Cause |
+|---|---|
+| From the air at noon the mere is a **Caribbean atoll in an English meadow** — a saturated cyan ring round a sapphire middle | Not the hexes, the ABSORPTION. `ABSORB` 0.95/m still shows a two-metre shelf's floor, so the bright `SHALLOW 0x3ec4b4` survived all the way out to the drop and painted the ring. `DEEP 0x1a4f95` is an OCEAN blue — a colour that comes from pure water's absorption spectrum over tens of metres, which a 3.4 m pond never accumulates |
+| Nothing outside `water.view.ts` could change it | Every colour the water and the GROUND are was a module constant in the shader that draws it. "What does a marsh look like" had no answer that was not an edit to a shader |
+| Under `bloodmoon` the lake is **grey-cyan under a red moon**; under `ashfall` its shelf is the one saturated thing in a dead frame | The body took `setLight(keyI, fillI)` — two scalars. The ground and the grass have read `keyColor`/`shadeTint` since ADR 0098; the water never did, and `shadeTint` was not read at all |
+| At dusk from a mid vantage the mere is a **pale lavender plate** | §7's `REFLECT_MIN_Y` lifts every reflected ray into the hot dome band, and `REFLECT_TINT` 0.6 tints it by the deep normalised — which at dusk is already violet from its own `sky` lean, so the tint stopped holding the water blue |
+| **95 % fog at twenty metres of water** at noon, standing on the mere's own bank — against 4 % at the same distance on the plaza | `MIST_FLOOR` is the plaza and σ grows exponentially below it with no bound. The pools are the lowest ground in the world by construction, so the mere's surface carries 9.1× the plaza's extinction at noon; under `e^(−τ²)` that is not "foggier", it is gone. Every colour decision about the water was being made about a surface the air had already erased |
+| Under `ashfall`, a perfect **hexagonal lattice of identical rings** over every pool | The rain rings fire on `Look.fall`; the only mood that had ever fallen was ASH. And `hash()` in TSL opens with `seed.toUint()`, which WGSL does not define usefully for a negative float — every cell at a pool (all four are at negative coordinates) hashed to the same seed, so every ring got the same centre and the same phase |
+| At a low sun a **hard-edged parallelogram** lies across the mere | The key's shadow box is ±45 m in LIGHT space, so its boundary projects as a skewed quad, and a lake is the one big flat untextured surface in the game for it to land on. Verified by widening the box live, at which point it vanished |
+| The near shelf reads as a bathtub floor and the surface has no wind in it | No scum, no weed, and the ripple noise is stretched along the wind but the SURFACE has no direction — every real pond has slicks where the bank shelters it and streaks where it does not |
+
+### What was built
+
+- **`content/world/palette.view.ts`** — the biome as data, `ground` and
+  `water`, in `mood.view.ts`'s shape. The rule: a field is in the palette if a
+  different biome would answer it differently, and stays in the shader if it is
+  about how the thing is drawn. **`absorb` is the identity and the hex is the
+  residue** — a lagoon and a peat pool differ far more in how many metres you
+  can see through them than in any colour.
+- **The meadow's water is eutrophic**: 1.9/m, a dull olive shelf over a
+  near-black green deep, the depth ramp taking saturation and value AWAY
+  instead of adding them, and the picture carried by the mirror
+  (`reflectMax` 0.6, `reflectTint` 0.3) — which is what a pond is. You do not
+  see water, you see the sky lying on it.
+- **`skyLean` is a palette field.** At the old 0.3 a saturated turquoise stays
+  turquoise; a near-neutral dark body has no hue to defend, and the first cut
+  of this palette came out slate BLUE from the air because 30 % of a noon sky
+  WAS its hue. 0.1 here.
+- **A mood lights and may tint it**: `tint()` off the `LookUniforms` the water
+  already had (the key's hue where the key is winning, the shade's where it is
+  not), plus `Look.waterTint`/`waterMix` for the four looks that are not a
+  time of day.
+- **`MIST_THICKEST` = 2** in `mist.view.ts` — the layer stops thickening below
+  the floor. One clamp bound, no new branch. Twenty metres of water at noon
+  goes 95 % → 28 % fog; the far bank of the mere stays gone, which is what a
+  misty valley looks like. Measured first: raising the pools was the cheaper
+  fix and `poolSpill` refuses it (+0.80 m for the mere, **0.00** for the tarn
+  and the shallows).
+- **The rain rings ring, and only under rain**: `Look.fall` splits into
+  `fall` (speed), `fallSize` (how much a mote grows with it) and `wet` (is it
+  water), the cell id is biased positive, half the cells are dropped so the
+  lattice cannot re-form, and a **`downpour`** mood exists to fire them.
+- **The shadow tap fades at the map's edge**, measured in the map's own space
+  through `light.shadow.matrix`. A world-space radius from the focus was the
+  first cut and never fired — the box is ±half in LIGHT space about a focus at
+  the CAMERA's height, so a low sun spends most of the budget on the vertical
+  offset.
+- **Scum, weed and wind lanes.** An algal film on the shallows (one noise, ON
+  the surface so it does not reflect — that is what makes it a mat); dark
+  ragged weed beds drawn as the BED going dark rather than as geometry; and
+  bands of ripple and calm along the wind, modulating the ripple's SLOPE
+  because a slick is flat, not still.
+
+### Owed, still
+
+Everything in §5 — **nothing has been played.** Plus, specific to this pass:
+
+- **The shadow box's edge is still on the LAND.** The ground receives its
+  shadow through `MeshToonNodeMaterial`'s built-in lighting, where three does
+  `frustumTest.select(shadowNode, 1)` — a hard step no content-side node can
+  reach. A cascade is the real fix and is in PLAN.
+- `neon` and `blackout` were looked at and neither is a water problem.
+  `blackout`'s mere is a near-black plate with a faint sheen, which is what
+  that mood is for; `neon`'s is the black mirror with magenta lying on it that
+  `waterTint` was added to get — but the mood's own AIR swamps the frame
+  (`mistGlow` toward a horizon that is already the brightest thing in the
+  file), and that is the mood's to answer, not the water's.
+- The `downpour` mood has been framed and never played, and it is the only
+  look in the file whose whole point is motion.
+- Milliseconds: nothing was measured. The surface gained two noises on the
+  cheap graph (the lane, the scum) and three on the full one.
+- The scum's colour and coverage were set from two frames at noon; the wind
+  lanes have not been seen moving.

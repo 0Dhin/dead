@@ -946,11 +946,14 @@ export function environment(view: View): Environment {
     dust.setTint(l.dustDim, l.dustLit)
     dust.setDensity(l.dustDensity)
     dust.setWind(l.windSpeed)
-    dust.setFall(l.fall)
+    dust.setFall(l.fall, l.fallSize)
     grass.setWind(l.windSpeed)
     water.setWind(l.windSpeed)
     water.setLight(l.keyI, l.fillI)
+    water.setTint(l.waterTint, l.waterMix)
     water.fall.value = l.fall
+    // …and how much of what falls is WATER: ash roughs a pool, rain rings it.
+    water.wet.value = l.wet
     // The ground and the grass share the look's handles: the sun's direction
     // (`sunPos` holds this frame's), how clouded the sky is, whether it is
     // day (the key above the horizon), and the one wind phase.
@@ -1363,6 +1366,12 @@ export function environment(view: View): Environment {
     sun.target.position.copy(focus)
     sun.target.updateMatrixWorld()
     sun.position.copy(focus).addScaledVector(sunPos, SUN_DISTANCE)
+    // …and the water is handed the map's own transform, so it can fade its
+    // shadow tap out at the edge rather than stepping 45 % across it. A lake
+    // is the one surface flat and plain enough to draw that boundary
+    // (ADR 0127). A frame behind, like the froxel's copy of the same matrix
+    // and for the same reason: the renderer writes it during the shadow pass.
+    water.setShadowMatrix(sun.shadow.matrix)
   }
 
   /**

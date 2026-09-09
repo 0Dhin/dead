@@ -139,6 +139,16 @@ describe('the clock', () => {
 })
 
 describe('the table', () => {
+  it('only ever GROWS, because a stored setting is an index into it', () => {
+    // The settings row writes `MOOD_IDS.indexOf(id)` and reads it back with
+    // `readSettingIndex` — so inserting a mood in the middle re-points every
+    // saved choice in the world by one, silently. Adding `downpour` beside
+    // `ashfall` where it belongs by subject turned a stored `bloodmoon` into a
+    // rainstorm; it sits last instead. This pins the prefix, which is the only
+    // part a saved index can be pointing at.
+    expect(MOOD_IDS.slice(0, 6)).toEqual(['deadlight', 'goldenhour', 'bloodmoon', 'ashfall', 'neon', 'blackout'])
+  })
+
   it('offers a label and a mood for every id, in one order', () => {
     expect(MOOD_LABELS.length).toBe(MOOD_IDS.length)
     MOOD_IDS.forEach((id, i) => {
@@ -425,8 +435,63 @@ describe('weather does not care what time it is', () => {
     // ADR 0100 — `ashen`'s own comment claimed the doubled dust was "what is
     // falling" while the mote field drifted sideways with an upward bias.
     for (const l of ashStops()) expect(l.fall).toBeGreaterThan(0)
-    // …and nothing else falls, because nothing else is weather yet.
+    // …and the CYCLE never does; the only other weather is the rain.
     expect(MOODS.deadlight.stops.every((st) => st.look.fall === 0)).toBe(true)
+  })
+
+  it('falls DRY, which is why the pools stopped ringing (ADR 0127)', () => {
+    // The bug, as arithmetic. `rainRings` fired on `Look.fall`, and the only
+    // mood that had ever fallen was ash — so an ashstorm stippled every lake
+    // with expanding circles and the one look that should have rung them did
+    // not exist. `wet` is the field that says what is falling.
+    for (const l of ashStops()) expect(l.wet, 'ash is not water').toBe(0)
+    const rain = MOODS.downpour.stops[0]!.look
+    expect(rain.fall, 'a downpour falls').toBeGreaterThan(0)
+    expect(rain.wet, '…and is the thing that is wet').toBeGreaterThan(0.5)
+    // Exactly one wet look in the file, so "it is raining" is unambiguous.
+    const wetLooks = MOOD_IDS.flatMap((id) => MOODS[id].stops).filter((st) => st.look.wet > 0)
+    expect(wetLooks.length).toBe(1)
+  })
+
+  it('draws rain thin and ash fat, which is what `fallSize` split', () => {
+    // `Look.fall`'s own comment named this as the moment to split speed from
+    // size: on ash's coupling a 3.2 m/s fall draws every drop at seven times
+    // a dust mote, and a downpour reads as a blizzard. The mote's drawn size
+    // is `1 + fall · fallSize · FALL_GROW`, so this is the comparison.
+    const grown = (l: { fall: number; fallSize: number }): number => 1 + l.fall * l.fallSize
+    const rain = MOODS.downpour.stops[0]!.look
+    for (const l of ashStops()) {
+      expect(grown(rain), 'a raindrop is drawn smaller than a flake of ash').toBeLessThan(grown(l))
+    }
+    // …and a look with no weather is never scaled at all.
+    for (const st of MOODS.deadlight.stops) expect(grown(st.look)).toBe(1)
+  })
+})
+
+describe('a mood may disagree with the water', () => {
+  it('leaves the palette alone wherever a look has no opinion', () => {
+    // `waterMix: 0` has to mean "the biome's own water, exactly", the same
+    // contract `fogMix` and `fillMix` keep — or every look that never
+    // mentions a pool quietly recolours one.
+    expect(blankLook().waterMix).toBe(0)
+    for (const st of MOODS.deadlight.stops) {
+      expect(st.look.waterMix, 'an hour of the day is not an opinion about water').toBe(0)
+    }
+  })
+
+  it('gives the looks that are NOT a time of day one, and states it', () => {
+    // The three the derivation cannot reach (ADR 0127): a red key over a dark
+    // olive body still lands olive, and `neon` wants a lake near black so its
+    // magenta reads as light lying on the surface rather than as pink water.
+    const lum = (c: number): number => 0.2126 * ((c >> 16) & 0xff) + 0.7152 * ((c >> 8) & 0xff) + 0.0722 * (c & 0xff)
+    for (const id of ['bloodmoon', 'neon', 'ashfall', 'downpour'] as const) {
+      for (const st of MOODS[id].stops) {
+        expect(st.look.waterMix, `${id} states what its water is`).toBeGreaterThan(0.2)
+        // Never a BRIGHTER water than the sky it sits under: a pool lit past
+        // its own dome is the "milk plate" this whole pass exists to end.
+        expect(lum(st.look.waterTint), `${id}: the water is not brighter than the sky`).toBeLessThanOrEqual(lum(st.look.sky) + 1)
+      }
+    }
   })
 })
 

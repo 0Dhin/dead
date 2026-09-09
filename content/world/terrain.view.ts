@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { color, float, int, ivec2, mix, mx_fractal_noise_float, normalWorld, positionWorld, smoothstep, texture, uniform, uniformArray, vec2, vec3 } from 'three/tsl'
+import { color, float, int, ivec2, mix, mx_fractal_noise_float, mx_noise_float, normalWorld, positionWorld, smoothstep, texture, uniform, uniformArray, vec2, vec3 } from 'three/tsl'
 import type { Node, UniformNode } from 'three/webgpu'
 import { asFloat, asVec3, asVec4 } from './tsl.view'
 import { REFLECT_LAYER } from '../scenery/kit.view'
@@ -7,6 +7,7 @@ import type { View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
 import { heightfieldMesh, type BodyRec, type PrimGeom, type SimWorld } from '@schizo/engine'
 import { landMap, poolsOf, recipeOf, type TerrainRecipe, type TerrainStamp } from '../terrain/kit'
+import { PALETTE } from './palette.view'
 import type { Quality } from './quality.view'
 
 /**
@@ -43,28 +44,13 @@ import type { Quality } from './quality.view'
  * frame once bound.
  */
 
-/** The plaza's tarmac: the old slab's tone, kept so the buildings still sit
- *  on the lot they were built on. */
-const PAVED = 0x4a5548
-/** The two greens the field mixes between on the macro noise: a warm
- *  yellow-green and a cooler blue-green. The cel ramp's lifted shade
- *  (0.45) is what makes the cool one read as shadowed grass, not mud. */
-const GRASS_WARM = 0x7fa142
-const GRASS_COOL = 0x4f7d3a
-/** Mottle: a paler green mixed in on a finer noise. */
-const GRASS_PALE = 0x9fae58
-/** The wet lowland green, cooler and darker, where the land map is moist. */
-const GRASS_WET = 0x4a6d3c
-/** Bare earth, the forest floor's litter, and the wet mud of the lowland. */
-const DIRT = 0x7a6448
-const DIRT_PALE = 0x968060
-const LITTER = 0x4f5a34
-const MUD = 0x5a4f3a
+/** THE BIOME'S COLOURS are `content/world/palette.view.ts` — see its header for
+ *  what belongs there and what stays here (colours and the numbers that ARE
+ *  the surface; not the scales, widths and thresholds below). */
+const G = PALETTE.ground
 /** Sun-bleached straw for the dry swathes: sparse patches on a 55 m field,
- *  thresholded so most of the meadow stays green, and an olive tan rather
- *  than gold — at 0xc9b35c the swathes read as painted yellow lakes from
- *  the air. `DRY_EDGE` is the width of the fade at a swathe's rim. */
-const STRAW = 0xb3a566
+ *  thresholded so most of the meadow stays green. `DRY_EDGE` is the width of
+ *  the fade at a swathe's rim. */
 const DRY_M = 55
 const DRY_COVER = 0.64
 const DRY_EDGE = 0.24
@@ -77,11 +63,7 @@ const DRY_GROUND = 0.45
 const CLOUD_M = 140
 const CLOUD_DRIFT = 0.35
 const CLOUD_SHADE = 0.26
-/** Rock where the slope breaks, in two values so the macro noise shows. */
-const ROCK_DARK = 0x605c56
-const ROCK_LIGHT = 0x8b857a
-/** The high rim: bleached toward this above `ALT_LO`, fully by `ALT_HI`. */
-const ALPINE = 0xb8b9ae
+/** The high rim: bleached toward `G.alpine` above `ALT_LO`, fully by `ALT_HI`. */
 const ALT_LO = 34
 const ALT_HI = 90
 /** Slope (as normal.y = cos θ) where rock starts and where it is total:
@@ -114,24 +96,19 @@ const PAVED_FADE = 3
 const CRACK_M = 5
 const CRACK_FROM = 0.8
 /** Moss in the joints, and the broad damp bloom on worn tarmac. */
-const MOSS = 0x5b6a41
 const MOSS_JOINT = 0.8
 const MOSS_WEAR = 0.24
 const MOSS_MIX = 0.72
 /**
  * THE WATERLINE (ADR 0105). Ground under a pool's surface is its BED — a
  * dark silt, cooler than the mud the land map already paints, and it darkens
- * with depth so the shallows read pale through the water and the middle
- * falls away. Above the line a wet band: darker, more saturated, a hair
- * glossier than dry ground, fading out over `WET_BAND` metres. The same
+ * with depth (`G.bedDeepM`) so the shallows read pale through the water and
+ * the middle falls away. Above the line a wet band: darker, more saturated, a
+ * hair glossier than dry ground, fading out over `WET_BAND` metres. The same
  * pools drive the sim's volumes, the surface and the grass; this is the one
  * texel of it the ground itself paints.
  */
-const BED = 0x4d5a4a
-const BED_DEEP = 0x2f3d3c
-const BED_DEEP_M = 2.2
 const WET_BAND = 0.9
-const WET_DARKEN = 0.72
 /** THE LINE ITSELF is soft and wobbled: bed to wet over ±`SHORE_SOFT` metres of
  *  height, the crossing pushed about by `SHORE_WOBBLE` of a noise at
  *  `SHORE_NOISE_M`, and a pale silt mottle over `SILT_BAND` either side. The
@@ -140,8 +117,26 @@ const WET_DARKEN = 0.72
 const SHORE_SOFT = 0.2
 const SHORE_WOBBLE = 0.1
 const SHORE_NOISE_M = 0.7
-const SILT = 0x9a8f78
 const SILT_BAND = 0.5
+/**
+ * WEED BEDS (ADR 0127) — ragged dark patches on a pool's shelf, drawn as the
+ * BED going dark rather than as geometry: at half a metre under a eutrophic
+ * surface that is all a weed bed is, and a species on the grass pipeline
+ * would be a thousand instances nobody can resolve.
+ *
+ * ONE octave at `WEED_M`, gated to the band a plant can root in and reach the
+ * light through — the same window the lily pads use and for the same reason,
+ * so a pool's pads sit over its weed instead of beside it.
+ *
+ * One and not two for the reason `crackAt`'s note above gives: this is
+ * evaluated per fragment across the whole screen and is multiplied by zero
+ * over all of it but the pools. A second octave would double a term nobody
+ * can resolve anyway — it is seen through half a metre of murky water and
+ * through the surface's refraction offset.
+ */
+const WEED_M = 3.4
+const WEED_FROM = 0.2
+const WEED_TO = 1.9
 /** The most pools a world may carry into the shader — a uniform array's
  *  length is compile-time. The recipe may hold more; the ground paints the
  *  first eight. */
@@ -280,19 +275,19 @@ export const groundAlbedo = (
   const l = landSample(land, p.xz)
   const macro = mx_fractal_noise_float(p.xz.mul(1 / MACRO_M), 2, 2, 0.5).mul(0.5).add(0.5)
   const fine = mx_fractal_noise_float(p.xz.mul(1 / FINE_M).add(vec2(31.7, 11.3)), 2, 2, 0.5)
-  const grass = mix(color(GRASS_WARM), color(GRASS_COOL), macro)
+  const grass = mix(color(G.grassWarm), color(G.grassCool), macro)
   const mottle = smoothstep(0.12, 0.45, fine).mul(0.25)
-  const field = mix(mix(grass, color(GRASS_PALE), mottle), color(GRASS_WET), l.g.mul(0.6))
-  const straw = mix(field, color(STRAW), dryField(p.xz).mul(DRY_GROUND))
+  const field = mix(mix(grass, color(G.grassPale), mottle), color(G.grassWet), l.g.mul(0.6))
+  const straw = mix(field, color(G.straw), dryField(p.xz).mul(DRY_GROUND))
   // The forest floor: litter under a stand, darkening with its density.
-  const floor = mix(straw, color(LITTER), smoothstep(0.35, 0.8, l.r).mul(0.75))
+  const floor = mix(straw, color(G.litter), smoothstep(0.35, 0.8, l.r).mul(0.75))
   // Bare earth, mud where it is wet, a crumbly mottle so a patch is not one flat brown.
-  const earth = mix(mix(color(DIRT), color(DIRT_PALE), smoothstep(-0.2, 0.4, fine)), color(MUD), l.g)
+  const earth = mix(mix(color(G.dirt), color(G.dirtPale), smoothstep(-0.2, 0.4, fine)), color(G.mud), l.g)
   const dirt = mix(floor, earth, smoothstep(0.25, 0.7, l.b))
-  const rock = mix(color(ROCK_DARK), color(ROCK_LIGHT), macro)
+  const rock = mix(color(G.rockDark), color(G.rockLight), macro)
   const rockMix = smoothstep(ROCK_FROM, ROCK_FULL, normal.y)
   const alt = smoothstep(ALT_LO, ALT_HI, p.y)
-  const ground = mix(mix(dirt, rock, rockMix), color(ALPINE), alt.mul(0.5))
+  const ground = mix(mix(dirt, rock, rockMix), color(G.alpine), alt.mul(0.5))
   // The lot, losing: moss along the cracks and a broad damp bloom on the
   // worn parts, on the `fine` noise the mottle already pays for.
   //
@@ -304,18 +299,23 @@ export const groundAlbedo = (
   const moss = asFloat(
     crackAt(p.xz).mul(MOSS_JOINT).add(smoothstep(-0.1, 0.5, fine).mul(MOSS_WEAR)).clamp(0, 1),
   )
-  const tarmac = mix(color(PAVED), color(MOSS), moss.mul(MOSS_MIX))
+  const tarmac = mix(color(G.paved), color(G.moss), moss.mul(MOSS_MIX))
   const dry = asVec3(mix(ground, tarmac, pavedWeight(paved, p.xz)))
   if (water === null) return dry.mul(cloudShade(look, p.xz))
-  // The waterline: the bed under the surface, darkening with depth, and the
-  // wet strip above it.
+  // The waterline: the bed under the surface, darkening with depth, weed on
+  // the shelf, and the wet strip above it.
   const level = waterLevel(water, p.xz)
   const under = p.y.sub(level)
-  const bed = asVec3(mix(color(BED), color(BED_DEEP), smoothstep(float(0), float(BED_DEEP_M), under.negate())))
+  const depth = asFloat(under.negate())
+  const silted = asVec3(mix(color(G.bed), color(G.bedDeep), smoothstep(float(0), float(G.bedDeepM), depth)))
+  const weedN = asFloat(mx_noise_float(p.xz.mul(1 / WEED_M).add(vec2(17.9, 4.3)))).mul(0.5).add(0.5)
+  const weedWhere = asFloat(smoothstep(float(0), float(WEED_FROM), depth).mul(float(1).sub(smoothstep(float(WEED_TO * 0.6), float(WEED_TO), depth))))
+  const weed = asFloat(smoothstep(float(1 - G.weedCover), float(1 - G.weedCover + 0.22), weedN).mul(weedWhere))
+  const bed = asVec3(mix(silted, color(G.weed), weed))
   const wetBand = asFloat(float(1).sub(smoothstep(float(0), float(WET_BAND), under)))
   const shoreN = asFloat(mx_fractal_noise_float(p.xz.mul(1 / SHORE_NOISE_M), 2, 2, 0.5))
   const silt = asFloat(smoothstep(0.15, 0.6, shoreN).mul(float(1).sub(smoothstep(float(0.05), float(SILT_BAND), under.abs()))))
-  const wet = asVec3(mix(mix(dry, dry.mul(WET_DARKEN), wetBand), color(SILT), silt.mul(0.55)))
+  const wet = asVec3(mix(mix(dry, dry.mul(G.wetDarken), wetBand), color(G.silt), silt.mul(0.55)))
   const line = asFloat(smoothstep(float(-SHORE_SOFT), float(SHORE_SOFT), under.add(shoreN.mul(SHORE_WOBBLE))))
   return asVec3(mix(bed, wet, line)).mul(cloudShade(look, p.xz))
 }

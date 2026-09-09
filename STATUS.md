@@ -12,10 +12,11 @@ would act on. A status file you have to date-check is not a status file. Cut
 it again the moment it starts reading like a changelog.)*
 
 ---
-**2026-09-09, branch `dhin`** — **a governor may only read what it can shed,
-and a scene is not one object per thing**
+**2026-09-09, branch `dhin`** — **a biome owns its water, and the air stops
+thickening** ([ADR 0127](docs/decisions/0127-a-biome-owns-its-water-and-the-air-stops-thickening.md)),
+on top of **a governor may only read what it can shed**
 ([ADR 0126](docs/decisions/0126-a-governor-may-only-read-what-it-can-shed.md)),
-on top of **a frame is never one bad pixel from black**
+**a frame is never one bad pixel from black**
 ([ADR 0125](docs/decisions/0125-a-frame-is-never-one-bad-pixel-from-black.md)),
 **a pipeline is compiled before anyone is
 playing** ([ADR 0124](docs/decisions/0124-a-pipeline-is-compiled-before-anyone-is-playing.md))
@@ -27,11 +28,72 @@ and its addendum), the water's second pass and the rocks ([ADR 0121](docs/decisi
 front door ([ADR 0119](docs/decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md))
 and the device tiers ([0116](docs/decisions/0116-a-device-picks-its-own-tier-and-a-tier-is-a-pixel-budget.md),
 [0117](docs/decisions/0117-resolution-is-a-governor-and-it-only-ever-repairs.md)).
-All three gates green; the CPU pass, the fog pass and the UI pass moved no
-stamp and no golden (view code); the water/rock work before them moved the
-stamp four times and re-baselined the probe twice. The CPU pass moved the
-probe's baseline not at all, which is itself a finding — see "The numbers,
-counted".
+All three gates green; the water/biome pass, the CPU pass, the fog pass and
+the UI pass moved no stamp and no golden (view code) — the palette is
+`palette.view.ts` precisely so a colour is not sim state. The water/rock work
+before them moved the stamp four times and re-baselined the probe twice.
+
+## The water is a biome's, not a shader's
+
+**The report was "our water has sort of a colour scheme for a beach".** It
+did, and the frames said so at once: from the air at noon the mere was a
+Caribbean atoll in an English meadow. Four causes, and only the first is the
+one that was reported ([docs/water.md §8](docs/water.md) has the table).
+
+**The palette was a lagoon's and it was welded shut.** `ABSORB` 0.95/m still
+shows a two-metre shelf's floor, so the bright turquoise survived out to the
+drop and painted the ring; the deep was an OCEAN blue, a colour that comes
+from tens of metres of pure water a 3.4 m pond never accumulates. And every
+colour the ground and the water are was a module constant in the shader that
+draws it. `content/world/palette.view.ts` is that as data now — a `ground`
+block and a `water` block, in `mood.view.ts`'s shape, with the rule that a
+field belongs there if a different biome would answer it differently. **The
+absorption is the identity and the hex is the residue.**
+
+**This world's water is eutrophic**: 1.9/m, a dull olive shelf over a
+near-black green deep, the depth ramp taking saturation and value AWAY rather
+than adding them, and the picture carried by the mirror (`reflectMax` 0.6,
+`reflectTint` 0.3). Plus an algal scum on the shallows, weed beds drawn as the
+BED going dark, wind lanes along the wind, and a dirty wrack line where surf
+used to be.
+
+**A mood can reach it now.** The body was multiplied by a SCALAR, which is why
+a lake under a blood moon stayed grey-cyan while every other surface went red;
+it takes `keyColor`/`shadeTint` off the `LookUniforms` it already had, and
+`Look.waterTint`/`waterMix` for the four looks that are not a time of day.
+
+**The pools sat in 5–9× the plaza's fog and none of this was visible.**
+`MIST_FLOOR` is the plaza and σ grew below it without bound; the pools are the
+lowest ground in the world by construction. Measured at noon from the mere's
+own bank: **95 % fog at twenty metres of water, against 4 % on the plaza.**
+`poolSpill` refuses to raise them (+0.80 m for the mere, **0.00** for the tarn
+and the shallows), so the curve gives: `MIST_THICKEST` = 2 stops the layer
+thickening below the floor. Twenty metres of water is 28 % fog now, the far
+bank of the mere is still gone, and the horde's cloak is measured rather than
+assumed — 100 % at 92 m at every hour, 94–100 % at 60 m, and the one number
+that moves is a body's FEET at 40 m at noon, 97 % → 73 %.
+
+**Two artifacts, both verified live.** Under `ashfall` every pool wore a
+hexagonal lattice of identical rings — the rain rings fired on `Look.fall`
+(the only mood that had ever fallen was ash) and TSL's `hash()` opens with
+`seed.toUint()`, which WGSL does not define usefully for the negative cell ids
+every pool in this world has. `Look.fall` is split into `fall`, `fallSize` and
+`wet`; the ids are biased positive; and a **`downpour`** mood exists so the
+rings have a look that fires them. And at a low sun the key's shadow box drew
+a hard parallelogram across the mere: the water fades its own tap out in the
+shadow map's own space now. **It is still on the LAND** — the ground takes its
+shadow through `MeshToonNodeMaterial`, where three's own `frustumTest` is a
+hard step nothing content-side can reach. A cascade is the fix; it is in PLAN.
+
+**Seen after (HIGH, nvidia/ampere):** the mere from the air and from its east
+bank at noon, at dusk, under `bloodmoon` and `ashfall`, and the new `downpour`
+from the reed bed, plus `neon` and `blackout` — the last two were on the owed
+list from ADR 0121 and neither turns out to be a water problem (`blackout`'s
+mere is a near-black plate with a faint sheen, which is that mood's whole
+point; `neon`'s is the black mirror `waterTint` was added to get, under an AIR
+that swamps the frame — the mood's to answer). Stills only. **Nothing has been
+seen MOVING** — the wind lanes, the scum drifting, the rain in motion, the
+pads bobbing. No milliseconds were taken.
 
 ## The frame is CPU-bound, and it was not the zombies
 
@@ -253,7 +315,10 @@ with 80 slices (finer per slice than 64 over 64 m), colours its ambient per
 cell the same way, breaks its shafts under the meadow's cloud shade, and
 raises wisps off the pools from the terrain's own pool uniforms. Dawn's and
 nightfall's fog tints were brighter than their horizons and are not now;
-ashfall's air is the ash's colour, not the hour's tint (pinned).
+ashfall's air is the ash's colour, not the hour's tint (pinned). And the
+layer now has a BOTTOM as well as a top (`MIST_THICKEST`, ADR 0127): it stops
+thickening at twice the floor's density, because below the floor the same
+exponential ran away and erased the pools — see "The water is a biome's".
 
 **Looked at on real hardware, HIGH:** golden hour and dusk from the rim — the
 slab is gone, the fog follows the field's relief, the far bowl grades into
@@ -325,44 +390,30 @@ it is wanted is `CONTOUR` and not a body (PLAN). The frosted blur that was the
 last unbuilt glass cue is moot. Not seen: a real phone, a pad, the dark moods
 over a bare surface, motion.
 
-## The water, second pass
+## The water's machinery, which the biome pass did not change
 
-**Looked at first, on a real GPU, at noon, dusk and under `bloodmoon`**
-([docs/water.md §6](docs/water.md)). The surface mirrored the fog from every
-bank — grey milk at noon, a pink plane at dusk — because the mirror leaned into
-`fogColor` under ~19° and from a bank every reflected ray is that low; the body
-was a constant on an unlit material; the foam was a solid ribbon; the FULL sheet
-was opaque at the line and drew the 2 m grid's triangles round every pool.
+**Three graphs, one worn per tier**: CHEAP (OFF/LOW), FULL (MEDIUM), PLANAR
+(HIGH — `Quality.waterReflect`, a `reflector()` at a quarter of the buffer
+seeing `REFLECT_LAYER`: the ground and the trees). The reflected ray is lifted
+to the sky's band before it samples the dome; foam is a lace that dissolves
+outward; sparkles live over the whole surface by day; ripples are
+wind-stretched and drift with `windPhase`; the sheet fades in from EXACTLY the
+scene over the first 0.18 m of depth, the ground's bed↔wet step is a wobbled
+±0.2 m with a silt mottle, and the basin's rim is 0.12 m over 3 m — nothing
+crisp is left to trace the polygon with. Fish shadows cruise each pool's shelf
+under the sheet; leaves drift down the wind on it; lily pads take the water's
+normal; dragonflies and mayflies gate on the water's own level.
 
-**What is in the tree now** ([docs/water.md §7](docs/water.md)): the reflected
-ray is lifted to the sky's band before it samples the dome; the body is a lit
-three-stop albedo (`setLight(keyI, fillI)` from `applyLook`, the key's shadow
-darkening it on MEDIUM+); foam is a lace that dissolves outward; sparkles live
-over the whole surface by day; ripples are wind-stretched and drift with
-`windPhase`; the sheet fades in from EXACTLY the scene over the first 0.18 m of
-depth, the ground's bed↔wet step is a wobbled ±0.2 m with a silt mottle, and the
-basin's rim is 0.12 m over 3 m — nothing crisp is left to trace the polygon
-with. **Three graphs, one worn per tier**: CHEAP (OFF/LOW), FULL (MEDIUM),
-PLANAR (HIGH — `Quality.waterReflect`, a `reflector()` at a quarter of the
-buffer seeing `REFLECT_LAYER`: the ground and the trees). Fish shadows cruise
-each pool's shelf under the sheet; leaves drift down the wind on it; dragonflies
-and mayflies gate on the water's own level.
+**The swim was set from BONES, not arithmetic** (docs/water.md §7):
+`boneWorldOf` put the prone body 0.16 m clear of the surface, so `SWIM_SINK`
+went 0.35 → 0.62 and the rig's prone `SWIM_LIFT` 0.42 → 0.53. Treading is
+shoulders-at-the-line; the crawl's back breaks the surface. The rig has a bob
+and the crawl's roll, and neither has been watched in motion.
 
-**Two reports against the first cut, both right and both fixed** (docs/water.md
-§7): the lily pads read as a mat on the BED — their stalks did, 1 cm × 1.7 m and
-five hundred to a pond, so the species carries no stem geometry now and the pad
-is a notched, veined dish taking the water's normal; and the swimmer floated ON
-the water — `boneWorldOf` put the prone body 0.16 m clear of it, so `SWIM_SINK`
-went 0.35 → 0.62 and the rig's prone `SWIM_LIFT` 0.42 → 0.53, both measured off
-bones. Treading is shoulders-at-the-line; the crawl's back breaks the surface.
-The rig gained a bob and the crawl's roll.
-
-**Seen after (HIGH, noon, nvidia/ampere):** the pond is a saturated turquoise
-with a visible shelf, its edge a soft gradient with no ribbon; the mere from
-8 m is a blue lake rather than a grey one, though its far half still pales
-where the planar term leans into the fog (`PLANAR_FOG` was cut from 0.6 to 0.25
-on that frame and not re-looked). Not seen moving: anything. Not seen at all:
-`blackout`, `neon`, `ashfall`.
+**One thing §7 left open is still open**: the mere's far half pales where the
+planar term leans into the fog (`PLANAR_FOG` was cut 0.6 → 0.25 on one frame
+and not re-looked), and the planar pass has never been given a millisecond on
+a healthy adapter.
 
 ## The rocks
 
@@ -424,7 +475,11 @@ it.
   one sitting on a healthy adapter.
 - **A second look** at the moss cap, the mere's far half, and the pads (drawn
   after the base fix; not yet framed).
-- **The moods** `blackout`, `neon`, `ashfall` over the new surface.
+- **Every mood over the water has now been framed** (`deadlight` at noon, dusk
+  and night, `goldenhour` excepted, plus `bloodmoon`, `ashfall`, `downpour`,
+  `neon`, `blackout`) — but every one of those frames is a STILL, and the
+  three things this pass added that only exist in motion (the wind lanes, the
+  drifting scum, the rain rings) have not been watched.
 - Everything the previous status owed a phone (below) still stands.
 
 ## The front door

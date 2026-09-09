@@ -18,7 +18,7 @@ import { POOL_DEPTH_DEFAULT, POOL_ROUGH, poolBound, poolSpill, poolsOf, terrainH
 import { makeTerrainView } from '../../content/world/terrain.view'
 import { makePressField } from '../../content/world/press.view'
 import { makeRippleField } from '../../content/world/ripple.view'
-import { makeWater } from '../../content/world/water.view'
+import { RAIN_CELLS, RAIN_CELL_BIAS, makeWater } from '../../content/world/water.view'
 import { QUALITY, QUALITY_NAMES } from '../../content/world/quality.view'
 import { RINGS } from '../../content/world/grass.view'
 import { PLANTS } from '../../content/world/plants.view'
@@ -220,6 +220,44 @@ describe('the shipped pools', () => {
     for (const name of QUALITY_NAMES) water.setTier(QUALITY[name])
     water.setWind(1)
     water.fall.value = 0.5
+    // …and every handle the mood drives it through (ADR 0127) exists and
+    // takes a value: a `Look` field that reaches `applyLook` and then falls
+    // off a missing setter is the failure `mood.test.ts` cannot see.
+    water.wet.value = 1
+    water.setLight(2.2, 0.98)
+    water.setTint(0x2f0f0d, 0.5)
+    water.setShadowMatrix(new THREE.Matrix4())
     expect(water.submerged).toBe(0)
+  })
+
+  it('hashes every rain cell from a POSITIVE id, at every pool', () => {
+    // THE ASH LATTICE (ADR 0127). `hash()` in TSL opens with `seed.toUint()`,
+    // and WGSL does not define a useful u32 for a negative float — so every
+    // cell at a pool hashed to the same seed, every ring got the same centre
+    // and the same phase, and the whole surface came out as a lattice of
+    // identical circles. Every pool in this world sits at negative
+    // coordinates, so that was every ring there is.
+    //
+    // `RAIN_CELL_BIAS` is the fix and this is the claim it has to keep: the
+    // combined id the hash actually eats stays positive over every square
+    // metre of every pool, with the same arithmetic the shader uses.
+    for (const s of pools) {
+      const r = poolBound(s) + 2
+      for (const [x, z] of [
+        [s.x - r, s.z - r],
+        [s.x - r, s.z + r],
+        [s.x + r, s.z - r],
+        [s.x + r, s.z + r],
+      ] as const) {
+        const ix = Math.floor(x * RAIN_CELLS) + RAIN_CELL_BIAS
+        const iz = Math.floor(z * RAIN_CELLS) + RAIN_CELL_BIAS
+        expect(ix, `${s.note}: cell x`).toBeGreaterThan(0)
+        expect(iz, `${s.note}: cell z`).toBeGreaterThan(0)
+        // The three combinations the shader hashes, in its own order.
+        expect(ix + iz * 311 + 17).toBeGreaterThan(0)
+        expect(ix * 7 + iz * 131 + 3).toBeGreaterThan(0)
+        expect(ix * 29 + iz * 577 + 101).toBeGreaterThan(0)
+      }
+    }
   })
 })

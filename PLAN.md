@@ -362,10 +362,20 @@ list.
       today, which is a workaround.
 - [ ] **Terrain LOD rings** — one draw is fine at 512 m and wrong at a
       kilometre; a clipmap.
-- [ ] **A second biome.** The land map is the seam: a scrub or a marsh is
-      another set of fields and another scatter table, and the recipe should
-      say which. The water came first (ADR 0105); a marsh is the pools' shore
-      fields widened into a biome of their own.
+- [ ] **A second biome.** Two of the three seams exist now. The PALETTE is
+      `content/world/palette.view.ts` — every colour the ground and the water
+      are, plus the numbers inseparable from them, as one literal a second
+      environment restates ([ADR 0127](docs/decisions/0127-a-biome-owns-its-water-and-the-air-stops-thickening.md));
+      the WATER rides in it. What is left is the LAND MAP: a scrub or a marsh
+      is another set of fields and another scatter table, and the recipe
+      should say which. A marsh is the pools' shore fields widened into a
+      biome of their own.
+- [ ] **A water palette PER POOL.** `Palette.water` is per WORLD today, which
+      is what "different environments" needed and no more. A world with a mere
+      AND a peat bog in it wants the block on a per-pool uniform —
+      `TerrainStamp.lilies`' shape, and the same walk `waterLevel` already
+      makes. The cost is a `MAX_POOLS` lookup per water fragment or a material
+      per palette (three graphs each, all warmed); nothing needs it yet.
 - [ ] **Measure the grown scatter.** ~380 skins, ~1.5 M triangles and ~700
       draws before shadows: the first thing to price on a healthy adapter.
       Tree impostors past the mist, or a merged far mesh, is the lever.
@@ -432,6 +442,21 @@ list.
       truck in, watch a walker trudge the shallows and route round the
       middle. Every number in `SWIM_*` and the surface was judged from a
       stepped sim and stills.
+- [ ] **The shadow box's edge, on the LAND.** ADR 0127 faded the key's shadow
+      tap out at the map's own edge for the WATER, which is where the hard
+      parallelogram screamed; the ground receives its shadow through
+      `MeshToonNodeMaterial`, where three does `frustumTest.select(shadow, 1)`
+      — a hard step no content-side node can reach. The real fix is a cascade
+      (`CSMShadowNode`, which `defaultLights`' own comment already names);
+      widening the ±45 m box instead trades 2.2 cm/texel for a seam further
+      out and is the wrong direction. Framework altitude.
+- [ ] **Look at `neon` and `blackout` over the new water**, and at anything
+      MOVING on it: the wind lanes, the scum drifting, the rain rings in
+      motion, the pads bobbing. Every frame ADR 0127 was judged from is a
+      still ([docs/water.md §8](docs/water.md)).
+- [ ] **PLAY THE RAIN.** `downpour` is the newest mood in the file and the
+      only one whose whole point is motion — the fall rate, the mote size and
+      how the rings read at a walk are all guesses from two stills.
 - [ ] **Streams and waterfalls.** The next stamp: a polyline with a level
       per point, a channel dug along it, a ribbon sheet with flow along the
       tangent, one liquid box per segment, foam and mist where a segment

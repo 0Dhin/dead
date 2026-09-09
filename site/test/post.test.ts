@@ -31,6 +31,7 @@ import {
   MIST_EXP_CLAMP,
   MIST_HEIGHT,
   MIST_SHAPE,
+  MIST_THICKEST,
   MIST_TAU_MAX,
   mistFactor,
   mistSigma,
@@ -495,11 +496,63 @@ describe('the mist curve (mist.view.ts, ADR 0123)', () => {
     expect(mistSigma(4.5)).toBeGreaterThan(mistSigma(0) * 0.1)
     expect(mistSigma(26)).toBeLessThan(mistSigma(0) * 0.001)
     // …and is monotone in height, so nothing above is ever foggier than below.
+    // Not STRICTLY: below the cap it is flat, which is the next test.
     let last = Infinity
-    for (let y = -4; y <= 30; y += 0.5) {
+    for (let y = -10; y <= 30; y += 0.5) {
       const s = mistSigma(y)
-      expect(s).toBeLessThan(last)
+      expect(s).toBeLessThanOrEqual(last)
       last = s
+    }
+  })
+
+  it('has a BOTTOM as well as a top — the layer stops thickening (ADR 0127)', () => {
+    // The other end of "no lid", and the one the water paid for. `exp` of a
+    // world coordinate has no floor either: a hollow four metres down carried
+    // nine times the plaza's extinction on a clear day, and under `e^(−τ²)`
+    // that is not "foggier", it is gone. The pools are the lowest ground in
+    // the world by construction and cannot be raised (`poolSpill`), so the
+    // curve gives instead.
+    const sat = -Math.log(MIST_THICKEST) * MIST_HEIGHT * MIST_SHAPE
+    expect(mistSigma(sat) / mistSigma(0)).toBeCloseTo(MIST_THICKEST, 9)
+    // Flat below it, at exactly the cap, however far down you go.
+    for (const y of [sat - 0.01, -8, -50, -1e4]) {
+      expect(mistSigma(y) / mistSigma(0)).toBeCloseTo(MIST_THICKEST, 9)
+    }
+    // …and a ray with both ends under the cap is the constant-σ answer
+    // exactly — the closed form falls through its own level branch to get
+    // there, which is why no new case was needed.
+    expect(mistTau(20, -8, -12)).toBeCloseTo(mistSigma(-8) * 20, 9)
+    // THE BILL, measured (mist.view.ts, `MIST_THICKEST`). Standing on the
+    // mere's bank at noon, twenty metres of water: 95 % fog before, 28 %
+    // after. Nothing on the plaza moves, because the plaza IS the floor.
+    const NOON_RHO = 0.0055
+    const NOON_H = 2.6
+    const fogOf = (tau: number): number => 1 - Math.exp(-tau * tau)
+    expect(fogOf(mistTau(20, -2.5, -4.2, NOON_RHO, NOON_H))).toBeLessThan(0.35)
+    expect(fogOf(mistTau(20, 1.7, 0, NOON_RHO, NOON_H))).toBeLessThan(0.1)
+    // …and the far bank of the mere is STILL gone, which is what a misty
+    // valley looks like and what the mood asked for.
+    expect(fogOf(mistTau(64, -2.5, -4.2, NOON_RHO, NOON_H))).toBeGreaterThan(0.9)
+  })
+
+  it('keeps the horde cloaked on the field, which is what the cap had to not break', () => {
+    // The guarantee is quoted at the plaza (the test above), but the horde
+    // walks in down on the field at ≈ −3 m, which is exactly where a cap on
+    // the hollow's density could have undressed it. Measured from a player
+    // standing out there (eye at −1.3), at every mood's own air.
+    const AIRS = [
+      ['noon', 0.0055, 2.6],
+      ['dawn', 0.006, 3.4],
+      ['night', MIST_DENSITY, MIST_HEIGHT],
+      ['dusk', 0.008, 3.8],
+    ] as const
+    const fogOf = (tau: number): number => 1 - Math.exp(-tau * tau)
+    for (const [name, rho, H] of AIRS) {
+      // The ring arrives out of nothing, head and feet, at every hour.
+      expect(fogOf(mistTau(92, -1.3, -3, rho, H)), `${name}: feet at 92 m`).toBeGreaterThan(0.99)
+      expect(fogOf(mistTau(92, -1.3, -1.3, rho, H)), `${name}: head at 92 m`).toBeGreaterThan(0.99)
+      // …and is still most of the way gone at sixty.
+      expect(fogOf(mistTau(60, -1.3, -3, rho, H)), `${name}: feet at 60 m`).toBeGreaterThan(0.9)
     }
   })
 
@@ -516,12 +569,19 @@ describe('the mist curve (mist.view.ts, ADR 0123)', () => {
     const hollow = mistFactor(150, -3, MIST_DENSITY, MIST_HEIGHT, 0, RIM)
     const knoll = mistFactor(145, 1, MIST_DENSITY, MIST_HEIGHT, 0, RIM)
     const skirt = mistFactor(120, 5, MIST_DENSITY, MIST_HEIGHT, 0, RIM)
-    expect(hollow).toBeGreaterThan(0.9)
+    // The hollow was pinned at > 0.9 before `MIST_THICKEST` capped it and is
+    // 0.70 now — the layer alone, which is not the frame. The ORDER is the
+    // claim, and the frame is the line below: with the haze back on, a rim
+    // vantage sees the same 92 % it always did, because 150 m of distance
+    // haze is most of what fogs a valley you are looking at from 150 m.
+    expect(hollow).toBeGreaterThan(0.65)
     expect(knoll).toBeGreaterThan(0.1)
     expect(knoll).toBeLessThan(0.8)
     expect(skirt).toBeLessThan(0.05)
-    // …and with the haze back on the order survives it.
+    // …and with the haze back on the order survives it, and so does the
+    // number: the hollow from the rim is over 90 % fogged as it always was.
     const withHaze = (d: number, y: number) => mistFactor(d, y, MIST_DENSITY, MIST_HEIGHT, MIST_AERIAL, RIM)
+    expect(withHaze(150, -3)).toBeGreaterThan(0.9)
     expect(withHaze(150, -3)).toBeGreaterThan(withHaze(145, 1))
     expect(withHaze(145, 1)).toBeGreaterThan(withHaze(120, 5))
     // The integral is a fact about the ray, not about which end the camera
@@ -589,27 +649,43 @@ describe('the mist curve (mist.view.ts, ADR 0123)', () => {
     // CLEAR — the opposite of the truth, and a cliff a level ray falls off on
     // its own. Saturating the heights instead keeps Δ meaningful: both ends
     // clamped means Δ = 0 means the level branch means solid fog.
+    //
+    // The saturated value is `MIST_THICKEST` now rather than `e^16`
+    // (ADR 0127) — the deep bound became a look decision — so what these pin
+    // is the SHAPE and not the ceiling: a level ray deep under the world is
+    // the constant-σ answer, is the same whichever way it tilts, and is fog.
     const deep = [
-      mistTau(20, -50, -50), // level
-      mistTau(20, -50, -60), // tilted
-      mistTau(20, -45, -45.5),
-      mistTau(10, -100, -100.001), // a millimetre apart
-    ]
-    for (const t of deep) expect(t).toBe(MIST_TAU_MAX)
-    // …and the shipped vantages are nowhere near it.
+      [20, -50, -50], // level
+      [20, -50, -60], // tilted
+      [20, -45, -45.5],
+      [10, -100, -100.001], // a millimetre apart
+    ] as const
+    for (const [d, yCam, yFrag] of deep) {
+      // Every one of them is the constant-σ answer for its own length — not
+      // zero, and not a cliff between the level branch and its neighbour.
+      expect(mistTau(d, yCam, yFrag), `${d} m at ${yCam}…${yFrag}`).toBeCloseTo(mistSigma(-50) * d, 6)
+    }
+    // …and over any length worth looking down, that is fog.
+    expect(1 - Math.exp(-Math.pow(mistTau(20, -50, -60), 2))).toBeGreaterThan(0.9)
+    // …and the shipped vantages are nowhere near the ceiling.
     expect(mistTau(40, 1.7, 1.7)).toBeLessThan(1)
     expect(mistTau(150, 25, -3)).toBeLessThan(10)
   })
 
-  it('saturates far outside the picture, so the shipped air is untouched', () => {
-    // The clamp is a tripwire, not a look knob: it may not move a number
-    // anybody can see. ±16 scale heights is ±41 m of relief either side of
-    // the floor, and the whole map from the mere's bed (−7.6) to the rim
-    // (+26) lives inside it.
+  it('saturates ABOVE far outside the picture, so nothing over the floor moved', () => {
+    // The upper clamp is a tripwire, not a look knob: it may not move a
+    // number anybody can see. 16 scale heights is 41 m over the floor, and
+    // the rim tops out at +26. (The LOWER bound is a look knob now and is
+    // pinned by "has a BOTTOM as well as a top" above — the two ends of this
+    // exponent are deliberately not the same kind of number any more.)
     const band = MIST_EXP_CLAMP * MIST_HEIGHT * MIST_SHAPE
     expect(band).toBeGreaterThan(40)
     // The exact shipped numbers, recomputed WITHOUT any clamp, agree to nine
-    // decimal places at every height the world holds.
+    // decimal places along every ray that stays over the cap — which at the
+    // shipped night is everything down to −1.77 m, so the plaza, the rim and
+    // the whole sight line the guarantees are quoted on. A ray with an end
+    // BELOW that is capped on purpose and is pinned by "has a BOTTOM as well
+    // as a top".
     const unclamped = (d: number, yCam: number, yFrag: number): number => {
       const h = MIST_HEIGHT * MIST_SHAPE
       const ec = Math.exp(-(yCam - 0) / h)
@@ -617,14 +693,16 @@ describe('the mist curve (mist.view.ts, ADR 0123)', () => {
       const delta = (yFrag - yCam) / h
       return MIST_DENSITY * MIST_HEIGHT * d * (Math.abs(delta) < 1e-4 ? ec : (ec - ef) / delta)
     }
+    const capAt = -Math.log(MIST_THICKEST) * MIST_HEIGHT * MIST_SHAPE
     for (const [d, yCam, yFrag] of [
       [40, 1.7, 1.7],
       [40, 4.7, 0],
-      [150, 25, -3],
+      [150, 25, -1.5],
       [92, 1.7, 1.7],
-      [800, 4.7, -7.6],
+      [800, 4.7, 0],
       [2000, 30, 26],
     ] as const) {
+      expect(Math.min(yCam, yFrag), 'the ray stays over the cap').toBeGreaterThan(capAt)
       expect(mistTau(d, yCam, yFrag)).toBeCloseTo(unclamped(d, yCam, yFrag), 9)
     }
   })

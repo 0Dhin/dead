@@ -101,6 +101,48 @@ export const MIST_EROSION = 1.2
 export const MIST_EROSION_MEAN = 0.1
 /** A trough may thin the air, never open a corridor to the horde. */
 export const MIST_BANK_FLOOR = 0.12
+/**
+ * HOW MUCH THICKER THAN THE FLOOR THE LAYER MAY GET BELOW IT (ADR 0127).
+ *
+ * The layer thins upward for ever and used to thicken downward for ever too,
+ * which is not a thing air does: `σ = ρH·e^(−(y−floor)/h)` with the floor at
+ * the plaza and `h` about 1.9 m on a clear day means a hollow four metres
+ * down carries NINE times the plaza's extinction, and the transmittance is
+ * `e^(−τ²)`, so nine times the τ is not nine times the fog — it is all of it.
+ *
+ * THE POOLS ARE WHERE THIS WAS FOUND, because the pools are the lowest ground
+ * in the world by construction (water collects in hollows) and they are the
+ * one surface with nothing on it to hide behind. Measured at noon, a player
+ * standing on the mere's own bank: 95 % fog at TWENTY METRES of water,
+ * against 4 % at the same distance on the plaza. Every colour decision about
+ * the water was being made about a surface the air had already erased, and
+ * `poolSpill` says the pools cannot be raised — the mere has 0.8 m of bank
+ * over it, the tarn and the shallows have none.
+ *
+ * At 2 that same twenty metres is 28 % fog, and every guarantee the mist
+ * exists for survives it. They are quoted at the PLAZA (y = 0), where no cap
+ * applies at all — `mistFactor` at the five pinned distances does not move by
+ * a digit — and the horde's cloak out on the field is measured, not assumed:
+ * a body at 92 m stays at 100 % fog at every hour, at 60 m 94–100 %, and the
+ * ONE number that moves is a body's feet at 40 m at noon, 97 % → 73 %. Legs
+ * you can half see at forty metres on the clearest hour of the day is a
+ * better picture than a body dissolving at the ankle, and it is the whole
+ * bill.
+ *
+ * It bites hardest where `mistHeight` is smallest, which is the clear hours:
+ * the cap sits `ln(2)·MIST_SHAPE` = 0.51 of H below the floor, so 1.3 m down
+ * at noon and 3.5 m down under `blackout`. That is the right way round — the
+ * thick-aired moods barely reach it (`blackout` over the mere: τ 5.96 → 5.57,
+ * fog 100 % either way), so a soup stays a soup.
+ *
+ * Implemented as the LOWER bound on the same exponent `MIST_EXP_CLAMP`
+ * bounds above, which is why the closed-form integral needs no new branch:
+ * `mistTau` already saturates the two HEIGHTS and takes Δ from the saturated
+ * pair, so a ray with both ends below the cap falls through the level branch
+ * to `ρH·d·MIST_THICKEST` — exactly the constant-σ answer.
+ */
+export const MIST_THICKEST = 2
+
 /** Bank amplitude at rest — the moods' `mistBanks`: ±55 % on the density. */
 export const MIST_BANKS = 0.55
 
@@ -158,10 +200,15 @@ export const MIST_LEVEL_EPS = 1e-3
 // The curve in plain JS — what the tests pin
 // ---------------------------------------------------------------------------
 
-/** The height term's exponent, saturated — {@link MIST_EXP_CLAMP}. The TSL
- *  twin clamps in the same place, or these numbers would stop describing
- *  what the GPU draws. */
-const clampExp = (x: number): number => Math.min(MIST_EXP_CLAMP, Math.max(-MIST_EXP_CLAMP, x))
+/**
+ * The height term's exponent, saturated at both ends. ABOVE the floor the
+ * bound is the tripwire {@link MIST_EXP_CLAMP} — far outside the picture,
+ * there to keep `exp` finite; BELOW it the bound is {@link MIST_THICKEST}, a
+ * look decision, in scale heights. The TSL twin clamps in the same place, or
+ * these numbers would stop describing what the GPU draws.
+ */
+const DEEP_LIMIT = Math.log(MIST_THICKEST)
+const clampExp = (x: number): number => Math.min(MIST_EXP_CLAMP, Math.max(-DEEP_LIMIT, x))
 
 /** The scale height, floored — {@link MIST_H_MIN}. */
 const scaleHeight = (height: number): number => Math.max(height * MIST_SHAPE, MIST_H_MIN)
@@ -228,7 +275,7 @@ type F = Node<'float'>
 type FloatU = UniformNode<'float', number>
 
 /** The TSL twins of `clampExp` / `scaleHeight`. */
-const clampExpNode = (x: F): F => asFloat(asFloat(x).clamp(-MIST_EXP_CLAMP, MIST_EXP_CLAMP))
+const clampExpNode = (x: F): F => asFloat(asFloat(x).clamp(-DEEP_LIMIT, MIST_EXP_CLAMP))
 const scaleHeightNode = (height: F): F => asFloat(asFloat(height).mul(MIST_SHAPE).max(MIST_H_MIN))
 
 /** `mistTau` on the GPU. The level-ray branch is selected rather than

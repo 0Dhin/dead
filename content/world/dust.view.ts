@@ -378,9 +378,11 @@ export interface Dust {
    *  same `windSpeed` the clouds and the mist banks read — one wind, and the
    *  air in front of your face agrees with the sky. */
   setWind(scale: number): void
-  /** How fast this look's air comes DOWN, in m/s — see `FALL_GROW`. 0 is the
-   *  hanging dust every mood had until now; ash is around 0.9. */
-  setFall(speed: number): void
+  /** How fast this look's air comes DOWN, in m/s, and how much the motes
+   *  GROW with it as a fraction of `FALL_GROW` (`Look.fallSize`; 1 is the
+   *  coupling ash was authored under). 0 is the hanging dust every mood had
+   *  until rain; ash is around 0.9 at 1, rain 3.2 at 0.12. */
+  setFall(speed: number, grow: number): void
   /** On a graphics-preset change. Sets the instance COUNT, which is a draw
    *  parameter — no buffer is reallocated and no shader is recompiled, so this
    *  stays on the right side of ADR 0016 even though it runs from a menu. */
@@ -407,6 +409,7 @@ export function makeDust(view: View): Dust {
   const uPx = uniform(600)
   /** How fast this look's air comes down (m/s). 0 is hanging dust. */
   const uFall = uniform(0)
+  const uFallGrow = uniform(1)
 
   const boxN = vec3(BOX.x, BOX.y, BOX.z)
   const halfN = vec3(BOX.x / 2, BOX.y / 2, BOX.z / 2)
@@ -446,7 +449,7 @@ export function makeDust(view: View): Dust {
   // --- Size. Below MIN_PX a sprite stops shrinking and starts flickering, so
   //     the size is clamped there and the alpha pays the difference.
   const viewZ = cameraViewMatrix.mul(vec4(world, 1)).z.negate().max(0.001)
-  const baseSize = float(SIZE_MIN).add(aRand.x.mul(SIZE_MAX - SIZE_MIN)).mul(float(1).add(uFall.mul(FALL_GROW)))
+  const baseSize = float(SIZE_MIN).add(aRand.x.mul(SIZE_MAX - SIZE_MIN)).mul(float(1).add(uFall.mul(uFallGrow).mul(FALL_GROW)))
   const wantPx = baseSize.mul(uPx).div(viewZ)
   const drawPx = wantPx.max(MIN_PX)
   // Squared, because area goes as size²: a mote held at twice its honest width
@@ -564,7 +567,8 @@ export function makeDust(view: View): Dust {
       v.renderer.getDrawingBufferSize(buf)
       uPx.value = buf.y / (2 * Math.tan((v.camera.fov * Math.PI) / 360))
     },
-    setFall(speed: number): void {
+    setFall(speed: number, grow: number): void {
+      uFallGrow.value = grow
       fall = speed
       uFall.value = speed
     },
