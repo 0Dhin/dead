@@ -12,7 +12,9 @@ would act on. A status file you have to date-check is not a status file. Cut
 it again the moment it starts reading like a changelog.)*
 
 ---
-**2026-09-08, branch `dhin`** — **a pipeline is compiled before anyone is
+**2026-09-08, branch `dhin`** — **a frame is never one bad pixel from black**
+([ADR 0125](docs/decisions/0125-a-frame-is-never-one-bad-pixel-from-black.md)),
+**a pipeline is compiled before anyone is
 playing** ([ADR 0124](docs/decisions/0124-a-pipeline-is-compiled-before-anyone-is-playing.md))
 and **the fog has a top, not a lid**
 ([ADR 0123](docs/decisions/0123-the-fog-has-a-top-not-a-lid.md)), on top of
@@ -46,7 +48,41 @@ approach to water still compiles ~11 for the planar reflection.
 
 The panel also carries a **`faults` row** now (ADR 0124's addendum): frames
 dropped to a throw plus GPU device errors, both of which present a black frame
-and then go quiet. It draws only when the count is not zero.
+and then go quiet. It draws only when the count is not zero — and it is what
+caught the second of the two bugs below.
+
+## The black frames, both of them, found and fixed
+
+**"On medium the screen flickers black all the time."** Two separate causes,
+neither a throw, both measured on the real adapter by reading every frame's
+canvas back and keeping its mean luma beside its interval
+([ADR 0125](docs/decisions/0125-a-frame-is-never-one-bad-pixel-from-black.md)).
+
+1. **The fog's optical depth overflowed to `+Inf`** on a fragment far below
+   the floor, and the colour mix that weighs the layer against the haze —
+   `τ²/(τ² + aerial²)` — evaluated Inf/Inf and produced **one NaN pixel**. The
+   bloom's five mip levels spread that one pixel over the whole picture: at
+   three headings out of ninety, 48 of 50 frames were black, and the heading
+   0.07 rad away was clean. The curve now saturates (`MIST_EXP_CLAMP`,
+   `MIST_TAU_MAX`, both far outside anything the picture shows and both pinned
+   against an unclamped recomputation), and `finiteOnly` in the post chain
+   makes sure the next NaN is a black speck rather than a black screen.
+2. **The warm's watchdog released the frame into a bound renderer.** The
+   compile holds the scene pass's target AND its MRT for its whole duration;
+   letting the frame go then builds the post chain's one-output quad against
+   two colour attachments, WebGPU refuses the pipeline, and the command buffer
+   is invalid — every frame dropped black until the compile settles. It fired
+   on five of twelve boots here, because a fresh browser profile has no shader
+   cache and the compile overran twenty seconds. The wait now ends on a STALL
+   (eight seconds with no new pipeline) rather than a clock, so a slow compile
+   is never interrupted; the deadline covers only the settle and the prewarm
+   and is cancelled when the compile starts; and if it fires it abandons the
+   warm instead of letting it bind afterwards.
+
+Verified live at MEDIUM: the same pinned headings that gave 48/50 black give
+0/50, the scene pass scans clean, and the warm still reports
+`108 pipelines over 5029 objects` after the bind moved out of three's
+`PassNode` — the check that it did not become the no-op ADR 0124 warns about.
 
 **Owed: milliseconds.** Every interval the log recorded here came from a
 forced frame (the harness cannot hold a game tab visible), so nothing in this
@@ -58,6 +94,18 @@ direction (303 to 997 at HIGH across the five stations, 247 to 802 at MEDIUM),
 and HIGH runs six more passes than MEDIUM. That swing, not compilation, is
 what remains of "it hitches when I turn fast" — a full 360° turn now compiles
 zero pipelines. PLAN §2.10 has the levers.
+
+**And the HIGH hitch is still open, with two named suspects** (both measured
+at 2560×1440, HIGH, crossing the water; PLAN §2.10 carries the detail):
+bursts of `pipelines +7`/`+8` on 83 ms frames minutes into a session, which
+are the PLANAR REFLECTOR's own render context compiling whatever newly enters
+the reflection — a context the warm reaches only for what was in view when it
+ran, and one MEDIUM does not have at all; and ten separate full-resolution
+`DepthTexture` allocations in thirty seconds from the soft-particle depth
+copy, with `info.memory.textures` climbing and never falling. Both are
+first-draw costs the warm does not cover. Neither is changed yet: the second
+one did not reproduce on four later boots, and a fix aimed at a mechanism that
+cannot be re-triggered on demand is worse than the report.
 
 ## The fog, reshaped
 

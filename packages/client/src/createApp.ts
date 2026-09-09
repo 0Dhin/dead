@@ -11,7 +11,7 @@ import {
 } from './api'
 import { guardFrame } from './frame-guard'
 import { HitchLog, describeHitch, readHeapMB, readPipelineCounts, type HitchCounts, type HitchState } from './hitch'
-import { warmScene } from './render/warm'
+import { releaseWarmBinding, warmScene } from './render/warm'
 
 /** A site with no `hudExtra` selector. Frozen and shared — it is read every
  *  frame and never written, so one object is the whole allocation. */
@@ -1115,8 +1115,38 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
    *
    * So the warm is bounded and gives up loudly. What is lost by giving up is
    * what the game did before it existed: pipelines compile on first draw.
+   *
+   * ⚠ AND IT MUST NOT LAND ON A LIVE COMPILE. The compile holds the scene
+   * pass's target and its MRT bound for its whole duration; releasing the
+   * frame into that state builds the post chain's output quad against two
+   * colour attachments it does not write, WebGPU refuses the pipeline, and
+   * every frame is dropped BLACK until the compile finally settles. Measured
+   * exactly that way — ~20 black frames after this line printed, with
+   * `__schizo.faults().gpu` at 2 (ADR 0125).
+   *
+   * So this deadline covers the phases BEFORE the compile — the settle and the
+   * crowd's prewarm, which wait on frames and on fetches — and is cancelled
+   * the moment the compile starts, because from there `warmScene` bounds
+   * itself on a STALL instead (`render/warm.ts`). That split is the fix: a
+   * compile that is merely slow (a cold shader cache is minutes of work on
+   * some machines) is never interrupted, and a compile that is stuck is
+   * released in seconds by the half that can tell the two apart.
+   *
+   * If it does fire, it ABANDONS the warm as well as releasing the frame:
+   * `runWarm` checks before it binds anything, because a compile started
+   * after the frame was let go is the same black frame arriving later.
    */
   const WARM_TIMEOUT_MS = 20_000
+  /** Set when the guard above gives up, so a warm still working through its
+   *  settle or its prewarm does not bind the renderer after the fact. */
+  let abandoned = false
+  /** The live deadline, held so the compile can cancel it — see above. */
+  let warmTimer: ReturnType<typeof setTimeout> | null = null
+  const clearWarmDeadline = (): void => {
+    if (warmTimer === null) return
+    clearTimeout(warmTimer)
+    warmTimer = null
+  }
   const frameWaiters: (() => void)[] = []
   let warming = false
   const nextFrame = (): Promise<void> => new Promise<void>((r) => frameWaiters.push(r))
@@ -1141,6 +1171,13 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       // the try: a malformed VRM rejects the bind, and an unhandled rejection
       // here would poison the chain below for the rest of the session.
       if (crowd) await crowd.prewarm(world)
+      // Let go while we were loading? Then do not bind the renderer now —
+      // the frame is already drawing (see WARM_TIMEOUT_MS above).
+      if (abandoned) return
+      // From here the compile bounds itself, and the deadline must not land on
+      // a compile that is working: doing so builds every pipeline it has left
+      // against the wrong attachments (ADR 0125).
+      clearWarmDeadline()
       warming = true
       const r = await warmScene(view)
       console.log(`[schizo] warm: ${r.pipelines} pipelines over ${r.objects} objects in ${r.ms.toFixed(0)} ms`)
@@ -1166,17 +1203,26 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
    */
   let warmChain: Promise<void> = Promise.resolve()
   const warmNow = (settle = true): Promise<void> => {
+    // Each call is a fresh chance: a tier switch after a warm was abandoned
+    // should still try, and by then the frame is drawing normally again.
+    abandoned = false
     warmChain = warmChain
       .then(() =>
         Promise.race([
-          runWarm(settle),
-          new Promise<void>((r) =>
-            setTimeout(() => {
-              if (warming) console.warn('[schizo] warm timed out — releasing the frame')
+          runWarm(settle).finally(clearWarmDeadline),
+          new Promise<void>((r) => {
+            warmTimer = setTimeout(() => {
+              warmTimer = null
+              console.warn('[schizo] warm timed out before it could compile — releasing the frame')
+              abandoned = true
+              // ORDER MATTERS: the attachments go back BEFORE the frame is let
+              // go, or the first frame out of the gate is the black one. A
+              // no-op unless a compile is somehow holding them.
+              releaseWarmBinding()
               warming = false
               r()
-            }, WARM_TIMEOUT_MS),
-          ),
+            }, WARM_TIMEOUT_MS)
+          }),
         ]),
       )
       .catch((err) => {

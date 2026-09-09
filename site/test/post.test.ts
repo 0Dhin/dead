@@ -28,8 +28,10 @@ import {
 import {
   MIST_AERIAL,
   MIST_DENSITY,
+  MIST_EXP_CLAMP,
   MIST_HEIGHT,
   MIST_SHAPE,
+  MIST_TAU_MAX,
   mistFactor,
   mistSigma,
   mistTau,
@@ -528,6 +530,70 @@ describe('the mist curve (mist.view.ts, ADR 0123)', () => {
     // …and a level ray is σ(y)·d exactly, the case the shipped numbers quote.
     expect(mistTau(40, 1.7, 1.7)).toBeCloseTo(mistSigma(1.7) * 40, 9)
     expect(mistTau(40, 1.7, 1.7 + 1e-6)).toBeCloseTo(mistSigma(1.7) * 40, 5)
+  })
+
+  it('is FINITE wherever a world can put a fragment (ADR 0125)', () => {
+    // THE BLACK FRAME, as an arithmetic statement. `exp` of a world
+    // coordinate has no ceiling: a fragment far below the floor used to send
+    // the height term to +Inf, which made τ infinite. The transmittance
+    // survived that (exp(−Inf²) is a clean 0) and the COLOUR did not — the
+    // mix that weighs layer against haze is τ²/(τ² + aerial²), and Inf/Inf
+    // is NaN. One NaN fragment, spread by the bloom, is a black frame.
+    //
+    // Every position below is one the shipped world actually contains or
+    // parks something at: the mere's bed, a decal's parking spot 1000 m
+    // under the map (`render/puff.ts` PARKED), and the far plane.
+    const share = (d: number, y: number): number => {
+      const tau = mistTau(d, 4.7, y)
+      const aerial = MIST_AERIAL * d
+      const wg = tau * tau
+      return wg / Math.max(wg + aerial * aerial, 1e-6)
+    }
+    for (const y of [1.7, 0, -7.6, -50, -225, -1000, -1e6, 40, 1000]) {
+      for (const d of [0.05, 1, 40, 800, 2000]) {
+        const tau = mistTau(d, 4.7, y)
+        expect(Number.isFinite(tau), `tau at y=${y} d=${d}`).toBe(true)
+        expect(tau).toBeLessThanOrEqual(MIST_TAU_MAX)
+        expect(Number.isFinite(share(d, y)), `share at y=${y} d=${d}`).toBe(true)
+        const f = mistFactor(d, y, MIST_DENSITY, MIST_HEIGHT, MIST_AERIAL, 4.7)
+        expect(f).toBeGreaterThanOrEqual(0)
+        expect(f).toBeLessThanOrEqual(1)
+        expect(Number.isFinite(mistSigma(y)), `sigma at y=${y}`).toBe(true)
+      }
+    }
+    // …and from under the water too, where the camera itself is the low end.
+    expect(Number.isFinite(mistTau(60, -5, -1000))).toBe(true)
+    // A mood that closes the layer entirely is a clear sky, not a divide by
+    // zero: `height = 0` used to put 0/0 through the level-ray branch.
+    expect(Number.isFinite(mistTau(40, 1.7, 1.7, MIST_DENSITY, 0))).toBe(true)
+    expect(mistTau(40, 1.7, 1.7, MIST_DENSITY, 0)).toBe(0)
+  })
+
+  it('saturates far outside the picture, so the shipped air is untouched', () => {
+    // The clamp is a tripwire, not a look knob: it may not move a number
+    // anybody can see. ±16 scale heights is ±41 m of relief, and the whole
+    // map — basin floor to rim — lives inside a quarter of that.
+    const band = MIST_EXP_CLAMP * MIST_HEIGHT * MIST_SHAPE
+    expect(band).toBeGreaterThan(40)
+    // The exact shipped numbers, recomputed WITHOUT any clamp, agree to
+    // f32's own precision at every height the world holds.
+    const unclamped = (d: number, yCam: number, yFrag: number): number => {
+      const h = MIST_HEIGHT * MIST_SHAPE
+      const ec = Math.exp(-(yCam - 0) / h)
+      const ef = Math.exp(-(yFrag - 0) / h)
+      const delta = (yFrag - yCam) / h
+      return MIST_DENSITY * MIST_HEIGHT * d * (Math.abs(delta) < 1e-4 ? ec : (ec - ef) / delta)
+    }
+    for (const [d, yCam, yFrag] of [
+      [40, 1.7, 1.7],
+      [40, 4.7, 0],
+      [150, 25, -3],
+      [92, 1.7, 1.7],
+      [800, 4.7, -7.6],
+      [2000, 30, 26],
+    ] as const) {
+      expect(mistTau(d, yCam, yFrag)).toBeCloseTo(unclamped(d, yCam, yFrag), 9)
+    }
   })
 
   it('only shows AO while GTAO\'s own radius still resolves', () => {

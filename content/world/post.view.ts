@@ -19,6 +19,7 @@ import {
   renderOutput,
   screenSize,
   screenUV,
+  select,
   time,
   uniform,
   vec2,
@@ -429,6 +430,37 @@ type Vec3Tsl = Node<'vec3'>
 const asFloat = (n: unknown): FloatTsl => n as FloatTsl
 const asVec3 = (n: unknown): Vec3Tsl => n as Vec3Tsl
 const asVec4 = (n: unknown): Vec4Tsl => n as Vec4Tsl
+
+/** A tripwire, not a clamp on the look: the brightest thing the linear pass
+ *  makes is a muzzle flash at ~10 and the bloom threshold is 1.15, so nothing
+ *  real comes near this and everything under it passes through untouched. */
+const FINITE_LIMIT = 1e30
+
+/**
+ * ONE BAD FRAGMENT MUST NOT COST THE FRAME (ADR 0125).
+ *
+ * A `NaN` in a single pixel does not stay one pixel. The bloom downsamples
+ * the picture through five mip levels, so by the third the poison covers a
+ * region and by the fifth the whole frame; the composite then adds it back
+ * at full resolution and the presented frame is BLACK. Measured exactly that
+ * way: one NaN pixel in a 906×893 scene pass, and 48 of 50 frames black.
+ *
+ * So the colour is tested for finiteness once, here, immediately before the
+ * two nodes that SPREAD (the DoF gather and the bloom) and after everything
+ * that composes into it. `abs(r+g+b) < LIMIT` is false for `NaN` (every
+ * comparison with NaN is) and for `±Inf`, and true for every real picture,
+ * so the branch costs an add, an abs, a compare and a select.
+ *
+ * NOT a licence to leave NaNs in the graph: {@link mistTauNode} is where the
+ * one this was written for is prevented, and this catches the next one —
+ * which will read as a black speck rather than a black screen, and be
+ * findable by looking instead of by bisecting a frame.
+ */
+const finiteOnly = (c: Vec4Tsl): Vec4Tsl => {
+  const rgb = asVec3(c.rgb)
+  const sum = asFloat(asFloat(rgb.r).add(rgb.g).add(rgb.b))
+  return asVec4(vec4(select(sum.abs().lessThan(FINITE_LIMIT), rgb, vec3(0)), c.a))
+}
 
 /**
  * What the mist needs to know about the light in the sky. All three are the
@@ -904,6 +936,10 @@ export function applyPost(
   } else {
     rays?.release()
   }
+
+  // Everything that composes into the picture has now done so, and the next
+  // two nodes are the ones that SPREAD a bad pixel across it (ADR 0125).
+  color = finiteOnly(color)
 
   // DEPTH OF FIELD, in LINEAR and before bloom — the gather rebuild
   // (docs/gather-dof.md, `dof.view.ts`). Here rather than in display space

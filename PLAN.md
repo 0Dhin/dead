@@ -576,11 +576,40 @@ is what could not be done from a desk:
       Production currently serves `max-age=0, must-revalidate` on hashed
       assets, so every returning player revalidates all 20 MB.
 
-## 2.10 — Smooth as butter ([the plan](.hermes/plans/2026-09-08_smooth-frame.md), [ADR 0124](docs/decisions/0124-a-pipeline-is-compiled-before-anyone-is-playing.md))
+## 2.10 — Smooth as butter ([the plan](.hermes/plans/2026-09-08_smooth-frame.md), [ADR 0124](docs/decisions/0124-a-pipeline-is-compiled-before-anyone-is-playing.md), [ADR 0125](docs/decisions/0125-a-frame-is-never-one-bad-pixel-from-black.md))
 
 The hitch log and the warm are built, and measured by pipeline count (the ADR
-has the table). Everything below is what that left.
+has the table). **The black frames are diagnosed and fixed** (ADR 0125 — a fog
+term overflowing to Inf, and the warm's watchdog releasing the frame into a
+renderer that still had the pass's MRT bound). Everything below is what that
+left, and the top item is now the HIGH report on its own.
 
+- [ ] **A soft-particle material's FIRST DRAW costs an 80–90 ms frame, and a
+      full-resolution depth texture, and it is not once.** Measured 2026-09-08
+      on the real adapter at 2560×1440, HIGH, crossing the water: ten new
+      2560×1440 `DepthTexture` allocations over thirty seconds, each from
+      `ViewportDepthTextureNode.updateBefore` inside `_renderTransparents`,
+      each with `renderer.info.memory.textures` climbing (137 → 146 and never
+      down), and each landing on an 83–92 ms frame that the hitch log records
+      as `textures +1 · pipelines ±1`. The materials around them are the
+      transparent ones — `speed-lines`, `blood-splats`, `blood-pools`,
+      `m_eyes`, `m_mouth`, `water-planar` — and the pipeline churn is a
+      release-and-recreate, not a first compile, so **the warm does not cover
+      this**. `softParticleFade` (`render/puff.ts`) is the one thing they
+      share, and `viewportLinearDepth` is a module singleton, so the ten
+      distinct textures are the thing to explain before anything is changed.
+      The repro is intermittent between boots (it depends on which FX have
+      already drawn), which is why it is written down rather than fixed:
+      catch it with the material name on the stack first.
+      Harness: the session's `h2.mjs --run=cross --spy --vw=2560 --vh=1440`.
+
+- [ ] **The fast-turn swing, measured at a real resolution** (2026-09-08,
+      HIGH, 2560×1440, horde 40, six revolutions): p50 19 ms, p90 23–29,
+      p99 28–41, and the draw count swinging 253→535 at the pool station with
+      view direction. Three pipelines were created in the whole run, so this
+      is load, not compilation — the same conclusion ADR 0124 reached at a
+      smaller window, now at the size a player uses. The lever is the one
+      below it (the planar reflection) and batched scenery.
 - [ ] **The five-minute reading**, which nobody has taken: `npm run preview`,
       `?hitch`, five minutes of play at HIGH and MEDIUM in one sitting, by
       [docs/performance.md](docs/performance.md) §3. Exit: zero hitch events
@@ -600,9 +629,22 @@ has the table). Everything below is what that left.
       `REFLECT_LAYER` (rocks are already off it for this reason —
       `content/scenery/rock/view.ts`), clamp the reflection camera's far plane
       to where the mist has closed, or drop `waterReflect` from HIGH.
-- [ ] **The reflector's own pipelines** — a first approach to water compiles
-      ~11, a second render context the main pass's compile cannot reach. Once
-      a session. Wants the reflector run once during the warm.
+- [ ] **The reflector's own pipelines, and they are NOT once a session.**
+      A second render context the main pass's compile cannot reach — and
+      measured 2026-09-08 at 2560×1440, HIGH, crossing the water: bursts of
+      `pipelines +7` and `+8` on 75–83 ms frames, minutes into a session, with
+      no texture allocation beside them. The reflector's virtual camera sees
+      `REFLECT_LAYER` (the terrain and 143 trees), so what compiles is whatever
+      newly enters the REFLECTION — which is exactly a fast turn and exactly a
+      crossing, and exactly why MEDIUM, which has no reflector
+      (`waterReflect: false`), does not do it.
+      **Why the warm misses it:** `warmScene` restores visibility and frustum
+      culling SYNCHRONOUSLY (ADR 0124's ordering, and it is right about why),
+      but the reflector's own `renderer.render` runs from
+      `_nodes.updateBefore` in `compileAsync`'s AWAITED loop — after the
+      restore. So the reflection is warmed only for what happened to be in
+      view at warm time. Whatever is done here has to keep ADR 0124's ordering
+      argument intact.
 - [ ] **The shadow pass's depth variants**, not warmed either.
 - [ ] **The `performance.measure` track** — the four CPU buckets as a DevTools
       Timings lane beside Chrome's own flame chart.

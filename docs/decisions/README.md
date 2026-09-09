@@ -162,6 +162,7 @@ what it is. Their internal paths and commands are the ancestor's; the
 | [0122](0122-the-glass-gets-a-material-and-the-menu-takes-the-frame.md) | The glass gets a material, the menu takes the frame, and a phone gets its own shape |
 | [0123](0123-the-fog-has-a-top-not-a-lid.md) | The fog has a top, not a lid: a scale-height layer integrated along the ray (still squared), two colours mixed by share, one definition for the post and the froxel, the volume to 160 m, shafts cut by cloud, wisps off the pools |
 | [0124](0124-a-pipeline-is-compiled-before-anyone-is-playing.md) | A pipeline is compiled before anyone is playing: the hitch log (the frame that stalled, with the counters that name it), the warm through the scene pass, and every avatar group built during the beat |
+| [0125](0125-a-frame-is-never-one-bad-pixel-from-black.md) | A frame is never one bad pixel from black: the fog's optical depth saturates (one Inf became one NaN pixel and the bloom made it the whole picture), a finiteness test guards the two nodes that spread, and the warm's wait ends on a stall rather than a clock |
 
 ## Ancestors (cited from this codebase)
 
