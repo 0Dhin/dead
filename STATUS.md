@@ -28,10 +28,13 @@ and its addendum), the water's second pass and the rocks ([ADR 0121](docs/decisi
 front door ([ADR 0119](docs/decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md))
 and the device tiers ([0116](docs/decisions/0116-a-device-picks-its-own-tier-and-a-tier-is-a-pixel-budget.md),
 [0117](docs/decisions/0117-resolution-is-a-governor-and-it-only-ever-repairs.md)).
-All three gates green; the water/biome pass, the CPU pass, the fog pass and
-the UI pass moved no stamp and no golden (view code) — the palette is
-`palette.view.ts` precisely so a colour is not sim state. The water/rock work
-before them moved the stamp four times and re-baselined the probe twice.
+All three gates green. The water/biome, fog and UI passes moved no stamp and
+no golden (view code) — the palette is `palette.view.ts` precisely so a colour
+is not sim state. The CPU pass DID move the stamp, and only by a comment: the
+stamp is a sha256 over the raw bytes of the sim-domain closure, and
+`content/modes/kit.ts` gained a note about the `?horde=` trapdoor, so the
+string changed while the behaviour did not. The water/rock work before them
+moved it four times for real, and re-baselined the probe twice.
 
 ## The water is a biome's, not a shader's
 
