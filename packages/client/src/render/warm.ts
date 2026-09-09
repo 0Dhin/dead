@@ -22,8 +22,9 @@ import type { View } from './view'
  * count are all in the pipeline's cache key (`WebGPUBackend.getRenderCacheKey`).
  * Warming against the canvas would therefore compile a set of pipelines the
  * frame never uses — a warm that looks like it works and does nothing at all.
- * `PassNode.compileAsync` binds the pass's own target and MRT first, which is
- * exactly the context the frame renders in.
+ * So the warm binds the pass's own target and MRT first (and does it itself,
+ * for the reason two sections down), which is exactly the context the frame
+ * renders in.
  *
  * ── WHY IT FORCES VISIBILITY ──
  *
@@ -42,8 +43,6 @@ import type { View } from './view'
  * has to bound the wait.) Restoring in a `.then()` would leave the scene fully
  * visible for however long the compile takes, which is a frame of every hidden
  * particle in the game arriving at once.
- *
- * ── WHAT IT DOES NOT COVER, STATED PLAINLY ──
  *
  * ── WHY THE BINDING IS HELD HERE AND NOT INSIDE `PassNode` ──
  *
@@ -66,23 +65,10 @@ import type { View } from './view'
  * puts it back for a caller that has stopped waiting. The warm is serialized
  * by its caller, so there is at most one binding at a time.
  *
- * ── AND WHY THE GIVING-UP IS A STALL TEST, NOT A CLOCK ──
+ * Releasing it early is not free either, which is why the wait ends on a
+ * STALL rather than a deadline — see {@link WARM_STALL_MS}.
  *
- * Releasing the binding while the compile is STILL RUNNING is not free, and
- * the measurement says so plainly: three builds each remaining material's
- * program against the renderer's CURRENT MRT while the pipeline descriptor
- * still carries the captured context's two attachments, so every pipeline the
- * compile had left came out invalid — 36 of them, and five GPU faults, in a
- * run that cut a merely-slow compile loose (ADR 0125).
- *
- * A compile that is still creating pipelines is not stuck, it is SLOW, and
- * nothing is gained by interrupting it: the picture is held either way, and
- * interrupting it also throws away the work. So the wait ends on a STALL —
- * {@link WARM_STALL_MS} with no new pipeline — rather than on a deadline.
- * A lost adapter, a background tab and an unsettled queue all stop creating
- * pipelines immediately, which is exactly the case the guard is for, and a
- * cold shader cache (which is what overran the old twenty-second cap on every
- * fresh browser profile) is exactly the case it must not fire on.
+ * ── WHAT IT DOES NOT COVER, STATED PLAINLY ──
  *
  * The SHADOW pass has its own render target and its own depth-only materials,
  * so a caster's depth pipeline is not compiled here. It is a much smaller
@@ -103,9 +89,16 @@ import type { View } from './view'
  * shorter than a player's patience with a loading screen that will never end.
  */
 export const WARM_STALL_MS = 8_000
+/** …and the fallback when there is no count to watch (a three upgrade that
+ *  renames `_pipelines`). A plain deadline, generous because it is bounding a
+ *  whole compile rather than a gap in one, and the alternative is a session
+ *  that never gets its picture back. */
+export const WARM_BLIND_MS = 60_000
 /** How often the stall test looks. `setTimeout` still fires in a background
  *  tab, which `requestAnimationFrame` does not — the guard has to work in
- *  exactly the case rAF cannot report. */
+ *  exactly the case rAF cannot report. It is THROTTLED there, to about once a
+ *  minute, which is why the window below is measured on the clock rather than
+ *  counted in polls. */
 const WARM_POLL_MS = 1_000
 
 /** What the renderer had bound before the warm took it. Module state because
@@ -168,27 +161,35 @@ async function untilStalled(view: View, done: Promise<void>): Promise<void> {
   const counts = { pipelines: 0, programs: 0 }
   readPipelineCounts(view.renderer, counts)
   let last = counts.pipelines
-  let quiet = 0
+  // WHEN the last pipeline appeared, not how many times we have looked: a
+  // background tab throttles `setTimeout` to about once a minute, and counting
+  // polls would make an eight-second window an eight-minute one there.
+  let since = performance.now()
   // A count of -1 is "this three build renamed the field" (`readPipelineCounts`
-  // never throws). Without a progress signal there is nothing to test, so the
-  // wait is the plain one: a stuck compile then holds the picture until the
-  // caller's own deadlock guard fires, which is where this started.
-  if (last < 0) return finish
+  // never throws). There is no progress to test then — and no deadline behind
+  // us either, because the caller stands its own down before the compile
+  // starts — so the fallback is a plain deadline. Long enough that it is not a
+  // budget, short enough that a renamed field is a slow load rather than a
+  // session with no picture in it.
+  const blind = last < 0
   while (!settled) {
     await Promise.race([
       finish,
       new Promise<void>((r) => setTimeout(r, WARM_POLL_MS)),
     ])
     if (settled) break
+    if (blind) {
+      if (performance.now() - since >= WARM_BLIND_MS) {
+        throw new Error(`warm gave up after ${WARM_BLIND_MS} ms — no pipeline count to watch on this three build`)
+      }
+      continue
+    }
     readPipelineCounts(view.renderer, counts)
     if (counts.pipelines !== last) {
       last = counts.pipelines
-      quiet = 0
-    } else {
-      quiet += WARM_POLL_MS
-      if (quiet >= WARM_STALL_MS) {
-        throw new Error(`warm stalled — no pipeline in ${WARM_STALL_MS} ms, giving up on the rest`)
-      }
+      since = performance.now()
+    } else if (performance.now() - since >= WARM_STALL_MS) {
+      throw new Error(`warm stalled — no pipeline in ${WARM_STALL_MS} ms, giving up on the rest`)
     }
   }
   return finish
@@ -222,18 +223,21 @@ export async function warmScene(view: View): Promise<WarmResult> {
   const renderer = view.renderer
   const pass = view.scenePass
   held = { view, target: renderer.getRenderTarget(), mrt: renderer.getMRT() }
-  let done: Promise<void> | null = null
+  // The OUTER `finally` is the one that matters: every path out of here — a
+  // throw from the bind itself, a rejected compile, a stall — has to hand the
+  // attachments back, or the frame that resumes is the black one.
   try {
-    renderer.setRenderTarget(pass.renderTarget)
-    renderer.setMRT(pass.getMRT())
-    done = renderer.compileAsync(view.scene, view.camera)
-  } finally {
-    for (const r of restore) {
-      r.o.visible = r.visible
-      r.o.frustumCulled = r.culled
+    let done: Promise<void>
+    try {
+      renderer.setRenderTarget(pass.renderTarget)
+      renderer.setMRT(pass.getMRT())
+      done = renderer.compileAsync(view.scene, view.camera)
+    } finally {
+      for (const r of restore) {
+        r.o.visible = r.visible
+        r.o.frustumCulled = r.culled
+      }
     }
-  }
-  try {
     await untilStalled(view, done)
   } finally {
     releaseWarmBinding()

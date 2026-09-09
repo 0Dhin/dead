@@ -132,6 +132,14 @@ device work it also names:
   ~4 s, so a RUN of long frames shows there; one stall shows in the counter
   beside it, which is frames that overran both 25 ms and 2.5× the running
   median. The panel could not say either until these two rows existed.
+- **`faults`, in the threat ink, and only when it is not zero** — frames
+  dropped to a throw plus GPU device errors, the two ways a frame comes back
+  BLACK and then says nothing more about it ([ADR 0124](decisions/0124-a-pipeline-is-compiled-before-anyone-is-playing.md)'s
+  addendum). It is not a performance number and it is the first thing to read
+  when somebody reports a flicker: a number here that is not zero is the whole
+  diagnosis, and it is what found the second of the two black-frame bugs in
+  [ADR 0125](decisions/0125-a-frame-is-never-one-bad-pixel-from-black.md).
+  `__schizo.faults()` names the distinct ones.
 
 Below that: draw calls, entity and body counts, tick, `sim×N`, the camera and
 the net block. `pointer: UNLOCKED` is a bug detector rather than a statistic.

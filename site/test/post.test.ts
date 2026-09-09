@@ -540,9 +540,22 @@ describe('the mist curve (mist.view.ts, ADR 0123)', () => {
     // mix that weighs layer against haze is τ²/(τ² + aerial²), and Inf/Inf
     // is NaN. One NaN fragment, spread by the bloom, is a black frame.
     //
-    // Every position below is one the shipped world actually contains or
-    // parks something at: the mere's bed, a decal's parking spot 1000 m
-    // under the map (`render/puff.ts` PARKED), and the far plane.
+    // ⚠ WHAT THIS CANNOT PIN, because it runs in node: the overflow was f32's,
+    // at −227 m, and doubles do not overflow until −1e5 m. So the ceiling
+    // below (`τ ≤ MIST_TAU_MAX`) is what actually fails on a revert, and it is
+    // the ceiling that makes f32 safe. That the GPU agrees was checked by
+    // reading the compiled WGSL and by counting NaN pixels in a live scene
+    // pass (ADR 0125) — a headless double-precision test can only pin the
+    // SHAPE.
+    //
+    // The mere's bed (−7.6) is the deepest ground the shipped world has; the
+    // rest are arithmetic edges — −227 is where the unclamped exponent
+    // overflows f32, and −1e6 is past anything a world could hold.
+    //
+    // ⚠ `share` below RESTATES `mistColorNode`'s own mix (mist.view.ts: `wg /
+    // max(wg + wa, 1e-6)`), because that half of the curve lives only in TSL
+    // and cannot be called from node. It is the one place in this file that
+    // can drift from the shader, so move them together.
     const share = (d: number, y: number): number => {
       const tau = mistTau(d, 4.7, y)
       const aerial = MIST_AERIAL * d
@@ -569,14 +582,34 @@ describe('the mist curve (mist.view.ts, ADR 0123)', () => {
     expect(mistTau(40, 1.7, 1.7, MIST_DENSITY, 0)).toBe(0)
   })
 
+  it('saturates INTO fog below the band, not out of it', () => {
+    // The trap in a clamp: saturate the two exponentials and their DIFFERENCE
+    // goes to exactly zero for a ray whose ends are both past the band, so
+    // `(ec − ef)/Δ` is 0 and the air 41 m under the world reads perfectly
+    // CLEAR — the opposite of the truth, and a cliff a level ray falls off on
+    // its own. Saturating the heights instead keeps Δ meaningful: both ends
+    // clamped means Δ = 0 means the level branch means solid fog.
+    const deep = [
+      mistTau(20, -50, -50), // level
+      mistTau(20, -50, -60), // tilted
+      mistTau(20, -45, -45.5),
+      mistTau(10, -100, -100.001), // a millimetre apart
+    ]
+    for (const t of deep) expect(t).toBe(MIST_TAU_MAX)
+    // …and the shipped vantages are nowhere near it.
+    expect(mistTau(40, 1.7, 1.7)).toBeLessThan(1)
+    expect(mistTau(150, 25, -3)).toBeLessThan(10)
+  })
+
   it('saturates far outside the picture, so the shipped air is untouched', () => {
     // The clamp is a tripwire, not a look knob: it may not move a number
-    // anybody can see. ±16 scale heights is ±41 m of relief, and the whole
-    // map — basin floor to rim — lives inside a quarter of that.
+    // anybody can see. ±16 scale heights is ±41 m of relief either side of
+    // the floor, and the whole map from the mere's bed (−7.6) to the rim
+    // (+26) lives inside it.
     const band = MIST_EXP_CLAMP * MIST_HEIGHT * MIST_SHAPE
     expect(band).toBeGreaterThan(40)
-    // The exact shipped numbers, recomputed WITHOUT any clamp, agree to
-    // f32's own precision at every height the world holds.
+    // The exact shipped numbers, recomputed WITHOUT any clamp, agree to nine
+    // decimal places at every height the world holds.
     const unclamped = (d: number, yCam: number, yFrag: number): number => {
       const h = MIST_HEIGHT * MIST_SHAPE
       const ec = Math.exp(-(yCam - 0) / h)

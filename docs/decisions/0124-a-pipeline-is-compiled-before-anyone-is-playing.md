@@ -60,6 +60,16 @@ in the pipeline's cache key (`WebGPUBackend.getRenderCacheKey`), so a warm
 against the canvas would compile a set of pipelines the frame never uses. A
 warm that looks like it works and does nothing at all was the trap here.
 
+> **Superseded in part by [ADR 0125](0125-a-frame-is-never-one-bad-pixel-from-black.md)
+> (2026-09-08):** `warmScene` no longer calls `PassNode.compileAsync`. It makes
+> the same two bindings itself and then calls `renderer.compileAsync`, because
+> `PassNode`'s version holds the pass's target AND its MRT across the whole
+> await with no way for anyone else to put them back — and this ADR's own
+> watchdog, below, releases the frame into exactly that state, which presents
+> BLACK. The reasoning in this paragraph is unchanged and is why the bind is
+> still made: it just belongs beside a release. The check that it did not
+> become the no-op described here is the pipeline count, still 108.
+
 The compile walks the scene the way a frame does, so it skips what a frame
 skips: anything invisible (every FX pool at rest) and anything outside the
 frustum (most of the map) — precisely the materials that are not compiled yet.
@@ -140,6 +150,15 @@ that is not zero is the whole diagnosis, and nothing had been able to say it.
 
 Not diagnosed here: whether that is what the report was. It is now visible if
 it happens, which it was not before.
+
+> **Answered by [ADR 0125](0125-a-frame-is-never-one-bad-pixel-from-black.md)
+> (2026-09-08):** it was, twice over, and neither was a throw. A fog term
+> overflowed to `+Inf` on one fragment and the colour mix turned it into a
+> `NaN` that the bloom spread over the whole picture; and this ADR's warm
+> watchdog released the frame while the compile still held the scene pass's
+> MRT, which invalidates the command buffer. The `gpu` half of the counter
+> added here is what caught the second one, so the addendum's closing claim —
+> "it is now visible if it happens" — is the reason it was found at all.
 
 ## Consequences
 

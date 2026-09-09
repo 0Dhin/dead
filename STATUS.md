@@ -43,8 +43,9 @@ is the record**, with the measured table and the traps.
 
 The headline: **the camera crossing the water creates no pipelines at all**,
 and a def nobody has met yet (`zombie-super`) has its avatar group built
-before a wave brings one. What is left is one-time and named — a first
-approach to water still compiles ~11 for the planar reflection.
+before a wave brings one. What is left is named, and it is NOT one-time: the
+planar reflector compiles ~11 on a first approach to water and goes on
+compiling whatever newly enters the reflection (PLAN §2.10, and below).
 
 The panel also carries a **`faults` row** now (ADR 0124's addendum): frames
 dropped to a throw plus GPU device errors, both of which present a black frame
@@ -84,10 +85,11 @@ Verified live at MEDIUM: the same pinned headings that gave 48/50 black give
 `108 pipelines over 5029 objects` after the bind moved out of three's
 `PassNode` — the check that it did not become the no-op ADR 0124 warns about.
 
-**Owed: milliseconds.** Every interval the log recorded here came from a
-forced frame (the harness cannot hold a game tab visible), so nothing in this
-work rests on a frame TIME — only on pipeline counts, which are exact under
-those conditions. The five-minute reading is PLAN §2.10's first item.
+**Owed: milliseconds, from a PLAYER.** ADR 0124's own numbers came from forced
+frames and rest on pipeline counts alone. The frame times quoted below and in
+PLAN §2.10 are real — a headed browser with the tab in front, driven over the
+debug protocol — but they are a harness holding the camera, not somebody
+playing. The five-minute reading is still owed, and is in PLAN §2.10.
 
 **Also measured, 2026-09-08:** the frame's DRAW COUNT swings 3.3× with view
 direction (303 to 997 at HIGH across the five stations, 247 to 802 at MEDIUM),

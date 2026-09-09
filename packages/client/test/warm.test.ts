@@ -9,7 +9,7 @@
 // builds the post chain's one-output quad against them, WebGPU refuses the
 // pipeline, and the frame is presented BLACK (ADR 0125).
 import { describe, expect, it, vi } from 'vitest'
-import { WARM_STALL_MS, releaseWarmBinding, warmScene } from '../src/render/warm'
+import { WARM_BLIND_MS, WARM_STALL_MS, releaseWarmBinding, warmScene } from '../src/render/warm'
 import type { View } from '../src/render/view'
 
 /** The four calls `warmScene` makes on a renderer, recorded in order, plus a
@@ -171,6 +171,50 @@ describe('warmScene’s binding (ADR 0125)', () => {
       expect(await caught).toMatch(/stalled/)
       expect(view.renderer.getRenderTarget()).toBe(priorTarget)
       expect(view.renderer.getMRT()).toBe(priorMrt)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('hands the attachments back even when the bind itself throws', async () => {
+    // Every path out has to release. A throw between taking the binding and
+    // awaiting the compile used to leave the renderer pointed at the scene
+    // pass with its MRT set and nothing left to put it back — the black frame
+    // by a shorter road than the watchdog's (ADR 0125).
+    const { view, priorTarget, priorMrt } = mkView()
+    ;(view.scenePass as unknown as { getMRT: () => never }).getMRT = () => {
+      throw new Error('MRT unavailable')
+    }
+    await expect(warmScene(view)).rejects.toThrow('MRT unavailable')
+    expect(view.renderer.getRenderTarget()).toBe(priorTarget)
+    expect(view.renderer.getMRT()).toBe(priorMrt)
+  })
+
+  it('hands them back when the compile itself rejects', async () => {
+    const { view, priorTarget, priorMrt } = mkView()
+    ;(view.renderer as unknown as { compileAsync: () => Promise<void> }).compileAsync = () =>
+      Promise.reject(new Error('device lost'))
+    await expect(warmScene(view)).rejects.toThrow('device lost')
+    expect(view.renderer.getRenderTarget()).toBe(priorTarget)
+    expect(view.renderer.getMRT()).toBe(priorMrt)
+  })
+
+  it('is still bounded when there is no pipeline count to watch', async () => {
+    // `readPipelineCounts` writes -1 when a three upgrade renames the field it
+    // reads. There is no progress signal then, and no deadline behind us
+    // either — the caller stands its own down before the compile starts — so
+    // without this the picture is held for a session that never comes back.
+    vi.useFakeTimers()
+    try {
+      const { view, priorTarget } = mkView()
+      ;(view.renderer as unknown as { _pipelines: undefined })._pipelines = undefined
+      const done = warmScene(view)
+      const caught = done.catch((e: Error) => e.message)
+      await vi.advanceTimersByTimeAsync(WARM_STALL_MS * 2)
+      expect(await Promise.race([caught, Promise.resolve('still waiting')])).toBe('still waiting')
+      await vi.advanceTimersByTimeAsync(WARM_BLIND_MS)
+      expect(await caught).toMatch(/no pipeline count/)
+      expect(view.renderer.getRenderTarget()).toBe(priorTarget)
     } finally {
       vi.useRealTimers()
     }

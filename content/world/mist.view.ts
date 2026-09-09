@@ -122,35 +122,37 @@ export const MIST_ANISOTROPY = 0.45
 export const MIST_GLOW = 0.5
 
 /**
- * WHERE THE CURVE SATURATES — the two numbers that keep it FINITE, and why
- * that is not housekeeping (ADR 0125).
+ * WHERE THE CURVE SATURATES — the two numbers that keep it FINITE.
  *
- * The layer is `exp(−(y − floor) / h)`, and an exponential of a world
- * coordinate has no upper bound: a fragment far enough below the floor
- * overflows f32 and the term is `+Inf`. Nothing downstream announces it. `τ`
- * goes infinite, the transmittance `exp(−τ²)` is a clean 0 — and the COLOUR
- * mix, which weighs layer against haze as `τ² / (τ² + aerial²)`, evaluates
- * Inf/Inf and is **NaN**. The bloom's mip chain then spreads that one
- * fragment over the whole picture and the frame is presented BLACK. Reported
- * as "MEDIUM flickers black"; measured as exactly one NaN pixel in the scene
- * pass.
+ * `exp` of a world coordinate has no upper bound, so a fragment far enough
+ * below the floor took `τ` to `+Inf` and the colour mix `τ²/(τ² + aerial²)`
+ * to Inf/Inf = NaN — one pixel, which the bloom then spread over the whole
+ * frame. ADR 0125 has the measurement.
  *
  * Both saturate far outside anything the picture can show, so neither is a
  * look knob and neither may be read as one:
  *
  *  · `MIST_EXP_CLAMP` is in SCALE HEIGHTS (h = H·MIST_SHAPE ≈ 2.6 m), so ±16
- *    is ±41 m of relief either side of the floor — above the rim, below the
- *    deepest basin. Past it the layer is 1e−7 of the ground density (or 1e7
- *    times it, below), which is already "none" and "all".
+ *    is ±41 m of relief either side of the floor — past the deepest basin and
+ *    past the rim proper (`terrain.ts` puts it at +26, +35 with its ridge);
+ *    only the far land's climb goes beyond, where the layer is already 1e−7
+ *    of the ground density (or 1e7 times it, below) — "none" and "all".
  *  · `MIST_TAU_MAX` is optical depth. Fog is total by τ ≈ 6; 1e4 is a
- *    transmittance of e^−1e8 and a layer share of 0.9999998. It is there so
- *    the SQUARE stays finite whatever a mood does to ρ and H.
+ *    transmittance of e^−1e8 and a layer share of 0.999998 even at the far
+ *    plane. It is there so the SQUARE stays finite whatever a mood does to
+ *    ρ and H.
  */
 export const MIST_EXP_CLAMP = 16
 export const MIST_TAU_MAX = 1e4
 /** …and the scale height itself, floored, so `height = 0` from a mood is a
  *  clear sky rather than a division by zero. */
 export const MIST_H_MIN = 1e-3
+/** Below this |Δ| in scale heights the ray is LEVEL and `k` is `ec` outright:
+ *  the integral's `(ec − ef)/Δ` is 0/0 there. One constant because the JS twin
+ *  and the TSL twin have to change branch at the same place — they used to
+ *  disagree (1e−4 against 1e−3), which was invisible while both sides of the
+ *  branch agreed to O(Δ) and would not have stayed invisible. */
+export const MIST_LEVEL_EPS = 1e-3
 
 // ---------------------------------------------------------------------------
 // The curve in plain JS — what the tests pin
@@ -183,10 +185,17 @@ export function mistTau(
   floor = MIST_FLOOR,
 ): number {
   const h = scaleHeight(height)
-  const ec = Math.exp(-clampExp((yCam - floor) / h))
-  const ef = Math.exp(-clampExp((yFrag - floor) / h))
-  const delta = (yFrag - yCam) / h
-  const k = Math.abs(delta) < 1e-4 ? ec : (ec - ef) / delta
+  // The HEIGHTS saturate, not the exponentials, and `delta` is taken from the
+  // saturated pair. Clamping after the difference would make `ec − ef` exactly
+  // zero for two fragments that both saturate — which reads as PERFECTLY CLEAR
+  // air 41 m under the world, where the honest answer is solid fog. Inside the
+  // band the two are identical: `hf − hc` is `(yFrag − yCam) / h`.
+  const hc = clampExp((yCam - floor) / h)
+  const hf = clampExp((yFrag - floor) / h)
+  const ec = Math.exp(-hc)
+  const ef = Math.exp(-hf)
+  const delta = hf - hc
+  const k = Math.abs(delta) < MIST_LEVEL_EPS ? ec : (ec - ef) / delta
   return Math.min(MIST_TAU_MAX, density * height * d * k)
 }
 
@@ -218,19 +227,21 @@ export function mistFactor(
 type F = Node<'float'>
 type FloatU = UniformNode<'float', number>
 
-/** `mistTau` on the GPU. The level-ray branch is selected rather than
- *  divided around: the divisor is forced to 1 there, so the discarded branch
- *  never computes 0/0. */
 /** The TSL twins of `clampExp` / `scaleHeight`. */
 const clampExpNode = (x: F): F => asFloat(asFloat(x).clamp(-MIST_EXP_CLAMP, MIST_EXP_CLAMP))
 const scaleHeightNode = (height: F): F => asFloat(asFloat(height).mul(MIST_SHAPE).max(MIST_H_MIN))
 
+/** `mistTau` on the GPU. The level-ray branch is selected rather than
+ *  divided around: the divisor is forced to 1 there, so the discarded branch
+ *  never computes 0/0. */
 export const mistTauNode = (d: F, yCam: F, yFrag: F, density: F, height: F, floor: F): F => {
   const h = scaleHeightNode(height)
-  const ec = asFloat(exp(clampExpNode(asFloat(yCam).sub(floor).div(h)).negate()))
-  const ef = asFloat(exp(clampExpNode(asFloat(yFrag).sub(floor).div(h)).negate()))
-  const delta = asFloat(asFloat(yFrag).sub(yCam).div(h))
-  const level = delta.abs().lessThan(1e-3)
+  const hc = clampExpNode(asFloat(yCam).sub(floor).div(h))
+  const hf = clampExpNode(asFloat(yFrag).sub(floor).div(h))
+  const ec = asFloat(exp(hc.negate()))
+  const ef = asFloat(exp(hf.negate()))
+  const delta = asFloat(hf.sub(hc))
+  const level = delta.abs().lessThan(MIST_LEVEL_EPS)
   const k = asFloat(select(level, ec, ec.sub(ef).div(asFloat(select(level, float(1), delta)))))
   return asFloat(asFloat(density).mul(height).mul(d).mul(k).min(MIST_TAU_MAX))
 }
@@ -272,8 +283,13 @@ export const mistBankNode = (p: Node<'vec3'>, windPhase: FloatU, churn: F, banks
 
 /** 1 a scale height below the floor, 0 a scale height above it — where the
  *  ground mist takes the hollow's colour. */
-export const mistDeepNode = (y: F, height: F, floor: F): F =>
-  asFloat(smoothstep(asFloat(floor).sub(height), asFloat(floor).add(height), y).oneMinus())
+/** …and the band is floored for the same reason the scale height is: a mood
+ *  that closes the layer would otherwise hand `smoothstep` a zero-width edge,
+ *  which is a divide by zero at exactly `y = floor` — the plaza. */
+export const mistDeepNode = (y: F, height: F, floor: F): F => {
+  const band = asFloat(asFloat(height).max(MIST_H_MIN))
+  return asFloat(smoothstep(asFloat(floor).sub(band), asFloat(floor).add(band), y).oneMinus())
+}
 
 /**
  * Henyey-Greenstein, normalised so it reads 0 looking away from the light

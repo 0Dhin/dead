@@ -601,7 +601,14 @@ left, and the top item is now the HIGH report on its own.
       The repro is intermittent between boots (it depends on which FX have
       already drawn), which is why it is written down rather than fixed:
       catch it with the material name on the stack first.
-      Harness: the session's `h2.mjs --run=cross --spy --vw=2560 --vh=1440`.
+      **How it was caught**, since no tool in the repo does this yet: a CDP
+      script drives a HEADED browser (headless has no `navigator.gpu` here),
+      forces the viewport with `Emulation.setDeviceMetricsOverride` because
+      the compositor tiles the window, wraps `Textures.updateTexture` and
+      `backend.destroyTexture` to log every render-target texture built or
+      freed with the draw on the stack, and holds the camera with
+      `__schizo.probe`. `scripts/probe.mjs` is the nearest thing committed and
+      is the shape to grow this into.
 
 - [ ] **The fast-turn swing, measured at a real resolution** (2026-09-08,
       HIGH, 2560×1440, horde 40, six revolutions): p50 19 ms, p90 23–29,

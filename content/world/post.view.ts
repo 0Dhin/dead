@@ -87,6 +87,12 @@ import {
 const BLOOM_STRENGTH = 0.35
 const BLOOM_RADIUS = 0.3
 const BLOOM_THRESHOLD = 1.15
+/** `finiteOnly`'s tripwire — a test for `Inf`/`NaN`, not a clamp on the look.
+ *  Lit surfaces top out ~1.1 in the linear pass and the HDR pushes above are
+ *  small multiples of that (`render/fx.ts`: tracers ×2.2, a metal spark
+ *  ×2.6), so a real pixel is thirty orders of magnitude short of this and
+ *  passes through untouched. */
+const FINITE_LIMIT = 1e30
 
 // --- Mist. The curve, its constants and its colour model live in
 //     `mist.view.ts` (ADR 0123), shared with the froxel volume so the two
@@ -431,11 +437,6 @@ const asFloat = (n: unknown): FloatTsl => n as FloatTsl
 const asVec3 = (n: unknown): Vec3Tsl => n as Vec3Tsl
 const asVec4 = (n: unknown): Vec4Tsl => n as Vec4Tsl
 
-/** A tripwire, not a clamp on the look: the brightest thing the linear pass
- *  makes is a muzzle flash at ~10 and the bloom threshold is 1.15, so nothing
- *  real comes near this and everything under it passes through untouched. */
-const FINITE_LIMIT = 1e30
-
 /**
  * ONE BAD FRAGMENT MUST NOT COST THE FRAME (ADR 0125).
  *
@@ -669,7 +670,14 @@ function localContrastRatio(tex: SceneTex): FloatTsl {
     asFloat(luminance(tex.sample(screenUV.add(vec2(step.x.mul(dx), step.y.mul(dy)))).rgb))
   const neighbourhood = at(-1, -1).add(at(1, -1)).add(at(-1, 1)).add(at(1, 1)).mul(0.25)
   const centre = at(0, 0)
-  return asFloat(centre.add(LC_EPS).div(neighbourhood.add(LC_EPS)).clamp(LC_RATIO_MIN, LC_RATIO_MAX))
+  const ratio = asFloat(centre.add(LC_EPS).div(neighbourhood.add(LC_EPS)))
+  // This reads the SCENE texture, five taps of it, and its result is applied
+  // after the bloom — so it is the one path a bad fragment takes around
+  // `finiteOnly`, spreading over the tap radius instead of the whole frame
+  // (ADR 0125). `clamp` is not a scrub: WGSL does not say what `min`/`max` do
+  // with a NaN. The select does.
+  const finite = ratio.abs().lessThan(FINITE_LIMIT)
+  return asFloat(select(finite, ratio, float(1)).clamp(LC_RATIO_MIN, LC_RATIO_MAX))
 }
 
 /**

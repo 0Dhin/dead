@@ -52,7 +52,7 @@ The factor is innocent and the colour is not, and the only thing they share is
 τ. That is the whole diagnosis:
 
 **τ overflowed to `+Inf`, and the colour mix divided Inf by Inf.** The layer is
-`exp(−(y − floor) / h)` with `h ≈ 2.6 m`, so a fragment about 225 m below the
+`exp(−(y − floor) / h)` with `h = 2.555 m`, so a fragment 227 m below the
 floor overflows f32. The transmittance survives that — `exp(−Inf²)` is a clean
 0, which is why the FACTOR bisect stayed black — but `mistColorNode` weighs the
 layer against the haze as `τ² / (τ² + aerial²)`, and Inf/Inf is **NaN**.
@@ -103,14 +103,25 @@ which is what decided the shape of the fix.
 
 ## Decision
 
-**The curve saturates.** `MIST_EXP_CLAMP = 16` clamps the height term's
-exponent in SCALE HEIGHTS — ±41 m of relief either side of the floor, above the
-rim and below the deepest basin — and `MIST_TAU_MAX = 1e4` bounds the optical
+**The curve saturates — the HEIGHTS, not the exponentials.** `MIST_EXP_CLAMP =
+16` clamps each end of the ray in SCALE HEIGHTS — ±41 m of relief either side of the floor, past the
+deepest basin and past the rim (+26, +35 with its ridge); only the far land's
+climb reaches beyond it — and `MIST_TAU_MAX = 1e4` bounds the optical
 depth itself, so its square cannot overflow whatever a mood does to ρ and H.
-`MIST_H_MIN` floors the scale height, so a mood that closes the layer entirely
-is a clear sky rather than a division by zero. Both twins clamp in the same
-place: the JS the tests pin and the TSL the GPU runs are one curve or they are
-not a curve at all.
+`MIST_H_MIN` floors the scale height (and the deep shade's band), so a mood
+that closes the layer entirely is a clear sky rather than a division by zero.
+Both twins clamp in the same place, and off one shared `MIST_LEVEL_EPS`: the
+JS the tests pin and the TSL the GPU runs are one curve or they are not a
+curve at all.
+
+**Clamping the ends rather than the exponentials is the whole of it**, and the
+first cut had it wrong. Saturate `exp(−hc)` and `exp(−hf)` and their DIFFERENCE
+is exactly zero for a ray whose ends both saturate — so `(ec − ef)/Δ` is 0, and
+the air 41 m under the world reads perfectly CLEAR, with a level ray falling
+off the cliff on its own. Saturating `hc` and `hf` keeps Δ meaningful: both
+ends clamped means Δ = 0 means the level branch means solid fog, which is the
+truth. Inside the band the two forms are identical, which is why no shipped
+number moves. `post.test.ts` pins both halves.
 
 Neither number is a look knob, and `post.test.ts` pins that: the shipped τ
 agrees with an unclamped recomputation to nine places at every vantage the
@@ -161,10 +172,18 @@ black frame arriving later.
   | release only, deadline forced mid-compile | 0 | 36 | 5 | 0 |
   | shipped, deadline forced during prewarm | 0 | 0 | 0 | 0 |
   | shipped, deadline never fires (×4) | 0 | 0 | 0 | 0 |
+  | shipped, deadline fired on its own | 0 | 0 | 0 | 0 |
 
-  The warm still reports `108 pipelines over 5029 objects` after the bind was
-  moved out of `PassNode`, which is the check that it did not become the no-op
-  ADR 0124 warns about.
+  The last row is the one that was not staged: a later boot's prewarm ran past
+  twenty seconds by itself, the deadline fired, the warm was abandoned and the
+  session went on with no pipeline failure, no fault and no black frame. That
+  is the same event that produced ~20 black frames before this.
+
+  The warm still reports 108 pipelines (MEDIUM, sandbox horde 40, dev build,
+  over ~5,000 objects — the count moves with what the world seeded) after the
+  bind was moved out of `PassNode`, which is the check that it did not become
+  the no-op ADR 0124 warns about. Not comparable to 0124's 109: that was HIGH
+  on a production build.
 - **The warm still compiles.** Swapping `PassNode.compileAsync` for the same
   bind plus `renderer.compileAsync` risks ADR 0124's central trap — a warm that
   looks like it works and compiles a set of pipelines the frame never uses — so
@@ -173,6 +192,27 @@ black frame arriving later.
   is still what ADR 0124 said: pipelines compile on first draw, i.e. hitches.
   A warm that overruns twenty seconds is itself worth a look; it happened here
   on every fresh browser profile, where the GPU's shader cache is empty.
+- **`finiteOnly` has no unit test, and is verified in the compiled shader
+  instead.** A TSL node's presence in a graph is not the question — whether
+  the GPU still branches on it is, and a headless test would assert its own
+  mocks. So it was read out of the WGSL the adapter was handed: `if ( ( abs(
+  ( ( nodeVar6.xyz.x + nodeVar6.xyz.y ) + nodeVar6.xyz.z ) ) < 1e30 ) )`,
+  present in the post chain's fragment programs and not folded away. The mist
+  clamp was confirmed the same way (`clamp(…, -16.0, 16.0)` and the τ ceiling
+  in 65 of the 66 shaders that carry the curve). Note the limit of the
+  argument the guard rests on: WGSL lets an implementation assume operands are
+  not NaN, so "a comparison with NaN is false" is a property of the adapters
+  tested rather than a promise of the spec — which is why the SOURCE is fixed
+  and this is only the net.
+- **Which object put a fragment 227 m down was never identified.** The NaN sat
+  at one stable screen position that moved with the camera, so something was
+  there; the saturation makes it moot and the hunt was stopped. If it matters
+  later, the census in PLAN §2.10's harness note is where to start.
+- **The guard covers the post chain, not every graph in the tree.**
+  `render/view.ts`'s stock fallback stack (the bare `makeView` a test or the
+  studio gets, `scenePass.add(bloom(...))`) has no `finiteOnly`. Harmless
+  today — the mist is only attached inside `applyPost` — but "before the two
+  nodes that spread" describes this ADR's chain, not the codebase.
 - **The two saturating constants are ceilings, not tuning.** A retune that
   wants a taller layer changes `MIST_HEIGHT`; if anything ever wants relief
   past ±41 m, `MIST_EXP_CLAMP` moves and the test says so.
