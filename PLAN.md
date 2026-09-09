@@ -108,7 +108,12 @@ COLD LIGHT landed (ADR 0017/0018) and was watched live. What is owed:
 - [ ] **The horde size has no player-facing control.** The Gameplay settings
       page went when the title took over the mode pick (ADR 0119) and the
       horde row went with it, so the count is `?horde=` and the device
-      default only. If it should be a player's choice again it belongs on the
+      default only. **The trapdoor that left is closed** (2026-09-09): a swept
+      `?horde=` no longer persists, because `0` is a legal value and losing the
+      row meant nothing could undo one — it cost two "where are the zombies?"
+      reports, the second from a measurement sweep. The key is still read, so
+      a row that comes back works; and a remembered `0` now warns at boot,
+      because an empty world has to be able to explain itself. If it should be a player's choice again it belongs on the
       title's Play list beside the mode that spends it — where, like the mode,
       it costs no reload. Which modes the number means anything to is
       documented where it is spent (`HORDE_DEFAULT` and each `seed` in
@@ -509,21 +514,48 @@ is what could not be done from a desk:
       a hair over LOW·Full's 0.35). It follows from the gate and is
       defensible; it is a visible change at a tier that otherwise did not
       move, and it wants an eye.
-- [ ] **`BatchedMesh` for the scatter.** Instancing was built, measured and
-      REVERTED — it is a 35× regression in the shadow pass, because the ±45 m
-      box culls ~97% of 496 loose meshes today and a pool's bounds are the
-      union of placements spread over 512 m (STATUS has the table;
-      `site/test/scenery-draws.test.ts` pins it). `BatchedMesh` with
-      `perObjectFrustumCulled` keeps the culling and collapses the draws; it
-      needs a data-texture path for the fade and tint, a real GPU, and an ADR.
-      **Measured worth 1.3 ms of an 8–9 ms render submit** at horde 100
-      (docs/performance.md §4, "The frame's CPU") — hiding the ~395 loose
-      groups in place is how; the submit is per render object, not per
-      triangle.
+- [x] **`BatchedMesh` for the scatter** — **LANDED 2026-09-09**
+      ([ADR 0126](docs/decisions/0126-a-governor-may-only-read-what-it-can-shed.md)),
+      after one revert. One batch per (material × 48 m map cell), with
+      per-INSTANCE culling deliberately off: it is what compacts the draw list,
+      and a compacted list needs an instance→matrix mapping that three ships
+      through a texture whose upload it is free to skip — which made rocks and
+      bark flip shapes while the camera moved. With no compaction the mapping
+      is the identity. The culling moved up to the cell, whose bounds are 48 m
+      wide however many shapes stand in it, so every cell size beats the loose
+      scene on BOTH passes (the bounds fear that killed instancing does not
+      apply to a cell). **821 render objects → 317; opaque-pass median 172 →
+      108.** `?batch=off` is the dial.
+      **Owed: eyes on the wood in motion.** A still cannot prove the absence of
+      a motion artefact, and the last one hid from every still taken.
+- [x] **The warm compiles the reflector's pass** — LANDED 2026-09-09
+      (ADR 0126's addendum). A pipeline's key holds the target's formats, so
+      the planar reflector's second render of the reflect layer compiled on the
+      frame the water first appeared: the "hitch when water comes into view"
+      report. `warmScene` takes `WarmView`s now, declared by content
+      (`Environment.warmViews` → the water) and warmed by the framework.
+      **Owed:** `?hitch` on a first approach to water, to see the
+      `pipelines +N` gone.
+- [ ] **The tree leaves are still 139 loose meshes**, and the reason is a real
+      boundary: batching assigns the per-instance matrix into `positionLocal`
+      before a material's `positionNode` runs, and the leaf sway's amplitude
+      IS `positionLocal.y` — batched, a tree on a hill would sway with the
+      hill. Baking the card's local height into an attribute makes them
+      batchable and is a content change beside the sway
+      (`content/scenery/tree/view.ts`), not a framework one.
 - [ ] **The sim off the main thread.** The largest lever the desktop has and
-      the only one that changes the frame's SHAPE: sim (3–5 ms, Rapier) and
-      the render submit (8–9 ms) are serial in one `rAF` today, and a worker
-      would overlap them. It needs the replicated state to cross a thread
+      the only one that changes the frame's SHAPE: sim (3–7 ms, Rapier) and
+      the render submit (8–10 ms) are serial in one `rAF` today, and a worker
+      would overlap them. **The blocker is specific and was measured
+      2026-09-09: the render half casts 122 rays a frame from inside
+      `rig.frame`** (0.74 ms — foot-plant IK, the wall/hang/vault probes, the
+      brace rays, `aim.ts`, `vehicleSlip.ts`; 18 callsites), against 42 rays a
+      tick from the sim. Every one of them is a synchronous Rapier query the
+      render thread makes, and a worker makes them all cross a boundary —
+      so this needs a render-side answer for them (a static BVH plus the
+      snapshot's capsules, or one-frame-late hits) before the thread can move.
+      Cross-origin isolation for `SharedArrayBuffer` is cheap here, at least:
+      `site/index.html` loads no cross-origin subresource at all. It needs the replicated state to cross a thread
       boundary once per frame (a snapshot into a `SharedArrayBuffer`, which
       the netcode's wire format already is in spirit), the render-only
       derived systems to read from that copy, and the input to go the other

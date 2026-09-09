@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { readPipelineCounts } from '../hitch'
-import type { View } from './view'
+import type { ScenePass, View } from './view'
 
 /**
  * THE WARM — compile every pipeline the scene can need, before anyone is
@@ -130,7 +130,40 @@ interface Restore {
   culled: boolean
 }
 
+/**
+ * A SECOND VIEW OF THE SCENE that the frame renders and the scene pass is not
+ * (ADR 0126's addendum).
+ *
+ * The warm binds the scene pass's target because a pipeline's cache key holds
+ * the target's formats and sample count — so a pass that draws the same scene
+ * into a DIFFERENT target needs its own compile, and the water's planar
+ * reflector is exactly that: on the tier that has it, the whole reflect layer
+ * is rendered a second time, from a virtual camera, into the reflector's own
+ * half-float target. Nothing warmed it, so those pipelines compiled on the
+ * frame the water first came into view — which is the "hitch when the water
+ * appears, and the draw calls jump a couple of hundred" report. The jump is
+ * the second submission and is by design; the stall was the compile.
+ *
+ * Declared by CONTENT and warmed by the framework, because which second views
+ * a world has is the world's business — the framework must not learn what
+ * water is (ADR 0016). `Environment.warmViews` is the seam.
+ */
+export interface WarmView {
+  /** For the log line, so a slow warm can be attributed. */
+  name: string
+  /** The camera this pass renders from. Its position need not be meaningful:
+   *  the warm forces visibility and culling off, so what matters is only that
+   *  the pipelines are keyed the same way the frame will key them. */
+  camera: THREE.Camera
+  /** The target it renders into — the other half of the cache key. A target
+   *  still at 0×0 is skipped rather than bound: content sizes its own targets,
+   *  and binding an unsized one is a GPU error, not a warm. */
+  target: THREE.RenderTarget
+}
+
 export interface WarmResult {
+  /** The extra views compiled beside the scene pass, by name. */
+  views: string[]
   /** Objects the compile walked. */
   objects: number
   /** Pipelines that did not exist before it — the number this exists to make
@@ -200,38 +233,58 @@ async function untilStalled(view: View, done: Promise<void>): Promise<void> {
  * has the pipelines; the caller is expected to have suppressed drawing, since
  * the pass's render target is bound for the duration.
  */
-export async function warmScene(view: View): Promise<WarmResult> {
+export async function warmScene(view: View, extra: readonly WarmView[] = []): Promise<WarmResult> {
   const t0 = performance.now()
   const counts = { pipelines: 0, programs: 0 }
   readPipelineCounts(view.renderer, counts)
   const before = counts.pipelines
-  const restore: Restore[] = []
-  view.scene.traverse((o) => {
-    // Every object, not only the drawable ones: an invisible GROUP stops the
-    // walk at itself, so its children never reach the render list.
-    restore.push({ o, visible: o.visible, culled: o.frustumCulled })
-    o.visible = true
-    o.frustumCulled = false
-  })
-  // Not awaited yet: the projection and the pipeline creation happen inside
-  // this call, synchronously, and the flags have to go back before the next
-  // frame — see the header. In a `finally`, because the state this leaves
-  // behind if it throws is every hidden particle in the game drawn forever.
-  //
-  // The bind is this module's rather than `PassNode.compileAsync`'s (see the
-  // header): the same two lines, but with a release a watchdog can reach.
   const renderer = view.renderer
   const pass = view.scenePass
+  const warmed: string[] = []
+  let objects = 0
   held = { view, target: renderer.getRenderTarget(), mrt: renderer.getMRT() }
-  // The OUTER `finally` is the one that matters: every path out of here — a
-  // throw from the bind itself, a rejected compile, a stall — has to hand the
-  // attachments back, or the frame that resumes is the black one.
-  try {
+
+  /**
+   * ONE view, start to finish, and it MUST finish before the next one starts.
+   *
+   * That sequencing is not tidiness, it is the whole correctness of warming
+   * more than one target. `compileAsync` projects synchronously and then
+   * creates pipelines from a queue that drains across awaits — while the
+   * renderer's bound target and MRT go on being read. Starting a second view's
+   * compile while the first is in flight therefore builds the FIRST view's
+   * remaining pipelines against the SECOND view's attachments: a fragment
+   * shader with one output against the scene pass's two-target framebuffer
+   * ("Color target has no corresponding fragment stage output ... validating
+   * targets[1]"), and a single-sampled depth binding against an MSAA depth
+   * texture. Every pipeline in the warm then fails, the count never moves, and
+   * the stall watchdog gives up on a warm that compiled nothing. Which is
+   * exactly what shipping the first cut of this did.
+   *
+   * The stall watchdog is therefore PER VIEW: each gets its own
+   * `WARM_STALL_MS` of patience, so a world with two views can wait twice as
+   * long before giving up. That is the right shape — a stall means nothing is
+   * compiling, and the view that has not started yet cannot be blamed for the
+   * one that hung — and a stall still throws out of here, so the rest are
+   * skipped and the attachments come back through the outer `finally`.
+   */
+  type Mrt = ReturnType<ScenePass['getMRT']> | null
+  const compileOne = async (target: THREE.RenderTarget | null, mrt: Mrt, camera: THREE.Camera): Promise<void> => {
+    // The visibility window is per view, for the same reason it exists at all:
+    // the compile walks the scene the way a frame does, so it must see
+    // everything — and the restore has to be SYNCHRONOUS with the call, before
+    // anything is awaited (see the header).
+    const restore: Restore[] = []
+    view.scene.traverse((o) => {
+      restore.push({ o, visible: o.visible, culled: o.frustumCulled })
+      o.visible = true
+      o.frustumCulled = false
+    })
+    objects = Math.max(objects, restore.length)
     let done: Promise<void>
     try {
-      renderer.setRenderTarget(pass.renderTarget)
-      renderer.setMRT(pass.getMRT())
-      done = renderer.compileAsync(view.scene, view.camera)
+      renderer.setRenderTarget(target)
+      renderer.setMRT(mrt)
+      done = renderer.compileAsync(view.scene, camera)
     } finally {
       for (const r of restore) {
         r.o.visible = r.visible
@@ -239,13 +292,30 @@ export async function warmScene(view: View): Promise<WarmResult> {
       }
     }
     await untilStalled(view, done)
+  }
+
+  // The OUTER `finally` is the one that matters: every path out of here — a
+  // throw from the bind itself, a rejected compile, a stall — has to hand the
+  // attachments back, or the frame that resumes is the black one.
+  try {
+    // The bind is this module's rather than `PassNode.compileAsync`'s (see the
+    // header): the same two lines, but with a release a watchdog can reach.
+    await compileOne(pass.renderTarget, pass.getMRT(), view.camera)
+    for (const w of extra) {
+      // An unsized target means content has not built it yet — skip rather
+      // than bind, or the warm is the thing that throws.
+      if (w.target.width === 0 || w.target.height === 0) continue
+      await compileOne(w.target, null, w.camera)
+      warmed.push(w.name)
+    }
   } finally {
     releaseWarmBinding()
   }
   readPipelineCounts(view.renderer, counts)
   const after = counts.pipelines
   return {
-    objects: restore.length,
+    views: warmed,
+    objects,
     // -1 in, -1 out: an unreadable count must not read as "nothing compiled".
     pipelines: before < 0 || after < 0 ? -1 : after - before,
     ms: performance.now() - t0,

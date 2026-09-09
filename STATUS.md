@@ -12,7 +12,10 @@ would act on. A status file you have to date-check is not a status file. Cut
 it again the moment it starts reading like a changelog.)*
 
 ---
-**2026-09-08, branch `dhin`** — **a frame is never one bad pixel from black**
+**2026-09-09, branch `dhin`** — **a governor may only read what it can shed,
+and a scene is not one object per thing**
+([ADR 0126](docs/decisions/0126-a-governor-may-only-read-what-it-can-shed.md)),
+on top of **a frame is never one bad pixel from black**
 ([ADR 0125](docs/decisions/0125-a-frame-is-never-one-bad-pixel-from-black.md)),
 **a pipeline is compiled before anyone is
 playing** ([ADR 0124](docs/decisions/0124-a-pipeline-is-compiled-before-anyone-is-playing.md))
@@ -24,9 +27,130 @@ and its addendum), the water's second pass and the rocks ([ADR 0121](docs/decisi
 front door ([ADR 0119](docs/decisions/0119-the-game-opens-on-the-world-and-play-seeds-it.md))
 and the device tiers ([0116](docs/decisions/0116-a-device-picks-its-own-tier-and-a-tier-is-a-pixel-budget.md),
 [0117](docs/decisions/0117-resolution-is-a-governor-and-it-only-ever-repairs.md)).
-All three gates green; the fog pass and the UI pass moved no stamp and no
-golden (view code); the water/rock work before them moved the stamp four
-times and re-baselined the probe twice.
+All three gates green; the CPU pass, the fog pass and the UI pass moved no
+stamp and no golden (view code); the water/rock work before them moved the
+stamp four times and re-baselined the probe twice. The CPU pass moved the
+probe's baseline not at all, which is itself a finding — see "The numbers,
+counted".
+
+## The frame is CPU-bound, and it was not the zombies
+
+**The report was "even with the graphics on low we get a low fps, and it is
+worse around zombies."** True, and no preset was ever going to help: measured
+at LOW on `desktop/3 — nvidia/ampere` with the cap off, **the GPU never passes
+4 ms of a 26 ms frame**, and every lever a preset owns buys GPU time.
+
+| world (LOW, spawn) | frame | sim | rig | avatars | render submit | GPU |
+|---|---|---|---|---|---|---|
+| `horde=0` | 9.9 ms (96 fps) | 0.6 | 0.2 | — | **8.0** | 2.3 |
+| `horde=100` | 17–20 ms (45–56) | 3.3–6.6 | 1.4–2.2 | 0.8–1.5 | **9.7–10.7** | 2.4–4.0 |
+| `horde=400` | 26 ms (39) | 7.5 | 4.8 | prims | **9.6** | 3.9 |
+
+**The world with no zombies in it already cost 9.9 ms, 8 of them in the
+submit.** [ADR 0126](docs/decisions/0126-a-governor-may-only-read-what-it-can-shed.md)
+is the record; three things came out of it, and they were one loop:
+
+- **The scenery was 821 render objects.** 682 of them fold into three
+  `BatchedMesh`es with `perObjectFrustumCulled`, which keeps the per-placement
+  culling instancing lost (three drives it from `onBeforeShadow` too). Hiding
+  the scenery — the bound on the prize — was worth 3.1–4.2 ms of submit.
+  The scene graph goes **4,211 nodes → 1,493** with it. The 139 tree-leaf
+  meshes stay loose: their material's `positionNode` reads `positionLocal`,
+  which batching redefines. **It ships OFF, behind `?batch=on`** — see "The
+  rocks" below.
+- **The load governor was reading a cost it cannot shed.** At a 60 Hz sim
+  `ticks >= 2` is very nearly "the frame rate is under 60", so a machine held
+  under 60 by its *renderer* shed pose quality for ever: level 2 for 287
+  consecutive frames while the sheddable work ran at 5.8 ms of its 15 ms
+  allowance.
+- **…and the shed then made the far field dearer.** The far band's glide was
+  gated on `loadShed === 0`, so it switched on exactly when the machine was
+  behind: 359 calls a frame for 2.79 ms at `horde=400`, against `pose`'s 35
+  and 2.03. The rule now is that the shed stretches how often a far body is
+  POSED, never how often it MOVES. Measured after, driving `rig.frame` at 400:
+  **glide is 27% of the rig where it was 79%**, and the shed's ladder now runs
+  the right way (rig 9.04 → 8.11 → 5.55 ms at shed 0 → 1 → 2). Ratios, not
+  milliseconds — the machine drifted ~2× between the two sittings, which the
+  sim's own tick shows (4.31 ms/tick for the same 400 in the morning, 7.9–10.2
+  in the afternoon).
+
+Same-sitting A/Bs at `horde=400` before the work: far-glide off took 38.6 →
+42.9 fps; that plus the scenery hidden took it to **57.6 fps (16.9 ms)**.
+
+**What is NOT verified, and it is the important part.** Nobody has looked at
+any of this on a real screen: not the batched wood, not the far field's motion
+at a quarter of the glide it had. The live before/after fps was not re-taken
+either — the browser window could not be brought forward from the CLI at the
+end of the sitting, and a number from a hidden tab is not a number
+(`docs/performance.md` §3). The counts, the tests and the three gates are what
+stands behind this today.
+
+## A swept `?horde=` no longer sticks
+
+**"We don't see the zombies in sandbox."** Twice, and the second time from my
+own measurement sweeps. `?horde=` was written through to the remembered count
+so a link and the Settings → Gameplay row could not disagree — and that row
+went with ADR 0119, which turned the agreement into a one-way trapdoor: `0` is
+a legal, blessed value ("an empty map is how you look at the landscape"), and
+one `?horde=0` made every later bare URL an empty world, in survival too, where
+the number is the Director's ceiling. Nothing in the game could undo it.
+
+A swept `?horde=` now belongs to its tab, the rule `?solver=` already follows.
+The key is still READ, so the day the count returns to the title's Play list
+(PLAN §2.5) its row persists as it always would have — and a remembered `0`
+warns at boot, because an empty world has to be able to explain itself.
+`site/test/modes.test.ts` reads the boot's source and pins the door shut.
+
+## The rocks — reproduced, and fixed
+
+**"With `?batch=on` the rocks flip to different types constantly, and parts of
+trees do too."** The first cut of the scenery batching was the cause, and the
+fix was to remove the mechanism rather than patch it
+([ADR 0126](docs/decisions/0126-a-governor-may-only-read-what-it-can-shed.md)).
+
+Every CPU-side check was clean. **The fault was WHEN the mapping reached the
+GPU:** three builds the compacted draw list in `onBeforeRender`, but the
+instance→matrix mapping rides `_indirectTexture`, whose upload is gated by
+`NodeMaterialObserver` — which judges "changed" from the world matrix, the
+material and the geometry, and a batch whose indirect texture changed looks
+unchanged by all three. Draw list from this frame, mapping from an older one,
+every instance wearing a neighbour's transform. A stable cull set hid it
+entirely; walking is what showed it.
+
+**The mapping only exists because the list is compacted**, so per-instance
+culling is off and the culling moved up to a **48 m map cell**: one batch per
+(material, cell), culled whole on its own bounds. Swept over the shipped
+scatter, every cell size beats the loose scene on both passes — a cell can
+never drag the far side of the map into the ±45 m shadow box. At 48 m:
+**821 render objects → 317**, opaque-pass median **172 → 108**, shadow pass 12
+→ 10, and the depth pass's triangles 13 k → 20 k, which is the GPU's half.
+
+The two-frame test that caught it now reads a pixel-exact zero, and
+`scenery-batches.test.ts` pins the absence directly: from any camera,
+`indirectArray[i] === i`. **Still owed: somebody walking the wood** — a still
+cannot prove the absence of a motion artefact.
+
+## The water's hitch — the warm now compiles second views
+
+**"A hitch when the water comes into view, and the draw calls jump a couple of
+hundred."** The jump is the planar reflector rendering the reflect layer a
+second time (+127…+194 draws, by design). The stall was its pipelines: a
+pipeline's cache key holds the target's formats, so a pass that draws the same
+scene into a different target compiles its own set — and ADR 0124's warm only
+ever bound the scene pass.
+
+`warmScene` now takes `WarmView`s and compiles each as a COMPLETE, SEQUENTIAL
+cycle — bind, compile, restore, **await**, next. The first cut chained the
+promises inside one visibility window, which finished each view's pipelines
+against the NEXT view's attachments: on a real adapter every pipeline in the
+warm failed and the watchdog gave up on a warm that compiled nothing. Verified
+after: at `?gfx=high`, `faults` 0/0, 482 draws over 27 passes, and no pipeline
+or validation errors in the console. Content declares the views
+(`Environment.warmViews`, delegated to the water) and the framework warms them,
+so the framework still does not learn what water is; an unsized target is
+skipped rather than bound.
+**Owed: the live confirmation of the hitch itself** — `?hitch` on a first
+approach to water should now show no `pipelines +N` on the frame that stalled.
 
 ## The hitches, named and mostly removed
 
@@ -275,12 +399,22 @@ comparable with its old row):
 | high | 27 | 568 / 1,711 k | 974 / 2,046 k | 266 / 1,359 k |
 
 **The stones are draw calls** — +150 at `meadow`, +318 at `wood` on MEDIUM
-against the last baseline, every one a CPU submit on a frame whose render
-submit was already the CPU's biggest line. The first cut (752 rocks) read 974
-at `wood` on MEDIUM and was cut before it was kept. **The mirror is a second
-submission**: two passes and +127…+194 draws on HIGH. No millisecond has been
-taken for either; the lever if a station says so is `BatchedMesh` per palette
-with per-object culling.
+against the baseline before them, every one a CPU submit on a frame whose
+render submit was already the CPU's biggest line. The first cut (752 rocks)
+read 974 at `wood` on MEDIUM and was cut before it was kept. **The mirror is a
+second submission**: two passes and +127…+194 draws on HIGH.
+
+**The table above still stands**, and the scenery batching
+([ADR 0126](docs/decisions/0126-a-governor-may-only-read-what-it-can-shed.md))
+does not move it — the probe boots the default build, which does not batch.
+Taken once with `?batch=on` it is unchanged to within a percent anyway, which
+is the point worth writing down: three's WebGPU backend loops `draw()` once per
+surviving batch instance, so **`drawCalls` cannot see that change**. What moves
+is `geometries` (159–228 → a flat 94), `textures` (+20, the batches' own) and
+`triangles` (+0.5–1.5%, a batch culling on the geometry's bounding sphere where
+a loose mesh used its own). The saving was never the draw calls: it is one
+binding and node-graph update instead of 682, and only an in-page timing sees
+it.
 
 ## What is owed
 

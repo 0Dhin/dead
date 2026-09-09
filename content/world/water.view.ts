@@ -25,7 +25,7 @@ import {
   viewportSafeUV,
   viewportTexture,
 } from 'three/tsl'
-import type { SkyUniforms, View } from '@schizo/client'
+import type { SkyUniforms, View, WarmView } from '@schizo/client'
 import { bodyIdOf, type SimWorld } from '@schizo/engine'
 import { poolBound, poolsOf, terrainHeightAt, waterLevelAt, type TerrainRecipe, type TerrainStamp } from '../terrain/kit'
 import { prng } from '../scenery/kit'
@@ -331,6 +331,20 @@ export interface Water {
    *  the only way a headless test can pin that the map is pruned rather than
    *  growing for the whole session — which is what it used to do. */
   readonly wetCount: number
+  /**
+   * The planar reflector as a SECOND VIEW for the warm to compile, or nothing
+   * on a tier without one (ADR 0126's addendum).
+   *
+   * A pipeline is keyed on the target it draws into, so the reflector's pass —
+   * the whole reflect layer, from a virtual camera, into the reflector's own
+   * half-float target — needs its own compile. Nothing did it, so those
+   * pipelines were built on the frame the water first came into view: the
+   * "hitch when the water appears" report. The draw calls jumping a couple of
+   * hundred at the same moment is the second submission itself, and is by
+   * design (`REFLECT_LAYER` — the ground and the trees, measured at
+   * +127…+194 draws).
+   */
+  warmViews(): readonly WarmView[]
 }
 
 /** A 64² radial alpha for the spray sprites — soft, no mipmaps (a distant
@@ -928,6 +942,24 @@ export function makeWater(
 
   const api: Water = {
     fall,
+    warmViews() {
+      // Only on the tier that wears the planar graph — the other two never
+      // render a second view, so warming one would compile pipelines the
+      // frame does not use, which is the failure `warm.ts`'s header names.
+      if (surfaceMat !== planarMat) return []
+      const virtual = refl.reflector.getVirtualCamera(view.camera)
+      const target = refl.reflector.getRenderTarget(virtual)
+      // The reflector sizes its own target on its first frame, and its first
+      // frame is the thing we are trying to make cheap — so size it here, the
+      // same way it will (`_updateResolution`: the drawing buffer scaled by
+      // PLANAR_RES). A later resize reallocates the target and keeps the
+      // pipelines, which are keyed on format and samples, never on extent.
+      if (target.width === 0 || target.height === 0) {
+        const size = view.renderer.getDrawingBufferSize(new THREE.Vector2())
+        target.setSize(Math.max(1, Math.round(size.x * PLANAR_RES)), Math.max(1, Math.round(size.y * PLANAR_RES)))
+      }
+      return [{ name: 'water-reflection', camera: virtual, target }]
+    },
     get submerged() {
       return submerged
     },

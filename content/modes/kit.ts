@@ -70,9 +70,21 @@ export const HORDE_DEFAULT = 100
  */
 export const HORDE_PARAM = 'horde'
 
-/** The persisted key behind the Settings → Gameplay row, in `MODE_KEY`'s
- *  namespace and with the framework's `schizo.setting.` prefix added by
- *  `writeSetting`. */
+/**
+ * The persisted count, in `MODE_KEY`'s namespace and with the framework's
+ * `schizo.setting.` prefix added by `writeSetting`.
+ *
+ * READ-ONLY at the boot today, and that is deliberate. It was written by the
+ * Settings → Gameplay row, which went when the title took over the mode pick
+ * (ADR 0119), and by any `?horde=` that landed on a rung — which left a
+ * one-way trapdoor, because `0` is a legal value here and nothing in the game
+ * could undo it: one landscape-looking `?horde=0` and every later bare URL
+ * seeded an empty world, in survival too, where the number is the Director's
+ * ceiling. `site/main.ts` therefore treats a swept `?horde=` as belonging to
+ * its tab (the rule `?solver=` already follows) and still reads this key, so
+ * the day the count returns to the title's Play list (PLAN §2.5) its row
+ * persists exactly as it would have.
+ */
 export const HORDE_KEY = 'gameplay.horde'
 
 /**

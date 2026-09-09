@@ -119,19 +119,60 @@ describe('a skipped frame glides', () => {
     expect(moved).toBe(3)
   })
 
-  it('the far band holds its frame unless the governor is shedding', async () => {
+  it('the far band moves on the far stride, at every shed level (ADR 0126)', async () => {
     // Past 50 m a jump between poses is about a pixel and the bodies are
-    // many; the carry costs there and shows nothing — until shed stretches
-    // the stride to 8 or 16, when it glides like everyone else.
+    // many; the carry costs there and shows nothing. It used to be switched
+    // ON by the shed, on the reasoning that a stride of 8 or 16 makes the
+    // held jump grow — and that turned the far field, which is where the
+    // bodies are, into the biggest row in `rig.frame` exactly when the
+    // machine was already behind: 359 glides a frame for 2.79 ms at
+    // `horde=400`, against 35 poses and 2.03 (ADR 0126).
+    //
+    // The rule now: the shed stretches how often a far body is POSED, never
+    // how often it MOVES. Its silhouette advances every RIG_LOD_STRIDE_FAR
+    // frames whatever the level — which at shed 0 is the pose itself, so
+    // nothing glides and the unshed path is untouched.
     const { world, pools, rig, mid } = await stage()
     const rec = world.bodies.get(world.entities.get(mid)!.partIds.get('body')!)!
     rec.rb.setTranslation({ x: 0, y: 0.9, z: 70 }, true)
     const unshed = walk(world, pools, rig, mid, 40)
     expect(rig.lodBandOf(mid)).toBe(2)
-    expect(unshed.glided.slice(21).some((g) => g), 'no glide in the far band').toBe(false)
-    rig.loadShed = 1
-    const shed = walk(world, pools, rig, mid, 40)
-    assertGlides(shed, 21)
+    expect(unshed.glided.slice(21).some((g) => g), 'no glide in the far band unshed').toBe(false)
+    // Four advances in sixteen frames — 16 / RIG_LOD_STRIDE_FAR — and the
+    // frames between them hold, which is what makes it a quarter of the cost.
+    const moves = (r: { xs: number[] }): number => {
+      let n = 0
+      for (let i = 24; i < 40; i++) if (r.xs[i]! - r.xs[i - 1]! > 0.001) n++
+      return n
+    }
+    expect(moves(unshed), 'unshed: the pose stride IS the far stride').toBe(4)
+    let carries = 0
+    for (const level of [1, 2]) {
+      rig.loadShed = level
+      const shed = walk(world, pools, rig, mid, 40)
+      expect(moves(shed), `shed ${level}`).toBe(4)
+      // …and a frame that DID glide is still a rigid carry of the last pose,
+      // which is the ADR 0088 promise this change must not touch. Compared
+      // between successive UPDATES rather than successive frames: the frames
+      // in between hold the drawn body while the capsule walks on, so the
+      // offset drifts by a step each time and snaps back — which is the carry
+      // working, not failing. Only glide→glide pairs are checked; a POSE may
+      // legitimately move the offset, because the gait's pelvis roll is part
+      // of the pose.
+      const updates: number[] = []
+      for (let i = 24; i < 40; i++) if (shed.xs[i]! - shed.xs[i - 1]! > 0.001) updates.push(i)
+      for (let k = 1; k < updates.length; k++) {
+        const a = updates[k - 1]!
+        const b = updates[k]!
+        if (!shed.glided[a] || !shed.glided[b]) continue
+        carries++
+        expect(Math.abs(shed.offsets[b]! - shed.offsets[a]!), `frame ${b} not a rigid carry`).toBeLessThan(1e-6)
+      }
+    }
+    // Across the two levels: at shed 1 the updates alternate pose, glide (the
+    // stride is 8 and the cadence 4); at shed 2 the stride is 16 and three
+    // glides run between poses, which is where consecutive carries live.
+    expect(carries, 'the shed does still glide, just not every frame').toBeGreaterThan(0)
   })
 
   it('a resting body never glides: one compare, and the cumulative glide stays identity', async () => {

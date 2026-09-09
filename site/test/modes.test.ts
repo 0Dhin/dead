@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { LocalSequencer, type Op } from '@schizo/engine'
 import { bootstrap } from '../../content/world/world'
@@ -356,5 +358,47 @@ describe('the world under every mode', () => {
       }
       expect(w.spawns[0]?.def, `mode '${id}' must still spawn the ground first`).toBe('terrain')
     }
+  })
+})
+
+/**
+ * THE TRAPDOOR THAT COST TWO "WHERE ARE THE ZOMBIES?" REPORTS.
+ *
+ * `?horde=` used to be written through to `HORDE_KEY` so a link and the
+ * Settings → Gameplay row could not disagree. That row is gone (ADR 0119), so
+ * the agreement became one-way: `?horde=0` is a legal, blessed value — "an
+ * empty map is how you look at the landscape" (`content/modes/kit.ts`) — and
+ * one visit made every later bare URL an empty world, in survival too, where
+ * the number is the Director's ceiling. Nothing in the game could change it
+ * back.
+ *
+ * `site/main.ts` boots the whole app on import, so it cannot be imported here
+ * to be asked a question — the pattern `multiplayer-off.test.ts` explains:
+ * read the source and assert the RELATIONSHIP. Deliberately loose. It cannot
+ * prove the boot is correct; it can prove this particular door is still shut.
+ */
+describe('a swept ?horde belongs to its tab', () => {
+  const main = readFileSync(fileURLToPath(new URL('../main.ts', import.meta.url)), 'utf8')
+
+  it('does not persist the horde count', () => {
+    // Every `writeSetting` in the boot, and none of them may be the horde's.
+    // `?mode`, `?avatars` and `?fps` legitimately persist: each has a settings
+    // row that can undo it. The horde has none.
+    const writes = [...main.matchAll(/writeSetting\(\s*([A-Za-z_]+)/g)].map((m) => m[1])
+    expect(writes.length, 'the boot still persists some settings').toBeGreaterThan(0)
+    expect(writes, 'a horde swept from the URL must not outlive the tab').not.toContain('HORDE_KEY')
+  })
+
+  it('still READS the remembered count, so a future row would work', () => {
+    // PLAN §2.5 wants the count back on the title's Play list. When it lands
+    // it writes this key, and the boot has to keep honouring it.
+    expect(main).toMatch(/readSettingIndex\(HORDE_KEY/)
+  })
+
+  it('says so when a remembered count seeds nobody', () => {
+    // The safety net for a profile that stored a 0 before the write-through
+    // was removed: an empty world has to explain itself, because no row can.
+    expect(main).toMatch(/horde === 0/)
+    expect(main).toMatch(/seeds NOBODY/)
   })
 })

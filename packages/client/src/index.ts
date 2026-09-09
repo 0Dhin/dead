@@ -95,6 +95,7 @@ export {
   GOV_LO_MS,
   GOV_MAX_LEVEL,
   GOV_UP_FRAMES,
+  governorSignals,
   governorStep,
   mkGovernor,
   type GovernorState,
@@ -142,6 +143,7 @@ export {
   type Environment,
   type ScenePass,
 } from './render/view'
+export { type WarmView } from './render/warm'
 export {
   makeSky,
   makeSkyUniforms,

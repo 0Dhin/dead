@@ -2526,12 +2526,23 @@ export class RigRenderer {
    * write-out, a fraction of a pose — and one compare for a body at rest.
    */
   private glide(world: SimWorld, inst: RigInst, alpha: number): void {
-    // The far band holds its frame unless the governor is stretching it:
-    // past 50 m a walker's jump between poses is about a pixel, and the far
+    // THE FAR BAND MOVES ON THE FAR STRIDE, WHATEVER THE SHED (ADR 0126).
+    //
+    // Past 50 m a walker's jump between poses is about a pixel, and the far
     // field is where the bodies are — at 800, gliding it cost 1.2 ms/frame
-    // headless for motion nobody can see. Under shed its stride is 8 or 16
-    // and the jump grows with it, so then it glides like everyone else.
-    if (inst.far && this.loadShed === 0) return
+    // headless for motion nobody can see. That is why it is gated at all. It
+    // used to be gated on `loadShed === 0`, which switched the glide ON for
+    // the whole far field exactly when the machine was already behind: at
+    // `horde=400` under shed 2, `glide` ran 359 times a frame for 2.79 ms
+    // against `pose`'s 35 and 2.03 — the biggest row in `rig.frame`, and a
+    // loop, since the shed then spends more than it saves.
+    //
+    // So the shed stretches how often a far body is POSED (limb angles, the
+    // expensive part) and never how often it MOVES. Written as the stride's
+    // own phase, which makes the guarantee structural and makes shed 0
+    // bit-identical: there the pose stride IS `RIG_LOD_STRIDE_FAR`, so every
+    // frame this could run on is one the pose already ran, and nothing glides.
+    if (inst.far && (this.frameNo + inst.ent.id) % RIG_LOD_STRIDE_FAR !== 0) return
     const rec = world.bodies.get(inst.ent.partIds.values().next().value ?? -1)
     if (!rec) return
     sampleBodyPose(rec, alpha, this.ctx.vA, this.ctx.qB)

@@ -189,7 +189,23 @@ flinch decodes the action lane's FLINCH block, combat HIT-2 — rigs WITH
 `actions.ts` (the STOCK triggered one-shots — a def's own live on
 `RigDef.actions` and are consulted first; a rigged def's ids belong in the
 reserved 32-up range, because a low id here collides with these), `clips.ts`
-(the older hand-authored euler clip format — prefer baked tables). Then `pools.ts` (instanced prim draw; per-def custom-material pools are
+(the older hand-authored euler clip format — prefer baked tables). Then `batches.ts` (ADR 0126 — the static-skin batches, one per (material × 48 m
+map cell) with per-INSTANCE culling deliberately OFF, because compaction is what
+needs an instance mapping and that mapping can reach the GPU a frame late (it
+did, and rocks flipped shapes); the cell carries the culling instead. `?batch=off`.
+When `models.ts`
+latches a skin `static`, its meshes move into one `BatchedMesh` per
+(material, shadow flags, layer, renderOrder) and the emptied root leaves the
+scene graph. `perObjectFrustumCulled` is the property the whole thing rests on
+— three tests every instance on its own bounds, including from
+`onBeforeShadow`, which is what one `InstancedMesh` per archetype lost and was
+reverted for. A mesh whose material has a `positionNode` is REFUSED and drawn
+loose: batching assigns the instance matrix into `positionLocal`, so the tree
+leaves' sway would read the height above the batch origin instead of the
+card's own. Note what it does NOT change — the WebGPU backend still loops
+`draw()` per surviving instance, so `info.render.drawCalls` and the probe are
+unmoved; the saving is one binding + node-graph update instead of hundreds),
+`pools.ts` (instanced prim draw; per-def custom-material pools are
 the schizo ADR 0016 seam — `ViewDef.partMaterial` extends it per PART so tyres/rims
 take their own material without repainting the hull; `overrideRot`/
 `overrideScale`, read in `writeMatrix`, are the render-only spin + world-axis

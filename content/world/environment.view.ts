@@ -13,6 +13,7 @@ import {
   writeSetting,
   type EnvFrame,
   type Environment,
+  type WarmView,
   type SettingSpec,
   type View,
 } from '@schizo/client'
@@ -1515,5 +1516,10 @@ export function environment(view: View): Environment {
     post.aoResolve.value = aoTexelsAt(1, aoH, view.camera.projectionMatrix.elements[5] ?? 1)
   }
 
-  return Object.assign(env, { settings, update })
+  // The world's SECOND VIEWS for the warm (ADR 0126's addendum). Delegated to
+  // the water because the reflector is the water's; asked per warm rather than
+  // captured, so a tier change that adds or drops the planar graph is seen.
+  const warmViews = (): readonly WarmView[] => water.warmViews()
+
+  return Object.assign(env, { settings, update, warmViews })
 }

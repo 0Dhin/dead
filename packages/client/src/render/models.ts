@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { EntityInst, Q4, SimWorld, V3, WieldViewmodel } from '@schizo/engine'
 import type { ModelSkin, Views } from '../def'
 import { sampleBodyPose, type PrimPools } from './pools'
+import { SceneryBatches, type BatchRef } from './batches'
 import type { AttachFrame } from './rig'
 
 /**
@@ -36,6 +37,13 @@ interface ModelInst {
    * ~1,900 nodes out of a 4,700-node walk, for scenery that never moves.
    */
   static: boolean
+  /**
+   * Where this skin's meshes went once it was adopted into the shared
+   * batches (ADR 0126), so a despawn hands the slots back. Empty for
+   * everything that still draws as its own objects — a moving skin, and the
+   * meshes `SceneryBatches` refused.
+   */
+  batchRefs: BatchRef[]
   /** Visual muzzle in the part frame (after align). FX leave this, not the sim pin. */
   muzzleLocal: V3 | null
   mixer: THREE.AnimationMixer | null
@@ -126,6 +134,10 @@ export class ModelSync {
   private tPos = new THREE.Vector3()
   private tQuat = new THREE.Quaternion()
   private tOv = new THREE.Quaternion()
+  /** The shared batches every static skin folds into (ADR 0126). Built
+   *  here rather than passed in because its lifetime is this sync's: the
+   *  batches exist to hold what `bind` produced. */
+  private readonly batches: SceneryBatches | null
 
   constructor(
     private scene: THREE.Scene,
@@ -133,8 +145,25 @@ export class ModelSync {
     private pools: PrimPools,
     /** Injectable for headless tests; defaults to three's GLTFLoader. */
     loader?: Loader,
+    /**
+     * `false` keeps every static skin as its own render objects (ADR 0126) —
+     * the A/B dial `?crowdskin=off` and `?avatars=off` are, and for the same
+     * reason: a render change that cannot be turned off cannot be blamed.
+     * `createApp` reads `?batch=off`.
+     */
+    batching = true,
   ) {
     if (loader) this.loader = loader
+    this.batches = batching ? new SceneryBatches(scene) : null
+  }
+
+  /** What the adopted scenery costs now — batches and the placements inside
+   *  them. Read by `site/test/scenery-draws.test.ts`, which measures the shape
+   *  of the submission rather than counting scene nodes. */
+  get scenery(): { batches: number; instances: number; meshes: readonly THREE.BatchedMesh[] } {
+    return this.batches === null
+      ? { batches: 0, instances: 0, meshes: [] }
+      : { batches: this.batches.count, instances: this.batches.instances, meshes: this.batches.meshes }
   }
 
   private async loaderReady(): Promise<Loader> {
@@ -232,6 +261,11 @@ export class ModelSync {
         inst.root.updateMatrixWorld(true)
         inst.root.matrixWorldAutoUpdate = false
         inst.static = true
+        // …and then it stops being scene objects at all (ADR 0126). The world
+        // matrices are current on the line above, which is exactly what the
+        // batch stores; anything it will not take stays in the subtree and
+        // draws unchanged.
+        inst.batchRefs = this.batches?.adopt(inst.root) ?? []
       }
       if (inst.mixer && ent) {
         const seq = ent.animActionSeq ?? 0
@@ -369,6 +403,7 @@ export class ModelSync {
       hiddenBodies: [],
       root: new THREE.Group(),
       static: false,
+      batchRefs: [],
       muzzleLocal: aligned?.muzzleLocal ?? null,
       mixer: null,
       byAction: new Map(),
@@ -445,6 +480,10 @@ export class ModelSync {
   private drop(id: number, inst: ModelInst): void {
     inst.mixer?.stopAllAction()
     for (const bodyId of inst.hiddenBodies) this.pools.unhide(bodyId)
+    if (inst.batchRefs.length > 0) {
+      this.batches?.release(inst.batchRefs)
+      inst.batchRefs = []
+    }
     inst.root.removeFromParent()
     this.instances.delete(id)
   }
@@ -490,5 +529,9 @@ export class ModelSync {
     for (const [id, inst] of this.instances) this.drop(id, inst)
     this.pending.clear()
     this.cache.clear()
+    // The batches own GPU buffers and textures of their own (ADR 0126), and
+    // the studio builds a fresh sync per stage — without this, every rebuild
+    // of the world tool leaks three multi-draw arenas.
+    this.batches?.dispose()
   }
 }

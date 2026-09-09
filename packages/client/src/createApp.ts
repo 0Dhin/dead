@@ -43,8 +43,7 @@ import { DefaultCameraRig } from './render/default-camera'
 import { CameraJuice, WALLRUN_CAM_ROLL, DRIFT_ROLL_GAIN, DRIFT_ROLL_MAX } from './render/camera'
 import { AimSystem, type HeldInfo } from './render/aim'
 import {
-  GOV_HI_MS,
-  GOV_LO_MS,
+  governorSignals,
   governorStep,
   mkGovernor,
   RES_UNCAPPED_TARGET_MS,
@@ -133,7 +132,14 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
   // The scene arg turns on real beams for lamp groups that declare one
   // (ViewDef.lamps → LampBeam); tint-only groups don't touch it.
   const lamps = new LampSync(pools, views, view.scene)
-  const models = new ModelSync(view.scene, views, pools)
+  // The scenery folds into per-cell batches (ADR 0126): 821 render objects
+  // become 317, and the opaque pass's median submission 172 → 108. `?batch=off`
+  // is the A/B dial `?crowdskin=off` already is — a render change that cannot
+  // be turned off cannot be blamed, and this one has already been blamed once
+  // and was guilty (`render/batches.ts` has that story).
+  const batching = new URLSearchParams(location.search).get('batch') !== 'off'
+  const models = new ModelSync(view.scene, views, pools, undefined, batching)
+  if (!batching) console.log('[schizo] scenery batching: OFF (?batch=off)')
   // The world's body budgets for this device (ADR 0116). Read once: they
   // size GPU buffers. The per-frame knob is the governor's shed, below.
   const budgets = opts.budgets?.(view.device) ?? {}
@@ -1173,8 +1179,11 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       // against the wrong attachments (ADR 0125).
       gate.disarm()
       warming = true
-      const r = await warmScene(view)
-      console.log(`[schizo] warm: ${r.pipelines} pipelines over ${r.objects} objects in ${r.ms.toFixed(0)} ms`)
+      // …and the world's own second views (the water's planar reflector, on
+      // the tier that has one). Asked HERE rather than cached: a tier change
+      // queues another warm, and by then the answer can differ.
+      const r = await warmScene(view, environment?.warmViews?.() ?? [])
+      console.log(`[schizo] warm: ${r.pipelines} pipelines over ${r.objects} objects in ${r.ms.toFixed(0)} ms${r.views.length > 0 ? ` (+ ${r.views.join(', ')})` : ''}`)
     } catch (err) {
       // A failed warm is a slower first minute, not a broken session.
       console.warn('[schizo] warm failed — pipelines will compile on first draw:', err)
@@ -1362,12 +1371,14 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     simMs = simMs * 0.9 + (performance.now() - simT0) * 0.1
     ticks = world.tick - tick0
 
-    // The governor's two signals: the sim is catch-up-stepping (a press), or
-    // the smoothed CPU half cannot close a 60 Hz frame. `rigMs`/`avatarMs`
-    // are last frame's smoothed values here, which is what a slow-twitch
-    // governor wants anyway.
+    // The governor's two signals, derived in `governorSignals` rather than
+    // spelled out here: what counts as overload for a governor is exactly the
+    // work it can shed, and that rule belongs beside the thresholds it reads
+    // (ADR 0126). `rigMs`/`avatarMs` are last frame's smoothed values, which
+    // is what a slow-twitch governor wants anyway.
     const govCpu = simMs + rigMs + avatarMs
-    const level = governorStep(gov, ticks >= 2 || govCpu > GOV_HI_MS, ticks <= 1 && govCpu < GOV_LO_MS)
+    const sig = governorSignals(ticks, govCpu)
+    const level = governorStep(gov, sig.overloaded, sig.relaxed)
     rig.loadShed = level
     avatars.setLoadShed(level)
 

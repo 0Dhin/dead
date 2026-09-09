@@ -8,6 +8,7 @@
 // compile to finish, because a frame drawn with two colour attachments bound
 // builds the post chain's one-output quad against them, WebGPU refuses the
 // pipeline, and the frame is presented BLACK (ADR 0125).
+import type * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { WARM_BLIND_MS, WARM_STALL_MS, releaseWarmBinding, warmScene } from '../src/render/warm'
 import type { View } from '../src/render/view'
@@ -250,5 +251,129 @@ describe('warmScene’s binding (ADR 0125)', () => {
     ])
     releaseWarmBinding()
     settle()
+  })
+})
+
+/**
+ * THE SECOND VIEWS (ADR 0126's addendum). A pipeline is keyed on the target it
+ * draws into, so a pass that draws the same scene somewhere else — the water's
+ * planar reflector — compiles its own set, and nothing warmed it. These pin
+ * the two properties that make the seam safe: the extra compiles happen INSIDE
+ * the same visibility window and held binding as the scene pass, and an
+ * unsized target is skipped rather than bound.
+ */
+describe('warmScene’s second views (ADR 0126)', () => {
+  const sized = (name: string) => ({ name, width: 256, height: 128 }) as unknown as THREE.RenderTarget
+
+  it('compiles each extra view against its own target, after the scene pass', async () => {
+    const f = mkView()
+    const target = sized('reflector-target')
+    const p = warmScene(f.view, [{ name: 'water-reflection', camera: {} as THREE.Camera, target }])
+    f.settle()
+    f.compiled()
+    const r = await p
+    // The scene pass first, in its own target and MRT; then the extra, in its
+    // target with no MRT — a second view is a plain colour pass.
+    expect(f.calls).toEqual([
+      'target:scene-pass-target',
+      'mrt:output+normal',
+      'compile',
+      'target:reflector-target',
+      'mrt:null',
+      'compile',
+      // …and the attachments handed back, once, at the end.
+      'target:whatever-was-bound',
+      'mrt:whatever-mrt-was-set',
+    ])
+    expect(r.views).toEqual(['water-reflection'])
+  })
+
+  it('skips a target content has not sized yet rather than binding it', async () => {
+    const f = mkView()
+    const unsized = { name: 'not-built-yet', width: 0, height: 0 } as unknown as THREE.RenderTarget
+    const p = warmScene(f.view, [{ name: 'water-reflection', camera: {} as THREE.Camera, target: unsized }])
+    f.settle()
+    f.compiled()
+    const r = await p
+    // Binding a 0×0 target is a GPU error, not a warm: the scene pass still
+    // compiles and the extra is simply not reported.
+    expect(f.calls).not.toContain('target:not-built-yet')
+    expect(r.views).toEqual([])
+  })
+
+  it('is unchanged when a world declares none', async () => {
+    const f = mkView()
+    const p = warmScene(f.view)
+    f.settle()
+    f.compiled()
+    const r = await p
+    expect(r.views).toEqual([])
+    expect(f.calls.filter((c) => c === 'compile')).toHaveLength(1)
+  })
+})
+
+/**
+ * THE ORDERING THAT BROKE, pinned so it cannot break again.
+ *
+ * `compileAsync` projects synchronously and then creates pipelines from a queue
+ * that drains across awaits, while the renderer's bound target and MRT go on
+ * being read. Starting a second view's compile while the first is in flight
+ * therefore finishes the FIRST view's pipelines against the SECOND view's
+ * attachments — a one-output fragment shader against the scene pass's
+ * two-target framebuffer, and a single-sampled depth binding against an MSAA
+ * depth texture. Every pipeline in the warm fails, the count never moves, and
+ * the stall watchdog gives up on a warm that compiled nothing. Shipped once.
+ */
+describe('warmScene’s second views wait their turn', () => {
+  it('does not start a view’s compile until the previous one has settled', async () => {
+    const passTarget = { name: 'scene-pass-target' }
+    const passMrt = { name: 'output+normal' }
+    const reflTarget = { name: 'reflector-target', width: 256, height: 128 }
+    const boundAtCompile: { target: unknown; mrt: unknown }[] = []
+    const settles: (() => void)[] = []
+    const pipelines = new Map<number, number>()
+    let target: unknown = null
+    let mrt: unknown = null
+    const view = {
+      renderer: {
+        getRenderTarget: () => target,
+        setRenderTarget: (t: unknown) => { target = t },
+        getMRT: () => mrt,
+        setMRT: (m: unknown) => { mrt = m },
+        compileAsync: () => {
+          // What was bound at the moment this compile began. Every pipeline it
+          // creates belongs to this pair, so nothing may change it until the
+          // promise settles.
+          boundAtCompile.push({ target, mrt })
+          return new Promise<void>((r) => settles.push(r))
+        },
+        _pipelines: { caches: pipelines, programs: {} },
+        info: { memory: {} },
+      },
+      scene: { traverse: (cb: (o: unknown) => void) => cb({ visible: true, frustumCulled: true }) },
+      camera: { name: 'main' },
+      scenePass: { renderTarget: passTarget, getMRT: () => passMrt },
+    } as unknown as View
+
+    const p = warmScene(view, [
+      { name: 'water-reflection', camera: { name: 'virtual' } as never, target: reflTarget as never },
+    ])
+    // Only the scene pass has begun, and the reflector's target is nowhere
+    // near the renderer yet.
+    expect(boundAtCompile).toHaveLength(1)
+    expect(boundAtCompile[0]).toEqual({ target: passTarget, mrt: passMrt })
+    expect(target, 'the scene pass is still the bound target').toBe(passTarget)
+
+    // Let the scene pass finish; only now may the second view bind and start.
+    pipelines.set(0, 0)
+    settles[0]!()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(boundAtCompile).toHaveLength(2)
+    expect(boundAtCompile[1]).toEqual({ target: reflTarget, mrt: null })
+
+    pipelines.set(1, 1)
+    settles[1]!()
+    const r = await p
+    expect(r.views).toEqual(['water-reflection'])
   })
 })

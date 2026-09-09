@@ -33,8 +33,9 @@ export const GOV_DOWN_FRAMES = 240
 /** Smoothed render-thread CPU (sim+rig+avatars ms) above this = overloaded:
  *  a 60 Hz frame cannot close over ~15 ms of it. */
 export const GOV_HI_MS = 15
-/** …and below this (with the sim stepping ≤1×) = relaxed. The gap between
- *  the two thresholds is the hysteresis band. */
+/** …and below this = relaxed, and also the floor under which a catch-up step
+ *  is not evidence of anything this governor can fix (`governorSignals`). The
+ *  gap between the two thresholds is the hysteresis band. */
 export const GOV_LO_MS = 10
 /**
  * How many relaxed frames ONE non-relaxed frame costs on the way back up.
@@ -48,6 +49,49 @@ export const GOV_LO_MS = 10
  * hitch keeps the hysteresis and lets a merely jittery frame recover.
  */
 export const GOV_COOL_PENALTY = 30
+
+/**
+ * THE TWO SIGNALS, DERIVED FROM THE WORK THIS GOVERNOR CAN ACTUALLY SHED
+ * (ADR 0126).
+ *
+ * `shedCpuMs` is sim + rig + avatars. It is deliberately NOT the frame: the
+ * render submit is the largest row in a frame here (8–10 ms at LOW against
+ * 3–7 for the sim, `docs/performance.md` §4) and no lever this governor owns
+ * touches it.
+ *
+ * `ticks >= 2` says the accumulator had to catch up, which is a real overload
+ * signal for the MACHINE — and it used to be read on its own, both to engage
+ * and (by its absence) to release. That is wrong in a way that only shows on
+ * a machine that is slow for some other reason, because **at a 60 Hz sim,
+ * "the frame stepped two ticks" is very nearly "the frame rate is under 60"**.
+ * Any frame longer than DT eventually owes a second step, so on a machine
+ * held at 40 fps by its render submit the signal is true several times a
+ * second, for ever, whatever the pose rate is. Measured live at
+ * `?mode=sandbox&horde=100` on a discrete desktop: the level sat at 2 for
+ * 287 consecutive frames while the work it can shed ran at **5.8 ms of its
+ * 15 ms allowance** — 39% — and 4% of frames stepped twice, which is enough
+ * to drain `GOV_COOL_PENALTY` faster than calm frames repay it. That is the
+ * exact failure `GOV_COOL_PENALTY`'s own note describes ("shed level 2 on a
+ * machine at 36% of its CPU budget, halving the pose rate twice for
+ * nothing"), arriving by a second road.
+ *
+ * So a catch-up step is evidence only when there is something worth shedding,
+ * and a machine whose sheddable half is inside `GOV_LO_MS` is relaxed whether
+ * or not the frame is closing at 60. Both halves fall out of one predicate.
+ */
+export function governorSignals(
+  ticks: number,
+  shedCpuMs: number,
+): { overloaded: boolean; relaxed: boolean } {
+  // Above the floor there is enough sheddable work that halving it can pay
+  // for a frame; below it, shedding buys a fraction of a millisecond and
+  // costs the pose rate the whole horde is drawn at.
+  const worthShedding = shedCpuMs > GOV_LO_MS
+  return {
+    overloaded: shedCpuMs > GOV_HI_MS || (ticks >= 2 && worthShedding),
+    relaxed: !worthShedding,
+  }
+}
 
 export interface GovernorState {
   level: number

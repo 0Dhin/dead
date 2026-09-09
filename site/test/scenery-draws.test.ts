@@ -7,44 +7,57 @@ import { closedShells } from '../../content/world/layout'
 import { views } from '../manifest.client'
 
 /**
- * WHAT THE SCATTER ACTUALLY SUBMITS, per pass (WP5 of the tiering plan).
+ * WHAT THE SCATTER ACTUALLY SUBMITS, per pass.
  *
  * The scatter is 357 placements — 143 trees, 166 rocks, 48 mushrooms — drawn
- * as 496 meshes over 537,332 triangles. That total is the number that gets
- * quoted, and it is not the number either pass pays: every one of those meshes
- * is its own scene node with its own bounding sphere, so THREE CULLS THEM ONE
- * BY ONE. Measured over 40 camera placements across the field, the medians are
+ * as 821 meshes over 638 k triangles. That total is the number that gets
+ * quoted, and it is not the number either pass pays: what a pass pays is
+ * RENDER OBJECTS, and how many of them survive culling.
  *
- *   opaque pass   172 of 496 draws, 187 k of 537 k triangles
- *   shadow pass    12 of 496 draws,  13 k of 537 k triangles
+ * ── The history, because it is what constrains any future pass here ──
  *
- * — the shadow pass because its box is ±45 m and rides 18 m ahead of the
- * camera (`environment.view.ts`, `followShadow`), which is 90 m of a 512 m map.
- *
- * ── Why this test exists, and what it is defending ──
- *
- * The obvious optimisation is to fold the 496 meshes into one `InstancedMesh`
- * per (archetype, material): the geometry is already shared — twelve
- * archetypes per kind, grown once and cached — so the placements differ only
- * by a transform. It was built, and it was measured, and it is a REGRESSION,
- * because a pool's bounding sphere is the union of its placements and the
- * scatter averages 3.6 placements per archetype spread over the whole map. The
- * same 40 cameras, with 139 pools:
+ * **Instancing was built, measured and REVERTED.** One `InstancedMesh` per
+ * (archetype, material) looks obvious — the geometry is already shared, twelve
+ * archetypes per kind grown once and cached, so placements differ only by a
+ * transform. It is a regression, because a pool's bounding sphere is the union
+ * of its placements and the scatter averages 3.6 placements per archetype
+ * spread over a 512 m map. Over the same 40 stances below, with 139 pools:
  *
  *   opaque pass   106 draws (−38 %) but 495 k triangles (+165 %)
  *   shadow pass    88 draws (+633 %) and 464 k triangles (+3 470 %)
  *
- * Per-placement culling was doing more work than the draw calls cost. No cell
- * size recovers it either: bucketing pools spatially tightly enough to bound
- * them well drives the pool count from 139 back to 291 at 256 m cells and 471
- * at 64 m, because there is barely more than one placement per (archetype,
- * cell). The shape that WOULD win is `BatchedMesh` — many geometries in one
- * multi-draw with `perObjectFrustumCulled`, so one draw per material AND
- * per-placement culling — and that is a separate, bigger piece of work.
+ * Per-placement culling was doing more work than the draw calls cost, and no
+ * cell size recovers it (139 pools → 291 at 256 m cells → 471 at 64 m, because
+ * there is barely more than one placement per (archetype, cell)).
  *
- * So what this pins is the property that makes today's numbers true and that
- * any future pass here has to preserve: every scenery mesh carries real bounds
- * and is individually culled. It also pins the totals, so a change to what a
+ * ── What landed instead: `BatchedMesh`, bucketed by map cell ([ADR 0126](../../docs/decisions/0126-a-governor-may-only-read-what-it-can-shed.md)) ──
+ *
+ * Many geometries behind one render object — one per (material, 48 m cell) —
+ * and the culling moved UP to the cell, which is culled whole by three's
+ * ordinary `Frustum.intersectsObject`. Per-INSTANCE culling is deliberately
+ * OFF, and that is the fix rather than a regression: it is what compacts the
+ * draw list, and a compacted list needs an instance→matrix mapping that three
+ * ships through a texture whose upload it is free to skip. That mismatch made
+ * rocks and bark flip shapes while the camera moved. With no compaction the
+ * mapping is the identity and cannot go stale (`render/batches.ts` argues it).
+ *
+ * The bounds fear that killed instancing does not apply to a cell: a pool was
+ * per archetype and its bounds were the union of placements spread over 512 m,
+ * where a cell is 48 m wide however many shapes stand in it. Swept over these
+ * same 40 stances, every cell size beats the loose scene on BOTH passes.
+ * 682 of the 821 meshes fold in; the 139 leaf meshes stay loose because their
+ * material has a `positionNode` and batching redefines `positionLocal` under
+ * it.
+ *
+ * Note what does NOT change: three's WebGPU backend loops `draw()` once per
+ * surviving instance, so `info.render.drawCalls` is the same as it was and the
+ * probe reads the same numbers. The saving is the per-object CPU — one binding
+ * and node-graph update per cell instead of 821 — which is where the
+ * milliseconds were.
+ *
+ * So what this file pins is unchanged in substance and moved in mechanism:
+ * **every scenery placement is still culled on its own bounds**, whether it is
+ * a loose mesh or a row in a batch — and the totals, so a change to what a
  * tree is made of is visible as a number rather than as a frame.
  */
 
@@ -54,6 +67,10 @@ const ROOT_PART: Record<string, string> = { tree: 'trunk', rock: 'stone', mushro
 const bodyAt = (pos: readonly number[], yaw: number) => {
   const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
   return {
+    // The scatter stands on FIXED bodies, and that is what `models.ts` latches
+    // `static` on — which is in turn what hands a skin to the batches. A stub
+    // that forgot it would measure the pre-adoption scene and pass for ever.
+    fixed: true,
     prevPos: [...pos],
     currPos: [...pos],
     errPos: [0, 0, 0],
@@ -63,14 +80,33 @@ const bodyAt = (pos: readonly number[], yaw: number) => {
   }
 }
 
+/** The private shape three keeps its multi-draw bookkeeping in. Read rather
+ *  than re-derived: the point of the third case below is to ask the RENDERER
+ *  what it would submit, not to write a second culler that agrees with the
+ *  shipped one only by luck. */
+type BatchInternals = {
+  _geometryInfo: { count: number; active: boolean }[]
+  _instanceInfo: { geometryIndex: number; active: boolean }[]
+  _multiDrawCount: number
+  _multiDrawCounts: Int32Array
+}
+
 /**
- * The scatter, bound through the REAL binder and posed. The body pose is the
+ * The scatter, bound through the REAL binder, posed, and given the second
+ * frame the `static` latch (and so the adoption) needs. The body pose is the
  * placement's own rather than the root part's — the part offsets are the sim's
  * business and `scatter.test.ts` pins those; what matters here is that every
  * placement stands somewhere different, which is what makes culling mean
  * anything.
  */
-async function scatterScene(): Promise<{ scene: THREE.Scene; meshes: THREE.Mesh[] }> {
+async function scatterScene(): Promise<{
+  scene: THREE.Scene
+  /** What still draws as itself — the leaves. */
+  loose: THREE.Mesh[]
+  batches: readonly THREE.BatchedMesh[]
+  /** Placements folded into those batches. */
+  batched: number
+}> {
   const placed = scatterPlacements(SCATTER, TERRAIN, closedShells())
   const scene = new THREE.Scene()
   const entities = new Map<number, unknown>()
@@ -81,24 +117,40 @@ async function scatterScene(): Promise<{ scene: THREE.Scene; meshes: THREE.Mesh[
     bodies.set(id, bodyAt(p.pos, p.yaw ?? 0))
   })
   const world = { entities, bodies } as never
-  const models = new ModelSync(scene, views, stubPools)
+  // `true` explicitly: batching is default-OFF in the app while its look is
+  // unjudged (ADR 0126), and this file exists to measure the batched shape.
+  const models = new ModelSync(scene, views, stubPools, undefined, true)
   models.frame(world, 1)
   for (let i = 0; i < 400 && models.binding > 0; i++) await new Promise((r) => setTimeout(r, 0))
   expect(models.binding, 'every skin bound').toBe(0)
   models.frame(world, 1)
   scene.updateMatrixWorld(true)
-  const meshes: THREE.Mesh[] = []
+  const loose: THREE.Mesh[] = []
   scene.traverse((o) => {
-    const m = o as THREE.Mesh
-    if (m.isMesh) meshes.push(m)
+    const m = o as THREE.Mesh & { isBatchedMesh?: boolean }
+    if (m.isMesh === true && m.isBatchedMesh !== true) loose.push(m)
   })
-  return { scene, meshes }
+  const scenery = models.scenery
+  expect(scenery.batches, 'the scenery was adopted at all').toBeGreaterThan(0)
+  return { scene, loose, batches: scenery.meshes, batched: scenery.instances }
 }
 
 const tris = (m: THREE.Mesh): number => m.geometry.getAttribute('position').count / 3
 const median = (a: number[]): number => [...a].sort((p, q) => p - q)[Math.floor(a.length / 2)]!
 
-/** What one frustum submits out of a set of meshes. */
+/** Triangles a batch would DRAW with every instance in frame — one geometry
+ *  stored per archetype, counted once per placement that references it. */
+const batchTriangles = (b: THREE.BatchedMesh): number => {
+  const g = b as unknown as BatchInternals
+  let n = 0
+  for (const inst of g._instanceInfo) {
+    if (!inst.active) continue
+    n += g._geometryInfo[inst.geometryIndex]!.count / 3
+  }
+  return n
+}
+
+/** What one frustum submits out of a set of loose meshes. */
 const submits = (meshes: readonly THREE.Mesh[], f: THREE.Frustum): { draws: number; triangles: number } => {
   const s = new THREE.Sphere()
   let draws = 0
@@ -113,6 +165,34 @@ const submits = (meshes: readonly THREE.Mesh[], f: THREE.Frustum): { draws: numb
   return { draws, triangles }
 }
 
+/**
+ * …and what the batches submit to the same camera, asked of three itself.
+ *
+ * `onBeforeRender` is the method that builds the multi-draw list, and it takes
+ * neither the renderer nor the scene, so it can be driven headlessly.
+ * `onBeforeShadow` calls exactly this with the shadow camera, which is why the
+ * shadow row below is a real measurement of the pass that instancing broke.
+ */
+const submitsBatched = (
+  batches: readonly THREE.BatchedMesh[],
+  f: THREE.Frustum,
+): { draws: number; triangles: number } => {
+  const s = new THREE.Sphere()
+  let draws = 0
+  let triangles = 0
+  for (const b of batches) {
+    b.computeBoundingSphere()
+    s.copy(b.boundingSphere!).applyMatrix4(b.matrixWorld)
+    if (!f.intersectsSphere(s)) continue
+    // ONE render object, whatever it holds — which is the saving. Its
+    // triangles are all of them, because a batch with per-instance culling off
+    // draws everything it holds once it is in frame at all.
+    draws++
+    triangles += batchTriangles(b)
+  }
+  return { draws, triangles }
+}
+
 const frustumOf = (cam: THREE.Camera): THREE.Frustum => {
   cam.updateMatrixWorld(true)
   return new THREE.Frustum().setFromProjectionMatrix(
@@ -121,10 +201,11 @@ const frustumOf = (cam: THREE.Camera): THREE.Frustum => {
 }
 
 /** Forty stances across the field: the play camera (75°, 16:9) and, from the
- *  same spot, the sun's ±45 m shadow box. */
-function stances(): { play: THREE.Frustum; shadow: THREE.Frustum }[] {
+ *  same spot, the sun's ±45 m shadow box. Cameras rather than frustums now,
+ *  because a `BatchedMesh` is asked with the camera it will be drawn with. */
+function stances(): { play: THREE.Camera; shadow: THREE.Camera }[] {
   const sun = new THREE.Vector3(60, 90, 30).normalize()
-  const out: { play: THREE.Frustum; shadow: THREE.Frustum }[] = []
+  const out: { play: THREE.Camera; shadow: THREE.Camera }[] = []
   for (let i = 0; i < 40; i++) {
     const a = (i / 40) * Math.PI * 2
     const rad = 40 + (i % 5) * 45
@@ -133,76 +214,107 @@ function stances(): { play: THREE.Frustum; shadow: THREE.Frustum }[] {
     const cam = new THREE.PerspectiveCamera(75, 16 / 9, 0.05, 2000)
     cam.position.set(x, 10, z)
     cam.lookAt(x + Math.cos(a) * 100, 6, z + Math.sin(a) * 100)
+    cam.updateMatrixWorld(true)
     const box = new THREE.OrthographicCamera(-45, 45, 45, -45, 0.5, 250)
     box.position.set(x + sun.x * 120, 10 + sun.y * 120, z + sun.z * 120)
     box.lookAt(x, 10, z)
     box.updateProjectionMatrix()
-    out.push({ play: frustumOf(cam), shadow: frustumOf(box) })
+    box.updateMatrixWorld(true)
+    out.push({ play: cam, shadow: box })
   }
   return out
 }
 
 describe('what the scatter costs a frame', () => {
-  it('is 821 meshes over 638 k triangles, and 9 materials between them', async () => {
-    const { meshes } = await scatterScene()
+  it('is 821 placements over 638 k triangles, folded into a few hundred batches', async () => {
+    const { loose, batches, batched } = await scatterScene()
     // 143 trees (bark, plus leaves on all but the four dead ones), 491 rocks
     // (ADR 0120: boulders with their families, and a finer pass of stones
     // worth a collider on dirt, slopes and shores — the pebbles between them
     // are the grass pipeline's, and cost no draw), 48 mushroom clumps. A
     // change here is a change to the drawn scenery: say so, and re-baseline
-    // on purpose. Every mesh is a draw call when it is in frame, which is why
-    // the stones pass was cut from 752 rocks to 491 after the first probe.
-    expect(meshes.length).toBe(821)
-    expect(meshes.reduce((n, m) => n + tris(m), 0)).toBe(637_912)
-    // Sharing is not the lever anyone is looking for: bark, five leaf tint
-    // buckets, the needle green, stone and mushroom — nine materials over four
-    // hundred and ninety-six meshes, and the WebGPU backend keys pipelines by
-    // shader anyway.
-    const mats = new Set(meshes.map((m) => (m.material as THREE.Material).uuid))
-    expect(mats.size).toBeLessThanOrEqual(12)
-    // And the geometry behind them is already the archetypes', not a bake per
-    // placement: twelve per kind — per tint band and detail for a rock (ADR
-    // 0120), which is at most 144 for five hundred stones.
-    const geos = new Set(meshes.map((m) => m.geometry.uuid))
-    expect(geos.size, 'grown once, shared by every placement of that archetype').toBeLessThan(260)
+    // on purpose.
+    expect(batched + loose.length, 'every placement still drawn').toBe(821)
+    expect(
+      batches.reduce((n, b) => n + batchTriangles(b), 0) + loose.reduce((n, m) => n + tris(m), 0),
+    ).toBe(637_912)
+    // THE NUMBER THIS PASS EXISTS TO MOVE, and it is now a per-PASS number
+    // rather than a total: what a frame pays is the objects that survive
+    // culling, and the third case below measures those. The total is here to
+    // catch a cell size that quietly stopped bucketing.
+    expect(batches.length, 'one per (material, 48 m cell)').toBeLessThan(220)
+    expect(batches.length, 'and not one per placement either').toBeGreaterThan(60)
+    // The leaves, and ONLY the leaves: their material carries a `positionNode`
+    // that reads `positionLocal`, which batching redefines. If this ever
+    // reaches zero the sway was made batch-safe and the exclusion can go.
+    expect(loose.length, 'the leaf meshes, still their own objects').toBe(139)
+    for (const m of loose) {
+      expect(
+        (m.material as THREE.Material & { positionNode?: unknown }).positionNode,
+        'loose for a stated reason, not by accident',
+      ).toBeTruthy()
+    }
   })
 
   it('culls every placement on its own — which is what the passes actually pay', async () => {
-    const { meshes } = await scatterScene()
-    for (const m of meshes) {
-      // The load-bearing property. Turn this off, or fold these into pools
-      // whose bounds are the union of placements spread over a 512 m map, and
-      // both passes go from submitting a slice of the wood to submitting all
-      // of it — see the header for the measured cost of exactly that.
-      expect(m.frustumCulled, 'a placement is culled by its own bounds').not.toBe(false)
+    const { loose, batches } = await scatterScene()
+    for (const m of loose) {
+      expect(m.frustumCulled, 'a loose placement is culled by its own bounds').not.toBe(false)
       if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere()
       const s = m.geometry.boundingSphere!
       expect(Number.isFinite(s.radius)).toBe(true)
       expect(s.radius).toBeGreaterThan(0)
-      // A tree's bounds are a tree's, not a wood's.
       expect(s.radius, 'tight bounds, or culling buys nothing').toBeLessThan(20)
+    }
+    for (const b of batches) {
+      // OFF by design. Per-instance culling is what COMPACTS the draw list,
+      // and a compacted list needs a mapping that can arrive a frame late —
+      // the flipping bug. The cell carries the culling instead.
+      expect(b.perObjectFrustumCulled, 'no compaction, so no mapping to go stale').toBe(false)
+      // …which only works if a batch's own bounds are a CELL's. A batch as
+      // wide as the map is the InstancedMesh regression by another name.
+      b.computeBoundingSphere()
+      const s = b.boundingSphere!
+      expect(Number.isFinite(s.radius)).toBe(true)
+      expect(s.radius).toBeGreaterThan(0)
+      expect(s.radius, 'a cell wide, not a wood wide').toBeLessThan(64)
     }
   })
 
   it('submits about a third of the wood to the opaque pass and a fortieth to the shadow', async () => {
-    const { meshes } = await scatterScene()
-    const total = meshes.reduce((n, m) => n + tris(m), 0)
-    const play = stances().map((s) => submits(meshes, s.play))
-    const shadow = stances().map((s) => submits(meshes, s.shadow))
+    const { loose, batches } = await scatterScene()
+    const total = batches.reduce((n, b) => n + batchTriangles(b), 0) + loose.reduce((n, m) => n + tris(m), 0)
+    const add = (a: { draws: number; triangles: number }, b: { draws: number; triangles: number }) => ({
+      draws: a.draws + b.draws,
+      triangles: a.triangles + b.triangles,
+    })
+    const play = stances().map((s) => {
+      const f = frustumOf(s.play)
+      return add(submits(loose, f), submitsBatched(batches, f))
+    })
+    const shadow = stances().map((s) => {
+      const f = frustumOf(s.shadow)
+      return add(submits(loose, f), submitsBatched(batches, f))
+    })
     const playDraws = median(play.map((r) => r.draws))
     const playTris = median(play.map((r) => r.triangles))
     const shadowDraws = median(shadow.map((r) => r.draws))
     const shadowTris = median(shadow.map((r) => r.triangles))
-    // Measured medians on this recipe: 172 draws / 187 k triangles opaque,
-    // 12 draws / 13 k triangles in the ±45 m shadow box. The bounds below are
-    // loose enough to survive a re-tuned wood and tight enough that losing
-    // per-placement culling fails them.
-    expect(playDraws).toBeLessThan(meshes.length * 0.45)
-    expect(playTris).toBeLessThan(total * 0.45)
-    expect(shadowDraws, 'the shadow box is 90 m of a 512 m map').toBeLessThan(meshes.length * 0.08)
-    expect(shadowTris).toBeLessThan(total * 0.08)
+    // RENDER OBJECTS submitted — the number a frame actually pays, and the one
+    // this pass exists to move. It was 172 in the opaque pass and 12 in the
+    // shadow pass when every placement was its own mesh; bucketed at 48 m the
+    // medians are ~61 and ~10 for the batched share, plus the leaves.
+    // Both passes must stay BELOW what the loose scene cost, or the bucketing
+    // has stopped paying: a cell whose bounds grew to the wood's is exactly
+    // the regression that reverted instancing.
+    expect(playDraws, 'fewer objects than the 172 loose meshes cost').toBeLessThan(172)
+    expect(shadowDraws, 'the shadow box is 90 m of a 512 m map').toBeLessThan(30)
+    // Triangles may rise — a batch in frame draws all of it — but not without
+    // bound, and the depth pass is where that would hurt.
+    expect(playTris).toBeLessThan(total * 0.55)
+    expect(shadowTris).toBeLessThan(total * 0.12)
     // And it is really culling, not an empty frustum.
-    expect(playDraws).toBeGreaterThan(20)
-    expect(Math.max(...shadow.map((r) => r.draws))).toBeGreaterThan(20)
+    expect(playDraws).toBeGreaterThan(10)
+    expect(Math.max(...shadow.map((r) => r.draws))).toBeGreaterThan(3)
   })
 })

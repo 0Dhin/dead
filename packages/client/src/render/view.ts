@@ -6,6 +6,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 // — the cycle erases at compile time.
 import type { EnvFrame, SettingSpec } from '../api'
 import { makeSky, type ResolvedSky, type Sky, type SkyPalette } from './sky'
+import type { WarmView } from './warm'
 import {
   classify,
   describeDevice,
@@ -247,6 +248,15 @@ export interface Environment {
    * is content and the framework should not learn what fog is (ADR 0016).
    */
   settings?: SettingSpec[]
+  /**
+   * SECOND VIEWS of the scene this world renders, for the warm to compile
+   * beside the scene pass (`render/warm.ts`, ADR 0126's addendum). A pipeline
+   * is keyed on the target it draws into, so a pass that draws the same scene
+   * somewhere else compiles its own set — and the water's planar reflector did
+   * that on the frame the water first appeared. Asked each time the warm runs,
+   * because a tier change can add or remove one.
+   */
+  warmViews?(): readonly WarmView[]
 }
 
 /** How far out the sun light sits along `sunDir` — inside the shadow

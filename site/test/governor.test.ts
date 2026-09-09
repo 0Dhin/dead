@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   GOV_COOL_PENALTY,
   GOV_DOWN_FRAMES,
+  GOV_HI_MS,
+  GOV_LO_MS,
   GOV_MAX_LEVEL,
   GOV_UP_FRAMES,
   PrimPools,
   RigRenderer,
+  governorSignals,
   governorStep,
   mkGovernor,
 } from '@schizo/client'
@@ -157,5 +160,85 @@ describe('the rig under shed', () => {
     // And at level 0 the same body is full-rate — the golden path's shape.
     const c = await setup()
     expect(posedCount(c.rig, c.world, c.shed, 10), 'no shed, no stride at band 0').toBeGreaterThanOrEqual(9)
+  })
+})
+
+/**
+ * WHAT THE GOVERNOR IS ALLOWED TO READ (ADR 0126).
+ *
+ * Its two signals used to take `ticks >= 2` — the sim catching up — as
+ * overload on its own, and its absence as the precondition for relaxing. At a
+ * 60 Hz sim that predicate is very nearly "the frame rate is under 60", and a
+ * frame can be over 16.7 ms for reasons this governor owns no lever for: the
+ * render submit is the biggest row in the frame here (8–10 ms at LOW against
+ * 3–7 for the sim). So a machine held under 60 by its renderer sheds pose
+ * quality it did not need to lose, and — because the shed re-enables the far
+ * band's glide — spends more than the shed saves.
+ *
+ * Measured live at `?mode=sandbox&horde=100` on a discrete desktop: level 2
+ * for 287 consecutive frames while sim + rig + avatars ran at 5.8 ms of a
+ * 15 ms allowance, with 4 % of frames stepping twice.
+ */
+describe('the governor reads only the work it can shed', () => {
+  const CALM = GOV_LO_MS - 1 // 5.8 ms was the measurement; anything under the floor
+  const BUSY = GOV_HI_MS + 1
+
+  it('a machine slow for reasons it cannot fix is RELAXED, catch-up steps and all', () => {
+    const s = governorSignals(2, CALM)
+    expect(s.overloaded, 'nothing worth shedding').toBe(false)
+    expect(s.relaxed, 'and so: release').toBe(true)
+  })
+
+  it('never sheds on that machine, and lets go of a level it already took', () => {
+    const g = mkGovernor()
+    // The live cadence: one frame in twenty-five steps twice, for ever.
+    for (let i = 0; i < 5000; i++) {
+      const sig = governorSignals(i % 25 === 0 ? 2 : 1, CALM)
+      governorStep(g, sig.overloaded, sig.relaxed)
+    }
+    expect(g.level, 'a 39 %-of-budget machine is not degraded').toBe(0)
+
+    // …and starting from a level it took during a real press, it comes back.
+    const h = mkGovernor()
+    for (let i = 0; i < GOV_UP_FRAMES * 2 + 2; i++) governorStep(h, true, false)
+    expect(h.level).toBe(GOV_MAX_LEVEL)
+    for (let i = 0; i < GOV_DOWN_FRAMES * GOV_MAX_LEVEL + 100; i++) {
+      const sig = governorSignals(i % 25 === 0 ? 2 : 1, CALM)
+      governorStep(h, sig.overloaded, sig.relaxed)
+    }
+    expect(h.level, 'the release is reachable once the load is gone').toBe(0)
+  })
+
+  it('still sheds when the sheddable half is what is overrunning', () => {
+    // Over the hard ceiling: overloaded whatever the tick count.
+    expect(governorSignals(1, BUSY).overloaded).toBe(true)
+    expect(governorSignals(1, BUSY).relaxed).toBe(false)
+    // …and in the hysteresis band, a catch-up step is evidence again, because
+    // now there IS something worth shedding.
+    const mid = (GOV_LO_MS + GOV_HI_MS) / 2
+    expect(governorSignals(2, mid).overloaded, 'behind, with work to shed').toBe(true)
+    expect(governorSignals(1, mid).overloaded, 'keeping up: hold, do not shed').toBe(false)
+    expect(governorSignals(1, mid).relaxed, 'and do not release either').toBe(false)
+
+    const g = mkGovernor()
+    for (let i = 0; i < GOV_UP_FRAMES + 1; i++) {
+      const sig = governorSignals(2, mid)
+      governorStep(g, sig.overloaded, sig.relaxed)
+    }
+    expect(g.level, 'a real press still degrades on purpose').toBeGreaterThan(0)
+  })
+
+  it('the cool penalty still bites a genuinely hitchy machine', () => {
+    // The property GOV_COOL_PENALTY exists for, restated against the signals:
+    // a machine whose sheddable work is real and jittery holds its level.
+    const g = mkGovernor()
+    for (let i = 0; i < GOV_UP_FRAMES + 1; i++) governorStep(g, true, false)
+    const level = g.level
+    for (let i = 0; i < GOV_DOWN_FRAMES * 4; i++) {
+      const busy = i % (GOV_COOL_PENALTY - 5) === 0
+      const sig = governorSignals(busy ? 2 : 1, busy ? BUSY : GOV_LO_MS + 1)
+      governorStep(g, sig.overloaded, sig.relaxed)
+    }
+    expect(g.level, 'never relaxed, so never released').toBe(level)
   })
 })

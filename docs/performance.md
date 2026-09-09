@@ -382,6 +382,45 @@ the presets buy passes over the same scene rather than more scene.
 
 ### The frame's CPU, measured
 
+**Re-taken 2026-09-09 at LOW** — the tier a low-fps report was made at, on the
+same desktop (`desktop/3 — nvidia/ampere`), frame cap off, standing at spawn,
+by wrapping `world.step`, `rig.frame`, `avatars.frame`, `view.render` and
+three's own `_bindings.updateForRender` / `_nodes.updateForRender` /
+`backend.draw` in the page. **The GPU never passes 4 ms of a 26 ms frame**,
+which is the whole answer to "the preset does not help": every lever a preset
+owns buys GPU time.
+
+| world | frame | sim | rig | avatars | render submit | GPU | draws |
+|---|---|---|---|---|---|---|---|
+| `horde=0` | 9.9 ms (96 fps) | 0.6 | 0.2 | — | **8.0** | 2.3 | 288 |
+| `horde=100` | 17–20 ms (45–56) | 3.3–6.6 | 1.4–2.2 | 0.8–1.5 | **9.7–10.7** | 2.4–4.0 | 314 |
+| `horde=400` | 26 ms (39) | 7.5 | 4.8 | prims | **9.6** | 3.9 | 288 |
+
+Two things that table says and the HIGH one below could not. **The world with
+no zombies in it already costs 9.9 ms, 8 of them in the submit** — most of a
+frame, before a single body exists. And the sim's share of a frame grows with
+the horde (6% at 0, 17–33% at 100, 29% at 400), which is what makes the worker
+question worth more the bigger the world gets.
+
+Where those milliseconds went, and what [ADR 0126](decisions/0126-a-governor-may-only-read-what-it-can-shed.md)
+did about them, is in that ADR: the scenery was 821 render objects (3.1–4.2 ms
+of submit), the load governor was reading a catch-up step — very nearly "the
+frame rate is under 60" — as a reason to shed pose quality it did not need to
+lose, and the shed then switched the far band's glide on, which cost 2.79 ms a
+frame at `horde=400` against `pose`'s 2.03.
+
+The sim at `horde=400`, stepped directly for 240 ticks (4.31 ms/tick):
+Rapier ~1.9, the brains ~1.8, and **every physics query together 0.55 ms —
+12.8% of the tick** (ground rays 12.8/tick at 0.105 ms, wall and sight rays
+20.1 at 0.133, `nearby` 130.6 at 0.312). The 2026-08-12 crush profile in
+`horde.md` had rays at 30.5% and `nearby` at 39.9%; five phases of work later
+the tick is solver-and-script bound and the query well is dry. `nearby` is the
+one term left that grows with DENSITY rather than count, and `horde.md`'s
+technique catalogue already rates its replacement (a shared per-tick uniform
+grid) as FITS.
+
+#### The earlier HIGH reading, kept
+
 Desktop (nvidia/ampere), 60 Hz display, HIGH, `?mode=sandbox&horde=100`, a
 mob at ~10 m with 14 hero avatars bound. The frame is **CPU-bound at
 16–18 ms** with the GPU at 4.2 ms, and it splits like this (in-page, each
@@ -412,9 +451,18 @@ and the pools already skip still bodies. What it points at, in order of size:
 
 1. **The sim off the main thread.** Its 3–5 ms is the one block that could run
    in parallel with the submit; today they are serial in one `rAF`.
-2. **Fewer render objects.** The scenery as a `BatchedMesh` per material with
-   `perObjectFrustumCulled` keeps the culling that instancing lost (§4 above)
-   and removes ~1.3 ms of bindings and node updates at spawn.
+2. **Fewer render objects.** ~~The scenery as a `BatchedMesh` per material~~ —
+   **LANDED 2026-09-09** as one batch per (material × 48 m map cell)
+   ([ADR 0126](decisions/0126-a-governor-may-only-read-what-it-can-shed.md)):
+   821 render objects → 317, opaque-pass median 172 → 108. Per-material was
+   built first and had to be redesigned — per-instance culling compacts the
+   draw list, and the mapping a compacted list needs can reach the GPU a frame
+   late. Note the 1.3 ms below was already stale when written: re-measured at
+   LOW after 491 rocks landed, the scenery is worth **3.1–4.2 ms**.
+   Note the 1.3 ms below was already stale when it was written: re-measured at
+   LOW after [ADR 0120](decisions/0120-a-rock-is-stood-on-where-it-is-seen.md)
+   put 491 rocks on the map, hiding the scenery is worth **3.1–4.2 ms**, not
+   1.3. `perObjectFrustumCulled` keeps the culling that instancing lost.
 3. **Solver iterations.** Measured in place on the same mob: 16 → 5.4 ms per
    tick, 8 → 4.0–4.5, 4 → 3.6. A feel decision, so it is `?solver=` today and
    not a default.

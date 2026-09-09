@@ -349,9 +349,22 @@ if (net === 'match') {
   if (q.has(HORDE_PARAM)) console.warn('[schizo] ?horde is solo-only — the hub seeds a match. Ignored.')
 } else if (Number.isFinite(hordeParam) && hordeParam >= 0) {
   horde = Math.min(2000, Math.round(hordeParam)) // a typo shouldn't hang the tab
-  const rung = HORDE_SIZES.indexOf(horde as (typeof HORDE_SIZES)[number])
-  if (rung >= 0) writeSetting(HORDE_KEY, String(rung))
-  console.log(`[schizo] horde: ${horde}`)
+  // NOT WRITTEN THROUGH, and that is a fix rather than an omission.
+  //
+  // It used to persist any value that landed on a rung, so a link and the
+  // Settings → Gameplay row could not disagree. That row is GONE (ADR 0119),
+  // which turned a two-way agreement into a one-way trapdoor: `?horde=0` is
+  // blessed by `content/modes/kit.ts` as "how you look at the landscape", and
+  // one such visit made every later bare URL an empty world — in survival too,
+  // where the number is the Director's ceiling — with nothing in the game able
+  // to change it back. It cost this project two separate "where are the
+  // zombies?" reports, the second of them from a measurement sweep.
+  //
+  // So a `?horde=` is a SWEEP now, exactly as `?solver=` is and for the same
+  // reason: it belongs to the tab that asked for it. The key is still READ
+  // below, so the day the count returns to the title's Play list (PLAN §2.5)
+  // its row persists as it always would have.
+  console.log(`[schizo] horde: ${horde} (this tab only)`)
 } else {
   if (q.has(HORDE_PARAM)) console.warn(`[schizo] unknown ?horde=${q.get(HORDE_PARAM)} — playing what was remembered.`)
   // The fallback is the device's (ADR 0116): a phone that never touched the
@@ -363,6 +376,14 @@ if (net === 'match') {
   const hordeDefault = isHandheld() ? HANDHELD_HORDE : HORDE_DEFAULT
   horde = hordeOf(readSettingIndex(HORDE_KEY, HORDE_SIZES.length, hordeIndexOf(hordeDefault)))
   if (horde !== HORDE_DEFAULT) console.log(`[schizo] horde: ${horde} (remembered)`)
+  // AN EMPTY WORLD HAS TO SAY SO. Zero is a legal remembered value and there
+  // is no row that can show it, so a profile carrying one from before the
+  // write-through was removed would go on booting a world with nobody in it
+  // and nothing to explain why. This is the line that answers "where are the
+  // zombies?" without a debugger.
+  if (horde === 0) {
+    console.warn('[schizo] horde: 0 — this world seeds NOBODY, from a remembered setting. Add ?horde=100 once to clear it.')
+  }
 }
 // The ground alone under a title; the whole world otherwise (ADR 0119).
 const worldBootstrap: typeof bootstrap = title ? (s) => bootstrapGround(s) : (s) => bootstrap(s, { mode, horde })
