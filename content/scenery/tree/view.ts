@@ -353,10 +353,44 @@ function leafMaterial(kind: Kind, tint: number): THREE.Material {
   return m
 }
 
+/** `location` does not exist headless — the model blueprint runs with no
+ *  browser at all (CLAUDE.md), and a flag nobody can type is simply off. */
+const SEARCH = (): string => (typeof location === 'undefined' ? '' : location.search)
+
+/** The URL name for {@link treesDrawn}. */
+export const TREES_PARAM = 'trees'
+
+/**
+ * `?trees=off` — GROW no tree. A bisect switch: is the scenery what is
+ * costing the frame?
+ *
+ * RENDER ONLY, and that is the point. A tree is a SIM entity placed by
+ * `content/world/scatter.ts`, which has no `.view.ts` suffix because it is in
+ * the determinism domain — gating the spawn there would move the CONTENT
+ * stamp, desync multiplayer, and delete the trunk colliders too, so the A/B
+ * would be measuring three changes at once. Returning an empty scene changes
+ * exactly one: the tree still stands, still blocks, still stops a bullet. It
+ * is simply not drawn, and not folded into a scenery batch.
+ *
+ * Never written to the profile — see `waterDrawn` in
+ * `content/world/water.view.ts` for why a bisect flag must not persist.
+ */
+export const treesDrawn = (search: string = SEARCH()): boolean =>
+  new URLSearchParams(search).get(TREES_PARAM) !== 'off'
+
+let announced = false
+
 export default {
   model: {
     hideParts: 'all',
     make: (params) => {
+      if (!treesDrawn()) {
+        if (!announced) {
+          announced = true
+          console.log(`[schizo] trees: NOT DRAWN (?${TREES_PARAM}=off) — render only; they still collide`)
+        }
+        return { scene: new THREE.Group() }
+      }
       const kind = treeKind(params)
       const size = treeSize(params)
       const seed = typeof params.seed === 'number' ? params.seed : 1

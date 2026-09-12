@@ -189,6 +189,39 @@ in the same place:
 Off unless the flag is in the URL, and it reports rather than throws if a three
 upgrade renames the private it reads.
 
+### The instrument for "is it that thing?": the bisect flags
+
+Naming a cost is one way in; REMOVING it is the other, and it needs no
+instrument to read. Two things the frame draws can be turned off from the URL:
+
+| flag | what stops | what does NOT stop |
+|---|---|---|
+| `?trees=off` | every tree is drawn as an empty scene, so nothing is folded into a scenery batch | the trees still EXIST — placed, collidable, shot at, in the sim |
+| `?water=off` | the surfaces, and with them the planar reflection pass, the spray, the fish and the leaves | the sim's liquid volumes — a body still floats, swims and drowns in water nobody can see |
+
+Both are **render only**, and that is what makes them worth trusting: each
+changes exactly one thing, so a frame time that does not move has told you
+something. `content/world/scatter.ts` has no `.view.ts` suffix because it is
+in the determinism domain — gating a tree's SPAWN there would move the CONTENT
+stamp, desync multiplayer and delete the trunk colliders as well, and an A/B
+that changed three things at once would not be an A/B.
+
+Two rules they follow, both the opposite of the settings flags above:
+
+- **Only the word `off` turns a thing off.** `?water=0`, `?water=false` and a
+  bare `?water` all still draw. An experiment that silently ran A twice is
+  worse than one that refuses.
+- **Nothing is written to the profile.** `?gfx`, `?res`, `?grass` and `?mood`
+  write through on purpose, so a sweep's override survives the reloads a sweep
+  does. A bisect flag must not: it answers one question in one session, and a
+  persisted answer is a tab that keeps running the experiment for every session
+  after, with the pool invisible and nobody remembering why.
+
+`?water=off` is deliberately NOT a `Quality` rung. `Quality.water` scales the
+surface's shading and never its existence, because "a pool that vanished with a
+preset would be a pool a player could not see they were about to walk into" —
+a preset is a thing a player picks, and this is a thing a developer types.
+
 One solo-only knob rides the URL for feel-testing the sim's biggest CPU cost:
 `?solver=8` sets the Rapier solver iterations for that tab's world (engine
 default 16, Rapier's own 4). It is not remembered and a match ignores it.

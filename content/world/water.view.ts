@@ -464,6 +464,35 @@ const skyAt = (u: SkyUniforms, d: Node<'vec3'>) => {
 
 type SurfaceKind = 'cheap' | 'full' | 'planar'
 
+/** `location` does not exist headless — the model blueprint runs with no
+ *  browser at all (CLAUDE.md), and a flag nobody can type is simply off. */
+const SEARCH = (): string => (typeof location === 'undefined' ? '' : location.search)
+
+/** The URL name for {@link waterDrawn}. */
+export const WATER_PARAM = 'water'
+
+/**
+ * `?water=off` — DRAW no water. A bisect switch, not a quality rung.
+ *
+ * `Quality.water` deliberately cannot do this: its header says the surfaces
+ * are drawn at every tier, because "a pool that vanished with a preset would
+ * be a pool a player could not see they were about to walk into". That rule is
+ * right and this does not weaken it — a preset is a thing a PLAYER picks, and
+ * this is a thing a developer types to answer one question: is the water what
+ * is costing the frame? So it is a URL flag, it is loud in the console, and —
+ * unlike `?gfx`/`?res`/`?grass`/`?mood`, which write through on purpose so a
+ * sweep's override sticks — **it is never written to the profile.** A
+ * persisted "water off" is a trap: the tab that answered the question would
+ * keep answering it for every session after, and the pool stays invisible
+ * long after anyone remembers why.
+ *
+ * RENDER ONLY. The sim's liquid volumes are untouched (ADR 0105), so a body
+ * still floats, still swims and still drowns in water nobody can see. That is
+ * deliberate: it keeps the A/B honest by changing exactly one thing.
+ */
+export const waterDrawn = (search: string = SEARCH()): boolean =>
+  new URLSearchParams(search).get(WATER_PARAM) !== 'off'
+
 export function makeWater(
   view: View,
   terrain: TerrainView,
@@ -476,6 +505,8 @@ export function makeWater(
   sun: THREE.DirectionalLight | null = null,
 ): Water {
   const look = terrain.look
+  const SHOWN = waterDrawn()
+  if (!SHOWN) console.log(`[schizo] water: NOT DRAWN (?${WATER_PARAM}=off) — render only; bodies still swim and drown`)
   const heightAt = makeHeightSampler(terrain)
   /** How much of the two FIELD-driven terms (the wave normal, the wakes) the
    *  cheap surface takes: 1 at LOW, 0 at OFF where neither compute runs. The
@@ -831,6 +862,10 @@ export function makeWater(
       m.geometry.dispose()
     }
     sheets.clear()
+    // `?water=off`: no sheets. The planar reflection goes with them — the
+    // reflector node only renders for a material that is drawn, so removing
+    // the one thing that samples it removes the pass, not just its result.
+    if (!SHOWN) return
     const recipe = terrain.recipe
     if (!recipe) return
     for (const s of poolsOf(recipe)) {
@@ -1184,6 +1219,10 @@ export function makeWater(
       uShadowMat.value.copy(m)
     },
     update(v, world, dt) {
+      // `?water=off`: the spray, fish and leaf meshes are built `visible =
+      // false` and it is this update that turns them on, so returning here is
+      // the whole of it — nothing water owns is drawn or stepped.
+      if (!SHOWN) return
       if (terrain.recipe !== boundRecipe) {
         boundRecipe = terrain.recipe
         rebuild()
