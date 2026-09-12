@@ -47,8 +47,28 @@ snapshot. A batch is sized from the geometry that opens it now: **boot heap
 placements and every draw number unchanged. Render domain: no stamp, no
 golden.
 
-**It did not fix the report it was found under, and that report is still
-open.** "A giant lag spike, constantly, while turning and moving; standing
+**The report it was found under is now ANSWERED: it is the water's planar
+reflection.** Bisected on the reporting machine with the flags below —
+`?water=off` removed the hitch, and `?reflect=off` removed it too, which
+localises it past "water" to the PASS and clears the surface shading. That
+pass is the scene rendered a second time from a virtual camera under the
+plane: the ground and every grown tree (`REFLECT_LAYER`), its own render list,
+its own draws, into a quarter-buffer half-float target — and it is worn only on
+the top tier, where `Quality.waterReflect` asks for the planar graph. It runs
+on the frames a water sheet is in the frustum, which is why turning toward a
+pool starts it and standing still never does.
+
+**What is still open is the SHAPE, not the cause.** An extra pass should read
+as steady cost; this reads as a periodic stall. Two candidates were opened and
+closed in three's `ReflectorNode` — the target Map is strong rather than weak
+but `view.camera` is built once, so there is one entry and no leak; and
+`_updateResolution` calls `setSize` every frame but `RenderTarget.setSize`
+early-outs on unchanged dimensions, so it only bites when the drawing buffer
+moves (the resolution governor's step, PLAN 2.10). Neither is it. The pipeline
+reading is ruled out by the hitch log itself: one event of eleven moved
+`pipelines`, ten moved nothing.
+
+**The history, kept because it cost four wrong answers.** "A giant lag spike, constantly, while turning and moving; standing
 still is fine" was diagnosed as garbage collection on a 2 GB heap — eleven of
 twelve hitch events moved no counter and neither governor was engaged. The
 fix halved the heap (2150 → 1024 MB) and **the hitches were unchanged**, which
@@ -56,9 +76,12 @@ retires the GC reading: heap size is not the cause. A DevTools trace of a
 stalled frame puts 52.5 % of its self-time in `copyExternalImageToTexture`
 reached from `Bindings._update → Textures.updateTexture` in the transparent
 pass — an existing texture uploaded AGAIN, which moves no counter three keeps.
-`?texlog` (below) exists to name it and has not yet been run on the reporting
-machine. Four candidate causes have been formed and discarded; two of them
-shipped as changes that did not help. Do not ship a fifth without the log.
+`?texlog` (below) was built to name it and has still never been run on the
+reporting machine — the answer came from REMOVING things instead, which is the
+cheaper instrument and the one that worked. Four causes were guessed and
+discarded before that; two shipped as changes that did not help. The lesson is
+the flags, not the log: a bisect needs no instrument to read, and `?water=off`
+answered in one run what four traces had not.
 
 ## The water is a biome's, not a shader's
 

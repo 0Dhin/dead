@@ -725,6 +725,17 @@ left, and the top item is now the HIGH report on its own.
       not (headless: flat at idle over ~100 ticks, +24 MB in 12 s while
       spinning); with the baseline down this is survivable, but nobody has run
       the allocation sampler under a horde to name the sites.
+- [ ] **The water's planar reflection stalls the frame, and the SHAPE is
+      unexplained.** Confirmed 2026-09-12 by bisect on the reporting machine:
+      `?reflect=off` removes the hitch, `?water=off` removes it too, the
+      surface shading is clear. The pass is a second scene render (ground +
+      every grown tree) worn only where `Quality.waterReflect` asks. An extra
+      pass should read as steady cost; this reads as a periodic stall, and
+      that gap is the open work. Ruled out already: the ReflectorNode target
+      Map (one camera, no leak), `setSize` (early-outs unchanged), and
+      pipeline compilation (one hitch event of eleven moved `pipelines`).
+      Until it is understood, `?reflect=off` is the workaround and the top
+      tier is shipping a feature that stalls.
 - [ ] **The resolution governor's step cost.** A step reallocates the AO, the
       bloom mips and the DoF targets on its own frame; the log carries
       `dynamicScale`, so measure before building a fix.
