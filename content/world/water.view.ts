@@ -468,6 +468,29 @@ type SurfaceKind = 'cheap' | 'full' | 'planar'
  *  browser at all (CLAUDE.md), and a flag nobody can type is simply off. */
 const SEARCH = (): string => (typeof location === 'undefined' ? '' : location.search)
 
+/** The URL name for {@link reflectionDrawn}. */
+export const REFLECT_PARAM = 'reflect'
+
+/**
+ * `?reflect=off` — draw the water, SKIP the planar reflection.
+ *
+ * The second half of `?water=off`, and the half worth separating, because the
+ * two costs are not the same shape. The surface is fragment work over the
+ * pixels the water covers. The reflection is a **PASS**: the scene rendered
+ * again from a virtual camera under the plane — the ground and every grown
+ * tree (`REFLECT_LAYER`), a second render list, a second set of draws, into a
+ * quarter-buffer half-float target. If `?water=off` cured a hitch and this
+ * does too, it was the pass and the surface is innocent.
+ *
+ * It needs no new machinery: `setTier` already wears the planar graph only
+ * when `Quality.waterReflect` asks, and both the per-frame reflector drive and
+ * its warm key off that same choice. Forcing it false is the whole flag.
+ *
+ * Never written to the profile — see {@link waterDrawn}.
+ */
+export const reflectionDrawn = (search: string = SEARCH()): boolean =>
+  new URLSearchParams(search).get(REFLECT_PARAM) !== 'off'
+
 /** The URL name for {@link waterDrawn}. */
 export const WATER_PARAM = 'water'
 
@@ -507,6 +530,8 @@ export function makeWater(
   const look = terrain.look
   const SHOWN = waterDrawn()
   if (!SHOWN) console.log(`[schizo] water: NOT DRAWN (?${WATER_PARAM}=off) — render only; bodies still swim and drown`)
+  const REFLECTS = reflectionDrawn()
+  if (SHOWN && !REFLECTS) console.log(`[schizo] water: no planar reflection (?${REFLECT_PARAM}=off) — the surface is still drawn`)
   const heightAt = makeHeightSampler(terrain)
   /** How much of the two FIELD-driven terms (the wave normal, the wakes) the
    *  cheap surface takes: 1 at LOW, 0 at OFF where neither compute runs. The
@@ -1196,7 +1221,10 @@ export function makeWater(
       // graph not worn does no work — the cheap one has no viewport node, the
       // full one no reflector, so neither the copy nor the mirrored render
       // happens on a tier that did not ask for it.
-      surfaceMat = q.waterReflect ? planarMat : q.water >= 1 ? fullMat : cheapMat
+      // `?reflect=off` drops the tier to the FULL graph: water still draws,
+      // and with no planar graph worn, line ~1239's per-frame reflector drive
+      // and `warmViews` above both fall away with it.
+      surfaceMat = q.waterReflect && REFLECTS ? planarMat : q.water >= 1 ? fullMat : cheapMat
       for (const m of sheets.values()) m.material = surfaceMat
       // 0 at OFF, where neither the wave nor the press compute runs.
       uFields.value = q.water > 0 ? 1 : 0

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import treeView, { TREES_PARAM, treesDrawn } from '../../content/scenery/tree/view'
-import { WATER_PARAM, waterDrawn } from '../../content/world/water.view'
+import { REFLECT_PARAM, WATER_PARAM, reflectionDrawn, waterDrawn } from '../../content/world/water.view'
 
 /**
  * THE BISECT FLAGS ARE OVERRIDES, NOT SETTINGS.
@@ -21,6 +21,7 @@ describe('the render bisect flags', () => {
   const cases: ReadonlyArray<readonly [string, (s?: string) => boolean, string]> = [
     ['trees', treesDrawn, TREES_PARAM],
     ['water', waterDrawn, WATER_PARAM],
+    ['reflect', reflectionDrawn, REFLECT_PARAM],
   ]
 
   for (const [name, drawn, param] of cases) {
@@ -108,5 +109,26 @@ describe('?trees=off actually grows nothing', () => {
     // and the A/B would be measuring two things.
     expect(treeView.model.hideParts).toBe('all')
     expect(treesDrawn(`?${TREES_PARAM}=off`)).toBe(false)
+  })
+})
+
+/**
+ * The three flags are INDEPENDENT, and that is the point of having three:
+ * `?water=off` answers "is it the water at all", `?reflect=off` splits that
+ * answer into the surface's fragment cost and the reflection's whole extra
+ * pass. Reading one flag must never move another, or a two-flag run would be
+ * measuring something nobody asked for.
+ */
+describe('the flags do not read each other', () => {
+  it('?water=off leaves the reflection flag alone, and the reverse', () => {
+    expect(waterDrawn(`?${REFLECT_PARAM}=off`)).toBe(true)
+    expect(reflectionDrawn(`?${WATER_PARAM}=off`)).toBe(true)
+    expect(treesDrawn(`?${WATER_PARAM}=off&${REFLECT_PARAM}=off`)).toBe(true)
+  })
+
+  it('stacks, so a run can turn off two things at once', () => {
+    const both = `?${WATER_PARAM}=off&${TREES_PARAM}=off`
+    expect(waterDrawn(both)).toBe(false)
+    expect(treesDrawn(both)).toBe(false)
   })
 })

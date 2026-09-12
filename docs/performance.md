@@ -198,6 +198,7 @@ instrument to read. Two things the frame draws can be turned off from the URL:
 |---|---|---|
 | `?trees=off` | every tree is drawn as an empty scene, so nothing is folded into a scenery batch | the trees still EXIST — placed, collidable, shot at, in the sim |
 | `?water=off` | the surfaces, and with them the planar reflection pass, the spray, the fish and the leaves | the sim's liquid volumes — a body still floats, swims and drowns in water nobody can see |
+| `?reflect=off` | the planar reflection PASS only — the scene rendered again from under the plane | the water itself, which still draws through the FULL graph |
 
 Both are **render only**, and that is what makes them worth trusting: each
 changes exactly one thing, so a frame time that does not move has told you
@@ -216,6 +217,16 @@ Two rules they follow, both the opposite of the settings flags above:
   does. A bisect flag must not: it answers one question in one session, and a
   persisted answer is a tab that keeps running the experiment for every session
   after, with the pool invisible and nobody remembering why.
+
+**Water is two costs, so it has two flags.** The surface is fragment work over
+the pixels the water covers. The reflection is a PASS — the scene rendered
+again from a virtual camera under the plane, the ground and every grown tree
+(`REFLECT_LAYER`), a second render list and a second set of draws into a
+quarter-buffer half-float target, and it is worn only on the top tier. So the
+bisect is two steps, not one: if `?water=off` cures a stall, `?reflect=off`
+says which half did it. `?reflect=off` needs no machinery of its own — the
+tier already wears the planar graph only when `Quality.waterReflect` asks, and
+both the per-frame reflector drive and its warm key off that same choice.
 
 `?water=off` is deliberately NOT a `Quality` rung. `Quality.water` scales the
 surface's shading and never its existence, because "a pool that vanished with a
