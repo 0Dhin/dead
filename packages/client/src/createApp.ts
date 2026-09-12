@@ -11,6 +11,7 @@ import {
 } from './api'
 import { guardFrame } from './frame-guard'
 import { HitchLog, describeHitch, readHeapMB, readPipelineCounts, type HitchCounts, type HitchState } from './hitch'
+import { TexLog } from './texlog'
 import { releaseWarmBinding, warmScene } from './render/warm'
 
 /** A site with no `hudExtra` selector. Frozen and shared — it is read every
@@ -957,6 +958,24 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
    *  evidence a bug report can carry. */
   const hitches = new HitchLog()
   const hitchLog = urlParams.has('hitch')
+  /**
+   * `?texlog` — WHICH TEXTURE IS BEING RE-SENT (texlog.ts).
+   *
+   * A DevTools trace of this game put 52 % of the time inside its stalled
+   * frames in `copyExternalImageToTexture`, reached from `Bindings._update →
+   * Textures.updateTexture` in the transparent pass. Nothing three counts moves
+   * for that — the texture already exists, it is being uploaded AGAIN — so the
+   * hitch log reports "no counter moved" and the frame looks like a GC. This
+   * names the texture instead of leaving it to be guessed at.
+   */
+  const texlog = urlParams.has('texlog') ? new TexLog() : null
+  if (texlog !== null) {
+    console.log(
+      texlog.install(view.renderer)
+        ? '[schizo] texture upload log: ON (?texlog) — a line per hitch, worst texture first'
+        : '[schizo] texture upload log: UNAVAILABLE — three no longer exposes `_textures`',
+    )
+  }
   /** Written in place per frame — the frame path allocates nothing. */
   const hitchCounts: HitchCounts = {
     pipelines: 0,
@@ -1313,8 +1332,15 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     hitchState.shed = gov.level
     hitchState.dynamicScale = view.dynamicScale ?? 1
     hitchState.heapMB = readHeapMB()
+    // `?texlog` (texlog.ts): which TEXTURE uploaded on this frame. Sampled
+    // beside the hitch counters and for the same reason — a re-upload moves no
+    // counter three exposes, so a stall it causes reads as "nothing changed".
+    const uploads = texlog === null ? 0 : texlog.tick()
     const hitch = hitches.sample(now, rawFrameMs, hitchCounts, hitchState)
     if (hitch !== null && hitchLog) console.warn(describeHitch(hitch))
+    if (hitch !== null && texlog !== null) {
+      console.warn(`[texlog] that frame uploaded ${uploads} texture(s)\n${texlog.report()}`)
+    }
 
     const dt = Math.min((now - last) / 1000, 0.25)
     last = now

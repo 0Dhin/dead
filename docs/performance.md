@@ -159,10 +159,35 @@ cause:
 | `geometries +N` / `textures +N` | an allocation: a pool doubling, a model parsed, a target resized |
 | `entities +N` / `bodies +N` | a spawn burst — a wave arriving |
 | `dyn 0.90×` changed | the resolution governor stepped, and the step reallocates every buffer-sized target |
-| nothing moved | GC, or work off the frame path — go to DevTools' Memory panel next |
+| nothing moved | nothing was CREATED — which is not the same as nothing happening; see `?texlog` below |
 
 Both readouts reset on a tier change, because the frames after one are
 legitimately long and the median before it described a different machine.
+
+### The instrument for "nothing moved": the texture upload log
+
+`nothing moved` is the hitch log's weakest line, because its counters count
+CREATION. A texture that already exists and is uploaded AGAIN — every frame —
+costs a full `copyExternalImageToTexture` and moves no counter at all, so the
+frame reads as a GC and is not one. A DevTools trace of this game put **52 % of
+the time inside its stalled frames** in exactly that.
+
+`?texlog` names it. It wraps `Textures.updateTexture` — the one place three
+decides to send a texture — and re-derives three's own early-out, so a call
+that does no work is not reported as one that does. On every hitch it prints
+the worst textures **of the window since the last report** (boot uploads four
+hundred textures once each; leaving those in the totals would bury the one
+uploading every frame), and for the worst it prints the game-side stack that
+set `needsUpdate` on it. Two causes, counted apart because they are not fixed
+in the same place:
+
+| the log says | what it means |
+|---|---|
+| `dirtied N×` with a stack | a repaint. Fix it at the line in the stack — usually a `rev` keyed on a number that moves every frame |
+| `cold` | the backend copy was gone: the texture is being destroyed and rebuilt. Look for churn, not for a painter |
+
+Off unless the flag is in the URL, and it reports rather than throws if a three
+upgrade renames the private it reads.
 
 One solo-only knob rides the URL for feel-testing the sim's biggest CPU cost:
 `?solver=8` sets the Rapier solver iterations for that tab's world (engine
