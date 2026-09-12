@@ -260,32 +260,51 @@ export function paintStats(ctx: CanvasRenderingContext2D, w: number, h: number, 
  * Coarse on the floats: this refreshes at 4 Hz anyway, and keying the repaint
  * on a raw fps would rasterise the panel every frame forever.
  */
+/**
+ * How often the live numbers may repaint, ms. **THE READOUT IS ON A CLOCK, NOT
+ * ON ITS DATA**, and that is a correctness fix as much as a cost one.
+ *
+ * The cost: a `Panel.paint` redraws a canvas and sets `texture.needsUpdate`,
+ * which is a `copyExternalImageToTexture` of the whole panel PLUS a mipmap
+ * regeneration (`configurePanelTexture` leaves `generateMipmaps` on), and both
+ * land synchronously inside the transparent pass. Keying on data that moves
+ * every frame therefore buys a full texture upload every frame — and
+ * `s.drawCalls` was in the key UNROUNDED, so it changed on any frame where
+ * culling changed, which is to say **on every frame the camera turns**. The
+ * instrument was charging the frame it was measuring.
+ *
+ * The correctness: `simMs`, `rigMs`, `avatarMs`, `renderMs`, `ticks` and
+ * `cam.dist` are all PAINTED and none of them were in the key. They updated
+ * only as a side effect of `drawCalls` happening to change — so standing still,
+ * where drawCalls is stable, the CPU rows silently froze at whatever they last
+ * read. A clock fixes both: the live numbers are live, at a rate a human reads.
+ *
+ * 200 ms (5 Hz) is the slowest rate that still reads as live rather than as
+ * stuck, and it is ~1/12th of the repaints at 60 fps.
+ */
+const STATS_REPAINT_MS = 200
+
 export function statsRev(d: DevInfo): number {
   const s = d.stats
   return hash(
+    // --- The clock. Every number that moves on its own rides this rather than
+    // going in the key itself: fps, gpuMs, p99, hitches, draws, entities,
+    // bodies, the four CPU rows, the camera distance and the net counters.
+    Math.floor(performance.now() / STATS_REPAINT_MS),
+    // --- What must repaint the INSTANT it changes, because a reading taken
+    // against the wrong one is a wrong reading (see the header's three rules):
+    // the tier the number belongs to, whether the window is lying, the buffer
+    // the frame is drawn into, and the governor's factor.
     d.tier,
     d.unfocused,
-    // Rounded: keying on a raw fps or a raw gpu reading repaints every frame
-    // forever, which is exactly what a `rev` exists to prevent.
-    Math.round(s.fps),
-    s.gpuMs === null ? null : Math.round(s.gpuMs * 100),
-    // Rounded for the reason fps is: p99 wanders by fractions of a ms.
-    Math.round(s.p99Ms),
-    s.hitches,
-    s.faults,
-    s.dynamicScale,
     s.device,
     s.buffer,
-    s.drawCalls,
-    s.entities,
-    s.bodies,
+    s.dynamicScale,
+    // A fault is rare, and a zero that becomes a one must not wait 200 ms.
+    s.faults,
     s.cam.engaged,
     s.cam.byPad,
     s.cam.blurred,
-    s.online?.peers ?? null,
-    s.online?.behind ?? null,
-    s.online?.corrections ?? null,
     s.online?.resyncing ?? null,
-    s.online?.opMargin ?? null,
   )
 }
