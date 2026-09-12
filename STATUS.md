@@ -36,6 +36,30 @@ stamp is a sha256 over the raw bytes of the sim-domain closure, and
 string changed while the behaviour did not. The water/rock work before them
 moved it four times for real, and re-baselined the probe twice.
 
+**2026-09-12 — the scenery batches stopped reserving 667 MB they never used**
+([ADR 0126](docs/decisions/0126-a-governor-may-only-read-what-it-can-shed.md),
+the addendum). ADR 0126's `START_VERTS` was sized for the THREE batches a
+per-MATERIAL design made and never re-derived for the 177 the per-CELL design
+makes, so all 178 reserved 98,304 vertices each — 667.5 MB of arena against
+44.8 MB used, 532 MB of it visible under `BatchedMesh.geometry` in a heap
+snapshot. A batch is sized from the geometry that opens it now: **boot heap
+835 → 223 MB**, arena 14.9× → 1.4×, with the batch count, the folded
+placements and every draw number unchanged. Render domain: no stamp, no
+golden.
+
+**It did not fix the report it was found under, and that report is still
+open.** "A giant lag spike, constantly, while turning and moving; standing
+still is fine" was diagnosed as garbage collection on a 2 GB heap — eleven of
+twelve hitch events moved no counter and neither governor was engaged. The
+fix halved the heap (2150 → 1024 MB) and **the hitches were unchanged**, which
+retires the GC reading: heap size is not the cause. A DevTools trace of a
+stalled frame puts 52.5 % of its self-time in `copyExternalImageToTexture`
+reached from `Bindings._update → Textures.updateTexture` in the transparent
+pass — an existing texture uploaded AGAIN, which moves no counter three keeps.
+`?texlog` (below) exists to name it and has not yet been run on the reporting
+machine. Four candidate causes have been formed and discarded; two of them
+shipped as changes that did not help. Do not ship a fifth without the log.
+
 ## The water is a biome's, not a shader's
 
 **The report was "our water has sort of a colour scheme for a beach".** It

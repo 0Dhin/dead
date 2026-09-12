@@ -714,8 +714,17 @@ left, and the top item is now the HIGH report on its own.
       Timings lane beside Chrome's own flame chart.
 - [ ] **The lamp beams into the warm**, so `BEAM_WARM_FRAMES` is belt to its
       braces rather than the only cover.
-- [ ] **GC discipline**, checked under a horde with the allocation sampler.
-      The log carries `heapMB`, so a GC stall says so by moving nothing else.
+- [x] **GC discipline — the baseline heap.** Done 2026-09-12: the scenery
+      batches reserved 667.5 MB of vertex arena against 44.8 MB used. Sized
+      from the cell now; the boot heap went 835 → 223 MB, and on the reporting
+      machine 2150 → 1024 MB. Worth having on its own — but it did NOT change
+      the hitches it was found under, so heap size was not their cause.
+      → [ADR 0126](docs/decisions/0126-a-governor-may-only-read-what-it-can-shed.md), the addendum
+- [ ] **GC discipline — the per-frame garbage**, which is the half that is
+      still unmeasured. Moving and turning allocate where standing still does
+      not (headless: flat at idle over ~100 ticks, +24 MB in 12 s while
+      spinning); with the baseline down this is survivable, but nobody has run
+      the allocation sampler under a horde to name the sites.
 - [ ] **The resolution governor's step cost.** A step reallocates the AO, the
       bloom mips and the DoF targets on its own frame; the log carries
       `dynamicScale`, so measure before building a fix.
