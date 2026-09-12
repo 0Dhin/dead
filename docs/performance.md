@@ -199,6 +199,7 @@ instrument to read. Two things the frame draws can be turned off from the URL:
 | `?trees=off` | every tree is drawn as an empty scene, so nothing is folded into a scenery batch | the trees still EXIST — placed, collidable, shot at, in the sim |
 | `?water=off` | the surfaces, and with them the planar reflection pass, the spray, the fish and the leaves | the sim's liquid volumes — a body still floats, swims and drowns in water nobody can see |
 | `?reflect=off` | the planar reflection PASS only — the scene rendered again from under the plane | the water itself, which still draws through the FULL graph |
+| `?reflect=on` | nothing — it PUTS the reflection back, over a tier that no longer asks for it | — |
 
 Both are **render only**, and that is what makes them worth trusting: each
 changes exactly one thing, so a frame time that does not move has told you
@@ -217,6 +218,17 @@ Two rules they follow, both the opposite of the settings flags above:
   does. A bisect flag must not: it answers one question in one session, and a
   persisted answer is a tab that keeps running the experiment for every session
   after, with the pool invisible and nobody remembering why.
+
+**The planar reflection is OFF at every tier today, and that is a retreat.**
+It shipped on at HIGH and it stalled the frame: a reported "giant lag spike,
+constantly, while turning and moving; standing still is fine" was bisected to
+exactly this pass — `?water=off` removed the hitch and `?reflect=off` removed
+it too, which clears the surface's shading and leaves the pass alone holding
+it. `Quality.waterReflect` is false everywhere until the stall is understood,
+so **`?reflect=on` is the only way to wear it** — and that direction exists
+because a feature nobody can switch back on is a feature nobody will fix. The
+open question is the SHAPE: an extra pass should read as steady cost, and this
+read as a periodic multi-hundred-millisecond stall (PLAN §2.10).
 
 **Water is two costs, so it has two flags.** The surface is fragment work over
 the pixels the water covers. The reflection is a PASS — the scene rendered

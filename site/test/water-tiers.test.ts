@@ -142,25 +142,41 @@ describe('the water picks a graph per tier', () => {
     expect(sheets.length, 'one sheet per pool').toBe(pools.length)
 
     const worn = () => new Set(sheetsOf(view).map((m) => (m.material as THREE.Material).name))
-    // The whole ladder, in place: OFF and LOW take the cheap graph, MEDIUM the
-    // full one, HIGH the one with the planar reflection, and the sheets never
-    // leave the scene.
+    // The whole ladder, in place: OFF and LOW take the cheap graph, MEDIUM and
+    // HIGH the full one, and the sheets never leave the scene.
+    //
+    // RE-BASELINED, deliberately: HIGH wore `water-planar` until the planar
+    // pass was bisected to a frame stall on a reporting machine and
+    // `Quality.waterReflect` was retired (see its comment). No tier asks for
+    // the reflector today — `?reflect=on` is the only way to wear it, and the
+    // row below this loop is what keeps that path pinned.
     for (const [name, want] of [
       ['off', 'water-cheap'],
       ['low', 'water-cheap'],
       ['medium', 'water-full'],
-      ['high', 'water-planar'],
+      ['high', 'water-full'],
     ] as const) {
       water.setTier(QUALITY[name])
       water.update(view, world, 1 / 60)
       expect(sheetsOf(view).length, `${name}: a pool a player cannot see is one they walk into`).toBe(pools.length)
       expect([...worn()], `${name} wears`).toEqual([want])
     }
+    // The planar graph is still REACHABLE — off by default is not gone, and a
+    // pass nobody can wear is a pass nobody can fix. This is what `?reflect=on`
+    // does: it overrules the tier's boolean, nothing else.
+    water.setTier({ ...QUALITY.high, waterReflect: true })
+    water.update(view, world, 1 / 60)
+    expect([...worn()], 'forced on, HIGH wears the planar graph').toEqual(['water-planar'])
+
     // …and back to HIGH, to prove the swap is a swap: the same three material
     // objects serve every tier, so nothing was rebuilt on the way round.
     const objects = new Set<THREE.Material>()
-    for (const name of ['off', 'low', 'medium', 'high', 'off'] as const) {
-      water.setTier(QUALITY[name])
+    // The forced-on entry is in the round trip on purpose: the claim is that
+    // three materials are built once and SWAPPED, and a lap that never wears
+    // the planar graph could not tell a swap from a rebuild of the other two.
+    const lap = [QUALITY.off, QUALITY.low, QUALITY.medium, QUALITY.high, { ...QUALITY.high, waterReflect: true }, QUALITY.off]
+    for (const q of lap) {
+      water.setTier(q)
       for (const m of sheetsOf(view)) objects.add(m.material as THREE.Material)
     }
     expect(objects.size, 'exactly three materials exist').toBe(3)
@@ -169,8 +185,12 @@ describe('the water picks a graph per tier', () => {
   it('builds the drawing-buffer copy in the full graphs and NOT in the cheap one, and the reflector in the planar one only', async () => {
     const { view, water } = await theRig()
     const mats = new Map<string, THREE.Material>()
-    for (const name of ['off', 'medium', 'high'] as const) {
-      water.setTier(QUALITY[name])
+    for (const q of [QUALITY.off, QUALITY.medium, QUALITY.high, { ...QUALITY.high, waterReflect: true }]) {
+      // The last entry is `?reflect=on`'s shape. No shipped tier wears the
+      // planar graph any more, and the invariant below — that the reflector
+      // lives in that graph and NOWHERE else — is exactly the one that must
+      // survive it being off by default.
+      water.setTier(q)
       for (const m of sheetsOf(view)) mats.set((m.material as THREE.Material).name, m.material as THREE.Material)
     }
     const cheap = mats.get('water-cheap')!
@@ -178,10 +198,10 @@ describe('the water picks a graph per tier', () => {
     const planar = mats.get('water-planar')!
     expect(cheap, 'the cheap material exists').toBeTruthy()
     expect(graphHas(full, 'ViewportTextureNode'), 'MEDIUM keeps its refraction').toBe(true)
-    expect(graphHas(planar, 'ViewportTextureNode'), 'HIGH keeps its refraction').toBe(true)
+    expect(graphHas(planar, 'ViewportTextureNode'), 'the planar graph keeps its refraction').toBe(true)
     expect(graphHas(cheap, 'ViewportTextureNode'), 'the cheap graph must not copy the drawing buffer').toBe(false)
-    expect(graphHas(planar, 'ReflectorNode'), 'HIGH renders the planar reflection').toBe(true)
-    expect(graphHas(full, 'ReflectorNode'), 'MEDIUM must not render the scene twice').toBe(false)
+    expect(graphHas(planar, 'ReflectorNode'), 'the planar graph is the one that renders the reflection').toBe(true)
+    expect(graphHas(full, 'ReflectorNode'), 'MEDIUM and HIGH must not render the scene twice').toBe(false)
     expect(graphHas(cheap, 'ReflectorNode'), 'nor may the cheap graph').toBe(false)
     // All three still occlude: the mist and the depth of field read the
     // surface's own distance off the depth buffer, and a wader's legs need

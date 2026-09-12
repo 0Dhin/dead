@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import treeView, { TREES_PARAM, treesDrawn } from '../../content/scenery/tree/view'
-import { REFLECT_PARAM, WATER_PARAM, reflectionDrawn, waterDrawn } from '../../content/world/water.view'
+import { REFLECT_PARAM, WATER_PARAM, reflectionDrawn, reflectionMode, waterDrawn } from '../../content/world/water.view'
 
 /**
  * THE BISECT FLAGS ARE OVERRIDES, NOT SETTINGS.
@@ -130,5 +130,38 @@ describe('the flags do not read each other', () => {
     const both = `?${WATER_PARAM}=off&${TREES_PARAM}=off`
     expect(waterDrawn(both)).toBe(false)
     expect(treesDrawn(both)).toBe(false)
+  })
+})
+
+/**
+ * THE REFLECTION FLAG HAS TO WORK IN BOTH DIRECTIONS.
+ *
+ * `Quality.waterReflect` was retired at HIGH when the planar pass was bisected
+ * to a frame stall, so `auto` now means "off" everywhere. That makes `on` the
+ * load-bearing half: a feature nobody can switch back on is a feature nobody
+ * will fix, and the shape of that stall is still open work (PLAN 2.10).
+ */
+describe('?reflect is tri-state', () => {
+  it('says nothing by default, so the tier decides', () => {
+    expect(reflectionMode('')).toBe('auto')
+    expect(reflectionMode('?hitch')).toBe('auto')
+  })
+
+  it('forces off, and `reflectionDrawn` agrees', () => {
+    expect(reflectionMode(`?${REFLECT_PARAM}=off`)).toBe('off')
+    expect(reflectionDrawn(`?${REFLECT_PARAM}=off`)).toBe(false)
+  })
+
+  it('forces ON, which is the half that keeps the fix reachable', () => {
+    expect(reflectionMode(`?${REFLECT_PARAM}=on`)).toBe('on')
+    expect(reflectionDrawn(`?${REFLECT_PARAM}=on`)).toBe(true)
+  })
+
+  it('treats a typo as `auto` rather than as either answer', () => {
+    // Neither direction: a misspelled force must defer to the tier, not
+    // silently turn a stalling pass back on.
+    expect(reflectionMode(`?${REFLECT_PARAM}=yes`)).toBe('auto')
+    expect(reflectionMode(`?${REFLECT_PARAM}=1`)).toBe('auto')
+    expect(reflectionMode(`?${REFLECT_PARAM}`)).toBe('auto')
   })
 })

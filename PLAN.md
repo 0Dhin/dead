@@ -734,8 +734,9 @@ left, and the top item is now the HIGH report on its own.
       that gap is the open work. Ruled out already: the ReflectorNode target
       Map (one camera, no leak), `setSize` (early-outs unchanged), and
       pipeline compilation (one hitch event of eleven moved `pipelines`).
-      Until it is understood, `?reflect=off` is the workaround and the top
-      tier is shipping a feature that stalls.
+      Shipped meanwhile: `Quality.waterReflect` is false at HIGH, so no tier
+      renders the scene twice and the stall is gone from the product.
+      `?reflect=on` is how to wear the pass while working on it.
 - [ ] **The resolution governor's step cost.** A step reallocates the AO, the
       bloom mips and the DoF targets on its own frame; the log carries
       `dynamicScale`, so measure before building a fix.

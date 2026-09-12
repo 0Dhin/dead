@@ -58,6 +58,13 @@ the top tier, where `Quality.waterReflect` asks for the planar graph. It runs
 on the frames a water sheet is in the frustum, which is why turning toward a
 pool starts it and standing still never does.
 
+**Fixed by retreat, 2026-09-12: `Quality.waterReflect` is false at HIGH**, so
+no shipped tier renders the scene twice. The mirror is the price, and it is the
+right price while the top tier is otherwise shipping a feature that stalls the
+frame. The planar graph is still built and still pinned by
+`site/test/water-tiers.test.ts` — `?reflect=on` wears it — because a pass
+nobody can switch on is a pass nobody will fix.
+
 **What is still open is the SHAPE, not the cause.** An extra pass should read
 as steady cost; this reads as a periodic stall. Two candidates were opened and
 closed in three's `ReflectorNode` — the target Map is strong rather than weak

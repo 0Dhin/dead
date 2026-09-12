@@ -585,7 +585,31 @@ const HIGH: Quality = {
    * god rays are still waiting at.
    */
   froxel: 1,
-  waterReflect: true,
+  /**
+   * THE PLANAR REFLECTION, **OFF — and this is a retreat, not a judgement
+   * about the look.**
+   *
+   * It shipped `true` here and it stalled the frame: a reported "giant lag
+   * spike, constantly, while turning and moving; standing still is fine" was
+   * bisected to exactly this pass on the reporting machine — `?water=off`
+   * removed the hitch and `?reflect=off` removed it too, which clears the
+   * surface's fragment shading and leaves the pass alone holding it.
+   *
+   * The pass is the scene rendered a SECOND time from a virtual camera under
+   * the plane — the ground and every grown tree, its own render list, its own
+   * draws — and it runs on the frames a water sheet is in the frustum, which
+   * is why turning toward a pool starts it and standing still never does.
+   *
+   * What is NOT yet understood is the shape: an extra pass should read as
+   * steady cost, and this read as a periodic multi-hundred-millisecond stall.
+   * Three explanations are already closed (PLAN §2.10). Until the fourth is
+   * found, the top tier must not ship a feature that stalls the frame, so it
+   * is off and the mirror is the price.
+   *
+   * **`?reflect=on` forces it back**, because a thing nobody can switch on is
+   * a thing nobody will fix — see `reflectionMode` in `water.view.ts`.
+   */
+  waterReflect: false,
 }
 
 export const QUALITY: Record<QualityName, Quality> = {
