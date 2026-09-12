@@ -317,4 +317,37 @@ describe('what the scatter costs a frame', () => {
     expect(playDraws).toBeGreaterThan(10)
     expect(Math.max(...shadow.map((r) => r.draws))).toBeGreaterThan(3)
   })
+
+  /**
+   * THE ARENA IS SIZED BY WHAT A CELL HOLDS — the golden on the largest single
+   * allocation the game ever made.
+   *
+   * A fresh batch used to reserve a fixed 96 k vertices, sized when a batch was
+   * one per MATERIAL and there were three of them. Bucketing by cell made 178,
+   * the constant did not move, and the result was 667.5 MB of vertex arena
+   * against 44.8 MB used — held for the whole session, and enough to turn every
+   * major GC into a visible stall (`render/batches.ts`, `MIN_VERTS`).
+   *
+   * The counts above would not have caught it: draws, triangles and culling
+   * were all exactly right the whole time. So the thing to pin is the RATIO —
+   * reserved against used — because that is what says the reserve is still a
+   * function of the cell rather than a constant that the map outgrew.
+   */
+  it('reserves a vertex arena proportionate to what each cell holds, not a fixed slab', async () => {
+    const { batches } = await scatterScene()
+    type Info = { vertexStart: number; reservedVertexCount: number; active: boolean }
+    let used = 0
+    let arena = 0
+    for (const b of batches) {
+      const info = (b as unknown as { _geometryInfo: Info[] })._geometryInfo.filter((g) => g.active)
+      used += info.length ? Math.max(...info.map((g) => g.vertexStart + g.reservedVertexCount)) : 0
+      arena += b.geometry.getAttribute('position')?.count ?? 0
+    }
+    expect(batches.length, 'the cell bucketing still makes a few hundred batches').toBeGreaterThan(100)
+    expect(used, 'the shipped scatter folds ~1.17 M vertices in').toBeGreaterThan(500_000)
+    // Doubling from the opening geometry lands within 2× of what is used; 3×
+    // is the slack that lets the scatter change without a re-baseline while
+    // still failing loudly on a return to a fixed slab (which was 14.9×).
+    expect(arena / used, `reserved ${arena} for ${used} used`).toBeLessThan(3)
+  })
 })

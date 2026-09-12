@@ -149,6 +149,46 @@ describe('the scenery batcher', () => {
     expect(m.elements[12]).toBeCloseTo(299 * 0.1, 5)
   })
 
+  /**
+   * THE VERTEX ARENA, which is a different growth from the one above and had
+   * never actually run.
+   *
+   * While a fresh batch reserved 96 k vertices, nothing on the shipped map got
+   * near it — 178 batches all sat at exactly 98,304 — so `reserve`'s vertex
+   * doubling and three's `setGeometrySize` copy were dead code that looked
+   * covered. The arena is sized from the opening geometry now, so this path is
+   * on every map, and it has to be pinned with the same question the instance
+   * growth is: did the data survive the reallocation?
+   */
+  it('grows its vertex arena past the geometry that opened it, carrying the data', () => {
+    const scene = new THREE.Scene()
+    const batches = new SceneryBatches(scene)
+    const mat = new THREE.MeshBasicMaterial()
+    const root = new THREE.Group()
+    // 40 DISTINCT geometries (36 verts each non-indexed = 1,440) in ONE cell,
+    // which is past the floor the first one sets, so the arena must reallocate.
+    for (let i = 0; i < 40; i++) root.add(meshAt(i * 0.1, mat, i))
+    scene.add(root)
+    root.updateMatrixWorld(true)
+    expect(batches.adopt(root)).toHaveLength(40)
+    expect(batches.count).toBe(1)
+    const b = batches.meshes[0]!
+    const arena = b.geometry.getAttribute('position').count
+    // It grew — and it grew to something proportionate, not to a fixed slab.
+    expect(arena).toBeGreaterThanOrEqual(40 * 36)
+    expect(arena).toBeLessThan(40 * 36 * 4)
+    // Every placement still draws its own shape where it stood. A realloc that
+    // dropped the arena would read as zeroes here, and one that shifted it
+    // would read as a neighbour's.
+    const m = new THREE.Matrix4()
+    b.getMatrixAt(39, m)
+    expect(m.elements[12]).toBeCloseTo(39 * 0.1, 5)
+    const pos = b.geometry.getAttribute('position')
+    let nonZero = 0
+    for (let i = 0; i < 40 * 36; i++) if (pos.getX(i) !== 0) nonZero++
+    expect(nonZero, 'the copied arena still holds its vertices').toBeGreaterThan(40 * 36 * 0.5)
+  })
+
   it('hands slots back, and the geometry stays for the next placement', () => {
     const scene = new THREE.Scene()
     const batches = new SceneryBatches(scene)

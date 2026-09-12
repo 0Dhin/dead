@@ -319,3 +319,86 @@ framework still does not learn what water is (ADR 0016). A target content has
 not sized yet is skipped rather than bound, because binding a 0×0 target is a
 GPU error rather than a warm.
 
+
+## Addendum — a per-batch reserve may not be a constant sized against a count of batches
+
+**2026-09-12 (branch `dhin`).** `packages/client/src/render/batches.ts`
+(`MIN_VERTS` replaces `START_VERTS`, `START_INSTANCES` 128 → 8, `make` sizes
+the arena). Tests: `packages/client/test/scenery-batches.test.ts` ("grows its
+vertex arena past the geometry that opened it"),
+`site/test/scenery-draws.test.ts` ("reserves a vertex arena proportionate to
+what each cell holds"). Render domain: no CONTENT re-stamp, no golden moved.
+
+The report was **"the game runs fine, then a giant lag spike, constantly, while
+we turn and move — standing still it is fine"**, and it arrived with the water
+and the trees. It was this decision's own constant.
+
+**What the hitch log said, which is why nothing above was the answer.** Eleven
+of twelve events moved NO counter at all — no pipelines, no textures, no
+geometries, no entities — and neither governor appeared (`dyn` absent, so the
+resolution governor never stepped; `shed` absent, so the load governor never
+engaged). What moved was `heap 2150 → 2228 MB` of a 4192 MB V8 limit. `sim ×2`
+was the catch-up tail, not a cause. That is garbage collection, and a heap
+snapshot named the holder: **744 MB of `JSArrayBufferData`, 532 MB of it under
+`BufferAttribute.array` <= `BufferGeometry.attributes` <= `BatchedMesh.geometry`.**
+
+**The defect.** A fresh batch reserved `START_VERTS = 96 * 1024` vertices, and
+its why-comment sized that against *"the shipped map's **three** scenery
+batches … 140 k / 167 k / 67 k of distinct geometry"* — one batch per MATERIAL,
+three of them. The bucketing decided above makes a batch one per (material ×
+48 m cell), and this ADR's own sweep table says what that is: **177**. The batch
+count went up ~59× and the per-batch reserve did not move. Measured on the
+shipped scatter: 178 batches × 98,304 vertices × 40 B (`position`, `normal`,
+`color` at 12 B, `aFade` at 4) = **667.5 MB of arena against 44.8 MB used**,
+14.9× over, allocated during seeding and held for the session.
+`START_INSTANCES = 128` was stale the same way — a cell holds a median of three
+placements and at most twenty-one — but instances are cheap and it was a
+rounding error beside the vertices.
+
+**Nothing this ADR measured could have caught it.** Draws, triangles, culling
+and the two pass medians were all exactly right the whole time; the arena is
+invisible to every one of them, and to `npm run probe`. The batch count was in
+the sweep table on the same screen as the constant, and the two were simply
+never multiplied together.
+
+**The fix is to stop guessing.** A batch is now sized from the geometry that
+OPENS it — real information about that cell — and `reserve` doubles from there
+as it always did, which lands the arena within 2× of what the cell holds:
+**1.64 M vertices reserved against 1.17 M used, 62.5 MB instead of 667.5 MB, a
+605 MB saving** with the batch count, the folded placements and every draw
+number unchanged.
+
+Two things worth keeping from it. First, **`reserve`'s vertex doubling had
+never once run**: at 96 k nothing on the map came close, so all 178 batches sat
+at exactly 98,304 and three's `setGeometrySize` copy was dead code that looked
+covered — the growth test above it grew INSTANCES past 128 and stopped there.
+It is pinned directly now. Second, the golden this needed is a **ratio, not a
+count**: `site/test/scenery-draws.test.ts` asserts reserved-against-used stays
+under 3×, because that is the shape of the claim "the reserve is a function of
+the cell" and it fails loudly on any return to a fixed slab. A count would have
+had to be re-baselined every time the scatter moved, and would have been.
+
+### The correction: the over-reservation was real, the diagnosis was not
+
+**The GC reading above is retired.** The fix shipped and the heap on the
+reporting machine went **2150 → 1024 MB — and the hitches were completely
+unchanged**, same cadence, same 46–196 ms, same "nothing moved". Halving the
+heap changed nothing, so heap size was not what the frames were waiting on,
+and "eleven events moved no counter, therefore GC" was an inference from an
+absence rather than a measurement. The heap was also never seen to DROP across
+those twelve events (2150 → 2228, monotonic), which is not what a major
+collection looks like; that was the counter-signal, and it was under-weighted.
+
+What the arena finding deserves on its own: 667.5 MB reserved against 44.8 MB
+used is a real defect, the boot heap did fall 835 → 223 MB, and every draw
+number held. Keep the fix. Do not keep the story.
+
+**The rule this leaves.** `nothing moved` is the hitch log's weakest line,
+because its counters count CREATION — and the thing a later DevTools trace
+actually found was a texture that already existed being uploaded AGAIN, 52.5 %
+of the self-time inside the stalled frames, through `Bindings._update →
+Textures.updateTexture` in the transparent pass. No counter three keeps moves
+for that. `?texlog` ([docs/performance.md](../performance.md)) was built to
+name it. A frame that reports no cause has not told you there is none; it has
+told you the instrument is blind, and the answer is a sharper instrument, not
+a better guess.

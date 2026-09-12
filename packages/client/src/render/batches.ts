@@ -137,16 +137,63 @@ import * as THREE from 'three'
  */
 const CELL_M = 48
 
-/** Instances a fresh batch is sized for, and the floor it grows from. Most
- *  batches on the shipped map hold 48–491, and growth is a reallocation of
- *  every buffer — cheap during the loading beat, and never on a play frame,
- *  because a static skin is adopted the frame after it binds. */
-const START_INSTANCES = 128
-/** Vertices a fresh batch reserves. The shipped map's three scenery batches
- *  need 140 k / 167 k / 67 k of DISTINCT geometry (491 rocks share 127 shapes,
- *  143 trunks share 37), so this covers the smallest outright and doubles
- *  twice for the largest. */
-const START_VERTS = 96 * 1024
+/**
+ * Instances a fresh batch is sized for, and the floor it grows from.
+ *
+ * MEASURED over the shipped scatter (`site/test/scenery-draws.test.ts`, "the
+ * arena is sized by what a cell holds"): its 682 folded placements spread over
+ * 178 batches at a MEDIAN OF THREE per cell, p90 of eight, at most twenty-one.
+ *
+ * This was 128, and 128 was right while a batch was one per MATERIAL and there
+ * were three of them. It stopped being right the moment a batch became one per
+ * (material × cell) — see {@link MIN_VERTS} for the whole story, which is the
+ * same story. Eight covers nine cells in ten outright; the rest double in
+ * `take`, and `setInstanceCount` carries the matrices across.
+ */
+const START_INSTANCES = 8
+/**
+ * The floor under a fresh batch's vertex arena — NOT its size. The arena is
+ * sized from the geometry that OPENS the batch and doubles from there
+ * (`make` and `reserve` below), so this only decides how small the emptiest
+ * cell is allowed to start.
+ *
+ * ── WHY THIS IS A FLOOR NOW, AND WHY IT USED TO BE 96 k ──
+ *
+ * Because the fixed reserve was, measured, THE LARGEST SINGLE ALLOCATION IN
+ * THE GAME, and it was sized against a map shape that this file's own table
+ * above had already stopped describing.
+ *
+ * It read `96 * 1024`, and its reason was "the shipped map's THREE scenery
+ * batches need 140 k / 167 k / 67 k of DISTINCT geometry" — one batch per
+ * material, three of them, so 96 k covered the smallest outright and doubled
+ * twice for the largest. Sound, for that shape. Then the bucketing above made
+ * a batch one per (material × `CELL_M` cell) to fix the draw-list bug, and the
+ * sweep table says what that costs: **177 batches**, not three. The batch
+ * count went up ~59× and the per-batch reserve did not move.
+ *
+ * What that cost, measured on the shipped scatter: 178 batches × 98,304
+ * vertices × 40 B (`position` + `normal` + `color` = 12 B each, `aFade` 4 B)
+ * = **667.5 MB of vertex arena against 44.8 MB actually used**, 14.9× over,
+ * allocated during seeding and held for the whole session. A heap snapshot of
+ * a live session found it as 744 MB of `JSArrayBufferData` under
+ * `BatchedMesh.geometry` on a 2.15 GB heap — and on a heap that size every
+ * major GC is a 60–240 ms stall. That is what "the game hitches when I turn"
+ * was: standing still allocates nothing and collects nothing; moving produces
+ * the ordinary per-frame garbage, and each collection was visible.
+ *
+ * Sizing from the opening geometry puts the arena within 2× of what the cell
+ * holds (used per batch: min 240 verts, p50 5,340, p90 14,100, max 30,090).
+ * 256 is the floor because the emptiest cell on the map holds 240.
+ *
+ * THE RULE THIS ENCODES, because the comment above is exactly the kind that
+ * rots: **a per-batch reserve may not be a constant sized against a count of
+ * batches.** If `CELL_M` moves again, the batch count moves with it and this
+ * stays correct, because it is no longer a guess about the map.
+ *
+ * [ADR 0126](../../../../docs/decisions/0126-a-governor-may-only-read-what-it-can-shed.md),
+ * the addendum, has the hitch log and the snapshot that found it.
+ */
+const MIN_VERTS = 256
 
 /** Where one adopted mesh went, so a despawning skin can hand its slot back. */
 export interface BatchRef {
@@ -333,10 +380,21 @@ export class SceneryBatches {
   }
 
   private make(mesh: THREE.Mesh): Batch {
+    // SIZED FROM THE GEOMETRY THAT OPENS THE BATCH (see `MIN_VERTS`): real
+    // information about this cell, where a constant could only ever be a guess
+    // about the map — and was wrong by 14.9× once the map grew cells.
+    const geo = mesh.geometry
+    const verts = Math.max(MIN_VERTS, geo.getAttribute('position').count)
+    // Only an INDEXED batch ever allocates an index arena — three builds one
+    // just when the reference geometry has one — and indexed-ness is part of
+    // the key, so this is either the real thing or never touched. It is still
+    // sized rather than left at zero because `reserve` doubles, and doubling
+    // zero does not terminate.
+    const idx = Math.max(verts * 2, geo.getIndex()?.count ?? 0)
     const b: THREE.BatchedMesh = new THREE.BatchedMesh(
       START_INSTANCES,
-      START_VERTS,
-      START_VERTS * 2,
+      verts,
+      idx,
       mesh.material as THREE.Material,
     )
     b.name = 'scenery-batch'
@@ -358,17 +416,30 @@ export class SceneryBatches {
       mesh: b,
       geoIds: new Map(),
       maxInstances: START_INSTANCES,
-      maxVerts: START_VERTS,
-      maxIdx: START_VERTS * 2,
+      maxVerts: verts,
+      maxIdx: idx,
       usedInstances: 0,
       usedVerts: 0,
       usedIdx: 0,
     }
   }
 
-  /** Grow the vertex/index arena before `addGeometry` can throw on it.
-   *  `setGeometrySize` reallocates, so this doubles rather than fitting — a
-   *  batch that grows once per archetype would copy its whole arena 127 times. */
+  /**
+   * Grow the vertex/index arena before `addGeometry` can throw on it.
+   *
+   * `setGeometrySize` reallocates and copies, so this DOUBLES rather than
+   * fitting: an arena grown to fit each archetype in turn would copy itself
+   * once per archetype, where doubling copies a total of O(final size) however
+   * many arrive. A cell holds a median of two distinct geometries and at most
+   * twenty, so this runs a handful of times per batch and each copy is the
+   * arena's own few thousand vertices.
+   *
+   * It is load-bearing now and was not before: while a fresh batch reserved
+   * 96 k vertices nothing on the shipped map ever reached it, so every batch
+   * sat at its start and this path never ran (`MIN_VERTS`). It is covered by
+   * "grows its vertex arena past the geometry that opened it" in
+   * `packages/client/test/scenery-batches.test.ts` for exactly that reason.
+   */
   private reserve(batch: Batch, verts: number, idx: number): void {
     let v = batch.maxVerts
     let i = batch.maxIdx
