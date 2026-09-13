@@ -6,6 +6,9 @@
  * import order is visible load order.
  */
 import type { EntityDef } from '@schizo/engine'
+import schoolMap, { collisionEntity } from '../content/scenery/school-map/entity'
+import schoolOpening from '../content/scenery/school-map/opening'
+import electricScooter from '../content/vehicles/electric-scooter/entity'
 import { defs as props_defs } from '../content/props'
 import axe from '../content/weapons/axe/entity'
 import deagle from '../content/weapons/deagle/entity'
@@ -33,6 +36,10 @@ import workshop from '../content/scenery/workshop/entity'
 import zombie from '../content/creatures/zombie/entity'
 
 export const defs: Record<string, EntityDef> = {
+  'school-map': schoolMap,
+  'school-collision': collisionEntity,
+  'school-opening': schoolOpening,
+  'electric-scooter': electricScooter,
   ...props_defs,
   axe,
   deagle,

@@ -1,6 +1,7 @@
-import type { Ctx } from '@schizo/engine'
+import { Buttons, type Ctx } from '@schizo/engine'
 import { pawnEntity, type PlayerState } from '@schizo/body'
 import { PAWN_TUNING } from './tuning'
+import { interactWithNearbyScooter } from '../vehicles/scooter-mount'
 
 /**
  * The world-owned pawn: a thin assembly over @schizo/body's machinery
@@ -50,6 +51,11 @@ const base = pawnEntity(PAWN_TUNING, { wield: true, fly: 'granted', grab: 'grant
 export default {
   ...base,
   onTick(ctx: Ctx) {
+    const scooterRiding = ctx.ownerSeat()?.posture === 'scooter'
+    // The scooter already steps onto clear ground; the stock car-cabin exit
+    // lift would turn that step into a second, involuntary jump.
+    if (!scooterRiding && ctx.state.scooterRiding === true) ctx.state.wasRiding = false
+    ctx.state.scooterRiding = scooterRiding
     /**
      * FLIGHT IS SOMETHING YOU WEAR — and it is decided BEFORE the base tick,
      * not after.
@@ -78,6 +84,13 @@ export default {
       return false
     })
 
+    const input = ctx.input()
+    if (ctx.possessor() !== null && !ctx.ownerSeat() && st.health > 0 && st.doll.mode === 0 && !st.hang && !st.mantle && !st.wallrun &&
+        (input.buttons & Buttons.INTERACT) && !(st.prevButtons & Buttons.INTERACT) && interactWithNearbyScooter(ctx)) {
+      // Consume this edge so E cannot also pick up a gun or open an aimed door.
+      // The base tick still owns movement and advances the real input history.
+      st.prevButtons |= Buttons.INTERACT
+    }
     base.onTick!(ctx)
     // Alive, hurt, and unbothered for the delay window (lastHit is stamped by
     // the combat ledger on every damage source — guns, swipes, vehicles).

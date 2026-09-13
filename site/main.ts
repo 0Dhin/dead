@@ -10,7 +10,8 @@ import {
   writeSetting,
   type SchizoApp,
 } from '@schizo/client'
-import { normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/engine'
+import { deriveBodyDims, normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/engine'
+import { bootstrapSchool } from '../content/world/school'
 import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
 import { bootstrap, camera, defs, hud, hudExtra, setHudPolicy, views } from './manifest.client'
 import { createAccountClient } from './account/client'
@@ -73,6 +74,7 @@ hud.account = createAccountClient()
 const HANDHELD_HORDE = 50
 
 const q = new URLSearchParams(location.search)
+const schoolMap = q.get('map') === 'school'
 
 // --- Which world this tab plays in, and where its hub is.
 //
@@ -158,6 +160,7 @@ if (net === 'match') {
   if (modeParam !== null) console.warn(`[schizo] unknown ?mode=${modeParam} — playing ${DEFAULT_MODE}.`)
   mode = rememberedMode()
 }
+if (schoolMap) mode = 'sandbox'
 if (mode !== DEFAULT_MODE) console.log(`[schizo] mode: ${mode}`)
 
 /**
@@ -170,7 +173,7 @@ if (mode !== DEFAULT_MODE) console.log(`[schizo] mode: ${mode}`)
  * player says so — through `SchizoApp.seed`, the same submitter the boot
  * used, so the two paths place the same world.
  */
-const title = titleWanted(location.search, net)
+const title = !schoolMap && titleWanted(location.search, net)
 if (title) console.log('[schizo] title screen — add ?play (or ?mode=) to skip')
 
 // The round card needs BOTH: a mode that has rounds, and solo. The match half
@@ -388,7 +391,9 @@ if (net === 'match') {
   }
 }
 // The ground alone under a title; the whole world otherwise (ADR 0119).
-const worldBootstrap: typeof bootstrap = title ? (s) => bootstrapGround(s) : (s) => bootstrap(s, { mode, horde })
+const worldBootstrap: typeof bootstrap = schoolMap
+  ? (s) => bootstrapSchool(s, { horde: Number.isFinite(hordeParam) ? horde : 0 })
+  : title ? (s) => bootstrapGround(s) : (s) => bootstrap(s, { mode, horde })
 
 // --- THE TITLE'S CONTRACT (content/ui/title/title.view.ts): the modes as the
 // list shows them, the memory the list opens on, and the work Play does —
@@ -610,7 +615,7 @@ void createSchizoApp({
   // know a client's morph, so a fixed height that clears the tallest body is
   // the only safe answer there. Both are on the deck a moment later, which is
   // what "the two must agree" was always about.
-  pawn: { ...pawnAppOptions(PAWN_TUNING), def: 'pawn', identity: humanoidIdentity, spawnParams, spawnPos: [0, deckStandY(pawnMorph), 6] },
+  pawn: { ...pawnAppOptions(PAWN_TUNING), def: 'pawn', identity: humanoidIdentity, spawnParams, spawnPos: [0, schoolMap ? deriveBodyDims(normalizeMorph(pawnMorph)).capsuleHalf + .02 : deckStandY(pawnMorph), 6] },
   // The platform joins ground and pawn as undeletable for the same reason
   // they are: the place tool would otherwise let you drop the floor every
   // future spawn arrives on, and a world where joining means falling to the

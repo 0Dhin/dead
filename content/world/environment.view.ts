@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { makeScooterPresentation } from '../vehicles/scooter-presentation.view'
 import { uniform } from 'three/tsl'
 import {
   AVATARS_SETTING_KEY,
@@ -288,8 +289,11 @@ function bootMood(): MoodId {
 /** Which named hour the clock is pinned at, or `TOD_CYCLE_INDEX` for "let it
  *  run". A remembered index only — the raw `?tod=` scrub below is a separate
  *  thing and deliberately does NOT write through to it. */
+function defaultTodIndex(): number {
+  return new URLSearchParams(location.search).get('map') === 'school' ? TOD_LABELS.indexOf('Noon') : TOD_CYCLE_INDEX
+}
 function bootTod(): number {
-  return readSettingIndex(TOD_KEY, TOD_LABELS.length, TOD_CYCLE_INDEX)
+  return readSettingIndex(TOD_KEY, TOD_LABELS.length, defaultTodIndex())
 }
 
 /**
@@ -387,6 +391,7 @@ const SUN_PROBE_DIST = 1000
 const SUN_PROBE_FADE = -0.2
 
 export function environment(view: View): Environment {
+  const scooterPresentation = makeScooterPresentation(view.scene)
   // Scratch, all of it — the frame path allocates nothing
   // (docs/performance.md). `sunPos` is reused by every `setSunDir`, `hemiMix`
   // by the hemisphere derivation below.
@@ -761,7 +766,7 @@ export function environment(view: View): Environment {
    *  because a first sight must seed the edge rather than read as one. */
   let lastPause: number | null = null
   let todIndex = bootTod()
-  const scrub = todScrub()
+  let scrub = todScrub()
   /** What is on screen. */
   const look: Look = blankLook()
   /** Where the current mood says the clock stands — before any fade. */
@@ -1195,9 +1200,15 @@ export function environment(view: View): Environment {
       key: TOD_KEY,
       label: 'Time',
       options: [...TOD_LABELS],
-      initial: TOD_CYCLE_INDEX,
+      initial: defaultTodIndex(),
       onSelect: (i) => {
         todIndex = i
+        scrub = null
+        const url = new URL(location.href)
+        if (url.searchParams.has(TOD_PARAM)) {
+          url.searchParams.delete(TOD_PARAM)
+          history.replaceState(history.state, '', url)
+        }
       },
     },
 
@@ -1405,6 +1416,7 @@ export function environment(view: View): Environment {
   }
 
   const update = (f: EnvFrame): void => {
+    scooterPresentation.update(f)
     // ONE lookup for the frame, shared by both readers. Finding the Director
     // is a Map hit once its id is cached, but a world without one (a sandbox)
     // falls through to a scan of every entity — so asking twice would pay for

@@ -9,6 +9,9 @@ import { CLIPS } from '../clips/sample'
 import { applyChairClips } from './chair-clips.view'
 import { applySwimClips } from './swim-clips.view'
 import { applyAirBeats, applyLead, applyPivot, applySkid, applyWallBeats } from './beats.view'
+import { makeScooterIdle, relaxedScooterArms } from './scooter-idle.view'
+
+const scooterIdle = makeScooterIdle()
 
 /**
  * THE PAWN'S JUMP — takeoff, air and landing, each on the honest driver.
@@ -459,6 +462,7 @@ export const pawnPoseClip: PoseClipSource = {
   // whole reason `stride` is optional.
 
   apply(t, c: PoseClipCtx) {
+    const scooterResting = scooterIdle.resting(c)
     // The swim owns its whole body (ADR 0105): a swimmer is airborne to the
     // probe and slow enough to hover, and is neither.
     if (c.mode === 'swim') return applySwimClips(t, c)
@@ -506,6 +510,7 @@ export const pawnPoseClip: PoseClipSource = {
     // — and the procedural absorb is exactly what a landing wants underneath it.
     const landing = landWeight(c)
     applyGroundClips(t, c, landing)
+    if (scooterResting) relaxedScooterArms(t, c)
     // THE BEATS AND THE FIRED REACTIONS (`beats.view.ts`, ADR 0108/0109):
     // a wall's catch — the rig tells content a body on a wall is on the
     // ground (ADR 0091), so it lands on this lane — then the skid and the
@@ -575,6 +580,18 @@ export const pawnPoseClip: PoseClipSource = {
    * straight through and is its static posture, exactly as before.
    */
   seated(t, c) {
+    if (c.posture === 'scooter') {
+      for (const name of Object.keys(t)) t[name] = { x: 0, y: 0, z: 0 }
+      // The contact adapter owns the riding arms. Underneath it keep a live
+      // relaxed idle, so releasing a grip returns to idle rather than a saved
+      // pre-mount walk/weapon pose or the generic seated arm bend.
+      scooterIdle.seated(c)
+      relaxedScooterArms(t, c)
+      t.belly = { x: -.08 }; t.chest = { x: -.06 }
+      t.thighL = { x: -.08, z: -.06 }; t.thighR = { x: .08, z: .06 }
+      t.shinL = { x: -.14 }; t.shinR = { x: -.14 }
+      return
+    }
     applyChairClips(t, c)
   },
 }

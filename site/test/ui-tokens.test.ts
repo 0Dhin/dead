@@ -176,6 +176,7 @@ describe('the surface is bare (ADR 0122’s addendum)', () => {
     // reaching for it is the bare surface leaking away one mark at a time,
     // which is how a body arrived the first time.
     const users = readdirSync(new URL('../../content/ui/', import.meta.url), { recursive: true, encoding: 'utf8' })
+      .map((f) => f.replaceAll('\\', '/'))
       .filter((f) => f.endsWith('.view.ts'))
       .filter((f) => /\bCONTOUR\b/.test(readFileSync(new URL(`../../content/ui/${f}`, import.meta.url), 'utf8')))
     expect(users.sort()).toEqual(['hud/crosshair.view.ts', 'hud/damage.view.ts', 'tokens.view.ts'])
