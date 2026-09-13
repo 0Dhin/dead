@@ -61,10 +61,10 @@ import {
   type TitleFrame,
 } from './layout.view'
 
-/** Seconds the loading beat is held at MINIMUM, however fast the seed and
- *  the skins land. Under this a "preparing" line is a flicker the player
- *  cannot read and will report as a glitch. */
-const HOLD = 0.9
+/** Shared startup preparation makes Survival ready before the next frame.
+ * Do not add an artificial loading delay; a completed job goes straight to
+ * the normal exit fade, while real outstanding work still holds the beat. */
+const HOLD = 0
 /** Seconds the title takes to leave. The camera's takeover is longer (the
  *  shot's `blend`), so the words are gone before the swoop settles. */
 const FADE_OUT = 0.45

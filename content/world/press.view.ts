@@ -18,7 +18,7 @@ import {
   vec4,
 } from 'three/tsl'
 import { bodyIdOf, geomHalfExtents, type PrimGeom, type SimWorld, type V3 } from '@schizo/engine'
-import type { View } from '@schizo/client'
+import { computeView, type View } from '@schizo/client'
 import { asFloat, asVec4 } from './tsl.view'
 
 /**
@@ -211,11 +211,11 @@ export function makePressField(view: View): PressField {
       // Read the last frame's field, write this frame's, and point the grass
       // at what was just written.
       if (latest === 'A') {
-        v.renderer.compute(toB)
+        computeView(v, toB)
         latest = 'B'
         node.value = texB
       } else {
-        v.renderer.compute(toA)
+        computeView(v, toA)
         latest = 'A'
         node.value = texA
       }

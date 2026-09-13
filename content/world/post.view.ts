@@ -776,7 +776,7 @@ function mistNode(u: PostUniforms, env: MistEnv, froxTap: ((uv: Node<'vec2'>, di
 /** The last graph's DoF node, held so its six render targets are freed on a
  *  tier rebuild — a TempNode inside a discarded graph is garbage-collected,
  *  its GPU targets are not. */
-let previousDof: GatherDofNode | null = null
+const lastDof = new WeakMap<View, GatherDofNode>()
 
 export function applyPost(
   view: View,
@@ -786,12 +786,15 @@ export function applyPost(
   vol: Volumetrics | null = null,
   rays: GodRays | null = null,
   frox: Froxels | null = null,
+  retainedResources?: { dispose(): void }[],
 ): void {
   const previous = view.scenePass
+  const previousDof = lastDof.get(view)
 
   const scenePass = pass(view.scene, view.camera, { samples: q.msaa })
   scenePass.setResolutionScale(q.renderScale)
   view.scenePass = scenePass
+  retainedResources?.push(scenePass)
 
   if (!hasPostChain(q)) {
     // The stock linear band territory — no froxels below this line either.
@@ -805,8 +808,8 @@ export function applyPost(
     frox?.buildNode(view, asFloat(scenePass.getViewZNode()), 0, false)
     vol?.release()
     rays?.release()
-    previousDof?.dispose()
-    previousDof = null
+    if (!retainedResources) previousDof?.dispose()
+    lastDof.delete(view)
     // The OFF escape hatch: the scene pass composited straight out, with the
     // pipeline's own tone map and colour transform. Nothing to get wrong.
     //
@@ -820,7 +823,7 @@ export function applyPost(
     view.post.outputColorTransform = true
     view.post.outputNode = uiOff ? asVec4(uiOff.composite(scenePass)) : scenePass
     view.post.needsUpdate = true
-    previous.dispose()
+    if (!retainedResources) previous.dispose()
     return
   }
 
@@ -863,6 +866,7 @@ export function applyPost(
 
   if (q.ao) {
     const aoPass = ao(scenePass.getTextureNode('depth'), scenePass.getTextureNode('normal'), view.camera)
+    retainedResources?.push(aoPass)
     // THE TIER'S, not the module's — the top tier runs this at 1 and doubles
     // the distance AO survives to (see `Quality.aoScale`). The constant below
     // is still the shipped default and still what the fade's numbers were
@@ -956,24 +960,36 @@ export function applyPost(
   // At rest the composite hands the source through exactly — the tile
   // classification is the resting-sharpness invariant the old aim-ramp mix
   // only approximated, and the resting cost collapses with it.
-  previousDof?.dispose()
-  previousDof = null
+  if (!retainedResources) previousDof?.dispose()
+  lastDof.delete(view)
   let dofNode: GatherDofNode | null = null
   if (q.dof) {
     dofNode = gatherDof(color, scenePass.getViewZNode(), u.dofFocus, DOF_FOCAL_LENGTH, u.dofBokeh)
     color = asVec4(dofNode)
-    previousDof = dofNode
+    lastDof.set(view, dofNode)
+    retainedResources?.push(dofNode)
   }
 
   // Linear HDR, and the last thing that may be: the bloom threshold was
   // dialled here and a grade upstream of it would move what blooms.
-  if (q.bloom) color = asVec4(color.add(bloom(color, BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD)))
+  if (q.bloom) {
+    const glow = bloom(color, BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD)
+    retainedResources?.push(glow)
+    color = asVec4(color.add(glow))
+  }
 
   // ── tone map + sRGB. Everything below is display space. ──
   view.post.outputColorTransform = false
   let node = asVec4(renderOutput(color))
 
-  if (q.upscale) node = asVec4(fsr1(node, FSR_SHARPNESS))
+  if (q.upscale) {
+    const upscale = fsr1(node, FSR_SHARPNESS)
+    retainedResources?.push(upscale, { dispose(): void {
+      const input = upscale.textureNode as unknown as { isRTTNode?: boolean; renderTarget?: { dispose(): void } }
+      if (input.isRTTNode) input.renderTarget?.dispose()
+    } })
+    node = asVec4(upscale)
+  }
 
   if (q.grade) {
     // LIVE, not baked. These were three `vec3` constants, which made the split
@@ -1031,7 +1047,7 @@ export function applyPost(
 
   view.post.outputNode = node
   view.post.needsUpdate = true
-  previous.dispose()
+  if (!retainedResources) previous.dispose()
 }
 
 /**

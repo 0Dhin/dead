@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import type { EffectState } from './effect-state.view'
 import { VolumeNodeMaterial } from 'three/webgpu'
 import type { Node, UniformNode } from 'three/webgpu'
 import {
@@ -184,6 +185,7 @@ export interface Volumetrics {
    *  march (a lower tier, or a froxel tier superseding this pass). The mesh,
    *  material and dials stay; `buildNode` brings the pass back on demand. */
   release(): void
+  stash(): EffectState
   /** Per frame: keep the volume on the camera, and let new lights in. */
   update(view: View, dt: number): void
   dispose(): void
@@ -257,6 +259,7 @@ export function makeVolumetrics(view: View): Volumetrics {
   /** The pass built for the CURRENT tier, held only so the next build can
    *  free it — see `Volumetrics.buildNode`. */
   let volPass: ReturnType<typeof pass> | null = null
+  let blur: ReturnType<typeof gaussianBlur> | null = null
 
   return {
     density,
@@ -279,9 +282,24 @@ export function makeVolumetrics(view: View): Volumetrics {
       volPass.setResolutionScale(VOL_RESOLUTION)
       previous?.dispose()
 
-      return gaussianBlur(volPass, VOL_DENOISE).mul(intensity) as unknown as Node<'vec4'>
+      blur?.dispose()
+      blur = gaussianBlur(volPass, VOL_DENOISE)
+      return blur.mul(intensity) as unknown as Node<'vec4'>
+    },
+    stash(): EffectState {
+      const saved = volPass
+      const savedBlur = blur
+      const depth = material.depthNode
+      volPass = null
+      blur = null
+      return {
+        restore(): void { volPass = saved; blur = savedBlur; material.depthNode = depth },
+        dispose(): void { savedBlur?.dispose(); saved?.dispose() },
+      }
     },
     release(): void {
+      blur?.dispose()
+      blur = null
       volPass?.dispose()
       volPass = null
     },
@@ -321,6 +339,8 @@ export function makeVolumetrics(view: View): Volumetrics {
       }
     },
     dispose(): void {
+      blur?.dispose()
+      blur = null
       view.scene.remove(mesh)
       mesh.geometry.dispose()
       material.dispose()

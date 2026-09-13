@@ -21,7 +21,6 @@ import {
   AO_VALID,
   FOCUS_RANGE,
   aoTexelsAt,
-  applyPost,
   driveUniforms,
   initialDrive,
   makePostUniforms,
@@ -29,6 +28,7 @@ import {
   restFor,
   type PostDrive,
 } from './post.view'
+import { makePostPresets } from './post-presets.view'
 import { shotBook } from './camera.view'
 import {
   QUALITY_NAMES,
@@ -640,6 +640,10 @@ export function environment(view: View): Environment {
   /** Scratch for the drawing-buffer query below — reused, not allocated per
    *  frame. */
   const bufSize = new THREE.Vector2()
+  const postPresets = makePostPresets(view, post, {
+    fogColor, deepColor: fogDeep, horizon: fogHaze,
+    sunDir: env.sky.uniforms.sunDir, sunColor: env.sky.uniforms.sunColor,
+  }, volumetrics, godRays, froxels)
 
   const apply = (name: QualityName): void => {
     if (name === current) return
@@ -724,30 +728,10 @@ export function environment(view: View): Environment {
     // UNIFORM makes `resolveSky`'s fog-equals-horizon coupling structural, and
     // the mist now follows the mood the way the inscattering already followed
     // the sun.
-    applyPost(
-      view,
-      q,
-      post,
-      {
-        fogColor,
-        deepColor: fogDeep,
-        horizon: fogHaze,
-        sunDir: env.sky.uniforms.sunDir,
-        sunColor: env.sky.uniforms.sunColor,
-      },
-      volumetrics,
-      godRays,
-      froxels,
-    )
-    // …and compile the new graph's pipelines HERE, where a menu is open and a
-    // held frame is expected, rather than one first draw at a time over the
-    // next minute of play. The pass's colour format and sample count are in
-    // the pipeline cache key (ADR 0124), so a preset that moves MSAA or the
-    // MRT invalidates every pipeline behind it. Fire-and-forget: the frame
-    // loop suppresses itself for the compile and nothing here waits. No
-    // settle: the world is already here, and waiting would let the frames it
-    // waited for compile the new pass one first draw at a time.
-    void view.warm?.(false)
+    postPresets.apply(q)
+    // The settings callback queues this replacement AND its compile together
+    // (ADR 0128), so no target is disposed underneath an active warm. Boot
+    // applies directly before the frame loop exists.
   }
 
   // Applied HERE, not left to the sidebar's mount callback: a world with
@@ -1020,7 +1004,9 @@ export function environment(view: View): Environment {
       // this once at mount with the restored value, which is the same one
       // `bootQuality` just applied.
       onSelect: (_i, option) => {
-        if (isQualityName(option)) apply(option)
+        if (!isQualityName(option) || option === current) return
+        if (view.reconfigure) void view.reconfigure(() => apply(option))
+        else apply(option)
       },
     },
     {

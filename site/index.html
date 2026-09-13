@@ -45,7 +45,7 @@
         background: #0c0f12; color: #f2f6f8;
         font: 400 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text",
               "Segoe UI", system-ui, "Helvetica Neue", Arial, sans-serif;
-        pointer-events: none; user-select: none;
+        pointer-events: auto; user-select: none;
         transition: opacity .45s ease;
         /* Under a notch, the title should still be centred in what is visible. */
         padding: env(safe-area-inset-top) env(safe-area-inset-right)
@@ -85,7 +85,17 @@
       #boot.failed .fail { display: block; }
       /* Dismissed. Faded, then removed from the tree by main.ts — a fixed
          full-screen layer at opacity 0 still composites every frame. */
-      #boot.gone { opacity: 0; }
+      #boot.gone { opacity: 0; pointer-events: none; }
+      #boot[hidden] { display: none; }
+      #quality-status { position: fixed; right: 20px; bottom: 20px; z-index: 10001;
+        padding: 10px 14px; border: 1px solid #44515a; border-radius: 5px;
+        background: rgba(12, 15, 18, .9); color: #c8d3da; font: 12px system-ui;
+        pointer-events: none; }
+      #quality-status[hidden] { display: none; }
+      #boot-status { color: #a8b6bd; font-size: 12px; }
+      #boot-retry { display: none; padding: 10px 18px; color: inherit; background: transparent;
+        border: 1px solid #6f7d84; font: inherit; cursor: pointer; }
+      #boot.slow #boot-retry, #boot.failed #boot-retry { display: block; }
       @media (prefers-reduced-motion: reduce) {
         #boot { transition: none; }
         #boot .line::after { animation: none; width: 100%; }
@@ -93,10 +103,13 @@
     </style>
   </head>
   <body>
+    <div id="quality-status" role="status" aria-live="polite" hidden>Applying graphics…</div>
     <div id="boot" role="status" aria-live="polite">
       <div class="stack">
         <div class="name">dead</div>
         <div class="line"></div>
+        <div id="boot-status">Loading world</div>
+        <button id="boot-retry" type="button">Retry loading</button>
         <div class="fail">this browser could not start the game — the console has the reason.</div>
       </div>
     </div>

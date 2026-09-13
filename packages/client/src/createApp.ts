@@ -13,6 +13,9 @@ import { guardFrame } from './frame-guard'
 import { HitchLog, describeHitch, readHeapMB, readPipelineCounts, type HitchCounts, type HitchState } from './hitch'
 import { TexLog } from './texlog'
 import { releaseWarmBinding, warmScene } from './render/warm'
+import { PreparedComputes } from './render/prepare-compute'
+import { warmRenderPasses } from './render/warm-render-passes'
+import { holdPresentation } from './render/hold-presentation'
 
 /** A site with no `hudExtra` selector. Frozen and shared — it is read every
  *  frame and never written, so one object is the whole allocation. */
@@ -912,7 +915,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     },
     // ADR 0124. Declared below with the frame loop it drives; the handle only
     // forwards, so the TDZ closes long before a site can call it.
-    warm: () => warmNow(),
+    warm: (scope) => warmNow(true, undefined, scope === 'visible'),
     // Derived render state, read-only (ADR 0119) — the site's gate on
     // uncovering a screen before the body on it has its skin.
     wearing: (id) => avatars.isBound(id),
@@ -1118,9 +1121,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
    *
    * `WARM_SETTLE_FRAMES` is a settle: seeding queues ops that drain on a TICK, and
    * every per-entity system (emitters, lamp beams, prim pools, crowd rows)
-   * binds on the first frame its entity is drawn. Compiling before that would
+   * binds during its first CPU frame. Compiling before that would
    * compile a world that has not arrived yet. Three frames is two ticks at
-   * 60 Hz plus one to draw the result.
+   * 60 Hz plus one to bind the result. These frames queue compute and skip
+   * drawing; first-use GPU work belongs to the preparation stage afterward.
    *
    * `warming` suppresses the frame while the compile holds the scene pass's
    * render target: a frame drawn then would render the game into the pass's
@@ -1128,7 +1132,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
    */
   const WARM_SETTLE_FRAMES = 3
   /**
-   * The whole warm's ceiling, ms. NOT a performance number — a deadlock guard.
+   * Asset-preparation watchdog interval, ms; not a GPU deadline.
    *
    * What this one waits on can fail to arrive rather than fail: rAF stops in a
    * background tab, and a VRM fetch can stall without rejecting. Either would
@@ -1144,8 +1148,8 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
    * ⚠ AND IT MUST NOT LAND ON A LIVE COMPILE, which holds the renderer's
    * colour attachments and presents BLACK frames if the loop is let go while
    * it does (`render/warm.ts`'s header, ADR 0125). So it covers only the
-   * phases BEFORE the compile — the settle and the prewarm — and is cancelled
-   * when the compile starts, which bounds itself on a stall from there. If it
+   * phases BEFORE GPU work. CPU settle and background-tab waits defer it;
+   * it is cancelled before compute or scene compilation begins. If it
    * does fire it ABANDONS the warm as well as releasing the frame: a compile
    * started after the frame was let go is the same black frame, later.
    */
@@ -1167,29 +1171,65 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     disarm(): void
   }
   const frameWaiters: (() => void)[] = []
+  const preparedComputes = new PreparedComputes(
+    (node) => { view.renderer.compute(node) },
+    () => {
+      // WebGPU's queue completion covers driver work that the synchronous
+      // compute API merely submits. Three's computeAsync only awaits init.
+      const backend = view.renderer.backend as unknown as {
+        device: { queue: { onSubmittedWorkDone(): Promise<void> } }
+      }
+      return backend.device.queue.onSubmittedWorkDone()
+    },
+  )
+  view.compute = preparedComputes.submit
+  let settling = false
+  let finishing = false
   let warming = false
+  let activeWarmGate: WarmGate | null = null
   const nextFrame = (): Promise<void> => new Promise<void>((r) => frameWaiters.push(r))
-  const runWarm = async (settle: boolean, gate: WarmGate): Promise<void> => {
+  const runWarm = async (settle: boolean, gate: WarmGate, change?: () => void, visibleOnly = false): Promise<void> => {
+    activeWarmGate = gate
+    const qualityChange = change !== undefined
+    let releasePresentation: (() => void) | undefined
     // The hitch log's baseline is void from here: the compile's own frames are
     // long, and on a tier change the median before it described a different
     // machine. Reset at the START, so the frames the warm holds are not the
     // ones it is judged by.
     hitches.reset()
     try {
+      if (qualityChange) {
+        // Capture in the submitted frame's microtask, before WebGPU expires
+        // its canvas texture and before the preset can resize that canvas.
+        await nextFrame()
+        if (gate.abandoned) return
+        releasePresentation = holdPresentation(view.renderer.domElement)
+      }
       // The SETTLE, for the caller that has just seeded: ops drain on a TICK,
       // and every per-entity system (emitters, lamp beams, prim pools, crowd
       // rows) binds on the first frame its entity is drawn, so compiling
-      // sooner would compile a world that has not arrived. Three frames is two
-      // ticks at 60 Hz plus one to draw the result. The TIER caller skips it —
-      // its world is already there, and three frames of waiting is three
-      // frames of the new pass compiling itself one first draw at a time,
-      // which is the stall it called this to avoid.
-      if (settle) for (let i = 0; i < WARM_SETTLE_FRAMES; i++) await nextFrame()
+      // sooner would compile a world that has not arrived. Three CPU frames
+      // settle a seeded world; a tier change needs one to bind its resources.
+      settling = true
+      preparedComputes.begin()
+      opts.onPrepare?.(qualityChange ? 'quality' : 'avatars')
+      change?.()
+      // Systems still bind on real simulation frames, but neither compute
+      // dispatches nor the render/post chain run until preparation owns them.
+      // A graph change needs one CPU frame to bind its new quality resources.
+      for (let i = 0; i < (settle ? WARM_SETTLE_FRAMES : 1); i++) await nextFrame()
+      if (gate.abandoned) return
+      settling = false
+      // Stop spending GPU time on the covered world while assets are prepared.
+      // A graph replacement also belongs inside this exclusive interval:
+      // disposing a target from a menu callback can invalidate a live compile.
+      warming = true
+      opts.onPrepare?.(qualityChange ? 'quality' : 'avatars')
       // Every avatar group, not only the defs already on the map — a wave that
       // brings the first tank must not pay for its VRM bind mid-fight. Inside
       // the try: a malformed VRM rejects the bind, and an unhandled rejection
       // here would poison the chain below for the rest of the session.
-      if (crowd) await crowd.prewarm(world)
+      if (crowd && !qualityChange) await crowd.prewarm(world)
       // Let go while we were loading? Then do not bind the renderer now —
       // the frame is already drawing (see WARM_TIMEOUT_MS above).
       if (gate.abandoned) return
@@ -1198,16 +1238,52 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       // against the wrong attachments (ADR 0125).
       gate.disarm()
       warming = true
+      opts.onPrepare?.(qualityChange ? 'quality' : 'shaders')
+      const computeStart = performance.now()
+      const dispatches = await preparedComputes.flush()
+      console.log(`[schizo] compute preparation: ${dispatches} dispatches in ${(performance.now() - computeStart).toFixed(0)} ms`)
       // …and the world's own second views (the water's planar reflector, on
       // the tier that has one). Asked HERE rather than cached: a tier change
       // queues another warm, and by then the answer can differ.
-      const r = await warmScene(view, environment?.warmViews?.() ?? [])
-      console.log(`[schizo] warm: ${r.pipelines} pipelines over ${r.objects} objects in ${r.ms.toFixed(0)} ms${r.views.length > 0 ? ` (+ ${r.views.join(', ')})` : ''}`)
+      // Full scenario preparation includes hidden effects. The opening view
+      // and preset switches only need their actual passes; later first-use
+      // effects take the renderer's asynchronous pipeline path.
+      if (!qualityChange && !visibleOnly) {
+        const r = await warmScene(view, environment?.warmViews?.() ?? [])
+        console.log(`[schizo] warm: ${r.pipelines} pipelines over ${r.objects} objects in ${r.ms.toFixed(0)} ms${r.views.length > 0 ? ` (+ ${r.views.join(', ')})` : ''}`)
+      }
+      const passesStart = performance.now()
+      const passPipelines = await warmRenderPasses(view, async () => {
+        // The handoff must include a real update: avatar poses, water state
+        // and other late material changes happen there, not in view.render.
+        // Keep async pipeline preparation active through that first frame.
+        finishing = true
+        try { await nextFrame() } finally { finishing = false }
+      }, qualityChange || visibleOnly ? 8 : Infinity)
+      console.log(`[schizo] shadow/post preparation: ${passPipelines} pipelines in ${(performance.now() - passesStart).toFixed(0)} ms`)
+      if (qualityChange) {
+        // Pipeline readiness precedes GPU completion of the final picture.
+        const backend = view.renderer.backend as unknown as {
+          device?: { queue: { onSubmittedWorkDone(): Promise<void> } }
+        }
+        await backend.device?.queue.onSubmittedWorkDone()
+      }
+      if (qualityChange) console.log('[schizo] graphics applied in place')
     } catch (err) {
       // A failed warm is a slower first minute, not a broken session.
       console.warn('[schizo] warm failed — pipelines will compile on first draw:', err)
     } finally {
-      warming = false
+      releasePresentation?.()
+      // A timed-out avatar load can finish after the next queued warm starts.
+      // Its finally must not release that newer compile or hide its loader.
+      if (activeWarmGate === gate) {
+        activeWarmGate = null
+        preparedComputes.cancel()
+        settling = false
+        finishing = false
+        warming = false
+        opts.onPrepare?.('idle')
+      }
     }
   }
   /**
@@ -1224,7 +1300,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
    * wrong about that is a feature that quietly stops working.
    */
   let warmChain: Promise<void> = Promise.resolve()
-  const warmNow = (settle = true): Promise<void> => {
+  const warmNow = (settle = true, change?: () => void, visibleOnly = false): Promise<void> => {
     warmChain = warmChain
       .then(() => {
         // The gate is built HERE, per queued warm, so one warm's deadline can
@@ -1239,9 +1315,15 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
           },
         }
         return Promise.race([
-          runWarm(settle, gate).finally(() => gate.disarm()),
+          runWarm(settle, gate, change, visibleOnly).finally(() => gate.disarm()),
           new Promise<void>((r) => {
-            timer = setTimeout(() => {
+            const timeout = (): void => {
+              // Waiting for visible CPU settle frames is not a hung asset.
+              // Background tabs deliberately stop receiving animation frames.
+              if (settling || document.hidden) {
+                timer = setTimeout(timeout, WARM_TIMEOUT_MS)
+                return
+              }
               timer = null
               console.warn('[schizo] warm timed out before it could compile — releasing the frame')
               gate.abandoned = true
@@ -1249,9 +1331,13 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
               // go, or the first frame out of the gate is the black one. A
               // no-op unless a compile is somehow holding them.
               releaseWarmBinding()
+              preparedComputes.cancel()
+              settling = false
               warming = false
+              opts.onPrepare?.('idle')
               r()
-            }, WARM_TIMEOUT_MS)
+            }
+            timer = setTimeout(timeout, WARM_TIMEOUT_MS)
           }),
         ])
       })
@@ -1261,6 +1347,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     return warmChain
   }
   view.warm = warmNow
+  view.reconfigure = (change) => warmNow(false, change)
   let hudTimer = 0
   let lastHelp = ''
   let lastStats: import('./ui/hud').HudStats | null = null
@@ -1305,7 +1392,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // THE WARM HOLDS THE PICTURE (ADR 0124). `last` moves with it, so the
     // frame that resumes owes one frame of `dt` rather than the whole compile
     // — the sim must not catch up on time nobody was playing through.
-    if (warming) {
+    if (warming && !finishing) {
       last = now
       return
     }
@@ -1430,6 +1517,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // Resolved every frame, not at the 4 Hz stats tick: the governor wants a
     // signal. Stays 0 (→ null) on adapters without `timestamp-query`.
     void view.renderer.resolveTimestampsAsync()
+    void view.renderer.resolveTimestampsAsync('compute')
     const ts = view.renderer.info.render.timestamp
     gpuMs = ts > 0 ? ts : null
     // What a frame is allowed to cost: the player's cap where they picked one,
@@ -2132,7 +2220,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
     // bindings and node updates per render object per pass, and at horde
     // 100 that was 8–9 ms a frame that no panel row showed (docs/performance.md §2).
     const renderT0 = performance.now()
-    view.render()
+    if (!settling) view.render()
     renderMs = renderMs * 0.9 + (performance.now() - renderT0) * 0.1
 
     // The probe's waiters, drained AFTER the draw so they read a submitted
@@ -2141,8 +2229,7 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       const waiting = probeWaiters.splice(0, probeWaiters.length)
       for (const r of waiting) r()
     }
-    // …and the warm's settle, on the same rule and for the same reason: it is
-    // waiting for the systems that bind DURING a frame to have bound.
+    // Preparation waiters need CPU bindings, not a submitted GPU frame.
     if (frameWaiters.length > 0) {
       const waiting = frameWaiters.splice(0, frameWaiters.length)
       for (const r of waiting) r()

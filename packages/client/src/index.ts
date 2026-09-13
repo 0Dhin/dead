@@ -34,6 +34,7 @@ export {
 } from './render/shots'
 export { CHASE_MIN, CHASE_RADII, chaseDistance, chaseRecenter } from './render/chase'
 export { DefaultHud } from './ui/default-hud'
+export { computeView } from './render/prepare-compute'
 export { DomHud, clearSetting, readSetting, readSettingIndex, writeSetting } from './ui/hud'
 // WHAT MACHINE THIS IS (ADR 0116). The classifier is pure and the probe is
 // the browser half; content imports the TYPES to write its auto-default table
