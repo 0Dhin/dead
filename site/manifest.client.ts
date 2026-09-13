@@ -5,6 +5,8 @@
  * manifest.sim.ts.
  */
 import type { Views } from '@schizo/client/def'
+import schoolMapView, { collisionView, openingView } from '../content/scenery/school-map/view'
+import electricScooterView from '../content/vehicles/electric-scooter/view'
 import type { HudExtra } from '@schizo/client'
 import type { SimWorld } from '@schizo/engine'
 import type { ModeUi } from '../content/modes/kit.view'
@@ -33,6 +35,10 @@ import tankzombie_view from '../content/creatures/tankzombie/view'
 import superzombie_view from '../content/creatures/superzombie/view'
 
 export const views: Views = {
+  'school-map': schoolMapView,
+  'school-collision': collisionView,
+  'school-opening': openingView,
+  'electric-scooter': electricScooterView,
   ...props_views,
   axe: axe_view,
   deagle: deagle_view,
