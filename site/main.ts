@@ -14,6 +14,8 @@ import { normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/eng
 import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
 import { bootstrap, camera, defs, hud, hudExtra, setHudPolicy, views } from './manifest.client'
 import { createAccountClient } from './account/client'
+import { enterPreparedMode } from './preparation'
+import { MODE_WARM_AFTER_SEED } from '../content/modes/kit.view'
 import {
   DEFAULT_MODE,
   HORDE_DEFAULT,
@@ -392,22 +394,17 @@ const worldBootstrap: typeof bootstrap = title ? (s) => bootstrapGround(s) : (s)
 // list shows them, the memory the list opens on, and the work Play does —
 // remember the pick, set the HUD's policy for it, seed the population into
 // the running world, and make sure the skins it will wear are warm. The
-// skins are ALSO warmed during the title's idle time (`warm`), which is what
-// makes the Play beat short: by the time anyone has read three words, the
-// hero is worn and the four zombie skins are cached, and `onPlay` awaits a
-// cache. The camera's cue rides `onEnter`.
+// shared character/shader preparation now runs under the first loading cover.
+// Play reuses it, and only modes that seed visible entities need another warm.
+// The camera's cue rides `onEnter` (ADR 0128).
 let app: SchizoApp | null = null
+let initialPreparation: Promise<void> = Promise.resolve()
 if (title) {
   shotBook.title = true
-  const skins = [...new Set(Object.values(worldViews).map((v) => v.avatar?.src).filter((u): u is string => typeof u === 'string'))]
-  const warmSkins = (): Promise<unknown> => Promise.allSettled(skins.map((src) => defaultLoader.warm(src)))
   hud.titleOpts = {
     modes: MODE_IDS.map((id) => ({ id, label: MODE_LABEL[id], blurb: MODE_BLURB[id] })),
     remembered: rememberedMode,
     build: CONTENT.slice(0, 8),
-    warm: () => {
-      void warmSkins()
-    },
     onPlay: async (picked) => {
       // FIRST, and before any await: this runs inside the click or tap that
       // pressed Play, and a handheld's fullscreen may only be asked for from
@@ -432,12 +429,16 @@ if (title) {
       // Seeded last, the ops drain on the tick the title starts to leave, so
       // the first body arrives as the player takes control — which is what
       // the beat was always claiming to cover.
-      await warmSkins()
-      app?.seed((s) => seedPopulation(s, picked, horde))
-      // …AND THE PIPELINES, before the title lets go (ADR 0124): the beat is
-      // the one moment a compile is free, and the seeded world is what it has
-      // to compile.
-      await app?.warm()
+      const started = performance.now()
+      const active = app
+      if (!active) throw new Error('The world is not ready')
+      await enterPreparedMode(
+        initialPreparation,
+        () => active.seed((s) => seedPopulation(s, picked, horde)),
+        MODE_WARM_AFTER_SEED[picked],
+        () => active.warm(),
+      )
+      console.log(`[schizo] mode preparation: ${picked} ${(performance.now() - started).toFixed(0)} ms`)
       console.log(`[schizo] play: ${picked}${horde !== undefined ? ` · horde ${horde}` : ''}`)
     },
     onEnter: () => {
@@ -482,17 +483,45 @@ installMobileDisplay()
 // It waits for the WORLD instead — see `SETTLE_TICKS`. That was the tap's
 // unnamed fourth job, and the only one worth keeping.
 //
-// The overlay is `pointer-events: none` throughout, so nothing here ever
-// swallowed input and nothing downstream changes.
+// The cover blocks menu clicks during preparation, so a player cannot queue
+// multiple graph replacements behind a compile they cannot yet see (ADR 0128).
 const boot = document.getElementById('boot')
+const bootStatus = document.getElementById('boot-status')
+const qualityStatus = document.getElementById('quality-status')
+let initialReady = false
+let dismissTimer: ReturnType<typeof setTimeout> | undefined
+let slowTimer: ReturnType<typeof setTimeout> | undefined
+document.getElementById('boot-retry')?.addEventListener('click', () => location.reload())
 
 const dismissBoot = (): void => {
   if (!boot) return
+  clearTimeout(slowTimer)
+  boot.classList.remove('slow')
   boot.classList.add('gone')
-  // Removed after the fade: a full-screen layer at opacity 0 still composites.
-  // A timeout, because `prefers-reduced-motion` removes the transition and
-  // `transitionend` never comes.
-  setTimeout(() => boot.remove(), 500)
+  // Retain the lightweight DOM loader for a settings transition; hidden
+  // removes it from compositing while the game is running.
+  dismissTimer = setTimeout(() => { boot.hidden = true }, 500)
+}
+
+const showPreparation = (phase: 'avatars' | 'shaders' | 'quality' | 'idle'): void => {
+  if (!boot) return
+  if (phase === 'quality') {
+    // A preset changes the running renderer, not the world or its assets.
+    // Keep the game/settings visible; reserve the boot cover for loading.
+    if (qualityStatus) qualityStatus.hidden = false
+    return
+  }
+  if (phase === 'idle') {
+    if (qualityStatus) qualityStatus.hidden = true
+    if (initialReady) dismissBoot()
+    return
+  }
+  clearTimeout(dismissTimer)
+  clearTimeout(slowTimer)
+  slowTimer = setTimeout(() => boot.classList.add('slow'), 30_000)
+  boot.hidden = false
+  boot.classList.remove('gone')
+  if (bootStatus) bootStatus.textContent = phase === 'avatars' ? 'Preparing characters' : 'Preparing graphics'
 }
 
 /**
@@ -548,6 +577,7 @@ const bootFailed = (err: unknown): void => {
 }
 
 void createSchizoApp({
+  onPrepare: showPreparation,
   defs,
   views: worldViews,
   net,
@@ -611,17 +641,17 @@ void createSchizoApp({
 })
   .then((a) => {
     app = a
-    // THE PIPELINES UNDER THE COVER (ADR 0124), on the path that has no
-    // title: a world param (`?play`, `?mode=`…) bootstraps the population at
-    // tick 0, so the world is already there and the cover is the beat. The
-    // title path warms in `onPlay` instead, after ITS population is seeded.
-    //
-    // ALONGSIDE the reveal, never in front of it. `settleThenReveal` owns the
-    // only escape hatch the boot cover has (`SETTLE_MAX_MS`), and putting the
-    // warm ahead of it would put that cap behind everything the warm waits
-    // on — frames a background tab never delivers among them. The two race,
-    // and the cover comes off on whichever finishes first.
-    settleThenReveal(a)
-    if (!title) void a.warm()
+    // Both entry paths prepare the shared scene under the cover (ADR 0128).
+    // The DOM indicator and retry remain responsive without drawing the world.
+    const started = performance.now()
+    initialPreparation = a.warm('visible').then(() => {
+      console.log(`[schizo] initial preparation: ${(performance.now() - started).toFixed(0)} ms`)
+      initialReady = true
+      clearTimeout(slowTimer)
+      boot?.classList.remove('slow')
+      if (bootStatus) bootStatus.textContent = 'Finishing up'
+      settleThenReveal(a)
+    })
+    void initialPreparation.catch(bootFailed)
   })
   .catch(bootFailed)

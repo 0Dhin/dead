@@ -392,7 +392,10 @@ export const waterLevel = (water: WaterUniforms, xz: Node<'vec2'>): Node<'float'
     const inDisc = d.length().lessThanEqual(p.z)
     const inBox = d.x.abs().lessThanEqual(p.z).and(d.y.abs().lessThanEqual(p.w))
     const inside = isRound.greaterThan(0.5).select(inDisc, inBox).and(int(k).lessThan(water.count))
-    level = asFloat(inside.select(level.max(asFloat(water.levels.element(k))), level))
+    // Keep the accumulated expression in ONE branch of the graph. Selecting
+    // between max(level, h) and level expands its entire history twice in WGSL
+    // (256 first-pool checks at eight pools). Mask this pool, then reduce.
+    level = asFloat(level.max(inside.select(asFloat(water.levels.element(k)), float(WATER_NONE))))
   }
   return level
 }
@@ -419,7 +422,7 @@ export const liliesAt = (water: WaterUniforms, xz: Node<'vec2'>): Node<'float'> 
     const inDisc = d.length().lessThanEqual(p.z)
     const inBox = d.x.abs().lessThanEqual(p.z).and(d.y.abs().lessThanEqual(p.w))
     const inside = round.greaterThan(0.5).select(inDisc, inBox).and(int(k).lessThan(water.count))
-    out = asFloat(inside.select(out.max(asFloat(water.lilies.element(k))), out))
+    out = asFloat(out.max(inside.select(asFloat(water.lilies.element(k)), float(0))))
   }
   return out
 }

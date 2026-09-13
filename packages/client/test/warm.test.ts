@@ -41,6 +41,8 @@ function mkView(): {
   const scene = { traverse: (cb: (o: unknown) => void) => cb({ visible: true, frustumCulled: true }) }
   const view = {
     renderer: {
+      getDrawingBufferSize: (v: THREE.Vector2) => v.set(1280, 720),
+      initRenderTarget: () => {},
       getRenderTarget: () => target,
       setRenderTarget: (t: unknown) => {
         target = t
@@ -61,7 +63,7 @@ function mkView(): {
     },
     scene,
     camera: {},
-    scenePass: { renderTarget: passTarget, getMRT: () => passMrt },
+    scenePass: { renderTarget: passTarget, getMRT: () => passMrt, setSize: () => {} },
   } as unknown as View
   return {
     view,
@@ -76,6 +78,21 @@ function mkView(): {
 }
 
 describe('warmScene’s binding (ADR 0125)', () => {
+  it('sizes and allocates the target before the first pipeline is compiled', async () => {
+    const { view, settle } = mkView()
+    const order: string[] = []
+    vi.spyOn(view.scenePass, 'setSize').mockImplementation((w, h) => { order.push(`size:${w}x${h}`) })
+    vi.spyOn(view.renderer, 'initRenderTarget').mockImplementation(() => { order.push('allocate') })
+    const compile = view.renderer.compileAsync
+    vi.spyOn(view.renderer, 'compileAsync').mockImplementation((...args) => {
+      order.push('compile')
+      return compile(...args)
+    })
+    const done = warmScene(view)
+    expect(order).toEqual(['size:1280x720', 'allocate', 'compile'])
+    settle()
+    await done
+  })
   it('binds the scene pass and its MRT for the compile', async () => {
     const { view, calls, settle } = mkView()
     const done = warmScene(view)
@@ -157,18 +174,20 @@ describe('warmScene’s binding (ADR 0125)', () => {
     }
   })
 
-  it('gives up on a STUCK compile, and hands the renderer back', async () => {
+  it('stops on a stalled compile but retains its target until the active batch settles', async () => {
     // A lost adapter, a background tab, an unsettled queue: all of them stop
     // creating pipelines at once, which is what separates them from slow.
     vi.useFakeTimers()
     try {
-      const { view, priorTarget, priorMrt, compiled } = mkView()
+      const { view, priorTarget, priorMrt, compiled, settle } = mkView()
       const done = warmScene(view)
       const caught = done.catch((e: Error) => e.message)
       compiled()
       await vi.advanceTimersByTimeAsync(1_000)
       // …and then nothing, ever again.
       await vi.advanceTimersByTimeAsync(WARM_STALL_MS + 1_000)
+      expect(view.renderer.getRenderTarget()).not.toBe(priorTarget)
+      settle()
       expect(await caught).toMatch(/stalled/)
       expect(view.renderer.getRenderTarget()).toBe(priorTarget)
       expect(view.renderer.getMRT()).toBe(priorMrt)
@@ -207,13 +226,15 @@ describe('warmScene’s binding (ADR 0125)', () => {
     // without this the picture is held for a session that never comes back.
     vi.useFakeTimers()
     try {
-      const { view, priorTarget } = mkView()
+      const { view, priorTarget, settle } = mkView()
       ;(view.renderer as unknown as { _pipelines: undefined })._pipelines = undefined
       const done = warmScene(view)
       const caught = done.catch((e: Error) => e.message)
       await vi.advanceTimersByTimeAsync(WARM_STALL_MS * 2)
       expect(await Promise.race([caught, Promise.resolve('still waiting')])).toBe('still waiting')
       await vi.advanceTimersByTimeAsync(WARM_BLIND_MS)
+      expect(view.renderer.getRenderTarget()).not.toBe(priorTarget)
+      settle()
       expect(await caught).toMatch(/no pipeline count/)
       expect(view.renderer.getRenderTarget()).toBe(priorTarget)
     } finally {
@@ -336,6 +357,8 @@ describe('warmScene’s second views wait their turn', () => {
     let mrt: unknown = null
     const view = {
       renderer: {
+        getDrawingBufferSize: (v: THREE.Vector2) => v.set(1280, 720),
+        initRenderTarget: () => {},
         getRenderTarget: () => target,
         setRenderTarget: (t: unknown) => { target = t },
         getMRT: () => mrt,
@@ -352,7 +375,7 @@ describe('warmScene’s second views wait their turn', () => {
       },
       scene: { traverse: (cb: (o: unknown) => void) => cb({ visible: true, frustumCulled: true }) },
       camera: { name: 'main' },
-      scenePass: { renderTarget: passTarget, getMRT: () => passMrt },
+      scenePass: { renderTarget: passTarget, getMRT: () => passMrt, setSize: () => {} },
     } as unknown as View
 
     const p = warmScene(view, [

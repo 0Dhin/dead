@@ -60,6 +60,13 @@ export const MODE_UI: Record<ModeId, ModeUi> = {
   sandbox: { wave: false },
 }
 
+/** Whether choosing this mode adds visible entities immediately. Survival
+ * only seeds its invisible director; the crowd is prepared at startup. */
+export const MODE_WARM_AFTER_SEED: Record<ModeId, boolean> = {
+  survival: false,
+  sandbox: true,
+}
+
 /**
  * WHAT WENT WITH THE GAMEPLAY PAGE (ADR 0119): `MODE_OPTIONS` (the picker's
  * labels), `MODE_HORDE` (which modes offered a horde row) and `HORDE_OPTIONS`

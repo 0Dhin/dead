@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { readPipelineCounts } from '../hitch'
 import type { ScenePass, View } from './view'
+import { warmBatches, yieldWarmWork } from './warm-batches'
 
 /**
  * THE WARM — compile every pipeline the scene can need, before anyone is
@@ -65,8 +66,8 @@ import type { ScenePass, View } from './view'
  * puts it back for a caller that has stopped waiting. The warm is serialized
  * by its caller, so there is at most one binding at a time.
  *
- * Releasing it early is not free either, which is why the wait ends on a
- * STALL rather than a deadline — see {@link WARM_STALL_MS}.
+ * A stall stops further batches (ADR 0128); it does not cancel three's active
+ * queue. That batch must settle before its attachments can be released.
  *
  * ── WHAT IT DOES NOT COVER, STATED PLAINLY ──
  *
@@ -240,6 +241,7 @@ export async function warmScene(view: View, extra: readonly WarmView[] = []): Pr
   const before = counts.pipelines
   const renderer = view.renderer
   const pass = view.scenePass
+  const batches = warmBatches(view.scene)
   const warmed: string[] = []
   let objects = 0
   held = { view, target: renderer.getRenderTarget(), mrt: renderer.getMRT() }
@@ -269,35 +271,49 @@ export async function warmScene(view: View, extra: readonly WarmView[] = []): Pr
    */
   type Mrt = ReturnType<ScenePass['getMRT']> | null
   const compileOne = async (target: THREE.RenderTarget | null, mrt: Mrt, camera: THREE.Camera): Promise<void> => {
-    // The visibility window is per view, for the same reason it exists at all:
-    // the compile walks the scene the way a frame does, so it must see
-    // everything — and the restore has to be SYNCHRONOUS with the call, before
-    // anything is awaited (see the header).
-    const restore: Restore[] = []
-    view.scene.traverse((o) => {
-      restore.push({ o, visible: o.visible, culled: o.frustumCulled })
-      o.visible = true
-      o.frustumCulled = false
-    })
-    objects = Math.max(objects, restore.length)
-    let done: Promise<void>
-    try {
-      renderer.setRenderTarget(target)
-      renderer.setMRT(mrt)
-      done = renderer.compileAsync(view.scene, camera)
-    } finally {
-      for (const r of restore) {
-        r.o.visible = r.visible
-        r.o.frustumCulled = r.culled
+    for (let index = 0; index < batches.length; index++) {
+      if (index > 0) await yieldWarmWork()
+      // Restore visibility synchronously, before any compile awaits.
+      const restore: Restore[] = []
+      view.scene.traverse((o) => {
+        restore.push({ o, visible: o.visible, culled: o.frustumCulled })
+        o.visible = true
+        o.frustumCulled = false
+      })
+      objects = Math.max(objects, restore.length)
+      let done: Promise<void>
+      try {
+        renderer.setRenderTarget(target)
+        renderer.setMRT(mrt)
+        done = renderer.compileAsync(batches[index]!, camera, view.scene)
+      } finally {
+        for (const r of restore) {
+          r.o.visible = r.visible
+          r.o.frustumCulled = r.culled
+        }
+      }
+      try {
+        await untilStalled(view, done)
+      } catch (error) {
+        // Timing out does not cancel three's async queue. Keep its attachments
+        // alive until this batch settles, then skip the remaining batches.
+        console.warn('[schizo] warm stopped scheduling; waiting for the active batch to release its target', error)
+        await done.catch(() => {})
+        throw error
       }
     }
-    await untilStalled(view, done)
   }
 
   // The OUTER `finally` is the one that matters: every path out of here — a
   // throw from the bind itself, a rejected compile, a stall — has to hand the
   // attachments back, or the frame that resumes is the black one.
   try {
+    // A freshly replaced PassNode starts at 1x1. Size and allocate its real
+    // attachments before compiling; a resize later would dispose those held
+    // by an in-flight compile. These are the renderer's public APIs.
+    const size = renderer.getDrawingBufferSize(new THREE.Vector2())
+    pass.setSize(size.x, size.y)
+    renderer.initRenderTarget(pass.renderTarget)
     // The bind is this module's rather than `PassNode.compileAsync`'s (see the
     // header): the same two lines, but with a release a watchdog can reach.
     await compileOne(pass.renderTarget, pass.getMRT(), view.camera)

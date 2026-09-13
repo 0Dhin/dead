@@ -13,6 +13,7 @@ import {
   type VrmLoader,
 } from './avatar'
 import type { RigRenderer } from './rig'
+import { yieldWarmWork } from './warm-batches'
 
 /** Scratch for the crowd's feet-only hip correction (see `poseRowReference`). */
 const _crowdLift = new THREE.Vector3()
@@ -287,6 +288,18 @@ const buildKjProgram = (
 export class AvatarCrowd {
   private readonly groups = new Map<string, CrowdGroup>()
   private readonly building = new Set<string>()
+  private readonly pendingBuilds = new Map<string, Promise<void>>()
+
+  private startBuild(defName: string, morph: BodyMorph): Promise<void> {
+    const pending = this.pendingBuilds.get(defName)
+    if (pending) return pending
+    this.building.add(defName)
+    const job = this.build(defName, morph)
+    this.pendingBuilds.set(defName, job)
+    const clear = (): void => { this.pendingBuilds.delete(defName) }
+    void job.then(clear, clear)
+    return job
+  }
   private frameNo = 0
   /** Reused membership scratch (hot-loop allocation rule). */
   private readonly members: number[] = []
@@ -587,8 +600,9 @@ export class AvatarCrowd {
         const view = this.views[ent.defName]
         if (!view?.avatar || !view.rig) continue
         if (this.groups.has(ent.defName) || this.building.has(ent.defName)) continue
-        this.building.add(ent.defName)
-        void this.build(ent.defName, ent.morph)
+        void this.startBuild(ent.defName, ent.morph).catch((error) => {
+          console.warn('[schizo] crowd preparation failed:', error)
+        })
       }
   }
 
@@ -613,15 +627,17 @@ export class AvatarCrowd {
     for (const ent of world.entities.values()) {
       if (!morphs.has(ent.defName)) morphs.set(ent.defName, ent.morph)
     }
-    const jobs: Promise<void>[] = []
     for (const defName of Object.keys(this.views)) {
       const view = this.views[defName]
       if (!view?.avatar || !view.rig) continue
+      // A group already loading from a settle frame is work to await, not
+      // evidence that the group is ready to compile.
+      const pending = this.pendingBuilds.get(defName)
+      if (pending) { await pending; continue }
       if (this.groups.has(defName) || this.building.has(defName)) continue
-      this.building.add(defName)
-      jobs.push(this.build(defName, morphs.get(defName) ?? DEFAULT_MORPH))
+      await this.startBuild(defName, morphs.get(defName) ?? DEFAULT_MORPH)
+      await yieldWarmWork()
     }
-    await Promise.all(jobs)
   }
 
   /** Per-body fit off the reference — uniform-morph exact ratios. ONE

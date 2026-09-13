@@ -1,5 +1,14 @@
 # STATUS — where we are right now
 
+**Local branch `codex/smooth-loading`, 2026-09-13:** shared startup preparation,
+bounded shader batches and serialized graphics changes follow the reported
+Brave stalls. See [ADR 0128](docs/decisions/0128-startup-preparation-is-shared-and-yields-to-the-browser.md)
+for observed errors, changes and remaining real-GPU verification. This local
+change is not published and is not a claim that all browser stalls are fixed.
+The latest grass optimization exposed an unwritten cached shader value and
+hid the meadow. The offending selection mode is removed, with a regression
+that fails before the fix; grass visibility still awaits user confirmation.
+
 *(This file answers ONE question: what is true of the tree today. It is
 **replaced, never appended**. The narrative is `git log -- STATUS.md`, the
 reasoning is [docs/decisions/](docs/decisions/), the map is

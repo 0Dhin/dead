@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import type { EffectState } from './effect-state.view'
 import type { Node, UniformNode } from 'three/webgpu'
 import { screenSize, screenUV, uniform, vec2, vec4 } from 'three/tsl'
 import { godrays } from 'three/addons/tsl/display/GodraysNode.js'
@@ -166,6 +167,7 @@ export interface GodRays {
   /** Free the pass without building a successor — a graph that skips the
    *  march (froxel tiers) must still release the LAST graph's target. */
   release(): void
+  stash(): EffectState
   dispose(): void
 }
 
@@ -247,6 +249,14 @@ export function makeGodRays(light: THREE.DirectionalLight): GodRays {
       // alpha. Nothing downstream reads it today, which is precisely why it
       // would never have been noticed.
       return vec4(asVec3(tint).mul(shaped).mul(bias), 0) as unknown as Node<'vec4'>
+    },
+    stash(): EffectState {
+      const saved = node
+      node = null
+      return {
+        restore(): void { node = saved },
+        dispose(): void { saved?.dispose() },
+      }
     },
     release(): void {
       node?.dispose()

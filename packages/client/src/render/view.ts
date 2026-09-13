@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { RenderPipeline, WebGPURenderer } from 'three/webgpu'
+import { RenderPipeline, WebGPURenderer, type ComputeNode } from 'three/webgpu'
 import { pass } from 'three/tsl'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 // Type-only, and type-only back (api.ts imports View/Environment from here)
@@ -7,6 +7,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import type { EnvFrame, SettingSpec } from '../api'
 import { makeSky, type ResolvedSky, type Sky, type SkyPalette } from './sky'
 import type { WarmView } from './warm'
+import { useAsyncPipelines } from './async-pipelines'
 import {
   classify,
   describeDevice,
@@ -39,6 +40,8 @@ export interface View {
   /** The frame goes through this, not renderer.render — it carries the post
    * stack (scene pass + soft bloom on HDR emitters). */
   render: () => void
+  /** Set by the app to pace first-use compute work during preparation. */
+  compute?: (nodes: ComputeNode | ComputeNode[]) => void
   /** The post pipeline, exposed so a world's environment hook (or the dev
    *  console) can rebuild `post.outputNode` for its own stack. */
   post: RenderPipeline
@@ -58,12 +61,12 @@ export interface View {
    * optional so a bare `makeView` (a test, the studio) still satisfies the
    * type.
    *
-   * `settle` waits a few frames for a freshly seeded world's systems to bind,
-   * which is what the SITE needs after seeding and what a tier switch must
-   * NOT do: its world is already there, and three frames of waiting is three
-   * frames of the new pass compiling itself one first draw at a time.
+   * `settle` waits three CPU frames for a seeded world's systems to bind;
+   * false needs only one for a graphics change. These frames do not draw.
    */
   warm?: (settle?: boolean) => Promise<void>
+  /** Queue a graph/target replacement behind any active shader compile. */
+  reconfigure?: (change: () => void) => Promise<void>
 }
 
 // Bloom is mist-glow on HDR emitters ONLY (muzzle flash, tracers — anything
@@ -149,6 +152,7 @@ export async function makeView(mount: HTMLElement = document.body): Promise<View
     throw webgpuDoor(mount, `adapter refused: ${e instanceof Error ? e.message : e}`)
   }
   mount.appendChild(renderer.domElement)
+  useAsyncPipelines(renderer.backend as unknown as Parameters<typeof useAsyncPipelines>[0])
 
   const scene = new THREE.Scene()
 
@@ -188,16 +192,17 @@ export async function makeView(mount: HTMLElement = document.body): Promise<View
   const post = new RenderPipeline(renderer)
   const scenePass = pass(scene, camera) // inherits the renderer's MSAA samples
   post.outputNode = scenePass.add(bloom(scenePass, BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD))
-  const render = (): void => {
-    post.render()
-  }
 
   // After `init()`: half the signals are the device's (granted features,
   // compat mode, limits). `?device=`/`?gpu=` force it for this tab only.
   const device = classify(probeSignals(renderer as unknown as Parameters<typeof probeSignals>[0], adapterInfo), parseDeviceOverride(location.search))
   console.info(`[schizo] device: ${describeDevice(device)}`)
 
-  return { renderer, scene, camera, render, post, scenePass, device, dynamicScale: 1, onResize }
+  const view: View = {
+    renderer, scene, camera, render: () => view.post.render(),
+    post, scenePass, device, dynamicScale: 1, onResize,
+  }
+  return view
 }
 
 /** The adapter's own account of itself, or null — a normal answer: some

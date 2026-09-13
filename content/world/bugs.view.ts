@@ -15,7 +15,7 @@ import {
   vec3,
 } from 'three/tsl'
 import type { ComputeNode, Node } from 'three/webgpu'
-import type { View } from '@schizo/client'
+import { computeView, type View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
 import { driveCells, hash2, makeRing, windowFor, type Cull, type Ring as LatticeRing, type RingArgs, type RingShape } from './lattice.view'
 import { dryField, landSample, makeHeightSampler, pavedWeight, wetAt, type TerrainView } from './terrain.view'
@@ -550,9 +550,9 @@ export function makeBugs(view: View, terrain: TerrainView, press: PressField, cu
       uRight.value.set(m[0]!, m[1]!, m[2]!)
       uUp.value.set(m[4]!, m[5]!, m[6]!)
       driveCells(active, cull.cam.value)
-      view.renderer.compute(arms)
-      view.renderer.compute(scatters)
-      view.renderer.compute(caps)
+      computeView(view, arms)
+      computeView(view, scatters)
+      computeView(view, caps)
     },
     setTier(q, row): void {
       // Insects ride the Grass row, because they are the same statement about

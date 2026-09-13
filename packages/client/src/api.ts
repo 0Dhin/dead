@@ -426,6 +426,8 @@ export interface PawnOptions {
 }
 
 export interface SchizoAppOptions {
+  /** Loading UI lives in the host so it can keep animating while the 3D loop rests. */
+  onPrepare?: (phase: 'avatars' | 'shaders' | 'quality' | 'idle') => void
   /** Sim defs, keyed by registry name (the world's sim manifest). */
   defs: Record<string, EntityDef>
   /** View defs, keyed by the same names (the world's client manifest). */
@@ -546,18 +548,19 @@ export interface SchizoApp {
    */
   seed(fn: (s: SpawnSubmitter) => void): boolean
   /**
-   * Compile every pipeline the world can need, now, so no later frame has to
-   * (ADR 0124, `render/warm.ts` for why).
+   * Prepare graphics under a loading cover. `visible` prepares the current
+   * view's real scene, shadow and post passes in paced batches. The default
+   * `all` also compiles hidden scene variants for seeded scenarios.
    *
    * Lets a few frames pass so the world's own systems bind, builds the avatar
    * groups nobody has asked for yet, then compiles. DRAWING STOPS for the
    * compile itself — the scene pass's target is bound — so this belongs to a
    * loading beat and never to a gameplay path.
    *
-   * Bounded: everything it waits on can fail to ARRIVE rather than fail, so it
-   * gives up after a timeout rather than holding the frame forever.
+   * Asset arrival has a watchdog. Active GPU compilation must finish before
+   * releasing its render bindings. Later first-use effects compile async.
    */
-  warm(): Promise<void>
+  warm(scope?: 'visible' | 'all'): Promise<void>
   /**
    * Is this entity wearing its skinned avatar RIGHT NOW, rather than the prim
    * rig underneath it?

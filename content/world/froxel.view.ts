@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import type { EffectState } from './effect-state.view'
 import { Storage3DTexture, TimestampQuery } from 'three/webgpu'
 import type { ComputeNode, Node, UniformNode } from 'three/webgpu'
 import {
@@ -26,7 +27,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
-import type { View } from '@schizo/client'
+import { computeView, type View } from '@schizo/client'
 import { cloudShade, MAX_POOLS, type LookUniforms, type WaterUniforms } from './terrain.view'
 import {
   MIST_AERIAL,
@@ -343,6 +344,7 @@ export interface Froxels {
    * and compiles compute pipelines.
    */
   buildNode(view: View, viewZ: Node<'float'>, scale: number, shadowed: boolean): Vec4Tsl | null
+  stash(): EffectState
   /**
    * One trilinear read of the integrated volume — rgb = in-scatter reaching
    * the eye by `distAxial`, a = transmittance to it. Built for the SCENE
@@ -575,11 +577,13 @@ export function makeFroxels(
             .and(sc.y.lessThanEqual(1))
             .and(sc.z.lessThanEqual(1))
           If(inMap, () => {
-            // Manual depth compare (`level(0)` — compute has no derivatives;
-            // a comparison sampler is fragment furniture). Stored < ref means
+            // Manual depth compare via a texel load: Three's sampled-level
+            // path emits a float LOD, invalid for WGSL depth textures. Stored < ref means
             // something nearer the light owns this air. Outside the ±45 m
             // box the air counts as lit, same edge the shadows stop at.
-            const stored = asFloat(shadowTex.sample(vec2(sc.x, sc.y.oneMinus())).level(float(0)).r)
+            const size = vec2(shadowTex.size(int(0)) as Node<'uvec2'>)
+            const texel = vec2(sc.x, sc.y.oneMinus()).mul(size).floor().clamp(0, size.sub(1))
+            const stored = asFloat(shadowTex.load(texel).r)
             // TSL's `a.step(b)` puts the CALLEE in the x slot (step(edge=b,
             // x=a)) — the reverse of GLSL's argument order, and exactly the
             // kind of inversion that ships shafts carved backwards. Lit means
@@ -716,6 +720,21 @@ export function makeFroxels(
       deepColor.value.copy(deep)
       horizonColor.value.copy(horizon)
     },
+    stash(): EffectState {
+      const saved = { injectTex, integTex, injectCompute, integCompute, dims, tierShadowed }
+      injectTex = integTex = null
+      injectCompute = integCompute = null
+      return {
+        restore(): void {
+          ;({ injectTex, integTex, injectCompute, integCompute, dims, tierShadowed } = saved)
+          shadowOn.value = 0
+        },
+        dispose(): void {
+          saved.injectTex?.dispose()
+          saved.integTex?.dispose()
+        },
+      }
+    },
     buildNode(v: View, viewZ: Node<'float'>, scale: number, shadowed: boolean): Vec4Tsl | null {
       disposeVolumes()
       if (scale <= 0) return null
@@ -822,8 +841,8 @@ export function makeFroxels(
       }
       spotCount.value = spots.length
 
-      v.renderer.compute(injectCompute)
-      v.renderer.compute(integCompute)
+      computeView(v, injectCompute)
+      computeView(v, integCompute)
       // The app resolves RENDER timestamps on its own cadence; compute has
       // its own query pool, and nobody else knows this module spends any —
       // unresolved, the pool exhausts in seconds and three warns every frame.

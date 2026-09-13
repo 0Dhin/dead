@@ -17,7 +17,7 @@ import {
   vec4,
 } from 'three/tsl'
 import { bodyIdOf, type SimWorld } from '@schizo/engine'
-import type { View } from '@schizo/client'
+import { computeView, type View } from '@schizo/client'
 import { waterLevelAt, type TerrainRecipe } from '../terrain/kit'
 import { halfExtentsOf } from './press.view'
 import { asFloat, asVec4 } from './tsl.view'
@@ -287,11 +287,11 @@ export function makeRippleField(view: View): RippleField {
         // slow frame reads the field it just wrote, in place.
         if (n === 1) prevOrigin.value.copy(origin.value)
         if (latest === 'A') {
-          v.renderer.compute(toB)
+          computeView(v, toB)
           latest = 'B'
           node.value = texB
         } else {
-          v.renderer.compute(toA)
+          computeView(v, toA)
           latest = 'A'
           node.value = texA
         }

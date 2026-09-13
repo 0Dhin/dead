@@ -105,7 +105,7 @@ import { PALETTE } from './palette.view'
  *
  * A node that is BUILT costs whether or not its result is read: the viewport
  * copy copies the whole drawing buffer, a reflector renders the scene. So
- * there are three complete graphs, compiled at boot, and `setTier` assigns
+ * there are three complete graphs, prepared as needed, and `setTier` assigns
  * one — a swap, never a rebuild (ADR 0016):
  *
  *   CHEAP  (water < 1)      one ripple layer forward-differenced, the wave
@@ -1232,7 +1232,7 @@ export function makeWater(
       return wet.size
     },
     setTier(q) {
-      // A SWAP, not a rebuild: all three pipelines were compiled at boot. A
+      // Swap an existing graph; preparation compiles the selected variant. A
       // graph not worn does no work — the cheap one has no viewport node, the
       // full one no reflector, so neither the copy nor the mirrored render
       // happens on a tier that did not ask for it.

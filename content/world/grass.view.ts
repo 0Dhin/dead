@@ -17,7 +17,7 @@ import {
 } from 'three/tsl'
 import type { ComputeNode, Node } from 'three/webgpu'
 import { driveCells, hash2, makeRing, windowFor, type Cull, type Ring as LatticeRing, type RingArgs, type RingShape } from './lattice.view'
-import type { View } from '@schizo/client'
+import { computeView, type View } from '@schizo/client'
 import { makeCelMaterial } from '@schizo/client/materials'
 import { cloudShade, crackAt, dryField, grassOnSlope, groundAlbedo, landSample, liliesAt, makeHeightSampler, pavedWeight, underwaterAt, waterLevel, type TerrainView } from './terrain.view'
 import { pressAt, type PressField } from './press.view'
@@ -655,7 +655,13 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
         const centre = c.add(vec2(0.5, 0.5)).add(j).mul(CLUMP_M)
         const d = xz.sub(centre).length()
         const closer = d.lessThan(bestD)
-        bestD = asFloat(closer.select(d, bestD))
+        // Distance is a minimum reduction. Keep the winning-centre test
+        // against the OLD minimum so ties still retain the first centre,
+        // without generating a second conditional chain for the distance.
+        bestD = asFloat(bestD.min(d))
+        // Keep normal selection here: r185's uniformFlow caches an unwritten
+        // property when this centre is reused for placement and density.
+        // That zero centre hashes to zero and silently hides the meadow.
         bestC = asVec2(closer.select(centre, bestC))
       }
     }
@@ -796,6 +802,9 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
     // record, the indirect draw — is `lattice.view.ts`. What this ring
     // supplies is the gate.
     const lat = makeRing(ring, geo, cull, (a) => bladeAt(ring, a).alive)
+    lat.arm.name = `grass-arm-${t}-${ring.plant}`
+    lat.scatter.name = `grass-scatter-${t}-${ring.plant}`
+    lat.cap.name = `grass-cap-${t}-${ring.plant}`
     const b = bladeAt(ring, lat)
     const { rootXZ, ground, tuft, clump, cover, r1, r2, r4, moist } = b
     // A floating species rides the wave field: the root bobs by its height and
@@ -1041,9 +1050,9 @@ export function makeGrass(view: View, terrain: TerrainView, press: PressField, c
       // is ONE call with every ring in it — the renderer's array form puts
       // them in a single pass — and the three stages are three passes, because
       // a pass boundary is the ordering guarantee the cap depends on.
-      view.renderer.compute(arms)
-      view.renderer.compute(scatters)
-      view.renderer.compute(caps)
+      computeView(view, arms)
+      computeView(view, scatters)
+      computeView(view, caps)
     },
     setTier(q: Quality, row: number): void {
       const g = GRASS_TIERS[Math.min(GRASS_TIERS.length - 1, Math.max(0, row))]!
