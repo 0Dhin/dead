@@ -312,4 +312,6 @@ failed on `nodeVar10` before the fix and passes after it. The size-only checks
 were insufficient. Normal centre selection retains nine more branches, with
 bounds of 30 for eleven rings and 46 for the others. All 24 targeted grass and
 water shader tests pass, as do site typecheck, engine check and production
-build. The corrected meadow still needs visual confirmation in Brave.
+build. Radko subsequently reported that grass looks fine and requested
+Dhin's final visual review. Fresh timings with the corrected meadow remain
+pending; the invalid capture above is not evidence of a performance gain.

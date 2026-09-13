@@ -7,7 +7,8 @@ for observed errors, changes and remaining real-GPU verification. This local
 change is not published and is not a claim that all browser stalls are fixed.
 The latest grass optimization exposed an unwritten cached shader value and
 hid the meadow. The offending selection mode is removed, with a regression
-that fails before the fix; grass visibility still awaits user confirmation.
+that fails before the fix. Radko reports that grass now looks fine; Dhin's
+final visual review and a fresh performance comparison remain pending.
 
 *(This file answers ONE question: what is true of the tree today. It is
 **replaced, never appended**. The narrative is `git log -- STATUS.md`, the
