@@ -1,14 +1,21 @@
 # STATUS — where we are right now
 
-**Local branch `codex/smooth-loading`, 2026-09-13:** shared startup preparation,
-bounded shader batches and serialized graphics changes follow the reported
-Brave stalls. See [ADR 0128](docs/decisions/0128-startup-preparation-is-shared-and-yields-to-the-browser.md)
-for observed errors, changes and remaining real-GPU verification. This local
-change is not published and is not a claim that all browser stalls are fixed.
-The latest grass optimization exposed an unwritten cached shader value and
-hid the meadow. The offending selection mode is removed, with a regression
-that fails before the fix. Radko reports that grass now looks fine; Dhin's
-final visual review and a fresh performance comparison remain pending.
+**2026-09-15 — School is the default map:** the existing title and both solo
+modes now open School in daylight. The former landscape is available through
+`?map=arena`; School skips its terrain, grass and water setup. Weapons and the
+jetpack are distributed around School, floating 30 cm above their original
+placements and rotating until picked up. The scooter stays beside the entry.
+The title avatar faces the camera with a relaxed idle.
+
+School geometry downloads are losslessly compressed (about 48 MB saved).
+Full-scene graphics preparation now happens before the title appears, trading
+longer loading for less deferred shader work. The observed Low-preset run
+took about 97 seconds to prepare; automated camera-look verification was
+unavailable, so stutter-free movement is not claimed. The existing shared
+startup preparation and graphics settings machinery from ADR 0128 is retained.
+See [School default map](docs/decisions/school-default-map.md) and
+[School compression results](docs/decisions/school-fast-load.md) for validation
+and remaining limits. Radko approved pushing this School build on 2026-09-15.
 
 *(This file answers ONE question: what is true of the tree today. It is
 **replaced, never appended**. The narrative is `git log -- STATUS.md`, the

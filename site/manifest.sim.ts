@@ -6,6 +6,7 @@
  * import order is visible load order.
  */
 import type { EntityDef } from '@schizo/engine'
+import { withPickupDisplay } from '../content/pickup-display'
 import schoolMap, { collisionEntity } from '../content/scenery/school-map/entity'
 import schoolOpening from '../content/scenery/school-map/opening'
 import electricScooter from '../content/vehicles/electric-scooter/entity'
@@ -41,18 +42,18 @@ export const defs: Record<string, EntityDef> = {
   'school-opening': schoolOpening,
   'electric-scooter': electricScooter,
   ...props_defs,
-  axe,
-  deagle,
-  'combat-pistol': combatPistol,
+  axe: withPickupDisplay(axe),
+  deagle: withPickupDisplay(deagle),
+  'combat-pistol': withPickupDisplay(combatPistol),
   director,
   exitsign,
-  jetpack,
+  jetpack: withPickupDisplay(jetpack),
   mushroom,
   office,
   pawn,
   platform,
   powerup,
-  rifle,
+  rifle: withPickupDisplay(rifle),
   rock,
   'zombie-super': superzombie,
   'zombie-tank': tankzombie,

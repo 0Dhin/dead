@@ -3,9 +3,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { ViewDef } from '@schizo/client/def'
 import scooterUrl from './scooter.glb?url'
 import { SCOOTER_SCALE } from '../scooter-fit'
+import { schoolMapWanted } from '../../world/map-choice'
 
 // Keep headless manifest/pose imports free of browser asset requests.
-const requested = typeof location !== 'undefined' && (new URLSearchParams(location.search).get('map') === 'school' || location.pathname.endsWith('/scooter-fit.html'))
+const requested = typeof location !== 'undefined' && (schoolMapWanted(location.search) || location.pathname.endsWith('/scooter-fit.html'))
 const gltf = requested ? await new GLTFLoader().loadAsync(scooterUrl) : null
 const model = new Group(), orient = new Group()
 if (gltf) {

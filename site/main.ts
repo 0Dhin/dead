@@ -11,7 +11,8 @@ import {
   type SchizoApp,
 } from '@schizo/client'
 import { deriveBodyDims, normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/engine'
-import { bootstrapSchool } from '../content/world/school'
+import { bootstrapSchoolGround, seedSchoolPopulation } from '../content/world/school'
+import { schoolMapWanted } from '../content/world/map-choice'
 import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
 import { bootstrap, camera, defs, hud, hudExtra, setHudPolicy, views } from './manifest.client'
 import { createAccountClient } from './account/client'
@@ -34,7 +35,7 @@ import {
 } from '../content/modes/kit'
 import { MODE_BLURB, MODE_LABEL, MODE_UI } from '../content/modes/kit.view'
 import { bootstrapGround, seedPopulation } from '../content/world/world'
-import { shotBook } from '../content/world/camera.view'
+import { shotBook, SCHOOL_TITLE_YAW } from '../content/world/camera.view'
 import { CONTENT, MULTIPLAYER, NET } from './config'
 import { deckStandY, titleWanted } from './boot'
 import { enterDisplayNow, installMobileDisplay } from './display'
@@ -74,7 +75,7 @@ hud.account = createAccountClient()
 const HANDHELD_HORDE = 50
 
 const q = new URLSearchParams(location.search)
-const schoolMap = q.get('map') === 'school'
+const schoolMap = schoolMapWanted(location.search)
 
 // --- Which world this tab plays in, and where its hub is.
 //
@@ -160,7 +161,6 @@ if (net === 'match') {
   if (modeParam !== null) console.warn(`[schizo] unknown ?mode=${modeParam} — playing ${DEFAULT_MODE}.`)
   mode = rememberedMode()
 }
-if (schoolMap) mode = 'sandbox'
 if (mode !== DEFAULT_MODE) console.log(`[schizo] mode: ${mode}`)
 
 /**
@@ -173,7 +173,7 @@ if (mode !== DEFAULT_MODE) console.log(`[schizo] mode: ${mode}`)
  * player says so — through `SchizoApp.seed`, the same submitter the boot
  * used, so the two paths place the same world.
  */
-const title = !schoolMap && titleWanted(location.search, net)
+const title = titleWanted(location.search, net)
 if (title) console.log('[schizo] title screen — add ?play (or ?mode=) to skip')
 
 // The round card needs BOTH: a mode that has rounds, and solo. The match half
@@ -392,7 +392,7 @@ if (net === 'match') {
 }
 // The ground alone under a title; the whole world otherwise (ADR 0119).
 const worldBootstrap: typeof bootstrap = schoolMap
-  ? (s) => bootstrapSchool(s, { horde: Number.isFinite(hordeParam) ? horde : 0 })
+  ? (s) => { bootstrapSchoolGround(s); if (!title) seedSchoolPopulation(s, mode, horde) }
   : title ? (s) => bootstrapGround(s) : (s) => bootstrap(s, { mode, horde })
 
 // --- THE TITLE'S CONTRACT (content/ui/title/title.view.ts): the modes as the
@@ -406,6 +406,7 @@ let app: SchizoApp | null = null
 let initialPreparation: Promise<void> = Promise.resolve()
 if (title) {
   shotBook.title = true
+  hud.titleFacingYaw = schoolMap ? SCHOOL_TITLE_YAW : null
   hud.titleOpts = {
     modes: MODE_IDS.map((id) => ({ id, label: MODE_LABEL[id], blurb: MODE_BLURB[id] })),
     remembered: rememberedMode,
@@ -439,7 +440,7 @@ if (title) {
       if (!active) throw new Error('The world is not ready')
       await enterPreparedMode(
         initialPreparation,
-        () => active.seed((s) => seedPopulation(s, picked, horde)),
+        () => active.seed((s) => schoolMap ? seedSchoolPopulation(s, picked, horde) : seedPopulation(s, picked, horde)),
         MODE_WARM_AFTER_SEED[picked],
         () => active.warm(),
       )
@@ -649,7 +650,10 @@ void createSchizoApp({
     // Both entry paths prepare the shared scene under the cover (ADR 0128).
     // The DOM indicator and retry remain responsive without drawing the world.
     const started = performance.now()
-    initialPreparation = a.warm('visible').then(() => {
+    // School surrounds the player: preparing only the title camera leaves
+    // off-screen materials to compile on the first turn. Warm the whole
+    // School scene under the loading cover before either entry path opens.
+    initialPreparation = (schoolMap ? a.warm() : a.warm('visible')).then(() => {
       console.log(`[schizo] initial preparation: ${(performance.now() - started).toFixed(0)} ms`)
       initialReady = true
       clearTimeout(slowTimer)

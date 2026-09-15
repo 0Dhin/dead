@@ -61,12 +61,11 @@ export interface Placement {
   /**
    * Radians about +Y. Absent means no rotation.
    *
-   * A yaw rather than a quaternion because every rotation this world has ever
-   * needed is one — the four exit signs are ±90° and everything else is
-   * identity. A placement that genuinely needs pitch or roll is the moment to
-   * add a `rot?: Q4` beside this, not before.
+   * Use this for upright scenery; `rot` also allows pickups to lie flat.
    */
   yaw?: number
+  /** Full orientation for pickups lying on a surface; takes precedence over yaw. */
+  rot?: Q4
   params?: SpawnParams
   /**
    * This placement is a CLOSED SHELL: the box, RELATIVE to `pos`, that no
@@ -176,7 +175,7 @@ export const LAYOUT: readonly Placement[] = [
  * and the studio's world tool draws its ghosts through it, so a placement can
  * never be drawn at one angle and spawned at another.
  */
-export const rotOf = (p: Placement): Q4 => (p.yaw === undefined ? qIdent() : qAxisAngle([0, 1, 0], p.yaw))
+export const rotOf = (p: Placement): Q4 => p.rot ?? (p.yaw === undefined ? qIdent() : qAxisAngle([0, 1, 0], p.yaw))
 
 /**
  * A world-space box no body may be spawned inside: `[minX, maxX, minZ, maxZ]`.

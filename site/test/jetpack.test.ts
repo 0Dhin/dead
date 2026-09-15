@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { AnimState, Buttons, LocalSequencer, Registry, SimWorld, neutralInput, qIdent } from '@schizo/engine'
 import type { AudioDriveState, AudioEmitter, EmitterDriveState, ParticleEmitter } from '@schizo/client/def'
 import { defs } from '../manifest.sim'
+import baseJetpack from '../../content/gear/jetpack/entity'
 import { views } from '../manifest.client'
 import { DEAD_SCHEME } from '../../content/ui/bindings.view'
 import { LAYOUT } from '../../content/world/layout'
@@ -346,11 +347,10 @@ describe('the pack is reachable and inert', () => {
     expect(LAYOUT.filter((p) => p.def === 'jetpack')).toHaveLength(1)
   })
 
-  it('carries no script at all — the grant lives in the pawn', () => {
-    // The design claim, asserted rather than described: the item is data. If
-    // this fails somebody gave the pack behaviour, and the composition in
-    // `content/pawn/entity.ts` is no longer the only place flight is decided.
-    const def = defs.jetpack
+  it('keeps the base pack scriptless — the flight grant lives in the pawn', () => {
+    // The site adds opt-in pickup display staging around this data-only item.
+    // Flight still belongs to the pawn, independently of that display.
+    const def: typeof defs.jetpack = baseJetpack
     expect(def.onTick, 'the jetpack grew a tick').toBeUndefined()
     expect(def.onUse, 'the jetpack grew a use verb').toBeUndefined()
     expect(def.attach?.fits, 'the pack stopped fitting the back slot').toContain('pack')

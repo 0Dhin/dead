@@ -1,4 +1,5 @@
 import { AnimState } from '@schizo/engine'
+import { schoolMapWanted } from './map-choice'
 import {
   HFOV_AIM,
   HFOV_FOOT,
@@ -11,6 +12,9 @@ import {
   type Shot,
   type ShotBook,
 } from '@schizo/client'
+
+/** Face back toward the title camera; its opposite view keeps the facade behind. */
+export const SCHOOL_TITLE_YAW = -Math.PI * .92
 
 /**
  * THE GAME'S CAMERA, AS SHOTS (ADR 0114).
@@ -109,6 +113,7 @@ export const FOV_KEY = 'camera.fov'
  * `FRAME_X`/`FRAME_Y`); lead is seconds of travel and a cap in metres.
  */
 export function buildShots(p: CameraProfile, motion: number, hfovAdd: number): Record<string, Shot> {
+  const schoolTitle = typeof location !== 'undefined' && schoolMapWanted(location.search)
   const m = p.motion * motion
   const dist = (d: number | null): number | null => (d === null ? null : d * p.dist)
   const frame = (x: number, y: number): { x: number; y: number } => ({ x: x * p.frameX, y: y + p.frameY })
@@ -283,9 +288,11 @@ export function buildShots(p: CameraProfile, motion: number, hfovAdd: number): R
       juice: juice(0, 0),
       roll: 0,
       camera: {
-        from: 'facing',
-        yawOffset: Math.PI * 0.78,
-        orbitRate: 0.035,
+        from: schoolTitle ? 'look' : 'facing',
+        // Hold the school facade behind the menu instead of orbiting away
+        // toward the empty outer ground during a long stay on the title.
+        yawOffset: schoolTitle ? Math.PI : Math.PI * .78,
+        orbitRate: schoolTitle ? 0 : 0.035,
         pitch: -0.06,
         distFrom: 6.6 * p.dist,
         distTo: 5.0 * p.dist,

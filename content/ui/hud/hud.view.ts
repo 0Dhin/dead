@@ -296,6 +296,9 @@ export class ColdLightHud implements Hud {
    * `?mode=` link, a match, the probe.
    */
   titleOpts: TitleOpts | null = null
+  /** Optional staged facing for the title, released when play begins. */
+  titleFacingYaw: number | null = null
+  private beforeTitleLook: { yaw: number; pitch: number } | null = null
 
   mount(): void {
     // Nothing. There is no DOM in this HUD, and that is the point — the panels
@@ -324,6 +327,11 @@ export class ColdLightHud implements Hud {
     this.build()
     const canvas = c.view.renderer.domElement
     if (this.titleOpts) {
+      if (this.titleFacingYaw !== null) {
+        this.beforeTitleLook = { yaw: c.input.yaw, pitch: c.input.pitch }
+        c.input.yaw = this.titleFacingYaw
+        c.input.pitch = 0
+      }
       this.title = new TitleScreen(
         {
           surface: s,
@@ -788,6 +796,10 @@ export class ColdLightHud implements Hud {
     // the title does nothing, rather than opening a menu the title already
     // offers as a row.
     const title = this.titleUp() ? this.title : null
+    if (title && this.titleFacingYaw !== null) {
+      input.yaw = this.titleFacingYaw
+      input.pitch = 0
+    }
     let menuOpen: boolean
     if (title) {
       if (this.menu?.open) menuOpen = this.menu.update(state.dt, map)
@@ -806,6 +818,11 @@ export class ColdLightHud implements Hud {
       // draw again — hand them back rather than leaving them hidden.
       this.title.dispose()
       this.title = null
+      if (this.beforeTitleLook) {
+        input.yaw = this.beforeTitleLook.yaw
+        input.pitch = this.beforeTitleLook.pitch
+        this.beforeTitleLook = null
+      }
       this.enterT = 0
     }
     if (this.enterT >= 0) {

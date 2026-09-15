@@ -2,14 +2,16 @@ import type { ViewDef } from '@schizo/client/def'
 import { Mesh, MeshBasicMaterial, Group, Matrix4 } from 'three'
 import { OPENINGS } from './opening-data'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { installSchoolRoomLighting } from './room-lighting.view'
+import { schoolMapWanted } from '../../world/map-choice'
 
 // The current scenery batcher accepts InstancedMesh as plain Mesh, losing its
 // instance transforms. A material array is its supported non-batched path.
 // Keep this imported map on that path; no engine or avatar code is changed.
 // Headless pose tools import the manifest too; asset I/O belongs to the browser.
-const schoolRequested = typeof location !== 'undefined' && new URLSearchParams(location.search).get('map') === 'school'
-const school = schoolRequested ? await new GLTFLoader().loadAsync('/school/school.gltf') : null
+const schoolRequested = typeof location !== 'undefined' && schoolMapWanted(location.search)
+const school = schoolRequested ? await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync('/school/school.gltf') : null
 if (school) installSchoolRoomLighting(school.scene)
 school?.scene.updateMatrixWorld(true)
 const leaves = school ? OPENINGS.map(d => {

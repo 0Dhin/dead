@@ -36,14 +36,70 @@ async function setup(spawn: V3 = [0, 0.895, 6]) {
 }
 
 describe('School integration with original dead physics and weapons', () => {
+  it('keeps scattered pickups hovering above classroom desks, courts and the roof', async () => {
+    const { world, run } = await setup()
+    try {
+      run(180)
+      const items = [...world.entities.values()].filter(e => ['axe', 'deagle', 'combat-pistol', 'rifle', 'jetpack'].includes(e.defName))
+      expect(items).toHaveLength(7)
+      const axes = items.filter(e => e.defName === 'axe')
+      expect(axes).toHaveLength(3)
+      for (const [i, axe] of axes.entries()) {
+        const p = axe.ctx.part('body').position()
+        expect(p[1]).toBeGreaterThan(i * 3.6 + 1.12)
+        expect(p[1]).toBeLessThan(i * 3.6 + 1.20)
+        expect(p[2]).toBeCloseTo(-4.78, 1)
+        const rotation = axe.ctx.part('body').rotation()
+        expect(Math.abs(rotation.reduce((sum, v) => sum + v * .5, 0))).toBeLessThan(.95)
+      }
+      for (const item of items.filter(e => e.defName !== 'axe')) {
+        const p = item.ctx.part('body').position()
+        const roof = item.defName === 'jetpack'
+        expect(p[1]).toBeGreaterThan(roof ? 11.2 : .31)
+        expect(p[1]).toBeLessThan(roof ? 11.5 : .45)
+        expect(p[2]).toBeLessThan(roof ? -4 : -30)
+      }
+      run(1020)
+      const axe = axes[0]!.ctx.part('body')
+      expect(axe.position()[1]).toBeCloseTo(1.16, 2)
+      // One full twenty-second revolution, still centred above the desk.
+      expect(Math.abs(axe.rotation().reduce((sum, v) => sum + v * .5, 0))).toBeGreaterThan(.9999)
+    } finally {
+      world.dispose()
+    }
+  })
+  it('releases the rooftop jetpack display when worn, without snapping back after dropping', async () => {
+    const { world, run, seq, pawn } = await setup()
+    try {
+      run(10)
+      const pack = [...world.entities.values()].find(e => e.defName === 'jetpack')!
+      seq.submit({ t: 'gear', id: pawn, slot: 'back', item: pack.id })
+      run(8)
+      expect((pack.state.pickupDisplay as { released: boolean }).released).toBe(true)
+      expect(pack.ctx.part('body').position()[1]).toBeLessThan(2)
+      seq.submit({ t: 'gear', id: pawn, slot: 'back', item: null })
+      run(60)
+      expect(pack.ctx.part('body').position()[1]).toBeLessThan(2)
+    } finally { world.dispose() }
+  })
   it('exports every moving leaf as a named node and valid instance accessors', () => {
     const gltf = JSON.parse(readFileSync(new URL('../public/school/school.gltf', import.meta.url), 'utf8'))
     for (const buffer of gltf.buffers) {
+      if (!buffer.uri) {
+        expect(buffer.extensions?.EXT_meshopt_compression?.fallback).toBe(true)
+        continue
+      }
       const bytes = readFileSync(new URL('../public/school/' + buffer.uri, import.meta.url))
       expect(bytes.length).toBe(buffer.byteLength)
       expect(bytes.length).toBeLessThan(25 * 1024 * 1024)
     }
     for (const view of gltf.bufferViews) expect((view.byteOffset ?? 0) + view.byteLength).toBeLessThanOrEqual(gltf.buffers[view.buffer].byteLength)
+    for (const view of gltf.bufferViews) {
+      const compressed = view.extensions?.EXT_meshopt_compression
+      if (!compressed) continue
+      expect(compressed.byteOffset + compressed.byteLength).toBeLessThanOrEqual(gltf.buffers[compressed.buffer].byteLength)
+      expect(compressed.count * compressed.byteStride).toBe(view.byteLength)
+    }
     const names = new Set(gltf.nodes.map((n: { name?: string }) => n.name))
     for (const d of OPENINGS) expect(names.has(d.node), d.node).toBe(true)
     for (const node of gltf.nodes) {
@@ -86,7 +142,7 @@ describe('School integration with original dead physics and weapons', () => {
   })
 
   for (const side of [-1, 1]) it(`mounts from side ${side} with E while looking away, once per press`, async () => {
-    const { world, run, pawn } = await setup([3.5 + side * .7, .895, 5.5])
+    const { world, run, pawn } = await setup([3.5 + side * .7, .895, 1.1])
     run(60)
     const scooter = [...world.entities.values()].find(e => e.defName === 'electric-scooter')!
     const interaction = vi.spyOn(world.entities.get(pawn)!.ctx, 'interact')
@@ -135,10 +191,10 @@ describe('School integration with original dead physics and weapons', () => {
   })
 
   it('refuses a blocked approach instead of boarding from the opposite side', async () => {
-    const { world, run, pawn, seq } = await setup([4.2, .895, 5.5])
+    const { world, run, pawn, seq } = await setup([4.2, .895, 1.1])
     run(60)
     const scooter = [...world.entities.values()].find(e => e.defName === 'electric-scooter')!
-    seq.spawn('mount-obstacle', [3.82, .75, 5.5], qIdent(), 0)
+    seq.spawn('mount-obstacle', [3.82, .75, 1.1], qIdent(), 0)
     run(1)
     world.entities.get(pawn)!.ctx.interact({ entityId: scooter.id, part: 'chassis' })
     run(3, { ...neutralInput(), buttons: Buttons.INTERACT })
@@ -148,7 +204,7 @@ describe('School integration with original dead physics and weapons', () => {
   })
 
   it('mounts the scooter, drives, brakes, steers and dismounts through the vehicle system', async () => {
-    const { world, run, pawn } = await setup([4.2, .895, 5.5])
+    const { world, run, pawn } = await setup([4.2, .895, 1.1])
     run(60)
     const scooter = [...world.entities.values()].find(e => e.defName === 'electric-scooter')!
     const body = scooter.ctx.part('chassis'), start = body.position()
@@ -169,7 +225,7 @@ describe('School integration with original dead physics and weapons', () => {
   })
 
   it('boards over time, pushes off before motor drive and finishes the exit before releasing the seat', async () => {
-    const { world, run, pawn, pos } = await setup([4.2, .895, 5.5])
+    const { world, run, pawn, pos } = await setup([4.2, .895, 1.1])
     run(60)
     const scooter = [...world.entities.values()].find(e => e.defName === 'electric-scooter')!
     const start = pos()
@@ -198,7 +254,7 @@ describe('School integration with original dead physics and weapons', () => {
   })
 
   it('stops the scooter against the school frontage under sustained throttle', async () => {
-    const { world, run, pawn } = await setup([4.2, .895, 5.5])
+    const { world, run, pawn } = await setup([4.2, .895, 1.1])
     run(60)
     const scooter = [...world.entities.values()].find(e => e.defName === 'electric-scooter')!
     world.entities.get(pawn)!.ctx.interact({ entityId: scooter.id, part: 'chassis' }); run(3)
@@ -236,7 +292,7 @@ describe('School integration with original dead physics and weapons', () => {
     world.dispose()
   })
 
-  it('supports the live pawn, staged guns and all three corridor floors', async () => {
+  it('supports the live pawn, court guns and all three corridor floors', async () => {
     const { world, run, pos } = await setup()
     run(180)
     expect(pos()[1]).toBeGreaterThan(0.75)
@@ -249,7 +305,7 @@ describe('School integration with original dead physics and weapons', () => {
       const floor = ctx.raycast([7, y + 1, -10.5], [0, -1, 0], 2, { excludeSensors: true })
       expect(floor!.point[1]).toBeCloseTo(y, 2)
     }
-    for (const def of ['deagle', 'combat-pistol', 'rifle', 'axe']) {
+    for (const def of ['deagle', 'combat-pistol', 'rifle']) {
       const ent = [...world.entities.values()].find(e => e.defName === def)!
       const p = ent.ctx.part('body').position()
       expect(p[1]).toBeGreaterThan(-0.1)

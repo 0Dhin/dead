@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { schoolMapWanted } from './map-choice'
 import { makeScooterPresentation } from '../vehicles/scooter-presentation.view'
 import { uniform } from 'three/tsl'
 import {
@@ -290,7 +291,7 @@ function bootMood(): MoodId {
  *  run". A remembered index only — the raw `?tod=` scrub below is a separate
  *  thing and deliberately does NOT write through to it. */
 function defaultTodIndex(): number {
-  return new URLSearchParams(location.search).get('map') === 'school' ? TOD_LABELS.indexOf('Noon') : TOD_CYCLE_INDEX
+  return schoolMapWanted(location.search) ? TOD_LABELS.indexOf('Noon') : TOD_CYCLE_INDEX
 }
 function bootTod(): number {
   return readSettingIndex(TOD_KEY, TOD_LABELS.length, defaultTodIndex())
@@ -391,6 +392,9 @@ const SUN_PROBE_DIST = 1000
 const SUN_PROBE_FADE = -0.2
 
 export function environment(view: View): Environment {
+  // School owns its ground. Do not allocate or warm the arena's landscape
+  // simulations just because both maps share sky, lighting and post effects.
+  const arenaMap = typeof location === 'undefined' || !schoolMapWanted(location.search)
   const scooterPresentation = makeScooterPresentation(view.scene)
   // Scratch, all of it — the frame path allocates nothing
   // (docs/performance.md). `sunPos` is reused by every `setSunDir`, `hemiMix`
@@ -498,30 +502,30 @@ export function environment(view: View): Environment {
   const dust = makeDust(view)
   // The ground (ADR 0094): built once, bound to the world's heightfield on
   // the first frame it exists.
-  const terrain = makeTerrainView(view)
+  const terrain = arenaMap ? makeTerrainView(view) : null
   // The froxel volume (docs/froxel-fog.md) — dials and registry built once,
   // like everything above; the 3D textures and compute passes are the tier's
   // (`applyPost` builds and frees them with the graph). After the ground,
   // whose cloud shade its shafts break under and whose pools its wisps rise
   // off (ADR 0123).
-  const froxels = makeFroxels(view, env.sun, terrain.look, terrain.water)
+  const froxels = makeFroxels(view, env.sun, terrain?.look ?? null, terrain?.water ?? null)
   // …the field the bodies press into, and the grass on it, planted on the
   // terrain's height texture and reading that field.
-  const press = makePressField(view)
+  const press = arenaMap ? makePressField(view) : null
   // ONE cone for both fields (`lattice.view.ts`): four corner rays and an
   // `acos` a frame, and two fields computing it separately could disagree by
   // a frame and cull each other's edges differently.
-  const cull = makeCull()
+  const cull = arenaMap ? makeCull() : null
   // THE WAVE FIELD first (`ripple.view.ts`): the water reads it as a normal
   // and the lily pads ride it, so the grass is handed it too.
-  const ripple = makeRippleField(view)
-  const grass = makeGrass(view, terrain, press, cull, ripple)
+  const ripple = arenaMap ? makeRippleField(view) : null
+  const grass = terrain && press && cull && ripple ? makeGrass(view, terrain, press, cull, ripple) : null
   // …and what moves in it (ADR 0101).
-  const bugs = makeBugs(view, terrain, press, cull)
+  const bugs = terrain && press && cull ? makeBugs(view, terrain, press, cull) : null
   // THE WATER (ADR 0105): the pools' surfaces, over the same height texture
   // and press field, plus the wave field the bodies push, reflecting the
   // sky's own uniforms and the fog's colour, shadowed by the key.
-  const water = makeWater(view, terrain, press, ripple, env.sky.uniforms, fogColor, env.sun)
+  const water = terrain && press && ripple ? makeWater(view, terrain, press, ripple, env.sky.uniforms, fogColor, env.sun) : null
   // …and the flies that follow the dead about (ADR 0101). Not on the lattice:
   // everything there is anchored to the ground and a body walks.
   const carrion = makeCarrion(view)
@@ -603,8 +607,8 @@ export function environment(view: View): Environment {
   let grassRow = bootGrass(auto)
   const applyGrass = (): void => {
     const q = tierFor(current ?? QUALITY_DEFAULT)
-    grass.setTier(q, grassRow)
-    bugs.setTier(q, grassRow)
+    grass?.setTier(q, grassRow)
+    bugs?.setTier(q, grassRow)
     carrion.setTier(q, grassRow)
     // WHO WANTS THE TWO SIMULATED FIELDS — answered here, the one function
     // both the tier switch and the Grass row reach. It used to live in the
@@ -613,8 +617,8 @@ export function environment(view: View): Environment {
     // same stamps), and the ripple sim was chained to the press field, so a
     // tier with water and no grass ran two 65,536-thread computes for nothing.
     const grassOn = q.grass * (GRASS_TIERS[Math.min(GRASS_TIERS.length - 1, Math.max(0, grassRow))]?.density ?? 1) > 0
-    press.enabled = grassOn || q.water > 0
-    ripple.enabled = q.water > 0
+    if (press) press.enabled = grassOn || q.water > 0
+    if (ripple) ripple.enabled = q.water > 0
   }
   /**
    * WHERE THE PICTURE RESTS, and the one struct with two owners (`PostRest`).
@@ -721,8 +725,8 @@ export function environment(view: View): Environment {
     rest.grain = tierGrain
     focusing = q.dof
     dust.setTier(q)
-    water.setTier(q)
-    terrain.setTier(q)
+    water?.setTier(q)
+    terrain?.setTier(q)
     applyGrass()
     post.aberration.value = rest.aberration
     post.grain.value = rest.grain
@@ -936,34 +940,36 @@ export function environment(view: View): Environment {
     dust.setDensity(l.dustDensity)
     dust.setWind(l.windSpeed)
     dust.setFall(l.fall, l.fallSize)
-    grass.setWind(l.windSpeed)
-    water.setWind(l.windSpeed)
-    water.setLight(l.keyI, l.fillI)
-    water.setTint(l.waterTint, l.waterMix)
-    water.fall.value = l.fall
+    grass?.setWind(l.windSpeed)
+    water?.setWind(l.windSpeed)
+    water?.setLight(l.keyI, l.fillI)
+    water?.setTint(l.waterTint, l.waterMix)
+    if (water) water.fall.value = l.fall
     // …and how much of what falls is WATER: ash roughs a pool, rain rings it.
-    water.wet.value = l.wet
+    if (water) water.wet.value = l.wet
     // The ground and the grass share the look's handles: the sun's direction
     // (`sunPos` holds this frame's), how clouded the sky is, whether it is
     // day (the key above the horizon), and the one wind phase.
-    terrain.look.sunDir.value.copy(sunPos)
-    terrain.look.cloudCover.value = l.cloudCover
-    // Day: the luminary above the horizon, and a moon counts for a third —
-    // cloud shadows by moonlight exist, faintly.
-    terrain.look.day.value = Math.min(1, Math.max(0, sunPos.y * 4)) * (l.sunDisc > 0.5 ? 1 : 0.35)
-    terrain.look.windPhase.value = windPhase
-    // How dark it is, for the insects — see `LookUniforms.night`.
-    terrain.look.night.value = l.stars
-    // The key's own colour, for the grass's sheen and back-scatter (ADR 0098):
-    // both are the LIGHT rather than the surface, and both used to be
-    // constants that argued with every mood but the default one.
-    terrain.look.keyColor.value.setHex(l.light)
-    // …and the shade's HUE at unit value — `env.hemi.color` is the fill after
-    // the mood's own tint (set a dozen lines above), normalised here because
-    // the canopy term wants the colour of the shade and not its brightness.
-    shadeTint.copy(env.hemi.color)
-    const peak = Math.max(shadeTint.r, shadeTint.g, shadeTint.b)
-    terrain.look.shadeTint.value.copy(peak > 1e-3 ? shadeTint.multiplyScalar(1 / peak) : WHITE)
+    if (terrain) {
+      terrain.look.sunDir.value.copy(sunPos)
+      terrain.look.cloudCover.value = l.cloudCover
+      // Day: the luminary above the horizon, and a moon counts for a third —
+      // cloud shadows by moonlight exist, faintly.
+      terrain.look.day.value = Math.min(1, Math.max(0, sunPos.y * 4)) * (l.sunDisc > 0.5 ? 1 : 0.35)
+      terrain.look.windPhase.value = windPhase
+      // How dark it is, for the insects — see `LookUniforms.night`.
+      terrain.look.night.value = l.stars
+      // The key's own colour, for the grass's sheen and back-scatter (ADR 0098):
+      // both are the LIGHT rather than the surface, and both used to be
+      // constants that argued with every mood but the default one.
+      terrain.look.keyColor.value.setHex(l.light)
+      // …and the shade's HUE at unit value — `env.hemi.color` is the fill after
+      // the mood's own tint (set a dozen lines above), normalised here because
+      // the canopy term wants the colour of the shade and not its brightness.
+      shadeTint.copy(env.hemi.color)
+      const peak = Math.max(shadeTint.r, shadeTint.g, shadeTint.b)
+      terrain.look.shadeTint.value.copy(peak > 1e-3 ? shadeTint.multiplyScalar(1 / peak) : WHITE)
+    }
     // …and the one wind all three of them drift on.
     post.windPhase.value = windPhase
     volumetrics.windPhase.value = windPhase
@@ -1368,7 +1374,7 @@ export function environment(view: View): Environment {
     // is the one surface flat and plain enough to draw that boundary
     // (ADR 0127). A frame behind, like the froxel's copy of the same matrix
     // and for the same reason: the renderer writes it during the shadow pass.
-    water.setShadowMatrix(sun.shadow.matrix)
+    water?.setShadowMatrix(sun.shadow.matrix)
   }
 
   /**
@@ -1458,7 +1464,7 @@ export function environment(view: View): Environment {
     // this frame's. A no-op on tiers whose graph carries no froxel node.
     froxels.update(view, f.dt)
     dust.update(view, f.dt)
-    terrain.update(f.world)
+    terrain?.update(f.world)
     // The GPU governor's factor (ADR 0117): one compare a frame, a change at
     // most every 1.5 s.
     const dyn = view.dynamicScale ?? 1
@@ -1466,17 +1472,17 @@ export function environment(view: View): Environment {
       appliedDynamic = dyn
       applyResolution()
     }
-    press.update(view, f.world, f.dt)
+    press?.update(view, f.world, f.dt)
     // The cone once, then the two fields that cull to it.
-    cull.drive(view.camera)
-    grass.update(f.dt)
-    bugs.update(f.dt)
+    cull?.drive(view.camera)
+    grass?.update(f.dt)
+    bugs?.update(f.dt)
     carrion.update(view, f.world, f.dt)
     // After the press field: the wakes read what the bodies just stamped,
     // and the wave field steps once a frame on the same bodies.
-    ripple.update(view, f.world, terrain.recipe, f.dt)
-    water.update(view, f.world, f.dt)
-    drown(water.submerged)
+    if (terrain) ripple?.update(view, f.world, terrain.recipe, f.dt)
+    water?.update(view, f.world, f.dt)
+    drown(water?.submerged ?? 0)
     followShadow()
     soundscape.update(f)
 
@@ -1526,7 +1532,7 @@ export function environment(view: View): Environment {
   // The world's SECOND VIEWS for the warm (ADR 0126's addendum). Delegated to
   // the water because the reflector is the water's; asked per warm rather than
   // captured, so a tier change that adds or drops the planar graph is seen.
-  const warmViews = (): readonly WarmView[] => water.warmViews()
+  const warmViews = (): readonly WarmView[] => water?.warmViews() ?? []
 
   return Object.assign(env, { settings, update, warmViews })
 }

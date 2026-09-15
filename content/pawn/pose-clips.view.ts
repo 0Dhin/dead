@@ -10,6 +10,7 @@ import { applyChairClips } from './chair-clips.view'
 import { applySwimClips } from './swim-clips.view'
 import { applyAirBeats, applyLead, applyPivot, applySkid, applyWallBeats } from './beats.view'
 import { makeScooterIdle, relaxedScooterArms } from './scooter-idle.view'
+import { shotBook } from '../world/camera.view'
 
 const scooterIdle = makeScooterIdle()
 
@@ -462,6 +463,12 @@ export const pawnPoseClip: PoseClipSource = {
   // whole reason `stride` is optional.
 
   apply(t, c: PoseClipCtx) {
+    if (shotBook.title && c.mode === 'ground') {
+      const idle = CLIPS.idleLoop!
+      applyClipToRig(t, idle, ((c.idleT * .7) / idle.duration) % 1, 1, { headW: 0 })
+      relaxedScooterArms(t, c)
+      return
+    }
     const scooterResting = scooterIdle.resting(c)
     // The swim owns its whole body (ADR 0105): a swimmer is airborne to the
     // probe and slow enough to hover, and is neither.

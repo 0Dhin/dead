@@ -358,12 +358,15 @@ export function sandboxField(
   groundAt: GroundAt,
   reach: number,
   waterAt: WaterAt = () => -Infinity,
+  includeCurated = true,
 ): SandboxBody[] {
   const out: SandboxBody[] = []
 
   // The curated characters first, and only as far as the count allows — a
   // swept `?horde=8` should be eight bodies, not thirty.
-  for (const [x, z, height, extra] of PACK) {
+  // Those gallery positions belong to the original arena. Other maps use
+  // only the field, whose candidates respect their supplied shell bounds.
+  for (const [x, z, height, extra] of includeCurated ? PACK : []) {
     if (out.length >= total) return out
     const e = extra as { girth?: number; arm?: { len: number } } | undefined
     out.push({ def: 'zombie', x, z, height, girth: e?.girth ?? 1, arm: e?.arm?.len ?? 1 })
@@ -525,6 +528,7 @@ export function seedSandbox(
   groundAt: GroundAt = () => 0,
   reach = R_IN,
   waterAt: WaterAt = () => -Infinity,
+  includeCurated = true,
 ): void {
   // EVERY BODY CARRIES ITS RETIREMENT RADIUS, and a field without one is not a
   // field. A zombie retires itself past its band from the nearest pawn; with
@@ -538,7 +542,7 @@ export function seedSandbox(
   // would have it state 1112 bodies to buy 224 m of band. See
   // `content/creatures/kit.ts`.
   const bandRadius = reach + BAND_SLACK
-  for (const b of sandboxField(total, shells, groundAt, reach, waterAt)) {
+  for (const b of sandboxField(total, shells, groundAt, reach, waterAt, includeCurated)) {
     s.spawn(b.def, [b.x, groundAt(b.x, b.z) + BODY.capsuleHalf * b.height + 0.05, b.z], qIdent(), 0, {
       morph: { height: b.height, girth: b.girth, arm: { len: b.arm } },
       bandRadius,

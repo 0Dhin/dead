@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { defs } from '../manifest.sim'
 import { views } from '../manifest.client'
+import { pickupDisplaySource } from '../../content/pickup-display'
 
 /**
  * THE MISSING STEP OF THE ADD-A-THING RECIPE.
@@ -48,7 +49,9 @@ describe('every entity folder is registered', () => {
     // (`creatures/superzombie` registers as `zombie-super`), and a name-based
     // check would either fail on that or quietly accept a folder whose def was
     // registered under someone else's key.
-    const registered = new Set(Object.values(defs))
+    // Staged pickups retain their source identity through the composition
+    // helper; a missing or unrelated definition still fails this check.
+    const registered = new Set(Object.values(defs).map(pickupDisplaySource))
     const missing = Object.entries(ENTITIES)
       .filter(([, m]) => !m.default || !registered.has(m.default as never))
       .map(([p]) => folderOf(p))
