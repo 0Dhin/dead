@@ -1,5 +1,13 @@
 # STATUS — where we are right now
 
+**2026-09-16 — Approved School smooth release:** the normal entry keeps the
+main menu. Play uses School with a 12-zombie ceiling, Low graphics by default,
+cached static draws, no real-time shadows and no atmospheric effects. Phones
+automatically use smaller textures and opening-view preparation. Desktop keeps
+full textures. Later shadow/contact and combat/scooter experiments are excluded.
+The user reported near-60 scenery FPS; nearby combat can still reach about
+40 FPS. See [release details](docs/decisions/school-smooth-release.md).
+
 **2026-09-15 — School is the default map:** the existing title and both solo
 modes now open School in daylight. The former landscape is available through
 `?map=arena`; School skips its terrain, grass and water setup. Weapons and the

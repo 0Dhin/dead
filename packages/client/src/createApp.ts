@@ -13,6 +13,7 @@ import { guardFrame } from './frame-guard'
 import { HitchLog, describeHitch, readHeapMB, readPipelineCounts, type HitchCounts, type HitchState } from './hitch'
 import { TexLog } from './texlog'
 import { releaseWarmBinding, warmScene } from './render/warm'
+import { settleModelBindings } from './render/prepare-models'
 import { PreparedComputes } from './render/prepare-compute'
 import { warmRenderPasses } from './render/warm-render-passes'
 import { holdPresentation } from './render/hold-presentation'
@@ -1218,6 +1219,10 @@ export async function createSchizoApp(opts: SchizoAppOptions): Promise<SchizoApp
       // dispatches nor the render/post chain run until preparation owns them.
       // A graph change needs one CPU frame to bind its new quality resources.
       for (let i = 0; i < (settle ? WARM_SETTLE_FRAMES : 1); i++) await nextFrame()
+      if (gate.abandoned) return
+      // Model loading/clone binding is asynchronous and can outlast three
+      // CPU frames. Compile only after those models reach the real scene.
+      await settleModelBindings(() => models.binding, nextFrame)
       if (gate.abandoned) return
       settling = false
       // Stop spending GPU time on the covered world while assets are prepared.

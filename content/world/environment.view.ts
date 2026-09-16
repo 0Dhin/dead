@@ -1,5 +1,7 @@
 import * as THREE from 'three'
 import { schoolMapWanted } from './map-choice'
+import { schoolSmoothWanted, schoolSmoothQuality } from './school-profile.view'
+import { makeSchoolWindowBatches, schoolBatchingWanted } from '../scenery/school-batching.view'
 import { makeScooterPresentation } from '../vehicles/scooter-presentation.view'
 import { uniform } from 'three/tsl'
 import {
@@ -202,15 +204,15 @@ const UP = new THREE.Vector3(0, 1, 0)
  * machine that never chose with no migration. `QUALITY_DEFAULT` sits under
  * all of them for a view with no profile (a headless stub, the studio).
  */
-function bootQuality(auto: AutoDefaults): QualityName {
+function bootQuality(auto: AutoDefaults, gfxKey = GFX_KEY): QualityName {
   const url = new URLSearchParams(location.search).get('gfx')
   if (url === 'auto') {
-    clearSetting(GFX_KEY)
+    clearSetting(gfxKey)
     console.log(`[schizo] graphics: auto → ${auto.gfx} (?gfx=auto forgot the stored pick)`)
     return auto.gfx
   }
   if (url !== null && isQualityName(url)) {
-    writeSetting(GFX_KEY, String(QUALITY_NAMES.indexOf(url)))
+    writeSetting(gfxKey, String(QUALITY_NAMES.indexOf(url)))
     console.log(`[schizo] graphics: ${url} (?gfx)`)
     return url
   }
@@ -218,7 +220,7 @@ function bootQuality(auto: AutoDefaults): QualityName {
   // tidy: `Number(readSetting(k))` reads an ABSENT setting as 0, which is a
   // valid index — so the hand-rolled version booted every fresh profile at
   // `off` while the sidebar agreed with it (see `readSettingIndex`).
-  const stored = readSettingIndex(GFX_KEY, QUALITY_NAMES.length, QUALITY_NAMES.indexOf(auto.gfx))
+  const stored = readSettingIndex(gfxKey, QUALITY_NAMES.length, QUALITY_NAMES.indexOf(auto.gfx))
   return QUALITY_NAMES[stored] ?? auto.gfx
 }
 
@@ -395,6 +397,8 @@ export function environment(view: View): Environment {
   // School owns its ground. Do not allocate or warm the arena's landscape
   // simulations just because both maps share sky, lighting and post effects.
   const arenaMap = typeof location === 'undefined' || !schoolMapWanted(location.search)
+  const smoothSchool = !arenaMap && schoolSmoothWanted(location.search)
+  const schoolWindows = arenaMap || !schoolBatchingWanted(location.search) ? null : makeSchoolWindowBatches(view.scene, view.renderer)
   const scooterPresentation = makeScooterPresentation(view.scene)
   // Scratch, all of it — the frame path allocates nothing
   // (docs/performance.md). `sunPos` is reused by every `setSunDir`, `hemiMix`
@@ -555,12 +559,19 @@ export function environment(view: View): Environment {
    *  and handed to all three boot readers as their fallback. `view.device` is
    *  absent on the headless stub views in `site/test`, and `autoDefaults(null)`
    *  is the shipped default, so a test sees what it always saw. */
-  const auto = autoDefaults(view.device ?? null)
+  const detected = autoDefaults(view.device ?? null)
+  const auto = smoothSchool ? { ...detected, gfx: detected.gfx === 'off' ? 'off' as const : 'low' as const } : detected
+  // School's new default must not inherit the old arena's saved High tier.
+  // Subsequent School graphics choices still persist and remain editable.
+  const gfxKey = smoothSchool ? 'gfx.school.smooth' : GFX_KEY
 
   /** A preset as this machine may actually run it: `capForDevice` drops what
    *  compatibility mode cannot allocate, so a player who picks HIGH on such a
    *  phone gets HIGH's look rather than a lost device. Only ever caps down. */
-  const tierFor = (name: QualityName): Quality => capForDevice(resolveQuality(name), view.device ?? null)
+  const tierFor = (name: QualityName): Quality => {
+    const quality = capForDevice(resolveQuality(name), view.device ?? null)
+    return smoothSchool ? schoolSmoothQuality(quality) : quality
+  }
 
   /** The Resolution row's pick, as an index into `RESOLUTION_SCALES`. Held
    *  rather than read from storage per use so the two owners of the drawing
@@ -738,6 +749,11 @@ export function environment(view: View): Environment {
     // the mist now follows the mood the way the inscattering already followed
     // the sun.
     postPresets.apply(q)
+    if (smoothSchool) {
+      // Null fogNode alone would fall back to the stock linear Fog object.
+      view.scene.fogNode = null; view.scene.fog = null
+      view.renderer.shadowMap.enabled = false
+    }
     // The settings callback queues this replacement AND its compile together
     // (ADR 0128), so no target is disposed underneath an active warm. Boot
     // applies directly before the frame loop exists.
@@ -746,7 +762,7 @@ export function environment(view: View): Environment {
   // Applied HERE, not left to the sidebar's mount callback: a world with
   // `hud: null` or a custom HUD that ignores settings would otherwise render
   // the framework's stock stack and quietly look like a different game.
-  const boot = bootQuality(auto)
+  const boot = bootQuality(auto, gfxKey)
   apply(boot)
 
   // ---- THE MOOD ----------------------------------------------------------
@@ -1003,7 +1019,7 @@ export function environment(view: View): Environment {
 
   const settings: SettingSpec[] = [
     {
-      key: GFX_KEY,
+      key: gfxKey,
       label: 'Graphics',
       options: [...QUALITY_NAMES],
       // The default FOR THIS MACHINE (ADR 0116): `initial` is "the index chosen
@@ -1422,6 +1438,7 @@ export function environment(view: View): Environment {
   }
 
   const update = (f: EnvFrame): void => {
+    schoolWindows?.update()
     scooterPresentation.update(f)
     // ONE lookup for the frame, shared by both readers. Finding the Director
     // is a Map hit once its id is cached, but a world without one (a sandbox)

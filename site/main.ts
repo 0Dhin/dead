@@ -13,6 +13,7 @@ import {
 import { deriveBodyDims, normalizeMorph, type PartialMorph, type SpawnParams } from '@schizo/engine'
 import { bootstrapSchoolGround, seedSchoolPopulation } from '../content/world/school'
 import { schoolMapWanted } from '../content/world/map-choice'
+import { schoolMobileWanted, schoolSmoothWanted, SCHOOL_SMOOTH_HORDE } from '../content/world/school-profile.view'
 import { humanoidIdentity, pawnAppOptions } from '@schizo/body'
 import { bootstrap, camera, defs, hud, hudExtra, setHudPolicy, views } from './manifest.client'
 import { createAccountClient } from './account/client'
@@ -76,6 +77,7 @@ const HANDHELD_HORDE = 50
 
 const q = new URLSearchParams(location.search)
 const schoolMap = schoolMapWanted(location.search)
+const mobileSchool = schoolMap && schoolMobileWanted(location.search, isHandheld())
 
 // --- Which world this tab plays in, and where its hub is.
 //
@@ -370,6 +372,9 @@ if (net === 'match') {
   // below, so the day the count returns to the title's Play list (PLAN §2.5)
   // its row persists as it always would have.
   console.log(`[schizo] horde: ${horde} (this tab only)`)
+} else if (schoolMap && schoolSmoothWanted(location.search) && !q.has(HORDE_PARAM)) {
+  horde = SCHOOL_SMOOTH_HORDE
+  console.log(`[schizo] School population ceiling: ${horde}`)
 } else {
   if (q.has(HORDE_PARAM)) console.warn(`[schizo] unknown ?horde=${q.get(HORDE_PARAM)} — playing what was remembered.`)
   // The fallback is the device's (ADR 0116): a phone that never touched the
@@ -404,6 +409,7 @@ const worldBootstrap: typeof bootstrap = schoolMap
 // The camera's cue rides `onEnter` (ADR 0128).
 let app: SchizoApp | null = null
 let initialPreparation: Promise<void> = Promise.resolve()
+let schoolBenchmark: ReturnType<typeof import('./school-benchmark').installSchoolBenchmark> | undefined
 if (title) {
   shotBook.title = true
   hud.titleFacingYaw = schoolMap ? SCHOOL_TITLE_YAW : null
@@ -442,7 +448,7 @@ if (title) {
         initialPreparation,
         () => active.seed((s) => schoolMap ? seedSchoolPopulation(s, picked, horde) : seedPopulation(s, picked, horde)),
         MODE_WARM_AFTER_SEED[picked],
-        () => active.warm(),
+        () => active.warm(mobileSchool ? 'visible' : undefined),
       )
       console.log(`[schizo] mode preparation: ${picked} ${(performance.now() - started).toFixed(0)} ms`)
       console.log(`[schizo] play: ${picked}${horde !== undefined ? ` · horde ${horde}` : ''}`)
@@ -497,7 +503,6 @@ const qualityStatus = document.getElementById('quality-status')
 let initialReady = false
 let dismissTimer: ReturnType<typeof setTimeout> | undefined
 let slowTimer: ReturnType<typeof setTimeout> | undefined
-document.getElementById('boot-retry')?.addEventListener('click', () => location.reload())
 
 const dismissBoot = (): void => {
   if (!boot) return
@@ -631,7 +636,15 @@ void createSchizoApp({
   // what a player rebinds is theirs and lives in localStorage.
   bindings: DEAD_SCHEME,
   help: worldHelp,
-  environment,
+  environment: view => {
+    const env = environment(view)
+    if (!q.has('schoolBench') && !q.has('mapBench')) return env
+    void import('./school-benchmark').then(({ installSchoolBenchmark }) => {
+      schoolBenchmark = installSchoolBenchmark(view, schoolMap ? 'school' : 'arena')
+      if (initialReady) schoolBenchmark.ready()
+    })
+    return { ...env, update(frame) { env.update?.(frame); schoolBenchmark?.update() } }
+  },
   // Five places to stand (docs/performance.md): the kit owns the instrument,
   // the world owns the list.
   probeStations: PROBE_STATIONS,
@@ -650,12 +663,13 @@ void createSchizoApp({
     // Both entry paths prepare the shared scene under the cover (ADR 0128).
     // The DOM indicator and retry remain responsive without drawing the world.
     const started = performance.now()
-    // School surrounds the player: preparing only the title camera leaves
-    // off-screen materials to compile on the first turn. Warm the whole
-    // School scene under the loading cover before either entry path opens.
-    initialPreparation = (schoolMap ? a.warm() : a.warm('visible')).then(() => {
+    // Desktop prepares off-screen School materials before the first turn.
+    // Phones use the bounded opening-view path: compiling the entire school
+    // up front reserves too much GPU memory and delays mobile startup.
+    initialPreparation = a.warm(schoolMap && !mobileSchool ? undefined : 'visible').then(() => {
       console.log(`[schizo] initial preparation: ${(performance.now() - started).toFixed(0)} ms`)
       initialReady = true
+      schoolBenchmark?.ready()
       clearTimeout(slowTimer)
       boot?.classList.remove('slow')
       if (bootStatus) bootStatus.textContent = 'Finishing up'
