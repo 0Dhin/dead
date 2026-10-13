@@ -105,6 +105,22 @@ function anchorFractions(a: Anchor): { fx: number; fy: number } {
   return { fx, fy }
 }
 
+/**
+ * Where a panel's leading edge lands on one axis, in CSS px, before the
+ * caller's offset.
+ *
+ * An EDGE anchor (fraction 0 or 1) lands on the SAFE edge — inside the notch
+ * and the home indicator. A CENTRED axis (0.5) lands on the true middle of the
+ * frame, never the middle of the safe area: the notch is on one side only, so
+ * centring in the safe area slid the crosshair off the screen centre that every
+ * shot and every pick is aimed through (aim is camera-orientation based).
+ */
+export function anchorEdgePx(frame: number, insetLo: number, insetHi: number, f: number, size: number): number {
+  if (f === 0.5) return (frame - size) / 2
+  const safe = Math.max(1, frame - insetLo - insetHi)
+  return insetLo + f * safe - f * size
+}
+
 export class UiSurface {
   readonly scene = new THREE.Scene()
   readonly camera: THREE.PerspectiveCamera
@@ -218,13 +234,9 @@ export class UiSurface {
     const [ox, oy] = p.offset
     // The panel's own anchor corner lands on the frame's, plus the offset.
     const magPx = p.scale
-    // The anchor's edge is the SAFE edge: an anchored panel's corner lands on
-    // the inset frame's corner, plus the offset the caller wrote.
     const ins = this.insets
-    const safeW = Math.max(1, this.frameW - ins.left - ins.right)
-    const safeH = Math.max(1, this.frameH - ins.top - ins.bottom)
-    const leftPx = ins.left + fx * safeW + ox - fx * p.cssW * magPx
-    const topPx = ins.top + fy * safeH + oy - fy * p.cssH * magPx
+    const leftPx = anchorEdgePx(this.frameW, ins.left, ins.right, fx, p.cssW * magPx) + ox
+    const topPx = anchorEdgePx(this.frameH, ins.top, ins.bottom, fy, p.cssH * magPx) + oy
     const centreX = leftPx + (p.cssW * magPx) / 2
     const centreY = topPx + (p.cssH * magPx) / 2
 
